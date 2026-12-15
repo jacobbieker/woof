@@ -220,7 +220,7 @@ come from another source. The receipt records the observation count per
 stream, and a cycle with no observations at all is refused.
 
 The row needs a CUDA 13 driver (recipe `cu13`) and about 40 GiB of free GPU
-memory. The managed environment adds HealDA and earth2grid from the git
+memory, or a Mac with 128 GB of unified memory (see below). The managed environment adds HealDA and earth2grid from the git
 revisions Earth2Studio pins, plus cuDF, CuPy and earth2bufr. The weights are
 OpenMDW-1.1 at revision `e6a7ed5e`, and HealDA and earth2grid are Apache-2.0.
 HealDA also writes 10 hPa, SST, sea ice, surface pressure, dew point, skin
@@ -260,9 +260,69 @@ Measured on an RTX A6000 (CUDA 13), cycle 2026-01-15T00:
 
 ### On Metal or another host without CUDA 13
 
-HealDA runs only on CUDA. Its Triton and compiled attention kernels have
-no Metal form. A Metal host uses an analysis made on a CUDA host: copy the
-whole fetch directory, then name it.
+On a Mac, HealDA runs natively on the Metal GPU through torch MPS. The
+runner chooses CUDA when there is a CUDA device, then Metal. On Metal it
+installs `woof/healda_torch.py`, which has pure-torch forms of HealDA's
+CUDA-only parts: the Triton ragged pixel cross-attention, the compiled
+`flex_attention` disk attention, Triton observation featurization and the
+fused FiLM MLP. TransformerEngine, cuDF and CuPy are not needed on macOS.
+The observations stay in pandas. bf16 autocast stays on, as it is on CUDA.
+`WOOF_HEALDA_KERNELS=torch` uses the torch forms on CUDA too. The default,
+`auto`, keeps the upstream kernels on CUDA.
+
+The environment is built by hand. `woof setup --with-earth2` builds the
+CUDA one. With uv on macOS:
+
+```sh
+uv venv --python 3.12.15 healda-env
+P=healda-env/bin/python
+uv pip install --python $P torch==2.14.1 torchvision
+uv pip install --python $P setuptools setuptools-scm wheel packaging ninja hatchling Cython
+uv pip install --python $P 'earth2studio==1.0.0' 'torch==2.14.1' --no-build-isolation
+uv pip install --python $P 'earth2grid @ git+https://github.com/NVlabs/earth2grid.git@11dcf1b0787a7eb6a8497a3a5a5e1fdcc31232d3' \
+  'torch==2.14.1' --no-build-isolation --no-cache
+uv pip install --python $P 'healda @ git+https://github.com/NVlabs/HealDA.git@300366c9576ed1f29ef28f7f357e7a0ac27b6b73' \
+  'earth2bufr>=0.1.1' 'torch==2.14.1' --no-build-isolation
+export WOOF_EARTH2_PYTHON=$PWD/healda-env/bin/python
+```
+
+`--no-build-isolation` builds earth2grid's extension against the torch
+already installed. Then the fetch is the same as on CUDA:
+
+```sh
+PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.8 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.6 \
+  woof fetch --source earth2-healda-v2 --cycle 2026-01-15T00 --hours 0
+```
+
+On Metal, admission checks the unified memory (`hw.memsize`) against the
+row's 40 GiB, and the receipt records the Metal driver's allocation in
+place of the CUDA peak. A full analysis needs about 75 GiB of Metal
+driver memory (34 GiB live) and 37 GiB of host memory. Run it on a
+128 GB Mac with little else running. The watermark variables above keep
+the MPS cache from growing past 80 % of memory.
+
+Measured on an Apple M3 Max with 128 GB, cycle 2026-01-15T00: model load
+37 s and the analysis 949 s, against 137 s on an RTX A6000. The Metal
+analysis was compared with the upstream CUDA analysis (Triton and
+compiled flex kernels) of the same case, over all 104 channels of the
+721 x 1440 grid. The tolerance is rmse/std of at most 2.5e-2 per channel
+and correlation of at least 0.9998, with no non-finite values:
+
+| | Median rmse/std | Largest rmse/std | Lowest correlation |
+|---|---|---|---|
+| Metal (MPS) vs CUDA upstream | 2.4e-3 | 1.6e-2 (w50) | 0.99988 |
+| CUDA with torch forms vs CUDA upstream | 2.1e-3 | 1.5e-2 (w50) | 0.99989 |
+
+The Metal and CUDA analyses differed by 0.019 K RMS for 2 m temperature,
+1.6 Pa for mean sea-level pressure, 0.015 K at 850 hPa and 1.9 m2/s2 for
+500 hPa geopotential. That is 15 to 47 times smaller than the analysis's
+own error against ERA5. Most of the difference comes from bf16
+arithmetic order. The CUDA run with the torch forms differs from upstream
+by nearly the same amount.
+
+Reuse remains the fallback when a Mac lacks the memory or the
+environment: copy the whole fetch directory made on a CUDA host, then
+name it.
 
 ```sh
 woof fetch --source earth2-healda-v2 --cycle 2026-01-15T00 --hours 0 \

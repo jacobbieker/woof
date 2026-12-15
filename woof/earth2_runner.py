@@ -1179,10 +1179,12 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     import numpy as np
     import torch
     import earth2studio.data as data
-    import earth2studio.models.da as da
     from earth2studio.data import fetch_dataframes
     obs = request["observations"]
+    # The kernels go in before earth2studio.models.da is imported: it imports healda once, and
+    # off CUDA healda imports Triton, which only the install's stub supplies.
     kernels = _healda_kernels(device, request) if request["model_class"] == "HealDAv2" else None
+    import earth2studio.models.da as da
     model_class = getattr(da, request["model_class"])
     begin = time.perf_counter()
     model = model_class.load_model(_package(request, model_class), **request.get("loader_kwargs", {}))

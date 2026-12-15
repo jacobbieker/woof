@@ -3397,8 +3397,12 @@ another source. It needs a CUDA 13 driver and about 40 GiB of free GPU
 memory. Weights are OpenMDW-1.1 and the code is Apache-2.0. No default
 changes: the analysis is used only when the source is named
 ([docs/public/EARTH2.md](EARTH2.md#healda-v2-observation-only-analysis)).
-A Metal host uses an analysis made on a CUDA host, copied with its fetch
-directory; every byte is checked against the recorded hashes
+On a Mac the analysis runs natively on the Metal GPU through torch MPS,
+with the pure-torch kernel forms below; no TransformerEngine, cuDF or CuPy.
+Against the upstream CUDA analysis of 2026-01-15T00, per-channel rmse/std
+was 2.4e-3 median and 1.6e-2 at most (tolerance 2.5e-2), in 949 s using
+about 75 GiB of Metal memory. Reusing an analysis made on a CUDA host,
+copied with its fetch directory, remains the fallback
 ([docs/public/EARTH2.md](EARTH2.md#on-metal-or-another-host-without-cuda-13)).
 
 `woof/healda_torch.py` holds pure-torch forms of HealDA's CUDA-only

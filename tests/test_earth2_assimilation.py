@@ -273,6 +273,24 @@ def test_the_analysis_runs_on_metal_with_the_torch_kernels(fake_runtime, tmp_pat
     assert len(synced) == 2
 
 
+def test_the_kernels_go_in_before_earth2studio_imports_healda(fake_runtime, monkeypatch, tmp_path):
+    # earth2studio.models.da imports healda once; off CUDA healda needs the install's Triton stub
+    # first, so the model module must not be imported before _healda_kernels runs.
+    da = sys.modules["earth2studio.models.da"]
+    monkeypatch.delitem(sys.modules, "earth2studio.models.da")
+    order = []
+
+    def kernels(device, request):
+        order.append("earth2studio.models.da" in sys.modules)
+        sys.modules["earth2studio.models.da"] = da
+        return {"kernels": "torch", "patched": []}
+
+    monkeypatch.setattr(earth2_runner, "_healda_kernels", kernels)
+    sys.modules["torch"].mps = SimpleNamespace(synchronize=lambda: None)
+    earth2_runner.assimilate(_request(tmp_path), 2, 0.0, None, lambda *_: None, "mps")
+    assert order == [False]
+
+
 @pytest.mark.parametrize("cuda,mps,expected", [(True, True, "cuda"), (False, True, "mps"),
                                                (False, False, None)])
 def test_an_analysis_takes_the_cuda_card_then_metal(cuda, mps, expected):
