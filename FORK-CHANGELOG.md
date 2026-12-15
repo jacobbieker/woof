@@ -37,7 +37,6 @@ releases and is kept as upstream wrote it.
   soil moisture 0.098 -> 0.123 (IFS 0.133); FSS (FCI BT <= 235 K, 31 km) 0.133 -> 0.222; lightning FSS (LI, 35 km)
   0.416 -> 0.491. Exact mode is unchanged (init identical variable for variable). An RDA run meant to reproduce
   upstream WOOF-RDA 1.2.4 builds its init with `--forecast-arg=--physics-mode=exact`.
-
 - Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,
   ensemble=, hybrid=)` and `woof var --4dvar` with `--ensemble-member` or `--ep-dir` take one ensemble at the
   window's start; the control vector is `[v, alpha]` then the 4D-Var blocks, and the hybrid increment goes
