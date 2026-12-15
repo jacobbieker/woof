@@ -168,11 +168,16 @@ def test_forecast_rows_still_refuse_zero_hours(tmp_path):
 def test_analysis_request_carries_the_observation_contract(monkeypatch, tmp_path):
     monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
     monkeypatch.setenv("WOOF_EARTH2_CACHE", str(tmp_path / "weights"))
-    monkeypatch.setattr(earth2_run, "earth2_python", lambda: sys.executable)
     from woof import hf_fetch
     monkeypatch.setattr(hf_fetch, "fetch", lambda *_: {"package_root": str(tmp_path / "package")})
     monkeypatch.setattr(earth2_run, "_donor", lambda **kwargs: {"parallelism": "1 thread"})
     seen = {}
+
+    def python(extras=()):
+        seen["python_extras"] = extras
+        return sys.executable
+
+    monkeypatch.setattr(earth2_run, "earth2_python", python)
 
     def run(command, **kwargs):
         seen.update(json.loads(Path(command[-1]).read_text()))
@@ -187,6 +192,7 @@ def test_analysis_request_carries_the_observation_contract(monkeypatch, tmp_path
     assert seen["kind"] == "assimilation" and seen["steps"] == 0
     assert seen["observations"] == row["observations"]
     assert seen["model_class"] == "HealDAv2" and seen["ic_class"] == "NNJAObsConv"
+    assert seen["python_extras"] == (row["earth2studio_extra"],)
 
 
 def test_runner_cpu_stage_constructs_no_analysis_model(monkeypatch, tmp_path, capsys):

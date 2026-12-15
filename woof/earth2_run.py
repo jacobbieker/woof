@@ -199,11 +199,14 @@ def require_inference_vram(model_id, row):
     return measured
 
 
-def earth2_python() -> str:
+def earth2_python(extras=()) -> str:
     """Require the table's version, before any model or donor download."""
     # WOOF_EARTH2_PYTHON, then the managed environment `woof setup --with-earth2` builds, then
-    # this interpreter (woof.earth2_env). Model extras that need source builds are not built here.
+    # this interpreter (woof.earth2_env). Model extras that need source builds are not built here,
+    # except a named analysis row's (HealDA v2), which the managed environment adds on first use.
     from woof import earth2_env
+    if extras:
+        return earth2_env.earth2_python("earth2 analysis", extras, exact=True, provision=True)
     runtime = model_table()["runtime"]
     found, notes = earth2_env.find_python(exact=True)
     if found:
@@ -550,7 +553,7 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         raise ValueError(f"{NO_LOCAL_GPU_ENV} is set; Earth2 generation cannot open the local GPU. "
                          "Run generation in an admitted GPU environment with this switch unset")
     memory_admission = None if prepare_only else require_inference_vram(model_id, row)
-    python = earth2_python()
+    python = earth2_python((row["earth2studio_extra"],) if row.get("kind") == "assimilation" else ())
     out.mkdir(parents=True, exist_ok=True)
     forecast = out / f"earth2-{model_id}-{cycle:%Y%m%dT%H}.nc"
     existing = list(out.glob(forecast.stem + "-m*-f*.nc"))
