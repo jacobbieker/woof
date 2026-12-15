@@ -116,7 +116,8 @@ def _hex_generation(tmp_path, area=None):
                if r["id"] == "earth2-healda-v2")
     written = tmp_path / "cuda-host" / "generation"
     receipt = _sealed(written)
-    receipt.update(area=area, initial_condition_source=row["generation"]["ic_source"])
+    receipt.update(area=area, initial_condition_source=row["generation"]["ic_source"],
+                   cycle="2026-01-15T00:00:00+00:00")  # hex passes a UTC-aware cycle
     (written / earth2_run.RECEIPT).write_text(json.dumps(receipt))
     copied = tmp_path / "metal-host" / "init" / "generation"
     shutil.copytree(written, copied)

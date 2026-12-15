@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Earth-2: a sealed fetch directory copied from the CUDA host that wrote it is reused from its new location
+  (`woof fetch --reuse-fetch`, and hex's generation directory), so a Metal host uses a HealDA v2 analysis made on
+  CUDA without opening a model runtime. A recorded path that is missing here is read from the same relative path in the copy;
+  every byte is still checked against the recorded SHA-256, and the reuse record names the original directory.
+  Hex now also refuses a reused generation that was cropped with `--area`. No default changes: paths that exist
+  as recorded are read as before.
 - Earth-2: HealDA v2 observation-only analysis as the opt-in source `earth2-healda-v2` (model row `healda-v2`,
   kind `assimilation`; E2DA-1). It assimilates NNJA observations from t-45 h to t+3 h with no background, and
   writes one lead-0 frame in the `earth2-pl13-q-netcdf-v1` layout. WRF (`--initial-inputs`, or

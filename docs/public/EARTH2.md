@@ -205,3 +205,22 @@ Measured on an RTX A6000 (CUDA 13), cycle 2026-01-15T00:
   the same run started from GFS, the 2 m temperature differed by 1.95 K
   RMS at the start and 1.07 K at 24 h. The surface pressure differed by
   48 Pa and 25 Pa.
+
+### On Metal or another host without CUDA 13
+
+HealDA runs only on CUDA. Its Triton and compiled attention kernels have
+no Metal form. A Metal host uses an analysis made on a CUDA host: copy the
+whole fetch directory, then name it.
+
+```sh
+woof fetch --source earth2-healda-v2 --cycle 2026-01-15T00 --hours 0 \
+  --out healda --reuse-fetch /path/to/copied/healda
+```
+
+The receipt records the CUDA host's absolute paths. When a recorded file
+is missing here but the same relative path exists in the copied directory,
+the copy is used. Every byte is still checked against the recorded
+SHA-256, and the reuse record names the directory the copy came from. No
+model runtime or GPU is opened. For hex, place the copy as the
+`generation` directory of the init step. Hex reuses it only when it is
+global (written without `--area`).
