@@ -210,10 +210,12 @@ def woof_initial_condition(pools: dict, configs: dict, state, inputs: SeaIceStar
     frac = np.clip(np.asarray(inputs.fraction, dtype=np.float64).reshape(-1), 0.0, 1.0)
     if frac.size != n_solve:
         raise ValueError(f"the ice fraction has {frac.size} cells, the sea ice {n_solve}")
-    iced = frac >= float(inputs.min_area)
+    # under land ice (v8.4.2's landIceMask) cice_default ices nothing, so neither does the named start
+    iced = (frac >= float(inputs.min_area)) & (cp.asnumpy(pools["ocean_coupling"]["landIceMask"][:n_solve]) == 0)
     h, given = inputs.thickness.thickness(lat)
     hs = (np.zeros(n_solve) if inputs.snow_depth is None
-          else np.maximum(np.asarray(inputs.snow_depth, dtype=np.float64).reshape(-1), 0.0))
+          else np.maximum(np.nan_to_num(np.asarray(inputs.snow_depth, dtype=np.float64).reshape(-1), nan=0.0,
+                                        posinf=0.0, neginf=0.0), 0.0))
     limits = cp.asnumpy(pools["initial"]["categoryThicknessLimits"]).astype(np.float64)   # ncat + 1 bounds
     cat = np.clip(np.searchsorted(limits[1:ncat], h, side="right"), 0, ncat - 1)
     # v8.4.2's cice_default kernel twice: every cell iced (the profiles) and none (the ice-free words)
