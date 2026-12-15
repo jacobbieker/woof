@@ -25,6 +25,8 @@ import pytest
 WINDOW_S = 1800.0
 ATM_DT = 300.0
 WINDOWS = 4
+#: the continent run's words after WINDOWS windows (host and CUDA agree under WOOF_GLIBC239_LIBM64=1)
+PINNED_DIGEST = "49e401484eaefa61da90f8bff4dc6edcfb949fea4fc0a2393ea898749ae96fec"
 
 
 # ---------------------------------------------------------------------------------------------- the map alone
@@ -244,8 +246,11 @@ def test_snow_and_runoff_reach_the_ocean_and_the_books_close(continent):
         assert book["runoff_land_kg"] > 0.0 and abs(book["runoff_rel"]) <= 1.0e-15, book["runoff_rel"]
     r = run.receipt()
     assert r["runoff"]["sources"] == run.router.n_sources and r["books_worst"]["runoff_rel"] <= 1.0e-15
-    print(f"x3b continent digest {_digest(run, atm)}; last books "
+    digest = _digest(run, atm)
+    print(f"x3b continent digest {digest}; last books "
           f"{ {k: run.books[-1][k] for k in ('heat_rel', 'volume_rel', 'runoff_rel', 'gate')} }")
+    if os.environ.get("WOOF_GLIBC239_LIBM64") == "1":
+        assert digest == PINNED_DIGEST
 
 
 def test_a_mid_window_restart_with_runoff_continues_word_for_word(continent):
