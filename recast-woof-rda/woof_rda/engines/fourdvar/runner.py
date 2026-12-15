@@ -1293,6 +1293,36 @@ def _load_gnss_ro(aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t0_dt:
     return ro
 
 
+def _load_composite(aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, slot_eps: Sequence[float],
+                    o_cfg: Mapping[str, Any]) -> Tuple[Optional[List[Any]], Dict[str, Any]]:
+    """Fork ("RDA anywhere" A10): the composite reflectivity of each slot (``composite_dbz_*.npz`` of ``woof rda
+    build-composite``: the one whose frames match the most slots, the last name on a tie) for a recipe with
+    ``observations.composite_dbz``; (None, {}) otherwise.  A recipe that asks for it with no file in the directory
+    is refused by name by ``woof rda run``."""
+    if aux_obs_root is None or not bool(o_cfg.get("composite_dbz", False)):
+        return None, {}
+    hits = sorted(Path(aux_obs_root).glob("composite_dbz_*.npz"))
+    if not hits:
+        return None, {"assimilated": 0, "reason": "no composite_dbz_*.npz in the auxiliary observation directory"}
+    from woof_rda.engines.fourdvar.composite_dbz_gpu import load_composite_slots
+
+    half = float(o_cfg["half_slot_sec"])
+
+    def matched(p: Path) -> int:
+        with np.load(p, allow_pickle=False) as z:
+            ep = np.asarray(z["slot_epoch"], np.float64)
+        return sum(bool(ep.size) and float(np.min(np.abs(ep - float(s)))) <= half for s in slot_eps)
+
+    best = max(range(len(hits)), key=lambda i: (matched(hits[i]), i))
+    slots, counts = load_composite_slots(
+        hits[best], geom, tree_deg, slot_eps, sigma_dbz=float(o_cfg.get("composite_sigma_dbz", 5.0)),
+        echo_min_dbz=float(o_cfg.get("composite_echo_min_dbz", 10.0)),
+        gate_deg=float(o_cfg.get("composite_gate_deg", 0.05)), half_slot_sec=half)
+    if len(hits) > 1:
+        counts["files_ignored"] = [p.name for i, p in enumerate(hits) if i != best]
+    return (slots if any(x is not None for x in slots) else None), counts
+
+
 def _upper_air(vad: Any, wis2: Any) -> Any:
     """The upper-air term's observations: the VAD winds, WIS2's, or both in one set (upstream: VAD alone)."""
     if wis2 is None or wis2.interp.nObs == 0:
@@ -1452,6 +1482,7 @@ def run_phase_da(
             glm_slot.k_range = tuple(col_levels["glm"])
     wis2_upper = _load_wis2_upper_air(aux_obs_root, geom, tree_deg, t_beg_ep, t0_dt, o_cfg, h_end)
     gnss_ro = _load_gnss_ro(aux_obs_root, geom, tree_deg, t0_dt, o_cfg)
+    comp_slots, comp_counts = _load_composite(aux_obs_root, geom, tree_deg, slot_eps, o_cfg)
     stage_times["obs_load_s"] = round(time.perf_counter() - t_obs0, 2)
 
     t_b0 = time.perf_counter()
@@ -1537,6 +1568,7 @@ def run_phase_da(
                 if m == win_min else None,
                 "abi": abi_obs if m == win_min else None,
                 **({"ro": gnss_ro if m == win_min else None} if gnss_ro is not None else {}),
+                **({"composite": comp_slots[i]} if comp_slots is not None else {}),
             }
             for i, m in enumerate(slot_mins)
         }
@@ -1559,6 +1591,8 @@ def run_phase_da(
             w_abi_wv=float(w1["w_abi_wv"]),
             w_glm=0.0,
             **({"w_ro": float(w1.get("w_ro", 0.0))} if gnss_ro is not None else {}),
+            **({"w_composite": float(w1.get("w_composite", 0.0)),
+                "w_composite_clear": float(w1.get("w_composite_clear", 0.0))} if comp_slots is not None else {}),
             max_step_rms=float(s1_cfg["max_step_rms"]),
             init_step_scale=float(s1_cfg.get("init_step_scale", 0.07)),
             obs_norm=norm_s1,
@@ -1641,6 +1675,7 @@ def run_phase_da(
             if m == win_min else None,
             "abi": abi_obs if m == win_min else None,
             **({"ro": gnss_ro if m == win_min else None} if gnss_ro is not None else {}),
+            **({"composite": comp_slots[i]} if comp_slots is not None else {}),
         }
         for i, m in enumerate(slot_mins)
     }
@@ -1664,6 +1699,8 @@ def run_phase_da(
         w_abi_wv=float(w2["w_abi_wv"]),
         w_glm=float(w2["w_glm"]),
         **({"w_ro": float(w2.get("w_ro", 0.0))} if gnss_ro is not None else {}),
+        **({"w_composite": float(w2.get("w_composite", 0.0)),
+            "w_composite_clear": float(w2.get("w_composite_clear", 0.0))} if comp_slots is not None else {}),
         pos_z_mult=float(w2["pos_z_mult"]),
         neg_z_mult=float(w2["neg_z_mult"]),
         max_step_rms=float(s2_cfg["max_step_rms"]),
@@ -1753,6 +1790,7 @@ def run_phase_da(
         **({"gnss_ro": dict(gnss_ro.counts) if gnss_ro is not None else {"assimilated": 0}}
            if bool(o_cfg.get("gnss_ro", False)) else {}),
         **({"obs_sources": rda_sources.chosen(aux_obs_root, o_cfg)} if rda_sources.sources(o_cfg) else {}),
+        **({"composite_dbz": comp_counts} if bool(o_cfg.get("composite_dbz", False)) else {}),
         **({"satellites": {**sat_terms, **({"fci_wv_proxy": fci} if fci else {})}}
            if "mtg" in f"{sat_terms['wv']}{sat_terms['lightning']}" else {}),
         "gpu_id": int(gpu_id),
@@ -2099,7 +2137,7 @@ def _run_full_cycle_locked(
         "include_raob": bool(cfg["observations"].get("include_raob", False)),
         "include_acars": bool(cfg["observations"].get("include_acars", False)),
         **({"wis2_upper_air": da_rec["wis2_upper_air"]} if da_rec.get("wis2_upper_air") else {}),
-        **({k: da_rec[k] for k in ("gnss_ro", "obs_sources") if k in da_rec}),
+        **({k: da_rec[k] for k in ("gnss_ro", "obs_sources", "composite_dbz") if k in da_rec}),
         "include_mrms": False,
         "degraded": degraded,
         "wengert_hits": da_rec["wengert_hits"],

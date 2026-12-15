@@ -249,7 +249,24 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   before (so with both builders' files in one directory they take
   PrepBUFR's; keep one builder per directory there). Upstream's recipes
   still refuse `include_raob`/`include_acars`, and no CONUS recipe
-  reads either builder's new files. The mesh receipt
+  reads either builder's new files.
+  Radar outside the United States comes from 2-D composites:
+  `woof rda build-composite --t0 ... --area ... [--source auto|opera|norway|uk]`
+  writes `composite_dbz_<source>_<t0>.npz` (5-minute slots, a lat/lon
+  grid, dBZ, no-echo and coverage masks) from `bkr/precipradar`: the
+  OPERA maximum-reflectivity composite (2025-01 to 2026-11-11; its store
+  merges nodata and undetect, so no echo is rebuilt from a 24 h
+  footprint), the MET Norway Nordic composite and the Met Office UK
+  rain-rate composite (as dBZ through Z = 200 R^1.6, 2 dBZ extra error).
+  FMI and Sweden are refused by name (no usable composite store).
+  `woof rda run --area ... --composite-radar` takes the 2026-12-15
+  any-area recipes (`observations.composite_dbz`; the 2026-12-13 ones
+  stay the defaults), whose stage-2 term compares the engine's TEMPO
+  reflectivity (the NEXRAD Z term's operator and adjoint) as each
+  product defines it (OPERA: column maximum; Nordic and UK: maximum
+  below 3 km) with the composite, Huber at 5 dBZ for echo, the clear-air
+  rule for no echo. `woof rda coverage` names the composites over an
+  area. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
   valid in the window. By default (correct mode) a global background
