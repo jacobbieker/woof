@@ -327,7 +327,7 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   config_convection_scheme=...` on hex's RRFS route; the rest of hrrrv5,
   its init and history stay), meant for meshes coarser than about 8 km;
   hrrrv5 stays every recipe's default except one case: an any-area run
-  with no `--forecast-suite`, a mean cell spacing of 9 km or more and a
+  with no `--forecast-suite`, a cell spacing (5th percentile of the edge lengths, so a refined core vetoes it) of 9 km or more and a
   domain centre within 23.5 degrees of the equator runs `hrrrv5-gf`
   automatically (approved by the user; recorded as
   `run_selections.forecast_suite_auto` in the receipt; `--forecast-suite

@@ -21,8 +21,8 @@ Rows (``model.free_forecast_suite`` plus ``model.free_forecast_convection`` in t
 * ``hrrrv5-ntiedtke``: New Tiedtke (``cu_ntiedtke``, MPAS v8.4.2's).
 
 Automatic choice (any-area runs only, user decision 2026-12-13, "Grell-Freitas default for coarse tropics"): with no
-``--forecast-suite`` and a recipe that names no suite of its own, a mesh whose mean cell spacing is at least
-``COARSE_DX_KM`` (9 km, where convection is not resolved) around a domain centre within ``TROPICS_LAT_DEG`` (23.5
+``--forecast-suite`` and a recipe that names no suite of its own, a mesh whose cell spacing (5th percentile of ``dcEdge``) is at least
+``COARSE_DX_KM`` (9 km, where convection is not resolved; a refined core vetoes it) around a domain centre within ``TROPICS_LAT_DEG`` (23.5
 degrees) of the equator runs ``hrrrv5-gf``.  The receipt's ``run_selections.forecast_suite_auto`` records the
 spacing, the centre and the thresholds.  Every other run keeps hrrrv5 (exact physics mode never switches), and ``--forecast-suite`` always wins.
 """
@@ -52,14 +52,16 @@ AUTO_ROW = "hrrrv5-gf"
 
 
 def mean_cell_spacing_km(grid_nc) -> float:
-    """Mean cell-centre spacing of an MPAS grid file (km): the mean ``dcEdge``, else the hexagon spacing of the
-    mean ``areaCell``."""
+    """Cell-centre spacing of an MPAS grid file (km) for the coarse test: the 5th percentile of ``dcEdge`` (so a
+    refined core inside a coarse background ring counts as refined; on a quasi-uniform mesh it is within about 10%
+    of the mean), else the hexagon spacing of the 5th-percentile ``areaCell``."""
+    import numpy as np
     from netCDF4 import Dataset
 
     with Dataset(str(grid_nc)) as d:
         if "dcEdge" in d.variables:
-            return float(d.variables["dcEdge"][:].mean()) / 1000.0
-        area = float(d.variables["areaCell"][:].mean())
+            return float(np.percentile(np.asarray(d.variables["dcEdge"][:], np.float64), 5.0)) / 1000.0
+        area = float(np.percentile(np.asarray(d.variables["areaCell"][:], np.float64), 5.0))
         return (2.0 * area / 3.0 ** 0.5) ** 0.5 / 1000.0
 
 
@@ -75,7 +77,7 @@ def auto_choice(cfg: Mapping[str, Any], area, grid_nc) -> Optional[Dict[str, Any
     lat = float(area.center_lat)
     if dx < COARSE_DX_KM or abs(lat) > TROPICS_LAT_DEG:
         return None
-    return {"name": AUTO_ROW, "mean_dx_km": round(dx, 3), "center_lat": lat, "min_dx_km": COARSE_DX_KM,
+    return {"name": AUTO_ROW, "dx_km": round(dx, 3), "center_lat": lat, "min_dx_km": COARSE_DX_KM,
             "max_abs_lat": TROPICS_LAT_DEG,
             "reason": f"coarse tropical mesh (mean spacing {dx:.1f} km >= {COARSE_DX_KM:g} km, centre latitude "
                       f"{lat:g} within {TROPICS_LAT_DEG:g} deg): Grell-Freitas cumulus (user decision 2026-12-13)"}

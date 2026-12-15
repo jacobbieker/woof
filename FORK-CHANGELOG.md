@@ -17,7 +17,7 @@ releases and is kept as upstream wrote it.
   recorded in the cycle receipt, and leave every recipe's default (and `CONFIG_SHA256SUMS.json`) unchanged.
   DEFAULT CHANGE, approved by the user (rda-anywhere decisions, 2026-12-13: "Grell-Freitas default for coarse
   tropics, Tiedtke also supported"): in the any-area 4dvar path, with no `--forecast-suite` and a recipe that names
-  no suite or convection scheme, a mesh with mean cell spacing >= 9 km and domain centre |lat| <= 23.5 degrees
+  no suite or convection scheme, a mesh with cell spacing (5th percentile of dcEdge) >= 9 km and domain centre |lat| <= 23.5 degrees
   runs the free forecast and spin-up with Grell-Freitas (`hrrrv5-gf`). The receipt's `run_selections` carries
   `forecast_suite_auto` (spacing, centre, thresholds, reason). CONUS, finer or extratropical meshes and
   `--forecast-suite` and `--physics-mode exact` runs are unchanged (`--forecast-suite hrrrv5` keeps the old no-cumulus forecast).

@@ -278,7 +278,7 @@ def test_auto_choice_thresholds(tmp_path, dx, lat, expect):
     got = forecast_suite.auto_choice(_CFG, _area(lat), _grid(tmp_path / "g.nc", dx))
     assert (got is not None) == expect
     if expect:
-        assert got["name"] == "hrrrv5-gf" and got["mean_dx_km"] == pytest.approx(dx) and got["center_lat"] == lat
+        assert got["name"] == "hrrrv5-gf" and got["dx_km"] == pytest.approx(dx) and got["center_lat"] == lat
         assert "Grell-Freitas" in got["reason"]
 
 
@@ -298,3 +298,11 @@ def test_auto_choice_falls_back_to_the_hexagon_spacing_of_areaCell(tmp_path):
         ds.createDimension("nCells", 3)
         ds.createVariable("areaCell", "f8", ("nCells",))[:] = np.full(3, dx * dx * 3 ** 0.5 / 2)
     assert forecast_suite.mean_cell_spacing_km(p) == pytest.approx(12.0)
+
+
+def test_a_refined_core_in_a_coarse_ring_vetoes_the_automatic_choice(tmp_path):
+    p = tmp_path / "g.nc"
+    with nc.Dataset(str(p), "w") as ds:
+        ds.createDimension("nEdges", 100)
+        ds.createVariable("dcEdge", "f8", ("nEdges",))[:] = np.r_[np.full(10, 3000.0), np.full(90, 24000.0)]
+    assert forecast_suite.auto_choice(_CFG, _area(10.0), p) is None
