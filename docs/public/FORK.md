@@ -1612,7 +1612,19 @@ model seconds, the way the ignition lines are written. A line stops spread on
 its fire-grid nodes and breaches per node, deterministically: by Wilson's
 (1988) firebreak model or by the Andrews & Rothermel (1982) intensity limits
 for hand crews and equipment. Treatments swap the fuel category. Burnouts
-fire the fire side of a line. Heat release and smoke fall with the burning,
+fire the fire side of a line. Aerial drops set a coverage level (gallons per
+100 ft^2): long-term retardant scales the spread rate by the share of the fuel
+model's required coverage and is a breachable barrier at full coverage; water,
+foam and gel wet the fuel through WRF's moisture damping and dry over time.
+Line-building resources (crews, engines, dozers) arrive at a time and build a
+line from an anchor at NWCG production rates for the fuel and slope at the
+build head; they pause under long flames and stop when overrun.
+`woof fire-whatif scenarios.toml` runs a baseline and each scenario (a plan
+file or an inline plan, optionally checked against a resource budget) as
+independent runs of `fire-ideal` or `go`, and compares them with the
+baseline in `whatif.json` and `whatif.nc`: burnt area over time, area saved,
+arrival-time delay, heat release, smoke, and line nodes held or breached.
+Runs with a plan write `FIRE_SUPP_MASK` and `FIRE_SUPP_BREACH_T` to history. Heat release and smoke fall with the burning,
 so the coupled plume responds. No level-set kernel changes. With no plan,
 results are byte-identical; exact mode refuses a plan. Details:
 [docs/fire-suppression.md](../fire-suppression.md).
