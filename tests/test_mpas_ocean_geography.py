@@ -90,10 +90,10 @@ def test_slope_leaves_a_flat_plain_alone():
 def test_rrs_is_mpas_tools_law():
     lat = np.array([0.0, 30.0, 45.0, 90.0, -90.0])
     got = geo.rrs_spacing(lat, 30.0, 6.0)
-    gamma = (6.0 / 30.0) ** 4
-    want = 6.0 / ((1 - gamma) * np.sin(np.radians(np.abs(lat))) ** 4 + gamma) ** 0.25
-    np.testing.assert_array_equal(got, want)
-    assert got[0] == pytest.approx(30.0) and got[3] == pytest.approx(6.0)
+    # by hand at 45: gamma = 0.2^4 = 0.0016, sin^4 = 0.25, density = 0.9984 * 0.25 + 0.0016 = 0.2512
+    assert got[2] == pytest.approx(6.0 / 0.2512 ** 0.25, rel=1e-14)
+    assert got[0] == pytest.approx(30.0) and got[3] == pytest.approx(6.0) and got[4] == got[3]
+    assert np.all(np.diff(got[:4]) < 0)
 
 
 def test_rrs_source_is_clipped_and_zonal():
@@ -278,8 +278,11 @@ def test_shipped_transects_load():
 def test_transect_cells_are_a_connected_chain(sphere):
     lat, lon = _lat_lon_deg(sphere)
     t = geo.Transect("t", "passage", ((float(lat[3]), float(lon[3])), (float(lat[3]) + 40.0, float(lon[3]) + 30.0)))
-    cells = geo.transect_cells(sphere, t, sphere_radius_km=dens.EARTH_RADIUS_KM)
+    cells = geo.transect_cells(sphere, t, one_based=False)
     assert 3 in cells and cells.size >= 3
+    # a mesh in metres (areas in m^2, as a compass mesh stores them) samples the same cells
+    metres = dict(sphere, areaCell=np.asarray(sphere["areaCell"]) * 6371229.0 ** 2)
+    np.testing.assert_array_equal(geo.transect_cells(metres, t, one_based=False), cells)
     keep = np.zeros(lat.size, bool)
     keep[cells] = True
     labels = geo.wet_components(sphere, keep, one_based=False)
@@ -451,3 +454,44 @@ def test_real_geometry_qu240_cull_passages_and_lake_at_rest(tmp_path):
     assert np.isfinite(got["normalVelocity"]).all()
     assert np.abs(got["normalVelocity"][-1]).max() < 1e-10
     assert np.abs(got["ssh"][-1]).max() < 1e-10
+
+
+def test_a_widened_ring_opens_at_the_minimum_depth_only(sphere):
+    depth = _belt_depth(sphere, half_width=60.0)          # land up to 60 degrees: the ring is poleward of 43
+    cut = geo.Transect("polar", "passage", ((50.0, 10.0), (70.0, 10.0)), depth_m=250.0)
+    cull = geo.ocean_cull_mask(sphere, depth, transects=[cut], seed=(80.0, 0.0), one_based=False)
+    own = geo.transect_cells(sphere, cut, one_based=False)
+    ring = np.setdiff1d(cull.passage_cells, own)
+    assert ring.size > 0
+    assert np.all(cull.passage_min_depth[own[cull.keep[own]]] == 250.0)
+    assert np.all(cull.passage_min_depth[ring] == 15.0)
+    narrow = geo.ocean_cull_mask(sphere, depth, transects=[cut], seed=(80.0, 0.0), widen_poleward_deg=None,
+                                 one_based=False)
+    assert narrow.passage_cells.size < cull.passage_cells.size
+
+
+def test_an_open_passage_wins_over_a_blockage(sphere):
+    depth = _belt_depth(sphere)
+    line = ((-30.0, 10.0), (30.0, 10.0))
+    both = geo.ocean_cull_mask(sphere, depth, transects=[geo.Transect("b", "blockage", line),
+                                                         geo.Transect("p", "passage", line)],
+                               seed=(60.0, 0.0), widen_poleward_deg=None, one_based=False)
+    assert both.dropped_components == 0
+
+
+def test_the_init_with_its_own_cell_means_is_unchanged(sphere):
+    from woof.hex.mpas_ocean import global_init_v842 as gi
+    geom = gi.CellGeometry.from_arrays(sphere, one_based=False)
+    b = Bathymetry(lat=np.linspace(-89.5, 89.5, 180), lon=np.linspace(-179.5, 179.5, 360),
+                   elevation=np.full((180, 360), -3000.0, np.float32))
+    analysis = gi.Analysis(lat=np.array([-90.0, 90.0]), lon=np.array([-180.0, 180.0]), depth=np.array([0.0, 6000.0]),
+                           temperature=np.full((2, 2, 2), 10.0, np.float32),
+                           salinity=np.full((2, 2, 2), 35.0, np.float32), temperature_kind="potential")
+    plain = gi.build(geom, b, analysis)
+    given = gi.build(geom, b, analysis, bottom_depth_observed=plain["bottomDepthObserved"])
+    for name in ("bottomDepth", "maxLevelCell", "layerThickness", "temperature", "salinity"):
+        np.testing.assert_array_equal(given[name], plain[name])
+    deeper = gi.build(geom, b, analysis, bottom_depth_observed=np.full(geom.n_cells, 4000.0))
+    assert np.all(deeper["bottomDepth"] >= 4000.0)
+    with pytest.raises(ValueError, match="cells"):
+        gi.build(geom, b, analysis, bottom_depth_observed=np.ones(3))

@@ -80,6 +80,8 @@ DEFAULT_SAFETY = 0.5                  # fraction of a raw CFL limit to suggest
 DEFAULT_BTR_LOOP_FACTOR = 2           # v8.4.2 config_btr_subcycle_loop_factor default
 SPLIT_IMPLICIT_DX_KM = 2.0
 SPLIT_IMPLICIT_DEPTH_M = 1000.0
+#: A coast or slope analysis beyond this many points is refused (about 2 GB of float64 temporaries).
+MAX_WORKING_CELLS = 40_000_000
 
 
 class GeographyRefusal(dens.DensityRefusal):
@@ -134,6 +136,10 @@ def working_grid(bathymetry, *, target_km: float,
     step_km = abs(float(np.median(np.diff(lat)))) * dens.KM_PER_DEG
     block = max(1, int(math.floor(target_km / max(step_km, 1e-9))))
     block = min(block, lat.size // 2, lon.size // 2) or 1
+    cells = (lat.size // block) * (lon.size // block)
+    if cells > MAX_WORKING_CELLS:
+        raise GeographyRefusal(f"the working grid would hold {cells:,} points (> {MAX_WORKING_CELLS:,}): give a "
+                               "region (W,S,E,N) or a coarser working_km")
     blat, blon, tot, wet_w, wet_sum = _block_mean(lat, lon, elevation, block)
     with np.errstate(invalid="ignore", divide="ignore"):
         depth = np.where(wet_w > 0, -wet_sum / np.where(wet_w > 0, wet_w, 1.0), np.nan)
@@ -248,7 +254,7 @@ def rossby_source(*, fine_km: float, coarse_km: float, method: str = "rrs",
         west, south, east, north = region or (-180.0, -dens.MAX_ABS_LAT, 180.0, dens.MAX_ABS_LAT)
         step = max(0.05, min(1.0, 0.25 * fine_km / dens.KM_PER_DEG))
         lat = np.arange(south, north + 0.5 * step, step)
-        lon = np.arange(west, east + 0.5 * step, step)
+        lon = np.arange(west, east + 0.5, 1.0)          # zonal: the columns only need to cover the region
         width = rrs_spacing(lat, eq_km or coarse_km, pole_km or fine_km)
         spacing = np.broadcast_to(np.clip(width, fine_km, coarse_km)[:, None], (lat.size, lon.size)).copy()
         origin = {"builder": "rossby_radius", "method": "rrs", "eq_km": eq_km or coarse_km,
@@ -380,6 +386,7 @@ def triangle_quality(mesh: Mapping, *, one_based: bool = True) -> np.ndarray:
     (1 for equilateral, 0 for degenerate; chords on the unit sphere). NaN where a cell is missing."""
     cov = _index0(mesh, "cellsOnVertex", one_based)
     xyz = _cart(mesh, "Cell")
+    cov = np.where(cov < xyz.shape[0], cov, -1)
     ok = np.all(cov >= 0, axis=1)
     p = xyz[np.where(cov >= 0, cov, 0)]
     a = p[:, 1] - p[:, 0]
@@ -394,11 +401,13 @@ def triangle_quality(mesh: Mapping, *, one_based: bool = True) -> np.ndarray:
 
 def edge_orthogonality(mesh: Mapping, *, one_based: bool = True) -> np.ndarray:
     """Per interior edge ``|cos|`` of the angle between its cell-centre chord and its vertex chord."""
-    coe = _index0(mesh, "cellsOnEdge", one_based)
-    voe = _index0(mesh, "verticesOnEdge", one_based)
-    ok = np.all(coe >= 0, axis=1) & np.all(voe >= 0, axis=1)
     c = _cart(mesh, "Cell")
     v = _cart(mesh, "Vertex")
+    coe = _index0(mesh, "cellsOnEdge", one_based)
+    voe = _index0(mesh, "verticesOnEdge", one_based)
+    coe = np.where(coe < c.shape[0], coe, -1)
+    voe = np.where(voe < v.shape[0], voe, -1)
+    ok = np.all(coe >= 0, axis=1) & np.all(voe >= 0, axis=1)
     dc = c[np.maximum(coe[:, 1], 0)] - c[np.maximum(coe[:, 0], 0)]
     dv = v[np.maximum(voe[:, 1], 0)] - v[np.maximum(voe[:, 0], 0)]
     with np.errstate(invalid="ignore", divide="ignore"):
@@ -408,7 +417,9 @@ def edge_orthogonality(mesh: Mapping, *, one_based: bool = True) -> np.ndarray:
 
 def neighbour_ratio(mesh: Mapping, *, keep: np.ndarray | None = None, one_based: bool = True) -> np.ndarray:
     """Per edge between two (kept) cells, ``max(s1/s2, s2/s1)`` with ``s = sqrt(areaCell)``."""
+    n = np.asarray(mesh["areaCell"]).shape[0]
     coe = _index0(mesh, "cellsOnEdge", one_based)
+    coe = np.where(coe < n, coe, -1)
     ok = np.all(coe >= 0, axis=1)
     if keep is not None:
         keep = np.asarray(keep, bool)
@@ -462,9 +473,11 @@ def mesh_quality(mesh: Mapping, *, keep: np.ndarray | None = None,
     keep = np.ones(n_cells, bool) if keep is None else np.asarray(keep, bool)
     tq = triangle_quality(mesh, one_based=one_based)
     cov = _index0(mesh, "cellsOnVertex", one_based)
+    cov = np.where(cov < n_cells, cov, -1)
     tq = np.where(np.all(cov >= 0, axis=1) & np.all(keep[np.maximum(cov, 0)], axis=1), tq, np.nan)
     orth = edge_orthogonality(mesh, one_based=one_based)
     coe = _index0(mesh, "cellsOnEdge", one_based)
+    coe = np.where(coe < n_cells, coe, -1)
     orth = np.where(np.all(coe >= 0, axis=1) & np.all(keep[np.maximum(coe, 0)], axis=1), orth, np.nan)
     ratio = neighbour_ratio(mesh, keep=keep, one_based=one_based)
     count = ocean_neighbour_count(mesh, keep, one_based=one_based)
@@ -529,6 +542,9 @@ def cfl_report(mesh: Mapping, bottom_depth, *, keep: np.ndarray | None = None, s
     internal = np.where(used & (depth > 0), dc / float(c_internal), np.inf)
 
     def binding(limit):
+        if not np.isfinite(limit).any():
+            return {"limit_s": float("inf"), "edge": -1, "cell": -1, "lat": float("nan"),
+                    "lon": float("nan"), "dcEdge_km": float("nan"), "depth_m": 0.0}
         e = int(np.argmin(limit))
         c = int(coe[e, 0] if have[e, 0] else coe[e, 1])
         lat = float(np.degrees(np.asarray(mesh["latCell"], np.float64)[c]))
@@ -583,6 +599,9 @@ def cfl_from_file(path, *, depth_m: float | None = None, **options) -> dict[str,
         stored = float(attributes.get("sphere_radius", 0.0) or 0.0)
         # a unit-sphere grid (x1.*.grid.nc) holds dcEdge in radians: scale to the MPAS sphere
         radius = MPAS_SPHERE_RADIUS_M if sphere and 0.0 < stored < 2.0 else 1.0
+        if radius == 1.0 and float(np.max(v["dcEdge"])) < 10.0:
+            raise GeographyRefusal(f"{path}: dcEdge is at most {float(np.max(v['dcEdge']))} but the file gives no "
+                                   "unit-sphere radius; pass sphere_radius")
     options["sphere_radius"] = radius
     keep = None
     if "maxLevelCell" in v:
@@ -671,18 +690,24 @@ def _cell_tree(mesh: Mapping):
     return cKDTree(_cart(mesh, "Cell"))
 
 
-def _step_km(mesh: Mapping, sphere_radius_km: float) -> float:
-    area = np.asarray(mesh["areaCell"], np.float64)
-    return 0.1 * math.sqrt(float(area.min())) * sphere_radius_km
+def _step_km(mesh: Mapping, one_based: bool = True, sphere_radius_km: float = EARTH_RADIUS_KM) -> float:
+    """A tenth of the closest pair of neighbouring cell centres (from their positions, so the mesh's
+    length and area units do not matter)."""
+    xyz = _cart(mesh, "Cell")
+    coc = _index0(mesh, "cellsOnCell", one_based)
+    ok = (coc >= 0) & (coc < xyz.shape[0])
+    d = np.linalg.norm(xyz[:, None, :] - xyz[np.where(ok, coc, 0)], axis=-1)
+    chord = float(np.min(np.where(ok & (d > 0), d, np.inf)))
+    return 0.1 * 2.0 * math.asin(min(chord / 2.0, 1.0)) * sphere_radius_km
 
 
 def transect_cells(mesh: Mapping, transect: Transect, *, step_km: float | None = None,
-                   sphere_radius_km: float = EARTH_RADIUS_KM, tree=None) -> np.ndarray:
+                   sphere_radius_km: float = EARTH_RADIUS_KM, tree=None, one_based: bool = True) -> np.ndarray:
     """The cells (0-based, sorted) a transect crosses: dense samples, each in its nearest generator's
-    cell (an MPAS cell is its generator's Voronoi region). ``areaCell`` scaled by
-    ``sphere_radius_km`` gives the sampling step, a tenth of the smallest cell."""
+    cell (an MPAS cell is its generator's Voronoi region), every tenth of the closest pair of cell
+    centres."""
     tree = tree or _cell_tree(mesh)
-    pts = _densify(transect.points, step_km or _step_km(mesh, sphere_radius_km))
+    pts = _densify(transect.points, step_km or _step_km(mesh, one_based, sphere_radius_km))
     _, idx = tree.query(pts, k=1)
     return np.unique(idx)
 
@@ -739,18 +764,13 @@ def wet_components(mesh: Mapping, wet: np.ndarray, *, one_based: bool = True) ->
     link = valid & wet[:, None] & wet[np.where(valid, coc, 0)]
     graph = coo_matrix((np.ones(int(link.sum()), np.int8), (rows[link], coc[link])), shape=(n, n))
     _, labels = connected_components(graph, directed=False)
-    labels = np.where(wet, labels, -1)
-    # renumber by first appearance
     out = np.full(n, -1, np.int64)
-    first: dict[int, int] = {}
-    for c in np.flatnonzero(wet):
-        lab = int(labels[c])
-        if lab not in first:
-            first[lab] = len(first)
-    if first:
+    if wet.any():
+        # renumber by each component's lowest cell
+        uniq, first = np.unique(labels[wet], return_index=True)
+        order = np.argsort(first, kind="stable")
         lut = np.full(int(labels.max()) + 1, -1, np.int64)
-        for k, v in first.items():
-            lut[k] = v
+        lut[uniq[order]] = np.arange(uniq.size)
         out[wet] = lut[labels[wet]]
     return out
 
@@ -765,7 +785,8 @@ def ocean_cull_mask(mesh: Mapping, bottom_depth_observed, *, minimum_depth: floa
     1. Wet: ``bottom_depth_observed > minimum_depth`` (m; NaN is land).
     2. Blockage cells are made land, then passage cells are made ocean (an open passage wins where
        both cross a cell), widened by one ring of neighbours poleward of ``widen_poleward_deg``
-       (compass's ``widen_transect_edge_masks``; None: never).
+       (compass's ``widen_transect_edge_masks``; None: never). A passage's own cells take its
+       ``depth_m`` as their minimum depth, the ring ``minimum_depth`` only.
     3. A flood fill over ``cellsOnCell`` keeps the component holding ``seed`` (``(lat, lon)``,
        default: the largest component, ties to the lowest cell) and every component holding a
        declared basin ``(name, lat, lon)`` (as the Caspian is); a declared basin on land is refused.
@@ -781,20 +802,25 @@ def ocean_cull_mask(mesh: Mapping, bottom_depth_observed, *, minimum_depth: floa
     blockage = np.zeros(n, bool)
     min_depth = np.zeros(n)
     record = []
-    step = _step_km(mesh, sphere_radius_km)
+    step = _step_km(mesh, one_based, sphere_radius_km)
     for t in transects:
         cells = transect_cells(mesh, t, step_km=step, tree=tree)
-        if t.kind == "passage" and widen_poleward_deg is not None:
+        if t.kind == "blockage":
+            blockage[cells] = True
+            record.append({"name": t.name, "kind": t.kind, "cells": int(cells.size)})
+            continue
+        ring = np.zeros(0, np.int64)
+        if widen_poleward_deg is not None:
             polar = cells[np.abs(lat_cell[cells]) > widen_poleward_deg]
             if polar.size:
-                ring = coc[polar][valid[polar]]
-                cells = np.union1d(cells, ring)
-        target = passage if t.kind == "passage" else blockage
-        target[cells] = True
-        if t.kind == "passage":
-            floor = max(float(minimum_depth), t.depth_m or 0.0)
-            min_depth[cells] = np.maximum(min_depth[cells], floor)
-        record.append({"name": t.name, "kind": t.kind, "cells": int(cells.size)})
+                ring = np.setdiff1d(coc[polar][valid[polar]], cells)
+        # the transect's own cells take its depth; the widening ring is opened at the minimum depth only
+        passage[cells] = True
+        passage[ring] = True
+        floor = max(float(minimum_depth), t.depth_m or 0.0)
+        min_depth[cells] = np.maximum(min_depth[cells], floor)
+        min_depth[ring] = np.maximum(min_depth[ring], float(minimum_depth))
+        record.append({"name": t.name, "kind": t.kind, "cells": int(cells.size), "ring_cells": int(ring.size)})
     wet &= ~blockage
     wet |= passage
     labels = wet_components(mesh, wet, one_based=one_based)
@@ -834,8 +860,6 @@ def passage_depths(mesh: Mapping, cull: OceanCull, bottom_depth_observed, bathym
     a passage cell's depth is the deepest of: its cell mean, the deepest sample of any passage inside
     it (where the thalweg crosses the transect), and the passage's declared minimum. Returns the new
     depths and a report (cells changed, the largest deepening)."""
-    from woof.hex.mpas_ocean.global_init_v842 import _nearest_index
-
     out = np.array(bottom_depth_observed, np.float64).reshape(-1).copy()
     before = out.copy()
     tree = _cell_tree(mesh)
@@ -849,7 +873,8 @@ def passage_depths(mesh: Mapping, cull: OceanCull, bottom_depth_observed, bathym
         _, cells = tree.query(pts, k=1)
         p_lat = np.degrees(np.arcsin(np.clip(pts[:, 2], -1, 1)))
         p_lon = np.degrees(np.arctan2(pts[:, 1], pts[:, 0]))
-        elev = np.asarray(bathymetry.elevation)[_nearest_index(lat, p_lat), _nearest_index(lon, p_lon)]
+        p_lon = lon[0] + np.mod(p_lon - lon[0], 360.0)          # into the axis' own convention
+        elev = np.asarray(bathymetry.elevation)[dens._nearest_index(lat, p_lat), dens._nearest_index(lon, p_lon)]
         sample = np.where(elev < 0, -np.asarray(elev, np.float64), 0.0)
         mine = np.isin(cells, cull.passage_cells)
         deepest = np.zeros(out.size)
@@ -879,6 +904,7 @@ def smooth_rx0(bottom_depth, mesh: Mapping, keep: np.ndarray, *, rx0_max: float 
                one_based: bool = True) -> tuple[np.ndarray, dict[str, Any]]:
     """Bathymetry with ``rx0 <= rx0_max`` on every edge between two kept cells.
 
+    An edge between two ``protect``-ed cells is exempt (a passage keeps its thalweg profile).
     Jacobi sweeps (deterministic, order-free) on two monotone quantities: each cell's depth only
     falls (except to meet its floor) and its floor only rises.  ``protect``-ed cells (a passage's thalweg) are floored at their
     own depth.  On a steep edge the deep cell is raised to ``max(H_shallow (1 + r) / (1 - r), floor)``,
@@ -896,6 +922,7 @@ def smooth_rx0(bottom_depth, mesh: Mapping, keep: np.ndarray, *, rx0_max: float 
     ok = np.all((coe >= 0) & (coe < keep.size), axis=1)
     coe = coe[ok]
     both = keep[coe[:, 0]] & keep[coe[:, 1]]
+    both &= ~(protect[coe[:, 0]] & protect[coe[:, 1]])
     c1, c2 = coe[both, 0], coe[both, 1]
     if np.any(~np.isfinite(h[keep]) | (h[keep] <= 0)):
         raise GeographyRefusal("smooth_rx0: every kept cell needs a positive finite depth")
@@ -914,10 +941,6 @@ def smooth_rx0(bottom_depth, mesh: Mapping, keep: np.ndarray, *, rx0_max: float 
         shallow = np.where(a >= b, c2, c1)[steep]
         target = h[shallow] * up
         binds = floor[deep] > target
-        if np.any(binds & protect[shallow]):
-            k = int(np.flatnonzero(binds & protect[shallow])[0])
-            raise GeographyRefusal(f"smooth_rx0: protected cells {int(deep[k])} and {int(shallow[k])} are "
-                                   f"steeper than rx0 {r} with each other; relax rx0_max or a passage depth")
         new = h.copy()
         np.minimum.at(new, deep, np.maximum(target, floor[deep]))
         new_floor = floor.copy()

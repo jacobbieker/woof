@@ -75,8 +75,9 @@ def add_ocean_parser(commands) -> None:
                          help="refine the straits of a table (no value: the shipped table)")
     density.add_argument("--strait", action="append", default=None, help="only this strait (repeatable)")
     density.add_argument("--n-across", type=int, default=3, help="cells across a strait (>= 3; critical: >= 1)")
-    density.add_argument("--critical-n-across", type=int, default=None,
-                         help="cells across a declared critical passage (default --n-across)")
+    density.add_argument("--critical-n-across", type=int, default=1,
+                         help="cells across a declared critical passage (default 1; Bosporus, Dardanelles, "
+                              "Kerch in the shipped table)")
     density.add_argument("--max-raster-cells", type=int, default=None)
     density.set_defaults(handler=_density)
 
@@ -91,6 +92,14 @@ def _run(args) -> int:
 
 
 def _cfl(args) -> int:
+    from woof.hex.density import DensityRefusal
+    try:
+        return _cfl_body(args)
+    except DensityRefusal as error:
+        raise SystemExit(f"woof hex ocean: {error}") from None
+
+
+def _cfl_body(args) -> int:
     import json
 
     from woof.hex.mpas_ocean import geography
@@ -101,6 +110,14 @@ def _cfl(args) -> int:
 
 
 def _quality(args) -> int:
+    from woof.hex.density import DensityRefusal
+    try:
+        return _quality_body(args)
+    except DensityRefusal as error:
+        raise SystemExit(f"woof hex ocean: {error}") from None
+
+
+def _quality_body(args) -> int:
     import json
 
     from woof.hex.mpas_ocean import geography, stream_io_v842
@@ -114,6 +131,14 @@ def _quality(args) -> int:
 
 
 def _density(args) -> int:
+    from woof.hex.density import DensityRefusal
+    try:
+        return _density_body(args)
+    except DensityRefusal as error:
+        raise SystemExit(f"woof hex ocean: {error}") from None
+
+
+def _density_body(args) -> int:
     import json
 
     from woof.hex import density as dens
