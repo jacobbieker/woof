@@ -148,7 +148,7 @@ def main() -> int:
     args = parser.parse_args()
     manifest = json.loads((args.cache / "manifest.json").read_text())
     args.work.mkdir(parents=True, exist_ok=True)
-    cores = len(os.sched_getaffinity(0))
+    cores = len((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1)))
     base = {"host": socket.gethostname(), "cores": cores, "cells": manifest["dimensions"]["nCells"],
             "levels": manifest["dimensions"]["nVertLevels"], "raw_bytes": manifest["raw_bytes"],
             "frame": manifest["frame"]}
