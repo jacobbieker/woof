@@ -65,8 +65,8 @@ def _names(kind: str, cyc: dt.datetime) -> Tuple[str, ...]:
     return (f"gdas.{d}.t{h}z.{NOMADS_NAMES[kind]}", GDEX_MEMBERS[kind].format(d=d, h=h))
 
 
-def _get(url: str, dest: Path, tried: Optional[List[str]] = None) -> bool:
-    """Download ``url`` to ``dest``; on failure, says so on stderr with the reason and adds it to ``tried``."""
+def _get(url: str, dest: Path, why: Optional[List[str]] = None) -> bool:
+    """Download ``url`` to ``dest``; on failure, says so on stderr with the reason and adds the reason to ``why``."""
     tmp = dest.with_suffix(dest.suffix + ".part")
     try:
         with urllib.request.urlopen(url, timeout=TIMEOUT_S) as r, open(tmp, "wb") as f:
@@ -77,10 +77,10 @@ def _get(url: str, dest: Path, tried: Optional[List[str]] = None) -> bool:
                 f.write(b)
     except (urllib.error.URLError, OSError, TimeoutError) as exc:
         tmp.unlink(missing_ok=True)
-        why = f"{url}: {type(exc).__name__}: {exc}"
-        print(f"build-prepbufr: could not fetch {dest.name} from {why}", file=sys.stderr, flush=True)
-        if tried is not None:
-            tried.append(why)
+        reason = f"{type(exc).__name__}: {exc}"
+        print(f"build-prepbufr: could not fetch {dest.name} from {url}: {reason}", file=sys.stderr, flush=True)
+        if why is not None:
+            why.append(reason)
         return False
     tmp.replace(dest)
     return True
@@ -102,18 +102,24 @@ def fetch(kind: str, cyc: dt.datetime, cache_dir: Path, raw_dir: Optional[Path] 
     for src in sources:
         if src == "nomads":
             url = NOMADS.format(d=d, h=h, name=NOMADS_NAMES[kind])
-            if _get(url, dest, tried):
+            why: List[str] = []
+            if _get(url, dest, why):
                 return dest
+            tried.append(f"{src} {url}" + (f": {why[0]}" if why else ""))
             continue
         elif src == "nodd":
             url = NODD.format(d=d, h=h, name=NOMADS_NAMES[kind])
-            if _get(url, dest, tried):
+            why = []
+            if _get(url, dest, why):
                 return dest
+            tried.append(f"{src} {url}" + (f": {why[0]}" if why else ""))
             continue
         elif src == "gdex":
             url = GDEX[kind].format(y=f"{cyc:%Y}", d=d)
             tar = cache_dir / Path(url).name
-            if not tar.is_file() and not _get(url, tar, tried):
+            why = []
+            if not tar.is_file() and not _get(url, tar, why):
+                tried.append(f"{src} {url}" + (f": {why[0]}" if why else ""))
                 continue
             try:
                 with tarfile.open(tar, "r:gz") as tf:

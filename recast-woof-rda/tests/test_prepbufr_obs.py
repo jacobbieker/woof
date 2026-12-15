@@ -134,7 +134,7 @@ def test_build_prepbufr_refuses_by_name_with_no_file(tmp_path):
 def test_fetch_tries_the_sources_in_order(tmp_path):
     seen = []
 
-    def fake_get(url, dest, tried=None):
+    def fake_get(url, dest, why=None):
         seen.append(url)
         if "gdex" in url:
             import tarfile
@@ -168,7 +168,7 @@ def test_fetch_failure_names_the_file_and_reason(tmp_path, capsys):
     tried = []
     with mock.patch.object(P.urllib.request, "urlopen", side_effect=boom):
         assert P.fetch("prepbufr", T0, tmp_path, sources=("gdex",), tried=tried) is None
-    assert len(tried) == 1 and "prepbufr.20261210.nr.tar.gz" in tried[0] and "timed out" in tried[0]
+    assert len(tried) == 1 and "gdex" in tried[0] and "prepbufr.20261210.nr.tar.gz" in tried[0] and "timed out" in tried[0]
     assert "could not fetch prepbufr.20261210.nr.tar.gz" in capsys.readouterr().err
 
 
