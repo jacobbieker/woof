@@ -158,6 +158,7 @@ def test_a_mesh_file_with_an_empty_time_reads_back_and_keeps_its_fixed_variables
     variables, attributes, dims = sio.read_mesh_file(path)
     assert list(variables) == ["areaCell", "cm"] and variables["areaCell"].tolist() == [0.1, 0.2, 0.3]
     assert dims["Time"] == 0 and variables["cm"].tolist() == [0, 1, 2]
+    assert netcdf_bridge.Dataset(path).format == "Cdf5"       # the classic container is kept
 
 
 def test_append_variables_makes_a_dimension_the_file_lacks(tmp_path):

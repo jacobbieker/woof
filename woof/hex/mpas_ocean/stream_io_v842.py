@@ -1068,12 +1068,14 @@ def _load_model(path):
         variables = [(name, var.dtype, var.dimensions, {key: var.getncattr(key) for key in var.attribute_order()})
                      for name, var in src.variables.items()]
         data = {name: src.words(name) for name in src.variables}
-    return dims, attributes, variables, data
+        container = {"Classic": "cdf1", "Offset64": "cdf2", "Cdf5": "cdf5"}.get(src._ds.format)
+    return dims, attributes, variables, data, container
 
 
-def _replay(path, dims, attributes, variables, data) -> "_OutStream":
-    """A stream on ``path`` holding the model's words, open for more records."""
-    stream = _start(path, dims, list(attributes.items()), variables)
+def _replay(path, dims, attributes, variables, data, container=None) -> "_OutStream":
+    """A stream on ``path`` holding the model's words, open for more records, in the container the
+    file had (a classic file stays classic: an HDF5 rewrite of an empty-Time mesh is unreadable)."""
+    stream = _start(path, dims, list(attributes.items()), variables, container=container)
     try:
         unlimited = [size for _, size, flag in dims if flag]
         for t in range(max(unlimited) if unlimited else 0):
@@ -1227,7 +1229,7 @@ def append_variables(path, variables: dict, attributes: dict | None = None) -> N
     """Add ``variables`` (name: (dimension names, array, attributes)) and the global ``attributes`` to an
     existing file (the coupled ocean init's cell map and runoff map); a dimension the file lacks is made
     with the variable's length along it. The file is rewritten with them (the Rust writer does not append)."""
-    dims, attrs, listed, data = _load_model(path)
+    dims, attrs, listed, data, container = _load_model(path)
     known = {name for name, _, _ in dims}
     for name, (dnames, value, var_attrs) in variables.items():
         value = np.asarray(value)
@@ -1238,7 +1240,7 @@ def append_variables(path, variables: dict, attributes: dict | None = None) -> N
         listed.append((name, value.dtype, tuple(dnames), dict(var_attrs or {})))
         data[name] = value
     attrs.update(attributes or {})
-    _replay(path, dims, attrs, listed, data)
+    _replay(path, dims, attrs, listed, data, container)
     finish_outputs(path)
 
 
