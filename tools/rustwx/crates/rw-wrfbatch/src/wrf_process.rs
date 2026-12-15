@@ -7164,6 +7164,8 @@ fn push_precip_type_upp(
         || qs.data.len() < cells
         || t2.data.len() != cells
         || psfc.data.len() != cells
+        || qg.as_ref().is_some_and(|v| v.data.len() < cells)
+        || tsk.as_ref().is_some_and(|v| v.data.len() < cells)
         || profile.as_ref().is_some_and(|(t, p, q, z)| {
             t.shape.len() != 3 || p.shape != t.shape || q.shape != t.shape || z.shape != t.shape || nz < 2
         })

@@ -770,7 +770,7 @@ pub(crate) fn main() -> ExitCode {
                     spec.units,
                     spec.default_threshold,
                     spec.unit_slug,
-                    if matches!(spec.name, "snowfall_win" | "snow10_win" | "snowkuchera_win" | "snow_depth") {
+                    if matches!(spec.name, "snowfall_win" | "snow10_win" | "snowkuchera_win" | "snowcobb_win" | "snow_depth") {
                         rustwx_calc::snow::EXCEEDANCE_MM.iter().map(|v|v.to_string()).collect::<Vec<_>>().join(",")
                     } else { spec.default_threshold.to_string() }
                 );
@@ -1009,7 +1009,7 @@ fn run(args: Args) -> Result<(), String> {
                 jobs.push((product.clone(),400.0));
             }
             let defaults: Vec<f64> = if args.threshold.is_none() && args.thresholds.is_empty()
-                && matches!(args.field.as_str(), "snowfall_win" | "snow10_win" | "snowkuchera_win" | "snow_depth") {
+                && matches!(args.field.as_str(), "snowfall_win" | "snow10_win" | "snowkuchera_win" | "snowcobb_win" | "snow_depth") {
                 rustwx_calc::snow::EXCEEDANCE_MM[1..].to_vec()
             } else { args.thresholds.clone() };
             for extra in defaults { jobs.push((product.clone(), extra)); }

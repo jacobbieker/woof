@@ -439,7 +439,7 @@ fn replay_group_width(file: &WrfFile, method: SnowMethod) -> usize {
 /// and height, each a double-precision volume with its `compute_var` copies.
 const COBB_VOLUMES: u64 = 16;
 
-const COBB_PLANE: &str = "column-cobb-slr-v1";
+const COBB_PLANE: &str = "column-cobb-slr-v1"; // bump when rustwx_calc::cobb::SR_TABLE changes
 
 /// The Cobb and Waldstreicher snow-to-liquid ratio plane of record `ti` of `file`.
 pub fn column_cobb_slr(file: &WrfFile, timeidx: usize, cells: usize) -> Result<Vec<f32>, String> {
