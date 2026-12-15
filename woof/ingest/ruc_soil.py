@@ -1274,6 +1274,11 @@ def preprocess_land_surface_soil(
     from woof.ingest.snow_analysis import apply_snow_analysis
     fields, snow_receipt = apply_snow_analysis(
         fields, context=land_state, landmask=landmask, lake_mask=lake_mask)
+    # Observed sea ice (opt-in, $WOOF_SEA_ICE_ANALYSIS = osisaf | nsidc; woof/ingest/sea_ice_obs.py),
+    # before any scheme rounds or keeps the fraction.
+    from woof.ingest.sea_ice_obs import apply_observed_sea_ice
+    fields, sea_ice_receipt = apply_observed_sea_ice(
+        fields, context=land_state, landmask=landmask, lake_mask=lake_mask)
     deep_receipt = None
     from woof.ingest.deep_soil_donor import has_deep_donor
     if has_deep_donor(soil_layer_contract):
@@ -1317,6 +1322,9 @@ def preprocess_land_surface_soil(
     land_receipt = {**land_receipt, "snow": snow_receipt}
     if cover_receipt.get("analysis") != "off":
         land_receipt = {**land_receipt, "snow_cover": cover_receipt}
+    if sea_ice_receipt.get("analysis") != "off":
+        land_receipt = {**land_receipt, "sea_ice": {**sea_ice_receipt,
+                                                    "fraction_kept": bool(fractional_seaice)}}
     import dataclasses
     return dataclasses.replace(state, land_state=land_receipt)
 

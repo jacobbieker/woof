@@ -3339,7 +3339,7 @@ stays on `woof go`'s fetch route (including `--prepare-only`); upstream
 sends any `[case_data]` table to the declared-inputs route, where a GFS
 download cannot run. A table with any other key routes as upstream's does.
 
-### Observed snow and sea ice at the start (opt-in on hex)
+### Observed snow and sea ice at the start (opt-in)
 
 On the WRF route the SNODAS snow analysis already replaces the forcing's
 snow water and depth over CONUS for every land model, by default
@@ -3367,6 +3367,31 @@ is snow-covered, the forcing's pack is removed. It runs before SNODAS, so
 SNODAS still decides inside CONUS. IMS maps the Northern Hemisphere only
 and is a US Government work (NSIDC G02156). The receipt's `snow_cover`
 block records the file, its digest and the counts.
+
+Observed sea ice at the start is opt-in on both routes, through one reader
+(`woof/ingest/sea_ice_obs.py`, rows in
+`woof/data/surface_obs/sea-ice-sources.v1.toml`):
+
+- **Concentration.** `osisaf` reads the EUMETSAT OSI SAF OSI-401 10 km
+  analysis (CC BY 4.0, with attribution). `nsidc` reads the NOAA/NSIDC
+  25 km climate data record (G02202 v6, then the near-real-time G10016 v4).
+  Both are polar stereographic and use the ellipsoid declared in the file.
+  Each cell takes the mean over its own footprint; when an analysis is
+  missing, the start uses up to 3 earlier days, then keeps the forcing's ice.
+- **WRF route.** `WOOF_SEA_ICE_ANALYSIS=osisaf|nsidc` writes the fraction
+  into SEAICE/XICE on open-sea cells only (lakes keep their own ice). A
+  newly iced cell has its skin temperature capped at 271.4 K. The fraction
+  is then rounded at 0.5, or kept fractional under `fractional_seaice = 1`.
+- **Hex.** `woof hex init --sea-ice-analysis osisaf|nsidc`
+  (`WOOF_HEX_SEA_ICE_ANALYSIS`) rewrites the SEAICE records of a copy of
+  the WPS intermediate before the init reads it; the forcing's own land is
+  left alone. Use `--frac-seaice yes` to keep the fraction.
+- **Thickness.** `WOOF_SEA_ICE_THICKNESS=hemisphere` starts woof's
+  prognostic ice at 1 m in the Arctic and 0.5 m in the Antarctic, in place
+  of the constant initial thickness. A start that carries its own thickness
+  keeps it.
+- **Receipts.** Each opt-in records the analysis files, digests, licence and
+  counts. CS2SMOS and PIOMAS thickness are not used.
 
 ### Applied tooling
 
