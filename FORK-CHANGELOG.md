@@ -7,6 +7,20 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA anywhere A5: `woof rda run --engine 4dvar --area global` runs the single-device global 4D-Var
+  (`native_15km_8gpu_4dvar --gpus <--gpu>`, #1204) from the front door (`woof_rda.global_run`). The mesh and its
+  init come from a `woof hex global ... --stage init` work directory (`--hex-work-dir`) or `--grid-nc`/`--init-nc`
+  (the init must be valid at `--start`), the observations from GDAS prepbufr and GPS-RO BUFR (`--raw-dir`, ingested
+  with `obs_ingest` over T0 +- 3 h) or the ingested `global_*.npz` (`--obs-dir`). Before the launch the window's
+  device memory is estimated (the GFS v17 window estimator's growth, scaled to the measured 120 km run per backend)
+  and a mesh that does not fit is refused by name (rc 5) with its cells and the GiB needed and available. The run
+  writes `global_cycle_receipt.json` (area, mesh, observations, J reduction, device, wall, peak memory of the
+  driver process); `woof rda coverage --area global` now says the global engine runs, what it needs and the memory
+  per mesh. Every regional and fast path is unchanged; the new flags are refused outside `--area global`.
+  Gate (120 km x1.40962, GFS init and GDAS prepbufr + GPS-RO of 2026-12-10 00Z, 195,160 scalars, 30 min, 6
+  iterations, through `--hex-work-dir` and `--raw-dir`): A6000 J -14.1% / -16.1% on two runs (Jo -18.1% / -20.2%;
+  the default atomics are not deterministic), 157 s warm (501 s with a cold NVRTC cache), driver process peak
+  16.7 GiB against the 17.5 GiB estimate. M3 Max (Metal): J -14.3% (Jo -16.8%), 224 s, MLX peak 13.0 GiB against the 13.0 GiB estimate.
 - Earth-2: the managed Earth2Studio environment moves from 0.19.0 to 1.0.0 (`runtime.pinned_version` in
   `woof/authorities/earth2-models.v1.json`). The runners now use the 1.x interfaces: labelled DataArray fields
   and signatures, and `set_rng` for native noise. The runners are `woof/earth2_runner.py`, the two diagnostic
