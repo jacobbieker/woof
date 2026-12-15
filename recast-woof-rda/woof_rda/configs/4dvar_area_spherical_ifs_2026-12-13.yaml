@@ -21,7 +21,7 @@ engine_class: "InnerLoopModel"
 solver_class: "preconditioned_lbfgs"
 sku_profile: "1card_96gb"
 hardware_gates:
-  min_vram_gib: 30.0   # item A6 (2026-12-15): measured peak plus headroom, so 48 GB cards run it
+  min_vram_gib: 80.0
   recommended_vram_gib: 96.0
   require_sm120_sm103_fp32: true
   subprocess_isolation: true

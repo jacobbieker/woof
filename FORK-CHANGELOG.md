@@ -15,9 +15,7 @@ releases and is kept as upstream wrote it.
   are accepted for `gfs` and `era5`), and writes `background_auto.json`. `era5` is a new fork background
   (`SOURCE_ROWS` `era5`, `era5-cds`), admitted by the two any-area recipes, whose lock rows (and the config
   SHA-256 in their cycle receipts) moved. `woof rda coverage --start T [--spinup-hours H]` adds which background `auto` takes and
-  which conventional observations (WIS2 from 2026-10-27, else GDAS PrepBUFR) serve the date. The any-area
-  recipes' `hardware_gates.min_vram_gib` is now 30 GiB (was 80), the measured peak plus headroom, so 48 GB cards
-  run them by default (an admission change; no numeric change).
+  which conventional observations (WIS2 from 2026-10-27, else GDAS PrepBUFR) serve the date.
 - Hex init-source table (`woof/hex/data/init-sources.v1.json`), `ifs-gfs-top` row: it now takes the surface
   geopotential from a `terrain_donor` product, as the `ifs` row does (the cycle's own step-0 `z`, or the 2024-12-03 00Z
   one for a cycle before the 2024-12-02 18Z run, which first published it), selects the pre-2024-11-12 soil records

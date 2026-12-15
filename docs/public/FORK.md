@@ -251,9 +251,7 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   data, `gfs-gdex`, `gfs-rrfs` or `era5-cds`, is accepted), and a date no
   row reaches (before its archive, not posted yet, a lead its cycles do
   not post, or a time in the future), naming each row's reason, and writes its choice to
-  `OUT_DIR/background_auto.json`. The two any-area recipes' VRAM floor
-  (`hardware_gates.min_vram_gib`) is 30 GiB rather than 80, the measured
-  peak plus headroom, so a 48 GB card runs them. `woof rda coverage --area ... --start
+  `OUT_DIR/background_auto.json`. `woof rda coverage --area ... --start
   T [--spinup-hours H]` says which row `auto` takes, why each better one
   was passed over, and which conventional observations serve the date:
   the WIS2 archive from 2026-10-27, GDAS PrepBUFR (`woof rda
