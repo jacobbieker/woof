@@ -279,10 +279,11 @@ def _move(src_arrays, dst_arrays, src_cols, dst_cols, state, **kw):
 @requires_gpu
 @pytest.mark.slow
 def test_g_m2_twenty_random_moves_keep_a_lake_and_a_stratified_ocean_at_rest():
-    """Flat bottom: every member's columns are the same, so a lake at rest must stay exactly at rest
+    """Flat bottom (mid-level, so cell-mean rounding cannot cross a level interface): every member's
+    columns are the same, so a lake at rest must stay exactly at rest
     (zero velocity, a flat ssh within rounding, each level uniform) and conserve to 1e-14 per move."""
     base = _graded()
-    master = _master(lambda la, lo: np.full_like(la, 4000.0))
+    master = _master(lambda la, lo: np.full_like(la, 3750.0))
     rng = np.random.default_rng(2026)
     arrays = base
     cols = _member(arrays, master)

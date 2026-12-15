@@ -377,7 +377,9 @@ def remap_state(source: Columns, state: OceanState, target: Columns, mapping: Oc
         lo, hi = before[f"{name}_range"]
         bound[q] = hi if miss > 0 else lo
         room = _fsum(np.where(band_wet, vstar * (bound[q] - f_np[:, :, q]), 0.0))
-        if miss != 0.0 and room != 0.0:
+        # a miss at the sums' own rounding (a uniform tracer, identical columns) is left alone
+        floor = 16.0 * np.finfo(np.float64).eps * abs(before[f"{name}_content"])
+        if abs(miss) > floor and hi > lo and room != 0.0:
             lam[q] = miss / room
     if np.any(lam > 1.0) or np.any(lam < 0.0):
         raise MoveRefusal(f"the content fixer needs lambda {lam.tolist()} outside [0, 1] (a tracer's content cannot "
