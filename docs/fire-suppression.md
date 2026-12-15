@@ -3,7 +3,7 @@
 `fire_suppression = "plan.toml"` in `[fire]` or a fire domain's table adds firefighting to the coupled
 WRF-SFIRE model (`ifire = 2`). It works the same way in `woof fire-ideal`, in real cases (`woof go` /
 `woof sim` with `fire_static`) and in `woof run --wrfinput`. With no plan, nothing is built and fire results
-are byte-identical to a run without the key. Exact mode (`physics.mode = "exact"`, or a strict
+are byte-identical to a run without the key. A plan file with nothing in it is refused. Exact mode (`physics.mode = "exact"`, or a strict
 `GPUWM_WRF_EXACT` process) refuses a plan, because upstream WRF-SFIRE has no suppression equivalent. Hex
 runs refuse it along with every other fire key.
 
@@ -164,10 +164,10 @@ config = "case.toml"           # the woof config of the fire case (ifire = 2)
 route = "fire-ideal"           # fire-ideal | go
 sounding = "input_sounding"    # fire-ideal: default <config dir>/input_sounding
 # input_directory = "."        # fire-ideal: default the config's directory
-# extra_args = ["--products", "none"]   # appended to the route's command (go defaults to this)
+# extra_args = []             # appended to the route's command; go always gets --products none first
 coordinates = "xy"             # default for inline plans
 
-[budget]                       # optional caps per scenario
+[budget]                       # optional caps per scenario; keys: resource types and <agent>_gallons
 dozer_type1 = 2                # resource units by type
 crew_type1 = 3
 retardant_gallons = 6000.0     # drop gallons by agent (coverage_gpc drops count footprint x coverage)
@@ -190,12 +190,14 @@ Every run gets its own directory with:
 * `config.toml`: the case config, with relative input files anchored and `fire_suppression` set;
 * `plan.toml`, for an inline plan;
 * `run.log`;
-* `whatif-run.json`, once the run succeeds. A run that already has one is not run again unless you pass
-  `--rerun`.
+* `whatif-run.json`, once the run succeeds. It records a SHA-256 of the run's config, plan and command;
+  a run whose marker matches is not run again unless you pass `--rerun`, and one whose inputs changed
+  runs again.
 
 `--prepare-only` writes and checks everything without running. Plans are parsed and budgets checked up
 front, so a bad scenario stops the batch before any GPU time is spent. `--compare-only` recomputes the
-comparison from runs already on disk. The comparison reads the last history of each run and writes two
+comparison from runs already on disk; a run with no marker for its current inputs is reported as an error,
+not compared. The comparison reads the last history of each run and writes two
 files.
 
 `whatif.json` holds, per scenario:
@@ -206,7 +208,9 @@ files.
     burnt;
   * time-integrated heat release (J);
   * mean and largest arrival delay (`TIGN_G`) on nodes both runs burnt;
-  * barrier nodes, breached nodes, whether every line held, and the first breach time.
+  * barrier nodes, breached nodes, whether the fire reached the barrier (burnt nodes on or next to it),
+    whether it held (`held` is null and the summary says "untested" when the fire never reached it), and
+    the first breach time.
 
 `whatif.nc` holds, per scenario, the final burnt mask, the arrival time, the barrier mask and the breach
 time.

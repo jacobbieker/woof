@@ -89,6 +89,10 @@ def test_a_scenario_over_budget_is_refused_before_anything_runs(tmp_path):
     ('[[scenario]]\nname = "a"\nplan = "road.toml"\n', "config"),
     ('config = "case.toml"\n', "at least one"),
     ('config = "case.toml"\nmembers = 3\n[[scenario]]\nname = "a"\nplan = "road.toml"\n', "unknown keys"),
+    ('config = "case.toml"\n[budget]\nretardant = 3\n[[scenario]]\nname = "a"\nplan = "road.toml"\n',
+     "budget.*unknown keys"),
+    ('config = "case.toml"\n[budget]\ncrew_type1 = -1\n[[scenario]]\nname = "a"\nplan = "road.toml"\n',
+     "at least 0"),
 ])
 def test_scenario_file_refusals_name_the_problem(tmp_path, text, message):
     with pytest.raises(ValueError, match=message):
@@ -158,3 +162,41 @@ def test_compare_reports_saved_area_delay_heat_and_line_state(tmp_path):
         assert int(ds["burnt"][1].sum()) == 8 and int(ds["supp_mask"][1].sum()) == 4
     json.dumps(report, allow_nan=False)
     assert "road" in "\n".join(W.summary_lines(report))
+
+
+def test_go_command_keeps_products_none_ahead_of_extra_args(tmp_path):
+    doc = W.load_scenarios(_case(tmp_path, 'config = "case.toml"\nroute = "go"\nextra_args = ["--products", "all"]\n'
+                                           '[[scenario]]\nname = "a"\nplan = "road.toml"\n'))
+    command = W._command(doc, tmp_path / "c.toml", tmp_path)
+    assert command[-4:] == ["--products", "none", "--products", "all"]
+
+
+def test_a_finished_run_is_reused_only_while_its_inputs_are_unchanged(tmp_path):
+    doc = W.load_scenarios(_case(tmp_path, SCENARIOS))
+    runs = W.prepare(doc, tmp_path / "out")
+    road = runs[1]
+    marker = tmp_path / "out" / "road" / "whatif-run.json"
+    marker.write_text(json.dumps(dict(returncode=0, inputs_sha256=W.inputs_sha256(doc, road))))
+    assert W.finished(doc, road)["returncode"] == 0
+    (tmp_path / "road.toml").write_text('[[line]]\nkind = "road"\npoints = [[0, 0], [0, 200]]\n')
+    assert W.finished(doc, road) is None
+
+
+def test_a_line_the_fire_never_reached_is_untested_and_nan_is_null(tmp_path):
+    area = np.zeros((4, 4))
+    area[0, 0] = 1.0
+    mask = np.zeros((4, 4))
+    mask[:, 3] = 1.0
+    breach = np.full((4, 4), -1.0)
+    tign = np.full((4, 4), np.nan)
+    for name in ("baseline", "far"):
+        for minute in (0, 10):
+            _history(tmp_path / name / "run" / f"wrfout_d01_2024-07-20_20_{minute:02d}_00", area, tign,
+                     None if name == "baseline" else mask, None if name == "baseline" else breach, minute=minute)
+    runs = [dict(name="baseline", directory=str(tmp_path / "baseline")),
+            dict(name="far", directory=str(tmp_path / "far"), plan="far.toml")]
+    report, _ = W.compare(runs)
+    far = report["scenarios"]["far"]["final"]
+    assert far["held"] is None and far["line_reached"] is False
+    assert "untested" in "\n".join(W.summary_lines(report))
+    json.dumps(W._finite(report), allow_nan=False)

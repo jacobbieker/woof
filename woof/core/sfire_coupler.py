@@ -307,7 +307,8 @@ class FireCoupler:
         sfire_suppression.refuse_exact_mode(cfg)
         plan = sfire_suppression.load_plan(path)
         if plan.empty:
-            return None
+            raise ValueError(f"fire_suppression plan {path} has no lines, treatments, drops or resources; "
+                             "leave fire_suppression unset to run without one")
         if plan.coordinates == "lonlat":
             if coordinate_mode != "geographic":
                 raise ValueError("A lon/lat fire_suppression plan needs geographic fine coordinates (FXLONG/FXLAT)")

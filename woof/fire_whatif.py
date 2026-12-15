@@ -77,6 +77,18 @@ def load_scenarios(path):
         inline = any(key in row for key in PLAN_KEYS)
         if ("plan" in row) == inline:
             _refuse(f"[[scenario]] {name}: give either plan = \"file.toml\" or inline line/treatment/drop/resource")
+    from woof.core.sfire_suppression import AGENTS, RESOURCE_TYPES
+    budget = doc.get("budget", {})
+    if not isinstance(budget, dict):
+        _refuse("[budget] must be a table")
+    known = {*RESOURCE_TYPES, *(f"{agent}_gallons" for agent in AGENTS)}
+    wrong = sorted(set(budget) - known)
+    if wrong:
+        _refuse(f"[budget]: unknown keys {wrong}; budget keys are resource types {sorted(RESOURCE_TYPES)} "
+                f"or <agent>_gallons for {list(AGENTS)}")
+    for key, amount in budget.items():
+        if isinstance(amount, bool) or not isinstance(amount, (int, float)) or not amount >= 0:
+            _refuse(f"[budget] {key} must be a number of at least 0")
     resolved = dict(doc, config=config, route=route, scenario=scenarios, directory=here)
     for key in ("sounding", "input_directory"):
         if key in doc:
@@ -176,7 +188,8 @@ def _command(doc, config, outdir):
         return [sys.executable, "-m", "woof", "fire-ideal", str(config), "--sounding", str(sounding),
                 "--input-directory", str(directory), "--outdir", str(outdir / "out"),
                 *doc.get("extra_args", [])]
-    return [sys.executable, "-m", "woof", "go", str(config), *doc.get("extra_args", ["--products", "none"])]
+    # --products none comes first; a --products in extra_args overrides it (the last one wins).
+    return [sys.executable, "-m", "woof", "go", str(config), "--products", "none", *doc.get("extra_args", [])]
 
 
 def prepare(doc, outdir):
@@ -209,17 +222,39 @@ def prepare(doc, outdir):
     return written
 
 
+def inputs_sha256(doc, run):
+    """Digest of what a run depends on here: its config, its plan and its command."""
+    import hashlib
+    digest = hashlib.sha256()
+    digest.update(Path(run["config"]).read_bytes())
+    if run.get("plan"):
+        digest.update(Path(run["plan"]).read_bytes())
+    digest.update(json.dumps(_command(doc, Path(run["config"]), Path(run["directory"]))).encode())
+    return digest.hexdigest()
+
+
+def finished(doc, run):
+    """The done-marker of a finished run with these same inputs, or None (no run, or inputs changed since)."""
+    done = Path(run["directory"]) / "whatif-run.json"
+    if not done.exists():
+        return None
+    record = json.loads(done.read_text())
+    return record if record.get("inputs_sha256") == inputs_sha256(doc, run) else None
+
+
 def run_all(doc, runs, *, rerun=False):
     for run in runs:
         directory = Path(run["directory"])
         done = directory / "whatif-run.json"
-        if done.exists() and not rerun:
-            run.update(json.loads(done.read_text()))
+        record = None if rerun else finished(doc, run)
+        if record is not None:
+            run.update(record)
             continue
+        done.unlink(missing_ok=True)
         command = _command(doc, Path(run["config"]), directory)
         with (directory / "run.log").open("w") as log:
             rc = subprocess.call(command, cwd=directory, stdout=log, stderr=subprocess.STDOUT)
-        record = dict(command=command, returncode=rc)
+        record = dict(command=command, returncode=rc, inputs_sha256=inputs_sha256(doc, run))
         if rc == 0:
             done.write_text(json.dumps(record))
         run.update(record)
@@ -251,8 +286,8 @@ def _frame(path):
         times = "".join(c.decode() if isinstance(c, bytes) else str(c)
                         for c in np.asarray(ds["Times"][0]).tolist()) if "Times" in ds.variables else path.name
         out = dict(time=times.strip(), cell_m2=cell, fire_area=area, tign=get("TIGN_G"),
-                   heat=sum(f for f in (get("FGRNHFX"), get("FCANHFX")) if f is not None),
-                   latent=sum(f for f in (get("FGRNQFX"), get("FCANQFX")) if f is not None),
+                   heat=sum((f for f in (get("FGRNHFX"), get("FCANHFX")) if f is not None), np.zeros_like(area)),
+                   latent=sum((f for f in (get("FGRNQFX"), get("FCANQFX")) if f is not None), np.zeros_like(area)),
                    smoke=get("FIRE_SMOKE"), mask=get("FIRE_SUPP_MASK"), breach=get("FIRE_SUPP_BREACH_T"))
     return out
 
@@ -272,6 +307,10 @@ def compare(runs):
         name, series = run["name"], frames[run["name"]]
         entry = dict(plan=run.get("plan"), returncode=run.get("returncode"), budget_use=run.get("budget_use", {}),
                      frames=[])
+        if run.get("stale"):
+            entry["error"] = "no finished run with these inputs (run without --compare-only)"
+            report["scenarios"][name] = entry
+            continue
         if not series:
             entry["error"] = "no history written"
             report["scenarios"][name] = entry
@@ -304,13 +343,27 @@ def compare(runs):
         if last["mask"] is not None:
             line = last["mask"] > 0
             breached = line & (last["breach"] >= 0)
-            final.update(line_nodes=int(line.sum()), breached_nodes=int(breached.sum()),
-                         held=bool(line.any() and not breached.any()),
+            reached = bool((_next_to(line) & burnt).any())
+            # held: True if the fire reached the line and broke it nowhere; None if it never reached it.
+            final.update(line_nodes=int(line.sum()), breached_nodes=int(breached.sum()), line_reached=reached,
+                         held=(False if breached.any() else True if reached else None) if line.any() else None,
                          first_breach_s=float(last["breach"][breached].min()) if breached.any() else None)
         entry["final"] = final
         report["scenarios"][name] = entry
         maps[name] = (burnt, last["tign"], last["mask"], last["breach"])
     return report, maps
+
+
+def _next_to(mask):
+    """Nodes touching ``mask`` (8 neighbours), including ``mask`` itself."""
+    import numpy as np
+    out = mask.copy()
+    padded = np.pad(mask, 1)
+    ny, nx = mask.shape
+    for dj in (0, 1, 2):
+        for di in (0, 1, 2):
+            out |= padded[dj:dj + ny, di:di + nx]
+    return out
 
 
 def _integrate(frames, key):
@@ -363,9 +416,11 @@ def summary_lines(report):
             continue
         heat = final["sensible_heat_j"]
         held = final.get("held")
+        state = ("" if not final.get("line_nodes") else "untested" if held is None
+                 else "yes" if held else "breached")
         rows.append(f"{name:24s} {final['burnt_area_m2'] / 1e6:10.4f} {final['area_saved_m2'] / 1e6:10.4f} "
                     f"{'' if heat is None else f'{heat / 1e9:10.2f}':>10s} "
-                    f"{'' if held is None else ('yes' if held else 'breached'):>10s}")
+                    f"{state:>10s}")
     return rows
 
 
@@ -393,16 +448,30 @@ def _run(args):
         run_all(doc, runs, rerun=args.rerun)
     else:
         for run in runs:
-            done = Path(run["directory"]) / "whatif-run.json"
-            if done.exists():
-                run.update(json.loads(done.read_text()))
+            record = finished(doc, run)
+            if record is None:
+                run["stale"] = True
+            else:
+                run.update(record)
     report, maps = compare(runs)
-    (outdir / "whatif.json").write_text(json.dumps(report, indent=1, allow_nan=False, default=_json_default))
+    (outdir / "whatif.json").write_text(json.dumps(_finite(report), indent=1, allow_nan=False,
+                                                   default=_json_default))
     if maps:
         write_maps(outdir / "whatif.nc", maps)
     print("\n".join(summary_lines(report)))
     failed = [run["name"] for run in runs if run.get("returncode") not in (0, None)]
     return 1 if failed else 0
+
+
+def _finite(value):
+    """The report with non-finite floats as null (json.dumps does not pass floats to ``default``)."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(v) for v in value]
+    return value
 
 
 def _json_default(value):
