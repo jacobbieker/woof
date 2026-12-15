@@ -982,12 +982,16 @@ def read_mesh_file(path, names=None) -> tuple[dict, dict, dict]:
 
 
 def append_variables(path, variables: dict, attributes: dict | None = None) -> None:
-    """Add ``variables`` (name: (dimension names, array, attributes)) on the file's existing dimensions and
-    the global ``attributes`` to an existing file (the coupled ocean init's cell map)."""
+    """Add ``variables`` (name: (dimension names, array, attributes)) and the global ``attributes`` to an
+    existing file (the coupled ocean init's cell map and runoff map); a dimension the file lacks is made
+    with the variable's length along it."""
     import netCDF4
     with netCDF4.Dataset(Path(path), "a") as ds:
         for name, (dnames, value, var_attrs) in variables.items():
             value = np.asarray(value)
+            for axis, dname in enumerate(dnames):
+                if dname not in ds.dimensions:
+                    ds.createDimension(dname, value.shape[axis])
             var = ds.createVariable(name, value.dtype, tuple(dnames))
             for key, text in (var_attrs or {}).items():
                 var.setncattr(key, text)

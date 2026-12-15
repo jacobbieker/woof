@@ -113,7 +113,8 @@ LISTS = {k: tuple(v.split()) for k, v in {
 
 #: the atmosphere's step accumulation, in this order every step (the extract's E3SM parts)
 EXPORT_ORDER = ("Faox_taux", "Faox_tauy", "Faox_sen", "Faox_lat", "Faox_evap", "Faox_lwup", "Faxa_lwdn",
-                "Faxa_swnet", "Faxa_rainc", "Faxa_rainl", "Sa_u", "Sa_v", "Sa_tbot", "Sa_dens", "Sa_pslv")
+                "Faxa_swnet", "Faxa_rainc", "Faxa_rainl", "Sa_u", "Sa_v", "Sa_tbot", "Sa_dens", "Sa_pslv",
+                "Faxa_snowc", "Faxa_snowl")
 #: where each mean goes: (vector, field) pairs
 EXPORT_TARGETS = {
     "Faox_taux": (("xao", "Faox_taux"),), "Faox_tauy": (("xao", "Faox_tauy"),),
@@ -123,6 +124,7 @@ EXPORT_TARGETS = {
     "Faxa_rainc": (("a2x", "Faxa_rainc"),), "Faxa_rainl": (("a2x", "Faxa_rainl"),),
     "Sa_u": (("a2x", "Sa_u"),), "Sa_v": (("a2x", "Sa_v"),), "Sa_tbot": (("a2x", "Sa_tbot"),),
     "Sa_dens": (("a2x", "Sa_dens"),), "Sa_pslv": (("a2x", "Sa_pslv"), ("a2x", "Sa_pbot")),
+    "Faxa_snowc": (("a2x", "Faxa_snowc"),), "Faxa_snowl": (("a2x", "Faxa_snowl"),),
 }
 #: x2o's fluxes and what the atmosphere exported for each (the exchange's word-for-word books)
 X2O_FROM_EXPORT = {"Foxx_taux": "Faox_taux", "Foxx_tauy": "Faox_tauy", "Foxx_sen": "Faox_sen",
@@ -448,7 +450,7 @@ class StepInputs:
         diag = pools["diag"]
         sfc = {k: _vector(pools, "sfc_input", k, n) for k in ("xland", "xice", "sst", "skintemp")}
         dp = {k: _vector(pools, "diag_physics", k, n) for k in ("hfx", "lh", "qfx", "gsw", "glw", "ust", "t2m")}
-        for opt in ("sfc_emiss", "swdown", "raincv", "rainncv"):
+        for opt in ("sfc_emiss", "swdown", "raincv", "rainncv", "sr"):
             dp[opt] = _vector(pools, "diag_physics", opt, n, required=False)
         return cls(sfc, dp, diag["uReconstructZonal"][0, :n], diag["uReconstructMeridional"][0, :n],
                    _vector(pools, "diag", "surface_pressure", n))
@@ -495,7 +497,7 @@ class HexAtmosphere:
         mean = {name: self.acc[name] / w for name in EXPORT_ORDER}
         self.last_export = {x: mean[e] for x, e in X2O_FROM_EXPORT.items() if x != "Sa_pslv"}
         self.last_export["Faxa_rain"] = mean["Faxa_rainc"] + mean["Faxa_rainl"]
-        self.last_export["Faxa_snow"] = cp.zeros_like(mean["Faxa_rainc"])
+        self.last_export["Faxa_snow"] = mean["Faxa_snowc"] + mean["Faxa_snowl"]
         for a in self.acc.values():
             a[...] = 0.0
         self.acc_s = 0.0
@@ -534,7 +536,8 @@ class _Spine:
         return self.run._pending
 
     def inputs(self, step: int):
-        return None
+        r2x_o = self.run._r2x_o
+        return None if r2x_o is None else {"r2x_o": r2x_o}
 
     def ocean_start(self, step: int, x2o):
         self.run.x2o_sent = x2o
@@ -607,6 +610,12 @@ class MpasOceanCoupled:
         self._pending_restore = None
         self._final_logged = False
         self._tables = None
+        #: the land runoff's map (:class:`.runoff_map.Router`; None: the ocean init carries none, nothing routed),
+        #: the sources' accumulated runoff at the window's start, this window's r2x_o and its land-side runoff
+        self.router = None
+        self._runoff_prev = None
+        self._r2x_o = None
+        self._runoff_land = None
         #: the atmosphere run's start ('YYYY-MM-DD_hh:mm:ss'; ``register`` sets it), None: not checked
         self.atmosphere_start_time: str | None = None
 
@@ -634,7 +643,7 @@ class MpasOceanCoupled:
                         "--coupled-ocean-seconds a whole multiple of the physics step")
         self.atm.accumulate(StepInputs.from_pools(pools, n), dt)
         if self.atm.acc_s >= self.window_s - 1.0e-6:
-            self._couple(pools["sfc_input"])
+            self._couple(pools, n)
 
     def _start(self, pools, n: int) -> None:
         import cupy as cp
@@ -668,6 +677,7 @@ class MpasOceanCoupled:
                                                   cp.asnumpy(self.ocean.pools["mesh"]["areaCell"]))
         self.atm = HexAtmosphere(self.mapper)
         self.interval = build_interval(self.ocean)
+        self._start_runoff(pools, n)
         self._i2x = cp.zeros((self.mapper.n_ocean, len(LISTS["i2x"])), dtype=np.float64)
         self._started = True
         if self.budgets:
@@ -686,6 +696,34 @@ class MpasOceanCoupled:
              f"window {self.window_s:g} s, {self.ocean.n_steps} ocean steps of {self.ocean.clock.step} s; "
              f"{self.land_cells} coupled cells under atmosphere land")
 
+    def _start_runoff(self, pools, n: int) -> None:
+        """The runoff map the ocean init carries (:mod:`.runoff_map`), its sources' runoff so far."""
+        from . import runoff_map
+        if self.router is None and self.options.get("init"):
+            found = runoff_map.read(self.options["init"])
+            if found is not None:
+                if self.mapper.identity:
+                    _refuse("--mpas-ocean-init", str(self.options["init"]), "it routes land runoff, but its ocean "
+                            "covers the whole atmosphere mesh (no cell map)", "an init from global_init_v842")
+                src, tgt, area = found
+                self.router = runoff_map.Router(src, tgt, area, ocean_area=self.ocean.pools["mesh"]["areaCell"][
+                    : self.ocean.n_cells_solve], n_atmosphere=n)
+        if self.router is not None:
+            self._runoff_prev = self.router.accumulated(pools["diag_physics"], n)
+
+    def _route_runoff(self, pools, n: int) -> None:
+        """This window's land runoff (the sources' rise since the last window, never negative) into r2x_o."""
+        import cupy as cp
+        if self.router is None:
+            return
+        now = self.router.accumulated(pools["diag_physics"], n)
+        runoff = cp.maximum(now - self._runoff_prev, 0.0)
+        self._runoff_prev = now
+        if self._r2x_o is None:
+            self._r2x_o = cp.zeros((self.mapper.n_ocean, len(LISTS["r2x_o"])), dtype=np.float64)
+        self._r2x_o[:, LISTS["r2x_o"].index("Forr_rofl")] = self.router.route(runoff, self.window_s)
+        self._runoff_land = runoff
+
     def _reset_books_file(self) -> None:
         """The books file holds this run's windows only: empty at a fresh start, the restored windows at a restart."""
         books = self.options.get("books")
@@ -701,8 +739,9 @@ class MpasOceanCoupled:
             _refuse("sea ice", f"{iced} coupled cells with xice > 0", "this mode couples no sea ice (X3 couples "
                     "MPAS-Seaice)", "an ocean start without sea ice under the atmosphere")
 
-    def _couple(self, sfc_input) -> None:
+    def _couple(self, pools, n: int) -> None:
         from . import run_e3sm, x1_budgets
+        sfc_input = pools["sfc_input"]
         if abs(self.atm.acc_s - self.window_s) > 1.0e-6:
             _refuse("dt", self.atm.acc_s, f"the window summed {self.atm.acc_s:g} s for {self.window_s:g} s",
                     "a physics step dividing the window")
@@ -710,6 +749,7 @@ class MpasOceanCoupled:
         t0 = time.perf_counter()
         start = x1_budgets.window_state(self.ocean) if self.budgets else None
         self._pending = self.atm.export(LISTS, self.window_s)
+        self._route_runoff(pools, n)
         run_e3sm.couple_step(self.windows, self.interval, _Spine(self),
                              alarms=run_e3sm.Alarms(ocean=1, seaice=1, startup=False))
         o2x = self.interval.vector("o2x")
@@ -721,7 +761,8 @@ class MpasOceanCoupled:
                      else self.mapper.ocean_cells)
             book = x1_budgets.window_books(
                 atm_export=self.atm.last_export, atm_cells=cells, x2o=self.x2o_sent, lists=LISTS, ocean=self.ocean,
-                start=start, window_s=self.window_s)
+                start=start, window_s=self.window_s,
+                runoff=None if self.router is None else (self._runoff_land, self.router.area))
             book["window"] = self.windows
             # the window's end on the atmosphere's clock; the ocean's own clock runs one window ahead
             # (ocn_init_mct moves it to the coupling alarm at the start, as E3SM's does)
@@ -756,6 +797,8 @@ class MpasOceanCoupled:
                 "acc": {k: cp.asnumpy(v) for k, v in self.atm.acc.items()},
                 "interval": {k: cp.asnumpy(self.interval.vector(k)) for k in LISTS if k != "a2x"},
                 "ocean": ocean_snapshot(self.ocean), "books": list(self.books),
+                "runoff_prev": None if self._runoff_prev is None else cp.asnumpy(self._runoff_prev),
+                "r2x_o": None if self._r2x_o is None else cp.asnumpy(self._r2x_o),
                 "seq_diag": (None if self._tables is None else
                              [cp.asnumpy(t) for t in (self._tables.diag.budg_dataL, self._tables.diag.budg_dataG,
                                                       self._tables.diag.budg_ns)])}
@@ -792,6 +835,12 @@ class MpasOceanCoupled:
         self.atm.steps = int(saved["atm_steps"])
         self.windows = int(saved["windows"])
         self.books = list(saved.get("books", []))
+        if (saved.get("runoff_prev") is None) != (self.router is None):
+            _refuse("restart", "runoff", "the checkpoint and this run differ in routing land runoff",
+                    "the checkpointed run's ocean init")
+        if self.router is not None:
+            self._runoff_prev = cp.asarray(saved["runoff_prev"])
+        self._r2x_o = None if saved.get("r2x_o") is None else cp.asarray(saved["r2x_o"])
         if self._tables is not None and saved.get("seq_diag") is not None:
             d = self._tables.diag
             for live, value in zip((d.budg_dataL, d.budg_dataG, d.budg_ns), saved["seq_diag"]):
@@ -800,13 +849,15 @@ class MpasOceanCoupled:
     def receipt(self) -> dict:
         from .hybrid_ocean import HYBRID_NAME
         worst = {k: max((abs(b[k]) for b in self.books if k in b), default=None)
-                 for k in ("heat_rel", "heat_rel_content", "volume_rel", "volume_rel_content", "salt_rel_content")}
+                 for k in ("heat_rel", "heat_rel_content", "volume_rel", "volume_rel_content", "salt_rel_content",
+                           "runoff_rel")}
         return {"mode": MODE, "experimental": True, "route": "mpas-physics", "coupling": HYBRID_NAME,
                 "flux_path": "atmosphere (B)", "slot": "oml (dt_pbl, after the surface layer)",
                 "options": dict(self.options), "windows": self.windows,
                 "steps": 0 if self.atm is None else self.atm.steps,
                 "mapper": None if self.mapper is None else self.mapper.describe(),
                 "area_check_rel": self.area_check, "land_cells": self.land_cells,
+                "runoff": None if self.router is None else self.router.describe(),
                 "ocean_seconds": self.ocean_seconds, "setup_seconds": self.setup_seconds,
                 "books_last": ({k: v for k, v in self.books[-1].items() if k != "seq_diag"} if self.books else None),
                 "books_worst": worst, "books_content_gated": sum(b.get("gate") == "content" for b in self.books),

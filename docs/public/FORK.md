@@ -2432,9 +2432,23 @@ and ported to the device.
   word-reproducible across CUDA, Metal and host. Under the opt-in (`WOOF_GLIBC239_LIBM64=1`) they are.
 - **Opt-in.** Uncoupled runs are byte-identical to main (all 482
   variables, x1.40962, 1 h).
-- Limits: no sea ice yet (iced cells stay the atmosphere's; X3). Runoff
-  and snow are not exported. Multi-rank and moving-mesh restarts are
-  refused.
+- **Snow and runoff (X3-b).** The frozen part of the atmosphere's
+  precipitation (`sr`, as its Noah takes it) goes to the ocean as
+  `Faxa_snowc`/`Faxa_snowl`, and the ocean melts it with the latent heat
+  of fusion. Each land cell's runoff (the window's rise in `sfcrunoff +
+  udrunoff`) goes to its nearest ocean cell over the mesh graph, as
+  `Forr_rofl` and then `Foxx_rofl`. The map is a stand-in for E3SM's
+  river model. `global_init_v842` writes it into the init
+  (`woofRunoff*`); an init without it routes nothing. Every window's
+  books compare what the land sent with what the ocean received
+  (`runoff_rel`, within 1e-12; about 1e-16 measured), and heat, volume
+  and salt still close with both in. Pools without `sr` export all
+  precipitation as rain, word for word as before.
+- **Restarts.** A restart within a window continues word for word,
+  including E3SM's budget tables (fixed in X3-c: a restore before the
+  run's first step used to leave those tables empty).
+- Limits: no sea ice yet (iced cells stay the atmosphere's; X3).
+  Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
   `WOOF_GLIBC239_LIBM64=1`: correctly rounded sin/cos plus the platform's
