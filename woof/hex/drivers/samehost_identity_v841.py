@@ -599,10 +599,8 @@ def _fingerprint_workers() -> int:
         if value < 1:
             raise ExecutorError("WOOF_HEX_FINGERPRINT_THREADS must be a positive integer")
         return value
-    try:
-        return max(1, len(os.sched_getaffinity(0)))
-    except AttributeError:
-        return max(1, os.cpu_count() or 1)
+    from woof.hex.cpu_budget import affinity_cpus
+    return max(1, affinity_cpus())
 
 
 def _streams(blocks, axis) -> bool:

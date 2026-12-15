@@ -299,7 +299,8 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
             if report["request_sha256"] != sha256(request_path):
                 raise ValueError("partial Earth-2 batch belongs to another request")
         stage_started = time.perf_counter()
-        cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1
+        from woof.hex.cpu_budget import affinity_cpus
+        cores = affinity_cpus()
         count = min(len(ids), int(workers or cores))
         if count < 1:
             raise ValueError("Earth-2 staging workers must be positive")

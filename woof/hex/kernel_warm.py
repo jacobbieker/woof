@@ -260,10 +260,8 @@ class Store:
                           _digest(identity) / "content")
         self.fallbacks = [Path(fallback) / family / _digest(identity) / "content"
                           for fallback in fallbacks]
-        try:
-            cores = len(os.sched_getaffinity(0))
-        except (AttributeError, OSError):
-            cores = os.cpu_count() or 1
+        from woof.hex.cpu_budget import affinity_cpus
+        cores = affinity_cpus()
         self.workers = workers or cores
         self.pool = concurrent.futures.ThreadPoolExecutor(self.workers, thread_name_prefix="hex-warm-io")
         self.lock = threading.RLock()

@@ -324,7 +324,8 @@ def fd_processes(jobs: int, environ=None, *, free_card_bytes=None, cores=None) -
             raise ValueError(f"{FD_PROCESSES_ENV}={raw}: takes a whole number of processes, 1 or more")
     else:
         if cores is None:
-            cores = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+            from woof.hex.cpu_budget import affinity_cpus
+            cores = affinity_cpus()
         if free_card_bytes is None:
             try:
                 import cupy as cp

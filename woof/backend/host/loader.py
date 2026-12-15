@@ -115,7 +115,8 @@ def workers() -> int:
     env = os.environ.get(ENV_THREADS, "").strip()
     if env:
         return max(1, int(env))
-    return max(1, len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count() or 1)
+    from woof.hex.cpu_budget import affinity_cpus
+    return affinity_cpus()
 
 
 def _atomic_write(path: Path, data: bytes) -> None:

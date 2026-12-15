@@ -340,9 +340,8 @@ def _case_arguments(parser: argparse.ArgumentParser) -> None:
 
 def _prep_cores() -> int:
     """All CPUs available to this process, including container/affinity limits."""
-    if hasattr(os, 'sched_getaffinity'):
-        return max(1, len(os.sched_getaffinity(0)))
-    return max(1, os.cpu_count() or 1)
+    from woof.hex.cpu_budget import affinity_cpus
+    return affinity_cpus()
 
 
 def _prep_arguments(parser: argparse.ArgumentParser) -> None:

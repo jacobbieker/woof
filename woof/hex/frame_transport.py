@@ -1719,10 +1719,8 @@ def _codec_threads() -> int:
         if value < 1:
             raise ValueError("WOOF_HEX_WIRE_THREADS must be a positive integer")
         return value
-    try:
-        cpus = len(os.sched_getaffinity(0))
-    except AttributeError:
-        cpus = os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    cpus = affinity_cpus()
     local = int(os.environ.get("WOOF_HEX_HOST_RANKS", "8") or 8)
     return max(1, min(8, cpus // max(1, local)))
 

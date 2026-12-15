@@ -307,10 +307,8 @@ def usable_cores() -> int:
     THE BREAKAGE THIS PREVENTS (rented 192-core box, 2026-11-26): a job pinned to 8 cores counted 192, so it
     would have put eight frames in flight on eight cores (rw_mpas_stream itself counts the affinity).
     """
-    try:
-        return max(1, len(os.sched_getaffinity(0)))
-    except (AttributeError, OSError):
-        return max(1, os.cpu_count() or 1)
+    from woof.hex.cpu_budget import affinity_cpus
+    return max(1, affinity_cpus())
 
 
 def handoff_threads(files: int) -> int:

@@ -5935,7 +5935,7 @@
    },
    {
     "file": "woof/backend/host/loader.py",
-    "sha256": "5bffa5a1d1c0eafe43481bc41a2d8f7923d70b71753f90cb1e8a06aac635413a"
+    "sha256": "c380982b15312abee52e0a8cc71c49882c82c568201aa2fcdd1ae753216ec7ed"
    },
    {
     "file": "woof/backend/hostfacade/__init__.py",
