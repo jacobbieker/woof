@@ -571,7 +571,9 @@ impl Dimension {
             })?,
             None => dim.size,
         };
-        if dim.is_unlimited && size == 0 {
+        // An override of 0 is a classic file's confirmed-empty record dimension (no records, no record
+        // data: see infer_dimension_overrides); a bare zero is unresolved and fails closed.
+        if dim.is_unlimited && size == 0 && !overrides.contains_key(&dim.name) {
             return Err(Error::UnresolvedDimension {
                 name: dim.name.clone(),
             });
@@ -1134,7 +1136,7 @@ fn nc_variable_uses_overrides(variable: &NcVariable, overrides: &HashMap<String,
     variable
         .dimensions()
         .iter()
-        .any(|dimension| overrides.contains_key(&dimension.name))
+        .any(|dimension| overrides.get(&dimension.name).is_some_and(|&len| len > 0))
 }
 
 fn checked_array_elements(name: &str, shape: &[u64]) -> Result<usize> {
@@ -1432,7 +1434,16 @@ fn infer_dimension_overrides(file: &NcFile, hdf5: Option<&Hdf5File>) -> HashMap<
     let Some(hdf5) = hdf5 else {
         // Classic NetCDF has no independent dataset extent metadata. Do not
         // decode an arbitrary payload merely to guess a broken unlimited
-        // dimension; leaving it at zero makes callers fail closed.
+        // dimension; leaving it at zero makes callers fail closed, except for
+        // a header that states zero records (not the streaming sentinel) in a
+        // file that holds no record data: that dimension is empty.
+        if file.as_classic().is_some_and(|classic| classic.empty_records()) {
+            return dimensions
+                .iter()
+                .filter(|dim| dim.is_unlimited && dim.size == 0)
+                .map(|dim| (dim.name.clone(), 0usize))
+                .collect();
+        }
         return HashMap::new();
     };
 
@@ -1714,5 +1725,70 @@ mod tests {
             AttributeValue::Chars("Lambert".to_string()).as_string(),
             Some("Lambert")
         );
+    }
+
+    /// A CDF-1 file: an unlimited `Time` (numrecs given) and `x` of 2; variables `(name, dimids, begin)` of
+    /// NC_DOUBLE; `tail` bytes of data follow the header.
+    fn cdf1(numrecs: u32, vars: &[(&str, &[u32], u32)], tail: usize) -> Vec<u8> {
+        fn name(buf: &mut Vec<u8>, text: &str) {
+            buf.extend_from_slice(&(text.len() as u32).to_be_bytes());
+            buf.extend_from_slice(text.as_bytes());
+            buf.resize(buf.len().div_ceil(4) * 4, 0);
+        }
+        let mut buf = b"CDF\x01".to_vec();
+        buf.extend_from_slice(&numrecs.to_be_bytes());
+        buf.extend_from_slice(&0x0Au32.to_be_bytes());
+        buf.extend_from_slice(&2u32.to_be_bytes());
+        name(&mut buf, "Time");
+        buf.extend_from_slice(&0u32.to_be_bytes());
+        name(&mut buf, "x");
+        buf.extend_from_slice(&2u32.to_be_bytes());
+        buf.extend_from_slice(&[0; 8]); // no global attributes
+        buf.extend_from_slice(&0x0Bu32.to_be_bytes());
+        buf.extend_from_slice(&(vars.len() as u32).to_be_bytes());
+        let mut begins = Vec::new();
+        for (var, dimids, begin) in vars {
+            name(&mut buf, var);
+            buf.extend_from_slice(&(dimids.len() as u32).to_be_bytes());
+            for id in *dimids {
+                buf.extend_from_slice(&id.to_be_bytes());
+            }
+            buf.extend_from_slice(&[0; 8]);
+            buf.extend_from_slice(&6u32.to_be_bytes());
+            buf.extend_from_slice(&16u32.to_be_bytes());
+            begins.push((buf.len(), *begin));
+            buf.extend_from_slice(&0u32.to_be_bytes());
+        }
+        let header = buf.len() as u32;
+        // a begin of 0 means "right after the header"
+        for (at, begin) in begins {
+            let begin = if begin == 0 { header } else { begin };
+            buf[at..at + 4].copy_from_slice(&begin.to_be_bytes());
+        }
+        buf.resize(buf.len() + tail, 0);
+        buf
+    }
+
+    #[test]
+    fn classic_zero_record_unlimited_dimension_is_empty_when_no_record_data_exists() {
+        // no variable on Time (an MPAS mesh file)
+        let file = File::from_bytes(&cdf1(0, &[("fixed", &[1], 0)], 16)).unwrap();
+        let dims = file.dimensions().unwrap();
+        assert_eq!((dims[0].name(), dims[0].len(), dims[0].is_unlimited()), ("Time", 0, true));
+        assert_eq!(file.read_array::<f64>("fixed").unwrap().shape(), &[2]);
+        // a record variable with no records, the file ending at its begin
+        let file = File::from_bytes(&cdf1(0, &[("fixed", &[1], 0), ("series", &[0, 1], 0)], 0)).unwrap();
+        assert_eq!(file.dimensions().unwrap()[0].len(), 0);
+        assert_eq!(file.read_array::<f64>("series").unwrap().shape(), &[0, 2]);
+    }
+
+    #[test]
+    fn classic_zero_length_unlimited_dimension_with_record_data_or_streaming_stays_refused() {
+        // numrecs 0 but bytes past the record variable's begin: a truncated or stale header
+        let file = File::from_bytes(&cdf1(0, &[("series", &[0, 1], 0)], 16)).unwrap();
+        assert!(matches!(file.dimensions(), Err(Error::UnresolvedDimension { .. })));
+        // the streaming sentinel
+        let file = File::from_bytes(&cdf1(u32::MAX, &[("fixed", &[1], 0)], 16)).unwrap();
+        assert!(matches!(file.dimensions(), Err(Error::UnresolvedDimension { .. })));
     }
 }

@@ -353,6 +353,99 @@ def _present(config: dict, pool: str, name: str, kind: int) -> bool:
     return True
 
 
+class _Var:
+    """One variable of a :class:`_Source`: its metadata now, its stored words on first index."""
+
+    def __init__(self, source: "_Source", name: str, var):
+        self._source = source
+        self.name = name
+        self.dimensions = tuple(var.dimensions)
+        self.shape = tuple(var.shape)
+        self.dtype = np.dtype("S1") if var.is_character else var.dtype
+        self.attribute_types = dict(var.attribute_types)
+        self._attributes = dict(var._attributes)
+
+    def ncattrs(self) -> list[str]:
+        return list(self._attributes)
+
+    def attribute_order(self) -> list[str]:
+        """The attributes in the file's order (the bridge's JSON object is sorted by name)."""
+        return list(self.attribute_types) or list(self._attributes)
+
+    def getncattr(self, name: str):
+        return _typed_attribute(self.attribute_types, name, self._attributes[name])
+
+    def __getitem__(self, item):
+        return self._source.words(self.name)[item]
+
+
+class _Source:
+    """An MPAS NetCDF file read through the Rust bridge (``rw_netcdf``), as stored.
+
+    The words come from the bridge's ``stored-words`` read (the stored integer bits, real kind
+    and text, not the decoder's promoted f64 and not CF masked or scaled), so a field reads as
+    netCDF4-python read it with auto mask off. The first index of any variable decodes every
+    variable not yet decoded in one bridge run (one process, not one per field); ``load`` names
+    the ones wanted. The surface is the part of ``netCDF4.Dataset`` this module used.
+    """
+
+    def __init__(self, path):
+        from woof import netcdf_bridge
+        finish_outputs(path)
+        self.path = Path(path)
+        self._ds = netcdf_bridge.Dataset(self.path)
+        self.dimensions = self._ds.dimensions
+        self.variables = {name: _Var(self, name, var) for name, var in self._ds.variables.items()}
+        self.global_attribute_types = dict(self._ds.global_attribute_types)
+        self._words: dict[str, np.ndarray] = {}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.close()
+        return False
+
+    def close(self) -> None:
+        self._words = {}
+
+    def set_auto_mask(self, on) -> None:
+        """Always unmasked: the stored words are what is read."""
+
+    set_auto_scale = set_auto_mask
+
+    def ncattrs(self) -> list[str]:
+        return list(self._ds.global_attributes)
+
+    def attribute_order(self) -> list[str]:
+        """The global attributes in the file's order (the bridge's JSON object is sorted by name)."""
+        return list(self.global_attribute_types) or list(self._ds.global_attributes)
+
+    def getncattr(self, name: str):
+        return _typed_attribute(self.global_attribute_types, name, self._ds.global_attributes[name])
+
+    def load(self, names=None) -> None:
+        todo = [n for n in (self.variables if names is None else names)
+                if n in self.variables and n not in self._words]
+        if todo:
+            self._words.update(self._ds.stored_words(todo))
+
+    def words(self, name: str) -> np.ndarray:
+        if name not in self._words:
+            self.load(None)
+        return self._words[name]
+
+
+def _typed_attribute(types: dict, name: str, value):
+    """An attribute as stored: text as str, a number as its stored numpy type (the bridge's JSON
+    value alone cannot say NC_INT from NC_FLOAT from NC_DOUBLE)."""
+    kind = types.get(name)
+    if kind is None or kind in ("char", "string") or isinstance(value, str):
+        return value
+    array = np.asarray(value, dtype=np.dtype(kind))
+    return array if array.ndim else array[()]
+
+
 def _text(value) -> str:
     raw = np.asarray(value)
     if raw.dtype.kind == "S":
@@ -504,15 +597,13 @@ def read_input(path, *, config: dict, precision: str, mesh_path=None,
     ``nVertLevels`` (a mesh file may have none, or an atmosphere's); the
     fields on nVertLevels are then not read from the file (the init builder
     sets them)."""
-    import netCDF4
-
     from woof.verify import mpas_ocean_stream as _stream
     from woof.verify.mpas_ocean_tend_oracle import PRECISIONS
     real = PRECISIONS[precision]
     table = field_table(config)
     wanted = set(stream_members("input")) | set(stream_members("mesh"))
     paths = [Path(path)] if mesh_path is None or Path(mesh_path) == Path(path) else [Path(mesh_path), Path(path)]
-    datasets = [netCDF4.Dataset(p) for p in paths]
+    datasets = [_Source(p) for p in paths]
     try:
         for ds in datasets:
             ds.set_auto_mask(False)
@@ -586,15 +677,13 @@ def read_forcing(host: dict, forcing: dict, *, config: dict) -> list[str]:
     input stream and ``ocn_analysis_bootstrap``. Each member from the file
     alone (a member the file lacks, or of an inactive package, keeps its
     value). Returns the fields read."""
-    import netCDF4
     path = Path(forcing["file"])
     if not path.exists():
         _refuse("streams.forcing_data.filename_template", str(path),
                 "the forcing_data stream's file does not exist", "the forcing file the init mode wrote")
     wanted = set(input_members(forcing["members"]))
     read: list[str] = []
-    with netCDF4.Dataset(path) as ds:
-        ds.set_auto_mask(False)
+    with _Source(path) as ds:
         index = _time_index(ds, config["config_start_time"])
 
         def source(name):
@@ -664,13 +753,10 @@ def read_isomip_plus_topography(path, *, precision: str) -> dict:
     arrays for :func:`woof.hex.mpas_ocean.init_v842.setup_isomip_plus`'s
     ``pools['topography']`` (:func:`device_pools` moves them). A missing
     variable, or a 2-d one on other dimensions, is refused by name."""
-    import netCDF4
-
     from woof.verify.mpas_ocean_tend_oracle import PRECISIONS
     real = PRECISIONS[precision]
     out = {}
-    with netCDF4.Dataset(path) as ds:
-        ds.set_auto_mask(False)
+    with _Source(path) as ds:
         for name in ISOMIP_PLUS_TOPOGRAPHY:
             want = (name,) if name in ("x", "y") else ("y", "x")
             var = ds.variables.get(name)
@@ -847,59 +933,233 @@ def _netcdf_dims(entry: dict) -> tuple[str, ...]:
     return tuple(d for d in entry["dims"].split() if d != "Time")[::-1]
 
 
-def write_output(path, *, pools: dict, members, attributes: dict | None = None, config: dict | None = None) -> None:
+#: Output files being written, by absolute path. The Rust NetCDF-4 writer writes a file once, in
+#: order, and cannot append to a finished one: a run keeps its output file's writer open across
+#: the records (``write_output(..., stream=True)``, ``write_record``) and :func:`finish_outputs`
+#: closes it (``run`` does, and a read of the file, and the interpreter's exit, as a backstop).
+_STREAMS: dict[str, "_OutStream"] = {}
+
+#: netCDF4-python's ``format`` names -> the Rust writer's container (None: NetCDF-4)
+_CONTAINERS = {"NETCDF4": None, "NETCDF4_CLASSIC": None, "NETCDF3_CLASSIC": "cdf1",
+               "NETCDF3_64BIT_OFFSET": "cdf2", "NETCDF3_64BIT_DATA": "cdf5"}
+
+
+def _key(path) -> str:
+    return str(Path(path).absolute())
+
+
+class _OutStream:
+    """A NetCDF file being written through the Rust writer (``woof.io.nc_writer_bridge``).
+
+    ``dims``: ``(name, size, unlimited)`` in order; ``attributes``: ``(name, value)`` pairs (text,
+    or a numpy value of its stored type); ``variables``: ``(name, dtype, dimension names,
+    attributes)`` in order. Records are written as they come (``put_record``); a fixed
+    variable's words are held to the end and written once (``put_fixed``: the latest value
+    wins, as a rewrite of it did), then :meth:`finish` closes the file under its name. Until
+    then the words are in ``<name>.partial``."""
+
+    def __init__(self, path, dims, attributes, variables, *, container=None):
+        from woof.io.nc_writer_bridge import ClassicSchema
+        self.path = Path(path)
+        self.partial = self.path.with_name(self.path.name + ".partial")
+        schema = ClassicSchema(container or "cdf2")
+        ids = {name: schema.def_dim(name, 0 if unlimited else size, unlimited=bool(unlimited))
+               for name, size, unlimited in dims}
+        unlimited = {name for name, _, flag in dims if flag}
+        for key, value in attributes:
+            schema.put_global_attr(key, value)
+        self.varids: dict[str, int] = {}
+        self.dtypes: dict[str, np.dtype] = {}
+        self.record: dict[str, bool] = {}
+        for name, dtype, dnames, var_attrs in variables:
+            varid = schema.def_var(name, dtype, [ids[d] for d in dnames])
+            for key, value in var_attrs.items():
+                schema.put_var_attr(varid, key, value)
+            self.varids[name] = varid
+            self.dtypes[name] = np.dtype(dtype)
+            self.record[name] = bool(dnames) and dnames[0] in unlimited
+        self.writer = (schema.create(self.partial) if container else schema.create_netcdf4(self.partial))
+        self.records = 0
+        self.fixed: dict[str, np.ndarray] = {}
+
+    def put_record(self, name: str, t: int, value) -> None:
+        self.writer.write_record(t, self.varids[name], np.asarray(value, dtype=self.dtypes[name]))
+
+    def put_fixed(self, name: str, value) -> None:
+        self.fixed[name] = np.array(value, dtype=self.dtypes[name])
+
+    def write(self, values: dict) -> None:
+        """One more ``Time`` record: every variable's value (a fixed one replaces the last)."""
+        for name in self.varids:
+            if self.record[name]:
+                self.put_record(name, self.records, values[name])
+            else:
+                self.put_fixed(name, values[name])
+        self.records += 1
+
+    def finish(self) -> None:
+        import os
+        try:
+            for name, value in self.fixed.items():
+                self.writer.write_var(self.varids[name], value)
+            self.writer.finish()
+        except BaseException:
+            self.abort()
+            raise
+        os.replace(self.partial, self.path)
+
+    def abort(self) -> None:
+        self.writer.abort()
+        self.partial.unlink(missing_ok=True)
+
+
+def finish_outputs(path=None, *, abort: bool = False) -> None:
+    """Close the output files being written (the one at ``path``, or all): complete them, or with
+    ``abort`` drop them. A file whose last record is incomplete is dropped, as a partial one."""
+    keys = list(_STREAMS) if path is None else [k for k in (_key(path),) if k in _STREAMS]
+    errors = []
+    for key in keys:
+        stream = _STREAMS.pop(key)
+        try:
+            if abort:
+                stream.abort()
+            else:
+                stream.finish()
+        except Exception as error:
+            errors.append(error)
+    if errors and not abort:
+        raise errors[0]
+
+
+def _finish_at_exit() -> None:
+    try:
+        finish_outputs()
+    except Exception:
+        pass
+
+
+import atexit as _atexit  # noqa: E402
+
+_atexit.register(_finish_at_exit)
+
+
+def _text_chars(text) -> np.ndarray:
+    return np.frombuffer(str(text).ljust(STRLEN)[:STRLEN].encode("ascii"), "S1")
+
+
+def _attribute_value(value):
+    """An attribute as netCDF4-python wrote it: text without its NULs."""
+    return value.replace("\0", "") if isinstance(value, str) else value
+
+
+def _start(path, dims, attributes, variables, *, container=None) -> "_OutStream":
+    finish_outputs(path, abort=True)
+    stream = _OutStream(path, dims, attributes, variables, container=container)
+    _STREAMS[_key(path)] = stream
+    return stream
+
+
+def _load_model(path):
+    """A finished file's dimensions, attributes, variables and words, as stored."""
+    with _Source(path) as src:
+        src.load()
+        dims = [(name, len(dim), dim.isunlimited()) for name, dim in src.dimensions.items()]
+        attributes = {name: src.getncattr(name) for name in src.attribute_order()}
+        variables = [(name, var.dtype, var.dimensions, {key: var.getncattr(key) for key in var.attribute_order()})
+                     for name, var in src.variables.items()]
+        data = {name: src.words(name) for name in src.variables}
+        container = {"Classic": "cdf1", "Offset64": "cdf2", "Cdf5": "cdf5"}.get(src._ds.format)
+    return dims, attributes, variables, data, container
+
+
+def _replay(path, dims, attributes, variables, data, container=None) -> "_OutStream":
+    """A stream on ``path`` holding the model's words, open for more records, in the container the
+    file had (a classic file stays classic: an HDF5 rewrite of an empty-Time mesh is unreadable)."""
+    stream = _start(path, dims, list(attributes.items()), variables, container=container)
+    try:
+        unlimited = [size for _, size, flag in dims if flag]
+        for t in range(max(unlimited) if unlimited else 0):
+            stream.write({name: (data[name][t] if stream.record[name] else data[name]) for name in stream.varids})
+        for name in stream.varids:
+            if not stream.record[name]:
+                stream.put_fixed(name, data[name])
+    except BaseException:
+        finish_outputs(path, abort=True)
+        raise
+    return stream
+
+
+def _reopen(path) -> "_OutStream":
+    """The stream of a finished file, to append a record to it (the file is rewritten)."""
+    return _replay(path, *_load_model(path))
+
+
+def _stream_of(path) -> "_OutStream":
+    return _STREAMS.get(_key(path)) or _reopen(path)
+
+
+def write_output(path, *, pools: dict, members, attributes: dict | None = None, config: dict | None = None,
+                 stream: bool = False) -> None:
     """A new MPAS output file with the pools' first record (the fields of
-    ``config``'s active packages, when given)."""
-    import netCDF4
+    ``config``'s active packages, when given). ``stream``: leave the file open for
+    :func:`append_output` (the run closes it with :func:`finish_outputs`)."""
     path = Path(path)
     dims = _out_dims(pools)
     names = output_fields(members, pools, config)
     fixed = {d["name"]: d["definition"] for d in registry()["dims"]}
-    with netCDF4.Dataset(path, "w", format="NETCDF4") as ds:
-        ds.createDimension("Time", None)
-        ds.createDimension("StrLen", STRLEN)
-        for k, v in {**dims, "nVertLevelsP1": dims["nVertLevels"] + 1, "nAdvectionCells": dims["maxEdges2"]}.items():
-            ds.createDimension(k, v)
-        for key, value in (attributes or {}).items():
-            ds.setncattr(key, value)
-        ds.createVariable("xtime", "S1", ("Time", "StrLen"))
-        for name in names:
-            entry = _field(name)
-            value = _file_value(name, pools, dims)
-            if value is None:
-                continue
-            axes = _netcdf_dims(entry)
-            for a in axes:
-                if a not in ds.dimensions:
-                    ds.createDimension(a, int(fixed[a]))
-            timed = "Time" in entry["dims"].split()
-            ds.createVariable(name, value.dtype, (("Time",) if timed else ()) + axes)
-        if "simulationStartTime" in [n for k, n in members] or any(k == "var_struct" and n == "diagnostics"
-                                                                     for k, n in members):
-            ds.createVariable("simulationStartTime", "S1", ("StrLen",))
-    append_output(path, pools=pools)
+    sizes = [("Time", 0, True), ("StrLen", STRLEN, False)]
+    sizes += [(k, v, False) for k, v in {**dims, "nVertLevelsP1": dims["nVertLevels"] + 1,
+                                         "nAdvectionCells": dims["maxEdges2"]}.items()]
+    variables = [("xtime", "S1", ("Time", "StrLen"), {})]
+    for name in names:
+        entry = _field(name)
+        value = _file_value(name, pools, dims)
+        if value is None:
+            continue
+        axes = _netcdf_dims(entry)
+        for a in axes:
+            if a not in [n for n, _, _ in sizes]:
+                sizes.append((a, int(fixed[a]), False))
+        timed = "Time" in entry["dims"].split()
+        variables.append((name, value.dtype, (("Time",) if timed else ()) + axes, {}))
+    if "simulationStartTime" in [n for k, n in members] or any(k == "var_struct" and n == "diagnostics"
+                                                               for k, n in members):
+        variables.append(("simulationStartTime", "S1", ("StrLen",), {}))
+    out = _start(path, sizes, [(k, _attribute_value(v)) for k, v in (attributes or {}).items()], variables)
+    _write_record_or_abort(path, out, pools, dims)
+    if not stream:
+        finish_outputs(path)
+
+
+def _write_record(out: "_OutStream", pools: dict, dims: dict, own: dict | None = None) -> None:
+    d = pools["diagnostics"]
+    values = {}
+    for name in out.varids:
+        if name == "xtime":
+            values[name] = _text_chars(d["xtime"])
+        elif name == "simulationStartTime":
+            values[name] = _text_chars(d["simulationStartTime"])
+        elif own is not None and name in own:
+            values[name] = own[name]
+        else:
+            values[name] = _file_value(name, pools, dims)
+    out.write(values)
+
+
+def _write_record_or_abort(path, out, pools, dims=None, own=None) -> None:
+    """:func:`_write_record`; a stream whose record failed is unregistered and dropped (its last record
+    is incomplete), so :func:`finish_outputs` cannot complete a truncated file over a good one."""
+    try:
+        _write_record(out, pools, _out_dims(pools) if dims is None else dims, own)
+    except BaseException:
+        finish_outputs(path, abort=True)
+        raise
 
 
 def append_output(path, *, pools: dict) -> None:
     """One more ``Time`` record of ``path``'s fields from the pools (the
     fields without ``Time`` are written again, as MPAS does)."""
-    import netCDF4
-    dims = _out_dims(pools)
-    d = pools["diagnostics"]
-    with netCDF4.Dataset(Path(path), "a") as ds:
-        t = len(ds.dimensions["Time"])
-        ds.variables["xtime"][t] = np.frombuffer(str(d["xtime"]).ljust(STRLEN)[:STRLEN].encode("ascii"), "S1")
-        if "simulationStartTime" in ds.variables:
-            ds.variables["simulationStartTime"][:] = np.frombuffer(
-                str(d["simulationStartTime"]).ljust(STRLEN)[:STRLEN].encode("ascii"), "S1")
-        for name, var in ds.variables.items():
-            if name in ("xtime", "simulationStartTime"):
-                continue
-            value = _file_value(name, pools, dims)
-            if var.dimensions and var.dimensions[0] == "Time":
-                var[t] = value
-            else:
-                var[...] = value
+    _write_record_or_abort(path, _stream_of(path), pools)
 
 
 def write_record(path, *, pools: dict, members, extra, attributes: dict | None = None, config: dict | None = None,
@@ -907,54 +1167,39 @@ def write_record(path, *, pools: dict, members, extra, attributes: dict | None =
     """One ``Time`` record of an output file holding ``xtime``, the fields
     ``members`` name as MPAS writes them, and ``extra``: ``(name, netCDF
     dimensions, value)`` an analysis member computes (a timeSeriesStats
-    buffer, counter or time; the file is created when ``first``)."""
-    import netCDF4
+    buffer, counter or time; the file is created when ``first``). The file stays open
+    for the next record until :func:`finish_outputs`."""
     path = Path(path)
     dims = _out_dims(pools)
     own = {name: value for name, _, value in extra}
     if first:
         fixed = {d["name"]: d["definition"] for d in registry()["dims"]}
-        sizes = {**dims, "nVertLevelsP1": dims["nVertLevels"] + 1, "nAdvectionCells": dims["maxEdges2"]}
-        with netCDF4.Dataset(path, "w", format="NETCDF4") as ds:
-            ds.createDimension("Time", None)
-            ds.createDimension("StrLen", STRLEN)
-            for k, v in sizes.items():
-                ds.createDimension(k, v)
-            for key, value in (attributes or {}).items():
-                ds.setncattr(key, value)
-            ds.createVariable("xtime", "S1", ("Time", "StrLen"))
-            variables = []
-            for name in output_fields(members, pools, config):
-                entry = _field(name)
-                value = _file_value(name, pools, dims)
-                if value is not None:
-                    timed = "Time" in entry["dims"].split()
-                    variables.append((name, (("Time",) if timed else ()) + _netcdf_dims(entry), value))
-            for name, axes, value in variables + list(extra):
-                for a in axes:
-                    if a not in ds.dimensions:
-                        ds.createDimension(a, int(fixed[a]))
-                ds.createVariable(name, np.asarray(value).dtype, axes)
-    d = pools["diagnostics"]
-    with netCDF4.Dataset(path, "a") as ds:
-        t = len(ds.dimensions["Time"])
-        ds.variables["xtime"][t] = np.frombuffer(str(d["xtime"]).ljust(STRLEN)[:STRLEN].encode("ascii"), "S1")
-        for name, var in ds.variables.items():
-            if name == "xtime":
-                continue
-            value = own[name] if name in own else _file_value(name, pools, dims)
-            if var.dimensions and var.dimensions[0] == "Time":
-                var[t] = value
-            else:
-                var[...] = value
+        sizes = [("Time", 0, True), ("StrLen", STRLEN, False)]
+        sizes += [(k, v, False) for k, v in {**dims, "nVertLevelsP1": dims["nVertLevels"] + 1,
+                                             "nAdvectionCells": dims["maxEdges2"]}.items()]
+        variables = [("xtime", "S1", ("Time", "StrLen"), {})]
+        listed = []
+        for name in output_fields(members, pools, config):
+            entry = _field(name)
+            value = _file_value(name, pools, dims)
+            if value is not None:
+                timed = "Time" in entry["dims"].split()
+                listed.append((name, (("Time",) if timed else ()) + _netcdf_dims(entry), value))
+        for name, axes, value in listed + list(extra):
+            for a in axes:
+                if a not in [n for n, _, _ in sizes]:
+                    sizes.append((a, int(fixed[a]), False))
+            variables.append((name, np.asarray(value).dtype, tuple(axes), {}))
+        out = _start(path, sizes, [(k, _attribute_value(v)) for k, v in (attributes or {}).items()], variables)
+    else:
+        out = _stream_of(path)
+    _write_record_or_abort(path, out, pools, dims, own)
 
 
 def read_output(path) -> dict[str, np.ndarray]:
     """An MPAS output file's fields, every record (text as str)."""
-    import netCDF4
     out = {}
-    with netCDF4.Dataset(Path(path)) as ds:
-        ds.set_auto_mask(False)
+    with _Source(path) as ds:
         for name, var in ds.variables.items():
             data = np.asarray(var[...])
             if data.dtype.kind == "S":
@@ -969,14 +1214,13 @@ def read_mesh_file(path, names=None) -> tuple[dict, dict, dict]:
 
     Returns ``(variables, attributes, dims)``: each variable (or only those
     in ``names`` the file has) as its stored array and dtype, the global
-    attributes (text as str), and the dimension sizes in file order."""
-    import netCDF4
-    with netCDF4.Dataset(Path(path)) as ds:
-        ds.set_auto_mask(False)
-        ds.set_auto_scale(False)
+    attributes (text as str, a number as its stored numpy type), and the dimension sizes in
+    file order."""
+    with _Source(path) as ds:
         wanted = list(ds.variables) if names is None else [n for n in names if n in ds.variables]
+        ds.load(wanted)
         variables = {name: np.asarray(ds.variables[name][...]) for name in wanted}
-        attributes = {name: ds.getncattr(name) for name in ds.ncattrs()}
+        attributes = {name: ds.getncattr(name) for name in ds.attribute_order()}
         dims = {name: len(dim) for name, dim in ds.dimensions.items()}
     return variables, attributes, dims
 
@@ -984,86 +1228,57 @@ def read_mesh_file(path, names=None) -> tuple[dict, dict, dict]:
 def append_variables(path, variables: dict, attributes: dict | None = None) -> None:
     """Add ``variables`` (name: (dimension names, array, attributes)) and the global ``attributes`` to an
     existing file (the coupled ocean init's cell map and runoff map); a dimension the file lacks is made
-    with the variable's length along it."""
-    import netCDF4
-    with netCDF4.Dataset(Path(path), "a") as ds:
-        for name, (dnames, value, var_attrs) in variables.items():
-            value = np.asarray(value)
-            for axis, dname in enumerate(dnames):
-                if dname not in ds.dimensions:
-                    ds.createDimension(dname, value.shape[axis])
-            var = ds.createVariable(name, value.dtype, tuple(dnames))
-            for key, text in (var_attrs or {}).items():
-                var.setncattr(key, text)
-            var[...] = value
-        for key, value in (attributes or {}).items():
-            ds.setncattr(key, value)
-
-
-def _libnetcdf():
-    """The environment's netCDF-C library (ctypes), or None."""
-    import ctypes
-    import glob
-    import os
-    import sys
-    import netCDF4
-    here = os.path.dirname(netCDF4.__file__)
-    for pattern in (os.path.join(sys.prefix, "lib", "libnetcdf.so*"), os.path.join(sys.prefix, "lib", "libnetcdf*.dylib"),
-                    os.path.join(here, ".dylibs", "libnetcdf*"), os.path.join(here, "..", "netCDF4.libs", "libnetcdf*"),
-                    os.path.join(here, "..", "netcdf4.libs", "libnetcdf*")):
-        for name in sorted(glob.glob(pattern)):
-            try:
-                return ctypes.CDLL(name)
-            except OSError:
-                continue
-    return None
+    with the variable's length along it. The file is rewritten with them (the Rust writer does not append)."""
+    dims, attrs, listed, data, container = _load_model(path)
+    known = {name for name, _, _ in dims}
+    for name, (dnames, value, var_attrs) in variables.items():
+        value = np.asarray(value)
+        for axis, dname in enumerate(dnames):
+            if dname not in known:
+                dims.append((dname, int(value.shape[axis]), False))
+                known.add(dname)
+        listed.append((name, value.dtype, tuple(dnames), dict(var_attrs or {})))
+        data[name] = value
+    attrs.update(attributes or {})
+    _replay(path, dims, attrs, listed, data, container)
+    finish_outputs(path)
 
 
 def write_mesh_file(path, *, dims: dict, variables: dict, attributes: dict,
-                    unlimited=("Time",), format: str = "NETCDF4") -> None:
+                    unlimited=("Time",), format: str = "NETCDF3_64BIT_DATA") -> None:
     """Write a mesh file: ``dims`` (name: size), each of ``variables`` (name:
     (dimension names, array) or (dimension names, array, attributes)) in
     order, stored in its array's dtype, then the global ``attributes`` in
-    order (MpasCellCuller.x writes ``NC_NETCDF4``). netCDF4-python drops a
-    NUL from a text attribute: when one holds a NUL the global attributes
-    are written with netCDF-C's ``nc_put_att_text`` / ``nc_put_att_double``
-    instead, every character (when the library is found; else without the
-    NULs). Numeric global attributes are written as doubles then."""
-    import ctypes
-
-    import netCDF4
+    order. The container is the classic CDF-5 one, not the NetCDF-4 (HDF5) one MpasCellCuller.x
+    writes: a mesh file's unlimited ``Time`` has no records (size 0), which the Rust reader
+    refuses to resolve in an HDF5 file ("unresolved zero length"); a classic header states it.
+    The words, dtypes, dimensions, variable and attribute order and types are the culler's. A text
+    attribute holding a NUL keeps it, and then every numeric global attribute is written as a
+    double (as the culler's ``nc_put_att_double``)."""
     path = Path(path)
     raw = any(isinstance(v, str) and "\0" in v for v in attributes.values())
-    lib = _libnetcdf() if raw else None
-    with netCDF4.Dataset(path, "w", format=format) as ds:
-        for name, size in dims.items():
-            ds.createDimension(name, None if name in unlimited else size)
-        for name, spec in variables.items():
-            dnames, value = spec[0], np.asarray(spec[1])
-            var = ds.createVariable(name, value.dtype, tuple(dnames))
-            for key, text in (spec[2] if len(spec) > 2 else {}).items():
-                var.setncattr(key, text)
-            var.set_auto_mask(False)
-            var[...] = value
-        if lib is None:
-            for name, value in attributes.items():
-                ds.setncattr(name, value)
-    if lib is not None:                       # every global attribute, in order, through netCDF-C
-        ncid = ctypes.c_int()
-        if lib.nc_open(str(path).encode(), 1, ctypes.byref(ncid)):      # NC_WRITE
-            raise OSError(f"nc_open {path}")
-        try:
-            lib.nc_redef(ncid)
-            for name, value in attributes.items():
-                key = name.encode()
-                if isinstance(value, str):
-                    data = value.encode("latin-1")
-                    err = lib.nc_put_att_text(ncid, -1, key, ctypes.c_size_t(len(data)), data)   # NC_GLOBAL
-                else:
-                    arr = np.atleast_1d(np.asarray(value, dtype=np.float64))
-                    buf = (ctypes.c_double * arr.size)(*arr.tolist())
-                    err = lib.nc_put_att_double(ncid, -1, key, 6, ctypes.c_size_t(arr.size), buf)  # NC_DOUBLE
-                if err:
-                    raise OSError(f"netCDF-C attribute {name}: error {err}")
-        finally:
-            lib.nc_close(ncid)
+    if raw:
+        attributes = {k: (v if isinstance(v, str) else np.atleast_1d(np.asarray(v, dtype=np.float64)))
+                      for k, v in attributes.items()}
+    arrays = {name: np.asarray(spec[1]) for name, spec in variables.items()}
+    listed = [(name, arrays[name].dtype, tuple(spec[0]), dict(spec[2]) if len(spec) > 2 else {})
+              for name, spec in variables.items()]
+    sizes = [(name, size, name in unlimited) for name, size in dims.items()]
+    container = _CONTAINERS[format]
+    records = max((size for name, size, flag in sizes if flag), default=0)
+    if container is None and any(flag for _, _, flag in sizes) and not records:
+        raise ValueError(f"{format} is the HDF5 container, whose unlimited dimension with no records the Rust reader "
+                         f"cannot resolve (this module could not read {path} back): write a classic container "
+                         f"(the default NETCDF3_64BIT_DATA)")
+    out = _start(path, sizes, list(attributes.items()), listed, container=container)
+    try:
+        for name, value in arrays.items():
+            if out.record[name]:
+                for t in range(records):
+                    out.put_record(name, t, value[t])
+            else:
+                out.put_fixed(name, value)
+        finish_outputs(path)
+    except BaseException:
+        finish_outputs(path, abort=True)
+        raise

@@ -288,6 +288,8 @@ class Variable:
         #: The reader's own spelling, kept for refusals that quote it.
         self.stored_dtype = str(record["dtype"])
         self._attributes = Attributes(record.get("attributes") or {})
+        #: attribute -> stored type name (char, i4, f4, f8 ...); empty from a reader that predates it.
+        self.attribute_types: dict[str, str] = dict(record.get("attribute_types") or {})
         self._values: np.ndarray | None = None
         self._times: tuple[datetime, ...] | None = None
         #: Whether the next read skips CF decoding; see set_auto_mask.
@@ -547,6 +549,9 @@ class Dataset:
         }
         self.global_attributes = Attributes(
             document.get("global_attributes") or {})
+        #: global attribute -> stored type name (char, i4, f4, f8 ...); empty from a reader that predates it.
+        self.global_attribute_types: dict[str, str] = dict(
+            document.get("global_attribute_types") or {})
         self.variables: dict[str, Variable] = {}
         for record in document.get("variables", []):
             variable = Variable(self, record)
