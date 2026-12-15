@@ -148,14 +148,14 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   runs without a recipe of its own: `woof rda run --engine 4dvar --area
   box:W,E,S,N|circle:LAT,LON,RADIUS_KM|cap:N|S,LAT` (and `--area` on
   `build-wis2`/`build-mtg`/`build-geo-wv`) takes the any-area recipe
-  `4dvar_area_ifs_2026-12-13.yaml` (`region: area`; the southern-Africa
+  `4dvar_area_ifs_2026-12-14.yaml` (`region: area`; the southern-Africa
   recipe but for its region), and `woof rda coverage --area ...` reports
   which engine, backgrounds, geostationary imagers and lightning sensors
   serve the area before a run. A cycle outside CONUS with no
   observation at all is refused by name. An area across the 180th
   meridian, over every longitude (a polar cap) or poleward of 68
   degrees takes the spherical any-area recipe
-  `4dvar_area_spherical_ifs_2026-12-13.yaml` by itself: its
+  `4dvar_area_spherical_ifs_2026-12-14.yaml` by itself: its
   `observations.locator: spherical` places observations on the unit
   sphere with upstream's distance gates read as great-circle degrees,
   and `observations.qc_limits` lets the surface temperature check reach
@@ -184,9 +184,30 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   `woof.obs.wis2`'s QC): SYNOP, METAR, ship, buoy and scatterometer winds
   as surface stations, TEMP, PILOT and profiler levels as soundings, and
   aircraft and AMVs (thinned to 25 km) through upstream's upper-air term,
-  with RDA's hashed 20% station holdout written apart; radio occultation
-  has no operator yet and is only counted. Upstream's recipes still
-  refuse `include_raob`/`include_acars`. The mesh receipt
+  with RDA's hashed 20% station holdout written apart (a held-out
+  occultation is a whole profile), and GNSS radio occultation as
+  refractivity profiles. `woof rda build-prepbufr --area ... --t0 ...`
+  writes the same files from NCEP's GDAS dumps (`prepbufr` and
+  `gpsro`, decoded by the global 4D-Var's reader, quality marks 0-3),
+  fetched from NOMADS (the last days), NODD or the GDEX archive (1997
+  on) in that order, or read from `--raw-dir`; a window with no dump
+  is refused by name. The any-area recipes of 2026-12-14
+  (`4dvar_area_ifs_2026-12-14.yaml` and its spherical twin; the
+  2026-12-13 ones stay packaged for `--config`) read
+  `observations.sources` (surface and upper air from WIS2, else
+  PrepBUFR; occultation from WIS2, else GDAS; one source per family,
+  never both) and turn on `observations.gnss_ro`: refractivity between
+  1 and 30 km above mean sea level, thinned to one level per 300 m of
+  each profile, is `exp` of the interpolated `ln N` from the state's
+  pressure, temperature and water vapour (the global operator's
+  formula, its wet term ramped out from 7 to 9 km), Huber at 3 sigma
+  with an error of 3% of N at the surface falling to 0.5% at 10 km,
+  weighted `w_ro` (137 and 15 in the two stages). The cycle receipt
+  records the files each family read and the occultation counts.
+  DEFAULT RESULT CHANGE: an `--area` run whose obs directory holds an
+  `ro_*.npz` or a PrepBUFR file now assimilates it. Upstream's recipes
+  still refuse `include_raob`/`include_acars`, and no CONUS recipe
+  reads either builder's new files. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
   valid in the window, and `observations.column_levels: pressure` puts

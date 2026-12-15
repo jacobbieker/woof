@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA anywhere, A4: radio occultation and PrepBUFR for the 4dvar engine. DEFAULT RESULT CHANGE for
+  `woof rda run --engine 4dvar --area ...`: the any-area recipes are now `4dvar_area_ifs_2026-12-14.yaml` and
+  `4dvar_area_spherical_ifs_2026-12-14.yaml`, which assimilate GNSS radio-occultation refractivity
+  (`observations.gnss_ro`, 1-30 km, 300 m thinning, `w_ro` 137/15) and read `observations.sources` (WIS2 first,
+  then NCEP PrepBUFR/GDAS). `woof rda build-wis2` now writes `ro_wis2_<t0>.npz`; new `woof rda build-prepbufr`
+  writes the surface, sounding, aircraft/AMV and occultation files from GDAS dumps (NOMADS, NODD, GDEX).
+  Upstream recipes, CONUS receipts and `CONFIG_SHA256SUMS.json` are unchanged; the 2026-12-13 recipes stay
+  packaged.
 - Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,
   ensemble=, hybrid=)` and `woof var --4dvar` with `--ensemble-member` or `--ep-dir` take one ensemble at the
   window's start; the control vector is `[v, alpha]` then the 4D-Var blocks, and the hybrid increment goes
