@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fire suppression, part 3: line-building resources (`[[resource]]`: Type 1 and 2 crews, engines, Type 1-3
+  dozers). Each builds a control line from an anchor along a path, starting at its arrival time, at the NWCG
+  fireline production rate for the fuel model and slope under its build head. It is checked every 60 s, pauses
+  while flames near the head exceed the Andrews & Rothermel working limit, and stops when the fire overruns
+  the head. Restart-carried. With no resources, results are byte-identical. See docs/fire-suppression.md.
 - Fire suppression, part 2: aerial drops (`[[drop]]` in the suppression plan). Coverage comes from the gallons
   over the footprint, or is given directly. Long-term retardant multiplies `r_0` by `1 - min(1, C/C_req)`, with
   C_req taken from the USDA Forest Service drop-guide table by fuel model, and at full coverage acts as a barrier

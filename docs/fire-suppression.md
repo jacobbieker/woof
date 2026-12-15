@@ -55,6 +55,18 @@ required_gpc = 0.0           # retardant: coverage the fuel needs; 0 = from the 
 hold_intensity_kw_m = 1730.0 # retardant at full coverage: breach above this
 interception = 1.0           # water/foam/gel: fraction reaching the surface fuel
 lifetime_s = 3600.0          # water/foam/gel: drying e-folding time
+
+[[resource]]                 # a resource building a line from an anchor
+name = "dozer1"
+type = "dozer_type1"         # crew_type1 | crew_type2 | engine | dozer_type1 | dozer_type2 | dozer_type3
+arrive = 900.0               # model seconds
+points = [[2400, 0], [2400, 1800]]   # first point is the anchor; the line grows along the path
+count = 1                    # units working together; their rates add
+persons = 3                  # engine crew size (1-5+)
+method = "direct"            # crews: direct | indirect
+# width_m, breach, breach_probability, trees_within_20m, hold_intensity_kw_m as for [[line]]
+pause_flame_m = 2.4          # no progress while flames near the build head are longer than this
+rate_ch_h = 0.0              # override the table rate (chains per hour per unit); 0 = NWCG table
 ```
 
 ## What it does to the model
@@ -105,6 +117,27 @@ already reads.
   * Retardant's factor scales WRF's spread rate before its 6 m/s cap. Clark's chaparral rate (Anderson 4
     in WRF's table) reads neither `r_0` nor moisture. On chaparral, only a full-coverage retardant barrier
     acts; partial coverage and water do nothing there.
+* **Line-building resources** build a control line along their path from its first point (the anchor),
+  starting at `arrive`. Every 60 s of model time, each resource checks its build head, the path point it
+  has reached. The checks are host decisions on one gathered device read.
+  * The fire has burnt the head node: the resource is **overrun** and stops. What it built stays.
+  * WRF's flame length within two cells of the head exceeds `pause_flame_m`: it **pauses**. The default is
+    1.2 m for crews and 2.4 m for engines and dozers, the Andrews & Rothermel working limits.
+  * Otherwise it adds the production rate times the time since the last check, and rasterises the new
+    stretch as a line of its kind. Crews and engines build a hand line that breaches above 346 kW/m (crews)
+    or 1730 kW/m (engines); dozers build a dozer line breaching above 1730 kW/m.
+
+  Rates come from the NWCG fireline production rate tables (2021, from PMS 210), applied to the fuel model
+  under the head:
+  * 20-person crews, sustained, Type 1 and Type 2, direct or indirect: Broyles (2011) for FM1–6 and FM8–10,
+    and pre-1980 rates for FM7 and FM11–13;
+  * initial-action engine crews by crew size;
+  * single-pass dozers by type, at the middle of each table range, with slope class and up or down from
+    the terrain gradient along the path; above 74 % a dozer builds nothing.
+
+  Scott & Burgan numbers take the rate of their Anderson analogue: GR1–2 → 1, GR3–9 → 3, GS → 2, SH → 5,
+  TU → 10, TL → 8, SB1 → 11, SB2 → 12, SB3–4 → 13. Non-burnable cells take the short-grass rate.
+  Crew rates have no slope term. Units with `count > 1` add their rates on one line.
 * **Burnouts** are WRF ignition lines along the fire side of the control line, offset by
   `burnout_offset_m` and fired through the native ignition routine. They are not limited to WRF's 5
   ignition lines.
@@ -127,6 +160,8 @@ refused.
 * A restart needs the same parsed plan. Reformatting the plan file is fine; changing a value is refused.
 * A drop lands as a uniform coverage over its footprint. Pattern shape, drift and canopy interception are
   not modelled; `interception` is the knob for the last.
+* Resources progress in 60 s steps and follow a fixed path. They do not choose tactics, move between
+  lines, take breaks or end shifts. Write each assignment as its own resource with its own arrival.
 * Drop-guide coverage levels other than FM2, FM4, FM5 and FM11 are the commonly published values, not
   re-checked against the guide's own table.
 
@@ -139,6 +174,8 @@ refused.
   (2022), *Fire* 5(3):78.
 * Swedosh, W., et al. (2021). Incorporating directionality in the modelling of firebreaks. MODSIM 2021:
   the deterministic P > 0.5 use of Wilson's model.
+* NWCG (2021), *Fire Line Production Rate Tables* (from PMS 210); Broyles, G. (2011), *Fireline production
+  rates*, USDA FS SDTDC Tech Tip 1151-1805P.
 * USDA Forest Service, *Aerial Delivery of Retardant and Water: Drop Guides*, Table 1 (coverage levels by
   fuel model).
 * Finney, M.A. (2001), *For. Sci.* 47:219-228, and Scott, J.H. & Burgan, R.E. (2005), GTR RMRS-153: fuel
