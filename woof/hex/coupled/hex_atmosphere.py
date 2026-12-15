@@ -218,17 +218,26 @@ class CopyMapper:
         cur = dst[cells]
         dst[cells] = (x_ocean if where is None else cp.where(where, x_ocean, cur)).astype(dst.dtype)
 
-    def check_areas(self, atmosphere_area, ocean_area, *, rtol: float = 1.0e-12) -> float:
-        """The largest relative difference of the two meshes' cell areas; refused past ``rtol``."""
+    def check_areas(self, atmosphere_area, ocean_area, *, rtol: float = 1.0e-6) -> float:
+        """That the two meshes' cells are one mesh's: the ocean's areas over the atmosphere's are one number on
+        every cell (the atmosphere may hold its areas on the unit sphere and at real(4); the ocean's, in m2 at
+        real(8), are the ones the books integrate over). Returns the largest relative spread of that ratio;
+        refused past ``rtol``."""
         a = np.asarray(atmosphere_area, dtype=np.float64)[: self.n_atmosphere]
         a = a if self.identity else a[self.ocean_cells]
         o = np.asarray(ocean_area, dtype=np.float64)[: self.n_ocean]
         if a.shape != o.shape:
             _refuse("mapper", f"{a.size} atmosphere cells, {o.size} ocean cells", "the copy mapper maps cell to cell",
                     "an ocean mesh culled from the atmosphere's (its cell map), or the atmosphere's own mesh")
-        worst = float(np.max(np.abs(a - o) / np.maximum(np.abs(a), 1.0e-300))) if a.size else 0.0
+        if not a.size:
+            return 0.0
+        if not (np.all(a > 0) and np.all(o > 0)):
+            _refuse("mapper", "a cell area <= 0", "a copy maps cells of positive area", "the meshes' own areas")
+        ratio = o / a
+        scale = float(np.median(ratio))
+        worst = float(np.max(np.abs(ratio / scale - 1.0)))
         if not worst <= rtol:
-            _refuse("mapper", f"cell areas differ by {worst:.3e} (relative)",
+            _refuse("mapper", f"cell areas differ by {worst:.3e} (relative, after one scale {scale:.6e})",
                     "a copy conserves only between cells of one area", "the same mesh for both components")
         return worst
 
