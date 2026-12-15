@@ -57,6 +57,7 @@ specifics here.
   - [Observation referees for MPAS-layout history](#observation-referees-for-mpas-layout-history)
   - [Irradiance verification against NREL NSRDB](#irradiance-verification-against-nrel-nsrdb)
   - [Satellite precipitation verification: CMORPH CDR](#satellite-precipitation-verification-cmorph-cdr)
+  - [Snow and ice verification harness](#snow-and-ice-verification-harness)
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
@@ -3110,6 +3111,24 @@ model or native MPAS-A.
 ### Satellite precipitation verification: CMORPH CDR
 
 `woof.obs.cmorph` fetches NOAA's CMORPH Climate Data Record (public AWS bucket, 60S-60N; 8 km/30 min, 0.25 deg hourly and daily) through `rw_precip fetch`, decodes and accumulates it into the same precipitation packs IMERG and MRMS use, and remaps it to a model grid. It covers cases with no radar and no IMERG (southern Africa). The record has a latency of months and a documented cold-season low bias; the remap is nearest or cell-average, not area-conservative ([international-obs.md](../international-obs.md#7-satellite-precipitation-the-cmorph-cdr)).
+
+### Snow and ice verification harness
+
+`woof obs snowice {depth,ptype,seaice}` (`woof/obs/snow_ice_verif.py`) scores a forecast field, or an analysis product, against snow and ice observations. It reads and scores only; a forecast is unchanged. The score functions are plain numpy. A forecast field is a WRF, MPAS or lat/lon NetCDF variable, sampled nearest-neighbour.
+
+- `depth`: bias, RMSE and MAE (forecast minus observation) of snow depth against SYNOP `snow_depth`, or of depth or SWE against SNOTEL. `--fc snodas` cross-verifies the SNODAS analysis.
+- `ptype`: a 4-class (none, rain, snow, mixed) contingency table against SYNOP `present_weather` (BUFR 020003), with hit rate, false-alarm ratio, frequency bias, CSI, ETS and HSS per class and the multi-category HSS. `--fc mrms` scores the MRMS `precipitation_flag` (CONUS) as the forecast. Types that name no phase (unspecified precipitation, showers, thunderstorms, hail, ww 20-29) are dropped, not scored.
+- `seaice`: extent error and the integrated ice-edge error (IIEE, over plus under, km2) at a 15 % threshold against OSI SAF OSI-401 daily concentration on its 10 km grid, with `--fc persistence` as the baseline. Cell area is the nominal 100 km2; the projection scale factor is ignored.
+
+Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs` are read from the provider and cached under `$WOOF_SNOWICE_CACHE` (default `~/.cache/woof/snowice`).
+
+| Source | Where | Licence |
+|---|---|---|
+| SYNOP `snow_depth`, `present_weather` | `bkr/obs/wis2_land.icechunk` (anonymous) | WMO WIS2 Global Cache data, WMO Resolution 40 "essential" data: free and unrestricted exchange, no licence text in the store. Redistribution terms are not stated by the store. |
+| MRMS `precipitation_flag` | `bkr/mrms/mrms.icechunk` (anonymous) | NOAA NSSL MRMS, US government work (public domain). The store itself carries no licence file. |
+| SNOTEL SWE and depth | NRCS AWDB REST service | USDA/NRCS, US government work (public domain); credit NRCS. |
+| SNODAS | NSIDC G02158 (`noaadata.apps.nsidc.org`) | NOAA NOHRSC, US government work (public domain); NSIDC asks for the citation doi:10.7265/N5TB14TC. SNODAS assimilates SNOTEL, so a SNODAS-against-SNOTEL score is a decode and grid check, not independent skill. |
+| OSI SAF sea-ice concentration OSI-401 | `thredds.met.no` (MET Norway/EUMETSAT) | File metadata says "Free", "Copyright 2026 EUMETSAT". The OSI SAF policy allows free use with attribution (acknowledge "EUMETSAT OSI SAF"); a formal redistribution grant is not stated in the file, so this harness does not redistribute it. |
 
 ## Ensembles and machine learning
 
