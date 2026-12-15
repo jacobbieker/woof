@@ -163,6 +163,7 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None, *,
     key = regions.AREA_SPHERICAL_RECIPE if area.needs_spherical else regions.AREA_REGION
     engines: Dict[str, Any] = {"4dvar": {"runs": why is None, "recipe": FORK_RECIPES[("4dvar", key)],
                                          "recipe_radio_occultation": FORK_RECIPES[("4dvar", f"{key}_ro")],
+                                         "recipe_composite_radar": FORK_RECIPES[("4dvar", f"{key}_radar")],
                                          "reason": why}}
     if area.kind == "global":  # the single-device global 4D-Var (woof_rda.global_run), not the regional engine
         from .global_run import coverage_row
@@ -244,11 +245,31 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None, *,
     else:
         out["radar"] = ("NEXRAD (fast engine, CONUS recipe)" if fast["radars"]
                         else "none: outside the NEXRAD footprint RDA runs without radar")
+    # fork ("RDA anywhere" A10): 2-D radar composites for the 4dvar engine (woof_rda.obs.composite)
+    comps = [] if area.kind == "global" else _composite_rows(area)
+    out["radar_composites"] = comps
+    held = [r for r in comps if r["grid_fraction"] > 0.0]
+    if held:
+        out["radar"] = ((out["radar"] + "; " if fast["radars"] else "")
+                        + "4dvar --composite-radar: " + ", ".join(f"{r['source']} ({r['status']})" for r in held))
+    elif area.kind != "global" and not fast["radars"]:
+        out["radar"] += "; no radar composite (bkr/precipradar holds European composites only: OPERA, Nordic, UK)"
     if start is not None:
         out["by_date"] = {"spinup_hours": spinup_hours,
                           "background": background_by_date(engines["4dvar"]["recipe"], start, spinup_hours, now),
                           "conventional_obs": conventional_obs_by_date(start, now)}
     return out
+
+
+def _composite_rows(area: rda_area.Area) -> List[Dict[str, Any]]:
+    from .obs.composite import coverage_rows
+
+    w, e, s, n = area.bounds_wesn()
+    if area.full_longitude:
+        w, e = -180.0, 180.0
+    elif e < w:                      # across the 180th meridian
+        e += 360.0
+    return coverage_rows((w, e, s, n))
 
 
 def _text(rep: Dict[str, Any]) -> str:
@@ -270,6 +291,10 @@ def _text(rep: Dict[str, Any]) -> str:
     lines.append(f"  in situ: {rep['in_situ']['wis2']}")
     lines.append(f"  in situ: {rep['in_situ']['gdas']}")
     lines.append(f"  radar: {rep['radar']}")
+    for r in rep.get("radar_composites", []):
+        if r["grid_fraction"] > 0.0:
+            lines.append(f"    composite {r['source']:7s} {r['status']}; archive {r['archive']}; {r['operator']}  "
+                         f"[{r['builder']}]")
     by = rep.get("by_date")
     if by:
         bg = by["background"]

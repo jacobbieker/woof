@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
@@ -177,6 +178,19 @@ def validate_fourdvar_config(cfg: Dict[str, Any]) -> None:
         for key in ("ro_thin_m", "ro_window_min"):
             if key in obs and not float(obs[key]) >= 0.0:
                 raise RefusedInputError(f"INVALID observations.{key} {obs[key]!r}: expected >= 0")
+    # fork ("RDA anywhere" A10): the 2-D composite-reflectivity term (woof_rda.engines.fourdvar.composite_dbz_gpu)
+    if bool(obs.get("composite_dbz", False)):
+        if not backgrounds.is_fork(init_src):
+            raise RefusedInputError("POLICY REFUSAL: composite_dbz is for recipes on the fork's backgrounds")
+        for key, lo in (("composite_sigma_dbz", 0.0), ("composite_gate_deg", 0.0), ("composite_echo_min_dbz", None)):
+            if key in obs:
+                try:
+                    v = float(obs[key])
+                except (TypeError, ValueError) as exc:
+                    raise RefusedInputError(f"INVALID observations.{key} {obs[key]!r}: expected a number") from exc
+                if not math.isfinite(v) or (lo is not None and not v > lo):
+                    raise RefusedInputError(f"INVALID observations.{key} {obs[key]!r}: expected a finite number"
+                                            + (f" > {lo:g}" if lo is not None else ""))
 
     mdl = cfg.get("model") or {}
     if bool(mdl.get("post_hoc_hydrometeor_painting", False)):
