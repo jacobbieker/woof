@@ -33,6 +33,19 @@ releases and is kept as upstream wrote it.
   - Hex regional ensemble member keys and work folders of generated rows are named by noise id
     (`fcn3-n0333`, was `m0000`) (2026-12-15).
   Rosters without ML members, and single-region runs that name none of the new options, are unchanged.
+- X1: `--ocean-mode mpas-ocean` (experimental, opt-in). MPAS-Ocean v8.4.2 is coupled to the hex atmosphere on its
+  own culled mesh through E3SM v3.2.0's coupler (flux path B, copy mapper).
+  - New: `cull_v842` (MpasCellCuller.x, word for word), `global_init_v842` (ETOPO 2022 + HYCOM GOFS 3.1 init and
+    the one-command coupled-ocean build with the cell map in the init), `seq_diag_e3sm` (E3SM budget tables on the
+    device, word for word) and per-window conservation books.
+  - Ian 2022 H1, 5 days on x1.40962: all 120 windows pass the conservation gate (exchange exact; heat and volume
+    within 1e-12 of the change or 1e-15 of the content; salt within 1e-12 of the content) and the cold wake is
+    significant (-0.24 +/- 0.063 K, 3.9 se, along the model storm's track; the pre-set -0.25 K missed by 0.01 K).
+  - Opt-in: uncoupled runs are byte-identical to main (482 variables, x1.40962, 1 h).
+  - MPAS-Ocean r8 on a sphere runs in corrected mode without `WOOF_GLIBC239_LIBM64=1` (correctly rounded sin/cos, platform asin; within rounding, not word-exact); exact mode still needs the opt-in and is refused by name without it. No existing default result changes (those runs were refused before).
+  - Fixture fix: the cull oracle's planar inputs are now committed. They were pinned in words.json but ignored by
+    `*.nc`.
+
 - Pieced Wengert tape for the compiled hex reverse (queue item 26; no default result changes). A taped rule's
   reverse launch whose tape does not fit one allocation runs in pieces: on Metal past the MLX per-array element limit
   or 80 % of the free working set, on CUDA when the allocation fails, or at `WOOF_AD_HEX_TAPE_PIECE_GB`. A tape that
