@@ -90,11 +90,51 @@ def _offsets(specs):
     return out
 
 
-def load(taps, side: str, limit: int | None = None, seed: int = 0) -> dict:
+def strata(x, inputs, side: str) -> np.ndarray:
+    """A stratum id per column ``x [n_in, n]``: snow/high surface albedo, cloud and (shortwave) the sun's
+    height -- the regimes the held-out errors concentrated in (2026-12-15)."""
+    xi = _offsets(inputs)
+    n = x.shape[1]
+    sid = np.zeros(n, np.int64)
+    if "albedo" in xi:
+        sid += (x[xi["albedo"]][0] > 0.4).astype(np.int64)
+    elif "emiss" in xi and "tsk" in xi:
+        sid += (x[xi["tsk"]][0] < 273.0).astype(np.int64)
+    if "cldfra" in xi:
+        sid += 2 * (x[xi["cldfra"]].max(axis=0) >= 0.01)
+    if side == "sw" and "coszen" in xi:
+        sid += 4 * np.digitize(x[xi["coszen"]][0], (0.1, 0.25, 0.5))
+    return sid
+
+
+def _sample(x, inputs, side: str, n_keep: int, stratify: float, rng) -> np.ndarray:
+    """``n_keep`` column indices (sorted, without replacement): a share ``stratify`` of them spread evenly
+    over the strata (:func:`strata`), the rest uniform.  Shortwave keeps day columns only."""
+    n = x.shape[1]
+    ok = np.ones(n, bool)
+    if side == "sw":
+        xi = _offsets(inputs)
+        ok = x[xi["solcon"]][0] * np.maximum(x[xi["coszen"]][0], 0.0) > 1e-3
+    cand = np.flatnonzero(ok)
+    if n_keep >= cand.size:
+        return cand
+    sid = strata(x[:, cand], inputs, side)
+    labels, counts = np.unique(sid, return_counts=True)
+    size = counts[np.searchsorted(labels, sid)]
+    p = (1.0 - stratify) / cand.size + stratify / (labels.size * size)
+    # Weighted sampling without replacement (Efraimidis-Spirakis): the n_keep largest log(u) / p.
+    key = np.log(rng.random(cand.size)) / p
+    return np.sort(cand[np.argpartition(key, cand.size - n_keep)[cand.size - n_keep:]])
+
+
+def load(taps, side: str, limit: int | None = None, seed: int = 0, per_case: int | None = None,
+         stratify: float = 0.0) -> dict:
     """The taps' ``side`` stores as ``x [n_in, n]``, ``y [n_out, n]`` and their specs; every store must
-    record the same fields on the same layers."""
+    record the same fields on the same layers.  ``per_case`` keeps at most that many columns of each tap
+    as it is read (see :func:`_sample`), so many taps fit in memory."""
     from woof.nn.tap import read_tap
 
+    rng = np.random.default_rng(seed)
     xs, ys, specs, tags, calls = [], [], None, [], []
     for tap in taps:
         data = read_tap(Path(tap) / side)
@@ -105,13 +145,17 @@ def load(taps, side: str, limit: int | None = None, seed: int = 0) -> dict:
             raise SystemExit(f"{tap}/{side} records other fields or layers than {taps[0]}/{side}")
         x = np.moveaxis(data["inputs"], 1, 0).reshape(data["inputs"].shape[1], -1)
         y = np.moveaxis(data["targets"], 1, 0).reshape(data["targets"].shape[1], -1)
+        n_calls, n_cols = data["inputs"].shape[0], data["inputs"].shape[2]
+        call = np.repeat(np.arange(n_calls), n_cols) + 1_000_000 * len(calls)
+        if per_case is not None:
+            keep = _sample(x, specs[0], side, per_case, stratify, rng)
+            x, y, call = np.ascontiguousarray(x[:, keep]), np.ascontiguousarray(y[:, keep]), call[keep]
+        del data
         xs.append(x)
         ys.append(y)
         tags += [Path(tap).name] * x.shape[1]
-        n_calls, n_cols = data["inputs"].shape[0], data["inputs"].shape[2]
-        calls.append(np.repeat(np.arange(n_calls), n_cols) + 1_000_000 * len(calls))
-        print(f"{tap}/{side}: {x.shape[1]} columns ({data['attrs'].get('route')}, {data['inputs'].shape[0]} calls)",
-              flush=True)
+        calls.append(call)
+        print(f"{tap}/{side}: {x.shape[1]} columns ({n_calls} calls)", flush=True)
     x, y, tags = np.concatenate(xs, axis=1), np.concatenate(ys, axis=1), np.asarray(tags)
     calls = np.concatenate(calls)
     if limit is not None and x.shape[1] > limit:
@@ -183,12 +227,11 @@ def _scales(x, y, inputs, outputs):
     out_mean = y.mean(axis=1, dtype=np.float64)
     out_std = np.empty(y.shape[0])
     for f, sl in _offsets(outputs).items():
+        # One scale per heating profile, so the loss weighs every layer's K/day alike.  A near-constant output
+        # (the shortwave TOA downward flux per unit incident is 1) keeps a floor of 1e-3 of its mean, so its
+        # rounding noise does not dominate the loss.
         block = y[sl]
-        if block.shape[0] > 1:
-            # One scale per heating profile, so the loss weighs every layer's K/day alike.
-            out_std[sl] = max(float(block.std()), 1e-30)
-        else:
-            out_std[sl] = max(float(block.std()), 1e-30)
+        out_std[sl] = max(float(block.std()), 1e-3 * float(np.abs(block).mean()), 1e-30)
     return in_mean, in_std, out_mean, out_std
 
 
@@ -218,85 +261,212 @@ def _bounds(x, inputs, widen: float):
     return lo, hi
 
 
-def train(args) -> int:
-    from woof.nn.manifest import write_mlp_artefact
+SURFACE = ("swdnb", "swupb", "swdnbc", "swupbc", "lwdnb", "lwupb", "lwdnbc", "lwupbc")
 
-    side = args.side
-    data = load(args.tap, side, args.limit, args.seed)
-    x, y, inputs, _ = prepare(data, side)
-    outputs = list(data["outputs"])
-    tags = data["tags"] if side == "lw" else data["tags"][incident(data) > 1e-3]
-    n_in, n = x.shape
-    n_out = y.shape[0]
-    rng = np.random.default_rng(args.seed)
-    val = rng.random(n) < args.val_fraction
-    in_mean, in_std, out_mean, out_std = _scales(x[:, ~val], y[:, ~val], inputs, outputs)
-    lo, hi = _bounds(x, inputs, args.widen)
+
+def _loss_weights(outputs, args) -> np.ndarray:
+    """Per-output loss weights: the heating profile 1 (its lowest ``low_layers`` layers ``low_weight``), the
+    fluxes ``flux_weight`` (the surface fluxes a further ``surface_weight``)."""
+    n_out = sum(f.levels for f in outputs)
     weight = np.ones(n_out, np.float64)
     for f, sl in _offsets(outputs).items():
         if f.startswith("rthraten"):
             weight[sl] = 1.0
+            weight[sl.start:sl.start + args.low_layers] = args.low_weight
         else:
-            weight[sl] = args.flux_weight
+            weight[sl] = args.flux_weight * (args.surface_weight if f in SURFACE else 1.0)
+    return weight / weight.mean()
+
+
+CLOUD_INPUTS = ("qc", "qi", "qs", "cldfra", "re_cloud", "re_ice", "re_snow")
+SURFACE_LONGWAVE = ("lwdnb", "lwupb")
+
+
+def block_masks(inputs, outputs, spec: str, depth: int, surface_layers: int):
+    """Connection masks of a block-structured MLP stored as one dense ``mlp-npz`` network.
+
+    ``spec`` is ``name:width,...`` over three blocks, each a sub-network of ``depth`` hidden layers that only
+    sees some inputs and alone makes some outputs:
+
+    * ``clear`` -- the clear-sky fluxes (names ending in ``c``), without the cloud inputs: a clear-sky flux
+      cannot depend on cloud, and a network that can see cloud learns spurious dependences that do not
+      carry to other cases (2026-12-15: held-out clear-sky errors were four times larger in cloudy columns);
+    * ``surface`` -- the all-sky surface longwave (lwdnb, lwupb) from the surface fields and the lowest
+      ``surface_layers`` layers;
+    * ``all`` -- every other output, from every input.
+
+    Returns the per-layer masks (``[out, in]``, 0/1) and the hidden widths."""
+    widths = {}
+    for item in spec.split(","):
+        name, width = item.split(":")
+        if name not in ("all", "clear", "surface"):
+            raise SystemExit(f"--blocks: unknown block {name!r} (all, clear, surface)")
+        widths[name] = int(width)
+    if "all" not in widths:
+        raise SystemExit("--blocks needs an 'all' block")
+    xi, yo = _offsets(inputs), _offsets(outputs)
+    n_in, n_out = sum(f.levels for f in inputs), sum(f.levels for f in outputs)
+    sees = {name: np.zeros(n_in, bool) for name in widths}
+    for f in inputs:
+        sl = xi[f.name]
+        sees["all"][sl] = True
+        if "clear" in widths and f.name not in CLOUD_INPUTS:
+            sees["clear"][sl] = True
+        if "surface" in widths:
+            sees["surface"][sl.start:sl.start + (f.levels if f.levels == 1 else surface_layers)] = True
+    owner = np.zeros(n_out, object)
+    owner[:] = "all"
+    for f in outputs:
+        if f.levels == 1 and f.name.endswith("c") and "clear" in widths:
+            owner[yo[f.name]] = "clear"
+        elif f.name in SURFACE_LONGWAVE and "surface" in widths:
+            owner[yo[f.name]] = "surface"
+    names = list(widths)
+    total = sum(widths.values())
+    unit = np.concatenate([[k] * widths[name] for k, name in enumerate(names)])
+    first = np.stack([sees[names[k]] for k in unit]).astype(np.float32)
+    hidden_mask = (unit[:, None] == unit[None, :]).astype(np.float32)
+    last = (np.asarray([names.index(o) for o in owner])[:, None] == unit[None, :]).astype(np.float32)
+    masks = [first] + [hidden_mask] * (depth - 1) + [last]
+    return masks, [total] * depth
+
+
+def train(args) -> int:
+    from woof.nn.manifest import write_mlp_artefact
+
+    side = args.side
+    data = load(args.tap, side, args.limit, args.seed, args.per_case, args.stratify)
+    x, y, inputs, day = prepare(data, side)
+    outputs = list(data["outputs"])
+    tags = data["tags"][day]
+    del data
+    n_in, n = x.shape
+    n_out = y.shape[0]
+    rng = np.random.default_rng(args.seed)
+    if args.val_tap:
+        # Model selection on whole cases the training never sees (columns of one case are correlated).
+        vdata = load(args.val_tap, side, None, args.seed + 1, args.val_per_case, 0.0)
+        xv, yv, _, _ = prepare(vdata, side)
+        del vdata
+        val = np.zeros(n, bool)
+    else:
+        val = rng.random(n) < args.val_fraction
+        xv, yv = x[:, val], y[:, val]
+    in_mean, in_std, out_mean, out_std = _scales(x[:, ~val], y[:, ~val], inputs, outputs)
+    lo, hi = _bounds(np.concatenate([x, xv], axis=1) if args.val_tap else x, inputs, args.widen)
+    weight = _loss_weights(outputs, args)
     if args.device == "gpu":
         import cupy as xp
     else:
         xp = np
     f32 = xp.float32
-    X = xp.asarray(((x - in_mean[:, None]) / in_std[:, None]).T, dtype=f32)
-    Y = xp.asarray(((y - out_mean[:, None]) / out_std[:, None]).T, dtype=f32)
-    xv, yv = x[:, val], y[:, val]
     train_idx = np.flatnonzero(~val)
-    W = xp.asarray(weight / weight.mean(), dtype=f32)
-    hidden = [int(h) for h in args.hidden.split(",")]
+    # Standardised, column-major on the host; chunks of columns go to the device in turn.
+    X = ((x[:, train_idx] - in_mean[:, None]) / in_std[:, None]).astype(np.float32).T.copy()
+    Y = ((y[:, train_idx] - out_mean[:, None]) / out_std[:, None]).astype(np.float32).T.copy()
+    del x, y
+    nt = X.shape[0]
+    Xv = xp.asarray(((xv - in_mean[:, None]) / in_std[:, None]).astype(np.float32).T)
+    Yv = xp.asarray(((yv - out_mean[:, None]) / out_std[:, None]).astype(np.float32).T)
+    W = xp.asarray(weight, dtype=f32)
+    if args.blocks:
+        masks, hidden = block_masks(inputs, outputs, args.blocks, args.depth, args.surface_layers)
+    else:
+        hidden = [int(h) for h in args.hidden.split(",")]
+        masks = None
     widths = [n_in, *hidden, n_out]
     params = []
-    for a, b in zip(widths[:-1], widths[1:]):
-        params.append([xp.asarray(rng.standard_normal((b, a)) * np.sqrt(1.0 / a), dtype=f32),
-                       xp.zeros(b, dtype=f32)])
+    for li, (a, b) in enumerate(zip(widths[:-1], widths[1:])):
+        fan = a if masks is None else np.maximum(masks[li].sum(axis=1, keepdims=True), 1)
+        w = rng.standard_normal((b, a)) * np.sqrt(1.0 / fan)
+        if masks is not None:
+            w = w * masks[li]
+        params.append([xp.asarray(w, dtype=f32), xp.zeros(b, dtype=f32)])
+    dmask = None if masks is None else [xp.asarray(mk, dtype=f32) for mk in masks]
     m = [[xp.zeros_like(w), xp.zeros_like(b)] for w, b in params]
     v = [[xp.zeros_like(w), xp.zeros_like(b)] for w, b in params]
     act = _act(xp, args.activation)
-    steps_total = args.epochs * max(1, len(train_idx) // args.batch)
+    steps_total = args.epochs * max(1, nt // args.batch)
+    warm = min(1000, steps_total // 20)
     step, best, history = 0, (np.inf, None), []
+    lam = float(args.bias_penalty)
+
+    def net(h):
+        for li, (w, b) in enumerate(params):
+            h = h @ w.T + b
+            if li < len(params) - 1:
+                h = act(h)[0]
+        return h
+
+    def val_score():
+        se, s1 = xp.zeros(n_out, dtype=xp.float64), xp.zeros(n_out, dtype=xp.float64)
+        for s in range(0, Xv.shape[0], 65536):
+            e = (net(Xv[s:s + 65536]) - Yv[s:s + 65536]).astype(xp.float64)
+            se += (e * e).sum(axis=0)
+            s1 += e.sum(axis=0)
+        nv = Xv.shape[0]
+        mse = float((se / nv * W).mean())
+        bias = float(((s1 / nv) ** 2 * W).mean())
+        return mse, bias
+
     t0 = time.perf_counter()
+    chunk = max(args.batch, (args.chunk // args.batch) * args.batch)
     for epoch in range(args.epochs):
-        perm = xp.asarray(rng.permutation(train_idx))
+        perm = rng.permutation(nt)
         total = 0.0
-        for s in range(0, len(train_idx) - args.batch + 1, args.batch):
-            idx = perm[s:s + args.batch]
-            hs, ds = [X[idx]], []
-            for li, (w, b) in enumerate(params):
-                z = hs[-1] @ w.T + b
-                if li < len(params) - 1:
-                    h, d = act(z)
-                    hs.append(h)
-                    ds.append(d)
-                else:
-                    out = z
-            err = out - Y[idx]
-            total += float((err * err * W).mean()) if s % (50 * args.batch) == 0 else 0.0
-            g = (2.0 / (args.batch * n_out)) * err * W
-            lr = args.lr * 0.5 * (1.0 + np.cos(np.pi * step / steps_total))
-            step += 1
-            for li in range(len(params) - 1, -1, -1):
-                w, b = params[li]
-                gw = g.T @ hs[li]
-                gb = g.sum(axis=0)
-                if li > 0:
-                    g = (g @ w) * ds[li - 1]
-                for k, gr in enumerate((gw, gb)):
-                    m[li][k] = 0.9 * m[li][k] + 0.1 * gr
-                    v[li][k] = 0.999 * v[li][k] + 0.001 * gr * gr
-                    mh = m[li][k] / (1 - 0.9 ** step)
-                    vh = v[li][k] / (1 - 0.999 ** step)
-                    params[li][k] = params[li][k] - f32(lr) * mh / (xp.sqrt(vh) + f32(1e-8))
-        layers = [(_host(w), _host(b)) for w, b in params]
-        pred = forward(layers, args.activation, xv, in_mean, in_std, out_mean, out_std)
-        val_loss = float((((pred - yv) / out_std[:, None]) ** 2 * (weight / weight.mean())[:, None]).mean())
-        rec = {"epoch": epoch, "val_loss": round(val_loss, 6), "seconds": round(time.perf_counter() - t0, 1)}
-        if val_loss < best[0]:
-            best = (val_loss, layers)
+        for c0 in range(0, nt - args.batch + 1, chunk):
+            sel = np.sort(perm[c0:c0 + chunk])
+            Xc, Yc = xp.asarray(X[sel]), xp.asarray(Y[sel])
+            order = xp.asarray(rng.permutation(len(sel)))
+            for s in range(0, len(sel) - args.batch + 1, args.batch):
+                idx = order[s:s + args.batch]
+                xb = Xc[idx]
+                if args.input_noise:
+                    noise = (rng.standard_normal(xb.shape, dtype=np.float32) if xp is np
+                             else xp.random.standard_normal(xb.shape, dtype=f32))
+                    xb = xb + f32(args.input_noise) * noise
+                hs, ds = [xb], []
+                for li, (w, b) in enumerate(params):
+                    z = hs[-1] @ w.T + b
+                    if li < len(params) - 1:
+                        h, d = act(z)
+                        hs.append(h)
+                        ds.append(d)
+                    else:
+                        out = z
+                err = out - Yc[idx]
+                if s % (50 * args.batch) == 0:
+                    total += float((err * err * W).mean())
+                g = (2.0 / (args.batch * n_out)) * err * W
+                if lam:
+                    # The batch-mean error per output, squared: a per-layer (and per-flux) bias penalty.
+                    g = g + (2.0 * lam / (args.batch * n_out)) * err.mean(axis=0) * W
+                lr = args.lr * min(1.0, (step + 1) / max(warm, 1)) * 0.5 * (1.0 + np.cos(np.pi * step / steps_total))
+                step += 1
+                for li in range(len(params) - 1, -1, -1):
+                    w, b = params[li]
+                    gw = g.T @ hs[li]
+                    gb = g.sum(axis=0)
+                    if li > 0:
+                        g = (g @ w) * ds[li - 1]
+                    for k, gr in enumerate((gw, gb)):
+                        m[li][k] = 0.9 * m[li][k] + 0.1 * gr
+                        v[li][k] = 0.999 * v[li][k] + 0.001 * gr * gr
+                        mh = m[li][k] / (1 - 0.9 ** step)
+                        vh = v[li][k] / (1 - 0.999 ** step)
+                        upd = mh / (xp.sqrt(vh) + f32(1e-8))
+                        if k == 0 and args.weight_decay:
+                            upd = upd + f32(args.weight_decay) * params[li][k]
+                        params[li][k] = params[li][k] - f32(lr) * upd
+                        if k == 0 and dmask is not None:
+                            params[li][k] = params[li][k] * dmask[li]
+            del Xc, Yc
+        mse, bias = val_score()
+        score_ = mse + lam * bias
+        rec = {"epoch": epoch, "val_loss": round(mse, 6), "val_bias": round(bias, 7), "val_score": round(score_, 6),
+               "seconds": round(time.perf_counter() - t0, 1)}
+        if score_ < best[0]:
+            best = (score_, [(_host(w).copy(), _host(b).copy()) for w, b in params])
         history.append(rec)
         print(json.dumps(rec), flush=True)
     layers = best[1]
@@ -304,10 +474,15 @@ def train(args) -> int:
         "intended_mode": "substitute", "trainer": "tools/rad_emulator.py train", "side": side,
         "target": f"the radiation call's {side.upper()} outputs (radiation call tap)",
         **({"sw_scale": "incident"} if side == "sw" else {}),
-        "samples": int((~val).sum()), "validation_samples": int(val.sum()),
+        "samples": int(nt), "validation_samples": int(Xv.shape[0]),
         "sources": sorted({str(t) for t in tags}),
+        "validation_sources": sorted({Path(t).name for t in (args.val_tap or [])}),
         "hyper": {"hidden": hidden, "activation": args.activation, "epochs": args.epochs, "batch": args.batch,
-                  "lr": args.lr, "flux_weight": args.flux_weight, "seed": args.seed, "widen": args.widen},
+                  "lr": args.lr, "flux_weight": args.flux_weight, "surface_weight": args.surface_weight,
+                  "low_layers": args.low_layers, "low_weight": args.low_weight, "bias_penalty": lam,
+                  "weight_decay": args.weight_decay, "input_noise": args.input_noise,
+                  "blocks": args.blocks, "depth": args.depth, "surface_layers": args.surface_layers,
+                  "per_case": args.per_case, "stratify": args.stratify, "seed": args.seed, "widen": args.widen},
         "history_tail": history[-3:],
         "licence": "trained on woof's own RRTMG output from GFS-initialised forecasts (GFS: public domain)",
     }
@@ -316,7 +491,7 @@ def train(args) -> int:
     write_mlp_artefact(args.artefact, name=name, inputs=inputs, outputs=outputs, layers=layers,
                        activation=args.activation, input_mean=in_mean, input_std=in_std, output_mean=out_mean,
                        output_std=out_std, input_min=lo, input_max=hi, training=training)
-    print(f"wrote {args.artefact} ({name}: {n_in} -> {hidden} -> {n_out}, {int((~val).sum())} columns)")
+    print(f"wrote {args.artefact} ({name}: {n_in} -> {hidden} -> {n_out}, {int(nt)} columns)")
     return 0
 
 
@@ -349,6 +524,7 @@ def closure(data_x, inputs, heating, fluxes, side):
 
 def score(args) -> int:
     from woof.nn.manifest import load_manifest, mlp_layers
+    from woof.nn.safety import out_of_range_columns
 
     side = args.side
     art = Path(args.artefact)
@@ -364,8 +540,8 @@ def score(args) -> int:
     x_all = data["x"][:, mask]
     xi = _offsets(data["inputs"])
     yo = _offsets(data["outputs"])
-    lo, hi = man.input_min, man.input_max
-    out_of_range = ((x_net < lo[:, None]) | (x_net > hi[:, None])).any(axis=0)
+    # The run's own test (woof.nn.safety): the trained range widened by the run-time margin.
+    out_of_range = np.asarray(out_of_range_columns(x_net, man.input_min, man.input_max, args.margin))
     # Scored as the stand-in runs with out_of_range = "fallback": a column outside the trained range takes
     # the scheme's own outputs.  How often that happens is gated separately (fallback_calls: the share of
     # tapped calls with any such column; a full call has more columns than the tap, so this is a lower bound).
@@ -384,6 +560,7 @@ def score(args) -> int:
         regimes[f"case:{tag}"] = tags == tag
     report = {"artefact": man.name, "identity": man.identity(), "side": side, "columns": int(x_all.shape[1]),
               "columns_out_of_range": int(out_of_range.sum()), "fallback_calls": round(fallback_calls, 4),
+              "margin": float(args.margin),
               "taps": [str(t) for t in args.tap],
               "regimes": {}, "gates": {}}
     gates = GATES[side]
@@ -647,6 +824,27 @@ def main(argv=None) -> int:
             p.add_argument("--batch", type=int, default=2048)
             p.add_argument("--lr", type=float, default=1e-3)
             p.add_argument("--flux-weight", type=float, default=4.0)
+            p.add_argument("--surface-weight", type=float, default=1.0,
+                           help="the surface fluxes' loss weight, a further factor on --flux-weight")
+            p.add_argument("--low-layers", type=int, default=0, help="lowest heating layers weighted by --low-weight")
+            p.add_argument("--low-weight", type=float, default=1.0)
+            p.add_argument("--bias-penalty", type=float, default=0.0,
+                           help="weight of the squared batch-mean error per output (a per-layer bias penalty)")
+            p.add_argument("--weight-decay", type=float, default=0.0, help="decoupled (AdamW) weight decay")
+            p.add_argument("--input-noise", type=float, default=0.0,
+                           help="Gaussian noise on the standardised inputs, in standard deviations")
+            p.add_argument("--blocks", default=None,
+                           help="block-structured network, e.g. all:512,clear:256,surface:128 (see block_masks)")
+            p.add_argument("--depth", type=int, default=3, help="hidden layers of each --blocks block")
+            p.add_argument("--surface-layers", type=int, default=16,
+                           help="lowest layers the 'surface' block sees")
+            p.add_argument("--per-case", type=int, default=None, help="at most this many columns of each tap")
+            p.add_argument("--stratify", type=float, default=0.0,
+                           help="share of --per-case spread evenly over the albedo/cloud/sun strata")
+            p.add_argument("--val-tap", nargs="+", default=None,
+                           help="whole validation cases for model selection (else --val-fraction of the columns)")
+            p.add_argument("--val-per-case", type=int, default=60000)
+            p.add_argument("--chunk", type=int, default=524288, help="columns moved to the device at a time")
             p.add_argument("--val-fraction", type=float, default=0.02)
             p.add_argument("--widen", type=float, default=0.1,
                            help="trained range widened by this fraction of its span on each side")
@@ -655,6 +853,8 @@ def main(argv=None) -> int:
         if name == "score":
             p.add_argument("--json", default=None)
             p.add_argument("--markdown", action="store_true")
+            p.add_argument("--margin", type=float, default=0.0,
+                           help="the run's --nn margin: the trained range widened by this fraction of its span")
         if name == "backends":
             p.add_argument("--repeat", type=int, default=20)
     p = sub.add_parser("drift", help="substitute run against the plain run of the same case (DRIFT_GATES)")

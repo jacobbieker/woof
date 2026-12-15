@@ -109,11 +109,13 @@ class NumpyColumnModel:
 class CupyColumnModel:
     """CuPy runner (``mlp-npz`` only): the MLP as GEMMs on woof's CUDA
     arrays, float32, no extra dependency.  A NumPy input is copied to the
-    device and its result back; a CuPy input stays on the device."""
+    device and its result back; a CuPy input stays on the device.  ``device``
+    is ``None`` (the current CUDA device), ``"cuda"`` or ``"cuda:N"``."""
 
-    def __init__(self, manifest: ColumnModelManifest):
+    def __init__(self, manifest: ColumnModelManifest, *, device: str | None = None):
         if manifest.format != "mlp-npz":
             raise ModelUnavailable(f"the cupy runner reads mlp-npz artefacts, not {manifest.format}")
+        self._ordinal = _cuda_ordinal(device)
         try:
             import cupy
         except ImportError:
@@ -121,6 +123,15 @@ class CupyColumnModel:
         self.manifest = manifest
         self.backend = "cupy"
         self._cp = cupy
+        with self._on_device():
+            self._load(manifest)
+
+    def _on_device(self):
+        import contextlib
+        return contextlib.nullcontext() if self._ordinal is None else self._cp.cuda.Device(self._ordinal)
+
+    def _load(self, manifest: ColumnModelManifest) -> None:
+        cupy = self._cp
         self._layers = [(cupy.asarray(w), cupy.asarray(b)[:, None]) for w, b in mlp_layers(manifest)]
         name = manifest.architecture["activation"]
         if name == "relu":
@@ -141,13 +152,25 @@ class CupyColumnModel:
     def __call__(self, x):
         cp = self._cp
         host = isinstance(x, np.ndarray)
-        h = (cp.asarray(x, dtype=cp.float32) - self._in[0]) / self._in[1]
-        for index, (w, b) in enumerate(self._layers):
-            h = w @ h + b
-            if index < len(self._layers) - 1:
-                h = self._act(h)
-        y = h * self._out[1] + self._out[0]
+        with self._on_device():
+            h = (cp.asarray(x, dtype=cp.float32) - self._in[0]) / self._in[1]
+            for index, (w, b) in enumerate(self._layers):
+                h = w @ h + b
+                if index < len(self._layers) - 1:
+                    h = self._act(h)
+            y = h * self._out[1] + self._out[0]
         return y.get() if host else y
+
+
+def _cuda_ordinal(device: str | None) -> int | None:
+    """The CUDA device a CuPy runner is asked for: ``None`` (current), ``"cuda"`` or ``"cuda:N"``; any other
+    device is refused rather than silently ignored."""
+    if device is None or str(device) == "cuda":
+        return None
+    name, _, index = str(device).partition(":")
+    if name == "cuda" and index.isdigit():
+        return int(index)
+    raise ModelUnavailable(f"the cupy runner runs on a CUDA device, not {device!r}")
 
 
 class TorchColumnModel:
@@ -307,8 +330,16 @@ def default_backend() -> str:
 
 
 def _torch_importable() -> bool:
+    """PyTorch imports here: an installed but broken torch (a missing CUDA library, an ABI mismatch) counts as
+    absent, so ``auto`` takes the CuPy runner instead of failing at load."""
     import importlib.util
-    return importlib.util.find_spec("torch") is not None
+    if importlib.util.find_spec("torch") is None:
+        return False
+    try:
+        import torch  # noqa: F401
+    except Exception:  # noqa: BLE001 - any import failure means the torch runner cannot run
+        return False
+    return True
 
 
 def load_column_model(source: str | Path | ColumnModelManifest, *, backend: str = "auto",
@@ -320,13 +351,18 @@ def load_column_model(source: str | Path | ColumnModelManifest, *, backend: str 
     if backend == "auto":
         backend = default_backend()
         if backend == "torch" and manifest.format == "mlp-npz" and not _torch_importable():
-            # CUDA without PyTorch (it is an optional extra): an mlp-npz MLP runs on the card through CuPy,
-            # so "auto" stays on the GPU instead of failing.  The runner taken is the model's ``backend``.
-            backend = "cupy"
+            # CUDA without a working PyTorch (it is an optional extra): an mlp-npz MLP runs on the card
+            # through CuPy, so "auto" stays on the GPU instead of failing.  The runner taken is the model's
+            # ``backend``; a ``device`` other than a CUDA one runs on the host.
+            try:
+                _cuda_ordinal(device)
+                backend = "cupy"
+            except ModelUnavailable:
+                backend = "numpy"
     if backend == "torch":
         return TorchColumnModel(manifest, device=device)
     if backend == "mlx":
         return MlxColumnModel(manifest)
     if backend == "cupy":
-        return CupyColumnModel(manifest)
+        return CupyColumnModel(manifest, device=device)
     return NumpyColumnModel(manifest)

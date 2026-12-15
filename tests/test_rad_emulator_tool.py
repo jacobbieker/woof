@@ -90,3 +90,74 @@ def test_closure_of_a_consistent_column_is_zero():
               "swupb": np.array([0.0])}
     assert abs(tool.closure(x, inputs, theta_rate, fluxes, "sw")[0]) < 1e-9
     assert tool.closure(x, inputs, theta_rate, {}, "lw") is None   # no boundary fluxes recorded
+
+
+def test_block_masks_keep_clear_sky_outputs_off_the_cloud_inputs():
+    from woof.nn.manifest import FieldSpec
+    inputs = [FieldSpec("p", "Pa", 4), FieldSpec("qc", "kg kg-1", 4), FieldSpec("cldfra", "1", 4),
+              FieldSpec("tsk", "K", 1), FieldSpec("emiss", "1", 1)]
+    outputs = [FieldSpec("rthratenlw", "K s-1", 4), FieldSpec("lwdnb", "W m-2", 1), FieldSpec("lwupb", "W m-2", 1),
+               FieldSpec("lwdnbc", "W m-2", 1), FieldSpec("lwupt", "W m-2", 1)]
+    masks, hidden = tool.block_masks(inputs, outputs, "all:6,clear:3,surface:2", depth=2, surface_layers=2)
+    assert hidden == [11, 11] and [m.shape for m in masks] == [(11, 14), (11, 11), (8, 11)]
+    first, last = masks[0], masks[-1]
+    clear, surface = slice(6, 9), slice(9, 11)
+    # The clear block sees p, tsk and emiss but no cloud input; the surface block the lowest two layers only.
+    assert first[clear, 0:4].all() and first[clear, 12:14].all() and not first[clear, 4:12].any()
+    assert first[surface][:, [0, 1, 4, 5, 8, 9, 12, 13]].all() and not first[surface][:, [2, 3, 6, 7, 10, 11]].any()
+    # Hidden layers are block-diagonal; each output is made by its own block only.
+    assert not masks[1][0:6, 6:11].any() and not masks[1][6:9, 9:11].any()
+    assert last[6, clear].all() and not last[6, 0:6].any() and not last[6, surface].any()      # lwdnbc
+    assert last[4, surface].all() and last[5, surface].all() and not last[4, 0:9].any()        # lwdnb, lwupb
+    assert last[0:4, 0:6].all() and last[7, 0:6].all() and not last[7, 6:11].any()             # heating, lwupt
+
+
+def test_stratified_sampling_over_represents_rare_strata():
+    from woof.nn.manifest import FieldSpec
+    inputs = [FieldSpec("cldfra", "1", 1), FieldSpec("tsk", "K", 1), FieldSpec("albedo", "1", 1),
+              FieldSpec("coszen", "1", 1), FieldSpec("solcon", "W m-2", 1)]
+    n = 10000
+    x = np.zeros((5, n))
+    x[2, : n // 50] = 0.8        # 2 % snow
+    x[3], x[4] = 0.6, 1360.0
+    rng = np.random.default_rng(0)
+    plain = tool._sample(x, inputs, "sw", 1000, 0.0, rng)
+    strat = tool._sample(x, inputs, "sw", 1000, 1.0, rng)
+    assert len(set(plain)) == len(set(strat)) == 1000
+    assert (x[2, plain] > 0.4).mean() < 0.06 and (x[2, strat] > 0.4).mean() > 0.15
+    x[3, :100] = -0.2            # night columns never enter a shortwave sample
+    assert (x[3, tool._sample(x, inputs, "sw", 9950, 0.5, rng)] > 0).all()
+
+
+def test_block_training_writes_a_dense_artefact_that_honours_the_masks(tmp_path, capsys):
+    a, b = _tap(tmp_path, "a", seed=1), _tap(tmp_path, "b", seed=2)
+    art = tmp_path / "art-lw"
+    assert tool.main(["train", "--side", "lw", "--tap", str(a), "--val-tap", str(b), "--artefact", str(art),
+                      "--blocks", "all:8,clear:4,surface:4", "--depth", "2", "--surface-layers", "2", "--epochs", "2",
+                      "--batch", "32", "--per-case", "120", "--stratify", "0.5", "--bias-penalty", "1",
+                      "--low-layers", "1", "--low-weight", "2", "--surface-weight", "2"]) == 0
+    from woof.nn.manifest import load_manifest, mlp_layers
+    man = load_manifest(art)
+    masks, _ = tool.block_masks(man.inputs, man.outputs, "all:8,clear:4,surface:4", 2, 2)
+    for (w, _b), mask in zip(mlp_layers(man), masks):
+        assert w.shape == mask.shape and not np.asarray(w)[mask == 0].any()
+    assert man.training["validation_sources"] == ["b"]
+    capsys.readouterr()
+
+
+def test_score_applies_the_run_time_margin(tmp_path, capsys):
+    a = _tap(tmp_path, "a", seed=1)
+    art = tmp_path / "art-lw"
+    assert tool.main(["train", "--side", "lw", "--tap", str(a), "--artefact", str(art), "--hidden", "8",
+                      "--epochs", "1", "--batch", "32", "--widen", "0"]) == 0
+    b = _tap(tmp_path, "b", seed=5)
+    shares = []
+    for margin in ("0", "1"):
+        out = tmp_path / f"score-{margin}.json"
+        assert tool.main(["score", "--side", "lw", "--tap", str(b), "--artefact", str(art), "--json", str(out),
+                          "--margin", margin]) == 0
+        report = json.loads(out.read_text())
+        assert report["margin"] == float(margin)
+        shares.append(report["columns_out_of_range"])
+    assert shares[0] > 0 and shares[1] < shares[0]
+    capsys.readouterr()
