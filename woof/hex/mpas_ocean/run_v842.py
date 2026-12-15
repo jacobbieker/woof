@@ -147,6 +147,9 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
         start_text = host["diagnostics"]["simulationStartTime"]
         # ocn_analysis_bootstrap runs after the input read, before the forward mode's set-up
         bootstrap = analysis_v842.tss_bootstrap(host, config, None if streams is None else stream_files["streams"])
+        # then the remaining initial_only input streams: forcing_data
+        if stream_files.get("forcing") is not None:
+            stream_io_v842.read_forcing(host, stream_files["forcing"], config=config)
         configs = {**config, **geometry, "diagnostics:simulationStartTime": start_text,
                    "package:thicknessFilterActive": bool(config["config_use_freq_filtered_thickness"]),
                    vmix_v842.DEFAULT_REAL_8: True}
