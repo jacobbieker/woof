@@ -819,6 +819,7 @@ class SuppressionState:
         thr = cp.float32(min(line.intensity_threshold(), float(np.finfo(np.float32).max)))
         d["supp_barrier"] = cp.where(hit, cp.float32(1), d["supp_barrier"])
         d["supp_ithr"] = cp.where(hit, cp.maximum(d["supp_ithr"], thr), d["supp_ithr"])
+        d["supp_breach_t"] = cp.where(hit, cp.float32(-1), d["supp_breach_t"])
 
     @property
     def barrier_active(self) -> bool:
@@ -958,6 +959,8 @@ class SuppressionState:
         checks = [("lines_active", self.plan.lines), ("treatments_applied", self.plan.treatments)]
         if self.plan.drops:
             checks.append(("drops_applied", self.plan.drops))
+        if self.plan.resources:
+            checks.append(("resources", self.plan.resources))
         for key, items in checks:
             if not isinstance(metadata.get(key), list) or len(metadata[key]) != len(items):
                 raise ValueError(f"SFIRE restart suppression {key} does not match the plan")
