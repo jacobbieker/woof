@@ -306,6 +306,8 @@ def test_g_m2_twenty_random_moves_keep_a_lake_and_a_stratified_ocean_at_rest():
         w = np.arange(nl)[None, :] < cols.max_level[:, None]
         for k in range(nl):
             col = state.tracers[w[:, k], k, 0]
+            if col.size == 0:
+                continue
             assert np.ptp(col) <= 1e-12 * abs(profile[k]) + 1e-13, k
         np.testing.assert_allclose(state.tracers[:, :, 1][w], 35.0, rtol=1e-14)
 
