@@ -92,6 +92,9 @@ def test_auto_init_time_and_cycle():
     c = _pick(_t(2024, 6, 10, 12), spin=0.0)
     assert c.init_valid == _t(2024, 6, 10, 12) and c.source_cycle == _t(2024, 6, 10, 12)
     assert _pick(_t(2010, 6, 10, 12)).source_cycle is None       # ERA5: hourly analyses
+    # GFS before 2021 comes from GDEX, which keeps 3-hourly leads only
+    assert _pick(_t(2019, 6, 10, 12)).as_record()["regional_args"] == ["--boundary-interval-hours", "3"]
+    assert _pick(_t(2022, 6, 10, 12), admitted=("gfs",)).as_record()["regional_args"] == []
 
 
 def test_auto_near_real_time():
@@ -220,7 +223,7 @@ def test_coverage_by_date():
     assert "by_date" not in coverage.report(area)
     old = coverage.report(area, _t(2019, 6, 10, 12), now=NOW)["by_date"]
     assert old["background"]["auto"]["source_row"] == "gfs"
-    assert "woof hex regional --source gfs" in old["background"]["auto"]["build"]
+    assert "woof hex regional --source gfs --boundary-interval-hours 3" in old["background"]["auto"]["build"]
     assert old["conventional_obs"]["wis2"].startswith("not archived")
     new = coverage.report(area, _t(2026, 12, 1, 12), spinup_hours=0.0, now=NOW)["by_date"]
     assert new["background"]["auto"]["source_row"] == "ifs-0p1" and new["spinup_hours"] == 0.0

@@ -220,7 +220,9 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   `ifs-0p1` (from the 2026-10-20 12Z run), `ifs-gfs-top` (IFS below 50
   hPa, GFS above; from the 2024-02-28 12Z run, 00/12Z only, the first
   run in the `ifs/0p25/oper` layout the row reads), `gfs` (AWS from
-  2021, NSF NCAR GDEX from 2015-01-15) and then `era5`. It never takes
+  2021, NSF NCAR GDEX from 2015-01-15, 3-hourly leads only, so the
+  regional door needs `--boundary-interval-hours 3`, which the coverage
+  report's build line names) and then `era5`. It never takes
   the 13-level `ifs` row, whose 50 hPa top fails some starts. The run
   refuses a mesh receipt built from another row (a row with the same
   data, `gfs-gdex`, `gfs-rrfs` or `era5-cds`, is accepted), and a date no

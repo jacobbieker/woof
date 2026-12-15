@@ -114,7 +114,9 @@ def background_by_date(recipe: str, start: dt.datetime, spinup_hours: float,
     except RefusedInputError as exc:
         return {"auto": None, "refusal": str(exc)}
     rec = choice.as_record()
-    rec["build"] = (f"woof hex regional --source {choice.source_row} ... (an init valid at {rec['init_valid']}), "
+    extra = "".join(f" {a}" for a in rec["regional_args"])
+    rec["build"] = (f"woof hex regional --source {choice.source_row}{extra} ... (an init valid at "
+                    f"{rec['init_valid']}), "
                     f"then woof rda run --background auto")
     if not rec["init_on_the_hour"]:
         rec["build"] += ("; that init time is not on a source step: pick --start (or --spinup-hours) so the "

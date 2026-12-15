@@ -220,6 +220,18 @@ SOURCE_WINDOWS: Dict[str, SourceWindow] = {w.row: w for w in (
                  "before real time when read on 2026-12-15, so 7 days"),
 )}
 
+#: Before this, the gfs row's files come from NSF NCAR GDEX d084001, which keeps 3-hourly leads only: the regional
+#: door then needs ``--boundary-interval-hours 3`` (its default hourly boundaries ask f001 and refuse).
+GFS_AWS_FIRST = _utc(2021, 1, 1, 0)
+
+
+def regional_args(row: str, init_valid: dt.datetime) -> Tuple[str, ...]:
+    """Extra ``woof hex regional`` arguments the row needs at that date (empty for most)."""
+    if row == "gfs" and init_valid < GFS_AWS_FIRST:
+        return ("--boundary-interval-hours", "3")
+    return ()
+
+
 #: ``--background auto``'s preference, best first.  The 13-level ``ifs`` row is not on it: its ladder stops at
 #: 50 hPa and some starts fail above it, which ``ifs-gfs-top`` (GFS above 50 hPa) does not.
 AUTO_RANKING: Tuple[str, ...] = ("ifs-0p1", "ifs-gfs-top", "gfs", "era5")
@@ -276,6 +288,7 @@ class AutoChoice:
                 "receipt_rows": list(SOURCE_WINDOWS[self.source_row].receipt_rows),
                 "init_valid": _iso(self.init_valid), "init_on_the_hour": self.init_valid.minute == 0,
                 "run_end": _iso(self.run_end),
+                "regional_args": list(regional_args(self.source_row, self.init_valid)),
                 "source_cycle": _iso(self.source_cycle) if self.source_cycle else None,
                 "passed_over": [{"source_row": r, "reason": why} for r, why in self.passed_over],
                 "basis": SOURCE_WINDOWS[self.source_row].basis}
