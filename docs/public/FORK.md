@@ -504,7 +504,11 @@ so it carries no vendor code. Numerics come in two modes: strict
 df64-seeded division and square root) and fast (the default, binary64
 libm computed in df64). The WRF regional model runs on a Mac, and so
 does the hex model, including its MPAS v8.4.2 suite route (R2); the hex
-helper libraries are built from source on macOS. A parity ledger
+helper libraries are built from source on macOS: `pixi run -e mlx build-bridges`
+builds every Rust bridge (the native build, the hex helpers and the
+system-netcdf `rw_mpas_stream` and `rw_mpas_physics_pool`, linked against the
+environment's libnetcdf) into the gitignored `target/` dirs the doors search.
+A parity ledger
 (`tests/test_backend_parity_ledger.py`) records every MLX-against-CUDA
 gap by name. Design and details:
 [docs/dev/mlx-backend.md](../dev/mlx-backend.md); limits are under
