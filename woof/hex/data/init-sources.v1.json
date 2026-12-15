@@ -1002,6 +1002,36 @@
           "reason": "surface geopotential, published at step 0 only and only from the 2024-12-02 18Z run on. It is read from the cycle's own step-0 file when that file has it (every lead, step 0 included, takes terrain the same way); a cycle before then takes the 2024-12-03 00Z step-0 z, which is the same orography (the ifs row's terrain_donor, whose reason has the comparison). SOILHGT is constant in time"
         },
         {
+          "role": "snow_donor",
+          "transport": "https",
+          "filename": "gfs.t{hh}z.pgrb2.0p25.f000.weasd",
+          "url": [
+            "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{yyyymmdd}/{hh}/atmos/gfs.t{hh}z.pgrb2.0p25.f000",
+            "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{yyyymmdd}/{hh}/gfs.t{hh}z.pgrb2.0p25.f000"
+          ],
+          "index": {
+            "format": "ncep-idx",
+            "url": [
+              "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{yyyymmdd}/{hh}/atmos/gfs.t{hh}z.pgrb2.0p25.f000.idx",
+              "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{yyyymmdd}/{hh}/gfs.t{hh}z.pgrb2.0p25.f000.idx"
+            ],
+            "select": {
+              "records": [
+                [
+                  "^WEASD$",
+                  "^surface$"
+                ]
+              ]
+            }
+          },
+          "fields": [
+            "SNOW"
+          ],
+          "reason": "the same cycle's GFS 0.25-degree snow water equivalent (WEASD, kg m-2, one record of about 0.5 MB) at the same lead, decoded to SNOW on its own grid: ECMWF open data published no snow (sd) before the 2025-11-20 12Z run, so a start before it would begin with no snow anywhere; from that run on the row's own sd is read and this product is not planned",
+          "streams": 1,
+          "until": "2025-11-20T12"
+        },
+        {
           "role": "surface-input",
           "transport": "https",
           "filename": "gfs.t{hh}z.pgrb2.0p25.f000.land-icec",
@@ -1052,7 +1082,7 @@
         "land_sea": "lsm fraction, flagged by the ecmwf rule",
         "terrain": "SOILGEO surface geopotential -> SOILHGT",
         "soil": "4 IFS layers 0-7, 7-28, 28-100, 100-289 cm (ordinal pairs on surface 151)",
-        "snow": "sd m water equivalent -> SNOW kg m-2",
+        "snow": "sd m water equivalent -> SNOW kg m-2 from the 2025-11-20 12Z run on; before it, the same cycle's GFS WEASD at the same lead (snow_donor), kg m-2 -> SNOW",
         "sea_ice": "concentration from the same cycle's GFS analysis ICEC, read as the init's surface input with its own land mask (IFS publishes thickness only)",
         "two_metre_humidity": "dewpoint; RH derived"
       },
@@ -1061,6 +1091,7 @@
         "06 and 18 UTC runs end at 144 h; 00 and 12 UTC runs reach 360 h (3-hourly to 144 h, then 6-hourly; to 240 h before the 2024-11-12 06Z run)",
         "surface geopotential is published from the 2024-12-02 18Z run only; an earlier start takes the 2024-12-03 00Z step-0 z (terrain_donor, as the ifs row)",
         "above 50 hPa the column is GFS's (same valid time), blended from 100 hPa; a GFS cycle must be posted for the start (GFS posts about 3.5 h after the cycle, IFS 00/12Z about 7.5 h)",
+        "snow (sd) is published from the 2025-11-20 12Z run only; an earlier start takes SNOW from the same cycle's GFS at the same lead (WEASD, the snow_donor product)",
         "not a default: selected by name only (--source ifs-gfs-top)"
       ],
       "posting": {
@@ -1210,6 +1241,36 @@
               "SOILGEO"
             ],
             "reason": "surface geopotential, published at step 0 only and only from the 2024-12-02 18Z run on. It is read from the cycle's own step-0 file when that file has it (every lead, step 0 included, takes terrain the same way); a cycle before then takes the 2024-12-03 00Z step-0 z, which is the same orography (the ifs row's terrain_donor, whose reason has the comparison). SOILHGT is constant in time"
+          },
+          {
+            "role": "snow_donor",
+            "transport": "https",
+            "filename": "gfs.t{hh}z.pgrb2.0p25.f{lead:03d}.weasd",
+            "url": [
+              "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{yyyymmdd}/{hh}/atmos/gfs.t{hh}z.pgrb2.0p25.f{lead:03d}",
+              "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{yyyymmdd}/{hh}/gfs.t{hh}z.pgrb2.0p25.f{lead:03d}"
+            ],
+            "index": {
+              "format": "ncep-idx",
+              "url": [
+                "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{yyyymmdd}/{hh}/atmos/gfs.t{hh}z.pgrb2.0p25.f{lead:03d}.idx",
+                "https://noaa-gfs-bdp-pds.s3.amazonaws.com/gfs.{yyyymmdd}/{hh}/gfs.t{hh}z.pgrb2.0p25.f{lead:03d}.idx"
+              ],
+              "select": {
+                "records": [
+                  [
+                    "^WEASD$",
+                    "^surface$"
+                  ]
+                ]
+              }
+            },
+            "fields": [
+              "SNOW"
+            ],
+            "reason": "the same cycle's GFS 0.25-degree snow water equivalent (WEASD, kg m-2, one record of about 0.5 MB) at the same lead, decoded to SNOW on its own grid: ECMWF open data published no snow (sd) before the 2025-11-20 12Z run, so a start before it would begin with no snow anywhere; from that run on the row's own sd is read and this product is not planned",
+            "streams": 1,
+            "until": "2025-11-20T12"
           },
           {
             "role": "surface-input",

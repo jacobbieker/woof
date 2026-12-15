@@ -60,6 +60,11 @@ releases and is kept as upstream wrote it.
   (`st`, `stl2-4`, `swvl1-4`), and its 00/12Z ladder stops at 240 h before the 2024-11-12 06Z run. Cycles from
   2024-02-28 12Z to 2024-12-02 used to refuse at the first lead after 0 h, for want of `z` (and their 0 h file had
   no soil or terrain); they now build. From 2024-12-03 the row reads the same records as before.
+- Hex init-source table, `ifs-gfs-top` row: it now carries the `ifs` row's `snow_donor` (the same cycle's GFS
+  0.25-degree WEASD at the same lead, planned only for cycles before the 2025-11-20 12Z run, which first published
+  `sd`). Before it an `ifs-gfs-top` start from ECMWF open data began with no snow anywhere (SNOW = 0); the snow
+  depth then takes the 100 kg m-3 substitute the table already records for IFS without `rsn`. Cycles from 2025-11-20
+  12Z plan the same products as before; plain `ifs`, `ifs-0p1` (first cycle 2026-10-20) and `aifs` are unchanged.
 - Mapped GRIB engine on macOS: it now measures available host memory (`host_statistics64`, free plus inactive pages) and
   its own resident memory (`task_info`), so GRIB objects over 64 MiB (gfs 0.25 pgrb2) are no longer refused on a Mac.
   Linux and Windows probes are unchanged.
