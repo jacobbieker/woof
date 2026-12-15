@@ -1,0 +1,123 @@
+# Observed sea-ice concentration analyses a start can take its ice from (opt-in).
+#
+# A row is data, not code: woof.ingest.sea_ice_obs reads every row through one
+# acquisition ladder and one reader (NetCDF through rw_netcdf, a polar
+# stereographic grid on the row's own ellipsoid, read from the file).  Rows are
+# grouped by `analysis` (the choice a caller names: "osisaf" or "nsidc"); within a
+# choice the rows are tried in order, and within a row the analysis of the start's
+# day, then up to `lookback_days` earlier ones.  Each hemisphere is its own row.
+#
+# Keys:
+#   id, analysis, hemisphere ("north" or "south"), describes
+#   url            the file, with {year} {month} {day} {sensor}
+#   sensors        values tried for {sensor} in order (NSIDC names the platform)
+#   variable       the concentration variable; `percent` says its units are %
+#   valid_min/max  decoded values outside are flags (land, coast, pole hole, missing)
+#   valid_from, valid_until   the archive's span (ISO dates; until may be absent)
+#   pixel_m        the nominal grid spacing, metres
+#   lookback_days  how many earlier daily analyses may stand in
+#   licence, citation
+
+schema = "gpuwm-sea-ice-sources-v1"
+
+[[source]]
+id = "osisaf-401-nh"
+analysis = "osisaf"
+hemisphere = "north"
+describes = "EUMETSAT OSI SAF Global Sea Ice Concentration (SSMIS), OSI-401, 10 km polar stereographic, Northern Hemisphere (MET Norway THREDDS)"
+url = "https://thredds.met.no/thredds/fileServer/osisaf/met.no/ice/conc/{year}/{month}/ice_conc_nh_polstere-100_multi_{year}{month}{day}1200.nc"
+sensors = [""]
+variable = "ice_conc"
+percent = true
+valid_min = 0.0
+valid_max = 100.0
+valid_from = "2016-05-26"
+pixel_m = 10000.0
+lookback_days = 3
+licence = "CC BY 4.0 (EUMETSAT OSI SAF usage policy); attribution to EUMETSAT OSI SAF required"
+citation = "EUMETSAT OSI SAF, Global Sea Ice Concentration (SSMIS), OSI-401, doi:10.15770/EUM_SAF_OSI_NRT_2004"
+
+[[source]]
+id = "osisaf-401-sh"
+analysis = "osisaf"
+hemisphere = "south"
+describes = "EUMETSAT OSI SAF Global Sea Ice Concentration (SSMIS), OSI-401, 10 km polar stereographic, Southern Hemisphere (MET Norway THREDDS)"
+url = "https://thredds.met.no/thredds/fileServer/osisaf/met.no/ice/conc/{year}/{month}/ice_conc_sh_polstere-100_multi_{year}{month}{day}1200.nc"
+sensors = [""]
+variable = "ice_conc"
+percent = true
+valid_min = 0.0
+valid_max = 100.0
+valid_from = "2016-05-26"
+pixel_m = 10000.0
+lookback_days = 3
+licence = "CC BY 4.0 (EUMETSAT OSI SAF usage policy); attribution to EUMETSAT OSI SAF required"
+citation = "EUMETSAT OSI SAF, Global Sea Ice Concentration (SSMIS), OSI-401, doi:10.15770/EUM_SAF_OSI_NRT_2004"
+
+[[source]]
+id = "nsidc-g10016-v4-nh"
+analysis = "nsidc"
+hemisphere = "north"
+describes = "Near-Real-Time NOAA/NSIDC Climate Data Record of Passive Microwave Sea Ice Concentration, Version 4 (G10016), 25 km, Northern Hemisphere"
+url = "https://noaadata.apps.nsidc.org/NOAA/G10016_V4/north/daily/{year}/sic_psn25_{year}{month}{day}_{sensor}_icdr_v04r00.nc"
+sensors = ["am2"]
+variable = "cdr_seaice_conc"
+percent = false
+valid_min = 0.0
+valid_max = 1.0
+valid_from = "2026-01-01"
+pixel_m = 25000.0
+lookback_days = 3
+licence = "NOAA/NSIDC: no constraints on data access or use (cite the data set)"
+citation = "Meier, W. N., et al. Near-Real-Time NOAA/NSIDC Climate Data Record of Passive Microwave Sea Ice Concentration, Version 4 (G10016). NSIDC. doi:10.7265/tm2n-1m33"
+
+[[source]]
+id = "nsidc-g02202-v6-nh"
+analysis = "nsidc"
+hemisphere = "north"
+describes = "NOAA/NSIDC Climate Data Record of Passive Microwave Sea Ice Concentration, Version 6 (G02202), 25 km, Northern Hemisphere"
+url = "https://noaadata.apps.nsidc.org/NOAA/G02202_V6/north/daily/{year}/sic_psn25_{year}{month}{day}_{sensor}_v06r00.nc"
+sensors = ["am2", "F17", "F13", "F11", "F08", "n07"]
+variable = "cdr_seaice_conc"
+percent = false
+valid_min = 0.0
+valid_max = 1.0
+valid_from = "1978-10-25"
+pixel_m = 25000.0
+lookback_days = 3
+licence = "NOAA/NSIDC: no constraints on data access or use (cite the data set)"
+citation = "Meier, W. N., et al. NOAA/NSIDC Climate Data Record of Passive Microwave Sea Ice Concentration, Version 6 (G02202). NSIDC. doi:10.7265/b18j-z797"
+
+[[source]]
+id = "nsidc-g10016-v4-sh"
+analysis = "nsidc"
+hemisphere = "south"
+describes = "Near-Real-Time NOAA/NSIDC Climate Data Record of Passive Microwave Sea Ice Concentration, Version 4 (G10016), 25 km, Southern Hemisphere"
+url = "https://noaadata.apps.nsidc.org/NOAA/G10016_V4/south/daily/{year}/sic_pss25_{year}{month}{day}_{sensor}_icdr_v04r00.nc"
+sensors = ["am2"]
+variable = "cdr_seaice_conc"
+percent = false
+valid_min = 0.0
+valid_max = 1.0
+valid_from = "2026-01-01"
+pixel_m = 25000.0
+lookback_days = 3
+licence = "NOAA/NSIDC: no constraints on data access or use (cite the data set)"
+citation = "Meier, W. N., et al. Near-Real-Time NOAA/NSIDC Climate Data Record of Passive Microwave Sea Ice Concentration, Version 4 (G10016). NSIDC. doi:10.7265/tm2n-1m33"
+
+[[source]]
+id = "nsidc-g02202-v6-sh"
+analysis = "nsidc"
+hemisphere = "south"
+describes = "NOAA/NSIDC Climate Data Record of Passive Microwave Sea Ice Concentration, Version 6 (G02202), 25 km, Southern Hemisphere"
+url = "https://noaadata.apps.nsidc.org/NOAA/G02202_V6/south/daily/{year}/sic_pss25_{year}{month}{day}_{sensor}_v06r00.nc"
+sensors = ["am2", "F17", "F13", "F11", "F08", "n07"]
+variable = "cdr_seaice_conc"
+percent = false
+valid_min = 0.0
+valid_max = 1.0
+valid_from = "1978-10-25"
+pixel_m = 25000.0
+lookback_days = 3
+licence = "NOAA/NSIDC: no constraints on data access or use (cite the data set)"
+citation = "Meier, W. N., et al. NOAA/NSIDC Climate Data Record of Passive Microwave Sea Ice Concentration, Version 6 (G02202). NSIDC. doi:10.7265/b18j-z797"
