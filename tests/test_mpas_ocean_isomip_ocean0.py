@@ -155,10 +155,15 @@ def native() -> Path:
     with _locked(cache):
         if not _done(run):
             geometry, mesh = _fetch(cache, mio.GEOMETRY), _fetch(cache, mio.BASE_MESH)
-            subprocess.run(["pixi", "run", "--manifest-path", str(env / "pixi.toml"), "-e", "mesh", "python",
-                            str(TOOLS / "make_isomip_ocean0.py"), str(Path(build).resolve()), str(run),
-                            str(geometry), str(mesh)],
-                           check=True, env={**os.environ, "WOOF_MPAS_OCEAN_NATIVE_ENV": str(env.resolve())})
+            # the outer pixi environment's variables would leak into the nested ones
+            clean = {k: v for k, v in os.environ.items()
+                     if not k.startswith(("PIXI_", "CONDA", "VIRTUAL_ENV", "PYTHON", "INIT_CWD"))}
+            done = subprocess.run(["pixi", "run", "--manifest-path", str(env / "pixi.toml"), "-e", "mesh", "python",
+                                   str(TOOLS / "make_isomip_ocean0.py"), str(Path(build).resolve()), str(run),
+                                   str(geometry), str(mesh)], capture_output=True, text=True,
+                                  env={**clean, "WOOF_MPAS_OCEAN_NATIVE_ENV": str(env.resolve())})
+            if done.returncode:
+                pytest.fail(f"the native Ocean0 pipeline failed:\n{(done.stdout + done.stderr)[-4000:]}")
     assert _done(run)
     return run
 
