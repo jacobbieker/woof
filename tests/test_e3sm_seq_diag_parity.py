@@ -313,6 +313,8 @@ def test_a_conserving_window_passes_and_a_leak_fails():
     rep = sde.check_ocean_window(_window())
     assert rep.ok, rep
     assert rep.heat_rel_error <= 1e-13 and rep.volume_rel_error <= 1e-13 and rep.salt_rel_error <= 1e-13
+    assert rep.heat_rel_to_content <= rep.heat_rel_error and rep.volume_rel_to_content <= rep.volume_rel_error
+    assert rep.heat_content > abs(rep.heat_change) > 0 and rep.volume > abs(rep.volume_change) > 0
     leaky = _window()
     leaky.imported_heat = leaky.imported_heat * (1.0 + 1e-9)
     assert not sde.check_ocean_window(leaky).ok

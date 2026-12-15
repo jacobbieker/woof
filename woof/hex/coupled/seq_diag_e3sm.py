@@ -83,6 +83,15 @@ top down) carried in double-double through error-free transformations, so
 the check's own rounding is far below 1e-12 and the words are identical on
 CUDA, Metal and the host.
 
+The ocean's own state is r8, and each word of ``T * h`` it holds carries a
+rounding of about 1e-16 of the column's content; a window's heat change is a
+small part of the content (an hour of 100 W/m2 into a 4 km column at 15 C is
+about 1e-6 of it), so the model's rounding alone can reach 1e-12 of the
+change. :class:`ConservationReport` therefore also gives the heat and
+volume errors relative to the window's starting content
+(``heat_rel_to_content``, ``volume_rel_to_content``), the scale the model's
+rounding works at; ``ok`` is the 1e-12 bound on the change, as specified.
+
 The data contract (what each side hands over each window)
 ---------------------------------------------------------
 
@@ -972,6 +981,12 @@ class ConservationReport:
     salt_content: float
     salt_rel_error: float
     rtol: float
+    #: the window's starting heat content (J) and volume (m3), and the heat and volume errors relative
+    #: to them: the scale the ocean model's own r8 rounding works at (see the module's notes)
+    heat_content: float = 0.0
+    volume: float = 0.0
+    heat_rel_to_content: float = 0.0
+    volume_rel_to_content: float = 0.0
 
     @property
     def ok(self) -> bool:
@@ -997,10 +1012,15 @@ def check_ocean_window(w: OceanWindow, *, rtol: float = CONSERVATION_RTOL) -> Co
     salt_imported = 0.0 if w.imported_salt is None else area_integral(w.imported_salt, w.area)
     salt_content = column_content(w.thickness_start, w.max_level_cell, w.area, x=w.salinity_start)
     salt_rel = 0.0 if salt_content == 0.0 else abs(salt_change - salt_imported) / abs(salt_content)
+    heat_content = (w.rho_sw * w.cp_sw) * column_content(w.thickness_start, w.max_level_cell, w.area,
+                                                         x=w.temperature_start)
+    volume = column_content(w.thickness_start, w.max_level_cell, w.area)
     return ConservationReport(
         heat_change=heat_change, heat_imported=heat_imported,
         heat_rel_error=relative_error(heat_change, heat_imported),
         volume_change=volume_change, volume_imported=volume_imported,
         volume_rel_error=relative_error(volume_change, volume_imported),
         salt_change=salt_change, salt_imported=salt_imported, salt_content=salt_content,
-        salt_rel_error=salt_rel, rtol=rtol)
+        salt_rel_error=salt_rel, rtol=rtol, heat_content=heat_content, volume=volume,
+        heat_rel_to_content=0.0 if heat_content == 0.0 else abs(heat_change - heat_imported) / abs(heat_content),
+        volume_rel_to_content=0.0 if volume == 0.0 else abs(volume_change - volume_imported) / abs(volume))

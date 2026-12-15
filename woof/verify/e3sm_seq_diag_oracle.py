@@ -98,7 +98,9 @@ def _dom(rng, n, *, area_decades=1, lat_special=False):
     d[:, 1] = _uniform(rng, 0.0, 360.0, n)
     d[:, 2] = 0.0
     base = 4.0 * 3.14159265358979323846 / n
-    decade = 10.0 ** rng.integers(0, area_decades, n) if area_decades > 1 else np.ones(n)
+    # powers of 10 from a table, not pow (libm-free)
+    decade = np.array([1.0, 10.0, 100.0, 1000.0])[rng.integers(0, area_decades, n)] if area_decades > 1 \
+        else np.ones(n)
     aream = base * _uniform(rng, 0.5, 1.5, n) * decade
     d[:, fields.index("aream")] = aream
     d[:, fields.index("area")] = aream * 1.0000001
