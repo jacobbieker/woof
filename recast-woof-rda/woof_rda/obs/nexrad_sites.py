@@ -1,8 +1,15 @@
-"""Full Lower-48 CONUS WSR-88D NEXRAD site registry (144 operational sites) and coverage selectors."""
+"""Full Lower-48 CONUS WSR-88D NEXRAD site registry (144 operational sites) and coverage selectors.
+
+Fork ("RDA anywhere" item A9): :data:`OUTLYING_SITES` adds the 16 WSR-88Ds outside the lower 48 whose Level II
+volumes are in the same NODD bucket (``unidata-nexrad-level2``) and decode with the same decoder: Alaska, Hawaii,
+Puerto Rico, Guam and the DoD sites in Korea and Okinawa.  :data:`NEXRAD_SITES` stays the lower-48 table, and every
+selector takes it by default, so a CONUS run selects the radars it always did; :func:`sites_for_box` hands the
+extended table (:data:`ALL_SITES`) only to a box that leaves upstream's CONUS rectangle.
+"""
 from __future__ import annotations
 
 import math
-from typing import Dict, List, Tuple
+from typing import Dict, List, Mapping, Optional, Tuple
 
 KBMX_NINE_RADARS: Tuple[str, ...] = (
     "KBMX", "KHTX", "KGWX", "KMXX", "KDGX", "KOHX", "KFFC", "KEOX", "KMOB",
@@ -156,6 +163,43 @@ NEXRAD_SITES: Dict[str, Tuple[float, float, float]] = {
     "KYUX": (32.495, -114.656, 72.8),
 }
 
+# Fork (A9): the WSR-88Ds outside the lower 48 (lat_deg, lon_deg, antenna_alt_m_msl).  Coordinates and elevations
+# are NCEI HOMR's NEXRAD station list (nexrad-stations.txt; ELEV in feet times 0.3048), which agrees with the
+# site block (VOL: latitude, longitude, height plus feedhorn) of each site's Level II volumes in
+# unidata-nexrad-level2 (checked 2026-12-15: every site to 1e-4 degree and 1.3 m).  RKJK and RODN post volumes
+# on some days only.  Lajes (LPLA, Azores) is in the station list but has no volumes in the bucket, so it is left out.
+OUTLYING_SITES: Dict[str, Tuple[float, float, float]] = {
+    # Alaska (FAA)
+    "PABC": (60.792, -161.876, 58.8),
+    "PACG": (56.853, -135.529, 82.9),
+    "PAEC": (64.511, -165.295, 27.4),
+    "PAHG": (60.726, -151.351, 108.5),
+    "PAIH": (59.461, -146.303, 40.2),
+    "PAKC": (58.679, -156.629, 43.9),
+    "PAPD": (65.035, -147.501, 825.1),
+    # Hawaii
+    "PHKI": (21.894, -159.553, 103.6),
+    "PHKM": (20.125, -155.778, 1208.8),
+    "PHMO": (21.133, -157.18, 440.1),
+    "PHWA": (19.095, -155.569, 445.3),
+    # Puerto Rico
+    "TJUA": (18.116, -66.078, 901.6),
+    # Guam (Andersen AFB)
+    "PGUA": (13.456, 144.811, 117.7),
+    # Korea (Kunsan AB, Camp Humphreys) and Okinawa (Kadena AB)
+    "RKJK": (35.924, 126.622, 58.5),
+    "RKSG": (37.208, 127.286, 463.6),
+    "RODN": (26.308, 127.903, 125.6),
+}
+
+#: Every WSR-88D RDA knows: the lower 48 and the outlying sites.
+ALL_SITES: Dict[str, Tuple[float, float, float]] = {**NEXRAD_SITES, **OUTLYING_SITES}
+
+#: Upstream's CONUS rectangle (the fast recipe's start_analysis.domain_guard): a box inside it selects from the
+#: lower-48 table alone, as upstream did (:func:`sites_for_box`).
+CONUS_LAT_BOUNDS = (24.0, 50.0)
+CONUS_LON_BOUNDS = (-126.0, -66.0)
+
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     r = 6371.0
@@ -171,11 +215,13 @@ def find_covering_radars(
     lon_c: float,
     radius_km: float = 220.0,
     max_range_km: float = 230.0,
+    sites: Optional[Mapping[str, Tuple[float, float, float]]] = None,
 ) -> List[Tuple[str, float, float, float, float]]:
-    """Return [(icao, dist_km, lat, lon, alt_m), ...] sorted by distance from (lat_c, lon_c)."""
+    """Return [(icao, dist_km, lat, lon, alt_m), ...] sorted by distance from (lat_c, lon_c).
+    ``sites``: the table to search (the lower-48 :data:`NEXRAD_SITES` by default)."""
     cutoff = radius_km + max_range_km
     hits: List[Tuple[str, float, float, float, float]] = []
-    for icao, (slat, slon, salt) in NEXRAD_SITES.items():
+    for icao, (slat, slon, salt) in (NEXRAD_SITES if sites is None else sites).items():
         d = haversine_km(lat_c, lon_c, slat, slon)
         if d <= cutoff:
             hits.append((icao, round(d, 2), slat, slon, salt))
@@ -196,15 +242,31 @@ def find_covering_radars_for_box(
     south: float,
     north: float,
     max_range_km: float = 230.0,
+    sites: Optional[Mapping[str, Tuple[float, float, float]]] = None,
 ) -> List[Tuple[str, float, float, float, float]]:
     """Return all CONUS WSR-88D sites whose max_range_km beam reaches the box [west,east]x[south,north].
-    Sorted by distance from box center."""
+    Sorted by distance from box center.  ``sites``: the table to search (the lower-48 :data:`NEXRAD_SITES` by
+    default; :data:`ALL_SITES` or :func:`sites_for_box` for the outlying sites too)."""
     c_lat = 0.5 * (south + north)
     c_lon = 0.5 * (west + east)
     hits: List[Tuple[str, float, float, float, float]] = []
-    for icao, (slat, slon, salt) in NEXRAD_SITES.items():
+    for icao, (slat, slon, salt) in (NEXRAD_SITES if sites is None else sites).items():
         if point_to_box_km(slat, slon, west, east, south, north) <= max_range_km:
             d_center = haversine_km(c_lat, c_lon, slat, slon)
             hits.append((icao, round(d_center, 2), slat, slon, salt))
     hits.sort(key=lambda x: x[1])
     return hits
+
+
+def inside_conus_box(west: float, east: float, south: float, north: float) -> bool:
+    """The box lies inside upstream's CONUS rectangle (:data:`CONUS_LAT_BOUNDS`, :data:`CONUS_LON_BOUNDS`)."""
+    return (CONUS_LAT_BOUNDS[0] <= south <= north <= CONUS_LAT_BOUNDS[1]
+            and CONUS_LON_BOUNDS[0] <= west <= east <= CONUS_LON_BOUNDS[1])
+
+
+def sites_for_box(west: float, east: float, south: float, north: float) -> Dict[str, Tuple[float, float, float]]:
+    """The site table an observation builder searches for this box: upstream's lower-48 table inside the CONUS
+    rectangle (so a CONUS build selects exactly the radars it always did), every WSR-88D (:data:`ALL_SITES`)
+    elsewhere.  No WSR-88D lies within range of the 180th meridian, so a box that leaves the CONUS rectangle
+    needs no wrap."""
+    return NEXRAD_SITES if inside_conus_box(west, east, south, north) else ALL_SITES

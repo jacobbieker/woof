@@ -23,11 +23,18 @@ FORK_CONFIG_LOCK_FILE = CONFIGS_DIR / "FORK_CONFIG_SHA256SUMS.json"
 # "RDA anywhere" A4: the ``area_ro`` and ``area_spherical_ro`` recipes (2026-12-14) are the 2026-12-13 ones with
 # radio occultation and GDAS PrepBUFR as a second source, taken with ``woof rda run --area ... --radio-occultation``;
 # the 2026-12-13 recipes stay the any-area defaults.
+# "RDA anywhere" A10: the ``area_radar`` and ``area_spherical_radar`` recipes (2026-12-15) are the 2026-12-13 ones
+# with the 2-D composite-reflectivity term, taken with ``woof rda run --area ... --composite-radar``.
 FORK_RECIPES = {
     ("4dvar", "area"): "4dvar_area_ifs_2026-12-13.yaml",
     ("4dvar", "area_spherical"): "4dvar_area_spherical_ifs_2026-12-13.yaml",
     ("4dvar", "area_ro"): "4dvar_area_ifs_2026-12-14.yaml",
     ("4dvar", "area_spherical_ro"): "4dvar_area_spherical_ifs_2026-12-14.yaml",
+    ("4dvar", "area_radar"): "4dvar_area_radar_ifs_2026-12-15.yaml",
+    ("4dvar", "area_spherical_radar"): "4dvar_area_spherical_radar_ifs_2026-12-15.yaml",
     ("4dvar", "europe"): "4dvar_europe_ifs_2026-12-13.yaml",
     ("4dvar", "southern_africa"): "4dvar_southern_africa_ifs_2026-12-13.yaml",
+    # "RDA anywhere" A9: the fast engine on any WSR-88D (the lower 48 and the sites outside it) from the fork's global
+    # backgrounds; `woof rda run --engine fast --background gfs|ifs|ifs-0p1` takes it.  HRRR stays the fast default.
+    ("fast", "nexrad"): "fast_nexrad_2026-12-15.yaml",
 }

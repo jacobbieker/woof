@@ -147,7 +147,16 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   region with a top-level `region` key (`woof_rda.regions`): `conus`
   (the default, so upstream's recipes keep upstream's guard and refusal
   words), `europe`, `southern_africa`, or a mapping with its own box,
-  radar network (`nexrad` or none) and engines. A region without radar
+  radar network (`nexrad` or none) and engines. The built-in `nexrad`
+  region runs the fast engine at every Level II WSR-88D, the lower 48
+  and Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa:
+  `woof rda run --engine fast --background gfs|ifs|ifs-0p1` (init and
+  boundaries from `woof hex regional --source ...`) takes
+  `fast_nexrad_2026-12-15.yaml` (spherical locator), and HRRR stays
+  the fast default. `woof rda build-obs --mesh-receipt R` dealiases
+  against the init's winds instead of HRRR (the VAD stays the fallback)
+  and, off the IEM ASOS states, reads surface stations from WIS2, else
+  GDAS PrepBUFR (`--surface-source`). A region without radar
   runs the 4dvar engine only, and outside CONUS it needs a non-HRRR
   background; the cycle receipt records the region. Any other area
   runs without a recipe of its own: `woof rda run --engine 4dvar --area
@@ -249,7 +258,26 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   before (so with both builders' files in one directory they take
   PrepBUFR's; keep one builder per directory there). Upstream's recipes
   still refuse `include_raob`/`include_acars`, and no CONUS recipe
-  reads either builder's new files. The mesh receipt
+  reads either builder's new files.
+  Radar outside the United States comes from 2-D composites:
+  `woof rda build-composite --t0 ... --area ... [--source auto|opera|norway|uk]`
+  writes `composite_dbz_<source>_<t0>.npz` (5-minute slots, a lat/lon
+  grid, dBZ, no-echo and coverage masks) from `bkr/precipradar`: the
+  OPERA maximum-reflectivity composite (2025-01 to 2026-11-11; its store
+  merges nodata and undetect, so no echo is rebuilt from a 24 h
+  footprint), the MET Norway Nordic composite and the Met Office UK
+  rain-rate composite (as dBZ through Z = 200 R^1.6, 2 dBZ extra error).
+  FMI and Sweden are refused by name (no usable composite store).
+  `woof rda run --area ... --composite-radar` takes the 2026-12-15
+  any-area recipes (`observations.composite_dbz`; the 2026-12-13 ones
+  stay the defaults), whose stage-2 term compares the engine's TEMPO
+  reflectivity (the NEXRAD Z term's operator and adjoint) as each
+  product defines it (OPERA: column maximum; Nordic and UK: maximum
+  below 3 km) with the composite, Huber at 5 dBZ for echo, the clear-air
+  rule for no echo. `woof rda coverage` names the composites over an
+  area. The term's weight (1.0) is untuned: on the pb gate it dominated
+  stage 2 and worsened the conventional fit (upper-air winds 19,234 vs
+  15,552 without it), so the term stays opt-in. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
   valid in the window. By default (correct mode) a global background
@@ -307,7 +335,8 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   or the card's free memory less 3 GiB when that is smaller (a 48 GB card
   sized the adjoint tape for 88 GiB and ran out of memory); the budget
   only decides where the tape lives, and a run whose budget falls below
-  the recipe's `hardware_gates.min_vram_gib` is refused. The any-area
+  the recipe's `hardware_gates.min_vram_gib` is refused. The runner's
+  `--phase da` called directly uses the same default. The any-area
   recipes' floor is 40 GiB (it was 80): on a 48 GB A6000 their 3 km
   stage 2 peaked at 17.6-18.2 GB with a 40 or 44 GiB budget. Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of

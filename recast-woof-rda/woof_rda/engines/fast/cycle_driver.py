@@ -21,6 +21,8 @@ Contract:
   - A failed-state status.json and /dev/shm scratch cleanup in try/except/finally
   - Warm-start cycling (--warm-start <prev_dir>, --checkpoint-mode warm|cold|none) with xtime validation
   - The 144-site lower-48 WSR-88D registry and a 4-corner CONUS bounds check
+  - fork (A9): the fork's fast_nexrad recipe runs on every Level II WSR-88D (Alaska, Hawaii, Puerto Rico, Guam,
+    Korea, Okinawa too) from ifs, ifs-0p1 or gfs (--background) with the spherical observation locator
   - A general CONUS observation builder (build_cycle_obs.py) and live AWS S3 Level-II chunk ingest (--live)
   - Solver settings read from the frozen recipe; the recipe and its SHA-256 recorded in every receipt
   - mrms_files_opened_analysis ([]) tracked apart from mrms_files_opened_verif_panel ([...])
@@ -65,8 +67,10 @@ import yaml
 from PIL import Image, ImageDraw, ImageFont
 from scipy.spatial import cKDTree
 
+from woof_rda import backgrounds
 from woof_rda import physics_mode
 from woof_rda import regions
+from woof_rda.locator import locator as obs_locator
 from woof_rda.configs import CONFIGS_DIR
 from woof_rda.device import is_metal, metal_free_gib, metal_used_mib
 from woof_rda.errors import (
@@ -301,6 +305,23 @@ def assert_conus_domain_and_radars(
             f"[{w:.2f},{e:.2f},{s:.2f},{n:.2f}] (minimum required: {min_radars})"
         )
     return covering
+
+
+def _fork_background(cfg: Dict[str, Any], requested: Optional[str]) -> Optional[str]:
+    """The fork background a recipe listing ``backgrounds`` runs from (fork, A9), or None on upstream's recipes.
+
+    Upstream's fast recipes list none and start from HRRR; ``--background`` is refused with them unless it is hrrr."""
+    admitted = [str(b).strip().lower() for b in (cfg.get("backgrounds") or [])]
+    src = None if requested is None else str(requested).strip().lower()
+    if not admitted:
+        if src not in (None, "hrrr"):
+            raise RefusedInputError(f"BACKGROUND MISMATCH: --background {src}: this fast recipe starts from HRRR only")
+        return None
+    if src is None:
+        src = str(cfg.get("background", "")).strip().lower()
+    if src not in admitted or not backgrounds.is_fork(src):
+        raise RefusedInputError(f"BACKGROUND MISMATCH: --background {src} is not one of the recipe's {admitted}")
+    return src
 
 
 def assert_file_exists(path: Path, role: str) -> Path:
@@ -1502,6 +1523,9 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument("--keep-warm-states", type=int, default=2, help="Keep newest N cycles warm restart files; prune older heavy checkpoints (0 = keep all)")
     ap.add_argument("--skip-render", action="store_true", help="Skip PNG rendering (for fast scoring benchmarks)")
     ap.add_argument("--out-dir", type=Path, required=True, help="Cycle output root directory")
+    ap.add_argument("--background", type=str, default=None,
+                    help="fork (A9): the start and boundary source of a recipe listing backgrounds (ifs, ifs-0p1 or "
+                         "gfs; the recipe's own background when left out); upstream's recipes start from HRRR")
     ap.add_argument("--physics-mode", choices=physics_mode.PHYSICS_MODES, default=physics_mode.DEFAULT_PHYSICS_MODE,
                     help="forecast legs: correct (the fork's correct mode, default) or exact (upstream WOOF-RDA "
                          "1.2.4's forecast words; refused where this tree cannot reproduce them)")
@@ -1535,10 +1559,14 @@ def run_cycle(args: argparse.Namespace) -> int:
     check_site_word_guard(public_label, "--public-label")
 
     # 1. Parse & validate domain (center + all 4 corners inside lower-48 CONUS + at least 1 WSR-88D radar)
-    regions.resolve(cfg, "fast")  # fork (R1): a recipe naming a region the fast engine does not run is refused here too
+    region = regions.resolve(cfg, "fast")  # fork (R1): a recipe naming a region the fast engine does not run is refused here too
     c_lat, c_lon = parse_center_latlon(args.center)
     bounds_tuple = parse_bounds_wesn(args.bounds)
-    covering_radars = assert_conus_domain_and_radars(c_lat, c_lon, bounds_tuple, cfg)
+    if region.name == "conus":
+        covering_radars = assert_conus_domain_and_radars(c_lat, c_lon, bounds_tuple, cfg)
+    else:  # fork (A9): the any-WSR-88D region checks its own box and every Level II site
+        covering_radars = regions.assert_domain_and_radars(c_lat, c_lon, bounds_tuple, region)
+    fork_background = _fork_background(cfg, getattr(args, "background", None))
 
     # 2. Parse start time
     t0_dt, is_now = parse_start_time(args.start)
@@ -1589,6 +1617,8 @@ def run_cycle(args: argparse.Namespace) -> int:
     for k in ("grid_nc", "static_nc", "init_nc", "mesh_rows_json"):
         assert_file_exists(Path(mesh_info[k]), f"mesh.{k}")
     assert_dir_has_files(Path(mesh_info["lbc_dir"]), "lbc.*.nc", "mesh.lbc_dir")
+    if fork_background is not None:  # fork (A9): the mesh receipt's init and boundaries are the named background's
+        backgrounds.check_mesh_receipt(fork_background, mesh_info, args.mesh_receipt)
 
     if not args.live and args.obs_dir is None:
         raise MissingDataError("MISSING REQUIRED OBSERVATION SOURCE: specify either --obs-dir PATH or --live")
@@ -1623,7 +1653,10 @@ def run_cycle(args: argparse.Namespace) -> int:
         t_start_window = t0_dt - dt.timedelta(minutes=cold_window_min)
         anchor_start_dt = t_start_window
         assert_xtime_matches(Path(mesh_info["init_nc"]), t_start_window, "mesh.init_nc")
-        prefix = "Latest national hourly analysis" if is_now else "National hourly analysis"
+        if fork_background is not None:  # fork (A9): the init came through the hex regional door
+            prefix = "Latest global model forecast" if is_now else "Global model forecast"
+        else:
+            prefix = "Latest national hourly analysis" if is_now else "National hourly analysis"
         start_source_desc = f"{prefix} ({t_start_window:%Y-%m-%d %H:%MZ})"
     check_site_word_guard(start_source_desc, "start_analysis_source")
 
@@ -1687,7 +1720,7 @@ def run_cycle(args: argparse.Namespace) -> int:
 
         from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry
         from woof_rda.engines.fast.multi_radar_obs_gpu import (
-            build_mpas_kdtree,
+            build_obs_tree,
             load_nexrad_3d_as_mrms_grid,
             load_nexrad_window_slots,
         )
@@ -1771,7 +1804,8 @@ def run_cycle(args: argparse.Namespace) -> int:
         anchor_init_nc = Path(warm_state["anchor_init_nc"]) if warm_state is not None else Path(mesh_info["init_nc"])
         start_bg_nc = Path(warm_state["analysis_t0_nc"]) if warm_state is not None else anchor_init_nc
         geom = MpasGpuGeometry.from_mpas_nc(str(anchor_init_nc))
-        tree = build_mpas_kdtree(geom)
+        # fork (A9): the recipe's observation locator; upstream's recipes name none and get its planar tree
+        tree = build_obs_tree(geom, obs_locator(cfg.get("observations") or {}))
         prep_s = record_stage("prep", t_prep, {"nCells": geom.nCells, "nVert": geom.nVert, "profile": args.profile, "warm_start": is_warm})
 
         fc_hours = float(cfg["cycling"]["forecast_hours"])
@@ -2322,6 +2356,9 @@ def run_cycle(args: argparse.Namespace) -> int:
             physics_mode.RECEIPT_KEY: physics_mode_record,
             "determinism": _determinism_receipt(),
         }
+        if fork_background is not None:  # fork (A9): upstream's receipts carry no background key
+            timing_receipt["background"] = fork_background
+            timing_receipt["region"] = region.name
         (cycle_dir / "cycle_receipt.json").write_text(json.dumps(timing_receipt, indent=2) + "\n", encoding="utf-8")
         (out_dir / "live_2card_timing_receipt.json").write_text(json.dumps(timing_receipt, indent=2) + "\n", encoding="utf-8")
         print(
