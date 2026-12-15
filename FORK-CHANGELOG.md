@@ -30,6 +30,135 @@ releases and is kept as upstream wrote it.
     the first step, as under 0.19.0, where they already differed from the first step; batching stays the default.
   - The runners set `EARTH2STUDIO_DISABLE_RMM=1` unless it is already set. 1.x installs the RMM allocator on import,
     which breaks the peak-memory figure in the run receipt.
+- Fire suppression, part 4: `woof fire-whatif`. It runs one fire case as a baseline plus N suppression
+  scenarios (plan files or inline plans, with an optional resource budget checked before anything runs),
+  as independent `fire-ideal` or `go` runs, and compares them against the baseline. `whatif.json` holds the
+  per-frame burnt area, sensible and latent heat release and fire smoke, and the final area saved and added,
+  arrival delay, and line nodes held or breached. `whatif.nc` holds the final burnt masks, arrival times and
+  barrier masks per scenario. Runs with a suppression plan add the history fields `FIRE_SUPP_MASK` and
+  `FIRE_SUPP_BREACH_T`; runs without one write exactly the fields they did before. README "This fork" gains a
+  fire-suppression bullet.
+- Fire suppression, part 3: line-building resources (`[[resource]]`: Type 1 and 2 crews, engines, Type 1-3
+  dozers). Each builds a control line from an anchor along a path, starting at its arrival time, at the NWCG
+  fireline production rate for the fuel model and slope under its build head. It is checked every 60 s, pauses
+  while flames near the head exceed the Andrews & Rothermel working limit, and stops when the fire overruns
+  the head. Restart-carried. With no resources, results are byte-identical. See docs/fire-suppression.md.
+- Fire suppression, part 2: aerial drops (`[[drop]]` in the suppression plan). Coverage comes from the gallons
+  over the footprint, or is given directly. Long-term retardant multiplies `r_0` by `1 - min(1, C/C_req)`, with
+  C_req taken from the USDA Forest Service drop-guide table by fuel model, and at full coverage acts as a barrier
+  breached above 1730 kW/m. Water, foam and gel add fuel moisture (0.4074 kg/m^2 per gpc over the fuel load),
+  which goes through WRF's own fuel parameters and dries exponentially. With no drops, results are byte-identical.
+  See docs/fire-suppression.md.
+- MPAS-Ocean init mode: isomip_plus (plan C6c part 1; no default result changes). `init_v842.setup_isomip_plus`
+  ports v8.4.2's `ocn_init_setup_isomip_plus` with `ocn_init_ssh_and_landIcePressure` (all three
+  `config_iterative_init_variable` values, with and without the rx1 grid) and the interpolation module's bilinear
+  and vertical interpolation. The topography comes as arrays; `stream_io_v842.read_isomip_plus_topography` reads
+  compass's processed geometry file. The oracle (`run_init.F90`'s `isomip_plus` piece, the topography through
+  stand-ins for MPAS's I/O layer in `stubs_io.F90`) runs four cases on a synthetic geometry, never the ISOMIP+
+  file (CC BY-SA 4.0). They are word-exact at RKIND 4 and 8 on host, Metal and CUDA, and the earlier cases' words
+  are unchanged. Refused: a sphere, a flux mode other than standalone or coupled, a level count other than the
+  block's, a distribution other than constant, `config_isomip_plus_minimum_levels` above `nVertLevels` (v8.4.2
+  reads out of bounds), and a coupled run without `effectiveDensityInLandIce`.
+
+- WOOF-RDA 4dvar engine spin-up leg (opt-in; default results do not change): `woof rda run --spinup-hours H`
+- Opt-in `WOOF_METAL_CUDA_LIBM=1` (source checkout only; NVIDIA-derived, NOTICE): woof.ad's derivative units on
+  Metal compute binary64 `exp`, `log`, `pow`, `tanh`, `expm1`, `atan` and `log10` as CUDA does, so the regional adjoint's
+  generated YSU, Noah and surface-layer tangent-linear and adjoint units give an RTX A6000's words. The functions are
+  generated (`tools/cuda_libm64/generate.py`) from the PTX NVRTC 13.4 emits for them, one C statement per
+  instruction, with the GPU's reciprocal seed (`rcp.approx.ftz.f64`) from a table the A6000 measured and the GPU's
+  default NaN for invalid operations. On the A6000 the generated functions match CUDA's on every one of about 3.3G
+  operands checked (not compared: `pow` of two NaNs, whose payload CUDA picks by how the calling kernel is
+  compiled). A Metal replay of CUDA-recorded YSU, Noah and surface-layer steps gives CUDA's
+  words in every array. Such a unit's binary64 is then soft-float in either numerics mode. Refused together with
+  `WOOF_MAC_NATIVE_LIBM=1`; adjoint-test and run receipts carry a `metal_cuda_libm` block; the translation cache
+  keys on the transcription's text. Off by default and in no wheel: default words do not move.
+- Fire suppression, part 1 (opt-in `fire_suppression = "plan.toml"`): control lines (hand line, dozer, road, fuel
+  break) as subgrid spread barriers on the SFIRE fire grid. They breach per node by Wilson (1988) breach
+  probability or by the Andrews & Rothermel (1982) intensity limits. Fuel treatments reassign the fuel category;
+  burnouts fire from a line. Geometry and times follow the ignition conventions. Deterministic on CUDA and Metal;
+  restart-carried. With no plan, fire results are byte-identical; exact mode refuses a plan; hex refuses it like
+  every fire key. See docs/fire-suppression.md.
+- WOOF-RDA 4dvar engine spin-up leg (added opt-in; made the default by the next entry): `woof rda run --spinup-hours H`
+  (and the runner's `--spinup-hours`, `run_full_cycle(spinup_hours=...)`) with `--background ifs|ifs-0p1|gfs`
+  runs the hex forecast from the mesh receipt's init, which must be valid H hours before the window starts
+  (`woof_rda.backgrounds.check_spinup_start_time`), through the window into `OUT_DIR/spinup`, inside the cycle
+  lock, with the free forecast's suite and physics mode and a history every window, then takes the window's
+  background from it by the `--ctrl-dir` path. Refused with `--ctrl-dir`, `--bg-beg`, `--bg-end`,
+  `--restart-from`, an upstream background, or H not a whole number of windows. The cycle receipt records
+  `spinup_hours`, `spinup` (init, its xtime, start, hours, control run wall time) and
+  `stage_wall_times_s.spinup_forecast_s`. On the 9 Feb 2026 Northern Cape case (IFS, no DA, scored 12-18Z against MTG) a 12 h spin-up scored FSS (FCI BT <= 235 K, 31 km) 0.133 vs 0.049 for the 12Z cold start, and lightning FSS 0.416 vs 0.229; 6 h gave 0.055/0.240. A multi-case test decides whether it becomes the default.
+- WOOF-RDA 4dvar: DEFAULT RESULT CHANGE. A fork background (`--background ifs|ifs-0p1|gfs`) in correct mode now
+  spins up 12 h by default (`--spinup-hours` not given; `woof_rda.backgrounds.DEFAULT_SPINUP_HOURS`,
+  `default_spinup_hours`). With the IFS 00Z cycle, no DA, scored 12-18Z, FSS of FCI BT <= 235 K at 31 km /
+  lightning FSS at 35 km, 12 h spin-up vs the 12Z cold start: Northern Cape 2026-02-09 0.133/0.416 vs
+  0.049/0.229; NE France 2026-07-17 0.136/0.228 vs 0.015/0.174; Chad Sahel MCS 2026-07-17 0.421/0.541 vs
+  0.283/0.382; Zambia 2026-11-20 0.283/0.136 vs 0.087/0.144 (lightning a tie within noise). `--spinup-hours 0`
+  opts out (the cold start in the window). `--physics-mode exact` keeps the cold start (an explicit H > 0 is
+  allowed there), upstream backgrounds are unchanged, and `--ctrl-dir`, `--bg-beg`, `--bg-end` or
+  `--restart-from` (including one `--warm-start DIR` fills in) supply the window's background, so the default
+  is 0 with them; only an explicit H > 0 conflicts. Existing mesh receipts whose init is valid in the window now
+  need either an init 12 h before the window (`woof hex regional --cycle C --lead-hours L`) or
+  `--spinup-hours 0`; the refusal names both. The cycle receipt records `spinup_hours` (resolved) and
+  `spinup_source` (`default` or `explicit`) on every 4dvar cycle; with H = 0 it is otherwise unchanged.
+- MPAS-Ocean: DEFAULT OUTPUT CHANGE, limited to RKIND 8 land-level sentinels. `woof hex ocean run` at RKIND 8 now
+  writes the vertical mixing's below-the-bottom tracer sentinel (`tracers(:,N+1:nVertLevels,iCell) = -1e34`, a
+  default-real literal) as binary64 -1e34, as MPAS's double build does (it promotes the default real,
+  `-fdefault-real-8`); it was the binary32 word widened (-9.9999998e33). Only the land levels of columns shallower
+  than `nVertLevels` change; ocean values do not. The switch is `vmix_v842.DEFAULT_REAL_8`, set by the
+  `woof hex ocean run` door only: the routine oracles, the hybrid ocean and the E3SM lane (Lane B) keep their words.
+- MPAS-Ocean standard cases, wind-driven (plan C6b): compass's soma (32 km on the sphere) and ziso (20 km doubly
+  periodic), on the compass mesh database's meshes and initialised by v8.4.2's own init mode, run word for word with
+  the native `ocean_model` at RKIND 8 in exact mode: 10 steps on host, Metal and CUDA, 100 steps on CUDA, and their
+  long runs (soma 10 days, ziso 12 h) to the last record; their records held as SHA-256 digests of their words
+  (`words.json`). Physical checks (the plan sets none; gated on v8.4.2's own values): the wind does positive work
+  on the surface flow and the surface kinetic energy grows from rest (`woof.verify.mpas_ocean_cases`). `woof hex
+  ocean run` reads the `forcing_data` stream (initial_only; a time-varying input_interval is refused) and admits
+  `config_use_activeTracers_surface_restoring` and `_interior_restoring` (plan C3's kernels). At RKIND 8 the
+  diagnostics' missing-neighbour sentinels (`-1e34` at nEdges+1 and nCells+1) are binary64 under the same run-door
+  switch (`vmix_v842.DEFAULT_REAL_8`) as the land-level sentinels above; no output field carries them, so no
+  written word changes.
+- MPAS-Ocean standard cases (plan C6, box cases): the compass baroclinic channel (10 km), lock exchange (0.5 km),
+  overflow (10 km), internal waves (5 km) and sea mount (6.7 km), initialised by v8.4.2's own init mode, run word for
+  word with the native `ocean_model` at RKIND 8 in exact mode: 10 steps on host, Metal and CUDA, 100 steps on
+  CUDA, and the long runs (lock exchange 18 h, channel 15 days, sea mount 30 days) to their last record. Physical
+  checks: lock-exchange front speed (0.92 of the hydrostatic theory, v8.4.2's own), RPE drift (3.0e-3 W m^-2 over 15 days) within a decade of
+  Ilicak et al. (2012), sea-mount spurious |u| v8.4.2's own 0.41 m/s at 30 days (sigma levels; the plan's 1 cm/s
+  is not met by v8.4.2 itself). Fixture tests/data/oracles/
+  mpas_ocean_native_cases (tools/mpas_ocean_native/make_cases_fixture.py); physical metrics in
+  `woof.verify.mpas_ocean_cases`.
+- RRFS-producer init and boundaries (`woof hex init` / `woof hex lbc` on hrrrv5; every `woof hex regional` start on
+  a producer suite): DEFAULT RESULT CHANGE. Correct-mode finding IN8: the first guess's surface level sits at the
+  source ground + 2 m (T, RH, q) or + 10 m (winds) and isobaric levels at or below it are dropped, as WRF's
+  real.exe does; the fork interpolated through levels IFS/GFS extrapolate below their ground. IFS has no 2 m q, so
+  it comes from 2 m T and RH. On the 9 Feb 2026 Northern Cape case (IFS 00Z start, a night inversion) the lowest
+  three levels start about 1 K cooler and 0.6 g/kg moister; the no-DA forecast scored 12-18Z against MTG goes from
+  FSS (FCI BT <= 235 K, 31 km) 0.222 to 0.303 and lightning FSS (LI, 35 km) 0.491 to 0.479. Exact mode is unchanged.
+- RRFS-producer init (`woof hex init --physics-suite hrrrv5`; every `woof hex regional` start on a producer suite):
+  DEFAULT RESULT CHANGE. New `--physics-mode correct|exact` (default `correct`) and correct-mode finding IN7: the
+  RUC soil moisture made from a four-layer first guess (IFS, GFS) now sums the RUC column in the rescale. The
+  fork's loop (`init_soil_layers_properties`, initialize_real.F:744-747) never read `smtotr`, so it dried every RUC
+  layer. On the 9 Feb 2026 Northern Cape case (IFS 00Z start, no DA, scored 12-18Z against MTG): land-mean RUC
+  soil moisture 0.098 -> 0.123 (IFS 0.133); FSS (FCI BT <= 235 K, 31 km) 0.133 -> 0.222; lightning FSS (LI, 35 km)
+  0.416 -> 0.491. Exact mode is unchanged (init identical variable for variable). An RDA run meant to reproduce
+  upstream WOOF-RDA 1.2.4 builds its init with `--forecast-arg=--physics-mode=exact`.
+- `--nn` radiation stand-ins (opt-in):
+  - **Call tap.** `mode = "tap"` with `tap_target = "call"` records the radiation call itself at the
+    substitute seats: the WRF LW+SW call and the hex MPAS `rrtmg_sw`/`rrtmg_lw` slots. It records the
+    stand-in's inputs and every output the scheme produced. The forecast is unchanged.
+  - **New inputs.** The substitute vocabulary gains the effective radii (`re_cloud`, `re_ice`, `re_snow`,
+    in um) and `solcon`.
+  - **Per-incident-flux shortwave.** A shortwave artefact may set `training.sw_scale = "incident"`: it
+    predicts per unit incident flux and the stand-in multiplies by `solcon * coszen`.
+  - **Tool.** `tools/rad_emulator.py` trains, scores against fixed gates, measures forecast drift and checks
+    runners.
+  - **`backend = "auto"`.** Under CUDA without PyTorch it now runs an `mlp-npz` artefact on CuPy instead of
+    failing; the receipt names the runner.
+  - **Results.** The hex RRTMG pair (`woof/nn/artefacts/rrtmg-hex-l55`, with `substitute.toml`; in the repository,
+    not the wheel) passes every held-out and drift gate. The WRF seat is experimental: a
+    WRF pair passed the drift gates and ran the radiation stage 3.4x faster on CUDA and 8.4x on Metal, but
+    it fails some held-out gates. It does not ship, and passing those gates is future work
+    (docs/nn-physics.md).
+
 - Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,
   ensemble=, hybrid=)` and `woof var --4dvar` with `--ensemble-member` or `--ep-dir` take one ensemble at the
   window's start; the control vector is `[v, alpha]` then the 4D-Var blocks, and the hybrid increment goes
@@ -63,6 +192,18 @@ releases and is kept as upstream wrote it.
   interpolation passes through both bracketing points; `'v842'` keeps v8.4.2's right-hand side, filled in the
   reverse of the order its inverse is built for, so the curve swaps the two points' values). No existing default
   result changes.
+- MPAS-Ocean: `woof hex ocean run` carries v8.4.2's timeSeriesStats analysis member, its Custom instance
+  (`config_AM_timeSeriesStatsCustom_enable`): avg, min, max, sum or sos of each real field of its output stream,
+  one buffer per reference time, the reference, duration, repeat and reset windows on literal emulations of MPAS's
+  clock alarms, word for word with the native `ocean_model` at RKIND 4 and 8 in exact mode (fixture group
+  `time_series_stats`: each operation, two buffers with a start alarm on the variable-resolution mesh, a duration
+  longer than its repeat). New corrections, each on by default: `woof_time_series_stats_first_window` (`'reset'`:
+  a cold start's first window starts at its first sample; `'v842'` accumulates onto the bootstrap copy of the
+  field), `woof_time_series_stats_duration_truncation` (`'duration'`: a duration longer than its repeat is
+  truncated to it; `'v842'` sets the repeat to the reset interval) and `woof_time_series_stats_reset_xtime_end`
+  (`'end'`: a window's first sample sets `xtime_end`; `'v842'` leaves the previous window's). The restart stream,
+  months or years, and the Daily, Monthly and Climatology instances are refused. The member is new, so no existing
+  default result changes.
 - The generated YSU adjoint (`ysu_480_ad`) runs on Metal: its by-name refusal is removed, and the Metal
   `woof adjoint-test` gates no longer hold both YSU switches (`held_by_backend` is gone from the receipt). It
   builds in 3 s fully inlined; its 75-minute hang was the Noah tangent-linear, which `noah_column_tl` and

@@ -208,7 +208,7 @@ def test_namelist_options_outside_the_port_are_refused(tmp_path):
     base = (FIXTURE / "channel" / "r8" / "namelist.ocean").read_text(encoding="utf-8")
     assert sio.read_namelist(FIXTURE / "channel" / "r8" / "namelist.ocean")["config_dt"] == "00:05:00"
     for knob, value in (("config_ocean_run_mode", "'init'"), ("config_AM_okuboWeiss_enable", ".true."),
-                        ("config_use_activeTracers_surface_restoring", ".true."), ("config_no_such_option", "1")):
+                        ("config_use_activeTracers_exponential_decay", ".true."), ("config_no_such_option", "1")):
         path = tmp_path / f"{knob}.ocean"
         text, n = re.subn(rf"^(\s*{knob}\s*=).*$", rf"\g<1> {value}", base, flags=re.M)
         if not n:

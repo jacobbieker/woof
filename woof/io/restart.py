@@ -10196,7 +10196,10 @@ def _validate_nn_column_checkpoint(header) -> None:
     if environ.get("WOOF_NN_CONFIG"):
         from woof.nn.launch import read_settings
         settings = read_settings(environ["WOOF_NN_CONFIG"])
-        if settings.applies:
+        if settings.mode == "substitute":
+            from woof.nn.substitute import identity as substitute_identity
+            live = substitute_identity(settings)
+        elif settings.applies:
             from woof.nn.manifest import load_manifest
             live = {**settings.identity(), "model": load_manifest(settings.model).identity()}
     if stored is None and live is None:

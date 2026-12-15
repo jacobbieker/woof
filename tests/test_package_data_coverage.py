@@ -336,6 +336,8 @@ def test_every_data_file_under_gpuwm_is_declared(
     companion = {name for name in present
                  if any(name.startswith(f"woof/data/{tree}/")
                         for tree in data_assets.VERIFY_ORACLE_TREES)}
+    companion |= {name for name in present
+                  if any(name.startswith(f"woof/{tree}/") for tree in data_assets.REPO_ONLY_TREES)}
     undeclared = sorted(present - shipped - companion)
     assert not undeclared, (
         f"{len(undeclared)} data file(s) under gpuwm/ would be omitted from a "
@@ -482,6 +484,9 @@ def test_wheel_exclusions_are_exactly_the_pinned_lists(
     oracle_files = {name for name in _files_on_disk()
                     if any(name.startswith(f"woof/data/{tree}/")
                            for tree in data_assets.VERIFY_ORACLE_TREES)}
+    # The --nn stand-in artefacts stay in the repository (woof.data_assets.REPO_ONLY_TREES).
+    oracle_files |= {name for name in _files_on_disk()
+                     if any(name.startswith(f"woof/{tree}/") for tree in data_assets.REPO_ONLY_TREES)}
     assert gpuwm_excluded == oracle_files, (
         "the woof wheel's exclusions are not exactly the verification "
         "oracles woof.data_assets.VERIFY_ORACLE_TREES moves to "
@@ -1464,3 +1469,17 @@ def test_the_sdist_keeps_the_verify_oracles() -> None:
              if line.startswith("recursive-include woof/data/")]
     expected = {f"recursive-include woof/data/{tree} *" for tree in data_assets.VERIFY_ORACLE_TREES}
     assert expected <= set(lines), sorted(expected - set(lines))
+
+
+def test_the_nn_artefacts_stay_out_of_the_wheel(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The --nn stand-in weights are repository-only: declared, present, and none of them shipped."""
+
+    _require_source_tree()
+    from woof import data_assets
+
+    declared = _exclude_package_data_declaration().get("woof.nn", [])
+    assert declared == [f"{tree.removeprefix('nn/')}/*" for tree in data_assets.REPO_ONLY_TREES]
+    present = {name for name in _files_on_disk()
+               if any(name.startswith(f"woof/{tree}/") for tree in data_assets.REPO_ONLY_TREES)}
+    assert any(name.endswith("weights.npz") for name in present), present
+    assert not present & _files_setuptools_would_ship(monkeypatch)

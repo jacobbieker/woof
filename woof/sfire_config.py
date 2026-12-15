@@ -175,6 +175,8 @@ class FireRunFields:
     sr_y: int = 0
     fire_static: str = ""
     fire_fuel_namelist: str = ""
+    #: Suppression plan TOML (woof.core.sfire_suppression); empty runs no suppression.
+    fire_suppression: str = ""
     fire_smoke: bool = False
 
 

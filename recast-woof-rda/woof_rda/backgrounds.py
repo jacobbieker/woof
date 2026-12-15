@@ -12,7 +12,9 @@ background is a recipe and receipt label, checked here:
   directory's ``regional-plan.json``) and a fork background refuses a receipt built from another source.  Their
   sources post forecasts every 1-6 hours, not hourly analyses, so the cold start must be an init valid in the
   window (``check_cold_start_time``), and the hourly synoptic anchor must be an init of the same source valid at
-  the analysis time (``check_anchor``).
+  the analysis time (``check_anchor``).  By default (correct mode, no user-supplied background) the init is valid
+  DEFAULT_SPINUP_HOURS before the window instead (``--spinup-hours H``, ``check_spinup_start_time``) and RDA runs
+  the control forecast through the window itself; ``--spinup-hours 0`` keeps the cold start in the window.
 """
 from __future__ import annotations
 
@@ -22,6 +24,7 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional
 
 from .errors import RefusedInputError
+from .physics_mode import PHYSICS_MODE_EXACT
 
 UPSTREAM_BACKGROUNDS = ("rrfs", "hrrr")
 FORK_BACKGROUNDS = ("ifs", "ifs-0p1", "gfs")
@@ -38,6 +41,9 @@ SOURCE_ROWS: Dict[str, tuple] = {
 
 #: The largest gap between a fork background's cold-start init and the window it starts (seconds).
 COLD_START_TOLERANCE_S = 60.0
+
+#: The spin-up a fork background gets when ``--spinup-hours`` is not given (hours before the window starts).
+DEFAULT_SPINUP_HOURS = 12.0
 
 
 def validate(background: Optional[str]) -> str:
@@ -99,6 +105,14 @@ def check_mesh_receipt(background: str, rec: Mapping[str, Any], receipt_path: Pa
     return recorded
 
 
+def default_spinup_hours(background: str, physics_mode: Optional[str]) -> float:
+    """``--spinup-hours`` when it is not given: DEFAULT_SPINUP_HOURS for a fork background in correct mode; 0 (the
+    cold start) for upstream's backgrounds and for ``--physics-mode exact``, which reproduces upstream's legs."""
+    if is_fork(background) and str(physics_mode or "").strip().lower() != PHYSICS_MODE_EXACT:
+        return DEFAULT_SPINUP_HOURS
+    return 0.0
+
+
 def check_cold_start_time(background: str, init_xtime: Optional[dt.datetime], window_start: dt.datetime,
                           window_end: dt.datetime, init_path: Path) -> None:
     """A fork background's cold start (the receipt's init used as the window's background) must be valid inside
@@ -113,6 +127,27 @@ def check_cold_start_time(background: str, init_xtime: Optional[dt.datetime], wi
             f"XTIME MISMATCH on cold start ({Path(init_path).name}): --background {background} init is valid at "
             f"{init_xtime.isoformat()}, outside the window {window_start.isoformat()} .. {window_end.isoformat()}; "
             f"build the init at the source lead valid in the window (woof hex regional --cycle ... --lead-hours ...)")
+
+
+def check_spinup_start_time(background: str, init_xtime: Optional[dt.datetime], spinup_start: dt.datetime,
+                            spinup_hours: float, init_path: Path, default: bool = False) -> None:
+    """The spin-up leg (``--spinup-hours H``, DEFAULT_SPINUP_HOURS for a fork background) starts the hex model from
+    the receipt's init at ``t_beg - H``: it is for a fork background only, and the init must be valid at that time.
+    ``default`` (H was not given) names the opt-out in the refusal."""
+    if not is_fork(background):
+        raise RefusedInputError(
+            f"--spinup-hours is for the fork's backgrounds {list(FORK_BACKGROUNDS)}, not --background {background}")
+    if init_xtime is None:
+        raise RefusedInputError(f"--background {background}: the spin-up init {Path(init_path).name} has no xtime")
+    if abs((init_xtime - spinup_start).total_seconds()) > COLD_START_TOLERANCE_S:
+        how = (f"--background {background} spins up {spinup_hours:g} h by default (--spinup-hours not given)"
+               if default else f"--spinup-hours {spinup_hours:g}")
+        raise RefusedInputError(
+            f"XTIME MISMATCH on spin-up start ({Path(init_path).name}): {how}; the control run starts at "
+            f"{spinup_start.isoformat()} (window start minus {spinup_hours:g} h) but the init is "
+            f"valid at {init_xtime.isoformat()}; build the init at that time (woof hex regional --cycle C "
+            f"--lead-hours L with C + L = {spinup_start.strftime('%Y-%m-%dT%H:%MZ')})"
+            + (", or pass --spinup-hours 0 for a cold start in the window" if default else ""))
 
 
 def check_anchor(background: str, anchor_xtime: Optional[dt.datetime], t0: dt.datetime, anchor_path: Path) -> None:

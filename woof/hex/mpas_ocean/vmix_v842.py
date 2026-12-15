@@ -35,8 +35,10 @@ routines, compiled verbatim with gfortran ``-O0 -ffp-contract=off`` at RKIND
 v8.4.2's own behaviours kept as written: the bottom drag of a column reads the
 kinetic energy and edge thickness at the level the Fortran's loop index ends
 on (level 2 for a one-level edge); below a cell's column the tracers become
-the single-precision ``-1e34`` widened, and the budget is taken over every
-level.
+``-1e34``, a default-real literal: the single-precision word widened as the
+routines compile verbatim, binary64 under :data:`DEFAULT_REAL_8` (MPAS's
+double build, ``-fdefault-real-8``, which ``woof hex ocean run`` reproduces);
+and the budget is taken over every level.
 
 v8.4.2 adds Redi's ``k33`` (GM's tapered slope squared, dimensionless) to
 the diffusivity as it is, without ``config_Redi_kappa``, which
@@ -81,33 +83,41 @@ MATH_HEADERS = {"r4": ("glibc_flt32.cuh", "sfire_libm.cuh"), "r8": ("glibc_flt64
 GROUPS = ("activeTracers", "debugTracers")
 
 
-def module_source(precision: str = "r4") -> str:
+#: configs key: the build promotes the default real to binary64 (MPAS's double
+#: build, ``-fdefault-real-8``; ``woof hex ocean run`` at RKIND 8). Without it
+#: the default-real literals are binary32, as the routines compile verbatim.
+DEFAULT_REAL_8 = "build:default_real_8"
+
+
+def module_source(precision: str = "r4", default_real_8: bool = False) -> str:
     if precision not in PRECISIONS:
         raise ValueError(f"precision must be one of {sorted(PRECISIONS)}")
     import woof.core.kernels as kernels
     root = Path(kernels.__file__).parent
     math = "\n".join((root / name).read_text(encoding="utf-8") for name in MATH_HEADERS[precision])
     body = files("woof.hex.mpas_ocean").joinpath("vmix_v842.cu").read_text(encoding="utf-8")
-    return ("#define MPAS_RKIND8 1\n" if precision == "r8" else "") + math + "\n" + body
+    promote = "#define MPAS_DEFAULT_REAL8 1\n" if default_real_8 else ""
+    return ("#define MPAS_RKIND8 1\n" if precision == "r8" else "") + promote + math + "\n" + body
 
 
 @lru_cache(maxsize=None)
-def _module_on(device: int, precision: str, options: tuple[str, ...]):
+def _module_on(device: int, precision: str, options: tuple[str, ...], default_real_8: bool = False):
     import cupy as cp
     from woof.nvrtc_ptx_cache import compile_using_nvrtc
 
-    image, _ = compile_using_nvrtc(module_source(precision), options, None, f"ocn_vmix_v842_{precision}.cu")
+    image, _ = compile_using_nvrtc(module_source(precision, default_real_8), options, None,
+                                   f"ocn_vmix_v842_{precision}{'_dr8' if default_real_8 else ''}.cu")
     with cp.cuda.Device(device):
         module = cp.cuda.function.Module()
         module.load(image.encode() if isinstance(image, str) else image)
     return module
 
 
-def _launch(precision: str, name: str, n: int, args: tuple) -> None:
+def _launch(precision: str, name: str, n: int, args: tuple, default_real_8: bool = False) -> None:
     import cupy as cp
     if n > 0:
         options = launch_options()
-        _module_on(cp.cuda.Device().id, precision, options).get_function(name)(
+        _module_on(cp.cuda.Device().id, precision, options, default_real_8).get_function(name)(
             ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
 
 
@@ -273,7 +283,8 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
                 surface_flux = group
             _launch(precision, "ocn_vmix_tracer_implicit_v842", cells[0], (
                 group, work, h, diff, m["maxLevelCell"], i32(cells[0]), i32(nl), i32(nt), rdt, nonlocal_flux,
-                i32(nonlocal_flux.shape[-1] if kpp else 0), surface_flux, i32(kpp)))
+                i32(nonlocal_flux.shape[-1] if kpp else 0), surface_flux, i32(kpp)),
+                default_real_8=precision == "r8" and bool(configs.get(DEFAULT_REAL_8, False)))
         if budgets:
             _launch(precision, "ocn_vmix_budget_v842", cells[0] * nl * nt, (
                 d["activeTracerVertMixTendency"], group, i32(cells[0] * nl * nt), rdt))

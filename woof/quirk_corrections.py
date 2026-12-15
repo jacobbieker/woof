@@ -243,6 +243,22 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "config_AM_mixedLayerDepths_interp_method = 2",
         "mixedLayerDepths' quadratic interpolation passes through both bracketing points, not v8.4.2's reversed "
         "right-hand side (the value of the deeper point at the shallower one and the reverse)"),
+    QuirkCorrection(
+        "woof_time_series_stats_first_window", "mpas_ocean", "v842", "reset",
+        "config_AM_timeSeriesStatsCustom_enable",
+        "timeSeriesStats' first window of a cold start starts at its first sample, not v8.4.2's accumulation onto "
+        "the bootstrap copy of the field (min, max, sum and sos take in the input's words or a Registry default "
+        "that the counter does not count)"),
+    QuirkCorrection(
+        "woof_time_series_stats_duration_truncation", "mpas_ocean", "v842", "duration",
+        "config_AM_timeSeriesStatsCustom_duration_intervals longer than its repeat interval",
+        "timeSeriesStats truncates a duration interval longer than its repeat interval to the repeat interval, as "
+        "its warning says, not v8.4.2's setting of the repeat interval to the reset interval"),
+    QuirkCorrection(
+        "woof_time_series_stats_reset_xtime_end", "mpas_ocean", "v842", "end",
+        "config_AM_timeSeriesStatsCustom_enable",
+        "timeSeriesStats sets a window's xtime_end at its first sample too, not v8.4.2's previous window's "
+        "xtime_end (or a blank) until the second sample"),
     # MPAS-Ocean, E3SM v3.2.0 (woof.hex.mpas_ocean_e3sm)
     QuirkCorrection(
         "woof_e3sm_framework_constants", "mpas_ocean", "e3sm", "r8", "E3SM v3.2.0 ocean (every step)",

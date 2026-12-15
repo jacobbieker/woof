@@ -26,7 +26,10 @@ then runs what ``ocn_forward_mode_init`` and ``ocn_forward_mode_run`` do:
   bitwise): ``--restart`` continues the run as if never stopped.
 
 The precision is the init file's (binary64 words: RKIND 8) unless
-``--precision`` names one. Every word is held to the native v8.4.2
+``--precision`` names one. At RKIND 8 the run is MPAS's double build, which
+promotes the default real (``-fdefault-real-8``): its default-real literals
+are binary64 (the land levels' ``-1e34`` after the vertical mixing,
+:data:`woof.hex.mpas_ocean.vmix_v842.DEFAULT_REAL_8`). Every word is held to the native v8.4.2
 ``ocean_model`` (``tools/mpas_ocean_native``) in exact mode
 (``tests/test_mpas_ocean_stream_io.py``).
 """
@@ -39,7 +42,7 @@ import numpy as np
 
 from woof.hex.errors import ConfigurationRefusal
 
-from . import analysis_v842, forward_v842, mesh_init_v842, stream_io_v842
+from . import analysis_v842, forward_v842, mesh_init_v842, stream_io_v842, vmix_v842
 
 #: the output stream without a streams file: the default streams.ocean's
 DEFAULT_OUTPUT = (("var_struct", "mesh"), ("var_struct", "state"), ("var_struct", "diagnostics"),
@@ -124,7 +127,8 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
     if restart is not None:
         saved = json.loads(_sidecar(restart).read_text(encoding="utf-8"))
         configs = {**config, **saved["geometry"], "diagnostics:simulationStartTime": saved["simulationStartTime"],
-                   "package:thicknessFilterActive": bool(config["config_use_freq_filtered_thickness"])}
+                   "package:thicknessFilterActive": bool(config["config_use_freq_filtered_thickness"]),
+                   vmix_v842.DEFAULT_REAL_8: True}
         like = {p: {n: None for n in fields} for p, fields in saved["layout"].items()}
         pools, clock = forward_v842.read_restart(restart, like=like, configs=configs)
         if precision is not None and mesh_init_v842._precision_of(pools["state"]["layerThickness"]) != precision:
@@ -141,8 +145,14 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
             precision = _file_precision(input)
         host, geometry = stream_io_v842.read_input(input, config=config, precision=precision, mesh_path=mesh_path)
         start_text = host["diagnostics"]["simulationStartTime"]
+        # ocn_analysis_bootstrap runs after the input read, before the forward mode's set-up
+        bootstrap = analysis_v842.tss_bootstrap(host, config, None if streams is None else stream_files["streams"])
+        # then the remaining initial_only input streams: forcing_data
+        if stream_files.get("forcing") is not None:
+            stream_io_v842.read_forcing(host, stream_files["forcing"], config=config)
         configs = {**config, **geometry, "diagnostics:simulationStartTime": start_text,
-                   "package:thicknessFilterActive": bool(config["config_use_freq_filtered_thickness"])}
+                   "package:thicknessFilterActive": bool(config["config_use_freq_filtered_thickness"]),
+                   vmix_v842.DEFAULT_REAL_8: True}
         pools = stream_io_v842.device_pools(host)
         clock = mesh_init_v842.forward_mode_init(pools=pools, configs=configs)
         pools["diagnostics"]["xtime"] = clock.time_stamp
@@ -163,7 +173,8 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
         analysis = analysis_v842.Analysis(pools=pools, config=config, configs=configs, clock=clock,
                                           streams=None if streams is None else stream_files["streams"], out=out,
                                           attributes=attributes, interval_seconds=_interval,
-                                          restart=restart is not None)
+                                          restart=restart is not None,
+                                          bootstrap=None if restart is not None else bootstrap)
         analysis.startup()
     written = False
     if output is not None and config["config_write_output_on_startup"]:

@@ -1151,7 +1151,7 @@ SFIRE_PREPARATION_INERT_RUN_FIELDS = frozenset({
     "run.fs_firebrand_gen_levrand_seed", "run.fs_firebrand_gen_mom3d_dt", "run.fs_firebrand_gen_prop_diam", "run.fs_firebrand_gen_prop_effd",
     "run.fs_firebrand_gen_prop_temp", "run.fs_firebrand_gen_prop_tvel", "run.fs_firebrand_dens", "run.fs_firebrand_dens_char",
     "run.fs_firebrand_max_life_dt", "run.fs_firebrand_land_hgt", "run.fuel_crosswalk", "run.trackember",
-    "run.sr_x", "run.sr_y", "run.fire_static", "run.fire_fuel_namelist",
+    "run.sr_x", "run.sr_y", "run.fire_static", "run.fire_fuel_namelist", "run.fire_suppression",
     "run.fire_smoke",
 })
 

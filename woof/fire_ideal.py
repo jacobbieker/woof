@@ -233,6 +233,8 @@ def run_ideal(config, *, sounding, input_directory, outdir, namelist=False,
         for request in requests}}
     if cfg.fire_fuel_namelist:
         inputs["fuel_namelist"] = _sha256(cfg.fire_fuel_namelist)
+    if cfg.fire_suppression:
+        inputs["fire_suppression"] = _sha256(cfg.fire_suppression)
     if preparation.get("landuse_table"):
         inputs["landuse_table"] = preparation["landuse_table"]
     receipt = {"schema": "gpuwm-fire-ideal-run-v1", "configuration": asdict(cfg),

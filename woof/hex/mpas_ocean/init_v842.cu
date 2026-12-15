@@ -1,7 +1,7 @@
 // MPAS-Ocean v8.4.2: the init mode (shared vertical grids, partial bottom
 // cells, layer thicknesses from the bottom depth, cell markers, mesh scaling)
 // and its idealised cases (baroclinic_channel, lock_exchange, overflow,
-// internal_waves, sea_mount, soma, ziso).
+// internal_waves, sea_mount, soma, ziso, isomip_plus).
 //
 // A modified derivative of MPAS-Model v8.4.2 (MPAS-Dev/MPAS-Model,
 // f34984b2c89353cf31c235b08d3b4acd96b37bb3), transcribed from
@@ -15,6 +15,9 @@
 //   src/core_ocean/mode_init/mpas_ocn_init_sea_mount.F
 //   src/core_ocean/mode_init/mpas_ocn_init_soma.F
 //   src/core_ocean/mode_init/mpas_ocn_init_ziso.F
+//   src/core_ocean/mode_init/mpas_ocn_init_isomip_plus.F
+//   src/core_ocean/mode_init/mpas_ocn_init_ssh_and_landIcePressure.F
+//   src/core_ocean/mode_init/mpas_ocn_init_interpolation.F (linear_vert, bilinear_horiz_2D, getLinearCoeffs)
 //   src/core_ocean/shared/mpas_ocn_init_routines.F (ocn_init_routines_compute_mesh_scaling)
 // Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
 // University Corporation for Atmospheric Research (UCAR); BSD-3-Clause, the
@@ -1257,4 +1260,320 @@ extern "C" __global__ void ocn_init_rx1_finish_v842(
     const rk stretch = D(A(ssh[iCell], bottomDepth[iCell]), bottomDepth[iCell]);
     for (int k = 0; k <= nl; ++k) zi[k] = S(D(A(zi[k], bd), stretch), bd);
     for (int k = 0; k < nl; ++k) restingThickness[c + k] = S(zi[k], zi[k + 1]);
+}
+
+// ---------------------------------------------------------------------------
+// isomip_plus (mpas_ocn_init_isomip_plus.F, mpas_ocn_init_ssh_and_landIcePressure.F,
+// mpas_ocn_init_interpolation.F). The topography (Fortran (nx, ny)) is
+// f[iy*nx + ix].
+#define OI_GRAVITY C(9.80616)
+
+// ocn_init_setup_isomip_plus's reference column, one thread: refBottomDepth
+// from the constant layer fraction 1/nVertLevels, then refLayerThickness and
+// refZMid (ocn_compute_layerThickness_zMid_from_bottomDepth with the deepest
+// reference depth and every level).
+extern "C" __global__ void ocn_init_isomip_reference_v842(
+    rk *refBottomDepth, rk *refLayerThickness, rk *refZMid, rk maxBottomDepth, int nl)
+{
+    if (oi_thread() != 0) return;
+    const rk frac = D(C(1.0), (rk)nl);
+    const rk depth = fabs(maxBottomDepth);
+    refBottomDepth[0] = M(frac, depth);
+    for (int k = 1; k < nl; ++k) refBottomDepth[k] = A(refBottomDepth[k - 1], M(frac, depth));
+    const rk bd = refBottomDepth[nl - 1];
+    if (nl == 1) {
+        refLayerThickness[0] = bd;
+    } else {
+        refLayerThickness[0] = refBottomDepth[0];
+        for (int k = 2; k <= nl - 1; ++k) refLayerThickness[k - 1] = S(refBottomDepth[k - 1], refBottomDepth[k - 2]);
+        refLayerThickness[nl - 1] = S(bd, refBottomDepth[nl - 2]);
+    }
+    rk zTop = C(0.0);
+    for (int k = 0; k < nl; ++k) {
+        refZMid[k] = S(zTop, M(C(0.5), refLayerThickness[k]));
+        zTop = S(zTop, refLayerThickness[k]);
+    }
+}
+
+// ocn_init_setup_isomip_plus_read_topo's oceanFrac = 1 - landFraction and
+// interpolate_topo's bed and draft weighted by it, into the caller's copies.
+extern "C" __global__ void ocn_init_isomip_topography_v842(
+    rk *oceanFrac, rk *bed, rk *draft, const rk *landFraction, const rk *bedIn, const rk *draftIn, int n)
+{
+    const int i = oi_thread();
+    if (i >= n) return;
+    const rk frac = S(C(1.0), landFraction[i]);
+    oceanFrac[i] = frac;
+    bed[i] = M(bedIn[i], frac);
+    draft[i] = M(draftIn[i], frac);
+}
+
+// getLinearCoeffs without a period: the 0-based index1 (index2 = index1 + 1)
+__device__ int oi_linear_index(rk x, const rk *xa, int nx)
+{
+    for (int xIndex = 1; xIndex <= nx - 2; ++xIndex)
+        if (x <= xa[xIndex]) return xIndex - 1;
+    return nx - 2;
+}
+
+// ocn_init_interpolation_bilinear_horiz_2D's sum at one point
+__device__ rk oi_bilinear(const rk *f, int nx, int x1, int y1, rk xf, rk yf)
+{
+    const int x2 = x1 + 1, y2 = y1 + 1;
+    rk v = M(M(S(C(1.0), xf), S(C(1.0), yf)), f[y1 * nx + x1]);
+    v = A(v, M(M(xf, S(C(1.0), yf)), f[y1 * nx + x2]));
+    v = A(v, M(M(S(C(1.0), xf), yf), f[y2 * nx + x1]));
+    v = A(v, M(M(xf, yf), f[y2 * nx + x2]));
+    return v;
+}
+
+// ocn_init_setup_isomip_plus_interpolate_topo for cells 0..nCells-1: the five
+// bilinear interpolations (the clamped fractions; the first, of the smoothed
+// draft mask, sets modifySSHMask), then the two cell loops. Thread nCells
+// negates the garbage cell's bottomDepthObserved (the whole-array negation).
+extern "C" __global__ void ocn_init_isomip_interpolate_v842(
+    rk *ssh, rk *bottomDepth, rk *bottomDepthObserved, rk *oceanFracObserved, rk *landIceFraction,
+    int *maxLevelCell, int *modifySSHMask, const rk *xCell, const rk *yCell, const rk *refBottomDepth,
+    const rk *topoX, const rk *topoY, const rk *draftMask, const rk *oceanFrac, const rk *floatingFrac,
+    const rk *bed, const rk *draft, int nx, int ny, int nCells, int nl, int minLevels, rk minColumnThickness,
+    rk minOceanFraction)
+{
+    const int iCell = oi_thread();
+    if (iCell > nCells) return;
+    if (iCell == nCells) { bottomDepthObserved[iCell] = -bottomDepthObserved[iCell]; return; }
+    const rk x = xCell[iCell], y = yCell[iCell];
+    const int x1 = oi_linear_index(x, topoX, nx), y1 = oi_linear_index(y, topoY, ny);
+    rk xf = D(S(x, topoX[x1]), S(topoX[x1 + 1], topoX[x1]));
+    xf = OI_MIN(C(1.0), OI_MAX(C(0.0), xf));
+    rk yf = D(S(y, topoY[y1]), S(topoY[y1 + 1], topoY[y1]));
+    yf = OI_MIN(C(1.0), OI_MAX(C(0.0), yf));
+    int mask = oi_bilinear(draftMask, nx, x1, y1, xf, yf) > C(0.01) ? 1 : 0;
+    const rk ofo = oi_bilinear(oceanFrac, nx, x1, y1, xf, yf);
+    rk lif = oi_bilinear(floatingFrac, nx, x1, y1, xf, yf);
+    rk bdo = -oi_bilinear(bed, nx, x1, y1, xf, yf);
+    rk s = oi_bilinear(draft, nx, x1, y1, xf, yf);
+    rk bd = bottomDepth[iCell];
+    int mlc;
+    if (ofo > minOceanFraction) bdo = D(bdo, ofo);
+    else bdo = C(0.0);
+    if (bdo > C(0.0)) {
+        s = D(s, ofo);
+        bd = OI_MAX(bdo, A(-s, minColumnThickness));
+        lif = D(lif, ofo);
+        if (lif < C(0.5)) lif = C(0.0);
+        mlc = -1;
+        for (int k = 1; k <= nl; ++k) {
+            if (refBottomDepth[k - 1] >= bd) { mlc = k; break; }
+        }
+        if (mlc == -1) {
+            mlc = nl;
+            bd = refBottomDepth[nl - 1];
+            s = OI_MAX(s, A(-bd, minColumnThickness));
+        } else if (mlc <= minLevels) {
+            mlc = minLevels;
+            bd = refBottomDepth[minLevels - 1];
+        }
+    } else {
+        bd = C(0.0);
+        mlc = -1;
+        s = C(0.0);
+        lif = C(0.0);
+        mask = 0;
+    }
+    if (mlc > 0 && mlc < minLevels) {
+        mlc = minLevels;
+        bd = refBottomDepth[minLevels - 1];
+    }
+    ssh[iCell] = s;
+    bottomDepth[iCell] = bd;
+    bottomDepthObserved[iCell] = bdo;
+    oceanFracObserved[iCell] = ofo;
+    landIceFraction[iCell] = lif;
+    maxLevelCell[iCell] = mlc;
+    modifySSHMask[iCell] = mask;
+}
+
+// ocn_init_setup_isomip_plus's linear profiles in -zMid over levels
+// 1..maxLevelCell of cells 0..n-1: frac = (0 - zMid)/(0 - maxBottomDepth),
+// temperature and salinity (1 - frac)*top + frac*bottom (the initial
+// activeTracers, and the interior restoring values).
+extern "C" __global__ void ocn_init_isomip_profile_v842(
+    rk *tracers, const rk *zMid, const int *maxLevelCell, int n, int nl, int nTracers, int iT, int iS,
+    rk maxBottomDepth, rk topT, rk botT, rk topS, rk botS)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    for (int k = 0; k < maxLevelCell[iCell]; ++k) {
+        const rk frac = D(S(C(0.0), zMid[(long)iCell * nl + k]), S(C(0.0), maxBottomDepth));
+        rk *t = tracers + ((long)iCell * nl + k) * nTracers;
+        t[iT - 1] = A(M(S(C(1.0), frac), topT), M(frac, botT));
+        t[iS - 1] = A(M(S(C(1.0), frac), topS), M(frac, botS));
+    }
+}
+
+// ocn_init_ssh_and_landIcePressure_balance, 'landIcePressure_from_top_density':
+// cells 0..nCells-1, then landIceDraft(:) = ssh(:) (thread nCells the
+// garbage cell). effectiveDensityInLandIce may be NULL (not associated).
+extern "C" __global__ void ocn_init_isomip_top_density_v842(
+    rk *ssh, rk *landIcePressure, rk *effectiveDensity, rk *landIceDraft, const rk *density,
+    const int *modifySSHMask, int nCells, int nl)
+{
+    const int iCell = oi_thread();
+    if (iCell > nCells) return;
+    if (iCell < nCells) {
+        if (modifySSHMask[iCell] == 0) {
+            ssh[iCell] = C(0.0);
+            landIcePressure[iCell] = C(0.0);
+            if (effectiveDensity) effectiveDensity[iCell] = C(0.0);
+        } else {
+            const rk d1 = density[(long)iCell * nl];
+            landIcePressure[iCell] = OI_MAX(C(0.0), -M(M(d1, OI_GRAVITY), ssh[iCell]));
+            if (effectiveDensity) effectiveDensity[iCell] = d1;
+        }
+    }
+    landIceDraft[iCell] = ssh[iCell];
+}
+
+// find_pressure_given_z
+__device__ rk oi_pressure_given_z(rk z, const rk *density, const rk *h, int mlc)
+{
+    rk pressure = C(0.0), zTop = C(0.0);
+    if (mlc <= 0) return pressure;
+    for (int k = 0; k < mlc; ++k) {
+        const rk zBot = S(zTop, h[k]);
+        if (z > zBot) return A(pressure, M(M(density[k], OI_GRAVITY), S(zTop, z)));
+        pressure = A(pressure, M(M(density[k], OI_GRAVITY), h[k]));
+        zTop = zBot;
+    }
+    return pressure;
+}
+
+// find_z_given_pressure
+__device__ rk oi_z_given_pressure(rk pressure, const rk *density, const rk *h, int mlc)
+{
+    rk pressureTop = C(0.0), z = C(0.0);
+    if (mlc <= 0) return z;
+    for (int k = 0; k < mlc; ++k) {
+        const rk pressureBot = A(pressureTop, M(M(density[k], OI_GRAVITY), h[k]));
+        if (pressure < pressureBot)
+            return S(z, M(D(S(pressure, pressureTop), S(pressureBot, pressureTop)), h[k]));
+        z = S(z, h[k]);
+        pressureTop = pressureBot;
+    }
+    return z;
+}
+
+// ocn_init_ssh_and_landIcePressure_balance, 'ssh' (solveSsh 1) or
+// 'landIcePressure' (0): cells 0..nCells-1; then, every cell 0..nCells,
+// origZMid(:,:) = zMid(:,:), origMaxLevelCell(:) = maxLevelCell(:) and
+// landIceDraft(:) = ssh(:). effectiveDensityInLandIce may be NULL.
+extern "C" __global__ void ocn_init_isomip_iterate_v842(
+    rk *ssh, rk *landIcePressure, rk *effectiveDensity, rk *landIceDraft, rk *origZMid, int *origMaxLevelCell,
+    const rk *density, const rk *layerThickness, const rk *zMid, const int *maxLevelCell,
+    const int *modifySSHMask, int nCells, int nl, int solveSsh)
+{
+    const int iCell = oi_thread();
+    if (iCell > nCells) return;
+    const long c = (long)iCell * nl;
+    if (iCell < nCells) {
+        if (modifySSHMask[iCell] == 0) {
+            ssh[iCell] = C(0.0);
+            landIcePressure[iCell] = C(0.0);
+            if (effectiveDensity) effectiveDensity[iCell] = C(0.0);
+        } else {
+            if (solveSsh)
+                ssh[iCell] = oi_z_given_pressure(landIcePressure[iCell], density + c, layerThickness + c,
+                                                 maxLevelCell[iCell]);
+            else
+                landIcePressure[iCell] = OI_MAX(C(0.0), oi_pressure_given_z(ssh[iCell], density + c,
+                                                                            layerThickness + c, maxLevelCell[iCell]));
+            if (effectiveDensity) effectiveDensity[iCell] = -D(landIcePressure[iCell], M(OI_GRAVITY, ssh[iCell]));
+        }
+    }
+    for (int k = 0; k < nl; ++k) origZMid[c + k] = zMid[c + k];
+    origMaxLevelCell[iCell] = maxLevelCell[iCell];
+    landIceDraft[iCell] = ssh[iCell];
+}
+
+// interpolate_activeTracers for cells 0..nCells-1: each tracer's column
+// (copied to work) onto the new zMid by ocn_init_interpolation_linear_vert
+// with extrapolation; the levels below the new maxLevelCell take the fill
+// value. A column with either maxLevelCell <= 0 keeps its words.
+extern "C" __global__ void ocn_init_isomip_interp_tracers_v842(
+    rk *activeTracers, rk *work, const rk *inZMid, const rk *outZMid, const int *inMaxLevelCell,
+    const int *outMaxLevelCell, int nCells, int nl, int nTracers)
+{
+    const int iCell = oi_thread();
+    if (iCell >= nCells) return;
+    const int inN = inMaxLevelCell[iCell], outN = outMaxLevelCell[iCell];
+    if (inN <= 0 || outN <= 0) return;
+    const long c = (long)iCell * nl;
+    const rk *inZ = inZMid + c, *outZ = outZMid + c;
+    rk *col = work + c;
+    for (int i = 0; i < nTracers; ++i) {
+        for (int k = 0; k < nl; ++k) col[k] = activeTracers[(c + k) * nTracers + i];
+        for (int o = 0; o < nl; ++o) {
+            rk v = C(-9.969209968386869e+36);
+            if (o < outN) {
+                if (inN == 1) {
+                    v = col[0];
+                } else {
+                    const rk z = outZ[o];
+                    int k;  // 1-based inK
+                    if (z >= inZ[0]) k = 1;
+                    else if (z <= inZ[inN - 1]) k = inN - 1;
+                    else {
+                        for (k = 1; k <= inN - 1; ++k)
+                            if (z >= inZ[k]) break;
+                    }
+                    const rk frac = D(S(z, inZ[k - 1]), S(inZ[k], inZ[k - 1]));
+                    v = A(M(S(C(1.0), frac), col[k - 1]), M(frac, col[k]));
+                }
+            }
+            activeTracers[(c + o) * nTracers + i] = v;
+        }
+    }
+}
+
+// ocn_init_setup_isomip_plus's restoring rate on cells 0..n-1 (the arrays
+// zeroed by the caller): every tracer and level of a cell
+// frac*rate/86400, frac = max((x - xMin)/(xMax - xMin), 0).
+extern "C" __global__ void ocn_init_isomip_restoring_rate_v842(
+    rk *rate, const rk *xCell, int n, int nl, int nTracers, rk xMin, rk xMax, rk restoreRate)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    const rk frac = OI_MAX(D(S(xCell[iCell], xMin), S(xMax, xMin)), C(0.0));
+    const rk r = D(M(frac, restoreRate), C(86400.0));
+    for (long j = (long)iCell * nl * nTracers; j < (long)(iCell + 1) * nl * nTracers; ++j) rate[j] = r;
+}
+
+// ocn_init_setup_isomip_plus's evaporation, cells 0..n-1: within
+// [xMin, xMax] the evaporation rate's fluxes (rho_sw, hflux_factor =
+// 1/(rho_sw*cp_sw), sflux_factor = 1), else zero.
+extern "C" __global__ void ocn_init_isomip_evaporation_v842(
+    rk *evaporationFlux, rk *seaIceSalinityFlux, rk *seaIceHeatFlux, const rk *xCell, int n, rk xMin, rk xMax,
+    rk evapRateConfig, rk topSal, rk topTemp, rk rhoSw)
+{
+    const int iCell = oi_thread();
+    if (iCell >= n) return;
+    const rk x = xCell[iCell];
+    if (x >= xMin && x <= xMax) {
+        const rk evapRate = -D(evapRateConfig, C(31536000.0));
+        const rk hfluxFactor = D(C(1.0), M(rhoSw, C(3.996e3)));
+        evaporationFlux[iCell] = M(rhoSw, evapRate);
+        seaIceSalinityFlux[iCell] = D(M(evapRate, topSal), C(1.0));
+        seaIceHeatFlux[iCell] = D(M(evapRate, topTemp), hfluxFactor);
+    } else {
+        evaporationFlux[iCell] = C(0.0);
+        seaIceSalinityFlux[iCell] = C(0.0);
+        seaIceHeatFlux[iCell] = C(0.0);
+    }
+}
+
+// t(index, :, :) = value over n = (nCells+1)*nVertLevels columns of nTracers
+extern "C" __global__ void ocn_init_set_tracer_v842(rk *t, long n, int nTracers, int index, rk value)
+{
+    const long j = (long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (j < n) t[j * nTracers + index - 1] = value;
 }
