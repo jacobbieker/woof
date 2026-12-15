@@ -464,7 +464,7 @@ def run_preconditioned_lbfgs_window(
             f"(Z={bd['Jo_nexrad_z']:,.0f} clr={bd['Jo_nexrad_clear']:,.0f} Vr={bd['Jo_nexrad_vr']:,.0f} "
             f"RH={bd['Jo_nexrad_rh']:,.0f} upUV={bd['Jo_upper_uv']:,.0f} sfc={bd['Jo_dense_sfc']:,.0f} "
             f"abi={bd['Jo_abi_wv']:,.0f} glm={bd['Jo_glm']:,.0f}"
-            + (f" ro={bd['Jo_ro']:,.0f}" if "Jo_ro" in bd else "") + ") [fwd={t_fwd_best['fwd_s']:.1f}s ad={t_ad_it['ad_s']:.1f}s]",
+            + (f" ro={bd['Jo_ro']:,.0f}" if "Jo_ro" in bd else "") + f") [fwd={t_fwd_best['fwd_s']:.1f}s ad={t_ad_it['ad_s']:.1f}s]",
             flush=True,
         )
 
