@@ -559,7 +559,7 @@ def backend_runtime(backend):
     door=f'--backend {backend}'
     if backend=='tempestextremes':
         return dict(tools=earth2_env.tempest_tools(door,provision=True))
-    return dict(interpreter=earth2_env.earth2_python(door,extras=('cyclone',),provision=True))
+    return dict(interpreter=earth2_env.earth2_python(door,extras=('cyclone',),exact=True,provision=True))
 
 
 def execute_work(args, out, work):

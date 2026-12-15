@@ -32,7 +32,8 @@ ap.add_argument("--seed", type=int, default=0)
 ap.add_argument("--window", default=None, help="y0,y1,x0,x1 HRRR index window (StormCastCONUS hrrr_lat_lim/hrrr_lon_lim)")
 a = ap.parse_args()
 
-from earth2studio.data import HRRR, InferenceOutputSource
+from earth2studio.data import GFS_FX, HRRR, InferenceOutputSource, RegriddedSource
+from earth2studio.grids import BilinearRegridder
 from earth2studio.models.px import StormCastCONUS
 from earth2studio.run import PrognosticRunner, WorkItem
 
@@ -49,9 +50,36 @@ if a.window:
     y0, y1, x0, x1 = map(int, a.window.split(","))
     kw = {"hrrr_lat_lim": (y0, y1), "hrrr_lon_lim": (x0, x1)}
 model = StormCastCONUS.load_model(pkg, **kw)
+
+
+class CycleAlignedGFS:
+    """GFS_FX from the newest six-hour cycle at or before each requested time.
+
+    GFS runs every six hours, but HRRR starts hourly: a 19Z start reads the 18Z
+    cycle at leads shifted by one hour, labelled back to the requested time.
+    """
+
+    def __init__(self):
+        self.gfs = GFS_FX()
+
+    def __call__(self, time, lead_time, variable):
+        leads = np.asarray(lead_time).astype("timedelta64[ns]")
+        frames = []
+        for t in np.asarray(time).astype("datetime64[ns]"):
+            hour = t.astype("datetime64[h]")
+            cycle = (hour - np.timedelta64(int(hour.astype(int) % 6), "h")).astype("datetime64[ns]")
+            x = self.gfs(np.array([cycle]), leads + (t - cycle), variable)
+            frames.append(x.assign_coords(time=np.array([t]), lead_time=leads))
+        return xr.concat(frames, "time")
+
+
 # --cond gfs keeps the model's recommended GFS forecast conditioning, regridded
-# onto the model grid by Earth2Studio; otherwise the WOOF export is the forcing.
-forcing = None if a.cond == "gfs" else (InferenceOutputSource(a.cond, engine="zarr"),)
+# onto the model grid, from the six-hour cycle at or before --init; otherwise the
+# WOOF export is the forcing.
+if a.cond == "gfs":
+    forcing = (RegriddedSource(CycleAlignedGFS(), BilinearRegridder("latlon-0.25deg", model.grid)),)
+else:
+    forcing = (InferenceOutputSource(a.cond, engine="zarr"),)
 runner = PrognosticRunner(model, source=HRRR(), forcing=forcing, seed=a.seed).to(dev)
 t_load = time.time()
 keep = ["refc", "t2m", "u10m", "v10m", "msl"]

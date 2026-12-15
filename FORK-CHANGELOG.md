@@ -24,7 +24,8 @@ releases and is kept as upstream wrote it.
     - cuCIM is held below 26.12, whose `remove_small_objects` dropped the `min_size` keyword both Earth2Studio
       releases' TC trackers pass;
     - `dlesym` is refused by name, since 1.0 removed `DLESyMLatLon`.
-  - Fetch caches recorded under 0.19.0 are no longer reused.
+  - Completed runs recorded under 0.19.0 are not reused in place (their table digest differs). A receipt passed
+    explicitly with `--earth2-input` is checked by model row and cycle, not by Earth2Studio version.
   - Forced rows run each member under its own seed (table seed, or the row seed and member label), so a
     member rerun alone replays its ensemble run. Batched FCN3 members still share their noise evolution after
     the first step, as under 0.19.0, where they already differed from the first step; batching stays the default.
