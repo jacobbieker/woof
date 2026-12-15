@@ -7,6 +7,17 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA anywhere A5: `woof rda run --engine 4dvar --area global` runs the single-device global 4D-Var
+  (`native_15km_8gpu_4dvar --gpus <--gpu>`, #1204) from the front door (`woof_rda.global_run`). The mesh and its
+  init come from a `woof hex global ... --stage init` work directory (`--hex-work-dir`) or `--grid-nc`/`--init-nc`
+  (the init must be valid at `--start`), the observations from GDAS prepbufr and GPS-RO BUFR (`--raw-dir`, ingested
+  with `obs_ingest` over T0 +- 3 h) or the ingested `global_*.npz` (`--obs-dir`). Before the launch the window's
+  device memory is estimated (the GFS v17 window estimator's growth, scaled to the measured 120 km run per backend)
+  and a mesh that does not fit is refused by name (rc 5) with its cells and the GiB needed and available. The run
+  writes `global_cycle_receipt.json` (area, mesh, observations, J reduction, device, wall, peak memory of the
+  driver process); `woof rda coverage --area global` now says the global engine runs, what it needs and the memory
+  per mesh. Every regional and fast path is unchanged; the new flags are refused outside `--area global`.
+  GATES_PLACEHOLDER
 - CAMS-REG-ANT European anthropogenic inventory (opt-in, `chem_sources = "cams-reg-ant"`, beside the
   EDGAR default; `woof/chem_user_inventory.py`, `woof/data/chem/sources/cams-reg-ant.json`). ECCAD serves it
   behind a login with no API, so WOOF reads yearly NetCDF files the user places in the emission cache
