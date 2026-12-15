@@ -242,11 +242,22 @@ def _read_band(path: Path, names) -> dict:
     return out
 
 
+def _cached_analysis(out: Path, velocity: bool) -> bool:
+    """A cached analysis npz is reused unless ``--velocity`` asks for u/v and it has none (it then
+    holds an at-rest fetch of the same date and region, and is rebuilt)."""
+    if not out.exists():
+        return False
+    if not velocity:
+        return True
+    with np.load(out) as z:
+        return "u" in z.files and "v" in z.files
+
+
 def fetch_hycom(root: Path, when: dt.datetime, region, stride: int, velocity: bool, n_bands: int, *,
                 timeout: float, retries: int) -> Path:
     tag = f"gofs31_{when:%Y%m%d%H}_{_region_tag(region)}_s{stride}"
     out = root / "hycom" / f"{tag}.npz"
-    if out.exists():
+    if _cached_analysis(out, velocity):
         return out
     folder = root / "hycom" / tag
     parts = ["ts3z", "ssh"] + (["uv3z"] if velocity else [])
@@ -311,7 +322,7 @@ def fetch_hycom_files(root: Path, when: dt.datetime, region, stride: int, veloci
     import netCDF4
     tag = f"gofs31_{when:%Y%m%d%H}_{_region_tag(region)}_s{stride}"
     out = root / "hycom" / f"{tag}.npz"
-    if out.exists():
+    if _cached_analysis(out, velocity):
         return out
     parts = ["ts3z", "ssh"] + (["uv3z"] if velocity else [])
     fields: dict[str, np.ndarray] = {}
