@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA 4dvar engine spin-up leg (opt-in; default results do not change): `woof rda run --spinup-hours H`
+  (and the runner's `--spinup-hours`, `run_full_cycle(spinup_hours=...)`) with `--background ifs|ifs-0p1|gfs`
+  runs the hex forecast from the mesh receipt's init, which must be valid H hours before the window starts
+  (`woof_rda.backgrounds.check_spinup_start_time`), through the window into `OUT_DIR/spinup`, inside the cycle
+  lock, with the free forecast's suite and physics mode and a history every window, then takes the window's
+  background from it by the `--ctrl-dir` path. Refused with `--ctrl-dir`, `--bg-beg`, `--bg-end`,
+  `--restart-from`, an upstream background, or H not a whole number of windows. The cycle receipt records
+  `spinup_hours`, `spinup` (init, its xtime, start, hours, control run wall time) and
+  `stage_wall_times_s.spinup_forecast_s`. SPINUP_SCORES
 - MPAS-Ocean: DEFAULT OUTPUT CHANGE, limited to RKIND 8 land-level sentinels. `woof hex ocean run` at RKIND 8 now
   writes the vertical mixing's below-the-bottom tracer sentinel (`tracers(:,N+1:nVertLevels,iCell) = -1e34`, a
   default-real literal) as binary64 -1e34, as MPAS's double build does (it promotes the default real,

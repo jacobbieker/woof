@@ -190,7 +190,17 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   refuse `include_raob`/`include_acars`. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
-  valid in the window, and `observations.column_levels: pressure` puts
+  valid in the window. Instead of that cold start (opt-in; the default
+  0 runs as before), `woof rda run --spinup-hours H` takes a receipt
+  whose init is valid H hours before the window starts (build it with
+  `woof hex regional --cycle C --lead-hours L`), runs the hex forecast
+  from there through the window into `OUT_DIR/spinup` with the free
+  forecast's suite and physics mode and a history every window, and
+  takes the window's background from that control run as `--ctrl-dir`
+  would (H is a whole number of windows; refused with `--ctrl-dir`,
+  `--bg-beg`, `--bg-end`, `--restart-from` or an upstream background;
+  the cycle receipt records `spinup_hours` and `spinup`).
+  SPINUP_SCORES Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
   upstream's level indices (which upstream's recipes keep). The 4dvar
   engine keeps every step's trajectory for the adjoint in pinned host
