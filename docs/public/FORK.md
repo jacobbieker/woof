@@ -290,7 +290,9 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   config_convection_scheme=...` on hex's RRFS route; the rest of hrrrv5,
   its init and history stay), meant for meshes coarser than about 8 km;
   hrrrv5 stays every recipe's default, also on coarse meshes (no automatic
-  switch). Both flags are opt-in, refused on upstream's recipes and with
+  switch; hex's NOAA hrrrv5 deck already runs New Tiedtke on a 12 km mesh
+  through rrfs-workflow's conus12km row, which `cumulus` replaces with
+  Grell-Freitas). Both flags are opt-in, refused on upstream's recipes and with
   `--physics-mode exact` (the suite), refuse other names by name, and are
   recorded in the receipt (`run_selections`, `forecast_suite`). The 4dvar
   engine keeps every step's trajectory for the adjoint in pinned host
