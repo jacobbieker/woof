@@ -1262,7 +1262,8 @@ def test_list_products_reports_the_full_catalog(wrfout, tmp_path, capsys):
     # The 600 hPa temperature, height and winds map every woof hex global
     # products view asks for (7bcb652ee8, 600mb_temperature_height_winds):
     # 442 + 1 = 443.
-    assert "total=443" in out
+    # The Cobb snowfall window (snow_cobb_window) is the 444th: 443 + 1 = 444.
+    assert "total=444" in out
     for slug in ("uh_0to1km", "uh_0to2km", "uh_0to3km",
                  "composite_reflectivity_uh0to1km",
                  "composite_reflectivity_uh0to2km",
@@ -1277,7 +1278,8 @@ def test_list_products_reports_the_full_catalog(wrfout, tmp_path, capsys):
         rows = [line for line in out.splitlines()
                 if len(line.split()) >= 3 and line.split()[2] == slug]
         assert len(rows) == 1, (slug, rows)
-    for slug in ("snowfall_window", "snow_10to1_window", "snow_kuchera_window"):
+    for slug in ("snowfall_window", "snow_10to1_window", "snow_kuchera_window",
+                 "snow_cobb_window"):
         rows = [line for line in out.splitlines()
                 if len(line.split()) >= 3 and line.split()[2] == slug]
         assert len(rows) == 1, (slug, rows)

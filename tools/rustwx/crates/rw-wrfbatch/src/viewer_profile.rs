@@ -189,6 +189,7 @@ impl ViewerProfile {
             chart_selectors,
             named_products_only: false,
             snow_since: None,
+            ptype_method: None,
             required_fields: None,
             keep_frame_planes: false,
             // `var:NAME@LEVEL` and observed radar draw in the live view too.

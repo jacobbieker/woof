@@ -524,7 +524,7 @@ pub fn render_hour_products(
             title_provenance: config.title_provenance.clone(),
         };
         if config.title_provenance.is_local_import() && direct_slugs.iter().any(|slug| {
-            matches!(slug.as_str(), "snowfall_window" | "snow_10to1_window" | "snow_kuchera_window" | "snowfall_liquid_equivalent" | "snow_depth_change")
+            matches!(slug.as_str(), "snowfall_window" | "snow_10to1_window" | "snow_kuchera_window" | "snow_cobb_window" | "snowfall_liquid_equivalent" | "snow_depth_change")
         }) {
             let since = std::env::var("GPUWM_SNOW_SINCE").ok()
                 .filter(|value| !value.trim().is_empty());

@@ -26,7 +26,7 @@ from typing import Dict, Iterator, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from .nexrad_sites import NEXRAD_SITES
+from .nexrad_sites import ALL_SITES
 
 VOLUME_HEADER_BYTES = 24
 CHANNEL_HEADER_BYTES = 12
@@ -247,8 +247,8 @@ def decode_buffers(buffers: Sequence[bytes], want: set[str], fallback_icao: str 
                 sb.geometry.setdefault(key, (first_m, step_m))
     if not icao:
         icao = (fallback_icao or "").upper()
-    if not np.isfinite(site[0]) and icao in NEXRAD_SITES:
-        lat, lon, alt = NEXRAD_SITES[icao]
+    if not np.isfinite(site[0]) and icao in ALL_SITES:      # fork (A9): the outlying sites too
+        lat, lon, alt = ALL_SITES[icao]
         site = (float(lat), float(lon), float(alt))
     built = [sweeps[k].build(k, site) for k in sorted(sweeps)]
     stamps = [sw.timestamps_utc for sw in built if sw.n_radials]

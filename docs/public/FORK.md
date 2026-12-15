@@ -57,6 +57,7 @@ specifics here.
   - [Observation referees for MPAS-layout history](#observation-referees-for-mpas-layout-history)
   - [Irradiance verification against NREL NSRDB](#irradiance-verification-against-nrel-nsrdb)
   - [Satellite precipitation verification: CMORPH CDR](#satellite-precipitation-verification-cmorph-cdr)
+  - [Snow and ice verification harness](#snow-and-ice-verification-harness)
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
@@ -70,6 +71,7 @@ specifics here.
   - [GFS lake and snow choices on a downloaded run](#gfs-lake-and-snow-choices-on-a-downloaded-run)
   - [Applied tooling](#applied-tooling)
   - [PV power conversion (opt-in, non-WRF)](#pv-power-conversion-opt-in-non-wrf)
+  - [Precipitation-type algorithms and the Cobb snow ratio (opt-in)](#precipitation-type-algorithms-and-the-cobb-snow-ratio-opt-in)
   - [Per-level interval-mean wind (opt-in, non-WRF)](#per-level-interval-mean-wind-opt-in-non-wrf)
   - [ERA5-style names in the Icechunk store](#era5-style-names-in-the-icechunk-store)
   - [A run's full config is stored in its Icechunk store](#a-runs-full-config-is-stored-in-its-icechunk-store)
@@ -147,7 +149,16 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   region with a top-level `region` key (`woof_rda.regions`): `conus`
   (the default, so upstream's recipes keep upstream's guard and refusal
   words), `europe`, `southern_africa`, or a mapping with its own box,
-  radar network (`nexrad` or none) and engines. A region without radar
+  radar network (`nexrad` or none) and engines. The built-in `nexrad`
+  region runs the fast engine at every Level II WSR-88D, the lower 48
+  and Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa:
+  `woof rda run --engine fast --background gfs|ifs|ifs-0p1` (init and
+  boundaries from `woof hex regional --source ...`) takes
+  `fast_nexrad_2026-12-15.yaml` (spherical locator), and HRRR stays
+  the fast default. `woof rda build-obs --mesh-receipt R` dealiases
+  against the init's winds instead of HRRR (the VAD stays the fallback)
+  and, off the IEM ASOS states, reads surface stations from WIS2, else
+  GDAS PrepBUFR (`--surface-source`). A region without radar
   runs the 4dvar engine only, and outside CONUS it needs a non-HRRR
   background; the cycle receipt records the region. Any other area
   runs without a recipe of its own: `woof rda run --engine 4dvar --area
@@ -249,7 +260,26 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   before (so with both builders' files in one directory they take
   PrepBUFR's; keep one builder per directory there). Upstream's recipes
   still refuse `include_raob`/`include_acars`, and no CONUS recipe
-  reads either builder's new files. The mesh receipt
+  reads either builder's new files.
+  Radar outside the United States comes from 2-D composites:
+  `woof rda build-composite --t0 ... --area ... [--source auto|opera|norway|uk]`
+  writes `composite_dbz_<source>_<t0>.npz` (5-minute slots, a lat/lon
+  grid, dBZ, no-echo and coverage masks) from `bkr/precipradar`: the
+  OPERA maximum-reflectivity composite (2025-01 to 2026-11-11; its store
+  merges nodata and undetect, so no echo is rebuilt from a 24 h
+  footprint), the MET Norway Nordic composite and the Met Office UK
+  rain-rate composite (as dBZ through Z = 200 R^1.6, 2 dBZ extra error).
+  FMI and Sweden are refused by name (no usable composite store).
+  `woof rda run --area ... --composite-radar` takes the 2026-12-15
+  any-area recipes (`observations.composite_dbz`; the 2026-12-13 ones
+  stay the defaults), whose stage-2 term compares the engine's TEMPO
+  reflectivity (the NEXRAD Z term's operator and adjoint) as each
+  product defines it (OPERA: column maximum; Nordic and UK: maximum
+  below 3 km) with the composite, Huber at 5 dBZ for echo, the clear-air
+  rule for no echo. `woof rda coverage` names the composites over an
+  area. The term's weight (1.0) is untuned: on the pb gate it dominated
+  stage 2 and worsened the conventional fit (upper-air winds 19,234 vs
+  15,552 without it), so the term stays opt-in. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
   valid in the window. By default (correct mode) a global background
@@ -307,7 +337,8 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   or the card's free memory less 3 GiB when that is smaller (a 48 GB card
   sized the adjoint tape for 88 GiB and ran out of memory); the budget
   only decides where the tape lives, and a run whose budget falls below
-  the recipe's `hardware_gates.min_vram_gib` is refused. The any-area
+  the recipe's `hardware_gates.min_vram_gib` is refused. The runner's
+  `--phase da` called directly uses the same default. The any-area
   recipes' floor is 40 GiB (it was 80): on a 48 GB A6000 their 3 km
   stage 2 peaked at 17.6-18.2 GB with a 40 or 44 GiB budget. Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
@@ -2937,7 +2968,10 @@ analysis update with their adjoints, and writes the analysis bundle's
 analysis to 2e-14 or better. It also has the observation side: OOPS's
 barycentric interpolation, GeoVaLs, an IODA reader and UFO's VertInterp,
 GnssroRefNCEP, SfcCorrected and Identity operators, whose H(x) is
-MPAS-JEDI's word for word on Linux. There is no hex 3D-Var command yet.
+MPAS-JEDI's word for word on Linux. WRFDA's own innovation/QC and
+operators also run on hex columns (`wrfda_columns`; a hex column copied
+from a WRF column gives the WRF route's words). There is no hex 3D-Var
+command yet.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into
@@ -3107,6 +3141,24 @@ model or native MPAS-A.
 ### Satellite precipitation verification: CMORPH CDR
 
 `woof.obs.cmorph` fetches NOAA's CMORPH Climate Data Record (public AWS bucket, 60S-60N; 8 km/30 min, 0.25 deg hourly and daily) through `rw_precip fetch`, decodes and accumulates it into the same precipitation packs IMERG and MRMS use, and remaps it to a model grid. It covers cases with no radar and no IMERG (southern Africa). The record has a latency of months and a documented cold-season low bias; the remap is nearest or cell-average, not area-conservative ([international-obs.md](../international-obs.md#7-satellite-precipitation-the-cmorph-cdr)).
+
+### Snow and ice verification harness
+
+`woof obs snowice {depth,ptype,seaice}` (`woof/obs/snow_ice_verif.py`) scores a forecast field, or an analysis product, against snow and ice observations. It reads and scores only; a forecast is unchanged. The score functions are plain numpy. A forecast field is a WRF, MPAS or lat/lon NetCDF variable, sampled nearest-neighbour.
+
+- `depth`: bias, RMSE and MAE (forecast minus observation) of snow depth against SYNOP `snow_depth`, or of depth or SWE against SNOTEL. `--fc snodas` cross-verifies the SNODAS analysis.
+- `ptype`: a 4-class (none, rain, snow, mixed) contingency table against SYNOP `present_weather` (BUFR 020003), with hit rate, false-alarm ratio, frequency bias, CSI, ETS and HSS per class and the multi-category HSS. `--fc mrms` scores the MRMS `precipitation_flag` (CONUS) as the forecast. Types that name no phase (unspecified precipitation, showers, thunderstorms, hail, ww 20-29) are dropped, not scored.
+- `seaice`: extent error and the integrated ice-edge error (IIEE, over plus under, km2) at a 15 % threshold against OSI SAF OSI-401 daily concentration on its 10 km grid, with `--fc persistence` as the baseline. Cell area is the nominal 100 km2; the projection scale factor is ignored.
+
+Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs` are read from the provider and cached under `$WOOF_SNOWICE_CACHE` (default `~/.cache/woof/snowice`).
+
+| Source | Where | Licence |
+|---|---|---|
+| SYNOP `snow_depth`, `present_weather` | `bkr/obs/wis2_land.icechunk` (anonymous) | WMO WIS2 Global Cache data, WMO Resolution 40 "essential" data: free and unrestricted exchange, no licence text in the store. Redistribution terms are not stated by the store. |
+| MRMS `precipitation_flag` | `bkr/mrms/mrms.icechunk` (anonymous) | NOAA NSSL MRMS, US government work (public domain). The store itself carries no licence file. |
+| SNOTEL SWE and depth | NRCS AWDB REST service | USDA/NRCS, US government work (public domain); credit NRCS. |
+| SNODAS | NSIDC G02158 (`noaadata.apps.nsidc.org`) | NOAA NOHRSC, US government work (public domain); NSIDC asks for the citation doi:10.7265/N5TB14TC. SNODAS assimilates SNOTEL, so a SNODAS-against-SNOTEL score is a decode and grid check, not independent skill. |
+| OSI SAF sea-ice concentration OSI-401 | `thredds.met.no` (MET Norway/EUMETSAT) | File metadata says "Free", "Copyright 2026 EUMETSAT". The OSI SAF policy allows free use with attribution (acknowledge "EUMETSAT OSI SAF"); a formal redistribution grant is not stated in the file, so this harness does not redistribute it. |
 
 ## Ensembles and machine learning
 
@@ -3300,6 +3352,41 @@ on the generic column seam, bitwise the WRF route's on the same inputs.
 `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
 history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
+
+### Precipitation-type algorithms and the Cobb snow ratio (opt-in)
+
+The rendered `precipitation_type` product keeps its in-house frozen-share
+heuristic as the default. `GPUWM_PTYPE_METHOD` (importer option
+`ptype_method`) selects an alternative for the same four categorical fields,
+on the WRF route and on hex histories read through the same importer:
+
+- `hydrometeor`: UPP `CALWXT_EXPLICIT`, driven by the lowest-level hydrometeor
+  fall flux (frozen share is the snow ratio, graupel's share of the frozen
+  flux stands in for the rime factor).
+- `bourgouin`: UPP `CALWXT_BOURG` (energy method). Its transition-zone random
+  draw is a fixed hash of the cell index, so a field is reproducible.
+- `ramer`: UPP `CALWXT_RAMER` (wet-bulb ice fraction).
+- `dominant`: UPP `CALWXT_DOMINANT` vote over the three above.
+
+`bourgouin` and `ramer` are checked against the UPP Fortran itself on 4000
+random soundings (`rustwx-calc/tests/upp_gate/run.sh`): zero mismatches. The
+other two follow the UPP source and are covered by unit tests. Ensemble
+probabilities of each type: `rw_ensbatch --field ptype_rain|ptype_frzr|ptype_ip|ptype_snow --products prob`
+(members imported with the same method).
+
+`snow_cobb_window` is the window snowfall with the Cobb and Waldstreicher
+(2005) snow-to-liquid ratio at each interval end (lift-weighted ratios of the
+cloudy layers). The algorithm is as published and checked against the paper's
+worked example; the paper gives the temperature-to-ratio curve only as a
+figure, so `rustwx-calc/src/cobb.rs` carries a reconstructed table (anchored
+at -25 C = 10:1, 50:1 cap) that a verified table can replace in one place.
+
+Pressure-level ML members: the Bourgouin and Ramer operators take a column
+built by `ptype::column_from_pressure_levels` (T, q, height on levels plus 2 m
+and surface pressure), so a member with those fields supports them; no member
+carries lowest-level hydrometeors, so `hydrometeor` and `dominant` are not
+available there, and the Cobb ratio needs vertical velocity on levels. The
+reader and writer for Earth-2 member stores are not wired yet.
 
 ### Per-level interval-mean wind (opt-in, non-WRF)
 

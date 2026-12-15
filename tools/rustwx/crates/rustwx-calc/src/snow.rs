@@ -5,6 +5,8 @@ pub enum SnowMethod {
     LiquidEquivalent,
     TenToOne,
     Kuchera,
+    /// Cobb and Waldstreicher: the interval ratio plane is passed in the temperature slot of [`accumulate`].
+    Cobb,
 }
 pub const EXCEEDANCE_MM: [f64; 4] = [25.4, 101.6, 203.2, 304.8];
 /// NOAA forecast-guide Kuchera diagnostic with nonnegative floor.
@@ -55,7 +57,7 @@ pub fn accumulate(
 ) -> Result<(), String> {
     if prev.len() != a.len()
         || curr.len() != a.len()
-        || (method == SnowMethod::Kuchera && t.len() != a.len())
+        || (matches!(method, SnowMethod::Kuchera | SnowMethod::Cobb) && t.len() != a.len())
     {
         return Err("snowfall interval planes have different lengths".into());
     }
@@ -65,6 +67,7 @@ pub fn accumulate(
             SnowMethod::LiquidEquivalent => 1.0,
             SnowMethod::TenToOne => 10.0,
             SnowMethod::Kuchera => kuchera_slr(t[i]),
+            SnowMethod::Cobb => t[i],
         };
         if prev[i].is_finite()
             && prev[i] >= 0.0
