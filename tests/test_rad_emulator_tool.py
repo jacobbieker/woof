@@ -1,0 +1,92 @@
+"""tools/rad_emulator.py: a radiation call tap trains a substitute artefact the seam loads.
+
+A synthetic hex-route call tap (woof.nn.substitute.RadiationCallTap) feeds a two-epoch NumPy training;
+the artefact must load as a substitute stand-in (shortwave per unit incident flux) and score against
+the tool's fixed gates.  Accuracy is not tested here: the gate numbers come from real taps.
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from woof.nn import launch, substitute
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import rad_emulator as tool  # noqa: E402
+
+NZ, N = 5, 40
+
+
+def _tap(tmp_path, name, calls=6, seed=0):
+    settings = launch.NNSettings(source=None, mode="tap", scheme="radiation", inputs=None, outputs=None, levels=None,
+                                 tap=tmp_path / name, tap_every=1, tap_columns=30, tap_seed=seed,
+                                 tap_target="call")
+    seat = substitute.RadiationCallTap(settings, "hex")
+    rng = np.random.default_rng(seed)
+    for call in range(calls):
+        p = np.linspace(1e5, 2e4, NZ, dtype=np.float32)[:, None] * (1 + 0.01 * rng.random((1, N), np.float32))
+        t = (280 - np.arange(NZ, dtype=np.float32) * 10)[:, None] + rng.random((NZ, N), np.float32)
+        fields = {"p3d": p, "t3d": t, "dz8w": np.full((NZ, N), 500.0, np.float32),
+                  "qv3d": rng.random((NZ, N), np.float32) * 1e-2, "qc3d": rng.random((NZ, N), np.float32) * 1e-4,
+                  "qi3d": np.zeros((NZ, N), np.float32), "qs3d": np.zeros((NZ, N), np.float32),
+                  "cldfra3d": rng.random((NZ, N), np.float32)}
+        surface = {"tsk": t[0] + 1, "albedo": rng.random(N, np.float32) * 0.5, "xland": np.ones(N, np.float32)}
+        options = {"degrad": np.float32(np.pi / 180), "xtime": 60.0 * call, "radt": 30.0, "gmt": 6.0,
+                   "declin": 0.1, "solcon": 1360.0}
+        lat = np.full(N, 0.5, np.float32)
+        lon = np.linspace(0, 2 * np.pi, N, endpoint=False).astype(np.float32)
+        cos = seat._hex_coszen(np, lat, lon, options)
+        inc = 1360.0 * np.maximum(cos, 0)
+        sw = {"rthratensw": (inc * 1e-8)[None, :] * np.ones((NZ, 1), np.float32), "swdnb": inc * 0.7,
+              "swupb": inc * 0.1, "swupt": inc * 0.3, "swdnt": inc}
+        seat.hex_sw(fields=fields, surface=surface, lat_cell=lat, lon_cell=lon, options=options,
+                    real=lambda: sw, time_seconds=60.0 * call)
+        state = dict(fields, tsk=surface["tsk"], emiss=np.ones(N, np.float32), xland=surface["xland"])
+        lw = {"rthratenlw": -1e-5 * np.ones((NZ, N), np.float32), "lwdnb": 300 + t[0] - 280, "lwupb": 5.67e-8 * t[0] ** 4,
+              "lwupt": 240 + 0 * t[0], "lwdnt": np.zeros(N, np.float32)}
+        seat.hex_lw(state=state, real=lambda: lw, time_seconds=60.0 * call)
+    seat.close()
+    return tmp_path / name
+
+
+def test_train_score_and_load(tmp_path, capsys):
+    a, b = _tap(tmp_path, "a", seed=1), _tap(tmp_path, "b", seed=2)
+    for side in ("sw", "lw"):
+        art = tmp_path / f"art-{side}"
+        assert tool.main(["train", "--side", side, "--tap", str(a), "--artefact", str(art), "--hidden", "16,16",
+                          "--epochs", "2", "--batch", "32", "--val-fraction", "0.2"]) == 0
+        manifest = json.loads((art / "manifest.json").read_text())
+        assert manifest["training"]["intended_mode"] == "substitute"
+        names = [f["name"] for f in manifest["inputs"]]
+        if side == "sw":
+            assert manifest["training"]["sw_scale"] == "incident" and "solcon" not in names
+        settings = launch.NNSettings(source=None, mode="substitute", scheme="radiation", inputs=None, outputs=None,
+                                     levels=None, tap=None, tap_every=1, tap_columns=1, tap_seed=0, backend="numpy",
+                                     model_sw=art if side == "sw" else None, model_lw=art if side == "lw" else None)
+        emulator = substitute.ColumnEmulator(art, side, settings)
+        assert emulator.levels == NZ and emulator.sw_scale == ("incident" if side == "sw" else None)
+        report = tmp_path / f"score-{side}.json"
+        assert tool.main(["score", "--side", side, "--tap", str(b), "--artefact", str(art),
+                          "--json", str(report)]) == 0
+        scored = json.loads(report.read_text())
+        assert set(scored["gates"]) == set(tool.GATES[side]) | {"fallback_calls"}
+        assert scored["regimes"]["all"]["columns"] > 0
+        assert "closure" in scored["regimes"]["all"]
+    capsys.readouterr()
+
+
+def test_closure_of_a_consistent_column_is_zero():
+    from woof.nn.manifest import FieldSpec
+    inputs = [FieldSpec("p", "Pa", 2), FieldSpec("t", "K", 2), FieldSpec("dz", "m", 2), FieldSpec("qv", "kg kg-1", 2)]
+    x = np.array([[9e4], [8e4], [280.0], [270.0], [500.0], [500.0], [0.0], [0.0]])
+    p, t, dz = x[0:2], x[2:4], x[4:6]
+    heating_t = np.array([[1e-5], [2e-5]])
+    theta_rate = heating_t / (p / tool.P0) ** tool.KAPPA
+    absorbed = float((tool.CP * p / (tool.RD * t) * dz * heating_t).sum())
+    fluxes = {"swdnt": np.array([absorbed + 100.0]), "swupt": np.array([0.0]), "swdnb": np.array([100.0]),
+              "swupb": np.array([0.0])}
+    assert abs(tool.closure(x, inputs, theta_rate, fluxes, "sw")[0]) < 1e-9
+    assert tool.closure(x, inputs, theta_rate, {}, "lw") is None   # no boundary fluxes recorded
