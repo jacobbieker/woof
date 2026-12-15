@@ -449,7 +449,7 @@ def _rebased(saved: dict, root: Path) -> dict:
 
 
 def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
-                    ic_source, members, forecast_start_hour):
+                    ic_source, members, forecast_start_hour, obs_source="nnja"):
     """Verify recorded bytes, then publish handoffs without a model runtime.
 
     The original receipt and payloads stay in the shared root. A different
@@ -473,6 +473,7 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
             or saved.get("model_row") != row
             or saved.get("model_table_sha256") != hashlib.sha256(TABLE.read_bytes()).hexdigest()
             or saved.get("initial_condition_source") != ic_source
+            or saved.get("observation_source", "nnja") != obs_source
             or utc(saved["cycle"]) != utc(cycle.isoformat())
             or not set(members).issubset(saved.get("members", []))):
         return None
@@ -544,10 +545,42 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
     return receipt
 
 
+OBS_SOURCES = ("nnja", "wis2", "nnja+wis2", "wis2-only")
+WIS2_OBS_DIR = "wis2-obs"
+
+
+def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str) -> dict:
+    """Build (or reuse) the WIS2 frames of an analysis under ``out``; the runner's ``wis2`` entry.
+
+    The frames are :mod:`woof.obs.wis2_e2s`'s over the row's observation
+    window; a directory already holding frames of this cycle and window is
+    reused (a CPU-stage run builds them, the generating run reads them).
+    """
+    from datetime import timezone
+    import numpy as np
+    from woof.obs import wis2_e2s
+    directory = Path(out) / WIS2_OBS_DIR
+    window = [int(hours) for hours in observations["window_hours"]]
+    path = directory / "wis2-e2s.json"
+    receipt = json.loads(path.read_text()) if path.is_file() else None
+    init = np.datetime64(cycle.replace(tzinfo=None) if cycle.tzinfo is None else
+                         cycle.astimezone(timezone.utc).replace(tzinfo=None), "s")
+    if (receipt is None or receipt.get("init") != str(init) or receipt.get("window_hours") != window
+            or set(receipt.get("streams", ())) != set(wis2_e2s.HEALDA_STREAMS)
+            or not all((directory / item["path"]).is_file() for item in receipt["streams"].values())):
+        print(f"fetch: reading WIS2 observations over {window} h around {init} into {directory}", flush=True)
+        receipt = wis2_e2s.build(init.astype(object), directory, streams=wis2_e2s.HEALDA_STREAMS,
+                                 window_hours=window)
+    return {"mode": mode, "directory": str(directory),
+            "frames": {stream: item["path"] for stream, item in receipt["streams"].items()},
+            "receipt": {key: receipt[key] for key in ("schema", "store", "snapshot", "init", "window_hours",
+                                                      "streams", "quality_mark", "errors", "licence", "qc")}}
+
+
 def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path,
               ic_source: str | None = None, force: bool = False, member=None,
               forecast_start_hour: int = 0, cadence=None, prepare_only: bool = False,
-              reuse_fetch=None) -> dict:
+              reuse_fetch=None, obs_source: str = "nnja") -> dict:
     """Generate forcing, or run its whole CPU stage before a card is admitted.
 
     prepare_only touches no GPU and replaces no forecast file. It fetches and
@@ -571,6 +604,10 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                              "the cycle only; ask for --hours 0 and take boundaries from another source")
     elif hours <= 0 or hours % step or forecast_start_hour < 0 or forecast_start_hour % step:
         raise ValueError(f"hours and forecast_start_hour must follow the row's {step} h clock")
+    if obs_source != "nnja" and row.get("kind") != "assimilation":
+        raise ValueError(f"{model_id} assimilates no observations; --earth2-obs applies to analysis rows only")
+    if obs_source not in OBS_SOURCES:
+        raise ValueError(f"unknown observation source {obs_source!r}; known: {', '.join(OBS_SOURCES)}")
     if cadence is not None and int(cadence) != step:
         raise ValueError(f"this model produces every {step} h; cadence={cadence} would misstate its output")
     members = members_from_flag(member)
@@ -596,7 +633,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         for root in dict.fromkeys([out, *([] if reuse_fetch is None else [Path(reuse_fetch)])]):
             reused = reuse_completed(root=root, out=out, model_id=model_id, row=row,
                                      cycle=cycle, hours=hours, crop=crop, ic_source=ic_source,
-                                     members=members, forecast_start_hour=forecast_start_hour)
+                                     members=members, forecast_start_hour=forecast_start_hour,
+                                     obs_source=obs_source)
             if reused is not None:
                 return reused
     if not prepare_only and no_local_gpu():
@@ -637,6 +675,9 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                        healda_kernels=os.environ.get("WOOF_HEALDA_KERNELS", "auto"))
         if request["healda_kernels"] not in ("auto", "torch"):
             raise ValueError(f"WOOF_HEALDA_KERNELS={request['healda_kernels']!r}: use auto or torch")
+        if obs_source != "nnja":
+            request["observations"] = dict(row["observations"],
+                                           wis2=wis2_observations(out, cycle, row["observations"], obs_source))
     if row.get("members"):
         policy = row["members"]
         request["member_policy"] = policy
@@ -686,6 +727,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                    {"stage": "donor", "seconds": round(time.perf_counter() - donor_start, 3),
                     "parallelism": donor.get("parallelism", "native threads / network; see donor receipt")}],
                "wall_seconds": round(time.perf_counter() - started, 3)}
+    if obs_source != "nnja":
+        receipt["observation_source"] = obs_source
     from woof.earth2_licensing import attribution
     credit = attribution(model_id, row)
     if credit:
@@ -727,7 +770,8 @@ def fetch(args) -> int:
                        forecast_start_hour=getattr(args, "forecast_start_hour", None) or 0,
                        cadence=getattr(args, "cadence", None), prepare_only=prepare_only,
                        reuse_fetch=getattr(args, "reuse_fetch", None),
-                       **({"ic_source": args.earth2_ic_source} if getattr(args, "earth2_ic_source", None) else {}))
+                       **({"ic_source": args.earth2_ic_source} if getattr(args, "earth2_ic_source", None) else {}),
+                       **({"obs_source": args.earth2_obs} if getattr(args, "earth2_obs", None) else {}))
     if prepare_only:
         why = ("--prepare-only" if getattr(args, "prepare_only", False) else
                "CUDA devices are hidden" if hidden else f"{NO_LOCAL_GPU_ENV} is set")

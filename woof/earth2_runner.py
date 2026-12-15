@@ -1213,11 +1213,18 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     else:
         schemas = schemas[:3]
     begin = time.perf_counter()
-    frames = fetch_dataframes(list(zip(sources, schemas)),
-                              np.array([np.datetime64(request["init"])]))
+    wis2 = obs.get("wis2")
+    sources_by_stream = None
+    if wis2 is None:
+        frames = fetch_dataframes(list(zip(sources, schemas)),
+                                  np.array([np.datetime64(request["init"])]))
+    else:
+        names = [streams[index] if index < len(streams) else f"stream{index}" for index in range(len(schemas))]
+        frames, sources_by_stream = _observations_with_wis2(wis2, names, sources, schemas, request["init"],
+                                                            fetch_dataframes)
     stage("observations", begin, f"{workers} CPU threads / network")
-    counts = {(streams[index] if index < len(streams) else f"stream{index}"): int(len(frame))
-              for index, frame in enumerate(frames)}
+    counts = {(streams[index] if index < len(streams) else f"stream{index}"):
+              (0 if frame is None else int(len(frame))) for index, frame in enumerate(frames)}
     _progress(clock, f"observations fetched in {time.perf_counter() - begin:.1f}s: {counts}")
     if not any(counts.values()):
         raise ValueError(f"no observations in the window around {request['init']}; "
@@ -1245,9 +1252,33 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     io.write(analysis)
     files = io.close()
     stage("staging_tail", begin, f"{workers} processes")
-    return dict(files=files, observations=dict(counts=counts, window_hours=obs["window_hours"],
-                satellite=bool(obs.get("satellite", True)), archive=obs.get("archive")),
-                inference_seconds=round(inference, 3), device=device, kernels=kernels)
+    inventory = dict(counts=counts, window_hours=obs["window_hours"],
+                     satellite=bool(obs.get("satellite", True)), archive=obs.get("archive"))
+    if sources_by_stream is not None:
+        inventory.update(source=wis2["mode"], by_source=sources_by_stream, wis2=wis2.get("receipt"))
+    return dict(files=files, observations=inventory, inference_seconds=round(inference, 3), device=device,
+                kernels=kernels)
+
+
+def _observations_with_wis2(wis2, streams, sources, schemas, init, fetch_dataframes):
+    """The model's frames with WIS2's (``woof/obs/e2s_obs_merge.py``, loaded by path), and rows by source."""
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+    import numpy as np
+    spec = spec_from_file_location("_gpuwm_e2s_obs_merge",
+                                   Path(__file__).with_name("obs") / "e2s_obs_merge.py")
+    merge = module_from_spec(spec)
+    spec.loader.exec_module(merge)
+    keep = merge.nnja_streams(wis2["mode"], streams)
+    pairs = [(stream, source, schema) for stream, source, schema in zip(streams, sources, schemas)
+             if stream in keep]
+    request_time = np.array([np.datetime64(init)], dtype="datetime64[ns]")
+    archive = {}
+    if pairs:
+        fetched = fetch_dataframes([(source, schema) for _, source, schema in pairs], request_time)
+        archive = {stream: frame for (stream, _, _), frame in zip(pairs, fetched)}
+    frames = merge.read_frames(wis2["directory"], wis2["frames"])
+    return merge.combine(wis2["mode"], streams, archive, frames, request_time)
 
 
 def main(argv) -> int:
