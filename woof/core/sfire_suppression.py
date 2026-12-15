@@ -24,6 +24,16 @@ kernel: every effect goes through the per-node fields the WRF kernels already re
   practice) and recomputes the WRF fuel parameters, so spread, heat release, moisture weighting and smoke follow.
 * A **burnout** fires the fuel on the fire side of a line: one WRF ignition line per path segment, offset
   from the line, through the native ignition routine.
+* An **aerial drop** deposits a coverage level C (US gallons per 100 ft^2, from the gallons over the drop's
+  footprint, or given) at its time.  **Long-term retardant** scales the spread rate by ``1 - min(1, C/C_req)``,
+  ``C_req`` the coverage the fuel model needs (USFS drop-guide Table 1); at full coverage a node is a barrier
+  that breaches by intensity (default 1730 kW/m, Andrews & Rothermel's limit for retardant aircraft).  It does
+  not wear off (long-term retardant stays effective after its water dries).  **Water, foam and gel** add fuel
+  moisture ``dfmc = interception * 0.4074 C / fgip`` (0.4074 kg m^-2 of water per gpc, ``fgip`` the WRF fuel
+  load), which enters WRF's own moisture damping (and the latent heat of burning) and dries as
+  ``exp(-t/tau)`` (tau 3600 s, WRF's 1-h fuel time lag, for water).  Retardant's factor scales the uncapped
+  WRF rate (before its 6 m/s cap); Clark's chaparral rate ignores ``r_0`` and moisture, so on chaparral cells
+  only a full-coverage retardant barrier acts.
 
 Lines, breaching and treatments are device array operations with no atomics and no per-step host reads;
 burnouts go through WRF's ignition routine, whose atomics only count ignited nodes.  A run is deterministic on
@@ -59,6 +69,31 @@ LINE_KINDS = {
 #: Blocked half-width floor in fire cells (see the module docstring).
 MIN_HALF_WIDTH_CELLS = 0.75
 DATA_FIELDS = ("supp_barrier", "supp_ithr", "supp_breach_t")
+DROP_FIELDS = ("supp_ret_cov", "supp_ros_factor", "supp_dfmc", "supp_tau", "supp_fmc_ref")
+AGENTS = ("retardant", "water", "foam", "gel")
+#: Per-agent defaults: interception (fraction of the water reaching the fuel), drying e-folding time (s).
+#: Water dries with WRF's 1-h fuel time lag; foam and gel holding water longer are assumptions, configurable.
+AGENT_DEFAULTS = {"water": dict(interception=1.0, lifetime_s=3600.0),
+                  "foam": dict(interception=1.0, lifetime_s=5400.0),
+                  "gel": dict(interception=1.0, lifetime_s=14400.0),
+                  "retardant": dict(interception=1.0, lifetime_s=math.inf)}
+#: m^2 in 100 ft^2, and kg of water per m^2 at a coverage of 1 US gallon per 100 ft^2.
+M2_PER_100FT2 = 9.290304
+KG_M2_PER_GPC = 3.785411784 / M2_PER_100FT2
+#: Retardant coverage level (gpc) each Anderson (1982) fuel model needs, USFS drop-guide Table 1 (confirmed
+#: rows: FM2 3, FM5 3, FM11 3, FM4 > 6; the others as commonly published).  Scott & Burgan numbers take the
+#: level of the Anderson model they descend from (GR, GS, SH, TU, TL, SB families).  Override per drop with
+#: ``required_gpc``.
+COVERAGE_ANDERSON = {1: 1.0, 2: 3.0, 3: 3.0, 4: 6.0, 5: 3.0, 6: 4.0, 7: 4.0, 8: 2.0, 9: 3.0, 10: 4.0,
+                     11: 3.0, 12: 6.0, 13: 8.0}
+COVERAGE_SCOTT_BURGAN = {**{n: 1.0 for n in (101, 102)}, **{n: 2.0 for n in range(103, 110)},
+                         **{n: 3.0 for n in range(121, 125)}, **{n: 4.0 for n in range(141, 150)},
+                         **{n: 4.0 for n in range(161, 166)}, **{n: 2.0 for n in range(181, 190)},
+                         **{n: 6.0 for n in range(201, 205)}}
+#: Water-type moisture increments are capped (fraction of dry fuel mass); far above any extinction moisture.
+MAX_DFMC = 2.0
+#: Moisture overlay refresh cadence (s): WRF's fuel parameters are recomputed at most this often.
+MOISTURE_REFRESH_S = 60.0
 
 
 def _point(value, where):
@@ -143,21 +178,66 @@ class FuelTreatment:
 
 
 @dataclass(frozen=True)
+class AerialDrop:
+    """An aerial drop at ``time`` over a buffered line (``points``, ``width_m``) or a ``polygon``."""
+
+    name: str
+    agent: str
+    time: float
+    points: tuple = ()
+    width_m: float = 0.0
+    polygon: tuple = ()
+    gallons: float = 0.0
+    coverage_gpc: float = 0.0
+    required_gpc: float = 0.0
+    interception: float = 1.0
+    lifetime_s: float = 3600.0
+    hold_intensity_kw_m: float = EQUIPMENT_LIMIT_KW_M
+
+    def footprint_m2(self, ux=1.0, uy=1.0) -> float:
+        """Footprint area: a buffered polyline (rectangles plus round ends) or the polygon (shoelace)."""
+        if self.polygon:
+            pts = [(x * ux, y * uy) for x, y in self.polygon]
+            return 0.5 * abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1])))
+        length = sum(math.hypot((b[0] - a[0]) * ux, (b[1] - a[1]) * uy)
+                     for a, b in zip(self.points[:-1], self.points[1:]))
+        return length * self.width_m + math.pi * (0.5 * self.width_m) ** 2
+
+    def coverage(self, ux=1.0, uy=1.0) -> float:
+        """Coverage level in US gallons per 100 ft^2."""
+        if self.coverage_gpc > 0:
+            return self.coverage_gpc
+        return self.gallons / (self.footprint_m2(ux, uy) / M2_PER_100FT2)
+
+
+@dataclass(frozen=True)
 class SuppressionPlan:
     coordinates: str = "xy"
     lines: tuple = ()
     treatments: tuple = ()
     source_sha256: str = ""
+    drops: tuple = ()
 
     def identity(self) -> dict:
         """The parsed plan (not its file bytes): a reformatted plan file still restarts."""
-        identity = json.loads(json.dumps(asdict(self), default=str))
+        identity = _json_safe(json.loads(json.dumps(asdict(self), default=str)))
         identity.pop("source_sha256", None)
         return identity
 
     @property
     def empty(self) -> bool:
-        return not (self.lines or self.treatments)
+        return not (self.lines or self.treatments or self.drops)
+
+
+def _json_safe(value):
+    """Non-finite floats as strings ("inf"), so the identity is strict JSON (a retardant's lifetime is inf)."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_safe(v) for v in value]
+    return value
 
 
 def _line(row, index):
@@ -216,22 +296,67 @@ def _treatment(row, index):
                          start_time=_number(row, "start_time", where, 0.0, minimum=0.0))
 
 
+def _drop(row, index):
+    where = f"[[drop]] {index + 1}"
+    _known(row, ("name", "agent", "time", "points", "width_m", "polygon", "gallons", "coverage_gpc",
+                 "required_gpc", "interception", "lifetime_s", "hold_intensity_kw_m"), where)
+    agent = row.get("agent")
+    if agent not in AGENTS:
+        raise ValueError(f"{where}: agent must be one of {AGENTS}")
+    if ("points" in row) == ("polygon" in row):
+        raise ValueError(f"{where}: give either points (a drop line, with width_m) or polygon")
+    points = polygon = ()
+    width = 0.0
+    if "points" in row:
+        points = _points(row["points"], where, 1)
+        width = _number(row, "width_m", where, positive=True)
+    else:
+        polygon = _points(row["polygon"], where, 3)
+    if ("gallons" in row) == ("coverage_gpc" in row):
+        raise ValueError(f"{where}: give either gallons or coverage_gpc")
+    defaults = AGENT_DEFAULTS[agent]
+    lifetime = row.get("lifetime_s", defaults["lifetime_s"])
+    if agent == "retardant" and "lifetime_s" in row:
+        raise ValueError(f"{where}: long-term retardant does not wear off here; lifetime_s is for water, foam, gel")
+    return AerialDrop(
+        name=str(row.get("name", f"drop{index + 1}")), agent=agent,
+        time=_number(row, "time", where, minimum=0.0), points=points, width_m=width, polygon=polygon,
+        gallons=_number(row, "gallons", where, 0.0, minimum=0.0) if "gallons" in row else 0.0,
+        coverage_gpc=_number(row, "coverage_gpc", where, positive=True) if "coverage_gpc" in row else 0.0,
+        required_gpc=_number(row, "required_gpc", where, positive=True) if "required_gpc" in row else 0.0,
+        interception=_number(row, "interception", where, defaults["interception"], positive=True),
+        lifetime_s=lifetime if lifetime == math.inf else _number(dict(l=lifetime), "l", where, positive=True),
+        hold_intensity_kw_m=_number(row, "hold_intensity_kw_m", where, EQUIPMENT_LIMIT_KW_M, positive=True))
+
+
+def required_coverage(nfuel_cat):
+    """Retardant coverage level (gpc) the fuel at each node needs (0 where the number has no fuel model)."""
+    from woof.core.sfire_core import _cupy
+    cp = _cupy()
+    table = np.zeros(205, np.float32)
+    for number, gpc in {**COVERAGE_ANDERSON, **COVERAGE_SCOTT_BURGAN}.items():
+        table[number] = gpc
+    k = cp.clip(cp.asarray(nfuel_cat).astype(cp.int32), 0, 204)
+    return cp.asarray(table)[k]
+
+
 def parse_plan(document: Mapping, *, source_sha256: str = "") -> SuppressionPlan:
     """Validate a suppression plan document (the parsed TOML)."""
-    _known(document, ("schema", "coordinates", "line", "treatment"), "fire_suppression")
+    _known(document, ("schema", "coordinates", "line", "treatment", "drop"), "fire_suppression")
     schema = document.get("schema", SCHEMA)
     if schema != SCHEMA:
         raise ValueError(f"fire_suppression schema must be {SCHEMA!r}, got {schema!r}")
     coordinates = document.get("coordinates", "xy")
     if coordinates not in COORDINATES:
         raise ValueError(f"fire_suppression coordinates must be one of {COORDINATES}")
-    for key in ("line", "treatment"):
+    for key in ("line", "treatment", "drop"):
         if not isinstance(document.get(key, []), list):
             raise ValueError(f"fire_suppression [[{key}]] must be an array of tables")
     return SuppressionPlan(
         coordinates=coordinates,
         lines=tuple(_line(row, i) for i, row in enumerate(document.get("line", []))),
         treatments=tuple(_treatment(row, i) for i, row in enumerate(document.get("treatment", []))),
+        drops=tuple(_drop(row, i) for i, row in enumerate(document.get("drop", []))),
         source_sha256=source_sha256)
 
 
@@ -351,11 +476,17 @@ class SuppressionState:
     dy: float
     lines_active: list = field(default_factory=list)
     treatments_applied: list = field(default_factory=list)
+    drops_applied: list = field(default_factory=list)
     ignitions: tuple = ()
+    moisture_time: float = -math.inf
 
     def __post_init__(self):
         self.lines_active = list(self.lines_active) or [False] * len(self.plan.lines)
         self.treatments_applied = list(self.treatments_applied) or [False] * len(self.plan.treatments)
+        self.drops_applied = list(self.drops_applied) or [False] * len(self.plan.drops)
+        self._moist = None          # (base r_0 array, effective parameter dict) of the last moisture refresh
+        self._restored_r_0 = None   # the restored r_0 array until the first refresh after a restart
+        self._decay_time = None
         floor = MIN_HALF_WIDTH_CELLS * max(self.dx, self.dy)
         self.ignitions = tuple(ign for line in self.plan.lines if line.burnout
                                for ign in burnout_ignitions(line, ux=self.unit_x, uy=self.unit_y,
@@ -376,6 +507,12 @@ class SuppressionState:
         # 0 is the same as any negative threshold: breaching needs a burning neighbour (intensity > 0).
         d.setdefault("supp_ithr", cp.zeros(shape, cp.float32))
         d.setdefault("supp_breach_t", cp.full(shape, -1.0, cp.float32))
+        if plan.drops:
+            d.setdefault("supp_ret_cov", cp.zeros(shape, cp.float32))
+            d.setdefault("supp_ros_factor", cp.ones(shape, cp.float32))
+            d.setdefault("supp_dfmc", cp.zeros(shape, cp.float32))
+            d.setdefault("supp_tau", cp.full(shape, 3600.0, cp.float32))
+            d.setdefault("supp_fmc_ref", cp.zeros(shape, cp.float32))
         return cls(plan, x, y, float(fire_state.unit_x if unit_x is None else unit_x),
                    float(fire_state.unit_y if unit_y is None else unit_y), float(fire_state.dx),
                    float(fire_state.dy))
@@ -413,21 +550,121 @@ class SuppressionState:
             opt = fire_state.options
             d.update(set_fire_params(d["nfuel_cat"], d["fmc_g"].copy(), fire_state.table, fire_fmc_read=0,
                                      nfuel_cat0=opt.nfuel_cat0))
+        for k, drop in enumerate(self.plan.drops):
+            if self.drops_applied[k] or drop.time > t:
+                continue
+            self._apply_drop(d, drop, t)
+            self.drops_applied[k] = True
+            self.moisture_time = -math.inf      # refresh the moisture overlay now
+
+    @property
+    def barrier_active(self) -> bool:
+        return any(self.lines_active) or any(d.agent == "retardant" and a
+                                             for d, a in zip(self.plan.drops, self.drops_applied))
+
+    def _apply_drop(self, d, drop, t):
+        from woof.core.sfire_core import _cupy
+        cp = _cupy()
+        f = cp.float32
+        if drop.polygon:
+            inside = polygon_mask(self.coord_x, self.coord_y, drop.polygon)
+        else:
+            inside = polyline_distance(self.coord_x, self.coord_y, drop.points, self.unit_x,
+                                       self.unit_y) <= f(0.5 * drop.width_m)
+        coverage = f(drop.coverage(self.unit_x, self.unit_y))
+        if drop.agent == "retardant":
+            d["supp_ret_cov"] = cp.where(inside, d["supp_ret_cov"] + coverage, d["supp_ret_cov"])
+            need = (cp.full(d["lfn"].shape, f(drop.required_gpc), cp.float32) if drop.required_gpc
+                    else required_coverage(d["nfuel_cat"]))
+            ratio = cp.where(need > 0, d["supp_ret_cov"] / cp.maximum(need, f(1e-6)), f(0))
+            factor = cp.clip(f(1) - ratio, f(0), f(1))
+            d["supp_ros_factor"] = cp.where(inside, cp.minimum(d["supp_ros_factor"], factor),
+                                            d["supp_ros_factor"])
+            full = inside & (d["supp_ros_factor"] <= 0)
+            d["supp_barrier"] = cp.where(full, f(1), d["supp_barrier"])
+            d["supp_ithr"] = cp.where(full, cp.maximum(d["supp_ithr"], f(drop.hold_intensity_kw_m)), d["supp_ithr"])
+            d["supp_breach_t"] = cp.where(full, f(-1), d["supp_breach_t"])
+            return
+        water = f(drop.interception * KG_M2_PER_GPC) * coverage
+        load = cp.maximum(d["fgip"], f(1e-3))
+        add = cp.where(d["fgip"] > 0, water / load, f(0))
+        d["supp_dfmc"] = cp.where(inside, cp.minimum(d["supp_dfmc"] + add, f(MAX_DFMC)), d["supp_dfmc"])
+        tau = f(min(drop.lifetime_s, float(np.finfo(np.float32).max)))
+        d["supp_tau"] = cp.where(inside, tau, d["supp_tau"])
 
     # -- per step ---------------------------------------------------------------------------------------
-    def effective(self, d) -> Mapping:
-        """The parameter overlay the level set reads: blocked line nodes have no spread."""
-        if not any(self.lines_active):
+    def effective(self, d, fire_state=None, ts=None) -> Mapping:
+        """The parameter overlay the fire reads.
+
+        Wetted nodes take WRF's fuel parameters at their raised moisture (refreshed every
+        ``MOISTURE_REFRESH_S``), retardant scales ``r_0`` by its factor, and blocked barrier nodes have no
+        spread.  Without any of these it is ``d`` itself.
+        """
+        wet = any(a and drop.agent != "retardant" for drop, a in zip(self.plan.drops, self.drops_applied))
+        retardant = any(a and drop.agent == "retardant" for drop, a in zip(self.plan.drops, self.drops_applied))
+        if not (wet or self.barrier_active):
             return d
         from woof.core.sfire_core import _cupy
         cp = _cupy()
-        blocked = (d["supp_barrier"] > 0) & (d["supp_breach_t"] < 0)
+        fp = d
+        if wet:
+            # Spread parameters from the last refresh; the moisture the heat release reads is current.
+            fp = {**d, **self._moisture_overlay(d, fire_state, ts), "fmc_g": self._wet_moisture(d)}
         zero = cp.float32(0)
-        return {**d, "r_0": cp.where(blocked, zero, d["r_0"]), "ischap": cp.where(blocked, zero, d["ischap"])}
+        r_0, ischap = fp["r_0"], fp["ischap"]
+        if retardant:
+            # A breached full-coverage retardant node spreads again at its unretarded rate.
+            factor = d["supp_ros_factor"]
+            r_0 = r_0 * cp.where((d["supp_breach_t"] >= 0) & (factor <= 0), cp.float32(1), factor)
+        blocked = (d["supp_barrier"] > 0) & (d["supp_breach_t"] < 0)
+        return {**fp, "r_0": cp.where(blocked, zero, r_0), "ischap": cp.where(blocked, zero, ischap)}
+
+    def _moisture_overlay(self, d, fire_state, ts):
+        """WRF's fuel parameters at fmc_g + dfmc, recomputed at most every MOISTURE_REFRESH_S seconds and
+        whenever the model's own parameters were refreshed (fuel-moisture model, treatment)."""
+        from woof.core.sfire_phys import set_fire_params
+        from woof.core.sfire_core import _cupy
+        cp = _cupy()
+        t = float(ts)
+        # The model replaced its parameters (fuel-moisture refresh, treatment) since the last overlay:
+        # compared by array identity, against the restored array on the first step after a restart.
+        base = self._moist[0] if self._moist is not None else self._restored_r_0
+        stale = base is not None and base is not d["r_0"]
+        resumed = self._moist is None and math.isfinite(self.moisture_time)
+        if resumed and not stale and t - self.moisture_time < MOISTURE_REFRESH_S:
+            # A restart rebuilds the parameters of the last refresh from the moisture it used.
+            moisture = d["supp_fmc_ref"]
+        elif self._moist is None or stale or t - self.moisture_time >= MOISTURE_REFRESH_S:
+            moisture = self._wet_moisture(d)
+            d["supp_fmc_ref"] = moisture
+            self.moisture_time = t
+        else:
+            return self._moist[1]
+        params = set_fire_params(d["nfuel_cat"], cp.ascontiguousarray(moisture), fire_state.table,
+                                 fire_fmc_read=0, nfuel_cat0=fire_state.options.nfuel_cat0)
+        # Only the fuel parameters: winds and the level set come from the live state every step.
+        params.pop("fmc_g", None)
+        self._moist = (d["r_0"], params)
+        self._restored_r_0 = None
+        return params
+
+    @staticmethod
+    def _wet_moisture(d):
+        from woof.core.sfire_core import _cupy
+        cp = _cupy()
+        return cp.minimum(d["fmc_g"] + d["supp_dfmc"], cp.float32(MAX_DFMC))
+
+    def dry(self, d, dt) -> None:
+        """Water, foam and gel dry as exp(-dt/tau) over the step."""
+        if not any(a and drop.agent != "retardant" for drop, a in zip(self.plan.drops, self.drops_applied)):
+            return
+        from woof.core.sfire_core import _cupy
+        cp = _cupy()
+        d["supp_dfmc"] = d["supp_dfmc"] * cp.exp(-cp.float32(dt) / d["supp_tau"])
 
     def update_breach(self, d, time_end) -> None:
-        """Release line nodes next to burning fire more intense than their threshold."""
-        if not any(self.lines_active):
+        """Release barrier nodes next to burning fire more intense than their threshold."""
+        if not self.barrier_active:
             return
         from woof.core.sfire_core import _cupy
         cp = _cupy()
@@ -445,20 +682,33 @@ class SuppressionState:
     # -- restart ----------------------------------------------------------------------------------------
     def metadata(self) -> dict:
         return dict(plan=self.plan.identity(), lines_active=list(self.lines_active),
-                    treatments_applied=list(self.treatments_applied))
+                    treatments_applied=list(self.treatments_applied),
+                    **({"drops_applied": list(self.drops_applied),
+                        "moisture_time": self.moisture_time if math.isfinite(self.moisture_time) else None}
+                       if self.plan.drops else {}))
 
     def validate(self, metadata: Mapping) -> None:
         """Refuse restart metadata from another plan, before anything is swapped."""
         if not isinstance(metadata, Mapping) or metadata.get("plan") != self.plan.identity():
             raise ValueError("SFIRE restart suppression plan differs from the configured fire_suppression")
-        for key, items in (("lines_active", self.plan.lines), ("treatments_applied", self.plan.treatments)):
+        checks = [("lines_active", self.plan.lines), ("treatments_applied", self.plan.treatments)]
+        if self.plan.drops:
+            checks.append(("drops_applied", self.plan.drops))
+        for key, items in checks:
             if not isinstance(metadata.get(key), list) or len(metadata[key]) != len(items):
                 raise ValueError(f"SFIRE restart suppression {key} does not match the plan")
 
-    def restore(self, metadata: Mapping) -> None:
+    def restore(self, metadata: Mapping, d: Mapping | None = None) -> None:
+        """Restore from restart metadata; ``d`` is the restored fire data (its ``r_0`` anchors the
+        check for a parameter refresh on the first step after the restart)."""
         self.validate(metadata)
         self.lines_active = [bool(v) for v in metadata["lines_active"]]
         self.treatments_applied = [bool(v) for v in metadata["treatments_applied"]]
+        self.drops_applied = [bool(v) for v in metadata.get("drops_applied", [])]
+        mt = metadata.get("moisture_time")
+        self.moisture_time = -math.inf if mt is None else float(mt)
+        self._moist = None
+        self._restored_r_0 = None if d is None else d.get("r_0")
 
     def summary(self, d) -> dict:
         """Host summary (reads the device): blocked and breached node counts per active line set."""
@@ -471,6 +721,6 @@ class SuppressionState:
                     lines_active=list(self.lines_active), treatments_applied=list(self.treatments_applied))
 
 
-__all__ = ["SCHEMA", "ControlLine", "FuelTreatment", "SuppressionPlan", "SuppressionState", "parse_plan",
+__all__ = ["SCHEMA", "ControlLine", "FuelTreatment", "AerialDrop", "required_coverage", "SuppressionPlan", "SuppressionState", "parse_plan",
            "load_plan", "refuse_exact_mode", "wilson_breach_probability", "polyline_distance", "polygon_mask",
            "burnout_ignitions", "DATA_FIELDS", "LINE_KINDS"]

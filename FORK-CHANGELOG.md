@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fire suppression, part 2: aerial drops (`[[drop]]` in the suppression plan). Coverage comes from the gallons
+  over the footprint, or is given directly. Long-term retardant multiplies `r_0` by `1 - min(1, C/C_req)`, with
+  C_req taken from the USDA Forest Service drop-guide table by fuel model, and at full coverage acts as a barrier
+  breached above 1730 kW/m. Water, foam and gel add fuel moisture (0.4074 kg/m^2 per gpc over the fuel load),
+  which goes through WRF's own fuel parameters and dries exponentially. With no drops, results are byte-identical.
+  See docs/fire-suppression.md.
 - MPAS-Ocean init mode: isomip_plus (plan C6c part 1; no default result changes). `init_v842.setup_isomip_plus`
   ports v8.4.2's `ocn_init_setup_isomip_plus` with `ocn_init_ssh_and_landIcePressure` (all three
   `config_iterative_init_variable` values, with and without the rx1 grid) and the interpolation module's bilinear

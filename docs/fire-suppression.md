@@ -42,6 +42,19 @@ name = "thinning"
 polygon = [[0, 0], [500, 0], [500, 500], [0, 500]]
 fuel_cat = 8                 # any WRF fuel number; 14 = no fuel
 start_time = 0.0
+
+[[drop]]                     # an aerial drop
+name = "tanker1"
+agent = "retardant"          # retardant | water | foam | gel
+time = 1800.0                # model seconds; applied all at once
+points = [[2000, 1000], [2000, 1500]]   # a drop line, buffered by width_m ...
+width_m = 30.0
+# polygon = [[...], ...]     # ... or a polygon
+gallons = 3000.0             # or coverage_gpc = 4.0 (US gallons per 100 ft^2)
+required_gpc = 0.0           # retardant: coverage the fuel needs; 0 = from the fuel model
+hold_intensity_kw_m = 1730.0 # retardant at full coverage: breach above this
+interception = 1.0           # water/foam/gel: fraction reaching the surface fuel
+lifetime_s = 3600.0          # water/foam/gel: drying e-folding time
 ```
 
 ## What it does to the model
@@ -67,6 +80,31 @@ already reads.
     modelled beyond Wilson's trees variant.
 * **Treatments** reassign the fuel category at their start time and recompute WRF's fuel parameters.
   Spread, heat release, moisture weighting and smoke follow the new category.
+* **Aerial drops** land at their time, all at once, on the nodes of the footprint. The coverage level C in
+  US gallons per 100 ft² (gpc) is `coverage_gpc`, or `gallons` over the footprint area (line length times
+  width plus the round ends, or the polygon's area). Repeated drops add up.
+  * **Long-term retardant** multiplies WRF's `r_0` by `1 - min(1, C/C_req)`. `C_req` is the coverage level
+    the fuel model needs, from the USFS drop guide's Table 1 by Anderson model: 1, 3, 3, 6, 3, 4, 4, 2, 3, 4,
+    3, 6, 8 gpc for FM1–13. Scott & Burgan numbers take the level of their family: GR 1–2, GS 3, SH 4,
+    TU 4, TL 2, SB 6. Set `required_gpc` to override. At full coverage the node becomes a barrier that
+    breaches above `hold_intensity_kw_m` (default 1730 kW/m, Andrews & Rothermel's limit for retardant
+    aircraft), by the same rule as the lines; a breached node spreads again at its unretarded rate. The
+    barrier does not wear off: long-term retardant works by its salts and stays effective after its water
+    dries.
+  * **Water, foam and gel** add fuel moisture `dfmc = interception × 0.4074 C / FGIP`. Here 0.4074 kg/m² is
+    one gpc of water and FGIP is WRF's surface fuel load. The added moisture is capped at 2.0 (200 % of dry
+    mass) and dries as `exp(-t/lifetime_s)`. WRF's fuel parameters are recomputed at the wetted moisture
+    every 60 s of model time, and at once whenever the model refreshes its own fuel parameters (the
+    fuel-moisture model, a fuel treatment). Overlapping drops add their moisture; the node then dries at the
+    lifetime of the latest drop. Spread is damped through WRF's own moisture function and stops above the
+    fuel's extinction moisture. The heat release at the current moisture puts more latent heat into the
+    atmosphere. The default lifetimes are assumptions, so set them per drop:
+    * water: 3600 s, WRF's 1-h fuel time lag;
+    * foam: 5400 s;
+    * gel: 14400 s.
+  * Retardant's factor scales WRF's spread rate before its 6 m/s cap. Clark's chaparral rate (Anderson 4
+    in WRF's table) reads neither `r_0` nor moisture. On chaparral, only a full-coverage retardant barrier
+    acts; partial coverage and water do nothing there.
 * **Burnouts** are WRF ignition lines along the fire side of the control line, offset by
   `burnout_offset_m` and fired through the native ignition routine. They are not limited to WRF's 5
   ignition lines.
@@ -87,6 +125,10 @@ refused.
 * On a geographic fire grid, positions are float32 longitude and latitude, good to about a metre. Every line
   blocks at least the 0.75-cell floor, so a 0.6 m hand line is as wide as the floor makes it.
 * A restart needs the same parsed plan. Reformatting the plan file is fine; changing a value is refused.
+* A drop lands as a uniform coverage over its footprint. Pattern shape, drift and canopy interception are
+  not modelled; `interception` is the knob for the last.
+* Drop-guide coverage levels other than FM2, FM4, FM5 and FM11 are the commonly published values, not
+  re-checked against the guide's own table.
 
 ## Sources
 
@@ -97,5 +139,7 @@ refused.
   (2022), *Fire* 5(3):78.
 * Swedosh, W., et al. (2021). Incorporating directionality in the modelling of firebreaks. MODSIM 2021:
   the deterministic P > 0.5 use of Wilson's model.
+* USDA Forest Service, *Aerial Delivery of Retardant and Water: Drop Guides*, Table 1 (coverage levels by
+  fuel model).
 * Finney, M.A. (2001), *For. Sci.* 47:219-228, and Scott, J.H. & Burgan, R.E. (2005), GTR RMRS-153: fuel
   treatments as fuel-model reassignment.

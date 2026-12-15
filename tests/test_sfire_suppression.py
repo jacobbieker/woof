@@ -5,6 +5,7 @@ The gates drive the coupled model's own fire grid (``FireState``) with a uniform
 rule says, a diagonal line holds, a fuel treatment stops or slows the fire, a burnout fires the fire side,
 and a plan that has not started leaves every word of the WRF path unchanged.
 """
+import json
 import math
 
 import numpy as np
@@ -245,3 +246,146 @@ def test_restart_refuses_a_different_plan_before_touching_state():
     # Reformatting the plan file does not change its identity.
     assert _plan(kind="road", points=[[0, 0], [0, 1]]).identity() == S.parse_plan(
         {"line": [{"kind": "road", "points": [[0, 0], [0, 1]]}]}, source_sha256="x" * 64).identity()
+
+
+# ---------------------------------------------------------------------------------------- aerial drops
+
+STRIP = [[LINE_X, 0], [LINE_X + 90, 0], [LINE_X + 90, 1800], [LINE_X, 1800]]
+
+
+def _drop(**drop):
+    return S.parse_plan({"drop": [{"polygon": STRIP, "time": 0.0, **drop}]})
+
+
+def test_drop_coverage_from_gallons_over_the_footprint():
+    # 1000 US gal over a 100 m x 20 m line footprint (plus round ends): gpc = gal / (area / 100 ft^2).
+    drop = S.parse_plan({"drop": [{"agent": "retardant", "points": [[0, 0], [100, 0]], "width_m": 20.0,
+                                   "gallons": 1000.0, "time": 0}]}).drops[0]
+    area = 100 * 20 + math.pi * 100
+    assert drop.footprint_m2() == pytest.approx(area)
+    assert drop.coverage() == pytest.approx(1000.0 / (area / 9.290304))
+    square = S.parse_plan({"drop": [{"agent": "water", "polygon": [[0, 0], [10, 0], [10, 10], [0, 10]],
+                                     "coverage_gpc": 2.0, "time": 0}]}).drops[0]
+    assert square.footprint_m2() == pytest.approx(100.0) and square.coverage() == 2.0
+    assert (square.lifetime_s, square.interception) == (3600.0, 1.0)
+    # 1 gpc of water is 0.4074 kg/m^2.
+    assert S.KG_M2_PER_GPC == pytest.approx(0.40746, rel=1e-4)
+
+
+def test_required_coverage_follows_the_drop_guide_table():
+    import cupy as cp
+    cats = cp.asarray(np.array([[1, 2, 4, 11, 14, 102, 165]], np.float32))
+    assert cp.asnumpy(S.required_coverage(cats)).tolist() == [[1.0, 3.0, 6.0, 3.0, 0.0, 1.0, 4.0]]
+
+
+@pytest.mark.parametrize("drop, message", [
+    ({"agent": "slurry", "polygon": STRIP, "time": 0, "gallons": 1}, "agent must be"),
+    ({"agent": "water", "time": 0, "gallons": 1}, "either points"),
+    ({"agent": "water", "polygon": STRIP, "points": STRIP, "time": 0, "gallons": 1}, "either points"),
+    ({"agent": "water", "polygon": STRIP, "time": 0}, "either gallons"),
+    ({"agent": "water", "polygon": STRIP, "time": 0, "gallons": 1, "coverage_gpc": 1}, "either gallons"),
+    ({"agent": "water", "points": [[0, 0], [1, 0]], "time": 0, "gallons": 1}, "width_m"),
+    ({"agent": "retardant", "polygon": STRIP, "time": 0, "gallons": 1, "lifetime_s": 60}, "does not wear off"),
+])
+def test_drop_refusals_name_the_problem(drop, message):
+    with pytest.raises(ValueError, match=message):
+        S.parse_plan({"drop": [drop]})
+
+
+@requires_gpu
+def test_full_coverage_retardant_holds_a_grass_head_fire(baseline):
+    # Tall grass needs 3 gpc; 4 gpc is full coverage, a barrier to 1730 kW/m (the head fire is ~346 kW/m).
+    state, lfn, heat = _run(_drop(agent="retardant", coverage_gpc=4.0))
+    burnt = lfn < 0
+    assert burnt[:, (_x() > LINE_X - 60) & (_x() < LINE_X)].any()
+    assert not burnt[:, _x() > LINE_X + 120].any()
+    assert heat < 0.8 * baseline[2]
+
+
+@requires_gpu
+def test_breached_full_retardant_lets_the_fire_through(baseline):
+    # A 100 kW/m hold limit is under the ~346 kW/m head fire: the barrier breaches and spread resumes.
+    state, lfn, _ = _run(_drop(agent="retardant", coverage_gpc=4.0, hold_intensity_kw_m=100.0))
+    assert state.suppression.summary(state.data)["breached_nodes"] > 0
+    assert (lfn < 0)[:, _x() > LINE_X + 300].any()
+
+
+@requires_gpu
+def test_partial_retardant_slows_but_does_not_stop(baseline):
+    # 1.5 of 3 gpc halves the spread rate inside the drop.
+    _, lfn, _ = _run(_drop(agent="retardant", coverage_gpc=1.5))
+    beyond = _x() > LINE_X + 300
+    assert (lfn < 0)[:, beyond].any()
+    assert (lfn < 0)[:, beyond].sum() < (baseline[1] < 0)[:, beyond].sum()
+
+
+@requires_gpu
+def test_water_drop_stops_the_head_while_wet_and_slows_it_as_it_dries(baseline):
+    _, wet, _ = _run(_drop(agent="water", coverage_gpc=2.0))
+    assert not (wet < 0)[:, _x() > LINE_X + 120].any()
+    _, drying, _ = _run(_drop(agent="water", coverage_gpc=1.0, lifetime_s=120.0))
+    beyond = _x() > LINE_X + 300
+    assert (drying < 0)[:, beyond].any()
+    assert (drying < 0)[:, beyond].sum() < (baseline[1] < 0)[:, beyond].sum()
+
+
+@requires_gpu
+def test_drop_after_the_run_changes_nothing(baseline):
+    _, lfn, heat = _run(_drop(agent="water", coverage_gpc=2.0, time=STEPS * DT + 1))
+    assert np.array_equal(lfn.view(np.uint32), baseline[1].view(np.uint32)) and heat == baseline[2]
+
+
+@requires_gpu
+def test_restart_continues_a_drying_drop_exactly():
+    from woof.core.sfire import FireState
+    plan = _drop(agent="water", coverage_gpc=1.0, lifetime_s=600.0)
+    whole, wind = _fire(plan)
+    half, _ = _fire(plan)
+    split = 181                                   # mid refresh interval (5 s steps, 60 s refresh)
+    for _ in range(split):
+        whole.advance(DT, *wind)
+        half.advance(DT, *wind)
+    meta = half.metadata()
+    resumed = FireState.from_restart(half.arrays(), meta)
+    resumed.attach_suppression(plan)
+    resumed.suppression.restore(meta["suppression"])
+    for _ in range(STEPS - split):
+        whole.advance(DT, *wind)
+        resumed.advance(DT, *wind)
+    for name in ("lfn", "tign", "supp_dfmc", "fgrnhfx", "fgrnqfx"):
+        a, b = (np.asarray(s.data[name].get()) for s in (whole, resumed))
+        assert np.array_equal(a.view(np.uint32), b.view(np.uint32)), name
+
+
+@requires_gpu
+def test_restart_matches_when_the_model_refreshes_its_parameters_on_the_first_step():
+    # The model's own fuel parameters change (new fmc_g) on the first step after the restart, inside the
+    # 60 s overlay interval: both runs must refresh the wetted parameters at that step.
+    import cupy as cp
+    from woof.core.sfire import FireState
+    plan = _drop(agent="water", coverage_gpc=1.0, lifetime_s=600.0)
+    whole, wind = _fire(plan)
+    half, _ = _fire(plan)
+    split = 181
+    for _ in range(split):
+        whole.advance(DT, *wind)
+        half.advance(DT, *wind)
+    meta = half.metadata()
+    resumed = FireState.from_restart(half.arrays(), meta)
+    resumed.attach_suppression(plan)
+    resumed.suppression.restore(meta["suppression"], resumed.data)
+    drier = cp.full(whole.shape, 0.04, cp.float32)
+    whole.advance(DT, *wind, fmc_g=drier)
+    resumed.advance(DT, *wind, fmc_g=drier)
+    for _ in range(STEPS - split - 1):
+        whole.advance(DT, *wind)
+        resumed.advance(DT, *wind)
+    for name in ("lfn", "tign", "supp_fmc_ref", "fgrnhfx"):
+        a, b = (np.asarray(s.data[name].get()) for s in (whole, resumed))
+        assert np.array_equal(a.view(np.uint32), b.view(np.uint32)), name
+
+
+def test_a_retardant_plan_identity_is_strict_json():
+    plan = _drop(agent="retardant", coverage_gpc=4.0)
+    json.dumps(plan.identity(), allow_nan=False)
+    assert plan.identity()["drops"][0]["lifetime_s"] == "inf"
