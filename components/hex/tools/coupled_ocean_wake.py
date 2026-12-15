@@ -3,7 +3,7 @@
 
     python components/hex/tools/coupled_ocean_wake.py --run RUN_DIR --track TRACK.csv \
         [--cells OCEAN_INIT.nc] [--box 8 31 -98 -60] [--start 2022-09-24_00] [--end 2022-09-28_19] \
-        [--at 2022-09-29_00] [--near-km 200] [--far-km 500] [--json out.json]
+        [--at 2022-09-29_00] [--near-km 200] [--far-km 500] [--basin storm|box] [--grid GRID.nc] [--json out.json]
 
 ``TRACK.csv``: one fix per line, ``YYYYMMDDHH,lat,lon`` (degrees, east positive), e.g. converted from an
 NHC b-deck (not shipped). The fixes from ``--start`` to ``--end`` are interpolated to hourly points. Each
@@ -13,6 +13,15 @@ history at ``--at``; cells within ``--near-km`` of the track are on track, cells
 are the off-track reference in the same box. Prints (and writes) the on-track mean, minimum and
 right-of-track mean, the off-track mean and spread, the on-minus-off difference and its standard error, and
 the storm's own centre (the diag ``mslp`` minimum in the box) for context.
+
+The off-track reference is the storm's own basin (``--basin storm``, the default): the box's water cells
+joined to an on-track cell by a chain of water cells in the box that share an edge of the mesh (the mesh's
+``cellsOnCell``, from the history or ``--grid``). Land therefore separates basins, as in the IHO's *Limits of
+Oceans and Seas* (S-23), where the Atlantic and the Pacific meet along the Central American coast. For an
+Atlantic storm in the default box this drops the East Pacific cells south of Mexico and Central America
+(the box's south-west corner), whose SST changes under a different atmosphere and a shallow thermocline,
+not the storm. ``--basin box`` keeps every water cell in the box (the reference before this rule). The
+output records the rule, the cells it kept and dropped, and the whole-box difference beside the basin's.
 """
 from __future__ import annotations
 
@@ -74,8 +83,46 @@ def _histories(run: Path):
     return [(datetime.strptime(Path(f).name[8:21], "%Y-%m-%d_%H"), f) for f in files]
 
 
+BASIN_RULES = {
+    "storm": "the box's water cells joined to an on-track cell through water cells in the box that share a mesh "
+             "edge (cellsOnCell): land separates basins (IHO S-23)",
+    "box": "every water cell in the box",
+}
+
+
+def storm_basin(cells_on_cell, n_edges_on_cell, members, seeds) -> np.ndarray:
+    """Which ``members`` (mesh cell indices) are joined to a ``seeds`` cell through members sharing an edge.
+
+    ``cells_on_cell`` is MPAS's 1-based neighbour table (0: no neighbour), ``n_edges_on_cell`` its row lengths.
+    Returns a boolean over ``members``."""
+    members = np.asarray(members, dtype=np.int64)
+    coc = np.asarray(cells_on_cell, dtype=np.int64) - 1
+    nedges = np.asarray(n_edges_on_cell, dtype=np.int64)
+    slot = np.full(coc.shape[0], -1, dtype=np.int64)
+    slot[members] = np.arange(members.size)
+    keep = np.zeros(members.size, dtype=bool)
+    stack = [int(c) for c in np.asarray(seeds, dtype=np.int64) if slot[c] >= 0]
+    keep[[slot[c] for c in stack]] = True
+    while stack:
+        c = stack.pop()
+        for n in coc[c, :nedges[c]]:
+            if n >= 0 and slot[n] >= 0 and not keep[slot[n]]:
+                keep[slot[n]] = True
+                stack.append(int(n))
+    return keep
+
+
+def _difference(on, off):
+    diff = float(on.mean() - off.mean()) if on.size and off.size else math.nan
+    se = float(math.sqrt(on.var(ddof=1) / on.size + off.var(ddof=1) / off.size)) if on.size > 1 and off.size > 1 \
+        else math.nan
+    return diff, se
+
+
 def wake(run, track, *, cells_init=None, box=(8.0, 31.0, -98.0, -60.0), start="2022-09-24_00",
-         end="2022-09-28_19", at="2022-09-29_00", near_km=200.0, far_km=500.0, grid=None) -> dict:
+         end="2022-09-28_19", at="2022-09-29_00", near_km=200.0, far_km=500.0, grid=None, basin="storm") -> dict:
+    if basin not in BASIN_RULES:
+        raise SystemExit(f"--basin {basin}: not one of {', '.join(BASIN_RULES)}")
     import netCDF4
     run = Path(run)
     start_t, end_t, at_t = _time(start), _time(end), _time(at)
@@ -88,13 +135,22 @@ def wake(run, track, *, cells_init=None, box=(8.0, 31.0, -98.0, -60.0), start="2
         sst0 = np.asarray(d0["sst"][0], dtype=np.float64)
         sst1 = np.asarray(d1["sst"][0], dtype=np.float64)
         water = np.asarray(d1["xland"][0]) >= 1.5
-        lat = lon = None
+        lat = lon = coc = nedges = None
         for d in (d0, d1):
             if "latCell" in d.variables:
                 lat, lon = np.degrees(np.asarray(d["latCell"][:])), np.degrees(np.asarray(d["lonCell"][:]))
-    if lat is None:
+            if "cellsOnCell" in d.variables and "nEdgesOnCell" in d.variables:
+                coc, nedges = np.asarray(d["cellsOnCell"][:]), np.asarray(d["nEdgesOnCell"][:])
+    if (lat is None or (basin == "storm" and coc is None)) and grid is not None:
         with netCDF4.Dataset(grid) as g:
-            lat, lon = np.degrees(np.asarray(g["latCell"][:])), np.degrees(np.asarray(g["lonCell"][:]))
+            if lat is None:
+                lat, lon = np.degrees(np.asarray(g["latCell"][:])), np.degrees(np.asarray(g["lonCell"][:]))
+            if coc is None:
+                coc, nedges = np.asarray(g["cellsOnCell"][:]), np.asarray(g["nEdgesOnCell"][:])
+    if lat is None:
+        raise SystemExit("the history has no latCell/lonCell: pass --grid")
+    if basin == "storm" and coc is None:
+        raise SystemExit("--basin storm needs the mesh's cellsOnCell and nEdgesOnCell: pass --grid (or --basin box)")
     lon = (lon + 180.0) % 360.0 - 180.0
     coupled = water.copy()
     if cells_init is not None:
@@ -116,13 +172,19 @@ def wake(run, track, *, cells_init=None, box=(8.0, 31.0, -98.0, -60.0), start="2
     side = np.einsum("ij,ij->i", np.cross(heading, up), _xyz(lat[inbox], lon[inbox]) - up)
     right = near & (side > 0)
     left = near & (side <= 0)
+    cells = np.flatnonzero(inbox)
+    in_basin = storm_basin(coc, nedges, cells, cells[near]) if basin == "storm" else np.ones(cells.size, bool)
+    box_diff, box_se = _difference(dsst[near], dsst[far])
+    far_box = far
+    far = far & in_basin
     on, off = dsst[near], dsst[far]
-    diff = float(on.mean() - off.mean()) if on.size and off.size else math.nan
-    se = float(math.sqrt(on.var(ddof=1) / on.size + off.var(ddof=1) / off.size)) if on.size > 1 and off.size > 1 \
-        else math.nan
+    diff, se = _difference(on, off)
     out = {
         "run": str(run), "reference": Path(ref_file).name, "at": Path(end_file).name, "box": list(box),
         "track_points": int(len(pts)), "near_km": near_km, "far_km": far_km,
+        "basin": basin, "basin_rule": BASIN_RULES[basin],
+        "basin_cells": int(in_basin.sum()), "box_cells": int(cells.size),
+        "off_track_cells_outside_basin": int((far_box & ~in_basin).sum()),
         "on_track_cells": int(on.size), "off_track_cells": int(off.size),
         "on_track_mean_k": float(on.mean()) if on.size else math.nan,
         "on_track_min_k": float(on.min()) if on.size else math.nan,
@@ -132,6 +194,8 @@ def wake(run, track, *, cells_init=None, box=(8.0, 31.0, -98.0, -60.0), start="2
         "off_track_std_k": float(off.std(ddof=1)) if off.size > 1 else math.nan,
         "off_track_p05_k": float(np.percentile(off, 5)) if off.size else math.nan,
         "on_minus_off_k": diff, "on_minus_off_se_k": se,
+        "box_off_track_mean_k": float(dsst[far_box].mean()) if far_box.any() else math.nan,
+        "box_on_minus_off_k": box_diff, "box_on_minus_off_se_k": box_se,
         "cells_cooled_1k": int((dsst <= -1.0).sum()), "cells_cooled_05k": int((dsst <= -0.5).sum()),
     }
     out["centres"] = storm_centres(run, box, start_t, at_t, lat, lon)
@@ -170,10 +234,12 @@ def main(argv=None) -> int:
     ap.add_argument("--at", default="2022-09-29_00")
     ap.add_argument("--near-km", type=float, default=200.0)
     ap.add_argument("--far-km", type=float, default=500.0)
+    ap.add_argument("--basin", choices=tuple(BASIN_RULES), default="storm",
+                    help="off-track reference: the storm's own basin (default) or the whole box")
     ap.add_argument("--json", type=Path, default=None)
     a = ap.parse_args(argv)
     out = wake(a.run, a.track, cells_init=a.cells, box=tuple(a.box), start=a.start, end=a.end, at=a.at,
-               near_km=a.near_km, far_km=a.far_km, grid=a.grid)
+               near_km=a.near_km, far_km=a.far_km, grid=a.grid, basin=a.basin)
     text = json.dumps(out, indent=1)
     print(text)
     if a.json:
