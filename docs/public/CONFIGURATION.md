@@ -1847,6 +1847,30 @@ to 0. They are selected in `[shared]` or on a domain and imported from
 WRF namelists. See [Terrain drag](TERRAIN-DRAG.md) for the schemes, required
 WPS geography and preparation command.
 
+## Hex atmosphere + MPAS-Ocean (X1, experimental, opt-in)
+
+- `--ocean-mode mpas-ocean`, with:
+  - `--mpas-ocean-init FILE`: the coupled ocean from `python -m woof.hex.mpas_ocean.global_init_v842`.
+    The file carries its cell map (`woofAtmosphereCell`, `woof_atmosphere_n_cells`). An init without a
+    map is taken as the uncut atmosphere mesh.
+  - `--mpas-ocean-namelist FILE`
+  - `--coupled-ocean-seconds S`: the window, default 1800. The atmosphere dt and the ocean's
+    `config_dt` must divide it.
+  - `--coupled-ocean-books FILE.jsonl`
+- The ocean always sets `config_use_bulk_wind_stress`, `config_use_bulk_thickness_flux`,
+  `config_use_activeTracers_surface_bulk_forcing`, `config_sw_absorption_type='jerlov'` and
+  `config_calendar_type='gregorian'`. A namelist naming other values for these is refused.
+- Refused by name with this mode: `--coupled-ocean-sea-ice`, the other `--coupled-ocean-*` options, and
+  the `--mpas-ocean-*` options without the mode.
+- Exact mode needs `WOOF_GLIBC239_LIBM64=1` (LGPL, opt-in) for word-exact parity. <!-- X1-LIBM -->
+- `global_init_v842` CLI options: `--cache`, `--bathymetry`, `--analysis`, `--start-time` (default: the
+  atmosphere init's xtime), `--name`, `--ssh zero|analysis`, `--velocity rest|analysis`,
+  `--vertical-grid` (default `60layerPHC`).
+- The Ian case arm: `components/hex/tools/run_coupled_ocean_case.py --mode mpas-ocean --mpas-ocean-init
+  --mpas-ocean-namelist [--coupled-ocean-seconds]`.
+- Per-window conservation gate (in each window's book): exchange exact; heat and volume within 1e-12 of the
+  change or 1e-15 of the content; salt within 1e-12 of the content.
+
 ## Terrain smoothing (`[[domain]] static`)
 
 Preparation automatically adds Rust 1-2-1 passes when a domain exceeds the

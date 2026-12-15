@@ -7,6 +7,18 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- X1: `--ocean-mode mpas-ocean` (experimental, opt-in). MPAS-Ocean v8.4.2 is coupled to the hex atmosphere on its
+  own culled mesh through E3SM v3.2.0's coupler (flux path B, copy mapper).
+  - New: `cull_v842` (MpasCellCuller.x, word for word), `global_init_v842` (ETOPO 2022 + HYCOM GOFS 3.1 init and
+    the one-command coupled-ocean build with the cell map in the init), `seq_diag_e3sm` (E3SM budget tables on the
+    device, word for word) and per-window conservation books.
+  - Ian 2022 H1, 5 days on x1.40962: all 120 windows pass the conservation gate (exchange exact; heat and volume
+    within 1e-12 of the change or 1e-15 of the content; salt within 1e-12 of the content) and the cold wake is
+    significant (-0.24 +/- 0.063 K, 3.9 se, along the model storm's track; the pre-set -0.25 K missed by 0.01 K).
+  - Opt-in: uncoupled runs are byte-identical to main (482 variables, x1.40962, 1 h). <!-- X1-LIBM -->
+  - Fixture fix: the cull oracle's planar inputs are now committed. They were pinned in words.json but ignored by
+    `*.nc`.
+
 - CAMS-REG-ANT European anthropogenic inventory (opt-in, `chem_sources = "cams-reg-ant"`, beside the
   EDGAR default; `woof/chem_user_inventory.py`, `woof/data/chem/sources/cams-reg-ant.json`). ECCAD serves it
   behind a login with no API, so WOOF reads yearly NetCDF files the user places in the emission cache
