@@ -701,7 +701,7 @@ pub(crate) fn direct_fill_unit_conversion(
         } else {
             (UnitConvert::None, Some("mm"))
         }
-    } else if matches!(selector.field, CanonicalField::ModelSnowfall | CanonicalField::Snowfall10to1 | CanonicalField::SnowfallKuchera | CanonicalField::SnowfallLiquidEquivalent | CanonicalField::SnowDepth | CanonicalField::SnowDepthChange) {
+    } else if matches!(selector.field, CanonicalField::ModelSnowfall | CanonicalField::Snowfall10to1 | CanonicalField::SnowfallKuchera | CanonicalField::SnowfallCobb | CanonicalField::SnowfallLiquidEquivalent | CanonicalField::SnowDepth | CanonicalField::SnowDepthChange) {
         (UnitConvert::MmToInches, Some("in"))
     } else if matches!(recipe.style, RenderStyle::WeatherHail) {
         // Hail size in mm on the scale's inch steps (25.4, 38.1, 50.8, 76.2, 101.6 mm = 1, 1.5, 2, 3, 4 in), every

@@ -1,7 +1,7 @@
 # Snowfall products
 
 `rw_wrfbatch --list-products` lists `snowfall_window`, `snow_10to1_window`, and
-`snow_kuchera_window`. They are ordinary named products included in `all` and
+`snow_kuchera_window`, and `snow_cobb_window`. They are ordinary named products included in `all` and
 `direct`. They need no opt-in switch. Values are stored in mm of snow and the
 map legend displays inches.
 
@@ -38,7 +38,9 @@ otherwise:      ratio = max(0, 12 +     (271.16 - Tmax))
 This is the formula in the [NOAA forecast operations guide](https://vlab.noaa.gov/web/forecast-guide/fog?page=numerical-methods-for-determining-snow-accumulation),
 with the nonnegative floor used in the supplied source patch. The native
 levels are not interpolated to create another sample at 500 hPa. Surface
-`T2` is not substituted for a model-level temperature. This empirical
+`T2` is not substituted for a model-level temperature. `snow_cobb_window` uses the Cobb and Waldstreicher (2005) ratio of the
+interval-end column instead (`rustwx-calc/src/cobb.rs`), and needs QVAPOR, W and
+height in the history. This empirical
 diagnostic does not model snow settling, melting, or crystal breakage.
 
 The exact baseline must exist for a liquid-equivalent integration. A

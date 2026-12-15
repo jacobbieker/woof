@@ -339,6 +339,7 @@
       "smoke_near_surface",
       "smoke_pm25_native",
       "snow_10to1_window",
+      "snow_cobb_window",
       "snow_column_max",
       "snow_depth_change",
       "snow_depth_total",
@@ -642,16 +643,16 @@
     }
   },
   "summary": {
-    "blocked_entries": 58,
+    "blocked_entries": 59,
     "derived_entries": 48,
-    "direct_entries": 318,
+    "direct_entries": 319,
     "experimental_entries": 15,
     "heavy_entries": 1,
     "partial_entries": 307,
     "proof_entries": 1,
     "proxy_entries": 2,
     "supported_entries": 51,
-    "total_entries": 416,
+    "total_entries": 417,
     "windowed_entries": 49
   }
 }
