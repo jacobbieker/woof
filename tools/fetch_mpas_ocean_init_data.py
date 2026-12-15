@@ -123,9 +123,13 @@ def _download(url: str, target: Path, *, timeout: float, retries: int) -> None:
 
 def _download_parallel(url: str, target: Path, *, connections: int, timeout: float, retries: int) -> None:
     """A large static file in ``connections`` byte ranges at once (the HYCOM file server holds each
-    connection to about 0.2 MB/s), each range resumable, then joined."""
+    connection to about 0.2 MB/s), each range resumable, then joined. Keep ``connections`` modest: on
+    2026-12-15 the server answered 403 once about 30 ranges had been requested in quick succession."""
     from concurrent.futures import ThreadPoolExecutor
     if target.exists() and target.stat().st_size > 0:
+        return
+    if connections <= 1:
+        _download(url, target, timeout=timeout, retries=retries)
         return
     head = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "woof-mpas-ocean-init-fetch"})
     with urllib.request.urlopen(head, timeout=timeout) as response:
@@ -301,7 +305,7 @@ def _hycom_file_url(part: str, when: dt.datetime) -> str:
 
 
 def fetch_hycom_files(root: Path, when: dt.datetime, region, stride: int, velocity: bool, *,
-                      timeout: float, retries: int, connections: int = 16) -> Path:
+                      timeout: float, retries: int, connections: int = 4) -> Path:
     """The same analysis from the global hindcast files (about 3.1 GB each for ts3z and uv3z, 38 MB for
     ssh), subset and strided here: for when the NCSS service is down or slow."""
     import netCDF4
@@ -371,7 +375,7 @@ def main(argv=None) -> int:
     p.add_argument("--skip-hycom", action="store_true")
     p.add_argument("--hycom-source", choices=("files", "ncss"), default="files",
                    help="the global hindcast files (default; about 6 GB with --velocity) or the NCSS subset service")
-    p.add_argument("--connections", type=int, default=16, help="parallel byte ranges per hindcast file")
+    p.add_argument("--connections", type=int, default=4, help="parallel byte ranges per hindcast file")
     p.add_argument("--timeout", type=float, default=1800.0)
     p.add_argument("--retries", type=int, default=6)
     a = p.parse_args(argv)

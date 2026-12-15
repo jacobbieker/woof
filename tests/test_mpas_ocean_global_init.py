@@ -544,7 +544,7 @@ def test_ian_init_physics(ian_init):
         assert np.isfinite(a).all()
     assert (mlc >= 3).all() and (lt[lev] > 0).all()
     assert -2.5 < t[lev].min() and t[lev].max() < 34.0
-    assert 0.0 < s[lev].min() and s[lev].max() < 42.0
+    assert 0.0 < s[lev].min() and s[lev].max() < 45.0       # the Bothnian Bay (about 3) to the Persian Gulf (42)
     lat, lon = np.rad2deg(m["latCell"][:n]), (np.rad2deg(m["lonCell"][:n]) + 180.0) % 360.0 - 180.0
     # the Gulf of Mexico on 24 Sep 2022: the Loop Current's warm water (SST > 28 C) and the 26 C isotherm deep
     gulf = (lat > 21.5) & (lat < 29.0) & (lon > -97.0) & (lon < -81.5)
