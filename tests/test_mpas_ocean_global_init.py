@@ -492,6 +492,23 @@ def test_coupled_ocean_culls_land_lakes_and_ice_and_carries_its_cell_map(mesh, t
     assert ha.mapper_from_init(plain, keep.shape[0]).identity
 
 
+def test_coupled_keep_mask_drops_water_cut_off_by_ice(mesh):
+    """A water cell whose every neighbour is iced is not the main ocean: kept, it would have no ocean
+    neighbour and v8.4.2's smoothing would make it one level deep (refused by the advection)."""
+    geom = gi.CellGeometry.from_arrays(mesh.arrays, one_based=False)
+    lon = np.rad2deg(geom.lon)
+    land = (lon > 0).astype(np.int32)
+    coc, ne = np.asarray(geom.cells_on_cell), np.asarray(geom.n_edges_on_cell)
+    pocket = next(int(c) for c in np.flatnonzero(land == 0) if (land[coc[c, :ne[c]]] == 0).all())
+    xice = np.zeros(land.shape[0], np.float32)
+    xice[coc[pocket, :ne[pocket]]] = 0.5
+    keep = gi.coupled_keep_mask(cells_on_cell=coc + 1, n_edges_on_cell=ne, landmask=land, xice=xice)
+    assert not keep[pocket]
+    assert keep.sum() == ((land == 0) & (xice == 0)).sum() - 1
+    # every kept cell has a kept neighbour
+    assert all(keep[coc[c, :ne[c]]].any() for c in np.flatnonzero(keep))
+
+
 # ---------------------------------------------------------------- the real Ian init (slow, opt-in)
 
 

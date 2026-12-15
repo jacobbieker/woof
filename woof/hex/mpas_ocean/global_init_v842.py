@@ -850,11 +850,16 @@ def build_init_file(*, mesh_path, bathymetry: Bathymetry, analysis: Analysis, ou
 
 
 def coupled_keep_mask(*, cells_on_cell, n_edges_on_cell, landmask, xice) -> np.ndarray:
-    """The atmosphere cells the coupled ocean takes (X1): the atmosphere's water connected to its main ocean
-    (:func:`ocean_cell_mask` with its ``landmask``) and free of sea ice (``xice == 0``: the coupled mode has
-    no sea ice until X3). Every other cell stays the atmosphere's alone, its surface as before."""
-    keep = ocean_cell_mask(cells_on_cell=cells_on_cell, n_edges_on_cell=n_edges_on_cell, landmask=landmask)
-    return np.asarray(keep, dtype=bool) & (np.asarray(xice, dtype=np.float64).reshape(-1) == 0.0)
+    """The atmosphere cells the coupled ocean takes (X1): the atmosphere's ice-free water (``landmask == 0``
+    and ``xice == 0``: the coupled mode has no sea ice until X3) connected to its main body
+    (:func:`ocean_cell_mask`, the ice counted as land). The ice goes out before the connectivity, so no kept
+    cell is a pocket cut off by ice: such a cell would have no ocean neighbour, and v8.4.2's topography
+    smoothing would leave it one level deep, which its advection refuses. Every other cell stays the
+    atmosphere's alone, its surface as before."""
+    iced = np.asarray(xice, dtype=np.float64).reshape(-1) != 0.0
+    land = np.where(iced, 1, np.asarray(landmask).reshape(-1))
+    keep = ocean_cell_mask(cells_on_cell=cells_on_cell, n_edges_on_cell=n_edges_on_cell, landmask=land)
+    return np.asarray(keep, dtype=bool) & ~iced
 
 
 def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, analysis: Analysis,
@@ -896,6 +901,11 @@ def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, 
     cull_v842.write_culled_mesh(mesh_path, culled, cell_maps=True)
     report = build_init_file(mesh_path=mesh_path, bathymetry=bathymetry, analysis=analysis, out_path=init_path,
                              start_time=start_time, options=options)
+    built, _, _ = stream_io_v842.read_mesh_file(init_path, ("maxLevelCell",))
+    shallow = int((np.asarray(built["maxLevelCell"]).reshape(-1) < 2).sum())
+    if shallow:
+        _refuse("atm_init", str(atm_init), f"{shallow} ocean cells came out one level deep (v8.4.2's advection "
+                "refuses maxLevelCell = 1)", "a keep mask whose every cell has an ocean neighbour")
     stream_io_v842.append_variables(init_path, {CELL_MAP_VARIABLE: (
         ("nCells",), culled.cell_to_old.astype(np.int32),
         {"long_name": "the atmosphere mesh's cell (0-based) under each ocean cell (cellMapBackward)",

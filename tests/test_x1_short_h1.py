@@ -50,7 +50,7 @@ def test_short_h1_windows_close(tmp_path):
                "--init", str(inputs / cfg["init_file"]), "--start-time", cfg["start_time"],
                "--init-source", cfg["initialization"], "--hours", str(hours), "--dt", str(cfg["dt_seconds"]),
                "--history-every-minutes", str(int(hours * 60)), "--out", str(tmp_path / "run"),
-               "--scratch", str(tmp_path / "scratch"), "--case-label", cfg["case"], "--no-products",
+               "--scratch", str(tmp_path / "scratch"), "--case-label", cfg["case"], "--no-products", "--no-store",
                "--ocean-mode", "mpas-ocean", "--mpas-ocean-init", str(ocean_init),
                "--coupled-ocean-books", str(books), "--coupled-ocean-seconds", str(window),
                "--ice-owner", cfg["ice_owner"]]
