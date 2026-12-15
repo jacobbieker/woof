@@ -245,6 +245,9 @@ def source_receipt(state):
 
 
 def init(ctx):
+    from woof.core.chem_inventory import check_user_inventories
+
+    check_user_inventories(ctx.table)
     names = {row.name for row in rows(ctx.table)}
     missing = [chem for chem, _e in GAS_TERMS if chem not in names]
     if ctx.table.rows_for(SORGAM_KEY):
