@@ -198,3 +198,14 @@ def test_the_init_door_runs_cover_then_off_touches_nothing(monkeypatch, tmp_path
     with netCDF4.Dataset(path) as d:
         assert d["snow"][0].tolist() == [10.0, 0.0, 5.0]
         assert d["snowc"][0].tolist() == [1.0, 0.0, 0.0]
+
+
+def test_wrf_seam_leaves_cells_south_of_the_equator(monkeypatch, tmp_path):
+    monkeypatch.setenv(sc.ENV, "ims")
+    sample, _ = _codes_from({1.0: (5, 0), -1.0: (5, 0)})
+    monkeypatch.setattr(lake_ice, "sample_ims_codes", sample)
+    observation = _fake_observation(tmp_path)
+    monkeypatch.setattr(lake_ice, "acquire_observed_lake_ice", lambda *a, **k: (observation, []))
+    fields = {"SNOW": np.zeros((1, 2)), "SNOWH": np.zeros((1, 2)), "LANDMASK": np.ones((1, 2))}
+    out, receipt = sc.apply_snow_cover(fields, context=_context(np.array([[1.0, -1.0]]), np.zeros((1, 2))))
+    assert out["SNOW"].tolist() == [[10.0, 0.0]] and receipt["land_cells"] == 1

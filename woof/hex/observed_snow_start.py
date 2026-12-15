@@ -203,7 +203,9 @@ def overlay_cover(*, lat_deg, lon_deg, spacing_m, land, snow, snowh, snowc, vali
     before_snow = np.asarray(snow, dtype=np.float64)[where]
     new_snow, new_depth, raised, removed = sc.correct(
         before_snow, np.asarray(snowh, dtype=np.float64)[where], cover, seen)
-    over = new_snow > SNOW_WATER_CAP_KG_M2  # a forcing pack over the init's cap stays capped
+    # Only cells the rule changed take the init's cap again (a raised pack keeps a forcing pack's
+    # water); every other cell is left exactly as the init wrote it.
+    over = (raised | removed) & (new_snow > SNOW_WATER_CAP_KG_M2)
     new_depth = np.where(over, new_depth * SNOW_WATER_CAP_KG_M2 / np.where(over, new_snow, 1.0), new_depth)
     new_snow = np.minimum(new_snow, SNOW_WATER_CAP_KG_M2)
     out_snow, out_snowh, out_snowc = (np.array(a, copy=True) for a in (snow, snowh, snowc))

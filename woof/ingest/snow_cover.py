@@ -98,6 +98,7 @@ def sample_cover(path, pixel_m: float, lat, lon, spacing_m):
     snow = np.zeros(lat.shape, dtype=np.int64)
     bare = np.zeros(lat.shape, dtype=np.int64)
     off_grid = 0
+    rows_read = 0
     read = {}
     for value in np.unique(radius):
         pick = radius == value
@@ -105,9 +106,10 @@ def sample_cover(path, pixel_m: float, lat, lon, spacing_m):
         snow[pick] = counts[:, _SNOW]
         bare[pick] = counts[:, _SNOW_FREE]
         off_grid += int(read.get("off_grid", 0))
+        rows_read += int(read.get("rows_read", 0))
     land = (snow + bare) > 0
     cover = np.where(land, snow / np.maximum(snow + bare, 1), np.nan)
-    return cover, land, {**read, "off_grid": off_grid,
+    return cover, land, {**read, "off_grid": off_grid, "rows_read": rows_read, "reads": int(np.unique(radius).size),
                          "window_radius_pixels": sorted({int(v) for v in np.unique(radius)})}
 
 
@@ -212,6 +214,7 @@ def apply_snow_cover(fields, *, context, landmask=None, lake_mask=None, sea_ice=
     ice = sea_ice if sea_ice is not None else fields.get("XICE", fields.get("SEAICE"))
     if ice is not None:
         land &= ~(_host(ice) >= 0.5)
+    land &= lat > 0.0  # IMS is a Northern Hemisphere map; its square reaches past the equator
     spacing = _cell_spacing_m(lat, lon)
     cover, seen, identity = observe(context.valid_time, lat, lon, spacing,
                                     cache_root=cache_root, opener=opener)
