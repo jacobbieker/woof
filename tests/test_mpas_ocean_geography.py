@@ -103,7 +103,8 @@ def test_rrs_source_is_clipped_and_zonal():
     assert np.all(np.isnan(eq) | (eq > 29.99))                 # the equator asks for about background
     finite = s[np.isfinite(s)]
     assert finite.min() >= 10.0 and finite.max() < 30.0
-    assert np.all(np.nanstd(s, axis=1)[np.isfinite(s).any(axis=1)] == 0.0)
+    rows = np.isfinite(s).all(axis=1)
+    assert rows.any() and np.all(s[rows].max(axis=1) == s[rows].min(axis=1))
 
 
 def test_physical_rossby_radius():
