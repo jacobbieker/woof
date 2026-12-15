@@ -13,7 +13,7 @@ releases and is kept as upstream wrote it.
   burnouts fire from a line. Geometry and times follow the ignition conventions. Deterministic on CUDA and Metal;
   restart-carried. With no plan, fire results are byte-identical; exact mode refuses a plan; hex refuses it like
   every fire key. See docs/fire-suppression.md.
-- WOOF-RDA 4dvar engine spin-up leg (opt-in; default results do not change): `woof rda run --spinup-hours H`
+- WOOF-RDA 4dvar engine spin-up leg (added opt-in; made the default by the next entry): `woof rda run --spinup-hours H`
   (and the runner's `--spinup-hours`, `run_full_cycle(spinup_hours=...)`) with `--background ifs|ifs-0p1|gfs`
   runs the hex forecast from the mesh receipt's init, which must be valid H hours before the window starts
   (`woof_rda.backgrounds.check_spinup_start_time`), through the window into `OUT_DIR/spinup`, inside the cycle
@@ -22,6 +22,19 @@ releases and is kept as upstream wrote it.
   `--restart-from`, an upstream background, or H not a whole number of windows. The cycle receipt records
   `spinup_hours`, `spinup` (init, its xtime, start, hours, control run wall time) and
   `stage_wall_times_s.spinup_forecast_s`. On the 9 Feb 2026 Northern Cape case (IFS, no DA, scored 12-18Z against MTG) a 12 h spin-up scored FSS (FCI BT <= 235 K, 31 km) 0.133 vs 0.049 for the 12Z cold start, and lightning FSS 0.416 vs 0.229; 6 h gave 0.055/0.240. A multi-case test decides whether it becomes the default.
+- WOOF-RDA 4dvar: DEFAULT RESULT CHANGE. A fork background (`--background ifs|ifs-0p1|gfs`) in correct mode now
+  spins up 12 h by default (`--spinup-hours` not given; `woof_rda.backgrounds.DEFAULT_SPINUP_HOURS`,
+  `default_spinup_hours`). With the IFS 00Z cycle, no DA, scored 12-18Z, FSS of FCI BT <= 235 K at 31 km /
+  lightning FSS at 35 km, 12 h spin-up vs the 12Z cold start: Northern Cape 2026-02-09 0.133/0.416 vs
+  0.049/0.229; NE France 2026-07-17 0.136/0.228 vs 0.015/0.174; Chad Sahel MCS 2026-07-17 0.421/0.541 vs
+  0.283/0.382; Zambia 2026-11-20 0.283/0.136 vs 0.087/0.144 (lightning a tie within noise). `--spinup-hours 0`
+  opts out (the cold start in the window). `--physics-mode exact` keeps the cold start (an explicit H > 0 is
+  allowed there), upstream backgrounds are unchanged, and `--ctrl-dir`, `--bg-beg`, `--bg-end` or
+  `--restart-from` (including one `--warm-start DIR` fills in) supply the window's background, so the default
+  is 0 with them; only an explicit H > 0 conflicts. Existing mesh receipts whose init is valid in the window now
+  need either an init 12 h before the window (`woof hex regional --cycle C --lead-hours L`) or
+  `--spinup-hours 0`; the refusal names both. The cycle receipt records `spinup_hours` (resolved) and
+  `spinup_source` (`default` or `explicit`) on every 4dvar cycle; with H = 0 it is otherwise unchanged.
 - MPAS-Ocean: DEFAULT OUTPUT CHANGE, limited to RKIND 8 land-level sentinels. `woof hex ocean run` at RKIND 8 now
   writes the vertical mixing's below-the-bottom tracer sentinel (`tracers(:,N+1:nVertLevels,iCell) = -1e34`, a
   default-real literal) as binary64 -1e34, as MPAS's double build does (it promotes the default real,

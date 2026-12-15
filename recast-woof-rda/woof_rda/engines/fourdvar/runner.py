@@ -578,8 +578,28 @@ def resolve_init_routing(
     return routing
 
 
-#: The control run's directory under the cycle's --out-dir (the spin-up leg, fork opt-in).
+#: The control run's directory under the cycle's --out-dir (the spin-up leg, fork).
 SPINUP_DIR_NAME = "spinup"
+
+
+def resolve_spinup_hours(
+    spinup_hours: Optional[float],
+    *,
+    background: str,
+    physics_mode: Optional[str],
+    ctrl_dir: Optional[Path] = None,
+    bg_beg_nc: Optional[Path] = None,
+    bg_end_nc: Optional[Path] = None,
+    restart_from: Optional[Path] = None,
+) -> Tuple[float, str]:
+    """``(hours, "explicit"|"default")``: a given ``spinup_hours`` as given; otherwise
+    ``backgrounds.default_spinup_hours`` (12 h for a fork background in correct mode), or 0 when the caller supplied
+    the window's background itself (--ctrl-dir, --bg-beg, --bg-end, --restart-from)."""
+    if spinup_hours is not None:
+        return float(spinup_hours), "explicit"
+    if any(v is not None for v in (ctrl_dir, bg_beg_nc, bg_end_nc, restart_from)):
+        return 0.0, "default"
+    return rda_backgrounds.default_spinup_hours(background, physics_mode), "default"
 
 
 def plan_spinup_leg(
@@ -593,8 +613,9 @@ def plan_spinup_leg(
     bg_beg_nc: Optional[Path] = None,
     bg_end_nc: Optional[Path] = None,
     restart_from: Optional[Path] = None,
+    spinup_source: str = "explicit",
 ) -> Optional[Dict[str, Any]]:
-    """The spin-up leg's plan (fork, opt-in ``--spinup-hours H``), or None when H is 0 (upstream's routing).
+    """The spin-up leg's plan (``--spinup-hours H``, ``resolve_spinup_hours``), or None when H is 0 (the cold start).
 
     A fork background (ifs, ifs-0p1, gfs) otherwise cold-starts inside the window.  With H > 0 the receipt's init
     must be valid at ``t_beg - H``; RDA runs the hex forecast from there to T0 with a history every window, and
@@ -643,10 +664,12 @@ def plan_spinup_leg(
     t_beg_dt = t0_dt - dt.timedelta(minutes=win)
     start_dt = t_beg_dt - dt.timedelta(minutes=int(round(spin_min)))
     init_xtime = _read_xtime_utc(init_nc)
-    rda_backgrounds.check_spinup_start_time(src, init_xtime, start_dt, h, init_nc)
+    rda_backgrounds.check_spinup_start_time(src, init_xtime, start_dt, h, init_nc,
+                                            default=(spinup_source == "default"))
     return {
         "background": src,
         "spinup_hours": h,
+        "spinup_source": spinup_source,
         "mesh_row": str(rec["mesh_row"]),
         "mesh_rows_json": Path(rec["mesh_rows_json"]) if rec.get("mesh_rows_json") else None,
         "grid_nc": grid_nc,
@@ -696,6 +719,7 @@ def run_spinup_leg(
     xt = plan["init_xtime"]
     return {
         "spinup_hours": float(plan["spinup_hours"]),
+        "spinup_source": str(plan.get("spinup_source", "explicit")),
         "init_nc": str(plan["init_nc"]),
         "init_xtime_utc": xt.strftime("%Y-%m-%dT%H:%M:%SZ") if xt is not None else None,
         "start_utc": plan["start_dt"].strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1714,15 +1738,15 @@ def run_full_cycle(
     expected_config_sha256: Optional[str] = None,
     physics_mode: Optional[str] = None,
     area: Optional[Any] = None,
-    spinup_hours: float = 0.0,
+    spinup_hours: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Run one 4dvar engine cycle in three phases (analysis subprocess, then the standalone forecast, then the receipt).
 
     ``physics_mode`` is the free forecast's (woof_rda.physics_mode: correct by default, or exact).  ``area`` is the
     command line's ``--area`` (woof_rda.area.Area), which a recipe with ``region: area`` needs.  ``spinup_hours``
-    (fork, opt-in; 0 keeps upstream's routing) first runs a control forecast from the receipt's init at the window
-    start minus that many hours, inside the cycle lock, and takes the window's background from it
-    (``plan_spinup_leg``)."""
+    (fork; None takes ``resolve_spinup_hours``'s default, 12 h for a fork background in correct mode; 0 is the cold
+    start) first runs a control forecast from the receipt's init at the window start minus that many hours, inside
+    the cycle lock, and takes the window's background from it (``plan_spinup_leg``)."""
     t_total0 = time.perf_counter()
     cfg, resolved_cfg_path, cfg_sha = load_and_validate_config(
         "4dvar",
@@ -1742,16 +1766,20 @@ def run_full_cycle(
     physics_mode = rda_physics_mode.validate(physics_mode)
     region = rda_regions.resolve(cfg, "4dvar", area=area)
     physics_mode_record = rda_physics_mode.receipt_record(physics_mode, str(m_cfg.get("free_forecast_suite", "hrrrv5")))
+    spinup_h, spinup_source = resolve_spinup_hours(spinup_hours, background=background, physics_mode=physics_mode,
+                                                   ctrl_dir=ctrl_dir, bg_beg_nc=bg_beg_nc, bg_end_nc=bg_end_nc,
+                                                   restart_from=restart_from)
     spinup_plan = plan_spinup_leg(
         background=background,
         mesh_receipt_path=mesh_receipt_path,
         t0_dt=t0_dt,
         window_minutes=int(m_cfg["window_minutes"]),
-        spinup_hours=spinup_hours,
+        spinup_hours=spinup_h,
         ctrl_dir=ctrl_dir,
         bg_beg_nc=bg_beg_nc,
         bg_end_nc=bg_end_nc,
         restart_from=restart_from,
+        spinup_source=spinup_source,
     )
     if spinup_plan is None:
         routing = resolve_init_routing(
@@ -1803,6 +1831,7 @@ def run_full_cycle(
             physics_mode_record=physics_mode_record,
             region=region,
             spinup_record=spinup_record,
+            spinup_resolved=(spinup_h, spinup_source),
         )
     finally:
         lock.release()
@@ -1830,6 +1859,7 @@ def _run_full_cycle_locked(
     physics_mode_record: Optional[Dict[str, Any]] = None,
     region: rda_regions.RegionProfile = rda_regions.CONUS,
     spinup_record: Optional[Dict[str, Any]] = None,
+    spinup_resolved: Optional[Tuple[float, str]] = None,
 ) -> Dict[str, Any]:
     m_cfg = cfg["model"]
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1971,7 +2001,9 @@ def _run_full_cycle_locked(
         "t0_utc": t0_dt.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "cold_start": not warm_start,
         "warm_chain_restart_from": str(routing["restart_from"]) if routing["restart_from"] else None,
-        **({"spinup_hours": spinup_record["spinup_hours"], "spinup": spinup_record} if spinup_record else {}),
+        **({"spinup_hours": float(spinup_resolved[0]), "spinup_source": spinup_resolved[1]}
+           if spinup_resolved is not None else {}),
+        **({"spinup": spinup_record} if spinup_record else {}),
         "window_minutes": float(m_cfg["window_minutes"]),
         "dt_s": da_rec["dt_s"],
         "n_steps": da_rec["n_steps"],
@@ -2045,7 +2077,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--max-vram-gib", type=float, default=None)
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--skip-forecast", action="store_true")
-    ap.add_argument("--spinup-hours", type=float, default=0.0)
+    ap.add_argument("--spinup-hours", type=float, default=None)
     args = ap.parse_args(argv)
 
     t0_dt = _parse_iso_utc(args.start)

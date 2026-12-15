@@ -190,19 +190,28 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   refuse `include_raob`/`include_acars`. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
-  valid in the window. Instead of that cold start (opt-in; the default
-  0 runs as before), `woof rda run --spinup-hours H` takes a receipt
-  whose init is valid H hours before the window starts (build it with
-  `woof hex regional --cycle C --lead-hours L`), runs the hex forecast
-  from there through the window into `OUT_DIR/spinup` with the free
-  forecast's suite and physics mode and a history every window, and
-  takes the window's background from that control run as `--ctrl-dir`
-  would (H is a whole number of windows; refused with `--ctrl-dir`,
-  `--bg-beg`, `--bg-end`, `--restart-from` or an upstream background;
-  the cycle receipt records `spinup_hours` and `spinup`).
-  On the 9 Feb 2026 Northern Cape case (IFS, no DA) a
-  12 h spin-up scored FSS235 0.133 against the cold start's 0.049 (6 h:
-  0.055). Separately, `observations.column_levels: pressure` puts
+  valid in the window. By default (correct mode) a global background
+  instead spins up: `woof rda run --spinup-hours H` (default 12; 0 with
+  `--physics-mode exact`, an upstream background, or `--ctrl-dir`,
+  `--bg-beg`, `--bg-end` or `--restart-from`, which supply the window's
+  background) takes a receipt whose init is valid H hours before the
+  window starts (build it with `woof hex regional --cycle C --lead-hours
+  L`), runs the hex forecast from there through the window into
+  `OUT_DIR/spinup` with the free forecast's suite and physics mode and a
+  history every window, and takes the window's background from that
+  control run as `--ctrl-dir` would. `--spinup-hours 0` opts out (the
+  cold start in the window); H is a whole number of windows, and an
+  explicit H is refused with `--ctrl-dir`, `--bg-beg`, `--bg-end`,
+  `--restart-from` or an upstream background. The cycle receipt records
+  `spinup_hours`, `spinup_source` (`default` or `explicit`) and, for a
+  spin-up, `spinup`. With the IFS 00Z cycle, no DA, scored 12-18Z (FSS of
+  FCI BT <= 235 K at 31 km / lightning FSS at 35 km), the 12 h spin-up
+  beat or tied the 12Z cold start on every case: Northern Cape
+  2026-02-09 0.133/0.416 vs 0.049/0.229; NE France 2026-07-17
+  0.136/0.228 vs 0.015/0.174; Chad Sahel MCS 2026-07-17 0.421/0.541 vs
+  0.283/0.382; Zambia 2026-11-20 0.283/0.136 vs 0.087/0.144 (lightning a
+  tie within noise). A 6 h spin-up gave 0.055/0.240, 0.054/0.156,
+  0.396/0.543 and 0.333/0.212. Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
   upstream's level indices (which upstream's recipes keep). The 4dvar
   engine keeps every step's trajectory for the adjoint in pinned host
