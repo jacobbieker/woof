@@ -150,7 +150,7 @@
       "units": "unitless",
       "description": "Number of vertical levels to create within the configuration.",
       "status": "M",
-      "note": "init mode: the validation routines set nVertLevels from it (P2 stream I/O); soma and ziso refuse their own count unless it is nVertLevels"
+      "note": "init mode: the validation routines set nVertLevels from it (P2 stream I/O); soma, ziso and isomip_plus refuse their own count unless it is nVertLevels"
     },
     {
       "name": "config_init_configuration",
@@ -159,7 +159,7 @@
       "units": "unitless",
       "description": "Name of configuration to create.",
       "status": "P",
-      "note": "baroclinic_channel, lock_exchange, overflow (P1a), internal_waves, sea_mount, soma, ziso (P1b); the realistic configurations refused by name"
+      "note": "baroclinic_channel, lock_exchange, overflow (P1a), internal_waves, sea_mount, soma, ziso (P1b), isomip_plus (C6c); the realistic configurations refused by name"
     },
     {
       "name": "config_expand_sphere",
@@ -230,8 +230,8 @@
       "default": "landIcePressure",
       "units": "unitless",
       "description": "Which variable, ssh or landIcePressure, is computed from the other.  If landIcePressure is to be computed, 'landIcePressure_from_top_density' indicates that the top density (rather than the mean density displaced by land ice) should be used to compute the landIcePressure.",
-      "status": "M",
-      "note": "init mode: read only by the realistic configurations (global_ocean, isomip, ...), which the port's config_init_configuration does not carry"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_dt",
@@ -2138,8 +2138,8 @@
       "default": ".false.",
       "units": "unitless",
       "description": "Initialize using Haney number constraint under ice shelves",
-      "status": "M",
-      "note": "init mode: read only by the realistic configurations (global_ocean, isomip, ...), which the port's config_init_configuration does not carry"
+      "status": "G",
+      "note": ""
     },
     {
       "name": "config_rx1_outer_iter_count",

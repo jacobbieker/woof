@@ -549,6 +549,39 @@ def _garbage_axes(entry: dict) -> tuple[bool, ...]:
     return tuple(d in ("nCells", "nEdges", "nVertices") for d in axes)
 
 
+#: the fields ocn_init_setup_isomip_plus_read_topo reads from config_isomip_plus_topography_file
+ISOMIP_PLUS_TOPOGRAPHY = ("x", "y", "Z_bed", "Z_ice_draft", "landFraction", "floatingIceFraction",
+                          "smoothedDraftMask")
+
+
+def read_isomip_plus_topography(path, *, precision: str) -> dict:
+    """The init mode's isomip_plus topography file (``config_isomip_plus_topography_file``,
+    compass's processed input geometry) as ``ocn_init_setup_isomip_plus_read_topo``
+    reads it: ``x`` (nx), ``y`` (ny) and ``Z_bed``, ``Z_ice_draft``,
+    ``landFraction``, ``floatingIceFraction`` and ``smoothedDraftMask`` on
+    ``(y, x)`` (Fortran ``(x, y)``), each in the precision's real type, as host
+    arrays for :func:`woof.hex.mpas_ocean.init_v842.setup_isomip_plus`'s
+    ``pools['topography']`` (:func:`device_pools` moves them). A missing
+    variable, or a 2-d one on other dimensions, is refused by name."""
+    import netCDF4
+
+    from woof.verify.mpas_ocean_tend_oracle import PRECISIONS
+    real = PRECISIONS[precision]
+    out = {}
+    with netCDF4.Dataset(path) as ds:
+        ds.set_auto_mask(False)
+        for name in ISOMIP_PLUS_TOPOGRAPHY:
+            want = (name,) if name in ("x", "y") else ("y", "x")
+            var = ds.variables.get(name)
+            if var is None or tuple(var.dimensions) != want:
+                found = None if var is None else tuple(var.dimensions)
+                _refuse("config_isomip_plus_topography_file", str(path),
+                        f"{name} is {'missing' if var is None else f'on {found}'}; MPAS reads it on {want}",
+                        f"a topography file with {name}{want}")
+            out[name] = np.ascontiguousarray(np.asarray(var[...], dtype=np.float64).astype(real))
+    return out
+
+
 def device_pools(pools: dict) -> dict:
     """Host pools as the port takes them: arrays on the device; dimensions and text stay host values."""
     import cupy as cp

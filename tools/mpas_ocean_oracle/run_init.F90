@@ -25,6 +25,10 @@
 !             constrained vertical grid ocn_init_ssh_and_landIcePressure
 !             calls), on the stream's ssh, bottomDepth and landIceFraction.
 !   'haney'   ocn_compute_Haney_number on the stream's ssh and zMid.
+!   'isomip_plus'  the init mode's isomip_plus case: ocn_equation_of_state_init,
+!             ocn_init_validate_isomip_plus (which takes the topography's
+!             extents) and ocn_init_setup_isomip_plus, the topography file
+!             read from the stream's 'topography' pool (stubs_io.F90).
 !
 ! OUTPUT.bin holds every real and integer field's words in the input's order.
 program run_init
@@ -44,6 +48,9 @@ program run_init
   use ocn_init_sea_mount
   use ocn_init_soma
   use ocn_init_ziso
+  use ocn_init_isomip_plus
+  use ocn_equation_of_state
+  use mpas_io, only: stub_topography_pool
   use oracle_stream
   implicit none
   type(oracle_pools) :: pools
@@ -102,6 +109,15 @@ program run_init
      if (err /= 0) stop 13
   else if (trim(piece) == 'haney') then
      call ocn_compute_Haney_number(domain, err)
+     if (err /= 0) stop 13
+  else if (trim(piece) == 'isomip_plus') then
+     call ocn_equation_of_state_init(err)
+     if (err /= 0) stop 13
+     stub_topography_pool => pool_named(pools, 'topography')
+     allocate(domain % iocontext)
+     call ocn_init_validate_isomip_plus(pools % configs, pools % packages, domain % iocontext, err)
+     if (err /= 0) stop 13
+     call ocn_init_setup_isomip_plus(domain, err)
      if (err /= 0) stop 13
   else
      stop 12
