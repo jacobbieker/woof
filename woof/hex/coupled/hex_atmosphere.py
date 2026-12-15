@@ -854,13 +854,12 @@ class MpasOceanCoupled:
                 import cupy as cp
 
                 from .seaice_coupled import expected_exchange
-                from .seq_diag_e3sm import EXCHANGE_FIELDS
-                from .x1_budgets import ICE_EXCHANGE_FIELDS
+                from .x1_budgets import ICE_BOOK_FIELDS
                 want = expected_exchange(self.interval._ocn_plan, a2x=self._pending.a2x, i2x=merge_in["i2x"],
                                          xao=self._pending.xao, r2x=self.interval.vector("r2x_o"),
                                          fractions=merge_in["fractions"], lists=LISTS,
                                          flux_epbalfact=self.interval.flux_epbalfact,
-                                         fields=EXCHANGE_FIELDS + ICE_EXCHANGE_FIELDS)
+                                         fields=ICE_BOOK_FIELDS)
                 atm_export = {}
                 for name, col in want.items():
                     full = cp.zeros(self.mapper.n_atmosphere, dtype=np.float64)

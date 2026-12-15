@@ -96,6 +96,8 @@ def forcing_mismatches(x2o, lists: dict, ocean, imported=IMPORTED) -> dict:
 #: with the coupled sea ice, the ice's merged terms the exchange also holds word for word (the expected side
 #: is E3SM's merge recomputed, :func:`.seaice_coupled.expected_exchange`)
 ICE_EXCHANGE_FIELDS = ("Fioi_melth", "Fioi_meltw", "Fioi_salt")
+#: every field an ice run's exchange holds
+ICE_BOOK_FIELDS = sd.EXCHANGE_FIELDS + ICE_EXCHANGE_FIELDS
 
 
 def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start: dict, window_s: float,
