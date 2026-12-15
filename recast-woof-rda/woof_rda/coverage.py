@@ -252,7 +252,7 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None, *,
     if held:
         out["radar"] = ((out["radar"] + "; " if fast["radars"] else "")
                         + "4dvar --composite-radar: " + ", ".join(f"{r['source']} ({r['status']})" for r in held))
-    elif area.kind != "global":
+    elif area.kind != "global" and not fast["radars"]:
         out["radar"] += "; no radar composite (bkr/precipradar holds European composites only: OPERA, Nordic, UK)"
     if start is not None:
         out["by_date"] = {"spinup_hours": spinup_hours,
