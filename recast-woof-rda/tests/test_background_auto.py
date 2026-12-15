@@ -55,8 +55,12 @@ def test_the_windows_agree_with_the_regional_doors_table():
     init_sources.admit_cycle(rows["ifs-0p1"], w.first)
     with pytest.raises(Exception, match="no soil"):
         init_sources.admit_cycle(rows["ifs-0p1"], w.first - dt.timedelta(hours=6))
-    # ifs-gfs-top reads only the ifs/0p25/oper layout; its surface geopotential starts with the 2024-12-03 00Z run
-    # and, unlike plain ifs, the row has no terrain donor
+    # ifs-gfs-top reads only the ifs/0p25/oper layout (first object 2024-02-28 12Z); before the 2024-12-02 18Z run
+    # it takes terrain from the 2024-12-03 00Z step-0 z, as the ifs row, and before 2024-11-12 its soil is st/swvl
+    donor = [p for p in rows["ifs-gfs-top"]["products"] if p["role"] == "terrain_donor"]
+    assert donor and any("/20241203/00z/" in u for u in donor[0]["url"])
+    fdonor = [p for p in rows["ifs-gfs-top"]["forecast"]["products"] if p["role"] == "terrain_donor"]
+    assert fdonor and any("/20241203/00z/" in u for u in fdonor[0]["url"])
     assert all("/ifs/0p25/oper/" in u or "noaa-gfs" in u
                for p in rows["ifs-gfs-top"]["products"] for u in p["url"])
     assert rows["era5"]["boundaries"]["analysis_every_hours"] == 1   # analyses only
@@ -65,9 +69,9 @@ def test_the_windows_agree_with_the_regional_doors_table():
 @pytest.mark.parametrize("t0, row", [
     (_t(2026, 12, 10, 12), "ifs-0p1"),
     (_t(2024, 12, 10, 12), "ifs-gfs-top"),
-    (_t(2024, 12, 3, 18), "ifs-gfs-top"),
-    (_t(2024, 12, 3, 12), "gfs"),           # its 12 h spin-up starts before the 2024-12-03 00Z run
-    (_t(2024, 6, 10, 12), "gfs"),           # before ifs-gfs-top's terrain; GFS from AWS
+    (_t(2024, 6, 10, 12), "ifs-gfs-top"),   # terrain from the 2024-12-03 00Z step-0 z
+    (_t(2024, 2, 29, 12), "ifs-gfs-top"),
+    (_t(2024, 2, 28, 12), "gfs"),           # its 12 h spin-up starts before the 2024-02-28 12Z run
     (_t(2019, 6, 10, 12), "gfs"),           # GFS through NSF NCAR GDEX
     (_t(2010, 6, 10, 12), "era5"),
     (_t(1941, 1, 1, 12), "era5"),

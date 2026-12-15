@@ -9,13 +9,21 @@ releases and is kept as upstream wrote it.
 
 - WOOF-RDA anywhere A6, background by date (opt-in; no default numeric result changes). `woof rda run --background
   auto` (4dvar engine, with `--area` or a fork recipe) picks the first source row valid on the run's dates among
-  the recipe's backgrounds: `ifs-0p1` (from 2026-10-20 12Z), `ifs-gfs-top` (from 2024-12-03 00Z, 00/12Z; no surface geopotential before), `gfs`
+  the recipe's backgrounds: `ifs-0p1` (from 2026-10-20 12Z), `ifs-gfs-top` (from 2024-02-28 12Z, 00/12Z), `gfs`
   (from 2015-01-15, GDEX before 2021) and `era5` (from 1940, about a week behind real time). It refuses by name
   when none is valid and when the mesh receipt was built from another row (`gfs-gdex`, `gfs-rrfs` and `era5-cds`
   are accepted for `gfs` and `era5`), and writes `background_auto.json`. `era5` is a new fork background
   (`SOURCE_ROWS` `era5`, `era5-cds`), admitted by the two any-area recipes, whose lock rows (and the config
   SHA-256 in their cycle receipts) moved. `woof rda coverage --start T [--spinup-hours H]` adds which background `auto` takes and
-  which conventional observations (WIS2 from 2026-10-27, else GDAS PrepBUFR) serve the date.
+  which conventional observations (WIS2 from 2026-10-27, else GDAS PrepBUFR) serve the date. The any-area
+  recipes' `hardware_gates.min_vram_gib` is now 30 GiB (was 80), the measured peak plus headroom, so 48 GB cards
+  run them by default (an admission change; no numeric change).
+- Hex init-source table (`woof/hex/data/init-sources.v1.json`), `ifs-gfs-top` row: it now takes the surface
+  geopotential from a `terrain_donor` product, as the `ifs` row does (the cycle's own step-0 `z`, or the 2024-12-03 00Z
+  one for a cycle before the 2024-12-02 18Z run, which first published it), selects the pre-2024-11-12 soil records
+  (`st`, `stl2-4`, `swvl1-4`), and its 00/12Z ladder stops at 240 h before the 2024-11-12 06Z run. Cycles from
+  2024-02-28 12Z to 2024-12-02 used to refuse at the first lead after 0 h, for want of `z` (and their 0 h file had
+  no soil or terrain); they now build. From 2024-12-03 the row reads the same records as before.
 - CAMS-REG-ANT European anthropogenic inventory (opt-in, `chem_sources = "cams-reg-ant"`, beside the
   EDGAR default; `woof/chem_user_inventory.py`, `woof/data/chem/sources/cams-reg-ant.json`). ECCAD serves it
   behind a login with no API, so WOOF reads yearly NetCDF files the user places in the emission cache

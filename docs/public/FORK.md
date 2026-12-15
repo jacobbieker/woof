@@ -218,10 +218,11 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   real time), and `--background auto` takes the first source row that
   reaches the run's dates among the backgrounds the recipe admits:
   `ifs-0p1` (from the 2026-10-20 12Z run), `ifs-gfs-top` (IFS below 50
-  hPa, GFS above; from the 2024-12-03 00Z run, 00/12Z only: the
-  `ifs/0p25/oper` layout the row reads starts in February 2024, but its
-  0 h files carry no surface geopotential before then and the row has
-  no terrain donor), `gfs` (AWS from
+  hPa, GFS above; from the 2024-02-28 12Z run, 00/12Z only, the first
+  run in the `ifs/0p25/oper` layout the row reads; before the
+  2024-12-02 18Z run, which first published surface geopotential, it
+  takes the terrain from the 2024-12-03 00Z run, as the `ifs` row does),
+  `gfs` (AWS from
   2021, NSF NCAR GDEX from 2015-01-15, 3-hourly leads only, so the
   regional door needs `--boundary-interval-hours 3`, which the coverage
   report's build line names) and then `era5`. It never takes
@@ -230,7 +231,9 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   data, `gfs-gdex`, `gfs-rrfs` or `era5-cds`, is accepted), and a date no
   row reaches (before its archive, not posted yet, a lead its cycles do
   not post, or a time in the future), naming each row's reason, and writes its choice to
-  `OUT_DIR/background_auto.json`. `woof rda coverage --area ... --start
+  `OUT_DIR/background_auto.json`. The two any-area recipes' VRAM floor
+  (`hardware_gates.min_vram_gib`) is 30 GiB rather than 80, the measured
+  peak plus headroom, so a 48 GB card runs them. `woof rda coverage --area ... --start
   T [--spinup-hours H]` says which row `auto` takes, why each better one
   was passed over, and which conventional observations serve the date:
   the WIS2 archive from 2026-10-27, GDAS PrepBUFR (`woof rda

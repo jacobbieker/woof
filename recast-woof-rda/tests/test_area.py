@@ -80,6 +80,8 @@ def test_the_area_recipe_is_the_southern_africa_recipe_but_for_its_region():
     anywhere.pop("recipe_version"), za.pop("recipe_version")
     # item A6: the any-area recipes also admit era5
     assert anywhere.pop("backgrounds") == za.pop("backgrounds") + ["era5"]
+    # item A6: and their VRAM floor is the measured need plus headroom, so 48 GB cards run them
+    assert anywhere["hardware_gates"].pop("min_vram_gib") == 30.0 and za["hardware_gates"].pop("min_vram_gib") == 80.0
     assert anywhere == za
     load_and_validate_config("4dvar", background="ifs", config_arg=AREA_RECIPE, verify_lock=True)
 
