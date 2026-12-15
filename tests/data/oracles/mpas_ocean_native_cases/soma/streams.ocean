@@ -1,0 +1,31 @@
+<streams>
+<immutable_stream name="mesh" type="input" filename_template="init.nc" input_interval="initial_only" />
+<immutable_stream name="input" type="input" filename_template="init.nc" input_interval="initial_only" />
+<immutable_stream name="restart" type="input;output" filename_template="restart.$Y-$M-$D_$h.$m.$s.nc" filename_interval="output_interval" reference_time="0001-01-01_00:00:00" clobber_mode="truncate" input_interval="initial_only" output_interval="0000_16:40:00" />
+<stream name="output" type="output" filename_template="output.nc" filename_interval="none" reference_time="0001-01-01_00:00:00" clobber_mode="truncate" output_interval="0000_01:40:00" >
+	<var name="xtime"/>
+	<var name="ssh"/>
+	<var name="normalVelocity"/>
+	<var name="layerThickness"/>
+	<var_struct name="tracers"/>
+	<var name="density"/>
+	<var name="vertVelocityTop"/>
+	<var name="kineticEnergyCell"/>
+</stream>
+<stream name="forcing_data" type="input" filename_template="forcing.nc" input_interval="initial_only" >
+	<var_struct name="tracersSurfaceRestoringFields"/>
+	<var_struct name="tracersInteriorRestoringFields"/>
+	<var_struct name="tracersExponentialDecayFields"/>
+	<var_struct name="tracersIdealAgeFields"/>
+	<var_struct name="tracersTTDFields"/>
+	<var name="windStressZonal"/>
+	<var name="windStressMeridional"/>
+	<var name="landIceSurfaceTemperature"/>
+	<var name="atmosphericPressure"/>
+	<var name="latentHeatFlux"/>
+	<var name="sensibleHeatFlux"/>
+	<var name="shortWaveHeatFlux"/>
+	<var name="evaporationFlux"/>
+	<var name="rainFlux"/>
+</stream>
+</streams>

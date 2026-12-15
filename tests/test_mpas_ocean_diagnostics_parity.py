@@ -173,7 +173,7 @@ def test_a_mutated_port_is_caught(monkeypatch, precision, original, mutated, cas
     from woof.hex.mpas_ocean import diagnostics_v842
     real = diagnostics_v842.module_source
     assert real(precision).count(original) == 1
-    monkeypatch.setattr(diagnostics_v842, "module_source", lambda p="r4": real(p).replace(original, mutated))
+    monkeypatch.setattr(diagnostics_v842, "module_source", lambda p="r4", *a: real(p, *a).replace(original, mutated))
     diagnostics_v842._module_on.cache_clear()
     try:
         case = next(c for c in oo.cases(precision) if c["name"] == case_name)

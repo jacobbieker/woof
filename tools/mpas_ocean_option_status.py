@@ -17,13 +17,15 @@ STATUSES = ("G", "U", "P", "M", "E", "W")
 
 #: init-mode options not yet ported (P1a/P1b carry the vertical grids, partial bottom cells, the cell
 #: markers, the mesh scaling and the seven idealised cases; P1c the rx1-constrained grid and the Haney
-#: number), each with its note
+#: number; C6c isomip_plus, which reads config_iterative_init_variable and config_use_rx1_constraint),
+#: each with its note
 _INIT = (
-    (re.compile(r"config_(iterative_init|expand_sphere|realistic_coriolis|use_rx1_constraint)"),
+    (re.compile(r"config_(expand_sphere|realistic_coriolis)"),
      "init mode: read only by the realistic configurations (global_ocean, isomip, ...), which the port's "
      "config_init_configuration does not carry"),
     (re.compile(r"config_vert_levels"), "init mode: the validation routines set nVertLevels from it (P2 stream "
-                                        "I/O); soma and ziso refuse their own count unless it is nVertLevels"),
+                                        "I/O); soma, ziso and isomip_plus refuse their own count unless it is "
+                                        "nVertLevels"),
 )
 
 #: name -> note, the options v8.4.2 has and the port does not carry
@@ -49,7 +51,8 @@ _PARTIAL = {
     "config_ocean_run_mode": "forward, and the init mode's case setup (woof.hex.mpas_ocean.init_v842, P1); "
                              "analysis refused (P3)",
     "config_init_configuration": "baroclinic_channel, lock_exchange, overflow (P1a), internal_waves, sea_mount, "
-                                 "soma, ziso (P1b); the realistic configurations refused by name",
+                                 "soma, ziso (P1b), isomip_plus (C6c); the realistic configurations refused by "
+                                 "name",
     "config_do_restart": "the port restarts from its own restart; MPAS's restart stream refused (P2)",
     "config_monotonic": "config_monotonic = .false. refused",
     "config_cvmix_kpp_EkmanOBL": "true refused (CVMix v0.84-beta words are not carried)",
