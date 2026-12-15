@@ -879,12 +879,13 @@ def smooth_rx0(bottom_depth, mesh: Mapping, keep: np.ndarray, *, rx0_max: float 
                one_based: bool = True) -> tuple[np.ndarray, dict[str, Any]]:
     """Bathymetry with ``rx0 <= rx0_max`` on every edge between two kept cells.
 
-    Jacobi sweeps (deterministic, order-free): on a steep edge the deep cell is raised to
-    ``H_shallow (1 + r) / (1 - r)``, so sills (the shallow side) keep their depth; when the deep cell
-    is ``protect``-ed (a passage's thalweg) the shallow cell is deepened to ``H_deep (1 - r)/(1 + r)``
-    instead. Each cell takes the most restrictive of its edges per sweep. The report gives the
-    sweeps, the cells modified, the largest rx0 before and after and the volume change (m^3, with
-    ``areaCell`` as given)."""
+    Jacobi sweeps (deterministic, order-free) on two monotone quantities: each cell's depth only
+    falls (except to meet its floor) and its floor only rises.  ``protect``-ed cells (a passage's thalweg) are floored at their
+    own depth.  On a steep edge the deep cell is raised to ``max(H_shallow (1 + r) / (1 - r), floor)``,
+    so sills (the shallow side) keep their depth; where the floor binds, the shallow cell's floor
+    becomes ``floor_deep (1 - r) / (1 + r)`` and it is deepened to it.  Each cell takes the most
+    restrictive of its edges per sweep.  The report gives the sweeps, the cells modified, the largest
+    rx0 before and after and the volume change (m^3, with ``areaCell`` as given)."""
     if not (0.0 < rx0_max < 1.0):
         raise GeographyRefusal(f"rx0_max {rx0_max} must be in (0, 1)")
     keep = np.asarray(keep, bool)
@@ -900,6 +901,7 @@ def smooth_rx0(bottom_depth, mesh: Mapping, keep: np.ndarray, *, rx0_max: float 
         raise GeographyRefusal("smooth_rx0: every kept cell needs a positive finite depth")
     r = float(rx0_max)
     up, down = (1 + r) / (1 - r), (1 - r) / (1 + r)
+    floor = np.where(protect & keep, h, 0.0)
     before = float(np.nanmax(rx0(h[c1], h[c2]))) if c1.size else 0.0
     sweeps = 0
     while sweeps < max_iterations:
@@ -910,14 +912,20 @@ def smooth_rx0(bottom_depth, mesh: Mapping, keep: np.ndarray, *, rx0_max: float 
         sweeps += 1
         deep = np.where(a >= b, c1, c2)[steep]
         shallow = np.where(a >= b, c2, c1)[steep]
+        target = h[shallow] * up
+        binds = floor[deep] > target
+        if np.any(binds & protect[shallow]):
+            k = int(np.flatnonzero(binds & protect[shallow])[0])
+            raise GeographyRefusal(f"smooth_rx0: protected cells {int(deep[k])} and {int(shallow[k])} are "
+                                   f"steeper than rx0 {r} with each other; relax rx0_max or a passage depth")
         new = h.copy()
-        lower = ~protect[deep]
-        np.minimum.at(new, deep[lower], h[shallow[lower]] * up)
-        raise_ = protect[deep] & ~protect[shallow]
-        np.maximum.at(new, shallow[raise_], h[deep[raise_]] * down)
-        if np.array_equal(new, h):
-            raise GeographyRefusal("smooth_rx0: only protected cells are left steep; widen or relax them")
-        h = new
+        np.minimum.at(new, deep, np.maximum(target, floor[deep]))
+        new_floor = floor.copy()
+        np.maximum.at(new_floor, shallow[binds], floor[deep[binds]] * down)
+        new = np.maximum(new, new_floor)
+        if np.array_equal(new, h) and np.array_equal(new_floor, floor):
+            raise GeographyRefusal("smooth_rx0: stalled with steep edges left")
+        h, floor = new, new_floor
     else:
         raise GeographyRefusal(f"smooth_rx0: not converged in {max_iterations} sweeps")
     after = float(np.nanmax(rx0(h[c1], h[c2]))) if c1.size else 0.0

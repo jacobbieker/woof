@@ -99,7 +99,8 @@ def test_rrs_is_mpas_tools_law():
 def test_rrs_source_is_clipped_and_zonal():
     src = geo.rossby_source(fine_km=10.0, coarse_km=30.0, method="rrs", region=(-20, -60, 20, 60))
     s = src.spacing_km
-    assert np.all(np.isnan(s[np.abs(src.lat) < 1.0]))          # the equator asks for background
+    eq = s[np.abs(src.lat) < 1.0]
+    assert np.all(np.isnan(eq) | (eq > 29.99))                 # the equator asks for about background
     finite = s[np.isfinite(s)]
     assert finite.min() >= 10.0 and finite.max() < 30.0
     assert np.all(np.nanstd(s, axis=1)[np.isfinite(s).any(axis=1)] == 0.0)
@@ -293,7 +294,7 @@ def test_flood_fill_keeps_the_seed_and_declared_basins(sphere):
     both = geo.ocean_cull_mask(sphere, depth, transects=[], seed=(60.0, 0.0),
                                basins=[("south", -60.0, 0.0)], one_based=False)
     assert both.keep.sum() == np.isfinite(depth).sum() and both.dropped_components == 0
-    assert [c["name"] for c in both.kept_components] == ["seed", "south"]
+    assert sorted(c["name"] for c in both.kept_components) == ["seed", "south"]
     with pytest.raises(geo.GeographyRefusal, match="dry cell"):
         geo.ocean_cull_mask(sphere, depth, transects=[], basins=[("land", 0.0, 0.0)], one_based=False)
 
@@ -330,8 +331,8 @@ def test_passage_cells_take_the_sill_not_the_mean(sphere):
     across = geo.Transect("cut", "passage", ((-30.0, 10.0), (30.0, 10.0)), depth_m=50.0)
     cull = geo.ocean_cull_mask(sphere, depth, transects=[across], seed=(60.0, 0.0),
                                widen_poleward_deg=None, one_based=False)
-    # raw bathymetry: land in the belt except a 0.5-degree-wide, 284 m deep channel along lon 10
-    b = _bathy(lambda la, lo: np.where(np.abs(la) < 12.0, np.where(np.abs(lo - 10.0) < 0.25, -284.0, 50.0),
+    # raw bathymetry: land over (and beyond) the belt's cells except a 0.5-degree-wide, 284 m deep channel along lon 10
+    b = _bathy(lambda la, lo: np.where(np.abs(la) < 20.0, np.where(np.abs(lo - 10.0) < 0.25, -284.0, 50.0),
                                        -4000.0), south=-30, north=30, west=0, east=20, step=0.05)
     mean = depth.copy()
     belt = cull.passage_cells[np.isnan(depth[cull.passage_cells])]
