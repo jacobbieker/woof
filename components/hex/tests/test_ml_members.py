@@ -438,3 +438,19 @@ def test_the_background_decode_carries_the_door_s_licences_and_earth2_batch(tmp_
     assert seen[0].workers == 6 and seen[0].accept_licence == ["cc-by-4.0"]
     assert seen[0].earth2_input == [str((tmp_path / "batch").absolute())] and seen[0].earth2_ic_source == "era5"
     assert regional_door._generation_words(argparse.Namespace()) == []
+
+
+def test_a_batch_made_on_another_host_is_read_where_it_was_copied(tmp_path):
+    # B9 ML-1 Metal gate (2026-12-15): a pb batch copied to the Mac kept pb's absolute paths in its receipt
+    from woof.earth2_run import _rebased
+
+    made = "/mnt/elsewhere/earth2/fcn3-20250614T18"
+    saved = {"runner": {"output": f"{made}/earth2-fcn3.nc", "files": [{"path": f"{made}/m0000-f0000.nc"}],
+                        "weight_cache": "/mnt/elsewhere/weights"},
+             "donor": {"analysis": f"{made}/analysis/era5-combined.nc"}, "sibling": f"{made}-other/x.nc"}
+    moved = _rebased(saved, tmp_path)
+    assert moved["runner"]["files"][0]["path"] == f"{tmp_path}/m0000-f0000.nc"
+    assert moved["donor"]["analysis"] == f"{tmp_path}/analysis/era5-combined.nc"
+    assert moved["runner"]["weight_cache"] == "/mnt/elsewhere/weights"       # outside the batch: as written
+    assert moved["sibling"] == f"{made}-other/x.nc"
+    assert _rebased(saved, Path(made)) is saved                               # read where it was made: unchanged
