@@ -249,3 +249,52 @@ def test_the_cli_flags(tmp_path, capsys):
     assert "upstream's recipe" in capsys.readouterr().err
     assert cli.main(["run", "--engine", "fast", "--forecast-suite", "cumulus", "--out-dir", str(tmp_path)]) == 3
     assert "UNSUPPORTED FLAG --forecast-suite" in capsys.readouterr().err
+
+
+# ---- automatic coarse-tropics choice (user decision 2026-12-13: Grell-Freitas default for coarse tropics) ----
+
+
+def _grid(path: Path, dx_km: float) -> Path:
+    with nc.Dataset(str(path), "w") as ds:
+        ds.createDimension("nEdges", 4)
+        ds.createVariable("dcEdge", "f8", ("nEdges",))[:] = np.full(4, dx_km * 1000.0)
+    return path
+
+
+def _area(lat: float):
+    from woof_rda.area import Area
+    return Area(kind="circle", spec=f"circle:{lat},0,300", west=-3, east=3, south=lat - 3, north=lat + 3,
+                center_lat=lat, center_lon=0.0, radius_km=300.0)
+
+
+_CFG = {"model": {"free_forecast_suite": "hrrrv5", "window_minutes": 15}}
+
+
+@pytest.mark.parametrize("dx,lat,expect", [
+    (12.0, 15.0, True), (9.0, 23.5, True), (12.0, -10.0, True),      # coarse and tropical, both hemispheres, at the limits
+    (8.9, 15.0, False), (3.0, 15.0, False), (12.0, 23.6, False), (12.0, 45.0, False),
+])
+def test_auto_choice_thresholds(tmp_path, dx, lat, expect):
+    got = forecast_suite.auto_choice(_CFG, _area(lat), _grid(tmp_path / "g.nc", dx))
+    assert (got is not None) == expect
+    if expect:
+        assert got["name"] == "hrrrv5-gf" and got["mean_dx_km"] == pytest.approx(dx) and got["center_lat"] == lat
+        assert "Grell-Freitas" in got["reason"]
+
+
+def test_auto_choice_never_applies_to_conus_or_a_recipe_with_its_own_choice(tmp_path):
+    g = _grid(tmp_path / "g.nc", 12.0)
+    assert forecast_suite.auto_choice(_CFG, None, g) is None
+    own = {"model": {**_CFG["model"], "free_forecast_convection": "cu_ntiedtke"}}
+    assert forecast_suite.auto_choice(own, _area(10.0), g) is None
+    other = {"model": {**_CFG["model"], "free_forecast_suite": "tempo_edmf"}}
+    assert forecast_suite.auto_choice(other, _area(10.0), g) is None
+
+
+def test_auto_choice_falls_back_to_the_hexagon_spacing_of_areaCell(tmp_path):
+    p = tmp_path / "g.nc"
+    dx = 12000.0
+    with nc.Dataset(str(p), "w") as ds:
+        ds.createDimension("nCells", 3)
+        ds.createVariable("areaCell", "f8", ("nCells",))[:] = np.full(3, dx * dx * 3 ** 0.5 / 2)
+    assert forecast_suite.mean_cell_spacing_km(p) == pytest.approx(12.0)

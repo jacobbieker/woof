@@ -14,13 +14,13 @@ recipe_version: "4dvar_area_spherical_ifs_2026-12-14"
 system_name: "WOOF-RDA (Rapid Data Assimilation)"
 engine: "4dvar"
 background: "ifs"
-backgrounds: ["ifs", "ifs-0p1", "gfs"]
+backgrounds: ["ifs", "ifs-0p1", "gfs", "era5"]   # era5: item A6 (2026-12-15)
 region: "area"
 engine_class: "InnerLoopModel"
 solver_class: "preconditioned_lbfgs"
 sku_profile: "1card_96gb"
 hardware_gates:
-  min_vram_gib: 80.0
+  min_vram_gib: 40.0   # item A6 (2026-12-15): 48 GB cards; stage 2 peaked at 18.2 GB on an A6000
   recommended_vram_gib: 96.0
   require_sm120_sm103_fp32: true
   subprocess_isolation: true

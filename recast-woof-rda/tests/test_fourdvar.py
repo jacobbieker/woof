@@ -586,6 +586,19 @@ def test_fourdvar_vram_gate_refusal_rc5():
         assert exc.value.exit_code == 5
 
 
+def test_fourdvar_default_vram_cap():
+    """Fork: without --max-vram-gib the budget is upstream's 88 GiB, or free memory less 3 GiB on a smaller card;
+    refused (rc=5) below the recipe's floor."""
+    cfg = {"hardware_gates": {"min_vram_gib": 40.0}}
+    assert R.default_fourdvar_vram_cap(95.0, cfg) == 88.0
+    assert R.default_fourdvar_vram_cap(91.0, cfg) == 88.0
+    assert R.default_fourdvar_vram_cap(47.4, cfg) == 44.0
+    assert R.default_fourdvar_vram_cap(43.0, cfg) == 40.0
+    with pytest.raises(InsufficientVramError) as exc:
+        R.default_fourdvar_vram_cap(42.9, cfg)
+    assert exc.value.exit_code == 5
+
+
 def test_scale_selective_synoptic_anchor_eos_and_boundary(tmp_path):
     """Verifies >200 km synoptic anchor preserves boundary cells and exact MPAS EOS (Rv/Rd=461.6/287.0)."""
     nC, nE, nz = 24, 24, 3

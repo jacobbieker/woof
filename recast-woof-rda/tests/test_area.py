@@ -78,6 +78,10 @@ def test_the_area_recipe_is_the_southern_africa_recipe_but_for_its_region():
     anywhere = yaml.safe_load(AREA_RECIPE.read_text(encoding="utf-8"))
     assert anywhere.pop("region") == "area" and za.pop("region") == "southern_africa"
     anywhere.pop("recipe_version"), za.pop("recipe_version")
+    # item A6: the any-area recipes also admit era5
+    assert anywhere.pop("backgrounds") == za.pop("backgrounds") + ["era5"]
+    # item A6: and a VRAM floor measured on a 48 GB card
+    assert anywhere["hardware_gates"].pop("min_vram_gib") < za["hardware_gates"].pop("min_vram_gib") == 80.0
     assert anywhere == za
     load_and_validate_config("4dvar", background="ifs", config_arg=AREA_RECIPE, verify_lock=True)
 

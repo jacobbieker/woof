@@ -4,7 +4,9 @@ The report is geometry only, and reads no data: which engine can run the area on
 the any-area recipe admits, which geostationary imagers and lightning sensors see it (satellite zenith angle at
 the area's centre and bounding-box corners against :data:`woof.obs.imager_scene.LIMB_ZENITH_DEG`), and whether
 the engine has a builder for each.  Whether a store holds data at the date is the builders' to say: they refuse
-by name when it does not.
+by name when it does not.  Given ``--start``, the report also says which background ``--background auto`` takes on
+that date and which conventional-observation source (the WIS2 archive or NCEP GDAS PrepBUFR) serves it, from the
+sources' known date windows (item A6; still no data read).
 """
 from __future__ import annotations
 
@@ -16,9 +18,10 @@ import sys
 from typing import Any, Dict, List, Optional, Sequence
 
 from . import area as rda_area
+from . import backgrounds as rda_backgrounds
 from . import regions
 from .backgrounds import FORK_BACKGROUNDS
-from .configs import FORK_RECIPES
+from .configs import CONFIGS_DIR, FORK_RECIPES
 from .errors import RefusedInputError
 from .obs.glm import GLM_MAX_ZENITH_DEG
 
@@ -57,6 +60,74 @@ GEO_SENSORS = (
 )
 
 
+#: The WIS2 archive's first window (bkr/obs/wis2.icechunk: every group's ``partitions_written`` ledger starts at
+#: wis2_20261027T1200Z, the 12-hour partition from 2026-10-27 00Z, and its newest partition was about 10 hours old;
+#: read 2026-12-15).  A cycle less than WIS2_LAG_HOURS old may not be archived yet.
+WIS2_FIRST = dt.datetime(2026, 10, 27, 0, tzinfo=dt.timezone.utc)
+WIS2_LAG_HOURS = 24.0
+#: NCEP GDAS PrepBUFR (`woof rda build-prepbufr`, plan item A4): NSF NCAR GDEX d337000 holds it from May 1997.
+PREPBUFR_FIRST = dt.datetime(1997, 5, 1, 0, tzinfo=dt.timezone.utc)
+PREPBUFR_MODULE = "woof_rda.obs.prepbufr_obs"
+
+
+def _prepbufr_builder() -> bool:
+    """`woof rda build-prepbufr` is on this tree (plan item A4)."""
+    import importlib.util
+
+    try:
+        return importlib.util.find_spec(PREPBUFR_MODULE) is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def conventional_obs_by_date(start: dt.datetime, now: Optional[dt.datetime] = None,
+                             prepbufr_builder: Optional[bool] = None) -> Dict[str, Any]:
+    """Which conventional-observation source serves a cycle at ``start``: WIS2 where its archive holds the date,
+    else GDAS PrepBUFR (the any-area recipes read WIS2 first when both exist)."""
+    now = now or dt.datetime.now(dt.timezone.utc)
+    have_pb = _prepbufr_builder() if prepbufr_builder is None else bool(prepbufr_builder)
+    if start < WIS2_FIRST:
+        wis2 = (f"not archived: the WIS2 archive starts {WIS2_FIRST:%Y-%m-%dT%HZ}")
+    elif start > now - dt.timedelta(hours=WIS2_LAG_HOURS):
+        wis2 = f"maybe not archived yet: the archive lands in 12-hour partitions, up to about {WIS2_LAG_HOURS:g} h late"
+    else:
+        wis2 = "available (woof rda build-wis2 --area ... --t0 ...)"
+    if start < PREPBUFR_FIRST:
+        pb = f"not archived: GDAS PrepBUFR starts {PREPBUFR_FIRST:%Y-%m-%d}"
+    elif not have_pb:
+        pb = "archived, but `woof rda build-prepbufr` (plan item A4, PR #1294) is not on this tree"
+    else:
+        pb = "available (woof rda build-prepbufr --area ... --t0 ...; NOMADS, NOAA Open Data or NSF NCAR GDEX)"
+    use = "wis2" if wis2.startswith("available") else ("prepbufr" if pb.startswith("available") else None)
+    return {"wis2": wis2, "gdas_prepbufr": pb, "use": use}
+
+
+def background_by_date(recipe: str, start: dt.datetime, spinup_hours: float,
+                       now: Optional[dt.datetime] = None) -> Dict[str, Any]:
+    """What ``woof rda run --background auto`` takes at ``start`` with ``recipe`` (its admitted backgrounds, window
+    and forecast length) and ``spinup_hours``, or why it refuses."""
+    import yaml
+
+    cfg = yaml.safe_load((CONFIGS_DIR / recipe).read_text(encoding="utf-8")) or {}
+    model = cfg.get("model") or {}
+    admitted = [str(cfg.get("background", ""))] + [str(b) for b in (cfg.get("backgrounds") or [])]
+    try:
+        choice = rda_backgrounds.choose_auto(
+            start, admitted=admitted, window_minutes=float(model.get("window_minutes", 15)),
+            spinup_hours=spinup_hours, forecast_hours=float(model.get("free_forecast_hours", 0)), now=now)
+    except RefusedInputError as exc:
+        return {"auto": None, "refusal": str(exc)}
+    rec = choice.as_record()
+    extra = "".join(f" {a}" for a in rec["regional_args"])
+    rec["build"] = (f"woof hex regional --source {choice.source_row}{extra} ... (an init valid at "
+                    f"{rec['init_valid']}), "
+                    f"then woof rda run --background auto")
+    if not rec["init_on_the_hour"]:
+        rec["build"] += ("; that init time is not on a source step: pick --start (or --spinup-hours) so the "
+                         "spin-up starts on the hour, or --spinup-hours 0")
+    return {"auto": rec, "refusal": None}
+
+
 def satellite_zenith_deg(lat: float, lon: float, sub_lon: float) -> float:
     """The zenith angle of a geostationary satellite at sub_lon seen from (lat, lon); above 90 below the horizon."""
     cos_g = math.cos(math.radians(lat)) * math.cos(math.radians(lon - sub_lon))
@@ -82,7 +153,9 @@ def _limb_zenith() -> float:
     return float(LIMB_ZENITH_DEG)
 
 
-def report(area: rda_area.Area, start: Optional[dt.datetime] = None) -> Dict[str, Any]:
+def report(area: rda_area.Area, start: Optional[dt.datetime] = None, *,
+           spinup_hours: float = rda_backgrounds.DEFAULT_SPINUP_HOURS,
+           now: Optional[dt.datetime] = None) -> Dict[str, Any]:
     """The coverage report of one area (module docstring)."""
     limb = _limb_zenith()
     out: Dict[str, Any] = {"area": area.as_receipt(), "start": start.strftime("%Y-%m-%dT%H:%M:%SZ") if start else None}
@@ -118,7 +191,8 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None) -> Dict[str
         "admitted": list(FORK_BACKGROUNDS),
         "note": ("every admitted background is global; build the init with `woof hex regional --source ...`. "
                  "For ifs prefer --source ifs-gfs-top: the 13-level IFS open data stops at 50 hPa and fails some "
-                 "starts"),
+                 "starts. --background auto picks by date (ifs-0p1 > ifs-gfs-top > gfs > era5; --start shows "
+                 "which)"),
     }
     sensors = []
     pts = _probe_points(area)
@@ -156,6 +230,10 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None) -> Dict[str
         out.pop("missing", None)
     out["radar"] = ("NEXRAD (fast engine, CONUS recipe)" if fast["radars"]
                     else "none: outside the NEXRAD footprint RDA runs without radar")
+    if start is not None:
+        out["by_date"] = {"spinup_hours": spinup_hours,
+                          "background": background_by_date(engines["4dvar"]["recipe"], start, spinup_hours, now),
+                          "conventional_obs": conventional_obs_by_date(start, now)}
     return out
 
 
@@ -178,6 +256,22 @@ def _text(rep: Dict[str, Any]) -> str:
     lines.append(f"  in situ: {rep['in_situ']['wis2']}")
     lines.append(f"  in situ: {rep['in_situ']['gdas']}")
     lines.append(f"  radar: {rep['radar']}")
+    by = rep.get("by_date")
+    if by:
+        bg = by["background"]
+        if bg["auto"]:
+            a = bg["auto"]
+            lines.append(f"  on {rep['start']} (spin-up {by['spinup_hours']:g} h, any-area recipe) --background "
+                         f"auto takes "
+                         f"{a['source_row']} (background {a['background']}): {a['build']}")
+            for p in a["passed_over"]:
+                lines.append(f"    not {p['source_row']}: {p['reason']}")
+        else:
+            lines.append(f"  on {rep['start']} --background auto refuses: {bg['refusal']}")
+        ob = by["conventional_obs"]
+        lines.append(f"  conventional obs on {rep['start']}: "
+                     + (f"use {ob['use']}" if ob["use"] else "none available")
+                     + f"; WIS2 {ob['wis2']}; GDAS PrepBUFR {ob['gdas_prepbufr']}")
     for m in rep.get("missing", []):
         lines.append(f"  missing: {m}")
     return "\n".join(lines)
@@ -187,7 +281,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(prog="woof rda coverage", description=__doc__.split("\n\n")[0])
     ap.add_argument("--area", required=True,
                     help="box:W,E,S,N, circle:LAT,LON,RADIUS_KM, cap:N|S,LAT or global (woof_rda.area)")
-    ap.add_argument("--start", default=None, help="the analysis time (UTC ISO), echoed in the report")
+    ap.add_argument("--start", default=None,
+                    help="the analysis time (UTC ISO): the report then says which background --background auto "
+                         "takes and which conventional observations (WIS2 or GDAS PrepBUFR) serve that date")
+    ap.add_argument("--spinup-hours", type=float, default=rda_backgrounds.DEFAULT_SPINUP_HOURS, metavar="H",
+                    help="the run's spin-up for the background by date (default %(default)g, the correct-mode "
+                         "default; 0 for a cold start)")
     ap.add_argument("--json", action="store_true", dest="as_json")
     args = ap.parse_args(list(sys.argv[1:] if argv is None else argv))
     start = None
@@ -196,7 +295,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             start = dt.datetime.fromisoformat(args.start.replace("Z", "+00:00"))
         except ValueError as exc:
             raise RefusedInputError(f"INVALID --start {args.start!r}: expected a UTC ISO time") from exc
-        start = start if start.tzinfo else start.replace(tzinfo=dt.timezone.utc)
-    rep = report(rda_area.parse(args.area), start)
+        start = start.astimezone(dt.timezone.utc) if start.tzinfo else start.replace(tzinfo=dt.timezone.utc)
+    rep = report(rda_area.parse(args.area), start, spinup_hours=args.spinup_hours)
     print(json.dumps(rep, indent=2) if args.as_json else _text(rep))
     return 0
