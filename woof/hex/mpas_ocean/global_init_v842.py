@@ -797,12 +797,15 @@ def scale_mesh(mesh: dict, factor: float) -> None:
 
 def build_init_file(*, mesh_path, bathymetry: Bathymetry, analysis: Analysis, out_path, start_time: str,
                     options: InitOptions | None = None, sphere_radius: float | None = None,
-                    bottom_depth_observed=None) -> dict:
+                    bottom_depth_observed=None, coupled_from=None) -> dict:
     """Read the (culled, ocean-only) MPAS mesh ``mesh_path``, :func:`build` the state, and write the
     MPAS-Ocean init file ``out_path`` (the mesh and ``input`` streams' fields, real(8), one ``Time``
     record at ``start_time``, 'YYYY-MM-DD_hh:mm:ss'). A unit-sphere mesh (an MPAS-A grid) is scaled to
     ``sphere_radius`` (default MPAS-A's 6371229 m); a mesh already on a sphere keeps its radius.
-    ``bottom_depth_observed`` as :func:`build`'s. Returns the build's report."""
+    ``bottom_depth_observed`` as :func:`build`'s. ``coupled_from``: an earlier coupled init on the same
+    culled mesh (:func:`build_coupled_ocean`'s); its cell map and runoff map are carried into the new init
+    (:func:`carry_coupled_variables`), so a rebuild (another analysis or start) needs no culling again.
+    Returns the build's report."""
     from . import init_v842, stream_io_v842
     options = options or InitOptions()
     options.check()
@@ -854,7 +857,31 @@ def build_init_file(*, mesh_path, bathymetry: Bathymetry, analysis: Analysis, ou
     report = dict(fields["report"])
     report["sphere_radius"] = float(geometry["mesh:sphere_radius"])
     report["out"] = str(out_path)
+    if coupled_from is not None:
+        report["coupled_from"] = carry_coupled_variables(coupled_from, out_path)
     return report
+
+
+def carry_coupled_variables(source, target) -> list[str]:
+    """Copy the coupled ocean's WOOF variables (the cell map, its atmosphere cell count, the runoff map) from
+    the init ``source`` into the init ``target`` built on the same culled mesh; refused when the two inits'
+    ``areaCell`` differ in any word or ``source`` carries no cell map. Returns the variables copied."""
+    from woof.hex.coupled import runoff_map
+    from woof.hex.coupled.hex_atmosphere import CELL_MAP_ATTRIBUTE, CELL_MAP_VARIABLE
+
+    from . import stream_io_v842
+    names = (CELL_MAP_VARIABLE, runoff_map.SOURCE_VARIABLE, runoff_map.TARGET_VARIABLE, runoff_map.AREA_VARIABLE)
+    _, attributes, listed, data, _ = stream_io_v842._load_model(source)
+    if CELL_MAP_VARIABLE not in data or CELL_MAP_ATTRIBUTE not in attributes:
+        _refuse("coupled_from", str(source), f"it carries no {CELL_MAP_VARIABLE} / {CELL_MAP_ATTRIBUTE}",
+                "a coupled init from build_coupled_ocean")
+    built, _, _ = stream_io_v842.read_mesh_file(target, ("areaCell",))
+    if not np.array_equal(np.asarray(data["areaCell"]).reshape(-1), np.asarray(built["areaCell"]).reshape(-1)):
+        _refuse("coupled_from", str(source), "its areaCell is not the new init's word for word (another mesh)",
+                "a coupled init on the same culled mesh")
+    variables = {name: (dims, data[name], attrs) for name, _, dims, attrs in listed if name in names}
+    stream_io_v842.append_variables(target, variables, {CELL_MAP_ATTRIBUTE: attributes[CELL_MAP_ATTRIBUTE]})
+    return sorted(variables)
 
 
 # ---------------------------------------------------------------- the coupled ocean (X1)
