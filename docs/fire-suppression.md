@@ -153,6 +153,68 @@ CUDA and on Metal, but not bit-identical across the two backends. Restarts carry
 (`supp_*` in the fire state) and the plan identity; a restart with a different plan, or without one, is
 refused.
 
+## What-if runs
+
+`woof fire-whatif scenarios.toml --outdir DIR` runs the case with no plan (the baseline) and with each
+scenario's plan, as independent runs of the same route. It then compares every run with the baseline.
+
+```toml
+schema = "woof-fire-whatif-v1"
+config = "case.toml"           # the woof config of the fire case (ifire = 2)
+route = "fire-ideal"           # fire-ideal | go
+sounding = "input_sounding"    # fire-ideal: default <config dir>/input_sounding
+# input_directory = "."        # fire-ideal: default the config's directory
+# extra_args = ["--products", "none"]   # appended to the route's command (go defaults to this)
+coordinates = "xy"             # default for inline plans
+
+[budget]                       # optional caps per scenario
+dozer_type1 = 2                # resource units by type
+crew_type1 = 3
+retardant_gallons = 6000.0     # drop gallons by agent (coverage_gpc drops count footprint x coverage)
+
+[[scenario]]
+name = "road-early"
+plan = "road.toml"             # a plan file ...
+
+[[scenario]]
+name = "two-dozers"
+[[scenario.resource]]          # ... or the plan inline: line, treatment, drop, resource
+type = "dozer_type1"
+count = 2
+arrive = 600.0
+points = [[2400, 0], [2400, 1800]]
+```
+
+Every run gets its own directory with:
+
+* `config.toml`: the case config, with relative input files anchored and `fire_suppression` set;
+* `plan.toml`, for an inline plan;
+* `run.log`;
+* `whatif-run.json`, once the run succeeds. A run that already has one is not run again unless you pass
+  `--rerun`.
+
+`--prepare-only` writes and checks everything without running. Plans are parsed and budgets checked up
+front, so a bad scenario stops the batch before any GPU time is spent. `--compare-only` recomputes the
+comparison from runs already on disk. The comparison reads the last history of each run and writes two
+files.
+
+`whatif.json` holds, per scenario:
+
+* per frame: burnt area, sensible and latent fire heat release (W), and the `FIRE_SMOKE` sum;
+* at the end:
+  * burnt area, area saved and area added relative to the baseline, and the fraction of the baseline
+    burnt;
+  * time-integrated heat release (J);
+  * mean and largest arrival delay (`TIGN_G`) on nodes both runs burnt;
+  * barrier nodes, breached nodes, whether every line held, and the first breach time.
+
+`whatif.nc` holds, per scenario, the final burnt mask, the arrival time, the barrier mask and the breach
+time.
+
+Runs with a plan add two fire-grid history fields: `FIRE_SUPP_MASK` (1 on barrier nodes, from lines,
+resources and full-coverage retardant) and `FIRE_SUPP_BREACH_T` (breach time in seconds, -1 where
+unbreached). Runs without a plan write no new fields.
+
 ## Limits
 
 * Breaching uses WRF's grid-scale fireline intensity, so it depends on resolution like the intensity does.

@@ -516,6 +516,10 @@ class FireCoupler:
             import cupy as cp
             result["FMOIST_LASTTIME"] = cp.asarray(np.float32(self.grid.moisture_lasttime))
             result["FMOIST_NEXTTIME"] = cp.asarray(np.float32(self.grid.moisture_nexttime))
+        if self.grid.suppression is not None:
+            from woof.io.sfire_schema import SFIRE_SUPPRESSION_FIELD_MAP
+            result.update({name: self.grid.data[key][self.grid.interior]
+                           for name, key in SFIRE_SUPPRESSION_FIELD_MAP.items()})
         if self.spotting is not None:
             result.update(self.spotting.output_fields())
         else:
