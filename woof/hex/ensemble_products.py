@@ -815,6 +815,11 @@ def run_ensemble_products(run: Path, *, out: Path | None = None, source_label: s
                         "diagnostics_and_reduction": f"GPU {int(cupy.cuda.Device().id)}", "render": "Rust"},
         "collector": {k: summary.get(k) for k in ("pending_rosters", "unavailable_products", "aggregate_only")},
     }
+    if record.get("weights"):
+        # A roster with ML-driven members (woof.hex.regional_ensemble.MIXED_WEIGHTS): how its families were weighed,
+        # that no calibration set those weights, and the credit the ML weights' licences ask for.
+        receipt["weights"] = record["weights"]
+        receipt["attribution"] = record.get("attribution") or []
     (out / RECEIPT_NAME).write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     # Only the run's own products folder is recorded in its ensemble.json: maps drawn elsewhere (--ensemble-out)
     # leave the run's record as it was.

@@ -178,7 +178,7 @@ def _stage_member(job):
 
 
 def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
-                  weights_package=None, workers=None):
+                  weights_package=None, workers=None, ic_source=None):
     """Acquire all members atomically under a cross-process batch lock.
 
     Later member fetches verify the same acquisition identity and reuse the
@@ -212,7 +212,11 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
     out.mkdir(parents=True, exist_ok=True)
     selected_donor = resolve_donor_policy(row, cycle)
     table = model_table()
-    ic = table["runtime"]["initial_condition_sources"][row.get("initial_condition_source", "era5")]
+    # ic_source: the starting analysis (`--earth2-ic-source`); None keeps the row's own (IFS for the AIFS rows)
+    ic_name = ic_source or row.get("initial_condition_source", "era5")
+    if ic_name not in table["runtime"]["initial_condition_sources"]:
+        raise ValueError(f"initial-condition source {ic_name!r} is absent from the runtime table")
+    ic = table["runtime"]["initial_condition_sources"][ic_name]
     identity = {"model": key, "cycle": cycle.isoformat(), "hours": hours,
                 "area": crop, "members": list(ids), "seeds": seeds,
                 "batch_size": batch_size, "member_policy": policy,
@@ -328,6 +332,10 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
             "donor": {**donor_report, "cycle": cycle.isoformat(),
                       "path": str(donor), "sha256": sha256(donor)},
             "runner": report, "wall_seconds": round(time.perf_counter()-started, 3)}
+        from woof.earth2_licensing import attribution
+        credit = attribution(key, row)
+        if credit:
+            receipt["attribution"] = credit
         _json(receipt_path, receipt)
         return receipt
 
@@ -343,7 +351,8 @@ def fetch_member(args, *, model, cycle, area):
     root = Path(getattr(args, "earth2_batch_root", None) or out.parent)
     receipt = acquire_batch(model=key, cycle=cycle, hours=int(args.hours), area=area,
         out=root, members=ids, batch_size=getattr(args, "earth2_batch_size", None),
-        weights_package=getattr(args, "earth2_weights_package", None))
+        weights_package=getattr(args, "earth2_weights_package", None),
+        **({"ic_source": args.earth2_ic_source} if getattr(args, "earth2_ic_source", None) else {}))
     selected = next(row for row in receipt["members"] if row["id"] == member)
     publish_handoff(out, [frame["path"] for frame in selected.get("forecasts", [])]
                     or selected["forecast"], receipt["donor"]["path"],
@@ -458,13 +467,14 @@ def main(argv=None):
     parser.add_argument("--batch-size", type=int)
     parser.add_argument("--weights-package")
     parser.add_argument("--workers", type=int)
+    parser.add_argument("--ic-source", default=None, help="starting analysis (default: the model row's own)")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     from woof.fetch import parse_cycle
     receipt = acquire_batch(model=args.model, cycle=parse_cycle(args.cycle, "era5"),
         hours=args.hours, area=list(map(float, args.area.split(","))), out=args.out,
         members=args.members.split(","), batch_size=args.batch_size,
-        weights_package=args.weights_package, workers=args.workers)
+        weights_package=args.weights_package, workers=args.workers, ic_source=args.ic_source)
     print(json.dumps({"receipt": str(Path(args.out) / RECEIPT),
                       "members": len(receipt["members"]),
                       "inference_seconds": receipt["inference_seconds"],

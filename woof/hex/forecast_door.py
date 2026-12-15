@@ -4392,6 +4392,7 @@ def start_store_follower(arguments: argparse.Namespace, *, out: Path, mesh: Path
 
     if getattr(arguments, "preflight", False) or not getattr(arguments, "store", True) or mesh is None:
         return None
+    from .cpu_budget import affinity_cpus
     from .store_record import FORECAST_ENDED
 
     command = [sys.executable, "-m", "woof.hex.cli", "store", str(out), "--follow", "--mesh", str(mesh),
@@ -4399,7 +4400,8 @@ def start_store_follower(arguments: argparse.Namespace, *, out: Path, mesh: Path
                "--forecast-done", str(Path(out) / FORECAST_ENDED),
                "--log", str(Path(out) / "store.log"),
                # Half the cores: the forecast's host side keeps the rest.
-               "--cpu-threads", str(max(2, len(os.sched_getaffinity(0)) // 2))]
+               # (affinity_cpus: os.sched_getaffinity is Linux-only, and Metal runs the follower on macOS)
+               "--cpu-threads", str(max(2, affinity_cpus() // 2))]
     if init is not None:
         command += ["--init", str(init)]
     if start:

@@ -60,6 +60,7 @@ specifics here.
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
+  - [ML ensemble members (opt-in)](#ml-ensemble-members-opt-in)
   - [Earth-2 models on Earth2Studio 1.0](#earth-2-models-on-earth2studio-10)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
@@ -3075,6 +3076,29 @@ statistics for those hours are suppressed. After h the ensemble is
 under-dispersive while the perturbations grow. Single-domain,
 shared-source surface-state ensembles only
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
+
+### ML ensemble members (opt-in)
+
+Members of Earth-2 ML global ensembles (FCN3, AIFS-ENS and the other
+generated rows) drive the start and boundaries of regional physics
+members, next to GEFS- or GFS-driven ones. On WRF through `[ensemble]
+trajectories` and `woof earth2 --mix`; on hex through
+`woof hex regional --members n0333-n0334,earth2-aifs-ens:n0333,gfs`, with
+one ML job per model and cycle, precomputed batches (`--earth2-input`, so
+Metal can run from a batch made on a CUDA card) and the noise ids WRF
+uses (hex member k is WRF `n<333+k>`). Weights under CC BY 4.0 (the AIFS
+rows, GenCast-mini, WeatherNext 2) or the NVIDIA Open Model License
+(Atlas) run by default with attribution, which the rows, the ensemble
+record, the product receipt and the WRF run receipts carry; other
+restricted weights need `--accept-licence`. ML members start from their
+model's own analysis, as on WRF: IFS for the AIFS rows, ERA5 for the
+others (`--earth2-ic-source` on hex, `--ic-source` on `woof earth2`,
+`--earth2-ic-source` on `woof fetch` choose another). Mixed rosters are
+weighed by member count and labelled uncalibrated. One that names no
+physics runs every member on the GFS ensemble's physics
+(`convection_permitting`, `hrrr-like-aerosol`) and logs it. AIFS-ENS does
+not fit a 48 GB card, so there it comes from batches made elsewhere
+([docs/public/EARTH2.md](EARTH2.md#ml-members-in-a-hex-regional-ensemble)).
 
 ### Earth-2 models on Earth2Studio 1.0
 

@@ -395,6 +395,33 @@ def producer_attributes(mapping):
     return attributes
 
 
+def _rebased(saved: dict, root: Path) -> dict:
+    """The receipt with the paths under the folder it was written in moved to ``root``, where it is read now.
+
+    THE BREAKAGE THIS PREVENTS (B9 ML-1 Metal gate, 2026-12-15): a batch made on pb and copied to the Mac kept
+    pb's absolute paths in its receipt, so ``--earth2-input`` on the Mac looked for its frames under /mnt/NVME2.
+    Paths outside that folder (the weights) are left as written; every frame and the donor are still verified by
+    their recorded sha256 before anything is taken.  A batch read where it was made is returned unchanged."""
+    output = (saved.get("runner") or {}).get("output")
+    if not output:
+        return saved
+    made = str(Path(output).parent)
+    here = str(root)
+    if made == here:
+        return saved
+
+    def move(value):
+        if isinstance(value, dict):
+            return {key: move(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [move(item) for item in value]
+        if isinstance(value, str) and (value == made or value.startswith(made + "/")):
+            return here + value[len(made):]
+        return value
+
+    return move(saved)
+
+
 def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
                     ic_source, members, forecast_start_hour):
     """Verify recorded bytes, then publish handoffs without a model runtime.
@@ -410,7 +437,7 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
     if not path.is_file():
         return None
     started = time.perf_counter()
-    saved = json.loads(path.read_text())
+    saved = _rebased(json.loads(path.read_text()), root)
     def utc(value):
         value = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
         return (value.replace(tzinfo=timezone.utc) if value.tzinfo is None
@@ -620,6 +647,11 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                    {"stage": "donor", "seconds": round(time.perf_counter() - donor_start, 3),
                     "parallelism": donor.get("parallelism", "native threads / network; see donor receipt")}],
                "wall_seconds": round(time.perf_counter() - started, 3)}
+    from woof.earth2_licensing import attribution
+    credit = attribution(model_id, row)
+    if credit:
+        # CC BY 4.0 / NVIDIA Open Model License weights: the credit travels with the run (user decision 2026-12-15)
+        receipt["attribution"] = credit
     (out / RECEIPT).write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     publish_handoffs(receipt, out)
     (out / "fetch-manifest.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
@@ -655,7 +687,8 @@ def fetch(args) -> int:
                        out=Path(args.out), force=bool(args.force_refetch), member=getattr(args, "member", None),
                        forecast_start_hour=getattr(args, "forecast_start_hour", None) or 0,
                        cadence=getattr(args, "cadence", None), prepare_only=prepare_only,
-                       reuse_fetch=getattr(args, "reuse_fetch", None))
+                       reuse_fetch=getattr(args, "reuse_fetch", None),
+                       **({"ic_source": args.earth2_ic_source} if getattr(args, "earth2_ic_source", None) else {}))
     if prepare_only:
         why = ("--prepare-only" if getattr(args, "prepare_only", False) else
                "CUDA devices are hidden" if hidden else f"{NO_LOCAL_GPU_ENV} is set")
