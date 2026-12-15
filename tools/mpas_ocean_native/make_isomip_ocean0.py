@@ -14,7 +14,9 @@ As v8.4.2's legacy compass ``ocean/isomip_plus/5km/Ocean0`` does
 1. ``processInputGeometry.py input_geometry.nc input_geometry_processed.nc 5.0 100.0``
    (:func:`process_geometry`, the compass script as a function: the domain
    from x0 = 320 km with a one-cell buffer, the calving criterion, the
-   Gaussian smoothing of bed and draft over the ocean);
+   Gaussian smoothing of bed and draft over the ocean; written as 64-bit
+   offset netCDF-3, which the native build's PnetCDF reads, where compass
+   writes netCDF-4: the same words);
 2. ``init1``: the compass mesh database's doubly periodic 5 km plane
    (``doubly_periodic_5km_100x20km_planar.160926.nc``, converted), the init
    mode writing the cull mask, ``MpasCellCuller.x``;
@@ -188,7 +190,7 @@ def process_geometry(src: Path, dst: Path, filter_sigma: float, min_ice_thicknes
         bed[keep] /= smoothed[keep]
         draft_mask = gaussian_filter(floating, filter_sigma, mode="constant", cval=0.0)
         draft_mask[keep] /= smoothed[keep]
-        with Dataset(dst, "w", format="NETCDF4") as out:
+        with Dataset(dst, "w", format="NETCDF3_64BIT_OFFSET") as out:
             out.createDimension("x", nx)
             out.createDimension("y", ny)
             for name, values in (("x", out_x), ("y", out_y)):
