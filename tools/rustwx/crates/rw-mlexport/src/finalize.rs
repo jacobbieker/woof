@@ -617,7 +617,7 @@ fn close_domain(out: &Path, domain: &DomainState, request: &Request) -> Result<(
 fn readme(request: &Request, state: &State, slug: &str, zip: bool) -> String {
     let mut text = String::new();
     if request.layout == Layout::Earth2 {
-        text.push_str("Earth2Studio export (0.19.0)\n\nZarr format 3, consolidated, one per-channel dataset per domain.\nDimensions: time (initialization), lead_time (offset), then profile spatial dimensions.\n\n");
+        text.push_str("Earth2Studio export (1.0.0)\n\nZarr format 3, consolidated, one per-channel dataset per domain.\nDimensions: time (initialization), lead_time (offset), then profile spatial dimensions.\n\n");
         text.push_str("from earth2studio.data import InferenceOutputSource\nfrom earth2studio.io import ZarrBackend\n");
         for id in state.domains.keys() {
             text.push_str(&format!("source = InferenceOutputSource(\"{slug}/{id}.zarr\", engine=\"zarr\")\nbackend = ZarrBackend(\"{slug}/{id}.zarr\", backend_kwargs={{\"overwrite\": False}})\n"));

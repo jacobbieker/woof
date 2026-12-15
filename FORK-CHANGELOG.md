@@ -33,6 +33,53 @@ releases and is kept as upstream wrote it.
   - Hex regional ensemble member keys and work folders of generated rows are named by noise id
     (`fcn3-n0333`, was `m0000`) (2026-12-15).
   Rosters without ML members, and single-region runs that name none of the new options, are unchanged.
+- Pieced Wengert tape for the compiled hex reverse (queue item 26; no default result changes). A taped rule's
+  reverse launch whose tape does not fit one allocation runs in pieces: on Metal past the MLX per-array element limit
+  or 80 % of the free working set, on CUDA when the allocation fails, or at `WOOF_AD_HEX_TAPE_PIECE_GB`. A tape that
+  fits stays one piece on the generated text. The pieced reverse kernels take a base thread (a load-time rewrite of
+  the generated text). `DeterministicScatterStream` carries the unpieced launch's scatter chunks across the pieces, so
+  the gradients are word for word the unpieced ones. Checked on the x1.40962 whole step with every rule taped, in
+  64 MiB pieces, binary32 and binary64, on CUDA and Metal: 0 words differ. CUDA times 214.8 s against 219.7 s
+  (binary32) and 327.5 s against 236.9 s (binary64). On Metal the compiled-reverse suite on that start goes from
+  17 passed, 2 failed to all passing.
+- WOOF-RDA anywhere A5: `woof rda run --engine 4dvar --area global` runs the single-device global 4D-Var
+  (`native_15km_8gpu_4dvar --gpus <--gpu>`, #1204) from the front door (`woof_rda.global_run`). The mesh and its
+  init come from a `woof hex global ... --stage init` work directory (`--hex-work-dir`) or `--grid-nc`/`--init-nc`
+  (the init must be valid at `--start`), the observations from GDAS prepbufr and GPS-RO BUFR (`--raw-dir`, ingested
+  with `obs_ingest` over T0 +- 3 h) or the ingested `global_*.npz` (`--obs-dir`). Before the launch the window's
+  device memory is estimated (the GFS v17 window estimator's growth, scaled to the measured 120 km run per backend)
+  and a mesh that does not fit is refused by name (rc 5) with its cells and the GiB needed and available. The run
+  writes `global_cycle_receipt.json` (area, mesh, observations, J reduction, device, wall, peak memory of the
+  driver process); `woof rda coverage --area global` now says the global engine runs, what it needs and the memory
+  per mesh. Every regional and fast path is unchanged; the new flags are refused outside `--area global`.
+  Gate (120 km x1.40962, GFS init and GDAS prepbufr + GPS-RO of 2026-12-10 00Z, 195,160 scalars, 30 min, 6
+  iterations, through `--hex-work-dir` and `--raw-dir`): A6000 J -14.1% / -16.1% on two runs (Jo -18.1% / -20.2%;
+  the default atomics are not deterministic), 157 s warm (501 s with a cold NVRTC cache), driver process peak
+  16.7 GiB against the 17.5 GiB estimate. M3 Max (Metal): J -14.3% (Jo -16.8%), 224 s, MLX peak 13.0 GiB against the 13.0 GiB estimate.
+- Earth-2: the managed Earth2Studio environment moves from 0.19.0 to 1.0.0 (`runtime.pinned_version` in
+  `woof/authorities/earth2-models.v1.json`). The runners now use the 1.x interfaces: labelled DataArray fields
+  and signatures, and `set_rng` for native noise. The runners are `woof/earth2_runner.py`, the two diagnostic
+  runners and `tc_tracks_gpu.py`.
+  - Forced models (StormCast, StormCast-CONUS) roll out through `PrognosticRunner`.
+  - Generation and diagnostic frames keep the NetCDF layout the packaged profiles read. woof now writes it with
+    netCDF4: time in hours since 0001-01-01, integer lead hours. 1.x's own backend writes nanosecond integers,
+    which the profiles refuse by unit.
+  - The `e2s-hrrr-3km` export profile names its axes `y`/`x`, as Earth2Studio 1.x does. `woof.earth2_io` is
+    removed because 1.x maps a pregridded conditioning store without it.
+  - Table fixes:
+    - native-RNG rows seed through `set_rng`; FCN3 seeds its wrapped network's generator;
+    - renamed extras (`weathernext`, `graphcast`, `interp-modafno`, `fuxi`, `stormcast-conus`);
+    - `aifs2`/`aifs2-ens` now name their own extras;
+    - cuCIM is held below 26.12, whose `remove_small_objects` dropped the `min_size` keyword both Earth2Studio
+      releases' TC trackers pass;
+    - `dlesym` is refused by name, since 1.0 removed `DLESyMLatLon`.
+  - Completed runs recorded under 0.19.0 are not reused in place (their table digest differs). A receipt passed
+    explicitly with `--earth2-input` is checked by model row and cycle, not by Earth2Studio version.
+  - Forced rows run each member under its own seed (table seed, or the row seed and member label), so a
+    member rerun alone replays its ensemble run. Batched FCN3 members still share their noise evolution after
+    the first step, as under 0.19.0, where they already differed from the first step; batching stays the default.
+  - The runners set `EARTH2STUDIO_DISABLE_RMM=1` unless it is already set. 1.x installs the RMM allocator on import,
+    which breaks the peak-memory figure in the run receipt.
 - CAMS-REG-ANT European anthropogenic inventory (opt-in, `chem_sources = "cams-reg-ant"`, beside the
   EDGAR default; `woof/chem_user_inventory.py`, `woof/data/chem/sources/cams-reg-ant.json`). ECCAD serves it
   behind a login with no API, so WOOF reads yearly NetCDF files the user places in the emission cache

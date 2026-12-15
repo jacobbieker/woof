@@ -679,6 +679,52 @@ and 00:30 histories; the door's own finite-difference check (each block along it
   qv 0.99; rho_u 0.86, the model's known weak block). Its one-call reverse is the transpose of its own tangent; where the 15-minute gradient goes wrong is
   not found. The door says so when the word is given on a window longer than 300 s.
 
+## The pieced tape (on by itself when a tape does not fit)
+
+A taped rule's reverse launch keeps a Wengert tape of threads x node budget. When that tape does not fit one
+allocation, the launch runs its threads in pieces, each piece a whole number of thread blocks
+(`kernels/mpas_dycore_ad.py`, `tape_piece_threads`). A launch whose tape fits runs as one piece, on the kernel text
+as generated, as before.
+
+**When it pieces.**
+- On Metal: when a tape array would pass the MLX backend's 2**31-element limit per array, or the tape would pass 80 %
+  of the free working set (MLX pages instead of failing, and the run must stay on the GPU).
+- On CUDA: when allocating the tape fails. The piece is halved until it fits.
+- `WOOF_AD_HEX_TAPE_PIECE_GB=G` (or `mpas_dycore_ad.TAPE_PIECE_BYTES`) caps a piece at G GB of tape, on either
+  backend.
+
+**How it keeps the words.**
+- Each piece launches the whole grid. The reverse kernels take the piece's first thread (`_ad_tid_base`; a
+  load-time rewrite of the generated text, `pieced_source`). Threads outside the piece return before they touch a
+  tape, an input or a gradient. The body sees the unpieced launch's `blockIdx`, `gridDim` and grid-stride loops, so
+  every thread records what it records unpieced.
+- The deterministic scatter takes the pieces in thread order (`det_scatter_parallel.DeterministicScatterStream`) and
+  cuts the unpieced launch's chunks. A chunk still open at the end of a piece keeps its keys and values (at most 3.5
+  million, about 56 MB) until a later piece closes it. Every chunk sorts and adds into the gradients as in one launch.
+- A piece that overflows its node budget runs again with the larger budget. The deterministic scatter leaves the
+  gradients alone until a piece has finished. Under the atomic or direct reverse, the launch starts again from its
+  first piece.
+
+**Checked** (`tests/test_ad_pieced_tape_gpu.py`). Synthetic tapes with chunks of 7, 40 and 3.5 million leaves, cut at
+every kind of piece boundary, give the one-launch scatter's words, binary32 and binary64, on CUDA and Metal. On the
+120 km `x1.40962` start, with every rule on its taped reverse, one whole step in 64 MiB pieces gives the unpieced
+step's gradients word for word:
+
+| card | precision | unpieced: time, largest tape | 64 MiB pieces: time, largest tape, most pieces in a launch | words |
+|---|---|---|---|---|
+| RTX A6000 (48 GB, shared), CUDA | binary32 | 219.7 s, 27,338 MiB | 214.8 s, 64 MiB, 480 | 0 differ |
+| RTX A6000 (48 GB, shared), CUDA | binary64 | 236.9 s, 43,740 MiB | 327.5 s, 64 MiB, 960 | 0 differ |
+| Apple M-series (128 GB), Metal | binary32 | 1,664.4 s, 20,479 MiB (3 launches pieced by the backend) | 1,449.5 s, 64 MiB, 1,920 | 0 differ |
+| Apple M-series (128 GB), Metal | binary64 | 1,554.4 s, 21,845 MiB (5 launches pieced by the backend) | 1,588.7 s, 64 MiB, 3,840 | 0 differ |
+
+The times are one whole step with every rule taped, record and backward (15 Dec 2026). The "unpieced" runs are the default: on the shared CUDA card two launches
+pieced themselves when their allocations failed, and on Metal the launches past the per-array element limit pieced. Each piece launches the whole grid,
+so very small pieces cost time; pieces sized to the free memory cost little.
+
+With the pieced tape the two x1.40962 gather tests that grew a 19.8 GB tape run on Metal. They failed before. On Metal the
+whole compiled-reverse suite on this start went from 17 passed, 2 failed to all passing. On the 48 GB A6000 the suite on this start passes (`test_ad_compiled_reverse_gpu.py`,
+`test_ad_compiled_hoisted_gpu.py`). Its gather test is documented as needing a card above 32 GB.
+
 ## How it is built
 
 - **Every FCT limiter takes its branches from the forward.** In both the tangent and the gather reverse of

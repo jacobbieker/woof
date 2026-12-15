@@ -17,8 +17,8 @@ planar longitude/latitude tree, which does not wrap at the 180th meridian and de
 that locator an area across the 180th meridian, spanning every longitude or poleward of :data:`PLANAR_MAX_ABS_LAT`
 is refused by name (:meth:`Area.regional_refusal`).  A recipe with ``observations.locator: spherical``
 (:mod:`woof_rda.locator`, item A2) runs them; ``woof rda run --area`` takes the fork's spherical any-area recipe for
-such an area by itself (:attr:`Area.needs_spherical`).  A global area is the global 4D-Var's
-(``woof_rda.engines.global_4dvar``).
+such an area by itself (:attr:`Area.needs_spherical`).  A global area is the global 4D-Var's:
+``woof rda run --engine 4dvar --area global`` runs it on one device (:mod:`woof_rda.global_run`, item A5).
 """
 from __future__ import annotations
 
@@ -112,8 +112,8 @@ class Area:
         """Why the regional 4dvar engine with this observation locator (:mod:`woof_rda.locator`) cannot run this
         area, or None when it can."""
         if self.kind == "global":
-            return ("a global area is the global 4D-Var's (woof_rda.engines.global_4dvar, the single-device "
-                    "native_15km_8gpu_4dvar driver with --gpus 0), not the regional engine's")
+            return ("a global area is the global 4D-Var's (`woof rda run --engine 4dvar --area global`, "
+                    "woof_rda.global_run: the single-device native_15km_8gpu_4dvar driver), not the regional engine's")
         if locator == "spherical":
             return None
         if self.full_longitude:
