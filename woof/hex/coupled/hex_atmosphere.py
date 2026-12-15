@@ -59,8 +59,10 @@ from woof.hex.errors import ConfigurationRefusal
 #: the door's ``--ocean-mode`` value and the environment it hands the route
 MODE = "mpas-ocean"
 ENV = "WOOF_HEX_MPAS_OCEAN"
+#: ``options['sea_ice']``'s value for the coupled sea ice (:mod:`.seaice_coupled`, X3-a)
+SEA_ICE = "mpas-seaice"
 #: the run options the door writes (``ENV``'s JSON object)
-OPTION_KEYS = ("init", "namelist", "coupling_seconds", "physics_mode", "books")
+OPTION_KEYS = ("init", "namelist", "coupling_seconds", "physics_mode", "books", "sea_ice", "sea_ice_dt")
 DEFAULT_WINDOW_S = 1800.0
 
 #: E3SM v3.2.0's G-case field lists (seq_flds_mod), the interval's; ``o2x`` the ocean's own export
@@ -388,6 +390,11 @@ def build_ocean(ocean_init, *, window_s: float, namelist=None, physics_mode: str
                        ocn_cpl_dt=int(w))
 
 
+def _ice_snapshot(ice) -> dict:
+    from .seaice_coupled import ice_snapshot
+    return ice_snapshot(ice)
+
+
 def ocean_snapshot(ocean) -> dict:
     """The coupled ocean's whole state, word for word, on the host (a restart's ocean)."""
     import cupy as cp
@@ -443,27 +450,38 @@ class StepInputs:
     u_bot: Any
     v_bot: Any
     psfc: Any
+    #: the sea-ice mode's lowest level and open-water fluxes (:func:`.seaice_coupled.step_fields`), else None
+    ice: Any = None
 
     @classmethod
-    def from_pools(cls, pools, n: int) -> "StepInputs":
+    def from_pools(cls, pools, n: int, *, ice: bool = False) -> "StepInputs":
+        import cupy as cp
+
         from woof.hex.mpasphys.ocean_coupled_v842 import _vector
         diag = pools["diag"]
         sfc = {k: _vector(pools, "sfc_input", k, n) for k in ("xland", "xice", "sst", "skintemp")}
         dp = {k: _vector(pools, "diag_physics", k, n) for k in ("hfx", "lh", "qfx", "gsw", "glw", "ust", "t2m")}
         for opt in ("sfc_emiss", "swdown", "raincv", "rainncv", "sr"):
             dp[opt] = _vector(pools, "diag_physics", opt, n, required=False)
+        fields = None
+        if ice:
+            from .seaice_coupled import step_fields
+            fields = step_fields(pools, n, sfc, dp, cp)
         return cls(sfc, dp, diag["uReconstructZonal"][0, :n], diag["uReconstructMeridional"][0, :n],
-                   _vector(pools, "diag", "surface_pressure", n))
+                   _vector(pools, "diag", "surface_pressure", n), fields)
 
 
 class HexAtmosphere:
     """The atmosphere's side of the coupling: its window sums and its export, its import of the ocean's SST."""
 
-    def __init__(self, mapper: CopyMapper):
+    def __init__(self, mapper: CopyMapper, *, ice: bool = False):
         import cupy as cp
+        from .seaice_coupled import ICE_EXPORT_ORDER
         self.mapper = mapper
+        self.ice = bool(ice)
         self.owned = mapper.owned(cp)
-        self.acc = {k: cp.zeros(mapper.n_atmosphere, dtype=np.float64) for k in EXPORT_ORDER}
+        self.order = EXPORT_ORDER + (ICE_EXPORT_ORDER if self.ice else ())
+        self.acc = {k: cp.zeros(mapper.n_atmosphere, dtype=np.float64) for k in self.order}
         self.acc_s = 0.0
         self.steps = 0
         self.last_export = None
@@ -475,7 +493,13 @@ class HexAtmosphere:
         from woof.hex.mpasphys.ocean_coupled_v842 import extract_mpas_step_fluxes
         inc = extract_mpas_step_fluxes(step.sfc, step.dp, step.u_bot, step.v_bot, step.psfc, float(dt), self.owned,
                                        cp, e3sm=True)["e3sm"]
-        for name in EXPORT_ORDER:
+        if self.ice:
+            from .seaice_coupled import override_increments
+            if step.ice is None:
+                _refuse("sea ice", "step", "the sea-ice mode's step has no lowest-level state",
+                        "StepInputs.from_pools(..., ice=True)")
+            override_increments(inc, step.ice, step.sfc, step.dp, float(dt), cp)
+        for name in self.order:
             self.acc[name] += inc[name]
         self.acc_s += float(dt)
         self.steps += 1
@@ -493,6 +517,13 @@ class HexAtmosphere:
             mean = self.mapper.to_ocean(self.acc[name]) / w
             for vector, field in EXPORT_TARGETS[name]:
                 out[vector][:, lists[vector].index(field)] = mean
+        if self.ice:
+            # the sea-ice mode's a2x and xao (:func:`.seaice_coupled.export`): the bands replace the absorbed
+            # shortwave in Faxa_swvdr, the lowest level's temperature replaces t2m in Sa_tbot
+            from .seaice_coupled import ICE_EXPORT_ORDER
+            from .seaice_coupled import export as ice_export
+            means = {k: self.mapper.to_ocean(self.acc[k]) / w for k in ICE_EXPORT_ORDER + ("Faxa_swnet",)}
+            ice_export(out, lists, means)
         # the same means on the atmosphere's own cells, in x2o's names (the books' exchange check)
         mean = {name: self.acc[name] / w for name in EXPORT_ORDER}
         self.last_export = {x: mean[e] for x, e in X2O_FROM_EXPORT.items() if x != "Sa_pslv"}
@@ -517,6 +548,13 @@ class HexAtmosphere:
                     "the coupled ocean must lie on the atmosphere's water: its sst could not be imported there",
                     "an ocean culled with the atmosphere's landmask (python -m woof.hex.mpas_ocean.global_init_v842)")
         return land
+
+    def import_ice(self, fractions_a, lists: dict, sfc_input: dict) -> None:
+        """The sea ice's fraction (``fractions_a``'s ``ifrac``, ``seq_frac_set``'s from ``Si_ifrac``) into the
+        atmosphere's ``xice`` on the coupled cells (user decision D3(a)); the atmosphere's own sea ice takes
+        it from the next step."""
+        ifrac = fractions_a[:, lists["fractions_a"].index("ifrac")]
+        self.mapper.to_atmosphere(ifrac, sfc_input["xice"])
 
     def sea_ice(self, sfc_input: dict) -> int:
         """How many coupled cells hold sea ice (``xice > 0``)."""
@@ -547,6 +585,12 @@ class _Spine:
         return self.run.ocean.ocean_finish(step)
 
     def seaice(self, step: int, x2i):
+        ice = self.run.ice
+        if ice is None:
+            return self.run._i2x, x2i
+        # ice_run_mct: the window's sea ice from the coupler's x2i (no shortwave forecast: every step's)
+        self.run.x2i_sent = x2i
+        self.run._i2x = ice.run_window(x2i, -1.0)
         return self.run._i2x, x2i
 
 
@@ -562,8 +606,12 @@ def _dom(ocean) -> "np.ndarray":
     return np.stack([lat, lon, zeros, area, area, ones, ones], axis=1)
 
 
-def build_interval(ocean):
-    """The coupler's interval for the coupled ocean (flux path B; no sea ice, no land, all ocean)."""
+def build_interval(ocean, ice=None):
+    """The coupler's interval for the coupled ocean (flux path B; no land, all ocean). ``ice``: the coupled
+    sea ice (:class:`.hybrid_seaice.HybridSeaIce`; None: none, every ice switch off). With one, E3SM's
+    prognostic sea-ice switches, its first export as i2x and ``seq_frac_set`` from it, as ``cime_init``
+    sets the fractions after the components' init, then the radiative fractions
+    (:func:`.seaice_coupled.set_radiative_fractions`)."""
     import cupy as cp
 
     from . import flux_atmocn_e3sm, interval_e3sm, seq_frac_e3sm
@@ -574,10 +622,18 @@ def build_interval(ocean):
     for key, row in (("fractions_o", (1.0, 0.0, 1.0, 0.0, 1.0)), ("fractions_i", (1.0, 0.0, 1.0)),
                      ("fractions_a", (1.0, 0.0, 1.0, 0.0, 0.0))):
         values[key][...] = np.asarray(row)
-    switches = interval_e3sm.Switches(ice_prognostic=False, ice_c2_ocn=False, ocn_c2_ice=False, atm_c2_ice=False)
-    return interval_e3sm.CouplerInterval(LISTS, values, n=n, n_a=n, mapper_i2a=seq_frac_e3sm.Mapper("copy"),
-                                         flux=flux_atmocn_e3sm.FluxOptions(), switches=switches,
-                                         flux_path="atmosphere")
+    on = ice is not None
+    switches = interval_e3sm.Switches(ice_prognostic=on, ice_c2_ocn=on, ocn_c2_ice=on, atm_c2_ice=on)
+    if on:
+        values["i2x"] = cp.asnumpy(ice.initial_i2x())
+    interval = interval_e3sm.CouplerInterval(LISTS, values, n=n, n_a=n, mapper_i2a=seq_frac_e3sm.Mapper("copy"),
+                                             flux=flux_atmocn_e3sm.FluxOptions(), switches=switches,
+                                             flux_path="atmosphere")
+    if on:
+        from .seaice_coupled import set_radiative_fractions
+        interval.update_fractions()
+        set_radiative_fractions(interval)
+    return interval
 
 
 class MpasOceanCoupled:
@@ -618,6 +674,19 @@ class MpasOceanCoupled:
         self._runoff_land = None
         #: the atmosphere run's start ('YYYY-MM-DD_hh:mm:ss'; ``register`` sets it), None: not checked
         self.atmosphere_start_time: str | None = None
+        #: the coupled sea ice (X3-a, :mod:`.seaice_coupled`; ``options['sea_ice']``), its start's receipt,
+        #: the last x2i it received; a ThicknessSource for its start (None: the atmosphere's icedepth)
+        sea_ice = self.options.get("sea_ice")
+        if sea_ice not in (None, False, "none", SEA_ICE):
+            _refuse("sea_ice", sea_ice, "the coupled sea ice is MPAS-Seaice v8.4.2 or none", f"{SEA_ICE!r} or none")
+        self.sea_ice_on = sea_ice == SEA_ICE
+        if self.options.get("sea_ice_dt") is not None and not self.sea_ice_on:
+            _refuse("sea_ice_dt", self.options["sea_ice_dt"], "the sea ice's step without the coupled sea ice",
+                    f"sea_ice={SEA_ICE!r}")
+        self.ice = None
+        self.ice_receipt = None
+        self.x2i_sent = None
+        self.ice_thickness = None
 
     # -- the MPAS slot
 
@@ -641,7 +710,7 @@ class MpasOceanCoupled:
         if abs(ratio - round(ratio)) > 1e-9 or ratio < 1:
             _refuse("dt", float(dt), f"the physics step does not divide the coupling window {self.window_s:g} s",
                         "--coupled-ocean-seconds a whole multiple of the physics step")
-        self.atm.accumulate(StepInputs.from_pools(pools, n), dt)
+        self.atm.accumulate(StepInputs.from_pools(pools, n, ice=self.sea_ice_on), dt)
         if self.atm.acc_s >= self.window_s - 1.0e-6:
             self._couple(pools, n)
 
@@ -675,10 +744,20 @@ class MpasOceanCoupled:
                     "cell-to-cell match cannot be checked", "an atmosphere mesh with areaCell")
         self.area_check = self.mapper.check_areas(cp.asnumpy(atm_area[:n]),
                                                   cp.asnumpy(self.ocean.pools["mesh"]["areaCell"]))
-        self.atm = HexAtmosphere(self.mapper)
-        self.interval = build_interval(self.ocean)
+        if self.sea_ice_on and self.ice is None:
+            from .seaice_coupled import build_inputs, build_seaice
+            inputs = build_inputs(pools, self.mapper, n, thickness=self.ice_thickness)
+            dt_ice = self.options.get("sea_ice_dt")
+            self.ice, self.ice_receipt = build_seaice(
+                self.ocean, self.options["init"], inputs, window_s=self.window_s,
+                physics_mode=self.options.get("physics_mode"),
+                start_time=str(self.ocean.configs["config_start_time"]), lists=LISTS,
+                dt=None if dt_ice is None else float(dt_ice))
+        self.atm = HexAtmosphere(self.mapper, ice=self.sea_ice_on)
+        self.interval = build_interval(self.ocean, self.ice)
         self._start_runoff(pools, n)
-        self._i2x = cp.zeros((self.mapper.n_ocean, len(LISTS["i2x"])), dtype=np.float64)
+        self._i2x = (cp.zeros((self.mapper.n_ocean, len(LISTS["i2x"])), dtype=np.float64) if self.ice is None
+                     else cp.array(self.ice.initial_i2x(), copy=True))
         self._started = True
         if self.budgets:
             from . import x1_budgets
@@ -734,6 +813,8 @@ class MpasOceanCoupled:
                 fh.write(json.dumps(book, sort_keys=True) + "\n")
 
     def _check_ice(self, sfc_input) -> None:
+        if self.sea_ice_on:
+            return
         iced = self.atm.sea_ice(sfc_input)
         if iced:
             _refuse("sea ice", f"{iced} coupled cells with xice > 0", "this mode couples no sea ice (X3 couples "
@@ -750,19 +831,45 @@ class MpasOceanCoupled:
         start = x1_budgets.window_state(self.ocean) if self.budgets else None
         self._pending = self.atm.export(LISTS, self.window_s)
         self._route_runoff(pools, n)
+        # what this window's merge reads besides the atmosphere's export (the books' recomputed exchange)
+        merge_in = (None if self.ice is None else
+                    {"i2x": self.interval.vector("i2x").copy(), "fractions": self.interval.vector("fractions_o").copy()})
         run_e3sm.couple_step(self.windows, self.interval, _Spine(self),
                              alarms=run_e3sm.Alarms(ocean=1, seaice=1, startup=False))
         o2x = self.interval.vector("o2x")
         self.land_cells = self.atm.import_o2x(o2x, LISTS, sfc_input)
+        if self.ice is not None:
+            from .seaice_coupled import set_radiative_fractions
+            set_radiative_fractions(self.interval)
+            self.atm.import_ice(self.interval.vector("fractions_a"), LISTS, sfc_input)
         self.windows += 1
         self.ocean_seconds += time.perf_counter() - t0
         if self.budgets:
             cells = (np.arange(self.mapper.n_ocean, dtype=np.int64) if self.mapper.identity
                      else self.mapper.ocean_cells)
+            atm_export = self.atm.last_export
+            if merge_in is not None:
+                # with an ice fraction the merge is not a copy: x2o is held to E3SM's merge recomputed from what
+                # the atmosphere exported, the sea ice's export and the fractions (seaice_coupled.expected_exchange)
+                import cupy as cp
+
+                from .seaice_coupled import expected_exchange
+                from .x1_budgets import ICE_BOOK_FIELDS
+                want = expected_exchange(self.interval._ocn_plan, a2x=self._pending.a2x, i2x=merge_in["i2x"],
+                                         xao=self._pending.xao, r2x=self.interval.vector("r2x_o"),
+                                         fractions=merge_in["fractions"], lists=LISTS,
+                                         flux_epbalfact=self.interval.flux_epbalfact,
+                                         fields=ICE_BOOK_FIELDS)
+                atm_export = {}
+                for name, col in want.items():
+                    full = cp.zeros(self.mapper.n_atmosphere, dtype=np.float64)
+                    full[cp.asarray(cells)] = col
+                    atm_export[name] = full
             book = x1_budgets.window_books(
-                atm_export=self.atm.last_export, atm_cells=cells, x2o=self.x2o_sent, lists=LISTS, ocean=self.ocean,
+                atm_export=atm_export, atm_cells=cells, x2o=self.x2o_sent, lists=LISTS, ocean=self.ocean,
                 start=start, window_s=self.window_s,
-                runoff=None if self.router is None else (self._runoff_land, self.router.area))
+                runoff=None if self.router is None else (self._runoff_land, self.router.area),
+                sea_ice=self.ice is not None)
             book["window"] = self.windows
             # the window's end on the atmosphere's clock; the ocean's own clock runs one window ahead
             # (ocn_init_mct moves it to the coupling alarm at the start, as E3SM's does)
@@ -799,6 +906,8 @@ class MpasOceanCoupled:
                 "ocean": ocean_snapshot(self.ocean), "books": list(self.books),
                 "runoff_prev": None if self._runoff_prev is None else cp.asnumpy(self._runoff_prev),
                 "r2x_o": None if self._r2x_o is None else cp.asnumpy(self._r2x_o),
+                "ice": None if self.ice is None else _ice_snapshot(self.ice),
+                "i2x": cp.asnumpy(self._i2x),
                 "seq_diag": (None if self._tables is None else
                              [cp.asnumpy(t) for t in (self._tables.diag.budg_dataL, self._tables.diag.budg_dataG,
                                                       self._tables.diag.budg_ns)])}
@@ -820,11 +929,19 @@ class MpasOceanCoupled:
         import cupy as cp
 
         from . import interval_e3sm
-        keep = ("init", "coupling_seconds", "physics_mode")
+        keep = ("init", "coupling_seconds", "physics_mode", "sea_ice", "sea_ice_dt")
         if {k: saved["options"].get(k) for k in keep} != {k: self.options.get(k) for k in keep}:
             _refuse("restart", "options", "the checkpoint's ocean start, window or physics mode differs",
                     "the checkpointed run's options")
         ocean_restore(self.ocean, saved["ocean"])
+        if (saved.get("ice") is None) != (self.ice is None):
+            _refuse("restart", "sea ice", "the checkpoint and this run differ in coupling sea ice",
+                    "the checkpointed run's --mpas-ocean-sea-ice")
+        if self.ice is not None:
+            from .seaice_coupled import ice_restore
+            ice_restore(self.ice, saved["ice"])
+        if saved.get("i2x") is not None:
+            self._i2x = cp.asarray(saved["i2x"])
         old = self.interval
         self.interval = interval_e3sm.CouplerInterval(
             LISTS, saved["interval"], n=old.n, n_a=old.n_a, mapper_i2a=old.mapper_i2a, flux=old.flux,
@@ -861,6 +978,7 @@ class MpasOceanCoupled:
                 "mapper": None if self.mapper is None else self.mapper.describe(),
                 "area_check_rel": self.area_check, "land_cells": self.land_cells,
                 "runoff": None if self.router is None else self.router.describe(),
+                "sea_ice": self.ice_receipt,
                 "ocean_seconds": self.ocean_seconds, "setup_seconds": self.setup_seconds,
                 "books_last": ({k: v for k, v in self.books[-1].items() if k != "seq_diag"} if self.books else None),
                 "books_worst": worst, "books_content_gated": sum(b.get("gate") == "content" for b in self.books),

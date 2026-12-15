@@ -1,0 +1,306 @@
+"""The coupled sea ice under the hex atmosphere and MPAS-Ocean (X3-a step 2, stepping stone A), opt-in.
+
+``--ocean-mode mpas-ocean --mpas-ocean-sea-ice mpas-seaice``: v8.4.2's sea ice
+(:class:`.hybrid_seaice.HybridSeaIce`, started by :mod:`.seaice_start` on the coupled ocean's mesh) runs in
+the coupler's sea-ice phase each window, as E3SM's RASM_OPTION1 runs it. The coupler's switches are E3SM's
+with a prognostic sea ice (``ice_c2_ocn``, ``ocn_c2_ice``, ``atm_c2_ice``), so:
+
+- the sea ice imports x2i (``prep_ice_merge``): the atmosphere's lowest-level state and its downward
+  radiation, rain and snow, the ocean's surface; it melts, freezes and grows on the ocean, and its export
+  ``i2x`` (``Fioi_melth``, ``Fioi_meltw``, ``Fioi_salt``, ``Fioi_swpen``, the ice-ocean stress) reaches the
+  ocean through ``prep_ocn_merge``, weighted by the ice fraction; the atmosphere's open-water fluxes are
+  weighted by the open-water fraction (``seq_frac_set`` from ``Si_ifrac``);
+- the atmosphere imports the sea ice's fraction (``Si_ifrac`` -> ``xice``; user decision D3(a)) and keeps
+  its own fluxes over the ice (its own Noah sea ice; the ice's ``Faii_*`` go to the atmosphere in step B).
+
+What the atmosphere's export carries in this mode only (the no-ice mode's words are untouched):
+
+- the lowest model level's height above the surface (``Sa_z = dz/2``), potential temperature
+  (``Sa_ptem``), specific humidity (``Sa_shum = qv / (1 + qv)``) and temperature (``Sa_tbot``) from the MPAS
+  driver's prepared columns (``t_p``, ``th_p``, ``qv_p``, ``dz_p``);
+- the downward shortwave in E3SM's four bands, a fixed split of ``swdown`` (CORE/datm's fractions, user
+  decision D4(a), :data:`SW_SPLIT`), and the open water's albedo in xao's four albedos (the same in each
+  band: ``1 - absorbed / swdown`` of the window's means; 0.06 where no sun), so the merge's ``Foxx_swnet``
+  over open water is the atmosphere's own absorbed shortwave within rounding;
+- over iced cells (``xice >= 0.02``, MPAS's fractional sea-ice threshold) the open water's fluxes: the
+  surface layer's ``hfx_sea``, ``lh_sea``, ``qfx_sea`` (MPAS keeps them under ``config_frac_seaice``) and the
+  longwave the open water emits and reflects at the ocean's SST with the water's emissivity.
+
+The radiative fractions ``ifrad``/``ofrad`` (E3SM's ``seq_flux_ocnalb`` sets them at the atmosphere's
+radiation time; flux path B runs no ``seq_flux_ocnalb``) are the fractions the atmosphere last imported,
+which its radiation then saw: ``ifrad = ifrac``, ``ofrad = ofrac`` after each window's ``update_fractions``.
+That is WOOF's (:data:`DIVERGENCES`).
+
+The books (:func:`expected_exchange`): with an ice fraction the merge is not a copy, so the exchange check
+recomputes E3SM's merge (its order, word for word: one IEEE operation per array operation) from what the
+atmosphere exported, the sea ice's export and the fractions, and holds x2o to it word for word; the ocean's
+salt changes by the sea ice's salt flux.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+#: CORE/datm's split of the downward shortwave into E3SM's four bands (user decision D4(a), 2026-12-15)
+SW_SPLIT = (("Faxa_swvdr", 0.28), ("Faxa_swndr", 0.31), ("Faxa_swvdf", 0.24), ("Faxa_swndf", 0.17))
+#: xao's open-water albedos (all four set to the one open-water albedo)
+XAO_ALBEDOS = ("So_avsdr", "So_anidr", "So_avsdf", "So_anidf")
+#: MPAS's fractional sea-ice threshold (config_frac_seaice: xice below it is open water)
+XICE_THRESHOLD = 0.02
+#: the extra step sums this mode accumulates, in this order, after :data:`.hex_atmosphere.EXPORT_ORDER`
+ICE_EXPORT_ORDER = ("Sa_z", "Sa_ptem", "Sa_shum", "Sa_tbot_level", "Faxa_swdn")
+#: the MPAS driver's prepared arrays the export reads (profiles k, i; surface i)
+PREPARED_PROFILES = ("t_p", "th_p", "qv_p", "dz_p")
+PREPARED_SURFACE = ("hfx_sea", "lh_sea", "qfx_sea")
+#: the door's value
+SEA_ICE = "mpas-seaice"
+#: WOOF's choices where E3SM's coupler has none or flux path B leaves one out
+DIVERGENCES = (
+    "the downward shortwave's four bands are a fixed split of swdown (CORE/datm's 0.28/0.31/0.24/0.17; "
+    "RRTMG gives no visible/near-infrared split); xao's albedos are the open water's own",
+    "ifrad/ofrad are the fractions the atmosphere last imported (flux path B runs no seq_flux_ocnalb)",
+    "the atmosphere keeps its own fluxes over the ice (stepping stone A); the ice's Faii_* are not merged",
+    "the sea ice runs BL99 thermodynamics without melt ponds (v8.4.2's mushy layer and ponds are not ported)",
+)
+
+
+def _flat(xp, x):
+    return xp.asarray(x, dtype=xp.float64).reshape(-1)
+
+
+def step_fields(pools, n: int, sfc: dict, dp: dict, xp) -> dict:
+    """One step's ice-mode inputs on the atmosphere's cells (float64): the lowest level's state and the
+    open-water surface fluxes (``pools['prepared']``: the MPAS driver's prepared arrays, ``[k, i]``/``[i]``)."""
+    prepared = pools["prepared"]
+    lev = {k: _flat(xp, prepared[k][0, :n]) for k in PREPARED_PROFILES}
+    out = {"Sa_z": 0.5 * lev["dz_p"], "Sa_ptem": lev["th_p"], "Sa_shum": lev["qv_p"] / (1.0 + lev["qv_p"]),
+           "Sa_tbot_level": lev["t_p"]}
+    for k in PREPARED_SURFACE:
+        out[k] = _flat(xp, prepared[k][:n])
+    return out
+
+
+def override_increments(inc: dict, ice: dict, sfc: dict, dp: dict, dt: float, xp) -> None:
+    """Replace the step's xao increments over iced cells by the open water's (``inc`` the extract's
+    ``e3sm`` dict, each field times ``dt``) and add this mode's own sums."""
+    from woof.hex.mpasphys.ocean_coupled_v842 import SIGMA, WATER_ALBEDO, WATER_EMISSIVITY
+    del WATER_ALBEDO
+    dt = float(dt)
+    iced = xp.clip(_flat(xp, sfc["xice"]), 0.0, 1.0) >= XICE_THRESHOLD
+    sst = xp.maximum(_flat(xp, sfc["sst"]), 268.0)
+    glw = _flat(xp, dp["glw"])
+    sst2 = sst * sst
+    lwup_open = -(WATER_EMISSIVITY * SIGMA * (sst2 * sst2) + (1.0 - WATER_EMISSIVITY) * glw) * dt
+    inc["Faox_lwup"] = xp.where(iced, lwup_open, inc["Faox_lwup"])
+    inc["Faox_sen"] = xp.where(iced, -ice["hfx_sea"] * dt, inc["Faox_sen"])
+    inc["Faox_lat"] = xp.where(iced, -ice["lh_sea"] * dt, inc["Faox_lat"])
+    inc["Faox_evap"] = xp.where(iced, -ice["qfx_sea"] * dt, inc["Faox_evap"])
+    for k in ("Sa_z", "Sa_ptem", "Sa_shum", "Sa_tbot_level"):
+        inc[k] = ice[k] * dt
+    swdown = dp.get("swdown")
+    if swdown is None:
+        raise ValueError("the coupled sea ice needs the radiation's swdown (the incoming shortwave it splits "
+                         "into E3SM's four bands); this step's diagnostics carry none")
+    inc["Faxa_swdn"] = xp.maximum(_flat(xp, swdown), 0.0) * dt
+
+
+def export(out: dict, lists: dict, means: dict) -> None:
+    """This mode's a2x and xao on the ocean's cells from the window's means (ocean cells): the bands, the
+    lowest level, the open-water albedos."""
+    import cupy as cp
+    from woof.hex.mpasphys.ocean_coupled_v842 import WATER_ALBEDO
+    a2x, xao = out["a2x"], out["xao"]
+    a = lists["a2x"].index
+    swdn = means["Faxa_swdn"]
+    for name, frac in SW_SPLIT:
+        a2x[:, a(name)] = swdn * frac
+    for name, src in (("Sa_z", "Sa_z"), ("Sa_ptem", "Sa_ptem"), ("Sa_shum", "Sa_shum"), ("Sa_tbot", "Sa_tbot_level")):
+        a2x[:, a(name)] = means[src]
+    sun = swdn > 0.0
+    albedo = cp.where(sun, 1.0 - means["Faxa_swnet"] / cp.where(sun, swdn, 1.0), WATER_ALBEDO)
+    for name in XAO_ALBEDOS:
+        xao[:, lists["xao"].index(name)] = albedo
+
+
+def build_inputs(atm_pools, mapper, n: int, thickness=None):
+    """The sea ice's start (:class:`.seaice_start.SeaIceStartInputs`) from the atmosphere's pools on the
+    ocean's cells: ``xice``, ``t2m``, the snow over the ice (``snowh``), the init's ``icedepth`` where the
+    atmosphere's pools carry one (else :data:`.seaice_start.DEFAULT_THICKNESS`), or ``thickness`` (a
+    :class:`.seaice_start.ThicknessSource`, e.g. an observed product's)."""
+    import cupy as cp
+    from woof.hex.mpasphys.ocean_coupled_v842 import _vector
+
+    from . import seaice_start
+    host = lambda x: cp.asnumpy(mapper.to_ocean(cp.asarray(x, dtype=np.float64)))  # noqa: E731
+    frac = host(_vector(atm_pools, "sfc_input", "xice", n))
+    t2m = host(_vector(atm_pools, "diag_physics", "t2m", n))
+    snowh = _vector(atm_pools, "sfc_input", "snowh", n, required=False)
+    if thickness is None:
+        depth = _vector(atm_pools, "sfc_input", "icedepth", n, required=False)
+        if depth is None:
+            depth = _vector(atm_pools, "diag_physics", "icedepth", n, required=False)
+        thickness = seaice_start.ThicknessSource(given=None if depth is None else host(depth))
+    return seaice_start.SeaIceStartInputs(fraction=frac, air_temperature=t2m,
+                                          snow_depth=None if snowh is None else host(snowh), thickness=thickness)
+
+
+def build_seaice(ocean, ocean_init, inputs, *, window_s: float, physics_mode: str | None, start_time: str,
+                 lists: dict, dt: float | None = None, overrides: dict | None = None):
+    """The coupled sea ice: pools on the ocean init's mesh, the named start at the ocean's surface, then
+    ``ice_init_mct`` (:class:`.hybrid_seaice.HybridSeaIce`). Returns ``(ice, receipt)``."""
+    import cupy as cp
+
+    from woof import quirk_corrections as qc
+
+    from . import seaice_start
+    from .hybrid_seaice import HybridSeaIce
+    step = float(dt) if dt else float(window_s)
+    configs = seaice_start.seaice_configs(start_time=start_time, dt=step, overrides=overrides)
+    if physics_mode is not None:
+        configs[qc.MODE_KEY] = str(physics_mode)
+    pools = seaice_start.build_pools(ocean_init, configs)
+    o2x = cp.asnumpy(ocean.initial_o2x())
+    sst_c = o2x[:, lists["o2x"].index("So_t")] - 273.15
+    sss = o2x[:, lists["o2x"].index("So_s")]
+    receipt = seaice_start.initialize(pools, configs, inputs, sst=sst_c, sss=sss)
+    libm = "correctly-rounded" if qc.all_on(configs) else "host"
+    ice = HybridSeaIce(pools=pools, configs=configs, x2i_fields=lists["x2i"], i2x_fields=lists["i2x"],
+                       ice_cpl_dt=int(round(window_s)), sphere_radius=float(configs["mesh:sphere_radius"]),
+                       metric_libm=libm)
+    receipt.update({"dt": step, "metric_libm": libm, "thermodynamics": configs["config_thermodynamics_type"]})
+    return ice, receipt
+
+
+def set_radiative_fractions(interval) -> None:
+    """``ifrad = ifrac``, ``ofrad = ofrac`` in ``fractions_o`` (module docstring)."""
+    fo = interval.vector("fractions_o")
+    names = interval.lists["fractions_o"]
+    fo[:, names.index("ifrad")] = fo[:, names.index("ifrac")]
+    fo[:, names.index("ofrad")] = fo[:, names.index("ofrac")]
+
+
+def ice_snapshot(ice) -> dict:
+    """The coupled sea ice's whole state on the host, word for word (a restart's sea ice;
+    :func:`.hex_atmosphere.ocean_snapshot`'s pattern)."""
+    import cupy as cp
+    pools = {}
+    for pool, fields in ice.pools.items():
+        if not isinstance(fields, dict):
+            continue
+        out = {}
+        for name, value in fields.items():
+            if value is None or isinstance(value, (str, int, float, np.integer, np.floating, bool)):
+                out[name] = value
+            elif isinstance(value, np.ndarray):
+                out[name] = value.copy()
+            elif isinstance(value, cp.ndarray):
+                out[name] = cp.asnumpy(value)
+        pools[pool] = out
+    c = ice.clock
+    return {"pools": pools, "clock": (int(c.start), int(c.now), int(c.step), str(c.calendar)),
+            "first": bool(ice.first), "windows": int(ice.windows), "i2x": cp.asnumpy(ice._i2x)}
+
+
+def ice_restore(ice, saved: dict) -> None:
+    """Put an :func:`ice_snapshot` back, in place. Everything is checked before anything is written, so a
+    refused restore leaves the run as it was."""
+    import cupy as cp
+    start, now, step, calendar = saved["clock"]
+    if (int(ice.clock.start), int(ice.clock.step), str(ice.clock.calendar)) != (start, step, calendar):
+        raise ValueError("sea-ice restart: the clock's start, step or calendar differs from this run's")
+    for pool, fields in saved["pools"].items():
+        if pool not in ice.pools:
+            raise ValueError(f"sea-ice restart: the checkpoint has pool {pool!r}, this run's sea ice has none")
+        live = ice.pools[pool]
+        for name, value in fields.items():
+            cur = live.get(name)
+            if isinstance(value, np.ndarray) != isinstance(cur, (np.ndarray, cp.ndarray)):
+                raise ValueError(f"sea-ice restart: {pool}/{name} is an array in one of the checkpoint and the "
+                                 "run and not in the other")
+            if isinstance(value, np.ndarray) and (cur.shape != value.shape or cur.dtype != value.dtype):
+                raise ValueError(f"sea-ice restart: {pool}/{name} is {value.shape} {value.dtype}, the run's "
+                                 f"{cur.shape} {cur.dtype}")
+    for pool, fields in saved["pools"].items():
+        live = ice.pools[pool]
+        for name, value in fields.items():
+            cur = live.get(name)
+            if isinstance(cur, cp.ndarray) and isinstance(value, np.ndarray):
+                cur[...] = cp.asarray(value)
+            elif isinstance(cur, np.ndarray) and isinstance(value, np.ndarray):
+                cur[...] = value
+            else:
+                live[name] = value
+    ice.clock.now = int(now)
+    ice.first = bool(saved["first"])
+    ice.windows = int(saved["windows"])
+    ice._i2x_vector[...] = cp.asarray(saved["i2x"])
+    ice._i2x = cp.array(ice._i2x_vector, copy=True)
+
+
+# ---------------------------------------------------------------------------------------------- the books
+
+
+def _fractions(fr, names, ki: str, ko: str):
+    """``pom_fractions``: the pair normalised by its sum where the sum is nonzero."""
+    import cupy as cp
+    i = fr[:, names.index(ki)].copy()
+    a = fr[:, names.index(ko)].copy()
+    s = i + a
+    nz = s != 0.0
+    safe = cp.where(nz, s, 1.0)
+    return cp.where(nz, i / safe, i), cp.where(nz, a / safe, a)
+
+
+def expected_exchange(plan, *, a2x, i2x, xao, r2x, fractions, lists: dict, flux_epbalfact: float,
+                      fields) -> dict:
+    """``prep_ocn_merge``'s x2o for ``fields`` (each one of E3SM's merge's explicit fields or its generic
+    merge), in the kernel's order (``prep_ocn_merge_e3sm.cu``), one IEEE operation per array operation (no
+    contraction), from the vectors the merge read. Returns field -> (n,) float64."""
+    import cupy as cp
+    fo = lists["fractions_o"]
+    ifrac, afrac = _fractions(fractions, fo, "ifrac", "ofrac")
+    ifracr, afracr = _fractions(fractions, fo, "ifrad", "ofrad")
+    del ifracr
+    A, I, X = (lambda name, v=v, names=lists[k]: v[:, names.index(name)]
+               for k, v in (("a2x", a2x), ("i2x", i2x), ("xao", xao)))
+    x2o = tuple(lists["x2o"])
+    sources = {0: a2x, 1: i2x, 2: r2x, 4: xao}
+    out = {}
+    eb = np.float64(flux_epbalfact)
+    for field in fields:
+        if field == "Foxx_swnet":
+            v1 = A("Faxa_swvdr") * (1.0 - X("So_avsdr"))
+            v2 = A("Faxa_swvdf") * (1.0 - X("So_avsdf"))
+            fswabsv = v1 + v2
+            i1 = A("Faxa_swndr") * (1.0 - X("So_anidr"))
+            i2 = A("Faxa_swndf") * (1.0 - X("So_anidf"))
+            fswabsi = i1 + i2
+            t = (fswabsv + fswabsi) * afracr
+            out[field] = t + I("Fioi_swpen") * ifrac
+            continue
+        if field in ("Faxa_snow", "Faxa_rain"):
+            stem = field[len("Faxa_"):]
+            c = A(f"Faxa_{stem}c") * afrac
+            l = A(f"Faxa_{stem}l") * afrac  # noqa: E741
+            out[field] = (c + l) * eb
+            continue
+        ko = x2o.index(field)
+        o = cp.zeros(a2x.shape[0], dtype=np.float64)
+        for code, k, to in plan.copies:
+            if to == ko:
+                if code not in sources:
+                    raise ValueError(f"expected_exchange: {field} is copied from source {code}, which the books "
+                                     "do not carry (a2x, i2x, r2x, xao)")
+                o = sources[code][:, k].copy()
+        for indx, merge, src in ((plan.iindx, plan.imerge, i2x), (plan.aindx, plan.amerge, a2x),
+                                 (plan.xindx, plan.xmerge, xao)):
+            if indx[ko] >= 0:
+                w = ifrac if src is i2x else afrac
+                term = src[:, indx[ko]] * w
+                o = o + term if merge[ko] else term
+        out[field] = o
+    return out
+
+
+__all__ = ["DIVERGENCES", "ICE_EXPORT_ORDER", "SEA_ICE", "SW_SPLIT", "XICE_THRESHOLD", "build_inputs",
+           "build_seaice", "expected_exchange", "export", "ice_restore", "ice_snapshot", "override_increments",
+           "set_radiative_fractions", "step_fields"]

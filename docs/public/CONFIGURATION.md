@@ -1857,6 +1857,15 @@ WPS geography and preparation command.
   - `--coupled-ocean-seconds S`: the window, default 1800. The atmosphere dt and the ocean's
     `config_dt` must divide it.
   - `--coupled-ocean-books FILE.jsonl`
+  - `--mpas-ocean-sea-ice none|mpas-seaice` (X3-a, experimental): with `mpas-seaice`, MPAS-Seaice v8.4.2
+    runs under E3SM's cap on the ocean's mesh, coupled each window. It starts from the atmosphere's `xice`,
+    with `icedepth` where the atmosphere has one, else 1 m (north) / 0.5 m (south), and `snowh` over the
+    ice. The configuration is BL99 thermodynamics with no melt ponds. The atmosphere imports the ice
+    fraction into `xice` and keeps its own fluxes over the ice. The coupled ocean init must keep the iced
+    water (`global_init_v842 --keep-sea-ice`). The sea ice's delta-Eddington shortwave needs
+    `WOOF_GLIBC239_LIBM64=1`; without it the run is refused by name. The default `none` refuses an iced
+    start, as before.
+  - `--mpas-ocean-sea-ice-dt S`: the sea ice's step, default the window. It must divide the window.
 - The ocean always sets `config_use_bulk_wind_stress`, `config_use_bulk_thickness_flux`,
   `config_use_activeTracers_surface_bulk_forcing`, `config_sw_absorption_type='jerlov'` and
   `config_calendar_type='gregorian'`. A namelist naming other values for these is refused.
@@ -1866,7 +1875,7 @@ WPS geography and preparation command.
   whose init `simulationStartTime` or `config_start_time` differs from the atmosphere run's start.
 - `--coupled-ocean-books FILE.jsonl` holds one run's windows: a fresh run empties it, a restart rewrites it
   with the restored windows.
-- Refused by name with this mode: `--coupled-ocean-sea-ice`, the other `--coupled-ocean-*` options, and
+- Refused by name with this mode: `--coupled-ocean-sea-ice` (use `--mpas-ocean-sea-ice`), the other `--coupled-ocean-*` options, and
   the `--mpas-ocean-*` options without the mode.
 - `WOOF_GLIBC239_LIBM64=1` (LGPL glibc 2.39 binary64 sin/cos/asin, opt-in, never in wheels): for MPAS-Ocean r8 on a
   sphere it is needed only in exact mode (word-exact parity); exact mode without it is refused by name. Corrected
@@ -1878,7 +1887,9 @@ WPS geography and preparation command.
 - The Ian case arm: `components/hex/tools/run_coupled_ocean_case.py --mode mpas-ocean --mpas-ocean-init
   --mpas-ocean-namelist [--coupled-ocean-seconds]`.
 - Per-window conservation gate (in each window's book): exchange exact; heat and volume within 1e-12 of the
-  change or 1e-15 of the content; salt within 1e-12 of the content.
+  change or 1e-15 of the content; salt within 1e-12 of the content. With sea ice, the exchange is held
+  word for word to E3SM's merge recomputed from the atmosphere's export, the ice's export and the
+  fractions. The ice's `Fioi_melth`, `Fioi_meltw` and `Fioi_salt` are part of the ocean's imports.
 
 ## Terrain smoothing (`[[domain]] static`)
 
