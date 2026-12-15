@@ -88,12 +88,15 @@ already reads.
     3, 6, 8 gpc for FM1–13. Scott & Burgan numbers take the level of their family: GR 1–2, GS 3, SH 4,
     TU 4, TL 2, SB 6. Set `required_gpc` to override. At full coverage the node becomes a barrier that
     breaches above `hold_intensity_kw_m` (default 1730 kW/m, Andrews & Rothermel's limit for retardant
-    aircraft), by the same rule as the lines. The barrier does not wear off: long-term retardant works by
-    its salts and stays effective after its water dries.
+    aircraft), by the same rule as the lines; a breached node spreads again at its unretarded rate. The
+    barrier does not wear off: long-term retardant works by its salts and stays effective after its water
+    dries.
   * **Water, foam and gel** add fuel moisture `dfmc = interception × 0.4074 C / FGIP`. Here 0.4074 kg/m² is
     one gpc of water and FGIP is WRF's surface fuel load. The added moisture is capped at 2.0 (200 % of dry
     mass) and dries as `exp(-t/lifetime_s)`. WRF's fuel parameters are recomputed at the wetted moisture
-    every 60 s of model time. Spread is damped through WRF's own moisture function and stops above the
+    every 60 s of model time, and at once whenever the model refreshes its own fuel parameters (the
+    fuel-moisture model, a fuel treatment). Overlapping drops add their moisture; the node then dries at the
+    lifetime of the latest drop. Spread is damped through WRF's own moisture function and stops above the
     fuel's extinction moisture. The heat release at the current moisture puts more latent heat into the
     atmosphere. The default lifetimes are assumptions, so set them per drop:
     * water: 3600 s, WRF's 1-h fuel time lag;

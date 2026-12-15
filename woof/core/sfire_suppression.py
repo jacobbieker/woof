@@ -474,6 +474,7 @@ class SuppressionState:
         self.treatments_applied = list(self.treatments_applied) or [False] * len(self.plan.treatments)
         self.drops_applied = list(self.drops_applied) or [False] * len(self.plan.drops)
         self._moist = None          # (base r_0 array, effective parameter dict) of the last moisture refresh
+        self._restored_r_0 = None   # the restored r_0 array until the first refresh after a restart
         self._decay_time = None
         floor = MIN_HALF_WIDTH_CELLS * max(self.dx, self.dy)
         self.ignitions = tuple(ign for line in self.plan.lines if line.burnout
@@ -601,7 +602,9 @@ class SuppressionState:
         zero = cp.float32(0)
         r_0, ischap = fp["r_0"], fp["ischap"]
         if retardant:
-            r_0 = r_0 * d["supp_ros_factor"]
+            # A breached full-coverage retardant node spreads again at its unretarded rate.
+            factor = d["supp_ros_factor"]
+            r_0 = r_0 * cp.where((d["supp_breach_t"] >= 0) & (factor <= 0), cp.float32(1), factor)
         blocked = (d["supp_barrier"] > 0) & (d["supp_breach_t"] < 0)
         return {**fp, "r_0": cp.where(blocked, zero, r_0), "ischap": cp.where(blocked, zero, ischap)}
 
@@ -612,8 +615,11 @@ class SuppressionState:
         from woof.core.sfire_core import _cupy
         cp = _cupy()
         t = float(ts)
+        # The model replaced its parameters (fuel-moisture refresh, treatment) since the last overlay:
+        # compared by array identity, against the restored array on the first step after a restart.
+        base = self._moist[0] if self._moist is not None else self._restored_r_0
+        stale = base is not None and base is not d["r_0"]
         resumed = self._moist is None and math.isfinite(self.moisture_time)
-        stale = self._moist is not None and self._moist[0] is not d["r_0"]
         if resumed and not stale and t - self.moisture_time < MOISTURE_REFRESH_S:
             # A restart rebuilds the parameters of the last refresh from the moisture it used.
             moisture = d["supp_fmc_ref"]
@@ -628,6 +634,7 @@ class SuppressionState:
         # Only the fuel parameters: winds and the level set come from the live state every step.
         params.pop("fmc_g", None)
         self._moist = (d["r_0"], params)
+        self._restored_r_0 = None
         return params
 
     @staticmethod
@@ -680,7 +687,9 @@ class SuppressionState:
             if not isinstance(metadata.get(key), list) or len(metadata[key]) != len(items):
                 raise ValueError(f"SFIRE restart suppression {key} does not match the plan")
 
-    def restore(self, metadata: Mapping) -> None:
+    def restore(self, metadata: Mapping, d: Mapping | None = None) -> None:
+        """Restore from restart metadata; ``d`` is the restored fire data (its ``r_0`` anchors the
+        check for a parameter refresh on the first step after the restart)."""
         self.validate(metadata)
         self.lines_active = [bool(v) for v in metadata["lines_active"]]
         self.treatments_applied = [bool(v) for v in metadata["treatments_applied"]]
@@ -688,6 +697,7 @@ class SuppressionState:
         mt = metadata.get("moisture_time")
         self.moisture_time = -math.inf if mt is None else float(mt)
         self._moist = None
+        self._restored_r_0 = None if d is None else d.get("r_0")
 
     def summary(self, d) -> dict:
         """Host summary (reads the device): blocked and breached node counts per active line set."""

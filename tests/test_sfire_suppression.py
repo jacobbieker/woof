@@ -302,6 +302,14 @@ def test_full_coverage_retardant_holds_a_grass_head_fire(baseline):
 
 
 @requires_gpu
+def test_breached_full_retardant_lets_the_fire_through(baseline):
+    # A 100 kW/m hold limit is under the ~346 kW/m head fire: the barrier breaches and spread resumes.
+    state, lfn, _ = _run(_drop(agent="retardant", coverage_gpc=4.0, hold_intensity_kw_m=100.0))
+    assert state.suppression.summary(state.data)["breached_nodes"] > 0
+    assert (lfn < 0)[:, _x() > LINE_X + 300].any()
+
+
+@requires_gpu
 def test_partial_retardant_slows_but_does_not_stop(baseline):
     # 1.5 of 3 gpc halves the spread rate inside the drop.
     _, lfn, _ = _run(_drop(agent="retardant", coverage_gpc=1.5))
@@ -344,5 +352,33 @@ def test_restart_continues_a_drying_drop_exactly():
         whole.advance(DT, *wind)
         resumed.advance(DT, *wind)
     for name in ("lfn", "tign", "supp_dfmc", "fgrnhfx", "fgrnqfx"):
+        a, b = (np.asarray(s.data[name].get()) for s in (whole, resumed))
+        assert np.array_equal(a.view(np.uint32), b.view(np.uint32)), name
+
+
+@requires_gpu
+def test_restart_matches_when_the_model_refreshes_its_parameters_on_the_first_step():
+    # The model's own fuel parameters change (new fmc_g) on the first step after the restart, inside the
+    # 60 s overlay interval: both runs must refresh the wetted parameters at that step.
+    import cupy as cp
+    from woof.core.sfire import FireState
+    plan = _drop(agent="water", coverage_gpc=1.0, lifetime_s=600.0)
+    whole, wind = _fire(plan)
+    half, _ = _fire(plan)
+    split = 181
+    for _ in range(split):
+        whole.advance(DT, *wind)
+        half.advance(DT, *wind)
+    meta = half.metadata()
+    resumed = FireState.from_restart(half.arrays(), meta)
+    resumed.attach_suppression(plan)
+    resumed.suppression.restore(meta["suppression"], resumed.data)
+    drier = cp.full(whole.shape, 0.04, cp.float32)
+    whole.advance(DT, *wind, fmc_g=drier)
+    resumed.advance(DT, *wind, fmc_g=drier)
+    for _ in range(STEPS - split - 1):
+        whole.advance(DT, *wind)
+        resumed.advance(DT, *wind)
+    for name in ("lfn", "tign", "supp_fmc_ref", "fgrnhfx"):
         a, b = (np.asarray(s.data[name].get()) for s in (whole, resumed))
         assert np.array_equal(a.view(np.uint32), b.view(np.uint32)), name

@@ -478,7 +478,7 @@ class FireCoupler:
         if suppression is not None:
             if "suppression" not in metadata["grid"]:
                 raise ValueError("SFIRE restart carries no suppression state but fire_suppression is configured")
-            suppression.restore(metadata["grid"]["suppression"])
+            suppression.restore(metadata["grid"]["suppression"], self.grid.data)
             self.grid.suppression = suppression
         elif "suppression" in metadata["grid"]:
             raise ValueError("SFIRE restart carries suppression state but no fire_suppression is configured")
