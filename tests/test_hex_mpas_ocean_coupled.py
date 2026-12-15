@@ -9,7 +9,8 @@ slot reads, made each step from the SST the ocean last published (so the couplin
   salt to 1e-12 of the content, over six windows;
 - the run's words (the ocean's state and export, the atmosphere's SST) are one digest on every backend (host,
   CUDA, Metal), pinned for the pinned mesh;
-- a restart (the atmosphere's sums and the ocean's whole state) continues word for word;
+- a restart (the atmosphere's sums and the ocean's whole state) continues word for word, at a window's end and
+  half-way through a window, restored before the run's start and into a started run, books and E3SM's tables too;
 - refused by name: sea ice, frazil, a physics step that does not divide the window;
 - nothing on the default path imports the mode.
 
@@ -214,6 +215,46 @@ def test_a_restart_continues_word_for_word(aqua):
     _run(again, atm2, 3 * per)
     assert again.windows == WINDOWS
     assert _digest(again, atm2) == straight
+    assert again.books == run.books   # E3SM's table text included (a restore before the start restores them)
+
+
+def _saved_atmosphere(atm):
+    return ({k: {n: v.copy() if hasattr(v, "copy") else v for n, v in pool.items()} for k, pool in atm.pools.items()},
+            atm.k)
+
+
+@pytest.mark.parametrize("restore", ["before_start", "after_start"])
+def test_a_mid_window_restart_continues_word_for_word(aqua, restore):
+    """A checkpoint half-way through a coupling window (the atmosphere's sums part-filled) continues word for word,
+    restored both into a run that has not stepped yet (the restore waits for the start) and into one that has
+    (the restore replaces its started state): the ocean, the coupler's vectors, the SST and every book."""
+    import pickle
+    _, init = aqua
+    per = int(WINDOW_S / ATM_DT)
+    half = per // 2
+    run, atm = _coupled(init)
+    _run(run, atm, 3 * per + half)
+    assert run.windows == 3 and run.atm.acc_s == half * ATM_DT
+    saved = pickle.loads(pickle.dumps(run.restart_state()))
+    pools, k = _saved_atmosphere(atm)
+    _run(run, atm, 3 * per - half)
+    assert run.windows == WINDOWS
+    straight, straight_books = _digest(run, atm), list(run.books)
+    straight_tables = [t.copy() for t in run._tables.diag.tables()]
+
+    again, atm2 = _coupled(init)
+    if restore == "after_start":
+        # a started run (its own first steps taken, part of a window summed) takes the checkpoint over
+        _run(again, atm2, half + 1)
+        assert again._started and again.atm.acc_s > 0.0
+    atm2.pools, atm2.k = pools, k
+    again.restore_state(saved)
+    _run(again, atm2, 3 * per - half)
+    assert again.windows == WINDOWS
+    assert _digest(again, atm2) == straight
+    assert again.books == straight_books   # E3SM's table text included
+    for live, want in zip(again._tables.diag.tables(), straight_tables):
+        assert np.array_equal(live, want, equal_nan=True)
 
 
 def test_sea_ice_is_refused_by_name(aqua):
