@@ -3025,7 +3025,6 @@ physics runs every member on the GFS ensemble's physics
 not fit a 48 GB card, so there it comes from batches made elsewhere
 ([docs/public/EARTH2.md](EARTH2.md#ml-members-in-a-hex-regional-ensemble)).
 
-
 ### Earth-2 models on Earth2Studio 1.0
 
 The managed Earth2Studio environment behind `woof earth2` and the
