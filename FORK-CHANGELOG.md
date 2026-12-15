@@ -31,6 +31,26 @@ releases and is kept as upstream wrote it.
   (`st`, `stl2-4`, `swvl1-4`), and its 00/12Z ladder stops at 240 h before the 2024-11-12 06Z run. Cycles from
   2024-02-28 12Z to 2024-12-02 used to refuse at the first lead after 0 h, for want of `z` (and their 0 h file had
   no soil or terrain); they now build. From 2024-12-03 the row reads the same records as before.
+- Mapped GRIB engine on macOS: it now measures available host memory (`host_statistics64`, free plus inactive pages) and
+  its own resident memory (`task_info`), so GRIB objects over 64 MiB (gfs 0.25 pgrb2) are no longer refused on a Mac.
+  Linux and Windows probes are unchanged.
+- Earth-2: a Metal host uses a HealDA v2 analysis made on a CUDA host. Hex's own generation directory
+  (`WORK_DIR/init/generation`) now reads a copied generation from where it lies, as `woof fetch --reuse-fetch`
+  already does, with every frame still checked against its recorded SHA-256. Hex refuses a reused generation that
+  was cropped with `--area`. No default changes: a generation read where it was made is read as before.
+- WOOF-RDA anywhere A7: `woof rda build-glm --t0 ... --area ...` writes the 4dvar lightning term's flash extent
+  density file (`goes<N>_glm_fed_<t0>.npz`, 10 km cells, 5-minute bins, MTG LI's schema) from GOES-East or
+  GOES-West GLM L2 LCFA flashes in `bkr/geo` (`goes16-19_l2_points`, groups `glm_lcfa*`), the GLM nearest
+  nadir with files in the window first; GOES-19/16 East and 18/17 West by date. The any-area recipes read it
+  when the directory has no MTG LI file (MTG LI still wins where both exist); upstream's CONUS recipes read it
+  as before. No GLM in view is refused by name (MTG LI, polar, or FY-4 LMI with no store over east Asia), and
+  `woof rda coverage` names `build-glm` for GLM areas (GLM's 66.9 degree field-of-view limit) and lists FY-4
+  LMI as seen but without a store. GLM's point stores are an exception, for GLM only, to the rule that GOES
+  data comes from `bkr/geo/virtualized/` (it has no GLM product). DEFAULT CHANGES: (1) `woof rda coverage`
+  judges GLM by its 66.9 degree view-zenith limit (GLM's field of view) instead of the imagers' 65 degree
+  limb, so GLM rows at 65-66.9 degrees now read seen; (2) the any-area recipes (`mtg_li_lightning: true`) now read a
+  `goes*_glm_*.npz` in `--aux-obs-dir` when there is no MTG LI file (before, it was ignored). Runs without a
+  GLM file are unchanged.
 - WOOF-RDA anywhere, A4: radio occultation and PrepBUFR for the 4dvar engine (opt-in; no default result
   changes). `woof rda run --engine 4dvar --area ... --radio-occultation` takes the new any-area recipes
   `4dvar_area_ifs_2026-12-14.yaml` and `4dvar_area_spherical_ifs_2026-12-14.yaml`, which assimilate GNSS

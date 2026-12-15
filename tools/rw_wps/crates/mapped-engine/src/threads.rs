@@ -110,6 +110,7 @@ pub fn threads() -> usize {
 /// room is the limit less what EVERY process in the group already holds
 /// (its usage less the inactive page cache the kernel reclaims first).
 /// Windows: the physical memory `GlobalMemoryStatusEx` reports available.
+/// macOS: free plus inactive pages from `host_statistics64`.
 ///
 /// Named breakages the walk prevents:
 /// - only `/sys/fs/cgroup/memory.max` was read, which is the process's
@@ -178,7 +179,33 @@ fn available_memory_impl() -> Option<u64> {
     if ok == 0 { None } else { Some(status.ullAvailPhys) }
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+fn available_memory_impl() -> Option<u64> {
+    // SAFETY: vm_statistics64 is plain data, zeroed; the call writes at most
+    // `count` natural_t words into it and `count` starts at its own size.
+    let mut stats: libc::vm_statistics64 = unsafe { std::mem::zeroed() };
+    let mut count = libc::HOST_VM_INFO64_COUNT;
+    let status = unsafe {
+        libc::host_statistics64(
+            libc::mach_host_self(), libc::HOST_VM_INFO64,
+            &mut stats as *mut libc::vm_statistics64 as libc::host_info64_t, &mut count)
+    };
+    if status != libc::KERN_SUCCESS { return None; }
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    if page <= 0 { return None; }
+    Some(macos_available_bytes(
+        u64::from(stats.free_count), u64::from(stats.inactive_count), page as u64))
+}
+
+/// macOS available memory: free pages (which include speculative ones) plus the
+/// inactive pages the kernel reclaims before it swaps.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn macos_available_bytes(free: u64, inactive: u64, page: u64) -> u64 {
+    free.saturating_add(inactive).saturating_mul(page)
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 fn available_memory_impl() -> Option<u64> {
     None
 }
@@ -239,7 +266,27 @@ fn process_memory() -> Option<(u64, u64)> {
     Some((resident, resident.max(counters.PagefileUsage as u64)))
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+#[allow(deprecated)]
+fn process_memory() -> Option<(u64, u64)> {
+    // SAFETY: mach_task_basic_info is plain data, zeroed; task_info writes at
+    // most `count` words into it for the current task.
+    let mut info: libc::mach_task_basic_info = unsafe { std::mem::zeroed() };
+    let mut count = libc::MACH_TASK_BASIC_INFO_COUNT;
+    let status = unsafe {
+        libc::task_info(
+            libc::mach_task_self(), libc::MACH_TASK_BASIC_INFO,
+            &mut info as *mut libc::mach_task_basic_info as libc::task_info_t, &mut count)
+    };
+    if status != libc::KERN_SUCCESS { return None; }
+    // Compressed/swapped pages are not in resident_size; phys_footprint would
+    // count them but needs TASK_VM_INFO.  Resident is the floor and the
+    // budget logic only uses it as the child's own holding.
+    let resident = info.resident_size;
+    Some((resident, resident))
+}
+
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 fn process_memory() -> Option<(u64, u64)> { None }
 
 fn declared_memory_budget() -> crate::refusal::Result<Option<u64>> {
@@ -895,11 +942,24 @@ mod tests {
 
     #[test]
     fn current_process_memory_is_measured_on_supported_hosts() {
-        if cfg!(any(target_os = "linux", windows)) {
+        if cfg!(any(target_os = "linux", windows, target_os = "macos")) {
             let (rss, owned) = process_memory().expect("own process memory");
             assert!(rss > 0);
             assert!(owned >= rss);
         }
+    }
+
+    #[test]
+    fn macos_available_memory_is_free_plus_inactive_pages() {
+        assert_eq!(macos_available_bytes(100, 50, 16384), 150 * 16384);
+        assert_eq!(macos_available_bytes(u64::MAX, 1, 4096), u64::MAX);
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn macos_probe_reports_host_memory() {
+        let avail = available_memory().expect("macOS available memory");
+        assert!(avail > 0 && avail < (1u64 << 50));
     }
 
     #[test]

@@ -915,6 +915,18 @@ def _find_first(root: Optional[Path], patterns: Sequence[str]) -> Optional[Path]
     return None
 
 
+def _lightning_file(aux_obs_root: Optional[Path], o_cfg: Mapping[str, Any]) -> Optional[Path]:
+    """The lightning term's flash extent density file.  Fork (plan item R5): MTG LI in GLM's file format
+    (woof_rda.obs.mtg) when the recipe asks for MTG LI; then, where MTG does not see the area and no MTG file was
+    built, GOES GLM (``woof rda build-glm``, item A7).  Upstream's recipes read GOES GLM only."""
+    if bool(o_cfg.get("mtg_li_lightning", False)):
+        p = _find_first(aux_obs_root, ("mtg_li_fed_*.npz", "goes*_glm_*.npz"))
+        if p is not None and not p.name.startswith("mtg_li_fed_"):
+            print(f"[4dvar] lightning term: no MTG LI file, reading GOES GLM {p.name}", flush=True)
+        return p
+    return _find_first(aux_obs_root, ("goes*_glm_*.npz",))
+
+
 def _load_optional_aux_obs(
     aux_obs_root: Optional[Path],
     geom: Any,
@@ -1022,9 +1034,7 @@ def _load_optional_aux_obs(
 
     # 3. GOES GLM lightning slots
     glm_slots: List[Optional[GoesGlmSlotObs]] = []
-    # fork (plan item R5): MTG LI flash extent density in GLM's file format (woof_rda.obs.mtg) when the recipe asks
-    p_glm = _find_first(aux_obs_root, ("mtg_li_fed_*.npz",) if bool(o_cfg.get("mtg_li_lightning", False))
-                        else ("goes*_glm_*.npz",))
+    p_glm = _lightning_file(aux_obs_root, o_cfg)
     glm_d = np.load(p_glm, allow_pickle=True) if p_glm is not None else None
     for ep in slot_eps:
         if glm_d is None:
