@@ -320,6 +320,14 @@ pub struct InitConfig {
     /// See [`scalars::initialize_init_numbers`].
     #[serde(default="crate::rrfs_init::job::absent_numbers_default",deserialize_with="crate::rrfs_init::job::absent_numbers")]
     pub absent_numbers: scalars::AbsentNumbers,
+    /// `config_physics_mode` for the initializer.  `exact` (the default of a job
+    /// that does not name it, so every replay of the fork stays word-exact)
+    /// keeps the fork's arithmetic, defects included; `correct` applies the
+    /// init findings: IN7, the RUC soil-moisture rescale reads the RUC column's
+    /// own water (see [`soil::init_soil_layers_properties`]).  The woof hex door
+    /// always names it.
+    #[serde(default="crate::rrfs_init::job::physics_mode_default",deserialize_with="crate::rrfs_init::job::physics_mode")]
+    pub physics_mode: crate::lbc::PhysicsMode,
 }
 
 /// The four global attributes that say which model a file belongs to.
@@ -369,6 +377,9 @@ pub struct InitReceipt {
     pub use_spechumd: bool,
     pub virtual_factor: String,
     pub deep_moisture_rule: String,
+    /// `exact` or `correct`, and the init findings this file was made with.
+    pub physics_mode: String,
+    pub corrections: Vec<String>,
     /// Which side of the reference's `-ftz` this run stands on.
     pub oned_underflow: String,
     /// How many `oned` calls hit a subnormal guard product, i.e. how many
@@ -784,6 +795,8 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
         use_spechumd: cfg.use_spechumd,
         virtual_factor: format!("{:?}", cfg.virtual_factor),
         deep_moisture_rule: format!("{:?}", cfg.deep_moisture),
+        physics_mode: cfg.physics_mode.label().to_string(),
+        corrections: if cfg.physics_mode==crate::lbc::PhysicsMode::Correct {vec!["IN7".to_string()]} else {vec![]},
         deferrals: vec![
             "vertical fields are read from the capsule contract; the front-door receipt identifies \
              their native or rw_mpas_geometry producer".to_string(),
@@ -1137,6 +1150,7 @@ pub fn build_init(cfg: &InitConfig) -> MpasResult<InitReceipt> {
         &fg.zs_fg,
         cfg.n_soil_layers,
         cfg.deep_moisture,
+        cfg.physics_mode==crate::lbc::PhysicsMode::Correct,
     )?;
     soil_counts.land_moisture_repaired = repaired;
     soil_counts.land_temperature_flagged = flagged;

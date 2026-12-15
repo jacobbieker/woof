@@ -1425,6 +1425,27 @@ Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
 
+### RRFS-producer init corrections (IN7)
+
+The hrrrv5 / RRFS init (`woof hex init --physics-suite hrrrv5`, and every
+`woof hex regional` start on a producer suite) takes `--physics-mode
+correct|exact` (default `correct`; regional forwards
+`--forecast-arg=--physics-mode`). The init provenance records `physics_mode`
+and `corrections`; the case-7 job carries `physics_mode`, and a job that does
+not name it runs exact, so replays of the fork stay word-exact.
+- IN7, the RUC soil moisture from a four-layer first guess (IFS, GFS). The
+  fork's rescale (initialize_real.F:744-747) sums `smtotr = smtotn +
+  smois(i)*dzs(i)` without reading `smtotr`. Its "RUC bucket" is therefore
+  the Noah bucket plus the eighth layer's water, and every RUC layer starts
+  drier than its source. Correct mode sums the RUC column, as the fork's
+  comments and its own recomputation two lines later do. DEFAULT RESULT
+  CHANGE: on the 9 Feb 2026 Northern Cape start (IFS 00Z), the land-mean RUC
+  soil moisture goes from 0.098 to 0.123 (IFS 0.133), and the no-DA 00Z
+  forecast scored 12-18Z against MTG goes from FSS 0.133 to 0.222 (FCI BT <=
+  235 K, 31 km) and from 0.416 to 0.491 (LI flashes, 35 km). Exact mode keeps
+  the fork's numbers. An RDA run meant to reproduce upstream WOOF-RDA 1.2.4
+  builds its init with `--forecast-arg=--physics-mode=exact`.
+
 ### 256-level hex member init and TC potential intensity
 
 The hex GPU
@@ -2786,6 +2807,16 @@ range. Training on the lowest 44 levels (P2.7) cuts the fallback to
 range), but T2 is then no better than the physics run (+0.04 K, CI
 spanning zero): no evidence of skill. Results and per-step costs are in
 [docs/nn-physics.md](../nn-physics.md).
+`mode = "substitute"` (opt-in, `scheme = "radiation"`) is the one mode
+that saves time: the model stands in for the radiation CALL itself, so
+the scheme does not run. It covers the WRF route's LW+SW call and the
+hex MPAS suite's `rrtmg_sw`/`rrtmg_lw` slots, with one column vocabulary
+and an artefact pair (`model_sw`, `model_lw`) for both. The scheme runs
+only on a call with out-of-range columns. Refused in exact mode and under
+`GPUWM_WRF_EXACT=1`. The receipt names both artefacts, the call and
+fallback counts, and the outputs the model does not produce. No trained
+radiation artefact ships yet, and RRFS-suite radiation is not covered
+([docs/nn-physics.md](../nn-physics.md)).
 
 ### Branched surface-state ensembles (opt-in)
 

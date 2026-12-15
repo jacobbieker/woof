@@ -22,6 +22,15 @@ releases and is kept as upstream wrote it.
   is not met by v8.4.2 itself). Fixture tests/data/oracles/
   mpas_ocean_native_cases (tools/mpas_ocean_native/make_cases_fixture.py); physical metrics in
   `woof.verify.mpas_ocean_cases`.
+- RRFS-producer init (`woof hex init --physics-suite hrrrv5`; every `woof hex regional` start on a producer suite):
+  DEFAULT RESULT CHANGE. New `--physics-mode correct|exact` (default `correct`) and correct-mode finding IN7: the
+  RUC soil moisture made from a four-layer first guess (IFS, GFS) now sums the RUC column in the rescale. The
+  fork's loop (`init_soil_layers_properties`, initialize_real.F:744-747) never read `smtotr`, so it dried every RUC
+  layer. On the 9 Feb 2026 Northern Cape case (IFS 00Z start, no DA, scored 12-18Z against MTG): land-mean RUC
+  soil moisture 0.098 -> 0.123 (IFS 0.133); FSS (FCI BT <= 235 K, 31 km) 0.133 -> 0.222; lightning FSS (LI, 35 km)
+  0.416 -> 0.491. Exact mode is unchanged (init identical variable for variable). An RDA run meant to reproduce
+  upstream WOOF-RDA 1.2.4 builds its init with `--forecast-arg=--physics-mode=exact`.
+
 - Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,
   ensemble=, hybrid=)` and `woof var --4dvar` with `--ensemble-member` or `--ep-dir` take one ensemble at the
   window's start; the control vector is `[v, alpha]` then the 4D-Var blocks, and the hybrid increment goes

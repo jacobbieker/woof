@@ -29,7 +29,7 @@ from pathlib import Path
 from woof.hex.mpasphys.rrfs import cold_start_rrfs as cs
 
 PATH_KEYS = {"static_path", "output_path", "met_path", "gocart_path", "capsule_path", "reference_path",
-             "out_path", "specified_levels_path", "provenance", "lineage", "absent_numbers"}
+             "out_path", "specified_levels_path", "provenance", "lineage", "absent_numbers", "physics_mode"}
 DEFAULT_ROWS = ("x1.2562-2023-03-31-workflow-specified-canonical-off",
                 "x1.2562-2022-12-22-workflow-specified-canonical-off",
                 "x1.10242-2023-03-31-workflow-specified-canonical-off",
@@ -79,7 +79,7 @@ def main() -> int:
                              start_time=p7["start_time"], nfglevels=p7["n_fg_levels"],
                              nfgsoillevels=p7["n_fg_soil_levels"], artifact=work / "artifact.nc",
                              out=work / "init.nc", levels_file=levels, aerosols=Path(p7["gocart_path"]),
-                             regional=regional, version="door-replay")
+                             regional=regional, version="door-replay", physics_mode="exact")
         jobs[1]["config"]["absent_numbers"] = "zero"
         built = {j["stage"]: j for j in jobs}
         recipe_equal = {stage: strip(built[stage]) == strip(planned[stage]) for stage in ("prepare", "case7")}
