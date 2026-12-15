@@ -285,9 +285,14 @@ def ocean_config(*, namelist=None, physics_mode: str | None = None, start_time: 
         for key, value in DEFAULT_OCEAN_STEPS.items():
             if config[key] == defaults[key]:
                 config[key] = value
+    named = _named_keys(namelist)
     for key, value in COUPLED_OCEAN_CONFIG.items():
-        if namelist is not None and key != "config_calendar_type" and config.get(key) not in (value, _default(key)):
-            _refuse(key, config.get(key), "the coupled ocean runs E3SM's bulk forcing", f"{key} = {value!r}")
+        # a namelist that names one of these (the Registry default included) for another value is refused
+        # by name; one that leaves it unnamed gets the coupled value
+        if key in named and key != "config_calendar_type" and config.get(key) != value:
+            _refuse(key, config.get(key), "the coupled ocean runs E3SM's bulk forcing (the namelist names another "
+                    "value; the Registry default is overwritten by the coupled one, so it is refused too)",
+                    f"{key} = {value!r}, or drop it from the namelist")
         config[key] = value
     if config.get("config_use_frazil_ice_formation"):
         _refuse("config_use_frazil_ice_formation", True, "frazil makes sea ice, and this mode has none (X3 couples "
@@ -299,9 +304,14 @@ def ocean_config(*, namelist=None, physics_mode: str | None = None, start_time: 
     return config
 
 
-def _default(key):
+def _named_keys(namelist) -> set:
+    """The option names (as :func:`.stream_io_v842.read_namelist` spells them) a namelist file sets."""
+    if namelist is None:
+        return set()
+    from woof.fortran_namelist import parse_namelist
     from woof.hex.mpas_ocean import stream_io_v842
-    return stream_io_v842.default_config().get(key)
+    spelled = {o["name"].lower(): o["name"] for o in stream_io_v842.registry()["options"]}
+    return {spelled.get(name, name) for table in parse_namelist(namelist).values() for name in table}
 
 
 #: the forcing pool's fields E3SM's import and export look up and v8.4.2's forward mode lacks: the index
@@ -334,14 +344,29 @@ def _coupled_host_pools(host: dict) -> None:
         f.setdefault(name, None)
 
 
+def _check_start(ocean_start, atmosphere_start, what: str) -> None:
+    """Refuse an ocean whose start is not the atmosphere run's (both 'YYYY-MM-DD_hh:mm:ss', 'T' allowed)."""
+    a, o = (str(t).strip().replace("T", "_") for t in (atmosphere_start, ocean_start))
+    if a != o:
+        _refuse("config_start_time", o, f"{what} is {o} and the atmosphere run starts at {a}; the coupled ocean "
+                "starts with the atmosphere", f"an ocean init and namelist config_start_time = {a!r}")
+
+
 def build_ocean(ocean_init, *, window_s: float, namelist=None, physics_mode: str | None = None,
-                start_time: str | None = None):
-    """The coupled ocean (:class:`.hybrid_ocean.HybridOcean`, real(8)) from the ``ocean_init`` file."""
+                start_time: str | None = None, atmosphere_start_time: str | None = None):
+    """The coupled ocean (:class:`.hybrid_ocean.HybridOcean`, real(8)) from the ``ocean_init`` file.
+    ``atmosphere_start_time`` (the atmosphere run's, 'YYYY-MM-DD_hh:mm:ss'): when given, the ocean's start (its
+    init's ``simulationStartTime`` and the clock's ``config_start_time``) must be it, or the ocean is refused."""
     from woof.hex.mpas_ocean import mesh_init_v842, stream_io_v842, vmix_v842
 
     from .hybrid_ocean import HybridOcean
     config = ocean_config(namelist=namelist, physics_mode=physics_mode, start_time=start_time)
+    if atmosphere_start_time is not None:
+        _check_start(config["config_start_time"], atmosphere_start_time, "the ocean's config_start_time")
     host, geometry = stream_io_v842.read_input(ocean_init, config=config, precision="r8")
+    if atmosphere_start_time is not None:
+        _check_start(host["diagnostics"]["simulationStartTime"], atmosphere_start_time,
+                     "the ocean init's simulationStartTime")
     if not geometry.get("mesh:on_a_sphere"):
         _refuse("ocean_init", str(ocean_init), "the coupled ocean is on the atmosphere's sphere", "a spherical mesh")
     _coupled_host_pools(host)
@@ -474,13 +499,18 @@ class HexAtmosphere:
 
     def import_o2x(self, o2x, lists: dict, sfc_input: dict) -> int:
         """The ocean's ``So_t`` (K) into ``sst`` and ``skintemp`` on the coupled water cells; returns how many
-        coupled cells the atmosphere holds as land (left as they are)."""
+        coupled cells the atmosphere holds as land: none, a coupled ocean cell under land is refused."""
         sst = o2x[:, lists["o2x"].index("So_t")]
         xland = self.mapper.to_ocean(sfc_input["xland"])
         water = xland >= 1.5
         for key in ("sst", "skintemp"):
             self.mapper.to_atmosphere(sst, sfc_input[key], where=water)
-        return int(water.size - int(water.sum()))
+        land = int(water.size - int(water.sum()))
+        if land:
+            _refuse("landmask", f"{land} coupled ocean cells under atmosphere land (xland != 2)",
+                    "the coupled ocean must lie on the atmosphere's water: its sst could not be imported there",
+                    "an ocean culled with the atmosphere's landmask (python -m woof.hex.mpas_ocean.global_init_v842)")
+        return land
 
     def sea_ice(self, sfc_input: dict) -> int:
         """How many coupled cells hold sea ice (``xice > 0``)."""
@@ -573,6 +603,8 @@ class MpasOceanCoupled:
         self._pending_restore = None
         self._final_logged = False
         self._tables = None
+        #: the atmosphere run's start ('YYYY-MM-DD_hh:mm:ss'; ``register`` sets it), None: not checked
+        self.atmosphere_start_time: str | None = None
 
     # -- the MPAS slot
 
@@ -613,7 +645,8 @@ class MpasOceanCoupled:
                 _refuse("--mpas-ocean-init", None, "the coupled ocean needs its start", "--mpas-ocean-init FILE")
             self.ocean = build_ocean(self.options["init"], window_s=self.window_s,
                                      namelist=self.options.get("namelist"),
-                                     physics_mode=self.options.get("physics_mode"))
+                                     physics_mode=self.options.get("physics_mode"),
+                                     atmosphere_start_time=self.atmosphere_start_time)
         if self.ocean.n_cells_solve != self.mapper.n_ocean:
             _refuse("--mpas-ocean-init", self.ocean.n_cells_solve,
                     f"the mapper maps {self.mapper.n_ocean} ocean cells", "an ocean start on the mapper's cells")
@@ -624,9 +657,11 @@ class MpasOceanCoupled:
             _refuse("ocn_cpl_dt", self.ocean.opts.ocn_cpl_dt, f"the window is {self.window_s:g} s",
                     "the ocean built for the run's window")
         atm_area = pools["mesh"].get("areaCell")
-        if atm_area is not None:
-            self.area_check = self.mapper.check_areas(cp.asnumpy(atm_area[:n]),
-                                                      cp.asnumpy(self.ocean.pools["mesh"]["areaCell"]))
+        if atm_area is None:
+            _refuse("areaCell", None, "the atmosphere's mesh pool has no cell areas, so the copy mapper's "
+                    "cell-to-cell match cannot be checked", "an atmosphere mesh with areaCell")
+        self.area_check = self.mapper.check_areas(cp.asnumpy(atm_area[:n]),
+                                                  cp.asnumpy(self.ocean.pools["mesh"]["areaCell"]))
         self.atm = HexAtmosphere(self.mapper)
         self.interval = build_interval(self.ocean)
         self._i2x = cp.zeros((self.mapper.n_ocean, len(LISTS["i2x"])), dtype=np.float64)
@@ -634,6 +669,7 @@ class MpasOceanCoupled:
         if self._pending_restore is not None:
             saved, self._pending_restore = self._pending_restore, None
             self._apply_restore(saved)
+        self._reset_books_file()
         self._check_ice(pools["sfc_input"])
         self.land_cells = self.atm.import_o2x(self.ocean._o2x, LISTS, pools["sfc_input"])
         if self.budgets:
@@ -644,6 +680,15 @@ class MpasOceanCoupled:
         _log(f"ocean {self.mapper.n_ocean} cells ({'identity' if self.mapper.identity else 'culled'} copy mapper), "
              f"window {self.window_s:g} s, {self.ocean.n_steps} ocean steps of {self.ocean.clock.step} s; "
              f"{self.land_cells} coupled cells under atmosphere land")
+
+    def _reset_books_file(self) -> None:
+        """The books file holds this run's windows only: empty at a fresh start, the restored windows at a restart."""
+        books = self.options.get("books")
+        if not books:
+            return
+        with open(books, "w", encoding="utf-8") as fh:
+            for book in self.books:
+                fh.write(json.dumps(book, sort_keys=True) + "\n")
 
     def _check_ice(self, sfc_input) -> None:
         iced = self.atm.sea_ice(sfc_input)
@@ -679,14 +724,15 @@ class MpasOceanCoupled:
             clock = self.ocean.clock
             book["time"] = format_time(clock.now - int(round(self.window_s)), clock.calendar)
             book["ocean_clock"] = str(clock.time_stamp)
+            # the tables first: an error in them must not mask the check's refusal of the window
+            book["seq_diag"] = self._tables.window(x1_budgets.clock_of(book["time"]), self.interval,
+                                                   a2x=self._pending.a2x, x2o=self.x2o_sent, i2x=self._i2x)
             try:
                 x1_budgets.check(book)
             except AssertionError:
                 book["gate"] = "failed"
                 raise
             finally:
-                book["seq_diag"] = self._tables.window(x1_budgets.clock_of(book["time"]), self.interval,
-                                                       a2x=self._pending.a2x, x2o=self.x2o_sent, i2x=self._i2x)
                 self.books.append(book)
                 books = self.options.get("books")
                 if books:
@@ -748,7 +794,7 @@ class MpasOceanCoupled:
 
     def receipt(self) -> dict:
         from .hybrid_ocean import HYBRID_NAME
-        worst = {k: max((abs(b[k]) for b in self.books), default=None)
+        worst = {k: max((abs(b[k]) for b in self.books if k in b), default=None)
                  for k in ("heat_rel", "heat_rel_content", "volume_rel", "volume_rel_content", "salt_rel_content")}
         return {"mode": MODE, "experimental": True, "route": "mpas-physics", "coupling": HYBRID_NAME,
                 "flux_path": "atmosphere (B)", "slot": "oml (dt_pbl, after the surface layer)",
@@ -759,7 +805,7 @@ class MpasOceanCoupled:
                 "ocean_seconds": self.ocean_seconds, "setup_seconds": self.setup_seconds,
                 "books_last": ({k: v for k, v in self.books[-1].items() if k != "seq_diag"} if self.books else None),
                 "books_worst": worst, "books_content_gated": sum(b.get("gate") == "content" for b in self.books),
-                "exchange_exact": all(b["exchange_exact"] for b in self.books) if self.books else None}
+                "exchange_exact": all(b.get("exchange_exact") is True for b in self.books) if self.books else None}
 
     def log_final_books(self) -> None:
         if self._final_logged:
@@ -820,6 +866,8 @@ def register(config, provider):
         _refuse("oml", config.backends.get("oml"), "the coupling runs on the GPU in the OML slot",
                 "the OML slot on the GPU")
     run = MpasOceanCoupled(dict(config.ocean_mpas))
+    start = getattr(provider.session, "start_time", None)
+    run.atmosphere_start_time = None if start is None else str(start)
     provider.session.ocean_coupled = run
     return run
 

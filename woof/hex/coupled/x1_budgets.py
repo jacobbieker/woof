@@ -67,7 +67,8 @@ def window_state(ocean) -> dict:
 
 
 def forcing_mismatches(x2o, lists: dict, ocean) -> dict:
-    """The ocean's forcing arrays that do not hold x2o's column after the import (field -> cells)."""
+    """The ocean's forcing arrays that do not hold x2o's column after the import (field -> cells). An array
+    the ocean does not hold (None) is a mismatch of every cell: nothing may go unchecked."""
     import cupy as cp
     names = list(lists["x2o"])
     f = ocean.pools["forcing"]
@@ -75,6 +76,7 @@ def forcing_mismatches(x2o, lists: dict, ocean) -> dict:
     bad = {}
     for array, xname in IMPORTED:
         if f.get(array) is None:
+            bad[f"forcing:{array}"] = n
             continue
         want = x2o[:, names.index(xname)]
         if xname == "Foxx_swnet":
@@ -110,10 +112,10 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
     water_heat = sd.area_integral(ocean.water_heat, area)
     bottom_heat = sd.area_integral(ocean.bottom_heat, area)
     return {
-        "exchange_exact": bool(exchange.exact and not forcing),
+        "exchange_exact": bool(exchange.exact and not forcing and not exchange.missing()),
         "exchange_words_differ": {k: v for k, v in exchange.words_differ.items() if v},
         "exchange_rel": max(exchange.rel.values(), default=0.0), "forcing_mismatches": forcing,
-        "exchange_fields": sorted(exchange.atm),
+        "exchange_fields": sorted(exchange.atm), "forcing_fields": [array for array, _ in IMPORTED],
         "heat_content_j": report.heat_content, "dheat_j": report.heat_change,
         "heat_in_j": report.heat_imported, "heat_imported_j": sd.area_integral(heat, area),
         "heat_water_j": water_heat, "heat_below_bottom_j": bottom_heat,
@@ -127,10 +129,15 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
 def gate(book: dict, *, tolerance: float = TOLERANCE, content_tolerance: float = CONTENT_TOLERANCE) -> str:
     """Which bound the window passes: ``change`` (heat and volume within ``tolerance`` of the change) or
     ``content`` (past it, but within ``content_tolerance`` of the content); raises when neither holds, when
-    the exchange is not word for word, or when salt moved past ``tolerance`` of its content."""
+    the exchange is not word for word or did not compare every field of
+    :data:`.seq_diag_e3sm.EXCHANGE_FIELDS`, or when salt moved past ``tolerance`` of its content."""
     if not book["exchange_exact"]:
         raise AssertionError(f"mpas-ocean books: the exchange is not word for word: "
                              f"{book['exchange_words_differ']} {book['forcing_mismatches']}")
+    compared = sorted(book.get("exchange_fields", ()))
+    if compared != sorted(sd.EXCHANGE_FIELDS):
+        raise AssertionError(f"mpas-ocean books: the exchange compared {compared}, not the expected "
+                             f"{sorted(sd.EXCHANGE_FIELDS)}")
     if not abs(book["salt_rel_content"]) <= tolerance:
         raise AssertionError(f"mpas-ocean books: salt moved {book['salt_rel_content']:.3e} of its content "
                              f"(bound {tolerance:g})")

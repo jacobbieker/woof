@@ -1860,6 +1860,12 @@ WPS geography and preparation command.
 - The ocean always sets `config_use_bulk_wind_stress`, `config_use_bulk_thickness_flux`,
   `config_use_activeTracers_surface_bulk_forcing`, `config_sw_absorption_type='jerlov'` and
   `config_calendar_type='gregorian'`. A namelist naming other values for these is refused.
+- Also refused by name: a namelist that sets one of those keys to another value (the Registry default
+  included); an atmosphere mesh without `areaCell`; coupled ocean cells under atmosphere land (`xland != 2`:
+  cull the ocean with the atmosphere's landmask, `python -m woof.hex.mpas_ocean.global_init_v842`); an ocean
+  whose init `simulationStartTime` or `config_start_time` differs from the atmosphere run's start.
+- `--coupled-ocean-books FILE.jsonl` holds one run's windows: a fresh run empties it, a restart rewrites it
+  with the restored windows.
 - Refused by name with this mode: `--coupled-ocean-sea-ice`, the other `--coupled-ocean-*` options, and
   the `--mpas-ocean-*` options without the mode.
 - `WOOF_GLIBC239_LIBM64=1` (LGPL glibc 2.39 binary64 sin/cos/asin, opt-in, never in wheels): for MPAS-Ocean r8 on a

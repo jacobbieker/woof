@@ -915,7 +915,12 @@ class ExchangeReport:
 
     @property
     def exact(self) -> bool:
-        return all(self.atm[k] == self.ocn[k] and self.words_differ[k] == 0 for k in self.atm)
+        """Word for word on every compared field; False (fail closed) when nothing was compared."""
+        return bool(self.atm) and all(self.atm[k] == self.ocn[k] and self.words_differ[k] == 0 for k in self.atm)
+
+    def missing(self, expected=EXCHANGE_FIELDS) -> tuple:
+        """The ``expected`` fields this report did not compare (an empty tuple when it compared them all)."""
+        return tuple(k for k in expected if k not in self.atm)
 
 
 def check_exchange(atm_export, x2o, x2o_fields, *, atm_area, ocn_area, atm_cells, atm_frac=None,
@@ -993,6 +998,13 @@ class ConservationReport:
         return max(self.heat_rel_error, self.volume_rel_error, self.salt_rel_error) <= self.rtol
 
 
+def _rel_to_content(error: float, content: float) -> float:
+    """``|error| / |content|``; 0 only when both are 0, inf (fail closed) when the content is 0 and the error is not."""
+    if content == 0.0:
+        return 0.0 if error == 0.0 else float("inf")
+    return abs(error) / abs(content)
+
+
 def check_ocean_window(w: OceanWindow, *, rtol: float = CONSERVATION_RTOL) -> ConservationReport:
     """(b) heat, (c) volume and salt of one window: the change of
     ``rho_sw * cp_sw * sum(A * T * h)`` against ``sum(A * (imported_heat +
@@ -1011,7 +1023,7 @@ def check_ocean_window(w: OceanWindow, *, rtol: float = CONSERVATION_RTOL) -> Co
                                 x0=w.salinity_start, x1=w.salinity_end)
     salt_imported = 0.0 if w.imported_salt is None else area_integral(w.imported_salt, w.area)
     salt_content = column_content(w.thickness_start, w.max_level_cell, w.area, x=w.salinity_start)
-    salt_rel = 0.0 if salt_content == 0.0 else abs(salt_change - salt_imported) / abs(salt_content)
+    salt_rel = _rel_to_content(salt_change - salt_imported, salt_content)
     heat_content = (w.rho_sw * w.cp_sw) * column_content(w.thickness_start, w.max_level_cell, w.area,
                                                          x=w.temperature_start)
     volume = column_content(w.thickness_start, w.max_level_cell, w.area)
@@ -1022,5 +1034,5 @@ def check_ocean_window(w: OceanWindow, *, rtol: float = CONSERVATION_RTOL) -> Co
         volume_rel_error=relative_error(volume_change, volume_imported),
         salt_change=salt_change, salt_imported=salt_imported, salt_content=salt_content,
         salt_rel_error=salt_rel, rtol=rtol, heat_content=heat_content, volume=volume,
-        heat_rel_to_content=0.0 if heat_content == 0.0 else abs(heat_change - heat_imported) / abs(heat_content),
-        volume_rel_to_content=0.0 if volume == 0.0 else abs(volume_change - volume_imported) / abs(volume))
+        heat_rel_to_content=_rel_to_content(heat_change - heat_imported, heat_content),
+        volume_rel_to_content=_rel_to_content(volume_change - volume_imported, volume))

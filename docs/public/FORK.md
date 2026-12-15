@@ -2292,6 +2292,12 @@ and ported to the device.
   ocean started from rest; a rerun from HYCOM analysis currents is a
   follow-up. The slab-ocean H0 comparison gives -0.21 K along its own
   track.
+- **Exchange and areas.** The exchange is word-exact on the ocean's cell areas through the copy mapper. The
+  atmosphere and ocean cell areas are checked to agree to 1e-6 (the `rtol` of `CopyMapper.check_areas`), so
+  cross-component area consistency is at that level, not 1e-12. A book that compared no exchange fields, or not
+  every one, fails the gate; so does a zero content with a nonzero error.
+- **Reproducibility.** Corrected-mode sphere runs use each backend's platform asin, so they are not
+  word-reproducible across CUDA, Metal and host. Under the opt-in (`WOOF_GLIBC239_LIBM64=1`) they are.
 - **Opt-in.** Uncoupled runs are byte-identical to main (all 482
   variables, x1.40962, 1 h).
 - Limits: no sea ice yet (iced cells stay the atmosphere's; X3). Runoff

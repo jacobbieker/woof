@@ -4,7 +4,7 @@ Written by `MpasCellCuller.x` of conda-forge `mpas_tools 2.2.2` (build
 `py314hfa6ad5e_0`; the netCDF-C culler,
 `mesh_tools/mesh_conversion_tools_netcdf_c/mpas_cell_culler.cpp`, which the
 conda recipe installs, not the legacy netcdf-cxx one in
-`mesh_conversion_tools/`), run in the pb `mesh` pixi env (Linux x86-64,
+`mesh_conversion_tools/`), run in a `mesh` pixi env on a Linux CUDA host (Linux x86-64,
 libnetcdf 4.x, `NC_NETCDF4` output) on 2026-12-15 by
 `tools/mpas_ocean_cull/make_cull_oracle.py oracle CASE` as
 `MpasCellCuller.x mesh.nc culled_mesh.nc [mask args] -c`.
@@ -27,7 +27,7 @@ and not recorded), the sha256 of `culled_graph.info`, `cellMapForward.txt` and
 `mesh.nc` of each case is the culler's input variables of the source mesh
 (their stored dtypes and dims) plus `cullCell` (int32), 64-bit-offset netCDF.
 
-Regenerate (pb `mesh` env = `/mnt/NVME2/woof-work/scratch/p2-ocean-io/env`, `pixi run -e mesh`;
+Regenerate (the `mesh` env on a Linux CUDA host, at `<scratch>/mesh-env`, `pixi run -e mesh`;
 woof env for `inputs`):
 
 ```sh
