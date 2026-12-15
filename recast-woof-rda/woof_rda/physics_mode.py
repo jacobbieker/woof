@@ -20,7 +20,7 @@ until exact mode is given a way to leave the addition out.
 from __future__ import annotations
 
 import argparse
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from .errors import RefusedInputError
 
@@ -59,25 +59,31 @@ def forecast_argv(mode: Optional[str]) -> List[str]:
     return ["--physics-mode", PHYSICS_MODE_CORRECT]
 
 
-def resolved_corrections(suite: str) -> frozenset:
+def resolved_corrections(suite: str, physics: Sequence[str] = ()) -> frozenset:
     """The corrections this tree's hex door applies to a ``--physics-suite SUITE --physics-mode correct`` forecast
-    (CPU only: the suite table's resolution, no device)."""
+    with ``--physics`` overrides ``physics`` (CPU only: the suite table's resolution, no device)."""
     from woof.hex.mpasphys import forecast_v842
 
     ns = argparse.Namespace(physics_suite=str(suite), physics_mode=PHYSICS_MODE_CORRECT, physics_correct_skip=None,
-                            physics_namelist=None)
+                            physics_namelist=None, physics=list(physics) or None)
     config, _text = forecast_v842.native_route(ns, default_mode=PHYSICS_MODE_CORRECT)
     if config is None:
         raise ValueError(f"--physics-suite {suite!r} has no MPAS suite route on this tree")
     return frozenset(config.corrections)
 
 
-def receipt_record(mode: Optional[str], suite: str) -> Dict[str, Any]:
-    """The cycle receipt's ``physics_mode`` block; refuses exact mode where it cannot reproduce upstream's words."""
+def receipt_record(mode: Optional[str], suite: str, physics: Sequence[str] = ()) -> Dict[str, Any]:
+    """The cycle receipt's ``physics_mode`` block; refuses exact mode where it cannot reproduce upstream's words.
+
+    ``physics`` are the forecast's ``--physics`` overrides (woof_rda.forecast_suite's cumulus rows); upstream 1.2.4
+    ran none, so exact mode refuses them."""
     mode = validate(mode)
+    if mode == PHYSICS_MODE_EXACT and physics:
+        raise RefusedInputError(f"--physics-mode exact reproduces upstream WOOF-RDA 1.2.4's forecast, which ran no "
+                                f"physics overrides (this run's: {list(physics)}); use --physics-mode correct")
     upstream = UPSTREAM_1_2_4_CORRECTIONS.get(str(suite))
     try:
-        applied: Optional[frozenset] = resolved_corrections(suite)
+        applied: Optional[frozenset] = resolved_corrections(suite, physics) if physics else resolved_corrections(suite)
         error = None
     except Exception as exc:  # recorded in correct mode; exact mode refuses below
         applied, error = None, f"{type(exc).__name__}: {' '.join(str(exc).split())[:300]}"
@@ -97,6 +103,7 @@ def receipt_record(mode: Optional[str], suite: str) -> Dict[str, Any]:
         "mode": mode,
         "forecast_suite": str(suite),
         "forecast_argv": forecast_argv(mode),
+        **({"forecast_physics": list(physics)} if physics else {}),
         "forecast_corrections": sorted(applied) if applied is not None else None,
         "upstream_reference": UPSTREAM_REFERENCE,
         "upstream_corrections": sorted(upstream) if upstream is not None else None,
