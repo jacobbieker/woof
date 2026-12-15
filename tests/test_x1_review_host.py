@@ -94,19 +94,20 @@ PERM = np.array([4, 0, 3, 1], dtype=np.int64)   # ocean cell k sits under atmosp
 
 
 def test_copy_mapper_round_trip_and_zero_based():
+    import cupy as cp   # the mapper works on the backend's arrays (numpy-backed on host)
     m = ha.CopyMapper.from_cell_map(6, PERM)
     assert not m.identity and m.n_ocean == 4 and m.n_atmosphere == 6
-    assert m.ocean_cells.min() == 0 and m.ocean_cells.tolist() == PERM.tolist()
-    atm = np.arange(10.0, 16.0)
+    assert int(m.ocean_cells.min()) == 0 and m.ocean_cells.tolist() == PERM.tolist()
+    atm = cp.asarray(np.arange(10.0, 16.0))
     assert m.to_ocean(atm).tolist() == [14.0, 10.0, 13.0, 11.0]
-    out = np.full(6, -1.0)
-    m.to_atmosphere(np.array([1.0, 2.0, 3.0, 4.0]), out)
+    out = cp.full(6, -1.0)
+    m.to_atmosphere(cp.asarray([1.0, 2.0, 3.0, 4.0]), out)
     assert out.tolist() == [2.0, 4.0, -1.0, 3.0, 1.0, -1.0]
     back = m.to_ocean(out)
     assert back.tolist() == [1.0, 2.0, 3.0, 4.0]
-    where = np.array([True, False, True, False])
-    out2 = np.full(6, -1.0)
-    m.to_atmosphere(np.array([1.0, 2.0, 3.0, 4.0]), out2, where=where)
+    where = cp.asarray([True, False, True, False])
+    out2 = cp.full(6, -1.0)
+    m.to_atmosphere(cp.asarray([1.0, 2.0, 3.0, 4.0]), out2, where=where)
     assert out2.tolist() == [-1.0, -1.0, -1.0, 3.0, 1.0, -1.0]
 
 
@@ -163,12 +164,13 @@ def test_ocean_start_must_be_the_atmospheres():
 
 
 def test_land_under_the_coupled_ocean_is_refused_by_name():
+    import cupy as cp   # the import works on the backend's arrays (numpy-backed on host)
     lists = ha.LISTS
     n = 4
-    o2x = np.zeros((n, len(lists["o2x"])))
+    o2x = cp.zeros((n, len(lists["o2x"])))
     o2x[:, lists["o2x"].index("So_t")] = 290.0
     atm = ha.HexAtmosphere(ha.CopyMapper(n))
-    sfc = {"xland": np.full(n, 2.0), "sst": np.zeros(n), "skintemp": np.zeros(n)}
+    sfc = {"xland": cp.full(n, 2.0), "sst": cp.zeros(n), "skintemp": cp.zeros(n)}
     assert atm.import_o2x(o2x, lists, sfc) == 0
     assert sfc["sst"].tolist() == [290.0] * n
     sfc["xland"][1] = 1.0
