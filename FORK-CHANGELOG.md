@@ -17,7 +17,10 @@ releases and is kept as upstream wrote it.
   writes `global_cycle_receipt.json` (area, mesh, observations, J reduction, device, wall, peak memory of the
   driver process); `woof rda coverage --area global` now says the global engine runs, what it needs and the memory
   per mesh. Every regional and fast path is unchanged; the new flags are refused outside `--area global`.
-  GATES_PLACEHOLDER
+  Gate (120 km x1.40962, GFS init and GDAS prepbufr + GPS-RO of 2026-12-10 00Z, 195,160 scalars, 30 min, 6
+  iterations, through `--hex-work-dir` and `--raw-dir`): A6000 J -14.1% / -16.1% on two runs (Jo -18.1% / -20.2%;
+  the default atomics are not deterministic), 157 s warm (501 s with a cold NVRTC cache), driver process peak
+  16.7 GiB against the 17.5 GiB estimate. M3 Max (Metal): J -14.3% (Jo -16.8%), 224 s, MLX peak 13.0 GiB against the 13.0 GiB estimate.
 - CAMS-REG-ANT European anthropogenic inventory (opt-in, `chem_sources = "cams-reg-ant"`, beside the
   EDGAR default; `woof/chem_user_inventory.py`, `woof/data/chem/sources/cams-reg-ant.json`). ECCAD serves it
   behind a login with no API, so WOOF reads yearly NetCDF files the user places in the emission cache
