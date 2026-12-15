@@ -18,15 +18,23 @@ configurations call is public too:
 - :func:`vertical_grid_with_max_rx1`: ``ocn_init_vertical_grid_with_max_rx1``
   and its ``constrain_rx1_layer`` (the vertical grid under land ice smoothed
   and thickened until rx1 is at most ``config_rx1_max``; ``config_rx1_*``).
-  The realistic configurations that call it (``global_ocean``,
-  ``isomip_plus`` through ``ocn_init_ssh_and_landIcePressure``) are not
-  ported; it is public for a caller that sets the ssh, bottom depth and land
-  ice itself;
+  ``isomip_plus`` calls it through ``ocn_init_ssh_and_landIcePressure``;
+  ``global_ocean`` is not ported, and the routine is public for a caller
+  that sets the ssh, bottom depth and land ice itself;
 - :func:`mark_boundaries` and :func:`mark_max_level_cell`: the cell markers
   (``mpas_ocn_init_cell_markers.F``);
 - :func:`max_mesh_density` and :func:`compute_mesh_scaling`: the forward
   mode's maximum mesh density and ``ocn_init_routines_compute_mesh_scaling``
   (``config_hmix_scaleWithMesh``, ``config_maxMeshDensity``).
+
+:func:`setup_isomip_plus` takes the topography file's fields as arrays
+(``pools['topography']``; :func:`woof.hex.mpas_ocean.stream_io_v842.read_isomip_plus_topography`
+reads the file). It covers ``ocn_init_ssh_and_landIcePressure``'s vertical grid
+and balance for all three ``config_iterative_init_variable`` values (with
+``ocn_init_interpolation_bilinear_horiz_2D`` and ``ocn_init_interpolation_linear_vert``),
+and the restoring, evaporation, Coriolis and Haney fields.
+``config_isomip_plus_minimum_levels`` above ``nVertLevels`` is refused: v8.4.2
+reads ``refBottomDepth`` past its end.
 
 Two departures where v8.4.2 reads out of bounds: a soma or ziso column
 shallower than the first level (the source then reads ``refBottomDepth(0)``)
@@ -74,6 +82,9 @@ SOURCE_FILES = (
     "src/core_ocean/mode_init/mpas_ocn_init_sea_mount.F",
     "src/core_ocean/mode_init/mpas_ocn_init_soma.F",
     "src/core_ocean/mode_init/mpas_ocn_init_ziso.F",
+    "src/core_ocean/mode_init/mpas_ocn_init_isomip_plus.F",
+    "src/core_ocean/mode_init/mpas_ocn_init_ssh_and_landIcePressure.F",
+    "src/core_ocean/mode_init/mpas_ocn_init_interpolation.F:88-156,316-380,480-526",
     "src/core_ocean/shared/mpas_ocn_init_routines.F:323-365",
     "src/core_ocean/mode_forward/mpas_ocn_forward_mode.F:296-308",
 )
@@ -83,7 +94,8 @@ MATH_HEADERS = {"r4": ("glibc_flt32.cuh", "glibc_trig_flt32.cuh", "sfire_libm.cu
 _BLOCK = 128
 
 #: the idealised cases this port carries (config_init_configuration)
-CASES = ("baroclinic_channel", "lock_exchange", "overflow", "internal_waves", "sea_mount", "soma", "ziso")
+CASES = ("baroclinic_channel", "lock_exchange", "overflow", "internal_waves", "sea_mount", "soma", "ziso",
+         "isomip_plus")
 #: the cases whose RKIND 8 setup calls binary64 sin or cos
 TRIG_CASES = ("baroclinic_channel", "internal_waves", "soma", "ziso")
 #: ocn_generate_vertical_grid's grid types, as the kernel numbers them
@@ -155,6 +167,19 @@ DEFAULT_CONFIGS = {
     "config_ziso_initial_temp_t1": 6.0, "config_ziso_initial_temp_t2": 3.6, "config_ziso_initial_temp_h1": 300.0,
     "config_ziso_initial_temp_mt": 7.5e-5, "config_ziso_frazil_enable": False,
     "config_ziso_frazil_temperature_anomaly": -3.0,
+    "config_vert_levels": -1, "config_density0": 1026.0, "config_land_ice_flux_mode": "off",
+    "config_iterative_init_variable": "landIcePressure", "config_use_rx1_constraint": False,
+    "config_isomip_plus_vert_levels": 36, "config_isomip_plus_vertical_level_distribution": "constant",
+    "config_isomip_plus_max_bottom_depth": -720.0, "config_isomip_plus_minimum_levels": 3,
+    "config_isomip_plus_min_column_thickness": 10.0, "config_isomip_plus_min_ocean_fraction": 0.5,
+    "config_isomip_plus_topography_file": "input_geometry_processed.nc",
+    "config_isomip_plus_init_top_temp": -1.9, "config_isomip_plus_init_bot_temp": -1.9,
+    "config_isomip_plus_init_top_sal": 33.8, "config_isomip_plus_init_bot_sal": 34.5,
+    "config_isomip_plus_restore_top_temp": -1.9, "config_isomip_plus_restore_bot_temp": 1.0,
+    "config_isomip_plus_restore_top_sal": 33.8, "config_isomip_plus_restore_bot_sal": 34.7,
+    "config_isomip_plus_restore_rate": 10.0, "config_isomip_plus_restore_evap_rate": 200.0,
+    "config_isomip_plus_restore_xMin": 790.0e3, "config_isomip_plus_restore_xMax": 800.0e3,
+    "config_isomip_plus_coriolis_parameter": -1.409e-4, "config_isomip_plus_effective_density": 1026.0,
 }
 
 
@@ -911,9 +936,203 @@ def setup_ziso(*, pools: dict, configs: dict) -> None:
         _launch(precision, "ocn_init_coriolis_beta_v842", k, (mesh[name], mesh[coord], f0, slope, np.int32(k)))
 
 
+#: config_land_ice_flux_mode values ocn_init_validate_isomip_plus accepts
+ISOMIP_FLUX_MODES = ("standalone", "coupled")
+#: config_iterative_init_variable values ocn_init_vertical_grid accepts
+ITERATIVE_INIT_VARIABLES = ("landIcePressure_from_top_density", "ssh", "landIcePressure")
+#: the topography file's fields ocn_init_setup_isomip_plus_read_topo reads (landFraction: 1 - ocean fraction)
+TOPOGRAPHY_FIELDS = ("x", "y", "Z_bed", "Z_ice_draft", "landFraction", "floatingIceFraction", "smoothedDraftMask")
+#: the fill value interpolate_activeTracers leaves below a column's new maxLevelCell
+TRACER_FILL = -9.969209968386869e+36
+
+
+def _isomip_levels(configs: dict, nl: int) -> None:
+    """ocn_init_validate_isomip_plus's level count: ``config_vert_levels``, else
+    ``config_isomip_plus_vert_levels``; the block's arrays are sized by it."""
+    levels = int(_config(configs, "config_vert_levels"))
+    if levels <= 0:
+        levels = int(_config(configs, "config_isomip_plus_vert_levels"))
+        if levels <= 0:
+            _refuse("config_isomip_plus_vert_levels", levels, "v8.4.2's validation finds no usable level count "
+                    "and stops", "config_vert_levels > 0 or config_isomip_plus_vert_levels > 0")
+    if levels != nl:
+        _refuse("config_vert_levels", levels, f"the init mode sizes nVertLevels from it, and this block has {nl}",
+                f"config_vert_levels (or config_isomip_plus_vert_levels) = nVertLevels = {nl}")
+
+
+def _isomip_topography(pools: dict, real) -> dict:
+    topo = pools.get("topography")
+    if not topo or any(topo.get(name) is None for name in TOPOGRAPHY_FIELDS):
+        _refuse("config_isomip_plus_topography_file", "(none given)", "isomip_plus reads x, y, Z_bed, "
+                "Z_ice_draft, landFraction, floatingIceFraction and smoothedDraftMask from the topography file",
+                "pools['topography'] with those seven arrays (stream_io_v842.read_isomip_plus_topography)")
+    nx, ny = int(topo["x"].shape[0]), int(topo["y"].shape[0])
+    if nx < 2 or ny < 2:
+        _refuse("config_isomip_plus_topography_file", f"{nx} x {ny}", "the bilinear interpolation needs two "
+                "points along each axis (v8.4.2 reads outside the arrays)", "a topography grid of at least 2 x 2")
+    for name in TOPOGRAPHY_FIELDS:
+        a = topo[name]
+        want = (nx,) if name == "x" else (ny,) if name == "y" else (ny, nx)
+        if tuple(a.shape) != want or a.dtype != real:
+            raise ValueError(f"topography {name} must be {np.dtype(real).name} of C shape {want} "
+                             f"(Fortran ({nx}, {ny}) for the 2-d fields)")
+    return topo
+
+
+def setup_isomip_plus(*, pools: dict, configs: dict) -> None:
+    """``ocn_init_validate_isomip_plus`` and ``ocn_init_setup_isomip_plus`` for one
+    block, in place. The topography file's fields are ``pools['topography']``
+    (``x`` (nx), ``y`` (ny) and the five (ny, nx) C arrays, Fortran (nx, ny); see
+    :func:`woof.hex.mpas_ocean.stream_io_v842.read_isomip_plus_topography`); they
+    are not modified. Writes ``mesh``'s ``refBottomDepth``, ``bottomDepth``,
+    ``bottomDepthObserved``, ``oceanFracObserved``, ``maxLevelCell``,
+    ``cullCell``, ``fCell``, ``fEdge``, ``fVertex``; ``verticalMesh``'s
+    reference column and ``restingThickness``; ``state``'s ``ssh``,
+    ``layerThickness``, ``effectiveDensityInLandIce``; the active (and debug)
+    tracers; ``diagnostics``' ``zMid``, ``density``, ``modifySSHMask`` and the rx1
+    and Haney fields; ``forcing``'s land ice fields, the evaporation fluxes and
+    the interior restoring fields (each only when allocated, as v8.4.2 checks)."""
+    import cupy as cp
+    from . import eos_v842
+    mesh, state, tracers, vmesh = pools["mesh"], pools["state"], pools["tracers"], pools["verticalMesh"]
+    diag, forcing = pools["diagnostics"], pools["forcing"]
+    scratch = pools.get("scratch") or {}
+    if mesh.get("on_a_sphere", False):
+        _refuse("on_a_sphere", True, "ISOMIP+ is planar (v8.4.2 stops)", "a planar mesh")
+    flux_mode = _config(configs, "config_land_ice_flux_mode")
+    if flux_mode not in ISOMIP_FLUX_MODES:
+        _refuse("config_land_ice_flux_mode", flux_mode, "v8.4.2's isomip_plus validation fails for it",
+                "config_land_ice_flux_mode = 'standalone' | 'coupled'")
+    n_cells, nl = int(mesh["nCells"]), int(mesh["nVertLevels"])
+    n1 = n_cells + 1
+    _isomip_levels(configs, nl)
+    distribution = _config(configs, "config_isomip_plus_vertical_level_distribution")
+    if distribution != "constant":
+        _refuse("config_isomip_plus_vertical_level_distribution", distribution,
+                "v8.4.2's isomip_plus validation fails for it", "'constant'")
+    if _config(configs, "config_isomip_plus_topography_file") == "none":
+        _refuse("config_isomip_plus_topography_file", "none", "v8.4.2's isomip_plus validation fails for it",
+                "a topography file")
+    variable = _config(configs, "config_iterative_init_variable")
+    if variable not in ITERATIVE_INIT_VARIABLES:
+        _refuse("config_iterative_init_variable", variable, "v8.4.2's ocn_init_vertical_grid stops on it",
+                f"config_iterative_init_variable one of {list(ITERATIVE_INIT_VARIABLES)}")
+    min_levels = int(_config(configs, "config_isomip_plus_minimum_levels"))
+    if min_levels > nl:
+        _refuse("config_isomip_plus_minimum_levels", min_levels, f"v8.4.2 reads refBottomDepth({min_levels}) "
+                f"past its {nl} levels", f"config_isomip_plus_minimum_levels <= nVertLevels = {nl}")
+    eos_v842.eos_type(configs)
+    h = state["layerThickness"]
+    precision = _precision_of(h)
+    real = PRECISIONS[precision]
+    i32 = np.int32
+    topo = _isomip_topography(pools, real)
+    active, debug, nt, nd = _tracer_args(tracers)
+    _need(active, "config_init_configuration", "isomip_plus", "activeTracers")
+    effective = state.get("effectiveDensityInLandIce")
+    if flux_mode == "coupled":
+        _need(effective, "config_land_ice_flux_mode", "coupled", "effectiveDensityInLandIce")
+    _, _, restore_value, restore_rate = _restoring(pools)
+    if restore_value is not None:
+        _need(restore_rate, "config_init_configuration", "isomip_plus",
+              "activeTracersInteriorRestoringRate (with activeTracersInteriorRestoringValue)")
+    for name in ("landIceFraction", "landIcePressure", "landIceDraft"):
+        _need(forcing.get(name), "config_init_configuration", "isomip_plus", name)
+    iT, iS = int(tracers["index_temperature"]), int(tracers["index_salinity"])
+    c = lambda name: real(_config(configs, f"config_isomip_plus_{name}"))  # noqa: E731
+    max_depth = c("max_bottom_depth")
+
+    _launch(precision, "ocn_init_isomip_reference_v842", 1, (
+        mesh["refBottomDepth"], vmesh["refLayerThickness"], vmesh["refZMid"], max_depth, i32(nl)))
+    # read_topo and interpolate_topo
+    nx, ny = int(topo["x"].shape[0]), int(topo["y"].shape[0])
+    ocean_frac, bed, draft = cp.empty((ny, nx), real), cp.empty((ny, nx), real), cp.empty((ny, nx), real)
+    _launch(precision, "ocn_init_isomip_topography_v842", nx * ny, (
+        ocean_frac, bed, draft, topo["landFraction"], topo["Z_bed"], topo["Z_ice_draft"], i32(nx * ny)))
+    mlc, mask, ssh = mesh["maxLevelCell"], diag["modifySSHMask"], state["ssh"]
+    _launch(precision, "ocn_init_isomip_interpolate_v842", n1, (
+        ssh, mesh["bottomDepth"], mesh["bottomDepthObserved"], mesh["oceanFracObserved"],
+        forcing["landIceFraction"], mlc, mask, mesh["xCell"], mesh["yCell"], mesh["refBottomDepth"], topo["x"],
+        topo["y"], topo["smoothedDraftMask"], ocean_frac, topo["floatingIceFraction"], bed, draft, i32(nx),
+        i32(ny), i32(n_cells), i32(nl), i32(min_levels), c("min_column_thickness"), c("min_ocean_fraction")))
+    # ocn_init_ssh_and_landIcePressure_vertical_grid
+    _isomip_vertical_grid(pools, configs, variable, update_with_ssh=False)
+    zmid = diag["zMid"]
+    _launch(precision, "ocn_init_isomip_profile_v842", n_cells, (
+        active, zmid, mlc, i32(n_cells), i32(nl), i32(nt), i32(iT), i32(iS), max_depth, c("init_top_temp"),
+        c("init_bot_temp"), c("init_top_sal"), c("init_bot_sal")))
+    # ocn_init_ssh_and_landIcePressure_balance (its repeated equations of state see the same tracers)
+    surface = diag.get("tracersSurfaceValue")
+    surface = cp.empty((n1, nt), real) if surface is None else surface
+    eos_v842.equation_of_state_density(
+        mesh=mesh, active_tracers=active, tracers_surface_value=surface, index_temperature=iT,
+        index_salinity=iS, density=diag["density"], k_displaced=0, displacement_type="relative", configs=configs,
+        n_cells=n_cells)
+    lip, draft_out = forcing["landIcePressure"], forcing["landIceDraft"]
+    if variable == "landIcePressure_from_top_density":
+        _launch(precision, "ocn_init_isomip_top_density_v842", n1, (
+            ssh, lip, effective, draft_out, diag["density"], mask, i32(n_cells), i32(nl)))
+    else:
+        orig_zmid = scratch.get("scratchZMid")
+        orig_zmid = cp.empty((n1, nl), real) if orig_zmid is None else orig_zmid
+        orig_mlc = scratch.get("scratchMaxLevelCell")
+        orig_mlc = cp.empty(n1, np.int32) if orig_mlc is None else orig_mlc
+        _launch(precision, "ocn_init_isomip_iterate_v842", n1, (
+            ssh, lip, effective, draft_out, orig_zmid, orig_mlc, diag["density"], h, zmid, mlc, mask,
+            i32(n_cells), i32(nl), i32(variable == "ssh")))
+        _isomip_vertical_grid(pools, configs, variable, update_with_ssh=True)
+        work = cp.empty((n1, nl), real)
+        _launch(precision, "ocn_init_isomip_interp_tracers_v842", n_cells, (
+            active, work, orig_zmid, zmid, orig_mlc, mlc, i32(n_cells), i32(nl), i32(nt)))
+    # the restoring fields, the evaporation, the debug tracer, the markers, Coriolis
+    if restore_value is not None:
+        _fill(restore_rate, 0.0)
+        _fill(restore_value, 0.0)
+        _launch(precision, "ocn_init_isomip_profile_v842", n_cells, (
+            restore_value, zmid, mlc, i32(n_cells), i32(nl), i32(nt), i32(iT), i32(iS), max_depth,
+            c("restore_top_temp"), c("restore_bot_temp"), c("restore_top_sal"), c("restore_bot_sal")))
+        _launch(precision, "ocn_init_isomip_restoring_rate_v842", n_cells, (
+            restore_rate, mesh["xCell"], i32(n_cells), i32(nl), i32(nt), c("restore_xMin"), c("restore_xMax"),
+            c("restore_rate")))
+    fluxes = [forcing.get(name) for name in ("evaporationFlux", "seaIceSalinityFlux", "seaIceHeatFlux")]
+    if all(f is not None for f in fluxes):
+        _launch(precision, "ocn_init_isomip_evaporation_v842", n_cells, (
+            *fluxes, mesh["xCell"], i32(n_cells), c("restore_xMin"), c("restore_xMax"), c("restore_evap_rate"),
+            c("restore_top_sal"), c("restore_top_temp"), real(_config(configs, "config_density0"))))
+    if debug is not None:
+        _launch(precision, "ocn_init_set_tracer_v842", n1 * nl, (
+            debug, np.int64(n1 * nl), i32(nd), i32(tracers.get("index_tracer1", 1)), real(1.0)))
+    mark_max_level_cell(mesh=mesh)
+    for name in ("fCell", "fEdge", "fVertex"):
+        _fill(mesh[name], c("coriolis_parameter"))
+    if flux_mode == "coupled":
+        _fill(effective, c("effective_density"))
+    compute_haney_number(mesh=mesh, state=state, diagnostics=diag)
+
+
+def _isomip_vertical_grid(pools: dict, configs: dict, variable: str, *, update_with_ssh: bool) -> None:
+    """``ocn_init_vertical_grid(domain, updateWithSSH)`` (mpas_ocn_init_ssh_and_landIcePressure.F)."""
+    import cupy as cp
+    mesh, state, vmesh, diag = pools["mesh"], pools["state"], pools["verticalMesh"], pools["diagnostics"]
+    n_cells = int(mesh["nCells"])
+    rx1 = bool(_config(configs, "config_use_rx1_constraint"))
+    if not rx1 and not update_with_ssh:
+        alter_bottom_depth_for_pbcs(bottom_depth=mesh["bottomDepth"], max_level_cell=mesh["maxLevelCell"],
+                                    ref_bottom_depth=mesh["refBottomDepth"], configs=configs, n=n_cells,
+                                    ierr=cp.empty(max(n_cells, 1), np.int32))
+    init_with_ssh = update_with_ssh or variable == "landIcePressure_from_top_density"
+    if init_with_ssh and rx1:
+        vertical_grid_with_max_rx1(pools=pools, configs=configs)
+    else:
+        thickness_from_bottom_depth(
+            layer_thickness=state["layerThickness"], z_mid=diag["zMid"], ref_bottom_depth=mesh["refBottomDepth"],
+            bottom_depth=mesh["bottomDepth"], max_level_cell=mesh["maxLevelCell"], n=n_cells,
+            resting_thickness=vmesh["restingThickness"], ssh=state["ssh"] if init_with_ssh else None)
+
+
 _SETUP = {"baroclinic_channel": setup_baroclinic_channel, "lock_exchange": setup_lock_exchange,
           "overflow": setup_overflow, "internal_waves": setup_internal_waves, "sea_mount": setup_sea_mount,
-          "soma": setup_soma, "ziso": setup_ziso}
+          "soma": setup_soma, "ziso": setup_ziso, "isomip_plus": setup_isomip_plus}
 
 
 def init_mode_run(*, pools: dict, configs: dict) -> None:

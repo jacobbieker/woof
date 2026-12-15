@@ -495,9 +495,11 @@ hold, worst 3.6e-14, 0 fail). The 6-step window holds radiation, so its G3 is sc
 
 #### On Metal
 
-The same commands run on the MLX/Metal backend. Metal regional adjoint units call Apple's binary32 libm
-(`metal::precise::exp`, `pow`, ...) where the CUDA build calls CUDA's, so their words are not CUDA's in the
-last bits; the gate on Metal is G2 per kernel and byte-identical repeat runs. The generated YSU and Noah
+The same commands run on the MLX/Metal backend. Metal regional adjoint units compute binary64 `exp`, `log`,
+`pow`, `tanh`, `expm1`, `atan` and `log10` with woof's vendored binary64 libm
+(`woof/backend/translate/vendor_libm64.cuh`: correctly rounded, or Rust libm) where the CUDA build calls
+CUDA's libdevice, so their words are not CUDA's in the last bits; the gate on Metal is G2 per kernel and
+byte-identical repeat runs. The generated YSU and Noah
 derivative units were replayed on the same inputs (one recorded `storm32` step, seeded tangents and
 cotangents) on Metal and on CUDA (compute capability 8.6):
 
@@ -514,6 +516,15 @@ and its tangent is their cancellation residue; 4.8e-8 is about 1e-10 of the canc
 other difference. `reslin` is only written out (noah.cu stores it and never reads it back), so it feeds no
 iteration: the skin temperature, fluxes, soil state and every input gradient are among the arrays within
 1.6e-10 relative with no sign or zero differences.
+
+With the opt-in `WOOF_METAL_CUDA_LIBM=1` (source checkout only; NVIDIA-derived, NOTICE "CUDA binary64 libm
+transcription") those seven functions are CUDA's: a transcription of the PTX NVRTC 13.4 emits for them
+(`tools/cuda_libm64/`), with the reciprocal seeds (`rcp.approx.ftz.f64`) an RTX A6000 measured, and with
+CUDA's NaN words. The units' binary64 is then soft-float in either numerics mode. Replaying the same recorded
+CUDA steps (A6000, sm_86) on Metal with it on, `ysu_column`, `noah_column` and `sfclay_column` give CUDA's
+words in every tangent and gradient array, and repeat runs are byte-identical. On another GPU generation the
+reciprocal seeds may differ. The opt-in is refused together with `WOOF_MAC_NATIVE_LIBM=1`, and adjoint-test and
+run receipts carry a `metal_cuda_libm` block.
 
 `noah_column_tl` and `noah_column_ad` are built out of line on Metal (`INLINE_POLICY_BY_KERNEL`, size
 policy): fully inlined, `noah_column_tl` had not finished its cold build after 75 minutes; out of line the two

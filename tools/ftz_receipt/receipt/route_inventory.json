@@ -9,11 +9,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 981,
+  "site_count": 985,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 63,
-    "cupy.RawKernel": 166,
-    "cupy.RawModule": 475,
+    "cupy.RawKernel": 168,
+    "cupy.RawModule": 477,
     "cupy.ReductionKernel": 24,
     "cupy.cuda.compiler.compile_using_nvrtc": 253
   },
@@ -34,14 +34,14 @@
     "tests": {
       "cupy.ElementwiseKernel": 8,
       "cupy.RawKernel": 77,
-      "cupy.RawModule": 135,
+      "cupy.RawModule": 136,
       "cupy.ReductionKernel": 10,
       "cupy.cuda.compiler.compile_using_nvrtc": 36
     },
     "tools": {
       "cupy.ElementwiseKernel": 5,
-      "cupy.RawKernel": 23,
-      "cupy.RawModule": 77,
+      "cupy.RawKernel": 25,
+      "cupy.RawModule": 78,
       "cupy.ReductionKernel": 2,
       "cupy.cuda.compiler.compile_using_nvrtc": 19
     }
@@ -2921,6 +2921,32 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "cp.RawKernel(_SOURCE, \"common_type\")((1,), (n,), (cp.asarray(x), cp.asarray(y), cp.asarray(k), out, np.int32(n)))"
+    },
+    {
+      "file": "tests/test_metal_cuda_libm.py",
+      "line": 139,
+      "column": 8,
+      "surface": "tests",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "test_metal_gives_cudas_words",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "(\"-std=c++17\", \"--fmad=false\", f\"-I{headers}\",\n                                        \"-DAD_REAL=double\")",
+      "options": [
+        "-std=c++17",
+        "--fmad=false",
+        null,
+        "-DAD_REAL=double"
+      ],
+      "options_element_expressions": [
+        "\"-std=c++17\"",
+        "\"--fmad=false\"",
+        "f\"-I{headers}\"",
+        "\"-DAD_REAL=double\""
+      ],
+      "options_are_literal": false,
+      "text": "k = cp.RawModule(code=src, options=(\"-std=c++17\", \"--fmad=false\", f\"-I{headers}\","
     },
     {
       "file": "tests/test_metal_df64.py",
@@ -6459,6 +6485,54 @@
       "options_element_expressions": null,
       "options_are_literal": false,
       "text": "mod = cp.RawModule(code=text,options=module_options(\"wsm6\"))"
+    },
+    {
+      "file": "tools/cuda_libm64/check_cuda.py",
+      "line": 52,
+      "column": 10,
+      "surface": "tools",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "kernels",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "OPTIONS",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "mod = cp.RawModule(code=\"\\n\".join(body), options=OPTIONS)"
+    },
+    {
+      "file": "tools/cuda_libm64/check_cuda.py",
+      "line": 84,
+      "column": 8,
+      "surface": "tools",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "vectors",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "OPTIONS",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "k = cp.RawKernel(VECTORS, \"k\", options=OPTIONS)"
+    },
+    {
+      "file": "tools/cuda_libm64/measure_rcp64h.py",
+      "line": 23,
+      "column": 8,
+      "surface": "tools",
+      "constructor": "cp.RawKernel",
+      "constructor_kind": "cupy.RawKernel",
+      "enclosing": "main",
+      "takes_caller_options": true,
+      "options_argument_present": false,
+      "options_expression": null,
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "k = cp.RawKernel(SRC, \"k\")"
     },
     {
       "file": "tools/cuda_rounding_check.py",
@@ -15028,7 +15102,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean/vmix_v842.py",
-      "line": 99,
+      "line": 108,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -15040,7 +15114,7 @@
       "options": null,
       "options_element_expressions": null,
       "options_are_literal": false,
-      "text": "image, _ = compile_using_nvrtc(module_source(precision), options, None, f\"ocn_vmix_v842_{precision}.cu\")"
+      "text": "image, _ = compile_using_nvrtc(module_source(precision, default_real_8), options, None,"
     },
     {
       "file": "woof/hex/mpas_ocean_e3sm/diagnostics.py",

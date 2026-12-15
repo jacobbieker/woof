@@ -47,9 +47,15 @@ typedef float rk;
 #endif
 
 #define GRAVITY C(9.80616)            // mpas_constants gravity
-// -1e34 is a default (single precision) literal in ocn_diagnostic_solve's
-// sentinels: its RKIND 8 word is the binary32 word widened
+// -1e34 is a default-real literal in ocn_diagnostic_solve's sentinels:
+// binary32 (its RKIND 8 word the binary32 word widened) as the routines
+// compile verbatim, binary64 in MPAS's double build, which promotes the
+// default real (-fdefault-real-8)
+#ifdef MPAS_DEFAULT_REAL8
+#define SENTINEL_DEFAULT C(-1e34)
+#else
 #define SENTINEL_DEFAULT ((rk)-1e34f)
+#endif
 
 __device__ __forceinline__ int diag_thread() { return blockIdx.x * blockDim.x + threadIdx.x; }
 
