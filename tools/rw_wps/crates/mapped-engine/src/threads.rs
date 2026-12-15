@@ -180,6 +180,7 @@ fn available_memory_impl() -> Option<u64> {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 fn available_memory_impl() -> Option<u64> {
     // SAFETY: vm_statistics64 is plain data, zeroed; the call writes at most
     // `count` natural_t words into it and `count` starts at its own size.
@@ -266,6 +267,7 @@ fn process_memory() -> Option<(u64, u64)> {
 }
 
 #[cfg(target_os = "macos")]
+#[allow(deprecated)]
 fn process_memory() -> Option<(u64, u64)> {
     // SAFETY: mach_task_basic_info is plain data, zeroed; task_info writes at
     // most `count` words into it for the current task.
