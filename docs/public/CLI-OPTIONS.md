@@ -1751,6 +1751,7 @@ Takes no options of its own.
 | `--cycle YYYY-MM-DDTHH\|latest` | model cycle (UTC); 'latest' resolves the newest cycle this source can serve, from the initialization grid and publication lag its registry row or route declares -- probed against the mirrors where the source publishes objects to probe, and taken from the declared lag where it does not (a reanalysis published on a delay has a latest, and it is that delay). A source that declares neither is refused by name |
 | `--earth2-batch-root` | shared generated-member batch folder |
 | `--earth2-batch-size` | members per admitted GPU sub-batch |
+| `--earth2-ic-source NAME` | Earth-2 sources: the analysis the model starts from (a runtime row of woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs); default the model row's own (IFS for the AIFS rows, else ERA5) |
 | `--earth2-members` | complete comma-separated Earth-2 noise-id roster |
 | `--earth2-weights-package` | local pinned Earth2Studio weight package |
 | `--engine {auto,rust,python}` | hrrr, and gfs/gdas --mode full-file: which downloader moves the bytes. 'rust' is the vendored rw_fetch backbone (parallel range GETs, .idx coalescing, the cross-process NOMADS rate governor, a disk cache); 'python' is the stdlib transport and always works; 'auto' (default) uses the backbone when it is built |
@@ -2312,6 +2313,24 @@ Takes no options of its own.
 | `--out` | _(the parser declares no help text for this option)_ |
 | `--records` | _(the parser declares no help text for this option)_ |
 | `--station-field` | _(the parser declares no help text for this option)_ |
+
+## `woof icechunk`
+
+| option | what it does |
+|---|---|
+| `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
+
+## `woof icechunk config`
+
+| argument | what it does |
+|---|---|
+| `store` | an Icechunk store (local path or s3://bucket/prefix) |
+
+| option | what it does |
+|---|---|
+| `--digest` | print only the digest |
+| `--history` | print the replaced documents (restarts under a different config) too |
+| `--text` | print only the user's config text (redacted) |
 
 ## `woof icechunk-export`
 
@@ -4803,6 +4822,10 @@ Takes no options of its own.
 | `--ph {analysis,balance}` | bundle PH: WRFDA's hydrostatic PH (analysis, default) or rebuilt by the bundle (balance) |
 | `--radiance-bands` | imager bands in nm (default: the three WV bands and the 11.2 um window) |
 | `--radiance-scene` | a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); repeat for several (3D-Var; with FGAT or --4dvar use --fgat-radiance-scene) |
+| `--rtm-emulator` | opt-in: a CRTM emulator artefact (woof.rtm.emulator; tools/crtm_emulator.py trains one) for CRTM's forward model and K-matrix; out-of-range columns fall back to CRTM. Not WRFDA: refused under GPUWM_WRF_EXACT=1 |
+| `--rtm-emulator-backend {auto,torch,mlx,numpy,cupy}` | the emulator's runner (default auto: MLX on Metal, torch or CuPy on CUDA, NumPy on the host) |
+| `--rtm-emulator-margin` | widen the emulator's trained input range by this fraction before falling back (default 0) |
+| `--rtm-emulator-spot-fraction` | fraction of emulated columns re-run through CRTM each call, errors in the receipt (default 0.01; 0 turns the check off) |
 | `--scheme KEY=VALUE` | a scheme generation selector for the forecast and window (mu_relax_generation=wrf_481, ...); repeat for several |
 | `--thinning-km` | GSI thinning mesh (WRFDA thinning_mesh; default 60 km) |
 | `--tier {auto,reference,oracle,production}` | auto (default): oracle on a CUDA device or Metal, otherwise reference (4D-Var, a hybrid or 4DEnVar on Metal, no device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with WRFDA's serial dot product (the reference's words); production: GPU binary32 |

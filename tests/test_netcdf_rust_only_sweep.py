@@ -227,6 +227,10 @@ _OPEN_FINDINGS: dict[str, str] = {
     "woof/da/var/gen_be.py": "reads WRF fields for the background-error statistics with netCDF4",
     "woof/da/var/multi_inc.py": "rewrites a WRF file at another resolution with netCDF4",
     "woof/da/var/radiance.py": "reads WRF surface fields for radiance assimilation with netCDF4",
+    "woof/chem_user_inventory.py": "reads the user emission inventory from in-memory bytes with netCDF4 (the bridge takes a path)",
+    "woof/ensemble/calibration.py": "reads ensemble member fields and tree files with netCDF4 for the calibration statistics",
+    "woof/obs/snow_ice_verif.py": "reads OSI SAF sea-ice concentration and forecast history fields with netCDF4 for the snow and ice verification scores",
+    "woof/fire_whatif.py": "reads the fire state and writes the what-if product with netCDF4",
     "woof/ducting.py": "reads wrfout fields and writes the ducting product with netCDF4",
     "woof/gfs_v17_start.py": "reads and rewrites GFS init and surface-analysis files with netCDF4",
     "woof/grad/obs_cost.py": "reads WRF fields for the observation cost with netCDF4",
@@ -348,7 +352,7 @@ def test_the_sweep_actually_converted_something():
     is an open finding by prefix (73 importers at 1.1.6), and the tree
     outside it has since grown declared importers too (21 at upstream
     1.1.0, 72 with the 35 found by the CPU triage of 2026-12 each
-    classified above, 73 now with the Earth-2 runner's own writer (E2DA-0); the hex tree 136, the 2026-12 pin: mpas_ocean/run_v842.py and mpas_ocean/stream_io_v842.py
+    classified above, 73 with the Earth-2 runner's own writer (E2DA-0), 76 with the ensemble calibration reader, the fire what-if product and the user chem inventory reader, 77 with the snow and ice verification harness (2026-12-15, declared above, not converted: each reads or writes a path-shaped product with CF attributes); the hex tree 136, the 2026-12 pin: mpas_ocean/run_v842.py and mpas_ocean/stream_io_v842.py
         (#1231, #1245) went onto the Rust bridge and writer, which dropped the 138), so the count is held at today's population, every one
     declared: it may fall, and a new importer has to raise it here with its
     reason.
@@ -364,8 +368,8 @@ def test_the_sweep_actually_converted_something():
         f"{declared} are declared exempt")
     hex_tree = sum(1 for name in importers
                    if any(name.startswith(prefix) for prefix in _OPEN_FINDING_PREFIXES))
-    assert hex_tree <= 136 and len(importers) - hex_tree <= 73, (
-        f"{len(importers) - hex_tree} importers outside the hex tree (73 when "
+    assert hex_tree <= 136 and len(importers) - hex_tree <= 77, (
+        f"{len(importers) - hex_tree} importers outside the hex tree (77 when "
         f"this was pinned) and {hex_tree} in it (136): the population climbed")
 
 

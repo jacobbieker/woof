@@ -245,6 +245,12 @@ RAWMODULE_CONSTRUCTORS_OUTSIDE_THE_MANIFEST = {
         "compiled on first use; they run only under the woof var "
         "door, never in a forecast step, record nothing and are graded word "
         "for word against WRFDA 4.7.1 instead (tests/test_var_transforms_gpu.py)"),
+    "woof/da/var/radiance_device.py": (
+        "the variational radiance operator's device route (the host route's "
+        "arithmetic operation for operation, compiled without contraction), "
+        "one RawModule compiled on first use; it runs only in the woof var "
+        "door's data-assimilation analysis, never in a forecast step, records "
+        "nothing and is graded against the host route instead"),
     "woof/da/radar_tten.py": (
         "the research data-assimilation line's radar latent heating, one "
         "RawKernel per entry point compiled on first use: the builder runs "
