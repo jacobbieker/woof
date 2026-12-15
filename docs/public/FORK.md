@@ -1516,6 +1516,17 @@ shipped words at 64 levels), and a deeper mesh prepends a 256 define.
 Past 256 is refused by name. A 200-level resampling of the PI reference
 sounding gives the reference PI to within 0.4 m/s.
 
+### Pieced tape for the compiled hex reverse
+
+A taped rule's reverse launch whose Wengert tape (threads x node budget) does not fit one allocation runs in pieces
+of whole thread blocks. On Metal it pieces past the MLX 2**31-element per-array limit or 80 % of the free working
+set; on CUDA it pieces when the tape allocation fails. `WOOF_AD_HEX_TAPE_PIECE_GB` caps a piece. A tape that fits
+stays one piece on the kernel text as generated, so default results do not change. With the deterministic scatter
+the pieced gradients are word for word the unpieced ones: the scatter streams the unpieced launch's chunks across
+the pieces. That held on the x1.40962 start, whole step with every rule taped, binary32 and binary64, on CUDA (A6000)
+and Metal. On Metal the two gather tests that grew a 19.8 GB tape now pass. Design, measurements and limits:
+`components/hex/docs/differentiable/COMPILED-REVERSE.md` ("The pieced tape").
+
 ### Late nests from a streamed parent
 
 A nest that starts mid-run from its

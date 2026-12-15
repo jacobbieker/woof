@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Pieced Wengert tape for the compiled hex reverse (queue item 26; no default result changes). A taped rule's
+  reverse launch whose tape does not fit one allocation runs in pieces: on Metal past the MLX per-array element limit
+  or 80 % of the free working set, on CUDA when the allocation fails, or at `WOOF_AD_HEX_TAPE_PIECE_GB`. A tape that
+  fits stays one piece on the generated text. The pieced reverse kernels take a base thread (a load-time rewrite of
+  the generated text). `DeterministicScatterStream` carries the unpieced launch's scatter chunks across the pieces, so
+  the gradients are word for word the unpieced ones. Checked on the x1.40962 whole step with every rule taped, in
+  64 MiB pieces, binary32 and binary64, on CUDA and Metal: 0 words differ. CUDA times 214.8 s against 219.7 s
+  (binary32) and 327.5 s against 236.9 s (binary64). On Metal the compiled-reverse suite on that start goes from
+  17 passed, 2 failed to all passing.
 - WOOF-RDA anywhere A5: `woof rda run --engine 4dvar --area global` runs the single-device global 4D-Var
   (`native_15km_8gpu_4dvar --gpus <--gpu>`, #1204) from the front door (`woof_rda.global_run`). The mesh and its
   init come from a `woof hex global ... --stage init` work directory (`--hex-work-dir`) or `--grid-nc`/`--init-nc`
