@@ -642,17 +642,10 @@ def test_ian_init_physics(ian_init):
     assert report["cells"] == n
 
 
-def _r8_sphere():
-    # an r8 run on the sphere needs glibc's double sin/cos/asin (mpas_initialize_deriv_two): LGPL, opt-in
-    if os.environ.get("WOOF_GLIBC239_LIBM64") != "1":
-        pytest.skip("an r8 MPAS-Ocean run on the sphere needs WOOF_GLIBC239_LIBM64=1 (LGPL, opt-in)")
-
-
 @pytest.mark.slow
 def test_ian_init_runs_ten_steps(ian_init, tmp_path):
     from woof.hex.mpas_ocean import run_v842
     from woof.hex.mpas_ocean import stream_io_v842 as sio
-    _r8_sphere()
     path, _ = ian_init
     namelist = tmp_path / "namelist.ocean"
     namelist.write_text(IAN_NAMELIST, encoding="utf-8")
@@ -675,7 +668,6 @@ def test_ian_init_takes_the_hybrid_ocean_window(ian_init):
     from woof.hex.mpas_ocean import vmix_v842
     from woof.verify import e3sm_hybrid_ocean_oracle as oracle
     from woof.verify.e3sm_hybrid_ocean_oracle import O2X_FIELDS, X2O_FIELDS
-    _r8_sphere()
     path, _ = ian_init
     namelist = Path(os.environ.get("TMPDIR", "/tmp")) / f"ian_namelist_{os.getpid()}.ocean"
     namelist.write_text(IAN_NAMELIST, encoding="utf-8")

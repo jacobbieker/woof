@@ -26,7 +26,8 @@ with what the coupler sent, and the four coupler vectors are channels of
 their own (:data:`CHANNELS`) so a mismatch is refused by name.
 
 Nothing on the default path calls this. The coupler's flux needs the glibc
-opt-in (``WOOF_GLIBC239_LIBM64=1``), as :mod:`.interval_e3sm` does. It is
+opt-in (``WOOF_GLIBC239_LIBM64=1``) when the coupler computes the atmosphere-ocean flux
+(flux path A), as :mod:`.interval_e3sm` does; flux path B (the hex atmosphere's own) runs no glibc atan. It is
 held to the chained Fortran oracle (``tests/test_e3sm_coupled_spine.py``):
 the oracle's cases, driven through the spine with components scripted
 from the cases, give the oracle's words.
