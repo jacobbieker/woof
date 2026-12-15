@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Pieced Wengert tape for the compiled hex reverse (queue item 26; no default result changes). A taped rule's
+  reverse launch whose tape does not fit one allocation runs in pieces: on Metal past the MLX per-array element limit
+  or 80 % of the free working set, on CUDA when the allocation fails, or at `WOOF_AD_HEX_TAPE_PIECE_GB`. A tape that
+  fits stays one piece on the generated text. The pieced reverse kernels take a base thread (a load-time rewrite of
+  the generated text). `DeterministicScatterStream` carries the unpieced launch's scatter chunks across the pieces, so
+  the gradients are word for word the unpieced ones. Checked on the x1.40962 whole step with every rule taped, in
+  64 MiB pieces, binary32 and binary64, on CUDA and Metal: 0 words differ. CUDA times 214.8 s against 219.7 s
+  (binary32) and 327.5 s against 236.9 s (binary64). On Metal the compiled-reverse suite on that start goes from
+  17 passed, 2 failed to all passing.
 - MPAS-Ocean init mode: isomip_plus (plan C6c part 1; no default result changes). `init_v842.setup_isomip_plus`
   ports v8.4.2's `ocn_init_setup_isomip_plus` with `ocn_init_ssh_and_landIcePressure` (all three
   `config_iterative_init_variable` values, with and without the rx1 grid) and the interpolation module's bilinear
