@@ -7,6 +7,7 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fifteen more direct `os.sched_getaffinity` calls no longer crash on macOS (the AD record payload check, the tilestream node probe and the RRFS/bench reference scripts); on Linux they count the same CPUs.
 - Hex regional ensembles take ML members (B9 ML-1). `woof hex regional --members` names a generated (Earth-2)
   row's members by the noise ids WRF uses (`n0333` = member 0, seed `first_seed + k`), takes `ROW:MEMBERS`
   items for several generated or ensemble rows (`earth2-fcn3:n0333-n0336,earth2-aifs-ens:n0333,gfs`) and

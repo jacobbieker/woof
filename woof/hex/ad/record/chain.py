@@ -38,6 +38,7 @@ from pathlib import Path
 
 from . import build as native
 from . import coverage
+from ...cpu_budget import affinity_cpus  # os.sched_getaffinity is Linux-only (Metal runs on macOS)
 from . import env
 from . import lam
 from . import route as routes
@@ -631,7 +632,7 @@ def check_payloads(package_dir: Path) -> dict:
             return [name, f"unreadable: {error}"]
         return None if digest.hexdigest() == name[:-3] else [name, digest.hexdigest()]
 
-    with futures.ThreadPoolExecutor(max_workers=max(1, min(32, len(os.sched_getaffinity(0))))) as pool:
+    with futures.ThreadPoolExecutor(max_workers=max(1, min(32, affinity_cpus()))) as pool:
         bad = [row for row in pool.map(one, files) if row]
     return {"checked": len(files), "bad": bad}
 

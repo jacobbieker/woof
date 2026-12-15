@@ -205,7 +205,7 @@ def gpu_affinity() -> list[dict]:
     4fbe:00:00.0), so absence must fail soft.
     """
     nodes = numa_nodes()
-    all_cpus = sorted(os.sched_getaffinity(0))
+    all_cpus = sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1)))
     rows = []
     for index, bdf in gpu_pci_addresses():
         dev = Path("/sys/bus/pci/devices") / bdf
@@ -333,7 +333,7 @@ def core_plan(rows: list[dict], per_rank: int | None = None) -> dict[int, list[i
             if row["device"] == devices[0]:
                 pool = sorted(row["usable_cpus"])
                 break
-        pool = pool or sorted(os.sched_getaffinity(0))
+        pool = pool or sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1)))
         share = per_rank or max(1, len(pool) // max(1, len(devices)))
         stride = max(1, len(pool) // max(1, len(devices)))
         for slot, device in enumerate(sorted(devices)):
