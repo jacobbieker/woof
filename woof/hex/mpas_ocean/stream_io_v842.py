@@ -1005,7 +1005,8 @@ def _libnetcdf():
     import netCDF4
     here = os.path.dirname(netCDF4.__file__)
     for pattern in (os.path.join(sys.prefix, "lib", "libnetcdf.so*"), os.path.join(sys.prefix, "lib", "libnetcdf*.dylib"),
-                    os.path.join(here, ".dylibs", "libnetcdf*"), os.path.join(here, "..", "netCDF4.libs", "libnetcdf*")):
+                    os.path.join(here, ".dylibs", "libnetcdf*"), os.path.join(here, "..", "netCDF4.libs", "libnetcdf*"),
+                    os.path.join(here, "..", "netcdf4.libs", "libnetcdf*")):
         for name in sorted(glob.glob(pattern)):
             try:
                 return ctypes.CDLL(name)

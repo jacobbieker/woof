@@ -53,14 +53,11 @@ def array_words(a: np.ndarray) -> str:
 def _libnetcdf():
     """The netCDF-C library netCDF4-python runs on (the env's), for the raw text attributes:
     netCDF4-python drops every NUL from a text attribute, and the culler writes one."""
-    import ctypes
-    import glob
-    import os
-    names = sorted(glob.glob(os.path.join(sys.prefix, "lib", "libnetcdf.so*"))
-                   + glob.glob(os.path.join(sys.prefix, "lib", "libnetcdf*.dylib")))
-    if not names:
-        raise RuntimeError(f"no libnetcdf under {sys.prefix}/lib")
-    return ctypes.CDLL(names[0])
+    from woof.hex.mpas_ocean.stream_io_v842 import _libnetcdf as find   # the env's lib, or the wheel's
+    lib = find()
+    if lib is None:
+        raise RuntimeError(f"no libnetcdf under {sys.prefix}/lib or beside netCDF4")
+    return lib
 
 
 def raw_attributes(path) -> dict:
