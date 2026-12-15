@@ -290,8 +290,6 @@ class SoaGatherMeshCache:
         """A cache-owned array with arr's exact bytes, shape, dtype and strides (one per distinct content)."""
         sig = (tuple(arr.shape), arr.dtype.str, tuple(arr.strides))
         cands = self._canon_by_sig.setdefault(sig, [])
-        if len(cands) >= self._CANON_MAX_PER_SIG:
-            return arr
         contiguous = bool(arr.flags.c_contiguous)
         for c in cands:
             if c is arr:
@@ -302,7 +300,7 @@ class SoaGatherMeshCache:
                 same = bool(cp.array_equal(c, arr))
             if same:
                 return c
-        if not contiguous:
+        if not contiguous or len(cands) >= self._CANON_MAX_PER_SIG:
             return arr
         c = arr.copy()
         cands.append(c)
