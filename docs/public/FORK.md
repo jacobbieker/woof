@@ -1049,8 +1049,15 @@ so do word gates. Receipts record it under `determinism`
   pairwise words under the switch.
 - Metal facade float64 `linalg.norm` (whole array, 2-norm): the device sum
   by default, NumPy's host norm under the switch.
-- WOOF-RDA fast engine 3-D observation adjoint: atomic adds by default,
-  a serial loop's order under the switch.
+- WOOF-RDA fast engine 3-D observation adjoint and surface-station
+  adjoint: atomic adds by default, a serial loop's order under the switch.
+- WOOF-RDA 4dvar (single card) scatter-adds: the control transform's
+  adjoint (cell-to-edge wind transpose, synoptic and surface coarse-grid
+  transposes) and the observation operators' `cp.add.at` (ABI/FCI water
+  vapour, GLM/LI, surface, radar cloud) add atomically by default, in a
+  serial loop's order under the switch, so two runs write byte-identical
+  `an_*.nc`. The multi-card driver's adjoints and the PBL edge-momentum
+  adjoint of the coefficients (frozen by default) are not covered.
 
 ## WRF physics and the WRF reference
 

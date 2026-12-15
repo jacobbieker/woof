@@ -16,6 +16,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .mpas_4dvar_dyn_gpu import MpasGpuGeometry
+from .. import ordered_scatter as _ordered_scatter
 from .tempo_refl_gpu import tempo_refl_fwd_adj_s
 
 _OBS_CUDA = r"""
@@ -1026,8 +1027,8 @@ def eval_asos_train_slot(
     lu, gu = huber_loss_and_grad(u_mod, asos.u_obs, cp.full_like(u_mod, np.float32(1.0 / sigma_uv)), wuv, 3.0)
     lv, gv = huber_loss_and_grad(v_mod, asos.v_obs, cp.full_like(v_mod, np.float32(1.0 / sigma_uv)), wuv, 3.0)
 
-    cp.add.at(adj_dth[:, 0], ci, gt * ex0)
-    cp.add.at(adj_dqv[:, 0], ci, gq)
-    cp.add.at(adj_u[:, 0], ci, gu)
-    cp.add.at(adj_v[:, 0], ci, gv)
+    _ordered_scatter.add_at(adj_dth[:, 0], ci, gt * ex0)
+    _ordered_scatter.add_at(adj_dqv[:, 0], ci, gq)
+    _ordered_scatter.add_at(adj_u[:, 0], ci, gu)
+    _ordered_scatter.add_at(adj_v[:, 0], ci, gv)
     return lt + lq + lu + lv

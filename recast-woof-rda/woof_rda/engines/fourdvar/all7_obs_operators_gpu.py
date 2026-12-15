@@ -23,6 +23,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry
+from woof_rda.engines import ordered_scatter as _ordered_scatter
 from woof_rda.engines.fast.multi_radar_obs_gpu import GpuObsInterp3D, build_obs_interp3d, huber_loss_and_grad, query_deg
 from .compiled_hrrrv5_model import CV, GAMMA, P0, RCP, RD, RVORD, RegionalCompiledHrrrv5Model
 from .obs_and_b_gpu import compute_qvs_gpu
@@ -229,16 +230,38 @@ class SynopticCoarseB:
         return out
 
     def adj(self, adj_cnz: cp.ndarray) -> cp.ndarray:
-        """Exact transpose of fwd: adj_cnz (nCells, nz) -> adj_v_syn_flat (ny*nx*nz,)."""
+        """Exact transpose of fwd: adj_cnz (nCells, nz) -> adj_v_syn_flat (ny*nx*nz,).  The kernel's atomic adds
+        vary in their last bits run to run; under ``WOOF_DETERMINISTIC=1`` each coarse point sums the same
+        products in cell then corner order instead."""
         adj_c = cp.zeros((self.ny, self.nx, self.nz), dtype=cp.float32)
-        tot = self.nC * self.nz
-        tpb = 256
-        _get_syn_mod().get_function("syn_c2m_adj_f32")(
-            ((tot + tpb - 1) // tpb,), (tpb,),
-            (self.nC, self.nz, self.ny, self.nx, self.iy0_d, self.ix0_d, self.wy1_d, self.wx1_d, adj_cnz, adj_c),
-        )
+        if _ordered_scatter.deterministic():
+            self._adj_ordered(adj_cnz, adj_c)
+        else:
+            tot = self.nC * self.nz
+            tpb = 256
+            _get_syn_mod().get_function("syn_c2m_adj_f32")(
+                ((tot + tpb - 1) // tpb,), (tpb,),
+                (self.nC, self.nz, self.ny, self.nx, self.iy0_d, self.ix0_d, self.wy1_d, self.wx1_d, adj_cnz, adj_c),
+            )
         # Gy, Gx, Gz are strictly symmetric, so _smooth_sym^T == _smooth_sym!
         return self._smooth_sym(adj_c).ravel()
+
+    def _adj_ordered(self, adj_cnz: cp.ndarray, adj_c: cp.ndarray) -> None:
+        """syn_c2m_adj_f32's products, ``g * (1 - fy) * (1 - fx)`` etc., added in (cell, corner) order."""
+        y0, x0 = self.iy0_d, self.ix0_d
+        y1 = cp.where(y0 + 1 < self.ny, y0 + 1, y0)
+        x1 = cp.where(x0 + 1 < self.nx, x0 + 1, x0)
+        p = getattr(self, "_c2m_plan", None)
+        if p is None:
+            p = _ordered_scatter.plan(cp.stack([y0 * self.nx + x0, y0 * self.nx + x1,
+                                                y1 * self.nx + x0, y1 * self.nx + x1], axis=1))
+            self._c2m_plan = p
+        fy, fx = self.wy1_d[:, None], self.wx1_d[:, None]
+        one = np.float32(1.0)
+        g = adj_cnz
+        vals = cp.stack([g * (one - fy) * (one - fx), g * (one - fy) * fx,
+                         g * fy * (one - fx), g * fy * fx], axis=1).reshape(4 * self.nC, self.nz)
+        _ordered_scatter.apply(p, adj_c.reshape(self.ny * self.nx, self.nz), vals)
 
 
 # =============================================================================
@@ -747,10 +770,10 @@ def eval_all7_extra_obs_and_cotangent(
         ju, gu = huber_loss_and_grad(u_c[0, ci], dense_sfc.u_obs, cp.full_like(ci, np.float32(1.0 / 2.0), dtype=cp.float32), dense_sfc.valid_uv * np.float32(w_dense_sfc), 3.0)
         jv, gv = huber_loss_and_grad(v_c[0, ci], dense_sfc.v_obs, cp.full_like(ci, np.float32(1.0 / 2.0), dtype=cp.float32), dense_sfc.valid_uv * np.float32(w_dense_sfc), 3.0)
         costs["Jo_dense_sfc"] += jt + jq + ju + jv
-        cp.add.at(at_tot[0], ci, gt)
-        cp.add.at(aqv_tot[0], ci, gq)
-        cp.add.at(au_tot[0], ci, gu)
-        cp.add.at(av_tot[0], ci, gv)
+        _ordered_scatter.add_at(at_tot[0], ci, gt)
+        _ordered_scatter.add_at(aqv_tot[0], ci, gq)
+        _ordered_scatter.add_at(au_tot[0], ci, gu)
+        _ordered_scatter.add_at(av_tot[0], ci, gv)
         need_uv_back = True
         need_t_back = True
 
@@ -780,8 +803,8 @@ def eval_all7_extra_obs_and_cotangent(
             dlnqvs_dt = np.float32(4302.645) / cp.maximum(np.float32(100.0), (tc_sub + np.float32(243.5)) ** 2)
             dtb_dt = np.float32(1.0) + a_c * dlnqvs_dt
             for kk in range(k0, k1):
-                cp.add.at(at_tot[kk], ci, g_k[0] * dtb_dt[kk - k0])
-                cp.add.at(aqv_tot[kk], ci, -a_c * g_k[0] / qv_eff[kk - k0])
+                _ordered_scatter.add_at(at_tot[kk], ci, g_k[0] * dtb_dt[kk - k0])
+                _ordered_scatter.add_at(aqv_tot[kk], ci, -a_c * g_k[0] / qv_eff[kk - k0])
         need_t_back = True
 
     # --- D. GOES-19 GLM Lightning (Mixed-Phase Graupel-Updraft Flux) ---
@@ -810,9 +833,9 @@ def eval_all7_extra_obs_and_cotangent(
         costs["Jo_glm"] += jq + jw
         aw_if = cp.zeros((nz + 1, nC), dtype=cp.float32)
         for kk in range(k0, k1):
-            cp.add.at(cot_pad["scalars"][5, kk, :nC], ci, gq / np.float32(nk))
-            cp.add.at(aw_if[kk], ci, np.float32(0.5) * gw / np.float32(nk))
-            cp.add.at(aw_if[kk + 1], ci, np.float32(0.5) * gw / np.float32(nk))
+            _ordered_scatter.add_at(cot_pad["scalars"][5, kk, :nC], ci, gq / np.float32(nk))
+            _ordered_scatter.add_at(aw_if[kk], ci, np.float32(0.5) * gw / np.float32(nk))
+            _ordered_scatter.add_at(aw_if[kk + 1], ci, np.float32(0.5) * gw / np.float32(nk))
         cot_pad["rho_w"][:, :nC] += aw_if / rho_if
 
     # Backprop accumulated (au_tot, av_tot) -> (rho_u, rho)
@@ -823,8 +846,8 @@ def eval_all7_extra_obs_and_cotangent(
         adj_re = -adj_ue * u_e_pad[:, :nE] / rho_e
         k_off = cp.arange(nz, dtype=cp.int32)[:, None] * np.int32(nC)
         flat_r = cot_pad["rho"][:, :nC].ravel()
-        cp.add.at(flat_r, (k_off + model.coe_c0_d[None, :]).ravel(), (adj_re * model.w0_e_d[None, :]).ravel())
-        cp.add.at(flat_r, (k_off + model.coe_c1_d[None, :]).ravel(), (adj_re * model.w1_e_d[None, :]).ravel())
+        _ordered_scatter.add_at(flat_r, (k_off + model.coe_c0_d[None, :]).ravel(), (adj_re * model.w0_e_d[None, :]).ravel())
+        _ordered_scatter.add_at(flat_r, (k_off + model.coe_c1_d[None, :]).ravel(), (adj_re * model.w1_e_d[None, :]).ravel())
         cot_pad["rho"][:, :nC] = flat_r.reshape(nz, nC)
 
     # Backprop accumulated (at_tot, aqv_tot) -> (rho_theta, rho, qv)

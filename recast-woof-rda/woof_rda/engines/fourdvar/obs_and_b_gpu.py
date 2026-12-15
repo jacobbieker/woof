@@ -21,6 +21,7 @@ from scipy.spatial import cKDTree
 
 
 from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry, MultiScaleMpasB
+from woof_rda.engines import ordered_scatter as _ordered_scatter
 from woof_rda.engines.fast.multi_radar_obs_gpu import (
     AsosSlotObs,
     RadarVrSlotObs,
@@ -299,8 +300,8 @@ def eval_prog_state_obs_and_cotangent(
         # (level-by-level or flattened scatter_add)
         k_off = (cp.arange(nz, dtype=cp.int32)[:, None] * np.int32(nC))
         flat_cot_rho = cot_rho[:, :nC].ravel()
-        cp.add.at(flat_cot_rho, (k_off + model.coe_c0_d[None, :]).ravel(), (adj_rho_e * model.w0_e_d[None, :]).ravel())
-        cp.add.at(flat_cot_rho, (k_off + model.coe_c1_d[None, :]).ravel(), (adj_rho_e * model.w1_e_d[None, :]).ravel())
+        _ordered_scatter.add_at(flat_cot_rho, (k_off + model.coe_c0_d[None, :]).ravel(), (adj_rho_e * model.w0_e_d[None, :]).ravel())
+        _ordered_scatter.add_at(flat_cot_rho, (k_off + model.coe_c1_d[None, :]).ravel(), (adj_rho_e * model.w1_e_d[None, :]).ravel())
         cot_rho[:, :nC] = flat_cot_rho.reshape(nz, nC)
 
         # Backprop through w_mid = 0.5*(w_if[:-1] + w_if[1:]), w_if = rho_w / rho_if
@@ -328,7 +329,7 @@ def eval_prog_state_obs_and_cotangent(
         j_rh, g_rh = huber_loss_and_grad(rh_mod, rh_slot.rh_target, rh_slot.inv_sigma, wt_rh, 3.0)
         costs["Jo_nexrad_rh"] += j_rh
         flat_qv = cot_sc[0, :, :nC].ravel()
-        cp.add.at(flat_qv, (ki * np.int32(nC) + ci), g_rh / qvs_o)
+        _ordered_scatter.add_at(flat_qv, (ki * np.int32(nC) + ci), g_rh / qvs_o)
         cot_sc[0, :, :nC] = flat_qv.reshape(nz, nC)
 
     # --- 4. Strictly 80% Training ASOS Surface Obs (20% Holdout never Touched) ---
@@ -362,20 +363,20 @@ def eval_prog_state_obs_and_cotangent(
         rt0 = cp.maximum(np.float32(1e-3), rt[0, ci])
         rh0 = cp.maximum(np.float32(1e-5), rho_zz[0, ci])
         dq0 = np.float32(1.0) + np.float32(RVORD) * q0
-        cp.add.at(cot_rt[0, :nC], ci, gt * np.float32(1.0 + RD / CV) * t0 / rt0)
-        cp.add.at(cot_rho[0, :nC], ci, -gt * t0 / rh0)
-        cp.add.at(cot_sc[0, 0, :nC], ci, gq - gt * t0 * np.float32(RVORD) / dq0)
+        _ordered_scatter.add_at(cot_rt[0, :nC], ci, gt * np.float32(1.0 + RD / CV) * t0 / rt0)
+        _ordered_scatter.add_at(cot_rho[0, :nC], ci, -gt * t0 / rh0)
+        _ordered_scatter.add_at(cot_sc[0, 0, :nC], ci, gq - gt * t0 * np.float32(RVORD) / dq0)
 
         au_cell = cp.zeros((nz, nC), dtype=cp.float32)
         av_cell = cp.zeros((nz, nC), dtype=cp.float32)
-        cp.add.at(au_cell[0], ci, gu)
-        cp.add.at(av_cell[0], ci, gv)
+        _ordered_scatter.add_at(au_cell[0], ci, gu)
+        _ordered_scatter.add_at(av_cell[0], ci, gv)
         adj_ue_pad = model.edge_to_cell_uv_adj(au_cell, av_cell)
         adj_ue0 = adj_ue_pad[0, :nE]
         cot_ru[0, :nE] += adj_ue0 / rho_e0
         adj_re0 = -adj_ue0 * u_e_pad[0, :nE] / rho_e0
-        cp.add.at(cot_rho[0, :nC], model.coe_c0_d, adj_re0 * model.w0_e_d)
-        cp.add.at(cot_rho[0, :nC], model.coe_c1_d, adj_re0 * model.w1_e_d)
+        _ordered_scatter.add_at(cot_rho[0, :nC], model.coe_c0_d, adj_re0 * model.w0_e_d)
+        _ordered_scatter.add_at(cot_rho[0, :nC], model.coe_c1_d, adj_re0 * model.w1_e_d)
 
     return costs, {
         "rho": cot_rho,
