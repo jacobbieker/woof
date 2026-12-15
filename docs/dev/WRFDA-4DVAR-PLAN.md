@@ -714,10 +714,12 @@ observation type of 3D-Var, FGAT and 4D-Var; docs/var.md, "Lightning", has the m
 - **Gates.** 3D-Var, lightning only and two FGAT cases against WRFDA 4.8.1: `J0` and final `J` to
   5e-16, final `|g|` to 3e-14, every qc flag, `O-B` to the printed precision, the increments to the
   3D-Var gate's tolerances (`tests/test_var_lightning.py`).
-  4D-Var L1 + lightning (slots 1, 4, 7) against the patched WRFDA 4.7.1 4D-Var build (lightning code
-  identical to 4.8.1's): `J0` 63236.07 vs 63209.74 (4.2e-4), final `J` 38486.68 vs 38446.60 (1.0e-3),
-  35 iterations each, within the L1 lane's tolerances (CUDA on pb). Open: the same gate on a patched
-  4.8.1 4D-Var build.
+  4D-Var L1 + lightning (slots 1, 4, 7) against the patched WRFDA 4.8.1 4D-Var build
+  (re-gated 2026-12-15; window at `wrf_481`): `J0` 63256.65 vs 63230.89 (4.1e-4), `|g0|` 2006.59
+  vs 2004.18 (1.2e-3), final `J` 38495.84 vs 38447.75 (1.3e-3), 35 iterations each, within the L1
+  lane's 4.8.1 tolerances (CUDA on pb). The first run was against the patched 4.7.1 4D-Var build
+  (lightning code identical to 4.8.1's): `J0` 63236.07 vs 63209.74 (4.2e-4), final `J` 38486.68 vs
+  38446.60 (1.0e-3).
 
 ## 4D.6.A4: 4D-Var on the CLI (2026-12-08)
 

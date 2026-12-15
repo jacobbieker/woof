@@ -277,9 +277,12 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   product defines it (OPERA: column maximum; Nordic and UK: maximum
   below 3 km) with the composite, Huber at 5 dBZ for echo, the clear-air
   rule for no echo. `woof rda coverage` names the composites over an
-  area. The term's weight (1.0) is untuned: on the pb gate it dominated
-  stage 2 and worsened the conventional fit (upper-air winds 19,234 vs
-  15,552 without it), so the term stays opt-in. The mesh receipt
+  area. The term's stage-2 weights are 0.20 (error inflated from 5 to about 11 dBZ:
+  representativeness of a 2 km composite against a 3 km model, and the
+  4 slots of a window sharing one error). At 1.0 it dominated stage 2 and
+  worsened the conventional fit on the pb gate (upper-air winds 24.4k vs
+  21.2k without it, surface 9.6k vs 8.0k); at 0.20 they are 22.3k and
+  7.8k while the composite misfit still falls. The term stays opt-in. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
   valid in the window. By default (correct mode) a global background
@@ -501,7 +504,11 @@ so it carries no vendor code. Numerics come in two modes: strict
 df64-seeded division and square root) and fast (the default, binary64
 libm computed in df64). The WRF regional model runs on a Mac, and so
 does the hex model, including its MPAS v8.4.2 suite route (R2); the hex
-helper libraries are built from source on macOS. A parity ledger
+helper libraries are built from source on macOS: `pixi run -e mlx build-bridges`
+builds every Rust bridge (the native build, the hex helpers and the
+system-netcdf `rw_mpas_stream` and `rw_mpas_physics_pool`, linked against the
+environment's libnetcdf) into the gitignored `target/` dirs the doors search.
+A parity ledger
 (`tests/test_backend_parity_ledger.py`) records every MLX-against-CUDA
 gap by name. Design and details:
 [docs/dev/mlx-backend.md](../dev/mlx-backend.md); limits are under
@@ -2080,6 +2087,31 @@ friends). So far:
   (`tools/mpas_ocean_native/make_isomip_ocean0.py`) where a native build
   is (`WOOF_MPAS_OCEAN_NATIVE`); otherwise it skips
   (`tests/test_mpas_ocean_isomip_ocean0.py`);
+- MPAS-Ocean mesh geography for straits and variable resolution
+  (`woof.hex.mpas_ocean.geography`, plan S1; woof-original, no upstream
+  oracle, no model numerics touched). Density builders for `woof mesh
+  --density-raster` through the hex density pipeline and its one gradient
+  limiter: the coast (refined offshore of the bathymetry's own shoreline),
+  the bathymetry slope (spacing from the topographic length H/|grad H|),
+  the Rossby radius (MPAS-Tools' RRS latitude law, or Hallberg 2013's
+  radius from depth with a constant N) and straits (a table of axes, widths
+  and sill depths; three cells across, one only for a declared critical
+  passage); `woof hex ocean density`. The cull: a flood fill from a seed
+  that keeps declared basins, with the critical passages forced open and
+  the land blockages forced closed (49 transects from MPAS-Dev
+  geometric_features, BSD, in `data/critical_transects.v1.json` with its
+  notice), widened poleward of 43 degrees as compass does, and a cull-mask
+  hash for the mesh manifest. Passage cells take the sill depth (the
+  deepest bathymetry along the transect in the cell), not the cell mean;
+  rx0 smoothing raises the deep side of a steep edge so sills keep their
+  depth, and never deepens a passage cell (two passages too close for rx0
+  between them are reported, not forced). Ocean mesh-quality gates (`woof hex ocean quality`) and a CFL
+  report with suggested `config_dt`/`config_btr_dt` and a split-implicit
+  recommendation (`woof hex ocean cfl`). The global init takes the
+  resulting depths (`bottom_depth_observed`; default unchanged). Gate: on
+  QU240 with ETOPO 2022 the Mediterranean stays joined, passages sit at
+  their sills, rx0 <= 0.2, and an unstratified lake at rest stays at rest
+  for 24 steps (`tests/test_mpas_ocean_geography.py`);
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
@@ -3323,6 +3355,23 @@ changes: the analysis is used only when the source is named
 A Metal host uses an analysis made on a CUDA host, copied with its fetch
 directory; every byte is checked against the recorded hashes
 ([docs/public/EARTH2.md](EARTH2.md#on-metal-or-another-host-without-cuda-13)).
+
+`woof/healda_torch.py` holds pure-torch forms of HealDA's CUDA-only
+kernels: the ragged pixel cross-attention (Triton), the disk spatial
+attention (compiled `flex_attention`), observation featurization (Triton)
+and the fused FiLM MLP. `install(device)` patches the pinned HealDA
+revision so it imports and runs without Triton on any torch device. It
+changes nothing on CUDA unless asked (`kernels="torch"`).
+`tools/healda_kernel_parity.py` compares each form with the CUDA kernel on
+a card, using the checkpoint's own layers. On an RTX A6000 the largest
+relative differences were:
+
+- pixel attention 3.4e-3, over 20 M tokens (tolerance 1e-2). Its error
+  against a float64 reference equals the Triton kernel's (4.2e-3).
+- disk attention 4.9e-3 at level 6 with 8 frames (tolerance 2e-2), with
+  0 mask mismatches in 36 M pairs.
+- featurize: identical ids, and metadata within one bf16 ulp.
+- FiLM tokenizer 5.6e-3.
 
 ## Data sources, products and tooling
 

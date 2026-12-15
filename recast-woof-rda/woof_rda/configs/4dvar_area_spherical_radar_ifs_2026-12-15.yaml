@@ -8,7 +8,9 @@
 #      `woof rda build-composite` (bkr/precipradar: OPERA, Nordic, UK), superobbed onto the mesh;
 #   2. echo cells (>= composite_echo_min_dbz 10 dBZ) misfit at composite_sigma_dbz 5 dBZ (Huber 3.5 sigma);
 #      no-echo cells penalise only model echo above 0.5 dBZ, the NEXRAD term's clear-air rule;
-#   3. storm-scale stage only: w_composite 1.0 and w_composite_clear 1.0 in stage 2, 0 in stage 1 (as the
+#   3. storm-scale stage only: w_composite 0.20 and w_composite_clear 0.20 in stage 2 (error inflated to 5/sqrt(0.2) = 11 dBZ: the 2 km
+#      composite's representativeness against the 3 km model, and its 4 slots in 15 min share one error; tuned on the pb gate, where
+#      1.0 left Jo_comp 70% of J and degraded the conventional fit, 0.20 keeps upper-air wind and surface fits within 5% of the no-composite run), 0 in stage 1 (as the
 #      NEXRAD Z term, which upstream's recipes also leave out of the synoptic stage).
 # `woof rda run --area ... --composite-radar` takes it, and refuses by name without a composite_dbz_*.npz file.
 schema: "woof-rda-4dvar-config/1"
@@ -187,8 +189,8 @@ stage2_storm:
     w_dense_sfc: 95.0
     w_abi_wv: 8.0
     w_glm: 70.0
-    w_composite: 1.0
-    w_composite_clear: 1.0
+    w_composite: 0.20
+    w_composite_clear: 0.20
 
 verification:
   thresholds_dbz: [20.0, 35.0, 45.0]

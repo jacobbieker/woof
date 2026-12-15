@@ -710,3 +710,19 @@ def test_ian_init_takes_the_hybrid_ocean_window(ian_init):
     assert 270.0 < sst.min() and sst.max() < 308.0
     v = cp.asnumpy(pools["state"]["normalVelocity"])[:int(host["mesh"]["nEdges"])]  # less the garbage edge
     assert np.isfinite(v).all() and np.abs(v).max() < 3.0
+
+
+def test_fetch_tool_rebuilds_a_cached_analysis_that_lacks_velocity(tmp_path):
+    """``--velocity`` must not be satisfied by a cached at-rest npz (the tool once returned it
+    unchanged, so an analysis start silently came out at rest)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "fetch_mpas_ocean_init_data", Path(__file__).resolve().parents[1] / "tools" / "fetch_mpas_ocean_init_data.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    rest, wet = tmp_path / "rest.npz", tmp_path / "wet.npz"
+    np.savez(rest, temperature=np.zeros(1))
+    np.savez(wet, temperature=np.zeros(1), u=np.zeros(1), v=np.zeros(1))
+    assert not tool._cached_analysis(tmp_path / "absent.npz", False)
+    assert tool._cached_analysis(rest, False) and not tool._cached_analysis(rest, True)
+    assert tool._cached_analysis(wet, False) and tool._cached_analysis(wet, True)

@@ -669,20 +669,29 @@ def _profiles(geom: CellGeometry, analysis: Analysis, sampling: _Sampling, name:
 
 
 def build(geom: CellGeometry, bathymetry: Bathymetry, analysis: Analysis, *, options: InitOptions | None = None,
-          edges: dict | None = None) -> dict:
+          edges: dict | None = None, bottom_depth_observed=None) -> dict:
     """The initial state on ``geom``'s cells (every cell ocean; host NumPy, 0-based cells).
 
     Returns ``refBottomDepth``, ``bottomDepthObserved``, ``oceanFracObserved``, ``bottomDepth``,
     ``maxLevelCell`` (1-based levels), ``layerThickness``, ``restingThickness``, ``zMid``,
     ``temperature``, ``salinity`` (``(n, nl)``, 0 below ``maxLevelCell``), ``ssh``, and with
     ``edges`` (``cellsOnEdge`` 0-based ``(ne, 2)``, -1: none; ``angleEdge``) ``normalVelocity``
-    ``(ne, nl)``; plus ``report`` (counts and ranges)."""
+    ``(ne, nl)``; plus ``report`` (counts and ranges).
+
+    ``bottom_depth_observed`` (m per cell, positive down; NaN: no wet bathymetry) replaces the cell
+    means, e.g. depths with critical passages at their sills and rx0 smoothing
+    (:mod:`woof.hex.mpas_ocean.geography`); ``oceanFracObserved`` is still the bathymetry's."""
     options = options or InitOptions()
     options.check()
     ref = reference_levels(options.vertical_grid, options.n_levels, options.max_depth)
     nl = ref.shape[0]
     n = geom.n_cells
     obs, frac = bathymetry_cell_means(geom, bathymetry, block=options.bathymetry_block)
+    if bottom_depth_observed is not None:
+        given = np.asarray(bottom_depth_observed, np.float64).reshape(-1)
+        if given.shape != obs.shape:
+            raise ValueError(f"bottom_depth_observed has {given.size} cells, the mesh {obs.size}")
+        obs = given
     kmin = minimum_levels(ref, options.minimum_depth)
     bd0, mlc0 = model_topography(obs, ref, minimum_depth=options.minimum_depth)
     smoothed = 0
@@ -787,12 +796,13 @@ def scale_mesh(mesh: dict, factor: float) -> None:
 
 
 def build_init_file(*, mesh_path, bathymetry: Bathymetry, analysis: Analysis, out_path, start_time: str,
-                    options: InitOptions | None = None, sphere_radius: float | None = None) -> dict:
+                    options: InitOptions | None = None, sphere_radius: float | None = None,
+                    bottom_depth_observed=None) -> dict:
     """Read the (culled, ocean-only) MPAS mesh ``mesh_path``, :func:`build` the state, and write the
     MPAS-Ocean init file ``out_path`` (the mesh and ``input`` streams' fields, real(8), one ``Time``
     record at ``start_time``, 'YYYY-MM-DD_hh:mm:ss'). A unit-sphere mesh (an MPAS-A grid) is scaled to
     ``sphere_radius`` (default MPAS-A's 6371229 m); a mesh already on a sphere keeps its radius.
-    Returns the build's report."""
+    ``bottom_depth_observed`` as :func:`build`'s. Returns the build's report."""
     from . import init_v842, stream_io_v842
     options = options or InitOptions()
     options.check()
@@ -817,7 +827,8 @@ def build_init_file(*, mesh_path, bathymetry: Bathymetry, analysis: Analysis, ou
     coe = np.asarray(m["cellsOnEdge"])[:ne].astype(np.int64) - 1
     coe[(coe < 0) | (coe >= n)] = -1
     edges = {"cellsOnEdge": coe, "angleEdge": np.asarray(m["angleEdge"])[:ne]}
-    fields = build(geom, bathymetry, analysis, options=options, edges=edges)
+    fields = build(geom, bathymetry, analysis, options=options, edges=edges,
+                   bottom_depth_observed=bottom_depth_observed)
     m["bottomDepth"][:n] = fields["bottomDepth"]
     m["maxLevelCell"][:n] = fields["maxLevelCell"]
     m["refBottomDepth"][:] = fields["refBottomDepth"]
