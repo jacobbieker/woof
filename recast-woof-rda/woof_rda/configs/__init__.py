@@ -25,6 +25,8 @@ FORK_CONFIG_LOCK_FILE = CONFIGS_DIR / "FORK_CONFIG_SHA256SUMS.json"
 # the 2026-12-13 recipes stay the any-area defaults.
 # "RDA anywhere" A10: the ``area_radar`` and ``area_spherical_radar`` recipes (2026-12-15) are the 2026-12-13 ones
 # with the 2-D composite-reflectivity term, taken with ``woof rda run --area ... --composite-radar``.
+# The ``area_ro_radar`` and ``area_spherical_ro_radar`` recipes (2026-12-15) carry both, taken with ``--radio-occultation
+# --composite-radar``.
 FORK_RECIPES = {
     ("4dvar", "area"): "4dvar_area_ifs_2026-12-13.yaml",
     ("4dvar", "area_spherical"): "4dvar_area_spherical_ifs_2026-12-13.yaml",
@@ -32,6 +34,8 @@ FORK_RECIPES = {
     ("4dvar", "area_spherical_ro"): "4dvar_area_spherical_ifs_2026-12-14.yaml",
     ("4dvar", "area_radar"): "4dvar_area_radar_ifs_2026-12-15.yaml",
     ("4dvar", "area_spherical_radar"): "4dvar_area_spherical_radar_ifs_2026-12-15.yaml",
+    ("4dvar", "area_ro_radar"): "4dvar_area_ro_radar_ifs_2026-12-15.yaml",
+    ("4dvar", "area_spherical_ro_radar"): "4dvar_area_spherical_ro_radar_ifs_2026-12-15.yaml",
     ("4dvar", "europe"): "4dvar_europe_ifs_2026-12-13.yaml",
     ("4dvar", "southern_africa"): "4dvar_southern_africa_ifs_2026-12-13.yaml",
     # "RDA anywhere" A9: the fast engine on any WSR-88D (the lower 48 and the sites outside it) from the fork's global

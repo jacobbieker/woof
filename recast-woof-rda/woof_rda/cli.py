@@ -306,10 +306,6 @@ def _cmd_run(argv: Sequence[str]) -> int:
     area = None
     ro_recipe = False
     radar_recipe = False
-    if args.composite_radar and args.radio_occultation:
-        raise RefusedInputError("--composite-radar and --radio-occultation: no built-in recipe combines the "
-                                "composite-reflectivity and radio-occultation terms yet; pass one, or --config a "
-                                "recipe of your own with observations.composite_dbz and observations.gnss_ro")
     if args.area is not None:
         if args.center or args.bounds:
             raise RefusedInputError("--area replaces --center and --bounds: pass one or the other")
