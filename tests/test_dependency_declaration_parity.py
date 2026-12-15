@@ -670,6 +670,12 @@ _EXTRA_GATED: dict[str, tuple[tuple[str, ...], str]] = {
         "but nothing outside those files imports them, and only `pytest` "
         "collects them. Shipping them at all is the tiles lane's call.",
     ),
+    "woof_rda": (
+        ("rda",),
+        "Hex 3D-Var's production covariance (woof.hex.var.bmatrix.RdaB) wraps WOOF-RDA's "
+        "MultiScaleMpasB on the GPU. RdaB imports woof_rda when it is built and refuses by name "
+        "(BRefusal) without it; the rest of hex var, and every other route, never imports it.",
+    ),
 }
 
 #: Extras that carry no requirements of their own and exist only so an
