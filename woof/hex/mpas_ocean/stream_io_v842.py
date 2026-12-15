@@ -379,13 +379,17 @@ def mesh_config(ds) -> dict:
             "mesh:y_period": float(_attribute(ds, "y_period", 0.0))}
 
 
-def _dims(ds) -> dict[str, int]:
+def _dims(ds, n_vert_levels: int | None = None) -> dict[str, int]:
     need = ("nCells", "nEdges", "nVertices", "nVertLevels", "maxEdges", "maxEdges2", "vertexDegree")
+    if n_vert_levels is not None:
+        need = tuple(d for d in need if d != "nVertLevels")
     missing = [d for d in need if d not in ds.dimensions]
     if missing:
         _refuse("input.dimensions", missing, "the input is not an MPAS-Ocean mesh with its vertical levels",
                 "an MPAS-Ocean init file with " + ", ".join(need))
     dims = {d: len(ds.dimensions[d]) for d in need}
+    if n_vert_levels is not None:
+        dims["nVertLevels"] = int(n_vert_levels)
     dims["nAdvectionCells"] = dims["maxEdges2"]
     # the Registry's derived dimension (nVertLevels+1)
     dims["nVertLevelsP1"] = dims["nVertLevels"] + 1
@@ -489,10 +493,17 @@ def _reindex(name: str, value: np.ndarray, dims: dict, pools: dict, local: dict)
     return out
 
 
-def read_input(path, *, config: dict, precision: str, mesh_path=None) -> tuple[dict, dict]:
+def read_input(path, *, config: dict, precision: str, mesh_path=None,
+               n_vert_levels: int | None = None) -> tuple[dict, dict]:
     """The host pools of a cold start from the init file ``path`` (and the
     mesh file ``mesh_path``, the init file when not given), and the mesh's
-    configs keys (its global attributes)."""
+    configs keys (its global attributes).
+
+    ``n_vert_levels`` (WOOF-only, for building an init file from a bare
+    mesh): lay the pools out on that many levels whatever the file's
+    ``nVertLevels`` (a mesh file may have none, or an atmosphere's); the
+    fields on nVertLevels are then not read from the file (the init builder
+    sets them)."""
     import netCDF4
 
     from woof.verify import mpas_ocean_stream as _stream
@@ -506,7 +517,7 @@ def read_input(path, *, config: dict, precision: str, mesh_path=None) -> tuple[d
         for ds in datasets:
             ds.set_auto_mask(False)
         ds0 = datasets[0]
-        dims = _dims(ds0)
+        dims = _dims(ds0, n_vert_levels)
         geometry = mesh_config(ds0)
         index = _time_index(datasets[-1], config["config_start_time"])
         case = {"dims": dims}
@@ -532,7 +543,8 @@ def read_input(path, *, config: dict, precision: str, mesh_path=None) -> tuple[d
             entry = _field(base)
             fill = _literal(entry["default"], entry["type"]) if entry is not None else 0
             value = np.full(size, fill, dtype)
-            if "@" not in name:
+            vertical = entry is not None and "nVertLevels" in entry["dims"].split()
+            if "@" not in name and not (n_vert_levels is not None and vertical):
                 _read_into(value, base, entry, wanted, source, index, dims)
             pools.setdefault(pool, {})[name] = value
         m = pools["mesh"]
@@ -950,3 +962,104 @@ def read_output(path) -> dict[str, np.ndarray]:
             else:
                 out[name] = data
     return out
+
+
+def read_mesh_file(path, names=None) -> tuple[dict, dict, dict]:
+    """An MPAS mesh file as it is stored, for :mod:`woof.hex.mpas_ocean.cull_v842`.
+
+    Returns ``(variables, attributes, dims)``: each variable (or only those
+    in ``names`` the file has) as its stored array and dtype, the global
+    attributes (text as str), and the dimension sizes in file order."""
+    import netCDF4
+    with netCDF4.Dataset(Path(path)) as ds:
+        ds.set_auto_mask(False)
+        ds.set_auto_scale(False)
+        wanted = list(ds.variables) if names is None else [n for n in names if n in ds.variables]
+        variables = {name: np.asarray(ds.variables[name][...]) for name in wanted}
+        attributes = {name: ds.getncattr(name) for name in ds.ncattrs()}
+        dims = {name: len(dim) for name, dim in ds.dimensions.items()}
+    return variables, attributes, dims
+
+
+def append_variables(path, variables: dict, attributes: dict | None = None) -> None:
+    """Add ``variables`` (name: (dimension names, array, attributes)) on the file's existing dimensions and
+    the global ``attributes`` to an existing file (the coupled ocean init's cell map)."""
+    import netCDF4
+    with netCDF4.Dataset(Path(path), "a") as ds:
+        for name, (dnames, value, var_attrs) in variables.items():
+            value = np.asarray(value)
+            var = ds.createVariable(name, value.dtype, tuple(dnames))
+            for key, text in (var_attrs or {}).items():
+                var.setncattr(key, text)
+            var[...] = value
+        for key, value in (attributes or {}).items():
+            ds.setncattr(key, value)
+
+
+def _libnetcdf():
+    """The environment's netCDF-C library (ctypes), or None."""
+    import ctypes
+    import glob
+    import os
+    import sys
+    import netCDF4
+    here = os.path.dirname(netCDF4.__file__)
+    for pattern in (os.path.join(sys.prefix, "lib", "libnetcdf.so*"), os.path.join(sys.prefix, "lib", "libnetcdf*.dylib"),
+                    os.path.join(here, ".dylibs", "libnetcdf*"), os.path.join(here, "..", "netCDF4.libs", "libnetcdf*"),
+                    os.path.join(here, "..", "netcdf4.libs", "libnetcdf*")):
+        for name in sorted(glob.glob(pattern)):
+            try:
+                return ctypes.CDLL(name)
+            except OSError:
+                continue
+    return None
+
+
+def write_mesh_file(path, *, dims: dict, variables: dict, attributes: dict,
+                    unlimited=("Time",), format: str = "NETCDF4") -> None:
+    """Write a mesh file: ``dims`` (name: size), each of ``variables`` (name:
+    (dimension names, array) or (dimension names, array, attributes)) in
+    order, stored in its array's dtype, then the global ``attributes`` in
+    order (MpasCellCuller.x writes ``NC_NETCDF4``). netCDF4-python drops a
+    NUL from a text attribute: when one holds a NUL the global attributes
+    are written with netCDF-C's ``nc_put_att_text`` / ``nc_put_att_double``
+    instead, every character (when the library is found; else without the
+    NULs). Numeric global attributes are written as doubles then."""
+    import ctypes
+
+    import netCDF4
+    path = Path(path)
+    raw = any(isinstance(v, str) and "\0" in v for v in attributes.values())
+    lib = _libnetcdf() if raw else None
+    with netCDF4.Dataset(path, "w", format=format) as ds:
+        for name, size in dims.items():
+            ds.createDimension(name, None if name in unlimited else size)
+        for name, spec in variables.items():
+            dnames, value = spec[0], np.asarray(spec[1])
+            var = ds.createVariable(name, value.dtype, tuple(dnames))
+            for key, text in (spec[2] if len(spec) > 2 else {}).items():
+                var.setncattr(key, text)
+            var.set_auto_mask(False)
+            var[...] = value
+        if lib is None:
+            for name, value in attributes.items():
+                ds.setncattr(name, value)
+    if lib is not None:                       # every global attribute, in order, through netCDF-C
+        ncid = ctypes.c_int()
+        if lib.nc_open(str(path).encode(), 1, ctypes.byref(ncid)):      # NC_WRITE
+            raise OSError(f"nc_open {path}")
+        try:
+            lib.nc_redef(ncid)
+            for name, value in attributes.items():
+                key = name.encode()
+                if isinstance(value, str):
+                    data = value.encode("latin-1")
+                    err = lib.nc_put_att_text(ncid, -1, key, ctypes.c_size_t(len(data)), data)   # NC_GLOBAL
+                else:
+                    arr = np.atleast_1d(np.asarray(value, dtype=np.float64))
+                    buf = (ctypes.c_double * arr.size)(*arr.tolist())
+                    err = lib.nc_put_att_double(ncid, -1, key, 6, ctypes.c_size_t(arr.size), buf)  # NC_DOUBLE
+                if err:
+                    raise OSError(f"netCDF-C attribute {name}: error {err}")
+        finally:
+            lib.nc_close(ncid)

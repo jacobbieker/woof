@@ -7,6 +7,8 @@
 # atmosphere-ocean flux, seq_flux_atmocn_mct (run_flux_atmocn), its ocean
 # albedos, seq_flux_ocnalb_mct (run_flux_ocnalb), and the ocean-input
 # accumulation, prep_ocn_accum and prep_ocn_accum_avg (run_ocn_accum),
+# its budget diagnostics, seq_diag_mct's atm/ocn/ice budgets, accumulation,
+# sums and print (run_seq_diag),
 # one coupler interval chaining them all (run_coupler_interval), and, given
 # MPAS v8.4.2 (MPAS_V842_SOURCE_ROOT, MPAS_OCEAN_ORACLE_BUILD), the hybrid
 # ocean: the MPAS v8.4.2 ocean under E3SM's ocean coupling
@@ -708,6 +710,74 @@ if grep -E '\b(exp|log|pow|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf)[fl]?\
     exit 6
 fi
 echo "built ${build_dir}/run_ocn_accum"
+
+# ---------------------------------------------------------------- the budget diagnostics
+# seq_diag_zero_mct, seq_diag_accum_mct, seq_diag_sum0_mct, seq_diag_atm_mct,
+# seq_diag_ocn_mct, seq_diag_ice_mct and seq_diag_print_mct are cut byte for
+# byte out of driver-mct/main/seq_diag_mct.F90 into a module of the same
+# name whose head is the host module's own (lines 29-63: its use lines;
+# 64-65 and 69-73: the public lines of the routines cut, those of the land,
+# runoff, land-ice and aVect-dump routines left out as they are not cut;
+# 77-453: its constants, the budget tables, the index variables and
+# `contains`).  mct_mod is written from the pinned share/util/mct_mod.F90's
+# own `use m_*, only:` renames and flags.  Compiled verbatim: shr_kind_mod
+# and shr_const_mod.  diag_standins_base.F90 and diag_standins.F90 hold the
+# rest (no arithmetic).
+obj="${build_dir}/diag"
+rm -rf "${obj}" && mkdir -p "${obj}" && cd "${obj}"
+{
+    printf 'module mct_mod\n'
+    grep -E '^ *use (shr_mpi_mod|shr_sys_mod) ' "${e3sm}/share/util/mct_mod.F90"
+    grep -E '^ *use m_[A-Za-z0-9_]+ +,only:' "${e3sm}/share/util/mct_mod.F90"
+    printf '  implicit none\n'
+    grep -E '^ *logical,public :: mct_use(alltoall|vector) = \.false\.$' "${e3sm}/share/util/mct_mod.F90"
+    printf 'end module mct_mod\n'
+} > mct_mod.F90
+diag_src="${drv}/seq_diag_mct.F90"
+if [[ "$(sed -n '29p;56p;64p;65p;66p;68p;69p;73p;74p;76p;453p' "${diag_src}" | tr -s ' ')" != \
+      $'module seq_diag_mct\n private\n public seq_diag_zero_mct\n public seq_diag_atm_mct\n public seq_diag_lnd_mct\n public seq_diag_glc_mct\n public seq_diag_ocn_mct\n public seq_diag_print_mct\n public seq_diag_avect_mct\n public seq_diag_avdiff_mct\ncontains' ]]; then
+    echo "seq_diag_mct.F90's module head moved" >&2
+    exit 3
+fi
+{
+    sed -n '29,65p;69,73p;77,453p' "${diag_src}"
+    for r in seq_diag_zero_mct seq_diag_accum_mct seq_diag_sum0_mct seq_diag_atm_mct seq_diag_ocn_mct \
+             seq_diag_ice_mct seq_diag_print_mct; do
+        # seq_diag_print_mct opens with an upper-case SUBROUTINE
+        awk -v r="${r}" 'tolower($0) ~ "^ *subroutine "r"\\(" {on=1} on{print} $0 ~ "^ *end subroutine "r"( |$)" {on=0}' \
+            "${diag_src}"
+    done
+    printf 'end module seq_diag_mct\n'
+} > seq_diag_cut.F90
+for r in seq_diag_zero_mct seq_diag_accum_mct seq_diag_sum0_mct seq_diag_atm_mct seq_diag_ocn_mct \
+         seq_diag_ice_mct seq_diag_print_mct; do
+    if [[ $(grep -ciE "^ *(end )?subroutine ${r}( |\\(|$)" seq_diag_cut.F90) -ne 2 ]]; then
+        echo "a routine was not cut out whole (${r})" >&2
+        exit 3
+    fi
+done
+dflags=(-c -cpp -O0 -ffp-contract=off -ffree-line-length-none "${mctinc[@]}")
+"${fc[@]}" "${dflags[@]}" "${e3sm}/share/util/shr_kind_mod.F90"
+"${fc[@]}" "${dflags[@]}" "${e3sm}/share/util/shr_const_mod.F90"
+"${fc[@]}" "${dflags[@]}" "${script_dir}/diag_standins_base.F90"
+"${fc[@]}" "${dflags[@]}" mct_mod.F90
+"${fc[@]}" "${dflags[@]}" "${script_dir}/diag_standins.F90"
+"${fc[@]}" "${dflags[@]}" seq_diag_cut.F90
+"${fc[@]}" "${dflags[@]}" "${script_dir}/run_seq_diag.F90"
+"${fc[@]}" -o "${build_dir}/run_seq_diag" ./*.o "${mctlib[@]}"
+if command -v objdump >/dev/null; then
+    objdump -d seq_diag_cut.o > disassembly.txt
+    if grep -iE '\s(v?fn?m(add|sub)[0-9a-z]*|fn?m(add|sub))\s' disassembly.txt > fma.txt; then
+        echo "an object contains an FMA instruction (${obj}/fma.txt)" >&2
+        exit 5
+    fi
+fi
+nm -u seq_diag_cut.o > undefined.txt
+if grep -E '\b(exp|log|pow|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf)[fl]?\b' undefined.txt; then
+    echo "the budget diagnostics call libm" >&2
+    exit 6
+fi
+echo "built ${build_dir}/run_seq_diag"
 
 # ---------------------------------------------------------------- one coupler interval, chained
 # The coupler's own sequence over one or more coupler steps (cime_comp_mod's
