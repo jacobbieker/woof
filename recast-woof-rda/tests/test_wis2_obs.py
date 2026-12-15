@@ -99,10 +99,15 @@ def test_level_rows_fill_height_and_pressure():
 
 
 def test_build_wis2_writes_the_engines_files(tmp_path):
-    with mock.patch.object(wis2, "read_reports", return_value=(_reports(), Counter({"land_reports": 3}))) as rr:
+    def read(root, start, end, box, families):
+        return [r for r in _reports() if r.family in families], Counter({"land_reports": 3})
+
+    with mock.patch.object(wis2, "read_reports", side_effect=read) as rr:
         rec = W.build_wis2(T0, (25.0, 35.0, 30.0, 40.0), tmp_path, thin_km=0.0, root=object())
-    assert rr.call_args.args[3] == (30.0, 40.0, 25.0, 35.0)       # (south, north, west, east)
-    assert set(rr.call_args.args[4]) == set(W.ALL_FAMILIES)
+    first, second = rr.call_args_list
+    assert first.args[3] == (30.0, 40.0, 25.0, 35.0)              # (south, north, west, east)
+    assert set(first.args[4]) == set(W.ALL_FAMILIES) - {"ro"}
+    assert first.args[1] == T0 - dt.timedelta(minutes=90)         # the other families' read is as before A4
     tag = "20261211T0600Z"
     sfc = np.load(tmp_path / f"surface_dense_wis2_{tag}.npz", allow_pickle=True)
     for k in ("split_withheld", "epoch", "lat", "lon", "T2m_k", "qv2m", "u10", "v10", "station", "in_da_window"):
@@ -119,7 +124,7 @@ def test_build_wis2_writes_the_engines_files(tmp_path):
     assert list(ro["lat"]) == [36.0, 36.5] and len(set(ro["profile"])) == 1 and set(ro["family"]) == {"ro"}
     assert ro["split_withheld"][0] == ro["split_withheld"][1] == W.is_holdout(ro["profile"][0])
     assert rec["written"]["ro"]["profiles"] == 1 and rec["ro_window_min"] == 180
-    assert rr.call_args.args[1] == T0 - dt.timedelta(minutes=180)  # the read reaches the RO window
+    assert second.args[1] == T0 - dt.timedelta(minutes=180) and second.args[4] == ("ro",)  # RO, its own window
     assert json.loads((tmp_path / f"wis2_{tag}.json").read_text())["holdout_pct"] == 20
     # the engine reads the train files, never verif/
     assert R._find_first(tmp_path, ("surface_dense_*.npz",)).name == f"surface_dense_wis2_{tag}.npz"

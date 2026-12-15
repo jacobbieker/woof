@@ -75,6 +75,7 @@ def _fake_oi():
 
 
 def test_build_prepbufr_writes_the_engines_files(tmp_path):
+    pytest.importorskip("eccodes")      # woof_rda.engines.global_4dvar.obs_ingest imports it
     raw = tmp_path / "raw"
     raw.mkdir()
     for n in ("prepbufr.gdas.20261210.t12z.nr", "gdas.gpsro.t12z.20261210.bufr"):
@@ -107,6 +108,7 @@ def test_build_prepbufr_writes_the_engines_files(tmp_path):
 
 
 def test_build_prepbufr_across_the_dateline(tmp_path):
+    pytest.importorskip("eccodes")      # woof_rda.engines.global_4dvar.obs_ingest imports it
     raw = tmp_path / "raw"
     raw.mkdir()
     (raw / "gdas.gpsro.t12z.20261210.bufr").write_bytes(b"x")
@@ -120,6 +122,7 @@ def test_build_prepbufr_across_the_dateline(tmp_path):
 
 
 def test_build_prepbufr_refuses_by_name_with_no_file(tmp_path):
+    pytest.importorskip("eccodes")      # woof_rda.engines.global_4dvar.obs_ingest imports it
     with mock.patch.object(P, "_get", return_value=False), \
             mock.patch("woof_rda.engines.global_4dvar.obs_ingest._compile_helper"):
         with pytest.raises(MissingDataError, match="NO GDAS FILES.*prepbufr 2026-12-10T12Z.*nomads"):
@@ -172,9 +175,12 @@ def test_sources_pick_one_builder_per_family(tmp_path):
 
 
 def test_the_any_area_recipe_turns_on_radio_occultation_and_upstreams_refuse_it():
-    cfg, _, _ = load_and_validate_config("4dvar", background="ifs", config_arg=FORK_RECIPES[("4dvar", "area")],
+    cfg, _, _ = load_and_validate_config("4dvar", background="ifs", config_arg=FORK_RECIPES[("4dvar", "area_ro")],
                                          verify_lock=True)
     assert cfg["observations"]["gnss_ro"] is True
+    default, _, _ = load_and_validate_config("4dvar", background="ifs", config_arg=FORK_RECIPES[("4dvar", "area")],
+                                             verify_lock=True)
+    assert "gnss_ro" not in default["observations"]          # opt-in: the default any-area recipe has no RO
     up, _, _ = load_and_validate_config("4dvar", background="rrfs", verify_lock=True)
     for extra in ({"gnss_ro": True}, {"sources": {"ro": ["gdas"]}}):
         with pytest.raises(RefusedInputError, match="POLICY REFUSAL: gnss_ro"):
@@ -216,7 +222,9 @@ def test_the_empty_window_check_counts_radio_occultation(tmp_path):
     region = regions.resolve({"region": "area"}, "4dvar", area=rda_area.parse("box:-160,-140,20,40"))
     obs = tmp_path / "obs"
     obs.mkdir()
-    cli._refuse_empty_window(obs, tmp_path, T0, region)     # no refusal: one RO level
+    cli._refuse_empty_window(obs, tmp_path, T0, region, gnss_ro=True)     # no refusal: one RO level
+    with pytest.raises(MissingDataError, match="NO OBSERVATIONS"):         # a recipe without RO does not read it
+        cli._refuse_empty_window(obs, tmp_path, T0, region)
 
 
 def test_build_prepbufr_door(tmp_path):

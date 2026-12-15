@@ -211,11 +211,17 @@ def build_wis2(t0: dt.datetime, bounds_wesn: Tuple[float, float, float, float], 
             raise MissingDataError(str(exc)) from exc
     w, e, s, n = bounds_wesn
     t0_ep = t0.timestamp()
-    start = t0 - dt.timedelta(minutes=max(int(window_min), int(upper_window_min),
-                                          int(ro_window_min) if "ro" in families else 0))
-    reports, counts = wis2.read_reports(root, start, t0, (s, n, w, e), tuple(families))
+    start = t0 - dt.timedelta(minutes=max(int(window_min), int(upper_window_min)))
+    # radio occultation is read over its own, longer window, apart, so the other families' reads, thinning and
+    # counts stay as they were before A4
+    reports, counts = wis2.read_reports(root, start, t0, (s, n, w, e), tuple(f for f in families if f != "ro"))
     counts = Counter(counts)
     reports = wis2.thin_satellite_winds(reports, float(thin_km), counts)
+    if "ro" in families:
+        ro_reports, ro_counts = wis2.read_reports(root, t0 - dt.timedelta(minutes=int(ro_window_min)), t0,
+                                                  (s, n, w, e), ("ro",))
+        counts.update(ro_counts)
+        reports = reports + list(ro_reports)
     t_sfc = t0_ep - 60.0 * int(window_min)
     t_up = t0_ep - 60.0 * int(upper_window_min)
     out_dir.mkdir(parents=True, exist_ok=True)

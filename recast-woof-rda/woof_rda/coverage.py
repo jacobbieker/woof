@@ -85,6 +85,7 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None) -> Dict[str
     why = area.regional_refusal("spherical")
     key = regions.AREA_SPHERICAL_RECIPE if area.needs_spherical else regions.AREA_REGION
     engines: Dict[str, Any] = {"4dvar": {"runs": why is None, "recipe": FORK_RECIPES[("4dvar", key)],
+                                         "recipe_radio_occultation": FORK_RECIPES[("4dvar", f"{key}_ro")],
                                          "reason": why}}
     fast: Dict[str, Any] = {"runs": False, "reason": None, "radars": []}
     if why is not None:

@@ -75,19 +75,20 @@ def test_builder_bounds():
 
 def test_the_area_recipe_is_the_southern_africa_recipe_but_for_its_region():
     za = yaml.safe_load((CONFIGS_DIR / "4dvar_southern_africa_ifs_2026-12-13.yaml").read_text(encoding="utf-8"))
-    first = CONFIGS_DIR / FORK_RECIPES[("4dvar", "area_2026-12-13")]
-    anywhere = yaml.safe_load(first.read_text(encoding="utf-8"))
+    anywhere = yaml.safe_load(AREA_RECIPE.read_text(encoding="utf-8"))
     assert anywhere.pop("region") == "area" and za.pop("region") == "southern_africa"
     anywhere.pop("recipe_version"), za.pop("recipe_version")
     assert anywhere == za
-    load_and_validate_config("4dvar", background="ifs", config_arg=first, verify_lock=True)
     load_and_validate_config("4dvar", background="ifs", config_arg=AREA_RECIPE, verify_lock=True)
 
 
 def test_the_a4_area_recipes_are_the_first_ones_but_for_radio_occultation_and_sources():
     for key in ("area", "area_spherical"):
-        new = yaml.safe_load((CONFIGS_DIR / FORK_RECIPES[("4dvar", key)]).read_text(encoding="utf-8"))
-        old = yaml.safe_load((CONFIGS_DIR / FORK_RECIPES[("4dvar", f"{key}_2026-12-13")]).read_text(encoding="utf-8"))
+        new = yaml.safe_load((CONFIGS_DIR / FORK_RECIPES[("4dvar", f"{key}_ro")]).read_text(encoding="utf-8"))
+        old = yaml.safe_load((CONFIGS_DIR / FORK_RECIPES[("4dvar", key)]).read_text(encoding="utf-8"))
+        assert FORK_RECIPES[("4dvar", key)].endswith("_2026-12-13.yaml")   # the defaults stay (no result change)
+        load_and_validate_config("4dvar", background="ifs", config_arg=CONFIGS_DIR / FORK_RECIPES[("4dvar", f"{key}_ro")],
+                                 verify_lock=True)
         assert new.pop("recipe_version").endswith("2026-12-14") and old.pop("recipe_version").endswith("2026-12-13")
         o = new["observations"]
         assert o.pop("gnss_ro") is True and o.pop("ro_heights_m") == [1000.0, 30000.0]
@@ -137,6 +138,14 @@ def test_cli_area_takes_the_area_recipe(tmp_path, capsys):
         assert publish.call_args.args[4] == seen["area"].bounds_text()
         assert cli.main([*_run_args(tmp_path), "--area", "box:100,120,0,20", "--background", "gfs"]) == 0
         assert seen["background"] == "gfs" and seen["config_path"] == AREA_RECIPE.resolve()
+        # item A4: radio occultation is opt-in (the defaults stay the 2026-12-13 recipes)
+        assert cli.main([*_run_args(tmp_path), "--area", "box:100,120,0,20", "--radio-occultation"]) == 0
+        assert seen["config_path"] == (CONFIGS_DIR / FORK_RECIPES[("4dvar", "area_ro")]).resolve()
+        assert cli.main([*_run_args(tmp_path), "--area", "cap:N,80", "--radio-occultation"]) == 0
+        assert seen["config_path"] == (CONFIGS_DIR / FORK_RECIPES[("4dvar", "area_spherical_ro")]).resolve()
+    assert cli.main([*_run_args(tmp_path), "--area", "box:3,7,50,54", "--background", "rrfs",
+                     "--radio-occultation"]) == 3
+    assert "--radio-occultation picks" in capsys.readouterr().err
     assert cli.main([*_run_args(tmp_path), "--area", "box:3,7,50,54", "--center=52,5"]) == 3
     assert "--area replaces" in capsys.readouterr().err
     # item A2: an area across the 180th meridian takes the spherical any-area recipe (tests/test_locator.py)
@@ -166,6 +175,11 @@ def test_an_empty_window_is_refused_by_name(tmp_path):
     with pytest.raises(MissingDataError, match="NO OBSERVATIONS"):
         cli._refuse_empty_window(tmp_path, aux, t0, prof)
     assert cli._npz_rows(aux / "raob_wis2_verif_x.npz", ep) == 3      # skipped by name, not by count
+    # item A4: an occultation file counts only for a recipe that reads it
+    np.savez(aux / "ro_wis2_x.npz", lat=np.zeros(4), epoch=np.full(4, ep - 3600.0), split_withheld=np.zeros(4))
+    with pytest.raises(MissingDataError, match="NO OBSERVATIONS"):
+        cli._refuse_empty_window(tmp_path, aux, t0, prof)
+    cli._refuse_empty_window(tmp_path, aux, t0, prof, gnss_ro=True)
     np.savez(aux / "raob_wis2_x.npz", lat=np.zeros(2), epoch=np.array([ep - 3600.0, ep - 86400.0]))
     cli._refuse_empty_window(tmp_path, aux, t0, prof)
     assert cli._npz_rows(aux / "raob_wis2_x.npz", ep) == 1 and cli._npz_rows(aux / "raob_wis2_x.npz") == 2
@@ -188,6 +202,7 @@ def test_coverage_report():
     assert arctic["engines"]["4dvar"]["runs"] and len(arctic["missing"]) == 2  # item A2: the spherical recipe
     assert arctic["engines"]["4dvar"]["recipe"] == FORK_RECIPES[("4dvar", "area_spherical")]
     assert tokyo["engines"]["4dvar"]["recipe"] == FORK_RECIPES[("4dvar", "area")]
+    assert tokyo["engines"]["4dvar"]["recipe_radio_occultation"] == FORK_RECIPES[("4dvar", "area_ro")]
     alabama = coverage.report(rda_area.parse("box:-88,-85,32,35"))
     assert alabama["engines"]["fast"]["runs"] and alabama["engines"]["fast"]["radars"]
     assert coverage.satellite_zenith_deg(0.0, 0.0, 0.0) == pytest.approx(0.0)

@@ -43,7 +43,7 @@ def test_the_keys_default_to_upstream():
 
 def test_the_spherical_recipe_is_the_area_recipe_but_two_keys():
     planar, sph = yaml.safe_load(AREA_RECIPE.read_text()), yaml.safe_load(SPHERICAL_RECIPE.read_text())
-    assert sph.pop("recipe_version") == "4dvar_area_spherical_ifs_2026-12-14"
+    assert sph.pop("recipe_version") == "4dvar_area_spherical_ifs_2026-12-13"
     planar.pop("recipe_version")
     assert sph["observations"].pop("locator") == "spherical"
     assert sph["observations"].pop("qc_limits") == {"surface_t_k": [180.0, 325.0]}

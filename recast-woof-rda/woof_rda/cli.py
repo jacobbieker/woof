@@ -118,12 +118,13 @@ def _npz_rows(path: Path, t0_ep: Optional[float] = None) -> int:
 
 
 def _refuse_empty_window(obs_dir: Path, aux_obs_dir: Optional[Path], t0_dt: dt.datetime,
-                         region: regions.RegionProfile) -> None:
+                         region: regions.RegionProfile, gnss_ro: bool = False) -> None:
     """Outside CONUS: refuse a cycle with nothing to assimilate (the minimiser would get an empty cost), naming
-    what was looked for."""
+    what was looked for.  Occultation files count only for a recipe that reads them (``gnss_ro``)."""
     counts = {k: v for k, v in _fourdvar_obs_counts(obs_dir, t0_dt).items() if v}
+    globs = tuple(g for g in _AUX_OBS_GLOBS if gnss_ro or g != "ro_*.npz")
     if aux_obs_dir is not None and Path(aux_obs_dir).is_dir():
-        for pat in _AUX_OBS_GLOBS:
+        for pat in globs:
             for p in sorted(Path(aux_obs_dir).glob(pat)):
                 if "verif" not in p.name.lower():
                     n = _npz_rows(p, t0_dt.timestamp())
@@ -132,7 +133,7 @@ def _refuse_empty_window(obs_dir: Path, aux_obs_dir: Optional[Path], t0_dt: dt.d
     if not counts:
         raise MissingDataError(
             f"NO OBSERVATIONS for the {region.name} cycle at {t0_dt:%Y-%m-%dT%H:%MZ}: no radar or surface file under "
-            f"--obs-dir {obs_dir} and no {', '.join(_AUX_OBS_GLOBS)} with rows under --aux-obs-dir "
+            f"--obs-dir {obs_dir} and no {', '.join(globs)} with rows under --aux-obs-dir "
             f"{aux_obs_dir if aux_obs_dir is not None else '(not given)'}; build them with `woof rda build-wis2` or "
             "`woof rda build-prepbufr` (NCEP GDAS, every date since 1997) "
             "(and build-geo-wv / build-mtg where a geostationary imager sees the area), or see `woof rda coverage`")
@@ -206,6 +207,10 @@ def _cmd_run(argv: Sequence[str]) -> int:
                          "cap:N|S,LAT or global (woof_rda.area). With --engine 4dvar and no --config it takes the "
                          "fork's any-area recipe (region: area, no radar) on --background ifs (the default here), "
                          "ifs-0p1 or gfs, also inside CONUS; pass --background rrfs|hrrr for upstream's CONUS recipe")
+    ap.add_argument("--radio-occultation", action="store_true",
+                    help="with --area, --engine 4dvar and no --config: take the any-area recipe that also "
+                         "assimilates GNSS radio occultation (ro_*.npz) and reads observations.sources (WIS2, then "
+                         "GDAS PrepBUFR; woof rda build-wis2 / build-prepbufr), 4dvar_area[_spherical]_ifs_2026-12-14")
     ap.add_argument("--gpu", type=int, default=0, help="GPU index (4dvar engine)")
     ap.add_argument("--gpus", type=str, default=None, help="Comma-separated GPU list (fast engine)")
     ap.add_argument("--max-vram-gib", type=float, default=None)
@@ -225,6 +230,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
     args, extra = ap.parse_known_args(argv)
 
     area = None
+    ro_recipe = False
     if args.area is not None:
         if args.center or args.bounds:
             raise RefusedInputError("--area replaces --center and --bounds: pass one or the other")
@@ -241,7 +247,12 @@ def _cmd_run(argv: Sequence[str]) -> int:
                 # an area across the 180th meridian, over every longitude or near a pole takes the spherical
                 # any-area recipe (woof_rda.locator); every other area the planar one, as before
                 key = regions.AREA_SPHERICAL_RECIPE if area.needs_spherical else regions.AREA_REGION
-                args.config = FORK_RECIPES[("4dvar", key)]
+                args.config = FORK_RECIPES[("4dvar", key + ("_ro" if args.radio_occultation else ""))]
+                ro_recipe = args.radio_occultation
+    if args.radio_occultation and not ro_recipe:
+        raise RefusedInputError("--radio-occultation picks the any-area recipe with radio occultation: it needs "
+                                "--engine 4dvar, --area, a fork background (ifs, ifs-0p1, gfs) and no --config "
+                                "(or --config naming an observations.gnss_ro recipe yourself, without this flag)")
 
     if args.engine == "fast":
         if args.background == "rrfs":
@@ -369,7 +380,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
                     restart_path = ckpt_cand
 
     if region.name != "conus":
-        _refuse_empty_window(args.obs_dir, args.aux_obs_dir, t0_dt, region)
+        _refuse_empty_window(args.obs_dir, args.aux_obs_dir, t0_dt, region,
+                             gnss_ro=bool((cfg.get("observations") or {}).get("gnss_ro", False)))
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     try:

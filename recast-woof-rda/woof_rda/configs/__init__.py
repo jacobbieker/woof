@@ -20,13 +20,14 @@ DEFAULT_CONFIGS = {
 # or the ``area_spherical`` recipe (observations.locator: spherical) for an area across the 180th meridian, over
 # every longitude or near a pole (woof_rda.locator).
 FORK_CONFIG_LOCK_FILE = CONFIGS_DIR / "FORK_CONFIG_SHA256SUMS.json"
-# "RDA anywhere" A4: the any-area defaults are the 2026-12-14 recipes (the 2026-12-13 ones with radio occultation
-# and GDAS PrepBUFR as a second source); the 2026-12-13 recipes stay locked and run with --config NAME.
+# "RDA anywhere" A4: the ``area_ro`` and ``area_spherical_ro`` recipes (2026-12-14) are the 2026-12-13 ones with
+# radio occultation and GDAS PrepBUFR as a second source, taken with ``woof rda run --area ... --radio-occultation``;
+# the 2026-12-13 recipes stay the any-area defaults.
 FORK_RECIPES = {
-    ("4dvar", "area"): "4dvar_area_ifs_2026-12-14.yaml",
-    ("4dvar", "area_spherical"): "4dvar_area_spherical_ifs_2026-12-14.yaml",
-    ("4dvar", "area_2026-12-13"): "4dvar_area_ifs_2026-12-13.yaml",
-    ("4dvar", "area_spherical_2026-12-13"): "4dvar_area_spherical_ifs_2026-12-13.yaml",
+    ("4dvar", "area"): "4dvar_area_ifs_2026-12-13.yaml",
+    ("4dvar", "area_spherical"): "4dvar_area_spherical_ifs_2026-12-13.yaml",
+    ("4dvar", "area_ro"): "4dvar_area_ifs_2026-12-14.yaml",
+    ("4dvar", "area_spherical_ro"): "4dvar_area_spherical_ifs_2026-12-14.yaml",
     ("4dvar", "europe"): "4dvar_europe_ifs_2026-12-13.yaml",
     ("4dvar", "southern_africa"): "4dvar_southern_africa_ifs_2026-12-13.yaml",
 }
