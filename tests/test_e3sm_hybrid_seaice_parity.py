@@ -228,7 +228,8 @@ def test_the_accepted_configurations_pass():
 
 def test_the_default_path_does_not_build_the_hybrid():
     hits = [p for p in (ROOT / "woof").rglob("*.py")
-            if "HybridSeaIce(" in p.read_text(encoding="utf-8") and p.name != "hybrid_seaice.py"
+            # seaice_coupled builds it only under the opt-in --mpas-ocean-sea-ice mpas-seaice (X3-a)
+            if "HybridSeaIce(" in p.read_text(encoding="utf-8") and p.name not in ("hybrid_seaice.py", "seaice_coupled.py")
             and "verify" not in p.parts]
     assert hits == []
     import inspect
