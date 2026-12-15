@@ -540,7 +540,8 @@ class DriverConfig:
         if self.ocean_coupled:
             result["ocean_coupled"] = {k: self.ocean_coupled[k] for k in ("grid", "init", "coupling_seconds", "sst_match", "subcells", "sea_ice") if k in self.ocean_coupled}
         if self.ocean_mpas:
-            result["ocean_mpas"] = dict(self.ocean_mpas)
+            # the run's inputs only (the native identity pins every path it names; the books file is an output)
+            result["ocean_mpas"] = {k: v for k, v in self.ocean_mpas.items() if k != "books"}
         if self.mmm:
             from .mmm_version import PINNED_OPTIONS
             # A pinned choice leaves the receipt word for word what it was before the option existed.
