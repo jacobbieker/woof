@@ -1266,6 +1266,11 @@ def preprocess_land_surface_soil(
     # woof/data/snow/snow-analysis.v1.json), before any scheme reconciles
     # SNOW/SNOWH: every forcing measured started the April pack at 1-43 % of
     # SNOTEL's snow water (woof/ingest/snow_analysis.py).
+    # Opt-in (WOOF_SNOW_COVER=ims): the IMS snow/no-snow correction first, so
+    # SNODAS replaces it where SNODAS covers (woof/ingest/snow_cover.py).
+    from woof.ingest.snow_cover import apply_snow_cover
+    fields, cover_receipt = apply_snow_cover(
+        fields, context=land_state, landmask=landmask, lake_mask=lake_mask)
     from woof.ingest.snow_analysis import apply_snow_analysis
     fields, snow_receipt = apply_snow_analysis(
         fields, context=land_state, landmask=landmask, lake_mask=lake_mask)
@@ -1310,6 +1315,8 @@ def preprocess_land_surface_soil(
     if deep_receipt is not None:
         land_receipt = {**land_receipt, "deep_soil": deep_receipt}
     land_receipt = {**land_receipt, "snow": snow_receipt}
+    if cover_receipt.get("analysis") != "off":
+        land_receipt = {**land_receipt, "snow_cover": cover_receipt}
     import dataclasses
     return dataclasses.replace(state, land_state=land_receipt)
 
