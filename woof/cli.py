@@ -254,6 +254,7 @@ energy_register_cli = _lazy_register("woof.energy.cli")
 fetch_register_cli = _lazy_register("woof.fetch")
 fire_static_register_cli = _lazy_register("woof.static.sfire")
 fire_ideal_register_cli = _lazy_register("woof.fire_ideal")
+fire_whatif_register_cli = _lazy_register("woof.fire_whatif")
 les_batch_register_cli = _lazy_register("woof.ensemble.les_batch")
 ideal_plan_register_cli = _lazy_register("woof.ideal_plan")
 geog_register_cli = _lazy_register("woof.geog_assets")
@@ -442,7 +443,7 @@ _LONG_RUNNING_COMMANDS = frozenset({
     # The unbundled stages run for exactly as long as the welded ones
     # they were split out of: preprocessing is minutes of static build,
     # the forecast is the forecast.
-    "prep", "sim", "warm-kernels", "fire-ideal",
+    "prep", "sim", "warm-kernels", "fire-ideal", "fire-whatif",
     # `woof ensemble` is `go` by another name; argparse stores the name
     # the reader typed, so the alias needs its own row to get the notice.
     "ensemble",
@@ -767,6 +768,7 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     _lazy_register("woof.static.buildings_domain")(sub)
     _lazy_register("woof.fire_ignition")(sub)
     fire_ideal_register_cli(sub)
+    fire_whatif_register_cli(sub)
     les_batch_register_cli(sub)
     ideal_plan_register_cli(sub)
     cds_credentials_register_cli = _lazy_register("woof.cds_credentials")

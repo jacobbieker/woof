@@ -307,7 +307,8 @@ class FireCoupler:
         sfire_suppression.refuse_exact_mode(cfg)
         plan = sfire_suppression.load_plan(path)
         if plan.empty:
-            return None
+            raise ValueError(f"fire_suppression plan {path} has no lines, treatments, drops or resources; "
+                             "leave fire_suppression unset to run without one")
         if plan.coordinates == "lonlat":
             if coordinate_mode != "geographic":
                 raise ValueError("A lon/lat fire_suppression plan needs geographic fine coordinates (FXLONG/FXLAT)")
@@ -516,6 +517,10 @@ class FireCoupler:
             import cupy as cp
             result["FMOIST_LASTTIME"] = cp.asarray(np.float32(self.grid.moisture_lasttime))
             result["FMOIST_NEXTTIME"] = cp.asarray(np.float32(self.grid.moisture_nexttime))
+        if self.grid.suppression is not None:
+            from woof.io.sfire_schema import SFIRE_SUPPRESSION_FIELD_MAP
+            result.update({name: self.grid.data[key][self.grid.interior]
+                           for name, key in SFIRE_SUPPRESSION_FIELD_MAP.items()})
         if self.spotting is not None:
             result.update(self.spotting.output_fields())
         else:

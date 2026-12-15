@@ -1618,7 +1618,13 @@ model's required coverage and is a breachable barrier at full coverage; water,
 foam and gel wet the fuel through WRF's moisture damping and dry over time.
 Line-building resources (crews, engines, dozers) arrive at a time and build a
 line from an anchor at NWCG production rates for the fuel and slope at the
-build head; they pause under long flames and stop when overrun. Heat release and smoke fall with the burning,
+build head; they pause under long flames and stop when overrun.
+`woof fire-whatif scenarios.toml` runs a baseline and each scenario (a plan
+file or an inline plan, optionally checked against a resource budget) as
+independent runs of `fire-ideal` or `go`, and compares them with the
+baseline in `whatif.json` and `whatif.nc`: burnt area over time, area saved,
+arrival-time delay, heat release, smoke, and line nodes held or breached.
+Runs with a plan write `FIRE_SUPP_MASK` and `FIRE_SUPP_BREACH_T` to history. Heat release and smoke fall with the burning,
 so the coupled plume responds. No level-set kernel changes. With no plan,
 results are byte-identical; exact mode refuses a plan. Details:
 [docs/fire-suppression.md](../fire-suppression.md).

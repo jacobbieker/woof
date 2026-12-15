@@ -455,6 +455,12 @@ section is the overview; where something is partial, FORK.md says so.
   emissions, and inventory temporal profiles
   ([chemistry](docs/public/FORK.md#chemistry-smoke-and-fire);
   [smoke and air quality](docs/public/SMOKE-AND-AIR-QUALITY.md)).
+- **Fire suppression what-ifs.** Opt-in firefighting in the coupled fire
+  model: control lines, fuel treatments, burnouts, aerial drops and crews,
+  engines and dozers building line over time. `woof fire-whatif` runs a
+  baseline and each scenario and compares burnt area, arrival times, heat
+  release and lines held
+  ([details](docs/public/FORK.md#fire-suppression); [docs/fire-suppression.md](docs/fire-suppression.md)).
 - **Terrain, buildings and LES.** High-resolution terrain, building
   morphology, resolved buildings in LES, height-dependent resolution and
   terrain drag on nests

@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fire suppression, part 4: `woof fire-whatif`. It runs one fire case as a baseline plus N suppression
+  scenarios (plan files or inline plans, with an optional resource budget checked before anything runs),
+  as independent `fire-ideal` or `go` runs, and compares them against the baseline. `whatif.json` holds the
+  per-frame burnt area, sensible and latent heat release and fire smoke, and the final area saved and added,
+  arrival delay, and line nodes held or breached. `whatif.nc` holds the final burnt masks, arrival times and
+  barrier masks per scenario. Runs with a suppression plan add the history fields `FIRE_SUPP_MASK` and
+  `FIRE_SUPP_BREACH_T`; runs without one write exactly the fields they did before. README "This fork" gains a
+  fire-suppression bullet.
 - Fire suppression, part 3: line-building resources (`[[resource]]`: Type 1 and 2 crews, engines, Type 1-3
   dozers). Each builds a control line from an anchor along a path, starting at its arrival time, at the NWCG
   fireline production rate for the fuel model and slope under its build head. It is checked every 60 s, pauses
