@@ -75,7 +75,11 @@ woof hex regional --point 41.5,-75.0 --radius-km 220 --fine-dx-m 3000 --backgrou
 - One card job per model and cycle. Before any member is prepared, every member and boundary lead of one
   model and inference cycle is generated in one Earth-2 job into `RUN/earth2/<model>-<cycle>/`. Each member's
   door then reads its frames from there (`--earth2-input`, verified by SHA-256, member and seed), so no lead
-  runs inference again and no ML job runs beside the physics forecasts.
+  runs inference again and no ML job runs beside the physics forecasts. This batching is the default (it was
+  one solo inference per member and lead). Batched and solo output are not promised to be bit-identical: the
+  Earth2Studio 1.0 pin work (E2DA-0) recorded an FCN3 batch-vs-solo drift. On the ML-1 gate case (FCN3,
+  2025-06-14T18 inference cycle, pb, the pinned 0.19 stack), member 0 alone matched member 0 of the two-member
+  batch bit for bit in all 72 fields at every frame (f000-f018).
 - Precomputed batches. `--earth2-input DIR` (repeatable) hands the ensemble, or one region, completed
   generations made elsewhere: a Mac run reads a batch generated on a CUDA host and opens no card for ML.
 - Starting analysis. An ML member starts from its model's own analysis, the one WRF's members use: IFS for the
@@ -83,10 +87,11 @@ woof hex regional --point 41.5,-75.0 --radius-km 220 --fine-dx-m 3000 --backgrou
   `gfs`, `hrrr`, `ifs`) picks another, for every ML member of the run. A single region keeps its row's declared
   start unless given the word. On WRF, `woof earth2` now starts the AIFS rows from IFS too (`--ic-source` picks
   another), and `woof fetch --earth2-ic-source` does the same for generated members.
-- Physics. A row's default physics can differ by source (GFS starts get the aerosol profile). A roster with ML
-  members that names no physics runs every member on the physics a GFS-only ensemble's members get
-  (`convection_permitting`, correct mode, `hrrr-like-aerosol`), and the run log says so. Name
-  `--forecast-arg=--physics-suite=...` for another. Members whose plans still differ are refused, naming the keys.
+- Physics. A row's default physics can differ by source (GFS starts get the aerosol profile). A roster that
+  mixes ML and physics members and names no physics runs every member on the physics a GFS-only ensemble's
+  members get (`convection_permitting`, correct mode, `hrrr-like-aerosol`), and the run log says so. An all-ML
+  roster keeps its row's physics. Name `--forecast-arg=--physics-suite=...` for another. Members whose plans
+  still differ are refused, naming the keys.
 - Licences. CC BY 4.0 (the AIFS rows, GenCast-mini, WeatherNext 2) and the NVIDIA Open Model License (Atlas)
   run by default. Their attribution is in the row (`license.attribution`), in `ensemble.json` and in the
   ensemble products receipt. On WRF the run receipts (`earth2-run.json`, `earth2-batch.json`) carry an

@@ -650,7 +650,7 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
     from woof.earth2_licensing import attribution
     credit = attribution(model_id, row)
     if credit:
-        # CC BY 4.0 / NVIDIA Open Model License weights: the credit travels with the run (user decision 2026-12-14)
+        # CC BY 4.0 / NVIDIA Open Model License weights: the credit travels with the run (user decision 2026-12-15)
         receipt["attribution"] = credit
     (out / RECEIPT).write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     publish_handoffs(receipt, out)

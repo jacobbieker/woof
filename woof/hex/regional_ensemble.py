@@ -463,7 +463,7 @@ def _mixed_physics_default(args: argparse.Namespace, requests: Sequence[Mapping[
     ``args.forecast_arg`` so all members share one forecast; returns the line the log says it with, else None.
 
     Each row's default physics differs (a GFS start takes the aerosol profile, a generated start none), so without
-    this a mixed roster's members could not share one mesh and forecast (user decision 2026-12-14, B9: default to
+    this a mixed roster's members could not share one mesh and forecast (user decision 2026-12-15, B9: default to
     the GFS suite and say so, no refusal).  A roster without ML members, or one that names physics, is untouched."""
     # Only a roster that MIXES ML and physics members: an all-ML roster (one generated row's members) shares its
     # row's default physics already and runs as it did before ML-1.

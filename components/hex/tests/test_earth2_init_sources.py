@@ -34,7 +34,7 @@ def test_bindings_cover_every_declared_channel_and_complete_pressure_column():
 def test_default_licences_and_research_opt_in_are_enforced_before_generation():
     table = src.load_table()
     defaults = [r for r in table['sources'] if r.get('generation') and r['license']['default_enabled']]
-    # CC BY 4.0 and the NVIDIA Open Model License run by default with their attribution (user decision 2026-12-14,
+    # CC BY 4.0 and the NVIDIA Open Model License run by default with their attribution (user decision 2026-12-15,
     # B9): the AIFS, Atlas, GenCast-mini and WeatherNext 2 rows (DeepMind's graphcast README: materials other than
     # code under CC BY 4.0).  NC/ND and unresolved grants stay refused.
     attributed = {'earth2-aifs', 'earth2-aifs2', 'earth2-aifs-ens', 'earth2-aifs2-ens', 'earth2-atlas',

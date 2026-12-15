@@ -464,7 +464,7 @@ def require_source_licences(row: dict[str, Any], accepted=()) -> None:
         if not grant.get("source"):
             _refuse(f"{row['id']}: {role} licence has no source citation")
         # CC BY 4.0 and the NVIDIA Open Model License are allowed by default when the row carries the credit they ask
-        # for (user decision 2026-12-14, B9); the run's receipts carry that attribution.
+        # for (user decision 2026-12-15, B9); the run's receipts carry that attribution.
         attributed = grant["name"] in attribution_licences and bool(policy.get("attribution"))
         restricted = ((grant["name"] not in permissive and not attributed)
                       or (role == "weights" and not policy["default_enabled"]))
