@@ -356,10 +356,14 @@ def build_ocean(ocean_init, *, window_s: float, namelist=None, physics_mode: str
                 start_time: str | None = None, atmosphere_start_time: str | None = None):
     """The coupled ocean (:class:`.hybrid_ocean.HybridOcean`, real(8)) from the ``ocean_init`` file.
     ``atmosphere_start_time`` (the atmosphere run's, 'YYYY-MM-DD_hh:mm:ss'): when given, the ocean's start (its
-    init's ``simulationStartTime`` and the clock's ``config_start_time``) must be it, or the ocean is refused."""
+    init's ``simulationStartTime`` and the clock's ``config_start_time``) must be it, or the ocean is refused;
+    a namelist that does not name ``config_start_time`` (or no namelist) takes it."""
     from woof.hex.mpas_ocean import mesh_init_v842, stream_io_v842, vmix_v842
 
     from .hybrid_ocean import HybridOcean
+    if start_time is None and atmosphere_start_time is not None and "config_start_time" not in _named_keys(namelist):
+        # a namelist that does not name the ocean's start gets the atmosphere's (one that names another is refused)
+        start_time = str(atmosphere_start_time).strip().replace("T", "_")
     config = ocean_config(namelist=namelist, physics_mode=physics_mode, start_time=start_time)
     if atmosphere_start_time is not None:
         _check_start(config["config_start_time"], atmosphere_start_time, "the ocean's config_start_time")
