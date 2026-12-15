@@ -224,10 +224,16 @@ def test_e1_options_refused_by_name():
 
 
 def test_a_drag_without_its_fields_is_refused():
+    from woof.hex.mpas_ocean_e3sm import vmix
     case = _case("e3sm_mannings_vegetation")
-    del case["pools"]["forcing"]["vegetationHeight"]
+    forcing, config = dict(case["pools"]["forcing"]), case["config"]
+    vmix.check_forcing(forcing, config)
+    del forcing["vegetationHeight"]
     with pytest.raises(ConfigurationRefusal, match="vegetationHeight"):
-        split_step.run_case(case)
+        vmix.check_forcing(forcing, config)
+    forcing = dict(case["pools"]["forcing"], vegetationMask=forcing["vegetationMask"].astype(np.int64))
+    with pytest.raises(ConfigurationRefusal, match="int32"):
+        vmix.check_forcing(forcing, config)
 
 
 def test_the_gate_sees_a_changed_word(reference):

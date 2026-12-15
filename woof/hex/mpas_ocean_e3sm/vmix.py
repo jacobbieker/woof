@@ -100,6 +100,24 @@ def check_config(configs: dict) -> None:
                                        declaration=f"{knob} = {carried!r}")
 
 
+def check_forcing(forcing: dict, configs: dict) -> None:
+    """Refuse a drag whose forcing fields are not in the pool."""
+    kind = drag_type(configs)
+    use_vegetation = kind == 4 and bool(configs.get("config_use_vegetation_drag", False))
+    needed = (("bottomDrag",) if kind in (3, 4) else ()) + (VEGETATION_FIELDS if use_vegetation else ())
+    missing = [name for name in needed if name not in forcing]
+    if missing:
+        raise ConfigurationRefusal(
+            knob="config_use_vegetation_drag" if use_vegetation else "config_implicit_bottom_drag_type",
+            value=True if use_vegetation else str(configs.get("config_implicit_bottom_drag_type")).strip(),
+            reason="the forcing pool lacks " + ", ".join(missing) + " (E3SM reads them from the "
+            "variableBottomDragPKG / vegetationDragPKG streams)", declaration="the drag's fields in the forcing pool")
+    if use_vegetation and forcing["vegetationMask"].dtype != np.int32:
+        raise ConfigurationRefusal(knob="config_use_vegetation_drag", value=True,
+                                   reason="vegetationMask must be int32 (E3SM's integer field)",
+                                   declaration="vegetationMask as int32")
+
+
 def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnostics: dict, forcing: dict,
                   configs: dict, launch) -> None:
     """``ocn_vmix_implicit`` in place on ``state["normalVelocity"]``, the
@@ -127,18 +145,7 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
     implicit = str(configs.get("config_bottom_drag_mode", "implicit")).strip() == "implicit"
     gravity = real(constants.framework_constants(configs)["gravity"])
     use_vegetation = kind == 4 and bool(configs.get("config_use_vegetation_drag", False))
-    needed = (("bottomDrag",) if kind in (3, 4) else ()) + (VEGETATION_FIELDS if use_vegetation else ())
-    missing = [name for name in needed if name not in forcing]
-    if missing:
-        raise ConfigurationRefusal(
-            knob="config_use_vegetation_drag" if use_vegetation else "config_implicit_bottom_drag_type",
-            value=True if use_vegetation else str(configs.get("config_implicit_bottom_drag_type")).strip(),
-            reason="the forcing pool lacks " + ", ".join(missing) + " (E3SM reads them from the "
-            "variableBottomDragPKG / vegetationDragPKG streams)", declaration="the drag's fields in the forcing pool")
-    if use_vegetation and forcing["vegetationMask"].dtype != np.int32:
-        raise ConfigurationRefusal(knob="config_use_vegetation_drag", value=True,
-                                   reason="vegetationMask must be int32 (E3SM's integer field)",
-                                   declaration="vegetationMask as int32")
+    check_forcing(forcing, configs)
     if vel_on and use_vegetation and cells[0]:
         launch("ocn_vmix_vegetation_manning_e3sm", cells[0], (
             forcing["vegetationManning"], forcing["vegetationMask"], forcing["bottomDrag"],
