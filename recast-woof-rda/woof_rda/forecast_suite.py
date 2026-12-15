@@ -51,9 +51,14 @@ def resolve(name: Optional[str]) -> str:
 
 
 def apply(cfg: Dict[str, Any], name: str) -> Dict[str, Any]:
-    """``cfg`` with the row's suite and convection scheme in its ``model`` block (a copy)."""
+    """``cfg`` with the row's suite and convection scheme in its ``model`` block (a copy).  A recipe whose free
+    forecast runs another suite is refused, so the flag never swaps a recipe's suite silently."""
     suite, conv = ROWS[resolve(name)]
     model = dict(cfg["model"])
+    own = str(model.get("free_forecast_suite", "hrrrv5"))
+    if own != suite:
+        raise RefusedInputError(f"--forecast-suite {name}: the recipe's free forecast runs {own!r}, and every "
+                                f"allowlisted row is {suite!r} based")
     model["free_forecast_suite"] = suite
     if conv is None:
         model.pop("free_forecast_convection", None)

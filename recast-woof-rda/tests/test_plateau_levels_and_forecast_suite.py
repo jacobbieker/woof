@@ -137,6 +137,8 @@ def test_forecast_suite_allowlist():
     assert forecast_suite.physics_argv(back["model"]) == [] and forecast_suite.name_of(back["model"]) == "hrrrv5"
     with pytest.raises(RefusedInputError, match="UNSUPPORTED model.free_forecast_convection 'cu_kain_fritsch'"):
         forecast_suite.convection({"free_forecast_convection": "cu_kain_fritsch"})
+    with pytest.raises(RefusedInputError, match="runs 'tempo_edmf'"):
+        forecast_suite.apply({"model": {"free_forecast_suite": "tempo_edmf"}}, "hrrrv5-gf")
     with pytest.raises(RefusedInputError, match="hrrrv5 suite only"):
         forecast_suite.convection({"free_forecast_suite": "tempo_edmf", "free_forecast_convection": "cu_ntiedtke"})
 
@@ -165,6 +167,28 @@ def test_the_forecast_command_carries_the_cumulus_override_only_when_asked():
     assert [a for a in gf if a not in ("--physics", "config_convection_scheme=cu_grell_freitas")] == plain
 
 
+def test_the_spinup_and_the_free_forecast_take_the_same_overrides(tmp_path):
+    import datetime as dt
+
+    seen = []
+    plan = {"mesh_row": "r", "grid_nc": tmp_path / "g.nc", "static_nc": tmp_path / "s.nc", "init_nc": tmp_path / "i.nc",
+            "lbc_dir": tmp_path, "start_dt": dt.datetime(2026, 12, 10), "hours": 12.25, "history_every_minutes": 15,
+            "mesh_rows_json": None, "init_xtime": None, "spinup_hours": 12.0, "background": "ifs"}
+    m = {"free_forecast_dt_s": 20, "free_forecast_radiation_seconds": 180, "free_forecast_suite": "hrrrv5"}
+    with mock.patch.object(runner, "run_gpuwm_hex_forecast", side_effect=lambda **k: seen.append(k) or 1.0):
+        plain = runner.run_spinup_leg(plan, cfg={"model": m}, gpu_id=0, out_dir=tmp_path, t0_dt=plan["start_dt"],
+                                      physics_mode="correct")
+        gf = forecast_suite.apply({"model": m}, "cumulus")
+        rec = runner.run_spinup_leg(plan, cfg=gf, gpu_id=0, out_dir=tmp_path, t0_dt=plan["start_dt"],
+                                    physics_mode="correct")
+    assert seen[0]["physics_overrides"] == [] and "physics" not in plain
+    assert seen[1]["physics_overrides"] == forecast_suite.physics_argv(gf["model"]) == rec["physics"]
+    # the free forecast's call site reads the same model block
+    src = Path(runner.__file__).read_text(encoding="utf-8")
+    assert src.count("physics_overrides=rda_forecast_suite.physics_argv(m_cfg)") == 1
+    assert src.count("physics_overrides=overrides,") == 1
+
+
 def test_exact_mode_refuses_a_cumulus_row():
     with pytest.raises(RefusedInputError, match="ran no physics overrides"):
         physics_mode.receipt_record("exact", "hrrrv5", ["config_convection_scheme=cu_grell_freitas"])
@@ -188,6 +212,8 @@ def test_run_selections_refuse_upstreams_recipes(tmp_path):
     assert out["observations"]["column_levels"] == "pressure_agl"
     assert out["model"]["free_forecast_convection"] == "cu_grell_freitas"
     assert cfg["observations"]["column_levels"] == "pressure" and "free_forecast_convection" not in cfg["model"]
+    assert runner.apply_run_selections({**cfg, "observations": None}, AREA_RECIPE,
+                                       column_levels="pressure_agl")[0]["observations"] == {"column_levels": "pressure_agl"}
     upstream = DEFAULT_CONFIGS[("4dvar", "rrfs")]
     assert is_upstream_recipe(upstream) and not is_upstream_recipe(AREA_RECIPE)
     own = tmp_path / AREA_RECIPE.name                     # a copy of one's own (e.g. a gate's) takes them

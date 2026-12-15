@@ -172,7 +172,7 @@ def apply_run_selections(cfg: Dict[str, Any], cfg_path: Path, *, column_levels: 
     out = copy.deepcopy(cfg)
     sel: Dict[str, Any] = {}
     if column_levels is not None:
-        out.setdefault("observations", {})
+        out["observations"] = dict(out.get("observations") or {})
         out["observations"]["column_levels"] = column_levels
         rda_levels.mode(out["observations"])              # refuses a spelling outside levels.MODES by name
         sel["column_levels"] = column_levels
@@ -730,6 +730,7 @@ def run_spinup_leg(
     forecast's suite, physics mode, step and radiation interval; returns its receipt record."""
     m_cfg = cfg["model"]
     suite = str(m_cfg.get("free_forecast_suite", "hrrrv5"))
+    overrides = rda_forecast_suite.physics_argv(m_cfg)
     spin_dir = Path(out_dir) / SPINUP_DIR_NAME
     wall = run_gpuwm_hex_forecast(
         gpu_id=gpu_id,
@@ -749,7 +750,7 @@ def run_spinup_leg(
         physics_suite=suite,
         mesh_rows_json=plan["mesh_rows_json"],
         physics_mode=physics_mode,
-        physics_overrides=rda_forecast_suite.physics_argv(m_cfg),
+        physics_overrides=overrides,
     )
     xt = plan["init_xtime"]
     return {
@@ -762,6 +763,7 @@ def run_spinup_leg(
         "history_every_minutes": int(plan["history_every_minutes"]),
         "ctrl_dir": str(spin_dir),
         "wall_s": round(float(wall), 2),
+        **({"physics": overrides} if overrides else {}),
     }
 
 
