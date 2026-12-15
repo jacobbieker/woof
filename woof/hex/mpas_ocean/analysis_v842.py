@@ -342,7 +342,7 @@ class Analysis:
         else:
             target.parent.mkdir(parents=True, exist_ok=True)
             sio.write_output(target, pools=self.pools, members=stream["members"], attributes=self.attributes,
-                             config=self.config)
+                             config=self.config, stream=True)
             self.written.add(member)
 
     def startup(self) -> None:

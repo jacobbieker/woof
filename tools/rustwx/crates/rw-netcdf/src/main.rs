@@ -125,6 +125,10 @@ struct Inventory {
     extent_checked: bool,
     dimensions: Vec<DimensionRecord>,
     global_attributes: BTreeMap<String, serde_json::Value>,
+    /// Each global attribute's STORED type (`attribute_type_name`), as [name, type] pairs in the file's
+    /// attribute order (the `global_attributes` object is sorted by name): the JSON value alone cannot say
+    /// whether a number was an NC_INT, NC_FLOAT or NC_DOUBLE. Additive; a reader older than it omits it.
+    global_attribute_types: Vec<(String, &'static str)>,
     variables: Vec<VariableRecord>,
 }
 
@@ -142,6 +146,9 @@ struct VariableRecord {
     shape: Vec<usize>,
     dtype: String,
     attributes: BTreeMap<String, serde_json::Value>,
+    /// Each attribute's stored type, as for the global attributes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    attribute_types: Vec<(String, &'static str)>,
     /// True when this variable was recovered from the raw HDF5 index
     /// because the NetCDF-4 variable table omitted it -- see
     /// [`recover_dimension_scales`].  The reader lists coordinate
@@ -730,6 +737,32 @@ fn attribute_json(value: &netcrust::AttributeValue) -> serde_json::Value {
     }
 }
 
+/// The stored type of an attribute: char, string, i1, i2, i4, i8, u1, u2, u4, u8, f4 or f8.
+fn attribute_type_name(value: &netcrust::AttributeValue) -> &'static str {
+    use netcrust::AttributeValue as V;
+    match value {
+        V::Chars(_) => "char",
+        V::Strings(_) => "string",
+        V::Bytes(_) => "i1",
+        V::Shorts(_) => "i2",
+        V::Ints(_) => "i4",
+        V::Int64s(_) => "i8",
+        V::UBytes(_) => "u1",
+        V::UShorts(_) => "u2",
+        V::UInts(_) => "u4",
+        V::UInt64s(_) => "u8",
+        V::Floats(_) => "f4",
+        V::Doubles(_) => "f8",
+    }
+}
+
+fn attribute_types(attributes: &[netcrust::Attribute]) -> Vec<(String, &'static str)> {
+    attributes
+        .iter()
+        .map(|attribute| (attribute.name().to_string(), attribute_type_name(attribute.value())))
+        .collect()
+}
+
 fn attributes_map(attributes: &[netcrust::Attribute]) -> BTreeMap<String, serde_json::Value> {
     attributes
         .iter()
@@ -906,6 +939,7 @@ fn recover_dimension_scales(
             // storage that this path cannot make.
             dtype: "Promoted".to_string(),
             attributes,
+            attribute_types: Vec::new(),
             recovered_dimension_scale: true,
         });
     }
@@ -979,6 +1013,7 @@ fn variable_table(
             shape: variable.shape(),
             dtype: format!("{:?}", variable.dtype()),
             attributes: attributes_map(variable.attributes()),
+            attribute_types: attribute_types(variable.attributes()),
             recovered_dimension_scale: false,
         })
         .collect();
@@ -990,11 +1025,11 @@ fn inventory(path: &Path) -> Result<(), String> {
     let (file, metadata) = open(path)?;
     let extent_checked = check_classic_extent(&file)?;
     let dimensions = dimension_table(&file, path)?;
-    let global_attributes = attributes_map(
-        &file
-            .attributes()
-            .map_err(|error| format!("cannot read global attributes: {error}"))?,
-    );
+    let global = file
+        .attributes()
+        .map_err(|error| format!("cannot read global attributes: {error}"))?;
+    let global_attributes = attributes_map(&global);
+    let global_attribute_types = attribute_types(&global);
     let variables = variable_table(&file, path, &dimensions)?;
 
     let record = Inventory {
@@ -1004,6 +1039,7 @@ fn inventory(path: &Path) -> Result<(), String> {
         extent_checked,
         dimensions,
         global_attributes,
+        global_attribute_types,
         variables,
     };
     let text = serde_json::to_string(&record)
@@ -2776,6 +2812,9 @@ mod tests {
         assert_eq!(map.len(), 2, "{map:?}");
         assert_eq!(map["title"], serde_json::json!("packed fixture"));
         assert_eq!(map["version"], serde_json::json!(3.0));
+        let types = attribute_types(&file.attributes().expect("attributes"));
+        assert_eq!(types.len(), 2, "{types:?}");
+        assert!(types.contains(&("title".to_string(), "char")), "{types:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 
