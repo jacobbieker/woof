@@ -118,7 +118,9 @@ def _fetch(cache: Path, name: str) -> Path:
         return path
     part = path.with_suffix(".part")
     try:
-        with urllib.request.urlopen(mio.ISOMIP_URLS[name], timeout=120) as r, open(part, "wb") as f:
+        # the server refuses Python's default User-Agent (HTTP 403)
+        request = urllib.request.Request(mio.ISOMIP_URLS[name], headers={"User-Agent": "curl/8"})
+        with urllib.request.urlopen(request, timeout=120) as r, open(part, "wb") as f:
             shutil.copyfileobj(r, f)
     except OSError as exc:
         pytest.skip(f"cannot download {name}: {exc}")
