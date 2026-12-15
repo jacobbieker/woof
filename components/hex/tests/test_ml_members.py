@@ -403,7 +403,9 @@ def test_the_table_road_takes_a_composed_lead_with_its_receipt_beside_it(tmp_pat
 
     def run(argv, stdout=None, stderr=None):
         out = Path(argv[argv.index("--out-dir") + 1])
-        (out / "MET:2025-06-15_00").write_bytes(b"")
+        met = out / "MET:2025-06-15_00"
+        assert not met.exists()                                          # a composition refuses to overwrite
+        met.write_bytes(b"")
         (out / "MET:2025-06-15_00.receipt.json").write_text("{}")      # what source-intermediate writes
         return argparse.Namespace(returncode=0)
 
@@ -414,5 +416,25 @@ def test_the_table_road_takes_a_composed_lead_with_its_receipt_beside_it(tmp_pat
 
     value = {"paths": {"met": str(tmp_path / "met")}, "lead_hours": 0, "boundary_interval_hours": 6, "hours": 0,
              "source": {"id": "earth2-fcn3"}, "cycle": "2025-06-15T00", "member_rows": ["earth2-fcn3"], "member": 0}
+    lead = tmp_path / "met" / "leads" / "f000"
+    lead.mkdir(parents=True)
+    (lead / "MET:2025-06-15_00").write_bytes(b"from an earlier attempt")
     regional_door._stage_intermediate_from_table(argparse.Namespace(workers=1), value, Status())
     assert (tmp_path / "met" / "MET:2025-06-15_00").is_symlink()
+    assert (lead / "MET:2025-06-15_00").read_bytes() == b""          # the attempt rewrote the lead
+
+
+def test_the_background_decode_carries_the_door_s_licences_and_earth2_batch(tmp_path, monkeypatch):
+    # B9 gate (pb, 2026-12-14): the background half dropped --earth2-input, so each lead ran its own FCN3 job
+    from woof.hex import regional_door
+
+    args = argparse.Namespace(accept_licence=["cc-by-4.0"], earth2_input=[tmp_path / "batch"], earth2_ic_source="era5")
+    words = regional_door._generation_words(args)
+    plan = tmp_path / "regional-plan.json"
+    plan.write_text(json.dumps({"hours": 3}))
+    seen = []
+    monkeypatch.setattr(regional_door, "_stage_intermediate_from_table", lambda a, value, status: seen.append(a))
+    assert regional_door._decode_table_source([str(plan), "6", *words]) == 0
+    assert seen[0].workers == 6 and seen[0].accept_licence == ["cc-by-4.0"]
+    assert seen[0].earth2_input == [str((tmp_path / "batch").absolute())] and seen[0].earth2_ic_source == "era5"
+    assert regional_door._generation_words(argparse.Namespace()) == []

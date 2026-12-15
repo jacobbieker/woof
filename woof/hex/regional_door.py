@@ -1090,10 +1090,27 @@ def _start_table_decode(args, value, status) -> None:
         plan = plan.with_name(Path(value["paths"]["met"]).name + "-decode-plan.json")
         plan.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
     argv = [sys.executable, "-m", "woof.hex.regional_door", "--decode-table-source", str(plan),
-            str(_table_decode_workers(args, value))]
+            str(_table_decode_workers(args, value)), *_generation_words(args)]
     _PREFETCHES[str(value["paths"]["met"])] = card_fit.start_stage(argv, name="source-decode" + ("-" + Path(value["paths"]["met"]).name if value.get("split_boundary") else ""),
                                                                    directory=Path(value["paths"]["work"]) / "logs")
     status.note(f"{value['source']['id']} {value['cycle']}: fetch and decode started beside the mesh stage")
+
+
+def _generation_words(args) -> list[str]:
+    """The door's licence and Earth-2 words, spelt for the background half of :func:`_start_table_decode`.
+
+    THE BREAKAGE THIS PREVENTS (B9 gate, pb, 2026-12-14): the background half rebuilt its arguments from the worker
+    count alone, so a generated row's leads ran without the ensemble's ``--earth2-input`` batch: every lead started its
+    own FCN3 job on the card beside the others, some exited 1, and the stage reran every lead itself.  Empty for a
+    run that names none of them, so its command is the command it was."""
+    words: list[str] = []
+    for licence in getattr(args, "accept_licence", None) or ():
+        words.append(f"--accept-licence={licence}")
+    for folder in getattr(args, "earth2_input", None) or ():
+        words.append(f"--earth2-input={Path(folder).expanduser().absolute()}")
+    if getattr(args, "earth2_ic_source", None):
+        words.append(f"--earth2-ic-source={args.earth2_ic_source}")
+    return words
 
 
 def _table_decode_workers(args, value) -> int:
@@ -1113,15 +1130,25 @@ def _decode_table_source(argv: list[str]) -> int:
     :func:`_start_table_decode`, the stage's own function on the plan the door wrote."""
     from types import SimpleNamespace
 
-    plan, workers = argv
-    value = json.loads(Path(plan).read_text(encoding="utf-8"))
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="woof.hex.regional_door --decode-table-source")
+    parser.add_argument("plan")
+    parser.add_argument("workers", type=int)
+    parser.add_argument("--accept-licence", action="append", default=[])
+    parser.add_argument("--earth2-input", action="append", default=[])
+    parser.add_argument("--earth2-ic-source", default=None)
+    words = parser.parse_args(argv)
+    value = json.loads(Path(words.plan).read_text(encoding="utf-8"))
 
     class Notes:
         @staticmethod
         def note(text: str) -> None:
             print(text, flush=True)
 
-    _stage_intermediate_from_table(SimpleNamespace(workers=int(workers)), value, Notes)
+    _stage_intermediate_from_table(SimpleNamespace(workers=words.workers, accept_licence=words.accept_licence,
+                                                   earth2_input=words.earth2_input,
+                                                   earth2_ic_source=words.earth2_ic_source), value, Notes)
     return 0
 
 
@@ -1424,6 +1451,11 @@ def _stage_intermediate_from_table(args, value, status) -> dict[str, Any]:
         # (its own met directory) holds no start at all, so none of its hours takes the donor.
         if lead != first or value.get("boundary_series"):
             argv += ["--soil-remap", "off"]
+        # An earlier attempt at this lead (the fetch started beside the mesh stage, then this stage's own) may have
+        # left its intermediate; a mapped composition refuses to overwrite one, so the retry would fail on it (B9 gate,
+        # 2026-12-14).  The attempt rewrites the lead whole.
+        for stale in out.glob("MET:*"):
+            stale.unlink()
         with (out / "init-source.log").open("w", encoding="utf-8") as handle:
             code = subprocess.run(argv, stdout=handle, stderr=subprocess.STDOUT).returncode
         # the intermediate itself, not the receipt a mapped composition (Earth-2, ERA5 NetCDF) writes beside it
