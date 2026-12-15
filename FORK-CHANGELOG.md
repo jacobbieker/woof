@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA anywhere, A4: radio occultation and PrepBUFR for the 4dvar engine (opt-in; no default result
+  changes). `woof rda run --engine 4dvar --area ... --radio-occultation` takes the new any-area recipes
+  `4dvar_area_ifs_2026-12-14.yaml` and `4dvar_area_spherical_ifs_2026-12-14.yaml`, which assimilate GNSS
+  radio-occultation refractivity (`observations.gnss_ro`, 1-30 km, 300 m thinning, `w_ro` 137/15) and read
+  `observations.sources` (WIS2 first, then NCEP PrepBUFR/GDAS). Without the flag `--area` still takes the
+  2026-12-13 recipes. `woof rda build-wis2` also writes `ro_wis2_<t0>.npz` (read over its own 180-minute window,
+  apart from the other families, whose files are unchanged); new `woof rda build-prepbufr` writes the surface,
+  sounding, aircraft/AMV and occultation files from GDAS dumps (NOMADS, NODD, GDEX). Upstream recipes, CONUS
+  receipts and `CONFIG_SHA256SUMS.json` are unchanged.
 - Earth-2: HealDA v2 observation-only analysis as the opt-in source `earth2-healda-v2` (model row `healda-v2`,
   kind `assimilation`; E2DA-1). It assimilates NNJA observations from t-45 h to t+3 h with no background, and
   writes one lead-0 frame in the `earth2-pl13-q-netcdf-v1` layout. WRF (`--initial-inputs`, or

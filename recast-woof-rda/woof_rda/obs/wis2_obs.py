@@ -19,7 +19,12 @@ Global Cache archive (Source Cooperative ``bkr/obs/wis2.icechunk``), read and qu
 AMVs and scatterometer winds are thinned to one per ``--thin-km`` (25 km; :func:`woof.obs.wis2.thin_satellite_winds`).
 A level with a pressure and no height takes the ICAO standard-atmosphere height of its pressure and the reverse
 (a profiler or a PILOT level by height); the engine interpolates in log pressure on the background's column.
-GNSS radio occultation (``ro``) has no operator in the 4dvar engine and is counted, not written.
+``ro_wis2_<t0>.npz``
+    GNSS radio occultation refractivity (``ro``), one row per level: ``lat``, ``lon`` (the level's tangent
+    point), ``z_msl``, ``refractivity_n``, ``epoch``, ``station``, ``profile``, ``family`` and ``split_withheld``
+    (the holdout hashes the profile, one occultation).  The 4dvar engine assimilates it with a recipe that sets
+    ``observations.gnss_ro`` (:mod:`woof_rda.engines.fourdvar.gnss_ro_gpu`); before "RDA anywhere" item A4 it was
+    counted, not written.  Profiles come from ``--ro-window-min`` before t0 (180 by default: RO is sparse).
 
 Holdout: as RDA's ASOS builder (``build_cycle_obs``), a station whose salted SHA-256 (of its bare id, so a WMO station is withheld in every family alike) falls in the
 lowest 20% is withheld.  Surface rows carry ``split_withheld`` (the engine reads only 0); withheld soundings and aircraft go to
@@ -154,6 +159,36 @@ def level_rows(reports: Iterable[Any], families: Sequence[str], t_beg_ep: float,
             for k, v in parts.items()}
 
 
+RO_COLUMNS = ("lat", "lon", "z_msl", "refractivity_n", "epoch", "station", "profile", "family")
+
+
+def ro_rows(reports: Iterable[Any], t_beg_ep: float, t0_ep: float) -> Dict[str, np.ndarray]:
+    """One row per refractivity level of the occultations with a time in [t_beg, t0]."""
+    parts: Dict[str, List[np.ndarray]] = {k: [] for k in RO_COLUMNS}
+    for r in reports:
+        if r.family != "ro":
+            continue
+        ep = float(_epoch(r.time))
+        if not (t_beg_ep <= ep <= t0_ep):
+            continue
+        n_val = np.asarray(r.extras.get("refractivity", ()), np.float64)
+        n = len(n_val)
+        if n == 0:
+            continue
+        prof = f"ro:{r.station}@{int(ep)}"
+        llat = r.level_lat if r.level_lat is not None else np.full(n, r.lat)
+        llon = r.level_lon if r.level_lon is not None else np.full(n, r.lon)
+        for k, val in (("lat", llat), ("lon", llon), ("z_msl", r.z), ("refractivity_n", n_val),
+                       ("epoch", np.full(n, ep))):
+            parts[k].append(np.asarray(val, np.float64))
+        for k, val in (("station", f"ro:{r.station}"), ("profile", prof), ("family", "ro")):
+            parts[k].append(np.full(n, val, dtype=object))
+    out = {k: (np.concatenate(v) if v else np.zeros(0, dtype=object if k in ("station", "profile", "family")
+                                                     else np.float64)) for k, v in parts.items()}
+    out["split_withheld"] = np.array([is_holdout(p) for p in out["profile"]], dtype=np.int8)
+    return out
+
+
 def _split(rows: Dict[str, np.ndarray]) -> Tuple[Dict[str, np.ndarray], Dict[str, np.ndarray]]:
     w = np.array([is_holdout(_bare(s)) for s in rows["station"]], dtype=bool)
     return {k: v[~w] for k, v in rows.items()}, {k: v[w] for k, v in rows.items()}
@@ -161,7 +196,8 @@ def _split(rows: Dict[str, np.ndarray]) -> Tuple[Dict[str, np.ndarray], Dict[str
 
 def build_wis2(t0: dt.datetime, bounds_wesn: Tuple[float, float, float, float], out_dir: Path, *,
                window_min: int = 60, upper_window_min: int = 90, families: Sequence[str] = ALL_FAMILIES,
-               thin_km: float = 25.0, root=None, snapshot: Optional[str] = None) -> Dict[str, Any]:
+               thin_km: float = 25.0, root=None, snapshot: Optional[str] = None,
+               ro_window_min: int = 180) -> Dict[str, Any]:
     from woof.obs import wis2
 
     bad = [f for f in families if f not in ALL_FAMILIES]
@@ -176,9 +212,16 @@ def build_wis2(t0: dt.datetime, bounds_wesn: Tuple[float, float, float, float], 
     w, e, s, n = bounds_wesn
     t0_ep = t0.timestamp()
     start = t0 - dt.timedelta(minutes=max(int(window_min), int(upper_window_min)))
-    reports, counts = wis2.read_reports(root, start, t0, (s, n, w, e), tuple(families))
+    # radio occultation is read over its own, longer window, apart, so the other families' reads, thinning and
+    # counts stay as they were before A4
+    reports, counts = wis2.read_reports(root, start, t0, (s, n, w, e), tuple(f for f in families if f != "ro"))
     counts = Counter(counts)
     reports = wis2.thin_satellite_winds(reports, float(thin_km), counts)
+    if "ro" in families:
+        ro_reports, ro_counts = wis2.read_reports(root, t0 - dt.timedelta(minutes=int(ro_window_min)), t0,
+                                                  (s, n, w, e), ("ro",))
+        counts.update(ro_counts)
+        reports = reports + list(ro_reports)
     t_sfc = t0_ep - 60.0 * int(window_min)
     t_up = t0_ep - 60.0 * int(upper_window_min)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -207,12 +250,16 @@ def build_wis2(t0: dt.datetime, bounds_wesn: Tuple[float, float, float, float], 
         np.savez_compressed(out_dir / "verif" / f"{stem}_wis2_{tag}.npz", **held)
         written[key] = {"path": str(p), "rows": int(len(train["lat"])), "withheld_rows": int(len(held["lat"])),
                         **{f: int(np.sum(train["family"] == f)) for f in fams}}
-    n_ro = sum(1 for r in reports if r.family == "ro")
-    if n_ro:
-        counts["ro_reports_not_written_no_operator"] = n_ro
+    ro = ro_rows(reports, t0_ep - 60.0 * int(ro_window_min), t0_ep)
+    if len(ro["lat"]):
+        p = out_dir / f"ro_wis2_{tag}.npz"
+        np.savez_compressed(p, **ro)
+        written["ro"] = {"path": str(p), "rows": int(len(ro["lat"])), "profiles": int(len(set(ro["profile"]))),
+                         "withheld_rows": int(ro["split_withheld"].sum())}
     receipt = {"schema": "woof-rda.wis2-build/v1", "store": f"s3://{wis2.BUCKET}/{wis2.PREFIX}",
                "snapshot": snapshot_id, "t0": t0.isoformat(), "bounds_wesn": list(bounds_wesn),
-               "window_min": int(window_min), "upper_window_min": int(upper_window_min), "families": list(families),
+               "window_min": int(window_min), "upper_window_min": int(upper_window_min),
+               "ro_window_min": int(ro_window_min), "families": list(families),
                "thin_km": float(thin_km),
                "holdout_pct": HOLDOUT_PCT, "written": written, "qc": {k: int(v) for k, v in sorted(counts.items())}}
     (out_dir / f"wis2_{tag}.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
@@ -230,6 +277,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--window-min", type=int, default=60, help="surface reports from t0 - this (minutes)")
     ap.add_argument("--upper-window-min", type=int, default=90, help="sounding/aircraft levels from t0 - this")
+    ap.add_argument("--ro-window-min", type=int, default=180, help="radio occultation profiles from t0 - this")
     ap.add_argument("--families", default=",".join(ALL_FAMILIES), help=f"comma list of {','.join(ALL_FAMILIES)}")
     ap.add_argument("--thin-km", type=float, default=25.0,
                     help="thin AMVs and scatterometer winds to one per this many km (woof.obs.wis2; 0 = all)")
@@ -239,7 +287,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     from ..area import builder_bounds
 
     build_wis2(_utc(args.t0), builder_bounds(args.bounds, args.area, wraps=True), args.out_dir, window_min=args.window_min,
-               upper_window_min=args.upper_window_min, families=fams, thin_km=args.thin_km, snapshot=args.snapshot)
+               upper_window_min=args.upper_window_min, families=fams, thin_km=args.thin_km, snapshot=args.snapshot,
+               ro_window_min=args.ro_window_min)
     return 0
 
 

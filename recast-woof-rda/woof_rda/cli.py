@@ -17,6 +17,7 @@ Subcommands:
   - woof-rda build-mtg li|fci-wv|fit-wv ...
   - woof-rda build-geo-wv --t0 ... --area ... [--satellite goes-east|goes-west|himawari|gk2a|mtg-fci|seviri]
   - woof-rda build-wis2 ...
+  - woof-rda build-prepbufr --t0 ... --area ... [--kinds prepbufr,gpsro] [--sources nomads,nodd,gdex]
 
 Exit codes (a refusal is one line on stderr, with no traceback):
   0 = success
@@ -77,7 +78,7 @@ AREA_DEFAULT_BACKGROUND = "ifs"
 
 #: The 4dvar engine's auxiliary observation files (woof_rda.engines.fourdvar.runner and all7_obs_operators_gpu).
 _AUX_OBS_GLOBS = ("surface_dense_*.npz", "raob_*.npz", "acars_*.npz", "vad_winds*.npz", "goes*_abi_*.npz",
-                  "goes*_glm_*.npz", "mtg_fci_wv_*.npz", "geo_wv_*.npz", "mtg_li_fed_*.npz")
+                  "goes*_glm_*.npz", "mtg_fci_wv_*.npz", "geo_wv_*.npz", "mtg_li_fed_*.npz", "ro_*.npz")
 
 
 #: An auxiliary observation counts toward a cycle at T0 when its time lies in [T0 - before, T0 + after] (seconds):
@@ -119,12 +120,13 @@ def _npz_rows(path: Path, t0_ep: Optional[float] = None) -> int:
 
 
 def _refuse_empty_window(obs_dir: Path, aux_obs_dir: Optional[Path], t0_dt: dt.datetime,
-                         region: regions.RegionProfile) -> None:
+                         region: regions.RegionProfile, gnss_ro: bool = False) -> None:
     """Outside CONUS: refuse a cycle with nothing to assimilate (the minimiser would get an empty cost), naming
-    what was looked for."""
+    what was looked for.  Occultation files count only for a recipe that reads them (``gnss_ro``)."""
     counts = {k: v for k, v in _fourdvar_obs_counts(obs_dir, t0_dt).items() if v}
+    globs = tuple(g for g in _AUX_OBS_GLOBS if gnss_ro or g != "ro_*.npz")
     if aux_obs_dir is not None and Path(aux_obs_dir).is_dir():
-        for pat in _AUX_OBS_GLOBS:
+        for pat in globs:
             for p in sorted(Path(aux_obs_dir).glob(pat)):
                 if "verif" not in p.name.lower():
                     n = _npz_rows(p, t0_dt.timestamp())
@@ -133,8 +135,9 @@ def _refuse_empty_window(obs_dir: Path, aux_obs_dir: Optional[Path], t0_dt: dt.d
     if not counts:
         raise MissingDataError(
             f"NO OBSERVATIONS for the {region.name} cycle at {t0_dt:%Y-%m-%dT%H:%MZ}: no radar or surface file under "
-            f"--obs-dir {obs_dir} and no {', '.join(_AUX_OBS_GLOBS)} with rows under --aux-obs-dir "
-            f"{aux_obs_dir if aux_obs_dir is not None else '(not given)'}; build them with `woof rda build-wis2` "
+            f"--obs-dir {obs_dir} and no {', '.join(globs)} with rows under --aux-obs-dir "
+            f"{aux_obs_dir if aux_obs_dir is not None else '(not given)'}; build them with `woof rda build-wis2` or "
+            "`woof rda build-prepbufr` (NCEP GDAS, every date since 1997) "
             "(and build-geo-wv / build-mtg where a geostationary imager sees the area), or see `woof rda coverage`")
 
 
@@ -207,6 +210,10 @@ def _cmd_run(argv: Sequence[str]) -> int:
                          "fork's any-area recipe (region: area, no radar) on --background ifs (the default here), "
                          "ifs-0p1 or gfs, also inside CONUS; pass --background rrfs|hrrr for upstream's CONUS recipe. "
                          "--engine 4dvar --area global runs the single-device global 4D-Var (woof_rda.global_run)")
+    ap.add_argument("--radio-occultation", action="store_true",
+                    help="with --area, --engine 4dvar and no --config: take the any-area recipe that also "
+                         "assimilates GNSS radio occultation (ro_*.npz) and reads observations.sources (WIS2, then "
+                         "GDAS PrepBUFR; woof rda build-wis2 / build-prepbufr), 4dvar_area[_spherical]_ifs_2026-12-14")
     ap.add_argument("--gpu", type=int, default=0, help="GPU index (4dvar engine)")
     ap.add_argument("--gpus", type=str, default=None, help="Comma-separated GPU list (fast engine)")
     ap.add_argument("--max-vram-gib", type=float, default=None)
@@ -251,6 +258,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
             raise RefusedInputError(f"UNSUPPORTED FLAG {flag_name}: only with --engine 4dvar --area global")
 
     area = None
+    ro_recipe = False
     if args.area is not None:
         if args.center or args.bounds:
             raise RefusedInputError("--area replaces --center and --bounds: pass one or the other")
@@ -267,7 +275,12 @@ def _cmd_run(argv: Sequence[str]) -> int:
                 # an area across the 180th meridian, over every longitude or near a pole takes the spherical
                 # any-area recipe (woof_rda.locator); every other area the planar one, as before
                 key = regions.AREA_SPHERICAL_RECIPE if area.needs_spherical else regions.AREA_REGION
-                args.config = FORK_RECIPES[("4dvar", key)]
+                args.config = FORK_RECIPES[("4dvar", key + ("_ro" if args.radio_occultation else ""))]
+                ro_recipe = args.radio_occultation
+    if args.radio_occultation and not ro_recipe:
+        raise RefusedInputError("--radio-occultation picks the any-area recipe with radio occultation: it needs "
+                                "--engine 4dvar, --area, a fork background (ifs, ifs-0p1, gfs) and no --config "
+                                "(or --config naming an observations.gnss_ro recipe yourself, without this flag)")
 
     if args.engine == "fast":
         if args.background == "rrfs":
@@ -395,7 +408,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
                     restart_path = ckpt_cand
 
     if region.name != "conus":
-        _refuse_empty_window(args.obs_dir, args.aux_obs_dir, t0_dt, region)
+        _refuse_empty_window(args.obs_dir, args.aux_obs_dir, t0_dt, region,
+                             gnss_ro=bool((cfg.get("observations") or {}).get("gnss_ro", False)))
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     try:
@@ -565,7 +579,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "  mesh-receipt    Write mesh_receipt.json from a WOOF-HEX-A regional work directory\n"
                 "  build-mtg       Build MTG LI flash extent density / FCI water-vapour files for the 4dvar engine\n"
                 "  build-geo-wv    Build a geostationary water-vapour file (GOES, Himawari, GK-2A, MTG, SEVIRI) for the 4dvar engine\n"
-                "  build-wis2      Build surface, sounding and aircraft files from the WIS2 archive for the 4dvar engine\n"
+                "  build-wis2      Build surface, sounding, aircraft and radio-occultation files from the WIS2 archive for the 4dvar engine\n"
+                "  build-prepbufr  Build the same files from NCEP GDAS PrepBUFR and GNSS-RO (any date since 1997)\n"
                 "  coverage        What the engines can run and assimilate over an --area (box, circle, cap, global)"
             )
             return EXIT_OK
@@ -601,8 +616,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from .obs import wis2_obs
 
             return wis2_obs.main(rest)
+        if sub == "build-prepbufr":
+            from .obs import prepbufr_obs
+
+            return prepbufr_obs.main(rest)
         raise RefusedInputError(f"UNKNOWN COMMAND '{sub}': expected one of run, doctor, verify-receipt, build-obs, "
-                                "mesh-receipt, build-mtg, build-geo-wv, build-wis2, coverage")
+                                "mesh-receipt, build-mtg, build-geo-wv, build-wis2, build-prepbufr, coverage")
     except (RefusedInputError, MissingDataError, InsufficientVramError) as exc:
         print(f"REFUSED (rc={exc.exit_code}): {exc}", file=sys.stderr, flush=True)
         return int(exc.exit_code)
