@@ -20,6 +20,46 @@ releases and is kept as upstream wrote it.
   - The weights are OpenMDW-1.1, which hex's licence gate now treats as permissive.
   - No default changes. Other rows take the same paths; the pl13 profile's provenance lists the new model, so its
     digest changes.
+- Fifteen more direct `os.sched_getaffinity` calls no longer crash on macOS (the AD record payload check, the tilestream node probe and the RRFS/bench reference scripts); on Linux they count the same CPUs.
+- Hex regional ensembles take ML members (B9 ML-1). `woof hex regional --members` names a generated (Earth-2)
+  row's members by the noise ids WRF uses (`n0333` = member 0, seed `first_seed + k`), takes `ROW:MEMBERS`
+  items for several generated or ensemble rows (`earth2-fcn3:n0333-n0336,earth2-aifs-ens:n0333,gfs`) and
+  refuses `all` on a 1,000-seed population. Members read the generated batch through the new `--earth2-input`
+  (init-source and regional door, repeatable), which also takes a batch made on another host (Metal runs read
+  pb-made batches). The regional door takes `--accept-licence`. ML members start from their model's own
+  analysis (IFS for the AIFS rows, as WRF's do; `--earth2-ic-source` picks another). With ML members,
+  `ensemble.json` carries `parent_family`, an `ml` block per member, `weights` (member-count, uncalibrated) and
+  `attribution`, and so does the ensemble products receipt. Default changes (user-approved):
+  - `woof earth2` with no `--ic-source` starts the AIFS rows (aifs, aifs2, aifs-ens, aifs2-ens) from IFS
+    instead of ERA5 (2026-12-14). Every other row keeps ERA5; `--ic-source era5` restores the old start.
+  - Hex rows under CC BY 4.0 or the NVIDIA Open Model License (aifs, aifs2, aifs-ens, aifs2-ens, atlas,
+    atlas-si, gencast-mini, weathernext2, weathernext2-mini) run without `--accept-licence`, with their
+    attribution recorded; `woof hex init-source --list` shows them as runnable. The WRF receipts
+    (`earth2-run.json`, `earth2-batch.json`) carry the same credit line. The WRF licence gate is unchanged
+    (2026-12-15).
+  - A hex regional roster that mixes ML and physics members and names no physics runs every member on the GFS
+    ensemble's physics (`convection_permitting`, correct mode, `hrrr-like-aerosol`) and logs it, instead of
+    refusing the physics members. An all-ML roster keeps its row's physics (2026-12-15).
+  - A hex regional ensemble's generated members come from one batched card job per model and cycle (every
+    member and lead), not one solo inference per member and lead. Batched and solo output are not promised to be
+    bit-identical (E2DA-0 recorded an FCN3 batch-vs-solo drift); on the ML-1 gate case FCN3 member 0 matched
+    bit for bit (docs/public/EARTH2.md) (2026-12-15).
+  - Hex regional ensemble member keys and work folders of generated rows are named by noise id
+    (`fcn3-n0333`, was `m0000`) (2026-12-15).
+  Rosters without ML members, and single-region runs that name none of the new options, are unchanged.
+- X1: `--ocean-mode mpas-ocean` (experimental, opt-in). MPAS-Ocean v8.4.2 is coupled to the hex atmosphere on its
+  own culled mesh through E3SM v3.2.0's coupler (flux path B, copy mapper).
+  - New: `cull_v842` (MpasCellCuller.x, word for word), `global_init_v842` (ETOPO 2022 + HYCOM GOFS 3.1 init and
+    the one-command coupled-ocean build with the cell map in the init), `seq_diag_e3sm` (E3SM budget tables on the
+    device, word for word) and per-window conservation books.
+  - Ian 2022 H1, 5 days on x1.40962: all 120 windows pass the conservation gate (exchange exact; heat and volume
+    within 1e-12 of the change or 1e-15 of the content; salt within 1e-12 of the content) and the cold wake is
+    significant (-0.24 +/- 0.063 K, 3.9 se, along the model storm's track; the pre-set -0.25 K missed by 0.01 K).
+  - Opt-in: uncoupled runs are byte-identical to main (482 variables, x1.40962, 1 h).
+  - MPAS-Ocean r8 on a sphere runs in corrected mode without `WOOF_GLIBC239_LIBM64=1` (correctly rounded sin/cos, platform asin; within rounding, not word-exact); exact mode still needs the opt-in and is refused by name without it. No existing default result changes (those runs were refused before).
+  - Fixture fix: the cull oracle's planar inputs are now committed. They were pinned in words.json but ignored by
+    `*.nc`.
+
 - Pieced Wengert tape for the compiled hex reverse (queue item 26; no default result changes). A taped rule's
   reverse launch whose tape does not fit one allocation runs in pieces: on Metal past the MLX per-array element limit
   or 80 % of the free working set, on CUDA when the allocation fails, or at `WOOF_AD_HEX_TAPE_PIECE_GB`. A tape that

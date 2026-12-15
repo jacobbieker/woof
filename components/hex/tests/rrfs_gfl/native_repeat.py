@@ -80,7 +80,7 @@ def main():
                      'measurements':measurements})
     result = {'scope':'repeated full instrumented standalone GFL wrapper; not published-model proof',
               'host':socket.gethostname(), 'process_count':1, 'repeats':args.repeats,
-              'cpu_affinity':sorted(os.sched_getaffinity(0)), 'invocation':sys.argv,
+              'cpu_affinity':sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))), 'invocation':sys.argv,
               'native_defect_policy_witness':False,
               'source_pin':'1d6e370e/GFL bf6a4b0',
               'comparator_sha256':digest(args.root/'oracle_words'), 'profiles':rows,

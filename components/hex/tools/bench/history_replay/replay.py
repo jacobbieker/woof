@@ -650,7 +650,7 @@ def main() -> int:
         if args.ranks % args.hosts:
             raise SystemExit("--ranks must split evenly over --hosts")
         layouts, receipt, layout_seconds = layouts_for(args.grid, args.ranks, args.work)
-    host = {"host": socket.gethostname(), "cores": len(os.sched_getaffinity(0)),
+    host = {"host": socket.gethostname(), "cores": len((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))),
             "work_disk": subprocess.run(["df", "--output=source", str(args.work)], capture_output=True,
                                         text=True).stdout.split()[-1],
             "spool": os.environ.get("WOOF_HEX_HISTORY_SPOOL", "/dev/shm"),

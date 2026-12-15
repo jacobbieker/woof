@@ -9767,6 +9767,10 @@ def register_cli(subparsers) -> None:
     parser.add_argument("--earth2-batch-root", help="shared generated-member batch folder")
     parser.add_argument("--earth2-batch-size", type=int, help="members per admitted GPU sub-batch")
     parser.add_argument("--earth2-weights-package", help="local pinned Earth2Studio weight package")
+    parser.add_argument("--earth2-ic-source", default=None, metavar="NAME",
+        help="Earth-2 sources: the analysis the model starts from (a runtime row of "
+             "woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs); default the model row's own "
+             "(IFS for the AIFS rows, else ERA5)")
     parser.add_argument("--prepare-only", action="store_true",
         help="Earth-2 sources: run only the CPU stage (weights, CPU model construction, initial "
              "conditions, donor) with no GPU, so it can run outside a card lease; the same "

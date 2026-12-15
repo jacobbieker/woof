@@ -206,9 +206,11 @@ def test_a_coupling_period_off_the_coupler_step_is_refused():
 
 
 def test_nothing_on_the_default_path_calls_the_spine():
+    # the opt-in --ocean-mode mpas-ocean (X1) drives the spine; its own tests hold that the default path
+    # imports none of it (tests/test_hex_mpas_ocean_coupled.py)
+    opt_in = {"woof/hex/coupled/run_e3sm.py", "woof/hex/coupled/hex_atmosphere.py"}
     users = [p for p in (ROOT / "woof").rglob("*.py")
-             if "run_e3sm" in p.read_text(encoding="utf-8") and p.relative_to(ROOT).as_posix() !=
-             "woof/hex/coupled/run_e3sm.py"]
+             if "run_e3sm" in p.read_text(encoding="utf-8") and p.relative_to(ROOT).as_posix() not in opt_in]
     assert users == []
     code = ("import sys, woof.hex.coupled.run_e3sm\n"
             "assert not [m for m in sys.modules if m.startswith('woof.hex.coupled.') and m.endswith('_e3sm')\n"

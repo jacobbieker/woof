@@ -88,7 +88,7 @@ def main():
                                            for n, h in binding['deck_inputs'].items())
             assert unchanged
             result = {'process_count': ranks, 'repeat': repeat,
-                      'host': os.uname().nodename, 'cpu_affinity': sorted(os.sched_getaffinity(0)),
+                      'host': os.uname().nodename, 'cpu_affinity': sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))),
                       'hours_requested': 24, 'command': command, 'exit_code': run.returncode,
                       'rank_fault_traces': traces, 'weather_outputs': emitted,
                       'native_and_staged_inputs_unchanged': unchanged}

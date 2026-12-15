@@ -303,6 +303,9 @@ def tend_tracer(*, dt: float, mesh: dict, state: dict, tracers: dict, tracers_te
                 i32(cells[2]), i32(nl), i32(nt), i32(it), i32(isal),
                 i32(bool(configs.get("config_use_bulk_thickness_flux", False))), real(dt), hflux, real(1.0), rho_sw,
                 *freeze))
+            capture = f.get(BUDGET_CAPTURE)
+            if capture is not None:   # WOOF-only, opt-in (X1's books): the top layer the bulk forcing read
+                capture["top_tracers"] = group[:, 0, :].copy()
         if use("surface_restoring"):
             monthly = active and bool(configs.get("config_use_surface_salinity_monthly_restoring", False))
             _launch(precision, "ocn_tt_surface_restoring_v842", n_cells, (
@@ -367,6 +370,12 @@ def tend_tracer(*, dt: float, mesh: dict, state: dict, tracers: dict, tracers_te
                                             index_salinity=isal, configs=configs)
 
 
+#: WOOF-only, opt-in: a dict under this key in the forcing pool receives, each call, the top layer's tracers the
+#: bulk forcing read (``top_tracers``, (nCells, nTracers)) and the shortwave fraction left below each column's
+#: bottom (``sw_bottom_fraction``, (nCellsArray(3),)); X1's books read them. Absent (the default): nothing is kept.
+BUDGET_CAPTURE = "woof_budget_capture"
+
+
 def _forcing_field(forcing: dict, field: str, group: str, switch: str):
     value = forcing.get(field)
     if value is None:
@@ -411,6 +420,13 @@ def _short_wave(*, precision: str, configs: dict, mesh: dict, layer_thickness, t
         _launch(precision, "ocn_tt_ohlmann_v842", n3, (
             tend, d["penetrativeTemperatureFluxOBL"], weights, f["penetrativeTemperatureFlux"], h, *fields,
             mesh["maxLevelCell"], i32(n3), i32(nl), i32(nt), i32(it), hflux, buoyancy_depth))
+    capture = f.get(BUDGET_CAPTURE)
+    if capture is not None:   # WOOF-only, opt-in (X1's books): the shortwave fraction that leaves the column's bottom
+        if sw in ("jerlov", "ohlmann00"):
+            top = mesh["maxLevelCell"][:n3].astype(np.int64)
+            capture["sw_bottom_fraction"] = weights[cp.arange(n3), top].copy()
+        else:   # 'none': the penetrating shortwave is never applied
+            capture["sw_bottom_fraction"] = cp.ones(n3, dtype=real)
     if budgets:
         sw_tend = d["temperatureShortWaveTendency"]
         sw_tend[:n_cells] = tend[:n_cells, :, it - 1] - sw_tend[:n_cells]

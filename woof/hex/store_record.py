@@ -59,6 +59,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from .cpu_budget import affinity_cpus as _affinity_cpus  # os.sched_getaffinity is Linux-only (Metal runs on macOS)
 from . import render_door
 
 SCHEMA = "gpuwm-hex.store-index/v1"
@@ -993,7 +994,7 @@ class Record:
         self._frames: dict[tuple[int, str], dict] = {}
         self._frames_lock = threading.Lock()
         self.memory = MemoryGate()
-        self.cpu_threads = int(cpu_threads or len(os.sched_getaffinity(0)))
+        self.cpu_threads = int(cpu_threads or _affinity_cpus())
         self.label = label or f"hex_{case}"
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / "receipts").mkdir(exist_ok=True)

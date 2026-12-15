@@ -3531,7 +3531,8 @@
           "name": "CC BY 4.0",
           "source": "https://huggingface.co/api/models/ecmwf/aifs-single-1.1/revision/main"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "AIFS Single v1 weights by ECMWF, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -4473,7 +4474,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,
@@ -6340,7 +6341,8 @@
           "name": "NVIDIA Open Model License",
           "source": "https://huggingface.co/api/models/nvidia/atlas-era5/revision/893a38550aa313c97c41382a5003d209d60a840b"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "Atlas weights by NVIDIA, NVIDIA Open Model License (https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -7042,7 +7044,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,
@@ -7070,7 +7072,8 @@
           "name": "NVIDIA Open Model License",
           "source": "https://huggingface.co/api/models/nvidia/atlas-era5/revision/893a38550aa313c97c41382a5003d209d60a840b"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "Atlas stochastic-interpolant weights by NVIDIA, NVIDIA Open Model License (https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -7772,7 +7775,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,
@@ -7800,7 +7803,8 @@
           "name": "CC BY 4.0",
           "source": "https://huggingface.co/api/models/ecmwf/aifs-single-2.0/revision/08286fc247419bc40666226c816ad4ac686d2a8b"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "AIFS Single v2 weights by ECMWF, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -8856,7 +8860,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,
@@ -8884,7 +8888,8 @@
           "name": "CC BY 4.0",
           "source": "https://huggingface.co/api/models/ecmwf/aifs-ens-1.0/revision/main"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "AIFS ENS v1 weights by ECMWF, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -9814,7 +9819,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,
@@ -9842,7 +9847,8 @@
           "name": "CC BY 4.0",
           "source": "https://huggingface.co/api/models/ecmwf/aifs-ens-2.0/revision/29a1f8c4ab76cd0e5b64cfd415f4ff9e08edf7cf"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "AIFS ENS v2 weights by ECMWF, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -10898,7 +10904,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,
@@ -14206,7 +14212,8 @@
           "name": "CC BY 4.0",
           "source": "https://storage.googleapis.com/storage/v1/b/dm_graphcast/o/gencast%2Fparams%2FGenCast%201p0deg%20Mini%20%3C2019.npz"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "GenCast 1p0deg Mini weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/; terms per https://github.com/google-deepmind/graphcast); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -14962,7 +14969,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,
@@ -14990,7 +14997,8 @@
           "name": "CC BY 4.0",
           "source": "https://storage.googleapis.com/storage/v1/b/dm_graphcast/o/weathernext2%2Fparams%2FWeatherNextCyclones_%3C2025_model1.npz"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "WeatherNext 2 weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/; terms per https://github.com/google-deepmind/graphcast); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -15746,7 +15754,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,
@@ -15774,7 +15782,8 @@
           "name": "CC BY 4.0",
           "source": "https://storage.googleapis.com/storage/v1/b/dm_graphcast/o/weathernext2%2Fparams%2FWeatherNextCyclones_Mini_%3C2024.npz"
         },
-        "default_enabled": false
+        "default_enabled": true,
+        "attribution": "WeatherNext 2 Mini weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/; terms per https://github.com/google-deepmind/graphcast); run through Earth2Studio and regridded by woof into the initial and boundary conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -16530,7 +16539,7 @@
       "surface": {
         "policy": "physical donor from the inference cycle, broadcast to forecast valid time by the engine composition; no learned surface/soil substitution"
       },
-      "status": "research-only",
+      "status": "runnable",
       "members": {
         "control": {
           "number": 0,
