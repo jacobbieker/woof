@@ -115,10 +115,8 @@ def host_threads() -> int:
         asked = 0
     if asked > 0:
         return asked
-    try:
-        cpus = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cpus = os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    cpus = affinity_cpus()
     return max(1, min(8, cpus))
 
 

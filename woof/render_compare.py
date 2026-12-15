@@ -171,10 +171,8 @@ _ENGINE_HOST_BYTES_PER_FRAME_BYTE = 8
 def available_cores() -> int:
     """The cores this process may use, its affinity where it has one."""
 
-    try:
-        return len(os.sched_getaffinity(0))
-    except AttributeError:  # no affinity call on this platform
-        return os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    return affinity_cpus()
 
 
 def compare_workers(frames, *, cores: int | None = None,

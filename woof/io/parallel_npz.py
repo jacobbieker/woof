@@ -55,10 +55,8 @@ def default_workers() -> int:
     override = os.environ.get("WOOF_NPZ_WRITE_THREADS")
     if override:
         return max(1, int(override))
-    try:
-        cores = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cores = os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    cores = affinity_cpus()
     return max(1, min(16, cores))
 
 

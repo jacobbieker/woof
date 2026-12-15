@@ -628,10 +628,8 @@ def _stage_workers(count: int) -> int:
         from woof.ingest.preparation_workers import effective_workers
         cores = effective_workers()
     except Exception:  # the standalone preparation package
-        try:
-            cores = len(os.sched_getaffinity(0))
-        except (AttributeError, OSError):
-            cores = os.cpu_count() or 1
+        from woof.hex.cpu_budget import affinity_cpus
+        cores = affinity_cpus()
     return max(1, min(int(count), int(cores)))
 
 

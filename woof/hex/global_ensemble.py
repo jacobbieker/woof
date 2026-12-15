@@ -673,10 +673,8 @@ def init_jobs(requested: Any, value: Mapping[str, Any], todo: int) -> int:
         if jobs < 1:
             raise EnsembleDoorError("--init-jobs is a positive integer or auto")
         return jobs
-    try:
-        cores = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cores = os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    cores = affinity_cpus()
     jobs = max(1, min(todo, max(1, cores // 4)))
     available = _available_host_bytes()
     cells = int((value.get("mesh") or {}).get("cells") or 0)

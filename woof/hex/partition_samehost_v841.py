@@ -229,7 +229,10 @@ def _bind_rank_thread(cp: Any, device: int) -> None:
         for part in text.split(","):
             low, _, high = part.partition("-")
             cpus.update(range(int(low), int(high or low) + 1))
-        allowed = os.sched_getaffinity(0)
+        from woof.hex.cpu_budget import affinity_cpu_set
+        allowed = affinity_cpu_set()
+        if allowed is None:
+            return
         chosen = cpus & allowed
         if chosen:
             os.sched_setaffinity(0, chosen)
