@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA anywhere A7: `woof rda build-glm --t0 ... --area ...` writes the 4dvar lightning term's flash extent
+  density file (`goes<N>_glm_fed_<t0>.npz`, 10 km cells, 5-minute bins, MTG LI's schema) from GOES-East or
+  GOES-West GLM L2 LCFA flashes in `bkr/geo` (`goes16-19_l2_points`, groups `glm_lcfa*`), the GLM nearest
+  nadir with files in the window first; GOES-19/16 East and 18/17 West by date. The any-area recipes read it
+  when the directory has no MTG LI file (MTG LI still wins where both exist); upstream's CONUS recipes read it
+  as before. No GLM in view is refused by name (MTG LI, polar, or FY-4 LMI with no store over east Asia), and
+  `woof rda coverage` names `build-glm` for GLM areas (GLM's 66.9 degree field-of-view limit) and lists FY-4
+  LMI as seen but without a store. Runs without a GLM file are unchanged.
 - WOOF-RDA anywhere A5: `woof rda run --engine 4dvar --area global` runs the single-device global 4D-Var
   (`native_15km_8gpu_4dvar --gpus <--gpu>`, #1204) from the front door (`woof_rda.global_run`). The mesh and its
   init come from a `woof hex global ... --stage init` work directory (`--hex-work-dir`) or `--grid-nc`/`--init-nc`
