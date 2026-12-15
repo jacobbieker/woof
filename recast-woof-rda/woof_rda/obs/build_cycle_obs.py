@@ -40,7 +40,7 @@ from urllib3.util.retry import Retry
 
 
 from .level2_decoder import DecodedRadarData, decode_nexrad_bytes, decode_nexrad_file
-from .nexrad_sites import NEXRAD_SITES, find_covering_radars_for_box
+from .nexrad_sites import NEXRAD_SITES, find_covering_radars_for_box, sites_for_box
 from .radar_3d_obs_builder import (
     R_EFF_M,
     GridSpec3D,
@@ -494,6 +494,97 @@ def assemble_window_from_volume_results(
     }
 
 
+def write_surface_obs_files(
+    all_rows: List[dict],
+    out_dir: Path,
+    t0_dt: dt.datetime,
+    window_min: int,
+    source_label: str,
+    fetch_mode: str,
+) -> Dict[str, Any]:
+    """Write the fast engine's surface files from station rows (``sid``, ``lat``, ``lon``, ``elev``, ``t``, ``tk``,
+    ``q``, ``u``, ``v``, ``ps``): the 80% training and 20% station-ID-disjoint holdout, minute-stamped and cycle-hour
+    named (fork, A9: split out of fetch_and_build_surface_obs, unchanged, so WIS2 and PrepBUFR rows are written the
+    same way as IEM's)."""
+    def is_holdout(sid: str) -> bool:
+        h = hashlib.sha256(f"{HOLDOUT_SALT}{sid}".encode("utf-8")).hexdigest()
+        return (int(h[:8], 16) % 10000) < 2000
+
+    train_sids = {r["sid"] for r in all_rows if not is_holdout(r["sid"])}
+    hold_sids = {r["sid"] for r in all_rows if is_holdout(r["sid"])}
+    assert train_sids.isdisjoint(hold_sids)
+
+    def write_subset(sub: List[dict], t_s: float, t_e: float, dest: Path) -> int:
+        by_key: Dict[Tuple[str, int], dict] = {}
+        for r in sub:
+            if t_s - 1800 <= r["t"] <= t_e:  # Strictly <= t_e (no future obs after T0)
+                slot = int((r["t"] - t_s) // 900)
+                k = (r["sid"], slot)
+                prev = by_key.get(k)
+                if prev is None or abs(r["t"] - t_e) < abs(prev["t"] - t_e):
+                    by_key[k] = r
+        rows = list(by_key.values())
+        la = np.array([r["lat"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
+        lo = np.array([r["lon"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
+        el = np.array([r["elev"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
+        hh = (el + 2.0).astype(np.float32)
+        tt = np.array([int(round(r["t"])) for r in rows], dtype=np.int64) if rows else np.zeros(0, dtype=np.int64)
+        st = np.array([r["sid"] for r in rows], dtype=object) if rows else np.zeros(0, dtype=object)
+        ps = np.array([r["ps"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
+        tk = np.array([r["tk"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
+        q = np.array([r["q"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
+        u = np.array([r["u"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
+        v = np.array([r["v"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
+        return write_obs_group_nc4(
+            dest,
+            {
+                "latitude": (la, "degrees_north"),
+                "longitude": (lo, "degrees_east"),
+                "height": (hh, "m"),
+                "stationElevation": (el, "m"),
+                "pressure": (np.where(np.isfinite(ps), ps, 100000.0).astype(np.float32), "Pa"),
+                "dateTime": (tt, "seconds since 1970-01-01T00:00:00Z"),
+                "stationIdentification": (st, ""),
+            },
+            {
+                "airTemperature": (tk, np.full(len(rows), 1.5, dtype=np.float32), "K"),
+                "specificHumidity": (q, np.full(len(rows), 0.0015, dtype=np.float32), "kg kg-1"),
+                "windEastward": (u, np.full(len(rows), 2.0, dtype=np.float32), "m s-1"),
+                "windNorthward": (v, np.full(len(rows), 2.0, dtype=np.float32), "m s-1"),
+                "stationPressure": (ps, np.full(len(rows), 120.0, dtype=np.float32), "Pa"),
+            },
+            {"source": source_label, "cycle_t0_utc": t0_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "fetch_mode": fetch_mode},
+        )
+
+    t_s = (t0_dt - dt.timedelta(minutes=window_min)).timestamp()
+    t_e = t0_dt.timestamp()
+    p_train_min = out_dir / surface_obs_filename(t0_dt, holdout=False, minute_stamped=True)
+    p_hold_min = out_dir / surface_obs_filename(t0_dt, holdout=True, minute_stamped=True)
+    p_train_hr = out_dir / surface_obs_filename(t0_dt, holdout=False, minute_stamped=False)
+    p_hold_hr = out_dir / surface_obs_filename(t0_dt, holdout=True, minute_stamped=False)
+    tr_sub = [r for r in all_rows if r["sid"] in train_sids]
+    ho_sub = [r for r in all_rows if r["sid"] in hold_sids]
+    n_tr = write_subset(tr_sub, t_s, t_e, p_train_min)
+    n_ho = write_subset(ho_sub, t_s, t_e, p_hold_min)
+    # Keep hour-named copy for backward compatibility
+    import shutil as _sh
+    for src_p, dst_p in ((p_train_min, p_train_hr), (p_hold_min, p_hold_hr)):
+        if src_p.is_file():  # fork (A9): an empty subset writes no file (a few island stations; IEM never empty)
+            _sh.copy2(src_p, dst_p)
+    return {
+        "train_path": str(p_train_min),
+        "train_hour_compat_path": str(p_train_hr),
+        "holdout_path": str(p_hold_min),
+        "n_train_obs": n_tr,
+        "n_holdout_obs": n_ho,
+        "n_unique_train_stations": len(train_sids),
+        "n_unique_holdout_stations": len(hold_sids),
+        "n_total_stations_reported": len(train_sids) + len(hold_sids),
+        "max_obs_utc_strictly_le_t0": True,
+        "station_id_overlap": 0,
+    }
+
+
 def fetch_and_build_surface_obs(
     sess: requests.Session,
     out_dir: Path,
@@ -596,85 +687,117 @@ def fetch_and_build_surface_obs(
                     except Exception:
                         time.sleep(0.3 * (attempt + 1))
 
-    def is_holdout(sid: str) -> bool:
-        h = hashlib.sha256(f"{HOLDOUT_SALT}{sid}".encode("utf-8")).hexdigest()
-        return (int(h[:8], 16) % 10000) < 2000
-
-    train_sids = {r["sid"] for r in all_rows if not is_holdout(r["sid"])}
-    hold_sids = {r["sid"] for r in all_rows if is_holdout(r["sid"])}
-    assert train_sids.isdisjoint(hold_sids)
-
-    def write_subset(sub: List[dict], t_s: float, t_e: float, dest: Path) -> int:
-        by_key: Dict[Tuple[str, int], dict] = {}
-        for r in sub:
-            if t_s - 1800 <= r["t"] <= t_e:  # Strictly <= t_e (no future obs after T0)
-                slot = int((r["t"] - t_s) // 900)
-                k = (r["sid"], slot)
-                prev = by_key.get(k)
-                if prev is None or abs(r["t"] - t_e) < abs(prev["t"] - t_e):
-                    by_key[k] = r
-        rows = list(by_key.values())
-        la = np.array([r["lat"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
-        lo = np.array([r["lon"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
-        el = np.array([r["elev"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
-        hh = (el + 2.0).astype(np.float32)
-        tt = np.array([int(round(r["t"])) for r in rows], dtype=np.int64) if rows else np.zeros(0, dtype=np.int64)
-        st = np.array([r["sid"] for r in rows], dtype=object) if rows else np.zeros(0, dtype=object)
-        ps = np.array([r["ps"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
-        tk = np.array([r["tk"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
-        q = np.array([r["q"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
-        u = np.array([r["u"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
-        v = np.array([r["v"] for r in rows], dtype=np.float32) if rows else np.zeros(0, dtype=np.float32)
-        return write_obs_group_nc4(
-            dest,
-            {
-                "latitude": (la, "degrees_north"),
-                "longitude": (lo, "degrees_east"),
-                "height": (hh, "m"),
-                "stationElevation": (el, "m"),
-                "pressure": (np.where(np.isfinite(ps), ps, 100000.0).astype(np.float32), "Pa"),
-                "dateTime": (tt, "seconds since 1970-01-01T00:00:00Z"),
-                "stationIdentification": (st, ""),
-            },
-            {
-                "airTemperature": (tk, np.full(len(rows), 1.5, dtype=np.float32), "K"),
-                "specificHumidity": (q, np.full(len(rows), 0.0015, dtype=np.float32), "kg kg-1"),
-                "windEastward": (u, np.full(len(rows), 2.0, dtype=np.float32), "m s-1"),
-                "windNorthward": (v, np.full(len(rows), 2.0, dtype=np.float32), "m s-1"),
-                "stationPressure": (ps, np.full(len(rows), 120.0, dtype=np.float32), "Pa"),
-            },
-            {"source": "IEM_ASOS_METAR_PUBLIC", "cycle_t0_utc": t0_dt.strftime("%Y-%m-%dT%H:%M:%SZ"), "fetch_mode": fetch_mode},
-        )
-
-    t_s = (t0_dt - dt.timedelta(minutes=window_min)).timestamp()
-    t_e = t0_dt.timestamp()
-    p_train_min = out_dir / surface_obs_filename(t0_dt, holdout=False, minute_stamped=True)
-    p_hold_min = out_dir / surface_obs_filename(t0_dt, holdout=True, minute_stamped=True)
-    p_train_hr = out_dir / surface_obs_filename(t0_dt, holdout=False, minute_stamped=False)
-    p_hold_hr = out_dir / surface_obs_filename(t0_dt, holdout=True, minute_stamped=False)
-    tr_sub = [r for r in all_rows if r["sid"] in train_sids]
-    ho_sub = [r for r in all_rows if r["sid"] in hold_sids]
-    n_tr = write_subset(tr_sub, t_s, t_e, p_train_min)
-    n_ho = write_subset(ho_sub, t_s, t_e, p_hold_min)
-    # Keep hour-named copy for backward compatibility
-    import shutil as _sh
-    _sh.copy2(p_train_min, p_train_hr)
-    _sh.copy2(p_hold_min, p_hold_hr)
     return {
         "states_queried": states,
         "fetch_mode": fetch_mode,
-        "train_path": str(p_train_min),
-        "train_hour_compat_path": str(p_train_hr),
-        "holdout_path": str(p_hold_min),
-        "n_train_obs": n_tr,
-        "n_holdout_obs": n_ho,
-        "n_unique_train_stations": len(train_sids),
-        "n_unique_holdout_stations": len(hold_sids),
-        "n_total_stations_reported": len(train_sids) + len(hold_sids),
-        "max_obs_utc_strictly_le_t0": True,
-        "station_id_overlap": 0,
+        **write_surface_obs_files(all_rows, out_dir, t0_dt, window_min, "IEM_ASOS_METAR_PUBLIC", fetch_mode),
         "wall_s": round(time.time() - t0_wall, 2),
     }
+
+#: ``--surface-source`` choices: ``auto`` takes IEM's ASOS where the box touches a lower-48 state (as upstream), and
+#: elsewhere WIS2's SYNOP, METAR, ship and buoy reports, then NCEP GDAS PrepBUFR when WIS2 has none (fork, A9).
+SURFACE_SOURCES = ("auto", "iem", "wis2", "prepbufr", "none")
+#: The surface families the fast engine reads from WIS2 (land stations, ships and buoys; scatterometers are wind-only
+#: swaths with no station) and from PrepBUFR (ADPSFC and SFCSHP).
+_NPZ_SURFACE_FAMILIES = ("land", "ocean", "sfc")
+
+
+def surface_rows_from_npz(path: Path) -> List[dict]:
+    """Station rows (as :func:`write_surface_obs_files` takes them) from a ``surface_dense_*.npz`` of
+    ``woof rda build-wis2`` or ``build-prepbufr``.  The station id is the bare WMO/ICAO id, so the holdout hash
+    withholds the same stations the 4dvar builders withhold.  A WIS2 ship or buoy (family ``ocean``) with no
+    elevation sits at sea level; any other report with none is dropped (PrepBUFR's ``sfc`` family mixes ADPSFC
+    land stations and SFCSHP ships, so a ship there needs its recorded elevation)."""
+    from .wis2_obs import _bare
+
+    rows: List[dict] = []
+    with np.load(path, allow_pickle=True) as z:
+        cols = {k: z[k] for k in z.files}
+    for i in range(len(cols["lat"])):
+        fam = str(cols["family"][i])
+        if fam not in _NPZ_SURFACE_FAMILIES:
+            continue
+        elev = float(cols["elev_m"][i])
+        if not math.isfinite(elev):
+            if fam != "ocean":
+                continue
+            elev = 0.0
+        r = {"sid": _bare(str(cols["station"][i])), "lat": float(cols["lat"][i]),
+             "lon": float(cols["lon"][i]), "elev": elev, "t": float(cols["epoch"][i]),
+             "tk": float(cols["T2m_k"][i]), "q": float(cols["qv2m"][i]), "u": float(cols["u10"][i]),
+             "v": float(cols["v10"][i]), "ps": float(cols["psfc_pa"][i])}
+        if any(math.isfinite(r[k]) for k in ("tk", "q", "u", "v", "ps")):
+            rows.append(r)
+    return rows
+
+
+def _surface_rows_from(source: str, out_dir: Path, t0_dt: dt.datetime, window_min: int,
+                       bounds_wesn: Tuple[float, float, float, float],
+                       gdas_raw_dir: Optional[Path]) -> Tuple[List[dict], Dict[str, Any]]:
+    """WIS2 or PrepBUFR surface rows over [T0 - window - 30 min, T0] (the IEM query's span)."""
+    span = int(window_min) + 30
+    work = out_dir / "raw" / f"surface_{source}"
+    if source == "wis2":
+        from .wis2_obs import build_wis2
+
+        rec = build_wis2(t0_dt, bounds_wesn, work, window_min=span, upper_window_min=span,
+                         families=("land", "ocean"))
+    else:
+        from .prepbufr_obs import build_prepbufr
+
+        rec = build_prepbufr(t0_dt, bounds_wesn, work, window_min=span, upper_window_min=span,
+                             kinds=("prepbufr",), raw_dir=gdas_raw_dir)
+    sfc = (rec.get("written") or {}).get("surface")
+    rows = surface_rows_from_npz(Path(sfc["path"])) if sfc else []
+    return rows, {"builder_receipt_written": rec.get("written", {}), "missing": rec.get("missing")}
+
+
+def build_surface_obs(
+    sess: requests.Session,
+    out_dir: Path,
+    t0_dt: dt.datetime,
+    window_min: int,
+    south: float,
+    north: float,
+    west: float,
+    east: float,
+    source: str = "auto",
+    gdas_raw_dir: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """The fast engine's surface files from ``source`` (:data:`SURFACE_SOURCES`; fork, A9).
+
+    ``auto`` (the default) and ``iem`` run upstream's IEM ASOS fetch, word for word, for a box that touches a
+    lower-48 state; ``auto`` elsewhere reads WIS2, then PrepBUFR when WIS2 has no surface report in the window (the
+    archive starts in late 2026), and writes no surface file only when both are empty."""
+    if source not in SURFACE_SOURCES:
+        raise ValueError(f"unknown surface source {source!r}: expected one of {list(SURFACE_SOURCES)}")
+    states = select_states_for_bounds(west, east, south, north)
+    if source == "iem" or (source == "auto" and states):
+        return fetch_and_build_surface_obs(sess, out_dir, t0_dt, window_min, south, north, west, east)
+    t0_wall = time.time()
+    tried: Dict[str, Any] = {}
+    rows: List[dict] = []
+    used = "none"
+    for src in (("wis2", "prepbufr") if source == "auto" else (() if source == "none" else (source,))):
+        try:
+            rows, info = _surface_rows_from(src, out_dir, t0_dt, window_min, (west, east, south, north),
+                                            gdas_raw_dir)
+        except Exception as exc:  # a missing archive or day: say so and try the next source
+            tried[src] = f"failed: {' '.join(str(exc).split())[:300]}"
+            continue
+        tried[src] = {"rows": len(rows), **info}
+        if rows:
+            used = src
+            break
+    label = {"wis2": "WIS2_SYNOP_METAR_SHIP_BUOY", "prepbufr": "NCEP_GDAS_PREPBUFR_ADPSFC_SFCSHP"}.get(used, "NONE")
+    return {
+        "surface_source": used,
+        "surface_sources_tried": tried,
+        "fetch_mode": used,
+        **write_surface_obs_files(rows, out_dir, t0_dt, window_min, label, used),
+        "wall_s": round(time.time() - t0_wall, 2),
+    }
+
 
 def collect_live_cycle_obs(
     t0_dt: dt.datetime,
@@ -687,12 +810,15 @@ def collect_live_cycle_obs(
     dx_km: float = 3.0,
     dz_m: float = 500.0,
     workers_http: int = 24,
+    surface_source: str = "auto",
+    gdas_raw_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Stream real-time WSR-88D Level-II chunks from s3://unidata-nexrad-level2-chunks/ + live surface obs,
     and build a ready-to-assimilate cycle obs directory with exact latency receipts."""
     t_wall0 = time.time()
     west, east, south, north = bounds_wesn
-    covering = find_covering_radars_for_box(west, east, south, north, max_range_km=230.0)
+    covering = find_covering_radars_for_box(west, east, south, north, max_range_km=230.0,
+                                            sites=sites_for_box(west, east, south, north))
     if not covering:
         raise FileNotFoundError(f"NO COVERING WSR-88D RADARS for bounds {bounds_wesn}")
     sites = [c[0] for c in (covering[:max_radars] if max_radars > 0 else covering)]
@@ -832,7 +958,8 @@ def collect_live_cycle_obs(
         win_summaries[wname] = {"counts": obs_info["counts"], "n_radars_active": res["multi_doppler"]["n_radars_active"]}
 
     # 4. Live surface ASOS observations
-    sfc_info = fetch_and_build_surface_obs(sess, out_dir, t0_dt, window_min, south, north, west, east)
+    sfc_info = build_surface_obs(sess, out_dir, t0_dt, window_min, south, north, west, east,
+                                 source=surface_source, gdas_raw_dir=gdas_raw_dir)
 
     tot_bytes = sum(r["size_bytes"] for r in decoded_recs)
     live_lat = [r["total_sweep_to_ready_s"] for r in live_recs]
@@ -878,11 +1005,20 @@ def build_archive_cycle_obs(
     use_hrrr_bg: bool = True,
     workers_http: int = 24,
     workers_cpu: int = 32,
+    wind_bg_init: Optional[Path] = None,
+    surface_source: str = "auto",
+    gdas_raw_dir: Optional[Path] = None,
 ) -> Dict[str, Any]:
-    """Fetch archived WSR-88D Level-II volumes + IEM surface obs for any CONUS box & UTC time T0."""
+    """Fetch archived WSR-88D Level-II volumes + IEM surface obs for any CONUS box & UTC time T0.
+
+    Fork (A9): a box outside the CONUS rectangle also selects the WSR-88Ds outside the lower 48
+    (``nexrad_sites.sites_for_box``); ``wind_bg_init`` (a hex init.nc) is the dealiasing first guess instead of
+    HRRR (``init_wind_bg``), with the VAD fallback as before; ``surface_source`` picks the surface reports
+    (:func:`build_surface_obs`; ``auto`` keeps IEM wherever the box touches a lower-48 state)."""
     t_wall0 = time.time()
     west, east, south, north = bounds_wesn
-    covering = find_covering_radars_for_box(west, east, south, north, max_range_km=230.0)
+    covering = find_covering_radars_for_box(west, east, south, north, max_range_km=230.0,
+                                            sites=sites_for_box(west, east, south, north))
     if not covering:
         raise FileNotFoundError(f"NO COVERING WSR-88D RADARS for bounds {bounds_wesn}")
     sites = [c[0] for c in (covering[:max_radars] if max_radars > 0 else covering)]
@@ -896,7 +1032,16 @@ def build_archive_cycle_obs(
     t_lo = (t_beg_dt - dt.timedelta(minutes=10)).timestamp()
     t_hi = (t0_dt + dt.timedelta(minutes=5)).timestamp()
 
-    wind_bg_npz = try_build_hrrr_wind_bg(sess, raw_dir, t_beg_dt, south, north, west, east) if use_hrrr_bg else None
+    if wind_bg_init is not None:
+        from .init_wind_bg import build_init_wind_bg
+
+        try:
+            wind_bg_npz: Optional[Path] = build_init_wind_bg(Path(wind_bg_init), bounds_wesn, raw_dir)
+        except ValueError as exc:  # the init does not cover the box: the VAD first guess, as without an init
+            print(f"[build-obs] init first guess not used ({exc}); the VAD fits the volumes", flush=True)
+            wind_bg_npz = None
+    else:
+        wind_bg_npz = try_build_hrrr_wind_bg(sess, raw_dir, t_beg_dt, south, north, west, east) if use_hrrr_bg else None
 
     # Handle UTC midnight crossings cleanly by listing all dates touched by [t_lo, t_hi]
     dates = sorted({
@@ -975,7 +1120,8 @@ def build_archive_cycle_obs(
             "radars": res["multi_doppler"]["radars"],
         }
 
-    sfc_info = fetch_and_build_surface_obs(sess, out_dir, t0_dt, window_min, south, north, west, east)
+    sfc_info = build_surface_obs(sess, out_dir, t0_dt, window_min, south, north, west, east,
+                                 source=surface_source, gdas_raw_dir=gdas_raw_dir)
 
     receipt = {
         "schema": "woof-rda-obs-build/1",
@@ -1005,7 +1151,9 @@ def main() -> int:
 
     ap = _ObsArgParser(description="General CONUS Cycle Observation Builder & Live NEXRAD Chunk Ingestor")
     ap.add_argument("--t0", type=str, required=True, help="Analysis valid time UTC ISO (e.g. 2026-12-06T19:15:00Z) or 'now'")
-    ap.add_argument("--bounds", type=str, required=True, help="Domain bounds W,E,S,N (degrees)")
+    ap.add_argument("--bounds", type=str, default=None, help="Domain bounds W,E,S,N (degrees)")
+    ap.add_argument("--area", type=str, default=None,
+                    help="the run's --area instead of --bounds (woof_rda.area; not across the 180th meridian)")
     ap.add_argument("--out-dir", type=Path, required=True, help="Output observation directory")
     ap.add_argument("--window-min", type=int, default=60, help="Total assimilation lookback minutes (e.g. 60 cold, 15 warm)")
     ap.add_argument("--cadence-min", type=int, default=30, help="Radar sub-window cadence minutes (30 or 15)")
@@ -1015,6 +1163,14 @@ def main() -> int:
     ap.add_argument("--dx-km", type=float, default=3.0)
     ap.add_argument("--dz-m", type=float, default=500.0)
     ap.add_argument("--no-hrrr-bg", action="store_true", help="Skip HRRR 3D wind background (use automatic VAD)")
+    ap.add_argument("--mesh-receipt", type=Path, default=None,
+                    help="fork: the run's mesh receipt; its init_nc's winds are the dealiasing first guess instead of "
+                         "HRRR (outside CONUS, with a gfs/ifs background; woof_rda.obs.init_wind_bg)")
+    ap.add_argument("--surface-source", choices=SURFACE_SOURCES, default="auto",
+                    help="fork: surface reports. auto = IEM ASOS where the box touches a lower-48 state, else WIS2, "
+                         "then GDAS PrepBUFR (default); iem, wis2, prepbufr or none")
+    ap.add_argument("--gdas-raw-dir", type=Path, default=None,
+                    help="fork: GDAS PrepBUFR files already fetched (as woof rda build-prepbufr --raw-dir)")
     ap.add_argument("--workers-http", type=int, default=24)
     ap.add_argument("--workers-cpu", type=int, default=32)
     args = ap.parse_args()
@@ -1025,13 +1181,32 @@ def main() -> int:
     else:
         t0_dt = dt.datetime.fromisoformat(args.t0.replace("Z", "+00:00")).astimezone(dt.timezone.utc)
 
-    w, e, s, n = [float(x) for x in args.bounds.split(",")]
+    if (args.bounds is None) == (args.area is None):
+        raise RefusedInputError("pass exactly one of --bounds W,E,S,N or --area")
+    if args.bounds is not None:
+        w, e, s, n = [float(x) for x in args.bounds.split(",")]
+    else:
+        from ..area import builder_bounds
+
+        w, e, s, n = builder_bounds(None, args.area)
+    wind_bg_init = None
+    if args.mesh_receipt is not None and args.live_chunks:
+        raise RefusedInputError("--mesh-receipt (the init first guess) is for archive builds; --live-chunks "
+                                "dealiases against the VAD")
+    if args.mesh_receipt is not None:
+        try:
+            wind_bg_init = Path(json.loads(args.mesh_receipt.read_text(encoding="utf-8"))["init_nc"])
+        except Exception as exc:
+            raise RefusedInputError(f"INVALID --mesh-receipt {args.mesh_receipt}: no init_nc ({exc})") from exc
+        if not wind_bg_init.is_file():
+            raise RefusedInputError(f"INVALID --mesh-receipt {args.mesh_receipt}: init_nc {wind_bg_init} is missing")
     if args.live_chunks:
         rec = collect_live_cycle_obs(
             t0_dt=t0_dt, bounds_wesn=(w, e, s, n), out_dir=args.out_dir,
             window_min=args.window_min, cadence_min=args.cadence_min,
             chunk_duration_sec=args.chunk_duration_sec, max_radars=args.max_radars,
             dx_km=args.dx_km, dz_m=args.dz_m, workers_http=args.workers_http,
+            surface_source=args.surface_source, gdas_raw_dir=args.gdas_raw_dir,
         )
     else:
         rec = build_archive_cycle_obs(
@@ -1040,6 +1215,7 @@ def main() -> int:
             max_radars=args.max_radars, dx_km=args.dx_km, dz_m=args.dz_m,
             use_hrrr_bg=not args.no_hrrr_bg,
             workers_http=args.workers_http, workers_cpu=args.workers_cpu,
+            wind_bg_init=wind_bg_init, surface_source=args.surface_source, gdas_raw_dir=args.gdas_raw_dir,
         )
     print(json.dumps(rec, indent=2), flush=True)
     return 0

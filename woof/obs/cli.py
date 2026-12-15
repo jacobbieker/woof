@@ -1004,6 +1004,9 @@ def register_cli(subparsers) -> None:
     # docs/dev/WRFDA-3DVAR-PLAN.md section 12).
     from woof.obs.wis2 import register_cli as register_wis2
     register_wis2(obs_sub)
+    # Snow depth/SWE, precipitation-type and sea-ice verification (opt-in; scores, no forecast change).
+    from woof.obs.snow_ice_verif import register_cli as register_snowice
+    register_snowice(obs_sub)
 
 
 __all__ = ["register_cli"]

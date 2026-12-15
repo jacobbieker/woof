@@ -173,7 +173,7 @@ import json
 fake_dyn = types.ModuleType("mpas_4dvar_dyn_gpu")
 fake_dyn.MpasGpuGeometry = types.SimpleNamespace(from_mpas_nc=fake_geom)
 fake_obs = types.ModuleType("multi_radar_obs_gpu")
-for fn in ("build_mpas_kdtree","load_nexrad_3d_as_mrms_grid","load_nexrad_window_slots"): setattr(fake_obs, fn, lambda *a, **k: None)
+for fn in ("build_mpas_kdtree","build_obs_tree","load_nexrad_3d_as_mrms_grid","load_nexrad_window_slots"): setattr(fake_obs, fn, lambda *a, **k: None)
 fake_slv = types.ModuleType("nl4dvar_solver_gpu")
 for fn in ("NL4DVarConfig","apply_meso_asos_dual_3dvar","load_bg_state_gpu","solve_nl4dvar_window","write_nl4dvar_analysis_to_init"): setattr(fake_slv, fn, lambda *a, **k: None)
 with mock.patch.dict(sys.modules, {{"cupy": fake_cp, "woof_rda.engines.fast.mpas_4dvar_dyn_gpu": fake_dyn, "woof_rda.engines.fast.multi_radar_obs_gpu": fake_obs, "woof_rda.engines.fast.nl4dvar_solver_gpu": fake_slv}}), \\

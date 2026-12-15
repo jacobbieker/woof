@@ -2413,6 +2413,7 @@ fn import_run(
     let mut options = WrfProcessOptions {
         heavy_ecape: heavy,
         snow_since: std::env::var("GPUWM_SNOW_SINCE").ok().filter(|s| !s.trim().is_empty()),
+        ptype_method: std::env::var("GPUWM_PTYPE_METHOD").ok().filter(|s| !s.trim().is_empty()),
         named_products_only: named,
         // A request of named products imports only what those products
         // read, in ONE import per file for all of them; a listing of the

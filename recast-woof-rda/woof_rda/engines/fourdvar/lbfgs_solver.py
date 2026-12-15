@@ -50,6 +50,8 @@ def run_preconditioned_lbfgs_window(
     w_abi_wv: float = 8.0,
     w_glm: float = 70.0,
     w_ro: float = 0.0,
+    w_composite: float = 0.0,
+    w_composite_clear: float = 0.0,
     pos_z_mult: float = 1.65,
     neg_z_mult: float = 0.80,
     max_step_rms: float = 0.45,
@@ -106,6 +108,9 @@ def run_preconditioned_lbfgs_window(
         }
         if w_ro > 0.0:  # fork ("RDA anywhere" A4): the radio-occultation term, only in recipes that turn it on
             jo_parts["Jo_ro"] = 0.0
+        if w_composite > 0.0 or w_composite_clear > 0.0:  # fork ("RDA anywhere" A10): composite reflectivity
+            jo_parts["Jo_composite_dbz"] = 0.0
+            jo_parts["Jo_composite_clear"] = 0.0
         obs_s_local = 0.0
 
         def _on_step(s_idx: int, st_pad: Dict[str, cp.ndarray]) -> None:
@@ -164,6 +169,15 @@ def run_preconditioned_lbfgs_window(
                     j_ro = eval_gnss_ro_and_cotangent(model, st_pad, cot, ob["ro"], w_ro)
                     jo_parts["Jo_ro"] += j_ro
                     jo_tot += j_ro
+                if "Jo_composite_dbz" in jo_parts and ob.get("composite") is not None:
+                    from .composite_dbz_gpu import eval_composite_dbz_and_cotangent
+
+                    j_ce, j_cc = eval_composite_dbz_and_cotangent(
+                        model, st_pad, cot, ob["composite"], w_composite, w_composite_clear,
+                        atm_base.n0r_cnz, atm_base.n0g_cnz, atm_base.rhog_cnz)
+                    jo_parts["Jo_composite_dbz"] += j_ce
+                    jo_parts["Jo_composite_clear"] += j_cc
+                    jo_tot += j_ce + j_cc
                 if store_for_ad:
                     cot_by_step[s_idx] = cot
                 cp.cuda.Stream.null.synchronize()
@@ -298,6 +312,7 @@ def run_preconditioned_lbfgs_window(
         "Jo_dense_sfc": round(bd["Jo_dense_sfc"], 1), "Jo_abi_wv": round(bd["Jo_abi_wv"], 1),
         "Jo_glm": round(bd["Jo_glm"], 1), "Jo_mrms_z": 0.0,
         **({"Jo_ro": round(bd["Jo_ro"], 1)} if "Jo_ro" in bd else {}),
+        **({k: round(bd[k], 1) for k in ("Jo_composite_dbz", "Jo_composite_clear") if k in bd}),
         "g_norm": round(g_norm0, 3), "alpha": 0.0,
         "fwd_s": round(t0_p["fwd_s"], 2), "ad_s": round(t0_p["ad_s"], 2),
     }]
@@ -306,7 +321,9 @@ def run_preconditioned_lbfgs_window(
         f"it=0 J={J:,.1f} (Z={bd['Jo_nexrad_z']:,.0f} clr={bd['Jo_nexrad_clear']:,.0f} "
         f"Vr={bd['Jo_nexrad_vr']:,.0f} RH={bd['Jo_nexrad_rh']:,.0f} upUV={bd['Jo_upper_uv']:,.0f} "
         f"sfc={bd['Jo_dense_sfc']:,.0f} abi={bd['Jo_abi_wv']:,.0f} glm={bd['Jo_glm']:,.0f}"
-        + (f" ro={bd['Jo_ro']:,.0f}" if "Jo_ro" in bd else "") + ") "
+        + (f" ro={bd['Jo_ro']:,.0f}" if "Jo_ro" in bd else "")
+        + (f" comp={bd['Jo_composite_dbz']:,.0f} compclr={bd['Jo_composite_clear']:,.0f}"
+           if "Jo_composite_dbz" in bd else "") + ") "
         f"|g|={g_norm0:.1f} [fwd={t0_p['fwd_s']:.1f}s ad={t0_p['ad_s']:.1f}s]",
         flush=True,
     )
@@ -456,6 +473,7 @@ def run_preconditioned_lbfgs_window(
             "Jo_dense_sfc": round(bd["Jo_dense_sfc"], 1), "Jo_abi_wv": round(bd["Jo_abi_wv"], 1),
             "Jo_glm": round(bd["Jo_glm"], 1), "Jo_mrms_z": 0.0,
             **({"Jo_ro": round(bd["Jo_ro"], 1)} if "Jo_ro" in bd else {}),
+            **({k: round(bd[k], 1) for k in ("Jo_composite_dbz", "Jo_composite_clear") if k in bd}),
             "g_norm": round(gn, 3), "alpha": alpha_ok, "J_reduction_pct": round(red, 2),
             "fwd_s": round(t_fwd_best["fwd_s"], 2), "ad_s": round(t_ad_it["ad_s"], 2),
         })
@@ -464,7 +482,9 @@ def run_preconditioned_lbfgs_window(
             f"(Z={bd['Jo_nexrad_z']:,.0f} clr={bd['Jo_nexrad_clear']:,.0f} Vr={bd['Jo_nexrad_vr']:,.0f} "
             f"RH={bd['Jo_nexrad_rh']:,.0f} upUV={bd['Jo_upper_uv']:,.0f} sfc={bd['Jo_dense_sfc']:,.0f} "
             f"abi={bd['Jo_abi_wv']:,.0f} glm={bd['Jo_glm']:,.0f}"
-            + (f" ro={bd['Jo_ro']:,.0f}" if "Jo_ro" in bd else "") + f") [fwd={t_fwd_best['fwd_s']:.1f}s ad={t_ad_it['ad_s']:.1f}s]",
+            + (f" ro={bd['Jo_ro']:,.0f}" if "Jo_ro" in bd else "")
+            + (f" comp={bd['Jo_composite_dbz']:,.0f} compclr={bd['Jo_composite_clear']:,.0f}"
+               if "Jo_composite_dbz" in bd else "") + f") [fwd={t_fwd_best['fwd_s']:.1f}s ad={t_ad_it['ad_s']:.1f}s]",
             flush=True,
         )
 

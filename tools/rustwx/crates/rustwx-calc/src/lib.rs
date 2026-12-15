@@ -2,6 +2,8 @@ pub mod visibility;
 pub mod surface;
 pub mod mslp_smoothing;
 pub mod snow;
+pub mod ptype;
+pub mod cobb;
 pub mod ice_accretion;
 mod derived;
 mod ecape;

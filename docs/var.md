@@ -1475,6 +1475,29 @@ writer store binary32.
 | H(x), correct mode | VertInterp within 1.1e-12 relative (NumPy's log); SfcCorrected 9.4e-8 (binary64, not binary32) | the same |
 | dot test, `HexObsTerm` (x1.2562; synthetic 642-cell mesh) | 5.8e-16; < 1e-13 | 7.8e-16; < 1e-13 |
 
+### Hex observations: WRFDA's innovation/QC and operators on hex columns (H2b)
+
+`woof.hex.var.wrfda_columns` runs the WRF route's observation chain on hex columns, with no change to it.
+WRFDA works on the column at each report (horizontal weights first, then `da_to_zk` and the vertical
+interpolation), so only the horizontal step differs on a hex mesh:
+
+- `HexColumnProvider` is the projection `obs_wrfda.read_obs_ascii` takes (`provider.read_obs_ascii(path, ...)`;
+  `provider.adopt(obs)` for built reports). It records each report's latitude/longitude and places it on a virtual
+  tile. Winds are earth-relative.
+- `provider.tile(field)` puts the barycentric column (H2a's `BarycentricInterpolator`) at every corner of the
+  report's 2x2 block, so WRFDA's bilinear step with `dx = dy = 0` returns the column word for word; `untile` is the
+  adjoint.
+- `HexWrfdaObsTerm(provider, obs, state, balance=..., ptop=...)` runs `innovations` (all types of
+  `innov_wrfda`, `check_max_iv` and the per-type QC included) and `FlatObsTerm` on the tile, as an `ObsTerm`.
+  Pressure comes from an `air_pressure` increment or a hydrostatic `balance` (`AnalysisToModel`); the density
+  increment is `da_transform_xtoxa`'s. Reports with no stencil (outside, or touching a limited-area boundary cell)
+  get `qc = -88`. Surface types need `surface_roughness_length` in the state, `satem` needs `landmask` and `ptop`;
+  `pseudo` is refused.
+
+Gates (`tests/test_hex_var_h2b.py`, synthetic, run everywhere): the dot test to 1e-13 over every type, and on a hex
+column copied from a WRF column the innovations, QC flags, errors and H'x are word-equal to the WRF route's.
+The tile costs `2 * nreports` columns per field (fine to a few 1e5 reports).
+
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
@@ -1488,6 +1511,6 @@ writer store binary32.
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.
-- Hex meshes: B, the minimiser, QC filters, bias correction, radiances and a
-  command (plan items H2b onwards); `woof.hex.var` holds the variable changes and
-  four UFO operators.
+- Hex meshes: B, the minimiser, bias correction, radiances and a
+  command (plan items H3 onwards); `woof.hex.var` holds the variable changes, four UFO
+  operators and WRFDA's innovation/QC and operators on hex columns.
