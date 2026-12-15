@@ -357,6 +357,8 @@ def load_upper_air_3d_obs(
     w_raob: float = 1.0,
     w_acars: float = 1.0,
     qc: Optional[Mapping[str, Any]] = None,
+    raob_path: Optional[Path] = None,
+    acars_path: Optional[Path] = None,
 ) -> Optional[UpperAir3DObs]:
     # fork ("RDA anywhere" A2): gross-check limits from the recipe (woof_rda.locator.qc_limits); upstream's otherwise
     from woof_rda.locator import QC_DEFAULTS
@@ -396,7 +398,7 @@ def load_upper_air_3d_obs(
 
     # 2. NWS RAOBs (interpolated in exact log(pressure_pa) when available!)
     raob_hits = sorted(all_obs_root.glob("raob_*.npz")) if all_obs_root.is_dir() else []
-    p_raob = raob_hits[0] if raob_hits else (all_obs_root / "raob.npz")
+    p_raob = raob_path if raob_path is not None else (raob_hits[0] if raob_hits else (all_obs_root / "raob.npz"))
     if include_raob and p_raob.is_file():
         d = np.load(p_raob, allow_pickle=True)
         p_pa = d["pressure_pa"].astype(np.float64)
@@ -430,7 +432,7 @@ def load_upper_air_3d_obs(
 
     # 3. ACARS Aircraft Profiles (CRITICAL: interpolated in exact log(pressure_pa), NOT z_m!)
     acars_hits = sorted(all_obs_root.glob("acars_*.npz")) if all_obs_root.is_dir() else []
-    p_ac = acars_hits[0] if acars_hits else (all_obs_root / "acars.npz")
+    p_ac = acars_path if acars_path is not None else (acars_hits[0] if acars_hits else (all_obs_root / "acars.npz"))
     if include_acars and p_ac.is_file():
         d = np.load(p_ac, allow_pickle=True)
         p_pa = d["pressure_pa"].astype(np.float64)
