@@ -67,7 +67,7 @@ def test_background_refusals(tmp_path):
     with pytest.raises(RefusedInputError, match="NO DEFAULT RECIPE.*4dvar_europe_ifs"):
         resolve_config_path("4dvar", background="ifs")
     with pytest.raises(RefusedInputError, match="INVALID BACKGROUND"):
-        resolve_config_path("4dvar", background="era5")
+        resolve_config_path("4dvar", background="aifs")
     with pytest.raises(RefusedInputError, match="BACKGROUND MISMATCH"):
         load_and_validate_config("4dvar", background="hrrr", config_arg=FORK_RECIPES[("4dvar", "europe")])
     with pytest.raises(RefusedInputError, match="BACKGROUND MISMATCH"):
@@ -77,7 +77,7 @@ def test_background_refusals(tmp_path):
     p.write_text(yaml.safe_dump({**up, "backgrounds": ["gfs"]}), encoding="utf-8")
     with pytest.raises(RefusedInputError, match="'backgrounds' is for recipes"):
         load_and_validate_config("4dvar", background="rrfs", config_arg=p)
-    p.write_text(yaml.safe_dump({**up, "background": "gfs", "backgrounds": ["era5"]}), encoding="utf-8")
+    p.write_text(yaml.safe_dump({**up, "background": "gfs", "backgrounds": ["aifs"]}), encoding="utf-8")
     with pytest.raises(RefusedInputError, match="INVALID backgrounds entry"):
         load_and_validate_config("4dvar", background="gfs", config_arg=p)
 

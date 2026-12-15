@@ -25,7 +25,7 @@ recipe_version: "4dvar_area_ifs_2026-12-13"
 system_name: "WOOF-RDA (Rapid Data Assimilation)"
 engine: "4dvar"
 background: "ifs"
-backgrounds: ["ifs", "ifs-0p1", "gfs"]
+backgrounds: ["ifs", "ifs-0p1", "gfs", "era5"]   # era5: item A6 (2026-12-15)
 region: "area"
 engine_class: "InnerLoopModel"
 solver_class: "preconditioned_lbfgs"

@@ -5,7 +5,7 @@ Reached as ``woof rda ...`` (the WOOF door, present only when recast-woof-rda is
 ``woof-rda ...``; the two are the same program.
 
 Subcommands:
-  - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr|ifs|ifs-0p1|gfs] [--config ...] [--physics-mode correct|exact]
+  - woof-rda run --engine 4dvar|fast [--background rrfs|hrrr|ifs|ifs-0p1|gfs|era5|auto] [--config ...] [--physics-mode correct|exact]
     [--area box:W,E,S,N|circle:LAT,LON,RADIUS_KM|cap:N|S,LAT|global]
   - woof-rda coverage --area ... [--start ...] [--json]
   - woof-rda doctor [--engine 4dvar|fast] [--gpu 0] [--strict] [--json]
@@ -50,7 +50,8 @@ from .errors import (
     MissingDataError,
     RefusedInputError,
 )
-from .backgrounds import BACKGROUNDS, FORK_BACKGROUNDS
+from . import backgrounds as rda_backgrounds
+from .backgrounds import AUTO, BACKGROUNDS, FORK_BACKGROUNDS
 from .configs import FORK_RECIPES
 from .physics_mode import DEFAULT_PHYSICS_MODE, PHYSICS_MODES
 from . import area as rda_area
@@ -174,9 +175,11 @@ def _cmd_run(argv: Sequence[str]) -> int:
         description="Run one WOOF-RDA analysis and forecast cycle (engine 4dvar or fast)",
     )
     ap.add_argument("--engine", choices=("4dvar", "fast"), required=True)
-    ap.add_argument("--background", choices=BACKGROUNDS, default=None,
-                    help="start and boundary source (4dvar: rrfs by default, or hrrr, or the fork's ifs, ifs-0p1 "
-                         "and gfs with a recipe that admits them; fast: hrrr only)")
+    ap.add_argument("--background", choices=BACKGROUNDS + (AUTO,), default=None,
+                    help="start and boundary source (4dvar: rrfs by default, or hrrr, or the fork's ifs, ifs-0p1, "
+                         "gfs and era5 with a recipe that admits them, or auto: the best of them valid on the "
+                         "date, ifs-0p1 > ifs-gfs-top > gfs > era5, which the mesh receipt must be built from; "
+                         "fast: hrrr only)")
     ap.add_argument("--config", type=str, default=None, help="Config YAML path or builtin config filename")
     ap.add_argument("--expected-config-sha256", type=str, default=None)
     ap.add_argument("--mesh-receipt", type=Path, default=None)
@@ -235,7 +238,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
         if args.engine == "4dvar" and args.config is None:
             if args.background is None:
                 args.background = AREA_DEFAULT_BACKGROUND
-            if args.background in FORK_BACKGROUNDS:
+            if args.background in FORK_BACKGROUNDS or args.background == AUTO:
                 # an area across the 180th meridian, over every longitude or near a pole takes the spherical
                 # any-area recipe (woof_rda.locator); every other area the planar one, as before
                 key = regions.AREA_SPHERICAL_RECIPE if area.needs_spherical else regions.AREA_REGION
@@ -251,6 +254,11 @@ def _cmd_run(argv: Sequence[str]) -> int:
         args.background = "hrrr"
     elif args.background is None:
         args.background = "rrfs"
+
+    auto_choice = None
+    if args.background == AUTO:
+        auto_choice = _resolve_auto_background(args)
+        args.background = auto_choice.background
 
     cfg_path = resolve_config_path(args.engine, background=args.background, config_arg=args.config)
     cfg, cfg_path, _ = load_and_validate_config(
@@ -341,6 +349,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
 
     if args.mesh_receipt is None:
         raise MissingDataError("Missing required --mesh-receipt path")
+    if auto_choice is not None:
+        rda_backgrounds.check_auto_receipt(auto_choice, args.mesh_receipt)
     if args.obs_dir is None:
         raise MissingDataError("Missing required --obs-dir path")
     if args.out_dir is None:
@@ -370,6 +380,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
         _refuse_empty_window(args.obs_dir, args.aux_obs_dir, t0_dt, region)
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    if auto_choice is not None:
+        (args.out_dir / "background_auto.json").write_text(json.dumps(auto_choice.as_record(), indent=2) + "\n",
+                                                           encoding="utf-8")
     try:
         receipt = run_full_cycle(
             background=args.background,
@@ -401,6 +414,38 @@ def _cmd_run(argv: Sequence[str]) -> int:
         _fourdvar_publish(args.out_dir, args.mesh_receipt, args.obs_dir, t0_dt, args.bounds, receipt or {},
                           region=region)
     return EXIT_OK
+
+
+def _resolve_auto_background(args: argparse.Namespace) -> "rda_backgrounds.AutoChoice":
+    """``--background auto`` (fork, "RDA anywhere" item A6): the background valid on the run's date among those its
+    recipe admits (woof_rda.backgrounds.choose_auto), from the same spin-up the runner will use."""
+    if args.config is None:
+        raise RefusedInputError("--background auto needs --area (the any-area recipe) or --config naming a recipe "
+                                "on the fork's backgrounds")
+    if not args.start:
+        raise RefusedInputError("MISSING REQUIRED ARGUMENT: --start (UTC ISO analysis time T0)")
+    import yaml
+
+    path = resolve_config_path(args.engine, background=AREA_DEFAULT_BACKGROUND, config_arg=args.config)
+    try:
+        cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except Exception as exc:
+        raise RefusedInputError(f"Failed to parse YAML config {path}: {exc}") from exc
+    src = str(cfg.get("background", "")).strip().lower()
+    if src not in FORK_BACKGROUNDS:
+        raise RefusedInputError(f"--background auto chooses among the fork's backgrounds {list(FORK_BACKGROUNDS)}; "
+                                f"{path.name} is a {src or 'background-less'} recipe")
+    admitted = [src] + [str(b).strip().lower() for b in (cfg.get("backgrounds") or [])]
+    model = cfg.get("model") or {}
+    if args.spinup_hours is not None:
+        spin = float(args.spinup_hours)
+    elif any(v is not None for v in (args.ctrl_dir, args.bg_beg, args.bg_end, args.restart_from)):
+        spin = 0.0
+    else:
+        spin = rda_backgrounds.default_spinup_hours(src, args.physics_mode)
+    return rda_backgrounds.choose_auto(
+        _parse_iso_utc(args.start), admitted=admitted, window_minutes=float(model.get("window_minutes", 15)),
+        spinup_hours=spin, forecast_hours=0.0 if args.skip_forecast else float(model.get("free_forecast_hours", 0)))
 
 
 def _count_locations(paths) -> int:

@@ -211,7 +211,26 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   0.136/0.228 vs 0.015/0.174; Chad Sahel MCS 2026-07-17 0.421/0.541 vs
   0.283/0.382; Zambia 2026-11-20 0.283/0.136 vs 0.087/0.144 (lightning a
   tie within noise). A 6 h spin-up gave 0.055/0.240, 0.054/0.156,
-  0.396/0.543 and 0.333/0.212. Separately, `observations.column_levels: pressure` puts
+  0.396/0.543 and 0.333/0.212. Background by date (opt-in): the any-area
+  recipes also admit `--background era5` (ERA5 through the regional
+  door's `era5` row, 1940 on; hourly analyses with no forecast hours, so
+  every hour of the run must already be archived, about a week behind
+  real time), and `--background auto` takes the first source row that
+  reaches the run's dates among the backgrounds the recipe admits:
+  `ifs-0p1` (from the 2026-10-20 12Z run), `ifs-gfs-top` (IFS below 50
+  hPa, GFS above; from the 2024-02-28 12Z run, 00/12Z only, the first
+  run in the `ifs/0p25/oper` layout the row reads), `gfs` (AWS from
+  2021, NSF NCAR GDEX from 2015-01-15) and then `era5`. It never takes
+  the 13-level `ifs` row, whose 50 hPa top fails some starts. The run
+  refuses a mesh receipt built from another row and a date no row
+  reaches, naming each row's reason, and writes its choice to
+  `OUT_DIR/background_auto.json`. `woof rda coverage --area ... --start
+  T [--spinup-hours H]` says which row `auto` takes, why each better one
+  was passed over, and which conventional observations serve the date:
+  the WIS2 archive from 2026-10-27, GDAS PrepBUFR (`woof rda
+  build-prepbufr`) before it. The default background is unchanged (`ifs`
+  with `--area`); the two any-area recipes' lock rows moved because
+  their `backgrounds` lists gained `era5`. Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
   upstream's level indices (which upstream's recipes keep). The 4dvar
   engine keeps every step's trajectory for the adjoint in pinned host
