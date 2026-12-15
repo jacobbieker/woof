@@ -2233,6 +2233,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if args.config is None or not args.config.is_file():
             raise MissingDataError("Missing required --config YAML for --phase da")
         cfg = yaml.safe_load(args.config.read_text(encoding="utf-8"))
+        max_vram_gib = args.max_vram_gib
+        if max_vram_gib is None:     # fork: the orchestrated path's card-sized default, not a fixed 88 GiB
+            free_gib = check_fourdvar_vram_upfront(args.gpu, cfg)
+            max_vram_gib = default_fourdvar_vram_cap(free_gib, cfg)
+            print(f"[4dvar] device-memory budget {max_vram_gib:.0f} GiB ({free_gib:.1f} GiB free; --max-vram-gib not "
+                  f"given)", flush=True)
         routing = resolve_init_routing(
             background=args.background,
             mesh_receipt_path=args.mesh_receipt,
@@ -2251,7 +2257,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             cfg=cfg,
             run_dir=args.out_dir,
             warm_start=args.warm_start,
-            max_vram_gib=args.max_vram_gib,
+            max_vram_gib=max_vram_gib,
         )
         return 0
 
