@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fire suppression, part 2: aerial drops (`[[drop]]` in the suppression plan). Coverage comes from the gallons
+  over the footprint, or is given directly. Long-term retardant multiplies `r_0` by `1 - min(1, C/C_req)`, with
+  C_req taken from the USDA Forest Service drop-guide table by fuel model, and at full coverage acts as a barrier
+  breached above 1730 kW/m. Water, foam and gel add fuel moisture (0.4074 kg/m^2 per gpc over the fuel load),
+  which goes through WRF's own fuel parameters and dries exponentially. With no drops, results are byte-identical.
+  See docs/fire-suppression.md.
 - Fire suppression, part 1 (opt-in `fire_suppression = "plan.toml"`): control lines (hand line, dozer, road, fuel
   break) as subgrid spread barriers on the SFIRE fire grid. They breach per node by Wilson (1988) breach
   probability or by the Andrews & Rothermel (1982) intensity limits. Fuel treatments reassign the fuel category;
