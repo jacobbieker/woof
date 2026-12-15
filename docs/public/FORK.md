@@ -1687,7 +1687,12 @@ friends). So far:
   cells, cell markers, mesh scaling) and its baroclinic_channel,
   lock_exchange, overflow, internal_waves, sea_mount, soma and ziso
   setups, the Haney-number (rx1) constrained vertical grid under land
-  ice and the Haney number itself,
+  ice and the Haney number itself, the isomip_plus setup (its
+  topography file's bilinear interpolation, the sea surface and land
+  ice pressure balanced from the top density, the sea surface or the
+  land ice pressure, the restoring, evaporation and Coriolis fields; the
+  topography read by `stream_io_v842.read_isomip_plus_topography`; the
+  oracle cases use a synthetic geometry, never the ISOMIP+ file),
   forward mode (clock on `config_calendar_type`'s calendar, the 365-day
   `gregorian_noleap` by default or `gregorian`; cold start, N steps,
   bitwise restart), and frazil

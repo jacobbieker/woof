@@ -4,7 +4,8 @@ Written by `tools/mpas_ocean_oracle/build.sh` and
 `make_fixture.py --piece init` on pb (Linux 6.12 x86_64, glibc 2.44),
 2026-12-10; regenerated 2026-12-12 with the P1b cases (P1a's cases carry the
 new fields, so their inputs and noise differ) and 2026-12-13 with the P1c
-rx1 and haney cases (the earlier cases' words unchanged).
+rx1 and haney cases and 2026-12-15 with the C6c isomip_plus cases (the
+earlier cases' words unchanged both times).
 
 - MPAS source: github.com/MPAS-Dev/MPAS-Model tag v8.4.2, commit
   `f34984b2c89353cf31c235b08d3b4acd96b37bb3`, byte-unmodified. build.sh checks
@@ -13,7 +14,10 @@ rx1 and haney cases (the earlier cases' words unchanged).
   `mpas_ocn_init_cell_markers.F`, `mpas_ocn_init_baroclinic_channel.F`,
   `mpas_ocn_init_lock_exchange.F`, `mpas_ocn_init_overflow.F`,
   `mpas_ocn_init_internal_waves.F`, `mpas_ocn_init_sea_mount.F`,
-  `mpas_ocn_init_soma.F`, `mpas_ocn_init_ziso.F`, with
+  `mpas_ocn_init_soma.F`, `mpas_ocn_init_ziso.F`,
+  `mpas_ocn_init_isomip_plus.F`, `mpas_ocn_init_ssh_and_landIcePressure.F`,
+  `mpas_ocn_init_interpolation.F` and the equation of state
+  (`shared/mpas_ocn_equation_of_state*.F`), with
   `ocn_init_routines_compute_mesh_scaling` cut verbatim out of
   `shared/mpas_ocn_init_routines.F` (`init_routines_cut_head.F90`).
 - Compiler: GNU Fortran (conda-forge gcc 16.2.0-7) 16.2.0 (`mpas-oracle` pixi
@@ -22,9 +26,14 @@ rx1 and haney cases (the earlier cases' words unchanged).
   object. libm: host glibc 2.44 (`powf`, `expf`, `sinf`, `cosf`, `tanhf` at RKIND 4;
   `pow`, `exp`, `sin`, `cos`, `tanh` at RKIND 8). `mpas_stream_manager` is a
   stub with no streams (`stubs_stream.F90`, init build only; ziso's `y_period` attribute goes nowhere).
+  `mpas_io` and `mpas_io_streams` are stand-ins (`stubs_io.F90`, init build
+  only) that answer isomip_plus's topography-file reads from the input
+  stream's `topography` pool.
 - Driver: `run_init.F90` (stream: `oracle_stream.F90`). A case's
   `oracle_init_piece` is `case` (`ocn_init_mode_run`'s case calls,
-  `mpas_ocn_init_mode.F:257-271`, for the seven cases compiled) or `shared`
+  `mpas_ocn_init_mode.F:257-271`, for the seven cases compiled), `isomip_plus`
+  (`ocn_equation_of_state_init`, then `ocn_init_validate_isomip_plus` and
+  `ocn_init_setup_isomip_plus` with the topography pool named) or `shared`
   (every `ocn_generate_vertical_grid` whose output the stream carries;
   per cell `ocn_alter_bottomDepth_for_pbcs` and
   `ocn_compute_layerThickness_zMid_from_bottomDepth` three ways; the five cell
@@ -67,6 +76,10 @@ rx1 and haney cases (the earlier cases' words unchanged).
 | `rx1_defaults` | 50 | 16 | the Registry defaults (20 outer, 10 inner iterations) |
 | `haney` | 71 | 14 | the Haney number of z* columns |
 | `haney_shallow` | 46 | 6 | the same on 6 levels |
+| `isomip_plus_ocean0` | 84 | 12 | `landIcePressure_from_top_density`, the rx1 grid, the Ocean0 linear EOS and T/S profiles, restoring and evaporation, debug tracers |
+| `isomip_plus_coupled_partial_cell` | 72 | 10 | `config_vert_levels` given, partial bottom cells, `coupled` land-ice flux mode with its effective density |
+| `isomip_plus_ssh_full_cell_jm` | 84 | 14 | `ssh` from `landIcePressure` iterated, full bottom cells, the Jackett-McDougall EOS, a minimum ocean fraction and maximum depth |
+| `isomip_plus_pressure_rx1` | 78 | 9 | `landIcePressure` iterated with the rx1 grid (6 outer, 4 inner), minimum levels 4, non-default Coriolis, restoring rate and evaporation |
 
 The rx1 and haney meshes are hexagonal tori (`woof.verify.mpas_ocean_hexmesh`)
 with some cells removed as land (their neighbours' sentinels), a few dry
@@ -80,6 +93,16 @@ the shortest, so a minimum taken over them would show. The soma cases' latitude
 and longitude span 0.3 rad either side of (35 N, 0 E); the ziso cases' channel
 is scaled to the meshes (`config_ziso_meridional_extent` 220 km). Every output field
 starts from noise, so a word the routines must leave alone is checked too.
+
+The isomip_plus meshes are hexagonal (`woof.verify.mpas_ocean_hexmesh`) placed
+in a planar x-y box, and their topography is SYNTHETIC
+(`_isomip_topography` in `woof.verify.mpas_ocean_init_oracle`): non-uniform
+x/y axes a little inside the cells' extent, a polynomial bed with noise and a
+shallow bank, land from the west and south walls with fractional edges, a
+floating fraction with a draft rising to the ice front, a keel, and a
+smoothed draft mask ramp. Nothing in it is derived from the ISOMIP+ geometry
+file (`Ocean1_input_geom_v1.01.nc`, CC BY-SA 4.0), which is neither read nor
+committed.
 
 ## Grading
 

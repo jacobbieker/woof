@@ -7,6 +7,18 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean init mode: isomip_plus (plan C6c part 1; no default result changes). `init_v842.setup_isomip_plus`
+  ports v8.4.2's `ocn_init_setup_isomip_plus` with `ocn_init_ssh_and_landIcePressure` (all three
+  `config_iterative_init_variable` values, with and without the rx1 grid) and the interpolation module's bilinear
+  and vertical interpolation. The topography comes as arrays; `stream_io_v842.read_isomip_plus_topography` reads
+  compass's processed geometry file. The oracle (`run_init.F90`'s `isomip_plus` piece, the topography through
+  stand-ins for MPAS's I/O layer in `stubs_io.F90`) runs four cases on a synthetic geometry, never the ISOMIP+
+  file (CC BY-SA 4.0). They are word-exact at RKIND 4 and 8 on host, Metal and CUDA, and the earlier cases' words
+  are unchanged. Refused: a sphere, a flux mode other than standalone or coupled, a level count other than the
+  block's, a distribution other than constant, `config_isomip_plus_minimum_levels` above `nVertLevels` (v8.4.2
+  reads out of bounds), and a coupled run without `effectiveDensityInLandIce`.
+
+- WOOF-RDA 4dvar engine spin-up leg (opt-in; default results do not change): `woof rda run --spinup-hours H`
 - Opt-in `WOOF_METAL_CUDA_LIBM=1` (source checkout only; NVIDIA-derived, NOTICE): woof.ad's derivative units on
   Metal compute binary64 `exp`, `log`, `pow`, `tanh`, `expm1`, `atan` and `log10` as CUDA does, so the regional adjoint's
   generated YSU, Noah and surface-layer tangent-linear and adjoint units give an RTX A6000's words. The functions are
