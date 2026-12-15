@@ -5,6 +5,31 @@ import argparse, json, sys, time
 from pathlib import Path
 import netCDF4 as nc
 
+#: The boundary span the receipt asks for without --min-lbc-files (upstream: 4 hourly files), and the fewest files.
+LBC_SPAN_HOURS = 3.0
+LBC_MIN_FILES = 3
+
+
+def default_min_lbc_files(lbc_files: list) -> int:
+    """Fork: the files needed to span :data:`LBC_SPAN_HOURS` at the interval of ``lbc.YYYY-MM-DD_HH.MM.SS.nc``
+    names (their smallest step), and at least :data:`LBC_MIN_FILES`: 4 hourly (upstream's fixed default),
+    3 three-hourly (GDEX GFS, ifs-gfs-top).  Fewer than two parsable names keep upstream's 4."""
+    import datetime as dt
+    import math
+
+    times = []
+    for name in lbc_files:
+        try:
+            times.append(dt.datetime.strptime(str(name)[4:-3], "%Y-%m-%d_%H.%M.%S"))
+        except ValueError:
+            continue
+    times = sorted(set(times))
+    if len(times) < 2:
+        return 4
+    step_h = min((b - a).total_seconds() for a, b in zip(times, times[1:])) / 3600.0
+    return max(LBC_MIN_FILES, int(math.ceil(LBC_SPAN_HOURS / step_h - 1e-9)) + 1)
+
+
 def main() -> int:
     from woof_rda.errors import RefusedInputError
     class _MRArgParser(argparse.ArgumentParser):
@@ -14,7 +39,9 @@ def main() -> int:
     ap.add_argument("--work-dir", type=Path, required=True, help="WOOF-HEX-A regional work directory")
     ap.add_argument("--lbc-dir", type=Path, default=None, help="Override LBC directory (default: work-dir/mesh/*.lbc)")
     ap.add_argument("--dt-s", type=float, default=18.0, help="Timestep seconds (default: 18)")
-    ap.add_argument("--min-lbc-files", type=int, default=4, help="Minimum hourly LBC files required")
+    ap.add_argument("--min-lbc-files", type=int, default=None,
+                    help="Minimum LBC files required (default: enough to span 3 h at the files' interval, and at "
+                         "least 3: 4 hourly files, 3 three-hourly files)")
     ap.add_argument("--wait-s", type=float, default=900.0,
                     help="Seconds to wait for the boundary files the series announces (lbc-series.json)")
     ap.add_argument("--out", type=Path, required=True, help="Output mesh_receipt.json path")
@@ -71,8 +98,9 @@ def main() -> int:
                   f"after {args.wait_s:.0f} s: {', '.join(missing)}", file=sys.stderr)
             return 4
     lbc_files = sorted(p.name for p in lbc_dir.glob("lbc.*.nc"))
-    if len(lbc_files) < args.min_lbc_files:
-        print(f"ERROR: found {len(lbc_files)} LBC files in {lbc_dir}, need >= {args.min_lbc_files}", file=sys.stderr)
+    need = args.min_lbc_files if args.min_lbc_files is not None else default_min_lbc_files(lbc_files)
+    if len(lbc_files) < need:
+        print(f"ERROR: found {len(lbc_files)} LBC files in {lbc_dir}, need >= {need}", file=sys.stderr)
         return 4
 
     with nc.Dataset(str(init_nc), "r") as ds:
