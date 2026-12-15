@@ -114,6 +114,13 @@ pub struct LbcConfig {
     /// [`scalars::AbsentNumbers`].
     #[serde(default="absent_numbers_default",deserialize_with="absent_numbers")]
     pub absent_numbers: scalars::AbsentNumbers,
+    /// `exact` (the default of a job that does not name it) or `correct`, as the
+    /// case-7 job takes it: correct interpolates temperature, moisture and wind on
+    /// the first guess's surface level and the levels above the source's ground
+    /// (IN8, [`crate::rrfs_init::vinterp::surface_anchored`]), so the boundaries
+    /// are built the way the init is.
+    #[serde(default="crate::rrfs_init::job::physics_mode_default",deserialize_with="crate::rrfs_init::job::physics_mode")]
+    pub physics_mode: crate::lbc::PhysicsMode,
 }
 fn climatology_default() -> bool { true }
 fn absent_numbers_default()->scalars::AbsentNumbers {scalars::AbsentNumbers::FromMass}
@@ -166,6 +173,9 @@ pub struct LbcReceipt {
     pub extrap_airtemp: String,
     pub use_spechumd: bool,
     pub oned_underflow: String,
+    /// `exact` or `correct`, and the boundary findings applied (IN8 in correct mode).
+    pub physics_mode: String,
+    pub corrections: Vec<String>,
     pub intervals: Vec<IntervalReceipt>,
     /// Seconds to read the grid file's mesh and vertical metrics.
     pub setup_seconds: f64,
@@ -283,6 +293,8 @@ fn build_lbc_inner(cfg: &LbcConfig) -> MpasResult<LbcReceipt> {
         extrap_airtemp: cfg.extrap_airtemp.label().to_string(),
         use_spechumd: cfg.use_spechumd,
         oned_underflow: cfg.oned_underflow.label().to_string(),
+        physics_mode: cfg.physics_mode.label().to_string(),
+        corrections: if cfg.physics_mode==crate::lbc::PhysicsMode::Correct {vec!["IN8".to_string()]} else {vec![]},
         ..Default::default()
     };
 
@@ -462,6 +474,10 @@ fn build_one_time(
     // Vertical interpolation on cells: t, relhum, spechum, pressure.
     let zgrid = &metrics.zgrid;
     let extrap_t = cfg.extrap_airtemp;
+    let anchor = cfg.physics_mode == crate::lbc::PhysicsMode::Correct;
+    let anchored_or = |anchored: &Option<(Vec<f32>, Vec<f32>)>, coord: &[f32], value: &[f32]| -> (Vec<f32>, Vec<f32>) {
+        match anchored {Some((z, v)) => (z.clone(), v.clone()), None => (coord[..nfg - 1].to_vec(), value[..nfg - 1].to_vec())}
+    };
     type CellCol = (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>);
     let columns: Vec<MpasResult<CellCol>> = (0..n_cells)
         .into_par_iter()
@@ -485,10 +501,14 @@ fn build_one_time(
             let mut spechum = vec![0.0f32; nz];
             let mut pressure = vec![0.0f32; nz];
 
+            let surface = |coord: &[f32], value: &[f32]| if anchor {
+                crate::rrfs_init::vinterp::surface_anchored(coord, value, fg.soilz[c] + 2.0, |x| x.is_finite() && x > 0.0)
+            } else {None};
             prep(&mut coord, &mut value, &|k| fg.t[c][k]);
+            let (tz, tv) = anchored_or(&surface(&coord, &value), &coord, &value);
             for k in 0..nz {
                 let target = 0.5 * (zgrid[c][k] + zgrid[c][k + 1]);
-                t[k] = vertical_interp(target, &coord[..nfg - 1], &value[..nfg - 1], extrap_t)
+                t[k] = vertical_interp(target, &tz, &tv, extrap_t)
                     .map_err(|_| {
                         MpasError::Refusal(format!(
                             "temperature extrapolation above the first-guess column top under \
@@ -499,24 +519,40 @@ fn build_one_time(
             }
 
             prep(&mut coord, &mut value, &|k| fg.rh[c][k]);
+            let (rz, rv) = anchored_or(&surface(&coord, &value), &coord, &value);
             for k in (0..nz).rev() {
                 let target = 0.5 * (zgrid[c][k] + zgrid[c][k + 1]);
                 relhum[k] = vertical_interp(
                     target,
-                    &coord[..nfg - 1],
-                    &value[..nfg - 1],
+                    &rz,
+                    &rv,
                     Extrap::Constant,
                 )
                 .unwrap_or(value[0]);
             }
 
-            prep(&mut coord, &mut value, &|k| fg.sh[c][k].max(0.0));
+            // IN8: a surface level without specific humidity takes it from its temperature and relative humidity at
+            // the surface pressure the isobaric levels give at the source's ground (case 9 reads no PSFC).
+            let surface_sh = if anchor {
+                let sfc = fg.vert_level.iter().position(|&v| v == SURFACE_LEVEL_TAG);
+                sfc.map_or(0.0, |sfc| {
+                    let (z, p): (Vec<f32>, Vec<f32>) = (0..nfg).filter(|&k| k != sfc).map(|k| (fg.z[c][k], fg.p[c][k])).unzip();
+                    let psfc = crate::rrfs_init::vinterp::pressure_at(fg.soilz[c], &z, &p);
+                    if psfc.is_finite() {crate::rrfs_init::vinterp::surface_specific_humidity(fg.t[c][sfc], psfc, fg.rh[c][sfc])} else {0.0}
+                })
+            } else {0.0};
+            prep(&mut coord, &mut value, &|k| if anchor && fg.vert_level[k] == SURFACE_LEVEL_TAG && !(fg.sh[c][k] > 0.0) {
+                surface_sh
+            } else {
+                fg.sh[c][k].max(0.0)
+            });
+            let (qz, qv) = anchored_or(&surface(&coord, &value), &coord, &value);
             for k in (0..nz).rev() {
                 let target = 0.5 * (zgrid[c][k] + zgrid[c][k + 1]);
                 spechum[k] = vertical_interp(
                     target,
-                    &coord[..nfg - 1],
-                    &value[..nfg - 1],
+                    &qz,
+                    &qv,
                     Extrap::Constant,
                 )
                 .unwrap_or(value[0]);
@@ -602,10 +638,17 @@ fn build_one_time(
                 value[k] = fg.u[e][k];
             }
             sorted_column(&mut coord, &mut value);
+            // IN8 at the edge, for two real cells: the 10 m wind at 10 m over their mean source ground.
+            let inside = |c: usize| c >= 1 && c <= n_cells;
+            let anchored = if anchor && inside(c1) && inside(c2) {
+                crate::rrfs_init::vinterp::surface_anchored(&coord, &value,
+                    0.5 * (fg.soilz[c1 - 1] + fg.soilz[c2 - 1]) + 10.0, |x| x.is_finite())
+            } else {None};
+            let (wz, wv) = anchored_or(&anchored, &coord, &value);
             (0..nz)
                 .map(|k| {
                     let target = 0.25 * (g1[k] + g1[k + 1] + g2[k] + g2[k + 1]);
-                    vertical_interp(target, &coord[..nfg - 1], &value[..nfg - 1], Extrap::Constant)
+                    vertical_interp(target, &wz, &wv, Extrap::Constant)
                         .unwrap_or(value[nfg - 2])
                 })
                 .collect()

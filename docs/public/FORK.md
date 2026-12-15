@@ -59,6 +59,7 @@ specifics here.
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
+  - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
   - [More data sources](#more-data-sources)
@@ -210,7 +211,28 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   reads either builder's new files. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
-  valid in the window, and `observations.column_levels: pressure` puts
+  valid in the window. By default (correct mode) a global background
+  instead spins up: `woof rda run --spinup-hours H` (default 12; 0 with
+  `--physics-mode exact`, an upstream background, or `--ctrl-dir`,
+  `--bg-beg`, `--bg-end` or `--restart-from`, which supply the window's
+  background) takes a receipt whose init is valid H hours before the
+  window starts (build it with `woof hex regional --cycle C --lead-hours
+  L`), runs the hex forecast from there through the window into
+  `OUT_DIR/spinup` with the free forecast's suite and physics mode and a
+  history every window, and takes the window's background from that
+  control run as `--ctrl-dir` would. `--spinup-hours 0` opts out (the
+  cold start in the window); H is a whole number of windows, and an
+  explicit H is refused with `--ctrl-dir`, `--bg-beg`, `--bg-end`,
+  `--restart-from` or an upstream background. The cycle receipt records
+  `spinup_hours`, `spinup_source` (`default` or `explicit`) and, for a
+  spin-up, `spinup`. With the IFS 00Z cycle, no DA, scored 12-18Z (FSS of
+  FCI BT <= 235 K at 31 km / lightning FSS at 35 km), the 12 h spin-up
+  beat or tied the 12Z cold start on every case: Northern Cape
+  2026-02-09 0.133/0.416 vs 0.049/0.229; NE France 2026-07-17
+  0.136/0.228 vs 0.015/0.174; Chad Sahel MCS 2026-07-17 0.421/0.541 vs
+  0.283/0.382; Zambia 2026-11-20 0.283/0.136 vs 0.087/0.144 (lightning a
+  tie within noise). A 6 h spin-up gave 0.055/0.240, 0.054/0.156,
+  0.396/0.543 and 0.333/0.212. Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
   upstream's level indices (which upstream's recipes keep). The 4dvar
   engine keeps every step's trajectory for the adjoint in pinned host
@@ -687,8 +709,10 @@ dicts).
   `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
   `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
   `woof_land_ice_hj99_advdiff`, `woof_global_stats_land_ice_area`, `woof_layer_volume_max`,
-  `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback` and
-  `woof_mld_quadratic_endpoints` (MPAS-Ocean);
+  `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback`,
+  `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
+  `woof_time_series_stats_duration_truncation` and
+  `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
   `woof_e3sm_vmix_bottom_interface` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
@@ -1444,6 +1468,42 @@ Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
 
+### RRFS-producer init corrections (IN7, IN8)
+
+The hrrrv5 / RRFS init (`woof hex init --physics-suite hrrrv5`, and every
+`woof hex regional` start on a producer suite) takes `--physics-mode
+correct|exact` (default `correct`; regional forwards
+`--forecast-arg=--physics-mode`). The init provenance records `physics_mode`
+and `corrections`; the case-7 job carries `physics_mode`, and a job that does
+not name it runs exact, so replays of the fork stay word-exact.
+- IN7, the RUC soil moisture from a four-layer first guess (IFS, GFS). The
+  fork's rescale (initialize_real.F:744-747) sums `smtotr = smtotn +
+  smois(i)*dzs(i)` without reading `smtotr`. Its "RUC bucket" is therefore
+  the Noah bucket plus the eighth layer's water, and every RUC layer starts
+  drier than its source. Correct mode sums the RUC column, as the fork's
+  comments and its own recomputation two lines later do. DEFAULT RESULT
+  CHANGE: on the 9 Feb 2026 Northern Cape start (IFS 00Z), the land-mean RUC
+  soil moisture goes from 0.098 to 0.123 (IFS 0.133), and the no-DA 00Z
+  forecast scored 12-18Z against MTG goes from FSS 0.133 to 0.222 (FCI BT <=
+  235 K, 31 km) and from 0.416 to 0.491 (LI flashes, 35 km). Exact mode keeps
+  the fork's numbers. An RDA run meant to reproduce upstream WOOF-RDA 1.2.4
+  builds its init with `--forecast-arg=--physics-mode=exact`.
+- IN8, the first guess's surface level in the vertical interpolation (init,
+  case 7, and boundaries, case 9). The fork sorts the surface level into the
+  isobaric column and interpolates through levels IFS and GFS extrapolate
+  below their ground. Correct mode does what WRF's real.exe does: the surface
+  level sits at the source ground + 2 m (T, RH, q) or + 10 m (winds), and
+  isobaric levels at or below it are dropped. IFS has no 2 m specific
+  humidity, so the surface q comes from 2 m temperature and humidity (with
+  surface pressure, or for boundaries the pressure interpolated in log p to
+  the source ground). Pressure and the height diagnostic keep the fork's
+  column. DEFAULT RESULT CHANGE: on the 9 Feb 2026 start (00Z, a night
+  inversion) the lowest three levels start about 1 K cooler and 0.6 g/kg
+  moister on average, winds change by up to 14.5 m/s (mean 0.45). The no-DA
+  00Z forecast scored 12-18Z goes from FSS 0.222 to 0.303 (FCI BT <= 235 K,
+  31 km) and from 0.491 to 0.479 (LI flashes, 35 km).
+  Exact mode keeps the fork's numbers.
+
 ### 256-level hex member init and TC potential intensity
 
 The hex GPU
@@ -1563,6 +1623,33 @@ TUV-x v0.17.0 under `"photolysis": "tuvx"` (input files are fetched,
 hash-verified and cached on first use). Not every combination of these has
 been run as a live forecast.
 
+### Fire suppression
+
+Opt-in `fire_suppression = "plan.toml"` adds firefighting to the coupled
+WRF-SFIRE fire model (`ifire = 2`; fire-ideal, real cases and `--wrfinput`).
+A plan lists time-stamped control lines (hand line, dozer line, road, fuel
+break) and fuel treatments, with points in metres or lon/lat and times in
+model seconds, the way the ignition lines are written. A line stops spread on
+its fire-grid nodes and breaches per node, deterministically: by Wilson's
+(1988) firebreak model or by the Andrews & Rothermel (1982) intensity limits
+for hand crews and equipment. Treatments swap the fuel category. Burnouts
+fire the fire side of a line. Aerial drops set a coverage level (gallons per
+100 ft^2): long-term retardant scales the spread rate by the share of the fuel
+model's required coverage and is a breachable barrier at full coverage; water,
+foam and gel wet the fuel through WRF's moisture damping and dry over time.
+Line-building resources (crews, engines, dozers) arrive at a time and build a
+line from an anchor at NWCG production rates for the fuel and slope at the
+build head; they pause under long flames and stop when overrun.
+`woof fire-whatif scenarios.toml` runs a baseline and each scenario (a plan
+file or an inline plan, optionally checked against a resource budget) as
+independent runs of `fire-ideal` or `go`, and compares them with the
+baseline in `whatif.json` and `whatif.nc`: burnt area over time, area saved,
+arrival-time delay, heat release, smoke, and line nodes held or breached.
+Runs with a plan write `FIRE_SUPP_MASK` and `FIRE_SUPP_BREACH_T` to history. Heat release and smoke fall with the burning,
+so the coupled plume responds. No level-set kernel changes. With no plan,
+results are byte-identical; exact mode refuses a plan. Details:
+[docs/fire-suppression.md](../fire-suppression.md).
+
 ## Coupled components (hydrology, ocean, sea ice, land ice)
 
 ### WRF-Hydro and NEMO coupling, as explicit opt-ins
@@ -1633,7 +1720,12 @@ friends). So far:
   cells, cell markers, mesh scaling) and its baroclinic_channel,
   lock_exchange, overflow, internal_waves, sea_mount, soma and ziso
   setups, the Haney-number (rx1) constrained vertical grid under land
-  ice and the Haney number itself,
+  ice and the Haney number itself, the isomip_plus setup (its
+  topography file's bilinear interpolation, the sea surface and land
+  ice pressure balanced from the top density, the sea surface or the
+  land ice pressure, the restoring, evaporation and Coriolis fields; the
+  topography read by `stream_io_v842.read_isomip_plus_topography`; the
+  oracle cases use a synthetic geometry, never the ISOMIP+ file),
   forward mode (clock on `config_calendar_type`'s calendar, the 365-day
   `gregorian_noleap` by default or `gregorian`; cold start, N steps,
   bitwise restart), and frazil
@@ -1748,13 +1840,68 @@ friends). So far:
   filled level with `'v842'`), and the quadratic interpolation passes
   through both bracketing points by default
   (`woof_mld_quadratic_endpoints = 'endpoints'`; v8.4.2's reversed
-  endpoints with `'v842'`). The other analysis members are refused by name.
+  endpoints with `'v842'`). timeSeriesStatsCustom runs too (avg, min, max,
+  sum or sos of each real field of its stream, one buffer per reference
+  time, its reference, duration, repeat and reset windows on MPAS's
+  alarms), word for word; three v8.4.2 slips are corrected by default: a
+  cold start's first window starts at its first sample
+  (`woof_time_series_stats_first_window = 'reset'`; v8.4.2 accumulates
+  onto the bootstrap copy of the field), a duration longer than its repeat
+  is truncated to it (`woof_time_series_stats_duration_truncation =
+  'duration'`; v8.4.2 sets the repeat to the reset interval), and a
+  window's first sample sets `xtime_end`
+  (`woof_time_series_stats_reset_xtime_end = 'end'`). Its restart stream,
+  months or years in its intervals, a var_struct in its stream and the
+  Daily, Monthly and Climatology instances are refused. The other analysis
+  members are refused by name.
   `normalVelocitySurfaceLayer` is the top level's `normalVelocity` on
   every edge by default (`woof_surface_velocity_edges = 'all'`; a
   default output change: v8.4.2 copies only the first nCells local edges
   (`nEdgesArray(2)` when APVM is on, which on an unnested block can be
   every edge) and leaves the rest holding earlier words, kept with `'v842'` and in
-  exact mode);
+  exact mode). At RKIND 8 the run is MPAS's double build, which promotes
+  the default real: the `-1e34` the vertical mixing writes below a
+  column's bottom is binary64 (a default output change at RKIND 8 on land
+  levels only; the routine oracles, the hybrid ocean and the E3SM lane
+  keep the binary32 word widened, as the routines compile verbatim).
+  The compass standard cases (baroclinic channel 10 km, lock exchange
+  0.5 km, overflow 10 km, internal waves 5 km, sea mount 6.7 km), built
+  and initialised by v8.4.2's own init mode at their compass resolutions
+  and run with their compass forward namelists, are word for word with the
+  native `ocean_model` at RKIND 8 (exact mode) at 10 steps on every
+  backend and at 100 steps on CUDA, and their long runs (lock exchange
+  18 h, baroclinic channel 15 days, sea mount 30 days) to the last word
+  of the last record. Their physics: the lock exchange's bottom front
+  runs at 0.92 of the hydrostatic 1/2 sqrt(g'H) (v8.4.2's own speed, the
+  same 0.92-0.94 at 0.1-10 m^2/s and a 30 s step), its normalized RPE
+  change of the order Petersen et al. (2015) report; the channel's mean
+  rate of RPE change over 15 days is about 3.0e-3 W m^-2 (Ilicak et al.
+  2012 and Petersen et al. 2015 report 2e-4 to 8e-4 over 320 days at
+  10 km); the sea mount's spurious velocity after 30 days is v8.4.2's own
+  0.41 m/s (10 sigma levels over a 4500 m mount; the plan's 1 cm/s holds
+  for z-levels, not for this sigma case)
+  (`tests/test_mpas_ocean_standard_cases.py`). The run door also reads the
+  `forcing_data` stream (`input_interval="initial_only"`; a time-varying
+  interval is refused): its members from their file after the input
+  stream, as the forward mode reads its remaining input streams, with the
+  active tracers' surface and interior restoring
+  (`config_use_activeTracers_surface_restoring`, `_interior_restoring`)
+  now admitted. With it the compass wind-driven cases run word for word
+  too: soma (32 km on the sphere, compass's SOMA_32km_grid mesh, 8,521
+  cells, 100 levels, a double-gyre bulk wind stress, KPP, Richardson
+  mixing, del4, JM EOS) and ziso (20 km doubly periodic 1000 x 2000 km,
+  5,600 cells, 100 levels over a sloping shelf, a zonal wind, KPP,
+  surface and interior restoring), at 10 steps on every backend, 100 on
+  CUDA, and their long runs (soma 10 days, ziso 12 hours) to the last
+  record. The plan sets no physics target for these two; started from
+  rest, the wind does positive work on the surface flow (a mean 7.4 GW over
+  soma's 10 days, 6.6 GW over ziso's 12 hours)
+  and the surface kinetic energy grows, both at v8.4.2's own values. Their
+  records are held as SHA-256 digests of their words, field by field and
+  level by level (68 and 19 MB of records do not compress). At RKIND 8 the
+  diagnostics' missing-neighbour sentinels (`-1e34` at index nEdges+1 and
+  nCells+1) are binary64 under the same run-door switch as the vertical
+  mixing's land levels; no output field carries them;
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
@@ -2620,6 +2767,20 @@ preconditioning and `VARBC.in`/`VARBC.out` files
 (plan section 13). The adjoint holds to 1e-13 and the gradient check to
 1e-6, and the production-tier words are the same under fast and strict
 numerics. The microwave sounder (WIS2) records plug into the same term.
+`woof var --rtm-emulator ARTEFACT` (opt-in, experimental; refused in exact
+mode) swaps CRTM's clear-sky forward model and K-matrix for a `woof.nn` MLP
+(`woof/rtm/emulator.py`, CUDA/Metal/host). The MLP predicts Tb and K
+directly, so the TL/AD stay consistent. Columns outside the trained range go
+to the real CRTM. A seeded 1 % of columns is re-run through CRTM every cycle
+as a spot check, and the bundle's receipt records the artefact's SHA, the
+fallback counts and the Tb/K errors. `tools/crtm_emulator.py` generates
+training data from woof WRF and hex states, trains, scores and benchmarks.
+No artefact or data is in the repository. For GOES-16 ABI channels 8-10
+and 14 on GR-V3, the held-out Tb RMSE is at most 0.18 K and the dominant-level
+K error at most 5 %. The analysis differs from the CRTM one by 2-5 % of the
+increment RMS in u, v, t and psfc, and by 9-11 % in q. The emulator call is
+12-18 times faster than CRTM's K-matrix on 50,000 columns (pb). Gates,
+speeds and limits are in `docs/var.md` ("CRTM emulator").
 
 ### WIS2 observation reader (opt-in; in-situ families first)
 
@@ -2721,6 +2882,21 @@ distinct sources or named arms are refused. `ensemble-run.json` records
 N_max, N_used, the rule and every check
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md)).
 
+### Calibrated ensemble products (opt-in)
+
+An `[ensemble.calibration]` table writes calibrated companions beside the
+raw ensemble products, so a run can use fewer members and correct the
+products statistically. T2, dewpoint and 10 m wind get NGR/EMOS,
+N(a + b·mean, c + d·spread²), truncated at zero for wind. The parameters
+come from the config or a CRPS fit (`python -m woof.ensemble.calibration
+fit`); without either, the default is a finite-ensemble inflation
+d = 1 + 1/N. Precipitation gets a neighbourhood probability (NMEP or NEP)
+computed from the paintball member bits. The raw products stay
+byte-identical, and `ensemble-run.json` records the method and parameters.
+`python -m woof.ensemble.calibration apply` also runs it on any finished
+product tree, including hex trees
+([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).
+
 ### Neural-network column physics (opt-in, inference only; in progress)
 
 `woof.nn` loads a column model (a manifest with weights hash, units,
@@ -2757,6 +2933,23 @@ range. Training on the lowest 44 levels (P2.7) cuts the fallback to
 range), but T2 is then no better than the physics run (+0.04 K, CI
 spanning zero): no evidence of skill. Results and per-step costs are in
 [docs/nn-physics.md](../nn-physics.md).
+`mode = "substitute"` (opt-in, `scheme = "radiation"`) is the one mode
+that saves time: the model stands in for the radiation CALL itself, so
+the scheme does not run. It covers the WRF route's LW+SW call and the
+hex MPAS suite's `rrtmg_sw`/`rrtmg_lw` slots, with one column vocabulary
+and an artefact pair (`model_sw`, `model_lw`) for both. The scheme runs
+only on a call with out-of-range columns. Refused in exact mode and under
+`GPUWM_WRF_EXACT=1`. The receipt names both artefacts, the call and
+fallback counts, and the outputs the model does not produce. Training data
+come from `tap_target = "call"`: a tap of the radiation call itself, with the
+forecast unchanged. `tools/rad_emulator.py` trains a pair, scores it against
+gates fixed before training, measures forecast drift and checks every runner.
+The hex RRTMG pair (`woof/nn/artefacts/rrtmg-hex-l55`, in the repository, not the
+wheel) passes every held-out gate and every drift gate. The WRF
+seat is experimental: a WRF pair passed the drift gates and cut the radiation
+stage 3.4x on CUDA and 8.4x on Metal, but it fails some held-out flux and
+heating gates. It does not ship, and passing those gates is future work. RRTMGP and RRFS-suite radiation are not covered
+([docs/nn-physics.md](../nn-physics.md)).
 
 ### Branched surface-state ensembles (opt-in)
 
@@ -3069,6 +3262,18 @@ carry none of the following. Each is off until selected:
   smaller.
 - **NVIDIA-derived `powf`**: CUDA's transcription for Metal strict numerics.
   The default is WOOF's own correctly rounded `powf`.
+- **NVIDIA-derived binary64 libm for adjoint units on Metal**
+  (`WOOF_METAL_CUDA_LIBM=1`, source checkout only): woof.ad's derivative
+  units (the regional adjoint's YSU, Noah and surface-layer tangent-linear
+  and adjoint units, and kin) compute binary64 `exp`, `log`, `pow`, `tanh`,
+  `expm1`, `atan` and `log10` with a transcription of CUDA's libdevice
+  (`tools/cuda_libm64/`), generated from NVRTC's PTX, and with the
+  reciprocal seeds an RTX A6000 measured. Their binary64 is then
+  soft-float in either numerics mode, and their words are the A6000's: a
+  Metal replay of CUDA-recorded YSU, Noah and surface-layer tangent-linear
+  and adjoint steps gives CUDA's words in every array (the default gives
+  libm-level differences; docs/adjoint.md, "On Metal"). Refused together
+  with `WOOF_MAC_NATIVE_LIBM=1`. Receipts carry a `metal_cuda_libm` block.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
   (`WOOF_ENABLE_NEMO=1`) and **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`),
   under `optional/`.

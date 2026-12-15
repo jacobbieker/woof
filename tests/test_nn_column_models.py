@@ -130,6 +130,24 @@ def test_load_column_model_refuses_unknown_backend(tmp_path):
         load_column_model(_artefact(tmp_path), backend="onnx")
 
 
+@pytest.mark.parametrize("torch_installed", [True, False])
+def test_auto_under_cuda_takes_cupy_without_torch(tmp_path, monkeypatch, torch_installed):
+    import woof.nn.models as models
+
+    class Stub:
+        def __init__(self, name):
+            self.backend = name
+
+    monkeypatch.setattr(models, "default_backend", lambda: "torch")
+    monkeypatch.setattr(models, "_torch_importable", lambda: torch_installed)
+    monkeypatch.setattr(models, "TorchColumnModel", lambda manifest, device=None: Stub("torch"))
+    monkeypatch.setattr(models, "CupyColumnModel", lambda manifest: Stub("cupy"))
+    model = load_column_model(_artefact(tmp_path), backend="auto")
+    assert model.backend == ("torch" if torch_installed else "cupy")
+    # A named backend is never substituted.
+    assert load_column_model(_artefact(tmp_path), backend="torch").backend == "torch"
+
+
 def test_mlx_runner_matches_reference(tmp_path):
     if importlib.util.find_spec("mlx") is None:
         pytest.skip("MLX is not installed (Apple silicon only)")

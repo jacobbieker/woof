@@ -898,6 +898,10 @@ def add_init_parser(commands: Any) -> None:
                            "and the GSL drag statistics when it holds topo_ugwp_30s and topo_ugwp_2.5m")
     rrfs.add_argument("--rrfs-worker", type=Path, default=None,
                       help="rw_mpas_init_v831 (default $WOOF_HEX_RW_MPAS_INIT_V831, then the engine ladder)")
+    rrfs.add_argument("--physics-mode", choices=("correct", "exact"), default=None,
+                      help="correct (the default) applies the producer's init findings (IN7: the RUC soil-moisture "
+                           "rescale sums the RUC column; IN8: the first guess's surface level, no levels below "
+                           "its ground); exact keeps the fork's init_atmosphere word for word")
     rrfs.add_argument("--physics-pin-set", default=None,
                       help="source pin set of the suite route whose producer initializes this case")
     rrfs.add_argument("--lbc-met", action="append", default=None, metavar="TIME=MET",

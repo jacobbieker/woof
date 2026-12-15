@@ -9,8 +9,8 @@
 # barotropic stage; run_split_step: the whole split-explicit step;
 # run_forward: the forward mode over N steps; run_frazil: frazil formation;
 # run_land_ice: the land-ice fluxes and effective density; run_gm: the GM
-# bolus velocity; run_init: the init mode's shared machinery and idealised
-# cases) at the strict
+# bolus velocity; run_init: the init mode's shared machinery, idealised
+# cases and isomip_plus) at the strict
 # recipe, in both precisions.
 #
 #   bash tools/mpas_ocean_oracle/build.sh MPAS_SOURCE_ROOT BUILD_DIR
@@ -286,7 +286,8 @@ for precision in r4 r8; do
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/oracle_stream.F90"
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/run_gm.F90" )
     # the init mode (run_init), verbatim, in a directory of its own: the
-    # vertical grids, the cell markers, the idealised cases, and
+    # vertical grids, the cell markers, the idealised cases, isomip_plus with
+    # the interpolation and the ssh/land-ice-pressure balance, and
     # ocn_init_routines_compute_mesh_scaling cut from mpas_ocn_init_routines.F
     mkdir -p init
     ( cd init
@@ -298,13 +299,20 @@ for precision in r4 r8; do
                   mpas_ocn_init_sea_mount mpas_ocn_init_soma mpas_ocn_init_ziso; do
           "${fc[@]}" "${flags[@]}" -I.. "${init_dir}/${unit}.F"
       done
+      # isomip_plus: its topography file read through stubs_io.F90's I/O
+      # stand-ins, its balance through the equation of state (eos/, ahead of
+      # stubs_tendency.F90's stand-in module of the same name)
+      "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/stubs_io.F90"
+      for unit in mpas_ocn_init_interpolation mpas_ocn_init_ssh_and_landIcePressure mpas_ocn_init_isomip_plus; do
+          "${fc[@]}" "${flags[@]}" -I../eos -I.. "${init_dir}/${unit}.F"
+      done
       { cat "${script_dir}/init_routines_cut_head.F90"
         awk '/^ *subroutine ocn_init_routines_compute_mesh_scaling\(/ {on=1} on {print}
              on && /^ *end subroutine ocn_init_routines_compute_mesh_scaling[^a-zA-Z_0-9]/ {on=0}' \
             "${ocean}/mpas_ocn_init_routines.F"
         echo "end module ocn_init_routines_cut"; } > ocn_init_routines_cut.F
       "${fc[@]}" "${flags[@]}" -I.. ocn_init_routines_cut.F
-      "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/run_init.F90" )
+      "${fc[@]}" "${flags[@]}" -I../eos -I.. "${script_dir}/run_init.F90" )
     if command -v objdump >/dev/null; then
         if objdump -d mpas_ocn_*.o eos/mpas_ocn_*.o eos/ocn_*.o gm/mpas_ocn_*.o init/ocn_*.o init/mpas_ocn_*.o mpas_constants.o \
                 $(compgen -G 'cvmix/*.o' || true) | grep -Eq '\bv?fn?m(add|sub)([0-9]|[[:space:]]|$)'; then
@@ -403,7 +411,7 @@ for precision in r4 r8; do
             eos/oracle_stream.o "${step_objects[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
     fi
     "${fc[@]}" -o "${build_dir}/run_init_${precision}" init/run_init.o init/oracle_stream.o init/stubs_stream.o init/mpas_ocn_init_*.o \
-        init/ocn_init_routines_cut.o mpas_ocn_constants.o mpas_constants.o stubs.o mpas_kind_types.o \
+        init/stubs_io.o init/ocn_init_routines_cut.o eos/mpas_ocn_equation_of_state*.o mpas_ocn_constants.o mpas_constants.o stubs.o mpas_kind_types.o \
         ${libm_objects[@]+"${libm_objects[@]}"}
     "${fc[@]}" -o "${build_dir}/run_gm_${precision}" gm/run_gm.o gm/oracle_stream.o gm/mpas_ocn_gm.o \
         mpas_ocn_constants.o mpas_constants.o stubs.o mpas_kind_types.o ${libm_objects[@]+"${libm_objects[@]}"}

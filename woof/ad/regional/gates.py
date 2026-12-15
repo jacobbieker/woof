@@ -1042,6 +1042,10 @@ def _adjoint_test(case, steps, directions, sizes, slots, reference_python, kerne
         receipt["kernels"] = kernel_dot_tests(rec.captures, jvp, constants=session.constant_arguments())
         rec.captures = {}
     receipt["regularisation_active"] = reg.active
+    from woof.core import metal_cuda_libm
+    cuda_libm = metal_cuda_libm.receipt()
+    if cuda_libm is not None:           # WOOF_METAL_CUDA_LIBM=1: CUDA's binary64 libm words on Metal
+        receipt["metal_cuda_libm"] = cuda_libm
     receipt["seconds"] = time.time() - t0
     receipt["passed"] = _verdict(receipt)
     return receipt

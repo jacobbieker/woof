@@ -5,12 +5,15 @@ atmosphere first, as CRTM wants them: interface pressures ``level_pressure_hpa``
 (``n, nlay + 1``), layer pressure, temperature, water vapour (g/kg mass mixing
 ratio) and ozone (ppmv), plus the surface CRTM needs for the infrared.
 
-Two doors fill one:
+Three doors fill one:
 
 * :func:`profiles_from_wrf_state` takes the WRF-named prognostic fields woof's
   state carries (``T`` perturbation potential temperature, ``P``/``PB``,
   ``QVAPOR``, ``PSFC``, ``P_TOP``, ``TSK``, ``U10``/``V10``, ``LANDMASK``,
   ``XICE``, ``SNOWC``, ``HGT``) at already-selected columns.
+* :func:`profiles_from_hex_state` takes the MPAS-named fields of a hex
+  (unstructured-mesh) state or history (``theta``, ``pressure``, ``qv``,
+  ``surface_pressure``, ``skintemp``, ...) at already-selected cells.
 * :func:`profiles_from_pressure_levels` takes isobaric analysis fields (a GFS
   or ERA5 background) and puts them on a terrain-following column from the
   surface to the top level, the surface value anchoring the bottom.
@@ -176,6 +179,49 @@ def profiles_from_wrf_state(state, *, ozone_ppmv=None, use_theta_m: bool = False
                     surface_altitude_m=np.asarray(state["HGT"], dtype=float).reshape(n),
                     **{k: v.reshape(n) for k, v in
                        _surface_fractions(state["LANDMASK"], state["XICE"], state["SNOWC"]).items()})
+
+
+def profiles_from_hex_state(state, *, ozone_ppmv=None) -> Profiles:
+    """Columns from a hex (MPAS-named) state, each ``(n, nz)`` bottom first (3-D) or ``(n,)``.
+
+    ``state`` maps ``theta`` (dry potential temperature, K), ``pressure``
+    (full pressure, Pa), ``qv`` (kg/kg), ``surface_pressure`` (Pa),
+    ``skintemp`` (K), ``u10``/``v10`` (m/s), ``xland`` (MPAS: 1 land, 2
+    water), ``xice`` and ``snowc`` (fractions) and ``ter`` (terrain height,
+    m; a history's ``zgrid[:, 0]``).  The top interface lies half a layer
+    above the top mass level (in pressure, kept positive), the bottom one
+    at ``surface_pressure``.  ``ozone_ppmv`` overrides the standard ozone,
+    ``(n, nz)`` bottom first.  Raises ``ValueError`` where the surface
+    pressure is not above the lowest mass level's.
+    """
+
+    missing = [k for k in ("theta", "pressure", "qv", "surface_pressure", "skintemp", "u10", "v10",
+                           "xland", "xice", "snowc", "ter") if k not in state]
+    if missing:
+        raise KeyError(f"hex state lacks {missing}")
+    p = np.asarray(state["pressure"], dtype=float)
+    if p.ndim != 2:
+        raise ValueError(f"pressure must be (n, nz), got {p.shape}")
+    n = p.shape[0]
+    t = np.asarray(state["theta"], dtype=float) * (p / 1.0e5) ** _KAPPA
+    q = np.maximum(np.asarray(state["qv"], dtype=float), 0.0) * 1000.0
+    p_hpa = p[:, ::-1] / 100.0
+    top = np.maximum(p_hpa[:, 0] - 0.5 * (p_hpa[:, 1] - p_hpa[:, 0]), 0.5 * p_hpa[:, 0])
+    surface = np.asarray(state["surface_pressure"], dtype=float).reshape(n) / 100.0
+    bad = np.flatnonzero(surface <= p_hpa[:, -1])
+    if bad.size:
+        raise ValueError(f"surface_pressure must exceed the lowest mass-level pressure; columns {bad.tolist()} do not")
+    o3 = (standard_ozone_ppmv(p_hpa) if ozone_ppmv is None
+          else np.asarray(ozone_ppmv, dtype=float)[:, ::-1])
+    speed, direction = _wind(state["u10"], state["v10"])
+    landmask = (np.asarray(state["xland"], dtype=float).reshape(n) < 1.5).astype(float)
+    return Profiles(level_pressure_hpa=_interfaces(p_hpa, top, surface),
+                    pressure_hpa=p_hpa, temperature_k=t[:, ::-1], water_vapour_gkg=q[:, ::-1], ozone_ppmv=o3,
+                    skin_temperature_k=np.asarray(state["skintemp"], dtype=float).reshape(n),
+                    wind_speed_ms=speed.reshape(n), wind_direction_deg=direction.reshape(n),
+                    surface_altitude_m=np.asarray(state["ter"], dtype=float).reshape(n),
+                    **{k: v.reshape(n) for k, v in
+                       _surface_fractions(landmask, state["xice"], state["snowc"]).items()})
 
 
 def profiles_from_pressure_levels(levels_hpa, temperature_k, specific_humidity, *, surface_pressure_pa,

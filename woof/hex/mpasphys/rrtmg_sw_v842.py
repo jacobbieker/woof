@@ -141,11 +141,18 @@ def shortwave_slot(call):
     from .mcica_seed_rule import held as _held_seed
     # config_radt_mcica_seed = 'cell' only: the solve cells' global indices and the call's time step.
     options["mcica_seed"] = _held_seed(call.options, lambda: mesh["indexToCellID"][:nc], call.itimestep)
-    out = engine.radiation_sw_from_MPAS(fields, surface,
-        sounding["p8w"][:, :nc], sounding["t8w"][:, :nc],
-        lat_cell=mesh["latCell"][:nc], lon_cell=mesh["lonCell"][:nc],
-        microp_scheme=call.options["config_microp_scheme"],
-        config_microp_re=call.options["config_microp_re"], **aerosols, **options)
+    def real():
+        return engine.radiation_sw_from_MPAS(fields, surface,
+            sounding["p8w"][:, :nc], sounding["t8w"][:, :nc],
+            lat_cell=mesh["latCell"][:nc], lon_cell=mesh["lonCell"][:nc],
+            microp_scheme=call.options["config_microp_scheme"],
+            config_microp_re=call.options["config_microp_re"], **aerosols, **options)
+    # --nn mode = "substitute" (woof.nn.substitute): a column model stands in for the engine call; empty by default.
+    from woof.core import emulator_seam
+    stand_in = emulator_seam.get("hex.radiation_sw")
+    out = real() if stand_in is None else stand_in(
+        fields=fields, surface=surface, lat_cell=mesh["latCell"][:nc], lon_cell=mesh["lonCell"][:nc],
+        options=options, real=real, aerosols=aerosols, time_seconds=call.time_seconds)
     for name in SCALAR_OUTPUTS:
         diag[name][:nc] = out[name]
     for name in slot_fields("sw", spectral):

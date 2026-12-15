@@ -1329,6 +1329,13 @@ class PreparedEnsembleSession:
                 products["cyclone"] = render_roster(out, self.request.trajectories,
                     self.request.cyclone_products, member_order=self.member_order,
                     history_ledger=self.collector.history_ledger)
+            if self.request.calibration is not None:
+                # Opt-in only: woof.ensemble.calibration reads the finished raw
+                # products and writes calibrated companions beside them.
+                from woof.ensemble.calibration import calibrate_run
+                manifest["ensemble_calibration"] = calibrate_run(out, products, self.request.calibration,
+                    grid_spacing_m={f"d{domain.grid_id:02d}": getattr(domain.run, "dx", None)
+                                    for domain in getattr(exp, "domains", ())})
             manifest["timing_seconds"] = self._timing_seconds(started_monotonic, products_started)
             _atomic_json(out / "ensemble-run.json", manifest)
             self.last_manifest = manifest

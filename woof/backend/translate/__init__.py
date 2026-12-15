@@ -5846,7 +5846,8 @@ NATIVE_MARK = "// woof: WOOF_MAC_NATIVE_LIBM=1 (native macOS maths; not CUDA's w
 _VENDOR_CALL_NATIVE = re.compile(r"\b(tgammaf?|lgamma|erfc?)\s*\(")
 
 
-def compose(source: str, expanded: str | None = None, f64: str = "soft", native: bool = False) -> str:
+def compose(source: str, expanded: str | None = None, f64: str = "soft", native: bool = False,
+            cuda_libm: str | None = None) -> str:
     """Prepend the binary64 libm (vendor_libm64.cuh, with f64cr.cuh) to a
     unit that calls one of CUDA's binary64 libm names, in its own text or
     (``expanded``, the preprocessed unit) in a header it includes.
@@ -5859,7 +5860,15 @@ def compose(source: str, expanded: str | None = None, f64: str = "soft", native:
 
     ``native`` (``df64`` only; WOOF_MAC_NATIVE_LIBM=1): f64_native_bind.h
     defines :data:`NATIVE_BOUND` too, so only a unit calling tgamma,
-    lgamma, erf, erfc or tgammaf gets the vendored text."""
+    lgamma, erf, erfc or tgammaf gets the vendored text.
+
+    ``cuda_libm`` (``soft`` only; the opt-in WOOF_METAL_CUDA_LIBM=1,
+    woof.core.metal_cuda_libm): the text of the NVIDIA-derived
+    transcription (tools/cuda_libm64/cuda_libm64.cuh), prepended, and the
+    vendored wrappers of its functions (exp, log, pow, tanh, expm1, atan,
+    log10) bound to it: CUDA's binary64 words for those seven."""
+    if cuda_libm is not None and (f64 != "soft" or native):
+        raise ValueError("the CUDA-word libm composes with soft-float binary64 only")
     if f64 == "df64":
         return _compose_df64(source, expanded, native=native)
     if native:
@@ -5877,8 +5886,33 @@ def compose(source: str, expanded: str | None = None, f64: str = "soft", native:
         # binary64 cbrt: CORE-MATH's correctly rounded cr_cbrt
         cbrt = (CR_CBRT.read_text(encoding="utf-8")
                 + "\n__device__ __forceinline__ double cbrt(double x) { return g64_cbrt::cr_cbrt(x); }\n")
-    return ("__device__ double wlm_sin_huge(double x);\n" + f64cr + "\n"
-            + VENDOR_LIBM64.read_text(encoding="utf-8") + "\n" + cbrt + source)
+    vendor = VENDOR_LIBM64.read_text(encoding="utf-8")
+    head = ""
+    if cuda_libm is not None:
+        vendor = cuda_libm_bound(vendor)
+        head = cuda_libm + "\n"
+    return (head + "__device__ double wlm_sin_huge(double x);\n" + f64cr + "\n"
+            + vendor + "\n" + cbrt + source)
+
+
+#: the opt-in CUDA-word libm (WOOF_METAL_CUDA_LIBM=1): what vendor_libm64.cuh's wrapper of each name
+#: returns instead (tools/cuda_libm64/cuda_libm64.cuh)
+CUDA_LIBM_FUNCTIONS = ("exp", "log", "pow", "tanh", "expm1", "atan", "log10")
+CUDA_LIBM_MARK = "// woof: WOOF_METAL_CUDA_LIBM=1 (CUDA's binary64 exp/log/pow/tanh/expm1/atan/log10; NVIDIA-derived)\n"
+
+
+def cuda_libm_bound(vendor: str) -> str:
+    """vendor_libm64.cuh with its wrappers of :data:`CUDA_LIBM_FUNCTIONS` returning the transcription's
+    ``woof_cuda_<name>`` instead; refused when a wrapper is no longer there as expected."""
+    for name in CUDA_LIBM_FUNCTIONS:
+        args = "x, y" if name == "pow" else "x"
+        params = "double x, double y" if name == "pow" else "double x"
+        pattern = re.compile(r"^(__device__ __forceinline__ double %s\(%s\) \{ return )\w+\(%s\); \}$"
+                             % (name, re.escape(params), re.escape(args)), re.M)
+        vendor, n = pattern.subn(lambda m: m.group(1) + f"woof_cuda_{name}({args}); }}", vendor)
+        if n != 1:
+            raise TranslationError(f"vendor_libm64.cuh no longer wraps {name} as the CUDA-word libm expects")
+    return vendor
 
 
 def cuda_libm64_prelude() -> str:
@@ -6606,7 +6640,7 @@ def _with_gfk_fast(head: str, contract: bool) -> str:
 def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
               retain_subnormals: bool = False, defines=(), include_dirs=(),
               f64: str = "soft", gfk: bool | None = None, name_expressions=(),
-              native: bool = False) -> TranslatedUnit:
+              native: bool = False, cuda_libm: bool = False) -> TranslatedUnit:
     """CUDA unit text -> :class:`TranslatedUnit` (MSL plus kernel signatures).
 
     ``retain_subnormals``: the unit's ``float`` is ``f32s`` (gradual
@@ -6625,12 +6659,23 @@ def translate(source: str, *, unit: str = "<unit>", contract: bool = False,
     ``f64`` must be ``df64``): :func:`native_routes` in place of
     :func:`gfk_fast`, and f64_native_bind.h in place of most of the
     vendored libm.  Not CUDA's words.
+    ``cuda_libm``: the opt-in CUDA-word binary64 libm (WOOF_METAL_CUDA_LIBM=1;
+    ``f64`` must be ``soft``): :func:`compose` binds exp, log, pow, tanh,
+    expm1, atan and log10 to the NVIDIA-derived transcription
+    (woof.core.metal_cuda_libm), whose text is then part of the unit's
+    (and so of its cache key).
     """
     if native and f64 != "df64":
         raise ValueError("the native libm translation needs f64='df64'")
+    if cuda_libm and (f64 != "soft" or native):
+        raise ValueError("the CUDA-word libm translation needs f64='soft' and no native libm")
+    extra = None
+    if cuda_libm:
+        from woof.core import metal_cuda_libm
+        extra = CUDA_LIBM_MARK + metal_cuda_libm.source_text()
     text = preprocess(source, defines, include_dirs)
-    if compose(source, text, f64, native) is not source:
-        text = preprocess(compose(source, text, f64, native), defines, include_dirs)
+    if compose(source, text, f64, native, extra) is not source:
+        text = preprocess(compose(source, text, f64, native, extra), defines, include_dirs)
     # the native translation's text opens with NATIVE_MARK: its own cache key, and its prelude
     text = NATIVE_MARK + native_routes(text, f64) if native else gfk_fast(text, gfk)
     name_expressions = tuple(str(e) for e in name_expressions)

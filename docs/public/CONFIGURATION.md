@@ -390,7 +390,7 @@ consumed `RunConfig` field -- the knob-parity battery
 consuming kernel/module rather than being decorative -- and every one
 is importable from a WRF namelist.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 498,
+**Which keys a `[[domain]]` table may override.** Exactly these 499,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -508,7 +508,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     fire_lsm_reinit  fire_lsm_reinit_iter  fire_upwinding_reinit  fire_is_real_perim
     fire_lsm_band_ngp  fire_lsm_zcoupling  fire_lsm_zcoupling_ref  fire_tracer_smoke
     fire_viscosity_bg  fire_viscosity_band  fire_viscosity_ngp  fire_slope_factor
-    fuel_crosswalk  sr_x  sr_y  fire_static  fire_fuel_namelist  fire_smoke
+    fuel_crosswalk  sr_x  sr_y  fire_static  fire_fuel_namelist  fire_smoke  fire_suppression
 
 `woof go` accepts a stock WRF directory containing `namelist.input`,
 `wrfinput_d0N`, `wrfbdy_d01` and native turbine files. `windfarm_opt=1`
@@ -866,8 +866,11 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_global_stats_land_ice_area = 'zero'`,
   `woof_layer_volume_max = 'max'`,
   `woof_surface_velocity_edges = 'all'`,
-  `woof_mld_density_gradient_fallback = 'gradient'` and
-  `woof_mld_quadratic_endpoints = 'endpoints'`; the E3SM v3.2.0 ocean lane's
+  `woof_mld_density_gradient_fallback = 'gradient'`,
+  `woof_mld_quadratic_endpoints = 'endpoints'`,
+  `woof_time_series_stats_first_window = 'reset'`,
+  `woof_time_series_stats_duration_truncation = 'duration'` and
+  `woof_time_series_stats_reset_xtime_end = 'end'`; the E3SM v3.2.0 ocean lane's
   `woof_e3sm_framework_constants = 'r8'`, `woof_e3sm_ri_unset_levels =
   'fill'` and `woof_e3sm_vmix_bottom_interface = 'zero'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
@@ -968,6 +971,26 @@ bracketing points with the slope at the first. v8.4.2 builds its inverse for
 the right-hand side (y1, y0, slope) but fills it (y0, y1, slope), so its curve
 takes the second point's value at the first and the reverse (`'v842'`, exact
 mode); the cubic fills it in the inverse's order.
+
+The timeSeriesStatsCustom analysis member
+(`config_AM_timeSeriesStatsCustom_enable`) carries three.
+`woof_time_series_stats_first_window` is `'reset'` in correct mode: a cold
+start's first window of each buffer starts at its first sample. v8.4.2 starts
+each buffer as a copy of its field right after the input read and does not
+reset it for a window open at the start, so min, max, sum and sos also take
+in the input's words (or the Registry default of a field the input does not
+hold), which the counter does not count (`'v842'`, exact mode; avg is
+unaffected but for the sign of a zero). `woof_time_series_stats_duration_truncation`
+is `'duration'` in correct mode: a duration interval longer than its repeat
+interval is truncated to it, as the member's warning says. v8.4.2 sets the
+repeat interval to the reset interval instead (`'v842'`, exact mode).
+`woof_time_series_stats_reset_xtime_end` is `'end'` in correct mode: a
+window's first sample sets `xtime_end` as well as `xtime_start`. v8.4.2 leaves
+the previous window's `xtime_end` (blank for the first) until the second
+sample (`'v842'`, exact mode). The member's restart stream must be `'none'`;
+months or years in its intervals, a var_struct or nested stream in its output
+stream, a port restart and the Daily, Monthly and Climatology instances are
+refused.
 
 The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, the
 split-explicit step) carries three corrections. `woof_e3sm_framework_constants`,
