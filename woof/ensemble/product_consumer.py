@@ -191,11 +191,13 @@ class DiagnosticProductConsumer:
                 task = threading.get_native_id()
                 self._cpu_priority = max(10, os.getpriority(os.PRIO_PROCESS, task))
                 os.setpriority(os.PRIO_PROCESS, task, self._cpu_priority)
-            if hasattr(os, "sched_getaffinity"):
-                task = threading.get_native_id()
+            from woof.hex.cpu_budget import affinity_cpu_set
+            task = threading.get_native_id()
+            held = affinity_cpu_set(task)
+            if held is not None:
                 # Children inherit this thread's affinity. Keep the caller's
                 # full allocation so the Rust replay can use its CPU budget.
-                self._cpu_affinity = sorted(os.sched_getaffinity(task))
+                self._cpu_affinity = sorted(held)
             while True:
                 with self._condition:
                     self._condition.wait_for(lambda: self._pending or self._closing)

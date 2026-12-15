@@ -101,6 +101,14 @@ def cgroup_cpus(root: Path = Path("/sys/fs/cgroup"), membership: str | None = No
     return min(limits) if limits else None
 
 
+def affinity_cpu_set(pid: int = 0) -> frozenset[int] | None:
+    """The CPU ids ``pid`` may run on, or None where the platform has no affinity call (macOS)."""
+    try:
+        return frozenset(os.sched_getaffinity(pid))
+    except (AttributeError, OSError):
+        return None
+
+
 def affinity_cpus() -> int:
     try:
         return max(1, len(os.sched_getaffinity(0)))

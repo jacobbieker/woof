@@ -262,8 +262,8 @@ def writer_launch(row, command):
     """
     policy = row.get("scheduling", {})
     cpu_count = getattr(os, "process_cpu_count", os.cpu_count)() or 1
-    if hasattr(os, "sched_getaffinity"):
-        cpu_count = min(cpu_count, len(os.sched_getaffinity(0)))
+    from woof.hex.cpu_budget import affinity_cpus
+    cpu_count = min(cpu_count, affinity_cpus())
     limit = max(1, int(cpu_count * policy.get("cpu_fraction", 0.5)))
     environment = os.environ.copy()
     for variable in ("RAYON_NUM_THREADS", "TOKIO_WORKER_THREADS"):

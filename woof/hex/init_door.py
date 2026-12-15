@@ -933,6 +933,14 @@ def add_init_parser(commands: Any) -> None:
                         help="opt-in observed snow at the start: snodas puts the SNODAS analysis (CONUS) on the "
                              "covered land cells, as the WRF route does; default off, or $WOOF_HEX_SNOW_ANALYSIS "
                              "(woof/hex/observed_snow_start.py)")
+    parser.add_argument("--snow-cover", choices=("off", "ims"), default=None,
+                        help="opt-in observed snow cover at the start: ims applies NCEP's IMS snow/no-snow "
+                             "correction (Northern Hemisphere) to the land cells, before --snow-analysis; "
+                             "default off, or $WOOF_HEX_SNOW_COVER (woof/ingest/snow_cover.py)")
+    parser.add_argument("--sea-ice-analysis", choices=("off", "osisaf", "nsidc"), default=None,
+                        help="opt-in observed sea ice at the start: the OSI SAF or NSIDC concentration analysis "
+                             "replaces the forcing's SEAICE before the engine reads it; default off, or "
+                             "$WOOF_HEX_SEA_ICE_ANALYSIS (woof/hex/observed_sea_ice_start.py)")
     parser.set_defaults(handler=run_init_command)
 
 
@@ -1040,19 +1048,24 @@ def prepare_soil_remap(arguments, map_sources):
 
 
 def _observed_snow(arguments: argparse.Namespace, out: Path) -> dict[str, Any]:
-    """The opt-in observed snow overlay on the written init (woof/hex/observed_snow_start.py).
+    """The opt-in observed snow on the written init (woof/hex/observed_snow_start.py).
 
-    Off by default.  Reads and writes the init with the door's own NetCDF writer; an analysis that
-    cannot be read leaves the init as written and says why in the receipt.
+    Two passes, each off by default: the IMS snow-cover correction (``--snow-cover ims``), then
+    the SNODAS pack (``--snow-analysis snodas``), which replaces it where SNODAS covers.  Reads and
+    writes the init with the door's own NetCDF writer; an analysis that cannot be read leaves the
+    init as written and says why in the receipt.  The cover pass's receipt is under ``snow_cover``.
     """
     import numpy as np
-    from .observed_snow_start import cell_spacing_m, overlay_snow, parse_start_time, resolve_choice
+    from .observed_snow_start import (cell_spacing_m, overlay_cover, overlay_snow, parse_start_time,
+                                      resolve_choice, resolve_cover_choice)
     try:
         choice, chosen_by = resolve_choice(getattr(arguments, "snow_analysis", None))
+        cover_choice, cover_by = resolve_cover_choice(getattr(arguments, "snow_cover", None))
     except ValueError as error:
         _refuse(str(error))
-    if choice == "off":
+    if choice == "off" and cover_choice == "off":
         return {"choice": "off", "chosen_by": chosen_by}
+    result: dict[str, Any] = {"choice": choice, "chosen_by": chosen_by}
     start = getattr(arguments, "start_time", None)
     from netCDF4 import Dataset as _SnowDataset
     with _SnowDataset(out, "r+") as dataset:
@@ -1063,7 +1076,11 @@ def _observed_snow(arguments: argparse.Namespace, out: Path) -> dict[str, Any]:
         if missing or not start:
             reason = (f"the init holds no {', '.join(missing)}" if missing else "the init's start time is unknown")
             sys.stderr.write(f"woof hex init: observed snow not applied: {reason}\n")
-            return {"choice": choice, "chosen_by": chosen_by, "analysis": f"none: {reason}"}
+            if cover_choice != "off":
+                result["snow_cover"] = {"choice": cover_choice, "chosen_by": cover_by, "analysis": f"none: {reason}"}
+            if choice != "off":
+                result["analysis"] = f"none: {reason}"
+            return result
 
         def plane(name):
             values = dataset.variables[name][:]
@@ -1075,17 +1092,65 @@ def _observed_snow(arguments: argparse.Namespace, out: Path) -> dict[str, Any]:
         land = plane("landmask").reshape(-1) == 1
         if "xice" in dataset.variables:
             land &= plane("xice") < 0.5
-        snow, snowh, snowc, receipt = overlay_snow(
-            lat_deg=lat, lon_deg=lon, spacing_m=spacing, land=land, snow=plane("snow"),
-            snowh=plane("snowh"), snowc=plane("snowc"), valid_time=parse_start_time(start))
-        if "land_cells_covered" in receipt:
+        valid_time = parse_start_time(start)
+        snow, snowh, snowc = plane("snow"), plane("snowh"), plane("snowc")
+        changed = False
+        if cover_choice != "off":
+            snow, snowh, snowc, cover = overlay_cover(
+                lat_deg=lat, lon_deg=lon, spacing_m=spacing, land=land, snow=snow, snowh=snowh,
+                snowc=snowc, valid_time=valid_time, chosen_by=cover_by)
+            result["snow_cover"] = cover
+            changed |= "land_cells_seen" in cover
+        if choice != "off":
+            snow, snowh, snowc, receipt = overlay_snow(
+                lat_deg=lat, lon_deg=lon, spacing_m=spacing, land=land, snow=snow,
+                snowh=snowh, snowc=snowc, valid_time=valid_time)
+            result.update(receipt)
+            changed |= "land_cells_covered" in receipt
+        if changed:
             for name, values in (("snow", snow), ("snowh", snowh), ("snowc", snowc)):
                 variable = dataset.variables[name]
                 if variable.ndim == 2:
                     variable[0, :] = values
                 else:
                     variable[:] = values
-    return {**receipt, "chosen_by": chosen_by}
+    return result
+
+
+def _observed_sea_ice(arguments: argparse.Namespace, met: Path, out: Path) -> tuple[Path, dict[str, Any]]:
+    """The opt-in observed sea ice (woof/hex/observed_sea_ice_start.py): ``(met to read, receipt)``.
+
+    Off by default (the forcing's met, untouched).  Otherwise the met's -- and the surface met's --
+    SEAICE records are replaced in copies beside the init, and the copies are what the engine reads.
+    """
+    from datetime import datetime, timezone
+    from .observed_sea_ice_start import patch_met, resolve_choice
+    try:
+        choice, chosen_by = resolve_choice(getattr(arguments, "sea_ice_analysis", None))
+    except ValueError as error:
+        _refuse(str(error))
+    if choice == "off":
+        return met, {"choice": "off", "chosen_by": chosen_by}
+    if not getattr(arguments, "start_time", None):
+        _refuse("--sea-ice-analysis needs --start-time")
+    valid = datetime.strptime(arguments.start_time, "%Y-%m-%d_%H:%M:%S").replace(tzinfo=timezone.utc)
+    receipt: dict[str, Any] = {"choice": choice, "chosen_by": chosen_by}
+    patched = patch_met(met, out.with_name(out.name + f".seaice-{choice}.met"), valid_time=valid, analysis=choice)
+    receipt["met"] = patched
+    if patched.get("applied"):
+        met = Path(patched["met"])
+    sfc = getattr(arguments, "sfc_met", None)
+    if sfc is not None:
+        sfc = resolve_met_source(Path(sfc).expanduser())
+        patched_sfc = patch_met(sfc, out.with_name(out.name + f".seaice-{choice}.sfc.met"), valid_time=valid,
+                                analysis=choice)
+        receipt["sfc_met"] = patched_sfc
+        if patched_sfc.get("applied"):
+            arguments.sfc_met = Path(patched_sfc["met"])
+    if not patched.get("applied") and not receipt.get("sfc_met", {}).get("applied"):
+        sys.stderr.write(f"woof hex init: observed sea ice ({choice}) not applied: no lat-lon SEAICE record "
+                         "in the met or the surface met\n")
+    return met, receipt
 
 
 def run_init_command(arguments: argparse.Namespace) -> int:
@@ -1101,12 +1166,22 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         require_boundary_producer(getattr(arguments, "boundary_recipe", None), selection.get("producer"))
     except RrfsInitError as error:
         _refuse(str(error))
-    from .observed_snow_start import resolve_choice as _snow_choice
+    from .observed_snow_start import resolve_choice as _snow_choice, resolve_cover_choice as _cover_choice
     try:
-        _snow_choice(getattr(arguments, "snow_analysis", None))  # refuse a bad value before the init runs
+        # Refuse a bad value before the init runs.
+        _snow_choice(getattr(arguments, "snow_analysis", None))
+        _cover_choice(getattr(arguments, "snow_cover", None))
     except ValueError as error:
         _refuse(str(error))
     if selection.get("producer") is not None:
+        from .observed_sea_ice_start import resolve_choice as _sea_ice_choice
+        try:
+            _ice_choice = _sea_ice_choice(getattr(arguments, "sea_ice_analysis", None))
+        except ValueError as error:
+            _refuse(str(error))
+        if _ice_choice[0] != "off":
+            _refuse(f"observed sea ice ({_ice_choice[1]}={_ice_choice[0]}) is not available on a suite with its "
+                    "own init producer (RRFS-MPAS); run it without the option")
         # A suite whose model initializes with its own producer (RRFS-MPAS: the fork's
         # init_atmosphere, ported to rw_mpas_init_v831). Its recipe is the table row, so
         # the v8.4.2 numerical switches below do not apply to it.
@@ -1118,13 +1193,14 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         produced = Path(arguments.out).expanduser().absolute()
         deep = _deep_soil_remap(arguments, produced, selection["producer"][1]["soil"]["land_surface"])
         snow = _observed_snow(arguments, produced) if code == 0 and produced.is_file() else None
-        if deep is not None or (snow is not None and snow["choice"] != "off"):
+        snow_on = snow is not None and (snow["choice"] != "off" or "snow_cover" in snow)
+        if deep is not None or snow_on:
             provenance = (Path(arguments.receipt).expanduser() if getattr(arguments, "receipt", None)
                           else produced.with_name(produced.name + ".provenance.json"))
             payload = json.loads(provenance.read_text()) if provenance.is_file() else {}
             if deep is not None:
                 payload["deep_soil_remap"] = deep
-            if snow is not None and snow["choice"] != "off":
+            if snow_on:
                 payload["observed_snow"] = snow
             payload["output"] = {"path": str(produced), "bytes": produced.stat().st_size,
                                  "sha256": _described(produced)["sha256"]}
@@ -1148,6 +1224,7 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         _refuse(f"receipt directory {receipt_path.parent} does not exist; create it")
 
     met = resolve_met_source(arguments.met)
+    met, observed_sea_ice_receipt = _observed_sea_ice(arguments, met, out)
     from .hrrr_intermediate import uncovered_cells_refusal
     uncovered = uncovered_cells_refusal(met, Path(arguments.static))
     if uncovered:
@@ -1392,6 +1469,8 @@ def run_init_command(arguments: argparse.Namespace) -> int:
     }
     if observed_snow_receipt.get("choice") != "off" or "snow_cover" in observed_snow_receipt:  # an opt-in; the default receipt is what it was
         receipt["observed_snow"] = observed_snow_receipt
+    if observed_sea_ice_receipt.get("choice") != "off":  # an opt-in; the default receipt is what it was
+        receipt["observed_sea_ice"] = observed_sea_ice_receipt
     receipt_path.write_text(
         json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False) + "\n",
         encoding="utf-8",

@@ -249,6 +249,7 @@ def test_a_mid_window_restart_continues_word_for_word(aqua, restore):
         assert again._started and again.atm.acc_s > 0.0
     atm2.pools, atm2.k = pools, k
     again.restore_state(saved)
+    assert (again._pending_restore is not None) == (restore == "before_start")
     _run(again, atm2, 3 * per - half)
     assert again.windows == WINDOWS
     assert _digest(again, atm2) == straight

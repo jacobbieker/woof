@@ -10799,7 +10799,8 @@ def initialize_physics(
                              start_time=radiation_start_time if radiation_start_time is not None else noahmp_start_time,
                              inputs=lightning_inputs)
     from woof.ocean.seaice import initialize as initialize_seaice
-    initialize_seaice(driver.fields, cfg)
+    initialize_seaice(driver.fields, cfg, latitude=(
+        radiation_latitude if radiation_latitude is not None else noahmp_latitude))
     # The run log states the ocean every run, chosen or not (door item 6:
     # the omitted selection used to become PWP at 48 h, unannounced).  On
     # stderr, beside the lake-state line: a tool that builds drivers and

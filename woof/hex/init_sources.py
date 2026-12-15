@@ -1649,7 +1649,8 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
     workers = workers or int(os.environ.get("RAYON_NUM_THREADS", DEFAULT_GENERATION_WORKERS))
     if workers < 1:
         _refuse("generated initialization needs a positive worker budget")
-    affinity = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else None
+    from woof.hex.cpu_budget import affinity_cpu_set
+    affinity = affinity_cpu_set()
     selected = set(sorted(affinity)[:workers]) if affinity else None
     reused = False
     cached = out_dir / "earth2-run.json"

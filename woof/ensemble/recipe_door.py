@@ -1592,10 +1592,8 @@ def run_recipe_ensemble(args, request, *, observer=None, options=None) -> int:
     try:
         from concurrent.futures import ThreadPoolExecutor
         from contextvars import copy_context
-        try:
-            cpu_workers = len(os.sched_getaffinity(0))
-        except AttributeError:
-            cpu_workers = os.cpu_count() or 1
+        from woof.hex.cpu_budget import affinity_cpus
+        cpu_workers = affinity_cpus()
         workers = max(1, min(len(plans), cpu_workers))
         # Concurrent members each own a decoded staging tree. Limit that
         # concurrency on scratch-constrained hosts without restricting the

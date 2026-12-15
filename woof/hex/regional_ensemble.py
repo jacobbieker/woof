@@ -690,10 +690,8 @@ def prep_jobs(requested: Any, todo: int, host_bytes: int = PREP_HOST_BYTES) -> i
         if jobs < 1:
             raise RegionalEnsembleRefusal("--init-jobs is a positive integer or auto")
         return min(jobs, max(1, todo))
-    try:
-        cores = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cores = os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    cores = affinity_cpus()
     jobs = max(1, min(todo, cores // 4))
     available = _available_host_bytes()
     if available is not None:

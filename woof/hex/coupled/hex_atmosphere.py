@@ -845,6 +845,9 @@ class MpasOceanCoupled:
             d = self._tables.diag
             for live, value in zip((d.budg_dataL, d.budg_dataG, d.budg_ns), saved["seq_diag"]):
                 live[...] = cp.asarray(value)
+        if self._started and self._pending_restore is None:
+            # a restore into a running run: its books file holds the restored windows, as at a start
+            self._reset_books_file()
 
     def receipt(self) -> dict:
         from .hybrid_ocean import HYBRID_NAME

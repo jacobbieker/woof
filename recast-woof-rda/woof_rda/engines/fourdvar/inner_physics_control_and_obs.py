@@ -22,6 +22,7 @@ from .global_vr_support import (
     spans_dateline_or_high_lat,
 )
 from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry
+from woof_rda.engines import ordered_scatter as _ordered_scatter
 from woof_rda.engines.fast.multi_radar_obs_gpu import huber_loss_and_grad
 from .obs_and_b_gpu import ControlConfig
 from .synoptic_control import SynopticPlusConvControlTransform
@@ -104,10 +105,10 @@ class Surface2DCoarseB:
         if self._spherical_b is not None:
             return self._spherical_b.adj(adj_nC)
         cf = cp.zeros((self.coarse_size,), dtype=cp.float32)
-        cp.add.at(cf, self.idx00, adj_nC * self.w00)
-        cp.add.at(cf, self.idx01, adj_nC * self.w01)
-        cp.add.at(cf, self.idx10, adj_nC * self.w10)
-        cp.add.at(cf, self.idx11, adj_nC * self.w11)
+        _ordered_scatter.add_at(cf, self.idx00, adj_nC * self.w00)
+        _ordered_scatter.add_at(cf, self.idx01, adj_nC * self.w01)
+        _ordered_scatter.add_at(cf, self.idx10, adj_nC * self.w10)
+        _ordered_scatter.add_at(cf, self.idx11, adj_nC * self.w11)
         return (self.Gy.T @ cf.reshape(self.ny, self.nx) @ self.Gx).ravel()
 
 
@@ -254,10 +255,10 @@ def eval_mo_surface_obs_and_cotangent(
     a_q2m = cp.zeros((nC,), dtype=cp.float32)
     a_u10 = cp.zeros((nC,), dtype=cp.float32)
     a_v10 = cp.zeros((nC,), dtype=cp.float32)
-    cp.add.at(a_t2m, ci, gt)
-    cp.add.at(a_q2m, ci, gq)
-    cp.add.at(a_u10, ci, gu)
-    cp.add.at(a_v10, ci, gv)
+    _ordered_scatter.add_at(a_t2m, ci, gt)
+    _ordered_scatter.add_at(a_q2m, ci, gq)
+    _ordered_scatter.add_at(a_u10, ci, gu)
+    _ordered_scatter.add_at(a_v10, ci, gv)
 
     model.diagnose_surface_2m10m_adjoint(cache, a_t2m, a_q2m, a_u10, a_v10, cot_pad)
     return float(jt + jq + ju + jv)

@@ -236,7 +236,8 @@ def _donor(*, table, row, cycle, area, out, force):
         return import_module(owner).acquire(row=row, cycle=cycle, area=area, out=out,
                                             force=force, policy=policy)
     selected = resolve_donor_policy(row, cycle)
-    workers = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    from woof.hex.cpu_budget import affinity_cpus
+    workers = affinity_cpus()
     os.environ.setdefault("GPUWM_RW_ZARR_WORKERS", str(workers))
     analysis = out / "analysis"
     # The default donor is the whole globe: a full 360-degree band.  Named
@@ -849,7 +850,8 @@ def verify_handoff(hints, handoff, *, out):
             if (int(frame.getncattr("earth2_member")) != member or
                     int(frame.getncattr("earth2_generation_seed")) != item.get("seed", fetched["runner"]["seed"])):
                 raise MemberIdentityRefusal("Generated frame's member attribute differs: " + item["path"])
-    workers = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else os.cpu_count()
+    from woof.hex.cpu_budget import affinity_cpus
+    workers = affinity_cpus()
     with ThreadPoolExecutor(max_workers=workers) as pool:
         files = list(pool.map(check, expected))
     receipt = {"schema": "arwen.forcing-member.v1", "source": source, "member": str(member),

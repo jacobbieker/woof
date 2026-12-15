@@ -52,10 +52,8 @@ def process_count(n_rows: int) -> int:
         if workers < 1:
             raise ValueError(f"{ENVIRONMENT} must be a positive integer, got {declared!r}")
     else:
-        try:
-            workers = len(os.sched_getaffinity(0))
-        except AttributeError:
-            workers = os.cpu_count() or 1
+        from woof.hex.cpu_budget import affinity_cpus
+        workers = affinity_cpus()
     return max(1, min(workers, int(n_rows) // MIN_ROWS_PER_PROCESS))
 
 

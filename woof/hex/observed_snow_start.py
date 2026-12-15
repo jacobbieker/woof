@@ -165,5 +165,63 @@ def overlay_snow(*, lat_deg, lon_deg, spacing_m, land, snow, snowh, snowc, valid
     return snow, snowh, snowc, {"choice": "snodas", "analysis": "none: " + "; ".join(reasons)}
 
 
-__all__ = ["CHOICES", "ENV", "cell_spacing_m", "overlay_snow", "parse_start_time",
-           "resolve_choice"]
+#: ``--snow-cover`` values (woof/ingest/snow_cover.py); the first is the default.
+COVER_CHOICES = ("off", "ims")
+COVER_ENV = "WOOF_HEX_SNOW_COVER"
+
+
+def resolve_cover_choice(explicit: str | None) -> tuple[str, str]:
+    from woof.ingest.snow_cover import choice
+
+    return choice(explicit, env=COVER_ENV, flag="--snow-cover")
+
+
+def overlay_cover(*, lat_deg, lon_deg, spacing_m, land, snow, snowh, snowc, valid_time: datetime,
+                  chosen_by: str = "--snow-cover", cache_root=None, opener=None):
+    """The IMS snow-cover correction (woof/ingest/snow_cover.py) on a mesh's land cells.
+
+    Runs before :func:`overlay_snow`, so where SNODAS covers, its pack replaces this one.
+    Returns ``(snow, snowh, snowc, receipt)``; the inputs themselves when nothing changed.
+    """
+
+    from woof.ingest import snow_cover as sc
+
+    lat = np.asarray(lat_deg, dtype=np.float64)
+    lon = ((np.asarray(lon_deg, dtype=np.float64) + 180.0) % 360.0) - 180.0
+    land = np.asarray(land, dtype=bool)
+    spacing = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), lat.shape)
+    candidate = land & (lat > 0.0)
+    if not candidate.any():
+        return snow, snowh, snowc, {"choice": "ims", "chosen_by": chosen_by,
+                                    "analysis": "none: no land cell in the Northern Hemisphere (IMS)"}
+    where = np.flatnonzero(candidate)
+    cover, seen, identity = sc.observe(valid_time, lat[where], lon[where], spacing[where],
+                                       cache_root=cache_root, opener=opener)
+    if cover is None:
+        _note(f"snow cover: {identity}; the init's snow stays", warning=True)
+        return snow, snowh, snowc, {"choice": "ims", "chosen_by": chosen_by, "analysis": f"none: {identity}"}
+    before_snow = np.asarray(snow, dtype=np.float64)[where]
+    new_snow, new_depth, raised, removed = sc.correct(
+        before_snow, np.asarray(snowh, dtype=np.float64)[where], cover, seen)
+    # Only cells the rule changed take the init's cap again (a raised pack keeps a forcing pack's
+    # water); every other cell is left exactly as the init wrote it.
+    over = (raised | removed) & (new_snow > SNOW_WATER_CAP_KG_M2)
+    new_depth = np.where(over, new_depth * SNOW_WATER_CAP_KG_M2 / np.where(over, new_snow, 1.0), new_depth)
+    new_snow = np.minimum(new_snow, SNOW_WATER_CAP_KG_M2)
+    out_snow, out_snowh, out_snowc = (np.array(a, copy=True) for a in (snow, snowh, snowc))
+    out_snow[where] = new_snow
+    out_snowh[where] = new_depth
+    changed = where[raised | removed]
+    out_snowc[changed] = (out_snow[changed] >= SNOW_COVER_THRESHOLD_KG_M2).astype(out_snowc.dtype)
+    receipt = {"choice": "ims", **sc.counts_receipt(identity, int(land.sum()), seen, raised, removed,
+                                                     before_snow, new_snow, chosen_by)}
+    receipt["footprint_spacing_m"] = {"min": round(float(spacing[where].min()), 1),
+                                      "max": round(float(spacing[where].max()), 1)}
+    _note(f"IMS snow cover {identity['analysis_valid_time']} on {receipt['land_cells_seen']} of "
+          f"{int(land.sum())} land cell(s): {receipt['cells_raised_to_min_depth']} raised, "
+          f"{receipt['cells_snow_removed']} cleared")
+    return out_snow, out_snowh, out_snowc, receipt
+
+
+__all__ = ["CHOICES", "COVER_CHOICES", "COVER_ENV", "ENV", "cell_spacing_m", "overlay_cover",
+           "overlay_snow", "parse_start_time", "resolve_choice", "resolve_cover_choice"]

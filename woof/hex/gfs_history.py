@@ -682,10 +682,8 @@ def frame_rows_sliced(arrays: Mapping[str, np.ndarray], zgrid: np.ndarray | None
 
 
 def _row_workers() -> int:
-    try:
-        return max(1, min(16, len(os.sched_getaffinity(0))))
-    except (AttributeError, OSError):
-        return max(1, min(16, os.cpu_count() or 1))
+    from woof.hex.cpu_budget import affinity_cpus
+    return max(1, min(16, affinity_cpus()))
 
 
 def write_frame(path: Path, *, step_rows: Mapping[str, np.ndarray], arrays: Mapping[str, Any],

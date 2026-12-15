@@ -849,14 +849,20 @@ def build_init_file(*, mesh_path, bathymetry: Bathymetry, analysis: Analysis, ou
 # ---------------------------------------------------------------- the coupled ocean (X1)
 
 
-def coupled_keep_mask(*, cells_on_cell, n_edges_on_cell, landmask, xice) -> np.ndarray:
+def coupled_keep_mask(*, cells_on_cell, n_edges_on_cell, landmask, xice, keep_sea_ice: bool = False) -> np.ndarray:
     """The atmosphere cells the coupled ocean takes (X1): the atmosphere's ice-free water (``landmask == 0``
     and ``xice == 0``: the coupled mode has no sea ice until X3) connected to its main body
     (:func:`ocean_cell_mask`, the ice counted as land). The ice goes out before the connectivity, so no kept
     cell is a pocket cut off by ice: such a cell would have no ocean neighbour, and v8.4.2's topography
     smoothing would leave it one level deep, which its advection refuses. Every other cell stays the
-    atmosphere's alone, its surface as before."""
+    atmosphere's alone, its surface as before.
+
+    ``keep_sea_ice`` (X3, opt-in: the coupled run carries the sea ice): the iced water is the ocean's too,
+    under the coupled sea ice (:mod:`woof.hex.coupled.seaice_start`); the mask is then the water connected to
+    the main body, ice or not."""
     iced = np.asarray(xice, dtype=np.float64).reshape(-1) != 0.0
+    if keep_sea_ice:
+        iced = np.zeros_like(iced)
     land = np.where(iced, 1, np.asarray(landmask).reshape(-1))
     keep = ocean_cell_mask(cells_on_cell=cells_on_cell, n_edges_on_cell=n_edges_on_cell, landmask=land)
     return np.asarray(keep, dtype=bool) & ~iced
@@ -890,7 +896,7 @@ def runoff_variables(*, mesh: dict, cell_to_old, landmask, init_path, sphere_rad
 
 def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, analysis: Analysis,
                         start_time: str | None = None, options: InitOptions | None = None,
-                        name: str | None = None) -> dict:
+                        name: str | None = None, keep_sea_ice: bool = False) -> dict:
     """The ocean ``--ocean-mode mpas-ocean`` runs under the hex atmosphere: the atmosphere's mesh
     ``atm_grid`` culled to :func:`coupled_keep_mask` (from ``atm_init``'s ``landmask`` and ``xice``) by
     :mod:`.cull_v842` (MpasCellCuller.x word for word), then :func:`build_init_file` on it, then the cell
@@ -919,7 +925,7 @@ def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, 
     water = ocean_cell_mask(cells_on_cell=mesh["cellsOnCell"], n_edges_on_cell=mesh["nEdgesOnCell"],
                             landmask=landmask)
     keep = coupled_keep_mask(cells_on_cell=mesh["cellsOnCell"], n_edges_on_cell=mesh["nEdgesOnCell"],
-                             landmask=landmask, xice=xice)
+                             landmask=landmask, xice=xice, keep_sea_ice=keep_sea_ice)
     culled = cull_v842.cull_mesh(mesh, (~keep).astype(np.int32), attributes=attributes)
     mesh_path = out_dir / f"{name}.ocean_mesh.nc"
     init_path = out_dir / f"{name}.ocean.init.nc"
@@ -975,6 +981,8 @@ def main(argv=None) -> int:
     ap.add_argument("--ssh", choices=SSH_CHOICES, default="zero")
     ap.add_argument("--velocity", choices=VELOCITY_CHOICES, default="rest")
     ap.add_argument("--vertical-grid", default="60layerPHC")
+    ap.add_argument("--keep-sea-ice", action="store_true",
+                    help="keep the iced water in the ocean (X3: for a coupled run with sea ice)")
     a = ap.parse_args(argv)
     cache = _cache_dir(a.cache)
     bathy = Path(a.bathymetry) if a.bathymetry else cache / "etopo" / "etopo2022_60s_surface.npz"
@@ -987,7 +995,7 @@ def main(argv=None) -> int:
         analysis = found[-1]
     report = build_coupled_ocean(atm_grid=a.atm_grid, atm_init=a.atm_init, out_dir=a.out_dir,
                                  bathymetry=load_bathymetry(bathy), analysis=load_analysis(analysis),
-                                 start_time=a.start_time, name=a.name,
+                                 start_time=a.start_time, name=a.name, keep_sea_ice=a.keep_sea_ice,
                                  options=InitOptions(vertical_grid=a.vertical_grid, ssh=a.ssh, velocity=a.velocity))
     print(json.dumps(report, indent=1, sort_keys=True, default=str))
     return 0

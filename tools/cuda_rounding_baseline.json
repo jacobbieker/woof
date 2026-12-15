@@ -5935,7 +5935,7 @@
    },
    {
     "file": "woof/backend/host/loader.py",
-    "sha256": "5bffa5a1d1c0eafe43481bc41a2d8f7923d70b71753f90cb1e8a06aac635413a"
+    "sha256": "c380982b15312abee52e0a8cc71c49882c82c568201aa2fcdd1ae753216ec7ed"
    },
    {
     "file": "woof/backend/hostfacade/__init__.py",
@@ -6251,7 +6251,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "396db5c8d0339a5e98c615ca1b258e37e01d725321ee86c7713a173cb64a7a55"
+    "sha256": "e8a2184b58ee3b003bd1307e23d45894d859e5cdd2d4ff874d6f6d51c5058930"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -6699,7 +6699,7 @@
    },
    {
     "file": "woof/ocean/seaice/__init__.py",
-    "sha256": "8c7430e67410381f1cdbfd1231adf3737fb635c1b4c9b3d38f507fca94baf705"
+    "sha256": "c44f81f3918b6003bb8dc04086b4910a487ecf62535b2f78132623e7414f0ab1"
    },
    {
     "file": "woof/ocean/tc_diagnostics.py",

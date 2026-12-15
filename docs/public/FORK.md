@@ -1049,8 +1049,15 @@ so do word gates. Receipts record it under `determinism`
   pairwise words under the switch.
 - Metal facade float64 `linalg.norm` (whole array, 2-norm): the device sum
   by default, NumPy's host norm under the switch.
-- WOOF-RDA fast engine 3-D observation adjoint: atomic adds by default,
-  a serial loop's order under the switch.
+- WOOF-RDA fast engine 3-D observation adjoint and surface-station
+  adjoint: atomic adds by default, a serial loop's order under the switch.
+- WOOF-RDA 4dvar (single card) scatter-adds: the control transform's
+  adjoint (cell-to-edge wind transpose, synoptic and surface coarse-grid
+  transposes) and the observation operators' `cp.add.at` (ABI/FCI water
+  vapour, GLM/LI, surface, radar cloud) add atomically by default, in a
+  serial loop's order under the switch, so two runs write byte-identical
+  `an_*.nc`. The multi-card driver's adjoints and the PBL edge-momentum
+  adjoint of the coefficients (frozen by default) are not covered.
 
 ## WRF physics and the WRF reference
 
@@ -2447,7 +2454,22 @@ and ported to the device.
 - **Restarts.** A restart within a window continues word for word,
   including E3SM's budget tables (fixed in X3-c: a restore before the
   run's first step used to leave those tables empty).
-- Limits: no sea ice yet (iced cells stay the atmosphere's; X3).
+- **Sea ice start (X3-a, step 1).** `global_init_v842 --keep-sea-ice`
+  keeps the iced water in the ocean. MPAS-Seaice v8.4.2 then starts on
+  the ocean's own mesh (`woof.hex.coupled.seaice_start`). The steps are
+  `seaice_init_mesh` (ported), v8.4.2's column init, and WOOF's named
+  initial condition:
+  - area from the atmosphere's `xice`;
+  - thickness from `icedepth`, else 1 m north and 0.5 m south; the
+    thickness source is pluggable;
+  - snow from `snowh`;
+  - one thickness category per cell, with v8.4.2's own temperature and
+    salinity profiles.
+
+  The sea ice runs BL99 thermodynamics without melt ponds, because the
+  mushy layer and the ponds are not ported. It is not yet coupled to the
+  run.
+- Limits: no coupled sea ice yet (iced cells stay the atmosphere's; X3).
   Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
@@ -3317,7 +3339,7 @@ stays on `woof go`'s fetch route (including `--prepare-only`); upstream
 sends any `[case_data]` table to the declared-inputs route, where a GFS
 download cannot run. A table with any other key routes as upstream's does.
 
-### Observed snow and sea ice at the start (opt-in on hex)
+### Observed snow and sea ice at the start (opt-in)
 
 On the WRF route the SNODAS snow analysis already replaces the forcing's
 snow water and depth over CONUS for every land model, by default
@@ -3333,6 +3355,43 @@ variable-resolution meshes average over each cell's width. The init's
 receipt's `observed_snow` block names the analysis file, its time and its
 licence. The default (off) leaves the init byte-identical. SNODAS is NOAA
 NOHRSC data (public domain, NSIDC G02158) and covers CONUS only.
+
+Outside CONUS there is an opt-in correction from the IMS snow-cover map:
+`WOOF_SNOW_COVER=ims` on the WRF route, or `woof hex init --snow-cover ims`
+(`WOOF_HEX_SNOW_COVER`) on hex (`woof/ingest/snow_cover.py`). It reads the
+same IMS 1 km and 4 km files and the same Rust sampler as the lake-ice
+start, and applies NCEP's `snow2mdl` rule. Where at least half of a land
+cell's footprint is snow-covered, a pack shallower than 0.05 m is raised to
+0.05 m and 10 kg m-2, using the start's 5:1 depth rule. Where less than half
+is snow-covered, the forcing's pack is removed. It runs before SNODAS, so
+SNODAS still decides inside CONUS. IMS maps the Northern Hemisphere only
+and is a US Government work (NSIDC G02156). The receipt's `snow_cover`
+block records the file, its digest and the counts.
+
+Observed sea ice at the start is opt-in on both routes, through one reader
+(`woof/ingest/sea_ice_obs.py`, rows in
+`woof/data/surface_obs/sea-ice-sources.v1.toml`):
+
+- **Concentration.** `osisaf` reads the EUMETSAT OSI SAF OSI-401 10 km
+  analysis (CC BY 4.0, with attribution). `nsidc` reads the NOAA/NSIDC
+  25 km climate data record (G02202 v6, then the near-real-time G10016 v4).
+  Both are polar stereographic and use the ellipsoid declared in the file.
+  Each cell takes the mean over its own footprint; when an analysis is
+  missing, the start uses up to 3 earlier days, then keeps the forcing's ice.
+- **WRF route.** `WOOF_SEA_ICE_ANALYSIS=osisaf|nsidc` writes the fraction
+  into SEAICE/XICE on open-sea cells only (lakes keep their own ice). A
+  newly iced cell has its skin temperature capped at 271.4 K. The fraction
+  is then rounded at 0.5, or kept fractional under `fractional_seaice = 1`.
+- **Hex.** `woof hex init --sea-ice-analysis osisaf|nsidc`
+  (`WOOF_HEX_SEA_ICE_ANALYSIS`) rewrites the SEAICE records of a copy of
+  the WPS intermediate before the init reads it; the forcing's own land is
+  left alone. Use `--frac-seaice yes` to keep the fraction.
+- **Thickness.** `WOOF_SEA_ICE_THICKNESS=hemisphere` starts woof's
+  prognostic ice at 1 m in the Arctic and 0.5 m in the Antarctic, in place
+  of the constant initial thickness. A start that carries its own thickness
+  keeps it.
+- **Receipts.** Each opt-in records the analysis files, digests, licence and
+  counts. CS2SMOS and PIOMAS thickness are not used.
 
 ### Applied tooling
 

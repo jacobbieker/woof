@@ -653,10 +653,8 @@ def _workers() -> int:
     COMPILE_WORKER_BYTES per worker within COMPILE_MEMORY_SHARE of the
     available memory.  ``WOOF_KERNEL_PLAN_WORKERS`` overrides the memory cap.
     """
-    try:
-        cores = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        cores = os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    cores = affinity_cpus()
     # A container's CPU quota does not show in affinity (woof.hex.cpu_budget: a box listing 256 CPUs whose
     # quota granted 61): without it the pool spawned one compiler process per LISTED core, each importing the
     # compiler, on the few cores the quota allowed.  Compiles are independent, so the count changes nothing
