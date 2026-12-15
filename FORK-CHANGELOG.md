@@ -130,9 +130,11 @@ releases and is kept as upstream wrote it.
     runners.
   - **`backend = "auto"`.** Under CUDA without PyTorch it now runs an `mlp-npz` artefact on CuPy instead of
     failing; the receipt names the runner.
-  - **Results.** The hex RRTMG pair passes every held-out and drift gate. The WRF pair passes the drift gates
-    but fails some held-out gates. The WRF radiation stage is 3.4x faster on CUDA and 8.4x on Metal. No
-    weights ship (docs/nn-physics.md).
+  - **Results.** The hex RRTMG pair (`models/nn/rrtmg-hex-l55`, with `substitute.toml`; in the repository,
+    not the wheel) passes every held-out and drift gate. The WRF seat is experimental: a
+    WRF pair passed the drift gates and ran the radiation stage 3.4x faster on CUDA and 8.4x on Metal, but
+    it fails some held-out gates. It does not ship, and passing those gates is future work
+    (docs/nn-physics.md).
 
 - Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,
   ensemble=, hybrid=)` and `woof var --4dvar` with `--ensemble-member` or `--ep-dir` take one ensemble at the

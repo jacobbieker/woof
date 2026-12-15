@@ -430,7 +430,8 @@ def test_wrf_call_tap_records_the_scheme_and_changes_nothing(tmp_path, monkeypat
     atmosphere.update(qc=None, qi=None, qs=None)
     fields = {k: rng.random((NY, NX), dtype=np.float32) for k in ("tsk", "albedo", "emiss", "xland")}
     seat._wrf_cloud = "clear"
-    two = lambda: rng.random((NY, NX), dtype=np.float32)
+    def two():
+        return rng.random((NY, NX), dtype=np.float32)
     result = RadiationResult(rthratenlw=rng.random((NZ, NY, NX), dtype=np.float32),
                              rthratensw=rng.random((NZ, NY, NX), dtype=np.float32), swdown=two(), glw=two(),
                              gsw=two(), olr=two())
@@ -510,3 +511,20 @@ def test_incident_scaled_shortwave(tmp_path):
     (lw / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(launch.NNConfigError, match="sw_scale"):
         substitute.ColumnEmulator(lw, "lw", _settings())
+
+
+@pytest.mark.parametrize("mode", ["substitute", "tap"])
+def test_wrf_stand_in_says_it_is_experimental(monkeypatch, capsys, mode):
+    from woof.nn import substitute
+
+    class Seat:
+        def __init__(self, settings, route):
+            pass
+
+        def attach_wrf(self, state, cfg):
+            pass
+
+    monkeypatch.setattr(substitute, "_seat_class", lambda settings: Seat)
+    substitute.attach_wrf(SimpleNamespace(), None, SimpleNamespace(mode=mode))
+    said = substitute.WRF_SUBSTITUTE_EXPERIMENTAL in capsys.readouterr().err
+    assert said == (mode == "substitute")

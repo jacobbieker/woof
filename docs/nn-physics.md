@@ -769,8 +769,17 @@ slot's own controls, or WRF `radconst` at the call's julian day on the WRF route
 ### RRTMG stand-ins: gates and results (December 2026)
 
 Two artefact families were trained with `tools/rad_emulator.py` from radiation call taps, 24 h GFS-initialised
-forecasts. No weights ship in the wheel or the repository. The taps and artefacts stay on scratch storage, and
-the training data are woof's own RRTMG output on GFS (public domain).
+forecasts. The training data are woof's own RRTMG output on GFS (public domain).
+
+The hex pair is in the repository at `models/nn/rrtmg-hex-l55` (`sw`, `lw`, and `substitute.toml`), but not
+in the wheel. To use it:
+
+```bash
+woof hex forecast ... --nn models/nn/rrtmg-hex-l55/substitute.toml
+```
+
+It is for 55-level meshes on MPAS suites with RRTMG and no aerosol-aware shortwave (`mesoscale_reference`,
+`convection_permitting`). The taps and the WRF artefacts are not in the repository.
 
 | family | layers | training taps | held out |
 |---|---|---|---|
@@ -814,13 +823,24 @@ results below had 0 such columns.
 
 swdnt, swdntc, lwdnt and lwdntc pass on both families; the incident flux is exact.
 
-The hex pair passes every gate. The WRF pair fails some held-out gates, so it is a research artefact. Two
-things stand out:
+The hex pair passes every gate. The WRF pair fails some held-out gates and does not ship.
+
+**WRF status (future work).** The WRF seat stays experimental. It takes an artefact pair only by path and
+never selects one by default. Two things stand out in the WRF failures:
 - clear-sky shortwave errors are mostly in cloudy columns;
 - the surface longwave fluxes are biased low over the held-out cases.
 
 More training cases helped the longwave heating (RMSE 0.58 to 0.35 K/day). They did not help the WRF
-shortwave: the 13-case shortwave scored worse than the 6-case one, and is not used.
+shortwave: the 13-case shortwave scored worse than the 6-case one.
+
+The next WRF training attempt should change three things:
+- **Sampling.** Balance the albedo and snow regimes, and sample columns per call stratified by surface
+  albedo, cloud cover and coszen, not uniformly. The held-out upward fluxes over snow and high terrain carry
+  most of the shortwave bias.
+- **Network.** Use a wider network, or separate heads for the clear-sky and cloudy outputs, so the clear-sky
+  fluxes stop depending on cloud.
+- **Loss.** Add a per-layer bias penalty, so the lowest layers' heating (the worst level bias) and the surface
+  fluxes are weighted more.
 
 **Forecast drift.** Each row compares a substitute run with the plain run of the same case over 24 h. Gates
 were fixed before any substitute run (`DRIFT_GATES`):
