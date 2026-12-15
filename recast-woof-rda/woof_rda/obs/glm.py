@@ -117,9 +117,12 @@ def _decode(arr: Any, raw: np.ndarray) -> np.ndarray:
     attrs = dict(getattr(arr, "attrs", {}) or {})
     a = np.asarray(raw)
     fill = attrs.get("_FillValue")
-    bad = (a == fill) if (a.dtype.kind in "iu" and isinstance(fill, (int, np.integer))) else np.zeros(a.shape, bool)
-    if str(attrs.get("_Unsigned", "")).lower() == "true" and a.dtype.kind == "i":
-        a = a.view(a.dtype.str.replace("i", "u"))
+    unsigned = str(attrs.get("_Unsigned", "")).lower() == "true" and a.dtype.kind == "i"
+    u = a.view(a.dtype.str.replace("i", "u")) if unsigned else a
+    bad = np.zeros(a.shape, bool)
+    if a.dtype.kind in "iu" and isinstance(fill, (int, float, np.integer, np.floating)) and float(fill).is_integer():
+        bad = (a == int(fill)) | (u == int(fill))        # the fill as stored (-1) or as its unsigned value (65535)
+    a = u
     out = a.astype(np.float64) * float(attrs.get("scale_factor", 1.0)) + float(attrs.get("add_offset", 0.0))
     out[bad] = np.nan
     return out
@@ -155,6 +158,8 @@ def _groups_for(root_group: Any, t_start: dt.datetime, t_end: dt.datetime) -> Li
         if not name.startswith(GLM_GROUP_PREFIX):
             continue
         written = dict(g.attrs).get("partitions_written")
+        if isinstance(written, str):
+            written = [written]
         if written is None or want & {str(p).split("#")[0] for p in written}:
             out.append(g)
     return out
@@ -212,6 +217,10 @@ def read_glm_flashes(t_start: dt.datetime, t_end: dt.datetime, bounds_wesn: Tupl
     res: Dict[str, Any] = {k: (np.concatenate(v) if v else np.zeros(0)) for k, v in out.items()}
     order = np.lexsort((res["lon"], res["lat"], res["time"]))     # deterministic whatever the group order
     res = {k: v[order] for k, v in res.items()}
+    if len(res["time"]) > 1:            # a partition rewritten into a second group must not count its flashes twice
+        keep = np.ones(len(res["time"]), bool)
+        keep[1:] = ((np.diff(res["time"]) != 0) | (np.diff(res["lat"]) != 0) | (np.diff(res["lon"]) != 0))
+        res = {k: v[keep] for k, v in res.items()}
     res["n_files"] = n_files
     return res
 

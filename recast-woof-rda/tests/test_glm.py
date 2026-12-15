@@ -98,6 +98,8 @@ def test_decode_reads_unsigned_scaled_and_fill():
     off = glm._decode(_Arr([], scale_factor=T_SCALE, add_offset=-5.0, _Unsigned="true"), _raw_offset([-3.0, 19.5]))
     assert off == pytest.approx([-3.0, 19.5], abs=T_SCALE)
     assert glm._area_km2(_Arr([], units="km2"), np.array([5.0]))[0] == 5.0
+    for fill in (65535, -1.0):           # a fill stored as its unsigned value or as a float is masked too
+        assert np.isnan(glm._decode(_Arr([], _Unsigned="true", _FillValue=fill), np.array([-1], np.int16))[0])
     with pytest.raises(MissingDataError, match="units"):
         glm._area_km2(_Arr([], units="pixels"), np.array([5.0]))
 
@@ -117,6 +119,10 @@ def test_read_glm_flashes_selects_window_box_and_quality():
     f = glm.read_glm_flashes(dt.datetime(2026, 12, 11, 0, 0, tzinfo=UTC), dt.datetime(2026, 12, 11, 1, 0, tzinfo=UTC),
                              BOX, [g])
     assert f["n_files"] == 0 and len(f["time"]) == 0
+    # the same flashes in two groups (a rewritten partition) count once
+    f = glm.read_glm_flashes(dt.datetime(2026, 12, 10, 17, 0, tzinfo=UTC), dt.datetime(2026, 12, 10, 18, 0,
+                                                                                     tzinfo=UTC), BOX, [g, g])
+    assert f["n_files"] == 8 and len(f["time"]) == 3
 
 
 def test_read_glm_flashes_across_the_dateline():
@@ -139,9 +145,10 @@ def test_groups_follow_the_partitions_written():
     root = _Root({"glm_lcfa": _Group({}, {"partitions_written": ["2026-12-10T12#1"]}),
                   "glm_lcfa_15012025": _Group({}, {"partitions_written": ["2025-01-15T12"]}),
                   "glm_lcfa_x": _Group({}),                   # says nothing: read
+                  "glm_lcfa_y": _Group({}, {"partitions_written": "2026-12-10T18"}),   # one string
                   "dmw_f_c14": _Group({}, {"partitions_written": ["2026-12-10T12"]})})
     got = glm._groups_for(root, t_a, t_b)
-    assert len(got) == 2 and root._g["glm_lcfa"] in got and root._g["glm_lcfa_x"] in got
+    assert len(got) == 3 and root._g["glm_lcfa"] in got and root._g["glm_lcfa_x"] in got
 
 
 def _first(spec):
