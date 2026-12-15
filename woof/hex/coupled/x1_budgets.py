@@ -1,0 +1,205 @@
+"""Per-window books for ``--ocean-mode mpas-ocean`` (X1), opt-in: the X1 checks and E3SM's budget tables.
+
+A thin layer over :mod:`woof.hex.coupled.seq_diag_e3sm` (every sum there is
+fixed-order double-double on the device, the same words on CUDA, Metal and
+the host). Each coupling window is held to:
+
+- the exchange is word for word (:func:`.seq_diag_e3sm.check_exchange`): the
+  atmosphere's window-mean export on its own cells, gathered through the copy
+  mapper, is x2o's column cell for cell, and their area integrals are equal;
+  and the ocean's forcing pool holds that column after its import
+  (:func:`forcing_mismatches`);
+- heat (:func:`.seq_diag_e3sm.check_ocean_window`): the change of
+  ``rho_sw cp_sw sum(A T h)`` equals the imported heat
+  (:func:`.seq_diag_e3sm.x2o_window_imports`) plus the heat MPAS-Ocean
+  attaches to the water it takes in (``water_heat``) plus the absorbed
+  shortwave that leaves below the bottom (``other_heat``, minus), both from
+  :meth:`.hybrid_ocean.HybridOcean.track_heat_terms`;
+- volume: the change of ``sum(A h)`` equals the imported water over
+  ``rho_sw``; salt: ``sum(A S h)`` does not change (relative to the content).
+
+The gate (:func:`check`): heat and volume within :data:`TOLERANCE` (1e-12)
+relative to the window's change, salt within 1e-12 relative to the content.
+Where the change-relative bound is out of reach of the ocean's own r8 rounding
+(a window whose change is tiny next to the content it is the difference of),
+a window passes only if its error relative to the content is within
+:data:`CONTENT_TOLERANCE`, and the book says so (``gate: content``); both
+numbers are always in the book.
+
+:class:`BudgetTables` runs E3SM v3.2.0's ``seq_diag_mct`` (ocean, atmosphere,
+sea ice) once per window in ``cime_comp_mod``'s order and returns the coupler
+log's tables (written into the books).
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from . import seq_diag_e3sm as sd
+
+#: the books' tolerance relative to a window's change (heat, volume) or to the content (salt)
+TOLERANCE = sd.CONSERVATION_RTOL
+#: relative to the content, for a window whose change-relative error is past :data:`TOLERANCE`: a few
+#: units of r8 rounding of the content (the ocean model rounds each ``T h`` word at 1.1e-16 of itself)
+CONTENT_TOLERANCE = 1.0e-15
+#: the atmosphere's received fluxes seq_diag_atm_mct reads (E3SM's x2a names)
+X2A_FIELDS = ("Faxx_lwup", "Faxx_lat", "Faxx_sen", "Faxx_evap", "Faoo_h2otemp")
+#: the ocean's forcing arrays and the x2o column each holds after the import
+IMPORTED = (("shortWaveHeatFlux", "Foxx_swnet"), ("latentHeatFlux", "Foxx_lat"), ("sensibleHeatFlux", "Foxx_sen"),
+            ("longWaveHeatFluxUp", "Foxx_lwup"), ("longWaveHeatFluxDown", "Faxa_lwdn"),
+            ("evaporationFlux", "Foxx_evap"), ("rainFlux", "Faxa_rain"), ("windStressZonal", "Foxx_taux"),
+            ("windStressMeridional", "Foxx_tauy"), ("atmosphericPressure", "Sa_pslv"))
+
+
+def _geometry(ocean):
+    m = ocean.pools["mesh"]
+    n = int(m["nCellsSolve"])
+    return n, m["areaCell"][:n], m["maxLevelCell"][:n]
+
+
+def window_state(ocean) -> dict:
+    """The ocean's thickness, temperature and salinity on its solve cells, copied (a window's start or end)."""
+    n, _, _ = _geometry(ocean)
+    t = ocean.pools["tracers"]
+    it, isal = int(t["index_temperature"]) - 1, int(t["index_salinity"]) - 1
+    tr = t["activeTracers"]
+    return {"h": ocean.pools["state"]["layerThickness"][:n].copy(), "t": tr[:n, :, it].copy(),
+            "s": tr[:n, :, isal].copy()}
+
+
+def forcing_mismatches(x2o, lists: dict, ocean) -> dict:
+    """The ocean's forcing arrays that do not hold x2o's column after the import (field -> cells). An array
+    the ocean does not hold (None) is a mismatch of every cell: nothing may go unchecked."""
+    import cupy as cp
+    names = list(lists["x2o"])
+    f = ocean.pools["forcing"]
+    n = int(ocean.n_cells_solve)
+    bad = {}
+    for array, xname in IMPORTED:
+        if f.get(array) is None:
+            bad[f"forcing:{array}"] = n
+            continue
+        want = x2o[:, names.index(xname)]
+        if xname == "Foxx_swnet":
+            want = cp.maximum(want, 0.0)
+        differ = int(cp.sum(f[array][:n] != want))
+        if differ:
+            bad[f"forcing:{array}"] = differ
+    return bad
+
+
+def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start: dict, window_s: float) -> dict:
+    """One window's books (plain numbers, JSON-ready). ``atm_export``: x2o field name -> the atmosphere's
+    window mean on its own cells; ``atm_cells``: the copy mapper's ocean -> atmosphere cells; ``start``:
+    :func:`window_state` at the window's start (the ocean must track its heat terms)."""
+    import cupy as cp
+    from woof.hex.mpas_ocean.tend_tracer_v842 import CP_SW
+    n, area, mlc = _geometry(ocean)
+    n_atm = int(next(iter(atm_export.values())).shape[0])
+    # the coupler's domain area on both sides (a copy mapper maps one domain's cells)
+    atm_area = cp.zeros(n_atm, dtype=np.float64)
+    atm_area[cp.asarray(atm_cells)] = area
+    exchange = sd.check_exchange(atm_export, x2o, lists["x2o"], atm_area=atm_area, ocn_area=area,
+                                 atm_cells=atm_cells)
+    forcing = forcing_mismatches(x2o, lists, ocean)
+    heat, water = sd.x2o_window_imports(x2o, lists["x2o"], float(window_s))
+    end = window_state(ocean)
+    rho = float(ocean.configs.get("config_density0", 1026.0))
+    report = sd.check_ocean_window(sd.OceanWindow(
+        seconds=float(window_s), area=area, max_level_cell=mlc, thickness_start=start["h"], thickness_end=end["h"],
+        temperature_start=start["t"], temperature_end=end["t"], salinity_start=start["s"], salinity_end=end["s"],
+        imported_heat=heat, imported_water=water, water_heat=ocean.water_heat, other_heat=ocean.bottom_heat,
+        rho_sw=rho, cp_sw=float(CP_SW)))
+    water_heat = sd.area_integral(ocean.water_heat, area)
+    bottom_heat = sd.area_integral(ocean.bottom_heat, area)
+    return {
+        "exchange_exact": bool(exchange.exact and not forcing and not exchange.missing()),
+        "exchange_words_differ": {k: v for k, v in exchange.words_differ.items() if v},
+        "exchange_rel": max(exchange.rel.values(), default=0.0), "forcing_mismatches": forcing,
+        "exchange_fields": sorted(exchange.atm), "forcing_fields": [array for array, _ in IMPORTED],
+        "heat_content_j": report.heat_content, "dheat_j": report.heat_change,
+        "heat_in_j": report.heat_imported, "heat_imported_j": sd.area_integral(heat, area),
+        "heat_water_j": water_heat, "heat_below_bottom_j": bottom_heat,
+        "heat_rel": report.heat_rel_error, "heat_rel_content": report.heat_rel_to_content,
+        "volume_m3": report.volume, "dvolume_m3": report.volume_change, "volume_in_m3": report.volume_imported,
+        "volume_rel": report.volume_rel_error, "volume_rel_content": report.volume_rel_to_content,
+        "salt": report.salt_content, "dsalt": report.salt_change, "salt_rel_content": report.salt_rel_error,
+    }
+
+
+def gate(book: dict, *, tolerance: float = TOLERANCE, content_tolerance: float = CONTENT_TOLERANCE) -> str:
+    """Which bound the window passes: ``change`` (heat and volume within ``tolerance`` of the change) or
+    ``content`` (past it, but within ``content_tolerance`` of the content); raises when neither holds, when
+    the exchange is not word for word or did not compare every field of
+    :data:`.seq_diag_e3sm.EXCHANGE_FIELDS`, or when salt moved past ``tolerance`` of its content."""
+    if not book["exchange_exact"]:
+        raise AssertionError(f"mpas-ocean books: the exchange is not word for word: "
+                             f"{book['exchange_words_differ']} {book['forcing_mismatches']}")
+    compared = sorted(book.get("exchange_fields", ()))
+    if compared != sorted(sd.EXCHANGE_FIELDS):
+        raise AssertionError(f"mpas-ocean books: the exchange compared {compared}, not the expected "
+                             f"{sorted(sd.EXCHANGE_FIELDS)}")
+    if not abs(book["salt_rel_content"]) <= tolerance:
+        raise AssertionError(f"mpas-ocean books: salt moved {book['salt_rel_content']:.3e} of its content "
+                             f"(bound {tolerance:g})")
+    if all(abs(book[k]) <= tolerance for k in ("heat_rel", "volume_rel")):
+        return "change"
+    for key in ("heat", "volume"):
+        if not (abs(book[f"{key}_rel"]) <= tolerance or abs(book[f"{key}_rel_content"]) <= content_tolerance):
+            raise AssertionError(f"mpas-ocean books: {key} is off by {book[f'{key}_rel']:.3e} of the change and "
+                                 f"{book[f'{key}_rel_content']:.3e} of the content (bounds {tolerance:g}, "
+                                 f"{content_tolerance:g})")
+    return "content"
+
+
+def check(book: dict, **bounds) -> None:
+    """Refuse a window whose books do not close (:func:`gate`); the bound it passed goes into the book."""
+    book["gate"] = gate(book, **bounds)
+
+
+class BudgetTables:
+    """E3SM v3.2.0's coupler budgets (``seq_diag_mct``) over the coupled run, one coupler step per window.
+
+    ``levels``: the print levels (``budget_inst``, ``budget_daily``, ... as :meth:`.SeqDiag.print`'s
+    keywords; default the window's net table and the daily per-component one)."""
+
+    def __init__(self, lists: dict, *, levels: dict | None = None):
+        self.lists = lists
+        self.levels = dict(inst=1, daily=2) if levels is None else dict(levels)
+        self.diag = sd.SeqDiag(samegrid_al=True)
+
+    def _x2a(self, xao, o2x):
+        """The atmosphere's x2a for the budget: under flux path B the atmosphere's own surface fluxes (xao's
+        words, its ocean fraction 1) and the ocean's ``Faoo_h2otemp``."""
+        import cupy as cp
+        xf, of = list(self.lists["xao"]), list(self.lists["o2x"])
+        cols = [xao[:, xf.index(name)] for name in ("Faox_lwup", "Faox_lat", "Faox_sen", "Faox_evap")]
+        return cp.ascontiguousarray(cp.stack(cols + [o2x[:, of.index("Faoo_h2otemp")]], axis=1))
+
+    def window(self, clock, interval, *, a2x, x2o, i2x) -> str:
+        """The window's budgets in ``cime_comp_mod``'s order at ``clock`` ((yr, mon, day, tod), the window's
+        end), from the interval's vectors after the window; returns the print's text."""
+        L, v = self.lists, interval.vector
+        dom = v("dom")
+        common_o = dict(dom=dom, dom_fields=L["dom"], frac=v("fractions_o"), frac_fields=L["fractions_o"])
+        common_i = dict(dom=dom, dom_fields=L["dom"], frac=v("fractions_i"), frac_fields=L["fractions_i"])
+        return self.diag.coupler_step(
+            clock,
+            ocn=dict(**common_o, o2x=v("o2x"), o2x_fields=L["o2x"], x2o=x2o, x2o_fields=L["x2o"],
+                     xao=v("xao"), xao_fields=L["xao"]),
+            ice_x2i=dict(**common_i, x2i=v("x2i"), x2i_fields=L["x2i"]),
+            atm=dict(dom=dom, dom_fields=L["dom"], frac=v("fractions_a"), frac_fields=L["fractions_a"],
+                     a2x=a2x, a2x_fields=L["a2x"], x2a=self._x2a(v("xao"), v("o2x")), x2a_fields=X2A_FIELDS),
+            ice_i2x=dict(**common_i, i2x=i2x, i2x_fields=L["i2x"]),
+            levels=self.levels)
+
+
+def clock_of(time_stamp: str) -> tuple[int, int, int, int]:
+    """'YYYY-MM-DD_hh:mm:ss' -> (yr, mon, day, tod seconds)."""
+    date, time = str(time_stamp).strip().split("_")
+    yr, mon, day = (int(x) for x in date.split("-"))
+    hh, mm, ss = (int(x) for x in time.split(":"))
+    return yr, mon, day, hh * 3600 + mm * 60 + ss
+
+
+__all__ = ["BudgetTables", "CONTENT_TOLERANCE", "IMPORTED", "TOLERANCE", "check", "clock_of", "forcing_mismatches",
+           "gate", "window_books", "window_state", "X2A_FIELDS"]

@@ -21,7 +21,7 @@
 // is the integer converted, then multiplied; Fortran MAX is chosen on the
 // words as an integer select. The sphere's reconstruction calls glibc's
 // cosf/sinf at RKIND 4 (glibc_trig_flt32.cuh) and, behind the opt-in
-// WOOF_GLIBC239_TRIG64, glibc 2.39's cos/sin at RKIND 8.
+// WOOF_GLIBC239_TRIG64, glibc 2.39's cos/sin at RKIND 8; without it the correctly rounded cos/sin.
 //
 // Layout: a(nVertLevels, nCells+1) is a[iCell*nl + k]; tracers (nTracers,
 // nVertLevels, nCells+1) are t[(iCell*nl + k)*nt + i]; vertAleTransportTop
@@ -43,8 +43,9 @@ __device__ __forceinline__ rk ss_max(rk a, rk b) {
 #define SS_COS(x) g239::g239_cos(x)
 #define SS_SIN(x) g239::g239_sin(x)
 #else
-#define SS_COS(x) (x)
-#define SS_SIN(x) (x)
+// corrected mode without the opt-in: the correctly rounded cos/sin (f64cr.cuh, glibc_flt64.cuh)
+#define SS_COS(x) uw_cos(x)
+#define SS_SIN(x) wcr_sin(x)
 #endif
 #else
 typedef float rk;

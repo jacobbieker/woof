@@ -3,9 +3,19 @@
 Grammar (spaces and case ignored)::
 
     SPEC   := ITEM ("," ITEM)*
-    ITEM   := "all" | MEMBER | MEMBER "-" MEMBER | ROWID
+    ITEM   := "all" | MEMBER | MEMBER "-" MEMBER | ROWID | ROW ":" MEMBERS
+    MEMBERS:= "all" | MEMBER | MEMBER "-" MEMBER
     MEMBER := "m" DIGITS | DIGITS | a declared member tag     (m3 = m003 = 3 = 003 = member 3)
+            | "n" DIGITS                                      (generated rows only: the noise id, below)
     ROWID  := id or alias of a deterministic init-sources row whose map holds the region ("rrfs", "hrrr")
+    ROW    := id or alias of another ensemble or generated row ("earth2-aifs-ens:n0333-n0336", "gefs:1-4")
+
+GENERATED ROWS (Earth-2 ML models, ``earth2_init_rows.json``) name a member by its noise id ``n<seed>``, the word the
+WRF side uses (:func:`woof.earth2_members.noise_id`): member ``k`` of the row is seed ``first_seed + k`` of the
+engine's model row (``earth2-models.v1.json``), so ``n0333`` is member 0 of a row whose first seed is 333 and the same
+ML member can be named on both engines.  Their tag is the noise id and their key carries the model
+(``fcn3-n0333``), so members of two generated rows never share a folder.  ``all`` on a generated row (a population of
+1,000 seeds) is refused: name a range.
 
 ``all`` is the start row's declared members (the control first when one is declared, then the perturbed members in
 order). Ranges are inclusive and ascending. The spec's order is kept and each member appears once. A deterministic
@@ -24,6 +34,11 @@ from typing import Any, Iterable
 from .init_sources import InitSourceRefusal, _norm
 
 _MEMBER = re.compile(r"m?(\d+)")
+_NOISE = re.compile(r"n(\d+)")
+#: ``all`` expands a row's declared members; past this many (a generated row declares a population of 1,000 seeds)
+#: the spec must name a range.  THE BREAKAGE THIS PREVENTS (B9 design survey, 2026-12-13): ``--members all`` on an
+#: earth2 row planned a thousand members.
+ALL_LIMIT = 100
 
 
 class MemberSpecRefusal(InitSourceRefusal):
@@ -38,12 +53,31 @@ class MemberRef:
     number: int | None       # GRIB member number; None for a deterministic row
     tag: str                 # "m003" (the row's tag format applied) or the row id for a deterministic row
     lag_hours: int = 0
+    prefix: str | None = None  # a generated row's model ("fcn3"): its noise ids repeat across models
 
     @property
     def key(self) -> str:
-        """The member's folder and record name: ``m003``, ``m003-l06``, ``rrfs``, ``rrfs-l06`` (lower case)."""
-        base = self.tag.lower()
+        """The member's folder and record name: ``m003``, ``m003-l06``, ``rrfs``, ``rrfs-l06``, ``fcn3-n0333``
+        (lower case)."""
+        base = self.tag.lower() if self.prefix is None else f"{self.prefix}-{self.tag}".lower()
         return f"{base}-l{int(self.lag_hours):02d}" if self.lag_hours else base
+
+
+def generated_seed_base(row: dict[str, Any]) -> int | None:
+    """A generated row's first seed (its member 0), from the engine's model row; None for any other row."""
+    model = (row.get("generation") or {}).get("model")
+    if not model or row.get("members") is None:
+        return None
+    from woof.earth2_licensing import model_row
+
+    found = model_row(model)
+    first = ((found or (None, {}))[1].get("members") or {}).get("first_seed")
+    return None if first is None else int(first)
+
+
+def generated_prefix(row: dict[str, Any]) -> str | None:
+    """The key prefix of a generated row's members: its model (``fcn3``, ``aifs-ens``); None for any other row."""
+    return str(row["generation"]["model"]).lower() if generated_seed_base(row) is not None else None
 
 
 def _blocks(row: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -69,6 +103,10 @@ def published_words(row: dict[str, Any]) -> str:
     control, perturbed = _blocks(row)
     if perturbed is None and control is None:
         return "it declares no members"
+    base = generated_seed_base(row)
+    if base is not None:
+        numbers = declared_numbers(row)
+        return f"generated: noise ids {member_tag(row, min(numbers))}..{member_tag(row, max(numbers))}"
     parts = []
     if perturbed is not None:
         first, last = int(perturbed["first"]), int(perturbed["last"])
@@ -87,7 +125,12 @@ def declared_numbers(row: dict[str, Any]) -> list[int]:
 
 
 def member_tag(row: dict[str, Any], number: int) -> str:
-    """NOAA's (or the publisher's) name for member ``number`` of ``row``: ``m003``, ``gep03``, ``gec00``."""
+    """NOAA's (or the publisher's) name for member ``number`` of ``row``: ``m003``, ``gep03``, ``gec00``; a generated
+    row's noise id ``n0333``."""
+    base = generated_seed_base(row)
+    if base is not None:
+        from woof.earth2_members import noise_id
+        return noise_id(base + int(number))
     control, perturbed = _blocks(row)
     if control is not None and int(control["number"]) == int(number):
         return _tag(control, int(number))
@@ -99,6 +142,10 @@ def _number(token: str, row: dict[str, Any]) -> int | None:
     match = _MEMBER.fullmatch(token)
     if match:
         return int(match.group(1))
+    match = _NOISE.fullmatch(token)
+    base = generated_seed_base(row) if match else None
+    if base is not None:
+        return int(match.group(1)) - base if int(match.group(1)) >= base else -1
     for number in declared_numbers(row):
         if member_tag(row, number).lower() == token:
             return number
@@ -167,14 +214,9 @@ def parse_member_spec(spec: str, start_row: dict[str, Any], table: dict[str, Any
     if table is None:
         from .init_sources import load_table
         table = load_table()
-    row_id = start_row["id"]
     shown = str(spec).strip()
-    words = published_words(start_row)
     members: list[MemberRef] = []
     seen: set[str] = set()
-
-    def refuse_member(token: str) -> None:
-        raise MemberSpecRefusal(f"--members '{shown}': '{token}' is not a member of {row_id} ({words})")
 
     def add(ref: MemberRef) -> None:
         if ref.key in seen:
@@ -182,44 +224,85 @@ def parse_member_spec(spec: str, start_row: dict[str, Any], table: dict[str, Any
         seen.add(ref.key)
         members.append(ref)
 
-    def member_ref(number: int) -> MemberRef:
-        return MemberRef(row=row_id, number=number, tag=member_tag(start_row, number))
-
     items = re.sub(r"\s+", "", shown).lower().split(",")
     for item in items:
-        if item == "all":
-            numbers = declared_numbers(start_row)
-            if not numbers:
-                refuse_member(item)
-            for number in numbers:
-                add(member_ref(number))
+        if ":" in item:
+            # ROW:MEMBERS -- members of another ensemble or generated row (B9: ML members of several models in one
+            # regional ensemble, "earth2-fcn3:n0333-n0336,earth2-aifs-ens:n0333-n0336,gfs").
+            name, words = item.split(":", 1)
+            row = _ensemble_row(table, name, shown)
+            for ref in _row_members(words, row, shown, item):
+                add(ref)
             continue
-        number = _number(item, start_row) if item else None
-        if number is not None:
-            if not _is_member(start_row, number):
-                refuse_member(item)
-            add(member_ref(number))
-            continue
-        pair = item.split("-", 1) if item.count("-") == 1 else None
-        ends = [_number(end, start_row) if end else None for end in pair] if pair else None
-        if ends and None not in ends:
-            first, last = ends
-            if first > last:
-                raise MemberSpecRefusal(f"--members '{shown}': range '{item}' runs backwards")
-            for end, number in zip(pair, ends):
-                if not _is_member(start_row, number):
-                    refuse_member(end)
-            for number in range(first, last + 1):
-                if not _is_member(start_row, number):
-                    refuse_member(member_tag(start_row, number))
-                add(member_ref(number))
-            continue
-        found = _deterministic(table, _norm(item), start_row, region) if item else None
-        if found is None:
-            raise MemberSpecRefusal(f"--members '{shown}': '{item}' is neither a member of {row_id} nor a "
-                                    "deterministic start whose map holds this region")
-        add(MemberRef(row=found["id"], number=None, tag=found["id"]))
+        found = None
+        try:
+            refs = _row_members(item, start_row, shown, item)
+        except MemberSpecRefusal:
+            found = _deterministic(table, _norm(item), start_row, region) if item else None
+            if found is None:
+                if item == "all" or _NOISE.fullmatch(item) or _MEMBER.fullmatch(item) or item.count("-") == 1 and all(
+                        _number(end, start_row) is not None for end in item.split("-")):
+                    raise
+                raise MemberSpecRefusal(f"--members '{shown}': '{item}' is neither a member of {start_row['id']} "
+                                        "nor a deterministic start whose map holds this region") from None
+            refs = [MemberRef(row=found["id"], number=None, tag=found["id"])]
+        for ref in refs:
+            add(ref)
     return members
+
+
+def _ensemble_row(table: dict[str, Any], name: str, shown: str) -> dict[str, Any]:
+    """The ensemble or generated row ``ROW`` of a ``ROW:MEMBERS`` item names."""
+    found = next((row for row in table.get("sources", ())
+                  if _norm(name) in {_norm(n) for n in (row["id"], *row.get("aliases", ()))}), None)
+    if found is None or found.get("members") is None or found.get("status") == "refused":
+        raise MemberSpecRefusal(f"--members '{shown}': '{name}' names no ensemble or generated row (ROW:MEMBERS takes "
+                                "a row that declares members, e.g. earth2-fcn3:n0333-n0336 or gefs:1-4)")
+    return found
+
+
+def _row_members(item: str, row: dict[str, Any], shown: str, word: str) -> list[MemberRef]:
+    """One item's members of ``row``: ``all``, a member or an inclusive ascending range; refused in words."""
+    row_id = row["id"]
+    prefix = generated_prefix(row)
+
+    def refuse_member(token: str) -> None:
+        raise MemberSpecRefusal(f"--members '{shown}': '{token}' is not a member of {row_id} ({published_words(row)})")
+
+    def member_ref(number: int) -> MemberRef:
+        return MemberRef(row=row_id, number=number, tag=member_tag(row, number), prefix=prefix)
+
+    if item == "all":
+        numbers = declared_numbers(row)
+        if not numbers:
+            refuse_member(word)
+        if prefix is not None and len(numbers) > ALL_LIMIT:
+            raise MemberSpecRefusal(
+                f"--members '{shown}': 'all' would be {len(numbers)} members of {row_id} ({published_words(row)}); "
+                f"name a range, e.g. {member_tag(row, numbers[0])}-{member_tag(row, numbers[min(7, len(numbers) - 1)])}")
+        return [member_ref(number) for number in numbers]
+    number = _number(item, row) if item else None
+    if number is not None:
+        if not _is_member(row, number):
+            refuse_member(word)
+        return [member_ref(number)]
+    pair = item.split("-", 1) if item.count("-") == 1 else None
+    ends = [_number(end, row) if end else None for end in pair] if pair else None
+    if ends and None not in ends:
+        first, last = ends
+        if first > last:
+            raise MemberSpecRefusal(f"--members '{shown}': range '{word}' runs backwards")
+        for end, number in zip(pair, ends):
+            if not _is_member(row, number):
+                refuse_member(end)
+        refs = []
+        for number in range(first, last + 1):
+            if not _is_member(row, number):
+                refuse_member(member_tag(row, number))
+            refs.append(member_ref(number))
+        return refs
+    refuse_member(word)
+    raise AssertionError("unreachable")
 
 
 def with_lags(members: Iterable[MemberRef], lags: Iterable[int]) -> list[MemberRef]:
@@ -233,5 +316,6 @@ def with_lags(members: Iterable[MemberRef], lags: Iterable[int]) -> list[MemberR
     return result
 
 
-__all__ = ["MemberRef", "MemberSpecRefusal", "declared_numbers", "member_tag", "parse_member_spec",
+__all__ = ["ALL_LIMIT", "MemberRef", "MemberSpecRefusal", "declared_numbers", "generated_prefix",
+           "generated_seed_base", "member_tag", "parse_member_spec",
            "parse_one_member", "published_words", "with_lags"]

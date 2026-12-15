@@ -45,6 +45,7 @@ from woof_rda import backgrounds as rda_backgrounds
 from woof_rda import levels as rda_levels
 from woof_rda import locator as rda_locator
 from woof_rda import physics_mode as rda_physics_mode
+from woof_rda import obs_sources as rda_sources
 from woof_rda import regions as rda_regions
 from woof_rda.config import load_and_validate_config, sha256_file
 from woof_rda.device import is_metal, metal_used_mib
@@ -966,7 +967,7 @@ def _load_optional_aux_obs(
 
     # 2. Dense surface training stations (strictly split_withheld == 0)
     sfc_slots: List[Optional[DenseSurfaceObs]] = []
-    p_sfc = _find_first(aux_obs_root, ("surface_dense_*.npz",))
+    p_sfc = rda_sources.pick(aux_obs_root, "surface_dense", o_cfg)
     sfc_d = np.load(p_sfc, allow_pickle=True) if p_sfc is not None else None
     half_sfc = float(o_cfg.get("dense_sfc_half_win_sec", 1200.0))
     qc = rda_locator.qc_limits(o_cfg)
@@ -1235,7 +1236,39 @@ def _load_wis2_upper_air(
         include_raob=inc_raob, include_acars=inc_acars, include_vad=False,
         w_raob=float(o_cfg.get("w_raob", 1.0)), w_acars=float(o_cfg.get("w_acars", 1.0)),
         qc=rda_locator.qc_limits(o_cfg),
+        raob_path=_source_path(aux_obs_root, "raob", o_cfg),
+        acars_path=_source_path(aux_obs_root, "acars", o_cfg),
     )
+
+
+def _source_path(aux_obs_root: Any, stem: str, o_cfg: Mapping[str, Any]) -> Optional[Path]:
+    """With ``observations.sources``: the named source's file, or a path that is no file when none of the named
+    sources wrote one (so the loader never falls back to another source's file); without it None (upstream's glob)."""
+    if not rda_sources.sources(o_cfg):
+        return None
+    hit = rda_sources.pick(Path(aux_obs_root), stem, o_cfg)
+    return hit if hit is not None else Path(aux_obs_root) / f"{stem}_no_named_source.npz"
+
+
+def _load_gnss_ro(aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t0_dt: dt.datetime,
+                  o_cfg: Mapping[str, Any]) -> Any:
+    """Fork ("RDA anywhere" A4): radio-occultation refractivity (``ro_*.npz`` of ``woof rda build-wis2`` or
+    ``build-prepbufr``, the recipe's ``observations.sources.ro``) for a recipe with ``observations.gnss_ro``;
+    ``None`` otherwise or when no profile falls in the window and the domain."""
+    if aux_obs_root is None or not bool(o_cfg.get("gnss_ro", False)):
+        return None
+    from woof_rda.engines.fourdvar.gnss_ro_gpu import RO_DEFAULT_HEIGHTS_M, load_gnss_ro
+
+    path = rda_sources.pick(Path(aux_obs_root), "ro", o_cfg)
+    if path is None:
+        return None
+    t0_ep = t0_dt.timestamp()
+    ro = load_gnss_ro(path, geom, tree_deg, t0_ep - 60.0 * float(o_cfg.get("ro_window_min", 180)), t0_ep,
+                      heights_m=tuple(o_cfg.get("ro_heights_m", RO_DEFAULT_HEIGHTS_M)),
+                      thin_m=float(o_cfg.get("ro_thin_m", 300.0)))
+    if ro is not None:
+        ro.counts["file"] = path.name
+    return ro
 
 
 def _upper_air(vad: Any, wis2: Any) -> Any:
@@ -1396,6 +1429,7 @@ def run_phase_da(
         if glm_slot is not None:
             glm_slot.k_range = tuple(col_levels["glm"])
     wis2_upper = _load_wis2_upper_air(aux_obs_root, geom, tree_deg, t_beg_ep, t0_dt, o_cfg, h_end)
+    gnss_ro = _load_gnss_ro(aux_obs_root, geom, tree_deg, t0_dt, o_cfg)
     stage_times["obs_load_s"] = round(time.perf_counter() - t_obs0, 2)
 
     t_b0 = time.perf_counter()
@@ -1480,6 +1514,7 @@ def run_phase_da(
                 "upper": _upper_air(aux["vad_s1"] if bool(o_cfg.get("vad_wind_profiles", True)) else None, wis2_upper)
                 if m == win_min else None,
                 "abi": abi_obs if m == win_min else None,
+                **({"ro": gnss_ro if m == win_min else None} if gnss_ro is not None else {}),
             }
             for i, m in enumerate(slot_mins)
         }
@@ -1501,6 +1536,7 @@ def run_phase_da(
             use_mo_surface=use_mo_surface,
             w_abi_wv=float(w1["w_abi_wv"]),
             w_glm=0.0,
+            **({"w_ro": float(w1.get("w_ro", 0.0))} if gnss_ro is not None else {}),
             max_step_rms=float(s1_cfg["max_step_rms"]),
             init_step_scale=float(s1_cfg.get("init_step_scale", 0.07)),
             obs_norm=norm_s1,
@@ -1582,6 +1618,7 @@ def run_phase_da(
             "upper": _upper_air(aux["vad_s2"] if bool(o_cfg.get("vad_wind_profiles", True)) else None, wis2_upper)
             if m == win_min else None,
             "abi": abi_obs if m == win_min else None,
+            **({"ro": gnss_ro if m == win_min else None} if gnss_ro is not None else {}),
         }
         for i, m in enumerate(slot_mins)
     }
@@ -1604,6 +1641,7 @@ def run_phase_da(
         use_mo_surface=use_mo_surface,
         w_abi_wv=float(w2["w_abi_wv"]),
         w_glm=float(w2["w_glm"]),
+        **({"w_ro": float(w2.get("w_ro", 0.0))} if gnss_ro is not None else {}),
         pos_z_mult=float(w2["pos_z_mult"]),
         neg_z_mult=float(w2["neg_z_mult"]),
         max_step_rms=float(s2_cfg["max_step_rms"]),
@@ -1690,6 +1728,9 @@ def run_phase_da(
         "lbc_source": routing["lbc_source"],
         "column_levels": rda_levels.as_receipt(col_levels),
         **({"wis2_upper_air": dict(wis2_upper.counts)} if wis2_upper is not None else {}),
+        **({"gnss_ro": dict(gnss_ro.counts) if gnss_ro is not None else {"assimilated": 0}}
+           if bool(o_cfg.get("gnss_ro", False)) else {}),
+        **({"obs_sources": rda_sources.chosen(aux_obs_root, o_cfg)} if rda_sources.sources(o_cfg) else {}),
         **({"satellites": {**sat_terms, **({"fci_wv_proxy": fci} if fci else {})}}
            if "mtg" in f"{sat_terms['wv']}{sat_terms['lightning']}" else {}),
         "gpu_id": int(gpu_id),
@@ -2032,6 +2073,7 @@ def _run_full_cycle_locked(
         "include_raob": bool(cfg["observations"].get("include_raob", False)),
         "include_acars": bool(cfg["observations"].get("include_acars", False)),
         **({"wis2_upper_air": da_rec["wis2_upper_air"]} if da_rec.get("wis2_upper_air") else {}),
+        **({k: da_rec[k] for k in ("gnss_ro", "obs_sources") if k in da_rec}),
         "include_mrms": False,
         "degraded": degraded,
         "wengert_hits": da_rec["wengert_hits"],

@@ -624,4 +624,5 @@ licence checks still apply; a listed ID does not imply a measured forecast.
 | `earth2-atlas-crps` | Atlas CRPS | `earth2-pl13-q-netcdf-v1` |
 | `earth2-derived-ws10m` | Derived 10 m wind speed | Not declared |
 | `earth2-windgust` | Wind Gust AFNO | Not declared |
+| `earth2-healda-v2` | HealDAv2 | `earth2-pl13-q-netcdf-v1` |
 <!-- model-sources:end -->

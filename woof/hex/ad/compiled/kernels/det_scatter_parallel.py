@@ -223,3 +223,122 @@ def parallel_deterministic_scatter(
             sorted_keys, sorted_vals, np.int64(n_ch), ptrs_dev, np.int32(n_arr),
         ))
         del sorted_keys, sorted_vals
+
+
+class DeterministicScatterStream:
+    """The deterministic scatter of one reverse launch whose threads ran in pieces (a pieced tape).
+
+    ``add_piece`` takes the tape of each piece in ascending thread order, and ``finish`` closes the last chunk.  The
+    chunks are the ones :func:`parallel_deterministic_scatter` cuts from the whole launch's leaf counts (the same
+    greedy rule on the same cumulative offsets): a chunk still open at the end of a piece keeps its extracted keys and
+    values (at most ``CHUNK_LEAVES``, about 56 MB) until a later piece or ``finish`` closes it.  So every chunk holds the
+    same leaves under the same keys, sorts to the same order and adds into the gradients in the same chunk order:
+    the gradients are word for word those of one unpieced scatter, whatever the piece boundaries.
+    """
+
+    def __init__(self, ptrs_dev: cp.ndarray, n_arr: int, *, is_fp64: bool = False) -> None:
+        if n_arr > 255:
+            raise ValueError(f"n_arr={n_arr} exceeds 8-bit arr_id key budget")
+        self.ptrs_dev = ptrs_dev
+        self.n_arr = int(n_arr)
+        self.is_fp64 = bool(is_fp64)
+        self.chunk_leaves = CHUNK_LEAVES
+        self.threads_seen = 0  # threads of the earlier pieces
+        self.leaves_seen = 0  # leaves of the earlier pieces
+        self.chunk_t0 = 0  # first thread (launch-wide) of the open chunk
+        self.chunk_base = 0  # launch-wide leaf offset where the open chunk starts
+        self.chunk_fill = 0  # leaves already extracted into the open chunk
+        self.keys: cp.ndarray | None = None
+        self.vals: cp.ndarray | None = None
+        self.chunks_reduced = 0
+
+    def _reserve(self, n: int) -> None:
+        if self.keys is not None and self.keys.size >= n:
+            return
+        cap = max(n, self.chunk_leaves)
+        keys = cp.empty(cap, dtype=cp.uint64)
+        vals = cp.empty(cap, dtype=cp.float64)
+        if self.keys is not None and self.chunk_fill:
+            keys[:self.chunk_fill] = self.keys[:self.chunk_fill]
+            vals[:self.chunk_fill] = self.vals[:self.chunk_fill]
+        self.keys, self.vals = keys, vals
+
+    def _close_chunk(self) -> None:
+        n_ch = self.chunk_fill
+        if n_ch > 0:
+            fn_red = _get_mod(self.is_fp64).get_function("det_segmented_reduce_u64")
+            order = cp.argsort(self.keys[:n_ch])
+            sorted_keys = self.keys[:n_ch][order]
+            sorted_vals = self.vals[:n_ch][order]
+            del order
+            fn_red(((n_ch + 255) // 256,), (256,), (
+                sorted_keys, sorted_vals, np.int64(n_ch), self.ptrs_dev, np.int32(self.n_arr),
+            ))
+            del sorted_keys, sorted_vals
+            self.chunks_reduced += 1
+        self.chunk_base += n_ch
+        self.chunk_fill = 0
+
+    def add_piece(
+        self,
+        nodes_buf: cp.ndarray,
+        adj_buf: cp.ndarray,
+        n_nodes_buf: cp.ndarray,
+        max_nodes: int,
+        n_threads: int,
+    ) -> None:
+        """Take the tape of the next ``n_threads`` threads of the launch (thread 0 of the tape is the first of them)."""
+        if n_threads <= 0:
+            return
+        mod = _get_mod(self.is_fp64)
+        fn_cnt = mod.get_function("det_count_leaves")
+        fn_ext = mod.get_function("det_extract_leaves_chunk")
+        leaf_cnt = cp.empty(n_threads, dtype=cp.int32)
+        fn_cnt(((n_threads + 255) // 256,), (256,), (
+            nodes_buf, adj_buf, n_nodes_buf,
+            np.uint32(max_nodes), np.uint64(n_threads), np.int32(self.n_arr), leaf_cnt,
+        ))
+        offsets = cp.cumsum(leaf_cnt, dtype=cp.int64)  # piece-local, inclusive
+        piece_leaves = int(offsets[-1].item())
+        piece_end = self.leaves_seen + piece_leaves  # launch-wide offset after the piece
+        off_h = None  # launch-wide inclusive offsets, on the host only when a chunk may close in this piece
+        ls = 0
+        while ls < n_threads:
+            target = self.chunk_base + self.chunk_leaves
+            forced = False
+            if piece_end <= target:
+                t1 = n_threads
+            else:
+                if off_h is None:
+                    off_h = cp.asnumpy(offsets) + self.leaves_seen
+                t1 = int(np.searchsorted(off_h, target, side="right"))
+                if t1 <= ls and self.chunk_t0 == self.threads_seen + ls:
+                    # the chunk has no thread yet and thread ls alone passes the budget: it is a chunk of its own
+                    t1 = ls + 1
+                    forced = True
+            if t1 > ls:
+                end_off = piece_end if (t1 == n_threads and off_h is None) else int(off_h[t1 - 1])
+                n_new = end_off - (self.chunk_base + self.chunk_fill)
+                if n_new > 0:
+                    self._reserve(self.chunk_fill + n_new)
+                    fn_ext(((t1 - ls + 255) // 256,), (256,), (
+                        nodes_buf, adj_buf, n_nodes_buf, offsets, leaf_cnt,
+                        np.int64(self.chunk_base - self.leaves_seen), np.uint64(ls), np.uint64(t1),
+                        np.uint32(max_nodes), np.int32(self.n_arr), self.keys, self.vals,
+                    ))
+                    self.chunk_fill += n_new
+            if t1 < n_threads or forced:
+                # the launch-wide rule ends the chunk at thread t1 of this piece
+                self._close_chunk()
+                self.chunk_t0 = self.threads_seen + t1
+            ls = max(t1, ls)
+            if t1 == n_threads:
+                break
+        self.threads_seen += n_threads
+        self.leaves_seen = piece_end
+
+    def finish(self) -> None:
+        """Close the last chunk (the launch's last thread ends it) and release the chunk scratch."""
+        self._close_chunk()
+        self.keys = None
+        self.vals = None

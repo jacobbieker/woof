@@ -1,0 +1,769 @@
+{
+ "format": "NETCDF4",
+ "dims": {
+  "nCells": 103,
+  "nEdges": 348,
+  "nVertices": 244,
+  "TWO": 2,
+  "vertexDegree": 3,
+  "Time": 0,
+  "maxEdges": 6,
+  "maxEdges2": 12
+ },
+ "variables": {
+  "latCell": {
+   "dims": [
+    "nCells"
+   ],
+   "dtype": "f8",
+   "shape": [
+    103
+   ],
+   "sha256": "7de592043d3613deb65a36d48372038b1b0a910e79f60b360988df59a391e970",
+   "attributes": {
+    "long_name": [
+     "char",
+     "latitude of cell centers"
+    ],
+    "units": [
+     "char",
+     "radians"
+    ]
+   }
+  },
+  "lonCell": {
+   "dims": [
+    "nCells"
+   ],
+   "dtype": "f8",
+   "shape": [
+    103
+   ],
+   "sha256": "7de592043d3613deb65a36d48372038b1b0a910e79f60b360988df59a391e970",
+   "attributes": {
+    "long_name": [
+     "char",
+     "longitude of cell centers"
+    ],
+    "units": [
+     "char",
+     "radians"
+    ]
+   }
+  },
+  "xCell": {
+   "dims": [
+    "nCells"
+   ],
+   "dtype": "f8",
+   "shape": [
+    103
+   ],
+   "sha256": "0d25ec8053b6edbdcf4311e4095906699cb21a367b672fd734b3216998b490e2",
+   "attributes": {
+    "long_name": [
+     "char",
+     "x coordinate of cell centers"
+    ],
+    "units": [
+     "char",
+     "m"
+    ]
+   }
+  },
+  "yCell": {
+   "dims": [
+    "nCells"
+   ],
+   "dtype": "f8",
+   "shape": [
+    103
+   ],
+   "sha256": "6e877ec77d33cf4d7590b2b32bc20b8d2b5a4b309ccc907d1bc55d121fefd3dd",
+   "attributes": {
+    "long_name": [
+     "char",
+     "y coordinate of cell centers"
+    ],
+    "units": [
+     "char",
+     "m"
+    ]
+   }
+  },
+  "zCell": {
+   "dims": [
+    "nCells"
+   ],
+   "dtype": "f8",
+   "shape": [
+    103
+   ],
+   "sha256": "7de592043d3613deb65a36d48372038b1b0a910e79f60b360988df59a391e970",
+   "attributes": {
+    "long_name": [
+     "char",
+     "z coordinate of cell centers"
+    ],
+    "units": [
+     "char",
+     "m"
+    ]
+   }
+  },
+  "indexToCellID": {
+   "dims": [
+    "nCells"
+   ],
+   "dtype": "i4",
+   "shape": [
+    103
+   ],
+   "sha256": "e761ab44af4fd51f693c5f55742b76ce99fb97657b858df9e9897129a7f1366a",
+   "attributes": {
+    "long_name": [
+     "char",
+     "global index of each cell"
+    ]
+   }
+  },
+  "latEdge": {
+   "dims": [
+    "nEdges"
+   ],
+   "dtype": "f8",
+   "shape": [
+    348
+   ],
+   "sha256": "75d021dad37cc4b5af7b28b16bb7b23b5974a0bdf75aa584c52a73c8e292b9b8",
+   "attributes": {
+    "long_name": [
+     "char",
+     "latitude of edge midpoints"
+    ],
+    "units": [
+     "char",
+     "radians"
+    ]
+   }
+  },
+  "lonEdge": {
+   "dims": [
+    "nEdges"
+   ],
+   "dtype": "f8",
+   "shape": [
+    348
+   ],
+   "sha256": "75d021dad37cc4b5af7b28b16bb7b23b5974a0bdf75aa584c52a73c8e292b9b8",
+   "attributes": {
+    "long_name": [
+     "char",
+     "longitude of edge midpoints"
+    ],
+    "units": [
+     "char",
+     "radians"
+    ]
+   }
+  },
+  "xEdge": {
+   "dims": [
+    "nEdges"
+   ],
+   "dtype": "f8",
+   "shape": [
+    348
+   ],
+   "sha256": "eaaedaf36161a58c3b471d019e954a5bcde8412d06dd6ca85691e6f10e392b46",
+   "attributes": {
+    "long_name": [
+     "char",
+     "x coordinate of edge midpoints"
+    ],
+    "units": [
+     "char",
+     "m"
+    ]
+   }
+  },
+  "yEdge": {
+   "dims": [
+    "nEdges"
+   ],
+   "dtype": "f8",
+   "shape": [
+    348
+   ],
+   "sha256": "56789198f63692c1d02bb9c4e59d6afa7ccc1c107300cccfd6a4c4960ff4d8fa",
+   "attributes": {
+    "long_name": [
+     "char",
+     "y coordinate of edge midpoints"
+    ],
+    "units": [
+     "char",
+     "m"
+    ]
+   }
+  },
+  "zEdge": {
+   "dims": [
+    "nEdges"
+   ],
+   "dtype": "f8",
+   "shape": [
+    348
+   ],
+   "sha256": "75d021dad37cc4b5af7b28b16bb7b23b5974a0bdf75aa584c52a73c8e292b9b8",
+   "attributes": {
+    "long_name": [
+     "char",
+     "z coordinate of edge midpoints"
+    ],
+    "units": [
+     "char",
+     "m"
+    ]
+   }
+  },
+  "indexToEdgeID": {
+   "dims": [
+    "nEdges"
+   ],
+   "dtype": "i4",
+   "shape": [
+    348
+   ],
+   "sha256": "d0895825397f677e4acf5500be67339e8fda04a49f8a937adcc0bcda861c7c1e",
+   "attributes": {
+    "long_name": [
+     "char",
+     "global index of each edge"
+    ]
+   }
+  },
+  "latVertex": {
+   "dims": [
+    "nVertices"
+   ],
+   "dtype": "f8",
+   "shape": [
+    244
+   ],
+   "sha256": "77917b9816677102d29f8d1da6bf584cfaea16ff2df7b1645bd7c8a9ff1202b0",
+   "attributes": {
+    "long_name": [
+     "char",
+     "latitude of vertices"
+    ],
+    "units": [
+     "char",
+     "radians"
+    ]
+   }
+  },
+  "lonVertex": {
+   "dims": [
+    "nVertices"
+   ],
+   "dtype": "f8",
+   "shape": [
+    244
+   ],
+   "sha256": "77917b9816677102d29f8d1da6bf584cfaea16ff2df7b1645bd7c8a9ff1202b0",
+   "attributes": {
+    "long_name": [
+     "char",
+     "longitude of vertices"
+    ],
+    "units": [
+     "char",
+     "radians"
+    ]
+   }
+  },
+  "xVertex": {
+   "dims": [
+    "nVertices"
+   ],
+   "dtype": "f8",
+   "shape": [
+    244
+   ],
+   "sha256": "02385976fcf6830bd689f72e5f554bd2b22dda2fefb32118523f0d7879af4912",
+   "attributes": {
+    "long_name": [
+     "char",
+     "x coordinate of vertices"
+    ],
+    "units": [
+     "char",
+     "m"
+    ]
+   }
+  },
+  "yVertex": {
+   "dims": [
+    "nVertices"
+   ],
+   "dtype": "f8",
+   "shape": [
+    244
+   ],
+   "sha256": "2fd8910a6b0d3f75db254c917acf297d5dc49174cf32358996f7e522c24e26f5",
+   "attributes": {
+    "long_name": [
+     "char",
+     "y coordinate of vertices"
+    ],
+    "units": [
+     "char",
+     "m"
+    ]
+   }
+  },
+  "zVertex": {
+   "dims": [
+    "nVertices"
+   ],
+   "dtype": "f8",
+   "shape": [
+    244
+   ],
+   "sha256": "77917b9816677102d29f8d1da6bf584cfaea16ff2df7b1645bd7c8a9ff1202b0",
+   "attributes": {
+    "long_name": [
+     "char",
+     "z coordinate of vertices"
+    ],
+    "units": [
+     "char",
+     "m"
+    ]
+   }
+  },
+  "indexToVertexID": {
+   "dims": [
+    "nVertices"
+   ],
+   "dtype": "i4",
+   "shape": [
+    244
+   ],
+   "sha256": "1dbbd2496390ba376f0873d376466bc606d356aff9e5db799731709e71a971a0",
+   "attributes": {
+    "long_name": [
+     "char",
+     "global index of each vertex"
+    ]
+   }
+  },
+  "nEdgesOnCell": {
+   "dims": [
+    "nCells"
+   ],
+   "dtype": "i4",
+   "shape": [
+    103
+   ],
+   "sha256": "d54a6fa6ad26b510bbcf68d3a426f03ddf9a384774198a390ae671fea37bb099",
+   "attributes": {
+    "long_name": [
+     "char",
+     "number of edges that border each cell"
+    ]
+   }
+  },
+  "edgesOnCell": {
+   "dims": [
+    "nCells",
+    "maxEdges"
+   ],
+   "dtype": "i4",
+   "shape": [
+    103,
+    6
+   ],
+   "sha256": "84f61cdfa3f346833e8256ef8e376148027cc4dfea31f7d04baaeb2ed224760f",
+   "attributes": {
+    "long_name": [
+     "char",
+     "edges that border each cell"
+    ]
+   }
+  },
+  "cellsOnCell": {
+   "dims": [
+    "nCells",
+    "maxEdges"
+   ],
+   "dtype": "i4",
+   "shape": [
+    103,
+    6
+   ],
+   "sha256": "9c78b9283d3da4ddff1715e2909ff0c23b2f82b14968f19dbb2cf98053303a1b",
+   "attributes": {
+    "long_name": [
+     "char",
+     "cells that neighbor each cell"
+    ]
+   }
+  },
+  "verticesOnCell": {
+   "dims": [
+    "nCells",
+    "maxEdges"
+   ],
+   "dtype": "i4",
+   "shape": [
+    103,
+    6
+   ],
+   "sha256": "4f0de68d67acae23d8e76fc99ca40d08bb77d42606d6ccc15ba79e9e8db64f07",
+   "attributes": {
+    "long_name": [
+     "char",
+     "vertices that border each cell"
+    ]
+   }
+  },
+  "areaCell": {
+   "dims": [
+    "nCells"
+   ],
+   "dtype": "f8",
+   "shape": [
+    103
+   ],
+   "sha256": "06f152939014c38febdb5821dbc7054c24f2a5b3adbe1aa67effa7d2bf2f9ebf",
+   "attributes": {
+    "long_name": [
+     "char",
+     "area of each cell in the primal mesh"
+    ],
+    "units": [
+     "char",
+     "m2"
+    ],
+    "standard_name": [
+     "char",
+     "cell_area"
+    ]
+   }
+  },
+  "meshDensity": {
+   "dims": [
+    "nCells"
+   ],
+   "dtype": "f8",
+   "shape": [
+    103
+   ],
+   "sha256": "5575a5afdace6dcca31fb2e22f7298787a2f73e8d1b09ea92ee0ef775bb2f9c3",
+   "attributes": {
+    "long_name": [
+     "char",
+     "value of the density function used to generate the mesh"
+    ],
+    "units": [
+     "char",
+     "1"
+    ]
+   }
+  },
+  "verticesOnEdge": {
+   "dims": [
+    "nEdges",
+    "TWO"
+   ],
+   "dtype": "i4",
+   "shape": [
+    348,
+    2
+   ],
+   "sha256": "76b20e31007174dede166adae4b034055668956cff3fdc27289fd4339a89cf8c",
+   "attributes": {
+    "long_name": [
+     "char",
+     "vertices that straddle each edge"
+    ]
+   }
+  },
+  "cellsOnEdge": {
+   "dims": [
+    "nEdges",
+    "TWO"
+   ],
+   "dtype": "i4",
+   "shape": [
+    348,
+    2
+   ],
+   "sha256": "ef7041deed66464c856ad6e2491a7112a7ab846001f908715548ffd13ae49218",
+   "attributes": {
+    "long_name": [
+     "char",
+     "cells that straddle each edge"
+    ]
+   }
+  },
+  "nEdgesOnEdge": {
+   "dims": [
+    "nEdges"
+   ],
+   "dtype": "i4",
+   "shape": [
+    348
+   ],
+   "sha256": "4ee61531cfb5c94b68eca5692e4edb010efcb7d01f71183bd07aa804d840daad",
+   "attributes": {
+    "long_name": [
+     "char",
+     "number of edges that border the cells that straddle each edge"
+    ]
+   }
+  },
+  "edgesOnEdge": {
+   "dims": [
+    "nEdges",
+    "maxEdges2"
+   ],
+   "dtype": "i4",
+   "shape": [
+    348,
+    12
+   ],
+   "sha256": "44a6a57e10d111a20a3b344eec27ae9811526839ab02073a2b2a8863fdff2207",
+   "attributes": {
+    "long_name": [
+     "char",
+     "edges that border the cells that straddle each edge"
+    ]
+   }
+  },
+  "weightsOnEdge": {
+   "dims": [
+    "nEdges",
+    "maxEdges2"
+   ],
+   "dtype": "f8",
+   "shape": [
+    348,
+    12
+   ],
+   "sha256": "bd025d06c3bab2497e7d09ff1f0cbc61d759c14f34aef9c153e9afcfeb2f8935",
+   "attributes": {
+    "long_name": [
+     "char",
+     "weights for reconstructing tangential velocity from edges on edge"
+    ],
+    "units": [
+     "char",
+     "1"
+    ]
+   }
+  },
+  "dvEdge": {
+   "dims": [
+    "nEdges"
+   ],
+   "dtype": "f8",
+   "shape": [
+    348
+   ],
+   "sha256": "33e37f2e21c99b528b59d8db5fa0bb82df4b33086f2659bbdbacb73ccaa26dec",
+   "attributes": {
+    "long_name": [
+     "char",
+     "distance between the vertices at the ends of each edge"
+    ],
+    "units": [
+     "char",
+     "m"
+    ]
+   }
+  },
+  "dcEdge": {
+   "dims": [
+    "nEdges"
+   ],
+   "dtype": "f8",
+   "shape": [
+    348
+   ],
+   "sha256": "71a64b7d57db82cf9ff261bf2189b3089b96314b24c6d89a8dc1619e769390b3",
+   "attributes": {
+    "long_name": [
+     "char",
+     "distance between the centers of the cells on each edge"
+    ],
+    "units": [
+     "char",
+     "m"
+    ]
+   }
+  },
+  "angleEdge": {
+   "dims": [
+    "nEdges"
+   ],
+   "dtype": "f8",
+   "shape": [
+    348
+   ],
+   "sha256": "cddef5ba9fd07fbf6181065f1f0466d866265676d7c5a83351d985ec7568d3ef",
+   "attributes": {
+    "long_name": [
+     "char",
+     "angle between the normal of each edge and local east"
+    ],
+    "units": [
+     "char",
+     "radians"
+    ]
+   }
+  },
+  "edgesOnVertex": {
+   "dims": [
+    "nVertices",
+    "vertexDegree"
+   ],
+   "dtype": "i4",
+   "shape": [
+    244,
+    3
+   ],
+   "sha256": "1f195e15660183def46b503e3048be545525b495a76a09eb11c90aa745300608",
+   "attributes": {
+    "long_name": [
+     "char",
+     "edges that share each vertex"
+    ]
+   }
+  },
+  "cellsOnVertex": {
+   "dims": [
+    "nVertices",
+    "vertexDegree"
+   ],
+   "dtype": "i4",
+   "shape": [
+    244,
+    3
+   ],
+   "sha256": "73a972722ad086889ebc2aa76025a254dfdb04d77f6242d4e5f74d7dca6402fe",
+   "attributes": {
+    "long_name": [
+     "char",
+     "cells that share each vertex"
+    ]
+   }
+  },
+  "areaTriangle": {
+   "dims": [
+    "nVertices"
+   ],
+   "dtype": "f8",
+   "shape": [
+    244
+   ],
+   "sha256": "81a25cb34a4aa42efaec016bbb6591e366b219dffbc72ade2c2df4f9bce6dd6d",
+   "attributes": {
+    "long_name": [
+     "char",
+     "area of each triangle in the dual mesh"
+    ],
+    "units": [
+     "char",
+     "m2"
+    ]
+   }
+  },
+  "kiteAreasOnVertex": {
+   "dims": [
+    "nVertices",
+    "vertexDegree"
+   ],
+   "dtype": "f8",
+   "shape": [
+    244,
+    3
+   ],
+   "sha256": "206060724471b32d386c44f85bd6a2116c6f63d24394823dd925d85443ff1f84",
+   "attributes": {
+    "long_name": [
+     "char",
+     "area of the part of each dual cell in each cell on the vertex"
+    ],
+    "units": [
+     "char",
+     "m2"
+    ]
+   }
+  }
+ },
+ "attributes": {
+  "on_a_sphere": [
+   "char",
+   "NO"
+  ],
+  "sphere_radius": [
+   "type6",
+   [
+    0.0
+   ]
+  ],
+  "is_periodic": [
+   "char",
+   "YES"
+  ],
+  "x_period": [
+   "type6",
+   [
+    0.0
+   ]
+  ],
+  "y_period": [
+   "type6",
+   [
+    103923.04845413263
+   ]
+  ],
+  "parent_id": [
+   "char",
+   "415vyft4g0\u0000"
+  ],
+  "history": [
+   "char",
+   "MpasCellCuller.x mesh.nc culled_mesh.nc\nMpasMeshConverter.x /tmp/tmp2uwbjszq/mesh_in.nc /tmp/tmp2uwbjszq/mesh_out.nc\nTue Dec 15 08:22:53 2026: /mnt/NVME2/woof-work/scratch/x1-cull/make_cull_oracle.py planar /mnt/NVME2/woof-work/scratch/x1-cull/cases\u0000"
+  ],
+  "mesh_spec": [
+   "char",
+   "1.0\u0000"
+  ],
+  "Conventions": [
+   "char",
+   "CF-1.8 MPAS"
+  ],
+  "source": [
+   "char",
+   "MpasCellCuller.x"
+  ]
+ },
+ "command": [
+  "MpasCellCuller.x",
+  "mesh.nc",
+  "culled_mesh.nc",
+  "-c"
+ ],
+ "side_files": {
+  "culled_graph.info": "6436197e4c4ce6eb3a74084bb12620a105243cece07596296a19bfa669b7bed4",
+  "cellMapForward.txt": "101ad43740ff96bcf8abd8d573ec0068b66e20968e529440e0d00b2896b8e48c",
+  "cellMapBackward.txt": "949712475eea263821c351991bafe0e2845b7e366035425aae202f6cec382067"
+ },
+ "input_sha256": {
+  "mesh.nc": "ffad1078b6208bdcdb10aef0930773d65f87e8085d6eb357fbbb4e43ec59adf7"
+ }
+}

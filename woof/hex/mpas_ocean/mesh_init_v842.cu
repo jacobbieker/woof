@@ -40,8 +40,8 @@
 // libm: RKIND 4 calls glibc's sinf, cosf and asinf (glibc_trig_flt32.cuh).
 // RKIND 8 calls glibc 2.39's sin, cos and asin behind MI_TRIG_GLIBC (the
 // opt-in LGPL transcription), else the correctly rounded sin and cos
-// (wcr_sin, uw_cos; no asin: the sphere is refused at RKIND 8 without the
-// opt-in). pii = 2.*asin(1.0) is folded by gfortran at the default real
+// (wcr_sin, uw_cos); a sphere's asin there (MI_CR_SPHERE, corrected mode) is
+// the platform's device asin. pii = 2.*asin(1.0) is folded by gfortran at the default real
 // kind: binary32 pi at RKIND 4, binary64 pi at RKIND 8 (MPAS's double build
 // promotes the default real: -fdefault-real-8 -fdefault-double-8).
 //
@@ -74,6 +74,12 @@ __device__ __forceinline__ rk mi_min(rk a, rk b) {
 #else
 #define MI_SIN(x) wcr_sin(x)
 #define MI_COS(x) uw_cos(x)
+#ifdef MI_CR_SPHERE
+// corrected mode on a sphere: asin has no correctly rounded transcription here, so the platform's
+// device asin (CUDA's, Metal's vendored one, the host's libm); within rounding of glibc's
+#define MI_ASIN(x) asin(x)
+#define MI_HAS_ASIN 1
+#endif
 #endif
 #else
 typedef float rk;
