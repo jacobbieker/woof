@@ -161,6 +161,26 @@ def test_model_topography_is_v842s_loop():
         assert ref[k - 1] >= d and (k == 1 or ref[k - 2] < d)
 
 
+def test_smooth_topography_is_v842s_pass(geom):
+    ref = gi.reference_levels("60layerPHC")
+    n = geom.n_cells
+    mlc = np.full(n, 10, np.int32)
+    mlc[7] = 30                                  # a pit: raised to one below its deepest neighbour
+    nb = geom.cells_on_cell[20, :geom.n_edges_on_cell[20]]
+    mlc[20], mlc[nb[0]] = 40, 25                 # deeper than all neighbours: to 26
+    bd = ref[mlc - 1].copy()
+    got_bd, got = gi.smooth_topography(bd, mlc, ref, geom.cells_on_cell, geom.n_edges_on_cell)
+    want = mlc.copy()
+    want[7], want[20] = 11, 26
+    np.testing.assert_array_equal(got, want)
+    np.testing.assert_array_equal(got_bd, ref[want - 1])
+    # the pass is Jacobi (every cell sees the unsmoothed neighbours), and a cell without neighbours
+    # (all culled: v8.4.2's nCells+1, maxLevelCell -1) goes to one level, as v8.4.2 does
+    lone = np.full_like(geom.cells_on_cell, -1)
+    _, one = gi.smooth_topography(bd, mlc, ref, lone, geom.n_edges_on_cell)
+    np.testing.assert_array_equal(one, 1)
+
+
 def test_partial_bottom_cells_and_layers_on_the_device():
     ref = gi.reference_levels("60layerPHC")
     bd = np.array([25.2, 25.5, 30.0, 35.0, 4000.0])

@@ -18,7 +18,11 @@ on one mesh culled to ocean):
    ``refBottomDepth`` is deeper than ``config_global_ocean_minimum_depth`` (15 m, the Registry
    default: level 3, 25 m), ``bottomDepth = max(bottomDepthObserved, refBottomDepth(minimum_levels))``,
    ``maxLevelCell`` the first level reaching it, a column deeper than the grid clamped to the grid's
-   bottom. Every cell of the culled mesh is ocean (the mesh was culled with the *atmosphere's*
+   bottom; then ``config_global_ocean_smooth_topography`` (on by default: a cell deeper than all its
+   neighbours is raised to one level below the deepest, :func:`smooth_topography`).
+   ``config_global_ocean_deepen_critical_passages`` (on by default) reads a critical-passages
+   transect mask from the mesh file; the meshes here carry none, so it is a no-op, as in v8.4.2
+   without that mask. Every cell of the culled mesh is ocean (the mesh was culled with the *atmosphere's*
    landmask, :func:`ocean_cell_mask`), so a cell the bathymetry calls land (no wet point, or a mean
    shallower than the minimum) takes the minimum depth: v8.4.2's clamp. ``oceanFracObserved`` is
    reported, not used as v8.4.2's 0.5 test (that test would contradict the atmosphere's mask).
@@ -453,6 +457,25 @@ def model_topography(bottom_depth_observed, ref_bottom_depth, *, minimum_depth: 
     return bd, mlc
 
 
+def smooth_topography(bottom_depth, max_level_cell, ref_bottom_depth, cells_on_cell, n_edges_on_cell):
+    """``config_global_ocean_smooth_topography`` (on by default in v8.4.2's Registry): one Jacobi pass in
+    which a cell deeper than all its neighbours is raised to one level below the deepest of them
+    (``maxLevelCell = maxLevel + 1``, ``bottomDepth = refBottomDepth(maxLevel + 1)``). 0-based
+    ``cells_on_cell`` (-1: none, v8.4.2's ``nCells+1`` whose ``maxLevelCell`` it sets to -1)."""
+    bd = np.array(bottom_depth, np.float64, copy=True)
+    mlc = np.asarray(max_level_cell, np.int32)
+    coc = np.asarray(cells_on_cell, np.int64)
+    ne = np.asarray(n_edges_on_cell, np.int64)
+    valid = (np.arange(coc.shape[1])[None, :] < ne[:, None]) & (coc >= 0)
+    neighbour = np.where(valid, mlc[np.maximum(coc, 0)], -1)
+    deepest = np.maximum(neighbour.max(axis=1), 0)          # maxLevel starts at 0
+    lower = deepest < mlc
+    out = mlc.copy()
+    out[lower] = deepest[lower] + 1
+    bd[lower] = np.asarray(ref_bottom_depth, np.float64)[deepest[lower]]   # refBottomDepth(maxLevel + 1)
+    return bd, out
+
+
 def linear_vert(in_z, in_field, out_z, out_n=None) -> np.ndarray:
     """``ocn_init_interpolation_linear_vert(..., extrapolate=.false.)`` for many columns at once:
     ``in_z`` (nIn, decreasing, z up), ``in_field`` (nIn, ncol), ``out_z`` (nOut, ncol); ``out_n``
@@ -591,6 +614,7 @@ class InitOptions:
     alter_ics_for_pbcs: bool = True
     pbc_alteration_type: str = "partial_cell"
     min_pbc_fraction: float = 0.10
+    smooth_topography: bool = True
     ssh: str = "zero"
     velocity: str = "rest"
     potential: bool = True
@@ -661,10 +685,16 @@ def build(geom: CellGeometry, bathymetry: Bathymetry, analysis: Analysis, *, opt
     obs, frac = bathymetry_cell_means(geom, bathymetry, block=options.bathymetry_block)
     kmin = minimum_levels(ref, options.minimum_depth)
     bd0, mlc0 = model_topography(obs, ref, minimum_depth=options.minimum_depth)
+    smoothed = 0
+    if options.smooth_topography:
+        before = mlc0
+        bd0, mlc0 = smooth_topography(bd0, mlc0, ref, geom.cells_on_cell, geom.n_edges_on_cell)
+        smoothed = int((mlc0 != before).sum())
     report = {"cells": n, "levels": nl, "minimum_levels": kmin,
               "cells_without_wet_bathymetry": int((~np.isfinite(obs)).sum()),
               "cells_clamped_to_minimum_depth": int((~np.isfinite(obs) | (obs < ref[kmin - 1])).sum()),
-              "cells_clamped_to_grid_bottom": int((np.isfinite(obs) & (obs > ref[-1])).sum())}
+              "cells_clamped_to_grid_bottom": int((np.isfinite(obs) & (obs > ref[-1])).sum()),
+              "cells_smoothed": smoothed}
     sampling = _grid_sampling(geom, analysis.lat, analysis.lon)
     ssh = np.zeros(n)
     if options.ssh == "analysis":
