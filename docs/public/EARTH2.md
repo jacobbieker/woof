@@ -92,7 +92,7 @@ the map displays wind speed in knots.
 
 <!-- earth2-models:begin -->
 Generated from `woof/authorities/earth2-models.v1.json`.
-Authority SHA-256: `685601f85476f99d58e490eddb537509abd348511aabb3397cc784bedf64fae8`.
+Authority SHA-256: `b9b2cd9873ddbb943f91064178f4efb1e4be6e038fdb16fdd6622aa0d51faf9a`.
 
 These are authority declarations, not a list of measured forecasts.
 Gated rows declared here: none.
@@ -125,6 +125,7 @@ Account-required rows declared here: none.
 | gencast-mini | GenCastMini | 12 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | graphcast-operational | GraphCastOperational | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | graphcast-small | GraphCastSmall | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
+| healda-v2 | HealDAv2 | 6 | OpenMDW-1.1 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | 40.0 GiB free; HealDA v2 needs about 36 GiB of GPU memory per analysis in bf16 and about 40 GB of host memory (earth2studio HealDAv2 badge gpu:40gb; HealDA README). |
 | interpmodafno | InterpModAFNO | 1 | NVIDIA Community Model License | See declared licence | No account declared | Not declared | Capacity floor not declared |
 | pangu | Pangu6 | 6 | CC BY-NC-SA 4.0 | Research-only | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | sfno | SFNO | 6 | Apache-2.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
@@ -149,3 +150,31 @@ for `earth2 --diagnose windgust` and both `earth2-diagnose` forms. Acceptance
 does not waive upstream production restrictions or bypass missing channels,
 account requirements or other runtime refusals. The default export recipe uses
 `--diagnose derived-ws10m`, which needs Apache-2.0 code and no weights.
+
+## HealDA v2 observation-only analysis
+
+`earth2-healda-v2` (model row `healda-v2`) runs NVIDIA's HealDA v2 data
+assimilation model. It gives a global 0.25 degree analysis at the cycle,
+built from observations alone. There is no background forecast. The
+observations come from the NOAA-NASA Joint Archive (NNJA, keyless), in the
+window from 45 h before the cycle to 3 h after it. They are conventional
+PrepBUFR (satellite winds excluded), GPS radio occultation, satellite winds
+and the sensors' radiances.
+
+```sh
+woof fetch --source earth2-healda-v2 --cycle 2026-01-15T00 --hours 0
+```
+
+The row is an analysis only. It takes `--hours 0` and refuses any forecast
+lead. It writes one lead-0 member-0 frame in the `earth2-pl13-q-netcdf-v1`
+layout, so WRF and hex read it as an initial state. The lateral boundaries
+come from another source. The receipt records the observation count per
+stream, and a cycle with no observations at all is refused.
+
+The row needs a CUDA 13 driver (recipe `cu13`) and about 40 GiB of free GPU
+memory. The managed environment adds HealDA and earth2grid from the git
+revisions Earth2Studio pins, plus cuDF, CuPy and earth2bufr. The weights are
+OpenMDW-1.1 at revision `e6a7ed5e`, and HealDA and earth2grid are Apache-2.0.
+HealDA also writes 10 hPa, SST, sea ice, surface pressure, dew point, skin
+temperature, soil and snow channels. The profile does not read them; the
+companion donor supplies those fields, as it does for the forecast rows.

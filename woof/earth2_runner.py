@@ -1124,6 +1124,83 @@ def forced_rollout(request, model, source, io, perturbation, output_coords, seed
             io.write(x)
 
 
+def assimilate(request, workers, clock, audit, stage):
+    """Run one observation-only analysis (an ``assimilation`` row, HealDA v2).
+
+    The model reads the row's observation streams over its own window (HealDA
+    v2: eight six-hourly frames over [t - 45 h, t + 3 h], NNJA archive) and
+    returns the analysis at ``init``. It is written as the lead-0 frame of
+    member 0 in the layout the row's profile reads. Returns the observation
+    inventory (rows per stream), the files and timings for the run receipt.
+    """
+    from datetime import timedelta
+    import numpy as np
+    import torch
+    import earth2studio.data as data
+    import earth2studio.models.da as da
+    from earth2studio.data import fetch_dataframes
+    obs = request["observations"]
+    model_class = getattr(da, request["model_class"])
+    begin = time.perf_counter()
+    model = model_class.load_model(_package(request, model_class), **request.get("loader_kwargs", {}))
+    model = model.to(torch.device("cuda"))
+    stage("model_load", begin, f"{workers} CPU threads / network")
+    _progress(clock, f"{request['model_class']} on cuda; model_load {time.perf_counter() - begin:.1f}s")
+    tolerance = tuple(timedelta(hours=int(hours)) for hours in obs["window_hours"])
+    timeout = int(obs.get("async_timeout_seconds", 1800))
+    conv = getattr(data, obs["conventional_class"])(
+        time_tolerance=tolerance, original_event=True,
+        exclude_message_types=tuple(obs.get("exclude_message_types", ())),
+        layout="wide", async_timeout=timeout)
+    winds = getattr(data, obs["winds_class"])(time_tolerance=tolerance, layout="wide",
+                                               async_timeout=timeout)
+    schemas = list(model.input_coords())
+    streams = list(getattr(model, "_streams", ()))[:len(schemas)]
+    sources = [conv, conv, winds]
+    if obs.get("satellite", True):
+        sat = getattr(data, obs["satellite_class"])(
+            time_tolerance=tolerance, sensor_indices=model.sensor_indices, layout="wide",
+            async_timeout=timeout)
+        sources += [sat] * (len(schemas) - 3)
+    else:
+        schemas = schemas[:3]
+    begin = time.perf_counter()
+    frames = fetch_dataframes(list(zip(sources, schemas)),
+                              np.array([np.datetime64(request["init"])]))
+    stage("observations", begin, f"{workers} CPU threads / network")
+    counts = {(streams[index] if index < len(streams) else f"stream{index}"): int(len(frame))
+              for index, frame in enumerate(frames)}
+    _progress(clock, f"observations fetched in {time.perf_counter() - begin:.1f}s: {counts}")
+    if not any(counts.values()):
+        raise ValueError(f"no observations in the window around {request['init']}; "
+                         "an analysis from no observations is refused")
+    torch.cuda.synchronize()
+    begin = time.perf_counter()
+    analysis = model(*frames)
+    torch.cuda.synchronize()
+    inference = time.perf_counter() - begin
+    stage("analysis", begin, "GPU")
+    _progress(clock, f"analysis in {inference:.1f}s")
+    analysis = analysis.expand_dims(ensemble=np.array([0]), axis=0).expand_dims(
+        lead_time=np.array([np.timedelta64(0, "h")]), axis=2)
+    area = request.get("area")
+    if area:
+        south, west, north, east = (float(value) for value in area)
+        lat, lon = _labels(analysis, "lat"), _labels(analysis, "lon")
+        analysis = analysis.isel(lat=np.flatnonzero((lat >= south) & (lat <= north)),
+                                 lon=np.flatnonzero((lon >= west) & (lon <= east)))
+    begin = time.perf_counter()
+    io = ParallelFrames(request["output"], request["members"], int(request["seed"]), workers,
+                        None, request.get("output_attributes"))
+    io.add_array(analysis)
+    io.write(analysis)
+    files = io.close()
+    stage("staging_tail", begin, f"{workers} processes")
+    return dict(files=files, observations=dict(counts=counts, window_hours=obs["window_hours"],
+                satellite=bool(obs.get("satellite", True)), archive=obs.get("archive")),
+                inference_seconds=round(inference, 3))
+
+
 def main(argv) -> int:
     import os
     # Growable segments keep the decoder allocation beside live tensors.
@@ -1173,7 +1250,7 @@ def main(argv) -> int:
             begin = time.perf_counter()
             loader_inputs = prepare_loader_inputs(request)
             staged("loader_input_prepare", begin, f"{workers} CPU threads / network")
-            if request.get("model_class"):
+            if request.get("model_class") and request.get("kind") != "assimilation":
                 seed = int(request.get("seed", 0))
                 kwargs = {key: seed if value == "$seed" else value
                           for key, value in request.get("loader_kwargs", {}).items()}
@@ -1226,6 +1303,35 @@ def main(argv) -> int:
         if parent:
             record["parent_stage"] = parent
         stages.append(record)
+    if request.get("kind") == "assimilation":
+        try:
+            result = assimilate(request, workers, clock, audit, stage)
+        finally:
+            assets = audit.finish()
+            Path(request["output"]).with_suffix(".weights.json").write_text(
+                json.dumps(assets, indent=2) + "\n", encoding="utf-8")
+        finished = time.perf_counter()
+        print(json.dumps({
+            "schema": "gpuwm-earth2-run-v2", "kind": "assimilation", "stages": stages,
+            "package_root": request.get("package_root") or request.get("weights_package"),
+            "steps": 0, "output": request["output"],
+            "load_seconds": next((item["seconds"] for item in stages if item["stage"] == "model_load"), None),
+            "run_seconds": round(finished - started, 3),
+            "peak_gpu_gib": round(torch.cuda.max_memory_allocated() / 2**30, 3),
+            "peak_reserved_gpu_gib": round(torch.cuda.max_memory_reserved() / 2**30, 3),
+            "compute_capability": ".".join(str(part) for part in capability),
+            "earth2studio": version("earth2studio"), "torch": torch.__version__,
+            "model_runtime": {name: _distribution_version(name)
+                              for name in request.get("runtime_distributions", ())},
+            "members": request["members"], "seed": seed, "seeds": None,
+            "seed_scope": "deterministic analysis; no random stream",
+            "workflow_calls": 1, "batch_size": 1, "batch_memory": None,
+            "files": result["files"], "observations": result["observations"],
+            "inference_seconds": result["inference_seconds"],
+            "loader_inputs": [], "constructed_model": None,
+            "weight_cache": request["weight_cache"], "weights": assets,
+        }), flush=True)
+        return 0
     io = None
     try:
         model_class = getattr(px, request["model_class"])

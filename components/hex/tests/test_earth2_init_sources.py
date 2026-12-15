@@ -16,7 +16,7 @@ def row(name='earth2-fcn3'):
 def test_bindings_cover_every_declared_channel_and_complete_pressure_column():
     table = src.load_table()
     generated = [r for r in table['sources'] if r.get('generation')]
-    assert len(generated) == 34
+    assert len(generated) == 35
     for r in generated:
         g = r['generation']
         assert [b['channel'] for b in g['bindings']] == g['channels']
@@ -34,7 +34,7 @@ def test_bindings_cover_every_declared_channel_and_complete_pressure_column():
 def test_default_licences_and_research_opt_in_are_enforced_before_generation():
     table = src.load_table()
     defaults = [r for r in table['sources'] if r.get('generation') and r['license']['default_enabled']]
-    assert {r['id'] for r in defaults} == {'earth2-fcn3', 'earth2-sfno', 'earth2-aurora'}
+    assert {r['id'] for r in defaults} == {'earth2-fcn3', 'earth2-sfno', 'earth2-aurora', 'earth2-healda-v2'}
     for r in defaults:
         assert src.resolve_source(table, r['id']) is r
         assert all(r['license'][kind]['source'].startswith('https://') for kind in ('code','weights'))

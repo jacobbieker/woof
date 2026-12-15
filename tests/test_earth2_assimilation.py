@@ -1,0 +1,218 @@
+"""Observation-only analysis rows (HealDA v2): one lead-0 frame, opt-in by source name.
+
+No optional runtime, model, download or device is used: Earth2Studio and torch are
+stand-ins, numpy and xarray are real.
+"""
+from datetime import datetime
+import json
+from pathlib import Path
+import sys
+from types import ModuleType, SimpleNamespace
+
+import numpy as np
+import pytest
+import xarray as xr
+
+from woof import earth2_run, earth2_runner
+
+
+def _row():
+    return earth2_run.resolve_model("healda-v2")
+
+
+@pytest.fixture
+def fake_runtime(monkeypatch):
+    """Stand-in earth2studio.data / .models.da and torch; returns the call log."""
+    calls = {}
+    modules = {name: ModuleType(name) for name in
+               ("earth2studio", "earth2studio.data", "earth2studio.models", "earth2studio.models.da",
+                "earth2studio.models.auto", "torch")}
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    torch = modules["torch"]
+    torch.device = lambda value: value
+    torch.cuda = SimpleNamespace(synchronize=lambda: None)
+
+    class Source:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+
+    for name in ("NNJAObsConv", "NNJAObsSatwnd", "NNJAObsSat"):
+        setattr(modules["earth2studio.data"], name, type(name, (Source,), {}))
+    rows = {"value": [3, 2, 1, 4, 0]}
+
+    def fetch_dataframes(requests, time):
+        calls["requests"] = requests
+        calls["time"] = time
+        return [list(range(n)) for n in rows["value"][:len(requests)]]
+
+    modules["earth2studio.data"].fetch_dataframes = fetch_dataframes
+    channels = _row()[1]["channels"]
+
+    class Model:
+        sensor_indices = {"atms": [1]}
+        _streams = ("prepbufr", "gpsro", "satwnd", "atms", "amsua")
+
+        @classmethod
+        def load_default_package(cls):
+            return "default"
+
+        @classmethod
+        def load_model(cls, package, **kwargs):
+            calls["package"] = package
+            return cls()
+
+        def to(self, device):
+            calls["device"] = device
+            return self
+
+        def input_coords(self):
+            return ("conv", "gpsro", "satwnd", "atms", "amsua")
+
+        def __call__(self, *frames):
+            calls["frames"] = frames
+            lat, lon = np.linspace(90, -90, 5), np.linspace(0, 360, 8, endpoint=False)
+            values = np.arange(len(channels) * 40, dtype=np.float32).reshape(1, len(channels), 5, 8)
+            return xr.DataArray(values, dims=["time", "variable", "lat", "lon"],
+                                coords={"time": calls["time"], "variable": channels, "lat": lat, "lon": lon})
+
+    modules["earth2studio.models.da"].HealDAv2 = Model
+    written = {}
+
+    class Frames:
+        def __init__(self, output, members, seed, workers, seeds=None, attributes=None, *rest):
+            written.update(output=output, members=members)
+
+        def add_array(self, x):
+            written["template"] = x
+
+        def write(self, x):
+            written["array"] = x
+
+        def close(self):
+            return [{"path": "frame.nc", "member": 0, "lead_hours": 0}]
+
+    monkeypatch.setattr(earth2_runner, "ParallelFrames", Frames)
+    calls["written"], calls["rows"] = written, rows
+    return calls
+
+
+def _request(tmp_path, **changes):
+    model_id, row = _row()
+    request = {"kind": "assimilation", "model_class": row["earth2studio_class"],
+               "init": "2026-01-15T00:00:00", "output": str(tmp_path / "a.nc"), "members": [0],
+               "seed": 0, "area": None, "observations": row["observations"], "loader_kwargs": {}}
+    request.update(changes)
+    return request
+
+
+def _assimilate(request):
+    stages = []
+    result = earth2_runner.assimilate(request, 2, 0.0, None,
+                                      lambda name, *_: stages.append(name))
+    return result, stages
+
+
+def test_analysis_is_member_zero_lead_zero_with_observation_inventory(fake_runtime, tmp_path):
+    result, stages = _assimilate(_request(tmp_path))
+    x = fake_runtime["written"]["array"]
+    assert list(x.dims) == ["ensemble", "time", "lead_time", "variable", "lat", "lon"]
+    assert x.coords["lead_time"].values.tolist() == [np.timedelta64(0, "h")]
+    assert x.coords["ensemble"].values.tolist() == [0]
+    assert result["observations"]["counts"] == {"prepbufr": 3, "gpsro": 2, "satwnd": 1, "atms": 4, "amsua": 0}
+    assert result["observations"]["window_hours"] == [-45, 3]
+    assert stages == ["model_load", "observations", "analysis", "staging_tail"]
+    conv, gpsro, winds, *sats = [source for source, _ in fake_runtime["requests"]]
+    assert conv is gpsro and type(conv).__name__ == "NNJAObsConv"
+    assert conv.kwargs["exclude_message_types"] == ("SATWND",) and conv.kwargs["layout"] == "wide"
+    assert [h.total_seconds() / 3600 for h in conv.kwargs["time_tolerance"]] == [-45, 3]
+    assert len(sats) == 2 and sats[0].kwargs["sensor_indices"] == {"atms": [1]}
+
+
+def test_conventional_only_drops_radiance_streams(fake_runtime, tmp_path):
+    request = _request(tmp_path)
+    request["observations"] = dict(request["observations"], satellite=False)
+    result, _ = _assimilate(request)
+    assert len(fake_runtime["requests"]) == 3
+    assert result["observations"]["satellite"] is False
+
+
+def test_area_crops_the_written_frame(fake_runtime, tmp_path):
+    _assimilate(_request(tmp_path, area=[0.0, 40.0, 50.0, 100.0]))
+    x = fake_runtime["written"]["array"]
+    assert x.coords["lat"].values.tolist() == [45.0, 0.0]
+    assert x.coords["lon"].values.tolist() == [45.0, 90.0]
+
+
+def test_an_analysis_from_no_observations_is_refused(fake_runtime, tmp_path):
+    fake_runtime["rows"]["value"] = [0, 0, 0, 0, 0]
+    with pytest.raises(ValueError, match="no observations"):
+        _assimilate(_request(tmp_path))
+    assert "array" not in fake_runtime["written"]
+
+
+@pytest.mark.parametrize("hours,start", [(6, 0), (0, 6), (-6, 0)])
+def test_analysis_row_refuses_forecast_leads(monkeypatch, tmp_path, hours, start):
+    monkeypatch.setattr(earth2_run, "earth2_python", lambda: pytest.fail("refusal probed the runtime"))
+    with pytest.raises(ValueError, match="analysis"):
+        earth2_run.run_model(model="healda-v2", cycle=datetime(2026, 1, 15), hours=hours, area=None,
+                             out=tmp_path, forecast_start_hour=start, prepare_only=True)
+
+
+def test_forecast_rows_still_refuse_zero_hours(tmp_path):
+    with pytest.raises(ValueError, match="clock"):
+        earth2_run.run_model(model="fcn3", cycle=datetime(2026, 1, 15), hours=0, area=None,
+                             out=tmp_path, prepare_only=True)
+
+
+def test_analysis_request_carries_the_observation_contract(monkeypatch, tmp_path):
+    monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
+    monkeypatch.setenv("WOOF_EARTH2_CACHE", str(tmp_path / "weights"))
+    monkeypatch.setattr(earth2_run, "earth2_python", lambda: sys.executable)
+    from woof import hf_fetch
+    monkeypatch.setattr(hf_fetch, "fetch", lambda *_: {"package_root": str(tmp_path / "package")})
+    monkeypatch.setattr(earth2_run, "_donor", lambda **kwargs: {"parallelism": "1 thread"})
+    seen = {}
+
+    def run(command, **kwargs):
+        seen.update(json.loads(Path(command[-1]).read_text()))
+        kwargs["stdout"].write(json.dumps({"schema": "gpuwm-earth2-loader-preparation-v2", "stages": [],
+                                          "model_constructed": False, "gpu_used": False}) + "\n")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(earth2_run.subprocess, "run", run)
+    earth2_run.run_model(model="earth2-healda-v2", cycle=datetime(2026, 1, 15), hours=0, area=None,
+                         out=tmp_path, prepare_only=True)
+    _, row = _row()
+    assert seen["kind"] == "assimilation" and seen["steps"] == 0
+    assert seen["observations"] == row["observations"]
+    assert seen["model_class"] == "HealDAv2" and seen["ic_class"] == "NNJAObsConv"
+
+
+def test_runner_cpu_stage_constructs_no_analysis_model(monkeypatch, tmp_path, capsys):
+    import importlib.metadata
+    monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
+    monkeypatch.setattr(importlib.metadata, "version", lambda _: "1.0.0")
+    monkeypatch.setitem(sys.modules, "earth2studio", None)
+    monkeypatch.setattr(earth2_runner, "build_constructed",
+                        lambda *_: pytest.fail("an analysis row has no constructed-model cache"))
+    path = tmp_path / "request.json"
+    path.write_text(json.dumps({"pinned_version": "1.0.0", "kind": "assimilation", "model_class": "HealDAv2",
+                                "init": "2026-01-15T00:00:00", "weight_cache": str(tmp_path / "w"),
+                                "data_cache": str(tmp_path / "d")}))
+    assert earth2_runner.main(["runner", "--prepare-loader-inputs", str(path)]) == 0
+    assert json.loads(capsys.readouterr().out)["model_constructed"] is False
+
+
+def test_hex_analysis_row_has_no_spinup_and_only_lead_zero(tmp_path):
+    from woof.hex import init_sources
+    row = next(r for r in json.loads(init_sources.GENERATED_TABLE_PATH.read_text())["sources"]
+               if r["id"] == "earth2-healda-v2")
+    generation = row["generation"]
+    assert generation["analysis"] is True and generation["spinup_hours"] == 0
+    _, model = _row()
+    assert generation["channels"] == model["channels"]
+    assert generation["weights_revision"] == model["weights"]["revision"]
+    assert row["license"]["weights"]["name"] == model["weights"]["licence"]
+    with pytest.raises(Exception, match="no lead 6 h"):
+        init_sources.generate(row, init_sources.Cycle.parse("2026-01-15T00"), 6, None, tmp_path)

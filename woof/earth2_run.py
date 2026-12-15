@@ -511,7 +511,12 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
     runtime = table["runtime"]
     ic_source = ic_source or row.get("initial_condition_source", "era5")
     step = int(row["step_hours"])
-    if hours <= 0 or hours % step or forecast_start_hour < 0 or forecast_start_hour % step:
+    if row.get("kind") == "assimilation":
+        # An analysis has one valid time, the cycle: no forecast leads.
+        if hours != 0 or forecast_start_hour != 0:
+            raise ValueError(f"{model_id} is an analysis (data assimilation) row: it gives the state at "
+                             "the cycle only; ask for --hours 0 and take boundaries from another source")
+    elif hours <= 0 or hours % step or forecast_start_hour < 0 or forecast_start_hour % step:
         raise ValueError(f"hours and forecast_start_hour must follow the row's {step} h clock")
     if cadence is not None and int(cadence) != step:
         raise ValueError(f"this model produces every {step} h; cadence={cadence} would misstate its output")
@@ -571,6 +576,9 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                "output_grid": row.get("output_grid"),
                "ic_kwargs": dict(ic.get("kwargs", {}), **row.get("ic_kwargs", {})),
                "runtime_env": row.get("runtime_env", {})}
+    if row.get("kind") == "assimilation":
+        request.update(kind="assimilation", observations=row["observations"],
+                       runtime_distributions=row.get("runtime_distributions", []))
     if row.get("members"):
         policy = row["members"]
         request["member_policy"] = policy
