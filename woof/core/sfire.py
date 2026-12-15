@@ -87,6 +87,8 @@ class FireState:
     last_cfl_bound: float = 0.0
     last_cfl_exceeded: bool = False
     last_ignited_counts: tuple[int,...] = ()
+    #: Optional suppression (woof.core.sfire_suppression.SuppressionState); None runs the WRF path unchanged.
+    suppression: object = None
 
     @classmethod
     def from_static(cls, nfuel_cat, zsf, dzdxf, dzdyf, dx, dy, *, halo=3,
@@ -155,6 +157,18 @@ class FireState:
 
     create = from_static
 
+    def attach_suppression(self, plan, **binding):
+        """Bind a :class:`woof.core.sfire_suppression.SuppressionPlan` to this fire grid.
+
+        ``binding`` passes ``coord_x``/``coord_y``/``unit_x``/``unit_y`` when the plan's coordinates are not
+        the grid's own ignition coordinates (lon/lat plans on a metric-ignition real case).
+        """
+        from woof.core.sfire_suppression import SuppressionState
+        if hasattr(self, "owned_domain"):
+            raise ValueError("fire_suppression on a fire grid split across devices is not supported yet")
+        self.suppression = None if plan is None or plan.empty else SuppressionState.bind(plan, self, **binding)
+        return self.suppression
+
     @property
     def shape(self):
         return self.data["lfn"].shape
@@ -184,7 +198,8 @@ class FireState:
                     moisture_lasttime=self.moisture_lasttime,moisture_nexttime=self.moisture_nexttime,
                     perimeter_applied=self.perimeter_applied,last_cfl_bound=self.last_cfl_bound,
                     last_cfl_exceeded=self.last_cfl_exceeded,
-                    last_ignited_counts=list(self.last_ignited_counts))
+                    last_ignited_counts=list(self.last_ignited_counts),
+                    **({} if self.suppression is None else {"suppression": self.suppression.metadata()}))
 
     @classmethod
     def from_restart(cls, arrays: Mapping, metadata: Mapping):
@@ -307,14 +322,27 @@ class FireState:
                     d["lfn"], d["tign"], d["coord_xf"], d["coord_yf"], line,
                     ts, np.float32(ts)+np.float32(dt), unit_x=self.unit_x, unit_y=self.unit_y,
                     domain=self.owned_domain) for line in self.ignitions))
+        if self.suppression is not None:
+            # Burnouts fire from control lines through the native ignition routine; their node counts are
+            # not WRF ignition-line counts and stay out of last_ignited_counts.
+            for line in self.suppression.ignitions:
+                supp = self.suppression
+                core.ignite_fire_device(d["lfn"],d["tign"],supp.coord_x,supp.coord_y,line,ts,
+                        np.float32(ts)+np.float32(dt),unit_x=supp.unit_x,unit_y=supp.unit_y,
+                        domain=self.domain,tiles=self.tiles)
         return dated_perimeter
 
     def _step(self, dt, exchange):
         cp = core._cupy()
         d,opt,ts = self.data,self.options,np.float32(self.time_seconds)
         frozen = self.frozen(ts)
+        supp = self.suppression
+        if supp is not None:
+            supp.activate(self,ts)
+        # Suppression changes only the fields the spread rate reads; without it this is d itself.
+        fp = d if supp is None else supp.effective(d)
         if not frozen:
-            out,ros,bound = core.prop_ls_rk3(d["lfn"],d,self.dx,self.dy,ts,dt,options=opt.core,
+            out,ros,bound = core.prop_ls_rk3(d["lfn"],fp,self.dx,self.dy,ts,dt,options=opt.core,
                     domain=self.domain,tiles=self.tiles,exchange=exchange,stages=d,
                     reduction_domain=getattr(self, "owned_domain", None))
             core.tign_update(d["lfn"],out,d["tign"],ts,dt,boundary_guard=opt.core.boundary_guard,
@@ -323,6 +351,8 @@ class FireState:
             d["ros"] = ros
             d["flame_length"],d["ros_front"],d["flineint"] = core.calc_flame_length(
                     ros,d["iboros"],d["fire_area"],domain=self.domain,tiles=self.tiles)
+            if supp is not None:
+                supp.update_breach(d,np.float32(ts)+np.float32(dt))
             if opt.lsm_reinit:
                 out = core.reinit_ls_rk3(d["lfn"],out,self.dx,self.dy,options=opt.core,
                         domain=self.domain,tiles=self.tiles,exchange=exchange,stages=d)

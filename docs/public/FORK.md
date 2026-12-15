@@ -1593,6 +1593,21 @@ TUV-x v0.17.0 under `"photolysis": "tuvx"` (input files are fetched,
 hash-verified and cached on first use). Not every combination of these has
 been run as a live forecast.
 
+### Fire suppression
+
+Opt-in `fire_suppression = "plan.toml"` adds firefighting to the coupled
+WRF-SFIRE fire model (`ifire = 2`; fire-ideal, real cases and `--wrfinput`).
+A plan lists time-stamped control lines (hand line, dozer line, road, fuel
+break) and fuel treatments, with points in metres or lon/lat and times in
+model seconds, the way the ignition lines are written. A line stops spread on
+its fire-grid nodes and breaches per node, deterministically: by Wilson's
+(1988) firebreak model or by the Andrews & Rothermel (1982) intensity limits
+for hand crews and equipment. Treatments swap the fuel category. Burnouts
+fire the fire side of a line. Heat release and smoke fall with the burning,
+so the coupled plume responds. No level-set kernel changes. With no plan,
+results are byte-identical; exact mode refuses a plan. Details:
+[docs/fire-suppression.md](../fire-suppression.md).
+
 ## Coupled components (hydrology, ocean, sea ice, land ice)
 
 ### WRF-Hydro and NEMO coupling, as explicit opt-ins

@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fire suppression, part 1 (opt-in `fire_suppression = "plan.toml"`): control lines (hand line, dozer, road, fuel
+  break) as subgrid spread barriers on the SFIRE fire grid. They breach per node by Wilson (1988) breach
+  probability or by the Andrews & Rothermel (1982) intensity limits. Fuel treatments reassign the fuel category;
+  burnouts fire from a line. Geometry and times follow the ignition conventions. Deterministic on CUDA and Metal;
+  restart-carried. With no plan, fire results are byte-identical; exact mode refuses a plan; hex refuses it like
+  every fire key. See docs/fire-suppression.md.
 - WOOF-RDA 4dvar engine spin-up leg (opt-in; default results do not change): `woof rda run --spinup-hours H`
   (and the runner's `--spinup-hours`, `run_full_cycle(spinup_hours=...)`) with `--background ifs|ifs-0p1|gfs`
   runs the hex forecast from the mesh receipt's init, which must be valid H hours before the window starts
