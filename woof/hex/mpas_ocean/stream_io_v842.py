@@ -127,9 +127,11 @@ def _woof_keys() -> set[str]:
 
 
 #: tracer-group options the run door admits besides registry-options.json's: the active tracers' surface
-#: and interior restoring (plan C3's kernels), whose fields the forcing_data stream reads (C6b, ziso)
+#: and interior restoring (plan C3's kernels), whose fields the forcing_data stream reads (C6b, ziso), and
+#: their surface bulk forcing (C6c, ISOMIP+ Ocean0: the evaporation and sea-ice fluxes it reads)
 TRACER_FORCING_OPTIONS = frozenset({"config_use_activeTracers_surface_restoring",
-                                    "config_use_activeTracers_interior_restoring"})
+                                    "config_use_activeTracers_interior_restoring",
+                                    "config_use_activeTracers_surface_bulk_forcing"})
 
 
 def _checked(config: dict) -> None:

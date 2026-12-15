@@ -31,9 +31,10 @@ Gates:
   100th on CUDA (or ``WOOF_OCEAN_C6_FULL=1``), every field word for word;
 - physics (gated on v8.4.2's own values, which the port then equals word for
   word): the adjustment converges (v8.4.2's largest sea-surface change under
-  the ice falls by four orders over the ten iterations), and after 100 steps
-  the shelf melts (the mean melt rate under the ice is positive) and the
-  melt water rises along the ice base (the mean melt rate is v8.4.2's).
+  the ice falls by four orders over the ten iterations), and the shelf melts:
+  after 100 steps (8 h 20 min) v8.4.2's mean melt rate under the ice is
+  7.44 m/yr of fresh water (ISOMIP+ tunes Ocean0's to about 30 m/yr in
+  steady state, months later), the port's the same word for word.
 
 RKIND 8 in exact mode; the forward mode's ``mpas_initialize_deriv_two``
 calls glibc's binary64 ``sin`` and ``cos``: ``WOOF_GLIBC239_LIBM64=1``, else
@@ -224,6 +225,31 @@ def _value(text: str):
     return float(text) if any(c in text for c in ".eE") else int(text)
 
 
+def _block_mesh(path: Path) -> dict:
+    """The mesh's connectivity as v8.4.2's one block holds it (stream_io_v842.read_input's
+    order: cells as in the file, edges in their first appearance on the cells, every
+    index local, ``n+1`` where it names none), each array with its garbage element."""
+    import netCDF4
+    from woof.hex.mpas_ocean import stream_io_v842 as sio
+    with netCDF4.Dataset(path) as ds:
+        ds.set_auto_mask(False)
+        raw = {k: np.asarray(ds.variables[k][...]) for k in
+               ("nEdgesOnCell", "cellsOnCell", "edgesOnCell", "cellsOnEdge", "xCell", "yCell")}
+        dims = {k: len(ds.dimensions[k]) for k in ("nCells", "nEdges", "nVertices", "maxEdges")}
+    pad = {k: np.concatenate([v, np.zeros((1,) + v.shape[1:], v.dtype)]) for k, v in raw.items()}
+    m = {**dims, **pad}
+    nc, ne = dims["nCells"], dims["nEdges"]
+    perm = sio.local_order(nc, raw["nEdgesOnCell"], raw["edgesOnCell"], ne, "edges")
+    inverse = np.empty_like(perm)
+    inverse[perm] = np.arange(ne)
+    m["cellsOnEdge"] = m["cellsOnEdge"][np.concatenate([perm, [ne]])]
+    local = {"nCells": np.arange(nc), "nEdges": inverse}
+    for name in ("cellsOnCell", "edgesOnCell", "cellsOnEdge"):
+        m[name] = sio._reindex(name, m[name].astype(np.int32), dims, {"mesh": m}, local)
+    m["edge_order"] = perm
+    return m
+
+
 def _init_case(run: Path) -> tuple[dict, dict]:
     """The isomip_plus init case on v8.4.2's culled mesh (init2/culled_mesh.nc)
     and processed geometry, as the init oracle's tables lay it out: the mesh
@@ -235,8 +261,7 @@ def _init_case(run: Path) -> tuple[dict, dict]:
               **{k: _value(v) for k, v in mio.INIT.items()}, "config_write_cull_cell_mask": False,
               "config_physics_mode": "exact"}
     nl = int(config["config_isomip_plus_vert_levels"])
-    host, _ = sio.read_input(run / "init2" / "culled_mesh.nc", config={**sio.default_config()}, precision="r8")
-    m = host["mesh"]
+    m = _block_mesh(run / "init2" / "culled_mesh.nc")
     topo = sio.read_isomip_plus_topography(run / "init2" / "input_geometry_processed.nc", precision="r8")
     nc, ne, nv = int(m["nCells"]), int(m["nEdges"]), int(m["nVertices"])
     dims = {"nCells": nc, "nEdges": ne, "nVertices": nv, "nVertLevels": nl, "maxEdges": int(m["maxEdges"]),
@@ -323,6 +348,7 @@ def test_each_ssh_adjustment_run_is_v842_word_for_word(native, tmp_path, iterati
     assert steps == 12
     got = _run(src, tmp_path, steps)
     want = _read(src / "output.nc")
+    assert set(FIELDS) <= set(want)
     assert got["xtime"] == want["xtime"]
     bad = _mismatches(got, -1, want, -1, FIELDS)
     assert not bad, bad
@@ -337,6 +363,7 @@ def _forward(native: Path, tmp_path: Path, steps: int) -> tuple[dict, dict]:
 def test_the_short_forward_run_is_v842_word_for_word(native, tmp_path):
     _needs_trig()
     got, want = _forward(native, tmp_path, SHORT_STEPS)
+    assert set(FIELDS + FLUX_FIELDS) <= set(want) and np.any(np.asarray(want["landIceFreshwaterFlux"]) != 0.0)
     assert got["xtime"] == want["xtime"][:1]
     bad = _mismatches(got, 0, want, 0, FIELDS + FLUX_FIELDS)
     assert not bad, bad
@@ -346,7 +373,7 @@ def _melt(record: dict, g: int, init: dict) -> float:
     """The mean melt rate under the ice (m/yr of fresh water), area-weighted
     over the cells with land ice."""
     flux = np.asarray(record["landIceFreshwaterFlux"][g], np.float64)
-    ice = np.asarray(init["landIceMask"][0]) == 1
+    ice = np.asarray(init["landIceFraction"][0]) > 0.0  # the init mode leaves landIceMask to the forward mode
     area = np.asarray(init["areaCell"], np.float64)
     return float(np.sum(flux[ice] * area[ice]) / np.sum(area[ice]) / 1000.0 * YEAR)
 
@@ -365,7 +392,7 @@ def test_the_full_forward_run_is_v842_and_the_shelf_melts(native, tmp_path):
     init = _read(native / "forward" / "init.nc")
     melt, native_melt = _melt(got, -1, init), _melt(want, -1, init)
     assert melt == native_melt
-    assert melt > 0.0, melt
+    assert 1.0 < melt < 100.0, melt
 
 
 def test_the_ssh_adjustment_converges(native):
