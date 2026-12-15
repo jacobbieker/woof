@@ -16,6 +16,26 @@ releases and is kept as upstream wrote it.
   apart from the other families, whose files are unchanged); new `woof rda build-prepbufr` writes the surface,
   sounding, aircraft/AMV and occultation files from GDAS dumps (NOMADS, NODD, GDEX). Upstream recipes, CONUS
   receipts and `CONFIG_SHA256SUMS.json` are unchanged.
+- CAMS-REG-ANT European anthropogenic inventory (opt-in, `chem_sources = "cams-reg-ant"`, beside the
+  EDGAR default; `woof/chem_user_inventory.py`, `woof/data/chem/sources/cams-reg-ant.json`). ECCAD serves it
+  behind a login with no API, so WOOF reads yearly NetCDF files the user places in the emission cache
+  (`$WOOF_CHEM_SOURCE_CACHE` or `~/.woof/chem-sources`, under `cams-reg-ant/`) and refuses by name, at run
+  start, when a species file is absent. It feeds the rows EDGAR feeds (GOCART `so2`, `P25`, `P10`; every RADM2
+  `e_*` row). It has no gridded BC/OC, so `BC1`/`OC1` take none from it and its whole PM2.5 goes to the
+  unspeciated rows. NOx is taken from ECCAD's NO mass to NO2-equivalent mass. Domains reaching outside
+  30-72 N, 30 W-60 E are refused, with `edgar-v81` named as the way out. The inventory regrid now takes
+  separate latitude and longitude spacings (EDGAR unchanged). The reader follows ECCAD's documentation and has
+  not been checked against a real file.
+- MPAS-Ocean ISOMIP+ Ocean0 against native v8.4.2 (plan C6c part 2; no default result changes). The run door
+  admits `config_use_activeTracers_surface_bulk_forcing`. `tests/test_mpas_ocean_isomip_ocean0.py` holds the
+  isomip_plus init mode on the real geometry, the ten land-ice-pressure adjustment runs and the forward run
+  (10 steps on every backend, 100 on CUDA) word for word with the native `ocean_model` at RKIND 8, and gates the
+  convergence of the adjustment and the melt rate (7.44 m/yr after 100 steps) on v8.4.2's own values. The ISOMIP+
+  geometry is CC BY-SA 4.0 (doi:10.5880/PIK.2016.002): the test downloads it into a cache outside the repository
+  and runs compass's pipeline there with the native build (`tools/mpas_ocean_native/make_isomip_ocean0.py`); it
+  skips without one. Nothing derived from the geometry is committed or shipped. Two init-oracle cases cover the
+  isomip_plus combinations #1285 left out: `landIcePressure` without the rx1 grid and `ssh` with it.
+
 - Fire suppression, part 4: `woof fire-whatif`. It runs one fire case as a baseline plus N suppression
   scenarios (plan files or inline plans, with an optional resource budget checked before anything runs),
   as independent `fire-ideal` or `go` runs, and compares them against the baseline. `whatif.json` holds the

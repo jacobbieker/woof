@@ -326,6 +326,16 @@ CASES = (
         "config_isomip_plus_minimum_levels": 4, "config_isomip_plus_restore_xMin": 20.0e3,
         "config_isomip_plus_restore_xMax": 28.0e3, "config_isomip_plus_coriolis_parameter": -1.3e-4,
         "config_isomip_plus_restore_rate": 7.5, "config_isomip_plus_restore_evap_rate": 150.0}),
+    ("isomip_plus_pressure_no_rx1", 20264005, "isomip_plus", (12, 7), 11, 0, False, {
+        "config_iterative_init_variable": "landIcePressure", "config_use_rx1_constraint": False,
+        "config_alter_ICs_for_pbcs": True, "config_pbc_alteration_type": "partial_cell",
+        "config_min_pbc_fraction": 0.3, "config_isomip_plus_minimum_levels": 2,
+        "config_isomip_plus_restore_xMin": 22.0e3, "config_isomip_plus_restore_xMax": 30.0e3}),
+    ("isomip_plus_ssh_rx1", 20264006, "isomip_plus", (13, 7), 10, 0, True, {
+        "config_iterative_init_variable": "ssh", "config_use_rx1_constraint": True,
+        "config_rx1_max": 2.5, "config_rx1_outer_iter_count": 5, "config_rx1_inner_iter_count": 4,
+        "config_isomip_plus_minimum_levels": 3, "config_isomip_plus_restore_xMin": 24.0e3,
+        "config_isomip_plus_restore_xMax": 32.0e3}),
 )
 
 

@@ -208,7 +208,23 @@ def inventory_conflict(table) -> str | None:
     return None
 
 
+def check_user_inventories(table) -> None:
+    """Refuse by name, before the first step, an enabled inventory read
+    from user-downloaded files (cams-reg-ant) whose files are not in the
+    emission cache (woof.chem_user_inventory).  Shared with emission.radm2."""
+    from woof.chem_emission_frames import source_cache_dir
+    from woof.chem_table import catalog
+    from woof.chem_user_inventory import check_present, is_user_inventory
+
+    sources = catalog().sources
+    for name in sorted(set(getattr(table, "enabled_sources", ()))):
+        row = sources.get(name)
+        if row is not None and is_user_inventory(row):
+            check_present(row, source_cache_dir(name))
+
+
 def init(ctx):
+    check_user_inventories(ctx.table)
     for term in _terms(ctx):
         if not _annual_inventory(term.source) and ctx.frames is None:
             raise ValueError(

@@ -4,8 +4,8 @@ Written by `tools/mpas_ocean_oracle/build.sh` and
 `make_fixture.py --piece init` on pb (Linux 6.12 x86_64, glibc 2.44),
 2026-12-10; regenerated 2026-12-12 with the P1b cases (P1a's cases carry the
 new fields, so their inputs and noise differ) and 2026-12-13 with the P1c
-rx1 and haney cases and 2026-12-15 with the C6c isomip_plus cases (the
-earlier cases' words unchanged both times).
+rx1 and haney cases and 2026-12-15 with the C6c isomip_plus cases and again
+2026-12-15 with two more isomip_plus cases (the earlier cases' words unchanged each time).
 
 - MPAS source: github.com/MPAS-Dev/MPAS-Model tag v8.4.2, commit
   `f34984b2c89353cf31c235b08d3b4acd96b37bb3`, byte-unmodified. build.sh checks
@@ -80,6 +80,8 @@ earlier cases' words unchanged both times).
 | `isomip_plus_coupled_partial_cell` | 72 | 10 | `config_vert_levels` given, partial bottom cells, `coupled` land-ice flux mode with its effective density |
 | `isomip_plus_ssh_full_cell_jm` | 84 | 14 | `ssh` from `landIcePressure` iterated, full bottom cells, the Jackett-McDougall EOS, a minimum ocean fraction and maximum depth |
 | `isomip_plus_pressure_rx1` | 78 | 9 | `landIcePressure` iterated with the rx1 grid (6 outer, 4 inner), minimum levels 4, non-default Coriolis, restoring rate and evaporation |
+| `isomip_plus_pressure_no_rx1` | 84 | 11 | `landIcePressure` iterated without the rx1 grid (`config_use_rx1_constraint` off), partial bottom cells at a 0.3 fraction, minimum levels 2 |
+| `isomip_plus_ssh_rx1` | 91 | 10 | `ssh` iterated with the rx1 grid (5 outer, 4 inner, `config_rx1_max` 2.5), minimum levels 3, debug tracers |
 
 The rx1 and haney meshes are hexagonal tori (`woof.verify.mpas_ocean_hexmesh`)
 with some cells removed as land (their neighbours' sentinels), a few dry

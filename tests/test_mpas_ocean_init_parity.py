@@ -291,6 +291,7 @@ def test_the_isomip_plus_cases_reach_their_branches(precision):
         assert (out["forcing/landIceDraft"] == out["state/ssh"]).all()  # every cell, the garbage one too
         reached.add(f"iterate {cfg['config_iterative_init_variable']}")
         reached.add(f"rx1 {cfg['config_use_rx1_constraint']}")
+        reached.add(f"iterate {cfg['config_iterative_init_variable']} rx1 {cfg['config_use_rx1_constraint']}")
         reached.add(f"flux {cfg['config_land_ice_flux_mode']}")
         reached.add(f"eos {cfg['config_eos_type']}")
         x_min, x_max = cfg["config_isomip_plus_restore_xMin"], cfg["config_isomip_plus_restore_xMax"]
@@ -316,7 +317,10 @@ def test_the_isomip_plus_cases_reach_their_branches(precision):
                        "tracers filled below the new bottom", "tracers onto moved levels",
                        "iterate landIcePressure_from_top_density", "iterate ssh", "iterate landIcePressure",
                        "rx1 True", "rx1 False", "flux standalone", "flux coupled", "eos linear", "eos jm",
-                       "restoring", "evaporation"}, reached
+                       "restoring", "evaporation", "iterate ssh rx1 True", "iterate ssh rx1 False",
+                       "iterate landIcePressure rx1 True", "iterate landIcePressure rx1 False",
+                       "iterate landIcePressure_from_top_density rx1 True",
+                       "iterate landIcePressure_from_top_density rx1 False"}, reached
 
 
 @requires_gpu

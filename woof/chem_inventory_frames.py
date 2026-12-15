@@ -2,7 +2,7 @@
 RADM2/SORGAM speciation (WRF-Chem emiss_opt = 3) and the GOCART split of
 their PM (emiss_opt = 6, :func:`inventory_field`).
 
-Two kinds of source row are served (:func:`serves_source`):
+Three kinds of source row are served (:func:`serves_source`):
 
 * an inventory of global regular latitude/longitude flux densities, pinned
   archive by archive (``edgar-v81``): each variable's selector names its
@@ -16,7 +16,12 @@ Two kinds of source row are served (:func:`serves_source`):
   checked against the row, and a non-finite value is refused by name;
 * an analytic stand-in (``format: synthetic``, ``synthetic-anthro``) that
   needs no download: Gaussian urban plumes placed relative to the domain's
-  own extent plus a weak background, so a run without network still emits.
+  own extent plus a weak background, so a run without network still emits;
+* a regional inventory the user downloads (``grid.kind:
+  user_regular_latlon``, ``cams-reg-ant``): yearly NetCDF files placed in
+  the same emission cache, found by species token and year, the grid read
+  from the file, refused by name when absent or outside its domain
+  (:mod:`woof.chem_user_inventory`).
 
 Remap.  The inventory is interpolated BILINEARLY in latitude and longitude
 (periodic in longitude for a global grid) on the flux density, which is
@@ -123,6 +128,9 @@ def serves_source(source) -> bool:
     """Can this provider produce fields of the source row ``source``?"""
     if source.kind != "emission":
         return False
+    from woof.chem_user_inventory import is_user_inventory, serves_user_source
+    if is_user_inventory(source):
+        return serves_user_source(source)
     if source.format == "synthetic":
         return source.remap == "analytic" and (source.grid or {}).get(
             "kind") == "analytic_plumes"
@@ -285,15 +293,25 @@ def decode_archive(source, field: str, path: Path) -> np.ndarray:
 
 # ------------------------------------------------------------------ remaps
 
+def grid_steps(grid) -> tuple[float, float]:
+    """``(latitude, longitude)`` spacing in degrees of a regular grid: one
+    ``spacing_deg`` for both, or ``spacing_lat_deg``/``spacing_lon_deg``
+    (CAMS-REG's 0.05 x 0.1 degree cells)."""
+    if "spacing_lat_deg" in grid:
+        return float(grid["spacing_lat_deg"]), float(grid["spacing_lon_deg"])
+    step = float(grid["spacing_deg"])
+    return step, step
+
+
 def _bilinear_weights(grid, lat: np.ndarray, lon: np.ndarray):
     """``(i0, i1, j0, j1, wi, wj, outside)`` of :func:`bilinear` at the
     points; ``outside`` marks points beyond a regional grid's centres (their
     indices are clamped and must not be used)."""
     nlat, nlon = int(grid["nlat"]), int(grid["nlon"])
-    step = float(grid["spacing_deg"])
+    step_lat, step = grid_steps(grid)
     lat0, lon0 = float(grid["lat_first"]), float(grid["lon_first"])
     periodic = abs(nlon * step - 360.0) < 1e-6
-    fi = (lat - lat0) / step
+    fi = (lat - lat0) / step_lat
     if periodic:
         fj = np.mod(lon - lon0, 360.0) / step
     else:
@@ -338,12 +356,12 @@ def bilinear(values: np.ndarray, grid, lat: np.ndarray, lon: np.ndarray) -> np.n
     weights = _bilinear_weights(grid, lat, lon)
     outside = weights[6]
     if np.any(outside):
-        step = float(grid["spacing_deg"])
+        step_lat, step = grid_steps(grid)
         lat0, lon0 = float(grid["lat_first"]), float(grid["lon_first"])
         raise InventoryFrameError(
             f"{int(np.count_nonzero(outside))} points lie outside the source "
-            f"grid's cell centres ({lat0}..{lat0 + (nlat - 1) * step} N, "
-            f"{lon0}..{lon0 + (nlon - 1) * step} E); the inventory has no "
+            f"grid's cell centres ({lat0:.4f}..{lat0 + (nlat - 1) * step_lat:.4f} N, "
+            f"{lon0:.4f}..{lon0 + (nlon - 1) * step:.4f} E); the inventory has no "
             "value there")
     return _apply(values, weights)
 
@@ -365,9 +383,11 @@ def footprint_side(grid, cell_area_m2: np.ndarray | None,
     if cell_area_m2 is None:
         return 1
     side = math.sqrt(float(np.max(cell_area_m2)))
-    spacing = math.radians(float(grid["spacing_deg"])) * FOOTPRINT_EARTH_RADIUS_M
+    step_lat, step_lon = grid_steps(grid)
+    zonal = math.radians(step_lon) * FOOTPRINT_EARTH_RADIUS_M
     if lat is not None:
-        spacing *= max(math.cos(math.radians(float(np.max(np.abs(lat))))), 1e-3)
+        zonal *= max(math.cos(math.radians(float(np.max(np.abs(lat))))), 1e-3)
+    spacing = min(math.radians(step_lat) * FOOTPRINT_EARTH_RADIUS_M, zonal)
     return int(min(FOOTPRINT_MAX_SIDE, max(1, math.ceil(2.0 * side / spacing - 1e-9))))
 
 
@@ -504,6 +524,7 @@ class InventoryFrames:
         self._download = download
         self._fields: dict[tuple[str, str], np.ndarray] = {}
         self._remaps: dict[str, FootprintRemap] = {}
+        self._resolved: dict = {}
         #: (source, field) -> what produced it (archive pins or the pattern).
         self.receipts: dict[tuple[str, str], dict] = {}
 
@@ -524,17 +545,73 @@ class InventoryFrames:
                 "synthetic analytic row)")
         return row
 
-    def _remap(self, row) -> FootprintRemap:
-        """The points' footprint remap onto ``row``'s grid, built once per
-        grid (every field of an inventory shares it)."""
-        key = json.dumps(dict(row.grid), sort_keys=True, default=str)
+    def _remap(self, row, grid=None) -> FootprintRemap:
+        """The points' footprint remap onto ``row``'s grid (or ``grid``, read
+        from a user file), built once per grid (every field of an inventory
+        shares it)."""
+        grid = dict(row.grid if grid is None else grid)
+        key = json.dumps(grid, sort_keys=True, default=str)
         remap = self._remaps.get(key)
         if remap is None:
             area = (None if self.cell_area_m2 is None
                     else self.cell_area_m2.reshape(-1))
             remap = self._remaps[key] = FootprintRemap(
-                row.grid, self._lat, self._lon, area)
+                grid, self._lat, self._lon, area)
         return remap
+
+    def _user_files(self, row):
+        """The resolved year and files of a user-file inventory, once."""
+        resolved = self._resolved.get(row.name)
+        if resolved is None:
+            from woof.chem_user_inventory import UserInventoryError, resolve_files
+            try:
+                resolved = resolve_files(row, self._cache(row.name))
+            except UserInventoryError as error:
+                raise InventoryFrameError(str(error)) from None
+            self._resolved[row.name] = resolved
+        return resolved
+
+    def _user_field(self, row, field: str) -> tuple[np.ndarray, dict]:
+        """``(values on the points, receipt)`` of a user-file inventory."""
+        from woof.chem_user_inventory import UserInventoryError, decode_user_file
+
+        spec = row.variables[field]
+        if spec.get("absent") is True:
+            return (np.zeros(self._lat.shape, dtype=np.float64),
+                    {"absent": True, "why": spec.get("why", "")})
+        domain = row.grid["domain"]
+        wrapped = np.mod(self._lon + 180.0, 360.0) - 180.0
+        outside = ((self._lat < domain["lat_south"]) | (self._lat > domain["lat_north"])
+                   | (wrapped < domain["lon_west"]) | (wrapped > domain["lon_east"]))
+        if np.any(outside):
+            raise InventoryFrameError(
+                f"{row.name} covers {domain['lat_south']}..{domain['lat_north']} N, "
+                f"{domain['lon_west']}..{domain['lon_east']} E only, and "
+                f"{int(np.count_nonzero(outside))} of this domain's points lie "
+                "outside it.  WOOF does not splice two inventories, so run "
+                "chem_sources = \"edgar-v81\" (global) for this domain, or move "
+                "it inside.")
+        resolved = self._user_files(row)
+        path = resolved.files[field]
+        try:
+            grid_values, grid, facts = decode_user_file(row, field, path)
+        except UserInventoryError as error:
+            raise InventoryFrameError(str(error)) from None
+        try:
+            remap = self._remap(row, grid)
+        except InventoryFrameError as error:
+            domain = row.grid["domain"]
+            raise InventoryFrameError(
+                f"{row.name} covers {domain['lat_south']}..{domain['lat_north']} N, "
+                f"{domain['lon_west']}..{domain['lon_east']} E only ({error}); "
+                "this domain reaches outside it.  WOOF does not splice two "
+                "inventories, so run chem_sources = \"edgar-v81\" (global) for "
+                "this domain, or move it inside.") from None
+        receipt = {"user_file": path.name, "year": resolved.year, **facts,
+                   "remap": (row.remap if remap.side == 1
+                             else f"{row.remap}_footprint_mean"),
+                   "footprint_side": remap.side}
+        return remap(grid_values), receipt
 
     def _cache(self, name: str) -> Path:
         if self._cache_dir is not None:
@@ -589,7 +666,9 @@ class InventoryFrames:
                 raise InventoryFrameError(
                     f"source {source!r} has no field {field!r} (it carries "
                     f"{sorted(row.variables)})")
-            if row.format == "synthetic":
+            if (row.grid or {}).get("kind") == "user_regular_latlon":
+                values, self.receipts[key] = self._user_field(row, field)
+            elif row.format == "synthetic":
                 peak = float(row.variables[field]["peak"])
                 values = peak * synthetic_shape(row.grid, self._lat, self._lon)
                 self.receipts[key] = {"synthetic": True, "peak": peak,
