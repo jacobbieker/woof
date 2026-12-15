@@ -43,7 +43,7 @@ warnings.filterwarnings(
 )
 
 from . import __version__
-from .config import load_and_validate_config, resolve_config_path
+from .config import is_upstream_recipe, load_and_validate_config, resolve_config_path
 from .doctor import format_doctor_report, run_doctor
 from .errors import (
     EXIT_INSUFFICIENT_VRAM,
@@ -59,6 +59,8 @@ from .backgrounds import AUTO, BACKGROUNDS, FORK_BACKGROUNDS
 from .configs import FORK_RECIPES
 from .physics_mode import DEFAULT_PHYSICS_MODE, PHYSICS_MODES
 from . import area as rda_area
+from . import forecast_suite as rda_forecast_suite
+from . import levels as rda_levels
 from . import regions
 from .receipt import verify_cycle_receipt
 
@@ -220,6 +222,16 @@ def _cmd_run(argv: Sequence[str]) -> int:
                     help="with --area, --engine 4dvar and no --config: take the any-area recipe that also "
                          "assimilates GNSS radio occultation (ro_*.npz) and reads observations.sources (WIS2, then "
                          "GDAS PrepBUFR; woof rda build-wis2 / build-prepbufr), 4dvar_area[_spherical]_ifs_2026-12-14")
+    ap.add_argument("--column-levels", type=str, default=None, metavar="MODE",
+                    help="4dvar engine, not on upstream's recipes: observations.column_levels for this run (woof_rda.levels): "
+                         "pressure (the any-area recipes' own) or pressure_agl, the water-vapour and lightning "
+                         "layers relative to the ground, for high plateaus (Tibet, the Andes, the ice sheets) where "
+                         "pressure refuses; recorded in the receipt's run_selections")
+    ap.add_argument("--forecast-suite", type=str, default=None, metavar="NAME",
+                    help="4dvar engine, not on upstream's recipes: the free forecast's and spin-up's physics "
+                         "(woof_rda.forecast_suite): hrrrv5 (every recipe's default, no convection scheme), "
+                         "hrrrv5-gf or its alias cumulus (Grell-Freitas, for coarse meshes, dx above about 8 km, "
+                         "e.g. in the tropics) or hrrrv5-ntiedtke (New Tiedtke); recorded in the receipt")
     ap.add_argument("--gpu", type=int, default=0, help="GPU index (4dvar engine)")
     ap.add_argument("--gpus", type=str, default=None, help="Comma-separated GPU list (fast engine)")
     ap.add_argument("--max-vram-gib", type=float, default=None)
@@ -250,6 +262,14 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--max-iters", type=int, default=None, help="--area global: L-BFGS iterations (6)")
     args, extra = ap.parse_known_args(argv)
 
+    if args.column_levels is not None:
+        rda_levels.mode({"column_levels": args.column_levels})          # refuses an unknown mode by name
+    if args.forecast_suite is not None:
+        rda_forecast_suite.resolve(args.forecast_suite)                  # refuses a name outside the allowlist
+    if args.engine == "fast" or (args.area is not None and args.area.strip().lower() == "global"):
+        for flag_name, flag_val in (("--column-levels", args.column_levels), ("--forecast-suite", args.forecast_suite)):
+            if flag_val is not None:
+                raise RefusedInputError(f"UNSUPPORTED FLAG {flag_name}: only with the regional --engine 4dvar")
     if args.engine == "4dvar" and args.area is not None and args.area.strip().lower() == "global":
         if extra:
             raise RefusedInputError(f"UNKNOWN ARGUMENTS: {' '.join(extra)}")
@@ -393,6 +413,9 @@ def _cmd_run(argv: Sequence[str]) -> int:
             raise RefusedInputError(f"UNSUPPORTED FLAG FOR --engine 4dvar: {flag_name}")
     if args.gpus:
         raise RefusedInputError("UNSUPPORTED FLAG FOR --engine 4dvar: use --gpu N (the engine runs on one card)")
+    if (args.column_levels is not None or args.forecast_suite is not None) and is_upstream_recipe(cfg_path):
+        raise RefusedInputError(f"--column-levels and --forecast-suite: {cfg_path.name} is upstream's recipe, which "
+                                "keeps upstream's words (take a fork recipe: --area, or --config naming one)")
     if not args.start:
         raise RefusedInputError("MISSING REQUIRED ARGUMENT: --start (UTC ISO analysis time T0)")
     t0_dt = _parse_iso_utc(args.start)
@@ -468,6 +491,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
             physics_mode=args.physics_mode,
             area=area,
             spinup_hours=args.spinup_hours,
+            column_levels=args.column_levels,
+            forecast_suite=args.forecast_suite,
         )
     except Exception as exc:
         _fourdvar_failed(args.out_dir, t0_dt, " ".join(str(exc).split()) or type(exc).__name__, region=region)

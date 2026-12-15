@@ -11,6 +11,15 @@ high plateau, another vertical grid) the same indices sit at other pressures, so
 pressure instead: ``observations.column_levels: pressure`` picks the levels whose domain-median pressure lies in each
 layer.  Without the key (upstream's recipes) the indices are upstream's, word for word.
 
+On a high plateau (Tibet, the Andes, the Greenland and Antarctic ice sheets) the lower layers lie under the ground
+and ``pressure`` refuses.  ``observations.column_levels: pressure_agl`` ("RDA anywhere" item A8) puts the same
+layers relative to the ground instead: each level's pressure is taken as the domain median of its ratio to the
+lowest level's pressure, times :data:`AGL_REFERENCE_HPA`, the lowest level's median pressure on the CONUS case the
+layers came from.  On that case it gives upstream's indices, as ``pressure`` does; over terrain at sea level the
+layers sit about 3 % higher in pressure than ``pressure`` puts them (the same depth above the ground as on the
+CONUS case); on a plateau they follow the ground up.  The lowest level, not ``surface_pressure``, is the reference
+so the levels do not depend on which file (init or history) carries which field.
+
 Outside the Americas the two terms read Meteosat Third Generation instead of GOES (plan item R5,
 :mod:`woof_rda.obs.mtg`): ``observations.mtg_li_lightning`` and ``observations.mtg_fci_clear_wv``, each refused
 alongside its GOES key.  FCI has two water-vapour channels (6.3 and 7.3 um) where ABI has three, so the proxy runs on
@@ -35,7 +44,11 @@ UPSTREAM_GLM_LEVELS: KRange = (16, 30)
 WV_LAYERS_HPA: Tuple[Tuple[float, float], ...] = ((590.7, 346.2), (795.6, 590.7), (901.7, 795.6))
 GLM_LAYER_HPA: Tuple[float, float] = (890.4, 590.7)
 
-MODES = ("indices", "pressure")
+#: ``pressure_agl``: the CONUS case's domain-median pressure of the lowest model level (hPa), the reference the
+#: level-to-ground pressure ratios are scaled to (recast-woof-rda/tests/test_backgrounds.py CONUS_MEDIAN_HPA[0]).
+AGL_REFERENCE_HPA = 979.7
+
+MODES = ("indices", "pressure", "pressure_agl")
 
 
 def mode(o_cfg: Mapping[str, Any]) -> str:
@@ -59,31 +72,47 @@ def layer_levels(p_median_hpa: Sequence[float], bottom_hpa: float, top_hpa: floa
     return k0, k1
 
 
-def median_pressure_hpa(nc_path: Path) -> np.ndarray:
-    """The domain-median pressure of each level of an MPAS init or history file (hPa)."""
+def _pressure_pa(nc_path: Path, what: str) -> np.ndarray:
+    """The (nCells, nVertLevels) pressure of an MPAS init or history file (Pa)."""
     import netCDF4 as nc
 
     with nc.Dataset(str(nc_path), "r") as ds:
         if "pressure" in ds.variables:
-            p = np.asarray(ds["pressure"][0], np.float64)
-        elif "pressure_base" in ds.variables and "pressure_p" in ds.variables:
-            p = np.asarray(ds["pressure_base"][0], np.float64) + np.asarray(ds["pressure_p"][0], np.float64)
-        else:
-            from .errors import RefusedInputError
+            return np.asarray(ds["pressure"][0], np.float64)
+        if "pressure_base" in ds.variables and "pressure_p" in ds.variables:
+            return np.asarray(ds["pressure_base"][0], np.float64) + np.asarray(ds["pressure_p"][0], np.float64)
+    raise RefusedInputError(f"column_levels: {what} needs pressure, or pressure_base and pressure_p, in {nc_path}")
 
-            raise RefusedInputError(f"column_levels: pressure needs pressure, or pressure_base and pressure_p, in "
-                                    f"{nc_path}")
-    return np.median(p, axis=0) / 100.0
+
+def median_pressure_hpa(nc_path: Path) -> np.ndarray:
+    """The domain-median pressure of each level of an MPAS init or history file (hPa)."""
+    return np.median(_pressure_pa(nc_path, "pressure"), axis=0) / 100.0
+
+
+def median_pressure_agl_hpa(nc_path: Path) -> np.ndarray:
+    """``pressure_agl``'s pressure of each level (hPa): the domain median of its ratio to the lowest level's
+    pressure, times :data:`AGL_REFERENCE_HPA`."""
+    p = _pressure_pa(nc_path, "pressure_agl")
+    if not np.all(p[:, 0] > 0.0):
+        raise RefusedInputError(f"column_levels: pressure_agl needs a positive lowest-level pressure in {nc_path}")
+    return np.median(p / p[:, :1], axis=0) * AGL_REFERENCE_HPA
+
+
+def column_pressure_hpa(nc_path: Path, level_mode: str) -> np.ndarray:
+    """The column the layers are picked on: the median pressure (``pressure``, and ``indices`` where a recipe names
+    hPa layers of its own) or the ground-relative one (``pressure_agl``)."""
+    return median_pressure_agl_hpa(nc_path) if level_mode == "pressure_agl" else median_pressure_hpa(nc_path)
 
 
 def column_levels(o_cfg: Mapping[str, Any], bg_nc: Path) -> Dict[str, Any]:
     """The WV proxy's and the lightning term's level ranges for this run, and how they were chosen."""
     if mode(o_cfg) == "indices":
         return {"mode": "indices", "wv": UPSTREAM_WV_LEVELS, "glm": UPSTREAM_GLM_LEVELS}
-    p = median_pressure_hpa(bg_nc)
+    level_mode = mode(o_cfg)
+    p = column_pressure_hpa(bg_nc, level_mode)
     wv = tuple(layer_levels(p, bot, top) for bot, top in WV_LAYERS_HPA)
     glm = layer_levels(p, *GLM_LAYER_HPA)
-    return {"mode": "pressure", "wv": wv, "glm": glm}
+    return {"mode": level_mode, "wv": wv, "glm": glm}
 
 
 #: The FCI proxy's defaults: ABI's 6.2 and 7.3 um coefficients and layers (FCI 6.3 and 7.3 um sit close to them).
@@ -117,17 +146,21 @@ def fci_proxy(o_cfg: Mapping[str, Any], levels: Mapping[str, Any], bg_nc: Path) 
     layers = spec.get("layers_hpa")
     if layers is None:
         ks = (tuple(levels["wv"][0]), tuple(levels["wv"][2]))
-        hpa = [list(x) for x in FCI_WV_LAYERS_HPA] if levels["mode"] == "pressure" else None
+        hpa = [list(x) for x in FCI_WV_LAYERS_HPA] if levels["mode"] != "indices" else None
     else:
         if len(layers) != 2 or any(len(x) != 2 or not float(x[0]) > float(x[1]) for x in layers):
             raise RefusedInputError(f"INVALID observations.fci_wv_proxy.layers_hpa {layers!r}: two [bottom, top] "
                                     "pairs with bottom > top")
-        p = median_pressure_hpa(bg_nc)
+        # pressure_agl reads the recipe's layers in its own (ground-relative) frame, the other modes in pressure
+        p = column_pressure_hpa(bg_nc, levels["mode"])
         ks = tuple(layer_levels(p, float(b), float(t)) for b, t in layers)
         hpa = [[float(b), float(t)] for b, t in layers]
     return {"a": list(a), "k_ranges": [list(k) for k in ks], "layers_hpa": hpa}
 
 
 def as_receipt(levels: Mapping[str, Any]) -> Dict[str, Any]:
-    return {"mode": levels["mode"], "wv": [list(r) for r in levels["wv"]], "glm": list(levels["glm"]),
-            "wv_layers_hpa": [list(x) for x in WV_LAYERS_HPA], "glm_layer_hpa": list(GLM_LAYER_HPA)}
+    out = {"mode": levels["mode"], "wv": [list(r) for r in levels["wv"]], "glm": list(levels["glm"]),
+           "wv_layers_hpa": [list(x) for x in WV_LAYERS_HPA], "glm_layer_hpa": list(GLM_LAYER_HPA)}
+    if levels["mode"] == "pressure_agl":
+        out["agl_reference_hpa"] = AGL_REFERENCE_HPA
+    return out
