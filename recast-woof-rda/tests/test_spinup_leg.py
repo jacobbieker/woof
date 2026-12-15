@@ -1,12 +1,14 @@
-"""The 4dvar engine's spin-up leg (fork, opt-in ``--spinup-hours H``): a fork background's init valid H hours
-before the window, a control forecast from there through the window into ``<out_dir>/spinup``, and the window's
-background taken from it by the ``--ctrl-dir`` path.  H = 0 keeps the cold start in the window."""
+"""The 4dvar engine's spin-up leg (fork, ``--spinup-hours H``): a fork background's init valid H hours before the
+window, a control forecast from there through the window into ``<out_dir>/spinup``, and the window's background
+taken from it by the ``--ctrl-dir`` path.  H defaults to 12 for a fork background in correct mode (0 for upstream's
+backgrounds, exact mode, or a background the caller supplies); ``--spinup-hours 0`` keeps the cold start."""
 from __future__ import annotations
 
 import datetime as dt
 import json
 import types
 from pathlib import Path
+from typing import Optional
 from unittest import mock
 
 import netCDF4 as nc
@@ -111,7 +113,7 @@ class _Lock:
     def release(self): _Lock.events.append("release")
 
 
-def _run(tmp_path: Path, rec: Path, spinup_hours: float, **kw):
+def _run(tmp_path: Path, rec: Path, spinup_hours: Optional[float], **kw):
     obs = tmp_path / "obs"
     obs.mkdir(exist_ok=True)
     out = tmp_path / "out"
@@ -177,9 +179,9 @@ def test_the_spinup_leg_runs_the_control_forecast_and_routes_through_it(tmp_path
     da = calls["da"][0]
     assert _arg(da, "--bg-beg") == str(out / "spinup" / "history.2026-02-09_11.45.00.nc")
     assert _arg(da, "--bg-end") == str(out / "spinup" / "history.2026-02-09_12.00.00.nc")
-    assert receipt["spinup_hours"] == 12.0
+    assert receipt["spinup_hours"] == 12.0 and receipt["spinup_source"] == "explicit"
     assert receipt["spinup"] == {
-        "spinup_hours": 12.0, "init_nc": str(tmp_path / "init.nc"), "init_xtime_utc": "2026-02-08T23:45:00Z",
+        "spinup_hours": 12.0, "spinup_source": "explicit", "init_nc": str(tmp_path / "init.nc"), "init_xtime_utc": "2026-02-08T23:45:00Z",
         "start_utc": "2026-02-08T23:45:00Z", "hours": 12.25, "history_every_minutes": 15,
         "ctrl_dir": str(out / "spinup"), "wall_s": 42.0}
     assert receipt["stage_wall_times_s"]["spinup_forecast_s"] == 42.0
@@ -191,7 +193,8 @@ def test_h0_keeps_the_cold_start_routing(tmp_path):
     assert len(calls["fc"]) == 1 and "spinup" not in calls["fc"][0]["case_label"]
     da = calls["da"][0]
     assert _arg(da, "--bg-beg") == _arg(da, "--bg-end") == str(tmp_path / "init.nc")
-    assert "spinup" not in receipt and "spinup_hours" not in receipt
+    assert "spinup" not in receipt
+    assert receipt["spinup_hours"] == 0.0 and receipt["spinup_source"] == "explicit"
     assert "spinup_forecast_s" not in receipt["stage_wall_times_s"]
     assert not (out / "spinup").exists()
 
@@ -221,7 +224,7 @@ def test_the_cli_forwards_spinup_hours(tmp_path):
         cli.main(["run", "--engine", "4dvar", "--background", "ifs", "--config", FORK_RECIPES[("4dvar", "europe")],
                   "--mesh-receipt", str(rec), "--obs-dir", str(obs), "--start", "2026-02-09T12:00:00Z",
                   "--out-dir", str(tmp_path / "o"), "--skip-forecast"])
-    assert kw["spinup_hours"] == 0.0
+    assert kw["spinup_hours"] is None                     # resolved in run_full_cycle (resolve_spinup_hours)
 
 
 def test_the_fast_engine_refuses_spinup_hours(capsys):
@@ -238,3 +241,87 @@ def test_the_runner_main_forwards_and_refuses_in_the_da_phase(tmp_path):
     assert kw["spinup_hours"] == 6.0
     with pytest.raises(RefusedInputError, match="--phase full"):
         R.main(base + ["--phase", "da", "--spinup-hours", "6"])
+
+
+def test_default_spinup_hours():
+    assert backgrounds.DEFAULT_SPINUP_HOURS == 12.0
+    for bg in backgrounds.FORK_BACKGROUNDS:
+        assert backgrounds.default_spinup_hours(bg, "correct") == 12.0
+        assert backgrounds.default_spinup_hours(bg, None) == 12.0          # None is correct mode
+        assert backgrounds.default_spinup_hours(bg, "exact") == 0.0        # exact reproduces upstream's legs
+    for bg in backgrounds.UPSTREAM_BACKGROUNDS:
+        assert backgrounds.default_spinup_hours(bg, "correct") == 0.0
+
+
+def test_resolve_spinup_hours():
+    rs = R.resolve_spinup_hours
+    assert rs(None, background="ifs", physics_mode="correct") == (12.0, "default")
+    assert rs(None, background="gfs", physics_mode="exact") == (0.0, "default")
+    assert rs(None, background="rrfs", physics_mode="correct") == (0.0, "default")
+    assert rs(0.0, background="ifs", physics_mode="correct") == (0.0, "explicit")        # the opt-out
+    assert rs(6.0, background="ifs", physics_mode="exact") == (6.0, "explicit")          # explicit H in exact mode
+    # a background the caller supplies suppresses the default (an explicit H still conflicts, plan_spinup_leg)
+    for kw in ({"ctrl_dir": Path("c")}, {"bg_beg_nc": Path("b.nc")}, {"bg_end_nc": Path("e.nc")},
+               {"restart_from": Path("r.pkl")}):
+        assert rs(None, background="ifs", physics_mode="correct", **kw) == (0.0, "default")
+        assert rs(12.0, background="ifs", physics_mode="correct", **kw) == (12.0, "explicit")
+
+
+def test_the_default_spins_up_12_hours(tmp_path):
+    rec = _receipt(tmp_path, "2026-02-08_23:45:00")
+    receipt, calls, out = _run(tmp_path, rec, None)
+    spin = calls["fc"][0]
+    assert spin["start_time_mpas"] == "2026-02-08_23:45:00" and spin["hours"] == pytest.approx(12.25)
+    assert receipt["spinup_hours"] == 12.0 and receipt["spinup_source"] == "default"
+    assert receipt["spinup"]["spinup_source"] == "default"
+
+
+def test_the_default_refusal_names_the_opt_out(tmp_path):
+    rec = _receipt(tmp_path, "2026-02-09_11:45:00")      # an in-window init: yesterday's cold start
+    with pytest.raises(RefusedInputError, match=r"by default.*woof hex regional --cycle C.*--spinup-hours 0"):
+        _run(tmp_path, rec, None)
+    assert _Lock.events == []
+    # an explicit H names no opt-out
+    with pytest.raises(RefusedInputError) as e:
+        _run(tmp_path, rec, 12.0)
+    assert "--spinup-hours 0" not in str(e.value)
+
+
+def test_the_default_is_a_cold_start_in_exact_mode_and_for_upstream(tmp_path):
+    rec = _receipt(tmp_path, "2026-02-09_11:45:00")
+    receipt, calls, _ = _run(tmp_path, rec, None, physics_mode="exact")
+    assert len(calls["fc"]) == 1 and "spinup" not in receipt
+    assert receipt["spinup_hours"] == 0.0 and receipt["spinup_source"] == "default"
+    da = calls["da"][0]
+    assert _arg(da, "--bg-beg") == _arg(da, "--bg-end") == str(tmp_path / "init.nc")
+    # explicit H in exact mode is allowed
+    rec = _receipt(tmp_path, "2026-02-08_23:45:00")
+    receipt, calls, _ = _run(tmp_path, rec, 12.0, physics_mode="exact")
+    assert calls["fc"][0]["physics_mode"] == "exact" and receipt["spinup"]["spinup_hours"] == 12.0
+
+
+def test_a_supplied_background_suppresses_the_default(tmp_path):
+    rec = _receipt(tmp_path, "2026-02-09_11:45:00")
+    ctrl = tmp_path / "ctrl"
+    ctrl.mkdir()
+    for t in (T_BEG, T0):
+        _write_xtime(ctrl / f"history.{t:%Y-%m-%d_%H.%M.%S}.nc", t.strftime("%Y-%m-%d_%H:%M:%S"))
+    receipt, calls, _ = _run(tmp_path, rec, None, ctrl_dir=ctrl)
+    assert len(calls["fc"]) == 1 and "spinup" not in receipt and receipt["spinup_hours"] == 0.0
+    assert _arg(calls["da"][0], "--bg-beg") == str(ctrl / "history.2026-02-09_11.45.00.nc")
+    with pytest.raises(RefusedInputError, match="drop --ctrl-dir"):
+        _run(tmp_path, rec, 12.0, ctrl_dir=ctrl)
+
+
+def test_the_runner_da_phase_and_the_fast_engine_ignore_the_default(tmp_path, capsys):
+    # --phase da: the default is 0 there (no refusal reaches the analysis); only an explicit H > 0 is refused
+    with pytest.raises(RefusedInputError, match="--phase full"):
+        R.main(["--phase", "da", "--mesh-receipt", "r.json", "--obs-dir", str(tmp_path), "--start",
+                "2026-02-09T12:00:00Z", "--out-dir", str(tmp_path / "o"), "--spinup-hours", "12"])
+    with pytest.raises(Exception) as e:               # no default refusal: it gets as far as the missing --config
+        R.main(["--phase", "da", "--mesh-receipt", "r.json", "--obs-dir", str(tmp_path), "--start",
+                "2026-02-09T12:00:00Z", "--out-dir", str(tmp_path / "o")])
+    assert "spinup" not in str(e.value) and "--config" in str(e.value)
+    # the fast engine refuses an explicit value only (0 included), never the default
+    assert cli.main(["run", "--engine", "fast", "--spinup-hours", "0", "--out-dir", "o"]) == 3
+    assert "--spinup-hours" in capsys.readouterr().err
