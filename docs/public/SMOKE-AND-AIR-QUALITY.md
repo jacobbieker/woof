@@ -203,6 +203,7 @@ refused.
 chem_sets = "gocart_primary,anthro_pm"
 # chem_sources = "edgar-v81"   # the default for anthro_pm; name another
 #                              # inventory here to use it instead
+# chem_sources = "cams-reg-ant" # Europe only; files you download (below)
 ```
 
 `anthro_pm` carries GOCART's unspeciated PM rows, `P25` (fine) and `P10`
@@ -227,6 +228,53 @@ where a model cell is larger than half an inventory cell the frame is the
 mean over the cell's footprint (an n x n lattice of bilinear samples), so
 a city between coarse model points keeps its mass. Emissions are released
 into the lowest model level, and follow the sector temporal profiles below.
+
+#### CAMS-REG-ANT, the European inventory (opt-in)
+
+`chem_sources = "cams-reg-ant"` replaces EDGAR with CAMS-REG-ANT, the
+Copernicus regional anthropogenic inventory (TNO), yearly totals on
+0.05 x 0.1 deg cells. It feeds the same rows as EDGAR: `P25`, `P10` and
+`so2` in the GOCART sets, and every RADM2 `e_*` row through the RADM2
+speciation.
+
+- **Coverage.** Europe, 30-72 N and 30 W-60 E. A domain with any mass
+  point outside that box is refused by name. WOOF does not splice
+  CAMS-REG with EDGAR at the edge, so run `edgar-v81` for such a domain.
+- **No BC or OC.** CAMS-REG's gridded files lump PM into PM2.5 and PM10;
+  TNO's EC/OC split is a profile table, not a field. So `BC1`/`OC1` take
+  no anthropogenic emission from it, and its whole PM2.5 goes to `P25`
+  (RADM2: `e_pm25i`/`e_pm25j`). The emitted `PM2_5_DRY` still equals the
+  inventory's PM2.5.
+- **NOx.** ECCAD converted CAMS-REG's NOx to NO mass. WOOF's speciations
+  read NOx as NO2-equivalent mass, as EDGAR gives it, so the field is
+  scaled by 46.0055/30.0061. A file whose variable carries
+  `molecular_weight = 46` is not scaled.
+- **Files.** ECCAD (https://eccad.sedoo.fr, dataset CAMS-REG-ANT) needs a
+  free account and has no download API, so WOOF never downloads CAMS-REG.
+  Download the yearly NetCDF files (kg m-2 s-1) for CO, NH3, NMVOC, NOx,
+  PM10, PM2.5 and SO2. Put them where the other emission inputs are
+  prepared: the emission cache, `$WOOF_CHEM_SOURCE_CACHE` or
+  `~/.woof/chem-sources`, under `cams-reg-ant/`.
+  - **Matching.** A file is matched to its species by a token in its name
+    (`co`, `nh3`, `nmvoc`, `nox`, `pm10`, `pm2_5`, `so2`), and to its year
+    by a 4-digit year in its name.
+  - **Year.** The run uses the newest year every species has.
+  - **Variable and grid.** The variable read is ECCAD's sector total
+    `sum`; the grid is the file's own.
+  - **Refusals.** A missing species, two files of one species and year,
+    another unit, fill values, a monthly file (by its name, its time
+    bounds or its shape) and an axis that is not a regular (lat, lon) grid
+    are each refused by name.
+  - **When the check runs.** A missing file is refused when the run
+    starts, before the first step.
+- **Receipt.** The forecast receipt records each file's name, sha256,
+  size and year, and the NOx basis.
+- **Time.** The yearly mean follows the same sector temporal profiles as
+  EDGAR. Their sector shares are EDGAR's, not CAMS-REG's.
+- **Unverified.** No real ECCAD file has been read yet (the WOOF hosts have
+  no ECCAD account). The file-name tokens, the `sum` variable and the grid
+  spacing follow ECCAD's documentation and are checked when the file is
+  read.
 
 #### Inventory temporal profiles
 
