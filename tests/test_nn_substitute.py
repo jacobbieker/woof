@@ -237,7 +237,9 @@ def test_a_fallback_drops_the_schemes_total_heating(tmp_path, monkeypatch):
     result = seat.wrf_radiation(real=real, atmosphere=atmosphere, fields=fields, state=state,
                                 cfg=SimpleNamespace(), geometry=SimpleNamespace())
     assert len(calls) == 1 and result.rthraten_total is None
-    np.testing.assert_array_equal(result.swdown, s2)
+    # Day columns take the scheme's values; a night column's shortwave is dark without the scheme.
+    day = (cos > 0).reshape(NY, NX)
+    np.testing.assert_array_equal(result.swdown, np.where(day, s2, 0.0))
 
 
 def test_wrf_seat_receipt_and_identity(tmp_path, monkeypatch):
@@ -511,6 +513,31 @@ def test_incident_scaled_shortwave(tmp_path):
     (lw / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(launch.NNConfigError, match="sw_scale"):
         substitute.ColumnEmulator(lw, "lw", _settings())
+
+
+def test_incident_scaled_fallback_takes_the_unscaled_scheme_and_night_never_falls_back(tmp_path):
+    import json
+    path = _artefact(tmp_path / "sw", SW_IN, SW_OUT, in_max=1.5)
+    manifest = json.loads((path / "manifest.json").read_text())
+    manifest["training"]["sw_scale"] = "incident"
+    (path / "manifest.json").write_text(json.dumps(manifest))
+    sw = substitute.ColumnEmulator(path, "sw", _settings())
+    cols = _columns()
+    cols["solcon"] = np.full(N, 1000.0, np.float32)
+    night = cols["coszen"] <= 0
+    assert night[0] and not night[7]
+    cols["p"][:, 0] = 5.0   # out of range, but at night: dark, no scheme call
+    out = sw(cols, lambda: pytest.fail("a night column sent the call to the scheme"))
+    assert sw.scheme_calls == 0 and np.all(out["swdnb"][night] == 0)
+    cols["p"][:, 7] = 5.0   # out of range by day: the scheme's own values, not scaled
+    scheme = {"rthratensw": np.full((NZ, N), 9.0, np.float32), "swdnb": np.full(N, 9.0, np.float32)}
+    out = sw(cols, lambda: scheme)
+    assert sw.scheme_calls == 1
+    assert out["swdnb"][7] == 9.0 and np.all(out["rthratensw"][:, 7] == 9.0)
+    assert out["swdnb"][0] == 0.0
+    day = (~night) & (np.arange(N) != 7)
+    incident = 1000.0 * cols["coszen"]
+    np.testing.assert_allclose(out["swdnb"][day], incident[day], rtol=1e-6)
 
 
 @pytest.mark.parametrize("mode", ["substitute", "tap"])

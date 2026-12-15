@@ -212,6 +212,9 @@ class ColumnEmulator:
             day = columns["coszen"].reshape(-1) > f32(0)
             for name, value in out.items():
                 out[name] = xp.where(day[None, :] if value.ndim == 2 else day, value, f32(0))
+            # A night column's shortwave is zero whatever its inputs: it never sends the call to the scheme.
+            if fallback is not None:
+                fallback = fallback & day
         if fallback is not None and bool(fallback.any()):
             if real is None:
                 raise RuntimeError("--nn substitute: columns fell back and the call site lent no scheme")
