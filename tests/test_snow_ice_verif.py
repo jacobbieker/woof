@@ -88,3 +88,11 @@ def test_nearest_sample_and_read_field(tmp_path):
     assert got[0] == pytest.approx(0.4) and got[1] == pytest.approx(0.1) and np.isnan(got[2])
     with pytest.raises(S.SnowIceError):
         S.read_field(path, "NOPE")
+
+
+def test_osisaf_cell_area_scale_factor():
+    a = S.osisaf_cell_area_km2(np.array([70.0, 90.0, 50.0]))
+    assert abs(a[0] - 100.0) < 1e-9 and 105 < a[1] < 107 and 82 < a[2] < 84
+    obs = np.array([[1.0, 0.0]])
+    out = S.iiee(obs, np.array([[0.0, 0.0]]), cell_km2=np.array([[90.0, 110.0]]))
+    assert out["underestimate_km2"] == 90.0 and out["obs_extent_km2"] == 90.0

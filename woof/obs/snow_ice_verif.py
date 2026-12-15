@@ -47,7 +47,7 @@ MRMS = "bkr/mrms/mrms.icechunk"
 AWDB = "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1"
 OSISAF = "https://thredds.met.no/thredds/fileServer/osisaf/met.no/ice/conc/{t:%Y}/{t:%m}/ice_conc_{hem}_polstere-100_multi_{t:%Y%m%d}1200.nc"
 IN_TO_M = 0.0254
-OSISAF_CELL_KM2 = 100.0  # 10 km grid; the projection's scale factor (under 1 percent at 70N) is ignored
+OSISAF_CELL_KM2 = 100.0  # nominal 10 km cell; true area varies with the projection scale factor, see osisaf_cell_area_km2
 
 #: Precipitation-type classes shared by the SYNOP and MRMS decoders and forecast fields.
 CLASSES = ("none", "rain", "snow", "mixed")
@@ -83,7 +83,7 @@ def present_weather_class(code: float) -> int:
     Codes 0-99 are WMO code table 4677 (ww) and 100-199 are 100 + table 4680 (automatic stations);
     anything at or above 200 is a missing indicator.  Only precipitation falling at the report time
     is a class: ww 20-29 (precipitation in the past hour, not now) and the types that do not name a
-    phase (unspecified precipitation, showers, thunderstorms, hail) are ``UNKNOWN``; fog, mist and
+    phase (unspecified precipitation, thunderstorms, hail) are ``UNKNOWN``; rain, mixed and snow showers take their phase; fog, mist and
     drifting snow are ``none``.
     """
     if not np.isfinite(code) or code < 0 or code >= 200 or code != int(code):
@@ -462,19 +462,29 @@ def categorical_scores(table, names=CLASSES) -> dict:
     return out
 
 
+def osisaf_cell_area_km2(lat) -> np.ndarray:
+    """True area (km2) of an OSI SAF 10 km polar-stereographic cell at latitude ``lat``.  The grid has
+    true scale at 70 degrees, so the map scale factor is k = (1 + sin 70) / (1 + sin |lat|) and the cell
+    covers 100 / k^2 km2 (about 106 at the pole, 93 at 60 degrees, 83 at 50 degrees); spherical approximation."""
+    k = (1.0 + np.sin(np.radians(70.0))) / (1.0 + np.sin(np.radians(np.abs(np.asarray(lat, np.float64)))))
+    return OSISAF_CELL_KM2 / (k * k)
+
+
 def iiee(obs_sic, fc_sic, *, threshold=0.15, cell_km2=OSISAF_CELL_KM2) -> dict:
     """Integrated ice-edge error on one grid: area where exactly one of the two fields reaches
     ``threshold`` (over = forecast ice only, under = observed ice only), the observed and forecast
-    extents and the extent error (forecast - observed), all in km2.  Cells where either is NaN are dropped."""
+    extents and the extent error (forecast - observed), all in km2.  ``cell_km2`` is one area for every cell
+    or an array of per-cell areas.  Cells where either is NaN are dropped."""
     obs, fc = np.asarray(obs_sic, np.float64), np.asarray(fc_sic, np.float64)
     ok = np.isfinite(obs) & np.isfinite(fc)
     o, f = (obs >= threshold) & ok, (fc >= threshold) & ok
-    over, under = int((f & ~o).sum()), int((o & ~f).sum())
-    return {"cells": int(ok.sum()), "threshold": threshold, "cell_km2": cell_km2,
-            "iiee_km2": (over + under) * cell_km2, "overestimate_km2": over * cell_km2,
-            "underestimate_km2": under * cell_km2, "obs_extent_km2": int(o.sum()) * cell_km2,
-            "fc_extent_km2": int(f.sum()) * cell_km2,
-            "extent_error_km2": (int(f.sum()) - int(o.sum())) * cell_km2}
+    area = np.broadcast_to(np.asarray(cell_km2, np.float64), o.shape)
+    over, under = float(area[f & ~o].sum()), float(area[o & ~f].sum())
+    obs_ext, fc_ext = float(area[o].sum()), float(area[f].sum())
+    return {"cells": int(ok.sum()), "threshold": threshold,
+            "cell_km2": float(cell_km2) if np.ndim(cell_km2) == 0 else "per-cell",
+            "iiee_km2": over + under, "overestimate_km2": over, "underestimate_km2": under,
+            "obs_extent_km2": obs_ext, "fc_extent_km2": fc_ext, "extent_error_km2": fc_ext - obs_ext}
 
 
 # --------------------------------------------------------------------------- drivers
@@ -558,7 +568,7 @@ def score_seaice(fc, valid, *, hemisphere="nh", var=None, threshold=0.15, previo
         flat, flon, values = read_field(fc, var)
         model = nearest_sample(flat, flon, values, lat.reshape(-1), lon.reshape(-1), max_km=60.0).reshape(lat.shape)
         label = str(fc)
-    out = iiee(obs, model, threshold=threshold)
+    out = iiee(obs, model, threshold=threshold, cell_km2=osisaf_cell_area_km2(lat))
     out.update({"schema": "woof.obs.snowice-seaice/v1", "obs": "OSI SAF OSI-401", "forecast": label,
                 "valid": valid.isoformat(), "hemisphere": hemisphere})
     return out
@@ -627,5 +637,5 @@ def register_cli(obs_sub) -> None:
 
 
 __all__ = ["CLASSES", "SnowIceError", "categorical_scores", "continuous_scores", "contingency", "iiee",
-           "mrms_flag_class", "present_weather_class", "read_mrms_ptype", "read_osisaf_sic", "read_snodas",
+           "mrms_flag_class", "osisaf_cell_area_km2", "present_weather_class", "read_mrms_ptype", "read_osisaf_sic", "read_snodas",
            "read_snotel", "read_wis2_snow", "register_cli", "score_depth", "score_ptype", "score_seaice"]
