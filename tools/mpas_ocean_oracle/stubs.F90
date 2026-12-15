@@ -121,7 +121,7 @@ module mpas_pool_routines
             field4DReal, field5DReal, field1DInteger, field2DInteger, field3DInteger, &
             mpas_pool_create_pool, mpas_pool_clone_pool, mpas_pool_add_subpool, mpas_pool_remove_subpool, &
             mpas_pool_destroy_pool, mpas_pool_link_pools, mpas_pool_get_config_scalar, mpas_pool_add_config
-  public :: dm_info, MPAS_streamManager_type, block_type, mpas_io_context_type, domain_type
+  public :: dm_info, MPAS_streamManager_type, block_type, mpas_io_context_type, domain_type, att_lists_type
 
   ! E3SM v3.2.0's ocn_config_init reads its 891 configs from one pool
   ! (tools/e3sm_ocean_oracle)
@@ -135,13 +135,31 @@ module mpas_pool_routines
     ! .false. for a field whose package is off (the E3SM ocean's coupler
     ! import reads it)
     logical :: isActive = .true.
+    ! the init mode's isomip_plus describes the fields it reads from its
+    ! topography file (stubs_io.F90 reads them by fieldName); nothing else
+    ! sets these
+    character(len=StrKIND) :: fieldName = ''
+    character(len=StrKIND), dimension(1) :: dimNames = ''
+    logical :: isVarArray = .false., isPersistent = .false., hasTimeDimension = .false.
+    type(block_type), pointer :: block => null()
+    type(att_lists_type), dimension(:), pointer :: attLists => null()
   end type field1DReal
 
   type field2DReal
     real(kind=RKIND), dimension(:,:), pointer :: array => null()
     integer, dimension(2) :: dimSizes = 0
     logical :: isActive = .true.
+    character(len=StrKIND) :: fieldName = ''
+    character(len=StrKIND), dimension(2) :: dimNames = ''
+    logical :: isVarArray = .false., isPersistent = .false., hasTimeDimension = .false.
+    type(block_type), pointer :: block => null()
+    type(att_lists_type), dimension(:), pointer :: attLists => null()
   end type field2DReal
+
+  ! a field's attribute lists (isomip_plus allocates one per field it reads)
+  type att_lists_type
+    integer :: unused = 0
+  end type att_lists_type
 
   type field3DReal
     real(kind=RKIND), dimension(:,:,:), pointer :: array => null()
@@ -259,6 +277,8 @@ module mpas_pool_routines
     type(MPAS_Clock_type), pointer :: clock => null()
     type(dm_info), pointer :: dminfo => null()
     type(MPAS_streamManager_type), pointer :: streamManager => null()
+    ! the init mode's isomip_plus opens its topography file with it (stubs_io.F90)
+    type(mpas_io_context_type), pointer :: iocontext => null()
   end type domain_type
 
   interface mpas_pool_get_config

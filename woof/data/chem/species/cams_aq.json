@@ -121,6 +121,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_no2 (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_no2",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_no2 (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [
@@ -213,6 +220,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_co (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_co",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_co (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [

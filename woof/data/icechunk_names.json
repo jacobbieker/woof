@@ -392,6 +392,8 @@
     "FIO4": "ssib_snow_fio4",
     "FIRA": "total_net_longwave_rad",
     "FIRE_AREA": "fraction_of_cell_area_on_fire",
+    "FIRE_SUPP_BREACH_T": "suppression_barrier_breach_time",
+    "FIRE_SUPP_MASK": "suppression_barrier_node",
     "FLAME_LENGTH": "fire_flame_length",
     "FLHC": "surface_exchange_coefficient_for_heat",
     "FLINEINT": "fireline_intensity",

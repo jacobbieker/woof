@@ -456,6 +456,12 @@ section is the overview; where something is partial, FORK.md says so.
   emissions, and inventory temporal profiles
   ([chemistry](docs/public/FORK.md#chemistry-smoke-and-fire);
   [smoke and air quality](docs/public/SMOKE-AND-AIR-QUALITY.md)).
+- **Fire suppression what-ifs.** Opt-in firefighting in the coupled fire
+  model: control lines, fuel treatments, burnouts, aerial drops and crews,
+  engines and dozers building line over time. `woof fire-whatif` runs a
+  baseline and each scenario and compares burnt area, arrival times, heat
+  release and lines held
+  ([details](docs/public/FORK.md#fire-suppression); [docs/fire-suppression.md](docs/fire-suppression.md)).
 - **Terrain, buildings and LES.** High-resolution terrain, building
   morphology, resolved buildings in LES, height-dependent resolution and
   terrain drag on nests
@@ -479,7 +485,9 @@ carry no LGPL or NVIDIA-derived code. Each of these is off until selected:
 - glibc-computed TEMPO tables (`WOOF_TEMPO_GLIBC_TABLES`), and the native
   macOS maths (`WOOF_MAC_NATIVE_LIBM=1`);
 - the NVIDIA-derived `powf` transcription for Metal strict numerics (the
-  default is WOOF's own correctly rounded `powf`).
+  default is WOOF's own correctly rounded `powf`), and the NVIDIA-derived
+  binary64 libm for adjoint units on Metal (`WOOF_METAL_CUDA_LIBM=1`,
+  source checkout only).
 
 WRF-Hydro, NEMO and WRF-Chem PNNL are also opt-in, and data licences (GEM-15
 terrain, building footprints) carry their attribution. The full list is in

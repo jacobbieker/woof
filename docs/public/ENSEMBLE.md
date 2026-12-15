@@ -120,3 +120,34 @@ A wave starts only after the previous wave has finished and been checked. The ru
 Refused: rosters whose members are not exchangeable seeded draws (the `wofs`, `time-lagged`, `multi-model` and `member-roster` recipes, listed sources or trajectories, family weights or lineage records), every-step cyclone swaths, NextGen products, native member packs, posted source executions, and continuation from a restart roster.
 
 Stopping rules bias verification if the rule watches the verified variable. Fix the rule before the run, and compare runs with different N using fair scores.
+
+## Calibrated products (opt-in)
+
+An `[ensemble.calibration]` table adds calibrated products to a small ensemble. It is meant for running fewer members (for example 4 instead of 8) and correcting the products statistically. Without the table nothing changes. With it, once the run's raw products are complete, each product frame is read back and a calibrated companion file, `<domain>/ensemble/calibrated/ensemble_<time>_calibrated.nc`, is written beside it. The raw product files are only read, so they are byte-identical to those of the same run without the table.
+
+```toml
+[ensemble.calibration]
+# every key is optional; an empty table takes these defaults
+fields = ["temperature2", "dewpoint2", "wind10"]      # Gaussian (NGR/EMOS) fields
+inflation = "finite-ensemble"                         # or a number: spread * inflation
+quantiles = [0.1, 0.5, 0.9]
+neighbourhood_fields = ["qpf_1h", "qpf_3h", "qpf_6h", "rain_total"]
+neighbourhood_km = 40.0
+neighbourhood = "nmep"                                # or "nep"
+# parameters_file = "ngr-parameters.json"             # written by `fit` (below)
+
+[ensemble.calibration.parameters.temperature2]        # optional, per field
+a = 0.0
+b = 1.0
+c = 0.0
+d = 1.25
+```
+
+- **Gaussian fields.** The predictive distribution is N(a + b·mean, c + d·spread²): nonhomogeneous Gaussian regression, also called EMOS (Gneiting et al. 2005, MWR 133, 1098-1118). `spread` is the product's sample standard deviation (ddof 1). `wind10` and `gust` use the same parameters on a normal truncated at zero (Thorarinsdottir and Gneiting 2010). The file has `<field>_calibrated_mean`, `_spread`, `_probability` (at the raw product's own thresholds and comparison) and `_quantile`.
+- **Where the parameters come from.** In order: the field's `parameters` table, then the `parameters_file`, then a default of a = 0, b = 1, c = 0 and d = 1 + 1/N_eff. That default is the finite-ensemble-size correction: the variance of a new draw from the distribution the N members sample is spread²·(1 + 1/N). N_eff is the member count, or 1/Σw² for weighted rosters. A numeric `inflation` sets d = inflation² instead. The defaults correct only the sampling error of a small N. They cannot correct a model's own under-dispersion, which needs parameters fitted against observations or analyses.
+- **Neighbourhood fields (precipitation).** The neighbourhood maximum ensemble probability, NMEP (Schwartz and Sobash 2017, MWR 145, 3397-3418), is computed from the raw product's paintball member bits. A member counts where its event happens anywhere in the disc of radius `neighbourhood_km` (clipped to the grid); the weighted member fraction is then taken. This is the engine's GPU NMEP (`gpuwm-ensemble-neighbourhood-products.v1`) word for word, and a test checks it against that kernel. `nep` gives the neighbourhood ensemble probability instead (Schwartz et al. 2010): the point probability averaged over the disc. Both pool a small ensemble's members over the points of the disc. Written as `<field>_calibrated_nmep` / `_nep`.
+- **Receipts.** `<domain>/ensemble/calibrated/calibration-manifest.json` records each frame's method, the parameters actually used, the radius in km and in grid lengths, and the SHA-256 of the raw input and calibrated output. `ensemble-run.json` records the same under `ensemble_calibration`, with the wall time. A point where the raw product is missing stays NaN.
+- **Any finished product tree.** `python -m woof.ensemble.calibration apply ROOT [--options cal.toml] [--grid-spacing-m 3000]` calibrates any tree that has `ROOT/<domain>/ensemble-manifest.json`. That includes a hex `woof hex products --ensemble RUN` tree (`RUN/ensemble-products`). Without `--grid-spacing-m`, the spacing is estimated from XLAT/XLONG.
+- **Fitting (experimental).** `python -m woof.ensemble.calibration fit --field temperature2=pairs.npz --out ngr-parameters.json` fits the CRPS-minimum a, b, c and d. Each npz holds matched `mean`, `spread` and `observation` arrays. The output is a `parameters_file`. woof keeps no training archive: the matched pairs (reforecasts or a rolling window against observations) are the caller's.
+
+The calibration step is post-processing on the host. It reads a few 2-D planes per frame, so it runs with numpy and scipy whatever the backend, and it costs seconds against minutes of forecast. Calibrated maps are not drawn yet; the NetCDF products carry the values.

@@ -265,6 +265,7 @@ class FireCoupler:
         # are independent. Do not discard real static geography for a line
         # specified in meters or an observed-perimeter initialization.
         self.geometry["coordinate_mode"] = coordinate_mode
+        suppression_plan = self._bind_suppression(cfg, static, coordinate_mode)
         statics = {name: hashlib.sha256(cp.asnumpy(self.grid.data[name]).tobytes()).hexdigest()
                    for name in ("nfuel_cat", "zsf", "dzdxf", "dzdyf", "coord_xf", "coord_yf", "fmc_g")}
         statics["fz0"] = hashlib.sha256(cp.asnumpy(self.data["fz0"]).tobytes()).hexdigest()
@@ -294,6 +295,34 @@ class FireCoupler:
             self._setup["pyroconvection_enabled"] = True
         if self.spotting is not None:
             self._setup["spotting"] = self.spotting.metadata()["options"]
+        if suppression_plan is not None:
+            self._setup["suppression"] = suppression_plan.identity()
+
+    def _bind_suppression(self, cfg, static, coordinate_mode):
+        """Attach the configured suppression plan (``fire_suppression``) to the fire grid, if any."""
+        path = getattr(cfg, "fire_suppression", "")
+        if not path:
+            return None
+        from woof.core import sfire_suppression
+        sfire_suppression.refuse_exact_mode(cfg)
+        plan = sfire_suppression.load_plan(path)
+        if plan.empty:
+            raise ValueError(f"fire_suppression plan {path} has no lines, treatments, drops or resources; "
+                             "leave fire_suppression unset to run without one")
+        if plan.coordinates == "lonlat":
+            if coordinate_mode != "geographic":
+                raise ValueError("A lon/lat fire_suppression plan needs geographic fine coordinates (FXLONG/FXLAT)")
+            lon, lat = self.data["fxlong"], self.data["fxlat"]
+            latitude = static.get("CEN_LAT", lat[self.fine_shape[0] // 2, self.fine_shape[1] // 2])
+            ux, uy = geographic_ignition_units(latitude)
+            self.grid.attach_suppression(plan, coord_x=lon, coord_y=lat, unit_x=float(ux.item()),
+                                         unit_y=float(uy.item()))
+        else:
+            if self.grid.unit_x != 1.0 or self.grid.unit_y != 1.0:
+                raise ValueError("An xy fire_suppression plan needs metric fire coordinates; "
+                                 "this grid's ignitions are geographic, so write the plan in lonlat")
+            self.grid.attach_suppression(plan)
+        return plan
 
     def interpolate(self, field, *, floor=None):
         """Native mass-center interpolation with linear one-cell continuation."""
@@ -440,8 +469,20 @@ class FireCoupler:
 
     def restore(self, arrays, metadata):
         self.validate_restart(arrays, metadata)
+        suppression = self.grid.suppression
+        if (suppression is None) != ("suppression" not in metadata["grid"]):
+            raise ValueError("SFIRE restart suppression state does not match whether fire_suppression is configured")
+        if suppression is not None:
+            suppression.validate(metadata["grid"]["suppression"])
         self.grid = FireState.from_restart({name[5:]: value for name, value in arrays.items()
                                            if name.startswith("grid.")}, metadata["grid"])
+        if suppression is not None:
+            if "suppression" not in metadata["grid"]:
+                raise ValueError("SFIRE restart carries no suppression state but fire_suppression is configured")
+            suppression.restore(metadata["grid"]["suppression"], self.grid.data)
+            self.grid.suppression = suppression
+        elif "suppression" in metadata["grid"]:
+            raise ValueError("SFIRE restart carries suppression state but no fire_suppression is configured")
         self.data = {name: value for name, value in arrays.items()
                      if not name.startswith(("grid.","spotting."))}
         if self.spotting is not None:
@@ -476,6 +517,10 @@ class FireCoupler:
             import cupy as cp
             result["FMOIST_LASTTIME"] = cp.asarray(np.float32(self.grid.moisture_lasttime))
             result["FMOIST_NEXTTIME"] = cp.asarray(np.float32(self.grid.moisture_nexttime))
+        if self.grid.suppression is not None:
+            from woof.io.sfire_schema import SFIRE_SUPPRESSION_FIELD_MAP
+            result.update({name: self.grid.data[key][self.grid.interior]
+                           for name, key in SFIRE_SUPPRESSION_FIELD_MAP.items()})
         if self.spotting is not None:
             result.update(self.spotting.output_fields())
         else:

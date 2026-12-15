@@ -54,6 +54,7 @@ PHYSICS_MODES = ("exact", "correct")
 #: Where the findings that act outside the MPAS suite route are closed (rows with "hex_route" below).
 _ENGINE_OWNER = "woof engine with woof.correct_mode (engine 2.9.0 and later)"
 _LBC_OWNER = "woof engine rw_mpas_lbc with --physics-mode (engine 2.9.0 and later)"
+_INIT_OWNER = "woof engine rw_mpas_init_v831 case 7 with physics_mode (the RRFS producer's init)"
 _IAU_OWNER = "hex IAU door (woof.hex.iau_v842 correct kernels wired into the forecast)"
 #: The slot implementations named more than once in the table below.
 _PBL_MYNN = "hex MYNN-EDMF boundary-layer port (bl_mynn)"
@@ -151,6 +152,22 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
             "breakage": "the sixteen-point horizontal stencil returns relative humidity below zero beside air at "
                         "0 %, and the boundary files carry negative water vapour, with the density and theta_m "
                         "built from it"},
+    "IN7": {"slots": {}, "owners": {},
+            "hex_route": {"route": "init", "slot": "land_surface_init",
+                          "lives": "engine (rw_mpas_init_v831 case7 physics_mode)", "owner": _INIT_OWNER,
+                          "what": "the RUC soil-moisture rescale from a four-layer first guess sums the RUC column"},
+            "breakage": "the fork's RUC bucket (initialize_real.F:744-747) is the Noah bucket plus the eighth "
+                        "layer's water alone, so every RUC layer starts drier than its source (about 0.72 of it "
+                        "from IFS on the 9 Feb 2026 Northern Cape case: 0.133 became 0.084-0.098)"},
+    "IN8": {"slots": {}, "owners": {},
+            "hex_route": {"route": "init", "slot": "vertical_interpolation",
+                          "lives": "engine (rw_mpas_init_v831 case7 and case9 physics_mode)", "owner": _INIT_OWNER,
+                          "what": "temperature, moisture and wind interpolated on the first guess's surface level "
+                                  "and the levels above the source's ground, as real.exe does"},
+            "breakage": "the surface level is dropped and the isobaric levels the parent extrapolated under its "
+                        "terrain are kept, so over high ground in daytime the lowest model levels start several "
+                        "kelvin colder than the parent's own 2 m temperature (9 Feb 2026 Northern Cape, Upington: "
+                        "27.0 C at 9 m against IFS 33.5 C and 36.3 C observed)"},
     # WB3 (cluster mpas-water-budget): precip_to_MPAS divides rho_p by (1+qv), but microphysics_from_MPAS
     # already made rho_p the DRY density (zz*rho_zz), so precipitable water is 0.6 % low on average.  Every
     # microphysics implementation computes the diagnostic, so every one must declare it.

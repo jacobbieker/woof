@@ -17,7 +17,7 @@ pub fn layer_geometry(n:usize)->MpasResult<(Vec<f32>,Vec<f32>)> {
 }
 /// RRFS fork src/core_atmosphere/physics/mpas_atmphys_initialize_real.F:384-849 at 1d6e370e.
 #[allow(clippy::too_many_arguments)]
-fn soil_chunk(land:&[i32],skin:&[f32],tmn:&[f32],st:&[Vec<f32>],sm:&[Vec<f32>],dz_fg:&[f32],zs_fg:&[f32],n:usize,deep:DeepMoisture)->MpasResult<SoilLayers> {
+fn soil_chunk(land:&[i32],skin:&[f32],tmn:&[f32],st:&[Vec<f32>],sm:&[Vec<f32>],dz_fg:&[f32],zs_fg:&[f32],n:usize,deep:DeepMoisture,ruc_column_water:bool)->MpasResult<SoilLayers> {
     if n==4 {let(a,b,c,d,e)=crate::init::soil::init_soil_layers_properties(land,skin,tmn,st,sm,dz_fg,deep)?;let cv=|x:Vec<[f32;4]>|x.into_iter().map(|v|v.to_vec()).collect();return Ok((cv(a),cv(b),cv(c),cv(d),e));}
     let(zs,dz)=layer_geometry(n)?;let nf=dz_fg.len();let mut count=SoilCounts::default();
     for c in 0..land.len() {for k in 0..nf {if st[c][k]<=0. {count.bad_first_guess_temperature+=1;}if sm[c][k]<0. {count.bad_first_guess_moisture+=1;}}}
@@ -33,7 +33,12 @@ fn soil_chunk(land:&[i32],skin:&[f32],tmn:&[f32],st:&[Vec<f32>],sm:&[Vec<f32>],d
             // Every defined target is bracketed before the native uninitialized
             // tail. Retain cold output if an input does not provide a bracket.
             for i in 0..n {for k in 0..5 {if zs[i]>=zh[k] && zs[i]<=zh[k+1] {ts[c][i]=(ti[k]*(zh[k+1]-zs[i])+ti[k+1]*(zs[i]-zh[k]))/(zh[k+1]-zh[k]);ms[c][i]=(mi[k]*(zh[k+1]-zs[i])+mi[k+1]*(zs[i]-zh[k]))/(zh[k+1]-zh[k]);break;}}}
-            let mut ruc_bucket=0.;for i in 0..n-1 {ruc_bucket=bucket+ms[c][i]*dz[i];}
+            // IN7. The fork (initialize_real.F:744-747) writes smtotr=smtotn+smois(i)*dzs(i) in a loop that never
+            // reads smtotr, so the "RUC bucket" is the Noah bucket plus the eighth layer's water alone, and the
+            // rescale below multiplies every layer by smtotn/(0.9*(smtotn+smois(8)*dzs(8))) (about 0.72 on the
+            // 9 Feb 2026 Northern Cape start: IFS 0.133 became RUC 0.084-0.098). The comment above the loop and
+            // the recomputation after it (:765-768) sum the column. Correct mode sums it; exact keeps the fork's.
+            let mut ruc_bucket=0.;for i in 0..n-1 {ruc_bucket=if ruc_column_water {ruc_bucket+ms[c][i]*dz[i]} else {bucket+ms[c][i]*dz[i]};}
             if land[c]>0 {for i in 0..n-1 {let temp=ms[c][i]*bucket;let temp=temp/(0.9*ruc_bucket);ms[c][i]=0.02f32.max(temp);}
                 let mut factor=vec![1.;n];if ms[c][1]>ms[c][0] && ms[c][2]>ms[c][1] {factor[..5].copy_from_slice(&[0.75,0.8,0.85,0.9,0.95]);}for i in 0..n-1 {ms[c][i]=factor[i]*ms[c][i];}
             }
@@ -113,11 +118,11 @@ pub fn adjust_input_soiltemps(land:&[i32],ter:&[f32],soiltemp:&[f32],soilz:&[f32
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn init_soil_layers_properties(land:&[i32],skin:&[f32],tmn:&[f32],st:&[Vec<f32>],sm:&[Vec<f32>],dz_fg:&[f32],zs_fg:&[f32],n:usize,deep:DeepMoisture)->MpasResult<SoilLayers> {
+pub fn init_soil_layers_properties(land:&[i32],skin:&[f32],tmn:&[f32],st:&[Vec<f32>],sm:&[Vec<f32>],dz_fg:&[f32],zs_fg:&[f32],n:usize,deep:DeepMoisture,ruc_column_water:bool)->MpasResult<SoilLayers> {
     let size=grain(land.len());
     let chunks:Vec<_>=land.par_chunks(size).enumerate().map(|(j,chunk)| {
         let a=j*size; let b=a+chunk.len();
-        soil_chunk(chunk,&skin[a..b],&tmn[a..b],&st[a..b],&sm[a..b],dz_fg,zs_fg,n,deep)
+        soil_chunk(chunk,&skin[a..b],&tmn[a..b],&st[a..b],&sm[a..b],dz_fg,zs_fg,n,deep,ruc_column_water)
     }).collect();
     let(mut ts,mut ms,mut liq,mut rel)=(Vec::new(),Vec::new(),Vec::new(),Vec::new());
     let mut counts=SoilCounts::default();
@@ -156,4 +161,35 @@ pub fn init_surface_companions(land:&[i32],snow:&[f32],albedo:&[Vec<f32>],green:
         snow_cover:snow.par_iter().map(|&v|if v>=10. {1.} else {0.}).collect(),
         snow_height:snow.par_iter().map(|&v|v*5./1000.).collect(),
         land:land.par_iter().map(|&v|if v==1 {1.} else if v==0 {2.} else {0.}).collect()}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One land column, IFS's four layers (mid-depths 3.5, 17.5, 64, 194.5 cm) at a uniform 0.133.
+    fn ruc_from_ifs(ruc_column_water:bool)->Vec<f32> {
+        let st=vec![vec![300.,299.,298.,297.]];let sm=vec![vec![0.133f32;4]];
+        let(_,ms,_,_,_)=init_soil_layers_properties(&[1],&[305.],&[296.],&st,&sm,&[7.,21.,72.,189.],&[3.5,17.5,64.,194.5],9,
+            DeepMoisture::ReproduceFortran,ruc_column_water).unwrap();
+        ms.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn in7_exact_keeps_the_fork_bucket_and_correct_sums_the_ruc_column() {
+        let(_,dz)=layer_geometry(9).unwrap();
+        let bucket=((0.133f32*0.1+0.133*0.2)+0.133*0.7)+0.133*1.;
+        // Exact: smtotr is the Noah bucket plus the eighth layer's water alone (fork initialize_real.F:744-747).
+        let exact=ruc_from_ifs(false);
+        let fork=0.133*bucket/(0.9*(bucket+0.133*dz[7]));
+        for i in 0..8 {assert_eq!(exact[i].to_bits(),fork.to_bits(),"layer {i}");}
+        assert!((exact[0]-0.0985).abs()<5e-4,"{}",exact[0]);
+        // Correct: the rescaled RUC column holds the Noah bucket over 0.9, as the fork's comments say it should.
+        let correct=ruc_from_ifs(true);
+        let water:f32=(0..8).map(|i|correct[i]*dz[i]).sum();
+        assert!((water-bucket/0.9).abs()<1e-5,"{water} vs {}",bucket/0.9);
+        assert!((correct[0]-0.1285).abs()<5e-4,"{}",correct[0]);
+        // The bottom node and the water fill are the same in both.
+        assert_eq!(exact[8].to_bits(),correct[8].to_bits());
+    }
 }

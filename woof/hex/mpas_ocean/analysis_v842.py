@@ -75,6 +75,29 @@ slope), so the curve takes y1 at x0 and y0 at x1 (the cubic fills it in the
 inverse's order). ``'v842'`` (exact mode) keeps it; ``'endpoints'`` (correct
 mode) fills it in the inverse's order, so the curve passes through both
 points with the slope at x0.
+
+timeSeriesStats, the Custom instance (:class:`TimeSeriesStats`):
+``ocn_bootstrap_time_series_stats`` right after the input read (each real
+field with a Time dimension in the member's output stream becomes one
+buffer per reference time, ``time<instance>_<op>_<field>[_<b>]``, a copy of
+the field as the read left it; the counters, ``xtime_start`` and
+``xtime_end`` join the stream; other fields stay as they are), then at the
+analysis init ``get_alarms`` and ``set_alarms`` (MPAS's clock alarms
+emulated on whole seconds), and at each compute the counters and times,
+``operateNr_<op>`` (avg, min, max, sum, sos; elementwise on the device) and
+``timer_checking``, whose flags take effect at the next compute. The
+restart stream, months or years in an interval, a var_struct in the
+stream and a port restart are refused, as are the Daily, Monthly and
+Climatology instances (not ported).
+
+Quirks (QUIRKS.md), each ``'v842'`` in exact mode:
+``woof_time_series_stats_first_window`` ('reset' in correct mode: a cold
+start's first window starts at its first sample; v8.4.2 accumulates it onto
+the bootstrap copy, so min, max, sum and sos take in words the counter does
+not count); ``woof_time_series_stats_duration_truncation`` ('duration': a
+duration longer than its repeat is truncated to it; v8.4.2 sets the repeat
+to the reset interval); ``woof_time_series_stats_reset_xtime_end`` ('end': a
+window's first sample sets xtime_end; v8.4.2 leaves the previous window's).
 """
 from __future__ import annotations
 
@@ -98,15 +121,18 @@ SOURCE_FILES = (
     "src/core_ocean/analysis_members/mpas_ocn_surface_area_weighted_averages.F:124-547",
     "src/core_ocean/analysis_members/mpas_ocn_layer_volume_weighted_averages.F:131-586",
     "src/core_ocean/analysis_members/mpas_ocn_mixed_layer_depths.F:124-559",
+    "src/core_ocean/analysis_members/mpas_ocn_time_series_stats.F:183-2317",
     "src/core_ocean/mode_forward/mpas_ocn_forward_mode.F:509-613",
 )
 MODULE_OPTIONS = COMPILE_OPTIONS
 _BLOCK = 128
 #: the analysis members the port runs (their Registry names)
-PORTED = ("globalStats", "surfaceAreaWeightedAverages", "layerVolumeWeightedAverage", "mixedLayerDepths")
+PORTED = ("globalStats", "surfaceAreaWeightedAverages", "layerVolumeWeightedAverage", "mixedLayerDepths",
+          "timeSeriesStatsCustom")
 #: each ported member's Registry var_struct
 STRUCTS = {"globalStats": "globalStatsAM", "surfaceAreaWeightedAverages": "surfaceAreaWeightedAveragesAM",
-           "layerVolumeWeightedAverage": "layerVolumeWeightedAverageAM", "mixedLayerDepths": "mixedLayerDepthsAM"}
+           "layerVolumeWeightedAverage": "layerVolumeWeightedAverageAM", "mixedLayerDepths": "mixedLayerDepthsAM",
+           "timeSeriesStatsCustom": "timeSeriesStatsAM"}
 LAND_ICE_AREA_KEY = "woof_global_stats_land_ice_area"
 LAND_ICE_AREA_VALUES = ("v842", "zero")
 VOLUME_MAX_KEY = "woof_layer_volume_max"
@@ -180,10 +206,11 @@ class Analysis:
     alarms on ``clock``, their output streams and text files under ``out``."""
 
     def __init__(self, *, pools: dict, config: dict, configs: dict, clock, streams: dict | None, out,
-                 attributes: dict, interval_seconds, restart: bool = False):
+                 attributes: dict, interval_seconds, restart: bool = False, bootstrap: dict | None = None):
         """``streams``: the streams file's analysis output streams (None
         without a streams file); ``restart``: a continued run, whose member
-        files in ``out`` are appended to."""
+        files in ``out`` are appended to; ``bootstrap``: :func:`tss_bootstrap`'s
+        copies (a timeSeriesStats instance's buffers start from them)."""
         self.pools, self.config, self.configs, self.clock = pools, config, configs, clock
         self.restart = restart
         self.out = Path(out)
@@ -192,11 +219,19 @@ class Analysis:
         self.written: set[str] = set()
         self.alarms: dict[str, tuple[str, int | None, int]] = {}
         self.streams: dict[str, dict | None] = {}
+        self.series: dict[str, TimeSeriesStats] = {}
         precision = _precision_of(pools["state"]["layerThickness"])
         owners: dict[str, str] = {}
         for member in self.members:
             name = config[_key(member, "output_stream")]
             stream = None
+            if _tss_instance(member) is not None:
+                if name == "none":
+                    _refuse(_key(member, "output_stream"), name, "v8.4.2 stops: a time series stats stream cannot "
+                            "be 'none' (MPAS_LOG_CRIT)", f"{_key(member, 'output_stream')} = '<stream>'")
+                if restart:
+                    _refuse(_key(member, "enable"), True, "a timeSeriesStats instance's windows are not carried "
+                            "across the port's restart", f"{_key(member, 'enable')} = .false. in a continued run")
             if name != "none":
                 if name in owners:
                     _refuse(_key(member, "output_stream"), name, f"{owners[name]} already writes this stream; "
@@ -222,7 +257,8 @@ class Analysis:
                             "one output file is written; a template with time stamps is not expanded",
                             'filename_template="<name>.nc" (and filename_interval="none")')
             if stream is not None:
-                stream = {**stream, "every": interval_seconds(stream["interval"], f"streams.{name}.output_interval")}
+                stream = {**stream, "name": name,
+                          "every": interval_seconds(stream["interval"], f"streams.{name}.output_interval")}
                 stream["reference"] = (clock.seconds(stream["reference_time"], f"streams.{name}.reference_time")
                                        if stream.get("reference_time") else clock.start)
                 _on_steps(clock, stream["every"], stream["reference"], f"streams.{name}.output_interval")
@@ -244,6 +280,11 @@ class Analysis:
                 reference = clock.start if stream is None else stream["reference"]
                 _on_steps(clock, every, reference, _key(member, "compute_interval"))
                 self.alarms[member] = ("clock", every, reference)
+            if _tss_instance(member) is not None:
+                self.series[member] = TimeSeriesStats(member, config=config, configs=configs, clock=clock,
+                                                      stream=stream, pools=pools, bootstrap=bootstrap or {},
+                                                      interval_seconds=interval_seconds, precision=precision)
+                continue
             struct = STRUCTS[member]
             if struct not in pools:
                 pools[struct] = _member_pool(struct, precision, int(pools["mesh"]["nVertLevels"]),
@@ -273,7 +314,9 @@ class Analysis:
         return every is not None and (self.clock.now - stream["reference"]) % every == 0
 
     def compute(self, member: str) -> None:
-        if member == "surfaceAreaWeightedAverages":
+        if member in self.series:
+            self.series[member].compute(self.clock)
+        elif member == "surfaceAreaWeightedAverages":
             compute_surface_area_weighted_averages(pools=self.pools, configs=self.configs)
         elif member == "layerVolumeWeightedAverage":
             compute_layer_volume_weighted_averages(pools=self.pools, configs=self.configs)
@@ -287,6 +330,12 @@ class Analysis:
     def write(self, member: str) -> None:
         stream = self.streams[member]
         target = self.out / Path(stream["file"]).name
+        if member in self.series:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            self.series[member].write(target, pools=self.pools, attributes=self.attributes, config=self.config,
+                                      first=member not in self.written)
+            self.written.add(member)
+            return
         if member in self.written or (self.restart and target.exists()):
             sio.append_output(target, pools=self.pools)
             self.written.add(member)
@@ -858,3 +907,396 @@ to view the last three values of column eight (KE) in the global average, use:
 cat stats_avg.txt | awk '{print $8}' | tail -n3
 cat stats_max.txt | awk '{print $8}' | tail -n3
 """
+
+
+# ---------------------------------------------------------------- timeSeriesStats
+
+#: the timeSeriesStats instances the port runs (Daily, Monthly and Climatology are refused as not ported)
+TSS_INSTANCES = ("Custom",)
+TSS_OPERATIONS = ("avg", "min", "max", "sum", "sos")
+TSS_FIRST_WINDOW_KEY = "woof_time_series_stats_first_window"
+TSS_FIRST_WINDOW_VALUES = ("v842", "reset")
+TSS_DURATION_KEY = "woof_time_series_stats_duration_truncation"
+TSS_DURATION_VALUES = ("v842", "duration")
+TSS_XTIME_END_KEY = "woof_time_series_stats_reset_xtime_end"
+TSS_XTIME_END_VALUES = ("v842", "end")
+
+
+def _tss_instance(member: str) -> str | None:
+    return member[len("timeSeriesStats"):] if member.startswith("timeSeriesStats") else None
+
+
+def _tss_option(configs: dict, key: str, values: tuple, reason: str) -> str:
+    value = quirk_corrections.option(configs, key)
+    if value not in values:
+        _refuse(key, value, reason, f"{key} = " + " | ".join(repr(v) for v in values))
+    return value
+
+
+def tss_first_window_resets(configs: dict) -> bool:
+    """``woof_time_series_stats_first_window``: 'reset' (correct mode) starts
+    each buffer's first window of a cold start at its first sample; 'v842'
+    (exact mode) accumulates it onto the bootstrap copy of the field (the
+    input's words, or the Registry default for a field the input does not
+    hold), uncounted."""
+    return _tss_option(configs, TSS_FIRST_WINDOW_KEY, TSS_FIRST_WINDOW_VALUES,
+                       "timeSeriesStats' first window starts at its first sample or, as v8.4.2, accumulates onto "
+                       "the bootstrap copy") == "reset"
+
+
+def tss_duration_truncated(configs: dict) -> bool:
+    """``woof_time_series_stats_duration_truncation``: 'duration' (correct
+    mode) truncates a duration interval longer than its repeat interval to
+    the repeat interval, as v8.4.2's warning says; 'v842' (exact mode) sets
+    the repeat interval to the reset interval instead."""
+    return _tss_option(configs, TSS_DURATION_KEY, TSS_DURATION_VALUES,
+                       "a duration interval longer than its repeat interval is truncated to it, or as v8.4.2 "
+                       "the repeat interval is set to the reset interval") == "duration"
+
+
+def tss_reset_sets_xtime_end(configs: dict) -> bool:
+    """``woof_time_series_stats_reset_xtime_end``: 'end' (correct mode) sets
+    a window's xtime_end at its first sample too; 'v842' (exact mode) leaves
+    the previous window's (or a blank) until the second sample."""
+    return _tss_option(configs, TSS_XTIME_END_KEY, TSS_XTIME_END_VALUES,
+                       "a window's first sample sets xtime_end too, or as v8.4.2 leaves the previous "
+                       "window's") == "end"
+
+
+def _interval_division(num: int, den: int) -> tuple[int, int]:
+    """``mpas_interval_division`` on whole seconds: (n, remainder)."""
+    if den == 0:
+        return 0, 0
+    if num == den:
+        return 1, 0
+    if num < den:
+        return 0, num
+    return num // den, num % den
+
+
+class _Alarm:
+    """An MPAS clock alarm (``mpas_add_clock_alarm``, ``mpas_is_alarm_ringing``,
+    ``mpas_reset_clock_alarm``) on whole seconds, forward clock."""
+
+    def __init__(self, time: int, interval: int | None = None):
+        self.ring, self.interval, self.set = time, interval, True
+        self.prev = time - interval if interval is not None else time
+
+    def ringing(self, now: int) -> bool:
+        if not self.set:
+            return False
+        threshold = self.ring if self.interval is None else self.prev + self.interval
+        return threshold <= now
+
+    def reset(self, now: int) -> None:
+        if self.ringing(now):
+            if self.interval is None:
+                self.set = False
+            else:
+                _, rem = _interval_division(now - self.prev, self.interval)
+                self.prev = now - rem
+
+
+def _walk_string(rest: str) -> tuple[str | None, str]:
+    """``walk_string``: the first ';'-separated token of ``rest`` (None when
+    only blanks are left) and what follows it."""
+    if not rest.strip(" "):
+        return None, rest
+    copy = rest.lstrip(" ").rstrip(" ")
+    i = copy.find(";")
+    if i >= 0:
+        return copy[:i].rstrip(" "), copy[i + 1:]
+    return copy, ""
+
+
+def _tokens(text: str, n: int) -> tuple[list[str], bool]:
+    """``set_times``' walk: the tokens (at most n) and whether there were exactly n."""
+    out, count = [], 0
+    token, rest = _walk_string(text)
+    while token is not None:
+        count += 1
+        if count > n:
+            break
+        out.append(token)
+        token, rest = _walk_string(rest)
+    return out, count == n
+
+
+class TimeSeriesStats:
+    """One timeSeriesStats instance (``mpas_ocn_time_series_stats.F``):
+    bootstrap (``start_state``, ``modify_stream``: each real field with a
+    Time dimension in the output stream becomes one buffer per reference
+    time, ``time<instance>_<op>_<field>[_<b>]``, a copy of the field as the
+    input stream left it), init (``get_alarms``, ``set_alarms``), compute
+    (the counters and times, ``operateNr_<op>``, ``timer_checking``) and the
+    output stream's records."""
+
+    def __init__(self, member: str, *, config: dict, configs: dict, clock, stream: dict, pools: dict,
+                 bootstrap: dict, interval_seconds, precision: str):
+        self.instance = _tss_instance(member)
+        self.precision = precision
+        self.first_window = tss_first_window_resets(configs)
+        self.xtime_end_on_reset = tss_reset_sets_xtime_end(configs)
+        truncate_duration = tss_duration_truncated(configs)
+        key = lambda option: _key(member, option)  # noqa: E731
+        restart = config[key("restart_stream")]
+        if restart != "none":
+            _refuse(key("restart_stream"), restart, "the member's restart stream (its state across an MPAS "
+                    "restart) is not ported", f"{key('restart_stream')} = 'none'")
+        operation = config[key("operation")]
+        if operation not in TSS_OPERATIONS:
+            _refuse(key("operation"), operation, "v8.4.2 stops: an unknown operation (MPAS_LOG_CRIT)",
+                    f"{key('operation')} = " + " | ".join(f"'{o}'" for o in TSS_OPERATIONS))
+        self.op = operation
+        self.prefix = f"time{self.instance}"
+        self._pools = pools
+        fields = sio.registry()["fields"]
+        # start_state: the stream's fields, those time series stats apply to (check_real_time)
+        self.raw: list[tuple[str, str]] = []
+        self.variables: list[str] = []
+        for kind, name in stream["members"]:
+            if kind not in ("var", "var_array"):
+                _refuse(f"streams.{stream['name']}", f"<{kind} name=\"{name}\">", "a timeSeriesStats stream of "
+                        "var and var_array members runs; a var_struct or nested stream is not expanded here",
+                        "<var name=...> and <var_array name=...> members")
+            entry = fields.get(name)
+            if name in self.variables or (kind, name) in self.raw:
+                _refuse(f"streams.{stream['name']}", name, "a field listed twice in the stream",
+                        "each field once")
+            if entry is None or (kind == "var_array") != ("constituents" in entry):
+                _refuse(f"streams.{stream['name']}", name, "not a v8.4.2 field of that kind",
+                        "a Registry var or var_array")
+            if entry["type"] == "real" and "Time" in entry["dims"].split():
+                if sio._locate(name, pools) is None or sio._locate(name, bootstrap) is None:
+                    _refuse(f"streams.{stream['name']}", name, "a field the run does not carry (its package "
+                            "off, or not ported)", "a field of the run's active packages")
+                self.variables.append(name)
+            elif name == "xtime":
+                continue
+            elif entry["type"] == "text":
+                _refuse(f"streams.{stream['name']}", name, "a text field other than xtime is not written here",
+                        "xtime and real or integer fields")
+            else:
+                self.raw.append((kind, name))
+        if not self.variables:
+            _refuse(f"streams.{stream['name']}", None, "v8.4.2 stops: no field time series stats apply to "
+                    "(MPAS_LOG_CRIT)", "a real field with a Time dimension in the stream")
+        n = 1 + config[key("reference_times")].count(";")
+        self.n = n
+        # modify_stream: the buffers, each a copy of its field as the bootstrap saw it
+        import cupy as cp
+        self.buffers: list[list] = []
+        for name in self.variables:
+            value, _ = sio._locate(name, bootstrap)
+            live, _ = sio._locate(name, pools)
+            if tuple(np.shape(value)) != tuple(live.shape):
+                _refuse(f"streams.{stream['name']}", name, "the field's run array is not its input shape",
+                        "a field the input stream reads at its Registry shape")
+            self.buffers.append([cp.asarray(np.array(sio._host(value), copy=True)) for _ in range(n)])
+        self.counter = [0] * n
+        self.xtime_start = [""] * n
+        self.xtime_end = [""] * n
+        self.fresh = [True] * n
+        # get_alarms
+        start, ok = _tokens(config[key("reference_times")], n)
+        if not ok:
+            _refuse(key("reference_times"), config[key("reference_times")], "a reference time per buffer "
+                    "(v8.4.2 leaves a missing one unset)", "one time (or initial_time) per ';'-separated token")
+        self.start = [clock.start if t == "initial_time" else clock.seconds(t, key("reference_times"))
+                      for t in start]
+        reset, repeat, duration = [None] * n, [None] * n, [None] * n
+        for option, target in (("reset_intervals", reset), ("repeat_intervals", repeat),
+                               ("duration_intervals", duration)):
+            tokens, ok = _tokens(config[key(option)], n)
+            if not ok:
+                _refuse(key(option), config[key(option)], "v8.4.2 stops: not one interval per reference time "
+                        "(MPAS_LOG_CRIT)", "one interval per ';'-separated reference time")
+            for b, t in enumerate(tokens):
+                if option == "repeat_intervals" and t == "reset_interval":
+                    target[b] = reset[b]
+                elif option == "duration_intervals" and t == "repeat_interval":
+                    target[b] = repeat[b]
+                else:
+                    target[b] = interval_seconds(t, key(option))
+                    if target[b] is None:
+                        _refuse(key(option), t, "an interval runs", f"{key(option)}: '[DDDD_]hh:mm:ss' tokens")
+        for b in range(n):
+            q, rem = _interval_division(repeat[b], reset[b])
+            if q > 1 or (q == 1 and rem != 0):
+                warnings.warn(f"MPAS-OceanWARNING: repeat_interval > reset_interval in time series stats "
+                              f"analysis member configuration. Truncating repeat_interval.", stacklevel=2)
+                repeat[b] = reset[b]
+            q, rem = _interval_division(duration[b], repeat[b])
+            if q > 1 or (q == 1 and rem != 0):
+                warnings.warn(f"MPAS-OceanWARNING: duration_interval > repeat_interval in time series stats "
+                              f"analysis member configuration. Truncating duration_interval.", stacklevel=2)
+                if truncate_duration:
+                    duration[b] = repeat[b]
+                else:
+                    repeat[b] = reset[b]      # v8.4.2: the repeat interval, not the duration
+        # set_alarms
+        now = clock.now
+        self.started, self.reset, self.accumulate = [0] * n, [0] * n, [0] * n
+        self.start_alarm: list = [None] * n
+        self.alarms: list = []
+        for b in range(n):
+            if now >= self.start[b]:
+                self.started[b] = 1
+            else:
+                self.start_alarm[b] = _Alarm(self.start[b])
+            when = self.start[b] + reset[b]
+            if now >= when:
+                _, rem = _interval_division(now - when, reset[b])
+                if rem == 0:
+                    reset_time = now + reset[b]
+                    self.reset[b] = 1
+                else:
+                    reset_time = now + (reset[b] - rem)
+            else:
+                reset_time = when
+            times = []
+            for offset in (duration[b], repeat[b]):
+                when = self.start[b] + offset
+                if now >= when:
+                    k, rem = _interval_division(now - when, repeat[b])
+                    times.append((now + repeat[b] if rem == 0 else now + (repeat[b] - rem), k))
+                else:
+                    times.append((when, -1))
+            (duration_time, duration_n), (repeat_time, repeat_n) = times
+            if duration_n == repeat_n and self.started[b] == 1:
+                self.accumulate[b] = 1
+            self.alarms.append({"duration": _Alarm(duration_time, repeat[b]), "repeat": _Alarm(repeat_time, repeat[b]),
+                                "reset": _Alarm(reset_time, reset[b])})
+            # ocn_init_time_series_stats: xtime_start of a cold start
+            self.xtime_start[b] = clock.time_stamp
+        self.step = clock.step
+        self.calendar = clock.calendar
+
+    def compute(self, clock) -> None:
+        """``ocn_compute_time_series_stats`` at the clock's time."""
+        from .forward_v842 import format_time
+        stamps = None
+        for b in range(self.n):
+            if self.accumulate[b] != 1:
+                continue
+            if stamps is None:
+                stamps = (format_time(clock.now - self.step, self.calendar), format_time(clock.now, self.calendar))
+            if self.first_window and self.fresh[b]:
+                self.reset[b] = 1
+            self.fresh[b] = False
+            if self.reset[b] == 1:
+                self.xtime_start[b] = stamps[0]
+                self.counter[b] = 1
+                if self.xtime_end_on_reset:
+                    self.xtime_end[b] = stamps[1]
+            else:
+                self.xtime_end[b] = stamps[1]
+                self.counter[b] += 1
+        import cupy as cp  # noqa: F401
+        for v, name in enumerate(self.variables):
+            value, _ = sio._locate(name, self._pools)
+            for b in range(self.n):
+                if self.accumulate[b] != 1:
+                    continue
+                out = self.buffers[v][b]
+                _launch(self.precision, "ocn_am_time_series_v842", int(out.size),
+                        (out, value, np.int32(TSS_OPERATIONS.index(self.op) + 1), np.int32(self.reset[b]),
+                         np.int32(self.counter[b]), np.int64(out.size)))
+        self._timer_checking(clock.now)
+
+    def _timer_checking(self, now: int) -> None:
+        for b in range(self.n):
+            if self.reset[b] == 1 and self.accumulate[b] == 1:
+                self.reset[b] = 0
+            alarm = self.start_alarm[b]
+            if alarm is not None and alarm.ringing(now):
+                alarm.reset(now)
+                self.started[b] = self.reset[b] = self.accumulate[b] = 1
+                self.start_alarm[b] = None
+            if self.started[b] == 0:
+                continue
+            alarms = self.alarms[b]
+            if alarms["reset"].ringing(now):
+                alarms["reset"].reset(now)
+                self.reset[b] = 1
+            if alarms["duration"].ringing(now):
+                alarms["duration"].reset(now)
+                self.accumulate[b] = 0
+            if alarms["repeat"].ringing(now):
+                alarms["repeat"].reset(now)
+                self.accumulate[b] = 1
+
+    # the output stream (modify_stream's fields)
+
+    def _suffix(self, b: int) -> str:
+        return f"_{b + 1}" if self.n > 1 else ""
+
+    def _names(self):
+        """(netCDF name, kind, payload): the counters, xtime_start/_end and
+        the buffers (a var_array's constituents each), in modify_stream's order."""
+        fields = sio.registry()["fields"]
+        out = []
+        for b in range(self.n):
+            s = self._suffix(b)
+            out.append((f"{self.prefix}_counter{s}", "counter", b))
+            out.append((f"xtime_start{self.instance}{s}", "start", b))
+            out.append((f"xtime_end{self.instance}{s}", "end", b))
+        for v, name in enumerate(self.variables):
+            entry = fields[name]
+            for b in range(self.n):
+                base = f"{self.prefix}_{self.op}_{name}{self._suffix(b)}"
+                if "constituents" in entry:
+                    for i, c in enumerate(entry["constituents"]):
+                        out.append((f"{base}_{c}", "real", (v, b, c, i + 1)))
+                else:
+                    out.append((base, "real", (v, b, name, None)))
+        return out
+
+    def _value(self, kind: str, payload, pools: dict, dims: dict):
+        if kind == "counter":
+            return np.int32(self.counter[payload])
+        if kind in ("start", "end"):
+            text = (self.xtime_start if kind == "start" else self.xtime_end)[payload]
+            return np.frombuffer(text.ljust(sio.STRLEN)[:sio.STRLEN].encode("ascii"), "S1")
+        v, b, name, index = payload
+        return sio._file_value(name, pools, dims, located=(self.buffers[v][b], index))
+
+    def write(self, path: Path, *, pools: dict, attributes: dict, config: dict, first: bool) -> None:
+        """One record of the output stream: xtime, the fields time series
+        stats do not apply to as they are, then the instance's fields."""
+        dims = sio._out_dims(pools)
+        extra = []
+        for name, kind, payload in self._names():
+            value = self._value(kind, payload, pools, dims)
+            if kind == "counter":
+                extra.append((name, ("Time",), value))
+            elif kind in ("start", "end"):
+                extra.append((name, ("Time", "StrLen"), value))
+            else:
+                extra.append((name, ("Time",) + sio._netcdf_dims(sio._field(payload[2])), value))
+        sio.write_record(path, pools=pools, members=self.raw, extra=extra, attributes=attributes, config=config,
+                         first=first)
+
+
+def tss_bootstrap(host: dict, config: dict, streams: dict | None) -> dict:
+    """What ``ocn_analysis_bootstrap`` copies for each enabled timeSeriesStats
+    instance, right after the input stream's read: the host pools' arrays of
+    the instance's stream fields (copies, before the forward mode's set-up
+    touches them)."""
+    copies: dict = {}
+    for member in enabled(config):
+        if _tss_instance(member) is None or streams is None:
+            continue
+        stream = streams.get(config[_key(member, "output_stream")])
+        if stream is None:
+            continue
+        for _, name in stream["members"]:
+            located = sio._locate(name, host)
+            entry = sio._field(name)
+            if located is None or entry is None or "array" in entry:
+                continue
+            # the pool _locate found it in (so that _locate finds the copy the same way)
+            pool = next(p for p in (sio._pool_of(entry), *host)
+                        if p not in ("scratch", "tend") and host.get(p, {}).get(name) is located[0])
+            copies.setdefault(pool, {})[name] = np.array(sio._host(located[0]), copy=True)
+    return copies

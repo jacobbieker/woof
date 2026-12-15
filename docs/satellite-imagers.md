@@ -316,9 +316,16 @@ inventory of the JCSDA skylab 2.4.1 package (section 11.3) was consulted:
 
 - **GK-2A AMI.** Neither has an `ami_gk2a` file. The CRTM 3 sensor
   list names `ami_gk2`, in a format v2.4 cannot read. So
-  `--satellite gk2a` is refused by name, and no AMI reader exists. The
-  `bkr/geo` AMI stores (`virtualized/gk2a_ami_fd_*`) hold only about 12 days
-  a year in any case.
+  `--satellite gk2a` is refused by name for radiance assimilation.
+  `woof.obs.geo_icechunk.read_gk2a_scene` reads the AMI level-1B infrared
+  channels with KMA's own calibration for WOOF-RDA's water-vapour term (a
+  proxy, no CRTM; `woof rda build-geo-wv`). Of the `bkr/geo` AMI stores
+  (`virtualized/gk2a_ami_fd_*`), the dated segments hold only about 12 days
+  a year; the undated one held 10-minute scans from 2026-01-01 to late
+  November 2026 when read on 2026-12-14. Against Satpy's `gk2a_2000m` store
+  (2026-10-06) the reader matches pixel for pixel at 6.3 um apart from a
+  near-constant -3.2 K offset (Satpy's default spectral-response
+  calibration), which the water-vapour term's per-run bias absorbs.
 - **GOES-19.** Still on the `abi_g16` stand-in. CRTM maintainers' separate
   `abi_g19` files do not work with v2.4.1. Re-measured today: the 2024
   binary opens but gives `-inf` brightness temperature in every channel

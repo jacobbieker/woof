@@ -161,7 +161,7 @@ def _status(rep, name):
 def test_coverage_report():
     tokyo = coverage.report(rda_area.parse("circle:35.7,139.7,300"))
     assert tokyo["engines"]["4dvar"]["runs"] and not tokyo["engines"]["fast"]["runs"]
-    assert _status(tokyo, "Himawari AHI water vapour").startswith("seen")
+    assert _status(tokyo, "Himawari AHI water vapour") == "available"
     assert _status(tokyo, "MTG LI lightning") == "not seen"
     assert tokyo["missing"] == ["no geostationary lightning sensor sees this area"]
     nairobi = coverage.report(rda_area.parse("box:35,38,-3,0"))

@@ -650,6 +650,7 @@
       "sr_y",
       "fire_static",
       "fire_fuel_namelist",
+      "fire_suppression",
       "fire_smoke"
     ]
   },

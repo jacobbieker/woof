@@ -2,8 +2,9 @@
 
 The reference is MPAS-Model v8.4.2's own init mode (``src/core_ocean/mode_init``:
 the vertical grids, the cell markers, the baroclinic_channel, lock_exchange,
-overflow, internal_waves, sea_mount, soma and ziso setups, the Haney-number
-constrained vertical grid (``ocn_init_vertical_grid_with_max_rx1``) and
+overflow, internal_waves, sea_mount, soma, ziso and isomip_plus setups (with
+``ocn_init_ssh_and_landIcePressure`` and the interpolation module), the
+Haney-number constrained vertical grid (``ocn_init_vertical_grid_with_max_rx1``) and
 ``ocn_compute_Haney_number``, compiled verbatim, and ``ocn_init_routines_compute_mesh_scaling``
 cut verbatim) with gfortran -O0 -ffp-contract=off at MPAS's default single
 precision and at its double precision, driven by
@@ -35,7 +36,15 @@ THE BREAKAGES THESE PREVENT
    mask from land ice (a fraction under its threshold left out) grown into
    open ocean, culled and dry columns, the interface moved to the bottom and
    held at the minimum thickness, the constraint lowering interfaces, single
-   and many iterations, both bottom-cell alterations and none.
+   and many iterations, both bottom-cell alterations and none; isomip_plus on
+   a synthetic geometry (never the ISOMIP+ file, whose licence is CC BY-SA)
+   with the interpolation clamped at all four ends, fractional coasts under
+   and over the ocean-fraction threshold, the minimum column thickness, the
+   bottom below the grid (the sea surface held above it), the minimum level
+   count, land ice fractions cut under one half, all three iterative
+   variables, the rx1 grid on and off, coupled and standalone land ice,
+   linear and Jackett-McDougall densities, the restoring and the
+   evaporation inside and outside their band, and allocations missing.
 4. A gate that cannot fail: mutated kernels must produce mismatches.
 5. A configuration the port does not carry run anyway: refused by name.
 """
@@ -80,8 +89,8 @@ def test_fixture_covers_the_branches(precision):
     for name, case in cases.items():
         out, given = fixture[name], case["pools"]
         cfg = case["config"]
-        if cfg["oracle_init_piece"] in ("rx1", "haney"):
-            continue  # test_the_rx1_cases_reach_their_branches
+        if cfg["oracle_init_piece"] in ("rx1", "haney", "isomip_plus"):
+            continue  # test_the_rx1_cases_reach_their_branches, test_the_isomip_plus_cases_reach_their_branches
         if cfg["oracle_init_piece"] == "shared":
             mesh = given["mesh"]
             mlc0, mlc1 = mesh["pbcMaxLevelCell"], out["mesh/pbcMaxLevelCell"]
@@ -222,6 +231,98 @@ def test_the_rx1_cases_reach_their_branches(precision):
     assert grown and thickened and lowered and moved
 
 
+@pytest.mark.parametrize("precision", BOTH)
+def test_the_isomip_plus_cases_reach_their_branches(precision):
+    fixture = oo.load_fixture(precision)
+    reached = set()
+    for name, case in _cases(precision).items():
+        cfg, given = case["config"], case["pools"]
+        if cfg["oracle_init_piece"] != "isomip_plus":
+            continue
+        out, n, nl = fixture[name], case["dims"]["nCells"], case["dims"]["nVertLevels"]
+        real = given["mesh"]["xCell"].dtype.type
+        topo, mesh = given["topography"], given["mesh"]
+        x, y = mesh["xCell"][:n], mesh["yCell"][:n]
+        reached |= {f"clamp {side}" for side, hit in (("west", x < topo["x"][0]), ("east", x > topo["x"][-1]),
+                                                       ("south", y < topo["y"][0]), ("north", y > topo["y"][-1]))
+                    if hit.any()}
+        # the topography is read, not written
+        for field, value in topo.items():
+            assert oo.word_mismatches(out[f"topography/{field}"], value) == 0
+        ofo, bdo = out["mesh/oceanFracObserved"][:n], out["mesh/bottomDepthObserved"][:n]
+        mlc, mask = out["mesh/maxLevelCell"][:n], out["diagnostics/modifySSHMask"][:n]
+        ssh, lif = out["state/ssh"][:n], out["forcing/landIceFraction"][:n]
+        ref = out["mesh/refBottomDepth"]
+        mct, min_levels = real(cfg["config_isomip_plus_min_column_thickness"]), cfg["config_isomip_plus_minimum_levels"]
+        dry = (ofo <= cfg["config_isomip_plus_min_ocean_fraction"]) | (bdo <= 0)
+        assert (mlc[dry] == -1).all() and (out["mesh/bottomDepth"][:n][dry] == 0).all() and (mask[dry] == 0).all()
+        assert (out["mesh/cullCell"][:n][dry] == 1).all()
+        culled = mesh["cullCell"][:n] == 1
+        if cfg["config_use_rx1_constraint"]:  # the rx1 grid drops culled columns and moves bottoms
+            assert (mlc[culled] == -1).all()
+        else:
+            assert (mlc[~dry] >= max(min_levels, 1)).all()
+        if ((ofo > 0) & (ofo <= cfg["config_isomip_plus_min_ocean_fraction"])).any():
+            reached.add("coast under the threshold")
+        if ((ofo > cfg["config_isomip_plus_min_ocean_fraction"]) & (ofo < 1) & ~dry).any():
+            reached.add("coast over the threshold")
+        if (bdo > ref[-1]).any():
+            reached.add("below the grid")
+        if ((mask == 1) & (lif == 0) & ~dry).any():
+            reached.add("land ice fraction cut")
+        if (~dry & (bdo < ref[max(min_levels, 1) - 1])).any():
+            reached.add("minimum levels")
+        if cfg["config_iterative_init_variable"] == "landIcePressure_from_top_density":
+            # the sea surface is the interpolated draft: the column thickness and the grid's bottom show in it
+            if ((mask == 1) & (bdo < -ssh + mct)).any():
+                reached.add("minimum column thickness")
+            if ((mask == 1) & (ssh == -ref[-1] + mct)).any():
+                reached.add("sea surface held above the grid's bottom")
+            gravity = real(9.80616)
+            lip = out["forcing/landIcePressure"][:n]
+            assert (lip[mask == 0] == 0).all() and (lip[mask == 1] >= 0).all()
+            assert (np.abs(lip - np.maximum(0, -out["diagnostics/density"][:n, 0] * gravity * ssh))
+                    <= 1e-5 * np.abs(lip) + 1e-30)[mask == 1].all()
+        else:
+            if (out[T][:n] == real(-9.969209968386869e+36)).any():
+                reached.add("tracers filled below the new bottom")
+            if (out["scratch/scratchMaxLevelCell"][:n] != mlc).any():
+                reached.add("tracers onto moved levels")
+        assert (out["forcing/landIceDraft"] == out["state/ssh"]).all()  # every cell, the garbage one too
+        reached.add(f"iterate {cfg['config_iterative_init_variable']}")
+        reached.add(f"rx1 {cfg['config_use_rx1_constraint']}")
+        reached.add(f"iterate {cfg['config_iterative_init_variable']} rx1 {cfg['config_use_rx1_constraint']}")
+        reached.add(f"flux {cfg['config_land_ice_flux_mode']}")
+        reached.add(f"eos {cfg['config_eos_type']}")
+        x_min, x_max = cfg["config_isomip_plus_restore_xMin"], cfg["config_isomip_plus_restore_xMax"]
+        rate = out.get("tracersInteriorRestoringFields/activeTracersInteriorRestoringRate")
+        if given["tracersInteriorRestoringFields"]["activeTracersInteriorRestoringRate"] is not None:
+            assert (rate[:n][x <= x_min] == 0).all() and (rate[:n][x > x_min] > 0).all()
+            reached.add("restoring")
+        evap = out["forcing/evaporationFlux"][:n]
+        if given["forcing"]["seaIceHeatFlux"] is not None:
+            inside = (x >= x_min) & (x <= x_max)
+            assert inside.any() and (~inside).any() and (evap[inside] < 0).all() and (evap[~inside] == 0).all()
+            reached.add("evaporation")
+        else:
+            assert (evap == given["forcing"]["evaporationFlux"][:n]).all()  # not all three allocated
+        if cfg["config_land_ice_flux_mode"] == "coupled":
+            assert (out["state/effectiveDensityInLandIce"] == real(cfg["config_isomip_plus_effective_density"])).all()
+        if given["tracers"]["debugTracers"] is not None:
+            assert (out["tracers/debugTracers"][..., 0] == 1).all()
+        assert (out["mesh/fVertex"] == real(cfg["config_isomip_plus_coriolis_parameter"])).all()
+    assert reached >= {"clamp west", "clamp east", "clamp south", "clamp north", "coast under the threshold",
+                       "coast over the threshold", "below the grid", "land ice fraction cut", "minimum levels",
+                       "minimum column thickness", "sea surface held above the grid's bottom",
+                       "tracers filled below the new bottom", "tracers onto moved levels",
+                       "iterate landIcePressure_from_top_density", "iterate ssh", "iterate landIcePressure",
+                       "rx1 True", "rx1 False", "flux standalone", "flux coupled", "eos linear", "eos jm",
+                       "restoring", "evaporation", "iterate ssh rx1 True", "iterate ssh rx1 False",
+                       "iterate landIcePressure rx1 True", "iterate landIcePressure rx1 False",
+                       "iterate landIcePressure_from_top_density rx1 True",
+                       "iterate landIcePressure_from_top_density rx1 False"}, reached
+
+
 @requires_gpu
 @pytest.mark.parametrize("want_max", (True, False))
 def test_the_ordered_extrema_pass_over_nan_as_the_scan_does(want_max):
@@ -324,6 +425,40 @@ def test_correct_mode_double_sine_is_the_correctly_rounded_one():
     # the relaxation without its weight
     ("zBot[iCell] = A(M(S(C(1.0), weight), zBot[iCell]), M(weight, zBotNew[iCell]));",
      "zBot[iCell] = zBotNew[iCell];", "diagnostics/zMid", ("rx1_",)),
+    # isomip_plus: the reference column one level short
+    ("const rk frac = D(C(1.0), (rk)nl);", "const rk frac = D(C(1.0), (rk)(nl + 1));", "mesh/refBottomDepth",
+     ("isomip_plus",)),
+    # the interpolation's fraction unclamped above
+    ("xf = OI_MIN(C(1.0), OI_MAX(C(0.0), xf));", "xf = OI_MAX(C(0.0), xf);", "mesh/bottomDepthObserved",
+     ("isomip_plus",)),
+    # the bilinear sum's corners crossed
+    ("v = A(v, M(M(xf, S(C(1.0), yf)), f[y1 * nx + x2]));", "v = A(v, M(M(xf, S(C(1.0), yf)), f[y2 * nx + x1]));",
+     "mesh/oceanFracObserved", ("isomip_plus",)),
+    # the minimum column thickness ignored
+    ("bd = OI_MAX(bdo, A(-s, minColumnThickness));", "bd = bdo;", "mesh/bottomDepth", ("isomip_plus",)),
+    # a column below the grid keeps its sea surface
+    ("s = OI_MAX(s, A(-bd, minColumnThickness));", "s = s;", "state/ssh", ("isomip_plus_ocean0",)),
+    # the land ice fraction kept under one half
+    ("if (lif < C(0.5)) lif = C(0.0);", "if (lif < C(0.0)) lif = C(0.0);", "forcing/landIceFraction",
+     ("isomip_plus",)),
+    # the land ice pressure from the second level's density
+    ("const rk d1 = density[(long)iCell * nl];", "const rk d1 = density[(long)iCell * nl + 1];",
+     "forcing/landIcePressure", ("isomip_plus_ocean0", "isomip_plus_coupled")),
+    # the sea surface from the pressure without the partial layer
+    ("return S(z, M(D(S(pressure, pressureTop), S(pressureBot, pressureTop)), h[k]));", "return z;", "state/ssh",
+     ("isomip_plus_ssh",)),
+    # the pressure at the sea surface over the whole layer
+    ("if (z > zBot) return A(pressure, M(M(density[k], OI_GRAVITY), S(zTop, z)));",
+     "if (z > zBot) return A(pressure, M(M(density[k], OI_GRAVITY), h[k]));", "forcing/landIcePressure",
+     ("isomip_plus_pressure",)),
+    # the tracers not extrapolated above the old top
+    ("if (z >= inZ[0]) k = 1;", "if (z >= inZ[0]) k = 2;", T, ("isomip_plus_ssh", "isomip_plus_pressure")),
+    # the restoring rate per hour
+    ("const rk r = D(M(frac, restoreRate), C(86400.0));", "const rk r = D(M(frac, restoreRate), C(3600.0));",
+     "tracersInteriorRestoringFields/activeTracersInteriorRestoringRate", ("isomip_plus_ocean0", "isomip_plus_ssh", "isomip_plus_pressure")),
+    # the heat flux without the heat capacity
+    ("const rk hfluxFactor = D(C(1.0), M(rhoSw, C(3.996e3)));", "const rk hfluxFactor = D(C(1.0), rhoSw);",
+     "forcing/seaIceHeatFlux", ("isomip_plus_ocean0", "isomip_plus_ssh", "isomip_plus_pressure")),
 ])
 def test_a_mutated_kernel_is_caught(monkeypatch, precision, original, mutated, field, names):
     from woof.hex.mpas_ocean import init_v842
@@ -368,11 +503,55 @@ def _case(name, precision="r4"):
     ("ziso_flat", {"config_use_debugTracers": True}, "config_use_debugTracers"),  # no debugTracers
     ("rx1_defaults", {"config_alter_ICs_for_pbcs": True, "config_pbc_alteration_type": "half_cell"},
      "config_pbc_alteration_type"),
+    ("isomip_plus_ocean0", {"mesh:on_a_sphere": True}, "on_a_sphere"),
+    ("isomip_plus_ocean0", {"config_land_ice_flux_mode": "pressure_only"}, "config_land_ice_flux_mode"),
+    ("isomip_plus_ocean0", {"config_isomip_plus_vert_levels": 36}, "config_vert_levels"),
+    ("isomip_plus_ocean0", {"config_isomip_plus_vert_levels": 0}, "config_isomip_plus_vert_levels"),
+    ("isomip_plus_ocean0", {"config_isomip_plus_vertical_level_distribution": "tanh"},
+     "config_isomip_plus_vertical_level_distribution"),
+    ("isomip_plus_ocean0", {"config_isomip_plus_topography_file": "none"}, "config_isomip_plus_topography_file"),
+    ("isomip_plus_ocean0", {"config_iterative_init_variable": "bottomDepth"}, "config_iterative_init_variable"),
+    ("isomip_plus_ocean0", {"config_isomip_plus_minimum_levels": 13}, "config_isomip_plus_minimum_levels"),
+    ("isomip_plus_ocean0", {"config_eos_type": "wright"}, "config_eos_type"),
+    ("isomip_plus_ssh_full_cell_jm", {"config_land_ice_flux_mode": "coupled"}, "config_land_ice_flux_mode"),
 ])
 def test_unported_configurations_are_refused(name, override, knob):
     with pytest.raises(ConfigurationRefusal) as refusal:
         oo.run_gpu(_case(name), configs=override)
     assert refusal.value.knob == knob
+
+
+@requires_gpu
+def test_isomip_plus_without_its_topography_is_refused():
+    case = _case("isomip_plus_ocean0")
+    case = {**case, "pools": {**case["pools"], "topography": {name: None for name in case["pools"]["topography"]}}}
+    with pytest.raises(ConfigurationRefusal) as refusal:
+        oo.run_gpu(case)
+    assert refusal.value.knob == "config_isomip_plus_topography_file"
+
+
+@pytest.mark.parametrize("precision", BOTH)
+def test_the_isomip_plus_topography_file_reads_as_mpas_reads_it(tmp_path, precision):
+    """stream_io_v842's reader: the seven fields, (y, x) in the file, each in the precision's real type."""
+    netCDF4 = pytest.importorskip("netCDF4")
+    from woof.hex.mpas_ocean import stream_io_v842
+    topo = _case("isomip_plus_ocean0", precision)["pools"]["topography"]
+    path = tmp_path / "geometry.nc"
+    with netCDF4.Dataset(path, "w") as ds:
+        ds.createDimension("x", topo["x"].size)
+        ds.createDimension("y", topo["y"].size)
+        for name, value in topo.items():
+            dims = (name,) if name in ("x", "y") else ("y", "x")
+            ds.createVariable(name, "f8", dims)[...] = value.astype(np.float64)
+    read = stream_io_v842.read_isomip_plus_topography(path, precision=precision)
+    assert set(read) == set(topo)
+    for name, value in topo.items():
+        assert read[name].dtype == value.dtype and oo.word_mismatches(read[name], value) == 0
+    with netCDF4.Dataset(path, "a") as ds:
+        ds.renameVariable("Z_bed", "bedrockTopography")  # the raw ISOMIP+ name, before compass processes it
+    with pytest.raises(ConfigurationRefusal) as refusal:
+        stream_io_v842.read_isomip_plus_topography(path, precision=precision)
+    assert refusal.value.knob == "config_isomip_plus_topography_file"
 
 
 @requires_gpu

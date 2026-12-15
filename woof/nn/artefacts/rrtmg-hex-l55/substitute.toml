@@ -1,0 +1,10 @@
+# Hex MPAS-suite RRTMG radiation stand-in (opt-in): woof hex forecast --nn woof/nn/artefacts/rrtmg-hex-l55/substitute.toml
+# 55 model levels; MPAS suites with RRTMG and no aerosol-aware shortwave (mesoscale_reference,
+# convection_permitting). Gates and results: docs/nn-physics.md, "RRTMG stand-ins: gates and results".
+[nn]
+mode = "substitute"
+scheme = "radiation"
+model_sw = "sw"
+model_lw = "lw"
+backend = "auto"
+out_of_range = "fallback"

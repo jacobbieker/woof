@@ -27,27 +27,29 @@ EARTH_RADIUS_KM = 6378.137
 
 #: Geostationary sensors with a store in ``bkr/geo`` (or none), their sub-satellite longitude and how the 4dvar
 #: engine takes them on this tree.  ``builder`` None: the engine has no term or builder for it yet.
+GEO_WV_BUILDER = "woof rda build-geo-wv (+ build-mtg fit-wv)"
 GEO_SENSORS = (
     {"sensor": "MTG FCI water vapour", "kind": "wv", "sub_lon": 0.0, "store": "bkr/geo mtg_*",
-     "builder": "woof rda build-mtg fci-wv (+ fit-wv)"},
+     "builder": "woof rda build-mtg fci-wv or build-geo-wv (+ build-mtg fit-wv)"},
     {"sensor": "MTG LI lightning", "kind": "lightning", "sub_lon": 0.0, "store": "bkr/geo mtg_li_l2",
      "builder": "woof rda build-mtg li"},
     {"sensor": "GOES-East ABI water vapour", "kind": "wv", "sub_lon": -75.2, "store": "bkr/geo virtualized/goes1x_radf",
-     "builder": None},
+     "builder": GEO_WV_BUILDER},
     {"sensor": "GOES-West ABI water vapour", "kind": "wv", "sub_lon": -137.2,
-     "store": "bkr/geo virtualized/goes1x_radf", "builder": None},
+     "store": "bkr/geo virtualized/goes1x_radf", "builder": GEO_WV_BUILDER},
     {"sensor": "GOES-East GLM lightning", "kind": "lightning", "sub_lon": -75.2, "store": "bkr/obs goes_glm_grid_east",
      "builder": None},
     {"sensor": "GOES-West GLM lightning", "kind": "lightning", "sub_lon": -137.2,
      "store": "bkr/obs goes_glm_grid_west", "builder": None},
-    {"sensor": "Meteosat SEVIRI water vapour", "kind": "wv", "sub_lon": 0.0, "store": "bkr/geo msg_*, rss_*",
-     "builder": None},
+    {"sensor": "Meteosat SEVIRI water vapour", "kind": "wv", "sub_lon": 0.0,
+     "store": "bkr/geo msg_3000m, odegree_3000m",
+     "builder": GEO_WV_BUILDER},
     {"sensor": "Meteosat IODC SEVIRI water vapour", "kind": "wv", "sub_lon": 45.5, "store": "bkr/geo iodc_*",
      "builder": None},
     {"sensor": "Himawari AHI water vapour", "kind": "wv", "sub_lon": 140.7,
-     "store": "bkr/geo virtualized/himawari*_isatss", "builder": None},
+     "store": "bkr/geo virtualized/himawari*_isatss", "builder": GEO_WV_BUILDER},
     {"sensor": "GK-2A AMI water vapour", "kind": "wv", "sub_lon": 128.2, "store": "bkr/geo virtualized/gk2a_ami_fd",
-     "builder": None},
+     "builder": GEO_WV_BUILDER},
 )
 
 
