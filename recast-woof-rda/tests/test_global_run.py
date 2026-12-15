@@ -21,14 +21,18 @@ T0 = "2026-12-12T00:00:00Z"
 T0_EP = dt.datetime(2026, 12, 12, tzinfo=dt.timezone.utc).timestamp()
 
 
-def _grid(path: Path, cells: int = 12, edges: int = 30) -> Path:
+def _grid(path: Path, cells: int = 12, edges: int = 30, open_edges: int = 0) -> Path:
     with nc.Dataset(str(path), "w") as g:
         g.on_a_sphere = "YES"
         g.sphere_radius = 1.0
         g.createDimension("nCells", cells)
         g.createDimension("nEdges", edges)
+        g.createDimension("TWO", 2)
         v = g.createVariable("dcEdge", "f8", ("nEdges",))
         v[:] = np.full(edges, 120000.0 / 6371229.0)
+        coe = np.ones((edges, 2), dtype=np.int32)
+        coe[:open_edges, 1] = 0
+        g.createVariable("cellsOnEdge", "i4", ("nEdges", "TWO"))[:] = coe
     return path
 
 
@@ -153,7 +157,7 @@ def test_global_run_from_a_hex_work_dir(tmp_path, capsys):
                              "max_vram_gib": 45.0}
     assert rec["memory"]["peak_gib"] == 16.2 and rec["memory"]["card_peak_gib"] == 30.0
     assert rec["memory"]["estimate_gib"] > 0 and "measured" in rec["memory"]["estimate_basis"]
-    assert rec["forecast"] is None and rec["mrms_files_opened_analysis"] == []
+    assert rec["forecast"] is None
     assert "[global] done: J 1,000.0 -> 819.0 (-18.1%)" in capsys.readouterr().out
 
 
@@ -214,6 +218,12 @@ def test_refusals_by_name(tmp_path, capsys):
     refused(3, "UNSUPPORTED FLAG FOR --area global: --gpus", *base, "--gpus", "0,1")
     refused(3, "UNSUPPORTED --physics-mode exact", *base, "--physics-mode", "exact")
     refused(4, "exactly one of --obs-dir", "--hex-work-dir", str(work))
+    refused(3, "not both", *base, "--raw-dir", str(obs))
+    refused(3, "UNSUPPORTED FLAG FOR --area global: --profile", *base, "--profile", "1km")
+    lam = tmp_path / "lam"
+    lam.mkdir()
+    refused(3, "has 4 boundary edges (a limited-area mesh)", "--grid-nc", str(_grid(lam / "lam.grid.nc", open_edges=4)),
+            "--init-nc", str(_init(lam / "init.nc")), "--obs-dir", str(obs))
     refused(4, "MISSING GLOBAL MESH", "--obs-dir", str(obs))
     refused(4, "NO GLOBAL PLAN", "--hex-work-dir", str(tmp_path), "--obs-dir", str(obs))
     refused(3, "NO GPU BACKEND", *base, run=_Run(backend="host"))
@@ -249,3 +259,15 @@ def test_coverage_says_the_global_engine_runs_and_what_it_needs(capsys):
     assert cli.main(["coverage", "--area", "global"]) == 0
     out = capsys.readouterr().out
     assert "engine 4dvar  runs" in out and "needs: a global MPAS mesh" in out and "40,962 cells" in out
+
+
+def test_launch_runs_the_driver_and_logs_its_output(tmp_path, capsys):
+    log = tmp_path / "driver.log"
+    code = "import sys; print('step 1'); print('caf\\u00e9'); sys.exit(3)"
+    res = global_run.launch([sys.executable, "-c", code], log, "mlx")
+    assert res["rc"] == 3 and "process_peak_gib" not in res and res["wall_s"] >= 0.0
+    assert log.read_text(encoding="utf-8").splitlines() == ["step 1", "caf\u00e9"]
+    assert "step 1" in capsys.readouterr().out
+    with mock.patch.object(global_run, "_cuda_process_mib", return_value=None):
+        res = global_run.launch([sys.executable, "-c", "pass"], log, "cuda")
+    assert res["rc"] == 0 and res["process_peak_gib"] is None

@@ -134,6 +134,9 @@ def mesh_facts(grid_nc: Path, init_nc: Path, plan: Mapping[str, Any]) -> Dict[st
         dc = np.asarray(g.variables["dcEdge"][:], dtype=np.float64) if "dcEdge" in g.variables else None
         sphere = float(getattr(g, "sphere_radius", 0.0) or 0.0)
         on_sphere = str(getattr(g, "on_a_sphere", "YES")).strip().upper() == "YES"
+        # a limited-area mesh on the sphere has boundary edges: one of their two cells is 0
+        open_edges = (int((np.asarray(g.variables["cellsOnEdge"][:]) <= 0).any(axis=1).sum())
+                      if "cellsOnEdge" in g.variables else 0)
     with nc.Dataset(str(init_nc), "r") as d:
         if "nVertLevels" not in d.dimensions:
             raise RefusedInputError(f"NOT AN MPAS INIT: {init_nc} has no nVertLevels dimension")
@@ -141,9 +144,10 @@ def mesh_facts(grid_nc: Path, init_nc: Path, plan: Mapping[str, Any]) -> Dict[st
         init_cells = len(d.dimensions["nCells"]) if "nCells" in d.dimensions else cells
     if init_cells != cells:
         raise RefusedInputError(f"INIT AND GRID DIFFER: {init_nc} has {init_cells:,} cells, {grid_nc} {cells:,}")
-    if not on_sphere:
-        raise RefusedInputError(f"NOT A GLOBAL MESH: {grid_nc} is not on a sphere (a regional or planar mesh "
-                                "runs on the regional 4dvar engine, --area box|circle|cap)")
+    if not on_sphere or open_edges:
+        why = "is not on a sphere" if not on_sphere else f"has {open_edges:,} boundary edges (a limited-area mesh)"
+        raise RefusedInputError(f"NOT A GLOBAL MESH: {grid_nc} {why}; a regional mesh runs on the regional 4dvar "
+                                "engine (--area box|circle|cap)")
     if plan.get("nominal_dx_m"):
         dx_km = float(plan["nominal_dx_m"]) / 1000.0
     elif dc is not None and dc.size:
@@ -289,8 +293,9 @@ def launch(argv: Sequence[str], log_path: Path, backend: str) -> Dict[str, Any]:
     t0 = time.perf_counter()
     peak = {"mib": 0.0, "samples": 0}
     stop = threading.Event()
-    with open(log_path, "w", encoding="utf-8") as log:
-        proc = subprocess.Popen(list(argv), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+    with open(log_path, "w", encoding="utf-8", errors="replace") as log:
+        proc = subprocess.Popen(list(argv), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
+                                encoding="utf-8", errors="replace")
 
         def sample() -> None:
             while not stop.wait(1.0):
@@ -305,8 +310,11 @@ def launch(argv: Sequence[str], log_path: Path, backend: str) -> Dict[str, Any]:
         try:
             assert proc.stdout is not None
             for line in proc.stdout:
-                sys.stdout.write(line)
                 log.write(line)
+                try:
+                    sys.stdout.write(line)
+                except UnicodeEncodeError:
+                    sys.stdout.write(line.encode("ascii", "replace").decode("ascii"))
             rc = proc.wait()
         except BaseException:
             proc.kill()
@@ -343,7 +351,8 @@ def _refuse_flags(args: Any) -> None:
              ("--hourly-anchor-nc", args.hourly_anchor_nc), ("--warm-start", args.warm_start),
              ("--gpus", args.gpus), ("--skip-ctrl", args.skip_ctrl), ("--cold-window-min", args.cold_window_min),
              ("--public-label", args.public_label), ("--checkpoint-mode", args.checkpoint_mode),
-             ("--no-control-maps", args.no_control_maps), ("--center", args.center), ("--bounds", args.bounds))
+             ("--no-control-maps", args.no_control_maps), ("--center", args.center), ("--bounds", args.bounds),
+             ("--profile", args.profile != "3km"), ("--keep-warm-states", args.keep_warm_states != 2))
     for flag, val in named:
         if val:
             hint = {"--gpus": ": use --gpu N (the global front door runs one device)",
@@ -366,7 +375,9 @@ def run(args: Any, area: Any) -> int:
         raise RefusedInputError("MISSING REQUIRED ARGUMENT: --start (UTC ISO analysis time T0)")
     if args.out_dir is None:
         raise RefusedInputError("MISSING REQUIRED ARGUMENT: --out-dir")
-    if (args.obs_dir is None) == (args.raw_dir is None):
+    if args.obs_dir is not None and args.raw_dir is not None:
+        raise RefusedInputError("GLOBAL OBSERVATIONS: pass one of --obs-dir or --raw-dir, not both")
+    if args.obs_dir is None and args.raw_dir is None:
         raise MissingDataError("GLOBAL OBSERVATIONS: pass exactly one of --obs-dir (the global_*.npz files of "
                                "obs_ingest) or --raw-dir (GDAS *prepbufr* / *gpsro* BUFR files to ingest)")
     t0 = _parse_t0(args.start)
@@ -404,7 +415,7 @@ def run(args: Any, area: Any) -> int:
         ingest = ingest_raw(Path(args.raw_dir), obs_dir, t0)
     else:
         obs_dir = Path(args.obs_dir).resolve()
-    counts = window_obs_counts(obs_dir, t0, window)
+    counts = window_obs_counts(obs_dir, t0, n_steps * dt_s / 60.0)   # the driver's window: whole steps
 
     need = estimate_device_gib(mesh["cells"], mesh["edges"], mesh["levels"], n_steps, be)
     name, free = device_available(gpu, be)
@@ -478,7 +489,7 @@ def build_receipt(*, area: Any, t0: dt.datetime, mesh: Mapping[str, Any], plan: 
                    "max_vram_gib": float(cap_gib)},
         "memory": {"estimate_gib": need.get("need_gib"), "estimate_basis": need.get("basis"), "peak_gib": peak,
                    "peak_source": ("MLX peak in the driver process" if backend == "mlx"
-                                   else "nvidia-smi compute-apps, the driver process"
+                                   else "nvidia-smi compute-apps of the driver process, sampled each second"
                                    if launch_result.get("process_peak_gib") is not None
                                    else "nvidia-smi memory.used of the card"),
                    "card_peak_gib": None if backend == "mlx" else drv.get("peak_vram_gib_max"),
@@ -488,7 +499,6 @@ def build_receipt(*, area: Any, t0: dt.datetime, mesh: Mapping[str, Any], plan: 
         "analysis_nc": str(out_dir / ANALYSIS_NAME),
         "driver_receipt": str(out_dir / DRIVER_RECEIPT_NAME),
         "forecast": None,
-        "mrms_files_opened_analysis": [],
     }
 
 
