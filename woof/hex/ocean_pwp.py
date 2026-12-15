@@ -174,7 +174,8 @@ def forecast_environment(args):
                for k in ("grid", "init", "seconds", "device", "sst_match", "subcells", "cache_dir", "books", "sea_ice",
                          "start_currents")}
     mpas_ocean = {k: getattr(args, "mpas_ocean_" + k, None) for k in ("init", "namelist", "sea_ice", "sea_ice_dt")}
-    if any(v is not None for v in mpas_ocean.values()) and selected != "mpas-ocean":
+    if any(v is not None and not (k == "sea_ice" and v == "none") for k, v in mpas_ocean.items()) \
+            and selected != "mpas-ocean":
         raise ValueError("--mpas-ocean-init, --mpas-ocean-namelist and --mpas-ocean-sea-ice[-dt] require "
                          "--ocean-mode mpas-ocean")
     if selected == "mpas-ocean":

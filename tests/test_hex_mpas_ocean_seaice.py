@@ -176,6 +176,19 @@ def test_a_restart_continues_word_for_word(cold):
     again.restore_state(copy.deepcopy(saved))
     atm2.pools = saved_atm
     atm2.k = atm1.k
+    # a refused restore (another clock step) writes nothing
+    from woof.hex.coupled.seaice_coupled import ice_restore, ice_snapshot
+    before = ice_snapshot(first.ice)
+    bad = copy.deepcopy(saved["ice"])
+    bad["clock"] = (bad["clock"][0], bad["clock"][1], bad["clock"][2] + 1, bad["clock"][3])
+    with pytest.raises(ValueError, match="clock"):
+        ice_restore(first.ice, bad)
+    after = ice_snapshot(first.ice)
+    assert after["clock"] == before["clock"]
+    for pool, fields in before["pools"].items():
+        for k, v in fields.items():
+            if isinstance(v, np.ndarray):
+                np.testing.assert_array_equal(after["pools"][pool][k], v)
     _run(again, atm2, WINDOWS * steps - (steps + 1))
     assert again.windows == WINDOWS
     assert _digest(again, atm2) == want
@@ -187,6 +200,8 @@ def test_an_unknown_sea_ice_is_refused():
     from woof.hex.errors import ConfigurationRefusal
     with pytest.raises(ConfigurationRefusal):
         ha.MpasOceanCoupled({"init": "x.nc", "sea_ice": "cice"})
+    with pytest.raises(ConfigurationRefusal):
+        ha.MpasOceanCoupled({"init": "x.nc", "sea_ice_dt": 900.0})
 
 
 def test_the_merge_recomputed_is_the_kernel():
@@ -195,7 +210,9 @@ def test_the_merge_recomputed_is_the_kernel():
     from woof.hex.coupled import hex_atmosphere as ha
     from woof.hex.coupled import prep_ocn_merge_e3sm as pm
     from woof.hex.coupled.seaice_coupled import expected_exchange
-    from woof.hex.coupled.seq_diag_e3sm import EXCHANGE_FIELDS
+    from woof.hex.coupled.seq_diag_e3sm import EXCHANGE_FIELDS as ATM_FIELDS
+    from woof.hex.coupled.x1_budgets import ICE_EXCHANGE_FIELDS
+    EXCHANGE_FIELDS = ATM_FIELDS + ICE_EXCHANGE_FIELDS
     rng = np.random.default_rng(7)
     n = 257
     L = ha.LISTS
@@ -241,6 +258,10 @@ def test_the_door_environment():
     with pytest.raises(ValueError, match="sea-ice-dt"):
         with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "mpas_ocean_sea_ice_dt": 900.0})):
             pass
+    # the default spelled out is no request
+    with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "ocean_mode": None, "mpas_ocean_init": None,
+                                                              "mpas_ocean_sea_ice": "none"})):
+        pass
     with pytest.raises(ValueError, match="--ocean-mode mpas-ocean"):
         with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "ocean_mode": None,
                                                                   "mpas_ocean_sea_ice": "mpas-seaice"})):

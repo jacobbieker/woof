@@ -97,7 +97,10 @@ def override_increments(inc: dict, ice: dict, sfc: dict, dp: dict, dt: float, xp
     for k in ("Sa_z", "Sa_ptem", "Sa_shum", "Sa_tbot_level"):
         inc[k] = ice[k] * dt
     swdown = dp.get("swdown")
-    inc["Faxa_swdn"] = (xp.maximum(_flat(xp, swdown), 0.0) if swdown is not None else xp.zeros_like(glw)) * dt
+    if swdown is None:
+        raise ValueError("the coupled sea ice needs the radiation's swdown (the incoming shortwave it splits "
+                         "into E3SM's four bands); this step's diagnostics carry none")
+    inc["Faxa_swdn"] = xp.maximum(_flat(xp, swdown), 0.0) * dt
 
 
 def export(out: dict, lists: dict, means: dict) -> None:
@@ -198,24 +201,34 @@ def ice_snapshot(ice) -> dict:
 
 
 def ice_restore(ice, saved: dict) -> None:
-    """Put an :func:`ice_snapshot` back, in place."""
+    """Put an :func:`ice_snapshot` back, in place. Everything is checked before anything is written, so a
+    refused restore leaves the run as it was."""
     import cupy as cp
+    start, now, step, calendar = saved["clock"]
+    if (int(ice.clock.start), int(ice.clock.step), str(ice.clock.calendar)) != (start, step, calendar):
+        raise ValueError("sea-ice restart: the clock's start, step or calendar differs from this run's")
+    for pool, fields in saved["pools"].items():
+        if pool not in ice.pools:
+            raise ValueError(f"sea-ice restart: the checkpoint has pool {pool!r}, this run's sea ice has none")
+        live = ice.pools[pool]
+        for name, value in fields.items():
+            cur = live.get(name)
+            if isinstance(value, np.ndarray) != isinstance(cur, (np.ndarray, cp.ndarray)):
+                raise ValueError(f"sea-ice restart: {pool}/{name} is an array in one of the checkpoint and the "
+                                 "run and not in the other")
+            if isinstance(value, np.ndarray) and (cur.shape != value.shape or cur.dtype != value.dtype):
+                raise ValueError(f"sea-ice restart: {pool}/{name} is {value.shape} {value.dtype}, the run's "
+                                 f"{cur.shape} {cur.dtype}")
     for pool, fields in saved["pools"].items():
         live = ice.pools[pool]
         for name, value in fields.items():
             cur = live.get(name)
             if isinstance(cur, cp.ndarray) and isinstance(value, np.ndarray):
-                if cur.shape != value.shape or cur.dtype != value.dtype:
-                    raise ValueError(f"sea-ice restart: {pool}/{name} is {value.shape} {value.dtype}, the run's "
-                                     f"{cur.shape} {cur.dtype}")
                 cur[...] = cp.asarray(value)
             elif isinstance(cur, np.ndarray) and isinstance(value, np.ndarray):
                 cur[...] = value
             else:
                 live[name] = value
-    start, now, step, calendar = saved["clock"]
-    if (int(ice.clock.start), int(ice.clock.step), str(ice.clock.calendar)) != (start, step, calendar):
-        raise ValueError("sea-ice restart: the clock's start, step or calendar differs from this run's")
     ice.clock.now = int(now)
     ice.first = bool(saved["first"])
     ice.windows = int(saved["windows"])
@@ -273,7 +286,10 @@ def expected_exchange(plan, *, a2x, i2x, xao, r2x, fractions, lists: dict, flux_
         ko = x2o.index(field)
         o = cp.zeros(a2x.shape[0], dtype=np.float64)
         for code, k, to in plan.copies:
-            if to == ko and code in sources:
+            if to == ko:
+                if code not in sources:
+                    raise ValueError(f"expected_exchange: {field} is copied from source {code}, which the books "
+                                     "do not carry (a2x, i2x, r2x, xao)")
                 o = sources[code][:, k].copy()
         for indx, merge, src in ((plan.iindx, plan.imerge, i2x), (plan.aindx, plan.amerge, a2x),
                                  (plan.xindx, plan.xmerge, xao)):

@@ -680,6 +680,9 @@ class MpasOceanCoupled:
         if sea_ice not in (None, False, "none", SEA_ICE):
             _refuse("sea_ice", sea_ice, "the coupled sea ice is MPAS-Seaice v8.4.2 or none", f"{SEA_ICE!r} or none")
         self.sea_ice_on = sea_ice == SEA_ICE
+        if self.options.get("sea_ice_dt") is not None and not self.sea_ice_on:
+            _refuse("sea_ice_dt", self.options["sea_ice_dt"], "the sea ice's step without the coupled sea ice",
+                    f"sea_ice={SEA_ICE!r}")
         self.ice = None
         self.ice_receipt = None
         self.x2i_sent = None
@@ -852,10 +855,12 @@ class MpasOceanCoupled:
 
                 from .seaice_coupled import expected_exchange
                 from .seq_diag_e3sm import EXCHANGE_FIELDS
+                from .x1_budgets import ICE_EXCHANGE_FIELDS
                 want = expected_exchange(self.interval._ocn_plan, a2x=self._pending.a2x, i2x=merge_in["i2x"],
                                          xao=self._pending.xao, r2x=self.interval.vector("r2x_o"),
                                          fractions=merge_in["fractions"], lists=LISTS,
-                                         flux_epbalfact=self.interval.flux_epbalfact, fields=EXCHANGE_FIELDS)
+                                         flux_epbalfact=self.interval.flux_epbalfact,
+                                         fields=EXCHANGE_FIELDS + ICE_EXCHANGE_FIELDS)
                 atm_export = {}
                 for name, col in want.items():
                     full = cp.zeros(self.mapper.n_atmosphere, dtype=np.float64)

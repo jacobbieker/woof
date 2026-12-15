@@ -93,6 +93,11 @@ def forcing_mismatches(x2o, lists: dict, ocean, imported=IMPORTED) -> dict:
     return bad
 
 
+#: with the coupled sea ice, the ice's merged terms the exchange also holds word for word (the expected side
+#: is E3SM's merge recomputed, :func:`.seaice_coupled.expected_exchange`)
+ICE_EXCHANGE_FIELDS = ("Fioi_melth", "Fioi_meltw", "Fioi_salt")
+
+
 def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start: dict, window_s: float,
                  runoff=None, sea_ice: bool = False) -> dict:
     """One window's books (plain numbers, JSON-ready). ``atm_export``: x2o field name -> the atmosphere's
@@ -109,8 +114,9 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
     # the coupler's domain area on both sides (a copy mapper maps one domain's cells)
     atm_area = cp.zeros(n_atm, dtype=np.float64)
     atm_area[cp.asarray(atm_cells)] = area
+    fields = sd.EXCHANGE_FIELDS + (ICE_EXCHANGE_FIELDS if sea_ice else ())
     exchange = sd.check_exchange(atm_export, x2o, lists["x2o"], atm_area=atm_area, ocn_area=area,
-                                 atm_cells=atm_cells)
+                                 atm_cells=atm_cells, fields=fields)
     imported = IMPORTED + (IMPORTED_ICE if sea_ice else ())
     forcing = forcing_mismatches(x2o, lists, ocean, imported)
     salt_in = (x2o[:, list(lists["x2o"]).index("Fioi_salt")] * float(window_s)) if sea_ice else None
@@ -132,7 +138,7 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
         sea = sd.area_integral(rofl, area)
         routed = {"runoff_land_kg": land, "runoff_ocean_kg": sea, "runoff_rel": sd.relative_error(land, sea)}
     return {**routed,
-        "exchange_exact": bool(exchange.exact and not forcing and not exchange.missing()),
+        "exchange_exact": bool(exchange.exact and not forcing and not exchange.missing(fields)),
         "exchange_words_differ": {k: v for k, v in exchange.words_differ.items() if v},
         "exchange_rel": max(exchange.rel.values(), default=0.0), "forcing_mismatches": forcing,
         "exchange_fields": sorted(exchange.atm), "forcing_fields": [array for array, _ in imported],
@@ -143,7 +149,7 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
         "volume_m3": report.volume, "dvolume_m3": report.volume_change, "volume_in_m3": report.volume_imported,
         "volume_rel": report.volume_rel_error, "volume_rel_content": report.volume_rel_to_content,
         "salt": report.salt_content, "dsalt": report.salt_change, "salt_rel_content": report.salt_rel_error,
-        "salt_in": report.salt_imported,
+        "salt_in": report.salt_imported, **({"sea_ice": True} if sea_ice else {}),
     }
 
 
@@ -151,14 +157,14 @@ def gate(book: dict, *, tolerance: float = TOLERANCE, content_tolerance: float =
     """Which bound the window passes: ``change`` (heat and volume within ``tolerance`` of the change) or
     ``content`` (past it, but within ``content_tolerance`` of the content); raises when neither holds, when
     the exchange is not word for word or did not compare every field of
-    :data:`.seq_diag_e3sm.EXCHANGE_FIELDS`, or when salt moved past ``tolerance`` of its content."""
+    :data:`.seq_diag_e3sm.EXCHANGE_FIELDS` (and :data:`ICE_EXCHANGE_FIELDS` with the sea ice), or when salt moved past ``tolerance`` of its content."""
     if not book["exchange_exact"]:
         raise AssertionError(f"mpas-ocean books: the exchange is not word for word: "
                              f"{book['exchange_words_differ']} {book['forcing_mismatches']}")
     compared = sorted(book.get("exchange_fields", ()))
-    if compared != sorted(sd.EXCHANGE_FIELDS):
-        raise AssertionError(f"mpas-ocean books: the exchange compared {compared}, not the expected "
-                             f"{sorted(sd.EXCHANGE_FIELDS)}")
+    expected = sorted(sd.EXCHANGE_FIELDS + (ICE_EXCHANGE_FIELDS if book.get("sea_ice") else ()))
+    if compared != expected:
+        raise AssertionError(f"mpas-ocean books: the exchange compared {compared}, not the expected {expected}")
     if "runoff_rel" in book and not abs(book["runoff_rel"]) <= tolerance:
         raise AssertionError(f"mpas-ocean books: the routed runoff the ocean received is off by "
                              f"{book['runoff_rel']:.3e} of what the land sent (bound {tolerance:g})")
