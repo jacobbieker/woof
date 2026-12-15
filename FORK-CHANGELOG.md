@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Mapped GRIB engine on macOS: it now measures available host memory (`host_statistics64`, free plus inactive pages) and
+  its own resident memory (`task_info`), so GRIB objects over 64 MiB (gfs 0.25 pgrb2) are no longer refused on a Mac.
+  Linux and Windows probes are unchanged.
 - Earth-2: a Metal host uses a HealDA v2 analysis made on a CUDA host. Hex's own generation directory
   (`WORK_DIR/init/generation`) now reads a copied generation from where it lies, as `woof fetch --reuse-fetch`
   already does, with every frame still checked against its recorded SHA-256. Hex refuses a reused generation that
