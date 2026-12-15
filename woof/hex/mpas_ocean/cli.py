@@ -39,6 +39,47 @@ def add_ocean_parser(commands) -> None:
                      help="stop after this many steps (default: config_run_duration or config_stop_time)")
     run.set_defaults(handler=_run)
 
+    cfl = sub.add_parser("cfl", help="the binding cells of the barotropic, internal-wave and advective CFLs of "
+                                     "an MPAS mesh or init file; suggested config_dt and config_btr_dt "
+                                     "(woof.hex.mpas_ocean.geography)")
+    cfl.add_argument("mesh", help="an MPAS-Ocean mesh or init file (bottomDepth, or give --depth-m)")
+    cfl.add_argument("--depth-m", type=float, default=None, help="assume this depth everywhere (m)")
+    cfl.add_argument("--u-max", type=float, default=None, help="advective speed (m/s, default 2)")
+    cfl.add_argument("--c-internal", type=float, default=None,
+                     help="first baroclinic gravity-wave speed (m/s, default 3)")
+    cfl.add_argument("--safety", type=float, default=None, help="fraction of each raw limit (default 0.5)")
+    cfl.set_defaults(handler=_cfl)
+
+    quality = sub.add_parser("quality", help="the ocean mesh-quality gates (triangle quality, edge "
+                                             "orthogonality, neighbour spacing ratio, one-neighbour cells)")
+    quality.add_argument("mesh", help="an MPAS mesh file")
+    quality.set_defaults(handler=_quality)
+
+    density = sub.add_parser("density", help="a woof-hex.density.v1 raster from ocean builders (coast, "
+                                             "bathymetry slope, Rossby radius, straits) for woof mesh "
+                                             "--density-raster")
+    density.add_argument("--output", required=True, help="the density raster (.nc)")
+    density.add_argument("--background-km", type=float, required=True)
+    density.add_argument("--bathymetry", default=None,
+                         help="bathymetry .npz (tools/fetch_mpas_ocean_init_data.py): coast, slope, physical Rossby")
+    density.add_argument("--region", default=None, help="W,S,E,N (degrees) the bathymetry builders judge")
+    density.add_argument("--coast-km", type=float, default=None, help="coast: spacing at the shoreline (km)")
+    density.add_argument("--coast-within-km", type=float, default=None,
+                         help="coast: how far offshore the coast spacing holds (default 2 x --coast-km)")
+    density.add_argument("--slope-km", type=float, default=None,
+                         help="bathymetry slope: the finest spacing (km); coarsest is --background-km")
+    density.add_argument("--rossby", choices=("rrs", "physical"), default=None, help="Rossby-radius scaling")
+    density.add_argument("--rossby-fine-km", type=float, default=None,
+                         help="Rossby: the finest spacing (rrs: at the poles; km)")
+    density.add_argument("--straits", nargs="?", const="", default=None,
+                         help="refine the straits of a table (no value: the shipped table)")
+    density.add_argument("--strait", action="append", default=None, help="only this strait (repeatable)")
+    density.add_argument("--n-across", type=int, default=3, help="cells across a strait (>= 3; critical: >= 1)")
+    density.add_argument("--critical-n-across", type=int, default=None,
+                         help="cells across a declared critical passage (default --n-across)")
+    density.add_argument("--max-raster-cells", type=int, default=None)
+    density.set_defaults(handler=_density)
+
 
 def _run(args) -> int:
     from woof.hex.mpas_ocean import run_v842
@@ -47,3 +88,69 @@ def _run(args) -> int:
     if args.restart is None and args.input is None and args.streams is None:
         raise SystemExit("woof hex ocean run: give --input or --streams (a cold start), or --restart")
     return run_v842.main(args)
+
+
+def _cfl(args) -> int:
+    import json
+
+    from woof.hex.mpas_ocean import geography
+    options = {k: v for k, v in (("u_max", args.u_max), ("c_internal", args.c_internal),
+                                 ("safety", args.safety)) if v is not None}
+    print(json.dumps(geography.cfl_from_file(args.mesh, depth_m=args.depth_m, **options), indent=2))
+    return 0
+
+
+def _quality(args) -> int:
+    import json
+
+    from woof.hex.mpas_ocean import geography, stream_io_v842
+    names = ("cellsOnVertex", "cellsOnEdge", "verticesOnEdge", "cellsOnCell", "nEdgesOnCell", "areaCell",
+             "latCell", "lonCell", "latVertex", "lonVertex", "maxLevelCell")
+    v, _, _ = stream_io_v842.read_mesh_file(args.mesh, names)
+    keep = (v["maxLevelCell"].reshape(-1) > 0) if "maxLevelCell" in v else None
+    report = geography.mesh_quality(v, keep=keep)
+    print(json.dumps(report.as_dict(), indent=2))
+    return 0 if report.ok else 1
+
+
+def _density(args) -> int:
+    import json
+
+    from woof.hex import density as dens
+    from woof.hex.mpas_ocean import geography as geo
+    region = None
+    if args.region is not None:
+        region = tuple(float(x) for x in args.region.split(","))
+        if len(region) != 4:
+            raise SystemExit("--region is W,S,E,N")
+    bathymetry = None
+    if args.bathymetry is not None:
+        from woof.hex.mpas_ocean.global_init_v842 import load_bathymetry
+        bathymetry = load_bathymetry(args.bathymetry)
+    needs = [flag for flag, given in (("--coast-km", args.coast_km), ("--slope-km", args.slope_km),
+                                      ("--rossby physical", args.rossby == "physical")) if given]
+    if needs and bathymetry is None:
+        raise SystemExit(f"{', '.join(needs)} need --bathymetry")
+    sources = []
+    if args.coast_km is not None:
+        sources.append(geo.coast_source(bathymetry, fine_km=args.coast_km, within_km=args.coast_within_km,
+                                        region=region))
+    if args.slope_km is not None:
+        sources.append(geo.slope_source(bathymetry, fine_km=args.slope_km, coarse_km=args.background_km,
+                                        region=region))
+    if args.rossby is not None:
+        if args.rossby_fine_km is None:
+            raise SystemExit("--rossby needs --rossby-fine-km")
+        sources.append(geo.rossby_source(fine_km=args.rossby_fine_km, coarse_km=args.background_km,
+                                         method=args.rossby, bathymetry=bathymetry, region=region))
+    if args.straits is not None:
+        table = geo.load_straits(args.straits or None)
+        sources.extend(geo.strait_sources(table, n_across=args.n_across,
+                                          critical_n_across=args.critical_n_across, names=args.strait))
+    if not sources:
+        raise SystemExit("name at least one builder: --coast-km, --slope-km, --rossby or --straits")
+    options = {} if args.max_raster_cells is None else {"max_raster_cells": args.max_raster_cells}
+    raster = geo.ocean_density(sources, background_km=args.background_km, **options)
+    path = raster.write(args.output)
+    print(json.dumps(raster.summary(path), indent=2, sort_keys=True, default=dens._json_default))
+    return 0

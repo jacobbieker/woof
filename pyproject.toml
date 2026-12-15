@@ -263,7 +263,7 @@ woof = [
               "ad/compiled/kernels/generated/*.cu", "ad/compiled/kernels/generated/*.json"]
 # The coupled component lanes' pinned options inventories (tools/mpas_coupled_options.py):
 "woof.hex.mpas_seaice" = ["data/*.json", "*.cu"]
-"woof.hex.mpas_ocean" = ["data/*.json", "*.cu"]
+"woof.hex.mpas_ocean" = ["data/*.json", "data/*NOTICE*.txt", "*.cu"]
 "woof.hex.mpas_ocean_e3sm" = ["data/*.json", "*.cu"]
 "woof.hex.mpas_ice" = ["data/*.json", "*.cu"]
 # The opt-in CRTM builder compiles this shim against a user-supplied CC0 CRTM tree (woof/rtm/crtm_build.py)
