@@ -65,7 +65,8 @@ def _names(kind: str, cyc: dt.datetime) -> Tuple[str, ...]:
     return (f"gdas.{d}.t{h}z.{NOMADS_NAMES[kind]}", GDEX_MEMBERS[kind].format(d=d, h=h))
 
 
-def _get(url: str, dest: Path) -> bool:
+def _get(url: str, dest: Path, why: Optional[List[str]] = None) -> bool:
+    """Download ``url`` to ``dest``; on failure, says so on stderr with the reason and adds the reason to ``why``."""
     tmp = dest.with_suffix(dest.suffix + ".part")
     try:
         with urllib.request.urlopen(url, timeout=TIMEOUT_S) as r, open(tmp, "wb") as f:
@@ -74,8 +75,12 @@ def _get(url: str, dest: Path) -> bool:
                 if not b:
                     break
                 f.write(b)
-    except (urllib.error.URLError, OSError, TimeoutError):
+    except (urllib.error.URLError, OSError, TimeoutError) as exc:
         tmp.unlink(missing_ok=True)
+        reason = f"{type(exc).__name__}: {exc}"
+        print(f"build-prepbufr: could not fetch {dest.name} from {url}: {reason}", file=sys.stderr, flush=True)
+        if why is not None:
+            why.append(reason)
         return False
     tmp.replace(dest)
     return True
@@ -97,32 +102,42 @@ def fetch(kind: str, cyc: dt.datetime, cache_dir: Path, raw_dir: Optional[Path] 
     for src in sources:
         if src == "nomads":
             url = NOMADS.format(d=d, h=h, name=NOMADS_NAMES[kind])
-            if _get(url, dest):
+            why: List[str] = []
+            if _get(url, dest, why):
                 return dest
+            tried.append(f"{src} {url}" + (f": {why[0]}" if why else ""))
+            continue
         elif src == "nodd":
             url = NODD.format(d=d, h=h, name=NOMADS_NAMES[kind])
-            if _get(url, dest):
+            why = []
+            if _get(url, dest, why):
                 return dest
+            tried.append(f"{src} {url}" + (f": {why[0]}" if why else ""))
+            continue
         elif src == "gdex":
             url = GDEX[kind].format(y=f"{cyc:%Y}", d=d)
             tar = cache_dir / Path(url).name
-            if tar.is_file() or _get(url, tar):
-                try:
-                    with tarfile.open(tar, "r:gz") as tf:
-                        for m in tf:
-                            if m.isfile() and Path(m.name).name.endswith(".nr" if kind == "prepbufr" else ".bufr"):
-                                f = tf.extractfile(m)
-                                if f is not None:
-                                    (cache_dir / Path(m.name).name).write_bytes(f.read())
-                except (tarfile.TarError, OSError, EOFError):
-                    tar.unlink(missing_ok=True)
-                    tried.append(f"gdex {url}: unreadable tar")
-                    continue
-                if (cache_dir / names[1]).is_file():
-                    return cache_dir / names[1]
+            why = []
+            if not tar.is_file() and not _get(url, tar, why):
+                tried.append(f"{src} {url}" + (f": {why[0]}" if why else ""))
+                continue
+            try:
+                with tarfile.open(tar, "r:gz") as tf:
+                    for m in tf:
+                        if m.isfile() and Path(m.name).name.endswith(".nr" if kind == "prepbufr" else ".bufr"):
+                            f = tf.extractfile(m)
+                            if f is not None:
+                                (cache_dir / Path(m.name).name).write_bytes(f.read())
+            except (tarfile.TarError, OSError, EOFError):
+                tar.unlink(missing_ok=True)
+                tried.append(f"gdex {url}: unreadable tar")
+                continue
+            if (cache_dir / names[1]).is_file():
+                return cache_dir / names[1]
+            tried.append(f"gdex {url}: no member {names[1]}")
+            continue
         else:
             raise RefusedInputError(f"INVALID --sources entry {src!r}: expected some of {list(SOURCES)}")
-        tried.append(f"{src} {url}")
     return None
 
 
@@ -203,6 +218,13 @@ def build_prepbufr(t0: dt.datetime, bounds_wesn, out_dir: Path, *, window_min: i
                 decoded[kind].append(d)
     if not files:
         raise MissingDataError(f"NO GDAS FILES for {t0:%Y-%m-%dT%H:%MZ}: {'; '.join(missing)}")
+    none = [k for k in kinds if not files.get(k)]
+    if none:
+        # fork: a kind with no file at all used to leave only the summary's "missing" note (a 2019 GDEX
+        # PrepBUFR fetch that failed wrote the RO file alone); it is refused by name, with each try's reason
+        raise MissingDataError(f"NO GDAS {', '.join(none)} FILE for {t0:%Y-%m-%dT%H:%MZ}: "
+                               + "; ".join(m for m in missing if m.split(" ", 1)[0] in none)
+                               + " (fetch it by hand into --raw-dir, or pass --kinds without it)")
 
     if decoded.get("prepbufr"):
         fam = {f: _cat([b[f] for b in decoded["prepbufr"]]) for f in (FAM_RAOB, FAM_AIRCRAFT, FAM_SFC, FAM_SATWND)}

@@ -67,3 +67,14 @@ def test_refuses_naming_the_missing_hours(tmp_path, capsys):
     assert rc == 4
     err = capsys.readouterr().err
     assert "2 of 4" in err and "lbc.2025-03-15_19.00.00.nc" in err
+
+
+def test_default_min_lbc_files_follows_the_interval():
+    """Fork: without --min-lbc-files the receipt asks for 3 h of boundaries and at least 3 files."""
+    from woof_rda.obs.mesh_receipt import default_min_lbc_files
+
+    hourly = [f"lbc.2024-12-10_{h:02d}.00.00.nc" for h in range(12, 18)]
+    three = [f"lbc.2019-06-10_{h:02d}.00.00.nc" for h in (12, 15, 18)]
+    assert default_min_lbc_files(hourly) == 4
+    assert default_min_lbc_files(three) == 3
+    assert default_min_lbc_files(["lbc.2019-06-10_12.00.00.nc"]) == 4

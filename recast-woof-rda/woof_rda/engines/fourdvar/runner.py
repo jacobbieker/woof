@@ -491,6 +491,28 @@ def check_fourdvar_vram_upfront(
     return free_gib
 
 
+#: Ceiling of the 4dvar's device-memory budget when ``--max-vram-gib`` is not given (upstream's fixed default).
+DEFAULT_VRAM_CAP_GIB = 88.0
+#: Room left below the card's free memory at launch by the default budget (CUDA context, library workspaces, the
+#: allocator's slack), the same 3 GB the pb admission wrapper keeps.
+VRAM_CAP_MARGIN_GIB = 3.0
+
+
+def default_fourdvar_vram_cap(free_gib: float, cfg: Mapping[str, Any]) -> float:
+    """The 4dvar's device-memory budget when ``--max-vram-gib`` is not given (fork): upstream's 88 GiB, or the card's
+    free memory less :data:`VRAM_CAP_MARGIN_GIB` when that is smaller, so a 48 GB card does not size its tape arena
+    for 88 GiB and run out of memory.  The budget decides only where the adjoint tape lives (device ring, arena or
+    host); a card with 91 GiB or more free gets upstream's 88 as before.  Refused (rc=5) below the recipe's floor."""
+    min_req = float((cfg.get("hardware_gates") or {}).get("min_vram_gib", 80.0))
+    cap = min(DEFAULT_VRAM_CAP_GIB, float(math.floor(float(free_gib) - VRAM_CAP_MARGIN_GIB)))
+    if cap < min_req:
+        raise InsufficientVramError(
+            f"INSUFFICIENT GPU VRAM: {float(free_gib):.2f} GiB free leaves a {cap:.0f} GiB budget after the "
+            f"{VRAM_CAP_MARGIN_GIB:.0f} GiB margin, below the required {min_req:.1f} GiB for the 4dvar engine "
+            f"(free memory on the card, or pass --max-vram-gib explicitly)")
+    return cap
+
+
 def resolve_init_routing(
     *,
     background: str,
@@ -1809,7 +1831,11 @@ def run_full_cycle(
     if overrides:
         cfg = apply_overrides(cfg, overrides)
 
-    check_fourdvar_vram_upfront(gpu_id, cfg, max_vram_gib=max_vram_gib)
+    free_gib = check_fourdvar_vram_upfront(gpu_id, cfg, max_vram_gib=max_vram_gib)
+    if max_vram_gib is None:
+        max_vram_gib = default_fourdvar_vram_cap(free_gib, cfg)
+        print(f"[4dvar] device-memory budget {max_vram_gib:.0f} GiB ({free_gib:.1f} GiB free; --max-vram-gib not "
+              f"given)", flush=True)
     if not obs_win_dir.is_dir():
         raise MissingDataError(f"Observation window directory not found: {obs_win_dir}")
 

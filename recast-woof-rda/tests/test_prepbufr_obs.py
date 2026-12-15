@@ -134,7 +134,7 @@ def test_build_prepbufr_refuses_by_name_with_no_file(tmp_path):
 def test_fetch_tries_the_sources_in_order(tmp_path):
     seen = []
 
-    def fake_get(url, dest):
+    def fake_get(url, dest, why=None):
         seen.append(url)
         if "gdex" in url:
             import tarfile
@@ -156,6 +156,40 @@ def test_fetch_tries_the_sources_in_order(tmp_path):
     # the next cycle of that day comes from the cache, with no fetch
     with mock.patch.object(P, "_get", side_effect=AssertionError("fetched")):
         assert P.fetch("prepbufr", T0.replace(hour=6), tmp_path).name == "prepbufr.gdas.20261210.t06z.nr"
+
+
+def test_fetch_failure_names_the_file_and_reason(tmp_path, capsys):
+    """Fork: a failed download says which file and why, on stderr and in the tried list."""
+    import urllib.error
+
+    def boom(url, timeout):
+        raise urllib.error.URLError("timed out")
+
+    tried = []
+    with mock.patch.object(P.urllib.request, "urlopen", side_effect=boom):
+        assert P.fetch("prepbufr", T0, tmp_path, sources=("gdex",), tried=tried) is None
+    assert len(tried) == 1 and "gdex" in tried[0] and "prepbufr.20261210.nr.tar.gz" in tried[0] and "timed out" in tried[0]
+    assert "could not fetch prepbufr.20261210.nr.tar.gz" in capsys.readouterr().err
+
+
+def test_a_kind_with_no_file_is_refused(tmp_path):
+    """Fork: RO found but no PrepBUFR at all is refused by name (it used to write the RO file alone)."""
+    pytest.importorskip("eccodes")      # woof_rda.engines.global_4dvar.obs_ingest imports it
+    ro = tmp_path / "gdas.20261210.t12z.gpsro.tm00.bufr_d.nr"
+    ro.write_bytes(b"")
+
+    def fake_fetch(kind, cyc, cache_dir, raw_dir, sources, tried):
+        if kind == "gpsro":
+            return ro
+        tried.append("gdex https://x/prepbufr.20261210.nr.tar.gz: URLError: timed out")
+        return None
+
+    lib = mock.MagicMock()
+    with mock.patch.object(P, "fetch", side_effect=fake_fetch), \
+            mock.patch("woof_rda.engines.global_4dvar.obs_ingest._compile_helper", return_value=lib), \
+            mock.patch("woof_rda.engines.global_4dvar.obs_ingest.decode_gpsro", return_value=({}, None)):
+        with pytest.raises(MissingDataError, match="NO GDAS prepbufr FILE.*timed out"):
+            P.build_prepbufr(T0, (-10.0, 10.0, -10.0, 10.0), tmp_path / "out", cache_dir=tmp_path)
 
 
 def test_sources_pick_one_builder_per_family(tmp_path):
