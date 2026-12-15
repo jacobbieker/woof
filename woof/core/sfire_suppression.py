@@ -95,6 +95,90 @@ MAX_DFMC = 2.0
 #: Moisture overlay refresh cadence (s): WRF's fuel parameters are recomputed at most this often.
 MOISTURE_REFRESH_S = 60.0
 
+# ------------------------------------------------------------------------------------ line-building resources
+CHAIN_M = 20.1168
+#: Host check cadence (s) for resources: progress, pause and overrun are decided this often.
+RESOURCE_CHECK_S = 60.0
+#: Per type: line kind (for breaching), default width, breach intensity, and the flame length above which the
+#: resource cannot work at its build head (Andrews & Rothermel 1982: 1.2 m hand crews, 2.4 m equipment).
+RESOURCE_TYPES = {
+    "crew_type1": dict(kind="handline", width_m=0.6, hold_intensity_kw_m=HAND_CREW_LIMIT_KW_M, pause_flame_m=1.2),
+    "crew_type2": dict(kind="handline", width_m=0.6, hold_intensity_kw_m=HAND_CREW_LIMIT_KW_M, pause_flame_m=1.2),
+    "engine": dict(kind="handline", width_m=0.6, hold_intensity_kw_m=EQUIPMENT_LIMIT_KW_M, pause_flame_m=2.4),
+    "dozer_type1": dict(kind="dozer", width_m=4.0, hold_intensity_kw_m=EQUIPMENT_LIMIT_KW_M, pause_flame_m=2.4),
+    "dozer_type2": dict(kind="dozer", width_m=4.0, hold_intensity_kw_m=EQUIPMENT_LIMIT_KW_M, pause_flame_m=2.4),
+    "dozer_type3": dict(kind="dozer", width_m=3.0, hold_intensity_kw_m=EQUIPMENT_LIMIT_KW_M, pause_flame_m=2.4),
+}
+#: Sustained line production of a 20-person crew, chains per hour, by Anderson model: NWCG fireline production
+#: rate tables (2021, from PMS 210), after Broyles (2011) SDTDC Tech Tip 1151-1805P for FM1-6 and 8-10; the
+#: pre-1980 rates for FM7 and 11-13 have no direct/indirect split.
+_CREW_GROUPS = {(1, 2, 3): "grass", (4,): "chaparral", (5, 6): "brush", (8, 9, 10): "timber"}
+_CREW_2011 = {  # (type, method): grass, chaparral, brush, timber
+    ("crew_type1", "direct"): (17.0, 6.6, 16.5, 10.5), ("crew_type1", "indirect"): (9.5, 5.0, 4.9, 6.9),
+    ("crew_type2", "direct"): (10.0, 7.0, 7.0, 7.0), ("crew_type2", "indirect"): (4.2, 4.2, 4.2, 4.2)}
+_CREW_PRE1980 = {"crew_type1": {7: 4.0, 11: 15.0, 12: 7.0, 13: 5.0},
+                 "crew_type2": {7: 2.0, 11: 9.0, 12: 4.0, 13: 3.0}}
+#: Initial-action engine crews, chains per crew-hour by crew size 1..5+ (first listed condition per model).
+ENGINE_CH_H = {1: (6, 12, 24, 35, 40), 2: (3, 7, 15, 21, 25), 3: (2, 5, 10, 14, 16), 4: (2, 3, 8, 15, 20),
+               5: (3, 6, 12, 16, 20), 6: (3, 6, 12, 16, 20), 7: (2, 5, 12, 16, 20), 8: (3, 8, 15, 20, 24),
+               9: (3, 7, 12, 18, 22), 10: (3, 8, 12, 16, 20), 11: (3, 8, 12, 16, 20), 12: (3, 5, 10, 16, 20),
+               13: (2, 4, 8, 15, 20)}
+#: Single-pass dozer rates, chains per hour: (low, high) per slope class 0-25, 26-40, 41-55, 56-74 %, uphill and
+#: downhill, by fuel group; the model uses the middle of each range.  Above 74 % a dozer builds no line.
+_DOZER_GROUPS = {1: 0, 2: 0, 3: 1, 5: 1, 8: 1, 4: 2, 6: 3, 7: 3, 9: 3, 11: 4, 12: 4, 10: 5, 13: 5}
+_DOZER = {
+    "dozer_type3": {"up": [(55, 90, 30, 55, 8, 30, 0, 8), (45, 70, 25, 45, 2, 25, 0, 2), (20, 35, 10, 20, 0, 10, 0, 0),
+                           (35, 55, 15, 35, 0, 15, 0, 0), (15, 25, 7, 15, 0, 7, 0, 0), (8, 15, 3, 8, 0, 3, 0, 0)],
+                    "down": [(90, 110, 90, 110, 20, 90, 0, 20), (70, 80, 65, 80, 0, 65, 0, 0),
+                             (35, 40, 25, 40, 0, 25, 0, 0), (55, 60, 40, 60, 0, 40, 0, 0),
+                             (25, 30, 10, 30, 0, 10, 0, 0), (10, 15, 5, 10, 0, 5, 0, 0)]},
+    "dozer_type2": {"up": [(85, 125, 60, 85, 30, 60, 0, 30), (70, 105, 45, 70, 15, 45, 0, 15),
+                           (35, 60, 20, 35, 2, 20, 0, 2), (50, 85, 30, 50, 7, 30, 0, 7), (25, 40, 15, 25, 1, 15, 0, 1),
+                           (10, 20, 7, 10, 0, 7, 0, 0)],
+                    "down": [(125, 145, 130, 145, 75, 130, 0, 75), (105, 120, 105, 120, 55, 105, 0, 55),
+                             (60, 75, 65, 76, 20, 65, 0, 20), (85, 100, 85, 100, 40, 85, 0, 40),
+                             (40, 55, 45, 55, 0, 45, 0, 0), (20, 25, 20, 25, 0, 20, 0, 0)]},
+    "dozer_type1": {"up": [(100, 140, 70, 100, 35, 70, 0, 35), (75, 110, 50, 75, 20, 50, 0, 20),
+                           (45, 70, 30, 45, 8, 30, 0, 8), (65, 95, 40, 65, 15, 40, 0, 15), (35, 55, 20, 35, 3, 20, 0, 3),
+                           (20, 35, 9, 20, 0, 9, 0, 0)],
+                    "down": [(140, 155, 140, 155, 85, 140, 0, 85), (110, 130, 110, 130, 55, 110, 0, 55),
+                             (70, 80, 75, 85, 25, 75, 0, 25), (95, 110, 90, 110, 50, 90, 0, 50),
+                             (55, 65, 55, 65, 6, 55, 0, 6), (35, 40, 30, 40, 0, 30, 0, 0)]},
+}
+SLOPE_CLASS_TOP_PCT = (25.0, 40.0, 55.0, 74.0)
+
+
+def anderson_analogue(fuel: int) -> int:
+    """The Anderson (1982) model whose production rates apply: Anderson numbers as they are; Scott & Burgan
+    numbers by family (GR1-2 short grass 1, GR3-9 tall grass 3, GS 2, SH 5, TU 10, TL 8, SB1 11, SB2 12,
+    SB3-4 13); anything else (no fuel, water, urban) the short-grass rate."""
+    fuel = int(fuel)
+    if 1 <= fuel <= 13:
+        return fuel
+    for lo, hi, fm in ((101, 102, 1), (103, 109, 3), (121, 124, 2), (141, 149, 5), (161, 165, 10),
+                       (181, 189, 8), (201, 201, 11), (202, 202, 12), (203, 204, 13)):
+        if lo <= fuel <= hi:
+            return fm
+    return 1
+
+
+def production_rate_ch_h(rtype: str, fuel: int, *, method="direct", persons=3, slope_pct=0.0, uphill=True) -> float:
+    """Line production of one unit, chains per hour, from the NWCG tables."""
+    fm = anderson_analogue(fuel)
+    if rtype.startswith("crew"):
+        if fm in _CREW_PRE1980[rtype]:
+            return _CREW_PRE1980[rtype][fm]
+        group = next(i for i, fms in enumerate(_CREW_GROUPS) if fm in fms)
+        return _CREW_2011[(rtype, method)][group]
+    if rtype == "engine":
+        return float(ENGINE_CH_H[fm][min(max(int(persons), 1), 5) - 1])
+    slope = abs(float(slope_pct))
+    cls = next((i for i, top in enumerate(SLOPE_CLASS_TOP_PCT) if slope <= top), None)
+    if cls is None:
+        return 0.0
+    row = _DOZER[rtype]["up" if uphill else "down"][_DOZER_GROUPS[fm]]
+    return 0.5 * (row[2 * cls] + row[2 * cls + 1])
+
 
 def _point(value, where):
     if (not isinstance(value, (list, tuple)) or len(value) != 2
@@ -211,12 +295,44 @@ class AerialDrop:
 
 
 @dataclass(frozen=True)
+class Resource:
+    """A line-building resource: arrives at ``arrive`` and builds a line along ``points`` from the first point
+    (its anchor), at the NWCG production rate of the fuel and slope under its build head."""
+
+    name: str
+    type: str
+    points: tuple
+    arrive: float = 0.0
+    count: int = 1
+    persons: int = 3
+    method: str = "direct"
+    width_m: float = 0.6
+    breach: str = "intensity"
+    breach_probability: float = 0.5
+    trees_within_20m: bool = False
+    hold_intensity_kw_m: float = HAND_CREW_LIMIT_KW_M
+    pause_flame_m: float = 1.2
+    rate_ch_h: float = 0.0
+
+    def line(self) -> "ControlLine":
+        return ControlLine(self.name, RESOURCE_TYPES[self.type]["kind"], self.points, self.width_m,
+                           start_time=self.arrive, breach=self.breach, breach_probability=self.breach_probability,
+                           trees_within_20m=self.trees_within_20m, hold_intensity_kw_m=self.hold_intensity_kw_m)
+
+    def rate_m_s(self, fuel, slope_pct=0.0, uphill=True) -> float:
+        per_unit = self.rate_ch_h or production_rate_ch_h(self.type, fuel, method=self.method, persons=self.persons,
+                                                         slope_pct=slope_pct, uphill=uphill)
+        return self.count * per_unit * CHAIN_M / 3600.0
+
+
+@dataclass(frozen=True)
 class SuppressionPlan:
     coordinates: str = "xy"
     lines: tuple = ()
     treatments: tuple = ()
     source_sha256: str = ""
     drops: tuple = ()
+    resources: tuple = ()
 
     def identity(self) -> dict:
         """The parsed plan (not its file bytes): a reformatted plan file still restarts."""
@@ -226,7 +342,7 @@ class SuppressionPlan:
 
     @property
     def empty(self) -> bool:
-        return not (self.lines or self.treatments or self.drops)
+        return not (self.lines or self.treatments or self.drops or self.resources)
 
 
 def _json_safe(value):
@@ -329,6 +445,71 @@ def _drop(row, index):
         hold_intensity_kw_m=_number(row, "hold_intensity_kw_m", where, EQUIPMENT_LIMIT_KW_M, positive=True))
 
 
+def _resource(row, index):
+    where = f"[[resource]] {index + 1}"
+    _known(row, ("name", "type", "points", "arrive", "count", "persons", "method", "width_m", "breach",
+                 "breach_probability", "trees_within_20m", "hold_intensity_kw_m", "pause_flame_m", "rate_ch_h"),
+           where)
+    rtype = row.get("type")
+    if rtype not in RESOURCE_TYPES:
+        raise ValueError(f"{where}: type must be one of {sorted(RESOURCE_TYPES)}")
+    defaults = RESOURCE_TYPES[rtype]
+    method = row.get("method", "direct")
+    if method not in ("direct", "indirect"):
+        raise ValueError(f"{where}: method is direct or indirect")
+    for key in ("count", "persons"):
+        if key in row and (not isinstance(row[key], int) or isinstance(row[key], bool) or row[key] < 1):
+            raise ValueError(f"{where}: {key} must be a whole number of at least 1")
+    breach = row.get("breach", "intensity")
+    if breach not in BREACH_RULES:
+        raise ValueError(f"{where}: breach must be one of {BREACH_RULES}")
+    p = _number(row, "breach_probability", where, 0.5)
+    if not 0.0 < p < 1.0:
+        raise ValueError(f"{where}: breach_probability must lie strictly between 0 and 1")
+    trees = row.get("trees_within_20m", False)
+    if not isinstance(trees, bool):
+        raise ValueError(f"{where}: trees_within_20m is true/false")
+    return Resource(
+        name=str(row.get("name", f"resource{index + 1}")), type=rtype, points=_points(row.get("points"), where, 2),
+        arrive=_number(row, "arrive", where, 0.0, minimum=0.0), count=int(row.get("count", 1)),
+        persons=int(row.get("persons", 3)), method=method,
+        width_m=_number(row, "width_m", where, defaults["width_m"], positive=True), breach=breach,
+        breach_probability=p, trees_within_20m=trees,
+        hold_intensity_kw_m=_number(row, "hold_intensity_kw_m", where, defaults["hold_intensity_kw_m"], positive=True),
+        pause_flame_m=_number(row, "pause_flame_m", where, defaults["pause_flame_m"], positive=True),
+        rate_ch_h=_number(row, "rate_ch_h", where, positive=True) if "rate_ch_h" in row else 0.0)
+
+
+def path_length_m(points, ux=1.0, uy=1.0) -> float:
+    return sum(math.hypot((b[0] - a[0]) * ux, (b[1] - a[1]) * uy) for a, b in zip(points[:-1], points[1:]))
+
+
+def path_at(points, s_m, ux=1.0, uy=1.0):
+    """The point ``s_m`` metres along a path and the path's unit direction (metres) there."""
+    run = 0.0
+    last = len(points) - 2
+    for n, (a, b) in enumerate(zip(points[:-1], points[1:])):
+        ex, ey = (b[0] - a[0]) * ux, (b[1] - a[1]) * uy
+        seg = math.hypot(ex, ey)
+        if seg > 0 and (s_m <= run + seg or n == last):
+            f = min(max((s_m - run) / seg, 0.0), 1.0)
+            return (a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1])), (ex / seg, ey / seg)
+        run += seg
+    return tuple(points[-1]), (0.0, 0.0)
+
+
+def sub_path(points, s0, s1, ux=1.0, uy=1.0):
+    """The part of a path between ``s0`` and ``s1`` metres along it, with its interior vertices."""
+    out = [path_at(points, s0, ux, uy)[0]]
+    run = 0.0
+    for a, b in zip(points[:-1], points[1:]):
+        run += math.hypot((b[0] - a[0]) * ux, (b[1] - a[1]) * uy)
+        if s0 < run < s1:
+            out.append(tuple(b))
+    out.append(path_at(points, s1, ux, uy)[0])
+    return tuple(out)
+
+
 def required_coverage(nfuel_cat):
     """Retardant coverage level (gpc) the fuel at each node needs (0 where the number has no fuel model)."""
     from woof.core.sfire_core import _cupy
@@ -342,14 +523,14 @@ def required_coverage(nfuel_cat):
 
 def parse_plan(document: Mapping, *, source_sha256: str = "") -> SuppressionPlan:
     """Validate a suppression plan document (the parsed TOML)."""
-    _known(document, ("schema", "coordinates", "line", "treatment", "drop"), "fire_suppression")
+    _known(document, ("schema", "coordinates", "line", "treatment", "drop", "resource"), "fire_suppression")
     schema = document.get("schema", SCHEMA)
     if schema != SCHEMA:
         raise ValueError(f"fire_suppression schema must be {SCHEMA!r}, got {schema!r}")
     coordinates = document.get("coordinates", "xy")
     if coordinates not in COORDINATES:
         raise ValueError(f"fire_suppression coordinates must be one of {COORDINATES}")
-    for key in ("line", "treatment", "drop"):
+    for key in ("line", "treatment", "drop", "resource"):
         if not isinstance(document.get(key, []), list):
             raise ValueError(f"fire_suppression [[{key}]] must be an array of tables")
     return SuppressionPlan(
@@ -357,6 +538,7 @@ def parse_plan(document: Mapping, *, source_sha256: str = "") -> SuppressionPlan
         lines=tuple(_line(row, i) for i, row in enumerate(document.get("line", []))),
         treatments=tuple(_treatment(row, i) for i, row in enumerate(document.get("treatment", []))),
         drops=tuple(_drop(row, i) for i, row in enumerate(document.get("drop", []))),
+        resources=tuple(_resource(row, i) for i, row in enumerate(document.get("resource", []))),
         source_sha256=source_sha256)
 
 
@@ -477,6 +659,7 @@ class SuppressionState:
     lines_active: list = field(default_factory=list)
     treatments_applied: list = field(default_factory=list)
     drops_applied: list = field(default_factory=list)
+    resources_state: list = field(default_factory=list)
     ignitions: tuple = ()
     moisture_time: float = -math.inf
 
@@ -484,6 +667,11 @@ class SuppressionState:
         self.lines_active = list(self.lines_active) or [False] * len(self.plan.lines)
         self.treatments_applied = list(self.treatments_applied) or [False] * len(self.plan.treatments)
         self.drops_applied = list(self.drops_applied) or [False] * len(self.plan.drops)
+        self.resources_state = list(self.resources_state) or [
+            dict(status="waiting", built_m=0.0, last=None, next_check=r.arrive, end_time=None)
+            for r in self.plan.resources]
+        self._profiles = {}        # resource index -> (sample spacing m, host node index per sample)
+        self._coords_host = None   # host copy of the fine coordinates, read when a resource first arrives
         self._moist = None          # (base r_0 array, effective parameter dict) of the last moisture refresh
         self._restored_r_0 = None   # the restored r_0 array until the first refresh after a restart
         self._decay_time = None
@@ -556,11 +744,105 @@ class SuppressionState:
             self._apply_drop(d, drop, t)
             self.drops_applied[k] = True
             self.moisture_time = -math.inf      # refresh the moisture overlay now
+        due = [k for k, st in enumerate(self.resources_state)
+               if st["status"] in ("waiting", "building", "paused") and st["next_check"] <= t]
+        if due:
+            self._build(d, due, t)
+
+    # -- line-building resources ------------------------------------------------------------------------
+    def _profile(self, d, k):
+        """Fire-grid node nearest each point every half cell along resource ``k``'s path.
+
+        The fine coordinates are read to the host once (the first time any resource arrives); the path
+        is then walked node to node on the host, each sample searching a 5 x 5 window round the last hit."""
+        if k not in self._profiles:
+            if self._coords_host is None:
+                from woof.core.sfire_core import _cupy
+                cp = _cupy()
+                self._coords_host = (np.asarray(cp.asnumpy(self.coord_x), np.float64),
+                                     np.asarray(cp.asnumpy(self.coord_y), np.float64))
+            cx, cy = self._coords_host
+            ny, nx = cx.shape
+            ux, uy = float(self.unit_x), float(self.unit_y)
+            res = self.plan.resources[k]
+            step = 0.5 * min(self.dx, self.dy)
+            n = int(math.ceil(path_length_m(res.points, self.unit_x, self.unit_y) / step)) + 1
+            samples = [path_at(res.points, i * step, self.unit_x, self.unit_y)[0] for i in range(n)]
+            px, py = samples[0]
+            j, i = divmod(int(np.argmin(((cx - px) * ux) ** 2 + ((cy - py) * uy) ** 2)), nx)
+            hits = np.empty(n, np.int64)
+            for s, (px, py) in enumerate(samples):
+                while True:
+                    j0, j1, i0, i1 = max(j - 2, 0), min(j + 3, ny), max(i - 2, 0), min(i + 3, nx)
+                    w = ((cx[j0:j1, i0:i1] - px) * ux) ** 2 + ((cy[j0:j1, i0:i1] - py) * uy) ** 2
+                    jj, ii = divmod(int(np.argmin(w)), i1 - i0)
+                    if (j0 + jj, i0 + ii) == (j, i):
+                        break
+                    j, i = j0 + jj, i0 + ii
+                hits[s] = j * nx + i
+            self._profiles[k] = (step, hits)
+        return self._profiles[k]
+
+    def _build(self, d, due, t):
+        """Advance the resources whose check is due: one gathered device read for all of them."""
+        from woof.core.sfire_core import _cupy
+        cp = _cupy()
+        ny, nx = d["lfn"].shape
+        heads, reads = [], []
+        for k in due:
+            res, st = self.plan.resources[k], self.resources_state[k]
+            step, nodes = self._profile(d, k)
+            node = int(nodes[min(int(st["built_m"] / step), len(nodes) - 1)])
+            j, i = divmod(node, nx)
+            r = 2
+            window = d["flame_length"][max(j - r, 0):j + r + 1, max(i - r, 0):i + r + 1]
+            reads.append(cp.stack([d["lfn"][j, i], window.max(), d["nfuel_cat"][j, i], d["dzdxf"][j, i],
+                                   d["dzdyf"][j, i]]).astype(cp.float32))
+            heads.append((k, res, st))
+        values = cp.asnumpy(cp.stack(reads))
+        for (k, res, st), (lfn, flame, fuel, gx, gy) in zip(heads, values):
+            if st["status"] == "waiting":
+                st.update(status="building", last=res.arrive)      # work starts at arrival
+            elapsed = t - st["last"]
+            st["last"] = t
+            st["next_check"] = t + RESOURCE_CHECK_S
+            if lfn < 0:
+                st.update(status="overrun", end_time=t)       # the fire burnt over the build head
+                continue
+            if flame > res.pause_flame_m:
+                st["status"] = "paused"                       # too hot to work the head; resumes when it is not
+                continue
+            st["status"] = "building"
+            (_, _), (ex, ey) = path_at(res.points, st["built_m"], self.unit_x, self.unit_y)
+            grade = float(gx) * ex + float(gy) * ey
+            total = path_length_m(res.points, self.unit_x, self.unit_y)
+            start = st["built_m"]
+            rate = res.rate_m_s(int(round(float(fuel))), 100.0 * abs(grade), grade >= 0)
+            if rate <= 0:
+                st.update(status="stalled", end_time=t)       # a dozer facing a slope over 74 % stops for good
+                continue
+            st["built_m"] = min(total, start + rate * elapsed)
+            if st["built_m"] > start:
+                self._raster_line(d, res.line(), sub_path(res.points, start, st["built_m"], self.unit_x,
+                                                          self.unit_y))
+            if st["built_m"] >= total:
+                st.update(status="done", end_time=t)
+
+    def _raster_line(self, d, line, points):
+        from woof.core.sfire_core import _cupy
+        cp = _cupy()
+        floor = MIN_HALF_WIDTH_CELLS * max(self.dx, self.dy)
+        half = cp.float32(max(0.5 * line.width_m, floor))
+        hit = polyline_distance(self.coord_x, self.coord_y, points, self.unit_x, self.unit_y) <= half
+        thr = cp.float32(min(line.intensity_threshold(), float(np.finfo(np.float32).max)))
+        d["supp_barrier"] = cp.where(hit, cp.float32(1), d["supp_barrier"])
+        d["supp_ithr"] = cp.where(hit, cp.maximum(d["supp_ithr"], thr), d["supp_ithr"])
+        d["supp_breach_t"] = cp.where(hit, cp.float32(-1), d["supp_breach_t"])
 
     @property
     def barrier_active(self) -> bool:
-        return any(self.lines_active) or any(d.agent == "retardant" and a
-                                             for d, a in zip(self.plan.drops, self.drops_applied))
+        return (any(self.lines_active) or any(st["built_m"] > 0 for st in self.resources_state)
+                or any(d.agent == "retardant" and a for d, a in zip(self.plan.drops, self.drops_applied)))
 
     def _apply_drop(self, d, drop, t):
         from woof.core.sfire_core import _cupy
@@ -685,7 +967,8 @@ class SuppressionState:
                     treatments_applied=list(self.treatments_applied),
                     **({"drops_applied": list(self.drops_applied),
                         "moisture_time": self.moisture_time if math.isfinite(self.moisture_time) else None}
-                       if self.plan.drops else {}))
+                       if self.plan.drops else {}),
+                    **({"resources": [dict(st) for st in self.resources_state]} if self.plan.resources else {}))
 
     def validate(self, metadata: Mapping) -> None:
         """Refuse restart metadata from another plan, before anything is swapped."""
@@ -694,6 +977,8 @@ class SuppressionState:
         checks = [("lines_active", self.plan.lines), ("treatments_applied", self.plan.treatments)]
         if self.plan.drops:
             checks.append(("drops_applied", self.plan.drops))
+        if self.plan.resources:
+            checks.append(("resources", self.plan.resources))
         for key, items in checks:
             if not isinstance(metadata.get(key), list) or len(metadata[key]) != len(items):
                 raise ValueError(f"SFIRE restart suppression {key} does not match the plan")
@@ -709,6 +994,8 @@ class SuppressionState:
         self.moisture_time = -math.inf if mt is None else float(mt)
         self._moist = None
         self._restored_r_0 = None if d is None else d.get("r_0")
+        if self.plan.resources:
+            self.resources_state = [dict(st) for st in metadata["resources"]]
 
     def summary(self, d) -> dict:
         """Host summary (reads the device): blocked and breached node counts per active line set."""
@@ -718,9 +1005,10 @@ class SuppressionState:
         breached = barrier & (d["supp_breach_t"] >= 0)
         return dict(line_nodes=int(cp.count_nonzero(barrier).item()),
                     breached_nodes=int(cp.count_nonzero(breached).item()),
-                    lines_active=list(self.lines_active), treatments_applied=list(self.treatments_applied))
+                    lines_active=list(self.lines_active), treatments_applied=list(self.treatments_applied),
+                    resources={r.name: dict(st) for r, st in zip(self.plan.resources, self.resources_state)})
 
 
-__all__ = ["SCHEMA", "ControlLine", "FuelTreatment", "AerialDrop", "required_coverage", "SuppressionPlan", "SuppressionState", "parse_plan",
+__all__ = ["SCHEMA", "ControlLine", "FuelTreatment", "AerialDrop", "Resource", "production_rate_ch_h", "required_coverage", "SuppressionPlan", "SuppressionState", "parse_plan",
            "load_plan", "refuse_exact_mode", "wilson_breach_probability", "polyline_distance", "polygon_mask",
            "burnout_ignitions", "DATA_FIELDS", "LINE_KINDS"]

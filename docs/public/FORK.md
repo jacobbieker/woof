@@ -1615,7 +1615,10 @@ for hand crews and equipment. Treatments swap the fuel category. Burnouts
 fire the fire side of a line. Aerial drops set a coverage level (gallons per
 100 ft^2): long-term retardant scales the spread rate by the share of the fuel
 model's required coverage and is a breachable barrier at full coverage; water,
-foam and gel wet the fuel through WRF's moisture damping and dry over time. Heat release and smoke fall with the burning,
+foam and gel wet the fuel through WRF's moisture damping and dry over time.
+Line-building resources (crews, engines, dozers) arrive at a time and build a
+line from an anchor at NWCG production rates for the fuel and slope at the
+build head; they pause under long flames and stop when overrun. Heat release and smoke fall with the burning,
 so the coupled plume responds. No level-set kernel changes. With no plan,
 results are byte-identical; exact mode refuses a plan. Details:
 [docs/fire-suppression.md](../fire-suppression.md).
