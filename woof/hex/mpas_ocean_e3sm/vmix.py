@@ -6,10 +6,18 @@
   so does correction ``woof_e3sm_vmix_bottom_interface = 'zero'``).
   E3SM has no constant, tanh or Richardson mixing; CVMix, GOTM and Redi
   build the rest, and the lane refuses them (:data:`NOT_CARRIED`).
-* the velocity solve (``ocn_vel_vmix_tend_implicit``, the 'constant'
-  implicit bottom drag) runs on ``layerThickEdgeMean`` with the bottom drag
-  on ``layerThickEdgeDrag`` (``split_step.cu``); v8.4.2's forms its own
-  centred edge thickness and writes it into the diagnostic.
+* the velocity solve (``ocn_vel_vmix_tend_implicit`` and its forms) runs on
+  ``layerThickEdgeMean`` with the bottom drag on ``layerThickEdgeDrag``
+  (``split_step.cu``); v8.4.2's forms its own centred edge thickness and
+  writes it into the diagnostic. ``config_implicit_bottom_drag_type``:
+  'constant' (with the implicit top drag, which acts under land ice only:
+  the lane carries no land ice, so ``landIceEdgeFraction`` is 0 as E3SM's
+  array holds without land-ice pressure), 'constant_and_rayleigh',
+  'loglaw' (raises ``vertViscTopOfEdge`` near the bed), 'spatially-variable'
+  (``bottomDrag``) and 'mannings' (``bottomDrag`` as Manning's n, the
+  vegetation's roughness with ``config_use_vegetation_drag``: it rewrites
+  ``vegetationManning`` and ``vegetationMask``). ``config_bottom_drag_mode
+  = 'explicit'`` solves with no bottom drag (the tendency carries it).
 * the tracer solve (``ocn_tracer_vmix_tend_implicit``) is v8.4.2's
   arithmetic word for word, so v8.4.2's kernel runs it.
 """
@@ -28,9 +36,39 @@ BOTTOM_INTERFACE_KEY = "woof_e3sm_vmix_bottom_interface"
 NOT_CARRIED = {
     "config_use_GM": False,
     "config_use_Redi": False,
-    "config_implicit_bottom_drag_type": "constant",
-    "config_use_implicit_top_drag": False,
 }
+#: config_implicit_bottom_drag_type -> ocn_vmix's dragType
+DRAG_TYPES = {"constant": 0, "constant_and_rayleigh": 1, "loglaw": 2, "spatially-variable": 3, "mannings": 4}
+
+
+def drag_type(configs: dict) -> int:
+    """``ocn_vmix_init``'s dragType: 'explicit' mode solves as 'constant'
+    with no coefficient."""
+    mode = str(configs.get("config_bottom_drag_mode", "implicit")).strip()
+    if mode not in ("implicit", "explicit"):
+        raise ConfigurationRefusal(knob="config_bottom_drag_mode", value=mode, reason="not an E3SM v3.2.0 mode",
+                                   declaration="config_bottom_drag_mode = 'implicit' | 'explicit'")
+    kind = str(configs.get("config_implicit_bottom_drag_type", "constant")).strip()
+    top = bool(configs.get("config_use_implicit_top_drag", False))
+    if top and (mode != "implicit" or kind != "constant"):
+        # ocn_vmix_init stops: top drag needs the constant implicit bottom drag
+        raise ConfigurationRefusal(knob="config_use_implicit_top_drag", value=True,
+                                   reason="E3SM's implicit top drag needs the 'constant' implicit bottom drag",
+                                   declaration="config_bottom_drag_mode = 'implicit' and "
+                                   "config_implicit_bottom_drag_type = 'constant'")
+    if mode == "explicit":
+        return 0
+    if kind not in DRAG_TYPES:
+        raise ConfigurationRefusal(knob="config_implicit_bottom_drag_type", value=kind,
+                                   reason="not an E3SM v3.2.0 implicit bottom drag",
+                                   declaration="config_implicit_bottom_drag_type = " + " | ".join(
+                                       repr(v) for v in DRAG_TYPES))
+    if kind in ("spatially-variable", "mannings") and not configs.get("config_use_variable_drag", False):
+        # bottomDrag is allocated with variableBottomDragPKG only
+        raise ConfigurationRefusal(knob="config_use_variable_drag", value=False,
+                                   reason=f"the '{kind}' bottom drag reads bottomDrag, which E3SM allocates only "
+                                   "with config_use_variable_drag", declaration="config_use_variable_drag = .true.")
+    return DRAG_TYPES[kind]
 
 
 def bottom_interface(configs: dict) -> str:
@@ -48,6 +86,7 @@ def bottom_interface(configs: dict) -> str:
 
 def check_config(configs: dict) -> None:
     bottom_interface(configs)
+    drag_type(configs)
     for knob, carried in NOT_CARRIED.items():
         value = configs.get(knob, carried)
         if isinstance(carried, str):
@@ -58,11 +97,14 @@ def check_config(configs: dict) -> None:
                                        declaration=f"{knob} = {carried!r}")
 
 
-def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnostics: dict, configs: dict,
-                  launch) -> None:
+def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnostics: dict, forcing: dict,
+                  configs: dict, launch) -> None:
     """``ocn_vmix_implicit`` in place on ``state["normalVelocity"]``, the
-    tracers and the two coefficient arrays; ``launch`` is the split step's
-    kernel launcher."""
+    tracers and the two coefficient arrays (and the vegetation's Manning n
+    and mask in ``forcing``); ``state`` holds the time level's
+    ``normalVelocity``, ``layerThickness`` and ``ssh``; ``launch`` is the
+    split step's kernel launcher."""
+    from . import constants
     import cupy as cp
     check_config(configs)
     m, d = mesh, diagnostics
@@ -78,12 +120,35 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
     rdt = real(dt)
     vel_on = not (configs.get("config_disable_vel_vmix", False) or configs.get("config_disable_vel_all_tend", False))
     tr_on = not (configs.get("config_disable_tr_vmix", False) or configs.get("config_disable_tr_all_tend", False))
+    kind = drag_type(configs)
+    implicit = str(configs.get("config_bottom_drag_mode", "implicit")).strip() == "implicit"
+    gravity = real(constants.framework_constants(configs)["gravity"])
+    use_vegetation = kind == 4 and bool(configs.get("config_use_vegetation_drag", False))
+    if vel_on and use_vegetation and cells[0]:
+        launch("ocn_vmix_vegetation_manning_e3sm", cells[0], (
+            forcing["vegetationManning"], forcing["vegetationMask"], forcing["bottomDrag"],
+            forcing["vegetationHeight"], forcing["vegetationDiameter"], forcing["vegetationDensity"],
+            m["bottomDepth"], state["ssh"], i32(cells[0]), gravity, real(configs["config_vegetation_drag_coefficient"])))
     if vel_on and edges[0]:
-        work = cp.zeros((edges[0], 3 * nl), dtype=real)
+        work = cp.zeros((edges[0], 4 * nl), dtype=real)
+        bottom = real(configs["config_implicit_constant_bottom_drag_coeff"]) if implicit and kind in (0, 1) else real(0)
+        top = real(configs["config_implicit_top_drag_coeff"]) if configs.get("config_use_implicit_top_drag") \
+            else real(0)
+        rayleigh = kind == 1
+        variable = forcing["bottomDrag"] if kind in (3, 4) else u
+        vegetation = forcing["vegetationManning"] if use_vegetation else u
+        harmonic = str(configs.get("config_thickness_drag_type", "centered")).strip() == "harmonic-mean"
         launch("ocn_vmix_vel_implicit_e3sm", edges[0], (
             u, work, d["layerThicknessEdgeMean"], d["layerThicknessEdgeDrag"], visc, d["kineticEnergyCell"],
-            m["cellsOnEdge"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(edges[0]), i32(nl), rdt,
-            real(configs["config_implicit_constant_bottom_drag_coeff"])))
+            m["cellsOnEdge"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(edges[0]), i32(nl), rdt, i32(kind),
+            bottom, top, variable, vegetation, state["ssh"], m["bottomDepth"], d["zMid"], i32(harmonic),
+            i32(use_vegetation), gravity,
+            real(configs["config_Rayleigh_damping_coeff"]) if rayleigh else real(0),
+            real(configs["config_Rayleigh_bottom_damping_coeff"])
+            if rayleigh and configs.get("config_Rayleigh_bottom_friction") else real(0),
+            real(1.0 if rayleigh and configs.get("config_Rayleigh_damping_depth_variable") else 0.0),
+            real(configs["config_loglaw_bottom_drag_min"]), real(configs["config_loglaw_bottom_drag_max"]),
+            real(configs["config_loglaw_layer_depth_max"]), real(configs["config_loglaw_bottom_roughness"])))
     if tr_on and cells[0]:
         group = tracers["activeTracers"]
         nt = int(group.shape[2])

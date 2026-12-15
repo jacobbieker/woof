@@ -72,7 +72,51 @@ E3SM_BASE = {
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
     ("e3sm_split_defaults", "split_defaults", {}),
+    # plan E1: the equations of state, pressure gradients and drags E3SM adds
+    ("e3sm_wright_sshgrad_rayleigh", "split_defaults", {
+        "config_eos_type": "wright", "config_eos_wright_ref_pressure": 2.0e6,
+        "config_pressure_gradient_type": "ssh_gradient",
+        "config_implicit_bottom_drag_type": "constant_and_rayleigh", "config_Rayleigh_damping_coeff": 2.0e-4,
+        "config_Rayleigh_bottom_friction": True, "config_Rayleigh_bottom_damping_coeff": 3.0e-4,
+        "config_Rayleigh_damping_depth_variable": True, "config_thickness_drag_type": "harmonic-mean"}),
+    ("e3sm_linear_forced_loglaw", "split_defaults", {
+        "config_eos_type": "linear", "config_pressure_gradient_type": "constant_forced",
+        "config_zonal_ssh_grad": 1.5e-6, "config_meridional_ssh_grad": -2.5e-6,
+        "config_implicit_bottom_drag_type": "loglaw", "config_loglaw_bottom_roughness": 0.05,
+        "config_loglaw_layer_depth_max": 300.0, "config_loglaw_bottom_drag_min": 1.0e-3,
+        "config_loglaw_bottom_drag_max": 2.0e-2}),
+    ("e3sm_variable_drag", "split_defaults", {
+        "config_implicit_bottom_drag_type": "spatially-variable", "config_use_variable_drag": True}),
+    ("e3sm_mannings_vegetation", "split_defaults", {
+        "config_implicit_bottom_drag_type": "mannings", "config_use_variable_drag": True,
+        "config_use_vegetation_drag": True, "config_vegetation_drag_coefficient": 1.09,
+        "config_thickness_drag_type": "harmonic-mean"}),
+    ("e3sm_explicit_drag", "split_defaults", {
+        "config_bottom_drag_mode": "explicit", "config_explicit_bottom_drag_coeff": 2.5e-3}),
 )
+
+
+def _physical_inputs(case: dict, config: dict) -> None:
+    """Values in their physical ranges for the E1 drags' cell fields (the
+    package-on fields are drawn in [-1, 1] otherwise): a drag coefficient,
+    or Manning's n with the vegetation's height, diameter and density (some
+    vegetated cells with a zero product, which the routine unmasks).  A
+    stream of its own, so no other input moves."""
+    pools = case["pools"]
+    f = pools["forcing"]
+    n = case["dims"]["nCells"] + 1
+    rs = np.random.RandomState(case["seed"] + 23)
+    kind = str(config.get("config_implicit_bottom_drag_type", "")).strip()
+    if config.get("config_use_variable_drag"):
+        lo, hi = (0.02, 0.035) if kind == "mannings" else (1.0e-3, 5.0e-3)
+        f["bottomDrag"] = lo + (hi - lo) * rs.random_sample(n)
+    if config.get("config_use_vegetation_drag"):
+        f["vegetationMask"] = rs.randint(0, 2, n).astype(np.int32)
+        f["vegetationHeight"] = 0.2 + 2.8 * rs.random_sample(n)
+        f["vegetationDiameter"] = 0.002 + 0.02 * rs.random_sample(n)
+        f["vegetationDensity"] = 50.0 + 950.0 * rs.random_sample(n)
+        f["vegetationDensity"][::5] = 0.0
+        f["vegetationManning"] = rs.random_sample(n)
 
 
 def _btr_dt(dt: float, n_btr: int) -> str:
@@ -103,6 +147,7 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
     config["config_btr_dt"] = _btr_dt(dt, int(v842cfg["nBtrSubcycles"]))
     config.update(overrides)
     _e3sm_mesh(case, config)
+    _physical_inputs(case, config)
     # the v8.4.2 case's own options ride along; no E3SM routine reads them
     case["config"] = {**{k: v for k, v in v842cfg.items() if k not in types}, **config}
     case["v842_case"] = v842_name
