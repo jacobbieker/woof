@@ -766,6 +766,115 @@ Radiative transfer is linear in the incident flux at a given zenith angle, so th
 seasonal solar-constant dependence from what the network has to learn. `solcon` comes from the call: the hex
 slot's own controls, or WRF `radconst` at the call's julian day on the WRF route.
 
+### RRTMG stand-ins: gates and results (December 2026)
+
+Two artefact families were trained with `tools/rad_emulator.py` from radiation call taps, 24 h GFS-initialised
+forecasts. No weights ship in the wheel or the repository. The taps and artefacts stay on scratch storage, and
+the training data are woof's own RRTMG output on GFS (public domain).
+
+| family | layers | training taps | held out |
+|---|---|---|---|
+| WRF, `thompson-mp8-ysu-mm5-noah-rrtmg-legacy-v1`, 3 km 150x120 | 49 | 13 cases: four seasons, both hemispheres, tropics, Arctic, desert, snow, high terrain; 3000 columns a call | two cases, Denver in March and Edinburgh in December |
+| hex MPAS suite | 55 | glob-vr global 120-30 km (`mesoscale_reference`), November and June; edi-u12 regional 3 km (`convection_permitting`), November and June; 8192 columns a call | the December cycle of each mesh |
+
+Both families use the same network: a SiLU MLP with one scale and one trained range per field, pooled over the
+field's layers. Per-layer ranges were tried first. With them, 42 % of the held-out WRF columns had some layer
+outside the range, so the stand-in would hand almost every call back to the scheme. The shortwave network
+predicts outputs per unit incident flux and is trained on day columns.
+
+**Offline gates.** These were fixed before training, in `GATES` and `FALLBACK_CALLS` in the tool. Heating is
+in K/day; `level_bias` is the largest per-layer bias. Fluxes are in W m-2 (RMSE / |bias|). The closure gate
+applies to the stand-in's energy-closure residual minus the scheme's own.
+
+Columns are scored as the stand-in runs them with `out_of_range = "fallback"`: a column outside the trained
+range takes the scheme's outputs. The share of held-out calls with any such column is gated at 10 %. All
+results below had 0 such columns.
+
+| quantity | gate | WRF (SW w2, LW w3) | hex (h1) |
+|---|---|---|---|
+| SW heating | 0.5 / 0.05, level bias 0.15 | 0.27 / -0.047, level bias 0.17 **FAIL** | 0.30 / -0.017, 0.11 pass |
+| swdnb | 25 / 4 | 15.6 / -3.4 pass | 6.6 / 0.1 pass |
+| swupb | 8 / 2 | 6.0 / -1.8 pass | 2.5 / -0.6 pass |
+| swupt | 15 / 3 | 12.6 / 0.8 pass | 6.2 / -0.1 pass |
+| swdnbc | 8 / 2 | 12.5 / -5.2 **FAIL** | 3.0 / -0.4 pass |
+| swupbc | 8 / 2 | 6.2 / -1.5 pass | 2.5 / -0.4 pass |
+| swuptc | 8 / 2 | 6.2 / 2.5 **FAIL** | 2.5 / -0.2 pass |
+| swddir | 30 / 5 | 24.7 / 0.5 pass | 17.9 / -0.8 pass |
+| swddif | 20 / 4 | 24.6 / -6.1 **FAIL** | 15.4 / 0.9 pass |
+| swddirc | 30 / 5 | 16.0 / -6.9 **FAIL** | not produced by the slot |
+| SW closure | 10 / 2 | 6.2 / -2.5 **FAIL** | 2.4 / -0.1 pass |
+| LW heating | 0.5 / 0.05, level bias 0.15 | 0.35 / -0.014, level bias 0.22 **FAIL** | 0.32 / 0.005, 0.12 pass |
+| lwdnb | 6 / 1.5 | 3.4 / -1.8 **FAIL** | 1.9 / -0.2 pass |
+| lwupb | 2 / 0.5 | 3.2 / -1.4 **FAIL** | 1.0 / -0.1 pass |
+| lwupt | 4 / 1 | 3.3 / 1.1 **FAIL** | 2.4 / 0.3 pass |
+| lwdnbc | 4 / 1 | 3.9 / -2.0 **FAIL** | 1.2 / -0.1 pass |
+| lwupbc | 2 / 0.5 | 3.2 / -1.3 **FAIL** | 1.0 / -0.1 pass |
+| lwuptc | 4 / 1 | 1.2 / 0.2 pass | 0.8 / 0.3 pass |
+| LW closure | 10 / 2 | 2.0 / 0.6 pass | 1.4 / 0.3 pass |
+
+swdnt, swdntc, lwdnt and lwdntc pass on both families; the incident flux is exact.
+
+The hex pair passes every gate. The WRF pair fails some held-out gates, so it is a research artefact. Two
+things stand out:
+- clear-sky shortwave errors are mostly in cloudy columns;
+- the surface longwave fluxes are biased low over the held-out cases.
+
+More training cases helped the longwave heating (RMSE 0.58 to 0.35 K/day). They did not help the WRF
+shortwave: the 13-case shortwave scored worse than the 6-case one, and is not used.
+
+**Forecast drift.** Each row compares a substitute run with the plain run of the same case over 24 h. Gates
+were fixed before any substitute run (`DRIFT_GATES`):
+- largest hourly domain-mean 2 m T difference ≤ 0.3 K;
+- largest hourly 2 m T RMSE ≤ 1.5 K;
+- end-of-run domain-mean precipitation, relative difference ≤ 15 %;
+- run-mean OLR difference ≤ 4 W m-2, and SWDOWN difference ≤ 15 W m-2;
+- condensate path, relative difference ≤ 15 %.
+
+Plain repeats are identical to the first plain run on both routes, so every difference below comes from the
+stand-in. Every call in every row was made by the stand-in: no fallback, no NaN.
+
+| case | T2 mean / RMSE (K) | precip | OLR | SWDOWN | condensate | TOA net change (W m-2) |
+|---|---|---|---|---|---|---|
+| WRF Edinburgh, Dec (held out) | 0.11 / 0.41 | 0.3 % | 0.48 | 0.65 | 0.2 % | -0.06 |
+| WRF Denver, Mar (held out; nearly dry) | 0.07 / 0.22 | 2.3 % | 1.42 | 2.0 | 0.9 % | -2.5 |
+| WRF Oklahoma, Jun (training case; clear) | 0.002 / 0.02 | 0.1 % | 0.001 | 0.04 | 0.1 % | +0.01 |
+| WRF Mumbai, Jul (training case; monsoon) | 0.12 / 0.42 | 4.0 % | 0.13 | 9.9 | 1.0 % | +3.1 |
+| hex global, Dec (held out) | 0.02 / 0.34 | 0.001 % | 0.07 | 0.30 | 0.3 % | n/a |
+| hex edi-u12, Dec (held out) | 0.02 / 0.08 | 0.1 % | 0.70 | 0.12 | 0.03 % | n/a |
+
+Every case passes every drift gate. On the WRF route, the cloud-radiation feedback shows as the TOA net change
+next to a condensate change of at most 1 %. The hex history files carry no TOA shortwave, so TOA net is not
+reported there.
+
+**Speed, WRF route.** Edinburgh, 150x120x49, `radt` 12 min, `WOOF_STEP_TIMING=1`:
+
+| card | radiation stage, plain | radiation stage, stand-in | speed-up |
+|---|---|---|---|
+| CUDA A6000, 24 h, CuPy runner | 30.39 s over 119 calls (255 ms/call; 7.0 % of card time) | 8.98 s (75 ms/call) | 3.4x |
+| Metal, 3 h, MLX runner | 3.91 s over 14 calls (280 ms/call; 6.7 %) | 0.46 s (33 ms/call) | 8.4x |
+
+Radiation is about 7 % of card time at this cadence, so a whole forecast gains at most that share. The cards
+were shared with other jobs, so whole-run card times are not compared here.
+
+**Speed, hex route.** Hex has no stage timer. Its receipt's host-wall stage sums are not synchronised with the
+card and the card was shared, so they do not settle the cost:
+- the global run's outer physics went from 84.9 s to 44.6 s over 480 steps;
+- the regional run's went from 67.1 s to 74.0 s.
+
+No hex speed-up is claimed.
+
+**Runners.** Each artefact gives the same outputs on every runner, within 2e-6 of NumPy (largest relative
+difference):
+
+| runner | per call |
+|---|---|
+| CuPy on CUDA, 16k columns | 3-16 ms |
+| MLX on Metal | 2-4 ms |
+| torch on MPS | 5-19 ms |
+
+torch on CUDA was not run, because pb's environment has no torch. `backend = "auto"` then takes CuPy, and every
+CUDA run above used it.
+
 ## A differentiable scheme through the seat
 
 `woof.grad.kessler.KesslerSeatModel` is Kessler warm-rain microphysics as

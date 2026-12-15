@@ -2919,8 +2919,15 @@ hex MPAS suite's `rrtmg_sw`/`rrtmg_lw` slots, with one column vocabulary
 and an artefact pair (`model_sw`, `model_lw`) for both. The scheme runs
 only on a call with out-of-range columns. Refused in exact mode and under
 `GPUWM_WRF_EXACT=1`. The receipt names both artefacts, the call and
-fallback counts, and the outputs the model does not produce. No trained
-radiation artefact ships yet, and RRFS-suite radiation is not covered
+fallback counts, and the outputs the model does not produce. Training data
+come from `tap_target = "call"`: a tap of the radiation call itself, with the
+forecast unchanged. `tools/rad_emulator.py` trains a pair, scores it against
+gates fixed before training, measures forecast drift and checks every runner.
+The hex RRTMG pair passes every held-out gate and every drift gate. The WRF
+pair passes the drift gates but fails some held-out flux and heating gates.
+On the WRF route the stand-in cuts the radiation stage 3.4x on CUDA and 8.4x
+on Metal; radiation is about 7 % of a forecast at a 12-minute cadence. No
+weights ship. RRTMGP and RRFS-suite radiation are not covered
 ([docs/nn-physics.md](../nn-physics.md)).
 
 ### Branched surface-state ensembles (opt-in)

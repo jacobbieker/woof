@@ -118,6 +118,22 @@ releases and is kept as upstream wrote it.
   soil moisture 0.098 -> 0.123 (IFS 0.133); FSS (FCI BT <= 235 K, 31 km) 0.133 -> 0.222; lightning FSS (LI, 35 km)
   0.416 -> 0.491. Exact mode is unchanged (init identical variable for variable). An RDA run meant to reproduce
   upstream WOOF-RDA 1.2.4 builds its init with `--forecast-arg=--physics-mode=exact`.
+- `--nn` radiation stand-ins (opt-in):
+  - **Call tap.** `mode = "tap"` with `tap_target = "call"` records the radiation call itself at the
+    substitute seats: the WRF LW+SW call and the hex MPAS `rrtmg_sw`/`rrtmg_lw` slots. It records the
+    stand-in's inputs and every output the scheme produced. The forecast is unchanged.
+  - **New inputs.** The substitute vocabulary gains the effective radii (`re_cloud`, `re_ice`, `re_snow`,
+    in um) and `solcon`.
+  - **Per-incident-flux shortwave.** A shortwave artefact may set `training.sw_scale = "incident"`: it
+    predicts per unit incident flux and the stand-in multiplies by `solcon * coszen`.
+  - **Tool.** `tools/rad_emulator.py` trains, scores against fixed gates, measures forecast drift and checks
+    runners.
+  - **`backend = "auto"`.** Under CUDA without PyTorch it now runs an `mlp-npz` artefact on CuPy instead of
+    failing; the receipt names the runner.
+  - **Results.** The hex RRTMG pair passes every held-out and drift gate. The WRF pair passes the drift gates
+    but fails some held-out gates. The WRF radiation stage is 3.4x faster on CUDA and 8.4x on Metal. No
+    weights ship (docs/nn-physics.md).
+
 - Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,
   ensemble=, hybrid=)` and `woof var --4dvar` with `--ensemble-member` or `--ep-dir` take one ensemble at the
   window's start; the control vector is `[v, alpha]` then the 4D-Var blocks, and the hybrid increment goes
