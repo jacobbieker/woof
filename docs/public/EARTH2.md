@@ -61,6 +61,54 @@ It completed with receipt-checked acquisition reuse in 284.2 seconds at
 6,633 MiB peak device memory above baseline. These two members demonstrate
 the mixed-source workflow; they do not establish ensemble calibration.
 
+### ML members in a hex regional ensemble
+
+The hex regional door takes members of the Earth-2 ML global ensembles next to physics-driven members. Each ML
+member drives the start and the boundaries of one hex physics member:
+
+```sh
+woof hex regional --point 41.5,-75.0 --radius-km 220 --fine-dx-m 3000 --background-km 96 \
+  --cycle 2025-06-15T00 --hours 12 --source earth2-fcn3 \
+  --members n0333-n0334,earth2-aifs-ens:n0333-n0334,gfs --work-dir RUN
+```
+
+- Member words. A generated row's member is its noise id `n<seed>`, the word `woof earth2` and the WRF
+  trajectories use. Member `k` of a row is seed `first_seed + k` of the model row, so `n0333` is member 0 of
+  FCN3 and AIFS-ENS. `ROW:MEMBERS` names members of another generated or ensemble row in the same spec
+  (`earth2-aifs-ens:n0333-n0336`, `gefs:1-4`). Keys carry the model (`fcn3-n0333`, `aifs-ens-n0333`). `all` on
+  a generated row (1,000 seeds) is refused; name a range.
+- One card job per model and cycle. Before any member is prepared, every member and boundary lead of one
+  model and inference cycle is generated in one Earth-2 job into `RUN/earth2/<model>-<cycle>/`. Each member's
+  door then reads its frames from there (`--earth2-input`, verified by SHA-256, member and seed), so no lead
+  runs inference again and no ML job runs beside the physics forecasts. This batching is the default (it was
+  one solo inference per member and lead). Batched and solo output are not promised to be bit-identical: the
+  Earth2Studio 1.0 pin work (E2DA-0) recorded an FCN3 batch-vs-solo drift. On the ML-1 gate case (FCN3,
+  2025-06-14T18 inference cycle, pb, the pinned 0.19 stack), member 0 alone matched member 0 of the two-member
+  batch bit for bit in all 72 fields at every frame (f000-f018).
+- Precomputed batches. `--earth2-input DIR` (repeatable) hands the ensemble, or one region, completed
+  generations made elsewhere: a Mac run reads a batch generated on a CUDA host and opens no card for ML.
+- Starting analysis. An ML member starts from its model's own analysis, the one WRF's members use: IFS for the
+  AIFS rows (`aifs`, `aifs2`, `aifs-ens`, `aifs2-ens`), ERA5 for the others. `--earth2-ic-source NAME` (`era5`,
+  `gfs`, `hrrr`, `ifs`) picks another, for every ML member of the run. A single region keeps its row's declared
+  start unless given the word. On WRF, `woof earth2` now starts the AIFS rows from IFS too (`--ic-source` picks
+  another), and `woof fetch --earth2-ic-source` does the same for generated members.
+- Physics. A row's default physics can differ by source (GFS starts get the aerosol profile). A roster that
+  mixes ML and physics members and names no physics runs every member on the physics a GFS-only ensemble's
+  members get (`convection_permitting`, correct mode, `hrrr-like-aerosol`), and the run log says so. An all-ML
+  roster keeps its row's physics. Name `--forecast-arg=--physics-suite=...` for another. Members whose plans
+  still differ are refused, naming the keys.
+- Licences. CC BY 4.0 (the AIFS rows, GenCast-mini, WeatherNext 2) and the NVIDIA Open Model License (Atlas)
+  run by default. Their attribution is in the row (`license.attribution`), in `ensemble.json` and in the
+  ensemble products receipt. On WRF the run receipts (`earth2-run.json`, `earth2-batch.json`) carry an
+  `attribution` line for these licences. Other non-default rows still need `--accept-licence NAME`, which the
+  regional door now takes and hands to every member.
+- Memory. AIFS-ENS needs more memory than a 48 GB card leaves, so its members on such hosts come from batches
+  made elsewhere (`--earth2-input`).
+- Records. With an ML member, `ensemble.json` gives every member a `parent_family` (`ai` or `physics`) and each
+  ML member an `ml` block (model, noise id, seed, IC source, spinup, inference cycle, licence, attribution).
+  The record gains `weights` (`member-count`, `uncalibrated`) and `attribution`. The family products weigh
+  each family by its share of the members. A roster without ML members is recorded exactly as before.
+
 Fetch the public FCN3 weights with the example below. It reads the model's
 repository from the model authority and passes `token=False` to Hugging Face.
 
@@ -205,6 +253,10 @@ Measured on an RTX A6000 (CUDA 13), cycle 2026-01-15T00:
   the same run started from GFS, the 2 m temperature differed by 1.95 K
   RMS at the start and 1.07 K at 24 h. The surface pressure differed by
   48 Pa and 25 Pa.
+- A 24 h hex global run (`global-120km`, 40,962 cells, MPAS convection-permitting
+  suite) from the analysis completed all 144 steps. Every field in the
+  24 h history was finite: surface pressure 523 to 1046 hPa, 2 m
+  temperature 226 to 311 K.
 
 ### On Metal or another host without CUDA 13
 
@@ -217,10 +269,9 @@ woof fetch --source earth2-healda-v2 --cycle 2026-01-15T00 --hours 0 \
   --out healda --reuse-fetch /path/to/copied/healda
 ```
 
-The receipt records the CUDA host's absolute paths. When a recorded file
-is missing here but the same relative path exists in the copied directory,
-the copy is used. Every byte is still checked against the recorded
-SHA-256, and the reuse record names the directory the copy came from. No
-model runtime or GPU is opened. For hex, place the copy as the
-`generation` directory of the init step. Hex reuses it only when it is
-global (written without `--area`).
+The receipt records the CUDA host's absolute paths. Reuse reads them from
+the copied directory instead, and still checks every byte against the
+recorded SHA-256. No model runtime or GPU is opened. For `woof hex
+global`, copy a global analysis (fetched without `--area`) to
+`WORK_DIR/init/generation` before the run. Hex reuses it from there, and
+refuses a copy that was cropped.

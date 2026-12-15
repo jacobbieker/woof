@@ -1090,10 +1090,27 @@ def _start_table_decode(args, value, status) -> None:
         plan = plan.with_name(Path(value["paths"]["met"]).name + "-decode-plan.json")
         plan.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8")
     argv = [sys.executable, "-m", "woof.hex.regional_door", "--decode-table-source", str(plan),
-            str(_table_decode_workers(args, value))]
+            str(_table_decode_workers(args, value)), *_generation_words(args)]
     _PREFETCHES[str(value["paths"]["met"])] = card_fit.start_stage(argv, name="source-decode" + ("-" + Path(value["paths"]["met"]).name if value.get("split_boundary") else ""),
                                                                    directory=Path(value["paths"]["work"]) / "logs")
     status.note(f"{value['source']['id']} {value['cycle']}: fetch and decode started beside the mesh stage")
+
+
+def _generation_words(args) -> list[str]:
+    """The door's licence and Earth-2 words, spelt for the background half of :func:`_start_table_decode`.
+
+    THE BREAKAGE THIS PREVENTS (B9 gate, pb, 2026-12-14): the background half rebuilt its arguments from the worker
+    count alone, so a generated row's leads ran without the ensemble's ``--earth2-input`` batch: every lead started its
+    own FCN3 job on the card beside the others, some exited 1, and the stage reran every lead itself.  Empty for a
+    run that names none of them, so its command is the command it was."""
+    words: list[str] = []
+    for licence in getattr(args, "accept_licence", None) or ():
+        words.append(f"--accept-licence={licence}")
+    for folder in getattr(args, "earth2_input", None) or ():
+        words.append(f"--earth2-input={Path(folder).expanduser().absolute()}")
+    if getattr(args, "earth2_ic_source", None):
+        words.append(f"--earth2-ic-source={args.earth2_ic_source}")
+    return words
 
 
 def _table_decode_workers(args, value) -> int:
@@ -1113,15 +1130,25 @@ def _decode_table_source(argv: list[str]) -> int:
     :func:`_start_table_decode`, the stage's own function on the plan the door wrote."""
     from types import SimpleNamespace
 
-    plan, workers = argv
-    value = json.loads(Path(plan).read_text(encoding="utf-8"))
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="woof.hex.regional_door --decode-table-source")
+    parser.add_argument("plan")
+    parser.add_argument("workers", type=int)
+    parser.add_argument("--accept-licence", action="append", default=[])
+    parser.add_argument("--earth2-input", action="append", default=[])
+    parser.add_argument("--earth2-ic-source", default=None)
+    words = parser.parse_args(argv)
+    value = json.loads(Path(words.plan).read_text(encoding="utf-8"))
 
     class Notes:
         @staticmethod
         def note(text: str) -> None:
             print(text, flush=True)
 
-    _stage_intermediate_from_table(SimpleNamespace(workers=int(workers)), value, Notes)
+    _stage_intermediate_from_table(SimpleNamespace(workers=words.workers, accept_licence=words.accept_licence,
+                                                   earth2_input=words.earth2_input,
+                                                   earth2_ic_source=words.earth2_ic_source), value, Notes)
     return 0
 
 
@@ -1409,14 +1436,31 @@ def _stage_intermediate_from_table(args, value, status) -> dict[str, Any]:
             argv += ["--coverage", row["coverage"]]
         if value["source"]["id"] in (value.get("member_rows") or ()):
             argv += ["--member", str(value["member"])]
+        # A generated (Earth-2) row: the licences the door was given, and the completed generations its leads are
+        # taken from (an ensemble's one card job per model and cycle, or a batch made on another host).  Neither word
+        # is written for a run that names neither, so its command is the command it was.
+        for licence in getattr(args, "accept_licence", None) or ():
+            argv += ["--accept-licence", str(licence)]
+        if row.get("generation"):
+            for folder in getattr(args, "earth2_input", None) or ():
+                argv += ["--earth2-input", str(Path(folder).expanduser().absolute())]
+            if getattr(args, "earth2_ic_source", None):
+                argv += ["--earth2-ic-source", str(args.earth2_ic_source)]
         # Only the initial hour needs a cold land donor. Boundary hours are meteorology,
         # not new cold starts; the analysis-only donor cannot be attached to those leads. A split boundary series
         # (its own met directory) holds no start at all, so none of its hours takes the donor.
         if lead != first or value.get("boundary_series"):
             argv += ["--soil-remap", "off"]
+        # An earlier attempt at this lead (the fetch started beside the mesh stage, then this stage's own) may have
+        # left its intermediate; a mapped composition refuses to overwrite one, so the retry would fail on it (B9 gate,
+        # 2026-12-14).  The attempt rewrites the lead whole.
+        for stale in out.glob("MET:*"):
+            stale.unlink()
         with (out / "init-source.log").open("w", encoding="utf-8") as handle:
             code = subprocess.run(argv, stdout=handle, stderr=subprocess.STDOUT).returncode
-        made = sorted(out.glob("MET:*"))
+        # the intermediate itself, not the receipt a mapped composition (Earth-2, ERA5 NetCDF) writes beside it
+        # (MET:<date>.receipt.json), which counted as a second intermediate and refused every generated lead (B9)
+        made = sorted(path for path in out.glob("MET:*") if not path.name.endswith(".receipt.json"))
         if code != 0 or len(made) != 1:
             raise RegionalRefusal(f"init-source for lead {lead} h exited {code} with {len(made)} intermediates; "
                                   f"see {out / 'init-source.log'}")
@@ -2373,6 +2417,15 @@ def _start_receipt(value) -> dict[str, Any]:
 
 
 def run_regional(args: argparse.Namespace) -> int:
+    """The door: one region, or a regional ensemble with --members.  ``--accept-licence`` holds for everything the run
+    resolves (woof.earth2_licensing.licence_scope), the members' own doors included."""
+    from woof.earth2_licensing import accepted_licences, licence_scope
+
+    with licence_scope((*accepted_licences(), *(getattr(args, "accept_licence", None) or ()))):
+        return _run_regional(args)
+
+
+def _run_regional(args: argparse.Namespace) -> int:
     from .run_status import StatusWriter, utc_now
 
     from .regional_ensemble import ensemble_requested, run_regional_ensemble
@@ -2575,6 +2628,17 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
                              "row such as gfs, which drives the region from its own later leads; "
                              "`woof hex sources` lists them")
     parser.add_argument("--source-parameters", help="table-declared KEY=VALUE selectors")
+    parser.add_argument("--accept-licence", action="append", default=[], metavar="LICENCE",
+                        help="research-only model opt-in naming each exact code/weight licence (a generated Earth-2 "
+                             "row whose weights are not enabled by default); repeatable, handed to every member")
+    parser.add_argument("--earth2-input", type=Path, action="append", default=[], metavar="DIR",
+                        help="a generated (Earth-2) source: completed generation folders (earth2-run.json, e.g. a "
+                             "batch made on a CUDA host) its start and boundary leads are taken from, verified, "
+                             "instead of running inference; repeatable")
+    parser.add_argument("--earth2-ic-source", default=None, metavar="NAME",
+                        help="a generated (Earth-2) source: the analysis the model starts from (era5, gfs, hrrr, ifs). "
+                             "A single region keeps the row's declared one; ML members of a regional ensemble start "
+                             "from the model's own (IFS for the AIFS rows, as WRF's do)")
     from woof.storm_merge import add_arguments
     add_arguments(parser)
     parser.add_argument("--lead-hours", type=int, default=0, metavar="L",

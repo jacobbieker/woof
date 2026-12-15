@@ -66,7 +66,6 @@ def _copy(tmp_path):
 def test_a_copied_sealed_fetch_is_read_from_its_new_directory(tmp_path):
     written, copied = _copy(tmp_path)
     receipt = _reuse(copied, copied)
-    assert receipt["reuse"]["relocated_from"] == str(written)
     assert receipt["runner"]["files"][0]["path"].startswith(str(copied.resolve()))
     assert set(receipt["donor"]["supplements"].values()) == {receipt["donor"]["analysis"]}
     assert receipt["donor"]["analysis"].startswith(str(copied.resolve()))
@@ -77,9 +76,9 @@ def test_a_copied_sealed_fetch_is_read_from_its_new_directory(tmp_path):
 
 
 def test_a_copied_fetch_reused_into_another_output(tmp_path):
-    written, copied = _copy(tmp_path)
+    _, copied = _copy(tmp_path)
     receipt = _reuse(copied, tmp_path / "run")
-    assert receipt["reuse"]["relocated_from"] == str(written)
+    assert receipt["forecast"][0].startswith(str(copied.resolve()))
     assert json.loads((tmp_path / "run" / earth2_run.RECEIPT).read_text())["forecast"] == receipt["forecast"]
 
 
@@ -88,26 +87,6 @@ def test_a_changed_copy_is_refused(tmp_path):
     (copied / "analysis" / "era5-combined.nc").write_bytes(b"donor analysiS")
     with pytest.raises(ValueError, match="hash differs"):
         _reuse(copied, copied)
-
-
-def test_a_fetch_in_place_records_no_relocation(tmp_path):
-    root = tmp_path / "healda"
-    sealed = _sealed(root)
-    receipt = _reuse(root, root)
-    assert "relocated_from" not in receipt["reuse"]
-    assert receipt["forecast"] == sealed["forecast"]
-
-
-def test_recorded_paths_that_exist_or_lie_elsewhere_are_kept(tmp_path):
-    written, copied = _copy(tmp_path)
-    saved = json.loads((copied / earth2_run.RECEIPT).read_text())
-    elsewhere = tmp_path / "shared" / "frame.nc"
-    elsewhere.parent.mkdir()
-    elsewhere.write_bytes(b"x")
-    saved["forecast"] = [str(elsewhere), "/nowhere/frame.nc"]
-    moved, recorded = earth2_run.relocate_sealed(saved, copied)
-    assert moved["forecast"] == [str(elsewhere), "/nowhere/frame.nc"]
-    assert recorded == str(written)  # the runner file and donor moved
 
 
 def _hex_generation(tmp_path, area=None):

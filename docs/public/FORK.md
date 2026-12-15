@@ -38,6 +38,7 @@ specifics here.
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
   - [Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request](#noah-mp-follows-wrf-471s-submodule-e5c0859-at-the-users-request)
   - [MPAS-Ocean, MPAS-Seaice and MALI land ice](#mpas-ocean-mpas-seaice-and-mali-land-ice)
+  - [Hex atmosphere + MPAS-Ocean (X1, experimental, opt-in)](#hex-atmosphere--mpas-ocean-x1-experimental-opt-in)
 - [Terrain, buildings and LES](#terrain-buildings-and-les)
   - [Terrain: GEM-15 (experimental)](#terrain-gem-15-experimental)
   - [Building morphology (opt-in input)](#building-morphology-opt-in-input)
@@ -59,6 +60,7 @@ specifics here.
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
+  - [ML ensemble members (opt-in)](#ml-ensemble-members-opt-in)
   - [Earth-2 models on Earth2Studio 1.0](#earth-2-models-on-earth2studio-10)
   - [HealDA v2 observation-only analysis (opt-in source)](#healda-v2-observation-only-analysis-opt-in-source)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
@@ -163,8 +165,27 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   sphere with upstream's distance gates read as great-circle degrees,
   and `observations.qc_limits` lets the surface temperature check reach
   a polar winter (180 K; upstream's 230 K stays the default). Every
-  other area keeps upstream's planar locator, word for word; a global
-  area is refused by name (the global 4D-Var is its own driver). The 4dvar engine
+  other area keeps upstream's planar locator, word for word. A global
+  area runs the global 4D-Var on one device: `woof rda run --engine
+  4dvar --area global --start T0 --out-dir D` takes the mesh and its
+  init from a `woof hex global ... --stage init` work directory
+  (`--hex-work-dir`, or `--grid-nc` with `--init-nc`; the init must be
+  valid at T0) and GDAS observations from `--raw-dir` (prepbufr and
+  GPS-RO BUFR, ingested over T0 +- 3 h) or `--obs-dir` (the ingested
+  `global_*.npz`), and runs `native_15km_8gpu_4dvar --gpus <--gpu>` as a
+  subprocess (30 min window, dt 6 s per km of spacing up to 300 s, 6
+  L-BFGS iterations; `--window-minutes`, `--dt-s`, `--max-iters`). There
+  is no forecast leg. Before the launch it estimates the device memory
+  of the window (the GFS v17 window estimator's growth, scaled to the
+  measured 120 km run on that backend) and refuses by name, with the
+  cells, the GiB needed and the GiB available, when it does not fit (the 15 km
+  mesh fits no single device).
+  It writes `global_cycle_receipt.json` (area, mesh, observations in
+  the window and assimilated, J and Jo reduction, device, wall, peak
+  memory of the driver process), and `woof rda coverage --area global`
+  says what the run needs and the memory per mesh. A window without any
+  observation, an init from another time, the regional engine's flags
+  and the fast engine are refused by name. The 4dvar engine
   also starts from the fork's global backgrounds (`--background ifs`,
   `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
   them: `4dvar_europe_ifs_2026-12-13.yaml` and
@@ -1498,6 +1519,17 @@ shipped words at 64 levels), and a deeper mesh prepends a 256 define.
 Past 256 is refused by name. A 200-level resampling of the PI reference
 sounding gives the reference PI to within 0.4 m/s.
 
+### Pieced tape for the compiled hex reverse
+
+A taped rule's reverse launch whose Wengert tape (threads x node budget) does not fit one allocation runs in pieces
+of whole thread blocks. On Metal it pieces past the MLX 2**31-element per-array limit or 80 % of the free working
+set; on CUDA it pieces when the tape allocation fails. `WOOF_AD_HEX_TAPE_PIECE_GB` caps a piece. A tape that fits
+stays one piece on the kernel text as generated, so default results do not change. With the deterministic scatter
+the pieced gradients are word for word the unpieced ones: the scatter streams the unpieced launch's chunks across
+the pieces. That held on the x1.40962 start, whole step with every rule taped, binary32 and binary64, on CUDA (A6000)
+and Metal. On Metal the two gather tests that grew a 19.8 GB tape now pass. Design, measurements and limits:
+`components/hex/docs/differentiable/COMPILED-REVERSE.md` ("The pieced tape").
+
 ### Late nests from a streamed parent
 
 A nest that starts mid-run from its
@@ -2213,6 +2245,80 @@ shortwave)
 and the coupler pieces other than the ocean merge and the ocean's import and export are not ported. A few RKIND 8 cases need the LGPL libm
 opt-in below. These are ported pieces and steps, not coupled forecasts.
 Plan: [docs/mpas-coupled-roadmap.md](../mpas-coupled-roadmap.md).
+
+### Hex atmosphere + MPAS-Ocean (X1, experimental, opt-in)
+
+`--ocean-mode mpas-ocean`. MPAS-Ocean v8.4.2 runs under E3SM v3.2.0's
+coupler on the hex atmosphere's own MPAS mesh. The mesh is culled to the
+atmosphere's ice-free connected ocean by a word-for-word port of
+mpas_tools' `MpasCellCuller.x`. The two models couple through E3SM's spine
+(RASM_OPTION1 phases) with a copy mapper and the atmosphere's own
+surface-layer fluxes (flux path B).
+
+One command builds the ocean, its mesh, its cell map and its init:
+`python -m woof.hex.mpas_ocean.global_init_v842 --atm-grid --atm-init --out-dir`.
+The init comes from ETOPO 2022 and HYCOM GOFS 3.1
+(`tools/fetch_mpas_ocean_init_data.py`).
+
+Every coupling window is booked: the exchange word for word; heat, volume
+and salt through fixed-order double-double sums, identical on CUDA, Metal
+and the host; and E3SM's `seq_diag_mct` budget tables, also word for word
+and ported to the device.
+
+- **Conservation gate.** A window passes when the exchange is exact (word
+  for word, copy mapper), heat and volume are within 1e-12 of the window's
+  change **or** within 1e-15 of the content, and salt is within 1e-12 of
+  the content. Both numbers are kept in every window's record. The ocean
+  state is r8 and a one-hour window's heat change is about 1e-6 of the
+  column content, so r8 rounding alone exceeds 1e-12 of the change; the
+  content criterion is what heat passes on.
+- **Ian 2022, 5 days on x1.40962 (H1, 120 one-hour windows, CUDA).** All
+  120 windows pass.
+
+  | Quantity | Max | Median |
+  |---|---|---|
+  | Heat, relative to change | 5.24e-10 | 4.84e-12 |
+  | Heat, relative to content | 7.48e-18 | 6.52e-18 |
+  | Volume, relative to change | 9.80e-13 | 7.55e-14 |
+  | Volume, relative to content | 2.07e-21 | - |
+  | Salt, relative to content | 1.23e-17 | - |
+
+- **Cold wake.** The gate "the cold wake exists" is met: significant
+  cooling, beyond 3 standard errors, along the model storm's track.
+  On-track minus off-track delta SST is -0.24 +/- 0.063 K (3.9 se); right
+  of track -0.63 K, left of track -0.46 K; minimum -1.59 K; 56 cells
+  cooled by 1 K or more. A threshold of -0.25 K, set before the run,
+  missed by 0.01 K. Along Ian's NHC best track the difference is
+  -0.13 +/- 0.06 K, because the 120 km model storm only reaches 995-997
+  hPa and drifts southwest after 27 Sep instead of entering the Gulf. The
+  ocean started from rest; a rerun from HYCOM analysis currents is a
+  follow-up. The slab-ocean H0 comparison gives -0.21 K along its own
+  track.
+- **Exchange and areas.** The exchange is word-exact on the ocean's cell areas through the copy mapper. The
+  atmosphere and ocean cell areas are checked to agree to 1e-6 (the `rtol` of `CopyMapper.check_areas`), so
+  cross-component area consistency is at that level, not 1e-12. A book that compared no exchange fields, or not
+  every one, fails the gate; so does a zero content with a nonzero error.
+- **Reproducibility.** Corrected-mode sphere runs use each backend's platform asin, so they are not
+  word-reproducible across CUDA, Metal and host. Under the opt-in (`WOOF_GLIBC239_LIBM64=1`) they are.
+- **Opt-in.** Uncoupled runs are byte-identical to main (all 482
+  variables, x1.40962, 1 h).
+- Limits: no sea ice yet (iced cells stay the atmosphere's; X3). Runoff
+  and snow are not exported. Multi-rank and moving-mesh restarts are
+  refused.
+- **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
+  and so this door, runs in the default corrected mode without
+  `WOOF_GLIBC239_LIBM64=1`: correctly rounded sin/cos plus the platform's
+  asin, within rounding of the native words, not word-exact. Measured on
+  a 642-cell sphere after 10 steps, max|corrected - glibc|/max|glibc|:
+  the mesh fit `derivTwo` 9.9e-12 (CUDA), 6.7e-15 (Metal), 1.5e-12 (host),
+  where the least-squares fit amplifies the asin difference; the velocity
+  reconstruction about 1 ulp; the prognostic fields bitwise equal.
+  Exact mode (word-exact parity with native v8.4.2) still needs the
+  LGPL opt-in and is refused by name without it. This changes no
+  existing default result: those runs were refused before.
+- Data: ETOPO 2022 is NOAA NCEI, doi:10.25921/fd45-gt74 (public domain).
+  HYCOM GOFS 3.1 is from the HYCOM consortium, who ask for credit. Both
+  are downloaded to a cache outside the repository and never committed.
 
 ## Terrain, buildings and LES
 
@@ -2972,6 +3078,29 @@ under-dispersive while the perturbations grow. Single-domain,
 shared-source surface-state ensembles only
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 
+### ML ensemble members (opt-in)
+
+Members of Earth-2 ML global ensembles (FCN3, AIFS-ENS and the other
+generated rows) drive the start and boundaries of regional physics
+members, next to GEFS- or GFS-driven ones. On WRF through `[ensemble]
+trajectories` and `woof earth2 --mix`; on hex through
+`woof hex regional --members n0333-n0334,earth2-aifs-ens:n0333,gfs`, with
+one ML job per model and cycle, precomputed batches (`--earth2-input`, so
+Metal can run from a batch made on a CUDA card) and the noise ids WRF
+uses (hex member k is WRF `n<333+k>`). Weights under CC BY 4.0 (the AIFS
+rows, GenCast-mini, WeatherNext 2) or the NVIDIA Open Model License
+(Atlas) run by default with attribution, which the rows, the ensemble
+record, the product receipt and the WRF run receipts carry; other
+restricted weights need `--accept-licence`. ML members start from their
+model's own analysis, as on WRF: IFS for the AIFS rows, ERA5 for the
+others (`--earth2-ic-source` on hex, `--ic-source` on `woof earth2`,
+`--earth2-ic-source` on `woof fetch` choose another). Mixed rosters are
+weighed by member count and labelled uncalibrated. One that names no
+physics runs every member on the GFS ensemble's physics
+(`convection_permitting`, `hrrr-like-aerosol`) and logs it. AIFS-ENS does
+not fit a 48 GB card, so there it comes from batches made elsewhere
+([docs/public/EARTH2.md](EARTH2.md#ml-members-in-a-hex-regional-ensemble)).
+
 ### Earth-2 models on Earth2Studio 1.0
 
 The managed Earth2Studio environment behind `woof earth2` and the
@@ -2998,9 +3127,8 @@ another source. It needs a CUDA 13 driver and about 40 GiB of free GPU
 memory. Weights are OpenMDW-1.1 and the code is Apache-2.0. No default
 changes: the analysis is used only when the source is named
 ([docs/public/EARTH2.md](EARTH2.md#healda-v2-observation-only-analysis)).
-A Metal host uses an analysis made on a CUDA host. A fetch directory
-copied from that host is reused from its new location, with every byte
-checked against the recorded hashes
+A Metal host uses an analysis made on a CUDA host, copied with its fetch
+directory; every byte is checked against the recorded hashes
 ([docs/public/EARTH2.md](EARTH2.md#on-metal-or-another-host-without-cuda-13)).
 
 ## Data sources, products and tooling
@@ -3320,6 +3448,9 @@ carry none of the following. Each is off until selected:
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.
+- X1's ocean init uses ETOPO 2022 (NOAA NCEI, doi:10.25921/fd45-gt74, public
+  domain) and HYCOM GOFS 3.1 (credit the HYCOM consortium); both are fetched
+  to a cache, never shipped.
 - Building footprints from Overture, Microsoft and OSM are ODbL-1.0; a
   derived buildings file must carry their attribution.
 

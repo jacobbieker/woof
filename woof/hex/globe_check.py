@@ -48,6 +48,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .cpu_budget import affinity_cpus as _affinity_cpus  # os.sched_getaffinity is Linux-only (Metal runs on macOS)
 from . import store_record as sr
 
 CHECK_SCHEMA = "gpuwm-hex.globe-check/v1"
@@ -369,7 +370,7 @@ def check_folder(folder: Path, *, hours: str | None = None, profile: str | None 
         if row.get("default_layer") and layer != row["default_layer"]:
             problems.append(f"profile {profile}: the run opens on {layer}, the profile on {row['default_layer']}")
     # Every plane-hour decoded, side by side over the cores.
-    workers = max(1, min(int(workers or len(os.sched_getaffinity(0))), 32, len(jobs) or 1))
+    workers = max(1, min(int(workers or _affinity_cpus()), 32, len(jobs) or 1))
     if workers > 1 and len(jobs) > 8:
         with ProcessPoolExecutor(max_workers=workers) as pool:
             rows = list(pool.map(_decode_job, jobs, chunksize=4))

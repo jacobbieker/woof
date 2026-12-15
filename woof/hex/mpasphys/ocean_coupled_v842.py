@@ -88,8 +88,20 @@ def extract_mpas_step_fluxes(
     ocean_frac=None,
     threshold: float = 0.02,
     routed_runoff=None,
+    e3sm: bool = False,
 ) -> dict:
-    """Compute every atmosphere-to-ocean/ice flux increment over one MPAS-physics step (SI units, float64)."""
+    """Compute every atmosphere-to-ocean/ice flux increment over one MPAS-physics step (SI units, float64).
+
+    ``e3sm`` (opt-in, ``--ocean-mode mpas-ocean``'s flux path B; off, the result is unchanged): the result
+    also carries ``"e3sm"``, the step's surface fluxes per cell as E3SM's coupler names them and with its
+    signs (positive down into the ocean), each integrated over the step (W m-2 s, N m-2 s, kg m-2) and not
+    weighted by any fraction: ``Faxa_swnet`` (``gsw``, the absorbed shortwave), ``Faxa_lwdn`` (``glw``),
+    ``Faox_lwup`` (``-(sfc_emiss * SIGMA * skintemp^4 + (1 - sfc_emiss) * glw)``, the emitted and reflected
+    longwave, so ``Faxa_lwdn + Faox_lwup`` is the net longwave above), ``Faox_sen`` (``-hfx``),
+    ``Faox_lat`` (``-lh``), ``Faox_evap`` (``-qfx``), ``Faxa_rainc`` (``raincv``), ``Faxa_rainl``
+    (``rainncv``), ``Faox_taux``/``Faox_tauy`` (the stress above) and the states ``Sa_pslv`` (``psfc``),
+    ``Sa_tbot`` (``t2m``), ``Sa_u``/``Sa_v`` (the lowest-level wind) and ``Sa_dens`` (the air density
+    above), each times the step."""
     dt = float(dt)
     flat = lambda x: xp.asarray(x, dtype=xp.float64).reshape(-1)  # noqa: E731
     owned_b = xp.asarray(owned, dtype=bool).reshape(-1)
@@ -143,7 +155,22 @@ def extract_mpas_step_fluxes(
     heat_gross = open_frac * (xp.abs(q_sw) + xp.abs(lw_net) + xp.abs(hfx) + xp.abs(lh)) * dt
     water_gross = open_frac * (xp.abs(rain) + xp.abs(evap * dt)) + xp.abs(runoff_inc)
 
-    return {
+    parts = {}
+    if e3sm:
+        zero = xp.zeros_like(t2m)
+        # products, not a power: IEEE multiplication is the same word on every backend, a pow may not be
+        tsk2 = tsk * tsk
+        parts = {"e3sm": {
+            "Faxa_swnet": q_sw * dt, "Faxa_lwdn": glw * dt,
+            "Faox_lwup": -(emiss * SIGMA * (tsk2 * tsk2) + (1.0 - emiss) * glw) * dt,
+            "Faox_sen": -hfx * dt, "Faox_lat": -lh * dt, "Faox_evap": -evap * dt,
+            "Faxa_rainc": zero + (xp.maximum(flat(dp["raincv"]), 0.0) if dp.get("raincv") is not None else 0.0),
+            "Faxa_rainl": zero + (xp.maximum(flat(dp["rainncv"]), 0.0) if dp.get("rainncv") is not None else 0.0),
+            "Faox_taux": taux * dt, "Faox_tauy": tauy * dt,
+            "Sa_pslv": p_sfc * dt, "Sa_tbot": t2m * dt, "Sa_u": u_a * dt, "Sa_v": v_a * dt, "Sa_dens": rho_a * dt,
+        }}
+
+    return {**parts,
         "acc_q_sw": open_frac * q_sw * dt,
         "acc_q_ns": open_frac * q_ns * dt,
         "acc_taux": open_frac * taux * dt,
