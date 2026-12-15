@@ -862,6 +862,29 @@ def coupled_keep_mask(*, cells_on_cell, n_edges_on_cell, landmask, xice) -> np.n
     return np.asarray(keep, dtype=bool) & ~iced
 
 
+def runoff_variables(*, mesh: dict, cell_to_old, landmask, init_path, sphere_radius: float,
+                     grid_radius: float) -> dict:
+    """The coupled ocean's land-runoff map (:func:`woof.hex.coupled.runoff_map.variables`): each atmosphere land
+    cell to its nearest ocean cell, with the land cells' areas in the ocean's units, scaled as
+    :func:`build_init_file` scales the grid (:func:`scale_mesh`'s arithmetic on the same words), checked against
+    the built init's own ``areaCell`` word for word on the ocean cells."""
+    from woof.hex.coupled import runoff_map
+
+    from . import stream_io_v842
+    area = np.asarray(mesh["areaCell"], dtype=np.float64).reshape(-1)
+    if grid_radius < 1.0e3:
+        factor = sphere_radius / grid_radius
+        area = area * factor * factor
+    built, _, _ = stream_io_v842.read_mesh_file(init_path, ("areaCell",))
+    ocean_area = np.asarray(built["areaCell"], dtype=np.float64).reshape(-1)
+    cells = np.asarray(cell_to_old, dtype=np.int64).reshape(-1)
+    if not np.array_equal(area[cells], ocean_area[: cells.size]):
+        _refuse("atm_grid", "areaCell", "the land cells' areas could not be put in the ocean's units word for word "
+                "(the ocean's areaCell is not the grid's, scaled)", "the grid the ocean was culled from")
+    return runoff_map.variables(cells_on_cell=mesh["cellsOnCell"], n_edges_on_cell=mesh["nEdgesOnCell"],
+                                landmask=landmask, ocean_cells=cells, source_area=area)
+
+
 def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, analysis: Analysis,
                         start_time: str | None = None, options: InitOptions | None = None,
                         name: str | None = None) -> dict:
@@ -873,6 +896,7 @@ def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, 
     carries its own copy mapper. ``start_time`` defaults to the atmosphere init's ``xtime``. Writes
     ``<name>.ocean_mesh.nc``, ``<name>.ocean.init.nc`` and ``cellMapBackward.txt`` in ``out_dir``; returns
     the build's report with the paths and the cull's counts."""
+    from woof.hex.coupled import runoff_map
     from woof.hex.coupled.hex_atmosphere import CELL_MAP_ATTRIBUTE, CELL_MAP_VARIABLE
 
     from . import cull_v842, stream_io_v842
@@ -906,10 +930,15 @@ def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, 
     if shallow:
         _refuse("atm_init", str(atm_init), f"{shallow} ocean cells came out one level deep (v8.4.2's advection "
                 "refuses maxLevelCell = 1)", "a keep mask whose every cell has an ocean neighbour")
+    routing = runoff_variables(mesh=mesh, cell_to_old=culled.cell_to_old, landmask=landmask, init_path=init_path,
+                               sphere_radius=float(report["sphere_radius"]), grid_radius=float(
+                                   attributes.get("sphere_radius", 0.0) or 0.0))
     stream_io_v842.append_variables(init_path, {CELL_MAP_VARIABLE: (
         ("nCells",), culled.cell_to_old.astype(np.int32),
         {"long_name": "the atmosphere mesh's cell (0-based) under each ocean cell (cellMapBackward)",
-         "atmosphere_grid": Path(atm_grid).name})}, {CELL_MAP_ATTRIBUTE: np.int32(n_atm)})
+         "atmosphere_grid": Path(atm_grid).name}), **routing}, {CELL_MAP_ATTRIBUTE: np.int32(n_atm)})
+    report.update(runoff_sources=int(routing[runoff_map.SOURCE_VARIABLE][1].size) if routing else 0,
+                  runoff_targets=int(np.unique(routing[runoff_map.TARGET_VARIABLE][1]).size) if routing else 0)
     report.update(mesh=str(mesh_path), init=str(init_path), atmosphere_cells=n_atm,
                   ocean_cells=int(culled.cell_to_old.size), connected_water_cells=int(water.sum()),
                   dropped_for_sea_ice=int((water & ~keep).sum()), start_time=start_time)

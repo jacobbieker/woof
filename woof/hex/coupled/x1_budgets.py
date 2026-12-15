@@ -16,7 +16,9 @@ the host). Each coupling window is held to:
   shortwave that leaves below the bottom (``other_heat``, minus), both from
   :meth:`.hybrid_ocean.HybridOcean.track_heat_terms`;
 - volume: the change of ``sum(A h)`` equals the imported water over
-  ``rho_sw``; salt: ``sum(A S h)`` does not change (relative to the content).
+  ``rho_sw``; salt: ``sum(A S h)`` does not change (relative to the content);
+- the routed land runoff (X3-b, :mod:`.runoff_map`): what the land sent equals
+  what x2o's ``Foxx_rofl`` gave the ocean, within :data:`TOLERANCE`.
 
 The gate (:func:`check`): heat and volume within :data:`TOLERANCE` (1e-12)
 relative to the window's change, salt within 1e-12 relative to the content.
@@ -47,7 +49,8 @@ X2A_FIELDS = ("Faxx_lwup", "Faxx_lat", "Faxx_sen", "Faxx_evap", "Faoo_h2otemp")
 IMPORTED = (("shortWaveHeatFlux", "Foxx_swnet"), ("latentHeatFlux", "Foxx_lat"), ("sensibleHeatFlux", "Foxx_sen"),
             ("longWaveHeatFluxUp", "Foxx_lwup"), ("longWaveHeatFluxDown", "Faxa_lwdn"),
             ("evaporationFlux", "Foxx_evap"), ("rainFlux", "Faxa_rain"), ("windStressZonal", "Foxx_taux"),
-            ("windStressMeridional", "Foxx_tauy"), ("atmosphericPressure", "Sa_pslv"))
+            ("windStressMeridional", "Foxx_tauy"), ("atmosphericPressure", "Sa_pslv"), ("snowFlux", "Faxa_snow"),
+            ("riverRunoffFlux", "Foxx_rofl"))
 
 
 def _geometry(ocean):
@@ -87,10 +90,13 @@ def forcing_mismatches(x2o, lists: dict, ocean) -> dict:
     return bad
 
 
-def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start: dict, window_s: float) -> dict:
+def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start: dict, window_s: float,
+                 runoff=None) -> dict:
     """One window's books (plain numbers, JSON-ready). ``atm_export``: x2o field name -> the atmosphere's
     window mean on its own cells; ``atm_cells``: the copy mapper's ocean -> atmosphere cells; ``start``:
-    :func:`window_state` at the window's start (the ocean must track its heat terms)."""
+    :func:`window_state` at the window's start (the ocean must track its heat terms); ``runoff``: the routed
+    land runoff, ``(kg/m2 per source over the window, the sources' areas)`` (:mod:`.runoff_map`), or None:
+    what left the land against what x2o's ``Foxx_rofl`` gave the ocean (``runoff_rel``)."""
     import cupy as cp
     from woof.hex.mpas_ocean.tend_tracer_v842 import CP_SW
     n, area, mlc = _geometry(ocean)
@@ -111,7 +117,14 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
         rho_sw=rho, cp_sw=float(CP_SW)))
     water_heat = sd.area_integral(ocean.water_heat, area)
     bottom_heat = sd.area_integral(ocean.bottom_heat, area)
-    return {
+    routed = {}
+    if runoff is not None:
+        land_runoff, source_area = runoff
+        land = sd.area_integral(land_runoff, source_area)
+        rofl = x2o[:, list(lists["x2o"]).index("Foxx_rofl")] * float(window_s)
+        sea = sd.area_integral(rofl, area)
+        routed = {"runoff_land_kg": land, "runoff_ocean_kg": sea, "runoff_rel": sd.relative_error(land, sea)}
+    return {**routed,
         "exchange_exact": bool(exchange.exact and not forcing and not exchange.missing()),
         "exchange_words_differ": {k: v for k, v in exchange.words_differ.items() if v},
         "exchange_rel": max(exchange.rel.values(), default=0.0), "forcing_mismatches": forcing,
@@ -138,6 +151,9 @@ def gate(book: dict, *, tolerance: float = TOLERANCE, content_tolerance: float =
     if compared != sorted(sd.EXCHANGE_FIELDS):
         raise AssertionError(f"mpas-ocean books: the exchange compared {compared}, not the expected "
                              f"{sorted(sd.EXCHANGE_FIELDS)}")
+    if "runoff_rel" in book and not abs(book["runoff_rel"]) <= tolerance:
+        raise AssertionError(f"mpas-ocean books: the routed runoff the ocean received is off by "
+                             f"{book['runoff_rel']:.3e} of what the land sent (bound {tolerance:g})")
     if not abs(book["salt_rel_content"]) <= tolerance:
         raise AssertionError(f"mpas-ocean books: salt moved {book['salt_rel_content']:.3e} of its content "
                              f"(bound {tolerance:g})")
