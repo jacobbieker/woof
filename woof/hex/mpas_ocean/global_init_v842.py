@@ -872,6 +872,9 @@ def runoff_variables(*, mesh: dict, cell_to_old, landmask, init_path, sphere_rad
 
     from . import stream_io_v842
     area = np.asarray(mesh["areaCell"], dtype=np.float64).reshape(-1)
+    if not grid_radius > 0.0:
+        raise ValueError(f"the atmosphere grid's sphere_radius is {grid_radius!r}: the runoff map cannot scale "
+                         "its land areas (the grid file must carry sphere_radius)")
     if grid_radius < 1.0e3:
         factor = sphere_radius / grid_radius
         area = area * factor * factor

@@ -128,13 +128,16 @@ class Router:
         self.n_targets = int(np.unique(tgt).size)
 
     def accumulated(self, dp: dict, n: int):
-        """The atmosphere's accumulated runoff (kg/m2, float64) on the sources, from ``diag_physics``."""
+        """The atmosphere's accumulated runoff (kg/m2, float64) on the sources, from ``diag_physics``; a word
+        that is not finite or is a fill (``|x| >= 1e12``) is read as 0, as the ArWen coupling's ``_clean_flux``
+        reads it, so one bad cell cannot poison every later window."""
         import cupy as cp
         total = cp.zeros(self.n_sources, dtype=np.float64)
         for name in RUNOFF_FIELDS:
             field = dp.get(name)
             if field is not None:
-                total = total + cp.asarray(field[:n], dtype=np.float64)[self.sources]
+                v = cp.asarray(field[:n], dtype=np.float64)[self.sources]
+                total = total + cp.where(cp.isfinite(v) & (cp.abs(v) < 1.0e12), v, 0.0)
         return total
 
     def route(self, runoff, window_s: float):
