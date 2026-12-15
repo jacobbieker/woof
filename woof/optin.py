@@ -20,6 +20,9 @@ opt-in          environment variable        licence
                                             commercial use by request)
 ``gsi_lightning`` ``WOOF_ENABLE_GSI_LIGHTNING=1`` LGPL-3.0 (NOAA-EMC GSI's
                                             ``gsdcloud`` lightning proxy)
+``bump``        ``WOOF_ENABLE_BUMP=1``      CeCILL-C (file-level copyleft;
+                                            SABER's BUMP NICAS and vertical
+                                            balance readers)
 ==============  ==========================  ==================================
 
 ``WOOF_OPTIONAL_ROOT`` points at another ``optional/`` directory (an install
@@ -51,6 +54,9 @@ OPT_INS = {
     "gsi_lightning": ("WOOF_ENABLE_GSI_LIGHTNING", "woof_gsi_lightning",
                       "the GNU LGPL v3.0 (NOAA-EMC GSI's gsdcloud), which the "
                       "default build and the wheels do not carry"),
+    "bump": ("WOOF_ENABLE_BUMP", "woof_bump",
+             "the CeCILL-C licence of SABER's BUMP sources (a file-level copyleft), "
+             "which the default build and the wheels do not carry"),
 }
 
 

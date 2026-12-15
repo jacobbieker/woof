@@ -1074,12 +1074,16 @@ def _load_model(path):
 def _replay(path, dims, attributes, variables, data) -> "_OutStream":
     """A stream on ``path`` holding the model's words, open for more records."""
     stream = _start(path, dims, list(attributes.items()), variables)
-    unlimited = [size for _, size, flag in dims if flag]
-    for t in range(max(unlimited) if unlimited else 0):
-        stream.write({name: (data[name][t] if stream.record[name] else data[name]) for name in stream.varids})
-    if not unlimited:
+    try:
+        unlimited = [size for _, size, flag in dims if flag]
+        for t in range(max(unlimited) if unlimited else 0):
+            stream.write({name: (data[name][t] if stream.record[name] else data[name]) for name in stream.varids})
         for name in stream.varids:
-            stream.put_fixed(name, data[name])
+            if not stream.record[name]:
+                stream.put_fixed(name, data[name])
+    except BaseException:
+        finish_outputs(path, abort=True)
+        raise
     return stream
 
 
@@ -1120,7 +1124,7 @@ def write_output(path, *, pools: dict, members, attributes: dict | None = None, 
                                                                for k, n in members):
         variables.append(("simulationStartTime", "S1", ("StrLen",), {}))
     out = _start(path, sizes, [(k, _attribute_value(v)) for k, v in (attributes or {}).items()], variables)
-    _write_record(out, pools, dims)
+    _write_record_or_abort(path, out, pools, dims)
     if not stream:
         finish_outputs(path)
 
@@ -1140,10 +1144,20 @@ def _write_record(out: "_OutStream", pools: dict, dims: dict, own: dict | None =
     out.write(values)
 
 
+def _write_record_or_abort(path, out, pools, dims, own=None) -> None:
+    """:func:`_write_record`; a stream whose record failed is unregistered and dropped (its last record
+    is incomplete), so :func:`finish_outputs` cannot complete a truncated file over a good one."""
+    try:
+        _write_record(out, pools, dims, own)
+    except BaseException:
+        finish_outputs(path, abort=True)
+        raise
+
+
 def append_output(path, *, pools: dict) -> None:
     """One more ``Time`` record of ``path``'s fields from the pools (the
     fields without ``Time`` are written again, as MPAS does)."""
-    _write_record(_stream_of(path), pools, _out_dims(pools))
+    _write_record_or_abort(path, _stream_of(path), pools, _out_dims(pools))
 
 
 def write_record(path, *, pools: dict, members, extra, attributes: dict | None = None, config: dict | None = None,
@@ -1177,7 +1191,7 @@ def write_record(path, *, pools: dict, members, extra, attributes: dict | None =
         out = _start(path, sizes, [(k, _attribute_value(v)) for k, v in (attributes or {}).items()], variables)
     else:
         out = _stream_of(path)
-    _write_record(out, pools, dims, own)
+    _write_record_or_abort(path, out, pools, dims, own)
 
 
 def read_output(path) -> dict[str, np.ndarray]:
@@ -1210,16 +1224,17 @@ def read_mesh_file(path, names=None) -> tuple[dict, dict, dict]:
 
 
 def append_variables(path, variables: dict, attributes: dict | None = None) -> None:
-    """Add ``variables`` (name: (dimension names, array, attributes)) on the file's existing dimensions and
-    the global ``attributes`` to an existing file (the coupled ocean init's cell map). The file is
-    rewritten with them (the Rust writer does not append)."""
+    """Add ``variables`` (name: (dimension names, array, attributes)) and the global ``attributes`` to an
+    existing file (the coupled ocean init's cell map and runoff map); a dimension the file lacks is made
+    with the variable's length along it. The file is rewritten with them (the Rust writer does not append)."""
     dims, attrs, listed, data = _load_model(path)
     known = {name for name, _, _ in dims}
     for name, (dnames, value, var_attrs) in variables.items():
         value = np.asarray(value)
-        missing = [d for d in dnames if d not in known]
-        if missing:
-            raise ValueError(f"{name} is on dimension(s) {missing} that {path} does not have")
+        for axis, dname in enumerate(dnames):
+            if dname not in known:
+                dims.append((dname, int(value.shape[axis]), False))
+                known.add(dname)
         listed.append((name, value.dtype, tuple(dnames), dict(var_attrs or {})))
         data[name] = value
     attrs.update(attributes or {})
@@ -1247,12 +1262,21 @@ def write_mesh_file(path, *, dims: dict, variables: dict, attributes: dict,
     listed = [(name, arrays[name].dtype, tuple(spec[0]), dict(spec[2]) if len(spec) > 2 else {})
               for name, spec in variables.items()]
     sizes = [(name, size, name in unlimited) for name, size in dims.items()]
-    out = _start(path, sizes, list(attributes.items()), listed, container=_CONTAINERS[format])
+    container = _CONTAINERS[format]
     records = max((size for name, size, flag in sizes if flag), default=0)
-    for name, value in arrays.items():
-        if out.record[name]:
-            for t in range(records):
-                out.put_record(name, t, value[t])
-        else:
-            out.put_fixed(name, value)
-    finish_outputs(path)
+    if container is None and any(flag for _, _, flag in sizes) and not records:
+        raise ValueError(f"{format} is the HDF5 container, whose unlimited dimension with no records the Rust reader "
+                         f"cannot resolve (this module could not read {path} back): write a classic container "
+                         f"(the default NETCDF3_64BIT_DATA)")
+    out = _start(path, sizes, list(attributes.items()), listed, container=container)
+    try:
+        for name, value in arrays.items():
+            if out.record[name]:
+                for t in range(records):
+                    out.put_record(name, t, value[t])
+            else:
+                out.put_fixed(name, value)
+        finish_outputs(path)
+    except BaseException:
+        finish_outputs(path, abort=True)
+        raise

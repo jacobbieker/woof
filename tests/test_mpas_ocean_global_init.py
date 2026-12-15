@@ -490,6 +490,14 @@ def test_coupled_ocean_culls_land_lakes_and_ice_and_carries_its_cell_map(mesh, t
     gi.build_init_file(mesh_path=mesh_path, bathymetry=_bathymetry(), analysis=_analysis(), out_path=plain,
                        start_time="2022-09-24_00:00:00", options=gi.InitOptions(bathymetry_block=1))
     assert ha.mapper_from_init(plain, keep.shape[0]).identity
+    # the land's runoff map (X3-b): every land cell to an ocean cell, its area the ocean's units
+    from woof.hex.coupled import runoff_map
+    src, tgt, area = runoff_map.read(report["init"])
+    np.testing.assert_array_equal(src, np.flatnonzero(land == 1))
+    assert report["runoff_sources"] == src.size and tgt.min() >= 0 and tgt.max() < keep.sum()
+    ocean_area = np.asarray(sio.read_mesh_file(report["init"], ("areaCell",))[0]["areaCell"]).reshape(-1)
+    assert area.min() > 0.0 and 0.1 < area.mean() / ocean_area.mean() < 10.0
+    assert runoff_map.read(plain) is None
 
 
 def test_coupled_keep_mask_drops_water_cut_off_by_ice(mesh):

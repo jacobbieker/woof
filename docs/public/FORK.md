@@ -57,6 +57,7 @@ specifics here.
   - [Observation referees for MPAS-layout history](#observation-referees-for-mpas-layout-history)
   - [Irradiance verification against NREL NSRDB](#irradiance-verification-against-nrel-nsrdb)
   - [Satellite precipitation verification: CMORPH CDR](#satellite-precipitation-verification-cmorph-cdr)
+  - [Snow and ice verification harness](#snow-and-ice-verification-harness)
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
@@ -70,6 +71,7 @@ specifics here.
   - [GFS lake and snow choices on a downloaded run](#gfs-lake-and-snow-choices-on-a-downloaded-run)
   - [Applied tooling](#applied-tooling)
   - [PV power conversion (opt-in, non-WRF)](#pv-power-conversion-opt-in-non-wrf)
+  - [Precipitation-type algorithms and the Cobb snow ratio (opt-in)](#precipitation-type-algorithms-and-the-cobb-snow-ratio-opt-in)
   - [Per-level interval-mean wind (opt-in, non-WRF)](#per-level-interval-mean-wind-opt-in-non-wrf)
   - [ERA5-style names in the Icechunk store](#era5-style-names-in-the-icechunk-store)
   - [A run's full config is stored in its Icechunk store](#a-runs-full-config-is-stored-in-its-icechunk-store)
@@ -2430,9 +2432,23 @@ and ported to the device.
   word-reproducible across CUDA, Metal and host. Under the opt-in (`WOOF_GLIBC239_LIBM64=1`) they are.
 - **Opt-in.** Uncoupled runs are byte-identical to main (all 482
   variables, x1.40962, 1 h).
-- Limits: no sea ice yet (iced cells stay the atmosphere's; X3). Runoff
-  and snow are not exported. Multi-rank and moving-mesh restarts are
-  refused.
+- **Snow and runoff (X3-b).** The frozen part of the atmosphere's
+  precipitation (`sr`, as its Noah takes it) goes to the ocean as
+  `Faxa_snowc`/`Faxa_snowl`, and the ocean melts it with the latent heat
+  of fusion. Each land cell's runoff (the window's rise in `sfcrunoff +
+  udrunoff`) goes to its nearest ocean cell over the mesh graph, as
+  `Forr_rofl` and then `Foxx_rofl`. The map is a stand-in for E3SM's
+  river model. `global_init_v842` writes it into the init
+  (`woofRunoff*`); an init without it routes nothing. Every window's
+  books compare what the land sent with what the ocean received
+  (`runoff_rel`, within 1e-12; about 1e-16 measured), and heat, volume
+  and salt still close with both in. Pools without `sr` export all
+  precipitation as rain, word for word as before.
+- **Restarts.** A restart within a window continues word for word,
+  including E3SM's budget tables (fixed in X3-c: a restore before the
+  run's first step used to leave those tables empty).
+- Limits: no sea ice yet (iced cells stay the atmosphere's; X3).
+  Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
   `WOOF_GLIBC239_LIBM64=1`: correctly rounded sin/cos plus the platform's
@@ -2937,7 +2953,16 @@ analysis update with their adjoints, and writes the analysis bundle's
 analysis to 2e-14 or better. It also has the observation side: OOPS's
 barycentric interpolation, GeoVaLs, an IODA reader and UFO's VertInterp,
 GnssroRefNCEP, SfcCorrected and Identity operators, whose H(x) is
-MPAS-JEDI's word for word on Linux. There is no hex 3D-Var command yet.
+MPAS-JEDI's word for word on Linux. WRFDA's own innovation/QC and
+operators also run on hex columns (`wrfda_columns`; a hex column copied
+from a WRF column gives the WRF route's words). `woof hex var` runs hex
+3D-Var from a YAML file with OOPS's DRPCG. B is WOOF-RDA's GPU covariance,
+or SABER's BUMP NICAS, StdDev and vertical balance read from BUMP's files.
+The BUMP readers are an opt-in (`WOOF_ENABLE_BUMP=1`), because BUMP's
+sources are CeCILL-C. The door writes the analysis, each loop's increment
+and, optionally, an analysis bundle. On MPAS-JEDI's `3dvar_bumpcov` lane
+(conventional and GNSS-RO, no UFO filters yet) it matches every J to 1e-15
+and the analysis to 2e-15.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into
@@ -3108,6 +3133,24 @@ model or native MPAS-A.
 
 `woof.obs.cmorph` fetches NOAA's CMORPH Climate Data Record (public AWS bucket, 60S-60N; 8 km/30 min, 0.25 deg hourly and daily) through `rw_precip fetch`, decodes and accumulates it into the same precipitation packs IMERG and MRMS use, and remaps it to a model grid. It covers cases with no radar and no IMERG (southern Africa). The record has a latency of months and a documented cold-season low bias; the remap is nearest or cell-average, not area-conservative ([international-obs.md](../international-obs.md#7-satellite-precipitation-the-cmorph-cdr)).
 
+### Snow and ice verification harness
+
+`woof obs snowice {depth,ptype,seaice}` (`woof/obs/snow_ice_verif.py`) scores a forecast field, or an analysis product, against snow and ice observations. It reads and scores only; a forecast is unchanged. The score functions are plain numpy. A forecast field is a WRF, MPAS or lat/lon NetCDF variable, sampled nearest-neighbour.
+
+- `depth`: bias, RMSE and MAE (forecast minus observation) of snow depth against SYNOP `snow_depth`, or of depth or SWE against SNOTEL. `--fc snodas` cross-verifies the SNODAS analysis.
+- `ptype`: a 4-class (none, rain, snow, mixed) contingency table against SYNOP `present_weather` (BUFR 020003), with hit rate, false-alarm ratio, frequency bias, CSI, ETS and HSS per class and the multi-category HSS. `--fc mrms` scores the MRMS `precipitation_flag` (CONUS) as the forecast. Types that name no phase (unspecified precipitation, showers, thunderstorms, hail, ww 20-29) are dropped, not scored.
+- `seaice`: extent error and the integrated ice-edge error (IIEE, over plus under, km2) at a 15 % threshold against OSI SAF OSI-401 daily concentration on its 10 km grid, with `--fc persistence` as the baseline. Cell area is the nominal 100 km2; the projection scale factor is ignored.
+
+Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs` are read from the provider and cached under `$WOOF_SNOWICE_CACHE` (default `~/.cache/woof/snowice`).
+
+| Source | Where | Licence |
+|---|---|---|
+| SYNOP `snow_depth`, `present_weather` | `bkr/obs/wis2_land.icechunk` (anonymous) | WMO WIS2 Global Cache data, WMO Resolution 40 "essential" data: free and unrestricted exchange, no licence text in the store. Redistribution terms are not stated by the store. |
+| MRMS `precipitation_flag` | `bkr/mrms/mrms.icechunk` (anonymous) | NOAA NSSL MRMS, US government work (public domain). The store itself carries no licence file. |
+| SNOTEL SWE and depth | NRCS AWDB REST service | USDA/NRCS, US government work (public domain); credit NRCS. |
+| SNODAS | NSIDC G02158 (`noaadata.apps.nsidc.org`) | NOAA NOHRSC, US government work (public domain); NSIDC asks for the citation doi:10.7265/N5TB14TC. SNODAS assimilates SNOTEL, so a SNODAS-against-SNOTEL score is a decode and grid check, not independent skill. |
+| OSI SAF sea-ice concentration OSI-401 | `thredds.met.no` (MET Norway/EUMETSAT) | File metadata says "Free", "Copyright 2026 EUMETSAT". The OSI SAF policy allows free use with attribution (acknowledge "EUMETSAT OSI SAF"); a formal redistribution grant is not stated in the file, so this harness does not redistribute it. |
+
 ## Ensembles and machine learning
 
 ### Adaptive ensemble member count (opt-in)
@@ -3274,6 +3317,23 @@ stays on `woof go`'s fetch route (including `--prepare-only`); upstream
 sends any `[case_data]` table to the declared-inputs route, where a GFS
 download cannot run. A table with any other key routes as upstream's does.
 
+### Observed snow and sea ice at the start (opt-in on hex)
+
+On the WRF route the SNODAS snow analysis already replaces the forcing's
+snow water and depth over CONUS for every land model, by default
+(`woof/ingest/snow_analysis.py`, opt-out `WOOF_SNOW_ANALYSIS=off`). The
+HRRR-hierarchy and `metem` starts pass the seam no domain context, so they
+still start from the forcing's snow.
+
+On hex the analysis is opt-in: `woof hex init --snow-analysis snodas` (or
+`WOOF_HEX_SNOW_ANALYSIS=snodas` for every road that runs the init door).
+Each covered land cell takes the SNODAS mean over its own footprint, so
+variable-resolution meshes average over each cell's width. The init's
+2000 kg m-2 ceiling and its `snowc` rule are then applied again. The init
+receipt's `observed_snow` block names the analysis file, its time and its
+licence. The default (off) leaves the init byte-identical. SNODAS is NOAA
+NOHRSC data (public domain, NSIDC G02158) and covers CONUS only.
+
 ### Applied tooling
 
 wind-energy siting, hindcasts and power products,
@@ -3300,6 +3360,41 @@ on the generic column seam, bitwise the WRF route's on the same inputs.
 `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
 history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
+
+### Precipitation-type algorithms and the Cobb snow ratio (opt-in)
+
+The rendered `precipitation_type` product keeps its in-house frozen-share
+heuristic as the default. `GPUWM_PTYPE_METHOD` (importer option
+`ptype_method`) selects an alternative for the same four categorical fields,
+on the WRF route and on hex histories read through the same importer:
+
+- `hydrometeor`: UPP `CALWXT_EXPLICIT`, driven by the lowest-level hydrometeor
+  fall flux (frozen share is the snow ratio, graupel's share of the frozen
+  flux stands in for the rime factor).
+- `bourgouin`: UPP `CALWXT_BOURG` (energy method). Its transition-zone random
+  draw is a fixed hash of the cell index, so a field is reproducible.
+- `ramer`: UPP `CALWXT_RAMER` (wet-bulb ice fraction).
+- `dominant`: UPP `CALWXT_DOMINANT` vote over the three above.
+
+`bourgouin` and `ramer` are checked against the UPP Fortran itself on 4000
+random soundings (`rustwx-calc/tests/upp_gate/run.sh`): zero mismatches. The
+other two follow the UPP source and are covered by unit tests. Ensemble
+probabilities of each type: `rw_ensbatch --field ptype_rain|ptype_frzr|ptype_ip|ptype_snow --products prob`
+(members imported with the same method).
+
+`snow_cobb_window` is the window snowfall with the Cobb and Waldstreicher
+(2005) snow-to-liquid ratio at each interval end (lift-weighted ratios of the
+cloudy layers). The algorithm is as published and checked against the paper's
+worked example; the paper gives the temperature-to-ratio curve only as a
+figure, so `rustwx-calc/src/cobb.rs` carries a reconstructed table (anchored
+at -25 C = 10:1, 50:1 cap) that a verified table can replace in one place.
+
+Pressure-level ML members: the Bourgouin and Ramer operators take a column
+built by `ptype::column_from_pressure_levels` (T, q, height on levels plus 2 m
+and surface pressure), so a member with those fields supports them; no member
+carries lowest-level hydrometeors, so `hydrometeor` and `dominant` are not
+available there, and the Cobb ratio needs vertical velocity on levels. The
+reader and writer for Earth-2 member stores are not wired yet.
 
 ### Per-level interval-mean wind (opt-in, non-WRF)
 
@@ -3571,8 +3666,9 @@ carry none of the following. Each is off until selected:
   libm-level differences; docs/adjoint.md, "On Metal"). Refused together
   with `WOOF_MAC_NATIVE_LIBM=1`. Receipts carry a `metal_cuda_libm` block.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
-  (`WOOF_ENABLE_NEMO=1`) and **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`),
-  under `optional/`.
+  (`WOOF_ENABLE_NEMO=1`), **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`)
+  and SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C), under
+  `optional/`.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

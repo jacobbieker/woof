@@ -809,6 +809,7 @@ fn direct_entry_notes(slug: &str) -> Vec<String> {
         ],
         "snowfall_window" => vec!["Explicit SNOWFALLAC depth in mm of snow, from model initialization or an exact selected baseline".into()],
         "snow_10to1_window" => vec!["Interval changes in SNOWNC plus optional GRAUPELNC times 10; mm of snow; history cadence is retained".into()],
+        "snow_cobb_window" => vec!["Interval changes in frozen liquid equivalent times the Cobb and Waldstreicher (2005) snow-to-liquid ratio of the interval-end column (lift-weighted ratios of the cloudy layers; the temperature-ratio curve is a reconstruction); mm of snow".into()],
         "snow_kuchera_window" => vec!["Interval changes in frozen liquid equivalent weighted by interval-end native column Tmax through 500 hPa; empirical snow-to-liquid ratio; mm of snow".into()],
         _ => Vec::new(),
     }

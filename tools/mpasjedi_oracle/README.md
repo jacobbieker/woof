@@ -36,6 +36,12 @@ CRTMv3 v3.1.4 is acceptable (R10). No source is vendored or patched in this repo
   (`ioda::ObsVector::save`), the GeoVaLs (`ufo::GeoVaLs::write`) and every barycentric stencil in binary64,
   which IODA and the GeoVaLs writer store as binary32. Default OUT is `ROOT/dumps/h2a`; two runs give the same
   manifest (27 files).
+- `dump_h3.sh [ROOT] [OUT]` (H3, hex 3D-Var): runs `h3/`: `dirac_bumpcov` Diracs per variable (B = Sigma C Sigma,
+  22 points each), `parameters_vbal` (BUMP calibrates a vertical balance from the ctest ensemble and writes its
+  local files), Diracs through `[BUMP_VerticalBalance, StdDev]` (B = Sigma K C K^T Sigma) on t and u, and
+  `3dvar_h3`: `3dvar_bumpcov` restricted to its Radiosonde, GnssroRefNCEP and SfcCorrected obs spaces, with no UFO
+  filter, 2 outer loops of 10 DRPCG iterations, each loop's increment written. The 3D-Var runs twice, the first run
+  writing its `.ref`. Default OUT is `ROOT/dumps/h3`; two runs give the same manifest (17 files).
 
 ## Reproducibility
 Two `dump.sh` runs (1 MPI task, `OMP_NUM_THREADS=1`) give identical manifests (61 files, 9 tests). Raw netCDF

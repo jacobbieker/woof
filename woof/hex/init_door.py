@@ -929,6 +929,10 @@ def add_init_parser(commands: Any) -> None:
     parser.add_argument("--deep-soil-model", default=None,
                         help="the deep-soil donor's soil model (a row of woof's land-state table, e.g. noah)")
     parser.add_argument("--deep-soil-donor", default=None, help="the deep-soil donor's source id, for the receipt")
+    parser.add_argument("--snow-analysis", choices=("off", "snodas"), default=None,
+                        help="opt-in observed snow at the start: snodas puts the SNODAS analysis (CONUS) on the "
+                             "covered land cells, as the WRF route does; default off, or $WOOF_HEX_SNOW_ANALYSIS "
+                             "(woof/hex/observed_snow_start.py)")
     parser.set_defaults(handler=run_init_command)
 
 
@@ -1035,6 +1039,55 @@ def prepare_soil_remap(arguments, map_sources):
     return contract
 
 
+def _observed_snow(arguments: argparse.Namespace, out: Path) -> dict[str, Any]:
+    """The opt-in observed snow overlay on the written init (woof/hex/observed_snow_start.py).
+
+    Off by default.  Reads and writes the init with the door's own NetCDF writer; an analysis that
+    cannot be read leaves the init as written and says why in the receipt.
+    """
+    import numpy as np
+    from .observed_snow_start import cell_spacing_m, overlay_snow, parse_start_time, resolve_choice
+    try:
+        choice, chosen_by = resolve_choice(getattr(arguments, "snow_analysis", None))
+    except ValueError as error:
+        _refuse(str(error))
+    if choice == "off":
+        return {"choice": "off", "chosen_by": chosen_by}
+    start = getattr(arguments, "start_time", None)
+    from netCDF4 import Dataset as _SnowDataset
+    with _SnowDataset(out, "r+") as dataset:
+        if start is None and "config_start_time" in dataset.ncattrs():
+            start = str(dataset.getncattr("config_start_time"))
+        missing = [name for name in ("latCell", "lonCell", "areaCell", "landmask", "snow", "snowh", "snowc")
+                   if name not in dataset.variables]
+        if missing or not start:
+            reason = (f"the init holds no {', '.join(missing)}" if missing else "the init's start time is unknown")
+            sys.stderr.write(f"woof hex init: observed snow not applied: {reason}\n")
+            return {"choice": choice, "chosen_by": chosen_by, "analysis": f"none: {reason}"}
+
+        def plane(name):
+            values = dataset.variables[name][:]
+            return np.asarray(values[0] if values.ndim == 2 else values)
+
+        lat = np.degrees(np.asarray(dataset.variables["latCell"][:], dtype=np.float64))
+        lon = np.degrees(np.asarray(dataset.variables["lonCell"][:], dtype=np.float64))
+        spacing = cell_spacing_m(dataset.variables["areaCell"][:], float(getattr(dataset, "sphere_radius", 1.0)))
+        land = plane("landmask").reshape(-1) == 1
+        if "xice" in dataset.variables:
+            land &= plane("xice") < 0.5
+        snow, snowh, snowc, receipt = overlay_snow(
+            lat_deg=lat, lon_deg=lon, spacing_m=spacing, land=land, snow=plane("snow"),
+            snowh=plane("snowh"), snowc=plane("snowc"), valid_time=parse_start_time(start))
+        if "land_cells_covered" in receipt:
+            for name, values in (("snow", snow), ("snowh", snowh), ("snowc", snowc)):
+                variable = dataset.variables[name]
+                if variable.ndim == 2:
+                    variable[0, :] = values
+                else:
+                    variable[:] = values
+    return {**receipt, "chosen_by": chosen_by}
+
+
 def run_init_command(arguments: argparse.Namespace) -> int:
     started = time.time()
     from .init_physics import init_selection
@@ -1048,6 +1101,11 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         require_boundary_producer(getattr(arguments, "boundary_recipe", None), selection.get("producer"))
     except RrfsInitError as error:
         _refuse(str(error))
+    from .observed_snow_start import resolve_choice as _snow_choice
+    try:
+        _snow_choice(getattr(arguments, "snow_analysis", None))  # refuse a bad value before the init runs
+    except ValueError as error:
+        _refuse(str(error))
     if selection.get("producer") is not None:
         # A suite whose model initializes with its own producer (RRFS-MPAS: the fork's
         # init_atmosphere, ported to rw_mpas_init_v831). Its recipe is the table row, so
@@ -1059,11 +1117,15 @@ def run_init_command(arguments: argparse.Namespace) -> int:
             _refuse(str(error))
         produced = Path(arguments.out).expanduser().absolute()
         deep = _deep_soil_remap(arguments, produced, selection["producer"][1]["soil"]["land_surface"])
-        if deep is not None:
+        snow = _observed_snow(arguments, produced) if code == 0 and produced.is_file() else None
+        if deep is not None or (snow is not None and snow["choice"] != "off"):
             provenance = (Path(arguments.receipt).expanduser() if getattr(arguments, "receipt", None)
                           else produced.with_name(produced.name + ".provenance.json"))
-            payload = json.loads(provenance.read_text())
-            payload["deep_soil_remap"] = deep
+            payload = json.loads(provenance.read_text()) if provenance.is_file() else {}
+            if deep is not None:
+                payload["deep_soil_remap"] = deep
+            if snow is not None and snow["choice"] != "off":
+                payload["observed_snow"] = snow
             payload["output"] = {"path": str(produced), "bytes": produced.stat().st_size,
                                  "sha256": _described(produced)["sha256"]}
             provenance.write_text(json.dumps(payload, indent=2, default=str) + "\n")
@@ -1232,6 +1294,7 @@ def run_init_command(arguments: argparse.Namespace) -> int:
                 print(f"init: cold soil remap had nothing to change: {result.get('reason')}", file=sys.stderr)
             soil_receipt = {**soil_receipt, "target_land_surface": arguments.land_surface, "applied": True, **result}
     deep_soil_receipt = _deep_soil_remap(arguments, out, arguments.land_surface)
+    observed_snow_receipt = _observed_snow(arguments, out)
     aerosol_receipt = None
     if selection["scalar_names"]:
         from .init_physics import initialize_species
@@ -1327,6 +1390,8 @@ def run_init_command(arguments: argparse.Namespace) -> int:
         "output": _described(out),
         "door_seconds": round(time.time() - started, 3),
     }
+    if observed_snow_receipt.get("choice") != "off" or "snow_cover" in observed_snow_receipt:  # an opt-in; the default receipt is what it was
+        receipt["observed_snow"] = observed_snow_receipt
     receipt_path.write_text(
         json.dumps(receipt, indent=2, sort_keys=True, allow_nan=False) + "\n",
         encoding="utf-8",

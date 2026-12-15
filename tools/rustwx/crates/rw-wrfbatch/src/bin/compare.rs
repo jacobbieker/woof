@@ -4313,6 +4313,7 @@ fn import_options(specs: &[ProductSpec]) -> WrfProcessOptions {
         chart_selectors,
         named_products_only: false,
         snow_since: std::env::var("GPUWM_SNOW_SINCE").ok().filter(|s| !s.trim().is_empty()),
+        ptype_method: std::env::var("GPUWM_PTYPE_METHOD").ok().filter(|s| !s.trim().is_empty()),
         required_fields: Some(specs.iter().flat_map(|spec| match spec.run {
             RunPlane::Selector(selector) | RunPlane::HourlyAccumulation(selector) => vec![store_name_for_selector(selector)],
             RunPlane::SelectorSpeed(u, v) => vec![store_name_for_selector(u), store_name_for_selector(v)],

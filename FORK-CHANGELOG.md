@@ -65,6 +65,11 @@ releases and is kept as upstream wrote it.
   `sd`). Before it an `ifs-gfs-top` start from ECMWF open data began with no snow anywhere (SNOW = 0); the snow
   depth then takes the 100 kg m-3 substitute the table already records for IFS without `rsn`. Cycles from 2025-11-20
   12Z plan the same products as before; plain `ifs`, `ifs-0p1` (first cycle 2026-10-20) and `aifs` are unchanged.
+- `ifs-0p1` pressure ladder checked against the model lids (no behaviour change): its 14 levels reach 10 hPa on every
+  cycle from the first, above the hrrrv5 lid (25.9 km, about 22 hPa) and the 30 km global lid (about 12 hPa), so no
+  `ifs-0p1` start extrapolates above its ladder and nothing is refused or routed; the 13-level 0.25-degree `ifs`
+  ladder stops at 50 hPa until about 2026-05 (unchanged; `ifs-gfs-top` carries GFS above it). The probe is
+  `tools/probe_ifs_open_data_top.py`; the row's limits say so.
 - Mapped GRIB engine on macOS: it now measures available host memory (`host_statistics64`, free plus inactive pages) and
   its own resident memory (`task_info`), so GRIB objects over 64 MiB (gfs 0.25 pgrb2) are no longer refused on a Mac.
   Linux and Windows probes are unchanged.

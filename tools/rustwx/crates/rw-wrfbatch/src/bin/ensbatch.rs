@@ -138,6 +138,14 @@ fn field_specs() -> Vec<FieldSpec> {
             default_threshold: 25.4,
         },
         FieldSpec { name: "snowkuchera_win", title: "Kuchera snowfall over the saved-frame window", units: "mm", unit_slug: "mm", default_threshold: 25.4 },
+        FieldSpec { name: "snowcobb_win", title: "Cobb snowfall over the saved-frame window", units: "mm", unit_slug: "mm", default_threshold: 25.4 },
+        // Precipitation-type probabilities: the member flags are 0/1, so the exceedance
+        // probability at 0.5 is the fraction of members with that type.  Members must be
+        // imported with the same GPUWM_PTYPE_METHOD.
+        FieldSpec { name: "ptype_rain", title: "rain (precipitation type)", units: "0/1", unit_slug: "flag", default_threshold: 0.5 },
+        FieldSpec { name: "ptype_frzr", title: "freezing rain (precipitation type)", units: "0/1", unit_slug: "flag", default_threshold: 0.5 },
+        FieldSpec { name: "ptype_ip", title: "ice pellets (precipitation type)", units: "0/1", unit_slug: "flag", default_threshold: 0.5 },
+        FieldSpec { name: "ptype_snow", title: "snow (precipitation type)", units: "0/1", unit_slug: "flag", default_threshold: 0.5 },
         FieldSpec { name: "snow_depth", title: "standing snow depth", units: "mm", unit_slug: "mm", default_threshold: 25.4 },
         // 10 m gust (UPP method, importer) and the snow-level guide (ft MSL).
         FieldSpec {
@@ -184,6 +192,11 @@ fn field_selector(field: &str) -> Option<FieldSelector> {
         "snowfall_win" => Some(FieldSelector::surface(CanonicalField::ModelSnowfall)),
         "snow10_win" => Some(FieldSelector::surface(CanonicalField::Snowfall10to1)),
         "snowkuchera_win" => Some(FieldSelector::surface(CanonicalField::SnowfallKuchera)),
+        "snowcobb_win" => Some(FieldSelector::surface(CanonicalField::SnowfallCobb)),
+        "ptype_rain" => Some(FieldSelector::surface(CanonicalField::CategoricalRain)),
+        "ptype_frzr" => Some(FieldSelector::surface(CanonicalField::CategoricalFreezingRain)),
+        "ptype_ip" => Some(FieldSelector::surface(CanonicalField::CategoricalIcePellets)),
+        "ptype_snow" => Some(FieldSelector::surface(CanonicalField::CategoricalSnow)),
         "snow_depth" => Some(FieldSelector::surface(CanonicalField::SnowDepth)),
         _ => None,
     }
@@ -757,7 +770,7 @@ pub(crate) fn main() -> ExitCode {
                     spec.units,
                     spec.default_threshold,
                     spec.unit_slug,
-                    if matches!(spec.name, "snowfall_win" | "snow10_win" | "snowkuchera_win" | "snow_depth") {
+                    if matches!(spec.name, "snowfall_win" | "snow10_win" | "snowkuchera_win" | "snowcobb_win" | "snow_depth") {
                         rustwx_calc::snow::EXCEEDANCE_MM.iter().map(|v|v.to_string()).collect::<Vec<_>>().join(",")
                     } else { spec.default_threshold.to_string() }
                 );
@@ -817,6 +830,7 @@ fn run(args: Args) -> Result<(), String> {
             store_root.clone(),
             WrfProcessOptions {
                 snow_since: std::env::var("GPUWM_SNOW_SINCE").ok().filter(|s| !s.trim().is_empty()),
+                ptype_method: std::env::var("GPUWM_PTYPE_METHOD").ok().filter(|s| !s.trim().is_empty()),
                 named_products_only: import_scope.is_some(),
                 required_fields: import_scope.clone(),
                 ..Default::default()
@@ -995,7 +1009,7 @@ fn run(args: Args) -> Result<(), String> {
                 jobs.push((product.clone(),400.0));
             }
             let defaults: Vec<f64> = if args.threshold.is_none() && args.thresholds.is_empty()
-                && matches!(args.field.as_str(), "snowfall_win" | "snow10_win" | "snowkuchera_win" | "snow_depth") {
+                && matches!(args.field.as_str(), "snowfall_win" | "snow10_win" | "snowkuchera_win" | "snowcobb_win" | "snow_depth") {
                 rustwx_calc::snow::EXCEEDANCE_MM[1..].to_vec()
             } else { args.thresholds.clone() };
             for extra in defaults { jobs.push((product.clone(), extra)); }
