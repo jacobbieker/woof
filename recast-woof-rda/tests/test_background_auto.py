@@ -55,7 +55,8 @@ def test_the_windows_agree_with_the_regional_doors_table():
     init_sources.admit_cycle(rows["ifs-0p1"], w.first)
     with pytest.raises(Exception, match="no soil"):
         init_sources.admit_cycle(rows["ifs-0p1"], w.first - dt.timedelta(hours=6))
-    # ifs-gfs-top reads only the ifs/0p25/oper layout, whose first object is 2024-02-28 12Z
+    # ifs-gfs-top reads only the ifs/0p25/oper layout; its surface geopotential starts with the 2024-12-03 00Z run
+    # and, unlike plain ifs, the row has no terrain donor
     assert all("/ifs/0p25/oper/" in u or "noaa-gfs" in u
                for p in rows["ifs-gfs-top"]["products"] for u in p["url"])
     assert rows["era5"]["boundaries"]["analysis_every_hours"] == 1   # analyses only
@@ -63,8 +64,10 @@ def test_the_windows_agree_with_the_regional_doors_table():
 
 @pytest.mark.parametrize("t0, row", [
     (_t(2026, 12, 10, 12), "ifs-0p1"),
-    (_t(2024, 6, 10, 12), "ifs-gfs-top"),
-    (_t(2024, 2, 29, 12), "ifs-gfs-top"),
+    (_t(2024, 12, 10, 12), "ifs-gfs-top"),
+    (_t(2024, 12, 3, 18), "ifs-gfs-top"),
+    (_t(2024, 12, 3, 12), "gfs"),           # its 12 h spin-up starts before the 2024-12-03 00Z run
+    (_t(2024, 6, 10, 12), "gfs"),           # before ifs-gfs-top's terrain; GFS from AWS
     (_t(2019, 6, 10, 12), "gfs"),           # GFS through NSF NCAR GDEX
     (_t(2010, 6, 10, 12), "era5"),
     (_t(1941, 1, 1, 12), "era5"),
@@ -86,11 +89,11 @@ def test_auto_at_a_sources_first_cycle():
 
 
 def test_auto_init_time_and_cycle():
-    c = _pick(_t(2024, 6, 10, 12))
-    assert c.init_valid == _t(2024, 6, 9, 23, 45) and c.source_cycle == _t(2024, 6, 9, 12)
-    assert c.run_end == _t(2024, 6, 10, 15)
-    c = _pick(_t(2024, 6, 10, 12), spin=0.0)
-    assert c.init_valid == _t(2024, 6, 10, 12) and c.source_cycle == _t(2024, 6, 10, 12)
+    c = _pick(_t(2024, 12, 10, 12))
+    assert c.init_valid == _t(2024, 12, 9, 23, 45) and c.source_cycle == _t(2024, 12, 9, 12)
+    assert c.run_end == _t(2024, 12, 10, 15)
+    c = _pick(_t(2024, 12, 10, 12), spin=0.0)
+    assert c.init_valid == _t(2024, 12, 10, 12) and c.source_cycle == _t(2024, 12, 10, 12)
     assert _pick(_t(2010, 6, 10, 12)).source_cycle is None       # ERA5: hourly analyses
     # GFS before 2021 comes from GDEX, which keeps 3-hourly leads only
     assert _pick(_t(2019, 6, 10, 12)).as_record()["regional_args"] == ["--boundary-interval-hours", "3"]
@@ -110,8 +113,8 @@ def test_auto_near_real_time():
 
 def test_auto_takes_utc_and_refuses_the_future():
     plus2 = dt.timezone(dt.timedelta(hours=2))
-    c = _pick(dt.datetime(2024, 6, 10, 14, tzinfo=plus2), spin=0.0)
-    assert c.init_valid == _t(2024, 6, 10, 12) and c.source_cycle == _t(2024, 6, 10, 12)
+    c = _pick(dt.datetime(2024, 12, 10, 14, tzinfo=plus2), spin=0.0)
+    assert c.init_valid == _t(2024, 12, 10, 12) and c.source_cycle == _t(2024, 12, 10, 12)
     with pytest.raises(RefusedInputError, match="in the future"):
         _pick(NOW + dt.timedelta(hours=1))
 
@@ -119,8 +122,8 @@ def test_auto_takes_utc_and_refuses_the_future():
 def test_auto_refuses_a_lead_the_row_does_not_post():
     # a 150 h forecast from the 12Z cycle: ifs-gfs-top posts 144 h, GFS 384 h
     with pytest.raises(RefusedInputError, match="it posts 144 h"):
-        _pick(_t(2024, 6, 10, 12), admitted=("ifs",), spin=0.0, fc=150.0)
-    assert _pick(_t(2024, 6, 10, 12), admitted=("ifs", "gfs"), spin=0.0, fc=150.0).source_row == "gfs"
+        _pick(_t(2024, 12, 10, 12), admitted=("ifs",), spin=0.0, fc=150.0)
+    assert _pick(_t(2024, 12, 10, 12), admitted=("ifs", "gfs"), spin=0.0, fc=150.0).source_row == "gfs"
 
 
 def test_auto_refuses_by_name():
@@ -136,7 +139,7 @@ def test_auto_refuses_by_name():
 
 
 def test_check_auto_receipt(tmp_path):
-    c = _pick(_t(2024, 6, 10, 12))
+    c = _pick(_t(2024, 12, 10, 12))
     rec = tmp_path / "mesh_receipt.json"
     rec.write_text(json.dumps({"background_source": "ifs-gfs-top", "lbc_source": "ifs-gfs-top"}))
     backgrounds.check_auto_receipt(c, rec)
@@ -202,7 +205,7 @@ def test_cli_background_auto(tmp_path, capsys):
                          "--background", "auto"]) == 3
         assert "NO BACKGROUND for --background auto" in capsys.readouterr().err
     # without --area or --config there is no recipe to choose for; the fast engine takes HRRR only
-    assert cli.main([*_run_args(tmp_path, "2024-06-10T12:00:00Z"), "--background", "auto"]) == 3
+    assert cli.main([*_run_args(tmp_path, "2024-12-10T12:00:00Z"), "--background", "auto"]) == 3
     assert "--background auto needs --area" in capsys.readouterr().err
     assert cli.main(["run", "--engine", "fast", "--background", "auto", "--out-dir", str(tmp_path)]) == 3
     assert "UNSUPPORTED --background auto FOR --engine fast" in capsys.readouterr().err

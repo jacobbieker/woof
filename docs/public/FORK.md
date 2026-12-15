@@ -218,8 +218,10 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   real time), and `--background auto` takes the first source row that
   reaches the run's dates among the backgrounds the recipe admits:
   `ifs-0p1` (from the 2026-10-20 12Z run), `ifs-gfs-top` (IFS below 50
-  hPa, GFS above; from the 2024-02-28 12Z run, 00/12Z only, the first
-  run in the `ifs/0p25/oper` layout the row reads), `gfs` (AWS from
+  hPa, GFS above; from the 2024-12-03 00Z run, 00/12Z only: the
+  `ifs/0p25/oper` layout the row reads starts in February 2024, but its
+  0 h files carry no surface geopotential before then and the row has
+  no terrain donor), `gfs` (AWS from
   2021, NSF NCAR GDEX from 2015-01-15, 3-hourly leads only, so the
   regional door needs `--boundary-interval-hours 3`, which the coverage
   report's build line names) and then `era5`. It never takes

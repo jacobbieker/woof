@@ -204,12 +204,14 @@ SOURCE_WINDOWS: Dict[str, SourceWindow] = {w.row: w for w in (
                  ("ifs-0p1",),
                  "the row's own cycles block: first posted cycle 2026-10-20 06Z, which has no soil layers and is "
                  "refused, so 12Z; posting.lag_minutes 575"),
-    SourceWindow("ifs-gfs-top", "ifs", _utc(2024, 2, 28, 12), (0, 12), 450 / 60.0, False, 144.0,
+    SourceWindow("ifs-gfs-top", "ifs", _utc(2024, 12, 3, 0), (0, 12), 450 / 60.0, False, 144.0,
                  ("ifs-gfs-top",),
                  "the row reads ECMWF open data's ifs/0p25/oper layout (Google and AWS mirrors), whose first object "
-                 "is the 2024-02-28 12Z run (earlier runs sit under 0p25/ or 0p4-beta/, which no row reads; probed "
-                 "2026-12-15); its 06/18Z runs were under scda/ until late 2024, which this row does not read, so "
-                 "00/12Z; the GFS above 50 hPa and the sea ice reach back to 2021; posting.lag_minutes 450"),
+                 "is the 2024-02-28 12Z run (earlier runs sit under 0p25/ or 0p4-beta/, which no row reads), but its "
+                 "0 h index carries no surface geopotential (the terrain the row needs) before the 2024-12-03 00Z "
+                 "run, and the row has no terrain donor, so its leads refuse before that (probed 2026-12-15); its "
+                 "06/18Z runs were under scda/ until late 2024, which this row does not read, so 00/12Z; the GFS "
+                 "above 50 hPa and the sea ice reach back to 2021; posting.lag_minutes 450"),
     SourceWindow("gfs", "gfs", _utc(2015, 1, 15, 0), (0, 6, 12, 18), 211 / 60.0, False, 384.0,
                  ("gfs", "gfs-gdex", "gfs-rrfs"),
                  "the row's mirrors: NOAA's AWS bucket from 2021-01-01, then NSF NCAR GDEX d084001 from 2015-01-15 "

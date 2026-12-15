@@ -9,7 +9,7 @@ releases and is kept as upstream wrote it.
 
 - WOOF-RDA anywhere A6, background by date (opt-in; no default numeric result changes). `woof rda run --background
   auto` (4dvar engine, with `--area` or a fork recipe) picks the first source row valid on the run's dates among
-  the recipe's backgrounds: `ifs-0p1` (from 2026-10-20 12Z), `ifs-gfs-top` (from 2024-02-28 12Z, 00/12Z), `gfs`
+  the recipe's backgrounds: `ifs-0p1` (from 2026-10-20 12Z), `ifs-gfs-top` (from 2024-12-03 00Z, 00/12Z; no surface geopotential before), `gfs`
   (from 2015-01-15, GDEX before 2021) and `era5` (from 1940, about a week behind real time). It refuses by name
   when none is valid and when the mesh receipt was built from another row (`gfs-gdex`, `gfs-rrfs` and `era5-cds`
   are accepted for `gfs` and `era5`), and writes `background_auto.json`. `era5` is a new fork background
