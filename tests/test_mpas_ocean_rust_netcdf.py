@@ -145,3 +145,47 @@ def test_reading_a_file_that_is_still_being_written_finishes_it(tmp_path):
     stream.write({"h": np.array([1.0, 2.0])})
     assert sio.read_output(path)["h"].tolist() == [[1.0, 2.0]]
     assert not sio._STREAMS
+
+
+def test_a_mesh_file_with_an_empty_time_reads_back_and_keeps_its_fixed_variables(tmp_path):
+    path = tmp_path / "culled.nc"
+    sio.write_mesh_file(path, dims={"Time": 0, "nCells": 3}, attributes={"on_a_sphere": "NO"}, variables={
+        "areaCell": (("nCells",), np.array([0.1, 0.2, 0.3]))})
+    variables, attributes, dims = sio.read_mesh_file(path)
+    assert dims == {"Time": 0, "nCells": 3} and variables["areaCell"].tolist() == [0.1, 0.2, 0.3]
+    # a replay of that file (an append to it) keeps the fixed variable though Time has no records
+    sio.append_variables(path, {"cm": (("nCells",), np.arange(3, dtype=np.int32), {})})
+    variables, attributes, dims = sio.read_mesh_file(path)
+    assert list(variables) == ["areaCell", "cm"] and variables["areaCell"].tolist() == [0.1, 0.2, 0.3]
+    assert dims["Time"] == 0 and variables["cm"].tolist() == [0, 1, 2]
+
+
+def test_append_variables_makes_a_dimension_the_file_lacks(tmp_path):
+    path = tmp_path / "init.nc"
+    _typed_file(path)
+    sio.append_variables(path, {"ro": (("nRunoff",), np.arange(4, dtype=np.int32), {})})
+    _, _, dims = sio.read_mesh_file(path)
+    assert dims["nRunoff"] == 4
+
+
+def test_a_mesh_file_in_the_hdf5_container_with_an_empty_time_is_refused(tmp_path):
+    path = tmp_path / "hdf5.nc"
+    with pytest.raises(ValueError, match="HDF5"):
+        sio.write_mesh_file(path, dims={"Time": 0, "nCells": 1}, attributes={}, format="NETCDF4",
+                            variables={"a": (("nCells",), np.zeros(1))})
+    assert not path.exists() and not sio._STREAMS
+
+
+def test_a_failed_stream_is_unregistered_and_cannot_replace_a_good_file(tmp_path):
+    path = tmp_path / "out.nc"
+    dims = [("Time", 0, True), ("nCells", 2, False)]
+    stream = sio._start(path, dims, [], [("h", "f8", ("Time", "nCells"), {})])
+    stream.write({"h": np.array([1.0, 2.0])})
+    sio.finish_outputs(path)
+    good = path.read_bytes()
+    pools = {"diagnostics": {}}
+    with pytest.raises(Exception):
+        sio.append_output(path, pools=pools)       # no pools to take the record from: it fails
+    assert not sio._STREAMS and not path.with_name(path.name + ".partial").exists()
+    sio.finish_outputs()
+    assert path.read_bytes() == good

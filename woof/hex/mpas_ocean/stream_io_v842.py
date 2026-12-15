@@ -1144,11 +1144,11 @@ def _write_record(out: "_OutStream", pools: dict, dims: dict, own: dict | None =
     out.write(values)
 
 
-def _write_record_or_abort(path, out, pools, dims, own=None) -> None:
+def _write_record_or_abort(path, out, pools, dims=None, own=None) -> None:
     """:func:`_write_record`; a stream whose record failed is unregistered and dropped (its last record
     is incomplete), so :func:`finish_outputs` cannot complete a truncated file over a good one."""
     try:
-        _write_record(out, pools, dims, own)
+        _write_record(out, pools, _out_dims(pools) if dims is None else dims, own)
     except BaseException:
         finish_outputs(path, abort=True)
         raise
@@ -1157,7 +1157,7 @@ def _write_record_or_abort(path, out, pools, dims, own=None) -> None:
 def append_output(path, *, pools: dict) -> None:
     """One more ``Time`` record of ``path``'s fields from the pools (the
     fields without ``Time`` are written again, as MPAS does)."""
-    _write_record_or_abort(path, _stream_of(path), pools, _out_dims(pools))
+    _write_record_or_abort(path, _stream_of(path), pools)
 
 
 def write_record(path, *, pools: dict, members, extra, attributes: dict | None = None, config: dict | None = None,
