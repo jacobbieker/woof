@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import collections
 import hashlib
+import os
 import re
 import shutil
 import subprocess
@@ -80,7 +81,9 @@ def _set(text: str, name: str, value: str) -> str:
 
 
 def _model(build: Path, precision: str, cwd: Path) -> None:
-    cmd = ["pixi", "run", "--manifest-path", str(HERE / "pixi.toml"), "-e", "build", "mpirun", "-n", "1",
+    # WOOF_MPAS_OCEAN_NATIVE_ENV: a folder whose pixi.toml has this one's environments installed
+    manifest = Path(os.environ.get("WOOF_MPAS_OCEAN_NATIVE_ENV", HERE)) / "pixi.toml"
+    cmd = ["pixi", "run", "--manifest-path", str(manifest), "-e", "build", "mpirun", "-n", "1",
            str(build / PRECISIONS[precision] / "ocean_model")]
     with open(cwd / "run.out", "w") as log:
         subprocess.run(cmd, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, check=True)

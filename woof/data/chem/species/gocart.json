@@ -45,6 +45,13 @@
           "provenance": "SO2 flux of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames), kg m-2 s-1 to WRF emis_ant mol km-2 hr-1 (emissions_driver.F:1601-1603)"
         },
         {
+          "source": "cams-reg-ant",
+          "field": "so2",
+          "weight": 56192051946.430244,
+          "vertical": "surface",
+          "provenance": "CAMS-REG-ANT SO2 (SOx as SO2) total flux, kg m-2 s-1 to WRF emis_ant mol km-2 hr-1 (emissions_driver.F:1601-1603)"
+        },
+        {
           "source": "edgar-v81",
           "field": "e_so2",
           "weight": 1.0,
@@ -57,6 +64,13 @@
           "weight": 1.0,
           "vertical": "kemit",
           "provenance": "e_so2 (WRF emis_ant units) from WOOF's synthetic urban-plume fallback through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "e_so2",
+          "weight": 1.0,
+          "vertical": "kemit",
+          "provenance": "e_so2 (WRF emis_ant units) from CAMS-REG-ANT yearly totals (user-downloaded from ECCAD; NOx as NO2-equivalent mass, BC and OC absent) through woof/data/chem/speciation/radm2.v1.json (woof.chem_inventory_frames); added on levels kts..kemit by emission.radm2 (module_emissions_anthropogenics.F)"
         }
       ],
       "boundary": [
@@ -442,6 +456,13 @@
           "weight": 1.0,
           "vertical": "surface",
           "provenance": "max(pm25 - bc - 1.8 oc, 0) of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames) in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_25 into p25 (emissions_driver.F:1608-1610)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "pm25_unspeciated",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm25 - bc - 1.8 oc, 0) of the CAMS-REG-ANT yearly totals (no BC/OC in CAMS-REG, so bc = oc = 0) in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_25 into p25 (emissions_driver.F:1608-1610)"
         }
       ],
       "boundary": [],
@@ -504,6 +525,13 @@
           "weight": 1.0,
           "vertical": "surface",
           "provenance": "max(pm10 - pm25, 0) of WOOF's synthetic urban-plume fallback (synthetic-anthro, woof.chem_inventory_frames) in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_10 into p10 (emissions_driver.F:1611-1613)"
+        },
+        {
+          "source": "cams-reg-ant",
+          "field": "pm10_coarse",
+          "weight": 1.0,
+          "vertical": "surface",
+          "provenance": "max(pm10 - pm25, 0) of the CAMS-REG-ANT yearly totals (no BC/OC in CAMS-REG, so bc = oc = 0) in ug m-2 s-1 (woof/data/chem/speciation/gocart.v1.json), WRF emis_ant e_pm_10 into p10 (emissions_driver.F:1611-1613)"
         }
       ],
       "boundary": [],

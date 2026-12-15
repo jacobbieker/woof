@@ -93,7 +93,11 @@ def test_the_gocart_rows_are_served_by_both_inventories(row, field):
     cat = catalog()
     species = cat.species[row]
     refs = [e for e in species.emissions if e["field"] == field]
-    assert sorted(e["source"] for e in refs) == ["edgar-v81", "synthetic-anthro"]
+    # CAMS-REG-ANT (opt-in) has no gridded BC or OC, so it serves only p25/p10.
+    expected = ["edgar-v81", "synthetic-anthro"]
+    if field not in ("bc", "oc"):
+        expected = ["cams-reg-ant"] + expected
+    assert sorted(e["source"] for e in refs) == expected
     for ref in refs:
         assert serves_emission(species, ref, cat.sources[ref["source"]])
     assert not serves_emission(species, refs[0], cat.sources["rave-3km"])
