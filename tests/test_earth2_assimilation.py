@@ -133,7 +133,7 @@ def test_conventional_only_drops_radiance_streams(fake_runtime, tmp_path):
     request = _request(tmp_path)
     request["observations"] = dict(request["observations"], satellite=False)
     result, _ = _assimilate(request)
-    assert len(fake_runtime["requests"]) == 3
+    assert len(fake_runtime["requests"]) == 3 and len(fake_runtime["frames"]) == 3
     assert result["observations"]["satellite"] is False
 
 
@@ -222,3 +222,27 @@ def test_hex_analysis_row_has_no_spinup_and_only_lead_zero(tmp_path):
     assert row["license"]["weights"]["name"] == model["weights"]["licence"]
     with pytest.raises(Exception, match="no lead 6 h"):
         init_sources.generate(row, init_sources.Cycle.parse("2026-01-15T00"), 6, None, tmp_path)
+
+
+@pytest.mark.parametrize("spinup", [6, False, None])
+def test_hex_analysis_row_with_spinup_is_refused(spinup):
+    import copy
+    from woof.hex import init_sources
+    row = copy.deepcopy(next(r for r in json.loads(init_sources.GENERATED_TABLE_PATH.read_text())["sources"]
+                             if r["id"] == "earth2-healda-v2"))
+    init_sources.validate_row(row)
+    row["generation"]["spinup_hours"] = spinup
+    with pytest.raises(Exception, match="spinup_hours 0"):
+        init_sources.validate_row(row)
+
+
+def test_analysis_extra_without_a_recipe_for_this_driver_is_refused_before_building(monkeypatch, tmp_path):
+    from woof import earth2_env
+    monkeypatch.delenv(earth2_env.PYTHON_ENV, raising=False)
+    monkeypatch.setenv(earth2_env.ROOT_ENV, str(tmp_path / "env"))
+    monkeypatch.setenv(earth2_env.RECIPE_ENV, "cu12")
+    monkeypatch.setattr(earth2_env, "find_python", lambda *a, **k: (None, ["none"]))
+    monkeypatch.setattr(earth2_env, "provision_supported", lambda: True)
+    monkeypatch.setattr(earth2_env, "ensure", lambda *a, **k: pytest.fail("built an environment"))
+    with pytest.raises(ValueError, match="no cu12 recipe"):
+        earth2_env.earth2_python("earth2 analysis", ("da-healda-v2",), exact=True, provision=True)

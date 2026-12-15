@@ -1187,8 +1187,9 @@ def assimilate(request, workers, clock, audit, stage):
     if area:
         south, west, north, east = (float(value) for value in area)
         lat, lon = _labels(analysis, "lat"), _labels(analysis, "lon")
-        analysis = analysis.isel(lat=np.flatnonzero((lat >= south) & (lat <= north)),
-                                 lon=np.flatnonzero((lon >= west) & (lon <= east)))
+        # One axis at a time: a device-backed array then never sees a two-array (pointwise) index.
+        analysis = analysis.isel(lat=np.flatnonzero((lat >= south) & (lat <= north)))
+        analysis = analysis.isel(lon=np.flatnonzero((lon >= west) & (lon <= east)))
     begin = time.perf_counter()
     io = ParallelFrames(request["output"], request["members"], int(request["seed"]), workers,
                         None, request.get("output_attributes"))

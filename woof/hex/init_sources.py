@@ -240,7 +240,7 @@ def validate_row(row: dict[str, Any]) -> None:
         if generation.get("analysis") is True:
             # An observation-only analysis row (Earth2Studio data assimilation) gives the state at
             # its cycle itself: no forecast spin-up, lead zero only.
-            if type(step) is not int or step < 1 or spinup != 0:
+            if type(step) is not int or step < 1 or type(spinup) is not int or spinup != 0:
                 _refuse(f"{row['id']}: an analysis generation row declares spinup_hours 0")
         elif type(step) is not int or step < 1 or type(spinup) is not int or spinup < step or spinup % step:
             _refuse(f"{row['id']}: generation needs positive whole forecast steps")

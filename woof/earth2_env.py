@@ -162,6 +162,16 @@ def earth2_python(door: str, extras=(), *, exact: bool = False, provision: bool 
     if found:
         return found
     named = os.environ.get(PYTHON_ENV)
+    if not named and provision and provision_supported() and _extras(extras):
+        # A git-only extra has a substitute list per recipe; without one for this driver's recipe the
+        # generic extra would resolve packages from another CUDA major and fail late in the build.
+        recipe = recipe_name()
+        missing = [e for e in _extras(extras) if e in _git_only_extras()
+                   and not isinstance(table().get("extra_substitutes", {}).get(recipe, {}).get(e), list)]
+        if missing:
+            raise ValueError(f"{door}: the [{','.join(missing)}] extra has no {recipe} recipe in the managed "
+                             f"environment (it needs a CUDA 13 driver); set {PYTHON_ENV} to an interpreter "
+                             f"that has it")
     if named:
         raise ValueError(
             f"{door}: {PYTHON_ENV}={named} cannot run it: {notes[-1].split(': ', 1)[-1]}. Install "
@@ -180,6 +190,12 @@ def earth2_python(door: str, extras=(), *, exact: bool = False, provision: bool 
         f"{door} needs an Earth2Studio interpreter (earth2studio=={pinned_version()}"
         + (f" with the [{','.join(_extras(extras))}] extra" if _extras(extras) else "")
         + f") and none was found ({reason}).{blocked} Remedy: {remedy(extras)}")
+
+
+def _git_only_extras() -> set[str]:
+    """Extras some recipe substitutes; a recipe lacking that substitute cannot build them."""
+    return {e for recipe in table().get("extra_substitutes", {}).values() for e, v in recipe.items()
+            if isinstance(v, list)}
 
 
 def find_tool(name: str) -> str | None:
