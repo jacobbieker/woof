@@ -119,7 +119,9 @@ already reads.
     acts; partial coverage and water do nothing there.
 * **Line-building resources** build a control line along their path from its first point (the anchor),
   starting at `arrive`. Every 60 s of model time, each resource checks its build head, the path point it
-  has reached. The checks are host decisions on one gathered device read.
+  has reached. The checks are host decisions on one gathered device read; the first time a resource
+  arrives, the fine-grid coordinates are read to the host once to map its path to grid nodes.
+  Work is credited from `arrive` itself, not from the first check after it.
   * The fire has burnt the head node: the resource is **overrun** and stops. What it built stays.
   * WRF's flame length within two cells of the head exceeds `pause_flame_m`: it **pauses**. The default is
     1.2 m for crews and 2.4 m for engines and dozers, the Andrews & Rothermel working limits.
@@ -133,7 +135,8 @@ already reads.
     and pre-1980 rates for FM7 and FM11–13;
   * initial-action engine crews by crew size;
   * single-pass dozers by type, at the middle of each table range, with slope class and up or down from
-    the terrain gradient along the path; above 74 % a dozer builds nothing.
+    the terrain gradient along the path. Above 74 % a dozer builds nothing: it is **stalled** there and
+    stops for good.
 
   Scott & Burgan numbers take the rate of their Anderson analogue: GR1–2 → 1, GR3–9 → 3, GS → 2, SH → 5,
   TU → 10, TL → 8, SB1 → 11, SB2 → 12, SB3–4 → 13. Non-burnable cells take the short-grass rate.

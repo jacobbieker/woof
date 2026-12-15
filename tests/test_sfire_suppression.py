@@ -420,6 +420,22 @@ def test_resource_pauses_under_long_flames_and_stops_when_overrun():
 
 
 @requires_gpu
+def test_dozer_stalls_on_a_slope_it_cannot_work_and_arrival_time_is_credited():
+    import cupy as cp
+    state, _ = _fire(_resource(type="dozer_type1", arrive=30.0, points=[[FAR_X, 0], [FAR_X, 1800]]))
+    supp, d = state.suppression, state.data
+    supp.activate(state, 45.0)                                # 15 s after arrival
+    st = supp.resources_state[0]
+    assert st["status"] == "building" and st["built_m"] == pytest.approx(15.0 * 92.5 * 20.1168 / 3600)
+    d["dzdyf"][...] = cp.float32(0.8)                         # an 80 % grade along the path
+    supp.activate(state, 105.0)
+    assert supp.resources_state[0]["status"] == "stalled" and supp.resources_state[0]["end_time"] == 105.0
+    built = supp.resources_state[0]["built_m"]
+    supp.activate(state, 400.0)
+    assert supp.resources_state[0]["built_m"] == built
+
+
+@requires_gpu
 def test_progressive_line_finished_in_time_holds_the_head(baseline):
     state, lfn, _ = _run(_resource(type="dozer_type1", count=4, points=[[FAR_X, 0], [FAR_X, 1800]]))
     assert state.suppression.resources_state[0]["status"] == "done"

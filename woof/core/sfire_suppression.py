@@ -671,6 +671,7 @@ class SuppressionState:
             dict(status="waiting", built_m=0.0, last=None, next_check=r.arrive, end_time=None)
             for r in self.plan.resources]
         self._profiles = {}        # resource index -> (sample spacing m, host node index per sample)
+        self._coords_host = None   # host copy of the fine coordinates, read when a resource first arrives
         self._moist = None          # (base r_0 array, effective parameter dict) of the last moisture refresh
         self._restored_r_0 = None   # the restored r_0 array until the first refresh after a restart
         self._decay_time = None
@@ -750,22 +751,36 @@ class SuppressionState:
 
     # -- line-building resources ------------------------------------------------------------------------
     def _profile(self, d, k):
-        """Fire-grid node nearest each point every half cell along resource ``k``'s path (one device read)."""
+        """Fire-grid node nearest each point every half cell along resource ``k``'s path.
+
+        The fine coordinates are read to the host once (the first time any resource arrives); the path
+        is then walked node to node on the host, each sample searching a 5 x 5 window round the last hit."""
         if k not in self._profiles:
-            from woof.core.sfire_core import _cupy
-            cp = _cupy()
+            if self._coords_host is None:
+                from woof.core.sfire_core import _cupy
+                cp = _cupy()
+                self._coords_host = (np.asarray(cp.asnumpy(self.coord_x), np.float64),
+                                     np.asarray(cp.asnumpy(self.coord_y), np.float64))
+            cx, cy = self._coords_host
+            ny, nx = cx.shape
+            ux, uy = float(self.unit_x), float(self.unit_y)
             res = self.plan.resources[k]
             step = 0.5 * min(self.dx, self.dy)
             n = int(math.ceil(path_length_m(res.points, self.unit_x, self.unit_y) / step)) + 1
-            xs, ys = [], []
-            for i in range(n):
-                (px, py), _ = path_at(res.points, i * step, self.unit_x, self.unit_y)
-                xs.append(px)
-                ys.append(py)
-            hits = [cp.argmin(((self.coord_x - cp.float32(px)) * cp.float32(self.unit_x)) ** 2
-                              + ((self.coord_y - cp.float32(py)) * cp.float32(self.unit_y)) ** 2)
-                    for px, py in zip(xs, ys)]
-            self._profiles[k] = (step, cp.asnumpy(cp.stack(hits)).astype(np.int64))
+            samples = [path_at(res.points, i * step, self.unit_x, self.unit_y)[0] for i in range(n)]
+            px, py = samples[0]
+            j, i = divmod(int(np.argmin(((cx - px) * ux) ** 2 + ((cy - py) * uy) ** 2)), nx)
+            hits = np.empty(n, np.int64)
+            for s, (px, py) in enumerate(samples):
+                while True:
+                    j0, j1, i0, i1 = max(j - 2, 0), min(j + 3, ny), max(i - 2, 0), min(i + 3, nx)
+                    w = ((cx[j0:j1, i0:i1] - px) * ux) ** 2 + ((cy[j0:j1, i0:i1] - py) * uy) ** 2
+                    jj, ii = divmod(int(np.argmin(w)), i1 - i0)
+                    if (j0 + jj, i0 + ii) == (j, i):
+                        break
+                    j, i = j0 + jj, i0 + ii
+                hits[s] = j * nx + i
+            self._profiles[k] = (step, hits)
         return self._profiles[k]
 
     def _build(self, d, due, t):
@@ -787,7 +802,7 @@ class SuppressionState:
         values = cp.asnumpy(cp.stack(reads))
         for (k, res, st), (lfn, flame, fuel, gx, gy) in zip(heads, values):
             if st["status"] == "waiting":
-                st.update(status="building", last=t)
+                st.update(status="building", last=res.arrive)      # work starts at arrival
             elapsed = t - st["last"]
             st["last"] = t
             st["next_check"] = t + RESOURCE_CHECK_S
@@ -802,8 +817,11 @@ class SuppressionState:
             grade = float(gx) * ex + float(gy) * ey
             total = path_length_m(res.points, self.unit_x, self.unit_y)
             start = st["built_m"]
-            st["built_m"] = min(total, start + res.rate_m_s(int(round(float(fuel))), 100.0 * abs(grade),
-                                                             grade >= 0) * elapsed)
+            rate = res.rate_m_s(int(round(float(fuel))), 100.0 * abs(grade), grade >= 0)
+            if rate <= 0:
+                st.update(status="stalled", end_time=t)       # a dozer facing a slope over 74 % stops for good
+                continue
+            st["built_m"] = min(total, start + rate * elapsed)
             if st["built_m"] > start:
                 self._raster_line(d, res.line(), sub_path(res.points, start, st["built_m"], self.unit_x,
                                                           self.unit_y))
