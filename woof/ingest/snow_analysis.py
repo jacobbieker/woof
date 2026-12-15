@@ -252,6 +252,102 @@ def sample_footprint(values: np.ndarray, head: Mapping, lat, lon, spacing_m: flo
     return np.where(found, total / np.where(found, count, 1.0), np.nan), found
 
 
+def read_analysis_on_points(row, dates, lat, lon, spacing_m):
+    """Fetch and sample the newest readable analysis of ``row`` among ``dates``.
+
+    ``spacing_m`` is the target grid spacing: one number for a structured
+    grid (:func:`sample_footprint`'s footprint), or one per point for an
+    unstructured mesh (:func:`sample_footprint_cells`).  Returns ``(date,
+    path, swe_m, depth_m, found, tried)``; ``date`` is ``None`` when no
+    analysis could be read, and ``tried`` names every failure, newest first.
+    """
+
+    tried = []
+    for date in dates:
+        try:
+            path = _fetch(row, date.replace(tzinfo=None), _cache_root())
+            with tarfile.open(path) as archive:
+                swe_m, head = read_nohrsc_member(archive, _fill(row["members"]["snow_water"], date))
+                depth_m, head_d = read_nohrsc_member(archive, _fill(row["members"]["snow_depth"], date))
+            if swe_m.shape != depth_m.shape or any(
+                    head[k] != head_d[k] for k in ("Benchmark x-axis coordinate",
+                                                   "Benchmark y-axis coordinate",
+                                                   "X-axis resolution", "Y-axis resolution")):
+                raise ValueError("snow water and snow depth rasters are on different grids")
+            if np.ndim(spacing_m) == 0:
+                swe, found = sample_footprint(swe_m, head, lat, lon, spacing_m)
+                depth, _ = sample_footprint(depth_m, head, lat, lon, spacing_m)
+            else:
+                swe, found = sample_footprint_cells(swe_m, head, lat, lon, spacing_m)
+                depth, _ = sample_footprint_cells(depth_m, head, lat, lon, spacing_m)
+        except Exception as error:  # try the previous analysis, then the forcing, loudly
+            tried.append(f"{date:%Y-%m-%d %H}Z {type(error).__name__}: {error}")
+            continue
+        return date, path, swe, depth, found, tried
+    return None, None, None, None, None, tried
+
+
+def analysis_pack(swe_m, depth_m):
+    """The analysis's snow water (kg m-2) and depth (m), as the start takes them.
+
+    Returns ``(snow, snowh, thin)``: a footprint mean can pair snow water
+    with too little depth (a density above water); real.exe's 200 kg m-3
+    rule stands in there, on the ``thin`` points.
+    """
+
+    new_swe = np.maximum(np.nan_to_num(swe_m) * 1000.0, 0.0)
+    new_depth = np.where(new_swe > 0.0, np.maximum(np.nan_to_num(depth_m), 0.0), 0.0)
+    thin = (new_swe > 0.0) & (new_depth * 1000.0 < new_swe)
+    new_depth = np.where(thin, new_swe / _DEPTH_RULE_DIVISOR * _DEPTH_RULE_FACTOR,
+                         new_depth)
+    return new_swe, new_depth, thin
+
+
+def sample_footprint_cells(values: np.ndarray, head: Mapping, lat, lon, spacing_m):
+    """:func:`sample_footprint` with a footprint per point (an unstructured mesh).
+
+    Each point averages the valid analysis pixels in the rectangle of
+    ``floor(spacing / (2 * pixel))`` pixels each side of its nearest pixel,
+    clipped at the raster's edges (where :func:`sample_footprint` instead
+    repeats the edge pixel, so the two agree away from the edges only),
+    through a summed-area table so a 60 km cell costs what a 3 km one does.
+    Returns ``(mean, found mask)``.
+    """
+
+    lat = np.asarray(lat, dtype=np.float64)
+    lon = ((np.asarray(lon, dtype=np.float64) + 180.0) % 360.0) - 180.0
+    spacing = np.broadcast_to(np.asarray(spacing_m, dtype=np.float64), lat.shape)
+    x0 = float(head["Benchmark x-axis coordinate"])
+    y0 = float(head["Benchmark y-axis coordinate"])
+    rx = float(head["X-axis resolution"])
+    ry = float(head["Y-axis resolution"])
+    ny, nx = values.shape
+    col = np.rint((lon - x0) / rx).astype(np.int64)
+    row = np.rint((y0 - lat) / ry).astype(np.int64)
+    inside = (col >= 0) & (col < nx) & (row >= 0) & (row < ny)
+    py = math.radians(ry) * 6371000.0
+    px = math.radians(rx) * 6371000.0 * np.maximum(np.cos(np.radians(lat)), 0.05)
+    hy = np.floor(spacing / (2.0 * py)).astype(np.int64)
+    hx = np.floor(spacing / (2.0 * px)).astype(np.int64)
+    valid = np.isfinite(values)
+    total = np.zeros((ny + 1, nx + 1))
+    total[1:, 1:] = np.where(valid, values, 0.0).cumsum(0).cumsum(1)
+    count = np.zeros((ny + 1, nx + 1), dtype=np.int64)
+    count[1:, 1:] = valid.cumsum(0, dtype=np.int64).cumsum(1)
+    r0 = np.clip(row - hy, 0, ny)
+    r1 = np.clip(row + hy + 1, 0, ny)
+    c0 = np.clip(col - hx, 0, nx)
+    c1 = np.clip(col + hx + 1, 0, nx)
+
+    def box(table):
+        return table[r1, c1] - table[r0, c1] - table[r1, c0] + table[r0, c0]
+
+    n = np.where(inside, box(count), 0)
+    found = n > 0
+    mean = np.where(found, box(total) / np.where(found, n, 1), np.nan)
+    return mean, found
+
+
 def apply_snow_analysis(fields, *, context, landmask=None, lake_mask=None):
     """Replace the forcing's SNOW/SNOWH with an observed analysis where it covers.
 
@@ -282,27 +378,9 @@ def apply_snow_analysis(fields, *, context, landmask=None, lake_mask=None):
                 & (lon >= box["lon"][0]) & (lon <= box["lon"][1])).any():
             reasons.append(f"{row['id']}: the domain lies outside its coverage")
             continue
-        read = None
-        tried = []
-        for date in dates:
-            try:
-                path = _fetch(row, date.replace(tzinfo=None), _cache_root())
-                with tarfile.open(path) as archive:
-                    swe_m, head = read_nohrsc_member(archive, _fill(row["members"]["snow_water"], date))
-                    depth_m, head_d = read_nohrsc_member(archive, _fill(row["members"]["snow_depth"], date))
-                if swe_m.shape != depth_m.shape or any(
-                        head[k] != head_d[k] for k in ("Benchmark x-axis coordinate",
-                                                       "Benchmark y-axis coordinate",
-                                                       "X-axis resolution", "Y-axis resolution")):
-                    raise ValueError("snow water and snow depth rasters are on different grids")
-                spacing = _cell_spacing_m(lat, lon)
-                swe, found = sample_footprint(swe_m, head, lat, lon, spacing)
-                depth, _ = sample_footprint(depth_m, head, lat, lon, spacing)
-            except Exception as error:  # try the previous analysis, then the forcing, loudly
-                tried.append(f"{date:%Y-%m-%d %H}Z {type(error).__name__}: {error}")
-                continue
-            read = date
-            break
+        spacing = _cell_spacing_m(lat, lon)
+        read, path, swe, depth, found, tried = read_analysis_on_points(
+            row, dates, lat, lon, spacing)
         if read is None:
             reasons.append(f"{row['id']}: " + "; ".join(tried))
             _note(f"snow: analysis {row['id']} unavailable for this run "
@@ -340,13 +418,7 @@ def apply_snow_analysis(fields, *, context, landmask=None, lake_mask=None):
         if not covered.any():
             reasons.append(f"{row['id']}: covers none of this domain's land")
             continue
-        new_swe = np.maximum(np.nan_to_num(swe) * 1000.0, 0.0)
-        new_depth = np.where(new_swe > 0.0, np.maximum(np.nan_to_num(depth), 0.0), 0.0)
-        # A footprint mean can pair snow water with too little depth (a
-        # density above water); real.exe's 200 kg m-3 rule stands in there.
-        thin = (new_swe > 0.0) & (new_depth * 1000.0 < new_swe)
-        new_depth = np.where(thin, new_swe / _DEPTH_RULE_DIVISOR * _DEPTH_RULE_FACTOR,
-                             new_depth)
+        new_swe, new_depth, thin = analysis_pack(swe, depth)
         before = float(snow[covered].mean())
         out = dict(fields)
         out["SNOW"] = np.where(covered, new_swe, snow)
@@ -374,5 +446,6 @@ def apply_snow_analysis(fields, *, context, landmask=None, lake_mask=None):
     return fields, {"analysis": "none: " + "; ".join(reasons)}
 
 
-__all__ = ["analysis_time", "analysis_times", "apply_snow_analysis", "load_rules",
-           "read_nohrsc_member", "sample_footprint"]
+__all__ = ["analysis_pack", "analysis_time", "analysis_times", "apply_snow_analysis",
+           "load_rules", "read_analysis_on_points", "read_nohrsc_member", "sample_footprint",
+           "sample_footprint_cells"]
