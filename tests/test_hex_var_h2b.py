@@ -145,6 +145,8 @@ def test_dot_test_through_a_balance(geom, state):
     assert _rel(float(np.dot(term.tl(x), y)), _dot(x, term.ad(y))) <= DOT_TOL
     with pytest.raises(wc.HexColumnsRefusal):
         _term(geom, state, _types(rng))[1].tl(x)
+    with pytest.raises(wc.HexColumnsRefusal, match="one path"):
+        term.tl({**x, vc.P: x[vc.T]})
 
 
 def test_stencil_less_reports_drop_out(geom, state):

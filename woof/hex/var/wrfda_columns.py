@@ -235,6 +235,9 @@ class HexWrfdaObsTerm:
         self.balance = balance
         libm = libm or provider.libm
         names = list(use) if use is not None else [n for n in obs.types if n in iw.IMPLEMENTED and n != "pseudo"]
+        missing = [n for n in names if n not in obs.types]
+        if missing:
+            raise HexColumnsRefusal(f"no {missing} reports in the observations")
         if "pseudo" in names:
             raise HexColumnsRefusal("pseudo observations are placed on a WRF tile; not ported to hex")
         self.xb_cells = provider.first_guess_cells(state, ptop=ptop, need=names)
@@ -267,11 +270,13 @@ class HexWrfdaObsTerm:
 
     # ------------------------------------------------------------------ operator
     def _pressure_increment(self, x: Mapping[str, np.ndarray]) -> np.ndarray:
+        if self.balance is not None:
+            if vc.P in x:
+                raise HexColumnsRefusal("the increment holds air_pressure but a hydrostatic balance was given: one path only")
+            return self.balance.tl(x)["pressure_p"]
         if vc.P in x:
             return np.asarray(x[vc.P], dtype=np.float64)
-        if self.balance is None:
-            raise HexColumnsRefusal("the increment has no air_pressure and no hydrostatic balance was given")
-        return self.balance.tl(x)["pressure_p"]
+        raise HexColumnsRefusal("the increment has no air_pressure and no hydrostatic balance was given")
 
     def _cell_x(self, x: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         xb = self.xb_cells
