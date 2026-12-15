@@ -20,7 +20,6 @@ releases and is kept as upstream wrote it.
   - The weights are OpenMDW-1.1, which hex's licence gate now treats as permissive.
   - No default changes. Other rows take the same paths; the pl13 profile's provenance lists the new model, so its
     digest changes.
-
 - Pieced Wengert tape for the compiled hex reverse (queue item 26; no default result changes). A taped rule's
   reverse launch whose tape does not fit one allocation runs in pieces: on Metal past the MLX per-array element limit
   or 80 % of the free working set, on CUDA when the allocation fails, or at `WOOF_AD_HEX_TAPE_PIECE_GB`. A tape that
