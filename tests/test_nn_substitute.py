@@ -290,6 +290,47 @@ def test_wrf_attach_refuses_products_the_stand_in_does_not_make(tmp_path, monkey
     seat.close()
 
 
+def test_wrf_ozone_input_is_the_cam_climatology_at_the_call(tmp_path, monkeypatch):
+    from datetime import datetime
+
+    from woof.core.cam_ozone import ROUTING_ROOT_CLIMATOLOGY, CamOzoneState
+
+    import woof.config
+    import woof.core.physics_inventory as inventory
+    import woof.core.sparse_radiation as sparse
+
+    monkeypatch.setattr(woof.config, "radiation_enabled", lambda cfg: True)
+    monkeypatch.setattr(inventory, "radiation_spectral_fields", lambda cfg: ())
+    monkeypatch.setattr(inventory, "radiation_boundary_flux_names", lambda cfg: ())
+    monkeypatch.setattr(sparse, "sparse_radiation_enabled", lambda: False)
+    sw = _artefact(tmp_path / "sw", (*SW_IN, "o3"), SW_OUT)
+    lw = _artefact(tmp_path / "lw", (*LW_IN, "o3"), LW_OUT)
+
+    class Driver:
+        pass
+
+    state = SimpleNamespace(p=np.zeros((NZ, NY, NX), np.float32), physics=Driver(), elapsed_seconds=5400.0)
+    cfg = SimpleNamespace(ra_sw_physics=4, ra_lw_physics=4, swint_opt=0, icloud=3, o3input=0)
+    with pytest.raises(launch.NNConfigError, match="o3input = 0"):
+        substitute.RadiationSubstitute(_settings(sw, lw), "wrf").attach_wrf(state, cfg)
+    cfg.o3input = 2
+    seat = substitute.RadiationSubstitute(_settings(sw, lw), "wrf")
+    seat.attach_wrf(state, cfg)
+    lat = np.linspace(-60, 70, N, dtype=np.float32).reshape(NY, NX)
+    lon = np.linspace(-170, 170, N, dtype=np.float32).reshape(NY, NX)
+    geometry = SimpleNamespace(start_time=datetime(2026, 3, 1), latitude_deg=lat, longitude_deg=lon)
+    pressure = np.broadcast_to(np.array([90000, 50000, 10000, 3000], np.float32)[:, None, None],
+                               (NZ, NY, NX)).copy()
+    o3 = seat._wrf_o3({"pressure": pressure}, state, geometry, np)
+    want = CamOzoneState(geometry.start_time, lat, lon, ROUTING_ROOT_CLIMATOLOGY).evaluate(pressure, 5400.0)
+    np.testing.assert_array_equal(o3, want.reshape(NZ, N))
+    assert o3.shape == (NZ, N) and (o3 > 0).all() and (o3[3] > o3[0]).all()
+    seat.close()
+    hex_seat = substitute.RadiationSubstitute(_settings(sw, lw), "hex")
+    with pytest.raises(launch.NNConfigError, match="WRF route only"):
+        hex_seat.attach_hex(SimpleNamespace(), mode="correct", n_levels=NZ)
+
+
 # ------------------------------------------------------------------ hex route
 
 def test_hex_stand_ins_fill_every_slot_output(tmp_path):

@@ -127,8 +127,9 @@ def _sample(x, inputs, side: str, n_keep: int, stratify: float, rng) -> np.ndarr
     return np.sort(cand[np.argpartition(key, cand.size - n_keep)[cand.size - n_keep:]])
 
 
-#: Inputs a tap may carry beside its store, as ``<side>_<name>.npy`` ``[calls, levels, columns]`` (made from
-#: the tap's own columns, times and positions after the run): ``o3``, the ozone the call used.
+#: Inputs a tap may carry beside its store, as ``<side>_<name>.npy`` ``[calls, levels, columns]``, made from
+#: the tap's own columns, times and layer pressures after the run (``ozone``): ``o3``, the CAM ozone
+#: (o3input = 2) the call read, which the WRF seat makes the same way at run time.
 SIDECARS = {"o3": "1"}
 
 
@@ -505,6 +506,37 @@ def train(args) -> int:
                        activation=args.activation, input_mean=in_mean, input_std=in_std, output_mean=out_mean,
                        output_std=out_std, input_min=lo, input_max=hi, training=training)
     print(f"wrote {args.artefact} ({name}: {n_in} -> {hidden} -> {n_out}, {int(nt)} columns)")
+    return 0
+
+
+# --------------------------------------------------------------------------- ozone
+def ozone(args) -> int:
+    """Write a WRF-route tap's ``o3`` sidecar per side: the CAM climatology chain of the run's root domain
+    (:class:`woof.core.cam_ozone.CamOzoneState`) at each call's time on the tapped columns' layer pressures."""
+    from woof.core.cam_ozone import ROUTING_ROOT_CLIMATOLOGY, CamOzoneState
+    from woof.experiment import load_experiment
+    from woof.nn.tap import read_tap
+    from woof.static.projection import grids_from_projection_config
+
+    exp = load_experiment(Path(args.case))
+    lat, lon = grids_from_projection_config(exp)[0].latlon_mass()
+    lat, lon = np.asarray(lat, np.float32), np.asarray(lon, np.float32)
+    ny, nx = lat.shape
+    chain = CamOzoneState(exp.start_time, lat, lon, ROUTING_ROOT_CLIMATOLOGY)
+    for side in ("sw", "lw"):
+        data = read_tap(Path(args.tap) / side)
+        sl = _offsets(data["inputs_spec"])["p"]
+        n_calls, _, _k = data["inputs"].shape
+        nz = sl.stop - sl.start
+        out = np.empty((n_calls, nz, data["inputs"].shape[2]), np.float32)
+        for c in range(n_calls):
+            idx = np.asarray(data["column_index"][c])
+            full = np.empty((nz, ny * nx), np.float32)
+            full[:] = data["inputs"][c, sl].mean(axis=1, keepdims=True)   # untapped columns: any pressure
+            full[:, idx] = data["inputs"][c, sl]
+            out[c] = chain.evaluate(full.reshape(nz, ny, nx), float(data["time_seconds"][c])).reshape(nz, -1)[:, idx]
+        np.save(Path(args.tap) / f"{side}_o3.npy", out)
+        print(f"{args.tap}/{side}_o3.npy: {out.shape}")
     return 0
 
 
@@ -941,12 +973,15 @@ def main(argv=None) -> int:
     p.add_argument("--substitute", required=True)
     p.add_argument("--name", default="case")
     p.add_argument("--json", default=None)
+    p = sub.add_parser("ozone", help="write a WRF-route tap's o3 sidecar (CAM climatology, o3input = 2)")
+    p.add_argument("--tap", required=True)
+    p.add_argument("--case", required=True, help="the experiment TOML the tap ran")
     p = sub.add_parser("merge", help="average trained artefacts of one side into one dense MLP")
     p.add_argument("--artefact", required=True)
     p.add_argument("--members", nargs="+", required=True)
     p.add_argument("--name", default=None)
     args = ap.parse_args(argv)
-    return {"train": train, "score": score, "backends": backends, "drift": drift, "merge": merge}[args.command](args)
+    return {"train": train, "score": score, "backends": backends, "drift": drift, "merge": merge, "ozone": ozone}[args.command](args)
 
 
 if __name__ == "__main__":

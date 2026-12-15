@@ -188,3 +188,22 @@ def test_merge_averages_the_members_in_one_dense_mlp(tmp_path, capsys):
     np.testing.assert_allclose(run(merged), want, rtol=2e-4, atol=2e-4 * float(np.abs(want).max()))
     assert len(merged.training["members"]) == 2
     capsys.readouterr()
+
+
+def test_an_o3_sidecar_trains_as_an_input_and_scores_from_the_manifest(tmp_path, capsys):
+    from woof.nn.manifest import load_manifest
+    from woof.nn.tap import read_tap
+    a = _tap(tmp_path, "a", seed=1)
+    for side in ("sw", "lw"):
+        shape = read_tap(a / side)["inputs"].shape
+        np.save(a / f"{side}_o3.npy", np.full((shape[0], NZ, shape[2]), 4e-6, np.float32))
+    art = tmp_path / "art-sw"
+    assert tool.main(["train", "--side", "sw", "--tap", str(a), "--artefact", str(art), "--hidden", "8",
+                      "--epochs", "1", "--batch", "32", "--extra", "o3"]) == 0
+    man = load_manifest(art)
+    assert man.inputs[-1].name == "o3" and man.inputs[-1].levels == NZ and man.inputs[-1].units == "1"
+    from woof.nn.substitute import VOCABULARY
+    assert VOCABULARY["o3"] == ("1", "3d")
+    out = tmp_path / "score.json"
+    assert tool.main(["score", "--side", "sw", "--tap", str(a), "--artefact", str(art), "--json", str(out)]) == 0
+    capsys.readouterr()
