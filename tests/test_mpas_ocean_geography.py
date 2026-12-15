@@ -372,3 +372,82 @@ def test_rx0_smoothing_keeps_a_protected_thalweg(sphere):
     assert out[0] == 600.0
     coe = np.asarray(sphere["cellsOnEdge"])
     assert np.nanmax(geo.rx0(out[coe[:, 0]], out[coe[:, 1]])) <= 0.2 * (1 + 1e-12)
+
+
+# ---------------------------------------------------------------- real geometry (slow, opt-in)
+
+INIT_CACHE = Path(os.environ.get("WOOF_MPAS_OCEAN_INIT_CACHE", Path.home() / ".cache" / "woof" / "mpas_ocean_init"))
+ETOPO = INIT_CACHE / "etopo" / "etopo2022_60s_surface.npz"
+
+LAKE_NAMELIST = """\
+&time_management
+    config_start_time = '2022-01-01_00:00:00'
+/
+&time_integration
+    config_dt = '01:00:00'
+    config_time_integrator = 'split_explicit'
+/
+&eos
+    config_eos_type = 'linear'
+/
+&pressure_gradient
+    config_pressure_gradient_type = 'Jacobian_from_TS'
+/
+&split_explicit_ts
+    config_btr_dt = '0000_00:03:00'
+/
+"""
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not (QU240 / "qu240_base_mesh.nc").exists() or not ETOPO.exists(),
+                    reason="the QU240 base mesh or ETOPO 2022 is not cached (tools/fetch_mpas_ocean_init_data.py)")
+def test_real_geometry_qu240_cull_passages_and_lake_at_rest(tmp_path):
+    """QU240 + ETOPO 2022: the cull with the shipped critical transects (the Mediterranean joined
+    through Gibraltar's passage), passage depths at the sill, rx0 <= 0.2, the quality gates, the CFL
+    report, and an unstratified lake at rest that stays at rest (|u| at round-off) for 24 steps."""
+    from woof.hex.mpas_ocean import cull_v842, run_v842
+    from woof.hex.mpas_ocean import global_init_v842 as gi
+    from woof.hex.mpas_ocean import stream_io_v842 as sio
+
+    mesh, attrs = cull_v842.read_mesh(QU240 / "qu240_base_mesh.nc")
+    bathy = gi.load_bathymetry(ETOPO)
+    geom = gi.CellGeometry.from_arrays(mesh, one_based=True)
+    observed, _ = gi.bathymetry_cell_means(geom, bathy)
+    transects = geo.load_transects()
+    cull = geo.ocean_cull_mask(mesh, observed, transects=transects, seed=(0.0, -140.0))
+    lat = np.degrees(np.asarray(mesh["latCell"]))
+    lon = (np.degrees(np.asarray(mesh["lonCell"])) + 180.0) % 360.0 - 180.0
+    med = np.flatnonzero((lat > 33) & (lat < 38) & (lon > 15) & (lon < 25))
+    assert med.size and cull.keep[med].any(), "the Mediterranean must stay connected"
+    assert cull.passage_cells.size > 0 and cull.manifest()["mask_sha256"] == cull.mask_sha256
+    depth, prep = geo.passage_depths(mesh, cull, observed, bathy, transects)
+    assert prep["cells_changed"] > 0
+    assert np.all(depth[cull.passage_cells] >= cull.passage_min_depth[cull.passage_cells])
+
+    culled = cull_v842.cull_mesh(mesh, cull_cell=(~cull.keep).astype(np.int32), attributes=attrs)
+    old = culled.cell_to_old
+    protect = np.isin(old, cull.passage_cells)
+    d = np.where(np.isfinite(depth[old]) & (depth[old] > 15.0), depth[old], 15.0)
+    smooth, srep = geo.smooth_rx0(d, culled.fields, np.ones(old.size, bool), protect=protect)
+    assert srep["rx0_after"] <= 0.2 * (1 + 1e-12) and np.all(smooth[protect] == d[protect])
+    quality = geo.mesh_quality(culled.fields, passage_cells=np.flatnonzero(protect))
+    assert quality.values["min_triangle_quality"] > 0.6 and quality.values["max_orthogonality"] < 1e-6
+    cfl = geo.cfl_report(culled.fields, smooth)
+    assert 1800.0 <= cfl["suggest"]["config_dt_s"] and cfl["suggest"]["config_btr_dt_s"] >= 180.0
+
+    mesh_path = tmp_path / "ocean_mesh.nc"
+    cull_v842.write_culled_mesh(mesh_path, culled)
+    analysis = gi.Analysis(lat=np.array([-90.0, 90.0]), lon=np.array([-180.0, 180.0]),
+                           depth=np.array([0.0, 6000.0]), temperature=np.full((2, 2, 2), 10.0, np.float32),
+                           salinity=np.full((2, 2, 2), 35.0, np.float32), temperature_kind="potential")
+    init = tmp_path / "init.nc"
+    gi.build_init_file(mesh_path=mesh_path, bathymetry=bathy, analysis=analysis, out_path=init,
+                       start_time="2022-01-01_00:00:00", bottom_depth_observed=smooth)
+    namelist = tmp_path / "namelist.ocean"
+    namelist.write_text(LAKE_NAMELIST, encoding="utf-8")
+    run_v842.run(namelist=namelist, input=init, out=tmp_path / "out", n_steps=24)
+    got = sio.read_output(tmp_path / "out" / "output.nc")
+    assert np.isfinite(got["normalVelocity"]).all()
+    assert np.abs(got["normalVelocity"][-1]).max() < 1e-10
+    assert np.abs(got["ssh"][-1]).max() < 1e-10
