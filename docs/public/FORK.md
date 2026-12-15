@@ -163,8 +163,27 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   sphere with upstream's distance gates read as great-circle degrees,
   and `observations.qc_limits` lets the surface temperature check reach
   a polar winter (180 K; upstream's 230 K stays the default). Every
-  other area keeps upstream's planar locator, word for word; a global
-  area is refused by name (the global 4D-Var is its own driver). The 4dvar engine
+  other area keeps upstream's planar locator, word for word. A global
+  area runs the global 4D-Var on one device: `woof rda run --engine
+  4dvar --area global --start T0 --out-dir D` takes the mesh and its
+  init from a `woof hex global ... --stage init` work directory
+  (`--hex-work-dir`, or `--grid-nc` with `--init-nc`; the init must be
+  valid at T0) and GDAS observations from `--raw-dir` (prepbufr and
+  GPS-RO BUFR, ingested over T0 +- 3 h) or `--obs-dir` (the ingested
+  `global_*.npz`), and runs `native_15km_8gpu_4dvar --gpus <--gpu>` as a
+  subprocess (30 min window, dt 6 s per km of spacing up to 300 s, 6
+  L-BFGS iterations; `--window-minutes`, `--dt-s`, `--max-iters`). There
+  is no forecast leg. Before the launch it estimates the device memory
+  of the window (the GFS v17 window estimator's growth, scaled to the
+  measured 120 km run on that backend) and refuses by name, with the
+  cells, the GiB needed and the GiB available, when it does not fit (the 15 km
+  mesh fits no single device).
+  It writes `global_cycle_receipt.json` (area, mesh, observations in
+  the window and assimilated, J and Jo reduction, device, wall, peak
+  memory of the driver process), and `woof rda coverage --area global`
+  says what the run needs and the memory per mesh. A window without any
+  observation, an init from another time, the regional engine's flags
+  and the fast engine are refused by name. The 4dvar engine
   also starts from the fork's global backgrounds (`--background ifs`,
   `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
   them: `4dvar_europe_ifs_2026-12-13.yaml` and
@@ -1497,6 +1516,17 @@ preprocesses to the old literal source, and the deep builds reproduce the
 shipped words at 64 levels), and a deeper mesh prepends a 256 define.
 Past 256 is refused by name. A 200-level resampling of the PI reference
 sounding gives the reference PI to within 0.4 m/s.
+
+### Pieced tape for the compiled hex reverse
+
+A taped rule's reverse launch whose Wengert tape (threads x node budget) does not fit one allocation runs in pieces
+of whole thread blocks. On Metal it pieces past the MLX 2**31-element per-array limit or 80 % of the free working
+set; on CUDA it pieces when the tape allocation fails. `WOOF_AD_HEX_TAPE_PIECE_GB` caps a piece. A tape that fits
+stays one piece on the kernel text as generated, so default results do not change. With the deterministic scatter
+the pieced gradients are word for word the unpieced ones: the scatter streams the unpieced launch's chunks across
+the pieces. That held on the x1.40962 start, whole step with every rule taped, binary32 and binary64, on CUDA (A6000)
+and Metal. On Metal the two gather tests that grew a 19.8 GB tape now pass. Design, measurements and limits:
+`components/hex/docs/differentiable/COMPILED-REVERSE.md` ("The pieced tape").
 
 ### Late nests from a streamed parent
 
