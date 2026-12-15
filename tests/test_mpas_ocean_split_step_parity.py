@@ -122,7 +122,8 @@ def test_the_sphere_at_rkind_8_exact_mode_needs_the_glibc_opt_in(monkeypatch):
     # corrected mode runs it without the opt-in, on the correctly rounded cos and sin
     ss.check_config({**case["config"], "config_physics_mode": "correct"}, "r8", case["pools"]["mesh"])
     ss.check_config(exact, "r4", case["pools"]["mesh"])
-    assert "#define SS_COS(x) uw_cos(x)" in ss.module_source("r8") and "g239_cos(x)" not in ss.module_source("r8")
+    source = ss.module_source("r8")   # the correctly rounded cos/sin are prepended, the opt-in's header is not
+    assert "wcr_sin(double" in source and "#define WOOF_GLIBC239_TRIG64" not in source
 
 
 @requires_gpu
