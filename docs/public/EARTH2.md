@@ -205,3 +205,7 @@ Measured on an RTX A6000 (CUDA 13), cycle 2026-01-15T00:
   the same run started from GFS, the 2 m temperature differed by 1.95 K
   RMS at the start and 1.07 K at 24 h. The surface pressure differed by
   48 Pa and 25 Pa.
+- A 24 h hex global run (`global-120km`, 40,962 cells, MPAS convection-permitting
+  suite) from the analysis completed all 144 steps. Every field in the
+  24 h history was finite: surface pressure 523 to 1046 hPa, 2 m
+  temperature 226 to 311 K.
