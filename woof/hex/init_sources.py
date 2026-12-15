@@ -1664,8 +1664,12 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
     if cached.is_file():
         # A generation copied from the CUDA host that ran it (an analysis row runs on CUDA only) is read
         # from here; every frame is still verified against its recorded hash below.
+        # Only a receipt whose recorded frames are missing here is rebased: a receipt written by a reuse
+        # (--earth2-input) names the shared folder's frames, which are read where they lie.
         from woof.earth2_run import _rebased
-        prior = _rebased(json.loads(cached.read_text()), out_dir.resolve())
+        prior = json.loads(cached.read_text())
+        if not all(Path(f["path"]).is_file() for f in prior.get("runner", {}).get("files", ())):
+            prior = _rebased(prior, out_dir.resolve())
         expected_members = [0 if member is None else member]
         model = prior.get("model_row", {})
         if (prior.get("model") != declaration["model"]

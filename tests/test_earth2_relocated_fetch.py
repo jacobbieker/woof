@@ -117,3 +117,20 @@ def test_hex_refuses_a_cropped_generation(tmp_path, monkeypatch):
     monkeypatch.setattr(earth2_run, "run_model", lambda **_: pytest.fail("ran the model"))
     with pytest.raises(Exception, match="different request"):
         init_sources.generate(row, init_sources.Cycle.parse("2026-01-15T00"), 0, None, copied)
+
+
+def test_hex_rerun_of_a_shared_generation_reads_the_shared_frames(tmp_path, monkeypatch):
+    """A generation taken from --earth2-input records the shared folder's frames; a rerun reads them there."""
+    from woof.hex import init_sources
+    row = next(r for r in json.loads(init_sources.GENERATED_TABLE_PATH.read_text())["sources"]
+               if r["id"] == "earth2-healda-v2")
+    shared = tmp_path / "shared"
+    receipt = _sealed(shared)
+    receipt.update(initial_condition_source=row["generation"]["ic_source"], cycle="2026-01-15T00:00:00+00:00",
+                   reuse={"root": str(shared)})
+    out = tmp_path / "init" / "generation"
+    out.mkdir(parents=True)
+    (out / earth2_run.RECEIPT).write_text(json.dumps(receipt))
+    monkeypatch.setattr(earth2_run, "run_model", lambda **_: pytest.fail("ran the model"))
+    result = init_sources.generate(row, init_sources.Cycle.parse("2026-01-15T00"), 0, None, out)
+    assert result["runner"]["files"][0]["path"].startswith(str(shared))
