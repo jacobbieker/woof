@@ -147,7 +147,16 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   region with a top-level `region` key (`woof_rda.regions`): `conus`
   (the default, so upstream's recipes keep upstream's guard and refusal
   words), `europe`, `southern_africa`, or a mapping with its own box,
-  radar network (`nexrad` or none) and engines. A region without radar
+  radar network (`nexrad` or none) and engines. The built-in `nexrad`
+  region runs the fast engine at every Level II WSR-88D, the lower 48
+  and Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa:
+  `woof rda run --engine fast --background gfs|ifs|ifs-0p1` (init and
+  boundaries from `woof hex regional --source ...`) takes
+  `fast_nexrad_2026-12-15.yaml` (spherical locator), and HRRR stays
+  the fast default. `woof rda build-obs --mesh-receipt R` dealiases
+  against the init's winds instead of HRRR (the VAD stays the fallback)
+  and, off the IEM ASOS states, reads surface stations from WIS2, else
+  GDAS PrepBUFR (`--surface-source`). A region without radar
   runs the 4dvar engine only, and outside CONUS it needs a non-HRRR
   background; the cycle receipt records the region. Any other area
   runs without a recipe of its own: `woof rda run --engine 4dvar --area
