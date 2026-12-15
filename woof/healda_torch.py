@@ -57,7 +57,7 @@ LOG2E = 1.4426950408889634
 PIXEL_SCORE_BUDGET = 1 << 26
 PIXEL_TOKEN_SPAN = 1 << 20
 DISK_BLOCK = 128
-DISK_KEY_BUDGET = 1 << 19
+DISK_SCORE_BUDGET = 1 << 29  # score elements per SDPA chunk (bt x blocks x heads x 128 x keys)
 
 
 def _no_autocast(device_type: str):
@@ -288,7 +288,7 @@ def disk_attention(q, k, v, neighbours: DiskNeighbours):
     if pad:
         q = F.pad(q, (0, 0, 0, pad))
     out = torch.empty_like(q)
-    step = max(1, DISK_KEY_BUDGET // (bt * width))
+    step = max(1, DISK_SCORE_BUDGET // (bt * heads * block * width))
     for b0 in range(0, n_blocks, step):
         b1 = min(b0 + step, n_blocks)
         nb = b1 - b0
@@ -433,6 +433,11 @@ def install(device_type: str, *, kernels: str = "auto") -> dict:
               "healda_revision": HEALDA_REVISION, "patched": []}
     if not use_torch:
         return report
+    if _INSTALLED:
+        # The patches are process-wide; a second call would stack the wrappers
+        if _INSTALLED["device"] != device_type:
+            raise RuntimeError(f"woof.healda_torch is installed for {_INSTALLED['device']}, not {device_type}")
+        return dict(_INSTALLED)
     _check_revision()
     if not hasattr(os, "sched_getaffinity"):
         # healda.inference sizes its observation thread pool from the affinity mask (Linux only)
@@ -485,6 +490,10 @@ def install(device_type: str, *, kernels: str = "auto") -> dict:
             raise NotImplementedError("DiskSpatialAttention is self-attention with its own mask")
         b, t, x, c = hidden_states.shape
         q, k, v = self._split_heads(self.qkv(hidden_states.reshape(b * t, x, c)))
+        if q.dtype not in (torch.bfloat16, torch.float16):
+            # Upstream's check: the network is trained and run in bf16; fp32 here means autocast is off
+            raise TypeError(f"DiskSpatialAttention needs bf16/fp16, got {q.dtype}; enable "
+                            "autocast(bfloat16)")
         neighbours = getattr(self, "_neighbours", None)
         if neighbours is None or neighbours.n_tokens != x:
             self.prepare_block_mask(x, hidden_states.device)
@@ -528,7 +537,11 @@ def install(device_type: str, *, kernels: str = "auto") -> dict:
         report["patched"].append("solar zenith in float64 on the host")
         inference_module.DAModel._forward = _forward_with_autocast(inference_module.DAModel._forward)
         report["patched"].append(f"bf16 autocast on {device_type}")
+    _INSTALLED.update(report)
     return report
+
+
+_INSTALLED: dict = {}
 
 
 def _check_revision():

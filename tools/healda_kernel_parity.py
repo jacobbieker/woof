@@ -157,7 +157,10 @@ def check_disk(ht, module, upstream_forward, upstream_prepare, device, frames, s
               "keys_per_query_mean": float(neighbours.mask.sum() / n),
               "cuda_seconds": round(cuda_seconds, 4), "torch_seconds": round(torch_seconds, 4),
               **_rel(out, cuda_out)}
-    # The block mask's predicate evaluated on the card, as flex's mask_mod evaluates it
+    # The block mask's predicate evaluated on the card, as flex's mask_mod evaluates it. The
+    # coordinates are this module's (host-computed) ones, so this checks the dot-product test and
+    # the list bookkeeping; a point that upstream's on-card float32 coordinates would put on the
+    # other side of the 14 degree boundary shows only in the attention rel_max above.
     xyz = ht.healpix_xyz(n, module.pixel_order).to(device)
     threshold = math.cos(math.radians(module.radius_deg))
     host = neighbours.dense_mask().to(device)
@@ -255,6 +258,8 @@ def main(argv=None) -> int:
     from healda.models.obs_embedding.point_embed_v2 import ObsTokenizerFiLM
     upstream_forward = attention.DiskSpatialAttention.forward
     upstream_prepare = attention.DiskSpatialAttention.prepare_block_mask
+    # Built before install(): the layers under test are upstream's (check_film switches the fused
+    # MLP itself).
     model = hi.load_da_model(args.checkpoint, "cpu")
     pixel = next(m for m in model.net.modules() if isinstance(m, PixelCrossAttention)).to(device)
     disk = next(m for m in model.net.modules() if isinstance(m, attention.DiskSpatialAttention)).to(device)

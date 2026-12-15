@@ -133,7 +133,7 @@ def test_disk_attention_matches_dense_masked_attention(n, block, dtype, monkeypa
     dense = neighbours.dense_mask()
     ref = torch.nn.functional.scaled_dot_product_attention(
         q.float(), k.float(), v.float(), attn_mask=dense)
-    monkeypatch.setattr(ht, "DISK_KEY_BUDGET", 3 * neighbours.keys.shape[1] * 2)
+    monkeypatch.setattr(ht, "DISK_SCORE_BUDGET", 3 * 4 * block * neighbours.keys.shape[1] * 2)
     out = ht.disk_attention(q, k, v, neighbours)
     assert out.dtype == dtype and out.shape == q.shape
     tolerance = 1e-5 if dtype == torch.float32 else 3e-2
@@ -202,3 +202,27 @@ def test_the_triton_stub_answers_find_spec():
             sys.modules.pop("triton")
         else:
             sys.modules["triton"] = saved
+
+
+def test_install_on_the_host_patches_healda_once():
+    # A real install off CUDA (CPU here, as on MPS): every patch is reported, and the network's
+    # forward then runs with bf16 autocast inside upstream's own (disabled) autocast blocks.
+    pytest.importorskip("healda")
+    import os
+    if not os.environ.get("WOOF_HEALDA_ANY_REVISION"):
+        try:
+            ht._check_revision()
+        except RuntimeError:
+            pytest.skip("the installed healda is not the pinned revision")
+    report = ht.install("cpu")
+    assert report["kernels"] == "torch"
+    for name in ("pixel cross-attention", "disk spatial attention", "observation featurization",
+                 "FiLM tokenizer", "bf16 autocast on cpu"):
+        assert any(item.startswith(name) for item in report["patched"]), name
+    assert ht.install("cpu") == report
+    with pytest.raises(RuntimeError, match="installed for cpu"):
+        ht.install("mps")
+    from healda.models import attention
+    from healda.models.obs_embedding import pixel_cross_attention
+    assert pixel_cross_attention.pixel_attention is ht.pixel_attention
+    assert attention.DiskSpatialAttention.forward.__qualname__.startswith("install")
