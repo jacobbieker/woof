@@ -31,6 +31,11 @@
           "source": "aws"
         },
         "note": "ECMWF IFS HRES analysis from ECMWF open data on AWS (0.25 degree): carries the skin temperature, soil temperature and moisture and total column water the AIFS rows take as input, which the GFS analysis does not"
+      },
+      "nnja": {
+        "earth2studio_class": "NNJAObsConv",
+        "keyless": true,
+        "note": "NOAA-NASA Joint Archive (NNJA-AI) observations on AWS (s3://noaa-reanalyses-pds, anonymous): the conventional, GPS-RO, satellite-wind and radiance streams an observation-only analysis row (kind assimilation) reads over its window; no gridded initial state"
       }
     },
     "install_recipes": {
@@ -40,7 +45,7 @@
         "commands": [
           "uv venv --python 3.12 ENV",
           "uv pip install --python ENV/bin/python torch==2.10.0 --index-url https://download.pytorch.org/whl/cu128",
-          "uv pip install --python ENV/bin/python setuptools setuptools-scm wheel packaging ninja",
+          "uv pip install --python ENV/bin/python setuptools setuptools-scm wheel packaging ninja hatchling",
           "uv pip install --python ENV/bin/python 'earth2studio[{extra}]==1.0.0' --no-build-isolation"
         ],
         "build_environment": {
@@ -61,7 +66,7 @@
         "commands": [
           "uv venv --python 3.12 ENV",
           "uv pip install --python ENV/bin/python torch==2.14.1 --index-url https://download.pytorch.org/whl/cu130",
-          "uv pip install --python ENV/bin/python setuptools setuptools-scm wheel packaging ninja",
+          "uv pip install --python ENV/bin/python setuptools setuptools-scm wheel packaging ninja hatchling",
           "uv pip install --python ENV/bin/python 'earth2studio[{extra}]==1.0.0' --no-build-isolation"
         ],
         "build_environment": {
@@ -7224,6 +7229,187 @@
       "licence_class": "restricted",
       "note": "Public NGC weights use NVIDIA Community Model License, not the NVIDIA Open Model License. Refused by default; explicit acceptance must name the exact licence via the existing --accept-licence flag. Production restrictions remain applicable.",
       "ai_cost": "unmeasured"
+    },
+    "healda-v2": {
+      "name": "HealDAv2",
+      "aliases": [
+        "healda",
+        "healdav2"
+      ],
+      "earth2studio_class": "HealDAv2",
+      "earth2studio_extra": "da-healda-v2",
+      "kind": "assimilation",
+      "step_hours": 6,
+      "grid": "0.25-degree global 721x1440",
+      "channels": [
+        "u1000",
+        "u925",
+        "u850",
+        "u700",
+        "u600",
+        "u500",
+        "u400",
+        "u300",
+        "u250",
+        "u200",
+        "u150",
+        "u100",
+        "u50",
+        "u10",
+        "v1000",
+        "v925",
+        "v850",
+        "v700",
+        "v600",
+        "v500",
+        "v400",
+        "v300",
+        "v250",
+        "v200",
+        "v150",
+        "v100",
+        "v50",
+        "v10",
+        "t1000",
+        "t925",
+        "t850",
+        "t700",
+        "t600",
+        "t500",
+        "t400",
+        "t300",
+        "t250",
+        "t200",
+        "t150",
+        "t100",
+        "t50",
+        "t10",
+        "z1000",
+        "z925",
+        "z850",
+        "z700",
+        "z600",
+        "z500",
+        "z400",
+        "z300",
+        "z250",
+        "z200",
+        "z150",
+        "z100",
+        "z50",
+        "z10",
+        "q1000",
+        "q925",
+        "q850",
+        "q700",
+        "q600",
+        "q500",
+        "q400",
+        "q300",
+        "q250",
+        "q200",
+        "q150",
+        "q100",
+        "q50",
+        "w1000",
+        "w925",
+        "w850",
+        "w700",
+        "w600",
+        "w500",
+        "w400",
+        "w300",
+        "w250",
+        "w200",
+        "w150",
+        "w100",
+        "w50",
+        "tcwv",
+        "t2m",
+        "u10m",
+        "v10m",
+        "u100m",
+        "v100m",
+        "msl",
+        "sst",
+        "sic",
+        "sp",
+        "d2m",
+        "skt",
+        "tcc",
+        "lcc",
+        "mcc",
+        "hcc",
+        "stl1",
+        "stl2",
+        "swvl1",
+        "swvl2",
+        "sd",
+        "tcw"
+      ],
+      "channel_lexicon": "earth2studio.models.da.healda_v2.channel_to_e2s (1.0.0): HealDA U1000 -> u1000, tas -> t2m, uas/vas -> u10m/v10m, 100u/100v -> u100m/v100m, pres_msl -> msl; U, V, T and Z also at 10 hPa, Q and W not",
+      "observations": {
+        "archive": "nnja",
+        "conventional_class": "NNJAObsConv",
+        "winds_class": "NNJAObsSatwnd",
+        "satellite_class": "NNJAObsSat",
+        "exclude_message_types": [
+          "SATWND"
+        ],
+        "window_hours": [
+          -45,
+          3
+        ],
+        "satellite": true,
+        "async_timeout_seconds": 1800,
+        "note": "HealDA v2 reads eight six-hourly frames ending at the cycle, every observation within 3 h of each frame (earth2studio HealDAv2.default_sources, 1.0.0): NNJA PrepBUFR conventional and GPS-RO, satellite winds, and the microwave and infrared radiance sensors. The analysis at a cycle exists only 3 h after it, plus the archive's latency"
+      },
+      "weights": {
+        "host": "huggingface",
+        "repository": "nvidia/healda-v2",
+        "revision": "e6a7ed5ef168c9d681a46b1e46644884829f923c",
+        "revision_kind": "git_commit",
+        "uri": "hf://nvidia/healda-v2@e6a7ed5ef168c9d681a46b1e46644884829f923c",
+        "metadata_url": "https://huggingface.co/api/models/nvidia/healda-v2/revision/e6a7ed5ef168c9d681a46b1e46644884829f923c",
+        "files": [
+          {
+            "path": "healda_v2.checkpoint",
+            "size": 3669924146,
+            "sha256": "71dad7bff05e8387781af765dba6a082f86bac06e8b2691368b2bb27e205e24b"
+          },
+          {
+            "path": "config.json",
+            "size": 28,
+            "sha256": "22a98ac664cd56795a1a837c826eab514d2028a84460b31e4268e071223c8619"
+          },
+          {
+            "path": "LICENSE.OpenMDW-1.1.md",
+            "size": 2692,
+            "sha256": "996ff3095f0b74e8d3f5128cc171e08e6f2eef5bffa504e89a7b50f75b025f78"
+          },
+          {
+            "path": "README.md",
+            "size": 13359,
+            "sha256": "287d92668c0fa519f3f3ba7db5096e51224ef7b33e3e3853c0b7d6aab4568098"
+          }
+        ],
+        "gated": false,
+        "account_needed": false,
+        "licence": "OpenMDW-1.1"
+      },
+      "licence_class": "permissive",
+      "profile": "earth2-pl13-q-netcdf-v1",
+      "initial_condition_source": "nnja",
+      "runtime_distributions": [
+        "healda",
+        "earth2grid",
+        "cudf-cu13"
+      ],
+      "stochastic": false,
+      "contract_source": "earth2studio/models/da/healda_v2.py (1.0.0); healda 300366c",
+      "analysis_note": "Observation-only analysis (no background). The packaged profile takes its 13 pressure levels (50-1000 hPa), t2m, u10m, v10m and msl; surface pressure, terrain, land mask, skin and sea temperature, sea ice, soil and snow come from the profile's physical donor at the same cycle, as for every pl13 row. HealDA's own 10 hPa level and its sst, sic, sp, d2m, skt, soil and snow channels are written to the frame but not read (soil and snow are not validated in the HealDA v2 paper)",
+      "min_vram_gib": 40.0,
+      "vram_note": "HealDA v2 needs about 36 GiB of GPU memory per analysis in bf16 and about 40 GB of host memory (earth2studio HealDAv2 badge gpu:40gb; HealDA README)."
     }
   },
   "consumers": {

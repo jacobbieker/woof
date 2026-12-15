@@ -140,7 +140,7 @@ the map displays wind speed in knots.
 
 <!-- earth2-models:begin -->
 Generated from `woof/authorities/earth2-models.v1.json`.
-Authority SHA-256: `685601f85476f99d58e490eddb537509abd348511aabb3397cc784bedf64fae8`.
+Authority SHA-256: `07cfc53fc4a4bb214217248f1ac3b925bccb8c8104e76a8d80cea89a3b7b00b4`.
 
 These are authority declarations, not a list of measured forecasts.
 Gated rows declared here: none.
@@ -173,6 +173,7 @@ Account-required rows declared here: none.
 | gencast-mini | GenCastMini | 12 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | graphcast-operational | GraphCastOperational | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | graphcast-small | GraphCastSmall | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
+| healda-v2 | HealDAv2 | 6 | OpenMDW-1.1 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | 40.0 GiB free; HealDA v2 needs about 36 GiB of GPU memory per analysis in bf16 and about 40 GB of host memory (earth2studio HealDAv2 badge gpu:40gb; HealDA README). |
 | interpmodafno | InterpModAFNO | 1 | NVIDIA Community Model License | See declared licence | No account declared | Not declared | Capacity floor not declared |
 | pangu | Pangu6 | 6 | CC BY-NC-SA 4.0 | Research-only | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | sfno | SFNO | 6 | Apache-2.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
@@ -197,3 +198,62 @@ for `earth2 --diagnose windgust` and both `earth2-diagnose` forms. Acceptance
 does not waive upstream production restrictions or bypass missing channels,
 account requirements or other runtime refusals. The default export recipe uses
 `--diagnose derived-ws10m`, which needs Apache-2.0 code and no weights.
+
+## HealDA v2 observation-only analysis
+
+`earth2-healda-v2` (model row `healda-v2`) runs NVIDIA's HealDA v2 data
+assimilation model. It gives a global 0.25 degree analysis at the cycle,
+built from observations alone. There is no background forecast. The
+observations come from the NOAA-NASA Joint Archive (NNJA, keyless), in the
+window from 45 h before the cycle to 3 h after it. They are conventional
+PrepBUFR (satellite winds excluded), GPS radio occultation, satellite winds
+and the sensors' radiances.
+
+```sh
+woof fetch --source earth2-healda-v2 --cycle 2026-01-15T00 --hours 0
+```
+
+The row is an analysis only. It takes `--hours 0` and refuses any forecast
+lead. It writes one lead-0 member-0 frame in the `earth2-pl13-q-netcdf-v1`
+layout, so WRF and hex read it as an initial state. The lateral boundaries
+come from another source. The receipt records the observation count per
+stream, and a cycle with no observations at all is refused.
+
+The row needs a CUDA 13 driver (recipe `cu13`) and about 40 GiB of free GPU
+memory. The managed environment adds HealDA and earth2grid from the git
+revisions Earth2Studio pins, plus cuDF, CuPy and earth2bufr. The weights are
+OpenMDW-1.1 at revision `e6a7ed5e`, and HealDA and earth2grid are Apache-2.0.
+HealDA also writes 10 hPa, SST, sea ice, surface pressure, dew point, skin
+temperature, soil and snow channels. The profile does not read them; the
+companion donor supplies those fields, as it does for the forecast rows.
+
+To start WRF from the analysis, name it as the initial source of a
+`gfs-pressure` run. The boundaries still come from GFS:
+
+```toml
+[fetch]
+source = "gfs-pressure"
+initial_source = "earth2-healda-v2"
+```
+
+Measured on an RTX A6000 (CUDA 13), cycle 2026-01-15T00:
+
+- The fetch, cropped to 25..50 N, 110..70 W, took 300 s: 24 s model load,
+  140 s reading observations and 76 s inference. Peak GPU memory was
+  33.8 GiB allocated (38.5 GiB reserved).
+- The streams held 7.9 M PrepBUFR, 18.2 M GPS RO, 22.3 M satellite-wind,
+  18.5 M ATMS, 1.3 M AMSU-A, 11.5 M MHS, 5.2 M IASI and 11.7 M CrIS
+  observations. AMSU-B and AIRS held none.
+- Against ERA5 on that crop, the analysis RMSE was 0.77 K for 2 m
+  temperature, 41 Pa for mean sea-level pressure, 0.69 and 0.72 m/s for
+  the 10 m winds, 0.70 K at 850 hPa and 0.40 K at 500 hPa, 28.8 m2/s2 for
+  500 hPa geopotential and 1.5 m/s for 250 hPa u.
+- A 24 h WRF run (300 x 200 points at 9 km, CONUS) from the analysis
+  passed the forecast validity check, with no non-finite values. Against
+  the same run started from GFS, the 2 m temperature differed by 1.95 K
+  RMS at the start and 1.07 K at 24 h. The surface pressure differed by
+  48 Pa and 25 Pa.
+- A 24 h hex global run (`global-120km`, 40,962 cells, MPAS convection-permitting
+  suite) from the analysis completed all 144 steps. Every field in the
+  24 h history was finite: surface pressure 523 to 1046 hPa, 2 m
+  temperature 226 to 311 K.

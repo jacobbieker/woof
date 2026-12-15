@@ -32,7 +32,7 @@ if pid==0:
         os._exit(125)
 result={'schema':'mpas.rrfs-native-fault-trace/v1','binary':str(binary),
         'binary_sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),
-        'host':os.uname().nodename,'cpu_affinity':sorted(os.sched_getaffinity(0)),
+        'host':os.uname().nodename,'cpu_affinity':sorted((os.sched_getaffinity(0) if hasattr(os, 'sched_getaffinity') else range(os.cpu_count() or 1))),
         'rank':os.environ.get('PMI_RANK','singleton'),
         'scope':'read-only debugger on pristine strict binary; borrowed v842 input; no numeric acceptance',
         'memory_or_register_writes':False,'faults':[]}

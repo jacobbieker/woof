@@ -237,7 +237,12 @@ def validate_row(row: dict[str, Any]) -> None:
                 _refuse(f"{row['id']}: generation.{key} is required")
         step = generation.get("step_hours")
         spinup = generation.get("spinup_hours")
-        if type(step) is not int or step < 1 or type(spinup) is not int or spinup < step or spinup % step:
+        if generation.get("analysis") is True:
+            # An observation-only analysis row (Earth2Studio data assimilation) gives the state at
+            # its cycle itself: no forecast spin-up, lead zero only.
+            if type(step) is not int or step < 1 or type(spinup) is not int or spinup != 0:
+                _refuse(f"{row['id']}: an analysis generation row declares spinup_hours 0")
+        elif type(step) is not int or step < 1 or type(spinup) is not int or spinup < step or spinup % step:
             _refuse(f"{row['id']}: generation needs positive whole forecast steps")
         if [binding.get("channel") for binding in generation["bindings"]] != generation["channels"]:
             _refuse(f"{row['id']}: every output channel needs one explicit hex binding or exclusion")
@@ -458,7 +463,7 @@ def require_source_licences(row: dict[str, Any], accepted=()) -> None:
     # the rows it resolves deep in a plan see the same opt-in as its own init-source words.
     accepted = (*(accepted or ()), *accepted_licences())
     policy = row["license"]
-    permissive = {"Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "public domain"}
+    permissive = {"Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "OpenMDW-1.1", "public domain"}
     for role in ("code", "weights"):
         grant = policy[role]
         if not grant.get("source"):
@@ -1633,6 +1638,9 @@ def generate(row: dict[str, Any], source_cycle: Cycle, lead: int, member: int | 
     from woof.earth2_licensing import licence_scope
     from woof.earth2_run import run_model
 
+    if row["generation"].get("analysis") is True and lead != 0:
+        _refuse(f"{row['id']} is an analysis at its cycle (data assimilation); it has no lead {lead} h. "
+                "Initialise at the analysis time and take boundaries from another source")
     template_context(source_cycle, row, member, lead)
     declaration = row["generation"]
     ic_source = ic_source or declaration["ic_source"]
