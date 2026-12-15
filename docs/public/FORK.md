@@ -70,6 +70,7 @@ specifics here.
   - [GFS lake and snow choices on a downloaded run](#gfs-lake-and-snow-choices-on-a-downloaded-run)
   - [Applied tooling](#applied-tooling)
   - [PV power conversion (opt-in, non-WRF)](#pv-power-conversion-opt-in-non-wrf)
+  - [Precipitation-type algorithms and the Cobb snow ratio (opt-in)](#precipitation-type-algorithms-and-the-cobb-snow-ratio-opt-in)
   - [Per-level interval-mean wind (opt-in, non-WRF)](#per-level-interval-mean-wind-opt-in-non-wrf)
   - [ERA5-style names in the Icechunk store](#era5-style-names-in-the-icechunk-store)
   - [A run's full config is stored in its Icechunk store](#a-runs-full-config-is-stored-in-its-icechunk-store)
@@ -3300,6 +3301,41 @@ on the generic column seam, bitwise the WRF route's on the same inputs.
 `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
 history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
+
+### Precipitation-type algorithms and the Cobb snow ratio (opt-in)
+
+The rendered `precipitation_type` product keeps its in-house frozen-share
+heuristic as the default. `GPUWM_PTYPE_METHOD` (importer option
+`ptype_method`) selects an alternative for the same four categorical fields,
+on the WRF route and on hex histories read through the same importer:
+
+- `hydrometeor`: UPP `CALWXT_EXPLICIT`, driven by the lowest-level hydrometeor
+  fall flux (frozen share is the snow ratio, graupel's share of the frozen
+  flux stands in for the rime factor).
+- `bourgouin`: UPP `CALWXT_BOURG` (energy method). Its transition-zone random
+  draw is a fixed hash of the cell index, so a field is reproducible.
+- `ramer`: UPP `CALWXT_RAMER` (wet-bulb ice fraction).
+- `dominant`: UPP `CALWXT_DOMINANT` vote over the three above.
+
+`bourgouin` and `ramer` are checked against the UPP Fortran itself on 4000
+random soundings (`rustwx-calc/tests/upp_gate/run.sh`): zero mismatches. The
+other two follow the UPP source and are covered by unit tests. Ensemble
+probabilities of each type: `rw_ensbatch --field ptype_rain|ptype_frzr|ptype_ip|ptype_snow --products prob`
+(members imported with the same method).
+
+`snow_cobb_window` is the window snowfall with the Cobb and Waldstreicher
+(2005) snow-to-liquid ratio at each interval end (lift-weighted ratios of the
+cloudy layers). The algorithm is as published and checked against the paper's
+worked example; the paper gives the temperature-to-ratio curve only as a
+figure, so `rustwx-calc/src/cobb.rs` carries a reconstructed table (anchored
+at -25 C = 10:1, 50:1 cap) that a verified table can replace in one place.
+
+Pressure-level ML members: the Bourgouin and Ramer operators take a column
+built by `ptype::column_from_pressure_levels` (T, q, height on levels plus 2 m
+and surface pressure), so a member with those fields supports them; no member
+carries lowest-level hydrometeors, so `hydrometeor` and `dominant` are not
+available there, and the Cobb ratio needs vertical velocity on levels. The
+reader and writer for Earth-2 member stores are not wired yet.
 
 ### Per-level interval-mean wind (opt-in, non-WRF)
 

@@ -105,6 +105,11 @@ pub struct WrfProcessOptions {
     /// Exact snowfall baseline; absent means model initialization.
     #[serde(default)]
     pub snow_since: Option<String>,
+    /// Precipitation-type algorithm (`GPUWM_PTYPE_METHOD`): `heuristic` (the
+    /// default, the in-house frozen-share rule), `hydrometeor`, `bourgouin`,
+    /// `ramer` or `dominant`.  Absent means the default.
+    #[serde(default)]
+    pub ptype_method: Option<String>,
     /// The store names the caller will read back, or `None` for the whole
     /// plan.  A render of NAMED products sets it to the union of what those
     /// products read ([`required_fields_for_products`]: every recipe's
@@ -179,6 +184,7 @@ impl Default for WrfProcessOptions {
             chart_selectors: Vec::new(),
             named_products_only: false,
             snow_since: None,
+            ptype_method: None,
             required_fields: None,
             keep_frame_planes: false,
             asked_planes: Vec::new(),
@@ -5597,6 +5603,11 @@ fn processing_profile_suffix(options: &WrfProcessOptions) -> String {
     if let Some(since) = &normalized.snow_since {
         hash = profile_hash_update(hash, since.replace(':', "_").as_bytes());
     }
+    // Only a non-default method enters the key, so every default store keeps its identity.
+    if let Some(method) = normalized.ptype_method.as_deref().filter(|m| !matches!(rustwx_calc::ptype::PtypeMethod::parse(m), Ok(rustwx_calc::ptype::PtypeMethod::Heuristic))) {
+        hash = profile_hash_update(hash, b"ptype-method\0");
+        hash = profile_hash_update(hash, method.trim().to_ascii_lowercase().as_bytes());
+    }
     hash = profile_hash_update(
         hash,
         &[
@@ -7032,6 +7043,17 @@ fn push_precip_type(
     if !wanted.iter().any(|w| *w) {
         return;
     }
+    match ptype_method_of(options) {
+        Err(note) => {
+            fields.notes.push(note);
+            return;
+        }
+        Ok(rustwx_calc::ptype::PtypeMethod::Heuristic) => {}
+        Ok(method) => {
+            push_precip_type_upp(fields, file, timeidx, grid, projection, cells, method, &wanted);
+            return;
+        }
+    }
     let get = |var: &str| compute_var(file, var, timeidx, None).ok();
     let (Some(qr), Some(qs), Some(t2), Some(psfc), Some(temp), Some(hagl)) =
         (get("QRAIN"), get("QSNOW"), get("T2"), get("PSFC"), get("temp"), get("height_agl"))
@@ -7083,6 +7105,130 @@ fn push_precip_type(
             push_canonical_values(fields, grid, projection.clone(), &selector.key(), selector, "0/1", values);
         }
     }
+}
+
+/// The precipitation-type algorithm the options name (default: the in-house heuristic).
+fn ptype_method_of(options: &WrfProcessOptions) -> Result<rustwx_calc::ptype::PtypeMethod, String> {
+    match options.ptype_method.as_deref() {
+        None => Ok(rustwx_calc::ptype::PtypeMethod::Heuristic),
+        Some(text) => rustwx_calc::ptype::PtypeMethod::parse(text)
+            .map_err(|e| format!("precipitation type skipped: {e}")),
+    }
+}
+
+/// Precipitation type by a UPP algorithm (`hydrometeor`, `bourgouin`, `ramer`,
+/// `dominant`; see `rustwx_calc::ptype`), written to the same four categorical
+/// fields the in-house heuristic writes, so `precipitation_type` and the
+/// `categorical_*` products draw it unchanged.
+///
+/// Precipitation is present where the lowest-level hydrometeor fall flux
+/// reaches 0.1 mm/h (the same gate the heuristic uses); the frozen share of
+/// that flux is UPP's snow ratio, and graupel's share of the frozen flux
+/// stands in for the rime factor.  Cells without precipitation carry 0 in all
+/// four fields; cells with a non-finite input carry NaN.
+fn push_precip_type_upp(
+    fields: &mut WrfHourFields,
+    file: &WrfFile,
+    timeidx: usize,
+    grid: &LatLonGrid,
+    projection: Option<GridProjection>,
+    cells: usize,
+    method: rustwx_calc::ptype::PtypeMethod,
+    wanted: &[bool],
+) {
+    use rayon::prelude::*;
+    use rustwx_calc::ptype;
+    let get = |var: &str| compute_var(file, var, timeidx, None).ok();
+    let (Some(qr), Some(qs), Some(t2), Some(psfc)) = (get("QRAIN"), get("QSNOW"), get("T2"), get("PSFC")) else {
+        fields.notes.push("precipitation type skipped: needs QRAIN, QSNOW, T2, PSFC".to_string());
+        return;
+    };
+    let qg = get("QGRAUP");
+    let tsk = get("TSK");
+    let profile = if method.needs_profile() {
+        match (get("temp"), get("pres"), get("QVAPOR"), get("height_agl")) {
+            (Some(t), Some(p), Some(q), Some(z)) => Some((t, p, q, z)),
+            _ => {
+                fields.notes.push(format!(
+                    "precipitation type ({}) skipped: needs T, P, QVAPOR, PH",
+                    method.name()
+                ));
+                return;
+            }
+        }
+    } else {
+        None
+    };
+    let nz = profile.as_ref().map_or(0, |(t, ..)| t.shape.first().copied().unwrap_or(0));
+    if qr.data.len() < cells
+        || qs.data.len() < cells
+        || t2.data.len() != cells
+        || psfc.data.len() != cells
+        || profile.as_ref().is_some_and(|(t, p, q, z)| {
+            t.shape.len() != 3 || p.shape != t.shape || q.shape != t.shape || z.shape != t.shape || nz < 2
+        })
+    {
+        fields.notes.push("precipitation type skipped: unexpected field shapes".to_string());
+        return;
+    }
+    let codes: Vec<u8> = (0..cells)
+        .into_par_iter()
+        .map(|i| {
+            let (t, p) = (f64::from(t2.data[i]), f64::from(psfc.data[i]));
+            if !t.is_finite() || !p.is_finite() || t <= 0.0 {
+                return 255;
+            }
+            let rho = p / (287.04 * t);
+            let r = f64::from(qr.data[i]).max(0.0) * 5.0;
+            let s = f64::from(qs.data[i]).max(0.0);
+            let g = qg.as_ref().map_or(0.0, |q| f64::from(q.data[i]).max(0.0)) * 3.0;
+            if !(rho * (r + s + g) * 3600.0 >= 0.1) {
+                return 0;
+            }
+            let frozen = (s + g) / (r + s + g);
+            let graupel = if s + g > 0.0 { g / (s + g) } else { 0.0 };
+            let tskin = tsk.as_ref().map_or(t, |v| f64::from(v.data[i]));
+            match &profile {
+                None => ptype::classify(method, &ptype::Column { t: &[], p: &[], q: &[], z: &[], psfc: p }, i as u64, frozen, graupel, tskin),
+                Some((tt, pp, qq, zz)) => {
+                    let gather = |v: &VarOutput, f: &dyn Fn(f64) -> f64| -> Vec<f64> {
+                        (0..nz).map(|k| f(f64::from(v.data[k * cells + i]))).collect()
+                    };
+                    let (tc, pc, zc) = (gather(tt, &|x| x), gather(pp, &|x| x), gather(zz, &|x| x));
+                    let qc = gather(qq, &|x| x.max(0.0) / (1.0 + x.max(0.0)));
+                    if [&tc, &pc, &qc, &zc].iter().any(|c| c.iter().any(|v| !v.is_finite())) {
+                        return 255;
+                    }
+                    ptype::classify(method, &ptype::Column { t: &tc, p: &pc, q: &qc, z: &zc, psfc: p }, i as u64, frozen, graupel, tskin)
+                }
+            }
+        })
+        .collect();
+    let mut out: [Vec<f32>; 4] = std::array::from_fn(|_| vec![0.0; cells]);
+    for (i, code) in codes.iter().enumerate() {
+        if *code == 255 {
+            for o in out.iter_mut() {
+                o[i] = f32::NAN;
+            }
+        } else {
+            for (o, flag) in out.iter_mut().zip(ptype::flags(*code)) {
+                o[i] = flag;
+            }
+        }
+    }
+    let kinds = [
+        CanonicalField::CategoricalRain,
+        CanonicalField::CategoricalFreezingRain,
+        CanonicalField::CategoricalIcePellets,
+        CanonicalField::CategoricalSnow,
+    ];
+    for ((field, values), want) in kinds.iter().zip(out).zip(wanted) {
+        if *want {
+            let selector = FieldSelector::surface(*field);
+            push_canonical_values(fields, grid, projection.clone(), &selector.key(), selector, "0/1", values);
+        }
+    }
+    fields.notes.push(format!("precipitation type: {} (UPP algorithm; GPUWM_PTYPE_METHOD)", method.name()));
 }
 
 /// Snow level guide in FEET above SEA LEVEL: the wet-bulb 0 C height
@@ -7457,7 +7603,7 @@ mod globe_open_products_tests {
         assert!(!windows.contains(&"snow_depth_total"), "{windows:?}");
         assert_eq!(
             windows,
-            ["snowfall_window", "snow_10to1_window", "snow_kuchera_window", "snowfall_liquid_equivalent", "snow_depth_change"]
+            ["snowfall_window", "snow_10to1_window", "snow_kuchera_window", "snow_cobb_window", "snowfall_liquid_equivalent", "snow_depth_change"]
         );
     }
 }

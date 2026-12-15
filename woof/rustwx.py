@@ -1981,7 +1981,7 @@ PRESSURE_LEVEL_FAMILY = "pressure-level products"
 #: them vanished from the pictures with nothing in the render summary
 #: naming the frame they needed; the engine's note names it.
 SNOWFALL_WINDOW_SLUGS = frozenset((
-    "snowfall_window", "snow_10to1_window", "snow_kuchera_window",
+    "snowfall_window", "snow_10to1_window", "snow_kuchera_window", "snow_cobb_window",
     "snowfall_liquid_equivalent", "snow_depth_total", "snow_depth_change"))
 SNOWFALL_UNAVAILABLE_CLAUSE = " unavailable: "
 

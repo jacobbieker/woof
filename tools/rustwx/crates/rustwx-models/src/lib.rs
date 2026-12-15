@@ -3866,6 +3866,10 @@ const FIELD_SNOW_KUCHERA: GribFieldSpec = field_spec(
     "snow_kuchera_window", "Kuchera snowfall depth, window total", ProductFamily::Surface,
     GribLevelKind::Surface, None, Some(FieldSelector::surface(CanonicalField::SnowfallKuchera)), &[],
 );
+const FIELD_SNOW_COBB: GribFieldSpec = field_spec(
+    "snow_cobb_window", "Cobb snowfall depth, window total", ProductFamily::Surface,
+    GribLevelKind::Surface, None, Some(FieldSelector::surface(CanonicalField::SnowfallCobb)), &[],
+);
 const FIELD_SNOWFALL_LIQUID_EQUIVALENT: GribFieldSpec = field_spec("snowfall_liquid_equivalent", "Snowfall liquid equivalent, window total", ProductFamily::Surface, GribLevelKind::Surface, None, Some(FieldSelector::surface(CanonicalField::SnowfallLiquidEquivalent)), &[]);
 
 const FIELD_SNOW_DEPTH_TOTAL: GribFieldSpec = field_spec("snow_depth_total", "LSM snow depth", ProductFamily::Surface, GribLevelKind::Surface, None, Some(FieldSelector::surface(CanonicalField::SnowDepth)), &[]);
@@ -6429,6 +6433,11 @@ const PLOT_RECIPES: &[PlotRecipe] = &[
     PlotRecipe {
         slug: "snow_kuchera_window", title: "Kuchera snowfall, window total",
         filled: FIELD_SNOW_KUCHERA, contours: None, barbs_u: None, barbs_v: None,
+        style: RenderStyle::WeatherSnowfall,
+    },
+    PlotRecipe {
+        slug: "snow_cobb_window", title: "Cobb snowfall, window total",
+        filled: FIELD_SNOW_COBB, contours: None, barbs_u: None, barbs_v: None,
         style: RenderStyle::WeatherSnowfall,
     },
     PlotRecipe { slug: "snowfall_liquid_equivalent", title: "Snowfall liquid equivalent, window total", filled: FIELD_SNOWFALL_LIQUID_EQUIVALENT, contours: None, barbs_u: None, barbs_v: None, style: RenderStyle::WeatherQpf },

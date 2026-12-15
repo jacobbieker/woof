@@ -13,6 +13,7 @@ pub const PRODUCTS: &[(&str, CanonicalField)] = &[
     ("snowfall_window", CanonicalField::ModelSnowfall),
     ("snow_10to1_window", CanonicalField::Snowfall10to1),
     ("snow_kuchera_window", CanonicalField::SnowfallKuchera),
+    ("snow_cobb_window", CanonicalField::SnowfallCobb),
     ("snowfall_liquid_equivalent", CanonicalField::SnowfallLiquidEquivalent),
     ("snow_depth_total", CanonicalField::SnowDepth),
     ("snow_depth_change", CanonicalField::SnowDepthChange),
@@ -38,6 +39,7 @@ pub(crate) fn is_integrated(field: CanonicalField) -> bool {
 #[derive(Default)]
 pub(crate) struct WindowCache {
     kuchera: Option<WindowState>,
+    cobb: Option<WindowState>,
     fixed: Option<WindowState>,
     liquid: Option<WindowState>,
 }
@@ -340,7 +342,7 @@ fn window_cached(
     // Kuchera across a frame this run wrote and someone removed would take
     // one end temperature for every interval the hole spans: refused by
     // name.  Intervals already folded into a memo were folded whole.
-    if method == SnowMethod::Kuchera {
+    if matches!(method, SnowMethod::Kuchera | SnowMethod::Cobb) {
         let removed = removed_history_frames(&directory, prefix, until, now);
         if !removed.is_empty() {
             let named = removed
@@ -354,7 +356,7 @@ fn window_cached(
                 .collect::<Vec<_>>()
                 .join(", ");
             return Err(format!(
-                "history frame(s) this run wrote were removed: {named}; a Kuchera total across them would take one end temperature for every interval they span"
+                "history frame(s) this run wrote were removed: {named}; a Kuchera or Cobb total across them would take one end column for every interval they span"
             ));
         }
     }
@@ -424,12 +426,53 @@ const TMAX_VOLUMES: u64 = 8;
 /// the free memory holds (each reads two 3-D fields), at least one.
 fn replay_group_width(file: &WrfFile, method: SnowMethod) -> usize {
     let threads = rayon::current_num_threads().max(1);
-    if method != SnowMethod::Kuchera {
+    if !matches!(method, SnowMethod::Kuchera | SnowMethod::Cobb) {
         return threads;
     }
-    let per = (file.nz.max(1) * file.ny * file.nx) as u64 * 8 * TMAX_VOLUMES;
+    let volumes = if method == SnowMethod::Cobb { COBB_VOLUMES } else { TMAX_VOLUMES };
+    let per = (file.nz.max(1) * file.ny * file.nx) as u64 * 8 * volumes;
     let free = rusty_weather::host_memory::available_bytes().unwrap_or(4 << 30);
     ((free / 4 / per.max(1)) as usize).clamp(1, threads)
+}
+
+/// The Cobb ratio reads temperature, pressure, mixing ratio, vertical velocity
+/// and height, each a double-precision volume with its `compute_var` copies.
+const COBB_VOLUMES: u64 = 16;
+
+const COBB_PLANE: &str = "column-cobb-slr-v1";
+
+/// The Cobb and Waldstreicher snow-to-liquid ratio plane of record `ti` of `file`.
+pub fn column_cobb_slr(file: &WrfFile, timeidx: usize, cells: usize) -> Result<Vec<f32>, String> {
+    use rayon::prelude::*;
+    let vol = |name: &str, units: Option<&str>| -> Result<Vec<f64>, String> {
+        let v = compute_var(file, name, timeidx, units)?;
+        if v.shape != [file.nz, file.ny, file.nx] || cells != file.ny * file.nx {
+            return Err(format!("{name}: expected [nz,ny,nx], got {:?}", v.shape));
+        }
+        Ok(v.data.iter().map(|&x| x as f64).collect())
+    };
+    let (t, p) = (vol("temp", Some("K"))?, vol("pres", Some("Pa"))?);
+    let (qv, w, z) = (vol("QVAPOR", None)?, vol("wa", Some("m s-1"))?, vol("height_agl", Some("m"))?);
+    let nz = file.nz;
+    Ok((0..cells)
+        .into_par_iter()
+        .map(|i| {
+            let column = |v: &[f64]| (0..nz).map(|k| v[k * cells + i]).collect::<Vec<f64>>();
+            rustwx_calc::cobb::cobb_slr_column(&column(&t), &column(&p), &column(&qv), &column(&w), &column(&z))
+        })
+        .collect())
+}
+
+fn column_cobb_remembered(f: &WrfFile, p: &Path, ti: usize, cells: usize) -> Result<Vec<f32>, String> {
+    if let Some(plane) = crate::source_memo::recall_frame_plane(p, ti, COBB_PLANE, cells) {
+        return Ok(plane);
+    }
+    let stamp = crate::source_memo::file_stamp(p);
+    let plane = column_cobb_slr(f, ti, cells)?;
+    if let Some(stamp) = &stamp {
+        crate::source_memo::remember_frame_plane(p, ti, COBB_PLANE, stamp, &plane);
+    }
+    Ok(plane)
 }
 
 const TMAX_PLANE: &str = "column-tmax-500hpa-v1";
@@ -496,6 +539,8 @@ fn interval_inputs(
     }
     let tmax = if method == SnowMethod::Kuchera {
         column_tmax_remembered(f, p, *ti, cells)?
+    } else if method == SnowMethod::Cobb {
+        column_cobb_remembered(f, p, *ti, cells)?
     } else {
         Vec::new()
     };
@@ -581,10 +626,13 @@ pub(crate) fn push(
                 ti,
                 options.snow_since.as_deref(),
                 match field { CanonicalField::SnowfallKuchera => SnowMethod::Kuchera,
+                    CanonicalField::SnowfallCobb => SnowMethod::Cobb,
                     CanonicalField::SnowfallLiquidEquivalent => SnowMethod::LiquidEquivalent,
                     _ => SnowMethod::TenToOne },
                 if field == CanonicalField::SnowfallKuchera {
                     &mut cache.kuchera
+                } else if field == CanonicalField::SnowfallCobb {
+                    &mut cache.cobb
                 } else if field == CanonicalField::SnowfallLiquidEquivalent {
                     &mut cache.liquid
                 } else {
