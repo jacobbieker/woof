@@ -104,3 +104,24 @@ def test_fcn3_row_admits_by_its_measured_peak(monkeypatch):
     monkeypatch.setattr(earth2_run.subprocess, "run",
                         lambda *a, **k: SimpleNamespace(stdout="32607, 32000\n"))
     assert earth2_run.require_inference_vram("fcn3", row)["minimum_gib"] == 17
+
+
+@pytest.mark.parametrize("memsize,refused", [(64 * 2**30, False), (32 * 2**30, True)])
+def test_an_analysis_on_a_mac_checks_unified_memory(monkeypatch, memsize, refused):
+    # HealDA v2 runs on Metal there: no nvidia-smi, the card's memory is the host's.
+    monkeypatch.setattr(earth2_run.sys, "platform", "darwin")
+    commands = []
+
+    def query(command, **kwargs):
+        commands.append(command)
+        return SimpleNamespace(stdout=f"{memsize}\n")
+
+    monkeypatch.setattr(earth2_run.subprocess, "run", query)
+    row = dict(kind="assimilation", min_vram_gib=40)
+    if refused:
+        with pytest.raises(ValueError, match="32.0 GiB of unified memory"):
+            earth2_run.require_inference_vram("healda-v2", row)
+    else:
+        receipt = earth2_run.require_inference_vram("healda-v2", row)
+        assert receipt["device"].startswith("Metal") and receipt["total_mib"] == 64 * 1024
+    assert commands == [["sysctl", "-n", "hw.memsize"]]

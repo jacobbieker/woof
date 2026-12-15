@@ -16,6 +16,10 @@
     "fcn3": ["torch_harmonics", "makani", "moviepy"],
     "da-healda-v2": ["healda", "earth2grid", "cudf", "cupy", "earth2bufr"]
   },
+  "extra_modules_macos": {
+    "da-healda-v2": ["healda", "earth2grid", "earth2bufr"],
+    "reason": "On macOS HealDA v2 runs on Metal (torch MPS) with the torch kernel forms of woof/healda_torch.py; its observation frames are pandas there (Earth2Studio's HealDAv2 and fetch_dataframes take pandas on a CPU device), so cuDF and CuPy, which have no macOS build, are not required. The interpreter is named by WOOF_EARTH2_PYTHON; docs/public/EARTH2.md gives its build"
+  },
   "extra_substitutes": {
     "cu12": {
       "cyclone": ["scikit-image>=0.25.2", "cupy-cuda12x", "cucim-cu12>=25.4.0,<26.12"],

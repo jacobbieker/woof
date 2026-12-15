@@ -93,6 +93,12 @@ def fake_runtime(monkeypatch):
             return [{"path": "frame.nc", "member": 0, "lead_hours": 0}]
 
     monkeypatch.setattr(earth2_runner, "ParallelFrames", Frames)
+
+    def kernels(device, request):
+        calls["kernels_device"] = device
+        return {"kernels": "upstream" if device == "cuda" else "torch", "patched": []}
+
+    monkeypatch.setattr(earth2_runner, "_healda_kernels", kernels)
     calls["written"], calls["rows"] = written, rows
     return calls
 
@@ -248,3 +254,38 @@ def test_analysis_extra_without_a_recipe_for_this_driver_is_refused_before_build
     monkeypatch.setattr(earth2_env, "ensure", lambda *a, **k: pytest.fail("built an environment"))
     with pytest.raises(ValueError, match="no cu12 recipe"):
         earth2_env.earth2_python("earth2 analysis", ("da-healda-v2",), exact=True, provision=True)
+
+
+def test_the_analysis_runs_on_cuda_with_the_upstream_kernels(fake_runtime, tmp_path):
+    result, _ = _assimilate(_request(tmp_path))
+    assert fake_runtime["device"] == "cuda" and fake_runtime["kernels_device"] == "cuda"
+    assert result["device"] == "cuda" and result["kernels"]["kernels"] == "upstream"
+
+
+def test_the_analysis_runs_on_metal_with_the_torch_kernels(fake_runtime, tmp_path):
+    synced = []
+    sys.modules["torch"].mps = SimpleNamespace(synchronize=lambda: synced.append(1))
+    stages = []
+    result = earth2_runner.assimilate(_request(tmp_path), 2, 0.0, None,
+                                      lambda name, *_: stages.append(name), "mps")
+    assert fake_runtime["device"] == "mps" and fake_runtime["kernels_device"] == "mps"
+    assert result["device"] == "mps" and result["kernels"]["kernels"] == "torch"
+    assert len(synced) == 2
+
+
+@pytest.mark.parametrize("cuda,mps,expected", [(True, True, "cuda"), (False, True, "mps"),
+                                               (False, False, None)])
+def test_an_analysis_takes_the_cuda_card_then_metal(cuda, mps, expected):
+    torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: cuda),
+                            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: mps)))
+    if expected is None:
+        with pytest.raises(RuntimeError, match="neither a CUDA device nor Metal"):
+            earth2_runner.analysis_device(torch, {})
+    else:
+        assert earth2_runner.analysis_device(torch, {}) == expected
+
+
+def test_the_metal_receipt_records_the_driver_allocation_not_a_cuda_peak():
+    torch = SimpleNamespace(mps=SimpleNamespace(driver_allocated_memory=lambda: 3 * 2**30))
+    memory = earth2_runner._assimilation_memory(torch, "mps", None)
+    assert memory["mps_driver_gib"] == 3.0 and memory["peak_gpu_gib"] is None

@@ -176,6 +176,8 @@ def require_inference_vram(model_id, row):
     minimum = float(row.get("min_vram_gib", 0))
     if minimum <= 0:
         return None
+    if sys.platform == "darwin" and row.get("kind") == "assimilation":
+        return _require_unified_memory(model_id, row, minimum)
     visible = os.environ.get("CUDA_VISIBLE_DEVICES")
     if visible is not None and not visible.strip():
         raise ValueError(f"{model_id}: inference needs {minimum:g} GiB of GPU memory; CUDA devices are hidden")
@@ -197,6 +199,20 @@ def require_inference_vram(model_id, row):
                          f"card has {total/1024:.2f} GiB total, {free/1024:.2f} GiB free. "
                          + row.get("vram_note", "The measured table requirement is not met."))
     return measured
+
+
+def _require_unified_memory(model_id, row, minimum):
+    """On a Mac the analysis runs on Metal, whose memory is the host's: check the physical memory instead."""
+    command = ["sysctl", "-n", "hw.memsize"]
+    try:
+        total = int(subprocess.run(command, capture_output=True, text=True, timeout=10, check=True).stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        raise ValueError(f"{model_id}: cannot verify the row's {minimum:g} GiB memory requirement: {error}") from error
+    if total < minimum * 2**30:
+        raise ValueError(f"{model_id}: inference needs {minimum:g} GiB of GPU memory; this Mac has "
+                         f"{total / 2**30:.1f} GiB of unified memory")
+    return dict(minimum_gib=minimum, total_mib=total / 2**20, free_mib=None, command=command,
+                device="Metal (unified memory)", note=row.get("vram_note"))
 
 
 def earth2_python(extras=()) -> str:
@@ -610,7 +626,9 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                "runtime_env": row.get("runtime_env", {})}
     if row.get("kind") == "assimilation":
         request.update(kind="assimilation", observations=row["observations"],
-                       runtime_distributions=row.get("runtime_distributions", []))
+                       runtime_distributions=row.get("runtime_distributions", []),
+                       # auto: upstream kernels on CUDA, torch forms on Metal; torch: torch forms on CUDA too
+                       healda_kernels=os.environ.get("WOOF_HEALDA_KERNELS", "auto"))
     if row.get("members"):
         policy = row["members"]
         request["member_policy"] = policy
