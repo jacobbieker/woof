@@ -22,6 +22,14 @@ releases and is kept as upstream wrote it.
   is not met by v8.4.2 itself). Fixture tests/data/oracles/
   mpas_ocean_native_cases (tools/mpas_ocean_native/make_cases_fixture.py); physical metrics in
   `woof.verify.mpas_ocean_cases`.
+- RRFS-producer init and boundaries (`woof hex init` / `woof hex lbc` on hrrrv5; every `woof hex regional` start on
+  a producer suite): DEFAULT RESULT CHANGE. Correct-mode finding IN8: the first guess's surface level sits at the
+  source ground + 2 m (T, RH, q) or + 10 m (winds) and isobaric levels at or below it are dropped, as WRF's
+  real.exe does; the fork interpolated through levels IFS/GFS extrapolate below their ground. IFS has no 2 m q, so
+  it comes from 2 m T and RH. On the 9 Feb 2026 Northern Cape case (IFS 00Z start, a night inversion) the lowest
+  three levels start about 1 K cooler and 0.6 g/kg moister; the no-DA forecast scored 12-18Z against MTG goes from
+  FSS (FCI BT <= 235 K, 31 km) 0.222 to 0.303 and lightning FSS (LI, 35 km) 0.491 to 0.479. Exact mode is unchanged.
+
 - RRFS-producer init (`woof hex init --physics-suite hrrrv5`; every `woof hex regional` start on a producer suite):
   DEFAULT RESULT CHANGE. New `--physics-mode correct|exact` (default `correct`) and correct-mode finding IN7: the
   RUC soil moisture made from a four-layer first guess (IFS, GFS) now sums the RUC column in the rescale. The

@@ -1425,7 +1425,7 @@ Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
 
-### RRFS-producer init corrections (IN7)
+### RRFS-producer init corrections (IN7, IN8)
 
 The hrrrv5 / RRFS init (`woof hex init --physics-suite hrrrv5`, and every
 `woof hex regional` start on a producer suite) takes `--physics-mode
@@ -1445,6 +1445,21 @@ not name it runs exact, so replays of the fork stay word-exact.
   235 K, 31 km) and from 0.416 to 0.491 (LI flashes, 35 km). Exact mode keeps
   the fork's numbers. An RDA run meant to reproduce upstream WOOF-RDA 1.2.4
   builds its init with `--forecast-arg=--physics-mode=exact`.
+- IN8, the first guess's surface level in the vertical interpolation (init,
+  case 7, and boundaries, case 9). The fork sorts the surface level into the
+  isobaric column and interpolates through levels IFS and GFS extrapolate
+  below their ground. Correct mode does what WRF's real.exe does: the surface
+  level sits at the source ground + 2 m (T, RH, q) or + 10 m (winds), and
+  isobaric levels at or below it are dropped. IFS has no 2 m specific
+  humidity, so the surface q comes from 2 m temperature and humidity (with
+  surface pressure, or for boundaries the pressure interpolated in log p to
+  the source ground). Pressure and the height diagnostic keep the fork's
+  column. DEFAULT RESULT CHANGE: on the 9 Feb 2026 start (00Z, a night
+  inversion) the lowest three levels start about 1 K cooler and 0.6 g/kg
+  moister on average, winds change by up to 14.5 m/s (mean 0.45). The no-DA
+  00Z forecast scored 12-18Z goes from FSS 0.222 to 0.303 (FCI BT <= 235 K,
+  31 km) and from 0.491 to 0.479 (LI flashes, 35 km).
+  Exact mode keeps the fork's numbers.
 
 ### 256-level hex member init and TC potential intensity
 
