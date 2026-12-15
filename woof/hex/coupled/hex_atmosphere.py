@@ -35,10 +35,13 @@ hex physics route is unchanged.
 
 Refused by name: sea ice (any ``xice > 0`` on a coupled cell, the ocean's
 frazil, ``--coupled-ocean-sea-ice``; X3 couples MPAS-Seaice), a physics step
-that does not divide the window, several ranks, a moving-mesh restart. The
-ocean on a sphere at real(8) needs ``WOOF_GLIBC239_LIBM64=1`` (its mesh
-fit and the bulk wind stress call glibc's double trig; the ocean refuses it
-by name otherwise). Nothing on a default path imports this module.
+that does not divide the window, several ranks, a moving-mesh restart. The ocean on a sphere at real(8) runs without the glibc opt-in in corrected
+mode (the default): its mesh fit, the reconstruction and the bulk wind stress
+take the correctly rounded sin/cos and the platform's asin, within rounding of
+glibc's words, not word-exact. Exact mode (``config_physics_mode = 'exact'``)
+needs ``WOOF_GLIBC239_LIBM64=1`` for the word-exact words and is refused by
+name without it. This path runs no ``seq_flux_atmocn`` (so no glibc atan).
+Nothing on a default path imports this module.
 """
 from __future__ import annotations
 

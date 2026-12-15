@@ -48,7 +48,9 @@ The first merge does each merge's first-call bookkeeping, as E3SM does.
 ``seq_flux_atmocn_mct`` calls glibc's binary64 ``atan``: like
 :mod:`.flux_atmocn_e3sm`, an interval runs only with the opt-in
 transcription (``WOOF_GLIBC239_LIBM64=1``) and is refused by name without
-it. This is not called by any default path; the chain is held word for word
+it. That is under flux path A only: flux path B (the atmosphere's own ``xao``,
+the hex door) runs no ``seq_flux_atmocn``, so needs no opt-in here. This is
+not called by any default path; the chain is held word for word
 to E3SM's own routines, cut verbatim, linked and driven in this order
 (``tools/e3sm_coupler_oracle/run_coupler_interval.F90``,
 ``tests/test_e3sm_coupler_interval_parity.py``).

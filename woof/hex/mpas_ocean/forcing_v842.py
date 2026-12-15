@@ -33,8 +33,9 @@ MIT Arm optimized-routines transcription).
 
 Refused by name:
 
-- the bulk wind stress at RKIND 8 (``config_use_bulk_wind_stress``) unless
-  the opt-in is on: gfortran calls glibc's double ``cos``/``sin``, which are
+- the bulk wind stress at RKIND 8 (``config_use_bulk_wind_stress``) in exact
+  mode unless the opt-in is on (corrected mode calls the correctly rounded
+  ``cos``/``sin``, within rounding of glibc's): gfortran calls glibc's double ``cos``/``sin``, which are
   LGPL IBM code and are not correctly rounded, so no permissive transcription
   equals them. ``WOOF_GLIBC239_LIBM64=1`` (:mod:`woof.core.glibc239_gpu`, a
   source checkout) prepends the LGPL transcription of glibc 2.39's and lifts
@@ -135,6 +136,8 @@ def module_source(precision: str = "r4") -> str:
     body = files("woof.hex.mpas_ocean").joinpath("forcing_v842.cu").read_text(encoding="utf-8")
     if precision == "r8":
         from woof.hex.mpas_ice import rkind
+        if not rkind.trig64():  # corrected mode: the correctly rounded cos/sin
+            math += "\n" + (root / "f64cr.cuh").read_text(encoding="utf-8")
         return "#define MPAS_RKIND8 1\n" + math + "\n" + rkind.r8_trig_prelude() + body
     return math + "\n" + body
 
@@ -179,16 +182,19 @@ def _configs(configs: dict | None) -> dict:
     return merged
 
 
-def refuse_unported(configs: dict, precision: str) -> None:
-    """Refuse, by name, a switch whose term is not ported."""
+def refuse_unported(configs: dict, precision: str, given: dict | None = None) -> None:
+    """Refuse, by name, a switch whose term is not ported (``given``: the caller's configs, which carry the
+    physics mode that :func:`_configs` resolves away)."""
     land_ice_v842.check_config(configs)
     if configs["config_use_bulk_wind_stress"] and precision == "r8":
         from woof.hex.mpas_ice import rkind
-        if not rkind.trig64():
+        if not rkind.trig64() and not quirk_corrections.all_on(given or {}):
             raise ConfigurationRefusal(
-                knob="config_use_bulk_wind_stress", value=True,
+                knob=quirk_corrections.MODE_KEY, value="exact",
                 reason=rkind.trig_refusal("the bulk wind stress calls glibc's double cos and sin"),
-                declaration="config_use_bulk_wind_stress = .false. at RKIND 8, or WOOF_GLIBC239_LIBM64=1")
+                declaration="config_physics_mode = 'correct' (correctly rounded cos and sin), "
+                            "config_use_bulk_wind_stress = .false. at RKIND 8, or WOOF_GLIBC239_LIBM64=1 "
+                            "for word-exact parity")
 
 
 def _refuse_level_zero(knob: str, max_level_edge_top) -> None:
@@ -302,7 +308,7 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
     """
     c = _configs(configs)
     precision = _precision_of(tend)
-    refuse_unported(c, precision)
+    refuse_unported(c, precision, configs)
     tend_v842.rk4_on(c["config_time_integrator"])
     pgrad_hmix_v842.pgrad_type_code(c["config_pressure_gradient_type"])
     dtype = PRECISIONS[precision]
@@ -381,7 +387,7 @@ def tend_thick(*, mesh: dict, diagnostics: dict, forcing: dict, tend, configs: d
     """
     c = _configs(configs)
     precision = _precision_of(tend)
-    refuse_unported(c, precision)
+    refuse_unported(c, precision, configs)
     dtype = PRECISIONS[precision]
     n_cells, n_levels = tend.shape
     flux, runoff = forcing["surfaceThicknessFlux"], forcing["surfaceThicknessFluxRunoff"]

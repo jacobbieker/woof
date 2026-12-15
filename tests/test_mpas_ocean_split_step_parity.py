@@ -111,13 +111,19 @@ def test_cvmix_runs_in_the_step_at_rkind_8_with_its_own_refusals():
         ss.check_config(dict(config, config_cvmix_kpp_EkmanOBL=True), "r8", mesh)
 
 
-def test_the_sphere_at_rkind_8_needs_the_glibc_opt_in(monkeypatch):
+def test_the_sphere_at_rkind_8_exact_mode_needs_the_glibc_opt_in(monkeypatch):
     from woof.hex.mpas_ocean import split_step_v842 as ss
     case = next(c for c in oo.cases("r8") if c["config"]["mesh:on_a_sphere"])
     monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "0")
-    with pytest.raises(ConfigurationRefusal, match="on_a_sphere"):
-        ss.check_config(case["config"], "r8", case["pools"]["mesh"])
-    ss.check_config(case["config"], "r4", case["pools"]["mesh"])
+    exact = {**case["config"], "config_physics_mode": "exact"}
+    with pytest.raises(ConfigurationRefusal, match="WOOF_GLIBC239_LIBM64=1") as refusal:
+        ss.check_config(exact, "r8", case["pools"]["mesh"])
+    assert refusal.value.knob == "config_physics_mode" and "word-exact" in str(refusal.value)
+    # corrected mode (the default) runs it without the opt-in, on the correctly rounded cos and sin
+    ss.check_config(case["config"], "r8", case["pools"]["mesh"])
+    ss.check_config({**case["config"], "config_physics_mode": "correct"}, "r8", case["pools"]["mesh"])
+    ss.check_config(exact, "r4", case["pools"]["mesh"])
+    assert "uw_cos(x)" in ss.module_source("r8") and "g239" not in ss.module_source("r8")
 
 
 @requires_gpu

@@ -15,7 +15,7 @@ slot reads, made each step from the SST the ocean last published (so the couplin
 
 The mesh is ``WOOF_X1_AQUA_MESH`` (any spherical MPAS mesh file; the pinned digest is for x1.2562's
 ``x1.2562.invariant.nc``); without it the run tests skip. The ocean on a sphere at real(8) needs
-``WOOF_GLIBC239_LIBM64=1``.
+``WOOF_GLIBC239_LIBM64=1`` (word-exact; corrected mode runs without it, within rounding).
 """
 from __future__ import annotations
 
@@ -41,8 +41,6 @@ def _mesh() -> Path:
     raw = os.environ.get("WOOF_X1_AQUA_MESH")
     if not raw or not Path(raw).is_file():
         pytest.skip("WOOF_X1_AQUA_MESH names no mesh file")
-    if os.environ.get("WOOF_GLIBC239_LIBM64") != "1":
-        pytest.skip("the MPAS ocean on a sphere at real(8) needs WOOF_GLIBC239_LIBM64=1")
     return Path(raw)
 
 
@@ -190,7 +188,10 @@ def test_six_windows_conserve_and_match_the_pinned_words(aqua):
     digest = _digest(run, atm)
     print(f"x1 aquaplanet digest {digest} (mesh sha256 {_sha256(mesh)})")
     print(json.dumps(run.books[-1], sort_keys=True))
-    if PINNED_DIGEST is not None and _sha256(mesh) == PINNED_MESH_SHA256:
+    # the pinned digest is the glibc words' (WOOF_GLIBC239_LIBM64=1); corrected mode without the opt-in
+    # runs the same case on the correctly rounded sin/cos and the platform's asin, within rounding of them
+    if os.environ.get("WOOF_GLIBC239_LIBM64") == "1" and PINNED_DIGEST is not None \
+            and _sha256(mesh) == PINNED_MESH_SHA256:
         assert digest == PINNED_DIGEST
 
 
