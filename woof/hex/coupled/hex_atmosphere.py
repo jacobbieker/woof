@@ -670,16 +670,17 @@ class MpasOceanCoupled:
         self.interval = build_interval(self.ocean)
         self._i2x = cp.zeros((self.mapper.n_ocean, len(LISTS["i2x"])), dtype=np.float64)
         self._started = True
+        if self.budgets:
+            from . import x1_budgets
+            self.ocean.track_heat_terms(True)
+            self._tables = x1_budgets.BudgetTables(LISTS)
         if self._pending_restore is not None:
+            # after the books' tables exist, so a restore before the start puts E3SM's budget tables back too
             saved, self._pending_restore = self._pending_restore, None
             self._apply_restore(saved)
         self._reset_books_file()
         self._check_ice(pools["sfc_input"])
         self.land_cells = self.atm.import_o2x(self.ocean._o2x, LISTS, pools["sfc_input"])
-        if self.budgets:
-            from . import x1_budgets
-            self.ocean.track_heat_terms(True)
-            self._tables = x1_budgets.BudgetTables(LISTS)
         self.setup_seconds += time.perf_counter() - t0
         _log(f"ocean {self.mapper.n_ocean} cells ({'identity' if self.mapper.identity else 'culled'} copy mapper), "
              f"window {self.window_s:g} s, {self.ocean.n_steps} ocean steps of {self.ocean.clock.step} s; "
