@@ -18,7 +18,16 @@ PROVENANCE.md):
   dt 3 min;
 - ``internal_waves``: 5 km, 192 cells, 20 levels, dt 5 min;
 - ``sea_mount``: 6.7 km, sigma levels over a Gaussian seamount, the
-  Jackett-McDougall EOS and the Jacobian_from_TS pressure gradient, dt 3 min.
+  Jackett-McDougall EOS and the Jacobian_from_TS pressure gradient, dt 3 min;
+- ``soma``: 32 km on the sphere (compass's SOMA_32km_grid mesh), 100
+  levels, a double-gyre bulk wind stress, KPP, Richardson mixing, del4 and
+  the JM EOS, dt 10 min;
+- ``ziso``: 20 km doubly periodic plane (1000 x 2000 km), 100 levels over a
+  sloping shelf, a zonal bulk wind stress, KPP, surface and interior
+  restoring of the active tracers, del4, dt 30 s.
+
+soma's and ziso's forward mode reads the init mode's ``forcing.nc`` (the
+wind stress and ziso's restoring fields) through the forcing_data stream.
 
 Gates (C6):
 
@@ -41,7 +50,10 @@ Gates (C6):
   - sea_mount (30 days): the spurious velocity of the resting stratified
     ocean over the seamount, v8.4.2's own 0.41 m/s (10 sigma levels over a
     4500 m mount; the plan's 1 cm/s is a z-level figure v8.4.2 itself
-    does not meet on this case).
+    does not meet on this case);
+  - soma (10 days) and ziso (12 h), wind-driven from rest (the plan sets
+    no target): the wind stress does positive work on the surface flow and
+    the surface kinetic energy grows, both at v8.4.2's own values.
 
 At RKIND 8 the forward mode's ``mpas_initialize_deriv_two`` calls glibc's
 binary64 ``sin`` and ``cos``: the word-exact gates run in exact mode with
@@ -76,11 +88,16 @@ from woof.verify.mpas_ocean_stream import word_mismatches
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = ROOT / "tests" / "data" / "oracles" / "mpas_ocean_native_cases"
-CASES = ("baroclinic_channel", "lock_exchange", "overflow", "internal_waves", "sea_mount")
+CASES = ("baroclinic_channel", "lock_exchange", "overflow", "internal_waves", "sea_mount", "soma", "ziso")
+#: the cases whose forward mode reads the init mode's forcing.nc (the forcing_data stream)
+FORCED = ("soma", "ziso")
+#: the cases whose records the fixture keeps as word digests (words.json; make_cases_fixture.DIGESTED)
+DIGESTED = ("soma", "ziso")
 SHORT_STEPS, N_STEPS = 10, 100
 #: the long runs: case -> (duration, output interval)
 LONG = {"lock_exchange": ("0000_18:00:00", "00:30:00"), "baroclinic_channel": ("0015_00:00:00", "0001_00:00:00"),
-        "sea_mount": ("0030_00:00:00", "0001_00:00:00")}
+        "sea_mount": ("0030_00:00:00", "0001_00:00:00"), "soma": ("0010_00:00:00", "0001_00:00:00"),
+        "ziso": ("0000_12:00:00", "01:00:00")}
 #: fields of the output stream (all of them are compared)
 FIELDS = ("ssh", "normalVelocity", "layerThickness", "temperature", "salinity", "density", "vertVelocityTop",
           "kineticEnergyCell")
@@ -111,7 +128,10 @@ def _namelist(case: str, tmp_path: Path) -> Path:
 def _streams(case: str, tmp_path: Path, every: str | None = None) -> Path:
     text = (FIXTURE / case / "streams.ocean").read_text(encoding="utf-8")
     if every is not None:
-        text = re.sub(r'(<stream name="output"[^>]*output_interval=")[^"]*"', rf'\g<1>{every}"', text)
+        text, n = re.subn(r'(<stream name="output"[^>]*output_interval=")[^"]*"', rf'\g<1>{every}"', text)
+        assert n == 1
+    # the forcing_data stream's file stays in the fixture
+    text = text.replace('filename_template="forcing.nc"', f'filename_template="{FIXTURE / case / "forcing.nc"}"')
     path = tmp_path / "streams.ocean"
     path.write_text(text, encoding="utf-8")
     return path
@@ -130,10 +150,26 @@ def _run(case: str, tmp_path: Path, steps: int, every: str | None = None) -> dic
     return sio.read_output(tmp_path / "out" / "output.nc")
 
 
-def _mismatches(got: dict, g: int, want: dict, w: int) -> dict:
+def _want(case: str, which: str) -> list[tuple[str, dict]]:
+    """ocean_model's records of ``which`` (``"output"``: the 10th and 100th
+    steps; ``"long"``: the long run's last), each (xtime, field -> its
+    words): the arrays (output.nc, long.nc) or, for :data:`DIGESTED`, their
+    digests (words.json)."""
+    if case in DIGESTED:
+        words = json.loads((FIXTURE / case / "words.json").read_text(encoding="utf-8"))[which]
+        return [(r["xtime"], {n: r["fields"][n] for n in FIELDS}) for r in words]
+    data = _read(FIXTURE / case / ("output.nc" if which == "output" else "long.nc"))
+    return [(x, {n: data[n][i] for n in FIELDS}) for i, x in enumerate(data["xtime"])]
+
+
+def _mismatches(case: str, got: dict, g: int, want: dict) -> dict:
+    """The fields of ``got``'s record ``g`` that differ from ``want``: the
+    words that differ, or for :data:`DIGESTED` the levels that do."""
+    if case in DIGESTED:
+        return mc.word_digest_mismatches({n: got[n][g] for n in FIELDS}, want)
     bad = {}
     for name in FIELDS:
-        n = word_mismatches(got[name][g], want[name][w])
+        n = word_mismatches(got[name][g], want[name])
         if n:
             bad[name] = n
     return bad
@@ -142,8 +178,11 @@ def _mismatches(got: dict, g: int, want: dict, w: int) -> dict:
 def _init(case: str) -> dict:
     import netCDF4
     with netCDF4.Dataset(FIXTURE / case / "init.nc") as ds:
-        return {n: ds.variables[n][:].data for n in ("areaCell", "maxLevelCell", "cellsOnEdge", "yCell",
-                                                    "nEdgesOnCell")} | {"nVertLevels": len(ds.dimensions["nVertLevels"])}
+        init = {n: ds.variables[n][:].data for n in mc.INIT_KEYS} | {"nVertLevels": len(ds.dimensions["nVertLevels"])}
+    if case in FORCED:
+        with netCDF4.Dataset(FIXTURE / case / "forcing.nc") as ds:
+            init |= {n: ds.variables[n][0].data for n in mc.FORCING_KEYS}
+    return init
 
 
 def test_fixture_is_the_recorded_bytes():
@@ -152,34 +191,39 @@ def test_fixture_is_the_recorded_bytes():
     files = {str(p.relative_to(FIXTURE)): hashlib.sha256(p.read_bytes()).hexdigest()
              for p in sorted(FIXTURE.glob("*/*"))}
     assert recorded == files
-    names = ("init.nc", "namelist.ocean", "streams.ocean", "output.nc")
+    names = ("init.nc", "namelist.ocean", "streams.ocean")
     assert set(files) == {f"{c}/{n}" for c in CASES for n in names} | {
-        f"{c}/{n}" for c in LONG for n in ("long.nc", "long.json")}
+        f"{c}/output.nc" for c in CASES if c not in DIGESTED} | {f"{c}/words.json" for c in DIGESTED} | {
+        f"{c}/long.nc" for c in LONG if c not in DIGESTED} | {f"{c}/long.json" for c in LONG} | {
+        f"{c}/forcing.nc" for c in FORCED}
 
 
 def test_fixture_covers_the_cases():
-    import netCDF4
     seen = {}
     for case in CASES:
         init = _init(case)
-        with netCDF4.Dataset(FIXTURE / case / "output.nc") as ds:
-            assert len(ds.dimensions["Time"]) == 2
-            assert np.dtype(ds.variables["layerThickness"].dtype).itemsize == 8
+        want = _want(case, "output")
+        assert len(want) == 2
+        for _, record in want:
+            assert np.dtype(record["layerThickness"]["dtype"] if case in DIGESTED else
+                            record["layerThickness"].dtype).itemsize == 8
+        if case in LONG:
+            assert len(_want(case, "long")) == 1
         seen[case] = (len(init["areaCell"]), init["nVertLevels"],
                       bool(np.any(init["maxLevelCell"] < init["nVertLevels"])))
     assert seen == {"baroclinic_channel": (768, 20, False), "lock_exchange": (504, 20, False),
                     "overflow": (88, 100, True), "internal_waves": (192, 20, False),
-                    "sea_mount": (2116, 10, False)}
+                    "sea_mount": (2116, 10, False), "soma": (8521, 100, True), "ziso": (5600, 100, True)}
 
 
 @requires_gpu
 @pytest.mark.parametrize("case", CASES)
 def test_the_short_run_is_v842_word_for_word(tmp_path, case):
     _needs_trig()
-    want = _read(FIXTURE / case / "output.nc")
+    (xtime, want), _ = _want(case, "output")
     got = _run(case, tmp_path, SHORT_STEPS)
-    assert got["xtime"] == want["xtime"][:1]
-    bad = _mismatches(got, 0, want, 0)
+    assert got["xtime"] == [xtime]
+    bad = _mismatches(case, got, 0, want)
     assert not bad, bad
 
 
@@ -189,13 +233,13 @@ def test_the_full_run_is_v842_word_for_word(tmp_path, case):
     if not _full():
         pytest.skip("the 100-step gate runs on CUDA (or WOOF_OCEAN_C6_FULL=1)")
     _needs_trig()
-    want = _read(FIXTURE / case / "output.nc")
+    want = _want(case, "output")
     got = _run(case, tmp_path, N_STEPS)
     assert len(got["xtime"]) == N_STEPS // SHORT_STEPS
-    for g, w in ((0, 0), (N_STEPS // SHORT_STEPS - 1, 1)):
-        assert got["xtime"][g] == want["xtime"][w]
-        bad = _mismatches(got, g, want, w)
-        assert not bad, (want["xtime"][w], bad)
+    for g, (xtime, record) in zip((0, N_STEPS // SHORT_STEPS - 1), want):
+        assert got["xtime"][g] == xtime
+        bad = _mismatches(case, got, g, record)
+        assert not bad, (xtime, bad)
 
 
 def _read(path: Path) -> dict:
@@ -216,9 +260,9 @@ def _long(case: str, tmp_path: Path) -> tuple[dict, np.ndarray, dict]:
     got = _run(case, tmp_path, run_v842._interval(duration, "duration") // dt, every)
     every_s = run_v842._interval(every, "every")
     times = every_s * np.arange(len(got["xtime"]), dtype=np.float64)
-    last = _read(FIXTURE / case / "long.nc")
-    assert got["xtime"][-1] == last["xtime"][0]
-    bad = _mismatches(got, -1, last, 0)
+    (xtime, last), = _want(case, "long")
+    assert got["xtime"][-1] == xtime
+    bad = _mismatches(case, got, -1, last)
     assert not bad, bad
     return got, times, json.loads((FIXTURE / case / "long.json").read_text(encoding="utf-8"))
 
@@ -256,6 +300,47 @@ def test_the_sea_mount_spurious_flow_is_v842s(tmp_path):
     got = mc.case_metrics("sea_mount", records, times, _init("sea_mount"))
     assert got["max_speed"] == native["max_speed"]
     assert 0.1 < got["max_speed"] < 1.0, got
+
+
+@pytest.mark.slow
+@requires_gpu
+@pytest.mark.parametrize("case", ("soma", "ziso"))
+def test_the_wind_drives_soma_and_ziso_as_v842(tmp_path, case):
+    """soma and ziso start at rest under a steady wind stress: it does
+    positive work on the surface flow (tau.u > 0, averaged over the
+    records) and the surface kinetic energy grows, at v8.4.2's values."""
+    records, times, native = _long(case, tmp_path)
+    got = mc.case_metrics(case, records, times, _init(case))
+    assert got == pytest.approx(native, rel=1e-12)
+    assert got["wind_work_mean"] > 0.0, got
+    assert got["surface_ke_last"] > got["surface_ke_first"], got
+
+
+def test_the_word_digests_find_the_level():
+    """One flipped word (or -0.0 for 0.0) fails the digest gate at its level."""
+    rs = np.random.default_rng(1)
+    record = {"temperature": rs.normal(size=(7, 5)), "ssh": rs.normal(size=7)}
+    words = mc.record_words(record)
+    assert mc.word_digest_mismatches(record, words) == {}
+    t = record["temperature"].copy()
+    t[3, 2] = np.nextafter(t[3, 2], np.inf)
+    assert mc.word_digest_mismatches({**record, "temperature": t}, words) == {"temperature": [2]}
+    ssh = record["ssh"].copy()
+    ssh[0] = 0.0
+    words = mc.record_words({**record, "ssh": ssh})
+    ssh[0] = -0.0
+    assert mc.word_digest_mismatches({**record, "ssh": ssh}, words) == {"ssh": "all"}
+    assert mc.word_digest_mismatches({**record, "ssh": ssh.astype(np.float32)}, words) == {"ssh": "all"}
+
+
+def test_the_wind_work_on_a_synthetic_edge():
+    """An eastward stress on an eastward flow works, a westward one against it."""
+    init = {"cellsOnEdge": np.array([[1, 2], [2, 0]]), "angleEdge": np.array([0.0, 0.0]),
+            "dcEdge": np.array([2.0, 2.0]), "dvEdge": np.array([1.0, 1.0]),
+            "windStressZonal": np.array([0.1, 0.3]), "windStressMeridional": np.array([0.0, 0.0])}
+    u = np.array([[0.5, 0.0], [9.0, 0.0]])
+    assert mc.wind_work(u, init) == pytest.approx(0.2 * 0.5 * 2.0 * 1.0 * 0.5)
+    assert mc.wind_work(-u, init) < 0.0
 
 
 def test_the_metrics_on_synthetic_columns():
