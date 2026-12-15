@@ -39,10 +39,13 @@ from __future__ import annotations
 
 from functools import lru_cache
 from importlib.resources import files
+from pathlib import Path
 
 import numpy as np
 
+from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
+from woof.hex.mpas_ice import rkind
 from woof.hex.mpas_ocean import vert_transport_v842
 from woof.hex.mpas_ocean import split_step_v842 as v842
 from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
@@ -93,6 +96,13 @@ def check_config(configs: dict) -> None:
                                        reason="the E3SM lane's barotropic stage does not carry this option yet",
                                        declaration=f"{knob} = .false.")
     v842.refuse_sphere_exact(configs, "r8")  # exact mode's sphere needs the glibc opt-in
+    if e3diag.pressure_gradient_type(configs) == "constant_forced" and not rkind.trig64() \
+            and not quirk_corrections.all_on(configs):
+        raise ConfigurationRefusal(knob=quirk_corrections.MODE_KEY, value="exact",
+                                   reason=rkind.trig_refusal("ocn_vel_pressure_grad's 'constant_forced' calls "
+                                                             "glibc's double cos and sin"),
+                                   declaration="config_physics_mode = 'correct' (correctly rounded cos and sin), "
+                                   "or WOOF_GLIBC239_LIBM64=1 for word-exact parity")
     e3diag.check_config(configs)
     tendency.check_config(configs)
     tendency.check_tracer_config(configs)
@@ -106,15 +116,23 @@ def check_config(configs: dict) -> None:
 
 
 def module_source() -> str:
-    return files("woof.hex.mpas_ocean_e3sm").joinpath("split_step.cu").read_text(encoding="utf-8")
+    """``split_step.cu`` after glibc's binary64 exp/log/pow (MIT transcription) and the cos/sin of
+    'constant_forced': the opt-in glibc 2.39 ones (exact mode) or the correctly rounded ones."""
+    import woof.core.kernels as kernels
+    root = Path(kernels.__file__).parent
+    body = files("woof.hex.mpas_ocean_e3sm").joinpath("split_step.cu").read_text(encoding="utf-8")
+    math = (root / "glibc_flt64.cuh").read_text(encoding="utf-8") + "\n"
+    math += rkind.r8_trig_prelude() if rkind.trig64() else (root / "f64cr.cuh").read_text(encoding="utf-8") + "\n"
+    return math + body
 
 
 @lru_cache(maxsize=None)
-def _module_on(device: int, options: tuple[str, ...]):
+def _module_on(device: int, options: tuple[str, ...], trig64: bool):
     import cupy as cp
     from woof.nvrtc_ptx_cache import compile_using_nvrtc
 
-    image, _ = compile_using_nvrtc(module_source(), options, None, "ocn_split_step_e3sm.cu")
+    image, _ = compile_using_nvrtc(module_source(), options, None,
+                                   f"ocn_split_step_e3sm{'_trig64' if trig64 else ''}.cu")
     with cp.cuda.Device(device):
         module = cp.cuda.function.Module()
         module.load(image.encode() if isinstance(image, str) else image)
@@ -124,7 +142,7 @@ def _module_on(device: int, options: tuple[str, ...]):
 def _launch(name: str, n: int, args: tuple) -> None:
     import cupy as cp
     if n > 0:
-        _module_on(cp.cuda.Device().id, launch_options()).get_function(name)(
+        _module_on(cp.cuda.Device().id, launch_options(), rkind.trig64()).get_function(name)(
             ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
 
 
@@ -189,7 +207,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
             layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=lv(st, "normalVelocity", level),
             old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs)
         tendency.tend_vel(mesh=m, state={"normalVelocity": lv(st, "normalVelocity", level),
-                                         "activeTracers": lv(tr, "activeTracers", level)},
+                                         "activeTracers": lv(tr, "activeTracers", level),
+                                         "ssh": lv(st, "ssh", level)},
                           diagnostics=d, forcing=f, tend=td["normalVelocity"], configs=configs,
                           index_temperature=int(tr["index_temperature"]), index_salinity=int(tr["index_salinity"]),
                           launch=_launch)
@@ -247,8 +266,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
 
     diag(2)
     ck("diagA")
-    vmix.vmix_implicit(dt=dt, mesh=m, state=state_at(2), tracers=tracers_at(2), diagnostics=d, configs=configs,
-                       launch=_launch)
+    vmix.vmix_implicit(dt=dt, mesh=m, state=state_at(2), tracers=tracers_at(2), diagnostics=d, forcing=f,
+                       configs=configs, launch=_launch)
     ck("vmix")
     if configs.get("config_prescribe_velocity", False):
         st["normalVelocity@2"][:ne] = st["normalVelocity"][:ne]

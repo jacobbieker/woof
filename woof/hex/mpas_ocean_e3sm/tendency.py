@@ -30,12 +30,13 @@ from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean import forcing_v842, pgrad_hmix_v842, tend_v842
 
 from . import constants
+from . import diagnostics as e3diag
 
 #: tendency options the E3SM lane does not carry yet, with the value it carries
 NOT_CARRIED = {
     "config_use_bulk_wind_stress": False,
     "config_use_bulk_thickness_flux": False,
-    "config_bottom_drag_mode": "implicit",
+    # its fields come with tidalPotentialForcingPKG only (plan item E5)
     "config_use_topographic_wave_drag": False,
     "config_use_manufactured_solution": False,
     "config_use_tidal_forcing": False,
@@ -96,7 +97,8 @@ def _tend_configs(configs: dict) -> dict:
 def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend, configs: dict,
              index_temperature: int, index_salinity: int, launch) -> None:
     """``ocn_tend_vel`` into ``tend(nVertLevels, nEdges+1)`` (rows 1..nEdgesAll).
-    ``state`` holds the time level's ``normalVelocity`` and ``activeTracers``;
+    ``state`` holds the time level's ``normalVelocity``, ``activeTracers``
+    and ``ssh``;
     ``launch`` is the split step's kernel launcher (the wetting factor)."""
     import cupy as cp
     m = mesh
@@ -124,15 +126,31 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
         vert_ale_transport_top=dc["vertAleTransportTop"], tend=t,
         config_vert_coord_movement=c["config_vert_coord_movement"],
         config_disable_vel_vadv=c["config_disable_vel_vadv"])
-    pgrad_hmix_v842.vel_pressure_grad_tend(
-        mesh=mc, pressure=dc["pressure"], montgomery_potential=dc["montgomeryPotential"], z_mid=dc["zMid"],
-        density=dc["density"], potential_density=dc["potentialDensity"], tracers=tracers,
-        index_temperature=index_temperature, index_salinity=index_salinity, tend=t,
-        config_pressure_gradient_type=c["config_pressure_gradient_type"],
-        config_common_level_weight=c["config_common_level_weight"], config_density0=c["config_density0"],
-        config_disable_vel_pgrad=c["config_disable_vel_pgrad"],
-        in_situ_thermal_expansion_coeff=dc.get("inSituThermalExpansionCoeff"),
-        in_situ_saline_contraction_coeff=dc.get("inSituSalineContractionCoeff"), gravity=gravity)
+    pgrad = e3diag.pressure_gradient_type(configs)
+    edges_owned = int(m["nEdgesArray"][0])
+    i32, real = np.int32, t.dtype.type
+    if pgrad == "pressure_and_zmid":
+        pgrad_hmix_v842.vel_pressure_grad_tend(
+            mesh=mc, pressure=dc["pressure"], montgomery_potential=dc["montgomeryPotential"], z_mid=dc["zMid"],
+            density=dc["density"], potential_density=dc["potentialDensity"], tracers=tracers,
+            index_temperature=index_temperature, index_salinity=index_salinity, tend=t,
+            config_pressure_gradient_type=c["config_pressure_gradient_type"],
+            config_common_level_weight=c["config_common_level_weight"], config_density0=c["config_density0"],
+            config_disable_vel_pgrad=c["config_disable_vel_pgrad"],
+            in_situ_thermal_expansion_coeff=dc.get("inSituThermalExpansionCoeff"),
+            in_situ_saline_contraction_coeff=dc.get("inSituSalineContractionCoeff"), gravity=gravity)
+    elif not c["config_disable_vel_pgrad"]:
+        # ocn_vel_pressure_grad_tend's other E3SM forms (not LTS), edges 1..nEdgesOwned
+        if pgrad == "ssh_gradient":
+            launch("ocn_pgrad_ssh_gradient_e3sm", edges_owned, (
+                tend, state["ssh"], diagnostics["surfacePressure"], m["edgeMask"], m["cellsOnEdge"], m["dcEdge"],
+                m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(edges_owned), i32(nl), real(gravity),
+                real(1.0) / real(constants.OCEAN["rho_sw"])))
+        else:
+            launch("ocn_pgrad_constant_forced_e3sm", edges_owned, (
+                tend, m["angleEdge"], m["edgeMask"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(edges_owned),
+                i32(nl), real(gravity), real(configs["config_zonal_ssh_grad"]),
+                real(configs["config_meridional_ssh_grad"])))
     # E3SM's momentum mixing writes no viscosity diagnostic
     scratch_viscosity = cp.zeros((ne, nl), dtype=t.dtype)
     pgrad_hmix_v842.vel_hmix_tend(
@@ -144,12 +162,18 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
                              "config_mom_del4_div_factor", "config_use_mom_del2_tensor", "config_mom_del2_tensor",
                              "config_use_mom_del4_tensor", "config_mom_del4_tensor",
                              pgrad_hmix_v842.DEL4_TENSOR_VISCOSITY_KEY)})
-    # the surface stress on the mean edge thickness (the explicit bottom drag, on
-    # layerThickEdgeDrag, is refused above)
+    # the surface stress on the mean edge thickness, then the explicit bottom
+    # drag on layerThickEdgeDrag (ocn_vel_forcing_tend's order)
     forcing_v842.vel_forcing_tend(
         mesh=mc, normal_velocity=u, surface_flux_attenuation_coefficient=dc["surfaceFluxAttenuationCoefficient"],
         surface_stress=forcing["surfaceStress"][:ne], kinetic_energy_cell=dc["kineticEnergyCell"],
         layer_thickness_edge=dc["layerThicknessEdgeMean"], tend=t, configs=_tend_configs(configs))
+    if str(configs.get("config_bottom_drag_mode", "implicit")).strip() == "explicit" \
+            and not configs.get("config_disable_vel_explicit_bottom_drag", False):
+        launch("ocn_vel_explicit_bottom_drag_e3sm", edges_owned, (
+            tend, state["normalVelocity"], diagnostics["kineticEnergyCell"], diagnostics["layerThicknessEdgeDrag"],
+            m["cellsOnEdge"], m["maxLevelEdgeTop"], i32(edges_owned), i32(nl),
+            real(configs["config_explicit_bottom_drag_coeff"])))
     launch("ocn_ss_wetting_factor_e3sm", ne * nl, (tend, diagnostics["wettingVelocityFactor"], np.int32(ne),
                                                      np.int32(nl)))
 

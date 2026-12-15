@@ -33,6 +33,11 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
 | case | nCells | nVertLevels | what it covers |
 |---|---|---|---|
 | `e3sm_split_defaults` | 40 | 8 | the v8.4.2 `split_defaults` case's mesh and state under E3SM's configs (registry defaults, the shared options at the v8.4.2 values, `split_explicit`, no CVMix); every field after one step |
+| `e3sm_wright_sshgrad_rayleigh` | 40 | 8 | plan E1: `config_eos_type = 'wright'` (reference pressure 2e6 Pa), `'ssh_gradient'`, `'constant_and_rayleigh'` with the bottom friction and depth-variable damping, harmonic-mean drag thickness |
+| `e3sm_linear_forced_loglaw` | 40 | 8 | plan E1: `'linear'`, `'constant_forced'` (zonal 1.5e-6, meridional -2.5e-6), `'loglaw'` (roughness 0.05 m, layers to 300 m, Cd in [1e-3, 2e-2]) |
+| `e3sm_variable_drag` | 40 | 8 | plan E1: `'spatially-variable'` with `bottomDrag` in [1e-3, 5e-3] |
+| `e3sm_mannings_vegetation` | 40 | 8 | plan E1: `'mannings'` (`bottomDrag` as Manning's n in [0.02, 0.035]) with the vegetation drag (coefficient 1.09; random mask, every fifth cell's density 0), harmonic-mean |
+| `e3sm_explicit_drag` | 40 | 8 | plan E1: `config_bottom_drag_mode = 'explicit'` (coefficient 2.5e-3) |
 | `e3sm_mesh_stretching` | 40 | 8 | `ocn_meshCreate` alone on that mesh with the derived fields scrambled, `minLevelCell` in 1..`maxLevelCell`, unmatched kites; `uniform_stretching` |
 | `e3sm_mesh_fixed` | 40 | 8 | the same with `config_vert_coord_movement = 'fixed'` |
 
@@ -49,3 +54,8 @@ entries, `nEdgesArray` and `nVerticesArray` 5). The first fixture's
 thickness, and the oracle read past the end (0), so stage 2's
 `baroclinicThickness` was 0 on every edge. Only the split case's inputs
 and outputs changed.
+
+Regenerated 2026-12-16 (plan E1) with the same build: the five E1 cases
+added (each starts from `split_defaults`; the drag and vegetation fields
+are drawn in their physical ranges from a stream of their own, seed + 23).
+The defaults and mesh cases' inputs and outputs are unchanged.

@@ -2400,7 +2400,17 @@ friends). So far:
   short-wave absorption, tracer and del4/Leith momentum mixing, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
-  `woof_e3sm_vmix_bottom_interface` are on in correct mode.
+  `woof_e3sm_vmix_bottom_interface` are on in correct mode. E3SM's
+  added equations of state, pressure gradients and drags (plan E1) are
+  word-exact too, case by case: the 'linear' and 'wright' equations of
+  state, the 'ssh_gradient' and 'constant_forced' pressure gradients
+  (the latter's cos and sin in exact mode only with `WOOF_GLIBC239_LIBM64=1`,
+  correctly rounded otherwise), the 'constant_and_rayleigh', 'loglaw',
+  'spatially-variable' and 'mannings' implicit bottom drags (with the
+  vegetation's roughness), the explicit bottom drag, and the implicit top
+  drag (land ice only, so it leaves the step alone here). The Montgomery
+  and Jacobian pressure gradients and the topographic wave drag (its
+  fields come with the tidal potential package) are refused by name.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`

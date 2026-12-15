@@ -8,7 +8,10 @@
 //     iterations, stage 3's updates, the surface fields)
 //   components/mpas-ocean/src/shared/mpas_ocn_diagnostics.F (ocn_fuperp)
 //   components/mpas-ocean/src/shared/mpas_ocn_tendency.F (ocn_tend_vel's wetting factor)
-//   components/mpas-ocean/src/shared/mpas_ocn_vmix.F (ocn_vel_vmix_tend_implicit)
+//   components/mpas-ocean/src/shared/mpas_ocn_vmix.F (ocn_vel_vmix_tend_implicit and its
+//     constant_and_rayleigh, loglaw, spatially-variable and mannings forms)
+//   components/mpas-ocean/src/shared/mpas_ocn_vel_pressure_grad.F ('ssh_gradient', 'constant_forced')
+//   components/mpas-ocean/src/shared/mpas_ocn_vel_forcing_explicit_bottom_drag.F
 //   components/mpas-ocean/src/shared/mpas_ocn_time_average_coupled.F
 //     (ocn_time_average_coupled_accumulate)
 // E3SM: Copyright 2024, UChicago Argonne, LLC, BSD-3-Clause, the terms in
@@ -20,7 +23,11 @@
 //
 // RKIND 8 only (E3SM's ocean is double precision). Every operation is an
 // explicit round-to-nearest intrinsic in the Fortran's evaluation order
-// (gfortran -O0 -ffp-contract=off); Fortran MAX(a, b) is b when b > a, else a.
+// (gfortran -O0 -ffp-contract=off); Fortran MAX(a, b) is b when b > a, else a,
+// MIN(a, b) b when b < a, else a; x**2 is x*x and x**y (real y) glibc's pow.
+// The unit is prepended with the binary64 libm (glibc_flt64.cuh: glibc's exp,
+// log and pow words) and cos/sin: glibc 2.39's behind the opt-in
+// WOOF_GLIBC239_TRIG64 (exact mode), else the correctly rounded ones.
 // Every level loop runs from the element's minimum level to its maximum, as
 // E3SM bounds it (k below is 0-based: level k+1).
 //
@@ -34,6 +41,14 @@ typedef double rk;
 #define M(a,b) __dmul_rn((a),(b))
 #define D(a,b) __ddiv_rn((a),(b))
 __device__ __forceinline__ rk e3_max(rk a, rk b) { return b > a ? b : a; }
+__device__ __forceinline__ rk e3_min(rk a, rk b) { return b < a ? b : a; }
+#ifdef WOOF_GLIBC239_TRIG64
+#define E3_COS(x) g239::g239_cos(x)
+#define E3_SIN(x) g239::g239_sin(x)
+#else
+#define E3_COS(x) uw_cos(x)
+#define E3_SIN(x) wcr_sin(x)
+#endif
 __device__ __forceinline__ int e3_thread() { return blockIdx.x * blockDim.x + threadIdx.x; }
 #define E3_LANE(n, nl, elem, k) const int e3_t_ = e3_thread(); const int elem = e3_t_ / (nl); \
     if (elem >= (n)) return; const int k = e3_t_ - elem * (nl)
@@ -218,6 +233,87 @@ extern "C" __global__ void ocn_ss_wetting_factor_e3sm(rk *tend, const rk *wettin
     tend[i] = M(tend[i], S(1.0, wettingVelocityFactor[i]));
 }
 
+// ocn_vel_pressure_grad_tend 'ssh_gradient' (not LTS), edges 1..nEdgesOwned,
+// levels minLevelEdgeBot..maxLevelEdgeTop: tend - mask*(1/dcEdge)*(gravity*
+// (ssh2 - ssh1) + (1/rho_sw)*(surfacePressure2 - surfacePressure1))
+extern "C" __global__ void ocn_pgrad_ssh_gradient_e3sm(
+    rk *tend, const rk *ssh, const rk *surfacePressure, const int *edgeMask, const int *cellsOnEdge,
+    const rk *dcEdge, const int *minLevelEdgeBot, const int *maxLevelEdgeTop, int nEdges, int nl, rk gravity,
+    rk density0Inv)
+{
+    const int e = e3_thread();
+    if (e >= nEdges) return;
+    const int c1 = cellsOnEdge[2 * e] - 1, c2 = cellsOnEdge[2 * e + 1] - 1;
+    const rk inv = D(1.0, dcEdge[e]);
+    const rk grad = A(M(gravity, S(ssh[c2], ssh[c1])), M(density0Inv, S(surfacePressure[c2], surfacePressure[c1])));
+    for (int k = minLevelEdgeBot[e] - 1; k <= maxLevelEdgeTop[e] - 1; ++k)
+        tend[e * nl + k] = S(tend[e * nl + k], M(M((rk)edgeMask[e * nl + k], inv), grad));
+}
+
+// 'constant_forced', edges 1..nEdgesOwned: pGrad = zonal*cos(angleEdge) +
+// meridional*sin(angleEdge); tend - gravity*mask*pGrad
+extern "C" __global__ void ocn_pgrad_constant_forced_e3sm(
+    rk *tend, const rk *angleEdge, const int *edgeMask, const int *minLevelEdgeBot, const int *maxLevelEdgeTop,
+    int nEdges, int nl, rk gravity, rk zonal, rk meridional)
+{
+    const int e = e3_thread();
+    if (e >= nEdges) return;
+    const rk pGrad = A(M(zonal, E3_COS(angleEdge[e])), M(meridional, E3_SIN(angleEdge[e])));
+    for (int k = minLevelEdgeBot[e] - 1; k <= maxLevelEdgeTop[e] - 1; ++k)
+        tend[e * nl + k] = S(tend[e * nl + k], M(M(gravity, (rk)edgeMask[e * nl + k]), pGrad));
+}
+
+// ocn_vel_forcing_explicit_bottom_drag_tend, edges 1..nEdgesOwned, the
+// bottom level k = maxLevelEdgeTop when k > 0
+extern "C" __global__ void ocn_vel_explicit_bottom_drag_e3sm(
+    rk *tend, const rk *normalVelocity, const rk *kineticEnergyCell, const rk *layerThickEdgeDrag,
+    const int *cellsOnEdge, const int *maxLevelEdgeTop, int nEdges, int nl, rk dragCoeff)
+{
+    const int e = e3_thread();
+    if (e >= nEdges) return;
+    const int k = maxLevelEdgeTop[e] - 1;
+    if (k < 0) return;
+    const int c1 = cellsOnEdge[2 * e] - 1, c2 = cellsOnEdge[2 * e + 1] - 1;
+    const int i = e * nl + k;
+    const rk ke = __dsqrt_rn(A(kineticEnergyCell[c1 * nl + k], kineticEnergyCell[c2 * nl + k]));
+    tend[i] = S(tend[i], D(M(M(dragCoeff, ke), normalVelocity[i]), layerThickEdgeDrag[i]));
+}
+
+// ocn_vel_vmix_tend_implicit_spatially_variable_mannings' vegetation
+// roughness, cells 1..nCellsOwned: a cell whose density*height*diameter is 0
+// leaves the vegetation mask; a vegetated cell's Manning n is the larger of
+// the bed's and the canopy's (von Karman 0.4)
+extern "C" __global__ void ocn_vmix_vegetation_manning_e3sm(
+    rk *vegetationManning, int *vegetationMask, const rk *bottomDrag, const rk *vegetationHeight,
+    const rk *vegetationDiameter, const rk *vegetationDensity, const rk *bottomDepth, const rk *ssh, int nCells,
+    rk gravity, rk dragCoefficient)
+{
+    const int c = e3_thread();
+    if (c >= nCells) return;
+    const rk vk = 0.4;
+    if (M(M(vegetationDensity[c], vegetationHeight[c]), vegetationDiameter[c]) == 0.0) vegetationMask[c] = 0;
+    if (vegetationMask[c] != 1) {
+        vegetationManning[c] = bottomDrag[c];
+        return;
+    }
+    const rk n = bottomDrag[c];
+    const rk total = A(bottomDepth[c], ssh[c]);
+    const rk oldCd = M(M(gravity, M(n, n)), glibc_pow(total, -1.0 / 3.0));
+    rk inund = e3_min(vegetationHeight[c], total);
+    inund = e3_max(inund, (rk)1e-6f);   // 1e-6 is a default-real literal
+    const rk lambda = M(vegetationDiameter[c], vegetationDensity[c]);
+    const rk alpha = glibc_pow(D(M(dragCoefficient, lambda), M(M(4.0, M(vk, vk)), M(inund, inund))), 1.0 / 3.0);
+    const rk ai = M(alpha, inund);
+    const rk e1 = S(1.0, glibc_exp(-ai));
+    const rk beta = D(M(M(M(0.5, alpha), inund), S(1.0, glibc_exp(-M(M(2.0, alpha), inund)))), M(e1, e1));
+    const rk cff1 = M(glibc_pow(total, 2.0 / 3.0),
+                      __dsqrt_rn(D(A(M(M(M(M(0.5, beta), lambda), dragCoefficient), inund), oldCd), M(gravity, total))));
+    const rk cff2 = D(M(ai, ai), e1);
+    const rk cff3 = D(e1, M(M(M(alpha, alpha), inund), total));
+    const rk cff4 = S(glibc_log(D(total, inund)), M(S(1.0, D(inund, total)), S(1.0, D(1.0, ai))));
+    vegetationManning[c] = e3_max(n, D(cff1, M(cff2, A(cff3, cff4))));
+}
+
 // ---- stage 2, the barotropic subcycle (split_explicit) ----
 
 // the barotropic velocity's prediction (sshWeighted = 0: the old SSH) or
@@ -362,47 +458,134 @@ extern "C" __global__ void ocn_btr_transport_e3sm(
     for (int k = 0; k < nl; ++k) transport[b + k] = M((rk)edgeMask[b + k], A(transport[b + k], corr));
 }
 
-// ocn_vel_vmix_tend_implicit (mpas_ocn_vmix.F; 'constant' implicit bottom
-// drag): the tridiagonal solve on layerThickEdgeMean with the bottom drag on
-// layerThickEdgeDrag, edges 1..nEdgesOwned, one thread per edge. The top drag
-// term (landIceEdgeFraction) is held at its 0 (the lane refuses land-ice
-// pressure and the implicit top drag); work holds bTemp, C and rTemp.
+// ocn_vmix_implicit's momentum solve, edges 1..nEdgesOwned, by dragType:
+//  0 'constant' (and 'explicit' mode, coefficient 0): the bottom drag
+//    Cd*sqrt(KE1 + KE2)/hDrag in the bottom row, the top drag
+//    topCoef*landIceEdgeFraction*sqrt(KE)/hMean in the top row (the lane
+//    carries no land ice: the fraction is 0, as E3SM's array holds without
+//    land-ice pressure);
+//  3 'spatially-variable': Cd = (bottomDrag1 + bottomDrag2)/2;
+//  4 'mannings': Cd = gravity*((n1 + n2)/2)**2 * H**(-1/3), H the column
+//    thickness at the edge (centred, or the harmonic mean when
+//    thickDragHarmonic), n the vegetation's Manning n when useVegetation;
+//  1 'constant_and_rayleigh': Rayleigh damping coef/((1 - depthVar) +
+//    depthVar*sum(hDrag)) in every row and the bottom damping in the last;
+//  2 'loglaw': Cd(k) = min(CdMax, max(CdMin, 0.16/log(1 + zEdge/z0)**2)) from
+//    the bottom up to the first level above zDragMax, the viscosity raised to
+//    sqrt(Cd*KE)*0.4*(zEdge + z0) (zEdge left at the last level the loop
+//    reached, as the Fortran's loop variable is), the drag in every row.
+// work holds 4*nl per edge (bTemp, C, rTemp, CdTemp).
 extern "C" __global__ void ocn_vmix_vel_implicit_e3sm(
     rk *normalVelocity, rk *work, const rk *layerThickEdgeMean, const rk *layerThickEdgeDrag,
-    const rk *vertViscTopOfEdge, const rk *kineticEnergyCell, const int *cellsOnEdge, const int *minLevelEdgeBot,
-    const int *maxLevelEdgeTop, int nEdges, int nl, rk dt, rk bottomDragCoef)
+    rk *vertViscTopOfEdge, const rk *kineticEnergyCell, const int *cellsOnEdge, const int *minLevelEdgeBot,
+    const int *maxLevelEdgeTop, int nEdges, int nl, rk dt, int dragType, rk bottomDragCoef, rk topDragCoef,
+    const rk *bottomDrag, const rk *vegetationManning, const rk *ssh, const rk *bottomDepth, const rk *zMid,
+    int thickDragHarmonic, int useVegetation, rk gravity, rk rayleighCoef, rk rayleighBottomCoef,
+    rk rayleighDepthVariable, rk cdMin, rk cdMax, rk zDragMax, rk roughness)
 {
     const int iEdge = blockIdx.x * blockDim.x + threadIdx.x;
     if (iEdge >= nEdges) return;
     const int N = maxLevelEdgeTop[iEdge] - 1, Ns = minLevelEdgeBot[iEdge] - 1;   // 0-based
     if (N < 0) return;
-    rk *bT = work + (size_t)iEdge * 3 * nl, *Cc = bT + nl, *rT = Cc + nl;
+    rk *bT = work + (size_t)iEdge * 4 * nl, *Cc = bT + nl, *rT = Cc + nl, *Cd = rT + nl;
     rk *u = normalVelocity + iEdge * nl;
     const rk *hM = layerThickEdgeMean + iEdge * nl, *hD = layerThickEdgeDrag + iEdge * nl;
-    const rk *visc = vertViscTopOfEdge + iEdge * (nl + 1);
+    rk *visc = vertViscTopOfEdge + iEdge * (nl + 1);
     const int cell1 = cellsOnEdge[2 * iEdge] - 1, cell2 = cellsOnEdge[2 * iEdge + 1] - 1;
     const rk ke = __dsqrt_rn(A(kineticEnergyCell[cell1 * nl + N], kineticEnergyCell[cell2 * nl + N]));
-    if (N == Ns) {
-        // 1 + dt*(topCoef*0 + bottomCoef)*sqrt(..)/hDrag
-        u[N] = D(u[N], A(1.0, D(M(M(dt, A(M(0.0, 0.0), bottomDragCoef)), ke), hD[N])));
-        return;
+    if (dragType == 1) {
+        // constant_and_rayleigh
+        rk total = 0.0;
+        for (int k = Ns; k <= N; ++k) total = A(total, hD[k]);
+        const rk depth = A(S(1.0, rayleighDepthVariable), M(rayleighDepthVariable, total));
+        if (N == Ns) {
+            u[N] = D(u[N], A(A(1.0, D(M(M(dt, bottomDragCoef), ke), hD[N])),
+                             M(dt, A(rayleighBottomCoef, D(rayleighCoef, depth)))));
+            return;
+        }
+        Cc[Ns] = D(D(M(M(-2.0, dt), visc[Ns + 1]), A(hM[Ns], hM[Ns + 1])), hM[Ns]);
+        bT[Ns] = A(S(1.0, Cc[Ns]), D(M(dt, rayleighCoef), depth));
+        rT[Ns] = u[Ns];
+        for (int k = Ns + 1; k <= N - 1; ++k) {
+            const rk Ak = D(D(M(M(-2.0, dt), visc[k]), A(hM[k - 1], hM[k])), hM[k]);
+            const rk m = D(Ak, bT[k - 1]);
+            Cc[k] = D(D(M(M(-2.0, dt), visc[k + 1]), A(hM[k], hM[k + 1])), hM[k]);
+            bT[k] = S(A(S(S(1.0, Ak), Cc[k]), M(dt, D(rayleighCoef, depth))), M(m, Cc[k - 1]));
+            rT[k] = S(u[k], M(m, rT[k - 1]));
+        }
+        const rk An = D(D(M(M(-2.0, dt), visc[N]), A(hM[N - 1], hM[N])), hM[N]);
+        const rk m = D(An, bT[N - 1]);
+        u[N] = D(S(u[N], M(m, rT[N - 1])),
+                 S(A(A(S(1.0, An), D(M(M(dt, bottomDragCoef), ke), hD[N])),
+                     M(dt, A(rayleighBottomCoef, D(rayleighCoef, depth)))), M(m, Cc[N - 1])));
+    } else if (dragType == 2) {
+        // loglaw
+        for (int k = 0; k < nl; ++k) Cd[k] = 0.0;
+        rk zEdge = 0.0;
+        for (int k = N; k >= Ns; --k) {
+            zEdge = M(0.5, A(A(A(bottomDepth[cell1], bottomDepth[cell2]), zMid[cell1 * nl + k]), zMid[cell2 * nl + k]));
+            if (k < N && zEdge > zDragMax) break;
+            const rk lg = glibc_log(A(1.0, D(zEdge, roughness)));
+            Cd[k] = e3_min(cdMax, e3_max(cdMin, D(0.16, M(lg, lg))));
+        }
+        if (N == Ns) {
+            u[N] = D(u[N], A(1.0, D(M(M(dt, Cd[N]), ke), hD[N])));
+            return;
+        }
+        for (int k = Ns + 1; k <= N; ++k) {
+            const rk keTop = M(0.5, A(A(A(kineticEnergyCell[cell1 * nl + k], kineticEnergyCell[cell2 * nl + k]),
+                                        kineticEnergyCell[cell1 * nl + k - 1]), kineticEnergyCell[cell2 * nl + k - 1]));
+            visc[k] = e3_max(visc[k], M(M(__dsqrt_rn(M(Cd[k], keTop)), 0.4), A(zEdge, roughness)));
+        }
+        const rk keS = __dsqrt_rn(A(kineticEnergyCell[cell1 * nl + Ns], kineticEnergyCell[cell2 * nl + Ns]));
+        Cc[Ns] = D(D(M(M(-2.0, dt), visc[Ns + 1]), A(hM[Ns], hM[Ns + 1])), hM[Ns]);
+        bT[Ns] = A(S(1.0, Cc[Ns]), D(M(M(dt, Cd[Ns]), keS), hM[Ns]));
+        rT[Ns] = u[Ns];
+        for (int k = Ns + 1; k <= N - 1; ++k) {
+            const rk Ak = D(D(M(M(-2.0, dt), visc[k]), A(hM[k - 1], hM[k])), hM[k]);
+            const rk m = D(Ak, bT[k - 1]);
+            Cc[k] = D(D(M(M(-2.0, dt), visc[k + 1]), A(hM[k], hM[k + 1])), hM[k]);
+            const rk keK = __dsqrt_rn(A(kineticEnergyCell[cell1 * nl + k], kineticEnergyCell[cell2 * nl + k]));
+            bT[k] = A(S(S(S(1.0, Ak), Cc[k]), M(m, Cc[k - 1])), D(M(M(dt, Cd[k]), keK), hM[k]));
+            rT[k] = S(u[k], M(m, rT[k - 1]));
+        }
+        const rk An = D(D(M(M(-2.0, dt), visc[N]), A(hM[N - 1], hM[N])), hM[N]);
+        const rk m = D(An, bT[N - 1]);
+        u[N] = D(S(u[N], M(m, rT[N - 1])), S(A(S(1.0, An), D(M(M(dt, Cd[N]), ke), hD[N])), M(m, Cc[N - 1])));
+    } else {
+        // constant, spatially-variable, mannings: one bottom coefficient per edge
+        rk cd = bottomDragCoef;
+        if (dragType == 3) {
+            cd = M(0.5, A(bottomDrag[cell1], bottomDrag[cell2]));
+        } else if (dragType == 4) {
+            const rk h1 = A(ssh[cell1], bottomDepth[cell1]), h2 = A(ssh[cell2], bottomDepth[cell2]);
+            const rk sum = A(A(A(ssh[cell1], ssh[cell2]), bottomDepth[cell1]), bottomDepth[cell2]);
+            const rk column = thickDragHarmonic ? D(M(M(2.0, h1), h2), sum) : M(0.5, sum);
+            const rk *n = useVegetation ? vegetationManning : bottomDrag;
+            const rk nEdge = M(0.5, A(n[cell1], n[cell2]));
+            cd = M(M(gravity, M(nEdge, nEdge)), glibc_pow(column, -1.0 / 3.0));
+        }
+        if (N == Ns) {
+            // 1 + dt*(topCoef*0 + Cd)*sqrt(..)/hDrag ('constant'); dt*Cd otherwise, the same words
+            u[N] = D(u[N], A(1.0, D(M(M(dt, A(M(topDragCoef, 0.0), cd)), ke), hD[N])));
+            return;
+        }
+        Cc[Ns] = D(D(M(M(-2.0, dt), visc[Ns + 1]), A(hM[Ns], hM[Ns + 1])), hM[Ns]);
+        // + dt*topCoef*landIceEdgeFraction*sqrt(KE at Nsurf)/hMean ('constant'; the fraction is 0)
+        const rk keS = __dsqrt_rn(A(kineticEnergyCell[cell1 * nl + Ns], kineticEnergyCell[cell2 * nl + Ns]));
+        bT[Ns] = A(S(1.0, Cc[Ns]), D(M(M(M(dt, topDragCoef), 0.0), keS), hM[Ns]));
+        rT[Ns] = u[Ns];
+        for (int k = Ns + 1; k <= N - 1; ++k) {
+            const rk Ak = D(D(M(M(-2.0, dt), visc[k]), A(hM[k - 1], hM[k])), hM[k]);
+            const rk m = D(Ak, bT[k - 1]);
+            Cc[k] = D(D(M(M(-2.0, dt), visc[k + 1]), A(hM[k], hM[k + 1])), hM[k]);
+            bT[k] = S(S(S(1.0, Ak), Cc[k]), M(m, Cc[k - 1]));
+            rT[k] = S(u[k], M(m, rT[k - 1]));
+        }
+        const rk An = D(D(M(M(-2.0, dt), visc[N]), A(hM[N - 1], hM[N])), hM[N]);
+        const rk m = D(An, bT[N - 1]);
+        u[N] = D(S(u[N], M(m, rT[N - 1])), S(A(S(1.0, An), D(M(M(dt, cd), ke), hD[N])), M(m, Cc[N - 1])));
     }
-    Cc[Ns] = D(D(M(M(-2.0, dt), visc[Ns + 1]), A(hM[Ns], hM[Ns + 1])), hM[Ns]);
-    // + dt*topCoef*landIceEdgeFraction*sqrt(KE at Nsurf)/hMean, both factors 0
-    const rk keS = __dsqrt_rn(A(kineticEnergyCell[cell1 * nl + Ns], kineticEnergyCell[cell2 * nl + Ns]));
-    bT[Ns] = A(S(1.0, Cc[Ns]), D(M(M(M(dt, 0.0), 0.0), keS), hM[Ns]));
-    rT[Ns] = u[Ns];
-    for (int k = Ns + 1; k <= N - 1; ++k) {
-        const rk Ak = D(D(M(M(-2.0, dt), visc[k]), A(hM[k - 1], hM[k])), hM[k]);
-        const rk m = D(Ak, bT[k - 1]);
-        Cc[k] = D(D(M(M(-2.0, dt), visc[k + 1]), A(hM[k], hM[k + 1])), hM[k]);
-        bT[k] = S(S(S(1.0, Ak), Cc[k]), M(m, Cc[k - 1]));
-        rT[k] = S(u[k], M(m, rT[k - 1]));
-    }
-    const rk An = D(D(M(M(-2.0, dt), visc[N]), A(hM[N - 1], hM[N])), hM[N]);
-    const rk m = D(An, bT[N - 1]);
-    u[N] = D(S(u[N], M(m, rT[N - 1])),
-             S(A(S(1.0, An), D(M(M(dt, bottomDragCoef), ke), hD[N])), M(m, Cc[N - 1])));
     for (int k = N - 1; k >= Ns; --k) u[k] = D(S(rT[k], M(Cc[k], u[k + 1])), bT[k]);
     for (int k = 0; k < Ns; ++k) u[k] = 0.0;
     for (int k = N + 1; k < nl; ++k) u[k] = 0.0;

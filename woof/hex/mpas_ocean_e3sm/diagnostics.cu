@@ -5,6 +5,8 @@
 //   components/mpas-ocean/src/shared/mpas_ocn_diagnostics.F
 //     (ocn_diagnostic_solve and the ocn_diagnostic_solve_* routines it
 //      calls, ocn_relativeVorticity_circulation)
+//   components/mpas-ocean/src/shared/mpas_ocn_equation_of_state_linear.F
+//   components/mpas-ocean/src/shared/mpas_ocn_equation_of_state_wright.F
 // E3SM: Copyright 2024, UChicago Argonne, LLC, BSD-3-Clause, the terms in
 // licenses/LICENSE-E3SM-BSD-3-Clause.txt; MPAS-Ocean:
 // Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
@@ -406,4 +408,93 @@ extern "C" __global__ void ocn_diag_grad_ssh_e3sm(
     const int cell1 = cellsOnEdge[2 * iEdge] - 1, cell2 = cellsOnEdge[2 * iEdge + 1] - 1;
     const rk mask = (rk)edgeMask[iEdge * nl + minLevelEdgeBot[iEdge] - 1];
     gradSSH[iEdge] = D(M(mask, S(pressureAdjustedSSH[cell2], pressureAdjustedSSH[cell1])), dcEdge[iEdge]);
+}
+
+// ocn_equation_of_state_linear_density (_only and _exp), every level of
+// nCells cells; 'surfaceDisplaced' is KPP's (refused), so T and S are the
+// level's own. withCoeffs: the in-situ alpha = alphaLin/rho, beta = betaLin/rho.
+extern "C" __global__ void ocn_diag_eos_linear_e3sm(
+    rk *density, rk *thermalExpansionCoeff, rk *salineContractionCoeff, const rk *tracers, int nCells, int nl,
+    int nt, int indexT, int indexS, int withCoeffs, rk rhoRef, rk alphaLin, rk betaLin, rk tRef, rk sRef)
+{
+    const int t = e3d_thread();
+    if (t >= nCells * nl) return;
+    const rk *tr = tracers + (size_t)t * nt;
+    const rk rho = A(S(rhoRef, M(alphaLin, S(tr[indexT - 1], tRef))), M(betaLin, S(tr[indexS - 1], sRef)));
+    density[t] = rho;
+    if (withCoeffs) {
+        thermalExpansionCoeff[t] = D(alphaLin, rho);
+        salineContractionCoeff[t] = D(betaLin, rho);
+    }
+}
+
+// ocn_equation_of_state_wright_density (_only and _exp) with
+// compute_bounded_T_S and compute_boussinesq_p, every level of nCells cells.
+// 'relative': the pressure is -rho_sw*gravity*zMid at level
+// max(min(k + kDisplaced, maxLevelCell), 1); 'absolute' (relative == 0): the
+// reference pressure. The density alone is (p + p0)/(lambda0 + alpha0*(p + p0));
+// with the coefficients it is (p + p0) times the reciprocal, as the two
+// routines differ.
+#define WR_A0 7.057924e-4
+#define WR_A1 3.480336e-7
+#define WR_A2 -1.112733e-7
+#define WR_B0 5.790749e8
+#define WR_B1 3.516535e6
+#define WR_B2 -4.002714e4
+#define WR_B3 2.084372e2
+#define WR_B4 5.944068e5
+#define WR_B5 -9.643486e3
+#define WR_C0 1.704853e5
+#define WR_C1 7.904722e2
+#define WR_C2 -7.984422
+#define WR_C3 5.140652e-2
+#define WR_C4 -2.302158e2
+#define WR_C5 -3.079464
+extern "C" __global__ void ocn_diag_eos_wright_e3sm(
+    rk *density, rk *thermalExpansionCoeff, rk *salineContractionCoeff, const rk *tracers, const rk *zMid,
+    const int *maxLevelCell, int nCells, int nl, int nt, int indexT, int indexS, int kDisplaced, int relative,
+    int withCoeffs, rk rhoSw, rk gravity, rk refPressure)
+{
+    const int t = e3d_thread();
+    if (t >= nCells * nl) return;
+    const int iCell = t / nl, k = t - iCell * nl;   // k 0-based: level k+1
+    const rk *tr = tracers + (size_t)t * nt;
+    // compute_bounded_T_S: MIN then MAX (b < a ? b : a; b > a ? b : a)
+    rk T = tr[indexT - 1], Sx = tr[indexS - 1];
+    T = 30.0 < T ? 30.0 : T;
+    Sx = 38.0 < Sx ? 38.0 : Sx;
+    T = -3.0 > T ? -3.0 : T;
+    Sx = 28.0 > Sx ? 28.0 : Sx;
+    rk p;
+    if (relative) {
+        int kp = k + 1 + kDisplaced;
+        if (maxLevelCell[iCell] < kp) kp = maxLevelCell[iCell];
+        if (kp < 1) kp = 1;
+        p = -M(M(rhoSw, gravity), zMid[iCell * nl + kp - 1]);
+    } else {
+        p = refPressure;
+    }
+    const rk T2 = M(T, T), T3 = M(T, T2);
+    const rk p0 = A(A(A(A(A(WR_B0, M(WR_B1, T)), M(WR_B2, T2)), M(WR_B3, T3)), M(WR_B4, Sx)), M(M(WR_B5, T), Sx));
+    const rk lambda0 = A(A(A(A(A(WR_C0, M(WR_C1, T)), M(WR_C2, T2)), M(WR_C3, T3)), M(WR_C4, Sx)),
+                         M(M(WR_C5, T), Sx));
+    const rk alpha0 = A(A(WR_A0, M(WR_A1, T)), M(WR_A2, Sx));
+    const rk pp = A(p, p0);
+    if (!withCoeffs) {
+        density[t] = D(pp, A(lambda0, M(alpha0, pp)));
+        return;
+    }
+    // 2*b2, 3*b3, 2*c2, 3*c3: gfortran folds the parameter products
+    const rk dp0dT = A(A(A(WR_B1, M(2.0 * WR_B2, T)), M(3.0 * WR_B3, T2)), M(WR_B5, Sx));
+    const rk dp0dS = A(WR_B4, M(WR_B5, T));
+    const rk dl0dT = A(A(A(WR_C1, M(2.0 * WR_C2, T)), M(3.0 * WR_C3, T2)), M(WR_C5, Sx));
+    const rk dl0dS = A(WR_C4, M(WR_C5, T));
+    const rk denom = D(1.0, A(lambda0, M(alpha0, pp)));
+    const rk denom2 = M(denom, denom);
+    const rk drhodT = M(S(M(lambda0, dp0dT), M(pp, A(dl0dT, M(pp, WR_A1)))), denom2);
+    const rk drhodS = M(S(M(lambda0, dp0dS), M(pp, A(dl0dS, M(pp, WR_A2)))), denom2);
+    const rk rho = M(pp, denom);
+    density[t] = rho;
+    thermalExpansionCoeff[t] = D(-drhodT, rho);
+    salineContractionCoeff[t] = D(drhodS, rho);
 }
