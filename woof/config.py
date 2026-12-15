@@ -2067,6 +2067,8 @@ class RunConfig:
     sr_y: int = 0
     fire_static: str = ""
     fire_fuel_namelist: str = ""
+    #: Suppression plan TOML (woof.core.sfire_suppression); empty runs no suppression.
+    fire_suppression: str = ""
     fire_smoke: bool = False
     # Ocean door TOML; empty preserves uncoupled configurations.
     ocean_config: str = ""
@@ -6657,7 +6659,7 @@ def load_streaming_options(path: str | Path):
 #: identities move underneath runs that were never reconfigured.
 CONFIG_RELATIVE_FILE_KEYS: tuple[str, ...] = (
     "wif_climatology_path", "rrtmg_smoke_manifest",
-    "fire_static", "fire_fuel_namelist",
+    "fire_static", "fire_fuel_namelist", "fire_suppression",
     "ocean_config", "wind_farm_table", "wind_farms", "windturbines_spec",
     "tslist",
     "stochpert_tbl", "obstacle_file", "urban_param_file", "snicar_lap_table",

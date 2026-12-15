@@ -390,7 +390,7 @@ consumed `RunConfig` field -- the knob-parity battery
 consuming kernel/module rather than being decorative -- and every one
 is importable from a WRF namelist.
 
-**Which keys a `[[domain]]` table may override.** Exactly these 498,
+**Which keys a `[[domain]]` table may override.** Exactly these 499,
 and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
 
     madwrf_opt  madwrf_cldinit  madwrf_dt_relax  madwrf_dt_nudge  ra_call_offset
@@ -508,7 +508,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     fire_lsm_reinit  fire_lsm_reinit_iter  fire_upwinding_reinit  fire_is_real_perim
     fire_lsm_band_ngp  fire_lsm_zcoupling  fire_lsm_zcoupling_ref  fire_tracer_smoke
     fire_viscosity_bg  fire_viscosity_band  fire_viscosity_ngp  fire_slope_factor
-    fuel_crosswalk  sr_x  sr_y  fire_static  fire_fuel_namelist  fire_smoke
+    fuel_crosswalk  sr_x  sr_y  fire_static  fire_fuel_namelist  fire_smoke  fire_suppression
 
 `woof go` accepts a stock WRF directory containing `namelist.input`,
 `wrfinput_d0N`, `wrfbdy_d01` and native turbine files. `windfarm_opt=1`
