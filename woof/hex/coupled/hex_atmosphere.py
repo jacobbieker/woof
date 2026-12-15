@@ -670,7 +670,12 @@ class MpasOceanCoupled:
                 atm_export=self.atm.last_export, atm_cells=cells, x2o=self.x2o_sent, lists=LISTS, ocean=self.ocean,
                 start=start, window_s=self.window_s)
             book["window"] = self.windows
-            book["time"] = str(self.ocean.clock.time_stamp)
+            # the window's end on the atmosphere's clock; the ocean's own clock runs one window ahead
+            # (ocn_init_mct moves it to the coupling alarm at the start, as E3SM's does)
+            from woof.hex.mpas_ocean.forward_v842 import format_time
+            clock = self.ocean.clock
+            book["time"] = format_time(clock.now - int(round(self.window_s)), clock.calendar)
+            book["ocean_clock"] = str(clock.time_stamp)
             try:
                 x1_budgets.check(book)
             except AssertionError:
