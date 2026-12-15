@@ -189,6 +189,8 @@ class SourceWindow:
     cycle_hours: Tuple[int, ...]       # the cycles the row's URLs reach (an analysis row: every hour)
     lag_hours: float                   # from a cycle (analysis hour) to the row's files being posted
     analyses_only: bool                # no forecast hours: the boundaries are the source's own later analyses
+    max_lead_hours: Optional[float]    # the longest lead the row's cycles post (None: analyses only)
+    receipt_rows: Tuple[str, ...]      # the regional-door rows a receipt may name for this choice (same data)
     basis: str
 
 
@@ -198,18 +200,22 @@ def _utc(y: int, m: int, d: int, h: int = 0) -> dt.datetime:
 
 #: The windows ``--background auto`` chooses among, checked against the row's URLs on 2026-12-15.
 SOURCE_WINDOWS: Dict[str, SourceWindow] = {w.row: w for w in (
-    SourceWindow("ifs-0p1", "ifs-0p1", _utc(2026, 10, 20, 12), (0, 6, 12, 18), 575 / 60.0, False,
+    SourceWindow("ifs-0p1", "ifs-0p1", _utc(2026, 10, 20, 12), (0, 6, 12, 18), 575 / 60.0, False, 144.0,
+                 ("ifs-0p1",),
                  "the row's own cycles block: first posted cycle 2026-10-20 06Z, which has no soil layers and is "
                  "refused, so 12Z; posting.lag_minutes 575"),
-    SourceWindow("ifs-gfs-top", "ifs", _utc(2024, 2, 28, 12), (0, 12), 450 / 60.0, False,
+    SourceWindow("ifs-gfs-top", "ifs", _utc(2024, 2, 28, 12), (0, 12), 450 / 60.0, False, 144.0,
+                 ("ifs-gfs-top",),
                  "the row reads ECMWF open data's ifs/0p25/oper layout (Google and AWS mirrors), whose first object "
                  "is the 2024-02-28 12Z run (earlier runs sit under 0p25/ or 0p4-beta/, which no row reads; probed "
                  "2026-12-15); its 06/18Z runs were under scda/ until late 2024, which this row does not read, so "
                  "00/12Z; the GFS above 50 hPa and the sea ice reach back to 2021; posting.lag_minutes 450"),
-    SourceWindow("gfs", "gfs", _utc(2015, 1, 15, 0), (0, 6, 12, 18), 211 / 60.0, False,
+    SourceWindow("gfs", "gfs", _utc(2015, 1, 15, 0), (0, 6, 12, 18), 211 / 60.0, False, 384.0,
+                 ("gfs", "gfs-gdex", "gfs-rrfs"),
                  "the row's mirrors: NOAA's AWS bucket from 2021-01-01, then NSF NCAR GDEX d084001 from 2015-01-15 "
                  "(whole files, about 48 h behind real time); posting.lag_minutes 211"),
-    SourceWindow("era5", "era5", _utc(1940, 1, 1, 0), tuple(range(24)), 7 * 24.0, True,
+    SourceWindow("era5", "era5", _utc(1940, 1, 1, 0), tuple(range(24)), 7 * 24.0, True, None,
+                 ("era5", "era5-cds"),
                  "the Google ARCO ERA5 store (valid_time_start 1940-01-01); its preliminary ERA5T ended 6 days "
                  "before real time when read on 2026-12-15, so 7 days"),
 )}
@@ -247,6 +253,10 @@ def window_refusal(w: SourceWindow, init_valid: dt.datetime, run_end: dt.datetim
     cycle = _floor_cycle(min(init_valid, posted), w.cycle_hours)
     if cycle < w.first:
         return f"no cycle of it at or before the init time {_iso(init_valid)} is posted yet"
+    lead = (run_end - cycle).total_seconds() / 3600.0
+    if w.max_lead_hours is not None and lead > w.max_lead_hours:
+        return (f"its newest posted cycle at or before the init, {_iso(cycle)}, would need a {lead:g} h lead to "
+                f"{_iso(run_end)}; it posts {w.max_lead_hours:g} h")
     return None
 
 
@@ -263,7 +273,9 @@ class AutoChoice:
 
     def as_record(self) -> Dict[str, Any]:
         return {"requested": AUTO, "background": self.background, "source_row": self.source_row,
-                "init_valid": _iso(self.init_valid), "run_end": _iso(self.run_end),
+                "receipt_rows": list(SOURCE_WINDOWS[self.source_row].receipt_rows),
+                "init_valid": _iso(self.init_valid), "init_on_the_hour": self.init_valid.minute == 0,
+                "run_end": _iso(self.run_end),
                 "source_cycle": _iso(self.source_cycle) if self.source_cycle else None,
                 "passed_over": [{"source_row": r, "reason": why} for r, why in self.passed_over],
                 "basis": SOURCE_WINDOWS[self.source_row].basis}
@@ -282,9 +294,12 @@ def choose_auto(t0: dt.datetime, *, admitted: Sequence[str], window_minutes: flo
     """``--background auto``: the first row of :data:`AUTO_RANKING` that reaches the run's dates and whose
     background the recipe admits (``admitted``); a refusal naming every row's reason when none does.  Every row on
     the ranking is global, so the area never rules one out; the recipe's admitted backgrounds (its region) can."""
-    t0 = t0 if t0.tzinfo else t0.replace(tzinfo=UTC)
-    now = (now or dt.datetime.now(UTC))
-    now = now if now.tzinfo else now.replace(tzinfo=UTC)
+    t0 = t0.astimezone(UTC) if t0.tzinfo else t0.replace(tzinfo=UTC)
+    now = now or dt.datetime.now(UTC)
+    now = now.astimezone(UTC) if now.tzinfo else now.replace(tzinfo=UTC)
+    if t0 > now:
+        raise RefusedInputError(f"NO BACKGROUND for --background auto at {_iso(t0)}: the analysis time is in the "
+                                f"future ({_iso(now)} now), with no observations to assimilate")
     init_valid = auto_init_valid(t0, window_minutes=window_minutes, spinup_hours=spinup_hours)
     run_end = t0 + dt.timedelta(hours=max(0.0, float(forecast_hours)))
     allowed = {str(b).strip().lower() for b in admitted}
@@ -304,8 +319,9 @@ def choose_auto(t0: dt.datetime, *, admitted: Sequence[str], window_minutes: flo
 
 
 def check_auto_receipt(choice: AutoChoice, receipt_path: Path) -> None:
-    """``--background auto`` runs only on a mesh receipt built from the row it chose (a receipt from another row of
-    the same background would run, unasked, on a source the chooser ranked lower or ruled out)."""
+    """``--background auto`` runs only on a mesh receipt built from the row it chose, or a row holding the same data
+    (:attr:`SourceWindow.receipt_rows`: gfs-gdex for gfs, era5-cds for era5); another row of the same background
+    (the 13-level ifs for ifs-gfs-top) would run, unasked, on a source the chooser ranked lower or ruled out."""
     try:
         rec = json.loads(Path(receipt_path).read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -313,7 +329,7 @@ def check_auto_receipt(choice: AutoChoice, receipt_path: Path) -> None:
     except Exception as exc:
         raise RefusedInputError(f"--background auto: cannot read the mesh receipt {receipt_path}: {exc}") from exc
     row = rec.get("background_source")
-    if row != choice.source_row:
+    if row not in SOURCE_WINDOWS[choice.source_row].receipt_rows:
         raise RefusedInputError(
             f"BACKGROUND MISMATCH: --background auto chose {choice.source_row} for an init valid at "
             f"{_iso(choice.init_valid)}, but the mesh receipt {Path(receipt_path).name} was built from {row!r}; "

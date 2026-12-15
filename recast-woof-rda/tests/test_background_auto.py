@@ -105,6 +105,21 @@ def test_auto_near_real_time():
     assert _pick(NOW - dt.timedelta(days=10), admitted=era5_only).source_row == "era5"
 
 
+def test_auto_takes_utc_and_refuses_the_future():
+    plus2 = dt.timezone(dt.timedelta(hours=2))
+    c = _pick(dt.datetime(2024, 6, 10, 14, tzinfo=plus2), spin=0.0)
+    assert c.init_valid == _t(2024, 6, 10, 12) and c.source_cycle == _t(2024, 6, 10, 12)
+    with pytest.raises(RefusedInputError, match="in the future"):
+        _pick(NOW + dt.timedelta(hours=1))
+
+
+def test_auto_refuses_a_lead_the_row_does_not_post():
+    # a 150 h forecast from the 12Z cycle: ifs-gfs-top posts 144 h, GFS 384 h
+    with pytest.raises(RefusedInputError, match="it posts 144 h"):
+        _pick(_t(2024, 6, 10, 12), admitted=("ifs",), spin=0.0, fc=150.0)
+    assert _pick(_t(2024, 6, 10, 12), admitted=("ifs", "gfs"), spin=0.0, fc=150.0).source_row == "gfs"
+
+
 def test_auto_refuses_by_name():
     with pytest.raises(RefusedInputError) as e:
         _pick(_t(1939, 6, 1, 12))
@@ -126,6 +141,15 @@ def test_check_auto_receipt(tmp_path):
     with pytest.raises(RefusedInputError, match=r"auto chose ifs-gfs-top .* built from 'ifs'.*--background ifs"):
         backgrounds.check_auto_receipt(c, rec)
     backgrounds.check_auto_receipt(c, tmp_path / "missing.json")     # the runner refuses a missing receipt
+    # a row holding the chosen row's data is accepted (GDEX's GFS, ERA5 through the CDS); another background's not
+    old = _pick(_t(2019, 6, 10, 12))
+    for row in ("gfs", "gfs-gdex", "gfs-rrfs"):
+        rec.write_text(json.dumps({"background_source": row}))
+        backgrounds.check_auto_receipt(old, rec)
+    rec.write_text(json.dumps({"background_source": "era5-cds"}))
+    backgrounds.check_auto_receipt(_pick(_t(2010, 6, 10, 12)), rec)
+    with pytest.raises(RefusedInputError, match="--background era5 to run on it"):
+        backgrounds.check_auto_receipt(old, rec)
 
 
 def test_era5_is_admitted_by_the_any_area_recipes_only():

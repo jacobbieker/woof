@@ -7,13 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- WOOF-RDA anywhere A6, background by date (opt-in; no default result changes). `woof rda run --background
+- WOOF-RDA anywhere A6, background by date (opt-in; no default numeric result changes). `woof rda run --background
   auto` (4dvar engine, with `--area` or a fork recipe) picks the first source row valid on the run's dates among
   the recipe's backgrounds: `ifs-0p1` (from 2026-10-20 12Z), `ifs-gfs-top` (from 2024-02-28 12Z, 00/12Z), `gfs`
   (from 2015-01-15, GDEX before 2021) and `era5` (from 1940, about a week behind real time). It refuses by name
-  when none is valid and when the mesh receipt was built from another row, and writes `background_auto.json`.
-  `era5` is a new fork background (`SOURCE_ROWS` `era5`, `era5-cds`), admitted by the two any-area recipes,
-  whose lock rows moved. `woof rda coverage --start T [--spinup-hours H]` adds which background `auto` takes and
+  when none is valid and when the mesh receipt was built from another row (`gfs-gdex`, `gfs-rrfs` and `era5-cds`
+  are accepted for `gfs` and `era5`), and writes `background_auto.json`. `era5` is a new fork background
+  (`SOURCE_ROWS` `era5`, `era5-cds`), admitted by the two any-area recipes, whose lock rows (and the config
+  SHA-256 in their cycle receipts) moved. `woof rda coverage --start T [--spinup-hours H]` adds which background `auto` takes and
   which conventional observations (WIS2 from 2026-10-27, else GDAS PrepBUFR) serve the date.
 - CAMS-REG-ANT European anthropogenic inventory (opt-in, `chem_sources = "cams-reg-ant"`, beside the
   EDGAR default; `woof/chem_user_inventory.py`, `woof/data/chem/sources/cams-reg-ant.json`). ECCAD serves it

@@ -222,15 +222,18 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   run in the `ifs/0p25/oper` layout the row reads), `gfs` (AWS from
   2021, NSF NCAR GDEX from 2015-01-15) and then `era5`. It never takes
   the 13-level `ifs` row, whose 50 hPa top fails some starts. The run
-  refuses a mesh receipt built from another row and a date no row
-  reaches, naming each row's reason, and writes its choice to
+  refuses a mesh receipt built from another row (a row with the same
+  data, `gfs-gdex`, `gfs-rrfs` or `era5-cds`, is accepted), and a date no
+  row reaches (before its archive, not posted yet, a lead its cycles do
+  not post, or a time in the future), naming each row's reason, and writes its choice to
   `OUT_DIR/background_auto.json`. `woof rda coverage --area ... --start
   T [--spinup-hours H]` says which row `auto` takes, why each better one
   was passed over, and which conventional observations serve the date:
   the WIS2 archive from 2026-10-27, GDAS PrepBUFR (`woof rda
   build-prepbufr`) before it. The default background is unchanged (`ifs`
-  with `--area`); the two any-area recipes' lock rows moved because
-  their `backgrounds` lists gained `era5`. Separately, `observations.column_levels: pressure` puts
+  with `--area`); the two any-area recipes' lock rows (and so the
+  config SHA-256 their cycle receipts record) moved because their
+  `backgrounds` lists gained `era5`. Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
   upstream's level indices (which upstream's recipes keep). The 4dvar
   engine keeps every step's trajectory for the adjoint in pinned host

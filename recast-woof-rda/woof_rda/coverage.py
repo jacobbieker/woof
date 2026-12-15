@@ -116,6 +116,9 @@ def background_by_date(recipe: str, start: dt.datetime, spinup_hours: float,
     rec = choice.as_record()
     rec["build"] = (f"woof hex regional --source {choice.source_row} ... (an init valid at {rec['init_valid']}), "
                     f"then woof rda run --background auto")
+    if not rec["init_on_the_hour"]:
+        rec["build"] += ("; that init time is not on a source step: pick --start (or --spinup-hours) so the "
+                         "spin-up starts on the hour, or --spinup-hours 0")
     return {"auto": rec, "refusal": None}
 
 
@@ -231,7 +234,8 @@ def _text(rep: Dict[str, Any]) -> str:
         bg = by["background"]
         if bg["auto"]:
             a = bg["auto"]
-            lines.append(f"  on {rep['start']} (spin-up {by['spinup_hours']:g} h) --background auto takes "
+            lines.append(f"  on {rep['start']} (spin-up {by['spinup_hours']:g} h, any-area recipe) --background "
+                         f"auto takes "
                          f"{a['source_row']} (background {a['background']}): {a['build']}")
             for p in a["passed_over"]:
                 lines.append(f"    not {p['source_row']}: {p['reason']}")
@@ -264,7 +268,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             start = dt.datetime.fromisoformat(args.start.replace("Z", "+00:00"))
         except ValueError as exc:
             raise RefusedInputError(f"INVALID --start {args.start!r}: expected a UTC ISO time") from exc
-        start = start if start.tzinfo else start.replace(tzinfo=dt.timezone.utc)
+        start = start.astimezone(dt.timezone.utc) if start.tzinfo else start.replace(tzinfo=dt.timezone.utc)
     rep = report(rda_area.parse(args.area), start, spinup_hours=args.spinup_hours)
     print(json.dumps(rep, indent=2) if args.as_json else _text(rep))
     return 0
