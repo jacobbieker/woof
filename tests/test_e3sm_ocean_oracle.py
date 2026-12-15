@@ -224,8 +224,8 @@ def test_an_exact_mode_sphere_without_glibc_trig_is_refused(monkeypatch):
     monkeypatch.setattr(rkind, "trig64", lambda: False)
     with pytest.raises(ConfigurationRefusal, match="WOOF_GLIBC239_LIBM64=1"):
         split_step.check_config({**case["config"], "mesh:on_a_sphere": True, "config_physics_mode": "exact"})
-    # corrected mode (the default) runs it on the correctly rounded cos and sin
-    split_step.check_config({**case["config"], "mesh:on_a_sphere": True})
+    # corrected mode runs it on the correctly rounded cos and sin
+    split_step.check_config({**case["config"], "mesh:on_a_sphere": True, "config_physics_mode": "correct"})
 
 
 def test_columns_below_the_top_are_refused():

@@ -119,11 +119,10 @@ def test_the_sphere_at_rkind_8_exact_mode_needs_the_glibc_opt_in(monkeypatch):
     with pytest.raises(ConfigurationRefusal, match="WOOF_GLIBC239_LIBM64=1") as refusal:
         ss.check_config(exact, "r8", case["pools"]["mesh"])
     assert refusal.value.knob == "config_physics_mode" and "word-exact" in str(refusal.value)
-    # corrected mode (the default) runs it without the opt-in, on the correctly rounded cos and sin
-    ss.check_config(case["config"], "r8", case["pools"]["mesh"])
+    # corrected mode runs it without the opt-in, on the correctly rounded cos and sin
     ss.check_config({**case["config"], "config_physics_mode": "correct"}, "r8", case["pools"]["mesh"])
     ss.check_config(exact, "r4", case["pools"]["mesh"])
-    assert "uw_cos(x)" in ss.module_source("r8") and "g239" not in ss.module_source("r8")
+    assert "#define SS_COS(x) uw_cos(x)" in ss.module_source("r8") and "g239_cos(x)" not in ss.module_source("r8")
 
 
 @requires_gpu

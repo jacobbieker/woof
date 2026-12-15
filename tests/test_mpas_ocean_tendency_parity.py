@@ -80,13 +80,12 @@ def test_unported_switches_are_refused_by_name(monkeypatch):
         with pytest.raises(ConfigurationRefusal) as exc:
             fv.refuse_unported({**base, knob: value}, precision)
         assert knob in str(exc.value)
-    # the bulk wind stress at RKIND 8: exact mode needs the opt-in; corrected mode (the default) runs
+    # the bulk wind stress at RKIND 8: exact mode needs the opt-in; corrected mode runs
     # on the correctly rounded cos and sin
     bulk = {**base, "config_use_bulk_wind_stress": True}
     with pytest.raises(ConfigurationRefusal, match="WOOF_GLIBC239_LIBM64=1") as exc:
         fv.refuse_unported(bulk, "r8", {"config_physics_mode": "exact"})
     assert exc.value.knob == "config_physics_mode"
-    fv.refuse_unported(bulk, "r8", {})
     fv.refuse_unported(bulk, "r8", {"config_physics_mode": "correct"})
     fv.refuse_unported(bulk, "r4")
     fv.refuse_unported({**base, "config_use_frazil_ice_formation": True}, "r4")  # ported (frazil_v842)
