@@ -11,7 +11,7 @@ Needs (else skipped):
   (default 3: three one-hour windows).
 
 Runs on whatever device the backend selects (CUDA, or Metal under ``WOOF_BACKEND=mlx``; on the Mac run
-it under ``metal_lock.sh``). On r8 builds that use glibc's libm the run needs ``WOOF_GLIBC239_LIBM64=1``.
+it under ``metal_lock.sh``). Corrected mode (default) runs without ``WOOF_GLIBC239_LIBM64``; exact mode needs it.
 """
 from __future__ import annotations
 

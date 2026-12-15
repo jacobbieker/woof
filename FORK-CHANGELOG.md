@@ -15,7 +15,8 @@ releases and is kept as upstream wrote it.
   - Ian 2022 H1, 5 days on x1.40962: all 120 windows pass the conservation gate (exchange exact; heat and volume
     within 1e-12 of the change or 1e-15 of the content; salt within 1e-12 of the content) and the cold wake is
     significant (-0.24 +/- 0.063 K, 3.9 se, along the model storm's track; the pre-set -0.25 K missed by 0.01 K).
-  - Opt-in: uncoupled runs are byte-identical to main (482 variables, x1.40962, 1 h). <!-- X1-LIBM -->
+  - Opt-in: uncoupled runs are byte-identical to main (482 variables, x1.40962, 1 h).
+  - MPAS-Ocean r8 on a sphere runs in corrected mode without `WOOF_GLIBC239_LIBM64=1` (correctly rounded sin/cos, platform asin; within rounding, not word-exact); exact mode still needs the opt-in and is refused by name without it. No existing default result changes (those runs were refused before).
   - Fixture fix: the cull oracle's planar inputs are now committed. They were pinned in words.json but ignored by
     `*.nc`.
 

@@ -1862,7 +1862,10 @@ WPS geography and preparation command.
   `config_calendar_type='gregorian'`. A namelist naming other values for these is refused.
 - Refused by name with this mode: `--coupled-ocean-sea-ice`, the other `--coupled-ocean-*` options, and
   the `--mpas-ocean-*` options without the mode.
-- Exact mode needs `WOOF_GLIBC239_LIBM64=1` (LGPL, opt-in) for word-exact parity. <!-- X1-LIBM -->
+- `WOOF_GLIBC239_LIBM64=1` (LGPL glibc 2.39 binary64 sin/cos/asin, opt-in, never in wheels): for MPAS-Ocean r8 on a
+  sphere it is needed only in exact mode (word-exact parity); exact mode without it is refused by name. Corrected
+  mode (default) runs without it, with correctly rounded sin/cos and the platform's asin, within rounding of the
+  glibc words. No existing default result changes: those runs were refused before. Planar r8 is unchanged.
 - `global_init_v842` CLI options: `--cache`, `--bathymetry`, `--analysis`, `--start-time` (default: the
   atmosphere init's xtime), `--name`, `--ssh zero|analysis`, `--velocity rest|analysis`,
   `--vertical-grid` (default `60layerPHC`).

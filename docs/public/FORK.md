@@ -2265,7 +2265,18 @@ and ported to the device.
   variables, x1.40962, 1 h).
 - Limits: no sea ice yet (iced cells stay the atmosphere's; X3). Runoff
   and snow are not exported. Multi-rank and moving-mesh restarts are
-  refused. <!-- X1-LIBM -->
+  refused.
+- **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
+  and so this door, runs in the default corrected mode without
+  `WOOF_GLIBC239_LIBM64=1`: correctly rounded sin/cos plus the platform's
+  asin, within rounding of the native words, not word-exact. Measured on
+  a 642-cell sphere after 10 steps, max|corrected - glibc|/max|glibc|:
+  the mesh fit `derivTwo` 9.9e-12 (CUDA), 6.7e-15 (Metal), 1.5e-12 (host),
+  where the least-squares fit amplifies the asin difference; the velocity
+  reconstruction about 1 ulp; the prognostic fields bitwise equal.
+  Exact mode (word-exact parity with native v8.4.2) still needs the
+  LGPL opt-in and is refused by name without it. This changes no
+  existing default result: those runs were refused before.
 - Data: ETOPO 2022 is NOAA NCEI, doi:10.25921/fd45-gt74 (public domain).
   HYCOM GOFS 3.1 is from the HYCOM consortium, who ask for credit. Both
   are downloaded to a cache outside the repository and never committed.
