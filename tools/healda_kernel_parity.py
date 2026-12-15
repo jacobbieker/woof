@@ -134,11 +134,16 @@ def check_disk(ht, module, upstream_forward, upstream_prepare, device, frames, s
     n = 12 * 4 ** 6
     hidden = torch.randn(1, frames, n, module.embed_dim, generator=gen).to(device)
     with torch.no_grad(), torch.autocast("cuda", dtype=torch.bfloat16):
-        upstream_prepare(module, n, device)
-        torch.cuda.synchronize()
-        begin = time.perf_counter()
-        cuda_out = upstream_forward(module, hidden)
-        torch.cuda.synchronize()
+        # install() turned dynamo off for the torch forms; the upstream forward is the compiled
+        # flex_attention one, which without dynamo falls back to a dense N x N score matrix.
+        with torch._dynamo.config.patch(disable=False):
+            upstream_prepare(module, n, device)
+            torch.cuda.synchronize()
+            upstream_forward(module, hidden)  # compile outside the timing
+            torch.cuda.synchronize()
+            begin = time.perf_counter()
+            cuda_out = upstream_forward(module, hidden)
+            torch.cuda.synchronize()
         cuda_seconds = time.perf_counter() - begin
         module._neighbours = None
         begin = time.perf_counter()
