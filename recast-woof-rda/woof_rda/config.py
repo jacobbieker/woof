@@ -242,4 +242,11 @@ def load_and_validate_config(
             )
     else:
         validate_fast_config(cfg)
+        # fork (A9): a fast recipe listing ``backgrounds`` (the fork's fast_nexrad recipe) runs only those, and the
+        # fork's backgrounds run only on such a recipe; upstream's fast recipe (no list) is checked as before
+        admitted = [str(b).strip().lower() for b in (cfg.get("backgrounds") or [])]
+        if (admitted or backgrounds.is_fork(src)) and src not in admitted:
+            raise RefusedInputError(
+                f"BACKGROUND MISMATCH: --background {src} is not one of the backgrounds {admitted or ['hrrr']} that "
+                f"{path.name} admits")
     return cfg, path, digest

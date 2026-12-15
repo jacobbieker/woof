@@ -33,7 +33,9 @@ from .multi_radar_obs_gpu import (
     eval_mrms_3d_grid_and_cloud_rh,
     eval_radar_vr_slot,
     eval_radar_z_slot,
+    query_deg,
 )
+from ...obs.init_wind_bg import reconstruct_cell_uv_np  # fork (A9): moved to the CPU-only module build-obs reads
 from .tempo_refl_gpu import (
     Q_EPS_G,
     Q_EPS_R,
@@ -64,37 +66,6 @@ def compute_qvs(temp_k: np.ndarray, pres_pa: np.ndarray) -> np.ndarray:
     w_liq = np.clip((temp_k - 253.15) / 20.0, 0.0, 1.0)
     es = w_liq * es_w + (1.0 - w_liq) * es_i
     return np.clip(0.622 * es / np.maximum(100.0, pres_pa - es), 1.0e-6, 0.05)
-
-
-def reconstruct_cell_uv_np(ds: nc.Dataset) -> Tuple[np.ndarray, np.ndarray]:
-    if "uReconstructZonal" in ds.variables and "uReconstructMeridional" in ds.variables:
-        return (
-            np.asarray(ds["uReconstructZonal"][0], dtype=np.float32),
-            np.asarray(ds["uReconstructMeridional"][0], dtype=np.float32),
-        )
-    u = np.asarray(ds["u"][0], dtype=np.float64)
-    eoc = np.asarray(ds["edgesOnCell"][:], dtype=np.int64) - 1
-    neoc = np.asarray(ds["nEdgesOnCell"][:], dtype=np.int64)
-    cr = np.asarray(ds["coeffs_reconstruct"][:], dtype=np.float64)
-    lat = np.asarray(ds["latCell"][:], dtype=np.float64)
-    lon = np.asarray(ds["lonCell"][:], dtype=np.float64)
-    nc_n, nz = lat.shape[0], u.shape[1]
-    ux = np.zeros((nc_n, nz), dtype=np.float64)
-    uy = np.zeros((nc_n, nz), dtype=np.float64)
-    uz = np.zeros((nc_n, nz), dtype=np.float64)
-    for j in range(eoc.shape[1]):
-        m = (j < neoc) & (eoc[:, j] >= 0)
-        ei = np.where(m, eoc[:, j], 0)
-        ue = u[ei] * m[:, None]
-        ux += cr[:, j, 0:1] * ue
-        uy += cr[:, j, 1:2] * ue
-        uz += cr[:, j, 2:3] * ue
-    slat, clat = np.sin(lat)[:, None], np.cos(lat)[:, None]
-    slon, clon = np.sin(lon)[:, None], np.cos(lon)[:, None]
-    return (
-        (-slon * ux + clon * uy).astype(np.float32),
-        (-slat * clon * ux - slat * slon * uy + clat * uz).astype(np.float32),
-    )
 
 
 @dataclass
@@ -830,7 +801,9 @@ def apply_meso_asos_dual_3dvar(
     if not np.any(m):
         return {"n_train_used": 0, "wall_sec": 0.0}
     cos_r = math.cos(math.radians(float(np.mean(geom.lat_deg))))
-    dists, ci_all = tree.query(np.column_stack([lats[m], lons[m] * cos_r]), k=1)
+    # fork (A9): query_deg is upstream's query on the planar tree, great-circle degrees on the spherical one; the
+    # dual 3D-Var below keeps upstream's local-plane distances (cos of the mesh's mean latitude), fine regionally
+    dists, ci_all = query_deg(tree, lats[m], lons[m], cos_r, k=1)
     ok_d = dists < 0.08
     if not np.any(ok_d):
         return {"n_train_used": 0, "wall_sec": 0.0}

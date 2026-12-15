@@ -82,9 +82,13 @@ def test_background_refusals(tmp_path):
         load_and_validate_config("4dvar", background="gfs", config_arg=p)
 
 
-def test_the_cli_refuses_a_global_background_for_fast(capsys):
-    assert cli.main(["run", "--engine", "fast", "--background", "ifs", "--out-dir", "o"]) == 3
-    assert "UNSUPPORTED --background ifs FOR --engine fast" in capsys.readouterr().err
+def test_the_cli_refuses_a_global_background_on_upstreams_fast_recipe(capsys):
+    # fork (A9): a global background takes the fork's any-WSR-88D fast recipe; upstream's fast recipe refuses it
+    assert cli.main(["run", "--engine", "fast", "--background", "ifs", "--config", "fast_2026-12-07.yaml",
+                     "--out-dir", "o"]) == 3
+    assert "BACKGROUND MISMATCH" in capsys.readouterr().err
+    assert cli.main(["run", "--engine", "fast", "--background", "era5", "--out-dir", "o"]) == 3
+    capsys.readouterr()
     assert cli.main(["run", "--engine", "4dvar", "--background", "gfs", "--out-dir", "o"]) == 3
     assert "NO DEFAULT RECIPE" in capsys.readouterr().err
 

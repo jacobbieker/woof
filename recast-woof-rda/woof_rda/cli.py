@@ -183,7 +183,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--engine", choices=("4dvar", "fast"), required=True)
     ap.add_argument("--background", choices=BACKGROUNDS, default=None,
                     help="start and boundary source (4dvar: rrfs by default, or hrrr, or the fork's ifs, ifs-0p1 "
-                         "and gfs with a recipe that admits them; fast: hrrr only)")
+                         "and gfs with a recipe that admits them; fast: hrrr, or ifs, ifs-0p1 and gfs on the fork's "
+                         "any-WSR-88D recipe, picked when --config is left out)")
     ap.add_argument("--config", type=str, default=None, help="Config YAML path or builtin config filename")
     ap.add_argument("--expected-config-sha256", type=str, default=None)
     ap.add_argument("--mesh-receipt", type=Path, default=None)
@@ -288,10 +289,17 @@ def _cmd_run(argv: Sequence[str]) -> int:
         if args.background == "rrfs":
             raise RefusedInputError("UNSUPPORTED --background rrfs FOR --engine fast: the fast engine's recipe "
                                     "starts from HRRR only (pass --background hrrr or leave it out)")
-        if args.background is not None and args.background != "hrrr":
+        if args.background in FORK_BACKGROUNDS:
+            # fork (A9): a global background runs the fast engine through the hex regional door on the fork's
+            # any-WSR-88D recipe (the lower 48 and the sites outside it); HRRR stays upstream's fast default
+            if args.config is None:
+                args.config = FORK_RECIPES[("fast", regions.NEXRAD_REGION)]
+        elif args.background is not None and args.background != "hrrr":
             raise RefusedInputError(f"UNSUPPORTED --background {args.background} FOR --engine fast: the fast engine "
-                                    "assimilates radar first and starts from HRRR only (the 4dvar engine takes it)")
-        args.background = "hrrr"
+                                    "assimilates radar first and starts from HRRR (or, on the fork's any-WSR-88D "
+                                    "recipe, from ifs, ifs-0p1 or gfs)")
+        else:
+            args.background = "hrrr"
     elif args.background is None:
         args.background = "rrfs"
 
@@ -355,6 +363,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
         if args.no_control_maps:
             fwd.append("--no-control-maps")
         fwd.extend(["--physics-mode", args.physics_mode])
+        if args.background in FORK_BACKGROUNDS:
+            fwd.extend(["--background", args.background])
         return int(fast_driver.main(fwd))
 
     # 4dvar engine

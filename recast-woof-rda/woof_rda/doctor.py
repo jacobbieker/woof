@@ -11,6 +11,8 @@ import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import yaml
+
 from . import __version__
 from .backgrounds import FORK_BACKGROUNDS
 from .config import load_and_validate_config, load_config_lock_table, verify_config_sha256
@@ -81,6 +83,9 @@ def run_doctor(
             eng_guess = "4dvar" if fname.startswith("4dvar") else "fast"
             src_guess = "rrfs" if "rrfs" in fname else "hrrr"
             src_guess = next((b for b in FORK_BACKGROUNDS if f"_{b}_" in fname), src_guess)  # fork recipes (R3)
+            if eng_guess == "fast" and src_guess == "hrrr":  # fork (A9): a fast recipe on the fork's backgrounds
+                listed = (yaml.safe_load(p.read_text(encoding="utf-8")) or {}).get("backgrounds") or []
+                src_guess = str(listed[0]).strip().lower() if listed else src_guess
             load_and_validate_config(eng_guess, background=src_guess, config_arg=p, verify_lock=True)
             config_checks[fname] = {"ok": True, "sha256": sha}
         except Exception as exc:

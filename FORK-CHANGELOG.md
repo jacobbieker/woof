@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA anywhere A9: the fast engine at the WSR-88Ds outside the lower 48. The site table adds the 16 Level II
+  sites of Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa (NCEI HOMR positions; RKJK and RODN are
+  intermittent in the bucket). The new fork recipe `fast_nexrad_2026-12-15.yaml` (region `nexrad`, spherical
+  locator) runs from gfs, ifs or ifs-0p1 through the hex regional door (`woof rda run --engine fast --background
+  gfs`); `build-obs --mesh-receipt` takes the dealiasing first guess from the init (VAD fallback) and, off the IEM
+  states, surface stations from WIS2, else PrepBUFR. Upstream's fast recipes, HRRR default and CONUS results are
+  unchanged.
 - Earth-2: a Metal host uses a HealDA v2 analysis made on a CUDA host. Hex's own generation directory
   (`WORK_DIR/init/generation`) now reads a copied generation from where it lies, as `woof fetch --reuse-fetch`
   already does, with every frame still checked against its recorded SHA-256. Hex refuses a reused generation that

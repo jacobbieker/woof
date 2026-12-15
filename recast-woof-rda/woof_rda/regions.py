@@ -15,9 +15,12 @@ A profile carries:
 
 * its box (``lat_bounds_deg``, ``lon_bounds_deg``, longitudes -180..180 with low < high, so a box cannot cross
   the dateline): the run's centre and the four corners of ``--bounds`` must lie inside it (when they are given);
-* its radar network: ``nexrad`` (the 144 lower-48 WSR-88D sites of ``woof_rda.obs.nexrad_sites``) or none.
-  Outside the United States RDA runs without radar (user decision 2026-12-10), so no other network exists yet;
-* the engines that may run there: the fast engine assimilates radar first and stays on NEXRAD regions;
+* its radar network: ``nexrad`` (the 144 lower-48 WSR-88D sites of ``woof_rda.obs.nexrad_sites``; for the
+  built-in ``nexrad`` region also the WSR-88Ds outside the lower 48) or none.  Outside the WSR-88D footprint RDA
+  runs without radar (user decision 2026-12-10), so no other network exists yet;
+* the engines that may run there: the fast engine assimilates radar first and stays on NEXRAD regions: ``conus``
+  (upstream's recipes) and ``nexrad`` (fork, "RDA anywhere" item A9: wherever a WSR-88D sees the domain, the lower
+  48, Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa, on the fork's global backgrounds);
 * the extra words its public products must not carry (:func:`forbidden_public_patterns`).
 """
 from __future__ import annotations
@@ -113,6 +116,21 @@ BUILTIN: Dict[str, RegionProfile] = {
         engines=("4dvar",),
         public_forbidden=_NON_US_SOURCES,
     ),
+    # fork (A9): the fast engine wherever a WSR-88D sees the domain; its box is the globe, so the radar check
+    # (every WSR-88D, woof_rda.obs.nexrad_sites.ALL_SITES) is the guard.  An area across the 180th meridian is
+    # refused by assert_area_in_region (no WSR-88D lies within range of it).
+    "nexrad": RegionProfile(
+        name="nexrad",
+        lat_bounds_deg=(-90.0, 90.0),
+        lon_bounds_deg=(-180.0, 180.0),
+        radar_network="nexrad",
+        min_covering_radars=1,
+        radar_max_range_km=230.0,
+        refusal_reason=("This recipe's analysis runs where a WSR-88D sees the domain: the lower 48, Alaska, Hawaii, "
+                        "Puerto Rico, Guam, Korea and Okinawa."),
+        engines=("fast",),
+        public_forbidden=_NON_US_SOURCES,
+    ),
 }
 
 _FIELDS = ("lat_bounds_deg", "lon_bounds_deg", "radar_network", "min_covering_radars", "radar_max_range_km",
@@ -152,8 +170,9 @@ def from_mapping(doc: Mapping[str, Any]) -> RegionProfile:
         raise RefusedInputError("INVALID REGION: the fast engine assimilates radar first; a region without a radar "
                                 "network runs the 4dvar engine only")
     if "fast" in engines:
-        # the fast engine guards its domain with its own recipe's start_analysis.domain_guard (CONUS)
-        raise RefusedInputError("INVALID REGION: the fast engine runs on the built-in conus region only")
+        # the fast engine guards its domain with its own recipe's start_analysis.domain_guard (CONUS) or the
+        # built-in nexrad region's radar check
+        raise RefusedInputError("INVALID REGION: the fast engine runs on the built-in conus and nexrad regions only")
     try:
         min_radars = int(doc["min_covering_radars"])
         max_range = float(doc["radar_max_range_km"])
@@ -187,6 +206,8 @@ def from_mapping(doc: Mapping[str, Any]) -> RegionProfile:
     )
 
 
+#: The fork's any-WSR-88D region (A9): the fast engine on every Level II site, from the fork's backgrounds.
+NEXRAD_REGION = "nexrad"
 #: The ``region`` value of a recipe whose region is the command line's ``--area`` (woof_rda.area).
 AREA_REGION = "area"
 #: The configs.FORK_RECIPES key of the any-area recipe with the spherical observation locator (woof_rda.locator).
@@ -288,14 +309,15 @@ def assert_domain_and_radars(
             )
     if profile.radar_network is None:
         return []
-    from .obs.nexrad_sites import find_covering_radars_for_box
+    from .obs.nexrad_sites import ALL_SITES, find_covering_radars_for_box
 
-    covering = find_covering_radars_for_box(w, e, s, n, max_range_km=profile.radar_max_range_km)
+    # outside CONUS (the conus profile returned above) a NEXRAD region searches every WSR-88D (fork, A9)
+    covering = find_covering_radars_for_box(w, e, s, n, max_range_km=profile.radar_max_range_km, sites=ALL_SITES)
     if len(covering) < profile.min_covering_radars:
         raise MissingDataError(
             f"NO RADAR IN RANGE: found {len(covering)} {profile.radar_network} sites within "
             f"{profile.radar_max_range_km:.0f} km of bounds [{w:.2f},{e:.2f},{s:.2f},{n:.2f}] "
-            f"(minimum required: {profile.min_covering_radars})"
+            f"(minimum required: {profile.min_covering_radars}). {profile.refusal_reason}"
         )
     return covering
 
