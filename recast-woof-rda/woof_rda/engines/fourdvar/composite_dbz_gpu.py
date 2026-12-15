@@ -94,7 +94,8 @@ def load_composite_slots(path: Path, geom: Any, tree: Any, slot_eps: Sequence[fl
                              List[Optional[CompositeSlotObs]], Dict[str, Any]]:
     """The ``composite_dbz_*.npz`` frame nearest each slot (within ``half_slot_sec``) on the mesh; a slot without a
     frame or a cell is None.  Also the receipt's counts."""
-    d = np.load(path, allow_pickle=False)
+    with np.load(path, allow_pickle=False) as z:
+        d = {k: z[k] for k in z.files}
     lat_c = np.asarray(d["lat_centers"], np.float64)
     lon_c = np.asarray(d["lon_centers"], np.float64)
     lat2, lon2 = np.meshgrid(lat_c, lon_c, indexing="ij")

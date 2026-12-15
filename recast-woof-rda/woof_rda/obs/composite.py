@@ -473,7 +473,8 @@ def build_source(src: Source, t0: dt.datetime, bounds_wesn: Tuple[float, float, 
         min_coverage=np.float64(min_coverage), area_coverage=np.float64(area_cov),
         t0_epoch=np.float64(t0_ep))
     print(f"[composite {src.key}] {len(picks)} frames, {lat_c.size}x{lon_c.size} cells of {dx_deg:g} deg, "
-          f"{100.0 * area_cov:.0f}% of the area observed, {n_echo} echo and {n_clear} no-echo cell-slots -> {out}")
+          f"{100.0 * area_cov:.0f}% of the area observed, {n_echo} cell-slots above {noise_dbz:g} dBZ and {n_clear} "
+          f"no-echo cell-slots -> {out}")
     return out
 
 
