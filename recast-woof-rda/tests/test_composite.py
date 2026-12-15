@@ -304,7 +304,7 @@ def test_the_radar_recipes_are_the_area_recipes_plus_the_composite_term():
         assert o.pop("composite_echo_min_dbz") == 10.0 and o.pop("composite_gate_deg") == 0.05
         w1, w2 = new["stage1_synoptic"]["weights"], new["stage2_storm"]["weights"]
         assert (w1.pop("w_composite"), w1.pop("w_composite_clear")) == (0.0, 0.0)
-        assert (w2.pop("w_composite"), w2.pop("w_composite_clear")) == (1.0, 1.0)
+        assert (w2.pop("w_composite"), w2.pop("w_composite_clear")) == (0.20, 0.20)
         assert new == old
     for name in set(FORK_RECIPES.values()) - {FORK_RECIPES[("4dvar", "area_radar")],
                                               FORK_RECIPES[("4dvar", "area_spherical_radar")]}:
