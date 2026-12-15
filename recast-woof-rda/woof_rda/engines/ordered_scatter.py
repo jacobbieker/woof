@@ -93,6 +93,8 @@ def apply(p: ScatterPlan, dst: cp.ndarray, vals: cp.ndarray) -> None:
     inner = int(np.prod(dst.shape[1:], dtype=np.int64)) if dst.ndim > 1 else 1
     if dst.ndim == 1:
         dstride = dst.strides[0] // dst.itemsize
+        if dstride <= 0:
+            raise ValueError("ordered scatter: a 1-D dst needs a positive stride")
     elif dst.flags.c_contiguous:
         dstride = 1
     else:
@@ -102,10 +104,10 @@ def apply(p: ScatterPlan, dst: cp.ndarray, vals: cp.ndarray) -> None:
         v = v.ravel()
     v = cp.ascontiguousarray(cp.broadcast_to(v, (p.n,) + tuple(dst.shape[1:])))
     nt = int(p.target.size)
-    if max(p.n, int(dst.shape[0])) * inner * max(1, abs(dstride)) >= 2 ** 31:
+    if max(p.n, int(dst.shape[0])) * inner * dstride >= 2 ** 31:
         raise ValueError("ordered scatter: offsets exceed the int32 range")
     tpb = 256
-    _mod().get_function(name)(
+    _mod().get_function("ordered_add_at_f32")(
         ((nt * inner + tpb - 1) // tpb,), (tpb,),
         (np.int32(nt), np.int32(inner), np.int32(dstride), p.target, p.start, p.entry, v, dst),
     )
