@@ -126,9 +126,15 @@ def _woof_keys() -> set[str]:
     return {qc.MODE_KEY, qc.UMBRELLA} | {c.key for c in qc.CORRECTIONS if c.route == "mpas_ocean"}
 
 
+#: tracer-group options the run door admits besides registry-options.json's: the active tracers' surface
+#: and interior restoring (plan C3's kernels), whose fields the forcing_data stream reads (C6b, ziso)
+TRACER_FORCING_OPTIONS = frozenset({"config_use_activeTracers_surface_restoring",
+                                    "config_use_activeTracers_interior_restoring"})
+
+
 def _checked(config: dict) -> None:
     """Refuse an option outside the port that changes the forward run."""
-    known = _port_options()
+    known = _port_options() | TRACER_FORCING_OPTIONS
     defaults = {o["name"]: o for o in registry()["options"]}
     for name, value in config.items():
         o = defaults.get(name)
@@ -296,6 +302,13 @@ def field_table(config: dict) -> tuple:
         rows = rows + _fz._FRAZIL
     if config.get("config_land_ice_flux_mode", "off") != "off":
         rows = rows + _li._LAND_ICE
+    # the active tracers' restoring fields (MPAS's forcing subpools), in the forcing pool tend_tracer reads
+    if config.get("config_use_activeTracers_surface_restoring"):
+        rows = rows + tuple(("forcing", f"activeTracers{s}", _stream.REAL, ("T", "C1"))
+                            for s in ("PistonVelocity", "SurfaceRestoringValue"))
+    if config.get("config_use_activeTracers_interior_restoring"):
+        rows = rows + tuple(("forcing", f"activeTracers{s}", _stream.REAL, ("T", "L", "C1"))
+                            for s in ("InteriorRestoringRate", "InteriorRestoringValue"))
     # derivTwo is maxEdges2 wide in MPAS's pools (the oracles' fifteen holds any maxEdges2 <= 15)
     rows = tuple((p, n, k, (("ME2", 2, "E1") if n == "derivTwo" else s)) for p, n, k, s in rows)
     seen = {(p, n.split("@")[0]) for p, n, _, _ in rows}
@@ -366,6 +379,8 @@ def _dims(ds) -> dict[str, int]:
                 "an MPAS-Ocean init file with " + ", ".join(need))
     dims = {d: len(ds.dimensions[d]) for d in need}
     dims["nAdvectionCells"] = dims["maxEdges2"]
+    # the Registry's derived dimension (nVertLevels+1)
+    dims["nVertLevelsP1"] = dims["nVertLevels"] + 1
     dims["nTracers"] = 2
     return dims
 

@@ -11,18 +11,27 @@ For each case (``CASES``), as compass's ``init_step1``, ``init_step2`` and
 
 1. a doubly periodic planar hexagonal mesh of the compass mesh database's
    size (``mpas_tools.planar_hex``; the database files themselves are
-   ``make_planar_hex_mesh`` meshes of these sizes), converted;
-2. the init mode on it with ``config_vert_levels = 1``, writing the cull
-   mask; ``MpasCellCuller.x`` culls the marked rows and columns;
+   ``make_planar_hex_mesh`` meshes of these sizes), converted; for soma and
+   ziso, the compass mesh database's own file (``MESH_DATABASE``: soma's
+   spherical SOMA_32km_grid, ziso's doubly periodic 20 km plane), converted;
+2. the init mode on it with ``config_vert_levels = 1`` (100, the case's
+   own grid, on the database meshes, as compass's init_step1 there),
+   writing the cull mask; ``MpasCellCuller.x`` culls the marked cells;
 3. the init mode on the culled mesh with the case's own levels and the
-   compass ``init_step2`` options (``init.nc``, kept byte for byte);
+   compass ``init_step2`` options (``init.nc``, kept byte for byte; soma's
+   and ziso's ``forcing.nc`` too, the forcing_data_init stream: the wind
+   stress and ziso's restoring fields; on the database meshes both are
+   re-stored losslessly, as 4., from tens of MB);
 4. the forward mode with the compass forward options for ``N_STEPS`` steps,
    the output stream (``OUTPUT_MEMBERS``) every ``SHORT_STEPS`` steps; the
    fixture keeps the records at ``SHORT_STEPS`` (the short gate: Metal and
    host) and ``N_STEPS`` (the full gate: CUDA), re-stored losslessly
-   (netCDF-4, zlib: every word as written);
+   (netCDF-4, zlib: every word as written); for ``DIGESTED`` (soma, ziso:
+   68 and 19 MB of records after zlib) their words' SHA-256 digests instead,
+   each field whole and level by level (``words.json``);
 5. for the cases in ``LONG``, the forward mode for the long run (the output
-   on startup and every interval): its last record (``long.nc``, as 4.) and
+   on startup and every interval): its last record (``long.nc``, as 4.;
+   ``words.json``'s ``long`` for ``DIGESTED``) and
    the physical metrics of :func:`woof.verify.mpas_ocean_cases.case_metrics`
    on its records (``long.json``).
 
@@ -63,7 +72,8 @@ OUTPUT_MEMBERS = ('<var name="xtime"/>', '<var name="ssh"/>', '<var name="normal
 
 #: the long runs: case -> (duration, output interval)
 LONG = {"lock_exchange": ("0000_18:00:00", "00:30:00"), "baroclinic_channel": ("0015_00:00:00", "0001_00:00:00"),
-        "sea_mount": ("0030_00:00:00", "0001_00:00:00")}
+        "sea_mount": ("0030_00:00:00", "0001_00:00:00"), "soma": ("0010_00:00:00", "0001_00:00:00"),
+        "ziso": ("0000_12:00:00", "01:00:00")}
 
 #: case -> (init configuration, planar_hex (nx, ny, dc) or a mesh database file, init_step2 options,
 #: forward options);
@@ -138,6 +148,9 @@ CASES = {
          "config_use_activeTracers_interior_restoring": ".true."}),
 }
 
+#: the cases whose output records the fixture keeps as word digests (words.json), not as output.nc and long.nc
+DIGESTED = ("soma", "ziso")
+
 #: the init mode's forcing_data_init members (compass init_step2), written to forcing.nc and read back by
 #: the forward mode's forcing_data stream (FORCING_MEMBERS, compass's forcing_data.xml template)
 FORCING_INIT = {
@@ -166,15 +179,27 @@ def planar_mesh(path: Path, nx: int, ny: int, dc: float) -> None:
     write_netcdf(convert(ds), str(path))
 
 
+#: the compass mesh database files (web.lcrc.anl.gov/public/e3sm/mpas_standalonedata/mpas-ocean/mesh_database)
+DATABASE_SHA256 = {
+    "SOMA_32km_grid.161202.nc": "942b292260f8bee05a37dec616b4c5a7c78535674995339dace17b8cf0bef734",
+    "doubly_periodic_20km_1000x2000km_planar.151117.nc":
+        "8575f672aca9252c8fdc2f7e6fe4c0fa8e80f53dbadbd105a1b5b0e5b7364aae",
+}
+
+
 def database_mesh(path: Path, name: str) -> None:
-    """A compass mesh database file (in ``MESH_DATABASE``), converted as compass's
-    ``MpasMeshConverter.x base_mesh.nc mesh.nc`` does."""
+    """A compass mesh database file (in ``MESH_DATABASE``, its bytes pinned by
+    :data:`DATABASE_SHA256`), converted as compass's ``MpasMeshConverter.x
+    base_mesh.nc mesh.nc`` does."""
     import xarray as xr
     from mpas_tools.io import write_netcdf
     from mpas_tools.mesh.conversion import convert
     database = os.environ.get("MESH_DATABASE")
     if not database:
         raise SystemExit(f"MESH_DATABASE: the folder holding {name}")
+    digest = hashlib.sha256((Path(database) / name).read_bytes()).hexdigest()
+    if digest != DATABASE_SHA256[name]:
+        raise SystemExit(f"{name}: sha256 {digest}, not the pinned {DATABASE_SHA256[name]}")
     with xr.open_dataset(Path(database) / name) as ds:
         write_netcdf(convert(ds.load()), str(path))
 
@@ -263,6 +288,30 @@ def _keep_records(src: Path, dst: Path, records: tuple[int, ...]) -> None:
                 v[...] = var[...]
 
 
+def _words(src: Path, records: tuple[int, ...]) -> list[dict]:
+    """``src``'s records ``records`` as word digests (mpas_ocean_cases.record_words): the database-mesh
+    cases' gate, whose records (tens of MB each, the words of a model state do not compress) are not kept."""
+    import netCDF4
+    cases = _cases_module()
+    out = []
+    with netCDF4.Dataset(src) as ds:
+        ds.set_auto_mask(False)
+        for r in records:
+            xtime = b"".join(ds.variables["xtime"][r]).decode().rstrip("\x00 ")
+            fields = {name: np.asarray(var[r]) for name, var in ds.variables.items()
+                      if var.dimensions[:1] == ("Time",) and var.dtype.kind in "fiu"}
+            out.append({"xtime": xtime, "fields": cases.record_words(fields)})
+    return out
+
+
+def _write_words(out: Path, key: str, words: list[dict]) -> None:
+    import json
+    path = out / "words.json"
+    data = json.loads(path.read_text()) if path.exists() else {}
+    data[key] = words
+    path.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+
+
 def _cases_module():
     """woof/verify/mpas_ocean_cases.py, loaded by path (it imports numpy alone): from this
     checkout, or from ``WOOF_CHECKOUT`` when the script runs from a copy."""
@@ -288,14 +337,21 @@ def _long(build: Path, case: str, run: Path, out: Path) -> None:
     (long / "namelist.ocean").write_text(mf._set(text, "config_write_output_on_startup", ".true."))
     (long / "streams.ocean").write_text(_streams(every, duration, case in FORCING_INIT))
     mf._model(build, PRECISION, long)
+    cases = _cases_module()
     with netCDF4.Dataset(long / "output.nc") as ds:
         n = len(ds.dimensions["Time"])
-        records = {k: ds.variables[k][:].data for k in ("density", "layerThickness", "temperature", "normalVelocity")}
+        records = {k: ds.variables[k][:].data for k in cases.RECORD_KEYS}
     with netCDF4.Dataset(long / "init.nc") as ds:
-        init = {k: ds.variables[k][:].data for k in ("areaCell", "maxLevelCell", "cellsOnEdge", "yCell")}
+        init = {k: ds.variables[k][:].data for k in cases.INIT_KEYS}
+    if (long / "forcing.nc").exists():
+        with netCDF4.Dataset(long / "forcing.nc") as ds:
+            init |= {k: ds.variables[k][0].data for k in cases.FORCING_KEYS}
     times = _seconds(every) * np.arange(n, dtype=np.float64)
-    metrics = _cases_module().case_metrics(case, records, times, init)
-    _keep_records(long / "output.nc", out / "long.nc", (n - 1,))
+    metrics = cases.case_metrics(case, records, times, init)
+    if case in DIGESTED:
+        _write_words(out, "long", _words(long / "output.nc", (n - 1,)))
+    else:
+        _keep_records(long / "output.nc", out / "long.nc", (n - 1,))
     (out / "long.json").write_text(json.dumps(metrics, indent=1, sort_keys=True) + "\n")
     print(case, "long", metrics, flush=True)
 
@@ -337,9 +393,17 @@ def make(build: Path, work: Path, fixture: Path, cases=None) -> None:
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True)
         for name in ("init.nc", "namelist.ocean", "streams.ocean", "forcing.nc"):
-            if (fwd / name).exists():
+            if not (fwd / name).exists():
+                continue
+            if isinstance(mesh, str) and name.endswith(".nc"):
+                # the database meshes' init and forcing files (tens of MB as written), re-stored with zlib
+                _keep_records(fwd / name, out / name, (0,))
+            else:
                 shutil.copy(fwd / name, out / name)
-        _keep_records(fwd / "output.nc", out / "output.nc", (0, N_STEPS // SHORT_STEPS - 1))
+        if case in DIGESTED:
+            _write_words(out, "output", _words(fwd / "output.nc", (0, N_STEPS // SHORT_STEPS - 1)))
+        else:
+            _keep_records(fwd / "output.nc", out / "output.nc", (0, N_STEPS // SHORT_STEPS - 1))
         if case in LONG:
             _long(build, case, run, out)
         print(case, sorted(p.name for p in out.iterdir()), flush=True)

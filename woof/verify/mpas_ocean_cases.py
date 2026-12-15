@@ -21,8 +21,18 @@ v8.4.2's own ``ocean_model``), on the cells' columns:
 - :func:`max_speed`: the largest horizontal speed |u| over every active
   edge level (the sea_mount's spurious velocity, Beckmann and Haidvogel
   1993);
+- :func:`wind_work`: the rate the wind stress works on the surface layer's
+  flow, sum over edges of tau.n u_1 dcEdge dvEdge / 2 (W; the wind stress
+  of the edge's two cells projected on its normal): positive for a flow
+  the wind drives (soma's double gyre, ziso's circumpolar jet);
+- :func:`surface_kinetic_energy`: the area-weighted mean kinetic energy
+  of the top layer (m^2 s^-2);
 - :func:`case_metrics`: the C6 metrics of the lock exchange, the
-  baroclinic channel and the sea mount from a run's records.
+  baroclinic channel, the sea mount, soma and ziso from a run's records;
+- :func:`record_words` and :func:`word_digest_mismatches`: an output
+  record's words as SHA-256 digests (each field whole and level by level),
+  the word-for-word gate of soma and ziso, whose records (tens of MB each)
+  the fixture does not keep.
 
 Plain numpy on host arrays (this module imports nothing else, so the
 fixture generator loads it by path); nothing here runs on the device.
@@ -127,14 +137,88 @@ def sea_mount_metrics(records: dict, times: np.ndarray, init: dict) -> dict:
     return {"max_speed": max_speed(records["normalVelocity"][-1], top)}
 
 
+def wind_work(normal_velocity: np.ndarray, init: dict) -> float:
+    """The wind stress's work on the top layer (W): over the edges between
+    two cells, tau.n u_1 dcEdge dvEdge / 2, tau.n the mean of the two
+    cells' (windStressZonal, windStressMeridional) on the edge's normal
+    (``angleEdge`` from east, or from x on a plane)."""
+    on = np.asarray(init["cellsOnEdge"])
+    inner = (on[:, 0] > 0) & (on[:, 1] > 0)
+    a, b = on[inner, 0] - 1, on[inner, 1] - 1
+    taux = 0.5 * (init["windStressZonal"][a] + init["windStressZonal"][b])
+    tauy = 0.5 * (init["windStressMeridional"][a] + init["windStressMeridional"][b])
+    angle = init["angleEdge"][inner]
+    tau_n = taux * np.cos(angle) + tauy * np.sin(angle)
+    u1 = np.asarray(normal_velocity, dtype=np.float64)[inner, 0]
+    return float(np.sum(tau_n * u1 * init["dcEdge"][inner] * init["dvEdge"][inner] * 0.5))
+
+
+def surface_kinetic_energy(kinetic_energy_cell: np.ndarray, area_cell: np.ndarray) -> float:
+    """The area-weighted mean of the top layer's kineticEnergyCell (m^2 s^-2)."""
+    ke = np.asarray(kinetic_energy_cell, dtype=np.float64)[:, 0]
+    return float(np.sum(ke * area_cell) / np.sum(area_cell))
+
+
+def wind_driven_metrics(records: dict, times: np.ndarray, init: dict) -> dict:
+    """A wind-driven case started from rest (soma, ziso): the wind work
+    averaged over the records after the first (an inertial oscillation
+    averages out) and the top layer's kinetic energy at the first and last
+    records."""
+    work = [wind_work(u, init) for u in records["normalVelocity"][1:]]
+    ke = [surface_kinetic_energy(k, init["areaCell"]) for k in records["kineticEnergyCell"]]
+    return {"wind_work_mean": float(np.mean(work)), "surface_ke_first": ke[0], "surface_ke_last": ke[-1]}
+
+
 #: the standard cases' metrics (plan C6): case -> f(records, times, init)
 METRICS = {"lock_exchange": lock_exchange_metrics, "baroclinic_channel": channel_metrics,
-           "sea_mount": sea_mount_metrics}
+           "sea_mount": sea_mount_metrics, "soma": wind_driven_metrics, "ziso": wind_driven_metrics}
+#: the output records the metrics read, and the init (and forcing) file fields
+RECORD_KEYS = ("density", "layerThickness", "temperature", "normalVelocity", "kineticEnergyCell")
+INIT_KEYS = ("areaCell", "maxLevelCell", "cellsOnEdge", "yCell", "nEdgesOnCell", "angleEdge", "dcEdge", "dvEdge")
+FORCING_KEYS = ("windStressZonal", "windStressMeridional")
 
 
 def case_metrics(case: str, records: dict, times: np.ndarray, init: dict) -> dict:
     """``case``'s metrics from its output ``records`` (``density``,
     ``layerThickness``, ``temperature``, ``normalVelocity`` by record) at
     ``times`` (s from the start; the first record on startup) and its init
-    file's ``areaCell``, ``maxLevelCell``, ``cellsOnEdge``, ``yCell``."""
+    file's :data:`INIT_KEYS` (with the forcing file's :data:`FORCING_KEYS`
+    for soma and ziso)."""
     return {k: float(v) for k, v in METRICS[case](records, times, init).items()}
+
+
+def _digest(a: np.ndarray) -> str:
+    import hashlib
+    a = np.ascontiguousarray(a)
+    return hashlib.sha256(a.view(f"<u{a.dtype.itemsize}").tobytes()).hexdigest()
+
+
+def record_words(record: dict) -> dict:
+    """One output record's words (``record``: field -> array of that record)
+    as SHA-256 digests of their little-endian bit patterns: the field whole
+    (with its dtype and shape) and, for a field with levels (the last
+    dimension), each level."""
+    out = {}
+    for name, value in record.items():
+        a = np.asarray(value)
+        entry = {"dtype": a.dtype.str, "shape": list(a.shape), "sha256": _digest(a)}
+        if a.ndim == 2:
+            entry["levels"] = [_digest(a[:, k]) for k in range(a.shape[1])]
+        out[name] = entry
+    return out
+
+
+def word_digest_mismatches(record: dict, words: dict) -> dict:
+    """The fields of ``record`` whose words differ from :func:`record_words`'
+    ``words``: field -> the levels (0-based) that differ, or ``"all"``."""
+    got = record_words({name: record[name] for name in words})
+    bad = {}
+    for name, want in words.items():
+        g = got[name]
+        if (g["dtype"], g["shape"], g["sha256"]) == (want["dtype"], want["shape"], want["sha256"]):
+            continue
+        if "levels" in want and g["shape"] == want["shape"] and g["dtype"] == want["dtype"]:
+            bad[name] = [k for k, (a, b) in enumerate(zip(g["levels"], want["levels"])) if a != b]
+        else:
+            bad[name] = "all"
+    return bad
