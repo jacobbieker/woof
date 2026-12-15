@@ -40,6 +40,37 @@ all its records. `inputs.sha256` pins every file.
 | `internal_waves` | 4 x 50 (20 x 250 km) | 5 km | 192 | 20 | 5 min | as the channel |
 | `sea_mount` | 48 x 48 (320 x 320 km) | 6.7 km | 2116 | 10 (sigma) | 3 min | del2 50, bottom drag 1e-2, `jm` EOS, `Jacobian_from_TS`; `config_sea_mount_radius = 0` |
 
+## soma and ziso (plan C6b), 2026-12-15
+
+Compass's `soma/32km/default` and `ziso/20km/default` at v8.4.2
+(`soma_run.xml`, `ziso_run.xml`; ziso's `config_n_btr_subcycles = 28` is
+not a v8.4.2 option and is left out), on the compass mesh database's own
+meshes, downloaded from
+`web.lcrc.anl.gov/public/e3sm/mpas_standalonedata/mpas-ocean/mesh_database`
+and pinned by `make_cases_fixture.DATABASE_SHA256`:
+
+| file | sha256 |
+|---|---|
+| `SOMA_32km_grid.161202.nc` | `942b292260f8bee05a37dec616b4c5a7c78535674995339dace17b8cf0bef734` |
+| `doubly_periodic_20km_1000x2000km_planar.151117.nc` | `8575f672aca9252c8fdc2f7e6fe4c0fa8e80f53dbadbd105a1b5b0e5b7364aae` |
+
+As above, except: the init mode's first pass marks land with the case's
+own 100-level grid (compass's init_step1 on these meshes); the second
+pass also writes `forcing.nc` (the `forcing_data_init` stream: the wind
+stress, and ziso's restoring piston velocity, values and rates), which
+the forward mode reads through its `forcing_data` stream (compass's
+`forcing_data.xml` members). `init.nc` and `forcing.nc` are re-stored
+losslessly (netCDF-4, zlib; 68 and 45 MB as written). The output
+records are not kept: `words.json` holds the SHA-256 digests of their
+words (little-endian bit patterns), each field whole and level by level,
+for the 10th and 100th steps (`output`) and the long run's last record
+(`long`); `long.json` the metrics on every long record.
+
+| case | mesh | nCells | levels | dt | long run | forward options (compass) |
+|---|---|---|---|---|---|---|
+| `soma` | spherical 32 km | 8521 | 100 (`100layerACMEv1`) | 10 min | 10 days, daily | bulk wind stress, del4 2e11, KPP + background + convection, Richardson visc/diff, JM EOS, bottom drag 1e-3 |
+| `ziso` | doubly periodic 20 km, 1000 x 2000 km | 5600 | 100 (`100layerACMEv1`), sloping shelf | 30 s | 12 h, hourly | bulk wind stress, del4 5e10, KPP + background + convection, surface and interior restoring, bottom drag 3e-3 |
+
 `log.ocean.0000.err` of every run carries only SMIOL's "1-d char variables
 not yet implemented" for `forcingGroupNames` and `forcingGroupRestartTimes`
 (restart-stream text fields, not in the init or output streams).

@@ -126,9 +126,15 @@ def _woof_keys() -> set[str]:
     return {qc.MODE_KEY, qc.UMBRELLA} | {c.key for c in qc.CORRECTIONS if c.route == "mpas_ocean"}
 
 
+#: tracer-group options the run door admits besides registry-options.json's: the active tracers' surface
+#: and interior restoring (plan C3's kernels), whose fields the forcing_data stream reads (C6b, ziso)
+TRACER_FORCING_OPTIONS = frozenset({"config_use_activeTracers_surface_restoring",
+                                    "config_use_activeTracers_interior_restoring"})
+
+
 def _checked(config: dict) -> None:
     """Refuse an option outside the port that changes the forward run."""
-    known = _port_options()
+    known = _port_options() | TRACER_FORCING_OPTIONS
     defaults = {o["name"]: o for o in registry()["options"]}
     for name, value in config.items():
         o = defaults.get(name)
@@ -184,10 +190,20 @@ def read_streams(path) -> dict:
     analysis member's), the files relative to the streams file's folder."""
     path = Path(path)
     root = ET.fromstring(path.read_bytes().lstrip())
-    out: dict = {"mesh": None, "input": None, "output": None, "streams": {}}
+    out: dict = {"mesh": None, "input": None, "output": None, "streams": {}, "forcing": None}
     for stream in root:
         name = stream.get("name")
         template = stream.get("filename_template")
+        if name == "forcing_data" and "input" in (stream.get("type") or "input"):
+            interval = (stream.get("input_interval") or "initial_only").strip()
+            if interval not in ("initial_only", "none"):
+                _refuse("streams.forcing_data.input_interval", interval,
+                        "the forcing_data stream is read once, at the start; time-varying forcing is not read",
+                        'input_interval="initial_only"')
+            if interval == "initial_only":
+                out["forcing"] = {"file": path.parent / (template or "forcing_data.nc"),
+                                  "members": [(m.tag, m.get("name")) for m in stream]}
+            continue
         if name not in ("mesh", "input", "output", "restart") and "output" in (stream.get("type") or ""):
             # an analysis member's stream (refused where a member writes it with a time-stamped template)
             out["streams"][name] = {"file": template, "interval": stream.get("output_interval") or "none",
@@ -251,6 +267,22 @@ def stream_members(stream: str, mode: str = "forward") -> list[str]:
     return list(dict.fromkeys(names))
 
 
+def input_members(members) -> list[str]:
+    """The pool field names a mutable input stream's members name (its
+    ``var_struct`` expanded with every struct nested in it, a ``var_array``
+    by its own name), as :func:`stream_members` names an immutable one's."""
+    fields = registry()["fields"]
+    names: list[str] = []
+    for kind, name in members:
+        if kind == "var_struct":
+            names += [n for n, e in fields.items() if name in e["struct"].split("/") and "array" not in e]
+        elif kind == "stream":
+            names += stream_members(name)
+        else:
+            names.append(name)
+    return list(dict.fromkeys(names))
+
+
 def field_table(config: dict) -> tuple:
     """The forward run's pool table for ``config``: the forward oracle's,
     with the variants each option turns on, and the mesh-init and mesh
@@ -270,6 +302,13 @@ def field_table(config: dict) -> tuple:
         rows = rows + _fz._FRAZIL
     if config.get("config_land_ice_flux_mode", "off") != "off":
         rows = rows + _li._LAND_ICE
+    # the active tracers' restoring fields (MPAS's forcing subpools), in the forcing pool tend_tracer reads
+    if config.get("config_use_activeTracers_surface_restoring"):
+        rows = rows + tuple(("forcing", f"activeTracers{s}", _stream.REAL, ("T", "C1"))
+                            for s in ("PistonVelocity", "SurfaceRestoringValue"))
+    if config.get("config_use_activeTracers_interior_restoring"):
+        rows = rows + tuple(("forcing", f"activeTracers{s}", _stream.REAL, ("T", "L", "C1"))
+                            for s in ("InteriorRestoringRate", "InteriorRestoringValue"))
     # derivTwo is maxEdges2 wide in MPAS's pools (the oracles' fifteen holds any maxEdges2 <= 15)
     rows = tuple((p, n, k, (("ME2", 2, "E1") if n == "derivTwo" else s)) for p, n, k, s in rows)
     seen = {(p, n.split("@")[0]) for p, n, _, _ in rows}
@@ -340,6 +379,8 @@ def _dims(ds) -> dict[str, int]:
                 "an MPAS-Ocean init file with " + ", ".join(need))
     dims = {d: len(ds.dimensions[d]) for d in need}
     dims["nAdvectionCells"] = dims["maxEdges2"]
+    # the Registry's derived dimension (nVertLevels+1)
+    dims["nVertLevelsP1"] = dims["nVertLevels"] + 1
     dims["nTracers"] = 2
     return dims
 
@@ -516,6 +557,46 @@ def read_input(path, *, config: dict, precision: str, mesh_path=None) -> tuple[d
     pools["diagnostics"]["simulationStartTime"] = (
         start if start and start != "no_date_available" else config["config_start_time"])
     return pools, geometry
+
+
+def read_forcing(host: dict, forcing: dict, *, config: dict) -> list[str]:
+    """Read the ``forcing_data`` stream (``read_streams``'s ``"forcing"``: its
+    file and members) into the host pools of :func:`read_input`, as the
+    forward mode reads its remaining ``initial_only`` input streams: after the
+    input stream and ``ocn_analysis_bootstrap``. Each member from the file
+    alone (a member the file lacks, or of an inactive package, keeps its
+    value). Returns the fields read."""
+    import netCDF4
+    path = Path(forcing["file"])
+    if not path.exists():
+        _refuse("streams.forcing_data.filename_template", str(path),
+                "the forcing_data stream's file does not exist", "the forcing file the init mode wrote")
+    wanted = set(input_members(forcing["members"]))
+    read: list[str] = []
+    with netCDF4.Dataset(path) as ds:
+        ds.set_auto_mask(False)
+        index = _time_index(ds, config["config_start_time"])
+
+        def source(name):
+            return ds.variables[name] if name in ds.variables else None
+
+        for pool, name, kind, _ in field_table(config):
+            value = host.get(pool, {}).get(name)
+            if name not in wanted or not isinstance(value, np.ndarray):
+                continue
+            entry = _field(name)
+            if entry is None:
+                continue
+            members = entry.get("constituents", [name])
+            if not any(m in ds.variables for m in members):
+                continue
+            if {"nEdges", "nVertices"} & set(entry["dims"].split()):
+                # cells keep their global order in the pools; edges and vertices are permuted
+                _refuse(f"streams.forcing_data.{name}", entry["dims"],
+                        "a forcing field on edges or vertices is not read", "forcing fields on cells")
+            _read_into(value, name, entry, wanted, source, index, {})
+            read.append(name)
+    return read
 
 
 def _read_into(value: np.ndarray, name: str, entry, wanted: set, source, index, dims: dict) -> None:

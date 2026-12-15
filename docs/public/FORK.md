@@ -1842,7 +1842,28 @@ friends). So far:
   10 km); the sea mount's spurious velocity after 30 days is v8.4.2's own
   0.41 m/s (10 sigma levels over a 4500 m mount; the plan's 1 cm/s holds
   for z-levels, not for this sigma case)
-  (`tests/test_mpas_ocean_standard_cases.py`);
+  (`tests/test_mpas_ocean_standard_cases.py`). The run door also reads the
+  `forcing_data` stream (`input_interval="initial_only"`; a time-varying
+  interval is refused): its members from their file after the input
+  stream, as the forward mode reads its remaining input streams, with the
+  active tracers' surface and interior restoring
+  (`config_use_activeTracers_surface_restoring`, `_interior_restoring`)
+  now admitted. With it the compass wind-driven cases run word for word
+  too: soma (32 km on the sphere, compass's SOMA_32km_grid mesh, 8,521
+  cells, 100 levels, a double-gyre bulk wind stress, KPP, Richardson
+  mixing, del4, JM EOS) and ziso (20 km doubly periodic 1000 x 2000 km,
+  5,600 cells, 100 levels over a sloping shelf, a zonal wind, KPP,
+  surface and interior restoring), at 10 steps on every backend, 100 on
+  CUDA, and their long runs (soma 10 days, ziso 12 hours) to the last
+  record. The plan sets no physics target for these two; started from
+  rest, the wind does positive work on the surface flow (a mean 7.4 GW over
+  soma's 10 days, 6.6 GW over ziso's 12 hours)
+  and the surface kinetic energy grows, both at v8.4.2's own values. Their
+  records are held as SHA-256 digests of their words, field by field and
+  level by level (68 and 19 MB of records do not compress). At RKIND 8 the
+  diagnostics' missing-neighbour sentinels (`-1e34` at index nEdges+1 and
+  nCells+1) are binary64 under the same run-door switch as the vertical
+  mixing's land levels; no output field carries them;
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because

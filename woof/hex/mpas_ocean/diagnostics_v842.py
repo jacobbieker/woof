@@ -80,34 +80,38 @@ LAND_ICE_MODES = land_ice_v842.MODES
 _BLOCK = 128
 
 
-def module_source(precision: str = "r4") -> str:
+def module_source(precision: str = "r4", default_real_8: bool = False) -> str:
+    """The kernels at ``precision``; ``default_real_8``: the -1e34 sentinels
+    as MPAS's double build writes them (binary64; :data:`vmix_v842.DEFAULT_REAL_8`)."""
     if precision not in PRECISIONS:
         raise ValueError(f"precision must be one of {sorted(PRECISIONS)}")
     body = files("woof.hex.mpas_ocean").joinpath("diagnostics_v842.cu").read_text(encoding="utf-8")
-    return ("#define MPAS_RKIND8 1\n" if precision == "r8" else "") + body
+    promote = "#define MPAS_DEFAULT_REAL8 1\n" if default_real_8 else ""
+    return ("#define MPAS_RKIND8 1\n" if precision == "r8" else "") + promote + body
 
 
 @lru_cache(maxsize=None)
-def _module_on(device: int, precision: str, options: tuple[str, ...]):
+def _module_on(device: int, precision: str, options: tuple[str, ...], default_real_8: bool = False):
     import cupy as cp
     from woof.nvrtc_ptx_cache import compile_using_nvrtc
 
-    image, _ = compile_using_nvrtc(module_source(precision), options, None, f"ocn_diagnostics_v842_{precision}.cu")
+    image, _ = compile_using_nvrtc(module_source(precision, default_real_8), options, None,
+                                   f"ocn_diagnostics_v842_{precision}{'_dr8' if default_real_8 else ''}.cu")
     with cp.cuda.Device(device):
         module = cp.cuda.function.Module()
         module.load(image.encode() if isinstance(image, str) else image)
     return module
 
 
-def _function(precision: str, name: str):
+def _function(precision: str, name: str, default_real_8: bool = False):
     import cupy as cp
     options = launch_options()
-    return _module_on(cp.cuda.Device().id, precision, options).get_function(name)
+    return _module_on(cp.cuda.Device().id, precision, options, default_real_8).get_function(name)
 
 
-def _launch(precision: str, name: str, n: int, args: tuple) -> None:
+def _launch(precision: str, name: str, n: int, args: tuple, default_real_8: bool = False) -> None:
     if n > 0:
-        _function(precision, name)(((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
+        _function(precision, name, default_real_8)(((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
 
 
 def surface_velocity_all_edges(configs: dict) -> bool:
@@ -170,8 +174,10 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
     # layerThicknessEdge, then the -1e34 sentinels at nEdges+1 and nCells+1
     _launch(precision, "ocn_diag_layer_thickness_edge_v842", n_edges * nl, (
         d["layerThicknessEdge"], h, m["cellsOnEdge"], m["maxLevelEdgeTop"], i32(n_edges), i32(nl)))
+    # binary64 at RKIND 8 when the run door builds as MPAS's double build does (vmix_v842.DEFAULT_REAL_8)
     _launch(precision, "ocn_diag_sentinels_v842", nl, (u, h, act, i32(n_edges), i32(n_cells), i32(nl), i32(nt),
-                                                       i32(it), i32(isal)))
+                                                       i32(it), i32(isal)),
+            default_real_8=precision == "r8" and bool(configs.get("build:default_real_8", False)))
     _launch(precision, "ocn_diag_vorticity_circulation_v842", int(m["nVertices"]) * nl, (
         d["relativeVorticity"], d["circulation"], u, m["dcEdge"], m["areaTriangle"], m["edgesOnVertex"],
         m["edgeSignOnVertex"], m["maxLevelVertexBot"], i32(m["nVertices"]), i32(nl), i32(vd)))
