@@ -844,3 +844,112 @@ def build_init_file(*, mesh_path, bathymetry: Bathymetry, analysis: Analysis, ou
     report["sphere_radius"] = float(geometry["mesh:sphere_radius"])
     report["out"] = str(out_path)
     return report
+
+
+# ---------------------------------------------------------------- the coupled ocean (X1)
+
+
+def coupled_keep_mask(*, cells_on_cell, n_edges_on_cell, landmask, xice) -> np.ndarray:
+    """The atmosphere cells the coupled ocean takes (X1): the atmosphere's water connected to its main ocean
+    (:func:`ocean_cell_mask` with its ``landmask``) and free of sea ice (``xice == 0``: the coupled mode has
+    no sea ice until X3). Every other cell stays the atmosphere's alone, its surface as before."""
+    keep = ocean_cell_mask(cells_on_cell=cells_on_cell, n_edges_on_cell=n_edges_on_cell, landmask=landmask)
+    return np.asarray(keep, dtype=bool) & (np.asarray(xice, dtype=np.float64).reshape(-1) == 0.0)
+
+
+def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, analysis: Analysis,
+                        start_time: str | None = None, options: InitOptions | None = None,
+                        name: str | None = None) -> dict:
+    """The ocean ``--ocean-mode mpas-ocean`` runs under the hex atmosphere: the atmosphere's mesh
+    ``atm_grid`` culled to :func:`coupled_keep_mask` (from ``atm_init``'s ``landmask`` and ``xice``) by
+    :mod:`.cull_v842` (MpasCellCuller.x word for word), then :func:`build_init_file` on it, then the cell
+    map (per ocean cell its atmosphere cell, 0-based, and the atmosphere's cell count) written into the init
+    (:data:`woof.hex.coupled.hex_atmosphere.CELL_MAP_VARIABLE`), so the door's ``--mpas-ocean-init`` file
+    carries its own copy mapper. ``start_time`` defaults to the atmosphere init's ``xtime``. Writes
+    ``<name>.ocean_mesh.nc``, ``<name>.ocean.init.nc`` and ``cellMapBackward.txt`` in ``out_dir``; returns
+    the build's report with the paths and the cull's counts."""
+    from woof.hex.coupled.hex_atmosphere import CELL_MAP_ATTRIBUTE, CELL_MAP_VARIABLE
+
+    from . import cull_v842, stream_io_v842
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    name = name or Path(atm_grid).name.removesuffix(".nc").removesuffix(".grid")
+    mesh, attributes = cull_v842.read_mesh(atm_grid)
+    v, _, _ = stream_io_v842.read_mesh_file(atm_init, ("landmask", "xice", "xtime"))
+    n_atm = int(np.asarray(mesh["nEdgesOnCell"]).shape[0])
+    xice = np.asarray(v["xice"])
+    xice = xice[0] if xice.ndim == 2 else xice
+    landmask = np.asarray(v["landmask"]).reshape(-1)
+    if landmask.shape[0] != n_atm or xice.shape[0] != n_atm:
+        _refuse("atm_init", str(atm_init), f"its cells are not the grid's {n_atm}", "the grid's own init")
+    if start_time is None:
+        start_time = b"".join(np.asarray(v["xtime"])[0].tolist()).decode("ascii").strip()
+    water = ocean_cell_mask(cells_on_cell=mesh["cellsOnCell"], n_edges_on_cell=mesh["nEdgesOnCell"],
+                            landmask=landmask)
+    keep = coupled_keep_mask(cells_on_cell=mesh["cellsOnCell"], n_edges_on_cell=mesh["nEdgesOnCell"],
+                             landmask=landmask, xice=xice)
+    culled = cull_v842.cull_mesh(mesh, (~keep).astype(np.int32), attributes=attributes)
+    mesh_path = out_dir / f"{name}.ocean_mesh.nc"
+    init_path = out_dir / f"{name}.ocean.init.nc"
+    for path in (mesh_path, init_path):
+        path.unlink(missing_ok=True)
+    cull_v842.write_culled_mesh(mesh_path, culled, cell_maps=True)
+    report = build_init_file(mesh_path=mesh_path, bathymetry=bathymetry, analysis=analysis, out_path=init_path,
+                             start_time=start_time, options=options)
+    stream_io_v842.append_variables(init_path, {CELL_MAP_VARIABLE: (
+        ("nCells",), culled.cell_to_old.astype(np.int32),
+        {"long_name": "the atmosphere mesh's cell (0-based) under each ocean cell (cellMapBackward)",
+         "atmosphere_grid": Path(atm_grid).name})}, {CELL_MAP_ATTRIBUTE: np.int32(n_atm)})
+    report.update(mesh=str(mesh_path), init=str(init_path), atmosphere_cells=n_atm,
+                  ocean_cells=int(culled.cell_to_old.size), connected_water_cells=int(water.sum()),
+                  dropped_for_sea_ice=int((water & ~keep).sum()), start_time=start_time)
+    return report
+
+
+def _cache_dir(raw=None) -> Path:
+    import os
+    return Path(raw or os.environ.get("WOOF_MPAS_OCEAN_INIT_CACHE") or Path.home() / ".cache/woof/mpas_ocean_init")
+
+
+def main(argv=None) -> int:
+    """``python -m woof.hex.mpas_ocean.global_init_v842 --atm-grid G --atm-init I --out-dir D``: the coupled
+    ocean (:func:`build_coupled_ocean`) from the cached ETOPO 2022 and HYCOM GOFS 3.1 npz files
+    (``tools/fetch_mpas_ocean_init_data.py``)."""
+    import argparse
+    import json
+    ap = argparse.ArgumentParser(prog="python -m woof.hex.mpas_ocean.global_init_v842",
+                                 description="Cull a hex atmosphere mesh to its ice-free connected ocean and "
+                                             "build the MPAS-Ocean init (with its cell map) for "
+                                             "--ocean-mode mpas-ocean.")
+    ap.add_argument("--atm-grid", required=True, help="the atmosphere's MPAS grid (e.g. x1.40962.grid.nc)")
+    ap.add_argument("--atm-init", required=True, help="the atmosphere's init on that grid (landmask, xice)")
+    ap.add_argument("--out-dir", required=True)
+    ap.add_argument("--cache", default=None, help="the fetch tool's cache (default $WOOF_MPAS_OCEAN_INIT_CACHE "
+                                                  "or ~/.cache/woof/mpas_ocean_init)")
+    ap.add_argument("--bathymetry", default=None, help="default <cache>/etopo/etopo2022_60s_surface.npz")
+    ap.add_argument("--analysis", default=None, help="default the newest <cache>/hycom/gofs31_*.npz")
+    ap.add_argument("--start-time", default=None, help="default the atmosphere init's xtime")
+    ap.add_argument("--name", default=None)
+    ap.add_argument("--ssh", choices=SSH_CHOICES, default="zero")
+    ap.add_argument("--velocity", choices=VELOCITY_CHOICES, default="rest")
+    ap.add_argument("--vertical-grid", default="60layerPHC")
+    a = ap.parse_args(argv)
+    cache = _cache_dir(a.cache)
+    bathy = Path(a.bathymetry) if a.bathymetry else cache / "etopo" / "etopo2022_60s_surface.npz"
+    if a.analysis:
+        analysis = Path(a.analysis)
+    else:
+        found = sorted((cache / "hycom").glob("gofs31_*.npz"))
+        if not found:
+            ap.error(f"no HYCOM npz in {cache / 'hycom'}: run tools/fetch_mpas_ocean_init_data.py first")
+        analysis = found[-1]
+    report = build_coupled_ocean(atm_grid=a.atm_grid, atm_init=a.atm_init, out_dir=a.out_dir,
+                                 bathymetry=load_bathymetry(bathy), analysis=load_analysis(analysis),
+                                 start_time=a.start_time, name=a.name,
+                                 options=InitOptions(vertical_grid=a.vertical_grid, ssh=a.ssh, velocity=a.velocity))
+    print(json.dumps(report, indent=1, sort_keys=True, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

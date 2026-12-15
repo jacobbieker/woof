@@ -438,6 +438,60 @@ def test_init_file_round_trip(mesh, tmp_path):
     assert (pools["state"]["normalVelocity"] == 0).all()
 
 
+def _write_atm_init(path: Path, landmask, xice, xtime: str = "2022-09-24_00:00:00") -> None:
+    """An MPAS-A init's surface fields the coupled cull reads."""
+    import netCDF4
+    n = landmask.shape[0]
+    with netCDF4.Dataset(path, "w") as ds:
+        ds.createDimension("Time", None)
+        ds.createDimension("nCells", n)
+        ds.createDimension("StrLen", 64)
+        ds.createVariable("landmask", "i4", ("nCells",))[:] = landmask
+        ds.createVariable("xice", "f4", ("Time", "nCells"))[0] = xice
+        ds.createVariable("xtime", "S1", ("Time", "StrLen"))[0] = np.frombuffer(xtime.ljust(64).encode(), "S1")
+
+
+def test_coupled_ocean_culls_land_lakes_and_ice_and_carries_its_cell_map(mesh, tmp_path):
+    """X1's door file: the atmosphere mesh culled (cull_v842) to its connected, ice-free water, the init on it,
+    and the cell map in the init; the coupled run's copy mapper comes from that file alone."""
+    from woof.hex.coupled import hex_atmosphere as ha
+    from woof.hex.mpas_ocean import cull_v842
+    from woof.hex.mpas_ocean import stream_io_v842 as sio
+    mesh_path = tmp_path / "atm.grid.nc"
+    _write_mesh(mesh, mesh_path)
+    geom = gi.CellGeometry.from_arrays(mesh.arrays, one_based=False)
+    lat, lon = np.rad2deg(geom.lat), np.rad2deg(geom.lon)
+    land = (lon > 0).astype(np.int32)
+    lake = (np.abs(lat - 40) < 12) & (np.abs(lon - 90) < 12)
+    land[lake] = 0
+    xice = np.where((lat < -60) & (lon < 0), 0.7, 0.0).astype(np.float32)
+    init_path = tmp_path / "atm.init.nc"
+    _write_atm_init(init_path, land, xice)
+    report = gi.build_coupled_ocean(atm_grid=mesh_path, atm_init=init_path, out_dir=tmp_path / "ocean",
+                                    bathymetry=_bathymetry(), analysis=_analysis(),
+                                    options=gi.InitOptions(bathymetry_block=1))
+    keep = (land == 0) & ~lake & (xice == 0)
+    assert report["ocean_cells"] == int(keep.sum()) and report["dropped_for_sea_ice"] == int(
+        ((xice > 0) & (land == 0)).sum()) > 0
+    assert report["start_time"] == "2022-09-24_00:00:00"
+    variables, attributes, _ = sio.read_mesh_file(report["init"], (ha.CELL_MAP_VARIABLE,))
+    np.testing.assert_array_equal(variables[ha.CELL_MAP_VARIABLE], np.flatnonzero(keep))
+    assert int(attributes[ha.CELL_MAP_ATTRIBUTE]) == keep.shape[0]
+    # the culled mesh is cull_v842's, word for word
+    m, a = cull_v842.read_mesh(mesh_path)
+    culled = cull_v842.cull_mesh(m, (~keep).astype(np.int32), attributes=a)
+    written, _, _ = sio.read_mesh_file(report["mesh"], ("cellsOnCell", "areaCell"))
+    np.testing.assert_array_equal(written["cellsOnCell"], culled.fields["cellsOnCell"])
+    mapper = ha.mapper_from_init(report["init"], keep.shape[0])
+    np.testing.assert_array_equal(mapper.ocean_cells, np.flatnonzero(keep))
+    with pytest.raises(ha.MpasOceanRefusal, match="culled from this atmosphere"):
+        ha.mapper_from_init(report["init"], keep.shape[0] + 1)
+    plain = tmp_path / "plain.nc"
+    gi.build_init_file(mesh_path=mesh_path, bathymetry=_bathymetry(), analysis=_analysis(), out_path=plain,
+                       start_time="2022-09-24_00:00:00", options=gi.InitOptions(bathymetry_block=1))
+    assert ha.mapper_from_init(plain, keep.shape[0]).identity
+
+
 # ---------------------------------------------------------------- the real Ian init (slow, opt-in)
 
 

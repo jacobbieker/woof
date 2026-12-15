@@ -973,6 +973,21 @@ def read_mesh_file(path, names=None) -> tuple[dict, dict, dict]:
     return variables, attributes, dims
 
 
+def append_variables(path, variables: dict, attributes: dict | None = None) -> None:
+    """Add ``variables`` (name: (dimension names, array, attributes)) on the file's existing dimensions and
+    the global ``attributes`` to an existing file (the coupled ocean init's cell map)."""
+    import netCDF4
+    with netCDF4.Dataset(Path(path), "a") as ds:
+        for name, (dnames, value, var_attrs) in variables.items():
+            value = np.asarray(value)
+            var = ds.createVariable(name, value.dtype, tuple(dnames))
+            for key, text in (var_attrs or {}).items():
+                var.setncattr(key, text)
+            var[...] = value
+        for key, value in (attributes or {}).items():
+            ds.setncattr(key, value)
+
+
 def _libnetcdf():
     """The environment's netCDF-C library (ctypes), or None."""
     import ctypes

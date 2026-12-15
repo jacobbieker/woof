@@ -43,7 +43,6 @@ by name otherwise). Nothing on a default path imports this module.
 from __future__ import annotations
 
 import json
-import math
 import os
 import sys
 import time
@@ -246,6 +245,26 @@ class CopyMapper:
                 "n_ocean": self.n_ocean}
 
 
+#: the ocean init's cell map (:func:`woof.hex.mpas_ocean.global_init_v842.build_coupled_ocean` writes it): per
+#: ocean cell, the atmosphere cell (0-based) it is culled from, and the atmosphere mesh's cell count
+CELL_MAP_VARIABLE = "woofAtmosphereCell"
+CELL_MAP_ATTRIBUTE = "woof_atmosphere_n_cells"
+
+
+def mapper_from_init(ocean_init, n_atmosphere: int) -> CopyMapper:
+    """The copy mapper an ocean init carries (:data:`CELL_MAP_VARIABLE`), or the identity when it carries
+    none (an ocean on the atmosphere's whole mesh, e.g. an aquaplanet)."""
+    from woof.hex.mpas_ocean import stream_io_v842
+    variables, attributes, _ = stream_io_v842.read_mesh_file(ocean_init, (CELL_MAP_VARIABLE,))
+    if CELL_MAP_VARIABLE not in variables:
+        return CopyMapper(n_atmosphere)
+    n_file = int(attributes.get(CELL_MAP_ATTRIBUTE, -1))
+    if n_file != int(n_atmosphere):
+        _refuse("--mpas-ocean-init", str(ocean_init), f"its cell map is from a mesh of {n_file} cells, the "
+                f"atmosphere has {n_atmosphere}", "an ocean init culled from this atmosphere's mesh")
+    return CopyMapper.from_cell_map(n_atmosphere, np.asarray(variables[CELL_MAP_VARIABLE]).reshape(-1))
+
+
 # ---------------------------------------------------------------------------------------------- the ocean
 
 
@@ -413,6 +432,7 @@ class HexAtmosphere:
         self.acc = {k: cp.zeros(mapper.n_atmosphere, dtype=np.float64) for k in EXPORT_ORDER}
         self.acc_s = 0.0
         self.steps = 0
+        self.last_export = None
 
     def accumulate(self, step: StepInputs, dt: float) -> None:
         """Add one physics step's surface export (each field times ``dt``), in :data:`EXPORT_ORDER`."""
@@ -439,6 +459,11 @@ class HexAtmosphere:
             mean = self.mapper.to_ocean(self.acc[name]) / w
             for vector, field in EXPORT_TARGETS[name]:
                 out[vector][:, lists[vector].index(field)] = mean
+        # the same means on the atmosphere's own cells, in x2o's names (the books' exchange check)
+        mean = {name: self.acc[name] / w for name in EXPORT_ORDER}
+        self.last_export = {x: mean[e] for x, e in X2O_FROM_EXPORT.items() if x != "Sa_pslv"}
+        self.last_export["Faxa_rain"] = mean["Faxa_rainc"] + mean["Faxa_rainl"]
+        self.last_export["Faxa_snow"] = cp.zeros_like(mean["Faxa_rainc"])
         for a in self.acc.values():
             a[...] = 0.0
         self.acc_s = 0.0
@@ -544,8 +569,7 @@ class MpasOceanCoupled:
         self._started = False
         self._pending_restore = None
         self._final_logged = False
-        self._applied = None
-        self._ledger = None
+        self._tables = None
 
     # -- the MPAS slot
 
@@ -577,7 +601,8 @@ class MpasOceanCoupled:
         import cupy as cp
         t0 = time.perf_counter()
         if self.mapper is None:
-            self.mapper = CopyMapper(n)
+            self.mapper = (mapper_from_init(self.options["init"], n) if self.options.get("init")
+                           else CopyMapper(n))
         if self.mapper.n_atmosphere != n:
             _refuse("mapper", self.mapper.n_atmosphere, f"the atmosphere has {n} cells", "a mapper on its cells")
         if self.ocean is None:
@@ -610,7 +635,8 @@ class MpasOceanCoupled:
         self.land_cells = self.atm.import_o2x(self.ocean._o2x, LISTS, pools["sfc_input"])
         if self.budgets:
             from . import x1_budgets
-            self._ledger = x1_budgets.AppliedFluxes(self.ocean)
+            self.ocean.track_heat_terms(True)
+            self._tables = x1_budgets.BudgetTables(LISTS)
         self.setup_seconds += time.perf_counter() - t0
         _log(f"ocean {self.mapper.n_ocean} cells ({'identity' if self.mapper.identity else 'culled'} copy mapper), "
              f"window {self.window_s:g} s, {self.ocean.n_steps} ocean steps of {self.ocean.clock.step} s; "
@@ -629,9 +655,7 @@ class MpasOceanCoupled:
                     "a physics step dividing the window")
         self._check_ice(sfc_input)
         t0 = time.perf_counter()
-        before = x1_budgets.ocean_content(self.ocean) if self.budgets else None
-        if self._ledger is not None:
-            self._ledger.reset()
+        start = x1_budgets.window_state(self.ocean) if self.budgets else None
         self._pending = self.atm.export(LISTS, self.window_s)
         run_e3sm.couple_step(self.windows, self.interval, _Spine(self),
                              alarms=run_e3sm.Alarms(ocean=1, seaice=1, startup=False))
@@ -640,16 +664,26 @@ class MpasOceanCoupled:
         self.windows += 1
         self.ocean_seconds += time.perf_counter() - t0
         if self.budgets:
+            cells = (np.arange(self.mapper.n_ocean, dtype=np.int64) if self.mapper.identity
+                     else self.mapper.ocean_cells)
             book = x1_budgets.window_books(
-                exported=self._pending, x2o=self.x2o_sent, lists=LISTS, ocean=self.ocean, before=before,
-                after=x1_budgets.ocean_content(self.ocean), applied=self._ledger, window_s=self.window_s)
+                atm_export=self.atm.last_export, atm_cells=cells, x2o=self.x2o_sent, lists=LISTS, ocean=self.ocean,
+                start=start, window_s=self.window_s)
             book["window"] = self.windows
-            self.books.append(book)
-            books = self.options.get("books")
-            if books:
-                with open(books, "a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(book, sort_keys=True) + "\n")
-            x1_budgets.check(book)
+            book["time"] = str(self.ocean.clock.time_stamp)
+            try:
+                x1_budgets.check(book)
+            except AssertionError:
+                book["gate"] = "failed"
+                raise
+            finally:
+                book["seq_diag"] = self._tables.window(x1_budgets.clock_of(book["time"]), self.interval,
+                                                       a2x=self._pending.a2x, x2o=self.x2o_sent, i2x=self._i2x)
+                self.books.append(book)
+                books = self.options.get("books")
+                if books:
+                    with open(books, "a", encoding="utf-8") as fh:
+                        fh.write(json.dumps(book, sort_keys=True) + "\n")
         self._pending = None
 
     # -- restart, receipt
@@ -662,7 +696,10 @@ class MpasOceanCoupled:
                 "atm_steps": int(self.atm.steps), "acc_s": float(self.atm.acc_s),
                 "acc": {k: cp.asnumpy(v) for k, v in self.atm.acc.items()},
                 "interval": {k: cp.asnumpy(self.interval.vector(k)) for k in LISTS if k != "a2x"},
-                "ocean": ocean_snapshot(self.ocean), "books": list(self.books)}
+                "ocean": ocean_snapshot(self.ocean), "books": list(self.books),
+                "seq_diag": (None if self._tables is None else
+                             [cp.asnumpy(t) for t in (self._tables.diag.budg_dataL, self._tables.diag.budg_dataG,
+                                                      self._tables.diag.budg_ns)])}
 
     def restore_state(self, saved: dict | None, donors=None) -> None:
         if saved is None:
@@ -696,11 +733,15 @@ class MpasOceanCoupled:
         self.atm.steps = int(saved["atm_steps"])
         self.windows = int(saved["windows"])
         self.books = list(saved.get("books", []))
+        if self._tables is not None and saved.get("seq_diag") is not None:
+            d = self._tables.diag
+            for live, value in zip((d.budg_dataL, d.budg_dataG, d.budg_ns), saved["seq_diag"]):
+                live[...] = cp.asarray(value)
 
     def receipt(self) -> dict:
         from .hybrid_ocean import HYBRID_NAME
         worst = {k: max((abs(b[k]) for b in self.books), default=None)
-                 for k in ("heat_rel", "volume_rel", "salt_rel")}
+                 for k in ("heat_rel", "heat_rel_content", "volume_rel", "volume_rel_content", "salt_rel_content")}
         return {"mode": MODE, "experimental": True, "route": "mpas-physics", "coupling": HYBRID_NAME,
                 "flux_path": "atmosphere (B)", "slot": "oml (dt_pbl, after the surface layer)",
                 "options": dict(self.options), "windows": self.windows,
@@ -708,7 +749,8 @@ class MpasOceanCoupled:
                 "mapper": None if self.mapper is None else self.mapper.describe(),
                 "area_check_rel": self.area_check, "land_cells": self.land_cells,
                 "ocean_seconds": self.ocean_seconds, "setup_seconds": self.setup_seconds,
-                "books_last": self.books[-1] if self.books else None, "books_worst": worst,
+                "books_last": ({k: v for k, v in self.books[-1].items() if k != "seq_diag"} if self.books else None),
+                "books_worst": worst, "books_content_gated": sum(b.get("gate") == "content" for b in self.books),
                 "exchange_exact": all(b["exchange_exact"] for b in self.books) if self.books else None}
 
     def log_final_books(self) -> None:
@@ -716,9 +758,11 @@ class MpasOceanCoupled:
             return
         self._final_logged = True
         r = self.receipt()
-        _log(f"final books ({self.windows} windows): exchange word for word {r['exchange_exact']}, worst relative "
-             f"heat {r['books_worst']['heat_rel']}, volume {r['books_worst']['volume_rel']}, "
-             f"salt {r['books_worst']['salt_rel']}")
+        w = r["books_worst"]
+        _log(f"final books ({self.windows} windows): exchange word for word {r['exchange_exact']}; worst relative "
+             f"to the change: heat {w['heat_rel']}, volume {w['volume_rel']}; to the content: heat "
+             f"{w['heat_rel_content']}, volume {w['volume_rel_content']}, salt {w['salt_rel_content']}; "
+             f"{r['books_content_gated']} windows passed on the content bound")
 
 
 # ---------------------------------------------------------------------------------------------- the route
@@ -772,7 +816,7 @@ def register(config, provider):
     return run
 
 
-__all__ = ["COUPLED_OCEAN_CONFIG", "CopyMapper", "DEFAULT_WINDOW_S", "ENV", "EXPORT_ORDER", "HexAtmosphere", "LISTS",
-           "MODE", "MpasOceanCoupled", "MpasOceanRefusal", "OPTION_KEYS", "StepInputs", "build_interval",
-           "build_ocean", "configure", "ocean_config", "ocean_restore", "ocean_snapshot", "options", "register",
-           "window_seconds"]
+__all__ = ["CELL_MAP_ATTRIBUTE", "CELL_MAP_VARIABLE", "COUPLED_OCEAN_CONFIG", "CopyMapper", "DEFAULT_WINDOW_S", "ENV",
+           "EXPORT_ORDER", "HexAtmosphere", "LISTS", "MODE", "MpasOceanCoupled", "MpasOceanRefusal", "OPTION_KEYS",
+           "StepInputs", "build_interval", "build_ocean", "configure", "mapper_from_init", "ocean_config",
+           "ocean_restore", "ocean_snapshot", "options", "register", "window_seconds"]

@@ -165,15 +165,28 @@ def test_lists_are_e3sm_v320s():
 
 
 def test_six_windows_conserve_and_match_the_pinned_words(aqua):
+    from woof.hex.coupled import seq_diag_e3sm as sd
+    from woof.hex.coupled import x1_budgets
     mesh, init = aqua
     run, atm = _coupled(init)
     _run(run, atm, WINDOWS * int(WINDOW_S / ATM_DT))
     assert run.windows == WINDOWS
     for book in run.books:
-        assert book["exchange_exact"], book["exchange_mismatches"]
-        for key in ("heat_rel", "volume_rel", "salt_rel"):
+        assert book["exchange_exact"], (book["exchange_words_differ"], book["forcing_mismatches"])
+        # heat to 1e-12 of the change, salt to 1e-12 of the content; volume to 1e-12 of the change or, where
+        # the ocean's r8 thickness rounding puts that out of reach, to CONTENT_TOLERANCE of the content
+        assert book["gate"] in ("change", "content"), book
+        for key in ("heat_rel", "salt_rel_content"):
             assert abs(book[key]) <= 1.0e-12, (book["window"], key, book[key])
+        assert abs(book["volume_rel"]) <= 1.0e-12 or abs(book["volume_rel_content"]) <= x1_budgets.CONTENT_TOLERANCE
+        assert "NET HEAT BUDGET" in book["seq_diag"]
         assert book["dheat_j"] != 0.0 and book["dvolume_m3"] != 0.0
+    # E3SM's net heat and water tables close: what the atmosphere sent and received the ocean received and sent
+    _, g, _ = run._tables.diag.tables()
+    net = g[sd.P_INF, : sd.C_INH_AS]   # the net table's component columns (atm ... glc), all windows
+    for f in range(sd.F_SIZE):
+        scale = max(float(np.abs(net[:, f]).max()), 1.0e-300)
+        assert abs(net[:, f].sum()) <= 1.0e-12 * scale, (sd.FNAME[f], net[:, f])
     digest = _digest(run, atm)
     print(f"x1 aquaplanet digest {digest} (mesh sha256 {_sha256(mesh)})")
     print(json.dumps(run.books[-1], sort_keys=True))
