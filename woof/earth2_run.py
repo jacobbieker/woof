@@ -553,7 +553,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         raise ValueError(f"{NO_LOCAL_GPU_ENV} is set; Earth2 generation cannot open the local GPU. "
                          "Run generation in an admitted GPU environment with this switch unset")
     memory_admission = None if prepare_only else require_inference_vram(model_id, row)
-    python = earth2_python((row["earth2studio_extra"],) if row.get("kind") == "assimilation" else ())
+    python = (earth2_python((row["earth2studio_extra"],)) if row.get("kind") == "assimilation"
+              else earth2_python())
     out.mkdir(parents=True, exist_ok=True)
     forecast = out / f"earth2-{model_id}-{cycle:%Y%m%dT%H}.nc"
     existing = list(out.glob(forecast.stem + "-m*-f*.nc"))

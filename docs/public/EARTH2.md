@@ -92,7 +92,7 @@ the map displays wind speed in knots.
 
 <!-- earth2-models:begin -->
 Generated from `woof/authorities/earth2-models.v1.json`.
-Authority SHA-256: `b9b2cd9873ddbb943f91064178f4efb1e4be6e038fdb16fdd6622aa0d51faf9a`.
+Authority SHA-256: `07cfc53fc4a4bb214217248f1ac3b925bccb8c8104e76a8d80cea89a3b7b00b4`.
 
 These are authority declarations, not a list of measured forecasts.
 Gated rows declared here: none.
