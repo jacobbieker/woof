@@ -335,7 +335,8 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   or the card's free memory less 3 GiB when that is smaller (a 48 GB card
   sized the adjoint tape for 88 GiB and ran out of memory); the budget
   only decides where the tape lives, and a run whose budget falls below
-  the recipe's `hardware_gates.min_vram_gib` is refused. The any-area
+  the recipe's `hardware_gates.min_vram_gib` is refused. The runner's
+  `--phase da` called directly uses the same default. The any-area
   recipes' floor is 40 GiB (it was 80): on a 48 GB A6000 their 3 km
   stage 2 peaked at 17.6-18.2 GB with a 40 or 44 GiB budget. Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
