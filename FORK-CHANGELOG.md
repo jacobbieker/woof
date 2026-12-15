@@ -16,6 +16,15 @@ releases and is kept as upstream wrote it.
   (`SOURCE_ROWS` `era5`, `era5-cds`), admitted by the two any-area recipes, whose lock rows (and the config
   SHA-256 in their cycle receipts) moved. `woof rda coverage --start T [--spinup-hours H]` adds which background `auto` takes and
   which conventional observations (WIS2 from 2026-10-27, else GDAS PrepBUFR) serve the date.
+- WOOF-RDA 4dvar device-memory budget (user decision 2026-12-15: 48 GB cards run the any-area recipes by default).
+  Without `--max-vram-gib` the budget was a fixed 88 GiB, which on a 48 GB card sized a 52 GiB tape arena and ran
+  out of memory in the TEMPO adjoint; it is now min(88, free - 3 GiB), refused (rc=5) below the recipe's floor, so
+  a card with 91 GiB or more free runs as before. The budget only places the adjoint tape (pb A6000, 35,866-cell
+  case: stage 2 J -16.6% at an explicit 40 GiB, -20.6% at the default 44 GiB, -20.3% in a second 40 GiB run; the
+  4dvar's atomics already vary run to run). The four any-area recipes' `hardware_gates.min_vram_gib` 80 -> 40 (lock
+  rows moved; stage 2 peaked at 17.6-18.2 GB). `woof rda mesh-receipt` without `--min-lbc-files` asks for 3 h of
+  boundaries at the files' interval, at least 3 files (4 hourly as before, 3 three-hourly). `woof rda
+  build-prepbufr` names each failed download's URL and reason, and refuses a requested kind with no file at all.
 - Hex init-source table (`woof/hex/data/init-sources.v1.json`), `ifs-gfs-top` row: it now takes the surface
   geopotential from a `terrain_donor` product, as the `ifs` row does (the cycle's own step-0 `z`, or the 2024-12-03 00Z
   one for a cycle before the 2024-12-02 18Z run, which first published it), selects the pre-2024-11-12 soil records
