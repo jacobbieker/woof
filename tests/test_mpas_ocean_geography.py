@@ -377,6 +377,24 @@ def test_rx0_smoothing_keeps_a_protected_thalweg(sphere):
     assert np.nanmax(geo.rx0(out[coe[:, 0]], out[coe[:, 1]])) <= 0.2 * (1 + 1e-12)
 
 
+def test_rx0_smoothing_never_deepens_a_protected_cell(sphere):
+    """Two protected cells one free cell apart, 200 m and 2000 m: no depth of the free cell satisfies
+    rx0 0.2 on both edges, so the shallow thalweg keeps its depth and the edge is reported."""
+    n = np.asarray(sphere["areaCell"]).shape[0]
+    coc = np.asarray(sphere["cellsOnCell"])
+    a = 0
+    u = int(coc[a, 0])
+    b = next(int(c) for c in coc[u] if c >= 0 and c != a and c not in coc[a])
+    h = np.full(n, 200.0)
+    h[b] = 2000.0
+    protect = np.zeros(n, bool)
+    protect[[a, b]] = True
+    out, rep = geo.smooth_rx0(h, sphere, np.ones(n, bool), protect=protect, one_based=False)
+    assert out[a] == 200.0 and out[b] == 2000.0
+    assert rep["conflict_edges"] >= 1 and rep["rx0_conflict_max"] > 0.2
+    assert rep["rx0_after"] <= 0.2 * (1 + 1e-12)
+
+
 # ---------------------------------------------------------------- real geometry (slow, opt-in)
 
 INIT_CACHE = Path(os.environ.get("WOOF_MPAS_OCEAN_INIT_CACHE", Path.home() / ".cache" / "woof" / "mpas_ocean_init"))
@@ -434,6 +452,7 @@ def test_real_geometry_qu240_cull_passages_and_lake_at_rest(tmp_path):
     d = np.where(np.isfinite(depth[old]) & (depth[old] > 15.0), depth[old], 15.0)
     smooth, srep = geo.smooth_rx0(d, culled.fields, np.ones(old.size, bool), protect=protect)
     assert srep["rx0_after"] <= 0.2 * (1 + 1e-12) and np.all(smooth[protect] == d[protect])
+    assert srep["conflict_edges"] < 0.05 * protect.sum() + 10
     quality = geo.mesh_quality(culled.fields, passage_cells=np.flatnonzero(protect))
     assert quality.values["min_triangle_quality"] > 0.6 and quality.values["max_orthogonality"] < 1e-6
     cfl = geo.cfl_report(culled.fields, smooth)

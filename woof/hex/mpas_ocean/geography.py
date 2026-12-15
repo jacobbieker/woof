@@ -910,8 +910,10 @@ def smooth_rx0(bottom_depth, mesh: Mapping, keep: np.ndarray, *, rx0_max: float 
     own depth.  On a steep edge the deep cell is raised to ``max(H_shallow (1 + r) / (1 - r), floor)``,
     so sills (the shallow side) keep their depth; where the floor binds, the shallow cell's floor
     becomes ``floor_deep (1 - r) / (1 + r)`` and it is deepened to it.  Each cell takes the most
-    restrictive of its edges per sweep.  The report gives the sweeps, the cells modified, the largest
-    rx0 before and after and the volume change (m^3, with ``areaCell`` as given)."""
+    restrictive of its edges per sweep.  A floor never deepens a protected cell: an edge where it would
+    (two thalwegs too close to satisfy rx0 between them) is set aside, counted in ``conflict_edges``
+    with its steepness in ``rx0_conflict_max``, and left out of ``rx0_after``.  The report gives the
+    sweeps, the cells modified, the largest rx0 before and after and the volume change (m^3, with ``areaCell`` as given)."""
     if not (0.0 < rx0_max < 1.0):
         raise GeographyRefusal(f"rx0_max {rx0_max} must be in (0, 1)")
     keep = np.asarray(keep, bool)
@@ -931,29 +933,39 @@ def smooth_rx0(bottom_depth, mesh: Mapping, keep: np.ndarray, *, rx0_max: float 
     floor = np.where(protect & keep, h, 0.0)
     before = float(np.nanmax(rx0(h[c1], h[c2]))) if c1.size else 0.0
     sweeps = 0
+    conflict = np.zeros(c1.size, bool)
     while sweeps < max_iterations:
         a, b = h[c1], h[c2]
-        steep = rx0(a, b) > r * (1 + 1e-12)
+        steep = (rx0(a, b) > r * (1 + 1e-12)) & ~conflict
         if not steep.any():
             break
         sweeps += 1
-        deep = np.where(a >= b, c1, c2)[steep]
-        shallow = np.where(a >= b, c2, c1)[steep]
+        e = np.flatnonzero(steep)
+        deep = np.where(a >= b, c1, c2)[e]
+        shallow = np.where(a >= b, c2, c1)[e]
         target = h[shallow] * up
         binds = floor[deep] > target
+        # a floor never deepens a protected cell: two thalwegs one cell apart can be infeasible together
+        # (200 m and 2000 m across one free cell), so such an edge is set aside and counted
+        stuck = binds & protect[shallow]
+        conflict[e[stuck]] = True
+        go = ~stuck
+        deep, shallow, target, binds = deep[go], shallow[go], target[go], binds[go]
         new = h.copy()
         np.minimum.at(new, deep, np.maximum(target, floor[deep]))
         new_floor = floor.copy()
         np.maximum.at(new_floor, shallow[binds], floor[deep[binds]] * down)
         new = np.maximum(new, new_floor)
-        if np.array_equal(new, h) and np.array_equal(new_floor, floor):
+        if np.array_equal(new, h) and np.array_equal(new_floor, floor) and not stuck.any():
             raise GeographyRefusal("smooth_rx0: stalled with steep edges left")
         h, floor = new, new_floor
     else:
         raise GeographyRefusal(f"smooth_rx0: not converged in {max_iterations} sweeps")
-    after = float(np.nanmax(rx0(h[c1], h[c2]))) if c1.size else 0.0
+    live = ~conflict
+    after = float(np.nanmax(rx0(h[c1[live]], h[c2[live]]))) if live.any() else 0.0
     area = np.asarray(mesh["areaCell"], np.float64)
     changed = keep & (h != h0)
     return h, {"rx0_max": r, "sweeps": sweeps, "cells_modified": int(changed.sum()),
-               "rx0_before": before, "rx0_after": after,
+               "rx0_before": before, "rx0_after": after, "conflict_edges": int(conflict.sum()),
+               "rx0_conflict_max": float(np.max(rx0(h[c1[conflict]], h[c2[conflict]]))) if conflict.any() else 0.0,
                "volume_change_m3": float(np.sum(np.where(changed, (h - h0) * area, 0.0)))}
