@@ -223,6 +223,13 @@ def test_e1_options_refused_by_name():
                                      "config_use_variable_drag": False})
 
 
+def test_a_drag_without_its_fields_is_refused():
+    case = _case("e3sm_mannings_vegetation")
+    del case["pools"]["forcing"]["vegetationHeight"]
+    with pytest.raises(ConfigurationRefusal, match="vegetationHeight"):
+        split_step.run_case(case)
+
+
 def test_the_gate_sees_a_changed_word(reference):
     # one input word moved one ulp changes the step's words: the gate is not vacuous
     case = oo.cases("r8")[0]
@@ -252,7 +259,7 @@ def test_the_gate_sees_a_changed_word(reference):
     ("woof.hex.mpas_ocean_e3sm.split_step",
      "D(M(M(dragCoeff, ke), normalVelocity[i]), layerThickEdgeDrag[i])",
      "M(dragCoeff, D(M(ke, normalVelocity[i]), layerThickEdgeDrag[i]))",
-     "state/normalVelocity@2", "e3sm_explicit_drag"),
+     "tend/normalVelocity", "e3sm_explicit_drag"),
 ])
 def test_a_mutated_lane_is_caught(monkeypatch, reference, module, original, mutated, field, name):
     import importlib
