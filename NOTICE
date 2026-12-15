@@ -1108,6 +1108,28 @@ the NVIDIA CUDA Toolkit software from which it is derived.
 
 --------------------------------------------------------------------------
 
+CUDA binary64 libm transcription -- opt-in, source checkout only
+
+On the Apple-silicon (MLX) backend, woof.ad's derivative units compute
+binary64 exp, log, pow, tanh, expm1, atan and log10
+with woof/backend/translate/vendor_libm64.cuh by default: correctly rounded
+functions and Rust libm transcriptions (see their own notices above).
+
+tools/cuda_libm64/cuda_libm64.cuh is a transcription of NVIDIA's code: it is
+generated (tools/cuda_libm64/generate.py) from the PTX that NVRTC (CUDA
+13.4) emits for those seven functions from NVIDIA's libdevice
+(tools/cuda_libm64/ptx/), with the reciprocal-seed table an NVIDIA RTX
+A6000 measured (tools/cuda_libm64/rcp64h_sm86_step.bin).  It gives that
+GPU's binary64 words.  THE TRANSCRIPTION IS OPT-IN.  Only a source checkout
+with WOOF_METAL_CUDA_LIBM=1 set uses it (woof/core/metal_cuda_libm.py).
+It is not package data, so the recast-woof and metal-woof wheels and every
+default build contain none of it, and nothing in this section applies to
+them.  Its file header states its origin.  Whoever uses or distributes it
+is responsible for the terms of the NVIDIA CUDA Toolkit software from which
+it is derived.
+
+--------------------------------------------------------------------------
+
 Material removed during 2.6.6 development and included in 2.7.0
 
 Through engine release 2.6.5, woof/core/kernels/glibc_flt32.cuh carried
