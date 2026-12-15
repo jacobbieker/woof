@@ -667,7 +667,8 @@ def _make_generated_entry(name: str, family: str, stem: str, kmeta: dict[str, An
                 if pieced and pieced_fn is None:
                     pieced_fn = _get_raw_module(f"{stem}_ad", GEN_DIR / f"{stem}_ad.cu", precision=precision,
                                                 pieced=True).get_function(kmeta["ad_name"])
-                (pieced_fn if pieced else fn)(grid, block, tuple(launch_args))
+                kernel_fn = pieced_fn if pieced else fn
+                kernel_fn(grid, block, tuple(launch_args))
                 del launch_args
                 check_float64_atomic_code(name, int(overflow_buf[0].item()))
                 if int(overflow_buf[0].item()) != 0:
