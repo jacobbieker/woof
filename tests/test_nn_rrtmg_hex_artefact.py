@@ -1,4 +1,4 @@
-"""The shipped hex RRTMG stand-in pair (models/nn/rrtmg-hex-l55): its config parses and both artefacts load
+"""The shipped hex RRTMG stand-in pair (woof/nn/artefacts/rrtmg-hex-l55): its config parses and both artefacts load
 as substitute artefacts on 55 levels."""
 from pathlib import Path
 
@@ -9,7 +9,7 @@ from woof.nn.manifest import load_manifest
 from woof.nn.models import load_column_model
 from woof.nn.substitute import LW_OUTPUTS, SW_OUTPUTS, VOCABULARY
 
-ROOT = Path(__file__).resolve().parents[1] / "models" / "nn" / "rrtmg-hex-l55"
+ROOT = Path(__file__).resolve().parents[1] / "woof" / "nn" / "artefacts" / "rrtmg-hex-l55"
 
 
 def test_config_names_the_shipped_pair():

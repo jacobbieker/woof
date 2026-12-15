@@ -130,7 +130,7 @@ releases and is kept as upstream wrote it.
     runners.
   - **`backend = "auto"`.** Under CUDA without PyTorch it now runs an `mlp-npz` artefact on CuPy instead of
     failing; the receipt names the runner.
-  - **Results.** The hex RRTMG pair (`models/nn/rrtmg-hex-l55`, with `substitute.toml`; in the repository,
+  - **Results.** The hex RRTMG pair (`woof/nn/artefacts/rrtmg-hex-l55`, with `substitute.toml`; in the repository,
     not the wheel) passes every held-out and drift gate. The WRF seat is experimental: a
     WRF pair passed the drift gates and ran the radiation stage 3.4x faster on CUDA and 8.4x on Metal, but
     it fails some held-out gates. It does not ship, and passing those gates is future work

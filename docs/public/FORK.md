@@ -2923,7 +2923,7 @@ fallback counts, and the outputs the model does not produce. Training data
 come from `tap_target = "call"`: a tap of the radiation call itself, with the
 forecast unchanged. `tools/rad_emulator.py` trains a pair, scores it against
 gates fixed before training, measures forecast drift and checks every runner.
-The hex RRTMG pair (`models/nn/rrtmg-hex-l55`, in the repository, not the
+The hex RRTMG pair (`woof/nn/artefacts/rrtmg-hex-l55`, in the repository, not the
 wheel) passes every held-out gate and every drift gate. The WRF
 seat is experimental: a WRF pair passed the drift gates and cut the radiation
 stage 3.4x on CUDA and 8.4x on Metal, but it fails some held-out flux and

@@ -771,11 +771,11 @@ slot's own controls, or WRF `radconst` at the call's julian day on the WRF route
 Two artefact families were trained with `tools/rad_emulator.py` from radiation call taps, 24 h GFS-initialised
 forecasts. The training data are woof's own RRTMG output on GFS (public domain).
 
-The hex pair is in the repository at `models/nn/rrtmg-hex-l55` (`sw`, `lw`, and `substitute.toml`), but not
+The hex pair is in the repository at `woof/nn/artefacts/rrtmg-hex-l55` (`sw`, `lw`, and `substitute.toml`), but not
 in the wheel. To use it:
 
 ```bash
-woof hex forecast ... --nn models/nn/rrtmg-hex-l55/substitute.toml
+woof hex forecast ... --nn woof/nn/artefacts/rrtmg-hex-l55/substitute.toml
 ```
 
 It is for 55-level meshes on MPAS suites with RRTMG and no aerosol-aware shortwave (`mesoscale_reference`,
