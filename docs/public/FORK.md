@@ -3324,6 +3324,23 @@ A Metal host uses an analysis made on a CUDA host, copied with its fetch
 directory; every byte is checked against the recorded hashes
 ([docs/public/EARTH2.md](EARTH2.md#on-metal-or-another-host-without-cuda-13)).
 
+`woof/healda_torch.py` holds pure-torch forms of HealDA's CUDA-only
+kernels: the ragged pixel cross-attention (Triton), the disk spatial
+attention (compiled `flex_attention`), observation featurization (Triton)
+and the fused FiLM MLP. `install(device)` patches the pinned HealDA
+revision so it imports and runs without Triton on any torch device. It
+changes nothing on CUDA unless asked (`kernels="torch"`).
+`tools/healda_kernel_parity.py` compares each form with the CUDA kernel on
+a card, using the checkpoint's own layers. On an RTX A6000 the largest
+relative differences were:
+
+- pixel attention 3.4e-3, over 20 M tokens (tolerance 1e-2). Its error
+  against a float64 reference equals the Triton kernel's (4.2e-3).
+- disk attention 4.9e-3 at level 6 with 8 frames (tolerance 2e-2), with
+  0 mask mismatches in 36 M pairs.
+- featurize: identical ids, and metadata within one bf16 ulp.
+- FiLM tokenizer 5.6e-3.
+
 ## Data sources, products and tooling
 
 ### More data sources
