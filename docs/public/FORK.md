@@ -274,7 +274,25 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   tie within noise). A 6 h spin-up gave 0.055/0.240, 0.054/0.156,
   0.396/0.543 and 0.333/0.212. Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
-  upstream's level indices (which upstream's recipes keep). The 4dvar
+  upstream's level indices (which upstream's recipes keep). On a high
+  plateau (Tibet, the Andes, the ice sheets) the lower layers lie under the
+  ground and `pressure` refuses; `woof rda run --column-levels pressure_agl`
+  puts them relative to the ground instead (each level's median ratio to
+  the lowest level's pressure, times that level's 979.7 hPa on the CONUS
+  case the layers came from, so the CONUS case keeps upstream's indices;
+  over sea-level ground the layers sit about 3% higher in pressure than
+  `pressure` puts them; `build-mtg fit-wv --column-levels pressure_agl`
+  fits in the same frame). The upper water-vapour layer then follows the
+  ground too, which is a proxy's approximation, not radiative transfer.
+  `woof rda run --forecast-suite hrrrv5-gf` (alias `cumulus`) or
+  `hrrrv5-ntiedtke` runs the free forecast and spin-up as hrrrv5 with
+  Grell-Freitas or New Tiedtke convection (`--physics
+  config_convection_scheme=...` on hex's RRFS route; the rest of hrrrv5,
+  its init and history stay), meant for meshes coarser than about 8 km;
+  hrrrv5 stays every recipe's default, also on coarse meshes (no automatic
+  switch). Both flags are opt-in, refused on upstream's recipes and with
+  `--physics-mode exact` (the suite), refuse other names by name, and are
+  recorded in the receipt (`run_selections`, `forecast_suite`). The 4dvar
   engine keeps every step's trajectory for the adjoint in pinned host
   memory (21.7 GB for a 15-minute window on a 35,874-cell mesh);
   `model.segment_steps: N` in a recipe (opt-in, default 0) instead keeps

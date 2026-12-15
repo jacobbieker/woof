@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA anywhere A8 (opt-in; no default result changes): `woof rda run --engine 4dvar --column-levels
+  pressure_agl` puts the water-vapour and lightning layers relative to the ground (each level's median ratio to the
+  lowest level's pressure times the CONUS case's 979.7 hPa), so plateau areas (Tibet, the Andes, the ice sheets)
+  run where `pressure` refuses; `build-mtg fit-wv --column-levels pressure_agl` fits in that frame.
+  `--forecast-suite hrrrv5-gf` (alias `cumulus`) or `hrrrv5-ntiedtke` adds Grell-Freitas or New Tiedtke convection
+  to the hrrrv5 free forecast and spin-up for coarse meshes. Both refuse upstream's recipes and unknown names, are
+  recorded in the cycle receipt, and leave every recipe's default (and `CONFIG_SHA256SUMS.json`) unchanged.
 - Earth-2: a Metal host uses a HealDA v2 analysis made on a CUDA host. Hex's own generation directory
   (`WORK_DIR/init/generation`) now reads a copied generation from where it lies, as `woof fetch --reuse-fetch`
   already does, with every frame still checked against its recorded SHA-256. Hex refuses a reused generation that
