@@ -2399,7 +2399,7 @@ friends). So far:
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
   constants. CVMix, GOTM, the bulk and land-ice forcing,
-  short-wave absorption, tracer and del4/Leith momentum mixing, tidal
+  short-wave absorption, the mesh-density mixing scaling, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference`
@@ -2433,7 +2433,15 @@ friends). So far:
   whose `edgesOnCell` agree with `cellsOnEdge` and whose `cellsOnCell`
   across a land edge are the missing cell; a mesh that breaks that is
   refused by name (`config_use_Redi`). Bryan-Lewis needs CVMix and stays
-  refused.
+  refused. The del2, Leith and del4 momentum mixing and the del2 and del4
+  tracer mixing (plan E2c) are word-exact too, unscaled or scaled by the
+  reference cell width (`config_hmix_scaleWithMesh` with
+  `config_hmix_use_ref_cell_width`: each edge's effective width
+  `2*sqrt(mean area/pi)` over `config_hmix_ref_cell_width`, cubed for
+  del4), with `ocn_meshScaling` held on its own mesh case. E3SM's Leith
+  reads `meshScalingDel2` (v8.4.2's reads `meshScaling`). The
+  mesh-density scaling and a del2 or del4 viscosity that is on but not
+  positive (E3SM's init stops) are refused by name.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`

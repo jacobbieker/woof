@@ -40,7 +40,7 @@ the submesoscale velocity and the GM bolus velocity
 
 Not compiled (plan follow-ups): CVMix (E3SM pins 52aac958), GOTM, the BGC
 tracer groups, self-attraction and loading, vertical remapping (E3), the
-tapered vertical coordinate and `config_hmix_scaleWithMesh` (the mesh port
+tapered vertical coordinate and `config_hmix_scaleWithMesh`'s mesh-density form (the mesh port
 refuses both), and `ocn_init_routines_block`'s cold-start preparation (the
 cases restart: the stream gives the state, and the advection coefficients
 replace E3SM's `computeDerivTwo` ones).

@@ -77,6 +77,11 @@ GM_BASE = {"config_use_GM": True, "config_use_Redi": False, "mesh:sphere_radius"
 #: (``_cell_edges``: E3SM's Redi loops need it, :func:`_consistent_cell_edges`)
 REDI_BASE = {"config_use_Redi": True, "mesh:sphere_radius": EARTH_RADIUS, "_cell_edges": True}
 
+#: the reference-cell-width cases' common options (plan E2c): hmix
+#: coefficients scaled by each edge's effective cell width over 20 km
+REFWIDTH_BASE = {"config_hmix_scaleWithMesh": True, "config_hmix_use_ref_cell_width": True,
+                 "config_hmix_ref_cell_width": 20000.0}
+
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
     ("e3sm_split_defaults", "split_defaults", {}),
@@ -143,6 +148,19 @@ CASES = (
         "config_GM_horizontal_taper": "RossbyRadius", "config_Redi_horizontal_taper": "RossbyRadius",
         "config_Redi_closure": "constant", "config_Redi_constant_kappa": 5.0e5,
         "config_eddyMLD_use_old": False, "config_eddyMLD_reference_depth": 15.0}),
+    # plan E2c: the del2, Leith and del4 momentum and tracer mixing, scaled by
+    # the reference cell width (the cells are 14 to 32 km wide)
+    ("e3sm_hmix_refwidth_del2_leith", "split_defaults", {
+        **REFWIDTH_BASE, "config_mom_del2": 50.0, "config_use_Leith_del2": True, "config_Leith_parameter": 1.2,
+        "config_Leith_dx": 12000.0, "config_Leith_visc2_max": 400.0, "config_use_tracer_del2": True,
+        "config_tracer_del2": 80.0}),
+    ("e3sm_hmix_refwidth_del4", "split_defaults", {
+        **REFWIDTH_BASE, "config_use_mom_del2": False, "config_use_mom_del4": True, "config_mom_del4": 2.0e12,
+        "config_mom_del4_div_factor": 0.5, "config_use_tracer_del4": True, "config_tracer_del4": 1.0e11}),
+    ("e3sm_hmix_unscaled_all", "split_defaults", {
+        "config_mom_del2": 30.0, "config_use_Leith_del2": True, "config_use_mom_del4": True,
+        "config_mom_del4": 1.0e12, "config_use_tracer_del2": True, "config_tracer_del2": 40.0,
+        "config_use_tracer_del4": True, "config_tracer_del4": 5.0e10}),
 )
 
 
@@ -582,6 +600,10 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
     m["nCellsArray"] = np.full(nh + 1, nc, np.int32)
     m["nEdgesArray"] = np.full(nh + 2, ne, np.int32)
     m["nVerticesArray"] = np.full(nh + 2, nv, np.int32)
+    # the dummy cell's area as ocn_meshCreate leaves it, before the scaling
+    # reads it: the stream is then a fixed point of the oracle's rederivation
+    m["areaCell"] = np.array(m["areaCell"])
+    m["areaCell"][-1] = e3mesh.DUMMY_AREA
     e3mesh.mesh_create(m, vm, config, nl)
     kite = m["kiteIndexOnCell"]
     for c in range(nc):
@@ -645,6 +667,9 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
 MESH_CASES = (
     ("e3sm_mesh_stretching", "e3sm_split_defaults", {"config_vert_coord_movement": "uniform_stretching"}),
     ("e3sm_mesh_fixed", "e3sm_split_defaults", {"config_vert_coord_movement": "fixed"}),
+    # plan E2c: the reference-cell-width scaling, on positive scrambled areas
+    # (the dummy cell's among them, so every edge's scaling is finite)
+    ("e3sm_mesh_ref_cell_width", "e3sm_split_defaults", {**REFWIDTH_BASE, "_positive_area": True}),
 )
 
 #: every field ocn_meshCreate writes
@@ -681,10 +706,12 @@ def make_mesh_case(name: str, split_name: str, overrides: dict, precision: str =
             m[field] = rs.randint(-3, 4, old.shape).astype(old.dtype)
         else:
             m[field] = (rs.random_sample(old.shape) - 0.5).astype(old.dtype)
+    if overrides.get("_positive_area"):
+        m["areaCell"] = 1.5e8 + 6.5e8 * rs.random_sample(np.shape(m["areaCell"]))
     vm = split["pools"]["verticalMesh"]
     for field in ("refLayerThickness", "refZMid"):
         vm[field] = rs.random_sample(np.shape(vm[field]))
-    split["config"].update(overrides)
+    split["config"].update({k: v for k, v in overrides.items() if not k.startswith("_")})
     # columns that start below the top no longer sum to bottomDepth: the
     # check only logs (an error the stubs stop on), so it is off
     split["config"]["config_check_ssh_consistency"] = False

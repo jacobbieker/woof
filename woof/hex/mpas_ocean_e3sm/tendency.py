@@ -16,7 +16,12 @@ kernels with E3SM's inputs:
 * the zeroing over ``nEdgesAll``/``nCellsAll`` only (the missing element's
   row is left), and no ``viscosity`` diagnostic: E3SM's momentum mixing
   never writes it;
-* the tendency scaled by ``1 - wettingVelocityFactor`` at the end.
+* the tendency scaled by ``1 - wettingVelocityFactor`` at the end;
+* the momentum mixing (del2, Leith, del4, in that order) scaled by
+  ``meshScalingDel2``/``meshScalingDel4`` (:func:`.mesh.mesh_scaling`):
+  E3SM's Leith reads ``meshScalingDel2`` where v8.4.2's reads
+  ``meshScaling``, and a del2 or del4 viscosity that is on but not positive
+  stops E3SM's init (refused here).
 
 The v8.4.2 kernels start every column at the top level, so the lane refuses
 a mesh whose minimum levels are not 1 (:func:`check_mesh`).
@@ -43,9 +48,6 @@ NOT_CARRIED = {
     "config_use_tidal_forcing": False,
     "config_use_tidal_potential_forcing": False,
     "config_disable_vel_hadv": False,
-    # momentum mixing the case does not exercise (del2 is gated)
-    "config_use_mom_del4": False,
-    "config_use_Leith_del2": False,
 }
 #: v8.4.2 options E3SM v3.2.0 does not have (its terms are not in E3SM's
 #: ocn_tend_vel): held off for the shared kernels
@@ -62,6 +64,12 @@ def check_config(configs: dict) -> None:
             raise ConfigurationRefusal(knob=knob, value=value,
                                        reason="the E3SM lane's tendencies do not carry this option yet",
                                        declaration=f"{knob} = {carried!r}")
+    # ocn_vel_hmix_del2_init / _del4_init: err = -1, which stops the init
+    for use, coef in (("config_use_mom_del2", "config_mom_del2"), ("config_use_mom_del4", "config_mom_del4")):
+        if configs.get(use, False) and not float(configs[coef]) > 0.0:
+            raise ConfigurationRefusal(knob=coef, value=configs[coef],
+                                       reason=f"E3SM's init stops when {use} is on with a viscosity that is not > 0",
+                                       declaration=f"{coef} > 0 (or {use} = .false.)")
 
 
 def check_mesh(mesh: dict) -> None:
@@ -152,10 +160,11 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
                 tend, m["angleEdge"], m["edgeMask"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(edges_owned),
                 i32(nl), real(gravity), real(configs["config_zonal_ssh_grad"]),
                 real(configs["config_meridional_ssh_grad"])))
-    # E3SM's momentum mixing writes no viscosity diagnostic
+    # E3SM's momentum mixing writes no viscosity diagnostic, and its Leith
+    # scales by meshScalingDel2 (v8.4.2: meshScaling)
     scratch_viscosity = cp.zeros((ne, nl), dtype=t.dtype)
     pgrad_hmix_v842.vel_hmix_tend(
-        mesh=mc, divergence=dc["divergence"], relative_vorticity=dc["relativeVorticity"], normal_velocity=u,
+        mesh={**mc, "meshScaling": mc["meshScalingDel2"]}, divergence=dc["divergence"], relative_vorticity=dc["relativeVorticity"], normal_velocity=u,
         tangential_velocity=dc.get("tangentialVelocity"), viscosity=scratch_viscosity, tend=t,
         **{k: c[k] for k in ("config_disable_vel_hmix", "config_use_mom_del2", "config_mom_del2",
                              "config_use_Leith_del2", "config_Leith_parameter", "config_Leith_dx",
@@ -206,9 +215,6 @@ TRACER_NOT_CARRIED = {
     "config_use_frazil_ice_formation": False,
     "config_compute_active_tracer_budgets": False,
     "config_subglacial_runoff_mode": "off",
-    # tracer mixing the case does not exercise
-    "config_use_tracer_del2": False,
-    "config_use_tracer_del4": False,
 }
 
 

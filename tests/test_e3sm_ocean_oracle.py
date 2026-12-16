@@ -25,6 +25,11 @@
   k33, the three horizontal terms with the quasi-monotone limiter and the
   vertical diffusivity are word-exact in exact mode case by case, on meshes
   whose edgesOnCell agree with cellsOnEdge (the others are refused);
+* the del2, Leith and del4 momentum and tracer mixing (plan E2c), scaled by
+  the reference cell width (``config_hmix_use_ref_cell_width``) or not,
+  are word-exact in exact mode case by case; the scaling itself is held on a
+  mesh case; the mesh-density scaling and non-positive viscosities are
+  refused by name;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -104,10 +109,31 @@ def test_split_case_meshes_are_ocn_meshcreates(reference):
 
 def test_mesh_port_refuses_what_it_does_not_carry(mesh_cases):
     case = dict(mesh_cases[0])
-    for knob, value in (("config_vert_coord_movement", "tapered"), ("config_hmix_scaleWithMesh", True)):
+    for knob, value, refused in (("config_vert_coord_movement", "tapered", "config_vert_coord_movement"),
+                                 ("config_hmix_scaleWithMesh", True, "config_hmix_use_ref_cell_width")):
         case["config"] = {**mesh_cases[0]["config"], knob: value}
-        with pytest.raises(ConfigurationRefusal, match=knob):
+        with pytest.raises(ConfigurationRefusal, match=refused):
             oo.mesh_create_host(case)
+    case["config"] = {**mesh_cases[0]["config"], **oo.REFWIDTH_BASE, "config_hmix_ref_cell_width": 0.0}
+    with pytest.raises(ConfigurationRefusal, match="config_hmix_ref_cell_width"):
+        oo.mesh_create_host(case)
+
+
+def test_the_reference_width_scaling_is_held(reference, mesh_cases):
+    """Plan E2c: the mesh case's scaling is finite and varies; on the split
+    cases an edge on the dummy cell (area -1e34) takes x86's NaN word."""
+    from woof.hex.mpas_ocean_e3sm import mesh as e3mesh
+    ref = reference["e3sm_mesh_ref_cell_width"]
+    del2, del4 = ref["mesh/meshScalingDel2"][:-1], ref["mesh/meshScalingDel4"][:-1]
+    assert np.isfinite(del2).all() and del2.min() < 1.0 < del2.max()
+    assert not oo.word_mismatches(del4, del2 * (del2 * del2))
+    split = reference["e3sm_hmix_refwidth_del2_leith"]
+    case = _case("e3sm_hmix_refwidth_del2_leith")
+    dummy = (case["pools"]["mesh"]["cellsOnEdge"][:-1] == case["dims"]["nCells"] + 1).any(axis=1)
+    assert dummy.any()
+    words = split["mesh/meshScalingDel2"][:-1]
+    assert (words[dummy].view(np.uint64) == np.float64(e3mesh.X86_DEFAULT_NAN).view(np.uint64)).all()
+    assert np.isfinite(words[~dummy]).all()
 
 
 #: the oracle's words (z16.16 of each RKIND 8 value), printed by a program
@@ -154,10 +180,11 @@ def test_the_step_is_word_exact_in_exact_mode(reference):
     assert not _mismatches(out, ref)
 
 
+E2C_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_hmix_")]
 E2B_CASES = [row[0] for row in oo.CASES if "_redi_" in row[0]]
 E2A_CASES = [row[0] for row in oo.CASES
              if row[0].startswith(("e3sm_gm_", "e3sm_submeso")) and row[0] not in E2B_CASES]
-E1_CASES = [row[0] for row in oo.CASES[1:] if row[0] not in E2A_CASES + E2B_CASES]
+E1_CASES = [row[0] for row in oo.CASES[1:] if row[0] not in E2A_CASES + E2B_CASES + E2C_CASES]
 
 
 def _case(name: str) -> dict:
@@ -263,6 +290,38 @@ def test_e2b_cases_exercise_their_options(monkeypatch, reference):
             assert oo.word_mismatches(off["diagnostics/vertDiffTopOfCell"], ref["diagnostics/vertDiffTopOfCell"]), name
     assert reference["e3sm_redi_limiter"]["diagnostics/rediLimiterCount"].sum() \
         > reference["e3sm_redi_constant_ramp"]["diagnostics/rediLimiterCount"].sum()
+
+
+@pytest.mark.parametrize("name", E2C_CASES)
+def test_each_e2c_case_is_word_exact_in_exact_mode(reference, name):
+    """Plan E2c: every field the oracle writes back, word for word."""
+    out = split_step.run_case(_case(name))
+    assert not _mismatches(out, reference[name])
+
+
+def test_e2c_cases_exercise_their_options(reference):
+    base = reference["e3sm_split_defaults"]
+    assert len(E2C_CASES) == 3
+    for name in E2C_CASES:
+        for key in ("state/normalVelocity@2", "tracers/activeTracers@2"):
+            assert oo.word_mismatches(reference[name][key], base[key]), (name, key)
+    # the scaling moves the words: the same mixing unscaled differs
+    for name in ("e3sm_hmix_refwidth_del2_leith", "e3sm_hmix_refwidth_del4"):
+        row = next(r for r in oo.CASES if r[0] == name)
+        unscaled = oo.make_case(name, row[1], {**row[2], "config_hmix_scaleWithMesh": False}, precision="r8")
+        out = split_step.run_case(unscaled)
+        for key in ("state/normalVelocity@2", "tracers/activeTracers@2"):
+            assert oo.word_mismatches(out[key], reference[name][key]), (name, key)
+
+
+def test_e2c_refusals():
+    config = oo.cases("r8")[0]["config"]
+    for knob, extra in (("config_mom_del2", {"config_use_mom_del2": True, "config_mom_del2": 0.0}),
+                        ("config_mom_del4", {"config_use_mom_del4": True, "config_mom_del4": -1.0})):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            split_step.check_config({**config, **extra})
+    # off with a zero viscosity is E3SM's default, not a refusal
+    split_step.check_config({**config, "config_use_mom_del4": False, "config_mom_del4": 0.0})
 
 
 def test_redi_options_refused_by_name():
