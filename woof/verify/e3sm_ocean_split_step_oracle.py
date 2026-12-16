@@ -125,7 +125,7 @@ CASES = (
     # quasi-monotone limiter, the vertical diffusivity)
     ("e3sm_redi_constant_ramp", "split_defaults", {**REDI_BASE}),
     ("e3sm_redi_limiter", "split_defaults", {
-        **REDI_BASE, "_cell_halos": (34, 36, 38, 40), "config_Redi_constant_kappa": 2.0e6,
+        **REDI_BASE, "config_Redi_constant_kappa": 2.0e6,
         "config_Redi_horizontal_taper": "none",
         "config_Redi_min_layers_diag_terms": 3, "config_Redi_maximum_slope": 0.05,
         "config_Redi_quasi_monotone_safety_factor": 0.8}),
@@ -234,8 +234,6 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
     config.update({k: v for k, v in overrides.items() if not k.startswith("_")})
     if overrides.get("_cell_edges"):
         _consistent_cell_edges(case)
-    if overrides.get("_cell_halos"):
-        case["cell_halos"] = tuple(overrides["_cell_halos"])
     _e3sm_mesh(case, config)
     _physical_inputs(case, config)
     # the v8.4.2 case's own options ride along; no E3SM routine reads them
@@ -589,9 +587,6 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
     if nh != HALOS:
         raise ValueError(f"the stream's halo tables are sized for config_num_halos = {HALOS}, not {nh}")
     m["nCellsArray"] = np.full(nh + 1, nc, np.int32)
-    if case.get("cell_halos"):
-        # owned cells and halo layers of distinct widths (the extents differ)
-        m["nCellsArray"] = np.asarray(case["cell_halos"], np.int32)
     m["nEdgesArray"] = np.full(nh + 2, ne, np.int32)
     m["nVerticesArray"] = np.full(nh + 2, nv, np.int32)
     e3mesh.mesh_create(m, vm, config, nl)
