@@ -1875,6 +1875,14 @@ WPS geography and preparation command.
     `WOOF_GLIBC239_LIBM64=1`; without it the run is refused by name. The default `none` refuses an iced
     start, as before.
   - `--mpas-ocean-sea-ice-dt S`: the sea ice's step, default the window. It must divide the window.
+  - `--mpas-ocean-sea-ice-obs off|osisaf|nsidc` (opt-in, default `off`): start the coupled sea ice from an
+    observed concentration analysis (OSI SAF OSI-401 or NOAA/NSIDC, `woof.ingest.sea_ice_obs`) at the ocean's
+    start time. Where the analysis covers an ocean cell, its fraction is the ice's start and is also written
+    to the atmosphere's `xice` there; elsewhere the atmosphere's `xice` stands. The thickness is
+    `thickness_ladder`: the atmosphere's `icedepth` where positive, else 1 m (north) / 0.5 m (south). An
+    analysis that cannot be read leaves the cells on the atmosphere's ice, with a warning. A restart takes
+    the checkpoint's ice and reads no analysis. The start receipt records the analysis (`observed_start`).
+    It needs `--mpas-ocean-sea-ice mpas-seaice`.
 - The ocean always sets `config_use_bulk_wind_stress`, `config_use_bulk_thickness_flux`,
   `config_use_activeTracers_surface_bulk_forcing`, `config_sw_absorption_type='jerlov'` and
   `config_calendar_type='gregorian'`. A namelist naming other values for these is refused.

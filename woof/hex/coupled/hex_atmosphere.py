@@ -62,7 +62,8 @@ ENV = "WOOF_HEX_MPAS_OCEAN"
 #: ``options['sea_ice']``'s value for the coupled sea ice (:mod:`.seaice_coupled`, X3-a)
 SEA_ICE = "mpas-seaice"
 #: the run options the door writes (``ENV``'s JSON object)
-OPTION_KEYS = ("init", "namelist", "coupling_seconds", "physics_mode", "books", "sea_ice", "sea_ice_dt")
+OPTION_KEYS = ("init", "namelist", "coupling_seconds", "physics_mode", "books", "sea_ice", "sea_ice_dt",
+               "sea_ice_obs")
 DEFAULT_WINDOW_S = 1800.0
 
 #: E3SM v3.2.0's G-case field lists (seq_flds_mod), the interval's; ``o2x`` the ocean's own export
@@ -683,10 +684,21 @@ class MpasOceanCoupled:
         if self.options.get("sea_ice_dt") is not None and not self.sea_ice_on:
             _refuse("sea_ice_dt", self.options["sea_ice_dt"], "the sea ice's step without the coupled sea ice",
                     f"sea_ice={SEA_ICE!r}")
+        obs = self.options.get("sea_ice_obs")
+        if obs not in (None, "off"):
+            from .seaice_coupled import OBSERVED_CHOICES
+            if obs not in OBSERVED_CHOICES:
+                _refuse("sea_ice_obs", obs, "the observed sea-ice start is an OSI SAF or NSIDC analysis",
+                        " or ".join(OBSERVED_CHOICES))
+            if not self.sea_ice_on:
+                _refuse("sea_ice_obs", obs, "an observed start for the coupled sea ice without the coupled sea ice",
+                        f"sea_ice={SEA_ICE!r}")
         self.ice = None
         self.ice_receipt = None
         self.x2i_sent = None
         self.ice_thickness = None
+        #: the observed start's receipt (``options['sea_ice_obs']``; None: the atmosphere's xice, the default)
+        self.ice_observed = None
         #: the atmosphere's Noah sea-ice inputs from the ice's last export (:func:`.seaice_coupled.ice_surface`),
         #: None until the ice starts; whether the sea-ice slot takes them (:meth:`seaice_slot`)
         self.ice_surface = None
@@ -775,12 +787,30 @@ class MpasOceanCoupled:
         if self.sea_ice_on and self.ice is None:
             from .seaice_coupled import build_inputs, build_seaice
             inputs = build_inputs(pools, self.mapper, n, thickness=self.ice_thickness)
+            obs = self.options.get("sea_ice_obs")
+            if obs not in (None, "off") and self._pending_restore is None:
+                # opt-in: the analysis's fraction where it covers a cell, into the ice's start AND the
+                # atmosphere's xice there (D3(a): the atmosphere's ice is the coupled ice's from the start)
+                from .seaice_coupled import observed_inputs
+                inputs, covered, self.ice_observed = observed_inputs(
+                    inputs, self.ocean.pools["mesh"], str(self.ocean.configs["config_start_time"]), str(obs))
+                import dataclasses
+                xice = pools["sfc_input"]["xice"]
+                # the ice starts from the fraction the atmosphere holds (its xice may be real(4))
+                inputs = dataclasses.replace(inputs, fraction=np.asarray(inputs.fraction).astype(
+                    np.dtype(xice.dtype)).astype(np.float64))
+                self.mapper.to_atmosphere(cp.asarray(inputs.fraction), xice, where=cp.asarray(covered))
+                _log(f"sea ice: {obs} covers {self.ice_observed['cells_covered']} of {self.ice_observed['cells']} "
+                     f"ocean cells; {self.ice_observed['iced_cells_after']} iced at the start "
+                     f"({self.ice_observed['iced_cells_before']} from the atmosphere's xice)")
             dt_ice = self.options.get("sea_ice_dt")
             self.ice, self.ice_receipt = build_seaice(
                 self.ocean, self.options["init"], inputs, window_s=self.window_s,
                 physics_mode=self.options.get("physics_mode"),
                 start_time=str(self.ocean.configs["config_start_time"]), lists=LISTS,
                 dt=None if dt_ice is None else float(dt_ice))
+            if self.ice_observed is not None:
+                self.ice_receipt["observed_start"] = self.ice_observed
             if self.budgets:
                 # the ice's own books: v8.4.2's conservation-check member, its output each window
                 from woof.hex.mpas_seaice.conservation_check_v842 import ConservationCheck
