@@ -13,6 +13,10 @@ Subcommands::
     python tools/rad_emulator.py score --side sw --tap HELD [HELD ...] --artefact ART [--json OUT]
     # the same artefact on every runner available here, against the NumPy reference
     python tools/rad_emulator.py backends --side sw --tap HELD --artefact ART
+    # a WRF-route tap's o3 input (CAM climatology at each recorded call), beside the tap; train with --extra o3
+    python tools/rad_emulator.py ozone --tap TAP --case CASE.toml
+    # several trained artefacts of one side as one MLP whose output is their mean
+    python tools/rad_emulator.py merge --artefact OUT --members ART [ART ...]
 
 Shortwave artefacts are trained on day columns (``coszen > 0``) and predict every output per unit of
 the column's incident top-of-atmosphere shortwave, ``solcon * coszen`` (``training.sw_scale =
@@ -24,7 +28,8 @@ Heating rates are scored in K/day of potential temperature (``rthraten* x 86400`
 compares the column's heating, ``sum cp rho dz (rthraten * exner)``, with the boundary fluxes' net
 divergence; the gate is on the emulator's closure residual minus the scheme's own.
 
-Nothing written here belongs in the repository: taps and artefacts stay on scratch storage.
+Taps stay on scratch storage.  An artefact enters the repository (woof/nn/artefacts, not the wheel) only after
+passing every held-out and drift gate.
 """
 from __future__ import annotations
 

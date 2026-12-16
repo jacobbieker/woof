@@ -365,10 +365,15 @@ releases and is kept as upstream wrote it.
   - **`backend = "auto"`.** Under CUDA without PyTorch it now runs an `mlp-npz` artefact on CuPy instead of
     failing; the receipt names the runner.
   - **Results.** The hex RRTMG pair (`woof/nn/artefacts/rrtmg-hex-l55`, with `substitute.toml`; in the repository,
-    not the wheel) passes every held-out and drift gate. The WRF seat is experimental: a
-    WRF pair passed the drift gates and ran the radiation stage 3.4x faster on CUDA and 8.4x on Metal, but
-    it fails some held-out gates. It does not ship, and passing those gates is future work
-    (docs/nn-physics.md).
+    not the wheel) passes every held-out and drift gate.
+  - **WRF pair.** `woof/nn/artefacts/rrtmg-wrf-l49` (legacy RRTMG, 49 levels, `o3input = 2`; in the repository,
+    not the wheel) passes every held-out and drift gate on Denver (March) and Edinburgh (December). It is
+    trained on 45 cases and reads a new WRF-route input, `o3`: the CAM ozone climatology at the call, made by the
+    seat (host latitude-time interpolation, device `ozn_p_int`). Its longwave is two seeds merged into one MLP
+    (`rad_emulator.py merge`). The radiation stage runs 1.3x faster on CUDA METAL_CL. The WRF seat is no longer
+    marked experimental. `rad_emulator.py ozone` writes a tap's `o3` sidecar, and `train --extra o3` reads it.
+  - **Identity.** Under CUDA without PyTorch, `backend = "auto"` now records `cupy` (the runner it takes) in
+    the checkpoint identity, not `torch`.
 
 - Hybrid 4D-Var (WRFDA `var4d` with `ensdim_alpha > 0`; plan 4D.6.H4): no longer refused. `analyse(var4d=...,
   ensemble=, hybrid=)` and `woof var --4dvar` with `--ensemble-member` or `--ep-dir` take one ensemble at the
