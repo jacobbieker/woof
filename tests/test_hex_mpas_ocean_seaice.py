@@ -153,6 +153,14 @@ def test_the_sea_ice_runs_coupled_and_the_books_close(cold):
         assert abs(book["ice_mass_rel"]) <= x1_budgets.TOLERANCE and abs(book["ice_salt_rel"]) <= x1_budgets.TOLERANCE
         assert abs(book["ice_energy_rel_content"]) <= x1_budgets.ICE_ENERGY_CONTENT_TOLERANCE
         assert book["ice_mass"] > 0.0 and book["ice_energy"] < 0.0
+        # the corrected mode's books: with the energy BL99 leaves unclosed counted, the energy closes as the
+        # ocean's heat (to the change, or to the content's rounding)
+        assert book["ice_energy_gate"] in ("change", "content")
+        assert abs(book["ice_energy_closed_rel_content"]) <= x1_budgets.CONTENT_TOLERANCE
+    # the member's own error is BL99's unclosed energy: counting it leaves rounding
+    member = sum(abs(b["ice_conservation"]["energy"]["absoluteEnergyError"]) for b in run.books)
+    closed = sum(abs(b["ice_conservation"]["energy"]["woofAbsoluteEnergyError"]) for b in run.books)
+    assert all(b["ice_energy_unclosed"] != 0.0 for b in run.books) and closed <= 1.0e-2 * member
     # the ice reached the ocean: its fluxes are in x2o, and the fractions are the ice's
     x2o, fo = run.x2o_sent, run.interval.vector("fractions_o")
     names, fon = ha.LISTS["x2o"], ha.LISTS["fractions_o"]
@@ -235,6 +243,19 @@ def test_the_ice_books_gate_can_fail():
         bad[q][x1_budgets.ICE_BOOK_WORDS[q][3]] = error
         with pytest.raises(AssertionError, match=f"sea ice's {q}"):
             x1_budgets._ice_gate(x1_budgets.ice_books(bad), x1_budgets.TOLERANCE, x1_budgets.CONTENT_TOLERANCE)
+    assert good["ice_energy_gate"] == "member"
+    # the corrected mode's books: the energy with its unclosed energy counted, to the change or the content
+    for closed, gate in ((0.0, "change"), (1.0e-10, "content"), (1.0e-8, None)):
+        woof = {k: dict(v) for k, v in report.items()}
+        woof["energy"]["absoluteEnergyError"] = 1.0e-2  # past the exact mode's bound: not what is gated here
+        woof["energy"].update(woofUnclosedEnergy=-1.0e-2, woofInitialEnergyLow=0.0, woofAbsoluteEnergyError=closed)
+        book = x1_budgets.ice_books(woof)
+        if gate is None:
+            with pytest.raises(AssertionError, match="unclosed energy counted"):
+                x1_budgets._ice_gate(book, x1_budgets.TOLERANCE, x1_budgets.CONTENT_TOLERANCE)
+        else:
+            x1_budgets._ice_gate(book, x1_budgets.TOLERANCE, x1_budgets.CONTENT_TOLERANCE)
+            assert book["ice_energy_gate"] == gate
 
 
 def test_an_unknown_sea_ice_is_refused():
