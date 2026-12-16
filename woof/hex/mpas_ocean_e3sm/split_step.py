@@ -29,14 +29,16 @@ E3SM:
 
 * the GM bolus and submesoscale eddy velocities (:mod:`.eddy`, computed
   before the step as ``ocn_forward_mode_run`` does) join the transport
-  velocity, and the step ends with ``ocn_reconstruct_eddy_vectors``.
+  velocity, and the step ends with ``ocn_reconstruct_eddy_vectors``;
+  Redi's slopes and k33 come from the same pre-step, its tracer tendency
+  and vertical diffusivity (:mod:`.redi`) from the step.
 
 Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
 (:mod:`.constants`), ``woof_e3sm_ri_unset_levels`` (:mod:`.diagnostics`),
 ``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`) and
 ``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`); exact mode is E3SM's
 arithmetic word for word. What the lane does not carry (CVMix, GOTM,
-Redi, the bulk and land-ice forcing, short-wave absorption, KPP, tracer and
+the bulk and land-ice forcing, short-wave absorption, KPP, tracer and
 del4/Leith momentum mixing, tidal forcing, columns below the top) is refused
 by name (:func:`check_config`, :func:`tendency.check_mesh`).
 """
@@ -123,13 +125,14 @@ def check_config(configs: dict) -> None:
 
 
 def module_source() -> str:
-    """``split_step.cu`` and ``eddy.cu`` after glibc's binary64 exp/log/pow (Arm optimized-routines,
+    """``split_step.cu``, ``eddy.cu`` and ``redi.cu`` after glibc's binary64 exp/log/pow (Arm optimized-routines,
     the algorithms glibc carries, MIT) and the cos/sin of 'constant_forced' and GM's ``betaEdge``: the
     opt-in glibc 2.39 ones (exact mode) or the correctly rounded ones."""
     import woof.core.kernels as kernels
     root = Path(kernels.__file__).parent
     package = files("woof.hex.mpas_ocean_e3sm")
-    body = "\n".join(package.joinpath(name).read_text(encoding="utf-8") for name in ("split_step.cu", "eddy.cu"))
+    body = "\n".join(package.joinpath(name).read_text(encoding="utf-8")
+                     for name in ("split_step.cu", "eddy.cu", "redi.cu"))
     math = (root / "glibc_flt64.cuh").read_text(encoding="utf-8") + "\n"
     math += rkind.r8_trig_prelude() if rkind.trig64() else (root / "f64cr.cuh").read_text(encoding="utf-8") + "\n"
     return math + body
@@ -252,7 +255,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         tendency.tend_thick(mesh=m, diagnostics=d, forcing=f, tend=td["layerThickness"], configs=configs)
         ck("tendthick")
         tendency.tend_tracer(dt=dt, mesh=m, layer_thickness=st["layerThickness@2"], tracers=tracers_at(2),
-                             tracers_tend=tt, tracers_surface_flux=tsf, diagnostics=d, forcing=f, configs=configs)
+                             tracers_tend=tt, tracers_surface_flux=tsf, diagnostics=d, forcing=f, configs=configs,
+                             launch=_launch)
         ck("tendtracer")
         h_cur, h_new = st["layerThickness"], st["layerThickness@2"]
         tr_cur, tr_new = tr["activeTracers"], tr["activeTracers@2"]
@@ -444,8 +448,9 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
                             configs=configs)
     # ocn_forward_mode_run before ocn_timestep (the driver's GM_init ran at its init)
     eddy.init(mesh=dev["mesh"], diagnostics=dev["diagnostics"], configs=configs)
-    eddy.pre_step(mesh=dev["mesh"], state={n: st[n] for n in ("layerThickness", "normalVelocity")},
-                  diagnostics=dev["diagnostics"], configs=configs)
+    eddy.pre_step(mesh=dev["mesh"], state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh")},
+                  diagnostics=dev["diagnostics"], configs=configs,
+                  tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")})
     split_step(dt=case["dt"], n_btr_subcycles=int(configs["nBtrSubcycles"]), pools=dev, configs=configs)
     return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in oracle.FIELDS
             if kind in (stream.REAL, stream.INT) and dev[pool][name] is not None}

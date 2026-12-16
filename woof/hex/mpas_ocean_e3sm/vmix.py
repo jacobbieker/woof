@@ -4,8 +4,9 @@
   (edges 1..nEdgesHalo(1)) and ``vertDiffTopOfCell`` (cells 1..nCellsHalo(1)):
   the bottom interface's row keeps what the pool held (v8.4.2 zeroes it;
   so does correction ``woof_e3sm_vmix_bottom_interface = 'zero'``).
-  E3SM has no constant, tanh or Richardson mixing; CVMix, GOTM and Redi
-  (GM alone adds nothing here) build the rest, and the lane refuses them (:data:`NOT_CARRIED`).
+  E3SM has no constant, tanh or Richardson mixing; CVMix and GOTM build the
+  rest (the lane refuses them), and Redi adds its k33 term (:mod:`.redi`;
+  GM alone adds nothing here).
 * the velocity solve (``ocn_vel_vmix_tend_implicit`` and its forms) runs on
   ``layerThickEdgeMean`` with the bottom drag on ``layerThickEdgeDrag``
   (``split_step.cu``); v8.4.2's forms its own centred edge thickness and
@@ -29,13 +30,13 @@ from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean import vmix_v842
 
+from . import redi
+
 #: correction key: the coefficients' bottom interface (level nVertLevels+1)
 BOTTOM_INTERFACE_KEY = "woof_e3sm_vmix_bottom_interface"
 
 #: vertical-mixing options the E3SM lane does not carry yet, with the value it carries
-NOT_CARRIED = {
-    "config_use_Redi": False,
-}
+NOT_CARRIED: dict = {}
 #: the vegetation drag's forcing fields (vegetationDragPKG)
 VEGETATION_FIELDS = ("bottomDrag", "vegetationManning", "vegetationMask", "vegetationHeight", "vegetationDiameter",
                      "vegetationDensity")
@@ -137,6 +138,8 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
     top = nl + 1 if bottom_interface(configs) == "zero" else nl
     visc[: edges[1], :top] = 0
     diff[: cells[1], :top] = 0
+    if redi.on(configs):
+        redi.vmix_coefs(mesh=m, diagnostics=d, launch=launch)
     rdt = real(dt)
     vel_on = not (configs.get("config_disable_vel_vmix", False) or configs.get("config_disable_vel_all_tend", False))
     tr_on = not (configs.get("config_disable_tr_vmix", False) or configs.get("config_disable_tr_all_tend", False))

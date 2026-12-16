@@ -2396,7 +2396,7 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. CVMix, GOTM, Redi, the bulk and land-ice forcing,
+  constants. CVMix, GOTM, the bulk and land-ice forcing,
   short-wave absorption, tracer and del4/Leith momentum mixing, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
@@ -2422,7 +2422,16 @@ friends). So far:
   `WOOF_GLIBC239_LIBM64=1` in exact mode. Correction
   `woof_e3sm_eddy_mld_reference` (`'column'`) gives a column shallower than
   the reference depth no reference level instead of the previous column's.
-  Redi (E2b) is refused by name.
+  Redi (plan E2b, `woof/hex/mpas_ocean_e3sm/redi.py`) is word-exact too:
+  the 'constant', 'equalGM' and 'data' closures, the 'none', 'ramp' and
+  'RossbyRadius' tapers, the neutral slopes with their slope and surface
+  tapers, k33 (or `config_disable_redi_k33`), the three horizontal terms
+  of `ocn_tracer_hmix_Redi_tend` with the quasi-monotone limiter and its
+  count, and k33's vertical diffusivity. E3SM's per-cell loops need a mesh
+  whose `edgesOnCell` agree with `cellsOnEdge` and whose `cellsOnCell`
+  across a land edge are the missing cell; a mesh that breaks that is
+  refused by name (`config_use_Redi`). Bryan-Lewis needs CVMix and stays
+  refused.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`

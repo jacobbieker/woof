@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- E3SM v3.2.0 MPAS-Ocean lane, plan E2b: Redi isoneutral mixing (`woof/hex/mpas_ocean_e3sm/redi.py`, `redi.cu`):
+  `ocn_tracer_hmix_Redi_init` (the 'constant', 'equalGM' and 'data' closures; the 'none', 'ramp' and 'RossbyRadius'
+  tapers), the neutral slopes with the slope and surface tapers and k33 in the pre-step, the three horizontal terms of
+  `ocn_tracer_hmix_Redi_tend` with the quasi-monotone limiter and `rediLimiterCount`, and k33's vertical diffusivity
+  (`ocn_vmix_coefs_redi`). Word-exact in exact mode against the oracle on five new cases (`WOOF_GLIBC239_LIBM64=1`
+  for `betaEdge`), whose meshes list each cell's own edges; the fixture is regenerated and the earlier cases' words
+  are unchanged. A mesh whose `edgesOnCell` disagree with `cellsOnEdge` is refused by name with Redi on (E3SM's
+  per-cell loops would read edges the cell is not on). Redi leaves `vmix.NOT_CARRIED` and
+  `diagnostics.NOT_CARRIED`. No default numeric result changes outside the newly carried option.
 - E3SM v3.2.0 MPAS-Ocean lane, plan E2a: the GM bolus velocity (the 'constant', 'N2_dependent', 'Visbeck' and
   'EdenGreatbatch' closures, the 'ramp' and 'RossbyRadius' tapers, the computed baroclinic mode speed), the
   submesoscale eddies and the mixed layer depth (`woof/hex/mpas_ocean_e3sm/eddy.py`, `eddy.cu`), computed before

@@ -31,6 +31,7 @@ from woof.hex.mpas_ocean import forcing_v842, pgrad_hmix_v842, tend_v842
 
 from . import constants
 from . import diagnostics as e3diag
+from . import redi
 
 #: tendency options the E3SM lane does not carry yet, with the value it carries
 NOT_CARRIED = {
@@ -223,13 +224,14 @@ def check_tracer_config(configs: dict) -> None:
 
 
 def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracers_tend: dict,
-                tracers_surface_flux: dict, diagnostics: dict, forcing: dict, configs: dict) -> None:
+                tracers_surface_flux: dict, diagnostics: dict, forcing: dict, configs: dict, launch) -> None:
     """``ocn_tend_tracer`` for ``activeTracers``: the tendency and the three
     surface fluxes zeroed over ``nCellsAll`` (E3SM zeroes the runoff and the
     removed flux whatever the forcing; v8.4.2 under the bulk forcing only),
     the thickness flux on ``layerThickEdgeFlux``, the advection, the
-    horizontal mixing on ``layerThickEdgeMean``, then the surface and runoff
-    fluxes into the column."""
+    horizontal mixing on ``layerThickEdgeMean`` (and Redi, :mod:`.redi`),
+    then the surface and runoff fluxes into the column; ``launch`` is the
+    split step's kernel launcher."""
     import cupy as cp
     from woof.hex.mpas_ocean import tend_tracer_v842 as tt842
     from woof.hex.mpas_ocean import tracer_hmix_v842
@@ -261,6 +263,9 @@ def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracer
         layer_thickness=layer_thickness, dt=dt, mesh=m, tend=tend, configs=configs)
     tracer_hmix_v842.tracer_hmix_tend(tracers=group, layer_thickness_edge=d["layerThicknessEdgeMean"], mesh=m,
                                       tend=tend, configs=configs, diagnostics=d)
+    if redi.on(configs) and not configs.get("config_disable_tr_hmix", False):
+        redi.tracer_tend(dt=dt, mesh=m, layer_thickness=layer_thickness, group=group, tend=tend, diagnostics=d,
+                         configs=configs, is_active=True, launch=launch)
     if not configs.get("config_disable_tr_sflux", False):
         n_owned = int(m["nCellsArray"][0])
         for surface, fraction in ((flux, f["fractionAbsorbed"]), (runoff, f["fractionAbsorbedRunoff"])):
