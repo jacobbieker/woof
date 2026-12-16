@@ -276,7 +276,9 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   reflectivity (the NEXRAD Z term's operator and adjoint) as each
   product defines it (OPERA: column maximum; Nordic and UK: maximum
   below 3 km) with the composite, Huber at 5 dBZ for echo, the clear-air
-  rule for no echo. `woof rda coverage` names the composites over an
+  rule for no echo. `woof rda run --area ... --radio-occultation --composite-radar` takes the combined
+  `4dvar_area_ro_radar_ifs_2026-12-15.yaml` recipe (and its spherical twin): the radio-occultation recipe's settings
+  with the composite term at 0.20. `woof rda coverage` names the composites over an
   area. The term's stage-2 weights are 0.20 (error inflated from 5 to about 11 dBZ:
   representativeness of a 2 km composite against a 3 km model, and the
   4 slots of a window sharing one error). At 1.0 it dominated stage 2 and

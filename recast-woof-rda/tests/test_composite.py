@@ -289,6 +289,25 @@ def test_the_column_maximum_adjoint_and_the_cotangent_against_finite_differences
 
 
 # --------------------------------------------------------------------------- the recipes and the CLI
+def test_the_ro_radar_recipes_are_the_ro_recipe_plus_the_radar_terms():
+    for key in ("area", "area_spherical"):
+        name = FORK_RECIPES[("4dvar", f"{key}_ro_radar")]
+        load_and_validate_config("4dvar", background="ifs", config_arg=CONFIGS_DIR / name, verify_lock=True)
+        new = yaml.safe_load((CONFIGS_DIR / name).read_text(encoding="utf-8"))
+        ro = yaml.safe_load((CONFIGS_DIR / FORK_RECIPES[("4dvar", f"{key}_ro")]).read_text(encoding="utf-8"))
+        rad = yaml.safe_load((CONFIGS_DIR / FORK_RECIPES[("4dvar", f"{key}_radar")]).read_text(encoding="utf-8"))
+        assert new.pop("recipe_version").endswith("ro_radar_ifs_2026-12-15") and ro.pop("recipe_version")
+        rad.pop("recipe_version")
+        for k in ("composite_dbz", "composite_sigma_dbz", "composite_echo_min_dbz", "composite_gate_deg"):
+            assert new["observations"].pop(k) == rad["observations"][k]
+        for st in ("stage1_synoptic", "stage2_storm"):
+            w = new[st]["weights"]
+            for k in ("w_composite", "w_composite_clear"):
+                assert w.pop(k) == rad[st]["weights"][k]
+        assert new == ro
+        assert new["observations"]["gnss_ro"] is True
+
+
 def test_the_radar_recipes_are_the_area_recipes_plus_the_composite_term():
     for key in ("area", "area_spherical"):
         name = FORK_RECIPES[("4dvar", f"{key}_radar")]
@@ -306,8 +325,9 @@ def test_the_radar_recipes_are_the_area_recipes_plus_the_composite_term():
         assert (w1.pop("w_composite"), w1.pop("w_composite_clear")) == (0.0, 0.0)
         assert (w2.pop("w_composite"), w2.pop("w_composite_clear")) == (0.20, 0.20)
         assert new == old
-    for name in set(FORK_RECIPES.values()) - {FORK_RECIPES[("4dvar", "area_radar")],
-                                              FORK_RECIPES[("4dvar", "area_spherical_radar")]}:
+    with_term = {FORK_RECIPES[("4dvar", k)] for k in ("area_radar", "area_spherical_radar", "area_ro_radar",
+                                                      "area_spherical_ro_radar")}
+    for name in set(FORK_RECIPES.values()) - with_term:
         assert "composite_dbz" not in (yaml.safe_load((CONFIGS_DIR / name).read_text(encoding="utf-8"))
                                        .get("observations") or {})
 
@@ -341,9 +361,13 @@ def test_cli_composite_radar_takes_the_radar_recipe(tmp_path, capsys):
         assert refuse.call_args.kwargs["composite"] is True
         assert cli.main([*_run_args(tmp_path), "--area", "cap:N,80", "--composite-radar"]) == 0
         assert seen["config_path"] == (CONFIGS_DIR / FORK_RECIPES[("4dvar", "area_spherical_radar")]).resolve()
-    assert cli.main([*_run_args(tmp_path), "--area", "box:3,7,50,54", "--composite-radar",
-                     "--radio-occultation"]) == 3
-    assert "no built-in recipe combines" in capsys.readouterr().err
+        assert cli.main([*_run_args(tmp_path), "--area", "box:3,7,50,54", "--composite-radar",
+                         "--radio-occultation"]) == 0
+        assert seen["config_path"] == (CONFIGS_DIR / FORK_RECIPES[("4dvar", "area_ro_radar")]).resolve()
+        assert refuse.call_args.kwargs["composite"] is True and refuse.call_args.kwargs["gnss_ro"] is True
+        assert cli.main([*_run_args(tmp_path), "--area", "cap:N,80", "--composite-radar",
+                         "--radio-occultation"]) == 0
+        assert seen["config_path"] == (CONFIGS_DIR / FORK_RECIPES[("4dvar", "area_spherical_ro_radar")]).resolve()
     assert cli.main([*_run_args(tmp_path), "--area", "box:3,7,50,54", "--background", "rrfs",
                      "--composite-radar"]) == 3
     assert "--composite-radar picks" in capsys.readouterr().err

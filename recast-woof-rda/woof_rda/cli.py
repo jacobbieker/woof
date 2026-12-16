@@ -241,7 +241,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
     ap.add_argument("--composite-radar", action="store_true",
                     help="with --area, --engine 4dvar and no --config: take the any-area recipe that also "
                          "assimilates a 2-D radar composite (composite_dbz_*.npz from woof rda build-composite: "
-                         "OPERA, Nordic, UK), 4dvar_area[_spherical]_radar_ifs_2026-12-15")
+                         "OPERA, Nordic, UK), 4dvar_area[_spherical]_radar_ifs_2026-12-15 (with --radio-occultation too: "
+                         "4dvar_area[_spherical]_ro_radar_ifs_2026-12-15)")
     ap.add_argument("--column-levels", type=str, default=None, metavar="MODE",
                     help="4dvar engine, not on upstream's recipes: observations.column_levels for this run (woof_rda.levels): "
                          "pressure (the any-area recipes' own) or pressure_agl, the water-vapour and lightning "
@@ -306,10 +307,6 @@ def _cmd_run(argv: Sequence[str]) -> int:
     area = None
     ro_recipe = False
     radar_recipe = False
-    if args.composite_radar and args.radio_occultation:
-        raise RefusedInputError("--composite-radar and --radio-occultation: no built-in recipe combines the "
-                                "composite-reflectivity and radio-occultation terms yet; pass one, or --config a "
-                                "recipe of your own with observations.composite_dbz and observations.gnss_ro")
     if args.area is not None:
         if args.center or args.bounds:
             raise RefusedInputError("--area replaces --center and --bounds: pass one or the other")
