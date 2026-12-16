@@ -932,12 +932,12 @@ reports at fixed grid fractions, every `wmax` bin, one below `min_flashrate`, `r
 | lightning only | 4254.150 | 4196.260 (3) | `J0`, ‖g0‖, final `J` equal; ‖g‖ 1.4e-14 |
 | FGAT, all reports in slot 7 | 60192.141 | 40505.945 (31) | 5e-16; ‖g‖ 9e-15 |
 | FGAT, reports in slots 1, 4, 7 | 60480.938 | 40794.227 (31) | 5e-16; ‖g‖ 2.6e-14 |
-| 4D-Var L1 (adiabatic tutorial, one loop) + lightning in slots 1, 4, 7, WRFDA 4.7.1 4D-Var patched | 63209.740 | 38446.604 (35) | `J0` 4.2e-4, final `J` 1.0e-3, same iterations: the L1 lane's tolerances (`test_l1_4dvar_with_lightning_against_wrfda`, CUDA) |
+| 4D-Var L1 (adiabatic tutorial, one loop) + lightning in slots 1, 4, 7, WRFDA 4.8.1 4D-Var patched | 63230.888 | 38447.748 (35) | `J0` 4.1e-4, ‖g0‖ 1.2e-3, final `J` 1.3e-3, same iterations: the L1 lane's 4.8.1 tolerances (`test_l1_4dvar_with_lightning_against_wrfda`, CUDA) |
 | 4DEnVar (the 4DEnVar case below, ten members per slot) + lightning in slots 1, 4, 7, WRFDA 4.8.1 patched | 60480.938 | 33186.355 (50) | all 51 `minimize_cg` lines 1.2e-13; increments max\|d\|/rms <= 3.1e-5 (PSFC), corr >= 0.99999999984 (`test_var_4denvar_oracle.py`, `WOOF_WRFDA_4DENVAR_LIGHTNING_DIR`) |
 
-(FGAT on the patched 4.8.1; 4D-Var on the patched 4.7.1 4D-Var build, whose lightning code is 4.8.1's,
-since the 4.8.1 4D-Var oracle landed after this gate ran. WRFDA's lightning `Jo` at the end of that run:
-`w` 1088.3, `div` 1577.2, `qv` 77.8.) Every qc flag is WRFDA's, and every `O-B` and error agrees with
+(All on patched 4.8.1 builds. The 4D-Var row was first gated on the patched 4.7.1 4D-Var build, whose
+lightning code is 4.8.1's: `J0` 63209.740, final `J` 38446.604, WRFDA's lightning `Jo` at the end `w`
+1088.3, `div` 1577.2, `qv` 77.8.) Every qc flag is WRFDA's, and every `O-B` and error agrees with
 `gts_omb_oma_01` to its seven printed decimals. The increments against `wrfvar_output`: max |difference|
 at most 1.3e-4 of the RMS (PSFC) with the conventional observations, correlation at least 0.999999997;
 lightning alone moves PSFC by 0.4 Pa RMS, at the file's binary32 spacing. `H'` and its adjoint pass the
@@ -1378,6 +1378,7 @@ refusal that is WRFDA's own behaviour or out of this program's scope.
 | #1114 `woof/da/var/analysis.py:849` | FGAT radiances with the hybrid or 4DEnVar | not checked against WRFDA | lifted (4D.6.R-a): each slot's radiances through that slot's increment (`da_transform_vtoy.inc` 210-213), VarBC after alpha; gated against WRFDA 4.8.1 and 4.7.1 |
 | `woof/da/var/window4d.py:302` `_refuse_metal` | the 4D-Var window (TL/AD) on Metal | binary64 only, and Metal has no hardware binary64 | M4: step 1 (done) runs `woof var --4dvar` in a host-backend child on Macs; step 2 on Metal's soft binary64 (plan 4D.6.M4) |
 | #1111 `woof/var_cli.py` (was `_refuse_metal`) | `woof var --4dvar` with the forecast on Metal | as above | lifted (M4 step 1): the command reruns in a host-backend child |
+| (no refusal) | radiances on Metal: FGAT, the FGAT hybrid, 4DEnVar and 4D-Var | 4D-Var's window is binary64 | checked (4D.6.R-d): FGAT, FGAT-hybrid and 4DEnVar radiances on the `oracle` tier give the reference tier's words in a Metal process; `woof var --4dvar --fgat-radiance-scene` reruns in the host-backend child (M4 step 1) and the L1 radiance lanes pass there (`WOOF_TEST_VAR4D_BACKEND=mlx`) |
 | `woof/da/var/analysis.py:988`, `woof/var_cli.py:452` | 4D-Var with `tier` `oracle`/`production` | the 4D-Var observation term and window are host binary64 | keep until M4 step 2 (a Metal run uses the reference tier) |
 | `woof/da/var/analysis.py` `_hybrid4d_refusals` | 4D-Var with the hybrid B | not ported; WRFDA allows it (`da_transform_vtoy.inc` 45-50) | lifted (4D.6.A8): one ensemble at the window's start; hybrid with `var4d_lbc` or `use_4denvar` still refused; not a Metal refusal |
 | `woof/da/var/lightning_wrfda.py` | (no refusal) | the lightning operator runs on the host in binary64 and joins any tier as a host term | checked (M3): 3D-Var with lightning on the oracle tier is the reference's words on CUDA and Metal; production within binary32 |
@@ -1475,6 +1476,93 @@ writer store binary32.
 | H(x), correct mode | VertInterp within 1.1e-12 relative (NumPy's log); SfcCorrected 9.4e-8 (binary64, not binary32) | the same |
 | dot test, `HexObsTerm` (x1.2562; synthetic 642-cell mesh) | 5.8e-16; < 1e-13 | 7.8e-16; < 1e-13 |
 
+### Hex observations: WRFDA's innovation/QC and operators on hex columns (H2b)
+
+`woof.hex.var.wrfda_columns` runs the WRF route's observation chain on hex columns, with no change to it.
+WRFDA works on the column at each report (horizontal weights first, then `da_to_zk` and the vertical
+interpolation), so only the horizontal step differs on a hex mesh:
+
+- `HexColumnProvider` is the projection `obs_wrfda.read_obs_ascii` takes (`provider.read_obs_ascii(path, ...)`;
+  `provider.adopt(obs)` for built reports). It records each report's latitude/longitude and places it on a virtual
+  tile. Winds are earth-relative.
+- `provider.tile(field)` puts the barycentric column (H2a's `BarycentricInterpolator`) at every corner of the
+  report's 2x2 block, so WRFDA's bilinear step with `dx = dy = 0` returns the column word for word; `untile` is the
+  adjoint.
+- `HexWrfdaObsTerm(provider, obs, state, balance=..., ptop=...)` runs `innovations` (all types of
+  `innov_wrfda`, `check_max_iv` and the per-type QC included) and `FlatObsTerm` on the tile, as an `ObsTerm`.
+  Pressure comes from an `air_pressure` increment or a hydrostatic `balance` (`AnalysisToModel`); the density
+  increment is `da_transform_xtoxa`'s. Reports with no stencil (outside, or touching a limited-area boundary cell)
+  get `qc = -88`. Surface types need `surface_roughness_length` in the state, `satem` needs `landmask` and `ptop`;
+  `pseudo` is refused.
+
+Gates (`tests/test_hex_var_h2b.py`, synthetic, run everywhere): the dot test to 1e-13 over every type, and on a hex
+column copied from a WRF column the innovations, QC flags, errors and H'x are word-equal to the WRF route's.
+The tile costs `2 * nreports` columns per field (fine to a few 1e5 reports).
+
+### Hex 3D-Var: static B, DRPCG and `woof hex var` (H3)
+
+Hex 3D-Var is MPAS-JEDI 4.0.1's incremental 3D-Var (OOPS 1.13.0 `Variational`,
+`cost type: 3D-Var`, `algorithm: DRPCG`), with the H2a observation term.
+
+SABER's BUMP sources are under CeCILL-C, so the two BUMP readers below are the
+`bump` opt-in (`optional/bump`, `WOOF_ENABLE_BUMP=1` in a source checkout, in
+no wheel). Without it, `NicasB` refuses and hex 3D-Var uses `RdaB`.
+
+- `woof_bump.NicasCorrelation`: SABER's `BUMP_NICAS` central block, univariate, read
+  from BUMP's local NICAS file (`<prefix>_nicas_local_000001-000001.nc`, one task).
+  It applies the convolution, the horizontal and vertical interpolations and the
+  normalisation, with sums in the file's own order. Files written for several
+  tasks, several components or filter mode are refused.
+- `woof_bump.VerticalBalance`: `BUMP_VerticalBalance` (K, K^T, K^-1, K^-T) from BUMP's
+  local sampling and vertical-balance files. Only BUMP's default sampling
+  interpolation is ported: `si` with no averaging radius, which is the nearest C2
+  point.
+- `bmatrix.HexB`: the covariance interface (`variables`, `multiply`,
+  `inverse_multiply`), with two forms. `NicasB` is SABER's chain (NICAS inside
+  `StdDev` and, optionally, the vertical balance; outer blocks innermost first, as
+  the SABER YAML lists them), for MPAS-JEDI parity. `RdaB` wraps WOOF-RDA's
+  `MultiScaleMpasB` on the GPU (CuPy, float32), the production covariance; without
+  WOOF-RDA's fast engine and CuPy it refuses. In float32, B is symmetric only to
+  about 1e-7, so DRPCG with `RdaB` stops reducing the residual near there: give it
+  a gradient norm reduction of 1e-6 or more, not the parity lane's 1e-10. B^-1 is SABER's: GMRESR from zero,
+  10 iterations, tolerance 1e-3. It gives only the printed nonlinear Jb.
+- `woof.da.var.minimise.minimise_drpcg` and `gmresr`: OOPS's `DRPCGMinimizer`
+  (identity preconditioner, full re-orthogonalisation) and `GMRESR`. WRFDA's
+  conjugate gradient (`minimise_cg`) is unchanged.
+- `threedvar.HexThreeDVar`: the outer loops. Each computes the nonlinear Jo (and
+  Jb after the first), runs DRPCG on B and H^T R^-1 H about the current state,
+  carries OOPS's `gradJb` and quadratic Jb between loops, and updates the state
+  with MPAS-JEDI's `add_incr`.
+- `woof hex var CONFIG --out DIR [--mode exact] [--bundle DIR]`: runs it from a
+  YAML file (window, geometry, background, covariance, observations, outer loops;
+  the format is in `woof hex var --help`). It writes `analysis.nc`, the
+  background with the analysed MPAS fields rewritten, plus each loop's increment
+  in MPAS-JEDI's control form and `receipt.json` with every cost. `--bundle`
+  also writes an analysis bundle: form `init` from an init-file background,
+  `mpasout` otherwise (that bundle's copy takes `zgrid` from the geometry).
+
+No UFO filter runs yet: every observation with a value, an error and an H(x)
+enters Jo. The oracle lane is filter-free for the same reason.
+
+Gates (x1.2562, `tools/mpasjedi_oracle/dump_h3.sh`, `tests/test_hex_var_h3_bump.py`
+with `WOOF_ENABLE_BUMP=1`; `WOOF_MPASJEDI_H3_DATA` enables the parity tests;
+`tests/test_hex_var_h3.py` covers the rest without the opt-in). The 3D-Var lane is
+`3dvar_bumpcov` restricted to its Radiosonde, GnssroRefNCEP and SfcCorrected obs
+spaces, without filters, with 2 outer loops of 10 iterations, in exact mode.
+
+| Check | Mac (host backend) | Gate |
+|---|---|---|
+| B Dirac, `dirac_bumpcov` (22 Diracs on each of 5 variables) | 0 (bit for bit) | 1e-12 |
+| B Dirac with vertical balance (`[BUMP_VerticalBalance, StdDev]`, t and u) | 0 (bit for bit) | 1e-12 |
+| J0 (Jo per obs space, nobs 1461/20/53) | 2.8e-16 relative | 1e-12 |
+| quadratic J, every DRPCG iteration (10 + 10) | 1e-15 relative | 1e-10 |
+| nonlinear J and Jb, loop 2 and final | 8e-16 relative | 1e-10 |
+| increment of each outer loop | 2.1e-12 relative to its maximum | 1e-10 |
+| analysis (`theta`, `rho`, `qv`, `u`, `pressure_p`, `surface_pressure`, `uReconstruct*`) | 2.1e-15 | 1e-10 |
+
+In correct mode (the default) the same run differs only through H2a's corrected
+`SfcCorrected` (final J 7314.2993 against 7314.3007).
+
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
@@ -1488,6 +1576,7 @@ writer store binary32.
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.
-- Hex meshes: B, the minimiser, QC filters, bias correction, radiances and a
-  command (plan items H2b onwards); `woof.hex.var` holds the variable changes and
-  four UFO operators.
+- Hex meshes: UFO QC filters, bias correction, radiances, 4D-Var and the hybrid
+  (plan items H4 onwards); BUMP files written for several MPI tasks, NICAS's
+  multivariate strategies, and vertical-balance interpolations other than BUMP's
+  default nearest point.

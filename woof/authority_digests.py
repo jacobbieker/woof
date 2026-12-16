@@ -69,10 +69,8 @@ def _key(path: Path, status: os.stat_result) -> tuple:
 
 
 def _workers() -> int:
-    try:
-        count = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        count = os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    count = affinity_cpus()
     return max(1, min(32, count))
 
 

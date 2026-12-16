@@ -1266,8 +1266,18 @@ def preprocess_land_surface_soil(
     # woof/data/snow/snow-analysis.v1.json), before any scheme reconciles
     # SNOW/SNOWH: every forcing measured started the April pack at 1-43 % of
     # SNOTEL's snow water (woof/ingest/snow_analysis.py).
+    # Opt-in (WOOF_SNOW_COVER=ims): the IMS snow/no-snow correction first, so
+    # SNODAS replaces it where SNODAS covers (woof/ingest/snow_cover.py).
+    from woof.ingest.snow_cover import apply_snow_cover
+    fields, cover_receipt = apply_snow_cover(
+        fields, context=land_state, landmask=landmask, lake_mask=lake_mask)
     from woof.ingest.snow_analysis import apply_snow_analysis
     fields, snow_receipt = apply_snow_analysis(
+        fields, context=land_state, landmask=landmask, lake_mask=lake_mask)
+    # Observed sea ice (opt-in, $WOOF_SEA_ICE_ANALYSIS = osisaf | nsidc; woof/ingest/sea_ice_obs.py),
+    # before any scheme rounds or keeps the fraction.
+    from woof.ingest.sea_ice_obs import apply_observed_sea_ice
+    fields, sea_ice_receipt = apply_observed_sea_ice(
         fields, context=land_state, landmask=landmask, lake_mask=lake_mask)
     deep_receipt = None
     from woof.ingest.deep_soil_donor import has_deep_donor
@@ -1310,6 +1320,11 @@ def preprocess_land_surface_soil(
     if deep_receipt is not None:
         land_receipt = {**land_receipt, "deep_soil": deep_receipt}
     land_receipt = {**land_receipt, "snow": snow_receipt}
+    if cover_receipt.get("analysis") != "off":
+        land_receipt = {**land_receipt, "snow_cover": cover_receipt}
+    if sea_ice_receipt.get("analysis") != "off":
+        land_receipt = {**land_receipt, "sea_ice": {**sea_ice_receipt,
+                                                    "fraction_kept": bool(fractional_seaice)}}
     import dataclasses
     return dataclasses.replace(state, land_state=land_receipt)
 

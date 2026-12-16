@@ -1092,6 +1092,8 @@ def run_receipt(configs: Mapping[int, object]) -> dict:
     from woof.core import mac_native_libm, metal_cuda_libm
     native = mac_native_libm.receipt()
     cuda_libm = metal_cuda_libm.receipt()
+    from woof.ocean.seaice import thickness_prior_receipt
+    ice_thickness = thickness_prior_receipt()
     return {
         "schema": "gpuwm-correct-mode-run-v2",
         "default": PHYSICS_MODE_DEFAULT,
@@ -1102,6 +1104,8 @@ def run_receipt(configs: Mapping[int, object]) -> dict:
         **({"mac_native_libm": native} if native is not None else {}),
         # WOOF_METAL_CUDA_LIBM=1 only: CUDA's binary64 libm words in woof.ad's units on Metal
         **({"metal_cuda_libm": cuda_libm} if cuda_libm is not None else {}),
+        # WOOF_SEA_ICE_THICKNESS=hemisphere only: the hemisphere thickness prior on ocean ice
+        **({"sea_ice_thickness_prior": ice_thickness} if ice_thickness is not None else {}),
     }
 
 

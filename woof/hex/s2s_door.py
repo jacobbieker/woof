@@ -42,10 +42,8 @@ def write_json(path: Path, value: Any) -> None:
 
 
 def cores() -> int:
-    try:
-        available = len(os.sched_getaffinity(0))
-    except (AttributeError, OSError):
-        available = os.cpu_count() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    available = affinity_cpus()
     try:
         budget = int(os.environ.get("RAYON_NUM_THREADS", available))
     except ValueError:

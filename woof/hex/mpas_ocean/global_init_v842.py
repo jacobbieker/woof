@@ -669,20 +669,29 @@ def _profiles(geom: CellGeometry, analysis: Analysis, sampling: _Sampling, name:
 
 
 def build(geom: CellGeometry, bathymetry: Bathymetry, analysis: Analysis, *, options: InitOptions | None = None,
-          edges: dict | None = None) -> dict:
+          edges: dict | None = None, bottom_depth_observed=None) -> dict:
     """The initial state on ``geom``'s cells (every cell ocean; host NumPy, 0-based cells).
 
     Returns ``refBottomDepth``, ``bottomDepthObserved``, ``oceanFracObserved``, ``bottomDepth``,
     ``maxLevelCell`` (1-based levels), ``layerThickness``, ``restingThickness``, ``zMid``,
     ``temperature``, ``salinity`` (``(n, nl)``, 0 below ``maxLevelCell``), ``ssh``, and with
     ``edges`` (``cellsOnEdge`` 0-based ``(ne, 2)``, -1: none; ``angleEdge``) ``normalVelocity``
-    ``(ne, nl)``; plus ``report`` (counts and ranges)."""
+    ``(ne, nl)``; plus ``report`` (counts and ranges).
+
+    ``bottom_depth_observed`` (m per cell, positive down; NaN: no wet bathymetry) replaces the cell
+    means, e.g. depths with critical passages at their sills and rx0 smoothing
+    (:mod:`woof.hex.mpas_ocean.geography`); ``oceanFracObserved`` is still the bathymetry's."""
     options = options or InitOptions()
     options.check()
     ref = reference_levels(options.vertical_grid, options.n_levels, options.max_depth)
     nl = ref.shape[0]
     n = geom.n_cells
     obs, frac = bathymetry_cell_means(geom, bathymetry, block=options.bathymetry_block)
+    if bottom_depth_observed is not None:
+        given = np.asarray(bottom_depth_observed, np.float64).reshape(-1)
+        if given.shape != obs.shape:
+            raise ValueError(f"bottom_depth_observed has {given.size} cells, the mesh {obs.size}")
+        obs = given
     kmin = minimum_levels(ref, options.minimum_depth)
     bd0, mlc0 = model_topography(obs, ref, minimum_depth=options.minimum_depth)
     smoothed = 0
@@ -787,11 +796,15 @@ def scale_mesh(mesh: dict, factor: float) -> None:
 
 
 def build_init_file(*, mesh_path, bathymetry: Bathymetry, analysis: Analysis, out_path, start_time: str,
-                    options: InitOptions | None = None, sphere_radius: float | None = None) -> dict:
+                    options: InitOptions | None = None, sphere_radius: float | None = None,
+                    bottom_depth_observed=None, coupled_from=None) -> dict:
     """Read the (culled, ocean-only) MPAS mesh ``mesh_path``, :func:`build` the state, and write the
     MPAS-Ocean init file ``out_path`` (the mesh and ``input`` streams' fields, real(8), one ``Time``
     record at ``start_time``, 'YYYY-MM-DD_hh:mm:ss'). A unit-sphere mesh (an MPAS-A grid) is scaled to
     ``sphere_radius`` (default MPAS-A's 6371229 m); a mesh already on a sphere keeps its radius.
+    ``bottom_depth_observed`` as :func:`build`'s. ``coupled_from``: an earlier coupled init on the same
+    culled mesh (:func:`build_coupled_ocean`'s); its cell map and runoff map are carried into the new init
+    (:func:`carry_coupled_variables`), so a rebuild (another analysis or start) needs no culling again.
     Returns the build's report."""
     from . import init_v842, stream_io_v842
     options = options or InitOptions()
@@ -817,7 +830,8 @@ def build_init_file(*, mesh_path, bathymetry: Bathymetry, analysis: Analysis, ou
     coe = np.asarray(m["cellsOnEdge"])[:ne].astype(np.int64) - 1
     coe[(coe < 0) | (coe >= n)] = -1
     edges = {"cellsOnEdge": coe, "angleEdge": np.asarray(m["angleEdge"])[:ne]}
-    fields = build(geom, bathymetry, analysis, options=options, edges=edges)
+    fields = build(geom, bathymetry, analysis, options=options, edges=edges,
+                   bottom_depth_observed=bottom_depth_observed)
     m["bottomDepth"][:n] = fields["bottomDepth"]
     m["maxLevelCell"][:n] = fields["maxLevelCell"]
     m["refBottomDepth"][:] = fields["refBottomDepth"]
@@ -843,28 +857,84 @@ def build_init_file(*, mesh_path, bathymetry: Bathymetry, analysis: Analysis, ou
     report = dict(fields["report"])
     report["sphere_radius"] = float(geometry["mesh:sphere_radius"])
     report["out"] = str(out_path)
+    if coupled_from is not None:
+        report["coupled_from"] = carry_coupled_variables(coupled_from, out_path)
     return report
+
+
+def carry_coupled_variables(source, target) -> list[str]:
+    """Copy the coupled ocean's WOOF variables (the cell map, its atmosphere cell count, the runoff map) from
+    the init ``source`` into the init ``target`` built on the same culled mesh; refused when the two inits'
+    ``areaCell`` differ in any word or ``source`` carries no cell map. Returns the variables copied."""
+    from woof.hex.coupled import runoff_map
+    from woof.hex.coupled.hex_atmosphere import CELL_MAP_ATTRIBUTE, CELL_MAP_VARIABLE
+
+    from . import stream_io_v842
+    names = (CELL_MAP_VARIABLE, runoff_map.SOURCE_VARIABLE, runoff_map.TARGET_VARIABLE, runoff_map.AREA_VARIABLE)
+    _, attributes, listed, data, _ = stream_io_v842._load_model(source)
+    if CELL_MAP_VARIABLE not in data or CELL_MAP_ATTRIBUTE not in attributes:
+        _refuse("coupled_from", str(source), f"it carries no {CELL_MAP_VARIABLE} / {CELL_MAP_ATTRIBUTE}",
+                "a coupled init from build_coupled_ocean")
+    built, _, _ = stream_io_v842.read_mesh_file(target, ("areaCell",))
+    if not np.array_equal(np.asarray(data["areaCell"]).reshape(-1), np.asarray(built["areaCell"]).reshape(-1)):
+        _refuse("coupled_from", str(source), "its areaCell is not the new init's word for word (another mesh)",
+                "a coupled init on the same culled mesh")
+    variables = {name: (dims, data[name], attrs) for name, _, dims, attrs in listed if name in names}
+    stream_io_v842.append_variables(target, variables, {CELL_MAP_ATTRIBUTE: attributes[CELL_MAP_ATTRIBUTE]})
+    return sorted(variables)
 
 
 # ---------------------------------------------------------------- the coupled ocean (X1)
 
 
-def coupled_keep_mask(*, cells_on_cell, n_edges_on_cell, landmask, xice) -> np.ndarray:
+def coupled_keep_mask(*, cells_on_cell, n_edges_on_cell, landmask, xice, keep_sea_ice: bool = False) -> np.ndarray:
     """The atmosphere cells the coupled ocean takes (X1): the atmosphere's ice-free water (``landmask == 0``
     and ``xice == 0``: the coupled mode has no sea ice until X3) connected to its main body
     (:func:`ocean_cell_mask`, the ice counted as land). The ice goes out before the connectivity, so no kept
     cell is a pocket cut off by ice: such a cell would have no ocean neighbour, and v8.4.2's topography
     smoothing would leave it one level deep, which its advection refuses. Every other cell stays the
-    atmosphere's alone, its surface as before."""
+    atmosphere's alone, its surface as before.
+
+    ``keep_sea_ice`` (X3, opt-in: the coupled run carries the sea ice): the iced water is the ocean's too,
+    under the coupled sea ice (:mod:`woof.hex.coupled.seaice_start`); the mask is then the water connected to
+    the main body, ice or not."""
     iced = np.asarray(xice, dtype=np.float64).reshape(-1) != 0.0
+    if keep_sea_ice:
+        iced = np.zeros_like(iced)
     land = np.where(iced, 1, np.asarray(landmask).reshape(-1))
     keep = ocean_cell_mask(cells_on_cell=cells_on_cell, n_edges_on_cell=n_edges_on_cell, landmask=land)
     return np.asarray(keep, dtype=bool) & ~iced
 
 
+def runoff_variables(*, mesh: dict, cell_to_old, landmask, init_path, sphere_radius: float,
+                     grid_radius: float) -> dict:
+    """The coupled ocean's land-runoff map (:func:`woof.hex.coupled.runoff_map.variables`): each atmosphere land
+    cell to its nearest ocean cell, with the land cells' areas in the ocean's units, scaled as
+    :func:`build_init_file` scales the grid (:func:`scale_mesh`'s arithmetic on the same words), checked against
+    the built init's own ``areaCell`` word for word on the ocean cells."""
+    from woof.hex.coupled import runoff_map
+
+    from . import stream_io_v842
+    area = np.asarray(mesh["areaCell"], dtype=np.float64).reshape(-1)
+    if not grid_radius > 0.0:
+        raise ValueError(f"the atmosphere grid's sphere_radius is {grid_radius!r}: the runoff map cannot scale "
+                         "its land areas (the grid file must carry sphere_radius)")
+    if grid_radius < 1.0e3:
+        factor = sphere_radius / grid_radius
+        area = area * factor * factor
+    built, _, _ = stream_io_v842.read_mesh_file(init_path, ("areaCell",))
+    ocean_area = np.asarray(built["areaCell"], dtype=np.float64).reshape(-1)
+    cells = np.asarray(cell_to_old, dtype=np.int64).reshape(-1)
+    if not np.array_equal(area[cells], ocean_area[: cells.size]):
+        _refuse("atm_grid", "areaCell", "the land cells' areas could not be put in the ocean's units word for word "
+                "(the ocean's areaCell is not the grid's, scaled)", "the grid the ocean was culled from")
+    return runoff_map.variables(cells_on_cell=mesh["cellsOnCell"], n_edges_on_cell=mesh["nEdgesOnCell"],
+                                landmask=landmask, ocean_cells=cells, source_area=area)
+
+
 def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, analysis: Analysis,
                         start_time: str | None = None, options: InitOptions | None = None,
-                        name: str | None = None) -> dict:
+                        name: str | None = None, keep_sea_ice: bool = False) -> dict:
     """The ocean ``--ocean-mode mpas-ocean`` runs under the hex atmosphere: the atmosphere's mesh
     ``atm_grid`` culled to :func:`coupled_keep_mask` (from ``atm_init``'s ``landmask`` and ``xice``) by
     :mod:`.cull_v842` (MpasCellCuller.x word for word), then :func:`build_init_file` on it, then the cell
@@ -873,6 +943,7 @@ def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, 
     carries its own copy mapper. ``start_time`` defaults to the atmosphere init's ``xtime``. Writes
     ``<name>.ocean_mesh.nc``, ``<name>.ocean.init.nc`` and ``cellMapBackward.txt`` in ``out_dir``; returns
     the build's report with the paths and the cull's counts."""
+    from woof.hex.coupled import runoff_map
     from woof.hex.coupled.hex_atmosphere import CELL_MAP_ATTRIBUTE, CELL_MAP_VARIABLE
 
     from . import cull_v842, stream_io_v842
@@ -892,7 +963,7 @@ def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, 
     water = ocean_cell_mask(cells_on_cell=mesh["cellsOnCell"], n_edges_on_cell=mesh["nEdgesOnCell"],
                             landmask=landmask)
     keep = coupled_keep_mask(cells_on_cell=mesh["cellsOnCell"], n_edges_on_cell=mesh["nEdgesOnCell"],
-                             landmask=landmask, xice=xice)
+                             landmask=landmask, xice=xice, keep_sea_ice=keep_sea_ice)
     culled = cull_v842.cull_mesh(mesh, (~keep).astype(np.int32), attributes=attributes)
     mesh_path = out_dir / f"{name}.ocean_mesh.nc"
     init_path = out_dir / f"{name}.ocean.init.nc"
@@ -906,10 +977,15 @@ def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, 
     if shallow:
         _refuse("atm_init", str(atm_init), f"{shallow} ocean cells came out one level deep (v8.4.2's advection "
                 "refuses maxLevelCell = 1)", "a keep mask whose every cell has an ocean neighbour")
+    routing = runoff_variables(mesh=mesh, cell_to_old=culled.cell_to_old, landmask=landmask, init_path=init_path,
+                               sphere_radius=float(report["sphere_radius"]), grid_radius=float(
+                                   attributes.get("sphere_radius", 0.0) or 0.0))
     stream_io_v842.append_variables(init_path, {CELL_MAP_VARIABLE: (
         ("nCells",), culled.cell_to_old.astype(np.int32),
         {"long_name": "the atmosphere mesh's cell (0-based) under each ocean cell (cellMapBackward)",
-         "atmosphere_grid": Path(atm_grid).name})}, {CELL_MAP_ATTRIBUTE: np.int32(n_atm)})
+         "atmosphere_grid": Path(atm_grid).name}), **routing}, {CELL_MAP_ATTRIBUTE: np.int32(n_atm)})
+    report.update(runoff_sources=int(routing[runoff_map.SOURCE_VARIABLE][1].size) if routing else 0,
+                  runoff_targets=int(np.unique(routing[runoff_map.TARGET_VARIABLE][1]).size) if routing else 0)
     report.update(mesh=str(mesh_path), init=str(init_path), atmosphere_cells=n_atm,
                   ocean_cells=int(culled.cell_to_old.size), connected_water_cells=int(water.sum()),
                   dropped_for_sea_ice=int((water & ~keep).sum()), start_time=start_time)
@@ -943,6 +1019,8 @@ def main(argv=None) -> int:
     ap.add_argument("--ssh", choices=SSH_CHOICES, default="zero")
     ap.add_argument("--velocity", choices=VELOCITY_CHOICES, default="rest")
     ap.add_argument("--vertical-grid", default="60layerPHC")
+    ap.add_argument("--keep-sea-ice", action="store_true",
+                    help="keep the iced water in the ocean (X3: for a coupled run with sea ice)")
     a = ap.parse_args(argv)
     cache = _cache_dir(a.cache)
     bathy = Path(a.bathymetry) if a.bathymetry else cache / "etopo" / "etopo2022_60s_surface.npz"
@@ -955,7 +1033,7 @@ def main(argv=None) -> int:
         analysis = found[-1]
     report = build_coupled_ocean(atm_grid=a.atm_grid, atm_init=a.atm_init, out_dir=a.out_dir,
                                  bathymetry=load_bathymetry(bathy), analysis=load_analysis(analysis),
-                                 start_time=a.start_time, name=a.name,
+                                 start_time=a.start_time, name=a.name, keep_sea_ice=a.keep_sea_ice,
                                  options=InitOptions(vertical_grid=a.vertical_grid, ssh=a.ssh, velocity=a.velocity))
     print(json.dumps(report, indent=1, sort_keys=True, default=str))
     return 0

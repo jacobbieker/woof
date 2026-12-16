@@ -69,10 +69,133 @@ E3SM_BASE = {
     "config_implicit_bottom_drag_type": "constant", "config_calendar_type": "gregorian_noleap",
 }
 
+EARTH_RADIUS = 6371229.0
+#: the GM cases' common options: GM on, Redi off, the Earth's radius
+GM_BASE = {"config_use_GM": True, "config_use_Redi": False, "mesh:sphere_radius": EARTH_RADIUS}
+#: the Redi cases' common options (plan E2b): Redi on, the Earth's radius
+#: (ocn_GM_init's beta), and a mesh whose edgesOnCell agree with cellsOnEdge
+#: (``_cell_edges``: E3SM's Redi loops need it, :func:`_consistent_cell_edges`)
+REDI_BASE = {"config_use_Redi": True, "mesh:sphere_radius": EARTH_RADIUS, "_cell_edges": True}
+
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
     ("e3sm_split_defaults", "split_defaults", {}),
+    # plan E1: the equations of state, pressure gradients and drags E3SM adds
+    ("e3sm_wright_sshgrad_rayleigh", "split_defaults", {
+        "config_eos_type": "wright", "config_eos_wright_ref_pressure": 2.0e6,
+        "config_pressure_gradient_type": "ssh_gradient",
+        "config_implicit_bottom_drag_type": "constant_and_rayleigh", "config_Rayleigh_damping_coeff": 2.0e-4,
+        "config_Rayleigh_bottom_friction": True, "config_Rayleigh_bottom_damping_coeff": 3.0e-4,
+        "config_Rayleigh_damping_depth_variable": True, "config_thickness_drag_type": "harmonic-mean"}),
+    ("e3sm_linear_forced_loglaw", "split_defaults", {
+        "config_eos_type": "linear", "config_pressure_gradient_type": "constant_forced",
+        "config_zonal_ssh_grad": 1.5e-6, "config_meridional_ssh_grad": -2.5e-6,
+        "config_implicit_bottom_drag_type": "loglaw", "config_loglaw_bottom_roughness": 0.05,
+        "config_loglaw_layer_depth_max": 300.0, "config_loglaw_bottom_drag_min": 1.0e-3,
+        "config_loglaw_bottom_drag_max": 2.0e-2}),
+    ("e3sm_variable_drag", "split_defaults", {
+        "config_implicit_bottom_drag_type": "spatially-variable", "config_use_variable_drag": True}),
+    ("e3sm_mannings_vegetation", "split_defaults", {
+        "config_implicit_bottom_drag_type": "mannings", "config_use_variable_drag": True,
+        "config_use_vegetation_drag": True, "config_vegetation_drag_coefficient": 1.09,
+        "config_thickness_drag_type": "harmonic-mean"}),
+    ("e3sm_explicit_drag", "split_defaults", {
+        "config_bottom_drag_mode": "explicit", "config_explicit_bottom_drag_coeff": 2.5e-3}),
+    # plan E2a: the GM bolus velocity's closures and tapers, the submesoscale
+    # eddies, the mixed layer depth (a planar mesh with the Earth's radius,
+    # so the closures' beta is finite)
+    ("e3sm_gm_constant_ramp", "split_defaults", {
+        **GM_BASE, "config_GM_closure": "constant", "config_GM_constant_kappa": 900.0,
+        "config_GM_horizontal_taper": "ramp", "config_GM_horizontal_ramp_min": 15000.0,
+        "config_GM_horizontal_ramp_max": 25000.0, "config_Redi_closure": "equalGM"}),
+    ("e3sm_gm_n2_rossby", "split_defaults", {
+        **GM_BASE, "config_GM_closure": "N2_dependent", "config_GM_horizontal_taper": "RossbyRadius",
+        "config_GM_minBclModeSpeed_method": "computed", "config_Redi_horizontal_taper": "RossbyRadius",
+        "config_Redi_closure": "constant"}),
+    ("e3sm_gm_visbeck", "split_defaults", {
+        **GM_BASE, "config_GM_closure": "Visbeck", "config_GM_horizontal_taper": "none",
+        "config_GM_Visbeck_max_depth": 150.0}),
+    ("e3sm_gm_eden_greatbatch_submeso", "split_defaults", {
+        **GM_BASE, "config_GM_closure": "EdenGreatbatch", "config_submesoscale_enable": True,
+        "config_eddyMLD_use_old": False, "config_eddyMLD_reference_depth": 15.0}),
+    ("e3sm_submeso", "split_defaults", {
+        "config_submesoscale_enable": True, "config_submesoscale_tau": 86400.0,
+        "config_eddyMLD_reference_pressure": 2.0e5, "config_eddyMLD_dens_threshold": 1.0}),
+    # plan E2b: Redi (its slopes and k33, the three horizontal terms, the
+    # quasi-monotone limiter, the vertical diffusivity)
+    ("e3sm_redi_constant_ramp", "split_defaults", {**REDI_BASE}),
+    ("e3sm_redi_limiter", "split_defaults", {
+        **REDI_BASE, "config_Redi_constant_kappa": 2.0e6, "config_Redi_horizontal_taper": "none",
+        "config_Redi_min_layers_diag_terms": 3, "config_Redi_maximum_slope": 0.05,
+        "config_Redi_quasi_monotone_safety_factor": 0.8}),
+    ("e3sm_redi_untapered_floor", "split_defaults", {
+        **REDI_BASE, "config_Redi_constant_kappa": 2.0e6, "config_Redi_horizontal_taper": "none",
+        "config_Redi_use_quasi_monotone_limiter": False, "config_Redi_use_slope_taper": False,
+        "config_Redi_use_surface_taper": False, "config_Redi_limit_term1": False, "config_disable_redi_k33": True,
+        "config_Redi_min_layers_diag_terms": 4}),
+    ("e3sm_gm_redi_equal_gm", "split_defaults", {
+        **REDI_BASE, "config_use_GM": True, "config_GM_closure": "constant", "config_GM_constant_kappa": 1.5e5,
+        "config_GM_horizontal_taper": "ramp", "config_GM_horizontal_ramp_min": 12000.0,
+        "config_GM_horizontal_ramp_max": 22000.0, "config_Redi_closure": "equalGM",
+        "config_Redi_horizontal_ramp_min": 15000.0, "config_Redi_horizontal_ramp_max": 25000.0}),
+    ("e3sm_gm_redi_rossby", "split_defaults", {
+        **REDI_BASE, "config_use_GM": True, "config_GM_closure": "N2_dependent",
+        "config_GM_horizontal_taper": "RossbyRadius", "config_Redi_horizontal_taper": "RossbyRadius",
+        "config_Redi_closure": "constant", "config_Redi_constant_kappa": 5.0e5,
+        "config_eddyMLD_use_old": False, "config_eddyMLD_reference_depth": 15.0}),
 )
+
+
+def _physical_inputs(case: dict, config: dict) -> None:
+    """Values in their physical ranges for the E1 drags' cell fields (the
+    package-on fields are drawn in [-1, 1] otherwise): a drag coefficient,
+    or Manning's n with the vegetation's height, diameter and density (some
+    vegetated cells with a zero product, which the routine unmasks).  A
+    stream of its own, so no other input moves."""
+    pools = case["pools"]
+    f = pools["forcing"]
+    n = case["dims"]["nCells"] + 1
+    rs = np.random.RandomState(case["seed"] + 23)
+    kind = str(config.get("config_implicit_bottom_drag_type", "")).strip()
+    if config.get("config_use_variable_drag"):
+        lo, hi = (0.02, 0.035) if kind == "mannings" else (1.0e-3, 5.0e-3)
+        f["bottomDrag"] = lo + (hi - lo) * rs.random_sample(n)
+    if config.get("config_use_vegetation_drag"):
+        f["vegetationMask"] = rs.randint(0, 2, n).astype(np.int32)
+        f["vegetationHeight"] = 0.2 + 2.8 * rs.random_sample(n)
+        f["vegetationDiameter"] = 0.002 + 0.02 * rs.random_sample(n)
+        f["vegetationDensity"] = 50.0 + 950.0 * rs.random_sample(n)
+        f["vegetationDensity"][::5] = 0.0
+        f["vegetationManning"] = rs.random_sample(n)
+
+
+def _consistent_cell_edges(case: dict) -> None:
+    """Each cell's edges are the edges it is on (cellsOnEdge's order, at
+    most maxEdges), its neighbours the edges' other cells (the missing cell
+    across a land edge); a new vertex slot gets a drawn vertex. The random
+    mesh's edgesOnCell are drawn apart from cellsOnEdge, which E3SM's Redi
+    loops cannot run on (:func:`woof.hex.mpas_ocean_e3sm.redi.check_mesh`).
+    A stream of its own, so no other input moves."""
+    m, d = case["pools"]["mesh"], case["dims"]
+    nc, ne, nv = d["nCells"], d["nEdges"], d["nVertices"]
+    rs = np.random.RandomState(case["seed"] + 31)
+    cells_on_edge = np.asarray(m["cellsOnEdge"])
+    n_edges, edges, neighbours = m["nEdgesOnCell"], m["edgesOnCell"], m["cellsOnCell"]
+    vertices = m["verticesOnCell"]
+    me = edges.shape[1]
+    for c in range(nc):
+        mine = [e for e in range(ne) if c + 1 in cells_on_edge[e]][:me]
+        old = int(n_edges[c])
+        n_edges[c] = len(mine)
+        edges[c] = ne + 1
+        neighbours[c] = nc + 1
+        for i, e in enumerate(mine):
+            c1, c2 = (int(x) for x in cells_on_edge[e])
+            edges[c, i] = e + 1
+            neighbours[c, i] = c2 if c1 == c + 1 else c1
+        if len(mine) > old:
+            vertices[c, old:len(mine)] = rs.randint(1, nv + 1, len(mine) - old)
+        vertices[c, len(mine):] = nv + 1
 
 
 def _btr_dt(dt: float, n_btr: int) -> str:
@@ -101,8 +224,11 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
     dt = case["dt"]
     config["config_dt"] = _btr_dt(dt, 1)
     config["config_btr_dt"] = _btr_dt(dt, int(v842cfg["nBtrSubcycles"]))
-    config.update(overrides)
+    config.update({k: v for k, v in overrides.items() if not k.startswith("_")})
+    if overrides.get("_cell_edges"):
+        _consistent_cell_edges(case)
     _e3sm_mesh(case, config)
+    _physical_inputs(case, config)
     # the v8.4.2 case's own options ride along; no E3SM routine reads them
     case["config"] = {**{k: v for k, v in v842cfg.items() if k not in types}, **config}
     case["v842_case"] = v842_name
@@ -472,7 +598,7 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
     def uniform(lo, hi, shp):
         return lo + (hi - lo) * rs.random_sample(shp)
 
-    radius = 6371229.0
+    radius = EARTH_RADIUS
     for where, n in (("Cell", nc), ("Edge", ne), ("Vertex", nv)):
         lat = m["latCell"] if where == "Cell" else uniform(-1.4, 1.4, n + 1)
         lon = m["lonCell"] if where == "Cell" else uniform(0.0, 6.28, n + 1)
@@ -489,7 +615,8 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
     m["localVerticalUnitVectors"] = uniform(-1.0, 1.0, (nc + 1, 3))
     m["cellTangentPlane"] = uniform(-1.0, 1.0, (nc + 1, 2, 3))
     # case["config"] is still the v8.4.2 case's here (make_case merges after)
-    config["mesh:sphere_radius"] = radius if case["config"].get("mesh:on_a_sphere") else 0.0
+    # (a planar case may name a radius: the GM closures' beta divides by it)
+    config.setdefault("mesh:sphere_radius", radius if case["config"].get("mesh:on_a_sphere") else 0.0)
 
     # E3SM's own diagnostics: absent with their packages off; the ones the
     # step reads before it writes them get a state's values, the rest prior
@@ -502,6 +629,8 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
             value = np.zeros(_stream.shape(case, fshape), real)  # no wetting and drying
         elif name == "indMLD":
             value = np.ones(_stream.shape(case, fshape), np.int32)
+        elif name == "gmKappaScaling":
+            value = np.ones(_stream.shape(case, fshape), real)  # Registry's default_value, 1.0
         elif kind == INT:
             value = rs.randint(0, 2, _stream.shape(case, fshape)).astype(np.int32)
         elif fshape == ():

@@ -8,7 +8,8 @@ radiances (``woof_dump_rad``):
 - ``WOOF_WRFDA481_FGAT_RAD_DIR``: VarBC off;
 - ``WOOF_WRFDA481_FGAT_RADBC_DIR``: VarBC on from a cold ``VARBC.in``;
 - ``WOOF_WRFDA481_4DVAR_RAD_DIR``: ``run_4dvar.sh l1`` with ``SEVIRI`` (and VarBC), the
-  4D-Var lane (:func:`test_4dvar_l1_with_radiances_against_wrfda`, CUDA);
+  4D-Var lane (:func:`test_4dvar_l1_with_radiances_against_wrfda`; CUDA, the host, or a
+  Metal Mac's host-backend child: ``WOOF_TEST_VAR4D_BACKEND``, 4D.6.R-d);
 - ``WOOF_WRFDA481_4DVAR_RAD_JCDFI_DIR``: the same with ``NL_SET=perturbation.jcdfi_use=.true.``
   (4D.6.R-b, :func:`test_4dvar_l1_radiances_with_jcdfi_against_wrfda`).
 - ``WOOF_WRFDA481_4DVAR_RAD_X2_DIR``: the same with ``MAX_EXT_ITS=2`` on a build that
@@ -263,6 +264,32 @@ def test_increments_against_wrfvar_output(name):
 
 
 @pytest.mark.parametrize("name", VARBC_LANES)
+def test_oracle_tier_is_the_reference_words(name):
+    """FGAT radiances with VarBC on the ``oracle`` tier (the device's binary64: CUDA, or Metal's
+    soft binary64, 4D.6.R-d) give the reference tier's words: every ``minimize_cg`` line, each
+    analysis field and the VarBC coefficients."""
+    from woof import backend
+    from woof.da.var.analysis import analyse
+
+    if backend.active() not in ("cuda", "mlx"):
+        pytest.skip("the oracle tier runs on a CUDA or Metal device")
+    d = _lane(name)
+    r0, lines0, vb0 = analysis(name)
+    vb = sv.varbc_from_lane(d)
+    lines = []
+    r = analyse(d / "be.dat", [d / f"ob0{n}.ascii" for n in range(1, 8)], d / "fg",
+                fgat=[d / f"fg0{n}" for n in range(1, 8)], time_window=WINDOW, write=lines.append,
+                radiances=sv.records(d), crtm=sv.ReplayCRTM(_dump(d)), radiance_qc=sv.qc_settings(d), varbc=vb,
+                report_fit=False, tier="oracle")
+    assert [ln for ln in lines if _CG.match(ln)] == [ln for ln in lines0 if _CG.match(ln)]
+    assert r.radiance["used"] == r0.radiance["used"]
+    for v, a in r0.wrf.items():
+        assert np.array_equal(_bytes(r.wrf[v]), _bytes(a)), v
+    for c0, c in zip(vb0.instruments[sv.SENSOR].channels, vb.instruments[sv.SENSOR].channels):
+        assert np.array_equal(c.param.view(np.uint64), c0.param.view(np.uint64)), c.channel
+
+
+@pytest.mark.parametrize("name", VARBC_LANES)
 def test_varbc_final_coefficients_are_wrfdas(name):
     from woof.da.var import varbc as vbc
 
@@ -284,14 +311,26 @@ def test_varbc_final_coefficients_are_wrfdas(name):
     assert worst <= 5e-4 + 1e-9   # VARBC.out's f8.3 (da_varbc_update)
 
 
+def _l1_backend() -> str:
+    """The backend the L1 lane's child runs on, from ``WOOF_TEST_VAR4D_BACKEND``: ``cuda``, the
+    ``host``, or ``mlx`` (a Metal Mac: the binary64 window runs in a host-backend child, as
+    ``woof var --4dvar`` reruns itself there, plan 4D.6.M4 step 1 and 4D.6.R-d).  Skips otherwise."""
+    backend = os.environ.get("WOOF_TEST_VAR4D_BACKEND")
+    if backend not in ("cuda", "host", "mlx"):
+        pytest.skip("the L1 lane's window runs on CUDA, the host or a Metal Mac's host child "
+                    "(WOOF_TEST_VAR4D_BACKEND=cuda|host|mlx)")
+    return "host" if backend == "mlx" else backend
+
+
 @pytest.mark.parametrize("version", ["4.8.1", "4.7.1"])
 def test_4dvar_l1_with_radiances_against_wrfda(tmp_path, version):
     """4D-Var with the scene's radiances on lane L1 (``run_4dvar.sh l1`` with ``SEVIRI``,
-    ``WOOF_WRFDA481_4DVAR_RAD_DIR``, woof's window at ``wrf_481``), through tests/_var4d_l1.py on CUDA: P3a's window as
+    ``WOOF_WRFDA481_4DVAR_RAD_DIR``, woof's window at ``wrf_481``), through tests/_var4d_l1.py: P3a's window as
     the TL/AD model, each slot's radiances through ``H'`` at its own slot (``M'`` then
     ``H'``) and the adjoint back.  WRFDA's ``H(x_b)`` and K-matrix are about WRFPLUS's
     trajectory and replayed, woof's trajectory is its own window's, so this is
-    tolerance-level as the L1 gate is (tests/test_var_outer4d.py's ``L1_*``)."""
+    tolerance-level as the L1 gate is (tests/test_var_outer4d.py's ``L1_*``).  On a Metal Mac
+    (``WOOF_TEST_VAR4D_BACKEND=mlx``) the lane runs in a host-backend child (:func:`_l1_backend`)."""
     import json
     import subprocess
     import sys
@@ -300,14 +339,13 @@ def test_4dvar_l1_with_radiances_against_wrfda(tmp_path, version):
     d = os.environ.get(key)
     if not d:
         pytest.skip(f"{key} is not set")
-    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
-        pytest.skip("the L1 lane's window runs on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
+    backend = _l1_backend()
     from test_var_outer4d import L1_INC_CORR, L1_J0_RTOL, L1_JF_RTOL, L1_ITER_SLACK, ROOT, STRICT
 
     d = Path(d)
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION="wrf_" + version.replace(".", ""), **STRICT)
+    env = dict(os.environ, WOOF_BACKEND=backend, PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION="wrf_" + version.replace(".", ""), **STRICT)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path), "1"],
-                          capture_output=True, text=True, env=env, timeout=7200)
+                          capture_output=True, text=True, env=env, timeout=6 * 3600)
     assert done.returncode == 0, done.stderr[-4000:]
     out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
     w, f = out["woof_cg"], out["wrfda_cg"]
@@ -347,18 +385,17 @@ def test_4dvar_l1_radiances_with_jcdfi_against_wrfda(tmp_path, version):
     d = os.environ.get(key)
     if not d:
         pytest.skip(f"{key} is not set")
-    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
-        pytest.skip("the L1 lane's window runs on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
+    backend = _l1_backend()
     from test_var_outer4d import (L1_INC_CORR, L1_ITER_SLACK, L1_J0_RTOL, L1_JC_RTOL, L1_JF_RTOL, ROOT,
                                   STRICT)
 
     d = Path(d)
     assert re.search(r"jcdfi_use\s*=\s*\.true\.", (d / "namelist.input").read_text(), re.I), \
         f"{d} is not a jcdfi_use run"
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT),
+    env = dict(os.environ, WOOF_BACKEND=backend, PYTHONPATH=str(ROOT),
                WOOF_VAR4D_GENERATION="wrf_" + version.replace(".", ""), WOOF_L1_JCDFI="use", **STRICT)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path), "1"],
-                          capture_output=True, text=True, env=env, timeout=7200)
+                          capture_output=True, text=True, env=env, timeout=6 * 3600)
     assert done.returncode == 0, done.stderr[-4000:]
     out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
     w, f = out["woof_cg"], out["wrfda_cg"]
@@ -406,17 +443,16 @@ def test_4dvar_l1_radiances_two_outer_loops_against_wrfda(tmp_path, version):
     d = os.environ.get(key)
     if not d:
         pytest.skip(f"{key} is not set")
-    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") != "cuda":
-        pytest.skip("the L1 lane's window runs on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
+    backend = _l1_backend()
     from test_var_outer4d import L1_INC_CORR, L1_J0_RTOL, L1_JF_RTOL, L1_ITER_SLACK, ROOT, STRICT
 
     d = Path(d)
     for n in ("woof_iv_02.bin", "VARBC.out_01", "VARBC.out", "wrfvar_output_01"):
         assert (d / n).is_file(), f"{d}: no {n} (MAX_EXT_ITS=2 on a build that dumps every loop)"
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT),
+    env = dict(os.environ, WOOF_BACKEND=backend, PYTHONPATH=str(ROOT),
                WOOF_VAR4D_GENERATION="wrf_" + version.replace(".", ""), **STRICT)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path), "2"],
-                          capture_output=True, text=True, env=env, timeout=7200)
+                          capture_output=True, text=True, env=env, timeout=6 * 3600)
     assert done.returncode == 0, done.stderr[-4000:]
     out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
     assert out["radiance_used"] and out["dot"]["rel"] < 1e-10
@@ -454,3 +490,9 @@ def test_4dvar_l1_radiances_two_outer_loops_against_wrfda(tmp_path, version):
             assert fields[k]["corr"] > L1_INC_CORR, (name, k, fields[k])
             assert abs(fields[k]["rms_ratio"] - 1.0) < 0.01, (name, k, fields[k])
     assert max(worst) <= L1_VARBC_ATOL, worst
+
+
+def _bytes(a) -> np.ndarray:
+    """An array's bytes on the host (a device array is copied back)."""
+    a = a.get() if hasattr(a, "get") and not isinstance(a, np.ndarray) else a
+    return np.ascontiguousarray(a).view(np.uint8)

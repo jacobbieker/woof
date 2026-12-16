@@ -98,8 +98,9 @@ def extract_mpas_step_fluxes(
     weighted by any fraction: ``Faxa_swnet`` (``gsw``, the absorbed shortwave), ``Faxa_lwdn`` (``glw``),
     ``Faox_lwup`` (``-(sfc_emiss * SIGMA * skintemp^4 + (1 - sfc_emiss) * glw)``, the emitted and reflected
     longwave, so ``Faxa_lwdn + Faox_lwup`` is the net longwave above), ``Faox_sen`` (``-hfx``),
-    ``Faox_lat`` (``-lh``), ``Faox_evap`` (``-qfx``), ``Faxa_rainc`` (``raincv``), ``Faxa_rainl``
-    (``rainncv``), ``Faox_taux``/``Faox_tauy`` (the stress above) and the states ``Sa_pslv`` (``psfc``),
+    ``Faox_lat`` (``-lh``), ``Faox_evap`` (``-qfx``), ``Faxa_snowc``/``Faxa_snowl`` (``sr`` times
+    ``raincv``/``rainncv``, the frozen fraction as Noah takes it; 0 without ``sr``), ``Faxa_rainc``/``Faxa_rainl``
+    (``raincv``/``rainncv`` less the snow), ``Faox_taux``/``Faox_tauy`` (the stress above) and the states ``Sa_pslv`` (``psfc``),
     ``Sa_tbot`` (``t2m``), ``Sa_u``/``Sa_v`` (the lowest-level wind) and ``Sa_dens`` (the air density
     above), each times the step."""
     dt = float(dt)
@@ -160,12 +161,20 @@ def extract_mpas_step_fluxes(
         zero = xp.zeros_like(t2m)
         # products, not a power: IEEE multiplication is the same word on every backend, a pow may not be
         tsk2 = tsk * tsk
+        rainc = zero + (xp.maximum(flat(dp["raincv"]), 0.0) if dp.get("raincv") is not None else 0.0)
+        rainl = zero + (xp.maximum(flat(dp["rainncv"]), 0.0) if dp.get("rainncv") is not None else 0.0)
+        # the frozen part as the atmosphere's own land surface takes it (Noah: sr, the microphysics' frozen
+        # fraction, of all the step's precipitation); without sr all of it is rain
+        if dp.get("sr") is not None:
+            sr = xp.clip(flat(dp["sr"]), 0.0, 1.0)
+            snowc, snowl = rainc * sr, rainl * sr
+        else:
+            snowc, snowl = zero, zero
         parts = {"e3sm": {
             "Faxa_swnet": q_sw * dt, "Faxa_lwdn": glw * dt,
             "Faox_lwup": -(emiss * SIGMA * (tsk2 * tsk2) + (1.0 - emiss) * glw) * dt,
             "Faox_sen": -hfx * dt, "Faox_lat": -lh * dt, "Faox_evap": -evap * dt,
-            "Faxa_rainc": zero + (xp.maximum(flat(dp["raincv"]), 0.0) if dp.get("raincv") is not None else 0.0),
-            "Faxa_rainl": zero + (xp.maximum(flat(dp["rainncv"]), 0.0) if dp.get("rainncv") is not None else 0.0),
+            "Faxa_rainc": rainc - snowc, "Faxa_rainl": rainl - snowl, "Faxa_snowc": snowc, "Faxa_snowl": snowl,
             "Faox_taux": taux * dt, "Faox_tauy": tauy * dt,
             "Sa_pslv": p_sfc * dt, "Sa_tbot": t2m * dt, "Sa_u": u_a * dt, "Sa_v": v_a * dt, "Sa_dens": rho_a * dt,
         }}

@@ -7539,7 +7539,8 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
                              "pip install 'gpuwm-hex[ocean]' in an environment of its own (ArWen Global's ocean cannot share an environment with recast-woof); "
                              "or mpas-ocean (experimental: MPAS-Ocean v8.4.2 on the atmosphere's own mesh through "
                              "E3SM v3.2.0's coupler, the atmosphere's own surface fluxes, every "
-                             "--coupled-ocean-seconds (default 1800); MPAS-physics route; no sea ice)")
+                             "--coupled-ocean-seconds (default 1800); MPAS-physics route; sea ice with "
+                             "--mpas-ocean-sea-ice)")
     parser.add_argument("--mpas-ocean-init", type=Path, default=None, metavar="FILE",
                         help="--ocean-mode mpas-ocean: the ocean's start, an MPAS-Ocean input file on the "
                              "atmosphere's mesh (woof.hex.coupled.aquaplanet_ocean writes an all-ocean one)")
@@ -7547,6 +7548,19 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
                         help="--ocean-mode mpas-ocean: an MPAS-Ocean v8.4.2 namelist (default: the Registry's "
                              "defaults, config_dt 00:10:00, config_btr_dt 00:01:00; the bulk forcing and the "
                              "Jerlov shortwave are always on; the run's --physics-mode is the ocean's)")
+    parser.add_argument("--mpas-ocean-sea-ice", choices=("none", "mpas-seaice"), default=None,
+                        help="--ocean-mode mpas-ocean (experimental): couple MPAS-Seaice v8.4.2 under E3SM's cap on "
+                             "the ocean's mesh, started from the atmosphere's xice (default none: no sea ice, "
+                             "an iced start is refused); needs WOOF_GLIBC239_LIBM64=1 for its delta-Eddington "
+                             "shortwave")
+    parser.add_argument("--mpas-ocean-sea-ice-dt", type=float, default=None, metavar="S",
+                        help="--mpas-ocean-sea-ice: the sea ice's step (default the coupling window; must divide it)")
+    parser.add_argument("--mpas-ocean-sea-ice-obs", choices=("off", "osisaf", "nsidc"), default=None,
+                        help="--mpas-ocean-sea-ice (experimental, opt-in): start the coupled sea ice from an observed "
+                             "analysis (OSI SAF OSI-401 or NOAA/NSIDC; woof.ingest.sea_ice_obs) at the ocean's start "
+                             "time: its fraction where it covers an ocean cell, also written to the atmosphere's "
+                             "xice there, the thickness the start's icedepth where positive, else 1.0 m north / "
+                             "0.5 m south (default off: the atmosphere's xice)")
     parser.add_argument("--coupled-ocean-grid", type=Path, default=None, metavar="GRID.npz",
                         help="--ocean-mode coupled: the ocean grid (woof global ocean build-grid --kind tripolar_025)")
     parser.add_argument("--coupled-ocean-init", type=Path, default=None, metavar="INIT.npz",

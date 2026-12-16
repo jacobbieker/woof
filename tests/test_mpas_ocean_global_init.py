@@ -490,6 +490,30 @@ def test_coupled_ocean_culls_land_lakes_and_ice_and_carries_its_cell_map(mesh, t
     gi.build_init_file(mesh_path=mesh_path, bathymetry=_bathymetry(), analysis=_analysis(), out_path=plain,
                        start_time="2022-09-24_00:00:00", options=gi.InitOptions(bathymetry_block=1))
     assert ha.mapper_from_init(plain, keep.shape[0]).identity
+    # the land's runoff map (X3-b): every land cell to an ocean cell, its area the ocean's units
+    from woof.hex.coupled import runoff_map
+    src, tgt, area = runoff_map.read(report["init"])
+    np.testing.assert_array_equal(src, np.flatnonzero(land == 1))
+    assert report["runoff_sources"] == src.size and tgt.min() >= 0 and tgt.max() < keep.sum()
+    ocean_area = np.asarray(sio.read_mesh_file(report["init"], ("areaCell",))[0]["areaCell"]).reshape(-1)
+    assert area.min() > 0.0 and 0.1 < area.mean() / ocean_area.mean() < 10.0
+    assert runoff_map.read(plain) is None
+    # a rebuild on the culled mesh (another start) carries the cell map and runoff map from the first init
+    rebuilt = tmp_path / "rebuilt.nc"
+    rep = gi.build_init_file(mesh_path=report["mesh"], bathymetry=_bathymetry(), analysis=_analysis(),
+                             out_path=rebuilt, start_time="2022-09-25_00:00:00",
+                             options=gi.InitOptions(bathymetry_block=1), coupled_from=report["init"])
+    assert rep["coupled_from"] == sorted((ha.CELL_MAP_VARIABLE, runoff_map.SOURCE_VARIABLE,
+                                          runoff_map.TARGET_VARIABLE, runoff_map.AREA_VARIABLE))
+    np.testing.assert_array_equal(ha.mapper_from_init(rebuilt, keep.shape[0]).ocean_cells, np.flatnonzero(keep))
+    for got, want in zip(runoff_map.read(rebuilt), (src, tgt, area)):
+        np.testing.assert_array_equal(got, want)
+    with pytest.raises(gi.ConfigurationRefusal, match="no woofAtmosphereCell"):
+        gi.build_init_file(mesh_path=report["mesh"], bathymetry=_bathymetry(), analysis=_analysis(),
+                           out_path=tmp_path / "x.nc", start_time="2022-09-24_00:00:00",
+                           options=gi.InitOptions(bathymetry_block=1), coupled_from=plain)
+    with pytest.raises(gi.ConfigurationRefusal, match="areaCell"):
+        gi.carry_coupled_variables(report["init"], plain)
 
 
 def test_coupled_keep_mask_drops_water_cut_off_by_ice(mesh):
@@ -702,3 +726,19 @@ def test_ian_init_takes_the_hybrid_ocean_window(ian_init):
     assert 270.0 < sst.min() and sst.max() < 308.0
     v = cp.asnumpy(pools["state"]["normalVelocity"])[:int(host["mesh"]["nEdges"])]  # less the garbage edge
     assert np.isfinite(v).all() and np.abs(v).max() < 3.0
+
+
+def test_fetch_tool_rebuilds_a_cached_analysis_that_lacks_velocity(tmp_path):
+    """``--velocity`` must not be satisfied by a cached at-rest npz (the tool once returned it
+    unchanged, so an analysis start silently came out at rest)."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "fetch_mpas_ocean_init_data", Path(__file__).resolve().parents[1] / "tools" / "fetch_mpas_ocean_init_data.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    rest, wet = tmp_path / "rest.npz", tmp_path / "wet.npz"
+    np.savez(rest, temperature=np.zeros(1))
+    np.savez(wet, temperature=np.zeros(1), u=np.zeros(1), v=np.zeros(1))
+    assert not tool._cached_analysis(tmp_path / "absent.npz", False)
+    assert tool._cached_analysis(rest, False) and not tool._cached_analysis(rest, True)
+    assert tool._cached_analysis(wet, False) and tool._cached_analysis(wet, True)

@@ -57,6 +57,7 @@ specifics here.
   - [Observation referees for MPAS-layout history](#observation-referees-for-mpas-layout-history)
   - [Irradiance verification against NREL NSRDB](#irradiance-verification-against-nrel-nsrdb)
   - [Satellite precipitation verification: CMORPH CDR](#satellite-precipitation-verification-cmorph-cdr)
+  - [Snow and ice verification harness](#snow-and-ice-verification-harness)
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
@@ -70,6 +71,7 @@ specifics here.
   - [GFS lake and snow choices on a downloaded run](#gfs-lake-and-snow-choices-on-a-downloaded-run)
   - [Applied tooling](#applied-tooling)
   - [PV power conversion (opt-in, non-WRF)](#pv-power-conversion-opt-in-non-wrf)
+  - [Precipitation-type algorithms and the Cobb snow ratio (opt-in)](#precipitation-type-algorithms-and-the-cobb-snow-ratio-opt-in)
   - [Per-level interval-mean wind (opt-in, non-WRF)](#per-level-interval-mean-wind-opt-in-non-wrf)
   - [ERA5-style names in the Icechunk store](#era5-style-names-in-the-icechunk-store)
   - [A run's full config is stored in its Icechunk store](#a-runs-full-config-is-stored-in-its-icechunk-store)
@@ -147,7 +149,16 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   region with a top-level `region` key (`woof_rda.regions`): `conus`
   (the default, so upstream's recipes keep upstream's guard and refusal
   words), `europe`, `southern_africa`, or a mapping with its own box,
-  radar network (`nexrad` or none) and engines. A region without radar
+  radar network (`nexrad` or none) and engines. The built-in `nexrad`
+  region runs the fast engine at every Level II WSR-88D, the lower 48
+  and Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa:
+  `woof rda run --engine fast --background gfs|ifs|ifs-0p1` (init and
+  boundaries from `woof hex regional --source ...`) takes
+  `fast_nexrad_2026-12-15.yaml` (spherical locator), and HRRR stays
+  the fast default. `woof rda build-obs --mesh-receipt R` dealiases
+  against the init's winds instead of HRRR (the VAD stays the fallback)
+  and, off the IEM ASOS states, reads surface stations from WIS2, else
+  GDAS PrepBUFR (`--surface-source`). A region without radar
   runs the 4dvar engine only, and outside CONUS it needs a non-HRRR
   background; the cycle receipt records the region. Any other area
   runs without a recipe of its own: `woof rda run --engine 4dvar --area
@@ -249,7 +260,31 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   before (so with both builders' files in one directory they take
   PrepBUFR's; keep one builder per directory there). Upstream's recipes
   still refuse `include_raob`/`include_acars`, and no CONUS recipe
-  reads either builder's new files. The mesh receipt
+  reads either builder's new files.
+  Radar outside the United States comes from 2-D composites:
+  `woof rda build-composite --t0 ... --area ... [--source auto|opera|norway|uk]`
+  writes `composite_dbz_<source>_<t0>.npz` (5-minute slots, a lat/lon
+  grid, dBZ, no-echo and coverage masks) from `bkr/precipradar`: the
+  OPERA maximum-reflectivity composite (2025-01 to 2026-11-11; its store
+  merges nodata and undetect, so no echo is rebuilt from a 24 h
+  footprint), the MET Norway Nordic composite and the Met Office UK
+  rain-rate composite (as dBZ through Z = 200 R^1.6, 2 dBZ extra error).
+  FMI and Sweden are refused by name (no usable composite store).
+  `woof rda run --area ... --composite-radar` takes the 2026-12-15
+  any-area recipes (`observations.composite_dbz`; the 2026-12-13 ones
+  stay the defaults), whose stage-2 term compares the engine's TEMPO
+  reflectivity (the NEXRAD Z term's operator and adjoint) as each
+  product defines it (OPERA: column maximum; Nordic and UK: maximum
+  below 3 km) with the composite, Huber at 5 dBZ for echo, the clear-air
+  rule for no echo. `woof rda run --area ... --radio-occultation --composite-radar` takes the combined
+  `4dvar_area_ro_radar_ifs_2026-12-15.yaml` recipe (and its spherical twin): the radio-occultation recipe's settings
+  with the composite term at 0.20. `woof rda coverage` names the composites over an
+  area. The term's stage-2 weights are 0.20 (error inflated from 5 to about 11 dBZ:
+  representativeness of a 2 km composite against a 3 km model, and the
+  4 slots of a window sharing one error). At 1.0 it dominated stage 2 and
+  worsened the conventional fit on the pb gate (upper-air winds 24.4k vs
+  21.2k without it, surface 9.6k vs 8.0k); at 0.20 they are 22.3k and
+  7.8k while the composite misfit still falls. The term stays opt-in. The mesh receipt
   records the regional door's start and boundary sources, a global
   background refuses a receipt from another source or a cold start not
   valid in the window. By default (correct mode) a global background
@@ -307,7 +342,8 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   or the card's free memory less 3 GiB when that is smaller (a 48 GB card
   sized the adjoint tape for 88 GiB and ran out of memory); the budget
   only decides where the tape lives, and a run whose budget falls below
-  the recipe's `hardware_gates.min_vram_gib` is refused. The any-area
+  the recipe's `hardware_gates.min_vram_gib` is refused. The runner's
+  `--phase da` called directly uses the same default. The any-area
   recipes' floor is 40 GiB (it was 80): on a 48 GB A6000 their 3 km
   stage 2 peaked at 17.6-18.2 GB with a 40 or 44 GiB budget. Separately, `observations.column_levels: pressure` puts
   the water-vapour and lightning operators on pressure layers instead of
@@ -470,7 +506,11 @@ so it carries no vendor code. Numerics come in two modes: strict
 df64-seeded division and square root) and fast (the default, binary64
 libm computed in df64). The WRF regional model runs on a Mac, and so
 does the hex model, including its MPAS v8.4.2 suite route (R2); the hex
-helper libraries are built from source on macOS. A parity ledger
+helper libraries are built from source on macOS: `pixi run -e mlx build-bridges`
+builds every Rust bridge (the native build, the hex helpers and the
+system-netcdf `rw_mpas_stream` and `rw_mpas_physics_pool`, linked against the
+environment's libnetcdf) into the gitignored `target/` dirs the doors search.
+A parity ledger
 (`tests/test_backend_parity_ledger.py`) records every MLX-against-CUDA
 gap by name. Design and details:
 [docs/dev/mlx-backend.md](../dev/mlx-backend.md); limits are under
@@ -814,8 +854,8 @@ dicts).
   `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
   `woof_time_series_stats_duration_truncation` and
   `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
-  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
-  `woof_e3sm_vmix_bottom_interface` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
+  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
   `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -1018,8 +1058,15 @@ so do word gates. Receipts record it under `determinism`
   pairwise words under the switch.
 - Metal facade float64 `linalg.norm` (whole array, 2-norm): the device sum
   by default, NumPy's host norm under the switch.
-- WOOF-RDA fast engine 3-D observation adjoint: atomic adds by default,
-  a serial loop's order under the switch.
+- WOOF-RDA fast engine 3-D observation adjoint and surface-station
+  adjoint: atomic adds by default, a serial loop's order under the switch.
+- WOOF-RDA 4dvar (single card) scatter-adds: the control transform's
+  adjoint (cell-to-edge wind transpose, synoptic and surface coarse-grid
+  transposes) and the observation operators' `cp.add.at` (ABI/FCI water
+  vapour, GLM/LI, surface, radar cloud) add atomically by default, in a
+  serial loop's order under the switch, so two runs write byte-identical
+  `an_*.nc`. The multi-card driver's adjoints and the PBL edge-momentum
+  adjoint of the coefficients (frozen by default) are not covered.
 
 ## WRF physics and the WRF reference
 
@@ -2042,6 +2089,47 @@ friends). So far:
   (`tools/mpas_ocean_native/make_isomip_ocean0.py`) where a native build
   is (`WOOF_MPAS_OCEAN_NATIVE`); otherwise it skips
   (`tests/test_mpas_ocean_isomip_ocean0.py`);
+- MPAS-Ocean mesh geography for straits and variable resolution
+  (`woof.hex.mpas_ocean.geography`, plan S1; woof-original, no upstream
+  oracle, no model numerics touched). Density builders for `woof mesh
+  --density-raster` through the hex density pipeline and its one gradient
+  limiter: the coast (refined offshore of the bathymetry's own shoreline),
+  the bathymetry slope (spacing from the topographic length H/|grad H|),
+  the Rossby radius (MPAS-Tools' RRS latitude law, or Hallberg 2013's
+  radius from depth with a constant N) and straits (a table of axes, widths
+  and sill depths; three cells across, one only for a declared critical
+  passage); `woof hex ocean density`. The cull: a flood fill from a seed
+  that keeps declared basins, with the critical passages forced open and
+  the land blockages forced closed (49 transects from MPAS-Dev
+  geometric_features, BSD, in `data/critical_transects.v1.json` with its
+  notice), widened poleward of 43 degrees as compass does, and a cull-mask
+  hash for the mesh manifest. Passage cells take the sill depth (the
+  deepest bathymetry along the transect in the cell), not the cell mean;
+  rx0 smoothing raises the deep side of a steep edge so sills keep their
+  depth, and never deepens a passage cell (two passages too close for rx0
+  between them are reported, not forced). Ocean mesh-quality gates (`woof hex ocean quality`) and a CFL
+  report with suggested `config_dt`/`config_btr_dt` and a split-implicit
+  recommendation (`woof hex ocean cfl`). The global init takes the
+  resulting depths (`bottom_depth_observed`; default unchanged). Gate: on
+  QU240 with ETOPO 2022 the Mediterranean stays joined, passages sit at
+  their sills, rx0 <= 0.2, and an unstratified lake at rest stays at rest
+  for 24 steps (`tests/test_mpas_ocean_geography.py`);
+- MPAS-Ocean moving high-resolution region, the remap (plan M1a,
+  woof-original, opt-in; nothing default changes): an ocean member's
+  columns (`bottomDepth`, `maxLevelCell`, resting partial bottom cells)
+  follow from one geometry master, so moving A -> B -> A gives A's columns
+  bit for bit; cells identical in both members are copied bit for bit; the
+  band is remapped level by level in the z* frame over the first-order
+  spherical overlap (monotone, a uniform level stays uniform, new wet
+  levels filled from above), the band's resting-volume change goes into one
+  ssh offset (refused beyond 1 mm by default) and a monotone fixer makes
+  each tracer's content exact. Cell velocity vectors from the edges ride
+  the remap as momentum; edges take their cells' mean along the normal and
+  one barotropic potential solve sets the transport divergence. Fixed-order
+  device kernels, correctly rounded host sums. Gates: G-M1 (volume, heat,
+  salt, passive content to 1e-14, monotone) and the static G-M2 (20 random
+  moves keep a lake and a stratified ocean at rest)
+  (`tests/test_mpas_ocean_moving.py`);
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
@@ -2310,11 +2398,42 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. CVMix, GOTM, GM/Redi, the bulk and land-ice forcing,
+  constants. CVMix, GOTM, the bulk and land-ice forcing,
   short-wave absorption, tracer and del4/Leith momentum mixing, tidal
   forcing and columns below the top are refused by name; corrections
-  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
-  `woof_e3sm_vmix_bottom_interface` are on in correct mode.
+  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
+  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference`
+  are on in correct mode. E3SM's
+  added equations of state, pressure gradients and drags (plan E1) are
+  word-exact too, case by case: the 'linear' and 'wright' equations of
+  state, the 'ssh_gradient' and 'constant_forced' pressure gradients
+  (the latter's cos and sin in exact mode only with `WOOF_GLIBC239_LIBM64=1`,
+  correctly rounded otherwise), the 'constant_and_rayleigh', 'loglaw',
+  'spatially-variable' and 'mannings' implicit bottom drags (with the
+  vegetation's roughness), the explicit bottom drag, and the implicit top
+  drag (land ice only, so it leaves the step alone here). The Montgomery
+  and Jacobian pressure gradients and the topographic wave drag (its
+  fields come with the tidal potential package) are refused by name.
+  The GM bolus velocity and the submesoscale eddies (plan E2a,
+  `woof/hex/mpas_ocean_e3sm/eddy.py`) are word-exact too: the 'constant',
+  'N2_dependent', 'Visbeck' and 'EdenGreatbatch' closures, the 'ramp' and
+  'RossbyRadius' tapers, the computed or constant baroclinic mode speed,
+  the Fox-Kemper submesoscale velocity, both mixed layer depths, the bolus
+  vertical velocities and the cell-centred eddy vectors, computed before
+  the step as `ocn_forward_mode_run` does. `betaEdge`'s cos needs
+  `WOOF_GLIBC239_LIBM64=1` in exact mode. Correction
+  `woof_e3sm_eddy_mld_reference` (`'column'`) gives a column shallower than
+  the reference depth no reference level instead of the previous column's.
+  Redi (plan E2b, `woof/hex/mpas_ocean_e3sm/redi.py`) is word-exact too:
+  the 'constant', 'equalGM' and 'data' closures, the 'none', 'ramp' and
+  'RossbyRadius' tapers, the neutral slopes with their slope and surface
+  tapers, k33 (or `config_disable_redi_k33`), the three horizontal terms
+  of `ocn_tracer_hmix_Redi_tend` with the quasi-monotone limiter and its
+  count, and k33's vertical diffusivity. E3SM's per-cell loops need a mesh
+  whose `edgesOnCell` agree with `cellsOnEdge` and whose `cellsOnCell`
+  across a land edge are the missing cell; a mesh that breaks that is
+  refused by name (`config_use_Redi`). Bryan-Lewis needs CVMix and stays
+  refused.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
@@ -2393,6 +2512,21 @@ and ported to the device.
   ocean started from rest; a rerun from HYCOM analysis currents is a
   follow-up. The slab-ocean H0 comparison gives -0.21 K along its own
   track.
+- **Wake gate's off-track reference: the storm's own basin.**
+  `components/hex/tools/coupled_ocean_wake.py` now takes the off-track
+  cells from the storm's basin only (`--basin storm`, the default): the
+  box's water cells joined to an on-track cell through water cells in the
+  box that share a mesh edge. Land separates basins, as in the IHO's
+  *Limits of Oceans and Seas* (S-23). For Ian, the rule drops the 87 East
+  Pacific cells in the box's south-west corner. Their SST falls by about
+  0.55 K under the 120 km atmosphere's own Pacific biases (too much liquid
+  cloud, too much wind), not under the storm. `--basin box` gives the
+  earlier reference, and the output records the rule, the cells it
+  dropped and the whole-box difference. From the HYCOM analysis start
+  (main 9d7848be2, CUDA, along the model's own track), the wake is
+  -0.224 +/- 0.067 K (3.4 se) in the storm's basin, against
+  -0.170 +/- 0.066 K (2.6 se) over the whole box. This changes the gate's
+  definition, not any model result.
 - **Exchange and areas.** The exchange is word-exact on the ocean's cell areas through the copy mapper. The
   atmosphere and ocean cell areas are checked to agree to 1e-6 (the `rtol` of `CopyMapper.check_areas`), so
   cross-component area consistency is at that level, not 1e-12. A book that compared no exchange fields, or not
@@ -2401,9 +2535,86 @@ and ported to the device.
   word-reproducible across CUDA, Metal and host. Under the opt-in (`WOOF_GLIBC239_LIBM64=1`) they are.
 - **Opt-in.** Uncoupled runs are byte-identical to main (all 482
   variables, x1.40962, 1 h).
-- Limits: no sea ice yet (iced cells stay the atmosphere's; X3). Runoff
-  and snow are not exported. Multi-rank and moving-mesh restarts are
-  refused.
+- **Snow and runoff (X3-b).** The frozen part of the atmosphere's
+  precipitation (`sr`, as its Noah takes it) goes to the ocean as
+  `Faxa_snowc`/`Faxa_snowl`, and the ocean melts it with the latent heat
+  of fusion. Each land cell's runoff (the window's rise in `sfcrunoff +
+  udrunoff`) goes to its nearest ocean cell over the mesh graph, as
+  `Forr_rofl` and then `Foxx_rofl`. The map is a stand-in for E3SM's
+  river model. `global_init_v842` writes it into the init
+  (`woofRunoff*`); an init without it routes nothing. Every window's
+  books compare what the land sent with what the ocean received
+  (`runoff_rel`, within 1e-12; about 1e-16 measured), and heat, volume
+  and salt still close with both in. Pools without `sr` export all
+  precipitation as rain, word for word as before.
+- **Restarts.** A restart within a window continues word for word,
+  including E3SM's budget tables (fixed in X3-c: a restore before the
+  run's first step used to leave those tables empty).
+- **Sea ice start (X3-a, step 1).** `global_init_v842 --keep-sea-ice`
+  keeps the iced water in the ocean. MPAS-Seaice v8.4.2 then starts on
+  the ocean's own mesh (`woof.hex.coupled.seaice_start`). The steps are
+  `seaice_init_mesh` (ported), v8.4.2's column init, and WOOF's named
+  initial condition:
+  - area from the atmosphere's `xice`;
+  - thickness from `icedepth`, else 1 m north and 0.5 m south; the
+    thickness source is pluggable;
+  - snow from `snowh`;
+  - one thickness category per cell, with v8.4.2's own temperature and
+    salinity profiles.
+
+  The sea ice runs BL99 thermodynamics without melt ponds, because the
+  mushy layer and the ponds are not ported.
+- **Coupled sea ice (X3-a, step 2; `--mpas-ocean-sea-ice mpas-seaice`).**
+  That sea ice runs under E3SM's cap every window, in E3SM's RASM order.
+  It takes the atmosphere's state at its lowest level, and the incoming
+  shortwave split into E3SM's four bands with CORE/datm's fixed fractions
+  (0.28, 0.31, 0.24, 0.17). Its melt heat, melt water and salt go to the
+  ocean through E3SM's merge, weighted by the coupler's ice fraction. The
+  atmosphere imports the ice fraction into `xice`, and its Noah sea ice
+  takes the ice's thickness, snow depth and albedo on the coupled cells
+  (MPAS's own `seaice_thickness_opt = 1`, `seaice_snowdepth_opt = 1`,
+  `seaice_albedo_opt = 2` there; the albedo is the ice's four bands
+  weighted by the same shortwave split, MPAS's 0.65 where the ice's
+  albedos are zero at night). It keeps its own fluxes over the ice.
+  Over the ice, the fluxes sent to the ocean are the
+  open-water ones. Every window's books recompute the merge from what the
+  atmosphere and the ice sent, word for word. They also check that
+  salt closes against the ice's `Fioi_salt`. Restarts carry the ice word
+  for word. The ice's delta-Eddington shortwave needs
+  `WOOF_GLIBC239_LIBM64=1`. Without the flag the run is refused by name.
+  Without the option nothing changes: the no-ice path keeps its pinned words.
+- **The ice's own books (X3-a, step 3).** With the books on (the
+  default), the sea ice runs v8.4.2's conservation-check analysis member
+  (`mpas_seaice_conservation_check.F`) each step and reports at the
+  window's last step. It gives the energy, mass and salt totals, the
+  per-step flux accumulations, and the absolute and relative errors.
+  The global sums are in a fixed order. The exact mode uses one thread in
+  the Fortran's loop order, word for word with the member compiled
+  verbatim (the oracle in `tools/mpas_seaice_oracle`, fixture
+  `tests/data/oracles/mpas_seaice_conservation`, four cases covering its
+  branches). The corrected mode uses per-cell double-double terms summed
+  in cell order, within 2 ulp of an exact sum. Each window's books gate
+  mass and salt at 1e-12 of the change (or 1e-15 of the content). Energy
+  is gated at 1e-10 of the ice's energy content instead. The member does not close energy to
+  rounding: its terms weight the fluxes by the ice area at the step's
+  start, while the content uses the area at its end. Measured over three
+  1 h windows, its energy error was 3.5e-10 to 1.2e-5 of the change but
+  2e-14 to 5.5e-12 of the content. Restarts carry the member's
+  accumulators. Nothing outside the books changes.
+- **Observed ice at the start (X3, opt-in;
+  `--mpas-ocean-sea-ice-obs osisaf|nsidc`).** The coupled sea ice can
+  start from an OSI SAF or NOAA/NSIDC concentration analysis
+  (`woof.ingest.sea_ice_obs`, #1327), read on the ocean's cells at the
+  ocean's start time. Where the analysis covers a cell, its fraction is
+  the ice's start and is also written to the atmosphere's `xice`, so the
+  two agree from the first step. Elsewhere the atmosphere's `xice`
+  stands. The thickness is `thickness_ladder`: `icedepth` where
+  positive, else 1 m north and 0.5 m south. The start receipt records
+  the analysis. A restart reads no analysis. The default (`off`) is
+  unchanged.
+- Limits: the atmosphere does not yet import the ice's surface
+  temperature or fluxes, so its own ice fluxes are used (B, next).
+  Frazil is refused. Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
   `WOOF_GLIBC239_LIBM64=1`: correctly rounded sin/cos plus the platform's
@@ -2908,7 +3119,16 @@ analysis update with their adjoints, and writes the analysis bundle's
 analysis to 2e-14 or better. It also has the observation side: OOPS's
 barycentric interpolation, GeoVaLs, an IODA reader and UFO's VertInterp,
 GnssroRefNCEP, SfcCorrected and Identity operators, whose H(x) is
-MPAS-JEDI's word for word on Linux. There is no hex 3D-Var command yet.
+MPAS-JEDI's word for word on Linux. WRFDA's own innovation/QC and
+operators also run on hex columns (`wrfda_columns`; a hex column copied
+from a WRF column gives the WRF route's words). `woof hex var` runs hex
+3D-Var from a YAML file with OOPS's DRPCG. B is WOOF-RDA's GPU covariance,
+or SABER's BUMP NICAS, StdDev and vertical balance read from BUMP's files.
+The BUMP readers are an opt-in (`WOOF_ENABLE_BUMP=1`), because BUMP's
+sources are CeCILL-C. The door writes the analysis, each loop's increment
+and, optionally, an analysis bundle. On MPAS-JEDI's `3dvar_bumpcov` lane
+(conventional and GNSS-RO, no UFO filters yet) it matches every J to 1e-15
+and the analysis to 2e-15.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into
@@ -3079,6 +3299,24 @@ model or native MPAS-A.
 
 `woof.obs.cmorph` fetches NOAA's CMORPH Climate Data Record (public AWS bucket, 60S-60N; 8 km/30 min, 0.25 deg hourly and daily) through `rw_precip fetch`, decodes and accumulates it into the same precipitation packs IMERG and MRMS use, and remaps it to a model grid. It covers cases with no radar and no IMERG (southern Africa). The record has a latency of months and a documented cold-season low bias; the remap is nearest or cell-average, not area-conservative ([international-obs.md](../international-obs.md#7-satellite-precipitation-the-cmorph-cdr)).
 
+### Snow and ice verification harness
+
+`woof obs snowice {depth,ptype,seaice}` (`woof/obs/snow_ice_verif.py`) scores a forecast field, or an analysis product, against snow and ice observations. It reads and scores only; a forecast is unchanged. The score functions are plain numpy. A forecast field is a WRF, MPAS or lat/lon NetCDF variable, sampled nearest-neighbour.
+
+- `depth`: bias, RMSE and MAE (forecast minus observation) of snow depth against SYNOP `snow_depth`, or of depth or SWE against SNOTEL. `--fc snodas` cross-verifies the SNODAS analysis.
+- `ptype`: a 4-class (none, rain, snow, mixed) contingency table against SYNOP `present_weather` (BUFR 020003), with hit rate, false-alarm ratio, frequency bias, CSI, ETS and HSS per class and the multi-category HSS. `--fc mrms` scores the MRMS `precipitation_flag` (CONUS) as the forecast. Types that name no phase (unspecified precipitation, showers, thunderstorms, hail, ww 20-29) are dropped, not scored.
+- `seaice`: extent error and the integrated ice-edge error (IIEE, over plus under, km2) at a 15 % threshold against OSI SAF OSI-401 daily concentration on its 10 km grid, with `--fc persistence` as the baseline. Cell area is the nominal 100 km2; the projection scale factor is ignored.
+
+Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs` are read from the provider and cached under `$WOOF_SNOWICE_CACHE` (default `~/.cache/woof/snowice`).
+
+| Source | Where | Licence |
+|---|---|---|
+| SYNOP `snow_depth`, `present_weather` | `bkr/obs/wis2_land.icechunk` (anonymous) | WMO WIS2 Global Cache data, WMO Resolution 40 "essential" data: free and unrestricted exchange, no licence text in the store. Redistribution terms are not stated by the store. |
+| MRMS `precipitation_flag` | `bkr/mrms/mrms.icechunk` (anonymous) | NOAA NSSL MRMS, US government work (public domain). The store itself carries no licence file. |
+| SNOTEL SWE and depth | NRCS AWDB REST service | USDA/NRCS, US government work (public domain); credit NRCS. |
+| SNODAS | NSIDC G02158 (`noaadata.apps.nsidc.org`) | NOAA NOHRSC, US government work (public domain); NSIDC asks for the citation doi:10.7265/N5TB14TC. SNODAS assimilates SNOTEL, so a SNODAS-against-SNOTEL score is a decode and grid check, not independent skill. |
+| OSI SAF sea-ice concentration OSI-401 | `thredds.met.no` (MET Norway/EUMETSAT) | File metadata says "Free", "Copyright 2026 EUMETSAT". The OSI SAF policy allows free use with attribution (acknowledge "EUMETSAT OSI SAF"); a formal redistribution grant is not stated in the file, so this harness does not redistribute it. |
+
 ## Ensembles and machine learning
 
 ### Adaptive ensemble member count (opt-in)
@@ -3226,9 +3464,30 @@ another source. It needs a CUDA 13 driver and about 40 GiB of free GPU
 memory. Weights are OpenMDW-1.1 and the code is Apache-2.0. No default
 changes: the analysis is used only when the source is named
 ([docs/public/EARTH2.md](EARTH2.md#healda-v2-observation-only-analysis)).
-A Metal host uses an analysis made on a CUDA host, copied with its fetch
-directory; every byte is checked against the recorded hashes
+On a Mac the analysis runs natively on the Metal GPU through torch MPS,
+with the pure-torch kernel forms below; no TransformerEngine, cuDF or CuPy.
+Against the upstream CUDA analysis of 2026-01-15T00, per-channel rmse/std
+was 2.4e-3 median and 1.6e-2 at most (tolerance 2.5e-2), in 949 s using
+about 75 GiB of Metal memory. Reusing an analysis made on a CUDA host,
+copied with its fetch directory, remains the fallback
 ([docs/public/EARTH2.md](EARTH2.md#on-metal-or-another-host-without-cuda-13)).
+
+`woof/healda_torch.py` holds pure-torch forms of HealDA's CUDA-only
+kernels: the ragged pixel cross-attention (Triton), the disk spatial
+attention (compiled `flex_attention`), observation featurization (Triton)
+and the fused FiLM MLP. `install(device)` patches the pinned HealDA
+revision so it imports and runs without Triton on any torch device. It
+changes nothing on CUDA unless asked (`kernels="torch"`).
+`tools/healda_kernel_parity.py` compares each form with the CUDA kernel on
+a card, using the checkpoint's own layers. On an RTX A6000 the largest
+relative differences were:
+
+- pixel attention 3.4e-3, over 20 M tokens (tolerance 1e-2). Its error
+  against a float64 reference equals the Triton kernel's (4.2e-3).
+- disk attention 4.9e-3 at level 6 with 8 frames (tolerance 2e-2), with
+  0 mask mismatches in 36 M pairs.
+- featurize: identical ids, and metadata within one bf16 ulp.
+- FiLM tokenizer 5.6e-3.
 
 ## Data sources, products and tooling
 
@@ -3244,6 +3503,60 @@ that holds only `gfs_lake_skin`, `gfs_lake_ice` or `gfs_snow_convention`
 stays on `woof go`'s fetch route (including `--prepare-only`); upstream
 sends any `[case_data]` table to the declared-inputs route, where a GFS
 download cannot run. A table with any other key routes as upstream's does.
+
+### Observed snow and sea ice at the start (opt-in)
+
+On the WRF route the SNODAS snow analysis already replaces the forcing's
+snow water and depth over CONUS for every land model, by default
+(`woof/ingest/snow_analysis.py`, opt-out `WOOF_SNOW_ANALYSIS=off`). The
+HRRR-hierarchy and `metem` starts pass the seam no domain context, so they
+still start from the forcing's snow.
+
+On hex the analysis is opt-in: `woof hex init --snow-analysis snodas` (or
+`WOOF_HEX_SNOW_ANALYSIS=snodas` for every road that runs the init door).
+Each covered land cell takes the SNODAS mean over its own footprint, so
+variable-resolution meshes average over each cell's width. The init's
+2000 kg m-2 ceiling and its `snowc` rule are then applied again. The init
+receipt's `observed_snow` block names the analysis file, its time and its
+licence. The default (off) leaves the init byte-identical. SNODAS is NOAA
+NOHRSC data (public domain, NSIDC G02158) and covers CONUS only.
+
+Outside CONUS there is an opt-in correction from the IMS snow-cover map:
+`WOOF_SNOW_COVER=ims` on the WRF route, or `woof hex init --snow-cover ims`
+(`WOOF_HEX_SNOW_COVER`) on hex (`woof/ingest/snow_cover.py`). It reads the
+same IMS 1 km and 4 km files and the same Rust sampler as the lake-ice
+start, and applies NCEP's `snow2mdl` rule. Where at least half of a land
+cell's footprint is snow-covered, a pack shallower than 0.05 m is raised to
+0.05 m and 10 kg m-2, using the start's 5:1 depth rule. Where less than half
+is snow-covered, the forcing's pack is removed. It runs before SNODAS, so
+SNODAS still decides inside CONUS. IMS maps the Northern Hemisphere only
+and is a US Government work (NSIDC G02156). The receipt's `snow_cover`
+block records the file, its digest and the counts.
+
+Observed sea ice at the start is opt-in on both routes, through one reader
+(`woof/ingest/sea_ice_obs.py`, rows in
+`woof/data/surface_obs/sea-ice-sources.v1.toml`):
+
+- **Concentration.** `osisaf` reads the EUMETSAT OSI SAF OSI-401 10 km
+  analysis (CC BY 4.0, with attribution). `nsidc` reads the NOAA/NSIDC
+  25 km climate data record (G02202 v6, then the near-real-time G10016 v4).
+  Both are polar stereographic and use the ellipsoid declared in the file.
+  Each cell takes the mean over its own footprint; when an analysis is
+  missing, the start uses up to 3 earlier days, then keeps the forcing's ice.
+- **WRF route.** `WOOF_SEA_ICE_ANALYSIS=osisaf|nsidc` writes the fraction
+  into SEAICE/XICE on open-sea cells only (lakes keep their own ice). A
+  newly iced cell has its skin temperature capped at 271.4 K. The fraction
+  is then rounded at 0.5, or kept fractional under `fractional_seaice = 1`.
+- **Hex.** `woof hex init --sea-ice-analysis osisaf|nsidc`
+  (`WOOF_HEX_SEA_ICE_ANALYSIS`) rewrites the SEAICE records of a copy of
+  the WPS intermediate before the init reads it; the forcing's own land is
+  left alone. Use `--frac-seaice yes` to keep the fraction.
+- **Thickness.** `WOOF_SEA_ICE_THICKNESS=hemisphere` starts woof's
+  prognostic ice at 1 m in the Arctic and 0.5 m in the Antarctic, in place
+  of the constant initial thickness. A start that carries its own thickness
+  keeps it.
+- **Receipts.** Each opt-in records the analysis files, digests, licence and
+  counts. CS2SMOS and PIOMAS thickness are not used.
 
 ### Applied tooling
 
@@ -3271,6 +3584,41 @@ on the generic column seam, bitwise the WRF route's on the same inputs.
 `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
 history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
+
+### Precipitation-type algorithms and the Cobb snow ratio (opt-in)
+
+The rendered `precipitation_type` product keeps its in-house frozen-share
+heuristic as the default. `GPUWM_PTYPE_METHOD` (importer option
+`ptype_method`) selects an alternative for the same four categorical fields,
+on the WRF route and on hex histories read through the same importer:
+
+- `hydrometeor`: UPP `CALWXT_EXPLICIT`, driven by the lowest-level hydrometeor
+  fall flux (frozen share is the snow ratio, graupel's share of the frozen
+  flux stands in for the rime factor).
+- `bourgouin`: UPP `CALWXT_BOURG` (energy method). Its transition-zone random
+  draw is a fixed hash of the cell index, so a field is reproducible.
+- `ramer`: UPP `CALWXT_RAMER` (wet-bulb ice fraction).
+- `dominant`: UPP `CALWXT_DOMINANT` vote over the three above.
+
+`bourgouin` and `ramer` are checked against the UPP Fortran itself on 4000
+random soundings (`rustwx-calc/tests/upp_gate/run.sh`): zero mismatches. The
+other two follow the UPP source and are covered by unit tests. Ensemble
+probabilities of each type: `rw_ensbatch --field ptype_rain|ptype_frzr|ptype_ip|ptype_snow --products prob`
+(members imported with the same method).
+
+`snow_cobb_window` is the window snowfall with the Cobb and Waldstreicher
+(2005) snow-to-liquid ratio at each interval end (lift-weighted ratios of the
+cloudy layers). The algorithm is as published and checked against the paper's
+worked example; the paper gives the temperature-to-ratio curve only as a
+figure, so `rustwx-calc/src/cobb.rs` carries a reconstructed table (anchored
+at -25 C = 10:1, 50:1 cap) that a verified table can replace in one place.
+
+Pressure-level ML members: the Bourgouin and Ramer operators take a column
+built by `ptype::column_from_pressure_levels` (T, q, height on levels plus 2 m
+and surface pressure), so a member with those fields supports them; no member
+carries lowest-level hydrometeors, so `hydrometeor` and `dominant` are not
+available there, and the Cobb ratio needs vertical velocity on levels. The
+reader and writer for Earth-2 member stores are not wired yet.
 
 ### Per-level interval-mean wind (opt-in, non-WRF)
 
@@ -3542,8 +3890,9 @@ carry none of the following. Each is off until selected:
   libm-level differences; docs/adjoint.md, "On Metal"). Refused together
   with `WOOF_MAC_NATIVE_LIBM=1`. Receipts carry a `metal_cuda_libm` block.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
-  (`WOOF_ENABLE_NEMO=1`) and **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`),
-  under `optional/`.
+  (`WOOF_ENABLE_NEMO=1`), **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`)
+  and SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C), under
+  `optional/`.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

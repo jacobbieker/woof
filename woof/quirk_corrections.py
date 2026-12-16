@@ -272,6 +272,12 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_e3sm_vmix_bottom_interface", "mpas_ocean", "keep", "zero", "E3SM v3.2.0 ocean (every step)",
         "ocn_vmix_coefs zeroes the coefficients' bottom interface (level nVertLevels+1) with the rest, instead "
         "of leaving the previous value there (E3SM's loops stop at nVertLevels)"),
+    QuirkCorrection(
+        "woof_e3sm_eddy_mld_reference", "mpas_ocean", "carry", "column",
+        "config_eddyMLD_use_old = .false. (E3SM v3.2.0 ocean)",
+        "a column shallower than config_eddyMLD_reference_depth takes no reference level and density (its mixed "
+        "layer is the whole column), instead of the previous column's that E3SM's fixed-depth mixed layer depth "
+        "carries over"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",

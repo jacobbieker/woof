@@ -167,10 +167,8 @@ def cache_order(library, shape: tuple[int, int], chunks: list[int], cache: tuple
 
 
 def _affinity() -> int:
-    try:
-        return len(os.sched_getaffinity(0))
-    except AttributeError:
-        return os.cpu_count() or 2
+    from woof.hex.cpu_budget import affinity_cpus
+    return affinity_cpus()
 
 
 def plan(chunk_bytes: int, threads: int | None = None, budget: int | None = None) -> dict[str, int]:

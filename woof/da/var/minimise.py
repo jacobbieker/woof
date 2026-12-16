@@ -21,6 +21,15 @@ WRFDA's ``rsl``/stdout as text.  :func:`minimise` is the outer loop
 Derived from WRFDA 4.7.1 (``var/da/da_minimisation/da_minimise_cg.inc``,
 ``var/da/da_main/da_solve.inc``), public domain; see
 ``licenses/LICENSE-WRF-public-domain.txt``.
+
+OOPS's solvers for MPAS-JEDI parity (hex 3D-Var, ``woof.hex.var.threedvar``) sit alongside:
+:func:`minimise_drpcg` is ``DRPCGMinimizer::solve`` (the B-preconditioned conjugate gradient
+of the dual-resolution formulation, with its re-orthogonalisation of the residual and an
+identity limited-memory preconditioner) and :func:`gmresr` is ``GMRESR`` (OOPS's iterative
+solver, used by SABER to apply B^-1 for the nonlinear Jb).  Vectors are flat arrays;
+``dot`` defaults to ``numpy.dot``.  Ported from OOPS 1.13.0
+(``src/oops/assimilation/DRPCGMinimizer.h``, ``DRMinimizer.h``, ``GMRESR.h``), Apache-2.0; see
+``licenses/LICENSE-JCSDA-OOPS-UFO-IODA-Apache-2.0.txt``.
 """
 
 from __future__ import annotations
@@ -31,7 +40,7 @@ from typing import Callable, Sequence
 
 import numpy as np
 
-__all__ = ["CGResult", "fortran_d", "minimise", "minimise_cg"]
+__all__ = ["CGResult", "DRPCGResult", "fortran_d", "gmresr", "minimise", "minimise_cg", "minimise_drpcg"]
 
 _RULE = "-" * 70
 
@@ -253,3 +262,122 @@ def minimise(cost, *, max_ext_its: int = 1, ntmax: int | Sequence[int] = 75, eps
         cost.ops.axpy(1.0, r.xhat, cvt)  # cvt = cvt + xhat
         results.append(r)
     return results, cvt
+
+
+@dataclass
+class DRPCGResult:
+    """One DRPCG solve: ``dx``, ``dxh`` (B^-1 dx), and per iteration (0 = start) the quadratic
+    ``J``, ``Jb``, ``JoJc`` and the norm reduction."""
+
+    dx: np.ndarray
+    dxh: np.ndarray
+    cost: list = field(default_factory=list)
+    cost_jb: list = field(default_factory=list)
+    cost_jojc: list = field(default_factory=list)
+    norm_reduction: list = field(default_factory=list)
+    iterations: int = 0
+
+
+def minimise_drpcg(B: Callable[[np.ndarray], np.ndarray], HtRinvH: Callable[[np.ndarray], np.ndarray],
+                   rhs: np.ndarray, gradJb: np.ndarray, cost_j0jb: float, cost_j0jojc: float, *,
+                   maxiter: int, tolerance: float, dot: Callable = np.dot) -> DRPCGResult:
+    """``DRPCGMinimizer::solve`` from ``dx = dxh = 0`` and residual ``rhs``.
+
+    ``B`` and ``HtRinvH`` apply the matrices; ``gradJb`` is the outer loop's B^-1 (x - xb)
+    (zero in the first loop), ``cost_j0jb`` / ``cost_j0jojc`` the quadratic Jb and the
+    nonlinear Jo+Jc at the start.
+    """
+    if maxiter < 0:
+        raise ValueError(f"maxiter is {maxiter}")
+    rr = np.array(rhs, dtype=np.float64)
+    dx = np.zeros_like(rr)
+    dxh = np.zeros_like(rr)
+    cost_j0 = cost_j0jb + cost_j0jojc
+    r0 = rr.copy()
+    pr = rr.copy()  # identity LMP
+    zz = B(pr)
+    pp = zz.copy()
+    hh = pr.copy()
+    dot_rr0 = dot(rr, zz)
+    rdots = dot_rr0
+    rdots_old = 0.0
+    res = DRPCGResult(dx, dxh, [cost_j0], [cost_j0jb], [cost_j0jojc], [1.0])
+    if dot_rr0 == 0.0:  # a zero residual (no observation, or H(x) = y): the increment is zero
+        return res
+    vvecs, zvecs, scals = [rr.copy()], [zz], [1.0 / dot_rr0]
+    for jiter in range(maxiter):
+        if jiter > 0:
+            beta = rdots / rdots_old
+            pp = pp * beta
+            pp = pp + zz
+            hh = hh * beta
+            hh = hh + pr
+        qq = HtRinvH(pp)
+        qq = qq + hh
+        rho = dot(pp, qq)
+        alpha = rdots / rho
+        dx += alpha * pp
+        dxh += alpha * hh
+        rr += -alpha * qq
+        cost_j = cost_j0 - 0.5 * dot(dx, r0)
+        cost_jb = cost_j0jb + dot(dx, gradJb) + 0.5 * dot(dx, dxh)
+        for jj in range(jiter):
+            proj = scals[jj] * dot(rr, zvecs[jj])
+            rr += -proj * vvecs[jj]
+        pr = rr.copy()
+        zz = B(pr)
+        rdots_old = rdots
+        rdots = dot(rr, zz)
+        norm_reduction = math.sqrt(rdots / dot_rr0)
+        res.cost.append(cost_j)
+        res.cost_jb.append(cost_jb)
+        res.cost_jojc.append(cost_j - cost_jb)
+        res.norm_reduction.append(norm_reduction)
+        res.iterations = jiter + 1
+        if norm_reduction < tolerance:
+            break
+        vvecs.append(rr.copy())
+        zvecs.append(zz)
+        scals.append(1.0 / rdots)
+    return res
+
+
+def gmresr(A: Callable[[np.ndarray], np.ndarray], bb: np.ndarray, *, precond: Callable | None = None,
+           maxiter: int = 10, tolerance: float = 1.0e-3, x0: np.ndarray | None = None,
+           dot: Callable = np.dot) -> tuple[np.ndarray, float]:
+    """OOPS ``GMRESR``: an approximate solution of ``A x = bb`` and its norm reduction.
+
+    With SABER's defaults (``maxiter = 10``, ``tolerance = 1e-3``, identity preconditioner,
+    ``x0 = 0``) this is ``ErrorCovariance::doInverseMultiply``.
+    """
+    stagthresh, smallres = 1.0e-3, 1.0e-6
+    xx = np.zeros_like(bb, dtype=np.float64) if x0 is None else np.array(x0, dtype=np.float64)
+    rr = np.array(bb, dtype=np.float64) - A(xx)
+    rrnorm = math.sqrt(dot(rr, rr))
+    cdotr = rrnorm
+    rrnorm0 = rrnorm
+    norm_reduction = 1.0
+    cvecs: list[np.ndarray] = []
+    zvecs: list[np.ndarray] = []
+    if rrnorm > smallres:
+        for jiter in range(maxiter):
+            if abs(cdotr) < stagthresh * rrnorm:
+                zz = A(rr)
+            else:
+                zz = rr.copy() if precond is None else precond(rr)
+            cc = A(zz)
+            for jj in range(jiter):
+                alpha = -dot(cvecs[jj], cc)
+                cc = cc + alpha * cvecs[jj]
+                zz = zz + alpha * zvecs[jj]
+            ccnorm = math.sqrt(dot(cc, cc))
+            cvecs.append(cc * (1.0 / ccnorm))
+            zvecs.append(zz * (1.0 / ccnorm))
+            cdotr = dot(cvecs[jiter], rr)
+            rr = rr + (-cdotr) * cvecs[jiter]
+            xx = xx + cdotr * zvecs[jiter]
+            rrnorm = math.sqrt(dot(rr, rr))
+            norm_reduction = rrnorm / rrnorm0
+            if norm_reduction < tolerance:
+                break
+    return xx, norm_reduction

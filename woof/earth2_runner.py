@@ -1124,7 +1124,49 @@ def forced_rollout(request, model, source, io, perturbation, output_coords, seed
             io.write(x)
 
 
-def assimilate(request, workers, clock, audit, stage):
+def analysis_device(torch, request):
+    """The device an ``assimilation`` row runs on: the CUDA card, else Apple's Metal GPU (torch MPS).
+
+    ``healda_kernels`` in the request (``auto``, the default, or ``torch``) picks HealDA's attention
+    kernels; ``auto`` keeps the upstream Triton and compiled ones on CUDA and takes the torch forms of
+    woof/healda_torch.py on MPS, where those have no form."""
+    if torch.cuda.is_available():
+        return "cuda"
+    mps = getattr(getattr(torch, "backends", None), "mps", None)
+    if mps is not None and mps.is_available():
+        return "mps"
+    raise RuntimeError("an Earth2 analysis requires a GPU; neither a CUDA device nor Metal (torch MPS) "
+                       "was found")
+
+
+def _healda_kernels(device, request):
+    """Install the torch forms of HealDA's CUDA-only kernels where the device needs them.
+
+    Loaded by path like local_gpu.py: this interpreter imports no woof package."""
+    from pathlib import Path
+    from importlib.util import module_from_spec, spec_from_file_location
+    spec = spec_from_file_location("_woof_healda_torch", Path(__file__).with_name("healda_torch.py"))
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.install(device, kernels=request.get("healda_kernels", "auto"))
+
+
+def _synchronize(torch, device):
+    (torch.cuda.synchronize if device == "cuda" else torch.mps.synchronize)()
+
+
+def _assimilation_memory(torch, device, capability):
+    """The receipt's memory fields: CUDA's caching-allocator peaks, or Metal's driver allocation at the end
+    (torch MPS keeps no peak)."""
+    if device == "cuda":
+        return {"peak_gpu_gib": round(torch.cuda.max_memory_allocated() / 2**30, 3),
+                "peak_reserved_gpu_gib": round(torch.cuda.max_memory_reserved() / 2**30, 3),
+                "compute_capability": ".".join(str(part) for part in capability)}
+    return {"peak_gpu_gib": None, "peak_reserved_gpu_gib": None, "compute_capability": None,
+            "mps_driver_gib": round(torch.mps.driver_allocated_memory() / 2**30, 3)}
+
+
+def assimilate(request, workers, clock, audit, stage, device="cuda"):
     """Run one observation-only analysis (an ``assimilation`` row, HealDA v2).
 
     The model reads the row's observation streams over its own window (HealDA
@@ -1137,15 +1179,21 @@ def assimilate(request, workers, clock, audit, stage):
     import numpy as np
     import torch
     import earth2studio.data as data
-    import earth2studio.models.da as da
     from earth2studio.data import fetch_dataframes
     obs = request["observations"]
+    # The kernels go in before earth2studio.models.da is imported: it imports healda once, and
+    # off CUDA healda imports Triton, which only the install's stub supplies.
+    if device != "cuda" and request["model_class"] != "HealDAv2":
+        raise RuntimeError(f"{request['model_class']} has no torch kernel forms; it runs only on CUDA")
+    kernels = _healda_kernels(device, request) if request["model_class"] == "HealDAv2" else None
+    import earth2studio.models.da as da
     model_class = getattr(da, request["model_class"])
     begin = time.perf_counter()
     model = model_class.load_model(_package(request, model_class), **request.get("loader_kwargs", {}))
-    model = model.to(torch.device("cuda"))
+    model = model.to(torch.device(device))
     stage("model_load", begin, f"{workers} CPU threads / network")
-    _progress(clock, f"{request['model_class']} on cuda; model_load {time.perf_counter() - begin:.1f}s")
+    _progress(clock, f"{request['model_class']} on {device}; model_load {time.perf_counter() - begin:.1f}s"
+              + (f"; kernels {kernels['kernels']}" if kernels else ""))
     tolerance = tuple(timedelta(hours=int(hours)) for hours in obs["window_hours"])
     timeout = int(obs.get("async_timeout_seconds", 1800))
     conv = getattr(data, obs["conventional_class"])(
@@ -1174,10 +1222,10 @@ def assimilate(request, workers, clock, audit, stage):
     if not any(counts.values()):
         raise ValueError(f"no observations in the window around {request['init']}; "
                          "an analysis from no observations is refused")
-    torch.cuda.synchronize()
+    _synchronize(torch, device)
     begin = time.perf_counter()
     analysis = model(*frames)
-    torch.cuda.synchronize()
+    _synchronize(torch, device)
     inference = time.perf_counter() - begin
     stage("analysis", begin, "GPU")
     _progress(clock, f"analysis in {inference:.1f}s")
@@ -1199,7 +1247,7 @@ def assimilate(request, workers, clock, audit, stage):
     stage("staging_tail", begin, f"{workers} processes")
     return dict(files=files, observations=dict(counts=counts, window_hours=obs["window_hours"],
                 satellite=bool(obs.get("satellite", True)), archive=obs.get("archive")),
-                inference_seconds=round(inference, 3))
+                inference_seconds=round(inference, 3), device=device, kernels=kernels)
 
 
 def main(argv) -> int:
@@ -1277,7 +1325,10 @@ def main(argv) -> int:
     import earth2studio.run as run
     from earth2studio.perturbation import Zero
 
-    if not torch.cuda.is_available():
+    # An analysis row also runs on Apple's Metal GPU (torch MPS); every forecast row needs CUDA.
+    device = (analysis_device(torch, request) if request.get("kind") == "assimilation"
+              else "cuda" if torch.cuda.is_available() else None)
+    if device is None:
         raise RuntimeError("Earth2 generation requires a GPU; no CUDA device was admitted")
     clock = time.perf_counter()
     torch.set_num_threads(workers)
@@ -1285,16 +1336,20 @@ def main(argv) -> int:
     disco_on_gpu = _disco_precompute_on_gpu()
     # A log line never fails a run: stand-in torch modules (tests) carry no
     # version or device name.
-    device_name = getattr(torch.cuda, "get_device_name", lambda index: "cuda")(0)
+    device_name = (getattr(torch.cuda, "get_device_name", lambda index: "cuda")(0) if device == "cuda"
+                   else "Metal (torch MPS)")
     _progress(clock, f"torch {getattr(torch, '__version__', 'unknown')} on {device_name}; {workers} host threads")
     seed = int(request["seed"])
     torch.manual_seed(seed)
     np.random.seed(seed % 2**32)
-    torch.cuda.manual_seed_all(seed)
-    # torch-harmonics 0.9's k-packed kernel already skips the copy on SM 9.0
-    # and 10.0; every other card, and the 0.8.1 layout on any card, is banded.
-    capability = tuple(torch.cuda.get_device_capability(0))
-    patched = _band_contracted_disco(capability)
+    capability = None
+    patched = None
+    if device == "cuda":
+        torch.cuda.manual_seed_all(seed)
+        # torch-harmonics 0.9's k-packed kernel already skips the copy on SM 9.0
+        # and 10.0; every other card, and the 0.8.1 layout on any card, is banded.
+        capability = tuple(torch.cuda.get_device_capability(0))
+        patched = _band_contracted_disco(capability)
     audit = PackageAudit(request["weight_cache"], workers, request.get("expected_weights"))
     started = time.perf_counter()
     stages = []
@@ -1306,7 +1361,7 @@ def main(argv) -> int:
         stages.append(record)
     if request.get("kind") == "assimilation":
         try:
-            result = assimilate(request, workers, clock, audit, stage)
+            result = assimilate(request, workers, clock, audit, stage, device)
         finally:
             assets = audit.finish()
             Path(request["output"]).with_suffix(".weights.json").write_text(
@@ -1318,9 +1373,8 @@ def main(argv) -> int:
             "steps": 0, "output": request["output"],
             "load_seconds": next((item["seconds"] for item in stages if item["stage"] == "model_load"), None),
             "run_seconds": round(finished - started, 3),
-            "peak_gpu_gib": round(torch.cuda.max_memory_allocated() / 2**30, 3),
-            "peak_reserved_gpu_gib": round(torch.cuda.max_memory_reserved() / 2**30, 3),
-            "compute_capability": ".".join(str(part) for part in capability),
+            **_assimilation_memory(torch, device, capability),
+            "device": device, "kernels": result["kernels"],
             "earth2studio": version("earth2studio"), "torch": torch.__version__,
             "model_runtime": {name: _distribution_version(name)
                               for name in request.get("runtime_distributions", ())},

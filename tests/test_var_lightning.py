@@ -704,8 +704,9 @@ def test_increments_against_wrfvar_output(name):
 # --------------------------------------------------------------------------- 4D-Var against WRFDA (lane L1)
 def test_l1_4dvar_with_lightning_against_wrfda(tmp_path):
     """4D-Var with lightning: lane L1 (tools/wrfda_oracle/run_4dvar.sh l1, one outer loop) rerun through
-    run_lightning.sh with ``FGAT_CASES["slots"]`` on the lightning-patched 4D-Var build
-    (``WOOF_WRFDA_L1_LIGHTNING_DIR``), against tests/_var4d_l1.py with the same files.  CUDA only
+    run_lightning.sh with ``FGAT_CASES["slots"]`` on the lightning-patched WRFDA 4.8.1 4D-Var build
+    (``WOOF_WRFDA_L1_LIGHTNING_DIR``), against tests/_var4d_l1.py with the same files, the window at
+    ``wrf_481`` (measured 2026-12-15: ``J0`` 4.1e-4, ``|g0|`` 1.2e-3, final ``J`` 1.3e-3, 35 iterations each).  CUDA only
     (``WOOF_TEST_VAR4D_BACKEND=cuda``), and tolerance-level like the L1 gate itself
     (tests/test_var_outer4d.py: two models from one start), with L1's tolerances; ``xa%w`` is the TL
     model's, so the ``w`` pseudo-observations are active here."""
@@ -722,11 +723,12 @@ def test_l1_4dvar_with_lightning_against_wrfda(tmp_path):
         pytest.skip("the L1 lane runs P3a's window on CUDA (WOOF_TEST_VAR4D_BACKEND=cuda)")
     d = Path(d)
     assert all((d / f"ob0{n}.lightning").is_file() for n in range(1, 8))
-    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), **STRICT)
+    env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION="wrf_481", **STRICT)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l1.py"), str(d), str(tmp_path), "1"],
                           capture_output=True, text=True, env=env, timeout=7200)
     assert done.returncode == 0, done.stderr[-4000:]
     out = json.loads([ln for ln in done.stdout.splitlines() if ln.startswith("RESULT ")][-1][7:])
+    assert out["generation"] == "wrf_481", out["generation"]
     print(json.dumps({k: out[k] for k in ("lightning", "woof_iterations", "nobs")}))
     assert out["lightning"]["reports"] == 12
     assert out["dot"]["rel"] < 1e-10

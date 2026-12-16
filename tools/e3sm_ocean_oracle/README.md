@@ -33,6 +33,11 @@ one). E3SM's own modules are compiled from E3SM's tree, including those
 byte-identical with v8.4.2's (the P0 source-diff manifest lists them), so the
 build has one pin.
 
+Before the step the driver calls what `ocn_forward_mode_run` does before
+`ocn_timestep` (plan E2a): the mixed layer depth, the buoyancy gradient,
+the submesoscale velocity and the GM bolus velocity
+(`mpas_ocn_eddy_parameterization_helpers.F`, `mpas_ocn_gm.F`).
+
 Not compiled (plan follow-ups): CVMix (E3SM pins 52aac958), GOTM, the BGC
 tracer groups, self-attraction and loading, vertical remapping (E3), the
 tapered vertical coordinate and `config_hmix_scaleWithMesh` (the mesh port

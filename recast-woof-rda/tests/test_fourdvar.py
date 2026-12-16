@@ -599,6 +599,38 @@ def test_fourdvar_default_vram_cap():
     assert exc.value.exit_code == 5
 
 
+def _phase_da_argv(tmp_path, given=None):
+    cfg_path = tmp_path / "recipe.yaml"
+    cfg_path.write_text(yaml.safe_dump({"model": {"window_minutes": 15},
+                                        "hardware_gates": {"min_vram_gib": 40.0}}), encoding="utf-8")
+    argv = ["--phase", "da", "--config", str(cfg_path), "--mesh-receipt", str(tmp_path / "m.json"),
+            "--obs-dir", str(tmp_path), "--start", "2026-02-09T12:00:00Z", "--out-dir", str(tmp_path / "out")]
+    return argv + (["--max-vram-gib", str(given)] if given is not None else [])
+
+
+@pytest.mark.parametrize("given, free_gib, expect", [(None, 47.4, 44.0), (None, 95.0, 88.0), (30.0, 47.4, 30.0)])
+def test_phase_da_direct_call_takes_the_card_sized_default(tmp_path, given, free_gib, expect):
+    """Fork: ``--phase da`` called directly without ``--max-vram-gib`` sizes its budget like the orchestrated path
+    (min(88, free - 3) GiB), not a fixed 88 GiB; an explicit cap is passed through unchanged."""
+    gpus = [{"index": 0, "name": "TestGPU", "total_gib": 48.0, "free_gib": free_gib, "compute_cap": "8.6"}]
+    with mock.patch.object(R, "query_nvidia_gpus", return_value=gpus), \
+         mock.patch.object(R, "resolve_init_routing", return_value={}), \
+         mock.patch.object(R, "run_phase_da") as da:
+        assert R.main(_phase_da_argv(tmp_path, given)) == 0
+    assert da.call_args.kwargs["max_vram_gib"] == expect
+
+
+def test_phase_da_direct_call_refuses_below_the_recipe_floor(tmp_path):
+    gpus = [{"index": 0, "name": "TestGPU", "total_gib": 48.0, "free_gib": 42.5, "compute_cap": "8.6"}]
+    with mock.patch.object(R, "query_nvidia_gpus", return_value=gpus), \
+         mock.patch.object(R, "resolve_init_routing", return_value={}), \
+         mock.patch.object(R, "run_phase_da") as da, \
+         pytest.raises(InsufficientVramError) as exc:
+        R.main(_phase_da_argv(tmp_path))
+    assert exc.value.exit_code == 5
+    da.assert_not_called()
+
+
 def test_scale_selective_synoptic_anchor_eos_and_boundary(tmp_path):
     """Verifies >200 km synoptic anchor preserves boundary cells and exact MPAS EOS (Rv/Rd=461.6/287.0)."""
     nC, nE, nz = 24, 24, 3

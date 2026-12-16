@@ -26,6 +26,10 @@ pub struct ClassicHeader {
     pub global_attributes: Vec<NcAttribute>,
     pub variables: Vec<NcVariable>,
     pub numrecs: u64,
+    /// The header states exactly zero records (not the streaming sentinel) and the file holds no
+    /// record data: its length does not pass the smallest record variable's `begin`, or no
+    /// variable is a record variable. Such a file's unlimited dimension is empty, not unresolved.
+    pub empty_records: bool,
 }
 
 /// A cursor for reading big-endian data from a byte slice.
@@ -202,7 +206,8 @@ pub fn parse_header(data: &[u8], format: NcFormat) -> Result<ClassicHeader> {
 
     // numrecs: 4 bytes for CDF-1/2, 8 bytes for CDF-5.
     let numrecs_raw = cur.read_count(format)?;
-    let numrecs = if format != NcFormat::Cdf5 && (numrecs_raw as u32) == STREAMING {
+    let streaming = format != NcFormat::Cdf5 && (numrecs_raw as u32) == STREAMING;
+    let numrecs = if streaming {
         0 // Treat streaming as 0 records (will be updated when data is read)
     } else {
         numrecs_raw
@@ -221,11 +226,21 @@ pub fn parse_header(data: &[u8], format: NcFormat) -> Result<ClassicHeader> {
         apply_unlimited_dimension_size(&mut dimensions, &mut variables, numrecs);
     }
 
+    let first_record = variables
+        .iter()
+        .filter(|variable| variable.is_record_var)
+        .map(|variable| variable.data_offset)
+        .min();
+    let empty_records = !streaming
+        && numrecs == 0
+        && first_record.map_or(true, |begin| (data.len() as u64) <= begin);
+
     Ok(ClassicHeader {
         dimensions,
         global_attributes,
         variables,
         numrecs,
+        empty_records,
     })
 }
 
@@ -880,6 +895,31 @@ mod tests {
         let header = parse_header(&data, NcFormat::Classic).unwrap();
         assert_eq!(header.dimensions[0].size, 3);
         assert_eq!(header.variables[0].shape(), vec![3, 5]);
+    }
+
+    #[test]
+    fn test_zero_records_without_record_data_are_empty_records() {
+        // A record variable (begin 128) with numrecs 0: the file ends before its begin.
+        let mut data = build_cdf1_header(&[("time", 0), ("x", 5)], &[], &[("series", &[0, 1], 6, 40, 128)], 0);
+        assert!(parse_header(&data, NcFormat::Classic).unwrap().empty_records);
+        data.resize(128, 0); // ends exactly at the begin: still no record data
+        assert!(parse_header(&data, NcFormat::Classic).unwrap().empty_records);
+        // no record variable at all (a mesh file whose Time carries nothing)
+        let data = build_cdf1_header(&[("time", 0), ("x", 5)], &[], &[("fixed", &[1], 6, 40, 128)], 0);
+        assert!(parse_header(&data, NcFormat::Classic).unwrap().empty_records);
+    }
+
+    #[test]
+    fn test_zero_records_with_record_data_or_streaming_are_not_empty_records() {
+        let mut data = build_cdf1_header(&[("time", 0), ("x", 5)], &[], &[("series", &[0, 1], 6, 40, 128)], 0);
+        data.resize(129, 0); // a byte of record data past the begin: numrecs is stale, not empty
+        assert!(!parse_header(&data, NcFormat::Classic).unwrap().empty_records);
+        // the streaming sentinel is not a statement of zero records
+        let data = build_cdf1_header(&[("time", 0), ("x", 5)], &[], &[("series", &[0, 1], 6, 40, 128)], u32::MAX);
+        assert!(!parse_header(&data, NcFormat::Classic).unwrap().empty_records);
+        // records present
+        let data = build_cdf1_header(&[("time", 0), ("x", 5)], &[], &[("series", &[0, 1], 6, 40, 128)], 3);
+        assert!(!parse_header(&data, NcFormat::Classic).unwrap().empty_records);
     }
 
     #[test]

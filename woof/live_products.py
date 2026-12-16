@@ -653,15 +653,8 @@ def _cgroup_cpu_limit() -> int | None:
 
 
 def _available_cpus() -> int:
-    count = None
-    affinity = getattr(os, "sched_getaffinity", None)
-    if affinity is not None:
-        try:
-            count = max(1, len(affinity(0)))
-        except OSError:
-            pass
-    if count is None:
-        count = getattr(os, "process_cpu_count", os.cpu_count)() or 1
+    from woof.hex.cpu_budget import affinity_cpus
+    count = affinity_cpus()
     quota = _cgroup_cpu_limit()
     return count if quota is None else min(count, quota)
 

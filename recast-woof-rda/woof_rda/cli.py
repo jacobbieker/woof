@@ -19,6 +19,7 @@ Subcommands:
   - woof-rda build-glm --t0 ... --area ... [--satellite goes-east|goes-west]
   - woof-rda build-wis2 ...
   - woof-rda build-prepbufr --t0 ... --area ... [--kinds prepbufr,gpsro] [--sources nomads,nodd,gdex]
+  - woof-rda build-composite --t0 ... --area ... [--source auto|opera|norway|uk|fmi|sweden]
 
 Exit codes (a refusal is one line on stderr, with no traceback):
   0 = success
@@ -82,7 +83,8 @@ AREA_DEFAULT_BACKGROUND = "ifs"
 
 #: The 4dvar engine's auxiliary observation files (woof_rda.engines.fourdvar.runner and all7_obs_operators_gpu).
 _AUX_OBS_GLOBS = ("surface_dense_*.npz", "raob_*.npz", "acars_*.npz", "vad_winds*.npz", "goes*_abi_*.npz",
-                  "goes*_glm_*.npz", "mtg_fci_wv_*.npz", "geo_wv_*.npz", "mtg_li_fed_*.npz", "ro_*.npz")
+                  "goes*_glm_*.npz", "mtg_fci_wv_*.npz", "geo_wv_*.npz", "mtg_li_fed_*.npz", "ro_*.npz",
+                  "composite_dbz_*.npz")
 
 
 #: An auxiliary observation counts toward a cycle at T0 when its time lies in [T0 - before, T0 + after] (seconds):
@@ -104,6 +106,12 @@ def _npz_rows(path: Path, t0_ep: Optional[float] = None) -> int:
 
     try:
         with np.load(path, allow_pickle=False) as z:
+            if "no_echo" in z.files and "dbz" in z.files:  # a radar composite (woof_rda.obs.composite)
+                dbz = np.asarray(z["dbz"])
+                eps = np.asarray(z["slot_epoch"]) if "slot_epoch" in z.files else None
+                if eps is not None and dbz.ndim == 3 and eps.shape == dbz.shape[:1]:
+                    dbz = dbz[near(eps)]
+                return int(np.isfinite(dbz).sum())
             if "fed_5min_10km" in z.files:
                 fed = np.asarray(z["fed_5min_10km"])
                 bins = np.asarray(z["bin_start_epoch"]) if "bin_start_epoch" in z.files else None
@@ -124,11 +132,19 @@ def _npz_rows(path: Path, t0_ep: Optional[float] = None) -> int:
 
 
 def _refuse_empty_window(obs_dir: Path, aux_obs_dir: Optional[Path], t0_dt: dt.datetime,
-                         region: regions.RegionProfile, gnss_ro: bool = False) -> None:
+                         region: regions.RegionProfile, gnss_ro: bool = False, composite: bool = False) -> None:
     """Outside CONUS: refuse a cycle with nothing to assimilate (the minimiser would get an empty cost), naming
-    what was looked for.  Occultation files count only for a recipe that reads them (``gnss_ro``)."""
+    what was looked for.  Occultation and radar-composite files count only for a recipe that reads them
+    (``gnss_ro``, ``composite``); a recipe that reads a composite is refused without one."""
     counts = {k: v for k, v in _fourdvar_obs_counts(obs_dir, t0_dt).items() if v}
-    globs = tuple(g for g in _AUX_OBS_GLOBS if gnss_ro or g != "ro_*.npz")
+    globs = tuple(g for g in _AUX_OBS_GLOBS if (gnss_ro or g != "ro_*.npz")
+                  and (composite or g != "composite_dbz_*.npz"))
+    if composite and not (aux_obs_dir is not None and any(Path(aux_obs_dir).glob("composite_dbz_*.npz"))):
+        raise MissingDataError(
+            f"NO RADAR COMPOSITE for the {region.name} cycle at {t0_dt:%Y-%m-%dT%H:%MZ}: the recipe assimilates "
+            f"composite reflectivity and --aux-obs-dir {aux_obs_dir if aux_obs_dir is not None else '(not given)'} "
+            "has no composite_dbz_*.npz; build one with `woof rda build-composite` (OPERA, Nordic or UK composite; "
+            "`woof rda coverage` names the composites over an area) or drop --composite-radar")
     if aux_obs_dir is not None and Path(aux_obs_dir).is_dir():
         for pat in globs:
             for p in sorted(Path(aux_obs_dir).glob(pat)):
@@ -188,7 +204,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
                     help="start and boundary source (4dvar: rrfs by default, or hrrr, or the fork's ifs, ifs-0p1, "
                          "gfs and era5 with a recipe that admits them, or auto: the best of them valid on the "
                          "date, ifs-0p1 > ifs-gfs-top > gfs > era5, which the mesh receipt must be built from; "
-                         "fast: hrrr only)")
+                         "fast: hrrr, or ifs, ifs-0p1 and gfs on the fork's any-WSR-88D recipe, picked when "
+                         "--config is left out)")
     ap.add_argument("--config", type=str, default=None, help="Config YAML path or builtin config filename")
     ap.add_argument("--expected-config-sha256", type=str, default=None)
     ap.add_argument("--mesh-receipt", type=Path, default=None)
@@ -221,6 +238,11 @@ def _cmd_run(argv: Sequence[str]) -> int:
                     help="with --area, --engine 4dvar and no --config: take the any-area recipe that also "
                          "assimilates GNSS radio occultation (ro_*.npz) and reads observations.sources (WIS2, then "
                          "GDAS PrepBUFR; woof rda build-wis2 / build-prepbufr), 4dvar_area[_spherical]_ifs_2026-12-14")
+    ap.add_argument("--composite-radar", action="store_true",
+                    help="with --area, --engine 4dvar and no --config: take the any-area recipe that also "
+                         "assimilates a 2-D radar composite (composite_dbz_*.npz from woof rda build-composite: "
+                         "OPERA, Nordic, UK), 4dvar_area[_spherical]_radar_ifs_2026-12-15 (with --radio-occultation too: "
+                         "4dvar_area[_spherical]_ro_radar_ifs_2026-12-15)")
     ap.add_argument("--column-levels", type=str, default=None, metavar="MODE",
                     help="4dvar engine, not on upstream's recipes: observations.column_levels for this run (woof_rda.levels): "
                          "pressure (the any-area recipes' own) or pressure_agl, the water-vapour and lightning "
@@ -284,6 +306,7 @@ def _cmd_run(argv: Sequence[str]) -> int:
 
     area = None
     ro_recipe = False
+    radar_recipe = False
     if args.area is not None:
         if args.center or args.bounds:
             raise RefusedInputError("--area replaces --center and --bounds: pass one or the other")
@@ -300,21 +323,42 @@ def _cmd_run(argv: Sequence[str]) -> int:
                 # an area across the 180th meridian, over every longitude or near a pole takes the spherical
                 # any-area recipe (woof_rda.locator); every other area the planar one, as before
                 key = regions.AREA_SPHERICAL_RECIPE if area.needs_spherical else regions.AREA_REGION
-                args.config = FORK_RECIPES[("4dvar", key + ("_ro" if args.radio_occultation else ""))]
+                args.config = FORK_RECIPES[("4dvar", key + ("_ro" if args.radio_occultation else "")
+                                            + ("_radar" if args.composite_radar else ""))]
                 ro_recipe = args.radio_occultation
+                radar_recipe = args.composite_radar
     if args.radio_occultation and not ro_recipe:
         raise RefusedInputError("--radio-occultation picks the any-area recipe with radio occultation: it needs "
                                 "--engine 4dvar, --area, a fork background (ifs, ifs-0p1, gfs) and no --config "
                                 "(or --config naming an observations.gnss_ro recipe yourself, without this flag)")
+    if args.composite_radar and not radar_recipe:
+        raise RefusedInputError("--composite-radar picks the any-area recipe with composite radar: it needs "
+                                "--engine 4dvar, --area, a fork background (ifs, ifs-0p1, gfs, era5) and no --config "
+                                "(or --config naming an observations.composite_dbz recipe yourself, without this flag)")
 
     if args.engine == "fast":
+        if args.background is None and args.config is not None:
+            # fork (A9): a recipe listing backgrounds starts from its own background when none is named
+            import yaml
+
+            peek = yaml.safe_load(resolve_config_path("fast", background="hrrr", config_arg=args.config)
+                                  .read_text(encoding="utf-8")) or {}
+            if isinstance(peek, dict) and peek.get("backgrounds"):
+                args.background = str(peek.get("background", "")).strip().lower() or None
         if args.background == "rrfs":
             raise RefusedInputError("UNSUPPORTED --background rrfs FOR --engine fast: the fast engine's recipe "
                                     "starts from HRRR only (pass --background hrrr or leave it out)")
-        if args.background is not None and args.background != "hrrr":
+        if args.background in FORK_BACKGROUNDS:
+            # fork (A9): a global background runs the fast engine through the hex regional door on the fork's
+            # any-WSR-88D recipe (the lower 48 and the sites outside it); HRRR stays upstream's fast default
+            if args.config is None:
+                args.config = FORK_RECIPES[("fast", regions.NEXRAD_REGION)]
+        elif args.background is not None and args.background != "hrrr":
             raise RefusedInputError(f"UNSUPPORTED --background {args.background} FOR --engine fast: the fast engine "
-                                    "assimilates radar first and starts from HRRR only (the 4dvar engine takes it)")
-        args.background = "hrrr"
+                                    "assimilates radar first and starts from HRRR (or, on the fork's any-WSR-88D "
+                                    "recipe, from ifs, ifs-0p1 or gfs)")
+        else:
+            args.background = "hrrr"
     elif args.background is None:
         args.background = "rrfs"
 
@@ -383,6 +427,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
         if args.no_control_maps:
             fwd.append("--no-control-maps")
         fwd.extend(["--physics-mode", args.physics_mode])
+        if args.background in FORK_BACKGROUNDS:
+            fwd.extend(["--background", args.background])
         return int(fast_driver.main(fwd))
 
     # 4dvar engine
@@ -444,7 +490,8 @@ def _cmd_run(argv: Sequence[str]) -> int:
 
     if region.name != "conus":
         _refuse_empty_window(args.obs_dir, args.aux_obs_dir, t0_dt, region,
-                             gnss_ro=bool((cfg.get("observations") or {}).get("gnss_ro", False)))
+                             gnss_ro=bool((cfg.get("observations") or {}).get("gnss_ro", False)),
+                             composite=bool((cfg.get("observations") or {}).get("composite_dbz", False)))
 
     args.out_dir.mkdir(parents=True, exist_ok=True)
     if auto_choice is not None:
@@ -654,6 +701,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "  build-glm       Build a GOES GLM lightning flash extent density file (GOES-East or -West) for the 4dvar engine\n"
                 "  build-wis2      Build surface, sounding, aircraft and radio-occultation files from the WIS2 archive for the 4dvar engine\n"
                 "  build-prepbufr  Build the same files from NCEP GDAS PrepBUFR and GNSS-RO (any date since 1997)\n"
+                "  build-composite Build a 2-D radar composite reflectivity file (OPERA, Nordic, UK) for the 4dvar engine\n"
                 "  coverage        What the engines can run and assimilate over an --area (box, circle, cap, global)"
             )
             return EXIT_OK
@@ -697,8 +745,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from .obs import prepbufr_obs
 
             return prepbufr_obs.main(rest)
+        if sub == "build-composite":
+            from .obs import composite
+
+            return composite.main(rest)
         raise RefusedInputError(f"UNKNOWN COMMAND '{sub}': expected one of run, doctor, verify-receipt, build-obs, "
-                                "mesh-receipt, build-mtg, build-geo-wv, build-glm, build-wis2, build-prepbufr, coverage")
+                                "mesh-receipt, build-mtg, build-geo-wv, build-glm, build-wis2, build-prepbufr, "
+                                "build-composite, coverage")
     except (RefusedInputError, MissingDataError, InsufficientVramError) as exc:
         print(f"REFUSED (rc={exc.exit_code}): {exc}", file=sys.stderr, flush=True)
         return int(exc.exit_code)

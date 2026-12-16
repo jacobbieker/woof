@@ -65,7 +65,31 @@ def _launch(name, fields, names, scalars=()):
     _module().get_function(name)(((n+127)//128,), (128,),
         (*arrays, *(np.float32(x) for x in scalars), np.int32(n)))
 
-def initialize(fields, cfg):
+#: Opt-in thickness prior: ``hemisphere`` starts ocean ice at woof.ingest.sea_ice_obs's hemisphere
+#: prior (1.0 m north, 0.5 m south; the rule the MPAS-Seaice start uses) instead of the single
+#: ``seaice_initial_thickness``.  Unset or ``constant`` is the default.
+THICKNESS_ENV = "WOOF_SEA_ICE_THICKNESS"
+THICKNESS_CHOICES = ("constant", "hemisphere")
+
+
+def thickness_prior_choice():
+    import os
+    value = os.environ.get(THICKNESS_ENV, "").strip().lower() or THICKNESS_CHOICES[0]
+    if value not in THICKNESS_CHOICES:
+        raise ValueError(f"{THICKNESS_ENV}={value!r} must be one of {', '.join(THICKNESS_CHOICES)}")
+    return value
+
+
+def thickness_prior_receipt():
+    """The run receipt's block for the opt-in, or None at the default."""
+    if thickness_prior_choice() == "constant":
+        return None
+    from woof.ingest.sea_ice_obs import NORTH_PRIOR_M, SOUTH_PRIOR_M
+    return {"choice": "hemisphere", "set_by": THICKNESS_ENV, "north_m": NORTH_PRIOR_M,
+            "south_m": SOUTH_PRIOR_M, "source": "woof.ingest.sea_ice_obs.thickness_ladder (prior rung)"}
+
+
+def initialize(fields, cfg, latitude=None):
     """Activate by default only on a domain containing ocean ice.
 
     All state is in the existing restart field dictionary. A checkpoint restore
@@ -89,6 +113,13 @@ def initialize(fields, cfg):
         return
     for key in STATE:
         fields[key] = cp.zeros_like(fields["tsk"])
+    if "ice_thickness" not in fields and thickness_prior_choice() == "hemisphere":
+        if latitude is None:
+            raise ValueError(f"{THICKNESS_ENV}=hemisphere needs the domain's latitude, which this start did not pass")
+        from woof.ingest.sea_ice_obs import thickness_ladder
+        prior, _ = thickness_ladder(np.asarray(latitude.get() if hasattr(latitude, "get") else latitude,
+                                               dtype=np.float64).reshape(fields["tsk"].shape))
+        fields["ice_thickness"] = cp.asarray(prior, dtype=fields["tsk"].dtype)
     for key, prior in (("ice_thickness", cfg.seaice_initial_thickness),
                        ("ice_snow_depth", 0)):
         if key not in fields:

@@ -1,0 +1,65 @@
+# H3 oracle lane (woof.hex.var VerticalBalance): BUMP calibrates a vertical balance from the
+# 5-member ctest ensemble (qv and u regressed on T, v on u; the parameters_bumpcov ensemble).
+# Its local sampling and regression files feed dirac_vbal.yaml.  Run by ../dump_h3.sh.
+geometry:
+  nml_file: "./Data/480km/namelist.atmosphere_2018041500"
+  streams_file: "./Data/480km/streams.atmosphere"
+background:
+  state variables: &vars
+  - air_temperature
+  - water_vapor_mixing_ratio_wrt_moist_air
+  - eastward_wind
+  - northward_wind
+  - air_pressure_at_surface
+  filename: "./Data/480km/bg/mpasout.2018-04-15_00.00.00.nc"
+  date: &date '2018-04-15T00:00:00Z'
+background error:
+  covariance model: SABER
+  ensemble:
+    members:
+    - filename: Data/480km/bg/ensemble/mem01/EnsForCov.2018-04-15_00.00.00.nc
+      date: *date
+      state variables: *vars
+      stream name: ensemble
+    - filename: Data/480km/bg/ensemble/mem02/EnsForCov.2018-04-15_00.00.00.nc
+      date: *date
+      state variables: *vars
+      stream name: ensemble
+    - filename: Data/480km/bg/ensemble/mem03/EnsForCov.2018-04-15_00.00.00.nc
+      date: *date
+      state variables: *vars
+      stream name: ensemble
+    - filename: Data/480km/bg/ensemble/mem04/EnsForCov.2018-04-15_00.00.00.nc
+      date: *date
+      state variables: *vars
+      stream name: ensemble
+    - filename: Data/480km/bg/ensemble/mem05/EnsForCov.2018-04-15_00.00.00.nc
+      date: *date
+      state variables: *vars
+      stream name: ensemble
+  saber central block:
+    saber block name: ID
+  saber outer blocks:
+  - saber block name: BUMP_VerticalBalance
+    calibration:
+      io:
+        files prefix: Data/bump/mpas_h3_vbal
+      drivers:
+        compute vertical covariance: true
+        compute vertical balance: true
+        write local sampling: true
+        write vertical balance: true
+        vertical balance inverse test: true
+        adjoints test: true
+      sampling:
+        computation grid size: 1024
+        diagnostic grid size: 200
+        averaging length-scale: 2000.0e3
+      vertical balance:
+        vbal:
+        - balanced variable: water_vapor_mixing_ratio_wrt_moist_air
+          unbalanced variable: air_temperature
+        - balanced variable: eastward_wind
+          unbalanced variable: air_temperature
+        - balanced variable: northward_wind
+          unbalanced variable: eastward_wind

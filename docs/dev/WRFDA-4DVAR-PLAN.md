@@ -714,10 +714,12 @@ observation type of 3D-Var, FGAT and 4D-Var; docs/var.md, "Lightning", has the m
 - **Gates.** 3D-Var, lightning only and two FGAT cases against WRFDA 4.8.1: `J0` and final `J` to
   5e-16, final `|g|` to 3e-14, every qc flag, `O-B` to the printed precision, the increments to the
   3D-Var gate's tolerances (`tests/test_var_lightning.py`).
-  4D-Var L1 + lightning (slots 1, 4, 7) against the patched WRFDA 4.7.1 4D-Var build (lightning code
-  identical to 4.8.1's): `J0` 63236.07 vs 63209.74 (4.2e-4), final `J` 38486.68 vs 38446.60 (1.0e-3),
-  35 iterations each, within the L1 lane's tolerances (CUDA on pb). Open: the same gate on a patched
-  4.8.1 4D-Var build.
+  4D-Var L1 + lightning (slots 1, 4, 7) against the patched WRFDA 4.8.1 4D-Var build
+  (re-gated 2026-12-15; window at `wrf_481`): `J0` 63256.65 vs 63230.89 (4.1e-4), `|g0|` 2006.59
+  vs 2004.18 (1.2e-3), final `J` 38495.84 vs 38447.75 (1.3e-3), 35 iterations each, within the L1
+  lane's 4.8.1 tolerances (CUDA on pb). The first run was against the patched 4.7.1 4D-Var build
+  (lightning code identical to 4.8.1's): `J0` 63236.07 vs 63209.74 (4.2e-4), final `J` 38486.68 vs
+  38446.60 (1.0e-3).
 
 ## 4D.6.A4: 4D-Var on the CLI (2026-12-08)
 
@@ -1672,8 +1674,43 @@ Synthetic checks (`tests/test_var_radiance_outer_loops.py`):
 - VarBC is updated once per loop with that loop's block.
 - `crtm` lists of the wrong length are refused.
 
-Still refused: radiances on Metal (R-d). 4D-Var with the hybrid B is
-4D.6.H4.
+Radiances on Metal: 4D.6.R-d. 4D-Var with the hybrid B is 4D.6.H4.
+
+## 4D.6.R-d: radiances on Metal (2026-12-15)
+
+No radiance code refuses Metal. What runs where on a Metal Mac:
+
+- FGAT, the FGAT hybrid and 4DEnVar run in the Metal process. On the
+  `oracle` tier (Metal's soft binary64) each lane gives the reference
+  tier's words: every `minimize_cg` line, every analysis field and the
+  VarBC coefficients. The new tests are
+  `test_oracle_tier_is_the_reference_words` in
+  `tests/test_var_fgat_radiance_wrfda.py` (the VarBC lanes) and
+  `tests/test_var_4denvar_radiance_wrfda.py` (FGAT hybrid and 4DEnVar),
+  at 4.8.1 and 4.7.1. They skip on the host backend.
+- 4D-Var's window is binary64 and still refused in a Metal process (M4
+  step 2). `woof var --4dvar --fgat-radiance-scene` reruns in the
+  host-backend child (M4 step 1). The Metal parent first checks the scenes
+  (a missing one is refused before any rerun), and the child gets the
+  whole command line, radiance flags included
+  (`test_metal_rerun_carries_the_radiances`).
+- The three L1 radiance gates (R-a's lane, R-b's `jcdfi`, R-c's two
+  loops) accept `WOOF_TEST_VAR4D_BACKEND=host` or `mlx`. With `mlx` the
+  lane's child runs on the host backend, as the door does.
+
+Gates: on pb (CUDA, A6000) and on the Mac (Metal, M3 Max), the FGAT and
+4DEnVar radiance lanes, the radiance device route and the 4D-Var CLI tests
+give 83 passed and 11 skipped on each. The L1 radiance lanes on the Mac's
+host child (`WOOF_TEST_VAR4D_BACKEND=mlx`, WRFDA 4.8.1, 2026-12-16) give 3 passed in
+4 h 34 min:
+
+- One loop: `J0` 65380.91 vs 65367.60 (2.0e-4), final `J` 40391.76 vs
+  40356.43 (8.8e-4), 36 CG lines each, 11922 radiances used.
+- `jcdfi`: final `J` 40499.19 vs 40464.37 (8.6e-4), `Jc` 99.22 vs 99.73,
+  `VARBC.out` worst coefficient 9.1e-4.
+- Two outer loops: loop 2 `J0` 48870.71 vs 48936.30 (1.3e-3), final `J`
+  44002.19 vs 44028.99 (6.1e-4), `VARBC.out_01`/`VARBC.out` worst 8.4e-4 and
+  6.4e-4.
 
 ## 4D.6.H4: hybrid 4D-Var (`var4d` with `ensdim_alpha > 0`) (2026-12-11)
 

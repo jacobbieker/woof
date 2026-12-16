@@ -624,10 +624,8 @@ def _cuda():
 
 
 def _cores() -> int:
-    try:
-        return max(1, len(os.sched_getaffinity(0)))
-    except AttributeError:
-        return max(1, os.cpu_count() or 1)
+    from woof.hex.cpu_budget import affinity_cpus
+    return max(1, affinity_cpus())
 
 
 # ----------------------------------------------------------------------------------------------------------- stage

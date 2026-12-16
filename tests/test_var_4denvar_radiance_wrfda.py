@@ -81,7 +81,7 @@ def _cg(lines, outer=1) -> list:
 
 
 @lru_cache(maxsize=None)
-def analysis(name: str):
+def analysis(name: str, tier: str = "reference"):
     from woof.da.var import hybrid as hy
     from woof.da.var.analysis import analyse, read_first_guess
     from woof.da.var.oracle import read_dump
@@ -99,7 +99,7 @@ def analysis(name: str):
                 fgat=[d / f"fg0{n}" for n in range(1, 8)], time_window=WINDOW, write=lines.append,
                 ensemble=ens if _four(name) else ens[0], hybrid=cfg, vertloc=hy.read_vertloc(d / "be.vertloc.dat"),
                 radiances=sv.records(d), crtm=sv.ReplayCRTM(dump), radiance_qc=sv.qc_settings(d), varbc=vb,
-                report_fit=False, max_ext_its=1)
+                report_fit=False, max_ext_its=1, tier=tier)
     return r, lines, vb, dump
 
 
@@ -165,3 +165,28 @@ def test_varbc_coefficients_are_wrfdas(name):
         worst = max(worst, float(np.max(np.abs(c.param - w.param))))
     print(f"{name} VARBC.out: worst coefficient difference {worst:.2e} (the file has 3 decimals)")
     assert worst <= 5e-4 + 1e-9   # VARBC.out's f8.3 (da_varbc_update)
+
+
+@pytest.mark.parametrize("name", list(LANES))
+def test_oracle_tier_is_the_reference_words(name):
+    """The lane on the ``oracle`` tier (the device's binary64: CUDA, or Metal's soft binary64,
+    4D.6.R-d) gives the reference tier's words: every ``minimize_cg`` line, each analysis
+    field and the VarBC coefficients."""
+    from woof import backend
+
+    if backend.active() not in ("cuda", "mlx"):
+        pytest.skip("the oracle tier runs on a CUDA or Metal device")
+    r0, lines0, vb0, _ = analysis(name)
+    r, lines, vb, _ = analysis(name, "oracle")
+    assert [ln for ln in lines if _CG.match(ln)] == [ln for ln in lines0 if _CG.match(ln)]
+    assert r.radiance["used"] == r0.radiance["used"]
+    for v, a in r0.wrf.items():
+        assert np.array_equal(_bytes(r.wrf[v]), _bytes(a)), v
+    for c0, c in zip(vb0.instruments[sv.SENSOR].channels, vb.instruments[sv.SENSOR].channels):
+        assert np.array_equal(c.param.view(np.uint64), c0.param.view(np.uint64)), c.channel
+
+
+def _bytes(a) -> np.ndarray:
+    """An array's bytes on the host (a device array is copied back)."""
+    a = a.get() if hasattr(a, "get") and not isinstance(a, np.ndarray) else a
+    return np.ascontiguousarray(a).view(np.uint8)

@@ -16,6 +16,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from .mpas_4dvar_dyn_gpu import MpasGpuGeometry
+from .. import ordered_scatter as _ordered_scatter
 from .tempo_refl_gpu import tempo_refl_fwd_adj_s
 
 _OBS_CUDA = r"""
@@ -669,9 +670,13 @@ def load_nexrad_3d_as_mrms_grid(
 
     m_ca_low = m_ca_t & (hgts <= 4500.0)
     if np.any(m_ca_low):
-        ca_pts = np.column_stack([lats[m_ca_low], lons[m_ca_low] * cos_ref])
-        ca_tree = cKDTree(ca_pts)
-        d_ca, _ = ca_tree.query(np.column_stack([geom.lat_deg, geom.lon_deg * cos_ref]), k=1)
+        if isinstance(tree, SphericalDegTree):  # fork (A9): the clear-air columns by great-circle arc too
+            ca_tree = SphericalDegTree(lats[m_ca_low], lons[m_ca_low])
+            d_ca, _ = ca_tree.query_latlon(geom.lat_deg, geom.lon_deg, k=1)
+        else:
+            ca_pts = np.column_stack([lats[m_ca_low], lons[m_ca_low] * cos_ref])
+            ca_tree = cKDTree(ca_pts)
+            d_ca, _ = ca_tree.query(np.column_stack([geom.lat_deg, geom.lon_deg * cos_ref]), k=1)
         is_ca_col = (d_ca < 0.15) & (~has_echo_col)
         nex_3d[is_ca_col, :] = 0.0
         comp_1d[is_ca_col] = 0.0
@@ -1022,8 +1027,8 @@ def eval_asos_train_slot(
     lu, gu = huber_loss_and_grad(u_mod, asos.u_obs, cp.full_like(u_mod, np.float32(1.0 / sigma_uv)), wuv, 3.0)
     lv, gv = huber_loss_and_grad(v_mod, asos.v_obs, cp.full_like(v_mod, np.float32(1.0 / sigma_uv)), wuv, 3.0)
 
-    cp.add.at(adj_dth[:, 0], ci, gt * ex0)
-    cp.add.at(adj_dqv[:, 0], ci, gq)
-    cp.add.at(adj_u[:, 0], ci, gu)
-    cp.add.at(adj_v[:, 0], ci, gv)
+    _ordered_scatter.add_at(adj_dth[:, 0], ci, gt * ex0)
+    _ordered_scatter.add_at(adj_dqv[:, 0], ci, gq)
+    _ordered_scatter.add_at(adj_u[:, 0], ci, gu)
+    _ordered_scatter.add_at(adj_v[:, 0], ci, gv)
     return lt + lq + lu + lv

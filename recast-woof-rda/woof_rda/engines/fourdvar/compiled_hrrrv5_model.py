@@ -29,6 +29,7 @@ import netCDF4 as nc
 import numpy as np
 
 
+from woof_rda.engines import ordered_scatter as _ordered_scatter
 from woof.hex.ad.compiled import engine as _eng_mod
 from woof.hex.ad.compiled.kernels import mpas_dycore_ad as _mpas_dycore_ad
 from woof.hex.ad.compiled.kernels import mpas_v841_fast_gather as _fg
@@ -775,7 +776,11 @@ class RegionalCompiledHrrrv5Model:
         return ue
 
     def cell_uv_to_edge_adj(self, adj_u_edge_pad: cp.ndarray) -> Tuple[cp.ndarray, cp.ndarray]:
-        """Exact adjoint of cell_uv_to_edge."""
+        """Exact adjoint of cell_uv_to_edge.  A cell takes one atomic add from each of its edges, so the last
+        bits vary run to run; under ``WOOF_DETERMINISTIC=1`` the ordered variant sums the same products in
+        edge order."""
+        if _ordered_scatter.deterministic():
+            return self._cell_uv_to_edge_adj_ordered(adj_u_edge_pad)
         au = cp.zeros((self.nz, self.n_cells), dtype=cp.float32)
         av = cp.zeros((self.nz, self.n_cells), dtype=cp.float32)
         tot = self.nz * self.n_edges
@@ -787,6 +792,23 @@ class RegionalCompiledHrrrv5Model:
              self.proj_ex1_d, self.proj_ny1_d, adj_u_edge_pad, au, av),
         )
         return au, av
+
+    def _cell_uv_to_edge_adj_ordered(self, adj_u_edge_pad: cp.ndarray) -> Tuple[cp.ndarray, cp.ndarray]:
+        """cell_uv_to_edge_adj with each cell's contributions summed in the order of a serial loop over
+        edges (edge e's c0 side, then its c1 side); the same products as the atomic kernel."""
+        nE = self.n_edges
+        p = getattr(self, "_cuv2e_plan", None)
+        if p is None:
+            p = _ordered_scatter.plan(cp.stack([self.coe_c0_d[:nE], self.coe_c1_d[:nE]], axis=1))
+            self._cuv2e_plan = p
+        g = cp.ascontiguousarray(adj_u_edge_pad[:, :nE].T)     # (nE, nz)
+        out = []
+        for w0, w1 in ((self.proj_ex0_d, self.proj_ex1_d), (self.proj_ny0_d, self.proj_ny1_d)):
+            vals = cp.stack([w0[:nE, None] * g, w1[:nE, None] * g], axis=1).reshape(2 * nE, self.nz)
+            acc = cp.zeros((self.n_cells, self.nz), dtype=cp.float32)
+            _ordered_scatter.apply(p, acc, vals)
+            out.append(cp.ascontiguousarray(acc.T))
+        return out[0], out[1]
 
     def _pad_state_dict(self, host_state: Mapping[str, np.ndarray]) -> Dict[str, cp.ndarray]:
         out: Dict[str, cp.ndarray] = {}

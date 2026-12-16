@@ -7,6 +7,43 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WOOF-RDA recipe combining GNSS radio occultation and the composite radar (opt-in; no default numeric result changes). `woof rda run --area ... --radio-occultation --composite-radar` no longer refuses: it takes the new `4dvar_area_ro_radar_ifs_2026-12-15.yaml` recipe (or its spherical twin; new lock rows), the 2026-12-14 radio-occultation recipe with `observations.composite_dbz` and w_composite / w_composite_clear 0.20 in stage 2 (0 in stage 1).
+- E3SM v3.2.0 MPAS-Ocean lane, plan E2b: Redi isoneutral mixing (`woof/hex/mpas_ocean_e3sm/redi.py`, `redi.cu`):
+  `ocn_tracer_hmix_Redi_init` (the 'constant', 'equalGM' and 'data' closures; the 'none', 'ramp' and 'RossbyRadius'
+  tapers), the neutral slopes with the slope and surface tapers and k33 in the pre-step, the three horizontal terms of
+  `ocn_tracer_hmix_Redi_tend` with the quasi-monotone limiter and `rediLimiterCount`, and k33's vertical diffusivity
+  (`ocn_vmix_coefs_redi`). Word-exact in exact mode against the oracle on five new cases (`WOOF_GLIBC239_LIBM64=1`
+  for `betaEdge`), whose meshes list each cell's own edges; the fixture is regenerated and the earlier cases' words
+  are unchanged. A mesh whose `edgesOnCell` disagree with `cellsOnEdge` is refused by name with Redi on (E3SM's
+  per-cell loops would read edges the cell is not on). Redi leaves `vmix.NOT_CARRIED` and
+  `diagnostics.NOT_CARRIED`. No default numeric result changes outside the newly carried option.
+- E3SM v3.2.0 MPAS-Ocean lane, plan E2a: the GM bolus velocity (the 'constant', 'N2_dependent', 'Visbeck' and
+  'EdenGreatbatch' closures, the 'ramp' and 'RossbyRadius' tapers, the computed baroclinic mode speed), the
+  submesoscale eddies and the mixed layer depth (`woof/hex/mpas_ocean_e3sm/eddy.py`, `eddy.cu`), computed before
+  the step as `ocn_forward_mode_run` does and joined to the transport velocity, the bolus vertical velocities and
+  the eddy vectors. Word-exact in exact mode against the oracle on five new cases (GM's `betaEdge` cos with
+  `WOOF_GLIBC239_LIBM64=1`). The oracle now compiles `mpas_ocn_eddy_parameterization_helpers.F` and runs the
+  pre-step; the fixture is regenerated (the earlier cases' `indMLD` and `dThreshMLD` only). New correction
+  `woof_e3sm_eddy_mld_reference` (`'column'`: a column shallower than the reference depth takes no reference;
+  E3SM carries the previous column's). Redi is still refused by name (E2b). No default numeric result changes
+  outside the newly carried options.
+- WOOF-RDA anywhere A10, composite radar reflectivity (opt-in; no default numeric result changes). `woof rda
+  build-composite` writes the 4dvar engine's composite file from the `bkr/precipradar` OPERA, Nordic or UK composite
+  (`--source auto` tries them in that order; FMI and Sweden, and areas outside Europe, are refused by name). `woof rda
+  run --area ... --composite-radar` takes the new `4dvar_area_radar_ifs_2026-12-15.yaml` recipe (or its spherical
+  twin; new lock rows), whose `observations.composite_dbz` term assimilates it in stage 2 through the engine's TEMPO
+  reflectivity and adjoint (column maximum for OPERA, maximum below 3 km for the Nordic and UK composites; Huber
+  5 dBZ, the NEXRAD clear-air rule for no echo). `woof rda coverage` lists the composites over an area. Stage-2
+  weights w_composite and w_composite_clear are 0.20 (error inflated from 5 to about 11 dBZ for the composite's
+  representativeness and its correlated slots; at 1.0 the term dominated J and worsened the conventional fit; pb gate:
+  upper-air wind and surface fits within 5% of the no-composite run, composite misfit still falling). The term stays opt-in.
+- WOOF-RDA anywhere A9: the fast engine at the WSR-88Ds outside the lower 48. The site table adds the 16 Level II
+  sites of Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa (NCEI HOMR positions; RKJK and RODN are
+  intermittent in the bucket). The new fork recipe `fast_nexrad_2026-12-15.yaml` (region `nexrad`, spherical
+  locator) runs from gfs, ifs or ifs-0p1 through the hex regional door (`woof rda run --engine fast --background
+  gfs`); `build-obs --mesh-receipt` takes the dealiasing first guess from the init (VAD fallback) and, off the IEM
+  states, surface stations from WIS2, else PrepBUFR. Upstream's fast recipes, HRRR default and CONUS results are
+  unchanged.
 - WOOF-RDA anywhere A8 (the column levels and suite flags are opt-in; the one default change is the automatic
   coarse-tropics choice below): `woof rda run --engine 4dvar --column-levels
   pressure_agl` puts the water-vapour and lightning layers relative to the ground (each level's median ratio to the
@@ -45,6 +82,16 @@ releases and is kept as upstream wrote it.
   (`st`, `stl2-4`, `swvl1-4`), and its 00/12Z ladder stops at 240 h before the 2024-11-12 06Z run. Cycles from
   2024-02-28 12Z to 2024-12-02 used to refuse at the first lead after 0 h, for want of `z` (and their 0 h file had
   no soil or terrain); they now build. From 2024-12-03 the row reads the same records as before.
+- Hex init-source table, `ifs-gfs-top` row: it now carries the `ifs` row's `snow_donor` (the same cycle's GFS
+  0.25-degree WEASD at the same lead, planned only for cycles before the 2025-11-20 12Z run, which first published
+  `sd`). Before it an `ifs-gfs-top` start from ECMWF open data began with no snow anywhere (SNOW = 0); the snow
+  depth then takes the 100 kg m-3 substitute the table already records for IFS without `rsn`. Cycles from 2025-11-20
+  12Z plan the same products as before; plain `ifs`, `ifs-0p1` (first cycle 2026-10-20) and `aifs` are unchanged.
+- `ifs-0p1` pressure ladder checked against the model lids (no behaviour change): its 14 levels reach 10 hPa on every
+  cycle from the first, above the hrrrv5 lid (25.9 km, about 22 hPa) and the 30 km global lid (about 12 hPa), so no
+  `ifs-0p1` start extrapolates above its ladder and nothing is refused or routed; the 13-level 0.25-degree `ifs`
+  ladder stops at 50 hPa until about 2026-05 (unchanged; `ifs-gfs-top` carries GFS above it). The probe is
+  `tools/probe_ifs_open_data_top.py`; the row's limits say so.
 - Mapped GRIB engine on macOS: it now measures available host memory (`host_statistics64`, free plus inactive pages) and
   its own resident memory (`task_info`), so GRIB objects over 64 MiB (gfs 0.25 pgrb2) are no longer refused on a Mac.
   Linux and Windows probes are unchanged.

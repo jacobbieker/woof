@@ -79,7 +79,7 @@ units=(
     shared/mpas_ocn_diagnostics_variables shared/mpas_ocn_equation_of_state_jm
     shared/mpas_ocn_equation_of_state_linear shared/mpas_ocn_equation_of_state_wright
     shared/mpas_ocn_equation_of_state shared/mpas_ocn_mesh shared/mpas_ocn_submesoscale_eddies
-    shared/mpas_ocn_gm shared/mpas_ocn_subgrid shared/mpas_ocn_surface_land_ice_fluxes
+    shared/mpas_ocn_gm shared/mpas_ocn_eddy_parameterization_helpers shared/mpas_ocn_subgrid shared/mpas_ocn_surface_land_ice_fluxes
     shared/mpas_ocn_thick_ale shared/mpas_ocn_vertical_advection shared/mpas_ocn_vel_pressure_grad
     shared/mpas_ocn_wetting_drying shared/mpas_ocn_diagnostics shared/mpas_ocn_effective_density_in_land_ice
     shared/mpas_ocn_forcing shared/mpas_ocn_framework_forcing shared/mpas_ocn_frazil_forcing

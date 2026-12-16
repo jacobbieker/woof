@@ -1,4 +1,4 @@
-OOPS 1.13.0, UFO (commit 28e9c14) and IODA 2.12.0 (JCSDA), with atlas 0.40 and eckit 1.28 (ECMWF)
+OOPS 1.13.0, SABER 1.13.0, UFO (commit 28e9c14) and IODA 2.12.0 (JCSDA), with atlas 0.40 and eckit 1.28 (ECMWF)
 
 woof.hex.var (interp.py, geovals.py, ioda.py, ufo.py, obs.py) ports, from the versions
 MPAS-JEDI 4.0.1 builds with:
@@ -18,6 +18,14 @@ MPAS-JEDI 4.0.1 builds with:
   "(C) Copyright 2021 UK Met Office") and ufo_constants_mod.F90;
 - IODA: the ObsSpace window and ObsVector layout, and (in tests/test_hex_var_h2a.py) the
   summation order of distribution/DistributionUtils.cc ("(C) Crown copyright 2021, Met Office").
+- OOPS (woof/da/var/minimise.py minimise_drpcg and gmresr, woof/hex/var/threedvar.py):
+  assimilation/DRPCGMinimizer.h, DRMinimizer.h, CostJbTotal.h, CostJb3D.h and GMRESR.h
+  ("(C) Copyright 2009-2016 ECMWF", "(C) Crown Copyright 2024, the Met Office");
+- SABER 1.13.0 (woof/hex/var/bmatrix.py): bump/StdDev.cc, blocks/SaberOuterBlockChain.h and
+  oops/ErrorCovariance.h ("(C) Copyright 2021 UCAR", "(C) Copyright 2021-2023 UCAR",
+  "(C) Crown Copyright 2024, Met Office").  SABER's BUMP Fortran, whose files say CeCILL-C, is
+  not ported here: its NICAS and vertical-balance readers are the bump opt-in
+  (optional/bump, with the CeCILL-C text and its own notice).
 
 Their headers license them under the Apache Licence Version 2.0, which can be obtained at
 http://www.apache.org/licenses/LICENSE-2.0. This is a modified derivative, not the versions
