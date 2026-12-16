@@ -474,12 +474,13 @@ class RadiationSubstitute:
         timed = wrf_ozone.ozn_latitude_time_int(julday, julian, held["latitude"], held["climo"],
                                                 out=held["buffer"])
         held["buffer"] = timed
-        oz = xp.asarray(np.ascontiguousarray(timed).T)                   # [levsiz, column]
+        oz = xp.asarray(np.ascontiguousarray(timed.T))                   # [levsiz, column], a fresh copy
         pin = held["pin"]
         levsiz = int(pin.shape[0])
-        p = xp.ascontiguousarray(atmosphere["pressure"][:nz]).reshape(nz, n)
+        p = xp.ascontiguousarray(atmosphere["pressure"][:nz]).reshape(nz, n).astype(np.float32, copy=False)
         # ozn_p_int: the bracket pin(k) < p <= pin(k+1); above pin(1) scaled by p / pin(1); below pin(levsiz) the
-        # last value.  (A layer exactly at pin(1) takes the top interval, where WRF keeps a stale bracket.)
+        # last value.  A layer exactly at pin(1) takes WRF's stale bracket, which its top-down walk leaves at the
+        # first interval while every layer above has p < pin(1) (a column whose pressure rises downward).
         k = xp.searchsorted(pin, p.reshape(-1), side="left").reshape(nz, n).astype(np.int64) - 1
         inside = (k >= 0) & (k <= levsiz - 2)
         ku = xp.where(inside, k, 0)

@@ -331,6 +331,9 @@ def test_wrf_ozone_input_is_the_cam_climatology_at_the_call(tmp_path, monkeypatc
     deep = np.concatenate([np.full((1, NY, NX), 108000, np.float32),
                            rng.uniform(20, 101000, (4, NY, NX)).astype(np.float32),
                            np.full((1, NY, NX), 1.0, np.float32)])
+    from woof.ingest.wrf_ozone import load_ozone_climatology
+    plev = load_ozone_climatology().plev
+    deep[1], deep[4] = plev[-1], plev[0]                       # exactly on the bottom and top climatology levels
     later = SimpleNamespace(p=deep, elapsed_seconds=40 * 86400.0 + 3600.0)
     got = seat._wrf_o3({"pressure": deep}, later, geometry, np)
     want = CamOzoneState(geometry.start_time, lat, lon, ROUTING_ROOT_CLIMATOLOGY).evaluate(deep, 40 * 86400.0 + 3600.0)
