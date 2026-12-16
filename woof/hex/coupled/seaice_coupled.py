@@ -151,6 +151,54 @@ def build_inputs(atm_pools, mapper, n: int, thickness=None):
                                           snow_depth=None if snowh is None else host(snowh), thickness=thickness)
 
 
+#: ``--mpas-ocean-sea-ice-obs`` values (:func:`observed_inputs`); the first is the default
+OBSERVED_CHOICES = ("off", "osisaf", "nsidc")
+
+
+def observed_inputs(inputs, mesh: dict, start_time: str, source: str, *, observe=None):
+    """The sea ice's start with an observed analysis (opt-in, ``--mpas-ocean-sea-ice-obs osisaf|nsidc``):
+    ``(inputs, covered, receipt)``.
+
+    :func:`woof.ingest.sea_ice_obs.observed_sea_ice` on the ocean's cells (``latCell``/``lonCell``; each cell's
+    width the regular hexagon's centre spacing of its ``areaCell``, ``sqrt(2 A / sqrt(3))``) at the ocean's
+    ``config_start_time``: its fraction replaces ``inputs.fraction`` where it covers the cell (NaN: not covered,
+    the atmosphere's ``xice`` stays), and its thickness ladder (:func:`woof.ingest.sea_ice_obs.thickness_ladder`:
+    ``inputs``' own given thickness, the atmosphere's ``icedepth``, where finite and positive, else the
+    hemisphere prior) is the start's thickness. ``covered`` (bool per ocean cell) says where the fraction is
+    the analysis's. ``observe`` stands in for ``observed_sea_ice`` (tests)."""
+    import dataclasses
+    from datetime import datetime
+
+    import cupy as cp
+
+    from . import seaice_start
+    if source not in OBSERVED_CHOICES[1:]:
+        raise ValueError(f"the observed sea-ice start is one of {', '.join(OBSERVED_CHOICES[1:])}, not {source!r}")
+    if observe is None:
+        from woof.ingest.sea_ice_obs import observed_sea_ice as observe
+    n = int(np.asarray(inputs.fraction).size)
+    lat = np.degrees(cp.asnumpy(mesh["latCell"][:n]).astype(np.float64))
+    lon = np.degrees(cp.asnumpy(mesh["lonCell"][:n]).astype(np.float64))
+    lon = np.where(lon > 180.0, lon - 360.0, lon)
+    width = np.sqrt(2.0 * cp.asnumpy(mesh["areaCell"][:n]).astype(np.float64) / np.sqrt(3.0))
+    when = datetime.strptime(str(start_time).strip()[:19].replace("T", "_"), "%Y-%m-%d_%H:%M:%S")
+    obs = observe(when, lat, lon, cell_width_m=width, source=source, source_thickness_m=inputs.thickness.given)
+    fraction = np.asarray(obs.fraction, dtype=np.float64).reshape(-1)
+    covered = np.isfinite(fraction)
+    before = np.asarray(inputs.fraction, dtype=np.float64).reshape(-1)
+    frac = np.where(covered, np.clip(np.nan_to_num(fraction, nan=0.0), 0.0, 1.0), before)
+    thickness = seaice_start.ThicknessSource(
+        given=np.asarray(obs.thickness_m, dtype=np.float64).reshape(-1),
+        name=f"{source} start: thickness_ladder ({inputs.thickness.name} where > 0, else the hemisphere prior)",
+        default_north=inputs.thickness.default_north, default_south=inputs.thickness.default_south)
+    receipt = {"analysis": source, "valid_time": when.isoformat(), "cells": n,
+               "cells_covered": int(covered.sum()),
+               "iced_cells_before": int((before >= inputs.min_area).sum()),
+               "iced_cells_after": int((frac >= inputs.min_area).sum()),
+               "observed": dict(obs.receipt)}
+    return dataclasses.replace(inputs, fraction=frac, thickness=thickness), covered, receipt
+
+
 def build_seaice(ocean, ocean_init, inputs, *, window_s: float, physics_mode: str | None, start_time: str,
                  lists: dict, dt: float | None = None, overrides: dict | None = None):
     """The coupled sea ice: pools on the ocean init's mesh, the named start at the ocean's surface, then
@@ -424,6 +472,7 @@ def expected_exchange(plan, *, a2x, i2x, xao, r2x, fractions, lists: dict, flux_
     return out
 
 
-__all__ = ["DIVERGENCES", "ICE_ALBEDOS", "ICE_EXPORT_ORDER", "ICE_SURFACE", "SEA_ICE", "SW_SPLIT", "XICE_THRESHOLD",
-           "build_inputs", "build_seaice", "expected_exchange", "export", "ice_restore", "ice_snapshot",
-           "ice_surface", "launch_seaice_slot", "override_increments", "set_radiative_fractions", "step_fields"]
+__all__ = ["DIVERGENCES", "ICE_ALBEDOS", "ICE_EXPORT_ORDER", "ICE_SURFACE", "OBSERVED_CHOICES", "SEA_ICE", "SW_SPLIT",
+           "XICE_THRESHOLD", "build_inputs", "build_seaice", "expected_exchange", "export", "ice_restore",
+           "ice_snapshot", "ice_surface", "launch_seaice_slot", "observed_inputs", "override_increments",
+           "set_radiative_fractions", "step_fields"]

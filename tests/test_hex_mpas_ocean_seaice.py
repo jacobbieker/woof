@@ -244,6 +244,56 @@ def test_an_unknown_sea_ice_is_refused():
         ha.MpasOceanCoupled({"init": "x.nc", "sea_ice": "cice"})
     with pytest.raises(ConfigurationRefusal):
         ha.MpasOceanCoupled({"init": "x.nc", "sea_ice_dt": 900.0})
+    with pytest.raises(ConfigurationRefusal, match="without the coupled sea ice"):
+        ha.MpasOceanCoupled({"init": "x.nc", "sea_ice_obs": "osisaf"})
+    with pytest.raises(ConfigurationRefusal, match="OSI SAF or NSIDC"):
+        ha.MpasOceanCoupled({"init": "x.nc", "sea_ice": "mpas-seaice", "sea_ice_obs": "amsr2"})
+    ha.MpasOceanCoupled({"init": "x.nc", "sea_ice": "mpas-seaice", "sea_ice_obs": "off"})
+
+
+def test_the_observed_start_reaches_the_ice_and_the_atmosphere(cold, monkeypatch):
+    """--mpas-ocean-sea-ice-obs: a stand-in analysis covers the north (60 % ice poleward of 50N, none below) and
+    not the south, so the south keeps the atmosphere's 90 % caps; the ice starts from it, the atmosphere's xice
+    takes it before the first window, the thickness is the ladder's and the books close."""
+    import cupy as cp
+    from woof.hex.coupled import x1_budgets
+    from woof.ingest import sea_ice_obs as sio
+    calls = []
+
+    def observe(when, lat, lon, *, cell_width_m, source, source_thickness_m=None, **_):
+        calls.append((when, source, np.asarray(cell_width_m)))
+        fraction = np.where(lat >= 0.0, np.where(lat > 50.0, 0.6, 0.0), np.nan)
+        thickness, code = sio.thickness_ladder(lat, source_thickness_m)
+        return sio.SeaIceStart(fraction=fraction, thickness_m=thickness, thickness_source=code,
+                               receipt={"analysis": source, "stand_in": True})
+
+    monkeypatch.setattr(sio, "observed_sea_ice", observe)
+    run, atm = _coupled(cold, sea_ice_obs="nsidc")
+    xice0 = cp.asnumpy(atm.pools["sfc_input"]["xice"]).copy()
+    _run(run, atm, 1)
+    assert len(calls) == 1 and calls[0][1] == "nsidc"
+    assert calls[0][0].strftime("%Y-%m-%d_%H:%M:%S") == str(run.ocean.configs["config_start_time"])
+    assert np.all(calls[0][2] > 1.0e5)  # the x1.2562 mesh: ~480 km cells
+    lat = np.degrees(cp.asnumpy(run.ocean.pools["mesh"]["latCell"][:atm.n]))
+    want = np.where(lat >= 0.0, np.where(lat > 50.0, 0.6, 0.0), xice0)
+    np.testing.assert_array_equal(cp.asnumpy(atm.pools["sfc_input"]["xice"]), want)
+    receipt = run.receipt()["sea_ice"]
+    observed = receipt["observed_start"]
+    assert observed["analysis"] == "nsidc" and observed["observed"] == {"analysis": "nsidc", "stand_in": True}
+    assert observed["cells_covered"] == int((lat >= 0.0).sum())
+    assert observed["iced_cells_after"] == int((want > 0.0).sum()) == receipt["iced_cells"]
+    assert receipt["thickness_source"].startswith("nsidc start: thickness_ladder")
+    # no icedepth in these pools: the hemisphere prior, 1 m north and 0.5 m south, on the iced cells
+    vol = cp.asnumpy(run.ice.pools["tracers"]["iceVolumeCategory"]).sum(axis=(1, 2))[:atm.n]
+    area = cp.asnumpy(run.ice.pools["tracers"]["iceAreaCategory"]).sum(axis=(1, 2))[:atm.n]
+    iced = want > 0.0
+    assert iced.any() and (iced & (lat < 0.0)).any()
+    np.testing.assert_allclose(vol[iced] / area[iced], np.where(lat[iced] >= 0.0, 1.0, 0.5), rtol=1e-12)
+    _run(run, atm, int(WINDOW_S / ATM_DT) - 1)
+    assert run.windows == 1
+    book = run.books[-1]
+    assert book["exchange_exact"], book["exchange_words_differ"]
+    assert abs(book["ice_mass_rel"]) <= x1_budgets.TOLERANCE and abs(book["ice_salt_rel"]) <= x1_budgets.TOLERANCE
 
 
 def test_the_merge_recomputed_is_the_kernel():
@@ -299,6 +349,14 @@ def test_the_door_environment():
         assert ha.options()["sea_ice"] is None
     with pytest.raises(ValueError, match="sea-ice-dt"):
         with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "mpas_ocean_sea_ice_dt": 900.0})):
+            pass
+    with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "mpas_ocean_sea_ice": "mpas-seaice",
+                                                              "mpas_ocean_sea_ice_obs": "osisaf"})):
+        assert ha.options()["sea_ice_obs"] == "osisaf"
+    with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "mpas_ocean_sea_ice_obs": "off"})):
+        assert ha.options()["sea_ice_obs"] is None
+    with pytest.raises(ValueError, match="sea-ice-obs requires"):
+        with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "mpas_ocean_sea_ice_obs": "nsidc"})):
             pass
     # the default spelled out is no request
     with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "ocean_mode": None, "mpas_ocean_init": None,

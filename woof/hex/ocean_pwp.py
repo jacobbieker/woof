@@ -173,10 +173,12 @@ def forecast_environment(args):
     coupled = {k: getattr(args, "coupled_ocean_" + k, None)
                for k in ("grid", "init", "seconds", "device", "sst_match", "subcells", "cache_dir", "books", "sea_ice",
                          "start_currents")}
-    mpas_ocean = {k: getattr(args, "mpas_ocean_" + k, None) for k in ("init", "namelist", "sea_ice", "sea_ice_dt")}
-    if any(v is not None and not (k == "sea_ice" and v == "none") for k, v in mpas_ocean.items()) \
+    mpas_ocean = {k: getattr(args, "mpas_ocean_" + k, None) for k in ("init", "namelist", "sea_ice", "sea_ice_dt",
+                                                                       "sea_ice_obs")}
+    if any(v is not None and not (k == "sea_ice" and v == "none") and not (k == "sea_ice_obs" and v == "off")
+           for k, v in mpas_ocean.items()) \
             and selected != "mpas-ocean":
-        raise ValueError("--mpas-ocean-init, --mpas-ocean-namelist and --mpas-ocean-sea-ice[-dt] require "
+        raise ValueError("--mpas-ocean-init, --mpas-ocean-namelist and --mpas-ocean-sea-ice[-dt|-obs] require "
                          "--ocean-mode mpas-ocean")
     if selected == "mpas-ocean":
         # --ocean-mode mpas-ocean (woof.hex.coupled.hex_atmosphere): the window is --coupled-ocean-seconds, the
@@ -206,6 +208,10 @@ def forecast_environment(args):
             if "sea_ice" not in value:
                 raise ValueError("--mpas-ocean-sea-ice-dt requires --mpas-ocean-sea-ice mpas-seaice")
             value["sea_ice_dt"] = float(mpas_ocean["sea_ice_dt"])
+        if mpas_ocean["sea_ice_obs"] not in (None, "off"):
+            if "sea_ice" not in value:
+                raise ValueError("--mpas-ocean-sea-ice-obs requires --mpas-ocean-sea-ice mpas-seaice")
+            value["sea_ice_obs"] = str(mpas_ocean["sea_ice_obs"])
         updates["WOOF_HEX_MPAS_OCEAN"] = _json.dumps(value, sort_keys=True)
     elif any(v is not None for k, v in coupled.items() if k != "sst_match") and selected != "coupled":
         raise ValueError("--coupled-ocean-* options require --ocean-mode coupled")

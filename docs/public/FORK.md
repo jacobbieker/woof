@@ -2599,6 +2599,17 @@ and ported to the device.
   1 h windows, its energy error was 3.5e-10 to 1.2e-5 of the change but
   2e-14 to 5.5e-12 of the content. Restarts carry the member's
   accumulators. Nothing outside the books changes.
+- **Observed ice at the start (X3, opt-in;
+  `--mpas-ocean-sea-ice-obs osisaf|nsidc`).** The coupled sea ice can
+  start from an OSI SAF or NOAA/NSIDC concentration analysis
+  (`woof.ingest.sea_ice_obs`, #1327), read on the ocean's cells at the
+  ocean's start time. Where the analysis covers a cell, its fraction is
+  the ice's start and is also written to the atmosphere's `xice`, so the
+  two agree from the first step. Elsewhere the atmosphere's `xice`
+  stands. The thickness is `thickness_ladder`: `icedepth` where
+  positive, else 1 m north and 0.5 m south. The start receipt records
+  the analysis. A restart reads no analysis. The default (`off`) is
+  unchanged.
 - Limits: the atmosphere does not yet import the ice's surface
   temperature or fluxes, so its own ice fluxes are used (B, next).
   Frazil is refused. Multi-rank and moving-mesh restarts are refused.
