@@ -66,7 +66,8 @@ def check_mesh(mesh: dict, configs: dict) -> None:
     """Refuse a mesh E3SM's Redi loops cannot run on word for word: a cell
     (1..nCellsArray(3)) listing an edge it is not on, or one edge twice (two
     cells would write one side of the edge's triads, and the slopes would read
-    levels outside the cell's column); a cell (1..nCellsArray(2)) whose
+    levels outside the cell's column), or not listing an edge it is on (that
+    side of the triads would never be written); a cell (1..nCellsArray(2)) whose
     neighbour across an edge (``cellsOnCell`` not the missing cell) is
     reached through an edge without a level, or, in a column of
     ``config_Redi_min_layers_diag_terms`` levels or more, through a one-level
@@ -85,20 +86,31 @@ def check_mesh(mesh: dict, configs: dict) -> None:
     cells_on_edge, cells_on_cell = host("cellsOnEdge"), host("cellsOnCell")
     top, max_level = host("maxLevelEdgeTop"), host("maxLevelCell")
     me = edges_on_cell.shape[1]
-    n = counts[min(3, len(counts) - 1)]
+    n = counts[min(2, len(counts) - 1)]
     listed = np.arange(me)[None, :] < n_edges_on_cell[:n, None]
     edge = np.where(listed, edges_on_cell[:n] - 1, 0)
     cell = np.arange(1, n + 1)[:, None]
     off = listed & (cells_on_edge[edge, 0] != cell) & (cells_on_edge[edge, 1] != cell)
     ordered = np.sort(np.where(listed, edge, -2 - np.arange(me)[None, :]), axis=1)
     twice = (ordered[:, 1:] == ordered[:, :-1]).any(axis=1)
-    bad = np.flatnonzero(off.any(axis=1) | twice) + 1
+    # and the other way: a cell on an edge lists it (else its triad side is never written)
+    ne = int(mesh["nEdges"])
+    on = np.zeros((n + 1, ne), dtype=bool)
+    on[np.broadcast_to(cell, listed.shape)[listed], edge[listed]] = True
+    ends = cells_on_edge[:ne]
+    missing = np.zeros(n + 1, dtype=bool)
+    for side in (0, 1):
+        c = ends[:, side]
+        inside = (c >= 1) & (c <= n)
+        missing[c[inside][~on[c[inside], np.flatnonzero(inside)]]] = True
+    bad = np.flatnonzero(off.any(axis=1) | twice | missing[1:]) + 1
     if len(bad):
         raise ConfigurationRefusal(knob="config_use_Redi", value=True,
-                                   reason=f"cells {bad[:8].tolist()} list an edge they are not on (or one edge "
-                                   "twice): E3SM's Redi slopes would overwrite another cell's triads",
+                                   reason=f"cells {bad[:8].tolist()} list an edge they are not on, one edge twice, "
+                                   "or miss an edge they are on: E3SM's Redi slopes would overwrite (or never "
+                                   "write) a triad",
                                    declaration="a mesh whose edgesOnCell agree with cellsOnEdge")
-    n = counts[min(2, len(counts) - 1)]
+    n = counts[min(1, len(counts) - 1)]
     listed = np.arange(me)[None, :] < n_edges_on_cell[:n, None]
     across = listed & (cells_on_cell[:n] != nc + 1)
     levels = top[np.where(listed, edges_on_cell[:n] - 1, 0)]
@@ -143,7 +155,7 @@ def slopes(*, mesh: dict, state: dict, tracers: dict, diagnostics: dict, configs
         launch("ocn_redi_sfc_taper_e3sm", counts[-1], (
             d["RediKappaSfcTaper"], state["ssh"], d["zMid"], d["indMLD"], m["minLevelCell"], i32(counts[-1]),
             i32(nl)))
-    cells = counts[min(3, len(counts) - 1)]
+    cells = counts[min(2, len(counts) - 1)]
     work = cp.zeros(max(cells, 1) * 4 * (nl + 1), dtype=real)
     launch("ocn_redi_slopes_e3sm", cells, (
         d["k33"], d["slopeTriadUp"], d["slopeTriadDown"], d["limiterUp"], d["limiterDown"], work,
@@ -166,7 +178,7 @@ def tracer_tend(*, dt: float, mesh: dict, layer_thickness, group, tend, diagnost
     nl, nt = int(m["nVertLevels"]), int(group.shape[2])
     nc = int(m["nCells"])
     counts = [int(x) for x in m["nCellsArray"]]
-    cells, cells_all = counts[min(2, len(counts) - 1)], counts[-1]
+    cells, cells_all = counts[min(1, len(counts) - 1)], counts[-1]
     ne = int(m["nEdges"])
     me = int(m["edgesOnCell"].shape[1])
     per_cell = (max(cells, 1), nl, nt)

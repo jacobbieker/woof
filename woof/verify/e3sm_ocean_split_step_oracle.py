@@ -125,7 +125,8 @@ CASES = (
     # quasi-monotone limiter, the vertical diffusivity)
     ("e3sm_redi_constant_ramp", "split_defaults", {**REDI_BASE}),
     ("e3sm_redi_limiter", "split_defaults", {
-        **REDI_BASE, "config_Redi_constant_kappa": 2.0e6, "config_Redi_horizontal_taper": "none",
+        **REDI_BASE, "_cell_halos": (34, 36, 38, 40), "config_Redi_constant_kappa": 2.0e6,
+        "config_Redi_horizontal_taper": "none",
         "config_Redi_min_layers_diag_terms": 3, "config_Redi_maximum_slope": 0.05,
         "config_Redi_quasi_monotone_safety_factor": 0.8}),
     ("e3sm_redi_untapered_floor", "split_defaults", {
@@ -170,21 +171,27 @@ def _physical_inputs(case: dict, config: dict) -> None:
 
 
 def _consistent_cell_edges(case: dict) -> None:
-    """Each cell's edges are the edges it is on (cellsOnEdge's order, at
-    most maxEdges), its neighbours the edges' other cells (the missing cell
-    across a land edge); a new vertex slot gets a drawn vertex. The random
+    """Each cell's edges are the edges it is on (cellsOnEdge's order; past
+    maxEdges the cell leaves the edge), its neighbours the edges' other
+    cells (the missing cell across a land edge); a new vertex slot gets a
+    drawn vertex. The random
     mesh's edgesOnCell are drawn apart from cellsOnEdge, which E3SM's Redi
     loops cannot run on (:func:`woof.hex.mpas_ocean_e3sm.redi.check_mesh`).
     A stream of its own, so no other input moves."""
     m, d = case["pools"]["mesh"], case["dims"]
     nc, ne, nv = d["nCells"], d["nEdges"], d["nVertices"]
     rs = np.random.RandomState(case["seed"] + 31)
-    cells_on_edge = np.asarray(m["cellsOnEdge"])
+    cells_on_edge = m["cellsOnEdge"]
     n_edges, edges, neighbours = m["nEdgesOnCell"], m["edgesOnCell"], m["cellsOnCell"]
     vertices = m["verticesOnCell"]
     me = edges.shape[1]
+    # a cell on more than maxEdges edges leaves the extra ones (they become
+    # land edges on its side), so every cell lists every edge it is on
     for c in range(nc):
-        mine = [e for e in range(ne) if c + 1 in cells_on_edge[e]][:me]
+        for e in [e for e in range(ne) if c + 1 in cells_on_edge[e]][me:]:
+            cells_on_edge[e][cells_on_edge[e] == c + 1] = nc + 1
+    for c in range(nc):
+        mine = [e for e in range(ne) if c + 1 in cells_on_edge[e]]
         old = int(n_edges[c])
         n_edges[c] = len(mine)
         edges[c] = ne + 1
@@ -227,6 +234,8 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
     config.update({k: v for k, v in overrides.items() if not k.startswith("_")})
     if overrides.get("_cell_edges"):
         _consistent_cell_edges(case)
+    if overrides.get("_cell_halos"):
+        case["cell_halos"] = tuple(overrides["_cell_halos"])
     _e3sm_mesh(case, config)
     _physical_inputs(case, config)
     # the v8.4.2 case's own options ride along; no E3SM routine reads them
@@ -580,6 +589,9 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
     if nh != HALOS:
         raise ValueError(f"the stream's halo tables are sized for config_num_halos = {HALOS}, not {nh}")
     m["nCellsArray"] = np.full(nh + 1, nc, np.int32)
+    if case.get("cell_halos"):
+        # owned cells and halo layers of distinct widths (the extents differ)
+        m["nCellsArray"] = np.asarray(case["cell_halos"], np.int32)
     m["nEdgesArray"] = np.full(nh + 2, ne, np.int32)
     m["nVerticesArray"] = np.full(nh + 2, nv, np.int32)
     e3mesh.mesh_create(m, vm, config, nl)
