@@ -21,6 +21,10 @@
   the mixed layer depth (plan E2a, :mod:`woof.hex.mpas_ocean_e3sm.eddy`) are
   word-exact in exact mode case by case (GM with the opt-in glibc 2.39 cos);
   correction ``woof_e3sm_eddy_mld_reference`` and the refusals;
+* Redi (plan E2b, :mod:`woof.hex.mpas_ocean_e3sm.redi`): its slopes and
+  k33, the three horizontal terms with the quasi-monotone limiter and the
+  vertical diffusivity are word-exact in exact mode case by case, on meshes
+  whose edgesOnCell agree with cellsOnEdge (the others are refused);
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -150,8 +154,10 @@ def test_the_step_is_word_exact_in_exact_mode(reference):
     assert not _mismatches(out, ref)
 
 
-E2A_CASES = [row[0] for row in oo.CASES if row[0].startswith(("e3sm_gm_", "e3sm_submeso"))]
-E1_CASES = [row[0] for row in oo.CASES[1:] if row[0] not in E2A_CASES]
+E2B_CASES = [row[0] for row in oo.CASES if "_redi_" in row[0]]
+E2A_CASES = [row[0] for row in oo.CASES
+             if row[0].startswith(("e3sm_gm_", "e3sm_submeso")) and row[0] not in E2B_CASES]
+E1_CASES = [row[0] for row in oo.CASES[1:] if row[0] not in E2A_CASES + E2B_CASES]
 
 
 def _case(name: str) -> dict:
@@ -225,10 +231,77 @@ def test_gm_in_correct_mode_runs(monkeypatch):
 def test_e2a_options_refused_by_name():
     config = _case("e3sm_gm_constant_ramp")["config"]
     for knob, value in (("config_GM_closure", "lat_depth"), ("config_GM_horizontal_taper", "cosine"),
-                        ("config_GM_minBclModeSpeed_method", "guess"), ("config_use_Redi", True),
+                        ("config_GM_minBclModeSpeed_method", "guess"),
                         ("woof_e3sm_eddy_mld_reference", "both")):
         with pytest.raises(ConfigurationRefusal, match=knob):
             split_step.check_config({**config, knob: value})
+
+
+@pytest.mark.parametrize("name", E2B_CASES)
+def test_each_e2b_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    """Plan E2b: every field the oracle writes back, word for word (Redi's
+    ocn_GM_init betaEdge with the opt-in glibc 2.39 cos)."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    out = split_step.run_case(_case(name))
+    assert not _mismatches(out, reference[name])
+
+
+def test_e2b_cases_exercise_their_options(monkeypatch, reference):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert len(E2B_CASES) == 5
+    for name in E2B_CASES:
+        ref = reference[name]
+        # the limiter fires; k33 is on unless disabled
+        assert ref["diagnostics/rediLimiterCount"].sum() > 0, name
+        k33 = np.abs(ref["diagnostics/k33"]).max()
+        assert (k33 == 0) == (name == "e3sm_redi_untapered_floor"), name
+        # Redi moves the tracers: the same case with Redi off differs
+        case = _case(name)
+        off = split_step.run_case(dict(case, config={**case["config"], "config_use_Redi": False}))
+        assert oo.word_mismatches(off["tracers/activeTracers@2"], ref["tracers/activeTracers@2"]), name
+        if k33 > 0:
+            assert oo.word_mismatches(off["diagnostics/vertDiffTopOfCell"], ref["diagnostics/vertDiffTopOfCell"]), name
+    assert reference["e3sm_redi_limiter"]["diagnostics/rediLimiterCount"].sum() \
+        > reference["e3sm_redi_constant_ramp"]["diagnostics/rediLimiterCount"].sum()
+
+
+def test_redi_options_refused_by_name():
+    config = _case("e3sm_redi_constant_ramp")["config"]
+    for knob, value in (("config_Redi_closure", "lat_depth"), ("config_Redi_horizontal_taper", "cosine")):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            split_step.check_config({**config, knob: value})
+
+
+def test_redi_refuses_an_inconsistent_mesh(monkeypatch):
+    # the random mesh's edgesOnCell are drawn apart from cellsOnEdge: E3SM's
+    # per-cell Redi loops would read edges the cell is not on
+    from woof.hex.mpas_ocean_e3sm import redi
+    case = oo.cases("r8")[0]
+    config = {**case["config"], "config_use_Redi": True}
+    with pytest.raises(ConfigurationRefusal, match="config_use_Redi"):
+        redi.check_mesh(case["pools"]["mesh"], config)
+    good = _case("e3sm_redi_constant_ramp")
+    redi.check_mesh(good["pools"]["mesh"], good["config"])
+    # an edge listed twice
+    mesh = {k: np.array(v, copy=True) for k, v in good["pools"]["mesh"].items()}
+    mesh["edgesOnCell"][0, 1] = mesh["edgesOnCell"][0, 0]
+    with pytest.raises(ConfigurationRefusal, match="config_use_Redi"):
+        redi.check_mesh(mesh, good["config"])
+
+
+def test_redi_in_exact_mode_needs_the_glibc_opt_in(monkeypatch):
+    from woof.hex.mpas_ice import rkind
+    config = _case("e3sm_redi_limiter")["config"]
+    monkeypatch.setattr(rkind, "trig64", lambda: False)
+    with pytest.raises(ConfigurationRefusal, match="config_use_Redi"):
+        split_step.check_config({**config, "config_physics_mode": "exact"})
+    split_step.check_config({**config, "config_physics_mode": "correct"})
+
+
+def test_redi_in_correct_mode_runs(monkeypatch):
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    out = split_step.run_case(_case("e3sm_gm_redi_rossby"), physics_mode="correct")
+    assert np.isfinite(out["tracers/activeTracers@2"][:-1]).all()
 
 
 def test_the_mld_reference_correction(monkeypatch):
@@ -331,6 +404,11 @@ def test_the_gate_sees_a_changed_word(reference):
      "D(M(M(dragCoeff, ke), normalVelocity[i]), layerThickEdgeDrag[i])",
      "M(dragCoeff, D(M(ke, normalVelocity[i]), layerThickEdgeDrag[i]))",
      "tend/normalVelocity", "e3sm_explicit_drag"),
+    # E2b: Redi's term-2 gradient as slope*(dT/dZ) rather than Fortran's (slope*dT)/dZ
+    ("woof.hex.mpas_ocean_e3sm.split_step",
+     "D(M(sl, S(E3_T(k1, cell, t), E3_T(k2, cell, t))), S(E3_Z(k1, cell), E3_Z(k2, cell)))",
+     "M(sl, D(S(E3_T(k1, cell, t), E3_T(k2, cell, t)), S(E3_Z(k1, cell), E3_Z(k2, cell))))",
+     "tracersTend/activeTracersTend", "e3sm_redi_constant_ramp"),
 ])
 def test_a_mutated_lane_is_caught(monkeypatch, reference, module, original, mutated, field, name):
     import importlib
@@ -339,6 +417,8 @@ def test_a_mutated_lane_is_caught(monkeypatch, reference, module, original, muta
     source = real("r8") if module.endswith("eos_v842") else real()
     assert source.count(original) == 1
     monkeypatch.setattr(mod, "module_source", lambda *a: real(*a).replace(original, mutated))
+    if name in E2B_CASES:
+        monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
     mod._module_on.cache_clear()
     try:
         case = _case(name)

@@ -35,7 +35,7 @@ with them (and v8.4.2) multiplies by its inverse (``density_quotient``). ``gravi
 ``woof_e3sm_framework_constants`` (:mod:`.constants`).
 
 Refused by name: what the E3SM lane's step does not carry yet (land-ice
-pressure, frazil, the vertex kinetic energy, APVM, Redi,
+pressure, frazil, the vertex kinetic energy, APVM,
 KPP's surface layer, subgrid wetting and drying, spatially variable upwind,
 a pressure gradient other than 'pressure_and_zmid', an equation of state
 other than 'jm').
@@ -87,7 +87,6 @@ NOT_CARRIED = {
     "config_use_frazil_ice_formation": False,
     "config_include_KE_vertex": False,
     "config_apvm_scale_factor": 0.0,
-    "config_use_Redi": False,
     "config_use_cvmix_kpp": False,
     "config_use_subgrid_wetting_drying": False,
     "config_use_spatially_variable_upwind": False,
