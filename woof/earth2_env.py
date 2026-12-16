@@ -96,6 +96,9 @@ def install_line(extras=()) -> str:
 
 def required_modules(extras=()) -> list[str]:
     modules = table()["extra_modules"]
+    if sys.platform == "darwin":
+        modules = dict(modules, **{key: value for key, value in table().get("extra_modules_macos", {}).items()
+                                   if key != "reason"})
     names = list(modules[""])
     for extra in _extras(extras):
         names.extend(modules.get(extra, ()))

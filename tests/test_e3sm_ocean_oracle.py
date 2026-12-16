@@ -12,6 +12,19 @@
   word-exact in exact mode on every field the oracle writes back; each E3SM
   correction moves only its own fields; what the lane does not carry is
   refused by name;
+* the equations of state, pressure gradients and drags E3SM adds (plan E1:
+  'linear' and 'wright', 'ssh_gradient' and 'constant_forced', the Rayleigh,
+  log-law, spatially-variable and Manning (with vegetation) implicit bottom
+  drags, the explicit bottom drag) are word-exact in exact mode case by
+  case; the implicit top drag (land ice only) leaves the step's words alone;
+* the GM bolus velocity's closures and tapers, the submesoscale eddies and
+  the mixed layer depth (plan E2a, :mod:`woof.hex.mpas_ocean_e3sm.eddy`) are
+  word-exact in exact mode case by case (GM with the opt-in glibc 2.39 cos);
+  correction ``woof_e3sm_eddy_mld_reference`` and the refusals;
+* Redi (plan E2b, :mod:`woof.hex.mpas_ocean_e3sm.redi`): its slopes and
+  k33, the three horizontal terms with the quasi-monotone limiter and the
+  vertical diffusivity are word-exact in exact mode case by case, on meshes
+  whose edgesOnCell agree with cellsOnEdge (the others are refused);
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -134,10 +147,231 @@ def test_constants_correction():
 
 def test_the_step_is_word_exact_in_exact_mode(reference):
     """Plan E0b: every field the oracle writes back, word for word."""
-    report = oo.measure("r8", reference)
-    case = oo.cases("r8")[0]["name"]
-    assert len(report[case]) == len(reference[case])
-    assert not any(report[case].values()), {k: v for k, v in report[case].items() if v}
+    case = oo.cases("r8")[0]
+    ref = reference[case["name"]]
+    out = split_step.run_case(case)
+    assert all(k in out for k in ref)
+    assert not _mismatches(out, ref)
+
+
+E2B_CASES = [row[0] for row in oo.CASES if "_redi_" in row[0]]
+E2A_CASES = [row[0] for row in oo.CASES
+             if row[0].startswith(("e3sm_gm_", "e3sm_submeso")) and row[0] not in E2B_CASES]
+E1_CASES = [row[0] for row in oo.CASES[1:] if row[0] not in E2A_CASES + E2B_CASES]
+
+
+def _case(name: str) -> dict:
+    return oo.make_case(*next(row for row in oo.CASES if row[0] == name), precision="r8")
+
+
+def _mismatches(out: dict, ref: dict) -> dict:
+    return {k: n for k in ref if (n := oo.word_mismatches(out[k], ref[k]))}
+
+
+@pytest.mark.parametrize("name", E1_CASES)
+def test_each_e1_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    """Plan E1: every field the oracle writes back, word for word (the
+    'constant_forced' case with the opt-in glibc 2.39 cos and sin)."""
+    case = _case(name)
+    if case["config"].get("config_pressure_gradient_type") == "constant_forced":
+        monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    out = split_step.run_case(case)
+    ref = reference[name]
+    assert not _mismatches(out, ref)
+
+
+def test_e1_cases_exercise_their_options(reference):
+    # each E1 case's step differs from the defaults' (the options are not inert)
+    base = reference["e3sm_split_defaults"]
+    for name in E1_CASES:
+        assert oo.word_mismatches(reference[name]["state/normalVelocity@2"], base["state/normalVelocity@2"]), name
+    # the vegetation unmasks the cells with no canopy; 'loglaw' raises the viscosity
+    veg = reference["e3sm_mannings_vegetation"]
+    assert "forcing/vegetationManning" in veg
+    assert oo.word_mismatches(reference["e3sm_linear_forced_loglaw"]["diagnostics/vertViscTopOfEdge"],
+                              base["diagnostics/vertViscTopOfEdge"])
+
+
+@pytest.mark.parametrize("name", E2A_CASES)
+def test_each_e2a_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    """Plan E2a: every field the oracle writes back, word for word (GM's
+    betaEdge with the opt-in glibc 2.39 cos)."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    out = split_step.run_case(_case(name))
+    assert not _mismatches(out, reference[name])
+
+
+def test_e2a_cases_exercise_their_options(reference):
+    base = reference["e3sm_split_defaults"]
+    for name in E2A_CASES:
+        assert oo.word_mismatches(reference[name]["state/normalVelocity@2"], base["state/normalVelocity@2"]), name
+    for name in E2A_CASES[:-1]:
+        assert np.abs(reference[name]["diagnostics/normalGMBolusVelocity"]).max() > 0, name
+    for name in ("e3sm_gm_eden_greatbatch_submeso", "e3sm_submeso"):
+        assert np.abs(reference[name]["diagnostics/normalMLEvelocity"]).max() > 0, name
+
+
+def test_gm_in_exact_mode_needs_the_glibc_opt_in(monkeypatch):
+    from woof.hex.mpas_ice import rkind
+    config = _case("e3sm_gm_constant_ramp")["config"]
+    monkeypatch.setattr(rkind, "trig64", lambda: False)
+    with pytest.raises(ConfigurationRefusal, match="WOOF_GLIBC239_LIBM64=1"):
+        split_step.check_config({**config, "config_physics_mode": "exact"})
+    split_step.check_config({**config, "config_physics_mode": "correct"})
+    # the submesoscale eddies alone call no trig
+    split_step.check_config({**_case("e3sm_submeso")["config"], "config_physics_mode": "exact"})
+
+
+def test_gm_in_correct_mode_runs(monkeypatch):
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    out = split_step.run_case(_case("e3sm_gm_n2_rossby"), physics_mode="correct")
+    assert np.isfinite(out["state/normalVelocity@2"][:-1]).all()
+
+
+def test_e2a_options_refused_by_name():
+    config = _case("e3sm_gm_constant_ramp")["config"]
+    for knob, value in (("config_GM_closure", "lat_depth"), ("config_GM_horizontal_taper", "cosine"),
+                        ("config_GM_minBclModeSpeed_method", "guess"),
+                        ("woof_e3sm_eddy_mld_reference", "both")):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            split_step.check_config({**config, knob: value})
+
+
+@pytest.mark.parametrize("name", E2B_CASES)
+def test_each_e2b_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    """Plan E2b: every field the oracle writes back, word for word (Redi's
+    ocn_GM_init betaEdge with the opt-in glibc 2.39 cos)."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    out = split_step.run_case(_case(name))
+    assert not _mismatches(out, reference[name])
+
+
+def test_e2b_cases_exercise_their_options(monkeypatch, reference):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert len(E2B_CASES) == 5
+    for name in E2B_CASES:
+        ref = reference[name]
+        # the limiter fires; k33 is on unless disabled
+        assert ref["diagnostics/rediLimiterCount"].sum() > 0, name
+        k33 = np.abs(ref["diagnostics/k33"]).max()
+        assert (k33 == 0) == (name == "e3sm_redi_untapered_floor"), name
+        # Redi moves the tracers: the same case with Redi off differs
+        case = _case(name)
+        off = split_step.run_case(dict(case, config={**case["config"], "config_use_Redi": False}))
+        assert oo.word_mismatches(off["tracers/activeTracers@2"], ref["tracers/activeTracers@2"]), name
+        if k33 > 0:
+            assert oo.word_mismatches(off["diagnostics/vertDiffTopOfCell"], ref["diagnostics/vertDiffTopOfCell"]), name
+    assert reference["e3sm_redi_limiter"]["diagnostics/rediLimiterCount"].sum() \
+        > reference["e3sm_redi_constant_ramp"]["diagnostics/rediLimiterCount"].sum()
+
+
+def test_redi_options_refused_by_name():
+    config = _case("e3sm_redi_constant_ramp")["config"]
+    for knob, value in (("config_Redi_closure", "lat_depth"), ("config_Redi_horizontal_taper", "cosine")):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            split_step.check_config({**config, knob: value})
+
+
+def test_redi_refuses_an_inconsistent_mesh(monkeypatch):
+    # the random mesh's edgesOnCell are drawn apart from cellsOnEdge: E3SM's
+    # per-cell Redi loops would read edges the cell is not on
+    from woof.hex.mpas_ocean_e3sm import redi
+    case = oo.cases("r8")[0]
+    config = {**case["config"], "config_use_Redi": True}
+    with pytest.raises(ConfigurationRefusal, match="config_use_Redi"):
+        redi.check_mesh(case["pools"]["mesh"], config)
+    good = _case("e3sm_redi_constant_ramp")
+    redi.check_mesh(good["pools"]["mesh"], good["config"])
+    # an edge listed twice
+    mesh = {k: np.array(v, copy=True) for k, v in good["pools"]["mesh"].items()}
+    mesh["edgesOnCell"][0, 1] = mesh["edgesOnCell"][0, 0]
+    with pytest.raises(ConfigurationRefusal, match="config_use_Redi"):
+        redi.check_mesh(mesh, good["config"])
+
+
+def test_redi_in_exact_mode_needs_the_glibc_opt_in(monkeypatch):
+    from woof.hex.mpas_ice import rkind
+    config = _case("e3sm_redi_limiter")["config"]
+    monkeypatch.setattr(rkind, "trig64", lambda: False)
+    with pytest.raises(ConfigurationRefusal, match="config_use_Redi"):
+        split_step.check_config({**config, "config_physics_mode": "exact"})
+    split_step.check_config({**config, "config_physics_mode": "correct"})
+
+
+def test_redi_in_correct_mode_runs(monkeypatch):
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    out = split_step.run_case(_case("e3sm_gm_redi_rossby"), physics_mode="correct")
+    assert np.isfinite(out["tracers/activeTracers@2"][:-1]).all()
+
+
+def test_the_mld_reference_correction(monkeypatch):
+    # every column shallower than the reference depth: E3SM's first column reads
+    # an uninitialised reference ('carry' refuses), 'column' takes the whole column
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = _case("e3sm_gm_eden_greatbatch_submeso")
+    deep = {**case["config"], "config_eddyMLD_reference_depth": 1.0e6}
+    with pytest.raises(ConfigurationRefusal, match="woof_e3sm_eddy_mld_reference"):
+        split_step.run_case(dict(case, config=deep))
+    out = split_step.run_case(dict(case, config={**deep, "woof_e3sm_eddy_mld_reference": "column"}))
+    max_level = case["pools"]["mesh"]["maxLevelCell"]
+    n = len(max_level) - 1
+    assert (out["diagnostics/indMLD"][:n] == max_level[:n]).all()
+    assert np.isfinite(out["diagnostics/dThreshMLD"][:n]).all()
+
+
+def test_constant_forced_in_exact_mode_needs_the_glibc_opt_in(monkeypatch):
+    from woof.hex.mpas_ice import rkind
+    config = _case("e3sm_linear_forced_loglaw")["config"]
+    monkeypatch.setattr(rkind, "trig64", lambda: False)
+    with pytest.raises(ConfigurationRefusal, match="WOOF_GLIBC239_LIBM64=1"):
+        split_step.check_config({**config, "config_physics_mode": "exact"})
+    split_step.check_config({**config, "config_physics_mode": "correct"})
+
+
+def test_constant_forced_in_correct_mode_takes_the_correctly_rounded_trig(monkeypatch, reference):
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    case = _case("e3sm_linear_forced_loglaw")
+    out = split_step.run_case(case, physics_mode="correct")
+    assert np.isfinite(out["state/normalVelocity@2"]).all()
+
+
+def test_the_implicit_top_drag_without_land_ice_is_the_defaults(reference):
+    # E3SM's top drag acts through landIceEdgeFraction, 0 without land-ice pressure
+    case = _case("e3sm_split_defaults")
+    case["config"] = {**case["config"], "config_use_implicit_top_drag": True,
+                      "config_implicit_top_drag_coeff": 4.0e-3}
+    assert not _mismatches(split_step.run_case(case), reference["e3sm_split_defaults"])
+
+
+def test_e1_options_refused_by_name():
+    config = oo.cases("r8")[0]["config"]
+    for knob, value in (("config_eos_type", "teos10"), ("config_pressure_gradient_type", "MontgomeryPotential"),
+                        ("config_pressure_gradient_type", "Jacobian_from_TS"),
+                        ("config_implicit_bottom_drag_type", "quadratic"), ("config_bottom_drag_mode", "both"),
+                        ("config_use_topographic_wave_drag", True)):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            split_step.check_config({**config, knob: value})
+    # the top drag needs the constant implicit bottom drag; bottomDrag needs its package
+    for extra in ({"config_implicit_bottom_drag_type": "loglaw"}, {"config_bottom_drag_mode": "explicit"}):
+        with pytest.raises(ConfigurationRefusal, match="config_use_implicit_top_drag"):
+            split_step.check_config({**config, "config_use_implicit_top_drag": True, **extra})
+    for kind in ("spatially-variable", "mannings"):
+        with pytest.raises(ConfigurationRefusal, match="config_use_variable_drag"):
+            split_step.check_config({**config, "config_implicit_bottom_drag_type": kind,
+                                     "config_use_variable_drag": False})
+
+
+def test_a_drag_without_its_fields_is_refused():
+    from woof.hex.mpas_ocean_e3sm import vmix
+    case = _case("e3sm_mannings_vegetation")
+    forcing, config = dict(case["pools"]["forcing"]), case["config"]
+    vmix.check_forcing(forcing, config)
+    del forcing["vegetationHeight"]
+    with pytest.raises(ConfigurationRefusal, match="vegetationHeight"):
+        vmix.check_forcing(forcing, config)
+    forcing = dict(case["pools"]["forcing"], vegetationMask=forcing["vegetationMask"].astype(np.int64))
+    with pytest.raises(ConfigurationRefusal, match="int32"):
+        vmix.check_forcing(forcing, config)
 
 
 def test_the_gate_sees_a_changed_word(reference):
@@ -150,25 +384,44 @@ def test_the_gate_sees_a_changed_word(reference):
     assert oo.word_mismatches(out["state/layerThickness@2"], ref["state/layerThickness@2"])
 
 
-@pytest.mark.parametrize("module, original, mutated, field", [
+@pytest.mark.parametrize("module, original, mutated, field, name", [
     # E3SM's horizontal limiter bound (the upwind value plus dt*flux/hProv) in v8.4.2's grouping
     ("woof.hex.mpas_ocean_e3sm.tracer_advection", "const rk minNew = A(upwindNew, M(M(dt, fout), hProvInv[t]));",
      "const rk minNew = M(A(M(tracerCur[t], layerThickness[t]), M(dt, A(work, fout))), hProvInv[t]);",
-     "tracersTend/activeTracersTend"),
+     "tracersTend/activeTracersTend", "e3sm_split_defaults"),
     # E3SM's density-only equation of state (a quotient) as the routine with the coefficients forms it
     ("woof.hex.mpas_ocean.eos_v842", "quotient ? D(M(A(unt0, RHO_S), BULK_MOD), S(BULK_MOD, p)) : rho",
-     "rho", "diagnostics/potentialDensity"),
+     "rho", "diagnostics/potentialDensity", "e3sm_split_defaults"),
+    # E1: Wright's pressure from the level below the displaced one; the ssh gradient's
+    # reciprocal spacing; the vegetation's von Karman constant; the explicit drag's grouping
+    ("woof.hex.mpas_ocean_e3sm.diagnostics", "int kp = k + 1 + kDisplaced;", "int kp = k + 1;",
+     "diagnostics/displacedDensity", "e3sm_wright_sshgrad_rayleigh"),
+    ("woof.hex.mpas_ocean_e3sm.split_step", "const rk inv = D(1.0, dcEdge[e]);", "const rk inv = D(1.0, A(dcEdge[e], 1e-9));",
+     "state/normalVelocity@2", "e3sm_wright_sshgrad_rayleigh"),
+    ("woof.hex.mpas_ocean_e3sm.split_step", "const rk vk = 0.4;", "const rk vk = 0.41;",
+     "forcing/vegetationManning", "e3sm_mannings_vegetation"),
+    ("woof.hex.mpas_ocean_e3sm.split_step",
+     "D(M(M(dragCoeff, ke), normalVelocity[i]), layerThickEdgeDrag[i])",
+     "M(dragCoeff, D(M(ke, normalVelocity[i]), layerThickEdgeDrag[i]))",
+     "tend/normalVelocity", "e3sm_explicit_drag"),
+    # E2b: Redi's term-2 gradient as slope*(dT/dZ) rather than Fortran's (slope*dT)/dZ
+    ("woof.hex.mpas_ocean_e3sm.split_step",
+     "D(M(sl, S(E3_T(k1, cell, t), E3_T(k2, cell, t))), S(E3_Z(k1, cell), E3_Z(k2, cell)))",
+     "M(sl, D(S(E3_T(k1, cell, t), E3_T(k2, cell, t)), S(E3_Z(k1, cell), E3_Z(k2, cell))))",
+     "tracersTend/activeTracersTend", "e3sm_redi_constant_ramp"),
 ])
-def test_a_mutated_lane_is_caught(monkeypatch, reference, module, original, mutated, field):
+def test_a_mutated_lane_is_caught(monkeypatch, reference, module, original, mutated, field, name):
     import importlib
     mod = importlib.import_module(module)
     real = mod.module_source
-    source = real() if module.endswith("tracer_advection") else real("r8")
+    source = real("r8") if module.endswith("eos_v842") else real()
     assert source.count(original) == 1
     monkeypatch.setattr(mod, "module_source", lambda *a: real(*a).replace(original, mutated))
+    if name in E2B_CASES:
+        monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
     mod._module_on.cache_clear()
     try:
-        case = oo.cases("r8")[0]
+        case = _case(name)
         out = split_step.run_case(case)
         assert oo.word_mismatches(out[field], reference[case["name"]][field]) > 0
     finally:

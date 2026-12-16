@@ -854,8 +854,8 @@ dicts).
   `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
   `woof_time_series_stats_duration_truncation` and
   `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
-  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
-  `woof_e3sm_vmix_bottom_interface` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
+  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
   `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -2089,6 +2089,47 @@ friends). So far:
   (`tools/mpas_ocean_native/make_isomip_ocean0.py`) where a native build
   is (`WOOF_MPAS_OCEAN_NATIVE`); otherwise it skips
   (`tests/test_mpas_ocean_isomip_ocean0.py`);
+- MPAS-Ocean mesh geography for straits and variable resolution
+  (`woof.hex.mpas_ocean.geography`, plan S1; woof-original, no upstream
+  oracle, no model numerics touched). Density builders for `woof mesh
+  --density-raster` through the hex density pipeline and its one gradient
+  limiter: the coast (refined offshore of the bathymetry's own shoreline),
+  the bathymetry slope (spacing from the topographic length H/|grad H|),
+  the Rossby radius (MPAS-Tools' RRS latitude law, or Hallberg 2013's
+  radius from depth with a constant N) and straits (a table of axes, widths
+  and sill depths; three cells across, one only for a declared critical
+  passage); `woof hex ocean density`. The cull: a flood fill from a seed
+  that keeps declared basins, with the critical passages forced open and
+  the land blockages forced closed (49 transects from MPAS-Dev
+  geometric_features, BSD, in `data/critical_transects.v1.json` with its
+  notice), widened poleward of 43 degrees as compass does, and a cull-mask
+  hash for the mesh manifest. Passage cells take the sill depth (the
+  deepest bathymetry along the transect in the cell), not the cell mean;
+  rx0 smoothing raises the deep side of a steep edge so sills keep their
+  depth, and never deepens a passage cell (two passages too close for rx0
+  between them are reported, not forced). Ocean mesh-quality gates (`woof hex ocean quality`) and a CFL
+  report with suggested `config_dt`/`config_btr_dt` and a split-implicit
+  recommendation (`woof hex ocean cfl`). The global init takes the
+  resulting depths (`bottom_depth_observed`; default unchanged). Gate: on
+  QU240 with ETOPO 2022 the Mediterranean stays joined, passages sit at
+  their sills, rx0 <= 0.2, and an unstratified lake at rest stays at rest
+  for 24 steps (`tests/test_mpas_ocean_geography.py`);
+- MPAS-Ocean moving high-resolution region, the remap (plan M1a,
+  woof-original, opt-in; nothing default changes): an ocean member's
+  columns (`bottomDepth`, `maxLevelCell`, resting partial bottom cells)
+  follow from one geometry master, so moving A -> B -> A gives A's columns
+  bit for bit; cells identical in both members are copied bit for bit; the
+  band is remapped level by level in the z* frame over the first-order
+  spherical overlap (monotone, a uniform level stays uniform, new wet
+  levels filled from above), the band's resting-volume change goes into one
+  ssh offset (refused beyond 1 mm by default) and a monotone fixer makes
+  each tracer's content exact. Cell velocity vectors from the edges ride
+  the remap as momentum; edges take their cells' mean along the normal and
+  one barotropic potential solve sets the transport divergence. Fixed-order
+  device kernels, correctly rounded host sums. Gates: G-M1 (volume, heat,
+  salt, passive content to 1e-14, monotone) and the static G-M2 (20 random
+  moves keep a lake and a stratified ocean at rest)
+  (`tests/test_mpas_ocean_moving.py`);
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
@@ -2357,11 +2398,42 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. CVMix, GOTM, GM/Redi, the bulk and land-ice forcing,
+  constants. CVMix, GOTM, the bulk and land-ice forcing,
   short-wave absorption, tracer and del4/Leith momentum mixing, tidal
   forcing and columns below the top are refused by name; corrections
-  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
-  `woof_e3sm_vmix_bottom_interface` are on in correct mode.
+  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
+  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference`
+  are on in correct mode. E3SM's
+  added equations of state, pressure gradients and drags (plan E1) are
+  word-exact too, case by case: the 'linear' and 'wright' equations of
+  state, the 'ssh_gradient' and 'constant_forced' pressure gradients
+  (the latter's cos and sin in exact mode only with `WOOF_GLIBC239_LIBM64=1`,
+  correctly rounded otherwise), the 'constant_and_rayleigh', 'loglaw',
+  'spatially-variable' and 'mannings' implicit bottom drags (with the
+  vegetation's roughness), the explicit bottom drag, and the implicit top
+  drag (land ice only, so it leaves the step alone here). The Montgomery
+  and Jacobian pressure gradients and the topographic wave drag (its
+  fields come with the tidal potential package) are refused by name.
+  The GM bolus velocity and the submesoscale eddies (plan E2a,
+  `woof/hex/mpas_ocean_e3sm/eddy.py`) are word-exact too: the 'constant',
+  'N2_dependent', 'Visbeck' and 'EdenGreatbatch' closures, the 'ramp' and
+  'RossbyRadius' tapers, the computed or constant baroclinic mode speed,
+  the Fox-Kemper submesoscale velocity, both mixed layer depths, the bolus
+  vertical velocities and the cell-centred eddy vectors, computed before
+  the step as `ocn_forward_mode_run` does. `betaEdge`'s cos needs
+  `WOOF_GLIBC239_LIBM64=1` in exact mode. Correction
+  `woof_e3sm_eddy_mld_reference` (`'column'`) gives a column shallower than
+  the reference depth no reference level instead of the previous column's.
+  Redi (plan E2b, `woof/hex/mpas_ocean_e3sm/redi.py`) is word-exact too:
+  the 'constant', 'equalGM' and 'data' closures, the 'none', 'ramp' and
+  'RossbyRadius' tapers, the neutral slopes with their slope and surface
+  tapers, k33 (or `config_disable_redi_k33`), the three horizontal terms
+  of `ocn_tracer_hmix_Redi_tend` with the quasi-monotone limiter and its
+  count, and k33's vertical diffusivity. E3SM's per-cell loops need a mesh
+  whose `edgesOnCell` agree with `cellsOnEdge` and whose `cellsOnCell`
+  across a land edge are the missing cell; a mesh that breaks that is
+  refused by name (`config_use_Redi`). Bryan-Lewis needs CVMix and stays
+  refused.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
@@ -2440,6 +2512,21 @@ and ported to the device.
   ocean started from rest; a rerun from HYCOM analysis currents is a
   follow-up. The slab-ocean H0 comparison gives -0.21 K along its own
   track.
+- **Wake gate's off-track reference: the storm's own basin.**
+  `components/hex/tools/coupled_ocean_wake.py` now takes the off-track
+  cells from the storm's basin only (`--basin storm`, the default): the
+  box's water cells joined to an on-track cell through water cells in the
+  box that share a mesh edge. Land separates basins, as in the IHO's
+  *Limits of Oceans and Seas* (S-23). For Ian, the rule drops the 87 East
+  Pacific cells in the box's south-west corner. Their SST falls by about
+  0.55 K under the 120 km atmosphere's own Pacific biases (too much liquid
+  cloud, too much wind), not under the storm. `--basin box` gives the
+  earlier reference, and the output records the rule, the cells it
+  dropped and the whole-box difference. From the HYCOM analysis start
+  (main 9d7848be2, CUDA, along the model's own track), the wake is
+  -0.224 +/- 0.067 K (3.4 se) in the storm's basin, against
+  -0.170 +/- 0.066 K (2.6 se) over the whole box. This changes the gate's
+  definition, not any model result.
 - **Exchange and areas.** The exchange is word-exact on the ocean's cell areas through the copy mapper. The
   atmosphere and ocean cell areas are checked to agree to 1e-6 (the `rtol` of `CopyMapper.check_areas`), so
   cross-component area consistency is at that level, not 1e-12. A book that compared no exchange fields, or not
@@ -2476,10 +2563,58 @@ and ported to the device.
     salinity profiles.
 
   The sea ice runs BL99 thermodynamics without melt ponds, because the
-  mushy layer and the ponds are not ported. It is not yet coupled to the
-  run.
-- Limits: no coupled sea ice yet (iced cells stay the atmosphere's; X3).
-  Multi-rank and moving-mesh restarts are refused.
+  mushy layer and the ponds are not ported.
+- **Coupled sea ice (X3-a, step 2; `--mpas-ocean-sea-ice mpas-seaice`).**
+  That sea ice runs under E3SM's cap every window, in E3SM's RASM order.
+  It takes the atmosphere's state at its lowest level, and the incoming
+  shortwave split into E3SM's four bands with CORE/datm's fixed fractions
+  (0.28, 0.31, 0.24, 0.17). Its melt heat, melt water and salt go to the
+  ocean through E3SM's merge, weighted by the coupler's ice fraction. The
+  atmosphere imports the ice fraction into `xice`, and its Noah sea ice
+  takes the ice's thickness, snow depth and albedo on the coupled cells
+  (MPAS's own `seaice_thickness_opt = 1`, `seaice_snowdepth_opt = 1`,
+  `seaice_albedo_opt = 2` there; the albedo is the ice's four bands
+  weighted by the same shortwave split, MPAS's 0.65 where the ice's
+  albedos are zero at night). It keeps its own fluxes over the ice.
+  Over the ice, the fluxes sent to the ocean are the
+  open-water ones. Every window's books recompute the merge from what the
+  atmosphere and the ice sent, word for word. They also check that
+  salt closes against the ice's `Fioi_salt`. Restarts carry the ice word
+  for word. The ice's delta-Eddington shortwave needs
+  `WOOF_GLIBC239_LIBM64=1`. Without the flag the run is refused by name.
+  Without the option nothing changes: the no-ice path keeps its pinned words.
+- **The ice's own books (X3-a, step 3).** With the books on (the
+  default), the sea ice runs v8.4.2's conservation-check analysis member
+  (`mpas_seaice_conservation_check.F`) each step and reports at the
+  window's last step. It gives the energy, mass and salt totals, the
+  per-step flux accumulations, and the absolute and relative errors.
+  The global sums are in a fixed order. The exact mode uses one thread in
+  the Fortran's loop order, word for word with the member compiled
+  verbatim (the oracle in `tools/mpas_seaice_oracle`, fixture
+  `tests/data/oracles/mpas_seaice_conservation`, four cases covering its
+  branches). The corrected mode uses per-cell double-double terms summed
+  in cell order, within 2 ulp of an exact sum. Each window's books gate
+  mass and salt at 1e-12 of the change (or 1e-15 of the content). Energy
+  is gated at 1e-10 of the ice's energy content instead. The member does not close energy to
+  rounding: its terms weight the fluxes by the ice area at the step's
+  start, while the content uses the area at its end. Measured over three
+  1 h windows, its energy error was 3.5e-10 to 1.2e-5 of the change but
+  2e-14 to 5.5e-12 of the content. Restarts carry the member's
+  accumulators. Nothing outside the books changes.
+- **Observed ice at the start (X3, opt-in;
+  `--mpas-ocean-sea-ice-obs osisaf|nsidc`).** The coupled sea ice can
+  start from an OSI SAF or NOAA/NSIDC concentration analysis
+  (`woof.ingest.sea_ice_obs`, #1327), read on the ocean's cells at the
+  ocean's start time. Where the analysis covers a cell, its fraction is
+  the ice's start and is also written to the atmosphere's `xice`, so the
+  two agree from the first step. Elsewhere the atmosphere's `xice`
+  stands. The thickness is `thickness_ladder`: `icedepth` where
+  positive, else 1 m north and 0.5 m south. The start receipt records
+  the analysis. A restart reads no analysis. The default (`off`) is
+  unchanged.
+- Limits: the atmosphere does not yet import the ice's surface
+  temperature or fluxes, so its own ice fluxes are used (B, next).
+  Frazil is refused. Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
   `WOOF_GLIBC239_LIBM64=1`: correctly rounded sin/cos plus the platform's
@@ -3329,8 +3464,12 @@ another source. It needs a CUDA 13 driver and about 40 GiB of free GPU
 memory. Weights are OpenMDW-1.1 and the code is Apache-2.0. No default
 changes: the analysis is used only when the source is named
 ([docs/public/EARTH2.md](EARTH2.md#healda-v2-observation-only-analysis)).
-A Metal host uses an analysis made on a CUDA host, copied with its fetch
-directory; every byte is checked against the recorded hashes
+On a Mac the analysis runs natively on the Metal GPU through torch MPS,
+with the pure-torch kernel forms below; no TransformerEngine, cuDF or CuPy.
+Against the upstream CUDA analysis of 2026-01-15T00, per-channel rmse/std
+was 2.4e-3 median and 1.6e-2 at most (tolerance 2.5e-2), in 949 s using
+about 75 GiB of Metal memory. Reusing an analysis made on a CUDA host,
+copied with its fetch directory, remains the fallback
 ([docs/public/EARTH2.md](EARTH2.md#on-metal-or-another-host-without-cuda-13)).
 
 `woof/healda_torch.py` holds pure-torch forms of HealDA's CUDA-only

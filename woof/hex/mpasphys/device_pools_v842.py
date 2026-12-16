@@ -680,6 +680,9 @@ def register_cuda_slots(registry,config,provider,resources=None):
             callback=pwp.launch_slot
         elif coupled is not None and slot == 'oml':
             callback=coupled.launch_slot
+        elif coupled is not None and slot == 'seaice' and hasattr(coupled, 'seaice_slot'):
+            # --mpas-ocean-sea-ice: the atmosphere's Noah sea ice takes the coupled ice's state (seaice_coupled)
+            callback=coupled.seaice_slot(callback, descriptor)
         resource=descriptor.get('resources')
         if resource:
             if resources is None:

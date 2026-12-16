@@ -226,3 +226,27 @@ def test_install_on_the_host_patches_healda_once():
     from healda.models.obs_embedding import pixel_cross_attention
     assert pixel_cross_attention.pixel_attention is ht.pixel_attention
     assert attention.DiskSpatialAttention.forward.__qualname__.startswith("install")
+
+
+def test_film_tokens_in_row_chunks_match_upstreams_whole_table_path(monkeypatch):
+    pytest.importorskip("healda")
+    from types import SimpleNamespace
+    from healda.models.obs_embedding.point_embed_v2 import ObsTokenizerFiLM
+    torch.manual_seed(3)
+    tokenizer = ObsTokenizerFiLM(meta_dim=6, out_dim=8, platform_embed_dim=3, use_fused_mlp=False)
+    n = 37
+
+    def ids(table):
+        return torch.randint(0, table.num_embeddings, (n,))
+
+    channel, platform = ids(tokenizer.channel_embedding), ids(tokenizer.platform_embedding)
+    obs = SimpleNamespace(obs=torch.randn(n), float_metadata=torch.randn(n, 6),
+                          obs_type=ids(tokenizer.embed_table), global_channel=channel,
+                          local_channel=channel, global_platform=platform, local_platform=platform)
+    with torch.no_grad():
+        whole = ObsTokenizerFiLM.forward(tokenizer, obs)
+        monkeypatch.setattr(ht, "FILM_ROWS", 5)
+        chunked = ht.film_tokens(tokenizer, obs)
+        empty = ht.film_tokens(tokenizer, SimpleNamespace(**{k: v[:0] for k, v in vars(obs).items()}))
+    assert torch.allclose(whole, chunked, atol=1e-6, rtol=1e-6)
+    assert empty.shape == (0,) + tuple(whole.shape[1:])

@@ -99,10 +99,27 @@ def _sidecar(restart) -> Path:
     return Path(str(restart) + ".configs.json")
 
 
-def run(*, namelist, input=None, streams=None, out, precision: str | None = None, restart=None,
-        n_steps: int | None = None) -> forward_v842.Clock:
+def run(**kwargs) -> forward_v842.Clock:
     """A run from ``input`` (a cold start) or ``restart`` (continued);
-    writes ``out/output.nc`` and ``out/restart.npz``. Returns the clock."""
+    writes ``out/output.nc`` and ``out/restart.npz``. Returns the clock.
+
+    Keywords: ``namelist``, ``input``, ``streams``, ``out``, ``precision``, ``restart``, ``n_steps``.
+    The output files are written through the Rust NetCDF writer, open across the records and
+    closed here (the records written so far stay when the run raises)."""
+    try:
+        clock = _run(**kwargs)
+    except BaseException:
+        try:
+            stream_io_v842.finish_outputs()
+        except Exception:
+            stream_io_v842.finish_outputs(abort=True)
+        raise
+    stream_io_v842.finish_outputs()
+    return clock
+
+
+def _run(*, namelist, input=None, streams=None, out, precision: str | None = None, restart=None,
+         n_steps: int | None = None) -> forward_v842.Clock:
     out = Path(out)
     if input is not None and restart is not None:
         raise ValueError("a run starts from an init file (input) or a restart, not both")
@@ -179,7 +196,7 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
     written = False
     if output is not None and config["config_write_output_on_startup"]:
         stream_io_v842.write_output(target, pools=pools, members=output["members"], attributes=attributes,
-                                        config=config)
+                                    config=config, stream=True)
         written = True
     total = _steps(config, clock) if n_steps is None else n_steps
     for _ in range(total):
@@ -191,7 +208,7 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
                 stream_io_v842.append_output(target, pools=pools)
             else:
                 stream_io_v842.write_output(target, pools=pools, members=output["members"], attributes=attributes,
-                                        config=config)
+                                            config=config, stream=True)
                 written = True
     forward_v842.write_restart(out / "restart.npz", pools=pools, clock=clock)
     layout = {p: list(fields) for p, fields in pools.items()}
@@ -201,8 +218,7 @@ def run(*, namelist, input=None, streams=None, out, precision: str | None = None
 
 
 def _file_precision(path) -> str:
-    import netCDF4
-    with netCDF4.Dataset(Path(path)) as ds:
+    with stream_io_v842._Source(path) as ds:
         for name in ("layerThickness", "areaCell", "dcEdge"):
             if name in ds.variables:
                 return "r8" if np.dtype(ds.variables[name].dtype).itemsize == 8 else "r4"

@@ -8,6 +8,25 @@ releases and is kept as upstream wrote it.
 ## Unreleased
 
 - WOOF-RDA recipe combining GNSS radio occultation and the composite radar (opt-in; no default numeric result changes). `woof rda run --area ... --radio-occultation --composite-radar` no longer refuses: it takes the new `4dvar_area_ro_radar_ifs_2026-12-15.yaml` recipe (or its spherical twin; new lock rows), the 2026-12-14 radio-occultation recipe with `observations.composite_dbz` and w_composite / w_composite_clear 0.20 in stage 2 (0 in stage 1).
+- E3SM v3.2.0 MPAS-Ocean lane, plan E2b: Redi isoneutral mixing (`woof/hex/mpas_ocean_e3sm/redi.py`, `redi.cu`):
+  `ocn_tracer_hmix_Redi_init` (the 'constant', 'equalGM' and 'data' closures; the 'none', 'ramp' and 'RossbyRadius'
+  tapers), the neutral slopes with the slope and surface tapers and k33 in the pre-step, the three horizontal terms of
+  `ocn_tracer_hmix_Redi_tend` with the quasi-monotone limiter and `rediLimiterCount`, and k33's vertical diffusivity
+  (`ocn_vmix_coefs_redi`). Word-exact in exact mode against the oracle on five new cases (`WOOF_GLIBC239_LIBM64=1`
+  for `betaEdge`), whose meshes list each cell's own edges; the fixture is regenerated and the earlier cases' words
+  are unchanged. A mesh whose `edgesOnCell` disagree with `cellsOnEdge` is refused by name with Redi on (E3SM's
+  per-cell loops would read edges the cell is not on). Redi leaves `vmix.NOT_CARRIED` and
+  `diagnostics.NOT_CARRIED`. No default numeric result changes outside the newly carried option.
+- E3SM v3.2.0 MPAS-Ocean lane, plan E2a: the GM bolus velocity (the 'constant', 'N2_dependent', 'Visbeck' and
+  'EdenGreatbatch' closures, the 'ramp' and 'RossbyRadius' tapers, the computed baroclinic mode speed), the
+  submesoscale eddies and the mixed layer depth (`woof/hex/mpas_ocean_e3sm/eddy.py`, `eddy.cu`), computed before
+  the step as `ocn_forward_mode_run` does and joined to the transport velocity, the bolus vertical velocities and
+  the eddy vectors. Word-exact in exact mode against the oracle on five new cases (GM's `betaEdge` cos with
+  `WOOF_GLIBC239_LIBM64=1`). The oracle now compiles `mpas_ocn_eddy_parameterization_helpers.F` and runs the
+  pre-step; the fixture is regenerated (the earlier cases' `indMLD` and `dThreshMLD` only). New correction
+  `woof_e3sm_eddy_mld_reference` (`'column'`: a column shallower than the reference depth takes no reference;
+  E3SM carries the previous column's). Redi is still refused by name (E2b). No default numeric result changes
+  outside the newly carried options.
 - WOOF-RDA anywhere A10, composite radar reflectivity (opt-in; no default numeric result changes). `woof rda
   build-composite` writes the 4dvar engine's composite file from the `bkr/precipradar` OPERA, Nordic or UK composite
   (`--source auto` tries them in that order; FMI and Sweden, and areas outside Europe, are refused by name). `woof rda

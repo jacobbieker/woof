@@ -498,6 +498,22 @@ def test_coupled_ocean_culls_land_lakes_and_ice_and_carries_its_cell_map(mesh, t
     ocean_area = np.asarray(sio.read_mesh_file(report["init"], ("areaCell",))[0]["areaCell"]).reshape(-1)
     assert area.min() > 0.0 and 0.1 < area.mean() / ocean_area.mean() < 10.0
     assert runoff_map.read(plain) is None
+    # a rebuild on the culled mesh (another start) carries the cell map and runoff map from the first init
+    rebuilt = tmp_path / "rebuilt.nc"
+    rep = gi.build_init_file(mesh_path=report["mesh"], bathymetry=_bathymetry(), analysis=_analysis(),
+                             out_path=rebuilt, start_time="2022-09-25_00:00:00",
+                             options=gi.InitOptions(bathymetry_block=1), coupled_from=report["init"])
+    assert rep["coupled_from"] == sorted((ha.CELL_MAP_VARIABLE, runoff_map.SOURCE_VARIABLE,
+                                          runoff_map.TARGET_VARIABLE, runoff_map.AREA_VARIABLE))
+    np.testing.assert_array_equal(ha.mapper_from_init(rebuilt, keep.shape[0]).ocean_cells, np.flatnonzero(keep))
+    for got, want in zip(runoff_map.read(rebuilt), (src, tgt, area)):
+        np.testing.assert_array_equal(got, want)
+    with pytest.raises(gi.ConfigurationRefusal, match="no woofAtmosphereCell"):
+        gi.build_init_file(mesh_path=report["mesh"], bathymetry=_bathymetry(), analysis=_analysis(),
+                           out_path=tmp_path / "x.nc", start_time="2022-09-24_00:00:00",
+                           options=gi.InitOptions(bathymetry_block=1), coupled_from=plain)
+    with pytest.raises(gi.ConfigurationRefusal, match="areaCell"):
+        gi.carry_coupled_variables(report["init"], plain)
 
 
 def test_coupled_keep_mask_drops_water_cut_off_by_ice(mesh):

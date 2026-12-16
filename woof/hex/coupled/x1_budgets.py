@@ -19,6 +19,10 @@ the host). Each coupling window is held to:
   ``rho_sw``; salt: ``sum(A S h)`` does not change (relative to the content);
 - the routed land runoff (X3-b, :mod:`.runoff_map`): what the land sent equals
   what x2o's ``Foxx_rofl`` gave the ocean, within :data:`TOLERANCE`.
+- with the coupled sea ice (X3), the ice's own books (:func:`ice_books`): MPAS-Seaice v8.4.2's
+  conservation-check member (:mod:`woof.hex.mpas_seaice.conservation_check_v842`, its output each
+  window): the ice's energy, mass and salt change against what came in; mass and salt as the ocean's,
+  energy within :data:`ICE_ENERGY_CONTENT_TOLERANCE` of its content (the member's own accounting).
 
 The gate (:func:`check`): heat and volume within :data:`TOLERANCE` (1e-12)
 relative to the window's change, salt within 1e-12 relative to the content.
@@ -51,6 +55,9 @@ IMPORTED = (("shortWaveHeatFlux", "Foxx_swnet"), ("latentHeatFlux", "Foxx_lat"),
             ("evaporationFlux", "Foxx_evap"), ("rainFlux", "Faxa_rain"), ("windStressZonal", "Foxx_taux"),
             ("windStressMeridional", "Foxx_tauy"), ("atmosphericPressure", "Sa_pslv"), ("snowFlux", "Faxa_snow"),
             ("riverRunoffFlux", "Foxx_rofl"))
+#: with the coupled sea ice (X3-a): its heat, fresh water and salt into the ocean
+IMPORTED_ICE = (("seaIceHeatFlux", "Fioi_melth"), ("seaIceFreshWaterFlux", "Fioi_meltw"),
+                ("seaIceSalinityFlux", "Fioi_salt"))
 
 
 def _geometry(ocean):
@@ -69,7 +76,7 @@ def window_state(ocean) -> dict:
             "s": tr[:n, :, isal].copy()}
 
 
-def forcing_mismatches(x2o, lists: dict, ocean) -> dict:
+def forcing_mismatches(x2o, lists: dict, ocean, imported=IMPORTED) -> dict:
     """The ocean's forcing arrays that do not hold x2o's column after the import (field -> cells). An array
     the ocean does not hold (None) is a mismatch of every cell: nothing may go unchecked."""
     import cupy as cp
@@ -77,7 +84,7 @@ def forcing_mismatches(x2o, lists: dict, ocean) -> dict:
     f = ocean.pools["forcing"]
     n = int(ocean.n_cells_solve)
     bad = {}
-    for array, xname in IMPORTED:
+    for array, xname in imported:
         if f.get(array) is None:
             bad[f"forcing:{array}"] = n
             continue
@@ -90,13 +97,50 @@ def forcing_mismatches(x2o, lists: dict, ocean) -> dict:
     return bad
 
 
+#: with the coupled sea ice, the ice's merged terms the exchange also holds word for word (the expected side
+#: is E3SM's merge recomputed, :func:`.seaice_coupled.expected_exchange`)
+ICE_EXCHANGE_FIELDS = ("Fioi_melth", "Fioi_meltw", "Fioi_salt")
+#: every field an ice run's exchange holds
+ICE_BOOK_FIELDS = sd.EXCHANGE_FIELDS + ICE_EXCHANGE_FIELDS
+
+
+#: the sea ice's energy, relative to its content: v8.4.2's conservation-check member does not close the
+#: energy to rounding (its surface terms take the ice area after the step, longwaveDown and snowfall the area
+#: before it); measured 2e-14 .. 5e-12 of the content over the X3 test's windows (BL99, 1 h). Mass and salt
+#: are held to :data:`TOLERANCE` of the change or :data:`CONTENT_TOLERANCE` of the content, as the ocean.
+ICE_ENERGY_CONTENT_TOLERANCE = 1.0e-10
+#: the sea ice's own books (:mod:`woof.hex.mpas_seaice.conservation_check_v842`): quantity -> its Registry
+#: (final content, change, net flux, absolute error) words
+ICE_BOOK_WORDS = {"energy": ("finalEnergy", "energyChange", "netEnergyFlux", "absoluteEnergyError"),
+                  "mass": ("finalMass", "massChange", "netMassFlux", "absoluteMassError"),
+                  "salt": ("finalSalt", "saltChange", "netSaltFlux", "absoluteSaltError")}
+
+
+def ice_books(report: dict) -> dict:
+    """The sea ice's window from its conservation-check member (the member's output each window): per
+    quantity the content, change, what came in (``netFlux * config_dt``) and the member's absolute error,
+    that error relative to the change (``ice_<q>_rel``) and to the content (``ice_<q>_rel_content``), and
+    the member's own words (``ice_conservation``)."""
+    out = {"ice_conservation": report}
+    for q, (final, change, _net, error) in ICE_BOOK_WORDS.items():
+        r = report[q]
+        out[f"ice_{q}"] = r[final]
+        out[f"ice_d{q}"] = r[change]
+        out[f"ice_{q}_in"] = r[change] + r[error]
+        out[f"ice_{q}_rel"] = sd.relative_error(r[change] + r[error], r[change])
+        out[f"ice_{q}_rel_content"] = abs(r[error]) / abs(r[final]) if r[final] else abs(r[error])
+    return out
+
+
 def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start: dict, window_s: float,
-                 runoff=None) -> dict:
+                 runoff=None, sea_ice: bool = False, ice_conservation: dict | None = None) -> dict:
     """One window's books (plain numbers, JSON-ready). ``atm_export``: x2o field name -> the atmosphere's
     window mean on its own cells; ``atm_cells``: the copy mapper's ocean -> atmosphere cells; ``start``:
     :func:`window_state` at the window's start (the ocean must track its heat terms); ``runoff``: the routed
     land runoff, ``(kg/m2 per source over the window, the sources' areas)`` (:mod:`.runoff_map`), or None:
-    what left the land against what x2o's ``Foxx_rofl`` gave the ocean (``runoff_rel``)."""
+    what left the land against what x2o's ``Foxx_rofl`` gave the ocean (``runoff_rel``). ``sea_ice``: the
+    coupled sea ice's run (X3-a): its forcing arrays are checked too and the salt it gives the ocean
+    (``Fioi_salt``, which MPAS-Ocean takes as its salinity flux with ``sflux_factor`` 1) is the salt's import."""
     import cupy as cp
     from woof.hex.mpas_ocean.tend_tracer_v842 import CP_SW
     n, area, mlc = _geometry(ocean)
@@ -104,9 +148,12 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
     # the coupler's domain area on both sides (a copy mapper maps one domain's cells)
     atm_area = cp.zeros(n_atm, dtype=np.float64)
     atm_area[cp.asarray(atm_cells)] = area
+    fields = sd.EXCHANGE_FIELDS + (ICE_EXCHANGE_FIELDS if sea_ice else ())
     exchange = sd.check_exchange(atm_export, x2o, lists["x2o"], atm_area=atm_area, ocn_area=area,
-                                 atm_cells=atm_cells)
-    forcing = forcing_mismatches(x2o, lists, ocean)
+                                 atm_cells=atm_cells, fields=fields)
+    imported = IMPORTED + (IMPORTED_ICE if sea_ice else ())
+    forcing = forcing_mismatches(x2o, lists, ocean, imported)
+    salt_in = (x2o[:, list(lists["x2o"]).index("Fioi_salt")] * float(window_s)) if sea_ice else None
     heat, water = sd.x2o_window_imports(x2o, lists["x2o"], float(window_s))
     end = window_state(ocean)
     rho = float(ocean.configs.get("config_density0", 1026.0))
@@ -114,7 +161,7 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
         seconds=float(window_s), area=area, max_level_cell=mlc, thickness_start=start["h"], thickness_end=end["h"],
         temperature_start=start["t"], temperature_end=end["t"], salinity_start=start["s"], salinity_end=end["s"],
         imported_heat=heat, imported_water=water, water_heat=ocean.water_heat, other_heat=ocean.bottom_heat,
-        rho_sw=rho, cp_sw=float(CP_SW)))
+        rho_sw=rho, cp_sw=float(CP_SW), imported_salt=salt_in))
     water_heat = sd.area_integral(ocean.water_heat, area)
     bottom_heat = sd.area_integral(ocean.bottom_heat, area)
     routed = {}
@@ -125,10 +172,10 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
         sea = sd.area_integral(rofl, area)
         routed = {"runoff_land_kg": land, "runoff_ocean_kg": sea, "runoff_rel": sd.relative_error(land, sea)}
     return {**routed,
-        "exchange_exact": bool(exchange.exact and not forcing and not exchange.missing()),
+        "exchange_exact": bool(exchange.exact and not forcing and not exchange.missing(fields)),
         "exchange_words_differ": {k: v for k, v in exchange.words_differ.items() if v},
         "exchange_rel": max(exchange.rel.values(), default=0.0), "forcing_mismatches": forcing,
-        "exchange_fields": sorted(exchange.atm), "forcing_fields": [array for array, _ in IMPORTED],
+        "exchange_fields": sorted(exchange.atm), "forcing_fields": [array for array, _ in imported],
         "heat_content_j": report.heat_content, "dheat_j": report.heat_change,
         "heat_in_j": report.heat_imported, "heat_imported_j": sd.area_integral(heat, area),
         "heat_water_j": water_heat, "heat_below_bottom_j": bottom_heat,
@@ -136,6 +183,8 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
         "volume_m3": report.volume, "dvolume_m3": report.volume_change, "volume_in_m3": report.volume_imported,
         "volume_rel": report.volume_rel_error, "volume_rel_content": report.volume_rel_to_content,
         "salt": report.salt_content, "dsalt": report.salt_change, "salt_rel_content": report.salt_rel_error,
+        "salt_in": report.salt_imported, **({"sea_ice": True} if sea_ice else {}),
+        **({} if ice_conservation is None else ice_books(ice_conservation)),
     }
 
 
@@ -143,20 +192,22 @@ def gate(book: dict, *, tolerance: float = TOLERANCE, content_tolerance: float =
     """Which bound the window passes: ``change`` (heat and volume within ``tolerance`` of the change) or
     ``content`` (past it, but within ``content_tolerance`` of the content); raises when neither holds, when
     the exchange is not word for word or did not compare every field of
-    :data:`.seq_diag_e3sm.EXCHANGE_FIELDS`, or when salt moved past ``tolerance`` of its content."""
+    :data:`.seq_diag_e3sm.EXCHANGE_FIELDS` (and :data:`ICE_EXCHANGE_FIELDS` with the sea ice), or when salt moved past ``tolerance`` of its content."""
     if not book["exchange_exact"]:
         raise AssertionError(f"mpas-ocean books: the exchange is not word for word: "
                              f"{book['exchange_words_differ']} {book['forcing_mismatches']}")
     compared = sorted(book.get("exchange_fields", ()))
-    if compared != sorted(sd.EXCHANGE_FIELDS):
-        raise AssertionError(f"mpas-ocean books: the exchange compared {compared}, not the expected "
-                             f"{sorted(sd.EXCHANGE_FIELDS)}")
+    expected = sorted(sd.EXCHANGE_FIELDS + (ICE_EXCHANGE_FIELDS if book.get("sea_ice") else ()))
+    if compared != expected:
+        raise AssertionError(f"mpas-ocean books: the exchange compared {compared}, not the expected {expected}")
     if "runoff_rel" in book and not abs(book["runoff_rel"]) <= tolerance:
         raise AssertionError(f"mpas-ocean books: the routed runoff the ocean received is off by "
                              f"{book['runoff_rel']:.3e} of what the land sent (bound {tolerance:g})")
     if not abs(book["salt_rel_content"]) <= tolerance:
         raise AssertionError(f"mpas-ocean books: salt moved {book['salt_rel_content']:.3e} of its content "
                              f"(bound {tolerance:g})")
+    if "ice_conservation" in book:
+        _ice_gate(book, tolerance, content_tolerance)
     if all(abs(book[k]) <= tolerance for k in ("heat_rel", "volume_rel")):
         return "change"
     for key in ("heat", "volume"):
@@ -165,6 +216,19 @@ def gate(book: dict, *, tolerance: float = TOLERANCE, content_tolerance: float =
                                  f"{book[f'{key}_rel_content']:.3e} of the content (bounds {tolerance:g}, "
                                  f"{content_tolerance:g})")
     return "content"
+
+
+def _ice_gate(book: dict, tolerance: float, content_tolerance: float) -> None:
+    """The sea ice's own books (:func:`ice_books`): mass and salt within ``tolerance`` of the change or
+    ``content_tolerance`` of the content, energy within :data:`ICE_ENERGY_CONTENT_TOLERANCE` of the content."""
+    for q in ("mass", "salt"):
+        if not (abs(book[f"ice_{q}_rel"]) <= tolerance or abs(book[f"ice_{q}_rel_content"]) <= content_tolerance):
+            raise AssertionError(f"mpas-ocean books: the sea ice's {q} is off by {book[f'ice_{q}_rel']:.3e} of the "
+                                 f"change and {book[f'ice_{q}_rel_content']:.3e} of the content (bounds "
+                                 f"{tolerance:g}, {content_tolerance:g})")
+    if not abs(book["ice_energy_rel_content"]) <= ICE_ENERGY_CONTENT_TOLERANCE:
+        raise AssertionError(f"mpas-ocean books: the sea ice's energy is off by {book['ice_energy_rel_content']:.3e} "
+                             f"of its content (bound {ICE_ENERGY_CONTENT_TOLERANCE:g})")
 
 
 def check(book: dict, **bounds) -> None:

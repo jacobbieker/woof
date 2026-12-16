@@ -872,7 +872,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_time_series_stats_duration_truncation = 'duration'` and
   `woof_time_series_stats_reset_xtime_end = 'end'`; the E3SM v3.2.0 ocean lane's
   `woof_e3sm_framework_constants = 'r8'`, `woof_e3sm_ri_unset_levels =
-  'fill'` and `woof_e3sm_vmix_bottom_interface = 'zero'`.
+  'fill'`, `woof_e3sm_vmix_bottom_interface = 'zero'` and
+  `woof_e3sm_eddy_mld_reference = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -1011,6 +1012,12 @@ its fill value 100; E3SM divides it by the empty norm 1e-12 and writes 1e14
 `vertViscTopOfEdge` and `vertDiffTopOfCell` with the rest, as v8.4.2 does;
 E3SM's loops stop at `nVertLevels` and leave the previous value there
 (`'keep'`). Neither solve reads that level.
+`woof_e3sm_eddy_mld_reference`, `'column'` in correct mode (the fixed-depth
+mixed layer depth, `config_eddyMLD_use_old = .false.`): a column shallower
+than `config_eddyMLD_reference_depth` has no reference level, so its mixed
+layer is the whole column; E3SM keeps the previous column's reference
+level and density (`'carry'`, and the run is refused when no earlier
+column has one: E3SM reads an uninitialised value there).
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that
@@ -1857,6 +1864,25 @@ WPS geography and preparation command.
   - `--coupled-ocean-seconds S`: the window, default 1800. The atmosphere dt and the ocean's
     `config_dt` must divide it.
   - `--coupled-ocean-books FILE.jsonl`
+  - `--mpas-ocean-sea-ice none|mpas-seaice` (X3-a, experimental): with `mpas-seaice`, MPAS-Seaice v8.4.2
+    runs under E3SM's cap on the ocean's mesh, coupled each window. It starts from the atmosphere's `xice`,
+    with `icedepth` where the atmosphere has one, else 1 m (north) / 0.5 m (south), and `snowh` over the
+    ice. The configuration is BL99 thermodynamics with no melt ponds. The atmosphere imports the ice
+    fraction into `xice`; its Noah sea ice takes the ice's thickness, snow depth and broadband albedo on the
+    coupled cells (`seaice_thickness_opt = 1`, `seaice_snowdepth_opt = 1`, `seaice_albedo_opt = 2` there) and
+    keeps its own fluxes over the ice. The coupled ocean init must keep the iced
+    water (`global_init_v842 --keep-sea-ice`). The sea ice's delta-Eddington shortwave needs
+    `WOOF_GLIBC239_LIBM64=1`; without it the run is refused by name. The default `none` refuses an iced
+    start, as before.
+  - `--mpas-ocean-sea-ice-dt S`: the sea ice's step, default the window. It must divide the window.
+  - `--mpas-ocean-sea-ice-obs off|osisaf|nsidc` (opt-in, default `off`): start the coupled sea ice from an
+    observed concentration analysis (OSI SAF OSI-401 or NOAA/NSIDC, `woof.ingest.sea_ice_obs`) at the ocean's
+    start time. Where the analysis covers an ocean cell, its fraction is the ice's start and is also written
+    to the atmosphere's `xice` there; elsewhere the atmosphere's `xice` stands. The thickness is
+    `thickness_ladder`: the atmosphere's `icedepth` where positive, else 1 m (north) / 0.5 m (south). An
+    analysis that cannot be read leaves the cells on the atmosphere's ice, with a warning. A restart takes
+    the checkpoint's ice and reads no analysis. The start receipt records the analysis (`observed_start`).
+    It needs `--mpas-ocean-sea-ice mpas-seaice`.
 - The ocean always sets `config_use_bulk_wind_stress`, `config_use_bulk_thickness_flux`,
   `config_use_activeTracers_surface_bulk_forcing`, `config_sw_absorption_type='jerlov'` and
   `config_calendar_type='gregorian'`. A namelist naming other values for these is refused.
@@ -1866,7 +1892,7 @@ WPS geography and preparation command.
   whose init `simulationStartTime` or `config_start_time` differs from the atmosphere run's start.
 - `--coupled-ocean-books FILE.jsonl` holds one run's windows: a fresh run empties it, a restart rewrites it
   with the restored windows.
-- Refused by name with this mode: `--coupled-ocean-sea-ice`, the other `--coupled-ocean-*` options, and
+- Refused by name with this mode: `--coupled-ocean-sea-ice` (use `--mpas-ocean-sea-ice`), the other `--coupled-ocean-*` options, and
   the `--mpas-ocean-*` options without the mode.
 - `WOOF_GLIBC239_LIBM64=1` (LGPL glibc 2.39 binary64 sin/cos/asin, opt-in, never in wheels): for MPAS-Ocean r8 on a
   sphere it is needed only in exact mode (word-exact parity); exact mode without it is refused by name. Corrected
@@ -1878,7 +1904,9 @@ WPS geography and preparation command.
 - The Ian case arm: `components/hex/tools/run_coupled_ocean_case.py --mode mpas-ocean --mpas-ocean-init
   --mpas-ocean-namelist [--coupled-ocean-seconds]`.
 - Per-window conservation gate (in each window's book): exchange exact; heat and volume within 1e-12 of the
-  change or 1e-15 of the content; salt within 1e-12 of the content.
+  change or 1e-15 of the content; salt within 1e-12 of the content. With sea ice, the exchange is held
+  word for word to E3SM's merge recomputed from the atmosphere's export, the ice's export and the
+  fractions. The ice's `Fioi_melth`, `Fioi_meltw` and `Fioi_salt` are part of the ocean's imports.
 
 ## Terrain smoothing (`[[domain]] static`)
 

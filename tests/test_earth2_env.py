@@ -100,3 +100,14 @@ def test_setup_with_earth2_fails_when_the_earth2_build_fails(monkeypatch, capsys
     args = argparse.Namespace(with_earth2=True, with_geog=False, from_dir=None, explain=False)
     assert setup_cli.setup_main(args) == 2
     assert "FAILED  earth2" in capsys.readouterr().out
+
+
+def test_healda_needs_no_cudf_or_cupy_on_macos(monkeypatch):
+    # On a Mac HealDA v2 runs on Metal with pandas frames; cuDF and CuPy have no macOS build.
+    monkeypatch.setattr(earth2_env.sys, "platform", "linux")
+    assert {"cudf", "cupy"} <= set(earth2_env.required_modules(["da-healda-v2"]))
+    monkeypatch.setattr(earth2_env.sys, "platform", "darwin")
+    mac = earth2_env.required_modules(["da-healda-v2"])
+    assert {"healda", "earth2grid", "earth2bufr", "torch"} <= set(mac)
+    assert not {"cudf", "cupy"} & set(mac)
+    assert "reason" not in mac

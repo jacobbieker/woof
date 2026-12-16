@@ -13,7 +13,9 @@
    wall-slip factor on boundary vertices, then the inverse area);
 4. ``ocn_diagnostic_solve_vortVel``: ``relativeVorticityCell``, divergence,
    kinetic energy, the vertical and transport velocities and the tangential
-   velocity (no GM bolus velocity unless GM is on);
+   velocity, then (with GM or the submesoscale eddies) the bolus vertical
+   velocities ``vertGMBolusVelocityTop`` and ``vertMLEBolusVelocityTop``
+   (:mod:`.eddy`);
 5. ``ocn_diagnostic_solve_vorticity``: the normalized vorticities;
 6. ``ocn_diagnostic_solve_surface_pressure``: ``surfacePressure``;
 7. density, potential density and displaced density on every level of
@@ -33,7 +35,7 @@ with them (and v8.4.2) multiplies by its inverse (``density_quotient``). ``gravi
 ``woof_e3sm_framework_constants`` (:mod:`.constants`).
 
 Refused by name: what the E3SM lane's step does not carry yet (land-ice
-pressure, frazil, the vertex kinetic energy, APVM, GM, submesoscale eddies,
+pressure, frazil, the vertex kinetic energy, APVM,
 KPP's surface layer, subgrid wetting and drying, spatially variable upwind,
 a pressure gradient other than 'pressure_and_zmid', an equation of state
 other than 'jm').
@@ -85,14 +87,9 @@ NOT_CARRIED = {
     "config_use_frazil_ice_formation": False,
     "config_include_KE_vertex": False,
     "config_apvm_scale_factor": 0.0,
-    "config_use_GM": False,
-    "config_use_Redi": False,
-    "config_submesoscale_enable": False,
     "config_use_cvmix_kpp": False,
     "config_use_subgrid_wetting_drying": False,
     "config_use_spatially_variable_upwind": False,
-    "config_pressure_gradient_type": "pressure_and_zmid",
-    "config_eos_type": "jm",
     "config_vert_advection_method": "flux-form",
     "config_subglacial_runoff_mode": "off",
 }
@@ -121,9 +118,38 @@ def _launch(name: str, n: int, args: tuple) -> None:
             ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
 
 
+#: config_eos_type as ocn_equation_of_state_init reads it
+EOS_TYPES = {"linear": "linear", "Linear": "linear", "LINEAR": "linear", "jm": "jm", "JM": "jm",
+             "wright": "wright", "Wright": "wright", "WRIGHT": "wright"}
+#: the pressure gradients the lane carries (ocn_vel_pressure_grad_tend)
+PGRAD_TYPES = ("pressure_and_zmid", "ssh_gradient", "constant_forced")
+
+
+def eos_type(configs: dict) -> str:
+    """``config_eos_type``: 'linear', 'jm' or 'wright', as E3SM spells them."""
+    value = str(configs.get("config_eos_type", "linear")).strip()
+    if value not in EOS_TYPES:
+        raise ConfigurationRefusal(knob="config_eos_type", value=value, reason="not an E3SM v3.2.0 equation of state",
+                                   declaration="config_eos_type = 'linear' | 'jm' | 'wright'")
+    return EOS_TYPES[value]
+
+
+def pressure_gradient_type(configs: dict) -> str:
+    value = str(configs.get("config_pressure_gradient_type", "pressure_and_zmid")).strip()
+    if value not in PGRAD_TYPES:
+        raise ConfigurationRefusal(knob="config_pressure_gradient_type", value=value,
+                                   reason="the E3SM lane does not carry this pressure gradient yet (E3SM's Montgomery "
+                                   "and Jacobian forms differ from v8.4.2's)",
+                                   declaration="config_pressure_gradient_type = " + " | ".join(
+                                       repr(v) for v in PGRAD_TYPES))
+    return value
+
+
 def check_config(configs: dict) -> None:
     """Refuse, by name, what this port does not carry."""
     ri_unset_levels(configs)
+    eos_type(configs)
+    pressure_gradient_type(configs)
     for knob, carried in NOT_CARRIED.items():
         value = configs.get(knob, carried)
         if isinstance(carried, str):
@@ -200,6 +226,10 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
     _launch("ocn_diag_tangential_velocity_e3sm", edges_h2 * nl, (
         d["tangentialVelocity"], u, m["weightsOnEdge"], m["nEdgesOnEdge"], m["edgesOnEdge"], m["minLevelEdgeBot"],
         m["maxLevelEdgeTop"], i32(edges_h2), i32(nl), i32(me2)))
+    # ocn_diagnostic_solve_GMvel and _MLEvel (eddy.cu, in the split step's module)
+    from . import eddy
+    from .split_step import _launch as step_launch
+    eddy.vertical_velocities(mesh=m, diagnostics=d, configs=configs, launch=step_launch)
 
     # the normalized vorticities (the vertex arrays are local: nVerticesAll)
     nrv_vertex = cp.zeros((nv, nl), dtype=real)
@@ -224,13 +254,33 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
                     active_tracers=act, tracers_surface_value=d["tracersSurfaceValue"],
                     index_temperature=int(tracers["index_temperature"]),
                     index_salinity=int(tracers["index_salinity"]), configs=configs, n_cells=nc)
-    eos_v842.equation_of_state_density(density=d["density"], k_displaced=0, displacement_type="relative",
-                                       thermal_expansion_coeff=d["inSituThermalExpansionCoeff"],
-                                       saline_contraction_coeff=d["inSituSalineContractionCoeff"], **eos_args)
-    eos_v842.equation_of_state_density(density=d["potentialDensity"], k_displaced=1, displacement_type="absolute",
-                                       density_quotient=True, **eos_args)
-    eos_v842.equation_of_state_density(density=d["displacedDensity"], k_displaced=1, displacement_type="relative",
-                                       density_quotient=True, **eos_args)
+    kind = eos_type(configs)
+    if kind == "jm":
+        eos_args["configs"] = {**configs, "config_eos_type": "jm"}
+        eos_v842.equation_of_state_density(density=d["density"], k_displaced=0, displacement_type="relative",
+                                           thermal_expansion_coeff=d["inSituThermalExpansionCoeff"],
+                                           saline_contraction_coeff=d["inSituSalineContractionCoeff"], **eos_args)
+        eos_v842.equation_of_state_density(density=d["potentialDensity"], k_displaced=1,
+                                           displacement_type="absolute", density_quotient=True, **eos_args)
+        eos_v842.equation_of_state_density(density=d["displacedDensity"], k_displaced=1,
+                                           displacement_type="relative", density_quotient=True, **eos_args)
+    else:
+        nt_eos = int(act.shape[2])
+        idx = (i32(tracers["index_temperature"]), i32(tracers["index_salinity"]))
+        for out, k_disp, relative, coeffs in ((d["density"], 0, 1, 1), (d["potentialDensity"], 1, 0, 0),
+                                              (d["displacedDensity"], 1, 1, 0)):
+            alpha = d["inSituThermalExpansionCoeff"] if coeffs else out
+            beta = d["inSituSalineContractionCoeff"] if coeffs else out
+            if kind == "linear":
+                _launch("ocn_diag_eos_linear_e3sm", nc * nl, (
+                    out, alpha, beta, act, i32(nc), i32(nl), i32(nt_eos), *idx, i32(coeffs),
+                    *(real(configs[f"config_eos_linear_{n}"]) for n in ("densityref", "alpha", "beta", "Tref",
+                                                                         "Sref"))))
+            else:
+                _launch("ocn_diag_eos_wright_e3sm", nc * nl, (
+                    out, alpha, beta, act, d["zMid"], m["maxLevelCell"], i32(nc), i32(nl), i32(nt_eos), *idx,
+                    i32(k_disp), i32(relative), i32(coeffs), rho_sw, gravity,
+                    real(configs["config_eos_wright_ref_pressure"])))
 
     _launch("ocn_diag_pressure_e3sm", nc, (
         d["pressure"], d["surfacePressure"], d["density"], h, m["minLevelCell"], m["maxLevelCell"], i32(nc), i32(nl),
