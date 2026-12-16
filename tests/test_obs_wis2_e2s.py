@@ -323,3 +323,13 @@ def test_wis2_frames_are_reused_for_the_same_cycle_and_window(monkeypatch, tmp_p
     earth2_run.wis2_observations(tmp_path, datetime(2026, 1, 15), obs, "nnja+wis2")
     assert len(built) == 2
     assert first["frames"] == {"prepbufr": "prepbufr.parquet", "gpsro": "gpsro.parquet", "satwnd": "satwnd.parquet"}
+
+
+def test_gpsro_a_refused_first_copy_does_not_hide_a_valid_later_one():
+    root = _ro_bending()
+    group = root["satellite/gnss_ro"]
+    group["earth_local_radius_of_curvature"] = Arr([np.nan, 6.37e6])  # the first copy has no radius
+    counts = Counter()
+    frame = wis2_e2s.gpsro_frame(root, START, END, counts, BOX)
+    assert len(frame) == 1 and frame.iloc[0]["radius_curvature"] == 6.37e6
+    assert counts["e2s_ro_no_radius_of_curvature"] == 1 and counts["e2s_ro_duplicate_copy"] == 0

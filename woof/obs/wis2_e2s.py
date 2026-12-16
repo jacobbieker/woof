@@ -457,13 +457,13 @@ def gpsro_frame(root, start, end, counts: Counter, box=GLOBE):
         if key in seen:
             counts["e2s_ro_duplicate_copy"] += 1
             continue
-        seen.add(key)
         if not (np.isfinite(conf[n, 0]) and conf[n, 0] >= wis2.RO_PCCF_MIN):
             counts["e2s_ro_profile_confidence_below_100"] += 1
             continue
         if not np.isfinite(radius[n]):
             counts["e2s_ro_no_radius_of_curvature"] += 1
             continue
+        seen.add(key)  # a refused copy does not claim the key: a later valid copy is kept
         n_bend = int(reps[n, 0]) if np.isfinite(reps[n, 0]) else 0
         n_ref = int(reps[n, 1]) if reps.shape[1] > 1 and np.isfinite(reps[n, 1]) else 0
         station = f"{sid:04d}{tx:04d}"

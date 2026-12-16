@@ -3514,9 +3514,10 @@ read the error.
 
 `woof obs wis2 e2s --init T --out DIR` writes the frames as Parquet with a
 receipt. The receipt records the store snapshot, the window and every QC
-count. `--streams surface` adds a long `t2m`/`d2m`/`u10m`/`v10m`/`msl`/`sp`
-frame in the layout the surface DA models (StormCast SDA, CorrDiff SDA)
-read. The fetch receipt records the observation source and the rows each
+count. `--streams` names the frames to write (default `prepbufr gpsro
+satwnd`). `surface` is a long `t2m`/`d2m`/`u10m`/`v10m`/`msl`/`sp` frame in
+the layout the surface DA models (StormCast SDA, CorrDiff SDA) read. Write
+all four with `--streams prepbufr gpsro satwnd surface`. The fetch receipt records the observation source and the rows each
 source gave per stream. A fetch is reused only under the same source.
 
 In `nnja+wis2` a WIS2 report is dropped as a duplicate when NNJA holds the
