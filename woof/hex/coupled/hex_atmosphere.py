@@ -781,6 +781,10 @@ class MpasOceanCoupled:
                 physics_mode=self.options.get("physics_mode"),
                 start_time=str(self.ocean.configs["config_start_time"]), lists=LISTS,
                 dt=None if dt_ice is None else float(dt_ice))
+            if self.budgets:
+                # the ice's own books: v8.4.2's conservation-check member, its output each window
+                from woof.hex.mpas_seaice.conservation_check_v842 import ConservationCheck
+                self.ice.conservation = ConservationCheck(self.ice.configs)
         self.atm = HexAtmosphere(self.mapper, ice=self.sea_ice_on)
         self.interval = build_interval(self.ocean, self.ice)
         self._start_runoff(pools, n)
@@ -902,7 +906,8 @@ class MpasOceanCoupled:
                 atm_export=atm_export, atm_cells=cells, x2o=self.x2o_sent, lists=LISTS, ocean=self.ocean,
                 start=start, window_s=self.window_s,
                 runoff=None if self.router is None else (self._runoff_land, self.router.area),
-                sea_ice=self.ice is not None)
+                sea_ice=self.ice is not None,
+                ice_conservation=None if self.ice is None else self._ice_report())
             book["window"] = self.windows
             # the window's end on the atmosphere's clock; the ocean's own clock runs one window ahead
             # (ocn_init_mct moves it to the coupling alarm at the start, as E3SM's does)
@@ -958,6 +963,14 @@ class MpasOceanCoupled:
         else:
             self._pending_restore = saved
 
+    def _ice_report(self) -> dict:
+        """The ice's conservation-check output for the window just run; a window without one is refused, so
+        the books cannot skip the ice's gate."""
+        report = self.ice.conservation.report
+        if report is None:
+            raise AssertionError("mpas-ocean books: the sea ice's conservation check reported nothing this window")
+        return report
+
     def _apply_restore(self, saved: dict) -> None:
         import cupy as cp
 
@@ -966,10 +979,14 @@ class MpasOceanCoupled:
         if {k: saved["options"].get(k) for k in keep} != {k: self.options.get(k) for k in keep}:
             _refuse("restart", "options", "the checkpoint's ocean start, window or physics mode differs",
                     "the checkpointed run's options")
-        ocean_restore(self.ocean, saved["ocean"])
         if (saved.get("ice") is None) != (self.ice is None):
             _refuse("restart", "sea ice", "the checkpoint and this run differ in coupling sea ice",
                     "the checkpointed run's --mpas-ocean-sea-ice")
+        if self.ice is not None:
+            # the ice's checkpoint is checked before the ocean's is written: a refusal leaves the run as it was
+            from .seaice_coupled import ice_restore_check
+            ice_restore_check(self.ice, saved["ice"])
+        ocean_restore(self.ocean, saved["ocean"])
         if self.ice is not None:
             from .seaice_coupled import ice_restore
             ice_restore(self.ice, saved["ice"])

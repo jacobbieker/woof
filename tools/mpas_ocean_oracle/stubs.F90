@@ -1201,7 +1201,8 @@ module mpas_dmpar
   use mpas_derived_types
   implicit none
   private
-  public :: mpas_dmpar_min_real, mpas_dmpar_max_real, mpas_dmpar_sum_real, mpas_dmpar_exch_group_create, mpas_dmpar_exch_group_add_field, &
+  public :: mpas_dmpar_min_real, mpas_dmpar_max_real, mpas_dmpar_sum_real, mpas_dmpar_sum_real_array, &
+            mpas_dmpar_exch_group_create, mpas_dmpar_exch_group_add_field, &
             mpas_dmpar_exch_group_reuse_halo_exch, mpas_dmpar_exch_group_full_halo_exch, &
             mpas_dmpar_exch_group_destroy, mpas_dmpar_field_halo_exch, mpas_dmpar_exch_halo_field, &
             mpas_dmpar_exch_group_build_reusable_buffers, MPAS_DMPAR_NOERR
@@ -1310,6 +1311,15 @@ contains
     real(kind=RKIND), intent(out) :: outValue
     outValue = inValue
   end subroutine mpas_dmpar_sum_real
+
+  ! one rank: the rank's own words (the sea ice's conservation-check member)
+  subroutine mpas_dmpar_sum_real_array(dminfo, nElements, inArray, outArray)
+    type(dm_info), intent(in) :: dminfo
+    integer, intent(in) :: nElements
+    real(kind=RKIND), dimension(nElements), intent(in) :: inArray
+    real(kind=RKIND), dimension(nElements), intent(out) :: outArray
+    outArray = inArray
+  end subroutine mpas_dmpar_sum_real_array
 
 end module mpas_dmpar
 

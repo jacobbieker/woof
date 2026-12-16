@@ -2572,6 +2572,24 @@ and ported to the device.
   for word. The ice's delta-Eddington shortwave needs
   `WOOF_GLIBC239_LIBM64=1`. Without the flag the run is refused by name.
   Without the option nothing changes: the no-ice path keeps its pinned words.
+- **The ice's own books (X3-a, step 3).** With the books on (the
+  default), the sea ice runs v8.4.2's conservation-check analysis member
+  (`mpas_seaice_conservation_check.F`) each step and reports at the
+  window's last step. It gives the energy, mass and salt totals, the
+  per-step flux accumulations, and the absolute and relative errors.
+  The global sums are in a fixed order. The exact mode uses one thread in
+  the Fortran's loop order, word for word with the member compiled
+  verbatim (the oracle in `tools/mpas_seaice_oracle`, fixture
+  `tests/data/oracles/mpas_seaice_conservation`, four cases covering its
+  branches). The corrected mode uses per-cell double-double terms summed
+  in cell order, within 2 ulp of an exact sum. Each window's books gate
+  mass and salt at 1e-12 of the change (or 1e-15 of the content). Energy
+  is gated at 1e-10 of the ice's energy content instead. The member does not close energy to
+  rounding: its terms weight the fluxes by the ice area at the step's
+  start, while the content uses the area at its end. Measured over three
+  1 h windows, its energy error was 3.5e-10 to 1.2e-5 of the change but
+  2e-14 to 5.5e-12 of the content. Restarts carry the member's
+  accumulators. Nothing outside the books changes.
 - Limits: the atmosphere does not yet import the ice's surface
   temperature or fluxes, so its own ice fluxes are used (B, next).
   Frazil is refused. Multi-rank and moving-mesh restarts are refused.
