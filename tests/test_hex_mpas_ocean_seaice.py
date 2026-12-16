@@ -276,7 +276,7 @@ def test_the_observed_start_reaches_the_ice_and_the_atmosphere(cold, monkeypatch
     assert np.all(calls[0][2] > 1.0e5)  # the x1.2562 mesh: ~480 km cells
     lat = np.degrees(cp.asnumpy(run.ocean.pools["mesh"]["latCell"][:atm.n]))
     want = np.where(lat >= 0.0, np.where(lat > 50.0, 0.6, 0.0), xice0)
-    np.testing.assert_array_equal(cp.asnumpy(atm.pools["sfc_input"]["xice"]), want)
+    np.testing.assert_allclose(cp.asnumpy(atm.pools["sfc_input"]["xice"]), want, rtol=1e-6, atol=0.0)
     receipt = run.receipt()["sea_ice"]
     observed = receipt["observed_start"]
     assert observed["analysis"] == "nsidc" and observed["observed"] == {"analysis": "nsidc", "stand_in": True}

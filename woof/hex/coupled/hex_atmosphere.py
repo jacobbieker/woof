@@ -794,8 +794,12 @@ class MpasOceanCoupled:
                 from .seaice_coupled import observed_inputs
                 inputs, covered, self.ice_observed = observed_inputs(
                     inputs, self.ocean.pools["mesh"], str(self.ocean.configs["config_start_time"]), str(obs))
-                self.mapper.to_atmosphere(cp.asarray(inputs.fraction), pools["sfc_input"]["xice"],
-                                          where=cp.asarray(covered))
+                import dataclasses
+                xice = pools["sfc_input"]["xice"]
+                # the ice starts from the fraction the atmosphere holds (its xice may be real(4))
+                inputs = dataclasses.replace(inputs, fraction=np.asarray(inputs.fraction).astype(
+                    np.dtype(xice.dtype)).astype(np.float64))
+                self.mapper.to_atmosphere(cp.asarray(inputs.fraction), xice, where=cp.asarray(covered))
                 _log(f"sea ice: {obs} covers {self.ice_observed['cells_covered']} of {self.ice_observed['cells']} "
                      f"ocean cells; {self.ice_observed['iced_cells_after']} iced at the start "
                      f"({self.ice_observed['iced_cells_before']} from the atmosphere's xice)")
