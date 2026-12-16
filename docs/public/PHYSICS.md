@@ -2893,14 +2893,15 @@ changing only the cumulus scheme does.
 
 **Opt-in, not a default.** `--physics config_convection_scheme=cu_ntiedtke` under `convection_permitting`
 (New Tiedtke; the same key the `mesoscale_reference` suite uses) removes most of the Gulf wind and latent-heat bias
-and the East Pacific wind and cloud bias, at 120 and at 60 km. Use it for warm-pool background-state work (surface
+and the East Pacific wind bias at 120 and at 60 km, and the East Pacific cloud bias at 120 km (at 60 km the cloud
+error reverses sign: liquid water 52 against 82 g/m2, shortwave down 222 against 200 W/m2). Use it for warm-pool background-state work (surface
 fluxes, SST drift, cloud and radiation over warm oceans) on meshes of 60 to 120 km. Costs, measured on the same
 case:
-- The storm is weaker: 4 to 6 hPa at 120 km, about 4 hPa at 60 km (989 against 985 hPa).
+- The storm is weaker: about 4.5 hPa at 120 km, about 4 hPa at 60 km (989 against 985 hPa).
 - Trade-cumulus liquid water is too low (7 to 15 g/m2 against ERA5's 36 to 43), Caribbean shortwave down is about
   25 W/m2 high, and sensible heat is about 3 W/m2 high over the Caribbean and Atlantic.
 - East Pacific liquid water is under-estimated at 60 km (52 against 82 g/m2).
-- Coupled to MPAS-Ocean, the cold-wake gate on Ian is not met (about 0.6 se at 120 km; -0.10 K, 3.0 se, at 60 km).
+- Coupled to MPAS-Ocean, the cold-wake gate on Ian is not met (about 0.6 se at 120 km; -0.095 K, 3.0 se, at 60 km).
 
 It is one case and one start, with no 60 km coupled Grell-Freitas baseline, so the default stays Grell-Freitas.
 
