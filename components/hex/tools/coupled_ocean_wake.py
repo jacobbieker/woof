@@ -145,12 +145,15 @@ def wake(run, track, *, cells_init=None, box=(8.0, 31.0, -98.0, -60.0), start="2
         with netCDF4.Dataset(grid) as g:
             if lat is None:
                 lat, lon = np.degrees(np.asarray(g["latCell"][:])), np.degrees(np.asarray(g["lonCell"][:]))
-            if coc is None:
+            if basin == "storm" and coc is None and "cellsOnCell" in g.variables and "nEdgesOnCell" in g.variables:
                 coc, nedges = np.asarray(g["cellsOnCell"][:]), np.asarray(g["nEdgesOnCell"][:])
     if lat is None:
         raise SystemExit("the history has no latCell/lonCell: pass --grid")
     if basin == "storm" and coc is None:
         raise SystemExit("--basin storm needs the mesh's cellsOnCell and nEdgesOnCell: pass --grid (or --basin box)")
+    if basin == "storm" and coc.shape[0] != lat.size:
+        raise SystemExit(f"the mesh's cellsOnCell has {coc.shape[0]} cells but the history has {lat.size}: "
+                         "--grid must be the run's mesh")
     lon = (lon + 180.0) % 360.0 - 180.0
     coupled = water.copy()
     if cells_init is not None:

@@ -155,3 +155,28 @@ def test_cli_records_the_basin(tmp_path, capsys):
     capsys.readouterr()
     out = json.loads(out_json.read_text())
     assert out["basin"] == "storm" and out["off_track_cells"] == 4
+
+
+def test_box_basin_needs_no_mesh_table_and_storm_refuses_another_mesh(tmp_path):
+    tool = _load_tool()
+    run, track, _ = _case(tmp_path, with_mesh=False)
+    for name in ("history.2022-09-24_03.00.00.nc", "history.2022-09-29_00.00.00.nc"):
+        with netCDF4.Dataset(run / name, "a") as d:
+            d.renameVariable("latCell", "latCellX")
+    bare = tmp_path / "bare.nc"
+    with netCDF4.Dataset(bare, "w") as d:
+        d.createDimension("nCells", 30)
+        d.createVariable("latCell", "f8", ("nCells",))[:] = 0.0
+        d.createVariable("lonCell", "f8", ("nCells",))[:] = np.radians(np.arange(30.0))
+    assert tool.wake(run, track, grid=bare, basin="box", **KW)["off_track_cells"] == 21
+    other = tmp_path / "other.nc"
+    coc, nedges = _strip(31)
+    with netCDF4.Dataset(other, "w") as d:
+        d.createDimension("nCells", 31)
+        d.createDimension("maxEdges", 6)
+        d.createVariable("cellsOnCell", "i4", ("nCells", "maxEdges"))[:] = coc
+        d.createVariable("nEdgesOnCell", "i4", ("nCells",))[:] = nedges
+    (tmp_path / "b").mkdir()
+    run2, track2, _ = _case(tmp_path / "b", with_mesh=False)
+    with pytest.raises(SystemExit, match="--grid must be the run's mesh"):
+        tool.wake(run2, track2, grid=other, **KW)
