@@ -186,7 +186,8 @@ def test_merge_averages_the_members_in_one_dense_mlp(tmp_path, capsys):
     assert merged.architecture["hidden"] == [16, 12]
     want = np.mean([run(m) for m in mans], axis=0)
     np.testing.assert_allclose(run(merged), want, rtol=2e-4, atol=2e-4 * float(np.abs(want).max()))
-    assert len(merged.training["members"]) == 2
+    assert [m["artefact"] for m in merged.training["members"]] == ["art-a", "art-b"]
+    assert [m["hyper"]["seed"] for m in merged.training["members"]] == [1, 2] and "hyper" not in merged.training
     capsys.readouterr()
 
 

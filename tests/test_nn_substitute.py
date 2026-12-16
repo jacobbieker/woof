@@ -579,20 +579,3 @@ def test_incident_scaled_fallback_takes_the_unscaled_scheme_and_night_never_fall
     day = (~night) & (np.arange(N) != 7)
     incident = 1000.0 * cols["coszen"]
     np.testing.assert_allclose(out["swdnb"][day], incident[day], rtol=1e-6)
-
-
-@pytest.mark.parametrize("mode", ["substitute", "tap"])
-def test_wrf_stand_in_says_it_is_experimental(monkeypatch, capsys, mode):
-    from woof.nn import substitute
-
-    class Seat:
-        def __init__(self, settings, route):
-            pass
-
-        def attach_wrf(self, state, cfg):
-            pass
-
-    monkeypatch.setattr(substitute, "_seat_class", lambda settings: Seat)
-    substitute.attach_wrf(SimpleNamespace(), None, SimpleNamespace(mode=mode))
-    said = substitute.WRF_SUBSTITUTE_EXPERIMENTAL in capsys.readouterr().err
-    assert said == (mode == "substitute")

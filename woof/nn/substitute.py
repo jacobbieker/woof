@@ -938,15 +938,7 @@ def _seat_class(settings: NNSettings):
     return RadiationCallTap if settings.mode == "tap" else RadiationSubstitute
 
 
-#: The WRF stand-in is experimental: no WRF artefact pair has passed the held-out gates yet
-#: (docs/nn-physics.md, "RRTMG stand-ins: gates and results").  It runs only on a pair the caller names.
-WRF_SUBSTITUTE_EXPERIMENTAL = ("nn: EXPERIMENTAL: the WRF radiation stand-in has no artefact pair that passes "
-                               "its held-out gates (docs/nn-physics.md); this run uses the pair named in --nn")
-
-
 def attach_wrf(state, cfg, settings: NNSettings) -> RadiationSubstitute:
-    if settings.mode == "substitute":
-        print(WRF_SUBSTITUTE_EXPERIMENTAL, file=sys.stderr, flush=True)
     seat = _seat_class(settings)(settings, "wrf")
     seat.attach_wrf(state, cfg)
     state._nn_column_seat = seat

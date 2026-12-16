@@ -592,9 +592,12 @@ def merge(args) -> int:
         layers.append((w.astype(np.float32), b.astype(np.float32)))
     training = dict(first.training)
     training["trainer"] = "tools/rad_emulator.py merge"
-    training["members"] = [{"artefact": Path(m.path).name, "weights_sha256": m.weights_sha256,
-                            "hyper": m.training.get("hyper", {})} for m in mans]
-    training.pop("history_tail", None)
+    # Each member's own record; the merged network's shape is the manifest's architecture.
+    training["members"] = [{"artefact": Path(m.path).parent.name, "weights_sha256": m.weights_sha256,
+                            "samples": m.training.get("samples"), "hyper": m.training.get("hyper", {})}
+                           for m in mans]
+    for key in ("hyper", "samples", "validation_samples", "history_tail"):
+        training.pop(key, None)
     write_mlp_artefact(args.artefact, name=args.name or first.name, inputs=first.inputs, outputs=first.outputs,
                        layers=layers, activation=first.architecture["activation"], input_mean=in_mean,
                        input_std=in_std, output_mean=out_mean, output_std=out_std,
@@ -791,9 +794,11 @@ def _to_host(out):
 
 
 def backends(args) -> int:
+    from woof.nn.manifest import load_manifest
     from woof.nn.models import ModelUnavailable, load_column_model
 
-    data = load(args.tap, args.side, args.limit or 4096, args.seed)
+    sidecars = tuple(f.name for f in load_manifest(Path(args.artefact)).inputs if f.name in SIDECARS)
+    data = load(args.tap, args.side, args.limit or 4096, args.seed, extra=sidecars)
     x, _, _, _ = prepare(data, args.side)
     x = np.ascontiguousarray(x.astype(np.float32))
     ref = load_column_model(args.artefact, backend="numpy")(x)
