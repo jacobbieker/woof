@@ -3402,7 +3402,7 @@ and the WRF legacy-RRTMG pair for the 49-level eta set
 (`woof/nn/artefacts/rrtmg-wrf-l49`, `o3input = 2`). The WRF pair reads the CAM
 ozone climatology the scheme uses (`o3`, made by the seat at each call) and its
 longwave is a 2-seed mean. The WRF radiation stage runs 1.3x faster on CUDA
-METAL_FORK. RRTMGP and RRFS-suite radiation are not covered
+and 3.1x on Metal. RRTMGP and RRFS-suite radiation are not covered
 ([docs/nn-physics.md](../nn-physics.md)).
 
 ### Branched surface-state ensembles (opt-in)

@@ -872,7 +872,7 @@ there.
 | card | radiation stage, plain | radiation stage, stand-in | speed-up |
 |---|---|---|---|
 | CUDA A6000, 24 h, CuPy runner | 8.58 s over 119 calls (72 ms/call; 7.0 % of card time) | 6.54 s (55 ms/call) | 1.3x |
-| Metal, 3 h, MLX runner | 4.30 s over 14 calls (307 ms/call; 6.3 %) | METAL_SUB | METAL_X |
+| Metal, 3 h, MLX runner | 4.02 s over 14 calls (287 ms/call; 7.1 %) | 1.30 s (93 ms/call) | 3.1x |
 
 On CUDA the longwave network (2x3x1280 on 18 000 columns) takes about 30 ms of each call and the shortwave
 3-5 ms. The scheme's own CUDA port has become faster since the first pair was timed (255 ms/call then), so the

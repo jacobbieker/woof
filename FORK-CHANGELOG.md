@@ -370,7 +370,7 @@ releases and is kept as upstream wrote it.
     not the wheel) passes every held-out and drift gate on Denver (March) and Edinburgh (December). It is
     trained on 45 cases and reads a new WRF-route input, `o3`: the CAM ozone climatology at the call, made by the
     seat (host latitude-time interpolation, device `ozn_p_int`). Its longwave is two seeds merged into one MLP
-    (`rad_emulator.py merge`). The radiation stage runs 1.3x faster on CUDA METAL_CL. The WRF seat is no longer
+    (`rad_emulator.py merge`). The radiation stage runs 1.3x faster on CUDA and 3.1x on Metal. The WRF seat is no longer
     marked experimental. `rad_emulator.py ozone` writes a tap's `o3` sidecar, and `train --extra o3` reads it.
   - **Identity.** Under CUDA without PyTorch, `backend = "auto"` now records `cupy` (the runner it takes) in
     the checkpoint identity, not `torch`.
