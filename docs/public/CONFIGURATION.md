@@ -872,7 +872,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_time_series_stats_duration_truncation = 'duration'` and
   `woof_time_series_stats_reset_xtime_end = 'end'`; the E3SM v3.2.0 ocean lane's
   `woof_e3sm_framework_constants = 'r8'`, `woof_e3sm_ri_unset_levels =
-  'fill'` and `woof_e3sm_vmix_bottom_interface = 'zero'`.
+  'fill'`, `woof_e3sm_vmix_bottom_interface = 'zero'` and
+  `woof_e3sm_eddy_mld_reference = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -1011,6 +1012,12 @@ its fill value 100; E3SM divides it by the empty norm 1e-12 and writes 1e14
 `vertViscTopOfEdge` and `vertDiffTopOfCell` with the rest, as v8.4.2 does;
 E3SM's loops stop at `nVertLevels` and leave the previous value there
 (`'keep'`). Neither solve reads that level.
+`woof_e3sm_eddy_mld_reference`, `'column'` in correct mode (the fixed-depth
+mixed layer depth, `config_eddyMLD_use_old = .false.`): a column shallower
+than `config_eddyMLD_reference_depth` has no reference level, so its mixed
+layer is the whole column; E3SM keeps the previous column's reference
+level and density (`'carry'`, and the run is refused when no earlier
+column has one: E3SM reads an uninitialised value there).
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that

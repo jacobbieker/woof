@@ -26,7 +26,11 @@
 ! from the geometry, time level 2 copied from level 1) is not run: the
 ! stream gives the state and the coefficients, as the v8.4.2 oracle's does;
 ! the driver computes the starting state's diagnostics
-! (ocn_diagnostic_solve at time level 1, as that routine does) and takes the
+! (ocn_diagnostic_solve at time level 1, as that routine does), then, as
+! ocn_forward_mode_run does ahead of each ocn_timestep
+! (mpas_ocn_forward_mode.F:729-744), the eddy fields (the mixed layer depth,
+! the buoyancy gradient with GM or the submesoscale eddies, the submesoscale
+! eddies' velocity, the GM bolus velocity and the Redi slopes), and takes the
 ! step.  ocn_tracer_advection_init computes E3SM's advection stencils and
 ! coefficients from the geometry (computeDerivTwo); the driver then replaces
 ! them with the stream's (nAdvCellsForEdge, advCellsForEdge, advCoefs,
@@ -77,6 +81,7 @@ program run_split_step
   use ocn_submesoscale_eddies
   use ocn_vmix
   use ocn_gm
+  use ocn_eddy_parameterization_helpers
   use ocn_vertical_advection
   use ocn_stokes_drift
   use ocn_manufactured_solution
@@ -86,7 +91,7 @@ program run_split_step
   type(oracle_pools) :: pools
   type(oracle_field), allocatable :: fields(:)
   type(domain_type), pointer :: domain
-  type(MPAS_pool_type), pointer :: meshPool, ecosysFrazilForcing
+  type(MPAS_pool_type), pointer :: meshPool, ecosysFrazilForcing, statePool, forcingPool
   real(kind=RKIND) :: dt
   integer :: err, ierr
   integer, dimension(:), pointer :: nAdvIn
@@ -196,6 +201,14 @@ program run_split_step
   ! ocn_init_routines_block computes them before the first step
   call ocn_diagnostic_solve(dt, pool_named(pools, 'state'), pool_named(pools, 'forcing'), meshPool, &
        pool_named(pools, 'verticalMesh'), pool_named(pools, 'scratch'), pool_named(pools, 'tracers'))
+  ! the eddy fields ocn_forward_mode_run computes before the step
+  statePool => pool_named(pools, 'state')
+  forcingPool => pool_named(pools, 'forcing')
+  call ocn_eddy_compute_mixed_layer_depth(statePool, forcingPool)
+  if (config_use_GM .or. config_submesoscale_enable) call ocn_eddy_compute_buoyancy_gradient()
+  if (config_submesoscale_enable) call ocn_submesoscale_compute_velocity()
+  if (config_use_Redi .or. config_use_GM) &
+    call ocn_gm_compute_Bolus_velocity(statePool, meshPool, pool_named(pools, 'scratch'), timeLevelIn=1)
   call ocn_time_integrator_split(domain, dt)
   call write_stream(outPath, fields)
 end program run_split_step

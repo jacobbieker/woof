@@ -7,6 +7,16 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- E3SM v3.2.0 MPAS-Ocean lane, plan E2a: the GM bolus velocity (the 'constant', 'N2_dependent', 'Visbeck' and
+  'EdenGreatbatch' closures, the 'ramp' and 'RossbyRadius' tapers, the computed baroclinic mode speed), the
+  submesoscale eddies and the mixed layer depth (`woof/hex/mpas_ocean_e3sm/eddy.py`, `eddy.cu`), computed before
+  the step as `ocn_forward_mode_run` does and joined to the transport velocity, the bolus vertical velocities and
+  the eddy vectors. Word-exact in exact mode against the oracle on five new cases (GM's `betaEdge` cos with
+  `WOOF_GLIBC239_LIBM64=1`). The oracle now compiles `mpas_ocn_eddy_parameterization_helpers.F` and runs the
+  pre-step; the fixture is regenerated (the earlier cases' `indMLD` and `dThreshMLD` only). New correction
+  `woof_e3sm_eddy_mld_reference` (`'column'`: a column shallower than the reference depth takes no reference;
+  E3SM carries the previous column's). Redi is still refused by name (E2b). No default numeric result changes
+  outside the newly carried options.
 - WOOF-RDA anywhere A10, composite radar reflectivity (opt-in; no default numeric result changes). `woof rda
   build-composite` writes the 4dvar engine's composite file from the `bkr/precipradar` OPERA, Nordic or UK composite
   (`--source auto` tries them in that order; FMI and Sweden, and areas outside Europe, are refused by name). `woof rda

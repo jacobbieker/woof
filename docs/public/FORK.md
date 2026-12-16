@@ -852,8 +852,8 @@ dicts).
   `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
   `woof_time_series_stats_duration_truncation` and
   `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
-  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
-  `woof_e3sm_vmix_bottom_interface` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
+  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
   `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -2396,7 +2396,7 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. CVMix, GOTM, GM/Redi, the bulk and land-ice forcing,
+  constants. CVMix, GOTM, Redi, the bulk and land-ice forcing,
   short-wave absorption, tracer and del4/Leith momentum mixing, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
@@ -2411,6 +2411,17 @@ friends). So far:
   drag (land ice only, so it leaves the step alone here). The Montgomery
   and Jacobian pressure gradients and the topographic wave drag (its
   fields come with the tidal potential package) are refused by name.
+  The GM bolus velocity and the submesoscale eddies (plan E2a,
+  `woof/hex/mpas_ocean_e3sm/eddy.py`) are word-exact too: the 'constant',
+  'N2_dependent', 'Visbeck' and 'EdenGreatbatch' closures, the 'ramp' and
+  'RossbyRadius' tapers, the computed or constant baroclinic mode speed,
+  the Fox-Kemper submesoscale velocity, both mixed layer depths, the bolus
+  vertical velocities and the cell-centred eddy vectors, computed before
+  the step as `ocn_forward_mode_run` does. `betaEdge`'s cos needs
+  `WOOF_GLIBC239_LIBM64=1` in exact mode. Correction
+  `woof_e3sm_eddy_mld_reference` (`'column'`) gives a column shallower than
+  the reference depth no reference level instead of the previous column's.
+  Redi (E2b) is refused by name.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`

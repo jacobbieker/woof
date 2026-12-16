@@ -17,6 +17,10 @@
   log-law, spatially-variable and Manning (with vegetation) implicit bottom
   drags, the explicit bottom drag) are word-exact in exact mode case by
   case; the implicit top drag (land ice only) leaves the step's words alone;
+* the GM bolus velocity's closures and tapers, the submesoscale eddies and
+  the mixed layer depth (plan E2a, :mod:`woof.hex.mpas_ocean_e3sm.eddy`) are
+  word-exact in exact mode case by case (GM with the opt-in glibc 2.39 cos);
+  correction ``woof_e3sm_eddy_mld_reference`` and the refusals;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -146,7 +150,8 @@ def test_the_step_is_word_exact_in_exact_mode(reference):
     assert not _mismatches(out, ref)
 
 
-E1_CASES = [row[0] for row in oo.CASES[1:]]
+E2A_CASES = [row[0] for row in oo.CASES if row[0].startswith(("e3sm_gm_", "e3sm_submeso"))]
+E1_CASES = [row[0] for row in oo.CASES[1:] if row[0] not in E2A_CASES]
 
 
 def _case(name: str) -> dict:
@@ -179,6 +184,66 @@ def test_e1_cases_exercise_their_options(reference):
     assert "forcing/vegetationManning" in veg
     assert oo.word_mismatches(reference["e3sm_linear_forced_loglaw"]["diagnostics/vertViscTopOfEdge"],
                               base["diagnostics/vertViscTopOfEdge"])
+
+
+@pytest.mark.parametrize("name", E2A_CASES)
+def test_each_e2a_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    """Plan E2a: every field the oracle writes back, word for word (GM's
+    betaEdge with the opt-in glibc 2.39 cos)."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    out = split_step.run_case(_case(name))
+    assert not _mismatches(out, reference[name])
+
+
+def test_e2a_cases_exercise_their_options(reference):
+    base = reference["e3sm_split_defaults"]
+    for name in E2A_CASES:
+        assert oo.word_mismatches(reference[name]["state/normalVelocity@2"], base["state/normalVelocity@2"]), name
+    for name in E2A_CASES[:-1]:
+        assert np.abs(reference[name]["diagnostics/normalGMBolusVelocity"]).max() > 0, name
+    for name in ("e3sm_gm_eden_greatbatch_submeso", "e3sm_submeso"):
+        assert np.abs(reference[name]["diagnostics/normalMLEvelocity"]).max() > 0, name
+
+
+def test_gm_in_exact_mode_needs_the_glibc_opt_in(monkeypatch):
+    from woof.hex.mpas_ice import rkind
+    config = _case("e3sm_gm_constant_ramp")["config"]
+    monkeypatch.setattr(rkind, "trig64", lambda: False)
+    with pytest.raises(ConfigurationRefusal, match="WOOF_GLIBC239_LIBM64=1"):
+        split_step.check_config({**config, "config_physics_mode": "exact"})
+    split_step.check_config({**config, "config_physics_mode": "correct"})
+    # the submesoscale eddies alone call no trig
+    split_step.check_config({**_case("e3sm_submeso")["config"], "config_physics_mode": "exact"})
+
+
+def test_gm_in_correct_mode_runs(monkeypatch):
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    out = split_step.run_case(_case("e3sm_gm_n2_rossby"), physics_mode="correct")
+    assert np.isfinite(out["state/normalVelocity@2"][:-1]).all()
+
+
+def test_e2a_options_refused_by_name():
+    config = _case("e3sm_gm_constant_ramp")["config"]
+    for knob, value in (("config_GM_closure", "lat_depth"), ("config_GM_horizontal_taper", "cosine"),
+                        ("config_GM_minBclModeSpeed_method", "guess"), ("config_use_Redi", True),
+                        ("woof_e3sm_eddy_mld_reference", "both")):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            split_step.check_config({**config, knob: value})
+
+
+def test_the_mld_reference_correction(monkeypatch):
+    # every column shallower than the reference depth: E3SM's first column reads
+    # an uninitialised reference ('carry' refuses), 'column' takes the whole column
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = _case("e3sm_gm_eden_greatbatch_submeso")
+    deep = {**case["config"], "config_eddyMLD_reference_depth": 1.0e6}
+    with pytest.raises(ConfigurationRefusal, match="woof_e3sm_eddy_mld_reference"):
+        split_step.run_case(dict(case, config=deep))
+    out = split_step.run_case(dict(case, config={**deep, "woof_e3sm_eddy_mld_reference": "column"}))
+    max_level = case["pools"]["mesh"]["maxLevelCell"]
+    n = len(max_level) - 1
+    assert (out["diagnostics/indMLD"][:n] == max_level[:n]).all()
+    assert np.isfinite(out["diagnostics/dThreshMLD"][:n]).all()
 
 
 def test_constant_forced_in_exact_mode_needs_the_glibc_opt_in(monkeypatch):
