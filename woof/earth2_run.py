@@ -201,15 +201,21 @@ def require_inference_vram(model_id, row):
     return measured
 
 
+# Measured for HealDA v2 on an M3 Max, 2026-01-15T00: about 75 GiB of Metal driver memory and 37 GiB
+# of host memory at once, so a Mac needs this much physical memory however small the CUDA floor is.
+UNIFIED_MEMORY_FLOOR_GIB = 112.0
+
+
 def _require_unified_memory(model_id, row, minimum):
     """On a Mac the analysis runs on Metal, whose memory is the host's: check the physical memory instead."""
+    minimum = max(minimum, UNIFIED_MEMORY_FLOOR_GIB)
     command = ["sysctl", "-n", "hw.memsize"]
     try:
         total = int(subprocess.run(command, capture_output=True, text=True, timeout=10, check=True).stdout)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         raise ValueError(f"{model_id}: cannot verify the row's {minimum:g} GiB memory requirement: {error}") from error
     if total < minimum * 2**30:
-        raise ValueError(f"{model_id}: inference needs {minimum:g} GiB of GPU memory; this Mac has "
+        raise ValueError(f"{model_id}: inference on Metal needs {minimum:g} GiB of unified memory; this Mac has "
                          f"{total / 2**30:.1f} GiB of unified memory")
     return dict(minimum_gib=minimum, total_mib=total / 2**20, free_mib=None, command=command,
                 device="Metal (unified memory)", note=row.get("vram_note"))
@@ -629,6 +635,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                        runtime_distributions=row.get("runtime_distributions", []),
                        # auto: upstream kernels on CUDA, torch forms on Metal; torch: torch forms on CUDA too
                        healda_kernels=os.environ.get("WOOF_HEALDA_KERNELS", "auto"))
+        if request["healda_kernels"] not in ("auto", "torch"):
+            raise ValueError(f"WOOF_HEALDA_KERNELS={request['healda_kernels']!r}: use auto or torch")
     if row.get("members"):
         policy = row["members"]
         request["member_policy"] = policy

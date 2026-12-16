@@ -201,6 +201,26 @@ def test_analysis_request_carries_the_observation_contract(monkeypatch, tmp_path
     assert seen["python_extras"] == (row["earth2studio_extra"],)
 
 
+def test_an_unknown_kernel_choice_is_refused_before_the_runtime_starts(monkeypatch, tmp_path):
+    monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
+    monkeypatch.setenv("WOOF_EARTH2_CACHE", str(tmp_path / "weights"))
+    monkeypatch.setenv("WOOF_HEALDA_KERNELS", "triton")
+    from woof import hf_fetch
+    monkeypatch.setattr(hf_fetch, "fetch", lambda *_: {"package_root": str(tmp_path / "package")})
+    monkeypatch.setattr(earth2_run, "_donor", lambda **kwargs: {"parallelism": "1 thread"})
+    monkeypatch.setattr(earth2_run, "earth2_python", lambda extras=(): sys.executable)
+    monkeypatch.setattr(earth2_run.subprocess, "run", lambda *a, **k: pytest.fail("runtime started"))
+    with pytest.raises(ValueError, match="WOOF_HEALDA_KERNELS='triton'"):
+        earth2_run.run_model(model="earth2-healda-v2", cycle=datetime(2026, 1, 15), hours=0, area=None,
+                             out=tmp_path, prepare_only=True)
+
+
+def test_an_analysis_without_torch_forms_is_refused_off_cuda(fake_runtime, tmp_path):
+    with pytest.raises(RuntimeError, match="runs only on CUDA"):
+        earth2_runner.assimilate(_request(tmp_path, model_class="OtherDA"), 2, 0.0, None,
+                                 lambda *_: None, "mps")
+
+
 def test_runner_cpu_stage_constructs_no_analysis_model(monkeypatch, tmp_path, capsys):
     import importlib.metadata
     monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")

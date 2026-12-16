@@ -1183,6 +1183,8 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     obs = request["observations"]
     # The kernels go in before earth2studio.models.da is imported: it imports healda once, and
     # off CUDA healda imports Triton, which only the install's stub supplies.
+    if device != "cuda" and request["model_class"] != "HealDAv2":
+        raise RuntimeError(f"{request['model_class']} has no torch kernel forms; it runs only on CUDA")
     kernels = _healda_kernels(device, request) if request["model_class"] == "HealDAv2" else None
     import earth2studio.models.da as da
     model_class = getattr(da, request["model_class"])

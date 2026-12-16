@@ -294,11 +294,11 @@ PYTORCH_MPS_HIGH_WATERMARK_RATIO=0.8 PYTORCH_MPS_LOW_WATERMARK_RATIO=0.6 \
   woof fetch --source earth2-healda-v2 --cycle 2026-01-15T00 --hours 0
 ```
 
-On Metal, admission checks the unified memory (`hw.memsize`) against the
-row's 40 GiB, and the receipt records the Metal driver's allocation in
-place of the CUDA peak. A full analysis needs about 75 GiB of Metal
-driver memory (34 GiB live) and 37 GiB of host memory. Run it on a
-128 GB Mac with little else running. The watermark variables above keep
+A full analysis needs about 75 GiB of Metal driver memory (34 GiB live)
+and 37 GiB of host memory at once. On Metal, admission therefore checks
+the unified memory (`hw.memsize`) against 112 GiB, so it needs a 128 GB
+Mac with little else running. The receipt records the Metal driver's
+allocation in place of the CUDA peak. The watermark variables above keep
 the MPS cache from growing past 80 % of memory.
 
 Measured on an Apple M3 Max with 128 GB, cycle 2026-01-15T00: model load
