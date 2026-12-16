@@ -136,16 +136,23 @@ def _digest(run, atm) -> str:
 def test_the_sea_ice_runs_coupled_and_the_books_close(cold):
     import cupy as cp
     from woof.hex.coupled import hex_atmosphere as ha
+    from woof.hex.coupled import x1_budgets
     run, atm = _coupled(cold)
     steps = int(WINDOW_S / ATM_DT)
     _run(run, atm, WINDOWS * steps)
     assert run.windows == WINDOWS and run.ice.windows == WINDOWS
+    assert run.ice.conservation is not None and run.ice.conservation.summation == "dd"
     receipt = run.receipt()["sea_ice"]
     assert receipt["iced_cells"] == int(cp.asnumpy(atm.polar).sum()) and receipt["thermodynamics"] == "BL99"
     for book in run.books:
         assert book["exchange_exact"], book["exchange_words_differ"]
         assert book["gate"] in ("change", "content")
         assert "seaIceSalinityFlux" in book["forcing_fields"]
+        # the ice's own books (v8.4.2's conservation-check member) ride along and passed the gate
+        assert set(book["ice_conservation"]) == {"energy", "mass", "salt"}
+        assert abs(book["ice_mass_rel"]) <= x1_budgets.TOLERANCE and abs(book["ice_salt_rel"]) <= x1_budgets.TOLERANCE
+        assert abs(book["ice_energy_rel_content"]) <= x1_budgets.ICE_ENERGY_CONTENT_TOLERANCE
+        assert book["ice_mass"] > 0.0 and book["ice_energy"] < 0.0
     # the ice reached the ocean: its fluxes are in x2o, and the fractions are the ice's
     x2o, fo = run.x2o_sent, run.interval.vector("fractions_o")
     names, fon = ha.LISTS["x2o"], ha.LISTS["fractions_o"]
@@ -202,7 +209,25 @@ def test_a_restart_continues_word_for_word(cold):
     _run(again, atm2, WINDOWS * steps - (steps + 1))
     assert again.windows == WINDOWS
     assert _digest(again, atm2) == want
+    # the ice's books continue across the restart: the member's accumulators came back with it
+    assert saved["ice"]["conservation"] is not None
+    assert again.books[-1]["ice_conservation"] == ref.books[-1]["ice_conservation"]
     assert isinstance(ha.SEA_ICE, str)
+
+
+def test_the_ice_books_gate_can_fail():
+    from woof.hex.coupled import x1_budgets
+    report = {q: dict.fromkeys(names, 0.0) for q, names in x1_budgets.ICE_BOOK_WORDS.items()}
+    for q in report:
+        report[q][x1_budgets.ICE_BOOK_WORDS[q][0]] = 1.0e6
+        report[q][x1_budgets.ICE_BOOK_WORDS[q][1]] = 1.0
+    good = x1_budgets.ice_books(report)
+    x1_budgets._ice_gate(good, x1_budgets.TOLERANCE, x1_budgets.CONTENT_TOLERANCE)
+    for q, error in (("mass", 1.0e-3), ("salt", 1.0e-3), ("energy", 1.0e-2)):
+        bad = {k: dict(v) for k, v in report.items()}
+        bad[q][x1_budgets.ICE_BOOK_WORDS[q][3]] = error
+        with pytest.raises(AssertionError, match=f"sea ice's {q}"):
+            x1_budgets._ice_gate(x1_budgets.ice_books(bad), x1_budgets.TOLERANCE, x1_budgets.CONTENT_TOLERANCE)
 
 
 def test_an_unknown_sea_ice_is_refused():

@@ -20,6 +20,7 @@
 # run_subcycle.F90 the velocity solve and run_presubcycle.F90 the pre-subcycle
 # routines; run_coupling_prep.F90 the column package's coupling preparation
 # (seaice_column_coupling_prep and seaice_column_scale_fluxes, cut verbatim);
+# run_conservation_check.F90 the conservation-check analysis member (verbatim);
 # run_variational_basis.F90 the variational basis set-up (the wachspress, pwl,
 # variational_shared and numerics modules verbatim; asin and tan the host libm's).
 # run_velocity_weak.F90 the weak-form solver (mpas_seaice_velocity_solver_weak.F
@@ -189,6 +190,11 @@ for precision in r4 r8; do
         echo "end module seaice_column_coupling"; } > seaice_column_coupling_cut.F
       "${fc[@]}" "${flags[@]}" seaice_column_coupling_cut.F
       "${fc[@]}" "${flags[@]}" "${script_dir}/run_coupling_prep.F90"
+      # the conservation-check analysis member, verbatim, with the stream manager's alarm stood in
+      # (conservation_standins.F90)
+      "${fc[@]}" "${flags[@]}" "${script_dir}/conservation_standins.F90"
+      "${fc[@]}" "${flags[@]}" "${seaice}/analysis_members/mpas_seaice_conservation_check.F"
+      "${fc[@]}" "${flags[@]}" "${script_dir}/run_conservation_check.F90"
       "${fc[@]}" "${flags[@]}" "${script_dir}/run_variational_basis.F90"
       "${fc[@]}" "${flags[@]}" "${script_dir}/run_velocity_weak.F90"
       if command -v objdump >/dev/null; then
@@ -209,6 +215,9 @@ for precision in r4 r8; do
           ${step_libm[@]+"${step_libm[@]}"}
       "${fc[@]}" -o "${build_dir}/run_coupling_prep_${precision}" run_coupling_prep.o seaice_column_coupling_cut.o \
           mpas_seaice_constants.o ice_constants_colpkg.o ice_kinds_mod.o oracle_stream.o stubs.o mpas_kind_types.o
+      "${fc[@]}" -o "${build_dir}/run_conservation_check_${precision}" run_conservation_check.o \
+          mpas_seaice_conservation_check.o conservation_standins.o ice_constants_colpkg.o ice_kinds_mod.o \
+          oracle_stream.o stubs.o mpas_kind_types.o
       "${fc[@]}" -o "${build_dir}/run_variational_basis_${precision}" run_variational_basis.o \
           mpas_seaice_velocity_solver_variational.o mpas_seaice_velocity_solver_wachspress.o \
           mpas_seaice_velocity_solver_pwl.o mpas_seaice_velocity_solver_variational_shared.o mpas_seaice_numerics.o \
@@ -377,6 +386,7 @@ cd "${build_dir}"
 echo "built ${build_dir}/run_oracle_r{4,8} ${build_dir}/run_subcycle_r{4,8} ${build_dir}/run_presubcycle_r{4,8}" \
      "${build_dir}/run_seaice_step_r{4,8} ${build_dir}/run_incremental_remap_r{4,8}" \
      "${build_dir}/run_incremental_remap_init_r{4,8}" "${build_dir}/run_coupling_prep_r{4,8}" \
+     "${build_dir}/run_conservation_check_r{4,8}" \
      "${build_dir}/run_variational_basis_r{4,8}" "${build_dir}/run_velocity_weak_r{4,8}" \
      "${build_dir}/run_column_r8" \
      "${build_dir}/run_init_thermo_r8"

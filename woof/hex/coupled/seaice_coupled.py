@@ -299,7 +299,8 @@ def ice_snapshot(ice) -> dict:
         pools[pool] = out
     c = ice.clock
     return {"pools": pools, "clock": (int(c.start), int(c.now), int(c.step), str(c.calendar)),
-            "first": bool(ice.first), "windows": int(ice.windows), "i2x": cp.asnumpy(ice._i2x)}
+            "first": bool(ice.first), "windows": int(ice.windows), "i2x": cp.asnumpy(ice._i2x),
+            "conservation": None if ice.conservation is None else ice.conservation.state()}
 
 
 def ice_restore(ice, saved: dict) -> None:
@@ -307,6 +308,13 @@ def ice_restore(ice, saved: dict) -> None:
     refused restore leaves the run as it was."""
     import cupy as cp
     start, now, step, calendar = saved["clock"]
+    kept = saved.get("conservation")
+    if (kept is None) != (ice.conservation is None):
+        raise ValueError("sea-ice restart: the conservation check is on in one of the checkpoint and the run and "
+                         "not in the other")
+    if kept is not None and kept.get("summation") != ice.conservation.summation:
+        raise ValueError(f"sea-ice restart: the conservation check sums {kept.get('summation')!r}, this run's "
+                         f"{ice.conservation.summation!r}")
     if (int(ice.clock.start), int(ice.clock.step), str(ice.clock.calendar)) != (start, step, calendar):
         raise ValueError("sea-ice restart: the clock's start, step or calendar differs from this run's")
     for pool, fields in saved["pools"].items():
@@ -336,6 +344,8 @@ def ice_restore(ice, saved: dict) -> None:
     ice.windows = int(saved["windows"])
     ice._i2x_vector[...] = cp.asarray(saved["i2x"])
     ice._i2x = cp.array(ice._i2x_vector, copy=True)
+    if kept is not None:
+        ice.conservation.restore(kept)
 
 
 # ---------------------------------------------------------------------------------------------- the books
