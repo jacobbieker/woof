@@ -175,6 +175,7 @@ CASES = (
         "config_vel_correction": True}),
     ("e3sm_ab2_cold_filter_upwind", "split_defaults", {
         **AB2_BASE, "config_do_restart": False, "config_filter_btr_mode": True,
+        "config_vert_coord_movement": "fixed",  # E3SM's init stops on the filter otherwise
         "config_thickness_flux_type": "upwind", "config_n_bcl_iter_beg": 2}),
 )
 
