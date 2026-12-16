@@ -3534,6 +3534,32 @@ which loads it by path. `land_reports(..., extras=True)` also carries snow
 depth, present weather, visibility, gust and precipitation totals, which
 the reader dropped before.
 
+HealDA v2 on pb (A6000), cycle 2026-11-05T00, window -45 to +3 h,
+snapshot `R24W7D2KCQAGK7V1QC3G`:
+
+- WIS2 built 4.50 M PrepBUFR rows, 7.90 M GPS-RO levels and 12.7 M AMVs.
+  NNJA has 9.40 M, 19.6 M and 22.4 M.
+- In `nnja+wis2`, WIS2 adds rows NNJA lacks:
+  - 1.99 M PrepBUFR rows;
+  - 2.14 M GPS-RO levels;
+  - 10.7 M AMVs, mostly Meteosat-12, which NNJA does not carry.
+- Observation-minus-analysis (mean / RMSE), interpolated from the 0.25°
+  output. Sondes are within 3 h on the model levels; surface stations are
+  within 1 h.
+
+| obs set | `nnja` analysis | `wis2` analysis |
+|---|---|---|
+| NNJA sonde T (K), n 3 211 | -0.03 / 1.38 | -0.02 / 1.43 |
+| NNJA sonde u (m/s), n 7 347 | -0.00 / 4.14 | +0.02 / 4.19 |
+| NNJA surface T2m (K), n 24 625 | +0.21 / 1.94 | +0.07 / 1.97 |
+| WIS2 sonde T (K), n 7 788 | +0.13 / 2.53 | +0.13 / 2.53 |
+| WIS2 sonde u (m/s), n 7 732 | +0.01 / 2.13 | +0.01 / 2.14 |
+| WIS2 surface T2m (K), n 28 401 | +0.13 / 2.46 | -0.01 / 2.41 |
+
+  The analysis made from WIS2 alone fits NNJA's independent sondes within
+  about 4% of the NNJA analysis. It fits the WIS2 reports as closely as the
+  NNJA analysis does.
+
 Gaps:
 
 - WIS2 has no GOES or Himawari AMVs that pass the reader's quality index.
