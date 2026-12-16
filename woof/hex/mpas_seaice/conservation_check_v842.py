@@ -88,6 +88,9 @@ SUMMATIONS = ("serial", "dd")
 #: word at the precompute (``initialEnergy`` + it is the double-double sum), so the change is formed from the
 #: double-double totals, not from two rounded contents
 WOOF_ENERGY = ("woofUnclosedEnergy", "woofInitialEnergyLow", "woofAbsoluteEnergyError")
+#: WOOF's frazil rows' accumulators (:attr:`ConservationCheck.woof_frazil`): the member's mass row 9 and
+#: salt row 11 (kg/s each step, summed)
+WOOF_FRAZIL = ("woofFrazilWater", "woofFrazilSaltFlux")
 #: ice_constants_colpkg (the column package's cice constants, dbl_kind)
 RHOI, RHOS = 917.0, 330.0
 LVAP = 2.501e6
@@ -169,13 +172,19 @@ def _low(pair) -> float:
     return float((s - (s + e)) + e)
 
 
-def flux_sums(pools: dict, configs: dict, summation: str) -> np.ndarray:
-    """The step's 12 ``sumArrayOut`` words: energy's 5, mass's 5, salt's 2."""
+def member_frazil_rows(configs: dict) -> bool:
+    """Whether the member adds its frazil rows: ``config_update_ocean_fluxes`` with mushy thermodynamics."""
+    return bool(configs["config_update_ocean_fluxes"]) and str(configs["config_thermodynamics_type"]).strip() \
+        == "mushy"
+
+
+def flux_sums(pools: dict, configs: dict, summation: str, *, frazil: bool | None = None) -> np.ndarray:
+    """The step's 12 ``sumArrayOut`` words: energy's 5, mass's 5, salt's 2. ``frazil``: whether the frazil
+    rows are added (default the member's own choice, :func:`member_frazil_rows`)."""
     import cupy as cp
     n, _ = _dims(pools)
     calc = bool(configs.get("config_calc_surface_temperature", True))
-    frazil = bool(configs["config_update_ocean_fluxes"]) and str(configs["config_thermodynamics_type"]).strip() \
-        == "mushy"
+    frazil = member_frazil_rows(configs) if frazil is None else bool(frazil)
     f = cp.empty((len(FLUX_FIELDS), max(n, 1)), dtype=np.float64)
     for k, (pool, name) in enumerate(FLUX_FIELDS):
         if (pool, name) == ("melt_growth_rates", "frazilFormation") and not frazil:
@@ -267,7 +276,7 @@ class ConservationCheck:
     (the Registry's default, 1), the accumulators and the results; :attr:`report` the last ringing step's
     results by quantity (energy, mass, salt)."""
 
-    def __init__(self, configs: dict, *, summation: str | None = None) -> None:
+    def __init__(self, configs: dict, *, summation: str | None = None, woof_frazil: bool = False) -> None:
         summation = default_summation(configs) if summation is None else summation
         if summation not in SUMMATIONS:
             _refuse("summation", summation, "the member's sums are v8.4.2's own or a fixed-order double-double",
@@ -277,8 +286,14 @@ class ConservationCheck:
         #: WOOF's energy words (:data:`WOOF_ENERGY`): with the double-double sums only (the exact mode's books
         #: are v8.4.2's words alone)
         self.woof_energy = summation == "dd"
+        #: WOOF-only (False: the member as v8.4.2 has it): where the member leaves its frazil rows out (BL99, or
+        #: no config_update_ocean_fluxes) but the ice grows the ocean's frazil (the coupled ocean's
+        #: Fioo_q), the same two rows (the frazil's water and salt) kept beside the member's words, in
+        #: :data:`WOOF_FRAZIL`, and reported as ``woof_frazil``; the member's own words are untouched
+        self.woof_frazil = bool(woof_frazil) and not member_frazil_rows(configs)
         self.values: dict = {"performConservationPrecompute": 1}
-        for names in (*ACCUMULATED.values(), *RESULTS.values(), *((WOOF_ENERGY,) if self.woof_energy else ())):
+        for names in (*ACCUMULATED.values(), *RESULTS.values(), *((WOOF_ENERGY,) if self.woof_energy else ()),
+                      *((WOOF_FRAZIL,) if self.woof_frazil else ())):
             for name in names:
                 self.values[name] = 0.0
         self.report: dict | None = None
@@ -287,7 +302,7 @@ class ConservationCheck:
     # ------------------------------------------------------------ the routines
 
     def reset_accumulated_variables(self) -> None:
-        for names in ACCUMULATED.values():
+        for names in (*ACCUMULATED.values(), *((WOOF_FRAZIL,) if self.woof_frazil else ())):
             for name in names:
                 self.values[name] = 0.0
         if self.woof_energy:
@@ -316,6 +331,10 @@ class ConservationCheck:
             v[name] = float(np.float64(v[name]) + np.float64(word))
         if self.woof_energy:
             v["woofUnclosedEnergy"] = float(np.float64(v["woofUnclosedEnergy"]) + np.float64(unclosed_energy(pools)))
+        if self.woof_frazil:
+            rows9_11 = flux_sums(pools, configs, self.summation, frazil=True)[[9, 11]]
+            for name, word in zip(WOOF_FRAZIL, rows9_11):
+                v[name] = float(np.float64(v[name]) + np.float64(word))
         self.steps += 1
         if not ringing:
             return None
@@ -359,6 +378,9 @@ class ConservationCheck:
         self.report = {q: {name: v[name] for name in (*RESULTS[q], *ACCUMULATED[q])} for q in RESULTS}
         if self.woof_energy:
             self.report["energy"].update({name: v[name] for name in WOOF_ENERGY})
+        if self.woof_frazil:
+            # the frazil's water (kg) and salt (kg) over the period, as the member's frazil rows would add them
+            self.report["woof_frazil"] = {q: float(f64(name) * dt) for q, name in zip(("mass", "salt"), WOOF_FRAZIL)}
         return self.report
 
     # ------------------------------------------------------------ restart

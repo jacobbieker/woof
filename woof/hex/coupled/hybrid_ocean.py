@@ -324,6 +324,13 @@ class HybridOcean:
         self.heat_terms = False
         self.water_heat = None
         self.bottom_heat = None
+        #: with the heat terms and frazil on (``config_use_frazil_ice_formation``), per window on the solve
+        #: cells: the frazil's heat (J/m2, the latent heat it leaves in the water, plus), thickness (m, the water
+        #: it takes, minus) and salt (psu m, the salt it takes, minus), each step's applied tendencies times
+        #: the step; None otherwise
+        self.frazil_heat = None
+        self.frazil_thickness = None
+        self.frazil_salt = None
 
     # ------------------------------------------------------------ pieces
 
@@ -397,6 +404,7 @@ class HybridOcean:
         else:
             f.pop(BUDGET_CAPTURE, None)
             self.water_heat = self.bottom_heat = None
+            self.frazil_heat = self.frazil_thickness = self.frazil_salt = None
 
     def _add_heat_terms(self, dt: float) -> None:
         """One step's :attr:`water_heat` and :attr:`bottom_heat` (J/m2) from what the step's last tracer
@@ -417,6 +425,12 @@ class HybridOcean:
         self.water_heat += water * (float(CP_SW) * dt)
         below = f["penetrativeTemperatureFlux"][:n] * cap["sw_bottom_fraction"][:n]
         self.bottom_heat -= below * (rho * float(CP_SW) * dt)
+        if self.opts.frazil_ice_active:
+            # the step's frazil tendencies (ocn_frazil_forcing_build_arrays, built before the step and applied
+            # by it to h, h T and h S): zero below the frazil's levels, so each column sums over every level
+            self.frazil_heat += cp.sum(f["frazilTemperatureTendency"][:n], axis=1) * (rho * float(CP_SW) * dt)
+            self.frazil_thickness += cp.sum(f["frazilLayerThicknessTendency"][:n], axis=1) * dt
+            self.frazil_salt += cp.sum(f["frazilSalinityTendency"][:n], axis=1) * dt
 
     def initial_o2x(self):
         """The export ``ocn_init_mct`` sends."""
@@ -438,6 +452,10 @@ class HybridOcean:
         if self.heat_terms:
             self.water_heat = cp.zeros(self.n_cells_solve, dtype=np.float64)
             self.bottom_heat = cp.zeros(self.n_cells_solve, dtype=np.float64)
+            if self.opts.frazil_ice_active:
+                self.frazil_heat = cp.zeros(self.n_cells_solve, dtype=np.float64)
+                self.frazil_thickness = cp.zeros(self.n_cells_solve, dtype=np.float64)
+                self.frazil_salt = cp.zeros(self.n_cells_solve, dtype=np.float64)
         for _ in range(self.n_steps):
             self._build_forcing()
             self.clock.now += self.clock.step

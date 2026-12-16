@@ -295,8 +295,11 @@ def _keep_after_abort(written: list, before: list, first: int, n_solve: int) -> 
 
 #: WOOF's pool (not the Registry's) and its per-cell array the vertical thermodynamics fills each step, read
 #: only by the books: the energy BL99 (or mushy) leaves unclosed, sum over the categories of
-#: ``aicen_init * (efinal - einit - einp)`` in J/m2 of the cell (``conservation_check_vthermo``'s own residual,
-#: within its iteration tolerance: ``ferr`` up to ``ferrmax`` 1e-3 W/m2). The model never reads it.
+#: ``aicen_init * (efinal - ecame - einp)`` in J/m2 of the cell: ``conservation_check_vthermo``'s own residual
+#: ``efinal - einit - einp`` (within its iteration tolerance: ``ferr`` up to ``ferrmax`` 1e-3 W/m2) plus
+#: ``einit - ecame``, what ``init_vertical_profile`` adds before ``einit`` is taken (``ecame``: the category's
+#: energy as it came in) when it resets a snow layer thinner than ``hs_min`` or a layer above 0 C to
+#: ``-rho*Lfresh`` (deposition onto thin cold snow makes it each step). The model never reads it.
 WOOF_POOL, UNCLOSED_ENERGY = "woof", "verticalThermoEnergyUnclosed"
 
 
