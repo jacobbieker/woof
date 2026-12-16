@@ -688,7 +688,8 @@ layers. An artefact is trained for one layer count. The vocabulary is `woof.nn.s
 - 3-D effective radii: `re_cloud`, `re_ice`, `re_snow` (um; WRF state `effc`/`effi`/`effs`, MPAS
   `re_cloud`... converted from metres; zero where the scheme passes none);
 - 2-D fields: `tsk` (K), `albedo`, `emiss`, `xland`, `coszen`, `solcon` (W m-2, the call's
-  normal-incidence top-of-atmosphere shortwave).
+  normal-incidence top-of-atmosphere shortwave);
+- WRF route only: `o3` (3-D, volume mixing ratio), the CAM ozone climatology at the call under `o3input = 2`.
 
 Outputs:
 
@@ -720,6 +721,7 @@ The following are refused:
 - exact mode (`GPUWM_WRF_EXACT=1`; hex `--physics-mode exact`);
 - artefact fields outside the vocabulary, or a layer count other than the run's;
 - the WRF route without both artefacts;
+- an `o3` input on hex, or on the WRF route with `o3input` other than 2;
 - sparse radiation;
 - SPPT/SKEBS on the WRF route;
 - radiation slots other than the MPAS-suite RRTMG ones. RRFS suites are not covered yet.
@@ -756,7 +758,9 @@ on the run's own layers. Where a route passes no radii they are recorded as zero
 `levels` are not taken. A resumed run is refused (the store exists); record a fresh store instead.
 
 `tools/rad_emulator.py` trains one artefact per side from such taps, scores it against fixed gates on held-out
-taps, and checks it on every runner the host has (see its docstring).
+taps, and checks it on every runner the host has (see its docstring). The tap does not record `o3`:
+`rad_emulator.py ozone --tap TAP --case CASE.toml` writes it beside the tap (`sw_o3.npy`, `lw_o3.npy`) from the
+case's grid and each recorded call's time and pressures, and `train --extra o3` reads it.
 
 ### Shortwave per unit incident flux
 
@@ -769,78 +773,78 @@ slot's own controls, or WRF `radconst` at the call's julian day on the WRF route
 ### RRTMG stand-ins: gates and results (December 2026)
 
 Two artefact families were trained with `tools/rad_emulator.py` from radiation call taps, 24 h GFS-initialised
-forecasts. The training data are woof's own RRTMG output on GFS (public domain).
+forecasts. The training data are woof's own RRTMG output on GFS (public domain). Both pairs are in the repository,
+but not in the wheel:
 
-The hex pair is in the repository at `woof/nn/artefacts/rrtmg-hex-l55` (`sw`, `lw`, and `substitute.toml`), but not
-in the wheel. To use it:
+| pair | for | use |
+|---|---|---|
+| `woof/nn/artefacts/rrtmg-hex-l55` | hex, 55-level meshes on MPAS suites with RRTMG and no aerosol-aware shortwave (`mesoscale_reference`, `convection_permitting`) | `woof hex forecast ... --nn woof/nn/artefacts/rrtmg-hex-l55/substitute.toml` |
+| `woof/nn/artefacts/rrtmg-wrf-l49` | WRF route, the 49-level eta set of `thompson-mp8-ysu-mm5-noah-rrtmg-legacy-v1` (legacy RRTMG, `ra_sw_physics = ra_lw_physics = 4`), `o3input = 2` | `woof go CASE.toml --nn woof/nn/artefacts/rrtmg-wrf-l49/substitute.toml` |
 
-```bash
-woof hex forecast ... --nn woof/nn/artefacts/rrtmg-hex-l55/substitute.toml
-```
-
-It is for 55-level meshes on MPAS suites with RRTMG and no aerosol-aware shortwave (`mesoscale_reference`,
-`convection_permitting`). The taps and the WRF artefacts are not in the repository.
+Each directory holds `sw`, `lw` and `substitute.toml`. The taps are not in the repository.
 
 | family | layers | training taps | held out |
 |---|---|---|---|
-| WRF, `thompson-mp8-ysu-mm5-noah-rrtmg-legacy-v1`, 3 km 150x120 | 49 | 13 cases: four seasons, both hemispheres, tropics, Arctic, desert, snow, high terrain; 3000 columns a call | two cases, Denver in March and Edinburgh in December |
+| WRF, 3 km 150x120 | 49 | 45 cases: every season, both hemispheres, tropics, Arctic, desert, snow, high terrain, monsoon; 3000 columns a call. One case (Innsbruck) is a partial tap of 5 calls | two cases, Denver in March and Edinburgh in December |
 | hex MPAS suite | 55 | glob-vr global 120-30 km (`mesoscale_reference`), November and June; edi-u12 regional 3 km (`convection_permitting`), November and June; 8192 columns a call | the December cycle of each mesh |
 
-Both families use the same network: a SiLU MLP with one scale and one trained range per field, pooled over the
-field's layers. Per-layer ranges were tried first. With them, 42 % of the held-out WRF columns had some layer
-outside the range, so the stand-in would hand almost every call back to the scheme. The shortwave network
-predicts outputs per unit incident flux and is trained on day columns.
+Both families use a SiLU MLP with one scale and one trained range per field, pooled over the field's layers.
+Per-layer ranges were tried first. With them, 42 % of the held-out WRF columns had some layer outside the range,
+so the stand-in would hand almost every call back to the scheme. The shortwave network predicts outputs per unit
+incident flux and is trained on day columns.
+
+**The WRF pair.**
+- **Ozone input.** Both WRF artefacts read `o3`, the CAM ozone climatology (volume mixing ratio) the legacy
+  scheme itself uses under `o3input = 2`. Without it, the shortwave heating had a 0.17 K/day bias in the top
+  layers, where ozone absorption dominates, and no change of network or loss removed it. The seat makes `o3`
+  on the WRF route only, from the call's time, the domain's latitudes and the layer pressures: the
+  latitude-time interpolation on the host (`wrf_ozone.ozn_latitude_time_int`) and WRF's `ozn_p_int` on the
+  device. It equals `woof.core.cam_ozone.CamOzoneState`, which made the training sidecars. A configuration
+  with another `o3input`, or hex, refuses an artefact that reads `o3`.
+- **Network.** The network is block-masked: one wide block sees every input and predicts every output; a
+  clear-sky block sees no cloud fields and predicts only the clear-sky outputs; the longwave adds a surface block
+  for the lowest 30 layers and the surface fluxes. The shortwave is 3x1024 (`all:768,clear:256`), 20 epochs.
+- **Longwave seeds.** The longwave is two networks with different seeds (3x1280, 45 epochs each), merged by
+  `rad_emulator.py merge` into one block-diagonal MLP whose output is their mean (`training.members`). Single
+  seeds of the same recipe scored LW level biases from 0.09 to 0.22 K/day on the held-out cases. The 2-seed
+  mean, trained on every non-held-out case, was fixed as the shipped protocol before it was scored.
+- **Tried and not used.** Stratified sampling by surface albedo, cloud cover and coszen (`--stratify`), a
+  per-layer bias penalty (`--bias-penalty`) and extra weight on the lowest layers did not reduce the held-out
+  biases. They stay in the tool, off by default.
 
 **Offline gates.** These were fixed before training, in `GATES` and `FALLBACK_CALLS` in the tool. Heating is
-in K/day; `level_bias` is the largest per-layer bias. Fluxes are in W m-2 (RMSE / |bias|). The closure gate
+in K/day; `level_bias` is the largest per-layer bias. Fluxes are in W m-2 (RMSE / bias). The closure gate
 applies to the stand-in's energy-closure residual minus the scheme's own.
 
 Columns are scored as the stand-in runs them with `out_of_range = "fallback"`: a column outside the trained
 range takes the scheme's outputs. The share of held-out calls with any such column is gated at 10 %. All
 results below had 0 such columns.
 
-| quantity | gate | WRF (SW w2, LW w3) | hex (h1) |
+| quantity | gate | WRF (`rrtmg-wrf-l49`) | hex (h1) |
 |---|---|---|---|
-| SW heating | 0.5 / 0.05, level bias 0.15 | 0.27 / -0.047, level bias 0.17 **FAIL** | 0.30 / -0.017, 0.11 pass |
-| swdnb | 25 / 4 | 15.6 / -3.4 pass | 6.6 / 0.1 pass |
-| swupb | 8 / 2 | 6.0 / -1.8 pass | 2.5 / -0.6 pass |
-| swupt | 15 / 3 | 12.6 / 0.8 pass | 6.2 / -0.1 pass |
-| swdnbc | 8 / 2 | 12.5 / -5.2 **FAIL** | 3.0 / -0.4 pass |
-| swupbc | 8 / 2 | 6.2 / -1.5 pass | 2.5 / -0.4 pass |
-| swuptc | 8 / 2 | 6.2 / 2.5 **FAIL** | 2.5 / -0.2 pass |
-| swddir | 30 / 5 | 24.7 / 0.5 pass | 17.9 / -0.8 pass |
-| swddif | 20 / 4 | 24.6 / -6.1 **FAIL** | 15.4 / 0.9 pass |
-| swddirc | 30 / 5 | 16.0 / -6.9 **FAIL** | not produced by the slot |
-| SW closure | 10 / 2 | 6.2 / -2.5 **FAIL** | 2.4 / -0.1 pass |
-| LW heating | 0.5 / 0.05, level bias 0.15 | 0.35 / -0.014, level bias 0.22 **FAIL** | 0.32 / 0.005, 0.12 pass |
-| lwdnb | 6 / 1.5 | 3.4 / -1.8 **FAIL** | 1.9 / -0.2 pass |
-| lwupb | 2 / 0.5 | 3.2 / -1.4 **FAIL** | 1.0 / -0.1 pass |
-| lwupt | 4 / 1 | 3.3 / 1.1 **FAIL** | 2.4 / 0.3 pass |
-| lwdnbc | 4 / 1 | 3.9 / -2.0 **FAIL** | 1.2 / -0.1 pass |
-| lwupbc | 2 / 0.5 | 3.2 / -1.3 **FAIL** | 1.0 / -0.1 pass |
-| lwuptc | 4 / 1 | 1.2 / 0.2 pass | 0.8 / 0.3 pass |
-| LW closure | 10 / 2 | 2.0 / 0.6 pass | 1.4 / 0.3 pass |
+| SW heating | 0.5 / 0.05, level bias 0.15 | 0.093 / 0.005, level bias 0.078 pass | 0.30 / -0.017, 0.11 pass |
+| swdnb | 25 / 4 | 4.6 / 0.99 pass | 6.6 / 0.1 pass |
+| swupb | 8 / 2 | 3.1 / 0.08 pass | 2.5 / -0.6 pass |
+| swupt | 15 / 3 | 4.2 / -0.99 pass | 6.2 / -0.1 pass |
+| swdnbc | 8 / 2 | 0.65 / 0.40 pass | 3.0 / -0.4 pass |
+| swupbc | 8 / 2 | 1.1 / 0.69 pass | 2.5 / -0.4 pass |
+| swuptc | 8 / 2 | 0.49 / 0.04 pass | 2.5 / -0.2 pass |
+| swddir | 30 / 5 | 13.9 / 1.99 pass | 17.9 / -0.8 pass |
+| swddif | 20 / 4 | 11.8 / -0.97 pass | 15.4 / 0.9 pass |
+| swddirc | 30 / 5 | 0.57 / 0.29 pass | not produced by the slot |
+| SW closure | 10 / 2 | 2.1 / 0.42 pass | 2.4 / -0.1 pass |
+| LW heating | 0.5 / 0.05, level bias 0.15 | 0.22 / -0.014, level bias 0.12 pass | 0.32 / 0.005, 0.12 pass |
+| lwdnb | 6 / 1.5 | 1.96 / 0.01 pass | 1.9 / -0.2 pass |
+| lwupb | 2 / 0.5 | 0.31 / -0.09 pass | 1.0 / -0.1 pass |
+| lwupt | 4 / 1 | 2.2 / 0.46 pass | 2.4 / 0.3 pass |
+| lwdnbc | 4 / 1 | 0.35 / 0.16 pass | 1.2 / -0.1 pass |
+| lwupbc | 2 / 0.5 | 0.34 / -0.17 pass | 1.0 / -0.1 pass |
+| lwuptc | 4 / 1 | 0.36 / 0.23 pass | 0.8 / 0.3 pass |
+| LW closure | 10 / 2 | 2.4 / 0.10 pass | 1.4 / 0.3 pass |
 
-swdnt, swdntc, lwdnt and lwdntc pass on both families; the incident flux is exact.
-
-The hex pair passes every gate. The WRF pair fails some held-out gates and does not ship.
-
-**WRF status (future work).** The WRF seat stays experimental. It takes an artefact pair only by path and
-never selects one by default. Two things stand out in the WRF failures:
-- clear-sky shortwave errors are mostly in cloudy columns;
-- the surface longwave fluxes are biased low over the held-out cases.
-
-More training cases helped the longwave heating (RMSE 0.58 to 0.35 K/day). They did not help the WRF
-shortwave: the 13-case shortwave scored worse than the 6-case one.
-
-The next WRF training attempt should change three things:
-- **Sampling.** Balance the albedo and snow regimes, and sample columns per call stratified by surface
-  albedo, cloud cover and coszen, not uniformly. The held-out upward fluxes over snow and high terrain carry
-  most of the shortwave bias.
-- **Network.** Use a wider network, or separate heads for the clear-sky and cloudy outputs, so the clear-sky
-  fluxes stop depending on cloud.
-- **Loss.** Add a per-layer bias penalty, so the lowest layers' heating (the worst level bias) and the surface
-  fluxes are weighted more.
+swdnt, swdntc, lwdnt and lwdntc pass on both families; the incident flux is exact. Both pairs pass every gate.
+An earlier WRF pair, trained on 13 cases without ozone, failed nine of these gates (SW level bias 0.17,
+swdnbc bias -5.2, LW level bias 0.22, the surface LW fluxes biased low).
 
 **Forecast drift.** Each row compares a substitute run with the plain run of the same case over 24 h. Gates
 were fixed before any substitute run (`DRIFT_GATES`):
@@ -855,26 +859,25 @@ stand-in. Every call in every row was made by the stand-in: no fallback, no NaN.
 
 | case | T2 mean / RMSE (K) | precip | OLR | SWDOWN | condensate | TOA net change (W m-2) |
 |---|---|---|---|---|---|---|
-| WRF Edinburgh, Dec (held out) | 0.11 / 0.41 | 0.3 % | 0.48 | 0.65 | 0.2 % | -0.06 |
-| WRF Denver, Mar (held out; nearly dry) | 0.07 / 0.22 | 2.3 % | 1.42 | 2.0 | 0.9 % | -2.5 |
-| WRF Oklahoma, Jun (training case; clear) | 0.002 / 0.02 | 0.1 % | 0.001 | 0.04 | 0.1 % | +0.01 |
-| WRF Mumbai, Jul (training case; monsoon) | 0.12 / 0.42 | 4.0 % | 0.13 | 9.9 | 1.0 % | +3.1 |
+| WRF Edinburgh, Dec (held out) | 0.03 / 0.08 | 0.3 % | 0.56 | 0.52 | 0.2 % | -0.24 |
+| WRF Denver, Mar (held out; nearly dry) | 0.02 / 0.23 | 1.4 % | 0.33 | 0.24 | 0.2 % | +0.10 |
 | hex global, Dec (held out) | 0.02 / 0.34 | 0.001 % | 0.07 | 0.30 | 0.3 % | n/a |
 | hex edi-u12, Dec (held out) | 0.02 / 0.08 | 0.1 % | 0.70 | 0.12 | 0.03 % | n/a |
 
-Every case passes every drift gate. On the WRF route, the cloud-radiation feedback shows as the TOA net change
-next to a condensate change of at most 1 %. The hex history files carry no TOA shortwave, so TOA net is not
-reported there.
+Every case passes every drift gate. The hex history files carry no TOA shortwave, so TOA net is not reported
+there.
 
 **Speed, WRF route.** Edinburgh, 150x120x49, `radt` 12 min, `WOOF_STEP_TIMING=1`:
 
 | card | radiation stage, plain | radiation stage, stand-in | speed-up |
 |---|---|---|---|
-| CUDA A6000, 24 h, CuPy runner | 30.39 s over 119 calls (255 ms/call; 7.0 % of card time) | 8.98 s (75 ms/call) | 3.4x |
-| Metal, 3 h, MLX runner | 3.91 s over 14 calls (280 ms/call; 6.7 %) | 0.46 s (33 ms/call) | 8.4x |
+| CUDA A6000, 24 h, CuPy runner | 8.58 s over 119 calls (72 ms/call; 7.0 % of card time) | 6.54 s (55 ms/call) | 1.3x |
+| Metal, 3 h, MLX runner | 4.02 s over 14 calls (287 ms/call; 7.1 %) | 1.30 s (93 ms/call) | 3.1x |
 
-Radiation is about 7 % of card time at this cadence, so a whole forecast gains at most that share. The cards
-were shared with other jobs, so whole-run card times are not compared here.
+On CUDA the longwave network (2x3x1280 on 18 000 columns) takes about 30 ms of each call and the shortwave
+3-5 ms. The scheme's own CUDA port has become faster since the first pair was timed (255 ms/call then), so the
+gain there is small. Radiation is about 7 % of card time at this cadence, so a whole forecast gains at most that
+share.
 
 **Speed, hex route.** Hex has no stage timer. Its receipt's host-wall stage sums are not synchronised with the
 card and the card was shared, so they do not settle the cost:
@@ -883,17 +886,18 @@ card and the card was shared, so they do not settle the cost:
 
 No hex speed-up is claimed.
 
-**Runners.** Each artefact gives the same outputs on every runner, within 2e-6 of NumPy (largest relative
+**Runners.** Each artefact gives the same outputs on every runner, within 2.2e-6 of NumPy (largest relative
 difference):
 
 | runner | per call |
 |---|---|
-| CuPy on CUDA, 16k columns | 3-16 ms |
-| MLX on Metal | 2-4 ms |
-| torch on MPS | 5-19 ms |
+| CuPy on CUDA, 16k columns | 2-30 ms (the WRF longwave is the 30 ms) |
+| MLX on Metal | 2-57 ms (the WRF longwave is the 57 ms) |
+| torch on MPS (hex pair) | 5-19 ms |
 
-torch on CUDA was not run, because pb's environment has no torch. `backend = "auto"` then takes CuPy, and every
-CUDA run above used it.
+torch was not run on the WRF pair: neither pb's nor the Mac's pixi environment has it. On CUDA,
+`backend = "auto"` then takes CuPy (the receipt and the checkpoint identity name it), and every CUDA run above used
+it.
 
 ## A differentiable scheme through the seat
 

@@ -83,6 +83,10 @@ VOCABULARY: dict[str, tuple[str, str]] = {
     # The top-of-atmosphere normal-incidence shortwave (the radiation call's solar constant times the
     # Earth-Sun distance factor), one value per column.
     "solcon": ("W m-2", "2d"),
+    # The ozone mixing ratio RRTMG reads under o3input = 2: the CAM climatology at the call's time, latitude
+    # and layer pressures (woof.core.cam_ozone, the same chain as the scheme's root-domain ozone).  WRF route
+    # only.
+    "o3": ("1", "3d"),
 }
 #: What a call tap (mode = "tap", tap_target = "call") records per side: the inputs either route hands it.
 SW_TAP_INPUTS = ("p", "t", "dz", "qv", "qc", "qi", "qs", "cldfra", "re_cloud", "re_ice", "re_snow",
@@ -350,6 +354,12 @@ class RadiationSubstitute:
         if needs:
             raise NNConfigError(f"--nn substitute of radiation: this configuration reads {', '.join(needs)} from "
                                 "radiation, which the stand-in does not produce")
+        self._wrf_ozone = None
+        if "o3" in self.sw.input_names + self.lw.input_names:
+            if int(getattr(cfg, "o3input", 2)) != 2:
+                raise NNConfigError("--nn substitute of radiation: these artefacts read the CAM ozone climatology "
+                                    f"(o3input = 2); this configuration has o3input = {cfg.o3input}")
+            self._wrf_ozone = "pending"
         self._wrf_cloud = self._wrf_cloud_source(cfg) if (
             "cldfra" in self.sw.input_names + self.lw.input_names
             or getattr(driver, "cldfra", None) is not None) else None
@@ -432,6 +442,57 @@ class RadiationSubstitute:
             np.asarray(host(geometry.latitude_deg), np.float32).reshape(-1),
             np.asarray(host(geometry.longitude_deg), np.float32).reshape(-1), declin, generation="wrf_461"))
 
+    def _wrf_o3(self, atmosphere, state, geometry, xp):
+        """[nz, column] CAM ozone at this call (o3input = 2), as the legacy scheme makes it for a root domain:
+        the climatology at the call's time on the domain's own latitudes (``wrf_ozone.ozn_latitude_time_int``,
+        :class:`woof.core.cam_ozone.CamOzoneState`'s calendar), then WRF's ``ozn_p_int`` onto the layer pressures,
+        here on the device.  A nest evaluates it on its own grid too, where WRF interpolates the parent's field."""
+        from datetime import timedelta
+
+        from woof.ingest import wrf_ozone
+
+        nz, ny, nx = state.p.shape
+        n = ny * nx
+        held = self._wrf_ozone if isinstance(self._wrf_ozone, dict) else None
+        if held is None:
+            missing = [k for k in ("start_time", "latitude_deg") if not hasattr(geometry, k)]
+            if missing:
+                raise NNConfigError(f"--nn substitute of radiation needs the radiation callable's {missing} "
+                                    "for the ozone climatology")
+            host = lambda v: v.get() if hasattr(v, "get") and not isinstance(v, np.ndarray) else np.asarray(v)
+            climo = wrf_ozone.load_ozone_climatology()
+            pin = np.asarray(climo.plev, dtype=np.float32)
+            if not np.all(np.diff(pin) > 0):
+                raise ValueError("OZN_P_INT: Bad ozone data: non-monotonicity suspected")
+            held = self._wrf_ozone = {
+                "climo": climo, "pin": xp.asarray(pin), "start": geometry.start_time, "buffer": None,
+                "latitude": np.ascontiguousarray(host(geometry.latitude_deg), dtype=np.float32).reshape(n)}
+        valid = held["start"] + timedelta(seconds=float(state.elapsed_seconds))
+        julday = valid.timetuple().tm_yday
+        hour = valid.hour + valid.minute / 60.0 + valid.second / 3600.0 + valid.microsecond / 3.6e9
+        julian = np.float32((julday - 1) + hour / 24.0)
+        timed = wrf_ozone.ozn_latitude_time_int(julday, julian, held["latitude"], held["climo"],
+                                                out=held["buffer"])
+        held["buffer"] = timed
+        oz = xp.asarray(np.ascontiguousarray(timed.T))                   # [levsiz, column], a fresh copy
+        pin = held["pin"]
+        levsiz = int(pin.shape[0])
+        p = xp.ascontiguousarray(atmosphere["pressure"][:nz]).reshape(nz, n).astype(np.float32, copy=False)
+        # ozn_p_int: the bracket pin(k) < p <= pin(k+1); above pin(1) scaled by p / pin(1); below pin(levsiz) the
+        # last value.  A layer exactly at pin(1) takes WRF's stale bracket, which its top-down walk leaves at the
+        # first interval while every layer above has p < pin(1) (a column whose pressure rises downward).
+        k = xp.searchsorted(pin, p.reshape(-1), side="left").reshape(nz, n).astype(np.int64) - 1
+        inside = (k >= 0) & (k <= levsiz - 2)
+        ku = xp.where(inside, k, 0)
+        lo = xp.take_along_axis(oz, ku, axis=0)
+        hi = xp.take_along_axis(oz, ku + 1, axis=0)
+        dpu = p - pin[ku]
+        dpl = pin[ku + 1] - p
+        out = (lo * dpl + hi * dpu) / (dpl + dpu)
+        out = xp.where(~inside & (p < pin[0]), (oz[0][None, :] * p) / pin[0], out)
+        out = xp.where(~inside & (p > pin[levsiz - 1]), oz[levsiz - 1][None, :], out)
+        return xp.ascontiguousarray(out.astype(np.float32))
+
     def _wrf_solcon(self, geometry, state, cfg):
         """The call's normal-incidence top-of-atmosphere shortwave: WRF radconst's solcon at the julian
         day of the radiation call."""
@@ -476,6 +537,8 @@ class RadiationSubstitute:
                 columns[name] = layer(getattr(state, held, None))
         if "solcon" in wanted:
             columns["solcon"] = xp.full((n,), self._wrf_solcon(geometry, state, cfg), dtype=f32)
+        if "o3" in wanted:
+            columns["o3"] = self._wrf_o3(atmosphere, state, geometry, xp)
         for name in ("tsk", "albedo", "emiss", "xland"):
             if name in wanted:
                 columns[name] = surface(name)
@@ -577,6 +640,11 @@ class RadiationSubstitute:
         if spectral not in (None, "none"):
             raise NNConfigError(f"--nn substitute of radiation: spectral radiation output ({spectral!r}) is not "
                                 "produced by the stand-in")
+        wrf_only = sorted({"o3"} & set((self.sw.input_names if self.sw is not None else ())
+                                        + (self.lw.input_names if self.lw is not None else ())))
+        if wrf_only:
+            raise NNConfigError(f"--nn substitute of radiation: input {', '.join(wrf_only)} is made on the WRF "
+                                "route only, not on hex")
         self._hex_install(session, n_levels=n_levels, owner=owner)
 
     def _hex_install(self, session, *, n_levels: int, owner=None) -> None:
@@ -900,15 +968,7 @@ def _seat_class(settings: NNSettings):
     return RadiationCallTap if settings.mode == "tap" else RadiationSubstitute
 
 
-#: The WRF stand-in is experimental: no WRF artefact pair has passed the held-out gates yet
-#: (docs/nn-physics.md, "RRTMG stand-ins: gates and results").  It runs only on a pair the caller names.
-WRF_SUBSTITUTE_EXPERIMENTAL = ("nn: EXPERIMENTAL: the WRF radiation stand-in has no artefact pair that passes "
-                               "its held-out gates (docs/nn-physics.md); this run uses the pair named in --nn")
-
-
 def attach_wrf(state, cfg, settings: NNSettings) -> RadiationSubstitute:
-    if settings.mode == "substitute":
-        print(WRF_SUBSTITUTE_EXPERIMENTAL, file=sys.stderr, flush=True)
     seat = _seat_class(settings)(settings, "wrf")
     seat.attach_wrf(state, cfg)
     state._nn_column_seat = seat
