@@ -147,8 +147,11 @@ def union(stream: str, archive, wis2):
     added = wis2.loc[new]
     if not len(added):
         return archive, 0
-    table = pa.concat_tables([pa.Table.from_pandas(archive, preserve_index=False),
-                              _as_arrow_like(added, archive)], promote_options="permissive")
+    import warnings
+    with warnings.catch_warnings():  # the frames' attrs (ndarrays) are not schema metadata; combine restores them
+        warnings.filterwarnings("ignore", message="Could not serialize pd.DataFrame.attrs")
+        table = pa.concat_tables([pa.Table.from_pandas(archive, preserve_index=False),
+                                  _as_arrow_like(added, archive)], promote_options="permissive")
     arrow_backed = any(isinstance(dtype, pd.ArrowDtype) for dtype in archive.dtypes)
     frame = table.to_pandas(types_mapper=pd.ArrowDtype) if arrow_backed else table.to_pandas()
     if "cycle_time" in frame.columns:  # the adapter cuts each stream where its cycle changes
