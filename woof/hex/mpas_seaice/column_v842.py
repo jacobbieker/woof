@@ -515,7 +515,9 @@ def named_corrections(configs: dict) -> frozenset[str]:
 # The corrections each stage runs: a stage reads a correction only where its routine runs, so a
 # correction named to a stage that does not run that routine is refused by name (refuse_unrun).
 _THERM_RUNS = frozenset({"set_sfcflux_order", "ice_velocity_at_cell", "zsal_solve"})
-_ITD_RUNS = frozenset({"zap_snow_area", "zsal_solve", "lateral_melt_heat"})
+_ITD_RUNS = frozenset({"zap_snow_area", "zsal_solve"})
+# lateral_melt runs in the ITD thermodynamics only (not in the ridging's cleanup)
+_ITD_THERM_RUNS = _ITD_RUNS | {"lateral_melt_heat"}
 _BGC_RUNS = frozenset({"bgc_snow_new_category", "total_chlorophyll", "zaero_snow_scavenging",
                               "zbgc_c2n_proteins", "zsal_solve", "algae_without_nitrate"})
 _RADIATION_RUNS = frozenset({"ccsm3_absorbed_solar_layers", "dedd_zero_volume_ice", "shortwave_bio_grid",
@@ -528,7 +530,7 @@ CORRECTIONS_BY_STAGE = {
     "aggregate": frozenset({"zsal_solve"}),
     "update_state": frozenset({"zsal_solve"}),
     "vertical_thermodynamics": _THERM_RUNS,
-    "itd_thermodynamics": _ITD_RUNS,
+    "itd_thermodynamics": _ITD_THERM_RUNS,
     "ridging": _ITD_RUNS,
     "biogeochemistry": _BGC_RUNS,
     "prep_radiation": frozenset(),
@@ -536,7 +538,7 @@ CORRECTIONS_BY_STAGE = {
     "init_shortwave": _RADIATION_RUNS,
     "ocean_mixed_layer": frozenset(),
     "coupling_prep": frozenset(),
-    "predynamics": _THERM_RUNS | _ITD_RUNS | _BGC_RUNS | {"subcycle_snow_ice_tracers"},
+    "predynamics": _THERM_RUNS | _ITD_THERM_RUNS | _BGC_RUNS | {"subcycle_snow_ice_tracers"},
     "dynamics": _ITD_RUNS | {"subcycle_snow_ice_tracers"},
     "postdynamics": _RADIATION_RUNS,
     "column_step": frozenset(CORRECTIONS),
