@@ -69,6 +69,10 @@ E3SM_BASE = {
     "config_implicit_bottom_drag_type": "constant", "config_calendar_type": "gregorian_noleap",
 }
 
+EARTH_RADIUS = 6371229.0
+#: the GM cases' common options: GM on, Redi off (plan E2b), the Earth's radius
+GM_BASE = {"config_use_GM": True, "config_use_Redi": False, "mesh:sphere_radius": EARTH_RADIUS}
+
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
     ("e3sm_split_defaults", "split_defaults", {}),
@@ -93,6 +97,26 @@ CASES = (
         "config_thickness_drag_type": "harmonic-mean"}),
     ("e3sm_explicit_drag", "split_defaults", {
         "config_bottom_drag_mode": "explicit", "config_explicit_bottom_drag_coeff": 2.5e-3}),
+    # plan E2a: the GM bolus velocity's closures and tapers, the submesoscale
+    # eddies, the mixed layer depth (a planar mesh with the Earth's radius,
+    # so the closures' beta is finite)
+    ("e3sm_gm_constant_ramp", "split_defaults", {
+        **GM_BASE, "config_GM_closure": "constant", "config_GM_constant_kappa": 900.0,
+        "config_GM_horizontal_taper": "ramp", "config_GM_horizontal_ramp_min": 15000.0,
+        "config_GM_horizontal_ramp_max": 25000.0, "config_Redi_closure": "equalGM"}),
+    ("e3sm_gm_n2_rossby", "split_defaults", {
+        **GM_BASE, "config_GM_closure": "N2_dependent", "config_GM_horizontal_taper": "RossbyRadius",
+        "config_GM_minBclModeSpeed_method": "computed", "config_Redi_horizontal_taper": "RossbyRadius",
+        "config_Redi_closure": "constant"}),
+    ("e3sm_gm_visbeck", "split_defaults", {
+        **GM_BASE, "config_GM_closure": "Visbeck", "config_GM_horizontal_taper": "none",
+        "config_GM_Visbeck_max_depth": 150.0}),
+    ("e3sm_gm_eden_greatbatch_submeso", "split_defaults", {
+        **GM_BASE, "config_GM_closure": "EdenGreatbatch", "config_submesoscale_enable": True,
+        "config_eddyMLD_use_old": False, "config_eddyMLD_reference_depth": 15.0}),
+    ("e3sm_submeso", "split_defaults", {
+        "config_submesoscale_enable": True, "config_submesoscale_tau": 86400.0,
+        "config_eddyMLD_reference_pressure": 2.0e5, "config_eddyMLD_dens_threshold": 1.0}),
 )
 
 
@@ -517,7 +541,7 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
     def uniform(lo, hi, shp):
         return lo + (hi - lo) * rs.random_sample(shp)
 
-    radius = 6371229.0
+    radius = EARTH_RADIUS
     for where, n in (("Cell", nc), ("Edge", ne), ("Vertex", nv)):
         lat = m["latCell"] if where == "Cell" else uniform(-1.4, 1.4, n + 1)
         lon = m["lonCell"] if where == "Cell" else uniform(0.0, 6.28, n + 1)
@@ -534,7 +558,8 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
     m["localVerticalUnitVectors"] = uniform(-1.0, 1.0, (nc + 1, 3))
     m["cellTangentPlane"] = uniform(-1.0, 1.0, (nc + 1, 2, 3))
     # case["config"] is still the v8.4.2 case's here (make_case merges after)
-    config["mesh:sphere_radius"] = radius if case["config"].get("mesh:on_a_sphere") else 0.0
+    # (a planar case may name a radius: the GM closures' beta divides by it)
+    config.setdefault("mesh:sphere_radius", radius if case["config"].get("mesh:on_a_sphere") else 0.0)
 
     # E3SM's own diagnostics: absent with their packages off; the ones the
     # step reads before it writes them get a state's values, the rest prior
@@ -547,6 +572,8 @@ def _e3sm_mesh(case: dict, config: dict) -> None:
             value = np.zeros(_stream.shape(case, fshape), real)  # no wetting and drying
         elif name == "indMLD":
             value = np.ones(_stream.shape(case, fshape), np.int32)
+        elif name == "gmKappaScaling":
+            value = np.ones(_stream.shape(case, fshape), real)  # Registry's default_value, 1.0
         elif kind == INT:
             value = rs.randint(0, 2, _stream.shape(case, fshape)).astype(np.int32)
         elif fshape == ():

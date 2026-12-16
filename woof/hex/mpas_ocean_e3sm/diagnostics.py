@@ -13,7 +13,9 @@
    wall-slip factor on boundary vertices, then the inverse area);
 4. ``ocn_diagnostic_solve_vortVel``: ``relativeVorticityCell``, divergence,
    kinetic energy, the vertical and transport velocities and the tangential
-   velocity (no GM bolus velocity unless GM is on);
+   velocity, then (with GM or the submesoscale eddies) the bolus vertical
+   velocities ``vertGMBolusVelocityTop`` and ``vertMLEBolusVelocityTop``
+   (:mod:`.eddy`);
 5. ``ocn_diagnostic_solve_vorticity``: the normalized vorticities;
 6. ``ocn_diagnostic_solve_surface_pressure``: ``surfacePressure``;
 7. density, potential density and displaced density on every level of
@@ -33,7 +35,7 @@ with them (and v8.4.2) multiplies by its inverse (``density_quotient``). ``gravi
 ``woof_e3sm_framework_constants`` (:mod:`.constants`).
 
 Refused by name: what the E3SM lane's step does not carry yet (land-ice
-pressure, frazil, the vertex kinetic energy, APVM, GM, submesoscale eddies,
+pressure, frazil, the vertex kinetic energy, APVM, Redi,
 KPP's surface layer, subgrid wetting and drying, spatially variable upwind,
 a pressure gradient other than 'pressure_and_zmid', an equation of state
 other than 'jm').
@@ -85,9 +87,7 @@ NOT_CARRIED = {
     "config_use_frazil_ice_formation": False,
     "config_include_KE_vertex": False,
     "config_apvm_scale_factor": 0.0,
-    "config_use_GM": False,
     "config_use_Redi": False,
-    "config_submesoscale_enable": False,
     "config_use_cvmix_kpp": False,
     "config_use_subgrid_wetting_drying": False,
     "config_use_spatially_variable_upwind": False,
@@ -227,6 +227,10 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
     _launch("ocn_diag_tangential_velocity_e3sm", edges_h2 * nl, (
         d["tangentialVelocity"], u, m["weightsOnEdge"], m["nEdgesOnEdge"], m["edgesOnEdge"], m["minLevelEdgeBot"],
         m["maxLevelEdgeTop"], i32(edges_h2), i32(nl), i32(me2)))
+    # ocn_diagnostic_solve_GMvel and _MLEvel (eddy.cu, in the split step's module)
+    from . import eddy
+    from .split_step import _launch as step_launch
+    eddy.vertical_velocities(mesh=m, diagnostics=d, configs=configs, launch=step_launch)
 
     # the normalized vorticities (the vertex arrays are local: nVerticesAll)
     nrv_vertex = cp.zeros((nv, nl), dtype=real)

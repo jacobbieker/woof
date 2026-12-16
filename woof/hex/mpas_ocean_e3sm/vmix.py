@@ -5,7 +5,7 @@
   the bottom interface's row keeps what the pool held (v8.4.2 zeroes it;
   so does correction ``woof_e3sm_vmix_bottom_interface = 'zero'``).
   E3SM has no constant, tanh or Richardson mixing; CVMix, GOTM and Redi
-  build the rest, and the lane refuses them (:data:`NOT_CARRIED`).
+  (GM alone adds nothing here) build the rest, and the lane refuses them (:data:`NOT_CARRIED`).
 * the velocity solve (``ocn_vel_vmix_tend_implicit`` and its forms) runs on
   ``layerThickEdgeMean`` with the bottom drag on ``layerThickEdgeDrag``
   (``split_step.cu``); v8.4.2's forms its own centred edge thickness and
@@ -34,7 +34,6 @@ BOTTOM_INTERFACE_KEY = "woof_e3sm_vmix_bottom_interface"
 
 #: vertical-mixing options the E3SM lane does not carry yet, with the value it carries
 NOT_CARRIED = {
-    "config_use_GM": False,
     "config_use_Redi": False,
 }
 #: the vegetation drag's forcing fields (vegetationDragPKG)

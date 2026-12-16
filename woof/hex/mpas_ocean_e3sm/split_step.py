@@ -27,10 +27,15 @@ E3SM:
 * the end: the surface fields at ``minLevelCell`` and the coupler means
   with ``avgTotalFreshWaterTemperatureFlux``.
 
+* the GM bolus and submesoscale eddy velocities (:mod:`.eddy`, computed
+  before the step as ``ocn_forward_mode_run`` does) join the transport
+  velocity, and the step ends with ``ocn_reconstruct_eddy_vectors``.
+
 Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
-(:mod:`.constants`), ``woof_e3sm_ri_unset_levels`` (:mod:`.diagnostics`) and
-``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`); exact mode is E3SM's
-arithmetic word for word. What the lane does not carry (CVMix, GOTM, GM,
+(:mod:`.constants`), ``woof_e3sm_ri_unset_levels`` (:mod:`.diagnostics`),
+``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`) and
+``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`); exact mode is E3SM's
+arithmetic word for word. What the lane does not carry (CVMix, GOTM,
 Redi, the bulk and land-ice forcing, short-wave absorption, KPP, tracer and
 del4/Leith momentum mixing, tidal forcing, columns below the top) is refused
 by name (:func:`check_config`, :func:`tendency.check_mesh`).
@@ -52,6 +57,7 @@ from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 
 from . import constants
 from . import diagnostics as e3diag
+from . import eddy
 from . import tendency, tracer_advection, vmix
 
 #: E3SM options whose code the oracle does not compile (stand-ins that
@@ -108,6 +114,7 @@ def check_config(configs: dict) -> None:
     tendency.check_tracer_config(configs)
     vmix.check_config(configs)
     tracer_advection.check_config(configs)
+    eddy.check_config(configs)
     for knob, carried in AVERAGE_NOT_CARRIED.items():
         value = configs.get(knob, carried)
         if (str(value).strip() if isinstance(carried, str) else value) != carried:
@@ -116,11 +123,13 @@ def check_config(configs: dict) -> None:
 
 
 def module_source() -> str:
-    """``split_step.cu`` after glibc's binary64 exp/log/pow (MIT transcription) and the cos/sin of
-    'constant_forced': the opt-in glibc 2.39 ones (exact mode) or the correctly rounded ones."""
+    """``split_step.cu`` and ``eddy.cu`` after glibc's binary64 exp/log/pow (Arm optimized-routines,
+    the algorithms glibc carries, MIT) and the cos/sin of 'constant_forced' and GM's ``betaEdge``: the
+    opt-in glibc 2.39 ones (exact mode) or the correctly rounded ones."""
     import woof.core.kernels as kernels
     root = Path(kernels.__file__).parent
-    body = files("woof.hex.mpas_ocean_e3sm").joinpath("split_step.cu").read_text(encoding="utf-8")
+    package = files("woof.hex.mpas_ocean_e3sm")
+    body = "\n".join(package.joinpath(name).read_text(encoding="utf-8") for name in ("split_step.cu", "eddy.cu"))
     math = (root / "glibc_flt64.cuh").read_text(encoding="utf-8") + "\n"
     math += rkind.r8_trig_prelude() if rkind.trig64() else (root / "f64cr.cuh").read_text(encoding="utf-8") + "\n"
     return math + body
@@ -148,7 +157,10 @@ def _launch(name: str, n: int, args: tuple) -> None:
 
 def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, checkpoint=None) -> None:
     """``ocn_time_integrator_split`` for one block, in place on the pools.
-    ``checkpoint(label)``, when given, is called where the dev trace dumps."""
+    ``checkpoint(label)``, when given, is called where the dev trace dumps.
+    With GM or the submesoscale eddies on, the caller runs :func:`eddy.init`
+    once and :func:`eddy.pre_step` before each step (as :func:`run_case`
+    does): the step reads their bolus and mixed-layer eddy velocities."""
     import cupy as cp
     ck = checkpoint or (lambda label: None)
     m, st, tr = pools["mesh"], pools["state"], pools["tracers"]
@@ -276,6 +288,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     diag(2)
     ck("diagB")
     _surface_fields(mesh=m, state=st, diagnostics=d, forcing=f, configs=configs)
+    eddy.reconstruct(mesh=m, diagnostics=d, configs=configs)
     ck("avg")
 
 
@@ -404,7 +417,9 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
     _launch("ocn_btr_transport_e3sm", n_transport, (
         d["normalTransportVelocity"], d["layerThicknessEdgeFlux"], btr_new, st["normalBaroclinicVelocity@2"], flux,
         st["layerThickness"], m["edgeMask"], m["cellsOnEdge"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"],
-        i32(n_transport), i32(nl), i32(flux_type == 3), use_correction))
+        i32(n_transport), i32(nl), i32(flux_type == 3), use_correction, d["normalGMBolusVelocity"],
+        i32(eddy.gm_on(configs)), d["normalMLEvelocity"] if eddy.submeso_on(configs) else d["normalGMBolusVelocity"],
+        i32(eddy.submeso_on(configs))))
 
 
 def run_case(case: dict, physics_mode: str = "exact") -> dict:
@@ -427,6 +442,10 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
                             tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")},
                             diagnostics=dev["diagnostics"], forcing=dev["forcing"], vertical_mesh=dev["verticalMesh"],
                             configs=configs)
+    # ocn_forward_mode_run before ocn_timestep (the driver's GM_init ran at its init)
+    eddy.init(mesh=dev["mesh"], diagnostics=dev["diagnostics"], configs=configs)
+    eddy.pre_step(mesh=dev["mesh"], state={n: st[n] for n in ("layerThickness", "normalVelocity")},
+                  diagnostics=dev["diagnostics"], configs=configs)
     split_step(dt=case["dt"], n_btr_subcycles=int(configs["nBtrSubcycles"]), pools=dev, configs=configs)
     return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in oracle.FIELDS
             if kind in (stream.REAL, stream.INT) and dev[pool][name] is not None}

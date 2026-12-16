@@ -14,6 +14,8 @@
 //   components/mpas-ocean/src/shared/mpas_ocn_vel_forcing_explicit_bottom_drag.F
 //   components/mpas-ocean/src/shared/mpas_ocn_time_average_coupled.F
 //     (ocn_time_average_coupled_accumulate)
+//   components/mpas-ocean/src/shared/mpas_ocn_gm.F, mpas_ocn_submesoscale_eddies.F
+//     (ocn_GM_add_to_transport_vel, ocn_MLE_add_to_transport_vel)
 // E3SM: Copyright 2024, UChicago Argonne, LLC, BSD-3-Clause, the terms in
 // licenses/LICENSE-E3SM-BSD-3-Clause.txt; MPAS-Ocean:
 // Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
@@ -25,9 +27,11 @@
 // explicit round-to-nearest intrinsic in the Fortran's evaluation order
 // (gfortran -O0 -ffp-contract=off); Fortran MAX(a, b) is b when b > a, else a,
 // MIN(a, b) b when b < a, else a; x**2 is x*x and x**y (real y) glibc's pow.
-// The unit is prepended with the binary64 libm (glibc_flt64.cuh: glibc's exp,
-// log and pow words) and cos/sin: glibc 2.39's behind the opt-in
-// WOOF_GLIBC239_TRIG64 (exact mode), else the correctly rounded ones.
+// The unit is prepended with the binary64 libm (glibc_flt64.cuh: Arm
+// optimized-routines' exp, log and pow, the algorithms glibc carries; MIT)
+// and cos/sin: glibc 2.39's behind the opt-in WOOF_GLIBC239_TRIG64 (exact
+// mode), else the correctly rounded ones. eddy.cu (the GM and submesoscale
+// eddies) is appended.
 // Every level loop runs from the element's minimum level to its maximum, as
 // E3SM bounds it (k below is 0-based: level k+1).
 //
@@ -42,6 +46,15 @@ typedef double rk;
 #define D(a,b) __ddiv_rn((a),(b))
 __device__ __forceinline__ rk e3_max(rk a, rk b) { return b > a ? b : a; }
 __device__ __forceinline__ rk e3_min(rk a, rk b) { return b < a ? b : a; }
+// stage 2's uTemp: (btr + bcl) + the GM bolus velocity (with GM) + the
+// mixed-layer eddy velocity (with the submesoscale eddies)
+__device__ __forceinline__ rk e3_utemp(rk btr, rk bcl, const rk *gm, const rk *mle, int i, int useGM, int useMLE)
+{
+    rk u = A(btr, bcl);
+    if (useGM) u = A(u, gm[i]);
+    if (useMLE) u = A(u, mle[i]);
+    return u;
+}
 #ifdef WOOF_GLIBC239_TRIG64
 #define E3_COS(x) g239::g239_cos(x)
 #define E3_SIN(x) g239::g239_sin(x)
@@ -426,34 +439,39 @@ extern "C" __global__ void ocn_btr_means_e3sm(rk *flux, rk *btrNew, int nEdges, 
     btrNew[e] = D(btrNew[e], (rk)(nSub + 1));
 }
 
-// the transport velocity, edges 1..nEdges: barotropic plus baroclinic on
-// every level, corrected by the gap between the barotropic thickness flux
+// the transport velocity, edges 1..nEdges: barotropic plus baroclinic (plus
+// the GM bolus and mixed-layer eddy velocities when on) on every level, corrected by the gap between the barotropic thickness flux
 // and the column's (the edge thickness upwind on uTemp first, for flux type
 // 3), masked
 extern "C" __global__ void ocn_btr_transport_e3sm(
     rk *transport, rk *layerThickEdgeFlux, const rk *btrNew, const rk *bclNew, const rk *btrFlux,
     const rk *hCur, const int *edgeMask, const int *cellsOnEdge, const int *minLevelEdgeBot,
-    const int *maxLevelEdgeTop, int nEdges, int nl, int upwind, rk useCorrection)
+    const int *maxLevelEdgeTop, int nEdges, int nl, int upwind, rk useCorrection, const rk *gmBolus,
+    int useGM, const rk *mleVelocity, int useMLE)
 {
     const int e = e3_thread();
     if (e >= nEdges) return;
     const int b = e * nl, lo = minLevelEdgeBot[e] - 1, top = maxLevelEdgeTop[e];
-    for (int k = 0; k < nl; ++k) transport[b + k] = A(btrNew[e], bclNew[b + k]);
+    // uTemp and the transport: btr + bcl, then ocn_GM_add_to_transport_vel's
+    // bolus and ocn_MLE_add_to_transport_vel's mixed-layer eddy velocity
+#define E3_UTEMP(k) e3_utemp(btrNew[e], bclNew[b + (k)], gmBolus, mleVelocity, b + (k), useGM, useMLE)
+    for (int k = 0; k < nl; ++k) transport[b + k] = E3_UTEMP(k);
     if (upwind) {
         const int c1 = cellsOnEdge[e * 2] - 1, c2 = cellsOnEdge[e * 2 + 1] - 1;
         for (int k = 0; k < nl; ++k) layerThickEdgeFlux[b + k] = -1.0e34;
         for (int k = lo; k < top; ++k) {
-            const rk ut = A(btrNew[e], bclNew[b + k]);
+            const rk ut = E3_UTEMP(k);
             const rk h1 = hCur[c1 * nl + k], h2 = hCur[c2 * nl + k];
             layerThickEdgeFlux[b + k] = ut > 0.0 ? h1 : (ut < 0.0 ? h2 : e3_max(h1, h2));
         }
     }
-    rk sum = M(layerThickEdgeFlux[b + lo], A(btrNew[e], bclNew[b + lo]));
+    rk sum = M(layerThickEdgeFlux[b + lo], E3_UTEMP(lo));
     rk thick = layerThickEdgeFlux[b + lo];
     for (int k = lo + 1; k < top; ++k) {
-        sum = A(sum, M(layerThickEdgeFlux[b + k], A(btrNew[e], bclNew[b + k])));
+        sum = A(sum, M(layerThickEdgeFlux[b + k], E3_UTEMP(k)));
         thick = A(thick, layerThickEdgeFlux[b + k]);
     }
+#undef E3_UTEMP
     const rk corr = M(useCorrection, D(S(btrFlux[e], sum), thick));
     for (int k = 0; k < nl; ++k) transport[b + k] = M((rk)edgeMask[b + k], A(transport[b + k], corr));
 }
