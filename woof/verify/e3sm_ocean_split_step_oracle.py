@@ -187,9 +187,17 @@ def _consistent_cell_edges(case: dict) -> None:
     me = edges.shape[1]
     # a cell on more than maxEdges edges leaves the extra ones (they become
     # land edges on its side), so every cell lists every edge it is on
+    # (dropping first the edges whose other cell keeps them, so no edge is left with no cell)
     for c in range(nc):
-        for e in [e for e in range(ne) if c + 1 in cells_on_edge[e]][me:]:
+        on = [e for e in range(ne) if c + 1 in cells_on_edge[e]]
+        if len(on) <= me:
+            continue
+        shared = [e for e in on if (other := cells_on_edge[e][cells_on_edge[e] != c + 1]).size and other[0] != nc + 1]
+        drop = (shared + [e for e in on if e not in shared])[:len(on) - me]
+        for e in drop:
             cells_on_edge[e][cells_on_edge[e] == c + 1] = nc + 1
+    if (cells_on_edge[:ne] == nc + 1).all(axis=1).any():
+        raise ValueError("an edge lost both its cells")
     for c in range(nc):
         mine = [e for e in range(ne) if c + 1 in cells_on_edge[e]]
         old = int(n_edges[c])
