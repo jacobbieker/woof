@@ -5,13 +5,14 @@ connectivity and the column extents, every field below and writes the
 integer ones back to the mesh pool: the minimum and maximum levels of
 edges and vertices (ocn_meshMinMaxLevel), the edge, cell and vertex masks
 and boundary flags, the edge signs and the kite index (ocn_meshSignIndexFields),
-the del2/del4 mesh scaling (ocn_meshScaling, without
-config_hmix_scaleWithMesh: ones), the reference vertical profile and the
+the del2/del4 mesh scaling (ocn_meshScaling: ones, or the reference cell
+width's; the mesh-density form is refused), the reference vertical profile and the
 vertical coordinate's movement weights (ocn_meshVertCoordInit), and the
 dummy cell's area (-1e34).  v8.4.2 takes these from the mesh file and its
 init routines; E3SM's forward step starts from E3SM's.  Integer work and
 assignments, except refLayerThickness and refZMid (one subtraction, one
-halving) and the tapered weights (refused: not needed by the cases).
+halving), the reference-width scaling (correctly rounded operations) and
+the tapered weights (refused: not needed by the cases).
 
 Arrays are C order as the oracle stream holds them: a Fortran
 ``x(k, iCell)`` is ``x[iCell - 1, k - 1]``, the last row the dummy entry.
@@ -128,16 +129,48 @@ def vert_coord(ref_bottom_depth, configs: dict, real=np.float64) -> dict:
             "vertCoordMovementWeights": weights}
 
 
-def mesh_scaling(scaling_del2, scaling_del4, configs: dict) -> dict:
-    """ocn_meshScaling without config_hmix_scaleWithMesh: ones on every edge
-    (the dummy edge keeps its words)."""
-    if configs.get("config_hmix_scaleWithMesh", False):
-        raise ConfigurationRefusal(knob="config_hmix_scaleWithMesh", value=True,
-                                   reason="the E3SM mesh init's density scaling is not ported",
-                                   declaration="config_hmix_scaleWithMesh = .false.")
+#: the word x86's sqrt gives a negative argument (the default quiet NaN, sign
+#: set): E3SM's oracle builds' word, held on every host (numpy on ARM gives
+#: the positive one)
+X86_DEFAULT_NAN = np.uint64(0xFFF8000000000000).view(np.float64)
+
+
+def mesh_scaling(scaling_del2, scaling_del4, configs: dict, *, area_cell=None, cells_on_edge=None) -> dict:
+    """ocn_meshScaling (mpas_ocn_mesh.F:1765-1828) on edges 1..nEdgesAll (the
+    dummy edge keeps its words).  Without config_hmix_scaleWithMesh: ones.
+    With it and config_hmix_use_ref_cell_width: the effective cell width
+    ``2*sqrt((areaCell(cell1)+areaCell(cell2))/2/pi)`` (pi is
+    ``ocn_constants``' SHR_CONST_PI) over config_hmix_ref_cell_width, cubed
+    for del4 (``x**3`` is libgcc's ``__powidf2``, ``x*(x*x)``).  ``areaCell``
+    is read as it stands before ocn_meshCreate writes the dummy cell's area,
+    so an edge on the dummy cell takes that word (a negative one gives a NaN,
+    :data:`X86_DEFAULT_NAN`; such an edge has no levels, so no tendency reads
+    it).  The mesh-density form (no reference width) is refused."""
     del2, del4 = np.array(scaling_del2), np.array(scaling_del4)
-    del2[:-1] = 1.0
-    del4[:-1] = 1.0
+    if not configs.get("config_hmix_scaleWithMesh", False):
+        del2[:-1] = 1.0
+        del4[:-1] = 1.0
+        return {"meshScalingDel2": del2, "meshScalingDel4": del4}
+    if not configs.get("config_hmix_use_ref_cell_width", False):
+        raise ConfigurationRefusal(knob="config_hmix_use_ref_cell_width", value=False,
+                                   reason="the E3SM mesh init's mesh-density scaling (config_maxMeshDensity) "
+                                          "is not ported; the reference cell width is",
+                                   declaration="config_hmix_use_ref_cell_width = .true. "
+                                               "(or config_hmix_scaleWithMesh = .false.)")
+    ref = float(configs["config_hmix_ref_cell_width"])
+    if not ref > 0.0:
+        raise ConfigurationRefusal(knob="config_hmix_ref_cell_width", value=ref,
+                                   reason="the reference cell width divides the scaling",
+                                   declaration="config_hmix_ref_cell_width > 0")
+    area = np.asarray(area_cell, np.float64)
+    coe = np.asarray(cells_on_edge)[:-1] - 1
+    pi = np.float64(3.14159265358979323846)  # ocn_constants' pi (SHR_CONST_PI)
+    with np.errstate(invalid="ignore"):
+        width = np.float64(2.0) * np.sqrt((area[coe[:, 0]] + area[coe[:, 1]]) / np.float64(2.0) / pi)
+        ratio = width / np.float64(ref)
+        cube = ratio * (ratio * ratio)
+    del2[:-1] = np.where(np.isnan(ratio), X86_DEFAULT_NAN, ratio)
+    del4[:-1] = np.where(np.isnan(cube), X86_DEFAULT_NAN, cube)
     return {"meshScalingDel2": del2, "meshScalingDel4": del4}
 
 
@@ -156,7 +189,8 @@ def mesh_create(mesh: dict, vertical_mesh: dict, configs: dict, n_levels: int) -
     vert = vert_coord(mesh["refBottomDepth"], configs, real)
     mesh.update(levels)
     mesh.update(signs)
-    mesh.update(mesh_scaling(mesh["meshScalingDel2"], mesh["meshScalingDel4"], configs))
+    mesh.update(mesh_scaling(mesh["meshScalingDel2"], mesh["meshScalingDel4"], configs,
+                             area_cell=mesh["areaCell"], cells_on_edge=mesh["cellsOnEdge"]))
     mesh["refBottomDepthTopOfCell"] = vert["refBottomDepthTopOfCell"]
     mesh["vertCoordMovementWeights"] = vert["vertCoordMovementWeights"]
     vertical_mesh["refLayerThickness"], vertical_mesh["refZMid"] = vert["refLayerThickness"], vert["refZMid"]
