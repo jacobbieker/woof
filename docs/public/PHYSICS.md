@@ -2872,6 +2872,38 @@ and `ruc_2m_diagnostic = "log_profile"` the fork diagnostic set applies its own
 final Q2 bound to water after the surface layer, so the key has no effect on
 water there.
 
+### Hex `convection_permitting` on warm-pool oceans: Grell-Freitas bias and the New Tiedtke opt-in
+
+**Known regional bias of the default hex suite.** On Hurricane Ian 2022 (GFS start, 5 days, hex x1.40962 at 120 km),
+the default `convection_permitting` suite's Grell-Freitas cumulus makes the winds and surface latent heat over
+warm-pool open ocean too high and the East Pacific stratocumulus too thick, against hourly ERA5 over off-track
+water cells (more than 500 km from the storm):
+
+| Off-track mean | ERA5 | GF 120 km | GF 60 km | Tiedtke 120 km | Tiedtke 60 km |
+|---|---|---|---|---|---|
+| Gulf of Mexico 10 m wind (m/s) | 6.13 | 7.76 | 7.70 | 6.43 | 6.39 |
+| Gulf of Mexico latent heat (W/m2) | 219 | 280 | 271 | 244 | 250 |
+| East Pacific 10 m wind (m/s) | 4.49 | 6.42 | 6.17 | 4.09 | 3.88 |
+| East Pacific liquid water path (g/m2) | 82 | 170 | 114 | 65 | 52 |
+| East Pacific shortwave down (W/m2) | 200 | 148 | 183 | 204 | 222 |
+| Minimum MSLP (hPa; observed about 937) | | 994.8 | 985.3 | 999.3 | 989.2 |
+
+Changing the PBL and surface layer (YSU + revised MM5) or the resolution alone does not remove the Gulf wind bias;
+changing only the cumulus scheme does.
+
+**Opt-in, not a default.** `--physics config_convection_scheme=cu_ntiedtke` under `convection_permitting`
+(New Tiedtke; the same key the `mesoscale_reference` suite uses) removes most of the Gulf wind and latent-heat bias
+and the East Pacific wind and cloud bias, at 120 and at 60 km. Use it for warm-pool background-state work (surface
+fluxes, SST drift, cloud and radiation over warm oceans) on meshes of 60 to 120 km. Costs, measured on the same
+case:
+- The storm is weaker: 4 to 6 hPa at 120 km, about 4 hPa at 60 km (989 against 985 hPa).
+- Trade-cumulus liquid water is too low (7 to 15 g/m2 against ERA5's 36 to 43), Caribbean shortwave down is about
+  25 W/m2 high, and sensible heat is about 3 W/m2 high over the Caribbean and Atlantic.
+- East Pacific liquid water is under-estimated at 60 km (52 against 82 g/m2).
+- Coupled to MPAS-Ocean, the cold-wake gate on Ian is not met (about 0.6 se at 120 km; -0.10 K, 3.0 se, at 60 km).
+
+It is one case and one start, with no 60 km coupled Grell-Freitas baseline, so the default stays Grell-Freitas.
+
 ## Passive tracers (`tracer_opt`)
 
 The non-Chem EM package `tracer_opt=2` carries WRF's eight dimensionless

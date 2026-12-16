@@ -30,6 +30,7 @@ specifics here.
   - [Hex (MPAS) parity with WRF's options](#hex-mpas-parity-with-wrfs-options)
   - [256-level hex member init and TC potential intensity](#256-level-hex-member-init-and-tc-potential-intensity)
   - [Late nests from a streamed parent](#late-nests-from-a-streamed-parent)
+  - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
@@ -1687,6 +1688,16 @@ second birth reads only setup arrays, which the restore point leaves alone.
 The nest itself is still built resident: if the plan streams it, the run
 is refused by name (give it `tiles = { mode = "off" }` or `start_from =
 "analysis"`). Covered by CPU wiring tests; not yet run on a card.
+
+### Hex warm-pool cumulus bias and the New Tiedtke opt-in
+
+The default hex `convection_permitting` suite's Grell-Freitas cumulus is a known regional bias over warm-pool
+oceans: on Ian 2022 at 120 km the Gulf of Mexico off-track 10 m wind is 7.8 m/s against ERA5's 6.1 and latent heat
+280 against 219 W/m2, and East Pacific liquid water is 170 against 82 g/m2. `--physics
+config_convection_scheme=cu_ntiedtke` is an opt-in that removes most of it (Gulf 6.4 m/s, 244 W/m2; East Pacific
+65 g/m2) but weakens the storm (999 against 995 hPa at 120 km; 989 against 985 at 60 km), under-makes trade-cumulus
+cloud water and does not meet the coupled wake gate. No default changed. Numbers and caveats: PHYSICS.md, "Hex
+`convection_permitting` on warm-pool oceans".
 
 ## Chemistry, smoke and fire
 
