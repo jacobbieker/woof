@@ -94,7 +94,7 @@ extern "C" __global__ void ocn_eddy_mld_old_e3sm(
 // column finds none, so a shallow column takes the nearest earlier column's
 // (carry != 0, exact mode; with none earlier the value is uninitialised and
 // the column is flagged, refIndex -1); correct mode (carry 0) starts it at
-// maxLevelCell, which finds no mixed layer depth and leaves the column's.
+// maxLevelCell: the mixed layer is the whole column (depth(maxLevelCell)).
 __device__ __forceinline__ rk e3_mld_depth(const rk *h, int k)
 {
     // depth(k) (1-based k): half the first layer, then the mean of each pair

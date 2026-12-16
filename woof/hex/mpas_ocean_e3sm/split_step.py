@@ -157,7 +157,10 @@ def _launch(name: str, n: int, args: tuple) -> None:
 
 def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, checkpoint=None) -> None:
     """``ocn_time_integrator_split`` for one block, in place on the pools.
-    ``checkpoint(label)``, when given, is called where the dev trace dumps."""
+    ``checkpoint(label)``, when given, is called where the dev trace dumps.
+    With GM or the submesoscale eddies on, the caller runs :func:`eddy.init`
+    once and :func:`eddy.pre_step` before each step (as :func:`run_case`
+    does): the step reads their bolus and mixed-layer eddy velocities."""
     import cupy as cp
     ck = checkpoint or (lambda label: None)
     m, st, tr = pools["mesh"], pools["state"], pools["tracers"]

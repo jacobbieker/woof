@@ -122,6 +122,10 @@ def init(*, mesh: dict, diagnostics: dict, configs: dict) -> None:
     m, d = mesh, diagnostics
     real = np.float64
     ne = int(m["nEdges"])
+    if "mesh:sphere_radius" not in configs:
+        raise ConfigurationRefusal(knob="mesh:sphere_radius", value=None,
+                                   reason="ocn_GM_init's betaEdge divides by the sphere radius",
+                                   declaration="mesh:sphere_radius = <the mesh's radius, m>")
     closure = _text(configs, "config_GM_closure", "EdenGreatbatch")
     kappa = configs["config_GM_constant_kappa"] if closure == "constant" \
         else configs["config_GM_spatially_variable_max_kappa"]

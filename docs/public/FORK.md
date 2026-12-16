@@ -2399,8 +2399,9 @@ friends). So far:
   constants. CVMix, GOTM, Redi, the bulk and land-ice forcing,
   short-wave absorption, tracer and del4/Leith momentum mixing, tidal
   forcing and columns below the top are refused by name; corrections
-  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels` and
-  `woof_e3sm_vmix_bottom_interface` are on in correct mode. E3SM's
+  `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
+  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference`
+  are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
   state, the 'ssh_gradient' and 'constant_forced' pressure gradients
