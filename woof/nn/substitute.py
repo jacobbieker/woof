@@ -443,25 +443,54 @@ class RadiationSubstitute:
             np.asarray(host(geometry.longitude_deg), np.float32).reshape(-1), declin, generation="wrf_461"))
 
     def _wrf_o3(self, atmosphere, state, geometry, xp):
-        """[nz, column] CAM ozone at this call: the climatology chain of a root domain under o3input = 2
-        (:class:`woof.core.cam_ozone.CamOzoneState`) on the domain's own latitudes and layer pressures.  A nest
-        evaluates it on its own grid too, where WRF interpolates the parent's field."""
-        from woof.core.cam_ozone import ROUTING_ROOT_CLIMATOLOGY, CamOzoneState
+        """[nz, column] CAM ozone at this call (o3input = 2), as the legacy scheme makes it for a root domain:
+        the climatology at the call's time on the domain's own latitudes (``wrf_ozone.ozn_latitude_time_int``,
+        :class:`woof.core.cam_ozone.CamOzoneState`'s calendar), then WRF's ``ozn_p_int`` onto the layer pressures,
+        here on the device.  A nest evaluates it on its own grid too, where WRF interpolates the parent's field."""
+        from datetime import timedelta
 
-        pressure = atmosphere["pressure"]
+        from woof.ingest import wrf_ozone
+
         nz, ny, nx = state.p.shape
-        if not isinstance(self._wrf_ozone, CamOzoneState):
-            missing = [n for n in ("start_time", "latitude_deg", "longitude_deg") if not hasattr(geometry, n)]
+        n = ny * nx
+        held = self._wrf_ozone if isinstance(self._wrf_ozone, dict) else None
+        if held is None:
+            missing = [k for k in ("start_time", "latitude_deg") if not hasattr(geometry, k)]
             if missing:
                 raise NNConfigError(f"--nn substitute of radiation needs the radiation callable's {missing} "
                                     "for the ozone climatology")
             host = lambda v: v.get() if hasattr(v, "get") and not isinstance(v, np.ndarray) else np.asarray(v)
-            self._wrf_ozone = CamOzoneState(geometry.start_time,
-                                            host(geometry.latitude_deg).reshape(ny, nx),
-                                            host(geometry.longitude_deg).reshape(ny, nx),
-                                            ROUTING_ROOT_CLIMATOLOGY)
-        ozone = self._wrf_ozone.evaluate(pressure[:nz], state.elapsed_seconds)
-        return xp.ascontiguousarray(xp.asarray(ozone, dtype=np.float32).reshape(nz, ny * nx))
+            climo = wrf_ozone.load_ozone_climatology()
+            pin = np.asarray(climo.plev, dtype=np.float32)
+            if not np.all(np.diff(pin) > 0):
+                raise ValueError("OZN_P_INT: Bad ozone data: non-monotonicity suspected")
+            held = self._wrf_ozone = {
+                "climo": climo, "pin": xp.asarray(pin), "start": geometry.start_time, "buffer": None,
+                "latitude": np.ascontiguousarray(host(geometry.latitude_deg), dtype=np.float32).reshape(n)}
+        valid = held["start"] + timedelta(seconds=float(state.elapsed_seconds))
+        julday = valid.timetuple().tm_yday
+        hour = valid.hour + valid.minute / 60.0 + valid.second / 3600.0 + valid.microsecond / 3.6e9
+        julian = np.float32((julday - 1) + hour / 24.0)
+        timed = wrf_ozone.ozn_latitude_time_int(julday, julian, held["latitude"], held["climo"],
+                                                out=held["buffer"])
+        held["buffer"] = timed
+        oz = xp.asarray(np.ascontiguousarray(timed).T)                   # [levsiz, column]
+        pin = held["pin"]
+        levsiz = int(pin.shape[0])
+        p = xp.ascontiguousarray(atmosphere["pressure"][:nz]).reshape(nz, n)
+        # ozn_p_int: the bracket pin(k) < p <= pin(k+1); above pin(1) scaled by p / pin(1); below pin(levsiz) the
+        # last value.  (A layer exactly at pin(1) takes the top interval, where WRF keeps a stale bracket.)
+        k = xp.searchsorted(pin, p.reshape(-1), side="left").reshape(nz, n).astype(np.int64) - 1
+        inside = (k >= 0) & (k <= levsiz - 2)
+        ku = xp.where(inside, k, 0)
+        lo = xp.take_along_axis(oz, ku, axis=0)
+        hi = xp.take_along_axis(oz, ku + 1, axis=0)
+        dpu = p - pin[ku]
+        dpl = pin[ku + 1] - p
+        out = (lo * dpl + hi * dpu) / (dpl + dpu)
+        out = xp.where(~inside & (p < pin[0]), (oz[0][None, :] * p) / pin[0], out)
+        out = xp.where(~inside & (p > pin[levsiz - 1]), oz[levsiz - 1][None, :], out)
+        return xp.ascontiguousarray(out.astype(np.float32))
 
     def _wrf_solcon(self, geometry, state, cfg):
         """The call's normal-incidence top-of-atmosphere shortwave: WRF radconst's solcon at the julian

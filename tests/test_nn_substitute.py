@@ -325,6 +325,16 @@ def test_wrf_ozone_input_is_the_cam_climatology_at_the_call(tmp_path, monkeypatc
     want = CamOzoneState(geometry.start_time, lat, lon, ROUTING_ROOT_CLIMATOLOGY).evaluate(pressure, 5400.0)
     np.testing.assert_array_equal(o3, want.reshape(NZ, N))
     assert o3.shape == (NZ, N) and (o3 > 0).all() and (o3[3] > o3[0]).all()
+    # Later calls reuse the held buffer; layers above the climatology's top, below its bottom and on random
+    # pressures in between take ozn_p_int's three branches.
+    rng = np.random.default_rng(3)
+    deep = np.concatenate([np.full((1, NY, NX), 108000, np.float32),
+                           rng.uniform(20, 101000, (4, NY, NX)).astype(np.float32),
+                           np.full((1, NY, NX), 1.0, np.float32)])
+    later = SimpleNamespace(p=deep, elapsed_seconds=40 * 86400.0 + 3600.0)
+    got = seat._wrf_o3({"pressure": deep}, later, geometry, np)
+    want = CamOzoneState(geometry.start_time, lat, lon, ROUTING_ROOT_CLIMATOLOGY).evaluate(deep, 40 * 86400.0 + 3600.0)
+    np.testing.assert_allclose(got, want.reshape(6, N), rtol=2e-6, atol=0)
     seat.close()
     hex_seat = substitute.RadiationSubstitute(_settings(sw, lw), "hex")
     with pytest.raises(launch.NNConfigError, match="WRF route only"):
