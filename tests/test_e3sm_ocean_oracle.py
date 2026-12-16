@@ -356,6 +356,26 @@ def test_e4a_cases_exercise_their_options(reference):
     assert not np.asarray(reference["e3sm_ab2_cold_filter_upwind"]["state/normalBarotropicVelocity"]).any()
 
 
+def test_e4a_refusals():
+    config = oo.cases("r8")[0]["config"]
+    for knob, extra in (
+            ("config_do_restart", {"config_time_integrator": "split_explicit", "config_do_restart": False}),
+            ("config_vert_coord_movement", {"config_filter_btr_mode": True,
+                                            "config_vert_coord_movement": "uniform_stretching"}),
+            ("config_transport_tests_flow_id", {"config_transport_tests_flow_id": 1})):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            split_step.check_config({**config, **extra})
+    # AB2 takes the cold start, and the filter on fixed coordinates
+    split_step.check_config({**config, "config_time_integrator": "split_explicit_ab2", "config_do_restart": False,
+                             "config_filter_btr_mode": True, "config_vert_coord_movement": "fixed"})
+    # AB2 needs to be told whether this is the run's first step
+    with pytest.raises(TypeError, match="first_step"):
+        split_step.split_step(dt=1.0, n_btr_subcycles=1, pools={"mesh": {}, "state": {}, "tracers": {},
+                              "diagnostics": {}, "forcing": {}, "tend": {}, "tracersTend": {},
+                              "tracersSurfaceFlux": {}, "verticalMesh": {}},
+                              configs={**config, "config_time_integrator": "split_explicit_ab2"})
+
+
 def test_ab2_later_steps_are_not_the_cold_start(reference):
     # a cold start's second step is AB2: first_step=False takes the restart branch
     import cupy as cp

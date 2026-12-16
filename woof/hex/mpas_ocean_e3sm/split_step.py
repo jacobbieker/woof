@@ -95,6 +95,23 @@ def check_config(configs: dict) -> None:
                                    reason="the E3SM lane carries the split-explicit steps only (split-implicit is "
                                    "plan item E4b)",
                                    declaration="config_time_integrator = 'split_explicit_ab2' or 'split_explicit'")
+    if integrator == "split_explicit" and not configs.get("config_do_restart", False):
+        raise ConfigurationRefusal(knob="config_do_restart", value=configs.get("config_do_restart", False),
+                                   reason="ocn_time_integration_split_init's cold-start barotropic split is not "
+                                   "ported for 'split_explicit' (it is for 'split_explicit_ab2')",
+                                   declaration="config_do_restart = .true.")
+    if configs.get("config_filter_btr_mode", False):
+        movement = str(configs.get("config_vert_coord_movement", "uniform_stretching")).strip()
+        if movement != "fixed":  # E3SM's ocn_mesh stops here
+            raise ConfigurationRefusal(knob="config_vert_coord_movement", value=movement,
+                                       reason="E3SM stops: filter_btr_mode has only been tested with "
+                                       "config_vert_coord_movement=fixed",
+                                       declaration="config_vert_coord_movement = 'fixed'")
+    flow_id = int(configs.get("config_transport_tests_flow_id", 0))
+    if flow_id > 0:
+        raise ConfigurationRefusal(knob="config_transport_tests_flow_id", value=flow_id,
+                                   reason="ocn_transport_test_velocity is not ported",
+                                   declaration="config_transport_tests_flow_id = 0")
     method = str(configs.get("config_vert_advection_method", "flux-form")).strip()
     if method != "flux-form":
         raise ConfigurationRefusal(knob="config_vert_advection_method", value=method,
@@ -196,12 +213,14 @@ def split_init(*, pools: dict, configs: dict) -> None:
 
 
 def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, checkpoint=None,
-               first_step: bool = True) -> None:
+               first_step: bool | None = None) -> None:
     """``ocn_time_integrator_split`` ('split_explicit') or
     ``ocn_time_integrator_split_ab2`` ('split_explicit_ab2', E3SM's default)
     for one block, in place on the pools; :func:`split_init` prepares the
     state once before the first step. ``first_step`` is whether this is the
-    run's first step (E3SM's ``nowTimeStamp == initialTimeStamp``): AB2's
+    run's first step (E3SM's ``nowTimeStamp == initialTimeStamp``; required
+    for 'split_explicit_ab2', so a multi-step driver cannot silently repeat
+    the cold start): AB2's
     first step without ``config_do_restart`` is forward Euler with the
     configured iteration counts; every other AB2 step is one outer iteration
     of two baroclinic iterations on the old tendency and Coriolis term
@@ -217,6 +236,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     d, f, td = pools["diagnostics"], pools["forcing"], pools["tend"]
     tt, tsf, vm = pools["tracersTend"], pools["tracersSurfaceFlux"], pools["verticalMesh"]
     check_config(configs)
+    if integrator(configs) == "split_explicit_ab2" and first_step is None:
+        raise TypeError("split_step: 'split_explicit_ab2' needs first_step (is this the run's first step?)")
     i32, real = np.int32, np.float64
     nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
     me2 = int(m["edgesOnEdge"].shape[1])
@@ -556,6 +577,7 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
     eddy.pre_step(mesh=dev["mesh"], state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh")},
                   diagnostics=dev["diagnostics"], configs=configs,
                   tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")})
-    split_step(dt=case["dt"], n_btr_subcycles=int(configs["nBtrSubcycles"]), pools=dev, configs=configs)
+    split_step(dt=case["dt"], n_btr_subcycles=int(configs["nBtrSubcycles"]), pools=dev, configs=configs,
+               first_step=True)  # the driver runs the initial step
     return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in oracle.FIELDS
             if kind in (stream.REAL, stream.INT) and dev[pool][name] is not None}
