@@ -1,7 +1,8 @@
 ! Drive one E3SM v3.2.0 MPAS-Ocean split-explicit step
-! (ocn_time_integrator_split, mpas_ocn_time_integration_split.F compiled
-! verbatim) on one block and write every field word back: the reference the
-! GPU port is held against.
+! (ocn_time_integrator_split, mpas_ocn_time_integration_split.F, or with
+! config_time_integrator = 'split_explicit_ab2' ocn_time_integrator_split_ab2,
+! mpas_ocn_time_integration_split_ab2.F; compiled verbatim) on one block
+! and write every field word back: the reference the GPU port is held against.
 !
 !   run_split_step INPUT.bin OUTPUT.bin [mesh]
 !
@@ -18,10 +19,13 @@
 ! from the point the streams have been read: ocn_config_init and
 ! ocn_constants_init, ocn_meshCreate, the land-ice flux, equation of state,
 ! diagnostics and subgrid inits, then every module init in that routine's
-! order, with ocn_time_integration_split_init for ocn_timestep_init's split
-! branch (the cases set config_do_restart, so it computes the barotropic
-! subcycle count and leaves the given barotropic and baroclinic velocities
-! as they are).  ocn_init_routines_block's one-time preparation of a cold
+! order, with ocn_time_integration_split_init (or _split_ab2_init) for
+! ocn_timestep_init's split branch (with config_do_restart it computes the
+! barotropic subcycle count and leaves the given barotropic and baroclinic
+! velocities as they are; AB2's zeroes the velocity outside each edge's
+! levels; without it, AB2's splits the velocity into its barotropic and
+! baroclinic parts and its step takes the first-step branch, as the clock
+! is not advanced).  ocn_init_routines_block's one-time preparation of a cold
 ! start (the -1e34 fill below the bottom, the reconstruction coefficients
 ! from the geometry, time level 2 copied from level 1) is not run: the
 ! stream gives the state and the coefficients, as the v8.4.2 oracle's does;
@@ -86,6 +90,7 @@ program run_split_step
   use ocn_stokes_drift
   use ocn_manufactured_solution
   use ocn_time_integration_split
+  use ocn_time_integration_split_ab2
   use oracle_stream
   implicit none
   type(oracle_pools) :: pools
@@ -142,7 +147,11 @@ program run_split_step
   call ocn_diagnostics_init(domain, err); ierr = ior(ierr, err)
   call ocn_subgrid_init(domain, err); ierr = ior(ierr, err)
   call ocn_vel_self_attraction_loading_init(domain, err); ierr = ior(ierr, err)
-  call ocn_time_integration_split_init(domain)
+  if (trim(config_time_integrator) == 'split_explicit_ab2') then
+    call ocn_time_integration_split_ab2_init(domain)
+  else
+    call ocn_time_integration_split_init(domain)
+  end if
   call ocn_thick_hadv_init(err); ierr = ior(ierr, err)
   call ocn_thick_vadv_init(err); ierr = ior(ierr, err)
   call ocn_thick_surface_flux_init(err); ierr = ior(ierr, err)
@@ -209,6 +218,10 @@ program run_split_step
   if (config_submesoscale_enable) call ocn_submesoscale_compute_velocity()
   if (config_use_Redi .or. config_use_GM) &
     call ocn_gm_compute_Bolus_velocity(statePool, meshPool, pool_named(pools, 'scratch'), timeLevelIn=1)
-  call ocn_time_integrator_split(domain, dt)
+  if (trim(config_time_integrator) == 'split_explicit_ab2') then
+    call ocn_time_integrator_split_ab2(domain, dt)
+  else
+    call ocn_time_integrator_split(domain, dt)
+  end if
   call write_stream(outPath, fields)
 end program run_split_step

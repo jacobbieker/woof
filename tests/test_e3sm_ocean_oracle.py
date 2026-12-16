@@ -520,7 +520,7 @@ def test_unported_options_are_refused_by_name():
     for table in (tendency.NOT_CARRIED, tendency.TRACER_NOT_CARRIED, vmix.NOT_CARRIED,
                   split_step.AVERAGE_NOT_CARRIED):
         flips += [(k, "other" if isinstance(v, str) else not v) for k, v in table.items()]
-    flips += [("config_time_integrator", "split_explicit_ab2"), ("config_vert_advection_method", "remap"),
+    flips += [("config_time_integrator", "split_implicit"), ("config_vert_advection_method", "remap"),
               ("config_flux_limiter", "none"), ("config_horiz_tracer_adv_order", 2),
               ("config_btr_solve_SSH2", True), ("config_use_freq_filtered_thickness", True)]
     for knob, value in flips:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the E3SM v3.2.0 MPAS-Ocean forward-step oracle: one split-explicit
-# step (ocn_time_integrator_split) and ocn_meshCreate alone
+# step (ocn_time_integrator_split, or ocn_time_integrator_split_ab2) and ocn_meshCreate alone
 # (run_split_step_r8 INPUT OUTPUT [mesh]).
 #
 #   bash tools/e3sm_ocean_oracle/build.sh E3SM_SOURCE_ROOT BUILD_DIR
@@ -101,7 +101,7 @@ units=(
     shared/mpas_ocn_vel_tidal_potential shared/mpas_ocn_vel_vadv shared/mpas_ocn_vmix_coefs_redi
     shared/mpas_ocn_stokes_drift STANDINS shared/mpas_ocn_vmix shared/mpas_ocn_tendency
     shared/mpas_ocn_time_average_coupled shared/mpas_ocn_transport_tests
-    mode_forward/mpas_ocn_time_integration_split
+    mode_forward/mpas_ocn_time_integration_split mode_forward/mpas_ocn_time_integration_split_ab2
 )
 
 obj="${build_dir}/r8"
