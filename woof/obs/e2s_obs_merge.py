@@ -84,7 +84,7 @@ def report_keys(stream: str, frame):
         by_cycle = np.isin(klass, SOUNDING_CLASSES)
         located = ~by_station & ~by_cycle
         keys["klass"] = klass
-        keys["kind"] = (_floats(frame["type"]) // 100).astype(np.int64)
+        keys["kind"] = np.nan_to_num((_floats(frame["type"]) // 100), nan=-1).astype(np.int64)
         keys["station"] = np.where(located, "", _strings(frame["station"]))
         keys["when"] = np.where(by_station, _ns(frame["report_time"]) // (60 * minute),
                                 np.where(by_cycle, _ns(frame["cycle_time"]), _ns(frame["time"]) // minute))
@@ -93,12 +93,12 @@ def report_keys(stream: str, frame):
         keys["pres"] = np.where(located, np.round(_floats(frame["pres"]) / 1000.0), 0.0)
         return keys
     if stream == "gpsro":
-        keys["kind"] = _floats(frame["type"]).astype(np.int64)
+        keys["kind"] = np.nan_to_num(_floats(frame["type"]), nan=-1).astype(np.int64)
         keys["station"] = pd.Series(_strings(frame["station"])).str[4:].to_numpy()
         keys["when"] = _ns(frame["time"]) // minute
         return keys
     if stream == "satwnd":
-        keys["kind"] = _floats(frame["satellite_id"]).astype(np.int64)
+        keys["kind"] = np.nan_to_num(_floats(frame["satellite_id"]), nan=-1).astype(np.int64)
         keys["when"] = _ns(frame["time"]) // (10 * minute)
         keys["lat"] = np.round(_floats(frame["lat"]), 1)
         keys["lon"] = np.round(np.mod(_floats(frame["lon"]), 360.0), 1)
@@ -141,7 +141,7 @@ def union(stream: str, archive, wis2):
     import pyarrow as pa
     if wis2 is None or len(wis2) == 0:
         return archive, 0
-    if archive is None or len(archive) == 0:
+    if archive is None:
         return wis2, len(wis2)
     new = unseen(stream, archive, wis2)
     added = wis2.loc[new]

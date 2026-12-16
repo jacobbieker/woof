@@ -562,10 +562,14 @@ def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str)
     directory = Path(out) / WIS2_OBS_DIR
     window = [int(hours) for hours in observations["window_hours"]]
     path = directory / "wis2-e2s.json"
-    receipt = json.loads(path.read_text()) if path.is_file() else None
+    try:
+        receipt = json.loads(path.read_text()) if path.is_file() else None
+    except (OSError, ValueError):  # a build cut short: build again
+        receipt = None
     init = np.datetime64(cycle.replace(tzinfo=None) if cycle.tzinfo is None else
                          cycle.astimezone(timezone.utc).replace(tzinfo=None), "s")
-    if (receipt is None or receipt.get("init") != str(init) or receipt.get("window_hours") != window
+    if (receipt is None or receipt.get("schema") != wis2_e2s.SCHEMA or receipt.get("init") != str(init)
+            or receipt.get("window_hours") != window or receipt.get("box") != list(wis2_e2s.GLOBE)
             or set(receipt.get("streams", ())) != set(wis2_e2s.HEALDA_STREAMS)
             or not all((directory / item["path"]).is_file() for item in receipt["streams"].values())):
         print(f"fetch: reading WIS2 observations over {window} h around {init} into {directory}", flush=True)

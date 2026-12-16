@@ -230,6 +230,9 @@ def test_union_adds_only_reports_the_archive_lacks():
     frame, added = merge.union("prepbufr", archive, wis2_frame)
     assert added == 1 and list(frame["station"]) == ["72340", "72340", "72649"]
     assert list(frame.columns) == list(archive.columns)  # the archive's columns, error_t dropped
+    # an empty archive frame still sets the columns and types
+    frame, added = merge.union("prepbufr", archive.iloc[:0], wis2_frame)
+    assert added == 3 and list(frame.columns) == list(archive.columns)
 
 
 def test_combine_modes_and_request_time():
@@ -302,7 +305,8 @@ def test_wis2_frames_are_reused_for_the_same_cycle_and_window(monkeypatch, tmp_p
     def build(init, directory, *, streams, window_hours):
         built.append(str(init))
         receipt = {"schema": wis2_e2s.SCHEMA, "store": "s3://x", "snapshot": "S", "init": "2026-01-15T00:00:00",
-                   "window_hours": list(window_hours), "quality_mark": 2.0, "errors": "e", "licence": "l", "qc": {},
+                   "window_hours": list(window_hours), "box": list(wis2_e2s.GLOBE), "quality_mark": 2.0,
+                   "errors": "e", "licence": "l", "qc": {},
                    "streams": {s: {"path": f"{s}.parquet", "rows": 0} for s in streams}}
         Path(directory).mkdir(parents=True, exist_ok=True)
         for s in streams:
@@ -315,4 +319,7 @@ def test_wis2_frames_are_reused_for_the_same_cycle_and_window(monkeypatch, tmp_p
     first = earth2_run.wis2_observations(tmp_path, datetime(2026, 1, 15), obs, "nnja+wis2")
     second = earth2_run.wis2_observations(tmp_path, datetime(2026, 1, 15), obs, "nnja+wis2")
     assert len(built) == 1 and first == second and first["mode"] == "nnja+wis2"
+    (tmp_path / earth2_run.WIS2_OBS_DIR / "wis2-e2s.json").write_text("{")  # a build cut short
+    earth2_run.wis2_observations(tmp_path, datetime(2026, 1, 15), obs, "nnja+wis2")
+    assert len(built) == 2
     assert first["frames"] == {"prepbufr": "prepbufr.parquet", "gpsro": "gpsro.parquet", "satwnd": "satwnd.parquet"}

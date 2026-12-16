@@ -1220,6 +1220,9 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
                                   np.array([np.datetime64(request["init"])]))
     else:
         names = [streams[index] if index < len(streams) else f"stream{index}" for index in range(len(schemas))]
+        if len(streams) < len(schemas):  # unnamed streams would silently fall back to the archive
+            raise ValueError(f"--earth2-obs {wis2['mode']}: the model names {len(streams)} of its "
+                             f"{len(schemas)} observation streams")
         frames, sources_by_stream = _observations_with_wis2(wis2, names, sources, schemas, request["init"],
                                                             fetch_dataframes)
     stage("observations", begin, f"{workers} CPU threads / network")
