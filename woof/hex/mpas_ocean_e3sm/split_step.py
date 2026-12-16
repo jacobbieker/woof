@@ -1,8 +1,10 @@
-"""E3SM v3.2.0 MPAS-Ocean's split-explicit step (``ocn_time_integrator_split``) on the GPU.
+"""E3SM v3.2.0 MPAS-Ocean's split-explicit steps (``ocn_time_integrator_split``, ``_split_ab2``) on the GPU.
 
-:func:`split_step` is E3SM's ``'split_explicit'`` step on one block, word-exact
-in exact mode against the E3SM oracle (``tools/e3sm_ocean_oracle``,
-``tests/test_e3sm_ocean_oracle.py``). Where E3SM's step differs from
+:func:`split_step` is E3SM's ``'split_explicit'`` step on one block, or its
+default ``'split_explicit_ab2'`` (AB2 on the baroclinic momentum, the
+thickness recomputed from the mean of the new and current thicknesses;
+:func:`split_init` is its init), word-exact in exact mode against the E3SM
+oracle (``tools/e3sm_ocean_oracle``, ``tests/test_e3sm_ocean_oracle.py``). Where E3SM's step differs from
 v8.4.2's (:mod:`woof.hex.mpas_ocean.split_step_v842`), this lane follows
 E3SM:
 

@@ -2441,7 +2441,16 @@ friends). So far:
   del4), with `ocn_meshScaling` held on its own mesh case. E3SM's Leith
   reads `meshScalingDel2` (v8.4.2's reads `meshScaling`). The
   mesh-density scaling and a del2 or del4 viscosity that is on but not
-  positive (E3SM's init stops) are refused by name.
+  positive (E3SM's init stops) are refused by name. E3SM's default
+  integrator, `'split_explicit_ab2'` (plan E4a,
+  `ocn_time_integrator_split_ab2` and its init), is word-exact too: on a
+  restart, one outer iteration of two baroclinic iterations with AB2 on the
+  previous step's tendency and Coriolis term (`normalVelocityTendOld`,
+  `CoriolisTermOld`), the barotropic subcycles on the bottom depth plus the
+  subcycle's SSH, and the thickness recomputed from the mean of the new and
+  current thicknesses; on a cold start, the init's barotropic split
+  (`config_filter_btr_mode` included) and the forward-Euler first step.
+  The split-implicit integrator is still refused by name.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`

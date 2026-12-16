@@ -522,10 +522,9 @@ def test_the_gate_sees_a_changed_word(reference):
      "D(M(M(dragCoeff, ke), normalVelocity[i]), layerThickEdgeDrag[i])",
      "M(dragCoeff, D(M(ke, normalVelocity[i]), layerThickEdgeDrag[i]))",
      "tend/normalVelocity", "e3sm_explicit_drag"),
-    # E4a: AB2's old terms weighted one by one instead of summed first; the recomputed edge
-    # thickness's weight a hair off
+    # E4a: AB2 without the old Coriolis term; the recomputed edge thickness's weight a hair off
     ("woof.hex.mpas_ocean_e3sm.split_step", "M(dt05, A(tendOld[b + k], corOld[b + k]))",
-     "A(M(dt05, tendOld[b + k]), M(dt05, corOld[b + k]))", "state/normalVelocity@2", "e3sm_ab2_defaults"),
+     "M(dt05, tendOld[b + k])", "state/normalVelocity@2", "e3sm_ab2_defaults"),
     ("woof.hex.mpas_ocean_e3sm.split_step", "layerThickEdgeFlux[b + k] = A(M(0.25, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
      "layerThickEdgeFlux[b + k] = A(M(0.2500001, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
      "state/layerThickness@2", "e3sm_ab2_defaults"),

@@ -17,7 +17,10 @@ registry parser for `mpas_ocn_config.F`'s include files, and links
 pixi environment's unless `GFORTRAN`, `CPP`, `CC` name others.
 
 - `run_split_step.F90`: the driver (`INPUT OUTPUT [mesh]`); the stream is
-  the v8.4.2 oracle's (`tools/mpas_ocean_oracle/oracle_stream.F90`).
+  the v8.4.2 oracle's (`tools/mpas_ocean_oracle/oracle_stream.F90`). It
+  steps `ocn_time_integrator_split` or, with `config_time_integrator =
+  'split_explicit_ab2'`, `ocn_time_integrator_split_ab2` (each after its
+  init).
 - `stubs_e3sm.F90`, `stubs_unported.F90`: what the v8.4.2 oracle's
   `stubs.F90` does not stand in for (that file is shared; E3SM's framework
   calls add pool and timekeeping entry points to it).
