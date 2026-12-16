@@ -93,6 +93,12 @@ def fake_runtime(monkeypatch):
             return [{"path": "frame.nc", "member": 0, "lead_hours": 0}]
 
     monkeypatch.setattr(earth2_runner, "ParallelFrames", Frames)
+
+    def kernels(device, request):
+        calls["kernels_device"] = device
+        return {"kernels": "upstream" if device == "cuda" else "torch", "patched": []}
+
+    monkeypatch.setattr(earth2_runner, "_healda_kernels", kernels)
     calls["written"], calls["rows"] = written, rows
     return calls
 
@@ -195,6 +201,26 @@ def test_analysis_request_carries_the_observation_contract(monkeypatch, tmp_path
     assert seen["python_extras"] == (row["earth2studio_extra"],)
 
 
+def test_an_unknown_kernel_choice_is_refused_before_the_runtime_starts(monkeypatch, tmp_path):
+    monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
+    monkeypatch.setenv("WOOF_EARTH2_CACHE", str(tmp_path / "weights"))
+    monkeypatch.setenv("WOOF_HEALDA_KERNELS", "triton")
+    from woof import hf_fetch
+    monkeypatch.setattr(hf_fetch, "fetch", lambda *_: {"package_root": str(tmp_path / "package")})
+    monkeypatch.setattr(earth2_run, "_donor", lambda **kwargs: {"parallelism": "1 thread"})
+    monkeypatch.setattr(earth2_run, "earth2_python", lambda extras=(): sys.executable)
+    monkeypatch.setattr(earth2_run.subprocess, "run", lambda *a, **k: pytest.fail("runtime started"))
+    with pytest.raises(ValueError, match="WOOF_HEALDA_KERNELS='triton'"):
+        earth2_run.run_model(model="earth2-healda-v2", cycle=datetime(2026, 1, 15), hours=0, area=None,
+                             out=tmp_path, prepare_only=True)
+
+
+def test_an_analysis_without_torch_forms_is_refused_off_cuda(fake_runtime, tmp_path):
+    with pytest.raises(RuntimeError, match="runs only on CUDA"):
+        earth2_runner.assimilate(_request(tmp_path, model_class="OtherDA"), 2, 0.0, None,
+                                 lambda *_: None, "mps")
+
+
 def test_runner_cpu_stage_constructs_no_analysis_model(monkeypatch, tmp_path, capsys):
     import importlib.metadata
     monkeypatch.setenv("GPUWM_NO_LOCAL_GPU", "1")
@@ -248,3 +274,56 @@ def test_analysis_extra_without_a_recipe_for_this_driver_is_refused_before_build
     monkeypatch.setattr(earth2_env, "ensure", lambda *a, **k: pytest.fail("built an environment"))
     with pytest.raises(ValueError, match="no cu12 recipe"):
         earth2_env.earth2_python("earth2 analysis", ("da-healda-v2",), exact=True, provision=True)
+
+
+def test_the_analysis_runs_on_cuda_with_the_upstream_kernels(fake_runtime, tmp_path):
+    result, _ = _assimilate(_request(tmp_path))
+    assert fake_runtime["device"] == "cuda" and fake_runtime["kernels_device"] == "cuda"
+    assert result["device"] == "cuda" and result["kernels"]["kernels"] == "upstream"
+
+
+def test_the_analysis_runs_on_metal_with_the_torch_kernels(fake_runtime, tmp_path):
+    synced = []
+    sys.modules["torch"].mps = SimpleNamespace(synchronize=lambda: synced.append(1))
+    stages = []
+    result = earth2_runner.assimilate(_request(tmp_path), 2, 0.0, None,
+                                      lambda name, *_: stages.append(name), "mps")
+    assert fake_runtime["device"] == "mps" and fake_runtime["kernels_device"] == "mps"
+    assert result["device"] == "mps" and result["kernels"]["kernels"] == "torch"
+    assert len(synced) == 2
+
+
+def test_the_kernels_go_in_before_earth2studio_imports_healda(fake_runtime, monkeypatch, tmp_path):
+    # earth2studio.models.da imports healda once; off CUDA healda needs the install's Triton stub
+    # first, so the model module must not be imported before _healda_kernels runs.
+    da = sys.modules["earth2studio.models.da"]
+    monkeypatch.delitem(sys.modules, "earth2studio.models.da")
+    order = []
+
+    def kernels(device, request):
+        order.append("earth2studio.models.da" in sys.modules)
+        sys.modules["earth2studio.models.da"] = da
+        return {"kernels": "torch", "patched": []}
+
+    monkeypatch.setattr(earth2_runner, "_healda_kernels", kernels)
+    sys.modules["torch"].mps = SimpleNamespace(synchronize=lambda: None)
+    earth2_runner.assimilate(_request(tmp_path), 2, 0.0, None, lambda *_: None, "mps")
+    assert order == [False]
+
+
+@pytest.mark.parametrize("cuda,mps,expected", [(True, True, "cuda"), (False, True, "mps"),
+                                               (False, False, None)])
+def test_an_analysis_takes_the_cuda_card_then_metal(cuda, mps, expected):
+    torch = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: cuda),
+                            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: mps)))
+    if expected is None:
+        with pytest.raises(RuntimeError, match="neither a CUDA device nor Metal"):
+            earth2_runner.analysis_device(torch, {})
+    else:
+        assert earth2_runner.analysis_device(torch, {}) == expected
+
+
+def test_the_metal_receipt_records_the_driver_allocation_not_a_cuda_peak():
+    torch = SimpleNamespace(mps=SimpleNamespace(driver_allocated_memory=lambda: 3 * 2**30))
+    memory = earth2_runner._assimilation_memory(torch, "mps", None)
+    assert memory["mps_driver_gib"] == 3.0 and memory["peak_gpu_gib"] is None
