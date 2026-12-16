@@ -1672,8 +1672,7 @@ Synthetic checks (`tests/test_var_radiance_outer_loops.py`):
 - VarBC is updated once per loop with that loop's block.
 - `crtm` lists of the wrong length are refused.
 
-Still refused: radiances on Metal (R-d). 4D-Var with the hybrid B is
-4D.6.H4.
+Radiances on Metal: 4D.6.R-d. 4D-Var with the hybrid B is 4D.6.H4.
 
 ## 4D.6.R-d: radiances on Metal (2026-12-15)
 
@@ -1700,7 +1699,16 @@ No radiance code refuses Metal. What runs where on a Metal Mac:
 Gates: on pb (CUDA, A6000) and on the Mac (Metal, M3 Max), the FGAT and
 4DEnVar radiance lanes, the radiance device route and the 4D-Var CLI tests
 give 83 passed and 11 skipped on each. The L1 radiance lanes on the Mac's
-host child: RD_L1_PENDING.
+host child (`WOOF_TEST_VAR4D_BACKEND=mlx`, WRFDA 4.8.1, 2026-12-16) give 3 passed in
+4 h 34 min:
+
+- One loop: `J0` 65380.91 vs 65367.60 (2.0e-4), final `J` 40391.76 vs
+  40356.43 (8.8e-4), 36 CG lines each, 11922 radiances used.
+- `jcdfi`: final `J` 40499.19 vs 40464.37 (8.6e-4), `Jc` 99.22 vs 99.73,
+  `VARBC.out` worst coefficient 9.1e-4.
+- Two outer loops: loop 2 `J0` 48870.71 vs 48936.30 (1.3e-3), final `J`
+  44002.19 vs 44028.99 (6.1e-4), `VARBC.out_01`/`VARBC.out` worst 8.4e-4 and
+  6.4e-4.
 
 ## 4D.6.H4: hybrid 4D-Var (`var4d` with `ensdim_alpha > 0`) (2026-12-11)
 
