@@ -510,3 +510,34 @@ def test_cli_l0_against_wrfda(tmp_path, oracle, generation):
 L0_LOOP2_J0_RTOL = {"4.7.1": 1e-2, "4.8.1": 1e-2}
 L0_LOOP2_G0_RTOL = {"4.7.1": 1.2, "4.8.1": 1.5e-1}
 L0_LOOP2_JF_RTOL = {"4.7.1": 2e-3, "4.8.1": 1e-3}
+
+
+def test_metal_rerun_carries_the_radiances(tmp_path, capsys, monkeypatch):
+    """4D-Var radiances on Metal (4D.6.R-d): a missing ``--fgat-radiance-scene`` is refused by the
+    Metal parent before anything reruns; with the scenes the whole command line, radiance flags
+    included, reruns in the host-backend child (M4 step 1), which reads the scenes and runs CRTM."""
+    import subprocess
+    import sys
+    import types
+
+    from woof import backend, var_cli
+    from woof import wrf_exact
+
+    monkeypatch.setattr(backend, "active", lambda: "mlx")
+    monkeypatch.setattr(wrf_exact, "DIAGNOSTICS_ENABLED", True)
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda argv, env: calls.append((argv, env)) or types.SimpleNamespace(
+        returncode=0))
+    obs, fgs = _files(tmp_path)
+    rad = ("--fgat-radiance-scene", str(tmp_path / "scene"), "--radiance-bands", "6200,7330")
+    assert main(_forecast_argv(tmp_path, obs, "--var4d-bin", "3600", *rad, first=fgs[0])) == 2
+    assert "does not exist" in capsys.readouterr().err
+    assert not calls
+    seen = []
+    monkeypatch.setattr(var_cli, "_radiance_kwargs", lambda args: seen.append(args.fgat_radiance_scene) or {})
+    argv = _forecast_argv(tmp_path, obs, "--var4d-bin", "3600", *rad, first=fgs[0])
+    assert main(argv) == 0
+    assert "rerunning this command in a host-backend child" in capsys.readouterr().out
+    assert seen == [[tmp_path / "scene"]]
+    assert len(calls) == 1 and calls[0][0] == [sys.executable, "-m", "woof", *argv]
+    assert calls[0][1]["WOOF_BACKEND"] == "host"
