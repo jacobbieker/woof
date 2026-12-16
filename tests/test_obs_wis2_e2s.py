@@ -134,7 +134,7 @@ def test_satwnd_subsets_by_satellite_and_method():
     counts = Counter()
     frame = wis2_e2s.satwnd_frame(wis2_e2s.amv_arrays(root, START, END, BOX, counts), counts)
     by = dict(zip(frame["satellite_id"].astype(int), frame["subset"].astype(str)))
-    assert by == {71: "NC005067", 852: "NC005081", 224: "NC005091"}  # 811 (MTG) has no NCEP subset here
+    assert by == {71: "NC005067", 852: "NC005081", 224: "NC005091"}  # 811 (GK-2A AMI) has no NCEP subset here
     assert counts["e2s_amv_satellite_811_method_1_no_subset"] == 1
     assert (frame["class"] == "SATWND").all() and frame["quality"].isna().all()
     assert (frame["lon"] >= 0).all()
@@ -236,6 +236,7 @@ def test_combine_modes_and_request_time():
     merge = _merge()
     streams = ["prepbufr", "gpsro", "satwnd", "atms"]
     archive = {"prepbufr": _prepbufr_like(["1"], [181]), "atms": pd.DataFrame({"x": [1, 2]})}
+    archive["atms"].attrs["channels"] = {"atms": [1, 2]}  # the HealDA adapter reads it
     wis2_frames = {"prepbufr": _prepbufr_like(["2", "3"], [181, 181])}
     assert merge.nnja_streams("wis2", streams) == ["atms"]
     assert merge.nnja_streams("wis2-only", streams) == []
@@ -245,8 +246,10 @@ def test_combine_modes_and_request_time():
     assert len(frames[0]) == 2 and frames[1] is None and len(frames[3]) == 2
     assert sources == {"prepbufr": {"wis2": 2}, "gpsro": {"wis2": 0}, "satwnd": {"wis2": 0}, "atms": {"nnja": 2}}
     assert frames[0].attrs["request_time"].tolist() == when.tolist()
+    assert frames[3].attrs["channels"] == {"atms": [1, 2]}
     frames, sources = merge.combine("nnja+wis2", streams, archive, wis2_frames, when)
     assert len(frames[0]) == 3 and sources["prepbufr"] == {"nnja": 1, "wis2": 2}
+    assert frames[3].attrs["channels"] == {"atms": [1, 2]}
     with pytest.raises(ValueError, match="unknown observation mode"):
         merge.nnja_streams("wis3", streams)
 

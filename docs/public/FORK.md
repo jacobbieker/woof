@@ -64,6 +64,7 @@ specifics here.
   - [ML ensemble members (opt-in)](#ml-ensemble-members-opt-in)
   - [Earth-2 models on Earth2Studio 1.0](#earth-2-models-on-earth2studio-10)
   - [HealDA v2 observation-only analysis (opt-in source)](#healda-v2-observation-only-analysis-opt-in-source)
+  - [WIS2 observations for HealDA v2 and the other Earth2Studio DA models (opt-in)](#wis2-observations-for-healda-v2-and-the-other-earth2studio-da-models-opt-in)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -3490,6 +3491,55 @@ relative differences were:
   0 mask mismatches in 36 M pairs.
 - featurize: identical ids, and metadata within one bf16 ulp.
 - FiLM tokenizer 5.6e-3.
+
+### WIS2 observations for HealDA v2 and the other Earth2Studio DA models (opt-in)
+
+`woof fetch --source earth2-healda-v2 --earth2-obs MODE` chooses what the
+analysis assimilates. The default, `nnja`, is NNJA alone, as before.
+
+- `wis2` takes the conventional, GPS-RO and AMV streams from the WIS2
+  Global Cache archive (`bkr/obs/wis2.icechunk`) and the radiances from
+  NNJA.
+- `nnja+wis2` takes NNJA plus each WIS2 report NNJA lacks.
+- `wis2-only` takes WIS2 alone, with no radiances.
+
+`woof/obs/wis2_e2s.py` reads the window with `woof.obs.wis2`'s quality
+control and lays the reports out as Earth2Studio's NNJA sources do. It
+writes three wide frames: `prepbufr` (PrepBUFR report types 120/220,
+131/231, 180/280, 181/281, 183/284, 229 and 290, with NNJA's columns and
+quality mark 2), `gpsro` (the ionosphere-corrected bending angle at each
+tangent point) and `satwnd` (AMVs with the NCEP dump subset HealDA types
+them from). Each row also carries its WRFDA OBSPROC error. HealDA does not
+read the error.
+
+`woof obs wis2 e2s --init T --out DIR` writes the frames as Parquet with a
+receipt. The receipt records the store snapshot, the window and every QC
+count. `--streams surface` adds a long `t2m`/`d2m`/`u10m`/`v10m`/`msl`/`sp`
+frame in the layout the surface DA models (StormCast SDA, CorrDiff SDA)
+read. The fetch receipt records the observation source and the rows each
+source gave per stream. A fetch is reused only under the same source.
+
+In `nnja+wis2` a WIS2 report is dropped as a duplicate when NNJA holds the
+same report. The keys are:
+
+- surface reports: station and hour;
+- soundings: station and cycle;
+- other reports: position, minute and pressure;
+- occultations: satellite, transmitter and minute;
+- AMVs: satellite, ten minutes, position and pressure.
+
+`woof/obs/e2s_obs_merge.py` does this inside the Earth2Studio runtime,
+which loads it by path. `land_reports(..., extras=True)` also carries snow
+depth, present weather, visibility, gust and precipitation totals, which
+the reader dropped before.
+
+Gaps:
+
+- WIS2 has no GOES or Himawari AMVs that pass the reader's quality index.
+- GK-2A AMI (satellite 811) AMVs have no NCEP subset that HealDA types,
+  so they are dropped and counted.
+- Only Metop scatterometers are passed (HealDA treats ASCAT as the only
+  scatterometer).
 
 ## Data sources, products and tooling
 

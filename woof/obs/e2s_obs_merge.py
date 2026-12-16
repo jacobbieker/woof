@@ -179,7 +179,11 @@ def combine(mode: str, streams, archive: dict, wis2: dict, request_time) -> tupl
             frame = own
             sources[stream] = {"nnja": 0 if own is None else int(len(own))}
         if frame is not None:
+            # pandas 3 drops attrs in DataFrame(frame) and the union's rebuild; the adapters read them
+            # (a radiance stream's attrs["channels"]), so the source frames' attrs are carried over
+            attrs = {**dict(getattr(extra, "attrs", None) or {}), **dict(getattr(own, "attrs", None) or {})}
             frame = pd.DataFrame(frame, copy=False)
+            frame.attrs.update(attrs)
             frame.attrs["request_time"] = request_time
         frames.append(frame)
     return frames, sources
