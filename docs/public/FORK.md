@@ -863,7 +863,8 @@ dicts).
   `zbgc_c2n_proteins`, `bgc_inactive_diagnostics`, `zsal_solve`,
   `bgc_snow_new_category`, `subcycle_snow_ice_tracers`, `zap_snow_area`,
   `zaero_snow_scavenging`, `shortwave_bio_grid`, `total_chlorophyll`,
-  `shortwave_category_stop` and `algae_without_nitrate`;
+  `shortwave_category_stop`, `lateral_melt_heat` and
+  `algae_without_nitrate`;
   and the MPAS-Seaice velocity solver's `planar_metric_terms`,
   `periodic_local_coords` and `weak_ridge_delta`.
   The list and its values are in
@@ -2604,11 +2605,31 @@ and ported to the device.
   in cell order, within 2 ulp of an exact sum. Each window's books gate
   mass and salt at 1e-12 of the change (or 1e-15 of the content). Energy
   is gated at 1e-10 of the ice's energy content instead. The member does not close energy to
-  rounding: its terms weight the fluxes by the ice area at the step's
-  start, while the content uses the area at its end. Measured over three
+  rounding because BL99's temperature solve does not: it stops iterating
+  at |dTsf| < 5e-4 K and holds the column's energy to 0.9 x ferrmax
+  (9e-4 W/m2), and the member's error is that (about 2e-5 W/m2 a cell in
+  the X3 test). With both tolerances tightened in a diagnostic run the
+  error fell to the rounding of the content totals. (The area weights are
+  consistent: `scale_fluxes` divides by the same end-of-step area the
+  member multiplies by.) Measured over three
   1 h windows, its energy error was 3.5e-10 to 1.2e-5 of the change but
   2e-14 to 5.5e-12 of the content. Restarts carry the member's
   accumulators. Nothing outside the books changes.
+- **Lateral melt's heat to the ocean (correction `lateral_melt_heat`,
+  on in the corrected mode; a model-state change).** v8.4.2's
+  `lateral_melt` (`ice_therm_itd.F90:928-944`) shrinks the category's ice
+  and snow volumes by (1 - rside) before it forms the heat flux to the
+  ocean from them, while its water and salt take the volumes before the
+  melt. The ocean gets rside x (1 - rside) of the melted enthalpy while
+  the ice loses rside of it, so rside^2 of the column's energy leaves the
+  coupled system each step with lateral melt. The correction forms the
+  heat flux from the volumes before the melt. `oceanHeatFlux` moves by
+  exactly rside^2 x E / dt (held in the ITD oracle cases), only where
+  rside > 0, which needs a melting potential (frzmlt < 0). In the coupled
+  X3 path that happens only with the ocean's frazil (opt-in), so the
+  default coupled run does not change. Standalone MPAS-Seaice runs in the
+  corrected mode change wherever they melt ice laterally. Exact mode
+  keeps v8.4.2's words (user decision 2026-12-16).
 - **Observed ice at the start (X3, opt-in;
   `--mpas-ocean-sea-ice-obs osisaf|nsidc`).** The coupled sea ice can
   start from an OSI SAF or NOAA/NSIDC concentration analysis

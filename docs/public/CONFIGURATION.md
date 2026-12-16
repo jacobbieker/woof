@@ -883,7 +883,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `zbgc_c2n_proteins`, `bgc_inactive_diagnostics`, `zsal_solve`,
   `bgc_snow_new_category`, `subcycle_snow_ice_tracers`, `zap_snow_area`,
   `zaero_snow_scavenging`, `shortwave_bio_grid`, `total_chlorophyll`,
-  `shortwave_category_stop` and `algae_without_nitrate`.
+  `shortwave_category_stop`, `lateral_melt_heat` and
+  `algae_without_nitrate`.
 - MPAS-Seaice velocity solver set-up (the time step's
   `basis_corrections` / `weak_corrections` names): `planar_metric_terms`
   and `periodic_local_coords` (variational basis; planar or periodic mesh only) and `weak_ridge_delta` (weak stress divergence).

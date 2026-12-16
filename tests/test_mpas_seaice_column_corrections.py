@@ -358,3 +358,37 @@ def test_zap_snow_area_moves_every_z_aerosol_s_flux():
         ulp = np.spacing(np.abs(got_default[key][cells, m]))
         np.testing.assert_allclose(moved[cells], expected[cells], rtol=0.0, atol=2.0 * ulp.max())
     assert not np.any(got_fixed[key][:, 3:] - got_default[key][:, 3:])
+
+
+@requires_gpu
+@pytest.mark.parametrize("name", ["itd_bl99_update_ocean", "itd_mushy_three_layers_update_ocean",
+                                  "itd_bl99_single_category"])
+def test_lateral_melt_heat_sends_the_ocean_the_melted_enthalpy(name):
+    """v8.4.2's lateral_melt shrinks the category's volumes by (1 - rside) and then forms the heat flux to the
+    ocean from them, so the ocean gets rside*(1 - rside) of the melted enthalpy where the ice loses rside of it.
+    With the correction the heat flux takes the volumes before the melt: oceanHeatFlux moves by
+    rside**2 * E / dt (E the column's enthalpy before the melt, (1 - rside) E after it), only where rside > 0,
+    and nothing else moves (the ice's state, its water and salt are v8.4.2's)."""
+    default = _case(co.ITD_CASES, name, config_physics_mode="exact")
+    fixed = _case(co.ITD_CASES, name, config_physics_mode="exact", **{KEY: "lateral_melt_heat"})
+    rside = np.asarray(default["pools"]["melt_growth_rates"]["lateralIceMeltFraction"])
+    dt = default["config"]["config_dt"]
+    got_default, _ = co.run_gpu(default)
+    got_fixed, _ = co.run_gpu(fixed)
+    key = "ocean_fluxes/oceanHeatFlux"
+    for k in got_default:
+        if k != key:
+            assert co.word_mismatches(got_fixed[k], got_default[k]) == 0, k
+    moved = (got_fixed[key] - got_default[key])[:rside.size]
+    assert np.all(moved[rside <= 0.0] == 0.0)
+    q_i, q_s = got_default["tracers/iceEnthalpy"], got_default["tracers/snowEnthalpy"]
+    v_i = got_default["tracers/iceVolumeCategory"][..., 0]
+    v_s = got_default["tracers/snowVolumeCategory"][..., 0]
+    after = ((q_i.mean(axis=2) * v_i).sum(axis=1) + (q_s.mean(axis=2) * v_s).sum(axis=1))[:rside.size]
+    expected = rside ** 2 / (1.0 - rside) * after / dt
+    cells = np.flatnonzero(moved)
+    assert cells.size >= 4 and np.all(rside[cells] > 0.0) and np.all(moved[cells] < 0.0)
+    # where the ITD cleanup leaves the melted column alone, the move is rside**2 E / dt to rounding
+    exact = np.abs(moved[cells] / expected[cells] - 1.0) < 1.0e-12
+    assert exact.sum() >= 4
+    np.testing.assert_allclose(moved[cells], expected[cells], rtol=0.1)

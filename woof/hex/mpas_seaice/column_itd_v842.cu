@@ -108,6 +108,7 @@
 #define ITD_HEAT_CAPACITY 128
 #define ITD_SOLVE_ZSAL 256     // zsal_solve: the column package's solve_zsal
 #define ITD_ZAP_SNOW_AREA 512  // zap_snow_area: zap_small_areas' zap_snow sees the category's area
+#define ITD_LATERAL_MELT_HEAT 1024  // lateral_melt_heat: lateral_melt's heat flux from the volumes before the melt
 
 #define ITD_RHOSI 940.0
 #define ITD_SALT_LOSS 0.4
@@ -824,15 +825,22 @@ __device__ void itd_lateral_melt(const ItdTracers &T, double dt, int ncat, doubl
         }
         *meltl = A(*meltl, M(vicen[n], rside));
         vicen_init[n] = vicen[n];
+        const double vsnon_init = vsnon[n];
         aicen[n] = M(aicen[n], S(1.0, rside));
         vicen[n] = M(vicen[n], S(1.0, rside));
         vsnon[n] = M(vsnon[n], S(1.0, rside));
+        // v8.4.2 forms the heat flux from the volumes after the melt (ice_therm_itd.F90:928-944), so the
+        // ocean gets rside*(1-rside) of the melted ice's and snow's enthalpy where the ice loses rside of it;
+        // the lateral_melt_heat correction takes the volumes before the melt, as dfresh and dfsalt do
+        const bool heat_fix = flags & ITD_LATERAL_MELT_HEAT;
+        const double vi_heat = heat_fix ? vicen_init[n] : vicen[n];
+        const double vs_heat = heat_fix ? vsnon_init : vsnon[n];
         for (int k = 0; k < COL_NILYR; ++k) {
-            double dfhocn = D(M(D(M(tr[ix[TI_QICE] + k], rside), dt), vicen[n]), (double)COL_NILYR);
+            double dfhocn = D(M(D(M(tr[ix[TI_QICE] + k], rside), dt), vi_heat), (double)COL_NILYR);
             *fhocn = A(*fhocn, dfhocn);
         }
         for (int k = 0; k < ITD_NSLYR; ++k) {
-            double dfhocn = D(M(D(M(tr[ix[TI_QSNO] + k], rside), dt), vsnon[n]), (double)ITD_NSLYR);
+            double dfhocn = D(M(D(M(tr[ix[TI_QSNO] + k], rside), dt), vs_heat), (double)ITD_NSLYR);
             *fhocn = A(*fhocn, dfhocn);
         }
         if (T.nbio) {
