@@ -85,6 +85,8 @@ _REMAPPED = 256
 ZAP_WARNING = "WARN  zap_snow_temperature: temperature out of bounds!"
 #: the opt-in correction of zap_small_areas' zap_snow area (column_v842.CORRECTIONS)
 ZAP_SNOW_AREA = "zap_snow_area"
+#: the correction of lateral_melt's heat flux to the ocean (column_v842.CORRECTIONS)
+LATERAL_MELT_HEAT = "lateral_melt_heat"
 
 #: the stop labels by the kernel's abort code
 STOP_LABELS = {
@@ -219,7 +221,8 @@ def _flags(configs: dict, state: "cv.ColumnState") -> int:
             configs["config_use_topo_meltponds"], configs["config_update_ocean_fluxes"],
             state.ktherm != 0,            # colpkg_init_thermo's heat_capacity
             cv.solves_zsal(configs),      # zsal_solve: the column package's solve_zsal
-            ZAP_SNOW_AREA in cv.corrections(configs))
+            ZAP_SNOW_AREA in cv.corrections(configs),
+            LATERAL_MELT_HEAT in cv.corrections(configs))
     return sum(int(bool(b)) << i for i, b in enumerate(bits))
 
 

@@ -105,8 +105,8 @@ ICE_BOOK_FIELDS = sd.EXCHANGE_FIELDS + ICE_EXCHANGE_FIELDS
 
 
 #: the sea ice's energy, relative to its content: v8.4.2's conservation-check member does not close the
-#: energy to rounding (its surface terms take the ice area after the step, longwaveDown and snowfall the area
-#: before it); measured 2e-14 .. 5e-12 of the content over the X3 test's windows (BL99, 1 h). Mass and salt
+#: energy to rounding because BL99's temperature solve stops at |dTsf| < 5e-4 K and holds the column's energy
+#: only to 0.9 * ferrmax (9e-4 W/m2); measured 2e-14 .. 5e-12 of the content over the X3 test's windows (BL99, 1 h). Mass and salt
 #: are held to :data:`TOLERANCE` of the change or :data:`CONTENT_TOLERANCE` of the content, as the ocean.
 ICE_ENERGY_CONTENT_TOLERANCE = 1.0e-10
 #: the sea ice's own books (:mod:`woof.hex.mpas_seaice.conservation_check_v842`): quantity -> its Registry

@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Seaice correction `lateral_melt_heat` (on in the corrected mode; exact mode keeps v8.4.2's words; a
+  model-state change, user decision 2026-12-16): `lateral_melt` forms the ocean heat flux from the ice and snow
+  volumes before the melt, as its water and salt do. v8.4.2 uses the volumes after it, so the ocean got
+  rside x (1 - rside) of the melted enthalpy and rside^2 x E left the coupled system each step. Changes only cells
+  with lateral melt (frzmlt < 0); in the coupled X3 path that needs the opt-in ocean frazil, so the default coupled
+  run is unchanged. Corrected-mode standalone MPAS-Seaice runs with lateral melt change.
 - WOOF-RDA recipe combining GNSS radio occultation and the composite radar (opt-in; no default numeric result changes). `woof rda run --area ... --radio-occultation --composite-radar` no longer refuses: it takes the new `4dvar_area_ro_radar_ifs_2026-12-15.yaml` recipe (or its spherical twin; new lock rows), the 2026-12-14 radio-occultation recipe with `observations.composite_dbz` and w_composite / w_composite_clear 0.20 in stage 2 (0 in stage 1).
 - E3SM v3.2.0 MPAS-Ocean lane, plan E2b: Redi isoneutral mixing (`woof/hex/mpas_ocean_e3sm/redi.py`, `redi.cu`):
   `ocn_tracer_hmix_Redi_init` (the 'constant', 'equalGM' and 'data' closures; the 'none', 'ramp' and 'RossbyRadius'

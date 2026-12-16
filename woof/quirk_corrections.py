@@ -338,6 +338,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "shortwave_category_stop", "mpas_seaice", False, True, "shortwave bioabsorption of the z-aerosols",
         "one category's remap stop no longer zeroes the later categories' shortwave z-aerosol tracers"),
     QuirkCorrection(
+        "lateral_melt_heat", "mpas_seaice", False, True, "lateral melt (frzmlt < 0; coupled: the ocean's frazil)",
+        "lateral_melt's heat flux to the ocean takes the melted ice's and snow's volumes before the melt, as its "
+        "water and salt do"),
+    QuirkCorrection(
         "algae_without_nitrate", "mpas_seaice", False, True, "vertical biochemistry without the nitrate tracer",
         "algal_dyn runs without nitrate (no nitrate read, written or nitrified) instead of the config stop"),
     # MPAS-Seaice v8.4.2 velocity solver set-up (woof.hex.mpas_seaice.timestep_v842)

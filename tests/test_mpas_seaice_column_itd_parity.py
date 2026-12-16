@@ -164,8 +164,8 @@ def test_gpu_matches_the_v842_oracle_word_for_word(fresh_module):
      "tracers/iceAreaCategory", "itd_mushy_level_ponds"),
     # lateral melt's snow heat flux on the ice volume (a reordering of the ocean heat flux's
     # sum only moves words below the accumulator's last place, so the gate is a slip)
-    ("double dfhocn = D(M(D(M(tr[ix[TI_QSNO] + k], rside), dt), vsnon[n]), (double)ITD_NSLYR);",
-     "double dfhocn = D(M(D(M(tr[ix[TI_QSNO] + k], rside), dt), vicen[n]), (double)ITD_NSLYR);",
+    ("double dfhocn = D(M(D(M(tr[ix[TI_QSNO] + k], rside), dt), vs_heat), (double)ITD_NSLYR);",
+     "double dfhocn = D(M(D(M(tr[ix[TI_QSNO] + k], rside), dt), vi_heat), (double)ITD_NSLYR);",
      "ocean_fluxes/oceanHeatFlux", "itd_bl99_cesm_ponds"),
     # zap_snow's fresh water at the ice density
     ("double xtmp = D(M(RHOS, *vsnon), dt);", "double xtmp = D(M(RHOI, *vsnon), dt);",
