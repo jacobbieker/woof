@@ -2489,6 +2489,21 @@ and ported to the device.
   ocean started from rest; a rerun from HYCOM analysis currents is a
   follow-up. The slab-ocean H0 comparison gives -0.21 K along its own
   track.
+- **Wake gate's off-track reference: the storm's own basin.**
+  `components/hex/tools/coupled_ocean_wake.py` now takes the off-track
+  cells from the storm's basin only (`--basin storm`, the default): the
+  box's water cells joined to an on-track cell through water cells in the
+  box that share a mesh edge. Land separates basins, as in the IHO's
+  *Limits of Oceans and Seas* (S-23). For Ian, the rule drops the 87 East
+  Pacific cells in the box's south-west corner. Their SST falls by about
+  0.55 K under the 120 km atmosphere's own Pacific biases (too much liquid
+  cloud, too much wind), not under the storm. `--basin box` gives the
+  earlier reference, and the output records the rule, the cells it
+  dropped and the whole-box difference. From the HYCOM analysis start
+  (main 9d7848be2, CUDA, along the model's own track), the wake is
+  -0.224 +/- 0.067 K (3.4 se) in the storm's basin, against
+  -0.170 +/- 0.066 K (2.6 se) over the whole box. This changes the gate's
+  definition, not any model result.
 - **Exchange and areas.** The exchange is word-exact on the ocean's cell areas through the copy mapper. The
   atmosphere and ocean cell areas are checked to agree to 1e-6 (the `rtol` of `CopyMapper.check_areas`), so
   cross-component area consistency is at that level, not 1e-12. A book that compared no exchange fields, or not
