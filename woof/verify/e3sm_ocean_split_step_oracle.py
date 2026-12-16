@@ -125,8 +125,7 @@ CASES = (
     # quasi-monotone limiter, the vertical diffusivity)
     ("e3sm_redi_constant_ramp", "split_defaults", {**REDI_BASE}),
     ("e3sm_redi_limiter", "split_defaults", {
-        **REDI_BASE, "config_Redi_constant_kappa": 2.0e6,
-        "config_Redi_horizontal_taper": "none",
+        **REDI_BASE, "config_Redi_constant_kappa": 2.0e6, "config_Redi_horizontal_taper": "none",
         "config_Redi_min_layers_diag_terms": 3, "config_Redi_maximum_slope": 0.05,
         "config_Redi_quasi_monotone_safety_factor": 0.8}),
     ("e3sm_redi_untapered_floor", "split_defaults", {
@@ -171,35 +170,21 @@ def _physical_inputs(case: dict, config: dict) -> None:
 
 
 def _consistent_cell_edges(case: dict) -> None:
-    """Each cell's edges are the edges it is on (cellsOnEdge's order; past
-    maxEdges the cell leaves the edge), its neighbours the edges' other
-    cells (the missing cell across a land edge); a new vertex slot gets a
-    drawn vertex. The random
+    """Each cell's edges are the edges it is on (cellsOnEdge's order, at
+    most maxEdges), its neighbours the edges' other cells (the missing cell
+    across a land edge); a new vertex slot gets a drawn vertex. The random
     mesh's edgesOnCell are drawn apart from cellsOnEdge, which E3SM's Redi
     loops cannot run on (:func:`woof.hex.mpas_ocean_e3sm.redi.check_mesh`).
     A stream of its own, so no other input moves."""
     m, d = case["pools"]["mesh"], case["dims"]
     nc, ne, nv = d["nCells"], d["nEdges"], d["nVertices"]
     rs = np.random.RandomState(case["seed"] + 31)
-    cells_on_edge = m["cellsOnEdge"]
+    cells_on_edge = np.asarray(m["cellsOnEdge"])
     n_edges, edges, neighbours = m["nEdgesOnCell"], m["edgesOnCell"], m["cellsOnCell"]
     vertices = m["verticesOnCell"]
     me = edges.shape[1]
-    # a cell on more than maxEdges edges leaves the extra ones (they become
-    # land edges on its side), so every cell lists every edge it is on
-    # (dropping first the edges whose other cell keeps them, so no edge is left with no cell)
     for c in range(nc):
-        on = [e for e in range(ne) if c + 1 in cells_on_edge[e]]
-        if len(on) <= me:
-            continue
-        shared = [e for e in on if (other := cells_on_edge[e][cells_on_edge[e] != c + 1]).size and other[0] != nc + 1]
-        drop = (shared + [e for e in on if e not in shared])[:len(on) - me]
-        for e in drop:
-            cells_on_edge[e][cells_on_edge[e] == c + 1] = nc + 1
-    if (cells_on_edge[:ne] == nc + 1).all(axis=1).any():
-        raise ValueError("an edge lost both its cells")
-    for c in range(nc):
-        mine = [e for e in range(ne) if c + 1 in cells_on_edge[e]]
+        mine = [e for e in range(ne) if c + 1 in cells_on_edge[e]][:me]
         old = int(n_edges[c])
         n_edges[c] = len(mine)
         edges[c] = ne + 1
