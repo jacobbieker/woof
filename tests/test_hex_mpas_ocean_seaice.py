@@ -206,6 +206,13 @@ def test_a_restart_continues_word_for_word(cold):
         for k, v in fields.items():
             if isinstance(v, np.ndarray):
                 np.testing.assert_array_equal(after["pools"][pool][k], v)
+    # a checkpoint whose ice books sum otherwise is refused before the ocean is written
+    ocean_before = _digest(first, atm1)
+    other = copy.deepcopy(saved)
+    other["ice"]["conservation"]["summation"] = "serial"
+    with pytest.raises(ValueError, match="sums 'serial'"):
+        first.restore_state(other)
+    assert _digest(first, atm1) == ocean_before
     _run(again, atm2, WINDOWS * steps - (steps + 1))
     assert again.windows == WINDOWS
     assert _digest(again, atm2) == want

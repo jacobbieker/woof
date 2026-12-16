@@ -303,11 +303,11 @@ def ice_snapshot(ice) -> dict:
             "conservation": None if ice.conservation is None else ice.conservation.state()}
 
 
-def ice_restore(ice, saved: dict) -> None:
-    """Put an :func:`ice_snapshot` back, in place. Everything is checked before anything is written, so a
-    refused restore leaves the run as it was."""
+def ice_restore_check(ice, saved: dict) -> None:
+    """Refuse an :func:`ice_snapshot` that does not fit this run's sea ice, writing nothing (so a caller can
+    check it before restoring anything else)."""
     import cupy as cp
-    start, now, step, calendar = saved["clock"]
+    start, _now, step, calendar = saved["clock"]
     kept = saved.get("conservation")
     if (kept is None) != (ice.conservation is None):
         raise ValueError("sea-ice restart: the conservation check is on in one of the checkpoint and the run and "
@@ -315,6 +315,8 @@ def ice_restore(ice, saved: dict) -> None:
     if kept is not None and kept.get("summation") != ice.conservation.summation:
         raise ValueError(f"sea-ice restart: the conservation check sums {kept.get('summation')!r}, this run's "
                          f"{ice.conservation.summation!r}")
+    if kept is not None and set(kept.get("values", ())) != set(ice.conservation.values):
+        raise ValueError("sea-ice restart: the conservation check's words differ from this run's")
     if (int(ice.clock.start), int(ice.clock.step), str(ice.clock.calendar)) != (start, step, calendar):
         raise ValueError("sea-ice restart: the clock's start, step or calendar differs from this run's")
     for pool, fields in saved["pools"].items():
@@ -329,6 +331,15 @@ def ice_restore(ice, saved: dict) -> None:
             if isinstance(value, np.ndarray) and (cur.shape != value.shape or cur.dtype != value.dtype):
                 raise ValueError(f"sea-ice restart: {pool}/{name} is {value.shape} {value.dtype}, the run's "
                                  f"{cur.shape} {cur.dtype}")
+
+
+def ice_restore(ice, saved: dict) -> None:
+    """Put an :func:`ice_snapshot` back, in place. Everything is checked (:func:`ice_restore_check`) before
+    anything is written, so a refused restore leaves the run as it was."""
+    import cupy as cp
+    ice_restore_check(ice, saved)
+    now = saved["clock"][1]
+    kept = saved.get("conservation")
     for pool, fields in saved["pools"].items():
         live = ice.pools[pool]
         for name, value in fields.items():
