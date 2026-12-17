@@ -263,10 +263,13 @@ def check(module: str, kernel: str, *, seed: int = 7, values=None, scalars=None,
         values, scalars = synthetic_inputs(d64, kernel, seed)
         grid, block = launch_shape(d64, kernel, scalars)
         recs = (_entry(module, kernel) or {}).get("checks", {})
-        rec_checks = recs.get("synthetic") or _launch_record(recs)
-        rg, rb = rec_checks.get("grid"), rec_checks.get("block")
-        if rg and rb and rg[0] * rb[0] >= grid[0] * block[0]:
-            grid, block = tuple(rg), tuple(rb)   # the launch the record used (unless it leaves indices unlaunched)
+        rec_checks = {}
+        for cand in (recs.get("synthetic"), _launch_record(recs)):
+            rg, rb = (cand or {}).get("grid"), (cand or {}).get("block")
+            if rg and rb and rg[0] * rb[0] >= grid[0] * block[0]:
+                # the launch a record used, unless it leaves indices unlaunched: then the next record, else the full one
+                rec_checks, grid, block = cand, tuple(rg), tuple(rb)
+                break
         peak = rec_checks.get("tape_peak_nodes") or 0
         while max_nodes < 2 * peak:
             max_nodes *= 2
