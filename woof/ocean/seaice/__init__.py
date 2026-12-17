@@ -65,24 +65,41 @@ def _launch(name, fields, names, scalars=()):
     _module().get_function(name)(((n+127)//128,), (128,),
         (*arrays, *(np.float32(x) for x in scalars), np.int32(n)))
 
-#: Opt-in thickness prior: ``hemisphere`` starts ocean ice at woof.ingest.sea_ice_obs's hemisphere
-#: prior (1.0 m north, 0.5 m south; the rule the MPAS-Seaice start uses) instead of the single
-#: ``seaice_initial_thickness``.  Unset or ``constant`` is the default.
+#: The thickness prior of an ocean-ice start (user decision 2026-12-17): ``hemisphere`` starts ocean ice
+#: at woof.ingest.sea_ice_obs's hemisphere prior (1.0 m north, 0.5 m south; the rule the MPAS-Seaice
+#: start uses); ``constant`` starts it at ``seaice_initial_thickness`` (1.0 m).  Unset is ``auto``:
+#: ``hemisphere``, unless the run names its own ``seaice_initial_thickness`` or runs in a strict WRF
+#: process (``GPUWM_WRF_EXACT=1``), where it is ``constant``.  ``WOOF_SEA_ICE_THICKNESS=constant``
+#: restores the old start.
 THICKNESS_ENV = "WOOF_SEA_ICE_THICKNESS"
-THICKNESS_CHOICES = ("constant", "hemisphere")
+THICKNESS_CHOICES = ("auto", "constant", "hemisphere")
+#: ``seaice_initial_thickness``'s default, the value ``auto`` reads as "not named".
+THICKNESS_CONSTANT_DEFAULT_M = 1.0
 
 
-def thickness_prior_choice():
+def thickness_prior_choice(cfg=None):
+    """``constant`` or ``hemisphere`` (``auto`` resolved against ``cfg`` and the process mode)."""
     import os
     value = os.environ.get(THICKNESS_ENV, "").strip().lower() or THICKNESS_CHOICES[0]
     if value not in THICKNESS_CHOICES:
         raise ValueError(f"{THICKNESS_ENV}={value!r} must be one of {', '.join(THICKNESS_CHOICES)}")
-    return value
+    if value != "auto":
+        return value
+    from woof import correct_mode
+    if correct_mode.STRICT:
+        return "constant"
+    named = cfg is not None and float(getattr(cfg, "seaice_initial_thickness", THICKNESS_CONSTANT_DEFAULT_M)) \
+        != THICKNESS_CONSTANT_DEFAULT_M
+    return "constant" if named else "hemisphere"
 
 
 def thickness_prior_receipt():
-    """The run receipt's block for the opt-in, or None at the default."""
-    if thickness_prior_choice() == "constant":
+    """The run receipt's block when the variable is set explicitly to ``hemisphere``, else None.
+
+    The default (``auto``) is recorded by the start's own receipt, not the run receipt, so a default
+    run's receipt is unchanged."""
+    import os
+    if os.environ.get(THICKNESS_ENV, "").strip().lower() != "hemisphere":
         return None
     from woof.ingest.sea_ice_obs import NORTH_PRIOR_M, SOUTH_PRIOR_M
     return {"choice": "hemisphere", "set_by": THICKNESS_ENV, "north_m": NORTH_PRIOR_M,
@@ -113,7 +130,12 @@ def initialize(fields, cfg, latitude=None):
         return
     for key in STATE:
         fields[key] = cp.zeros_like(fields["tsk"])
-    if "ice_thickness" not in fields and thickness_prior_choice() == "hemisphere":
+    choice = thickness_prior_choice(cfg)
+    import os
+    explicit = os.environ.get(THICKNESS_ENV, "").strip().lower() == "hemisphere"
+    if "ice_thickness" not in fields and choice == "hemisphere" and latitude is None and not explicit:
+        choice = "constant"  # the default prior needs the latitude; a start that has none keeps the constant
+    if "ice_thickness" not in fields and choice == "hemisphere":
         if latitude is None:
             raise ValueError(f"{THICKNESS_ENV}=hemisphere needs the domain's latitude, which this start did not pass")
         from woof.ingest.sea_ice_obs import thickness_ladder

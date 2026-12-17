@@ -3649,11 +3649,30 @@ download cannot run. A table with any other key routes as upstream's does.
 
 ### Observed snow and sea ice at the start (opt-in)
 
-On the WRF route the SNODAS snow analysis already replaces the forcing's
-snow water and depth over CONUS for every land model, by default
-(`woof/ingest/snow_analysis.py`, opt-out `WOOF_SNOW_ANALYSIS=off`). The
-HRRR-hierarchy and `metem` starts pass the seam no domain context, so they
-still start from the forcing's snow.
+On the WRF route the SNODAS snow analysis replaces the forcing's snow water
+and depth over CONUS for every land model, by default
+(`woof/ingest/snow_analysis.py`, opt-out `WOOF_SNOW_ANALYSIS=off`). Since
+2026-12-17 the HRRR-hierarchy start (`hrrr_hierarchy_direct._surface_state`,
+where it re-prepares a surface) and the `metem` (met_em) start pass the seam
+their domain context too, so they take SNODAS by default with the same
+opt-out; before, they started from the forcing's snow.
+
+**Prepared starts are bound to these settings.** `WOOF_SNOW_ANALYSIS`,
+`WOOF_SNOW_COVER`, `WOOF_SEA_ICE_ANALYSIS`, `WOOF_SEA_ICE_THICKNESS` and the
+hex `WOOF_HEX_SNOW_ANALYSIS`, `WOOF_HEX_SNOW_COVER`,
+`WOOF_HEX_SEA_ICE_ANALYSIS` and `WOOF_HEX_NOAHMP_SNOW_TINIT` enter the
+prepared-cache identity (`surface_start_env`, `woof/ingest/surface_start_env.py`)
+and the hex gfs_v17 companion cache key. A cache prepared under one setting
+is refused (named, re-prepare) under another, where it used to be reused.
+
+**Hex R1 Noah-MP snow start.** The WOOF-ArWen column seam starts its Noah-MP
+snow pack with `noahmp_snow_tinit = 2` (a conduction profile between skin
+and top soil), as the WRF route does by default. It already ran 2 through
+the RunConfig default; this is now pinned by a test and has a restore:
+`WOOF_HEX_NOAHMP_SNOW_TINIT=1` is WRF's isothermal SNOW_INIT. Hex R2 (MPAS
+Noah-MP v5) has no such option. Note: `physics.mode = exact` does not set it
+to 1 on R1 or on the WRF route (only a strict `GPUWM_WRF_EXACT=1` process
+does); that is unchanged.
 
 On hex the analysis is opt-in: `woof hex init --snow-analysis snodas` (or
 `WOOF_HEX_SNOW_ANALYSIS=snodas` for every road that runs the init door).
@@ -3676,7 +3695,8 @@ SNODAS still decides inside CONUS. IMS maps the Northern Hemisphere only
 and is a US Government work (NSIDC G02156). The receipt's `snow_cover`
 block records the file, its digest and the counts.
 
-Observed sea ice at the start is opt-in on both routes, through one reader
+Observed sea ice at the start is **the default on the WRF route** (user decision
+2026-12-17) and opt-in on hex, through one reader
 (`woof/ingest/sea_ice_obs.py`, rows in
 `woof/data/surface_obs/sea-ice-sources.v1.toml`):
 
@@ -3686,19 +3706,34 @@ Observed sea ice at the start is opt-in on both routes, through one reader
   Both are polar stereographic and use the ellipsoid declared in the file.
   Each cell takes the mean over its own footprint; when an analysis is
   missing, the start uses up to 3 earlier days, then keeps the forcing's ice.
-- **WRF route.** `WOOF_SEA_ICE_ANALYSIS=osisaf|nsidc` writes the fraction
-  into SEAICE/XICE on open-sea cells only (lakes keep their own ice). A
-  newly iced cell has its skin temperature capped at 271.4 K. The fraction
-  is then rounded at 0.5, or kept fractional under `fractional_seaice = 1`.
+- **WRF route, the default.** Before: the forcing's fraction, rounded at 0.5
+  (or kept under `fractional_seaice = 1`), over a constant 1 m of ice.
+  After: with `WOOF_SEA_ICE_ANALYSIS` unset, a correct-mode run (prognostic
+  ice on, not `GPUWM_WRF_EXACT=1`, not `physics.mode = exact`) writes the
+  OSI SAF fraction (NSIDC where OSI SAF has no file) into SEAICE/XICE on
+  open-sea cells only (lakes keep their own ice). A newly iced cell has its
+  skin temperature capped at 271.4 K. The fraction then goes the way the
+  forcing's did: rounded at the land model's threshold, or kept fractional
+  under `fractional_seaice = 1` (not made the default: it costs Noah and
+  Noah-MP 1.5-2x native surface work). Nothing is fetched for a domain with
+  no open sea poleward of 35 degrees. No analysis for the date, or a fetch
+  that fails, is logged (`note: sea ice: ... keeps the forcing's ice`) and
+  the start is the old one; it never fails a preparation.
+  Restore the old start with `WOOF_SEA_ICE_ANALYSIS=off`; `osisaf` or
+  `nsidc` names one analysis only (and applies in exact mode too).
 - **Hex.** `woof hex init --sea-ice-analysis osisaf|nsidc`
   (`WOOF_HEX_SEA_ICE_ANALYSIS`) rewrites the SEAICE records of a copy of
   the WPS intermediate before the init reads it; the forcing's own land is
   left alone. Use `--frac-seaice yes` to keep the fraction.
-- **Thickness.** `WOOF_SEA_ICE_THICKNESS=hemisphere` starts woof's
-  prognostic ice at 1 m in the Arctic and 0.5 m in the Antarctic, in place
-  of the constant initial thickness. A start that carries its own thickness
-  keeps it.
-- **Receipts.** Each opt-in records the analysis files, digests, licence and
+- **Thickness.** The default (`WOOF_SEA_ICE_THICKNESS` unset or `auto`)
+  starts woof's prognostic ice at 1 m in the Arctic and 0.5 m in the
+  Antarctic, where it used the single constant `seaice_initial_thickness`
+  (1 m). A run that names its own `seaice_initial_thickness`, or runs under
+  `GPUWM_WRF_EXACT=1`, keeps the constant. `WOOF_SEA_ICE_THICKNESS=constant`
+  restores the old start; `hemisphere` forces the prior. A start that carries
+  its own thickness keeps it. The same ice owner runs on hex's generic seam,
+  so its atmosphere-only start takes the same default.
+- **Receipts.** Each analysis records the analysis files, digests, licence and
   counts. CS2SMOS and PIOMAS thickness are not used.
 
 ### Applied tooling

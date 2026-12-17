@@ -38,6 +38,7 @@ import uuid
 import numpy as np
 
 from woof.checkpoint_identity import CONFIG_DIAGNOSTIC_FIELDS
+from woof.ingest import surface_start_env
 from woof.vertical_contract import (
     validate_coordinate_shapes,
     validate_explicit_eta_grid,
@@ -2601,6 +2602,9 @@ def prepared_cache_identity(*, bridge_manifest_sha256: str,
         "domain_config": prepared_domain_config_identity(domain_config),
         **forcing_identity,
         "source_identity": source_identity,
+        # The snow and sea-ice start settings (woof/ingest/surface_start_env.py): a start prepared
+        # under one is not reused under another.
+        "surface_start_env": surface_start_env.material(),
     }
     if namelist_extension_invariant is not None:
         identity["namelist_extension_invariant"] = \

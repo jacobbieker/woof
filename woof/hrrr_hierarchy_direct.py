@@ -51,6 +51,8 @@ from woof.ingest.prepared_cache import (
     restore_prepared_cache,
 )
 from woof.ingest.ruc_soil import preprocess_land_surface_soil
+from woof.ingest.land_state import land_state_context
+from woof.ingest.sea_ice_obs import default_on_for
 from woof.namelist_import import import_namelists, parse_namelist
 from woof.namelist_seal import validated_namelist_extension_invariant
 from woof.native_domain_artifacts import (
@@ -1124,10 +1126,14 @@ def _source_identity(cpu_bridge: Path) -> dict[str, object]:
 
 
 def _surface_state(restored, static_fields, *, sf_surface_physics, num_soil_layers=None,
-                   fractional_seaice=False, seaice_threshold=100.0):
+                   fractional_seaice=False, seaice_threshold=100.0, land_state=None,
+                   observed_sea_ice=False):
     if restored.surface is None:
         return preprocess_land_surface_soil(
             restored.met.fields,
+            # Where and when, for the observed snow analysis (SNODAS, default on; opt-out
+            # WOOF_SNOW_ANALYSIS=off) and the observed sea-ice start, as the other WRF routes pass.
+            land_state=land_state, observed_sea_ice=observed_sea_ice,
             # real.exe's seaice_threshold rule (module_soil_pre.F:341-342).
             seaice_threshold=float(seaice_threshold),
             sf_surface_physics=int(sf_surface_physics),
@@ -1777,7 +1783,9 @@ def _chained_hierarchy_tail(c) -> dict[str, object]:
             sf_surface_physics=c.native_exp.root.run.sf_surface_physics,
             num_soil_layers=c.native_exp.root.run.num_soil_layers,
             fractional_seaice=int(getattr(c.native_exp.root.run, "fractional_seaice", 0)) == 1,
-            seaice_threshold=float(getattr(c.native_exp.root.run, "seaice_threshold", 100.0)))
+            seaice_threshold=float(getattr(c.native_exp.root.run, "seaice_threshold", 100.0)),
+            land_state=land_state_context(c.grids[0], c.native_exp.start_time),
+            observed_sea_ice=default_on_for(c.native_exp.root.run))
         children = start_states.reread_children(writer.root, exp=exp)
         result = export_native_hierarchy(
             exp=exp,
@@ -2156,7 +2164,10 @@ def prepare_hrrr_hierarchy(
             sf_surface_physics=native_exp.root.run.sf_surface_physics,
             num_soil_layers=native_exp.root.run.num_soil_layers,
             fractional_seaice=int(getattr(native_exp.root.run, "fractional_seaice", 0)) == 1,
-            seaice_threshold=float(getattr(native_exp.root.run, "seaice_threshold", 100.0)))
+            seaice_threshold=float(getattr(native_exp.root.run, "seaice_threshold", 100.0)),
+            land_state=(land_state_context(tuple(grids_from_projection_config(native_exp))[0], native_exp.start_time)
+                        if getattr(restored, "surface", None) is None else None),
+            observed_sea_ice=default_on_for(native_exp.root.run))
         restore_seconds = time.perf_counter() - restore_started
 
         snapshots_started = time.perf_counter()
