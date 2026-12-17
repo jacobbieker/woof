@@ -3285,7 +3285,8 @@ sources are CeCILL-C. WOOF-RDA's B is normalised to a unit-diagonal
 correlation by default since 2026-12-17, so its `stddev` is the error standard
 deviation. Before that, increments came out at about a tenth of it;
 `normalise: false` restores the old B. RDA's 240 km synoptic block is an
-opt-in. The door writes the analysis, each loop's increment
+opt-in. `cost type: 3dfgat|4dfgat` (opt-in, with `tstep`, `slot backgrounds` and
+MPAS-JEDI's `MPASstatic` B) runs hex FGAT from the same door. The door writes the analysis, each loop's increment
 and, optionally, an analysis bundle. On MPAS-JEDI's `3dvar_bumpcov` lane
 (conventional and GNSS-RO) it matches every J to 1e-15
 and the analysis to 2e-15. UFO's QC filters (Background, Bounds,

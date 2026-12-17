@@ -1746,7 +1746,28 @@ slots = Slots.make("2018-04-14T21:00:00Z", "2018-04-15T03:00:00Z", 2700)
 var = HexFGAT(geom, trajectory, B, spaces, slots=slots, kind="3dfgat", mode="exact")
 ```
 
-3D-Var is unchanged; the CLI door (`woof hex var`) does not take FGAT yet.
+3D-Var is unchanged. The CLI door takes it too (H6b, opt-in; without `cost type`
+nothing changes):
+
+```yaml
+cost type: 3dfgat            # or 4dfgat; default 3dvar
+tstep: 2700                  # slot spacing, seconds or PT45M
+slot backgrounds: [bg.t0.nc, ..., bg.t8.nc]   # one file per slot, window start to end inclusive
+covariance: {kind: mpas static, var scaling: {air_temperature: 0.25}}   # MPASstatic (or any other kind)
+```
+
+`background` defaults to the anchor slot (3dfgat: the window midpoint, so the
+analysis is valid there; 4dfgat: the window start). The door has no model: 4dfgat
+re-linearises about each slot background plus the increments through `add_incr`
+after the first loop (the first loop is MPAS-JEDI's; its later loops rerun MPAS).
+The receipt gains `cost_type` and `tstep_s`. Refused: `tstep` that does not divide
+the window, a 3dfgat midpoint that is not a slot, a wrong number of slot files, FGAT
+keys without a `cost type`. Gates: a constant trajectory gives the 3D-Var run through
+the CLI (3dfgat's J to 1e-12, analysis to 1e-6; 4dfgat's first loop); and on the
+ctests' observations, UFO filters and MPASstatic B the CLI is the Python API word
+for word (`tests/test_hex_var_h6b.py`). The ctest arithmetic parity stays with the
+dumped trajectories above: the oracle's `State::write` files differ from them
+(Radiosonde Jo to 2%, GNSS-RO and surface more), so they gate the wiring only.
 
 Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
 `tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;
@@ -1921,7 +1942,7 @@ same files and test module). Exact mode, Mac host and pb:
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.
-- Hex meshes: UFO filters beyond H2c's subset, bias correction, radiances, FGAT in `woof hex var`,
+- Hex meshes: UFO filters beyond H2c's subset, bias correction, radiances,
   4D-Var with a linear model, and the hybrid
   (plan items H4 onwards); BUMP files written for several MPI tasks, NICAS's
   multivariate strategies, and vertical-balance interpolations other than BUMP's
