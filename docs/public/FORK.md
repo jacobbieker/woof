@@ -3360,7 +3360,10 @@ Metal in float32. On Metal the facade still does its matmul on the host.
 Hex 4DEnVar (`woof.hex.var.envar`, opt-in, Python API) adds a time-slot axis
 to both ensemble Bs, with per-slot backgrounds, increments and analyses; it
 matches MPAS-JEDI's `4denvar_bumploc` ctest's J to 2e-15 and its increments to
-4e-14. The CLI door does not take an ensemble yet.
+4e-14. `woof hex var` takes both, and hybrids of them, in MPAS-JEDI's YAML shapes
+(opt-in: `covariance: {kind: ensemble|rda ensemble|hybrid|rda hybrid}`, and
+`cost type: 4denvar` with `subwindow`); on the four H7 lanes the CLI equals the
+Python API word for word. Without those keys nothing changes.
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
 4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15
