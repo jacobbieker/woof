@@ -2054,7 +2054,37 @@ Each entry gives the before, the after and how to restore the before.
 - **Prepared-start identity.** `WOOF_SNOW_ANALYSIS`, `WOOF_SNOW_COVER`, `WOOF_SEA_ICE_ANALYSIS`,
   `WOOF_SEA_ICE_THICKNESS`, `WOOF_HEX_SNOW_ANALYSIS`, `WOOF_HEX_SNOW_COVER`, `WOOF_HEX_SEA_ICE_ANALYSIS` and
   `WOOF_HEX_NOAHMP_SNOW_TINIT` are part of a prepared cache's identity; a cache prepared under one setting
-  is refused under another.
+  is refused under another. So are `WOOF_SNOW_DA` and `WOOF_HEX_SNOW_DA` (below).
+
+## Snow-depth data assimilation (opt-in, not WRF)
+
+A 2-D optimal interpolation of WIS2 SYNOP snow depth onto the start's snow (`woof/ingest/snow_depth_da.py`;
+Brasnett 1999, with ECMWF's parameters from de Rosnay et al. 2014). It is off by default; when off, the start
+is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
+
+| Where | Switch | Runs |
+|---|---|---|
+| WRF route | `WOOF_SNOW_DA=oi` | in `preprocess_land_surface_soil`, after the IMS cover, SNODAS and sea-ice passes |
+| Hex | `woof hex init --snow-da oi` or `WOOF_HEX_SNOW_DA=oi` | in the init door, after `--snow-cover` and `--snow-analysis` |
+| A cycled run, or a WOOF-RDA surface step | `woof obs snowda apply FILE [--valid T] [--out receipt.json]` | in place on a wrfinput, wrfvar_output, or MPAS init/restart/analysis file |
+
+- **Observations.** SYNOP snow depth is read in place from `bkr/obs/wis2_land.icechunk`: per station, the
+  report nearest the start within +-3 h. SNOTEL is not assimilated; it stays independent for verification.
+- **Background error.** sigma_b is 3 cm and sigma_o is 4 cm. The correlation is SOAR with L = 55 km, times a
+  vertical Gaussian with h = 800 m, times a Gaspari-Cohn taper that is zero at 250 km.
+- **Quality control.** Gross: depth outside [0, 15] m. Station-model elevation: more than 1500 m apart.
+  First guess: more than 5 sqrt(sigma_o^2 + sigma_b^2) + 0.5 max(o, b); the relative term is woof's own, so
+  a real pack where the forcing has none is kept. Outside the domain: farther from a land cell than that
+  cell's spacing (or 10 km). The file step refuses a layered Noah-MP restart (ISNOW/SNEQV); run it on the
+  init.
+- **Solve and result.** An exact sparse dual-form OI on the host, deterministic. Depth is kept at or above
+  0. Snow water keeps the background density, or 200 kg m-3 where the background is under 1 cm deep. On
+  hex, the init's cap and `snowc` rule are applied again.
+- **Receipt.** The land receipt (`snow_da`) or the hex init receipt (`observed_snow.snow_da`) records the
+  window, each QC count, the increments and the parameter digest. If the store cannot be read, or holds no
+  report in the window, the start is left unchanged and the receipt says why.
+- **Limitation.** The store's snow depth runs only as far as its last partition: as of 2026-12-17 it has
+  reports from 2026-10-06 to 2026-11-09. Starts outside that range find no observation.
 
 ## Runtime choices on an existing prepared state
 

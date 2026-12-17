@@ -1282,6 +1282,11 @@ def preprocess_land_surface_soil(
     fields, sea_ice_receipt = apply_observed_sea_ice(
         fields, context=land_state, landmask=landmask, lake_mask=lake_mask,
         default_on=observed_sea_ice)
+    # Opt-in (WOOF_SNOW_DA=oi): a 2-D OI of SYNOP snow depth on the start's final pack and masks
+    # (woof/ingest/snow_depth_da.py).
+    from woof.ingest.snow_depth_da import apply_snow_da
+    fields, snow_da_receipt = apply_snow_da(
+        fields, context=land_state, landmask=landmask, lake_mask=lake_mask, terrain=terrain)
     deep_receipt = None
     from woof.ingest.deep_soil_donor import has_deep_donor
     if has_deep_donor(soil_layer_contract):
@@ -1325,6 +1330,8 @@ def preprocess_land_surface_soil(
     land_receipt = {**land_receipt, "snow": snow_receipt}
     if cover_receipt.get("analysis") != "off":
         land_receipt = {**land_receipt, "snow_cover": cover_receipt}
+    if snow_da_receipt.get("analysis") != "off":
+        land_receipt = {**land_receipt, "snow_da": snow_da_receipt}
     if sea_ice_receipt.get("analysis") != "off":
         land_receipt = {**land_receipt, "sea_ice": {**sea_ice_receipt,
                                                     "fraction_kept": bool(fractional_seaice)}}
