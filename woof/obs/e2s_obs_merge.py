@@ -8,7 +8,8 @@ Modes (``woof fetch --earth2-obs``):
 
 ``nnja``       the model's archive alone (the default; this module is not used).
 ``wis2``       the streams WIS2 covers (HealDA v2: ``prepbufr``, ``gpsro``,
-               ``satwnd``) from WIS2; the rest (satellite radiances) from the archive.
+               ``satwnd``, ``amsua``, ``iasi``, ``cris``) from WIS2; the rest
+               (``atms``, ``amsub``, ``mhs``, ``airs``) from the archive.
 ``nnja+wis2``  the archive plus each WIS2 report it lacks.
 ``wis2-only``  WIS2 alone; the other streams are omitted.
 
@@ -20,6 +21,12 @@ In ``nnja+wis2`` a WIS2 row is dropped when the archive holds the same report:
   position (0.1 degree), minute and pressure (10 hPa).
 * ``gpsro``: by satellite, transmitter and minute of the occultation.
 * ``satwnd``: by satellite, ten minutes, position (0.1 degree) and pressure (10 hPa).
+* radiances (``amsua``, ``iasi``, ``cris``): by satellite, second, scan position,
+  detector and position (0.01 degree).
+
+A radiance frame carries its channel axis in ``attrs["channels"]`` (the
+model's adapter reads it); WIS2's must equal the archive's, else the WIS2 frame
+is left out of that stream (``sources[stream]["wis2_channels_differ"]``).
 """
 from __future__ import annotations
 
@@ -28,16 +35,33 @@ from pathlib import Path
 import numpy as np
 
 MODES = ("nnja", "wis2", "nnja+wis2", "wis2-only")
-WIS2_STREAMS = ("prepbufr", "gpsro", "satwnd")
+RADIANCE_STREAMS = ("amsua", "iasi", "cris")
+WIS2_STREAMS = ("prepbufr", "gpsro", "satwnd") + RADIANCE_STREAMS
 STATION_CLASSES = ("ADPSFC", "SFCSHP")
 SOUNDING_CLASSES = ("ADPUPA",)
 
 
-def read_frames(directory, files: dict) -> dict:
-    """``{stream: DataFrame}`` from ``{stream: file name}`` in ``directory``."""
+def read_frames(directory, files: dict, channels: dict | None = None) -> dict:
+    """``{stream: DataFrame}`` from ``{stream: file name}`` in ``directory``.
+
+    A radiance frame keeps Arrow types (its channel lists stay fixed-size) and
+    gets ``attrs["channels"] = {stream: channels[stream]}``.
+    """
+    import pandas as pd
     import pyarrow.parquet as pq
-    return {stream: pq.read_table(Path(directory) / name).to_pandas(ignore_metadata=True)
-            for stream, name in files.items()}
+    frames = {}
+    for stream, name in files.items():
+        table = pq.read_table(Path(directory) / name)
+        if stream in RADIANCE_STREAMS:
+            frame = table.replace_schema_metadata(None).to_pandas(types_mapper=pd.ArrowDtype)
+            if stream not in (channels or {}):
+                raise ValueError(f"{stream}: a radiance frame needs its channel axis (the receipt's "
+                                 f"'channels'); {Path(directory) / name} has none")
+            frame.attrs["channels"] = {stream: list(channels[stream])}
+        else:
+            frame = table.to_pandas(ignore_metadata=True)
+        frames[stream] = frame
+    return frames
 
 
 def nnja_streams(mode: str, streams) -> list:
@@ -96,6 +120,14 @@ def report_keys(stream: str, frame):
         keys["kind"] = np.nan_to_num(_floats(frame["type"]), nan=-1).astype(np.int64)
         keys["station"] = pd.Series(_strings(frame["station"])).str[4:].to_numpy()
         keys["when"] = _ns(frame["time"]) // minute
+        return keys
+    if stream in RADIANCE_STREAMS:
+        keys["klass"] = _strings(frame["satellite"])
+        keys["kind"] = _floats(frame["scan_position"]).astype(np.int64)
+        keys["station"] = _strings(frame["detector"]) if "detector" in frame else ""
+        keys["when"] = _ns(frame["time"]) // 1_000_000_000
+        keys["lat"] = np.round(_floats(frame["lat"]), 2)
+        keys["lon"] = np.round(np.mod(_floats(frame["lon"]), 360.0), 2)
         return keys
     if stream == "satwnd":
         keys["kind"] = np.nan_to_num(_floats(frame["satellite_id"]), nan=-1).astype(np.int64)
@@ -172,15 +204,19 @@ def combine(mode: str, streams, archive: dict, wis2: dict, request_time) -> tupl
     for stream in streams:
         own = archive.get(stream)
         extra = wis2.get(stream) if stream in WIS2_STREAMS else None
+        axis = _axis(stream, own, extra)
+        if extra is not None and own is not None and axis is not None and _axis(stream, extra, None) != axis:
+            sources[stream] = {"wis2_channels_differ": True}
+            extra = None
         if mode == "nnja+wis2":
             frame, added = union(stream, own, extra)
-            sources[stream] = {"nnja": 0 if own is None else int(len(own)), "wis2": added}
+            sources.setdefault(stream, {}).update(nnja=0 if own is None else int(len(own)), wis2=added)
         elif stream in WIS2_STREAMS and mode in ("wis2", "wis2-only"):
             frame = extra
-            sources[stream] = {"wis2": 0 if extra is None else int(len(extra))}
+            sources.setdefault(stream, {}).update(wis2=0 if extra is None else int(len(extra)))
         else:
             frame = own
-            sources[stream] = {"nnja": 0 if own is None else int(len(own))}
+            sources.setdefault(stream, {}).update(nnja=0 if own is None else int(len(own)))
         if frame is not None:
             # pandas 3 drops attrs in DataFrame(frame) and the union's rebuild; the adapters read them
             # (a radiance stream's attrs["channels"]), so the source frames' attrs are carried over
@@ -188,5 +224,16 @@ def combine(mode: str, streams, archive: dict, wis2: dict, request_time) -> tupl
             frame = pd.DataFrame(frame, copy=False)
             frame.attrs.update(attrs)
             frame.attrs["request_time"] = request_time
+            if axis is not None:
+                frame.attrs["channels"] = {stream: list(axis)}
         frames.append(frame)
     return frames, sources
+
+
+def _axis(stream, first, second):
+    """The channel axis a radiance stream's frame declares (``attrs["channels"][stream]``), else None."""
+    for frame in (first, second):
+        channels = getattr(frame, "attrs", {}).get("channels") if frame is not None else None
+        if channels and stream in channels:
+            return [int(c) for c in channels[stream]]
+    return None

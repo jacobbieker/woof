@@ -205,8 +205,11 @@ def test_build_writes_frames_and_receipt(tmp_path):
     receipt = wis2_e2s.build("2008-02-05T12:00:00", tmp_path, streams=wis2_e2s.STREAMS, window_hours=(-1, 1),
                              root=root, snapshot="SNAP", box=BOX)
     assert receipt["snapshot"] == "SNAP" and receipt["window_hours"] == [-1, 1]
-    for stream in wis2_e2s.STREAMS:
+    for stream in wis2_e2s.CONVENTIONAL_STREAMS:
         assert (tmp_path / f"{stream}.parquet").is_file()
+    for stream in wis2_e2s.RADIANCE_STREAMS:  # the made-up store has no radiance group
+        assert receipt["qc"][f"e2s_{stream}_missing"] == 1 and stream not in receipt["streams"]
+    assert receipt["requested"] == list(wis2_e2s.STREAMS)
     assert receipt["streams"]["prepbufr"]["rows"] > 0
     assert json.loads((tmp_path / "wis2-e2s.json").read_text())["qc"]["e2s_type_290"] >= 1
 
@@ -274,13 +277,14 @@ def test_runner_reads_wis2_frames_and_records_sources(fake_runtime, tmp_path):
     request["observations"] = dict(request["observations"], wis2=wis2_entry)
     result, _ = _assimilate(request)
     fetched = [type(source).__name__ for source, _ in fake_runtime["requests"]]
-    assert fetched == ["NNJAObsSat", "NNJAObsSat"]  # only the radiances come from NNJA
+    assert fetched == ["NNJAObsSat"]  # only ATMS comes from NNJA: WIS2 covers AMSU-A
     frames = fake_runtime["frames"]
     assert len(frames[0]) == 2 and frames[1] is None and frames[2] is None
     obs = result["observations"]
     assert obs["source"] == "wis2" and obs["wis2"] == {"snapshot": "SNAP"}
-    assert obs["counts"] == {"prepbufr": 2, "gpsro": 0, "satwnd": 0, "atms": 3, "amsua": 2}
+    assert obs["counts"] == {"prepbufr": 2, "gpsro": 0, "satwnd": 0, "atms": 3, "amsua": 0}
     assert obs["by_source"]["prepbufr"] == {"wis2": 2} and obs["by_source"]["atms"] == {"nnja": 3}
+    assert obs["by_source"]["amsua"] == {"wis2": 0}
 
 
 def test_runner_default_reads_no_wis2(fake_runtime, tmp_path):
@@ -300,13 +304,16 @@ def test_earth2_obs_refused_on_forecast_rows(tmp_path):
 def test_wis2_frames_are_reused_for_the_same_cycle_and_window(monkeypatch, tmp_path):
     from datetime import datetime
     from woof import earth2_run
-    built = []
+    from woof.obs import wis2_e2s_sat
+    built, fitted = [], wis2_e2s_sat.load_ta_table()["fitted"]
 
     def build(init, directory, *, streams, window_hours):
         built.append(str(init))
         receipt = {"schema": wis2_e2s.SCHEMA, "store": "s3://x", "snapshot": "S", "init": "2026-01-15T00:00:00",
                    "window_hours": list(window_hours), "box": list(wis2_e2s.GLOBE), "quality_mark": 2.0,
                    "errors": "e", "licence": "l", "qc": {},
+                   "channels": {"amsua": {"channels": list(range(1, 16)),
+                                          "antenna_temperature": {"fitted": fitted}}},
                    "streams": {s: {"path": f"{s}.parquet", "rows": 0} for s in streams}}
         Path(directory).mkdir(parents=True, exist_ok=True)
         for s in streams:
@@ -322,7 +329,14 @@ def test_wis2_frames_are_reused_for_the_same_cycle_and_window(monkeypatch, tmp_p
     (tmp_path / earth2_run.WIS2_OBS_DIR / "wis2-e2s.json").write_text("{")  # a build cut short
     earth2_run.wis2_observations(tmp_path, datetime(2026, 1, 15), obs, "nnja+wis2")
     assert len(built) == 2
-    assert first["frames"] == {"prepbufr": "prepbufr.parquet", "gpsro": "gpsro.parquet", "satwnd": "satwnd.parquet"}
+    path = tmp_path / earth2_run.WIS2_OBS_DIR / "wis2-e2s.json"
+    stale = json.loads(path.read_text())
+    stale["channels"]["amsua"]["antenna_temperature"]["fitted"] = "an older fit"
+    path.write_text(json.dumps(stale))  # frames converted with another AMSU-A table are built again
+    earth2_run.wis2_observations(tmp_path, datetime(2026, 1, 15), obs, "nnja+wis2")
+    earth2_run.wis2_observations(tmp_path, datetime(2026, 1, 15), obs, "nnja+wis2")
+    assert len(built) == 3
+    assert first["frames"] == {s: f"{s}.parquet" for s in wis2_e2s.HEALDA_STREAMS}
 
 
 def test_gpsro_a_refused_first_copy_does_not_hide_a_valid_later_one():
@@ -333,3 +347,14 @@ def test_gpsro_a_refused_first_copy_does_not_hide_a_valid_later_one():
     frame = wis2_e2s.gpsro_frame(root, START, END, counts, BOX)
     assert len(frame) == 1 and frame.iloc[0]["radius_curvature"] == 6.37e6
     assert counts["e2s_ro_no_radius_of_curvature"] == 1 and counts["e2s_ro_duplicate_copy"] == 0
+
+
+def test_read_frames_needs_a_radiance_frames_channel_axis(tmp_path):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from woof.obs import e2s_obs_merge
+    pq.write_table(pa.table({"lat": [1.0]}), tmp_path / "amsua.parquet")
+    frames = e2s_obs_merge.read_frames(tmp_path, {"amsua": "amsua.parquet"}, {"amsua": [1, 2]})
+    assert frames["amsua"].attrs["channels"] == {"amsua": [1, 2]}
+    with pytest.raises(ValueError, match="channel axis"):
+        e2s_obs_merge.read_frames(tmp_path, {"amsua": "amsua.parquet"}, {})
