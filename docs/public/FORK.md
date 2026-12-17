@@ -2147,6 +2147,18 @@ friends). So far:
   QU240 with ETOPO 2022 the Mediterranean stays joined, passages sit at
   their sills, rx0 <= 0.2, and an unstratified lake at rest stays at rest
   for 24 steps (`tests/test_mpas_ocean_geography.py`);
+- MPAS-Ocean scale-aware settings per mesh (plan S2a, opt-in; nothing
+  default changes): `woof hex ocean preset NAME` prints E3SM v3.2.0's own
+  per-mesh row (28 meshes, from `namelist_defaults_mpaso.xml` at the
+  pinned commit: time steps, del2/del4, mesh scaling, GM/Redi closures and
+  tapers, land-ice fluxes) as a v8.4.2 namelist (`--lane v842`, options
+  v8.4.2 lacks are dropped and named) or as E3SM-lane options
+  (`--lane e3sm`); `--fit MESH` gives WOOF's settings for any mesh: mesh
+  scaling on, del4 at the finest cells 1.5e10 (dx_min/10 km)^3 m^4/s
+  (E3SM's RRS and QU rows lie on it to 4 %; the EC rows sit lower) and
+  the CFL report's steps. Limit: the E3SM lane still refuses mesh scaling
+  without `config_hmix_use_ref_cell_width` (the mesh-density form), which
+  most of the E3SM rows set (S2b ports it);
 - MPAS-Ocean moving high-resolution region, the remap (plan M1a,
   woof-original, opt-in; nothing default changes): an ocean member's
   columns (`bottomDepth`, `maxLevelCell`, resting partial bottom cells)

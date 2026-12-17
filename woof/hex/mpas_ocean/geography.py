@@ -571,7 +571,7 @@ def cfl_report(mesh: Mapping, bottom_depth, *, keep: np.ndarray | None = None, s
         "split_implicit_recommended": bool(small.any()),
         "split_implicit_edges": int(small.sum()),
         "split_implicit_note": ("cells <= 2 km over water >= 1000 m deep: the barotropic CFL binds; "
-                                "split-implicit (Lane B E4) removes it, not ported yet"
+                                "split-implicit (the E3SM lane's split_implicit, plan E4b) removes it"
                                 if small.any() else ""),
     }
 

@@ -50,6 +50,18 @@ def add_ocean_parser(commands) -> None:
     cfl.add_argument("--safety", type=float, default=None, help="fraction of each raw limit (default 0.5)")
     cfl.set_defaults(handler=_cfl)
 
+    preset = sub.add_parser("preset", help="scale-aware settings per mesh (plan S2): E3SM v3.2.0's own row for one "
+                                           "of its meshes, or WOOF's fit to an MPAS mesh (woof.hex.mpas_ocean.presets)")
+    which = preset.add_mutually_exclusive_group(required=True)
+    which.add_argument("name", nargs="?", help="an E3SM mesh name (oRRS18to6v3, EC30to60E2r2, ...)")
+    which.add_argument("--list", action="store_true", help="list E3SM's meshes with a row")
+    which.add_argument("--fit", metavar="MESH", help="fit settings to an MPAS mesh or init file")
+    preset.add_argument("--lane", choices=("v842", "e3sm"), default="v842",
+                        help="v842: a namelist for woof hex ocean run (default); e3sm: the E3SM lane's options as "
+                             "JSON")
+    preset.add_argument("--depth-m", type=float, default=None, help="--fit: assume this depth everywhere (m)")
+    preset.set_defaults(handler=_preset)
+
     quality = sub.add_parser("quality", help="the ocean mesh-quality gates (triangle quality, edge "
                                              "orthogonality, neighbour spacing ratio, one-neighbour cells)")
     quality.add_argument("mesh", help="an MPAS mesh file")
@@ -106,6 +118,26 @@ def _cfl_body(args) -> int:
     options = {k: v for k, v in (("u_max", args.u_max), ("c_internal", args.c_internal),
                                  ("safety", args.safety)) if v is not None}
     print(json.dumps(geography.cfl_from_file(args.mesh, depth_m=args.depth_m, **options), indent=2))
+    return 0
+
+
+def _preset(args) -> int:
+    import json
+
+    from woof.hex.density import DensityRefusal
+    from woof.hex.mpas_ocean import presets
+    try:
+        if args.list:
+            print("\n".join(presets.names()))
+            return 0
+        result = presets.fit(args.fit, args.lane, depth_m=args.depth_m) if args.fit else \
+            presets.preset(args.name, args.lane)
+    except (presets.PresetRefusal, DensityRefusal) as error:
+        raise SystemExit(f"woof hex ocean: {error}") from None
+    if args.lane == "v842":
+        print(presets.namelist_text(result), end="")
+    else:
+        print(json.dumps({k: v for k, v in result.items() if k != "cfl"}, indent=2))
     return 0
 
 
