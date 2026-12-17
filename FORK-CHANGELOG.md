@@ -7,6 +7,29 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Carries upstream WOOF 1.2.5 (recast-woof-data 1.2.5; engines unchanged:
+  gpuwm 3.0.14, gpuwm-hex 0.7.6). Only WOOF-RDA changes upstream. DEFAULT
+  RESULT CHANGE for every WOOF-RDA `4dvar` and `fast` analysis, fork recipes
+  included, taken as upstream ships it (user decision 2026-12-17):
+  - corrected gradients;
+  - momentum mixing differentiated in the reverse;
+  - gradient-spike limiting;
+  - the rain-number floor and ice-number split, and trace-rain drop numbers
+    in the analysis;
+  - the global driver's transport limiter differentiated;
+  - `WOOF_RDA_RELEASE_LOCAL_MEMORY=1`;
+  - observation times off a model step refused.
+
+  Fork deltas kept on top:
+  - `WOOF_DETERMINISTIC=1` orders 1.2.5's new scatter-adds.
+  - 1.2.5's `vram_need` budget replaces the fork's (#1311), including for a
+    direct `--phase da`.
+  - A recipe that names its surface source, or MTG LI lightning, reads one
+    file; others read every file, as 1.2.5 does.
+  - The spherical locator is used in 1.2.5's lightning loop.
+  - The fork's SoA table cache (#1299) gives way to 1.2.5's content-keyed one.
+
+  The forecasts are unchanged.
 - MPAS-Seaice correction `lateral_melt_heat` (on in the corrected mode; exact mode keeps v8.4.2's words; a
   model-state change, user decision 2026-12-16): `lateral_melt` forms the ocean heat flux from the ice and snow
   volumes before the melt, as its water and salt do. v8.4.2 uses the volumes after it, so the ocean got
