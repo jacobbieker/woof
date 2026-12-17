@@ -3249,7 +3249,10 @@ does with `var4d_lbc` off, and carries each loop's table increment to
 the next. Against compiled WRFDA 4.8.1 + WRFPLUS 4.8.1 (and 4.7.1) on
 the adiabatic L1 lane it agrees to tolerance, not word for word, because woof runs its
 own trajectory (docs/var.md). The window model is binary64 and refused
-on Metal.
+on Metal. With a CUDA device (or on Metal) each slot's conventional `H'`
+and `H'^T` run on the device in binary64, with the host stencil's words
+(`WOOF_VAR4D_OBS=host` keeps them on the host); on the L1 lane that
+removes the ~9 s host scatter.
 Radiance scenes of one sensor with different bands share one VarBC channel
 layout (the missing band is rejected by QC); agreeing scenes are untouched.
 WRFDA's lightning assimilation (experimental; `woof var --lightning-obs
