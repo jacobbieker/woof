@@ -2381,6 +2381,14 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             session.wrfsolar_eps=MpasMultiPerturb(config.wrfsolar_eps,mesh,dt=dt,
                                                   n_solve=int(layout.dimensions['nCellsSolve']),
                                                   w_factor_fix=getattr(config,'mode','exact')=='correct')
+        if getattr(config,'spp',None) is not None:
+            # WOOF's &spp (spp_v842): WRF's spp_pbl pattern for MYNN and its surface layer, the column route's
+            # law (woof.hex.spp) at the owned cells, with the run's --stochastic member and seed.
+            from .spp_v842 import MpasSpp
+            session.spp=MpasSpp(config.spp,mesh,n_solve=int(layout.dimensions['nCellsSolve']),
+                                levels=int(layout.dimensions['nVertLevels']),
+                                stochastic=getattr(arguments,'stochastic',None))
+            receipt['spp']=session.spp.receipt()
         from .rrfs.tempo_v303 import output_attributes as tempo_output_attributes
         session.output_extra_attributes=tempo_output_attributes(config)
         if os.environ.get('WOOF_HEX_MOVING_RESIDENT') == '1':
