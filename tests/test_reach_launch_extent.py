@@ -3,7 +3,9 @@
 woof.ad.reach.check repeats the launch the REACH.json record used.  A kernel
 guarded by ``if (index >= ncol * (nlay + 1)) return;`` has that many indices at
 the synthetic scalars; a launch of fewer threads left the rest unchecked
-(rrtmgp_append_profile: 32 of 136).  No card needed: this reads the tables.
+(rrtmgp_append_profile: 32 of 136).  The per-architecture records (checks.synthetic_sm_NN) are the ones that
+count; the older arch-less 'synthetic' records predate the full-index launch and
+are ignored by woof.ad.reach.check when too small.  No card needed.
 """
 from __future__ import annotations
 
@@ -19,7 +21,7 @@ def _offered_with_grid():
         if e["status"] != "offered":
             continue
         for key, rec in (e.get("checks") or {}).items():
-            if key.startswith("synthetic") and rec.get("grid") and rec.get("block"):
+            if key.startswith("synthetic_sm_") and rec.get("grid") and rec.get("block"):
                 out.append((e["module"], e["kernel"], key, tuple(rec["grid"]), tuple(rec["block"])))
     return out
 
