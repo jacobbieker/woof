@@ -10,6 +10,7 @@ specifics here.
 - [Backends and build](#backends-and-build)
   - [An Apple-silicon backend (MLX/Metal)](#an-apple-silicon-backend-mlxmetal)
   - [A host (CPU) backend](#a-host-cpu-backend)
+  - [One CUDA toolkit lookup](#one-cuda-toolkit-lookup)
   - [Free-threaded Pixi environments](#free-threaded-pixi-environments)
   - [Performance work](#performance-work)
   - [Continuous integration and releases](#continuous-integration-and-releases)
