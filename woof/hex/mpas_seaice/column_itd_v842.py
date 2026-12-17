@@ -233,7 +233,7 @@ def status_summary(stops, counts, n_solve: int) -> tuple[int, list[int]]:
     import cupy as cp
 
     if not n_solve:
-        return 0, [0] * len(counts)
+        return n_solve, [0] * len(counts)
     idx = cp.arange(n_solve, dtype=cp.int32)
     first = cp.where(stops[:n_solve] != 0, idx, np.int32(n_solve)).min()
     reached = idx <= cp.minimum(first, np.int32(n_solve - 1))

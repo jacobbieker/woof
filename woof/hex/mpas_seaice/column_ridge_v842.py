@@ -200,7 +200,7 @@ def ridging(pools: dict, configs: dict, state: "cv.ColumnState") -> tuple[int, i
     if n_solve:
         limits[ncat] = BIG          # ridge_prep, in the first cell already
     state.warnings = []
-    if nzap or nrep:                # rare: the per-cell counts, in MPAS's order
+    if nzap or nrep:                # counters (never negative); rare: the per-cell counts, in MPAS's order
         zaps = cp.asnumpy(nwarn)[:last + 1]
         repeats = cp.asnumpy(nrepeat)[:last + 1]
         state.warnings = [line for c in range(last + 1)
