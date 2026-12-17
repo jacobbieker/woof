@@ -276,7 +276,6 @@ def _bundle(arguments: argparse.Namespace, out: Path, receipt: Mapping[str, Any]
             if arguments.iau_background is not None:
                 raise VarConfigRefusal("--iau-background: the background is init-form already, and it is the "
                                        "IAU background")
-            analysis = out / "analysis.nc"
             iau = {"background": background}
         else:
             if arguments.iau_background is None:
@@ -305,7 +304,9 @@ def run_var(arguments: argparse.Namespace) -> int:
     try:
         if arguments.bundle is not None:  # what the bundle needs is checked before the minimisation
             _empty_dir(Path(arguments.bundle), "--bundle")
-            if arguments.iau_window is not None and not arguments.iau_window > 0:
+            if arguments.iau_background is not None and arguments.iau_window is None:
+                raise VarConfigRefusal("--iau-background without --iau-window: give the window the increment enters over")
+            if arguments.iau_window is not None and not 0 < arguments.iau_window < float("inf"):
                 raise VarConfigRefusal(f"--iau-window: {arguments.iau_window} s is not a positive window")
             for flag, value in (("--grid", arguments.grid), ("--static", arguments.static),
                                 ("--iau-background", arguments.iau_background)):
@@ -325,7 +326,7 @@ def run_var(arguments: argparse.Namespace) -> int:
                   file=sys.stderr)
             return 2
         finally:
-            for name in ("analysis.bundle.nc", "analysis.init.nc"):
+            for name in ("analysis.bundle.nc", "analysis.init.nc", "analysis.init.nc.partial"):
                 (out / name).unlink(missing_ok=True)
     print(f"woof hex var: analysis {Path(arguments.out) / 'analysis.nc'}; final J {receipt['final']['j']!r}")
     return 0

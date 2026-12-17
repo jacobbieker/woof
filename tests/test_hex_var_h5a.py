@@ -199,6 +199,8 @@ def test_iau_flag_refusals(tmp_path, case, unit_b, capsys):
     assert "needs --iau-background" in capsys.readouterr().err
     assert _run(tmp_path / "b", cfg, "--iau-window", "0")[0] == 2
     assert "not a positive window" in capsys.readouterr().err
+    assert _run(tmp_path / "e", cfg, "--iau-background", str(case["init"]))[0] == 2
+    assert "without --iau-window" in capsys.readouterr().err
     from woof.hex.cli import main
 
     assert main(["var", str(cfg), "--out", str(tmp_path / "c"), "--iau-window", "60"]) == 2
