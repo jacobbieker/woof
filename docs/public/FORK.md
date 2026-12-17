@@ -74,7 +74,7 @@ specifics here.
   - [GFS lake and snow choices on a downloaded run](#gfs-lake-and-snow-choices-on-a-downloaded-run)
   - [Applied tooling](#applied-tooling)
   - [PV power conversion (opt-in, non-WRF)](#pv-power-conversion-opt-in-non-wrf)
-  - [Precipitation-type algorithms and the Cobb snow ratio (opt-in)](#precipitation-type-algorithms-and-the-cobb-snow-ratio-opt-in)
+  - [Precipitation-type algorithms and the Cobb snow ratio (opt-in)](#precipitation-type-algorithms-and-the-cobb-snow-ratio)
   - [Per-level interval-mean wind (opt-in, non-WRF)](#per-level-interval-mean-wind-opt-in-non-wrf)
   - [ERA5-style names in the Icechunk store](#era5-style-names-in-the-icechunk-store)
   - [A run's full config is stored in its Icechunk store](#a-runs-full-config-is-stored-in-its-icechunk-store)
@@ -3728,12 +3728,22 @@ on the generic column seam, bitwise the WRF route's on the same inputs.
 history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
-### Precipitation-type algorithms and the Cobb snow ratio (opt-in)
+### Precipitation-type algorithms and the Cobb snow ratio
 
-The rendered `precipitation_type` product keeps its in-house frozen-share
-heuristic as the default. `GPUWM_PTYPE_METHOD` (importer option
-`ptype_method`) selects an alternative for the same four categorical fields,
-on the WRF route and on hex histories read through the same importer:
+**Default changed (2026-12-17, user decision).** The rendered
+`precipitation_type` product, the `categorical_*` planes and the ensemble type
+probabilities now use the HRRR-style `hydrometeor` type. Before: the in-house
+frozen-share heuristic (mixed cells set rain and snow together; now one class
+per cell). Restore the old product with `GPUWM_PTYPE_METHOD=heuristic`. It is
+a post-processing product: model state, exact mode and every parity pin are
+unchanged, and no gate compares it with WRF or UPP. Stores imported under the
+old default are not reused (the importer key is salted).
+
+`GPUWM_PTYPE_METHOD` (importer option `ptype_method`) selects an alternative
+for the same four categorical fields, on the WRF route and on hex histories
+read through the same importer:
+
+- `heuristic`: the old in-house frozen-share rule.
 
 - `hydrometeor`: UPP `CALWXT_EXPLICIT`, driven by the lowest-level hydrometeor
   fall flux (frozen share is the snow ratio, graupel's share of the frozen
@@ -3759,8 +3769,8 @@ at -25 C = 10:1, 50:1 cap) that a verified table can replace in one place.
 Pressure-level ML members: the Bourgouin and Ramer operators take a column
 built by `ptype::column_from_pressure_levels` (T, q, height on levels plus 2 m
 and surface pressure), so a member with those fields supports them; no member
-carries lowest-level hydrometeors, so `hydrometeor` and `dominant` are not
-available there, and the Cobb ratio needs vertical velocity on levels. The
+carries lowest-level hydrometeors, so the default `hydrometeor` and
+`dominant` are not available there (a member needs `bourgouin` or `ramer`), and the Cobb ratio needs vertical velocity on levels. The
 reader and writer for Earth-2 member stores are not wired yet.
 
 ### Per-level interval-mean wind (opt-in, non-WRF)

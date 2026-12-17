@@ -2024,6 +2024,17 @@ warning, and set `max_time_step` yourself if the run stops.
 Roots built from `WPS_GEOG` on the ERA5, GFS, native HRRR and mapped-source (ICON, ECMWF and the rest) routes carry the setting, and so does every nest.
 A root loaded from a prebuilt static cache that does not record its smoothing refuses a non-default setting before integrating default terrain.
 
+## Snow, ice and precipitation-type defaults (changed 2026-12-17)
+
+Each entry gives the before, the after and how to restore the before.
+
+- **Precipitation type (`precipitation_type`, `categorical_*`).** Before: the in-house frozen-share
+  heuristic. After: the HRRR-style `hydrometeor` type (UPP `CALWXT_EXPLICIT` from the lowest-level
+  hydrometeor fall flux). Restore: `GPUWM_PTYPE_METHOD=heuristic` (other names: `bourgouin`, `ramer`,
+  `dominant`). A post-processing product only: model state and every parity pin are unchanged, and exact
+  mode takes the same default (no gate compares it with WRF or UPP). Stores imported under the old default
+  are not reused.
+
 ## Runtime choices on an existing prepared state
 
 The Python prepared-forecast API accepts `runtime_run_overrides` for run
