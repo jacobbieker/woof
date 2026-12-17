@@ -317,6 +317,22 @@ def test_the_ice_fluxes_reach_the_atmosphere_and_their_books_close(cold):
     from woof.hex.errors import ConfigurationRefusal
     with pytest.raises(ConfigurationRefusal, match="ice's fluxes into the atmosphere"):
         third.step(atm3.pools, ATM_DT)
+    # so is one whose accumulators hold another mesh's atmosphere cells
+    fourth, atm4 = _coupled(cold)
+    _HookedSlot(fourth, atm4.n)
+    bad = copy.deepcopy(saved)
+    bad["ice_to_atm"]["sen_applied"] = bad["ice_to_atm"]["sen_applied"][:-1]
+    fourth.restore_state(bad)
+    with pytest.raises(ConfigurationRefusal, match="differ in keys or atmosphere cells"):
+        fourth.step(atm4.pools, ATM_DT)
+
+    # at the start the ice's export already carries its skin temperature: the slot never writes 0 K over the ice
+    start, atm5 = _coupled(cold)
+    slot5 = _HookedSlot(start, atm5.n)
+    _run_hooked(start, atm5, slot5, 1)
+    surface = start.ice_surface
+    on = cp.asnumpy(surface["has_ice"])
+    assert on.any() and cp.asnumpy(surface["tsk"])[on].min() > 200.0
 
 
 def test_the_atmosphere_table_takes_the_merged_ice_fluxes():

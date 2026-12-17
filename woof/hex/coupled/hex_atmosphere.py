@@ -1060,6 +1060,13 @@ class MpasOceanCoupled:
         if self._ice_to_atm is not None and saved.get("ice_to_atm") is None:
             _refuse("restart", "sea ice", "the checkpoint carries no books of the ice's fluxes into the atmosphere",
                     "a checkpoint from a run whose sea-ice slot took the ice's fluxes")
+        if self._ice_to_atm is not None:
+            got = saved["ice_to_atm"]
+            if set(got) != set(self._ice_to_atm) or any(
+                    not isinstance(v, float) and tuple(np.shape(got[k])) != tuple(v.shape)
+                    for k, v in self._ice_to_atm.items()):
+                _refuse("restart", "sea ice", "the checkpoint's books of the ice's fluxes into the atmosphere "
+                        "differ in keys or atmosphere cells", "a checkpoint from this run's mesh and slot")
         if self.ice is not None:
             # the ice's checkpoint is checked before the ocean's is written: a refusal leaves the run as it was
             from .seaice_coupled import ice_restore_check
