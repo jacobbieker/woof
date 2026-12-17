@@ -13,7 +13,7 @@ Scope of the figures below: single-precision (FP32) arithmetic on the card
 with fast numerics, the defaults. The release's own code was run on one
 96 GB card on three cases: the summer storm window of 1.2.5 (129,042
 cells), the 540 km Georgia case of 1.2.5 (148,296 cells) and the 60 km
-globe (163,842 cells). Figures that name a 32 GB RTX 50-series card were
+globe (163,842 cells). Figures that name a 32 GB compute capability 12.0 card were
 measured before the fix of the limiter's bounds below: on 1.2.5 where
 1.2.5 is named, otherwise on the 1.2.6 branch.
 A gradient check compares the adjoint with centred differences of the cost
@@ -53,7 +53,7 @@ Fixed (in the WOOF-RDA distribution, `recast-woof-rda`):
   card (`--max-vram-gib 44` each), this release's analysis took 18.5
   minutes (card peak 56.0 GiB for both ranks, 145.6 GiB of host memory),
   lowered the first stage's cost by 29.7 % in three sweeps and the storm
-  cost by 52.9 % in six (1.2.5 on two 32 GB RTX 50-series cards: 30.1 %
+  cost by 52.9 % in six (1.2.5 on two 32 GB compute capability 12.0 cards: 30.1 %
   and 52.1 %), set the number at all 20,981 new graupel points (graupel
   up to 2.54 g/kg, rain up to 6.50 g/kg) and kept temperature and
   vertical-wind increments within the 5 K and 5 m/s limits.
@@ -103,7 +103,7 @@ Changed (all in the WOOF-RDA distribution, `recast-woof-rda`):
   windows are of even size, so each keeps room to spare.
   `WOOF_RDA_TAPE_WINDOWS_EVEN=0` packs them from the end of the step
   instead: less of the step is run again (the record pass 261 to 247 ms a
-  step on a 32 GB RTX 50-series card), but the last window keeps no room,
+  step on a 32 GB compute capability 12.0 card), but the last window keeps no room,
   and on the storm window on the 96 GB card it sent 132 snapshots to host
   memory, grew to 4 windows a step and took 430.1 s for the stage. On the
   storm window (one 96 GB card at `--max-vram-gib 27.8`, this release's
@@ -111,7 +111,7 @@ Changed (all in the WOOF-RDA distribution, `recast-woof-rda`):
   28.7 to 29.0 s and the storm stage 384.9 s with no snapshot in host
   memory; with `WOOF_RDA_TAPE_WINDOWS=0`, 46.4 to 47.8 s a sweep, 113,129
   snapshots in host memory and 586.9 s for the stage. On one storm-stage
-  analysis on a 32 GB RTX 50-series card (`--max-vram-gib 27.8`, 10
+  analysis on a 32 GB compute capability 12.0 card (`--max-vram-gib 27.8`, 10
   iterations) the tape's trips
   to host memory fell from 110,976 to 1,670 and the stage from 644 s to
   467 s; on a second start of the same window no snapshot went to host
@@ -126,12 +126,12 @@ Changed (all in the WOOF-RDA distribution, `recast-woof-rda`):
   divergence damping's pass-through takes its cotangent as the gradient
   instead of adding it to a zeroed buffer. The words are the same (checked
   against the old path inside one run); over 4 steps at 129,042 cells x 59
-  levels on a 32 GB RTX 50-series card the two operations took 55.5 and
+  levels on a 32 GB compute capability 12.0 card the two operations took 55.5 and
   48.9 ms instead of 58.6 and 55.8 ms.
 - `4dvar` engine: a forward trajectory's snapshots reach pinned host
   memory on a stream of their own while the steps go on. The bytes are
   those of the in-line copy (equal in 4 of 4 forwards of 36 steps at
-  129,042 cells, 32 GB RTX 50-series card), and that forward took 6.22 s
+  129,042 cells, 32 GB compute capability 12.0 card), and that forward took 6.22 s
   instead of 6.73 s. With the change below as well, on a second start of
   the storm window, the stage's forwards took 6.0-6.3 s instead of
   6.4-6.9 s and the stage 429.9 s instead of 433.1 s.
@@ -139,7 +139,7 @@ Changed (all in the WOOF-RDA distribution, `recast-woof-rda`):
 - `4dvar` engine: the microphysics reverse's sedimentation kernels are
   built for four blocks a multiprocessor, and its two five-field column
   lists run in the order of their cells' branch flags. The outputs are
-  the same bits; at 129,042 cells x 59 levels on a 32 GB RTX 50-series
+  the same bits; at 129,042 cells x 59 levels on a 32 GB compute capability 12.0
   card the reverse took 111.7 ms a step instead of 119.4 ms.
   `WOOF_RDA_TEMPO_SEDI_MIN_BLOCKS=0` and `WOOF_RDA_TEMPO_STAGE_A_SORT=0`
   turn them off; both switches take 0, false, no or off, as the other
@@ -151,8 +151,8 @@ Experimental, off by default (each changes the gradient):
 
 - `WOOF_RDA_DYN_COEF_AD=1`: the reverse of the acoustic coefficients in two
   passes (the column factorisation one thread a column, then one thread a
-  level and column). Over 4 steps at 129,042 cells on a 32 GB RTX
-  50-series card that operation took 12.2 ms instead of 56.9 ms; some
+  level and column). Over 4 steps at 129,042 cells on a 32 GB compute
+  capability 12.0 card that operation took 12.2 ms instead of 56.9 ms; some
   products contract into other sums, and a step's gradient differs from
   the default by at most 2.4e-8 relative.
 - `WOOF_RDA_TAPE_BF16=1`: the dynamics tape kept in bfloat16. On that case
