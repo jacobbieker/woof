@@ -7,8 +7,10 @@ thickness recomputed from the mean of the new and current thicknesses), or
 CG or BiCGStab with the RAS, block-Jacobi or Jacobi preconditioner or none
 (RAS and block-Jacobi: Reference LAPACK's packed Cholesky inverse, DPPTRF
 and DPPTRI, applied by DSPMV, each in its serial order); partition-match mode's
-Knuth double-double reductions; every reduction one thread's sum in the
-oracle's serial order); :func:`split_init` is their init. Word-exact in exact
+Knuth double-double reductions; in exact mode every reduction one thread's
+sum in the oracle's serial order, in correct mode parallel block sums with the
+solver's loop test on the device and a parallel packed inverse, user
+decision 2026-12-17); :func:`split_init` is their init. Word-exact in exact
 mode against the E3SM oracle (``tools/e3sm_ocean_oracle``, ``tests/test_e3sm_ocean_oracle.py``). Where E3SM's step differs from
 v8.4.2's (:mod:`woof.hex.mpas_ocean.split_step_v842`), this lane follows
 E3SM:
@@ -311,7 +313,9 @@ def _si_init(*, dt: float, pools: dict, configs: dict) -> None:
     ('ras') or the owned cells ('block_jacobi'): DPPTRF and DPPTRI on one
     GPU thread, whose ``info`` E3SM's LAPACK build does not read (a pivot
     that is not positive leaves the factor as LAPACK does, and the step goes
-    on with it). The solver's state is kept in ``pools["_si"]``."""
+    on with it). In correct mode the inverse is formed in parallel
+    (:func:`_parallel_inverse`; LAPACK's routines when a pivot is not
+    positive). The solver's state is kept in ``pools["_si"]``."""
     import cupy as cp
     m, st, d = pools["mesh"], pools["state"], pools["diagnostics"]
     i32, real = np.int32, np.float64
