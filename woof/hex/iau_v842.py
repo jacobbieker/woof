@@ -445,6 +445,19 @@ extern "C" __global__ void iau_subnormal_probe(const float *in, float *out) {
 '''
 
 
+def _metal_translation_evidence(evidence: dict[str, Any], refusal: str) -> dict[str, Any]:
+    """An uncaptured NVRTC compile is refused, except on the Metal translation
+    (``woof.hex.metal_lane``): there no NVRTC runs (the facade's
+    ``compile_using_nvrtc`` translates the unit to Metal), so there are no NVRTC
+    flags to capture and the evidence says so instead."""
+    from . import metal_lane
+
+    if not metal_lane.installed():
+        raise RuntimeError(refusal)
+    return {**evidence, "metal_translation": ("compiled by woof's Metal translation (woof.hex.metal_lane); "
+                                              "no NVRTC ran, so no NVRTC flags exist to capture")}
+
+
 def iau_kernels(cache: Any) -> dict[str, Any]:
     """Compile directly through NVRTC; CuPy RawModule forces flush-to-zero.
 
@@ -470,8 +483,8 @@ def iau_kernels(cache: Any) -> dict[str, Any]:
                     arch=_compilation_target(xp=cp))
             evidence=capture.evidence(hashlib.sha256(_CUDA_SOURCE.encode()).hexdigest())
             if evidence["status"]!="resolved":
-                raise RuntimeError("IAU direct NVRTC compiler flags were not captured")
-            for observation in evidence["observations"]:
+                evidence=_metal_translation_evidence(evidence,"IAU direct NVRTC compiler flags were not captured")
+            for observation in evidence.get("observations",()):
                 flags=observation["effective_flags"]
                 if _hex_numerics.is_strict() and ("--ftz=false" not in flags
                         or any(f in flags for f in ("-ftz=true","--ftz=true"))):
@@ -644,7 +657,7 @@ def iau_extra_kernels(cache: Any) -> dict[str, Any]:
                     arch=cp.cuda.Device().compute_capability)
             evidence=capture.evidence(hashlib.sha256(_CUDA_EXTRA_SOURCE.encode()).hexdigest())
             if evidence["status"]!="resolved":
-                raise RuntimeError("IAU extra NVRTC compiler flags were not captured")
+                evidence=_metal_translation_evidence(evidence,"IAU extra NVRTC compiler flags were not captured")
             module=cp.cuda.function.Module()
             module.load(binary)
         cache._modules[compiled_key]=module
