@@ -1753,6 +1753,7 @@ Takes no options of its own.
 | `--earth2-batch-size` | members per admitted GPU sub-batch |
 | `--earth2-ic-source NAME` | Earth-2 sources: the analysis the model starts from (a runtime row of woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs); default the model row's own (IFS for the AIFS rows, else ERA5) |
 | `--earth2-members` | complete comma-separated Earth-2 noise-id roster |
+| `--earth2-obs {nnja,wis2,nnja+wis2,wis2-only}` | Earth-2 analysis rows (earth2-healda-v2): the observations assimilated. nnja (default): the model's NNJA archive; wis2: the conventional, GPS-RO and AMV streams from the WIS2 Global Cache archive (bkr/obs/wis2.icechunk, woof.obs.wis2's QC), radiances from NNJA; nnja+wis2: NNJA plus each WIS2 report it lacks; wis2-only: WIS2 alone, no radiances |
 | `--earth2-weights-package` | local pinned Earth2Studio weight package |
 | `--engine {auto,rust,python}` | hrrr, and gfs/gdas --mode full-file: which downloader moves the bytes. 'rust' is the vendored rw_fetch backbone (parallel range GETs, .idx coalescing, the cross-process NOMADS rate governor, a disk cache); 'python' is the stdlib transport and always works; 'auto' (default) uses the backbone when it is built |
 | `--era5-product {reanalysis,ensemble_members}` | ERA5 product: reanalysis (default), or ten-member EDA with explicit --member 0..9 --retrieve, on a cadence that is a whole multiple of its three-hourly clock |
@@ -2953,6 +2954,16 @@ Takes no options of its own.
 ## `woof obs wis2`
 
 Takes no options of its own.
+
+## `woof obs wis2 e2s`
+
+| option | what it does |
+|---|---|
+| `--init` | analysis time, ISO 8601 UTC |
+| `--out` | directory for <stream>.parquet and wis2-e2s.json |
+| `--snapshot` | read this Icechunk snapshot id instead of main's head |
+| `--streams` | comma list of prepbufr, gpsro, satwnd, surface (default: HealDA v2's three) |
+| `--window ('FROM_H', 'TO_H')` | window around --init in hours (default HealDA v2's -45 3) |
 
 ## `woof obs wis2 fetch`
 
