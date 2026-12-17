@@ -1,15 +1,19 @@
 // WRFPLUS's modified Kessler TL/AD fused (4D-Var L0, the fused route of
 // woof/grad/wrfplus/_fused.py): MKESSLER, G_MKESSLER and A_MKESSLER
 // (wrftladj/module_mp_mkessler*.F) as woof/grad/wrfplus/mkessler.py's
-// tape route records them, one thread per column.
+// tape route records them: one block per column, one thread per level
+// (blockDim.x = MK_NZP, nz rounded up to a warp multiple).
 //
 // mk_fwd: the base state (nl) and its TL (tl) of SMALLSTEP, the column's
-// own nfall RFALL_D substeps, AUTOCA_D and SATADJ_D.  mk_ad: the adjoint,
-// written (not added) into every input's adjoint.  The AD replays the
-// sedimentation from checkpoints: q at every K-th substep (K =
-// ceil(nfall / MK_NCK)), each segment's states recomputed into a buffer
-// of MK_SEG levels-columns (or, for a segment longer than MK_SEG, each
-// state recomputed from its checkpoint).
+// own nfall RFALL_D substeps (the block loops its column's count; the
+// levels exchange the flux through shared memory), AUTOCA_D and SATADJ_D.
+// mk_ad: the adjoint, written (not added) into every input's adjoint.  The
+// AD replays the sedimentation from checkpoints: each level keeps q at
+// every K-th substep (K = ceil(nfall / MK_NCK)) and recomputes a
+// segment's states into MK_SEG slots (a segment longer than that
+// recomputes each state from its checkpoint).  Reductions over the levels
+// (nfall's max, the surface density's adjoint) run in level order on one
+// thread, so the words do not depend on the launch.
 //
 // Every branch follows the base state, and the two quirks of the routine
 // are kept as mkessler.py documents them: rdzk is the last column's 1/dz
@@ -20,7 +24,7 @@
 // bits only.
 //
 // Layout: (k, col) C order, col over the driver's columns; rdzk (nz);
-// rain (col).  MK_NZMAX bounds nz (the caller refuses larger).
+// rain (col).  MK_NZP bounds nz (the caller refuses larger).
 
 #ifndef WRFPLUS_REAL
 #define WRFPLUS_REAL double
@@ -32,11 +36,6 @@
 #define WRFPLUS_TL 1
 #endif
 
-#ifndef MK_NZMAX
-#define MK_NZMAX 64
-#endif
-#define MK_NCK 8
-#define MK_SEG 8
 
 typedef WRFPLUS_REAL wreal;
 
@@ -104,154 +103,6 @@ static __device__ __forceinline__ Fall mk_fall(wreal q, wreal rho, wreal rho1, b
     return f;
 }
 
-// SMALLSTEP: the column's nfall (before any clip), as a real.
-static __device__ __forceinline__ wreal mk_nfall(const wreal* qr, const wreal* rh,
-                                                 const wreal* dz8w, int nz, int ncol,
-                                                 int col, wreal dt)
-{
-    const wreal rho1 = rh[0];
-    wreal crmax = (wreal)0;
-    bool first = true;
-    for (int k = 0; k < nz - 1; ++k) {
-        const wreal r = rh[k];
-        const wreal q = qr[(size_t)k * ncol + col];
-        const wreal qrr = q * (wreal)0.001 * r;
-        const wreal vtden = sqrt(rho1 / r);
-        const bool sel = qrr / ((wreal)0.001 * r) >= (wreal)1e-5;
-        const wreal qs = sel ? qrr : (wreal)1;
-        const wreal vt = sel ? (wreal)36.34 * pow(qs, (wreal)0.1364) * vtden : (wreal)0;
-        const wreal rdzw = (wreal)1.0 / dz8w[(size_t)k * ncol + col];
-        const wreal cr = vt * dt * rdzw;
-        if (first || cr > crmax) crmax = cr;
-        first = false;
-    }
-    crmax = crmax > (wreal)0 ? crmax : (wreal)0;
-    return floor((wreal)0.5 + crmax / (wreal)MK_MAX_CR + (wreal)0.5);
-}
-
-// ------------------------------------------------- one RFALL_D substep
-
-// q (and qd, when TL) in place; the substep's surface rain into rain
-// (raind).  vt/vtd are scratch of nz.
-template <bool TL>
-static __device__ __forceinline__ void mk_rfall(wreal* q, wreal* qd, const wreal* rh,
-                                                const wreal* rhd, const wreal* rdzk,
-                                                wreal dtfall, wreal rhowat, int nz,
-                                                wreal* vt, wreal* vtd, wreal* rain,
-                                                wreal* raind)
-{
-    const wreal rho1 = rh[0];
-    const wreal rho1d = TL ? rhd[0] : (wreal)0;
-    for (int k = 0; k < nz; ++k) {
-        if (q[k] < (wreal)0) {
-            q[k] = (wreal)0;
-            if (TL) qd[k] = (wreal)0 * qd[k];
-        }
-        const Fall f = mk_fall(q[k], rh[k], rho1, TL);
-        vt[k] = f.vt;
-        if (TL) {
-            vtd[k] = f.a * ((wreal)0.001 * rh[k]) * qd[k]
-                + (f.a * ((wreal)0.001 * q[k]) - f.hv * rho1 / (rh[k] * rh[k])) * rhd[k]
-                + (f.hv / rh[k]) * rho1d;
-        }
-    }
-    const wreal ppt = rho1 * q[0] * vt[0] * dtfall / rhowat;
-    *rain = *rain + ppt * (wreal)1000.0;
-    if (TL) {
-        const wreal c = (wreal)1000.0 * dtfall / rhowat;
-        const wreal r0d = c * q[0] * vt[0] * rho1d + c * rho1 * vt[0] * qd[0]
-            + c * rho1 * q[0] * vtd[0];
-        *raind = *raind + r0d;
-    }
-    const wreal fac_top = dtfall * rdzk[nz - 1];
-    // ascending: level k reads the old k and k+1 and writes k only
-    for (int k = 0; k < nz; ++k) {
-        const wreal flux = rh[k] * q[k] * vt[k];
-        wreal qn, qnd = (wreal)0;
-        if (k < nz - 1) {
-            const wreal flux1 = rh[k + 1] * q[k + 1] * vt[k + 1];
-            const wreal fac = dtfall * rdzk[k] / rh[k];
-            qn = q[k] - fac * (flux - flux1);
-            if (TL) {
-                const wreal fd = q[k] * vt[k] * rhd[k] + rh[k] * vt[k] * qd[k]
-                    + rh[k] * q[k] * vtd[k];
-                const wreal fd1 = q[k + 1] * vt[k + 1] * rhd[k + 1]
-                    + rh[k + 1] * vt[k + 1] * qd[k + 1] + rh[k + 1] * q[k + 1] * vtd[k + 1];
-                const wreal dflux = fd - fd1;
-                const wreal facd = (-(dtfall * rdzk[k]) / (rh[k] * rh[k])) * rhd[k];
-                qnd = qd[k] + (-(flux - flux1)) * facd + (-fac) * dflux;
-            }
-        } else {
-            qn = q[k] - fac_top * q[k] * vt[k];
-            if (TL) {
-                qnd = ((wreal)1.0 - fac_top * vt[k]) * qd[k]
-                    + (-(fac_top * q[k])) * vtd[k];
-            }
-        }
-        if (qn < (wreal)0) {
-            qn = (wreal)0;
-            qnd = (wreal)0 * qnd;
-        }
-        q[k] = qn;
-        if (TL) qd[k] = qnd;
-    }
-}
-
-// The adjoint of one substep: qin the substep's input (before its first
-// clip); gq the output's adjoint in, the input's out; grain the rain
-// adjoint; grho accumulates.  qcl/vt scratch of nz.
-static __device__ __forceinline__ void mk_rfall_ad(const wreal* qin, wreal* gq, wreal grain,
-                                                   wreal* grho, const wreal* rh,
-                                                   const wreal* rdzk, wreal dtfall,
-                                                   wreal rhowat, int nz, wreal* qcl, wreal* vt)
-{
-    const wreal rho1 = rh[0];
-    for (int k = 0; k < nz; ++k) {
-        qcl[k] = qin[k] < (wreal)0 ? (wreal)0 : qin[k];
-        vt[k] = mk_fall(qcl[k], rh[k], rho1, false).vt;
-    }
-    const wreal fac_top = dtfall * rdzk[nz - 1];
-    const wreal c = (wreal)1000.0 * dtfall / rhowat;
-    wreal grho1 = (wreal)0;
-    wreal gdflux_prev = (wreal)0;    // the adjoint of level k-1's flux difference
-    for (int k = 0; k < nz; ++k) {
-        const wreal flux = rh[k] * qcl[k] * vt[k];
-        wreal gqc = (wreal)0, gvt = (wreal)0, gflux = (wreal)0;
-        if (k < nz - 1) {
-            const wreal flux1 = rh[k + 1] * qcl[k + 1] * vt[k + 1];
-            const wreal fac = dtfall * rdzk[k] / rh[k];
-            const wreal qn = qcl[k] - fac * (flux - flux1);
-            const wreal gqn = qn < (wreal)0 ? (wreal)0 : gq[k];
-            gqc += gqn;
-            const wreal gfac = (-(flux - flux1)) * gqn;
-            grho[k] += (-(dtfall * rdzk[k]) / (rh[k] * rh[k])) * gfac;
-            const wreal gdflux = (-fac) * gqn;
-            gflux += gdflux;
-            if (k > 0) gflux -= gdflux_prev;
-            gdflux_prev = gdflux;
-        } else {
-            const wreal qn = qcl[k] - fac_top * qcl[k] * vt[k];
-            const wreal gqn = qn < (wreal)0 ? (wreal)0 : gq[k];
-            gqc += ((wreal)1.0 - fac_top * vt[k]) * gqn;
-            gvt += (-(fac_top * qcl[k])) * gqn;
-            if (k > 0) gflux -= gdflux_prev;
-        }
-        grho[k] += qcl[k] * vt[k] * gflux;
-        gqc += rh[k] * vt[k] * gflux;
-        gvt += rh[k] * qcl[k] * gflux;
-        if (k == 0) {
-            grho1 += c * qcl[0] * vt[0] * grain;
-            gqc += c * rho1 * vt[0] * grain;
-            gvt += c * rho1 * qcl[0] * grain;
-        }
-        const Fall f = mk_fall(qcl[k], rh[k], rho1, true);
-        gqc += f.a * ((wreal)0.001 * rh[k]) * gvt;
-        grho[k] += (f.a * ((wreal)0.001 * qcl[k]) - f.hv * rho1 / (rh[k] * rh[k])) * gvt;
-        grho1 += (f.hv / rh[k]) * gvt;
-        gq[k] = qin[k] < (wreal)0 ? (wreal)0 : gqc;
-    }
-    grho[0] += grho1;
-}
 
 // ------------------------------------------------- AUTOCA_D, SATADJ_D
 
@@ -392,13 +243,166 @@ static __device__ __forceinline__ Sat mk_satadj(wreal qv, wreal qc, wreal qr, wr
     return s;
 }
 
+
+#ifndef MK_NZP
+#define MK_NZP 64
+#endif
+#define MK_NCK 16
+#define MK_SEG 16
+
+// ------------------------------------------------------------- the block
+
+// SMALLSTEP: the column's nfall (before any clip), as a real; every level
+// computes its Courant number, thread 0 takes the max in level order.
+static __device__ __forceinline__ wreal mk_nfall(wreal q, wreal r, wreal rho1, wreal dz,
+                                                 int k, int nz, wreal dt, wreal* s_red)
+{
+    wreal cr = (wreal)0;
+    if (k < nz - 1) {
+        const wreal qrr = q * (wreal)0.001 * r;
+        const wreal vtden = sqrt(rho1 / r);
+        const bool sel = qrr / ((wreal)0.001 * r) >= (wreal)1e-5;
+        const wreal qs = sel ? qrr : (wreal)1;
+        const wreal vt = sel ? (wreal)36.34 * pow(qs, (wreal)0.1364) * vtden : (wreal)0;
+        const wreal rdzw = (wreal)1.0 / dz;
+        cr = vt * dt * rdzw;
+    }
+    s_red[k] = cr;
+    __syncthreads();
+    if (k == 0) {
+        wreal crmax = s_red[0];
+        for (int j = 1; j < nz - 1; ++j)
+            if (s_red[j] > crmax) crmax = s_red[j];
+        crmax = crmax > (wreal)0 ? crmax : (wreal)0;
+        s_red[0] = floor((wreal)0.5 + crmax / (wreal)MK_MAX_CR + (wreal)0.5);
+    }
+    __syncthreads();
+    const wreal nf = s_red[0];
+    __syncthreads();
+    return nf;
+}
+
+// One RFALL_D substep at level k: q (qd) in place, the surface rain into
+// rain (raind) on level 0.  Every thread of the block calls it.
+template <bool TL>
+static __device__ __forceinline__ void mk_rfall(wreal& q, wreal& qd, wreal r, wreal rd,
+                                                wreal rho1, wreal rho1d, wreal rdzk_k,
+                                                wreal rdzk_top, wreal dtfall, wreal rhowat,
+                                                int k, int nz, wreal* s_f, wreal* s_fd,
+                                                wreal& rain, wreal& raind)
+{
+    if (q < (wreal)0) {
+        q = (wreal)0;
+        if (TL) qd = (wreal)0 * qd;
+    }
+    const Fall f = mk_fall(q, r, rho1, TL);
+    const wreal vt = f.vt;
+    wreal vtd = (wreal)0;
+    if (TL) {
+        vtd = f.a * ((wreal)0.001 * r) * qd
+            + (f.a * ((wreal)0.001 * q) - f.hv * rho1 / (r * r)) * rd
+            + (f.hv / r) * rho1d;
+    }
+    const wreal flux = r * q * vt;
+    s_f[k] = flux;
+    wreal fd = (wreal)0;
+    if (TL) {
+        fd = q * vt * rd + r * vt * qd + r * q * vtd;
+        s_fd[k] = fd;
+    }
+    if (k == 0) {
+        const wreal ppt = rho1 * q * vt * dtfall / rhowat;
+        rain = rain + ppt * (wreal)1000.0;
+        if (TL) {
+            const wreal c = (wreal)1000.0 * dtfall / rhowat;
+            raind = raind + (c * q * vt * rho1d + c * rho1 * vt * qd + c * rho1 * q * vtd);
+        }
+    }
+    __syncthreads();
+    wreal qn, qnd = (wreal)0;
+    if (k < nz - 1) {
+        const wreal flux1 = s_f[k + 1];
+        const wreal fac = dtfall * rdzk_k / r;
+        qn = q - fac * (flux - flux1);
+        if (TL) {
+            const wreal dflux = fd - s_fd[k + 1];
+            const wreal facd = (-(dtfall * rdzk_k) / (r * r)) * rd;
+            qnd = qd + (-(flux - flux1)) * facd + (-fac) * dflux;
+        }
+    } else {
+        const wreal fac_top = dtfall * rdzk_top;
+        qn = q - fac_top * q * vt;
+        if (TL) qnd = ((wreal)1.0 - fac_top * vt) * qd + (-(fac_top * q)) * vtd;
+    }
+    if (qn < (wreal)0) {
+        qn = (wreal)0;
+        qnd = (wreal)0 * qnd;
+    }
+    __syncthreads();
+    q = qn;
+    if (TL) qd = qnd;
+}
+
+// The adjoint of one substep at level k: qin the substep's input (before
+// its first clip); gq the output's adjoint in, the input's out; grho and
+// grho1 (this level's share of the surface density's) accumulate.
+static __device__ __forceinline__ void mk_rfall_ad(wreal qin, wreal& gq, wreal grain,
+                                                   wreal& grho, wreal& grho1, wreal r,
+                                                   wreal rho1, wreal rdzk_k, wreal rdzk_top,
+                                                   wreal dtfall, wreal rhowat, int k, int nz,
+                                                   wreal* s_f, wreal* s_g)
+{
+    const wreal qcl = qin < (wreal)0 ? (wreal)0 : qin;
+    const Fall f = mk_fall(qcl, r, rho1, true);
+    const wreal vt = f.vt;
+    const wreal flux = r * qcl * vt;
+    s_f[k] = flux;
+    __syncthreads();
+    wreal gqc = (wreal)0, gvt = (wreal)0, gdflux = (wreal)0;
+    if (k < nz - 1) {
+        const wreal flux1 = s_f[k + 1];
+        const wreal fac = dtfall * rdzk_k / r;
+        const wreal qn = qcl - fac * (flux - flux1);
+        const wreal gqn = qn < (wreal)0 ? (wreal)0 : gq;
+        gqc += gqn;
+        const wreal gfac = (-(flux - flux1)) * gqn;
+        grho += (-(dtfall * rdzk_k) / (r * r)) * gfac;
+        gdflux = (-fac) * gqn;
+    } else if (k < nz) {
+        const wreal fac_top = dtfall * rdzk_top;
+        const wreal qn = qcl - fac_top * qcl * vt;
+        const wreal gqn = qn < (wreal)0 ? (wreal)0 : gq;
+        gqc += ((wreal)1.0 - fac_top * vt) * gqn;
+        gvt += (-(fac_top * qcl)) * gqn;
+    }
+    s_g[k] = gdflux;
+    __syncthreads();
+    wreal gflux = gdflux;
+    if (k > 0) gflux -= s_g[k - 1];
+    grho += qcl * vt * gflux;
+    gqc += r * vt * gflux;
+    gvt += r * qcl * gflux;
+    if (k == 0) {
+        const wreal c = (wreal)1000.0 * dtfall / rhowat;
+        grho1 += c * qcl * vt * grain;
+        gqc += c * rho1 * vt * grain;
+        gvt += c * rho1 * qcl * grain;
+    }
+    gqc += f.a * ((wreal)0.001 * r) * gvt;
+    grho += (f.a * ((wreal)0.001 * qcl) - f.hv * rho1 / (r * r)) * gvt;
+    grho1 += (f.hv / r) * gvt;
+    gq = qin < (wreal)0 ? (wreal)0 : gqc;
+    __syncthreads();
+}
+
 // ------------------------------------------------------------- kernels
 
 #define MK_AT(a, k) (a)[(size_t)(k) * ncol + col]
 
 // The base state (nl: th_o .. rain_o) and the TL (tl: from the tangents
-// th_d .. pii_d into th_od .. rain_od) on ncol columns.  Pointers a mode
-// does not use may be anything.
+// th_d .. pii_d into th_od .. rain_od).  One block per column, thread k
+// level k (k >= nz idle but in step).  Pointers a mode does not use may
+// be anything.
 extern "C" __global__ void mk_fwd(
     const wreal* th, const wreal* qv, const wreal* qc, const wreal* qr, const wreal* p,
     const wreal* rho, const wreal* pii, const wreal* dz8w, const wreal* rdzk,
@@ -409,90 +413,89 @@ extern "C" __global__ void mk_fwd(
     int nz, int ncol, int nl, int tl, double dt, double rhowater, double xlv, double cp,
     double ep2, double svp1, double svp2, double svp3, double svpt0)
 {
-    const int col = blockIdx.x * blockDim.x + threadIdx.x;
-    if (col >= ncol) return;
+    __shared__ wreal s_f[MK_NZP + 1], s_fd[MK_NZP + 1];
+    const int col = blockIdx.x;
+    const int k = threadIdx.x;
+    const bool act = k < nz;
     const MKc K = mk_consts(dt, rhowater, xlv, cp, ep2, svp1, svp2, svp3, svpt0);
     const bool dtl = WRFPLUS_TL && tl;
-    wreal q[MK_NZMAX], rh[MK_NZMAX], vt[MK_NZMAX];
-#if WRFPLUS_TL
-    wreal qd[MK_NZMAX], rhd[MK_NZMAX], vtd[MK_NZMAX];
-#else
-    wreal* qd = q;
-    wreal* rhd = rh;
-    wreal* vtd = vt;
-#endif
-    for (int k = 0; k < nz; ++k) {
-        rh[k] = MK_AT(rho, k);
-        q[k] = MK_AT(qr, k);
-        if (dtl) {
-            rhd[k] = MK_AT(rho_d, k);
-            qd[k] = MK_AT(qr_d, k);
+    const wreal rho1 = rho[col];
+    const wreal r = act ? MK_AT(rho, k) : (wreal)1;
+    wreal q = act ? MK_AT(qr, k) : (wreal)0;
+    const wreal dz = act ? MK_AT(dz8w, k) : (wreal)1;
+    const wreal rdzk_k = act ? rdzk[k] : (wreal)0;
+    const wreal rdzk_top = rdzk[nz - 1];
+    wreal qd = (wreal)0, rd = (wreal)0, rho1d = (wreal)0;
+    if (dtl) {
+        rho1d = rho_d[col];
+        if (act) {
+            rd = MK_AT(rho_d, k);
+            qd = MK_AT(qr_d, k);
         }
     }
-    const wreal nfall = mk_nfall(qr, rh, dz8w, nz, ncol, col, K.dt);
+    const wreal nfall = mk_nfall(q, r, rho1, dz, k, nz, K.dt, s_f);
     const wreal dtfall = K.dt / nfall;
     const int nf = (int)nfall;
     wreal rain = (wreal)0, raind = (wreal)0;
     for (int n = 0; n < nf; ++n) {
         if (dtl)
-            mk_rfall<true>(q, qd, rh, rhd, rdzk, dtfall, K.rhowat, nz, vt, vtd, &rain, &raind);
+            mk_rfall<true>(q, qd, r, rd, rho1, rho1d, rdzk_k, rdzk_top, dtfall, K.rhowat, k,
+                           nz, s_f, s_fd, rain, raind);
         else
-            mk_rfall<false>(q, qd, rh, rhd, rdzk, dtfall, K.rhowat, nz, vt, vtd, &rain, &raind);
+            mk_rfall<false>(q, qd, r, rd, rho1, rho1d, rdzk_k, rdzk_top, dtfall, K.rhowat, k,
+                            nz, s_f, s_fd, rain, raind);
     }
-    for (int k = 0; k < nz; ++k) {
-        const Auto A = mk_autoca(MK_AT(qc, k), q[k], K, dtl);
-        const wreal tk = MK_AT(th, k), pk = MK_AT(p, k), pik = MK_AT(pii, k);
-        const Sat S = mk_satadj(MK_AT(qv, k), A.qc, A.qr, tk, pk, pik, rh[k], K, dtl);
-        if (nl) {
-            MK_AT(th_o, k) = S.tmp;
-            MK_AT(qv_o, k) = S.qv;
-            MK_AT(qc_o, k) = S.qc;
-            MK_AT(qr_o, k) = S.qr;
-        }
-#if WRFPLUS_TL
-        if (dtl) {
-            // AUTOCA_D's TL
-            const wreal qrd1 = A.mqr * qd[k];
-            const wreal qcd1 = A.mqc * MK_AT(qc_d, k);
-            const wreal prodd = A.c_qc * qcd1 + A.c_qr * qrd1;
-            const wreal qcd2 = A.f * qcd1 + (-A.f) * prodd;
-            const wreal qrd2 = qrd1 + A.f * prodd;
-            // SATADJ_D's TL
-            const wreal pd = MK_AT(p_d, k), piid = MK_AT(pii_d, k), rhod = rhd[k];
-            const wreal tmpd = MK_AT(th_d, k);
-            const wreal qrd = S.mqr * qrd2;
-            const wreal qvd = S.mqv * MK_AT(qv_d, k);
-            const wreal qcd = S.mqc * qcd2;
-            const wreal tempd = S.c_tp * piid + S.c_tt * tmpd;
-            const wreal esd = S.ces * tempd;
-            const wreal qvsd = S.cqe * esd + S.cqp * pd;
-            const wreal wd = S.cwp * pd + S.cwe * esd;
-            const wreal ddd = S.cdw * wd + S.cdq * qvsd + S.cdt * tempd;
-            const wreal qv2cld = S.cv1 * qvd + S.cv2 * qvsd + S.cv3 * ddd;
-            const wreal xd = S.cxr * rhod + S.cxq * qrd;
-            const wreal numd = S.dnum * xd;
-            const wreal dnd = S.cdp * pd + S.cdq2 * qvsd;
-            const wreal rrd = S.cr1 * qvsd + S.cr2 * qvd + S.cr3 * rhod + S.cr4 * qvsd;
-            const wreal rnd = S.cn * numd + S.cdn * dnd + S.crr * rrd + S.scap * qrd;
-            const wreal ernmaxd = (-S.sem) * qv2cld + (-S.sem) * qcd;
-            const wreal ernd = S.se * ernmaxd + S.sre * rnd;
-            const wreal productd = (-S.sp) * qcd + ((wreal)1.0 - S.sp) * qv2cld;
-            MK_AT(qv_od, k) = S.keep * qvd + (-S.keep) * productd + S.keep * ernd;
-            MK_AT(qc_od, k) = qcd + productd;
-            MK_AT(qr_od, k) = qrd + (wreal)(-1.0) * ernd;
-            const wreal tempdn = tempd + K.xlvcp * productd + (-K.xlvcp) * ernd;
-            MK_AT(th_od, k) = S.ct1 * tempdn + S.ct2 * piid;
-        }
-#endif
+    if (!act) return;
+    const Auto A = mk_autoca(MK_AT(qc, k), q, K, dtl);
+    const Sat S = mk_satadj(MK_AT(qv, k), A.qc, A.qr, MK_AT(th, k), MK_AT(p, k),
+                            MK_AT(pii, k), r, K, dtl);
+    if (nl) {
+        MK_AT(th_o, k) = S.tmp;
+        MK_AT(qv_o, k) = S.qv;
+        MK_AT(qc_o, k) = S.qc;
+        MK_AT(qr_o, k) = S.qr;
+        if (k == 0) rain_o[col] = rain;
     }
-    if (nl) rain_o[col] = rain;
 #if WRFPLUS_TL
-    if (dtl) rain_od[col] = raind;
+    if (dtl) {
+        // AUTOCA_D's TL
+        const wreal qrd1 = A.mqr * qd;
+        const wreal qcd1 = A.mqc * MK_AT(qc_d, k);
+        const wreal prodd = A.c_qc * qcd1 + A.c_qr * qrd1;
+        const wreal qcd2 = A.f * qcd1 + (-A.f) * prodd;
+        const wreal qrd2 = qrd1 + A.f * prodd;
+        // SATADJ_D's TL
+        const wreal pd = MK_AT(p_d, k), piid = MK_AT(pii_d, k), rhod = rd;
+        const wreal tmpd = MK_AT(th_d, k);
+        const wreal qrd = S.mqr * qrd2;
+        const wreal qvd = S.mqv * MK_AT(qv_d, k);
+        const wreal qcd = S.mqc * qcd2;
+        const wreal tempd = S.c_tp * piid + S.c_tt * tmpd;
+        const wreal esd = S.ces * tempd;
+        const wreal qvsd = S.cqe * esd + S.cqp * pd;
+        const wreal wd = S.cwp * pd + S.cwe * esd;
+        const wreal ddd = S.cdw * wd + S.cdq * qvsd + S.cdt * tempd;
+        const wreal qv2cld = S.cv1 * qvd + S.cv2 * qvsd + S.cv3 * ddd;
+        const wreal xd = S.cxr * rhod + S.cxq * qrd;
+        const wreal numd = S.dnum * xd;
+        const wreal dnd = S.cdp * pd + S.cdq2 * qvsd;
+        const wreal rrd = S.cr1 * qvsd + S.cr2 * qvd + S.cr3 * rhod + S.cr4 * qvsd;
+        const wreal rnd = S.cn * numd + S.cdn * dnd + S.crr * rrd + S.scap * qrd;
+        const wreal ernmaxd = (-S.sem) * qv2cld + (-S.sem) * qcd;
+        const wreal ernd = S.se * ernmaxd + S.sre * rnd;
+        const wreal productd = (-S.sp) * qcd + ((wreal)1.0 - S.sp) * qv2cld;
+        MK_AT(qv_od, k) = S.keep * qvd + (-S.keep) * productd + S.keep * ernd;
+        MK_AT(qc_od, k) = qcd + productd;
+        MK_AT(qr_od, k) = qrd + (wreal)(-1.0) * ernd;
+        const wreal tempdn = tempd + K.xlvcp * productd + (-K.xlvcp) * ernd;
+        MK_AT(th_od, k) = S.ct1 * tempdn + S.ct2 * piid;
+        if (k == 0) rain_od[col] = raind;
+    }
 #endif
 }
 
 // The adjoint: from the outputs' adjoints (g_th .. g_rain) into the
-// inputs' (a_th .. a_pii, written).
+// inputs' (a_th .. a_pii, written).  The fwd's launch shape.
 extern "C" __global__ void mk_ad(
     const wreal* th, const wreal* qv, const wreal* qc, const wreal* qr, const wreal* p,
     const wreal* rho, const wreal* pii, const wreal* dz8w, const wreal* rdzk,
@@ -503,35 +506,35 @@ extern "C" __global__ void mk_ad(
     int nz, int ncol, double dt, double rhowater, double xlv, double cp, double ep2,
     double svp1, double svp2, double svp3, double svpt0)
 {
-    const int col = blockIdx.x * blockDim.x + threadIdx.x;
-    if (col >= ncol) return;
+    __shared__ wreal s_f[MK_NZP + 1], s_g[MK_NZP + 1];
+    const int col = blockIdx.x;
+    const int k = threadIdx.x;
+    const bool act = k < nz;
     const MKc K = mk_consts(dt, rhowater, xlv, cp, ep2, svp1, svp2, svp3, svpt0);
-    wreal rh[MK_NZMAX], q[MK_NZMAX], gq[MK_NZMAX], grho[MK_NZMAX];
-    wreal s1[MK_NZMAX], s2[MK_NZMAX];
-    wreal ck[MK_NCK][MK_NZMAX];
-    wreal seg[MK_SEG][MK_NZMAX];
-    for (int k = 0; k < nz; ++k) {
-        rh[k] = MK_AT(rho, k);
-        q[k] = MK_AT(qr, k);
-        grho[k] = (wreal)0;
-    }
-    const wreal nfall = mk_nfall(qr, rh, dz8w, nz, ncol, col, K.dt);
+    const wreal rho1 = rho[col];
+    const wreal r = act ? MK_AT(rho, k) : (wreal)1;
+    const wreal q0 = act ? MK_AT(qr, k) : (wreal)0;
+    const wreal dz = act ? MK_AT(dz8w, k) : (wreal)1;
+    const wreal rdzk_k = act ? rdzk[k] : (wreal)0;
+    const wreal rdzk_top = rdzk[nz - 1];
+    wreal ck[MK_NCK], seg[MK_SEG];
+    const wreal nfall = mk_nfall(q0, r, rho1, dz, k, nz, K.dt, s_f);
     const wreal dtfall = K.dt / nfall;
     const int nf = (int)nfall;
     const int step = nf > 0 ? (nf + MK_NCK - 1) / MK_NCK : 1;
     const int nseg = (nf + step - 1) / step;
-    wreal rain = (wreal)0;
+    wreal q = q0, dummy = (wreal)0, rain = (wreal)0;
     for (int n = 0; n < nf; ++n) {
-        if (n % step == 0)
-            for (int k = 0; k < nz; ++k) ck[n / step][k] = q[k];
-        mk_rfall<false>(q, q, rh, rh, rdzk, dtfall, K.rhowat, nz, s1, s2, &rain, &rain);
+        if (n % step == 0) ck[n / step] = q;
+        mk_rfall<false>(q, dummy, r, dummy, rho1, dummy, rdzk_k, rdzk_top, dtfall, K.rhowat,
+                        k, nz, s_f, s_g, rain, dummy);
     }
-    // AUTOCA_D and SATADJ_D, level by level, reversed
-    for (int k = 0; k < nz; ++k) {
-        const wreal qck = MK_AT(qc, k);
-        const Auto A = mk_autoca(qck, q[k], K, true);
-        const wreal tk = MK_AT(th, k), pk = MK_AT(p, k), pik = MK_AT(pii, k);
-        const Sat S = mk_satadj(MK_AT(qv, k), A.qc, A.qr, tk, pk, pik, rh[k], K, true);
+    // AUTOCA_D and SATADJ_D at this level, reversed
+    wreal gq = (wreal)0, grho = (wreal)0, grho1 = (wreal)0;
+    if (act) {
+        const Auto A = mk_autoca(MK_AT(qc, k), q, K, true);
+        const Sat S = mk_satadj(MK_AT(qv, k), A.qc, A.qr, MK_AT(th, k), MK_AT(p, k),
+                                MK_AT(pii, k), r, K, true);
         const wreal gtmpn = MK_AT(g_th, k);
         const wreal gqvn = MK_AT(g_qv, k), gqcn = MK_AT(g_qc, k), gqrn = MK_AT(g_qr, k);
         wreal gpii = S.ct2 * gtmpn;
@@ -556,11 +559,11 @@ extern "C" __global__ void mk_ad(
         gqrd += S.scap * grn;
         wreal gqvs = S.cr1 * grr + S.cr4 * grr;
         gqvd += S.cr2 * grr;
-        wreal grhok = S.cr3 * grr;
+        grho = S.cr3 * grr;
         wreal gp = S.cdp * gdn;
         gqvs += S.cdq2 * gdn;
         const wreal gx = S.dnum * gnum;
-        grhok += S.cxr * gx;
+        grho += S.cxr * gx;
         gqrd += S.cxq * gx;
         gqvd += S.cv1 * gqv2cl;
         gqvs += S.cv2 * gqv2cl;
@@ -584,12 +587,11 @@ extern "C" __global__ void mk_ad(
         const wreal gqc1 = A.f * gqc2 + A.c_qc * gpr;
         const wreal gqr1 = gqr2 + A.c_qr * gpr;
         MK_AT(a_qc, k) = A.mqc * gqc1;
-        gq[k] = A.mqr * gqr1;
+        gq = A.mqr * gqr1;
         MK_AT(a_th, k) = gtmp;
         MK_AT(a_qv, k) = gqv0;
         MK_AT(a_p, k) = gp;
         MK_AT(a_pii, k) = gpii;
-        grho[k] = grhok;
     }
     // the sedimentation, reversed
     const wreal grain = g_rain[col];
@@ -597,28 +599,34 @@ extern "C" __global__ void mk_ad(
         const int n0 = c * step;
         const int n1 = min(n0 + step, nf);
         if (n1 - n0 <= MK_SEG) {
-            for (int k = 0; k < nz; ++k) {
-                seg[0][k] = ck[c][k];
-                q[k] = ck[c][k];
-            }
+            q = ck[c];
+            seg[0] = q;
             for (int n = n0 + 1; n < n1; ++n) {
-                mk_rfall<false>(q, q, rh, rh, rdzk, dtfall, K.rhowat, nz, s1, s2, &rain, &rain);
-                for (int k = 0; k < nz; ++k) seg[n - n0][k] = q[k];
+                mk_rfall<false>(q, dummy, r, dummy, rho1, dummy, rdzk_k, rdzk_top, dtfall,
+                                K.rhowat, k, nz, s_f, s_g, rain, dummy);
+                seg[n - n0] = q;
             }
             for (int n = n1 - 1; n >= n0; --n)
-                mk_rfall_ad(seg[n - n0], gq, grain, grho, rh, rdzk, dtfall, K.rhowat, nz, s1, s2);
+                mk_rfall_ad(seg[n - n0], gq, grain, grho, grho1, r, rho1, rdzk_k, rdzk_top,
+                            dtfall, K.rhowat, k, nz, s_f, s_g);
         } else {
             for (int n = n1 - 1; n >= n0; --n) {
-                for (int k = 0; k < nz; ++k) q[k] = ck[c][k];
+                q = ck[c];
                 for (int m = n0; m < n; ++m)
-                    mk_rfall<false>(q, q, rh, rh, rdzk, dtfall, K.rhowat, nz, s1, s2, &rain, &rain);
-                for (int k = 0; k < nz; ++k) seg[0][k] = q[k];
-                mk_rfall_ad(seg[0], gq, grain, grho, rh, rdzk, dtfall, K.rhowat, nz, s1, s2);
+                    mk_rfall<false>(q, dummy, r, dummy, rho1, dummy, rdzk_k, rdzk_top, dtfall,
+                                    K.rhowat, k, nz, s_f, s_g, rain, dummy);
+                mk_rfall_ad(q, gq, grain, grho, grho1, r, rho1, rdzk_k, rdzk_top, dtfall,
+                            K.rhowat, k, nz, s_f, s_g);
             }
         }
     }
-    for (int k = 0; k < nz; ++k) {
-        MK_AT(a_qr, k) = gq[k];
-        MK_AT(a_rho, k) = grho[k];
+    // the surface density's adjoint, summed over the levels in order
+    s_g[k] = act ? grho1 : (wreal)0;
+    __syncthreads();
+    if (k == 0)
+        for (int j = 0; j < nz; ++j) grho += s_g[j];
+    if (act) {
+        MK_AT(a_qr, k) = gq;
+        MK_AT(a_rho, k) = grho;
     }
 }

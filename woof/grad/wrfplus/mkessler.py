@@ -346,10 +346,9 @@ def _record(T, xp, b, geom: MKGeometry, d=None, nmax=None):
     return d, out, outd
 
 
-#: the fused kernels' level bound (their per-thread arrays are sized at
-#: compile time: nz rounded up to a multiple of 16, at most this)
-FUSED_NZ_LIMIT = 256
-_FUSED_THREADS = 64
+#: the fused kernels' level bound: one block per column, a thread per
+#: level (nz rounded up to a warp multiple, at most a block's 1024)
+FUSED_NZ_LIMIT = 1024
 
 
 def _fused_rdzk(xp, z):
@@ -362,8 +361,8 @@ def _fused_record(T, xp, b, geom: MKGeometry, d=None):
     """:func:`_record` by the fused kernels (kernels/mkessler.cu): the base
     outputs from ``mk_fwd`` now and, when ``T.on``, one custom statement
     whose TL launches ``mk_fwd`` with the tangents and whose adjoint
-    launches ``mk_ad``.  Each thread loops its own column's ``nfall``
-    substeps, so nothing is read from the card."""
+    launches ``mk_ad``.  Each block (a column, a thread per level) loops
+    its own column's ``nfall`` substeps, so nothing is read from the card."""
     from .acoustic import _kernel
     if d is None:
         d = {n: T.input(b[n].shape) for n in MK_ACTIVE}
@@ -374,13 +373,14 @@ def _fused_record(T, xp, b, geom: MKGeometry, d=None):
         raise ValueError(f"the fused modified Kessler takes nz <= {FUSED_NZ_LIMIT}, got {nz} "
                          "(WOOF_WRFPLUS_FUSED_PHYSICS=0 takes the tape route)")
     dtype = np.dtype(b["qr"].dtype)
-    defines = (("MK_NZMAX", -(-nz // 16) * 16),)
+    nzp = -(-nz // 32) * 32
+    defines = (("MK_NZP", nzp),)
     base = tuple(xp.ascontiguousarray(b[n]) for n in MK_ACTIVE + ("dz8w",))
     base += (_fused_rdzk(xp, b["z"]),)
     g = geom
     consts = tuple(np.float64(v) for v in (g.dt, g.rhowater, g.xlv, g.cp, g.ep2, g.svp1,
                                            g.svp2, g.svp3, g.svpt0))
-    grid, block = ((ncol + _FUSED_THREADS - 1) // _FUSED_THREADS,), (_FUSED_THREADS,)
+    grid, block = (ncol,), (nzp,)
     fwd = _kernel("mkessler", "mk_fwd", dtype, defines)
     dummy = xp.empty(1, dtype=dtype)
 
