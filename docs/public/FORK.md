@@ -2495,7 +2495,7 @@ and ported to the device.
   120 windows pass.
 
   | Quantity | Max | Median |
-  |---|---|---|
+  |---|---|---|---|
   | Heat, relative to change | 5.24e-10 | 4.84e-12 |
   | Heat, relative to content | 7.48e-18 | 6.52e-18 |
   | Volume, relative to change | 9.80e-13 | 7.55e-14 |
@@ -3311,7 +3311,7 @@ model or native MPAS-A.
 Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs` are read from the provider and cached under `$WOOF_SNOWICE_CACHE` (default `~/.cache/woof/snowice`).
 
 | Source | Where | Licence |
-|---|---|---|
+|---|---|---|---|
 | SYNOP `snow_depth`, `present_weather` | `bkr/obs/wis2_land.icechunk` (anonymous) | WMO WIS2 Global Cache data, WMO Resolution 40 "essential" data: free and unrestricted exchange, no licence text in the store. Redistribution terms are not stated by the store. |
 | MRMS `precipitation_flag` | `bkr/mrms/mrms.icechunk` (anonymous) | NOAA NSSL MRMS, US government work (public domain). The store itself carries no licence file. |
 | SNOTEL SWE and depth | NRCS AWDB REST service | USDA/NRCS, US government work (public domain); credit NRCS. |
@@ -3547,18 +3547,20 @@ snapshot `R24W7D2KCQAGK7V1QC3G`:
   output. Sondes are within 3 h on the model levels; surface stations are
   within 1 h.
 
-| obs set | `nnja` analysis | `wis2` analysis |
-|---|---|---|
-| NNJA sonde T (K), n 3 211 | -0.03 / 1.38 | -0.02 / 1.43 |
-| NNJA sonde u (m/s), n 7 347 | -0.00 / 4.14 | +0.02 / 4.19 |
-| NNJA surface T2m (K), n 24 625 | +0.21 / 1.94 | +0.07 / 1.97 |
-| WIS2 sonde T (K), n 7 788 | +0.13 / 2.53 | +0.13 / 2.53 |
-| WIS2 sonde u (m/s), n 7 732 | +0.01 / 2.13 | +0.01 / 2.14 |
-| WIS2 surface T2m (K), n 28 401 | +0.13 / 2.46 | -0.01 / 2.41 |
+| obs set | `nnja` analysis | `wis2` analysis | `nnja+wis2` analysis |
+|---|---|---|---|
+| NNJA sonde T (K), n 3 211 | -0.03 / 1.38 | -0.02 / 1.43 | -0.03 / 1.38 |
+| NNJA sonde u (m/s), n 7 347 | -0.00 / 4.14 | +0.02 / 4.19 | +0.01 / 4.16 |
+| NNJA surface T2m (K), n 24 625 | +0.21 / 1.94 | +0.07 / 1.97 | +0.18 / 1.95 |
+| WIS2 sonde T (K), n 7 788 | +0.13 / 2.53 | +0.13 / 2.53 | +0.13 / 2.52 |
+| WIS2 sonde u (m/s), n 7 732 | +0.01 / 2.13 | +0.01 / 2.14 | +0.01 / 2.15 |
+| WIS2 surface T2m (K), n 28 401 | +0.13 / 2.46 | -0.01 / 2.41 | +0.08 / 2.41 |
 
   The analysis made from WIS2 alone fits NNJA's independent sondes within
   about 4% of the NNJA analysis. It fits the WIS2 reports as closely as the
-  NNJA analysis does.
+  NNJA analysis does. Adding WIS2 to NNJA (`nnja+wis2`) leaves the fit to
+  NNJA's sondes unchanged (T 1.38 K) and brings the WIS2 surface T2m fit to
+  the `wis2` analysis's. `nnja+wis2` costs 280 s of merging on the CPU.
 
 Gaps:
 
@@ -3938,14 +3940,14 @@ carry none of the following. Each is off until selected:
   already differs from CUDA's words:
 
   | RMS vs CUDA, 15 min | theta (K) | u (m/s) | qv (kg/kg) | t2m (K) | v10 (m/s) |
-  |---|---|---|---|---|---|
+  |---|---|---|---|---|---|---|
   | Metal, opt-in on | 4.2e-3 | 3.0e-3 | 1.9e-6 | 4.2e-2 | 1.5e-2 |
   | Metal, default | 3.9e-3 | 2.8e-3 | 1.8e-6 | 4.3e-2 | 1.4e-2 |
 
   Metal build times (M3 Max, Metal function cache defeated):
 
   | Unit | Numerics | Default | Opt-in on |
-  |---|---|---|---|
+  |---|---|---|---|---|
   | generated Noah tangent linear | strict | over 20 min | 34 s |
   | generated YSU adjoint | strict | 74 s | 8 s |
   | generated Noah tangent linear | fast | 34 s | 33 s |
