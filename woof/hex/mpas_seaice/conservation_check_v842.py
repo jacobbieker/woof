@@ -325,15 +325,22 @@ class ConservationCheck:
         """``seaice_compute_conservation_check``; ``ringing``: the output alarm. Returns the results by
         quantity when it rings (also :attr:`report`), else None."""
         v = self.values
-        sums = flux_sums(pools, configs, self.summation)
+        if self.woof_frazil:
+            # one pass with the frazil rows: rows 9 and 11 hold only the frazil terms (every other row is the
+            # same either way), and the member adds none (woof_frazil is set only then), so its own rows are
+            # these with 9 and 11 at zero, as a pass without them gives
+            sums = flux_sums(pools, configs, self.summation, frazil=True)
+            frazil_rows = sums[[9, 11]].copy()
+            sums[[9, 11]] = 0.0
+        else:
+            sums = flux_sums(pools, configs, self.summation)
         rows = (*ACCUMULATED["energy"], *ACCUMULATED["mass"], *ACCUMULATED["salt"])
         for name, word in zip(rows, sums):
             v[name] = float(np.float64(v[name]) + np.float64(word))
         if self.woof_energy:
             v["woofUnclosedEnergy"] = float(np.float64(v["woofUnclosedEnergy"]) + np.float64(unclosed_energy(pools)))
         if self.woof_frazil:
-            rows9_11 = flux_sums(pools, configs, self.summation, frazil=True)[[9, 11]]
-            for name, word in zip(WOOF_FRAZIL, rows9_11):
+            for name, word in zip(WOOF_FRAZIL, frazil_rows):
                 v[name] = float(np.float64(v[name]) + np.float64(word))
         self.steps += 1
         if not ringing:

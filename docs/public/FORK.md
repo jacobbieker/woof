@@ -2778,6 +2778,9 @@ and ported to the device.
   3.996e3 unless the namelist names it (v8.4.2's Registry has 3985,
   which would leave the ocean 3996/3985 of the latent heat it hands the
   ice). That default applies only to coupled frazil with the sea ice.
+  A namelist (or a prebuilt ocean) naming another specific heat under
+  the coupled frazil is refused by name, since the books count the
+  ocean's heat at 3.996e3.
 - **Observed ice at the start (X3, the default in the corrected mode;
   `--mpas-ocean-sea-ice-obs default|prior|osisaf|nsidc`).** The coupled
   sea ice starts from an OSI SAF or NOAA/NSIDC concentration analysis
