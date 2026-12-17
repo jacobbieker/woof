@@ -776,6 +776,13 @@ The open-boundary frame zero and copy (`zero_frame`, `copy_frame`)
 launch one thread per frame element instead of one per buffer element,
 storing the same words (Alps 1 km nest: about 13x faster on Metal and 7x
 less kernel time on CUDA).
+Firebrand spotting (`fs_firebrand_gen_lim > 0`) picks its release cells in
+parallel. The source's selection ran on one GPU thread with a rank search
+quadratic in the burning cells; it now uses integer counts, a device sort
+for the ranks and an index-ordered scan for the emission, with the same
+words (a 360 x 360 fine fire grid: 3.86 to 0.011 s per generation on an
+A6000, 27.2 to 0.012 s on an M3 Max; a 1000 x 1000 grid takes 0.03 s,
+where the old selection had not finished one generation after 28 minutes).
 The `woof.radtran` spectral diagnostic (`radtran_*`) is cheaper, keeping
 the same words. `radtran_disort.cu` compiles in about 6 minutes in
 0.55 GB, against over an hour in over 17 GB before: its helpers are kept

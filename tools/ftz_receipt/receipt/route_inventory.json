@@ -12166,7 +12166,7 @@
     },
     {
       "file": "woof/core/sfire_spotting.py",
-      "line": 260,
+      "line": 252,
       "column": 17,
       "surface": "package",
       "constructor": "compiler.compile_using_nvrtc",
