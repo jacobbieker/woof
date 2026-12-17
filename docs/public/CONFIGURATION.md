@@ -2189,7 +2189,9 @@ The `spacewx_f107_*` and `spacewx_ionosphere_maps` keys are refused while
 radiation scheme, since the ionosphere uses the radiation geometry's columns.
 It is also refused on a streamed (tiled) domain.
 Hex's generic column seam takes it (`--physics spacewx_ionosphere_opt=1`) and
-writes each row as one value per cell, `(Time, nCells)`. Hex's MPAS v8.4.2 suite
+writes each row as one value per cell, `(Time, nCells)`, on one card, on same-host
+ranks (`--samehost-devices`) and under full-step local time stepping, with the same
+words in each. Hex's MPAS v8.4.2 suite
 route also takes the keys from `--physics` and writes the rows per cell, with no
 radiation condition (docs/spacewx.md). Its CCIR/URSI maps and IGRF-14 coefficients are
 fetched on first use into `~/.woof/spacewx` (or `$WOOF_SPACEWX_CACHE`) and

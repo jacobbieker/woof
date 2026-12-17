@@ -238,7 +238,10 @@ def log_ratio(fit: StormFit, mlat_deg, lt_h, season, ap_tau) -> np.ndarray:
     for lo in range(0, mlat.size, BASIS_BLOCK):
         s = slice(lo, lo + BASIS_BLOCK)
         w = basis(nodes, mlat[s], lt[s], sea[s])
-        a[s], b[s] = w @ c[:, 0], w @ c[:, 1]
+        # Each point's own row sum, in an order that does not depend on how many points there are: a BLAS
+        # matrix-vector product reorders a row's sum by the matrix's size and threads, so a partition's points
+        # (hex same-host ranks, LTS classes) were not the whole domain's words.
+        a[s], b[s] = (w * c[:, 0]).sum(axis=1), (w * c[:, 1]).sum(axis=1)
     return a * x + b * x * x
 
 

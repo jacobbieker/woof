@@ -23,6 +23,9 @@ class ProcessHistoryFrames:
         # The frame's own clock goes with it: the child wrote no xtime, and its frame's hour was its name alone.
         if snapshot.get("valid_time") is not None:
             payload["valid_time"] = snapshot["valid_time"]
+        # spacewx_ionosphere_opt / spacewx_aurora_opt (woof.hex.spacewx_history): host rows the frame owns.
+        if snapshot.get("spacewx_fields"):
+            payload["spacewx_fields"] = snapshot["spacewx_fields"]
         self.pending[step] = (path, self.writer.submit(path, payload, static))
 
     def drain(self, *, until_step=None, ready_only=False):
