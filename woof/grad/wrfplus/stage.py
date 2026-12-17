@@ -421,7 +421,8 @@ AT_ALIAS = {"mub": "mub2d"}
 
 def _view(d: dict, alias: dict) -> dict:
     """``d`` seen under an operator's own names (missing names left out)."""
-    out = {n: v for n, v in d.items() if n not in alias.values()}
+    taken = set(alias.values())
+    out = {n: v for n, v in d.items() if n not in taken}
     out.update({n: d[m] for n, m in alias.items() if m in d})
     return out
 
