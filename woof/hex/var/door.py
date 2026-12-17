@@ -23,6 +23,13 @@ The configuration (relative paths are taken from the configuration's folder)::
       # normalise: {samples: 256, seed: 0}  # default: unit-diagonal correlation (stddev is sigma);
                                             # normalise: false is the un-normalised B before 2026-12-17
       # synoptic: {weight: 0.5}             # opt-in (needs normalise): RDA's 240 km synoptic block
+      # kind: mpas static                   # MPAS-JEDI's MPASstatic (the FGAT ctests): B = identity, or
+      # var scaling: {air_temperature: 0.25}  # each named variable times its magnitude
+    # cost type: 3dfgat                       # opt-in: 3dvar (default), 3dfgat or 4dfgat (woof.hex.var.fgat)
+    # tstep: 2700                             # FGAT slot spacing in seconds (or an ISO duration, PT45M)
+    # slot backgrounds: [bg.t0.nc, ...]       # FGAT: one file per slot, window start to end, begin and end
+    #                                         # included; background defaults to the anchor slot (3dfgat: the
+    #                                         # window midpoint, 4dfgat: the start)
     observations:
     - name: Radiosonde
       file: obs/sondes_obs_2018041500_m.nc4
@@ -43,6 +50,13 @@ rewritten), ``increment.loop<k>.nc`` per outer loop (MPAS-JEDI's control-stream 
 analysis also goes into an analysis bundle: form ``init`` when the background is an init file,
 ``mpasout`` otherwise (the bundle's copy then takes zgrid from the geometry, which the manifest
 names the vertical grid by).
+
+FGAT compares each observation with the slot state valid nearest its time.  3dfgat's analysis is
+valid at the window midpoint and uses one outer loop's trajectory (later loops are 3D-Var there);
+4dfgat's is valid at the window start, the identity linear model carrying it to every slot.  MPAS-JEDI
+reruns MPAS between 4dfgat's outer loops; this door has no model, so the trajectory after the first
+loop is each slot background plus the increments through ``add_incr`` (the first loop is exact either
+way).  Without ``cost type`` nothing changes: the 3D-Var above.
 
 Without ``obs filters`` no QC runs: every observation with a value, an error and an H(x) enters
 Jo.  The receipt records each obs space's QC flag counts after the final evaluation.
@@ -85,6 +99,26 @@ def _seconds(begin: str, end: str) -> float:
     return (parse(end) - parse(begin)).total_seconds()
 
 
+def _duration(value: Any, key: str) -> int:
+    """Whole seconds from a number or an ISO 8601 time duration (PT45M, PT1H30M, PT90S)."""
+
+    import re
+
+    if isinstance(value, bool):
+        raise VarConfigRefusal(f"{key}: {value!r} is not a duration")
+    if isinstance(value, (int, float)):
+        seconds = float(value)
+    else:
+        m = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", str(value))
+        if not m or not any(m.groups()):
+            raise VarConfigRefusal(f"{key}: {value!r} is not seconds or an ISO 8601 duration")
+        d, h, mi, sec = (int(g or 0) for g in m.groups())
+        seconds = float(((d * 24 + h) * 60 + mi) * 60 + sec)
+    if seconds <= 0 or seconds != int(seconds):
+        raise VarConfigRefusal(f"{key}: {value!r} is not a positive whole number of seconds")
+    return int(seconds)
+
+
 def _load(config: Path) -> tuple[dict[str, Any], str]:
     """The configuration as a mapping, and the SHA-256 of its bytes."""
 
@@ -105,7 +139,7 @@ def _empty_dir(path: Path, flag: str) -> None:
         raise VarConfigRefusal(f"{flag}: {path} exists and is not an empty directory")
 
 
-def build_covariance(cfg: Mapping[str, Any], base: Path, geom, variables):
+def build_covariance(cfg: Mapping[str, Any], base: Path, geom, variables, mode: str = "correct"):
     """The :class:`~woof.hex.var.bmatrix.HexB` a ``covariance`` block names."""
 
     from . import bmatrix as bm
@@ -152,7 +186,18 @@ def build_covariance(cfg: Mapping[str, Any], base: Path, geom, variables):
             raise VarConfigRefusal(f"covariance: {clash} go in the covariance block, not in options")
         return bm.RdaB(_path(base, cfg.get("init"), "covariance: init"), variables, stddev=stddev,
                        normalise=cfg.get("normalise"), synoptic=cfg.get("synoptic"), **options)
-    raise VarConfigRefusal(f"covariance: kind {kind!r} (nicas or rda)")
+    if kind == "mpas static":
+        scaling = cfg.get("var scaling") or {}
+        if not isinstance(scaling, Mapping):
+            raise VarConfigRefusal("covariance: var scaling is a mapping of variable to magnitude")
+        unknown = sorted(set(scaling) - set(variables))
+        if unknown:
+            raise VarConfigRefusal(f"covariance: var scaling names {unknown}, which are not analysis variables")
+        try:
+            return bm.MpasStaticB(variables, scaling, mode=mode)
+        except bm.BRefusal as error:
+            raise VarConfigRefusal(f"covariance: {error}") from error
+    raise VarConfigRefusal(f"covariance: kind {kind!r} (nicas, rda or mpas static)")
 
 
 def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, log=print) -> dict[str, Any]:
@@ -165,7 +210,7 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
     from . import varchange as vc
     from .geometry import HexVarGeometry
     from .obs import ObsSpaceConfig
-    from .threedvar import BACKGROUND_FIELDS, HexThreeDVar, analysis_fields
+    from .threedvar import BACKGROUND_FIELDS, HexThreeDVar, analysis_fields, state_from_background
 
     config = Path(config)
     base = config.resolve().parent
@@ -182,13 +227,46 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
     if _seconds(begin, end) <= 0:
         raise VarConfigRefusal("window: end must come after begin")
     geom = HexVarGeometry.from_mpas_file(_path(base, cfg.get("geometry"), "geometry"))
-    background = _path(base, cfg.get("background"), "background")
+    cost = cfg.get("cost type", "3dvar")
+    if cost not in ("3dvar", "3dfgat", "4dfgat"):
+        raise VarConfigRefusal(f"cost type: {cost!r} (3dvar, 3dfgat or 4dfgat)")
     names = [n for n in BACKGROUND_FIELDS if n != "pressure_base" or "pressure base" not in cfg]
-    bg = io.read_fields(background, names, optional=("u10", "v10", *vc.HYDROMETEORS))
-    if "pressure base" in cfg:
-        bg.update(io.read_fields(_path(base, cfg["pressure base"], "pressure base"), ["pressure_base"]))
+
+    def read_background(path: Path) -> dict:
+        fields = io.read_fields(path, names, optional=("u10", "v10", *vc.HYDROMETEORS))
+        if "pressure base" in cfg:
+            fields.update(io.read_fields(_path(base, cfg["pressure base"], "pressure base"), ["pressure_base"]))
+        return fields
+
+    slots = trajectory = None
+    if cost == "3dvar":
+        stray = [k for k in ("tstep", "slot backgrounds") if k in cfg]
+        if stray:
+            raise VarConfigRefusal(f"{stray} belong to cost type 3dfgat or 4dfgat")
+        background = _path(base, cfg.get("background"), "background")
+        bg = read_background(background)
+    else:
+        from .fgat import FgatRefusal, Slots
+
+        if "tstep" not in cfg:
+            raise VarConfigRefusal(f"cost type {cost}: give tstep, the slot spacing")
+        try:
+            slots = Slots.make(begin, end, _duration(cfg["tstep"], "tstep"))
+            anchor = slots.midpoint if cost == "3dfgat" else 0
+        except FgatRefusal as error:
+            raise VarConfigRefusal(f"cost type {cost}: {error}") from error
+        files = cfg.get("slot backgrounds")
+        if not isinstance(files, (list, tuple)) or len(files) != slots.n:
+            raise VarConfigRefusal(f"slot backgrounds: {slots.n} files are needed (one per {slots.tstep} s slot, "
+                                   f"window start to end), got {files if not isinstance(files, (list, tuple)) else len(files)}")
+        paths = [_path(base, f, f"slot backgrounds[{i}]") for i, f in enumerate(files)]
+        trajectory = [read_background(f) for f in paths]
+        background = _path(base, cfg["background"], "background") if "background" in cfg else paths[anchor]
+        bg = read_background(background) if "background" in cfg else trajectory[anchor]
     variables = tuple(cfg.get("analysis variables", vc.ANALYSIS_VARIABLES))
-    B = build_covariance(cfg.get("covariance") or {}, base, geom, variables)
+    cov = cfg.get("covariance") or {}
+    B = build_covariance(cov, base, geom, variables,
+                         **({"mode": mode} if isinstance(cov, Mapping) and cov.get("kind") == "mpas static" else {}))
     spaces = []
     for i, ob in enumerate(cfg.get("observations") or ()):
         if not isinstance(ob, Mapping):
@@ -213,12 +291,22 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
     ninner = [int(lp.get("ninner", 10)) for lp in loops]
     tolerance = [float(lp.get("gradient norm reduction", 1.0e-10)) for lp in loops]
 
-    var = HexThreeDVar(geom, bg, B, spaces, mode=mode, variables=variables)
+    if cost == "3dvar":
+        var = HexThreeDVar(geom, bg, B, spaces, mode=mode, variables=variables)
+    else:
+        from .fgat import FgatRefusal, HexFGAT
+
+        try:
+            var = HexFGAT(geom, trajectory, B, spaces, slots=slots, kind=cost, background=state_from_background(bg),
+                          mode=mode, variables=variables)
+        except FgatRefusal as error:
+            raise VarConfigRefusal(f"cost type {cost}: {error}") from error
     result = var.run(ninner, tolerance=tolerance, log=log)
 
     out.mkdir(parents=True, exist_ok=True)
     receipt: dict[str, Any] = {"config": str(config.resolve()), "config_sha256": cfg_sha, "mode": mode,
                                "window": [begin, end], "background": str(background),
+                               **({"cost_type": cost, "tstep_s": slots.tstep} if slots else {}),
                                "geometry": str(_path(base, cfg.get("geometry"), "geometry")), "loops": []}
     for k, lp in enumerate(result.loops):
         inc = out / f"increment.loop{k + 1}.nc"
@@ -307,7 +395,7 @@ def _bundle(arguments: argparse.Namespace, out: Path, receipt: Mapping[str, Any]
     make_bundle(arguments.bundle, analysis=analysis, grid=arguments.grid or geometry, static=static,
                 mesh_id=arguments.mesh_id or geometry.stem, static_builder=arguments.static_builder,
                 physics_suite=arguments.physics_suite, physics_mode=receipt["mode"], kind="control", members=1,
-                recipe_id="hex-3dvar", recipe_sha256=receipt["config_sha256"], cycles=1, window=_seconds(begin, end),
+                recipe_id="hex-" + receipt.get("cost_type", "3dvar"), recipe_sha256=receipt["config_sha256"], cycles=1, window=_seconds(begin, end),
                 producer="woof hex var", form=form, background=iau.get("background"), iau_window_s=window,
                 notes={"3dvar": {"final_j": receipt["final"]["j"], "loops": len(receipt["loops"]),
                                  **({"init_form": iau["init_form"]} if "init_form" in iau else {})}})
