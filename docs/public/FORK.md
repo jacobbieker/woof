@@ -3062,7 +3062,16 @@ the tendency update and the heating on every stage. Each scheme
 (`mkessler`, `sfcdrag`, `ducu`) matches WRFPLUS 4.7.1's NL, TL and AD
 to about 1e-15 in binary64. The step's dot-product and
 finite-difference tests pass on CUDA, Metal and the host. This is what
-4D-Var's full-physics tutorial lane L0 needs (docs/var.md). The window
+4D-Var's full-physics tutorial lane L0 needs (docs/var.md). On CUDA each
+composite call (phy_prep, surface drag and DUCU; moist prep and modified
+Kessler) is recorded once per key as a CUDA graph and then replayed
+(`woof.grad.wrfplus._tapegraph`). A replay runs the same CuPy kernels on
+the same values, so the words are unchanged; the L0 lane's analysis and
+CG log are byte-identical to main's, and it runs in about 1,650 s instead
+of about 2,540 s on pb's A6000 (back to back on a shared card: 1,655 s
+with graphs, 3,008 s without).
+`WOOF_WRFPLUS_TAPE_GRAPH=0` turns it off. Metal and the host run the
+calls eagerly as before. The window
 also runs about a convective forecast's full-physics trajectory
 (4D.6.A1): Thompson's ice species ride in the TL state as WRFPLUS's
 `g_moist` does, with moist `diff_opt` 2 / `km_opt` 4, sixth-order

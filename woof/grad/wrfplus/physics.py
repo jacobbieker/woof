@@ -65,7 +65,8 @@ from woof.core.constants import G, P0, RCP, T0
 from . import ducu as _cu
 from . import mkessler as _mk
 from . import sfcdrag as _sd
-from ._lintape import Tape
+from . import _tapegraph
+from ._lintape import Tape, join
 
 #: The start composite's inputs (time-t copies, the step-start diagnosis),
 #: its passive arrays and the held rows it adds into.
@@ -240,7 +241,7 @@ def _start_record(T, xp, b, s: PhysicsSpec):
     lev[K] = xp.full_like(mu, b["p_top"])
     for k in range(K - 1, -1, -1):
         lev[k] = lev[k + 1] - (1.0 + qtot[k]) * mu * dnw[k]
-    phw = xp.stack(lev)
+    phw = join(xp, lev, stack=True)
     p_hyd = 0.5 * (phw[:-1] + phw[1:])
     dd = {}
     if T.on:
@@ -309,7 +310,18 @@ def _start_base(x, s):
 def start_tl(x, dx, s: PhysicsSpec, tl: bool = True) -> None:
     """rk_step 1's physics: its increments added into the held rows of
     ``x`` (and their TL into ``dx``'s, when ``tl``) from the time-t
-    state of ``x`` (the perturbation ``dx``)."""
+    state of ``x`` (the perturbation ``dx``).  Replayed as a CUDA graph
+    after its first calls (:mod:`woof.grad.wrfplus._tapegraph`)."""
+    io = {"x": {n: x[n] for n in start_active(s) + START_PASSIVE + START_HELD}}
+    written = {"x": START_HELD}
+    if tl:
+        io["dx"] = {n: dx[n] for n in start_active(s) + START_HELD}
+        written["dx"] = START_HELD
+    _tapegraph.run("start_tl", (s, tl), io, written,
+                   lambda a: _start_tl(a["x"], a.get("dx"), s, tl))
+
+
+def _start_tl(x, dx, s, tl):
     import cupy as cp
     b = _start_base(x, s)
     dtype = _dtype([x[n] for n in start_active(s) + START_HELD])
@@ -326,6 +338,13 @@ def start_tl(x, dx, s: PhysicsSpec, tl: bool = True) -> None:
 def start_ad(ax, base, s: PhysicsSpec) -> None:
     """Adjoint of :func:`start_tl`: the held rows' adjoint (kept: the
     composite adds) into the inputs' (``base`` the state it read)."""
+    io = {"base": {n: base[n] for n in start_active(s) + START_PASSIVE},
+          "ax": {n: ax[n] for n in start_active(s) + START_HELD}}
+    _tapegraph.run("start_ad", (s,), io, {"ax": start_active(s)},
+                   lambda a: _start_ad(a["ax"], a["base"], s))
+
+
+def _start_ad(ax, base, s):
     import cupy as cp
     dtype = _dtype([base[n] for n in start_active(s)] + [ax[n] for n in START_HELD])
     T = Tape(cp, dtype, on=True)
@@ -337,15 +356,10 @@ def start_ad(ax, base, s: PhysicsSpec) -> None:
 
 # ------------------------------------------------------- post-RK microphysics
 
-def _mp_record(T, xp, b, s: PhysicsSpec):
-    """moist_physics_prep_em, MKESSLER, the zero-outs and
-    moist_physics_finish_em: the outputs (whole fields) and their
-    variables."""
-    d = {n: T.input(b[n].shape) for n in mp_active(s)}
-    g = s.mp
-    c = g.cols
-    sh = b["thp"].shape
-    # g_moist_physics_prep_em on the driver's columns
+def _mp_prep(b, s: PhysicsSpec):
+    """g_moist_physics_prep_em on the driver's columns: the Kessler
+    columns (and ``thp``, ``ala``, ``pw`` for the record's coefficients)."""
+    c = s.mp.cols
     thp = b["thp"][c]
     th = thp + T0                                        # th_phy = h_diabatic
     ala = b["al"][c] + b["alb"][c]
@@ -356,6 +370,28 @@ def _mp_record(T, xp, b, s: PhysicsSpec):
     zw = ((b["php"] + b["phb"]) / G)[c]
     kb = {"th": th, "qv": b["qv"][c], "qc": b["qc"][c], "qr": b["qr"][c], "p": pf, "rho": rho,
           "pii": pii, "z": 0.5 * (zw[:-1] + zw[1:]), "dz8w": zw[1:] - zw[:-1]}
+    return kb, thp, ala, pw
+
+
+def _mp_nmax(xp, b, s: PhysicsSpec):
+    """The Kessler sedimentation substeps the record will loop over (read
+    ahead of a graph, which cannot read the card); None off CUDA graphs."""
+    if not _tapegraph.active():
+        return None
+    return _mk.nfall_max(xp, _mp_prep(b, s)[0], s.mp)
+
+
+def _mp_record(T, xp, b, s: PhysicsSpec, nmax=None):
+    """moist_physics_prep_em, MKESSLER, the zero-outs and
+    moist_physics_finish_em: the outputs (whole fields) and their
+    variables."""
+    d = {n: T.input(b[n].shape) for n in mp_active(s)}
+    g = s.mp
+    c = g.cols
+    sh = b["thp"].shape
+    # g_moist_physics_prep_em on the driver's columns
+    kb, thp, ala, pw = _mp_prep(b, s)
+    th = kb["th"]
     kd = None
     if T.on:
         pd = T.pick(d["p_pert"], c)
@@ -363,7 +399,7 @@ def _mp_record(T, xp, b, s: PhysicsSpec):
               "qr": T.pick(d["qr"], c), "p": pd,
               "rho": T.lin((-1.0 / (ala * ala), T.pick(d["al"], c))),
               "pii": T.lin((RCP * pw ** (RCP - 1.0) / P0, pd))}
-    _, ko, kod = _mk._record(T, xp, kb, g, d=kd)
+    _, ko, kod = _mk._record(T, xp, kb, g, d=kd, nmax=nmax)
     inside = xp.zeros(sh, dtype=bool)
     inside[c] = True
     keep = (~inside).astype(b["thp"].dtype)
@@ -424,12 +460,26 @@ def _mp_record(T, xp, b, s: PhysicsSpec):
 
 def mp_tl(x, dx, s: PhysicsSpec, tl: bool = True) -> None:
     """The post-RK microphysics on ``x`` (:data:`MP_WRITTEN`) and, when
-    ``tl``, its TL on ``dx``."""
+    ``tl``, its TL on ``dx``.  Replayed as a CUDA graph after its first
+    calls (:mod:`woof.grad.wrfplus._tapegraph`)."""
+    import cupy as cp
+    names = tuple(dict.fromkeys(mp_active(s) + MP_PASSIVE + mp_written(s)))
+    io = {"x": {n: x[n] for n in names}}
+    written = {"x": mp_written(s)}
+    if tl:
+        io["dx"] = {n: dx[n] for n in dict.fromkeys(mp_active(s) + mp_written(s))}
+        written["dx"] = mp_written(s)
+    nmax = _mp_nmax(cp, x, s)
+    _tapegraph.run("mp_tl", (s, tl, nmax), io, written,
+                   lambda a: _mp_tl(a["x"], a.get("dx"), s, tl, nmax))
+
+
+def _mp_tl(x, dx, s, tl, nmax):
     import cupy as cp
     b = {n: x[n] for n in mp_active(s) + MP_PASSIVE}
     dtype = _dtype([x[n] for n in mp_active(s) + mp_written(s)])
     T = Tape(cp, dtype, on=tl)
-    d, out, outd = _mp_record(T, cp, b, s)
+    d, out, outd = _mp_record(T, cp, b, s, nmax)
     if tl:
         r = T.tl({d[n]: dx[n] for n in mp_active(s)})
         for n in mp_written(s):
@@ -441,10 +491,20 @@ def mp_tl(x, dx, s: PhysicsSpec, tl: bool = True) -> None:
 def mp_ad(ax, base, s: PhysicsSpec) -> None:
     """Adjoint of :func:`mp_tl` (``base`` the state before it)."""
     import cupy as cp
+    names = tuple(dict.fromkeys(mp_written(s) + mp_active(s)))
+    io = {"base": {n: base[n] for n in mp_active(s) + MP_PASSIVE},
+          "ax": {n: ax[n] for n in names}}
+    nmax = _mp_nmax(cp, base, s)
+    _tapegraph.run("mp_ad", (s, nmax), io, {"ax": names},
+                   lambda a: _mp_ad(a["ax"], a["base"], s, nmax))
+
+
+def _mp_ad(ax, base, s, nmax):
+    import cupy as cp
     b = {n: base[n] for n in mp_active(s) + MP_PASSIVE}
     dtype = _dtype([base[n] for n in mp_active(s)] + [ax[n] for n in mp_written(s)])
     T = Tape(cp, dtype, on=True)
-    d, _, outd = _mp_record(T, cp, b, s)
+    d, _, outd = _mp_record(T, cp, b, s, nmax)
     cot = {}
     for n in mp_written(s):
         cot[outd[n]] = ax[n].copy()
