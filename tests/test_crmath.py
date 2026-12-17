@@ -56,3 +56,11 @@ def test_settle_refuses_a_value_on_a_rounding_boundary():
     mid = C.add(D(1), C.divide(D(2) ** -52, 2))
     assert c._settle(mid, D("1e-25")) is None
     assert c._settle(D(1), D("1e-25")) == 1.0
+
+
+@pytest.mark.parametrize("x", [1e15, 3.7e15, 1e30, 5.286e32, -2.05e34, 4.61e67])
+def test_large_sine_arguments_keep_the_80_digit_words(x):
+    # past 1e15 the 28-digit reduction is refused; the 80-digit path answers
+    s, co = c.sin_cos(x)
+    assert (repr(s), repr(co)) == tuple(map(repr, SLOW["sin_cos"](x)))
+    assert (repr(c.sin(x)), repr(c.cos(x))) == (repr(s), repr(co))

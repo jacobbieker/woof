@@ -104,7 +104,8 @@ def _sin_cos_fast(x: float):
     Absolute error: the reduction's ``|n 2 pi|`` and the series' terms (their
     magnitudes sum to ``cosh(pi) < 12``, ~50 roundings of at most ``1e-27``
     relative each, the truncation under ``1e-36``) stay far below ``1e-22 (1 + |x|)``."""
-    if not math.isfinite(x):
+    if not math.isfinite(x) or abs(x) > 1e15:
+        # beyond this the 28-digit quotient x / 2 pi has too few fractional digits to reduce by
         return None
     s, c = _sin_cos(x, _F, _F_TINY)
     err = _C.multiply(decimal.Decimal("1e-22"), 1 + abs(decimal.Decimal(x)))
