@@ -1825,8 +1825,8 @@ CUDA and Metal, TUV-x runs on the GPU: the same binary64 expressions as
 kernels, with the columns tiled by free device memory. Its rates differ from
 the host route's only in the last bits of the math library (within 1e-12
 of each column's largest rate against the TUV-x oracle). A chemistry
-interval on 1000 cells drops from 20 s to 0.11 s on an A6000 (40,000 cells:
-3.7 s) and from 8.7 s to 0.31 s on an M3 Max (40,000 cells: 6.8 s). Exact mode, strict numerics, `WOOF_TUVX_HOST=1` or
+interval on 1000 cells drops from 20 s to 0.07 s on an A6000 (40,000 cells:
+2.2 s) and from 8.7 s to 0.31 s on an M3 Max (40,000 cells: 6.8 s). Exact mode, strict numerics, `WOOF_TUVX_HOST=1` or
 `"route": "host"` in the `tuvx` block keep the host route, with glibc's
 words. Not every combination of these has been run as a live forecast.
 
