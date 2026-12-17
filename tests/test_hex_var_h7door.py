@@ -414,8 +414,10 @@ def _members_for(data: Path, four_d: bool):
 
 
 @requires_gpu
-def test_cli_rda_hybrid_on_the_h7_data(tmp_path):
+def test_cli_rda_hybrid_on_the_h7_data(tmp_path, monkeypatch):
     """The production hybrid (RdaB + RdaEnsembleB, beta_ens) through the CLI is the API's."""
+
+    monkeypatch.setenv("WOOF_DETERMINISTIC", "1")   # a word gate: the GPU's atomics are not run-to-run equal
 
     if not H7_DATA:
         pytest.skip("WOOF_MPASJEDI_H7_DATA is not set")
