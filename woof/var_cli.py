@@ -108,8 +108,8 @@ def register_cli(subparsers):
     p.add_argument("--out", type=Path, default=None,
                    help="analysis bundle directory to write (must not exist); required except with --multi-inc 1")
     p.add_argument("--tier", choices=TIER_CHOICES, default="auto",
-                   help="auto (default): oracle on a CUDA device or Metal, otherwise reference (4D-Var, a hybrid "
-                        "or 4DEnVar on Metal, no device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with "
+                   help="auto (default): oracle on a CUDA device or Metal, otherwise reference (4D-Var, "
+                        "no device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with "
                         "WRFDA's serial dot product (the reference's words); production: GPU binary32")
     p.add_argument("--ntmax", type=_ntmax, default=50,
                    help="inner iterations per outer loop (WRFDA ntmax; default 50); a comma list gives each loop's")
