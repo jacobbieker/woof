@@ -1707,7 +1707,22 @@ woof hex var-osse score --geometry MESH --obs OBS --run cycled=CYCLE_OUT --run f
   `%` in `--out`, a missing nature state at any cycle time (before writing anything),
   and an unnamed `--run`.
 
-H5C_GATES
+Gate (identical twin, x1.40962 global mesh, Metal, 2022-09-24 00 UTC; 3 cycles of 1 hour on
+the restart route). The nature run is a free forecast. The control and the cycled runs
+start from the same init with theta + 1.5 K cos(2 lon) cos(lat). Each cycle has 150
+sondes, 1500 aircraft and 800 surface reports, and assimilates T only.
+
+| 03 UTC | O-B sonde T (K) | O-B aircraft T (K) | theta error vs nature (K) |
+|---|---|---|---|
+| control (no DA) | 1.16 | 1.16 | 0.716 |
+| cycled, B = 4 I (no correlation) | 1.16 | 1.16 | 0.715 |
+| cycled, smooth B (about 400 km, gate-only) | 1.13 | 1.12 | 0.688 |
+| nature | 1.00 | 0.98 | 0 |
+
+An uncorrelated B fits the observations where they are (O-A 0.54 K) and leaves the
+next background as it was. A correlated B carries the fit into the next leg: O-B and
+the error against the nature run fall in every cycle. The 60 km 5-day cycle with the
+production B (RdaB) is the next H5c step.
 
 ### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
 
