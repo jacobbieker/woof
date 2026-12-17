@@ -3,8 +3,8 @@
  "checks": "per kernel, in its own process, at seeds 7 and 13, on each architecture named in proven_on: G1 (float32 tangent-linear primal against the engine's own kernel); dot test float64 (<= 1e-12) and float32 (<= 2e-5), both sides non-zero; same-source double-precision Taylor test (gpuwm.ad.gates, 15 sizes); two adjoint runs the same bytes; zero in, zero out",
  "checked_on": "offered kernels after the merge onto the 3.0.7 header and generator (26 Nov 2026 UTC): synthetic inputs, RTX 4090 (sm_89) and RTX 5070 Ti (sm_120), CuPy 14.2.0, NVRTC 13.4.92. Each offered kernel's checks.synthetic_sm_89 and checks.synthetic_sm_120 hold those runs; its checks.synthetic and checks.captured are the reach work's own runs on the files before the merge (RTX 5070 Ti and RTX PRO 6000, sm_120), kept for their launch shapes. Refusal reasons other than 'a check failed after the merge' are from the reach work's sweep with its own generator. Re-checked since: rrtmgp_cloud (tools/ad/reach_sweep.py, 7 Dec 2026): synthetic inputs at seeds 7 and 13 on an RTX A6000 (sm_86), CuPy 14.2.0, NVRTC 13.4; its rows list proven_on [sm_86] only, checks.static_sm_100 and checks.static_sm_120 are NVRTC compiles that ran nothing, and they are not proven on sm_89 or sm_120.",
  "counts": {
-  "refused": 1540,
-  "offered": 103
+  "refused": 1537,
+  "offered": 106
  },
  "modules": [
   {
@@ -238,7 +238,10 @@
     "rrtmgp_raise_top_interfaces",
     "rrtmgp_store_model_flux_pair",
     "rrtmgp_prepare_sw_inputs",
-    "rrtmgp_prepare_sw_inputs_fp64"
+    "rrtmgp_prepare_sw_inputs_fp64",
+    "rrtmgp_append_profile_fp32",
+    "rrtmgp_append_profile_fp64",
+    "rrtmgp_append_lw_profile"
    ]
   },
   {
@@ -12478,6 +12481,147 @@
   },
   {
    "module": "rrtmgp_cloud",
+   "kernel": "rrtmgp_append_profile_fp32",
+   "family": "radiation",
+   "status": "offered",
+   "reason": "",
+   "newly_reached": true,
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 0.0,
+     "G2_float32": 3.8673689881011425e-08,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      1,
+      1,
+      1
+     ],
+     "block": [
+      1,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 10
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   },
+   "proven_on": [
+    "sm_86"
+   ]
+  },
+  {
+   "module": "rrtmgp_cloud",
+   "kernel": "rrtmgp_append_profile_fp64",
+   "family": "radiation",
+   "status": "offered",
+   "reason": "",
+   "newly_reached": true,
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 0.0,
+     "G2_float32": null,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      1,
+      1,
+      1
+     ],
+     "block": [
+      1,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 10
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   },
+   "proven_on": [
+    "sm_86"
+   ]
+  },
+  {
+   "module": "rrtmgp_cloud",
+   "kernel": "rrtmgp_append_lw_profile",
+   "family": "radiation",
+   "status": "offered",
+   "reason": "",
+   "newly_reached": true,
+   "checks": {
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 0.0,
+     "G2_float32": null,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      1,
+      1,
+      1
+     ],
+     "block": [
+      1,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 10
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    }
+   },
+   "proven_on": [
+    "sm_86"
+   ]
+  },
+  {
+   "module": "rrtmgp_cloud",
    "kernel": "rrtmgp_solver_temperatures",
    "family": "radiation",
    "status": "refused",
@@ -12502,27 +12646,6 @@
      "nvrtc": "13.4"
     }
    }
-  },
-  {
-   "module": "rrtmgp_cloud",
-   "kernel": "rrtmgp_append_profile_fp32",
-   "family": "radiation",
-   "status": "refused",
-   "reason": "the generated tangent-linear file does not compile (NVRTC): @L236: error: no instance of function template \"ad_rrtmgp_cloud_tl_detail::rrtmgp_append_profile_impl\" matches the argument list"
-  },
-  {
-   "module": "rrtmgp_cloud",
-   "kernel": "rrtmgp_append_profile_fp64",
-   "family": "radiation",
-   "status": "refused",
-   "reason": "the generated tangent-linear file does not compile (NVRTC): @L236: error: no instance of function template \"ad_rrtmgp_cloud_tl_detail::rrtmgp_append_profile_impl\" matches the argument list"
-  },
-  {
-   "module": "rrtmgp_cloud",
-   "kernel": "rrtmgp_append_lw_profile",
-   "family": "radiation",
-   "status": "refused",
-   "reason": "the generated tangent-linear file does not compile (NVRTC): @L236: error: no instance of function template \"ad_rrtmgp_cloud_tl_detail::rrtmgp_append_profile_impl\" matches the argument list"
   },
   {
    "module": "rrtmgp_gas",
