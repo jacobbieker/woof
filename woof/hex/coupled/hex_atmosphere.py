@@ -821,9 +821,11 @@ class MpasOceanCoupled:
                 inputs = dataclasses.replace(inputs, fraction=np.asarray(inputs.fraction).astype(
                     np.dtype(xice.dtype)).astype(np.float64))
                 self.mapper.to_atmosphere(cp.asarray(inputs.fraction), xice, where=cp.asarray(covered))
-                _log(f"sea ice: {self.ice_observed['analysis']} covers {self.ice_observed['cells_covered']} of {self.ice_observed['cells']} "
-                     f"ocean cells; {self.ice_observed['iced_cells_after']} iced at the start "
-                     f"({self.ice_observed['iced_cells_before']} from the atmosphere's xice)")
+                seen = self.ice_observed
+                if seen["cells_covered"]:  # a default start no analysis covers has logged its own note
+                    _log(f"sea ice: {seen['analysis']} covers {seen['cells_covered']} of {seen['cells']} ocean cells; "
+                         f"{seen['iced_cells_after']} iced at the start ({seen['iced_cells_before']} from the "
+                         "atmosphere's xice)")
             dt_ice = self.options.get("sea_ice_dt")
             self.ice, self.ice_receipt = build_seaice(
                 self.ocean, self.options["init"], inputs, window_s=self.window_s,
