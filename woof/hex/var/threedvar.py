@@ -177,7 +177,7 @@ class HexThreeDVar:
         if tuple(B.variables) != self.variables:
             raise ThreeDVarRefusal(f"B covers {B.variables}, the analysis variables are {self.variables}")
         n, nlev = geom.n_cells, geom.n_levels
-        like = {v: np.zeros(n if v in vc.SURFACE else (n, nlev)) for v in self.variables}
+        like = {v: np.zeros(n if vc.is_surface(v) else (n, nlev)) for v in self.variables}
         self.packer = Packer(like, self.variables)
         self._qc: list | None = None
 

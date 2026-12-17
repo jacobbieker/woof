@@ -186,3 +186,80 @@ def test_3denvar_increments_and_analysis(oracle, run3d):
         for name, v in analysis_fields(res.state).items():
             if name in ds.variables:
                 assert _rel(v, np.asarray(ds[name][0], dtype=np.float64)) <= 1e-12, name
+
+
+# ---------------------------------------------------------------------------------------------
+# MPAS-JEDI 4.0.1 parity (the 4denvar_bumploc ctest): 3 slots of PT3H
+# ---------------------------------------------------------------------------------------------
+DATES4D = ("2018-04-14_21.00.00", "2018-04-15_00.00.00", "2018-04-15_03.00.00")
+
+
+def _members4d(data: Path) -> list[list[dict[str, np.ndarray]]]:
+    return [[ens.read_member(data / "ens" / f"mem{m:02d}" / f"EnsForCov.{d}.nc") for d in DATES4D]
+            for m in range(1, 6)]
+
+
+@pytest.fixture(scope="module")
+def run4d(oracle):
+    from woof.hex.var import increment_io as io
+    from woof.hex.var.envar import HexEnVar4D
+    from woof.hex.var.fgat import Slots
+    from woof.hex.var.geometry import HexVarGeometry
+    from woof.hex.var.threedvar import BACKGROUND_FIELDS
+
+    geom = HexVarGeometry.from_mpas_file(oracle / "x1.2562.invariant.nc")
+    bgs = [io.read_fields(oracle / f"mpasout.{d}.nc", BACKGROUND_FIELDS, optional=("u10", "v10")) for d in DATES4D]
+    spaces = _spaces("4denvar", oracle)
+    B = ens.EnsembleB(_members4d(oracle), _localization(oracle))
+    var = HexEnVar4D(geom, bgs, B, spaces, slots=Slots.make(*WINDOW, 10800), mode="exact")
+    return spaces, var.run((10, 10), tolerance=1e-10), var
+
+
+def test_4denvar_costs(oracle, run4d):
+    spaces, res, _var = run4d
+    ref = _jo_log(oracle / "h7" / "h7_4denvar.run.ref", len(spaces))
+    ours = [lp.evaluation for lp in res.loops] + [res.final]
+    assert len(ref) == len(ours) == 3
+    for (r, jb, j), e in zip(ref, ours):
+        for name, (jo, nobs) in r.items():
+            assert e.nobs[name] == nobs, name
+            assert abs(e.jo[name] - jo) <= 1e-10 * max(1.0, abs(jo)), (name, e.jo[name], jo)
+        assert abs(e.jb - jb) <= 1e-10 * max(1e-6, abs(jb)), (e.jb, jb)
+        assert abs(e.j - j) <= 1e-10 * abs(j), (e.j, j)
+    assert ours[0].j == pytest.approx(1448.8655366631601, rel=1e-12)
+
+
+def test_4denvar_qc_flags(oracle, run4d):
+    from netCDF4 import Dataset
+
+    spaces, res, _var = run4d
+    for sp, qc in zip(spaces, res.qc):
+        with Dataset(oracle / "h7" / "os" / f"obsout_h7_4denvar_{TAGS[sp.obs.name]}.nc4") as ds:
+            ds.set_auto_mask(False)
+            for j, v in enumerate(sp.simulated):
+                assert np.array_equal(qc.flags[:, j], np.asarray(ds[f"EffectiveQC{len(res.loops)}"][v][:])), \
+                    (sp.obs.name, v)
+
+
+def test_4denvar_increments_and_analysis(oracle, run4d):
+    from netCDF4 import Dataset
+
+    from woof.hex.var.increment_io import read_analysis_increment
+    from woof.hex.var.threedvar import analysis_fields
+
+    _spaces_, res, var = run4d
+    states = oracle / "h7" / "states"
+    for k, lp in enumerate(res.loops):
+        for t, (d, dx) in enumerate(zip(DATES4D, var.slot_states(lp.dx))):
+            ref = read_analysis_increment(states / f"mpas.h7_4denvar.inc{k + 1}.{d}.nc")
+            for n, v in dx.items():
+                assert _rel(v, ref[n]) <= 1e-10, (k, t, n)
+    xb, xa = var.slot_states(var.xb), var.slot_states(res.state)
+    for t, d in enumerate(DATES4D):
+        total = read_analysis_increment(states / f"mpas.h7_4denvar.inc.{d}.nc")
+        for n in total:
+            assert _rel(xa[t][n] - xb[t][n], total[n]) <= 1e-10, (t, n)
+        with Dataset(states / f"mpas.h7_4denvar.{d}.nc") as ds:
+            for name, v in analysis_fields(xa[t]).items():
+                if name in ds.variables:
+                    assert _rel(v, np.asarray(ds[name][0], dtype=np.float64)) <= 1e-12, (t, name)

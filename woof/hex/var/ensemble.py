@@ -30,6 +30,8 @@ Apache-2.0; see ``licenses/LICENSE-JCSDA-OOPS-UFO-IODA-Apache-2.0.txt``.
 """
 from __future__ import annotations
 
+import copy
+import math
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -99,19 +101,50 @@ class NicasLocalization:
         return self.nicas.multiply(dx)
 
 
+def _slot_members(members) -> tuple[list[list[Mapping[str, np.ndarray]]], bool]:
+    """Members as per-slot lists: a 3D member is a mapping, a 4D member a sequence of mappings
+    (one per time slot, the same number for every member)."""
+
+    if not members:
+        raise EnsembleRefusal("ensemble covariances need at least 2 members")
+    four_d = not isinstance(members[0], Mapping)
+    out = [list(m) if four_d else [m] for m in members]
+    if any(isinstance(m, Mapping) == four_d for m in members):
+        raise EnsembleRefusal("members mix 3D states and 4D (per-slot) states")
+    if four_d and (not out[0] or any(len(m) != len(out[0]) for m in out)):
+        raise EnsembleRefusal(f"4D members need the same, non-zero number of slots; got {[len(m) for m in out]}")
+    return out, four_d
+
+
 class EnsembleB:
     """OOPS ``EnsembleCovariance`` (see the module docstring).  ``members`` are full states
-    (analysis variables); ``localization`` has ``multiply`` on increments (None: none)."""
+    (analysis variables); ``localization`` has ``multiply`` on increments (None: none).
 
-    def __init__(self, members: Sequence[Mapping[str, np.ndarray]], localization=None,
+    For 4DEnVar each member is a sequence of states, one per time slot; B then works on 4D
+    increments (:func:`~woof.hex.var.varchange.join_slots` keys, ``variables`` the slot keys):
+    the perturbations are taken from each slot's mean (``IncrementSet::ens_mean`` per time), and
+    OOPS's ``Localization`` without ``time decay`` sums ``x'_m o dx`` over the slots (in slot
+    order), localises the sum once and gives the result to every slot, so
+
+        (B dx)_t = 1/(N-1) sum_m x'_{m,t} o L(sum_s x'_{m,s} o dx_s)."""
+
+    def __init__(self, members: Sequence, localization=None,
                  variables: Sequence[str] = vc.ANALYSIS_VARIABLES, *, inflation: float | None = None) -> None:
-        self.variables = tuple(variables)
-        if localization is not None and tuple(getattr(localization, "variables", self.variables)) != self.variables:
-            raise EnsembleRefusal(f"the localisation covers {localization.variables}, the B {self.variables}")
-        missing = sorted({v for m in members for v in self.variables if v not in m})
+        slots, four_d = _slot_members(members)
+        self.base_variables = tuple(variables)
+        self.n_slots = len(slots[0]) if four_d else None
+        ns = len(slots[0])
+        self.variables = vc.slot_keys(self.base_variables, ns) if four_d else self.base_variables
+        if localization is not None and \
+                tuple(getattr(localization, "variables", self.base_variables)) != self.base_variables:
+            raise EnsembleRefusal(f"the localisation covers {localization.variables}, the B {self.base_variables}")
+        missing = sorted({v for m in slots for st in m for v in self.base_variables if v not in st})
         if missing:
             raise EnsembleRefusal(f"a member lacks {missing}")
-        self.perts = perturbations(members, self.variables)
+        per_slot = [perturbations([m[k] for m in slots], self.base_variables) for k in range(ns)]
+        key = (lambda v, k: vc.slot_key(v, k)) if four_d else (lambda v, k: v)
+        self.perts = [{key(v, k): per_slot[k][j][v] for k in range(ns) for v in self.base_variables}
+                      for j in range(len(slots))]
         if inflation is not None:   # ``inflation value``
             self.perts = [{v: p[v] * float(inflation) for v in self.variables} for p in self.perts]
         self.loc = localization
@@ -120,19 +153,35 @@ class EnsembleB:
     def n_members(self) -> int:
         return len(self.perts)
 
+    def _localize(self, d: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        if self.n_slots is None:
+            return self.loc.multiply(d)
+        acc = vc.slot_of(d, 0)
+        for k in range(1, self.n_slots):   # dx[0].axpy(1.0, dx[jt]), in slot order
+            part = vc.slot_of(d, k)
+            acc = {v: acc[v] + part[v] for v in self.base_variables}
+        loc = self.loc.multiply(acc)
+        return {vc.slot_key(v, k): loc[v] for k in range(self.n_slots) for v in self.base_variables}
+
     def multiply(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         dxi = {v: np.asarray(dx[v], dtype=np.float64) for v in self.variables}
         out = {v: np.zeros_like(dxi[v]) for v in self.variables}
         if self.loc is not None:
             for p in self.perts:
-                d = self.loc.multiply({v: dxi[v] * p[v] for v in self.variables})
+                d = self._localize({v: dxi[v] * p[v] for v in self.variables})
                 for v in self.variables:
                     out[v] = out[v] + d[v] * p[v]
         else:
+            groups = [self.variables] if self.n_slots is None else \
+                [self.variables[k * len(self.base_variables):(k + 1) * len(self.base_variables)]
+                 for k in range(self.n_slots)]
             for p in self.perts:
                 wgt = 0.0
-                for v in self.variables:   # Increment::dot_product_with, field by field
-                    wgt += float(np.dot(dxi[v].ravel(), p[v].ravel()))
+                for g in groups:   # sum over the slots of Increment::dot_product_with, field by field
+                    part = 0.0
+                    for v in g:
+                        part += float(np.dot(dxi[v].ravel(), p[v].ravel()))
+                    wgt += part
                 for v in self.variables:
                     out[v] = out[v] + wgt * p[v]
         fact = 1.0 / float(self.n_members - 1)
@@ -152,26 +201,40 @@ class RdaEnsembleB:
     (``HybridEnsembleB``'s own defaults 320, 1000 km, 6 levels).  The perturbations are RDA's
     (mean by ``np.mean``, scaled by 1/sqrt(N-1)).  ``device`` (default) applies S and S^T through
     CuPy in ``dtype`` (``float32``); ``device=False`` calls ``HybridEnsembleB.forward``/``adjoint``
-    themselves (NumPy binary64)."""
+    themselves (NumPy binary64).
 
-    def __init__(self, mesh_xyz: np.ndarray, members: Sequence[Mapping[str, np.ndarray]],
+    For 4DEnVar each member is a sequence of states, one per time slot, and B works on 4D
+    increments (:func:`~woof.hex.var.varchange.join_slots` keys): one control vector (one set of
+    localised weights per member) for the whole window, each slot's increment made with that
+    slot's perturbations, S_t v = sum_m x'_{m,t} o (P C v_m), and S^T dx = sum_t S_t^T dx_t."""
+
+    def __init__(self, mesh_xyz: np.ndarray, members: Sequence,
                  variables: Sequence[str] = vc.ANALYSIS_VARIABLES, *, n_loc_nodes: int = 320,
                  L_h_km: float = 1000.0, L_v_levels: float = 6.0, device: bool = True,
                  dtype=np.float32) -> None:
-        self.variables = tuple(variables)
-        unknown = [v for v in self.variables if v not in RDA_KEYS]
-        if unknown or vc.PS not in self.variables or len(self.variables) != len(RDA_KEYS):
-            raise EnsembleRefusal(f"RdaEnsembleB covers exactly {tuple(RDA_KEYS)}; asked for {self.variables}")
+        self.base_variables = tuple(variables)
+        unknown = [v for v in self.base_variables if v not in RDA_KEYS]
+        if unknown or vc.PS not in self.base_variables or len(self.base_variables) != len(RDA_KEYS):
+            raise EnsembleRefusal(f"RdaEnsembleB covers exactly {tuple(RDA_KEYS)}; asked for {self.base_variables}")
         if len(members) < 2:
             raise EnsembleRefusal("ensemble covariances need at least 2 members")
+        slots, four_d = _slot_members(members)
+        self.n_slots = len(slots[0]) if four_d else None
+        ns = len(slots[0])
+        self.variables = vc.slot_keys(self.base_variables, ns) if four_d else self.base_variables
         try:
             from woof_rda.engines.global_4dvar.balanced_hybrid_b import HybridEnsembleB
         except Exception as exc:
             raise EnsembleRefusal(f"RdaEnsembleB needs WOOF-RDA ({exc})") from exc
-        rda = [{RDA_KEYS[v]: (np.asarray(m[v], dtype=np.float64) if v in vc.SURFACE
-                              else np.asarray(m[v], dtype=np.float64).T) for v in self.variables} for m in members]
-        self.hb = HybridEnsembleB(np.asarray(mesh_xyz, dtype=np.float64), rda, n_loc_nodes=int(n_loc_nodes),
-                                  L_h_km=float(L_h_km), L_v_levels=float(L_v_levels))
+        rda = [[self._to_rda(st) for st in m] for m in slots]
+        self.hb = HybridEnsembleB(np.asarray(mesh_xyz, dtype=np.float64), [m[0] for m in rda],
+                                  n_loc_nodes=int(n_loc_nodes), L_h_km=float(L_h_km), L_v_levels=float(L_v_levels))
+        # the later slots share the localisation; only their perturbations differ
+        self.hbs = [self.hb]
+        for k in range(1, ns):
+            hk = copy.copy(self.hb)
+            hk.perts = _rda_perts([m[k] for m in rda])
+            self.hbs.append(hk)
         self.n_cells, self.n_levels = self.hb.n_cells, self.hb.n_levels
         self.device = bool(device)
         self.dtype = np.dtype(dtype)
@@ -198,36 +261,48 @@ class RdaEnsembleB:
         self._w = cp.asarray(P.data.reshape(self.n_cells, k).astype(dt))
         self._cv = cp.asarray(hb.C_v_sqrt.astype(dt))
         self._ch = cp.asarray(hb.C_h_sqrt.astype(dt))
-        # (M, nz, nC) and (M, nC), in RDA's key order
-        self._perts = {key: cp.asarray(hb.perts[key].astype(dt)) for key in RDA_KEYS.values()}
+        # per slot, (M, nz, nC) and (M, nC), in RDA's key order
+        self._slot_perts = [{key: cp.asarray(h.perts[key].astype(dt)) for key in RDA_KEYS.values()}
+                            for h in self.hbs]
+        self._perts = self._slot_perts[0]
 
     def sqrt(self, v_e: np.ndarray) -> dict[str, np.ndarray]:
-        """S: control vector ``(M * nz * n_loc,)`` -> increment (JEDI names, MPAS layout)."""
+        """S: control vector ``(M * nz * n_loc,)`` -> increment (JEDI names, MPAS layout; 4D keys
+        with slots)."""
         if not self.device:
-            return self._from_rda(self.hb.forward(v_e))
+            return self._join([self._from_rda(h.forward(v_e)) for h in self.hbs])
         cp, hb = self._cp, self.hb
         v = cp.asarray(np.asarray(v_e).reshape(hb.n_members, self.n_levels, hb.n_loc_nodes), dtype=self.dtype)
         nodes = cp.matmul(cp.matmul(self._cv, v), self._ch.T)                     # (M, nz, n_loc)
         cells = (cp.take(nodes, self._idx, axis=2) * self._w).sum(axis=3)        # (M, nz, nC)
-        out = {}
-        for key in ("u", "v", "T", "qv"):
-            out[key] = (cells * self._perts[key]).sum(axis=0)
-        out["p_sfc"] = (cells[:, 0, :] * self._perts["p_sfc"]).sum(axis=0)
-        return self._from_rda({k: cp.asnumpy(a).astype(np.float64) for k, a in out.items()})
+        parts = []
+        for perts in self._slot_perts:
+            out = {}
+            for key in ("u", "v", "T", "qv"):
+                out[key] = (cells * perts[key]).sum(axis=0)
+            out["p_sfc"] = (cells[:, 0, :] * perts["p_sfc"]).sum(axis=0)
+            parts.append(self._from_rda({k: cp.asnumpy(a).astype(np.float64) for k, a in out.items()}))
+        return self._join(parts)
 
     def sqrt_ad(self, dx: Mapping[str, np.ndarray]) -> np.ndarray:
         """S^T: increment -> control vector."""
-        rda = self._to_rda(dx)
+        rda = [self._to_rda(part) for part in self._split(dx)]
         if not self.device:
-            return self.hb.adjoint(rda)
+            v = self.hbs[0].adjoint(rda[0])
+            for h, d in zip(self.hbs[1:], rda[1:]):
+                v = v + h.adjoint(d)
+            return v
         import cupyx
 
         cp, hb = self._cp, self.hb
-        d = {k: cp.asarray(a, dtype=self.dtype) for k, a in rda.items()}
-        cells = d["u"][None] * self._perts["u"]
-        for key in ("v", "T", "qv"):
-            cells = cells + d[key][None] * self._perts[key]
-        cells[:, 0, :] = cells[:, 0, :] + d["p_sfc"][None] * self._perts["p_sfc"]
+        cells = None
+        for perts, part in zip(self._slot_perts, rda):
+            d = {k: cp.asarray(a, dtype=self.dtype) for k, a in part.items()}
+            c = d["u"][None] * perts["u"]
+            for key in ("v", "T", "qv"):
+                c = c + d[key][None] * perts[key]
+            c[:, 0, :] = c[:, 0, :] + d["p_sfc"][None] * perts["p_sfc"]
+            cells = c if cells is None else cells + c
         contrib = cells[:, :, :, None] * self._w                                  # (M, nz, nC, k)
         nodes = cp.zeros((hb.n_members, self.n_levels, hb.n_loc_nodes), dtype=self.dtype)
         for j in range(self._k):
@@ -235,13 +310,19 @@ class RdaEnsembleB:
         v = cp.matmul(cp.matmul(self._cv.T, nodes), self._ch)
         return cp.asnumpy(v).astype(np.float64).reshape(-1)
 
+    def _split(self, dx: Mapping[str, np.ndarray]) -> list[Mapping[str, np.ndarray]]:
+        return [dx] if self.n_slots is None else vc.split_slots(dx, self.n_slots)
+
+    def _join(self, parts: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
+        return parts[0] if self.n_slots is None else vc.join_slots(parts)
+
     def _to_rda(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         return {RDA_KEYS[v]: (np.asarray(dx[v], dtype=np.float64) if v in vc.SURFACE
-                              else np.asarray(dx[v], dtype=np.float64).T) for v in self.variables}
+                              else np.asarray(dx[v], dtype=np.float64).T) for v in self.base_variables}
 
     def _from_rda(self, out: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         return {v: (np.asarray(out[RDA_KEYS[v]]) if v in vc.SURFACE else np.asarray(out[RDA_KEYS[v]]).T.copy())
-                for v in self.variables}
+                for v in self.base_variables}
 
     # -- HexB --------------------------------------------------------------------------------
     def multiply(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -249,6 +330,18 @@ class RdaEnsembleB:
 
     def inverse_multiply(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         return gmresr_inverse(self, dx)
+
+
+def _rda_perts(members: Sequence[Mapping[str, np.ndarray]]) -> dict[str, np.ndarray]:
+    """``HybridEnsembleB``'s perturbations of RDA-keyed members: centred by ``np.mean``, times
+    1/sqrt(N-1)."""
+
+    scale = 1.0 / math.sqrt(float(len(members) - 1))
+    out = {}
+    for k in RDA_KEYS.values():
+        stacked = np.stack([np.asarray(m[k], dtype=np.float64) for m in members], axis=0)
+        out[k] = (stacked - np.mean(stacked, axis=0, keepdims=True)) * scale
+    return out
 
 
 def unit_xyz(lat: np.ndarray, lon: np.ndarray) -> np.ndarray:
