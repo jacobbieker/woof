@@ -2981,11 +2981,11 @@
    },
    {
     "file": "woof/ad/kernels/reach/rrtmgp_cloud_ad.cu",
-    "sha256": "0e4b63ef5343d9082d47da84606b61f88878a36cb7eacdf6de6f1f1f7becb3b3"
+    "sha256": "fb9913f9d0185a1ad0a4b292e97cdce1895547a6812c2580e1b87e98633729de"
    },
    {
     "file": "woof/ad/kernels/reach/rrtmgp_cloud_tl.cu",
-    "sha256": "cc6ec654cc110fac0535ac48f653ce07cd4d27bd5898472a3251530a017c58b8"
+    "sha256": "0959a864a98a8cd67d7c002b04e7c999297213934c1baa5923925695e438a219"
    },
    {
     "file": "woof/ad/kernels/reach/sbu_ylin_edge_ad.cu",
@@ -5827,7 +5827,7 @@
    },
    {
     "file": "woof/ad/reach.py",
-    "sha256": "3e943f7a3ca455c2f2969913211d7216093e31c6c43c876a2ef6880a186de2d0"
+    "sha256": "e98b6a336b5ec1f40b064a9a23243568b2e4f26e9af3978079c47597ceaebc1b"
    },
    {
     "file": "woof/ad/regional/families/acoustic_adv/acoustic_col_ad.py",
@@ -6699,7 +6699,7 @@
    },
    {
     "file": "woof/ocean/seaice/__init__.py",
-    "sha256": "c44f81f3918b6003bb8dc04086b4910a487ecf62535b2f78132623e7414f0ab1"
+    "sha256": "069bf5a8548d18d98497c91c7f5cc17e4235f069c3c0793ccbc47d4ba34b1d7e"
    },
    {
     "file": "woof/ocean/tc_diagnostics.py",
@@ -6974,6 +6974,22 @@
    {
     "file": "woof/ad/gfsv17_drag_photochem/photochem_host_probe.py",
     "sha256": "eee2e1685f3aba7734847d49e81ed00804dfd2ca080c8cc88dd8426e5d2d780e"
+   },
+   {
+    "file": "woof/ad/reach.py",
+    "sha256": "0dea47724568543123b2d39af5618d0ea9016639aca093604864f3635b2a88b5"
+   },
+   {
+    "file": "woof/ad/reach.py",
+    "sha256": "33b77f2ca1921d2f805ee6e3791f6b6d17869c3e0a904ea6ce9b0bf900505627"
+   },
+   {
+    "file": "woof/ad/reach.py",
+    "sha256": "685775f008d1c5d5182aa341b1b703dd2bc6a6b92b256c698658f2a2a5d74b7d"
+   },
+   {
+    "file": "woof/ad/reach.py",
+    "sha256": "6faa41c03b93776eadf4a8c01d23691b27d3c2f23156d8d384a674bb0355da11"
    },
    {
     "file": "woof/ad/reach.py",
