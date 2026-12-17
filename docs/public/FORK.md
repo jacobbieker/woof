@@ -534,7 +534,8 @@ finds it through `woof.cuda_toolkit`: `PATH`, then `$CUDA_HOME/bin`,
 error that lists every place it tried. This covers the samf analytical
 adjoint, the MYNN 4.7.1/4.8.0 builds, the surge device build, the HIP
 compiler identity and the HIP-on-NVIDIA Rust driver build (`hip_rust`).
-So the driver links the same toolkit the identity names.
+So the driver links the same toolkit the identity names. `CUDA_PATH` no
+longer outranks an nvcc on `PATH` there.
 `WOOF_HIP_NVIDIA_CUDA_PATH` still pins the driver's toolkit.
 
 ### Free-threaded Pixi environments

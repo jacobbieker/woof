@@ -25,7 +25,7 @@ def driver():
     # WOOF_HIP_NVIDIA_CUDA_PATH names one; /usr/local/cuda is still named when none is found.
     from woof.cuda_toolkit import toolkit_root
     override=os.environ.get('WOOF_HIP_NVIDIA_CUDA_PATH')
-    cuda=Path(override) if override else (toolkit_root() or Path('/usr/local/cuda'))
+    cuda=Path(override) if override else ((toolkit_root() if nvidia else None) or Path('/usr/local/cuda'))
     identity=dict(source=hashlib.sha256(source.read_bytes()).hexdigest(),compiler=banner,
                   dependencies=compiler_dependencies(hipcc),nvidia=nvidia,
                   nvidia_compiler=nvidia_banner(compiler) if nvidia else None,

@@ -52,7 +52,8 @@ def toolkit_root(env: Mapping[str, str] | None = None) -> Path | None:
     the same toolkit as the nvcc every other route runs.
     """
     nvcc = find_nvcc(env)
-    return None if nvcc is None else Path(nvcc).parent.parent
+    # Resolved, so a packaged /usr/bin/nvcc symlink names its toolkit, not /usr.
+    return None if nvcc is None else Path(nvcc).resolve().parent.parent
 
 
 def _search(env):
