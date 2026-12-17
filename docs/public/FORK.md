@@ -72,7 +72,7 @@ specifics here.
   - [GFS lake and snow choices on a downloaded run](#gfs-lake-and-snow-choices-on-a-downloaded-run)
   - [Applied tooling](#applied-tooling)
   - [PV power conversion (opt-in, non-WRF)](#pv-power-conversion-opt-in-non-wrf)
-  - [Precipitation-type algorithms and the Cobb snow ratio (opt-in)](#precipitation-type-algorithms-and-the-cobb-snow-ratio-opt-in)
+  - [Precipitation-type algorithms and the Cobb snow ratio (opt-in)](#precipitation-type-algorithms-and-the-cobb-snow-ratio)
   - [Per-level interval-mean wind (opt-in, non-WRF)](#per-level-interval-mean-wind-opt-in-non-wrf)
   - [ERA5-style names in the Icechunk store](#era5-style-names-in-the-icechunk-store)
   - [A run's full config is stored in its Icechunk store](#a-runs-full-config-is-stored-in-its-icechunk-store)
