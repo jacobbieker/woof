@@ -2849,6 +2849,21 @@ Takes no options of its own.
 | `--out` | output folder for the JSON receipt, the case and campaign tables and the native sheets |
 | `--timeout` | seconds allowed for each existing observation door |
 
+## `woof obs snowda`
+
+Takes no options of its own.
+
+## `woof obs snowda apply`
+
+| argument | what it does |
+|---|---|
+| `file` | the NetCDF file the next cycle starts from |
+
+| option | what it does |
+|---|---|
+| `--out` | write the JSON receipt here (default stdout) |
+| `--valid` | valid time, ISO 8601 UTC (default: the file's own) |
+
 ## `woof obs snowice`
 
 Takes no options of its own.
@@ -2962,7 +2977,7 @@ Takes no options of its own.
 | `--init` | analysis time, ISO 8601 UTC |
 | `--out` | directory for <stream>.parquet and wis2-e2s.json |
 | `--snapshot` | read this Icechunk snapshot id instead of main's head |
-| `--streams` | comma list of prepbufr, gpsro, satwnd, surface (default: HealDA v2's three) |
+| `--streams` | comma list of prepbufr, gpsro, satwnd, surface, amsua, iasi, cris, amsua_tb, atms_tb, mhs_tb, mws, mwhs2, mwts2, seviri_asr, fci_asr, ami_csr (default: HealDA v2's: prepbufr, gpsro, satwnd, amsua, iasi, cris; amsua_tb, atms_tb, mhs_tb, mws, mwhs2, mwts2, seviri_asr, fci_asr, ami_csr are for fine-tuning and no unmodified model reads them) |
 | `--window ('FROM_H', 'TO_H')` | window around --init in hours (default HealDA v2's -45 3) |
 
 ## `woof obs wis2 fetch`

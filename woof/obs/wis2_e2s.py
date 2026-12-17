@@ -69,15 +69,17 @@ from pathlib import Path
 
 import numpy as np
 
-from woof.obs import wis2
+from woof.obs import wis2, wis2_e2s_sat
 
 GLOBE = (-90.0, 90.0, -180.0, 180.0)
 WINDOW_HOURS = (-45, 3)  # HealDA v2's observation window around the analysis time
 QUALITY_MARK = 2.0
-STREAMS = ("prepbufr", "gpsro", "satwnd", "surface")
-HEALDA_STREAMS = ("prepbufr", "gpsro", "satwnd")
+CONVENTIONAL_STREAMS = ("prepbufr", "gpsro", "satwnd", "surface")
+RADIANCE_STREAMS = tuple(wis2_e2s_sat.SENSORS)  # woof.obs.wis2_e2s_sat
+STREAMS = CONVENTIONAL_STREAMS + RADIANCE_STREAMS
+HEALDA_STREAMS = ("prepbufr", "gpsro", "satwnd") + wis2_e2s_sat.FED
 CONVENTIONAL_FAMILIES = ("land", "ocean", "sonde", "aircraft", "profiler", "scat")
-SCHEMA = "woof.obs.wis2-e2s/v1"
+SCHEMA = "woof.obs.wis2-e2s/v2"  # v2: radiance streams; bump when a reader change alters the frames
 
 METOP_SAIDS = (3, 4, 5)  # Metop-B, -A, -C: ASCAT
 ASCAT_PRESSURE_PA = 101300.0
@@ -772,15 +774,30 @@ def build(init, out_dir, *, streams=HEALDA_STREAMS, window_hours=WINDOW_HOURS, r
         frames["gpsro"] = gpsro_frame(root, start, end, counts, box)
     if "satwnd" in streams:
         frames["satwnd"] = satwnd_frame(amv_arrays(root, start, end, box, counts), counts, errors)
+    channels = {}
+    for name in streams:
+        if name not in RADIANCE_STREAMS:
+            continue
+        try:
+            frames[name], channels[name] = wis2_e2s_sat.build_sensor(root, name, start, end, counts, box)
+        except wis2.Wis2Error as error:
+            if "has no group" not in str(error) and "no segment in the window" not in str(error):
+                raise
+            counts[f"e2s_{name}_missing"] += 1
     files = {}
     for name, frame in frames.items():
         path = out_dir / f"{name}.parquet"
-        frame.to_parquet(path, index=False)
-        files[name] = {"path": path.name, "rows": int(len(frame))}
+        if name in RADIANCE_STREAMS:  # a pyarrow table: the channel lists stay fixed-size
+            import pyarrow.parquet as pq
+            pq.write_table(frame, path)
+            files[name] = {"path": path.name, "rows": int(frame.num_rows)}
+        else:
+            frame.to_parquet(path, index=False)
+            files[name] = {"path": path.name, "rows": int(len(frame))}
     receipt = {"schema": SCHEMA, "store": f"s3://{wis2.BUCKET}/{wis2.PREFIX}", "snapshot": snapshot_id,
                "init": str(init), "window_hours": [int(h) for h in window_hours], "box": list(box),
                "start": str(np.datetime64(start, "s")), "end": str(np.datetime64(end, "s")),
-               "streams": files, "quality_mark": QUALITY_MARK,
+               "requested": list(streams), "streams": files, "channels": channels, "quality_mark": QUALITY_MARK,
                "errors": "WRF 4.7.1 OBSPROC obserr.txt (woof/obs/data/wrfda_obserr.txt)",
                "licence": "WMO Unified Data Policy (Resolution 1, Cg-Ext(2021)) core data via the WIS2 Global Cache",
                "qc": dict(sorted(counts.items()))}
@@ -803,16 +820,19 @@ def _cli(args) -> int:
 def register_cli(sub) -> None:
     """``woof obs wis2 e2s``: write the Earth2Studio DA frames of one analysis time."""
     p = sub.add_parser("e2s", help="write WIS2 observations as Earth2Studio DA frames (HealDA v2 prepbufr, "
-                                   "gpsro, satwnd; a long surface frame for the surface DA models)")
+                                   "gpsro, satwnd, amsua, iasi, cris; a long surface frame for the surface DA "
+                                   "models; radiance sensors for fine-tuning)")
     p.add_argument("--init", required=True, help="analysis time, ISO 8601 UTC")
     p.add_argument("--out", required=True, help="directory for <stream>.parquet and wis2-e2s.json")
     p.add_argument("--streams", default=",".join(HEALDA_STREAMS),
-                   help=f"comma list of {', '.join(STREAMS)} (default: HealDA v2's three)")
+                   help=f"comma list of {', '.join(STREAMS)} (default: HealDA v2's: "
+                        f"{', '.join(HEALDA_STREAMS)}; {', '.join(wis2_e2s_sat.FINE_TUNING)} are for fine-tuning "
+                        "and no unmodified model reads them)")
     p.add_argument("--window", nargs=2, type=int, default=list(WINDOW_HOURS), metavar=("FROM_H", "TO_H"),
                    help="window around --init in hours (default HealDA v2's -45 3)")
     p.add_argument("--snapshot", help="read this Icechunk snapshot id instead of main's head")
     p.set_defaults(func=_cli)
 
 
-__all__ = ["HEALDA_STREAMS", "STREAMS", "amv_arrays", "amv_subset", "build", "cycle_of", "gpsro_frame",
+__all__ = ["CONVENTIONAL_STREAMS", "HEALDA_STREAMS", "RADIANCE_STREAMS", "STREAMS", "amv_arrays", "amv_subset", "build", "cycle_of", "gpsro_frame",
            "prepbufr_frame", "register_cli", "satwnd_frame", "specific_humidity", "surface_frame"]

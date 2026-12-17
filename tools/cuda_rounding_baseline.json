@@ -2222,6 +2222,14 @@
     "status": "unresolved"
    },
    {
+    "call_sha256": "d2172f4ff8fa9ea312e9e48e3f1191d8c7bd0acf154be240c5b44d826881c925",
+    "constructor": "RawModule",
+    "factory": "_module",
+    "factory_sha256": "0a3ab03019558ad7eb5fd5cfe1696d3efda3db5e7ffd131d8f044b908cfcbcf0",
+    "file": "woof/chem_tuvx_device.py",
+    "status": "unresolved"
+   },
+   {
     "call_sha256": "d21cda0b60989da7670ce7003cff2b22ac3bf3b58d9c51c643221bc299baa4eb",
     "constructor": "RawModule",
     "factory": "_kernel",
@@ -3276,6 +3284,10 @@
     "sha256": "9e242aef552725e1481d4130864d6d6516c15de0dfc97cbf4ae13e34487aa3c4"
    },
    {
+    "file": "woof/chem_tuvx_device.cu",
+    "sha256": "0c8d603f77f41326fac513368150eabdffe3a0a95fe0714c78c4c88ce6394145"
+   },
+   {
     "file": "woof/core/kernels/acm2pbl.cu",
     "sha256": "89040365697b474e9f3c1536ae273fbdcea84405dd68f6791a166b022775f143"
    },
@@ -3314,6 +3326,10 @@
    {
     "file": "woof/core/kernels/bandwidth_glue.cu",
     "sha256": "e5c2e6aed3cb4e280d6241ed0143c337a6b68d6476a6c63c381e2a12592d6b18"
+   },
+   {
+    "file": "woof/core/kernels/blowing_snow.cu",
+    "sha256": "44f8f8a1feda09b4f7da74ff78156e802fd376af58c3425a5265b491c2691e30"
    },
    {
     "file": "woof/core/kernels/bmj.cu",
@@ -5954,6 +5970,10 @@
     "sha256": "b8f3ddafaf9a82273289a4f78fa0a8a9fabfd080e3ee3b758a598b5731db68bf"
    },
    {
+    "file": "woof/chem_tuvx_device.py",
+    "sha256": "30deb54bca8a8368e646991367fb642b40f789d760b4655b152e140b1345e051"
+   },
+   {
     "file": "woof/compiler_metadata.py",
     "sha256": "00670188780a05bf87c97601bbe2085591b5707ee1c304af10b89d1722842834"
    },
@@ -6099,7 +6119,7 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "38ebb6257722d16a57dcff896f119f5f0783fe7dcf2a6caa6678f6d521507620"
+    "sha256": "70fe506a73a90c3578a01313d8d53df68dd70999f5217905ef2cf2df215daa98"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -6251,7 +6271,7 @@
    },
    {
     "file": "woof/core/physics.py",
-    "sha256": "e8a2184b58ee3b003bd1307e23d45894d859e5cdd2d4ff874d6f6d51c5058930"
+    "sha256": "340b7d10f94c4e232dd9d06ce8939909c4777efe2bec66187b09fdcb30138a6b"
    },
    {
     "file": "woof/core/physics_fast.py",
@@ -6259,7 +6279,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "3d85513a6a030a0b61e0c07cdb14cd03671f7412edcb315b4cc4448552399943"
+    "sha256": "9aa6722d1221d9cac00ce5d56e6a66afd30527bd7bac2242e2f049027e30ee6d"
    },
    {
     "file": "woof/core/refl.py",
@@ -12042,6 +12062,53 @@
     ]
    },
    "source_sha256": "03984e9326273884e379ca3387f58a0b1dd538acd8d26ecbdd5430526463393f"
+  },
+  "kernels:blowing_snow": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "e3e997272a8db768101f9589e8c749065258eee6b5bbb6053cbef5329938aadb",
+    "sites": {
+     "100": 15
+    }
+   },
+   "native_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "a2f8affc9b0fbe61be2218ebfba4787266f91c795058377c0678279d98e07e2c"
   },
   "kernels:bmj": {
    "assessment": "static_diagnostic_only",

@@ -2086,6 +2086,29 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
 - **Limitation.** The store's snow depth runs only as far as its last partition: as of 2026-12-17 it has
   reports from 2026-10-06 to 2026-11-09. Starts outside that range find no observation.
 
+## Blowing-snow sublimation (opt-in, not WRF)
+
+`blowing_snow = "dery-yau"` (`[run]` or `[[domain]]`; hex: `--physics blowing_snow=dery-yau`) sublimates
+drifting snow off a Noah-MP snowpack after each land-surface call (`woof/core/blowing_snow.py`,
+`woof/core/kernels/blowing_snow.cu`). The default `"off"` runs nothing and changes no word. It is written
+from the papers, not WRF, so no oracle gates it.
+
+- **Rate.** The column sublimation fit of Dery and Yau (2001, BLM 99; the same fit as Dery and Yau 2002,
+  JGR 107 D23 4679): a cubic in U10 and the thermodynamic term of Rogers and Yau (1989), mm/day of water,
+  clamped at zero. At -10 C, RHi 0.7 and U10 15 m/s it gives 2.86 mm/day.
+- **When.** Yes/no, as in Dery and Yau (2002): the column has snow, T2 is below 0 C, RHi is below 1, and
+  U10 exceeds the Li and Pomeroy (1997) threshold (9.43 + 0.18 T + 0.0033 T^2 m/s for dry snow, 9.9 m/s
+  when the top layer holds liquid). Water and sea-ice cells are skipped.
+- **Coupling.** The mass leaves the top snow layer (its ice and thickness, at the layer's ice density),
+  or SNEQV and SNOWH when there are no layers. At least 0.1 kg/m2 is left. It enters the air as a surface
+  vapour flux before the PBL: `qfx` + Qs, `lh` + Ls Qs and `hfx` - Ls Qs. The total is accumulated in
+  `acbssub` (kg/m2).
+- **Refused** with any land surface other than Noah-MP (`sf_surface_physics = 4`), and in exact mode
+  (`physics.mode = "exact"` or `GPUWM_WRF_EXACT=1`). Runs on the GPU (CUDA and Metal) in one launch.
+- **Limitations.** The 2002 paper's saltation normaliser U' has no published value, so the fit is used at
+  its reference threshold (6.975 m/s) without the qbsalt(Ut)/qb0 scaling of the 2001 paper. There is no
+  horizontal transport (PBSM is not carried). `acbssub` is not written to history or restart files.
+
 ## Runtime choices on an existing prepared state
 
 The Python prepared-forecast API accepts `runtime_run_overrides` for run
