@@ -776,6 +776,13 @@ The open-boundary frame zero and copy (`zero_frame`, `copy_frame`)
 launch one thread per frame element instead of one per buffer element,
 storing the same words (Alps 1 km nest: about 13x faster on Metal and 7x
 less kernel time on CUDA).
+Firebrand spotting (`fs_firebrand_gen_lim > 0`) picks its release cells in
+parallel. The source's selection ran on one GPU thread with a rank search
+quadratic in the burning cells; it now uses integer counts, a device sort
+for the ranks and an index-ordered scan for the emission, with the same
+words (a 360 x 360 fine fire grid: 3.86 to 0.011 s per generation on an
+A6000, 27.2 to 0.012 s on an M3 Max; a 1000 x 1000 grid takes 0.03 s,
+where the old selection had not finished one generation after 28 minutes).
 The `woof.radtran` spectral diagnostic (`radtran_*`) is cheaper, keeping
 the same words. `radtran_disort.cu` compiles in about 6 minutes in
 0.55 GB, against over an hour in over 17 GB before: its helpers are kept
@@ -2620,7 +2627,27 @@ and ported to the device.
   (MPAS's own `seaice_thickness_opt = 1`, `seaice_snowdepth_opt = 1`,
   `seaice_albedo_opt = 2` there; the albedo is the ice's four bands
   weighted by the same shortwave split, MPAS's 0.65 where the ice's
-  albedos are zero at night). It keeps its own fluxes over the ice.
+  albedos are zero at night). Over the ice it takes the ice's own
+  surface (step B, E3SM's `prep_atm_merge` of `Faii_*` and `Si_t`): where
+  MPAS counts a coupled cell as iced (`xice >= 0.02`) and the ice's last
+  export holds ice, the ice part's sensible and latent heat and its
+  evaporation are the ice's (`hfx = -Faii_sen`, `lh = -Faii_lat`,
+  `qfx = -Faii_evap`), its skin temperature is `Si_t` and its emissivity
+  Icepack's 0.95, which MPAS then blends with the open water's `*_sea`
+  fluxes by `xice`. The export is the one the ice sent at the last
+  window's end (at the start, `ice_init_mct`'s, with no fluxes yet), as
+  E3SM's atmosphere takes the ice's last `i2x`. The atmosphere's
+  radiation computes its own surface longwave and shortwave over the ice
+  from `Si_t`, that emissivity and the ice's albedo; the ice's stress and
+  2 m temperature and humidity are not imported. Each window's books
+  hold the heat and water the atmosphere's slot applied over the ice
+  (read back from the arrays MPAS's blend reads) against what the ice
+  sent over the same cells and steps (`ifrac * Faii_*`), within 2^-22 of
+  what was sent (MPAS's float32 words round the flux and the fraction
+  once each; measured about 1e-9). What the ice sends where MPAS's
+  threshold leaves open water is booked as `ice_unseen_*`, not gated.
+  E3SM's atmosphere table takes the merged `Faxx_*` with the fractions
+  in effect over the window. The ice's own books count the same fluxes.
   Over the ice, the fluxes sent to the ocean are the
   open-water ones. Every window's books recompute the merge from what the
   atmosphere and the ice sent, word for word. They also check that
@@ -2714,8 +2741,9 @@ and ported to the device.
   positive, else 1 m north and 0.5 m south. The start receipt records
   the analysis. A restart reads no analysis. The prior's thickness is
   the one `woof.ocean.seaice` starts ocean ice at.
-- Limits: the atmosphere does not yet import the ice's surface
-  temperature or fluxes, so its own ice fluxes are used (B, next).
+- Limits: the atmosphere imports the ice's turbulent fluxes, skin
+  temperature, emissivity and albedo, not its radiative fluxes, stress or
+  2 m diagnostics (MPAS's radiation, surface layer and PBL keep theirs).
   The ocean's frazil is refused without the coupled ice. Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
@@ -3245,6 +3273,11 @@ Difference, Domain and BlackList checks, PreQC, Perform Action and NCEP's
 GNSS-RO error, plus GFS's AMV checks) run on hex obs spaces when the YAML
 lists `obs filters`: with them MPAS-JEDI's QC flags and errors match word
 for word and the increments to 1e-10. Huber VarQC (`varqc`) is an opt-in.
+With `--iau-window S` the bundle also
+carries the increment, so `woof hex forecast --analysis` brings it in by IAU;
+an `mpasout` background then needs its init-form twin (`--iau-background`),
+which `woof.hex.var.initform` writes from the forecast's history frame and
+init. Zero observations give a zero increment.
 MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
 compare each observation with the background trajectory at its own time; on
 MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the
@@ -3259,11 +3292,14 @@ Hex 4DEnVar (`woof.hex.var.envar`, opt-in, Python API) adds a time-slot axis
 to both ensemble Bs, with per-slot backgrounds, increments and analyses; it
 matches MPAS-JEDI's `4denvar_bumploc` ctest's J to 2e-15 and its increments to
 4e-14. The CLI door does not take an ensemble yet.
+<<<<<<< HEAD
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
 4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15
 and increments to 7e-14; the production hybrid is WOOF-RDA's static B plus
 `RdaEnsembleB`.
+=======
+>>>>>>> origin/main
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

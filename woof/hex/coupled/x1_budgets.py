@@ -30,7 +30,11 @@ the host). Each coupling window is held to:
   thermodynamics leaves unclosed counted (WOOF's read-only row ``woofUnclosedEnergy``), as the ocean's heat:
   within :data:`TOLERANCE` of the change or :data:`CONTENT_TOLERANCE` of the content; in the exact mode
   (v8.4.2's words alone) within :data:`ICE_ENERGY_CONTENT_TOLERANCE` of its content, or, with the ocean's
-  frazil, reported and not gated.
+  frazil, reported and not gated;
+- with the coupled sea ice's fluxes into the atmosphere (step B, the sea-ice slot hooked): the heat and water
+  the atmosphere took over the ice since the last window equal what the ice sent (``ifrac * Faii_*``) over the
+  same cells and steps, within MPAS's float32 rounding (:func:`ice_to_atmosphere_books`); what the
+  ice sent where MPAS's threshold leaves open water is in the book (``ice_unseen_*``), not gated.
 
 The gate (:func:`check`): heat and volume within :data:`TOLERANCE` (1e-12)
 relative to the window's change, salt within 1e-12 relative to the content.
@@ -245,6 +249,8 @@ def gate(book: dict, *, tolerance: float = TOLERANCE, content_tolerance: float =
                              f"(bound {tolerance:g})")
     if "ice_conservation" in book:
         _ice_gate(book, tolerance, content_tolerance)
+    if "ice_to_atm_seconds" in book:
+        _ice_to_atm_gate(book)
     if all(abs(book[k]) <= tolerance for k in ("heat_rel", "volume_rel")):
         return "change"
     for key in ("heat", "volume"):
@@ -288,6 +294,39 @@ def _ice_gate(book: dict, tolerance: float, content_tolerance: float) -> None:
     book["ice_energy_gate"] = "member"
 
 
+def ice_to_atmosphere_books(books: dict, mapper, area) -> dict:
+    """The ice's fluxes into the atmosphere since the books' last window (plain numbers): per quantity (``sen``,
+    ``lat`` in J, ``evap`` in kg; E3SM's sign, positive into the surface) the area integral of what the
+    atmosphere's slot applied over the ice (``ice_to_atm_<q>``), of what the ice sent over the same cells and
+    steps (``ice_sent_<q>``), their difference relative to the absolute sum of what was sent
+    (``ice_to_atm_<q>_rel``), and what the ice sent where MPAS sees open water (``ice_unseen_<q>``: below MPAS's
+    sea-ice threshold); ``ice_to_atm_seconds`` the slot's seconds summed. ``area`` the ocean cells' areas."""
+    from .seaice_coupled import ICE_FLUXES
+    integral = lambda v: sd.area_integral(mapper.to_ocean(v), area)  # noqa: E731
+    out = {"ice_to_atm_seconds": float(books["seconds"])}
+    for _, _, q in ICE_FLUXES:
+        applied, sent = integral(books[f"{q}_applied"]), integral(books[f"{q}_sent"])
+        scale = integral(books[f"{q}_sent_abs"])
+        out[f"ice_to_atm_{q}"] = applied
+        out[f"ice_sent_{q}"] = sent
+        out[f"ice_to_atm_{q}_rel"] = abs(applied - sent) / scale if scale else abs(applied - sent)
+        out[f"ice_unseen_{q}"] = integral(books[f"{q}_unseen"])
+    return out
+
+
+def _ice_to_atm_gate(book: dict) -> None:
+    """Step B's books (:func:`ice_to_atmosphere_books`): the heat and water the atmosphere took
+    from the ice over the ice equal what the ice sent over the same cells and steps, within
+    :data:`.seaice_coupled.ICE_TO_ATM_TOLERANCE` of the absolute sum sent (MPAS's float32 words)."""
+    from .seaice_coupled import ICE_FLUXES, ICE_TO_ATM_TOLERANCE
+    for _, _, q in ICE_FLUXES:
+        rel = book[f"ice_to_atm_{q}_rel"]
+        if not abs(rel) <= ICE_TO_ATM_TOLERANCE:
+            raise AssertionError(f"mpas-ocean books: the atmosphere took {book[f'ice_to_atm_{q}']:.17g} of the sea "
+                                 f"ice's {q}, the ice sent {book[f'ice_sent_{q}']:.17g} ({rel:.3e} of what it sent; "
+                                 f"bound {ICE_TO_ATM_TOLERANCE:g})")
+
+
 def check(book: dict, **bounds) -> None:
     """Refuse a window whose books do not close (:func:`gate`); the bound it passed goes into the book."""
     book["gate"] = gate(book, **bounds)
@@ -304,19 +343,35 @@ class BudgetTables:
         self.levels = dict(inst=1, daily=2) if levels is None else dict(levels)
         self.diag = sd.SeqDiag(samegrid_al=True)
 
-    def _x2a(self, xao, o2x):
+    def _x2a(self, xao, o2x, ice=None):
         """The atmosphere's x2a for the budget: under flux path B the atmosphere's own surface fluxes (xao's
-        words, its ocean fraction 1) and the ocean's ``Faoo_h2otemp``."""
+        words, its ocean fraction 1) and the ocean's ``Faoo_h2otemp``. With the coupled sea ice (step B, ``ice``
+        the ``(i2x, fractions_a)`` the atmosphere took over the window) ``prep_atm_merge``'s fluxes, in its order:
+        ``0 + Faii * ifrac`` where ``ifrac > 0``, then ``+ Faox * ofrac`` where ``ofrac > 0``."""
         import cupy as cp
         xf, of = list(self.lists["xao"]), list(self.lists["o2x"])
-        cols = [xao[:, xf.index(name)] for name in ("Faox_lwup", "Faox_lat", "Faox_sen", "Faox_evap")]
+        names = ("Faox_lwup", "Faox_lat", "Faox_sen", "Faox_evap")
+        cols = [xao[:, xf.index(name)] for name in names]
+        if ice is not None:
+            i2x, frac = ice
+            fi, fa = list(self.lists["i2x"]), list(self.lists["fractions_a"])
+            fraci, fraco = frac[:, fa.index("ifrac")], frac[:, fa.index("ofrac")]
+            merged = []
+            for name, x in zip(names, cols):
+                m = cp.zeros_like(x)
+                m = cp.where(fraci > 0.0, m + i2x[:, fi.index("Faii_" + name[len("Faox_"):])] * fraci, m)
+                merged.append(cp.where(fraco > 0.0, m + x * fraco, m))
+            cols = merged
         return cp.ascontiguousarray(cp.stack(cols + [o2x[:, of.index("Faoo_h2otemp")]], axis=1))
 
-    def window(self, clock, interval, *, a2x, x2o, i2x) -> str:
+    def window(self, clock, interval, *, a2x, x2o, i2x, atm_ice=None) -> str:
         """The window's budgets in ``cime_comp_mod``'s order at ``clock`` ((yr, mon, day, tod), the window's
-        end), from the interval's vectors after the window; returns the print's text."""
+        end), from the interval's vectors after the window; returns the print's text. ``atm_ice``: with the
+        coupled sea ice, the ``(i2x, fractions_a)`` the atmosphere took over the window (its start's): the
+        atmosphere's table weighs by those fractions and its x2a is ``prep_atm_merge``'s (:meth:`_x2a`)."""
         L, v = self.lists, interval.vector
         dom = v("dom")
+        frac_a = v("fractions_a") if atm_ice is None else atm_ice[1]
         common_o = dict(dom=dom, dom_fields=L["dom"], frac=v("fractions_o"), frac_fields=L["fractions_o"])
         common_i = dict(dom=dom, dom_fields=L["dom"], frac=v("fractions_i"), frac_fields=L["fractions_i"])
         return self.diag.coupler_step(
@@ -324,8 +379,8 @@ class BudgetTables:
             ocn=dict(**common_o, o2x=v("o2x"), o2x_fields=L["o2x"], x2o=x2o, x2o_fields=L["x2o"],
                      xao=v("xao"), xao_fields=L["xao"]),
             ice_x2i=dict(**common_i, x2i=v("x2i"), x2i_fields=L["x2i"]),
-            atm=dict(dom=dom, dom_fields=L["dom"], frac=v("fractions_a"), frac_fields=L["fractions_a"],
-                     a2x=a2x, a2x_fields=L["a2x"], x2a=self._x2a(v("xao"), v("o2x")), x2a_fields=X2A_FIELDS),
+            atm=dict(dom=dom, dom_fields=L["dom"], frac=frac_a, frac_fields=L["fractions_a"],
+                     a2x=a2x, a2x_fields=L["a2x"], x2a=self._x2a(v("xao"), v("o2x"), atm_ice), x2a_fields=X2A_FIELDS),
             ice_i2x=dict(**common_i, i2x=i2x, i2x_fields=L["i2x"]),
             levels=self.levels)
 
@@ -339,4 +394,4 @@ def clock_of(time_stamp: str) -> tuple[int, int, int, int]:
 
 
 __all__ = ["BudgetTables", "CONTENT_TOLERANCE", "IMPORTED", "TOLERANCE", "check", "clock_of", "forcing_mismatches",
-           "gate", "window_books", "window_state", "X2A_FIELDS"]
+           "gate", "ice_to_atmosphere_books", "window_books", "window_state", "X2A_FIELDS"]

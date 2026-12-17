@@ -362,6 +362,7 @@ def test_4d_rda_ensemble_b_on_the_device(setup4d):
         assert np.abs(sv[k] - ref[k]).max() <= 1e-5 * np.abs(ref[k]).max(), k
     stx, ref_t = dev.sqrt_ad(x), host.sqrt_ad(x)
     assert np.abs(stx - ref_t).max() <= 1e-5 * np.abs(ref_t).max()
+<<<<<<< HEAD
 
 
 # ---------------------------------------------------------------------------------------------
@@ -474,3 +475,5 @@ def test_rda_hybrid_b(setup4d):
     assert abs(_dot(B.multiply(x), y) - _dot(x, B.multiply(y))) <= 1e-12 * abs(_dot(B.multiply(x), y))
     with pytest.raises(HybridRefusal, match="beta_ens"):
         rda_hybrid_b(_Diag(), Be, beta_ens=1.5)
+=======
+>>>>>>> origin/main

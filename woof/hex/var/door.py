@@ -284,12 +284,33 @@ def _bundle(arguments: argparse.Namespace, out: Path, receipt: Mapping[str, Any]
             ds.createVariable("zgrid", ztype, tuple(zdims))[:] = zval
         names.add("zgrid")
     form = "init" if set(INIT_FORM_REQUIRED) <= names else "mpasout"
+    iau: dict[str, Any] = {}
+    window = getattr(arguments, "iau_window", None)
+    if window is not None:
+        background = Path(receipt["background"])
+        if form == "init":
+            if arguments.iau_background is not None:
+                raise VarConfigRefusal("--iau-background: the background is init-form already, and it is the "
+                                       "IAU background")
+            iau = {"background": background}
+        else:
+            if arguments.iau_background is None:
+                raise VarConfigRefusal("--iau-window: an mpasout background needs --iau-background, its state in "
+                                       "init form (woof.hex.var.initform.init_form_background)")
+            from .initform import init_form_analysis
+
+            analysis = out / "analysis.init.nc"
+            made = init_form_analysis(template=arguments.iau_background, background=background,
+                                      analysis=out / "analysis.nc", out=analysis)
+            form = "init"
+            iau = {"background": Path(arguments.iau_background), "init_form": made}
     make_bundle(arguments.bundle, analysis=analysis, grid=arguments.grid or geometry, static=static,
                 mesh_id=arguments.mesh_id or geometry.stem, static_builder=arguments.static_builder,
                 physics_suite=arguments.physics_suite, physics_mode=receipt["mode"], kind="control", members=1,
                 recipe_id="hex-3dvar", recipe_sha256=receipt["config_sha256"], cycles=1, window=_seconds(begin, end),
-                producer="woof hex var", form=form,
-                notes={"3dvar": {"final_j": receipt["final"]["j"], "loops": len(receipt["loops"])}})
+                producer="woof hex var", form=form, background=iau.get("background"), iau_window_s=window,
+                notes={"3dvar": {"final_j": receipt["final"]["j"], "loops": len(receipt["loops"]),
+                                 **({"init_form": iau["init_form"]} if "init_form" in iau else {})}})
 
 
 def run_var(arguments: argparse.Namespace) -> int:
@@ -299,9 +320,16 @@ def run_var(arguments: argparse.Namespace) -> int:
     try:
         if arguments.bundle is not None:  # what the bundle needs is checked before the minimisation
             _empty_dir(Path(arguments.bundle), "--bundle")
-            for flag, value in (("--grid", arguments.grid), ("--static", arguments.static)):
+            if arguments.iau_background is not None and arguments.iau_window is None:
+                raise VarConfigRefusal("--iau-background without --iau-window: give the window the increment enters over")
+            if arguments.iau_window is not None and not 0 < arguments.iau_window < float("inf"):
+                raise VarConfigRefusal(f"--iau-window: {arguments.iau_window} s is not a positive window")
+            for flag, value in (("--grid", arguments.grid), ("--static", arguments.static),
+                                ("--iau-background", arguments.iau_background)):
                 if value is not None and not Path(value).is_file():
                     raise VarConfigRefusal(f"{flag}: {value} does not exist")
+        elif arguments.iau_window is not None or arguments.iau_background is not None:
+            raise VarConfigRefusal("--iau-window and --iau-background shape the bundle's increment: give --bundle")
         receipt = run_config(arguments.config, out, mode=arguments.mode)
     except (VarConfigRefusal, ValueError, KeyError, OSError) as error:
         print(f"woof hex var: {error}", file=sys.stderr)
@@ -314,7 +342,8 @@ def run_var(arguments: argparse.Namespace) -> int:
                   file=sys.stderr)
             return 2
         finally:
-            (out / "analysis.bundle.nc").unlink(missing_ok=True)
+            for name in ("analysis.bundle.nc", "analysis.init.nc", "analysis.init.nc.partial"):
+                (out / name).unlink(missing_ok=True)
     print(f"woof hex var: analysis {Path(arguments.out) / 'analysis.nc'}; final J {receipt['final']['j']!r}")
     return 0
 
@@ -336,4 +365,11 @@ def add_var_parser(commands: Any) -> None:
     parser.add_argument("--static-builder", default="given", help="bundle static builder (default: given)")
     parser.add_argument("--physics-suite", default="mesoscale_reference",
                         help="bundle physics suite (default: mesoscale_reference)")
+    parser.add_argument("--iau-window", type=float, default=None, metavar="S",
+                        help="with --bundle: also write increment.nc (analysis minus background) to enter over "
+                             "S seconds of IAU (woof hex forecast --analysis, --iau on)")
+    parser.add_argument("--iau-background", type=Path, default=None, metavar="NC",
+                        help="with --iau-window and an mpasout background: the same state in init form "
+                             "(woof.hex.var.initform.init_form_background); the bundle's analysis is then "
+                             "that file with the analysed fields rewritten")
     parser.set_defaults(handler=run_var)
