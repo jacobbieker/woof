@@ -2848,6 +2848,46 @@ Takes no options of its own.
 | `--out` | output folder for the JSON receipt, the case and campaign tables and the native sheets |
 | `--timeout` | seconds allowed for each existing observation door |
 
+## `woof obs snowice`
+
+Takes no options of its own.
+
+## `woof obs snowice depth`
+
+| option | what it does |
+|---|---|
+| `--bbox` | SOUTH,NORTH,WEST,EAST |
+| `--fc` | forecast NetCDF, or 'snodas' to cross-verify the SNODAS analysis |
+| `--obs {wis2,snotel}` | _(the parser declares no help text for this option)_ |
+| `--out` | write the JSON record here |
+| `--quantity {depth,swe}` | _(the parser declares no help text for this option)_ |
+| `--scale` | factor taking the forecast variable to metres |
+| `--valid` | valid time, ISO 8601 UTC |
+| `--var` | variable in the forecast file |
+| `--window-h` | SYNOP window width in hours |
+
+## `woof obs snowice ptype`
+
+| option | what it does |
+|---|---|
+| `--bbox` | SOUTH,NORTH,WEST,EAST |
+| `--fc` | forecast NetCDF of class codes, or 'mrms' |
+| `--out` | write the JSON record here |
+| `--valid` | valid time, ISO 8601 UTC |
+| `--var` | variable in the forecast file |
+| `--window-h` | _(the parser declares no help text for this option)_ |
+
+## `woof obs snowice seaice`
+
+| option | what it does |
+|---|---|
+| `--fc` | forecast NetCDF (concentration fraction) or 'persistence' |
+| `--hemisphere {nh,sh}` | _(the parser declares no help text for this option)_ |
+| `--out` | write the JSON record here |
+| `--threshold` | _(the parser declares no help text for this option)_ |
+| `--valid` | valid time, ISO 8601 UTC |
+| `--var` | variable in the forecast file |
+
 ## `woof obs stage4`
 
 | argument | what it does |
