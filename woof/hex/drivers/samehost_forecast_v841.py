@@ -2469,6 +2469,10 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
         gfs_ranks_stream = gfs_ranks_writer = None
         gfs_ranks_receipts = {}
         gfs_rank_rows = {}
+        # spacewx_ionosphere_opt / spacewx_aurora_opt (woof.hex.spacewx_history): each rank's owned rows of a frame,
+        # taken at its capture and placed in the global cell order when the frame is built.
+        spacewx_armed = False
+        spacewx_rank_rows = {}
         try:
             with group.open(None if processes else transport):
                 # One wave service on rank 0 (waves.attach_arwen): the other ranks' first roughness.
@@ -2492,6 +2496,11 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                             gfs_history_module.ranks_geometry(layouts, list(gfs_rank_geometry), _gfs_assemble),
                             Path(output_root))
                 gfs_rank_geometry = None
+                spacewx_on = group.call("spacewx_armed")
+                if any(spacewx_on) and not all(spacewx_on):
+                    raise RuntimeError(f"spacewx rows are armed on ranks "
+                                       f"{[r for r, on in enumerate(spacewx_on) if on]} only")
+                spacewx_armed = all(spacewx_on)
                 if len(layouts) > 1:
                     gfs_ranks = _gfs_v17_whole_mesh(group, layouts, whole_cell_area, first_step=start_step == 0,
                                                     regional=host.get("regional") is not None)
@@ -2518,6 +2527,12 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                                     gfs_rank_rows[step] = group.call("gfs_take", step=step)
                                 except Exception as error:  # noqa: BLE001 - an optional stream never stops the forecast
                                     gfs_ranks_stream.fail("rank rows", error)
+                    if spacewx_armed:
+                        # Every rank's owned rows at the frame's valid time; diagnostic only, so a failure stops the
+                        # forecast here rather than write a frame without them.
+                        with measure_wall("spacewx_rows"):
+                            spacewx_rank_rows[step] = group.call("spacewx_take",
+                                                                 valid_time=schedule["valid_times"][step])
                     with measure_wall("capture_inclusive"):
                         with output_span("forecast.output.capture", step):
                             return capture_arrays(step)
@@ -2534,6 +2549,12 @@ def _execute_samehost(forecast, *, physics_scope, devices, layouts_path, part_pa
                     # THIS PREVENTS: the 2-card 20 km run of 25 Nov wrote 25 frames with no valid time, so a
                     # frame's hour could be read from its file name alone.
                     meta = {"receipt": receipt, **species, "valid_time": schedule["valid_times"][step]}
+                    per_rank_spacewx = spacewx_rank_rows.pop(step, None)
+                    if per_rank_spacewx is not None:
+                        # The one-card rows (woof.hex.spacewx_history.gathered_fields), in meta so the frame map's
+                        # writer process reads them too.
+                        from woof.hex.spacewx_history import gathered_fields as _spacewx_gathered
+                        meta["spacewx_fields"] = _spacewx_gathered(layouts, per_rank_spacewx)
                     began = time.perf_counter()
                     if frame is not None and step != 0 and hasattr(arrays[0], "result"):
                         # Field by field into the frame map, each handed to the writer as it lands (identity
