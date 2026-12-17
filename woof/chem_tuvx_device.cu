@@ -524,3 +524,85 @@ extern "C" __global__ void tuvx_rates(const double* tlev, const double* actinic,
         rates[((long long)r * ncol + c) * nz + k] = total * scaling[r];
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// woof.hex.chem_micm_hex.tuvx_columns and the solar zenith angle (one thread per cell): model columns
+// [level, cell] (z interfaces [m], temperature, pressure, the mechanism's O3 from conc (cell-level rows of nspec
+// species)) to TUV-x columns (cell first), completed above the model top with next_ layers to 120 km; sza
+// degrees from cos SZA (clipped).  pc (woof/chem_tuvx_device.py PREP_CONSTANTS): BOLTZMANN, AVOGADRO,
+// O2_FRACTION, the scale height, 120 km, rad2deg, then the US76 table (z, T; nus76 each).
+__device__ double tuvx_interp(double x, const double* xp, const double* fp, int m) {
+    // numpy's interp (default left/right): binary search, slope * (x - xp[j]) + fp[j]
+    if (x != x) return x;
+    if (x > xp[m - 1]) return fp[m - 1];
+    if (x < xp[0]) return fp[0];
+    int lo = 0, hi = m - 1;
+    while (hi - lo > 1) {
+        int mid = (lo + hi) / 2;
+        if (x >= xp[mid]) lo = mid; else hi = mid;
+    }
+    int j = (x >= xp[m - 1]) ? m - 1 : lo;
+    if (j == m - 1) return fp[j];
+    if (xp[j] == x) return fp[j];
+    double slope = (fp[j + 1] - fp[j]) / (xp[j + 1] - xp[j]);
+    double r = slope * (x - xp[j]) + fp[j];
+    if (r != r) {
+        r = slope * (x - xp[j + 1]) + fp[j + 1];
+        if (r != r && fp[j] == fp[j + 1]) r = fp[j];
+    }
+    return r;
+}
+
+extern "C" __global__ void tuvx_hex_columns(const double* zm, const double* t, const double* p, const double* conc,
+                                            int nspec, int io3, const double* cosz, const double* pc, int nus76,
+                                            int n, int nc, int next, double* edges, double* tall, double* air,
+                                            double* o2, double* o3, double* sza) {
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (c >= nc) return;
+    int nz = n + 1 + next, nl = nz - 1;
+    double* e = edges + (long long)c * nz;
+    double* te = tall + (long long)c * nz;
+    double* al = air + (long long)c * nl;
+    double* ol = o2 + (long long)c * nl;
+    double* zl = o3 + (long long)c * nl;
+    for (int k = 0; k <= n; ++k) e[k] = zm[(long long)k * nc + c] / 1000.0;
+    te[0] = t[c];
+    te[n] = t[(long long)(n - 1) * nc + c];
+    for (int k = 1; k < n; ++k) te[k] = 0.5 * (t[(long long)(k - 1) * nc + c] + t[(long long)k * nc + c]);
+    double topkm = pc[4];
+    double top = e[n];
+    for (int j = 0; j < next; ++j) {
+        double frac = (double)(j + 1) / (double)next;
+        e[n + 1 + j] = top + (topkm - top) * frac;
+    }
+    double airtop = 0.0;
+    for (int k = 0; k < n; ++k) {
+        double tk = t[(long long)k * nc + c];
+        double a = p[(long long)k * nc + c] / (pc[0] * tk) * 1.0e-6;
+        double dz = (e[k + 1] - e[k]) * 1.0e5;
+        double oz = conc[((long long)k * nc + c) * nspec + io3] * pc[1] * 1.0e-6;
+        double ad = a * dz;
+        al[k] = ad;
+        ol[k] = (next > 0) ? pc[2] * ad : pc[2] * a * dz;
+        zl[k] = oz * dz;
+        airtop = a;
+    }
+    if (next > 0) {
+        double top_mid = 0.5 * (e[n - 1] + e[n]);
+        for (int j = 0; j < next; ++j) {
+            double mid = 0.5 * (e[n + j] + e[n + 1 + j]);
+            double dz = (e[n + 1 + j] - e[n + j]) * 1.0e5;
+            double ea = airtop * exp(-(mid - top_mid) / pc[3]);
+            double y = (mid - 23.0) / 7.5;
+            double ozone = 4.5e12 * exp(-(y * y)) + 5.0e11 * exp(-mid / 4.0);
+            double ad = ea * dz;
+            al[n + j] = ad;
+            ol[n + j] = pc[2] * ad;
+            zl[n + j] = ozone * dz;
+            te[n + 1 + j] = tuvx_interp(e[n + 1 + j], pc + 6, pc + 6 + nus76, nus76);
+        }
+    }
+    double x = cosz[c];
+    x = npmin(npmax(x, -1.0), 1.0);
+    sza[c] = acos(x) * pc[5];
+}

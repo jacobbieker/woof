@@ -252,3 +252,37 @@ class DeviceTuvx:
                 (tlev, actinic, self.react, i32(self.nreact), self.scaling, i32(self.ila), i32(self.isrb), osc,
                  srbxs, self.desc, self.terms, self.vals, self.cst, i32(ncol), i32(nz), i32(nbin), rates))
         return {name: rates[r] for r, name in enumerate(self.reactions)}
+
+
+def prep_constants():
+    """tuvx_hex_columns' constants (woof.hex.chem_micm_hex's column completion), in the kernel's order."""
+    from woof.hex import chem_micm_hex as h
+    head = [h.BOLTZMANN, h.AVOGADRO, h.O2_FRACTION, h.AIR_SCALE_HEIGHT_KM, h.TUVX_TOP_KM, float(np.degrees(1.0))]
+    return np.asarray(head + list(h._US76_Z) + list(h._US76_T), dtype=np.float64)
+
+
+def hex_columns(z_m, temperature, pressure, conc, o3_index, cosz):
+    """woof.hex.chem_micm_hex.tuvx_columns and the solar zenith angle on the device: ``(edges km, edge
+    temperatures, air, O2, O3 layer columns, sza degrees)``, cell first, from model columns [level, cell]
+    (``z_m`` interfaces, the rest layers), the mechanism's concentrations (cell-level rows) and cos SZA.  One
+    scalar read (the lowest model top, which sets the levels added to 120 km for every cell)."""
+    import cupy as cp
+    from woof.hex import chem_micm_hex as h
+    f64 = lambda a: cp.ascontiguousarray(cp.asarray(a).astype(cp.float64))  # noqa: E731
+    zm, t, p = f64(z_m), f64(temperature), f64(pressure)
+    n, nc = t.shape
+    conc = f64(conc)
+    top_min = float(cp.min(zm[n])) / 1000.0
+    nxt = int(np.ceil(float((h.TUVX_TOP_KM - top_min) / h.TUVX_EXTENSION_KM))) if top_min < h.TUVX_TOP_KM else 0
+    nxt = max(nxt, 0)
+    nz = n + 1 + nxt
+    edges = cp.empty((nc, nz), dtype=cp.float64)
+    tall = cp.empty((nc, nz), dtype=cp.float64)
+    air, o2, o3 = (cp.empty((nc, nz - 1), dtype=cp.float64) for _ in range(3))
+    sza = cp.empty((nc,), dtype=cp.float64)
+    pc = cp.asarray(prep_constants())
+    i32 = np.int32
+    _launch("tuvx_hex_columns", nc,
+            (zm, t, p, conc, i32(conc.shape[1]), i32(o3_index), f64(cosz).reshape(-1), pc, i32(len(h._US76_Z)),
+             i32(n), i32(nc), i32(nxt), edges, tall, air, o2, o3, sza))
+    return edges, tall, air, o2, o3, sza

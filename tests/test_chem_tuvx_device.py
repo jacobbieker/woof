@@ -165,3 +165,28 @@ def test_tiles_fit_the_memory_share():
     assert dev.tile_columns(10_000, 90, 156, free_bytes=4 * per * 100) == 100
     assert dev.tile_columns(50, 90, 156, free_bytes=4 * per * 100) == 50
     assert dev.tile_columns(10_000, 90, 156, free_bytes=1) == 1
+
+
+@pytest.mark.parametrize("top_m", [20000.0, 130000.0])
+def test_the_columns_are_completed_on_the_device(top_m):
+    """chem_micm_hex.tuvx_columns and the zenith angle on the device: the heights and temperatures are the host's
+    words (no libm), the layer columns above the model top and the angle within a few ulps (exp, acos)."""
+    cp = _device()
+    from woof.chem_tuvx_device import hex_columns
+    rng = np.random.default_rng(3)
+    nspec, io3 = 4, 2
+    z = np.linspace(0, top_m, NZ + 1)[:, None] * np.ones(NC) + rng.uniform(0, 400, NC)
+    p = 101325 * np.exp(-0.5 * (z[1:] + z[:-1]) / 8000)
+    T = 290 - 6.5e-3 * 0.5 * (z[1:] + z[:-1]) + rng.standard_normal((NZ, NC))
+    conc = rng.uniform(1e-6, 1e-4, (NZ * NC, nspec))
+    cosz = np.r_[np.linspace(-1.2, 1.2, NC - 1), np.nan]
+    got = [cp.asnumpy(a) for a in hex_columns(cp.asarray(z), cp.asarray(T.astype(np.float32)).astype(cp.float64),
+                                               cp.asarray(p), cp.asarray(conc), io3, cp.asarray(cosz))]
+    want = list(chem_micm_hex.tuvx_columns(z, T.astype(np.float32).astype(np.float64), p,
+                                           conc[:, io3].reshape(NZ, NC)))
+    want.append(np.degrees(np.arccos(np.clip(cosz, -1.0, 1.0))))
+    for name, g, w in zip(("edges", "temperature"), got[:2], want[:2]):
+        assert g.tobytes() == w.tobytes(), name
+    for name, g, w in zip(("air", "O2", "O3", "sza"), got[2:], want[2:]):
+        assert g.shape == w.shape, name
+        np.testing.assert_allclose(g, w, rtol=4e-16 * 8, atol=0, equal_nan=True, err_msg=name)

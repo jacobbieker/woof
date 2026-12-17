@@ -322,6 +322,8 @@ class HexMicmChemistry:
         if columns is None or conc is None:
             raise RuntimeError("micm TUV-x photolysis needs the step's columns and concentrations")
         n, nc = self.nlev, self.ncells
+        if self.tuvx_route()[0] == "device":
+            return self._tuvx_rates_device(when, cosz, columns, conc)
         host = lambda a: np.asarray(cp.asnumpy(a), dtype=np.float64)  # noqa: E731
         z = host(columns["z_interface"]).reshape(n + 1, nc)
         o3 = host(conc[:, self.mech.species.index("O3")]).reshape(n, nc)
@@ -332,22 +334,32 @@ class HexMicmChemistry:
         esd = chem_tuvx.earth_sun_distance(when.year, when.month, when.day, hour)
         core = self.tuvx_core()
         etf_factor = self.solar_factor(when)
-        if self.tuvx_route()[0] == "device":
-            from woof.chem_tuvx_device import tile_columns
-            device = self.tuvx_device()
-            etf = device.etf(etf_factor)
-            out = {name: cp.empty((n, nc), dtype=cp.float64) for name in core.reactions}
-            tile = tile_columns(nc, inputs[0].shape[1], device.nbin)
-            for start in range(0, nc, tile):
-                part = slice(start, min(nc, start + tile))
-                rates = device.run(*(a[part] for a in inputs), sza[part], esd, etf=etf)
-                for name, edge in rates.items():
-                    out[name][:, part] = (0.5 * (edge[:, :n] + edge[:, 1:n + 1])).T
-            return out
         out = {name: np.empty((n, nc)) for name in core.reactions}
         for start in range(0, nc, TUVX_BATCH):
             part = slice(start, min(nc, start + TUVX_BATCH))
             rates = core.run(*(a[part] for a in inputs), sza[part], esd, etf_factor)
+            for name, edge in rates.items():
+                out[name][:, part] = (0.5 * (edge[:, :n] + edge[:, 1:n + 1])).T
+        return out
+
+    def _tuvx_rates_device(self, when, cosz, columns, conc):
+        """tuvx_rates on the device (woof.chem_tuvx_device): the columns completed there, then tiles of columns
+        by free device memory; the rates stay on the device."""
+        import cupy as cp
+        from woof import chem_tuvx
+        from woof.chem_tuvx_device import hex_columns, tile_columns
+        n, nc = self.nlev, self.ncells
+        *inputs, sza = hex_columns(columns["z_interface"].reshape(n + 1, nc), columns["temperature"].reshape(n, nc),
+                                   columns["pressure"].reshape(n, nc), conc, self.mech.species.index("O3"), cosz)
+        hour = when.hour + when.minute / 60.0 + when.second / 3600.0
+        esd = chem_tuvx.earth_sun_distance(when.year, when.month, when.day, hour)
+        device = self.tuvx_device()
+        etf = device.etf(self.solar_factor(when))
+        out = {name: cp.empty((n, nc), dtype=cp.float64) for name in device.reactions}
+        tile = tile_columns(nc, inputs[0].shape[1], device.nbin)
+        for start in range(0, nc, tile):
+            part = slice(start, min(nc, start + tile))
+            rates = device.run(*(a[part] for a in inputs), sza[part], esd, etf=etf)
             for name, edge in rates.items():
                 out[name][:, part] = (0.5 * (edge[:, :n] + edge[:, 1:n + 1])).T
         return out
