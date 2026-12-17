@@ -130,10 +130,10 @@ class NNSettings:
         process uses (the artefact's own identity is added by the seat)."""
         backend = self.backend
         if backend == "auto":
-            from woof.nn.models import _torch_importable, default_backend
+            from woof.nn.models import _torch_importable, default_backend, torchless_auto_backend
             backend = default_backend()
             if backend == "torch" and not _torch_importable():
-                backend = "cupy"            # load_column_model's auto takes CuPy for an mlp-npz artefact there
+                backend = torchless_auto_backend(self.device)   # what load_column_model's auto takes there
         return {"mode": self.mode, "scheme": self.scheme, "backend": backend, "device": self.device,
                 **({"model_sw": None if self.model_sw is None else str(self.model_sw.name),
                     "model_lw": None if self.model_lw is None else str(self.model_lw.name)}
