@@ -185,9 +185,7 @@ cost function:
         observation alias file: testinput/obsop_name_map.yaml
       obs error:
         covariance model: diagonal
-      obs filters:
-      - filter: PreQC
-        maxvalue: 3
+      obs filters:   # no PreQC here (Radiosonde has it), so more AMVs reach the AMV checks
       - filter: Bounds Check
         filter variables:
         - name: windEastward

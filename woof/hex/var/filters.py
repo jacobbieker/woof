@@ -519,7 +519,7 @@ class BoundsCheck(Filter):
     def flag(self, apply, data, vars):
         c = self.config
         kw = dict(min_excl=bool(c.get("minvalue exclusive", False)), max_excl=bool(c.get("maxvalue exclusive", False)),
-                  missing_out=bool(c.get("treat missing as out of bounds", False)))
+                  missing_out=bool(c.get("treat missing as out of bounds", True)))  # UFO's default
         lo, hi = c.get("minvalue"), c.get("maxvalue")
         tests = self._tests()
         if tests:
@@ -607,7 +607,8 @@ class BackgroundCheck(Filter):
                 if c.get("threshold") is None:
                     zz = abs_thr
                 else:
-                    zz = np.minimum(abs_thr, (np.float32(c["threshold"]) * err).astype(np.float32))
+                    with np.errstate(over="ignore"):  # a missing error is never live
+                        zz = np.minimum(abs_thr, (np.float32(c["threshold"]) * err).astype(np.float32))
             with np.errstate(over="ignore", invalid="ignore"):
                 dep = np.abs((hofx - obs).astype(np.float32))
             out[:, jv] = live & (dep > zz)
