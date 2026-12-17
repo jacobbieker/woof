@@ -68,6 +68,8 @@ def _build(init_nc, **kwargs):
     try:
         return bm.RdaB(init_nc, scales=((0.5, 2, 1), (0.5, 6, 2)), **kwargs)
     except bm.BRefusal as exc:
+        if "fast engine" not in str(exc):
+            raise
         pytest.skip(str(exc))
 
 
@@ -122,8 +124,13 @@ def test_default_rdab_is_unchanged_by_the_opt_ins(init_nc):
     rng = np.random.default_rng(1)
     x = _random(B, rng)
     y = B.multiply(x)
+    import cupy as cp
+
     for n in B.variables:
-        assert np.array_equal(y[n], B._sqrt(B._sqrt(x[n])))
+        b = B.b_sfc if x[n].ndim == 1 else B.b
+        f = x[n][:, None] if x[n].ndim == 1 else x[n]
+        ref = cp.asnumpy(b.apply_sqrt(b.apply_sqrt(cp.asarray(f, dtype=cp.float32))))
+        np.testing.assert_allclose(y[n], ref.reshape(y[n].shape), rtol=1e-6, atol=1e-6 * np.abs(ref).max())
     t, _ = _diracs(B, [0, 100], NLEV // 2)
     assert np.all(t < 0.5)
 

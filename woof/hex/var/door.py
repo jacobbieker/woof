@@ -140,9 +140,12 @@ def build_covariance(cfg: Mapping[str, Any], base: Path, geom, variables):
             from .increment_io import read_analysis_increment
 
             stddev = read_analysis_increment(_path(base, stddev, "covariance: stddev"), variables)
+        options = dict(cfg.get("options") or {})
+        clash = sorted({"normalise", "synoptic", "stddev"} & set(options))
+        if clash:
+            raise VarConfigRefusal(f"covariance: {clash} go in the covariance block, not in options")
         return bm.RdaB(_path(base, cfg.get("init"), "covariance: init"), variables, stddev=stddev,
-                       normalise=cfg.get("normalise"), synoptic=cfg.get("synoptic"),
-                       **dict(cfg.get("options") or {}))
+                       normalise=cfg.get("normalise"), synoptic=cfg.get("synoptic"), **options)
     raise VarConfigRefusal(f"covariance: kind {kind!r} (nicas or rda)")
 
 
