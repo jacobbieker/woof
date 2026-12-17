@@ -3636,12 +3636,22 @@ on the generic column seam, bitwise the WRF route's on the same inputs.
 history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
-### Precipitation-type algorithms and the Cobb snow ratio (opt-in)
+### Precipitation-type algorithms and the Cobb snow ratio
 
-The rendered `precipitation_type` product keeps its in-house frozen-share
-heuristic as the default. `GPUWM_PTYPE_METHOD` (importer option
-`ptype_method`) selects an alternative for the same four categorical fields,
-on the WRF route and on hex histories read through the same importer:
+**Default changed (2026-12-17, user decision).** The rendered
+`precipitation_type` product, the `categorical_*` planes and the ensemble type
+probabilities now use the HRRR-style `hydrometeor` type. Before: the in-house
+frozen-share heuristic (mixed cells set rain and snow together; now one class
+per cell). Restore the old product with `GPUWM_PTYPE_METHOD=heuristic`. It is
+a post-processing product: model state, exact mode and every parity pin are
+unchanged, and no gate compares it with WRF or UPP. Stores imported under the
+old default are not reused (the importer key is salted).
+
+`GPUWM_PTYPE_METHOD` (importer option `ptype_method`) selects an alternative
+for the same four categorical fields, on the WRF route and on hex histories
+read through the same importer:
+
+- `heuristic`: the old in-house frozen-share rule.
 
 - `hydrometeor`: UPP `CALWXT_EXPLICIT`, driven by the lowest-level hydrometeor
   fall flux (frozen share is the snow ratio, graupel's share of the frozen

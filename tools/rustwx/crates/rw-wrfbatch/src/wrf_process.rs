@@ -105,9 +105,10 @@ pub struct WrfProcessOptions {
     /// Exact snowfall baseline; absent means model initialization.
     #[serde(default)]
     pub snow_since: Option<String>,
-    /// Precipitation-type algorithm (`GPUWM_PTYPE_METHOD`): `heuristic` (the
-    /// default, the in-house frozen-share rule), `hydrometeor`, `bourgouin`,
-    /// `ramer` or `dominant`.  Absent means the default.
+    /// Precipitation-type algorithm (`GPUWM_PTYPE_METHOD`): `hydrometeor` (the
+    /// default, HRRR-style UPP explicit type), `heuristic` (the old in-house
+    /// frozen-share rule), `bourgouin`, `ramer` or `dominant`.  Absent means
+    /// the default.
     #[serde(default)]
     pub ptype_method: Option<String>,
     /// The store names the caller will read back, or `None` for the whole
@@ -5603,10 +5604,16 @@ fn processing_profile_suffix(options: &WrfProcessOptions) -> String {
     if let Some(since) = &normalized.snow_since {
         hash = profile_hash_update(hash, since.replace(':', "_").as_bytes());
     }
-    // Only a non-default method enters the key, so every default store keeps its identity.
-    if let Some(method) = normalized.ptype_method.as_deref().filter(|m| !matches!(rustwx_calc::ptype::PtypeMethod::parse(m), Ok(rustwx_calc::ptype::PtypeMethod::Heuristic))) {
+    // The default method changed from the in-house heuristic to `hydrometeor`, so every store
+    // carries the "ptype-default-v2" salt (a store imported under the old default is not reused),
+    // and only a non-default method adds its resolved name to the key.
+    hash = profile_hash_update(hash, b"ptype-default-v2\0");
+    if let Some(method) = normalized.ptype_method.as_deref()
+        .and_then(|m| rustwx_calc::ptype::PtypeMethod::parse(m).ok())
+        .filter(|m| *m != rustwx_calc::ptype::DEFAULT_METHOD)
+    {
         hash = profile_hash_update(hash, b"ptype-method\0");
-        hash = profile_hash_update(hash, method.trim().to_ascii_lowercase().as_bytes());
+        hash = profile_hash_update(hash, method.name().as_bytes());
     }
     hash = profile_hash_update(
         hash,
@@ -5894,6 +5901,15 @@ fn now_unix() -> u64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ptype_default_and_heuristic_have_distinct_store_keys() {
+        let key = |m: Option<&str>| processing_profile_suffix(&WrfProcessOptions { ptype_method: m.map(str::to_string), ..Default::default() });
+        assert_eq!(key(None), key(Some("hydrometeor")));
+        assert_eq!(key(None), key(Some("hrrr")));
+        assert_ne!(key(None), key(Some("heuristic")));
+        assert_ne!(key(None), key(Some("bourgouin")));
+    }
+
     use super::*;
 
     /// Every chart recipe a local run may draw has its pressure-level planes written by the wrfout import: the recipe
@@ -7107,10 +7123,11 @@ fn push_precip_type(
     }
 }
 
-/// The precipitation-type algorithm the options name (default: the in-house heuristic).
+/// The precipitation-type algorithm the options name (default: the HRRR-style `hydrometeor` type;
+/// `heuristic` selects the old in-house frozen-share rule).
 fn ptype_method_of(options: &WrfProcessOptions) -> Result<rustwx_calc::ptype::PtypeMethod, String> {
     match options.ptype_method.as_deref() {
-        None => Ok(rustwx_calc::ptype::PtypeMethod::Heuristic),
+        None => Ok(rustwx_calc::ptype::DEFAULT_METHOD),
         Some(text) => rustwx_calc::ptype::PtypeMethod::parse(text)
             .map_err(|e| format!("precipitation type skipped: {e}")),
     }
