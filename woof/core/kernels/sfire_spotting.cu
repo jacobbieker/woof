@@ -395,6 +395,8 @@ __device__ float sfire_brand_order_masked(const float *a,int n,float lo,int coun
     }
     return best<0?0.0f:a[best];
 }
+// The serial select: the reference words for the parallel route below
+// (tests/test_sfire_spotting_select_parallel.py); the model calls the parallel route.
 extern "C" __global__ void sfire_spotting_select(const float *burn,const float *fgi,float *potential,
  float *release,float *prop,int *gen,int *control,int fx,int fy,int ax,int ay,int sr_x,int sr_y,
  int limit,int levels,int capacity,int fgi_stride,float maxheight,float diam,float effd,float temp,float tvel,float density) {
