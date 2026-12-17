@@ -6,7 +6,7 @@ Breakage this prevents:
   that reads stale inputs, a static buffer not copied back, a shared-pool
   temporary clobbered between replays): the steps' TL and AD words are
   compared against the same run with WOOF_WRFPLUS_TAPE_GRAPH=0 over enough
-  calls that every composite runs eager, warm, captured and replayed, each
+  calls that every composite runs eager, captured and replayed, each
   call on new inputs;
 - a graph that never engages (a capture refused, e.g. a host transfer such
   as CuPy's pointer table for a join of more than eight arrays, or the
