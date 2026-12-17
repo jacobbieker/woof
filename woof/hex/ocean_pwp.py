@@ -208,10 +208,12 @@ def forecast_environment(args):
             if "sea_ice" not in value:
                 raise ValueError("--mpas-ocean-sea-ice-dt requires --mpas-ocean-sea-ice mpas-seaice")
             value["sea_ice_dt"] = float(mpas_ocean["sea_ice_dt"])
-        if mpas_ocean["sea_ice_obs"] not in (None, "off"):
-            if "sea_ice" not in value:
-                raise ValueError("--mpas-ocean-sea-ice-obs requires --mpas-ocean-sea-ice mpas-seaice")
-            value["sea_ice_obs"] = str(mpas_ocean["sea_ice_obs"])
+        obs = mpas_ocean["sea_ice_obs"]
+        if obs is not None and "sea_ice" in value:
+            # 'off' is the prior start's old name
+            value["sea_ice_obs"] = "prior" if obs == "off" else str(obs)
+        elif obs not in (None, "off", "prior"):
+            raise ValueError("--mpas-ocean-sea-ice-obs requires --mpas-ocean-sea-ice mpas-seaice")
         updates["WOOF_HEX_MPAS_OCEAN"] = _json.dumps(value, sort_keys=True)
     elif any(v is not None for k, v in coupled.items() if k != "sst_match") and selected != "coupled":
         raise ValueError("--coupled-ocean-* options require --ocean-mode coupled")

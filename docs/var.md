@@ -1676,6 +1676,114 @@ iterations, in exact mode.
 The synthetic tests (filters one by one, the obs term's adjoint with filters,
 the Huber minimum, QC carried across loops) run without the oracle data.
 
+### Hex FGAT: 3D-FGAT and 4DFGAT (H6, opt-in, Python API)
+
+`woof.hex.var.fgat` ports MPAS-JEDI's two FGAT cost functions from OOPS 1.13.0
+(`CostFctFGAT`, and `CostFct4DVar` with the identity linear model). Each
+observation is compared with the background trajectory at its own time: the
+trajectory holds a state every model step `tstep` from the window start to its
+end, and an observation goes to the slot whose sub-window
+(t_k - tstep/2, t_k + tstep/2], clipped to the window (begin, end], holds it.
+`read_obs_space` now keeps each location's time (`ObsSpace.times`).
+
+- **3D-FGAT** (`HexFGAT(..., kind="3dfgat")`): the increment lives at the
+  window midpoint, which must be a slot. The first outer loop's linear GetValues
+  is taken about the midpoint state; later loops, and the final evaluation, are
+  3D-Var at the midpoint, as in OOPS.
+- **4DFGAT** (`kind="4dfgat"`): the increment lives at the window start and
+  the identity model carries it to every slot; each slot's linear GetValues is
+  taken about that slot's state. Every later loop needs a new trajectory from
+  the updated start state: `runner(state, k)` returns it (MPAS-JEDI runs MPAS
+  here). Without a runner, each slot's background has the increments added by
+  `add_incr` (woof's own choice; the first loop is the same either way).
+- `MpasStaticB(var_scaling=...)` is MPAS-JEDI's `MPASstatic` B: the identity,
+  scaled per variable. In exact mode its inverse is a copy, as in MPAS-JEDI.
+
+```python
+from woof.hex.var.fgat import HexFGAT, Slots
+slots = Slots.make("2018-04-14T21:00:00Z", "2018-04-15T03:00:00Z", 2700)
+var = HexFGAT(geom, trajectory, B, spaces, slots=slots, kind="3dfgat", mode="exact")
+```
+
+3D-Var is unchanged; the CLI door (`woof hex var`) does not take FGAT yet.
+
+Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
+`tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;
+`WOOF_MPASJEDI_H6_DATA` enables the parity tests, no BUMP needed). The dump
+reads each model state MPAS-JEDI's forecast makes through an `LD_PRELOAD` shim
+that only copies it, and checks that the run's test channel is the same without
+the shim. Exact mode, on the Mac's host backend:
+
+| Check | 3D-FGAT | 4DFGAT | Gate |
+|---|---|---|---|
+| Jo per obs space, Jb and nobs, every evaluation | below gate | below gate | 1e-10 relative |
+| QC flags (EffectiveQC, last loop) | equal | equal | equal |
+| increment of each outer loop | 2e-14 | 2e-14 | 1e-10 relative to its maximum |
+| analysis fields | below gate (most 1e-15) | below gate (p for pressure; see below) | 1e-10 |
+
+MPAS-JEDI's 4DFGAT analysis file is the start state of its final forecast,
+after MPAS has diagnosed `pressure_base` again (2e-7 away from the background's).
+Its `pressure_p` therefore differs from `add_incr`'s by 3e-6, so the 4DFGAT
+check compares pressure through p against that forecast's first state.
+
+### Hex EnVar: ensemble covariances and 3DEnVar (H7, opt-in, Python API)
+
+`woof.hex.var.ensemble` gives hex 3D-Var an ensemble B. Any `HexB` drops into
+`HexThreeDVar`, so 3DEnVar is 3D-Var with one of these:
+
+- `EnsembleB(members, localization)` is OOPS 1.13.0's `EnsembleCovariance`
+  (`covariance model: ensemble`), the MPAS-JEDI parity form. The perturbations
+  are the members minus their mean (summed in member order, then times 1/N),
+  and B dx = 1/(N-1) sum_m x'_m o L(x'_m o dx). Without a localisation it is the
+  raw ensemble covariance. B^-1 is OOPS's GMRESR, which gives the nonlinear Jb
+  that MPAS-JEDI prints. `read_member(path)` reads a member's analysis
+  variables from an `EnsForCov`/`mpasout` file, as MPAS-JEDI's `ensemble`
+  stream does.
+- `NicasLocalization.from_file(nicas_local)` is the EnVar ctests'
+  localisation: SABER's `BUMP_NICAS` with `multivariate strategy: duplicated`.
+  One NICAS block is shared by every variable, so it also localises the
+  cross-covariances, and the surface field sits on the bottom level. It is part
+  of the `bump` opt-in (`WOOF_ENABLE_BUMP=1`; BUMP is CeCILL-C), as `NicasB` is.
+- `RdaEnsembleB(mesh_xyz, members, ...)` is the production ensemble B
+  (decision D4): WOOF-RDA's `HybridEnsembleB`, B = S S^T. Its localisation is
+  fifth-order Gaspari-Cohn, horizontally on `n_loc_nodes` Fibonacci nodes
+  (`L_h_km`) and vertically in levels (`L_v_levels`), with one localised weight
+  field per member shared by all variables. WOOF-RDA builds the operator;
+  S and S^T run through CuPy, on CUDA or on Metal through woof's facade, in
+  float32 (`device=False` runs RDA's own NumPy binary64). On Metal the facade
+  currently does the matmul and the gather on the host words.
+
+```python
+from woof.hex.var import ensemble as ens
+members = [ens.read_member(f) for f in member_files]
+B = ens.EnsembleB(members, ens.NicasLocalization.from_file("mpas_bumploc_nicas_local_000001-000001.nc"))
+# production:
+B = ens.RdaEnsembleB(ens.unit_xyz(geom["latCell"], geom["lonCell"]), members)
+res = HexThreeDVar(geom, background, B, spaces).run((10, 10))
+```
+
+The CLI door (`woof hex var`) does not take an ensemble yet.
+
+Gates (x1.2562, MPAS-JEDI's `3denvar_bumploc` ctest: 5 members, BUMP NICAS
+localisation, UFO filters, 2 x 10 DRPCG; `tools/mpasjedi_oracle/dump_h7.sh`,
+`tests/test_hex_var_h7_bump.py`, `WOOF_MPASJEDI_H7_DATA`; every input is a
+file, so the dump runs the ctest's own code with no shim). Exact mode, on the
+Mac's host backend:
+
+| Check | 3DEnVar | Gate |
+|---|---|---|
+| J0 (first outer loop) | 4e-16 | 1e-12 relative |
+| Jo per obs space, Jb, J and nobs, every evaluation | below gate | 1e-10 relative |
+| QC flags (EffectiveQC, last loop) | equal | equal |
+| increment of each outer loop | 2e-15, 1.2e-13 | 1e-10 relative to its maximum |
+| total increment, analysis fields | below gate | 1e-10, 1e-12 |
+
+`RdaEnsembleB` (`tests/test_hex_var_h7.py`, synthetic 642-cell mesh): S and
+S^T are `HybridEnsembleB.forward` and `adjoint` word for word through the
+variable map; the device pair (float32) is within 1e-5 of them; S^T is S's
+adjoint to 1e-12 (binary64); and 3DEnVar on the device ends at the binary64
+host run's J to 1e-4.
+
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
@@ -1689,7 +1797,8 @@ the Huber minimum, QC carried across loops) run without the oracle data.
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.
-- Hex meshes: UFO filters beyond H2c's subset, bias correction, radiances, 4D-Var and the hybrid
+- Hex meshes: UFO filters beyond H2c's subset, bias correction, radiances, FGAT in `woof hex var`,
+  4D-Var with a linear model, and the hybrid
   (plan items H4 onwards); BUMP files written for several MPI tasks, NICAS's
   multivariate strategies, and vertical-balance interpolations other than BUMP's
   default nearest point.

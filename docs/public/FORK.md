@@ -2647,7 +2647,11 @@ and ported to the device.
   member multiplies by.) In the corrected mode the vertical
   thermodynamics also writes that residual out, read only:
   `efinal - einit - einp` per category (the `conservation_check_vthermo`
-  term), summed with the `aicen_init` weights into WOOF's own pool
+  term), plus what `init_vertical_profile` adds before `einit` is taken
+  when it resets a snow layer thinner than `hs_min`, or any layer above
+  0 C, to `-rho*Lfresh` (deposition onto thin cold snow does this each
+  step, about evaporation x cp_ice x T), summed with the `aicen_init`
+  weights into WOOF's own pool
   (`pools["woof"]["verticalThermoEnergyUnclosed"]`). No model word
   changes. The member then adds three WOOF words beside its own: the
   accumulated unclosed energy (`woofUnclosedEnergy`), the energy content's
@@ -2676,20 +2680,43 @@ and ported to the device.
   default coupled run does not change. Standalone MPAS-Seaice runs in the
   corrected mode change wherever they melt ice laterally. Exact mode
   keeps v8.4.2's words (user decision 2026-12-16).
-- **Observed ice at the start (X3, opt-in;
-  `--mpas-ocean-sea-ice-obs osisaf|nsidc`).** The coupled sea ice can
-  start from an OSI SAF or NOAA/NSIDC concentration analysis
+- **The ocean's frazil reaches the sea ice (X3, opt-in:
+  `config_use_frazil_ice_formation = .true.` in the ocean's namelist).**
+  Under `--mpas-ocean-sea-ice mpas-seaice` the ocean's frazil is no
+  longer refused (without the coupled ice it still is). The ocean's books
+  carry the frazil's heat, water and salt (`ocean_frazil_j`,
+  `ocean_frazil_m3`, `ocean_frazil_salt`). The export hands the ice
+  `Fioo_frazil` and its latent heat `Fioo_q`, and the ice grows it a
+  window later. The member books no frazil water or salt under BL99 (its
+  frazil rows need mushy thermodynamics), so WOOF keeps the same two rows
+  beside the member's words (`woofFrazil`, `ice_frazil_mass`,
+  `ice_frazil_salt`). Mass and salt gate as before. Energy gates in the
+  corrected mode with the unclosed energy counted; over the test's
+  supercooled start (-2.4 C) the closed error is at most 1.4e-12 of the
+  change or 8e-17 of the content, where the member's own error reaches
+  5.7e-5 of the change. The exact mode gates mass and salt and reports
+  the energy (`ice_energy_gate = reported`). With the frazil on, the
+  ocean's `config_specific_heat_sea_water` is E3SM's namelist default
+  3.996e3 unless the namelist names it (v8.4.2's Registry has 3985,
+  which would leave the ocean 3996/3985 of the latent heat it hands the
+  ice). That default applies only to coupled frazil with the sea ice.
+- **Observed ice at the start (X3, the default in the corrected mode;
+  `--mpas-ocean-sea-ice-obs default|prior|osisaf|nsidc`).** The coupled
+  sea ice starts from an OSI SAF or NOAA/NSIDC concentration analysis
   (`woof.ingest.sea_ice_obs`, #1327), read on the ocean's cells at the
-  ocean's start time. Where the analysis covers a cell, its fraction is
+  ocean's start time. Unset is `default` (user decision 2026-12-17): the
+  WRF route's chain, OSI SAF then NSIDC. A start neither covers keeps the
+  prior start with a logged note. The exact mode and `prior` (old name
+  `off`) read no analysis. Where the analysis covers a cell, its fraction is
   the ice's start and is also written to the atmosphere's `xice`, so the
   two agree from the first step. Elsewhere the atmosphere's `xice`
   stands. The thickness is `thickness_ladder`: `icedepth` where
   positive, else 1 m north and 0.5 m south. The start receipt records
-  the analysis. A restart reads no analysis. The default (`off`) is
-  unchanged.
+  the analysis. A restart reads no analysis. The prior's thickness is
+  the one `woof.ocean.seaice` starts ocean ice at.
 - Limits: the atmosphere does not yet import the ice's surface
   temperature or fluxes, so its own ice fluxes are used (B, next).
-  Frazil is refused. Multi-rank and moving-mesh restarts are refused.
+  The ocean's frazil is refused without the coupled ice. Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
   `WOOF_GLIBC239_LIBM64=1`: correctly rounded sin/cos plus the platform's
@@ -3223,6 +3250,16 @@ carries the increment, so `woof hex forecast --analysis` brings it in by IAU;
 an `mpasout` background then needs its init-form twin (`--iau-background`),
 which `woof.hex.var.initform` writes from the forecast's history frame and
 init. Zero observations give a zero increment.
+MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
+compare each observation with the background trajectory at its own time; on
+MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the
+increments to 2e-14.
+Hex 3DEnVar (`woof.hex.var.ensemble`, opt-in, Python API) takes an ensemble
+B: OOPS's localised ensemble covariance with BUMP NICAS localisation (behind
+the `bump` opt-in), which matches MPAS-JEDI's `3denvar_bumploc` ctest's J to
+4e-16 and its increments to 1e-13; or, for production, WOOF-RDA's
+`HybridEnsembleB` (Gaspari-Cohn localisation), applied through CuPy on CUDA or
+Metal in float32. On Metal the facade still does its matmul on the host.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

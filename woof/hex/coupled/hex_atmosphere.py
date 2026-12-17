@@ -34,7 +34,8 @@ hex physics route is unchanged.
   ``skintemp`` on its water cells (``xland == 2``) for the next window.
 
 Refused by name: sea ice (any ``xice > 0`` on a coupled cell, the ocean's
-frazil, ``--coupled-ocean-sea-ice``; X3 couples MPAS-Seaice), a physics step
+frazil, ``--coupled-ocean-sea-ice``) without the coupled sea ice (X3, ``--mpas-ocean-sea-ice mpas-seaice``,
+which takes the ocean's frazil when a namelist turns it on), a physics step
 that does not divide the window, several ranks, a moving-mesh restart. The ocean on a sphere at real(8) runs without the glibc opt-in in corrected
 mode (the default): its mesh fit, the reconstruction and the bulk wind stress
 take the correctly rounded sin/cos and the platform's asin, within rounding of
@@ -143,6 +144,11 @@ COUPLED_OCEAN_CONFIG = {
 }
 #: the ocean's step and barotropic step unless the namelist names them
 DEFAULT_OCEAN_STEPS = {"config_dt": "00:10:00", "config_btr_dt": "00:01:00"}
+#: with the ocean's frazil under the coupled sea ice, E3SM's namelist default where v8.4.2's Registry differs and
+#: the namelist names none: the frazil's specific heat (namelist_defaults_mpaso.xml 3.996e3; the Registry's
+#: 3985 would leave the ocean 3996/3985 of the latent heat it hands the sea ice, as heat the ocean's own
+#: bulk forcing counts at 3.996e3)
+COUPLED_FRAZIL_DEFAULTS = {"config_specific_heat_sea_water": 3.996e3}
 #: E3SM's water and air numbers the books use (shr_const_mod; HybridOcean's 'e3sm' constants)
 RHO_SW, CP_SW = 1026.0, 3.996e3
 
@@ -276,10 +282,13 @@ def mapper_from_init(ocean_init, n_atmosphere: int) -> CopyMapper:
 # ---------------------------------------------------------------------------------------------- the ocean
 
 
-def ocean_config(*, namelist=None, physics_mode: str | None = None, start_time: str | None = None) -> dict:
+def ocean_config(*, namelist=None, physics_mode: str | None = None, start_time: str | None = None,
+                 sea_ice: bool = False) -> dict:
     """The coupled ocean's v8.4.2 configuration: the Registry defaults, :data:`DEFAULT_OCEAN_STEPS`,
     ``namelist``'s settings, then :data:`COUPLED_OCEAN_CONFIG` (a namelist naming another value for one of
-    those is refused), the run's physics mode (``config_physics_mode``) and its start."""
+    those is refused), the run's physics mode (``config_physics_mode``) and its start. The ocean's frazil
+    (``config_use_frazil_ice_formation``) is refused unless ``sea_ice`` (the coupled sea ice takes it); with it,
+    :data:`COUPLED_FRAZIL_DEFAULTS` where the namelist names none."""
     from woof import quirk_corrections as qc
     from woof.hex.mpas_ocean import stream_io_v842
     if namelist is None:
@@ -300,8 +309,13 @@ def ocean_config(*, namelist=None, physics_mode: str | None = None, start_time: 
                     f"{key} = {value!r}, or drop it from the namelist")
         config[key] = value
     if config.get("config_use_frazil_ice_formation"):
-        _refuse("config_use_frazil_ice_formation", True, "frazil makes sea ice, and this mode has none (X3 couples "
-                "MPAS-Seaice)", "config_use_frazil_ice_formation = .false.")
+        if not sea_ice:
+            _refuse("config_use_frazil_ice_formation", True, "frazil makes sea ice, and this mode has none (X3 "
+                    "couples MPAS-Seaice)", f"config_use_frazil_ice_formation = .false., or --mpas-ocean-sea-ice "
+                    f"{SEA_ICE}")
+        for key, value in COUPLED_FRAZIL_DEFAULTS.items():
+            if key not in named:
+                config[key] = value
     if physics_mode is not None:
         config[qc.MODE_KEY] = str(physics_mode)
     if start_time is not None:
@@ -334,15 +348,17 @@ _ABSENT = ("seaIceEnergy icebergHeatFlux icebergFreshWaterFlux removedRiverRunof
            "landIceHeatFlux landIceInterfaceTracers").split()
 
 
-def _coupled_host_pools(host: dict) -> None:
-    """Add what E3SM's coupling reads to a v8.4.2 forward start's host pools (in place)."""
+def _coupled_host_pools(host: dict, *, frazil: bool = False) -> None:
+    """Add what E3SM's coupling reads to a v8.4.2 forward start's host pools (in place); with the ocean's frazil
+    (``frazil``), its export's ``seaIceEnergy`` (the frazil package's, which v8.4.2's forward mode never
+    writes)."""
     nc = int(host["mesh"]["nCells"])
     f, d = host.setdefault("forcing", {}), host.setdefault("diagnostics", {})
     for name, value in _INDEX_DIMS.items():
         f.setdefault(name, value)
     for name, value in _BL_DIMS.items():
         d.setdefault(name, value)
-    for name in ("iceFraction", "avgTotalFreshWaterTemperatureFlux"):
+    for name in ("iceFraction", "avgTotalFreshWaterTemperatureFlux") + (("seaIceEnergy",) if frazil else ()):
         if f.get(name) is None:
             f[name] = np.zeros(nc + 1)
     for name in _ABSENT:
@@ -358,18 +374,19 @@ def _check_start(ocean_start, atmosphere_start, what: str) -> None:
 
 
 def build_ocean(ocean_init, *, window_s: float, namelist=None, physics_mode: str | None = None,
-                start_time: str | None = None, atmosphere_start_time: str | None = None):
+                start_time: str | None = None, atmosphere_start_time: str | None = None, sea_ice: bool = False):
     """The coupled ocean (:class:`.hybrid_ocean.HybridOcean`, real(8)) from the ``ocean_init`` file.
     ``atmosphere_start_time`` (the atmosphere run's, 'YYYY-MM-DD_hh:mm:ss'): when given, the ocean's start (its
     init's ``simulationStartTime`` and the clock's ``config_start_time``) must be it, or the ocean is refused;
-    a namelist that does not name ``config_start_time`` (or no namelist) takes it."""
+    a namelist that does not name ``config_start_time`` (or no namelist) takes it. ``sea_ice``: the coupled sea
+    ice runs (the ocean's frazil is allowed, :func:`ocean_config`)."""
     from woof.hex.mpas_ocean import mesh_init_v842, stream_io_v842, vmix_v842
 
     from .hybrid_ocean import HybridOcean
     if start_time is None and atmosphere_start_time is not None and "config_start_time" not in _named_keys(namelist):
         # a namelist that does not name the ocean's start gets the atmosphere's (one that names another is refused)
         start_time = str(atmosphere_start_time).strip().replace("T", "_")
-    config = ocean_config(namelist=namelist, physics_mode=physics_mode, start_time=start_time)
+    config = ocean_config(namelist=namelist, physics_mode=physics_mode, start_time=start_time, sea_ice=sea_ice)
     if atmosphere_start_time is not None:
         _check_start(config["config_start_time"], atmosphere_start_time, "the ocean's config_start_time")
     host, geometry = stream_io_v842.read_input(ocean_init, config=config, precision="r8")
@@ -378,7 +395,7 @@ def build_ocean(ocean_init, *, window_s: float, namelist=None, physics_mode: str
                      "the ocean init's simulationStartTime")
     if not geometry.get("mesh:on_a_sphere"):
         _refuse("ocean_init", str(ocean_init), "the coupled ocean is on the atmosphere's sphere", "a spherical mesh")
-    _coupled_host_pools(host)
+    _coupled_host_pools(host, frazil=bool(config.get("config_use_frazil_ice_formation")))
     configs = {**config, **geometry, "diagnostics:simulationStartTime": host["diagnostics"]["simulationStartTime"],
                "package:thicknessFilterActive": False, vmix_v842.DEFAULT_REAL_8: True}
     pools = stream_io_v842.device_pools(host)
@@ -685,19 +702,20 @@ class MpasOceanCoupled:
             _refuse("sea_ice_dt", self.options["sea_ice_dt"], "the sea ice's step without the coupled sea ice",
                     f"sea_ice={SEA_ICE!r}")
         obs = self.options.get("sea_ice_obs")
-        if obs not in (None, "off"):
-            from .seaice_coupled import OBSERVED_CHOICES
+        if obs is not None:
+            from .seaice_coupled import NO_ANALYSIS, OBSERVED_CHOICES
             if obs not in OBSERVED_CHOICES:
-                _refuse("sea_ice_obs", obs, "the observed sea-ice start is an OSI SAF or NSIDC analysis",
-                        " or ".join(OBSERVED_CHOICES))
-            if not self.sea_ice_on:
+                _refuse("sea_ice_obs", obs, "the observed sea-ice start is the default chain, an OSI SAF or NSIDC "
+                        "analysis, or the prior start", " or ".join(OBSERVED_CHOICES))
+            if obs not in NO_ANALYSIS and not self.sea_ice_on:
                 _refuse("sea_ice_obs", obs, "an observed start for the coupled sea ice without the coupled sea ice",
                         f"sea_ice={SEA_ICE!r}")
         self.ice = None
         self.ice_receipt = None
         self.x2i_sent = None
         self.ice_thickness = None
-        #: the observed start's receipt (``options['sea_ice_obs']``; None: the atmosphere's xice, the default)
+        #: the observed start's receipt (``options['sea_ice_obs']``, unset: ``default`` in the corrected mode;
+        #: None: the prior start, the atmosphere's xice)
         self.ice_observed = None
         #: the atmosphere's Noah sea-ice inputs from the ice's last export (:func:`.seaice_coupled.ice_surface`),
         #: None until the ice starts; whether the sea-ice slot takes them (:meth:`seaice_slot`)
@@ -768,13 +786,14 @@ class MpasOceanCoupled:
             self.ocean = build_ocean(self.options["init"], window_s=self.window_s,
                                      namelist=self.options.get("namelist"),
                                      physics_mode=self.options.get("physics_mode"),
-                                     atmosphere_start_time=self.atmosphere_start_time)
+                                     atmosphere_start_time=self.atmosphere_start_time, sea_ice=self.sea_ice_on)
         if self.ocean.n_cells_solve != self.mapper.n_ocean:
             _refuse("--mpas-ocean-init", self.ocean.n_cells_solve,
                     f"the mapper maps {self.mapper.n_ocean} ocean cells", "an ocean start on the mapper's cells")
-        if self.ocean.opts.frazil_ice_active:
+        if self.ocean.opts.frazil_ice_active and not self.sea_ice_on:
             _refuse("config_use_frazil_ice_formation", True, "frazil makes sea ice, and this mode has none "
-                    "(X3 couples MPAS-Seaice)", "config_use_frazil_ice_formation = .false.")
+                    "(X3 couples MPAS-Seaice)", f"config_use_frazil_ice_formation = .false., or --mpas-ocean-sea-ice "
+                    f"{SEA_ICE}")
         if int(self.ocean.opts.ocn_cpl_dt) != int(self.window_s):
             _refuse("ocn_cpl_dt", self.ocean.opts.ocn_cpl_dt, f"the window is {self.window_s:g} s",
                     "the ocean built for the run's window")
@@ -787,10 +806,12 @@ class MpasOceanCoupled:
         if self.sea_ice_on and self.ice is None:
             from .seaice_coupled import build_inputs, build_seaice
             inputs = build_inputs(pools, self.mapper, n, thickness=self.ice_thickness)
-            obs = self.options.get("sea_ice_obs")
-            if obs not in (None, "off") and self._pending_restore is None:
-                # opt-in: the analysis's fraction where it covers a cell, into the ice's start AND the
-                # atmosphere's xice there (D3(a): the atmosphere's ice is the coupled ice's from the start)
+            from .seaice_coupled import NO_ANALYSIS, observed_choice
+            obs = observed_choice(self.options.get("sea_ice_obs"), self.options.get("physics_mode"))
+            if obs not in NO_ANALYSIS and self._pending_restore is None:
+                # the default (user decision 2026-12-17) or a named analysis: its fraction where it covers a cell,
+                # into the ice's start AND the atmosphere's xice there (D3(a): the atmosphere's ice is the coupled
+                # ice's from the start); a default start no analysis covers keeps the prior start (logged)
                 from .seaice_coupled import observed_inputs
                 inputs, covered, self.ice_observed = observed_inputs(
                     inputs, self.ocean.pools["mesh"], str(self.ocean.configs["config_start_time"]), str(obs))
@@ -800,9 +821,11 @@ class MpasOceanCoupled:
                 inputs = dataclasses.replace(inputs, fraction=np.asarray(inputs.fraction).astype(
                     np.dtype(xice.dtype)).astype(np.float64))
                 self.mapper.to_atmosphere(cp.asarray(inputs.fraction), xice, where=cp.asarray(covered))
-                _log(f"sea ice: {obs} covers {self.ice_observed['cells_covered']} of {self.ice_observed['cells']} "
-                     f"ocean cells; {self.ice_observed['iced_cells_after']} iced at the start "
-                     f"({self.ice_observed['iced_cells_before']} from the atmosphere's xice)")
+                seen = self.ice_observed
+                if seen["cells_covered"]:  # a default start no analysis covers has logged its own note
+                    _log(f"sea ice: {seen['analysis']} covers {seen['cells_covered']} of {seen['cells']} ocean cells; "
+                         f"{seen['iced_cells_after']} iced at the start ({seen['iced_cells_before']} from the "
+                         "atmosphere's xice)")
             dt_ice = self.options.get("sea_ice_dt")
             self.ice, self.ice_receipt = build_seaice(
                 self.ocean, self.options["init"], inputs, window_s=self.window_s,
@@ -814,7 +837,9 @@ class MpasOceanCoupled:
             if self.budgets:
                 # the ice's own books: v8.4.2's conservation-check member, its output each window
                 from woof.hex.mpas_seaice.conservation_check_v842 import ConservationCheck
-                self.ice.conservation = ConservationCheck(self.ice.configs)
+                # with the ocean's frazil, WOOF's frazil rows where the member has none (BL99)
+                self.ice.conservation = ConservationCheck(self.ice.configs,
+                                                          woof_frazil=self.ocean.opts.frazil_ice_active)
         self.atm = HexAtmosphere(self.mapper, ice=self.sea_ice_on)
         self.interval = build_interval(self.ocean, self.ice)
         self._start_runoff(pools, n)

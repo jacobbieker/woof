@@ -39,6 +39,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import numpy as np
 
+from woof.ingest.sea_ice_obs import NORTH_PRIOR_M, SOUTH_PRIOR_M
+
 from woof.hex.errors import ConfigurationRefusal
 
 #: the configs E3SM's cap reads that v8.4.2 lacks (as the hybrid accepts them)
@@ -56,8 +58,9 @@ COUPLED_CONFIGS = {"config_use_forcing": False, "config_use_ocean_mixed_layer": 
                    "config_use_level_meltponds": False}
 #: the named initial condition's name (receipts)
 INITIAL_CONDITION = "woof_named"
-#: default thickness (m) where the source gives none: north, south of the equator (decision D2)
-DEFAULT_THICKNESS = (1.0, 0.5)
+#: default thickness (m) where the source gives none: north, south of the equator (decision D2): the hemisphere
+#: prior :mod:`woof.ingest.sea_ice_obs` and :mod:`woof.ocean.seaice` start ocean ice at
+DEFAULT_THICKNESS = (NORTH_PRIOR_M, SOUTH_PRIOR_M)
 #: the stage the field table is the time step's (the coupled sea ice's pools)
 _STAGE = "seaice_step"
 

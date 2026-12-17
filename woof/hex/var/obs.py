@@ -63,10 +63,14 @@ class _Space:
                                   "give a linear obs operator (MPAS-JEDI uses Identity)")
         lat, lon = cfg.obs.get_f64("MetaData", "latitude"), cfg.obs.get_f64("MetaData", "longitude")
         self.interp = BarycentricInterpolator.build(geom, lat, lon, mode=mode)
+        traj = None if isinstance(state, Mapping) else state    # FGAT: a fgat.Trajectory
+        if traj is not None:
+            slot, self.interp = traj.locate(cfg.obs, self.interp)
         self.filters = ObsFilters(cfg.filters or (), self.simulated)
         self.huber = huber_options(cfg.varqc)
         names = tuple(dict.fromkeys((*self.nl.geovars, *self.lin.geovars, *sorted(self.filters.geovars()))))
-        self.geovals = get_values(geom, state, self.interp, names)
+        self.geovals = (get_values(geom, state, self.interp, names) if traj is None
+                        else traj.get_values(geom, self.interp, names, slot))
         self.qc = None
         if self.filters:
             self.qc = qc if qc is not None else QCState.initial(cfg.obs, self.simulated)
@@ -76,7 +80,8 @@ class _Space:
             self.filters.prior(data, iteration)
         self.hofx = self.nl.simulate(self.geovals, cfg.obs)
         self.lin.set_trajectory(self.geovals, cfg.obs)
-        self.lgv = LinearGetValues(geom, state, self.interp, self.lin.linear_geovars)
+        self.lgv = (LinearGetValues(geom, state, self.interp, self.lin.linear_geovars) if traj is None
+                    else traj.linear_get_values(geom, self.interp, self.lin.linear_geovars, slot))
         n = cfg.obs.n_locs
         nv = len(self.simulated)
         yo = np.stack([cfg.obs.get_f64("ObsValue", v) for v in self.simulated], axis=1).reshape(n, nv)

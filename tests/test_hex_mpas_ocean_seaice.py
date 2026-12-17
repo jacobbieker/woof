@@ -108,8 +108,9 @@ def _coupled(init, **extra):
     import cupy as cp
     from woof.hex.coupled import hex_atmosphere as ha
     ocean = ha.build_ocean(init, window_s=WINDOW_S, physics_mode="correct")
+    # the prior start unless a test names an analysis (the corrected mode's default fetches one)
     run = ha.MpasOceanCoupled({"init": str(init), "coupling_seconds": WINDOW_S, "physics_mode": "correct",
-                               "sea_ice": "mpas-seaice", **extra}, ocean=ocean)
+                               "sea_ice": "mpas-seaice", "sea_ice_obs": "prior", **extra}, ocean=ocean)
     return run, IcyAtmosphere(ocean, cp)
 
 
@@ -230,6 +231,70 @@ def test_a_restart_continues_word_for_word(cold):
     assert isinstance(ha.SEA_ICE, str)
 
 
+@pytest.fixture(scope="module")
+def supercooled(tmp_path_factory):
+    """The aquaplanet's surface below the open ocean's freezing point (-1.8 C), and a namelist with the ocean's
+    frazil on."""
+    from woof.hex.coupled import aquaplanet_ocean
+    d = tmp_path_factory.mktemp("x3frazil")
+    out = d / "supercooled.nc"
+    aquaplanet_ocean.build(_mesh(), out, t_surface=-2.4, t_bottom=0.5, salinity=34.0)
+    nml = d / "namelist.ocean"
+    nml.write_text("&frazil_ice\n config_use_frazil_ice_formation = .true.\n/\n")
+    return out, nml
+
+
+def test_frazil_from_a_supercooled_start_reaches_the_ice_and_the_books_close(supercooled):
+    """The ocean's frazil (X3): a supercooled start freezes; the ocean's books hold its heat, water and salt;
+    the export hands the sea ice what it made (Fioo_frazil, and Fioo_q its latent heat); the ice grows it
+    (BL99, where the member books no frazil: WOOF's frazil rows) and its books close."""
+    import cupy as cp
+    from woof.hex.coupled import hex_atmosphere as ha
+    from woof.hex.coupled import seq_diag_e3sm as sd
+    from woof.hex.coupled import x1_budgets
+    init, nml = supercooled
+    with pytest.raises(ha.MpasOceanRefusal, match="sea ice"):
+        ha.build_ocean(init, window_s=WINDOW_S, physics_mode="correct", namelist=nml)
+    ocean = ha.build_ocean(init, window_s=WINDOW_S, physics_mode="correct", namelist=nml, sea_ice=True)
+    assert ocean.opts.frazil_ice_active
+    with pytest.raises(ha.MpasOceanRefusal, match="frazil makes sea ice"):
+        ha.MpasOceanCoupled({"init": str(init), "coupling_seconds": WINDOW_S, "physics_mode": "correct"},
+                            ocean=ocean).step(IcyAtmosphere(ocean, cp).pools, ATM_DT)
+    run = ha.MpasOceanCoupled({"init": str(init), "namelist": str(nml), "coupling_seconds": WINDOW_S,
+                               "physics_mode": "correct", "sea_ice": "mpas-seaice", "sea_ice_obs": "prior"},
+                              ocean=ocean)
+    atm = IcyAtmosphere(ocean, cp)
+    steps = int(WINDOW_S / ATM_DT)
+    area = ocean.pools["mesh"]["areaCell"][: ocean.n_cells_solve]
+    o2x_names = ha.LISTS["o2x"]
+    latent = float(ocean.configs["config_frazil_heat_of_fusion"])
+    for w in range(WINDOWS):
+        _run(run, atm, steps)
+        book = run.books[-1]
+        assert book["gate"] in ("change", "content") and book["exchange_exact"]
+        assert run.ice.conservation.woof_frazil
+        # the ocean froze: its heat rose, its water and salt fell by what it made
+        assert book["ocean_frazil_j"] > 0.0 and book["ocean_frazil_m3"] < 0.0 and book["ocean_frazil_salt"] < 0.0
+        # the export hands the ice the frazil's mass, and its latent heat is the heat the ocean kept
+        o2x = run.interval.vector("o2x")
+        sent = sd.area_integral(o2x[:, o2x_names.index("Fioo_frazil")], area) * WINDOW_S
+        assert sent > 0.0
+        assert sd.relative_error(book["ocean_frazil_j"], latent * sent) < 1.0e-12
+        if w:
+            # the ice grows what the ocean made a window before (its import lags one window): BL99's new ice,
+            # which the member books no water or salt for; WOOF's frazil rows close its books
+            assert book["ice_frazil_mass"] > 0.0 and book["ice_frazil_salt"] > 0.0
+            member = book["ice_conservation"]["mass"]
+            assert abs(member["absoluteMassError"] + book["ice_frazil_mass"]) <= 1.0e-9 * book["ice_frazil_mass"]
+            assert (abs(book["ice_mass_rel"]) <= x1_budgets.TOLERANCE
+                    or abs(book["ice_mass_rel_content"]) <= x1_budgets.CONTENT_TOLERANCE)
+        # the energy, with what BL99 and its profile resets leave unclosed counted (the corrected mode's books),
+        # is gated as the cold start's: the deposition onto thin snow the supercooled run makes included
+        assert book["ice_energy_gate"] in ("change", "content")
+        assert abs(book["ice_energy_closed_rel_content"]) <= x1_budgets.CONTENT_TOLERANCE
+    assert run.windows == WINDOWS
+
+
 def test_the_ice_books_gate_can_fail():
     from woof.hex.coupled import x1_budgets
     report = {q: dict.fromkeys(names, 0.0) for q, names in x1_budgets.ICE_BOOK_WORDS.items()}
@@ -256,6 +321,17 @@ def test_the_ice_books_gate_can_fail():
         else:
             x1_budgets._ice_gate(book, x1_budgets.TOLERANCE, x1_budgets.CONTENT_TOLERANCE)
             assert book["ice_energy_gate"] == gate
+    # the exact mode's books with the ocean's frazil: the energy is reported, not gated; mass and salt still are
+    exact = {k: dict(v) for k, v in report.items()}
+    exact["energy"]["absoluteEnergyError"] = 1.0e-2
+    frazil = {**x1_budgets.ice_books(exact), "ocean_frazil_j": 1.0}
+    x1_budgets._ice_gate(frazil, x1_budgets.TOLERANCE, x1_budgets.CONTENT_TOLERANCE)
+    assert frazil["ice_energy_gate"] == "reported"
+    bad = {k: dict(v) for k, v in report.items()}
+    bad["mass"][x1_budgets.ICE_BOOK_WORDS["mass"][3]] = 1.0e-3
+    with pytest.raises(AssertionError, match="sea ice's mass"):
+        x1_budgets._ice_gate({**x1_budgets.ice_books(bad), "ocean_frazil_j": 1.0}, x1_budgets.TOLERANCE,
+                             x1_budgets.CONTENT_TOLERANCE)
 
 
 def test_an_unknown_sea_ice_is_refused():
@@ -317,6 +393,62 @@ def test_the_observed_start_reaches_the_ice_and_the_atmosphere(cold, monkeypatch
     assert abs(book["ice_mass_rel"]) <= x1_budgets.TOLERANCE and abs(book["ice_salt_rel"]) <= x1_budgets.TOLERANCE
 
 
+def test_the_default_start_takes_the_chain_and_falls_back_to_the_prior(capsys):
+    """--mpas-ocean-sea-ice-obs unset (user decision 2026-12-17): ``default`` in the corrected mode, ``prior`` in
+    the exact mode; ``default`` takes OSI SAF, then NSIDC where OSI SAF covers nothing, and a start neither covers
+    keeps the prior start (inputs untouched) with a logged note."""
+    import cupy as cp
+
+    from woof.hex.coupled import seaice_start
+    from woof.hex.coupled.seaice_coupled import observed_choice, observed_inputs
+    from woof.ingest import sea_ice_obs as sio
+    assert observed_choice(None) == observed_choice(None, "correct") == "default"
+    assert observed_choice(None, "exact") == "prior" and observed_choice("nsidc", "exact") == "nsidc"
+    assert seaice_start.DEFAULT_THICKNESS == (sio.NORTH_PRIOR_M, sio.SOUTH_PRIOR_M) == (1.0, 0.5)
+    lat = np.array([80.0, 60.0, -70.0, 10.0])
+    mesh = {"latCell": cp.asarray(np.radians(lat)), "lonCell": cp.zeros(4),
+            "areaCell": cp.full(4, 1.0e10)}
+    inputs = seaice_start.SeaIceStartInputs(fraction=np.array([0.9, 0.0, 0.9, 0.0]), air_temperature=np.zeros(4),
+                                            thickness=seaice_start.ThicknessSource(given=np.zeros(4)))
+
+    def observe_with(covering):
+        calls = []
+
+        def observe(when, la, lo, *, cell_width_m, source, source_thickness_m=None, **_):
+            calls.append(source)
+            frac = np.where(la >= 0.0, 0.5, np.nan) if source in covering else np.full(la.shape, np.nan)
+            thickness, code = sio.thickness_ladder(la, source_thickness_m)
+            return sio.SeaIceStart(fraction=frac, thickness_m=thickness, thickness_source=code,
+                                   receipt={"analysis": source})
+        return observe, calls
+
+    observe, calls = observe_with({"nsidc"})
+    got, covered, receipt = observed_inputs(inputs, mesh, "2026-01-01_00:00:00", "default", observe=observe)
+    assert calls == list(sio.DEFAULT_CHAIN) == ["osisaf", "nsidc"]
+    assert receipt["analysis"] == "nsidc" and receipt["by_default"]
+    assert [r["analysis"] for r in receipt["fell_back_from"]] == ["osisaf"]
+    np.testing.assert_array_equal(covered, lat >= 0.0)
+    np.testing.assert_array_equal(got.fraction, [0.5, 0.5, 0.9, 0.5])
+    observe, calls = observe_with({"osisaf", "nsidc"})
+    assert observed_inputs(inputs, mesh, "2026-01-01_00:00:00", "default", observe=observe)[2]["analysis"] \
+        == "osisaf" and calls == ["osisaf"]
+    observe, calls = observe_with(set())
+    got, covered, receipt = observed_inputs(inputs, mesh, "2026-01-01_00:00:00", "default", observe=observe)
+    assert got is inputs and not covered.any() and calls == ["osisaf", "nsidc"]
+    assert receipt["analysis"].startswith("none (default)") and receipt["cells_covered"] == 0
+    assert receipt["iced_cells_after"] == receipt["iced_cells_before"] == 2
+    assert "--mpas-ocean-sea-ice-obs prior" in capsys.readouterr().err
+    # no ocean cell where ice can be: nothing is fetched
+    observe, calls = observe_with({"osisaf"})
+    tropics = {**mesh, "latCell": cp.asarray(np.radians(np.array([10.0, -20.0, 0.0, 30.0])))}
+    receipt = observed_inputs(inputs, tropics, "2026-01-01_00:00:00", "default", observe=observe)[2]
+    assert calls == [] and receipt["analysis"].startswith("none (default)")
+    # a named analysis is that analysis only, covered or not
+    observe, calls = observe_with(set())
+    assert observed_inputs(inputs, mesh, "2026-01-01_00:00:00", "osisaf", observe=observe)[2]["analysis"] == "osisaf"
+    assert calls == ["osisaf"]
+
+
 def test_the_merge_recomputed_is_the_kernel():
     """expected_exchange against the merge kernel on random vectors and fractions (word for word)."""
     import cupy as cp
@@ -376,6 +508,10 @@ def test_the_door_environment():
         assert ha.options()["sea_ice_obs"] == "osisaf"
     with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "mpas_ocean_sea_ice_obs": "off"})):
         assert ha.options()["sea_ice_obs"] is None
+    for given, want in ((None, None), ("off", "prior"), ("prior", "prior"), ("default", "default")):
+        with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "mpas_ocean_sea_ice": "mpas-seaice",
+                                                                  "mpas_ocean_sea_ice_obs": given})):
+            assert ha.options().get("sea_ice_obs") == want
     with pytest.raises(ValueError, match="sea-ice-obs requires"):
         with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "mpas_ocean_sea_ice_obs": "nsidc"})):
             pass

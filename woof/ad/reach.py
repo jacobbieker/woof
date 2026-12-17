@@ -153,6 +153,29 @@ def synthetic_inputs(dk: DerivativeKernels, kernel: str, seed: int = 7, lo: floa
     return values, scalars
 
 
+def _with_device_callees(code: str, body: str) -> str:
+    """``body`` plus the bodies of the ``__device__`` functions of ``code`` it calls, transitively: a kernel
+    whose index arithmetic lives in a helper still has that index space."""
+    import re
+    defs = {}
+    for m in re.finditer(r"__device__[^;{(]*?\b(\w+)\s*\(", code):
+        defs.setdefault(m.group(1), m.start())
+    seen, todo, out = set(), [body], [body]
+    while todo:
+        text = todo.pop()
+        for name in re.findall(r"\b(\w+)\s*(?:<[^;(){}]*>)?\s*\(", text):
+            if name in defs and name not in seen:
+                seen.add(name)
+                k = defs[name]
+                nxt = code.find("__device__", k + 10)
+                nxt2 = code.find('extern "C" __global__', k + 10)
+                ends = [e for e in (nxt, nxt2) if e > 0]
+                fn = code[k:min(ends)] if ends else code[k:]
+                out.append(fn)
+                todo.append(fn)
+    return "\n".join(out)
+
+
 def launch_shape(dk: DerivativeKernels, kernel: str):
     """A launch with no two threads on the same indices: only the dimensions the
     kernel's own body reads are larger than one."""
@@ -161,6 +184,7 @@ def launch_shape(dk: DerivativeKernels, kernel: str):
     body = code[i:]
     j = body.find('extern "C" __global__', 10)
     body = body[:j] if j > 0 else body
+    body = _with_device_callees(code, body)
     uses = lambda s: s in body  # noqa: E731
     return ((2 if uses("blockIdx.x") else 1, 8 if uses("blockIdx.y") else 1, 4 if uses("blockIdx.z") else 1),
             (16 if uses("threadIdx.x") else 1, 4 if uses("threadIdx.y") else 1, 2 if uses("threadIdx.z") else 1))
@@ -209,6 +233,15 @@ def check(module: str, kernel: str, *, seed: int = 7, values=None, scalars=None,
         peak = rec_checks.get("tape_peak_nodes") or 0
         while max_nodes < 2 * peak:
             max_nodes *= 2
+    # A kernel with active double arrays (rrtmgp_append_profile_fp64) has no float32 derivative kernels (they would
+    # round its doubles: DerivativeKernels refuses them), so its float32 checks run on the float64 kernels: G1
+    # against the engine's own words widened to double, G4 at float64, and no float32 dot test.
+    only64 = any(a["role"] in ("in", "out", "inout") and a["type"] == "double" for a in d64.args(kernel))
+    if only64:
+        d32 = d64
+        floats = {a["name"] for a in d64.args(kernel) if a["role"] in ("in", "inout") and a["type"] == "float"}
+        values = {n: cp.asarray(cp.asarray(v, cp.float32), cp.float64) if n in floats else v
+                  for n, v in values.items()}   # its float inputs as the engine holds them
     rng = np.random.default_rng(seed + 1)
     ins, outs = d64.active_inputs(kernel), d64.active_outputs(kernel)
     passive = [a["name"] for a in d64.args(kernel) if a["role"] == "passive_ptr"]
@@ -238,7 +271,7 @@ def check(module: str, kernel: str, *, seed: int = 7, values=None, scalars=None,
     rec = {"kernel": f"{module}:{kernel}", "grid": list(grid), "block": list(block),
            "tape_peak_nodes": info["peak_nodes"],
            "G2": {"float64": gates.dot_test(_dot(dy64, w), _dot(dx, g64), "float64"),
-                  "float32": gates.dot_test(_dot(dy32, w), _dot(dx, g32), "float32")}}
+                  "float32": None if only64 else gates.dot_test(_dot(dy32, w), _dot(dx, g32), "float32")}}
     # G1: the float32 tangent-linear kernel's primal against the engine's own kernel
     from woof.core.kernels import get_kernel
     y32, _ = d32.tangent(kernel, grid, block, fresh(), {}, scalars)
@@ -246,13 +279,14 @@ def check(module: str, kernel: str, *, seed: int = 7, values=None, scalars=None,
     v = fresh()
     for a in d32.args(kernel):
         n, r = a["name"], a["role"]
+        ft = cp.float64 if a["type"] == "double" else cp.float32   # the engine's own array type
         if r == "in":
-            eng_args.append(cp.ascontiguousarray(cp.asarray(v[n], cp.float32)))
+            eng_args.append(cp.ascontiguousarray(cp.asarray(v[n], ft)))
         elif r == "out":
-            eng_out[n] = cp.zeros(np.shape(v[n]), cp.float32)
+            eng_out[n] = cp.zeros(np.shape(v[n]), ft)
             eng_args.append(eng_out[n])
         elif r in ("inout", "accum"):
-            eng_out[n] = cp.asarray(v[n], cp.float32).copy()
+            eng_out[n] = cp.asarray(v[n], ft).copy()
             eng_args.append(eng_out[n])
         elif r == "workspace":
             eng_args.append(cp.zeros(int(np.size(v[n])), cp.float32))
@@ -261,12 +295,12 @@ def check(module: str, kernel: str, *, seed: int = 7, values=None, scalars=None,
         else:
             eng_args.append(d32._scalar(a, scalars[n]))
     get_kernel(module, kernel)(tuple(grid), tuple(block), tuple(eng_args))
-    g1 = [gates.forward_identity(eng_out[n], y32[n]) for n in outs]
+    g1 = [gates.forward_identity(cp.asarray(eng_out[n], y32[n].dtype) if only64 else eng_out[n], y32[n]) for n in outs]
     rec["G1"] = {"words_differing": sum(x["words_differing"] for x in g1),
                  "max_relative": max(x["max_relative"] for x in g1), "holds": all(x["holds"] for x in g1)}
     num = sum(float(cp.sum((cp.asarray(dy32[k], cp.float64) - dy64[k]) ** 2)) for k in dy64)
     den = sum(float(cp.sum(cp.asarray(dy64[k]) ** 2)) for k in dy64)
-    rec["tie_float32_float64"] = (num / den) ** 0.5 if den > 0 else None
+    rec["tie_float32_float64"] = (num / den) ** 0.5 if den > 0 and not only64 else None
     # G3: J(x + e dx) from the float64 tangent-linear kernel's own primal: the same source in double.
     sizes = gates.DEFAULT_SIZES
     j0 = _dot(y0, w)
@@ -329,7 +363,7 @@ def summary_lines(receipt: dict) -> list[str]:
     for c in receipt["cases"]:
         out.append(f"  {c['family']:<22} {c['kernel']:<48} G1 {c['G1']['max_relative']:.1e}  "
                    f"dot f64 {c['G2']['float64']['relative']:.1e}  "
-                   f"f32 {c['G2']['float32']['relative']:.1e}  G3 {c['G3']['outcome']:<12} "
+                   f"f32 {'n/a' if c['G2']['float32'] is None else format(c['G2']['float32']['relative'], '.1e')}  G3 {c['G3']['outcome']:<12} "
                    f"G4 {'holds' if c['G4']['holds'] else 'FAILS'}  proven on {', '.join(c.get('proven_on') or []) or 'none'}")
     out.append(("PASS" if receipt["passed"] else "FAIL") + f" in {receipt['seconds']} s")
     if receipt.get("unproven"):

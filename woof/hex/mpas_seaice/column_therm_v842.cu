@@ -978,6 +978,15 @@ __device__ int thermo_vertical(const vt_params &p, double *aicen, double *vicen,
         *fsurfn = 0.0;
         *fcondtopn = 0.0;
     }
+    // WOOF (read only): the category's energy as it came in, before init_vertical_profile resets a snow
+    // layer thinner than hs_min (or above 0 C) to -rhos*Lfresh and an ice layer above 0 C to -rhoi*Lfresh:
+    // those resets change the energy before einit is taken, so BL99's check cannot see them
+    double ecame = 0.0;
+    {
+        const double hs_in = D(D(*vsnon, *aicen), (double)nslyr), hi_in = D(D(*vicen, *aicen), (double)nilyr);
+        for (int k = 0; k < nslyr; ++k) ecame = A(ecame, M(hs_in, zqsn[k]));
+        for (int k = 0; k < nilyr; ++k) ecame = A(ecame, M(hi_in, zqin[k]));
+    }
     int status = init_vertical_profile(p, *aicen, *vicen, *vsnon, &hin, &hilyr, &hsn, &hslyr, zqin, zTin, zqsn,
                                        zTsn, zSin, &einit);
     if (status) return status;
@@ -996,9 +1005,10 @@ __device__ int thermo_vertical(const vt_params &p, double *aicen, double *vicen,
     // conservation_check_vthermo
     double einp = M(S(S(S(A(S(*fsurfn, *flatn), *fswint), *fhocnn), M(fsnow, lfresh())), fadvocn), dt);
     // WOOF (read only, the model's words are untouched): the energy the step leaves unclosed (J/m2 of the
-    // category's ice), efinal - einit - einp: within BL99's iteration tolerance, not rounding
-    *eunclosed = S(S(efinal, einit), einp);
-    double ferr = D(fabs(*eunclosed), dt);
+    // category's ice), efinal - ecame - einp: BL99's residual efinal - einit - einp (within its iteration
+    // tolerance, not rounding) plus the profile resets einit - ecame
+    *eunclosed = S(S(efinal, ecame), einp);
+    double ferr = D(fabs(S(S(efinal, einit), einp)), dt);
     if (ferr > FERRMAX) return VT_CONSERVATION;
     double dhi = S(hin, worki);
     double dhs = S(S(hsn, works), hsn_new);
