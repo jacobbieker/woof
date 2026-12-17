@@ -315,10 +315,11 @@ FUSED_NZ_MAX = 64
 def _fused_launch(xp, K, C, dtype):
     """(kernel getter, grid, block) of kernels/ducu.cu for ``K`` levels and
     ``C`` columns: a block holds DUCU_CPB columns' origins (about 128
-    threads, the origin-by-level sums under 48 KiB of shared memory)."""
+    threads; the origin-by-level sums and the 11 per-level quantities under
+    48 KiB of shared memory)."""
     from .acoustic import _kernel
     size = np.dtype(dtype).itemsize
-    cpb = max(1, min(128 // K, 49152 // (K * K * size)))
+    cpb = max(1, min(128 // K, 49152 // ((K * K + 11 * K) * size)))
     defines = (("DUCU_NZ", K), ("DUCU_CPB", cpb))
     grid = ((C + cpb - 1) // cpb,)
     return (lambda name: _kernel("ducu", name, dtype, defines)), grid, (K, cpb)

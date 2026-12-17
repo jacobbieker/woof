@@ -108,7 +108,11 @@ struct Col {
     const wreal* fd[NIN];
     int C;
     int c;
+    wreal* ls;      // the column's per-level quantities (shared, LS_* x NZ)
 };
+
+// slots of the shared per-level store: values, then tangents, then es
+enum { LS_QV = 0, LS_QS, LS_H, LS_HS, LS_X, LS_D, LS_ES = 2 * LS_D, LS_N };
 
 static __device__ __forceinline__ wreal bv(const Col& q, int n, int k)
 {
@@ -134,18 +138,57 @@ struct Lev { Dl qv, qs, h, hs, x; };
 
 // DUCU1D's first loop at level k (ducu._levels)
 template <bool TL>
-static __device__ Lev level(const Col& q, const Prm& P, int k)
+static __device__ Lev level(const Col& q, const Prm& P, int k, wreal& esv)
 {
     Lev L;
     L.qv = qvf<TL>(q, k);
     const Dl t = ldv<TL>(q, I_T, k), z = ldv<TL>(q, I_Z, k), p = ldv<TL>(q, I_P, k);
     const Dl arg1 = P.svp2 * (t - P.svpt0) / (t - P.svp3);
     const Dl es = P.es0 * dexp(arg1);
+    esv = es.v;
     L.qs = P.ep2 * es / (p - es);
     L.h = P.cp * t + P.g * z + P.xlv * L.qv;
     L.hs = P.cp * t + P.g * z + P.xlv * L.qs;
     L.x = P.xlv2 * L.qs / (P.cprv * t * t);
     return L;
+}
+
+// Every thread of the block stores its level's quantities (thread ki
+// computes level ki), so each exp is taken once per column.
+template <bool TL>
+static __device__ void fill_levels(const Col& q, const Prm& P)
+{
+    const int k = threadIdx.x;
+    wreal es;
+    const Lev L = level<TL>(q, P, k, es);
+    q.ls[LS_QV * NZ + k] = L.qv.v;
+    q.ls[LS_QS * NZ + k] = L.qs.v;
+    q.ls[LS_H * NZ + k] = L.h.v;
+    q.ls[LS_HS * NZ + k] = L.hs.v;
+    q.ls[LS_X * NZ + k] = L.x.v;
+    if (TL) {
+        q.ls[(LS_D + LS_QV) * NZ + k] = L.qv.d;
+        q.ls[(LS_D + LS_QS) * NZ + k] = L.qs.d;
+        q.ls[(LS_D + LS_H) * NZ + k] = L.h.d;
+        q.ls[(LS_D + LS_HS) * NZ + k] = L.hs.d;
+        q.ls[(LS_D + LS_X) * NZ + k] = L.x.d;
+    }
+    q.ls[LS_ES * NZ + k] = es;
+    __syncthreads();
+}
+
+template <bool TL>
+static __device__ __forceinline__ Lev lev(const Col& q, int k)
+{
+#define LSV(s) dl(q.ls[(s) * NZ + k], TL ? q.ls[(LS_D + (s)) * NZ + k] : (wreal)0)
+    Lev L;
+    L.qv = LSV(LS_QV);
+    L.qs = LSV(LS_QS);
+    L.h = LSV(LS_H);
+    L.hs = LSV(LS_HS);
+    L.x = LSV(LS_X);
+    return L;
+#undef LSV
 }
 
 // The lift of origin ki: the condensate cond[k] (its tangent condd[k] when
@@ -161,7 +204,7 @@ static __device__ bool lift(const Col& q, const Prm& P, int ki, Dl& mp, Lev& L0,
         qm[k] = 0;
         if (TL) condd[k] = 0;
     }
-    L0 = level<TL>(q, P, ki);
+    L0 = lev<TL>(q, ki);
     mp = (wreal)ALPHA * ldv<TL>(q, I_RHO, ki) * ldv<TL>(q, I_DZ, ki);
     const wreal t0 = bv(q, I_T, ki), z0 = bv(q, I_Z, ki), qv0 = L0.qv.v;
     Dl qp = L0.qv;
@@ -182,7 +225,7 @@ static __device__ bool lift(const Col& q, const Prm& P, int ki, Dl& mp, Lev& L0,
             zb = zk - (wreal)0.5 * dzk;
         }
         isat = isat || !unsat;
-        const Lev L = level<TL>(q, P, k);
+        const Lev L = lev<TL>(q, k);
         const Dl dh = L0.h - L.hs;
         const Dl onex = (wreal)1.0 + L.x;
         const wreal dts = dh.v / P.cp / onex.v;
@@ -229,7 +272,7 @@ static __device__ void parcel(const Col& q, const Prm& P, int ki, wreal* cv_th, 
     unsigned long long satm;
     if (!lift<TL>(q, P, ki, mp, L0, kt, kb, satm, cond, condd, qm)) return;
     // the cloud top's heating and moistening
-    const Lev Lt = level<TL>(q, P, kt);
+    const Lev Lt = lev<TL>(q, kt);
     const Dl tht = ldv<TL>(q, I_TH, kt), tt = ldv<TL>(q, I_T, kt);
     {
         const Dl dh = L0.h - Lt.hs;
@@ -266,7 +309,7 @@ static __device__ void parcel(const Col& q, const Prm& P, int ki, wreal* cv_th, 
         const Dl dzk = ldv<TL>(q, I_DZ, k);
         Dl ev = dl(0, 0);
         if (k < kb) {
-            const Lev Lk = level<TL>(q, P, k);
+            const Lev Lk = lev<TL>(q, k);
             ev = dzk * rrkp / (wreal)VFALL * (wreal)EPS * (Lk.qs - Lk.qv);
         }
         if (!(rrk.v > ev.v)) ev = rrk;
@@ -302,6 +345,7 @@ static __device__ __forceinline__ void reduce_store(wreal* sh, const wreal* row,
 
 #define COL_SETUP                                                              \
     __shared__ wreal shm[DUCU_CPB][NZ * NZ];                                   \
+    __shared__ wreal lsm[DUCU_CPB][LS_N * NZ];                                 \
     const int ki = threadIdx.x;                                                \
     const int c = blockIdx.x * DUCU_CPB + threadIdx.y;                         \
     const bool live = c < C;                                                   \
@@ -310,7 +354,8 @@ static __device__ __forceinline__ void reduce_store(wreal* sh, const wreal* row,
     q.f[I_TH] = th; q.f[I_T] = t; q.f[I_QV] = qv; q.f[I_P] = p;                \
     q.f[I_RHO] = rho; q.f[I_Z] = z; q.f[I_DZ] = dz;                            \
     q.C = C;                                                                   \
-    q.c = live ? c : 0
+    q.c = live ? c : 0;                                                        \
+    q.ls = lsm[threadIdx.y]
 
 #define BASE_ARGS const wreal* __restrict__ th, const wreal* __restrict__ t,   \
     const wreal* __restrict__ qv, const wreal* __restrict__ p,                 \
@@ -323,6 +368,7 @@ extern "C" __global__ void ducu_base(BASE_ARGS, wreal* __restrict__ rth,
     PRM_MAKE;
     COL_SETUP;
     for (int n = 0; n < NIN; ++n) q.fd[n] = 0;
+    fill_levels<false>(q, P);
     wreal cv_th[NZ], cv_qv[NZ], cond[NZ], qm[NZ];
     if (live) {
         parcel<false>(q, P, ki, cv_th, cv_qv, 0, 0, cond, 0, qm);
@@ -344,6 +390,7 @@ extern "C" __global__ void ducu_tl(BASE_ARGS, const wreal* __restrict__ th_d,
     COL_SETUP;
     q.fd[I_TH] = th_d; q.fd[I_T] = t_d; q.fd[I_QV] = qv_d; q.fd[I_P] = p_d;
     q.fd[I_RHO] = rho_d; q.fd[I_Z] = z_d; q.fd[I_DZ] = dz_d;
+    fill_levels<true>(q, P);
     wreal cv_th[NZ], cv_qv[NZ], cd_th[NZ], cd_qv[NZ], cond[NZ], condd[NZ], qm[NZ];
     if (live) {
         parcel<true>(q, P, ki, cv_th, cv_qv, cd_th, cd_qv, cond, condd, qm);
@@ -368,6 +415,7 @@ extern "C" __global__ void ducu_ad(BASE_ARGS, const wreal* __restrict__ g_th,
     PRM_MAKE;
     COL_SETUP;
     for (int n = 0; n < NIN; ++n) q.fd[n] = 0;
+    fill_levels<false>(q, P);
     // per-level adjoints: th, t, qv (floored), qs, hs, x, rho, dz8w
     wreal Ath[NZ], At[NZ], Aqv[NZ], Aqs[NZ], Ahs[NZ], Ax[NZ], Arho[NZ], Adz[NZ];
     wreal cond[NZ], qm[NZ], rrs[NZ];
@@ -382,7 +430,7 @@ extern "C" __global__ void ducu_ad(BASE_ARGS, const wreal* __restrict__ g_th,
     if (trig) {
         const wreal mp = mpl.v;
         const size_t C_ = (size_t)C;
-        const Lev Lt = level<false>(q, P, kt);
+        const Lev Lt = lev<false>(q, kt);
         const wreal tht = bv(q, I_TH, kt), tt = bv(q, I_T, kt);
         const wreal fac = tht / tt;
         // the rain's base, kt down to 0: rrkp entering each level, the caps
@@ -394,7 +442,7 @@ extern "C" __global__ void ducu_ad(BASE_ARGS, const wreal* __restrict__ g_th,
                 const wreal rrk = rrkp + cond[k];
                 wreal ev = 0;
                 if (k < kb) {
-                    const Lev Lk = level<false>(q, P, k);
+                    const Lev Lk = lev<false>(q, k);
                     ev = bv(q, I_DZ, k) * rrkp / (wreal)VFALL * (wreal)EPS * (Lk.qs.v - Lk.qv.v);
                 }
                 if (!(rrk > ev)) {
@@ -413,7 +461,7 @@ extern "C" __global__ void ducu_ad(BASE_ARGS, const wreal* __restrict__ g_th,
             const bool below = k < kb, cap = (capm >> k) & 1ull;
             wreal dq = 0, ev0 = 0;
             if (below && !cap) {
-                const Lev Lk = level<false>(q, P, k);
+                const Lev Lk = lev<false>(q, k);
                 dq = Lk.qs.v - Lk.qv.v;
                 ev0 = dzk * rp / (wreal)VFALL * (wreal)EPS * dq;
             }
@@ -486,7 +534,7 @@ extern "C" __global__ void ducu_ad(BASE_ARGS, const wreal* __restrict__ g_th,
         wreal aqp = 0;
         for (int k = NZ - 1; k > ki; --k) {
             if (!((satm >> k) & 1ull)) continue;
-            const Lev L = level<false>(q, P, k);
+            const Lev L = lev<false>(q, k);
             const wreal dh = L0.h.v - L.hs.v, xk = L.x.v, onex = (wreal)1.0 + xk;
             const wreal ac = cond[k];
             amp += ac * qm[k];
@@ -505,10 +553,9 @@ extern "C" __global__ void ducu_ad(BASE_ARGS, const wreal* __restrict__ g_th,
         // adjoint, Ahs z's, Aqv the unfloored qv's
         for (int k = 0; k < NZ; ++k) {
             const wreal tk = bv(q, I_T, k), pk = bv(q, I_P, k);
-            const wreal arg1 = P.svp2 * (tk - P.svpt0) / (tk - P.svp3);
-            const wreal es = P.es0 * exp(arg1);
+            const wreal es = q.ls[LS_ES * NZ + k];
             const wreal pme = pk - es;
-            const wreal xk = P.xlv2 * (P.ep2 * es / pme) / (P.cprv * tk * tk);
+            const wreal xk = q.ls[LS_X * NZ + k];
             const wreal ahk = k == ki ? Ah : (wreal)0;
             const wreal hh = ahk + Ahs[k];
             wreal atk = At[k] + P.cp * hh;
