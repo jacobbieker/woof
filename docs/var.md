@@ -1223,7 +1223,7 @@ returned.
 
 | `--tier` | arithmetic | where |
 |---|---|---|
-| `auto` (default) | `oracle` on a CUDA device, `reference` otherwise | CUDA, else CPU |
+| `auto` (default) | `oracle` on a CUDA device or Metal, `reference` otherwise | CUDA or Metal, else CPU |
 | `reference` | NumPy binary64 | CPU |
 | `oracle` | binary64, WRFDA's serial dot product | CUDA or Metal |
 | `production` | binary32, fixed-tree dot product | CUDA or Metal |
@@ -1236,8 +1236,10 @@ case, on CUDA and Metal). It picks the oracle tier on a CUDA device and on Metal
 minimisation takes 3-4 s against the reference's 6.1 s), and keeps the
 reference tier, printing one line naming the reason (`var: --tier auto:
 reference (...)`), for 4D-Var (its observation term has no device tier),
-for a hybrid or 4DEnVar run on Metal (not measured faster there), with
-the host backend and without a CUDA device. The bundle's recipe records the tier that ran. The oracle tier's analysis
+with the host backend and without a CUDA device. A hybrid or 4DEnVar run
+on Metal takes the oracle tier too: on the tutorial hybrid (10 members) it
+takes 13.1 s against the reference's 68.3 s with the same analysis words,
+and the radiance 4DEnVar 37 s against 199 s. The bundle's recipe records the tier that ran. The oracle tier's analysis
 increment is the device `U` of the solution (the reference `U`'s words,
 `test_oracle_analysis_increment_is_xa_from_cv`); the production tier and
 the hybrid take it from the host transforms.
