@@ -787,9 +787,13 @@ extern "C" __global__ void ocn_ab2_init_cold_e3sm(
 // s-step BiCGStab ('sbicg') on vectors 1..nPrecVec (the owned cells); the
 // SIcst scalars live in cst (SI_* below), updated by one thread, so the
 // iteration's algebra and its x**2.0 (glibc's pow) run on the device. The
-// reductions are one thread's sum in the oracle's order: a serial sum over
-// 1..nCellsOwned (the one-rank MPI_Allreduce), or with partition match
-// mpas_global_sum_nfld's Knuth double-double accumulation (its high word).
+// reductions are, in exact mode, one thread's sum in the oracle's order: a
+// serial sum over 1..nCellsOwned (the one-rank MPI_Allreduce), or with
+// partition match mpas_global_sum_nfld's Knuth double-double accumulation
+// (its high word). In fast/corrected mode (user decision 2026-12-17) they are
+// parallel block sums (ocn_si_dot_par_e3sm) and the loop test runs on the
+// device (si_running), so the host reads the residual only every few
+// iterations; an iteration after convergence changes nothing.
 #define SI_ALPHA0 0
 #define SI_ALPHA1 1
 #define SI_BETA0 2
@@ -801,6 +805,12 @@ extern "C" __global__ void ocn_ab2_init_cold_e3sm(
 #define SI_RHO1 8
 #define SI_RESID 9
 #define SI_G 10  // the reduction's results, SI_G + field
+// the parallel route's convergence state (fast/corrected mode): the solve's
+// tolerance, its iteration count, and whether this iteration ran (its tail
+// reads it; the scalar kernel sets it)
+#define SI_TOL 20
+#define SI_ITER 21
+#define SI_ACTIVE 22
 
 // ocn_time_integration_si_init's scalars, one thread: out = [area_mean,
 // mean_num_cells, tolerance_outer, tolerance_inner, dt_si, R1_alpha1s_g_dts,
@@ -1127,9 +1137,8 @@ extern "C" __global__ void ocn_si_dot_e3sm(rk *out, const rk *a, const rk *b, in
 // the solvers' scalar algebra, one thread: step 0 the 'sbicg' start, 1 the
 // 'scg' start, 2 an 'scg' iteration, 3 an 'sbicg' iteration, 4 resid's start
 // (tolerance + 100)**2
-extern "C" __global__ void ocn_si_scalars_e3sm(rk *cst, int step, rk tolerance)
+__device__ void si_scalars(rk *cst, int step, rk tolerance)
 {
-    if (e3_thread() != 0) return;
     const rk *g = cst + SI_G;
     if (step == 0) {
         cst[SI_RHO0] = g[0];
@@ -1172,16 +1181,116 @@ extern "C" __global__ void ocn_si_scalars_e3sm(rk *cst, int step, rk tolerance)
         cst[SI_RHO0] = rho1;
     } else {
         cst[SI_RESID] = glibc_pow(A(tolerance, 100.0), 2.0);
+        cst[SI_TOL] = tolerance;
+        cst[SI_ITER] = 0.0;
+        cst[SI_ACTIVE] = 1.0;
+    }
+}
+
+extern "C" __global__ void ocn_si_scalars_e3sm(rk *cst, int step, rk tolerance)
+{
+    if (e3_thread() != 0) return;
+    si_scalars(cst, step, tolerance);
+}
+
+// the parallel route's loop test, the serial driver's: sqrt(resid) > tolerance
+// (a negative resid's NaN ends the loop, as Fortran's dsqrt does)
+__device__ __forceinline__ bool si_running(const rk *cst)
+{
+    return __dsqrt_rn(cst[SI_RESID]) > cst[SI_TOL];
+}
+
+// ---- the parallel reductions (fast/corrected mode; exact mode keeps the
+// serial sums above). Up to SI_NPAIR sums of a*b over 0..n-1 at once: pass 1,
+// gridDim.x blocks of SI_TPB threads, each thread a running sum over a grid
+// stride and each block a halving tree into part[pair * gridDim.x + block];
+// pass 2 (ocn_si_fold_scalars_e3sm), one block folding the block sums the same
+// way into cst[SI_G + pair] and then the scalar algebra. The order is fixed by
+// the launch shape: the same words on every run, but not the serial sum's.
+#define SI_TPB 256
+#define SI_NPAIR 9
+
+__device__ __forceinline__ const rk *si_pick(int p, const rk *x0, const rk *x1, const rk *x2, const rk *x3,
+                                             const rk *x4, const rk *x5, const rk *x6, const rk *x7, const rk *x8)
+{
+    switch (p) {
+    case 0: return x0;
+    case 1: return x1;
+    case 2: return x2;
+    case 3: return x3;
+    case 4: return x4;
+    case 5: return x5;
+    case 6: return x6;
+    case 7: return x7;
+    default: return x8;
+    }
+}
+
+extern "C" __global__ void ocn_si_dot_par_e3sm(
+    rk *part, const rk *a0, const rk *b0, const rk *a1, const rk *b1, const rk *a2, const rk *b2, const rk *a3,
+    const rk *b3, const rk *a4, const rk *b4, const rk *a5, const rk *b5, const rk *a6, const rk *b6, const rk *a7,
+    const rk *b7, const rk *a8, const rk *b8, int npairs, int n)
+{
+    __shared__ rk sh[SI_NPAIR * SI_TPB];
+    const int t = threadIdx.x;
+    const int stride = gridDim.x * blockDim.x;
+    for (int p = 0; p < npairs; ++p) {
+        const rk *a = si_pick(p, a0, a1, a2, a3, a4, a5, a6, a7, a8);
+        const rk *b = si_pick(p, b0, b1, b2, b3, b4, b5, b6, b7, b8);
+        rk acc = 0.0;
+        for (int i = blockIdx.x * blockDim.x + t; i < n; i += stride) acc = A(acc, M(a[i], b[i]));
+        sh[p * SI_TPB + t] = acc;
+    }
+    __syncthreads();
+    for (int h = SI_TPB / 2; h > 0; h >>= 1) {
+        if (t < h)
+            for (int p = 0; p < npairs; ++p) sh[p * SI_TPB + t] = A(sh[p * SI_TPB + t], sh[p * SI_TPB + t + h]);
+        __syncthreads();
+    }
+    if (t < npairs) part[t * gridDim.x + blockIdx.x] = sh[t * SI_TPB];
+}
+
+// pass 2 and the scalar algebra, one block of SI_TPB threads. gated (the
+// parallel solve's iterations): nothing once the loop test fails (SI_ACTIVE 0
+// tells the iteration's tail), else SI_ACTIVE 1 and the iteration counted
+extern "C" __global__ void ocn_si_fold_scalars_e3sm(
+    rk *cst, const rk *part, int npairs, int nblocks, int step, rk tolerance, int gated)
+{
+    __shared__ rk sh[SI_NPAIR * SI_TPB];
+    const int t = threadIdx.x;
+    const bool run = !gated || si_running(cst);
+    __syncthreads();  // every thread has read the loop test before thread 0 writes
+    if (!run) {
+        if (t == 0) cst[SI_ACTIVE] = 0.0;
+        return;
+    }
+    for (int p = 0; p < npairs; ++p) {
+        rk acc = 0.0;
+        for (int j = t; j < nblocks; j += SI_TPB) acc = A(acc, part[p * nblocks + j]);
+        sh[p * SI_TPB + t] = acc;
+    }
+    __syncthreads();
+    for (int h = SI_TPB / 2; h > 0; h >>= 1) {
+        if (t < h)
+            for (int p = 0; p < npairs; ++p) sh[p * SI_TPB + t] = A(sh[p * SI_TPB + t], sh[p * SI_TPB + t + h]);
+        __syncthreads();
+    }
+    if (t != 0) return;
+    for (int p = 0; p < npairs; ++p) cst[SI_G + p] = sh[p * SI_TPB];
+    si_scalars(cst, step, tolerance);
+    if (gated) {
+        cst[SI_ACTIVE] = 1.0;
+        cst[SI_ITER] = A(cst[SI_ITER], 1.0);
     }
 }
 
 // si_solver_scg's iteration head, cells 1..nPrecVec
 extern "C" __global__ void ocn_si_scg_update_e3sm(
     rk *z1, rk *s1, rk *sshSolved, rk *r1, const rk *rh0, const rk *z0, const rk *w0, const rk *s0, const rk *r0,
-    const rk *cst, int nPrecVec)
+    const rk *cst, int nPrecVec, int gated)
 {
     const int c = e3_thread();
-    if (c >= nPrecVec) return;
+    if (c >= nPrecVec || (gated && !si_running(cst))) return;
     const rk beta0 = cst[SI_BETA0], alpha0 = cst[SI_ALPHA0];
     z1[c] = A(rh0[c], M(beta0, z0[c]));
     s1[c] = A(w0[c], M(beta0, s0[c]));
@@ -1192,10 +1301,10 @@ extern "C" __global__ void ocn_si_scg_update_e3sm(
 // si_solver_scg's iteration tail, cells 1..nPrecVec: the new vectors become the old
 extern "C" __global__ void ocn_si_scg_shift_e3sm(
     rk *r0, rk *s0, rk *w0, rk *z0, rk *rh0, const rk *r1, const rk *s1, const rk *w1, const rk *z1,
-    const rk *rh1, int nPrecVec)
+    const rk *rh1, const rk *cst, int nPrecVec, int gated)
 {
     const int c = e3_thread();
-    if (c >= nPrecVec) return;
+    if (c >= nPrecVec || (gated && cst[SI_ACTIVE] == 0.0)) return;
     r0[c] = r1[c];
     s0[c] = s1[c];
     w0[c] = w1[c];
@@ -1207,10 +1316,10 @@ extern "C" __global__ void ocn_si_scg_shift_e3sm(
 extern "C" __global__ void ocn_si_sbicg_update1_e3sm(
     rk *ph1, rk *s1, rk *sh1, rk *z1, rk *q0, rk *qh0, rk *y0, const rk *rh0, const rk *ph0, const rk *sh0,
     const rk *w0, const rk *s0, const rk *z0, const rk *wh0, const rk *zh0, const rk *t0, const rk *v0,
-    const rk *r0, const rk *cst, int nPrecVec)
+    const rk *r0, const rk *cst, int nPrecVec, int gated)
 {
     const int c = e3_thread();
-    if (c >= nPrecVec) return;
+    if (c >= nPrecVec || (gated && !si_running(cst))) return;
     const rk beta1 = cst[SI_BETA1], omega0 = cst[SI_OMEGA0], alpha1 = cst[SI_ALPHA1];
     ph1[c] = A(rh0[c], M(beta1, S(ph0[c], M(omega0, sh0[c]))));
     s1[c] = A(w0[c], M(beta1, S(s0[c], M(omega0, z0[c]))));
@@ -1225,10 +1334,10 @@ extern "C" __global__ void ocn_si_sbicg_update1_e3sm(
 extern "C" __global__ void ocn_si_sbicg_update2_e3sm(
     rk *sshSolved, rk *r0, rk *rh0, rk *w0, rk *s0, rk *z0, rk *sh0, rk *ph0, rk *zh0, const rk *ph1,
     const rk *qh0, const rk *q0, const rk *y0, const rk *wh0, const rk *zh1, const rk *t0, const rk *v0,
-    const rk *s1, const rk *z1, const rk *sh1, const rk *cst, int nPrecVec)
+    const rk *s1, const rk *z1, const rk *sh1, const rk *cst, int nPrecVec, int gated)
 {
     const int c = e3_thread();
-    if (c >= nPrecVec) return;
+    if (c >= nPrecVec || (gated && cst[SI_ACTIVE] == 0.0)) return;
     const rk alpha0 = cst[SI_ALPHA0], omega0 = cst[SI_OMEGA0];
     sshSolved[c] = A(A(sshSolved[c], M(alpha0, ph1[c])), M(omega0, qh0[c]));
     r0[c] = S(q0[c], M(omega0, y0[c]));
