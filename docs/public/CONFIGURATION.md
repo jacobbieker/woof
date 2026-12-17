@@ -2069,8 +2069,10 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
 - **Background error.** sigma_b is 3 cm and sigma_o is 4 cm. The correlation is SOAR with L = 55 km, times a
   vertical Gaussian with h = 800 m, times a Gaspari-Cohn taper that is zero at 250 km.
 - **Quality control.** Gross: depth outside [0, 15] m. Station-model elevation: more than 1500 m apart.
-  First guess: more than 5 sqrt(sigma_o^2 + sigma_b^2). Outside the domain: farther from a land cell than
-  that cell's spacing (or 10 km).
+  First guess: more than 5 sqrt(sigma_o^2 + sigma_b^2) + 0.5 max(o, b); the relative term is woof's own, so
+  a real pack where the forcing has none is kept. Outside the domain: farther from a land cell than that
+  cell's spacing (or 10 km). The file step refuses a layered Noah-MP restart (ISNOW/SNEQV); run it on the
+  init.
 - **Solve and result.** An exact sparse dual-form OI on the host, deterministic. Depth is kept at or above
   0. Snow water keeps the background density, or 200 kg m-3 where the background is under 1 cm deep. On
   hex, the init's cap and `snowc` rule are applied again.

@@ -296,3 +296,28 @@ def test_cli_is_registered():
     register_cli(parser.add_subparsers(dest="cmd"))
     args = parser.parse_args(["obs", "snowda", "apply", "x.nc", "--valid", "2026-02-01T12:00Z"])
     assert args.func is da._cli and args.file == "x.nc"
+
+
+def test_a_real_pack_over_bare_background_is_used_and_bad_positions_are_gross():
+    lat, lon = _grid()
+    b = np.zeros(lat.shape)
+    obs = _obs([60.0, np.nan, 95.0], [10.0, 10.0, 10.0], [0.3, 0.2, 0.2])
+    a, inc, receipt = _analyse(lat, lon, b, obs)
+    assert receipt["counts"]["used"] == 1 and receipt["counts"]["rejected_gross"] == 2
+    assert a[20, 20] == pytest.approx(SB2 / (SB2 + SO2) * 0.3, rel=1e-12)
+
+
+def test_stations_without_an_id_are_not_merged():
+    obs = _obs([60, 61], [10, 11], [0.1, 0.2], sid=["", ""])
+    assert da.nearest_per_station(obs, VALID)["depth"].size == 2
+
+
+def test_the_file_step_refuses_a_layered_noahmp_state(tmp_path):
+    netCDF4 = pytest.importorskip("netCDF4")
+    path = tmp_path / "wrfrst"
+    with netCDF4.Dataset(path, "w") as d:
+        d.createDimension("x", 2)
+        for name in ("XLAT", "XLONG", "SNOW", "SNOWH", "HGT", "LANDMASK", "ISNOW"):
+            d.createVariable(name, "f4", ("x",))
+    with pytest.raises(ValueError, match="layered Noah-MP"):
+        da.apply_file(path, VALID, reader=_reader(_obs(60.0, 10.0, 0.2)))

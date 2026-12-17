@@ -24,7 +24,8 @@ Surv. Geophys. 35, 1135-1159, ECMWF's operational snow OI)
   compactly supported.
 * sigma_b = 3 cm, sigma_o = 4 cm.
 * Quality control: depth outside [0, 15] m; station-model elevation difference over 1500 m;
-  first guess ``|o - b| > 5 sqrt(sigma_o^2 + sigma_b^2)``; a station farther from the domain's
+  first guess ``|o - b| > 5 sqrt(sigma_o^2 + sigma_b^2) + 0.5 max(o, b)`` (the relative term is
+  woof's own, so a real pack where the forcing has none is not rejected); a station farther from the domain's
   nearest land cell than that cell's spacing (or 10 km) is outside the domain.
 * Solve, dual form over every accepted observation (the exact OI, not a nearest-50 local one):
   ``w = (sigma_b^2 C_oo + sigma_o^2 I)^-1 (o - H b)``; the increment at a cell is
@@ -75,7 +76,8 @@ PARAMS = {
     "window_h": 3.0,            # +- hours around the valid time, nearest report per station
     "max_depth_m": 15.0,        # gross check
     "max_dz_m": 1500.0,         # station-model elevation check (Brasnett 1999)
-    "first_guess_factor": 5.0,  # |o-b| > factor * sqrt(so^2 + sb^2) is rejected
+    "first_guess_factor": 5.0,  # |o-b| > factor * sqrt(so^2 + sb^2) + relative * max(o, b) is rejected
+    "first_guess_relative": 0.5,  # woof's own: the tolerance grows with the pack
     "min_in_domain_m": 10.0e3,  # a station within max(cell spacing, this) of a land cell is in the domain
     "density_min_depth_m": 0.01,  # background density kept at or above this depth
     "new_snow_density_kg_m3": 200.0,  # the start's 5:1 rule
@@ -184,18 +186,22 @@ def analyse(*, lat, lon, elev, land, depth_b, obs, spacing_m=0.0, params=None):
         return b.reshape(shape).copy(), increment.reshape(shape), receipt
     cells = _unit(lat[land_idx], lon[land_idx])
     tree = cKDTree(cells)
-    points = _unit(o_lat, o_lon)
+    located = np.isfinite(o_lat) & np.isfinite(o_lon) & (np.abs(o_lat) <= 90.0)
+    points = _unit(np.where(located, o_lat, 0.0), np.where(located, o_lon, 0.0))
     near_chord, near = tree.query(points, k=1)
     near_cell = land_idx[near]
     near_m = _arc_m(near_chord)
-    gross = ~np.isfinite(o) | (o < 0.0) | (o > p["max_depth_m"]) | ~np.isfinite(o_lat) | ~np.isfinite(o_lon)
+    gross = ~np.isfinite(o) | (o < 0.0) | (o > p["max_depth_m"]) | ~located
     outside = ~gross & (near_m > np.maximum(spacing[near_cell], p["min_in_domain_m"]))
     no_elev = ~gross & ~outside & ~np.isfinite(o_elev)
     dz_bad = ~gross & ~outside & ~no_elev & (np.abs(o_elev - elev[near_cell]) > p["max_dz_m"])
     innovation = o - b[near_cell]
     sb2, so2 = p["sigma_b_m"] ** 2, p["sigma_o_m"] ** 2
-    fg_bad = (~gross & ~outside & ~no_elev & ~dz_bad
-              & (np.abs(innovation) > p["first_guess_factor"] * math.sqrt(sb2 + so2)))
+    # The first-guess tolerance grows with the pack (woof's own choice): a fixed 5 sigma (25 cm)
+    # would reject every real pack over 25 cm where the forcing has none, the case this exists for.
+    tolerance = (p["first_guess_factor"] * math.sqrt(sb2 + so2)
+                 + p["first_guess_relative"] * np.maximum(np.where(np.isfinite(o), o, 0.0), b[near_cell]))
+    fg_bad = ~gross & ~outside & ~no_elev & ~dz_bad & (np.abs(innovation) > tolerance)
     keep = ~(gross | outside | no_elev | dz_bad | fg_bad)
     counts.update(rejected_gross=int(gross.sum()), outside_domain=int(outside.sum()),
                   rejected_no_elevation=int(no_elev.sum()), rejected_elevation=int(dz_bad.sum()),
@@ -214,6 +220,8 @@ def analyse(*, lat, lon, elev, land, depth_b, obs, spacing_m=0.0, params=None):
     cols = np.concatenate([np.arange(n), j, i])
     vals = np.concatenate([np.full(n, sb2 + so2), cij, cij])
     matrix = coo_matrix((vals, (rows, cols)), shape=(n, n)).tocsc()
+    if n > 20000:
+        _note(f"{n} observations: the sparse factorisation may need several GB", warning=True)
     weights = splu(matrix, permc_spec="MMD_AT_PLUS_A").solve(dk)
     # The cell side: each observation adds to the land cells within the cutoff, observations in
     # their fixed order, so the sum order (and the words) never depends on chunking or threads.
@@ -262,7 +270,10 @@ def _bbox(lat, lon, margin_deg: float):
     lon = ((np.asarray(lon, dtype=np.float64) + 180.0) % 360.0) - 180.0
     south = max(-90.0, float(lat.min()) - margin_deg)
     north = min(90.0, float(lat.max()) + margin_deg)
-    west, east = float(lon.min()) - margin_deg, float(lon.max()) + margin_deg
+    # 250 km spans more degrees of longitude towards the poles.
+    widest = min(89.0, max(abs(south), abs(north)))
+    lon_margin = margin_deg / max(math.cos(math.radians(widest)), 1e-6)
+    west, east = float(lon.min()) - lon_margin, float(lon.max()) + lon_margin
     if west < -180.0 or east > 180.0 or east - west > 300.0:
         west, east = -180.0, 180.0
     return south, north, west, east
@@ -273,7 +284,10 @@ def nearest_per_station(wis2: dict, valid_time: datetime) -> dict:
 
     depth = np.asarray(wis2["snow_depth"], dtype=np.float64)
     ok = np.isfinite(depth)
-    sid = np.asarray(wis2["station_id"])[ok]
+    # A station is its id and place: a missing or placeholder id must not merge distinct stations.
+    sid = np.char.add(np.char.add(np.asarray(wis2["station_id"]).astype(str)[ok], "@"),
+                      np.char.add(np.round(np.asarray(wis2["lat"], np.float64)[ok], 3).astype(str),
+                                  np.char.add(",", np.round(np.asarray(wis2["lon"], np.float64)[ok], 3).astype(str))))
     when = np.asarray(wis2["time"]).astype("datetime64[s]")[ok]
     target = np.datetime64(_utc(valid_time).replace(tzinfo=None), "s")
     offset = (when - target).astype(np.int64)
@@ -433,12 +447,20 @@ def apply_file(path, valid_time=None, *, reader=None) -> dict:
             else:
                 variable[...] = values
 
+        layered = sorted(names & {"ISNOW", "SNEQV", "isnowxy", "sneqvxy"})
+        if layered:
+            raise ValueError(f"{path}: holds a layered Noah-MP snow state ({', '.join(layered)}); this step "
+                             "analyses SNOW/SNOWH only, so run it on the init (wrfinput / MPAS init) instead")
         if {"latCell", "lonCell", "snow", "snowh", "landmask", "ter"} <= names:
             kind = "mpas"
             if valid_time is None:
                 text = str(ds.getncattr("config_start_time")) if "config_start_time" in ds.ncattrs() else ""
                 if "xtime" in names:
-                    text = b"".join(np.asarray(ds.variables["xtime"][0]).ravel()).decode().strip() or text
+                    from netCDF4 import chartostring
+
+                    raw = ds.variables["xtime"]
+                    raw.set_auto_chartostring(False)
+                    text = str(chartostring(np.asarray(raw[0]))).strip("\x00 ") or text
                 valid_time = datetime.strptime(text.strip(), "%Y-%m-%d_%H:%M:%S")
             from woof.hex.observed_snow_start import cell_spacing_m
 
@@ -458,8 +480,14 @@ def apply_file(path, valid_time=None, *, reader=None) -> dict:
         elif {"XLAT", "XLONG", "SNOW", "SNOWH", "HGT", "LANDMASK"} <= names:
             kind = "wrf"
             if valid_time is None:
-                text = (b"".join(np.asarray(ds.variables["Times"][0]).ravel()).decode() if "Times" in names
-                        else str(ds.getncattr("START_DATE")))
+                if "Times" in names:
+                    from netCDF4 import chartostring
+
+                    raw = ds.variables["Times"]
+                    raw.set_auto_chartostring(False)
+                    text = str(chartostring(np.asarray(raw[0]))).strip("\x00 ")
+                else:
+                    text = str(ds.getncattr("START_DATE"))
                 valid_time = datetime.strptime(text.strip(), "%Y-%m-%d_%H:%M:%S")
             from woof.ingest.snow_analysis import _cell_spacing_m
 
@@ -475,7 +503,8 @@ def apply_file(path, valid_time=None, *, reader=None) -> dict:
                 reader=reader)
             written = ("SNOW", snow), ("SNOWH", snowh)
             if changed is not None and "SNOWC" in names:
-                written += (("SNOWC", np.where(changed, (snow > 0.0).astype(np.float64), plane("SNOWC"))),)
+                # The init's snow-cover rule (10 kg m-2), as the hex path applies it.
+                written += (("SNOWC", np.where(changed, (snow >= 10.0).astype(np.float64), plane("SNOWC"))),)
         else:
             raise ValueError(f"{path}: neither a WRF (XLAT, XLONG, SNOW, SNOWH, HGT, LANDMASK) nor an MPAS "
                              "(latCell, lonCell, snow, snowh, landmask, ter) file")
