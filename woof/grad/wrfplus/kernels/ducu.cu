@@ -44,6 +44,8 @@
 #error "ducu.cu takes at most 64 levels"
 #endif
 #define NZ DUCU_NZ
+// the reduction buffer's row stride (odd: no bank conflicts on the row stores)
+#define NZP (DUCU_NZ + 1)
 
 typedef WRFPLUS_REAL wreal;
 
@@ -225,12 +227,12 @@ static __device__ bool lift(const Col& q, const Prm& P, int ki, Dl& mp, Lev& L0,
             zb = zk - (wreal)0.5 * dzk;
         }
         isat = isat || !unsat;
-        const Lev L = lev<TL>(q, k);
-        const Dl dh = L0.h - L.hs;
-        const Dl onex = (wreal)1.0 + L.x;
-        const wreal dts = dh.v / P.cp / onex.v;
-        const wreal dtk = unsat ? tadp - tk : dts;
+        wreal dtk = tadp - tk;
         if (!unsat) {
+            const Lev L = lev<TL>(q, k);
+            const Dl dh = L0.h - L.hs;
+            const Dl onex = (wreal)1.0 + L.x;
+            dtk = dh.v / P.cp / onex.v;
             const Dl qsp = L.qs + dh / P.xlv * L.x / onex;
             const Dl cd = mp * (qp - qsp);
             cond[k] = cd.v;
@@ -333,18 +335,18 @@ static __device__ __forceinline__ void reduce_store(wreal* sh, const wreal* row,
                                                     int C, int c, bool live)
 {
     const int ki = threadIdx.x;
-    for (int k = 0; k < NZ; ++k) sh[ki * NZ + k] = row[k];
+    for (int k = 0; k < NZ; ++k) sh[ki * NZP + k] = row[k];
     __syncthreads();
     if (live) {
         wreal s = 0;
-        for (int o = 0; o < NZ; ++o) s += sh[o * NZ + ki];
+        for (int o = 0; o < NZ; ++o) s += sh[o * NZP + ki];
         out[(size_t)ki * C + c] = s;
     }
     __syncthreads();
 }
 
 #define COL_SETUP                                                              \
-    __shared__ wreal shm[DUCU_CPB][NZ * NZ];                                   \
+    __shared__ wreal shm[DUCU_CPB][NZ * NZP];                                   \
     __shared__ wreal lsm[DUCU_CPB][LS_N * NZ];                                 \
     const int ki = threadIdx.x;                                                \
     const int c = blockIdx.x * DUCU_CPB + threadIdx.y;                         \

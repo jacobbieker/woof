@@ -319,7 +319,7 @@ def _fused_launch(xp, K, C, dtype):
     48 KiB of shared memory)."""
     from .acoustic import _kernel
     size = np.dtype(dtype).itemsize
-    cpb = max(1, min(128 // K, 49152 // ((K * K + 11 * K) * size)))
+    cpb = max(1, min(128 // K, 49152 // ((K * (K + 1) + 11 * K) * size)))
     defines = (("DUCU_NZ", K), ("DUCU_CPB", cpb))
     grid = ((C + cpb - 1) // cpb,)
     return (lambda name: _kernel("ducu", name, dtype, defines)), grid, (K, cpb)
