@@ -321,3 +321,7 @@ def test_the_file_step_refuses_a_layered_noahmp_state(tmp_path):
             d.createVariable(name, "f4", ("x",))
     with pytest.raises(ValueError, match="layered Noah-MP"):
         da.apply_file(path, VALID, reader=_reader(_obs(60.0, 10.0, 0.2)))
+
+
+def test_a_box_reaching_a_pole_takes_every_longitude():
+    assert da._bbox(np.array([88.0, 89.0]), np.array([10.0, 20.0]), 2.25)[2:] == (-180.0, 180.0)

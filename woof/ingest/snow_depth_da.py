@@ -274,7 +274,7 @@ def _bbox(lat, lon, margin_deg: float):
     widest = min(89.0, max(abs(south), abs(north)))
     lon_margin = margin_deg / max(math.cos(math.radians(widest)), 1e-6)
     west, east = float(lon.min()) - lon_margin, float(lon.max()) + lon_margin
-    if west < -180.0 or east > 180.0 or east - west > 300.0:
+    if west < -180.0 or east > 180.0 or east - west > 300.0 or south <= -90.0 or north >= 90.0:
         west, east = -180.0, 180.0
     return south, north, west, east
 
@@ -476,7 +476,7 @@ def apply_file(path, valid_time=None, *, reader=None) -> dict:
                 lat_deg=lat, lon_deg=lon, elev=plane("ter"), spacing_m=spacing, land=land, snow=plane("snow"),
                 snowh=plane("snowh"), snowc=snowc, valid_time=valid_time, chosen_by="woof obs snowda apply",
                 reader=reader)
-            written = ("snow", snow), ("snowh", snowh), ("snowc", snowc)
+            written = (("snow", snow), ("snowh", snowh)) + ((("snowc", snowc),) if "snowc" in names else ())
         elif {"XLAT", "XLONG", "SNOW", "SNOWH", "HGT", "LANDMASK"} <= names:
             kind = "wrf"
             if valid_time is None:
