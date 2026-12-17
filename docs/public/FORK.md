@@ -3259,6 +3259,11 @@ Hex 4DEnVar (`woof.hex.var.envar`, opt-in, Python API) adds a time-slot axis
 to both ensemble Bs, with per-slot backgrounds, increments and analyses; it
 matches MPAS-JEDI's `4denvar_bumploc` ctest's J to 2e-15 and its increments to
 4e-14. The CLI door does not take an ensemble yet.
+Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
+an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
+4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15
+and increments to 7e-14; the production hybrid is WOOF-RDA's static B plus
+`RdaEnsembleB`.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

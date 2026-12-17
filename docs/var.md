@@ -1803,6 +1803,41 @@ one task with `parallel subwindows: false`; same files and test module as
 The 4D `RdaEnsembleB` is checked against one 3D `RdaEnsembleB` per slot and
 on the device (float32 within 1e-5 of binary64).
 
+#### Hybrid B (H7c, opt-in, Python API)
+
+`woof.hex.var.hybrid` gives hex 3D-Var and 4DEnVar a static plus ensemble B:
+
+- `HybridB([(w1, B1), (w2, B2), ...])` is OOPS's `HybridCovariance` with
+  `weight: value` components: B dx = sum_j w_j B_j dx, in component order, with
+  GMRESR for B^-1. Components cover the same (3D or 4D) variables.
+- `TimeDuplicatedB(B3, n_slots)` makes a 3D static B a 4D one, as SABER's
+  `time covariance: multivariate duplicated` (its default) does: each slot's
+  outer blocks' adjoints, the slots summed, the central block once, the result
+  given to every slot, then each slot's outer blocks. A `NicasB` keeps its
+  StdDev (and balance) blocks per slot; any other B is the central block.
+- `rda_hybrid_b(static, ensemble, beta_ens=0.5)` is the production hybrid:
+  WOOF-RDA's static `RdaB` and `RdaEnsembleB`, weights `1 - beta_ens` and
+  `beta_ens` (the covariance of RDA's `GlobalHybridControlTransform`); a 3D
+  static is duplicated in time for a 4D ensemble.
+
+```python
+from woof.hex.var.hybrid import HybridB, TimeDuplicatedB, rda_hybrid_b
+B = HybridB([(0.5, bm.NicasB.from_files(bumpcov, stddev)), (0.5, ens.EnsembleB(members, loc))])  # parity
+B = rda_hybrid_b(bm.RdaB(init_nc, stddev=sd), ens.RdaEnsembleB(xyz, members))                   # production
+```
+
+Gates (MPAS-JEDI's `3dhybrid_bumpcov_bumploc` and `4dhybrid_bumpcov_bumploc`
+ctests: 0.5 x univariate BUMP NICAS in StdDev + 0.5 x the localised ensemble;
+same files and test module). Exact mode, Mac host and pb:
+
+| Check | 3D hybrid | 4D hybrid | Gate |
+|---|---|---|---|
+| J0 (first outer loop) | 2.9e-16 | equal | 1e-12 relative |
+| Jo per obs space, Jb, J, every evaluation | 1.7e-15, 2.1e-15, 1.4e-15 | 3.5e-16, 2.0e-15, 2.5e-16 | 1e-10 relative |
+| QC flags (EffectiveQC, last loop) | equal | equal | equal |
+| increment of each outer loop (every slot) | 1.6e-16, 2.7e-14 | 4.6e-16, 6.6e-14 | 1e-10 relative to its maximum |
+| total increment, analysis fields | 1.1e-14, 1.6e-13 | 1.3e-14, 4.5e-13 | 1e-10, 1e-12 |
+
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
