@@ -975,6 +975,9 @@ def restart_identity_payload(exp) -> dict:
         if (run.get("sf_surface_physics", 0) != 4
                 or run.get("opt_snow_compact", 1) == 1):
             run.pop("opt_snow_compact", None)
+        # Blowing-snow sublimation (opt-in): "off" is every earlier fingerprint.
+        if run.get("blowing_snow", "off") == "off":
+            run.pop("blowing_snow", None)
         # The solar generation: wrf_461 is what every earlier fingerprint
         # ran, so it is omitted; the WRF 4.8 default is bound by name.
         if run.get("solar_generation", "wrf_461") == "wrf_461":

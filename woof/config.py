@@ -3088,6 +3088,13 @@ class RunConfig:
     # default, off in physics.mode = 'exact'.
     diff_6th_rate_per_second: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: Blowing-snow sublimation after the Noah-MP step (woof.core.blowing_snow):
+    #: "off" (default, byte-identical) or "dery-yau", the Dery & Yau (2001,
+    #: 2002) column sublimation with the Li & Pomeroy (1997) threshold.  Not
+    #: WRF: written from the papers.  Read only by sf_surface_physics = 4,
+    #: refused in exact mode.  Appended last, keyword-only, absent from the
+    #: restart identity at "off".
+    blowing_snow: str = _config_field(default="off", kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -9599,6 +9606,32 @@ def validate_shinhong_generation(cfg) -> None:
             "\"wrf_481\" or \"wrf_480\", or leave them at their defaults.")
 
 
+def _validate_blowing_snow(cfg) -> None:
+    """``blowing_snow``: "off" or "dery-yau"; Noah-MP only; not in exact mode."""
+    from woof.core.blowing_snow import BLOWING_SNOW_CHOICES
+    value = getattr(cfg, "blowing_snow", "off")
+    if value not in BLOWING_SNOW_CHOICES:
+        raise ConfigurationRefused(
+            f"blowing_snow={value!r}: the choices are "
+            + ", ".join(repr(c) for c in BLOWING_SNOW_CHOICES))
+    if value == "off":
+        return
+    if int(cfg.sf_surface_physics) != 4:
+        raise ConfigurationRefused(
+            f"blowing_snow={value!r} takes its snow from the Noah-MP snowpack; "
+            f"it needs sf_surface_physics = 4 (this run has "
+            f"{cfg.sf_surface_physics}).")
+    if (_correct_mode.STRICT
+            or _correct_mode.resolution_of(cfg).mode
+            == _correct_mode.PHYSICS_MODE_EXACT):
+        raise ConfigurationRefused(
+            f"blowing_snow={value!r} is not WRF and is refused in exact mode "
+            "(physics.mode = 'exact' or GPUWM_WRF_EXACT=1); set it 'off'.")
+    from woof.explain import warn
+    warn(f"blowing_snow={value!r}: Dery-Yau blowing-snow sublimation with the "
+         "Li-Pomeroy threshold; not WRF, written from papers (woof.core.blowing_snow).")
+
+
 def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> RunConfig:
     """The RunConfig invariant battery, shared by BOTH loaders.
 
@@ -10822,6 +10855,7 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("rrtm_lw_cold_cloud_ice must be true or false")
     if type(cfg.diff_6th_rate_per_second) is not bool:
         raise ConfigurationRefused("diff_6th_rate_per_second must be true or false")
+    _validate_blowing_snow(cfg)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
     # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ20)

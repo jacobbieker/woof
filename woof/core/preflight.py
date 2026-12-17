@@ -4898,6 +4898,8 @@ def domain_kernel_modules(dc: DomainConfig, *,
             modules.add("sfclay_dx2d")
     if getattr(dc.run, "kim_tofd", False) and int(dc.run.sf_sfclay_physics) == 1:
         modules.add("sfclay_tofd")   # WRF v4.8.0 KIM form drag (sfclay.py)
+    if getattr(dc.run, "blowing_snow", "off") != "off":
+        modules.add("blowing_snow")  # opt-in Dery-Yau sublimation (blowing_snow.py)
     if (int(getattr(dc.run, "topo_wind", 0) or 0)
             or int(getattr(dc.run, "gwd_opt", 0) or 0)):
         modules.add("terrain_drag_composed")
