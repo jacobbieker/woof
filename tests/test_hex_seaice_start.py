@@ -76,7 +76,10 @@ def _start(ocean_init, *, given=None):
     return pools, configs, inputs, receipt, lat
 
 
-def test_the_mesh_init_is_v842s_arithmetic(ocean_init):
+def test_the_mesh_init_runs_on_the_ocean_mesh(ocean_init):
+    """The sea ice's pools take the ocean's mesh words, ``seaice_init_mesh`` runs on them and leaves the mesh on
+    ``earthRadius`` with real interior masks. Its arithmetic is held word for word against the v8.4.2 Fortran in
+    tests/test_mpas_seaice_mesh_init_parity.py."""
     import cupy as cp
     from woof.hex.coupled import seaice_start as ss
     from woof.hex.mpas_ocean import stream_io_v842
@@ -91,35 +94,14 @@ def test_the_mesh_init_is_v842s_arithmetic(ocean_init):
         assert np.array_equal(cp.asnumpy(m[name]), np.asarray(om[name])), name    # the ocean's words
     mi.initialize(pools, configs)
     nc, nv, ne = int(om["nCells"]), int(om["nVertices"]), int(om["nEdges"])
-    old, new = float(geometry["mesh:sphere_radius"]), mi.EARTH_RADIUS
-    # rescale_mesh, element by element as the Fortran writes it
-    for space, n in (("Cell", nc), ("Vertex", nv), ("Edge", ne)):
-        x, y, z = (np.asarray(om[f"{c}{space}"], dtype=np.float64)[:n] for c in "xyz")
-        norm = np.sqrt(x * x + y * y + z * z)
-        for c, v in zip("xyz", (x, y, z)):
-            assert np.array_equal(cp.asnumpy(m[f"{c}{space}"])[:n], (v / norm) * new)
-    assert np.array_equal(cp.asnumpy(m["areaCell"])[:nc], (np.asarray(om["areaCell"])[:nc] / old ** 2) * new ** 2)
-    kites = (np.asarray(om["kiteAreasOnVertex"])[:nv] / old ** 2) * new ** 2
-    tri = np.zeros(nv)
-    for k in range(kites.shape[1]):
-        tri = tri + kites[:, k]
-    assert np.array_equal(cp.asnumpy(m["areaTriangle"])[:nv], tri)
-    assert np.array_equal(cp.asnumpy(m["dcEdge"])[:ne], (np.asarray(om["dcEdge"])[:ne] / old) * new)
-    assert configs["mesh:sphere_radius"] == new
-    # init_boundary, loop for loop
-    cov, coc, coe = (np.asarray(om[k]) for k in ("cellsOnVertex", "cellsOnCell", "cellsOnEdge"))
-    neoc = np.asarray(om["nEdgesOnCell"])
-    want_v = [int(sum(1 <= int(c) <= nc for c in cov[v]) == cov.shape[1]) for v in range(nv)]
-    want_c = [int(all(int(coc[c, j]) <= nc for j in range(int(neoc[c])))) for c in range(nc)]
-    want_e = [int(all(int(c) <= nc for c in coe[e, :2])) for e in range(ne)]
+    assert configs["mesh:sphere_radius"] == mi.EARTH_RADIUS
+    r = np.sqrt(sum(cp.asnumpy(m[f"{c}Cell"])[:nc].astype(np.float64) ** 2 for c in "xyz"))
+    assert np.allclose(r, mi.EARTH_RADIUS, rtol=1e-14)
     b = pools["boundary"]
-    assert cp.asnumpy(b["interiorVertex"])[:nv].tolist() == want_v and 0 < sum(want_v) < nv
-    assert cp.asnumpy(b["interiorCell"])[:nc].tolist() == want_c and 0 < sum(want_c) < nc
-    assert cp.asnumpy(b["interiorEdge"])[:ne].tolist() == want_e
-    # the Coriolis parameter: glibc's sin under the opt-in, the correctly rounded one without (an ulp apart)
-    f = cp.asnumpy(m["fVertex"])[:nv]
-    ref = (2.0 * mi.OMEGA) * np.sin(np.asarray(om["latVertex"], dtype=np.float64)[:nv])
-    assert np.all(np.abs(f - ref) <= 2.0 * np.spacing(np.abs(ref)))
+    for key, n in (("interiorVertex", nv), ("interiorCell", nc), ("interiorEdge", ne)):
+        flags = cp.asnumpy(b[key])[:n]
+        assert 0 < flags.sum() < n or key == "interiorEdge", key
+    assert np.isfinite(cp.asnumpy(m["fVertex"])[:nv]).all()
 
 
 def test_the_named_start_puts_the_ice_in_its_category(ocean_init):

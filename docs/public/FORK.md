@@ -2605,8 +2605,9 @@ and ported to the device.
 - **Sea ice start (X3-a, step 1).** `global_init_v842 --keep-sea-ice`
   keeps the iced water in the ocean. MPAS-Seaice v8.4.2 then starts on
   the ocean's own mesh (`woof.hex.coupled.seaice_start`). The steps are
-  `seaice_init_mesh` (ported), v8.4.2's column init, and WOOF's named
-  initial condition:
+  `seaice_init_mesh` (ported; word for word against a Fortran oracle cut
+  from `mpas_seaice_mesh.F`, `tests/test_mpas_seaice_mesh_init_parity.py`),
+  v8.4.2's column init, and WOOF's named initial condition:
   - area from the atmosphere's `xice`;
   - thickness from `icedepth`, else 1 m north and 0.5 m south; the
     thickness source is pluggable;
