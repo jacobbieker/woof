@@ -91,6 +91,10 @@ def _function(precision: str, name: str):
                       precision == "r8" and rkind.trig64()).get_function(name)
 
 
+#: li_sgh_min_many_v842's block (its LI_MIN_THREADS): the reduction assumes exactly this many threads
+MIN_THREADS = 256
+
+
 def _grid(n: int) -> tuple[int]:
     return (max(1, (n + _BLOCK - 1) // _BLOCK),)
 
@@ -219,7 +223,7 @@ def sgh_solve(*, mesh: dict, geometry: dict, thermal: dict, velocity: dict, hydr
 
         # every limit's minimum in one launch (li_sgh_min_many_v842: li_sgh_min_v842's fold, in parallel)
         names = ("advec", "diffu", "pressure") + (("advecC", "diffuC") if channels else ())
-        fn("li_sgh_min_many_v842")((len(names),), (256,), (
+        fn("li_sgh_min_many_v842")((len(names),), (MIN_THREADS,), (
             words, *(limits[name] for name in names), *(limits[names[0]],) * (5 - len(names)), np.int32(nes)))
         mins = dict(zip(names, words.get()))
 
