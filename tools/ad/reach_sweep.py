@@ -99,7 +99,7 @@ def check_kernel(module: str, kernel: str, gen: Path, seeds, arch: str, card: st
     out["G1_words"] = max(r["G1"]["words_differing"] for r in recs)
     out["G1_max_relative"] = max(r["G1"]["max_relative"] for r in recs)
     out["G2_float64"] = max(r["G2"]["float64"]["relative"] for r in recs)
-    out["G2_float32"] = max(r["G2"]["float32"]["relative"] for r in recs)
+    out["G2_float32"] = None if recs[0]["G2"]["float32"] is None else max(r["G2"]["float32"]["relative"] for r in recs)
     outcomes = {r["G3"]["outcome"] for r in recs}
     out["G3"] = outcomes.pop() if len(outcomes) == 1 else "/".join(sorted(outcomes))
     out["G4"] = all(r["G4"]["holds"] for r in recs)
