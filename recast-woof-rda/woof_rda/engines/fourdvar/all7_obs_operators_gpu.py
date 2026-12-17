@@ -23,8 +23,8 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry
-from woof_rda.engines import ordered_scatter as _ordered_scatter
 from woof_rda.engines.fast.multi_radar_obs_gpu import GpuObsInterp3D, build_obs_interp3d, huber_loss_and_grad, query_deg
+from ..det_scatter import BilinearCoarseTranspose, add_at_each, edges_to_cells
 from .compiled_hrrrv5_model import CV, GAMMA, P0, RCP, RD, RVORD, RegionalCompiledHrrrv5Model
 from .obs_and_b_gpu import compute_qvs_gpu, _add_interface_density, _log_qvs_slopes, _thermo_reverse
 
@@ -60,31 +60,6 @@ extern "C" __global__ void syn_c2m_fwd_f32(
             + w10 * coarse[(y1 * nx + x0) * nz + k]
             + w11 * coarse[(y1 * nx + x1) * nz + k];
     out_cnz[idx] = v;
-}
-
-extern "C" __global__ void syn_c2m_adj_f32(
-    const int nCells, const int nz, const int ny, const int nx,
-    const int* __restrict__ iy0, const int* __restrict__ ix0,
-    const float* __restrict__ wy1, const float* __restrict__ wx1,
-    const float* __restrict__ adj_cnz,  // (nCells, nz)
-    float* __restrict__ adj_coarse      // (ny, nx, nz)
-) {
-    int idx = blockDim.x * blockIdx.x + threadIdx.x;
-    int total = nCells * nz;
-    if (idx >= total) return;
-    float g = adj_cnz[idx];
-    if (g == 0.0f) return;
-    int c = idx / nz;
-    int k = idx - c * nz;
-    int y0 = iy0[c];
-    int x0 = ix0[c];
-    int y1 = (y0 + 1 < ny) ? (y0 + 1) : y0;
-    int x1 = (x0 + 1 < nx) ? (x0 + 1) : x0;
-    float fy = wy1[c], fx = wx1[c];
-    atomicAdd(&adj_coarse[(y0 * nx + x0) * nz + k], g * (1.0f - fy) * (1.0f - fx));
-    atomicAdd(&adj_coarse[(y0 * nx + x1) * nz + k], g * (1.0f - fy) * fx);
-    atomicAdd(&adj_coarse[(y1 * nx + x0) * nz + k], g * fy * (1.0f - fx));
-    atomicAdd(&adj_coarse[(y1 * nx + x1) * nz + k], g * fy * fx);
 }
 
 extern "C" __global__ void syn_diffuse_2d_f32(
@@ -206,6 +181,8 @@ class SynopticCoarseB:
         self.ix0_d = cp.asarray(ix0)
         self.wy1_d = cp.asarray(wy1)
         self.wx1_d = cp.asarray(wx1)
+        # The transpose of the bilinear read: each coarse point sums its cells in a fixed order (det_scatter).
+        self._c2m_t = BilinearCoarseTranspose(iy0, ix0, wy1, wx1, self.ny, self.nx)
 
     def _smooth_sym(self, v3d: cp.ndarray) -> cp.ndarray:
         """Apply strictly symmetric separable 3D Gaussian (ny, nx, nz) -> (ny, nx, nz)."""
@@ -230,38 +207,11 @@ class SynopticCoarseB:
         return out
 
     def adj(self, adj_cnz: cp.ndarray) -> cp.ndarray:
-        """Exact transpose of fwd: adj_cnz (nCells, nz) -> adj_v_syn_flat (ny*nx*nz,).  The kernel's atomic adds
-        vary in their last bits run to run; under ``WOOF_DETERMINISTIC=1`` each coarse point sums the same
-        products in cell then corner order instead."""
+        """Exact transpose of fwd: adj_cnz (nCells, nz) -> adj_v_syn_flat (ny*nx*nz,)."""
         adj_c = cp.zeros((self.ny, self.nx, self.nz), dtype=cp.float32)
-        if _ordered_scatter.deterministic():
-            self._adj_ordered(adj_cnz, adj_c)
-        else:
-            tot = self.nC * self.nz
-            tpb = 256
-            _get_syn_mod().get_function("syn_c2m_adj_f32")(
-                ((tot + tpb - 1) // tpb,), (tpb,),
-                (self.nC, self.nz, self.ny, self.nx, self.iy0_d, self.ix0_d, self.wy1_d, self.wx1_d, adj_cnz, adj_c),
-            )
+        self._c2m_t.apply(adj_cnz, adj_c)
         # Gy, Gx, Gz are strictly symmetric, so _smooth_sym^T == _smooth_sym!
         return self._smooth_sym(adj_c).ravel()
-
-    def _adj_ordered(self, adj_cnz: cp.ndarray, adj_c: cp.ndarray) -> None:
-        """syn_c2m_adj_f32's products, ``g * (1 - fy) * (1 - fx)`` etc., added in (cell, corner) order."""
-        y0, x0 = self.iy0_d, self.ix0_d
-        y1 = cp.where(y0 + 1 < self.ny, y0 + 1, y0)
-        x1 = cp.where(x0 + 1 < self.nx, x0 + 1, x0)
-        p = getattr(self, "_c2m_plan", None)
-        if p is None:
-            p = _ordered_scatter.plan(cp.stack([y0 * self.nx + x0, y0 * self.nx + x1,
-                                                y1 * self.nx + x0, y1 * self.nx + x1], axis=1))
-            self._c2m_plan = p
-        fy, fx = self.wy1_d[:, None], self.wx1_d[:, None]
-        one = np.float32(1.0)
-        g = adj_cnz
-        vals = cp.stack([g * (one - fy) * (one - fx), g * (one - fy) * fx,
-                         g * fy * (one - fx), g * fy * fx], axis=1).reshape(4 * self.nC, self.nz)
-        _ordered_scatter.apply(p, adj_c.reshape(self.ny * self.nx, self.nz), vals)
 
 
 # =============================================================================
@@ -771,10 +721,7 @@ def eval_all7_extra_obs_and_cotangent(
         ju, gu = huber_loss_and_grad(u_c[0, ci], dense_sfc.u_obs, cp.full_like(ci, np.float32(1.0 / 2.0), dtype=cp.float32), dense_sfc.valid_uv * np.float32(w_dense_sfc), 3.0)
         jv, gv = huber_loss_and_grad(v_c[0, ci], dense_sfc.v_obs, cp.full_like(ci, np.float32(1.0 / 2.0), dtype=cp.float32), dense_sfc.valid_uv * np.float32(w_dense_sfc), 3.0)
         costs["Jo_dense_sfc"] += jt + jq + ju + jv
-        _ordered_scatter.add_at(at_tot[0], ci, gt)
-        _ordered_scatter.add_at(aqv_tot[0], ci, gq)
-        _ordered_scatter.add_at(au_tot[0], ci, gu)
-        _ordered_scatter.add_at(av_tot[0], ci, gv)
+        add_at_each(ci, (at_tot[0], gt), (aqv_tot[0], gq), (au_tot[0], gu), (av_tot[0], gv))
         need_uv_back = True
         need_t_back = True
 
@@ -804,10 +751,11 @@ def eval_all7_extra_obs_and_cotangent(
             live = (rh_sub > np.float32(.02)) & (rh_sub < np.float32(1.2))
             st, sp = _log_qvs_slopes(temp[ix], p[ix])
             alog = g_k * a_c * live
-            for j, kk in enumerate(range(k0, k1)):
-                _ordered_scatter.add_at(at_tot[kk], ci, g_k[0] + alog[j] * st[j])
-                _ordered_scatter.add_at(ap_tot[kk], ci, alog[j] * sp[j])
-                _ordered_scatter.add_at(aqv_tot[kk], ci, -alog[j] / qv[kk, ci])
+            # all levels k0..k1-1 in one plan: each (level, cell) sums its observations in a fixed order
+            add_at_each(
+                (cp.arange(k1 - k0)[:, None], ci[None, :]),
+                (at_tot[k0:k1], g_k + alog * st), (ap_tot[k0:k1], alog * sp), (aqv_tot[k0:k1], -alog / qv[ix]),
+            )
         need_t_back = True
 
     # --- D. GOES-19 GLM Lightning (Mixed-Phase Graupel-Updraft Flux) ---
@@ -835,10 +783,13 @@ def eval_all7_extra_obs_and_cotangent(
         jw, gw = huber_loss_and_grad(w_mean, w_tgt, cp.full_like(w_mean, np.float32(1.0 / 1.5)), wt_w, 3.0)
         costs["Jo_glm"] += jq + jw
         aw_if = cp.zeros((nz + 1, nC), dtype=cp.float32)
-        for kk in range(k0, k1):
-            _ordered_scatter.add_at(cot_pad["scalars"][5, kk, :nC], ci, gq / np.float32(nk) * (sc[5, kk, ci] >= 0))
-            _ordered_scatter.add_at(aw_if[kk], ci, np.float32(0.5) * gw / np.float32(nk))
-            _ordered_scatter.add_at(aw_if[kk + 1], ci, np.float32(0.5) * gw / np.float32(nk))
+        # all levels k0..k1-1 in one plan: each (level, cell) sums its observations in a fixed order
+        half = (np.float32(0.5) * gw / np.float32(nk))[None, :]
+        add_at_each(
+            (cp.arange(k1 - k0)[:, None], ci[None, :]),
+            (cot_pad["scalars"][5, k0:k1, :nC], gq / np.float32(nk) * (sc[5, k0:k1][:, ci] >= 0)),
+            (aw_if[k0:k1], half), (aw_if[k0 + 1:k1 + 1], half),
+        )
         cot_pad["rho_w"][:, :nC] += aw_if / rho_if
         _add_interface_density(model, cot_pad["rho"][:, :nC], rho_if, w_if, aw_if)
 
@@ -848,11 +799,7 @@ def eval_all7_extra_obs_and_cotangent(
         adj_ue = adj_ue_pad[:, :nE]
         cot_pad["rho_u"][:, :nE] += adj_ue / rho_e
         adj_re = -adj_ue * u_e_pad[:, :nE] / rho_e * (rho_e > np.float32(1.e-5))
-        k_off = cp.arange(nz, dtype=cp.int32)[:, None] * np.int32(nC)
-        flat_r = cot_pad["rho"][:, :nC].ravel()
-        _ordered_scatter.add_at(flat_r, (k_off + model.coe_c0_d[None, :]).ravel(), (adj_re * model.w0_e_d[None, :]).ravel())
-        _ordered_scatter.add_at(flat_r, (k_off + model.coe_c1_d[None, :]).ravel(), (adj_re * model.w1_e_d[None, :]).ravel())
-        cot_pad["rho"][:, :nC] = flat_r.reshape(nz, nC)
+        edges_to_cells(model, cp.ascontiguousarray(adj_re), model.w0_e_d, model.w1_e_d, cot_pad["rho"][:, :nC], "w0w1")
 
     # Backprop accumulated (at_tot, aqv_tot) -> (rho_theta, rho, qv)
     if need_t_back:

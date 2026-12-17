@@ -63,9 +63,6 @@ def _make_numpy_cupy_shim():
     fake_cp.full = lambda shape, val, dtype=np.float32: _wrap(np.full(shape, val, dtype=dtype))
     fake_cp.asarray = lambda a, dtype=None: _wrap(np.asarray(a, dtype=dtype))
     fake_cp.asnumpy = lambda a: np.asarray(a)
-    # woof_rda.engines.ordered_scatter imported under this shim stays bound to it as an attribute of the
-    # woof_rda.engines package after the sys.modules patch is undone; its default route is cp.add.at
-    fake_cp.add = np.add
     fake_cp.concatenate = lambda seq, axis=0: _wrap(np.concatenate([np.asarray(x) for x in seq], axis=axis))
     fake_cp.clip = lambda a, lo, hi: _wrap(np.clip(np.asarray(a), lo, hi))
     fake_cp.abs = lambda a: _wrap(np.abs(np.asarray(a)))

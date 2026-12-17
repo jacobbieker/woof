@@ -92,7 +92,7 @@ specifics here.
 ## Sync notes
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.6 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.7 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -107,8 +107,29 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0 to 1.2.6 syncs:
+Notes on the 1.2.0 to 1.2.7 syncs:
 
+- Upstream 1.2.7 (patch on 1.2.6; engines and forecasts unchanged) is taken
+  as shipped (user decision 2026-12-17):
+  - every WOOF-RDA reverse scatter-add (regional `4dvar`, the analysis split
+    over cards, `global_4dvar`) sums in one fixed order
+    (`woof_rda/engines/det_scatter.py`), with no switch, so the gradient and
+    the analysis repeat bit for bit. This is the one exception to the fork's
+    "fastest by default, determinism opt-in" rule: upstream measured it at
+    about the cost of the atomics. The fork's own ordered variants (#1318)
+    give way to it, and `WOOF_DETERMINISTIC=1` no longer changes WOOF-RDA;
+  - the global driver's default card budget is 60 GiB a rank (was 92);
+  - a difference check that judges no point fails;
+  - `4dvar` reads `woof rda build-obs`'s training stations and its radar
+    window folder (it analysed neither before);
+  - `--gpu`/`--gpus` count the cards `CUDA_VISIBLE_DEVICES` leaves visible;
+  - a dynamics step's reverse tape is kept in one window where it fits;
+  - a hex work folder moved after its stages ran is read from where it is;
+  - CuPy is held below 14.3.
+
+  Fork deltas kept on top: a recipe that names its surface source still
+  reads only that builder's file (no build-obs fallback); the Metal card
+  path and the fork's card-sized `--phase da` budget stay.
 - Upstream 1.2.5 and 1.2.6 change only WOOF-RDA (`recast-woof-rda`). `recast-woof`
   and `recast-woof-data` change only their version, and the engines and
   forecasts are unchanged (gpuwm 3.0.14, gpuwm-hex 0.7.6). The fork takes
@@ -130,8 +151,8 @@ Notes on the 1.2.0 to 1.2.6 syncs:
   - (1.2.6) the global driver rejects a trial step that breaks the model.
 
   Fork deltas layered on top:
-  - `WOOF_DETERMINISTIC=1` also orders 1.2.5's new observation-operator
-    scatter-adds; the default stays atomic.
+  - `WOOF_DETERMINISTIC=1` also ordered 1.2.5's new observation-operator
+    scatter-adds (superseded by 1.2.7's fixed order).
   - 1.2.5's mesh-sized card budget (`woof_rda.vram_need`) replaces the
     fork's own default budget, and `--phase da` called directly takes it
     too. Metal sizing goes through `woof_rda.device` as before.
@@ -1117,15 +1138,14 @@ so do word gates. Receipts record it under `determinism`
   pairwise words under the switch.
 - Metal facade float64 `linalg.norm` (whole array, 2-norm): the device sum
   by default, NumPy's host norm under the switch.
-- WOOF-RDA fast engine 3-D observation adjoint and surface-station
-  adjoint: atomic adds by default, a serial loop's order under the switch.
-- WOOF-RDA 4dvar (single card) scatter-adds: the control transform's
-  adjoint (cell-to-edge wind transpose, synoptic and surface coarse-grid
-  transposes) and the observation operators' `cp.add.at` (ABI/FCI water
-  vapour, GLM/LI, surface, radar cloud) add atomically by default, in a
-  serial loop's order under the switch, so two runs write byte-identical
-  `an_*.nc`. The multi-card driver's adjoints and the PBL edge-momentum
-  adjoint of the coefficients (frozen by default) are not covered.
+- WOOF-RDA does not read the switch: since upstream 1.2.7 (user decision
+  2026-12-17) every reverse scatter-add of the `fast`, `4dvar` and
+  `global_4dvar` engines sums in one fixed order by default
+  (`woof_rda/engines/det_scatter.py`), so two runs give the same gradients
+  and byte-identical `an_*.nc`. It is the one route ordered by default,
+  because the order costs about what the atomics did. Only
+  `WOOF_ZERO_ATOMIC_GATHER=0` (not the default) brings the dynamics
+  reverse's atomic scatters back.
 
 ## WRF physics and the WRF reference
 
