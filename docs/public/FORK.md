@@ -2637,18 +2637,28 @@ and ported to the device.
   `tests/data/oracles/mpas_seaice_conservation`, four cases covering its
   branches). The corrected mode uses per-cell double-double terms summed
   in cell order, within 2 ulp of an exact sum. Each window's books gate
-  mass and salt at 1e-12 of the change (or 1e-15 of the content). Energy
-  is gated at 1e-10 of the ice's energy content instead. The member does not close energy to
-  rounding because BL99's temperature solve does not: it stops iterating
-  at |dTsf| < 5e-4 K and holds the column's energy to 0.9 x ferrmax
-  (9e-4 W/m2), and the member's error is that (about 2e-5 W/m2 a cell in
-  the X3 test). With both tolerances tightened in a diagnostic run the
-  error fell to the rounding of the content totals. (The area weights are
+  mass and salt at 1e-12 of the change (or 1e-15 of the content). The
+  member does not close energy to rounding because BL99's temperature
+  solve does not: it stops iterating at |dTsf| < 5e-4 K and holds the
+  column's energy to 0.9 x ferrmax (9e-4 W/m2). (The area weights are
   consistent: `scale_fluxes` divides by the same end-of-step area the
-  member multiplies by.) Measured over three
-  1 h windows, its energy error was 3.5e-10 to 1.2e-5 of the change but
-  2e-14 to 5.5e-12 of the content. Restarts carry the member's
-  accumulators. Nothing outside the books changes.
+  member multiplies by.) In the corrected mode the vertical
+  thermodynamics also writes that residual out, read only:
+  `efinal - einit - einp` per category (the `conservation_check_vthermo`
+  term), summed with the `aicen_init` weights into WOOF's own pool
+  (`pools["woof"]["verticalThermoEnergyUnclosed"]`). No model word
+  changes. The member then adds three WOOF words beside its own: the
+  accumulated unclosed energy (`woofUnclosedEnergy`), the energy content's
+  double-double low word, so the change is formed from the double-double
+  totals rather than from two rounded contents, and the error with the
+  unclosed energy counted (`woofAbsoluteEnergyError`). That energy is
+  gated like the ocean's heat: 1e-12 of the change or 1e-15 of the
+  content. Measured over four 30 min windows of the X3 test start the
+  closed error was 5e-16 to 1.4e-12 of the change and at most 8.5e-17 of
+  the content, where the member's own error was 1e-13 to 1.2e-5 of the
+  change. The exact mode keeps v8.4.2's words alone and its energy gate of
+  1e-10 of the content (user decision 2026-12-16, option (b)). Restarts
+  carry the member's accumulators. Nothing outside the books changes.
 - **Lateral melt's heat to the ocean (correction `lateral_melt_heat`,
   on in the corrected mode; a model-state change).** v8.4.2's
   `lateral_melt` (`ice_therm_itd.F90:928-944`) shrinks the category's ice

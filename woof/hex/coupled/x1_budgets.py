@@ -107,7 +107,8 @@ ICE_EXCHANGE_FIELDS = ("Fioi_melth", "Fioi_meltw", "Fioi_salt")
 ICE_BOOK_FIELDS = sd.EXCHANGE_FIELDS + ICE_EXCHANGE_FIELDS
 
 
-#: the sea ice's energy, relative to its content: v8.4.2's conservation-check member does not close the
+#: the exact mode's sea-ice energy bound (v8.4.2's words alone; the corrected mode counts the unclosed energy
+#: and gates as the ocean's heat), relative to its content: v8.4.2's conservation-check member does not close the
 #: energy to rounding because BL99's temperature solve stops at |dTsf| < 5e-4 K and holds the column's energy
 #: only to 0.9 * ferrmax (9e-4 W/m2); measured 2e-14 .. 5e-12 of the content over the X3 test's windows (BL99, 1 h). Mass and salt
 #: are held to :data:`TOLERANCE` of the change or :data:`CONTENT_TOLERANCE` of the content, as the ocean.
