@@ -1832,7 +1832,6 @@ one task with `parallel subwindows: false`; same files and test module as
 The 4D `RdaEnsembleB` is checked against one 3D `RdaEnsembleB` per slot and
 on the device (float32 within 1e-5 of binary64).
 
-<<<<<<< HEAD
 #### Hybrid B (H7c, opt-in, Python API)
 
 `woof.hex.var.hybrid` gives hex 3D-Var and 4DEnVar a static plus ensemble B:
@@ -1868,8 +1867,6 @@ same files and test module). Exact mode, Mac host and pb:
 | increment of each outer loop (every slot) | 1.6e-16, 2.7e-14 | 4.6e-16, 6.6e-14 | 1e-10 relative to its maximum |
 | total increment, analysis fields | 1.1e-14, 1.6e-13 | 1.3e-14, 4.5e-13 | 1e-10, 1e-12 |
 
-=======
->>>>>>> origin/main
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
