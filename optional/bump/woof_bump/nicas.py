@@ -10,7 +10,8 @@ Ports, from SABER 1.13.0 (``src/saber/bump``, whose files are CeCILL-C):
 * ``type_nicas_cmp`` ``apply_sqrt`` / ``apply_sqrt_ad`` (convolution, horizontal and vertical
   interpolation, normalisation) and ``nicas_cmp_read_local``;
 * ``type_nicas`` ``nicas_apply`` for the ``univariate`` strategy: C = U U^T per variable, each
-  variable with its own NICAS block (the group named after it).
+  variable with its own NICAS block (the group named after it), and for the ``duplicated``
+  strategy (:class:`DuplicatedNicas`, the EnVar localisation): one block shared by every variable.
 
 A :class:`NicasCorrelation` is read from ``<prefix>_nicas_local_000001-000001.nc``: one MPI task,
 one component per group.  Files written for more tasks, several components or filter mode are
@@ -235,4 +236,59 @@ class NicasCorrelation:
 
     def multiply(self, fields: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         """C = U U^T (``nicas_apply``: square-root adjoint, then square root)."""
+        return self.sqrt(self.sqrt_ad(fields), fields)
+
+
+class DuplicatedNicas:
+    """``nicas_apply`` for the ``duplicated`` strategy (``type_nicas`` ``apply_sqrt``/``apply_sqrt_ad``
+    with ``nam%strategy == 'duplicated'``): one NICAS block, read from ``group`` (``common`` in a
+    BUMP localisation file), shared by every variable.  U^T sums the variables' fields
+    (``fld_3d = fld_3d + fld(:,:,iv)`` in variable order) before one adjoint square root; U gives
+    every variable the same field.  So C couples the variables: it is the localisation of the
+    ensemble's cross-covariances, too.
+
+    2D variables (``(nCells,)``) sit on BUMP's ``ilev2d`` level and are zero elsewhere
+    (``atlas_field_to_array``); MPAS-JEDI tags them ``nearest 3d level: bottom`` and its levels
+    run top-down, so ``ilev2d = nl0``, the MPAS bottom level."""
+
+    def __init__(self, path: str | Path, variables: Iterable[str], group: str = "common") -> None:
+        from netCDF4 import Dataset
+
+        self.path = Path(path)
+        self.variables = tuple(variables)
+        with Dataset(self.path) as ds:
+            if group not in ds.groups:
+                raise NicasRefusal(f"{self.path.name} has no NICAS group {group}")
+            g = ds.groups[group]
+            if int(g.getncattr("ncmp")) != 1:
+                raise NicasRefusal(f"{self.path.name}: {group} has {int(g.getncattr('ncmp'))} components")
+            self.block = NicasComponent(g.groups["cmp_1"])
+
+    def _to_bump(self, field: np.ndarray) -> np.ndarray:
+        blk = self.block
+        if field.ndim == 1:
+            out = np.zeros((blk.nc0a, blk.nl0))
+            out[:, blk.nl0 - 1] = field
+            return out
+        if field.shape != (blk.nc0a, blk.nl0):
+            raise NicasRefusal(f"a field of shape {field.shape}; the NICAS block is ({blk.nc0a}, {blk.nl0})")
+        return field[:, ::-1].copy()
+
+    def _from_bump(self, fld: np.ndarray, like: np.ndarray) -> np.ndarray:
+        return fld[:, self.block.nl0 - 1].copy() if like.ndim == 1 else fld[:, ::-1].copy()
+
+    def sqrt_ad(self, fields: Mapping[str, np.ndarray]) -> np.ndarray:
+        """U^T: the variables' fields -> the shared control vector."""
+        fld = np.zeros((self.block.nc0a, self.block.nl0))
+        for n in self.variables:
+            fld = fld + self._to_bump(np.asarray(fields[n], dtype=np.float64))
+        return self.block.sqrt_ad(fld)
+
+    def sqrt(self, cv: np.ndarray, like: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+        """U: the control vector -> every variable's field, shaped as ``like``."""
+        fld = self.block.sqrt(cv)
+        return {n: self._from_bump(fld, np.asarray(like[n])) for n in self.variables}
+
+    def multiply(self, fields: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+        """C = U U^T."""
         return self.sqrt(self.sqrt_ad(fields), fields)

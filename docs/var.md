@@ -1697,6 +1697,64 @@ after MPAS has diagnosed `pressure_base` again (2e-7 away from the background's)
 Its `pressure_p` therefore differs from `add_incr`'s by 3e-6, so the 4DFGAT
 check compares pressure through p against that forecast's first state.
 
+### Hex EnVar: ensemble covariances and 3DEnVar (H7, opt-in, Python API)
+
+`woof.hex.var.ensemble` gives hex 3D-Var an ensemble B. Any `HexB` drops into
+`HexThreeDVar`, so 3DEnVar is 3D-Var with one of these:
+
+- `EnsembleB(members, localization)` is OOPS 1.13.0's `EnsembleCovariance`
+  (`covariance model: ensemble`), the MPAS-JEDI parity form. The perturbations
+  are the members minus their mean (summed in member order, then times 1/N),
+  and B dx = 1/(N-1) sum_m x'_m o L(x'_m o dx). Without a localisation it is the
+  raw ensemble covariance. B^-1 is OOPS's GMRESR, which gives the nonlinear Jb
+  that MPAS-JEDI prints. `read_member(path)` reads a member's analysis
+  variables from an `EnsForCov`/`mpasout` file, as MPAS-JEDI's `ensemble`
+  stream does.
+- `NicasLocalization.from_file(nicas_local)` is the EnVar ctests'
+  localisation: SABER's `BUMP_NICAS` with `multivariate strategy: duplicated`.
+  One NICAS block is shared by every variable, so it also localises the
+  cross-covariances, and the surface field sits on the bottom level. It is part
+  of the `bump` opt-in (`WOOF_ENABLE_BUMP=1`; BUMP is CeCILL-C), as `NicasB` is.
+- `RdaEnsembleB(mesh_xyz, members, ...)` is the production ensemble B
+  (decision D4): WOOF-RDA's `HybridEnsembleB`, B = S S^T. Its localisation is
+  fifth-order Gaspari-Cohn, horizontally on `n_loc_nodes` Fibonacci nodes
+  (`L_h_km`) and vertically in levels (`L_v_levels`), with one localised weight
+  field per member shared by all variables. WOOF-RDA builds the operator;
+  S and S^T run through CuPy, on CUDA or on Metal through woof's facade, in
+  float32 (`device=False` runs RDA's own NumPy binary64). On Metal the facade
+  currently does the matmul and the gather on the host words.
+
+```python
+from woof.hex.var import ensemble as ens
+members = [ens.read_member(f) for f in member_files]
+B = ens.EnsembleB(members, ens.NicasLocalization.from_file("mpas_bumploc_nicas_local_000001-000001.nc"))
+# production:
+B = ens.RdaEnsembleB(ens.unit_xyz(geom["latCell"], geom["lonCell"]), members)
+res = HexThreeDVar(geom, background, B, spaces).run((10, 10))
+```
+
+The CLI door (`woof hex var`) does not take an ensemble yet.
+
+Gates (x1.2562, MPAS-JEDI's `3denvar_bumploc` ctest: 5 members, BUMP NICAS
+localisation, UFO filters, 2 x 10 DRPCG; `tools/mpasjedi_oracle/dump_h7.sh`,
+`tests/test_hex_var_h7_bump.py`, `WOOF_MPASJEDI_H7_DATA`; every input is a
+file, so the dump runs the ctest's own code with no shim). Exact mode, on the
+Mac's host backend:
+
+| Check | 3DEnVar | Gate |
+|---|---|---|
+| J0 (first outer loop) | 4e-16 | 1e-12 relative |
+| Jo per obs space, Jb, J and nobs, every evaluation | below gate | 1e-10 relative |
+| QC flags (EffectiveQC, last loop) | equal | equal |
+| increment of each outer loop | 2e-15, 1.2e-13 | 1e-10 relative to its maximum |
+| total increment, analysis fields | below gate | 1e-10, 1e-12 |
+
+`RdaEnsembleB` (`tests/test_hex_var_h7.py`, synthetic 642-cell mesh): S and
+S^T are `HybridEnsembleB.forward` and `adjoint` word for word through the
+variable map; the device pair (float32) is within 1e-5 of them; S^T is S's
+adjoint to 1e-12 (binary64); and 3DEnVar on the device ends at the binary64
+host run's J to 1e-4.
+
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
