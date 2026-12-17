@@ -792,16 +792,25 @@ def read_obs_ascii(path, proj: LambertWRFDA, *, analysis_date: str, time_window_
     # da_ffdduv on every wind level of the reports in the window (a pure function of the
     # level's speed, direction and the report's longitude; the others are never read)
     if wind_levels:
-        u, v = proj.ffdduv_array([lev["speed"].inv for lev in wind_levels],
-                                 [lev["v"].inv for lev in wind_levels], wind_lons, cm)
+        speeds = [lev["speed"].inv for lev in wind_levels]
+        dirs = [lev["v"].inv for lev in wind_levels]
+        if hasattr(proj, "ffdduv_array"):
+            u, v = proj.ffdduv_array(speeds, dirs, wind_lons, cm)
+        else:   # another geometry (hex's column provider): its own ffdduv, point by point
+            uv = [proj.ffdduv(s_, d_, o_) for s_, d_, o_ in zip(speeds, dirs, wind_lons)]
+            u, v = [a for a, _ in uv], [b for _, b in uv]
         for lev, uu, vv in zip(wind_levels, u, v):
             lev["u"].inv = uu
             lev["v"].inv = vv
 
     xs, ys = ([], [])
     if reports:
-        xa, ya = proj.llxy_array([r[4] for r in reports], [r[5] for r in reports])
-        xs, ys = xa.tolist(), ya.tolist()
+        if hasattr(proj, "llxy_array"):
+            xa, ya = proj.llxy_array([r[4] for r in reports], [r[5] for r in reports])
+            xs, ys = xa.tolist(), ya.tolist()
+        else:
+            xy = [proj.llxy(r[4], r[5]) for r in reports]
+            xs, ys = [a for a, _ in xy], [b for _, b in xy]
     # Pass 2: the domain check and the per-type filling, report by report.
     for rep_, x, y in zip(reports, xs, ys):
         platform, date_char, name, nlev, lat, lon, elv, sid, fm, pw_inv, pw_qc, pw_err, slp_inv, each = rep_
