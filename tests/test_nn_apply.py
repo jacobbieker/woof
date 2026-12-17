@@ -11,6 +11,7 @@ the artefact and the settings so a resume cannot splice two trajectories.
 
 from __future__ import annotations
 
+import dataclasses
 import copy
 from types import SimpleNamespace
 
@@ -339,6 +340,8 @@ def test_review_refusals_identity_and_fallback_faces(monkeypatch, tmp_path):
         m.setattr(models, "default_backend", lambda: "torch")
         m.setattr(models, "_torch_importable", lambda: False)
         assert seat.identity()["backend"] == "cupy"
+        host = dataclasses.replace(seat.settings, device="cpu")   # a non-CUDA device: auto runs on the host
+        assert host.identity()["backend"] == "numpy"
     # A face beside a fallback column takes the scheme's word alone.
     nz, ny, nx = seat.shape
     bad = np.zeros(ny * nx, dtype=bool)

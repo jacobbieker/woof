@@ -165,14 +165,66 @@ def _context(lat, lon):
     return SimpleNamespace(valid_time=START.replace(tzinfo=None), latitude=lat, longitude=lon)
 
 
-def test_the_wrf_route_seam_is_off_by_default(monkeypatch):
+def test_the_wrf_route_seam_is_off_unless_the_run_defaults_it_on(monkeypatch):
     monkeypatch.delenv(sio.FIELDS_ENV, raising=False)
     fields = {"XICE": np.zeros((2, 2))}
-    out, receipt = sio.apply_observed_sea_ice(fields, context=_context(np.zeros((2, 2)), np.zeros((2, 2))))
+    ctx = _context(np.zeros((2, 2)), np.zeros((2, 2)))
+    out, receipt = sio.apply_observed_sea_ice(fields, context=ctx)
     assert out is fields and receipt == {"analysis": "off"}
     monkeypatch.setenv(sio.FIELDS_ENV, "ims")
     with pytest.raises(ValueError, match="must be one of"):
         sio.field_choice()
+    monkeypatch.setenv(sio.FIELDS_ENV, "off")           # the opt-out beats the default
+    out, receipt = sio.apply_observed_sea_ice(fields, context=ctx, default_on=True)
+    assert out is fields and receipt == {"analysis": "off"}
+
+
+def test_default_on_follows_the_correct_mode_prognostic_ice(monkeypatch):
+    from woof import correct_mode
+
+    monkeypatch.setattr(correct_mode, "STRICT", False)
+    assert sio.default_on_for(SimpleNamespace(seaice_prognostic=True)) is True
+    assert sio.default_on_for(SimpleNamespace(seaice_prognostic=False)) is False   # physics.mode = exact
+    monkeypatch.setattr(correct_mode, "STRICT", True)                              # GPUWM_WRF_EXACT=1
+    assert sio.default_on_for(SimpleNamespace(seaice_prognostic=True)) is False
+
+
+def test_the_default_fetches_nothing_for_a_domain_without_polar_sea(monkeypatch):
+    monkeypatch.delenv(sio.FIELDS_ENV, raising=False)
+    monkeypatch.setattr(sio, "observed_sea_ice", lambda *a, **k: pytest.fail("no fetch for a tropical sea"))
+    fields = {"XICE": np.zeros((2, 2))}
+    out, receipt = sio.apply_observed_sea_ice(fields, context=_context(np.full((2, 2), 10.0), np.zeros((2, 2))),
+                                              landmask=np.zeros((2, 2)), default_on=True)
+    assert out is fields and "poleward of 35" in receipt["analysis"]
+
+
+def test_the_default_falls_back_osisaf_then_nsidc_then_the_forcings_ice(monkeypatch, capsys):
+    monkeypatch.delenv(sio.FIELDS_ENV, raising=False)
+    calls = []
+
+    def observe(valid_time, lat, lon, *, cell_width_m, source):
+        calls.append(source)
+        fraction = np.full(np.shape(lat), np.nan if source == "osisaf" else 0.8)
+        return sio.SeaIceStart(fraction=fraction, thickness_m=np.ones(np.shape(lat)),
+                               thickness_source=np.zeros(np.shape(lat), np.int8),
+                               receipt={"analysis": source, "hemispheres": {}})
+
+    monkeypatch.setattr(sio, "observed_sea_ice", observe)
+    lat = np.full((2, 2), 80.0)
+    fields = {"SEAICE": np.zeros((2, 2), np.float32)}
+    out, receipt = sio.apply_observed_sea_ice(fields, context=_context(lat, np.zeros((2, 2))),
+                                              landmask=np.zeros((2, 2)), default_on=True)
+    assert calls == ["osisaf", "nsidc"] and receipt["analysis"] == "nsidc"
+    assert receipt["by_default"] and receipt["fell_back_from"] == ["osisaf"]
+    assert np.allclose(out["SEAICE"], 0.8)
+    # No analysis at all: the forcing's ice stays, with a logged note, and nothing raises.
+    monkeypatch.setattr(sio, "observed_sea_ice", lambda v, la, lo, *, cell_width_m, source: sio.SeaIceStart(
+        fraction=np.full(np.shape(la), np.nan), thickness_m=np.ones(np.shape(la)),
+        thickness_source=np.zeros(np.shape(la), np.int8), receipt={"analysis": source, "hemispheres": {}}))
+    out, receipt = sio.apply_observed_sea_ice(fields, context=_context(lat, np.zeros((2, 2))),
+                                              landmask=np.zeros((2, 2)), default_on=True)
+    assert out is fields and receipt["sea_cells_covered"] == 0
+    assert "keeps the forcing's ice" in capsys.readouterr().err
 
 
 @requires_netcdf_bridge
@@ -231,16 +283,25 @@ def test_hex_patch_without_a_seaice_record_writes_nothing(tmp_path):
     assert resolve_choice(None)[0] == "off"
 
 
-def test_thickness_prior_is_opt_in_and_receipted(monkeypatch):
+def test_thickness_prior_is_the_default_and_the_constant_restores_the_old_start(monkeypatch):
     from woof.ocean import seaice
 
+    cfg = SimpleNamespace(seaice_initial_thickness=1.0)
     monkeypatch.delenv(seaice.THICKNESS_ENV, raising=False)
-    assert seaice.thickness_prior_choice() == "constant" and seaice.thickness_prior_receipt() is None
+    assert seaice.thickness_prior_choice(cfg) == "hemisphere" and seaice.thickness_prior_receipt() is None
+    # A run that names its own constant keeps it; so does the opt-out and a strict WRF process.
+    assert seaice.thickness_prior_choice(SimpleNamespace(seaice_initial_thickness=0.7)) == "constant"
+    monkeypatch.setenv(seaice.THICKNESS_ENV, "constant")
+    assert seaice.thickness_prior_choice(cfg) == "constant"
     monkeypatch.setenv(seaice.THICKNESS_ENV, "hemisphere")
     assert seaice.thickness_prior_receipt()["north_m"] == 1.0
     monkeypatch.setenv(seaice.THICKNESS_ENV, "osisaf")
     with pytest.raises(ValueError, match="must be one of"):
         seaice.thickness_prior_choice()
+    from woof import correct_mode
+    monkeypatch.delenv(seaice.THICKNESS_ENV, raising=False)
+    monkeypatch.setattr(correct_mode, "STRICT", True)
+    assert seaice.thickness_prior_choice(cfg) == "constant"
 
 
 def test_hex_patch_keeps_the_forcings_land(tmp_path):

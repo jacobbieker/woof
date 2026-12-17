@@ -394,6 +394,8 @@ def test_coverage_names_the_composites():
     assert rows["opera"]["status"] == "the grid holds the area" and rows["norway"]["grid_fraction"] == 0.0
     assert "4dvar --composite-radar: opera" in europe["radar"]
     assert europe["engines"]["4dvar"]["recipe_composite_radar"] == FORK_RECIPES[("4dvar", "area_radar")]
+    assert (europe["engines"]["4dvar"]["recipe_radio_occultation_composite_radar"]
+            == FORK_RECIPES[("4dvar", "area_ro_radar")])
     nordic = coverage.report(rda_area.parse("box:14,16,62.7,63.3"))
     assert {r["source"] for r in nordic["radar_composites"] if r["grid_fraction"] > 0} >= {"opera", "norway"}
     tokyo = coverage.report(rda_area.parse("circle:35.7,139.7,300"))

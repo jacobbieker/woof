@@ -72,3 +72,64 @@ def test_env_without_path_does_not_fall_back_to_the_process_path(nowhere, monkey
     monkeypatch.setenv("PATH", os.path.dirname(on_path))
     assert ct.find_nvcc({}) is None
     assert ct.find_nvcc() == on_path
+
+
+def test_toolkit_root_is_the_found_nvcc_s_root(nowhere):
+    _fake(nowhere / "home")
+    _fake(nowhere / "cpath")
+    env = {"PATH": "", "CUDA_HOME": str(nowhere / "home"), "CUDA_PATH": str(nowhere / "cpath")}
+    assert ct.toolkit_root(env) == (nowhere / "home").resolve()
+    assert ct.toolkit_root({"PATH": ""}) is None
+
+
+def test_toolkit_root_follows_a_symlinked_nvcc(nowhere):
+    real = _fake(nowhere / "cuda-99.9")
+    (nowhere / "usr" / "bin").mkdir(parents=True)
+    os.symlink(real, nowhere / "usr" / "bin" / "nvcc")
+    assert ct.toolkit_root({"PATH": str(nowhere / "usr" / "bin")}) == (nowhere / "cuda-99.9").resolve()
+
+
+def _hip_driver_links(monkeypatch, tmp_path, env):
+    """The -L toolkit dirs and identity path woof.hip_rust.driver builds the NVIDIA driver with."""
+    import subprocess
+    import woof.hip_backend as hb
+    from woof import hip_rust
+    monkeypatch.setattr(hb, "toolchain_identity", lambda: ("hipcc", "fake hipcc"))
+    monkeypatch.setattr(hb, "compiler_dependencies", lambda hipcc: {})
+    monkeypatch.setattr(hb, "nvidia_banner", lambda compiler: "fake nvcc")
+    for k in ("WOOF_HIP_NVIDIA_CUDA_PATH", "CUDA_HOME", "CUDA_PATH", "HIPCC_NVIDIA"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("WOOF_BACKEND", "hip-nvidia")
+    monkeypatch.setenv("CUPY_CACHE_DIR", str(tmp_path / "cache"))
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    seen = {}
+
+    def run(command, **kw):
+        seen["command"] = command
+        return subprocess.CompletedProcess(command, 1, "", "stop here")
+
+    monkeypatch.setattr("subprocess.run", run)
+    with pytest.raises(RuntimeError, match="stop here"):
+        hip_rust.driver()
+    return [a[2:] for a in seen["command"] if a.startswith("-L")]
+
+
+def test_hip_rust_links_the_toolkit_cuda_toolkit_finds(nowhere, monkeypatch):
+    _fake(nowhere / "home")
+    _fake(nowhere / "cpath")
+    links = _hip_driver_links(monkeypatch, nowhere, {"CUDA_HOME": str(nowhere / "home"),
+                                                     "CUDA_PATH": str(nowhere / "cpath")})
+    assert links[0] == str((nowhere / "home").resolve() / "lib")
+
+
+def test_hip_rust_without_a_toolkit_names_usr_local_cuda(nowhere, monkeypatch):
+    assert _hip_driver_links(monkeypatch, nowhere, {})[0] == "/usr/local/cuda/lib"
+
+
+def test_hip_rust_override_still_wins(nowhere, monkeypatch):
+    _fake(nowhere / "home")
+    links = _hip_driver_links(monkeypatch, nowhere, {"CUDA_HOME": str(nowhere / "home"),
+                                                     "WOOF_HIP_NVIDIA_CUDA_PATH": str(nowhere / "pinned")})
+    assert links[0] == str(nowhere / "pinned" / "lib")

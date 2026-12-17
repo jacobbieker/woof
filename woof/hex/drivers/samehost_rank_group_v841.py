@@ -193,8 +193,11 @@ def op_construct(ctx, *, local, attach, arwen_checkout, stop_on_refusal, compile
             from woof.hex.arwen_surface_update import attach_host
             attach_host(stack["backend"], attach if attach is not None else ctx.host, ctx.schedule, ctx.output_root,
                         dt=float(forecast.DT_SECONDS), layout=layout, wave_ranks=(ctx.rank, ctx.layouts))
-            from woof.hex.spacewx_history import refuse_unwired as refuse_spacewx
-            refuse_spacewx(stack["backend"], "a same-host rank run")
+            # spacewx_ionosphere_opt / spacewx_aurora_opt (woof.hex.spacewx_history): this rank's seam evaluates its
+            # owned cells at each frame (op_spacewx_take); every frame's monthly maps load now, before the time loop.
+            from woof.hex import spacewx_history as _spacewx_history
+            _spacewx_history.preload(_spacewx_history.backend_holders(stack["backend"]),
+                                     ctx.schedule["valid_times"].values())
             stack["restart_forcing"] = (restart.restore_forcing(restart_entry, stack)
                                          if restart_entry is not None else None)
             from woof.hex.partition_overlap_v841 import interior_edges
@@ -566,6 +569,22 @@ def op_gfs_take(ctx, *, step):
         return _gfs_history.rank_take(ctx.stack, float(step) * float(ctx.forecast.DT_SECONDS))
 
 
+def op_spacewx_armed(ctx):
+    """Whether this rank's seam writes the space-weather rows (spacewx_ionosphere_opt / spacewx_aurora_opt)."""
+    from woof.hex import spacewx_history as _spacewx_history
+    return bool(_spacewx_history.backend_holders(ctx.stack["backend"]))
+
+
+def op_spacewx_take(ctx, *, valid_time):
+    """This rank's space-weather rows on its owned cells at a frame's valid time (spacewx_history.owned_fields;
+    None: the options are off)."""
+    from woof.hex import spacewx_history as _spacewx_history
+    if not _spacewx_history.backend_holders(ctx.stack["backend"]):
+        return None
+    with ctx.cp.cuda.Device(ctx.device), (ctx.stream if ctx.stream is not None else nullcontext()):
+        return _spacewx_history.owned_fields(ctx.stack["backend"], valid_time, int(ctx.layout.n_owned_cells))
+
+
 OPS = {
     "wave_take": op_wave_take, "wave_roughness": op_wave_roughness,
     "ocean_take": op_ocean_take, "ocean_publish": op_ocean_publish,
@@ -576,7 +595,8 @@ OPS = {
     "health": op_health, "compile_manifest": op_compile_manifest, "checkpoint": op_checkpoint,
     "collect_forcing": op_collect_forcing, "final": op_final,
     "gfs_v17_interface_pressure": op_gfs_v17_interface_pressure, "gfs_v17_whole_mesh": op_gfs_v17_whole_mesh,
-    "gfs_geometry": op_gfs_geometry, "gfs_take": op_gfs_take,
+    "gfs_geometry": op_gfs_geometry, "gfs_take": op_gfs_take, "spacewx_armed": op_spacewx_armed,
+    "spacewx_take": op_spacewx_take,
 }
 
 

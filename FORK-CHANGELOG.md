@@ -34,6 +34,13 @@ releases and is kept as upstream wrote it.
   - The fork's SoA table cache (#1299) gives way to 1.2.5's content-keyed one.
 
   The forecasts are unchanged.
+- MPAS-Seaice books (corrected mode only, read-only; user decision 2026-12-16, option (b)): the vertical
+  thermodynamics writes out the energy BL99 leaves unclosed (`efinal - einit - einp` per category, weighted by
+  `aicen_init`) to `pools["woof"]["verticalThermoEnergyUnclosed"]`; the conservation-check member counts it
+  (`woofUnclosedEnergy`, `woofAbsoluteEnergyError`) and forms the energy change from its double-double totals.
+  The X3 books gate the sea ice's energy at 1e-12 of the change or 1e-15 of the content (was 1e-10 of the
+  content). No model word changes; the exact mode's books are v8.4.2's alone. A corrected-mode coupled restart
+  written before this change is refused by name (its member words lack the WOOF energy words).
 - MPAS-Seaice correction `lateral_melt_heat` (on in the corrected mode; exact mode keeps v8.4.2's words; a
   model-state change, user decision 2026-12-16): `lateral_melt` forms the ocean heat flux from the ice and snow
   volumes before the melt, as its water and salt do. v8.4.2 uses the volumes after it, so the ocean got
@@ -69,7 +76,7 @@ releases and is kept as upstream wrote it.
   5 dBZ, the NEXRAD clear-air rule for no echo). `woof rda coverage` lists the composites over an area. Stage-2
   weights w_composite and w_composite_clear are 0.20 (error inflated from 5 to about 11 dBZ for the composite's
   representativeness and its correlated slots; at 1.0 the term dominated J and worsened the conventional fit; pb gate:
-  upper-air wind and surface fits within 5% of the no-composite run, composite misfit still falling). The term stays opt-in.
+  upper-air wind and surface fits within 5.2% of the no-composite run (22.3k against 21.2k), composite misfit still falling). The term stays opt-in.
 - WOOF-RDA anywhere A9: the fast engine at the WSR-88Ds outside the lower 48. The site table adds the 16 Level II
   sites of Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa (NCEI HOMR positions; RKJK and RODN are
   intermittent in the bucket). The new fork recipe `fast_nexrad_2026-12-15.yaml` (region `nexrad`, spherical

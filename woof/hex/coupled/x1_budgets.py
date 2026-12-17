@@ -21,8 +21,11 @@ the host). Each coupling window is held to:
   what x2o's ``Foxx_rofl`` gave the ocean, within :data:`TOLERANCE`.
 - with the coupled sea ice (X3), the ice's own books (:func:`ice_books`): MPAS-Seaice v8.4.2's
   conservation-check member (:mod:`woof.hex.mpas_seaice.conservation_check_v842`, its output each
-  window): the ice's energy, mass and salt change against what came in; mass and salt as the ocean's,
-  energy within :data:`ICE_ENERGY_CONTENT_TOLERANCE` of its content (the member's own accounting).
+  window): the ice's energy, mass and salt change against what came in; mass and salt as the ocean's.
+  Energy: in the corrected mode (the member's double-double sums) with the energy the vertical
+  thermodynamics leaves unclosed counted (WOOF's read-only row ``woofUnclosedEnergy``), as the ocean's heat:
+  within :data:`TOLERANCE` of the change or :data:`CONTENT_TOLERANCE` of the content; in the exact mode
+  (v8.4.2's words alone) within :data:`ICE_ENERGY_CONTENT_TOLERANCE` of its content.
 
 The gate (:func:`check`): heat and volume within :data:`TOLERANCE` (1e-12)
 relative to the window's change, salt within 1e-12 relative to the content.
@@ -104,7 +107,8 @@ ICE_EXCHANGE_FIELDS = ("Fioi_melth", "Fioi_meltw", "Fioi_salt")
 ICE_BOOK_FIELDS = sd.EXCHANGE_FIELDS + ICE_EXCHANGE_FIELDS
 
 
-#: the sea ice's energy, relative to its content: v8.4.2's conservation-check member does not close the
+#: the exact mode's sea-ice energy bound (v8.4.2's words alone; the corrected mode counts the unclosed energy
+#: and gates as the ocean's heat), relative to its content: v8.4.2's conservation-check member does not close the
 #: energy to rounding because BL99's temperature solve stops at |dTsf| < 5e-4 K and holds the column's energy
 #: only to 0.9 * ferrmax (9e-4 W/m2); measured 2e-14 .. 5e-12 of the content over the X3 test's windows (BL99, 1 h). Mass and salt
 #: are held to :data:`TOLERANCE` of the change or :data:`CONTENT_TOLERANCE` of the content, as the ocean.
@@ -120,7 +124,10 @@ def ice_books(report: dict) -> dict:
     """The sea ice's window from its conservation-check member (the member's output each window): per
     quantity the content, change, what came in (``netFlux * config_dt``) and the member's absolute error,
     that error relative to the change (``ice_<q>_rel``) and to the content (``ice_<q>_rel_content``), and
-    the member's own words (``ice_conservation``)."""
+    the member's own words (``ice_conservation``). With the member's WOOF energy words (the corrected mode):
+    the energy the vertical thermodynamics left unclosed (``ice_energy_unclosed``) and the error once it is
+    counted, relative to the change and the content (``ice_energy_closed_rel``,
+    ``ice_energy_closed_rel_content``)."""
     out = {"ice_conservation": report}
     for q, (final, change, _net, error) in ICE_BOOK_WORDS.items():
         r = report[q]
@@ -129,6 +136,12 @@ def ice_books(report: dict) -> dict:
         out[f"ice_{q}_in"] = r[change] + r[error]
         out[f"ice_{q}_rel"] = sd.relative_error(r[change] + r[error], r[change])
         out[f"ice_{q}_rel_content"] = abs(r[error]) / abs(r[final]) if r[final] else abs(r[error])
+    e = report["energy"]
+    if "woofAbsoluteEnergyError" in e:
+        closed = e["woofAbsoluteEnergyError"]
+        out["ice_energy_unclosed"] = e["woofUnclosedEnergy"]
+        out["ice_energy_closed_rel"] = sd.relative_error(e["energyChange"] + closed, e["energyChange"])
+        out["ice_energy_closed_rel_content"] = abs(closed) / abs(e["finalEnergy"]) if e["finalEnergy"] else abs(closed)
     return out
 
 
@@ -220,15 +233,29 @@ def gate(book: dict, *, tolerance: float = TOLERANCE, content_tolerance: float =
 
 def _ice_gate(book: dict, tolerance: float, content_tolerance: float) -> None:
     """The sea ice's own books (:func:`ice_books`): mass and salt within ``tolerance`` of the change or
-    ``content_tolerance`` of the content, energy within :data:`ICE_ENERGY_CONTENT_TOLERANCE` of the content."""
+    ``content_tolerance`` of the content. Energy, with the unclosed energy counted (the corrected mode's
+    books), the same; else (the exact mode's) within :data:`ICE_ENERGY_CONTENT_TOLERANCE` of the content. The
+    energy's bound goes into the book (``ice_energy_gate``: ``change``, ``content`` or ``member``)."""
     for q in ("mass", "salt"):
         if not (abs(book[f"ice_{q}_rel"]) <= tolerance or abs(book[f"ice_{q}_rel_content"]) <= content_tolerance):
             raise AssertionError(f"mpas-ocean books: the sea ice's {q} is off by {book[f'ice_{q}_rel']:.3e} of the "
                                  f"change and {book[f'ice_{q}_rel_content']:.3e} of the content (bounds "
                                  f"{tolerance:g}, {content_tolerance:g})")
+    if "ice_energy_closed_rel" in book:
+        rel, rel_content = book["ice_energy_closed_rel"], book["ice_energy_closed_rel_content"]
+        if abs(rel) <= tolerance:
+            book["ice_energy_gate"] = "change"
+        elif abs(rel_content) <= content_tolerance:
+            book["ice_energy_gate"] = "content"
+        else:
+            raise AssertionError(f"mpas-ocean books: the sea ice's energy, its unclosed energy counted, is off by "
+                                 f"{rel:.3e} of the change and {rel_content:.3e} of the content (bounds "
+                                 f"{tolerance:g}, {content_tolerance:g})")
+        return
     if not abs(book["ice_energy_rel_content"]) <= ICE_ENERGY_CONTENT_TOLERANCE:
         raise AssertionError(f"mpas-ocean books: the sea ice's energy is off by {book['ice_energy_rel_content']:.3e} "
                              f"of its content (bound {ICE_ENERGY_CONTENT_TOLERANCE:g})")
+    book["ice_energy_gate"] = "member"
 
 
 def check(book: dict, **bounds) -> None:

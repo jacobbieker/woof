@@ -1,8 +1,9 @@
 //! Precipitation-type operators: the UPP/NCEP algorithms, selectable by name.
 //!
-//! The in-house frozen-share heuristic stays where it is (rw-wrfbatch
-//! `push_precip_type`) and stays the default.  This module adds the published
-//! alternatives, each a pure function of one column so the WRF-history path,
+//! The default is the HRRR-style [`PtypeMethod::Hydrometeor`] ([`DEFAULT_METHOD`]);
+//! the old in-house frozen-share heuristic stays where it is (rw-wrfbatch
+//! `push_precip_type`) and is selectable as `heuristic`.  This module holds the
+//! published algorithms, each a pure function of one column so the WRF-history path,
 //! the hex (native-wrfout) path and pressure-level members share them:
 //!
 //! * [`explicit`]: UPP `CALWXT_EXPLICIT` (NCEP post, public domain).  Snow
@@ -36,9 +37,12 @@ pub const RAIN: u8 = 8;
 const T0: f64 = 273.15;
 const G: f64 = 9.80665;
 
+/// The default precipitation-type method (user decision 2026-12-17).
+pub const DEFAULT_METHOD: PtypeMethod = PtypeMethod::Hydrometeor;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PtypeMethod {
-    /// The in-house frozen-share heuristic (the default, in rw-wrfbatch).
+    /// The old in-house frozen-share heuristic (selectable by name, in rw-wrfbatch).
     Heuristic,
     /// UPP CALWXT_EXPLICIT driven by the microphysics hydrometeors.
     Hydrometeor,
@@ -51,7 +55,8 @@ pub enum PtypeMethod {
 impl PtypeMethod {
     pub fn parse(text: &str) -> Result<Self, String> {
         match text.trim().to_ascii_lowercase().replace('-', "_").as_str() {
-            "" | "heuristic" | "default" | "inhouse" | "in_house" => Ok(Self::Heuristic),
+            "" | "default" => Ok(DEFAULT_METHOD),
+            "heuristic" | "inhouse" | "in_house" | "legacy" => Ok(Self::Heuristic),
             "hydrometeor" | "explicit" | "hrrr" | "upp" => Ok(Self::Hydrometeor),
             "bourgouin" | "bourg" => Ok(Self::Bourgouin),
             "ramer" => Ok(Self::Ramer),

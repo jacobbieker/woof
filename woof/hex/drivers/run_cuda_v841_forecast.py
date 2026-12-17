@@ -771,6 +771,11 @@ def _suite_host(
         # Read by wind_farm_scheme = "fitch_wrf" alone (woof.hex.wind_farm); an adapter that
         # predates it is handed exactly the keywords it was handed before.
         extra["interior_column"] = interior_column
+    from woof.hex.cuda_suite_physics_v841 import reads_run_length
+    if reads_run_length(suite.get("physics")):
+        # solar_tsi_opt / solar_ssi_opt fetch and check the solar series for the
+        # whole forecast at construction (a run across Dec 31 reads both years).
+        extra["run_seconds"] = run_seconds
     # The per-cell inputs the selection's schemes read beyond the init's dozen
     # (woof.hex.surface_inputs): CLM lake's mask and bathymetry first.  A
     # selection that reads none binds nothing and its mapping is unchanged;

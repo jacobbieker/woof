@@ -2024,6 +2024,34 @@ warning, and set `max_time_step` yourself if the run stops.
 Roots built from `WPS_GEOG` on the ERA5, GFS, native HRRR and mapped-source (ICON, ECMWF and the rest) routes carry the setting, and so does every nest.
 A root loaded from a prebuilt static cache that does not record its smoothing refuses a non-default setting before integrating default terrain.
 
+## Snow, ice and precipitation-type defaults (changed 2026-12-17)
+
+Each entry gives the before, the after and how to restore the before.
+
+- **Precipitation type (`precipitation_type`, `categorical_*`).** Before: the in-house frozen-share
+  heuristic. After: the HRRR-style `hydrometeor` type (UPP `CALWXT_EXPLICIT` from the lowest-level
+  hydrometeor fall flux). Restore: `GPUWM_PTYPE_METHOD=heuristic` (other names: `bourgouin`, `ramer`,
+  `dominant`). A post-processing product only: model state and every parity pin are unchanged, and exact
+  mode takes the same default (no gate compares it with WRF or UPP). Stores imported under the old default
+  are not reused.
+
+- **Observed sea-ice start (WRF route).** Before: the forcing's ice fraction, rounded at the land model's
+  threshold, over `seaice_initial_thickness` (1 m). After: the OSI SAF (then NSIDC) concentration at the
+  start, over a hemisphere thickness prior (1 m north, 0.5 m south). Restore: `WOOF_SEA_ICE_ANALYSIS=off`
+  and `WOOF_SEA_ICE_THICKNESS=constant`. The fraction still rounds at the land model's threshold unless
+  `fractional_seaice = 1`. Exact mode (`GPUWM_WRF_EXACT=1`, `physics.mode = exact`, or
+  `seaice_prognostic = false`) keeps WRF's own start; a missing analysis keeps the forcing's ice with a
+  logged note. The coupled-hex flag `--mpas-ocean-sea-ice-obs` is unchanged (default `off`).
+
+- **SNODAS on the HRRR-hierarchy and met_em starts.** Before: the forcing's snow. After: the SNODAS
+  analysis over CONUS, as every other WRF route does. Restore: `WOOF_SNOW_ANALYSIS=off`.
+- **Hex R1 Noah-MP snow start.** `noahmp_snow_tinit = 2` (conduction profile), already the RunConfig
+  default there, now pinned. Restore: `WOOF_HEX_NOAHMP_SNOW_TINIT=1`.
+- **Prepared-start identity.** `WOOF_SNOW_ANALYSIS`, `WOOF_SNOW_COVER`, `WOOF_SEA_ICE_ANALYSIS`,
+  `WOOF_SEA_ICE_THICKNESS`, `WOOF_HEX_SNOW_ANALYSIS`, `WOOF_HEX_SNOW_COVER`, `WOOF_HEX_SEA_ICE_ANALYSIS` and
+  `WOOF_HEX_NOAHMP_SNOW_TINIT` are part of a prepared cache's identity; a cache prepared under one setting
+  is refused under another.
+
 ## Runtime choices on an existing prepared state
 
 The Python prepared-forecast API accepts `runtime_run_overrides` for run
@@ -2178,7 +2206,9 @@ The `spacewx_f107_*` and `spacewx_ionosphere_maps` keys are refused while
 radiation scheme, since the ionosphere uses the radiation geometry's columns.
 It is also refused on a streamed (tiled) domain.
 Hex's generic column seam takes it (`--physics spacewx_ionosphere_opt=1`) and
-writes each row as one value per cell, `(Time, nCells)`. Hex's MPAS v8.4.2 suite
+writes each row as one value per cell, `(Time, nCells)`, on one card, on same-host
+ranks (`--samehost-devices`) and under full-step local time stepping, with the same
+words in each. Hex's MPAS v8.4.2 suite
 route also takes the keys from `--physics` and writes the rows per cell, with no
 radiation condition (docs/spacewx.md). Its CCIR/URSI maps and IGRF-14 coefficients are
 fetched on first use into `~/.woof/spacewx` (or `$WOOF_SPACEWX_CACHE`) and

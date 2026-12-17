@@ -10,6 +10,7 @@ specifics here.
 - [Backends and build](#backends-and-build)
   - [An Apple-silicon backend (MLX/Metal)](#an-apple-silicon-backend-mlxmetal)
   - [A host (CPU) backend](#a-host-cpu-backend)
+  - [One CUDA toolkit lookup](#one-cuda-toolkit-lookup)
   - [Free-threaded Pixi environments](#free-threaded-pixi-environments)
   - [Performance work](#performance-work)
   - [Continuous integration and releases](#continuous-integration-and-releases)
@@ -65,6 +66,7 @@ specifics here.
   - [ML ensemble members (opt-in)](#ml-ensemble-members-opt-in)
   - [Earth-2 models on Earth2Studio 1.0](#earth-2-models-on-earth2studio-10)
   - [HealDA v2 observation-only analysis (opt-in source)](#healda-v2-observation-only-analysis-opt-in-source)
+  - [WIS2 observations for HealDA v2 and the other Earth2Studio DA models (opt-in)](#wis2-observations-for-healda-v2-and-the-other-earth2studio-da-models-opt-in)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -72,7 +74,7 @@ specifics here.
   - [GFS lake and snow choices on a downloaded run](#gfs-lake-and-snow-choices-on-a-downloaded-run)
   - [Applied tooling](#applied-tooling)
   - [PV power conversion (opt-in, non-WRF)](#pv-power-conversion-opt-in-non-wrf)
-  - [Precipitation-type algorithms and the Cobb snow ratio (opt-in)](#precipitation-type-algorithms-and-the-cobb-snow-ratio-opt-in)
+  - [Precipitation-type algorithms and the Cobb snow ratio (opt-in)](#precipitation-type-algorithms-and-the-cobb-snow-ratio)
   - [Per-level interval-mean wind (opt-in, non-WRF)](#per-level-interval-mean-wind-opt-in-non-wrf)
   - [ERA5-style names in the Icechunk store](#era5-style-names-in-the-icechunk-store)
   - [A run's full config is stored in its Icechunk store](#a-runs-full-config-is-stored-in-its-icechunk-store)
@@ -560,6 +562,18 @@ any CPU. Each `.cu` unit is compiled by the host C++ compiler, and
 `import cupy` resolves to a CuPy-compatible layer over NumPy. It is never
 selected by default. Design and measurements:
 [docs/dev/host-backend.md](../dev/host-backend.md).
+
+### One CUDA toolkit lookup
+
+Every route that runs `nvcc` or links against the toolkit's libraries
+finds it through `woof.cuda_toolkit`: `PATH`, then `$CUDA_HOME/bin`,
+`$CUDA_PATH/bin`, `/usr/local/cuda/bin` and `/opt/cuda/bin`, with an
+error that lists every place it tried. This covers the samf analytical
+adjoint, the MYNN 4.7.1/4.8.0 builds, the surge device build, the HIP
+compiler identity and the HIP-on-NVIDIA Rust driver build (`hip_rust`).
+So the driver links the same toolkit the identity names. `CUDA_PATH` no
+longer outranks an nvcc on `PATH` there.
+`WOOF_HIP_NVIDIA_CUDA_PATH` still pins the driver's toolkit.
 
 ### Free-threaded Pixi environments
 
@@ -2315,7 +2329,9 @@ friends). So far:
   thermal initialisation, the thermal solver and basal melt, thickness
   and tracer advection, calving (every option, and front restoration,
   whose restored columns are gathered and re-initialised on the device),
-  subglacial hydrology, one forward-Euler time step, and the forward mode
+  subglacial hydrology (each subcycle takes its adaptive step from one
+  device read; the edge minima are a parallel reduction with the serial
+  fold's words), one forward-Euler time step, and the forward mode
   around it (the clock with its adaptive-step force alarm, the cold-start
   initialisation, the initial solve and the time-step loop, with a
   bitwise restart; `woof/hex/mpas_ice/forward_v842.py`), word-exact over
@@ -2559,7 +2575,7 @@ and ported to the device.
   120 windows pass.
 
   | Quantity | Max | Median |
-  |---|---|---|
+  |---|---|---|---|
   | Heat, relative to change | 5.24e-10 | 4.84e-12 |
   | Heat, relative to content | 7.48e-18 | 6.52e-18 |
   | Volume, relative to change | 9.80e-13 | 7.55e-14 |
@@ -2659,18 +2675,28 @@ and ported to the device.
   `tests/data/oracles/mpas_seaice_conservation`, four cases covering its
   branches). The corrected mode uses per-cell double-double terms summed
   in cell order, within 2 ulp of an exact sum. Each window's books gate
-  mass and salt at 1e-12 of the change (or 1e-15 of the content). Energy
-  is gated at 1e-10 of the ice's energy content instead. The member does not close energy to
-  rounding because BL99's temperature solve does not: it stops iterating
-  at |dTsf| < 5e-4 K and holds the column's energy to 0.9 x ferrmax
-  (9e-4 W/m2), and the member's error is that (about 2e-5 W/m2 a cell in
-  the X3 test). With both tolerances tightened in a diagnostic run the
-  error fell to the rounding of the content totals. (The area weights are
+  mass and salt at 1e-12 of the change (or 1e-15 of the content). The
+  member does not close energy to rounding because BL99's temperature
+  solve does not: it stops iterating at |dTsf| < 5e-4 K and holds the
+  column's energy to 0.9 x ferrmax (9e-4 W/m2). (The area weights are
   consistent: `scale_fluxes` divides by the same end-of-step area the
-  member multiplies by.) Measured over three
-  1 h windows, its energy error was 3.5e-10 to 1.2e-5 of the change but
-  2e-14 to 5.5e-12 of the content. Restarts carry the member's
-  accumulators. Nothing outside the books changes.
+  member multiplies by.) In the corrected mode the vertical
+  thermodynamics also writes that residual out, read only:
+  `efinal - einit - einp` per category (the `conservation_check_vthermo`
+  term), summed with the `aicen_init` weights into WOOF's own pool
+  (`pools["woof"]["verticalThermoEnergyUnclosed"]`). No model word
+  changes. The member then adds three WOOF words beside its own: the
+  accumulated unclosed energy (`woofUnclosedEnergy`), the energy content's
+  double-double low word, so the change is formed from the double-double
+  totals rather than from two rounded contents, and the error with the
+  unclosed energy counted (`woofAbsoluteEnergyError`). That energy is
+  gated like the ocean's heat: 1e-12 of the change or 1e-15 of the
+  content. Measured over four 30 min windows of the X3 test start the
+  closed error was 5e-16 to 1.4e-12 of the change and at most 8.5e-17 of
+  the content, where the member's own error was 1e-13 to 1.2e-5 of the
+  change. The exact mode keeps v8.4.2's words alone and its energy gate of
+  1e-10 of the content (user decision 2026-12-16, option (b)). Restarts
+  carry the member's accumulators. Nothing outside the books changes.
 - **Lateral melt's heat to the ocean (correction `lateral_melt_heat`,
   on in the corrected mode; a model-state change).** v8.4.2's
   `lateral_melt` (`ice_therm_itd.F90:928-944`) shrinks the category's ice
@@ -2987,7 +3013,10 @@ xkmh/xkhh with the 10 * mlen
 cap. Their binary32 base reproduces woof's strict `wrf_smag_deform` and
 `wrf_diff_opt1_km4` word for word, and they match WRFPLUS to about
 4e-16, except at the top level of a periodic seam, where WRF keeps a
-cold-zero slope and woof the true one. The rows that use them
+cold-zero slope and woof the true one. WRFPLUS's `a_cal_deform_and_div`
+overruns its y tapes on a periodic y axis, so the oracle build carries a
+small patch (`tools/wrfplus_oracle/wrfplus-deform-tape.patch`, tapes from
+`jts`) and the fully periodic case is graded for the AD too. The rows that use them
 (`hd_tl/hd_ad`: WRF `horizontal_diffusion` for u, v, w and scalars,
 `horizontal_diffusion_3dmp` for theta) reproduce woof's strict
 `wrf_diff_opt1_horizontal` and match WRFPLUS to about 1e-16.
@@ -3061,7 +3090,10 @@ numerics. It also reads OBSPROC's `obs_gts` ASCII the way WRFDA does:
 time window, domain check, wind rotation, `q` from `rh`, and the
 per-type error rules. On the tutorial case it keeps the same
 8,913 of the file's 9,061 reports as WRFDA, in the same order, with the
-same grid indices and errors. `VarCost` and `minimise_cg` add the cost
+same grid indices and errors. Reading the tutorial's `ob.ascii` takes about
+0.6 s (it took about 5 s): each repeated argument to the correctly rounded
+`sin`, `cos`, `exp` and `pow` is evaluated once, and the wind rotation and
+the domain check run over arrays, with the same words. `VarCost` and `minimise_cg` add the cost
 function, its gradient and WRFDA's conjugate-gradient minimiser in
 WRFDA's operation order, printing WRFDA's iteration log.
 It computes WRFDA's innovations, background
@@ -3095,7 +3127,7 @@ rounded `llxy` (double-double with Ziv's rounding test, the same words):
 `--tier oracle` runs on CUDA or Metal with the same words;
 `--tier production` (binary32) gives one digest on both. The default
 `--tier auto` is the oracle tier on a CUDA device or Metal and the
-reference tier otherwise (4D-Var, a hybrid on Metal, no device), printing one line with the reason;
+reference tier otherwise (4D-Var, no device; a hybrid or 4DEnVar on Metal takes the oracle tier, ~5x faster there), printing one line with the reason;
 it changes no word (`tests/test_var_tier_auto.py`, a radiance + VarBC
 case, on CUDA and Metal) and is ~9x faster on the 98x98x256 case
 (minimisation 263 s to 28.5 s on pb). The oracle tier takes the
@@ -3210,7 +3242,11 @@ from a WRF column gives the WRF route's words). `woof hex var` runs hex
 3D-Var from a YAML file with OOPS's DRPCG. B is WOOF-RDA's GPU covariance,
 or SABER's BUMP NICAS, StdDev and vertical balance read from BUMP's files.
 The BUMP readers are an opt-in (`WOOF_ENABLE_BUMP=1`), because BUMP's
-sources are CeCILL-C. The door writes the analysis, each loop's increment
+sources are CeCILL-C. WOOF-RDA's B is normalised to a unit-diagonal
+correlation by default since 2026-12-17, so its `stddev` is the error standard
+deviation. Before that, increments came out at about a tenth of it;
+`normalise: false` restores the old B. RDA's 240 km synoptic block is an
+opt-in. The door writes the analysis, each loop's increment
 and, optionally, an analysis bundle. On MPAS-JEDI's `3dvar_bumpcov` lane
 (conventional and GNSS-RO, no UFO filters yet) it matches every J to 1e-15
 and the analysis to 2e-15.
@@ -3395,7 +3431,7 @@ model or native MPAS-A.
 Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs` are read from the provider and cached under `$WOOF_SNOWICE_CACHE` (default `~/.cache/woof/snowice`).
 
 | Source | Where | Licence |
-|---|---|---|
+|---|---|---|---|
 | SYNOP `snow_depth`, `present_weather` | `bkr/obs/wis2_land.icechunk` (anonymous) | WMO WIS2 Global Cache data, WMO Resolution 40 "essential" data: free and unrestricted exchange, no licence text in the store. Redistribution terms are not stated by the store. |
 | MRMS `precipitation_flag` | `bkr/mrms/mrms.icechunk` (anonymous) | NOAA NSSL MRMS, US government work (public domain). The store itself carries no licence file. |
 | SNOTEL SWE and depth | NRCS AWDB REST service | USDA/NRCS, US government work (public domain); credit NRCS. |
@@ -3576,6 +3612,84 @@ relative differences were:
 - featurize: identical ids, and metadata within one bf16 ulp.
 - FiLM tokenizer 5.6e-3.
 
+### WIS2 observations for HealDA v2 and the other Earth2Studio DA models (opt-in)
+
+`woof fetch --source earth2-healda-v2 --earth2-obs MODE` chooses what the
+analysis assimilates. The default, `nnja`, is NNJA alone, as before.
+
+- `wis2` takes the conventional, GPS-RO and AMV streams from the WIS2
+  Global Cache archive (`bkr/obs/wis2.icechunk`) and the radiances from
+  NNJA.
+- `nnja+wis2` takes NNJA plus each WIS2 report NNJA lacks.
+- `wis2-only` takes WIS2 alone, with no radiances.
+
+`woof/obs/wis2_e2s.py` reads the window with `woof.obs.wis2`'s quality
+control and lays the reports out as Earth2Studio's NNJA sources do. It
+writes three wide frames: `prepbufr` (PrepBUFR report types 120/220,
+131/231, 180/280, 181/281, 183/284, 229 and 290, with NNJA's columns and
+quality mark 2), `gpsro` (the ionosphere-corrected bending angle at each
+tangent point) and `satwnd` (AMVs with the NCEP dump subset HealDA types
+them from). Each row also carries its WRFDA OBSPROC error. HealDA does not
+read the error.
+
+`woof obs wis2 e2s --init T --out DIR` writes the frames as Parquet with a
+receipt. The receipt records the store snapshot, the window and every QC
+count. `--streams` names the frames to write (default `prepbufr gpsro
+satwnd`). `surface` is a long `t2m`/`d2m`/`u10m`/`v10m`/`msl`/`sp` frame in
+the layout the surface DA models (StormCast SDA, CorrDiff SDA) read. Write
+all four with `--streams prepbufr gpsro satwnd surface`. The fetch receipt records the observation source and the rows each
+source gave per stream. A fetch is reused only under the same source.
+
+In `nnja+wis2` a WIS2 report is dropped as a duplicate when NNJA holds the
+same report. The keys are:
+
+- surface reports: station and hour;
+- soundings: station and cycle;
+- other reports: position, minute and pressure;
+- occultations: satellite, transmitter and minute;
+- AMVs: satellite, ten minutes, position and pressure.
+
+`woof/obs/e2s_obs_merge.py` does this inside the Earth2Studio runtime,
+which loads it by path. `land_reports(..., extras=True)` also carries snow
+depth, present weather, visibility, gust and precipitation totals, which
+the reader dropped before.
+
+HealDA v2 on pb (A6000), cycle 2026-11-05T00, window -45 to +3 h,
+snapshot `R24W7D2KCQAGK7V1QC3G`:
+
+- WIS2 built 4.50 M PrepBUFR rows, 7.90 M GPS-RO levels and 12.7 M AMVs.
+  NNJA has 9.40 M, 19.6 M and 22.4 M.
+- In `nnja+wis2`, WIS2 adds rows NNJA lacks:
+  - 1.99 M PrepBUFR rows;
+  - 2.14 M GPS-RO levels;
+  - 10.7 M AMVs, mostly Meteosat-12, which NNJA does not carry.
+- Observation-minus-analysis (mean / RMSE), interpolated from the 0.25°
+  output. Sondes are within 3 h on the model levels; surface stations are
+  within 1 h.
+
+| obs set | `nnja` analysis | `wis2` analysis | `nnja+wis2` analysis |
+|---|---|---|---|
+| NNJA sonde T (K), n 3 211 | -0.03 / 1.38 | -0.02 / 1.43 | -0.03 / 1.38 |
+| NNJA sonde u (m/s), n 7 347 | -0.00 / 4.14 | +0.02 / 4.19 | +0.01 / 4.16 |
+| NNJA surface T2m (K), n 24 625 | +0.21 / 1.94 | +0.07 / 1.97 | +0.18 / 1.95 |
+| WIS2 sonde T (K), n 7 788 | +0.13 / 2.53 | +0.13 / 2.53 | +0.13 / 2.52 |
+| WIS2 sonde u (m/s), n 7 732 | +0.01 / 2.13 | +0.01 / 2.14 | +0.01 / 2.15 |
+| WIS2 surface T2m (K), n 28 401 | +0.13 / 2.46 | -0.01 / 2.41 | +0.08 / 2.41 |
+
+  The analysis made from WIS2 alone fits NNJA's independent sondes within
+  about 4% of the NNJA analysis. It fits the WIS2 reports as closely as the
+  NNJA analysis does. Adding WIS2 to NNJA (`nnja+wis2`) leaves the fit to
+  NNJA's sondes unchanged (T 1.38 K) and brings the WIS2 surface T2m fit to
+  the `wis2` analysis's. `nnja+wis2` costs 280 s of merging on the CPU.
+
+Gaps:
+
+- WIS2 has no GOES or Himawari AMVs that pass the reader's quality index.
+- GK-2A AMI (satellite 811) AMVs have no NCEP subset that HealDA types,
+  so they are dropped and counted.
+- Only Metop scatterometers are passed (HealDA treats ASCAT as the only
+  scatterometer).
+
 ## Data sources, products and tooling
 
 ### More data sources
@@ -3593,11 +3707,30 @@ download cannot run. A table with any other key routes as upstream's does.
 
 ### Observed snow and sea ice at the start (opt-in)
 
-On the WRF route the SNODAS snow analysis already replaces the forcing's
-snow water and depth over CONUS for every land model, by default
-(`woof/ingest/snow_analysis.py`, opt-out `WOOF_SNOW_ANALYSIS=off`). The
-HRRR-hierarchy and `metem` starts pass the seam no domain context, so they
-still start from the forcing's snow.
+On the WRF route the SNODAS snow analysis replaces the forcing's snow water
+and depth over CONUS for every land model, by default
+(`woof/ingest/snow_analysis.py`, opt-out `WOOF_SNOW_ANALYSIS=off`). Since
+2026-12-17 the HRRR-hierarchy start (`hrrr_hierarchy_direct._surface_state`,
+where it re-prepares a surface) and the `metem` (met_em) start pass the seam
+their domain context too, so they take SNODAS by default with the same
+opt-out; before, they started from the forcing's snow.
+
+**Prepared starts are bound to these settings.** `WOOF_SNOW_ANALYSIS`,
+`WOOF_SNOW_COVER`, `WOOF_SEA_ICE_ANALYSIS`, `WOOF_SEA_ICE_THICKNESS` and the
+hex `WOOF_HEX_SNOW_ANALYSIS`, `WOOF_HEX_SNOW_COVER`,
+`WOOF_HEX_SEA_ICE_ANALYSIS` and `WOOF_HEX_NOAHMP_SNOW_TINIT` enter the
+prepared-cache identity (`surface_start_env`, `woof/ingest/surface_start_env.py`)
+and the hex gfs_v17 companion cache key. A cache prepared under one setting
+is refused (named, re-prepare) under another, where it used to be reused.
+
+**Hex R1 Noah-MP snow start.** The WOOF-ArWen column seam starts its Noah-MP
+snow pack with `noahmp_snow_tinit = 2` (a conduction profile between skin
+and top soil), as the WRF route does by default. It already ran 2 through
+the RunConfig default; this is now pinned by a test and has a restore:
+`WOOF_HEX_NOAHMP_SNOW_TINIT=1` is WRF's isothermal SNOW_INIT. Hex R2 (MPAS
+Noah-MP v5) has no such option. Note: `physics.mode = exact` does not set it
+to 1 on R1 or on the WRF route (only a strict `GPUWM_WRF_EXACT=1` process
+does); that is unchanged.
 
 On hex the analysis is opt-in: `woof hex init --snow-analysis snodas` (or
 `WOOF_HEX_SNOW_ANALYSIS=snodas` for every road that runs the init door).
@@ -3620,7 +3753,8 @@ SNODAS still decides inside CONUS. IMS maps the Northern Hemisphere only
 and is a US Government work (NSIDC G02156). The receipt's `snow_cover`
 block records the file, its digest and the counts.
 
-Observed sea ice at the start is opt-in on both routes, through one reader
+Observed sea ice at the start is **the default on the WRF route** (user decision
+2026-12-17) and opt-in on hex, through one reader
 (`woof/ingest/sea_ice_obs.py`, rows in
 `woof/data/surface_obs/sea-ice-sources.v1.toml`):
 
@@ -3630,19 +3764,34 @@ Observed sea ice at the start is opt-in on both routes, through one reader
   Both are polar stereographic and use the ellipsoid declared in the file.
   Each cell takes the mean over its own footprint; when an analysis is
   missing, the start uses up to 3 earlier days, then keeps the forcing's ice.
-- **WRF route.** `WOOF_SEA_ICE_ANALYSIS=osisaf|nsidc` writes the fraction
-  into SEAICE/XICE on open-sea cells only (lakes keep their own ice). A
-  newly iced cell has its skin temperature capped at 271.4 K. The fraction
-  is then rounded at 0.5, or kept fractional under `fractional_seaice = 1`.
+- **WRF route, the default.** Before: the forcing's fraction, rounded at 0.5
+  (or kept under `fractional_seaice = 1`), over a constant 1 m of ice.
+  After: with `WOOF_SEA_ICE_ANALYSIS` unset, a correct-mode run (prognostic
+  ice on, not `GPUWM_WRF_EXACT=1`, not `physics.mode = exact`) writes the
+  OSI SAF fraction (NSIDC where OSI SAF has no file) into SEAICE/XICE on
+  open-sea cells only (lakes keep their own ice). A newly iced cell has its
+  skin temperature capped at 271.4 K. The fraction then goes the way the
+  forcing's did: rounded at the land model's threshold, or kept fractional
+  under `fractional_seaice = 1` (not made the default: it costs Noah and
+  Noah-MP 1.5-2x native surface work). Nothing is fetched for a domain with
+  no open sea poleward of 35 degrees. No analysis for the date, or a fetch
+  that fails, is logged (`note: sea ice: ... keeps the forcing's ice`) and
+  the start is the old one; it never fails a preparation.
+  Restore the old start with `WOOF_SEA_ICE_ANALYSIS=off`; `osisaf` or
+  `nsidc` names one analysis only (and applies in exact mode too).
 - **Hex.** `woof hex init --sea-ice-analysis osisaf|nsidc`
   (`WOOF_HEX_SEA_ICE_ANALYSIS`) rewrites the SEAICE records of a copy of
   the WPS intermediate before the init reads it; the forcing's own land is
   left alone. Use `--frac-seaice yes` to keep the fraction.
-- **Thickness.** `WOOF_SEA_ICE_THICKNESS=hemisphere` starts woof's
-  prognostic ice at 1 m in the Arctic and 0.5 m in the Antarctic, in place
-  of the constant initial thickness. A start that carries its own thickness
-  keeps it.
-- **Receipts.** Each opt-in records the analysis files, digests, licence and
+- **Thickness.** The default (`WOOF_SEA_ICE_THICKNESS` unset or `auto`)
+  starts woof's prognostic ice at 1 m in the Arctic and 0.5 m in the
+  Antarctic, where it used the single constant `seaice_initial_thickness`
+  (1 m). A run that sets `seaice_initial_thickness` to anything but 1.0, or runs under
+  `GPUWM_WRF_EXACT=1`, keeps the constant. `WOOF_SEA_ICE_THICKNESS=constant`
+  restores the old start; `hemisphere` forces the prior. A start that carries
+  its own thickness keeps it. The same ice owner runs on hex's generic seam,
+  so its atmosphere-only start takes the same default.
+- **Receipts.** Each analysis records the analysis files, digests, licence and
   counts. CS2SMOS and PIOMAS thickness are not used.
 
 ### Applied tooling
@@ -3672,12 +3821,22 @@ on the generic column seam, bitwise the WRF route's on the same inputs.
 history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
-### Precipitation-type algorithms and the Cobb snow ratio (opt-in)
+### Precipitation-type algorithms and the Cobb snow ratio
 
-The rendered `precipitation_type` product keeps its in-house frozen-share
-heuristic as the default. `GPUWM_PTYPE_METHOD` (importer option
-`ptype_method`) selects an alternative for the same four categorical fields,
-on the WRF route and on hex histories read through the same importer:
+**Default changed (2026-12-17, user decision).** The rendered
+`precipitation_type` product, the `categorical_*` planes and the ensemble type
+probabilities now use the HRRR-style `hydrometeor` type. Before: the in-house
+frozen-share heuristic (mixed cells set rain and snow together; now one class
+per cell). Restore the old product with `GPUWM_PTYPE_METHOD=heuristic`. It is
+a post-processing product: model state, exact mode and every parity pin are
+unchanged, and no gate compares it with WRF or UPP. Stores imported under the
+old default are not reused (the importer key is salted).
+
+`GPUWM_PTYPE_METHOD` (importer option `ptype_method`) selects an alternative
+for the same four categorical fields, on the WRF route and on hex histories
+read through the same importer:
+
+- `heuristic`: the old in-house frozen-share rule.
 
 - `hydrometeor`: UPP `CALWXT_EXPLICIT`, driven by the lowest-level hydrometeor
   fall flux (frozen share is the snow ratio, graupel's share of the frozen
@@ -3703,8 +3862,8 @@ at -25 C = 10:1, 50:1 cap) that a verified table can replace in one place.
 Pressure-level ML members: the Bourgouin and Ramer operators take a column
 built by `ptype::column_from_pressure_levels` (T, q, height on levels plus 2 m
 and surface pressure), so a member with those fields supports them; no member
-carries lowest-level hydrometeors, so `hydrometeor` and `dominant` are not
-available there, and the Cobb ratio needs vertical velocity on levels. The
+carries lowest-level hydrometeors, so the default `hydrometeor` and
+`dominant` are not available there (a member needs `bourgouin` or `ramer`), and the Cobb ratio needs vertical velocity on levels. The
 reader and writer for Earth-2 member stores are not wired yet.
 
 ### Per-level interval-mean wind (opt-in, non-WRF)
@@ -3807,6 +3966,10 @@ bin: solar maximum against minimum moves J(O1D) by about 0.2 % and J(NO2)
 and J(HCHO) by about 0.1 % in the troposphere. Hex's generic column seam
 takes both, bit for bit the WRF route's, and hex's MICM chemistry with
 TUV-x photolysis takes the same factor on TUV-x's 156 bins (120-735 nm).
+On hex the seam reads the series for the whole forecast when it is built,
+as the WRF route does. So an `nrlssi2` run across 31 December reads both
+years' files, and a series that ends before the forecast does is refused
+before the first step, not at the first radiation call past its end.
 `woof spacewx ionosphere` computes an IRI-type climatological ionosphere on
 the GPU on a global grid: foF2, hmF2, foE, F1 and vertical TEC, from the
 CCIR/URSI maps, IGRF-14 and F10.7 (GFZ). Against the IGS GNSS TEC maps it
@@ -3823,7 +3986,9 @@ same ionosphere into every WRF-route history frame (`IONO_TEC`,
 forecast, and `spacewx_ionosphere_opt = 2` applies the storm-time
 correction there too (plus its ratio `IONO_STORM`), from GFZ's ap with the
 latest observed ap persisted past the start; hex's generic column seam
-writes the same rows per cell, hex's MPAS v8.4.2 suite route writes them per
+writes the same rows per cell (on one card, on same-host ranks and under
+full-step local time stepping, word for word the same rows; the Joule row
+too), hex's MPAS v8.4.2 suite route writes them per
 cell from `--physics` (the aurora rows too), and streamed domains refuse both
 for now. `woof spacewx aurora`
 places the auroral oval (Starkov 1994 on the IGRF-14 dipole) on the GPU from
@@ -3946,14 +4111,14 @@ carry none of the following. Each is off until selected:
   already differs from CUDA's words:
 
   | RMS vs CUDA, 15 min | theta (K) | u (m/s) | qv (kg/kg) | t2m (K) | v10 (m/s) |
-  |---|---|---|---|---|---|
+  |---|---|---|---|---|---|---|
   | Metal, opt-in on | 4.2e-3 | 3.0e-3 | 1.9e-6 | 4.2e-2 | 1.5e-2 |
   | Metal, default | 3.9e-3 | 2.8e-3 | 1.8e-6 | 4.3e-2 | 1.4e-2 |
 
   Metal build times (M3 Max, Metal function cache defeated):
 
   | Unit | Numerics | Default | Opt-in on |
-  |---|---|---|---|
+  |---|---|---|---|---|
   | generated Noah tangent linear | strict | over 20 min | 34 s |
   | generated YSU adjoint | strict | 74 s | 8 s |
   | generated Noah tangent linear | fast | 34 s | 33 s |

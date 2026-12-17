@@ -1223,7 +1223,7 @@ returned.
 
 | `--tier` | arithmetic | where |
 |---|---|---|
-| `auto` (default) | `oracle` on a CUDA device, `reference` otherwise | CUDA, else CPU |
+| `auto` (default) | `oracle` on a CUDA device or Metal, `reference` otherwise | CUDA or Metal, else CPU |
 | `reference` | NumPy binary64 | CPU |
 | `oracle` | binary64, WRFDA's serial dot product | CUDA or Metal |
 | `production` | binary32, fixed-tree dot product | CUDA or Metal |
@@ -1236,8 +1236,10 @@ case, on CUDA and Metal). It picks the oracle tier on a CUDA device and on Metal
 minimisation takes 3-4 s against the reference's 6.1 s), and keeps the
 reference tier, printing one line naming the reason (`var: --tier auto:
 reference (...)`), for 4D-Var (its observation term has no device tier),
-for a hybrid or 4DEnVar run on Metal (not measured faster there), with
-the host backend and without a CUDA device. The bundle's recipe records the tier that ran. The oracle tier's analysis
+with the host backend and without a CUDA device. A hybrid or 4DEnVar run
+on Metal takes the oracle tier too: on the tutorial hybrid (10 members) it
+takes 13.1 s against the reference's 68.3 s with the same analysis words,
+and the radiance 4DEnVar 37 s against 199 s. The bundle's recipe records the tier that ran. The oracle tier's analysis
 increment is the device `U` of the solution (the reference `U`'s words,
 `test_oracle_analysis_increment_is_xa_from_cv`); the production tier and
 the hybrid take it from the host transforms.
@@ -1526,6 +1528,41 @@ no wheel). Without it, `NicasB` refuses and hex 3D-Var uses `RdaB`.
   about 1e-7, so DRPCG with `RdaB` stops reducing the residual near there: give it
   a gradient norm reduction of 1e-6 or more, not the parity lane's 1e-10. B^-1 is SABER's: GMRESR from zero,
   10 iterations, tolerance 1e-3. It gives only the printed nonlinear Jb.
+- `RdaB` options (H4a; `normalise` is the default since 2026-12-17, `synoptic` is
+  opt-in). As RDA builds it, S S
+  is not a correlation. Its diagonal is about 0.008 at RDA's storm-scale scales,
+  so `stddev` is not the error standard deviation it reads as. In the
+  `covariance` block:
+  - `normalise: {samples: 256, seed: 0}` (the default) makes it one. It uses
+    B = Sigma N S S N Sigma with N = diag(S S)^-1/2. The diagonal is estimated
+    from `samples` Rademacher probes as mean((S z)^2), with a relative error
+    of about sqrt(2 / samples) per point. The probes are drawn on the host, so
+    CUDA and Metal use the same ones.
+    - Before 2026-12-17 the default was un-normalised, B = Sigma S S Sigma. With
+      RDA's sigmas, increments came out about 0.09 sigma, for example
+      T 0.005 K RMS on the comparison case.
+    - After 2026-12-17 the default is normalised: `stddev` is the standard
+      deviation. The same case gives the hand-scaled analysis (held-out sonde T
+      1.113 -> 1.108 K, DA-set sonde T 0.92 -> 0.39 K). Building B costs 256
+      extra filter applications per field shape (a few seconds).
+    - `normalise: false` gives the old B.
+  - `synoptic: {weight: 0.5, dx_km: 25, topology: auto}` (needs `normalise`)
+    adds RDA's 240 km synoptic block. That is `SynopticCoarseB` on a regional
+    mesh, or `SphericalSynopticCoarseB` on a global or high-latitude one,
+    chosen as RDA's `SynopticPlusConvControlTransform` chooses it. Each block
+    is normalised on its own, giving
+    B = Sigma ((1 - w) N S S N + w M P P^T M) Sigma. `weight` is a number or a
+    mapping from variable to number; variables it doesn't name take 0.5.
+  - Gates (`tests/test_hex_var_h4a.py`, CUDA and Metal): B symmetric to 1e-4
+    (float32), with or without the synoptic block. diag(B) / sigma^2 at 40
+    Dirac points is within 0.05 of 1 on average and within 0.3 at each point
+    (1,024 probes). The estimate is reproducible from its seed.
+  - On the regional comparison case (`~/woof-scratch/hex-var/RDA-COMPARISON.md`),
+    `normalise` reproduces the hand-scaled result. With the synoptic block,
+    held-out radiosonde T improves from 1.11 to 0.95 K and RO refractivity
+    from 1.56 to 1.43. Held-out winds and humidity get worse: sonde u goes
+    from 1.90 to 2.05 m/s. AMVs (no QC or bias correction yet) cause about
+    half of the wind loss, so the block stays opt-in.
 - `woof.da.var.minimise.minimise_drpcg` and `gmresr`: OOPS's `DRPCGMinimizer`
   (identity preconditioner, full re-orthogonalisation) and `GMRESR`. WRFDA's
   conjugate gradient (`minimise_cg`) is unchanged.

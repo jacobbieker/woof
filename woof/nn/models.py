@@ -342,6 +342,16 @@ def _torch_importable() -> bool:
     return True
 
 
+def torchless_auto_backend(device: str | None) -> str:
+    """The runner ``auto`` takes for an mlp-npz artefact when CUDA is the backend but PyTorch is not usable (it is
+    an optional extra): CuPy keeps the model on the card; a ``device`` other than a CUDA one runs on the host."""
+    try:
+        _cuda_ordinal(device)
+    except ModelUnavailable:
+        return "numpy"
+    return "cupy"
+
+
 def load_column_model(source: str | Path | ColumnModelManifest, *, backend: str = "auto",
                       device: str | None = None) -> ColumnModel:
     """Load an artefact and return the runner for ``backend``."""
@@ -351,14 +361,7 @@ def load_column_model(source: str | Path | ColumnModelManifest, *, backend: str 
     if backend == "auto":
         backend = default_backend()
         if backend == "torch" and manifest.format == "mlp-npz" and not _torch_importable():
-            # CUDA without a working PyTorch (it is an optional extra): an mlp-npz MLP runs on the card
-            # through CuPy, so "auto" stays on the GPU instead of failing.  The runner taken is the model's
-            # ``backend``; a ``device`` other than a CUDA one runs on the host.
-            try:
-                _cuda_ordinal(device)
-                backend = "cupy"
-            except ModelUnavailable:
-                backend = "numpy"
+            backend = torchless_auto_backend(device)
     if backend == "torch":
         return TorchColumnModel(manifest, device=device)
     if backend == "mlx":

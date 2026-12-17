@@ -133,10 +133,11 @@ class MetemInitialization:
 from woof.metem_door import metgrid_run_reads_lai12m  # noqa: E402  (the door owns it; see there)
 
 
-def metgrid_soil(case, cfg, *, fractional_seaice):
+def metgrid_soil(case, cfg, *, fractional_seaice, land_state=None):
     """Bind the actual WPS soil coordinates to the existing soil remapper."""
     from woof.config import soil_layer_count
     from woof.ingest.ruc_soil import preprocess_land_surface_soil
+    from woof.ingest.sea_ice_obs import default_on_for
     from woof.ingest.soil_contract import MAPPED_SOIL_TEMPERATURE, MAPPED_SOIL_MOISTURE
     from woof.native_wrf_contract import canonical_noah_surface
     from woof.static.build import deep_soil_temperature_at_terrain
@@ -189,7 +190,10 @@ def metgrid_soil(case, cfg, *, fractional_seaice):
         landmask=static['LANDMASK'], terrain=static['HGT_M'] if adjust else None,
         source_orography=case.source_orography if adjust else None,
         water_temperature_policy='wrf_compat', fractional_seaice=fractional_seaice,
-        seaice_threshold=float(getattr(cfg, 'seaice_threshold', 100.0)))
+        seaice_threshold=float(getattr(cfg, 'seaice_threshold', 100.0)),
+        # Observed snow (SNODAS, default on; WOOF_SNOW_ANALYSIS=off opts out) and the observed
+        # sea-ice start, as the other WRF routes (woof/ingest/snow_analysis.py, sea_ice_obs.py).
+        land_state=land_state, observed_sea_ice=default_on_for(cfg))
     return static, replace(case.snapshot, fields=fields), canonical_noah_surface(prepared), contract
 
 
@@ -676,7 +680,10 @@ def prepare_metem_run(run, directory, *, run_seconds=None, preprocess_backend=No
                 del result, case
                 gc.collect()
                 continue
-            static, met, surface, soil_contract = metgrid_soil(case, cfg, fractional_seaice=fractional)
+            from woof.ingest.land_state import land_state_context
+            static, met, surface, soil_contract = metgrid_soil(
+                case, cfg, fractional_seaice=fractional,
+                land_state=land_state_context(grid, parse_met_em_name(files[index])[1]))
             declared_count = run.controls.get('domains', {}).get('num_metgrid_soil_levels')
             if declared_count is not None and declared_count != [len(soil_contract.get('source_nodes', soil_contract.get('source_layers')))]:
                 raise ValueError('num_metgrid_soil_levels differs from the actual soil coordinate count')

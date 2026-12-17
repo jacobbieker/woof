@@ -81,6 +81,13 @@ RESULTS = {
     "salt": ("initialSalt", "finalSalt", "saltChange", "netSaltFlux", "absoluteSaltError", "relativeSaltError"),
 }
 SUMMATIONS = ("serial", "dd")
+#: WOOF's energy words beside the member's (``summation="dd"``, the corrected mode's books only): the
+#: accumulated energy the vertical thermodynamics leaves unclosed (J, read from
+#: :data:`.column_therm_v842.UNCLOSED_ENERGY`), and the error once it is counted
+#: (``netEnergyFlux * config_dt + woofUnclosedEnergy - energyChange``); the energy content's double-double low
+#: word at the precompute (``initialEnergy`` + it is the double-double sum), so the change is formed from the
+#: double-double totals, not from two rounded contents
+WOOF_ENERGY = ("woofUnclosedEnergy", "woofInitialEnergyLow", "woofAbsoluteEnergyError")
 #: ice_constants_colpkg (the column package's cice constants, dbl_kind)
 RHOI, RHOS = 917.0, 330.0
 LVAP = 2.501e6
@@ -143,12 +150,23 @@ def _dims(pools: dict) -> tuple[int, int]:
     return n, ncat
 
 
-def _dd_rows(hi, lo, nrows: int, n: int) -> np.ndarray:
+def _dd_pairs(hi, lo, nrows: int, n: int) -> np.ndarray:
+    """Each row's fixed-order double-double sum over the cells, ``(nrows, 2)``: (high, low) words."""
     import cupy as cp
     out = cp.zeros(2 * nrows, dtype=np.float64)
     _function("seaice_cc_dd_rows_v842")(*_grid(nrows), (hi, lo, np.int32(nrows), np.int32(n), out))
-    o = cp.asnumpy(out).astype(np.float64)
-    return o[0::2] + o[1::2]
+    return cp.asnumpy(out).astype(np.float64).reshape(nrows, 2)
+
+
+def _dd_rows(hi, lo, nrows: int, n: int) -> np.ndarray:
+    o = _dd_pairs(hi, lo, nrows, n)
+    return o[:, 0] + o[:, 1]
+
+
+def _low(pair) -> float:
+    """The double-double ``(s, e)``'s remainder past its rounded value ``s + e``: (s - (s + e)) + e."""
+    s, e = np.float64(pair[0]), np.float64(pair[1])
+    return float((s - (s + e)) + e)
 
 
 def flux_sums(pools: dict, configs: dict, summation: str) -> np.ndarray:
@@ -183,8 +201,10 @@ def flux_sums(pools: dict, configs: dict, summation: str) -> np.ndarray:
     return _dd_rows(hi, lo, 12, n)
 
 
-def totals(pools: dict, configs: dict, summation: str) -> tuple[float, float, float]:
-    """``compute_total_energy``, ``compute_total_mass`` and ``compute_total_salt``: (J, kg, kg)."""
+def totals(pools: dict, configs: dict, summation: str, *, energy_low: list | None = None) -> tuple[float, float, float]:
+    """``compute_total_energy``, ``compute_total_mass`` and ``compute_total_salt``: (J, kg, kg). ``energy_low``
+    (``summation="dd"`` only): a list the energy's double-double remainder past the returned word is appended
+    to (:func:`_low`)."""
     import cupy as cp
     n, ncat = _dims(pools)
     topo = bool(configs.get("config_use_topo_meltponds", False))
@@ -218,8 +238,27 @@ def totals(pools: dict, configs: dict, summation: str) -> tuple[float, float, fl
     hi, lo = cp.zeros(3 * max(n, 1), dtype=np.float64), cp.zeros(3 * max(n, 1), dtype=np.float64)
     if n:
         _function("seaice_cc_totals_v842")(*_grid(n), (*args, np.int32(0), hi, lo))
-    e, m, s = (float(x) for x in _dd_rows(hi, lo, 3, n))
+    pairs = _dd_pairs(hi, lo, 3, n)
+    if energy_low is not None:
+        energy_low.append(_low(pairs[0]))
+    e, m, s = (float(x) for x in pairs[:, 0] + pairs[:, 1])
     return e, m, scale(s)
+
+
+def unclosed_energy(pools: dict) -> float:
+    """The step's energy the vertical thermodynamics left unclosed (J): the double-double sum over the owned
+    cells of ``areaCell`` times :data:`.column_therm_v842.UNCLOSED_ENERGY` (0 before it has run). The array is
+    zeroed once read, so a step without the vertical thermodynamics adds nothing."""
+    import cupy as cp
+    from .column_therm_v842 import UNCLOSED_ENERGY, WOOF_POOL
+    n, _ = _dims(pools)
+    a = (pools.get(WOOF_POOL) or {}).get(UNCLOSED_ENERGY)
+    if a is None or not n:
+        return 0.0
+    hi = cp.ascontiguousarray(_array(pools, "mesh", "areaCell", n)[:n] * cp.asarray(a)[:n])
+    out = float(_dd_rows(hi, cp.zeros_like(hi), 1, n)[0])
+    a[...] = 0.0
+    return out
 
 
 class ConservationCheck:
@@ -235,8 +274,11 @@ class ConservationCheck:
                     " or ".join(SUMMATIONS))
         self.summation = summation
         self.write_to_logfile = bool(configs.get("config_AM_conservationCheck_write_to_logfile", True))
+        #: WOOF's energy words (:data:`WOOF_ENERGY`): with the double-double sums only (the exact mode's books
+        #: are v8.4.2's words alone)
+        self.woof_energy = summation == "dd"
         self.values: dict = {"performConservationPrecompute": 1}
-        for names in (*ACCUMULATED.values(), *RESULTS.values()):
+        for names in (*ACCUMULATED.values(), *RESULTS.values(), *((WOOF_ENERGY,) if self.woof_energy else ())):
             for name in names:
                 self.values[name] = 0.0
         self.report: dict | None = None
@@ -248,6 +290,8 @@ class ConservationCheck:
         for names in ACCUMULATED.values():
             for name in names:
                 self.values[name] = 0.0
+        if self.woof_energy:
+            self.values["woofUnclosedEnergy"] = 0.0
 
     def precompute(self, pools: dict, configs: dict) -> None:
         """``seaice_precompute_conservation_check``."""
@@ -255,7 +299,11 @@ class ConservationCheck:
         if int(v["performConservationPrecompute"]) != 1:
             return
         self.reset_accumulated_variables()
-        v["initialEnergy"], v["initialMass"], v["initialSalt"] = totals(pools, configs, self.summation)
+        low = [] if self.woof_energy else None
+        v["initialEnergy"], v["initialMass"], v["initialSalt"] = totals(pools, configs, self.summation,
+                                                                         energy_low=low)
+        if self.woof_energy:
+            v["woofInitialEnergyLow"] = low[0]
         v["performConservationPrecompute"] = 0
 
     def compute(self, pools: dict, configs: dict, *, ringing: bool) -> dict | None:
@@ -266,20 +314,32 @@ class ConservationCheck:
         rows = (*ACCUMULATED["energy"], *ACCUMULATED["mass"], *ACCUMULATED["salt"])
         for name, word in zip(rows, sums):
             v[name] = float(np.float64(v[name]) + np.float64(word))
+        if self.woof_energy:
+            v["woofUnclosedEnergy"] = float(np.float64(v["woofUnclosedEnergy"]) + np.float64(unclosed_energy(pools)))
         self.steps += 1
         if not ringing:
             return None
         dt = np.float64(float(configs["config_dt"]))
-        final = totals(pools, configs, self.summation)
+        low = [] if self.woof_energy else None
+        final = totals(pools, configs, self.summation, energy_low=low)
         f64 = lambda name: np.float64(v[name])  # noqa: E731
         # energy_conservation
         v["finalEnergy"] = final[0]
         v["energyChange"] = float(np.float64(final[0]) - f64("initialEnergy"))
+        if self.woof_energy:
+            # WOOF: the change of the double-double contents, not of the two rounded words (the two words'
+            # difference is exact while they are within a factor 2 of each other, Sterbenz; past that, as when
+            # the ice starts from almost none, it is rounded once)
+            v["energyChange"] = float(np.float64(v["energyChange"]) + (np.float64(low[0])
+                                                                        - f64("woofInitialEnergyLow")))
         v["netEnergyFlux"] = float(f64("accumulatedSurfaceHeatFlux") + f64("accumulatedSnowfallHeat")
                                    + f64("accumulatedLatentHeat") - f64("accumulatedOceanHeatFlux")
                                    - f64("accumulatedFreezingPotential"))
         v["absoluteEnergyError"] = float(f64("netEnergyFlux") * dt - f64("energyChange"))
         v["relativeEnergyError"] = _divide(f64("absoluteEnergyError"), f64("finalEnergy") - np.float64(1.0))
+        if self.woof_energy:
+            v["woofAbsoluteEnergyError"] = float(f64("netEnergyFlux") * dt + f64("woofUnclosedEnergy")
+                                                 - f64("energyChange"))
         # mass_conservation
         v["finalMass"] = final[1]
         v["massChange"] = float(np.float64(final[1]) - f64("initialMass"))
@@ -297,6 +357,8 @@ class ConservationCheck:
         if self.write_to_logfile:
             v["performConservationPrecompute"] = 1
         self.report = {q: {name: v[name] for name in (*RESULTS[q], *ACCUMULATED[q])} for q in RESULTS}
+        if self.woof_energy:
+            self.report["energy"].update({name: v[name] for name in WOOF_ENERGY})
         return self.report
 
     # ------------------------------------------------------------ restart
@@ -309,6 +371,8 @@ class ConservationCheck:
         if saved.get("summation") != self.summation:
             raise ValueError(f"conservation check restart: summation {saved.get('summation')!r}, this run's "
                              f"{self.summation!r}")
+        if set(saved["values"]) != set(self.values):
+            raise ValueError("conservation check restart: the checkpoint's words differ from this run's")
         self.values = dict(saved["values"])
         self.steps = int(saved["steps"])
 

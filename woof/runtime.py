@@ -78,6 +78,7 @@ from woof.ingest.preprocess_backend import (
 from woof.ingest.real import initialize_real, surface_fields_to_device
 from woof.ingest.land_state import land_state_context
 from woof.ingest.ruc_soil import preprocess_land_surface_soil
+from woof.ingest.sea_ice_obs import default_on_for as _default_sea_ice_for
 from woof.moisture_floor_receipt import (
     MOISTURE_FLOOR_BY_DOMAIN_KEY, moisture_floor_block,
     moisture_floor_field_names)
@@ -1504,6 +1505,7 @@ def prepare_real_case(cfg: RunConfig, *, grid, geog_root,
         # land_state.py: HRRR's RUC soil for a RUC run over CONUS).
         land_state=land_state_context(
             grid, getattr(initial_met, "valid_time", times[0])),
+        observed_sea_ice=_default_sea_ice_for(cfg),
         route=_WATER_ROUTE)
     # The model's SST carrier: the forcing's SST, with TSK on every water
     # cell the source leaves without one (real.exe's no-SST rule), for

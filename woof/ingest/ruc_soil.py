@@ -1224,6 +1224,7 @@ def preprocess_land_surface_soil(
     soil_no_source_land=None,
     seaice_threshold: float = 100.0,
     land_state=None,
+    observed_sea_ice: bool = False,
 ):
     """Route a soil source to the selected land surface's own geometry.
 
@@ -1274,11 +1275,13 @@ def preprocess_land_surface_soil(
     from woof.ingest.snow_analysis import apply_snow_analysis
     fields, snow_receipt = apply_snow_analysis(
         fields, context=land_state, landmask=landmask, lake_mask=lake_mask)
-    # Observed sea ice (opt-in, $WOOF_SEA_ICE_ANALYSIS = osisaf | nsidc; woof/ingest/sea_ice_obs.py),
-    # before any scheme rounds or keeps the fraction.
+    # Observed sea ice (woof/ingest/sea_ice_obs.py): the default of a correct-mode run
+    # (``observed_sea_ice``, from sea_ice_obs.default_on_for(cfg)); $WOOF_SEA_ICE_ANALYSIS =
+    # off | osisaf | nsidc overrides it.  Before any scheme rounds or keeps the fraction.
     from woof.ingest.sea_ice_obs import apply_observed_sea_ice
     fields, sea_ice_receipt = apply_observed_sea_ice(
-        fields, context=land_state, landmask=landmask, lake_mask=lake_mask)
+        fields, context=land_state, landmask=landmask, lake_mask=lake_mask,
+        default_on=observed_sea_ice)
     deep_receipt = None
     from woof.ingest.deep_soil_donor import has_deep_donor
     if has_deep_donor(soil_layer_contract):

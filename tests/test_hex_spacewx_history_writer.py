@@ -49,19 +49,6 @@ def test_a_row_that_is_not_one_value_per_cell_is_refused(tmp_path, mesh):
         x4.write_snapshot_netcdf(tmp_path / "frame.nc", snapshot, _static())
 
 
-def _backend(ionosphere=None):
-    from types import SimpleNamespace
-    return SimpleNamespace(_seam=SimpleNamespace(_driver=SimpleNamespace(spacewx_ionosphere=ionosphere,
-                                                                         spacewx_aurora=None)))
-
-
-def test_launch_modes_without_the_rows_refuse_them():
-    from woof.hex import spacewx_history as sh
-    sh.refuse_unwired(_backend(), "a same-host rank run")            # off: nothing to refuse
-    with pytest.raises(NotImplementedError, match="same-host rank run.*does not carry"):
-        sh.refuse_unwired(_backend(object()), "a same-host rank run")
-
-
 def test_the_frames_maps_load_before_the_time_loop():
     from types import SimpleNamespace
     from woof.hex import spacewx_history as sh

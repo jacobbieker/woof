@@ -352,7 +352,16 @@ def _received(group, index):
 
 
 # ----------------------------------------------------------------- land: SYNOP BUFR and TAC
-def land_reports(root, start, end, box, counts: Counter) -> list[Report]:
+# Land variables no writer here uses, carried in ``Report.extras`` only on request
+# (``land_reports(..., extras=True)``): snow depth (m), present weather (WMO code
+# table 0 20 003), horizontal visibility (m), the 10 m gust (m/s) and the
+# precipitation totals (kg/m2), each with the same ``<variable>_quality`` refusal.
+LAND_EXTRAS = ("snow_depth", "present_weather", "horizontal_visibility", "10m_wind_gust",
+               "total_precipitation_1h", "total_precipitation_3h", "total_precipitation_6h",
+               "total_precipitation_12h", "total_precipitation_24h")
+
+
+def land_reports(root, start, end, box, counts: Counter, *, extras: bool = False) -> list[Report]:
     out, seen = [], set()
     for path, label in (("land/reports", "land"), ("land/synop_tac", "synop_tac")):
         if path not in root:
@@ -391,6 +400,7 @@ def land_reports(root, start, end, box, counts: Counter) -> list[Report]:
         names = _texts(group["station_name"], rows) if "station_name" in group else sid[keep]
         received = _received(group, rows)
         lat, lon = _numbers(group["latitude"], rows), _numbers(group["longitude"], rows)
+        more = {name: get(name) for name in LAND_EXTRAS if name in group} if extras else {}
         for n, row in enumerate(rows):
             key = (_wmo(sid[keep][n]), when[keep][n])
             if key in seen:
@@ -403,7 +413,8 @@ def land_reports(root, start, end, box, counts: Counter) -> list[Report]:
                 lat=float(lat[n]), lon=float(lon[n]), elev=float(elev[n]), time=when[keep][n], received=received[n],
                 p=[ps[n]], z=[elev[n]], t=[t2[n]], td=td_n, rh=rh_n,
                 spd=[spd[n] if good_w[n] else np.nan], wdir=[wdir[n] if good_w[n] else np.nan],
-                slp=float(slp[n]), group=path))
+                slp=float(slp[n]), group=path,
+                extras={name: float(values[n]) for name, values in more.items() if np.isfinite(values[n])}))
     return out
 
 
@@ -1578,8 +1589,9 @@ def register_cli(obs_sub) -> None:
                               "scatterometer wind per box; 0 (the default) keeps them all")
     fetch_p.add_argument("--snapshot", help="read this Icechunk snapshot id instead of main's head")
     fetch_p.set_defaults(func=_cli_fetch)
-    from woof.obs import wis2_mw
+    from woof.obs import wis2_e2s, wis2_mw
     wis2_mw.register_cli(sub)
+    wis2_e2s.register_cli(sub)
 
 
 __all__ = ["FAMILIES", "Report", "Wis2Error", "aircraft_reports", "fetch", "land_reports", "neutral_rows",

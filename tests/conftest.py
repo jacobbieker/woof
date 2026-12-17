@@ -63,6 +63,9 @@ if os.environ.get("WOOF_BACKEND", "").strip().lower() in ("mlx", "cpu"):
 # defaults (woof.core.regional_speed.arwen_door_scope), as every test did before the defaults were scoped to
 # those doors.  tests/test_fast_defaults_scope.py holds the other side: a process outside them runs none.
 os.environ.setdefault("WOOF_FAST_DEFAULTS", "1")
+# The observed sea-ice start is a default of the WRF route (woof/ingest/sea_ice_obs.py); a test never
+# fetches an analysis unless it asks (monkeypatch.delenv/setenv of WOOF_SEA_ICE_ANALYSIS).
+os.environ.setdefault("WOOF_SEA_ICE_ANALYSIS", "off")
 
 import pytest
 

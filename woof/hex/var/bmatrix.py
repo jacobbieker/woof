@@ -189,10 +189,33 @@ class RdaB:
     """WOOF-RDA's ``MultiScaleMpasB`` as a :class:`HexB`: B = Sigma S S Sigma per variable, S
     applied on the GPU in float32 on each ``(nCells, nVertLevels)`` field (surface fields as one
     level).  ``stddev`` maps variable -> standard deviation (scalar or array); variables without
-    one are taken as unit.  This is the production covariance, not an MPAS-JEDI parity path."""
+    one are taken as unit.  This is the production covariance, not an MPAS-JEDI parity path.
+
+    As RDA builds it, S S is not a correlation: its diagonal is far below one (about 0.008 at
+    the storm-scale ``scales`` RDA's 4dvar engine uses), so ``stddev`` is not the background
+    error standard deviation it reads as.  Hence two options:
+
+    * ``normalise`` (the default since 2026-12-17; ``{samples: 256, seed: 0}``, or ``False`` for
+      the un-normalised Sigma S S Sigma of H3 and H4a): B = Sigma N S S N Sigma with
+      N = diag(S S)^-1/2, the diagonal estimated from ``samples`` Rademacher probes z as
+      mean((S z)^2) (relative error about sqrt(2 / samples) per point).  ``stddev`` is then the
+      standard deviation.
+    * ``synoptic`` (``{weight: 0.5, dx_km: 25.0, topology: auto}``, needs ``normalise``; ``weight``
+      is a number or a mapping variable -> number, unnamed variables taking 0.5): adds
+      RDA's 240 km synoptic block (``SynopticCoarseB`` on a regional mesh,
+      ``SphericalSynopticCoarseB`` on a global or high-latitude one, chosen as RDA's
+      ``SynopticPlusConvControlTransform`` does), each block normalised on its own:
+      B = Sigma ((1 - w) N S S N + w M P P^T M) Sigma, w per variable.
+    """
 
     def __init__(self, init_nc: str | Path, variables: Sequence[str] = vc.ANALYSIS_VARIABLES, *,
-                 stddev: Mapping[str, np.ndarray | float] | None = None, **b_kwargs) -> None:
+                 stddev: Mapping[str, np.ndarray | float] | None = None,
+                 normalise: bool | Mapping | None = True, synoptic: Mapping | None = None,
+                 **b_kwargs) -> None:
+        norm = _rda_normalise_options(normalise)
+        syn = _rda_synoptic_options(synoptic)
+        if syn is not None and norm is None:
+            raise BRefusal("covariance: synoptic needs normalise (the block weights mix correlations)")
         try:
             from woof_rda.engines.fast.mpas_4dvar_dyn_gpu import MpasGpuGeometry, MultiScaleMpasB
         except Exception as exc:  # ImportError, or CuPy/CUDA missing at import time
@@ -205,8 +228,23 @@ class RdaB:
         self.b = MultiScaleMpasB(self.geom, **b_kwargs)
         # surface fields: the same filter on a one-level column (the vertical sweep is then the
         # identity)
-        self.b_sfc = MultiScaleMpasB(dataclasses.replace(self.geom, nVert=1), **b_kwargs)
+        geom_sfc = dataclasses.replace(self.geom, nVert=1)
+        self.b_sfc = MultiScaleMpasB(geom_sfc, **b_kwargs)
         self.stddev = {n: np.asarray(v, dtype=np.float64) for n, v in (stddev or {}).items()}
+        self.normalise = norm
+        self.synoptic = syn
+        self._blocks = None
+        if norm is not None:
+            self._blocks = {}
+            for key, geom, b in (("3d", self.geom, self.b), ("sfc", geom_sfc, self.b_sfc)):
+                shape = (geom.nCells, geom.nVert)
+                blocks = [_RdaBlock(b.apply_sqrt, b.apply_sqrt, shape)]
+                if syn is not None:
+                    P = _rda_synoptic_block(geom, syn)
+                    blocks.append(_RdaBlock(lambda v, P=P: P.fwd(v), P.adj, (P.coarse_size,)))
+                for blk in blocks:
+                    blk.normalise(cp, shape, norm["samples"], norm["seed"])
+                self._blocks[key] = blocks
 
     def _sqrt(self, field: np.ndarray) -> np.ndarray:
         cp = self._cp
@@ -215,13 +253,128 @@ class RdaB:
         y = cp.asnumpy(b.apply_sqrt(cp.asarray(x, dtype=cp.float32))).astype(np.float64)
         return y[:, 0] if field.ndim == 1 else y
 
+    def _correlation(self, name: str, field: np.ndarray) -> np.ndarray:
+        """The normalised correlation sum_blocks w N h h^T N on one field."""
+        cp = self._cp
+        x = cp.asarray(field[:, None] if field.ndim == 1 else field, dtype=cp.float32)
+        y = cp.zeros_like(x)
+        blocks = self._blocks["sfc" if field.ndim == 1 else "3d"]
+        if self.synoptic is None:
+            weights = (1.0,)
+        else:
+            w = self.synoptic["weight"]
+            w = w.get(name, 0.5) if isinstance(w, Mapping) else w
+            weights = (1.0 - w, w)
+        for blk, w in zip(blocks, weights, strict=True):
+            y += np.float32(w) * blk.apply(x)
+        y = cp.asnumpy(y).astype(np.float64)
+        return y[:, 0] if field.ndim == 1 else y
+
+    def variance(self, surface: bool = False) -> list[np.ndarray]:
+        """The estimated diag(h h^T) of each block (normalised B only), ``(nCells, nVert)``."""
+        if self._blocks is None:
+            raise BRefusal("RdaB.variance: the covariance is not normalised")
+        return [self._cp.asnumpy(b.diag) for b in self._blocks["sfc" if surface else "3d"]]
+
     def multiply(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         out = {}
         for n in self.variables:
             s = self.stddev.get(n, 1.0)
             x = np.asarray(dx[n], dtype=np.float64) * s
-            out[n] = self._sqrt(self._sqrt(x)) * s
+            out[n] = (self._sqrt(self._sqrt(x)) if self._blocks is None else self._correlation(n, x)) * s
         return out
 
     def inverse_multiply(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         return gmresr_inverse(self, dx)
+
+
+class _RdaBlock:
+    """One summand N h h^T N of a normalised :class:`RdaB` correlation."""
+
+    def __init__(self, half, half_t, in_shape: tuple[int, ...]) -> None:
+        self.half, self.half_t, self.in_shape = half, half_t, in_shape
+        self.diag = self.inv_sqrt = None
+
+    def normalise(self, cp, out_shape: tuple[int, ...], samples: int, seed: int) -> None:
+        """diag(h h^T) = E[(h z)^2] for Rademacher z (host RNG, so CUDA and Metal draw the same z)."""
+        rng = np.random.default_rng(seed)
+        acc = cp.zeros(out_shape, dtype=cp.float64)
+        for _ in range(samples):
+            z = cp.asarray(rng.integers(0, 2, size=self.in_shape).astype(np.float32) * 2.0 - 1.0)
+            acc += cp.asarray(self.half(z), dtype=cp.float64) ** 2
+        self.diag = acc / samples
+        floor = 1.0e-12 * float(cp.max(self.diag))
+        self.inv_sqrt = (1.0 / cp.sqrt(cp.maximum(self.diag, floor))).astype(cp.float32)
+
+    def apply(self, x):
+        y = self.inv_sqrt * x
+        return self.inv_sqrt * self.half(self.half_t(y))
+
+
+def _rda_normalise_options(value) -> dict | None:
+    """``None`` (not given) and ``True`` are the default, normalised with 256 probes; ``False`` is off."""
+    if value is False:
+        return None
+    if value is None or value is True:
+        value = {}
+    if not isinstance(value, Mapping):
+        raise BRefusal("covariance: normalise is true, false or {samples, seed}")
+    unknown = sorted(set(value) - {"samples", "seed"})
+    if unknown:
+        raise BRefusal(f"covariance: normalise: unknown keys {unknown} (samples, seed)")
+    samples, seed = value.get("samples", 256), value.get("seed", 0)
+    if isinstance(samples, bool) or not isinstance(samples, int) or samples < 2:
+        raise BRefusal("covariance: normalise: samples is an integer >= 2")
+    if isinstance(seed, bool) or not isinstance(seed, int):
+        raise BRefusal("covariance: normalise: seed is an integer")
+    return {"samples": samples, "seed": seed}
+
+
+def _rda_synoptic_options(value) -> dict | None:
+    if value is None or value is False:
+        return None
+    if value is True:
+        value = {}
+    if not isinstance(value, Mapping):
+        raise BRefusal("covariance: synoptic is a mapping {weight, dx_km, topology}")
+    unknown = sorted(set(value) - {"weight", "dx_km", "topology"})
+    if unknown:
+        raise BRefusal(f"covariance: synoptic: unknown keys {unknown} (weight, dx_km, topology)")
+    weight, dx_km = value.get("weight", 0.5), value.get("dx_km", 25.0)
+    topology = value.get("topology", "auto")
+    def _ok(w):
+        return not isinstance(w, bool) and isinstance(w, (int, float)) and 0.0 <= w <= 1.0
+
+    if isinstance(weight, Mapping):
+        if not all(isinstance(k, str) and _ok(w) for k, w in weight.items()):
+            raise BRefusal("covariance: synoptic: weight maps variable names to numbers in [0, 1]")
+        weight = {k: float(w) for k, w in weight.items()}
+    elif not _ok(weight):
+        raise BRefusal("covariance: synoptic: weight is a number in [0, 1] or a mapping of them")
+    else:
+        weight = float(weight)
+    if isinstance(dx_km, bool) or not isinstance(dx_km, (int, float)) or dx_km <= 0.0:
+        raise BRefusal("covariance: synoptic: dx_km is a positive number")
+    if topology not in ("auto", "regional", "spherical"):
+        raise BRefusal("covariance: synoptic: topology is auto, regional or spherical")
+    return {"weight": weight, "dx_km": float(dx_km), "topology": topology}
+
+
+def _rda_synoptic_block(geom, opts: Mapping):
+    """RDA's synoptic B^1/2 on ``geom``, chosen as ``SynopticPlusConvControlTransform`` chooses it."""
+    from woof_rda.engines.fourdvar.all7_obs_operators_gpu import SynopticCoarseB
+    from woof_rda.engines.fourdvar.global_vr_support import (
+        SphericalSynopticCoarseB,
+        detect_mesh_topology,
+        spans_dateline_or_high_lat,
+    )
+
+    topology = opts["topology"]
+    if topology == "auto":
+        spherical = (detect_mesh_topology(geom).topology == "global_vr"
+                     or spans_dateline_or_high_lat(geom.lat_deg, geom.lon_deg))
+    else:
+        spherical = topology == "spherical"
+    if spherical:
+        return SphericalSynopticCoarseB(geom, dx_km=opts["dx_km"], corr_km=240.0, use_cupy=True)
+    return SynopticCoarseB(geom, dx_km=opts["dx_km"])

@@ -35,6 +35,8 @@ import sys
 import uuid
 from pathlib import Path
 
+from woof.ingest import surface_start_env
+
 SUITE = "gfs_v17"
 COMPANION_CACHE_SCHEMA = "gpuwm-hex.gfs-v17-start-cache/v2"
 COMPANION_CACHE_ENV = "WOOF_HEX_GFS_V17_CACHE"
@@ -383,6 +385,7 @@ def _companion_cache_key(*, init: Path, sfcanl: Path, o3_grib: Path, date: str, 
         "precision": str(precision),
         "indexed_remap": os.environ.get("WOOF_GFS_V17_START_INDEXED", "1").strip().lower(),
         "numerics": os.environ.get("WOOF_HEX_NUMERICS", ""),
+        "surface_start_env": surface_start_env.material(),
         "init_sha256": _sha256_file(init),
         "sfcanl_sha256": _sha256_file(sfcanl),
         "o3_grib_sha256": _sha256_file(o3_grib),

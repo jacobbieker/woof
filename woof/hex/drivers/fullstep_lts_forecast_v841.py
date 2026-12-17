@@ -702,8 +702,11 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                 from woof.hex.arwen_surface_update import attach_host
                 attach_host(stack["backend"], host, schedule, output_root,
                             dt=base_dt, layout=tables.layout)
-                from woof.hex.spacewx_history import refuse_unwired as refuse_spacewx
-                refuse_spacewx(stack["backend"], "active full-step local time stepping (the class executor)")
+                # spacewx rows (woof.hex.spacewx_history): each class's seam evaluates its owned cells at a frame;
+                # every frame's monthly maps load now, before the time loop.
+                from woof.hex import spacewx_history
+                spacewx_history.preload(spacewx_history.backend_holders(stack["backend"]),
+                                        schedule["valid_times"].values())
                 if moving_resume is not None and moving_weights is not None:
                     from woof.hex.moving_ocean import restore_surface_backend
                     ocean_transfer = restore_surface_backend(stack["backend"], moving_resume,
@@ -962,13 +965,17 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                 raise RuntimeError(f"an interface register is not empty at history step {step}; "
                                    "the frame would be written between two halves of a transfer")
             began = time.perf_counter()
+            from woof.hex import spacewx_history
             for stack in stacks:
                 if getattr(stack["backend"], "wave_binding", None) is not None:
                     stack["backend"].wave_binding.service.output(clock_offset+step*base_dt)
             arrays = []
+            spacewx_rows = []
             for index, stack in enumerate(stacks):
                 with physics_scope.rank(index, int(cp.cuda.Device().id)):
                     arrays.append(_capture_rank(proof, host, stack, offset_steps + step, schedule["labels"][step]))
+                    spacewx_rows.append(spacewx_history.owned_fields(stack["backend"], schedule["valid_times"][step],
+                                                                     int(layouts[index].n_owned_cells)))
             kinds = {name: "edge" if name == "normal_u" else "cell" for name in arrays[0]}
             # a limited-area class frame strips the garbage column from every
             # cell field; normal_u keeps native's garbage edge (as the
@@ -978,7 +985,10 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                         "receipt": {"step": step, "arwen_v2_surface_execution": {"last_noahmp_census": None}},
                         "scalar_names": tuple(host["scalar_names"]),
                         "species_scheme": proof.species_scheme_of(host["scalar_names"])}
-            del arrays
+            spacewx_fields = spacewx_history.gathered_fields(layouts, spacewx_rows)
+            if spacewx_fields:
+                snapshot["spacewx_fields"] = spacewx_fields
+            del arrays, spacewx_rows
             if step == 0 and moving_resume is None:
                 proof.overlay_f000_initialized_surface_diagnostics(
                     snapshot["arrays"], host["f000_surface_diagnostics"]["arrays"])
@@ -1556,8 +1566,11 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                     from woof.hex.arwen_surface_update import attach_host
                     attach_host(stack["backend"], host, schedule, output_root,
                                 dt=base_dt, layout=tables.layout)
-                    from woof.hex.spacewx_history import refuse_unwired as refuse_spacewx
-                    refuse_spacewx(stack["backend"], "active full-step local time stepping (the class executor)")
+                    # spacewx rows (woof.hex.spacewx_history): each block's seam evaluates its owned cells at a
+                    # frame; every frame's monthly maps load now, before the time loop.
+                    from woof.hex import spacewx_history
+                    spacewx_history.preload(spacewx_history.backend_holders(stack["backend"]),
+                                            schedule["valid_times"].values())
                     if moving_resume is not None and not same_partition:
                         from woof.hex.moving_ocean import restore_surface_backend
                         with physics_lock:
@@ -1778,7 +1791,9 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                 raise RuntimeError(f"an interface register is not empty at history step {step}; "
                                    "the frame would be written between two halves of a transfer")
             began = time.perf_counter()
+            from woof.hex import spacewx_history
             arrays: list[Any] = [None] * len(stacks)
+            spacewx_rows: list[Any] = [None] * len(stacks)
 
             def gather(rank: int) -> None:
                 for block in active.blocks:
@@ -1787,6 +1802,9 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                             arrays[block.gid] = {name: np.array(value, copy=True) for name, value in _capture_rank(
                                 proof, host, stacks[block.gid], offset_steps + step,
                                 schedule["labels"][step]).items()}
+                            spacewx_rows[block.gid] = spacewx_history.owned_fields(
+                                stacks[block.gid]["backend"], schedule["valid_times"][step],
+                                int(layouts[block.gid].n_owned_cells))
 
             active.ranks.call(gather)
             kinds = {name: "edge" if name == "normal_u" else "cell" for name in arrays[0]}
@@ -1794,7 +1812,10 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                         "receipt": {"step": step, "arwen_v2_surface_execution": {"last_noahmp_census": None}},
                         "scalar_names": tuple(host["scalar_names"]),
                         "species_scheme": proof.species_scheme_of(host["scalar_names"])}
-            del arrays
+            spacewx_fields = spacewx_history.gathered_fields(layouts, spacewx_rows)
+            if spacewx_fields:
+                snapshot["spacewx_fields"] = spacewx_fields
+            del arrays, spacewx_rows
             if step == 0 and moving_resume is None:
                 proof.overlay_f000_initialized_surface_diagnostics(
                     snapshot["arrays"], host["f000_surface_diagnostics"]["arrays"])

@@ -154,13 +154,23 @@ fn every_method_types_cold_warm_and_nose_columns() {
 }
 
 #[test]
-fn the_default_is_still_the_in_house_heuristic() {
+fn the_default_is_the_hrrr_style_hydrometeor_type_and_the_heuristic_is_selectable() {
     let s = Scratch::new("ptype", "default");
+    for (case, want) in [(&COLD, [0., 0., 0., 1.]), (&WARM, [1., 0., 0., 0.]), (&NOSE, [0., 1., 0., 0.])] {
+        let dir = s.0.join(format!("c{}", want.iter().enumerate().map(|(i, v)| *v as usize * (i + 1)).sum::<usize>()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let end = fixture(&dir, 6, case, 0.);
+        let default = import(&end, &dir.join("a"), None, &[]);
+        let named = import(&end, &dir.join("b"), Some("hydrometeor"), &[]);
+        let alias = import(&end, &dir.join("c"), Some("hrrr"), &[]);
+        assert_eq!(flags(&default), want, "default is hydrometeor");
+        assert_eq!(flags(&default), flags(&named));
+        assert_eq!(flags(&default), flags(&alias));
+    }
+    // The old heuristic is still reachable by name (and an empty value is the default).
     let end = fixture(&s.0, 6, &COLD, 0.);
-    let default = import(&end, &s.0.join("a"), None, &[]);
-    let named = import(&end, &s.0.join("b"), Some("heuristic"), &[]);
-    assert_eq!(flags(&default), [0., 0., 0., 1.]);
-    assert_eq!(flags(&default), flags(&named));
+    let old = import(&end, &s.0.join("old"), Some("heuristic"), &[]);
+    assert_eq!(flags(&old), [0., 0., 0., 1.]);
 }
 
 #[test]

@@ -45,6 +45,17 @@ def require_nvcc(env: Mapping[str, str] | None = None) -> str:
     return found
 
 
+def toolkit_root(env: Mapping[str, str] | None = None) -> Path | None:
+    """The toolkit root (the directory holding ``bin/nvcc``) of the nvcc ``find_nvcc`` picks, or None.
+
+    For builds that link against the toolkit's libraries (``lib``, ``lib64/stubs``), so they name
+    the same toolkit as the nvcc every other route runs.
+    """
+    nvcc = find_nvcc(env)
+    # Resolved, so a packaged /usr/bin/nvcc symlink names its toolkit, not /usr.
+    return None if nvcc is None else Path(nvcc).resolve().parent.parent
+
+
 def _search(env):
     tried = []
     for label, path in _candidates(env):
