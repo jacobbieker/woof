@@ -38,6 +38,7 @@ import uuid
 import numpy as np
 
 from woof.checkpoint_identity import CONFIG_DIAGNOSTIC_FIELDS
+from woof.ingest import surface_start_env
 from woof.vertical_contract import (
     validate_coordinate_shapes,
     validate_explicit_eta_grid,
@@ -2574,6 +2575,11 @@ class RestoredPreparedCache:
     receipt: Mapping[str, object]
 
 
+def _sea_ice_default_on(domain_config) -> bool:
+    from woof.ingest.sea_ice_obs import default_on_for
+    return default_on_for(getattr(domain_config, "run", None))
+
+
 def prepared_cache_identity(*, bridge_manifest_sha256: str,
                             source_manifest_sha256: str,
                             static_cache_sha256: str,
@@ -2601,6 +2607,15 @@ def prepared_cache_identity(*, bridge_manifest_sha256: str,
         "domain_config": prepared_domain_config_identity(domain_config),
         **forcing_identity,
         "source_identity": source_identity,
+        # The snow and sea-ice start settings (woof/ingest/surface_start_env.py): a start prepared
+        # under one is not reused under another.
+        "surface_start_env": {
+            **surface_start_env.material(),
+            # seaice_prognostic is preparation-inert for the model, but it (with a strict WRF
+            # process) now decides whether the observed sea-ice start runs by default
+            # (sea_ice_obs.default_on_for), so the prepared start is bound to the outcome.
+            "sea_ice_default_on": _sea_ice_default_on(domain_config),
+        },
     }
     if namelist_extension_invariant is not None:
         identity["namelist_extension_invariant"] = \

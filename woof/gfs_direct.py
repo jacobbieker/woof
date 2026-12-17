@@ -91,6 +91,7 @@ from woof.ingest.preprocess_backend import (
 from woof.ingest.real import initialize_real
 from woof.ingest.land_state import land_state_context
 from woof.ingest.ruc_soil import preprocess_land_surface_soil
+from woof.ingest.sea_ice_obs import default_on_for as _default_sea_ice_for
 from woof.ingest.soil import (door_reconciled_soil_category,
                                soil_source_orography)
 from woof.ingest.water_temperature import (
@@ -2903,6 +2904,7 @@ def prepare_gfs_wrf(
             # Where and when, for a same-model soil donor (woof/ingest/
             # land_state.py: HRRR's RUC soil for a RUC run over CONUS).
             land_state=land_state_context(grid, times[0]),
+            observed_sea_ice=_default_sea_ice_for(cfg),
             route=_WATER_ROUTE)
         if len(exp.domains) > 1 and not chain_tree:
             # Every forcing time has been consumed; a single domain and a
