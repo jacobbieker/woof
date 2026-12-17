@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Coupled hex sea ice (X3 step B, `--mpas-ocean-sea-ice mpas-seaice`): the atmosphere takes the ice's own surface
+  over the ice. Where MPAS counts a coupled cell as iced and the ice's last export holds ice, the sea-ice slot sets
+  the ice part's `hfx`, `lh`, `qfx` to `-Faii_sen`, `-Faii_lat`, `-Faii_evap`, its skin temperature to `Si_t` and
+  its emissivity to Icepack's 0.95, before MPAS's `xice` blend with the open water. The books gate the heat and
+  water the atmosphere applied over the ice against what the ice sent (`ifrac * Faii_*`) within 2^-22, and
+  E3SM's atmosphere table takes `prep_atm_merge`'s `Faxx_*`. Changes the coupled sea-ice path's numerics (it
+  used MPAS's own Noah fluxes and skin temperature over the ice); without the option nothing changes.
 - Coupled hex sea ice (X3, `--mpas-ocean-sea-ice mpas-seaice`) starts from the observed analysis by default in the
   corrected mode (user decision 2026-12-17): `--mpas-ocean-sea-ice-obs` unset is `default`, the WRF route's chain
   (OSI SAF, then NSIDC; `woof.ingest.sea_ice_obs.DEFAULT_CHAIN`); a start neither covers keeps the prior start

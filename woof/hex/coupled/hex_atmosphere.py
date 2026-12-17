@@ -721,6 +721,9 @@ class MpasOceanCoupled:
         #: None until the ice starts; whether the sea-ice slot takes them (:meth:`seaice_slot`)
         self.ice_surface = None
         self.seaice_slot_hooked = False
+        #: step B's books: what the sea-ice slot applied of the ice's fluxes and what the ice sent, since the last
+        #: window (:func:`.seaice_coupled.new_ice_to_atmosphere`); None: no books, or the slot is not hooked
+        self._ice_to_atm = None
 
     # -- the MPAS slot
 
@@ -750,14 +753,15 @@ class MpasOceanCoupled:
             if self.ice_surface is None:
                 return callback(call)
             from .seaice_coupled import launch_seaice_slot
-            return launch_seaice_slot(call, self.ice_surface)
+            return launch_seaice_slot(call, self.ice_surface, books=self._ice_to_atm)
         return launch
 
     def _update_ice_surface(self) -> None:
         if self.ice is None:
             return
         from .seaice_coupled import ice_surface
-        self.ice_surface = ice_surface(self._i2x, LISTS, self.mapper, self.mapper.n_atmosphere)
+        ifrac = self.interval.vector("fractions_a")[:, LISTS["fractions_a"].index("ifrac")]
+        self.ice_surface = ice_surface(self._i2x, LISTS, self.mapper, self.mapper.n_atmosphere, ifrac=ifrac)
 
     def step(self, pools, dt: float, *, n: int | None = None) -> None:
         """One physics step on the atmosphere's pools (``sfc_input``, ``diag_physics``, ``diag``, ``mesh``)."""
@@ -850,6 +854,9 @@ class MpasOceanCoupled:
             from . import x1_budgets
             self.ocean.track_heat_terms(True)
             self._tables = x1_budgets.BudgetTables(LISTS)
+            if self.ice is not None and self.seaice_slot_hooked:
+                from .seaice_coupled import new_ice_to_atmosphere
+                self._ice_to_atm = new_ice_to_atmosphere(self.mapper.n_atmosphere)
         if self._pending_restore is not None:
             # after the books' tables exist, so a restore before the start puts E3SM's budget tables back too
             saved, self._pending_restore = self._pending_restore, None
@@ -924,7 +931,8 @@ class MpasOceanCoupled:
         self._route_runoff(pools, n)
         # what this window's merge reads besides the atmosphere's export (the books' recomputed exchange)
         merge_in = (None if self.ice is None else
-                    {"i2x": self.interval.vector("i2x").copy(), "fractions": self.interval.vector("fractions_o").copy()})
+                    {"i2x": self.interval.vector("i2x").copy(), "fractions": self.interval.vector("fractions_o").copy(),
+                     "fractions_a": self.interval.vector("fractions_a").copy()})
         run_e3sm.couple_step(self.windows, self.interval, _Spine(self),
                              alarms=run_e3sm.Alarms(ocean=1, seaice=1, startup=False))
         o2x = self.interval.vector("o2x")
@@ -963,6 +971,14 @@ class MpasOceanCoupled:
                 runoff=None if self.router is None else (self._runoff_land, self.router.area),
                 sea_ice=self.ice is not None,
                 ice_conservation=None if self.ice is None else self._ice_report())
+            if self.ice is not None:
+                book["ice_to_atm_hooked"] = self._ice_to_atm is not None
+            if self._ice_to_atm is not None:
+                # step B: the ice's fluxes the atmosphere took since the last window against what the ice sent
+                from .seaice_coupled import new_ice_to_atmosphere
+                book.update(x1_budgets.ice_to_atmosphere_books(self._ice_to_atm, self.mapper,
+                                                    self.ocean.pools["mesh"]["areaCell"][: self.mapper.n_ocean]))
+                self._ice_to_atm = new_ice_to_atmosphere(self.mapper.n_atmosphere)
             book["window"] = self.windows
             # the window's end on the atmosphere's clock; the ocean's own clock runs one window ahead
             # (ocn_init_mct moves it to the coupling alarm at the start, as E3SM's does)
@@ -971,8 +987,9 @@ class MpasOceanCoupled:
             book["time"] = format_time(clock.now - int(round(self.window_s)), clock.calendar)
             book["ocean_clock"] = str(clock.time_stamp)
             # the tables first: an error in them must not mask the check's refusal of the window
-            book["seq_diag"] = self._tables.window(x1_budgets.clock_of(book["time"]), self.interval,
-                                                   a2x=self._pending.a2x, x2o=self.x2o_sent, i2x=self._i2x)
+            book["seq_diag"] = self._tables.window(
+                x1_budgets.clock_of(book["time"]), self.interval, a2x=self._pending.a2x, x2o=self.x2o_sent,
+                i2x=self._i2x, atm_ice=None if merge_in is None else (merge_in["i2x"], merge_in["fractions_a"]))
             try:
                 x1_budgets.check(book)
             except AssertionError:
@@ -1001,6 +1018,9 @@ class MpasOceanCoupled:
                 "r2x_o": None if self._r2x_o is None else cp.asnumpy(self._r2x_o),
                 "ice": None if self.ice is None else _ice_snapshot(self.ice),
                 "i2x": cp.asnumpy(self._i2x),
+                "ice_to_atm": (None if self._ice_to_atm is None else
+                               {k: (v if isinstance(v, float) else cp.asnumpy(v))
+                                for k, v in self._ice_to_atm.items()}),
                 "seq_diag": (None if self._tables is None else
                              [cp.asnumpy(t) for t in (self._tables.diag.budg_dataL, self._tables.diag.budg_dataG,
                                                       self._tables.diag.budg_ns)])}
@@ -1037,6 +1057,16 @@ class MpasOceanCoupled:
         if (saved.get("ice") is None) != (self.ice is None):
             _refuse("restart", "sea ice", "the checkpoint and this run differ in coupling sea ice",
                     "the checkpointed run's --mpas-ocean-sea-ice")
+        if self._ice_to_atm is not None and saved.get("ice_to_atm") is None:
+            _refuse("restart", "sea ice", "the checkpoint carries no books of the ice's fluxes into the atmosphere",
+                    "a checkpoint from a run whose sea-ice slot took the ice's fluxes")
+        if self._ice_to_atm is not None:
+            got = saved["ice_to_atm"]
+            if set(got) != set(self._ice_to_atm) or any(
+                    not isinstance(v, float) and tuple(np.shape(got[k])) != tuple(v.shape)
+                    for k, v in self._ice_to_atm.items()):
+                _refuse("restart", "sea ice", "the checkpoint's books of the ice's fluxes into the atmosphere "
+                        "differ in keys or atmosphere cells", "a checkpoint from this run's mesh and slot")
         if self.ice is not None:
             # the ice's checkpoint is checked before the ocean's is written: a refusal leaves the run as it was
             from .seaice_coupled import ice_restore_check
@@ -1045,13 +1075,20 @@ class MpasOceanCoupled:
         if self.ice is not None:
             from .seaice_coupled import ice_restore
             ice_restore(self.ice, saved["ice"])
-        if saved.get("i2x") is not None:
-            self._i2x = cp.asarray(saved["i2x"])
-            self._update_ice_surface()
         old = self.interval
         self.interval = interval_e3sm.CouplerInterval(
             LISTS, saved["interval"], n=old.n, n_a=old.n_a, mapper_i2a=old.mapper_i2a, flux=old.flux,
             switches=old.switches, flux_path="atmosphere")
+        if saved.get("i2x") is not None:
+            # after the interval: the ice surface reads its fractions
+            self._i2x = cp.asarray(saved["i2x"])
+            self._update_ice_surface()
+        if self._ice_to_atm is not None:
+            for k, v in saved["ice_to_atm"].items():
+                if isinstance(v, float):
+                    self._ice_to_atm[k] = v
+                else:
+                    self._ice_to_atm[k][...] = cp.asarray(v)
         for k, v in saved["acc"].items():
             self.atm.acc[k][...] = cp.asarray(v)
         self.atm.acc_s = float(saved["acc_s"])
@@ -1085,7 +1122,8 @@ class MpasOceanCoupled:
                 "area_check_rel": self.area_check, "land_cells": self.land_cells,
                 "runoff": None if self.router is None else self.router.describe(),
                 "sea_ice": (None if self.ice_receipt is None else
-                            {**self.ice_receipt, "atmosphere_takes_thickness_snow_albedo": self.seaice_slot_hooked}),
+                            {**self.ice_receipt, "atmosphere_takes_thickness_snow_albedo": self.seaice_slot_hooked,
+                             "atmosphere_takes_ice_fluxes": self.seaice_slot_hooked}),
                 "ocean_seconds": self.ocean_seconds, "setup_seconds": self.setup_seconds,
                 "books_last": ({k: v for k, v in self.books[-1].items() if k != "seq_diag"} if self.books else None),
                 "books_worst": worst, "books_content_gated": sum(b.get("gate") == "content" for b in self.books),
