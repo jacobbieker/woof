@@ -217,9 +217,11 @@ extern "C" __global__ void tuvx_srb_xs(const double* osc, const double* tlev, co
     if (kbot > 0)
         for (int k = 0; k < kbot; ++k)
             for (int b = 0; b < NSRB; ++b) xc[(long long)k * NSRB + b] = xc[(long long)kbot * NSRB + b];
-    if (ktop < nz)
+    if (ktop < nz) {
+        const int src = (ktop == 0) ? nz - 1 : ktop - 1;   // NumPy's xs[c, -1] when ktop is 0: the top row
         for (int k = ktop; k < nz; ++k)
-            for (int b = 0; b < NSRB; ++b) xc[(long long)k * NSRB + b] = xc[(long long)(ktop - 1) * NSRB + b];
+            for (int b = 0; b < NSRB; ++b) xc[(long long)k * NSRB + b] = xc[(long long)src * NSRB + b];
+    }
 }
 
 __device__ double tuvx_srb_od(const double* xs, const double* o2col1, const double* avc, const double* asc,
@@ -298,8 +300,9 @@ __device__ double tuvx_table(const int* desc, const int* terms, const double* va
 // ---------------------------------------------------------------------------------------------------------
 // Radiators (one thread per (column, layer, bin)): update_state, the O2 band optical depths in place, and
 // accumulate.  rad (nrad, 3) = [cross-section calculator, profile (0 air, 1 O2, 2 O3), treat as air];
-// dens (3, ncol, nl).  od, ssa, g (ncol, nl, nbin), surface first.
-extern "C" __global__ void tuvx_radiators(const double* tlev, const double* dens, const int* rad, int nrad, int o2rad,
+// the profiles' layer columns (ncol, nl) each.  od, ssa, g (ncol, nl, nbin), surface first.
+extern "C" __global__ void tuvx_radiators(const double* tlev, const double* dair, const double* do2,
+                                          const double* do3, const int* rad, int nrad, int o2rad,
                                           int ila, int isrb, const double* avc, const double* asc, const double* osc,
                                           const double* srbxs, const double* o2col1, const int* desc,
                                           const int* terms, const double* vals, const double* cst, int ncol, int nz,
@@ -317,7 +320,8 @@ extern "C" __global__ void tuvx_radiators(const double* tlev, const double* dens
     for (int r = 0; r < nrad; ++r) {
         const int* rr = rad + r * 3;
         double xs = tuvx_table(desc, terms, vals, rr[0], nbin, b, tmid, cst);
-        double o = dens[((long long)rr[1] * ncol + c) * nl + k] * xs;
+        const double* dens = (rr[1] == 0) ? dair : ((rr[1] == 1) ? do2 : do3);
+        double o = dens[(long long)c * nl + k] * xs;
         if (r == o2rad) {
             if (b == ila)
                 o = tuvx_lyman_od(osc + (long long)c * nz, avc + (long long)c * nl, asc + (long long)c * nz, cst,

@@ -85,6 +85,23 @@ def test_the_device_rates_are_the_oracles(core, fixture):
         _close(cp.asnumpy(got[name]), want, name)
 
 
+def test_thin_o2_columns_take_the_top_rows_cross_section(core):
+    """O2 slant columns below the Schumann-Runge fit's range at every edge (``ktop == 0``): the host's
+    ``xs[c, ktop - 1:]`` is NumPy's top row, and the device reads the same row (not the previous column's)."""
+    cp = _device()
+    from woof.chem_tuvx_device import DeviceTuvx
+    cases = FIXTURES["fixtures"][0]["cases"]
+    stack = lambda key: np.array([_words(c[key]) for c in cases])  # noqa: E731
+    sza = np.array([float.fromhex(c["solar_zenith_angle_deg"]) for c in cases])
+    esd = np.array([float.fromhex(c["earth_sun_distance_au"]) for c in cases])
+    args = (stack("height_edges_km"), stack("temperature"), stack("air_layer"), stack("O2_layer") * 1.0e-20,
+            stack("O3_layer"), sza, esd)
+    want = core.run(*args)
+    got = DeviceTuvx(core).run(*args)
+    for name in core.reactions:
+        _close(cp.asnumpy(got[name]), np.asarray(want[name]), name)
+
+
 def _columns(rng, cp):
     z = np.linspace(0, 20000, NZ + 1)[:, None] * np.ones(NC)
     p = 101325 * np.exp(-0.5 * (z[1:] + z[:-1]) / 8000) * (1 + 0.01 * rng.standard_normal((NZ, NC)))
@@ -113,6 +130,7 @@ def test_a_hex_step_takes_the_device_rates_tiled_or_not(tmp_path, monkeypatch, c
     from woof.determinism import FORCING
     for name, _value in FORCING:                 # the battery's strict numerics keep the host route
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv(chem_micm_hex.TUVX_HOST_ENV, raising=False)
     rt = _runtime(tmp_path, _root())
     assert rt.tuvx_route()[0] == "device"
     rng = np.random.default_rng(5)

@@ -57,8 +57,8 @@ GAS_R = 8.314462618
 KEYS = frozenset(("micm_file", "chemistry_interval", "relative_tolerance", "absolute_tolerance",
                   "photolysis", "rate_parameters", "initial_mass_mixing_ratio", "tuvx"))
 TUVX_KEYS = frozenset(("config", "reactions", "data", "route"))
-#: the tuvx block's ``route``: ``auto`` (the device in the corrected mode on CUDA and Metal), ``host`` or ``device``
-TUVX_ROUTES = ("auto", "host", "device")
+#: the tuvx block's ``route``: ``auto`` (the device in the corrected mode on CUDA and Metal) or ``host``
+TUVX_ROUTES = ("auto", "host")
 #: ``WOOF_TUVX_HOST=1`` keeps TUV-x on the host route whatever the block says
 TUVX_HOST_ENV = "WOOF_TUVX_HOST"
 #: Species molecular-weight keys: MechanismConfiguration's, then CheMPAS-A's comment property.

@@ -115,6 +115,20 @@ class _Tables:
         return self._ids[key]
 
 
+#: the largest allocation, in elements (MLX sizes an array with int32)
+MAX_ELEMENTS = 2 ** 31 - 1
+
+
+def _f64(a):
+    """``a`` as a C-contiguous float64 device array, copied only when it is not one already (the Metal facade
+    runs a same-dtype ``astype`` on the host)."""
+    import cupy as cp
+    a = cp.asarray(a)
+    if a.dtype != cp.float64:
+        a = a.astype(cp.float64)
+    return a if a.flags.c_contiguous else cp.ascontiguousarray(a)
+
+
 def _source():
     return (Path(__file__).with_name("chem_tuvx_device.cu")).read_text(encoding="utf-8")
 
@@ -143,12 +157,14 @@ def bytes_per_column(nz, nbin):
 
 
 def tile_columns(ncol, nz, nbin, *, free_bytes=None):
-    """Columns per tile: :data:`MEMORY_SHARE` of the device's free memory, at least one, at most ``ncol``."""
+    """Columns per tile: :data:`MEMORY_SHARE` of the device's free memory, no array past :data:`MAX_ELEMENTS`,
+    at least one, at most ``ncol``."""
     if free_bytes is None:
         import cupy as cp
         free_bytes = int(cp.cuda.Device().mem_info[0])
     fit = int(MEMORY_SHARE * free_bytes) // bytes_per_column(nz, nbin)
-    return max(1, min(int(ncol), fit))
+    largest = (14 * (nz - 1) + 1) * nbin          # the two-stream scratch, the largest array per column
+    return max(1, min(int(ncol), fit, MAX_ELEMENTS // largest))
 
 
 class DeviceTuvx:
@@ -205,7 +221,7 @@ class DeviceTuvx:
             etf_factor=None, *, etf=None):
         """Tuvx.run on the device for one tile: ``{reaction: rate constants (ncol, nedge) device float64}``."""
         import cupy as cp
-        f64 = lambda a: cp.ascontiguousarray(cp.asarray(a, dtype=cp.float64))  # noqa: E731
+        f64 = _f64
         z, tlev = f64(edges_km), f64(temperature)
         if z.ndim == 1:
             z, tlev = z[None, :], tlev[None, :]
@@ -233,12 +249,11 @@ class DeviceTuvx:
             _launch("tuvx_srb_xs", ncol, (osc, tlev, self.cst, i32(ncol), i32(nz), srbxs, o2col1))
         else:
             srbxs = o2col1 = cp.zeros(1, dtype=cp.float64)
-        dens = cp.ascontiguousarray(cp.stack(lay))
         od = cp.empty((ncol, nl, nbin), dtype=cp.float64)
         ssa = cp.empty_like(od)
         g = cp.empty_like(od)
         _launch("tuvx_radiators", ncol * nl * nbin,
-                (tlev, dens, self.rad, i32(self.nrad), i32(self.o2rad), i32(self.ila), i32(self.isrb), avc, asc,
+                (tlev, lay[0], lay[1], lay[2], self.rad, i32(self.nrad), i32(self.o2rad), i32(self.ila), i32(self.isrb), avc, asc,
                  osc, srbxs, o2col1, self.desc, self.terms, self.vals, self.cst, i32(ncol), i32(nz), i32(nbin),
                  od, ssa, g))
         scratch = cp.empty(((14 * nl + 1) * ncol * nbin,), dtype=cp.float64)
@@ -261,6 +276,12 @@ def prep_constants():
     return np.asarray(head + list(h._US76_Z) + list(h._US76_T), dtype=np.float64)
 
 
+@lru_cache(maxsize=None)
+def _prep_constants_on(device):
+    import cupy as cp
+    return cp.asarray(prep_constants())
+
+
 def hex_columns(z_m, temperature, pressure, conc, o3_index, cosz):
     """woof.hex.chem_micm_hex.tuvx_columns and the solar zenith angle on the device: ``(edges km, edge
     temperatures, air, O2, O3 layer columns, sza degrees)``, cell first, from model columns [level, cell]
@@ -268,21 +289,21 @@ def hex_columns(z_m, temperature, pressure, conc, o3_index, cosz):
     scalar read (the lowest model top, which sets the levels added to 120 km for every cell)."""
     import cupy as cp
     from woof.hex import chem_micm_hex as h
-    f64 = lambda a: cp.ascontiguousarray(cp.asarray(a).astype(cp.float64))  # noqa: E731
+    f64 = _f64
     zm, t, p = f64(z_m), f64(temperature), f64(pressure)
     n, nc = t.shape
-    conc = f64(conc)
+    o3 = f64(cp.asarray(conc)[:, o3_index])             # the O3 column only, (level*cell,)
     top_min = float(cp.min(zm[n])) / 1000.0
     nxt = int(np.ceil(float((h.TUVX_TOP_KM - top_min) / h.TUVX_EXTENSION_KM))) if top_min < h.TUVX_TOP_KM else 0
     nxt = max(nxt, 0)
     nz = n + 1 + nxt
     edges = cp.empty((nc, nz), dtype=cp.float64)
     tall = cp.empty((nc, nz), dtype=cp.float64)
-    air, o2, o3 = (cp.empty((nc, nz - 1), dtype=cp.float64) for _ in range(3))
+    air, o2l, o3l = (cp.empty((nc, nz - 1), dtype=cp.float64) for _ in range(3))
     sza = cp.empty((nc,), dtype=cp.float64)
-    pc = cp.asarray(prep_constants())
+    pc = _prep_constants_on(cp.cuda.Device().id)
     i32 = np.int32
     _launch("tuvx_hex_columns", nc,
-            (zm, t, p, conc, i32(conc.shape[1]), i32(o3_index), f64(cosz).reshape(-1), pc, i32(len(h._US76_Z)),
-             i32(n), i32(nc), i32(nxt), edges, tall, air, o2, o3, sza))
-    return edges, tall, air, o2, o3, sza
+            (zm, t, p, o3, i32(1), i32(0), f64(cosz).reshape(-1), pc, i32(len(h._US76_Z)),
+             i32(n), i32(nc), i32(nxt), edges, tall, air, o2l, o3l, sza))
+    return edges, tall, air, o2l, o3l, sza
