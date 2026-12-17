@@ -29,6 +29,10 @@ The configuration (relative paths are taken from the configuration's folder)::
       simulated variables: [airTemperature, windEastward, windNorthward, specificHumidity]
       obs operator: {name: VertInterp}
       linear obs operator: null             # optional
+      obs filters:                          # optional: UFO filters (woof.hex.var.filters, H2c)
+      - {filter: PreQC, maxvalue: 3}
+      - {filter: Background Check, apply at iterations: '0,1,2', threshold: 3}
+      varqc: {huber: 3.0}                   # optional, opt-in: Huber VarQC (woof's)
     outer loops:
     - {ninner: 10, gradient norm reduction: 1e-10}
     - {ninner: 10, gradient norm reduction: 1e-10}
@@ -40,7 +44,8 @@ analysis also goes into an analysis bundle: form ``init`` when the background is
 ``mpasout`` otherwise (the bundle's copy then takes zgrid from the geometry, which the manifest
 names the vertical grid by).
 
-No UFO filter runs: every observation with a value, an error and an H(x) enters Jo.
+Without ``obs filters`` no QC runs: every observation with a value, an error and an H(x) enters
+Jo.  The receipt records each obs space's QC flag counts after the final evaluation.
 """
 from __future__ import annotations
 
@@ -194,8 +199,12 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
             raise VarConfigRefusal(f"observations: {name}: give {missing}")
         space = ioda.read_obs_space(_path(base, ob.get("file"), f"observations: {name}: file"), begin, end,
                                     name=name)
+        filters = ob.get("obs filters") or ()
+        if not isinstance(filters, (list, tuple)) or not all(isinstance(f, Mapping) for f in filters):
+            raise VarConfigRefusal(f"observations: {name}: obs filters is a list of mappings")
         spaces.append(ObsSpaceConfig(space, list(ob["simulated variables"]), dict(ob["obs operator"]),
-                                     dict(ob["linear obs operator"]) if ob.get("linear obs operator") else None))
+                                     dict(ob["linear obs operator"]) if ob.get("linear obs operator") else None,
+                                     filters=[dict(f) for f in filters], varqc=ob.get("varqc")))
     if not spaces:
         raise VarConfigRefusal("observations: none given")
     loops = cfg.get("outer loops") or [{"ninner": 10}]
@@ -221,6 +230,13 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
                                  "norm_reduction": [float(x) for x in lp.solve.norm_reduction], "increment": inc.name})
     f = result.final
     receipt["final"] = {"jo": f.jo, "nobs": f.nobs, "jb": f.jb, "j": f.j}
+    qc_counts = {}
+    for sp, qc in zip(spaces, result.qc or ()):
+        if qc is not None:
+            flags, counts = np.unique(qc.flags, return_counts=True)
+            qc_counts[sp.obs.name] = {str(int(k)): int(c) for k, c in zip(flags, counts)}
+    if qc_counts:
+        receipt["qc_flags"] = qc_counts
     fields = {k: np.asarray(v) for k, v in analysis_fields(result.state).items()}
     receipt["rewritten"] = io.write_analysis(background, fields, out / "analysis.nc")
     receipt["analysis"] = "analysis.nc"
