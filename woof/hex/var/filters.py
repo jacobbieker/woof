@@ -76,7 +76,7 @@ class QCState:
     @classmethod
     def initial(cls, obs: ObsSpace, simulated: Sequence[str]) -> QCState:
         n = obs.n_locs
-        err = np.stack([obs.get("ObsError", v).astype(np.float32) if obs.has("ObsError", v)
+        err = np.stack([_f32(obs.get("ObsError", v)) if obs.has("ObsError", v)
                         else np.full(n, MISSING_F32) for v in simulated], axis=1).reshape(n, len(simulated))
         return cls(np.zeros((n, len(simulated)), dtype=np.int32), err.copy())
 
@@ -292,8 +292,19 @@ def _int_set(spec) -> set[int]:
     return out
 
 
+def _as_f32(a: np.ndarray) -> np.ndarray:
+    """An integer variable read as float (``ObsFilterData::get`` into floats): missing -> missing."""
+
+    if a.dtype == np.float32:
+        return a
+    return np.where(a == MISSING_INT, MISSING_F32, a.astype(np.float32))
+
+
 def _var_spec(v) -> tuple[str, Mapping]:
     if isinstance(v, Mapping):
+        bad = set(v) - {"name", "options"}
+        if bad:
+            raise FilterRefusal(f"variable {v.get('name')!r}: {sorted(bad)} are not ported")
         return str(v["name"]), dict(v.get("options") or {})
     return str(v), {}
 
@@ -309,35 +320,40 @@ def process_where(where: Sequence[Mapping], data: FilterData, operator: str = "a
         return np.ones(n, dtype=bool)
     if operator not in ("and", "or"):
         raise FilterRefusal(f"where operator {operator!r}")
-    masks = []
+    # Each test of each clause is combined into ``where`` on its own (processWhere.cc), so under
+    # ``or`` a clause with two tests is their union, and a clause with no test adds nothing.
+    tests = []
     for clause in where:
         bad = set(clause) - WHERE_KEYS
         if bad:
             raise FilterRefusal(f"where: {sorted(bad)} are not ported")
         name, opts = _var_spec(clause["variable"])
         x = data.get(name, opts)
-        m = np.ones(n, dtype=bool)
-        miss = (x == MISSING_F32) if x.dtype == np.float32 else (x == MISSING_INT)
+        is_float = x.dtype == np.float32
+        miss = (x == MISSING_F32) if is_float else (x == MISSING_INT)
         if "minvalue" in clause or "maxvalue" in clause:
-            cast = np.float32 if x.dtype == np.float32 else np.float64
+            cast = np.float32 if is_float else np.float64
             lo, hi = clause.get("minvalue"), clause.get("maxvalue")
             xv = x.astype(cast)
+            m = np.ones(n, dtype=bool)
             if lo is not None:
                 m &= miss | ~(xv < cast(lo))
             if hi is not None:
                 m &= miss | ~(xv > cast(hi))
-        if "is_in" in clause:
-            m &= np.isin(x, list(_int_set(clause["is_in"])))
-        if "is_not_in" in clause:
-            m &= ~np.isin(x, list(_int_set(clause["is_not_in"])))
+            tests.append(m)
         if clause.get("is_defined"):
-            m &= ~miss
+            tests.append(~miss)
         if clause.get("is_not_defined"):
-            m &= miss
-        masks.append(m)
+            tests.append(miss.copy())
+        for key in ("is_in", "is_not_in"):
+            if key in clause:
+                if is_float:
+                    raise FilterRefusal(f"where: {key} takes integer variables only ({name})")
+                isin = np.isin(x, list(_int_set(clause[key])))
+                tests.append(isin if key == "is_in" else ~miss & ~isin)
     if operator == "and":
-        return np.logical_and.reduce(masks)
-    return np.logical_or.reduce(masks)
+        return np.logical_and.reduce(tests) if tests else np.ones(n, dtype=bool)
+    return np.logical_or.reduce(tests) if tests else np.zeros(n, dtype=bool)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -375,6 +391,8 @@ class Filter:
                 raise FilterRefusal(f"{self.name}: filter variable {v!r} is not simulated")
         actions = self.config.get("actions") or ([self.config["action"]] if "action" in self.config else [])
         self.actions = [dict(a) for a in actions] or [{"name": "reject"}]
+        if any(a.get("name") == "reject" for a in self.actions[:-1]):
+            raise FilterRefusal(f"{self.name}: an action that sets QC flags must be the last (FilterBase)")
         for a in self.actions:
             if a.get("name") not in ("reject", "inflate error", "assign error"):
                 raise FilterRefusal(f"{self.name}: action {a.get('name')!r} is not ported")
@@ -550,7 +568,7 @@ class DifferenceCheck(Filter):
 
     def flag(self, apply, data, vars):
         c = self.config
-        ref, val = data.get(str(c["reference"])), data.get(str(c["value"]))
+        ref, val = (_as_f32(data.get(str(c[k]))) for k in ("reference", "value"))
         lo, hi = c.get("minvalue"), c.get("maxvalue")
         if c.get("threshold") is not None:
             t = np.float32(c["threshold"])

@@ -55,6 +55,31 @@ def test_preqc_domain_and_stage():
     assert d2.qc.flags[:, 0].tolist() == [0] * n
 
 
+def test_where_tests_combine_one_by_one_and_refusals():
+    n = 5
+    g = {"ObsValue": {"x": np.zeros(n, np.float32)}, "ObsError": {"x": np.array([1, 1, 1, 1, MISSING], np.float64)},
+         "MetaData": {"k": np.array([1, 2, 3, fl.MISSING_INT, 2], dtype=np.int32),
+                      "h": np.array([0, 5, 10, 15, 20], dtype=np.float32)}}
+    d = _data(g, ["x"], n)
+    # a float64 missing error is binary32 missing, not a huge error
+    assert d.qc.obserr[4, 0] == MISSING_F32
+    # is_not_in drops a missing value (processWhereIsNotIn)
+    m = fl.process_where([{"variable": {"name": "MetaData/k"}, "is_not_in": [2]}], d)
+    assert m.tolist() == [True, False, True, False, False]
+    # under "or" each test of a clause joins on its own: h >= 10 or k in {1}
+    m = fl.process_where([{"variable": {"name": "MetaData/k"}, "is_in": [1]},
+                          {"variable": {"name": "MetaData/h"}, "minvalue": 10}], d, "or")
+    assert m.tolist() == [True, False, True, True, True]
+    with pytest.raises(fl.FilterRefusal):
+        fl.process_where([{"variable": {"name": "MetaData/h"}, "is_in": [1]}], d)
+    with pytest.raises(fl.FilterRefusal):
+        fl.make_filter({"filter": "Bounds Check", "maxvalue": 1,
+                        "actions": [{"name": "reject"}, {"name": "inflate error", "inflation factor": 2}]}, ("x",))
+    with pytest.raises(fl.FilterRefusal):
+        fl.make_filter({"filter": "Bounds Check", "maxvalue": 1,
+                        "filter variables": [{"name": "x", "channels": "1-3"}]}, ("x",))
+
+
 def test_background_check_is_binary32_and_rejects_only_passing():
     n = 5
     y = np.array([1.0, 2.0, 3.0, 4.0, 5.0], dtype=np.float32)

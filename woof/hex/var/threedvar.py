@@ -198,6 +198,8 @@ class HexThreeDVar:
 
     def evaluate(self, state: Mapping[str, np.ndarray], *, first: bool = False,
                  term: tuple | None = None) -> Evaluation:
+        # Without ``term`` this runs the obs filters again as iteration 0 on the carried QC state, so
+        # an iteration-0 ``inflate error`` would compound: pass the term ``run`` built instead.
         t, invvar, ydep = term or self._obs(state)
         jo, nobs = {}, {}
         for s, a, b in zip(t.spaces, t.offsets[:-1], t.offsets[1:]):
