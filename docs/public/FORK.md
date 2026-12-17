@@ -3298,6 +3298,11 @@ carries the increment, so `woof hex forecast --analysis` brings it in by IAU;
 an `mpasout` background then needs its init-form twin (`--iau-background`),
 which `woof.hex.var.initform` writes from the forecast's history frame and
 init. Zero observations give a zero increment.
+`woof hex var-cycle` cycles the 3D-Var with the hex forecast: forecast leg, 3D-Var
+on the leg's JEDI background, bundle, next leg. It has two routes: MPAS's DA-cycling
+restart from the run's own checkpoints, and cold-start legs that bring the increment
+in by IAU. With zero observations the restart route continues the free forecast
+word for word.
 MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
 compare each observation with the background trajectory at its own time; on
 MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the

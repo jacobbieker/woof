@@ -1629,6 +1629,47 @@ IAU made 3 active calls and admitted the whole increment. On the Metal
 translation, `iau_v842` records that no NVRTC ran instead of refusing the
 compile; CUDA is unchanged.
 
+### Hex 3D-Var cycling: `woof hex var-cycle` (H5b)
+
+`woof hex var-cycle CONFIG --out DIR --route restart|iau --init INIT --start-time T0
+--cycles N --cycle-hours H --mesh M --grid G --static S` cycles `woof hex var` with the
+hex forecast (`woof.hex.var.cycle`). Each cycle is a forecast leg, then the 3D-Var
+on the leg's JEDI background (`mpasout`) at the cycle time, then the bundle the next
+leg starts from. Every step is its own process (`python -m woof hex forecast|var`),
+so a leg's device memory is released before the next step.
+
+- `--route restart`: MPAS's DA cycling. The legs are one run continued from its own
+  checkpoints: `--restart-from fcNN/checkpoint.fHHH.pkl --analysis anNN` with the first
+  leg's `--init` and `--start-time`, `--hours` growing by a cycle. The bundle is
+  `mpasout`-form; the analysis replaces the dycore state and the physics carries on
+  from the checkpoint. In correct mode an unchanged column keeps the forecast's words.
+- `--route iau --iau-window S`: every leg is a cold start. The background at the cycle
+  time goes into init form (`init_form_background`, from the leg's history frame and
+  its own init), the bundle carries `increment.nc`, and the next leg starts from
+  `--analysis` with IAU on. Fields the history frame does not publish (TKE, SST, sea
+  ice) keep the leg's init values, and the physics starts cold at each cycle; the
+  receipt lists what was not carried.
+- The configuration is a template. Per cycle the driver writes `varNN.yaml`: `background`
+  is the leg's `mpasout` at the cycle time, `window` is centred on it (`--window-hours`,
+  default one cycle), relative paths become absolute, and each observation `file` goes
+  through `strftime` of the cycle time (`obs_%Y%m%d%H.nc4`).
+- `--first-leg-hours` lengthens the first leg (a cycle that starts from an older
+  analysis); `--forecast-args='...'` (with `=`) adds flags to every leg (`--jedi-background` is
+  always on; the flags the driver sets per leg are refused there); `--mode` is the
+  3D-Var's.
+- `DIR/var-cycle.json` records each step's command, return code, time and outputs, and
+  each analysis's final J and observation count. `--resume` reruns only the steps it
+  does not record as done; `--prune` deletes each finished cycle's checkpoints, bundle,
+  door work and init-form background (histories, `mpasout` files and var receipts stay).
+
+Gates (x1.40962 global mesh, 2022-09-24 00 UTC, Metal, zero observations, B = 4I, two
+1-hour cycles):
+
+- restart route: the cycled run's 03:00 history (138 variables), `mpasout` (80) and diag
+  (109) equal the uninterrupted 3-hour free forecast's word for word;
+- IAU route: the second leg's 02:00 history, `mpasout` and diag equal a cold forecast
+  started from the same init-form background word for word (a zero increment adds nothing).
+
 ### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
 
 `woof.hex.var.filters` ports the subset of UFO 1.13.0's filters that the
