@@ -194,8 +194,10 @@ def test_wis2_upper_air_is_off_without_the_keys(tmp_path):
     assert R._load_wis2_upper_air(None, None, None, 0.0, T0, {"include_raob": True}, tmp_path / "bg.nc") is None
 
 
-def test_the_multi_card_driver_refuses_wis2_upper_air(tmp_path):
+def test_the_multi_card_driver_refuses_wis2_upper_air(tmp_path, monkeypatch):
     D = pytest.importorskip("woof_rda.engines.fourdvar.distributed_4dvar")
+    # The Metal refusal of the whole driver fires first; this test is about the observation refusal.
+    monkeypatch.setattr(D, "refuse_on_metal", lambda *a, **k: None)
     with pytest.raises(RefusedInputError, match="run on one card"):
         D.run_distributed_phase_da(routing={}, obs_win_dir=tmp_path, aux_obs_root=None, gpu_ids=[0, 1],
                                    cfg={"observations": {"include_raob": True}}, run_dir=tmp_path / "r")
