@@ -478,11 +478,14 @@ def _flow_frame(ny: int, nx: int, sz: int) -> tuple:
     return tuple(np.asarray(a) for a in (dest, src, face, use_v, sign))
 
 
-def _flow_map(traj, geom: FlowGeometry):
-    """Device (dest, src, outflow) over every level."""
+@lru_cache(maxsize=64)
+def _flow_index(nz: int, ny: int, nx: int, sz: int, device: int) -> tuple:
+    """Device index maps over every level (built and uploaded once per
+    geometry and device): the ring cells, the interior cells they copy, the
+    flat index of each point's face in rv (v sides) or ru (u sides), which of
+    the two, and whether a positive flux is outflow."""
     import cupy as cp
-    nz, ny, nx = geom.nz, geom.ny, geom.nx
-    dest, src, face, use_v, sign = _flow_frame(ny, nx, geom.spec_zone)
+    dest, src, face, use_v, sign = _flow_frame(ny, nx, sz)
     k = np.arange(nz)[:, None]
     dest3 = (k * ny * nx + dest[None]).ravel()
     src3 = (k * ny * nx + src[None]).ravel()
@@ -490,12 +493,21 @@ def _flow_map(traj, geom: FlowGeometry):
     fv = (k * (ny + 1) * nx + face[None]).ravel()
     pick_v = np.broadcast_to(use_v[None], (nz, use_v.size)).ravel()
     sgn = np.broadcast_to(sign[None], (nz, sign.size)).ravel()
+    return (cp.asarray(dest3), cp.asarray(src3), cp.asarray(pick_v),
+            cp.asarray(np.where(pick_v, fv, 0)), cp.asarray(np.where(pick_v, 0, fu)),
+            cp.asarray(sgn > 0))
+
+
+def _flow_map(traj, geom: FlowGeometry):
+    """Device (dest, src, outflow) over every level."""
+    import cupy as cp
+    dest3, src3, pick_v, iv, iu, high = _flow_index(geom.nz, geom.ny, geom.nx, geom.spec_zone,
+                                                    cp.cuda.Device().id)
     ru, rv = traj["ru"].reshape(-1), traj["rv"].reshape(-1)
-    flux = cp.where(cp.asarray(pick_v), rv[cp.asarray(np.where(pick_v, fv, 0))],
-                    ru[cp.asarray(np.where(pick_v, 0, fu))])
+    flux = cp.where(pick_v, rv[iv], ru[iu])
     # flux < 0 on the low sides, > 0 on the high ones (strict, as the kernel)
-    outflow = cp.where(cp.asarray(sgn) > 0, flux > 0, flux < 0)
-    return cp.asarray(dest3), cp.asarray(src3), outflow
+    outflow = cp.where(high, flux > 0, flux < 0)
+    return dest3, src3, outflow
 
 
 def _flow_check(geom, named) -> np.dtype:
