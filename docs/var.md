@@ -1619,7 +1619,15 @@ In correct mode (the default) the same run differs only through H2a's corrected
 H5a gates (`tests/test_hex_var_h5a.py`, synthetic mesh, CPU): with zero
 observations the analysis is the background byte for byte, and the bundle's
 increment is zero, through both an init-form and an `mpasout` background. The
-forecast half is IAU_GATE_PLACEHOLDER
+forecast half was run on Metal, x1.40962, 2022-09-24, in correct mode. A
+1 h forecast wrote its history and `mpasout` at hour 1. `woof hex var
+--iau-window 1800` with no observations and identity B made a bundle. That
+bundle's forecast with IAU on, by both `--iau-route hex` and `--iau-route
+native`, has the same words as the free forecast from the init-form background,
+in all 327 history, `mpasout` and diag variables at hour 2. In those runs the
+IAU made 3 active calls and admitted the whole increment. On the Metal
+translation, `iau_v842` records that no NVRTC ran instead of refusing the
+compile; CUDA is unchanged.
 
 ### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
 
