@@ -146,8 +146,9 @@ def _check(geom, named, shapes=None, min_nz: int = 3) -> None:
         raise ValueError(f"nz must be >= {min_nz} here (advance_uv, "
                          "advance_w and set_w_surface read u/v levels 0-2)")
     shapes = uv_shapes(geom) if shapes is None else shapes
-    seen = {}
-    for label, name, a in named:
+    named = list(named)
+    spans = []
+    for k, (label, name, a) in enumerate(named):
         if tuple(a.shape) != shapes[name]:
             raise ValueError(f"{label} {name}: shape {tuple(a.shape)}, "
                              f"expected {shapes[name]}")
@@ -158,11 +159,17 @@ def _check(geom, named, shapes=None, min_nz: int = 3) -> None:
         if ptr is not None:
             # Byte ranges, not start addresses: two views that overlap
             # without sharing a start would still alias under __restrict__.
-            end = ptr + max(int(getattr(a, "nbytes", 0)), 1)
-            for (lo, hi), other in seen.items():
-                if ptr < hi and lo < end:
-                    raise ValueError(f"{label} {name} aliases {other}")
-            seen[(ptr, end)] = f"{label} {name}"
+            spans.append((ptr, ptr + max(int(getattr(a, "nbytes", 0)), 1), k))
+    # Any two overlapping ranges: sorted by start, some range starts before
+    # the furthest end of the ones that start earlier (one sort, not every pair).
+    spans.sort()
+    reach, owner = None, None
+    for lo, hi, k in spans:
+        if reach is not None and lo < reach:
+            a, b = sorted((k, owner))
+            raise ValueError(f"{named[b][0]} {named[b][1]} aliases {named[a][0]} {named[a][1]}")
+        if reach is None or hi > reach:
+            reach, owner = hi, k
 
 
 def advance_uv_tl(u_pp, v_pp, u_d, v_d, traj: dict, pert: dict,
