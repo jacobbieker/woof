@@ -1870,20 +1870,24 @@ WPS geography and preparation command.
     with `icedepth` where the atmosphere has one, else 1 m (north) / 0.5 m (south), and `snowh` over the
     ice. The configuration is BL99 thermodynamics with no melt ponds. The atmosphere imports the ice
     fraction into `xice`; its Noah sea ice takes the ice's thickness, snow depth and broadband albedo on the
-    coupled cells (`seaice_thickness_opt = 1`, `seaice_snowdepth_opt = 1`, `seaice_albedo_opt = 2` there) and
-    keeps its own fluxes over the ice. The coupled ocean init must keep the iced
+    coupled cells (`seaice_thickness_opt = 1`, `seaice_snowdepth_opt = 1`, `seaice_albedo_opt = 2` there), and
+    over the ice it takes the ice's sensible and latent heat, evaporation, skin temperature (`Si_t`) and
+    emissivity from the ice's last export (E3SM's `prep_atm_merge`). The coupled ocean init must keep the iced
     water (`global_init_v842 --keep-sea-ice`). The sea ice's delta-Eddington shortwave needs
     `WOOF_GLIBC239_LIBM64=1`; without it the run is refused by name. The default `none` refuses an iced
     start, as before.
   - `--mpas-ocean-sea-ice-dt S`: the sea ice's step, default the window. It must divide the window.
-  - `--mpas-ocean-sea-ice-obs off|osisaf|nsidc` (opt-in, default `off`): start the coupled sea ice from an
-    observed concentration analysis (OSI SAF OSI-401 or NOAA/NSIDC, `woof.ingest.sea_ice_obs`) at the ocean's
-    start time. Where the analysis covers an ocean cell, its fraction is the ice's start and is also written
+  - `--mpas-ocean-sea-ice-obs default|prior|osisaf|nsidc` (unset is `default` in the corrected mode and
+    `prior` in the exact mode; user decision 2026-12-17): start the coupled sea ice from an observed
+    concentration analysis (OSI SAF OSI-401 or NOAA/NSIDC, `woof.ingest.sea_ice_obs`) at the ocean's start
+    time. `default` tries OSI SAF, then NSIDC (`DEFAULT_CHAIN`); a start neither covers, or one with no ocean
+    cell poleward of 35 degrees, keeps the prior start with a logged note. `osisaf` / `nsidc` names one
+    analysis. `prior` (old name `off`) reads none: the atmosphere's `xice`. Where the analysis covers an ocean cell, its fraction is the ice's start and is also written
     to the atmosphere's `xice` there; elsewhere the atmosphere's `xice` stands. The thickness is
     `thickness_ladder`: the atmosphere's `icedepth` where positive, else 1 m (north) / 0.5 m (south). An
     analysis that cannot be read leaves the cells on the atmosphere's ice, with a warning. A restart takes
     the checkpoint's ice and reads no analysis. The start receipt records the analysis (`observed_start`).
-    It needs `--mpas-ocean-sea-ice mpas-seaice`.
+    A named analysis needs `--mpas-ocean-sea-ice mpas-seaice`.
 - The ocean always sets `config_use_bulk_wind_stress`, `config_use_bulk_thickness_flux`,
   `config_use_activeTracers_surface_bulk_forcing`, `config_sw_absorption_type='jerlov'` and
   `config_calendar_type='gregorian'`. A namelist naming other values for these is refused.
@@ -2041,7 +2045,7 @@ Each entry gives the before, the after and how to restore the before.
   and `WOOF_SEA_ICE_THICKNESS=constant`. The fraction still rounds at the land model's threshold unless
   `fractional_seaice = 1`. Exact mode (`GPUWM_WRF_EXACT=1`, `physics.mode = exact`, or
   `seaice_prognostic = false`) keeps WRF's own start; a missing analysis keeps the forcing's ice with a
-  logged note. The coupled-hex flag `--mpas-ocean-sea-ice-obs` is unchanged (default `off`).
+  logged note. The coupled-hex flag `--mpas-ocean-sea-ice-obs` follows (default `default`, the same chain).
 
 - **SNODAS on the HRRR-hierarchy and met_em starts.** Before: the forcing's snow. After: the SNODAS
   analysis over CONUS, as every other WRF route does. Restore: `WOOF_SNOW_ANALYSIS=off`.

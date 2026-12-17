@@ -776,6 +776,13 @@ The open-boundary frame zero and copy (`zero_frame`, `copy_frame`)
 launch one thread per frame element instead of one per buffer element,
 storing the same words (Alps 1 km nest: about 13x faster on Metal and 7x
 less kernel time on CUDA).
+Firebrand spotting (`fs_firebrand_gen_lim > 0`) picks its release cells in
+parallel. The source's selection ran on one GPU thread with a rank search
+quadratic in the burning cells; it now uses integer counts, a device sort
+for the ranks and an index-ordered scan for the emission, with the same
+words (a 360 x 360 fine fire grid: 3.86 to 0.011 s per generation on an
+A6000, 27.2 to 0.012 s on an M3 Max; a 1000 x 1000 grid takes 0.03 s,
+where the old selection had not finished one generation after 28 minutes).
 The `woof.radtran` spectral diagnostic (`radtran_*`) is cheaper, keeping
 the same words. `radtran_disort.cu` compiles in about 6 minutes in
 0.55 GB, against over an hour in over 17 GB before: its helpers are kept
@@ -2478,7 +2485,17 @@ friends). So far:
   subcycle's SSH, and the thickness recomputed from the mean of the new and
   current thicknesses; on a cold start, the init's barotropic split
   (`config_filter_btr_mode` included) and the forward-Euler first step.
-  The split-implicit integrator is still refused by name.
+  `'split_implicit'` (plan E4b, `ocn_time_integrator_si` and its init and
+  preconditioner) is word-exact too: stage 1's baroclinic iterations with
+  the bottom depth on edges, then per large iteration the outer and inner
+  barotropic SSH solves with E3SM's s-step BiCGStab ('sbicg') or, with
+  partition-match mode, s-step CG ('scg') with Knuth double-double sums.
+  It is held with the Jacobi preconditioner and with none, on a restart, on
+  a cold start, and over three iterations of two large iterations each.
+  Every solver sum is one GPU thread's sum in the oracle's serial order.
+  The 'ras' and 'block_jacobi' preconditioners (plan E4c) are refused by
+  name at or below 1200 cells per rank. Above that, E3SM's LAPACK build
+  switches to Jacobi and 'scg', and so does the lane.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
@@ -2620,7 +2637,27 @@ and ported to the device.
   (MPAS's own `seaice_thickness_opt = 1`, `seaice_snowdepth_opt = 1`,
   `seaice_albedo_opt = 2` there; the albedo is the ice's four bands
   weighted by the same shortwave split, MPAS's 0.65 where the ice's
-  albedos are zero at night). It keeps its own fluxes over the ice.
+  albedos are zero at night). Over the ice it takes the ice's own
+  surface (step B, E3SM's `prep_atm_merge` of `Faii_*` and `Si_t`): where
+  MPAS counts a coupled cell as iced (`xice >= 0.02`) and the ice's last
+  export holds ice, the ice part's sensible and latent heat and its
+  evaporation are the ice's (`hfx = -Faii_sen`, `lh = -Faii_lat`,
+  `qfx = -Faii_evap`), its skin temperature is `Si_t` and its emissivity
+  Icepack's 0.95, which MPAS then blends with the open water's `*_sea`
+  fluxes by `xice`. The export is the one the ice sent at the last
+  window's end (at the start, `ice_init_mct`'s, with no fluxes yet), as
+  E3SM's atmosphere takes the ice's last `i2x`. The atmosphere's
+  radiation computes its own surface longwave and shortwave over the ice
+  from `Si_t`, that emissivity and the ice's albedo; the ice's stress and
+  2 m temperature and humidity are not imported. Each window's books
+  hold the heat and water the atmosphere's slot applied over the ice
+  (read back from the arrays MPAS's blend reads) against what the ice
+  sent over the same cells and steps (`ifrac * Faii_*`), within 2^-22 of
+  what was sent (MPAS's float32 words round the flux and the fraction
+  once each; measured about 1e-9). What the ice sends where MPAS's
+  threshold leaves open water is booked as `ice_unseen_*`, not gated.
+  E3SM's atmosphere table takes the merged `Faxx_*` with the fractions
+  in effect over the window. The ice's own books count the same fluxes.
   Over the ice, the fluxes sent to the ocean are the
   open-water ones. Every window's books recompute the merge from what the
   atmosphere and the ice sent, word for word. They also check that
@@ -2647,7 +2684,11 @@ and ported to the device.
   member multiplies by.) In the corrected mode the vertical
   thermodynamics also writes that residual out, read only:
   `efinal - einit - einp` per category (the `conservation_check_vthermo`
-  term), summed with the `aicen_init` weights into WOOF's own pool
+  term), plus what `init_vertical_profile` adds before `einit` is taken
+  when it resets a snow layer thinner than `hs_min`, or any layer above
+  0 C, to `-rho*Lfresh` (deposition onto thin cold snow does this each
+  step, about evaporation x cp_ice x T), summed with the `aicen_init`
+  weights into WOOF's own pool
   (`pools["woof"]["verticalThermoEnergyUnclosed"]`). No model word
   changes. The member then adds three WOOF words beside its own: the
   accumulated unclosed energy (`woofUnclosedEnergy`), the energy content's
@@ -2676,20 +2717,44 @@ and ported to the device.
   default coupled run does not change. Standalone MPAS-Seaice runs in the
   corrected mode change wherever they melt ice laterally. Exact mode
   keeps v8.4.2's words (user decision 2026-12-16).
-- **Observed ice at the start (X3, opt-in;
-  `--mpas-ocean-sea-ice-obs osisaf|nsidc`).** The coupled sea ice can
-  start from an OSI SAF or NOAA/NSIDC concentration analysis
+- **The ocean's frazil reaches the sea ice (X3, opt-in:
+  `config_use_frazil_ice_formation = .true.` in the ocean's namelist).**
+  Under `--mpas-ocean-sea-ice mpas-seaice` the ocean's frazil is no
+  longer refused (without the coupled ice it still is). The ocean's books
+  carry the frazil's heat, water and salt (`ocean_frazil_j`,
+  `ocean_frazil_m3`, `ocean_frazil_salt`). The export hands the ice
+  `Fioo_frazil` and its latent heat `Fioo_q`, and the ice grows it a
+  window later. The member books no frazil water or salt under BL99 (its
+  frazil rows need mushy thermodynamics), so WOOF keeps the same two rows
+  beside the member's words (`woofFrazil`, `ice_frazil_mass`,
+  `ice_frazil_salt`). Mass and salt gate as before. Energy gates in the
+  corrected mode with the unclosed energy counted; over the test's
+  supercooled start (-2.4 C) the closed error is at most 1.4e-12 of the
+  change or 8e-17 of the content, where the member's own error reaches
+  5.7e-5 of the change. The exact mode gates mass and salt and reports
+  the energy (`ice_energy_gate = reported`). With the frazil on, the
+  ocean's `config_specific_heat_sea_water` is E3SM's namelist default
+  3.996e3 unless the namelist names it (v8.4.2's Registry has 3985,
+  which would leave the ocean 3996/3985 of the latent heat it hands the
+  ice). That default applies only to coupled frazil with the sea ice.
+- **Observed ice at the start (X3, the default in the corrected mode;
+  `--mpas-ocean-sea-ice-obs default|prior|osisaf|nsidc`).** The coupled
+  sea ice starts from an OSI SAF or NOAA/NSIDC concentration analysis
   (`woof.ingest.sea_ice_obs`, #1327), read on the ocean's cells at the
-  ocean's start time. Where the analysis covers a cell, its fraction is
+  ocean's start time. Unset is `default` (user decision 2026-12-17): the
+  WRF route's chain, OSI SAF then NSIDC. A start neither covers keeps the
+  prior start with a logged note. The exact mode and `prior` (old name
+  `off`) read no analysis. Where the analysis covers a cell, its fraction is
   the ice's start and is also written to the atmosphere's `xice`, so the
   two agree from the first step. Elsewhere the atmosphere's `xice`
   stands. The thickness is `thickness_ladder`: `icedepth` where
   positive, else 1 m north and 0.5 m south. The start receipt records
-  the analysis. A restart reads no analysis. The default (`off`) is
-  unchanged.
-- Limits: the atmosphere does not yet import the ice's surface
-  temperature or fluxes, so its own ice fluxes are used (B, next).
-  Frazil is refused. Multi-rank and moving-mesh restarts are refused.
+  the analysis. A restart reads no analysis. The prior's thickness is
+  the one `woof.ocean.seaice` starts ocean ice at.
+- Limits: the atmosphere imports the ice's turbulent fluxes, skin
+  temperature, emissivity and albedo, not its radiative fluxes, stress or
+  2 m diagnostics (MPAS's radiation, surface layer and PBL keep theirs).
+  The ocean's frazil is refused without the coupled ice. Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
   `WOOF_GLIBC239_LIBM64=1`: correctly rounded sin/cos plus the platform's
@@ -3007,7 +3072,16 @@ the tendency update and the heating on every stage. Each scheme
 (`mkessler`, `sfcdrag`, `ducu`) matches WRFPLUS 4.7.1's NL, TL and AD
 to about 1e-15 in binary64. The step's dot-product and
 finite-difference tests pass on CUDA, Metal and the host. This is what
-4D-Var's full-physics tutorial lane L0 needs (docs/var.md). The window
+4D-Var's full-physics tutorial lane L0 needs (docs/var.md). On CUDA each
+composite call (phy_prep, surface drag and DUCU; moist prep and modified
+Kessler) is recorded once per key as a CUDA graph and then replayed
+(`woof.grad.wrfplus._tapegraph`). A replay runs the same CuPy kernels on
+the same values, so the words are unchanged; the L0 lane's analysis and
+CG log are byte-identical to main's, and it runs in about 1,650 s instead
+of about 2,540 s on pb's A6000 (back to back on a shared card: 1,655 s
+with graphs, 3,008 s without).
+`WOOF_WRFPLUS_TAPE_GRAPH=0` turns it off. Metal and the host run the
+calls eagerly as before. The window
 also runs about a convective forecast's full-physics trajectory
 (4D.6.A1): Thompson's ice species ride in the TL state as WRFPLUS's
 `g_moist` does, with moist `diff_opt` 2 / `km_opt` 4, sixth-order
@@ -3206,11 +3280,37 @@ from a WRF column gives the WRF route's words). `woof hex var` runs hex
 3D-Var from a YAML file with OOPS's DRPCG. B is WOOF-RDA's GPU covariance,
 or SABER's BUMP NICAS, StdDev and vertical balance read from BUMP's files.
 The BUMP readers are an opt-in (`WOOF_ENABLE_BUMP=1`), because BUMP's
-sources are CeCILL-C. WOOF-RDA's B can also be normalised to a unit-diagonal
-correlation and given RDA's 240 km synoptic block (both opt-in). The door writes the analysis, each loop's increment
+sources are CeCILL-C. WOOF-RDA's B is normalised to a unit-diagonal
+correlation by default since 2026-12-17, so its `stddev` is the error standard
+deviation. Before that, increments came out at about a tenth of it;
+`normalise: false` restores the old B. RDA's 240 km synoptic block is an
+opt-in. The door writes the analysis, each loop's increment
 and, optionally, an analysis bundle. On MPAS-JEDI's `3dvar_bumpcov` lane
-(conventional and GNSS-RO, no UFO filters yet) it matches every J to 1e-15
-and the analysis to 2e-15.
+(conventional and GNSS-RO) it matches every J to 1e-15
+and the analysis to 2e-15. UFO's QC filters (Background, Bounds,
+Difference, Domain and BlackList checks, PreQC, Perform Action and NCEP's
+GNSS-RO error, plus GFS's AMV checks) run on hex obs spaces when the YAML
+lists `obs filters`: with them MPAS-JEDI's QC flags and errors match word
+for word and the increments to 1e-10. Huber VarQC (`varqc`) is an opt-in.
+With `--iau-window S` the bundle also
+carries the increment, so `woof hex forecast --analysis` brings it in by IAU;
+an `mpasout` background then needs its init-form twin (`--iau-background`),
+which `woof.hex.var.initform` writes from the forecast's history frame and
+init. Zero observations give a zero increment.
+MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
+compare each observation with the background trajectory at its own time; on
+MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the
+increments to 2e-14.
+Hex 3DEnVar (`woof.hex.var.ensemble`, opt-in, Python API) takes an ensemble
+B: OOPS's localised ensemble covariance with BUMP NICAS localisation (behind
+the `bump` opt-in), which matches MPAS-JEDI's `3denvar_bumploc` ctest's J to
+4e-16 and its increments to 1e-13; or, for production, WOOF-RDA's
+`HybridEnsembleB` (Gaspari-Cohn localisation), applied through CuPy on CUDA or
+Metal in float32. On Metal the facade still does its matmul on the host.
+Hex 4DEnVar (`woof.hex.var.envar`, opt-in, Python API) adds a time-slot axis
+to both ensemble Bs, with per-slot backgrounds, increments and analyses; it
+matches MPAS-JEDI's `4denvar_bumploc` ctest's J to 2e-15 and its increments to
+4e-14. The CLI door does not take an ensemble yet.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

@@ -40,7 +40,7 @@ import numpy as np
 
 from woof.core.constants import CP, EP2, G, RD, RV, SVP1, SVP2, SVP3, SVPT0
 
-from ._lintape import Tape
+from ._lintape import Tape, join
 from ._mode import base_only_active
 
 CU_STATE = ("rthcuten", "rqvcuten")
@@ -285,8 +285,8 @@ def _record(T, xp, b, geom: CUGeometry, d=None):
             rrkpd = T.lin((af, T.lin((1.0, rrkd), (-1.0, evd))), (1.0 - af, rrkpd))
         rrkp = xp.where(act, rrk, rrkp)
     pad = xp.zeros_like(t0[:1])
-    dthdt = top_th + xp.concatenate([s_th, pad]) - xp.stack(rain_th)
-    dqvdt = top_qv + xp.concatenate([s_qv, pad]) + xp.stack(rain_qv)
+    dthdt = top_th + xp.concatenate([s_th, pad]) - join(xp, rain_th, stack=True)
+    dqvdt = top_qv + xp.concatenate([s_qv, pad]) + join(xp, rain_qv, stack=True)
     outd = {}
     if T.on:
         zl = T.lin(shape=pad.shape)

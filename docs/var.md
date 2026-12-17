@@ -1528,15 +1528,24 @@ no wheel). Without it, `NicasB` refuses and hex 3D-Var uses `RdaB`.
   about 1e-7, so DRPCG with `RdaB` stops reducing the residual near there: give it
   a gradient norm reduction of 1e-6 or more, not the parity lane's 1e-10. B^-1 is SABER's: GMRESR from zero,
   10 iterations, tolerance 1e-3. It gives only the printed nonlinear Jb.
-- `RdaB` options (H4a, opt-in; the default is unchanged). As RDA builds it, S S
+- `RdaB` options (H4a; `normalise` is the default since 2026-12-17, `synoptic` is
+  opt-in). As RDA builds it, S S
   is not a correlation. Its diagonal is about 0.008 at RDA's storm-scale scales,
   so `stddev` is not the error standard deviation it reads as. In the
   `covariance` block:
-  - `normalise: {samples: 256, seed: 0}` (or `true`) makes it one. It uses
+  - `normalise: {samples: 256, seed: 0}` (the default) makes it one. It uses
     B = Sigma N S S N Sigma with N = diag(S S)^-1/2. The diagonal is estimated
     from `samples` Rademacher probes as mean((S z)^2), with a relative error
     of about sqrt(2 / samples) per point. The probes are drawn on the host, so
     CUDA and Metal use the same ones.
+    - Before 2026-12-17 the default was un-normalised, B = Sigma S S Sigma. With
+      RDA's sigmas, increments came out about 0.09 sigma, for example
+      T 0.005 K RMS on the comparison case.
+    - After 2026-12-17 the default is normalised: `stddev` is the standard
+      deviation. The same case gives the hand-scaled analysis (held-out sonde T
+      1.113 -> 1.108 K, DA-set sonde T 0.92 -> 0.39 K). Building B costs 256
+      extra filter applications per field shape (a few seconds).
+    - `normalise: false` gives the old B.
   - `synoptic: {weight: 0.5, dx_km: 25, topology: auto}` (needs `normalise`)
     adds RDA's 240 km synoptic block. That is `SynopticCoarseB` on a regional
     mesh, or `SphericalSynopticCoarseB` on a global or high-latitude one,
@@ -1568,9 +1577,25 @@ no wheel). Without it, `NicasB` refuses and hex 3D-Var uses `RdaB`.
   in MPAS-JEDI's control form and `receipt.json` with every cost. `--bundle`
   also writes an analysis bundle: form `init` from an init-file background,
   `mpasout` otherwise (that bundle's copy takes `zgrid` from the geometry).
+- `--bundle DIR --iau-window S` (H5a) also writes the bundle's `increment.nc`
+  (analysis minus background, float64), so `woof hex forecast --analysis DIR`
+  starts from the background and admits the increment over S seconds of IAU
+  (`--iau on` is its default then). The bundle is init-form. An init-file
+  background is its own IAU background. An `mpasout` background needs
+  `--iau-background NC`, the same state in init form; the bundle's analysis is
+  then that file with each field the analysis changed rewritten
+  (`woof.hex.var.initform.init_form_analysis`). It refuses a file whose rho,
+  theta, qv, u or other shared fields are not the background's values.
+  `pressure_p` and the reconstructed winds have no init-form slot; the forecast
+  recomputes them. `woof.hex.var.initform.init_form_background` writes the
+  init-form state at forecast hour N from what the forecast already writes: its
+  history frame at N and its own init (`woof.hex.cycle.delayed_start` on one
+  mesh, plus qi, qs, qg and number concentrations where the init has slots).
+  Fields the history stream does not publish (tke, sst, sea ice) keep their
+  init-hour values, and the receipt lists them.
 
-No UFO filter runs yet: every observation with a value, an error and an H(x)
-enters Jo. The oracle lane is filter-free for the same reason.
+Without `obs filters` no UFO filter runs: every observation with a value, an
+error and an H(x) enters Jo, as in this lane. With them, see H2c below.
 
 Gates (x1.2562, `tools/mpasjedi_oracle/dump_h3.sh`, `tests/test_hex_var_h3_bump.py`
 with `WOOF_ENABLE_BUMP=1`; `WOOF_MPASJEDI_H3_DATA` enables the parity tests;
@@ -1591,6 +1616,222 @@ spaces, without filters, with 2 outer loops of 10 iterations, in exact mode.
 In correct mode (the default) the same run differs only through H2a's corrected
 `SfcCorrected` (final J 7314.2993 against 7314.3007).
 
+H5a gates (`tests/test_hex_var_h5a.py`, synthetic mesh, CPU): with zero
+observations the analysis is the background byte for byte, and the bundle's
+increment is zero, through both an init-form and an `mpasout` background. The
+forecast half was run on Metal, x1.40962, 2022-09-24, in correct mode. A
+1 h forecast wrote its history and `mpasout` at hour 1. `woof hex var
+--iau-window 1800` with no observations and identity B made a bundle. That
+bundle's forecast with IAU on, by both `--iau-route hex` and `--iau-route
+native`, has the same words as the free forecast from the init-form background,
+in all 327 history, `mpasout` and diag variables at hour 2. In those runs the
+IAU made 3 active calls and admitted the whole increment. On the Metal
+translation, `iau_v842` records that no NVRTC ran instead of refusing the
+compile; CUDA is unchanged.
+
+### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
+
+`woof.hex.var.filters` ports the subset of UFO 1.13.0's filters that the
+conventional lanes and GFS's AMV setup use, in binary32 as UFO computes them.
+An obs space runs them only when its YAML entry lists `obs filters`; without
+them nothing changes.
+
+- Filters: `PreQC`, `Domain Check`, `BlackList`, `Bounds Check`,
+  `Difference Check`, `Background Check` (`threshold`, `absolute threshold`,
+  or a function absolute threshold), `Perform Action` and
+  `ROobserror` (`GnssroRefNCEP`'s NCEP error model). Actions are `reject`,
+  `inflate error` and `assign error`. `where` takes `minvalue`, `maxvalue`,
+  `is_in`, `is_not_in`, `is_defined` and `is_not_defined`, with `and`/`or`.
+  Any other filter, action or option is refused, not skipped.
+- AMV obs functions: `Velocity`, `WindDirAngleDiff`, `SatWindsLNVDCheck` and
+  `WindsSPDBCheck`; `Difference Check` also reads surface GeoVaLs (for GFS's
+  "pressure below the surface" check).
+- Stages follow OOPS and UFO: pre filters before GeoVaLs, prior filters on
+  GeoVaLs, post filters on H(x) (or `defer to post`). Filters run at each
+  nonlinear evaluation, and `apply at iterations` defaults to the first only.
+  QC flags and the effective error persist across outer loops, as OOPS's
+  `CostJo` keeps them. The QC manager's steps (missing values, failed H(x),
+  missing error) and UFO's flag numbers are kept. `receipt.json` counts each
+  space's flags.
+- `varqc: {huber: 1.5}` (the threshold delta, in obs-error units) on an obs space (woof's own, opt-in, not
+  in MPAS-JEDI): each outer loop reweights the error to
+  sigma sqrt(max(1, |z| / delta)), z = d / sigma, from that loop's departures, and the
+  nonlinear Jo reported is the Huber norm.
+
+Gates (x1.2562, `tools/mpasjedi_oracle/dump_h2c.sh`, `tests/test_hex_var_h2c.py`;
+`WOOF_MPASJEDI_H2C_DATA` and `WOOF_ENABLE_BUMP=1` enable the parity tests). The
+lane is H3's with the ctest filters restored on Radiosonde, GnssroRefNCEP and
+SfcCorrected, plus a Satwind space with GFS's AMV checks (bounds, speed,
+inflation above 400 hPa, pressure below the surface, direction difference,
+LNVD and the speed-dependent background check), 2 outer loops of 10
+iterations, in exact mode.
+
+| Check | Mac (host backend) | Gate |
+|---|---|---|
+| QC flags and effective errors, every obs space (EffectiveQC2/EffectiveError2) | equal | equal |
+| nobs per evaluation (Radiosonde 974/972/972, GNSS-RO 1, Sfc 47, Satwind 92) | equal | equal |
+| nonlinear Jo per obs space, every evaluation | 6.3e-16 relative | 1e-10 |
+| increment of each outer loop and the analysis | 6.1e-11 relative to its maximum | 1e-10 |
+
+The synthetic tests (filters one by one, the obs term's adjoint with filters,
+the Huber minimum, QC carried across loops) run without the oracle data.
+
+### Hex FGAT: 3D-FGAT and 4DFGAT (H6, opt-in, Python API)
+
+`woof.hex.var.fgat` ports MPAS-JEDI's two FGAT cost functions from OOPS 1.13.0
+(`CostFctFGAT`, and `CostFct4DVar` with the identity linear model). Each
+observation is compared with the background trajectory at its own time: the
+trajectory holds a state every model step `tstep` from the window start to its
+end, and an observation goes to the slot whose sub-window
+(t_k - tstep/2, t_k + tstep/2], clipped to the window (begin, end], holds it.
+`read_obs_space` now keeps each location's time (`ObsSpace.times`).
+
+- **3D-FGAT** (`HexFGAT(..., kind="3dfgat")`): the increment lives at the
+  window midpoint, which must be a slot. The first outer loop's linear GetValues
+  is taken about the midpoint state; later loops, and the final evaluation, are
+  3D-Var at the midpoint, as in OOPS.
+- **4DFGAT** (`kind="4dfgat"`): the increment lives at the window start and
+  the identity model carries it to every slot; each slot's linear GetValues is
+  taken about that slot's state. Every later loop needs a new trajectory from
+  the updated start state: `runner(state, k)` returns it (MPAS-JEDI runs MPAS
+  here). Without a runner, each slot's background has the increments added by
+  `add_incr` (woof's own choice; the first loop is the same either way).
+- `MpasStaticB(var_scaling=...)` is MPAS-JEDI's `MPASstatic` B: the identity,
+  scaled per variable. In exact mode its inverse is a copy, as in MPAS-JEDI.
+
+```python
+from woof.hex.var.fgat import HexFGAT, Slots
+slots = Slots.make("2018-04-14T21:00:00Z", "2018-04-15T03:00:00Z", 2700)
+var = HexFGAT(geom, trajectory, B, spaces, slots=slots, kind="3dfgat", mode="exact")
+```
+
+3D-Var is unchanged; the CLI door (`woof hex var`) does not take FGAT yet.
+
+Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
+`tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;
+`WOOF_MPASJEDI_H6_DATA` enables the parity tests, no BUMP needed). The dump
+reads each model state MPAS-JEDI's forecast makes through an `LD_PRELOAD` shim
+that only copies it, and checks that the run's test channel is the same without
+the shim. Exact mode, on the Mac's host backend:
+
+| Check | 3D-FGAT | 4DFGAT | Gate |
+|---|---|---|---|
+| Jo per obs space, Jb and nobs, every evaluation | below gate | below gate | 1e-10 relative |
+| QC flags (EffectiveQC, last loop) | equal | equal | equal |
+| increment of each outer loop | 2e-14 | 2e-14 | 1e-10 relative to its maximum |
+| analysis fields | below gate (most 1e-15) | below gate (p for pressure; see below) | 1e-10 |
+
+MPAS-JEDI's 4DFGAT analysis file is the start state of its final forecast,
+after MPAS has diagnosed `pressure_base` again (2e-7 away from the background's).
+Its `pressure_p` therefore differs from `add_incr`'s by 3e-6, so the 4DFGAT
+check compares pressure through p against that forecast's first state.
+
+### Hex EnVar: ensemble covariances and 3DEnVar (H7, opt-in, Python API)
+
+`woof.hex.var.ensemble` gives hex 3D-Var an ensemble B. Any `HexB` drops into
+`HexThreeDVar`, so 3DEnVar is 3D-Var with one of these:
+
+- `EnsembleB(members, localization)` is OOPS 1.13.0's `EnsembleCovariance`
+  (`covariance model: ensemble`), the MPAS-JEDI parity form. The perturbations
+  are the members minus their mean (summed in member order, then times 1/N),
+  and B dx = 1/(N-1) sum_m x'_m o L(x'_m o dx). Without a localisation it is the
+  raw ensemble covariance. B^-1 is OOPS's GMRESR, which gives the nonlinear Jb
+  that MPAS-JEDI prints. `read_member(path)` reads a member's analysis
+  variables from an `EnsForCov`/`mpasout` file, as MPAS-JEDI's `ensemble`
+  stream does.
+- `NicasLocalization.from_file(nicas_local)` is the EnVar ctests'
+  localisation: SABER's `BUMP_NICAS` with `multivariate strategy: duplicated`.
+  One NICAS block is shared by every variable, so it also localises the
+  cross-covariances, and the surface field sits on the bottom level. It is part
+  of the `bump` opt-in (`WOOF_ENABLE_BUMP=1`; BUMP is CeCILL-C), as `NicasB` is.
+- `RdaEnsembleB(mesh_xyz, members, ...)` is the production ensemble B
+  (decision D4): WOOF-RDA's `HybridEnsembleB`, B = S S^T. Its localisation is
+  fifth-order Gaspari-Cohn, horizontally on `n_loc_nodes` Fibonacci nodes
+  (`L_h_km`) and vertically in levels (`L_v_levels`), with one localised weight
+  field per member shared by all variables. WOOF-RDA builds the operator;
+  S and S^T run through CuPy, on CUDA or on Metal through woof's facade, in
+  float32 (`device=False` runs RDA's own NumPy binary64). On Metal the facade
+  currently does the matmul and the gather on the host words.
+
+```python
+from woof.hex.var import ensemble as ens
+members = [ens.read_member(f) for f in member_files]
+B = ens.EnsembleB(members, ens.NicasLocalization.from_file("mpas_bumploc_nicas_local_000001-000001.nc"))
+# production:
+B = ens.RdaEnsembleB(ens.unit_xyz(geom["latCell"], geom["lonCell"]), members)
+res = HexThreeDVar(geom, background, B, spaces).run((10, 10))
+```
+
+The CLI door (`woof hex var`) does not take an ensemble yet.
+
+Gates (x1.2562, MPAS-JEDI's `3denvar_bumploc` ctest: 5 members, BUMP NICAS
+localisation, UFO filters, 2 x 10 DRPCG; `tools/mpasjedi_oracle/dump_h7.sh`,
+`tests/test_hex_var_h7_bump.py`, `WOOF_MPASJEDI_H7_DATA`; every input is a
+file, so the dump runs the ctest's own code with no shim). Exact mode, on the
+Mac's host backend:
+
+| Check | 3DEnVar | Gate |
+|---|---|---|
+| J0 (first outer loop) | 4e-16 | 1e-12 relative |
+| Jo per obs space, Jb, J and nobs, every evaluation | below gate | 1e-10 relative |
+| QC flags (EffectiveQC, last loop) | equal | equal |
+| increment of each outer loop | 2e-15, 1.2e-13 | 1e-10 relative to its maximum |
+| total increment, analysis fields | below gate | 1e-10, 1e-12 |
+
+`RdaEnsembleB` (`tests/test_hex_var_h7.py`, synthetic 642-cell mesh): S and
+S^T are `HybridEnsembleB.forward` and `adjoint` word for word through the
+variable map; the device pair (float32) is within 1e-5 of them; S^T is S's
+adjoint to 1e-12 (binary64); and 3DEnVar on the device ends at the binary64
+host run's J to 1e-4.
+
+#### 4DEnVar (H7b, opt-in, Python API)
+
+`woof.hex.var.envar.HexEnVar4D` is MPAS-JEDI's `cost type: 4D-Ens-Var` (OOPS
+`CostFct4DEnsVar`). The window is cut into `subwindow`-long slots
+(`fgat.Slots.make(begin, end, subwindow)`; slot k holds the observations in
+`(t_k - subwindow/2, t_k + subwindow/2]`, clipped to the window). There is no
+model: the background and the analysis are one state per slot, the increment
+is one dx per slot, each observation's H and its linear GetValues are taken
+about its slot's state and see only that slot's dx, and each outer loop adds
+each slot's dx to that slot's state with `add_incr`. Jb is `CostJb4D`'s over
+the slots.
+
+4D states and increments are single dicts keyed `<variable>@<slot>`
+(`varchange.join_slots`, `split_slots`, `slot_keys`), so the DRPCG loop,
+QC over the loops and the nonlinear Jb are `HexThreeDVar`'s. Both ensemble Bs
+take a slot axis when each member is a sequence of per-slot states:
+
+- `EnsembleB`: perturbations about each slot's mean; OOPS's `Localization`
+  without `time decay` sums x'_m o dx over the slots, localises once and gives
+  the result to every slot, so (B dx)_t = 1/(N-1) sum_m x'_{m,t} o L(sum_s x'_{m,s} o dx_s).
+- `RdaEnsembleB`: one control vector (one localised weight field per member)
+  for the window, each slot's increment made with that slot's perturbations;
+  S^T sums the slots. Slots share the localisation operator.
+
+```python
+from woof.hex.var.envar import HexEnVar4D
+from woof.hex.var.fgat import Slots
+members = [[ens.read_member(f) for f in member_slot_files] for member_slot_files in files]
+B = ens.EnsembleB(members, loc)
+var = HexEnVar4D(geom, slot_backgrounds, B, spaces, slots=Slots.make(begin, end, 10800))
+res = var.run((10, 10)); analyses = var.slot_states(res.state)
+```
+
+Gates (MPAS-JEDI's `4denvar_bumploc` ctest, 3 slots of PT3H, 5 members, run on
+one task with `parallel subwindows: false`; same files and test module as
+3DEnVar). Exact mode, on the Mac's host backend and on pb:
+
+| Check | 4DEnVar | Gate |
+|---|---|---|
+| J0 (first outer loop) | equal | 1e-12 relative |
+| Jo per obs space, Jb, J and nobs, every evaluation | 1.7e-15, 1.1e-15, 1.4e-15 | 1e-10 relative |
+| QC flags (EffectiveQC, last loop) | equal | equal |
+| increment of each outer loop, every slot | 5.6e-16, 3.4e-14 | 1e-10 relative to its maximum |
+| total increment, analysis fields, every slot | 8.6e-15, 9.1e-13 | 1e-10, 1e-12 |
+
+The 4D `RdaEnsembleB` is checked against one 3D `RdaEnsembleB` per slot and
+on the device (float32 within 1e-5 of binary64).
+
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
@@ -1604,7 +1845,8 @@ In correct mode (the default) the same run differs only through H2a's corrected
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.
-- Hex meshes: UFO QC filters, bias correction, radiances, 4D-Var and the hybrid
+- Hex meshes: UFO filters beyond H2c's subset, bias correction, radiances, FGAT in `woof hex var`,
+  4D-Var with a linear model, and the hybrid
   (plan items H4 onwards); BUMP files written for several MPI tasks, NICAS's
   multivariate strategies, and vertical-balance interpolations other than BUMP's
   default nearest point.

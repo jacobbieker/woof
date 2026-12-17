@@ -969,6 +969,9 @@ class OceanWindow:
     water_heat: object = None  # (n,) J/m2, the heat the ocean attached to the water it took in
     other_heat: object = None  # (n,) J/m2, frazil and the like
     imported_salt: object = None  # (n,) psu*m over the window (sea-ice salt), none in X1
+    frazil_heat: object = None  # (n,) J/m2 over the window, the ocean's frazil (X3), none in X1
+    frazil_volume: object = None  # (n,) m over the window, the ocean's frazil (X3), none in X1
+    frazil_salt: object = None  # (n,) psu*m over the window, the ocean's frazil (X3), none in X1
     rho_sw: float = 1026.0
     cp_sw: float = 3.996e3
 
@@ -1008,20 +1011,22 @@ def _rel_to_content(error: float, content: float) -> float:
 def check_ocean_window(w: OceanWindow, *, rtol: float = CONSERVATION_RTOL) -> ConservationReport:
     """(b) heat, (c) volume and salt of one window: the change of
     ``rho_sw * cp_sw * sum(A * T * h)`` against ``sum(A * (imported_heat +
-    water_heat + other_heat))``; of ``sum(A * h)`` against ``sum(A *
-    imported_water) / rho_sw``; of ``sum(A * S * h)`` against ``sum(A *
-    imported_salt)`` (0 in X1), relative to the salt content."""
+    water_heat + other_heat + frazil_heat))``; of ``sum(A * h)`` against ``sum(A *
+    imported_water) / rho_sw`` (plus ``sum(A * frazil_volume)``); of ``sum(A * S * h)``
+    against ``sum(A * (imported_salt + frazil_salt))`` (0 in X1), relative to the salt content."""
     dT = column_change(w.thickness_start, w.thickness_end, w.max_level_cell, w.area,
                        x0=w.temperature_start, x1=w.temperature_end)
     heat_change = (w.rho_sw * w.cp_sw) * dT
     # each heat source's cells in double-double, then all of them in one sum (no rounding in between)
-    heat_imported = _dd_sum_of([_integrand(q, w.area) for q in (w.imported_heat, w.water_heat, w.other_heat)
-                                if q is not None])
+    heat_imported = _dd_sum_of([_integrand(q, w.area) for q in (w.imported_heat, w.water_heat, w.other_heat,
+                                                                   w.frazil_heat) if q is not None])
     volume_change = column_change(w.thickness_start, w.thickness_end, w.max_level_cell, w.area)
     volume_imported = area_integral(w.imported_water, w.area) / w.rho_sw
+    if w.frazil_volume is not None:
+        volume_imported += area_integral(w.frazil_volume, w.area)
     salt_change = column_change(w.thickness_start, w.thickness_end, w.max_level_cell, w.area,
                                 x0=w.salinity_start, x1=w.salinity_end)
-    salt_imported = 0.0 if w.imported_salt is None else area_integral(w.imported_salt, w.area)
+    salt_imported = _dd_sum_of([_integrand(q, w.area) for q in (w.imported_salt, w.frazil_salt) if q is not None])
     salt_content = column_content(w.thickness_start, w.max_level_cell, w.area, x=w.salinity_start)
     salt_rel = _rel_to_content(salt_change - salt_imported, salt_content)
     heat_content = (w.rho_sw * w.cp_sw) * column_content(w.thickness_start, w.max_level_cell, w.area,

@@ -7555,12 +7555,15 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
                              "shortwave")
     parser.add_argument("--mpas-ocean-sea-ice-dt", type=float, default=None, metavar="S",
                         help="--mpas-ocean-sea-ice: the sea ice's step (default the coupling window; must divide it)")
-    parser.add_argument("--mpas-ocean-sea-ice-obs", choices=("off", "osisaf", "nsidc"), default=None,
-                        help="--mpas-ocean-sea-ice (experimental, opt-in): start the coupled sea ice from an observed "
-                             "analysis (OSI SAF OSI-401 or NOAA/NSIDC; woof.ingest.sea_ice_obs) at the ocean's start "
-                             "time: its fraction where it covers an ocean cell, also written to the atmosphere's "
-                             "xice there, the thickness the start's icedepth where positive, else 1.0 m north / "
-                             "0.5 m south (default off: the atmosphere's xice)")
+    parser.add_argument("--mpas-ocean-sea-ice-obs", choices=("default", "prior", "off", "osisaf", "nsidc"),
+                        default=None,
+                        help="--mpas-ocean-sea-ice: the coupled sea ice's start. default (unset, corrected mode): the "
+                             "observed analysis at the ocean's start time, OSI SAF OSI-401 then NOAA/NSIDC "
+                             "(woof.ingest.sea_ice_obs); its fraction where it covers an ocean cell, also written to "
+                             "the atmosphere's xice there; a start no analysis covers falls back to prior, logged. "
+                             "osisaf / nsidc: that analysis only. prior (old name off; unset in exact mode): the "
+                             "atmosphere's xice. The thickness is the start's icedepth where positive, else 1.0 m "
+                             "north / 0.5 m south")
     parser.add_argument("--coupled-ocean-grid", type=Path, default=None, metavar="GRID.npz",
                         help="--ocean-mode coupled: the ocean grid (woof global ocean build-grid --kind tripolar_025)")
     parser.add_argument("--coupled-ocean-init", type=Path, default=None, metavar="INIT.npz",

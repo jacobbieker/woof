@@ -164,6 +164,8 @@ def report(area: rda_area.Area, start: Optional[dt.datetime] = None, *,
     engines: Dict[str, Any] = {"4dvar": {"runs": why is None, "recipe": FORK_RECIPES[("4dvar", key)],
                                          "recipe_radio_occultation": FORK_RECIPES[("4dvar", f"{key}_ro")],
                                          "recipe_composite_radar": FORK_RECIPES[("4dvar", f"{key}_radar")],
+                                         "recipe_radio_occultation_composite_radar":
+                                             FORK_RECIPES[("4dvar", f"{key}_ro_radar")],
                                          "reason": why}}
     if area.kind == "global":  # the single-device global 4D-Var (woof_rda.global_run), not the regional engine
         from .global_run import coverage_row

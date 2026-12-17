@@ -1,7 +1,8 @@
-! Drive one E3SM v3.2.0 MPAS-Ocean split-explicit step
+! Drive one E3SM v3.2.0 MPAS-Ocean split step
 ! (ocn_time_integrator_split, mpas_ocn_time_integration_split.F, or with
 ! config_time_integrator = 'split_explicit_ab2' ocn_time_integrator_split_ab2,
-! mpas_ocn_time_integration_split_ab2.F; compiled verbatim) on one block
+! mpas_ocn_time_integration_split_ab2.F, or with 'split_implicit'
+! ocn_time_integrator_si, mpas_ocn_time_integration_si.F; compiled verbatim) on one block
 ! and write every field word back: the reference the GPU port is held against.
 !
 !   run_split_step INPUT.bin OUTPUT.bin [mesh]
@@ -19,7 +20,9 @@
 ! from the point the streams have been read: ocn_config_init and
 ! ocn_constants_init, ocn_meshCreate, the land-ice flux, equation of state,
 ! diagnostics and subgrid inits, then every module init in that routine's
-! order, with ocn_time_integration_split_init (or _split_ab2_init) for
+! order, with ocn_time_integration_split_init (or _split_ab2_init, or
+! _si_init with the stream's dt: the cold start's barotropic split, the
+! solver's tolerances and coefficients, the preconditioner) for
 ! ocn_timestep_init's split branch (with config_do_restart it computes the
 ! barotropic subcycle count and leaves the given barotropic and baroclinic
 ! velocities as they are; AB2's zeroes the velocity outside each edge's
@@ -91,6 +94,7 @@ program run_split_step
   use ocn_manufactured_solution
   use ocn_time_integration_split
   use ocn_time_integration_split_ab2
+  use ocn_time_integration_si
   use oracle_stream
   implicit none
   type(oracle_pools) :: pools
@@ -149,6 +153,8 @@ program run_split_step
   call ocn_vel_self_attraction_loading_init(domain, err); ierr = ior(ierr, err)
   if (trim(config_time_integrator) == 'split_explicit_ab2') then
     call ocn_time_integration_split_ab2_init(domain)
+  else if (trim(config_time_integrator) == 'split_implicit') then
+    call ocn_time_integration_si_init(domain, dt)
   else
     call ocn_time_integration_split_init(domain)
   end if
@@ -220,6 +226,8 @@ program run_split_step
     call ocn_gm_compute_Bolus_velocity(statePool, meshPool, pool_named(pools, 'scratch'), timeLevelIn=1)
   if (trim(config_time_integrator) == 'split_explicit_ab2') then
     call ocn_time_integrator_split_ab2(domain, dt)
+  else if (trim(config_time_integrator) == 'split_implicit') then
+    call ocn_time_integrator_si(domain, dt)
   else
     call ocn_time_integrator_split(domain, dt)
   end if

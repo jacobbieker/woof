@@ -85,6 +85,11 @@ REFWIDTH_BASE = {"config_hmix_scaleWithMesh": True, "config_hmix_use_ref_cell_wi
 #: the AB2 cases' common option (plan E4a): E3SM's default integrator
 AB2_BASE = {"config_time_integrator": "split_explicit_ab2"}
 
+#: the split-implicit cases' common options (plan E4b): E3SM's
+#: split-implicit step with the Jacobi preconditioner (its default, 'ras',
+#: is plan E4c)
+SI_BASE = {"config_time_integrator": "split_implicit", "config_btr_si_preconditioner": "jacobi"}
+
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
     ("e3sm_split_defaults", "split_defaults", {}),
@@ -177,6 +182,21 @@ CASES = (
         **AB2_BASE, "config_do_restart": False, "config_filter_btr_mode": True,
         "config_vert_coord_movement": "fixed",  # E3SM's init stops on the filter otherwise
         "config_thickness_flux_type": "upwind", "config_n_bcl_iter_beg": 2}),
+    # plan E4b: split_implicit with the Jacobi preconditioner: the
+    # communication-avoiding BiCGStab (sbicg) on a restart; partition-match
+    # mode (the s-step CG with the reproducible double-double sums); no
+    # preconditioner on a cold start with one outer iteration (two large
+    # barotropic iterations), the filter and upwind thickness fluxes
+    ("e3sm_si_jacobi_sbicg", "split_defaults", {**SI_BASE}),
+    ("e3sm_si_partition_match", "split_defaults", {
+        **SI_BASE, "config_btr_si_partition_match_mode": True, "config_do_restart": False}),
+    ("e3sm_si_none_cold_filter", "split_defaults", {
+        **SI_BASE, "config_btr_si_preconditioner": "none", "config_do_restart": False, "config_n_ts_iter": 1,
+        "config_filter_btr_mode": True, "config_vert_coord_movement": "fixed",
+        "config_thickness_flux_type": "upwind", "config_btr_si_tolerance": 1.0e-11}),
+    # three iterations (the third does not halve the subcycle's SSH) of two large iterations each
+    ("e3sm_si_three_iter_large2", "split_defaults", {
+        **SI_BASE, "config_n_ts_iter": 3, "config_n_btr_si_large_iter": 2}),
 )
 
 

@@ -35,6 +35,12 @@
   recomputed thickness) and on a cold start (the init's barotropic split,
   the forward-Euler first step), with upwind thickness fluxes, the
   submesoscale eddies and the barotropic filter;
+* split_implicit (plan E4b) is word-exact in exact mode with s-step
+  BiCGStab and the Jacobi preconditioner on a restart, with partition-match
+  mode (Jacobi, s-step CG, Knuth double-double reductions), and with no
+  preconditioner on a cold start with the barotropic filter and one
+  iteration (two large iterations), and over three iterations of two large
+  iterations each;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -190,7 +196,9 @@ E2B_CASES = [row[0] for row in oo.CASES if "_redi_" in row[0]]
 E2A_CASES = [row[0] for row in oo.CASES
              if row[0].startswith(("e3sm_gm_", "e3sm_submeso")) and row[0] not in E2B_CASES]
 E4A_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_ab2_")]
-E1_CASES = [row[0] for row in oo.CASES[1:] if row[0] not in E2A_CASES + E2B_CASES + E2C_CASES + E4A_CASES]
+E4B_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_si_")]
+E1_CASES = [row[0] for row in oo.CASES[1:]
+            if row[0] not in E2A_CASES + E2B_CASES + E2C_CASES + E4A_CASES + E4B_CASES]
 
 
 def _case(name: str) -> dict:
@@ -403,6 +411,59 @@ def test_ab2_later_steps_are_not_the_cold_start(reference):
     assert oo.word_mismatches(runs[0], runs[1])
 
 
+@pytest.mark.parametrize("name", E4B_CASES)
+def test_each_e4b_case_is_word_exact_in_exact_mode(reference, name):
+    """Plan E4b: split_implicit, every field the oracle writes back, word for word."""
+    out = split_step.run_case(_case(name))
+    assert not _mismatches(out, reference[name])
+
+
+def test_e4b_cases_exercise_their_options(reference):
+    base = reference["e3sm_split_defaults"]
+    assert len(E4B_CASES) == 4
+    for name in E4B_CASES:
+        for key in ("state/normalVelocity@2", "state/ssh@2", "state/layerThickness@2"):
+            assert oo.word_mismatches(reference[name][key], base[key]), (name, key)
+    # 'sbicg' writes its own vectors and not s-step CG's, partition match (scg) the reverse
+    given = _case("e3sm_si_jacobi_sbicg")["pools"]["diagnostics"]
+    sbicg, scg = reference["e3sm_si_jacobi_sbicg"], reference["e3sm_si_partition_match"]
+    for key, in_sbicg in (("SIvec_q0", True), ("SIvec_y0", True), ("SIvec_r1", False), ("SIvec_rh1", False)):
+        written = oo.word_mismatches(sbicg[f"diagnostics/{key}"], np.asarray(given[key])) > 0
+        assert written == in_sbicg, key
+        given_scg = np.asarray(_case("e3sm_si_partition_match")["pools"]["diagnostics"][key])
+        assert (oo.word_mismatches(scg[f"diagnostics/{key}"], given_scg) > 0) == (not in_sbicg), key
+
+
+def test_e4b_refusals(reference):
+    config = {**oo.cases("r8")[0]["config"], "config_time_integrator": "split_implicit"}
+    with pytest.raises(ConfigurationRefusal, match="config_btr_si_preconditioner"):
+        split_step.check_config({**config, "config_btr_si_preconditioner": "ilu"})
+    for pre in ("ras", "block_jacobi", "jacobi", "none"):
+        split_step.check_config({**config, "config_btr_si_preconditioner": pre})
+    # partition match overwrites any preconditioner name with Jacobi (E3SM does not stop)
+    split_step.check_config({**config, "config_btr_si_partition_match_mode": True,
+                             "config_btr_si_preconditioner": "ilu"})
+    with pytest.raises(ConfigurationRefusal, match="config_n_btr_si_large_iter"):
+        split_step.check_config({**config, "config_n_ts_iter": 2, "config_n_btr_si_large_iter": 0})
+    # 'ras' and 'block_jacobi' on 1200 cells or fewer are plan E4c
+    case = _case("e3sm_si_jacobi_sbicg")
+    for pre in ("ras", "block_jacobi"):
+        with pytest.raises(ConfigurationRefusal, match="E4c"):
+            split_step.run_case(dict(case, config={**case["config"], "config_btr_si_preconditioner": pre}))
+    # partition match takes Jacobi whatever the preconditioner asked for
+    match = _case("e3sm_si_partition_match")
+    out = split_step.run_case(dict(match, config={**match["config"], "config_btr_si_preconditioner": "ras"}))
+    assert not _mismatches(out, reference["e3sm_si_partition_match"])
+    # the step needs the init's solver
+    with pytest.raises(TypeError, match="split_init"):
+        split_step.split_step(dt=1.0, n_btr_subcycles=1, pools={"mesh": {}, "state": {}, "tracers": {},
+                              "diagnostics": {}, "forcing": {}, "tend": {}, "tracersTend": {},
+                              "tracersSurfaceFlux": {}, "verticalMesh": {}}, configs=config)
+    with pytest.raises(TypeError, match="dt"):
+        split_step.split_init(pools={"mesh": {"nCells": 1, "nEdges": 1, "nVertLevels": 1}, "state": {}},
+                              configs=config)
+
+
 def test_redi_options_refused_by_name():
     config = _case("e3sm_redi_constant_ramp")["config"]
     for knob, value in (("config_Redi_closure", "lat_depth"), ("config_Redi_horizontal_taper", "cosine")):
@@ -548,6 +609,18 @@ def test_the_gate_sees_a_changed_word(reference):
     ("woof.hex.mpas_ocean_e3sm.split_step", "layerThickEdgeFlux[b + k] = A(M(0.25, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
      "layerThickEdgeFlux[b + k] = A(M(0.2500001, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
      "state/layerThickness@2", "e3sm_ab2_defaults"),
+    # E4b: partition match's sums without Knuth's low word; the Jacobi diagonal's area term regrouped;
+    # the inner solve's lagged area term regrouped
+    ("woof.hex.mpas_ocean_e3sm.split_step", "const rk t2 = A(A(S(hi, e), S(prod, S(t1, e))), lo);",
+     "const rk t2 = A(S(hi, e), S(prod, S(t1, e)));", "state/sshSubcycle@2", "e3sm_si_partition_match"),
+    ("woof.hex.mpas_ocean_e3sm.split_step",
+     "const rk temp = S(p, M(D(4.0, M(gravity, glibc_pow(dt, 2.0))), areaCell[c]));",
+     "const rk temp = S(p, D(M(4.0, areaCell[c]), M(gravity, glibc_pow(dt, 2.0))));",
+     "state/sshSubcycle@2", "e3sm_si_jacobi_sbicg"),
+    ("woof.hex.mpas_ocean_e3sm.split_step",
+     "const rk lagArea = lagged ? M(M(r1dts, sshLag[c]), areaCell[c]) : curArea;",
+     "const rk lagArea = lagged ? M(r1dts, M(sshLag[c], areaCell[c])) : curArea;",
+     "state/normalVelocity@2", "e3sm_si_none_cold_filter"),
     # E2b: Redi's term-2 gradient as slope*(dT/dZ) rather than Fortran's (slope*dT)/dZ
     ("woof.hex.mpas_ocean_e3sm.split_step",
      "D(M(sl, S(E3_T(k1, cell, t), E3_T(k2, cell, t))), S(E3_Z(k1, cell), E3_Z(k2, cell)))",
@@ -605,7 +678,7 @@ def test_unported_options_are_refused_by_name():
     for table in (tendency.NOT_CARRIED, tendency.TRACER_NOT_CARRIED, vmix.NOT_CARRIED,
                   split_step.AVERAGE_NOT_CARRIED):
         flips += [(k, "other" if isinstance(v, str) else not v) for k, v in table.items()]
-    flips += [("config_time_integrator", "split_implicit"), ("config_vert_advection_method", "remap"),
+    flips += [("config_time_integrator", "RK4"), ("config_vert_advection_method", "remap"),
               ("config_flux_limiter", "none"), ("config_horiz_tracer_adv_order", 2),
               ("config_btr_solve_SSH2", True), ("config_use_freq_filtered_thickness", True)]
     for knob, value in flips:

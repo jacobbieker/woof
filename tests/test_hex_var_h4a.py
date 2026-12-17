@@ -1,4 +1,4 @@
-"""Hex var H4a: :class:`~woof.hex.var.bmatrix.RdaB`'s ``normalise`` and ``synoptic`` opt-ins.
+"""Hex var H4a: :class:`~woof.hex.var.bmatrix.RdaB`'s ``normalise`` (the default) and ``synoptic`` (opt-in).
 
 Option checks run anywhere; the covariance checks need WOOF-RDA's fast engine and a GPU backend
 (CUDA, or Metal through woof's CuPy facade) and run on a synthetic 2,562-cell sphere mesh written
@@ -17,7 +17,7 @@ NLEV = 12
 
 
 @pytest.mark.parametrize("kwargs, match", [
-    ({"synoptic": {"weight": 0.5}}, "needs normalise"),
+    ({"normalise": False, "synoptic": {"weight": 0.5}}, "needs normalise"),
     ({"normalise": {"samples": 1}}, "samples"),
     ({"normalise": {"sample": 8}}, "unknown keys"),
     ({"normalise": "yes"}, "normalise is"),
@@ -29,6 +29,24 @@ NLEV = 12
 def test_rdab_option_refusals(tmp_path, kwargs, match):
     with pytest.raises(bm.BRefusal, match=match):
         bm.RdaB(tmp_path / "missing.nc", **kwargs)
+
+
+def test_rdab_normalises_by_default():
+    """The user's decision of 2026-12-17: normalised by default, false turns it off."""
+    import inspect
+
+    assert inspect.signature(bm.RdaB).parameters["normalise"].default is True
+    assert bm._rda_normalise_options(None) == {"samples": 256, "seed": 0}
+    assert bm._rda_normalise_options(True) == {"samples": 256, "seed": 0}
+    assert bm._rda_normalise_options(False) is None
+
+
+@requires_gpu
+def test_default_rdab_has_unit_diagonal(init_nc):
+    B = _build(init_nc, stddev={vc.T: 2.0})
+    assert B.normalise == {"samples": 256, "seed": 0}
+    t, _ = _diracs(B, [0, 100, 500, 1000], NLEV // 2)
+    assert np.all(np.abs(t / 4.0 - 1.0) < 0.4), t
 
 
 @pytest.fixture(scope="module")
@@ -118,9 +136,9 @@ def test_normalised_rdab_is_a_symmetric_unit_diagonal_correlation(init_nc, synop
 
 
 @requires_gpu
-def test_default_rdab_is_unchanged_by_the_opt_ins(init_nc):
-    """Without normalise, multiply is S S as H3 built it (and far from unit diagonal)."""
-    B = _build(init_nc)
+def test_unnormalised_rdab_is_h3s(init_nc):
+    """With normalise: false, multiply is S S as H3 built it (and far from unit diagonal)."""
+    B = _build(init_nc, normalise=False)
     rng = np.random.default_rng(1)
     x = _random(B, rng)
     y = B.multiply(x)

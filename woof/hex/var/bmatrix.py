@@ -185,6 +185,35 @@ class NicasB:
         return gmresr_inverse(self, dx)
 
 
+class MpasStaticB:
+    """MPAS-JEDI's ``covariance model: MPASstatic`` (``mpas_covariance_interface.F90``
+    ``c_mpas_b_mult``/``c_mpas_b_inv_mult``): B multiplies each variable named in
+    ``var_scaling`` by its magnitude (a variance) and leaves the others as they are, so B is the
+    identity without ``var_scaling`` (the ``3dfgat``/``4dfgat`` ctests).  MPAS-JEDI's B^-1 is a
+    copy whatever the scaling (a quirk: then B^-1 B is not the identity); ``mode="exact"`` keeps
+    that, ``correct`` (default) divides by the magnitudes."""
+
+    def __init__(self, variables: Sequence[str] = vc.ANALYSIS_VARIABLES, var_scaling: Mapping[str, float] | None = None,
+                 *, mode: str = "correct") -> None:
+        vc._mode(mode)
+        self.variables = tuple(variables)
+        self.scaling = {str(k): float(v) for k, v in (var_scaling or {}).items()}
+        bad = [k for k, v in self.scaling.items() if not np.isfinite(v) or v <= 0.0]
+        if bad:
+            raise BRefusal(f"MPASstatic var_scaling: {bad} need a positive magnitude")
+        self.mode = mode
+
+    def multiply(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+        return {n: np.asarray(dx[n], dtype=np.float64) * self.scaling[n] if n in self.scaling
+                else np.array(dx[n], dtype=np.float64) for n in self.variables}
+
+    def inverse_multiply(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+        if self.mode == "exact":
+            return {n: np.array(dx[n], dtype=np.float64) for n in self.variables}
+        return {n: np.asarray(dx[n], dtype=np.float64) / self.scaling[n] if n in self.scaling
+                else np.array(dx[n], dtype=np.float64) for n in self.variables}
+
+
 class RdaB:
     """WOOF-RDA's ``MultiScaleMpasB`` as a :class:`HexB`: B = Sigma S S Sigma per variable, S
     applied on the GPU in float32 on each ``(nCells, nVertLevels)`` field (surface fields as one
@@ -193,9 +222,10 @@ class RdaB:
 
     As RDA builds it, S S is not a correlation: its diagonal is far below one (about 0.008 at
     the storm-scale ``scales`` RDA's 4dvar engine uses), so ``stddev`` is not the background
-    error standard deviation it reads as.  Two opt-ins (the default is unchanged):
+    error standard deviation it reads as.  Hence two options:
 
-    * ``normalise`` (``True`` or ``{samples: 256, seed: 0}``): B = Sigma N S S N Sigma with
+    * ``normalise`` (the default since 2026-12-17; ``{samples: 256, seed: 0}``, or ``False`` for
+      the un-normalised Sigma S S Sigma of H3 and H4a): B = Sigma N S S N Sigma with
       N = diag(S S)^-1/2, the diagonal estimated from ``samples`` Rademacher probes z as
       mean((S z)^2) (relative error about sqrt(2 / samples) per point).  ``stddev`` is then the
       standard deviation.
@@ -209,7 +239,7 @@ class RdaB:
 
     def __init__(self, init_nc: str | Path, variables: Sequence[str] = vc.ANALYSIS_VARIABLES, *,
                  stddev: Mapping[str, np.ndarray | float] | None = None,
-                 normalise: bool | Mapping | None = None, synoptic: Mapping | None = None,
+                 normalise: bool | Mapping | None = True, synoptic: Mapping | None = None,
                  **b_kwargs) -> None:
         norm = _rda_normalise_options(normalise)
         syn = _rda_synoptic_options(synoptic)
@@ -311,9 +341,10 @@ class _RdaBlock:
 
 
 def _rda_normalise_options(value) -> dict | None:
-    if value is None or value is False:
+    """``None`` (not given) and ``True`` are the default, normalised with 256 probes; ``False`` is off."""
+    if value is False:
         return None
-    if value is True:
+    if value is None or value is True:
         value = {}
     if not isinstance(value, Mapping):
         raise BRefusal("covariance: normalise is true, false or {samples, seed}")
