@@ -9771,6 +9771,11 @@ def register_cli(subparsers) -> None:
         help="Earth-2 sources: the analysis the model starts from (a runtime row of "
              "woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs); default the model row's own "
              "(IFS for the AIFS rows, else ERA5)")
+    parser.add_argument("--earth2-obs", default=None, choices=("nnja", "wis2", "nnja+wis2", "wis2-only"),
+        help="Earth-2 analysis rows (earth2-healda-v2): the observations assimilated. nnja (default): the "
+             "model's NNJA archive; wis2: the conventional, GPS-RO and AMV streams from the WIS2 Global "
+             "Cache archive (bkr/obs/wis2.icechunk, woof.obs.wis2's QC), radiances from NNJA; nnja+wis2: "
+             "NNJA plus each WIS2 report it lacks; wis2-only: WIS2 alone, no radiances")
     parser.add_argument("--prepare-only", action="store_true",
         help="Earth-2 sources: run only the CPU stage (weights, CPU model construction, initial "
              "conditions, donor) with no GPU, so it can run outside a card lease; the same "

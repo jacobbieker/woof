@@ -65,6 +65,7 @@ specifics here.
   - [ML ensemble members (opt-in)](#ml-ensemble-members-opt-in)
   - [Earth-2 models on Earth2Studio 1.0](#earth-2-models-on-earth2studio-10)
   - [HealDA v2 observation-only analysis (opt-in source)](#healda-v2-observation-only-analysis-opt-in-source)
+  - [WIS2 observations for HealDA v2 and the other Earth2Studio DA models (opt-in)](#wis2-observations-for-healda-v2-and-the-other-earth2studio-da-models-opt-in)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -2523,7 +2524,7 @@ and ported to the device.
   120 windows pass.
 
   | Quantity | Max | Median |
-  |---|---|---|
+  |---|---|---|---|
   | Heat, relative to change | 5.24e-10 | 4.84e-12 |
   | Heat, relative to content | 7.48e-18 | 6.52e-18 |
   | Volume, relative to change | 9.80e-13 | 7.55e-14 |
@@ -3359,7 +3360,7 @@ model or native MPAS-A.
 Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs` are read from the provider and cached under `$WOOF_SNOWICE_CACHE` (default `~/.cache/woof/snowice`).
 
 | Source | Where | Licence |
-|---|---|---|
+|---|---|---|---|
 | SYNOP `snow_depth`, `present_weather` | `bkr/obs/wis2_land.icechunk` (anonymous) | WMO WIS2 Global Cache data, WMO Resolution 40 "essential" data: free and unrestricted exchange, no licence text in the store. Redistribution terms are not stated by the store. |
 | MRMS `precipitation_flag` | `bkr/mrms/mrms.icechunk` (anonymous) | NOAA NSSL MRMS, US government work (public domain). The store itself carries no licence file. |
 | SNOTEL SWE and depth | NRCS AWDB REST service | USDA/NRCS, US government work (public domain); credit NRCS. |
@@ -3539,6 +3540,84 @@ relative differences were:
   0 mask mismatches in 36 M pairs.
 - featurize: identical ids, and metadata within one bf16 ulp.
 - FiLM tokenizer 5.6e-3.
+
+### WIS2 observations for HealDA v2 and the other Earth2Studio DA models (opt-in)
+
+`woof fetch --source earth2-healda-v2 --earth2-obs MODE` chooses what the
+analysis assimilates. The default, `nnja`, is NNJA alone, as before.
+
+- `wis2` takes the conventional, GPS-RO and AMV streams from the WIS2
+  Global Cache archive (`bkr/obs/wis2.icechunk`) and the radiances from
+  NNJA.
+- `nnja+wis2` takes NNJA plus each WIS2 report NNJA lacks.
+- `wis2-only` takes WIS2 alone, with no radiances.
+
+`woof/obs/wis2_e2s.py` reads the window with `woof.obs.wis2`'s quality
+control and lays the reports out as Earth2Studio's NNJA sources do. It
+writes three wide frames: `prepbufr` (PrepBUFR report types 120/220,
+131/231, 180/280, 181/281, 183/284, 229 and 290, with NNJA's columns and
+quality mark 2), `gpsro` (the ionosphere-corrected bending angle at each
+tangent point) and `satwnd` (AMVs with the NCEP dump subset HealDA types
+them from). Each row also carries its WRFDA OBSPROC error. HealDA does not
+read the error.
+
+`woof obs wis2 e2s --init T --out DIR` writes the frames as Parquet with a
+receipt. The receipt records the store snapshot, the window and every QC
+count. `--streams` names the frames to write (default `prepbufr gpsro
+satwnd`). `surface` is a long `t2m`/`d2m`/`u10m`/`v10m`/`msl`/`sp` frame in
+the layout the surface DA models (StormCast SDA, CorrDiff SDA) read. Write
+all four with `--streams prepbufr gpsro satwnd surface`. The fetch receipt records the observation source and the rows each
+source gave per stream. A fetch is reused only under the same source.
+
+In `nnja+wis2` a WIS2 report is dropped as a duplicate when NNJA holds the
+same report. The keys are:
+
+- surface reports: station and hour;
+- soundings: station and cycle;
+- other reports: position, minute and pressure;
+- occultations: satellite, transmitter and minute;
+- AMVs: satellite, ten minutes, position and pressure.
+
+`woof/obs/e2s_obs_merge.py` does this inside the Earth2Studio runtime,
+which loads it by path. `land_reports(..., extras=True)` also carries snow
+depth, present weather, visibility, gust and precipitation totals, which
+the reader dropped before.
+
+HealDA v2 on pb (A6000), cycle 2026-11-05T00, window -45 to +3 h,
+snapshot `R24W7D2KCQAGK7V1QC3G`:
+
+- WIS2 built 4.50 M PrepBUFR rows, 7.90 M GPS-RO levels and 12.7 M AMVs.
+  NNJA has 9.40 M, 19.6 M and 22.4 M.
+- In `nnja+wis2`, WIS2 adds rows NNJA lacks:
+  - 1.99 M PrepBUFR rows;
+  - 2.14 M GPS-RO levels;
+  - 10.7 M AMVs, mostly Meteosat-12, which NNJA does not carry.
+- Observation-minus-analysis (mean / RMSE), interpolated from the 0.25°
+  output. Sondes are within 3 h on the model levels; surface stations are
+  within 1 h.
+
+| obs set | `nnja` analysis | `wis2` analysis | `nnja+wis2` analysis |
+|---|---|---|---|
+| NNJA sonde T (K), n 3 211 | -0.03 / 1.38 | -0.02 / 1.43 | -0.03 / 1.38 |
+| NNJA sonde u (m/s), n 7 347 | -0.00 / 4.14 | +0.02 / 4.19 | +0.01 / 4.16 |
+| NNJA surface T2m (K), n 24 625 | +0.21 / 1.94 | +0.07 / 1.97 | +0.18 / 1.95 |
+| WIS2 sonde T (K), n 7 788 | +0.13 / 2.53 | +0.13 / 2.53 | +0.13 / 2.52 |
+| WIS2 sonde u (m/s), n 7 732 | +0.01 / 2.13 | +0.01 / 2.14 | +0.01 / 2.15 |
+| WIS2 surface T2m (K), n 28 401 | +0.13 / 2.46 | -0.01 / 2.41 | +0.08 / 2.41 |
+
+  The analysis made from WIS2 alone fits NNJA's independent sondes within
+  about 4% of the NNJA analysis. It fits the WIS2 reports as closely as the
+  NNJA analysis does. Adding WIS2 to NNJA (`nnja+wis2`) leaves the fit to
+  NNJA's sondes unchanged (T 1.38 K) and brings the WIS2 surface T2m fit to
+  the `wis2` analysis's. `nnja+wis2` costs 280 s of merging on the CPU.
+
+Gaps:
+
+- WIS2 has no GOES or Himawari AMVs that pass the reader's quality index.
+- GK-2A AMI (satellite 811) AMVs have no NCEP subset that HealDA types,
+  so they are dropped and counted.
+- Only Metop scatterometers are passed (HealDA treats ASCAT as the only
+  scatterometer).
 
 ## Data sources, products and tooling
 
@@ -3910,14 +3989,14 @@ carry none of the following. Each is off until selected:
   already differs from CUDA's words:
 
   | RMS vs CUDA, 15 min | theta (K) | u (m/s) | qv (kg/kg) | t2m (K) | v10 (m/s) |
-  |---|---|---|---|---|---|
+  |---|---|---|---|---|---|---|
   | Metal, opt-in on | 4.2e-3 | 3.0e-3 | 1.9e-6 | 4.2e-2 | 1.5e-2 |
   | Metal, default | 3.9e-3 | 2.8e-3 | 1.8e-6 | 4.3e-2 | 1.4e-2 |
 
   Metal build times (M3 Max, Metal function cache defeated):
 
   | Unit | Numerics | Default | Opt-in on |
-  |---|---|---|---|
+  |---|---|---|---|---|
   | generated Noah tangent linear | strict | over 20 min | 34 s |
   | generated YSU adjoint | strict | 74 s | 8 s |
   | generated Noah tangent linear | fast | 34 s | 33 s |
