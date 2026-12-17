@@ -179,7 +179,6 @@ def _with_device_callees(code: str, body: str) -> str:
 
 _FLAT_INDEX = re.compile(r"\b(\w+)\s*=\s*(?:blockDim\.x\s*\*\s*blockIdx\.x|blockIdx\.x\s*\*\s*blockDim\.x)"
                          r"\s*\+\s*threadIdx\.x\s*;")
-_MAX_FLAT = 1 << 16
 
 
 def _flat_extent(body: str, scalars: dict | None) -> int:
@@ -204,7 +203,7 @@ def _flat_extent(body: str, scalars: dict | None) -> int:
                 best = max(best, int(eval(expr, {"__builtins__": {}}, dict(env))))  # noqa: S307
             except Exception:
                 continue
-    return min(best, _MAX_FLAT)
+    return min(best, N_ELEM)   # the synthetic arrays hold N_ELEM words: a thread past them would index out of bounds
 
 
 def launch_shape(dk: DerivativeKernels, kernel: str, scalars: dict | None = None):
