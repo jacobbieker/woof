@@ -30,6 +30,13 @@ RAINCV) is not produced: nothing the window carries reads it.
 
 Same conventions as :mod:`woof.grad.wrfplus.mkessler`; ``rthcuten`` and
 ``rqvcuten`` are overwritten on DUCU's columns and left on the ring.
+
+On CUDA outside exact mode (:mod:`._fused`) :func:`_record` takes the
+fused route instead: kernels/ducu.cu runs each (origin, column) parcel in
+a thread, its base and TL in one kernel and its adjoint in another, and
+sums the parcels over the origins in a fixed order (the words differ from
+the tape route's in the last bits).  Columns over :data:`FUSED_NZ_MAX`
+levels take the tape route.
 """
 
 from __future__ import annotations
