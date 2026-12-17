@@ -6,6 +6,9 @@
 //   components/mpas-ocean/src/mode_forward/mpas_ocn_time_integration_split.F
 //     (ocn_time_integrator_split: the preparation, stage 1's baroclinic
 //     iterations, stage 3's updates, the surface fields)
+//   components/mpas-ocean/src/mode_forward/mpas_ocn_time_integration_split_ab2.F
+//     (ocn_time_integrator_split_ab2 and its init: the AB2 baroclinic
+//     iterations, bottomDepthEdge, the last iteration's recomputed thickness)
 //   components/mpas-ocean/src/shared/mpas_ocn_diagnostics.F (ocn_fuperp)
 //   components/mpas-ocean/src/shared/mpas_ocn_tendency.F (ocn_tend_vel's wetting factor)
 //   components/mpas-ocean/src/shared/mpas_ocn_vmix.F (ocn_vel_vmix_tend_implicit and its
@@ -618,4 +621,163 @@ extern "C" __global__ void ocn_ss_avg_fw_temperature_flux_e3sm(
     if (c >= nCells) return;
     avgTotalFreshWaterTemperatureFlux[c] = D(A(M(avgTotalFreshWaterTemperatureFlux[c], (rk)nAccumulated),
                                                totalFreshWaterTemperatureFlux[c]), (rk)(nAccumulated + 1));
+}
+
+// ---- split_explicit_ab2 (mpas_ocn_time_integration_split_ab2.F) ----
+
+// one baroclinic iteration, edges 1..nEdgesOwned, a thread per edge (the
+// Fortran's two edge loops fused: neither reads another edge's words). The
+// predicted baroclinic velocity by branch: 0 the first step of a cold start
+// (forward Euler, as split_explicit; iteration 1 records the old tendency and
+// Coriolis term), 1 AB2's first iteration (1.5 of the new terms less 0.5 of
+// the old; the Coriolis term recorded), 2 AB2's later iterations (the
+// Coriolis term forward, the old tendency recorded). Then the
+// thickness-weighted mean as the barotropic forcing and the new baroclinic
+// velocity the average of old and predicted, as split_explicit.
+extern "C" __global__ void ocn_ab2_bcl_e3sm(
+    rk *bclNew, rk *forcing, rk *uTemp, rk *tendOld, rk *corOld, const rk *bclCur, const rk *tend, const rk *uNew,
+    const rk *sshNew, const rk *layerThickEdgeFlux, const rk *dcEdge, const int *cellsOnEdge,
+    const int *minLevelEdgeBot, const int *maxLevelEdgeTop, int nEdges, int nl, rk splitFact, rk dt, rk gravity,
+    int branch, int first)
+{
+    const int e = e3_thread();
+    if (e >= nEdges) return;
+    const int cell1 = cellsOnEdge[e * 2] - 1, cell2 = cellsOnEdge[e * 2 + 1] - 1;
+    rk *ut = uTemp + (size_t)e * nl;
+    const int b = e * nl, lo = minLevelEdgeBot[e] - 1, top = maxLevelEdgeTop[e];
+    for (int k = 0; k < nl; ++k) ut[k] = 0.0;
+    const rk sshGrad = D(M(M(splitFact, gravity), S(sshNew[cell2], sshNew[cell1])), dcEdge[e]);
+    const rk dt15 = M(1.5, dt), dt05 = M(0.5, dt);
+    if (branch == 0) {
+        for (int k = lo; k < top; ++k)
+            ut[k] = A(bclCur[b + k], M(dt, A(A(tend[b + k], uNew[b + k]), sshGrad)));
+        if (first)
+            for (int k = lo; k < top; ++k) {
+                tendOld[b + k] = A(tend[b + k], sshGrad);
+                corOld[b + k] = uNew[b + k];
+            }
+    } else if (branch == 1) {
+        for (int k = lo; k < top; ++k)
+            ut[k] = S(A(bclCur[b + k], M(dt15, A(A(tend[b + k], uNew[b + k]), sshGrad))),
+                      M(dt05, A(tendOld[b + k], corOld[b + k])));
+        for (int k = lo; k < top; ++k) corOld[b + k] = uNew[b + k];
+    } else {
+        for (int k = lo; k < top; ++k)
+            ut[k] = A(S(A(bclCur[b + k], M(dt15, A(tend[b + k], sshGrad))), M(dt05, tendOld[b + k])),
+                      M(dt, uNew[b + k]));
+        for (int k = lo; k < top; ++k) tendOld[b + k] = A(tend[b + k], sshGrad);
+    }
+    rk sum = M(layerThickEdgeFlux[b + lo], ut[lo]);
+    rk thick = layerThickEdgeFlux[b + lo];
+    for (int k = lo + 1; k < top; ++k) {
+        sum = A(sum, M(layerThickEdgeFlux[b + k], ut[k]));
+        thick = A(thick, layerThickEdgeFlux[b + k]);
+    }
+    const rk f = D(D(M(splitFact, sum), thick), dt);
+    forcing[e] = f;
+    for (int k = lo; k < top; ++k)
+        bclNew[b + k] = M(0.5, S(A(bclCur[b + k], ut[k]), M(dt, f)));
+}
+
+// bottomDepthEdge, edges 1..nEdgesHalo(config_num_halos+1): the column's
+// layerThickEdgeFlux (minLevelEdgeBot..maxLevelEdgeTop) less the mean SSH
+extern "C" __global__ void ocn_ab2_bottom_depth_edge_e3sm(
+    rk *bottomDepthEdge, const rk *layerThickEdgeFlux, const rk *sshNew, const int *cellsOnEdge,
+    const int *minLevelEdgeBot, const int *maxLevelEdgeTop, int nEdges, int nl)
+{
+    const int e = e3_thread();
+    if (e >= nEdges) return;
+    const int b = e * nl, lo = minLevelEdgeBot[e] - 1;
+    rk s = layerThickEdgeFlux[b + lo];
+    for (int k = lo + 1; k < maxLevelEdgeTop[e]; ++k) s = A(s, layerThickEdgeFlux[b + k]);
+    bottomDepthEdge[e] = S(s, M(0.5, A(sshNew[cellsOnEdge[e * 2] - 1], sshNew[cellsOnEdge[e * 2 + 1] - 1])));
+}
+
+// the last iteration after the first step, edges 1..nEdgesAll: the edge
+// thickness the mean of the cells' new and current thicknesses (-1e34 off
+// the edge's levels)
+extern "C" __global__ void ocn_ab2_thick_edge_e3sm(
+    rk *layerThickEdgeFlux, const rk *hNew, const rk *hCur, const int *cellsOnEdge, const int *minLevelEdgeBot,
+    const int *maxLevelEdgeTop, int nEdges, int nl)
+{
+    const int e = e3_thread();
+    if (e >= nEdges) return;
+    const int b = e * nl, c1 = cellsOnEdge[e * 2] - 1, c2 = cellsOnEdge[e * 2 + 1] - 1;
+    for (int k = 0; k < nl; ++k) layerThickEdgeFlux[b + k] = -1.0e34;
+    for (int k = minLevelEdgeBot[e] - 1; k < maxLevelEdgeTop[e]; ++k)
+        layerThickEdgeFlux[b + k] = A(M(0.25, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),
+                                      M(0.25, A(hCur[c1 * nl + k], hCur[c2 * nl + k])));
+}
+
+// the last iteration after the first step, cells 1..nCellsAll: zMid and zTop
+// on the mean of the new and current thicknesses, from the bottom up
+// (maxLevelCell..nVertLevels from the bottom depth, then up to minLevelCell)
+extern "C" __global__ void ocn_ab2_z_e3sm(
+    rk *zMid, rk *zTop, const rk *hNew, const rk *hCur, const rk *bottomDepth, const int *minLevelCell,
+    const int *maxLevelCell, int nCells, int nl)
+{
+    const int c = e3_thread();
+    if (c >= nCells) return;
+    const int b = c * nl, kb = maxLevelCell[c] - 1;
+    const rk nbd = -bottomDepth[c];
+    const rk mid = A(nbd, M(0.5, M(0.5, A(hNew[b + kb], hCur[b + kb]))));
+    const rk top = A(nbd, M(0.5, A(hNew[b + kb], hCur[b + kb])));
+    for (int k = kb; k < nl; ++k) {
+        zMid[b + k] = mid;
+        zTop[b + k] = top;
+    }
+    for (int k = kb - 1; k >= minLevelCell[c] - 1; --k) {
+        zMid[b + k] = A(A(zMid[b + k + 1], M(0.25, A(hNew[b + k + 1], hNew[b + k]))),
+                        M(0.25, A(hCur[b + k + 1], hCur[b + k])));
+        zTop[b + k] = A(zTop[b + k + 1], M(0.5, A(hNew[b + k], hCur[b + k])));
+    }
+}
+
+// ocn_time_integration_split_ab2_init on a restart, edges 1..nEdges: the
+// velocity zero above minLevelEdgeBot and below maxLevelEdgeTop
+extern "C" __global__ void ocn_ab2_init_restart_e3sm(
+    rk *u, const int *minLevelEdgeBot, const int *maxLevelEdgeTop, int nEdges, int nl)
+{
+    E3_LANE(nEdges, nl, e, k);
+    if (k < minLevelEdgeBot[e] - 1 || k >= maxLevelEdgeTop[e]) u[e * nl + k] = 0.0;
+}
+
+// ocn_time_integration_split_ab2_init on a cold start with
+// config_filter_btr_mode, cells 1..nCells: the top layer's thickness the
+// reference bottom depth of its level
+extern "C" __global__ void ocn_ab2_init_filter_thickness_e3sm(
+    rk *h, const rk *refBottomDepth, const int *minLevelCell, int nCells, int nl)
+{
+    const int c = e3_thread();
+    if (c >= nCells) return;
+    h[c * nl + minLevelCell[c] - 1] = refBottomDepth[minLevelCell[c] - 1];
+}
+
+// ocn_time_integration_split_ab2_init on a cold start, edges 1..nEdges: the
+// barotropic velocity the thickness-weighted mean (the first term on the
+// cells' minLevelCell thicknesses, as the Fortran forms it), the baroclinic
+// velocity the rest; both zero below maxLevelEdgeTop
+extern "C" __global__ void ocn_ab2_init_cold_e3sm(
+    rk *btr, rk *bcl, rk *u, const rk *h, const int *cellsOnEdge, const int *minLevelCell,
+    const int *minLevelEdgeBot, const int *maxLevelEdgeTop, int nEdges, int nl)
+{
+    const int e = e3_thread();
+    if (e >= nEdges) return;
+    const int c1 = cellsOnEdge[e * 2] - 1, c2 = cellsOnEdge[e * 2 + 1] - 1;
+    const int b = e * nl, lo = minLevelEdgeBot[e] - 1, kmax = maxLevelEdgeTop[e];
+    const rk h1 = M(0.5, A(h[c1 * nl + minLevelCell[c1] - 1], h[c2 * nl + minLevelCell[c2] - 1]));
+    rk sum = M(h1, u[b + lo]);
+    rk thick = h1;
+    for (int k = lo + 1; k < kmax; ++k) {
+        const rk he = M(0.5, A(h[c1 * nl + k], h[c2 * nl + k]));
+        sum = A(sum, M(he, u[b + k]));
+        thick = A(thick, he);
+    }
+    const rk v = D(sum, thick);
+    btr[e] = v;
+    for (int k = lo; k < kmax; ++k) bcl[b + k] = S(u[b + k], v);
+    for (int k = kmax; k < nl; ++k) {
+        bcl[b + k] = 0.0;
+        u[b + k] = 0.0;
+    }
 }

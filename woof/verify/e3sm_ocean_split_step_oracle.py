@@ -82,6 +82,9 @@ REDI_BASE = {"config_use_Redi": True, "mesh:sphere_radius": EARTH_RADIUS, "_cell
 REFWIDTH_BASE = {"config_hmix_scaleWithMesh": True, "config_hmix_use_ref_cell_width": True,
                  "config_hmix_ref_cell_width": 20000.0}
 
+#: the AB2 cases' common option (plan E4a): E3SM's default integrator
+AB2_BASE = {"config_time_integrator": "split_explicit_ab2"}
+
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
     ("e3sm_split_defaults", "split_defaults", {}),
@@ -161,6 +164,19 @@ CASES = (
         "config_mom_del2": 30.0, "config_use_Leith_del2": True, "config_use_mom_del4": True,
         "config_mom_del4": 1.0e12, "config_use_tracer_del2": True, "config_tracer_del2": 40.0,
         "config_use_tracer_del4": True, "config_tracer_del4": 5.0e10}),
+    # plan E4a: split_explicit_ab2 on a restart (AB2 on the stream's old
+    # tendency and Coriolis term, the recomputed thickness) and on a cold
+    # start (the init's barotropic split, the forward-Euler first step)
+    ("e3sm_ab2_defaults", "split_defaults", {**AB2_BASE}),
+    ("e3sm_ab2_cold_start", "split_defaults", {**AB2_BASE, "config_do_restart": False}),
+    ("e3sm_ab2_upwind_submeso", "split_defaults", {
+        **AB2_BASE, "config_thickness_flux_type": "upwind", "config_submesoscale_enable": True,
+        "config_btr_gam1_velWt1": 0.4, "config_btr_gam2_SSHWt1": 0.7, "config_n_btr_cor_iter": 1,
+        "config_vel_correction": True}),
+    ("e3sm_ab2_cold_filter_upwind", "split_defaults", {
+        **AB2_BASE, "config_do_restart": False, "config_filter_btr_mode": True,
+        "config_vert_coord_movement": "fixed",  # E3SM's init stops on the filter otherwise
+        "config_thickness_flux_type": "upwind", "config_n_bcl_iter_beg": 2}),
 )
 
 
@@ -168,13 +184,21 @@ def _physical_inputs(case: dict, config: dict) -> None:
     """Values in their physical ranges for the E1 drags' cell fields (the
     package-on fields are drawn in [-1, 1] otherwise): a drag coefficient,
     or Manning's n with the vegetation's height, diameter and density (some
-    vegetated cells with a zero product, which the routine unmasks).  A
-    stream of its own, so no other input moves."""
+    vegetated cells with a zero product, which the routine unmasks); AB2's
+    old tendency and Coriolis term at a tendency's magnitude.  Streams of
+    their own, so no other input moves."""
     pools = case["pools"]
     f = pools["forcing"]
     n = case["dims"]["nCells"] + 1
     rs = np.random.RandomState(case["seed"] + 23)
     kind = str(config.get("config_implicit_bottom_drag_type", "")).strip()
+    if package_active("splitAB2TimeIntegrator", config):
+        # AB2's previous step's momentum tendency and Coriolis term, a
+        # tendency's magnitude (m s^-2; a stream of its own)
+        ab2 = np.random.RandomState(case["seed"] + 41)
+        shape = np.shape(pools["diagnostics"]["normalVelocityTendOld"])
+        pools["diagnostics"]["normalVelocityTendOld"] = 2.0e-5 * (ab2.random_sample(shape) - 0.5)
+        pools["diagnostics"]["CoriolisTermOld"] = 2.0e-5 * (ab2.random_sample(shape) - 0.5)
     if config.get("config_use_variable_drag"):
         lo, hi = (0.02, 0.035) if kind == "mannings" else (1.0e-3, 5.0e-3)
         f["bottomDrag"] = lo + (hi - lo) * rs.random_sample(n)

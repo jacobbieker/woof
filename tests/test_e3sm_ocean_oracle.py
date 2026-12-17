@@ -30,6 +30,11 @@
   are word-exact in exact mode case by case; the scaling itself is held on a
   mesh case; the mesh-density scaling and non-positive viscosities are
   refused by name;
+* split_explicit_ab2 (plan E4a, E3SM's default integrator) is word-exact in
+  exact mode on a restart (AB2 on the old tendency and Coriolis term, the
+  recomputed thickness) and on a cold start (the init's barotropic split,
+  the forward-Euler first step), with upwind thickness fluxes, the
+  submesoscale eddies and the barotropic filter;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -184,7 +189,8 @@ E2C_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_hmix_")]
 E2B_CASES = [row[0] for row in oo.CASES if "_redi_" in row[0]]
 E2A_CASES = [row[0] for row in oo.CASES
              if row[0].startswith(("e3sm_gm_", "e3sm_submeso")) and row[0] not in E2B_CASES]
-E1_CASES = [row[0] for row in oo.CASES[1:] if row[0] not in E2A_CASES + E2B_CASES + E2C_CASES]
+E4A_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_ab2_")]
+E1_CASES = [row[0] for row in oo.CASES[1:] if row[0] not in E2A_CASES + E2B_CASES + E2C_CASES + E4A_CASES]
 
 
 def _case(name: str) -> dict:
@@ -322,6 +328,79 @@ def test_e2c_refusals():
             split_step.check_config({**config, **extra})
     # off with a zero viscosity is E3SM's default, not a refusal
     split_step.check_config({**config, "config_use_mom_del4": False, "config_mom_del4": 0.0})
+
+
+@pytest.mark.parametrize("name", E4A_CASES)
+def test_each_e4a_case_is_word_exact_in_exact_mode(reference, name):
+    """Plan E4a: split_explicit_ab2, every field the oracle writes back, word for word."""
+    out = split_step.run_case(_case(name))
+    assert not _mismatches(out, reference[name])
+
+
+def test_e4a_cases_exercise_their_options(reference):
+    base = reference["e3sm_split_defaults"]
+    assert len(E4A_CASES) == 4
+    for name in E4A_CASES:
+        for key in ("state/normalVelocity@2", "state/layerThickness@2", "tracers/activeTracers@2"):
+            assert oo.word_mismatches(reference[name][key], base[key]), (name, key)
+    ab2, cold = reference["e3sm_ab2_defaults"], reference["e3sm_ab2_cold_start"]
+    # a restart's step is AB2 (the old Coriolis term and, on the second
+    # iteration, the tendency rewritten); a cold start's records them
+    case = _case("e3sm_ab2_defaults")
+    for key in ("diagnostics/normalVelocityTendOld", "diagnostics/CoriolisTermOld"):
+        given = np.asarray(case["pools"]["diagnostics"][key.split("/")[1]])
+        assert oo.word_mismatches(ab2[key], given), key
+        assert oo.word_mismatches(cold[key], ab2[key]), key
+    assert oo.word_mismatches(cold["state/normalBarotropicVelocity"], ab2["state/normalBarotropicVelocity"])
+    # the filter drops the barotropic part of the cold start's velocity
+    assert not np.asarray(reference["e3sm_ab2_cold_filter_upwind"]["state/normalBarotropicVelocity"]).any()
+
+
+def test_e4a_refusals():
+    config = oo.cases("r8")[0]["config"]
+    for knob, extra in (
+            ("config_do_restart", {"config_time_integrator": "split_explicit", "config_do_restart": False}),
+            ("config_vert_coord_movement", {"config_filter_btr_mode": True,
+                                            "config_vert_coord_movement": "uniform_stretching"}),
+            ("config_transport_tests_flow_id", {"config_transport_tests_flow_id": 1})):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            split_step.check_config({**config, **extra})
+    # AB2 takes the cold start, and the filter on fixed coordinates
+    split_step.check_config({**config, "config_time_integrator": "split_explicit_ab2", "config_do_restart": False,
+                             "config_filter_btr_mode": True, "config_vert_coord_movement": "fixed"})
+    # AB2 needs to be told whether this is the run's first step
+    with pytest.raises(TypeError, match="first_step"):
+        split_step.split_step(dt=1.0, n_btr_subcycles=1, pools={"mesh": {}, "state": {}, "tracers": {},
+                              "diagnostics": {}, "forcing": {}, "tend": {}, "tracersTend": {},
+                              "tracersSurfaceFlux": {}, "verticalMesh": {}},
+                              configs={**config, "config_time_integrator": "split_explicit_ab2"})
+
+
+def test_ab2_later_steps_are_not_the_cold_start(reference):
+    # a cold start's second step is AB2: first_step=False takes the restart branch
+    import cupy as cp
+
+    from woof.hex.mpas_ocean_e3sm import diagnostics as e3diag
+    from woof.hex.mpas_ocean_e3sm import eddy
+    from woof.verify import mpas_ocean_stream as stream
+    case = _case("e3sm_ab2_cold_start")
+    configs = {**case["config"], "config_physics_mode": "exact"}
+    runs = []
+    for first in (True, False):
+        dev = stream.on_device(oo.FIELDS, case)
+        split_step.split_init(pools=dev, configs=configs)
+        st, tr = dev["state"], dev["tracers"]
+        e3diag.diagnostic_solve(dt=case["dt"], mesh=dev["mesh"],
+                                state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh")},
+                                tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")},
+                                diagnostics=dev["diagnostics"], forcing=dev["forcing"],
+                                vertical_mesh=dev["verticalMesh"], configs=configs)
+        eddy.init(mesh=dev["mesh"], diagnostics=dev["diagnostics"], configs=configs)
+        split_step.split_step(dt=case["dt"], n_btr_subcycles=int(configs["nBtrSubcycles"]), pools=dev,
+                              configs=configs, first_step=first)
+        runs.append(cp.asnumpy(st["normalVelocity@2"]))
+    assert oo.word_mismatches(runs[0], reference["e3sm_ab2_cold_start"]["state/normalVelocity@2"]) == 0
+    assert oo.word_mismatches(runs[0], runs[1])
 
 
 def test_redi_options_refused_by_name():
@@ -463,6 +542,12 @@ def test_the_gate_sees_a_changed_word(reference):
      "D(M(M(dragCoeff, ke), normalVelocity[i]), layerThickEdgeDrag[i])",
      "M(dragCoeff, D(M(ke, normalVelocity[i]), layerThickEdgeDrag[i]))",
      "tend/normalVelocity", "e3sm_explicit_drag"),
+    # E4a: AB2 without the old Coriolis term; the recomputed edge thickness's weight a hair off
+    ("woof.hex.mpas_ocean_e3sm.split_step", "M(dt05, A(tendOld[b + k], corOld[b + k]))",
+     "M(dt05, tendOld[b + k])", "state/normalVelocity@2", "e3sm_ab2_defaults"),
+    ("woof.hex.mpas_ocean_e3sm.split_step", "layerThickEdgeFlux[b + k] = A(M(0.25, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
+     "layerThickEdgeFlux[b + k] = A(M(0.2500001, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
+     "state/layerThickness@2", "e3sm_ab2_defaults"),
     # E2b: Redi's term-2 gradient as slope*(dT/dZ) rather than Fortran's (slope*dT)/dZ
     ("woof.hex.mpas_ocean_e3sm.split_step",
      "D(M(sl, S(E3_T(k1, cell, t), E3_T(k2, cell, t))), S(E3_Z(k1, cell), E3_Z(k2, cell)))",
@@ -520,7 +605,7 @@ def test_unported_options_are_refused_by_name():
     for table in (tendency.NOT_CARRIED, tendency.TRACER_NOT_CARRIED, vmix.NOT_CARRIED,
                   split_step.AVERAGE_NOT_CARRIED):
         flips += [(k, "other" if isinstance(v, str) else not v) for k, v in table.items()]
-    flips += [("config_time_integrator", "split_explicit_ab2"), ("config_vert_advection_method", "remap"),
+    flips += [("config_time_integrator", "split_implicit"), ("config_vert_advection_method", "remap"),
               ("config_flux_limiter", "none"), ("config_horiz_tracer_adv_order", 2),
               ("config_btr_solve_SSH2", True), ("config_use_freq_filtered_thickness", True)]
     for knob, value in flips:

@@ -43,6 +43,10 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
 | `e3sm_gm_visbeck` | 40 | 8 | plan E2a: `'Visbeck'`, no taper, `config_GM_Visbeck_max_depth = 150` |
 | `e3sm_gm_eden_greatbatch_submeso` | 40 | 8 | plan E2a: `'EdenGreatbatch'` with the submesoscale eddies and the fixed-depth mixed layer depth (`config_eddyMLD_use_old = .false.`, reference depth 15 m) |
 | `e3sm_submeso` | 40 | 8 | plan E2a: the submesoscale eddies alone (tau 1 day, the old mixed layer depth at 2e5 Pa, threshold 1 kg m-3) |
+| `e3sm_ab2_defaults` | 40 | 8 | plan E4a: `'split_explicit_ab2'` on a restart (AB2 on the stream's `normalVelocityTendOld` and `CoriolisTermOld`, drawn in +-1e-5 m s-2 from a stream of their own, seed + 41) |
+| `e3sm_ab2_cold_start` | 40 | 8 | plan E4a: the same without `config_do_restart` (the init's barotropic split, the forward-Euler first step with the configured iteration counts) |
+| `e3sm_ab2_upwind_submeso` | 40 | 8 | plan E4a: AB2 on a restart with upwind thickness fluxes, the submesoscale eddies, gam1 0.4, gam2 0.7, one barotropic correction |
+| `e3sm_ab2_cold_filter_upwind` | 40 | 8 | plan E4a: a cold start with `config_filter_btr_mode` (fixed coordinates, as E3SM's init requires), upwind thickness fluxes, two first-iteration baroclinic iterations |
 | `e3sm_mesh_stretching` | 40 | 8 | `ocn_meshCreate` alone on that mesh with the derived fields scrambled, `minLevelCell` in 1..`maxLevelCell`, unmatched kites; `uniform_stretching` |
 | `e3sm_mesh_fixed` | 40 | 8 | the same with `config_vert_coord_movement = 'fixed'` |
 
@@ -73,3 +77,9 @@ always; the buoyancy gradient with GM or the submesoscale eddies; the
 submesoscale velocity; the GM bolus velocity). The five E2a cases added.
 Since the mixed layer depth now runs in every case, the earlier cases'
 `indMLD` and `dThreshMLD` changed; no other field did.
+
+Regenerated 2026-12-16 (plan E4a) with `mpas_ocn_time_integration_split_ab2.F`
+compiled (pinned in SOURCES.sha256) and the driver calling
+`ocn_time_integration_split_ab2_init` and `ocn_time_integrator_split_ab2`
+when `config_time_integrator = 'split_explicit_ab2'`. The four AB2 cases
+added; every earlier case's inputs and outputs are unchanged.
