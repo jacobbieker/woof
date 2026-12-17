@@ -1076,6 +1076,72 @@ extern "C" __global__ void ocn_si_dpptri_e3sm(rk *ap, int n, int *info)
     *info = 0;
 }
 
+// ---- the packed Cholesky inverse in parallel (fast/corrected mode; exact
+// mode keeps the one-thread DPPTRF and DPPTRI above). AP(i,j), i <= j, is
+// ap[i - 1 + (j - 1) * j / 2]. ocn_si_pchol_step_e3sm(k), k = 1..n+1, is
+// the right-looking factor U**T*U = A: launch k sets row k-1 of U (its
+// diagonal piv[k-1] and the row divided by it) and takes row k's outer
+// product, A(k,i)*A(k,j)/A(k,k), from the trailing matrix. info: the first
+// column whose pivot is not positive (the launches after it do nothing; the
+// driver then redoes the init with LAPACK's routines)
+#define SI_AP(i, j) ap[(i) - 1 + ((j) - 1) * (j) / 2]
+extern "C" __global__ void ocn_si_pchol_step_e3sm(rk *ap, rk *piv, int n, int k, int *info)
+{
+    const long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (*info != 0) return;
+    const int m = n - k;  // the trailing matrix's order
+    const long long nTrail = k <= n ? (long long)m * m : 0;
+    if (t < nTrail) {
+        const int i = k + 1 + (int)(t % m), j = k + 1 + (int)(t / m);
+        const rk d = SI_AP(k, k);
+        if (d <= 0.0 || i > j) return;
+        SI_AP(i, j) = S(SI_AP(i, j), D(M(SI_AP(k, i), SI_AP(k, j)), d));
+        return;
+    }
+    const long long r = t - nTrail;  // row k-1's entries, columns k-1..n
+    if (r > n - k + 1) return;
+    if (r == 0 && k <= n) {  // this launch's pivot
+        const rk d = SI_AP(k, k);
+        if (d <= 0.0) *info = k;
+        else piv[k] = __dsqrt_rn(d);
+    }
+    if (k == 1) return;
+    if (r == 0) SI_AP(k - 1, k - 1) = piv[k - 1];
+    else SI_AP(k - 1, k - 1 + (int)r) = D(SI_AP(k - 1, k - 1 + (int)r), piv[k - 1]);
+}
+
+// DTPTRI's inverse of U in parallel, one thread per column j of X = inv(U)
+// (back substitution, U(i,i)*X(i,j) = -sum_{k=i+1..j} U(i,k)*X(k,j)), into x
+extern "C" __global__ void ocn_si_ptri_cols_e3sm(rk *x, const rk *ap, int n)
+{
+    const int j = e3_thread() + 1;
+    if (j > n) return;
+    const int xj = (j - 1) * j / 2 - 1;  // X(i,j) is x[xj + i]
+    x[xj + j] = D(1.0, SI_AP(j, j));
+    for (int i = j - 1; i >= 1; --i) {
+        rk sum = 0.0;
+        for (int k = i + 1; k <= j; ++k) sum = A(sum, M(SI_AP(i, k), x[xj + k]));
+        x[xj + i] = -D(sum, SI_AP(i, i));
+    }
+}
+
+// inv(A) = X*X**T, upper packed into ap, one thread per (i, j), i <= j: the
+// sum over k = j..n of X(i,k)*X(j,k)
+extern "C" __global__ void ocn_si_pinv_prod_e3sm(rk *ap, const rk *x, int n)
+{
+    const long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= (long long)n * n) return;
+    const int i = 1 + (int)(t % n), j = 1 + (int)(t / n);
+    if (i > j) return;
+    rk sum = 0.0;
+    for (int k = j; k <= n; ++k) {
+        const int col = (k - 1) * k / 2 - 1;
+        sum = A(sum, M(x[col + i], x[col + j]));
+    }
+    SI_AP(i, j) = sum;
+}
+#undef SI_AP
+
 // si_precond for 'ras' and 'block_jacobi': Reference BLAS's
 // DSPMV('U', nPrecVec, 1, AP, in, 1, 0, out, 1), one thread per row. Row
 // I's sum is DSPMV's own order: zero, plus column I's diagonal term and its

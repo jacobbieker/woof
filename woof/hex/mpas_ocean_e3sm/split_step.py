@@ -345,8 +345,9 @@ def _si_init(*, dt: float, pools: dict, configs: dict) -> None:
             packed, m["bottomDepth"], m["dvEdge"], m["dcEdge"], m["areaCell"], m["nEdgesOnCell"], m["edgesOnCell"],
             m["edgeSignOnCell"], m["cellsOnEdge"], i32(n_prec), i32(m["edgesOnCell"].shape[1]), gravity, real(dt)))
         _launch("ocn_si_negate_e3sm", n_packed, (packed, i32(n_packed)))
-        _launch("ocn_si_dpptrf_e3sm", 1, (packed, i32(n_prec), info[:1]))
-        _launch("ocn_si_dpptri_e3sm", 1, (packed, i32(n_prec), info[1:]))
+        if not (si_parallel(configs) and _parallel_inverse(packed, n_prec)):
+            _launch("ocn_si_dpptrf_e3sm", 1, (packed, i32(n_prec), info[:1]))
+            _launch("ocn_si_dpptri_e3sm", 1, (packed, i32(n_prec), info[1:]))
         _launch("ocn_si_negate_e3sm", n_packed, (packed, i32(n_packed)))
     elif pre == "jacobi":
         prec = cp.zeros(owned + 1, dtype=real)
@@ -359,6 +360,30 @@ def _si_init(*, dt: float, pools: dict, configs: dict) -> None:
                     "max_iter": int(mean_num_cells * 5), "area_mean": area_mean,
                     "cst": cp.zeros(32, dtype=real), "parallel": si_parallel(configs),
                     "part": cp.zeros(_SI_NPAIR * _SI_GRID, dtype=real)}
+
+
+def _parallel_inverse(packed, n: int) -> bool:
+    """Correct mode's packed inverse of the SPD matrix ``packed`` (order
+    ``n``), in place: the right-looking Cholesky factor (n + 1 launches),
+    then inv(U) by columns and inv(U)*inv(U)**T, each in parallel. False,
+    with ``packed`` as it came, when a pivot is not positive (the caller then
+    takes LAPACK's DPPTRF and DPPTRI, whose result on such a matrix E3SM
+    carries on with)."""
+    import cupy as cp
+    i32 = np.int32
+    saved = packed.copy()
+    piv, info = cp.zeros(n + 1, dtype=packed.dtype), cp.zeros(1, dtype=i32)
+    for k in range(1, n + 2):
+        m = max(n - k, 0)
+        threads = m * m + (n - k + 2)
+        _launch_shape("ocn_si_pchol_step_e3sm", -(-threads // _BLOCK), _BLOCK, (packed, piv, i32(n), i32(k), info))
+    if int(info.get()[0]) != 0:
+        cp.copyto(packed, saved)
+        return False
+    x = cp.empty_like(packed)
+    _launch("ocn_si_ptri_cols_e3sm", n, (x, packed, i32(n)))
+    _launch("ocn_si_pinv_prod_e3sm", n * n, (packed, x, i32(n)))
+    return True
 
 
 def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, checkpoint=None,
