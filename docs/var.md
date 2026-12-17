@@ -1528,15 +1528,24 @@ no wheel). Without it, `NicasB` refuses and hex 3D-Var uses `RdaB`.
   about 1e-7, so DRPCG with `RdaB` stops reducing the residual near there: give it
   a gradient norm reduction of 1e-6 or more, not the parity lane's 1e-10. B^-1 is SABER's: GMRESR from zero,
   10 iterations, tolerance 1e-3. It gives only the printed nonlinear Jb.
-- `RdaB` options (H4a, opt-in; the default is unchanged). As RDA builds it, S S
+- `RdaB` options (H4a; `normalise` is the default since 2026-12-17, `synoptic` is
+  opt-in). As RDA builds it, S S
   is not a correlation. Its diagonal is about 0.008 at RDA's storm-scale scales,
   so `stddev` is not the error standard deviation it reads as. In the
   `covariance` block:
-  - `normalise: {samples: 256, seed: 0}` (or `true`) makes it one. It uses
+  - `normalise: {samples: 256, seed: 0}` (the default) makes it one. It uses
     B = Sigma N S S N Sigma with N = diag(S S)^-1/2. The diagonal is estimated
     from `samples` Rademacher probes as mean((S z)^2), with a relative error
     of about sqrt(2 / samples) per point. The probes are drawn on the host, so
     CUDA and Metal use the same ones.
+    - Before 2026-12-17 the default was un-normalised, B = Sigma S S Sigma. With
+      RDA's sigmas, increments came out about 0.09 sigma, for example
+      T 0.005 K RMS on the comparison case.
+    - After 2026-12-17 the default is normalised: `stddev` is the standard
+      deviation. The same case gives the hand-scaled analysis (held-out sonde T
+      1.113 -> 1.108 K, DA-set sonde T 0.92 -> 0.39 K). Building B costs 256
+      extra filter applications per field shape (a few seconds).
+    - `normalise: false` gives the old B.
   - `synoptic: {weight: 0.5, dx_km: 25, topology: auto}` (needs `normalise`)
     adds RDA's 240 km synoptic block. That is `SynopticCoarseB` on a regional
     mesh, or `SphericalSynopticCoarseB` on a global or high-latitude one,
