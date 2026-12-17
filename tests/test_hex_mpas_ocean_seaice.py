@@ -108,8 +108,9 @@ def _coupled(init, **extra):
     import cupy as cp
     from woof.hex.coupled import hex_atmosphere as ha
     ocean = ha.build_ocean(init, window_s=WINDOW_S, physics_mode="correct")
+    # the prior start unless a test names an analysis (the corrected mode's default fetches one)
     run = ha.MpasOceanCoupled({"init": str(init), "coupling_seconds": WINDOW_S, "physics_mode": "correct",
-                               "sea_ice": "mpas-seaice", **extra}, ocean=ocean)
+                               "sea_ice": "mpas-seaice", "sea_ice_obs": "prior", **extra}, ocean=ocean)
     return run, IcyAtmosphere(ocean, cp)
 
 
@@ -260,7 +261,8 @@ def test_frazil_from_a_supercooled_start_reaches_the_ice_and_the_books_close(sup
         ha.MpasOceanCoupled({"init": str(init), "coupling_seconds": WINDOW_S, "physics_mode": "correct"},
                             ocean=ocean).step(IcyAtmosphere(ocean, cp).pools, ATM_DT)
     run = ha.MpasOceanCoupled({"init": str(init), "namelist": str(nml), "coupling_seconds": WINDOW_S,
-                               "physics_mode": "correct", "sea_ice": "mpas-seaice"}, ocean=ocean)
+                               "physics_mode": "correct", "sea_ice": "mpas-seaice", "sea_ice_obs": "prior"},
+                              ocean=ocean)
     atm = IcyAtmosphere(ocean, cp)
     steps = int(WINDOW_S / ATM_DT)
     area = ocean.pools["mesh"]["areaCell"][: ocean.n_cells_solve]
@@ -391,6 +393,62 @@ def test_the_observed_start_reaches_the_ice_and_the_atmosphere(cold, monkeypatch
     assert abs(book["ice_mass_rel"]) <= x1_budgets.TOLERANCE and abs(book["ice_salt_rel"]) <= x1_budgets.TOLERANCE
 
 
+def test_the_default_start_takes_the_chain_and_falls_back_to_the_prior(capsys):
+    """--mpas-ocean-sea-ice-obs unset (user decision 2026-12-17): ``default`` in the corrected mode, ``prior`` in
+    the exact mode; ``default`` takes OSI SAF, then NSIDC where OSI SAF covers nothing, and a start neither covers
+    keeps the prior start (inputs untouched) with a logged note."""
+    import cupy as cp
+
+    from woof.hex.coupled import seaice_start
+    from woof.hex.coupled.seaice_coupled import observed_choice, observed_inputs
+    from woof.ingest import sea_ice_obs as sio
+    assert observed_choice(None) == observed_choice(None, "correct") == "default"
+    assert observed_choice(None, "exact") == "prior" and observed_choice("nsidc", "exact") == "nsidc"
+    assert seaice_start.DEFAULT_THICKNESS == (sio.NORTH_PRIOR_M, sio.SOUTH_PRIOR_M) == (1.0, 0.5)
+    lat = np.array([80.0, 60.0, -70.0, 10.0])
+    mesh = {"latCell": cp.asarray(np.radians(lat)), "lonCell": cp.zeros(4),
+            "areaCell": cp.full(4, 1.0e10)}
+    inputs = seaice_start.SeaIceStartInputs(fraction=np.array([0.9, 0.0, 0.9, 0.0]), air_temperature=np.zeros(4),
+                                            thickness=seaice_start.ThicknessSource(given=np.zeros(4)))
+
+    def observe_with(covering):
+        calls = []
+
+        def observe(when, la, lo, *, cell_width_m, source, source_thickness_m=None, **_):
+            calls.append(source)
+            frac = np.where(la >= 0.0, 0.5, np.nan) if source in covering else np.full(la.shape, np.nan)
+            thickness, code = sio.thickness_ladder(la, source_thickness_m)
+            return sio.SeaIceStart(fraction=frac, thickness_m=thickness, thickness_source=code,
+                                   receipt={"analysis": source})
+        return observe, calls
+
+    observe, calls = observe_with({"nsidc"})
+    got, covered, receipt = observed_inputs(inputs, mesh, "2026-01-01_00:00:00", "default", observe=observe)
+    assert calls == list(sio.DEFAULT_CHAIN) == ["osisaf", "nsidc"]
+    assert receipt["analysis"] == "nsidc" and receipt["by_default"]
+    assert [r["analysis"] for r in receipt["fell_back_from"]] == ["osisaf"]
+    np.testing.assert_array_equal(covered, lat >= 0.0)
+    np.testing.assert_array_equal(got.fraction, [0.5, 0.5, 0.9, 0.5])
+    observe, calls = observe_with({"osisaf", "nsidc"})
+    assert observed_inputs(inputs, mesh, "2026-01-01_00:00:00", "default", observe=observe)[2]["analysis"] \
+        == "osisaf" and calls == ["osisaf"]
+    observe, calls = observe_with(set())
+    got, covered, receipt = observed_inputs(inputs, mesh, "2026-01-01_00:00:00", "default", observe=observe)
+    assert got is inputs and not covered.any() and calls == ["osisaf", "nsidc"]
+    assert receipt["analysis"].startswith("none (default)") and receipt["cells_covered"] == 0
+    assert receipt["iced_cells_after"] == receipt["iced_cells_before"] == 2
+    assert "--mpas-ocean-sea-ice-obs prior" in capsys.readouterr().err
+    # no ocean cell where ice can be: nothing is fetched
+    observe, calls = observe_with({"osisaf"})
+    tropics = {**mesh, "latCell": cp.asarray(np.radians(np.array([10.0, -20.0, 0.0, 30.0])))}
+    receipt = observed_inputs(inputs, tropics, "2026-01-01_00:00:00", "default", observe=observe)[2]
+    assert calls == [] and receipt["analysis"].startswith("none (default)")
+    # a named analysis is that analysis only, covered or not
+    observe, calls = observe_with(set())
+    assert observed_inputs(inputs, mesh, "2026-01-01_00:00:00", "osisaf", observe=observe)[2]["analysis"] == "osisaf"
+    assert calls == ["osisaf"]
+
+
 def test_the_merge_recomputed_is_the_kernel():
     """expected_exchange against the merge kernel on random vectors and fractions (word for word)."""
     import cupy as cp
@@ -450,6 +508,10 @@ def test_the_door_environment():
         assert ha.options()["sea_ice_obs"] == "osisaf"
     with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "mpas_ocean_sea_ice_obs": "off"})):
         assert ha.options()["sea_ice_obs"] is None
+    for given, want in ((None, None), ("off", "prior"), ("prior", "prior"), ("default", "default")):
+        with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "mpas_ocean_sea_ice": "mpas-seaice",
+                                                                  "mpas_ocean_sea_ice_obs": given})):
+            assert ha.options().get("sea_ice_obs") == want
     with pytest.raises(ValueError, match="sea-ice-obs requires"):
         with ocean_pwp.forecast_environment(argparse.Namespace(**{**base, "mpas_ocean_sea_ice_obs": "nsidc"})):
             pass

@@ -44,6 +44,8 @@ salt changes by the sea ice's salt flux.
 """
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 
 #: CORE/datm's split of the downward shortwave into E3SM's four bands (user decision D4(a), 2026-12-15)
@@ -151,13 +153,32 @@ def build_inputs(atm_pools, mapper, n: int, thickness=None):
                                           snow_depth=None if snowh is None else host(snowh), thickness=thickness)
 
 
-#: ``--mpas-ocean-sea-ice-obs`` values (:func:`observed_inputs`); the first is the default
-OBSERVED_CHOICES = ("off", "osisaf", "nsidc")
+#: ``--mpas-ocean-sea-ice-obs`` values (:func:`observed_inputs`, :func:`observed_choice`): ``default`` (user
+#: decision 2026-12-17) the shared chain :data:`woof.ingest.sea_ice_obs.DEFAULT_CHAIN` (OSI SAF, then NSIDC),
+#: falling back with a logged note to the prior start where no analysis covers the start; ``prior`` (``off`` is
+#: its old name) no analysis: the atmosphere's ``xice``, the thickness its ``icedepth`` where positive, else the
+#: hemisphere prior; ``osisaf`` / ``nsidc`` that analysis only
+OBSERVED_CHOICES = ("default", "prior", "off", "osisaf", "nsidc")
+#: the choices that read no analysis
+NO_ANALYSIS = ("prior", "off")
+
+
+def observed_choice(value, physics_mode=None) -> str:
+    """``--mpas-ocean-sea-ice-obs`` resolved: unset is ``default`` in the corrected mode and ``prior`` in the exact
+    mode (``physics_mode == 'exact'`` or a strict WRF process), as the WRF route's observed start."""
+    if value is not None:
+        return str(value)
+    from woof import correct_mode
+    exact = str(physics_mode or "").strip().lower() == "exact" or correct_mode.STRICT
+    return "prior" if exact else "default"
 
 
 def observed_inputs(inputs, mesh: dict, start_time: str, source: str, *, observe=None):
-    """The sea ice's start with an observed analysis (opt-in, ``--mpas-ocean-sea-ice-obs osisaf|nsidc``):
-    ``(inputs, covered, receipt)``.
+    """The sea ice's start with an observed analysis (``--mpas-ocean-sea-ice-obs default|osisaf|nsidc``):
+    ``(inputs, covered, receipt)``. ``default`` tries :data:`woof.ingest.sea_ice_obs.DEFAULT_CHAIN` in order and
+    takes the first analysis that covers a cell; none (or no ocean cell poleward of
+    :data:`woof.ingest.sea_ice_obs.ICE_POSSIBLE_LATITUDE`) leaves ``inputs`` as they are, the prior start, with a
+    logged note and the receipt saying why.
 
     :func:`woof.ingest.sea_ice_obs.observed_sea_ice` on the ocean's cells (``latCell``/``lonCell``; each cell's
     width the regular hexagon's centre spacing of its ``areaCell``, ``sqrt(2 A / sqrt(3))``) at the ocean's
@@ -171,21 +192,44 @@ def observed_inputs(inputs, mesh: dict, start_time: str, source: str, *, observe
 
     import cupy as cp
 
+    from woof.ingest import sea_ice_obs as sio
+
     from . import seaice_start
-    if source not in OBSERVED_CHOICES[1:]:
-        raise ValueError(f"the observed sea-ice start is one of {', '.join(OBSERVED_CHOICES[1:])}, not {source!r}")
+    analyses = [c for c in OBSERVED_CHOICES if c not in NO_ANALYSIS]
+    if source not in analyses:
+        raise ValueError(f"the observed sea-ice start is one of {', '.join(analyses)}, not {source!r}")
     if observe is None:
-        from woof.ingest.sea_ice_obs import observed_sea_ice as observe
+        observe = sio.observed_sea_ice
     n = int(np.asarray(inputs.fraction).size)
     lat = np.degrees(cp.asnumpy(mesh["latCell"][:n]).astype(np.float64))
     lon = np.degrees(cp.asnumpy(mesh["lonCell"][:n]).astype(np.float64))
     lon = np.where(lon > 180.0, lon - 360.0, lon)
     width = np.sqrt(2.0 * cp.asnumpy(mesh["areaCell"][:n]).astype(np.float64) / np.sqrt(3.0))
     when = datetime.strptime(str(start_time).strip()[:19].replace("T", "_"), "%Y-%m-%d_%H:%M:%S")
-    obs = observe(when, lat, lon, cell_width_m=width, source=source, source_thickness_m=inputs.thickness.given)
-    fraction = np.asarray(obs.fraction, dtype=np.float64).reshape(-1)
-    covered = np.isfinite(fraction)
     before = np.asarray(inputs.fraction, dtype=np.float64).reshape(-1)
+    defaulted = source == "default"
+    iced_before = int((before >= inputs.min_area).sum())
+    prior = {"cells": n, "cells_covered": 0, "iced_cells_before": iced_before, "iced_cells_after": iced_before,
+             "by_default": True}
+    if defaulted and not (np.abs(lat) >= sio.ICE_POSSIBLE_LATITUDE).any():
+        return inputs, np.zeros(n, bool), {
+            "analysis": f"none (default): no ocean cell poleward of {sio.ICE_POSSIBLE_LATITUDE:g} degrees", **prior}
+    tried = []
+    for choice in (sio.DEFAULT_CHAIN if defaulted else (source,)):
+        obs = observe(when, lat, lon, cell_width_m=width, source=choice, source_thickness_m=inputs.thickness.given)
+        fraction = np.asarray(obs.fraction, dtype=np.float64).reshape(-1)
+        covered = np.isfinite(fraction)
+        if covered.any() or not defaulted:
+            break
+        tried.append({"analysis": choice, "observed": dict(obs.receipt)})
+    else:
+        print(f"note: sea ice: no {' or '.join(sio.DEFAULT_CHAIN)} analysis covers the coupled sea ice's start "
+              f"({when.isoformat()}); it starts from the atmosphere's xice, its thickness the atmosphere's icedepth "
+              f"where positive, else the hemisphere prior ({sio.NORTH_PRIOR_M:g} m north, {sio.SOUTH_PRIOR_M:g} m "
+              "south) (--mpas-ocean-sea-ice-obs prior silences this)", file=sys.stderr, flush=True)
+        return inputs, covered, {"analysis": "none (default): no analysis covers the start", "tried": tried,
+                                 "valid_time": when.isoformat(), **prior}
+    source = choice
     frac = np.where(covered, np.clip(np.nan_to_num(fraction, nan=0.0), 0.0, 1.0), before)
     thickness = seaice_start.ThicknessSource(
         given=np.asarray(obs.thickness_m, dtype=np.float64).reshape(-1),
@@ -193,9 +237,13 @@ def observed_inputs(inputs, mesh: dict, start_time: str, source: str, *, observe
         default_north=inputs.thickness.default_north, default_south=inputs.thickness.default_south)
     receipt = {"analysis": source, "valid_time": when.isoformat(), "cells": n,
                "cells_covered": int(covered.sum()),
-               "iced_cells_before": int((before >= inputs.min_area).sum()),
+               "iced_cells_before": iced_before,
                "iced_cells_after": int((frac >= inputs.min_area).sum()),
                "observed": dict(obs.receipt)}
+    if defaulted:
+        receipt["by_default"] = True
+        if tried:
+            receipt["fell_back_from"] = tried
     return dataclasses.replace(inputs, fraction=frac, thickness=thickness), covered, receipt
 
 

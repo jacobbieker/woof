@@ -702,19 +702,20 @@ class MpasOceanCoupled:
             _refuse("sea_ice_dt", self.options["sea_ice_dt"], "the sea ice's step without the coupled sea ice",
                     f"sea_ice={SEA_ICE!r}")
         obs = self.options.get("sea_ice_obs")
-        if obs not in (None, "off"):
-            from .seaice_coupled import OBSERVED_CHOICES
+        if obs is not None:
+            from .seaice_coupled import NO_ANALYSIS, OBSERVED_CHOICES
             if obs not in OBSERVED_CHOICES:
-                _refuse("sea_ice_obs", obs, "the observed sea-ice start is an OSI SAF or NSIDC analysis",
-                        " or ".join(OBSERVED_CHOICES))
-            if not self.sea_ice_on:
+                _refuse("sea_ice_obs", obs, "the observed sea-ice start is the default chain, an OSI SAF or NSIDC "
+                        "analysis, or the prior start", " or ".join(OBSERVED_CHOICES))
+            if obs not in NO_ANALYSIS and not self.sea_ice_on:
                 _refuse("sea_ice_obs", obs, "an observed start for the coupled sea ice without the coupled sea ice",
                         f"sea_ice={SEA_ICE!r}")
         self.ice = None
         self.ice_receipt = None
         self.x2i_sent = None
         self.ice_thickness = None
-        #: the observed start's receipt (``options['sea_ice_obs']``; None: the atmosphere's xice, the default)
+        #: the observed start's receipt (``options['sea_ice_obs']``, unset: ``default`` in the corrected mode;
+        #: None: the prior start, the atmosphere's xice)
         self.ice_observed = None
         #: the atmosphere's Noah sea-ice inputs from the ice's last export (:func:`.seaice_coupled.ice_surface`),
         #: None until the ice starts; whether the sea-ice slot takes them (:meth:`seaice_slot`)
@@ -805,10 +806,12 @@ class MpasOceanCoupled:
         if self.sea_ice_on and self.ice is None:
             from .seaice_coupled import build_inputs, build_seaice
             inputs = build_inputs(pools, self.mapper, n, thickness=self.ice_thickness)
-            obs = self.options.get("sea_ice_obs")
-            if obs not in (None, "off") and self._pending_restore is None:
-                # opt-in: the analysis's fraction where it covers a cell, into the ice's start AND the
-                # atmosphere's xice there (D3(a): the atmosphere's ice is the coupled ice's from the start)
+            from .seaice_coupled import NO_ANALYSIS, observed_choice
+            obs = observed_choice(self.options.get("sea_ice_obs"), self.options.get("physics_mode"))
+            if obs not in NO_ANALYSIS and self._pending_restore is None:
+                # the default (user decision 2026-12-17) or a named analysis: its fraction where it covers a cell,
+                # into the ice's start AND the atmosphere's xice there (D3(a): the atmosphere's ice is the coupled
+                # ice's from the start); a default start no analysis covers keeps the prior start (logged)
                 from .seaice_coupled import observed_inputs
                 inputs, covered, self.ice_observed = observed_inputs(
                     inputs, self.ocean.pools["mesh"], str(self.ocean.configs["config_start_time"]), str(obs))
@@ -818,9 +821,11 @@ class MpasOceanCoupled:
                 inputs = dataclasses.replace(inputs, fraction=np.asarray(inputs.fraction).astype(
                     np.dtype(xice.dtype)).astype(np.float64))
                 self.mapper.to_atmosphere(cp.asarray(inputs.fraction), xice, where=cp.asarray(covered))
-                _log(f"sea ice: {obs} covers {self.ice_observed['cells_covered']} of {self.ice_observed['cells']} "
-                     f"ocean cells; {self.ice_observed['iced_cells_after']} iced at the start "
-                     f"({self.ice_observed['iced_cells_before']} from the atmosphere's xice)")
+                seen = self.ice_observed
+                if seen["cells_covered"]:  # a default start no analysis covers has logged its own note
+                    _log(f"sea ice: {seen['analysis']} covers {seen['cells_covered']} of {seen['cells']} ocean cells; "
+                         f"{seen['iced_cells_after']} iced at the start ({seen['iced_cells_before']} from the "
+                         "atmosphere's xice)")
             dt_ice = self.options.get("sea_ice_dt")
             self.ice, self.ice_receipt = build_seaice(
                 self.ocean, self.options["init"], inputs, window_s=self.window_s,
