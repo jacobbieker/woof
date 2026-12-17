@@ -272,7 +272,8 @@ def test_file_step_on_mpas_and_wrf_files(tmp_path, monkeypatch):
         d.createDimension("south_north", 15)
         d.createDimension("west_east", 15)
         t = d.createVariable("Times", "S1", ("Time", "DateStrLen"))
-        t[0, :] = netCDF4.stringtochar(np.array(["2026-02-01_12:00:00"], "S19"))
+        t.set_auto_chartostring(False)
+        t[0, :] = np.array(list("2026-02-01_12:00:00"), "S1")
         for name, values in (("XLAT", lat2), ("XLONG", lon2), ("SNOW", np.zeros(lat2.shape)),
                              ("SNOWH", np.zeros(lat2.shape)), ("HGT", np.zeros(lat2.shape)),
                              ("LANDMASK", np.ones(lat2.shape)), ("XICE", np.zeros(lat2.shape)),
