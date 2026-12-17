@@ -21,6 +21,7 @@
 # routines; run_coupling_prep.F90 the column package's coupling preparation
 # (seaice_column_coupling_prep and seaice_column_scale_fluxes, cut verbatim);
 # run_conservation_check.F90 the conservation-check analysis member (verbatim);
+# run_mesh_init.F90 seaice_init_mesh (cut verbatim out of mpas_seaice_mesh.F; RKIND 8 only);
 # run_variational_basis.F90 the variational basis set-up (the wachspress, pwl,
 # variational_shared and numerics modules verbatim; asin and tan the host libm's).
 # run_velocity_weak.F90 the weak-form solver (mpas_seaice_velocity_solver_weak.F
@@ -373,6 +374,34 @@ fi
     mpas_kind_types.o ${column_libm[@]+"${column_libm[@]}"}
 "${fc[@]}" -o "${build_dir}/run_init_thermo_r8" run_init_thermo.o ice_*.o \
     ${column_libm[@]+"${column_libm[@]}"}
+# The mesh-init oracle, at RKIND 8 only (the sea ice's column package precision), in
+# BUILD_DIR/mesh_init: seaice_init_mesh, rescale_mesh, coriolis_parameter,
+# init_boundary and the interior_* routines cut verbatim out of mpas_seaice_mesh.F
+# (mesh_init_cut_head.F90) on the ocean oracle's framework stand-ins; the stream
+# manager's iteration (begin_iteration, get_next_stream: no streams, add_att) is
+# conservation_standins.F90's.  sin (coriolis_parameter) is the host glibc's.
+rm -rf "${build_dir}/mesh_init" && mkdir -p "${build_dir}/mesh_init" && cd "${build_dir}/mesh_init"
+"${fc[@]}" "${flags[@]}" "${source_root}/src/framework/mpas_kind_types.F"
+"${fc[@]}" "${flags[@]}" "${script_dir}/../mpas_ocean_oracle/stubs.F90"
+"${fc[@]}" "${flags[@]}" "${script_dir}/../mpas_ocean_oracle/oracle_stream.F90"
+"${fc[@]}" "${flags[@]}" "${script_dir}/conservation_standins.F90"
+"${fc[@]}" "${flags[@]}" "${column}/ice_kinds_mod.F90"
+"${fc[@]}" "${flags[@]}" "${column}/constants/cice/ice_constants_colpkg.F90"
+"${fc[@]}" "${flags[@]}" "${seaice}/shared/mpas_seaice_constants.F"
+{ cat "${script_dir}/mesh_init_cut_head.F90"
+  cut "${seaice}/shared/mpas_seaice_mesh.F" seaice_init_mesh rescale_mesh coriolis_parameter init_boundary \
+      interior_vertices interior_cells interior_edges
+  echo "end module seaice_mesh"; } > seaice_mesh_init_cut.F
+"${fc[@]}" "${flags[@]}" seaice_mesh_init_cut.F
+"${fc[@]}" "${flags[@]}" "${script_dir}/run_mesh_init.F90"
+if command -v objdump >/dev/null; then
+    if objdump -d seaice_mesh_init_cut.o | grep -Eq '\bv?fn?m(add|sub)([0-9]|[[:space:]]|$)'; then
+        echo "the mesh-init oracle object contains an FMA instruction; refusing" >&2
+        exit 4
+    fi
+fi
+"${fc[@]}" -o "${build_dir}/run_mesh_init_r8" run_mesh_init.o seaice_mesh_init_cut.o conservation_standins.o \
+    mpas_seaice_constants.o ice_constants_colpkg.o ice_kinds_mod.o oracle_stream.o stubs.o mpas_kind_types.o
 cd "${build_dir}"
 {
     echo "gfortran: $("${fc[@]}" --version | head -1)"
@@ -389,4 +418,4 @@ echo "built ${build_dir}/run_oracle_r{4,8} ${build_dir}/run_subcycle_r{4,8} ${bu
      "${build_dir}/run_conservation_check_r{4,8}" \
      "${build_dir}/run_variational_basis_r{4,8}" "${build_dir}/run_velocity_weak_r{4,8}" \
      "${build_dir}/run_column_r8" \
-     "${build_dir}/run_init_thermo_r8"
+     "${build_dir}/run_init_thermo_r8" "${build_dir}/run_mesh_init_r8"

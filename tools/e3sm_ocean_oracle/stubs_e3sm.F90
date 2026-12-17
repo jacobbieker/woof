@@ -3,8 +3,15 @@
 !
 ! E3SM's ocean names the stream manager, the forcing groups (monthly
 ! climatologies read from streams) and the reproducible global sum.  The
-! split-explicit step this oracle drives reaches none of them: every routine
-! here stops by name if called, and carries no arithmetic.
+! split-explicit steps this oracle drives reach none of them: those routines
+! stop by name if called, and carry no arithmetic.  The split-implicit step
+! (mpas_ocn_time_integration_si.F) reaches the reproducible multi-field sum
+! of products (partition-match mode) and MPI_Allreduce (its other
+! reductions): one-rank stand-ins below, each the rank's own words: the
+! reproducible sum's local Knuth double-double accumulation verbatim (an
+! allreduce over one rank returns its input), MPI_Allreduce a copy.  The
+! LAPACK routines its 'ras' and 'block_jacobi' preconditioners call stop
+! (plan E4c).
 
 module mpas_stream_manager
   use mpas_kind_types
@@ -98,17 +105,58 @@ contains
 end module mpas_forcing
 
 module mpas_global_sum_mod
-  ! the reproducible global sum (surface salinity restoring's mean): not driven here
+  ! the reproducible global sum: the one-field forms (surface salinity
+  ! restoring's mean) are not driven here; the multi-field sum of products
+  ! is the split-implicit solver's partition-match reduction
   use mpas_kind_types
   implicit none
   private
-  public :: mpas_global_sum
+  public :: mpas_global_sum, mpas_global_sum_nfld
 
   interface mpas_global_sum
     module procedure global_sum_1, global_sum_2
   end interface mpas_global_sum
 
+  interface mpas_global_sum_nfld
+    module procedure global_sum_prod_nfld_r8d1
+  end interface mpas_global_sum_nfld
+
 contains
+
+  ! globalSumProdNfldR8d1 (mpas_global_sum_mod.F) on one rank: each field's
+  ! local sum of products by Knuth's double-double accumulation, word for
+  ! word (cells inner, fields outer), and its high word; MPI_ALLREDUCE with
+  ! the MPI_SUMDD operator over one rank returns the local sum unchanged
+  function global_sum_prod_nfld_r8d1(array, array2, mpiComm, indxRange) result(globalSum)
+    real(kind=RKIND), dimension(:,:), intent(in) :: array, array2
+    integer, intent(in) :: mpiComm
+    integer, intent(in), dimension(:), optional :: indxRange
+    real(kind=RKIND), dimension(size(array,dim=2)) :: globalSum
+    integer :: ifld, nFields, i, imin, imax
+    real(kind=RKIND) :: t1, t2, e, prod
+    complex(kind=RKIND), dimension(size(array,dim=2)) :: localSum
+
+    nFields = size(array,dim=2)
+    if (present(indxRange)) then
+      imin = indxRange(1)
+      imax = indxRange(2)
+    else
+      imin = 1
+      imax = size(array,dim=1)
+    endif
+    do ifld=1,nFields
+      localSum(ifld) = cmplx(0.d0,0.d0)
+      do i=imin,imax
+        prod = array(i,ifld)*array2(i,ifld)
+        t1 = prod + real(localSum(ifld))
+        e  = t1 - prod
+        t2 = ((real(localSum(ifld)) - e) + (prod - (t1 - e))) &
+                + aimag(localSum(ifld))
+        localSum(ifld) = cmplx (t1 + t2, t2 - ((t1 + t2) - t1), RKIND)
+      end do
+    end do
+    globalSum(:) = real(localSum(:))
+  end function global_sum_prod_nfld_r8d1
 
   real(kind=RKIND) function global_sum_1(a, comm, indices)
     real(kind=RKIND), dimension(:), intent(in) :: a
@@ -152,3 +200,52 @@ subroutine mpas_dmpar_field_halo_exch(domain, fieldName)
   print *, 'oracle stub: mpas_dmpar_field_halo_exch of ', trim(fieldName), ' outside mpas_dmpar'
   stop 8
 end subroutine mpas_dmpar_field_halo_exch
+
+! MPI_Allreduce over one rank (the split-implicit reductions' MPI_SUM of
+! MPI_REAL8 words, mpif.h here): the rank's own words
+subroutine MPI_Allreduce(sendbuf, recvbuf, count, datatype, op, comm, ierr)
+  implicit none
+  include 'mpif.h'
+  integer, intent(in) :: count, datatype, op, comm
+  real(kind=8), dimension(count), intent(in) :: sendbuf
+  real(kind=8), dimension(count), intent(out) :: recvbuf
+  integer, intent(out) :: ierr
+  if (datatype /= MPI_REAL8 .or. op /= MPI_SUM) then
+    print *, 'oracle stub: MPI_Allreduce of other than an MPI_SUM of MPI_REAL8'
+    stop 8
+  end if
+  recvbuf(:) = sendbuf(:)
+  ierr = 0
+end subroutine MPI_Allreduce
+
+! The packed-storage LAPACK and BLAS the split-implicit 'ras' and
+! 'block_jacobi' preconditioners call (USE_LAPACK; plan E4c): not driven here
+subroutine DPPTRF(uplo, n, ap, info)
+  implicit none
+  character, intent(in) :: uplo
+  integer, intent(in) :: n
+  real(kind=8), intent(inout) :: ap(*)
+  integer, intent(out) :: info
+  print *, 'oracle stub: DPPTRF (the ras/block_jacobi preconditioner is plan E4c)'
+  stop 8
+end subroutine DPPTRF
+
+subroutine DPPTRI(uplo, n, ap, info)
+  implicit none
+  character, intent(in) :: uplo
+  integer, intent(in) :: n
+  real(kind=8), intent(inout) :: ap(*)
+  integer, intent(out) :: info
+  print *, 'oracle stub: DPPTRI (the ras/block_jacobi preconditioner is plan E4c)'
+  stop 8
+end subroutine DPPTRI
+
+subroutine DSPMV(uplo, n, alpha, ap, x, incx, beta, y, incy)
+  implicit none
+  character, intent(in) :: uplo
+  integer, intent(in) :: n, incx, incy
+  real(kind=8), intent(in) :: alpha, beta, ap(*), x(*)
+  real(kind=8), intent(inout) :: y(*)
+  print *, 'oracle stub: DSPMV (the ras/block_jacobi preconditioner is plan E4c)'
+  stop 8
+end subroutine DSPMV

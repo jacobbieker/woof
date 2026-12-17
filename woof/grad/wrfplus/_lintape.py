@@ -35,6 +35,30 @@ is its TL path without the tangent work; coefficient code sits under
 from __future__ import annotations
 
 
+def join(xp, arrays, axis: int = 0, stack: bool = False):
+    """``xp.concatenate(arrays, axis)`` (``xp.stack`` when ``stack``), the
+    same words.  While a tape graph captures (:mod:`._tapegraph`), more
+    than eight arrays are joined by slice assignment: CuPy's one-kernel
+    join uploads a table of pointers from the host, which a capture
+    refuses."""
+    from ._tapegraph import capturing
+    if len(arrays) <= 8 or not capturing():
+        return xp.stack(arrays, axis=axis) if stack else xp.concatenate(arrays, axis=axis)
+    if stack:
+        arrays = [xp.expand_dims(a, axis) for a in arrays]
+    shape = list(arrays[0].shape)
+    shape[axis] = sum(int(a.shape[axis]) for a in arrays)
+    out = xp.empty(shape, dtype=arrays[0].dtype)
+    idx = [slice(None)] * len(shape)
+    lo = 0
+    for a in arrays:
+        n = int(a.shape[axis])
+        idx[axis] = slice(lo, lo + n)
+        out[tuple(idx)] = a
+        lo += n
+    return out
+
+
 def _reduce(a, shape):
     """Sum ``a`` down to ``shape`` (the inverse of a broadcast)."""
     shape = tuple(shape)
@@ -198,7 +222,7 @@ class Tape:
                 d[v] = (oh * d[x][None]).sum(axis=1)
             else:
                 xs, axis = arg
-                d[v] = xp.concatenate([d[x] for x in xs], axis=axis)
+                d[v] = join(xp, [d[x] for x in xs], axis=axis)
         return d
 
     def ad(self, cot: dict) -> dict:

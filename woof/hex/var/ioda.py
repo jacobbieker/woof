@@ -59,6 +59,9 @@ class ObsSpace:
     groups: dict[str, dict[str, np.ndarray]]
     n_locs_file: int
     keep: np.ndarray = field(repr=False)
+    #: each kept location's ``MetaData/dateTime`` in seconds since 1970-01-01T00:00:00Z (None when
+    #: the space was not read from a file); FGAT assigns locations to time slots by it
+    times: np.ndarray | None = field(default=None, repr=False)
 
     @property
     def n_locs(self) -> int:
@@ -114,4 +117,4 @@ def read_obs_space(path: str | Path, window_begin: str | datetime, window_end: s
                     continue
                 cols[vname] = _read(var)[keep]
             groups[gname] = cols
-    return ObsSpace(name=name or path.stem, groups=groups, n_locs_file=n, keep=keep)
+    return ObsSpace(name=name or path.stem, groups=groups, n_locs_file=n, keep=keep, times=t[keep])

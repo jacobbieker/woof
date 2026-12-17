@@ -405,7 +405,7 @@ BASELINE_PINNED: dict[str, str] = {
     # 47 original/corrected native controls, 96 complete frames, and
     # mapped-host/streamed/disk twins on both GPUs. Eight-composition
     # census and exact receipts accompany the source in the SFIRE tools.
-    "sfire_spotting": "f5f6702af0dd58f433ae01502a31aa7c09d15a7bcb5da64c803ca04b570c7a97",
+    "sfire_spotting": "83370f557b3b1671734d6c90f44e988576c164235eda68023e6c81557ed7961b",
     # Compiled original ideal initialization controls on both GPUs, with
     # separately retained native geometry and table-boundary defects.
     "sfire_ideal": "fb453b222c1915be8bce43f491a5ab634c11ccad6e688644bce27f8711251adc",

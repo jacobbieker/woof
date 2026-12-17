@@ -12,12 +12,20 @@ with a prognostic sea ice (``ice_c2_ocn``, ``ocn_c2_ice``, ``atm_c2_ice``), so:
   weighted by the open-water fraction (``seq_frac_set`` from ``Si_ifrac``);
 - the atmosphere imports the sea ice's fraction (``Si_ifrac`` -> ``xice``), thickness (``Si_ithick`` ->
   ``icedepth``), snow depth (``Si_snowh`` -> ``snowsi``) and albedo (``Si_avsdr`` ... -> ``albsi``), user decision
-  D3(a), and keeps its own fluxes over the ice (its own Noah sea ice; the ice's ``Faii_*`` and ``Si_t`` go to the
-  atmosphere in step B). The sea-ice slot (:func:`launch_seaice_slot`) runs MPAS's Noah sea ice on the coupled
-  cells with ``seaice_thickness_opt = 1``, ``seaice_snowdepth_opt = 1`` and ``seaice_albedo_opt = 2`` (MPAS's own
-  "read it from the input" choices) and the ice's values in place of MPAS's defaults; every other cell runs as
-  before. The albedo is the four bands weighted by :data:`SW_SPLIT`; where the ice's albedos are zero (no sun at
-  its last window) MPAS's default (0.65) stands.
+  D3(a). The sea-ice slot (:func:`launch_seaice_slot`) runs MPAS's Noah sea ice on the coupled cells with
+  ``seaice_thickness_opt = 1``, ``seaice_snowdepth_opt = 1`` and ``seaice_albedo_opt = 2`` (MPAS's own "read it
+  from the input" choices) and the ice's values in place of MPAS's defaults; every other cell runs as before. The
+  albedo is the four bands weighted by :data:`SW_SPLIT`; where the ice's albedos are zero (no sun at its last
+  window) MPAS's default (0.65) stands;
+- the atmosphere takes the sea ice's own surface over the ice (step B, E3SM's ``prep_atm_merge`` of ``Faii_*`` and
+  ``Si_t``): on the coupled cells MPAS counts as iced (``xice >= 0.02``) where the ice's last export holds ice
+  (``Si_ifrac > 0``), the ice part's sensible and latent heat and its evaporation are the ice's (``hfx = -Faii_sen``,
+  ``lh = -Faii_lat``, ``qfx = -Faii_evap``; E3SM's fluxes are positive down), its skin temperature the ice's
+  ``Si_t`` and its emissivity the ice's (:data:`ICE_EMISSIVITY`, Icepack's), so the atmosphere's radiation emits
+  over the ice what the ice's ``Faii_lwup`` does at ``Si_t``. MPAS blends them with the open water's ``*_sea``
+  fluxes by ``xice`` (``seaice_to_MPAS``), as the merge blends ``Faii_*`` and ``Faox_*`` by ``ifrac`` and
+  ``ofrac``. The ice's export is the one it sent at the last window's end, as E3SM's atmosphere takes the ice's
+  last ``i2x`` (the start: ``ice_init_mct``'s export, no fluxes yet). Elsewhere MPAS's Noah sea ice runs as above.
 
 What the atmosphere's export carries in this mode only (the no-ice mode's words are untouched):
 
@@ -40,9 +48,16 @@ That is WOOF's (:data:`DIVERGENCES`).
 The books (:func:`expected_exchange`): with an ice fraction the merge is not a copy, so the exchange check
 recomputes E3SM's merge (its order, word for word: one IEEE operation per array operation) from what the
 atmosphere exported, the sea ice's export and the fractions, and holds x2o to it word for word; the ocean's
-salt changes by the sea ice's salt flux.
+salt changes by the sea ice's salt flux. The ice's fluxes into the atmosphere
+(:func:`.x1_budgets.ice_to_atmosphere_books`):
+the heat and water the atmosphere's slot applied over the ice (its ``xice`` times the ice part's flux, each step,
+read back from the slot's own arrays) against what the ice sent (``ifrac`` times ``Faii_*``) over the same
+steps, within the two float32 roundings MPAS's words carry; the ice's own budget counts the same fluxes (its
+conservation-check member), and E3SM's atmosphere table takes the merged ``Faxx_*``.
 """
 from __future__ import annotations
+
+import sys
 
 import numpy as np
 
@@ -64,7 +79,13 @@ DIVERGENCES = (
     "the downward shortwave's four bands are a fixed split of swdown (CORE/datm's 0.28/0.31/0.24/0.17; "
     "RRTMG gives no visible/near-infrared split); xao's albedos are the open water's own",
     "ifrad/ofrad are the fractions the atmosphere last imported (flux path B runs no seq_flux_ocnalb)",
-    "the atmosphere keeps its own fluxes over the ice (stepping stone A); the ice's Faii_* are not merged",
+    "the atmosphere takes the ice's sensible and latent heat and evaporation (Faii_sen/lat/evap) over the ice "
+    "where MPAS counts the cell as iced (xice >= 0.02) and the ice holds ice; below that threshold the atmosphere "
+    "sees open water and the ice's fluxes there reach it as the open water's (booked as unseen)",
+    "the atmosphere's radiation computes its own surface longwave and shortwave over the ice from the ice's Si_t, "
+    "its emissivity and its broadband albedo (MPAS's RRTMG takes no Faii_lwup or Faii_swnet); the ice's wind "
+    "stress (Faii_taux/tauy), 2 m temperature and humidity (Si_tref/Si_qref) are not imported (MPAS's surface "
+    "layer and PBL keep their own)",
     "the atmosphere's Noah sea ice takes the ice's thickness, snow depth and one broadband albedo (the four bands "
     "weighted by the shortwave split; MPAS's default 0.65 where the ice's albedos are zero, at night)",
     "the sea ice runs BL99 thermodynamics without melt ponds (v8.4.2's mushy layer and ponds are not ported)",
@@ -151,13 +172,32 @@ def build_inputs(atm_pools, mapper, n: int, thickness=None):
                                           snow_depth=None if snowh is None else host(snowh), thickness=thickness)
 
 
-#: ``--mpas-ocean-sea-ice-obs`` values (:func:`observed_inputs`); the first is the default
-OBSERVED_CHOICES = ("off", "osisaf", "nsidc")
+#: ``--mpas-ocean-sea-ice-obs`` values (:func:`observed_inputs`, :func:`observed_choice`): ``default`` (user
+#: decision 2026-12-17) the shared chain :data:`woof.ingest.sea_ice_obs.DEFAULT_CHAIN` (OSI SAF, then NSIDC),
+#: falling back with a logged note to the prior start where no analysis covers the start; ``prior`` (``off`` is
+#: its old name) no analysis: the atmosphere's ``xice``, the thickness its ``icedepth`` where positive, else the
+#: hemisphere prior; ``osisaf`` / ``nsidc`` that analysis only
+OBSERVED_CHOICES = ("default", "prior", "off", "osisaf", "nsidc")
+#: the choices that read no analysis
+NO_ANALYSIS = ("prior", "off")
+
+
+def observed_choice(value, physics_mode=None) -> str:
+    """``--mpas-ocean-sea-ice-obs`` resolved: unset is ``default`` in the corrected mode and ``prior`` in the exact
+    mode (``physics_mode == 'exact'`` or a strict WRF process), as the WRF route's observed start."""
+    if value is not None:
+        return str(value)
+    from woof import correct_mode
+    exact = str(physics_mode or "").strip().lower() == "exact" or correct_mode.STRICT
+    return "prior" if exact else "default"
 
 
 def observed_inputs(inputs, mesh: dict, start_time: str, source: str, *, observe=None):
-    """The sea ice's start with an observed analysis (opt-in, ``--mpas-ocean-sea-ice-obs osisaf|nsidc``):
-    ``(inputs, covered, receipt)``.
+    """The sea ice's start with an observed analysis (``--mpas-ocean-sea-ice-obs default|osisaf|nsidc``):
+    ``(inputs, covered, receipt)``. ``default`` tries :data:`woof.ingest.sea_ice_obs.DEFAULT_CHAIN` in order and
+    takes the first analysis that covers a cell; none (or no ocean cell poleward of
+    :data:`woof.ingest.sea_ice_obs.ICE_POSSIBLE_LATITUDE`) leaves ``inputs`` as they are, the prior start, with a
+    logged note and the receipt saying why.
 
     :func:`woof.ingest.sea_ice_obs.observed_sea_ice` on the ocean's cells (``latCell``/``lonCell``; each cell's
     width the regular hexagon's centre spacing of its ``areaCell``, ``sqrt(2 A / sqrt(3))``) at the ocean's
@@ -171,21 +211,44 @@ def observed_inputs(inputs, mesh: dict, start_time: str, source: str, *, observe
 
     import cupy as cp
 
+    from woof.ingest import sea_ice_obs as sio
+
     from . import seaice_start
-    if source not in OBSERVED_CHOICES[1:]:
-        raise ValueError(f"the observed sea-ice start is one of {', '.join(OBSERVED_CHOICES[1:])}, not {source!r}")
+    analyses = [c for c in OBSERVED_CHOICES if c not in NO_ANALYSIS]
+    if source not in analyses:
+        raise ValueError(f"the observed sea-ice start is one of {', '.join(analyses)}, not {source!r}")
     if observe is None:
-        from woof.ingest.sea_ice_obs import observed_sea_ice as observe
+        observe = sio.observed_sea_ice
     n = int(np.asarray(inputs.fraction).size)
     lat = np.degrees(cp.asnumpy(mesh["latCell"][:n]).astype(np.float64))
     lon = np.degrees(cp.asnumpy(mesh["lonCell"][:n]).astype(np.float64))
     lon = np.where(lon > 180.0, lon - 360.0, lon)
     width = np.sqrt(2.0 * cp.asnumpy(mesh["areaCell"][:n]).astype(np.float64) / np.sqrt(3.0))
     when = datetime.strptime(str(start_time).strip()[:19].replace("T", "_"), "%Y-%m-%d_%H:%M:%S")
-    obs = observe(when, lat, lon, cell_width_m=width, source=source, source_thickness_m=inputs.thickness.given)
-    fraction = np.asarray(obs.fraction, dtype=np.float64).reshape(-1)
-    covered = np.isfinite(fraction)
     before = np.asarray(inputs.fraction, dtype=np.float64).reshape(-1)
+    defaulted = source == "default"
+    iced_before = int((before >= inputs.min_area).sum())
+    prior = {"cells": n, "cells_covered": 0, "iced_cells_before": iced_before, "iced_cells_after": iced_before,
+             "by_default": True}
+    if defaulted and not (np.abs(lat) >= sio.ICE_POSSIBLE_LATITUDE).any():
+        return inputs, np.zeros(n, bool), {
+            "analysis": f"none (default): no ocean cell poleward of {sio.ICE_POSSIBLE_LATITUDE:g} degrees", **prior}
+    tried = []
+    for choice in (sio.DEFAULT_CHAIN if defaulted else (source,)):
+        obs = observe(when, lat, lon, cell_width_m=width, source=choice, source_thickness_m=inputs.thickness.given)
+        fraction = np.asarray(obs.fraction, dtype=np.float64).reshape(-1)
+        covered = np.isfinite(fraction)
+        if covered.any() or not defaulted:
+            break
+        tried.append({"analysis": choice, "observed": dict(obs.receipt)})
+    else:
+        print(f"note: sea ice: no {' or '.join(sio.DEFAULT_CHAIN)} analysis covers the coupled sea ice's start "
+              f"({when.isoformat()}); it starts from the atmosphere's xice, its thickness the atmosphere's icedepth "
+              f"where positive, else the hemisphere prior ({sio.NORTH_PRIOR_M:g} m north, {sio.SOUTH_PRIOR_M:g} m "
+              "south) (--mpas-ocean-sea-ice-obs prior silences this)", file=sys.stderr, flush=True)
+        return inputs, covered, {"analysis": "none (default): no analysis covers the start", "tried": tried,
+                                 "valid_time": when.isoformat(), **prior}
+    source = choice
     frac = np.where(covered, np.clip(np.nan_to_num(fraction, nan=0.0), 0.0, 1.0), before)
     thickness = seaice_start.ThicknessSource(
         given=np.asarray(obs.thickness_m, dtype=np.float64).reshape(-1),
@@ -193,9 +256,13 @@ def observed_inputs(inputs, mesh: dict, start_time: str, source: str, *, observe
         default_north=inputs.thickness.default_north, default_south=inputs.thickness.default_south)
     receipt = {"analysis": source, "valid_time": when.isoformat(), "cells": n,
                "cells_covered": int(covered.sum()),
-               "iced_cells_before": int((before >= inputs.min_area).sum()),
+               "iced_cells_before": iced_before,
                "iced_cells_after": int((frac >= inputs.min_area).sum()),
                "observed": dict(obs.receipt)}
+    if defaulted:
+        receipt["by_default"] = True
+        if tried:
+            receipt["fell_back_from"] = tried
     return dataclasses.replace(inputs, fraction=frac, thickness=thickness), covered, receipt
 
 
@@ -232,12 +299,26 @@ ICE_ALBEDOS = ("Si_avsdr", "Si_anidr", "Si_avsdf", "Si_anidf")
 ICE_SURFACE = (("icedepth", "Si_ithick"), ("snowsi", "Si_snowh"), ("albsi", None))
 #: the driver arrays the Noah sea ice only reads (bound to MPAS's own storage; never written back)
 _READ_ONLY = ("t3d", "qv3d", "p8w3d", "dz8w", "sr_input", "rainncv", "raincv")
+#: step B: the ice part's MPAS driver array, the ice's export it takes (E3SM's fluxes are positive down, MPAS's
+#: up: the array is minus the field), and the books' name
+ICE_FLUXES = (("hfx", "Faii_sen", "sen"), ("lh", "Faii_lat", "lat"), ("qfx", "Faii_evap", "evap"))
+#: the ice surface's longwave emissivity (Icepack's ``emissivity``, column_therm_v842.cu: the ice's Faii_lwup is
+#: ``-(emissivity sigma Si_t^4 + (1 - emissivity) lwdn)``), the ice part's ``emiss`` in the atmosphere
+ICE_EMISSIVITY = 0.95
+#: the books' bound on the ice-to-atmosphere exchange, relative to the absolute sum of what the ice sent: the
+#: atmosphere's float32 words round the flux and the fraction once each (2 * 2**-24), with margin
+ICE_TO_ATM_TOLERANCE = 2.0 ** -22
 
 
-def ice_surface(i2x, lists: dict, mapper, n_atmosphere: int) -> dict:
+def ice_surface(i2x, lists: dict, mapper, n_atmosphere: int, ifrac=None) -> dict:
     """The atmosphere's Noah sea-ice inputs from the ice's export (user decision D3(a)): float32 arrays on the
     atmosphere's cells, MPAS's defaults (``options_from_MPAS``: albsi 0.65, snowsi 0.001 m, icedepth 3 m) off the
-    coupled ocean; ``cells`` the coupled atmosphere cells and ``rest`` the others (both None: every cell coupled)."""
+    coupled ocean; ``cells`` the coupled atmosphere cells and ``rest`` the others (both None: every cell coupled).
+
+    Step B: ``has_ice`` (bool) the coupled cells where the export holds ice (``Si_ifrac > 0``), and there the ice
+    part's ``hfx``, ``lh``, ``qfx`` (float32, minus :data:`ICE_FLUXES`' fields) and ``tsk`` (``Si_t``); with
+    ``ifrac`` (the ocean cells' ``fractions_a`` ifrac, what the atmosphere's ``xice`` holds) ``sent_<q>`` (float64):
+    what the ice sends the atmosphere per second, ``ifrac * Faii_*`` (E3SM's merge term), for the books."""
     import cupy as cp
     from woof.hex.mpasphys.seaice_v842 import options_from_MPAS
     d = options_from_MPAS(1.0, config_frac_seaice=True)
@@ -255,6 +336,21 @@ def ice_surface(i2x, lists: dict, mapper, n_atmosphere: int) -> dict:
         full = cp.full(int(n_atmosphere), np.float32(defaults[key]), dtype=cp.float32)
         mapper.to_atmosphere(value, full)
         out[key] = full
+    has = cp.zeros(int(n_atmosphere), dtype=bool)
+    mapper.to_atmosphere(col("Si_ifrac") > 0.0, has)
+    out["has_ice"] = has
+    for key, name, _ in ICE_FLUXES:
+        full = cp.zeros(int(n_atmosphere), dtype=cp.float32)
+        mapper.to_atmosphere(-col(name), full)
+        out[key] = full
+    full = cp.zeros(int(n_atmosphere), dtype=cp.float32)
+    mapper.to_atmosphere(col("Si_t"), full)
+    out["tsk"] = full
+    if ifrac is not None:
+        for _, name, q in ICE_FLUXES:
+            full = cp.zeros(int(n_atmosphere), dtype=np.float64)
+            mapper.to_atmosphere(col(name) * ifrac, full)
+            out[f"sent_{q}"] = full
     out["cells"] = out["rest"] = None
     if not mapper.identity and int(np.asarray(mapper.ocean_cells).size) != int(n_atmosphere):
         # the coupled cells and the others, fixed by the mapper (no device read on the step path)
@@ -279,11 +375,52 @@ def _launch_on(work: dict, cells, options, launch) -> None:
             work[k][:, cells] = v
 
 
-def launch_seaice_slot(call, surface: dict):
+def new_ice_to_atmosphere(n_atmosphere: int) -> dict:
+    """The slot's accumulators for :func:`.x1_budgets.ice_to_atmosphere_books` (float64 on the atmosphere's
+    cells; zero)."""
+    import cupy as cp
+    acc = {f"{q}_{k}": cp.zeros(int(n_atmosphere), dtype=np.float64)
+           for _, _, q in ICE_FLUXES for k in ("applied", "sent", "sent_abs", "unseen")}
+    acc["seconds"] = 0.0
+    return acc
+
+
+def _ice_fluxes(work: dict, surface: dict, dt: float, books: dict | None) -> None:
+    """Step B in the slot, after the Noah sea ice and before ``seaice_to_MPAS``: the ice's fluxes, skin temperature
+    and emissivity as the ice part's where MPAS blends the cell as iced (``seaice_to_MPAS``'s test) and the ice
+    holds ice; with ``books``, what the ice part now carries (read back from the arrays the blend reads, times
+    the cell's ``xice`` and ``dt``), what the ice sent over the same cells and what it sent where MPAS sees open
+    water."""
+    import cupy as cp
+    if "has_ice" not in surface:
+        raise ValueError("the coupled sea ice's surface carries no fluxes for the atmosphere (ice_surface)")
+    x = work["xice"]
+    iced = (x >= np.float32(XICE_THRESHOLD)) & (x <= np.float32(1.0))
+    on = iced & surface["has_ice"]
+    for key, _, _ in ICE_FLUXES:
+        work[key][...] = cp.where(on, surface[key], work[key])
+    work["tsk"][...] = cp.where(on, surface["tsk"], work["tsk"])
+    work["emiss"][...] = cp.where(on, np.float32(ICE_EMISSIVITY), work["emiss"])
+    if books is None:
+        return
+    dt = float(dt)
+    xf = x.astype(np.float64)
+    for key, _, q in ICE_FLUXES:
+        sent = surface[f"sent_{q}"]
+        books[f"{q}_applied"] += cp.where(on, (xf * -work[key].astype(np.float64)) * dt, 0.0)
+        books[f"{q}_sent"] += cp.where(on, sent * dt, 0.0)
+        books[f"{q}_sent_abs"] += cp.where(on, cp.abs(sent) * dt, 0.0)
+        books[f"{q}_unseen"] += cp.where(on, 0.0, sent * dt)
+    books["seconds"] += dt
+
+
+def launch_seaice_slot(call, surface: dict, books: dict | None = None):
     """``seaice_v842.launch_slot`` (MPAS ``driver_seaice``) with the coupled sea ice's thickness, snow and albedo
     on the coupled cells (:func:`ice_surface`): MPAS's ``seaice_from_MPAS``, then the Noah sea ice on the coupled
     cells with MPAS's read-the-input options (thickness 1, snow depth 1, albedo 2) and the ice's values, on the
-    other cells with the run's own options, then ``seaice_to_MPAS``."""
+    other cells with the run's own options, then the ice's own fluxes, skin temperature and emissivity over the
+    ice (step B, :func:`_ice_fluxes`; ``books`` its accumulators, :func:`new_ice_to_atmosphere`), then
+    ``seaice_to_MPAS``."""
     import cupy as cp
     from dataclasses import replace
 
@@ -309,6 +446,7 @@ def launch_seaice_slot(call, surface: dict):
             _launch_on(work, cells, coupled, s.launch_seaice_noah)
         if int(rest.size):
             _launch_on(work, rest, options, s.launch_seaice_noah)
+    _ice_fluxes(work, surface, call.dt, books)
     state = p.get("seaice_module_state")
     if state is not None:
         # MPAS module_sf_noah_seaice.F:208-209: the last column the Noah sea ice ran, in the run's cell order
@@ -472,7 +610,8 @@ def expected_exchange(plan, *, a2x, i2x, xao, r2x, fractions, lists: dict, flux_
     return out
 
 
-__all__ = ["DIVERGENCES", "ICE_ALBEDOS", "ICE_EXPORT_ORDER", "ICE_SURFACE", "OBSERVED_CHOICES", "SEA_ICE", "SW_SPLIT",
-           "XICE_THRESHOLD", "build_inputs", "build_seaice", "expected_exchange", "export", "ice_restore",
-           "ice_snapshot", "ice_surface", "launch_seaice_slot", "observed_inputs", "override_increments",
-           "set_radiative_fractions", "step_fields"]
+__all__ = ["DIVERGENCES", "ICE_ALBEDOS", "ICE_EMISSIVITY", "ICE_EXPORT_ORDER", "ICE_FLUXES", "ICE_SURFACE",
+           "ICE_TO_ATM_TOLERANCE", "OBSERVED_CHOICES", "SEA_ICE", "SW_SPLIT", "XICE_THRESHOLD", "build_inputs",
+           "build_seaice", "expected_exchange", "export", "ice_restore", "ice_snapshot", "ice_surface",
+           "launch_seaice_slot", "new_ice_to_atmosphere", "observed_inputs",
+           "override_increments", "set_radiative_fractions", "step_fields"]

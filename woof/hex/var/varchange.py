@@ -81,6 +81,44 @@ SURFACE = frozenset({PS})
 #: MPAS-JEDI's hydrometeors (mpas_fields_mod mpas_hydrometeor_fields) present in an MPAS file
 HYDROMETEORS = ("qc", "qi", "qr", "qs", "qg", "qh", "nc", "ni", "nr", "ns", "ng", "nh")
 MODES = ("correct", "exact")
+#: a 4D (EnVar) increment or state is one dict over the time slots, keyed ``<name>@<slot>``
+SLOT_SEP = "@"
+
+
+def slot_key(name: str, k: int) -> str:
+    """The key of ``name`` in time slot ``k`` of a 4D dict."""
+    return f"{name}{SLOT_SEP}{int(k)}"
+
+
+def base_name(key: str) -> str:
+    """A key's name without its time slot (``air_temperature@1`` -> ``air_temperature``)."""
+    return key.split(SLOT_SEP, 1)[0]
+
+
+def is_surface(key: str) -> bool:
+    """Whether ``key`` (a name or a 4D key) is a surface field, ``(nCells,)``."""
+    return base_name(key) in SURFACE
+
+
+def slot_keys(names, n: int) -> tuple[str, ...]:
+    """The 4D keys of ``names`` over ``n`` slots, slot-major (OOPS's ``Increment4D`` order)."""
+    return tuple(slot_key(v, k) for k in range(int(n)) for v in names)
+
+
+def join_slots(parts) -> dict:
+    """Per-slot dicts -> one 4D dict."""
+    return {slot_key(name, k): v for k, part in enumerate(parts) for name, v in part.items()}
+
+
+def slot_of(d, k: int) -> dict:
+    """Slot ``k`` of a 4D dict, keyed by name."""
+    tail = f"{SLOT_SEP}{int(k)}"
+    return {key[:-len(tail)]: v for key, v in d.items() if key.endswith(tail) and SLOT_SEP not in key[:-len(tail)]}
+
+
+def split_slots(d, n: int) -> list[dict]:
+    """A 4D dict -> its ``n`` per-slot dicts."""
+    return [slot_of(d, k) for k in range(int(n))]
 
 
 class VarChangeRefusal(ValueError):
