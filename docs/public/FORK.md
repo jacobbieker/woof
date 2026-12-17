@@ -3211,7 +3211,11 @@ correlation by default since 2026-12-17, so its `stddev` is the error standard
 deviation. Before that, increments came out at about a tenth of it;
 `normalise: false` restores the old B. RDA's 240 km synoptic block is an
 opt-in. The door writes the analysis, each loop's increment
-and, optionally, an analysis bundle. On MPAS-JEDI's `3dvar_bumpcov` lane
+and, optionally, an analysis bundle. With `--iau-window S` the bundle also
+carries the increment, so `woof hex forecast --analysis` brings it in by IAU;
+an `mpasout` background then needs its init-form twin (`--iau-background`),
+which `woof.hex.var.initform` writes from the forecast's history frame and
+init. Zero observations give a zero increment. On MPAS-JEDI's `3dvar_bumpcov` lane
 (conventional and GNSS-RO, no UFO filters yet) it matches every J to 1e-15
 and the analysis to 2e-15.
 Section 11 plans geostationary imager

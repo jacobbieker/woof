@@ -1577,6 +1577,22 @@ no wheel). Without it, `NicasB` refuses and hex 3D-Var uses `RdaB`.
   in MPAS-JEDI's control form and `receipt.json` with every cost. `--bundle`
   also writes an analysis bundle: form `init` from an init-file background,
   `mpasout` otherwise (that bundle's copy takes `zgrid` from the geometry).
+- `--bundle DIR --iau-window S` (H5a) also writes the bundle's `increment.nc`
+  (analysis minus background, float64), so `woof hex forecast --analysis DIR`
+  starts from the background and admits the increment over S seconds of IAU
+  (`--iau on` is its default then). The bundle is init-form. An init-file
+  background is its own IAU background. An `mpasout` background needs
+  `--iau-background NC`, the same state in init form; the bundle's analysis is
+  then that file with each field the analysis changed rewritten
+  (`woof.hex.var.initform.init_form_analysis`). It refuses a file whose rho,
+  theta, qv, u or other shared fields are not the background's values.
+  `pressure_p` and the reconstructed winds have no init-form slot; the forecast
+  recomputes them. `woof.hex.var.initform.init_form_background` writes the
+  init-form state at forecast hour N from what the forecast already writes: its
+  history frame at N and its own init (`woof.hex.cycle.delayed_start` on one
+  mesh, plus qi, qs, qg and number concentrations where the init has slots).
+  Fields the history stream does not publish (tke, sst, sea ice) keep their
+  init-hour values, and the receipt lists them.
 
 No UFO filter runs yet: every observation with a value, an error and an H(x)
 enters Jo. The oracle lane is filter-free for the same reason.
@@ -1599,6 +1615,11 @@ spaces, without filters, with 2 outer loops of 10 iterations, in exact mode.
 
 In correct mode (the default) the same run differs only through H2a's corrected
 `SfcCorrected` (final J 7314.2993 against 7314.3007).
+
+H5a gates (`tests/test_hex_var_h5a.py`, synthetic mesh, CPU): with zero
+observations the analysis is the background byte for byte, and the bundle's
+increment is zero, through both an init-form and an `mpasout` background. The
+forecast half is IAU_GATE_PLACEHOLDER
 
 ## Not yet
 
