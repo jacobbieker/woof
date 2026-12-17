@@ -2689,7 +2689,7 @@ and ported to the device.
   `Fioo_frazil` and its latent heat `Fioo_q`, and the ice grows it a
   window later. The member books no frazil water or salt under BL99 (its
   frazil rows need mushy thermodynamics), so WOOF keeps the same two rows
-  beside the member's words (`woof_frazil`, `ice_frazil_mass`,
+  beside the member's words (`woofFrazil`, `ice_frazil_mass`,
   `ice_frazil_salt`). Mass and salt gate as before. Energy gates in the
   corrected mode with the unclosed energy counted; over the test's
   supercooled start (-2.4 C) the closed error is at most 1.4e-12 of the

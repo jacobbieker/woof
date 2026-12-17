@@ -136,7 +136,7 @@ def ice_books(report: dict) -> dict:
     them (``woof_frazil``, :attr:`~woof.hex.mpas_seaice.conservation_check_v842.ConservationCheck.woof_frazil`)
     the frazil's mass and salt are added to what came in (``ice_frazil_mass``, ``ice_frazil_salt``)."""
     out = {"ice_conservation": report}
-    frazil = report.get("woof_frazil") or {}
+    frazil = report.get("woofFrazil") or {}
     for q, (final, change, _net, error) in ICE_BOOK_WORDS.items():
         r = report[q]
         came_in, missing = r[change] + r[error], r[error]

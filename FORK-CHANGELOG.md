@@ -10,7 +10,7 @@ releases and is kept as upstream wrote it.
 - Coupled MPAS-Ocean frazil under the coupled sea ice (X3, opt-in: `config_use_frazil_ice_formation = .true.`
   with `--mpas-ocean-sea-ice mpas-seaice`; still refused without the coupled ice). The ocean's books carry the
   frazil's heat, water and salt; the ice grows what the export hands it (`Fioo_frazil`, `Fioo_q`). Under BL99,
-  where the member books no frazil, WOOF keeps the member's two frazil rows beside its words (`woof_frazil`).
+  where the member books no frazil, WOOF keeps the member's two frazil rows beside its words (`woofFrazil`).
   Energy is gated with the unclosed energy counted in the corrected mode and reported, not gated, in the exact
   mode. With the frazil on, `config_specific_heat_sea_water` defaults to E3SM's 3.996e3 (v8.4.2's Registry:
   3985) unless the namelist names it; only for coupled frazil with the sea ice. The books' unclosed energy

@@ -289,7 +289,7 @@ class ConservationCheck:
         #: WOOF-only (False: the member as v8.4.2 has it): where the member leaves its frazil rows out (BL99, or
         #: no config_update_ocean_fluxes) but the ice grows the ocean's frazil (the coupled ocean's
         #: Fioo_q), the same two rows (the frazil's water and salt) kept beside the member's words, in
-        #: :data:`WOOF_FRAZIL`, and reported as ``woof_frazil``; the member's own words are untouched
+        #: :data:`WOOF_FRAZIL`, and reported as ``woofFrazil``; the member's own words are untouched
         self.woof_frazil = bool(woof_frazil) and not member_frazil_rows(configs)
         self.values: dict = {"performConservationPrecompute": 1}
         for names in (*ACCUMULATED.values(), *RESULTS.values(), *((WOOF_ENERGY,) if self.woof_energy else ()),
@@ -380,7 +380,7 @@ class ConservationCheck:
             self.report["energy"].update({name: v[name] for name in WOOF_ENERGY})
         if self.woof_frazil:
             # the frazil's water (kg) and salt (kg) over the period, as the member's frazil rows would add them
-            self.report["woof_frazil"] = {q: float(f64(name) * dt) for q, name in zip(("mass", "salt"), WOOF_FRAZIL)}
+            self.report["woofFrazil"] = {q: float(f64(name) * dt) for q, name in zip(("mass", "salt"), WOOF_FRAZIL)}
         return self.report
 
     # ------------------------------------------------------------ restart
