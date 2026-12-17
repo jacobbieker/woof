@@ -3211,13 +3211,18 @@ correlation by default since 2026-12-17, so its `stddev` is the error standard
 deviation. Before that, increments came out at about a tenth of it;
 `normalise: false` restores the old B. RDA's 240 km synoptic block is an
 opt-in. The door writes the analysis, each loop's increment
-and, optionally, an analysis bundle. With `--iau-window S` the bundle also
+and, optionally, an analysis bundle. On MPAS-JEDI's `3dvar_bumpcov` lane
+(conventional and GNSS-RO) it matches every J to 1e-15
+and the analysis to 2e-15. UFO's QC filters (Background, Bounds,
+Difference, Domain and BlackList checks, PreQC, Perform Action and NCEP's
+GNSS-RO error, plus GFS's AMV checks) run on hex obs spaces when the YAML
+lists `obs filters`: with them MPAS-JEDI's QC flags and errors match word
+for word and the increments to 1e-10. Huber VarQC (`varqc`) is an opt-in.
+With `--iau-window S` the bundle also
 carries the increment, so `woof hex forecast --analysis` brings it in by IAU;
 an `mpasout` background then needs its init-form twin (`--iau-background`),
 which `woof.hex.var.initform` writes from the forecast's history frame and
-init. Zero observations give a zero increment. On MPAS-JEDI's `3dvar_bumpcov` lane
-(conventional and GNSS-RO, no UFO filters yet) it matches every J to 1e-15
-and the analysis to 2e-15.
+init. Zero observations give a zero increment.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

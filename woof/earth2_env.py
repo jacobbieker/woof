@@ -465,7 +465,9 @@ def ensure(extras=None, *, python: bool = True, tempest: bool = True, progress=N
     if not provision_supported():
         raise ValueError(f"the managed Earth2Studio environment is built from Linux recipes; on "
                          f"{sys.platform}/{platform.machine()} set {PYTHON_ENV} and put DetectNodes/"
-                         "StitchNodes on PATH instead")
+                         "StitchNodes on PATH instead"
+                         + ("; on macOS the HealDA environment is built by hand, see the Metal recipe in "
+                            "docs/public/EARTH2.md" if sys.platform == "darwin" else ""))
     wanted = _extras(table()["default_extras"] if extras is None else extras)
     base = root()
     with _lock(base):

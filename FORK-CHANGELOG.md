@@ -49,7 +49,7 @@ releases and is kept as upstream wrote it.
   5 dBZ, the NEXRAD clear-air rule for no echo). `woof rda coverage` lists the composites over an area. Stage-2
   weights w_composite and w_composite_clear are 0.20 (error inflated from 5 to about 11 dBZ for the composite's
   representativeness and its correlated slots; at 1.0 the term dominated J and worsened the conventional fit; pb gate:
-  upper-air wind and surface fits within 5% of the no-composite run, composite misfit still falling). The term stays opt-in.
+  upper-air wind and surface fits within 5.2% of the no-composite run (22.3k against 21.2k), composite misfit still falling). The term stays opt-in.
 - WOOF-RDA anywhere A9: the fast engine at the WSR-88Ds outside the lower 48. The site table adds the 16 Level II
   sites of Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa (NCEI HOMR positions; RKJK and RODN are
   intermittent in the bucket). The new fork recipe `fast_nexrad_2026-12-15.yaml` (region `nexrad`, spherical

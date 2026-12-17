@@ -1594,8 +1594,8 @@ no wheel). Without it, `NicasB` refuses and hex 3D-Var uses `RdaB`.
   Fields the history stream does not publish (tke, sst, sea ice) keep their
   init-hour values, and the receipt lists them.
 
-No UFO filter runs yet: every observation with a value, an error and an H(x)
-enters Jo. The oracle lane is filter-free for the same reason.
+Without `obs filters` no UFO filter runs: every observation with a value, an
+error and an H(x) enters Jo, as in this lane. With them, see H2c below.
 
 Gates (x1.2562, `tools/mpasjedi_oracle/dump_h3.sh`, `tests/test_hex_var_h3_bump.py`
 with `WOOF_ENABLE_BUMP=1`; `WOOF_MPASJEDI_H3_DATA` enables the parity tests;
@@ -1621,6 +1621,53 @@ observations the analysis is the background byte for byte, and the bundle's
 increment is zero, through both an init-form and an `mpasout` background. The
 forecast half is IAU_GATE_PLACEHOLDER
 
+### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
+
+`woof.hex.var.filters` ports the subset of UFO 1.13.0's filters that the
+conventional lanes and GFS's AMV setup use, in binary32 as UFO computes them.
+An obs space runs them only when its YAML entry lists `obs filters`; without
+them nothing changes.
+
+- Filters: `PreQC`, `Domain Check`, `BlackList`, `Bounds Check`,
+  `Difference Check`, `Background Check` (`threshold`, `absolute threshold`,
+  or a function absolute threshold), `Perform Action` and
+  `ROobserror` (`GnssroRefNCEP`'s NCEP error model). Actions are `reject`,
+  `inflate error` and `assign error`. `where` takes `minvalue`, `maxvalue`,
+  `is_in`, `is_not_in`, `is_defined` and `is_not_defined`, with `and`/`or`.
+  Any other filter, action or option is refused, not skipped.
+- AMV obs functions: `Velocity`, `WindDirAngleDiff`, `SatWindsLNVDCheck` and
+  `WindsSPDBCheck`; `Difference Check` also reads surface GeoVaLs (for GFS's
+  "pressure below the surface" check).
+- Stages follow OOPS and UFO: pre filters before GeoVaLs, prior filters on
+  GeoVaLs, post filters on H(x) (or `defer to post`). Filters run at each
+  nonlinear evaluation, and `apply at iterations` defaults to the first only.
+  QC flags and the effective error persist across outer loops, as OOPS's
+  `CostJo` keeps them. The QC manager's steps (missing values, failed H(x),
+  missing error) and UFO's flag numbers are kept. `receipt.json` counts each
+  space's flags.
+- `varqc: {huber: 1.5}` (the threshold delta, in obs-error units) on an obs space (woof's own, opt-in, not
+  in MPAS-JEDI): each outer loop reweights the error to
+  sigma sqrt(max(1, |z| / delta)), z = d / sigma, from that loop's departures, and the
+  nonlinear Jo reported is the Huber norm.
+
+Gates (x1.2562, `tools/mpasjedi_oracle/dump_h2c.sh`, `tests/test_hex_var_h2c.py`;
+`WOOF_MPASJEDI_H2C_DATA` and `WOOF_ENABLE_BUMP=1` enable the parity tests). The
+lane is H3's with the ctest filters restored on Radiosonde, GnssroRefNCEP and
+SfcCorrected, plus a Satwind space with GFS's AMV checks (bounds, speed,
+inflation above 400 hPa, pressure below the surface, direction difference,
+LNVD and the speed-dependent background check), 2 outer loops of 10
+iterations, in exact mode.
+
+| Check | Mac (host backend) | Gate |
+|---|---|---|
+| QC flags and effective errors, every obs space (EffectiveQC2/EffectiveError2) | equal | equal |
+| nobs per evaluation (Radiosonde 974/972/972, GNSS-RO 1, Sfc 47, Satwind 92) | equal | equal |
+| nonlinear Jo per obs space, every evaluation | 6.3e-16 relative | 1e-10 |
+| increment of each outer loop and the analysis | 6.1e-11 relative to its maximum | 1e-10 |
+
+The synthetic tests (filters one by one, the obs term's adjoint with filters,
+the Huber minimum, QC carried across loops) run without the oracle data.
+
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
@@ -1634,7 +1681,7 @@ forecast half is IAU_GATE_PLACEHOLDER
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.
-- Hex meshes: UFO QC filters, bias correction, radiances, 4D-Var and the hybrid
+- Hex meshes: UFO filters beyond H2c's subset, bias correction, radiances, 4D-Var and the hybrid
   (plan items H4 onwards); BUMP files written for several MPI tasks, NICAS's
   multivariate strategies, and vertical-balance interpolations other than BUMP's
   default nearest point.

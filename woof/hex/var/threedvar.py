@@ -149,6 +149,7 @@ class ThreeDVarResult:
     loops: list[OuterLoop] = field(default_factory=list)
     final: Evaluation | None = None
     state: dict[str, np.ndarray] | None = None
+    qc: list | None = None   # each obs space's final QC state (None without filters)
 
     def increments(self) -> list[dict[str, np.ndarray]]:
         return [lp.dx for lp in self.loops]
@@ -158,8 +159,10 @@ class HexThreeDVar:
     """Incremental 3D-Var on a hex (MPAS) mesh with a :class:`~woof.hex.var.bmatrix.HexB`.
 
     ``spaces`` are the obs spaces (:class:`~woof.hex.var.obs.ObsSpaceConfig`); ``mode`` is the
-    UFO/varchange mode (``exact`` for MPAS-JEDI word parity, ``correct`` by default).  No UFO
-    filter runs: every observation with a value, an error and an H(x) enters Jo.
+    UFO/varchange mode (``exact`` for MPAS-JEDI word parity, ``correct`` by default).  An obs
+    space's ``filters`` run at every nonlinear evaluation (outer loop k is UFO's iteration k, the
+    final evaluation iteration ``len(ninner)``) on QC flags and errors kept over the loops; without
+    filters every observation with a value, an error and an H(x) enters Jo.
     """
 
     def __init__(self, geom: HexVarGeometry, background: Mapping[str, np.ndarray], B: HexB,
@@ -176,10 +179,14 @@ class HexThreeDVar:
         n, nlev = geom.n_cells, geom.n_levels
         like = {v: np.zeros(n if v in vc.SURFACE else (n, nlev)) for v in self.variables}
         self.packer = Packer(like, self.variables)
+        self._qc: list | None = None
 
     # -----------------------------------------------------------------------------------------
-    def _obs(self, state: Mapping[str, np.ndarray]) -> tuple[HexObsTerm, np.ndarray, np.ndarray]:
-        term = HexObsTerm(self.geom, state, self.spaces, mode=self.mode, analysis_variables=self.variables)
+    def _obs(self, state: Mapping[str, np.ndarray], iteration: int = 0) -> tuple[HexObsTerm, np.ndarray, np.ndarray]:
+        # the obs spaces' QC states persist over the outer loops, as ``oops::Observer``'s do
+        term = HexObsTerm(self.geom, state, self.spaces, mode=self.mode, analysis_variables=self.variables,
+                          qc=self._qc, iteration=iteration)
+        self._qc = term.qc_states
         invvar = np.where(term.mask, 1.0 / (term.err * term.err), 0.0)
         ydep = np.where(term.mask, -term.d, 0.0)  # H(x) - y
         return term, invvar, ydep
@@ -191,11 +198,16 @@ class HexThreeDVar:
 
     def evaluate(self, state: Mapping[str, np.ndarray], *, first: bool = False,
                  term: tuple | None = None) -> Evaluation:
+        # Without ``term`` this runs the obs filters again as iteration 0 on the carried QC state, so
+        # an iteration-0 ``inflate error`` would compound: pass the term ``run`` built instead.
         t, invvar, ydep = term or self._obs(state)
         jo, nobs = {}, {}
         for s, a, b in zip(t.spaces, t.offsets[:-1], t.offsets[1:]):
-            g = ydep[a:b] * invvar[a:b]
-            jo[s.name] = 0.5 * float(np.dot(ydep[a:b], g))
+            if s.huber:
+                jo[s.name] = s.jo_nonlinear()
+            else:
+                g = ydep[a:b] * invvar[a:b]
+                jo[s.name] = 0.5 * float(np.dot(ydep[a:b], g))
             nobs[s.name] = int(t.mask[a:b].sum())
         jb = 0.0 if first else self._jb_nonlinear(state)
         return Evaluation(jo, nobs, jb, jb + sum(jo.values()))
@@ -207,6 +219,7 @@ class HexThreeDVar:
         pk = self.packer
         res = ThreeDVarResult()
         state = dict(self.xb)
+        self._qc = None
         grad_jb = np.zeros(pk.size)
         cost_j0jb = 0.0
         dxh_prev: list[np.ndarray] = []
@@ -215,7 +228,7 @@ class HexThreeDVar:
             return pk.pack(self.B.multiply(pk.unpack(v)))
 
         for k, n_in in enumerate(ninner):
-            obs = self._obs(state)
+            obs = self._obs(state, k)
             term, invvar, ydep = obs
             ev = self.evaluate(state, first=(k == 0), term=obs)
             grad_fg = ydep * invvar
@@ -225,7 +238,9 @@ class HexThreeDVar:
                 return pk.pack(term.ad(term.tl(pk.unpack(v)) * invvar))
 
             tol = tolerance[k] if np.ndim(tolerance) else tolerance
-            jojc = sum(ev.jo.values())
+            # the quadratic model's Jo at dx = 0 (with Huber VarQC, the reweighted one)
+            jojc = sum(ev.jo.values()) if not any(s.huber for s in term.spaces) else \
+                0.5 * float(np.dot(ydep, ydep * invvar))
             r = minimise_drpcg(B, HtRinvH, rhs, grad_jb, cost_j0jb, jojc, maxiter=int(n_in), tolerance=float(tol))
             if log is not None:
                 log(f"outer loop {k + 1}: J = {ev.j!r} (Jb = {ev.jb!r}, Jo = {jojc!r}); quadratic J "
@@ -238,8 +253,9 @@ class HexThreeDVar:
             dx = pk.unpack(r.dx)
             res.loops.append(OuterLoop(ev, cost_j0jb, r, dx))
             state = add_increment_state(self.geom, state, dx, mode=self.mode)
-        res.final = self.evaluate(state)
+        res.final = self.evaluate(state, term=self._obs(state, len(ninner)))
         res.state = state
+        res.qc = self._qc
         if log is not None:
             f = res.final
             log(f"final: J = {f.j!r} (Jb = {f.jb!r}, Jo = {sum(f.jo.values())!r})")
