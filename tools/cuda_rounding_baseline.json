@@ -2222,6 +2222,14 @@
     "status": "unresolved"
    },
    {
+    "call_sha256": "d2172f4ff8fa9ea312e9e48e3f1191d8c7bd0acf154be240c5b44d826881c925",
+    "constructor": "RawModule",
+    "factory": "_module",
+    "factory_sha256": "0a3ab03019558ad7eb5fd5cfe1696d3efda3db5e7ffd131d8f044b908cfcbcf0",
+    "file": "woof/chem_tuvx_device.py",
+    "status": "unresolved"
+   },
+   {
     "call_sha256": "d21cda0b60989da7670ce7003cff2b22ac3bf3b58d9c51c643221bc299baa4eb",
     "constructor": "RawModule",
     "factory": "_kernel",
@@ -3274,6 +3282,10 @@
    {
     "file": "woof/backend/translate/vendor_libm64.cuh",
     "sha256": "9e242aef552725e1481d4130864d6d6516c15de0dfc97cbf4ae13e34487aa3c4"
+   },
+   {
+    "file": "woof/chem_tuvx_device.cu",
+    "sha256": "0c8d603f77f41326fac513368150eabdffe3a0a95fe0714c78c4c88ce6394145"
    },
    {
     "file": "woof/core/kernels/acm2pbl.cu",
@@ -5952,6 +5964,10 @@
    {
     "file": "woof/chem_micm.py",
     "sha256": "b8f3ddafaf9a82273289a4f78fa0a8a9fabfd080e3ee3b758a598b5731db68bf"
+   },
+   {
+    "file": "woof/chem_tuvx_device.py",
+    "sha256": "30deb54bca8a8368e646991367fb642b40f789d760b4655b152e140b1345e051"
    },
    {
     "file": "woof/compiler_metadata.py",

@@ -179,6 +179,8 @@ woof = [
     "timeline/*.json",
     "hydro/*.cu",
     "da/var/kernels/*.cu",
+    # woof.chem_tuvx_device's kernels
+    "chem_tuvx_device.cu",
     "hydro/*.cuh",
     "hydro/PET-LICENSE",
     "hydro/PET-TERMS.md",

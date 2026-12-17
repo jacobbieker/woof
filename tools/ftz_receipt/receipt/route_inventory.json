@@ -9,11 +9,11 @@
     "cupy.ReductionKernel",
     "cupy.cuda.compiler.compile_using_nvrtc"
   ],
-  "site_count": 990,
+  "site_count": 991,
   "site_count_by_kind": {
     "cupy.ElementwiseKernel": 63,
     "cupy.RawKernel": 168,
-    "cupy.RawModule": 478,
+    "cupy.RawModule": 479,
     "cupy.ReductionKernel": 24,
     "cupy.cuda.compiler.compile_using_nvrtc": 257
   },
@@ -27,7 +27,7 @@
     "package": {
       "cupy.ElementwiseKernel": 50,
       "cupy.RawKernel": 57,
-      "cupy.RawModule": 228,
+      "cupy.RawModule": 229,
       "cupy.ReductionKernel": 11,
       "cupy.cuda.compiler.compile_using_nvrtc": 176
     },
@@ -9467,6 +9467,22 @@
       "text": "kernel = _KERNELS[source] = cp.RawKernel(source, \"micm_ros3\", options=(\"--fmad=false\",))"
     },
     {
+      "file": "woof/chem_tuvx_device.py",
+      "line": 141,
+      "column": 13,
+      "surface": "package",
+      "constructor": "cp.RawModule",
+      "constructor_kind": "cupy.RawModule",
+      "enclosing": "_module",
+      "takes_caller_options": true,
+      "options_argument_present": true,
+      "options_expression": "MODULE_OPTIONS",
+      "options": null,
+      "options_element_expressions": null,
+      "options_are_literal": false,
+      "text": "module = cp.RawModule(code=source, options=MODULE_OPTIONS)"
+    },
+    {
       "file": "woof/core/acoustic_fusion.py",
       "line": 405,
       "column": 13,
@@ -14222,7 +14238,7 @@
     },
     {
       "file": "woof/hex/drivers/run_cuda_v841_forecast.py",
-      "line": 3068,
+      "line": 3073,
       "column": 26,
       "surface": "package",
       "constructor": "cp.ElementwiseKernel",
@@ -14238,7 +14254,7 @@
     },
     {
       "file": "woof/hex/drivers/run_cuda_v841_forecast.py",
-      "line": 3082,
+      "line": 3087,
       "column": 21,
       "surface": "package",
       "constructor": "cp.ReductionKernel",
@@ -14318,7 +14334,7 @@
     },
     {
       "file": "woof/hex/iau_v842.py",
-      "line": 469,
+      "line": 482,
       "column": 25,
       "surface": "package",
       "constructor": "compiler.compile_using_nvrtc",
@@ -14334,7 +14350,7 @@
     },
     {
       "file": "woof/hex/iau_v842.py",
-      "line": 643,
+      "line": 656,
       "column": 25,
       "surface": "package",
       "constructor": "compiler.compile_using_nvrtc",
@@ -15186,7 +15202,7 @@
     },
     {
       "file": "woof/hex/mpas_ocean_e3sm/split_step.py",
-      "line": 165,
+      "line": 192,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
@@ -15314,7 +15330,7 @@
     },
     {
       "file": "woof/hex/mpas_seaice/conservation_check_v842.py",
-      "line": 104,
+      "line": 114,
       "column": 15,
       "surface": "package",
       "constructor": "compile_using_nvrtc",
