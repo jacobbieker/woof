@@ -185,6 +185,35 @@ class NicasB:
         return gmresr_inverse(self, dx)
 
 
+class MpasStaticB:
+    """MPAS-JEDI's ``covariance model: MPASstatic`` (``mpas_covariance_interface.F90``
+    ``c_mpas_b_mult``/``c_mpas_b_inv_mult``): B multiplies each variable named in
+    ``var_scaling`` by its magnitude (a variance) and leaves the others as they are, so B is the
+    identity without ``var_scaling`` (the ``3dfgat``/``4dfgat`` ctests).  MPAS-JEDI's B^-1 is a
+    copy whatever the scaling (a quirk: then B^-1 B is not the identity); ``mode="exact"`` keeps
+    that, ``correct`` (default) divides by the magnitudes."""
+
+    def __init__(self, variables: Sequence[str] = vc.ANALYSIS_VARIABLES, var_scaling: Mapping[str, float] | None = None,
+                 *, mode: str = "correct") -> None:
+        vc._mode(mode)
+        self.variables = tuple(variables)
+        self.scaling = {str(k): float(v) for k, v in (var_scaling or {}).items()}
+        bad = [k for k, v in self.scaling.items() if not np.isfinite(v) or v <= 0.0]
+        if bad:
+            raise BRefusal(f"MPASstatic var_scaling: {bad} need a positive magnitude")
+        self.mode = mode
+
+    def multiply(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+        return {n: np.asarray(dx[n], dtype=np.float64) * self.scaling[n] if n in self.scaling
+                else np.array(dx[n], dtype=np.float64) for n in self.variables}
+
+    def inverse_multiply(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+        if self.mode == "exact":
+            return {n: np.array(dx[n], dtype=np.float64) for n in self.variables}
+        return {n: np.asarray(dx[n], dtype=np.float64) / self.scaling[n] if n in self.scaling
+                else np.array(dx[n], dtype=np.float64) for n in self.variables}
+
+
 class RdaB:
     """WOOF-RDA's ``MultiScaleMpasB`` as a :class:`HexB`: B = Sigma S S Sigma per variable, S
     applied on the GPU in float32 on each ``(nCells, nVertLevels)`` field (surface fields as one

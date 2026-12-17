@@ -3218,6 +3218,10 @@ Difference, Domain and BlackList checks, PreQC, Perform Action and NCEP's
 GNSS-RO error, plus GFS's AMV checks) run on hex obs spaces when the YAML
 lists `obs filters`: with them MPAS-JEDI's QC flags and errors match word
 for word and the increments to 1e-10. Huber VarQC (`varqc`) is an opt-in.
+MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
+compare each observation with the background trajectory at its own time; on
+MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the
+increments to 2e-14.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

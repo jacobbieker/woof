@@ -184,12 +184,20 @@ class HexThreeDVar:
     # -----------------------------------------------------------------------------------------
     def _obs(self, state: Mapping[str, np.ndarray], iteration: int = 0) -> tuple[HexObsTerm, np.ndarray, np.ndarray]:
         # the obs spaces' QC states persist over the outer loops, as ``oops::Observer``'s do
-        term = HexObsTerm(self.geom, state, self.spaces, mode=self.mode, analysis_variables=self.variables,
-                          qc=self._qc, iteration=iteration)
+        term = HexObsTerm(self.geom, self._about(state, iteration), self.spaces, mode=self.mode,
+                          analysis_variables=self.variables, qc=self._qc, iteration=iteration)
         self._qc = term.qc_states
         invvar = np.where(term.mask, 1.0 / (term.err * term.err), 0.0)
         ydep = np.where(term.mask, -term.d, 0.0)  # H(x) - y
         return term, invvar, ydep
+
+    def _about(self, state: Mapping[str, np.ndarray], iteration: int):
+        """What outer loop ``iteration``'s obs term is built about: the state (FGAT: a trajectory)."""
+
+        return state
+
+    def _add_increment(self, state: Mapping[str, np.ndarray], dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
+        return add_increment_state(self.geom, state, dx, mode=self.mode)
 
     def _jb_nonlinear(self, state: Mapping[str, np.ndarray]) -> float:
         dx_fg = {v: state[v] - self.xb[v] for v in self.variables}
@@ -252,7 +260,7 @@ class HexThreeDVar:
             dxh_prev.append(r.dxh)
             dx = pk.unpack(r.dx)
             res.loops.append(OuterLoop(ev, cost_j0jb, r, dx))
-            state = add_increment_state(self.geom, state, dx, mode=self.mode)
+            state = self._add_increment(state, dx)
         res.final = self.evaluate(state, term=self._obs(state, len(ninner)))
         res.state = state
         res.qc = self._qc

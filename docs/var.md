@@ -1647,6 +1647,56 @@ iterations, in exact mode.
 The synthetic tests (filters one by one, the obs term's adjoint with filters,
 the Huber minimum, QC carried across loops) run without the oracle data.
 
+### Hex FGAT: 3D-FGAT and 4DFGAT (H6, opt-in, Python API)
+
+`woof.hex.var.fgat` ports MPAS-JEDI's two FGAT cost functions from OOPS 1.13.0
+(`CostFctFGAT`, and `CostFct4DVar` with the identity linear model). Each
+observation is compared with the background trajectory at its own time: the
+trajectory holds a state every model step `tstep` from the window start to its
+end, and an observation goes to the slot whose sub-window
+(t_k - tstep/2, t_k + tstep/2], clipped to the window (begin, end], holds it.
+`read_obs_space` now keeps each location's time (`ObsSpace.times`).
+
+- **3D-FGAT** (`HexFGAT(..., kind="3dfgat")`): the increment lives at the
+  window midpoint, which must be a slot. The first outer loop's linear GetValues
+  is taken about the midpoint state; later loops, and the final evaluation, are
+  3D-Var at the midpoint, as in OOPS.
+- **4DFGAT** (`kind="4dfgat"`): the increment lives at the window start and
+  the identity model carries it to every slot; each slot's linear GetValues is
+  taken about that slot's state. Every later loop needs a new trajectory from
+  the updated start state: `runner(state, k)` returns it (MPAS-JEDI runs MPAS
+  here). Without a runner, each slot's background has the increments added by
+  `add_incr` (woof's own choice; the first loop is the same either way).
+- `MpasStaticB(var_scaling=...)` is MPAS-JEDI's `MPASstatic` B: the identity,
+  scaled per variable. In exact mode its inverse is a copy, as in MPAS-JEDI.
+
+```python
+from woof.hex.var.fgat import HexFGAT, Slots
+slots = Slots.make("2018-04-14T21:00:00Z", "2018-04-15T03:00:00Z", 2700)
+var = HexFGAT(geom, trajectory, B, spaces, slots=slots, kind="3dfgat", mode="exact")
+```
+
+3D-Var is unchanged; the CLI door (`woof hex var`) does not take FGAT yet.
+
+Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
+`tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;
+`WOOF_MPASJEDI_H6_DATA` enables the parity tests, no BUMP needed). The dump
+reads each model state MPAS-JEDI's forecast makes through an `LD_PRELOAD` shim
+that only copies it, and checks that the run's test channel is the same without
+the shim. Exact mode, on the Mac's host backend:
+
+| Check | 3D-FGAT | 4DFGAT | Gate |
+|---|---|---|---|
+| Jo per obs space, Jb and nobs, every evaluation | below gate | below gate | 1e-10 relative |
+| QC flags (EffectiveQC, last loop) | equal | equal | equal |
+| increment of each outer loop | 2e-14 | 2e-14 | 1e-10 relative to its maximum |
+| analysis fields | below gate (most 1e-15) | below gate (p for pressure; see below) | 1e-10 |
+
+MPAS-JEDI's 4DFGAT analysis file is the start state of its final forecast,
+after MPAS has diagnosed `pressure_base` again (2e-7 away from the background's).
+Its `pressure_p` therefore differs from `add_incr`'s by 3e-6, so the 4DFGAT
+check compares pressure through p against that forecast's first state.
+
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
@@ -1660,7 +1710,8 @@ the Huber minimum, QC carried across loops) run without the oracle data.
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.
-- Hex meshes: UFO filters beyond H2c's subset, bias correction, radiances, 4D-Var and the hybrid
+- Hex meshes: UFO filters beyond H2c's subset, bias correction, radiances, FGAT in `woof hex var`,
+  4D-Var with a linear model, and the hybrid
   (plan items H4 onwards); BUMP files written for several MPI tasks, NICAS's
   multivariate strategies, and vertical-balance interpolations other than BUMP's
   default nearest point.
