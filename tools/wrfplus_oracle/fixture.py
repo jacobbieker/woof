@@ -2222,13 +2222,15 @@ def lbc_final(exe: str, runner: list[str], seed: int = 20261201) -> dict:
 #: diffusion: the diff_opt 1 / km_opt 4 coefficients (diffusion.F90).
 #: WRFPLUS's ``specified`` is one flag for every side; a periodic x with
 #: specified y sides is WRF's channel (periodic_x plus specified).
-#: a_cal_deform_and_div sizes its y tapes (Tmpv400-403) from
+#: Stock a_cal_deform_and_div sizes its y tapes (Tmpv400-403) from
 #: max(jds+1, jts), so on a periodic y axis (j_start = jts) it writes past
-#: them and the driver crashes: the periodic-y cases are TL only.
+#: them and the driver crashes.  The oracle build applies
+#: tools/wrfplus_oracle/wrfplus-deform-tape.patch (tapes from jts), so the
+#: periodic-y case is graded for the AD too.
 #: (A bounded x with a periodic y is not a WRF configuration: specified
 #: bounds y in cal_deform_and_div unless periodic_x.)
 DIFF_CASES = {
-    "df_periodic": dict(op="df", tl_only=1),
+    "df_periodic": dict(op="df"),
     "df_spec": dict(op="df", boundary_x=1, boundary_y=1),
     "df_spec_y": dict(op="df", boundary_y=1),
     "df_small": dict(op="df", nz=4, ny=6, nx=5, boundary_x=1, boundary_y=1),
@@ -3308,6 +3310,9 @@ def main(argv=None) -> int:
     ap.add_argument("--runner", default="")
     ap.add_argument("--wrfplus-digest", default="",
                     help="sha256 of the WRFPLUS source archive the driver links")
+    ap.add_argument("--wrfplus-patch", type=Path,
+                    default=ROOT / "tools/wrfplus_oracle/wrfplus-deform-tape.patch",
+                    help="the patch the WRFPLUS tree was built with (provenance)")
     ap.add_argument("--wrfplus-version", default="4.7.1",
                     help="the WRFPLUS release the driver links (provenance)")
     ap.add_argument("--out", type=Path, required=True)
@@ -3319,7 +3324,8 @@ def main(argv=None) -> int:
     driver = ROOT / "tools/wrfplus_oracle" / f"{stem}.F90"
     data["provenance"] = np.array(
         f"WRFPLUS {args.wrfplus_version} (configure wrfplus 17, real*8, -O0 -ffp-contract=off); "
-        f"source sha256 {args.wrfplus_digest}; driver sha256 "
+        f"source sha256 {args.wrfplus_digest} + wrfplus-deform-tape.patch sha256 "
+        f"{hashlib.sha256(args.wrfplus_patch.read_bytes()).hexdigest()}; driver sha256 "
         f"{hashlib.sha256(driver.read_bytes()).hexdigest()}")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(args.out, **data)

@@ -1,0 +1,20 @@
+--- a/wrftladj/module_diffusion_em_ad.F	2026-12-17 03:39:05.020569823 +0000
++++ b/wrftladj/module_diffusion_em_ad.F	2026-12-17 03:39:05.023903203 +0000
+@@ -91,13 +91,13 @@
+    :min(kte,kde-1)) :: Tmpv302
+    REAL,DIMENSION(its:ite,kts:min(kte,kde-1)) :: Tmpv303
+    REAL,DIMENSION(its:max0(ite,min(ite,ide),min(ite,ide-1)),min0(kts,kts+1) &
+-   :min(kte,kde-1),max(jds+1,jts):max0(min(jde-1,jte),min(jte,jde))) :: Tmpv400
++   :min(kte,kde-1),jts:max0(min(jde-1,jte),min(jte,jde))) :: Tmpv400
+    REAL,DIMENSION(its:max0(ite,min(ite,ide),min(ite,ide-1)),min0(kts,kts+1) &
+-   :min(kte,kde-1),max(jds+1,jts):max0(min(jde-1,jte),min(jte,jde))) :: Tmpv401
++   :min(kte,kde-1),jts:max0(min(jde-1,jte),min(jte,jde))) :: Tmpv401
+    REAL,DIMENSION(its:max0(ite,min(ite,ide),min(ite,ide-1)),min0(kts,kts+1) &
+-   :min(kte,kde-1),max(jds+1,jts):max0(min(jde-1,jte),min(jte,jde))) :: Tmpv402
++   :min(kte,kde-1),jts:max0(min(jde-1,jte),min(jte,jde))) :: Tmpv402
+    REAL,DIMENSION(its:max0(min(ite,ide),min(ite,ide-1)),kts+1:min(kte,kde-1) &
+-   ,max(jds+1,jts):min(jte,jde)) :: Tmpv403
++   ,jts:min(jte,jde)) :: Tmpv403
+ 
+ 
+ !PART II: CALCULATIONS OF B. S. TRAJECTORY

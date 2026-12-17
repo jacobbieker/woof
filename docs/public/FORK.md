@@ -2977,7 +2977,10 @@ xkmh/xkhh with the 10 * mlen
 cap. Their binary32 base reproduces woof's strict `wrf_smag_deform` and
 `wrf_diff_opt1_km4` word for word, and they match WRFPLUS to about
 4e-16, except at the top level of a periodic seam, where WRF keeps a
-cold-zero slope and woof the true one. The rows that use them
+cold-zero slope and woof the true one. WRFPLUS's `a_cal_deform_and_div`
+overruns its y tapes on a periodic y axis, so the oracle build carries a
+small patch (`tools/wrfplus_oracle/wrfplus-deform-tape.patch`, tapes from
+`jts`) and the fully periodic case is graded for the AD too. The rows that use them
 (`hd_tl/hd_ad`: WRF `horizontal_diffusion` for u, v, w and scalars,
 `horizontal_diffusion_3dmp` for theta) reproduce woof's strict
 `wrf_diff_opt1_horizontal` and match WRFPLUS to about 1e-16.

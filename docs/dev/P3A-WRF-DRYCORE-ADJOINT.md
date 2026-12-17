@@ -991,8 +991,12 @@ Each step is one small PR, taken to merged before the next widens.
        top seam, so the fixture grades every deformation word.
        `a_cal_deform_and_div` sizes its y tapes (Tmpv400-403) from
        max(jds+1, jts) but fills them from j_start = jts on a periodic y
-       axis, so it overruns them there: the fully periodic case is TL
-       only.
+       axis, so stock WRFPLUS overruns them there. The oracle build
+       applies `tools/wrfplus_oracle/wrfplus-deform-tape.patch` (the
+       four tape declarations start at jts; the fixture's provenance
+       records its sha256), so the fully periodic case is graded for the
+       AD too (u, v, ph' adjoints and the three deformation words, at the
+       same 1e-12 as the other cases); the TL words are unchanged.
    - 9b. The rows (`woof.grad.wrfplus.diffusion.hd_tl/_ad`), bound into
      the step by 9c: `G_/A_HORIZONTAL_DIFFUSION` ('u', 'v', 'w' and a scalar
      row, which 9d binds for moisture) and
