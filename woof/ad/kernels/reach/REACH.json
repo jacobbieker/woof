@@ -12497,17 +12497,17 @@
      "verdict": "CORRECT",
      "G1_words": 0,
      "G1_max_relative": 0.0,
-     "G2_float64": 0.0,
-     "G2_float32": 3.8673689881011425e-08,
+     "G2_float64": 3.2297108644617255e-16,
+     "G2_float32": 1.2562937165129588e-07,
      "G3": "first-order",
      "G4": true,
      "grid": [
-      1,
+      2,
       1,
       1
      ],
      "block": [
-      1,
+      16,
       1,
       1
      ],
@@ -12544,17 +12544,17 @@
      "verdict": "CORRECT",
      "G1_words": 0,
      "G1_max_relative": 0.0,
-     "G2_float64": 0.0,
+     "G2_float64": 3.2297109972380215e-16,
      "G2_float32": null,
      "G3": "first-order",
      "G4": true,
      "grid": [
-      1,
+      2,
       1,
       1
      ],
      "block": [
-      1,
+      16,
       1,
       1
      ],
@@ -12591,21 +12591,21 @@
      "verdict": "CORRECT",
      "G1_words": 0,
      "G1_max_relative": 0.0,
-     "G2_float64": 0.0,
+     "G2_float64": 1.4330674099313432e-15,
      "G2_float32": null,
      "G3": "first-order",
      "G4": true,
      "grid": [
-      1,
+      2,
       1,
       1
      ],
      "block": [
-      1,
+      16,
       1,
       1
      ],
-     "tape_peak_nodes": 10
+     "tape_peak_nodes": 22
     },
     "static_sm_100": {
      "verdict": "COMPILES",
