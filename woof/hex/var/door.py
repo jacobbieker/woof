@@ -187,6 +187,9 @@ def build_covariance(cfg: Mapping[str, Any], base: Path, geom, variables, mode: 
         return bm.RdaB(_path(base, cfg.get("init"), "covariance: init"), variables, stddev=stddev,
                        normalise=cfg.get("normalise"), synoptic=cfg.get("synoptic"), **options)
     if kind == "mpas static":
+        stray = sorted(set(cfg) - {"kind", "var scaling"})
+        if stray:
+            raise VarConfigRefusal(f"covariance: kind mpas static takes only var scaling, not {stray}")
         scaling = cfg.get("var scaling") or {}
         if not isinstance(scaling, Mapping):
             raise VarConfigRefusal("covariance: var scaling is a mapping of variable to magnitude")

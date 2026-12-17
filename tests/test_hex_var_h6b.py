@@ -76,6 +76,42 @@ def _plain(cfg: Path, root: Path) -> Path:
     return out
 
 
+@pytest.mark.parametrize("cost, anchor", [("3dfgat", 4), ("4dfgat", 0)])
+def test_the_anchor_slot_is_the_background(tmp_path, case, monkeypatch, cost, anchor):
+    """Slot files in time order (distinguishable states); the analysis background defaults to the
+    window midpoint (3dfgat) or start (4dfgat) slot, and the trajectory keeps the file order."""
+
+    import shutil
+
+    from netCDF4 import Dataset
+
+    from woof.hex.var import fgat
+
+    files = []
+    for k in range(9):
+        f = tmp_path / f"slot{k}.nc"
+        shutil.copyfile(case["init_with_pressure"], f)
+        with Dataset(f, "r+") as ds:
+            ds["theta"][:] = np.asarray(ds["theta"][:]) * (1.0 + 0.01 * k)
+        files.append(f)
+    cfg = _config(tmp_path, case, _ioda(tmp_path, case, 86400 + 1200), background=False, cost=cost)
+    cfg.write_text(cfg.read_text().replace("slot backgrounds: [", "slot backgrounds: [" + ", ".join(map(str, files)) + "] #["),
+                   encoding="utf-8")
+    seen = {}
+
+    class Spy(fgat.HexFGAT):
+        def __init__(self, geom, trajectory, B, spaces, **kw):
+            seen["theta"] = [float(np.asarray(t["theta"]).mean()) for t in trajectory]
+            seen["background"] = float(np.asarray(kw["background"][vc.TH]).mean())
+            seen["kind"] = kw["kind"]
+            raise fgat.FgatRefusal("spy")
+
+    monkeypatch.setattr(fgat, "HexFGAT", Spy)
+    assert _main(str(cfg), "--out", str(tmp_path / "out")) == 2
+    assert seen["kind"] == cost and seen["theta"] == sorted(seen["theta"]) and len(set(seen["theta"])) == 9
+    assert seen["background"] == seen["theta"][anchor]
+
+
 @pytest.mark.parametrize("cost", ["3dfgat", "4dfgat"])
 def test_a_constant_trajectory_is_the_3dvar_run(tmp_path, case, cost):
     ioda = _ioda(tmp_path, case, 86400 + 1200)
@@ -129,6 +165,7 @@ def test_refusals(tmp_path, case, capsys):
     refuses(edit("tstep: 2700", "tstep: 7200", "f.yaml"), "midpoint")            # 3dfgat: no slot at the midpoint
     refuses(edit("air_temperature: 2.0", "air_temperature: -1.0", "g.yaml"), "magnitude")
     refuses(edit("air_temperature: 2.0", "not_a_variable: 1.0", "h.yaml"), "not analysis variables")
+    refuses(edit("var scaling:", "var_scaling:", "i.yaml"), "takes only var scaling")
     plain = _plain(base, tmp_path)
     stray = tmp_path / "stray.yaml"
     stray.write_text(plain.read_text() + "tstep: 2700\n", encoding="utf-8")
