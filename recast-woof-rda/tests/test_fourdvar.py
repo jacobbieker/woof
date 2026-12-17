@@ -309,6 +309,7 @@ def test_lbfgs_solver_segment_steps_uses_segmented_replay_and_matches():
     fake_inner_obs = types.ModuleType("woof_rda.engines.fourdvar.inner_physics_control_and_obs")
     fake_inner_obs.eval_all7_inner_physics_extra_obs = _fake_eval_ext
 
+    real_limits = sys.modules.pop("woof_rda.engines.fourdvar.step_limits", None)
     sys.modules.pop("woof_rda.engines.fourdvar.lbfgs_solver", None)
     out = {}
     with mock.patch.dict(sys.modules, {
@@ -326,6 +327,9 @@ def test_lbfgs_solver_segment_steps_uses_segmented_replay_and_matches():
             )
             out[seg] = (m.calls, np.asarray(v_opt).copy(), summary["iters_completed"])
     sys.modules.pop("woof_rda.engines.fourdvar.lbfgs_solver", None)
+    sys.modules.pop("woof_rda.engines.fourdvar.step_limits", None)
+    if real_limits is not None:
+        sys.modules["woof_rda.engines.fourdvar.step_limits"] = real_limits
 
     calls0, v0, it0 = out[0]
     calls3, v3, it3 = out[3]
