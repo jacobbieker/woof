@@ -335,6 +335,10 @@ BASELINE_PINNED: dict[str, str] = {
     # (tests/test_hex_obstacle_heat.py: every face's word equals the probe's,
     # the air gains what the surfaces give); the WRF-route kernels unchanged.
     "obstacle_heat": "277cd39b1fedafd6ae9765b4db27c41151c644c8abd2bd3dbc95ca19b7c5eb0c",
+    # The opt-in blowing-snow sublimation (blowing_snow = "dery-yau", woof's
+    # own, written from Dery & Yau 2001/2002): a new unit, against the float64
+    # paper formulas (tests/test_blowing_snow.py); off, never loaded.
+    "blowing_snow": "44f8f8a1feda09b4f7da74ff78156e802fd376af58c3425a5265b491c2691e30",
     # e677dccb6: active table edits multiply binary64 values on the GPU,
     # round once to REAL, and reject non-positive crop roughness.
     "physics_params":
