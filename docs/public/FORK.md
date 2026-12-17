@@ -90,7 +90,7 @@ specifics here.
 ## Sync notes
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.5 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.6 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -105,12 +105,12 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0 to 1.2.5 syncs:
+Notes on the 1.2.0 to 1.2.6 syncs:
 
-- Upstream 1.2.5 changes only WOOF-RDA (`recast-woof-rda`). `recast-woof`
+- Upstream 1.2.5 and 1.2.6 change only WOOF-RDA (`recast-woof-rda`). `recast-woof`
   and `recast-woof-data` change only their version, and the engines and
   forecasts are unchanged (gpuwm 3.0.14, gpuwm-hex 0.7.6). The fork takes
-  1.2.5's RDA defaults as shipped (user decision 2026-12-17), so every
+  the 1.2.5 and 1.2.6 RDA defaults as shipped (user decision 2026-12-17), so every
   `4dvar` and `fast` analysis, the fork's area, global, composite-radar
   and radio-occultation recipes included, changes from 1.2.4's:
   - corrected gradients;
@@ -121,9 +121,13 @@ Notes on the 1.2.0 to 1.2.5 syncs:
   - the global driver's transport limiter differentiated
     (`--freeze-fct-limiter-ad` holds it);
   - `WOOF_RDA_RELEASE_LOCAL_MEMORY=1`;
-  - observation times off a model step refused.
+  - observation times off a model step refused;
+  - (1.2.6) the transport limiter's bounds held along the trajectory in the
+    reverse (`WOOF_RDA_HOLD_FCT_BOUNDS=0` or `hold_fct_bounds_ad: false`
+    differentiates them as 1.2.5 did);
+  - (1.2.6) the global driver rejects a trial step that breaks the model.
 
-  Fork deltas layered on 1.2.5:
+  Fork deltas layered on top:
   - `WOOF_DETERMINISTIC=1` also orders 1.2.5's new observation-operator
     scatter-adds; the default stays atomic.
   - 1.2.5's mesh-sized card budget (`woof_rda.vram_need`) replaces the
@@ -175,7 +179,7 @@ Notes on the 1.2.0 to 1.2.5 syncs:
   forecast legs take `woof rda run --physics-mode correct|exact` (default
   `correct`) and record the mode, the hrrrv5 corrections applied and
   upstream's set in the cycle receipt (`physics_mode`). `exact` is the
-  forecast upstream RDA 1.2.4 and 1.2.5 ran (its door default, correct mode with
+  forecast upstream RDA 1.2.4 to 1.2.6 ran (its door default, correct mode with
   RC1 and TP4-TP7), not the hex door's `--physics-mode exact`; it is
   refused by name if the fork's route ever applies a different set. On
   today's tree the two modes run the same forecast. A recipe names its

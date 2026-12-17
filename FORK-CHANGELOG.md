@@ -7,8 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- Carries upstream WOOF 1.2.5 (recast-woof-data 1.2.5; engines unchanged:
-  gpuwm 3.0.14, gpuwm-hex 0.7.6). Only WOOF-RDA changes upstream. DEFAULT
+- Carries upstream WOOF 1.2.6 (1.2.5 and 1.2.6 merged on 1.2.4; recast-woof-data
+  1.2.6; engines unchanged: gpuwm 3.0.14, gpuwm-hex 0.7.6). Only WOOF-RDA changes
+  upstream. DEFAULT
   RESULT CHANGE for every WOOF-RDA `4dvar` and `fast` analysis, fork recipes
   included, taken as upstream ships it (user decision 2026-12-17):
   - corrected gradients;
@@ -18,10 +19,13 @@ releases and is kept as upstream wrote it.
     in the analysis;
   - the global driver's transport limiter differentiated;
   - `WOOF_RDA_RELEASE_LOCAL_MEMORY=1`;
-  - observation times off a model step refused.
+  - observation times off a model step refused;
+  - (1.2.6) the limiter's bounds held in the reverse (`WOOF_RDA_HOLD_FCT_BOUNDS=0`
+    restores 1.2.5's behaviour);
+  - (1.2.6) the global driver rejects a trial step that breaks the model.
 
   Fork deltas kept on top:
-  - `WOOF_DETERMINISTIC=1` orders 1.2.5's new scatter-adds.
+  - `WOOF_DETERMINISTIC=1` orders 1.2.5's new scatter-adds (1.2.6 adds none).
   - 1.2.5's `vram_need` budget replaces the fork's (#1311), including for a
     direct `--phase da`.
   - A recipe that names its surface source, or MTG LI lightning, reads one
