@@ -83,6 +83,31 @@ def test_llxy_array_is_llxys_words():
         _same(y, [w[1] for w in want])
 
 
+def test_ffdduv_array_is_ffdduvs_words():
+    rng = np.random.default_rng(7)
+    for proj, _lat, lon in _projections():
+        # wind directions in whole degrees and in tenths (repeats), speeds, and 0/360
+        dirn = np.concatenate([rng.integers(0, 361, N // 2).astype(float), rng.uniform(0, 360, N // 2).round(1)])
+        dirn[:3] = (0.0, 360.0, 180.0)
+        speed = rng.uniform(0.0, 40.0, N).round(1)
+        u, v = proj.ffdduv_array(speed, dirn, lon)
+        want = [proj.ffdduv(float(s), float(d), float(o)) for s, d, o in zip(speed, dirn, lon)]
+        _same(u, [w[0] for w in want])
+        _same(v, [w[1] for w in want])
+
+
+def test_the_readers_memo_is_the_librarys_words():
+    from woof.da.var.obs_wrfda import _Memo, _libm
+
+    lib = _libm("correctly-rounded")
+    memo = _Memo(lib)
+    for x in (0.3, -0.0, 0.0, 1.7, 0.3, 273.15 - 300.0):
+        for name in ("sin", "cos", "exp", "tan"):
+            assert np.float64(getattr(memo, name)(x)).view(np.uint64) == np.float64(getattr(lib, name)(x)).view(np.uint64)
+        assert memo.sin_cos(x) == (lib.sin(x), lib.cos(x))
+    assert memo.pow_(2.5, 0.7) == lib.pow_(2.5, 0.7) and memo.pow_(2.5, -0.7) == lib.pow_(2.5, -0.7)
+
+
 def test_locate_is_the_per_point_llxy():
     from woof.da.var.radiance import locate
 

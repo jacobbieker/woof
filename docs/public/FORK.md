@@ -3054,7 +3054,10 @@ numerics. It also reads OBSPROC's `obs_gts` ASCII the way WRFDA does:
 time window, domain check, wind rotation, `q` from `rh`, and the
 per-type error rules. On the tutorial case it keeps the same
 8,913 of the file's 9,061 reports as WRFDA, in the same order, with the
-same grid indices and errors. `VarCost` and `minimise_cg` add the cost
+same grid indices and errors. Reading the tutorial's `ob.ascii` takes about
+0.6 s (it took about 5 s): each repeated argument to the correctly rounded
+`sin`, `cos`, `exp` and `pow` is evaluated once, and the wind rotation and
+the domain check run over arrays, with the same words. `VarCost` and `minimise_cg` add the cost
 function, its gradient and WRFDA's conjugate-gradient minimiser in
 WRFDA's operation order, printing WRFDA's iteration log.
 It computes WRFDA's innovations, background
