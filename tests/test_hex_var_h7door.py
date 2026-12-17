@@ -449,7 +449,7 @@ def test_cli_rda_hybrid_on_the_h7_data(tmp_path):
 
     receipt = json.loads((tmp_path / "out" / "receipt.json").read_text())
     geom, var, res = _api_run(data / "x1.2562.invariant.nc", data / f"mpasout.{SLOT_DATES[1]}.nc", B, obs[:1], (3,))
-    # the GPU hybrid builds its ensemble factor with run-to-run differences near 1e-7 (two API runs differ too),
+    # the GPU hybrid builds its ensemble factor with run-to-run differences near 1e-7 (seen CLI vs API on pb),
     # so this lane is a tolerance gate; the oracle lanes above are the word gates
     assert receipt["final"]["j"] == pytest.approx(res.final.j, rel=1e-6)
     assert receipt["loops"][0]["quadratic_j"] == pytest.approx([float(c) for c in res.loops[0].solve.cost], rel=1e-6)
