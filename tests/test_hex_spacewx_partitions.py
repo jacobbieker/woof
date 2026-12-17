@@ -231,7 +231,7 @@ def test_no_launch_mode_refuses_the_rows_any_longer():
     root = Path(drivers.__file__).parent
     for name in ("samehost_rank_group_v841.py", "fullstep_lts_forecast_v841.py", "samehost_forecast_v841.py"):
         source = (root / name).read_text()
-        assert "refuse_unwired" not in source.replace("wrf_hydro", ""), name
+        assert "refuse_spacewx" not in source and "spacewx_history import refuse_unwired" not in source, name
     lts = (root / "fullstep_lts_forecast_v841.py").read_text()
     assert lts.count("spacewx_history.owned_fields(") == 2 and lts.count("spacewx_history.gathered_fields(") == 2
     assert 'group.call("spacewx_take"' in (root / "samehost_forecast_v841.py").read_text()
