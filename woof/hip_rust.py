@@ -21,7 +21,11 @@ def driver():
     nvidia=os.environ.get('WOOF_BACKEND')=='hip-nvidia'
     compiler=os.environ.get('HIPCC_NVIDIA',hipcc) if nvidia else hipcc
     source=Path(__file__).with_name('hip_driver.cpp')
-    cuda=Path(os.environ.get('WOOF_HIP_NVIDIA_CUDA_PATH',os.environ.get('CUDA_PATH','/usr/local/cuda')))
+    # The toolkit of the nvcc woof.cuda_toolkit finds (as compiler_runtime_identity binds), unless
+    # WOOF_HIP_NVIDIA_CUDA_PATH names one; /usr/local/cuda is still named when none is found.
+    from woof.cuda_toolkit import toolkit_root
+    override=os.environ.get('WOOF_HIP_NVIDIA_CUDA_PATH')
+    cuda=Path(override) if override else ((toolkit_root() if nvidia else None) or Path('/usr/local/cuda'))
     identity=dict(source=hashlib.sha256(source.read_bytes()).hexdigest(),compiler=banner,
                   dependencies=compiler_dependencies(hipcc),nvidia=nvidia,
                   nvidia_compiler=nvidia_banner(compiler) if nvidia else None,

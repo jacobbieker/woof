@@ -10,6 +10,7 @@ specifics here.
 - [Backends and build](#backends-and-build)
   - [An Apple-silicon backend (MLX/Metal)](#an-apple-silicon-backend-mlxmetal)
   - [A host (CPU) backend](#a-host-cpu-backend)
+  - [One CUDA toolkit lookup](#one-cuda-toolkit-lookup)
   - [Free-threaded Pixi environments](#free-threaded-pixi-environments)
   - [Performance work](#performance-work)
   - [Continuous integration and releases](#continuous-integration-and-releases)
@@ -525,6 +526,18 @@ any CPU. Each `.cu` unit is compiled by the host C++ compiler, and
 `import cupy` resolves to a CuPy-compatible layer over NumPy. It is never
 selected by default. Design and measurements:
 [docs/dev/host-backend.md](../dev/host-backend.md).
+
+### One CUDA toolkit lookup
+
+Every route that runs `nvcc` or links against the toolkit's libraries
+finds it through `woof.cuda_toolkit`: `PATH`, then `$CUDA_HOME/bin`,
+`$CUDA_PATH/bin`, `/usr/local/cuda/bin` and `/opt/cuda/bin`, with an
+error that lists every place it tried. This covers the samf analytical
+adjoint, the MYNN 4.7.1/4.8.0 builds, the surge device build, the HIP
+compiler identity and the HIP-on-NVIDIA Rust driver build (`hip_rust`).
+So the driver links the same toolkit the identity names. `CUDA_PATH` no
+longer outranks an nvcc on `PATH` there.
+`WOOF_HIP_NVIDIA_CUDA_PATH` still pins the driver's toolkit.
 
 ### Free-threaded Pixi environments
 
