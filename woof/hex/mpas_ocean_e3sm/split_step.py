@@ -4,7 +4,9 @@
 default ``'split_explicit_ab2'`` (AB2 on the baroclinic momentum, the
 thickness recomputed from the mean of the new and current thicknesses), or
 ``'split_implicit'`` (the barotropic SSH solved implicitly by E3SM's s-step
-CG or BiCGStab with the Jacobi preconditioner or none; partition-match mode's
+CG or BiCGStab with the RAS, block-Jacobi or Jacobi preconditioner or none
+(RAS and block-Jacobi: Reference LAPACK's packed Cholesky inverse, DPPTRF
+and DPPTRI, applied by DSPMV, each in its serial order); partition-match mode's
 Knuth double-double reductions; every reduction one thread's sum in the
 oracle's serial order); :func:`split_init` is their init. Word-exact in exact
 mode against the E3SM oracle (``tools/e3sm_ocean_oracle``, ``tests/test_e3sm_ocean_oracle.py``). Where E3SM's step differs from
@@ -80,8 +82,7 @@ NOT_COMPILED = {
 }
 #: integrators the lane is built for
 INTEGRATORS = ("split_explicit", "split_explicit_ab2", "split_implicit")
-#: config_btr_si_preconditioner values E3SM takes ('ras' and 'block_jacobi'
-#: are plan item E4c below E3SM's 1200-cell switch to Jacobi)
+#: config_btr_si_preconditioner values E3SM takes
 SI_PRECONDITIONERS = ("ras", "block_jacobi", "jacobi", "none")
 #: ocn_time_integrator_si_preconditioner's switch from 'ras'/'block_jacobi'
 #: to Jacobi and 'scg' above this many cells per rank, in the CPU (LAPACK)
@@ -272,19 +273,12 @@ def _cold_split(*, pools: dict, configs: dict, n_cells: int, n_edges: int) -> No
 def _si_preconditioner(configs: dict, owned: int) -> tuple[str, str]:
     """``ocn_time_integrator_si_preconditioner``'s choice on one rank (where
     ``mean_num_cells`` is the owned cells): (preconditioner, algorithm).
-    Partition match forces Jacobi and 'scg'; 'ras' and 'block_jacobi' above
-    :data:`SI_RAS_CELL_LIMIT` cells fall back to the same, and otherwise are
-    plan item E4c (refused)."""
+    Partition match forces Jacobi and 'scg'; so do 'ras' and 'block_jacobi'
+    above :data:`SI_RAS_CELL_LIMIT` cells."""
     pre = str(configs.get("config_btr_si_preconditioner", "ras")).strip()
     if bool(configs.get("config_btr_si_partition_match_mode", False)) or \
             (pre in ("ras", "block_jacobi") and owned > SI_RAS_CELL_LIMIT):
         return "jacobi", "scg"
-    if pre in ("ras", "block_jacobi"):
-        raise ConfigurationRefusal(knob="config_btr_si_preconditioner", value=pre,
-                                   reason="the RAS and block-Jacobi preconditioners (LAPACK's packed Cholesky "
-                                   f"inverse) are plan item E4c; E3SM's LAPACK build takes Jacobi above "
-                                   f"{SI_RAS_CELL_LIMIT} cells per rank",
-                                   declaration="config_btr_si_preconditioner = 'jacobi' or 'none'")
     return pre, "sbicg"
 
 
@@ -294,10 +288,13 @@ def _si_init(*, dt: float, pools: dict, configs: dict) -> None:
     and the tolerances, ``zTop`` and the new SSH (whose minimum below -10 m
     linearizes the solver about the bottom depth alone), the large-iteration
     count and time step, the solver's constants (glibc's pow, on the device)
-    and the preconditioner. Partition match forces Jacobi and 'scg'; 'ras' and
-    'block_jacobi' on more than 1200 cells fall back to the same, and below
-    that are plan item E4c (refused). The solver's state is kept in
-    ``pools["_si"]``."""
+    and the preconditioner. Partition match forces Jacobi and 'scg'; so do
+    'ras' and 'block_jacobi' on more than 1200 cells, and below that they
+    are the packed inverse of the operator on ``nCellsHalo(2)`` cells
+    ('ras') or the owned cells ('block_jacobi'): DPPTRF and DPPTRI on one
+    GPU thread, whose ``info`` E3SM's LAPACK build does not read (a pivot
+    that is not positive leaves the factor as LAPACK does, and the step goes
+    on with it). The solver's state is kept in ``pools["_si"]``."""
     import cupy as cp
     m, st, d = pools["mesh"], pools["state"], pools["diagnostics"]
     i32, real = np.int32, np.float64
@@ -322,13 +319,24 @@ def _si_init(*, dt: float, pools: dict, configs: dict) -> None:
     for name in SI_VECTORS:  # E3SM's persistent work vectors (the stream's when it carries them)
         if d.get(f"SIvec_{name}") is None:
             d[f"SIvec_{name}"] = cp.zeros(int(m["nCells"]) + 1, dtype=real)
-    prec = None
-    if pre == "jacobi":
+    prec, packed, n_prec = None, None, owned
+    if pre in ("ras", "block_jacobi"):
+        n_prec = _halo(m["nCellsArray"], 2) if pre == "ras" else owned
+        n_packed = n_prec * (n_prec + 1) // 2
+        packed, info = cp.zeros(n_packed, dtype=real), cp.zeros(2, dtype=i32)
+        _launch("ocn_si_prec_ras_build_e3sm", n_prec, (
+            packed, m["bottomDepth"], m["dvEdge"], m["dcEdge"], m["areaCell"], m["nEdgesOnCell"], m["edgesOnCell"],
+            m["edgeSignOnCell"], m["cellsOnEdge"], i32(n_prec), i32(m["edgesOnCell"].shape[1]), gravity, real(dt)))
+        _launch("ocn_si_negate_e3sm", n_packed, (packed, i32(n_packed)))
+        _launch("ocn_si_dpptrf_e3sm", 1, (packed, i32(n_prec), info[:1]))
+        _launch("ocn_si_dpptri_e3sm", 1, (packed, i32(n_prec), info[1:]))
+        _launch("ocn_si_negate_e3sm", n_packed, (packed, i32(n_packed)))
+    elif pre == "jacobi":
         prec = cp.zeros(owned + 1, dtype=real)
         _launch("ocn_si_prec_jacobi_e3sm", owned, (
             prec, m["bottomDepth"], m["dvEdge"], m["dcEdge"], m["areaCell"], m["nEdgesOnCell"], m["edgesOnCell"],
             m["edgeSignOnCell"], m["cellsOnEdge"], i32(owned), i32(m["edgesOnCell"].shape[1]), gravity, real(dt)))
-    pools["_si"] = {"dt": float(dt), "algorithm": algorithm, "prec": prec, "knuth": match, "n_prec": owned, "n_owned": owned,
+    pools["_si"] = {"dt": float(dt), "algorithm": algorithm, "prec": prec, "packed": packed, "knuth": match, "n_prec": n_prec, "n_owned": owned,
                     "n_large": n_large, "dt_si": dt_si, "ismf": ismf, "alpha1": alpha1, "alpha2": alpha2,
                     "r1dts": r1dts, "r1dt": r1dt, "r1g": r1g, "tol_outer": tol_outer, "tol_inner": tol_inner,
                     "max_iter": int(mean_num_cells * 5), "area_mean": area_mean,
@@ -730,6 +738,9 @@ def _si_barotropic_stage(*, step: int, mesh: dict, state: dict, diagnostics: dic
                  m["dcEdge"], m["dvEdge"], m["areaCell"])
 
     def precond(out, inp) -> None:
+        if si["packed"] is not None:
+            _launch("ocn_si_precond_ras_e3sm", n_prec, (out, inp, si["packed"], i32(n_prec)))
+            return
         _launch("ocn_si_precond_e3sm", n_prec, (out, inp, si["prec"] if jacobi else inp, i32(n_prec),
                                                 i32(jacobi)))
 

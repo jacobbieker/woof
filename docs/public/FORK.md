@@ -2505,9 +2505,14 @@ friends). So far:
   It is held with the Jacobi preconditioner and with none, on a restart, on
   a cold start, and over three iterations of two large iterations each.
   Every solver sum is one GPU thread's sum in the oracle's serial order.
-  The 'ras' and 'block_jacobi' preconditioners (plan E4c) are refused by
-  name at or below 1200 cells per rank. Above that, E3SM's LAPACK build
-  switches to Jacobi and 'scg', and so does the lane.
+  E3SM's default preconditioner, 'ras', and 'block_jacobi' (plan E4c) are
+  word-exact too, the first under BiCGStab on a restart and the second on
+  a cold start. Each is the packed inverse of the barotropic operator, made
+  by Reference LAPACK's DPPTRF and DPPTRI on one GPU thread and applied by
+  DSPMV with one thread per row, in Reference LAPACK's order; the oracle
+  links Reference-LAPACK 3.12.0's routines verbatim. Above 1200 cells per
+  rank, E3SM's LAPACK build switches to Jacobi and 'scg', and so does the
+  lane.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
