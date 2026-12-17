@@ -3677,8 +3677,8 @@ at -25 C = 10:1, 50:1 cap) that a verified table can replace in one place.
 Pressure-level ML members: the Bourgouin and Ramer operators take a column
 built by `ptype::column_from_pressure_levels` (T, q, height on levels plus 2 m
 and surface pressure), so a member with those fields supports them; no member
-carries lowest-level hydrometeors, so `hydrometeor` and `dominant` are not
-available there, and the Cobb ratio needs vertical velocity on levels. The
+carries lowest-level hydrometeors, so the default `hydrometeor` and
+`dominant` are not available there (a member needs `bourgouin` or `ramer`), and the Cobb ratio needs vertical velocity on levels. The
 reader and writer for Earth-2 member stores are not wired yet.
 
 ### Per-level interval-mean wind (opt-in, non-WRF)
