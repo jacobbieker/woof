@@ -2203,6 +2203,18 @@ friends). So far:
   QU240 with ETOPO 2022 the Mediterranean stays joined, passages sit at
   their sills, rx0 <= 0.2, and an unstratified lake at rest stays at rest
   for 24 steps (`tests/test_mpas_ocean_geography.py`);
+- MPAS-Ocean scale-aware settings per mesh (plan S2a, opt-in; nothing
+  default changes): `woof hex ocean preset NAME` prints E3SM v3.2.0's own
+  per-mesh row (28 meshes, from `namelist_defaults_mpaso.xml` at the
+  pinned commit: time steps, del2/del4, mesh scaling, GM/Redi closures and
+  tapers, land-ice fluxes) as a v8.4.2 namelist (`--lane v842`, options
+  v8.4.2 lacks are dropped and named) or as E3SM-lane options
+  (`--lane e3sm`); `--fit MESH` gives WOOF's settings for any mesh: mesh
+  scaling on, del4 at the finest cells 1.5e10 (dx_min/10 km)^3 m^4/s
+  (E3SM's RRS and QU rows lie on it to 4 %; the EC rows sit lower) and
+  the CFL report's steps. Limit: the E3SM lane still refuses mesh scaling
+  without `config_hmix_use_ref_cell_width` (the mesh-density form), which
+  most of the E3SM rows set (S2b ports it);
 - MPAS-Ocean moving high-resolution region, the remap (plan M1a,
   woof-original, opt-in; nothing default changes): an ocean member's
   columns (`bottomDepth`, `maxLevelCell`, resting partial bottom cells)
@@ -2549,9 +2561,14 @@ friends). So far:
   It is held with the Jacobi preconditioner and with none, on a restart, on
   a cold start, and over three iterations of two large iterations each.
   Every solver sum is one GPU thread's sum in the oracle's serial order.
-  The 'ras' and 'block_jacobi' preconditioners (plan E4c) are refused by
-  name at or below 1200 cells per rank. Above that, E3SM's LAPACK build
-  switches to Jacobi and 'scg', and so does the lane.
+  E3SM's default preconditioner, 'ras', and 'block_jacobi' (plan E4c) are
+  word-exact too, the first under BiCGStab on a restart and the second on
+  a cold start. Each is the packed inverse of the barotropic operator, made
+  by Reference LAPACK's DPPTRF and DPPTRI on one GPU thread and applied by
+  DSPMV with one thread per row, in Reference LAPACK's order; the oracle
+  links Reference-LAPACK 3.12.0's routines verbatim. Above 1200 cells per
+  rank, E3SM's LAPACK build switches to Jacobi and 'scg', and so does the
+  lane.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
@@ -3341,7 +3358,8 @@ sources are CeCILL-C. WOOF-RDA's B is normalised to a unit-diagonal
 correlation by default since 2026-12-17, so its `stddev` is the error standard
 deviation. Before that, increments came out at about a tenth of it;
 `normalise: false` restores the old B. RDA's 240 km synoptic block is an
-opt-in. The door writes the analysis, each loop's increment
+opt-in. `cost type: 3dfgat|4dfgat` (opt-in, with `tstep`, `slot backgrounds` and
+MPAS-JEDI's `MPASstatic` B) runs hex FGAT from the same door. The door writes the analysis, each loop's increment
 and, optionally, an analysis bundle. On MPAS-JEDI's `3dvar_bumpcov` lane
 (conventional and GNSS-RO) it matches every J to 1e-15
 and the analysis to 2e-15. UFO's QC filters (Background, Bounds,
@@ -3359,6 +3377,9 @@ on the leg's JEDI background, bundle, next leg. It has two routes: MPAS's DA-cyc
 restart from the run's own checkpoints, and cold-start legs that bring the increment
 in by IAU. With zero observations the restart route continues the free forecast
 word for word.
+`woof hex var-osse` draws seeded synthetic sondes, aircraft and surface reports
+from a hex nature run (random locations, no site data) and scores cycled and free
+runs against them (O-B, O-A and the error against the nature run).
 MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
 compare each observation with the background trajectory at its own time; on
 MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the

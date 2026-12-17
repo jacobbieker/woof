@@ -40,11 +40,14 @@
   mode (Jacobi, s-step CG, Knuth double-double reductions), and with no
   preconditioner on a cold start with the barotropic filter and one
   iteration (two large iterations), and over three iterations of two large
-  iterations each;
+  iterations each; with E3SM's default 'ras' preconditioner (plan E4c,
+  Reference LAPACK's packed Cholesky inverse applied by DSPMV) under
+  BiCGStab on a restart and 'block_jacobi' on a cold start;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -196,9 +199,10 @@ E2B_CASES = [row[0] for row in oo.CASES if "_redi_" in row[0]]
 E2A_CASES = [row[0] for row in oo.CASES
              if row[0].startswith(("e3sm_gm_", "e3sm_submeso")) and row[0] not in E2B_CASES]
 E4A_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_ab2_")]
-E4B_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_si_")]
+E4C_CASES = [row[0] for row in oo.CASES if row[0].startswith(("e3sm_si_ras", "e3sm_si_block_jacobi"))]
+E4B_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_si_") and row[0] not in E4C_CASES]
 E1_CASES = [row[0] for row in oo.CASES[1:]
-            if row[0] not in E2A_CASES + E2B_CASES + E2C_CASES + E4A_CASES + E4B_CASES]
+            if row[0] not in E2A_CASES + E2B_CASES + E2C_CASES + E4A_CASES + E4B_CASES + E4C_CASES]
 
 
 def _case(name: str) -> dict:
@@ -445,11 +449,6 @@ def test_e4b_refusals(reference):
                              "config_btr_si_preconditioner": "ilu"})
     with pytest.raises(ConfigurationRefusal, match="config_n_btr_si_large_iter"):
         split_step.check_config({**config, "config_n_ts_iter": 2, "config_n_btr_si_large_iter": 0})
-    # 'ras' and 'block_jacobi' on 1200 cells or fewer are plan E4c
-    case = _case("e3sm_si_jacobi_sbicg")
-    for pre in ("ras", "block_jacobi"):
-        with pytest.raises(ConfigurationRefusal, match="E4c"):
-            split_step.run_case(dict(case, config={**case["config"], "config_btr_si_preconditioner": pre}))
     # partition match takes Jacobi whatever the preconditioner asked for
     match = _case("e3sm_si_partition_match")
     out = split_step.run_case(dict(match, config={**match["config"], "config_btr_si_preconditioner": "ras"}))
@@ -462,6 +461,29 @@ def test_e4b_refusals(reference):
     with pytest.raises(TypeError, match="dt"):
         split_step.split_init(pools={"mesh": {"nCells": 1, "nEdges": 1, "nVertLevels": 1}, "state": {}},
                               configs=config)
+
+
+@pytest.mark.parametrize("name", E4C_CASES)
+def test_each_e4c_case_is_word_exact_in_exact_mode(reference, name):
+    """Plan E4c: split_implicit with 'ras' or 'block_jacobi' (Reference LAPACK's
+    DPPTRF, DPPTRI and DSPMV), every field the oracle writes back, word for word."""
+    out = split_step.run_case(_case(name))
+    assert not _mismatches(out, reference[name])
+
+
+def test_e4c_cases_exercise_their_options(reference):
+    assert len(E4C_CASES) == 2
+    # the packed inverse is not the Jacobi diagonal: the same restart under sbicg moves
+    ras, jacobi = reference["e3sm_si_ras_sbicg"], reference["e3sm_si_jacobi_sbicg"]
+    for key in ("state/normalVelocity@2", "state/ssh@2", "diagnostics/SIvec_rh0"):
+        assert oo.word_mismatches(ras[key], jacobi[key]), key
+    # the block-Jacobi case is not the RAS restart (a cold start of one outer iteration)
+    block = reference["e3sm_si_block_jacobi_cold"]
+    assert oo.word_mismatches(block["state/ssh@2"], ras["state/ssh@2"])
+    # on one rank nCellsHalo(2) is the owned cells: RAS and block Jacobi are one matrix
+    case = _case("e3sm_si_ras_sbicg")
+    as_block = split_step.run_case(dict(case, config={**case["config"], "config_btr_si_preconditioner": "block_jacobi"}))
+    assert not _mismatches(as_block, ras)
 
 
 def test_redi_options_refused_by_name():
@@ -621,6 +643,16 @@ def test_the_gate_sees_a_changed_word(reference):
      "const rk lagArea = lagged ? M(M(r1dts, sshLag[c]), areaCell[c]) : curArea;",
      "const rk lagArea = lagged ? M(r1dts, M(sshLag[c], areaCell[c])) : curArea;",
      "state/normalVelocity@2", "e3sm_si_none_cold_filter"),
+    # E4c: DPPTRF's substitution multiplying by the pivot's reciprocal; DSPMV's TEMP2 summed
+    # from the far end
+    ("woof.hex.mpas_ocean_e3sm.split_step",
+     "temp = D(temp, ap[kk + j - 2]);",
+     "temp = M(temp, D(1.0, ap[kk + j - 2]));",
+     "state/sshSubcycle@2", "e3sm_si_ras_sbicg"),
+    ("woof.hex.mpas_ocean_e3sm.split_step",
+     "for (int k = 1; k <= I - 1; ++k) temp2 = A(temp2, M(ap[kk + k - 1], in[k - 1]));",
+     "for (int k = I - 1; k >= 1; --k) temp2 = A(temp2, M(ap[kk + k - 1], in[k - 1]));",
+     "state/sshSubcycle@2", "e3sm_si_ras_sbicg"),
     # E2b: Redi's term-2 gradient as slope*(dT/dZ) rather than Fortran's (slope*dT)/dZ
     ("woof.hex.mpas_ocean_e3sm.split_step",
      "D(M(sl, S(E3_T(k1, cell, t), E3_T(k2, cell, t))), S(E3_Z(k1, cell), E3_Z(k2, cell)))",
@@ -736,6 +768,13 @@ def test_build_lists_only_pinned_sources():
             assert f"components/mpas-ocean/src/{unit}.F" in pinned, unit
     assert "components/mpas-ocean/src/Registry.xml" in pinned
     assert "components/mpas-framework/src/framework/mpas_constants.F" in pinned
+    # the vendored Reference LAPACK (plan E4c): every routine build.sh compiles, as pinned
+    lapack = TOOLS / "lapack"
+    sums = dict(reversed(line.split()) for line in (lapack / "SHA256SUMS").read_text(encoding="utf-8").splitlines())
+    routines = re.search(r"for unit in (lsame[^;]*); do", build).group(1).split()
+    for unit in routines:
+        digest = hashlib.sha256((lapack / f"{unit}.f").read_bytes()).hexdigest()
+        assert sums[f"{unit}.f"] == digest, unit
 
 
 @pytest.mark.skipif(not os.environ.get("E3SM_SOURCE_ROOT"), reason="E3SM_SOURCE_ROOT (E3SM v3.2.0) not set")
