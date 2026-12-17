@@ -362,3 +362,115 @@ def test_4d_rda_ensemble_b_on_the_device(setup4d):
         assert np.abs(sv[k] - ref[k]).max() <= 1e-5 * np.abs(ref[k]).max(), k
     stx, ref_t = dev.sqrt_ad(x), host.sqrt_ad(x)
     assert np.abs(stx - ref_t).max() <= 1e-5 * np.abs(ref_t).max()
+
+
+# ---------------------------------------------------------------------------------------------
+# H7c: hybrid covariances (static + ensemble)
+# ---------------------------------------------------------------------------------------------
+class _Diag:
+    """A diagonal static B (variance per variable)."""
+
+    def __init__(self, variables=vc.ANALYSIS_VARIABLES, scale=None):
+        self.variables = tuple(variables)
+        self.scale = scale or {vc.T: 0.5, vc.SH: 1e-7, vc.UZ: 2.0, vc.UM: 2.0, vc.PS: 1e4}
+
+    def multiply(self, dx):
+        return {v: np.asarray(dx[v]) * self.scale[vc.base_name(v)] for v in self.variables}
+
+    def inverse_multiply(self, dx):
+        return {v: np.asarray(dx[v]) / self.scale[vc.base_name(v)] for v in self.variables}
+
+
+def test_hybrid_b_is_the_weighted_sum(setup):
+    from woof.hex.var.hybrid import HybridB, HybridRefusal
+
+    h2a, geom, _state, _spaces, members = setup
+    Bs, Be = _Diag(), ens.EnsembleB(members, _ToyLoc(geom))
+    B = HybridB([(0.3, Bs), (0.7, Be)])
+    rng = np.random.default_rng(51)
+    x, y = h2a._increment(geom, rng), h2a._increment(geom, rng)
+    bx, sx, ex = B.multiply(x), Bs.multiply(x), Be.multiply(x)
+    for v in vc.ANALYSIS_VARIABLES:
+        assert np.array_equal(bx[v], (np.zeros_like(sx[v]) + sx[v] * 0.3) + ex[v] * 0.7), v
+    assert abs(_dot(bx, y) - _dot(x, B.multiply(y))) <= 1e-12 * abs(_dot(bx, y))
+    with pytest.raises(HybridRefusal, match="covers"):
+        HybridB([(0.5, Bs), (0.5, _Diag((vc.T,)))])
+    with pytest.raises(HybridRefusal, match="non-negative"):
+        HybridB([(-0.5, Bs)])
+
+
+class _OuterNicas:
+    """A NicasB-shaped static B: a StdDev outer block around a toy central correlation."""
+
+    def __init__(self, geom):
+        from woof.hex.var.bmatrix import StdDevBlock
+
+        rng = np.random.default_rng(53)
+        n = geom.n_cells
+        sd = {v: 1.0 + rng.random(n if v in vc.SURFACE else (n, 12)) for v in vc.ANALYSIS_VARIABLES}
+        self.outer = [StdDevBlock(sd)]
+        self.nicas = _ToyLoc(geom)
+        self.variables = vc.ANALYSIS_VARIABLES
+
+    def multiply(self, dx):
+        x = self.outer[0].multiply_ad(dx)
+        return self.outer[0].multiply(self.nicas.multiply(x))
+
+
+def test_time_duplicated_b(setup4d):
+    from woof.hex.var.hybrid import HybridRefusal, TimeDuplicatedB
+
+    h2a, geom, _states, _spaces, _members4d, _slots = setup4d
+    S = _OuterNicas(geom)
+    B = TimeDuplicatedB(S, NSLOT)
+    assert B.variables == vc.slot_keys(vc.ANALYSIS_VARIABLES, NSLOT)
+    rng = np.random.default_rng(57)
+    x, y = _increment4d(h2a, geom, rng), _increment4d(h2a, geom, rng)
+    bx = B.multiply(x)
+    # every slot: O C (sum_s O^T x_s)
+    xs = vc.split_slots(x, NSLOT)
+    sd = S.outer[0].stddev
+    want = S.outer[0].multiply(S.nicas.multiply({v: sum(xs[k][v] * sd[v] for k in range(NSLOT))
+                                                 for v in vc.ANALYSIS_VARIABLES}))
+    for k in range(NSLOT):
+        for v in vc.ANALYSIS_VARIABLES:
+            assert np.allclose(bx[vc.slot_key(v, k)], want[v], rtol=1e-12, atol=1e-12 * np.abs(want[v]).max())
+    assert abs(_dot(bx, y) - _dot(x, B.multiply(y))) <= 1e-12 * abs(_dot(bx, y))
+    # a B without outer blocks is the central block itself
+    d = TimeDuplicatedB(_Diag(), NSLOT).multiply(x)
+    assert np.array_equal(d[vc.slot_key(vc.T, 2)], ((xs[0][vc.T] + xs[1][vc.T]) + xs[2][vc.T]) * 0.5)
+    with pytest.raises(HybridRefusal, match="3D"):
+        TimeDuplicatedB(B, 2)
+
+
+def test_3d_and_4d_hybrid_reduce_the_cost(setup, setup4d):
+    from woof.hex.var.envar import HexEnVar4D
+    from woof.hex.var.hybrid import HybridB, TimeDuplicatedB
+    from woof.hex.var.threedvar import HexThreeDVar
+
+    _h2a, geom, state, spaces, members = setup
+    B = HybridB([(0.5, _Diag()), (0.5, ens.EnsembleB(members, _ToyLoc(geom)))])
+    res = HexThreeDVar(geom, state, B, spaces).run((5, 5), tolerance=1e-10)
+    assert res.final.j < res.loops[0].evaluation.j
+    _h2a, geom, states, spaces4, members4d, slots = setup4d
+    B4 = HybridB([(0.5, TimeDuplicatedB(_OuterNicas(geom), NSLOT)), (0.5, ens.EnsembleB(members4d, _ToyLoc(geom)))])
+    res4 = HexEnVar4D(geom, states, B4, spaces4, slots=slots).run((5, 5), tolerance=1e-10)
+    assert res4.final.j < res4.loops[0].evaluation.j
+
+
+def test_rda_hybrid_b(setup4d):
+    """The production hybrid: (1 - beta) static + beta RdaEnsembleB, the static duplicated in time
+    for a 4D ensemble."""
+    pytest.importorskip("woof_rda.engines.global_4dvar.balanced_hybrid_b")
+    from woof.hex.var.hybrid import HybridRefusal, TimeDuplicatedB, rda_hybrid_b
+
+    h2a, geom, _states, _spaces, members4d, _slots = setup4d
+    xyz = ens.unit_xyz(geom["latCell"], geom["lonCell"])
+    Be = ens.RdaEnsembleB(xyz, members4d, n_loc_nodes=80, L_h_km=2500.0, L_v_levels=3.0, device=False)
+    B = rda_hybrid_b(_Diag(), Be, beta_ens=0.25)
+    assert B.weights == (0.75, 0.25) and isinstance(B.components[0][1], TimeDuplicatedB)
+    rng = np.random.default_rng(59)
+    x, y = _increment4d(h2a, geom, rng), _increment4d(h2a, geom, rng)
+    assert abs(_dot(B.multiply(x), y) - _dot(x, B.multiply(y))) <= 1e-12 * abs(_dot(B.multiply(x), y))
+    with pytest.raises(HybridRefusal, match="beta_ens"):
+        rda_hybrid_b(_Diag(), Be, beta_ens=1.5)
