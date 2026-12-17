@@ -3212,8 +3212,12 @@ deviation. Before that, increments came out at about a tenth of it;
 `normalise: false` restores the old B. RDA's 240 km synoptic block is an
 opt-in. The door writes the analysis, each loop's increment
 and, optionally, an analysis bundle. On MPAS-JEDI's `3dvar_bumpcov` lane
-(conventional and GNSS-RO, no UFO filters yet) it matches every J to 1e-15
-and the analysis to 2e-15.
+(conventional and GNSS-RO) it matches every J to 1e-15
+and the analysis to 2e-15. UFO's QC filters (Background, Bounds,
+Difference, Domain and BlackList checks, PreQC, Perform Action and NCEP's
+GNSS-RO error, plus GFS's AMV checks) run on hex obs spaces when the YAML
+lists `obs filters`: with them MPAS-JEDI's QC flags and errors match word
+for word and the increments to 1e-10. Huber VarQC (`varqc`) is an opt-in.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

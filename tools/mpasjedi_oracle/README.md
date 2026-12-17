@@ -42,6 +42,10 @@ CRTMv3 v3.1.4 is acceptable (R10). No source is vendored or patched in this repo
   `3dvar_h3`: `3dvar_bumpcov` restricted to its Radiosonde, GnssroRefNCEP and SfcCorrected obs spaces, with no UFO
   filter, 2 outer loops of 10 DRPCG iterations, each loop's increment written. The 3D-Var runs twice, the first run
   writing its `.ref`. Default OUT is `ROOT/dumps/h3`; two runs give the same manifest (17 files).
+- `dump_h2c.sh [ROOT] [OUT]` (H2c, hex UFO QC): runs `h2c/3dvar_h2c.yaml`, which is `3dvar_h3` with the ctest
+  filters restored on Radiosonde, GnssroRefNCEP and SfcCorrected, plus a Satwind space with GFS's AMV checks. Each
+  obs space's output keeps `EffectiveQC`/`EffectiveError` per outer loop. Default OUT is `ROOT/dumps/h2c`
+  (9 files in the manifest).
 
 ## Reproducibility
 Two `dump.sh` runs (1 MPI task, `OMP_NUM_THREADS=1`) give identical manifests (61 files, 9 tests). Raw netCDF
