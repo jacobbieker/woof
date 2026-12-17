@@ -138,6 +138,8 @@ class ObservationGradients(unittest.TestCase):
                   rh_target=one*.95, inv_sigma=one, bias_c08=0., bias_c09=0., bias_c10=0.,
                   tb_c08=one*220, tb_c09=one*220, tb_c10=one*220,
                   is_clear_air=ci < 0, z_obs=one*10,
+                  # fork (woof_rda.levels): the ABI and GLM layers are slot fields; upstream's fixed layers
+                  k_ranges=((30, 38), (22, 30), (15, 22)), coeffs=(9.0, 10.5, 11.5), k_range=(16, 30),
                   interp=GpuObsInterp3D(n, nz, ci, ci, ci, one, one*0, one*0, ci*0+21, ci*0+22,
                                         one*.75, one*.25))
         args = dict(z_slot=None, rh_slot=None, vr_slot=None, asos_slot=None,

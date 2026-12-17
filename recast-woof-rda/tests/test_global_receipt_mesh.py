@@ -10,7 +10,8 @@ SRC = Path(__file__).resolve().parents[1] / "woof_rda/engines/global_4dvar/nativ
 
 def _receipt_mesh_value():
     tree = ast.parse(SRC.read_text(encoding="utf-8"))
-    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+    # fork (one-device global 4D-Var, #1204): main() hands the receipt to _finish_global_4dvar
+    main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_finish_global_4dvar")
     for node in ast.walk(main):
         if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "receipt" for t in node.targets):
             d = node.value

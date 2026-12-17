@@ -63,6 +63,9 @@ def _make_numpy_cupy_shim():
     fake_cp.full = lambda shape, val, dtype=np.float32: _wrap(np.full(shape, val, dtype=dtype))
     fake_cp.asarray = lambda a, dtype=None: _wrap(np.asarray(a, dtype=dtype))
     fake_cp.asnumpy = lambda a: np.asarray(a)
+    # woof_rda.engines.ordered_scatter imported under this shim stays bound to it as an attribute of the
+    # woof_rda.engines package after the sys.modules patch is undone; its default route is cp.add.at
+    fake_cp.add = np.add
     fake_cp.concatenate = lambda seq, axis=0: _wrap(np.concatenate([np.asarray(x) for x in seq], axis=axis))
     fake_cp.clip = lambda a, lo, hi: _wrap(np.clip(np.asarray(a), lo, hi))
     fake_cp.abs = lambda a: _wrap(np.abs(np.asarray(a)))
@@ -874,6 +877,8 @@ def _aux_modules():
     fake_cp, wrap = _make_numpy_cupy_shim()
     fake_mr = types.ModuleType("woof_rda.engines.fast.multi_radar_obs_gpu")
     fake_mr.build_obs_interp3d = lambda geom, tree, lat, lon, z: (types.SimpleNamespace(nObs=len(lat)), np.arange(len(lat)))
+    # fork (spherical locator): query_deg on a planar tree is upstream's lon * cos_ref query
+    fake_mr.query_deg = lambda tree, la, lo, cos_ref, k=1: tree.query(np.column_stack([la, lo * cos_ref]), k=k)
     fake_all7 = types.ModuleType("woof_rda.engines.fourdvar.all7_obs_operators_gpu")
     for name in ("DenseSurfaceObs", "GoesGlmSlotObs", "UpperAir3DObs"):
         setattr(fake_all7, name, lambda **kw: types.SimpleNamespace(**kw))
