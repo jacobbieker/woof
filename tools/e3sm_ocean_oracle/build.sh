@@ -27,7 +27,7 @@
 #   timekeeping, logging: no arithmetic); stubs_e3sm.F90 adds the stream
 #   manager, forcing and global-sum stand-ins E3SM's routines name (with
 #   the split-implicit step's one-rank reproducible sum and MPI_Allreduce,
-#   mpif.h here, and the LAPACK its 'ras' preconditioner calls refusing), and
+#   mpif.h here; the LAPACK its 'ras' preconditioner calls is lapack/), and
 #   stubs_unported.F90 the modules not compiled (CVMix, GOTM, the BGC tracer
 #   groups, self-attraction and loading, vertical remapping), each refusing
 #   when its option is on.
@@ -141,6 +141,16 @@ for unit in "${units[@]}"; do
     else
         "${fc[@]}" "${flags[@]}" "${ocean}/${unit}.F"
     fi
+done
+# the packed-storage LAPACK and BLAS the 'ras' and 'block_jacobi'
+# preconditioners call (DPPTRF, DPPTRI, DSPMV): Reference-LAPACK v3.12.0,
+# verbatim in lapack/ (modified BSD, lapack/LICENSE), fixed form
+( cd "${script_dir}/lapack" && "${sha[@]}" -c --quiet SHA256SUMS ) || {
+    echo "a vendored LAPACK source differs from lapack/SHA256SUMS; refusing to build" >&2
+    exit 3
+}
+for unit in lsame xerbla ddot dscal dspr dspmv dtpmv dtpsv dtptri dpptrf dpptri; do
+    "${fc[@]}" -c -O0 -ffp-contract=off "${script_dir}/lapack/${unit}.f"
 done
 "${fc[@]}" "${flags[@]}" "${v842_dir}/oracle_stream.F90"
 "${fc[@]}" "${flags[@]}" "${script_dir}/run_split_step.F90"

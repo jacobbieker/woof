@@ -87,7 +87,7 @@ AB2_BASE = {"config_time_integrator": "split_explicit_ab2"}
 
 #: the split-implicit cases' common options (plan E4b): E3SM's
 #: split-implicit step with the Jacobi preconditioner (its default, 'ras',
-#: is plan E4c)
+#: is the plan E4c cases')
 SI_BASE = {"config_time_integrator": "split_implicit", "config_btr_si_preconditioner": "jacobi"}
 
 #: (name, v8.4.2 case it steps, E3SM config overrides)
@@ -197,6 +197,14 @@ CASES = (
     # three iterations (the third does not halve the subcycle's SSH) of two large iterations each
     ("e3sm_si_three_iter_large2", "split_defaults", {
         **SI_BASE, "config_n_ts_iter": 3, "config_n_btr_si_large_iter": 2}),
+    # plan E4c: E3SM's default preconditioner, 'ras' (the packed Cholesky
+    # inverse on nCellsHalo(2) cells, DSPMV each application) under sbicg on
+    # a restart; 'block_jacobi' (the owned cells) on a cold start with one
+    # outer iteration (two large barotropic iterations)
+    ("e3sm_si_ras_sbicg", "split_defaults", {"config_time_integrator": "split_implicit"}),
+    ("e3sm_si_block_jacobi_cold", "split_defaults", {
+        "config_time_integrator": "split_implicit", "config_btr_si_preconditioner": "block_jacobi",
+        "config_do_restart": False, "config_n_ts_iter": 1}),
 )
 
 

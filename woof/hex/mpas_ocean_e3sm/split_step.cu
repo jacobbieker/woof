@@ -952,6 +952,137 @@ extern "C" __global__ void ocn_si_precond_e3sm(rk *out, const rk *in, const rk *
     out[c] = jacobi ? M(in[c], prec[c]) : in[c];
 }
 
+// 'ras' and 'block_jacobi' (ocn_time_integrator_si_preconditioner, LAPACK
+// build): the packed upper triangle of the barotropic operator on cells
+// 1..nPrecVec, AP(i + (j-1)*j/2) = A(i,j) for i <= j, row iCell's entries
+// summed in its edge order (+-edgeSign*dvEdge*min(bottomDepth)/dcEdge), the
+// diagonal less 4/(g*dt**2)*area; one thread per row, ap zeroed before
+extern "C" __global__ void ocn_si_prec_ras_build_e3sm(
+    rk *ap, const rk *bottomDepth, const rk *dvEdge, const rk *dcEdge, const rk *areaCell,
+    const int *nEdgesOnCell, const int *edgesOnCell, const int *edgeSignOnCell, const int *cellsOnEdge,
+    int nPrecVec, int me, rk gravity, rk dt)
+{
+    const int c = e3_thread();
+    if (c >= nPrecVec) return;
+    for (int i = 0; i < nEdgesOnCell[c]; ++i) {
+        const int e = edgesOnCell[c * me + i] - 1;
+        const int c1 = cellsOnEdge[e * 2] - 1, c2 = cellsOnEdge[e * 2 + 1] - 1;
+        const rk thick = e3_min(bottomDepth[c1], bottomDepth[c2]);
+        const rk flux = D(M(M((rk)edgeSignOnCell[c * me + i], dvEdge[e]), thick), dcEdge[e]);
+        // one rank: globalCellId is the cell's index, so its test is cell <= nPrecVec
+        if (c1 >= c && c1 < nPrecVec) { const int a = c + c1 * (c1 + 1) / 2; ap[a] = A(ap[a], flux); }
+        if (c2 >= c && c2 < nPrecVec) { const int a = c + c2 * (c2 + 1) / 2; ap[a] = S(ap[a], flux); }
+    }
+    const int d = c + c * (c + 1) / 2;
+    ap[d] = S(ap[d], M(D(4.0, M(gravity, glibc_pow(dt, 2.0))), areaCell[c]));
+}
+
+// prec_ivmat(:,1) = -prec_ivmat(:,1), the packed matrix's n entries
+extern "C" __global__ void ocn_si_negate_e3sm(rk *ap, int n)
+{
+    const int k = e3_thread();
+    if (k >= n) return;
+    ap[k] = -ap[k];
+}
+
+// Reference-LAPACK 3.12.0's DPPTRF('U'), one thread (each column's DTPSV
+// forward substitution and DDOT in their serial order; DDOT's unrolled
+// sum is left-to-right). info: 0, or the column whose pivot is not
+// positive (its AP(JJ) left as AJJ, as DPPTRF does)
+extern "C" __global__ void ocn_si_dpptrf_e3sm(rk *ap, int n, int *info)
+{
+    if (e3_thread() != 0) return;
+    int jj = 0;
+    for (int J = 1; J <= n; ++J) {
+        const int jc = jj + 1;
+        jj += J;
+        const int x0 = jc - 2;  // X(i) is ap[x0 + i]
+        int kk = 1;  // DTPSV('Upper', 'Transpose', 'Non-unit', J-1, AP, AP(JC), 1)
+        for (int j = 1; j <= J - 1; ++j) {
+            rk temp = ap[x0 + j];
+            int k = kk;
+            for (int i = 1; i <= j - 1; ++i) { temp = S(temp, M(ap[k - 1], ap[x0 + i])); ++k; }
+            temp = D(temp, ap[kk + j - 2]);
+            ap[x0 + j] = temp;
+            kk += j;
+        }
+        rk dot = 0.0;  // DDOT(J-1, AP(JC), 1, AP(JC), 1)
+        for (int i = 1; i <= J - 1; ++i) dot = A(dot, M(ap[x0 + i], ap[x0 + i]));
+        const rk ajj = S(ap[jj - 1], dot);
+        if (ajj <= 0.0) { ap[jj - 1] = ajj; *info = J; return; }
+        ap[jj - 1] = __dsqrt_rn(ajj);
+    }
+    *info = 0;
+}
+
+// Reference-LAPACK 3.12.0's DPPTRI('U'), one thread: DTPTRI('U', 'Non-unit')
+// (info: the first zero pivot, and nothing changed) then inv(U)*inv(U)**T
+// by DSPR and DSCAL, each in its serial order
+extern "C" __global__ void ocn_si_dpptri_e3sm(rk *ap, int n, int *info)
+{
+    if (e3_thread() != 0) return;
+    int jj = 0;
+    for (int J = 1; J <= n; ++J) {
+        jj += J;
+        if (ap[jj - 1] == 0.0) { *info = J; return; }
+    }
+    int jc = 1;
+    for (int J = 1; J <= n; ++J) {
+        ap[jc + J - 2] = D(1.0, ap[jc + J - 2]);
+        const rk ajj = -ap[jc + J - 2];
+        const int x0 = jc - 2;  // X(i) is ap[x0 + i]
+        int kk = 1;  // DTPMV('Upper', 'No transpose', 'Non-unit', J-1, AP, AP(JC), 1)
+        for (int j = 1; j <= J - 1; ++j) {
+            if (ap[x0 + j] != 0.0) {
+                const rk temp = ap[x0 + j];
+                int k = kk;
+                for (int i = 1; i <= j - 1; ++i) { ap[x0 + i] = A(ap[x0 + i], M(temp, ap[k - 1])); ++k; }
+                ap[x0 + j] = M(ap[x0 + j], ap[kk + j - 2]);
+            }
+            kk += j;
+        }
+        if (ajj != 1.0)  // DSCAL(J-1, AJJ, AP(JC), 1)
+            for (int i = 1; i <= J - 1; ++i) ap[x0 + i] = M(ajj, ap[x0 + i]);
+        jc += J;
+    }
+    jj = 0;
+    for (int J = 1; J <= n; ++J) {
+        jc = jj + 1;
+        jj += J;
+        const int x0 = jc - 2;  // X(i) is ap[x0 + i]
+        int kk = 1;  // DSPR('Upper', J-1, ONE, AP(JC), 1, AP)
+        for (int j = 1; j <= J - 1; ++j) {
+            if (ap[x0 + j] != 0.0) {
+                const rk temp = M(1.0, ap[x0 + j]);
+                int k = kk;
+                for (int i = 1; i <= j; ++i) { ap[k - 1] = A(ap[k - 1], M(ap[x0 + i], temp)); ++k; }
+            }
+            kk += j;
+        }
+        const rk ajj = ap[jj - 1];
+        if (ajj != 1.0)  // DSCAL(J, AJJ, AP(JC), 1)
+            for (int i = 1; i <= J; ++i) ap[jc + i - 2] = M(ajj, ap[jc + i - 2]);
+    }
+    *info = 0;
+}
+
+// si_precond for 'ras' and 'block_jacobi': Reference BLAS's
+// DSPMV('U', nPrecVec, 1, AP, in, 1, 0, out, 1), one thread per row. Row
+// I's sum is DSPMV's own order: zero, plus column I's diagonal term and its
+// TEMP2 (the column's entries above I times x, serially), then the row's
+// entries in later columns in column order
+extern "C" __global__ void ocn_si_precond_ras_e3sm(rk *out, const rk *in, const rk *ap, int nPrecVec)
+{
+    const int I = e3_thread() + 1;
+    if (I > nPrecVec) return;
+    const int kk = (I - 1) * I / 2;  // column I starts at AP(kk + 1)
+    rk temp2 = 0.0;
+    for (int k = 1; k <= I - 1; ++k) temp2 = A(temp2, M(ap[kk + k - 1], in[k - 1]));
+    rk y = A(A(0.0, M(in[I - 1], ap[kk + I - 1])), temp2);
+    for (int J = I + 1; J <= nPrecVec; ++J) y = A(y, M(in[J - 1], ap[(J - 1) * J / 2 + I - 1]));
+    out[I - 1] = y;
+}
+
 // si_matvec_mul, cells 1..nPrecVec, the water column on ssh
 extern "C" __global__ void ocn_si_matvec_e3sm(
     rk *out, const rk *in, const rk *ssh, const rk *bottomDepthEdge, const int *nEdgesOnCell,
