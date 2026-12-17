@@ -264,8 +264,9 @@ def check(module: str, kernel: str, *, seed: int = 7, values=None, scalars=None,
         grid, block = launch_shape(d64, kernel, scalars)
         recs = (_entry(module, kernel) or {}).get("checks", {})
         rec_checks = recs.get("synthetic") or _launch_record(recs)
-        if rec_checks.get("grid") and rec_checks.get("block"):
-            grid, block = tuple(rec_checks["grid"]), tuple(rec_checks["block"])   # the launch the record used
+        rg, rb = rec_checks.get("grid"), rec_checks.get("block")
+        if rg and rb and rg[0] * rb[0] >= grid[0] * block[0]:
+            grid, block = tuple(rg), tuple(rb)   # the launch the record used (unless it leaves indices unlaunched)
         peak = rec_checks.get("tape_peak_nodes") or 0
         while max_nodes < 2 * peak:
             max_nodes *= 2
