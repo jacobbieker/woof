@@ -3249,6 +3249,12 @@ MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
 compare each observation with the background trajectory at its own time; on
 MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the
 increments to 2e-14.
+Hex 3DEnVar (`woof.hex.var.ensemble`, opt-in, Python API) takes an ensemble
+B: OOPS's localised ensemble covariance with BUMP NICAS localisation (behind
+the `bump` opt-in), which matches MPAS-JEDI's `3denvar_bumploc` ctest's J to
+4e-16 and its increments to 1e-13; or, for production, WOOF-RDA's
+`HybridEnsembleB` (Gaspari-Cohn localisation), applied through CuPy on CUDA or
+Metal in float32. On Metal the facade still does its matmul on the host.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into
