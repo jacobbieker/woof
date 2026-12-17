@@ -3714,6 +3714,22 @@ SNODAS still decides inside CONUS. IMS maps the Northern Hemisphere only
 and is a US Government work (NSIDC G02156). The receipt's `snow_cover`
 block records the file, its digest and the counts.
 
+**Snow-depth data assimilation (opt-in, not WRF).** There is a 2-D optimal
+interpolation of WIS2 SYNOP snow depth (`woof/ingest/snow_depth_da.py`). It
+follows Brasnett (1999) with ECMWF's operational parameters (de Rosnay et al.
+2014) and is written from the papers. It runs last among the snow passes:
+`WOOF_SNOW_DA=oi` on the WRF route, `woof hex init --snow-da oi`
+(`WOOF_HEX_SNOW_DA`) on hex, and `woof obs snowda apply FILE` on a wrfinput
+or an MPAS init/restart, as a cycled run's surface step between cycles. Both
+variables are in the prepared-start identity. The solve is exact and
+deterministic, a host step at preparation, so CUDA and Metal hosts get the
+same words. It is off by default.
+Limitations:
+- No WRF oracle exists for it.
+- SNOTEL is kept for verification only.
+- The cycle doors do not call the file step for you yet.
+- The `bkr/obs` store's snow depth currently spans 2026-10-06 to 2026-11-09.
+
 Observed sea ice at the start is **the default on the WRF route** (user decision
 2026-12-17) and opt-in on hex, through one reader
 (`woof/ingest/sea_ice_obs.py`, rows in
