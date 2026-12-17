@@ -110,6 +110,9 @@ def test_a_hex_step_takes_the_device_rates_tiled_or_not(tmp_path, monkeypatch, c
     RTOL, and the same words whatever the tiling (every column is its own calculation)."""
     cp = _device()
     from woof import chem_tuvx_device
+    from woof.determinism import FORCING
+    for name, _value in FORCING:                 # the battery's strict numerics keep the host route
+        monkeypatch.delenv(name, raising=False)
     rt = _runtime(tmp_path, _root())
     assert rt.tuvx_route()[0] == "device"
     rng = np.random.default_rng(5)
@@ -135,7 +138,8 @@ def test_exact_mode_and_the_flags_keep_the_host_route(monkeypatch):
     rt = object.__new__(chem_micm_hex.HexMicmChemistry)
     rt.settings = {"tuvx": {"route": "auto"}}
     monkeypatch.delenv(chem_micm_hex.TUVX_HOST_ENV, raising=False)
-    for name, _value in __import__("woof.determinism", fromlist=["FORCING"]).FORCING:
+    from woof.determinism import FORCING
+    for name, _value in FORCING:
         monkeypatch.delenv(name, raising=False)
     rt.physics_mode = "exact"
     assert rt.tuvx_route() == ("host", "exact mode")
