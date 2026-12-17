@@ -1784,6 +1784,54 @@ variable map; the device pair (float32) is within 1e-5 of them; S^T is S's
 adjoint to 1e-12 (binary64); and 3DEnVar on the device ends at the binary64
 host run's J to 1e-4.
 
+#### 4DEnVar (H7b, opt-in, Python API)
+
+`woof.hex.var.envar.HexEnVar4D` is MPAS-JEDI's `cost type: 4D-Ens-Var` (OOPS
+`CostFct4DEnsVar`). The window is cut into `subwindow`-long slots
+(`fgat.Slots.make(begin, end, subwindow)`; slot k holds the observations in
+`(t_k - subwindow/2, t_k + subwindow/2]`, clipped to the window). There is no
+model: the background and the analysis are one state per slot, the increment
+is one dx per slot, each observation's H and its linear GetValues are taken
+about its slot's state and see only that slot's dx, and each outer loop adds
+each slot's dx to that slot's state with `add_incr`. Jb is `CostJb4D`'s over
+the slots.
+
+4D states and increments are single dicts keyed `<variable>@<slot>`
+(`varchange.join_slots`, `split_slots`, `slot_keys`), so the DRPCG loop,
+QC over the loops and the nonlinear Jb are `HexThreeDVar`'s. Both ensemble Bs
+take a slot axis when each member is a sequence of per-slot states:
+
+- `EnsembleB`: perturbations about each slot's mean; OOPS's `Localization`
+  without `time decay` sums x'_m o dx over the slots, localises once and gives
+  the result to every slot, so (B dx)_t = 1/(N-1) sum_m x'_{m,t} o L(sum_s x'_{m,s} o dx_s).
+- `RdaEnsembleB`: one control vector (one localised weight field per member)
+  for the window, each slot's increment made with that slot's perturbations;
+  S^T sums the slots. Slots share the localisation operator.
+
+```python
+from woof.hex.var.envar import HexEnVar4D
+from woof.hex.var.fgat import Slots
+members = [[ens.read_member(f) for f in member_slot_files] for member_slot_files in files]
+B = ens.EnsembleB(members, loc)
+var = HexEnVar4D(geom, slot_backgrounds, B, spaces, slots=Slots.make(begin, end, 10800))
+res = var.run((10, 10)); analyses = var.slot_states(res.state)
+```
+
+Gates (MPAS-JEDI's `4denvar_bumploc` ctest, 3 slots of PT3H, 5 members, run on
+one task with `parallel subwindows: false`; same files and test module as
+3DEnVar). Exact mode, on the Mac's host backend and on pb:
+
+| Check | 4DEnVar | Gate |
+|---|---|---|
+| J0 (first outer loop) | equal | 1e-12 relative |
+| Jo per obs space, Jb, J and nobs, every evaluation | 1.7e-15, 1.1e-15, 1.4e-15 | 1e-10 relative |
+| QC flags (EffectiveQC, last loop) | equal | equal |
+| increment of each outer loop, every slot | 5.6e-16, 3.4e-14 | 1e-10 relative to its maximum |
+| total increment, analysis fields, every slot | 8.6e-15, 9.1e-13 | 1e-10, 1e-12 |
+
+The 4D `RdaEnsembleB` is checked against one 3D `RdaEnsembleB` per slot and
+on the device (float32 within 1e-5 of binary64).
+
 ## Not yet
 
 - Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid

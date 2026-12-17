@@ -3288,6 +3288,10 @@ the `bump` opt-in), which matches MPAS-JEDI's `3denvar_bumploc` ctest's J to
 4e-16 and its increments to 1e-13; or, for production, WOOF-RDA's
 `HybridEnsembleB` (Gaspari-Cohn localisation), applied through CuPy on CUDA or
 Metal in float32. On Metal the facade still does its matmul on the host.
+Hex 4DEnVar (`woof.hex.var.envar`, opt-in, Python API) adds a time-slot axis
+to both ensemble Bs, with per-slot backgrounds, increments and analyses; it
+matches MPAS-JEDI's `4denvar_bumploc` ctest's J to 2e-15 and its increments to
+4e-14. The CLI door does not take an ensemble yet.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

@@ -167,7 +167,7 @@ class HexObsTerm:
     def ad(self, y) -> dict[str, np.ndarray]:
         y = np.asarray(y, dtype=np.float64)
         n, nlev = self._shapes["cell"], self._shapes["level"]
-        out = {k: np.zeros(n if k in vc.SURFACE else (n, nlev)) for k in self.keys}
+        out = {k: np.zeros(n if vc.is_surface(k) else (n, nlev)) for k in self.keys}
         for s, a, b in zip(self.spaces, self.offsets[:-1], self.offsets[1:]):
             for k, v in s.ad(y[a:b], self.keys).items():
                 out[k] = out[k] + v

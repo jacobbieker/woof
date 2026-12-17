@@ -203,3 +203,162 @@ def test_3denvar_with_rda_ensemble_b_on_the_device(setup):
     for v in got.loops[0].dx:
         a, b = got.loops[0].dx[v], ref.loops[0].dx[v]
         assert np.abs(a - b).max() <= 1e-3 * np.abs(b).max(), v
+
+
+# ---------------------------------------------------------------------------------------------
+# H7b: 4DEnVar (a time-slot axis on the ensemble B, per-slot increments and backgrounds)
+# ---------------------------------------------------------------------------------------------
+NSLOT = 3
+
+
+@pytest.fixture(scope="module")
+def setup4d(setup):
+    import dataclasses
+
+    import tests.test_hex_var_h6 as h6
+    from woof.hex.var.fgat import Slots
+
+    h2a, geom, state, spaces, members = setup
+    rng = np.random.default_rng(23)
+    t0, window = h6.T0, 21600
+    timed = []
+    for c in spaces:
+        n = c.obs.n_locs
+        timed.append(dataclasses.replace(c, obs=dataclasses.replace(c.obs, times=t0 + rng.integers(1, window + 1, n))))
+    slots = Slots.make(t0, t0 + window, window // (NSLOT - 1))
+    states = [h6._model_state(s) for s in h6._slot_states(state, NSLOT)]
+    members4d = [[{v: m[v] * (1.0 + 0.01 * k) + 0.001 * k for v in m} for k in range(NSLOT)] for m in members]
+    return h2a, geom, states, timed, members4d, slots
+
+
+def _increment4d(h2a, geom, rng):
+    return vc.join_slots([h2a._increment(geom, rng) for _ in range(NSLOT)])
+
+
+def test_slot_keys_round_trip():
+    parts = [{vc.T: np.full(2, k), vc.PS: np.full(1, -k)} for k in range(12)]
+    d = vc.join_slots(parts)
+    assert vc.slot_keys((vc.T, vc.PS), 2) == ("air_temperature@0", "air_pressure_at_surface@0",
+                                              "air_temperature@1", "air_pressure_at_surface@1")
+    back = vc.split_slots(d, 12)
+    assert all(np.array_equal(back[k][v], parts[k][v]) for k in range(12) for v in parts[k])
+    assert vc.is_surface("air_pressure_at_surface@3") and not vc.is_surface("air_temperature@3")
+    assert vc.slot_of(d, 1).keys() == {vc.T, vc.PS}
+
+
+@pytest.mark.parametrize("localised", [False, True])
+def test_4d_ensemble_b(setup4d, localised):
+    h2a, geom, _states, _spaces, members4d, _slots = setup4d
+    loc = _ToyLoc(geom) if localised else None
+    B = ens.EnsembleB(members4d, loc)
+    assert B.n_slots == NSLOT and B.variables == vc.slot_keys(vc.ANALYSIS_VARIABLES, NSLOT)
+    rng = np.random.default_rng(31)
+    x, y = _increment4d(h2a, geom, rng), _increment4d(h2a, geom, rng)
+    bx, by = B.multiply(x), B.multiply(y)
+    assert abs(_dot(bx, y) - _dot(x, by)) <= 1e-12 * abs(_dot(bx, y))
+    assert _dot(bx, x) > 0.0
+    # (B dx)_t = 1/(N-1) sum_m x'_{m,t} o L(sum_s x'_{m,s} o dx_s), perturbations from each slot's mean
+    perts = [ens.perturbations([m[k] for m in members4d]) for k in range(NSLOT)]
+    xs = vc.split_slots(x, NSLOT)
+    for k in range(NSLOT):
+        want = {v: 0.0 for v in vc.ANALYSIS_VARIABLES}
+        for j in range(len(members4d)):
+            s = {v: sum(perts[t][j][v] * xs[t][v] for t in range(NSLOT)) for v in vc.ANALYSIS_VARIABLES}
+            if loc is not None:
+                s = loc.multiply(s)
+                for v in vc.ANALYSIS_VARIABLES:
+                    want[v] = want[v] + s[v] * perts[k][j][v]
+            else:
+                w = sum(float(np.dot(np.ravel(s[v]), np.ones(np.size(s[v])))) for v in s)
+                for v in vc.ANALYSIS_VARIABLES:
+                    want[v] = want[v] + w * perts[k][j][v]
+        for v in vc.ANALYSIS_VARIABLES:
+            ref = want[v] / (NMEM - 1)
+            got = bx[vc.slot_key(v, k)]
+            assert np.allclose(got, ref, rtol=1e-11, atol=1e-11 * np.abs(ref).max()), (k, v)
+
+
+def test_4d_ensemble_b_refuses(setup4d):
+    _h2a, _geom, _states, _spaces, members4d, _slots = setup4d
+    with pytest.raises(ens.EnsembleRefusal, match="mix"):
+        ens.EnsembleB([members4d[0], members4d[1][0]])
+    with pytest.raises(ens.EnsembleRefusal, match="same"):
+        ens.EnsembleB([members4d[0], members4d[1][:2]])
+
+
+def test_4denvar_obs_see_their_slot_increment(setup4d):
+    """Each observation's linear H sees its own slot's dx, about its own slot's state, and the
+    4D adjoint is the transpose."""
+    from woof.hex.var.envar import EnVarTrajectory
+    from woof.hex.var.obs import HexObsTerm
+
+    h2a, geom, states, spaces, _members4d, slots = setup4d
+    keys = vc.slot_keys(vc.ANALYSIS_VARIABLES, NSLOT)
+    t = HexObsTerm(geom, EnVarTrajectory(slots, states), spaces, analysis_variables=keys)
+    rng = np.random.default_rng(37)
+    x = _increment4d(h2a, geom, rng)
+    tl = t.tl(x)
+    for k in range(NSLOT):
+        ref = HexObsTerm(geom, states[k], spaces)
+        rtl = ref.tl(vc.slot_of(x, k))
+        for sp, a, b in zip(spaces, t.offsets[:-1], t.offsets[1:]):
+            rows = np.repeat(slots.slot_of(sp.obs.times) == k, len(sp.simulated))
+            assert np.array_equal(tl[a:b][rows], rtl[a:b][rows]), (k, sp.obs.name)
+    for _ in range(3):
+        x = _increment4d(h2a, geom, rng)
+        y = rng.standard_normal(t.d.size)
+        ad = t.ad(y)
+        assert set(ad) == set(keys)
+        assert h2a._dot_ok(float(np.dot(t.tl(x), y)), h2a._dot(x, ad)) < h2a.DOT_TOL
+
+
+def test_4denvar_reduces_the_cost_and_updates_every_slot(setup4d):
+    from woof.hex.var.envar import EnVarRefusal, HexEnVar4D
+
+    _h2a, geom, states, spaces, members4d, slots = setup4d
+    B = ens.EnsembleB(members4d, _ToyLoc(geom))
+    var = HexEnVar4D(geom, states, B, spaces, slots=slots)
+    res = var.run((5, 5), tolerance=1e-10)
+    assert res.final.j < res.loops[0].evaluation.j
+    xa, xb = var.slot_states(res.state), var.slot_states(var.xb)
+    for k in range(NSLOT):
+        assert np.abs(xa[k][vc.T] - xb[k][vc.T]).max() > 0.0, k
+    with pytest.raises(EnVarRefusal):
+        HexEnVar4D(geom, states[:2], B, spaces, slots=slots)
+
+
+def test_4d_rda_ensemble_b(setup4d):
+    pytest.importorskip("woof_rda.engines.global_4dvar.balanced_hybrid_b")
+    h2a, geom, _states, _spaces, members4d, _slots = setup4d
+    xyz = ens.unit_xyz(geom["latCell"], geom["lonCell"])
+    B = ens.RdaEnsembleB(xyz, members4d, n_loc_nodes=80, L_h_km=2500.0, L_v_levels=3.0, device=False)
+    assert B.variables == vc.slot_keys(vc.ANALYSIS_VARIABLES, NSLOT)
+    rng = np.random.default_rng(41)
+    x = _increment4d(h2a, geom, rng)
+    v = rng.standard_normal(B.control_size)
+    sv, stx = B.sqrt(v), B.sqrt_ad(x)
+    assert abs(_dot(sv, x) - float(np.dot(v, stx))) <= 1e-12 * abs(float(np.dot(v, stx)))
+    # one control vector for the window; each slot's increment from that slot's perturbations
+    for k in range(NSLOT):
+        one = ens.RdaEnsembleB(xyz, [m[k] for m in members4d], n_loc_nodes=80, L_h_km=2500.0, L_v_levels=3.0,
+                               device=False)
+        ref = one.sqrt(v)
+        for name in vc.ANALYSIS_VARIABLES:
+            assert np.allclose(sv[vc.slot_key(name, k)], ref[name], rtol=1e-12, atol=1e-14), (k, name)
+
+
+@requires_gpu
+def test_4d_rda_ensemble_b_on_the_device(setup4d):
+    pytest.importorskip("woof_rda.engines.global_4dvar.balanced_hybrid_b")
+    h2a, geom, _states, _spaces, members4d, _slots = setup4d
+    xyz = ens.unit_xyz(geom["latCell"], geom["lonCell"])
+    kw = dict(n_loc_nodes=80, L_h_km=2500.0, L_v_levels=3.0)
+    host, dev = ens.RdaEnsembleB(xyz, members4d, device=False, **kw), ens.RdaEnsembleB(xyz, members4d, **kw)
+    rng = np.random.default_rng(43)
+    x = _increment4d(h2a, geom, rng)
+    v = rng.standard_normal(host.control_size)
+    sv, ref = dev.sqrt(v), host.sqrt(v)
+    for k in ref:
+        assert np.abs(sv[k] - ref[k]).max() <= 1e-5 * np.abs(ref[k]).max(), k
+    stx, ref_t = dev.sqrt_ad(x), host.sqrt_ad(x)
+    assert np.abs(stx - ref_t).max() <= 1e-5 * np.abs(ref_t).max()
