@@ -2293,7 +2293,9 @@ friends). So far:
   thermal initialisation, the thermal solver and basal melt, thickness
   and tracer advection, calving (every option, and front restoration,
   whose restored columns are gathered and re-initialised on the device),
-  subglacial hydrology, one forward-Euler time step, and the forward mode
+  subglacial hydrology (each subcycle takes its adaptive step from one
+  device read; the edge minima are a parallel reduction with the serial
+  fold's words), one forward-Euler time step, and the forward mode
   around it (the clock with its adaptive-step force alarm, the cold-start
   initialisation, the initial solve and the time-step loop, with a
   bitwise restart; `woof/hex/mpas_ice/forward_v842.py`), word-exact over
