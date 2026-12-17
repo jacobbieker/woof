@@ -39,6 +39,7 @@ specifics here.
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
   - [Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request](#noah-mp-follows-wrf-471s-submodule-e5c0859-at-the-users-request)
+  - [Blowing-snow sublimation (opt-in, not WRF)](#blowing-snow-sublimation-opt-in-not-wrf)
   - [MPAS-Ocean, MPAS-Seaice and MALI land ice](#mpas-ocean-mpas-seaice-and-mali-land-ice)
   - [Hex atmosphere + MPAS-Ocean (X1, experimental, opt-in)](#hex-atmosphere--mpas-ocean-x1-experimental-opt-in)
 - [Terrain, buildings and LES](#terrain-buildings-and-les)
@@ -1898,6 +1899,21 @@ This is not a default change: the default
 the glacier energy integrals already use the glacier column's own heat
 capacity, and e5c0859's other edits are dead in WRF or arithmetic-neutral.
 `noahmp_snow_age = "wrf_461"` keeps WRF 4.6.1's daytime-only aging.
+
+### Blowing-snow sublimation (opt-in, not WRF)
+
+`blowing_snow = "dery-yau"` adds the Dery and Yau (2001, 2002) column
+sublimation of drifting snow, with the Li and Pomeroy (1997) wind threshold,
+after the Noah-MP call. One hook in the physics driver serves the WRF route
+and hex R1 (`--physics blowing_snow=dery-yau`). The mass comes off the top
+snow layer and enters the air through `qfx`/`lh`/`hfx` before the PBL; the
+total is in `acbssub`. It is woof's own code, written from the papers, and
+runs in one GPU launch on CUDA and Metal. It is off by default (no word
+changes), refused in exact mode and with any land surface but Noah-MP.
+Limitations: the 2002 paper gives no value for its saltation normaliser U',
+so the fit runs at its reference threshold; there is no horizontal transport
+(PBSM); `acbssub` is not in history or restart files. Details:
+[CONFIGURATION.md](CONFIGURATION.md#blowing-snow-sublimation-opt-in-not-wrf).
 
 ### MPAS-Ocean, MPAS-Seaice and MALI land ice
 

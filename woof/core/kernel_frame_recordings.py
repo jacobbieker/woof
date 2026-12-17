@@ -3878,6 +3878,20 @@ KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
     frames=MappingProxyType({"obstacle_heat": 0}),
 ),)
 
+# The opt-in blowing-snow sublimation (kernels/blowing_snow.cu), production
+# loader, default and strict numerics, read 2026-12-17 on the RTX A6000 CUDA
+# host with kernel_local_size_bytes: blowing_snow_dery_yau 0 B.
+KERNEL_LOCAL_FRAME_RECORDINGS = tuple(
+    replace(row, complete=False)
+    if "blowing_snow" not in row.frames else row
+    for row in KERNEL_LOCAL_FRAME_RECORDINGS)
+KERNEL_LOCAL_FRAME_RECORDINGS += (KernelFrameRecording(
+    box="pb", device="NVIDIA RTX A6000",
+    compute_capability="86", nvrtc_build="13.4.92", platform_family="linux",
+    measured="2026-12-17", complete=False,
+    frames=MappingProxyType({"blowing_snow": 0}),
+),)
+
 # The Fitch wind-farm unit (labs/windfarm, 2.9.11), through the production
 # loader on test host A's RTX 4090 with fast and strict numerics, 2026-10-30:
 # widest kernel wind_wake 56 B (wind_locate_cells 40, wind_gad 32, wind_locate
