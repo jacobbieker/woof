@@ -781,3 +781,364 @@ extern "C" __global__ void ocn_ab2_init_cold_e3sm(
         u[b + k] = 0.0;
     }
 }
+
+// ---- the split-implicit step (mpas_ocn_time_integration_si.F, plan E4b) ----
+// Stage 2 solves the barotropic SSH with E3SM's s-step CG ('scg') or
+// s-step BiCGStab ('sbicg') on vectors 1..nPrecVec (the owned cells); the
+// SIcst scalars live in cst (SI_* below), updated by one thread, so the
+// iteration's algebra and its x**2.0 (glibc's pow) run on the device. The
+// reductions are one thread's sum in the oracle's order: a serial sum over
+// 1..nCellsOwned (the one-rank MPI_Allreduce), or with partition match
+// mpas_global_sum_nfld's Knuth double-double accumulation (its high word).
+#define SI_ALPHA0 0
+#define SI_ALPHA1 1
+#define SI_BETA0 2
+#define SI_BETA1 3
+#define SI_GAMMA0 4
+#define SI_GAMMA1 5
+#define SI_OMEGA0 6
+#define SI_RHO0 7
+#define SI_RHO1 8
+#define SI_RESID 9
+#define SI_G 10  // the reduction's results, SI_G + field
+
+// ocn_time_integration_si_init's scalars, one thread: out = [area_mean,
+// mean_num_cells, tolerance_outer, tolerance_inner, dt_si, R1_alpha1s_g_dts,
+// R1_alpha1s_g_dt, R1_alpha1_g, alpha1, alpha2]
+extern "C" __global__ void ocn_si_init_scalars_e3sm(
+    rk *out, const rk *areaCell, int nCells, rk dt, rk gravity, int nLargeDiv, rk tolInnerFactor)
+{
+    if (e3_thread() != 0) return;
+    const rk total = (rk)nCells;
+    rk areaSum = 0.0;
+    for (int c = 0; c < nCells; ++c) areaSum = A(areaSum, glibc_pow(areaCell[c], 2.0));
+    const rk areaMean = __dsqrt_rn(D(areaSum, total));
+    const rk alpha1 = 0.5, alpha2 = S(1.0, alpha1);
+    const rk dtSi = nLargeDiv > 0 ? D(dt, (rk)nLargeDiv) : dt;
+    out[0] = areaMean;
+    out[1] = D(total, (rk)1);  // total_num_cells/ncpus on one rank
+    out[2] = M(0.01, areaMean);
+    out[3] = M(tolInnerFactor, areaMean);
+    out[4] = dtSi;
+    out[5] = D(1.0, M(M(glibc_pow(alpha1, 2.0), gravity), glibc_pow(dtSi, 2.0)));
+    out[6] = D(1.0, M(M(glibc_pow(alpha1, 2.0), gravity), dtSi));
+    out[7] = D(1.0, M(gravity, alpha1));
+    out[8] = alpha1;
+    out[9] = alpha2;
+}
+
+// ocn_time_integration_si_init, cells 1..nCellsOwned: zTop from the bottom
+// up on the thickness, and ssh (time level 2) its top
+extern "C" __global__ void ocn_si_init_ztop_e3sm(
+    rk *zTop, rk *ssh, const rk *h, const rk *bottomDepth, const int *minLevelCell, const int *maxLevelCell,
+    int nCells, int nl)
+{
+    const int c = e3_thread();
+    if (c >= nCells) return;
+    const int b = c * nl, kb = maxLevelCell[c] - 1;
+    const rk top = A(-bottomDepth[c], h[b + kb]);
+    for (int k = kb; k < nl; ++k) zTop[b + k] = top;
+    for (int k = kb - 1; k >= minLevelCell[c] - 1; --k) zTop[b + k] = A(zTop[b + k + 1], h[b + k]);
+    ssh[c] = zTop[b + minLevelCell[c] - 1];
+}
+
+// the Jacobi preconditioner, cells 1..nPrecVec: the reciprocal of the
+// diagonal, sum(+-edgeSign*dvEdge*min(bottomDepth)/dcEdge) - 4/(g*dt**2)*area
+extern "C" __global__ void ocn_si_prec_jacobi_e3sm(
+    rk *prec, const rk *bottomDepth, const rk *dvEdge, const rk *dcEdge, const rk *areaCell,
+    const int *nEdgesOnCell, const int *edgesOnCell, const int *edgeSignOnCell, const int *cellsOnEdge,
+    int nPrecVec, int me, rk gravity, rk dt)
+{
+    const int c = e3_thread();
+    if (c >= nPrecVec) return;
+    rk p = 0.0;
+    for (int i = 0; i < nEdgesOnCell[c]; ++i) {
+        const int e = edgesOnCell[c * me + i] - 1;
+        const int c1 = cellsOnEdge[e * 2] - 1, c2 = cellsOnEdge[e * 2 + 1] - 1;
+        const rk thick = e3_min(bottomDepth[c1], bottomDepth[c2]);
+        const rk flux = D(M(M((rk)edgeSignOnCell[c * me + i], dvEdge[e]), thick), dcEdge[e]);
+        if (c1 == c) p = A(p, flux);
+        else if (c2 == c) p = S(p, flux);
+    }
+    const rk temp = S(p, M(D(4.0, M(gravity, glibc_pow(dt, 2.0))), areaCell[c]));
+    prec[c] = D(1.0, temp);
+}
+
+// stage 2.1's Coriolis term, edges 1..nEdges: on a (half = 0), or on the
+// mean of a and b (half = 1, stages 2.4 and 2.7)
+extern "C" __global__ void ocn_si_coriolis_e3sm(
+    rk *cor, const rk *a, const rk *b, const int *nEdgesOnEdge, const int *edgesOnEdge, const rk *weightsOnEdge,
+    const rk *fEdge, int nEdges, int me2, int half)
+{
+    const int e = e3_thread();
+    if (e >= nEdges) return;
+    rk t = 0.0;
+    for (int i = 0; i < nEdgesOnEdge[e]; ++i) {
+        const int eoe = edgesOnEdge[e * me2 + i] - 1;
+        const rk w = weightsOnEdge[e * me2 + i];
+        t = half ? A(t, M(M(M(w, 0.5), A(a[eoe], b[eoe])), fEdge[eoe])) : A(t, M(M(w, a[eoe]), fEdge[eoe]));
+    }
+    cor[e] = t;
+}
+
+// stage 2.1 on the second iteration or a later large iteration, cells
+// 1..nCellsAll: the subcycle's SSH half-way back to the current
+extern "C" __global__ void ocn_si_halve_ssh_e3sm(rk *sshSubNew, rk *sshSubCur, const rk *sshCur, int nCells)
+{
+    const int c = e3_thread();
+    if (c >= nCells) return;
+    const rk s = M(0.5, A(sshSubNew[c], sshCur[c]));
+    sshSubNew[c] = s;
+    sshSubCur[c] = s;
+}
+
+// stages 2.2 (lagged = 0) and 2.5 (lagged = 1), cells 1..nPrecVec: the
+// initial residual r0 (and r00 = r0, s0 = z0 = 0)
+extern "C" __global__ void ocn_si_residual_e3sm(
+    rk *r0, rk *r00, rk *s0, rk *z0, const rk *sshCur, const rk *sshLag, const rk *btrCur, const rk *cor,
+    const rk *forcing, const rk *bottomDepthEdge, const int *nEdgesOnCell, const int *edgesOnCell,
+    const int *edgeSignOnCell, const int *cellsOnEdge, const int *maxLevelEdgeTop, const rk *dcEdge,
+    const rk *dvEdge, const rk *areaCell, int nPrecVec, int me, int lagged, rk ismf, rk alpha1, rk alpha2,
+    rk gravity, rk r1dts, rk r1dt, rk r1g)
+{
+    const int c = e3_thread();
+    if (c >= nPrecVec) return;
+    rk b1 = 0.0, b2 = 0.0, ax = 0.0;
+    for (int i = 0; i < nEdgesOnCell[c]; ++i) {
+        const int e = edgesOnCell[c * me + i] - 1;
+        if (maxLevelEdgeTop[e] == 0) continue;
+        const int c1 = cellsOnEdge[e * 2] - 1, c2 = cellsOnEdge[e * 2 + 1] - 1;
+        const rk sign = (rk)edgeSignOnCell[c * me + i];
+        const rk edgeCur = M(0.5, A(sshCur[c1], sshCur[c2]));
+        const rk thickCur = A(M(ismf, edgeCur), bottomDepthEdge[e]);
+        const rk diffCur = D(S(sshCur[c2], sshCur[c1]), dcEdge[e]);
+        const rk rhs = A(M(M(alpha2, gravity), diffCur), S(-cor[e], forcing[e]));
+        rk f1, f2, fa;
+        if (lagged) {
+            const rk edgeLag = M(0.5, A(sshLag[c1], sshLag[c2]));
+            const rk edgeMid = A(M(alpha1, edgeLag), M(alpha2, edgeCur));
+            const rk thickLag = A(M(ismf, edgeLag), bottomDepthEdge[e]);
+            const rk thickMid = A(M(ismf, edgeMid), bottomDepthEdge[e]);
+            const rk diffLag = D(S(sshLag[c2], sshLag[c1]), dcEdge[e]);
+            f1 = M(thickMid, btrCur[e]);
+            f2 = M(thickLag, rhs);
+            fa = M(thickLag, diffLag);
+        } else {
+            f1 = M(thickCur, btrCur[e]);
+            f2 = M(thickCur, rhs);
+            fa = M(thickCur, diffCur);
+        }
+        b1 = A(b1, M(M(sign, f1), dvEdge[e]));
+        b2 = A(b2, M(M(sign, f2), dvEdge[e]));
+        ax = A(ax, M(M(sign, fa), dvEdge[e]));
+    }
+    b1 = M(r1dt, b1);
+    b2 = M(r1g, b2);
+    const rk curArea = M(M(r1dts, sshCur[c]), areaCell[c]);
+    const rk lagArea = lagged ? M(M(r1dts, sshLag[c]), areaCell[c]) : curArea;
+    const rk r = S(A(S(-curArea, b1), b2), S(-lagArea, ax));
+    r0[c] = r;
+    r00[c] = r;
+    s0[c] = 0.0;
+    z0[c] = 0.0;
+}
+
+// si_precond, cells 1..nPrecVec: 'none' (jacobi = 0) a copy, 'jacobi' the
+// diagonal's reciprocal times the vector
+extern "C" __global__ void ocn_si_precond_e3sm(rk *out, const rk *in, const rk *prec, int nPrecVec, int jacobi)
+{
+    const int c = e3_thread();
+    if (c >= nPrecVec) return;
+    out[c] = jacobi ? M(in[c], prec[c]) : in[c];
+}
+
+// si_matvec_mul, cells 1..nPrecVec, the water column on ssh
+extern "C" __global__ void ocn_si_matvec_e3sm(
+    rk *out, const rk *in, const rk *ssh, const rk *bottomDepthEdge, const int *nEdgesOnCell,
+    const int *edgesOnCell, const int *edgeSignOnCell, const int *cellsOnEdge, const int *maxLevelEdgeTop,
+    const rk *dcEdge, const rk *dvEdge, const rk *areaCell, int nPrecVec, int me, rk ismf, rk r1dts)
+{
+    const int c = e3_thread();
+    if (c >= nPrecVec) return;
+    rk ax = 0.0;
+    for (int i = 0; i < nEdgesOnCell[c]; ++i) {
+        const int e = edgesOnCell[c * me + i] - 1;
+        if (maxLevelEdgeTop[e] == 0) continue;
+        const int c1 = cellsOnEdge[e * 2] - 1, c2 = cellsOnEdge[e * 2 + 1] - 1;
+        const rk thick = A(M(ismf, M(0.5, A(ssh[c1], ssh[c2]))), bottomDepthEdge[e]);
+        const rk flux = M(thick, D(S(in[c2], in[c1]), dcEdge[e]));
+        ax = A(ax, M(M((rk)edgeSignOnCell[c * me + i], flux), dvEdge[e]));
+    }
+    out[c] = S(-M(M(r1dts, in[c]), areaCell[c]), ax);
+}
+
+// si_global_reduction's one field, one thread: sum(a*b) over 1..n serially
+// (knuth = 0), or by Knuth's double-double accumulation, its high word
+extern "C" __global__ void ocn_si_dot_e3sm(rk *out, const rk *a, const rk *b, int n, int knuth)
+{
+    if (e3_thread() != 0) return;
+    rk hi = 0.0, lo = 0.0;
+    for (int i = 0; i < n; ++i) {
+        const rk prod = M(a[i], b[i]);
+        if (!knuth) {
+            hi = A(hi, prod);
+            continue;
+        }
+        const rk t1 = A(prod, hi);
+        const rk e = S(t1, prod);
+        const rk t2 = A(A(S(hi, e), S(prod, S(t1, e))), lo);
+        hi = A(t1, t2);
+        lo = S(t2, S(A(t1, t2), t1));
+    }
+    out[0] = hi;
+}
+
+// the solvers' scalar algebra, one thread: step 0 the 'sbicg' start, 1 the
+// 'scg' start, 2 an 'scg' iteration, 3 an 'sbicg' iteration, 4 resid's start
+// (tolerance + 100)**2
+extern "C" __global__ void ocn_si_scalars_e3sm(rk *cst, int step, rk tolerance)
+{
+    if (e3_thread() != 0) return;
+    const rk *g = cst + SI_G;
+    if (step == 0) {
+        cst[SI_RHO0] = g[0];
+        cst[SI_ALPHA0] = D(cst[SI_RHO0], g[1]);
+        cst[SI_BETA0] = 0.0;
+        cst[SI_OMEGA0] = 0.0;
+        cst[SI_ALPHA1] = cst[SI_ALPHA0];
+        cst[SI_BETA1] = cst[SI_BETA0];
+    } else if (step == 1) {
+        cst[SI_ALPHA0] = D(g[0], g[1]);
+        cst[SI_BETA0] = 0.0;
+        cst[SI_GAMMA0] = g[0];
+    } else if (step == 2) {
+        const rk gamma1 = g[0], omega0 = g[1];
+        cst[SI_RESID] = g[2];
+        cst[SI_GAMMA1] = gamma1;
+        cst[SI_OMEGA0] = omega0;
+        const rk beta1 = D(gamma1, cst[SI_GAMMA0]);
+        const rk alpha1 = D(gamma1, S(omega0, D(M(beta1, gamma1), cst[SI_ALPHA0])));
+        cst[SI_BETA1] = beta1;
+        cst[SI_ALPHA1] = alpha1;
+        cst[SI_BETA0] = beta1;
+        cst[SI_ALPHA0] = alpha1;
+        cst[SI_GAMMA0] = gamma1;
+    } else if (step == 3) {
+        // g: r00s0, r00z0, q0y0, y0y0, r00q0, r00y0, r00t0, r00v0, q0q0
+        const rk alpha0 = cst[SI_ALPHA1];
+        cst[SI_ALPHA0] = alpha0;
+        cst[SI_BETA0] = cst[SI_BETA1];
+        const rk omega0 = D(g[2], g[3]);
+        cst[SI_OMEGA0] = omega0;
+        cst[SI_RESID] = A(S(g[8], M(M(2.0, omega0), g[2])), M(glibc_pow(omega0, 2.0), g[3]));
+        const rk rho1 = S(g[4], M(omega0, g[5]));
+        const rk gamma1 = A(S(g[5], M(omega0, g[6])), M(M(omega0, alpha0), g[7]));
+        const rk beta1 = M(D(alpha0, omega0), D(rho1, cst[SI_RHO0]));
+        cst[SI_RHO1] = rho1;
+        cst[SI_GAMMA1] = gamma1;
+        cst[SI_BETA1] = beta1;
+        cst[SI_ALPHA1] = D(rho1, S(A(gamma1, M(beta1, g[0])), M(M(beta1, omega0), g[1])));
+        cst[SI_RHO0] = rho1;
+    } else {
+        cst[SI_RESID] = glibc_pow(A(tolerance, 100.0), 2.0);
+    }
+}
+
+// si_solver_scg's iteration head, cells 1..nPrecVec
+extern "C" __global__ void ocn_si_scg_update_e3sm(
+    rk *z1, rk *s1, rk *sshSolved, rk *r1, const rk *rh0, const rk *z0, const rk *w0, const rk *s0, const rk *r0,
+    const rk *cst, int nPrecVec)
+{
+    const int c = e3_thread();
+    if (c >= nPrecVec) return;
+    const rk beta0 = cst[SI_BETA0], alpha0 = cst[SI_ALPHA0];
+    z1[c] = A(rh0[c], M(beta0, z0[c]));
+    s1[c] = A(w0[c], M(beta0, s0[c]));
+    sshSolved[c] = A(sshSolved[c], M(alpha0, z1[c]));
+    r1[c] = S(r0[c], M(alpha0, s1[c]));
+}
+
+// si_solver_scg's iteration tail, cells 1..nPrecVec: the new vectors become the old
+extern "C" __global__ void ocn_si_scg_shift_e3sm(
+    rk *r0, rk *s0, rk *w0, rk *z0, rk *rh0, const rk *r1, const rk *s1, const rk *w1, const rk *z1,
+    const rk *rh1, int nPrecVec)
+{
+    const int c = e3_thread();
+    if (c >= nPrecVec) return;
+    r0[c] = r1[c];
+    s0[c] = s1[c];
+    w0[c] = w1[c];
+    z0[c] = z1[c];
+    rh0[c] = rh1[c];
+}
+
+// si_solver_sbicg's iteration head, cells 1..nPrecVec
+extern "C" __global__ void ocn_si_sbicg_update1_e3sm(
+    rk *ph1, rk *s1, rk *sh1, rk *z1, rk *q0, rk *qh0, rk *y0, const rk *rh0, const rk *ph0, const rk *sh0,
+    const rk *w0, const rk *s0, const rk *z0, const rk *wh0, const rk *zh0, const rk *t0, const rk *v0,
+    const rk *r0, const rk *cst, int nPrecVec)
+{
+    const int c = e3_thread();
+    if (c >= nPrecVec) return;
+    const rk beta1 = cst[SI_BETA1], omega0 = cst[SI_OMEGA0], alpha1 = cst[SI_ALPHA1];
+    ph1[c] = A(rh0[c], M(beta1, S(ph0[c], M(omega0, sh0[c]))));
+    s1[c] = A(w0[c], M(beta1, S(s0[c], M(omega0, z0[c]))));
+    sh1[c] = A(wh0[c], M(beta1, S(sh0[c], M(omega0, zh0[c]))));
+    z1[c] = A(t0[c], M(beta1, S(z0[c], M(omega0, v0[c]))));
+    q0[c] = S(r0[c], M(alpha1, s1[c]));
+    qh0[c] = S(rh0[c], M(alpha1, sh1[c]));
+    y0[c] = S(w0[c], M(alpha1, z1[c]));
+}
+
+// si_solver_sbicg's iteration tail, cells 1..nPrecVec
+extern "C" __global__ void ocn_si_sbicg_update2_e3sm(
+    rk *sshSolved, rk *r0, rk *rh0, rk *w0, rk *s0, rk *z0, rk *sh0, rk *ph0, rk *zh0, const rk *ph1,
+    const rk *qh0, const rk *q0, const rk *y0, const rk *wh0, const rk *zh1, const rk *t0, const rk *v0,
+    const rk *s1, const rk *z1, const rk *sh1, const rk *cst, int nPrecVec)
+{
+    const int c = e3_thread();
+    if (c >= nPrecVec) return;
+    const rk alpha0 = cst[SI_ALPHA0], omega0 = cst[SI_OMEGA0];
+    sshSolved[c] = A(A(sshSolved[c], M(alpha0, ph1[c])), M(omega0, qh0[c]));
+    r0[c] = S(q0[c], M(omega0, y0[c]));
+    rh0[c] = S(qh0[c], M(omega0, S(wh0[c], M(alpha0, zh1[c]))));
+    w0[c] = S(y0[c], M(omega0, S(t0[c], M(alpha0, v0[c]))));
+    s0[c] = s1[c];
+    z0[c] = z1[c];
+    sh0[c] = sh1[c];
+    ph0[c] = ph1[c];
+    zh0[c] = zh1[c];
+}
+
+// stages 2.4 and 2.7's barotropic velocity, edges 1..nEdges: with
+// temp = 1 the SSH difference across the edge on the mean of a and b first
+// (into btrNew, the Fortran's temporary), then the subcycle's velocity
+extern "C" __global__ void ocn_si_btr_update_e3sm(
+    rk *btrSubNew, rk *btrNew, const rk *btrCur, const rk *cor, const rk *forcing, const rk *a, const rk *b,
+    const int *edgeMask, const int *cellsOnEdge, const rk *dcEdge, int nEdges, int nl, rk dtSi, rk gravity,
+    int temp)
+{
+    const int e = e3_thread();
+    if (e >= nEdges) return;
+    if (temp) {
+        const int c1 = cellsOnEdge[e * 2] - 1, c2 = cellsOnEdge[e * 2 + 1] - 1;
+        btrNew[e] = S(A(M(0.5, a[c2]), M(0.5, b[c2])), A(M(0.5, a[c1]), M(0.5, b[c1])));
+    }
+    btrSubNew[e] = M((rk)edgeMask[e * nl],
+                     S(btrCur[e], M(dtSi, S(A(-cor[e], D(M(gravity, btrNew[e]), dcEdge[e])), forcing[e]))));
+}
+
+// stage 2.7's end, edges 1..nEdgesOwned with maxLevelEdgeTop > 0: the
+// subcycle's mean velocity and the barotropic thickness flux
+extern "C" __global__ void ocn_si_btr_final_e3sm(
+    rk *btrSubCur, rk *flux, const rk *btrSubNew, const rk *btrCur, const rk *sshSubCur, const rk *sshSubNew,
+    const rk *bottomDepthEdge, const int *cellsOnEdge, const int *maxLevelEdgeTop, int nEdges)
+{
+    const int e = e3_thread();
+    if (e >= nEdges || maxLevelEdgeTop[e] == 0) return;
+    const int c1 = cellsOnEdge[e * 2] - 1, c2 = cellsOnEdge[e * 2 + 1] - 1;
+    btrSubCur[e] = A(M(0.5, btrSubNew[e]), M(0.5, btrCur[e]));
+    const rk sshEdge = A(M(0.25, A(sshSubCur[c1], sshSubCur[c2])), M(0.25, A(sshSubNew[c1], sshSubNew[c2])));
+    const rk thick = A(sshEdge, bottomDepthEdge[e]);
+    flux[e] = M(M(0.5, A(btrSubNew[e], btrCur[e])), thick);
+}

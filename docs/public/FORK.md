@@ -2485,7 +2485,17 @@ friends). So far:
   subcycle's SSH, and the thickness recomputed from the mean of the new and
   current thicknesses; on a cold start, the init's barotropic split
   (`config_filter_btr_mode` included) and the forward-Euler first step.
-  The split-implicit integrator is still refused by name.
+  `'split_implicit'` (plan E4b, `ocn_time_integrator_si` and its init and
+  preconditioner) is word-exact too: stage 1's baroclinic iterations with
+  the bottom depth on edges, then per large iteration the outer and inner
+  barotropic SSH solves with E3SM's s-step BiCGStab ('sbicg') or, with
+  partition-match mode, s-step CG ('scg') with Knuth double-double sums.
+  It is held with the Jacobi preconditioner and with none, on a restart, on
+  a cold start, and over three iterations of two large iterations each.
+  Every solver sum is one GPU thread's sum in the oracle's serial order.
+  The 'ras' and 'block_jacobi' preconditioners (plan E4c) are refused by
+  name at or below 1200 cells per rank. Above that, E3SM's LAPACK build
+  switches to Jacobi and 'scg', and so does the lane.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
