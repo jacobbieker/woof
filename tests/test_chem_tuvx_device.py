@@ -64,11 +64,13 @@ def _close(got, want, what):
     assert np.all(np.isfinite(got)), what
     scale = np.maximum(np.abs(want).max(axis=-1, keepdims=True), np.finfo(np.float64).tiny)
     worst = float((np.abs(got - want) / scale).max())
+    print(f"{what}: worst {worst:.3g} of the column's largest rate")
     assert worst <= RTOL, (what, worst)
 
 
 @pytest.mark.parametrize("fixture", FIXTURES["fixtures"], ids=[f["layout"] for f in FIXTURES["fixtures"]])
-def test_the_device_rates_are_the_host_routes(core, fixture):
+def test_the_device_rates_are_the_oracles(core, fixture):
+    """Every case of every layout of the TUV-x oracle (tests/data/tuvx_oracle/fixtures.json), held to RTOL."""
     cp = _device()
     from woof.chem_tuvx_device import DeviceTuvx
     cases = fixture["cases"]
@@ -77,10 +79,10 @@ def test_the_device_rates_are_the_host_routes(core, fixture):
     esd = np.array([float.fromhex(c["earth_sun_distance_au"]) for c in cases])
     args = (stack("height_edges_km"), stack("temperature"), stack("air_layer"), stack("O2_layer"),
             stack("O3_layer"), sza, esd)
-    want = core.run(*args)
     got = DeviceTuvx(core).run(*args)
     for name in core.reactions:
-        _close(cp.asnumpy(got[name]), want[name], name)
+        want = np.array([_words(c["photolysis_rate_constants_s-1"][name]) for c in cases])
+        _close(cp.asnumpy(got[name]), want, name)
 
 
 def _columns(rng, cp):
