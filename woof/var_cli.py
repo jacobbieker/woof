@@ -59,10 +59,10 @@ def resolve_tier(tier: str, *, var4d: bool = False, backend: str | None = None,
     on a CUDA device or on Metal, and the ``reference`` tier otherwise:
 
     - 4D-Var (its observation term has no device tier yet);
-    - Metal with an ensemble (hybrid or 4DEnVar: their soft-binary64 alpha
-      transforms are not measured faster than the host there);
     - no CUDA device, or the host backend.
 
+    ``ensemble`` (hybrid or 4DEnVar) does not change the pick: on Metal the
+    oracle tier is ~5x the reference tier's speed there too, with its words.
     An explicit tier is returned as given, with no reason.
     """
     if tier != "auto":
@@ -76,8 +76,6 @@ def resolve_tier(tier: str, *, var4d: bool = False, backend: str | None = None,
             backend = requested()
         except BackendUnavailable as exc:
             return "reference", f"no device backend ({exc})"
-    if backend == "mlx" and ensemble:
-        return "reference", "Metal with an ensemble (the hybrid's oracle tier is not measured faster there)"
     if backend == "mlx":
         return "oracle", "Metal (the oracle tier gives the reference tier's words)"
     if backend != "cuda":
@@ -110,8 +108,8 @@ def register_cli(subparsers):
     p.add_argument("--out", type=Path, default=None,
                    help="analysis bundle directory to write (must not exist); required except with --multi-inc 1")
     p.add_argument("--tier", choices=TIER_CHOICES, default="auto",
-                   help="auto (default): oracle on a CUDA device or Metal, otherwise reference (4D-Var, a hybrid "
-                        "or 4DEnVar on Metal, no device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with "
+                   help="auto (default): oracle on a CUDA device or Metal, otherwise reference (4D-Var, "
+                        "no device), with a one-line notice; reference: NumPy binary64; oracle: GPU binary64 with "
                         "WRFDA's serial dot product (the reference's words); production: GPU binary32")
     p.add_argument("--ntmax", type=_ntmax, default=50,
                    help="inner iterations per outer loop (WRFDA ntmax; default 50); a comma list gives each loop's")
