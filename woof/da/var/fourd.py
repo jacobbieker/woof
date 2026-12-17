@@ -369,8 +369,10 @@ def device_obs_default() -> bool:
         name = backend.requested()
     except backend.BackendUnavailable:
         return False
-    if name == "mlx":
-        return True
+    if name == "mlx":   # an explicit WOOF_BACKEND=mlx without MLX keeps the host term
+        import importlib.util
+
+        return importlib.util.find_spec("mlx") is not None
     if name != "cuda":
         return False
     try:
