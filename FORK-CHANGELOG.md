@@ -7,6 +7,21 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Coupled hex sea ice (X3, `--mpas-ocean-sea-ice mpas-seaice`) starts from the observed analysis by default in the
+  corrected mode (user decision 2026-12-17): `--mpas-ocean-sea-ice-obs` unset is `default`, the WRF route's chain
+  (OSI SAF, then NSIDC; `woof.ingest.sea_ice_obs.DEFAULT_CHAIN`); a start neither covers keeps the prior start
+  (the atmosphere's `xice`, `icedepth` or the hemisphere prior 1 m north / 0.5 m south) with a logged note. The
+  exact mode and `prior` (old name `off`) read no analysis. Before: no analysis unless named.
+- Coupled MPAS-Ocean frazil under the coupled sea ice (X3, opt-in: `config_use_frazil_ice_formation = .true.`
+  with `--mpas-ocean-sea-ice mpas-seaice`; still refused without the coupled ice). The ocean's books carry the
+  frazil's heat, water and salt; the ice grows what the export hands it (`Fioo_frazil`, `Fioo_q`). Under BL99,
+  where the member books no frazil, WOOF keeps the member's two frazil rows beside its words (`woofFrazil`).
+  Energy is gated with the unclosed energy counted in the corrected mode and reported, not gated, in the exact
+  mode. With the frazil on, `config_specific_heat_sea_water` defaults to E3SM's 3.996e3 (v8.4.2's Registry:
+  3985) unless the namelist names it; only for coupled frazil with the sea ice. The books' unclosed energy
+  (`verticalThermoEnergyUnclosed`, read only) now also counts what `init_vertical_profile`'s thin-snow and
+  above-melting resets add before `einit` (deposition onto thin snow made it 3e-8 of the content); BL99's own
+  check is unchanged. Without the frazil no model word changes.
 - MPAS-Seaice books (corrected mode only, read-only; user decision 2026-12-16, option (b)): the vertical
   thermodynamics writes out the energy BL99 leaves unclosed (`efinal - einit - einp` per category, weighted by
   `aicen_init`) to `pools["woof"]["verticalThermoEnergyUnclosed"]`; the conservation-check member counts it
@@ -49,7 +64,7 @@ releases and is kept as upstream wrote it.
   5 dBZ, the NEXRAD clear-air rule for no echo). `woof rda coverage` lists the composites over an area. Stage-2
   weights w_composite and w_composite_clear are 0.20 (error inflated from 5 to about 11 dBZ for the composite's
   representativeness and its correlated slots; at 1.0 the term dominated J and worsened the conventional fit; pb gate:
-  upper-air wind and surface fits within 5% of the no-composite run, composite misfit still falling). The term stays opt-in.
+  upper-air wind and surface fits within 5.2% of the no-composite run (22.3k against 21.2k), composite misfit still falling). The term stays opt-in.
 - WOOF-RDA anywhere A9: the fast engine at the WSR-88Ds outside the lower 48. The site table adds the 16 Level II
   sites of Alaska, Hawaii, Puerto Rico, Guam, Korea and Okinawa (NCEI HOMR positions; RKJK and RODN are
   intermittent in the bucket). The new fork recipe `fast_nexrad_2026-12-15.yaml` (region `nexrad`, spherical

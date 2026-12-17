@@ -67,6 +67,7 @@ from woof.ingest.hrrr import (HrrrNativeSnapshot,
 from woof.ingest.real import RealInitResult, initialize_real
 from woof.ingest.land_state import land_state_context
 from woof.ingest.ruc_soil import preprocess_land_surface_soil
+from woof.ingest.sea_ice_obs import default_on_for as _default_sea_ice_for
 from woof.ingest.soil import (NoahSoilState, reconciler_soil_temperature,
                                reconciler_sst, soil_source_orography)
 from woof.ingest.water_temperature import WaterTemperatureStatics
@@ -1603,6 +1604,7 @@ def finalize_prepared_child(
         # its root takes (woof/ingest/land_state.py).
         land_state=land_state_context(
             grid, getattr(horizontal, "valid_time", None)),
+        observed_sea_ice=_default_sea_ice_for(cfg),
         route=_WATER_ROUTE)
     save_mub = state.mub2d.copy()
 

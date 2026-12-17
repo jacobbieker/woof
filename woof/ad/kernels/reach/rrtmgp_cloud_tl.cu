@@ -113,8 +113,8 @@ __device__ inline ad_t interp_ice(_AdP0 table, int size, int band, int nband, in
 
 
  
-template <typename T, bool DERIVE_TEMPERATURE = false, typename _AdP0, typename _AdP1, typename _AdP2, typename _AdP3, typename _AdP4, typename _AdP5, typename _AdP6, typename _AdP9, typename _AdP10, typename _AdP11, typename _AdP14>
-__device__ inline void rrtmgp_append_profile_impl(_AdP0 play, _AdP1 plev, _AdP2 tlay, _AdP3 tlev, _AdP4 qv, _AdP5 up_play, _AdP6 up_plev, const T* up_tlay, const T* up_tlev, _AdP9 up_qv, _AdP10 out_play, _AdP11 out_plev, T* out_tlay, T* out_tlev, _AdP14 out_qv, int ncol, int model_nlay, int upper_nlay, int spc, int spl, int sec, int sel, int stc, int stl, int sic, int sil, int sqc, int sql) {
+template <typename T, bool DERIVE_TEMPERATURE = false, typename _AdP0, typename _AdP1, typename _AdP2, typename _AdP3, typename _AdP4, typename _AdP5, typename _AdP6, typename _AdP7, typename _AdP8, typename _AdP9, typename _AdP10, typename _AdP11, typename _AdP12, typename _AdP13, typename _AdP14>
+__device__ inline void rrtmgp_append_profile_impl(_AdP0 play, _AdP1 plev, _AdP2 tlay, _AdP3 tlev, _AdP4 qv, _AdP5 up_play, _AdP6 up_plev, _AdP7 up_tlay, _AdP8 up_tlev, _AdP9 up_qv, _AdP10 out_play, _AdP11 out_plev, _AdP12 out_tlay, _AdP13 out_tlev, _AdP14 out_qv, int ncol, int model_nlay, int upper_nlay, int spc, int spl, int sec, int sel, int stc, int stl, int sic, int sil, int sqc, int sql) {
   const int nlay = model_nlay + upper_nlay;
   const int index = blockDim.x * blockIdx.x + threadIdx.x;
   if (index >= ncol * (nlay + 1)) return;
@@ -556,5 +556,218 @@ void rrtmgp_prepare_sw_inputs_fp64_tl(
     inc_gpt[index] = solar[index % ngpt];
   }
   if (index < ncol * nlay) mu0[index] = __double2float_rn(mu[index / nlay]);
+
+}
+
+extern "C" __global__
+void rrtmgp_append_profile_fp32_tl(
+    const ad_scalar_t* _ad_v_play,
+    const ad_scalar_t* _ad_d_play,
+    const ad_scalar_t* _ad_v_plev,
+    const ad_scalar_t* _ad_d_plev,
+    const ad_scalar_t* _ad_v_tlay,
+    const ad_scalar_t* _ad_d_tlay,
+    const ad_scalar_t* _ad_v_tlev,
+    const ad_scalar_t* _ad_d_tlev,
+    const ad_scalar_t* _ad_v_qv,
+    const ad_scalar_t* _ad_d_qv,
+    const ad_scalar_t* _ad_v_up_play,
+    const ad_scalar_t* _ad_d_up_play,
+    const ad_scalar_t* _ad_v_up_plev,
+    const ad_scalar_t* _ad_d_up_plev,
+    const ad_scalar_t* _ad_v_up_tlay,
+    const ad_scalar_t* _ad_d_up_tlay,
+    const ad_scalar_t* _ad_v_up_tlev,
+    const ad_scalar_t* _ad_d_up_tlev,
+    const ad_scalar_t* _ad_v_up_qv,
+    const ad_scalar_t* _ad_d_up_qv,
+    ad_scalar_t* _ad_v_out_play,
+    ad_scalar_t* _ad_d_out_play,
+    ad_scalar_t* _ad_v_out_plev,
+    ad_scalar_t* _ad_d_out_plev,
+    ad_scalar_t* _ad_v_out_tlay,
+    ad_scalar_t* _ad_d_out_tlay,
+    ad_scalar_t* _ad_v_out_tlev,
+    ad_scalar_t* _ad_d_out_tlev,
+    ad_scalar_t* _ad_v_out_qv,
+    ad_scalar_t* _ad_d_out_qv,
+    int ncol,
+    int model_nlay,
+    int upper_nlay,
+    int spc,
+    int spl,
+    int sec,
+    int sel,
+    int stc,
+    int stl,
+    int sic,
+    int sil,
+    int sqc,
+    int sql)
+{
+    using namespace ad_rrtmgp_cloud_tl_detail;
+    using namespace ad;
+    ad_in_ptr play{_ad_v_play, _ad_d_play};
+    ad_in_ptr plev{_ad_v_plev, _ad_d_plev};
+    ad_in_ptr tlay{_ad_v_tlay, _ad_d_tlay};
+    ad_in_ptr tlev{_ad_v_tlev, _ad_d_tlev};
+    ad_in_ptr qv{_ad_v_qv, _ad_d_qv};
+    ad_in_ptr up_play{_ad_v_up_play, _ad_d_up_play};
+    ad_in_ptr up_plev{_ad_v_up_plev, _ad_d_up_plev};
+    ad_in_ptr up_tlay{_ad_v_up_tlay, _ad_d_up_tlay};
+    ad_in_ptr up_tlev{_ad_v_up_tlev, _ad_d_up_tlev};
+    ad_in_ptr up_qv{_ad_v_up_qv, _ad_d_up_qv};
+    ad_out_ptr out_play{_ad_v_out_play, _ad_d_out_play};
+    ad_out_ptr out_plev{_ad_v_out_plev, _ad_d_out_plev};
+    ad_out_ptr out_tlay{_ad_v_out_tlay, _ad_d_out_tlay};
+    ad_out_ptr out_tlev{_ad_v_out_tlev, _ad_d_out_tlev};
+    ad_out_ptr out_qv{_ad_v_out_qv, _ad_d_out_qv};
+
+  rrtmgp_append_profile_impl<ad_t>(
+      play, plev, tlay, tlev, qv, up_play, up_plev, up_tlay, up_tlev, up_qv,
+      out_play, out_plev, out_tlay, out_tlev, out_qv, ncol, model_nlay, upper_nlay,
+      spc, spl, sec, sel, stc, stl, sic, sil, sqc, sql);
+
+}
+
+extern "C" __global__
+void rrtmgp_append_profile_fp64_tl(
+    const ad_scalar_t* _ad_v_play,
+    const ad_scalar_t* _ad_d_play,
+    const ad_scalar_t* _ad_v_plev,
+    const ad_scalar_t* _ad_d_plev,
+    const ad_scalar_t* _ad_v_tlay,
+    const ad_scalar_t* _ad_d_tlay,
+    const ad_scalar_t* _ad_v_tlev,
+    const ad_scalar_t* _ad_d_tlev,
+    const ad_scalar_t* _ad_v_qv,
+    const ad_scalar_t* _ad_d_qv,
+    const ad_scalar_t* _ad_v_up_play,
+    const ad_scalar_t* _ad_d_up_play,
+    const ad_scalar_t* _ad_v_up_plev,
+    const ad_scalar_t* _ad_d_up_plev,
+    const ad_scalar_t* _ad_v_up_tlay,
+    const ad_scalar_t* _ad_d_up_tlay,
+    const ad_scalar_t* _ad_v_up_tlev,
+    const ad_scalar_t* _ad_d_up_tlev,
+    const ad_scalar_t* _ad_v_up_qv,
+    const ad_scalar_t* _ad_d_up_qv,
+    ad_scalar_t* _ad_v_out_play,
+    ad_scalar_t* _ad_d_out_play,
+    ad_scalar_t* _ad_v_out_plev,
+    ad_scalar_t* _ad_d_out_plev,
+    ad_scalar_t* _ad_v_out_tlay,
+    ad_scalar_t* _ad_d_out_tlay,
+    ad_scalar_t* _ad_v_out_tlev,
+    ad_scalar_t* _ad_d_out_tlev,
+    ad_scalar_t* _ad_v_out_qv,
+    ad_scalar_t* _ad_d_out_qv,
+    int ncol,
+    int model_nlay,
+    int upper_nlay,
+    int spc,
+    int spl,
+    int sec,
+    int sel,
+    int stc,
+    int stl,
+    int sic,
+    int sil,
+    int sqc,
+    int sql)
+{
+    using namespace ad_rrtmgp_cloud_tl_detail;
+    using namespace ad;
+    ad_in_ptr play{_ad_v_play, _ad_d_play};
+    ad_in_ptr plev{_ad_v_plev, _ad_d_plev};
+    ad_in_ptr tlay{_ad_v_tlay, _ad_d_tlay};
+    ad_in_ptr tlev{_ad_v_tlev, _ad_d_tlev};
+    ad_in_ptr qv{_ad_v_qv, _ad_d_qv};
+    ad_in_ptr up_play{_ad_v_up_play, _ad_d_up_play};
+    ad_in_ptr up_plev{_ad_v_up_plev, _ad_d_up_plev};
+    ad_in_ptr up_tlay{_ad_v_up_tlay, _ad_d_up_tlay};
+    ad_in_ptr up_tlev{_ad_v_up_tlev, _ad_d_up_tlev};
+    ad_in_ptr up_qv{_ad_v_up_qv, _ad_d_up_qv};
+    ad_out_ptr out_play{_ad_v_out_play, _ad_d_out_play};
+    ad_out_ptr out_plev{_ad_v_out_plev, _ad_d_out_plev};
+    ad_out_ptr out_tlay{_ad_v_out_tlay, _ad_d_out_tlay};
+    ad_out_ptr out_tlev{_ad_v_out_tlev, _ad_d_out_tlev};
+    ad_out_ptr out_qv{_ad_v_out_qv, _ad_d_out_qv};
+
+  rrtmgp_append_profile_impl<ad_t>(
+      play, plev, tlay, tlev, qv, up_play, up_plev, up_tlay, up_tlev, up_qv,
+      out_play, out_plev, out_tlay, out_tlev, out_qv, ncol, model_nlay, upper_nlay,
+      spc, spl, sec, sel, stc, stl, sic, sil, sqc, sql);
+
+}
+
+extern "C" __global__
+void rrtmgp_append_lw_profile_tl(
+    const ad_scalar_t* _ad_v_play,
+    const ad_scalar_t* _ad_d_play,
+    const ad_scalar_t* _ad_v_plev,
+    const ad_scalar_t* _ad_d_plev,
+    const ad_scalar_t* _ad_v_tlay,
+    const ad_scalar_t* _ad_d_tlay,
+    const ad_scalar_t* _ad_v_tlev,
+    const ad_scalar_t* _ad_d_tlev,
+    const ad_scalar_t* _ad_v_qv,
+    const ad_scalar_t* _ad_d_qv,
+    const ad_scalar_t* _ad_v_up_play,
+    const ad_scalar_t* _ad_d_up_play,
+    const ad_scalar_t* _ad_v_up_plev,
+    const ad_scalar_t* _ad_d_up_plev,
+    const ad_scalar_t* _ad_v_up_tlay,
+    const ad_scalar_t* _ad_d_up_tlay,
+    const ad_scalar_t* _ad_v_up_tlev,
+    const ad_scalar_t* _ad_d_up_tlev,
+    const ad_scalar_t* _ad_v_up_qv,
+    const ad_scalar_t* _ad_d_up_qv,
+    ad_scalar_t* _ad_v_out_play,
+    ad_scalar_t* _ad_d_out_play,
+    ad_scalar_t* _ad_v_out_plev,
+    ad_scalar_t* _ad_d_out_plev,
+    ad_scalar_t* _ad_v_out_tlay,
+    ad_scalar_t* _ad_d_out_tlay,
+    ad_scalar_t* _ad_v_out_tlev,
+    ad_scalar_t* _ad_d_out_tlev,
+    ad_scalar_t* _ad_v_out_qv,
+    ad_scalar_t* _ad_d_out_qv,
+    int ncol,
+    int model_nlay,
+    int upper_nlay,
+    int spc,
+    int spl,
+    int sec,
+    int sel,
+    int stc,
+    int stl,
+    int sic,
+    int sil,
+    int sqc,
+    int sql)
+{
+    using namespace ad_rrtmgp_cloud_tl_detail;
+    using namespace ad;
+    ad_in_ptr play{_ad_v_play, _ad_d_play};
+    ad_in_ptr plev{_ad_v_plev, _ad_d_plev};
+    ad_in_ptr tlay{_ad_v_tlay, _ad_d_tlay};
+    ad_in_ptr tlev{_ad_v_tlev, _ad_d_tlev};
+    ad_in_ptr qv{_ad_v_qv, _ad_d_qv};
+    ad_in_ptr up_play{_ad_v_up_play, _ad_d_up_play};
+    ad_in_ptr up_plev{_ad_v_up_plev, _ad_d_up_plev};
+    ad_in_ptr up_tlay{_ad_v_up_tlay, _ad_d_up_tlay};
+    ad_in_ptr up_tlev{_ad_v_up_tlev, _ad_d_up_tlev};
+    ad_in_ptr up_qv{_ad_v_up_qv, _ad_d_up_qv};
+    ad_out_ptr out_play{_ad_v_out_play, _ad_d_out_play};
+    ad_out_ptr out_plev{_ad_v_out_plev, _ad_d_out_plev};
+    ad_out_ptr out_tlay{_ad_v_out_tlay, _ad_d_out_tlay};
+    ad_out_ptr out_tlev{_ad_v_out_tlev, _ad_d_out_tlev};
+    ad_out_ptr out_qv{_ad_v_out_qv, _ad_d_out_qv};
+
+  rrtmgp_append_profile_impl<ad_t, true>(
+      play, plev, tlay, tlev, qv, up_play, up_plev, up_tlay, up_tlev, up_qv,
+      out_play, out_plev, out_tlay, out_tlev, out_qv, ncol, model_nlay, upper_nlay,
+      spc, spl, sec, sel, stc, stl, sic, sil, sqc, sql);
 
 }

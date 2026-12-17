@@ -416,22 +416,51 @@ def field_choice() -> str:
     return value
 
 
-def apply_observed_sea_ice(fields, *, context, landmask=None, lake_mask=None, source: str | None = None):
+#: The default (user decision 2026-12-17): with ``WOOF_SEA_ICE_ANALYSIS`` unset, a correct-mode run
+#: starts its ice from the observed analysis (OSI SAF, then NSIDC where OSI SAF has no file), and a
+#: start no analysis answers keeps the forcing's ice with a logged note.  ``off`` restores the old
+#: start (the forcing's fraction, rounded at the LSM's threshold); an explicit ``osisaf`` or ``nsidc``
+#: names one analysis only.  Exact mode (``GPUWM_WRF_EXACT=1``, or a run with ``seaice_prognostic``
+#: off, as ``physics.mode = exact`` sets it) keeps WRF's own start.
+DEFAULT_CHAIN = ("osisaf", "nsidc")
+
+#: Open-sea cells equatorward of this latitude cannot hold ice (the Bohai Sea, 37-41 N, is the lowest
+#: iced water), so a default start whose open sea lies wholly below it fetches nothing.
+ICE_POSSIBLE_LATITUDE = 35.0
+
+
+def default_on_for(cfg) -> bool:
+    """Whether a run's start takes the observed sea ice by default: correct mode with the prognostic ice."""
+
+    from woof import correct_mode
+    return (not correct_mode.STRICT) and bool(getattr(cfg, "seaice_prognostic", False))
+
+
+def apply_observed_sea_ice(fields, *, context, landmask=None, lake_mask=None, source: str | None = None,
+                           default_on: bool = False):
     """Observed sea-ice fraction in a metgrid field set, on the open-sea cells an analysis covers.
 
     The WRF-route seam (:func:`woof.ingest.ruc_soil.preprocess_land_surface_soil`) calls this before
     any land model reconciles its ice, so the fraction then goes the way the forcing's would: rounded
     to 0/1 at 0.5, or kept under ``fractional_seaice = 1``.  ``source`` defaults to
-    ``$WOOF_SEA_ICE_ANALYSIS`` (off).  Lakes keep their own ice (woof.ingest.lake_ice); land is never
-    touched.  A cell the analysis newly freezes has its skin capped at 271.4 K.  Returns ``(fields,
-    receipt)``; ``fields`` is the input mapping itself when nothing changed.
+    ``$WOOF_SEA_ICE_ANALYSIS``; unset, ``default_on`` (:func:`default_on_for`) asks for
+    :data:`DEFAULT_CHAIN` and anything else for nothing.  Lakes keep their own ice
+    (woof.ingest.lake_ice); land is never touched.  A cell the analysis newly freezes has its skin
+    capped at 271.4 K.  Returns ``(fields, receipt)``; ``fields`` is the input mapping itself when
+    nothing changed.  A start no analysis covers is logged and keeps the forcing's ice; it never fails.
     """
 
-    choice = source if source is not None else field_choice()
-    if choice == "off":
+    if source is not None:
+        chain, defaulted = (source,), False
+    elif os.environ.get(FIELDS_ENV, "").strip():
+        chain, defaulted = (field_choice(),), False
+    else:
+        chain, defaulted = (DEFAULT_CHAIN if default_on else ("off",)), True
+    if chain == ("off",):
         return fields, {"analysis": "off"}
+    label = "default" if defaulted else chain[0]
     if context is None:
-        return fields, {"analysis": f"none ({choice}): this route passed no domain context"}
+        return fields, {"analysis": f"none ({label}): this route passed no domain context"}
     from woof.ingest.snow_analysis import _cell_spacing_m
     from woof.ingest.soil import _host
 
@@ -439,21 +468,35 @@ def apply_observed_sea_ice(fields, *, context, landmask=None, lake_mask=None, so
     lon = np.asarray(context.longitude, dtype=np.float64)
     land_source = landmask if landmask is not None else fields.get("LANDMASK", fields.get("LANDSEA"))
     if land_source is None:
-        return fields, {"analysis": f"none ({choice}): no land mask to tell the sea from the land"}
+        return fields, {"analysis": f"none ({label}): no land mask to tell the sea from the land"}
     sea = _host(land_source) < 0.5
     if lake_mask is not None:
         sea &= ~_host(lake_mask).astype(bool)
     if not sea.any():
-        return fields, {"analysis": f"none ({choice}): the domain has no open-sea cells"}
-    observed = observed_sea_ice(context.valid_time, lat[sea], lon[sea],
-                                cell_width_m=_cell_spacing_m(lat, lon), source=choice)
-    covered = np.zeros(lat.shape, bool)
-    fraction = np.zeros(lat.shape)
-    covered[sea] = np.isfinite(observed.fraction)
-    fraction[sea] = np.nan_to_num(observed.fraction)
-    receipt = {"analysis": choice, **observed.receipt, "sea_cells": int(sea.sum()),
-               "sea_cells_covered": int(covered.sum())}
+        return fields, {"analysis": f"none ({label}): the domain has no open-sea cells"}
+    if defaulted and not (np.abs(lat[sea]) >= ICE_POSSIBLE_LATITUDE).any():
+        return fields, {"analysis": f"none (default): no open-sea cell poleward of {ICE_POSSIBLE_LATITUDE:g} degrees"}
+    spacing = _cell_spacing_m(lat, lon)
+    tried = []
+    for choice in chain:
+        observed = observed_sea_ice(context.valid_time, lat[sea], lon[sea], cell_width_m=spacing, source=choice)
+        covered = np.zeros(lat.shape, bool)
+        fraction = np.zeros(lat.shape)
+        covered[sea] = np.isfinite(observed.fraction)
+        fraction[sea] = np.nan_to_num(observed.fraction)
+        receipt = {"analysis": choice, **observed.receipt, "sea_cells": int(sea.sum()),
+                   "sea_cells_covered": int(covered.sum())}
+        if defaulted:
+            receipt["by_default"] = True
+            if tried:
+                receipt["fell_back_from"] = list(tried)
+        if covered.any():
+            break
+        tried.append(choice)
     if not covered.any():
+        if defaulted:
+            print(f"note: sea ice: no {' or '.join(chain)} analysis covers this start; it keeps the forcing's "
+                  f"ice ({FIELDS_ENV}=off silences this)", file=sys.stderr, flush=True)
         return fields, receipt
     out = dict(fields)
     names = [name for name in ("XICE", "SEAICE") if name in out] or ["SEAICE"]
@@ -482,13 +525,13 @@ def apply_observed_sea_ice(fields, *, context, landmask=None, lake_mask=None, so
         ice_area_fraction_after=round(float(fraction[covered].mean()), 4),
         cells_newly_ice_at_half=int(newly.sum()),
         cells_no_longer_ice_at_half=int(np.count_nonzero(covered & (fraction < 0.5) & (before >= 0.5))))
-    print(f"note: sea ice: {choice} on {int(covered.sum())} of {int(sea.sum())} open-sea cell(s); mean "
+    print(f"note: sea ice: {choice}{' (default)' if defaulted else ''} on {int(covered.sum())} of {int(sea.sum())} open-sea cell(s); mean "
           f"ice fraction there {receipt['ice_area_fraction_before']} -> {receipt['ice_area_fraction_after']}",
           file=sys.stderr, flush=True)
     return out, receipt
 
 
 __all__ = ["CHOICES", "NORTH_PRIOR_M", "SOUTH_PRIOR_M", "PolarGrid", "SeaIceSource", "SeaIceStart",
-           "THICKNESS_NONE", "THICKNESS_PRIOR", "THICKNESS_SOURCE", "acquire", "apply_observed_sea_ice",
-           "field_choice", "load_sources",
+           "DEFAULT_CHAIN", "ICE_POSSIBLE_LATITUDE", "THICKNESS_NONE", "THICKNESS_PRIOR", "THICKNESS_SOURCE", "acquire", "apply_observed_sea_ice",
+           "default_on_for", "field_choice", "load_sources",
            "observed_sea_ice", "read_analysis", "sample_on_points", "thickness_ladder"]

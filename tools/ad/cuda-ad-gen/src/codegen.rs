@@ -946,6 +946,31 @@ fn passive_math_wrapper(name: &str, mode: AdMode) -> Option<String> {
     Some(s)
 }
 
+/// The type parameters (`typename T` / `class T`) of the `template <...>` that heads a device function, read from
+/// its tokens before the parameter list.  A pointer parameter whose base type is one of them follows the active
+/// scalar like a `float*` one: the generated call sites rewrite the explicit argument (`<float>`) to `ad_t`, so
+/// a `const T*` left untemplated would ask a `const ad_t*` of a derivative pointer view and fail to match.
+fn template_type_params(toks: &[Token], start: usize, params_open: usize) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let Some(t0) = (start..params_open).find(|&k| toks[k].is_ident("template")) else { return names };
+    let mut depth = 0i32;
+    let mut k = t0 + 1;
+    while k < params_open {
+        if toks[k].is_punct("<") {
+            depth += 1;
+        } else if toks[k].is_punct(">") {
+            depth -= 1;
+            if depth == 0 { break; }
+        } else if depth == 1 && (toks[k].is_ident("typename") || toks[k].is_ident("class")) {
+            if let Some(n) = toks[k + 1..params_open].iter().find(|t| !t.is_trivia()).filter(|t| t.kind == TokKind::Ident) {
+                names.insert(n.text.clone());
+            }
+        }
+        k += 1;
+    }
+    names
+}
+
 fn emit_device_fwd_decl(
     toks: &[Token],
     name: &str,
@@ -964,9 +989,11 @@ fn emit_device_fwd_decl(
     }
     let empty_ptrs = HashSet::new();
     let empty_roles: std::collections::HashMap<String, &'static str> = std::collections::HashMap::new();
+    let type_params = template_type_params(toks, start, params_open);
     let mut tpl_params: Vec<(usize, String, bool)> = Vec::new();
     for (idx, p) in params.iter().enumerate() {
-        let is_act = p.is_active_scalar_type || extra_scalar.map(|e| p.base_type == e).unwrap_or(false) || (allow_widening && p.base_type == "double");
+        let is_act = p.is_active_scalar_type || extra_scalar.map(|e| p.base_type == e).unwrap_or(false) || (allow_widening && p.base_type == "double")
+            || (p.ptr_depth == 1 && type_params.contains(&p.base_type));
         let has_amp = (p.start..p.end).any(|k| toks[k].is_punct("&"));
         let has_const = (p.start..p.end).any(|k| toks[k].is_ident("const"));
         let has_eq = (p.start..p.end).any(|k| toks[k].is_punct("="));
@@ -1074,8 +1101,10 @@ fn emit_device_func(
     // (param_idx, template_param_name, is_fwd_ref)
     let mut tpl_params: Vec<(usize, String, bool)> = Vec::new();
     let mut helper_ptr_names: HashSet<String> = HashSet::new();
+    let type_params = template_type_params(toks, start, params_open);
     for (idx, p) in params.iter().enumerate() {
-        let is_act = p.is_active_scalar_type || extra_scalar.map(|e| p.base_type == e).unwrap_or(false) || (allow_widening && p.base_type == "double");
+        let is_act = p.is_active_scalar_type || extra_scalar.map(|e| p.base_type == e).unwrap_or(false) || (allow_widening && p.base_type == "double")
+            || (p.ptr_depth == 1 && type_params.contains(&p.base_type));
         let has_amp = (p.start..p.end).any(|k| toks[k].is_punct("&"));
         let has_const = (p.start..p.end).any(|k| toks[k].is_ident("const"));
         let has_eq = (p.start..p.end).any(|k| toks[k].is_punct("="));
@@ -2633,5 +2662,23 @@ extern "C" __global__ void upd(float* cwm, const float* dt, int n) {
         let prov = Provenance { label: "upd.cu", sha256: None, notice: None };
         let meta = generate_metadata_json(&prov, &unit, None);
         assert!(meta.contains("{\"name\": \"cwm\", \"type\": \"float\", \"role\": \"inout\", \"array_id\": 0}"), "{}", meta);
+    }
+
+    #[test]
+    fn type_parameter_pointers_follow_the_active_scalar() {
+        // `rrtmgp_append_profile_impl<float>(...)`: the call site's explicit `<float>` becomes `<ad_t>`, so a
+        // `const T*` parameter must take the derivative pointer view as the `float*` ones do (rrtmgp_cloud, NVRTC
+        // "no instance of function template ... matches the argument list" before).
+        let src = "template <typename T, bool D = false>\n__device__ __forceinline__ void h(const float* a, const T* b, T* c, int n) {\n\
+                   int i = threadIdx.x; if (i >= n) return;\n c[i] = (T)a[i] + b[i];\n}\n\
+                   extern \"C\" __global__ void k(const float* a, const float* b, float* c, int n) {\n h<float>(a, b, c, n);\n}\n";
+        let toks = lexer::tokenize(src);
+        let unit = parser::parse_cuda(&toks, None, None).expect("parse");
+        let prov = Provenance { label: "t.cu", sha256: None, notice: None };
+        for mode in [AdMode::TangentLinear, AdMode::Reverse] {
+            let out = generate_source_with_options(&prov, "t", &toks, &unit, None, mode, true);
+            assert!(out.contains("void h(_AdP0 a, _AdP1 b, _AdP2 c, int n)"), "{}", out);
+            assert!(out.contains("h<ad_t>(a, b, c, n)"), "{}", out);
+        }
     }
 }

@@ -658,6 +658,24 @@ class _ColumnBatchState:
         return self.mub2d + self.mup
 
 
+
+#: Hex R1's Noah-MP cold-start snow-layer temperatures.  Unset: RunConfig's default, 2 (a conduction
+#: profile between skin and top soil), the same default the WRF route runs (woof/config.py
+#: ``noahmp_snow_tinit``; user decision 2026-12-17).  ``WOOF_HEX_NOAHMP_SNOW_TINIT=1`` restores WRF's
+#: isothermal SNOW_INIT start.
+SNOW_TINIT_ENV = "WOOF_HEX_NOAHMP_SNOW_TINIT"
+
+
+def _snow_tinit_option() -> dict:
+    import os
+    text = os.environ.get(SNOW_TINIT_ENV, "").strip()
+    if not text:
+        return {}
+    if text not in ("1", "2"):
+        raise ValueError(f"{SNOW_TINIT_ENV}={text!r} must be 1 (WRF's isothermal pack) or 2 (conduction profile)")
+    return {"noahmp_snow_tinit": int(text)}
+
+
 class MpasColumnBatchPhysics:
     """Persistent two-phase physics seam for one MPAS column batch.
 
@@ -842,6 +860,7 @@ class MpasColumnBatchPhysics:
             radt_minutes=cadences["radt_minutes"],
             bldt=cadences["bldt_minutes"],
             cudt_minutes=cadences["cudt_minutes"],
+            **_snow_tinit_option(),
             **correct.settings)
         self._cfg = cfg
         self._correct_mode = correct

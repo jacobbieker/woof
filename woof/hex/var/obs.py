@@ -11,8 +11,15 @@ way ``oops::Observers`` / ``ufo::ObsOperator`` / ``ufo::LinearObsOperator`` do i
 * the vector ``y`` is every obs space's ``ioda::ObsVector`` (location-major,
   ``index = location * nvars + variable``) one after another;
 * ``mask`` is "ObsValue, ObsError and H(x) present and the location interpolated", ``d`` the
-  innovation ObsValue - H(x) and ``err`` ``ObsError`` (zero and one where masked out).  No QC filter
-  runs (H2a's ctests are ``hofx3d`` and filter-free), so ``mask`` is what ``Jo`` sums over.
+  innovation ObsValue - H(x) and ``err`` ``ObsError`` (zero and one where masked out).  Without
+  ``filters`` no QC runs (H2a's ctests are ``hofx3d`` and filter-free), so ``mask`` is what ``Jo``
+  sums over.
+* with ``filters`` (an obs space's ``obs filters``, :mod:`.filters`, H2c) the UFO filters run
+  about this state at the given outer-loop ``iteration`` on the obs space's
+  :class:`~.filters.QCState` (kept across loops by the caller); ``mask`` then also needs the QC
+  flag to pass and ``err`` is the filters' effective error;
+* with ``varqc: {huber: delta}`` (opt-in) ``err`` is the Huber-reweighted error about this state
+  and :meth:`HexObsTerm.jo_nonlinear` the Huber Jo (:mod:`.filters`).
 """
 from __future__ import annotations
 
@@ -26,6 +33,7 @@ from .geometry import HexVarGeometry
 from .geovals import LinearGetValues, get_values
 from .interp import MISSING, BarycentricInterpolator
 from .ioda import ObsSpace
+from .filters import FilterData, ObsFilters, QCState, huber_error, huber_options, huber_rho
 from .ufo import Operator, OperatorRefusal, make_operator
 
 
@@ -37,10 +45,13 @@ class ObsSpaceConfig:
     simulated: Sequence[str]
     operator: Mapping
     linear_operator: Mapping | None = None
+    filters: Sequence[Mapping] = ()
+    varqc: Mapping | None = None
 
 
 class _Space:
-    def __init__(self, geom, state, cfg: ObsSpaceConfig, mode: str):
+    def __init__(self, geom, state, cfg: ObsSpaceConfig, mode: str, qc: QCState | None = None,
+                 iteration: int = 0):
         self.name = cfg.obs.name
         self.obs = cfg.obs
         self.simulated = tuple(cfg.simulated)
@@ -52,11 +63,25 @@ class _Space:
                                   "give a linear obs operator (MPAS-JEDI uses Identity)")
         lat, lon = cfg.obs.get_f64("MetaData", "latitude"), cfg.obs.get_f64("MetaData", "longitude")
         self.interp = BarycentricInterpolator.build(geom, lat, lon, mode=mode)
-        names = tuple(dict.fromkeys((*self.nl.geovars, *self.lin.geovars)))
-        self.geovals = get_values(geom, state, self.interp, names)
+        traj = None if isinstance(state, Mapping) else state    # FGAT: a fgat.Trajectory
+        if traj is not None:
+            slot, self.interp = traj.locate(cfg.obs, self.interp)
+        self.filters = ObsFilters(cfg.filters or (), self.simulated)
+        self.huber = huber_options(cfg.varqc)
+        names = tuple(dict.fromkeys((*self.nl.geovars, *self.lin.geovars, *sorted(self.filters.geovars()))))
+        self.geovals = (get_values(geom, state, self.interp, names) if traj is None
+                        else traj.get_values(geom, self.interp, names, slot))
+        self.qc = None
+        if self.filters:
+            self.qc = qc if qc is not None else QCState.initial(cfg.obs, self.simulated)
+            data = FilterData(cfg.obs, self.simulated, self.qc, mode)
+            self.filters.pre(data, iteration)
+            data.geovals = self.geovals
+            self.filters.prior(data, iteration)
         self.hofx = self.nl.simulate(self.geovals, cfg.obs)
         self.lin.set_trajectory(self.geovals, cfg.obs)
-        self.lgv = LinearGetValues(geom, state, self.interp, self.lin.linear_geovars)
+        self.lgv = (LinearGetValues(geom, state, self.interp, self.lin.linear_geovars) if traj is None
+                    else traj.linear_get_values(geom, self.interp, self.lin.linear_geovars, slot))
         n = cfg.obs.n_locs
         nv = len(self.simulated)
         yo = np.stack([cfg.obs.get_f64("ObsValue", v) for v in self.simulated], axis=1).reshape(n, nv)
@@ -65,12 +90,28 @@ class _Space:
         # the linear operator about this trajectory may lack a row the nonlinear one has (e.g. a
         # linear VertInterp under a nonlinear Identity): such a row is masked out of Jo
         lin_ok = self.lin.tl(self.lgv.tl({})).reshape(n, nv) != MISSING
+        if self.filters:
+            hx = np.asarray(self.hofx, dtype=np.float64).reshape(n, nv)
+            data.hofx = np.where(np.isfinite(hx) & self.interp.valid[:, None], hx, MISSING)
+            self.filters.post(data, iteration)
+            err = self.qc.error_f64()
         ok = ((yo != MISSING) & (err != MISSING) & (self.hofx != MISSING) & np.isfinite(yo) & np.isfinite(err)
               & np.isfinite(self.hofx) & (err > 0) & lin_ok & self.interp.valid[:, None])
+        if self.filters:
+            ok &= self.qc.flags == 0
         self.yo, self.mask = yo.ravel(), ok.ravel()
         self.d = np.where(self.mask, yo.ravel() - self.hofx.ravel(), 0.0)
-        self.err = np.where(self.mask, err.ravel(), 1.0)
+        self.err_obs = np.where(self.mask, err.ravel(), 1.0)
+        self.err = huber_error(self.err_obs, self.d, self.huber) if self.huber else self.err_obs
         self.size = n * nv
+
+    def jo_nonlinear(self) -> float:
+        """Jo about this state: 0.5 sum z^2, or the Huber norm with ``varqc``."""
+
+        z = np.where(self.mask, self.d / self.err_obs, 0.0)
+        if self.huber:
+            return float(np.sum(np.where(self.mask, huber_rho(z, self.huber), 0.0)))
+        return 0.5 * float(np.dot(z, z))
 
     def tl(self, x):
         dy = self.lin.tl(self.lgv.tl(x)).ravel()
@@ -92,15 +133,28 @@ class HexObsTerm:
     contract arrive together with the hex 3D-Var driver."""
 
     def __init__(self, geom: HexVarGeometry, state: Mapping[str, np.ndarray], spaces: Sequence[ObsSpaceConfig], *,
-                 mode: str = "correct", analysis_variables: Sequence[str] = vc.ANALYSIS_VARIABLES):
+                 mode: str = "correct", analysis_variables: Sequence[str] = vc.ANALYSIS_VARIABLES,
+                 qc: Sequence[QCState | None] | None = None, iteration: int = 0):
         self.mode = mode
         self.keys = tuple(analysis_variables)
-        self.spaces = [_Space(geom, state, c, mode) for c in spaces]
+        qc = list(qc) if qc is not None else [None] * len(spaces)
+        if len(qc) != len(spaces):
+            raise ValueError(f"{len(spaces)} obs spaces, {len(qc)} QC states")
+        self.spaces = [_Space(geom, state, c, mode, q, iteration) for c, q in zip(spaces, qc)]
         self.offsets = np.cumsum([0] + [s.size for s in self.spaces])
         self.d = np.concatenate([s.d for s in self.spaces]) if self.spaces else np.zeros(0)
         self.err = np.concatenate([s.err for s in self.spaces]) if self.spaces else np.zeros(0)
         self.mask = np.concatenate([s.mask for s in self.spaces]) if self.spaces else np.zeros(0, dtype=bool)
         self._shapes = {"cell": geom.n_cells, "level": geom.n_levels}
+
+    @property
+    def qc_states(self) -> list[QCState | None]:
+        """Each obs space's QC state (None without filters), to carry into the next loop."""
+
+        return [s.qc for s in self.spaces]
+
+    def jo_nonlinear(self) -> dict[str, float]:
+        return {s.name: s.jo_nonlinear() for s in self.spaces}
 
     @property
     def hofx(self) -> np.ndarray:
