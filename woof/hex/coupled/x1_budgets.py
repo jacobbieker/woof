@@ -17,6 +17,10 @@ the host). Each coupling window is held to:
   :meth:`.hybrid_ocean.HybridOcean.track_heat_terms`;
 - volume: the change of ``sum(A h)`` equals the imported water over
   ``rho_sw``; salt: ``sum(A S h)`` does not change (relative to the content);
+- with the ocean's frazil on (X3, ``config_use_frazil_ice_formation``, the coupled sea ice only): its heat,
+  water and salt (:attr:`.hybrid_ocean.HybridOcean.frazil_heat` and the like, each step's applied frazil
+  tendencies) are in the heat, volume and salt books (``ocean_frazil_j``, ``ocean_frazil_m3``,
+  ``ocean_frazil_salt``);
 - the routed land runoff (X3-b, :mod:`.runoff_map`): what the land sent equals
   what x2o's ``Foxx_rofl`` gave the ocean, within :data:`TOLERANCE`.
 - with the coupled sea ice (X3), the ice's own books (:func:`ice_books`): MPAS-Seaice v8.4.2's
@@ -25,7 +29,8 @@ the host). Each coupling window is held to:
   Energy: in the corrected mode (the member's double-double sums) with the energy the vertical
   thermodynamics leaves unclosed counted (WOOF's read-only row ``woofUnclosedEnergy``), as the ocean's heat:
   within :data:`TOLERANCE` of the change or :data:`CONTENT_TOLERANCE` of the content; in the exact mode
-  (v8.4.2's words alone) within :data:`ICE_ENERGY_CONTENT_TOLERANCE` of its content.
+  (v8.4.2's words alone) within :data:`ICE_ENERGY_CONTENT_TOLERANCE` of its content, or, with the ocean's
+  frazil, reported and not gated.
 
 The gate (:func:`check`): heat and volume within :data:`TOLERANCE` (1e-12)
 relative to the window's change, salt within 1e-12 relative to the content.
@@ -127,15 +132,23 @@ def ice_books(report: dict) -> dict:
     the member's own words (``ice_conservation``). With the member's WOOF energy words (the corrected mode):
     the energy the vertical thermodynamics left unclosed (``ice_energy_unclosed``) and the error once it is
     counted, relative to the change and the content (``ice_energy_closed_rel``,
-    ``ice_energy_closed_rel_content``)."""
+    ``ice_energy_closed_rel_content``). Where the member leaves its frazil rows out but WOOF keeps
+    them (``woof_frazil``, :attr:`~woof.hex.mpas_seaice.conservation_check_v842.ConservationCheck.woof_frazil`)
+    the frazil's mass and salt are added to what came in (``ice_frazil_mass``, ``ice_frazil_salt``)."""
     out = {"ice_conservation": report}
+    frazil = report.get("woofFrazil") or {}
     for q, (final, change, _net, error) in ICE_BOOK_WORDS.items():
         r = report[q]
+        came_in, missing = r[change] + r[error], r[error]
+        if q in frazil:
+            # the ocean's frazil the ice grew where the member books none (BL99): WOOF's frazil rows
+            out[f"ice_frazil_{q}"] = frazil[q]
+            came_in, missing = came_in + frazil[q], missing + frazil[q]
         out[f"ice_{q}"] = r[final]
         out[f"ice_d{q}"] = r[change]
-        out[f"ice_{q}_in"] = r[change] + r[error]
-        out[f"ice_{q}_rel"] = sd.relative_error(r[change] + r[error], r[change])
-        out[f"ice_{q}_rel_content"] = abs(r[error]) / abs(r[final]) if r[final] else abs(r[error])
+        out[f"ice_{q}_in"] = came_in
+        out[f"ice_{q}_rel"] = sd.relative_error(came_in, r[change])
+        out[f"ice_{q}_rel_content"] = abs(missing) / abs(r[final]) if r[final] else abs(missing)
     e = report["energy"]
     if "woofAbsoluteEnergyError" in e:
         closed = e["woofAbsoluteEnergyError"]
@@ -170,13 +183,24 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
     heat, water = sd.x2o_window_imports(x2o, lists["x2o"], float(window_s))
     end = window_state(ocean)
     rho = float(ocean.configs.get("config_density0", 1026.0))
+    frazil_heat = getattr(ocean, "frazil_heat", None)
+    if frazil_heat is not None and not sea_ice:
+        raise AssertionError("mpas-ocean books: the ocean made frazil, but no sea ice takes it")
     report = sd.check_ocean_window(sd.OceanWindow(
         seconds=float(window_s), area=area, max_level_cell=mlc, thickness_start=start["h"], thickness_end=end["h"],
         temperature_start=start["t"], temperature_end=end["t"], salinity_start=start["s"], salinity_end=end["s"],
         imported_heat=heat, imported_water=water, water_heat=ocean.water_heat, other_heat=ocean.bottom_heat,
-        rho_sw=rho, cp_sw=float(CP_SW), imported_salt=salt_in))
+        rho_sw=rho, cp_sw=float(CP_SW), imported_salt=salt_in, frazil_heat=frazil_heat,
+        frazil_volume=getattr(ocean, "frazil_thickness", None), frazil_salt=getattr(ocean, "frazil_salt", None)))
     water_heat = sd.area_integral(ocean.water_heat, area)
     bottom_heat = sd.area_integral(ocean.bottom_heat, area)
+    frazil = {}
+    if frazil_heat is not None:
+        # the ocean's frazil (X3): the latent heat it left in the water, the water and salt it took (what the
+        # ocean's export hands the sea ice as Fioo_frazil / Fioo_q at the window's end)
+        frazil = {"ocean_frazil_j": sd.area_integral(frazil_heat, area),
+                  "ocean_frazil_m3": sd.area_integral(ocean.frazil_thickness, area),
+                  "ocean_frazil_salt": sd.area_integral(ocean.frazil_salt, area)}
     routed = {}
     if runoff is not None:
         land_runoff, source_area = runoff
@@ -184,7 +208,7 @@ def window_books(*, atm_export: dict, atm_cells, x2o, lists: dict, ocean, start:
         rofl = x2o[:, list(lists["x2o"]).index("Foxx_rofl")] * float(window_s)
         sea = sd.area_integral(rofl, area)
         routed = {"runoff_land_kg": land, "runoff_ocean_kg": sea, "runoff_rel": sd.relative_error(land, sea)}
-    return {**routed,
+    return {**routed, **frazil,
         "exchange_exact": bool(exchange.exact and not forcing and not exchange.missing(fields)),
         "exchange_words_differ": {k: v for k, v in exchange.words_differ.items() if v},
         "exchange_rel": max(exchange.rel.values(), default=0.0), "forcing_mismatches": forcing,
@@ -234,8 +258,11 @@ def gate(book: dict, *, tolerance: float = TOLERANCE, content_tolerance: float =
 def _ice_gate(book: dict, tolerance: float, content_tolerance: float) -> None:
     """The sea ice's own books (:func:`ice_books`): mass and salt within ``tolerance`` of the change or
     ``content_tolerance`` of the content. Energy, with the unclosed energy counted (the corrected mode's
-    books), the same; else (the exact mode's) within :data:`ICE_ENERGY_CONTENT_TOLERANCE` of the content. The
-    energy's bound goes into the book (``ice_energy_gate``: ``change``, ``content`` or ``member``)."""
+    books), the same; else (the exact mode's) within :data:`ICE_ENERGY_CONTENT_TOLERANCE` of the content, or,
+    with the ocean's frazil (``ocean_frazil_j`` in the book), reported and not gated: v8.4.2's words count no
+    energy BL99 and its profile resets leave unclosed, and a supercooled start's deposition onto thin snow leaves
+    3e-8 of the content. The energy's bound goes into the book (``ice_energy_gate``: ``change``, ``content``,
+    ``member`` or ``reported``)."""
     for q in ("mass", "salt"):
         if not (abs(book[f"ice_{q}_rel"]) <= tolerance or abs(book[f"ice_{q}_rel_content"]) <= content_tolerance):
             raise AssertionError(f"mpas-ocean books: the sea ice's {q} is off by {book[f'ice_{q}_rel']:.3e} of the "
@@ -251,6 +278,9 @@ def _ice_gate(book: dict, tolerance: float, content_tolerance: float) -> None:
             raise AssertionError(f"mpas-ocean books: the sea ice's energy, its unclosed energy counted, is off by "
                                  f"{rel:.3e} of the change and {rel_content:.3e} of the content (bounds "
                                  f"{tolerance:g}, {content_tolerance:g})")
+        return
+    if "ocean_frazil_j" in book:
+        book["ice_energy_gate"] = "reported"
         return
     if not abs(book["ice_energy_rel_content"]) <= ICE_ENERGY_CONTENT_TOLERANCE:
         raise AssertionError(f"mpas-ocean books: the sea ice's energy is off by {book['ice_energy_rel_content']:.3e} "

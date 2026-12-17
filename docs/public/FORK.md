@@ -2647,7 +2647,11 @@ and ported to the device.
   member multiplies by.) In the corrected mode the vertical
   thermodynamics also writes that residual out, read only:
   `efinal - einit - einp` per category (the `conservation_check_vthermo`
-  term), summed with the `aicen_init` weights into WOOF's own pool
+  term), plus what `init_vertical_profile` adds before `einit` is taken
+  when it resets a snow layer thinner than `hs_min`, or any layer above
+  0 C, to `-rho*Lfresh` (deposition onto thin cold snow does this each
+  step, about evaporation x cp_ice x T), summed with the `aicen_init`
+  weights into WOOF's own pool
   (`pools["woof"]["verticalThermoEnergyUnclosed"]`). No model word
   changes. The member then adds three WOOF words beside its own: the
   accumulated unclosed energy (`woofUnclosedEnergy`), the energy content's
@@ -2676,6 +2680,26 @@ and ported to the device.
   default coupled run does not change. Standalone MPAS-Seaice runs in the
   corrected mode change wherever they melt ice laterally. Exact mode
   keeps v8.4.2's words (user decision 2026-12-16).
+- **The ocean's frazil reaches the sea ice (X3, opt-in:
+  `config_use_frazil_ice_formation = .true.` in the ocean's namelist).**
+  Under `--mpas-ocean-sea-ice mpas-seaice` the ocean's frazil is no
+  longer refused (without the coupled ice it still is). The ocean's books
+  carry the frazil's heat, water and salt (`ocean_frazil_j`,
+  `ocean_frazil_m3`, `ocean_frazil_salt`). The export hands the ice
+  `Fioo_frazil` and its latent heat `Fioo_q`, and the ice grows it a
+  window later. The member books no frazil water or salt under BL99 (its
+  frazil rows need mushy thermodynamics), so WOOF keeps the same two rows
+  beside the member's words (`woofFrazil`, `ice_frazil_mass`,
+  `ice_frazil_salt`). Mass and salt gate as before. Energy gates in the
+  corrected mode with the unclosed energy counted; over the test's
+  supercooled start (-2.4 C) the closed error is at most 1.4e-12 of the
+  change or 8e-17 of the content, where the member's own error reaches
+  5.7e-5 of the change. The exact mode gates mass and salt and reports
+  the energy (`ice_energy_gate = reported`). With the frazil on, the
+  ocean's `config_specific_heat_sea_water` is E3SM's namelist default
+  3.996e3 unless the namelist names it (v8.4.2's Registry has 3985,
+  which would leave the ocean 3996/3985 of the latent heat it hands the
+  ice). That default applies only to coupled frazil with the sea ice.
 - **Observed ice at the start (X3, opt-in;
   `--mpas-ocean-sea-ice-obs osisaf|nsidc`).** The coupled sea ice can
   start from an OSI SAF or NOAA/NSIDC concentration analysis
@@ -2689,7 +2713,7 @@ and ported to the device.
   unchanged.
 - Limits: the atmosphere does not yet import the ice's surface
   temperature or fluxes, so its own ice fluxes are used (B, next).
-  Frazil is refused. Multi-rank and moving-mesh restarts are refused.
+  The ocean's frazil is refused without the coupled ice. Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
   `WOOF_GLIBC239_LIBM64=1`: correctly rounded sin/cos plus the platform's

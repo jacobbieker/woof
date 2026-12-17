@@ -230,6 +230,69 @@ def test_a_restart_continues_word_for_word(cold):
     assert isinstance(ha.SEA_ICE, str)
 
 
+@pytest.fixture(scope="module")
+def supercooled(tmp_path_factory):
+    """The aquaplanet's surface below the open ocean's freezing point (-1.8 C), and a namelist with the ocean's
+    frazil on."""
+    from woof.hex.coupled import aquaplanet_ocean
+    d = tmp_path_factory.mktemp("x3frazil")
+    out = d / "supercooled.nc"
+    aquaplanet_ocean.build(_mesh(), out, t_surface=-2.4, t_bottom=0.5, salinity=34.0)
+    nml = d / "namelist.ocean"
+    nml.write_text("&frazil_ice\n config_use_frazil_ice_formation = .true.\n/\n")
+    return out, nml
+
+
+def test_frazil_from_a_supercooled_start_reaches_the_ice_and_the_books_close(supercooled):
+    """The ocean's frazil (X3): a supercooled start freezes; the ocean's books hold its heat, water and salt;
+    the export hands the sea ice what it made (Fioo_frazil, and Fioo_q its latent heat); the ice grows it
+    (BL99, where the member books no frazil: WOOF's frazil rows) and its books close."""
+    import cupy as cp
+    from woof.hex.coupled import hex_atmosphere as ha
+    from woof.hex.coupled import seq_diag_e3sm as sd
+    from woof.hex.coupled import x1_budgets
+    init, nml = supercooled
+    with pytest.raises(ha.MpasOceanRefusal, match="sea ice"):
+        ha.build_ocean(init, window_s=WINDOW_S, physics_mode="correct", namelist=nml)
+    ocean = ha.build_ocean(init, window_s=WINDOW_S, physics_mode="correct", namelist=nml, sea_ice=True)
+    assert ocean.opts.frazil_ice_active
+    with pytest.raises(ha.MpasOceanRefusal, match="frazil makes sea ice"):
+        ha.MpasOceanCoupled({"init": str(init), "coupling_seconds": WINDOW_S, "physics_mode": "correct"},
+                            ocean=ocean).step(IcyAtmosphere(ocean, cp).pools, ATM_DT)
+    run = ha.MpasOceanCoupled({"init": str(init), "namelist": str(nml), "coupling_seconds": WINDOW_S,
+                               "physics_mode": "correct", "sea_ice": "mpas-seaice"}, ocean=ocean)
+    atm = IcyAtmosphere(ocean, cp)
+    steps = int(WINDOW_S / ATM_DT)
+    area = ocean.pools["mesh"]["areaCell"][: ocean.n_cells_solve]
+    o2x_names = ha.LISTS["o2x"]
+    latent = float(ocean.configs["config_frazil_heat_of_fusion"])
+    for w in range(WINDOWS):
+        _run(run, atm, steps)
+        book = run.books[-1]
+        assert book["gate"] in ("change", "content") and book["exchange_exact"]
+        assert run.ice.conservation.woof_frazil
+        # the ocean froze: its heat rose, its water and salt fell by what it made
+        assert book["ocean_frazil_j"] > 0.0 and book["ocean_frazil_m3"] < 0.0 and book["ocean_frazil_salt"] < 0.0
+        # the export hands the ice the frazil's mass, and its latent heat is the heat the ocean kept
+        o2x = run.interval.vector("o2x")
+        sent = sd.area_integral(o2x[:, o2x_names.index("Fioo_frazil")], area) * WINDOW_S
+        assert sent > 0.0
+        assert sd.relative_error(book["ocean_frazil_j"], latent * sent) < 1.0e-12
+        if w:
+            # the ice grows what the ocean made a window before (its import lags one window): BL99's new ice,
+            # which the member books no water or salt for; WOOF's frazil rows close its books
+            assert book["ice_frazil_mass"] > 0.0 and book["ice_frazil_salt"] > 0.0
+            member = book["ice_conservation"]["mass"]
+            assert abs(member["absoluteMassError"] + book["ice_frazil_mass"]) <= 1.0e-9 * book["ice_frazil_mass"]
+            assert (abs(book["ice_mass_rel"]) <= x1_budgets.TOLERANCE
+                    or abs(book["ice_mass_rel_content"]) <= x1_budgets.CONTENT_TOLERANCE)
+        # the energy, with what BL99 and its profile resets leave unclosed counted (the corrected mode's books),
+        # is gated as the cold start's: the deposition onto thin snow the supercooled run makes included
+        assert book["ice_energy_gate"] in ("change", "content")
+        assert abs(book["ice_energy_closed_rel_content"]) <= x1_budgets.CONTENT_TOLERANCE
+    assert run.windows == WINDOWS
+
+
 def test_the_ice_books_gate_can_fail():
     from woof.hex.coupled import x1_budgets
     report = {q: dict.fromkeys(names, 0.0) for q, names in x1_budgets.ICE_BOOK_WORDS.items()}
@@ -256,6 +319,17 @@ def test_the_ice_books_gate_can_fail():
         else:
             x1_budgets._ice_gate(book, x1_budgets.TOLERANCE, x1_budgets.CONTENT_TOLERANCE)
             assert book["ice_energy_gate"] == gate
+    # the exact mode's books with the ocean's frazil: the energy is reported, not gated; mass and salt still are
+    exact = {k: dict(v) for k, v in report.items()}
+    exact["energy"]["absoluteEnergyError"] = 1.0e-2
+    frazil = {**x1_budgets.ice_books(exact), "ocean_frazil_j": 1.0}
+    x1_budgets._ice_gate(frazil, x1_budgets.TOLERANCE, x1_budgets.CONTENT_TOLERANCE)
+    assert frazil["ice_energy_gate"] == "reported"
+    bad = {k: dict(v) for k, v in report.items()}
+    bad["mass"][x1_budgets.ICE_BOOK_WORDS["mass"][3]] = 1.0e-3
+    with pytest.raises(AssertionError, match="sea ice's mass"):
+        x1_budgets._ice_gate({**x1_budgets.ice_books(bad), "ocean_frazil_j": 1.0}, x1_budgets.TOLERANCE,
+                             x1_budgets.CONTENT_TOLERANCE)
 
 
 def test_an_unknown_sea_ice_is_refused():
