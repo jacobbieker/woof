@@ -153,6 +153,29 @@ def synthetic_inputs(dk: DerivativeKernels, kernel: str, seed: int = 7, lo: floa
     return values, scalars
 
 
+def _with_device_callees(code: str, body: str) -> str:
+    """``body`` plus the bodies of the ``__device__`` functions of ``code`` it calls, transitively: a kernel
+    whose index arithmetic lives in a helper still has that index space."""
+    import re
+    defs = {}
+    for m in re.finditer(r"__device__[^;{(]*?\b(\w+)\s*\(", code):
+        defs.setdefault(m.group(1), m.start())
+    seen, todo, out = set(), [body], [body]
+    while todo:
+        text = todo.pop()
+        for name in re.findall(r"\b(\w+)\s*(?:<[^;(){}]*>)?\s*\(", text):
+            if name in defs and name not in seen:
+                seen.add(name)
+                k = defs[name]
+                nxt = code.find("__device__", k + 10)
+                nxt2 = code.find('extern "C" __global__', k + 10)
+                ends = [e for e in (nxt, nxt2) if e > 0]
+                fn = code[k:min(ends)] if ends else code[k:]
+                out.append(fn)
+                todo.append(fn)
+    return "\n".join(out)
+
+
 def launch_shape(dk: DerivativeKernels, kernel: str):
     """A launch with no two threads on the same indices: only the dimensions the
     kernel's own body reads are larger than one."""
@@ -161,6 +184,7 @@ def launch_shape(dk: DerivativeKernels, kernel: str):
     body = code[i:]
     j = body.find('extern "C" __global__', 10)
     body = body[:j] if j > 0 else body
+    body = _with_device_callees(code, body)
     uses = lambda s: s in body  # noqa: E731
     return ((2 if uses("blockIdx.x") else 1, 8 if uses("blockIdx.y") else 1, 4 if uses("blockIdx.z") else 1),
             (16 if uses("threadIdx.x") else 1, 4 if uses("threadIdx.y") else 1, 2 if uses("threadIdx.z") else 1))
