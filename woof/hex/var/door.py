@@ -270,19 +270,26 @@ def _build_ensemble_family(cfg: Mapping[str, Any], base: Path, geom, variables, 
         if kind == "ensemble":
             _no_stray(cfg, ("kind", "members", "localization", "inflation value"), where)
             inflation = cfg.get("inflation value")
-            if inflation is not None and (isinstance(inflation, bool) or not isinstance(inflation, (int, float))):
-                raise VarConfigRefusal(f"{where}: inflation value is a number")
+            if inflation is not None and (isinstance(inflation, bool) or not isinstance(inflation, (int, float))
+                                          or not 0.0 < float(inflation) < float("inf")):
+                raise VarConfigRefusal(f"{where}: inflation value is a finite number above 0")
             return ens.EnsembleB(_read_members(cfg, base, variables, ctx, where),
                                  _localization(cfg.get("localization"), base, variables, where), variables,
                                  inflation=inflation)
         if kind == "rda ensemble":
             _no_stray(cfg, ("kind", "members", "options"), where)
-            options = dict(cfg.get("options") or {})
+            options = cfg.get("options") or {}
+            if not isinstance(options, Mapping):
+                raise VarConfigRefusal(f"{where}: options is a mapping")
+            options = dict(options)
             _no_stray(options, ("n_loc_nodes", "L_h_km", "L_v_levels", "device", "dtype"), f"{where}: options")
             if "dtype" in options:
                 import numpy as np
 
-                options["dtype"] = np.dtype(options["dtype"])
+                try:
+                    options["dtype"] = np.dtype(options["dtype"])
+                except (TypeError, ValueError) as error:
+                    raise VarConfigRefusal(f"{where}: options: dtype {options['dtype']!r} is not a numpy dtype") from error
             return ens.RdaEnsembleB(ens.unit_xyz(geom["latCell"], geom["lonCell"]),
                                     _read_members(cfg, base, variables, ctx, where), variables, **options)
         if kind == "hybrid":

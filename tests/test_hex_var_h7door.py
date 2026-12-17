@@ -258,7 +258,11 @@ def test_refusals(tmp_path, case, capsys):
     refuses(make(f"  kind: ensemble\n  members:\n{_members_yaml(tmp_path / 'ens', 1)}", "one"), "at least 2")
     refuses(make("  kind: ensemble", "none"), "members is a list")
     refuses(make(f"  kind: ensemble\n  members:\n{members}\n  surprise: 1", "stray"), "not a key of this covariance")
-    refuses(make(f"  kind: ensemble\n  members:\n{members}\n  inflation value: big", "inf"), "inflation value is a number")
+    refuses(make(f"  kind: ensemble\n  members:\n{members}\n  inflation value: big", "inf"), "inflation value is a finite number")
+    for i, bad in enumerate(("0", "-1.5", ".nan", ".inf")):
+        refuses(make(f"  kind: ensemble\n  members:\n{members}\n  inflation value: {bad}", f"inf{i}"), "inflation value is a finite")
+    refuses(make("  kind: rda ensemble\n  members:\n" + members + "\n  options: [1, 2]", "opt1"), "options is a mapping")
+    refuses(make("  kind: rda ensemble\n  members:\n" + members + "\n  options: {dtype: notadtype}", "opt2"), "not a numpy dtype")
     refuses(make(f"  kind: ensemble\n  members:\n{members}\n  localization: {{kind: gaspari}}", "loc"), "localization kind")
     refuses(make(f"  kind: ensemble\n  members:\n{members}\n  localization: {{kind: nicas, nicas: nope.nc}}", "loc2"),
             "bump" if optin.unavailable_reason("bump") else "does not exist")
