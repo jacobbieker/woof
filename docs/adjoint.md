@@ -521,7 +521,7 @@ With the opt-in `WOOF_METAL_CUDA_LIBM=1` (source checkout only; NVIDIA-derived, 
 transcription") those seven functions are CUDA's: a transcription of the PTX NVRTC 13.4 emits for them
 (`tools/cuda_libm64/`), with the reciprocal seeds (`rcp.approx.ftz.f64`) a 48 GB sm_86 card measured, and with
 CUDA's NaN words. The units' binary64 is then soft-float in either numerics mode. Replaying the same recorded
-CUDA steps (A6000, sm_86) on Metal with it on, `ysu_column`, `noah_column` and `sfclay_column` give CUDA's
+CUDA steps (a 48 GB card, compute capability 8.6) on Metal with it on, `ysu_column`, `noah_column` and `sfclay_column` give CUDA's
 words in every tangent and gradient array, and repeat runs are byte-identical. On another GPU generation the
 reciprocal seeds may differ. The opt-in is refused together with `WOOF_MAC_NATIVE_LIBM=1`, and adjoint-test and
 run receipts carry a `metal_cuda_libm` block.
