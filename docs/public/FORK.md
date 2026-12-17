@@ -3316,6 +3316,9 @@ on the leg's JEDI background, bundle, next leg. It has two routes: MPAS's DA-cyc
 restart from the run's own checkpoints, and cold-start legs that bring the increment
 in by IAU. With zero observations the restart route continues the free forecast
 word for word.
+`woof hex var-osse` draws seeded synthetic sondes, aircraft and surface reports
+from a hex nature run (random locations, no site data) and scores cycled and free
+runs against them (O-B, O-A and the error against the nature run).
 MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
 compare each observation with the background trajectory at its own time; on
 MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the

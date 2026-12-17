@@ -1670,6 +1670,60 @@ Gates (x1.40962 global mesh, 2022-09-24 00 UTC, Metal, zero observations, B = 4I
 - IAU route: the second leg's 02:00 history, `mpasout` and diag equal a cold forecast
   started from the same init-form background word for word (a zero increment adds nothing).
 
+### Hex OSSE harness: `woof hex var-osse` (H5c)
+
+`woof hex var-osse` makes and scores observing-system simulation experiments for
+`woof hex var-cycle`. Every observation is synthetic and seeded. Locations are drawn
+uniformly on the sphere; no station list or site is read.
+
+```
+woof hex var-osse obs --start-time T0 --cycles N --cycle-hours H [--first-leg-hours F] \
+    --geometry MESH --nature NATURE_RUN --out OBS --seed S --sondes 150 --aircraft 1500 --surface 800
+woof hex var-osse score --geometry MESH --obs OBS --run cycled=CYCLE_OUT --run free=FREE_RUN --out score.json
+```
+
+- `obs` reads the nature run's `mpasout` (a hex forecast run with `--jedi-background`) at
+  each analysis time of the cycle (`T0 + F + k H`, as `var-cycle` places them). It sees
+  that state through the 3D-Var's own UFO operators (`HexObsTerm`) and adds Gaussian
+  noise: T 1 K, winds 2 m/s, q 1e-3 kg/kg (not clipped at zero) and station pressure
+  100 Pa.
+  - Sondes report the 11 mandatory levels from 1000 to 100 hPa.
+  - Aircraft report T and winds at a uniform pressure in 200-850 hPa.
+  - Surface stations sit at the model's surface height (`SfcCorrected`, UKMO), so their
+    H(x) is the surface pressure.
+- The draws depend only on the seed, the valid time and the kind
+  (`numpy.random.default_rng([seed, time, kind])`).
+- It writes one IODA file per kind and time (`{kind}_%Y%m%d%H%M.nc4`), `osse-obs.json`
+  (the request and per-file counts) and `observations.yaml`. That file is the
+  `observations` block for a `var-cycle` template; `var-cycle` strftimes each `file` per
+  cycle.
+- `score` reports, at each cycle time and for each run, the departures (count, mean and
+  RMS per kind and variable) and the RMS error against the nature run for theta, qv,
+  zonal and meridional wind, and surface pressure.
+  - A `var-cycle` folder is scored about both its background (O-B) and its analysis (O-A).
+  - A free forecast folder is scored about its `mpasout` at that time.
+  - The cycle times, the nature run and the mode come from `osse-obs.json`.
+- The door refuses an empty request, negative counts or seed, a non-empty `--out`, a
+  `%` in `--out`, a missing nature state at any cycle time (before writing anything),
+  and an unnamed `--run`.
+
+Gate (identical twin, x1.40962 global mesh, Metal, 2022-09-24 00 UTC; 3 cycles of 1 hour on
+the restart route). The nature run is a free forecast. The control and the cycled runs
+start from the same init with theta + 1.5 K cos(2 lon) cos(lat). Each cycle has 150
+sondes, 1500 aircraft and 800 surface reports, and assimilates T only.
+
+| 03 UTC | O-B sonde T (K) | O-B aircraft T (K) | theta error vs nature (K) |
+|---|---|---|---|
+| control (no DA) | 1.16 | 1.16 | 0.716 |
+| cycled, B = 4 I (no correlation) | 1.16 | 1.16 | 0.715 |
+| cycled, smooth B (about 400 km, gate-only) | 1.13 | 1.12 | 0.688 |
+| nature | 1.00 | 0.98 | 0 |
+
+An uncorrelated B fits the observations where they are (O-A 0.54 K) and leaves the
+next background as it was. A correlated B carries the fit into the next leg: O-B and
+the error against the nature run fall in every cycle. The 60 km 5-day cycle with the
+production B (RdaB) is the next H5c step.
+
 ### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
 
 `woof.hex.var.filters` ports the subset of UFO 1.13.0's filters that the
