@@ -17,9 +17,14 @@
 //   ducu_base  the tendencies rthcuten, rqvcuten;
 //   ducu_tl    their tangents (dual numbers carry value and tangent);
 //   ducu_ad    the adjoint: per parcel the base recomputed, then its
-//              transpose (rain, subsidence, top, lift), the per-level
-//              quantities (h, qs, hs, x, the qv floor) chained to the
-//              seven inputs inside the thread, summed over the origins.
+//              transpose (rain, subsidence, top, lift) into per-level
+//              adjoints of th, t, qv, rho, dz8w and of the per-level
+//              quantities qs, hs, x (h at the parcel's own origin); summed
+//              over the origins, then chained per level (es, the qv
+//              floor) to the seven inputs.
+//
+// The per-level quantities (h, qs, hs, x, es and their tangents) are
+// computed once per column into shared memory, one level per thread.
 //
 // Arrays (nz, columns), C order; inputs th, t, qv, p, rho, z, dz8w.
 // DUCU_NZ (<= 64: the per-parcel branch masks are 64-bit) is the level
@@ -331,6 +336,19 @@ static __device__ void parcel(const Col& q, const Prm& P, int ki, wreal* cv_th, 
 
 // The block's sum over origins of each thread's row (origin 0 first),
 // stored at out[k, c]; every thread of the block calls it.
+// The block's sum over origins of each thread's row at level threadIdx.x
+// (origin 0 first); every thread of the block calls it.
+static __device__ __forceinline__ wreal reduce_sum(wreal* sh, const wreal* row)
+{
+    const int ki = threadIdx.x;
+    for (int k = 0; k < NZ; ++k) sh[ki * NZP + k] = row[k];
+    __syncthreads();
+    wreal s = 0;
+    for (int o = 0; o < NZ; ++o) s += sh[o * NZP + ki];
+    __syncthreads();
+    return s;
+}
+
 static __device__ __forceinline__ void reduce_store(wreal* sh, const wreal* row, wreal* out,
                                                     int C, int c, bool live)
 {
@@ -551,35 +569,33 @@ extern "C" __global__ void ducu_ad(BASE_ARGS, const wreal* __restrict__ g_th,
         Aqv[ki] += aqp;
         Arho[ki] += amp * (wreal)ALPHA * bv(q, I_DZ, ki);
         Adz[ki] += amp * (wreal)ALPHA * bv(q, I_RHO, ki);
-        // the per-level quantities to the inputs: Aqs becomes p's
-        // adjoint, Ahs z's, Aqv the unfloored qv's
-        for (int k = 0; k < NZ; ++k) {
-            const wreal tk = bv(q, I_T, k), pk = bv(q, I_P, k);
-            const wreal es = q.ls[LS_ES * NZ + k];
-            const wreal pme = pk - es;
-            const wreal xk = q.ls[LS_X * NZ + k];
-            const wreal ahk = k == ki ? Ah : (wreal)0;
-            const wreal hh = ahk + Ahs[k];
-            wreal atk = At[k] + P.cp * hh;
-            const wreal azk = P.g * hh;
-            const wreal aqvk = Aqv[k] + P.xlv * ahk;
-            wreal aqs = Aqs[k] + P.xlv * Ahs[k];
-            aqs += P.xlv2 / (P.cprv * tk * tk) * Ax[k];
-            atk -= (wreal)2.0 * xk / tk * Ax[k];
-            const wreal aes = P.ep2 * pk / (pme * pme) * aqs;
-            const wreal tm3 = tk - P.svp3;
-            atk += es * (P.svp2 * (P.svpt0 - P.svp3)) / (tm3 * tm3) * aes;
-            At[k] = atk;
-            Aqs[k] = -P.ep2 * es / (pme * pme) * aqs;
-            Ahs[k] = azk;
-            Aqv[k] = bv(q, I_QV, k) < (wreal)QV_FLOOR ? (wreal)0 : aqvk;
-        }
     }
+    // the sums over origins; then thread k chains its level's quantities
+    // (h at its own origin, hs, x, qs) to the inputs, once per column
+    const int k = ki;
     reduce_store(sh, Ath, a_th, C, c, live);
-    reduce_store(sh, At, a_t, C, c, live);
-    reduce_store(sh, Aqv, a_qv, C, c, live);
-    reduce_store(sh, Aqs, a_p, C, c, live);
     reduce_store(sh, Arho, a_rho, C, c, live);
-    reduce_store(sh, Ahs, a_z, C, c, live);
     reduce_store(sh, Adz, a_dz, C, c, live);
+    const wreal st = reduce_sum(sh, At), sqv = reduce_sum(sh, Aqv), sqs = reduce_sum(sh, Aqs);
+    const wreal shs = reduce_sum(sh, Ahs), sx = reduce_sum(sh, Ax);
+    if (live) {
+        const wreal tk = bv(q, I_T, k), pk = bv(q, I_P, k);
+        const wreal es = q.ls[LS_ES * NZ + k];
+        const wreal pme = pk - es;
+        const wreal xk = q.ls[LS_X * NZ + k];
+        const wreal hh = Ah + shs;
+        wreal atk = st + P.cp * hh;
+        const wreal aqvk = sqv + P.xlv * Ah;
+        wreal aqs = sqs + P.xlv * shs;
+        aqs += P.xlv2 / (P.cprv * tk * tk) * sx;
+        atk -= (wreal)2.0 * xk / tk * sx;
+        const wreal aes = P.ep2 * pk / (pme * pme) * aqs;
+        const wreal tm3 = tk - P.svp3;
+        atk += es * (P.svp2 * (P.svpt0 - P.svp3)) / (tm3 * tm3) * aes;
+        const size_t o = (size_t)k * C + c;
+        a_t[o] = atk;
+        a_p[o] = -P.ep2 * es / (pme * pme) * aqs;
+        a_z[o] = P.g * hh;
+        a_qv[o] = bv(q, I_QV, k) < (wreal)QV_FLOOR ? (wreal)0 : aqvk;
+    }
 }
