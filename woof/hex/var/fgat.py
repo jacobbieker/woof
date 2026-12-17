@@ -187,7 +187,10 @@ class HexFGAT(HexThreeDVar):
     later trajectories are the slot backgrounds plus the increments (``add_incr``).
     ``background`` is the state B, Jb and the analysis are about (3D-FGAT: at the midpoint,
     4DFGAT: at the window start); by default the trajectory's state there.  It may carry MPAS
-    fields a trajectory state lacks (the edge winds ``add_incr`` updates)."""
+    fields a trajectory state lacks (the edge winds ``add_incr`` updates).
+
+    ``evaluate(state)`` without a ``term`` builds the obs term as the first outer loop does
+    (about the background trajectory); ``run()`` passes each loop's own term."""
 
     def __init__(self, geom: HexVarGeometry, trajectory: Sequence[Mapping[str, np.ndarray]], B, spaces, *,
                  slots: Slots, kind: str = "3dfgat", runner: Runner | None = None,
