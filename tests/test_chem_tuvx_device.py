@@ -169,8 +169,10 @@ def test_tiles_fit_the_memory_share():
 
 @pytest.mark.parametrize("top_m", [20000.0, 130000.0])
 def test_the_columns_are_completed_on_the_device(top_m):
-    """chem_micm_hex.tuvx_columns and the zenith angle on the device: the heights and temperatures are the host's
-    words (no libm), the layer columns above the model top and the angle within a few ulps (exp, acos)."""
+    """chem_micm_hex.tuvx_columns and the zenith angle on the device: the heights and the model levels'
+    temperatures are the host's words (no libm), the US76 temperatures above the model top within an ulp (NumPy's
+    interp may contract to a fused multiply-add, as Apple's build does), the layer columns above the model top
+    and the angle within a few ulps (exp, acos)."""
     cp = _device()
     from woof.chem_tuvx_device import hex_columns
     rng = np.random.default_rng(3)
@@ -185,8 +187,9 @@ def test_the_columns_are_completed_on_the_device(top_m):
     want = list(chem_micm_hex.tuvx_columns(z, T.astype(np.float32).astype(np.float64), p,
                                            conc[:, io3].reshape(NZ, NC)))
     want.append(np.degrees(np.arccos(np.clip(cosz, -1.0, 1.0))))
-    for name, g, w in zip(("edges", "temperature"), got[:2], want[:2]):
-        assert g.tobytes() == w.tobytes(), name
+    assert got[0].tobytes() == want[0].tobytes()
+    assert got[1][:, :NZ + 1].tobytes() == want[1][:, :NZ + 1].tobytes()
+    np.testing.assert_allclose(got[1], want[1], rtol=2.3e-16, atol=0)
     for name, g, w in zip(("air", "O2", "O3", "sza"), got[2:], want[2:]):
         assert g.shape == w.shape, name
         np.testing.assert_allclose(g, w, rtol=4e-16 * 8, atol=0, equal_nan=True, err_msg=name)
