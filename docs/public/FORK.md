@@ -2620,7 +2620,27 @@ and ported to the device.
   (MPAS's own `seaice_thickness_opt = 1`, `seaice_snowdepth_opt = 1`,
   `seaice_albedo_opt = 2` there; the albedo is the ice's four bands
   weighted by the same shortwave split, MPAS's 0.65 where the ice's
-  albedos are zero at night). It keeps its own fluxes over the ice.
+  albedos are zero at night). Over the ice it takes the ice's own
+  surface (step B, E3SM's `prep_atm_merge` of `Faii_*` and `Si_t`): where
+  MPAS counts a coupled cell as iced (`xice >= 0.02`) and the ice's last
+  export holds ice, the ice part's sensible and latent heat and its
+  evaporation are the ice's (`hfx = -Faii_sen`, `lh = -Faii_lat`,
+  `qfx = -Faii_evap`), its skin temperature is `Si_t` and its emissivity
+  Icepack's 0.95, which MPAS then blends with the open water's `*_sea`
+  fluxes by `xice`. The export is the one the ice sent at the last
+  window's end (at the start, `ice_init_mct`'s, with no fluxes yet), as
+  E3SM's atmosphere takes the ice's last `i2x`. The atmosphere's
+  radiation computes its own surface longwave and shortwave over the ice
+  from `Si_t`, that emissivity and the ice's albedo; the ice's stress and
+  2 m temperature and humidity are not imported. Each window's books
+  hold the heat and water the atmosphere's slot applied over the ice
+  (read back from the arrays MPAS's blend reads) against what the ice
+  sent over the same cells and steps (`ifrac * Faii_*`), within 2^-22 of
+  what was sent (MPAS's float32 words round the flux and the fraction
+  once each; measured about 1e-9). What the ice sends where MPAS's
+  threshold leaves open water is booked as `ice_unseen_*`, not gated.
+  E3SM's atmosphere table takes the merged `Faxx_*` with the fractions
+  in effect over the window. The ice's own books count the same fluxes.
   Over the ice, the fluxes sent to the ocean are the
   open-water ones. Every window's books recompute the merge from what the
   atmosphere and the ice sent, word for word. They also check that
@@ -2714,8 +2734,9 @@ and ported to the device.
   positive, else 1 m north and 0.5 m south. The start receipt records
   the analysis. A restart reads no analysis. The prior's thickness is
   the one `woof.ocean.seaice` starts ocean ice at.
-- Limits: the atmosphere does not yet import the ice's surface
-  temperature or fluxes, so its own ice fluxes are used (B, next).
+- Limits: the atmosphere imports the ice's turbulent fluxes, skin
+  temperature, emissivity and albedo, not its radiative fluxes, stress or
+  2 m diagnostics (MPAS's radiation, surface layer and PBL keep theirs).
   The ocean's frazil is refused without the coupled ice. Multi-rank and moving-mesh restarts are refused.
 - **libm (user decision 2026-12-15).** MPAS-Ocean at real(8) on a sphere,
   and so this door, runs in the default corrected mode without
