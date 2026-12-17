@@ -65,7 +65,7 @@ from woof.core.constants import G, P0, RCP, T0
 from . import ducu as _cu
 from . import mkessler as _mk
 from . import sfcdrag as _sd
-from . import _tapegraph
+from . import _fused, _tapegraph
 from ._lintape import Tape, join
 
 #: The start composite's inputs (time-t copies, the step-start diagnosis),
@@ -375,8 +375,9 @@ def _mp_prep(b, s: PhysicsSpec):
 
 def _mp_nmax(xp, b, s: PhysicsSpec):
     """The Kessler sedimentation substeps the record will loop over (read
-    ahead of a graph, which cannot read the card); None off CUDA graphs."""
-    if not _tapegraph.active():
+    ahead of a graph, which cannot read the card); None off CUDA graphs
+    and on the fused route (each column loops its own count there)."""
+    if not _tapegraph.active() or _fused.active(xp):
         return None
     return _mk.nfall_max(xp, _mp_prep(b, s)[0], s.mp)
 
