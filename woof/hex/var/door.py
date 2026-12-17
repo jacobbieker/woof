@@ -20,7 +20,8 @@ The configuration (relative paths are taken from the configuration's folder)::
       # kind: rda                           # WOOF-RDA MultiScaleMpasB on the GPU (production)
       # init: x1.2562.init.nc ; stddev: {air_temperature: 1.0, ...} or a control-stream file ;
       # options: {...}                      # MultiScaleMpasB keyword arguments
-      # normalise: {samples: 256, seed: 0}  # opt-in: unit-diagonal correlation (stddev is then sigma)
+      # normalise: {samples: 256, seed: 0}  # default: unit-diagonal correlation (stddev is sigma);
+                                            # normalise: false is the un-normalised B before 2026-12-17
       # synoptic: {weight: 0.5}             # opt-in (needs normalise): RDA's 240 km synoptic block
     observations:
     - name: Radiosonde
