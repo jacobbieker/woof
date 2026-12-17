@@ -225,7 +225,10 @@ def test_the_unclosed_energy_is_counted_in_the_corrected_books_only():
             {k: v for k, v in plain.report["energy"].items() if not k.startswith("woof")}
         closed = e["netEnergyFlux"] * float(step["config"]["config_dt"]) + e["woofUnclosedEnergy"] - e["energyChange"]
         assert e["woofAbsoluteEnergyError"] == closed
-        assert e["woofAbsoluteEnergyError"] == pytest.approx(e["absoluteEnergyError"] + want, rel=1e-12)
+        assert e["woofAbsoluteEnergyError"] == pytest.approx(e["absoluteEnergyError"] + want, rel=1e-12,
+                                                             abs=4 * float(np.spacing(abs(e["finalEnergy"]))))
+        # read once: the array is zeroed, so a step without the vertical thermodynamics adds nothing
+        assert not cp.asnumpy(pools[ct.WOOF_POOL][ct.UNCLOSED_ENERGY]).any()
 
 
 def test_an_unknown_summation_is_refused():

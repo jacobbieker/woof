@@ -247,7 +247,8 @@ def totals(pools: dict, configs: dict, summation: str, *, energy_low: list | Non
 
 def unclosed_energy(pools: dict) -> float:
     """The step's energy the vertical thermodynamics left unclosed (J): the double-double sum over the owned
-    cells of ``areaCell`` times :data:`.column_therm_v842.UNCLOSED_ENERGY` (0 before it has run)."""
+    cells of ``areaCell`` times :data:`.column_therm_v842.UNCLOSED_ENERGY` (0 before it has run). The array is
+    zeroed once read, so a step without the vertical thermodynamics adds nothing."""
     import cupy as cp
     from .column_therm_v842 import UNCLOSED_ENERGY, WOOF_POOL
     n, _ = _dims(pools)
@@ -255,7 +256,9 @@ def unclosed_energy(pools: dict) -> float:
     if a is None or not n:
         return 0.0
     hi = cp.ascontiguousarray(_array(pools, "mesh", "areaCell", n)[:n] * cp.asarray(a)[:n])
-    return float(_dd_rows(hi, cp.zeros_like(hi), 1, n)[0])
+    out = float(_dd_rows(hi, cp.zeros_like(hi), 1, n)[0])
+    a[...] = 0.0
+    return out
 
 
 class ConservationCheck:
@@ -324,8 +327,9 @@ class ConservationCheck:
         v["finalEnergy"] = final[0]
         v["energyChange"] = float(np.float64(final[0]) - f64("initialEnergy"))
         if self.woof_energy:
-            # WOOF: the change of the double-double contents (the two high words are within a factor 2 of
-            # each other, so their difference is exact), not of the two rounded words
+            # WOOF: the change of the double-double contents, not of the two rounded words (the two words'
+            # difference is exact while they are within a factor 2 of each other, Sterbenz; past that, as when
+            # the ice starts from almost none, it is rounded once)
             v["energyChange"] = float(np.float64(v["energyChange"]) + (np.float64(low[0])
                                                                         - f64("woofInitialEnergyLow")))
         v["netEnergyFlux"] = float(f64("accumulatedSurfaceHeatFlux") + f64("accumulatedSnowfallHeat")
