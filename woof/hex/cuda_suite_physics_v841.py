@@ -43,6 +43,8 @@ from hashlib import sha256
 from importlib import resources
 import inspect
 import json
+import math
+import numbers
 from pathlib import Path
 import sys
 from types import MappingProxyType
@@ -451,6 +453,14 @@ def require_init_soil_geometry(init_path: str | Path, *, row_name: str) -> dict[
             "reader": "woof.netcdf_bridge (rw_netcdf)"}
 
 
+def reads_run_length(physics: Mapping[str, Any] | None) -> bool:
+    """Whether a generic selection reads data over the forecast's length at
+    construction: the solar series of ``solar_tsi_opt`` / ``solar_ssi_opt``."""
+
+    physics = physics or {}
+    return any(int(physics.get(key, 0) or 0) for key in ("solar_tsi_opt", "solar_ssi_opt"))
+
+
 def constructor_values_for(
     values: Mapping[str, Any],
     *,
@@ -460,6 +470,7 @@ def constructor_values_for(
     interior_column=None,
     surface_inputs: Mapping[str, Any] | None = None,
     cell_neighbours=None,
+    run_seconds: float | None = None,
 ) -> dict[str, Any]:
     """The frozen door's mapping, re-shaped to the suite row's seam.
 
@@ -523,6 +534,16 @@ def constructor_values_for(
             # any, so a selection that reads none seals the mapping it
             # always sealed.
             mapped["surface_inputs"] = dict(surface_inputs)
+        if reads_run_length(mapped["physics"]):
+            # The solar series (solar_tsi_opt / solar_ssi_opt) is fetched and
+            # checked for the whole forecast at construction, so a run across
+            # a year boundary reads both years' files; only then, so every
+            # other run's mapping is unchanged.
+            if run_seconds is None:
+                raise ValueError(
+                    "solar_tsi_opt / solar_ssi_opt read the solar series for the "
+                    "whole forecast and need its length, run_seconds")
+            mapped["run_seconds"] = float(run_seconds)
         return mapped
     if surface_inputs:
         raise ValueError(
@@ -575,6 +596,7 @@ class SealedSuiteConstructorV841:
         keys.discard("cell_area_m2")
         keys.discard("interior_column")
         keys.discard("cell_neighbours")
+        keys.discard("run_seconds")
         if generation is not None and not isinstance(generation, Mapping):
             raise TypeError("generation must be a mapping of generation selectors")
         if values.get("physics") is not None:
@@ -927,6 +949,17 @@ class SealedSuiteConstructorV841:
             for value in (cells, counts):
                 value.setflags(write=False)
             arrays["cells_on_cell"], arrays["n_edges_on_cell"] = cells, counts
+        run_length = reads_run_length(physics)
+        if (values.get("run_seconds") is not None) != run_length:
+            raise ValueError(
+                "run_seconds is sealed exactly when solar_tsi_opt / solar_ssi_opt "
+                "read the solar series over the forecast")
+        if run_length:
+            seconds = values["run_seconds"]
+            if (isinstance(seconds, bool) or not isinstance(seconds, numbers.Real)
+                    or not math.isfinite(seconds) or seconds < 0):
+                raise ValueError(f"run_seconds must be a finite number >= 0, got {seconds!r}")
+            scalars["run_seconds"] = float(seconds)
         z = np.asarray(values["z_interface_nominal_m"])
         if z.shape != (nlev + 1,) or not np.all(np.isfinite(z)) or np.any(np.diff(z) <= 0):
             raise ValueError("z_interface_nominal_m must be finite, increasing, nlev+1 long")
@@ -1132,6 +1165,9 @@ class SealedSuiteConstructorV841:
             **({} if values.get("cells_on_cell") is None
                else {"cell_neighbours": (values["cells_on_cell"],
                                          values["n_edges_on_cell"])}),
+            # Only with solar_tsi_opt / solar_ssi_opt (the forecast's length).
+            **({} if values.get("run_seconds") is None
+               else {"run_seconds": values["run_seconds"]}),
         }
 
     def receipt(self) -> Mapping[str, Any]:

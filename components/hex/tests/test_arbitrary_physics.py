@@ -549,3 +549,30 @@ def test_the_claim_names_the_selection_that_ran_not_the_frozen_batch():
     assert claim_for_physics(claim, resolved) == claim
     assert claim_for_physics(_BOUND_CLAIM, ps.resolve_physics(None, {})) is _BOUND_CLAIM
     assert claim_for_physics(_BOUND_CLAIM, None) is _BOUND_CLAIM
+
+
+def test_the_seal_hands_the_engine_the_run_length_only_with_the_solar_series():
+    """solar_tsi_opt / solar_ssi_opt read the solar series over the whole
+    forecast; the sealed generic entry hands the engine run_seconds then, and
+    every other selection's keywords (and identity) stay as they were."""
+
+    _plan_engine()
+    from woof.hex import cuda_suite_physics_v841 as suite
+
+    overrides = {"config_convection_scheme": "cu_grell_freitas", "config_gwdo_scheme": "off"}
+    resolved = ps.resolve_physics("arwen_mpas_column", overrides)
+    values = _generic_seam_values(int(resolved.column_profile["n_soil_levels"]))
+    mapped = suite.constructor_values_for(
+        values, row_name=resolved.backend_row, orographic_statistics=None, run_seconds=3600.0)
+    assert "run_seconds" not in mapped
+    plain = suite.seal_constructor(mapped)
+    assert "run_seconds" not in plain._generic_kwargs()
+    with pytest.raises(ValueError, match="run_seconds is sealed exactly when"):
+        suite.seal_constructor(dict(mapped, run_seconds=3600.0))
+    solar = dict(mapped, physics=dict(mapped["physics"], solar_ssi_opt=1,
+                                      solar_ssi_source="nrlssi2"), run_seconds=172800.0)
+    sealed = suite.seal_constructor(solar)
+    assert sealed._generic_kwargs()["run_seconds"] == 172800.0
+    assert sealed.identity_sha256 != plain.identity_sha256
+    with pytest.raises(ValueError, match="run_seconds is sealed exactly when"):
+        suite.seal_constructor({k: v for k, v in solar.items() if k != "run_seconds"})

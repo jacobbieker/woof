@@ -70,6 +70,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import math
 import numbers
 from datetime import datetime
 from types import MappingProxyType
@@ -1094,7 +1095,8 @@ def _selection_assignments(physics) -> dict:
     return chosen
 
 
-def _selection_config(chosen, *, nz, ncol, ny, dx, ztop, cadences):
+def _selection_config(chosen, *, nz, ncol, ny, dx, ztop, cadences,
+                      run_seconds=0.0):
     """The RunConfig of one selection, judged by the engine itself."""
     from woof.config import RunConfig, validate_run_config
     from woof.physics_compat import validate_physics_capabilities
@@ -1106,7 +1108,7 @@ def _selection_config(chosen, *, nz, ncol, ny, dx, ztop, cadences):
     bldt = cadences["bldt_minutes"]
     cfg = RunConfig(
         nx=ncol, ny=ny, nz=nz, dx=dx, dy=dx, ztop=ztop,
-        dt=float(cadences["dt"]), run_seconds=0.0, moist=True,
+        dt=float(cadences["dt"]), run_seconds=float(run_seconds), moist=True,
         radt=cadences["radt_minutes"],
         radt_minutes=cadences["radt_minutes"],
         bldt=bldt,
@@ -1515,7 +1517,7 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
                  surface=None, statics=None, cumulus_active_column=None,
                  interior_column=None, rk_momentum=None,
                  cell_neighbours=None, gfs_v17_start=None,
-                 thompson_inner_seconds=0.0):
+                 thompson_inner_seconds=0.0, run_seconds=0.0):
         """``cell_neighbours`` is ``(cellsOnCell, nEdgesOnCell)`` of the
         columns' mesh, zero-based, ``(ncol, maxEdges)`` and ``(ncol,)``; it is
         read only by ``topo_wind = 1``, whose terrain laplacian (WRF's
@@ -1537,6 +1539,13 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
                 f"n_columns must be a positive integer, got {n_columns!r}")
         if not isinstance(start_time, datetime):
             raise TypeError("start_time must be a datetime (UTC)")
+        # The forecast length (s), which the run-length data (the solar
+        # series, solar_tsi_opt / solar_ssi_opt) is fetched and checked for at
+        # construction; 0 checks the start only.
+        if (isinstance(run_seconds, bool) or not isinstance(run_seconds, numbers.Real)
+                or not math.isfinite(run_seconds) or run_seconds < 0):
+            raise ValueError(
+                f"run_seconds must be a finite number >= 0, got {run_seconds!r}")
         nz, ncol = int(n_levels), int(n_columns)
         chosen = _selection_assignments(physics)
         cadences = _resolve_cadences(
@@ -1554,7 +1563,8 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         top_nominal = float(np.asarray(
             z_interface_nominal_m, dtype=np.float64)[-1])
         cfg = _selection_config(chosen, nz=nz, ncol=ncol, ny=1, dx=dx,
-                                ztop=top_nominal, cadences=cadences)
+                                ztop=top_nominal, cadences=cadences,
+                                run_seconds=run_seconds)
         from woof.config import radiation_scheme_ids
         from woof.core.held_suarez_mesh import HeldSuarezMeshMomentum
         if radiation_scheme_ids(cfg)[0] == 31:

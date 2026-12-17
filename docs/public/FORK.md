@@ -3888,6 +3888,10 @@ bin: solar maximum against minimum moves J(O1D) by about 0.2 % and J(NO2)
 and J(HCHO) by about 0.1 % in the troposphere. Hex's generic column seam
 takes both, bit for bit the WRF route's, and hex's MICM chemistry with
 TUV-x photolysis takes the same factor on TUV-x's 156 bins (120-735 nm).
+On hex the seam reads the series for the whole forecast when it is built,
+as the WRF route does. So an `nrlssi2` run across 31 December reads both
+years' files, and a series that ends before the forecast does is refused
+before the first step, not at the first radiation call past its end.
 `woof spacewx ionosphere` computes an IRI-type climatological ionosphere on
 the GPU on a global grid: foF2, hmF2, foE, F1 and vertical TEC, from the
 CCIR/URSI maps, IGRF-14 and F10.7 (GFZ). Against the IGS GNSS TEC maps it
