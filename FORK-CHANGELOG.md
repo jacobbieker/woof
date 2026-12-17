@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Coupled hex sea ice (X3, `--mpas-ocean-sea-ice mpas-seaice`) starts from the observed analysis by default in the
+  corrected mode (user decision 2026-12-17): `--mpas-ocean-sea-ice-obs` unset is `default`, the WRF route's chain
+  (OSI SAF, then NSIDC; `woof.ingest.sea_ice_obs.DEFAULT_CHAIN`); a start neither covers keeps the prior start
+  (the atmosphere's `xice`, `icedepth` or the hemisphere prior 1 m north / 0.5 m south) with a logged note. The
+  exact mode and `prior` (old name `off`) read no analysis. Before: no analysis unless named.
 - Coupled MPAS-Ocean frazil under the coupled sea ice (X3, opt-in: `config_use_frazil_ice_formation = .true.`
   with `--mpas-ocean-sea-ice mpas-seaice`; still refused without the coupled ice). The ocean's books carry the
   frazil's heat, water and salt; the ice grows what the export hands it (`Fioo_frazil`, `Fioo_q`). Under BL99,

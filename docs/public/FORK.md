@@ -2700,17 +2700,20 @@ and ported to the device.
   3.996e3 unless the namelist names it (v8.4.2's Registry has 3985,
   which would leave the ocean 3996/3985 of the latent heat it hands the
   ice). That default applies only to coupled frazil with the sea ice.
-- **Observed ice at the start (X3, opt-in;
-  `--mpas-ocean-sea-ice-obs osisaf|nsidc`).** The coupled sea ice can
-  start from an OSI SAF or NOAA/NSIDC concentration analysis
+- **Observed ice at the start (X3, the default in the corrected mode;
+  `--mpas-ocean-sea-ice-obs default|prior|osisaf|nsidc`).** The coupled
+  sea ice starts from an OSI SAF or NOAA/NSIDC concentration analysis
   (`woof.ingest.sea_ice_obs`, #1327), read on the ocean's cells at the
-  ocean's start time. Where the analysis covers a cell, its fraction is
+  ocean's start time. Unset is `default` (user decision 2026-12-17): the
+  WRF route's chain, OSI SAF then NSIDC. A start neither covers keeps the
+  prior start with a logged note. The exact mode and `prior` (old name
+  `off`) read no analysis. Where the analysis covers a cell, its fraction is
   the ice's start and is also written to the atmosphere's `xice`, so the
   two agree from the first step. Elsewhere the atmosphere's `xice`
   stands. The thickness is `thickness_ladder`: `icedepth` where
   positive, else 1 m north and 0.5 m south. The start receipt records
-  the analysis. A restart reads no analysis. The default (`off`) is
-  unchanged.
+  the analysis. A restart reads no analysis. The prior's thickness is
+  the one `woof.ocean.seaice` starts ocean ice at.
 - Limits: the atmosphere does not yet import the ice's surface
   temperature or fluxes, so its own ice fluxes are used (B, next).
   The ocean's frazil is refused without the coupled ice. Multi-rank and moving-mesh restarts are refused.
