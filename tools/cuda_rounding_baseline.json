@@ -4993,7 +4993,7 @@
    },
    {
     "file": "woof/core/kernels/sfire_spotting.cu",
-    "sha256": "f5f6702af0dd58f433ae01502a31aa7c09d15a7bcb5da64c803ca04b570c7a97"
+    "sha256": "83370f557b3b1671734d6c90f44e988576c164235eda68023e6c81557ed7961b"
    },
    {
     "file": "woof/core/kernels/sfire_wind.cu",
@@ -6371,7 +6371,7 @@
    },
    {
     "file": "woof/core/sfire_spotting.py",
-    "sha256": "ae050d2b69e132f8358b4ffdb3489bfdf3acae00c460641eb9f6a09ad6430089"
+    "sha256": "6d6465bbc525d59dfc2e9f28c08198c63c4d05f56352127e1030c1b5af3fa6a4"
    },
    {
     "file": "woof/core/sfire_wind.py",
@@ -24392,15 +24392,15 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "99b30cc6252c804e262e9c6c33b4553e3df2a1341f38cf92ba734aabb46af524",
+    "sha256": "94a37c11f4f8f9eebb36a8ab3b51a3f076a7b4cd2a0f0db6ca51549ce0862df2",
     "sites": {
-     "100": 188
+     "100": 209
     }
    },
    "native_differences": {
-    "sha256": "02b44a461b8cc1592ddd3f24d1c6fd57aa2c29ad8234b05700dcff92fa7296b9",
+    "sha256": "094c503276904816814f8c5c69bda1bed67c873b38fed72886d6e00bdf245514",
     "sites": {
-     "100": 17
+     "100": 20
     }
    },
    "native_errors": {},
@@ -24422,7 +24422,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "e8bde07d749cdf31155c9f16f0206b49f1cdb778effb0c50382fa0d735599e71"
+   "source_sha256": "25d39e113c944108c4454c0221e3070a144b1c7ed559c1fa01ba006f1ebb4f60"
   },
   "kernels:sfire_wind": {
    "assessment": "static_diagnostic_only",
