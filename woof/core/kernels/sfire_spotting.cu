@@ -432,6 +432,144 @@ extern "C" __global__ void sfire_spotting_select(const float *burn,const float *
     }
     control[0]=points;control[1]=count;
 }
+// Parallel release selection with the serial select's words. The serial
+// kernel above walks the fine grid on one thread and ranks with an
+// O(count x n) search; these kernels split the same fold:
+//  - the elementwise potential and the integer counts above the three
+//    escalating lows (atomics on integers, order-free);
+//  - ranks #{a > x} from a bitonic sort of the values above the first low
+//    (every candidate of either order statistic lies above it);
+//  - the order statistic's pick: the serial loop keeps the FIRST candidate
+//    whose error |order-rank| <= 2 (it breaks there), else the LAST
+//    candidate at the minimum error; when count-1 <= 2 it stops after the
+//    first candidate. First/last indices come from integer atomicMin/Max;
+//  - the scalar threshold math on one thread, verbatim;
+//  - emission in index order from an exclusive scan of per-chunk counts,
+//    with the landing generation counter by integer atomicAdd.
+// Integer slots s[]: 0..2 counts above the three lows, 3 count, 4 limited,
+// 5 order active, 6 order count, 7 order, 8 first candidate, 9 first with
+// error <= 2, 10 minimum error, 11 last at the minimum, 12 count above the
+// limited low, 13 compaction cursor. Real slots v[]: 0 low, 1 order low,
+// 2 first pick, 3 median, 4 threshold.
+#define SFIRE_SELECT_CHUNK 256
+#define SFIRE_SELECT_NONE 2147483647
+__device__ float sfire_select_neg_inf(){return __int_as_float(0xff800000);}
+__device__ int sfire_select_rank(const float *keys,int nkeys,float x) {
+    int lo=0,hi=nkeys;
+    while(lo<hi){int mid=lo+((hi-lo)>>1);if(keys[mid]<=x)lo=mid+1;else hi=mid;}
+    return nkeys-lo;
+}
+__device__ bool sfire_select_keep(const float *potential,const float *v,int q) {
+    return potential[q]>v[0]&&(v[4]==0.0f||potential[q]>=v[4]);
+}
+__device__ void sfire_select_order_setup(int *s,float *v,float lo,int count,int order) {
+    s[5]=1;v[1]=lo;s[6]=count;s[7]=order;
+    s[8]=SFIRE_SELECT_NONE;s[9]=SFIRE_SELECT_NONE;s[10]=SFIRE_SELECT_NONE;s[11]=-1;
+}
+extern "C" __global__ void sfire_spotting_select_potential(const float *burn,const float *fgi,float *potential,
+ int *s,int n,int fx,int fgi_stride) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x;if(q>=n)return;
+    float p=(1.0f*burn[q])*fgi[(q/fx)*fgi_stride+q%fx];
+    potential[q]=p;
+    float low=1.0e-6f;
+    for(int k=0;k<3;++k) {
+        if(p>low)atomicAdd(s+k,1);
+        low=(float)(10.0*(double)low);
+    }
+}
+extern "C" __global__ void sfire_spotting_select_keys(const float *potential,float *keys,int *s,int n,int above,int nkeys) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x;
+    if(q<nkeys && q>=above)keys[q]=sfire_select_neg_inf();
+    if(q<n && potential[q]>1.0e-6f)keys[atomicAdd(s+13,1)]=potential[q];
+}
+extern "C" __global__ void sfire_spotting_bitonic(float *keys,int nkeys,int j,int k) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x;if(q>=nkeys)return;
+    int l=q^j;if(l<=q)return;
+    float a=keys[q],b=keys[l];
+    if((q&k)==0?a>b:a<b){keys[q]=b;keys[l]=a;}
+}
+extern "C" __global__ void sfire_spotting_select_low(int *s,float *v,int limit) {
+    if(blockIdx.x||threadIdx.x)return;
+    float low=1.0e-6f;int count=s[0];
+    for(int step=0;step<2 && count>limit;++step){low=(float)(10.0*(double)low);count=s[1+step];}
+    v[0]=low;s[3]=count;s[4]=count>limit;s[5]=0;
+    if(count>limit)sfire_select_order_setup(s,v,low,count,limit);
+    else if(count>0)sfire_select_order_setup(s,v,low,count,__float2int_rz(0.5f*float(count)));
+}
+extern "C" __global__ void sfire_spotting_select_rank(const float *potential,const float *keys,int *s,const float *v,
+ int n,int nkeys) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x;if(q>=n||!s[5]||!(potential[q]>v[1]))return;
+    int error=abs(s[7]-sfire_select_rank(keys,nkeys,potential[q]));
+    atomicMin(s+8,q);atomicMin(s+10,error);
+    if(error<=2)atomicMin(s+9,q);
+}
+extern "C" __global__ void sfire_spotting_select_last(const float *potential,const float *keys,int *s,const float *v,
+ int n,int nkeys) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x;if(q>=n||!s[5]||!(potential[q]>v[1]))return;
+    if(abs(s[7]-sfire_select_rank(keys,nkeys,potential[q]))==s[10])atomicMax(s+11,q);
+}
+extern "C" __global__ void sfire_spotting_select_pick(const float *potential,const float *keys,int *s,float *v,
+ int nkeys,int slot) {
+    if(blockIdx.x||threadIdx.x||!s[5])return;
+    int diff=s[6]-1,best=-1;
+    if(diff<=2) {
+        int first=s[8];
+        if(first!=SFIRE_SELECT_NONE && abs(s[7]-sfire_select_rank(keys,nkeys,potential[first]))<=diff)best=first;
+    } else if(s[9]!=SFIRE_SELECT_NONE)best=s[9];
+    else if(s[10]<=diff)best=s[11];
+    v[slot]=best<0?0.0f:potential[best];
+    s[5]=0;
+}
+extern "C" __global__ void sfire_spotting_select_count(const float *potential,int *s,const float *v,int n) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x;if(q>=n||!s[4])return;
+    if(potential[q]>v[2])atomicAdd(s+12,1);
+}
+extern "C" __global__ void sfire_spotting_select_median(int *s,float *v) {
+    if(blockIdx.x||threadIdx.x)return;
+    v[3]=0.0f;
+    if(s[4]) {
+        float low=v[2];int count=s[12];
+        v[0]=low;s[3]=count;
+        if(count>0)sfire_select_order_setup(s,v,low,count,__float2int_rz(__fdiv_rn(float(count),2.0f)));
+    } else if(s[3]>0)v[3]=v[2];
+}
+extern "C" __global__ void sfire_spotting_select_threshold(int *s,float *v,int limit) {
+    if(blockIdx.x||threadIdx.x)return;
+    int count=s[3];float median=v[3];
+    float threshold=0.0f;
+    if(count>0) {
+        float mean=__fdiv_rn(median*float(count)+0.0f,float(count));
+        if(count>limit){float ratio=__fdiv_rn(float(limit),float(count));threshold=__fdiv_rn(1.0f-ratio,ratio)*mean;}
+    }
+    v[4]=threshold;
+}
+extern "C" __global__ void sfire_spotting_select_chunks(const float *potential,const float *v,int *chunks,int n) {
+    int t=blockDim.x*blockIdx.x+threadIdx.x,q0=t*SFIRE_SELECT_CHUNK;if(q0>=n)return;
+    int q1=min(n,q0+SFIRE_SELECT_CHUNK),c=0;
+    for(int q=q0;q<q1;++q)if(sfire_select_keep(potential,v,q))++c;
+    chunks[t]=c;
+}
+extern "C" __global__ void sfire_spotting_select_scan(int *chunks,const int *s,int *control,int nchunks) {
+    if(blockIdx.x||threadIdx.x)return;
+    int points=0;
+    for(int t=0;t<nchunks;++t){int c=chunks[t];chunks[t]=points;points+=c;}
+    control[0]=points;control[1]=s[3];
+}
+extern "C" __global__ void sfire_spotting_select_emit(const float *potential,const float *v,const int *chunks,
+ float *release,float *prop,int *gen,int n,int fx,int ax,int sr_x,int sr_y,int capacity,
+ float maxheight,float diam,float effd,float temp,float tvel,float density) {
+    int t=blockDim.x*blockIdx.x+threadIdx.x,q0=t*SFIRE_SELECT_CHUNK;if(q0>=n)return;
+    int q1=min(n,q0+SFIRE_SELECT_CHUNK),points=chunks[t],aw=ax+8;
+    for(int q=q0;q<q1;++q)if(sfire_select_keep(potential,v,q)) {
+        int i=q%fx+1,j=q/fx+1;
+        float x=1.0f+__fdiv_rn(float(i)-1.0f,float(sr_x));x=x+__fdiv_rn(0.5f,float(sr_x));
+        float y=1.0f+__fdiv_rn(float(j)-1.0f,float(sr_y));y=y+__fdiv_rn(0.5f,float(sr_y));
+        release[points]=x;release[capacity+points]=y;release[2*capacity+points]=maxheight;
+        sfire_brand_write(prop,capacity,points,sfire_brand_property(diam,effd,temp,tvel,density));
+        atomicAdd(gen+((int)y+3)*aw+(int)x+3,1);
+        ++points;
+    }
+}
 extern "C" __global__ void sfire_spotting_copy_plane(const float *source,float *dest,
  int nx,int ny,int stride,int x0,int y0) {
     int q=blockDim.x*blockIdx.x+threadIdx.x;if(q>=nx*ny)return;
