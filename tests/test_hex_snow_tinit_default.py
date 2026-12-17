@@ -62,6 +62,18 @@ def test_the_prepared_cache_identity_carries_the_settings(monkeypatch):
 
     monkeypatch.delenv("WOOF_SEA_ICE_ANALYSIS", raising=False)
     default = identity()
-    assert default["surface_start_env"] == env.material()
+    assert {k: v for k, v in default["surface_start_env"].items() if k != "sea_ice_default_on"} == env.material()
     monkeypatch.setenv("WOOF_SEA_ICE_ANALYSIS", "off")
     assert identity() != default
+
+
+def test_the_prepared_identity_follows_the_default_sea_ice_start(monkeypatch):
+    from types import SimpleNamespace
+    from woof.ingest.prepared_cache import _sea_ice_default_on
+    from woof import correct_mode
+
+    monkeypatch.setattr(correct_mode, "STRICT", False)
+    assert _sea_ice_default_on(SimpleNamespace(run=SimpleNamespace(seaice_prognostic=True))) is True
+    assert _sea_ice_default_on(SimpleNamespace(run=SimpleNamespace(seaice_prognostic=False))) is False
+    monkeypatch.setattr(correct_mode, "STRICT", True)
+    assert _sea_ice_default_on(SimpleNamespace(run=SimpleNamespace(seaice_prognostic=True))) is False

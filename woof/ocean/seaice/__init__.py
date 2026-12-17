@@ -68,7 +68,7 @@ def _launch(name, fields, names, scalars=()):
 #: The thickness prior of an ocean-ice start (user decision 2026-12-17): ``hemisphere`` starts ocean ice
 #: at woof.ingest.sea_ice_obs's hemisphere prior (1.0 m north, 0.5 m south; the rule the MPAS-Seaice
 #: start uses); ``constant`` starts it at ``seaice_initial_thickness`` (1.0 m).  Unset is ``auto``:
-#: ``hemisphere``, unless the run names its own ``seaice_initial_thickness`` or runs in a strict WRF
+#: ``hemisphere``, unless the run sets ``seaice_initial_thickness`` to a value other than 1.0 or runs in a strict WRF
 #: process (``GPUWM_WRF_EXACT=1``), where it is ``constant``.  ``WOOF_SEA_ICE_THICKNESS=constant``
 #: restores the old start.
 THICKNESS_ENV = "WOOF_SEA_ICE_THICKNESS"

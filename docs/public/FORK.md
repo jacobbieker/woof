@@ -3728,7 +3728,7 @@ Observed sea ice at the start is **the default on the WRF route** (user decision
 - **Thickness.** The default (`WOOF_SEA_ICE_THICKNESS` unset or `auto`)
   starts woof's prognostic ice at 1 m in the Arctic and 0.5 m in the
   Antarctic, where it used the single constant `seaice_initial_thickness`
-  (1 m). A run that names its own `seaice_initial_thickness`, or runs under
+  (1 m). A run that sets `seaice_initial_thickness` to anything but 1.0, or runs under
   `GPUWM_WRF_EXACT=1`, keeps the constant. `WOOF_SEA_ICE_THICKNESS=constant`
   restores the old start; `hemisphere` forces the prior. A start that carries
   its own thickness keeps it. The same ice owner runs on hex's generic seam,
