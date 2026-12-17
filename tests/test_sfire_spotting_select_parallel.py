@@ -61,6 +61,49 @@ def _cases():
     return out
 
 
+def _order_paths(potential, limit):
+    """The serial order statistic's exits on the host (NumPy float32), per call: "early" (count - 1 <= 2),
+    "first" (the first candidate within error 2) or "last" (the last candidate at the minimum error)."""
+    a = potential.ravel()
+    paths = []
+
+    def order_masked(lo, count, order):
+        diff = count - 1
+        cand = np.flatnonzero(a > lo)
+        errors = [abs(order - int(np.count_nonzero(a > a[i]))) for i in cand]
+        if diff <= 2:
+            paths.append("early")
+            return a[cand[0]] if errors[0] <= diff else np.float32(0)
+        within = [i for i, e in zip(cand, errors) if e <= 2]
+        if within:
+            paths.append("first")
+            return a[within[0]]
+        paths.append("last")
+        m = min(errors)
+        return a[[i for i, e in zip(cand, errors) if e == m][-1]]
+
+    low = np.float32(1.0e-6)
+    count = int(np.count_nonzero(a > low))
+    for _ in range(2):
+        if count <= limit:
+            break
+        low = np.float32(10.0 * float(low))
+        count = int(np.count_nonzero(a > low))
+    if count > limit:
+        low = order_masked(low, count, limit)
+        count = int(np.count_nonzero(a > low))
+        if count > 0:
+            order_masked(low, count, int(np.float32(count) / np.float32(2.0)))
+    elif count > 0:
+        order_masked(low, count, int(np.float32(0.5) * np.float32(count)))
+    return paths
+
+
+def test_the_chunk_matches_the_kernel_s():
+    from woof.core import sfire_spotting as sp
+    assert f"#define SFIRE_SELECT_CHUNK {sp.SELECT_CHUNK}\n" in sp.module_source()
+
+
 def _serial(ax, ay, sx, sy, limit, burn, fgi, levels):
     import cupy as cp
     from woof.core import sfire_spotting as sp
@@ -100,7 +143,7 @@ def _parallel(ax, ay, sx, sy, limit, burn, fgi, levels):
 def test_the_parallel_selection_is_the_serial_select_s_words(levels):
     import cupy as cp
     names = ("potential", "points and count", "release", "properties", "generation counts")
-    picked = set()
+    picked, paths = set(), set()
     for k, (ax, ay, sx, sy, limit, burn, fgi) in enumerate(_cases()):
         burn_d = cp.asarray(burn)
         fgi_d = cp.asarray(fgi)[:, :burn.shape[1]]
@@ -109,6 +152,8 @@ def test_the_parallel_selection_is_the_serial_select_s_words(levels):
         for name, w, g in zip(names, want, got):
             w, g = cp.asnumpy(w), cp.asnumpy(g)
             assert w.shape == g.shape and w.tobytes() == g.tobytes(), (k, name)
+        paths.update(_order_paths(cp.asnumpy(want[0]), limit))
         points, count = cp.asnumpy(want[1]).tolist()
         picked.add((points > 0, count > limit))
     assert picked == {(False, False), (True, False), (True, True)}
+    assert paths == {"early", "first", "last"}, paths

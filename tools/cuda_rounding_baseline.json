@@ -6371,7 +6371,7 @@
    },
    {
     "file": "woof/core/sfire_spotting.py",
-    "sha256": "6d6465bbc525d59dfc2e9f28c08198c63c4d05f56352127e1030c1b5af3fa6a4"
+    "sha256": "4e3af4f70921f516fb6b0f71eb81ba09b2d53cc6d5fd8c9990c0757751105aaf"
    },
    {
     "file": "woof/core/sfire_wind.py",

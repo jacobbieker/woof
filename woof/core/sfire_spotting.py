@@ -410,6 +410,10 @@ def approximate_order(values, order):
     return out
 
 
+#: release cells per scan chunk: SFIRE_SELECT_CHUNK in kernels/sfire_spotting.cu
+SELECT_CHUNK=256
+
+
 class SelectedReleases:
     """Device selection of firebrand release cells; ``emit`` writes them."""
     def __init__(self,potential,scalars,values,chunks,selection,points):
@@ -442,7 +446,7 @@ def select_releases(burn,fgi,limit,*,field_allocator=None):
     scalars=cp.zeros(16,cp.int32)
     values=cp.zeros(8,cp.float32)
     selection=cp.zeros(2,cp.int32)
-    chunks=cp.zeros(max(1,(n+255)//256),cp.int32)
+    chunks=cp.zeros(max(1,(n+SELECT_CHUNK-1)//SELECT_CHUNK),cp.int32)
     _launch("sfire_spotting_select_potential",n,(burn,fgi,potential,scalars,
         *map(np.int32,(n,fx,fgi.strides[0]//4))))
     above=int(scalars[0].item())
