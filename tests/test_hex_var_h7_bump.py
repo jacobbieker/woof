@@ -263,3 +263,110 @@ def test_4denvar_increments_and_analysis(oracle, run4d):
             for name, v in analysis_fields(xa[t]).items():
                 if name in ds.variables:
                     assert _rel(v, np.asarray(ds[name][0], dtype=np.float64)) <= 1e-12, (t, name)
+
+
+# ---------------------------------------------------------------------------------------------
+# H7c: MPAS-JEDI 4.0.1 parity of the hybrids (3dhybrid_bumpcov_bumploc, 4dhybrid_bumpcov_bumploc):
+# 0.5 x SABER univariate BUMP NICAS in StdDev + 0.5 x the localised ensemble B
+# ---------------------------------------------------------------------------------------------
+def _static(data: Path):
+    from woof.hex.var import bmatrix as bm
+
+    return bm.NicasB.from_files(data / "bump" / "mpas_bumpcov_nicas_local_000001-000001.nc",
+                                data / "bump" / f"mpas.stddev.{DATE}.nc")
+
+
+@pytest.fixture(scope="module")
+def run3dhybrid(oracle):
+    from woof.hex.var import increment_io as io
+    from woof.hex.var.geometry import HexVarGeometry
+    from woof.hex.var.hybrid import HybridB
+    from woof.hex.var.threedvar import BACKGROUND_FIELDS, HexThreeDVar
+
+    geom = HexVarGeometry.from_mpas_file(oracle / "x1.2562.invariant.nc")
+    bg = io.read_fields(oracle / f"mpasout.{DATE}.nc", BACKGROUND_FIELDS, optional=("u10", "v10"))
+    spaces = _spaces("3dhybrid", oracle)
+    B = HybridB([(0.5, _static(oracle)), (0.5, ens.EnsembleB(_members(oracle, DATE), _localization(oracle)))])
+    var = HexThreeDVar(geom, bg, B, spaces, mode="exact")
+    return spaces, var.run((10, 10), tolerance=1e-10), var
+
+
+@pytest.fixture(scope="module")
+def run4dhybrid(oracle):
+    from woof.hex.var import increment_io as io
+    from woof.hex.var.envar import HexEnVar4D
+    from woof.hex.var.fgat import Slots
+    from woof.hex.var.geometry import HexVarGeometry
+    from woof.hex.var.hybrid import HybridB, TimeDuplicatedB
+    from woof.hex.var.threedvar import BACKGROUND_FIELDS
+
+    geom = HexVarGeometry.from_mpas_file(oracle / "x1.2562.invariant.nc")
+    bgs = [io.read_fields(oracle / f"mpasout.{d}.nc", BACKGROUND_FIELDS, optional=("u10", "v10")) for d in DATES4D]
+    spaces = _spaces("4dhybrid", oracle)
+    B = HybridB([(0.5, TimeDuplicatedB(_static(oracle), len(DATES4D))),
+                 (0.5, ens.EnsembleB(_members4d(oracle), _localization(oracle)))])
+    var = HexEnVar4D(geom, bgs, B, spaces, slots=Slots.make(*WINDOW, 10800), mode="exact")
+    return spaces, var.run((10, 10), tolerance=1e-10), var
+
+
+def _lane(request, name):
+    return request.getfixturevalue({"3dhybrid": "run3dhybrid", "4dhybrid": "run4dhybrid"}[name])
+
+
+@pytest.mark.parametrize("lane", ["3dhybrid", "4dhybrid"])
+def test_hybrid_costs(oracle, request, lane):
+    spaces, res, _var = _lane(request, lane)
+    ref = _jo_log(oracle / "h7" / f"h7_{lane}.run.ref", len(spaces))
+    ours = [lp.evaluation for lp in res.loops] + [res.final]
+    assert len(ref) == len(ours) == 3
+    for (r, jb, j), e in zip(ref, ours):
+        for name, (jo, nobs) in r.items():
+            assert e.nobs[name] == nobs, name
+            assert abs(e.jo[name] - jo) <= 1e-10 * max(1.0, abs(jo)), (name, e.jo[name], jo)
+        assert abs(e.jb - jb) <= 1e-10 * max(1e-6, abs(jb)), (e.jb, jb)
+        assert abs(e.j - j) <= 1e-10 * abs(j), (e.j, j)
+    assert abs(ours[0].j - ref[0][2]) <= 1e-12 * abs(ref[0][2])
+
+
+@pytest.mark.parametrize("lane", ["3dhybrid", "4dhybrid"])
+def test_hybrid_qc_flags(oracle, request, lane):
+    from netCDF4 import Dataset
+
+    spaces, res, _var = _lane(request, lane)
+    for sp, qc in zip(spaces, res.qc):
+        with Dataset(oracle / "h7" / "os" / f"obsout_h7_{lane}_{TAGS[sp.obs.name]}.nc4") as ds:
+            ds.set_auto_mask(False)
+            for j, v in enumerate(sp.simulated):
+                assert np.array_equal(qc.flags[:, j], np.asarray(ds[f"EffectiveQC{len(res.loops)}"][v][:])), \
+                    (sp.obs.name, v)
+
+
+@pytest.mark.parametrize("lane", ["3dhybrid", "4dhybrid"])
+def test_hybrid_increments_and_analysis(oracle, request, lane):
+    from netCDF4 import Dataset
+
+    from woof.hex.var.increment_io import read_analysis_increment
+    from woof.hex.var.threedvar import analysis_fields
+
+    _spaces_, res, var = _lane(request, lane)
+    four_d = lane == "4dhybrid"
+    dates = DATES4D if four_d else (DATE,)
+
+    def split(d):
+        return var.slot_states(d) if four_d else [d]
+
+    states = oracle / "h7" / "states"
+    for k, lp in enumerate(res.loops):
+        for t, (d, dx) in enumerate(zip(dates, split(lp.dx))):
+            ref = read_analysis_increment(states / f"mpas.h7_{lane}.inc{k + 1}.{d}.nc")
+            for n, v in dx.items():
+                assert _rel(v, ref[n]) <= 1e-10, (k, t, n)
+    xb, xa = split(var.xb), split(res.state)
+    for t, d in enumerate(dates):
+        total = read_analysis_increment(states / f"mpas.h7_{lane}.inc.{d}.nc")
+        for n in total:
+            assert _rel(xa[t][n] - xb[t][n], total[n]) <= 1e-10, (t, n)
+        with Dataset(states / f"mpas.h7_{lane}.{d}.nc") as ds:
+            for name, v in analysis_fields(xa[t]).items():
+                if name in ds.variables:
+                    assert _rel(v, np.asarray(ds[name][0], dtype=np.float64)) <= 1e-12, (t, name)
