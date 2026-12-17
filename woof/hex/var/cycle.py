@@ -49,7 +49,10 @@ TIME = "%Y-%m-%d_%H:%M:%S"
 #: Forecast flags the driver sets itself; naming them in --forecast-args is refused.
 DRIVER_FLAGS = ("--out", "--init", "--start-time", "--hours", "--mesh", "--grid", "--static", "--analysis",
                 "--restart-from", "--checkpoint-hours", "--history-every-minutes", "--da-analysis",
-                "--iau-analysis", "--iau-increment", "--analysis-work", "--physics-suite")
+                "--iau-analysis", "--iau-increment", "--analysis-work", "--physics-suite", "--iau",
+                "--iau-window-seconds", "--remap", "--remap-grid", "--remap-static", "--remap-template",
+                "--remap-template-kind", "--remap-operator", "--remap-height", "--invariant", "--no-invariant",
+                "--preflight", "--init-source")
 
 Runner = Callable[[Sequence[str], Path], int]
 
@@ -181,7 +184,10 @@ class VarCycle:
         if self.window_hours <= 0:
             raise VarCycleRefusal("--window-hours must be positive")
         self.extra = shlex.split(a.forecast_args or "")
-        named = sorted({f.split("=", 1)[0] for f in self.extra if f.split("=", 1)[0] in DRIVER_FLAGS})
+        # exact names, and the abbreviations argparse would expand to one of them
+        named = sorted({f.split("=", 1)[0] for f in self.extra if f.startswith("--")
+                        and any(d.startswith(f.split("=", 1)[0]) for d in DRIVER_FLAGS)})
+
         if named:
             raise VarCycleRefusal(f"--forecast-args names {named}, which the driver sets per leg")
         if "--jedi-background" not in self.extra:
@@ -189,6 +195,9 @@ class VarCycle:
         for flag, value in (("--init", a.init), ("--grid", a.grid), ("--static", a.static), ("config", a.config)):
             if not Path(value).is_file():
                 raise VarCycleRefusal(f"{flag}: {value} does not exist")
+        from .door import _load
+
+        self.config_sha256 = _load(self.config)[1]
         self.receipt_path = self.out / "var-cycle.json"
         self.done: dict[str, Any] = {}
         if a.resume:
@@ -205,7 +214,7 @@ class VarCycle:
     # -- the request, as the receipt records it -------------------------------------------------------
     def request(self) -> dict[str, Any]:
         a = self.a
-        return {"config": str(self.config), "route": a.route, "cycles": int(a.cycles),
+        return {"config": str(self.config), "config_sha256": self.config_sha256, "route": a.route, "cycles": int(a.cycles),
                 "cycle_hours": float(a.cycle_hours), "first_leg_hours": self.first, "start_time": a.start_time, "init": str(Path(a.init).absolute()),
                 "mesh": a.mesh, "grid": str(Path(a.grid).absolute()), "static": str(Path(a.static).absolute()),
                 "physics_suite": a.physics_suite, "mode": a.mode, "window_hours": self.window_hours,
@@ -292,7 +301,7 @@ class VarCycle:
         var, bundle = self.out / f"var{k:02d}", self.out / f"an{k:02d}"
         argv = ["var", str(config), "--out", str(var), "--bundle", str(bundle), "--mesh-id", a.mesh,
                 "--grid", str(Path(a.grid).absolute()), "--static", str(Path(a.static).absolute()),
-                "--physics-suite", a.physics_suite or "door-default"]
+                *(["--physics-suite", a.physics_suite] if a.physics_suite else [])]
         if a.mode:
             argv += ["--mode", a.mode]
         record: dict[str, Any] = {"valid": valid.strftime(TIME), "background": str(background)}
@@ -382,7 +391,8 @@ def add_var_cycle_parser(commands: Any) -> None:
     parser.add_argument("--grid", type=Path, required=True)
     parser.add_argument("--static", type=Path, required=True)
     parser.add_argument("--physics-suite", default=None,
-                        help="passed to every leg and recorded in each bundle (default: the door's own choice)")
+                        help="passed to every leg and recorded in each bundle (without it each leg takes the "
+                             "forecast door's suite and the bundles carry woof hex var's default label)")
     parser.add_argument("--mode", choices=("correct", "exact"), default=None,
                         help="the 3D-Var mode (default: the configuration's); the forecast's is in --forecast-args")
     parser.add_argument("--first-leg-hours", type=float, default=None, metavar="H",
@@ -395,8 +405,9 @@ def add_var_cycle_parser(commands: Any) -> None:
     parser.add_argument("--history-every-minutes", type=float, default=None, metavar="M",
                         help="every leg's history interval; must divide the cycle (default: one cycle)")
     parser.add_argument("--forecast-args", default=None, metavar="'FLAGS'",
-                        help="more forecast flags for every leg, one shell-quoted string "
-                             "(e.g. '--no-products --physics-mode exact'); --jedi-background is always on")
+                        help="more forecast flags for every leg, one shell-quoted string written with '=' "
+                             "(--forecast-args='--no-products --physics-mode exact'); --jedi-background is "
+                             "always on")
     parser.add_argument("--resume", action="store_true", help="continue a cycle from its var-cycle.json")
     parser.add_argument("--prune", action="store_true",
                         help="delete each finished cycle's checkpoints, bundle and door work")

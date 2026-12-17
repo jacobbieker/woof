@@ -121,7 +121,7 @@ def test_restart_route_continues_one_run_from_its_checkpoints(case, tmp_path):
         assert _flag(f, "--checkpoint-hours") == str(6 * (k + 1))
         assert _flag(f, "--restart-from") == str(out / f"fc{k - 1:02d}" / f"checkpoint.f{6 * k:03d}.pkl")
         assert _flag(f, "--analysis") == str(out / f"an{k:02d}")
-    assert "--iau-window" not in v1 and _flag(v1, "--mesh-id") == "x1.40962"
+    assert "--iau-window" not in v1 and _flag(v1, "--mesh-id") == "x1.40962" and "--physics-suite" not in v1
     cfg = yaml.safe_load((out / "var01.yaml").read_text())
     assert cfg["background"] == str(out / "fc00" / "mpasout.f006.nc")
     assert cfg["window"] == {"begin": "2022-09-24T03:00:00Z", "end": "2022-09-24T09:00:00Z"}
@@ -190,6 +190,8 @@ def test_a_longer_first_leg_moves_every_lead(case, tmp_path):
 
 @pytest.mark.parametrize("kw, words", [
     (dict(forecast_args="--hours 3"), "--hours"),
+    (dict(forecast_args="--hour=3"), "--hour"),            # argparse would expand the abbreviation
+    (dict(route="iau", iau_window=600.0, forecast_args="--iau off"), "--iau"),
     (dict(route="iau"), "--iau-window"),
     (dict(route="iau", iau_window=7 * 3600.0), "--iau-window"),
     (dict(iau_window=600.0), "iau route"),
@@ -216,6 +218,8 @@ def test_a_used_out_is_refused_and_resume_continues_after_a_failure(case, tmp_pa
     receipt = json.loads((out / "var-cycle.json").read_text())
     assert [s["name"] for s in receipt["steps"] if s["rc"] == 0] == ["fc00", "var01", "fc01", "var02", "fc02"]
     assert vcy.run_var_cycle(_args(case, out, resume=True, cycles=3), FakeRunner()) == 2   # another request
+    (case / "var.yaml").write_text((case / "var.yaml").read_text() + "\nmode: exact\n")
+    assert vcy.run_var_cycle(_args(case, out, resume=True), FakeRunner()) == 2   # the template changed
 
 
 def test_prune_keeps_what_the_next_cycle_reads(case, tmp_path):
