@@ -3206,7 +3206,8 @@ from a WRF column gives the WRF route's words). `woof hex var` runs hex
 3D-Var from a YAML file with OOPS's DRPCG. B is WOOF-RDA's GPU covariance,
 or SABER's BUMP NICAS, StdDev and vertical balance read from BUMP's files.
 The BUMP readers are an opt-in (`WOOF_ENABLE_BUMP=1`), because BUMP's
-sources are CeCILL-C. The door writes the analysis, each loop's increment
+sources are CeCILL-C. WOOF-RDA's B can also be normalised to a unit-diagonal
+correlation and given RDA's 240 km synoptic block (both opt-in). The door writes the analysis, each loop's increment
 and, optionally, an analysis bundle. On MPAS-JEDI's `3dvar_bumpcov` lane
 (conventional and GNSS-RO, no UFO filters yet) it matches every J to 1e-15
 and the analysis to 2e-15.

@@ -1528,6 +1528,32 @@ no wheel). Without it, `NicasB` refuses and hex 3D-Var uses `RdaB`.
   about 1e-7, so DRPCG with `RdaB` stops reducing the residual near there: give it
   a gradient norm reduction of 1e-6 or more, not the parity lane's 1e-10. B^-1 is SABER's: GMRESR from zero,
   10 iterations, tolerance 1e-3. It gives only the printed nonlinear Jb.
+- `RdaB` options (H4a, opt-in; the default is unchanged). As RDA builds it, S S
+  is not a correlation. Its diagonal is about 0.008 at RDA's storm-scale scales,
+  so `stddev` is not the error standard deviation it reads as. In the
+  `covariance` block:
+  - `normalise: {samples: 256, seed: 0}` (or `true`) makes it one. It uses
+    B = Sigma N S S N Sigma with N = diag(S S)^-1/2. The diagonal is estimated
+    from `samples` Rademacher probes as mean((S z)^2), with a relative error
+    of about sqrt(2 / samples) per point. The probes are drawn on the host, so
+    CUDA and Metal use the same ones.
+  - `synoptic: {weight: 0.5, dx_km: 25, topology: auto}` (needs `normalise`)
+    adds RDA's 240 km synoptic block. That is `SynopticCoarseB` on a regional
+    mesh, or `SphericalSynopticCoarseB` on a global or high-latitude one,
+    chosen as RDA's `SynopticPlusConvControlTransform` chooses it. Each block
+    is normalised on its own, giving
+    B = Sigma ((1 - w) N S S N + w M P P^T M) Sigma. `weight` is a number or a
+    mapping from variable to number; variables it doesn't name take 0.5.
+  - Gates (`tests/test_hex_var_h4a.py`, CUDA and Metal): B symmetric to 1e-4
+    (float32), with or without the synoptic block. diag(B) / sigma^2 at 40
+    Dirac points is within 0.05 of 1 on average and within 0.3 at each point
+    (1,024 probes). The estimate is reproducible from its seed.
+  - On the regional comparison case (`~/woof-scratch/hex-var/RDA-COMPARISON.md`),
+    `normalise` reproduces the hand-scaled result. With the synoptic block,
+    held-out radiosonde T improves from 1.11 to 0.95 K and RO refractivity
+    from 1.56 to 1.43. Held-out winds and humidity get worse: sonde u goes
+    from 1.90 to 2.05 m/s. AMVs (no QC or bias correction yet) cause about
+    half of the wind loss, so the block stays opt-in.
 - `woof.da.var.minimise.minimise_drpcg` and `gmresr`: OOPS's `DRPCGMinimizer`
   (identity preconditioner, full re-orthogonalisation) and `GMRESR`. WRFDA's
   conjugate gradient (`minimise_cg`) is unchanged.
