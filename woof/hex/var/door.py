@@ -20,6 +20,8 @@ The configuration (relative paths are taken from the configuration's folder)::
       # kind: rda                           # WOOF-RDA MultiScaleMpasB on the GPU (production)
       # init: x1.2562.init.nc ; stddev: {air_temperature: 1.0, ...} or a control-stream file ;
       # options: {...}                      # MultiScaleMpasB keyword arguments
+      # normalise: {samples: 256, seed: 0}  # opt-in: unit-diagonal correlation (stddev is then sigma)
+      # synoptic: {weight: 0.5}             # opt-in (needs normalise): RDA's 240 km synoptic block
     observations:
     - name: Radiosonde
       file: obs/sondes_obs_2018041500_m.nc4
@@ -139,6 +141,7 @@ def build_covariance(cfg: Mapping[str, Any], base: Path, geom, variables):
 
             stddev = read_analysis_increment(_path(base, stddev, "covariance: stddev"), variables)
         return bm.RdaB(_path(base, cfg.get("init"), "covariance: init"), variables, stddev=stddev,
+                       normalise=cfg.get("normalise"), synoptic=cfg.get("synoptic"),
                        **dict(cfg.get("options") or {}))
     raise VarConfigRefusal(f"covariance: kind {kind!r} (nicas or rda)")
 
