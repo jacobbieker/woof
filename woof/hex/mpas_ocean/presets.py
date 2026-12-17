@@ -91,12 +91,14 @@ def for_lane(options: Mapping[str, Any], lane: str, *, source: str) -> dict:
 
 
 def preset(name: str, lane: str = "e3sm") -> dict:
-    """E3SM's row for mesh ``name`` (:func:`names`), for ``lane`` (:func:`for_lane`); ``conditional`` lists the
-    rows that also depend on the forcing mode (not applied)."""
+    """E3SM's row for mesh ``name`` (:func:`names`) over E3SM's own defaults for the same options (so a lane's
+    differing default, e.g. v8.4.2's config_cvmix_background_diffusion 1e-5 against E3SM's 0, does not stand in
+    for E3SM's), for ``lane`` (:func:`for_lane`); ``conditional`` lists the rows that also depend on the forcing
+    mode (not applied)."""
     grids = table()["grids"]
     if name not in grids:
         raise PresetRefusal(f"no E3SM row for mesh {name!r}: one of {', '.join(grids)} (or fit a mesh)")
-    out = for_lane(grids[name], lane, source=f"E3SM {table()['source']['tag']} namelist_defaults_mpaso.xml "
+    out = for_lane({**table()["defaults"], **grids[name]}, lane, source=f"E3SM {table()['source']['tag']} namelist_defaults_mpaso.xml "
                                              f"ocn_grid={name!r}")
     out["conditional"] = table()["conditional"].get(name, [])
     return out

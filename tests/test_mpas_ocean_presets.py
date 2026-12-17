@@ -49,6 +49,8 @@ def test_a_v842_preset_is_a_namelist_the_run_door_reads(tmp_path):
     for key, value in result["options"].items():
         assert config[key] == value, key
     assert config["config_mom_del4"] == 3.2e9 and config["config_hmix_scaleWithMesh"] is True
+    # E3SM's default stands where its row is silent, not v8.4.2's (1e-5)
+    assert config["config_cvmix_background_diffusion"] == 0.0
 
 
 def test_an_e3sm_preset_keeps_the_closures_and_names_the_conditional_rows():
@@ -57,7 +59,8 @@ def test_an_e3sm_preset_keeps_the_closures_and_names_the_conditional_rows():
     assert result["options"]["config_use_mom_del2"] is True and result["options"]["config_mom_del2"] == 1000.0
     assert [c["option"] for c in result["conditional"]] == ["config_GM_constant_kappa"]
     # the E3SM lane's inventory is the core's options, not its analysis members'
-    assert result["dropped"] == ["config_AM_mocStreamfunction_enable"]
+    assert "config_AM_mocStreamfunction_enable" in result["dropped"]
+    assert all(k.startswith("config_AM_") for k in result["dropped"])
 
 
 def test_unknown_names_and_lanes_are_refused():
