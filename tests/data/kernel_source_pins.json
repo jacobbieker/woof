@@ -618,7 +618,7 @@
     "uwshcu": "f95a0adf9fc1f27e0439aa5633d93aef4e794c620940aeb3a03c634750e2d588",
     "vortex_init": "a8ddf0abf9b2daa5f028a5bf72476f01dae1133d1b74e0b2eb1f96367e60e8a3",
     "wdm5": "fb1547b164a8192a88a48d668685885441d7eaa7b245cff2c9d4162125189d04",
-    "wdm7": "ca1ce4c94cf48ca4f1bfcea3197c74a26d192f6cc6468e2520029e9fa67a85d9",
+    "wdm7": "8ef823502e570b923454abeffca86d88eb425a8bc299e689cea14ece66179bd1",
     "wdm7_refl": "11408c5f9950e0ca13c5508eacac834a811d3fd84eeba2420b44c2adc423440f",
     "wind_gust_diag": "da9beaa15e0bc7d7fa7530042cc77440e345f91499eeb53a7d85d563f3e47b06",
     "wind_legacy": "8f7a3a740c1051e6a7ea3b91e0f330871021199557d2ec02ea0fc3e90e70bb57",
@@ -631,8 +631,8 @@
     "chem_radm2_emiss": "77443617d519d649a5640c7bbf9926ba558b91a6f377327a51013fb97790ae5d",
     "chem_activation": "bbccda68823fcae78ba55cf36cf4ee649f5d298044bc7eaa78339818ba03ccc5",
     "chem_modal_optics": "d320574ffe24079ab5d05a1555e2d8d4b68c054f479806fe4074d19593df797b",
-    "spacewx_ionosphere": "c1bbe87bf9dd168b9f6d302c2ccc2f6dbca8adf9d8f42b3757b8f27c63ecddf2",
-    "spacewx_aurora": "6ad45bcc356142e5d87cde5733d81f785ee97baf61889b60884730d1f227a571",
+    "spacewx_ionosphere": "1e4acc234eb8defe8d3894459ac395eef324a031be400b898d4b89b147fa0eb0",
+    "spacewx_aurora": "eb3a726d7779747582f25adf61bf9058aef07b6874e26d78be7fb3bebd63866c",
     "smag2d_wfaces": "0b2e88e8ccff6941a963ad07e3ddb5870877ede92cfff5a4ff871b29b0fef3f3"
   },
   "schema": "gpuwm-kernel-source-pins-v1"

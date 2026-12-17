@@ -2485,7 +2485,17 @@ friends). So far:
   subcycle's SSH, and the thickness recomputed from the mean of the new and
   current thicknesses; on a cold start, the init's barotropic split
   (`config_filter_btr_mode` included) and the forward-Euler first step.
-  The split-implicit integrator is still refused by name.
+  `'split_implicit'` (plan E4b, `ocn_time_integrator_si` and its init and
+  preconditioner) is word-exact too: stage 1's baroclinic iterations with
+  the bottom depth on edges, then per large iteration the outer and inner
+  barotropic SSH solves with E3SM's s-step BiCGStab ('sbicg') or, with
+  partition-match mode, s-step CG ('scg') with Knuth double-double sums.
+  It is held with the Jacobi preconditioner and with none, on a restart, on
+  a cold start, and over three iterations of two large iterations each.
+  Every solver sum is one GPU thread's sum in the oracle's serial order.
+  The 'ras' and 'block_jacobi' preconditioners (plan E4c) are refused by
+  name at or below 1200 cells per rank. Above that, E3SM's LAPACK build
+  switches to Jacobi and 'scg', and so does the lane.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
@@ -3062,7 +3072,16 @@ the tendency update and the heating on every stage. Each scheme
 (`mkessler`, `sfcdrag`, `ducu`) matches WRFPLUS 4.7.1's NL, TL and AD
 to about 1e-15 in binary64. The step's dot-product and
 finite-difference tests pass on CUDA, Metal and the host. This is what
-4D-Var's full-physics tutorial lane L0 needs (docs/var.md). The window
+4D-Var's full-physics tutorial lane L0 needs (docs/var.md). On CUDA each
+composite call (phy_prep, surface drag and DUCU; moist prep and modified
+Kessler) is recorded once per key as a CUDA graph and then replayed
+(`woof.grad.wrfplus._tapegraph`). A replay runs the same CuPy kernels on
+the same values, so the words are unchanged; the L0 lane's analysis and
+CG log are byte-identical to main's, and it runs in about 1,650 s instead
+of about 2,540 s on pb's A6000 (back to back on a shared card: 1,655 s
+with graphs, 3,008 s without).
+`WOOF_WRFPLUS_TAPE_GRAPH=0` turns it off. Metal and the host run the
+calls eagerly as before. The window
 also runs about a convective forecast's full-physics trajectory
 (4D.6.A1): Thompson's ice species ride in the TL state as WRFPLUS's
 `g_moist` does, with moist `diff_opt` 2 / `km_opt` 4, sixth-order

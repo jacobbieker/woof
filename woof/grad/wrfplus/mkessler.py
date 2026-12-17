@@ -293,11 +293,19 @@ def _satadj(T, xp, qv, qvd, qc, qcd, qr, qrd, tmp, tmpd, p, pd, pii, piid, rho, 
     return qv_new, qvd_new, qc_new, qcd_new, qr_new, qrd_new, tmp_new, tmpd_new
 
 
-def _record(T, xp, b, geom: MKGeometry, d=None):
+def nfall_max(xp, b, geom: MKGeometry) -> int:
+    """The largest ``nfall`` over the columns ``b`` (a host read), as
+    :func:`_record` computes it."""
+    return int(_smallstep(xp, b["qr"], b["rho"], 1.0 / b["dz8w"], geom.dt).max())
+
+
+def _record(T, xp, b, geom: MKGeometry, d=None, nmax=None):
     """The routine on the driver's columns ``b`` (base arrays), recording
     on ``T``: returns the outputs (base) and their tape variables.  ``d``
     holds the inputs' variables when a composite records the routine
-    (:mod:`woof.grad.wrfplus.physics`); new tape inputs otherwise."""
+    (:mod:`woof.grad.wrfplus.physics`); new tape inputs otherwise.
+    ``nmax``: :func:`nfall_max` of ``b`` when the caller has it (a graph
+    capture cannot read the card); read here otherwise."""
     if d is None:
         d = {n: T.input(b[n].shape) for n in MK_ACTIVE}
     z = b["z"]
@@ -314,7 +322,9 @@ def _record(T, xp, b, geom: MKGeometry, d=None):
     q, qd = b["qr"], d["qr"]
     rain = xp.zeros_like(b["qr"][0])
     raind = T.lin(shape=rain.shape) if T.on else None
-    for n in range(1, int(nfall.max()) + 1):
+    if nmax is None:
+        nmax = int(nfall.max())
+    for n in range(1, nmax + 1):
         on = nfall >= n
         qn, qnd, r0, r0d = _rfall(T, xp, q, qd, b["rho"], d["rho"], rdzk, dtfall, geom.rhowater)
         q = xp.where(on[None], qn, q)
