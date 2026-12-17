@@ -105,6 +105,14 @@ def _aliased(io, written) -> bool:
     return False
 
 
+def _like(cp, a):
+    """An array of ``a``'s shape, dtype and strides (the same layout, so
+    every operation on it is laid out as on ``a``) in memory of its own."""
+    lo, hi = _span(a)
+    mem = cp.cuda.alloc(hi - lo)
+    return cp.ndarray(a.shape, a.dtype, mem + (int(a.data.ptr) - lo), a.strides)
+
+
 class _Group:
     """One composite with one set of shapes: its static buffers and graphs."""
     __slots__ = ("statics", "graphs", "refused")
@@ -148,13 +156,14 @@ def run(name, key, io, written, body) -> str:
     if caller.is_capturing() or threading.current_thread() is not threading.main_thread():
         body(io)
         return "eager"
-    sig = (name, tuple((g, n, tuple(a.shape), a.dtype.str)
-                       for g, arrs in io.items() for n, a in arrs.items()))
+    sig = (name, int(cp.cuda.Device().id),
+           tuple((g, n, tuple(a.shape), tuple(a.strides), a.dtype.str)
+                 for g, arrs in io.items() for n, a in arrs.items()))
     group = _GROUPS.get(sig)
     if group is None:
         # the composite's first call (with these shapes) compiles its kernels
-        _GROUPS[sig] = _Group()
         body(io)
+        _GROUPS[sig] = _Group()
         _count(name, "eager", key)
         return "eager"
     if key in group.refused or _aliased(io, written):
@@ -164,7 +173,7 @@ def run(name, key, io, written, body) -> str:
     pool, stream = _shared(cp)
     with caller:
         if group.statics is None:
-            group.statics = {g: {n: cp.empty(a.shape, dtype=a.dtype) for n, a in arrs.items()}
+            group.statics = {g: {n: _like(cp, a) for n, a in arrs.items()}
                              for g, arrs in io.items()}
         st = group.statics
         for g, arrs in io.items():
@@ -199,13 +208,14 @@ def _capture(name, group, key, stream, body, st) -> str:
         finally:
             graph = stream.end_capture()
     except Exception as exc:  # noqa: BLE001 -- refused: report, this key eager from now on
-        _STATE.capturing = False
         group.refused.add(key)
         print(f"woof: {name}: the tape's CUDA graph capture was refused ({exc!r}); "
-              "this call runs eagerly", file=sys.stderr, flush=True)
+              "this key runs eagerly", file=sys.stderr, flush=True)
+        _STATE.capturing = False
         body(st)
         return "refused"
-    _STATE.capturing = False
+    finally:
+        _STATE.capturing = False
     if len(group.graphs) >= MAX_GRAPHS:
         group.graphs.pop(next(iter(group.graphs)))
     group.graphs[key] = graph
