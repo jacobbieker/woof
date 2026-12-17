@@ -108,6 +108,9 @@ class EnsembleB:
         self.variables = tuple(variables)
         if localization is not None and tuple(getattr(localization, "variables", self.variables)) != self.variables:
             raise EnsembleRefusal(f"the localisation covers {localization.variables}, the B {self.variables}")
+        missing = sorted({v for m in members for v in self.variables if v not in m})
+        if missing:
+            raise EnsembleRefusal(f"a member lacks {missing}")
         self.perts = perturbations(members, self.variables)
         if inflation is not None:   # ``inflation value``
             self.perts = [{v: p[v] * float(inflation) for v in self.variables} for p in self.perts]

@@ -256,6 +256,8 @@ class DuplicatedNicas:
 
         self.path = Path(path)
         self.variables = tuple(variables)
+        if len(set(self.variables)) != len(self.variables):
+            raise NicasRefusal(f"a variable is repeated in {self.variables}")
         with Dataset(self.path) as ds:
             if group not in ds.groups:
                 raise NicasRefusal(f"{self.path.name} has no NICAS group {group}")
@@ -267,6 +269,8 @@ class DuplicatedNicas:
     def _to_bump(self, field: np.ndarray) -> np.ndarray:
         blk = self.block
         if field.ndim == 1:
+            if field.shape != (blk.nc0a,):
+                raise NicasRefusal(f"a surface field of shape {field.shape}; the NICAS block has {blk.nc0a} cells")
             out = np.zeros((blk.nc0a, blk.nl0))
             out[:, blk.nl0 - 1] = field
             return out
