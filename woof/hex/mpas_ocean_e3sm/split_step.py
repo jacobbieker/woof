@@ -1,10 +1,13 @@
-"""E3SM v3.2.0 MPAS-Ocean's split-explicit steps (``ocn_time_integrator_split``, ``_split_ab2``) on the GPU.
+"""E3SM v3.2.0 MPAS-Ocean's split steps (``ocn_time_integrator_split``, ``_split_ab2``, ``_si``) on the GPU.
 
-:func:`split_step` is E3SM's ``'split_explicit'`` step on one block, or its
+:func:`split_step` is E3SM's ``'split_explicit'`` step on one block, its
 default ``'split_explicit_ab2'`` (AB2 on the baroclinic momentum, the
-thickness recomputed from the mean of the new and current thicknesses;
-:func:`split_init` is its init), word-exact in exact mode against the E3SM
-oracle (``tools/e3sm_ocean_oracle``, ``tests/test_e3sm_ocean_oracle.py``). Where E3SM's step differs from
+thickness recomputed from the mean of the new and current thicknesses), or
+``'split_implicit'`` (the barotropic SSH solved implicitly by E3SM's s-step
+CG or BiCGStab with the Jacobi preconditioner or none; partition-match mode's
+Knuth double-double reductions; every reduction one thread's sum in the
+oracle's serial order); :func:`split_init` is their init. Word-exact in exact
+mode against the E3SM oracle (``tools/e3sm_ocean_oracle``, ``tests/test_e3sm_ocean_oracle.py``). Where E3SM's step differs from
 v8.4.2's (:mod:`woof.hex.mpas_ocean.split_step_v842`), this lane follows
 E3SM:
 
@@ -76,7 +79,17 @@ NOT_COMPILED = {
     "config_use_self_attraction_loading": False,
 }
 #: integrators the lane is built for
-INTEGRATORS = ("split_explicit", "split_explicit_ab2")
+INTEGRATORS = ("split_explicit", "split_explicit_ab2", "split_implicit")
+#: config_btr_si_preconditioner values E3SM takes ('ras' and 'block_jacobi'
+#: are plan item E4c below E3SM's 1200-cell switch to Jacobi)
+SI_PRECONDITIONERS = ("ras", "block_jacobi", "jacobi", "none")
+#: ocn_time_integrator_si_preconditioner's switch from 'ras'/'block_jacobi'
+#: to Jacobi and 'scg' above this many cells per rank, in the CPU (LAPACK)
+#: build the oracle compiles (OpenACC's is 2400, MAGMA's and CUBLAS's 4800)
+SI_RAS_CELL_LIMIT = 1200
+#: the SIvec_* work vectors E3SM keeps (diagnostics, semiImplicitTimePKG)
+SI_VECTORS = ("ph0", "ph1", "q0", "qh0", "r0", "r00", "r1", "rh0", "rh1", "s0", "s1", "sh0", "sh1", "t0", "t1",
+              "v0", "w0", "w1", "wh0", "wh1", "y0", "z0", "z1", "zh0", "zh1")
 MODULE_OPTIONS = COMPILE_OPTIONS
 _BLOCK = 128
 
@@ -92,9 +105,23 @@ def check_config(configs: dict) -> None:
     integrator = str(configs.get("config_time_integrator", "split_explicit_ab2")).strip()
     if integrator not in INTEGRATORS:
         raise ConfigurationRefusal(knob="config_time_integrator", value=integrator,
-                                   reason="the E3SM lane carries the split-explicit steps only (split-implicit is "
-                                   "plan item E4b)",
-                                   declaration="config_time_integrator = 'split_explicit_ab2' or 'split_explicit'")
+                                   reason="the E3SM lane carries E3SM's split steps only",
+                                   declaration="config_time_integrator = " + " | ".join(repr(k) for k in INTEGRATORS))
+    if integrator == "split_implicit":
+        pre = str(configs.get("config_btr_si_preconditioner", "ras")).strip()
+        match = bool(configs.get("config_btr_si_partition_match_mode", False))
+        # partition match overwrites the preconditioner with 'jacobi' before E3SM reads it
+        if not match and pre not in SI_PRECONDITIONERS:  # E3SM stops (MPAS_LOG_CRIT)
+            raise ConfigurationRefusal(knob="config_btr_si_preconditioner", value=pre,
+                                       reason="E3SM stops: not a split-implicit preconditioner",
+                                       declaration="config_btr_si_preconditioner = "
+                                       + " | ".join(repr(k) for k in SI_PRECONDITIONERS))
+        n_large = int(configs.get("config_n_btr_si_large_iter", 1))
+        if n_large < 1 and int(configs.get("config_n_ts_iter", 2)) != 1:
+            raise ConfigurationRefusal(knob="config_n_btr_si_large_iter", value=n_large,
+                                       reason="no large iteration: E3SM divides the time step by zero and skips "
+                                       "the barotropic solve",
+                                       declaration="config_n_btr_si_large_iter >= 1")
     if integrator == "split_explicit" and not configs.get("config_do_restart", False):
         raise ConfigurationRefusal(knob="config_do_restart", value=configs.get("config_do_restart", False),
                                    reason="ocn_time_integration_split_init's cold-start barotropic split is not "
@@ -182,42 +209,139 @@ def integrator(configs: dict) -> str:
     return str(configs.get("config_time_integrator", "split_explicit_ab2")).strip()
 
 
-def split_init(*, pools: dict, configs: dict) -> None:
-    """``ocn_time_integration_split_ab2_init``'s state preparation for one
-    block, in place (``ocn_time_integration_split_init`` changes nothing on a
-    restart, the only start the lane takes for 'split_explicit'). With
-    ``config_do_restart`` the velocity is zeroed above ``minLevelEdgeBot`` and
-    below ``maxLevelEdgeTop``; without it the velocity is split into its
-    barotropic and baroclinic parts (``config_filter_btr_mode`` first resets
-    the top layers' thickness and then drops the barotropic part)."""
-    import cupy as cp
-    if integrator(configs) != "split_explicit_ab2":
+def split_init(*, pools: dict, configs: dict, dt: float | None = None) -> None:
+    """``ocn_time_integration_split_ab2_init`` ('split_explicit_ab2') or
+    ``ocn_time_integration_si_init`` ('split_implicit', which needs ``dt``)
+    for one block, in place (``ocn_time_integration_split_init`` changes
+    nothing on a restart, the only start the lane takes for
+    'split_explicit'). Without ``config_do_restart`` the velocity is split
+    into its barotropic and baroclinic parts (``config_filter_btr_mode`` first
+    resets the top layers' thickness and then drops the barotropic part); AB2
+    with it zeroes the velocity above ``minLevelEdgeBot`` and below
+    ``maxLevelEdgeTop``. The split-implicit init then forms its solver's
+    constants and preconditioner (:func:`_si_init`)."""
+    kind = integrator(configs)
+    if kind == "split_explicit":
         return
     m, st = pools["mesh"], pools["state"]
     i32 = np.int32
     nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
+    if kind == "split_implicit":
+        if dt is None:
+            raise TypeError("split_init: 'split_implicit' needs dt (ocn_time_integration_si_init(domain, dt))")
+        nh = int(configs["config_num_halos"])
+        if len(m["nEdgesArray"]) < max(nh + 2, 3) or len(m["nCellsArray"]) < nh + 1:
+            raise ConfigurationRefusal(knob="config_num_halos", value=nh,
+                                       reason="the mesh's halo tables (nCellsArray, nEdgesArray) are sized for fewer "
+                                       "halos, or ocn_time_integrator_si's nEdgesHalo(2) is missing",
+                                       declaration=f"config_num_halos = {len(m['nEdgesArray']) - 2}")
+        _si_preconditioner(configs, _halo(m["nCellsArray"], 0))  # refuse before the pools change
+        if not configs.get("config_do_restart", False):
+            _cold_split(pools=pools, configs=configs, n_cells=_halo(m["nCellsArray"], nh - 1),
+                        n_edges=_halo(m["nEdgesArray"], nh))
+        _si_init(dt=dt, pools=pools, configs=configs)
+        return
     if configs.get("config_do_restart", False):
         _launch("ocn_ab2_init_restart_e3sm", ne * nl, (
             st["normalVelocity"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(ne), i32(nl)))
         return
+    _cold_split(pools=pools, configs=configs, n_cells=nc, n_edges=ne)
+
+
+def _cold_split(*, pools: dict, configs: dict, n_cells: int, n_edges: int) -> None:
+    """The inits' cold start on cells 1..n_cells and edges 1..n_edges: the
+    velocity split into its barotropic and baroclinic parts
+    (``config_filter_btr_mode`` first resets the top layers' thickness, then
+    drops the barotropic part)."""
+    import cupy as cp
+    m, st = pools["mesh"], pools["state"]
+    i32 = np.int32
+    nl = int(m["nVertLevels"])
     filter_btr = bool(configs.get("config_filter_btr_mode", False))
     if filter_btr:
-        _launch("ocn_ab2_init_filter_thickness_e3sm", nc, (
-            st["layerThickness"], m["refBottomDepth"], m["minLevelCell"], i32(nc), i32(nl)))
-    _launch("ocn_ab2_init_cold_e3sm", ne, (
+        _launch("ocn_ab2_init_filter_thickness_e3sm", n_cells, (
+            st["layerThickness"], m["refBottomDepth"], m["minLevelCell"], i32(n_cells), i32(nl)))
+    _launch("ocn_ab2_init_cold_e3sm", n_edges, (
         st["normalBarotropicVelocity"], st["normalBaroclinicVelocity"], st["normalVelocity"], st["layerThickness"],
-        m["cellsOnEdge"], m["minLevelCell"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(ne), i32(nl)))
+        m["cellsOnEdge"], m["minLevelCell"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(n_edges), i32(nl)))
     if filter_btr:
         cp.copyto(st["normalVelocity"], st["normalBaroclinicVelocity"])
         st["normalBarotropicVelocity"].fill(0)
 
 
+def _si_preconditioner(configs: dict, owned: int) -> tuple[str, str]:
+    """``ocn_time_integrator_si_preconditioner``'s choice on one rank (where
+    ``mean_num_cells`` is the owned cells): (preconditioner, algorithm).
+    Partition match forces Jacobi and 'scg'; 'ras' and 'block_jacobi' above
+    :data:`SI_RAS_CELL_LIMIT` cells fall back to the same, and otherwise are
+    plan item E4c (refused)."""
+    pre = str(configs.get("config_btr_si_preconditioner", "ras")).strip()
+    if bool(configs.get("config_btr_si_partition_match_mode", False)) or \
+            (pre in ("ras", "block_jacobi") and owned > SI_RAS_CELL_LIMIT):
+        return "jacobi", "scg"
+    if pre in ("ras", "block_jacobi"):
+        raise ConfigurationRefusal(knob="config_btr_si_preconditioner", value=pre,
+                                   reason="the RAS and block-Jacobi preconditioners (LAPACK's packed Cholesky "
+                                   f"inverse) are plan item E4c; E3SM's LAPACK build takes Jacobi above "
+                                   f"{SI_RAS_CELL_LIMIT} cells per rank",
+                                   declaration="config_btr_si_preconditioner = 'jacobi' or 'none'")
+    return pre, "sbicg"
+
+
+def _si_init(*, dt: float, pools: dict, configs: dict) -> None:
+    """``ocn_time_integration_si_init`` after the cold start and
+    ``ocn_time_integrator_si_preconditioner`` on one rank: the RMS cell area
+    and the tolerances, ``zTop`` and the new SSH (whose minimum below -10 m
+    linearizes the solver about the bottom depth alone), the large-iteration
+    count and time step, the solver's constants (glibc's pow, on the device)
+    and the preconditioner. Partition match forces Jacobi and 'scg'; 'ras' and
+    'block_jacobi' on more than 1200 cells fall back to the same, and below
+    that are plan item E4c (refused). The solver's state is kept in
+    ``pools["_si"]``."""
+    import cupy as cp
+    m, st, d = pools["mesh"], pools["state"], pools["diagnostics"]
+    i32, real = np.int32, np.float64
+    nl = int(m["nVertLevels"])
+    gravity = real(constants.framework_constants(configs)["gravity"])
+    owned = _halo(m["nCellsArray"], 0)
+    n_ts = int(configs["config_n_ts_iter"])
+    n_large = 2 if n_ts == 1 else int(configs["config_n_btr_si_large_iter"])
+    match = bool(configs.get("config_btr_si_partition_match_mode", False))
+    tol_factor = 1.0e-8 if match else float(configs["config_btr_si_tolerance"])
+    out = cp.zeros(10, dtype=real)
+    _launch("ocn_si_init_scalars_e3sm", 1, (out, m["areaCell"], i32(owned), real(dt), gravity,
+                                            i32(0 if n_ts == 1 else n_large), real(tol_factor)))
+    (area_mean, mean_num_cells, tol_outer, tol_inner, dt_si, r1dts, r1dt, r1g, alpha1,
+     alpha2) = (float(x) for x in cp.asnumpy(out))
+    _launch("ocn_si_init_ztop_e3sm", owned, (d["zTop"], st["ssh@2"], st["layerThickness"], m["bottomDepth"],
+                                             m["minLevelCell"], m["maxLevelCell"], i32(owned), i32(nl)))
+    ismf = 0.0 if float(cp.min(st["ssh@2"])) < -10.0 else 1.0
+    if int(mean_num_cells) != owned:
+        raise AssertionError("mean_num_cells is not the owned cells on one rank")
+    pre, algorithm = _si_preconditioner(configs, owned)
+    for name in SI_VECTORS:  # E3SM's persistent work vectors (the stream's when it carries them)
+        if d.get(f"SIvec_{name}") is None:
+            d[f"SIvec_{name}"] = cp.zeros(int(m["nCells"]) + 1, dtype=real)
+    prec = None
+    if pre == "jacobi":
+        prec = cp.zeros(owned + 1, dtype=real)
+        _launch("ocn_si_prec_jacobi_e3sm", owned, (
+            prec, m["bottomDepth"], m["dvEdge"], m["dcEdge"], m["areaCell"], m["nEdgesOnCell"], m["edgesOnCell"],
+            m["edgeSignOnCell"], m["cellsOnEdge"], i32(owned), i32(m["edgesOnCell"].shape[1]), gravity, real(dt)))
+    pools["_si"] = {"dt": float(dt), "algorithm": algorithm, "prec": prec, "knuth": match, "n_prec": owned, "n_owned": owned,
+                    "n_large": n_large, "dt_si": dt_si, "ismf": ismf, "alpha1": alpha1, "alpha2": alpha2,
+                    "r1dts": r1dts, "r1dt": r1dt, "r1g": r1g, "tol_outer": tol_outer, "tol_inner": tol_inner,
+                    "max_iter": int(mean_num_cells * 5), "area_mean": area_mean,
+                    "cst": cp.zeros(32, dtype=real)}
+
+
 def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, checkpoint=None,
                first_step: bool | None = None) -> None:
-    """``ocn_time_integrator_split`` ('split_explicit') or
+    """``ocn_time_integrator_split`` ('split_explicit'),
     ``ocn_time_integrator_split_ab2`` ('split_explicit_ab2', E3SM's default)
-    for one block, in place on the pools; :func:`split_init` prepares the
-    state once before the first step. ``first_step`` is whether this is the
+    or ``ocn_time_integrator_si`` ('split_implicit') for one block, in place
+    on the pools; :func:`split_init` prepares the state once before the first
+    step (for 'split_implicit', its solver: required). ``first_step`` is whether this is the
     run's first step (E3SM's ``nowTimeStamp == initialTimeStamp``; required
     for 'split_explicit_ab2', so a multi-step driver cannot silently repeat
     the cold start): AB2's
@@ -238,6 +362,12 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     check_config(configs)
     if integrator(configs) == "split_explicit_ab2" and first_step is None:
         raise TypeError("split_step: 'split_explicit_ab2' needs first_step (is this the run's first step?)")
+    si = integrator(configs) == "split_implicit"
+    if si and "_si" not in pools:
+        raise TypeError("split_step: 'split_implicit' needs split_init(dt=...) first (ocn_time_integration_si_init)")
+    if si and float(dt) != pools["_si"]["dt"]:
+        raise ValueError(f"split_step: dt {dt} is not the {pools['_si']['dt']} the split-implicit init formed its "
+                         "solver for (dt_si, the preconditioner)")
     i32, real = np.int32, np.float64
     nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
     me2 = int(m["edgesOnEdge"].shape[1])
@@ -279,6 +409,9 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     _launch("ocn_ss_prep_cells_e3sm", nc, (
         st["ssh@2"], st["layerThickness@2"], tr["activeTracers@2"], st["ssh"], st["layerThickness"],
         tr["activeTracers"], m["minLevelCell"], m["maxLevelCell"], i32(nc), i32(nl), i32(nt)))
+    if si:  # the subcycle's SSH starts at the current
+        st["sshSubcycle"][:nc] = st["ssh"][:nc]
+        st["sshSubcycle@2"][:nc] = st["ssh"][:nc]
 
     n_ts = int(configs["config_n_ts_iter"])
     n_bcl = [int(configs["config_n_bcl_iter_mid"])] * n_ts
@@ -320,19 +453,32 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
                     bcl_thickness, d["layerThicknessEdgeFlux"], st["ssh@2"], m["cellsOnEdge"], m["minLevelEdgeBot"],
                     m["maxLevelEdgeTop"], i32(edges_bcl_thick), i32(nl)))
                 continue
+            # split_implicit's iteration is split_explicit's (its SSH gradient has no splitFact, 1 here), then
+            # bcl_thickness is its bottomDepthEdge
             _launch("ocn_ss_bcl_e3sm", edges_owned, (
                 st["normalBaroclinicVelocity@2"], d["barotropicForcing"], u_temp, st["normalBaroclinicVelocity"],
                 td["normalVelocity"], st["normalVelocity@2"], st["ssh@2"], d["layerThicknessEdgeFlux"],
                 m["dcEdge"], m["cellsOnEdge"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(edges_owned),
                 i32(nl), split_fact, rdt, gravity))
             bcl_thickness.fill(0)
+            if si:
+                _launch("ocn_ab2_bottom_depth_edge_e3sm", edges_bcl_thick, (
+                    bcl_thickness, d["layerThicknessEdgeFlux"], st["ssh@2"], m["cellsOnEdge"], m["minLevelEdgeBot"],
+                    m["maxLevelEdgeTop"], i32(edges_bcl_thick), i32(nl)))
+                continue
             _launch("ocn_ss_bcl_thickness_e3sm", edges_bcl_thick, (
                 bcl_thickness, d["layerThicknessEdgeFlux"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"],
                 i32(edges_bcl_thick), i32(nl)))
         ck("stage1")
         # stage 2: the barotropic velocity
-        _barotropic_stage(dt=dt, n_btr_subcycles=n_btr_subcycles, mesh=m, state=st, diagnostics=d, tend=td,
-                          configs=configs, bcl_thickness=bcl_thickness, gravity=gravity, ab2=ab2)
+        if si:
+            _si_barotropic_stage(step=step, mesh=m, state=st, diagnostics=d, configs=configs,
+                                 bottom_depth_edge=bcl_thickness, gravity=gravity, si=pools["_si"])
+            _transport_velocity(mesh=m, state=st, diagnostics=d, configs=configs,
+                                n_edges=_halo(m["nEdgesArray"], n_halos - 1), upwind=False)
+        else:
+            _barotropic_stage(dt=dt, n_btr_subcycles=n_btr_subcycles, mesh=m, state=st, diagnostics=d, tend=td,
+                              configs=configs, bcl_thickness=bcl_thickness, gravity=gravity, ab2=ab2)
         ck("stage2")
         # stage 3
         vert_transport_v842.vert_transport_velocity_top(
@@ -551,6 +697,160 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
                         upwind=flux_type == 3)
 
 
+def _si_barotropic_stage(*, step: int, mesh: dict, state: dict, diagnostics: dict, configs: dict,
+                         bottom_depth_edge, gravity, si: dict) -> None:
+    """Stage 2 of E3SM's ``ocn_time_integrator_si`` (iteration ``step``), in
+    place: per large iteration (from the second iteration on, the subcycle's
+    SSH half-way back to the current and the barotropic velocity the
+    subcycle's mean) the Coriolis term, the outer solve for the subcycle's SSH
+    on the current SSH, the predicted barotropic velocity and its Coriolis
+    term, the inner solve linearized about the outer solve's SSH, the
+    corrected velocity, its mean and the barotropic thickness flux."""
+    m, st, d = mesh, state, diagnostics
+    i32, real = np.int32, np.float64
+    nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
+    me, me2 = int(m["edgesOnCell"].shape[1]), int(m["edgesOnEdge"].shape[1])
+    edges = m["nEdgesArray"]
+    nh = int(configs["config_num_halos"])
+    if len(edges) < 3:
+        raise ConfigurationRefusal(knob="config_num_halos", value=nh,
+                                   reason="ocn_time_integrator_si reads nEdgesHalo(2)",
+                                   declaration="config_num_halos >= 2")
+    forcing, cor, flux = d["barotropicForcing"], d["barotropicCoriolisTerm"], d["barotropicThicknessFlux"]
+    ssh_cur, ssh_new = st["ssh"], st["ssh@2"]
+    sub_cur, sub_new = st["sshSubcycle"], st["sshSubcycle@2"]
+    btr_cur, btr_new = st["normalBarotropicVelocity"], st["normalBarotropicVelocity@2"]
+    bsub_cur, bsub_new = st["normalBarotropicVelocitySubcycle"], st["normalBarotropicVelocitySubcycle@2"]
+    bde = bottom_depth_edge
+    n_prec, n_owned, cst = si["n_prec"], si["n_owned"], si["cst"]
+    ismf, r1dts = real(si["ismf"]), real(si["r1dts"])
+    jacobi = si["prec"] is not None
+    v = {name[len("SIvec_"):]: d[name] for name in d if isinstance(name, str) and name.startswith("SIvec_")}
+    cell_mesh = (m["nEdgesOnCell"], m["edgesOnCell"], m["edgeSignOnCell"], m["cellsOnEdge"], m["maxLevelEdgeTop"],
+                 m["dcEdge"], m["dvEdge"], m["areaCell"])
+
+    def precond(out, inp) -> None:
+        _launch("ocn_si_precond_e3sm", n_prec, (out, inp, si["prec"] if jacobi else inp, i32(n_prec),
+                                                i32(jacobi)))
+
+    def matvec(out, inp, ssh) -> None:
+        _launch("ocn_si_matvec_e3sm", n_prec, (out, inp, ssh, bde, *cell_mesh, i32(n_prec), i32(me), ismf, r1dts))
+
+    def reduce(*pairs) -> None:
+        for i, (a, b) in enumerate(pairs):
+            _launch("ocn_si_dot_e3sm", 1, (cst[_SI_G + i:], a, b, i32(n_owned), i32(si["knuth"])))
+
+    def scalars(kind: int, tolerance: float = 0.0) -> None:
+        _launch("ocn_si_scalars_e3sm", 1, (cst, i32(kind), real(tolerance)))
+
+    def coriolis(a, b, n_edges: int, half: int) -> None:
+        _launch("ocn_si_coriolis_e3sm", n_edges, (cor, a, b, m["nEdgesOnEdge"], m["edgesOnEdge"], m["weightsOnEdge"],
+                                                  m["fEdge"], i32(n_edges), i32(me2), i32(half)))
+
+    def velocity(a, b, n_edges: int, temp: int) -> None:
+        _launch("ocn_si_btr_update_e3sm", n_edges, (
+            bsub_new, btr_new, btr_cur, cor, forcing, a, b, m["edgeMask"], m["cellsOnEdge"], m["dcEdge"],
+            i32(n_edges), i32(nl), real(si["dt_si"]), gravity, i32(temp)))
+
+    def residual(lag, lagged: int) -> None:
+        _launch("ocn_si_residual_e3sm", n_prec, (
+            v["r0"], v["r00"], v["s0"], v["z0"], sub_cur, lag, btr_cur, cor, forcing, bde, m["nEdgesOnCell"],
+            m["edgesOnCell"], m["edgeSignOnCell"], m["cellsOnEdge"], m["maxLevelEdgeTop"], m["dcEdge"], m["dvEdge"],
+            m["areaCell"], i32(n_prec), i32(me), i32(lagged), ismf, real(si["alpha1"]), real(si["alpha2"]), gravity,
+            r1dts, real(si["r1dt"]), real(si["r1g"])))
+
+    def start(ssh) -> None:
+        precond(v["rh0"], v["r0"])
+        matvec(v["w0"], v["rh0"], ssh)
+        if si["algorithm"] == "sbicg":
+            precond(v["wh0"], v["w0"])
+            matvec(v["t0"], v["wh0"], ssh)
+            reduce((v["r00"], v["r0"]), (v["r00"], v["w0"]))
+            scalars(0)
+        else:
+            reduce((v["r0"], v["rh0"]), (v["w0"], v["rh0"]))
+            scalars(1)
+
+    def solve(solved, ssh, tolerance: float) -> None:
+        scalars(4, tolerance)
+        resid = float(cst[_SI_RESID].get())
+        it = 0
+        while _sqrt(resid) > tolerance:
+            it += 1
+            if si["algorithm"] == "scg":
+                _launch("ocn_si_scg_update_e3sm", n_prec, (
+                    v["z1"], v["s1"], solved, v["r1"], v["rh0"], v["z0"], v["w0"], v["s0"], v["r0"], cst,
+                    i32(n_prec)))
+                precond(v["rh1"], v["r1"])
+                matvec(v["w1"], v["rh1"], ssh)
+                reduce((v["r1"], v["rh1"]), (v["w1"], v["rh1"]), (v["r1"], v["r1"]))
+                scalars(2)
+                _launch("ocn_si_scg_shift_e3sm", n_prec, (
+                    v["r0"], v["s0"], v["w0"], v["z0"], v["rh0"], v["r1"], v["s1"], v["w1"], v["z1"], v["rh1"],
+                    i32(n_prec)))
+            else:
+                _launch("ocn_si_sbicg_update1_e3sm", n_prec, (
+                    v["ph1"], v["s1"], v["sh1"], v["z1"], v["q0"], v["qh0"], v["y0"], v["rh0"], v["ph0"], v["sh0"],
+                    v["w0"], v["s0"], v["z0"], v["wh0"], v["zh0"], v["t0"], v["v0"], v["r0"], cst, i32(n_prec)))
+                precond(v["zh1"], v["z1"])
+                matvec(v["v0"], v["zh1"], ssh)
+                r00, q0, y0 = v["r00"], v["q0"], v["y0"]
+                reduce((r00, v["s1"]), (r00, v["z1"]), (q0, y0), (y0, y0), (r00, q0), (r00, y0), (r00, v["t0"]),
+                       (r00, v["v0"]), (q0, q0))
+                scalars(3)
+                _launch("ocn_si_sbicg_update2_e3sm", n_prec, (
+                    solved, v["r0"], v["rh0"], v["w0"], v["s0"], v["z0"], v["sh0"], v["ph0"], v["zh0"], v["ph1"],
+                    v["qh0"], q0, y0, v["wh0"], v["zh1"], v["t0"], v["v0"], v["s1"], v["z1"], v["sh1"], cst,
+                    i32(n_prec)))
+                precond(v["wh0"], v["w0"])
+                matvec(v["t0"], v["wh0"], ssh)
+            resid = float(cst[_SI_RESID].get())
+            if it > si["max_iter"]:  # E3SM stops (MPAS_LOG_CRIT)
+                raise RuntimeError(f"split-implicit {si['algorithm']}: {it} iterations exceed E3SM's maximum "
+                                   f"{si['max_iter']} (int(mean_num_cells*5))")
+
+    if configs.get("config_filter_btr_mode", False):
+        forcing[:_halo(edges, nh)] = 0
+    for large in range(1, si["n_large"] + 1):
+        # stage 2.1 (E3SM's test is splitImplicitStep == 2, not >= 2: a third iteration does not halve)
+        if step == 2 or large > 1:
+            _launch("ocn_si_halve_ssh_e3sm", nc, (sub_new, sub_cur, ssh_cur, i32(nc)))
+            btr_cur[:ne] = bsub_cur[:ne]
+        coriolis(btr_cur, btr_cur, ne, 0)
+        # stages 2.2 and 2.3: the outer solve on the subcycle's current SSH
+        residual(sub_cur, 0)
+        start(sub_cur)
+        solve(sub_new, sub_cur, si["tol_outer"])
+        # stage 2.4
+        ssh_new[:nc] = sub_new[:nc]
+        velocity(ssh_new, sub_cur, _halo(edges, nh), 1)
+        coriolis(bsub_new, btr_cur, _halo(edges, 2), 1)
+        velocity(ssh_new, sub_cur, _halo(edges, 2), 0)
+        coriolis(bsub_new, btr_cur, _halo(edges, 0), 1)
+        # stages 2.5 and 2.6: the inner solve linearized about the outer solve's SSH
+        residual(ssh_new, 1)
+        start(ssh_new)
+        solve(sub_new, ssh_new, si["tol_inner"])
+        # stage 2.7
+        velocity(sub_new, sub_cur, _halo(edges, 2), 1)
+        coriolis(bsub_new, btr_cur, _halo(edges, 1), 1)
+        velocity(sub_new, sub_cur, _halo(edges, 0), 0)
+        _launch("ocn_si_btr_final_e3sm", _halo(edges, 0), (
+            bsub_cur, flux, bsub_new, btr_cur, sub_cur, sub_new, bde, m["cellsOnEdge"], m["maxLevelEdgeTop"],
+            i32(_halo(edges, 0))))
+        btr_new[:ne] = bsub_cur[:ne]
+
+
+#: ocn_si_scalars_e3sm's cst slots (split_step.cu's SI_RESID, SI_G)
+_SI_RESID, _SI_G = 9, 10
+
+
+def _sqrt(x: float) -> float:
+    """Fortran's dsqrt: NaN below zero (the solver's loop then ends)."""
+    import math
+    return math.sqrt(x) if x >= 0.0 else float("nan")
+
+
 def run_case(case: dict, physics_mode: str = "exact") -> dict:
     """One step of an oracle case on the device, as ``run_split_step.F90``
     drives E3SM: the starting state's diagnostics (time level 1), then the
@@ -565,7 +865,7 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
     check_config(configs)
     dev = stream.on_device(oracle.FIELDS, case)
     tendency.check_mesh(dev["mesh"])
-    split_init(pools=dev, configs=configs)  # the driver's ocn_time_integration_split*_init
+    split_init(pools=dev, configs=configs, dt=case["dt"])  # the driver's ocn_time_integration_*_init
     st, tr = dev["state"], dev["tracers"]
     e3diag.diagnostic_solve(dt=case["dt"], mesh=dev["mesh"],
                             state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh")},

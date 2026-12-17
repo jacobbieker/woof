@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Build the E3SM v3.2.0 MPAS-Ocean forward-step oracle: one split-explicit
-# step (ocn_time_integrator_split, or ocn_time_integrator_split_ab2) and ocn_meshCreate alone
+# Build the E3SM v3.2.0 MPAS-Ocean forward-step oracle: one split step
+# (ocn_time_integrator_split, ocn_time_integrator_split_ab2 or the
+# split-implicit ocn_time_integrator_si) and ocn_meshCreate alone
 # (run_split_step_r8 INPUT OUTPUT [mesh]).
 #
 #   bash tools/e3sm_ocean_oracle/build.sh E3SM_SOURCE_ROOT BUILD_DIR
@@ -24,7 +25,9 @@
 #   MPAS_OPENACC) at RKIND 8 (E3SM's ocean is double precision).
 # - The rest of the framework is the v8.4.2 oracle's stubs.F90 (pools,
 #   timekeeping, logging: no arithmetic); stubs_e3sm.F90 adds the stream
-#   manager, forcing and global-sum stand-ins E3SM's routines name, and
+#   manager, forcing and global-sum stand-ins E3SM's routines name (with
+#   the split-implicit step's one-rank reproducible sum and MPI_Allreduce,
+#   mpif.h here, and the LAPACK its 'ras' preconditioner calls refusing), and
 #   stubs_unported.F90 the modules not compiled (CVMix, GOTM, the BGC tracer
 #   groups, self-attraction and loading, vertical remapping), each refusing
 #   when its option is on.
@@ -102,14 +105,20 @@ units=(
     shared/mpas_ocn_stokes_drift STANDINS shared/mpas_ocn_vmix shared/mpas_ocn_tendency
     shared/mpas_ocn_time_average_coupled shared/mpas_ocn_transport_tests
     mode_forward/mpas_ocn_time_integration_split mode_forward/mpas_ocn_time_integration_split_ab2
+    mode_forward/mpas_ocn_time_integration_si
 )
+# the split-implicit step as E3SM's LAPACK build compiles it (USE_LAPACK;
+# no MAGMA, CUBLAS or GPU-aware MPI), on one thread:
+# mpas_threading_get_thread_num() is 0 (the v8.4.2 stubs' mpas_threading has
+# no such function; the source stays as pinned)
+si_flags=(-DUSE_LAPACK "-Dmpas_threading_get_thread_num()=0")
 
 obj="${build_dir}/r8"
 rm -rf "${obj}" && mkdir -p "${obj}" && cd "${obj}"
 # mpas_ocn_config.F includes ../inc/config_*.inc, as in E3SM's build tree
 rm -rf "${build_dir}/inc" && mkdir -p "${build_dir}/inc" && cp "${reg}"/inc/config_*.inc "${build_dir}/inc/"
 flags=(-c -cpp -O0 -ffp-contract=off -ffree-form -ffree-line-length-none
-       -DMPAS_ESM_SHR_CONST -DCORE_OCEAN -DEXCLUDE_INIT_MODE -I.)
+       -DMPAS_ESM_SHR_CONST -DCORE_OCEAN -DEXCLUDE_INIT_MODE -I. -I"${script_dir}")
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_kind_types.F"
 "${fc[@]}" "${flags[@]}" -DMPAS_OCEAN_OPERATORS_VERBATIM -DMPAS_HASH_SORT_VERBATIM "${v842_dir}/stubs.F90"
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_hash.F"
@@ -127,6 +136,8 @@ done
 for unit in "${units[@]}"; do
     if [[ ${unit} == STANDINS ]]; then
         "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_unported.F90"
+    elif [[ ${unit} == mode_forward/mpas_ocn_time_integration_si ]]; then
+        "${fc[@]}" "${flags[@]}" "${si_flags[@]}" "${ocean}/${unit}.F"
     else
         "${fc[@]}" "${flags[@]}" "${ocean}/${unit}.F"
     fi
