@@ -98,7 +98,7 @@ def _args(case, out, **kw):
     a = dict(config=case / "var.yaml", out=out, route="restart", init=case / "init.nc",
              start_time="2022-09-24_00:00:00", cycles=2, cycle_hours=6.0, mesh="x1.40962", grid=case / "grid.nc",
              static=case / "static.nc", physics_suite=None, mode=None, window_hours=None, iau_window=None,
-             history_every_minutes=None, forecast_args="--no-products", resume=False, prune=False)
+             history_every_minutes=None, first_leg_hours=None, forecast_args="--no-products", resume=False, prune=False)
     a.update(kw)
     return argparse.Namespace(**a)
 
@@ -176,12 +176,25 @@ def test_cycle_config_makes_paths_absolute_and_dates_the_observations(case, tmp_
     assert cfg["background"] == str(tmp_path / "bg.nc")
 
 
+def test_a_longer_first_leg_moves_every_lead(case, tmp_path):
+    runner = FakeRunner()
+    out = tmp_path / "cyc"
+    assert vcy.run_var_cycle(_args(case, out, first_leg_hours=24.0, start_time="2022-09-23_06:00:00"), runner) == 0
+    f0, v1, f1, v2, f2 = runner.calls
+    assert _flag(f0, "--hours") == "24" and _flag(f1, "--hours") == "30" and _flag(f2, "--hours") == "36"
+    assert _flag(f1, "--restart-from").endswith("fc00/checkpoint.f024.pkl")
+    assert _flag(f2, "--restart-from").endswith("fc01/checkpoint.f030.pkl")
+    cfg = yaml.safe_load((out / "var01.yaml").read_text())
+    assert cfg["window"]["begin"] == "2022-09-24T03:00:00Z"   # cycle 1 at 2022-09-24_06
+
+
 @pytest.mark.parametrize("kw, words", [
     (dict(forecast_args="--hours 3"), "--hours"),
     (dict(route="iau"), "--iau-window"),
     (dict(route="iau", iau_window=7 * 3600.0), "--iau-window"),
     (dict(iau_window=600.0), "iau route"),
     (dict(cycle_hours=1.5), "whole hours"),
+    (dict(first_leg_hours=-1.0), "--first-leg-hours"),
     (dict(history_every_minutes=100.0), "divide"),
     (dict(cycles=0), "at least one"),
     (dict(start_time="2022-09-24"), "--start-time"),

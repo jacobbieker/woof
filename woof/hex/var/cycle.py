@@ -160,14 +160,17 @@ class VarCycle:
             self.t0 = datetime.strptime(a.start_time, TIME)
         except ValueError:
             raise VarCycleRefusal(f"--start-time {a.start_time!r} is not YYYY-MM-DD_HH:MM:SS") from None
-        if a.cycle_hours * 3600 != int(a.cycle_hours * 3600):
-            raise VarCycleRefusal("--cycle-hours must be a whole number of seconds")
-        if a.route == "restart" and a.cycle_hours != int(a.cycle_hours):
-            raise VarCycleRefusal("--route restart: --cycle-hours must be whole hours (checkpoint.fHHH.pkl)")
+        self.first = float(a.first_leg_hours if a.first_leg_hours is not None else a.cycle_hours)
+        for flag, hours in (("--cycle-hours", a.cycle_hours), ("--first-leg-hours", self.first)):
+            if not 0 < hours < float("inf") or hours * 3600 != int(hours * 3600):
+                raise VarCycleRefusal(f"{flag} must be a positive whole number of seconds")
+            if a.route == "restart" and hours != int(hours):
+                raise VarCycleRefusal(f"--route restart: {flag} must be whole hours (checkpoint.fHHH.pkl)")
         self.history_minutes = float(a.history_every_minutes if a.history_every_minutes is not None
                                      else a.cycle_hours * 60.0)
-        if self.history_minutes <= 0 or (a.cycle_hours * 60.0) % self.history_minutes:
-            raise VarCycleRefusal("--history-every-minutes must divide the cycle (each cycle time is a frame)")
+        if self.history_minutes <= 0 or any((h * 60.0) % self.history_minutes for h in (a.cycle_hours, self.first)):
+            raise VarCycleRefusal("--history-every-minutes must divide the cycle and the first leg (each cycle "
+                                  "time is a frame)")
         if a.route == "iau":
             if a.iau_window is None or not 0 < a.iau_window <= a.cycle_hours * 3600:
                 raise VarCycleRefusal("--route iau needs --iau-window S, 0 < S <= the cycle")
@@ -203,7 +206,7 @@ class VarCycle:
     def request(self) -> dict[str, Any]:
         a = self.a
         return {"config": str(self.config), "route": a.route, "cycles": int(a.cycles),
-                "cycle_hours": float(a.cycle_hours), "start_time": a.start_time, "init": str(Path(a.init).absolute()),
+                "cycle_hours": float(a.cycle_hours), "first_leg_hours": self.first, "start_time": a.start_time, "init": str(Path(a.init).absolute()),
                 "mesh": a.mesh, "grid": str(Path(a.grid).absolute()), "static": str(Path(a.static).absolute()),
                 "physics_suite": a.physics_suite, "mode": a.mode, "window_hours": self.window_hours,
                 "iau_window": a.iau_window, "history_every_minutes": self.history_minutes,
@@ -252,12 +255,12 @@ class VarCycle:
             argv += ["--physics-suite", a.physics_suite]
         if a.route == "restart":
             argv += ["--init", str(Path(a.init).absolute()), "--start-time", a.start_time,
-                     "--hours", _hours((k + 1) * H), "--checkpoint-hours", _hours((k + 1) * H)]
+                     "--hours", _hours(self.lead(k + 1)), "--checkpoint-hours", _hours(self.lead(k + 1))]
             if k > 0:
-                argv += ["--restart-from", str(self.leg_dir(k - 1) / f"checkpoint.f{int(k * H):03d}.pkl"),
+                argv += ["--restart-from", str(self.leg_dir(k - 1) / f"checkpoint.f{int(self.lead(k)):03d}.pkl"),
                          "--analysis", str(self.out / f"an{k:02d}")]
         elif k == 0:
-            argv += ["--init", str(Path(a.init).absolute()), "--start-time", a.start_time, "--hours", _hours(H)]
+            argv += ["--init", str(Path(a.init).absolute()), "--start-time", a.start_time, "--hours", _hours(self.first)]
         else:
             argv += ["--analysis", str(self.out / f"an{k:02d}"), "--hours", _hours(H)]
         return [*argv, *self.extra, "--out", str(self.leg_dir(k))]
@@ -269,8 +272,13 @@ class VarCycle:
             return Path(self.a.init).absolute()
         return self.out / f"fc{k:02d}.analysis-work" / "background.nc"
 
+    def lead(self, k: int) -> float:
+        """Hours from --start-time to cycle ``k``'s analysis (the end of leg k-1)."""
+
+        return 0.0 if k == 0 else self.first + (k - 1) * float(self.a.cycle_hours)
+
     def valid(self, k: int) -> datetime:
-        return self.t0 + timedelta(hours=k * float(self.a.cycle_hours))
+        return self.t0 + timedelta(hours=self.lead(k))
 
     def analyse(self, k: int) -> None:
         """Cycle ``k`` (k >= 1): the 3D-Var on leg k-1's background at its end, and the bundle."""
@@ -377,6 +385,9 @@ def add_var_cycle_parser(commands: Any) -> None:
                         help="passed to every leg and recorded in each bundle (default: the door's own choice)")
     parser.add_argument("--mode", choices=("correct", "exact"), default=None,
                         help="the 3D-Var mode (default: the configuration's); the forecast's is in --forecast-args")
+    parser.add_argument("--first-leg-hours", type=float, default=None, metavar="H",
+                        help="the first leg's length, from --start-time to the first analysis (default: one "
+                             "cycle); a longer one starts the cycle from an older analysis")
     parser.add_argument("--window-hours", type=float, default=None, metavar="H",
                         help="observation window, centred on each cycle time (default: one cycle)")
     parser.add_argument("--iau-window", type=float, default=None, metavar="S",
