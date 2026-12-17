@@ -3245,6 +3245,11 @@ Difference, Domain and BlackList checks, PreQC, Perform Action and NCEP's
 GNSS-RO error, plus GFS's AMV checks) run on hex obs spaces when the YAML
 lists `obs filters`: with them MPAS-JEDI's QC flags and errors match word
 for word and the increments to 1e-10. Huber VarQC (`varqc`) is an opt-in.
+With `--iau-window S` the bundle also
+carries the increment, so `woof hex forecast --analysis` brings it in by IAU;
+an `mpasout` background then needs its init-form twin (`--iau-background`),
+which `woof.hex.var.initform` writes from the forecast's history frame and
+init. Zero observations give a zero increment.
 MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
 compare each observation with the background trajectory at its own time; on
 MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the
