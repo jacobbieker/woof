@@ -114,7 +114,7 @@ def test_an_nrlssi2_run_across_new_year_reads_both_years(monkeypatch, tmp_path):
     stops at the first radiation call of the new year, and a missing new year
     is refused before the first step."""
     from datetime import datetime
-    start = datetime(START.year, 12, 31, 12)
+    start = datetime(START.year, 12, 31, 6)      # within half a day of Dec 31 noon only
     december = _ssi_file(tmp_path / "dec.nc", first=datetime(START.year, 12, 29))
     january = _ssi_file(tmp_path / "jan.nc", first=datetime(START.year + 1, 1, 1))
     asked = []
