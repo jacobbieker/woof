@@ -19,6 +19,11 @@ THE BREAKAGES THESE PREVENT
    inverse) or the energy's net flux signed wrong produces mismatches.
 5. A fixed-order sum that is not: the double-double summation gives the same
    words twice, and agrees with an exact sum of the Fortran's terms.
+6. WOOF's energy words (the corrected mode's double-double books only): the
+   energy change taken from two rounded contents (its low words dropped), or
+   the vertical thermodynamics' unclosed energy left out of the closed error or
+   counted with the wrong sign or area; and the exact mode's books carrying
+   any WOOF word.
 """
 from __future__ import annotations
 
@@ -159,6 +164,71 @@ def test_the_double_double_sum_is_fixed_and_close_to_exact():
                                 * area[:, None, None]).ravel())
         exact_mass = math.fsum(mass_terms)
         assert abs(mass - exact_mass) <= 2 * np.spacing(abs(exact_mass)), case["name"]
+
+
+@requires_gpu
+def test_the_double_double_energy_keeps_its_low_word():
+    from fractions import Fraction
+    from woof.hex.mpas_seaice import conservation_check_v842 as cc
+    for case in oo.cases():
+        step = case["steps"][-1]
+        p, cfg = step["pools"], step["config"]
+        n = int(p["mesh"]["nCellsSolve"])
+        area = p["mesh"]["areaCell"][:n]
+        t = p["tracers"]
+        nil, nsl = t["iceEnthalpy"].shape[2], t["snowEnthalpy"].shape[2]
+        terms = [((t["iceEnthalpy"][:n] * t["iceVolumeCategory"][:n]) * (1.0 / nil)) * area[:, None, None],
+                 ((t["snowEnthalpy"][:n] * t["snowVolumeCategory"][:n]) * (1.0 / nsl)) * area[:, None, None]]
+        exact = sum((Fraction(float(x)) for x in np.concatenate([x.ravel() for x in terms])), Fraction(0))
+        low = []
+        energy, _, _ = cc.totals(oo._stream.on_device(oo.FIELDS, step), cfg, "dd", energy_low=low)
+        assert len(low) == 1 and abs(low[0]) <= np.spacing(abs(energy)), case["name"]
+        # the word and its low word are the double-double sum, far inside the word's own rounding
+        assert abs(Fraction(energy) + Fraction(low[0]) - exact) <= Fraction(np.spacing(abs(energy))) / 1000, \
+            case["name"]
+
+
+@requires_gpu
+def test_the_unclosed_energy_is_counted_in_the_corrected_books_only():
+    import cupy as cp
+    from woof.hex.mpas_seaice import column_therm_v842 as ct
+    from woof.hex.mpas_seaice import conservation_check_v842 as cc
+    case = next(c for c in oo.cases() if "1" in c["rings"])
+    serial = cc.ConservationCheck(case["config"], summation="serial")
+    assert not set(cc.WOOF_ENERGY) & set(serial.values)
+    check = cc.ConservationCheck(case["config"], summation="dd")
+    plain = cc.ConservationCheck(case["config"], summation="dd")
+    want = 0.0
+    for k, (ring, step) in enumerate(zip(case["rings"], case["steps"])):
+        if int(check.values["performConservationPrecompute"]) == 1:
+            want = 0.0
+        pools = oo._stream.on_device(oo.FIELDS, step)
+        n = int(step["pools"]["mesh"]["nCellsSolve"])
+        cells = int(step["pools"]["mesh"]["areaCell"].shape[0])
+        unclosed = np.zeros(cells)
+        unclosed[:n] = np.linspace(-3.0, 5.0, n) * (k + 1)  # J/m2; a halo cell's word is not read
+        if cells > n:
+            unclosed[n:] = 1.0e30
+        want += float(np.sum(step["pools"]["mesh"]["areaCell"][:n] * unclosed[:n]))
+        for c in (check, plain):
+            c.precompute(pools, step["config"])
+        plain.compute(pools, step["config"], ringing=ring == "1")  # no WOOF pool: nothing unclosed
+        ct.unclosed_energy_array(pools, cells - 1)[...] = cp.asarray(unclosed)
+        report = check.compute(pools, step["config"], ringing=ring == "1")
+        assert check.values["woofUnclosedEnergy"] == pytest.approx(want, rel=1e-14, abs=1e-300)
+        if report is None:
+            continue
+        e = report["energy"]
+        assert set(cc.WOOF_ENERGY) <= set(e)
+        # the member's own words are the same with or without the unclosed energy
+        assert {k: v for k, v in e.items() if not k.startswith("woof")} == \
+            {k: v for k, v in plain.report["energy"].items() if not k.startswith("woof")}
+        closed = e["netEnergyFlux"] * float(step["config"]["config_dt"]) + e["woofUnclosedEnergy"] - e["energyChange"]
+        assert e["woofAbsoluteEnergyError"] == closed
+        assert e["woofAbsoluteEnergyError"] == pytest.approx(e["absoluteEnergyError"] + want, rel=1e-12,
+                                                             abs=4 * float(np.spacing(abs(e["finalEnergy"]))))
+        # read once: the array is zeroed, so a step without the vertical thermodynamics adds nothing
+        assert not cp.asnumpy(pools[ct.WOOF_POOL][ct.UNCLOSED_ENERGY]).any()
 
 
 def test_an_unknown_summation_is_refused():

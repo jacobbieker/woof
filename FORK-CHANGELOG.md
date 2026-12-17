@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Seaice books (corrected mode only, read-only; user decision 2026-12-16, option (b)): the vertical
+  thermodynamics writes out the energy BL99 leaves unclosed (`efinal - einit - einp` per category, weighted by
+  `aicen_init`) to `pools["woof"]["verticalThermoEnergyUnclosed"]`; the conservation-check member counts it
+  (`woofUnclosedEnergy`, `woofAbsoluteEnergyError`) and forms the energy change from its double-double totals.
+  The X3 books gate the sea ice's energy at 1e-12 of the change or 1e-15 of the content (was 1e-10 of the
+  content). No model word changes; the exact mode's books are v8.4.2's alone. A corrected-mode coupled restart
+  written before this change is refused by name (its member words lack the WOOF energy words).
 - MPAS-Seaice correction `lateral_melt_heat` (on in the corrected mode; exact mode keeps v8.4.2's words; a
   model-state change, user decision 2026-12-16): `lateral_melt` forms the ocean heat flux from the ice and snow
   volumes before the melt, as its water and salt do. v8.4.2 uses the volumes after it, so the ocean got

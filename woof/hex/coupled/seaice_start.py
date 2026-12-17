@@ -188,6 +188,9 @@ def build_pools(ocean_init, configs: dict) -> dict:
     pools.setdefault("diagnostics", {})
     pools["diagnostics"]["xtime"] = configs["config_start_time"]
     pools["diagnostics"]["simulationStartTime"] = configs["config_start_time"]
+    # WOOF's own pool (the books' read-only words; there from the start, so a restart finds it)
+    from woof.hex.mpas_seaice.column_therm_v842 import unclosed_energy_array
+    unclosed_energy_array(pools, int(dims["nCells"]))
     return pools
 
 
