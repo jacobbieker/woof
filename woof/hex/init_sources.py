@@ -1766,11 +1766,18 @@ def global_surface_donor(row: dict[str, Any], generated: dict[str, Any], out_dir
     generated["hex_binding"]["global_donor"] = result
 
 
+def _met_name(cycle: Cycle) -> str:
+    """The intermediate's file name: ``MET:YYYY-MM-DD_HH`` at a whole hour (as always), ``MET:YYYY-MM-DD_HH:MM`` for
+    an analysis made at a minute (an Earth-2 data-assimilation row's ``--cycle 2026-11-05T07:40``), so a minute
+    start's file is never taken for its hour's."""
+    return f"MET:{cycle.when.strftime('%Y-%m-%d_%H:%M' if cycle.when.minute else '%Y-%m-%d_%H')}"
+
+
 def decode_generated(row: dict[str, Any], generated: dict[str, Any], cycle: Cycle,
                      out_dir: Path, workers: int, accepted=()) -> dict[str, Any]:
     """The existing mapped Rust engine owns NetCDF reads, transforms and WPS writes."""
     global_surface_donor(row, generated, out_dir)
-    met = out_dir / f"MET:{cycle.when.strftime('%Y-%m-%d_%H')}"
+    met = out_dir / _met_name(cycle)
     argv = [sys.executable, "-m", "woof", "source-intermediate",
             "--source", row["engine_source_id"], "--profile", generated["profile"],
             "--valid-time", cycle.when.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -1820,7 +1827,7 @@ def decode(row: dict[str, Any], inputs: list[str], cycle: Cycle, out_dir: Path,
                     f"50 km needs; start that grid from a GRIB source (gfs)")
         return _decode_mapped(row, inputs, cycle, out_dir, writer)
     vtable = resolve_vtable(row, vtable_root)
-    met = out_dir / f"MET:{cycle.when.strftime('%Y-%m-%d_%H')}"
+    met = out_dir / _met_name(cycle)
     argv = [str(writer), "--vtable", str(vtable), "--date", cycle.wps_date,
             "--map-source", row["decode"]["map_source"], "--out", str(met),
             *(["--pmin", f"{pmin_pa:g}"] if pmin_pa is not None else []), *inputs]
@@ -1945,7 +1952,7 @@ def _decode_mapped(row: dict[str, Any], inputs: list[str], cycle: Cycle,
         input_manifest=manifest["manifest"]["path"],
         input_manifest_sha256=manifest["manifest"]["sha256"], output=work / "composed",
         engine=writer, threads=spec["workers"], lead_batch=True)
-    met = out_dir / f"MET:{cycle.when.strftime('%Y-%m-%d_%H')}"
+    met = out_dir / _met_name(cycle)
     pending = work / "intermediate.part"
     pending.unlink(missing_ok=True)
     contract = Path(woof.__file__).with_name("authorities") / "wps-intermediate-fields.v1.json"

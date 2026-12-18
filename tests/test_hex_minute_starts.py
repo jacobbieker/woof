@@ -1,0 +1,365 @@
+"""Minute-resolution starts on the hex regional door and the ``woof go`` hex route.
+
+An Earth-2 analysis row (earth2-aida, earth2-healda-v2) makes its analysis at the minute asked, so a region may
+start at 07:40.  Its boundaries come from another row on that row's own clock: from its last boundary time at or
+before the start (07:00 on GFS's hourly leads, 06:00 on IFS's 3-hourly) through the first at or past the end.  The
+boundary stage starts the series there; the init and the forecast start at 07:40, inside its first interval, where
+the boundary pool interpolates in time as between any two boundary times.  Host-only: plans, argv and a fake pool.
+"""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from woof.hex import regional_door as door
+from woof.hex.cli import build_parser
+
+MINUTE = "2026-11-05T07:40"
+
+
+def _plan(tmp_path, *flags):
+    args = build_parser().parse_args([
+        "regional", "--point=37,-96.5", "--radius-km", "300", "--fine-dx-m", "3000", "--background-km", "96",
+        "--work-dir", str(tmp_path), *flags])
+    return args, door.plan(args)
+
+
+# ---------------------------------------------------------------------------
+# the plan (no I/O)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("source", ["earth2-healda-v2", "earth2-aida"])
+def test_minute_start_from_gfs_reads_boundaries_from_the_hour_before(tmp_path, source):
+    _, value = _plan(tmp_path, "--source", source, "--cycle", MINUTE, "--boundary-source", "gfs", "--hours", "12")
+    assert value["cycle"] == MINUTE
+    assert value["boundary_cycle"] == "2026-11-05T06"  # GFS's latest cycle at or before 07:40
+    assert value["boundary_lead_hours"] == 1
+    assert value["boundary_interval_hours"] == 1
+    assert value["start_time"] == "2026-11-05_07:40:00"
+    assert value["stop_time"] == "2026-11-05_19:40:00"
+    assert value["boundary_start_time"] == "2026-11-05_07:00:00"
+    assert value["boundary_hours"] == 13
+    assert value["boundary_stop_time"] == "2026-11-05_20:00:00"
+    assert value["split_boundary"] is True
+    assert not list(tmp_path.iterdir())  # nothing written by the plan
+    start, boundary = door._met_series(value)
+    assert (start["cycle"], start["hours"], start["lead_hours"]) == (MINUTE, 0, 0)
+    assert (boundary["cycle"], boundary["lead_hours"], boundary["hours"]) == ("2026-11-05T06", 1, 13)
+    assert door._series_hours(boundary) == (1, 14)
+
+
+def test_minute_start_on_a_three_hourly_source_floors_to_its_boundary_step(tmp_path):
+    _, value = _plan(tmp_path, "--source", "earth2-aida", "--cycle", MINUTE, "--boundary-source", "ifs",
+                     "--hours", "12")
+    assert value["boundary_cycle"] == "2026-11-05T06"
+    assert value["boundary_lead_hours"] == 0
+    assert value["boundary_interval_hours"] == 3
+    assert value["boundary_start_time"] == "2026-11-05_06:00:00"
+    assert value["boundary_stop_time"] == "2026-11-05_21:00:00"  # first 3-hourly time at or past 19:40
+
+
+def test_an_explicit_boundary_cycle_is_kept(tmp_path):
+    _, value = _plan(tmp_path, "--source", "earth2-aida", "--cycle", MINUTE, "--boundary-source", "gfs",
+                     "--boundary-cycle", "2026-11-05T00", "--hours", "6")
+    assert value["boundary_cycle"] == "2026-11-05T00" and value["boundary_lead_hours"] == 7
+    assert value["boundary_start_time"] == "2026-11-05_07:00:00"
+    assert value["boundary_stop_time"] == "2026-11-05_14:00:00"
+
+
+def test_a_whole_hour_start_plan_is_unchanged(tmp_path):
+    _, value = _plan(tmp_path, "--source", "earth2-healda-v2", "--cycle", "2026-11-05T07",
+                     "--boundary-source", "gfs", "--boundary-cycle", "2026-11-05T06", "--hours", "12")
+    assert "boundary_start_time" not in value
+    assert value["cycle"] == "2026-11-05T07"
+    assert value["boundary_hours"] == 12
+    assert value["boundary_stop_time"] == "2026-11-05_19:00:00"
+    assert door._met_series(value)[1]["hours"] == 12
+
+
+@pytest.mark.parametrize("flags,words", [
+    (["--source", "earth2-healda-v2"], "own rows cannot drive the boundaries.*--boundary-source"),
+    (["--source", "earth2-aida", "--boundary-source", "earth2-aida"], "own rows cannot drive"),
+    (["--source", "gfs"], "carries minutes, but gfs is posted at whole-hour cycles"),
+    (["--source", "earth2-fcn3", "--boundary-source", "gfs"], "carries minutes, but earth2-fcn3"),
+    (["--source", "earth2-aida", "--boundary-source", "gfs", "--forecast-arg=--adaptive-timestep=on"],
+     "--adaptive-timestep on with a minute start"),
+    (["--source", "earth2-aida", "--boundary-source", "gfs", "--forecast-arg=--adaptive-timestep",
+      "--forecast-arg=tropical"], "--adaptive-timestep tropical with a minute start"),
+    (["--source", "earth2-aida", "--boundary-source", "gfs", "--lead-hours", "1"], "--lead-hours 1 with a minute"),
+    (["--source", "earth2-aida", "--boundary-source", "gfs", "--boundary-cycle", "2026-11-05T12"],
+     "later than the run's start 2026-11-05T07:40"),
+])
+def test_a_minute_start_that_would_be_mistimed_is_refused(tmp_path, flags, words):
+    with pytest.raises(door.RegionalRefusal, match=words):
+        _plan(tmp_path, "--cycle", MINUTE, "--hours", "12", *flags)
+    assert not list(tmp_path.iterdir())
+
+
+def test_adaptive_timestep_off_is_admitted(tmp_path):
+    _, value = _plan(tmp_path, "--source", "earth2-aida", "--cycle", MINUTE, "--boundary-source", "gfs",
+                     "--hours", "3", "--forecast-arg=--adaptive-timestep=off")
+    assert value["start_time"] == "2026-11-05_07:40:00"
+
+
+def test_the_aida_row_is_an_analysis_with_its_model_channels():
+    from woof import earth2_run
+    from woof.hex import init_sources
+    row = init_sources.resolve_source(init_sources.load_table(), "earth2-aida")
+    _, model = earth2_run.resolve_model("aida")
+    generation = row["generation"]
+    assert generation["analysis"] is True and generation["spinup_hours"] == 0
+    assert generation["channels"] == model["channels"]
+    assert generation["weights_revision"] == model["weights"]["revision"]
+    assert row["license"]["weights"]["name"] == model["weights"]["licence"]
+    assert row["forecast"]["max_hours"] == 0 and row["members"] is None
+
+
+# ---------------------------------------------------------------------------
+# the stages' argv
+# ---------------------------------------------------------------------------
+def _status():
+    return SimpleNamespace(note=lambda text: None)
+
+
+def test_the_start_series_asks_init_source_for_the_minute(tmp_path, monkeypatch):
+    args, value = _plan(tmp_path, "--source", "earth2-healda-v2", "--cycle", MINUTE, "--boundary-source", "gfs",
+                        "--hours", "12")
+    start, _ = door._met_series(value)
+    calls = []
+
+    def run(argv, stdout=None, stderr=None):
+        calls.append(argv)
+        out = Path(argv[argv.index("--out-dir") + 1])
+        (out / "MET:2026-11-05_07:40").write_bytes(b"wps")
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(door.subprocess, "run", run)
+    result = door._stage_intermediate_from_table(SimpleNamespace(workers=1), start, _status())
+    assert result["files"] == 1
+    (argv,) = calls
+    assert argv[argv.index("--cycle") + 1] == MINUTE
+    assert argv[argv.index("--lead-hours") + 1] == "0"
+    receipt = json.loads((Path(start["paths"]["met"]) / "intermediate-receipt.json").read_text())
+    assert receipt["cycle"] == MINUTE
+    assert door._met_file(value).name == "MET:2026-11-05_07:40"
+
+
+def test_met_file_matches_the_minute_not_the_hour(tmp_path):
+    met = tmp_path / "met"
+    met.mkdir()
+    names = ["MET:2026-11-05_07", "MET:2026-11-05_07:40"]
+    (met / "intermediate-receipt.json").write_text(json.dumps({"files": [{"path": str(met / n)} for n in names]}))
+    value = {"paths": {"met": str(met)}}
+    assert door._met_file(dict(value, start_time="2026-11-05_07:40:00")).name == "MET:2026-11-05_07:40"
+    (met / "intermediate-receipt.json").write_text(json.dumps({"files": [{"path": str(met / names[0])}]}))
+    assert door._met_file(dict(value, start_time="2026-11-05_07:00:00")).name == "MET:2026-11-05_07"
+
+
+def test_generated_intermediate_names_carry_the_minute_only_off_the_hour():
+    from woof.hex.init_sources import Cycle, _met_name
+    assert _met_name(Cycle.parse("2026-11-05T07")) == "MET:2026-11-05_07"
+    assert _met_name(Cycle.parse(MINUTE)) == "MET:2026-11-05_07:40"
+
+
+def _stage_fakes(monkeypatch, tmp_path):
+    calls = []
+    lbc_dir = tmp_path / "lbc"
+    generated = {"_path": "plan.json", "cull": {"lbc_dir": str(lbc_dir), "row": "row.json", "grid": "grid.nc",
+                                                "static": "static.nc"},
+                 "vertical": {"cull_artifact": "vertical.nc"}, "parent": {"dt_seconds": 18.0}}
+    monkeypatch.setattr(door, "_generated", lambda value: generated)
+    monkeypatch.setattr(door, "_first_guess", lambda value, boundary=False: {
+        "nfglevels": 14, "nfgsoillevels": 4, "use_spechumd": "yes"})
+    monkeypatch.setattr(door, "_cli", lambda argv, status: calls.append(list(argv)) or 0)
+    return calls
+
+
+def test_lbc_starts_at_the_boundary_floor_and_forecast_at_the_minute(tmp_path, monkeypatch):
+    args, value = _plan(tmp_path, "--source", "earth2-aida", "--cycle", MINUTE, "--boundary-source", "gfs",
+                        "--hours", "12")
+    calls = _stage_fakes(monkeypatch, tmp_path)
+    assert door._stage_lbc(args, value, _status())["returncode"] == 0
+    lbc = calls[-1]
+    assert lbc[0] == "lbc"
+    assert lbc[lbc.index("--start-time") + 1] == "2026-11-05_07:00:00"
+    assert lbc[lbc.index("--stop-time") + 1] == "2026-11-05_20:00:00"
+    assert lbc[lbc.index("--met-dir") + 1] == value["paths"]["lbc_met"]
+    monkeypatch.setattr(door, "_orographic_statistics", lambda *a: None)
+    assert door._stage_forecast(args, value, _status())["returncode"] == 0
+    forecast = calls[-1]
+    assert forecast[forecast.index("--start-time") + 1] == "2026-11-05_07:40:00"
+    assert forecast[forecast.index("--hours") + 1] == "12"
+
+
+def test_init_starts_at_the_minute(tmp_path, monkeypatch):
+    args, value = _plan(tmp_path, "--source", "earth2-aida", "--cycle", MINUTE, "--boundary-source", "gfs",
+                        "--hours", "12")
+    calls = _stage_fakes(monkeypatch, tmp_path)
+    monkeypatch.setattr(door, "_met_file", lambda value: Path("MET:2026-11-05_07:40"))
+    try:
+        door._stage_init_state(args, value, _status())
+    except Exception:  # noqa: BLE001 - only the init argv is asserted; later steps read real files
+        pass
+    init = next(argv for argv in calls if argv[0] == "init")
+    assert init[init.index("--start-time") + 1] == "2026-11-05_07:40:00"
+    assert init[init.index("--met") + 1] == "MET:2026-11-05_07:40"
+
+
+def test_whole_hour_lbc_argv_is_unchanged(tmp_path, monkeypatch):
+    args, value = _plan(tmp_path, "--source", "earth2-healda-v2", "--cycle", "2026-11-05T07",
+                        "--boundary-source", "gfs", "--boundary-cycle", "2026-11-05T06", "--hours", "12")
+    calls = _stage_fakes(monkeypatch, tmp_path)
+    door._stage_lbc(args, value, _status())
+    lbc = calls[-1]
+    assert lbc[lbc.index("--start-time") + 1] == "2026-11-05_07:00:00"
+    assert lbc[lbc.index("--stop-time") + 1] == "2026-11-05_19:00:00"
+
+
+# ---------------------------------------------------------------------------
+# the boundary pool between two hourly files
+# ---------------------------------------------------------------------------
+def test_the_pool_at_a_minute_start_is_the_linear_blend_of_its_hours():
+    from woof.hex.lbc import LbcFile, LbcPool
+    t0, t1 = datetime(2026, 11, 5, 7), datetime(2026, 11, 5, 8)
+    rng = np.random.default_rng(3)
+    fields = {t: {name: rng.normal(size=(5, 4)).astype(np.float32) for name in ("lbc_qv", "lbc_theta", "lbc_u")}
+              for t in (t0, t1)}
+    paths = {Path("lbc.07.nc"): t0, Path("lbc.08.nc"): t1}
+
+    def reader(path, *, extra_scalars=()):
+        return LbcFile(Path(path), paths[Path(path)], dict(fields[paths[Path(path)]]))
+
+    inventory = SimpleNamespace(
+        latest_before=lambda when: max((p for p, t in paths.items() if t <= when), key=paths.get),
+        earliest_strictly_after=lambda when: min((p for p, t in paths.items() if t > when), key=paths.get))
+    pool = LbcPool(inventory, scalar_names=("lbc_qv",), reader=reader)
+    start = datetime(2026, 11, 5, 7, 40)
+    # the forecast's first step (ensure_interval): admit the file at or before the start, then its far end
+    assert pool.start(start).valid_time == t0
+    assert pool.advance(start).valid_time == t1
+    assert (pool.interval_start, pool.interval_end) == (t0, t1)
+    for name in ("lbc_qv", "lbc_theta", "lbc_u"):
+        blend = fields[t0][name] / 3.0 + fields[t1][name] * 2.0 / 3.0
+        np.testing.assert_allclose(pool.state_at(name, start), blend, rtol=0, atol=1e-5)
+        np.testing.assert_allclose(pool.state_at(name, t1), fields[t1][name], rtol=0, atol=0)
+
+
+# ---------------------------------------------------------------------------
+# woof go on hex
+# ---------------------------------------------------------------------------
+GO_TOML = """\
+[model]
+engine = "hex"
+
+[experiment]
+name = "hexgo"
+start_time = {start}
+run_seconds = 43200.0
+
+[projection]
+map_proj = "lambert"
+ref_lat = 39.5
+ref_lon = -98.5
+truelat1 = 30.0
+truelat2 = 60.0
+stand_lon = -98.5
+
+[[domain]]
+nx = 40
+ny = 30
+dx = 12000.0
+history_interval_s = 1800.0
+
+[fetch]
+source = "gfs"
+cycle = "2026-11-05T06"
+forecast_start_hour = {lead}
+{initial}
+"""
+
+
+def _go(tmp_path, *, start="2026-11-05T07:40:00", lead=1, initial='initial_source = "earth2-aida"', argv=()):
+    from woof import cli, go_hex
+    config = tmp_path / "hexgo.toml"
+    config.write_text(GO_TOML.format(start=start, lead=lead, initial=initial))
+    return go_hex.plan(cli.build_parser().parse_args(["go", str(config), "--dry-run", *argv]))
+
+
+def _word(argv, flag):
+    return argv[argv.index(flag) + 1]
+
+
+@pytest.mark.parametrize("initial,row", [("earth2-aida", "earth2-aida"), ("aida", "earth2-aida"),
+                                         ("earth2-healda-v2", "earth2-healda-v2")])
+def test_go_hex_starts_an_initial_source_at_the_minute(tmp_path, initial, row):
+    argv = _go(tmp_path, initial=f'initial_source = "{initial}"')["regional_argv"]
+    assert _word(argv, "--cycle") == MINUTE
+    assert _word(argv, "--source") == row
+    assert _word(argv, "--boundary-source") == "gfs"
+    assert _word(argv, "--boundary-cycle") == "2026-11-05T06"
+    assert "--lead-hours" not in argv
+    # the argv the door is handed plans the minute start
+    parsed = build_parser().parse_args(argv)
+    parsed.point, parsed.radius_km = "37,-96.5", 300.0
+    parsed.shape = None
+    value = door.plan(parsed)
+    assert value["start_time"] == "2026-11-05_07:40:00" and value["boundary_start_time"] == "2026-11-05_07:00:00"
+
+
+def test_go_hex_whole_hour_initial_source(tmp_path):
+    argv = _go(tmp_path, start="2026-11-05T07:00:00")["regional_argv"]
+    assert _word(argv, "--cycle") == "2026-11-05T07" and _word(argv, "--boundary-cycle") == "2026-11-05T06"
+
+
+def test_go_hex_without_initial_source_keeps_its_argv(tmp_path):
+    argv = _go(tmp_path, start="2026-11-05T07:00:00", initial="")["regional_argv"]
+    assert argv[3:8] == ["--cycle", "2026-11-05T06", "--source", "gfs", "--hours"]
+    assert "--boundary-source" not in argv and _word(argv, "--lead-hours") == "1"
+
+
+@pytest.mark.parametrize("edit,words", [
+    (dict(initial='initial_source = "gfs-pressure"'), "Earth-2 analysis row"),
+    (dict(start="2026-11-05T08:40:00"), "starts at 2026-11-05T07:00:00 UTC"),
+    (dict(start="2026-11-05T06:40:00"), "starts at 2026-11-05T07:00:00 UTC"),
+    (dict(start="2026-11-05T07:40:00", initial=""), "starts at 2026-11-05T07:00:00 UTC"),
+])
+def test_go_hex_refuses_an_initial_source_off_its_window(tmp_path, edit, words):
+    from woof.go_hex import HexGoRefusal
+    with pytest.raises(HexGoRefusal, match=words):
+        _go(tmp_path, **edit)
+
+
+def test_checked_config_fetch_cycle_window():
+    from woof.go_cli import GoRefusal, checked_config_fetch_cycle
+    fetch = {"source": "gfs", "cycle": "2026-11-05T06", "forecast_start_hour": 1, "initial_source": "earth2-aida"}
+    start = datetime(2026, 11, 5, 7, 40)
+    assert checked_config_fetch_cycle(fetch, start_time=start, analysis_start=True) == datetime(2026, 11, 5, 6)
+    assert checked_config_fetch_cycle(fetch, start_time=datetime(2026, 11, 5, 7),
+                                      analysis_start=True) == datetime(2026, 11, 5, 6)
+    for late in (datetime(2026, 11, 5, 8), datetime(2026, 11, 5, 8, 5), datetime(2026, 11, 5, 6, 59)):
+        with pytest.raises(GoRefusal, match="forecast_start_hour starts at"):
+            checked_config_fetch_cycle(fetch, start_time=late, analysis_start=True)
+    with pytest.raises(GoRefusal, match="forecast_start_hour starts at"):
+        checked_config_fetch_cycle({k: v for k, v in fetch.items() if k != "initial_source"},
+                                   start_time=start, analysis_start=True)
+
+
+def test_wrf_route_still_refuses_a_minute_start_by_name():
+    from woof.go_cli import GoRefusal, checked_config_fetch_cycle
+    # the WRF route's staged chain reads initial_source; it starts at the boundary source's whole hour only
+    fetch = {"source": "gfs-pressure", "cycle": "2026-11-05T06", "forecast_start_hour": 1,
+             "initial_source": "earth2-aida"}
+    with pytest.raises(GoRefusal, match="starts at a minute from the earth2-aida analysis.*hex"):
+        checked_config_fetch_cycle(fetch, start_time=datetime(2026, 11, 5, 7, 40))
+    assert checked_config_fetch_cycle(fetch, start_time=datetime(2026, 11, 5, 7)) == datetime(2026, 11, 5, 6)
+    # a source the staged chain does not run is refused first, as before
+    with pytest.raises(GoRefusal, match="read only by the staged"):
+        checked_config_fetch_cycle(dict(fetch, source="gfs"), start_time=datetime(2026, 11, 5, 7, 40))
+    # a source that is not a minute analysis keeps the plain mismatch
+    with pytest.raises(GoRefusal, match="forecast_start_hour starts at"):
+        checked_config_fetch_cycle(dict(fetch, initial_source="gfs-pressure"),
+                                   start_time=datetime(2026, 11, 5, 7, 40))

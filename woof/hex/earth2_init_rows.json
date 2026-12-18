@@ -22277,6 +22277,1088 @@
       },
       "status": "runnable",
       "members": null
+    },
+    {
+      "id": "earth2-aida",
+      "aliases": [],
+      "engine_source_id": "earth2-aida",
+      "display_name": "AIDA (WeatherMesh-5c) observation analysis",
+      "role": "global data-assimilation analysis initialization",
+      "license": {
+        "code": {
+          "name": "Apache-2.0",
+          "source": "https://github.com/NVIDIA/earth2studio/blob/main/LICENSE"
+        },
+        "weights": {
+          "name": "CC BY 4.0",
+          "source": "https://huggingface.co/windborne/weathermesh-5c/blob/260377d3534a098a5a3369adab309f897a351bc3/LICENSE.md"
+        },
+        "default_enabled": true,
+        "attribution": "AIDA (WeatherMesh-5c) weights by WindBorne Systems, Inc., CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/, https://huggingface.co/windborne/weathermesh-5c); run through Earth2Studio and regridded by woof into the initial conditions of physics members"
+      },
+      "generation": {
+        "backend": "earth2studio",
+        "model": "aida",
+        "profile": "earth2-pl13-q-netcdf-v1",
+        "ic_source": "nnja",
+        "spinup_hours": 0,
+        "step_hours": 3,
+        "channels": [
+          "z10",
+          "z30",
+          "z50",
+          "z70",
+          "z100",
+          "z150",
+          "z200",
+          "z250",
+          "z300",
+          "z350",
+          "z400",
+          "z450",
+          "z500",
+          "z550",
+          "z600",
+          "z650",
+          "z700",
+          "z750",
+          "z800",
+          "z850",
+          "z900",
+          "z925",
+          "z950",
+          "z975",
+          "z1000",
+          "t10",
+          "t30",
+          "t50",
+          "t70",
+          "t100",
+          "t150",
+          "t200",
+          "t250",
+          "t300",
+          "t350",
+          "t400",
+          "t450",
+          "t500",
+          "t550",
+          "t600",
+          "t650",
+          "t700",
+          "t750",
+          "t800",
+          "t850",
+          "t900",
+          "t925",
+          "t950",
+          "t975",
+          "t1000",
+          "u10",
+          "u30",
+          "u50",
+          "u70",
+          "u100",
+          "u150",
+          "u200",
+          "u250",
+          "u300",
+          "u350",
+          "u400",
+          "u450",
+          "u500",
+          "u550",
+          "u600",
+          "u650",
+          "u700",
+          "u750",
+          "u800",
+          "u850",
+          "u900",
+          "u925",
+          "u950",
+          "u975",
+          "u1000",
+          "v10",
+          "v30",
+          "v50",
+          "v70",
+          "v100",
+          "v150",
+          "v200",
+          "v250",
+          "v300",
+          "v350",
+          "v400",
+          "v450",
+          "v500",
+          "v550",
+          "v600",
+          "v650",
+          "v700",
+          "v750",
+          "v800",
+          "v850",
+          "v900",
+          "v925",
+          "v950",
+          "v975",
+          "v1000",
+          "q10",
+          "q30",
+          "q50",
+          "q70",
+          "q100",
+          "q150",
+          "q200",
+          "q250",
+          "q300",
+          "q350",
+          "q400",
+          "q450",
+          "q500",
+          "q550",
+          "q600",
+          "q650",
+          "q700",
+          "q750",
+          "q800",
+          "q850",
+          "q900",
+          "q925",
+          "q950",
+          "q975",
+          "q1000",
+          "u10m",
+          "v10m",
+          "t2m",
+          "msl",
+          "d2m",
+          "u100m",
+          "v100m",
+          "tcc",
+          "ws10m",
+          "ws100m"
+        ],
+        "bindings": [
+          {
+            "channel": "z10",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z30",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z50",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 5000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z70",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z100",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 10000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z150",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 15000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z200",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 20000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z250",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 25000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z300",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 30000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z350",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z400",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 40000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z450",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z500",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 50000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z550",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z600",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 60000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z650",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z700",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 70000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z750",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z800",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z850",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 85000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z900",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z925",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 92500,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "z950",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z975",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "z1000",
+            "source_field": "geopotential_height",
+            "field": "GHT",
+            "pressure_pa": 100000,
+            "units": "m",
+            "operation": "geopotential_divide_9.80665"
+          },
+          {
+            "channel": "t10",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t30",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t50",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 5000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t70",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t100",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 10000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t150",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 15000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t200",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 20000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t250",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 25000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t300",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 30000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t350",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t400",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 40000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t450",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t500",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 50000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t550",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t600",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 60000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t650",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t700",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 70000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t750",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t800",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t850",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 85000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t900",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t925",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 92500,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "t950",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t975",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "t1000",
+            "source_field": "air_temperature",
+            "field": "TT",
+            "pressure_pa": 100000,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "u10",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u30",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u50",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 5000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u70",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u100",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 10000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u150",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 15000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u200",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 20000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u250",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 25000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u300",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 30000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u350",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u400",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 40000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u450",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u500",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 50000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u550",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u600",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 60000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u650",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u700",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 70000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u750",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u800",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u850",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 85000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u900",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u925",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 92500,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u950",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u975",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "u1000",
+            "source_field": "eastward_wind",
+            "field": "UU",
+            "pressure_pa": 100000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v10",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v30",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v50",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 5000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v70",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v100",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 10000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v150",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 15000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v200",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 20000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v250",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 25000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v300",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 30000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v350",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v400",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 40000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v450",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v500",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 50000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v550",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v600",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 60000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v650",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v700",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 70000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v750",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v800",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v850",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 85000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v900",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v925",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 92500,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v950",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v975",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "v1000",
+            "source_field": "northward_wind",
+            "field": "VV",
+            "pressure_pa": 100000,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q10",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q30",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q50",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 5000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q70",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q100",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 10000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q150",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 15000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q200",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 20000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q250",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 25000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q300",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 30000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q350",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q400",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 40000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q450",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q500",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 50000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q550",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q600",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 60000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q650",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q700",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 70000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q750",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q800",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q850",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 85000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q900",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q925",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 92500,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "q950",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q975",
+            "field": null,
+            "reason": "outside the pressure levels consumed by the declared shared composition profile"
+          },
+          {
+            "channel": "q1000",
+            "source_field": "specific_humidity",
+            "field": "SPECHUMD",
+            "pressure_pa": 100000,
+            "units": "kg kg-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "u10m",
+            "source_field": "eastward_wind_10m",
+            "field": "UU",
+            "wps_level": 200100,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "v10m",
+            "source_field": "northward_wind_10m",
+            "field": "VV",
+            "wps_level": 200100,
+            "units": "m s-1",
+            "operation": "identity"
+          },
+          {
+            "channel": "t2m",
+            "source_field": "air_temperature_2m",
+            "field": "TT",
+            "wps_level": 200100,
+            "units": "K",
+            "operation": "identity"
+          },
+          {
+            "channel": "msl",
+            "source_field": "air_pressure_at_mean_sea_level",
+            "field": "PMSL",
+            "wps_level": 200100,
+            "units": "Pa",
+            "operation": "identity"
+          },
+          {
+            "channel": "d2m",
+            "field": null,
+            "reason": "not consumed by the pressure-column hex initialization contract; surface and soil come from the declared physical donor"
+          },
+          {
+            "channel": "u100m",
+            "field": null,
+            "reason": "not consumed by the pressure-column hex initialization contract; surface and soil come from the declared physical donor"
+          },
+          {
+            "channel": "v100m",
+            "field": null,
+            "reason": "not consumed by the pressure-column hex initialization contract; surface and soil come from the declared physical donor"
+          },
+          {
+            "channel": "tcc",
+            "field": null,
+            "reason": "not consumed by the pressure-column hex initialization contract; surface and soil come from the declared physical donor"
+          },
+          {
+            "channel": "ws10m",
+            "field": null,
+            "reason": "not consumed by the pressure-column hex initialization contract; surface and soil come from the declared physical donor"
+          },
+          {
+            "channel": "ws100m",
+            "field": null,
+            "reason": "not consumed by the pressure-column hex initialization contract; surface and soil come from the declared physical donor"
+          }
+        ],
+        "contract_source": "earth2studio/models/da/aida.py (1.0.0); weathermesh-5c b27c315175982f5bb057c644d4bc0e1a16e0f790",
+        "weights_revision": "260377d3534a098a5a3369adab309f897a351bc3",
+        "global_donor": {
+          "provider": "arco",
+          "acquisition_receipt": "era5-arco-acquisition.json",
+          "data_role": "physical_analysis_surface_data",
+          "area": [
+            -90,
+            -180,
+            90,
+            180
+          ]
+        },
+        "analysis": true
+      },
+      "products": [],
+      "decode": {
+        "vtable": "vtables/Vtable.GFS",
+        "map_source": "ecmwf"
+      },
+      "first_guess": {
+        "nfglevels": 14,
+        "nfgsoillevels": 4,
+        "use_spechumd": "yes"
+      },
+      "forecast": {
+        "interval_hours": 3,
+        "max_hours": 0
+      },
+      "grid": "0.25-degree global 720x1440 (90 to -89.75 N, 0 to 359.75 E)",
+      "surface": {
+        "policy": "physical donor at the analysis time; AIDA's own surface channels beyond 2 m temperature, 10 m wind and mean sea-level pressure are not substituted"
+      },
+      "status": "runnable",
+      "members": null
     }
   ]
 }

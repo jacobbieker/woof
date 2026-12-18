@@ -94,9 +94,10 @@ DOMAIN_KEYS = ("nx", "ny", "dx", "dy", "history_interval_s")
 #: [[domain]] keys accepted only at their root-domain values (one domain, no parent).
 DOMAIN_ROOT = {"grid_id": 1, "parent_id": 0, "i_parent_start": 1, "j_parent_start": 1,
                "parent_grid_ratio": 1, "parent_time_step_ratio": 1, "specified": True, "nested": False}
-#: [fetch] keys hex reads (source, cycle, forecast_start_hour) or that are WRF go's
+#: [fetch] keys hex reads (source, cycle, forecast_start_hour; initial_source, an Earth-2 analysis row the run starts
+#: from at [experiment].start_time, to the minute, with source and cycle its boundaries) or that are WRF go's
 #: advisory download hints: hex's own source door decides what to fetch.
-FETCH_KEYS = ("source", "cycle", "forecast_start_hour", "hours", "area", "out", "cadence")
+FETCH_KEYS = ("source", "cycle", "forecast_start_hour", "hours", "area", "out", "cadence", "initial_source")
 #: [projection] keys the region outline reads (the WRF root grid :mod:`woof.source_coverage` places).
 PROJECTION_KEYS = ("map_proj", "ref_lat", "ref_lon", "truelat1", "truelat2", "stand_lon")
 #: [output] keys the hex forecast door reads (``woof.output_formats``).
@@ -608,11 +609,30 @@ def _cycle_and_lead(request: Mapping[str, Any], args) -> tuple[datetime, int]:
     # A --cycle re-times the run as go's own --cycle does: the start becomes the cycle plus its
     # lead, so the saved start_time is checked against the saved cycle only.
     start = request["start_time"] if flag is None else None
+    initial = fetch.get("initial_source")
+    if initial is not None:
+        from woof.fetch import source_takes_minute_cycle
+        if not isinstance(initial, str) or not source_takes_minute_cycle(initial):
+            raise HexGoRefusal(
+                f"[fetch].initial_source = {initial!r}: the hex route starts from an Earth-2 analysis row made at the "
+                "start time (earth2-aida, earth2-healda-v2), with [fetch].source and cycle its boundaries; "
+                "remove initial_source to start from the source's own cycle")
     try:
-        cycle = checked_config_fetch_cycle(fetch, start_time=start)
+        cycle = checked_config_fetch_cycle(fetch, start_time=start, analysis_start=initial is not None)
     except GoRefusal as error:
         raise HexGoRefusal(str(error)) from None
     return cycle, lead
+
+
+def _analysis_start(request: Mapping[str, Any], args, cycle: datetime, lead: int) -> datetime:
+    """The start an ``initial_source`` run takes its analysis at: ``[experiment].start_time`` (any minute inside the
+    hour after the boundary cycle plus its lead, checked by checked_config_fetch_cycle), or with a ``--cycle``
+    flag that re-times the run, the flag's cycle plus the lead."""
+    from datetime import timedelta
+
+    if getattr(args, "cycle", None) is not None:
+        return cycle + timedelta(hours=lead)
+    return request["start_time"]
 
 
 def work_dir(args, config: Path) -> Path:
@@ -632,16 +652,28 @@ def regional_argv(request: Mapping[str, Any], args, config: Path, *, shape: Path
     """The ``woof hex regional`` command this go run is."""
 
     cycle, lead = _cycle_and_lead(request, args)
-    if cycle.minute:
+    initial = request["fetch"].get("initial_source")
+    if initial is None and cycle.minute:
         raise HexGoRefusal(
-            f"cycle {cycle:%Y-%m-%dT%H:%M} is off the hour: the hex regional door starts only "
-            "at a whole-hour source cycle, so a minute-resolution analysis cannot start a hex run yet")
-    argv = ["regional", "--shape", str(shape), "--cycle", cycle.strftime("%Y-%m-%dT%H"),
-            "--source", str(request["fetch"]["source"]), "--hours", str(request["hours"]),
+            f"cycle {cycle:%Y-%m-%dT%H:%M} is off the hour: the hex regional door starts a source at a whole-hour "
+            "cycle; to start at the minute, name the Earth-2 analysis row as [fetch].initial_source "
+            "(earth2-aida, earth2-healda-v2) with a whole-hour boundary source and cycle")
+    if initial is not None:
+        # The start is the analysis row's own analysis at the start time (to the minute); [fetch].source and cycle
+        # are the boundaries, read on their own clock by the door (regional_door.boundary_plan).
+        from woof.fetch import cycle_text
+        from woof.source_adapters import canonical_source_token
+
+        start = _analysis_start(request, args, cycle, lead)
+        head = ["--cycle", cycle_text(start), "--source", canonical_source_token(str(initial)),
+                "--boundary-source", str(request["fetch"]["source"]), "--boundary-cycle", cycle_text(cycle)]
+    else:
+        head = ["--cycle", cycle.strftime("%Y-%m-%dT%H"), "--source", str(request["fetch"]["source"])]
+    argv = ["regional", "--shape", str(shape), *head, "--hours", str(request["hours"]),
             "--history-every-minutes", str(request["history_every_minutes"]),
             "--fine-dx-m", repr(request["dx_m"]), "--background-km", repr(background_km(request["dx_m"])),
             "--work-dir", str(work_dir(args, config))]
-    if lead:
+    if lead and initial is None:
         argv += ["--lead-hours", str(lead)]
     if getattr(args, "card", None):
         argv += ["--card", str(args.card)]
