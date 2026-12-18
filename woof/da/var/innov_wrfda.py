@@ -357,9 +357,11 @@ def _intpsfc_tem(ho, po, to, height, pressure, temp, lm):
     return th_sfc * lm.pow_(prs_mb[0] / 1000.0, RCP)
 
 
-def _obs_sfc_correction(t, n, xb, lm):
-    """``da_obs_sfc_correction`` (``psfc_from_slp = .false.``) on report ``n``."""
-    w = tuple(a[n] for a in _w(t.info))
+def _obs_sfc_correction(t, n, xb, lm, w=None):
+    """``da_obs_sfc_correction`` (``psfc_from_slp = .false.``) on report ``n``
+    (``w``: its weights, ``_w``'s row ``n``)."""
+    if w is None:
+        w = tuple(a[n] for a in _w(t.info))
     rough = float(_hcol(xb["rough"], *w))
     pressure = _hcol(xb["p"], *w)
     height = _hcol(xb["h"], *w)
@@ -416,7 +418,7 @@ def _surface(t, ob, xb, o, lm):
             if abs(hd) <= o.max_stheight_diff:
                 if h[n] < v_h[0]:
                     zk[n] = 1.0 + 1.0e-6
-                    _obs_sfc_correction(t, n, xb, lm)
+                    _obs_sfc_correction(t, n, xb, lm, w)
                 else:
                     zk[n] = to_zk(h[n], v_h, False)
         elif ob["p"][n] > 1.0:
