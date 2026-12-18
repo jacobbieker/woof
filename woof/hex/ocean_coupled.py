@@ -85,6 +85,66 @@ REQUIRED_GFS_V17_POOL_KEYS = (
 )
 
 
+#: ``(source card, destination card) -> "peer" | "host"``: the route coupled
+#: fields take between the atmosphere's and the ocean's cards, decided once.
+_CARD_ROUTES: dict[tuple[int, int], str] = {}
+
+
+def card_route(cp, src: int, dst: int) -> str:
+    """``"peer"`` when the pair's direct route passed the startup self-test.
+
+    A pair the driver cannot peer, or whose peer copy moved wrong bytes
+    (woof.hex.peer_self_test: success codes do not prove the bytes), keeps
+    the host staging, and a failed pair's access is disabled again.
+    """
+    key = (int(src), int(dst))
+    if key not in _CARD_ROUTES:
+        route = "host"
+        if cp.cuda.runtime.deviceCanAccessPeer(*key):
+            from woof.hex.peer_self_test import check_pairs
+
+            if check_pairs(cp, [key])[0]["verdict"] == "passed":
+                route = "peer"
+            else:
+                with cp.cuda.Device(key[0]):
+                    try:
+                        cp.cuda.runtime.deviceDisablePeerAccess(key[1])
+                    except cp.cuda.runtime.CUDARuntimeError as exc:
+                        if exc.status != 705:  # cudaErrorPeerAccessNotEnabled
+                            raise
+        _CARD_ROUTES[key] = route
+    return _CARD_ROUTES[key]
+
+
+def copy_between_cards(cp, v, src: int, dst: int):
+    """``v`` (on card ``src``) as a new C-contiguous array on card ``dst``.
+
+    Over a verified peer route the copy is device to device, in stream order
+    on both cards (the destination waits for ``v``; the source's later work
+    waits for the copy) with no host read; otherwise through the host.
+    """
+    if not isinstance(v, cp.ndarray) or card_route(cp, src, dst) != "peer":
+        with cp.cuda.Device(src):
+            host = cp.asnumpy(v)
+        with cp.cuda.Device(dst):
+            return cp.asarray(host)
+    with cp.cuda.Device(src):
+        staged = cp.ascontiguousarray(v)
+        source_stream = cp.cuda.get_current_stream()
+        ready = cp.cuda.Event(disable_timing=True)
+        ready.record(source_stream)
+    with cp.cuda.Device(dst):
+        out = cp.empty(staged.shape, staged.dtype)
+        stream = cp.cuda.get_current_stream()
+        stream.wait_event(ready)
+        out.data.copy_from_device_async(staged.data, int(staged.nbytes), stream)
+        copied = cp.cuda.Event(disable_timing=True)
+        copied.record(stream)
+    # (the source's pool may hand ``staged`` out again only after the copy read it)
+    source_stream.wait_event(copied)
+    return out
+
+
 def coverage_refusal(stats: dict) -> str | None:
     """Why the atmosphere cannot drive this ocean, or None.
 
@@ -1202,19 +1262,14 @@ class CoupledOcean:
 
         if self.ocean_device == self.atm_device or not hasattr(v, "shape"):
             return v
-        host = cp.asnumpy(v)
-        with cp.cuda.Device(self.ocean_device):
-            return cp.asarray(host)
+        return copy_between_cards(cp, v, self.atm_device, self.ocean_device)
 
     def _from_ocean_card(self, v):
         import cupy as cp
 
         if self.ocean_device == self.atm_device:
             return v
-        with cp.cuda.Device(self.ocean_device):
-            host = cp.asnumpy(v)
-        with cp.cuda.Device(self.atm_device):
-            return cp.asarray(host)
+        return copy_between_cards(cp, v, self.ocean_device, self.atm_device)
 
     def _state_from_ocean(self):
         """Pull ocean top-level temperature, surface currents, and (if mevp) sea-ice fields to atmosphere cells."""
