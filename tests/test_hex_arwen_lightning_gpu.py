@@ -57,7 +57,7 @@ def _geography():
     return lat, lon, np.full(N + 1, 9.0e6), np.where(np.arange(N + 1) % 2 == 0, 1.0, 2.0).astype(np.float32)
 
 
-def _reference(cp, host, option, dt, interval, method=0, cellcount=0):
+def _reference(cp, host, option, dt, interval, method=0, cellcount=0, activations=1):
     """launch_lightning on the columns built here the way woof.core.lightning.update_lightning builds WRF's."""
 
     from woof.core.lightning import launch_lightning
@@ -87,8 +87,9 @@ def _reference(cp, host, option, dt, interval, method=0, cellcount=0):
     out = {name: cp.zeros((1, N), dtype=cp.float32)
            for name in ("ic_flashrate", "cg_flashrate", "ic_flashcount", "cg_flashcount", "lpi")}
     spacing = 3000.0
-    launch_lightning(fields, out, option=option, method=method, cellcount_method=cellcount, dx=spacing, dy=spacing,
-                     interval=interval, factor=1.0, num=0.0, den=1.0, adjust=0.0, month=1)
+    for _ in range(activations):
+        launch_lightning(fields, out, option=option, method=method, cellcount_method=cellcount, dx=spacing,
+                         dy=spacing, interval=interval, factor=1.0, num=0.0, den=1.0, adjust=0.0, month=1)
     return {name: cp.asnumpy(value).reshape(-1) for name, value in out.items()}
 
 
@@ -110,18 +111,13 @@ def test_fold_is_the_wrf_launcher_on_the_same_columns(option):
         module.update(step, driver, refl=refl)
     # WRF's inclusive window: 60 s ends step 3 ([40, 60]), 120 s ends step 6
     assert due == [1, 3, 6] and module.activations == 3
-    once = _reference(cp, host, option, dt, 60.0)
+    # three activations on the same state, through the launcher's own accumulation
+    expected = _reference(cp, host, option, dt, 60.0, activations=3)
     arrays = module.history_arrays()
     assert set(arrays) == set(config.names)
     for name in config.names:
         assert arrays[name].shape == (N,) and np.isfinite(arrays[name]).all()
-        expected = once[name]
-        if "count" in name:
-            # three activations on the same state: the count is the activation's increment three times, in order
-            expected = np.zeros(N, dtype=np.float32)
-            for _ in range(3):
-                expected = (expected + once[name]).astype(np.float32)
-        np.testing.assert_array_equal(arrays[name].view(np.uint32), expected.view(np.uint32), err_msg=name)
+        np.testing.assert_array_equal(arrays[name].view(np.uint32), expected[name].view(np.uint32), err_msg=name)
     if option in (1, 2):
         assert arrays["ic_flashrate"].max() > 0 and arrays["cg_flashrate"].max() > 0
     else:
