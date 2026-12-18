@@ -241,6 +241,8 @@ class Operator:
 
     # nonlinear: geovars, simulate(gv, obs); linear: linear_geovars, set_trajectory, tl, ad
     has_linear = True
+    #: GeoVaLs the operator uses when the state has them (trajectory-only; absent ones are skipped)
+    optional_geovars = ()
 
 
 @dataclass
@@ -540,13 +542,25 @@ OPERATORS = {"VertInterp": VertInterp, "Identity": Identity, "GnssroRefNCEP": Gn
              "SfcCorrected": SfcCorrected}
 
 
+#: operators in modules that import this one (loaded on use, so there is no import cycle)
+LAZY_OPERATORS = {"RdaSurface": "rda_surface"}
+
+
+def operator_class(name: str):
+    if name in OPERATORS:
+        return OPERATORS[name]
+    if name in LAZY_OPERATORS:
+        import importlib
+        return getattr(importlib.import_module(f".{LAZY_OPERATORS[name]}", __package__), name)
+    raise OperatorRefusal(f"obs operator {name!r} is not ported (H2a: {', '.join((*OPERATORS, *LAZY_OPERATORS))})")
+
+
 def make_operator(config: Mapping, simulated: Sequence[str], *, mode: str = "correct") -> Operator:
     """An operator from its YAML ``obs operator`` block (the keys MPAS-JEDI's ctests use)."""
 
     cfg = dict(config)
     name = cfg.pop("name")
-    if name not in OPERATORS:
-        raise OperatorRefusal(f"obs operator {name!r} is not ported (H2a: {', '.join(OPERATORS)})")
+    cls = operator_class(name)
     cfg.pop("observation alias file", None)
     variables = [v["name"] if isinstance(v, Mapping) else v for v in cfg.pop("variables", [])] or None
     kw: dict = {}
@@ -557,6 +571,7 @@ def make_operator(config: Mapping, simulated: Sequence[str], *, mode: str = "cor
         "hofx scaling field group": "hofx_scaling_field_group", "correction scheme to use": "correction_scheme",
         "geovar_geomz": "geovar_geomz", "geovar_sfc_geomz": "geovar_sfc_geomz", "station_altitude": "station_altitude",
         "level index 0 is closest to surface": "level_index_0_is_closest_to_surface",
+        "gross check sigma": "gross_check_sigma",
     }
     options = dict(cfg.pop("obs options", {}) or {})          # the caller's block stays as it was
     if name == "GnssroRefNCEP":
@@ -567,4 +582,4 @@ def make_operator(config: Mapping, simulated: Sequence[str], *, mode: str = "cor
         if key not in keymap:
             raise OperatorRefusal(f"{name}: option {key!r} is not ported")
         kw[keymap[key]] = value
-    return OPERATORS[name](simulated=tuple(simulated), variables=variables, mode=mode, **kw)
+    return cls(simulated=tuple(simulated), variables=variables, mode=mode, **kw)
