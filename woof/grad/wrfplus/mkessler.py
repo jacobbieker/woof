@@ -400,12 +400,12 @@ def _fused_record(T, xp, b, geom: MKGeometry, d=None):
 
     def tl(dxs):
         outd = new()
-        launch(tuple(xp.ascontiguousarray(a) for a in dxs), (dummy,) * 5, outd, 0, 1)
+        launch(tuple(xp.ascontiguousarray(a, dtype=dtype) for a in dxs), (dummy,) * 5, outd, 0, 1)
         return outd
 
     def ad(gs):
         sh = [shape] * len(MK_INOUT) + [cs]
-        gs = tuple(xp.zeros(s, dtype=dtype) if a is None else xp.ascontiguousarray(a)
+        gs = tuple(xp.zeros(s, dtype=dtype) if a is None else xp.ascontiguousarray(a, dtype=dtype)
                    for a, s in zip(gs, sh))
         ins = [xp.empty(shape, dtype=dtype) for _ in MK_ACTIVE]
         _kernel("mkessler", "mk_ad", dtype, defines)(
