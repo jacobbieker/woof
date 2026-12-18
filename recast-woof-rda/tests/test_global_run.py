@@ -279,3 +279,9 @@ def test_launch_runs_the_driver_from_the_output_directory(tmp_path):
     res = global_run.launch([sys.executable, "-c", "import os; print(os.getcwd())"], out / "driver.log", "mlx")
     assert res["rc"] == 0
     assert Path((out / "driver.log").read_text(encoding="utf-8").strip()).resolve() == out.resolve()
+
+
+def test_default_budget_is_the_drivers_60_not_the_free_memory():
+    assert global_run.resolve_default_cap(95.7) == 60.0
+    assert global_run.resolve_default_cap(64.0) == 60.0
+    assert global_run.resolve_default_cap(45.9) == 45.0

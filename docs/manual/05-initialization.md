@@ -8,9 +8,9 @@ per-model adapter file fails the test (section 1.6).
 
 ## 5.1 The source registry: ids, coverage, horizons
 
-The registry (`woof/source_adapters.py`) holds 99 rows. 72 are runnable;
-70 of them launch through `woof go` (69 on the prepared route, `era5` on the
-experiment chain; section 5.8), and 80 ids have a `woof fetch --source` door. The other
+The registry (`woof/source_adapters.py`) holds 100 rows. 73 are runnable;
+71 of them launch through `woof go` (70 on the prepared route, `era5` on the
+experiment chain; section 5.8), and 81 ids have a `woof fetch --source` door. The other
 29 rows are registered and refused at the door with their own reason. Every
 count here is a live read of the registry through the functions the doors use
 (`woof.source_drivability.intent_drivability`, `woof.fetch_routes.all_fetchable_sources`),
@@ -87,6 +87,7 @@ held to the text by [tests/test_manual_registry_counts.py].
 | `earth2-graphcast-small` |  | 6 h | f8784 | `prepared:staged` | yes | GraphCastSmall |
 | `earth2-stormcast-conus` |  | 1 h | f8784 | `prepared:staged` | yes | StormCastCONUS |
 | `earth2-healda-v2` | `earth2-healda`, `earth2-healdav2` | 6 h | f8784 | `prepared:staged` | yes | HealDAv2 |
+| `earth2-aida` | `earth2-weathermesh-5c-aida`, `earth2-windborne-aida` | 3 h | f8784 | `prepared:staged` | yes | AIDA |
 | `earth2-atlas-crps` |  | 6 h | f8784 | `prepared:staged` | yes | Atlas CRPS |
 
 **Certification is not uniform, and the registry says so per row**: `hrrr`, `gfs`, `era5` are
@@ -99,7 +100,7 @@ directions [tests/test_documented_source_spellings.py].
 
 ## 5.2 Fetch: which sources download, which refuse by name
 
-`woof fetch --source` accepts 80 ids (`woof.fetch_routes.all_fetchable_sources`, read live; the table in 5.1 marks which). `era5` downloads keyless from the ARCO
+`woof fetch --source` accepts 81 ids (`woof.fetch_routes.all_fetchable_sources`, read live; the table in 5.1 marks which). `era5` downloads keyless from the ARCO
 store with `--era5-provider arco`. With the CDS provider, it emits the exact
 two-part `cdsapi` request (pressure-level z/t/u/v/r at all 37 levels plus 16
 single-level fields), or retrieves it with `--retrieve` and configured
@@ -431,12 +432,12 @@ in section 6.6.
 The single-command chain (`woof go`, fetch through render) launches a source
 through the chain its registry row declares, not through a list of model names
 [woof/runplan.py `prepared_chain_for_source`; woof/source_drivability.py
-`intent_drivability`]. Read from the registry, of its 99 source rows:
+`intent_drivability`]. Read from the registry, of its 100 source rows:
 
-- **69 sources launch on the prepared route**: `gfs` on its own preparation
-  chain (`prepared:go`), `hrrr` on its own (`prepared:hrrr`), and 67 on the
+- **70 sources launch on the prepared route**: `gfs` on its own preparation
+  chain (`prepared:go`), `hrrr` on its own (`prepared:hrrr`), and 68 on the
   mapped preparation chain (`prepared:staged`) from their packaged profiles.
-  2 of the 69 (`20crv3`, `era5-l137`) take local bytes only: `data_dir` in the
+  2 of the 70 (`20crv3`, `era5-l137`) take local bytes only: `data_dir` in the
   plan, `woof go --data-dir DIR`, or `[fetch].source_root`.
 - **1 source (`era5`) launches on the experiment chain** (`[case_data]`
   inputs).
