@@ -2536,7 +2536,11 @@ friends). So far:
   DSPMV with one thread per row, in Reference LAPACK's order; the oracle
   links Reference-LAPACK 3.12.0's routines verbatim. Above 1200 cells per
   rank, E3SM's LAPACK build switches to Jacobi and 'scg', and so does the
-  lane. In corrected mode (user decision 2026-12-17) the solver's sums are
+  lane. The oracle holds that fallback on a 1210-cell mesh, a column
+  sunk 12 m (SSH below -10 m, as under an ice shelf, which turns off the
+  operator's ismf term), and
+  two baroclinic iterations with one large iteration; the lane test
+  catches a regrouped s-step BiCGStab scalar. In corrected mode (user decision 2026-12-17) the solver's sums are
   parallel block sums in a fixed order. The loop test runs on the device and
   the host reads it every 8 iterations, so iterations after convergence
   change nothing. The packed Cholesky inverse is formed in parallel, and
