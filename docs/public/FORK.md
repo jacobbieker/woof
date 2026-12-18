@@ -68,6 +68,7 @@ specifics here.
   - [Earth-2 models on Earth2Studio 1.0](#earth-2-models-on-earth2studio-10)
   - [HealDA v2 observation-only analysis (opt-in source)](#healda-v2-observation-only-analysis-opt-in-source)
   - [WIS2 observations for HealDA v2 and the other Earth2Studio DA models (opt-in)](#wis2-observations-for-healda-v2-and-the-other-earth2studio-da-models-opt-in)
+  - [WIS2 live feed (opt-in)](#wis2-live-feed-opt-in)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -3931,6 +3932,51 @@ window touches, 6 h at a time.
     for 2 h, at 1.7x the time).
 - Keep a memory cap on a build. Uncapped, the first radiance build reached
   20 GB on pb and the kernel killed other processes.
+
+### WIS2 live feed (opt-in)
+
+`woof obs wis2 live collect --spool DIR [--minutes N]` subscribes to a WIS2
+Global Broker and spools the objects the WIS2 archive would hold.
+`woof obs wis2 live e2s --spool DIR --init T --out OUT` writes the same
+frames as `woof obs wis2 e2s`, for windows the archive (built every 12 h)
+has not reached. `WOOF_WIS2_LIVE=<spool>` makes `--earth2-obs wis2` (and its
+merges) read the spool instead of the archive. Live frames are rebuilt every
+time and never reused as archive frames.
+
+- Collection (`woof/obs/wis2_live.py`, needs `paho-mqtt`): MQTT v5 over TLS,
+  QoS 1, clean start, the brokers' public `everyone`/`everyone` login, and
+  a generic client id (`woof-wis2-<random>`). Downloads send only
+  `User-Agent: woof-wis2-live`.
+  - It takes notifications whose canonical link is the archive's own Global
+    Cache (Met Office/NOAA, `wis2globalcache`). `--any-cache` also takes the
+    other caches' copies.
+  - Dedupe follows the WIS2 Guide: by message `id`, then `data_id` and the
+    archive key (a later `update` replaces). Every body is checked against
+    its integrity hash.
+  - Notifications wait in a bounded queue; when it is full, they are
+    dropped and counted rather than stalling the broker. The spool is
+    bounded in bytes (20 GB) and age (51 h), and the oldest objects go first.
+  - A lost connection is retried with backoff (1 s to 2 min). After three
+    failures it moves to the next broker.
+  - `receipt.json` records each session's brokers, topics, connected spells
+    and counts.
+- Frames (needs `planetary-datasets` and `eccodes`): the spooled objects go
+  through the archive's own decoders (planetary-datasets' WIS2 targets) into
+  a local store laid out like `bkr/obs/wis2.icechunk`. The unchanged frame
+  builders then read that store. The receipt names the spool (`live:<dir>`)
+  and its coverage, and says whether the window is fully covered.
+- How it differs from the archive:
+  - An object's arrival time is its notification `pubtime`.
+  - Only objects announced while subscribed are held. A HealDA window
+    (-45 to +3 h) needs 48 h of collection.
+- Smoke run (Mac, 2026-12-18, `globalbroker.meteo.fr`): 6 min of collection
+  took 34 214 notifications, 0 reconnects. It stored 2 767 objects
+  (321 MB). It skipped 28 300 other-cache copies and 3 102 objects no
+  target reads, and caught 45 duplicates. Building the frames took 98 s for
+  init 2026-12-18T00, window -1 to +1 h:
+  - 72 459 `prepbufr` rows and 16 375 `surface` rows;
+  - 8 868 `gpsro` and 96 351 `satwnd` rows;
+  - 9 660 `amsua`, 24 300 `mhs_tb` and 27 902 `iasi` footprints.
 
 ## Data sources, products and tooling
 
