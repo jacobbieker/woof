@@ -234,7 +234,12 @@ def supplement_rows(identity):
         return []
     from woof.hex.kernel_pack import read
     try:
-        return read(path, identity)
+        stat = path.stat()
+        memo = ("sm86hex", str(path), stat.st_size, stat.st_mtime_ns, json.dumps(identity, sort_keys=True))
+        rows = _PACKS.get(memo)
+        if rows is None:
+            rows = _PACKS[memo] = read(path, identity)
+        return rows
     except (OSError, ValueError, TypeError, KeyError, lzma.LZMAError):
         return []
 
