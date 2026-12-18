@@ -97,3 +97,63 @@ extern "C" __global__ void ocn_move_fix(
         if (lam[q] != 0.0) f[o] = A(f[o], M(lam[q], S(bound[q], f[o])));
     }
 }
+
+// The donors' range per target cell and level (M1b: the content fixer's per-cell bound): lo/hi[t,k,q] the
+// least and greatest of the tracer q < nt over the donors wet at level k with a positive overlap; a wet level
+// no donor reaches takes the level above's range (its value is the level above's, ocn_move_level). Only
+// comparisons, so every backend gives the same words. One thread per target column.
+extern "C" __global__ void ocn_move_range(
+    const long long* __restrict__ indptr, const long long* __restrict__ indices, const double* __restrict__ w,
+    const double* __restrict__ f, const int* __restrict__ mlc_src, const int* __restrict__ mlc_tgt,
+    double* __restrict__ lo, double* __restrict__ hi, int n_target, int nl, int nq, int nt)
+{
+    int t = blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= n_target) return;
+    int ml = mlc_tgt[t];
+    if (ml > nl) ml = nl;
+    for (int k = 0; k < nl; ++k) {
+        for (int q = 0; q < nt; ++q) {
+            long long o = ((long long)t * nl + k) * nt + q;
+            lo[o] = 0.0;
+            hi[o] = 0.0;
+        }
+    }
+    for (int k = 0; k < ml; ++k) {
+        int any = 0;
+        for (long long p = indptr[t]; p < indptr[t + 1]; ++p) {
+            long long j = indices[p];
+            if (k >= mlc_src[j] || !(w[p] > 0.0)) continue;
+            for (int q = 0; q < nt; ++q) {
+                double v = f[(j * nl + k) * nq + q];
+                long long o = ((long long)t * nl + k) * nt + q;
+                if (!any) { lo[o] = v; hi[o] = v; }
+                else { if (v < lo[o]) lo[o] = v; if (v > hi[o]) hi[o] = v; }
+            }
+            any = 1;
+        }
+        if (!any && k > 0) {
+            for (int q = 0; q < nt; ++q) {
+                long long o = ((long long)t * nl + k) * nt + q;
+                lo[o] = lo[o - nt];
+                hi[o] = hi[o - nt];
+            }
+        }
+    }
+}
+
+// The monotone content fixer with a per-cell bound: f <- f + lam[q] (bound[t,k,q] - f) on band cells' wet
+// levels, tracers q < nt only (bound: the cell's own donors' max where content is missing, min in excess).
+extern "C" __global__ void ocn_move_fix_cells(
+    double* __restrict__ f, const int* __restrict__ mlc_tgt, const unsigned char* __restrict__ band,
+    const double* __restrict__ lam, const double* __restrict__ bound, int n_target, int nl, int nq, int nt)
+{
+    long long id = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (id >= (long long)n_target * nl) return;
+    int t = (int)(id / nl);
+    int k = (int)(id % nl);
+    if (!band[t] || k >= mlc_tgt[t]) return;
+    for (int q = 0; q < nt; ++q) {
+        long long o = id * nq + q;
+        if (lam[q] != 0.0) f[o] = A(f[o], M(lam[q], S(bound[id * nt + q], f[o])));
+    }
+}

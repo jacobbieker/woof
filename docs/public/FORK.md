@@ -2353,6 +2353,35 @@ friends). So far:
   salt, passive content to 1e-14, monotone) and the static G-M2 (20 random
   moves keep a lake and a stratified ocean at rest)
   (`tests/test_mpas_ocean_moving.py`);
+- MPAS-Ocean moving high-resolution region, the model run (plan M1b,
+  woof-original, opt-in; nothing default changes): `move_pools` carries a
+  running MPAS-Ocean v8.4.2 member's pools onto the next member's init
+  pools. Edges between two copied cells are copied bit for bit. The
+  barotropic correction is confined to the cells that are not copies, with
+  a zero potential on the copies. The tracer fixer first bounds each cell
+  by its own donors' range at the level, and falls back to the band's range
+  only where that cannot restore the content. `reconcile='ocean'` spreads
+  the volume a band's new bathymetry holds differently over the whole
+  ocean, stretching the copied columns as z* does, so no ssh step forms at
+  the band's edge. Every receipt carries the band's offset and the global
+  mean's shift; `ssh_drift_check` totals the shift (it is bounded by how
+  much the members' geometry disagrees and does not grow with the number
+  of moves) and warns beyond 1 cm. `woof.verify.mpas_ocean_moving` runs
+  the ocean on a family of stitched members and uses `'ocean'` by default:
+  with relief, partial bottom cells and cell-mean sampling leave band
+  offsets of 2 to 66 cm per move, which would make waves. Gates
+  (`tests/test_mpas_ocean_moving_run.py`, slow):
+  - G-M2 absolute, 20 moves 3 h apart: a lake over relief and a
+    stratified ocean over a flat bottom keep max |u| below 1e-8 m/s and
+    the ssh rms about its mean below 1e-6 m.
+  - G-M2 relative for a stratified ocean over relief: max |u| and kinetic
+    energy are no more than 10% above a no-move control's, and grow no
+    faster. v8.4.2's pressure-gradient error alone reaches 0.04 m/s in
+    63 h there, so the plan's absolute criterion cannot be met. This
+    deviation from the plan was agreed 2026-12-18.
+  - G-M3: after each move of a warm-core eddy, the < 3 h ssh variance and
+    barotropic KE are < 1% of the eddy's and < 2x the control's, and the
+    move keeps at least 95% of the eddy's KE.
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
