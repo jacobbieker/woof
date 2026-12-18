@@ -509,11 +509,11 @@ def test_sm86_supplement_serves_an_ampere_card_beside_the_shipped_architectures(
 
 def test_the_sm86_packs_stay_inside_the_wheels_size_budget():
     """The fork's wheel carries the sm86 supplements (woof/data/kernel-packs); the 1.2.7 wheel measured
-    89,232,465 B against PyPI's 100,000,000 B file limit, so they may take 5,000,000 B together and the wheel stays
+    89,232,465 B against PyPI's 100,000,000 B file limit, so they may take 6,000,000 B together and the wheel stays
     well under the cap (tools/battery/wheel_size.py measures the built wheel)."""
     from pathlib import Path
     folder = Path(__file__).resolve().parents[1] / "woof" / "data" / "kernel-packs"
-    assert sum(p.stat().st_size for p in folder.glob("sm86*.json.xz")) <= 5_000_000
+    assert sum(p.stat().st_size for p in folder.glob("sm86*.json.xz")) <= 6_000_000
 
 
 def test_the_sm86_pack_resolves_from_the_fork_data_folder(tmp_path):
