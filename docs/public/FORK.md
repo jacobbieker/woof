@@ -3909,14 +3909,15 @@ window touches, 6 h at a time.
     peak 12.2 GB;
   - CrIS: 11.6 M footprints in 17 min, peak 11.9 GB;
   - AMSU-A: 2.3 M footprints.
-- The IASI pieces are read differently, for memory:
-  - The archive reader holds native memory for what it has read: a 2 h
-    IASI window reaches 12 GB RSS while Python's own allocations stay
-    under 0.1 GB.
-  - So each 6 h IASI piece runs in a child Python, which returns that
-    memory when it exits.
-  - Its reads cap zarr's fetches in flight at 2 (12.2 GB down to 5.3 GB
-    for 2 h, at 1.7x the time).
+- Memory: free-threaded CPython 3.14.10 kept the memory that one thread
+  frees for another (CPython gh-161420, fixed in 3.14.11). zarr decodes
+  chunks on worker threads and frees them on its event loop, so every
+  decoded IASI chunk stayed resident: a 12 h window held 12.8 GB while
+  Python's own allocations stayed under 0.1 GB. The pixi environments now
+  pin `python-freethreading >= 3.14.11`, and the reader keeps all pieces
+  in one process. On an affected interpreter (free-threaded before 3.14.11,
+  or 3.15 before 3.15.3), each 6 h IASI piece still runs in a child Python
+  with zarr's fetches capped at 2.
 - Keep a memory cap on a build. Uncapped, the first radiance build reached
   20 GB on pb and the kernel killed other processes.
 
