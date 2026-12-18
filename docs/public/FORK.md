@@ -39,6 +39,7 @@ specifics here.
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
   - [Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request](#noah-mp-follows-wrf-471s-submodule-e5c0859-at-the-users-request)
+  - [Blowing-snow sublimation (opt-in, not WRF)](#blowing-snow-sublimation-opt-in-not-wrf)
   - [MPAS-Ocean, MPAS-Seaice and MALI land ice](#mpas-ocean-mpas-seaice-and-mali-land-ice)
   - [Hex atmosphere + MPAS-Ocean (X1, experimental, opt-in)](#hex-atmosphere--mpas-ocean-x1-experimental-opt-in)
 - [Terrain, buildings and LES](#terrain-buildings-and-les)
@@ -1876,8 +1877,15 @@ Thompson aerosol coupling, also on the MPAS v8.4.2 suite route. An MICM
 gas-phase option (NCAR MUSICA's Rosenbrock solver) is word-exact to its
 oracle; its photolysis is the `j_max` form by default, or a port of NCAR
 TUV-x v0.17.0 under `"photolysis": "tuvx"` (input files are fetched,
-hash-verified and cached on first use). Not every combination of these has
-been run as a live forecast.
+hash-verified and cached on first use). In the default (corrected) mode on
+CUDA and Metal, TUV-x runs on the GPU: the same binary64 expressions as
+kernels, with the columns tiled by free device memory. Its rates differ from
+the host route's only in the last bits of the math library (within 1e-12
+of each column's largest rate against the TUV-x oracle). A chemistry
+interval on 1000 cells drops from 20 s to 0.07 s on an A6000 (40,000 cells:
+2.2 s) and from 8.7 s to 0.31 s on an M3 Max (40,000 cells: 6.8 s). Exact mode, strict numerics, `WOOF_TUVX_HOST=1` or
+`"route": "host"` in the `tuvx` block keep the host route, with glibc's
+words. Not every combination of these has been run as a live forecast.
 
 ### Fire suppression
 
@@ -1947,6 +1955,21 @@ This is not a default change: the default
 the glacier energy integrals already use the glacier column's own heat
 capacity, and e5c0859's other edits are dead in WRF or arithmetic-neutral.
 `noahmp_snow_age = "wrf_461"` keeps WRF 4.6.1's daytime-only aging.
+
+### Blowing-snow sublimation (opt-in, not WRF)
+
+`blowing_snow = "dery-yau"` adds the Dery and Yau (2001, 2002) column
+sublimation of drifting snow, with the Li and Pomeroy (1997) wind threshold,
+after the Noah-MP call. One hook in the physics driver serves the WRF route
+and hex R1 (`--physics blowing_snow=dery-yau`). The mass comes off the top
+snow layer and enters the air through `qfx`/`lh`/`hfx` before the PBL; the
+total is in `acbssub`. It is woof's own code, written from the papers, and
+runs in one GPU launch on CUDA and Metal. It is off by default (no word
+changes), refused in exact mode and with any land surface but Noah-MP.
+Limitations: the 2002 paper gives no value for its saltation normaliser U',
+so the fit runs at its reference threshold; there is no horizontal transport
+(PBSM); `acbssub` is not in history or restart files. Details:
+[CONFIGURATION.md](CONFIGURATION.md#blowing-snow-sublimation-opt-in-not-wrf).
 
 ### MPAS-Ocean, MPAS-Seaice and MALI land ice
 
@@ -2811,6 +2834,9 @@ and ported to the device.
   3.996e3 unless the namelist names it (v8.4.2's Registry has 3985,
   which would leave the ocean 3996/3985 of the latent heat it hands the
   ice). That default applies only to coupled frazil with the sea ice.
+  A namelist (or a prebuilt ocean) naming another specific heat under
+  the coupled frazil is refused by name, since the books count the
+  ocean's heat at 3.996e3.
 - **Observed ice at the start (X3, the default in the corrected mode;
   `--mpas-ocean-sea-ice-obs default|prior|osisaf|nsidc`).** The coupled
   sea ice starts from an OSI SAF or NOAA/NSIDC concentration analysis
@@ -3205,7 +3231,10 @@ per-type error rules. On the tutorial case it keeps the same
 same grid indices and errors. Reading the tutorial's `ob.ascii` takes about
 0.6 s (it took about 5 s): each repeated argument to the correctly rounded
 `sin`, `cos`, `exp` and `pow` is evaluated once, and the wind rotation and
-the domain check run over arrays, with the same words. `VarCost` and `minimise_cg` add the cost
+the domain check run over arrays, with the same words. The correctly
+rounded `exp`, `log`, `pow`, `sin` and `cos` evaluate at 28 digits first
+and keep that result where Ziv's test settles it (the 80-digit words,
+about 3x faster), which takes 1-3 s off each analysis's innovations. `VarCost` and `minimise_cg` add the cost
 function, its gradient and WRFDA's conjugate-gradient minimiser in
 WRFDA's operation order, printing WRFDA's iteration log.
 It computes WRFDA's innovations, background
@@ -3322,7 +3351,10 @@ does with `var4d_lbc` off, and carries each loop's table increment to
 the next. Against compiled WRFDA 4.8.1 + WRFPLUS 4.8.1 (and 4.7.1) on
 the adiabatic L1 lane it agrees to tolerance, not word for word, because woof runs its
 own trajectory (docs/var.md). The window model is binary64 and refused
-on Metal.
+on Metal. With a CUDA device each slot's conventional `H'`
+and `H'^T` run on the device in binary64, with the host stencil's words
+(`WOOF_VAR4D_OBS=host` keeps them on the host, as does the host rerun on Metal); on the L1 lane that
+removes the ~9 s host scatter.
 Radiance scenes of one sensor with different bands share one VarBC channel
 layout (the missing band is rejected by QC); agreeing scenes are untouched.
 WRFDA's lightning assimilation (experimental; `woof var --lightning-obs
@@ -3393,7 +3425,10 @@ Metal in float32. On Metal the facade still does its matmul on the host.
 Hex 4DEnVar (`woof.hex.var.envar`, opt-in, Python API) adds a time-slot axis
 to both ensemble Bs, with per-slot backgrounds, increments and analyses; it
 matches MPAS-JEDI's `4denvar_bumploc` ctest's J to 2e-15 and its increments to
-4e-14. The CLI door does not take an ensemble yet.
+4e-14. `woof hex var` takes both, and hybrids of them, in MPAS-JEDI's YAML shapes
+(opt-in: `covariance: {kind: ensemble|rda ensemble|hybrid|rda hybrid}`, and
+`cost type: 4denvar` with `subwindow`); on the four H7 lanes the CLI equals the
+Python API word for word. Without those keys nothing changes.
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
 4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15
@@ -3766,11 +3801,11 @@ relative differences were:
 `woof fetch --source earth2-healda-v2 --earth2-obs MODE` chooses what the
 analysis assimilates. The default, `nnja`, is NNJA alone, as before.
 
-- `wis2` takes the conventional, GPS-RO and AMV streams from the WIS2
-  Global Cache archive (`bkr/obs/wis2.icechunk`) and the radiances from
-  NNJA.
+- `wis2` takes the conventional, GPS-RO, AMV, AMSU-A, IASI and CrIS
+  streams from the WIS2 Global Cache archive (`bkr/obs/wis2.icechunk`).
+  It takes ATMS, AMSU-B, MHS and AIRS from NNJA.
 - `nnja+wis2` takes NNJA plus each WIS2 report NNJA lacks.
-- `wis2-only` takes WIS2 alone, with no radiances.
+- `wis2-only` takes WIS2 alone.
 
 `woof/obs/wis2_e2s.py` reads the window with `woof.obs.wis2`'s quality
 control and lays the reports out as Earth2Studio's NNJA sources do. It
@@ -3838,6 +3873,120 @@ Gaps:
   so they are dropped and counted.
 - Only Metop scatterometers are passed (HealDA treats ASCAT as the only
   scatterometer).
+
+#### WIS2 radiances
+
+`woof/obs/wis2_e2s_sat.py` builds the satellite streams as the wide
+per-sensor frames `NNJAObsSat(layout="wide")` returns: one row per
+footprint, NNJA's columns, and `quality` and `observation_<sensor>` as
+fixed-size lists over the sensor's channel axis. The receipt records each
+stream's channel axis and channel metadata. HealDA v2 thins radiances
+itself, so nothing is thinned here.
+
+Quality control is counted by name in the receipt:
+
+- the store's `quality_flag`;
+- each channel's `brightness_temperature_quality`;
+- brightness temperatures outside 100-400 K;
+- footprints with no valid channel;
+- copies relayed by several centres (the first to arrive is kept).
+
+The provider's footprint flags are carried in NNJA's columns
+(`scan_quality`, `granule_quality`, `footprint_quality`) for HealDA's
+source-flag filter.
+
+HealDA v2 reads three of the streams. `--earth2-obs wis2` and `nnja+wis2`
+feed them:
+
+- `amsua`: Metop-B and -C AMSU-A.
+  - WIS2 relays EUMETSAT's brightness temperature, with the antenna-pattern
+    correction applied. NNJA's `1bamua` is antenna temperature.
+  - Each value is converted back by a per-(satellite, channel, field of
+    view) line, TA = a + b x TB. The line is fitted on footprints both
+    archives hold (`woof/obs/data/wis2_amsua_ta.json`, refit with
+    `tools/fit_wis2_amsua_ta.py`).
+  - The fit window is 2026-11-01T03 to 11-03T03 (1.42 M pairs, snapshot
+    `R24W7D2KCQAGK7V1QC3G`).
+  - A channel is kept only if two held-out tests pass (fitted on even
+    minutes, tested on odd ones). Its robust residual sd, the median over
+    fields of view, must be at most 0.1 K, and at most 2% of its residuals
+    may exceed 1 K.
+  - Left out: Metop-B 3, 6, 10, 14, 15 and Metop-C 4, 7, 8. Metop-B 3/6/15
+    and Metop-C 4 have no NNJA values.
+  - Metop-C 8 fits its core (0.070 K), but 7.6% of its held-out pairs (8.7%
+    out of sample) are 1-2 K off. The errors come in whole scan lines and
+    are symmetric in sign.
+    - Field of view, time of day, scene brightness temperature, along-scan
+      noise, line-to-line jumps and inter-channel consistency in WIS2 all
+      fail to predict them.
+    - So the channel is dropped rather than screened, as the user decided
+      on 2026-12-16.
+  - Out of sample (11-03T03 to 11-05T03, 1.39 M pairs), converted WIS2
+    minus NNJA on every kept channel has:
+    - a mean within 0.014 K;
+    - a robust sd of 0.005-0.09 K;
+    - at most 0.2% of pairs beyond 1 K.
+  - Before conversion the mean was +0.3 to +1.6 K.
+- `iasi`: Metop-B and -C IASI on HealDA's 32 channels.
+  - Radiance comes from SCRA x 10^-scale and is converted by Planck
+    inversion, as Earth2Studio converts `mtiasi`.
+  - EUMETSAT's global product (`eps_o_red_l1`) is the 500-channel set, so
+    739, 4059 and 4849 are NaN on 78% of footprints. The other 29 channels
+    are present on every footprint, with medians of 215-270 K.
+  - NNJA's `mtiasi` and CrIS are empty for that cycle, so there are no
+    IASI or CrIS departures against NNJA yet.
+  - That product numbers fields of view 0-119. Every other copy, and NNJA,
+    numbers them 1-120, so the global product's numbers are moved up by
+    one.
+- `cris`: NOAA-20 and -21 CrIS FSR on HealDA's 32 channels. The scan
+  position is the field of regard, and the detector is the field of view.
+
+Other streams are written only when named, for fine-tuning. Unmodified
+models never read them. Each uses the same per-sensor frame under its own
+name (`woof obs wis2 e2s --streams ...`):
+
+- `amsua_tb`, `atms_tb`, `mhs_tb`: the brightness temperatures as relayed.
+  ATMS and MHS have no published per-footprint correction back to antenna
+  temperature, so HealDA's `atms`/`mhs` streams are not fed. WIS2 carries
+  ATMS from NOAA-20 and -21 only (no Suomi NPP).
+- `mws`: Metop-SG-A1 MWS.
+- `mwhs2`, `mwts2`: FY-3D/E.
+- `seviri_asr`, `fci_asr`: Meteosat-9/10 and -12 all-sky radiance segments.
+  - The observation is the clear-sky mean brightness temperature.
+  - Beside it are the all-sky mean, the clear-sky sd and the cloud amounts.
+  - The visible channels 1-3 carry no brightness temperature.
+- `ami_csr`: GK-2A AMI clear-sky radiances.
+
+Channel metadata covers frequency or wavenumber, polarisation and noise
+where published, with the source. Gaps: the polarisation of MWHS-2 and
+MWTS-2, and noise for every sensor but ATMS.
+
+The other Earth2Studio DA models:
+
+- HealDA v1 reads long `amsua`/`atms`/`mhs`/`amsub` frames. Only `amsua`
+  applies, and woof has no HealDA v1 run path.
+- AIDA reads `1bamua` (antenna temperature, as here) and `mtiasi`
+  radiances on its own channel set. Its runtime (`weathermesh5c`) is not
+  installed, so neither is wired up.
+
+Cost: a 48 h window reads every row's time, then the radiance chunks the
+window touches, 6 h at a time.
+
+- The 2026-11-05T00 HealDA window (11-03T03 to 11-05T03) on pb:
+  - IASI: 7.91 M footprints (Metop-B 3.97 M, Metop-C 3.94 M) in 74 min,
+    peak 12.2 GB;
+  - CrIS: 11.6 M footprints in 17 min, peak 11.9 GB;
+  - AMSU-A: 2.3 M footprints.
+- The IASI pieces are read differently, for memory:
+  - The archive reader holds native memory for what it has read: a 2 h
+    IASI window reaches 12 GB RSS while Python's own allocations stay
+    under 0.1 GB.
+  - So each 6 h IASI piece runs in a child Python, which returns that
+    memory when it exits.
+  - Its reads cap zarr's fetches in flight at 2 (12.2 GB down to 5.3 GB
+    for 2 h, at 1.7x the time).
+- Keep a memory cap on a build. Uncapped, the first radiance build reached
+  20 GB on pb and the kernel killed other processes.
 
 ## Data sources, products and tooling
 

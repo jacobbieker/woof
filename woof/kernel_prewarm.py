@@ -223,6 +223,8 @@ def static_modules(experiment) -> tuple[str, ...]:
                 modules.add("sfclay_dx2d")
         if getattr(run, "kim_tofd", False) and getattr(run, "sf_sfclay_physics", 0) == 1:
             modules.add("sfclay_tofd")
+        if getattr(run, "blowing_snow", "off") != "off":
+            modules.add("blowing_snow")
     return tuple(sorted(modules))
 
 

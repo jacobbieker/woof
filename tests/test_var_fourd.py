@@ -26,6 +26,7 @@ import numpy as np
 import pytest
 
 import _var_wrfda_synthetic as syn
+from conftest import requires_gpu
 from woof.da.var import fgat as fm
 from woof.da.var import fourd as f4
 from woof.da.var import innov_wrfda as iw
@@ -109,6 +110,31 @@ def test_adjoint_is_the_transpose(press, ph):
     # each slot's block responds to the increment, and the slots differ
     y1, y2 = (term.tl(x)[term.offsets[n]:term.offsets[n + 1]] for n in range(2))
     assert np.any(y1) and np.any(y2) and not np.array_equal(y1[:y2.size], y2[:y1.size])
+
+
+@requires_gpu
+@pytest.mark.parametrize("same", [False, True])
+def test_device_slots_are_the_host_words(same):
+    """The slots' conventional ``H'``/``H'^T`` on the device (the default with a device) give the host's words."""
+    iv, slots, start = _case(same=same)
+    host = f4.FourDObsTerm(iv, slots, start, device_obs=False)
+    dev = f4.FourDObsTerm(iv, slots, start, device_obs=True)
+    assert all(isinstance(t, f4._DeviceSlot) for t in dev.terms)
+    rng = np.random.default_rng(5)
+    x = _x(rng, start[0]["t"].shape)
+    y = rng.normal(size=host.size)
+    assert host.tl(x).tobytes() == dev.tl(x).tobytes()
+    ah, ad = host.ad(y), dev.ad(y)
+    assert set(ah) == set(ad)
+    for k in ah:
+        assert np.asarray(ah[k]).tobytes() == np.asarray(ad[k]).tobytes(), k
+
+
+def test_host_obs_override(monkeypatch):
+    monkeypatch.setenv("WOOF_VAR4D_OBS", "host")
+    assert not f4.device_obs_default()
+    iv, slots, start = _case()
+    assert not any(isinstance(t, f4._DeviceSlot) for t in f4.FourDObsTerm(iv, slots, start).terms)
 
 
 def test_tl_ignores_p_and_rho():

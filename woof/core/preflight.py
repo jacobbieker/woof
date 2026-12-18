@@ -3153,6 +3153,9 @@ KERNEL_MAX_LOCAL_SIZE_BYTES: dict[str, int] = {
     # The opt-in obstacle heat exchange (kernels/obstacle_heat.cu), RTX
     # A6000, default and strict numerics, 2026-11-28: 0 B.
     "obstacle_heat": 0,
+    # The opt-in blowing-snow sublimation (kernels/blowing_snow.cu), RTX
+    # A6000, default and strict numerics, 2026-12-17: 0 B.
+    "blowing_snow": 0,
     # The partial-depth nest's coupling (Phase D3, kernels/partial_nest.cu),
     # RTX A6000 sm_86, NVRTC 12.9, 2026-10-30: all eight entry points 0 B.
     "partial_nest": 0,
@@ -4898,6 +4901,8 @@ def domain_kernel_modules(dc: DomainConfig, *,
             modules.add("sfclay_dx2d")
     if getattr(dc.run, "kim_tofd", False) and int(dc.run.sf_sfclay_physics) == 1:
         modules.add("sfclay_tofd")   # WRF v4.8.0 KIM form drag (sfclay.py)
+    if getattr(dc.run, "blowing_snow", "off") != "off":
+        modules.add("blowing_snow")  # opt-in Dery-Yau sublimation (blowing_snow.py)
     if (int(getattr(dc.run, "topo_wind", 0) or 0)
             or int(getattr(dc.run, "gwd_opt", 0) or 0)):
         modules.add("terrain_drag_composed")

@@ -1280,7 +1280,7 @@ def _observations_with_wis2(wis2, streams, sources, schemas, init, fetch_datafra
     if pairs:
         fetched = fetch_dataframes([(source, schema) for _, source, schema in pairs], request_time)
         archive = {stream: frame for (stream, _, _), frame in zip(pairs, fetched)}
-    frames = merge.read_frames(wis2["directory"], wis2["frames"])
+    frames = merge.read_frames(wis2["directory"], wis2["frames"], wis2.get("channels"))
     return merge.combine(wis2["mode"], streams, archive, frames, request_time)
 
 

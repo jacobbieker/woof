@@ -62,6 +62,9 @@ CAMPAIGN_IMPLICIT_RUN_KEYS = {
     # earlier checkpoint and public document ran, so it is absent there;
     # option 2 (published-description C_bd(T_air, p_sfc)) binds by name.
     "opt_snow_compact": 1,
+    # Blowing-snow sublimation (opt-in, woof.core.blowing_snow): "off" is
+    # what every earlier checkpoint ran; "dery-yau" binds by name.
+    "blowing_snow": "off",
     # The lateral-boundary hydrometeor envelope (fix/door-10): 25 km is the
     # constant every earlier run served with, so it is absent there; any
     # other value (0 serves the linear table) binds.

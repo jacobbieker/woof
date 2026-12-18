@@ -663,6 +663,8 @@ DEFAULT_OFF = frozenset({
     'cu_gf_version',
     # Noah-MP snow compaction C_bd option, dropped at its WRF default 1.
     'opt_snow_compact',
+    # Blowing-snow sublimation (opt-in), dropped at its default 'off'.
+    'blowing_snow',
     # Noah-MP scale-aware ground SCF selector, absent at its default 1.
     'opt_scf',
 })
