@@ -566,7 +566,8 @@ def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str)
     window; a directory already holding frames of this cycle and window is
     reused (a CPU-stage run builds them, the generating run reads them).
     ``WOOF_WIS2_LIVE=<spool>`` (opt-in) builds them from a live-feed spool
-    (:mod:`woof.obs.wis2_live`) instead of the archive, every time.
+    (:mod:`woof.obs.wis2_live`) instead of the archive, every time: a spool still
+    collecting can give the generating run more objects than the CPU stage saw.
     """
     from datetime import timezone
     import numpy as np

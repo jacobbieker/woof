@@ -5,8 +5,11 @@ import base64
 import datetime as dt
 import hashlib
 import json
+import os
 import re
+import sys
 import threading
+import time
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
@@ -176,14 +179,83 @@ def test_a_full_queue_drops_and_counts_without_blocking_the_broker_thread(tmp_pa
     for topic, payload in messages:  # two workers busy, one queued: the rest dropped at once
         feed.on_message(topic, payload)
     assert feed.counts["dropped_queue_full"] >= len(messages) - 3
+    dropped_topic, dropped = messages[-1]
+    assert feed.dedupe.check(wis2_live.parse_notice(dropped_topic, dropped),
+                             wis2_live.archive_key(wis2_live.parse_notice(dropped_topic, dropped), True)) == "new"
     release.set()
     feed.close()
 
 
+def test_close_never_blocks_on_a_queue_a_timed_out_drain_left_full(tmp_path):
+    feed = _feed(tmp_path, queue_max=1)
+    busy = threading.Semaphore(0)
+    feed._take = lambda *item: (busy.release(), time.sleep(1.0))
+    for i in range(len(feed.workers)):  # every worker busy
+        feed.queue.put_nowait((f"n{i}", f"k{i}", "new"))
+        assert busy.acquire(timeout=5)
+    feed.queue.put_nowait(("last", "k", "new"))  # and the queue full again
+    t = time.monotonic()
+    feed.close(timeout=0.1)
+    assert time.monotonic() - t < 5 and feed.counts["dropped_at_close"] == 1
+    assert not any(worker.is_alive() for worker in feed.workers)
+
+
+def test_downloads_are_https_only_and_bounded(monkeypatch):
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n=-1):
+            return b"z" * (n if n > 0 else 100)
+
+    monkeypatch.setattr(wis2_live.urllib.request, "urlopen", lambda request, timeout: Response())
+    for url in ("file:///etc/passwd", "ftp://example.invalid/x", "http://example.invalid/x"):
+        with pytest.raises(wis2_live.LiveError, match="https"):
+            wis2_live.http_get(url)
+    with pytest.raises(wis2_live.LiveError, match="larger"):
+        wis2_live.http_get("https://example.invalid/x", limit=10)
+    topic, payload = _aws(_recorded())[0]
+    message = json.loads(payload)
+    for link in message["links"]:
+        link["href"] = "file:///etc/passwd"
+    assert wis2_live.archive_key(wis2_live.parse_notice(topic, json.dumps(message).encode()), True) is None
+    message["properties"]["pubtime"] = "2999-01-01T00:00:00Z"  # far ahead of the clock: refused
+    assert wis2_live.parse_notice(topic, json.dumps(message).encode()) is None
+
+
+def test_coverage_counts_the_connected_spells():
+    t = dt.datetime(2026, 12, 18, 0, tzinfo=UTC)
+    sessions = [{"ended": "2026-12-18T02:00:00Z",
+                 "connected": [{"from": "2026-12-17T23:00:00Z", "to": "2026-12-18T00:30:00Z"},
+                               {"from": "2026-12-18T00:31:00Z", "to": None}]},
+                {"connected": [{"from": "2026-12-18T00:20:00Z", "to": "2026-12-18T00:40:00Z"}]}]
+    assert wis2_live.uncovered_seconds(sessions, t, t + dt.timedelta(hours=1)) == 0.0
+    assert wis2_live.uncovered_seconds(sessions, t, t + dt.timedelta(hours=3)) == 3600.0
+    assert wis2_live.uncovered_seconds([], t, t + dt.timedelta(hours=1)) == 3600.0
+
+
+def test_the_targets_see_a_local_only_environment_and_the_callers_comes_back(monkeypatch, tmp_path):
+    import types
+    cleared = []
+    fake = types.ModuleType("planetary_datasets.config")
+    fake.get_config = types.SimpleNamespace(cache_clear=lambda: cleared.append(1))
+    monkeypatch.setitem(sys.modules, "planetary_datasets", types.ModuleType("planetary_datasets"))
+    monkeypatch.setitem(sys.modules, "planetary_datasets.config", fake)
+    sys.modules["planetary_datasets"].config = fake
+    monkeypatch.setenv("AWS_PROFILE", "archive")
+    monkeypatch.delenv("ICECHUNK_LOCAL_PATH", raising=False)
+    with wis2_live._local_env(tmp_path):
+        assert os.environ["ICECHUNK_LOCAL_PATH"] == str(tmp_path) and "AWS_PROFILE" not in os.environ
+    assert os.environ["AWS_PROFILE"] == "archive" and "ICECHUNK_LOCAL_PATH" not in os.environ and len(cleared) == 2
+
+
 def test_spool_bounds_and_reload(tmp_path):
     counts = Counter()
-    spool = wis2_live.Spool(tmp_path, max_bytes=25, keep_hours=1)
     t0 = dt.datetime(2026, 12, 18, 0, tzinfo=UTC)
+    spool = wis2_live.Spool(tmp_path, max_bytes=25, keep_hours=1, wall=lambda: t0 + dt.timedelta(minutes=3))
     for i in range(3):
         spool.put(f"data/c/k{i}", b"x" * 10, data_id=f"d{i}", arrived=t0 + dt.timedelta(minutes=i), counts=counts)
     assert counts["spool_evicted_bytes"] == 1 and sorted(spool.entries) == ["data/c/k1", "data/c/k2"]
@@ -194,6 +266,11 @@ def test_spool_bounds_and_reload(tmp_path):
     assert list(again.entries) == ["data/c/k3"] and again.bytes == 1
     assert [o[2] for o in again.objects()] == [b"y"]
     assert len([f for f in (tmp_path / "objects").rglob("*") if f.is_file()]) == 1
+    again.put("data/c/k3", b"old", data_id="d3", arrived=t0, counts=counts)  # an older copy, finished late
+    assert counts["stale_update"] == 1 and [o[2] for o in again.objects()] == [b"y"]
+    with open(tmp_path / "index.jsonl", "a") as index:
+        index.write('{"not": "ours"}\n[1, 2]\n')
+    assert list(wis2_live.Spool(tmp_path).entries) == ["data/c/k3"]
 
 
 class ScriptedClient:
@@ -303,7 +380,7 @@ def test_downloads_send_only_a_generic_user_agent(monkeypatch):
         def __exit__(self, *a):
             return False
 
-        def read(self):
+        def read(self, n=-1):
             return b"body"
 
     def urlopen(request, timeout):
@@ -339,6 +416,8 @@ def test_e2s_writes_the_archive_builders_frames_from_the_live_store(tmp_path):
     spool.put("data/x/late", b"2", data_id="b", arrived=t + dt.timedelta(minutes=5), counts=counts)
     spool.put("data/x/early", b"1", data_id="a", arrived=t, counts=counts)
     spool.put("data/x/stale", b"0", data_id="c", arrived=t - dt.timedelta(days=3), counts=counts)
+    wis2_live._write_receipt(tmp_path / "spool", {"sessions": [{"connected": [
+        {"from": "2008-02-05T10:00:00Z", "to": "2008-02-05T14:00:00Z"}]}]})
     decoder = FakeDecoder(root)
     streams = ("prepbufr", "surface")
     live = wis2_live.e2s(tmp_path / "spool", "2008-02-05T12:00:00", tmp_path / "live", streams=streams,
@@ -352,6 +431,7 @@ def test_e2s_writes_the_archive_builders_frames_from_the_live_store(tmp_path):
     assert [k for k, *_ in decoder.fed] == ["data/x/early", "data/x/late"]  # oldest first, the stale one not fed
     assert live["store"] == wis2_live.store_label(tmp_path / "spool") and live["store"].startswith("live:")
     assert live["live"]["fed"]["objects_fed"] == 2 and live["live"]["window_covered"] is True
+    assert str(tmp_path) not in json.dumps(live)  # no local paths in the receipt
     assert json.loads((tmp_path / "live" / "wis2-e2s.json").read_text())["store"] == live["store"]
 
 

@@ -33,8 +33,9 @@ topics, connected spells and every count.
 
 ``e2s`` feeds the spooled objects (oldest arrival first, as the archive does) to the
 archive targets with a local store, then runs :func:`woof.obs.wis2_e2s.build` on it.
-The receipt says ``store: live:<spool>`` and carries the collection's coverage: a
-window starting before the first arrival is only partly covered.
+The receipt says ``store: live:<spool name>`` (no local paths) and carries the
+collection's coverage: ``uncovered_s`` counts the window's seconds when no
+collection was connected, and ``window_covered`` allows a few minutes of reconnects.
 ``WOOF_WIS2_LIVE=<spool>`` makes ``--earth2-obs wis2`` (and its merges) read the
 live spool the same way instead of the archive.
 
@@ -65,6 +66,7 @@ import time
 import urllib.parse
 import urllib.request
 from collections import Counter, OrderedDict
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,6 +89,10 @@ FETCH_TRIES = 3
 FETCH_TIMEOUT_S = 60.0
 RECEIPT_EVERY_S = 60.0
 EVICT_EVERY = 1000  # puts between age checks (a byte overflow is checked on every put)
+EVICT_TO = 0.9  # a byte overflow evicts down to this share of the bound (one sort per batch)
+MAX_OBJECT_BYTES = 2**30  # a larger download is refused
+FUTURE_SKEW = dt.timedelta(minutes=10)  # a pubtime further ahead of the clock is malformed
+COVER_GAP_S = 300.0  # uncovered seconds a window may hold and still count as covered
 # The objects woof's readers never read (the land target's radar volumes and river gauges: ~3 GB a window).
 SKIPPED_PARTS = ("radar", "hydrometric")
 
@@ -140,6 +146,8 @@ def parse_notice(topic: str, payload: bytes) -> Notice | None:
         return None
     if pubtime is None or link is None or not link.get("href") or not message.get("id"):
         return None
+    if pubtime > dt.datetime.now(dt.timezone.utc) + FUTURE_SKEW:  # a skewed clock would age out the spool
+        return None
     content = None
     embedded = props.get("content") or {}
     if isinstance(embedded, dict) and embedded.get("value") is not None:
@@ -165,7 +173,7 @@ def archive_key(notice: Notice, any_cache: bool = False) -> str | None:
     """
     if notice.href.startswith(ARCHIVE_CACHE):
         return urllib.parse.unquote(urllib.parse.urlsplit(notice.href).path.lstrip("/"))
-    if not any_cache:
+    if not any_cache or urllib.parse.urlsplit(notice.href).scheme != "https":
         return None
     parts = notice.topic.split("/")
     name = urllib.parse.unquote(urllib.parse.urlsplit(notice.href).path.rsplit("/", 1)[-1])
@@ -238,8 +246,9 @@ class Spool:
     stored object (key, data_id, arrived, size, file). The last line for a key wins.
     """
 
-    def __init__(self, directory, max_bytes: int = SPOOL_MAX_BYTES, keep_hours: float = KEEP_HOURS):
+    def __init__(self, directory, max_bytes: int = SPOOL_MAX_BYTES, keep_hours: float = KEEP_HOURS, wall=None):
         self.dir = Path(directory)
+        self.wall = wall or (lambda: dt.datetime.now(dt.timezone.utc))  # ages count from the clock, not pubtimes
         self.max_bytes = int(max_bytes)
         self.keep = dt.timedelta(hours=float(keep_hours))
         self.lock = threading.Lock()
@@ -250,12 +259,15 @@ class Spool:
             for line in index.read_text(encoding="utf-8").splitlines():
                 try:
                     entry = json.loads(line)
-                except ValueError:  # a line cut short by a kill
+                    found = (self.dir / entry["file"]).is_file()
+                    key = entry["key"]
+                    int(entry["size"]), str(entry["arrived"])
+                except (ValueError, KeyError, TypeError):  # a line cut short by a kill, or not ours
                     continue
-                if (self.dir / entry["file"]).is_file():
-                    self.entries[entry["key"]] = entry
+                if found:
+                    self.entries[key] = entry
                 else:
-                    self.entries.pop(entry["key"], None)
+                    self.entries.pop(key, None)
         self.bytes = sum(int(e["size"]) for e in self.entries.values())
         self.puts = 0
 
@@ -269,6 +281,10 @@ class Spool:
                  "file": self._file(key)}
         path = self.dir / entry["file"]
         with self.lock:
+            held = self.entries.get(key)
+            if held is not None and held["arrived"] > entry["arrived"]:  # a newer copy got here first
+                counts["stale_update"] += 1
+                return
             path.parent.mkdir(parents=True, exist_ok=True)
             part = path.with_suffix(".part")
             part.write_bytes(body)
@@ -280,15 +296,16 @@ class Spool:
                 index.write(json.dumps(entry) + "\n")
             self.puts += 1
             if self.bytes > self.max_bytes or self.puts % EVICT_EVERY == 0:
-                self._evict(counts, now=arrived)
+                self._evict(counts, now=self.wall())
 
     def _evict(self, counts: Counter, now: dt.datetime) -> None:
         oldest = sorted(self.entries.values(), key=lambda e: e["arrived"])
         cut = _stamp(now - self.keep)
         evicted = False
+        target = self.max_bytes * EVICT_TO if self.bytes > self.max_bytes else self.max_bytes
         for entry in oldest:
             too_old = entry["arrived"] < cut
-            if not too_old and self.bytes <= self.max_bytes:
+            if not too_old and self.bytes <= target:
                 break
             (self.dir / entry["file"]).unlink(missing_ok=True)
             del self.entries[entry["key"]]
@@ -324,11 +341,16 @@ class Spool:
 
 
 # ----------------------------------------------------------------------------- the feed
-def http_get(url: str, timeout: float = FETCH_TIMEOUT_S) -> bytes:
-    """One object from a Global Cache (generic User-Agent)."""
+def http_get(url: str, timeout: float = FETCH_TIMEOUT_S, limit: int = MAX_OBJECT_BYTES) -> bytes:
+    """One object from a Global Cache over https (generic User-Agent, at most ``limit`` bytes)."""
+    if urllib.parse.urlsplit(url).scheme != "https":
+        raise LiveError(f"not an https link: {url}")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - https cache links
-        return response.read()
+    with urllib.request.urlopen(request, timeout=timeout) as response:  # noqa: S310 - https only, checked above
+        body = response.read(limit + 1)
+    if len(body) > limit:
+        raise LiveError(f"{url} is larger than {limit} bytes")
+    return body
 
 
 class Feed:
@@ -381,6 +403,7 @@ class Feed:
         try:
             self.queue.put_nowait((notice, key, verdict))
         except queue.Full:
+            self.dedupe.forget(notice, key)  # a redelivery or another cache's copy may still be taken
             self.count("dropped_queue_full")
 
     def _work(self) -> None:
@@ -431,8 +454,18 @@ class Feed:
     def close(self, timeout: float = 600.0) -> None:
         """Finish the queue and stop the workers."""
         self.drain(timeout)
-        for _ in self.workers:
-            self.queue.put(None)
+        while True:  # what a timed-out drain left behind is dropped, so the stop signals fit
+            try:
+                self.queue.get_nowait()
+            except queue.Empty:
+                break
+            self.queue.task_done()
+            self.count("dropped_at_close")
+        for _ in self.workers:  # each waits only for a worker to finish the object in hand
+            try:
+                self.queue.put(None, timeout=FETCH_TIMEOUT_S * FETCH_TRIES)
+            except queue.Full:
+                break
         for worker in self.workers:
             worker.join(timeout=5)
 
@@ -477,12 +510,13 @@ class Connection:
         if getattr(reason, "is_failure", False) or (isinstance(reason, int) and reason != 0):
             self.feed.count("connect_refused")
             return
-        self.connected, self.failures = True, 0
+        self.connected = True  # failures reset on the first message: a broker that drops at once is left
         self.spells.append({"broker": self.brokers[self.broker], "from": _stamp(self.wall()), "to": None})
         for topic in self.topics:
             client.subscribe(topic, qos=1)
 
     def _on_message(self, client, userdata, message):
+        self.failures = 0
         self.feed.on_message(message.topic, message.payload)
 
     def _on_disconnect(self, client, userdata, flags=None, reason=None, properties=None):
@@ -509,7 +543,7 @@ class Connection:
                 try:
                     client.connect(self.brokers[self.broker], self.port, keepalive=60, clean_start=True)
                 except Exception:  # noqa: BLE001 - refused, unreachable or TLS: back off, maybe move on
-                    client = self._failed()
+                    client = self._failed(stop)
                     continue
             try:
                 rc = client.loop(timeout=1.0)
@@ -523,7 +557,7 @@ class Connection:
                     client.disconnect()
                 except Exception:  # noqa: BLE001
                     pass
-                client = self._failed()
+                client = self._failed(stop)
         if client is not None:
             try:
                 client.disconnect()
@@ -531,35 +565,68 @@ class Connection:
                 pass
             self._on_disconnect(client, None, reason="done")
 
-    def _failed(self):
+    def _failed(self, stop=None):
         self.failures += 1
         self.feed.count("reconnects")
         if self.failures >= FAILURES_PER_BROKER and len(self.brokers) > 1:
             self.broker = (self.broker + 1) % len(self.brokers)
             self.failures = 1
             self.feed.count("broker_moves")
-        self.sleep(self._backoff())
+        wait = self._backoff()
+        if stop is not None:
+            wait = min(wait, max(0.0, stop - self.clock()))
+        if wait > 0:
+            self.sleep(wait)
         return None
 
 
 # ----------------------------------------------------------------------------- the archive targets
-def _local_config(store_dir: Path):
-    """planetary-datasets' configuration for a local store at ``store_dir`` (no S3, no credentials).
+LOCAL_ENV = ("ICECHUNK_LOCAL_PATH", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE", "ICECHUNK_PREFIX")
 
-    ``ICECHUNK_LOCAL_PATH`` is also set in this process, so a target that reads the
-    process-wide configuration writes locally too, never to the archive.
-    """
+
+def _pd_config():
     try:
         from planetary_datasets import config as pd_config
     except ImportError:
         raise LiveError("the WIS2 live feed decodes with the archive's own targets: install planetary-datasets "
                         "(pip install git+https://github.com/jacobbieker/planetary-datasets) and eccodes") from None
-    os.environ["ICECHUNK_LOCAL_PATH"] = str(store_dir)
-    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_PROFILE", "ICECHUNK_PREFIX"):
-        os.environ.pop(name, None)
+    return pd_config
+
+
+def _clear_config_cache(pd_config) -> None:
     cache_clear = getattr(getattr(pd_config, "get_config", None), "cache_clear", None)
     if cache_clear is not None:
         cache_clear()
+
+
+@contextmanager
+def _local_env(store_dir: Path):
+    """The process seen as local-only while the targets run, then restored.
+
+    ``ICECHUNK_LOCAL_PATH`` is set and the S3 credentials hidden, so a target that
+    reads the process-wide configuration writes locally too, never to the archive;
+    the caller's environment (an archive read later in the same run) comes back after.
+    """
+    pd_config = _pd_config()
+    saved = {name: os.environ.get(name) for name in LOCAL_ENV}
+    os.environ["ICECHUNK_LOCAL_PATH"] = str(store_dir)
+    for name in LOCAL_ENV[1:]:
+        os.environ.pop(name, None)
+    _clear_config_cache(pd_config)
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        _clear_config_cache(pd_config)
+
+
+def _local_config(store_dir: Path):
+    """planetary-datasets' configuration for a local store at ``store_dir`` (inside :func:`_local_env`)."""
+    pd_config = _pd_config()
     config = pd_config.Config(icechunk_local_path=Path(store_dir), scratch_dir=Path(store_dir) / "scratch")
     if not config.use_local_store:
         raise LiveError("planetary-datasets did not take the local store")
@@ -585,11 +652,17 @@ class ArchiveTargets:
         _, radar, hydrometric = self._modules()
         return bool(radar.wants(key, size) or radar.wants_gamic(key, size) or hydrometric.wants(key, size))
 
-    def wants(self, key: str, size: int = 0) -> bool:
-        """Whether some archive target reads the object (and woof reads what it makes)."""
+    def ready(self) -> "ArchiveTargets":
+        """Build the selectors (slow: eccodes and the targets import) before a broker connection waits on them."""
         if self._selectors is None:
             targets, _, _ = self._modules()
-            self._selectors = targets.build_targets(_local_config(self.store_dir / "selectors"), self.names)
+            with _local_env(self.store_dir / "selectors"):
+                self._selectors = targets.build_targets(_local_config(self.store_dir / "selectors"), self.names)
+        return self
+
+    def wants(self, key: str, size: int = 0) -> bool:
+        """Whether some archive target reads the object (and woof reads what it makes)."""
+        self.ready()
         return not self.skipped(key, size) and any(t.wants(key, size) for t in self._selectors)
 
     def ingest(self, objects, start: dt.datetime, end: dt.datetime, partition: str) -> dict:
@@ -598,16 +671,17 @@ class ArchiveTargets:
         if self.store_dir.exists():
             shutil.rmtree(self.store_dir)
         self.store_dir.mkdir(parents=True)
-        built = targets.build_targets(_local_config(self.store_dir), self.names)
-        for target in built:
-            target.prepare(partition)
-        route = targets.Router(built)
-        fed = 0
-        for key, size, body, arrived in objects:
-            if not self.skipped(key, size) and any(t.wants(key, size) for t in built):
-                route(key, size, body, arrived)
-                fed += 1
-        summaries = targets.run_targets(built, start, end, partition)
+        with _local_env(self.store_dir):
+            built = targets.build_targets(_local_config(self.store_dir), self.names)
+            for target in built:
+                target.prepare(partition)
+            route = targets.Router(built)
+            fed = 0
+            for key, size, body, arrived in objects:
+                if not self.skipped(key, size) and any(t.wants(key, size) for t in built):
+                    route(key, size, body, arrived)
+                    fed += 1
+            summaries = targets.run_targets(built, start, end, partition)
         return {"objects_fed": fed, "targets": summaries}
 
     def open(self):
@@ -615,7 +689,8 @@ class ArchiveTargets:
         import icechunk
         import zarr
         from planetary_datasets.providers.observations import wis2_targets as targets
-        config = _local_config(self.store_dir)
+        with _local_env(self.store_dir):
+            config = _local_config(self.store_dir)
         repo = icechunk.Repository.open(icechunk.local_filesystem_storage(str(config.local_store_path(
             targets.STORE_PREFIX))))
         session = repo.readonly_session("main")
@@ -649,8 +724,8 @@ def collect(spool_dir, *, minutes: float | None, brokers=BROKERS, topics=TOPICS,
     """
     spool_dir = Path(spool_dir)
     spool = Spool(spool_dir, max_bytes=max_bytes, keep_hours=keep_hours)
-    if wants is None:
-        wants = ArchiveTargets(spool_dir / "store").wants
+    if wants is None:  # selectors under <spool>/collect, apart from the store an e2s build replaces
+        wants = ArchiveTargets(spool_dir / "collect").ready().wants
     feed = Feed(spool, wants, any_cache=any_cache, queue_max=queue_max, workers=workers, fetch=fetch, sleep=sleep)
     link = Connection(feed, brokers=brokers, topics=topics, client_factory=client_factory, clock=clock, sleep=sleep)
     previous = _read_receipt(spool_dir)
@@ -664,7 +739,7 @@ def collect(spool_dir, *, minutes: float | None, brokers=BROKERS, topics=TOPICS,
         session = {"client_id": link.client_id, "started": started, "ended": _stamp(dt.datetime.now(dt.timezone.utc)),
                    "brokers": link.brokers, "port": link.port, "topics": link.topics, "any_cache": any_cache,
                    "connected": link.spells, "counts": counts}
-        return {"schema": SCHEMA, "spool": str(spool_dir), "source": "WIS2 Global Broker notifications",
+        return {"schema": SCHEMA, "spool": spool_dir.resolve().name, "source": "WIS2 Global Broker notifications",
                 "archive_cache": ARCHIVE_CACHE, "objects": len(spool.entries), "bytes": spool.bytes,
                 "bounds": {"max_bytes": spool.max_bytes, "keep_hours": spool.keep.total_seconds() / 3600,
                            "queue_max": feed.queue.maxsize},
@@ -688,16 +763,32 @@ def collect(spool_dir, *, minutes: float | None, brokers=BROKERS, topics=TOPICS,
     return final
 
 
+def uncovered_seconds(sessions, start: dt.datetime, end: dt.datetime) -> float:
+    """Seconds of [start, end] when no collection was connected (from the receipt's connected spells)."""
+    spells = []
+    for session in sessions or ():
+        for spell in session.get("connected") or ():
+            lo, hi = _utc(spell.get("from")), _utc(spell.get("to") or session.get("ended"))
+            if lo is not None and hi is not None and hi > lo:
+                spells.append((max(lo, start), min(hi, end)))
+    covered, reach = 0.0, start
+    for lo, hi in sorted(s for s in spells if s[1] > s[0]):
+        if hi > reach:
+            covered += (hi - max(lo, reach)).total_seconds()
+            reach = hi
+    return round(max(0.0, (end - start).total_seconds() - covered), 3)
+
+
 def store_label(spool_dir) -> str:
     """The ``store`` a live build's receipt names."""
-    return f"live:{Path(spool_dir).resolve()}"
+    return f"live:{Path(spool_dir).resolve().name}"  # the name only: receipts carry no local paths
 
 
 def e2s(spool_dir, init, out_dir, *, streams=None, window_hours=None, box=None, decoder=None) -> dict:
     """:func:`woof.obs.wis2_e2s.build` over the spooled objects of the window around ``init``.
 
     The objects that arrived from the window's start (less the archive's look-back)
-    to its end go through the archive targets into ``<spool>/store``; the frames are
+    to its end go through the archive targets into ``<spool>/e2s-store``; the frames are
     built from it. The receipt names the live spool and its coverage.
     """
     import numpy as np
@@ -713,7 +804,7 @@ def e2s(spool_dir, init, out_dir, *, streams=None, window_hours=None, box=None, 
     start = (at + np.timedelta64(int(window_hours[0]), "h")).astype(object).replace(tzinfo=dt.timezone.utc)
     end = (at + np.timedelta64(int(window_hours[1]), "h")).astype(object).replace(tzinfo=dt.timezone.utc)
     spool = Spool(spool_dir, max_bytes=sys.maxsize, keep_hours=1e9)
-    decoder = decoder or ArchiveTargets(spool_dir / "store")
+    decoder = decoder or ArchiveTargets(spool_dir / "e2s-store")
     # Reports reach the cache after their time; the archive's windows are by arrival, so objects that
     # arrived up to the window's end plus a day are fed (the readers cut by observation time).
     fed_from, fed_to = start - dt.timedelta(hours=12), end + dt.timedelta(hours=24)
@@ -723,12 +814,14 @@ def e2s(spool_dir, init, out_dir, *, streams=None, window_hours=None, box=None, 
     receipt = wis2_e2s.build(init, out_dir, streams=streams, window_hours=window_hours, root=root,
                              snapshot=snapshot, box=box)
     first, latest = spool.coverage()
+    sessions = _read_receipt(spool_dir).get("sessions", [])
+    uncovered = uncovered_seconds(sessions, start, end)
     receipt["store"] = store_label(spool_dir)
-    receipt["live"] = {"schema": SCHEMA, "spool": str(spool_dir.resolve()),
+    receipt["live"] = {"schema": SCHEMA, "spool": store_label(spool_dir)[5:],
                        "coverage": {"first_arrival": first, "last_arrival": latest},
-                       "window_covered": bool(first and first <= _stamp(start)),
+                       "uncovered_s": uncovered, "window_covered": uncovered <= COVER_GAP_S,
                        "fed": {"from": _stamp(fed_from), "to": _stamp(fed_to), **ingest},
-                       "collection": {k: v for k, v in _read_receipt(spool_dir).items() if k == "sessions"}}
+                       "collection": {"sessions": sessions}}
     (Path(out_dir) / "wis2-e2s.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return receipt
 
