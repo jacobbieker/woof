@@ -58,6 +58,12 @@ member's geometry):
   barotropic potential is solved once (:func:`divergence_correction`, a sparse SPD solve on the host,
   deterministic) so the target's barotropic transport divergence matches the donors' remapped one
   (zero for a state at rest). Vorticity and the parameterisations' state are diagnosed afterwards.
+  The hexagonal C-grid's edges hold a third more freedom than the cells' vectors (a grid-scale mode),
+  which that projection drops at every move; the moving region's default, ``velocity_remap='psichi'``
+  (M2, :func:`psichi_velocity`), therefore also carries each level's relative vorticity at the vertices
+  (by the overlap of the members' vertex triangles, :func:`dual_map`) and divergence at the cells, and
+  corrects the projected edges by the least change (a streamfunction's curl plus a potential's gradient)
+  that meets both; ``'cell'`` keeps the projection alone. Either way the barotropic correction follows.
 
 * **Receipts** (:func:`conservation`): volume, heat (``sum rho0 cp T V``), salt and every tracer
   content, before and after, summed in a fixed order; the relative changes; tracer ranges (monotone);
