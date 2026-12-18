@@ -9643,6 +9643,8 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     experiment TOML fails exactly as it always has on the legacy path.
     Returns ``cfg`` unchanged on success.
     """
+    # an exact run keeps the host words of process-wide fast routes (woof.correct_mode.mark_exact_run)
+    _correct_mode.mark_exact_run(_correct_mode.resolution_of(cfg).mode)
     from woof.dfi_control import validate_dfi
     validate_dfi(cfg)
 

@@ -486,6 +486,21 @@ _F64_DEVICE = {
     "greater": "(double)a > (double)b", "greater_equal": "(double)a >= (double)b",
     "equal": "(double)a == (double)b", "not_equal": "(double)a != (double)b",
 }
+#: binary64 transcendentals on the GPU in fast mode only (user decision
+#: 2026-12-18): woof's binary64 libm (woof/backend/translate/vendor_libm64.cuh:
+#: exp, log, log10, sin, atan, pow correctly rounded; the rest Rust libm
+#: transcriptions), not NumPy's, so a last-bit word can differ from the host
+#: route's (tests/test_metal_facade_fast_transcendentals.py bounds it).
+#: Exact mode and strict numerics keep NumPy's words on the host (:func:`_f64_fast`).
+_F64_DEVICE_FAST = {
+    "exp": "exp((double)a)", "log": "log((double)a)", "log10": "log10((double)a)",
+    "log2": "log2((double)a)", "log1p": "log1p((double)a)", "expm1": "expm1((double)a)",
+    "sin": "sin((double)a)", "cos": "cos((double)a)", "tan": "tan((double)a)",
+    "arcsin": "asin((double)a)", "arccos": "acos((double)a)", "arctan": "atan((double)a)",
+    "sinh": "sinh((double)a)", "cosh": "cosh((double)a)", "tanh": "tanh((double)a)",
+    "arctan2": "atan2((double)a, (double)b)", "hypot": "hypot((double)a, (double)b)",
+    "power": "pow((double)a, (double)b)",
+}
 _F64_KERNELS: dict = {}
 _F64_FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
 
@@ -496,6 +511,21 @@ def _f64_on_device() -> bool:
     import os
     from woof.backend import active
     return active() == "mlx" and os.environ.get("WOOF_METAL_F64_HOST") != "1"
+
+
+def _f64_fast() -> bool:
+    """The fast-mode GPU routes whose words can differ from NumPy's host
+    words (user decision 2026-12-18) are on: binary64 runs on the GPU
+    (:func:`_f64_on_device`), the process is not in strict numerics
+    (``GPUWM_WRF_EXACT=1``, ``GPUWM_NUMERICS=strict``,
+    ``WOOF_HEX_NUMERICS=strict``: woof.determinism's forcing variables) and no
+    run in it named ``physics.mode = 'exact'`` (``WOOF_PHYSICS_EXACT=1``,
+    woof.correct_mode.mark_exact_run); those keep NumPy's words.  Read per
+    call, so a test may switch it."""
+    import os
+    from woof.correct_mode import exact_run
+    from woof.determinism import _forced_by
+    return _f64_on_device() and _forced_by(os.environ) is None and not exact_run()
 
 
 def _f64_astype(a, dtype):
@@ -522,6 +552,8 @@ def _f64_device(np_name, args, result_dtype):
     facade float arrays and float (or exactly representable int) scalars."""
     expr = _F64_DEVICE.get(np_name)
     rdt = np.dtype(result_dtype)
+    if expr is None and rdt == np.float64 and np_name in _F64_DEVICE_FAST and _f64_fast():
+        expr = _F64_DEVICE_FAST[np_name]
     if expr is None or rdt not in (np.dtype(np.float64), np.dtype(np.bool_)) or not _f64_on_device():
         return None
     operands = []
