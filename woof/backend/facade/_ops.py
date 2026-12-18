@@ -252,6 +252,9 @@ def astype(a: ndarray, dtype) -> ndarray:
     dtype = np.dtype(dtype)
     if on_host(a.dtype) or on_host(dtype):
         device = _f64_astype(a, dtype)
+        if device is None:
+            from woof.backend.facade import _f64words
+            device = _f64words.astype(a, dtype)
         if device is not None:
             return device
         return from_host(a.get().astype(dtype))
@@ -429,6 +432,9 @@ def _apply(np_name, mx_name, *args, out=None, dtype=None, result_dtype=None):
             return out
         return result
     device = _f64_device(np_name, args, result_dtype) if involves_f64 and dtype is None else None
+    if device is None and involves_f64 and dtype is None:
+        from woof.backend.facade import _f64words
+        device = _f64words.elementwise(np_name, args, result_dtype)
     if device is not None:
         result = device
     elif involves_f64 or mx_name is None or not hasattr(mx, mx_name):
@@ -667,6 +673,10 @@ class _BinaryUfunc:
                 operand_values(b, a.dtype))
             copyto(a, _wrap(new, a.dtype, fresh=True))
             return None
+        if self.__name__ == "add" and b is not None and a.dtype == np.float64:
+            from woof.backend.facade._indexglue import add_at_f64
+            if add_at_f64(a, items, b):
+                return None
         host = _host(a).copy()
         key = tuple(_host(k) if isinstance(k, ndarray) else k for k in items)
         key = key if isinstance(indices, tuple) else key[0]
@@ -684,10 +694,19 @@ UFUNCS.update({n: _predicate(n) for n in _PREDICATE})
 
 def where_(cond, x=None, y=None):
     if x is None and y is None:
+        from woof.backend.facade._indexglue import nonzero
+        device = nonzero(cond)
+        if device is not None:
+            return device
         return tuple(from_host(i) for i in np.nonzero(_host(cond)))
     result_dtype = np.result_type(_dtype_hint(x), _dtype_hint(y))
     mx = _mx()
     if on_host(result_dtype):
+        if result_dtype == np.float64:
+            from woof.backend.facade import _f64words
+            device = _f64words.where(cond, x, y)
+            if device is not None:
+                return device
         return from_host(np.where(_host(cond), _host(x), _host(y)))
     c = operand_values(cond, np.bool_)
     xv = operand_values(x, result_dtype)
@@ -749,6 +768,13 @@ def _reduce(np_name, mx_name, a, axis=None, dtype=None, out=None, keepdims=False
         if keepdims:
             r = r.reshape((1,) * a.ndim)
     elif on_host(a.dtype) or (dtype is not None and on_host(np.dtype(dtype))) or mx_name is None:
+        from woof.backend.facade import _f64words
+        r = _f64words.reduce(np_name, a, axis, dtype, keepdims)
+        if r is not None:
+            if out is not None:
+                copyto(out, r)
+                return out
+            return r
         host = getattr(np, np_name)(a.get(), axis=axis, keepdims=keepdims,
                                     **({"dtype": dtype} if dtype is not None else {}))
         r = from_host(np.asarray(host))
@@ -795,11 +821,15 @@ def count_nonzero(a, axis=None):
 
 
 def argmax(a, axis=None):
-    return from_host(np.asarray(np.argmax(_host(a), axis=axis)))
+    from woof.backend.facade import _f64words
+    r = _f64words.arg_extreme(a, axis, True)
+    return r if r is not None else from_host(np.asarray(np.argmax(_host(a), axis=axis)))
 
 
 def argmin(a, axis=None):
-    return from_host(np.asarray(np.argmin(_host(a), axis=axis)))
+    from woof.backend.facade import _f64words
+    r = _f64words.arg_extreme(a, axis, False)
+    return r if r is not None else from_host(np.asarray(np.argmin(_host(a), axis=axis)))
 
 
 def concatenate(arrays, axis=0, out=None, dtype=None):
@@ -920,6 +950,18 @@ ndarray.__hash__ = None
 ndarray.__matmul__ = lambda self, other: from_host(np.matmul(self.get(), _host(other)))
 ndarray.__rmatmul__ = lambda self, other: from_host(np.matmul(_host(other), self.get()))
 
+def _cumsum(a, axis=None, dtype=None):
+    from woof.backend.facade._indexglue import cumsum
+    r = cumsum(a, axis, dtype)
+    return r if r is not None else from_host(np.cumsum(_host(a), axis=axis, dtype=dtype))
+
+
+def _take(a, indices, axis=None, mode="raise"):
+    from woof.backend.facade._indexglue import take
+    r = take(a, indices, axis, mode)
+    return r if r is not None else from_host(np.take(_host(a), _host(indices), axis=axis, mode=mode))
+
+
 def _scan_out(r, out):
     if out is None:
         return r
@@ -948,9 +990,8 @@ METHODS.update({
     "nonzero": lambda a: where_(a),
     "round": lambda a, decimals=0: UFUNCS["round"](a) if decimals == 0 else
     from_host(np.round(a.get(), decimals)),
-    "cumsum": lambda a, axis=None, dtype=None, out=None: _scan_out(
-        from_host(np.cumsum(a.get(), axis=axis, dtype=dtype)), out),
+    "cumsum": lambda a, axis=None, dtype=None, out=None: _scan_out(_cumsum(a, axis, dtype), out),
     "dot": lambda a, b: from_host(np.dot(a.get(), _host(b))),
     "take": lambda a, indices, axis=None, out=None, mode="raise": _scan_out(
-        from_host(np.take(a.get(), _host(indices), axis=axis, mode=mode)), out),
+        _take(a, indices, axis, mode), out),
 })
