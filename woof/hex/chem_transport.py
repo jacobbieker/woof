@@ -251,8 +251,10 @@ class ChemistryTransport:
             I(len(self.species)), I(self.nlev), I(self.ncells), I(self.solved), F(dt),
             rho, z, kh, self.vd, self.vs, flux, atmosphere.state.scalars[self.offset:],
             self.upper, self.rhs, self.pending_dry, self.pending_settled, self.pending_emitted, self.invalid))
-        if int(self.invalid.get()[0]):
-            raise FloatingPointError("chemistry column has invalid geometry, input or solution")
+        # read now, or (a deferring health ledger active) at its drain
+        from woof.core.health_ledger import read_status
+        if read_status(self.invalid, site="chem-transport", describe=_invalid_column):
+            _invalid_column(1)
 
     def commit(self):
         self.dry, self.pending_dry = self.pending_dry, self.dry
@@ -572,3 +574,7 @@ def admit_arguments(args):
                          f"--physics-backend {backend} would replace it")
     if (backend not in (None, "wsm6_column", row) and not str(backend).startswith("chemistry_")) or (suite and suite != arwen_suite()) or getattr(args, "physics", None):
         raise ValueError("chemistry currently couples to the active default WSM6/YSU column backend; another physics selection needs its own coefficient and scalar-update contract and cannot be silently replaced")
+
+
+def _invalid_column(flags):
+    raise FloatingPointError("chemistry column has invalid geometry, input or solution")
