@@ -7,6 +7,40 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Carries upstream WOOF 1.2.7 (1.2.5, 1.2.6 and 1.2.7 merged on 1.2.4; recast-woof-data
+  1.2.7; engines unchanged: gpuwm 3.0.14, gpuwm-hex 0.7.6). Only WOOF-RDA changes
+  upstream, apart from CuPy held below 14.3 and hex reading a moved work folder.
+  (1.2.7) WOOF-RDA gradients repeat bit for bit by default, with no switch (upstream's
+  fixed-order scatter-adds, `det_scatter.py`; user decision 2026-12-17, the one exception
+  to the fork's opt-in determinism). The fork's #1318 ordered variants give way to it, and
+  `WOOF_DETERMINISTIC=1` no longer changes WOOF-RDA. Also from 1.2.7: the global driver's
+  default budget is 60 GiB a rank; a difference check that judges nothing fails; `4dvar`
+  reads build-obs's training stations and radar window folder (a recipe naming its surface
+  source still reads only that file); `--gpu` counts the visible cards. DEFAULT
+  RESULT CHANGE for every WOOF-RDA `4dvar` and `fast` analysis, fork recipes
+  included, taken as upstream ships it (user decision 2026-12-17):
+  - corrected gradients;
+  - momentum mixing differentiated in the reverse;
+  - gradient-spike limiting;
+  - the rain-number floor and ice-number split, and trace-rain drop numbers
+    in the analysis;
+  - the global driver's transport limiter differentiated;
+  - `WOOF_RDA_RELEASE_LOCAL_MEMORY=1`;
+  - observation times off a model step refused;
+  - (1.2.6) the limiter's bounds held in the reverse (`WOOF_RDA_HOLD_FCT_BOUNDS=0`
+    restores 1.2.5's behaviour);
+  - (1.2.6) the global driver rejects a trial step that breaks the model.
+
+  Fork deltas kept on top:
+  - `WOOF_DETERMINISTIC=1` ordered 1.2.5's new scatter-adds until 1.2.7's fixed order.
+  - 1.2.5's `vram_need` budget replaces the fork's (#1311), including for a
+    direct `--phase da`.
+  - A recipe that names its surface source, or MTG LI lightning, reads one
+    file; others read every file, as 1.2.5 does.
+  - The spherical locator is used in 1.2.5's lightning loop.
+  - The fork's SoA table cache (#1299) gives way to 1.2.5's content-keyed one.
+
+  The forecasts are unchanged.
 - Coupled hex sea ice (X3 step B, `--mpas-ocean-sea-ice mpas-seaice`): the atmosphere takes the ice's own surface
   over the ice. Where MPAS counts a coupled cell as iced and the ice's last export holds ice, the sea-ice slot sets
   the ice part's `hfx`, `lh`, `qfx` to `-Faii_sen`, `-Faii_lat`, `-Faii_evap`, its skin temperature to `Si_t` and
