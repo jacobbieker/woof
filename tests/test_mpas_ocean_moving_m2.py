@@ -14,9 +14,10 @@ THE BREAKAGES THESE PREVENT
 3. A family whose members share one ocean init (a move needs each member's own, culled from its mesh), or
    whose members' depths come from different tilings (each member's init names the case's reference grid).
 4. A moving region that loses or misplaces the feature it follows (G-M4): a warm-core eddy drifting west
-   for 60 days (CUDA; 10 days elsewhere), the fine cap moved after it, against the same eddy on a uniform
-   mesh at the cap's spacing: centre within half a fine cell, kinetic and surface potential energy within
-   10%, G-M1 at every move.
+   for 60 days (CUDA; 10 days elsewhere), the fine cap moved after it: centre within half a fine cell and
+   surface potential energy within 10% of the same eddy on a uniform mesh at the cap's spacing; kinetic
+   energy, averaged over an inertial period, no more than ``G_M4_KE_LIMIT`` below the same family's first
+   member run without moves (one-sided, user decision 2026-12-18); G-M1 at every move.
 """
 from __future__ import annotations
 
@@ -266,19 +267,38 @@ def test_the_coupled_ocean_is_carried_across_a_move(meshes):
     assert summary["moves"] == 1 and summary["relative_change_worst"]["volume_m3"] <= 1e-14
 
 
+#: G-M4's one-sided kinetic-energy limit: the moving run's inertial-mean eddy KE may fall no more than this
+#: fraction below the no-move control's (user decision 2026-12-18: the control isolates the moves)
+G_M4_KE_LIMIT = 0.10
+
+
+def _inertial_steps(lat_deg: float, dt_s: float = 1800.0) -> int:
+    """Time steps in one inertial period ``2 pi / f`` at ``lat_deg`` (35.0 h at 20N)."""
+    import math
+    f = 2.0 * 7.292115e-5 * math.sin(math.radians(lat_deg))
+    return int(round(2.0 * math.pi / f / dt_s))
+
+
 @requires_gpu
 @pytest.mark.slow
 def test_g_m4_a_translating_eddy_followed_by_the_fine_region(meshes, record_property):
     """A 4 K warm anomaly (300 km, 600 m) at 20N adjusts into a warm-core eddy that drifts west.  The moving
     run (a 60 km cap of 800 km in a 240 km mesh, the moving region's master) checks the eddy's centre daily
-    and moves the cap onto it once it has drifted 1 degree; the reference runs on a uniform 60 km mesh.
-    Daily: the centres within half a fine cell (30 km); the region's resolved kinetic energy and the surface
-    APE within 10% of the reference's; G-M1 at every move."""
+    and moves the cap onto it once it has drifted 1 degree.  Two others run alongside: the same first member
+    never moved (the control) and a uniform 60 km mesh (the reference).
+
+    Gates (user decision 2026-12-18): daily, the eddy's centre within half a fine cell (30 km) of the
+    reference's and its surface APE within 10% of the reference's; the eddy's kinetic energy, averaged over
+    the trailing inertial period (35 h at 20N, so the inertial oscillation does not alias into daily
+    samples), no more than :data:`G_M4_KE_LIMIT` below the control's (one-sided, as G-M2's: the gate judges
+    the moves, not the variable-resolution mesh, whose own eddy is up to 19% above the uniform one's);
+    G-M1 at every move.  The KE against the reference is reported."""
     from woof import backend
     from woof.verify import mpas_ocean_moving as om
     days = 60 if backend.active() == "cuda" else 10
     mesh = {"background_km": 240.0, "fine_km": 60.0, "radius_km": 800.0, "transition_km": 1200.0}
     eddy, radius_km, steps_per_day = (20.0, -40.0), 600.0, 48
+    window = _inertial_steps(eddy[0])
     out = meshes / "g_m4"
     reference_master = om.idealised_master("flat")
     master = om.idealised_master("flat", reference_grid=om.uniform_mesh(meshes / "reference", 120.0))
@@ -293,22 +313,39 @@ def test_g_m4_a_translating_eddy_followed_by_the_fine_region(meshes, record_prop
     centres = [eddy]
     inits = om.family(out, centres, master=master, analysis=analysis, start=START, tag="gm4", **mesh)
     run = om.MovingOcean(cfg, inits, master=master)
-    track_ref, track_run = eddy, eddy
+    control = om.MovingOcean(cfg, inits[:1], master=master)
+    names = ("ref", "control", "run")
+    runs = dict(zip(names, (ref, control, run)))
+    track = dict.fromkeys(names, eddy)
+    series = {n: {"total": [], "resolved": []} for n in names}
+
+    def observe(name):
+        def sample(r):
+            snap = om.snapshot(r)
+            region = om.region_edges(snap, track[name], radius_km)
+            series[name]["total"].append(om.kinetic_energy_parts(snap, region)["total"])
+            series[name]["resolved"].append(om.kinetic_energy_parts(om.resolved(r, snap), region)["total"])
+        return sample
+
     report = []
     for day in range(1, days + 1):
-        ref.advance(steps_per_day)
-        run.advance(steps_per_day)
-        s_ref, s_run = om.snapshot(ref), om.snapshot(run)
-        track_ref = om.eddy_centre(s_ref, track_ref, radius_km)
-        track_run = om.eddy_centre(s_run, track_run, radius_km)
-        ke_ref = om.kinetic_energy_parts(om.resolved(ref, s_ref), om.region_edges(s_ref, track_ref, radius_km))
-        ke_run = om.kinetic_energy_parts(om.resolved(run, s_run), om.region_edges(s_run, track_run, radius_km))
-        ape_ref = om.surface_ape(s_ref, track_ref, radius_km)
-        ape_run = om.surface_ape(s_run, track_run, radius_km)
-        row = {"day": day, "ref": track_ref, "run": track_run, "error_km": om.distance_km(track_ref, track_run),
-               "ke_ratio": ke_run["total"] / ke_ref["total"], "ape_ratio": ape_run / ape_ref, "member": run.member}
-        if om.distance_km(track_run, centres[run.member]) > 111.0:
-            centres.append(tuple(round(x, 3) for x in track_run))
+        for name in names:
+            runs[name].advance(steps_per_day, every=1, observe=observe(name))
+        snaps = {n: om.snapshot(runs[n]) for n in names}
+        for n in names:
+            track[n] = om.eddy_centre(snaps[n], track[n], radius_km)
+        ape = {n: om.surface_ape(snaps[n], track[n], radius_km) for n in names}
+        row = {"day": day, "ref": track["ref"], "run": track["run"], "control": track["control"],
+               "error_km": om.distance_km(track["ref"], track["run"]), "ape_ratio": ape["run"] / ape["ref"],
+               "member": run.member}
+        if len(series["run"]["total"]) >= window:
+            for kind in ("total", "resolved"):
+                mean = {n: float(np.mean(series[n][kind][-window:])) for n in names}
+                row[f"ke_{kind}_vs_control"] = mean["run"] / mean["control"]
+                row[f"ke_{kind}_vs_ref"] = mean["run"] / mean["ref"]
+                row[f"ke_{kind}_control_vs_ref"] = mean["control"] / mean["ref"]
+        if om.distance_km(track["run"], centres[run.member]) > 111.0:
+            centres.append(tuple(round(x, 3) for x in track["run"]))
             inits = om.family(out, centres, master=master, analysis=analysis, start=START, tag="gm4", **mesh)
             run.inits = inits
             receipt = run.move_to(len(centres) - 1)
@@ -316,12 +353,18 @@ def test_g_m4_a_translating_eddy_followed_by_the_fine_region(meshes, record_prop
             row["moved_to"] = centres[-1]
         report.append(row)
     record_property("g_m4", report)
-    drift = om.distance_km(eddy, track_ref)
-    worst = {k: max(abs(r[k] - (0 if k == "error_km" else 1)) for r in report)
-             for k in ("error_km", "ke_ratio", "ape_ratio")}
-    record_property("g_m4_worst", dict(worst, drift_km=drift, moves=len(run.receipts)))
+    gated = [r for r in report if "ke_total_vs_control" in r]
+    worst = {"error_km": max(r["error_km"] for r in report),
+             "ape_ratio": max(abs(r["ape_ratio"] - 1.0) for r in report),
+             "ke_total_vs_control_min": min(r["ke_total_vs_control"] for r in gated),
+             "ke_resolved_vs_control_min": min(r["ke_resolved_vs_control"] for r in gated),
+             "ke_total_vs_ref_range": [min(r["ke_total_vs_ref"] for r in gated),
+                                       max(r["ke_total_vs_ref"] for r in gated)],
+             "inertial_window_steps": window, "drift_km": om.distance_km(eddy, track["ref"]),
+             "moves": len(run.receipts), "velocity_remap": run.velocity_remap}
+    record_property("g_m4_worst", worst)
     assert worst["error_km"] < 0.5 * mesh["fine_km"], (worst, report[-1])
-    assert worst["ke_ratio"] <= 0.10, (worst, report[-1])
     assert worst["ape_ratio"] <= 0.10, (worst, report[-1])
+    assert worst["ke_total_vs_control_min"] >= 1.0 - G_M4_KE_LIMIT, (worst, report[-1])
     if days >= 60:
         assert len(run.receipts) >= 1, "the eddy never left the first member's centre: no move was tested"
