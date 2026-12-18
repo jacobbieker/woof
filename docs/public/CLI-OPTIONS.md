@@ -1749,7 +1749,7 @@ Takes no options of its own.
 | `--cadence HOURS` | forecast-hour cadence: gfs any positive whole-hour spacing whose requested leads are published (default 3); gdas any whole number of hours that divides --hours, on its hourly f000..f009 ladder (default 1; --hours 0 is a single lead, which a cadence has nothing to space); era5 any positive whole number of hours that divides --hours (default 6; the EDA product publishes 3-hourly, so it takes multiples of 3); hrrr is hourly. On a table route any whole number of hours at which the cycle's ladder publishes every lead of the window and the preparation takes the series, default the row's own -- a cadence off the publisher's ladder refuses and names the ladder |
 | `--companion-cache DIR` | for a route whose members share a companion (rrfs-ens): keep each companion object once under DIR/<cycle folder>/ and hard-link it into --out; the members of one cycle fetched with the same DIR move the companion once |
 | `--cycle YYYY-MM-DDTHH\|latest` | model cycle (UTC); 'latest' resolves the newest cycle this source can serve, from the initialization grid and publication lag its registry row or route declares -- probed against the mirrors where the source publishes objects to probe, and taken from the declared lag where it does not (a reanalysis published on a delay has a latest, and it is that delay). A source that declares neither is refused by name |
-| `--earth2-amv SOURCES` | Earth-2 analysis rows with a WIS2 --earth2-obs mode (opt-in): add the AMVs WIS2 lacks to satwnd from NOAA's open archives, a comma list of goes (GOES-R ABI derived motion winds) and himawari (AHI NESDIS winds); WIS2 keeps a satellite's product-hour it already holds |
+| `--earth2-amv SOURCES` | Earth-2 analysis rows with a WIS2 --earth2-obs mode (opt-in): add the AMVs WIS2 lacks to satwnd from NOAA's open archives, a comma list of goes (GOES-R ABI derived motion winds, from bkr/geo's point stores; goes-nodd reads NOAA's files instead) and himawari (AHI NESDIS winds); WIS2 keeps a satellite's product-hour it already holds |
 | `--earth2-batch-root` | shared generated-member batch folder |
 | `--earth2-batch-size` | members per admitted GPU sub-batch |
 | `--earth2-ic-source NAME` | Earth-2 sources: the analysis the model starts from (a runtime row of woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs); default the model row's own (IFS for the AIFS rows, else ERA5) |
@@ -2975,7 +2975,7 @@ Takes no options of its own.
 
 | option | what it does |
 |---|---|
-| `--amv-direct SOURCES` | opt-in: add the AMVs WIS2 lacks to satwnd from the producers' open archives, a comma list of goes (GOES-R ABI DMW, NOAA NODD) and himawari (AHI NESDIS NDMW, NOAA NODD); a satellite's product-hour WIS2 already holds is kept from WIS2 (woof.obs.e2s_amv_direct) |
+| `--amv-direct SOURCES` | opt-in: add the AMVs WIS2 lacks to satwnd from the producers' open archives, a comma list of goes (GOES-R ABI DMW, read in place from bkr/geo's point stores; goes-nodd reads NOAA's NODD files instead) and himawari (AHI NESDIS NDMW, NOAA NODD); a satellite's product-hour WIS2 already holds is kept from WIS2 (woof.obs.e2s_amv_direct) |
 | `--init` | analysis time, ISO 8601 UTC |
 | `--out` | directory for <stream>.parquet and wis2-e2s.json |
 | `--snapshot` | read this Icechunk snapshot id instead of main's head |
