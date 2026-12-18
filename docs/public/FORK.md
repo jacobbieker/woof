@@ -764,6 +764,23 @@ variable-resolution: Noah-MP's surface identity check from 3.6 ms to
 0.16 ms per step and the transport species-word check from 1.4 ms to
 0.18 ms, byte-identical; `WOOF_METAL_SPLIT_REDUCTIONS=0` restores the
 serial fold).
+The Metal facade's binary64 glue now runs on the GPU instead of on a host
+copy, with NumPy's words (a NaN only has to be a NaN): `where`, narrowing
+`astype` (to float32 with subnormals kept, bool and the integers),
+`abs`/`floor`/`ceil`/`trunc`/`rint`/`sign`, `maximum`/`minimum`/`fmax`/`fmin`,
+the predicates, `max`/`min`/`nanmax`/`nanmin`/`any`/`all` over any axes,
+`sum`/`mean` over the axes of a C-contiguous array, `argmax`/`argmin`,
+`nonzero` and boolean-mask indexing, `take`, binary64 `add.at`/`scatter_add`
+(NumPy's order for a repeated index), `cumsum`, `searchsorted`, stable
+`argsort` and integer `sort` (`woof/backend/facade/_f64words.py`,
+`_indexglue.py`). In the component tests that use them (hex stochastic
+physics, LETKF, MALI, MICM, nudging) the facade's host fallbacks drop from
+14,490 calls (890 ms) to 2,075 (145 ms). What stays on the host: the
+transcendentals and `matmul` (on the GPU they would change the words), a
+default-kind float `argsort`/`sort` (its ties are not defined), and a
+binary64 running sum over a few long lines (`cumsum`, an axis-0 `sum`),
+which the host's NumPy runs faster than one GPU thread per line.
+`WOOF_METAL_F64_HOST=1` keeps all binary64 glue on the host.
 `WOOF_METAL_GPU_TIMES` times each kernel. Its per-launch command
 buffers also hold the lazy MLX work the launch waited on, and their GPU
 intervals overlap, so a facade write (`woof_copy_4`) used to carry other
