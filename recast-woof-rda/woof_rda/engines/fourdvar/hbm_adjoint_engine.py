@@ -357,8 +357,172 @@ class _HbmSnap:
 _ArenaSnap = _HbmSnap
 
 
+_AS_STORED = [0]
+
+
+class tape_as_stored:
+    """Inside it, a step is taped as stored, every word copied (tape_dedup_on and tape_recompute_on are False): a
+    measuring run inside it sizes the tape a step keeps without its words taped once and its outputs recomputed."""
+
+    def __enter__(self) -> "tape_as_stored":
+        _AS_STORED[0] += 1
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        _AS_STORED[0] -= 1
+
+
+def tape_dedup_on() -> bool:
+    """Snapshots of words the tape already holds are taken once (exact: the tape keeps the same words). On unless
+    WOOF_RDA_TAPE_DEDUP or WOOF_RDA_DYN_EXACT is 0, or inside tape_as_stored. Read at each use."""
+    if _AS_STORED[0]:
+        return False
+    for name in ("WOOF_RDA_DYN_EXACT", "WOOF_RDA_TAPE_DEDUP"):
+        if str(os.environ.get(name, "1")).strip().lower() in ("0", "false", "no", "off", ""):
+            return False
+    return True
+
+
+def zero_snapshot(tok: _BufToken) -> _HbmSnap:
+    """The snapshot of a float32 buffer the step has just set to zero everywhere: no copy; the reverse gets zeros."""
+    return _HbmSnap(None, tok.shape, tok, True, mode="zero", orig_dtype=tok.dtype)
+
+
+def _slice_key(tok: _BufToken) -> tuple:
+    return (tok.elem_off, tok.shape, tok.strides, str(tok.dtype))
+
+
+def tape_recompute_on() -> bool:
+    """Outputs of the launches a step's reverse can run again are kept as their recipe, not copied (exact: the same
+    kernel on the same words gives the same words). On unless WOOF_RDA_TAPE_RECOMPUTE or WOOF_RDA_DYN_EXACT is 0."""
+    return tape_dedup_on() and str(os.environ.get("WOOF_RDA_TAPE_RECOMPUTE", "1")).strip().lower() not in (
+        "0", "false", "no", "off", "")
+
+
+class _Recompute:
+    """A forward launch the reverse runs again to have its outputs' words back: its kernel and launch shape, and its
+    arguments with each array argument a snapshot of the words it read (fresh: the outputs, made at the run, an output
+    written in place starting from a copy of its input words). Run once; its outputs are kept while a snapshot of
+    them is."""
+
+    __slots__ = ("fn", "grid", "block", "kwargs", "args", "fresh", "done")
+
+    def __init__(self, fn: Any, grid: Any, block: Any, kwargs: dict, args: list, fresh: dict) -> None:
+        self.fn, self.grid, self.block, self.kwargs, self.args, self.fresh = fn, grid, block, kwargs, args, fresh
+        self.done: dict | None = None
+
+    def outputs(self, eng: "HbmFirstCompiledAdjointEngine") -> dict:
+        if self.done is None:
+            call: list = []
+            for j, a in enumerate(self.args):
+                f = self.fresh.get(j)
+                if f is not None:
+                    shape, dtype, base = f
+                    call.append(cp.empty(shape, dtype=dtype) if base is None else eng.snapshot_words(base).copy())
+                else:
+                    call.append(eng.snapshot_words(a))
+            self.fn(self.grid, self.block, tuple(call), **self.kwargs)
+            self.done = {j: call[j] for j in self.fresh}
+            self.args = self.fresh = None     # the inputs' snapshots go with the last reference to them
+        return self.done
+
+
+class _RecomputedSnap:
+    """The snapshot of a buffer's words that a _Recompute gives back (argument j of its launch)."""
+
+    __slots__ = ("rc", "j", "token", "shape")
+    mode = "recompute"
+    flat_root = True
+
+    def __init__(self, rc: _Recompute, j: int, token: _BufToken) -> None:
+        self.rc, self.j, self.token, self.shape = rc, j, token, token.shape
+
+    def words(self, eng: "HbmFirstCompiledAdjointEngine") -> cp.ndarray:
+        root = self.rc.outputs(eng)[self.j]
+        t = self.token
+        if t.elem_off == 0 and t.size == root.size and tuple(t.shape) == tuple(root.shape):
+            return root
+        return cp.ndarray(t.shape, dtype=t.dtype, memptr=root.data + t.elem_off * root.itemsize, strides=t.strides)
+
+
+class _SnapCache(dict):
+    """The snapshot cache (buffer -> snapshot of its current words), and which buffers hold the same words as each
+    other: a copy and its source while neither has been written since (record_copy_edge). Every write of a buffer pops
+    it here, and so ends its pairings."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.twins: dict[int, set[int]] = {}
+
+    def _untwin(self, bid: int) -> None:
+        for p in self.twins.pop(bid, ()):
+            ps = self.twins.get(p)
+            if ps is not None:
+                ps.discard(bid)
+                if not ps:
+                    del self.twins[p]
+
+    def pop(self, bid: Any, *default: Any) -> Any:
+        self._untwin(bid)
+        return super().pop(bid, *default)
+
+    def __delitem__(self, bid: Any) -> None:
+        self._untwin(bid)
+        super().__delitem__(bid)
+
+    def clear(self) -> None:
+        self.twins.clear()
+        super().clear()
+
+    def twin(self, a: int, b: int) -> None:
+        if a != b:
+            self.twins.setdefault(a, set()).add(b)
+            self.twins.setdefault(b, set()).add(a)
+
+
+class _SliceSnaps:
+    """Snapshots of several parts of one buffer at its current words (one per part), in place of the one part the
+    cache held. THE BREAKAGE THIS PREVENTS: the cache kept the first part of a buffer it was asked for; every other part
+    (one tracer of the scalars, say) was copied to the tape again each time an operation read it, though unchanged."""
+
+    __slots__ = ("by_key",)
+
+    def __init__(self, *snaps: _HbmSnap) -> None:
+        self.by_key = {_slice_key(sn.token): sn for sn in snaps}
+
+    def get(self, tok: _BufToken, mode: str) -> Any:
+        sn = self.by_key.get(_slice_key(tok))
+        if sn is None:
+            return None
+        m = getattr(sn, "mode", "f32")
+        return sn if (m == mode or (m == "f32" and mode in ("bf16", "u16_unit"))) else None
+
+
+class TapeWindowMismatch(RuntimeError):
+    """A re-run of a step for one tape window did not repeat the run its windows were planned on (other operations, or
+    other buffers in another order), so the cotangents handed between windows could reach the wrong buffers."""
+
+
+#: What a snapshot outside the recorded window is: the operation that asked for it is not kept.
+_TW_SKIPPED = object()
+
+
+class TapeWindowStop(Exception):
+    """Raised at the last operation of a window when the step need not run further: the operations after the window
+    are not taped in this run, and the next run starts again from the step's saved start."""
+
+
 class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
     """Use logical-buffer gathers with one HBM-resident reverse tape per step."""
+
+    #: (lo, hi) while a step is run for one tape window: operations lo <= i < hi are recorded, the others only run.
+    _tw: tuple[int, int] | None = None
+    #: A measuring run (tape windows): every snapshot is sized as it would be taken, and nothing is kept.
+    _tw_measure: bool = False
+    #: Largest pool use seen while a window was recorded and reversed.
+    _tw_peak: int = 0
+    #: Card bytes kept free beside a snapshot for the step's later scratch; None: STEP_SCRATCH_GIB_PER_100K_CELLS.
+    step_scratch_override_bytes: int | None = None
 
     checkpoint_window = staticmethod(_CheckpointWindow)
 
@@ -384,6 +548,8 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         if not hasattr(self, "max_vram_bytes"):
             self.max_vram_bytes = kwargs.get("max_vram_bytes", 12 * 1024**3)
         self._budget_check_counter = 0
+        edges = kwargs.get("n_edges_on_cell")
+        self._scratch_cells = int(edges.shape[0]) if edges is not None else 0   # sizes one step's scratch
         self.hbm_snap_cap_bytes: int = (
             int(self.max_vram_bytes * float(hbm_cache_frac))
             if (self.offload_intermediates and self.max_vram_bytes > 0)
@@ -410,6 +576,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         self._unpack_bytes: int = int(eff_unpack_gib * (1024 ** 3))
         self._unpack_buf: cp.ndarray | None = None
         self._unpack_off: int = 0
+        self._host_val_by_bid = _SnapCache()
         self.hbm_snap_hits: int = 0
         self.hbm_snap_bytes_total: int = 0
         self.host_snap_spills: int = 0
@@ -424,16 +591,240 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         self.live_step_peak_bytes: int = 0
         self._base_snap_cap_bytes: int = self.hbm_snap_cap_bytes
 
+    #: Card memory one reverse step's working arrays take above the last tape snapshot placed on the card, per 100,000
+    #: cells at 59 levels: at 125,667 cells the recomputed dynamics step took 2.1 GiB and the microphysics reverse,
+    #: which asks for 28 fields at once, 4.7 GiB (RTX 5090, 16 Dec 2026), rounded up.
+    STEP_SCRATCH_GIB_PER_100K_CELLS = 4.2
+    #: Placements between two readings of the card's memory outside CuPy's pool.
+    OUTSIDE_REFRESH = 16
+
+    def _outside_pool_bytes(self) -> int:
+        """Card memory in use outside CuPy's default pool: the CUDA context, compiled modules and the driver's
+        per-thread kernel stack (9.7 GiB on an RTX 5090 once the microphysics reverse has run). Never lowered."""
+        n = getattr(self, "_outside_tick", 0)
+        self._outside_tick = n + 1
+        if n % self.OUTSIDE_REFRESH == 0:
+            free, total = cp.cuda.runtime.memGetInfo()
+            outside = int(total) - int(free) - int(cp.get_default_memory_pool().total_bytes())
+            self._outside_bytes = max(getattr(self, "_outside_bytes", 0), outside)
+        return getattr(self, "_outside_bytes", 0)
+
+    def _step_scratch_bytes(self) -> int:
+        if self.step_scratch_override_bytes is not None:
+            return int(self.step_scratch_override_bytes)
+        n = int(getattr(self, "_scratch_cells", 0) or 0)
+        return int(self.STEP_SCRATCH_GIB_PER_100K_CELLS * (n / 1.0e5) * (1024 ** 3))
+
+    #: Per-thread stack the driver is set back to before a step's tape is recorded (CUDA's own default).
+    LOCAL_MEMORY_STACK_BYTES = 1024
+
+    def release_local_memory(self) -> int:
+        """Give back the local memory the driver keeps for the largest per-thread stack any kernel has asked for, and
+        let the tape budget use the room. Returns the bytes given back.
+
+        THE BREAKAGE THIS PREVENTS: the microphysics reverse keeps its columns in per-thread arrays, and the driver
+        reserves that much for every thread the card can hold and keeps it for the rest of the process: 9.7 GiB of a
+        32 GB card outside CuPy's pool. The dynamics tape recorded after it then had a few GiB left, and the rest of
+        it went to host memory and back each step (247,139 snapshots in one storm stage at 129,042 cells). The
+        driver grows the reservation again when the next such kernel starts (``make_room_for_local_memory``).
+        """
+        rt = cp.cuda.runtime
+        lim = getattr(rt, "cudaLimitStackSize", 0)
+        cur = int(rt.deviceGetLimit(lim))
+        if cur <= self.LOCAL_MEMORY_STACK_BYTES:
+            return 0
+        free0, _ = rt.memGetInfo()
+        rt.deviceSetLimit(lim, self.LOCAL_MEMORY_STACK_BYTES)
+        free1, total = rt.memGetInfo()
+        given = max(0, int(free1) - int(free0))
+        self._local_memory_bytes = max(int(getattr(self, "_local_memory_bytes", 0)), given)
+        self.local_memory_releases = int(getattr(self, "local_memory_releases", 0)) + 1
+        # the budget's reading of memory outside the pool is taken again, and holds from here until the next release
+        self._outside_bytes = max(0, int(total) - int(free1) - int(cp.get_default_memory_pool().total_bytes()))
+        self._outside_tick = 1
+        return given
+
+    def make_room_for_local_memory(self) -> None:
+        """Before a kernel that asks the driver for the local memory released above: return the pool's cached blocks
+        when the card could not hold that reservation beside them."""
+        need = int(getattr(self, "_local_memory_bytes", 0))
+        if need <= 0:
+            return
+        free, _ = cp.cuda.runtime.memGetInfo()
+        if int(free) < need + (512 << 20):
+            cp.get_default_memory_pool().free_all_blocks()
+
+    # ---- Tape windows: one step's tape recorded and reversed in pieces ----------------------------------------------
+    # THE BREAKAGE THIS PREVENTS: one dynamics step's tape at 129,042 cells did not fit beside the model on a 32 GB card;
+    # what did not fit went to host memory and back, and the reverse sweep took 60 s against 6 s for the forward (32 GB
+    # card, 16 Dec 2026). With windows the step is run once per window, from the last window to the first. Each run records
+    # only its window's operations; the others run and are followed (which buffers they write) but keep nothing. After
+    # a window is reversed, the cotangents of the buffers the step had already seen when the window began are handed to
+    # the run of the window before it. A buffer is known across runs by the order in which the step first saw it, which
+    # a deterministic step repeats; every run checks that it did. Same operations reversed in the same order on the same
+    # values: the same arithmetic as one tape.
+
+    def tape_window_begin(self, lo: int, hi: int, *, stop_at_hi: bool = False, measure: bool = False) -> None:
+        """The next taped run of the step records operations lo <= i < hi only. With stop_at_hi the run stops with
+        TapeWindowStop once operation hi - 1 has been launched and recorded. With measure the run keeps nothing: each
+        snapshot is sized as the record would take it (the same reuse of earlier snapshots), so the step's tape is known
+        per operation before any of it is placed."""
+        self._tw = (int(lo), int(hi))
+        self._tw_stop = bool(stop_at_hi)
+        self._tw_measure = bool(measure)
+        self._tw_peak = int(cp.get_default_memory_pool().used_bytes())
+        self._tw_ops = 0
+        self._tw_sight: dict[int, tuple[int, int]] = {}     # bid -> (order first seen, operation index then)
+        self._tw_by_sight: dict[int, int] = {}              # order first seen -> bid
+        self._tw_names: list[str] = []
+        self._tw_marks: list[int] = []
+        self._tw_bytes: list[int] = []
+        self._tw_bytes_seen = int(self.hbm_snap_bytes_total) + int(self.host_snap_bytes_total)
+
+    def tape_window_end(self) -> None:
+        self._tw = None
+        self._tw_measure = False
+
+    def tape_window_peak(self) -> int:
+        """Largest pool use seen since tape_window_begin, recording and reversing."""
+        return int(self._tw_peak)
+
+    def tape_window_signature(self) -> tuple[tuple[str, ...], tuple[int, ...]]:
+        """The run's operations and, at each, how many buffers it had seen: what the next run must repeat."""
+        return tuple(self._tw_names), tuple(self._tw_marks)
+
+    def tape_window_bytes(self) -> list[int]:
+        """Snapshot bytes each operation of the run kept (0 outside the window)."""
+        return list(self._tw_bytes)
+
+    def _tok(self, arr: Any) -> _BufToken:
+        tok = super()._tok(arr)
+        # seen while the step is taped or set up (inputs), not inside a reverse operation
+        if self._tw is not None and (self.active or not self._in_hook) and not isinstance(arr, _BufToken):
+            if tok.bid not in self._tw_sight:
+                n = len(self._tw_sight)
+                self._tw_sight[tok.bid] = (n, self._tw_ops, tok.root_size)
+                self._tw_by_sight[n] = tok.bid
+        return tok
+
+    def record_custom_op(self, name: str, fn: Callable[[], None],
+                         snapshot_ids: tuple[int, ...] = (), auto_restore: bool = True) -> None:
+        tw = self._tw
+        if tw is None or not self.offload_intermediates:
+            return super().record_custom_op(name, fn, snapshot_ids, auto_restore)
+        i = self._tw_ops
+        self._tw_ops = i + 1
+        self._tw_names.append(name)
+        self._tw_marks.append(len(self._tw_sight))
+        seen = int(self.hbm_snap_bytes_total) + int(self.host_snap_bytes_total)
+        self._tw_bytes.append(seen - self._tw_bytes_seen)
+        self._tw_bytes_seen = seen
+        pool = cp.get_default_memory_pool()
+        u = int(pool.used_bytes())
+        if u > self._tw_peak:
+            self._tw_peak = u
+        if self._tw_measure:
+            return None
+        if tw[0] <= i < tw[1]:
+            def _sampled(fn=fn, pool=pool):
+                fn()
+                u = int(pool.used_bytes())
+                if u > self._tw_peak:
+                    self._tw_peak = u
+            super().record_custom_op(name, _sampled, snapshot_ids, auto_restore)
+            if i + 1 == tw[1] and self._tw_stop:
+                raise TapeWindowStop()
+            return None
+        return None   # outside the window: run and followed, nothing kept
+
+    def tape_window_take(self, lo: int) -> dict[int, cp.ndarray]:
+        """After reverse_all: the cotangents of the buffers the step had seen before operation lo, by the order it
+        first saw them; the engine keeps none of them. A cotangent on a buffer the run never saw stops the step."""
+        out: dict[int, cp.ndarray] = {}
+        for bid in list(self._grad_by_root):
+            if bid in self._static_bids:
+                continue
+            seen = self._tw_sight.get(bid)
+            if seen is None:
+                continue   # a buffer made inside a reverse operation: the forward of earlier windows never had it
+            if seen[1] < lo:
+                out[seen[0]] = self._grad_by_root.pop(bid)
+        return out
+
+    def tape_window_give(self, carried: dict[int, cp.ndarray]) -> None:
+        """Before reverse_all: the cotangents the later window handed on, onto this run's buffers."""
+        for n, g in carried.items():
+            bid = self._tw_by_sight.get(n)
+            if bid is None:
+                raise TapeWindowMismatch(f"this run saw fewer buffers than the run of the later window ({n})")
+            if bid in self._static_bids:
+                continue
+            if self._tw_sight[bid][2] != g.size:
+                raise TapeWindowMismatch(
+                    f"buffer seen {n}th has {self._tw_sight[bid][2]} elements here and {g.size} in the later run")
+            cur = self._grad_by_root.get(bid)
+            if cur is None:
+                self._grad_by_root[bid] = g
+            elif cur.size != g.size:
+                raise TapeWindowMismatch(f"buffer seen {n}th has {cur.size} elements here and {g.size} in the later run")
+            else:
+                cur += g
+
+    def _snapshot_fits(self, nb: int) -> bool:
+        """Whether a tape snapshot of nb bytes may stay on the card; otherwise it goes to pinned host memory.
+
+        THE BREAKAGE THIS PREVENTS: the budget bounded CuPy's pool only. On a 32 GB card the analysis held 9.7 GiB
+        outside the pool, so a budget of 29 (and of 22) GiB filled the card with tape and the first adjoint sweep
+        ran out of memory (125,667 cells, 16 Dec 2026). The budget now bounds the card.
+        """
+        used = int(cp.get_default_memory_pool().used_bytes()) + int(nb)
+        if used > self.hbm_snap_cap_bytes:
+            return False
+        if self.max_vram_bytes <= 0:
+            return True
+        return used + self._outside_pool_bytes() + self._step_scratch_bytes() <= self.max_vram_bytes
+
+    def _over_budget(self) -> bool:
+        """The card is over the budget and the pool holds at least 512 MiB of freed blocks to give back."""
+        pool = cp.get_default_memory_pool()
+        total, used = int(pool.total_bytes()), int(pool.used_bytes())
+        return total + getattr(self, "_outside_bytes", 0) > self.max_vram_bytes and total - used > (512 << 20)
+
     def _enforce_vram_budget(self, *args: Any, **kwargs: Any) -> None:
         native_enforce = getattr(super(), "_enforce_vram_budget", None)
         if not self.strict_hbm and native_enforce is not None:
             return native_enforce(*args, **kwargs)
         pool = cp.get_default_memory_pool()
-        if pool.total_bytes() > self.max_vram_bytes:
+        if pool.total_bytes() > self.max_vram_bytes or self._over_budget():
             pool.free_all_blocks()
         if self.strict_hbm and pool.used_bytes() > self.max_vram_bytes:
             raise MemoryError(f"one-step live CuPy allocation {pool.used_bytes()} exceeds "
                               f"the worker budget {self.max_vram_bytes} bytes")
+
+    def _to_host(self, src: cp.ndarray) -> np.ndarray:
+        """src in new pinned host memory, copied in the stream's order without stopping the CPU.
+
+        The copy is complete once reverse_all has waited for the stream, and nothing reads a snapshot before that. With
+        an offload folder the snapshot is written to a file at once, so that route still waits here.
+        """
+        mem = cp.cuda.alloc_pinned_memory(int(src.nbytes))
+        host = np.frombuffer(mem, dtype=src.dtype, count=int(src.size)).reshape(src.shape)
+        src.get(out=host, blocking=self._offload_dir is not None)
+        return host
+
+    def _from_host(self, host: np.ndarray) -> cp.ndarray:
+        """A host snapshot back on the card, copied straight from its pinned memory in the stream's order.
+
+        ``cp.asarray`` first copies it on the CPU into a second pinned buffer. The snapshot is held in
+        ``_in_flight`` until the next reverse step has waited for the stream, so its memory is not handed out again
+        while the card still reads it.
+        """
+        if host.ndim == 0 or host.nbytes == 0 or not host.flags.c_contiguous:
+            return cp.asarray(host)
+        out = cp.empty(host.shape, dtype=host.dtype)
+        out.data.copy_from_host_async(int(host.ctypes.data), int(host.nbytes), cp.cuda.get_current_stream())
+        self.__dict__.setdefault("_in_flight", []).append(host)
+        return out
 
     def _ensure_tape_arena(self) -> bool:
         if self._arena_buf is not None:
@@ -504,6 +895,10 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         mode = getattr(snap, "mode", "f32")
         if mode == "f32":
             return snap.arr
+        if mode == "zero":
+            out = self._unpack_alloc(snap.shape, cp.float32)
+            out.fill(0)
+            return out
         n = 1
         for d in snap.shape:
             n *= int(d)
@@ -521,8 +916,28 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             raise ValueError(f"Unsupported arena snapshot mode={mode!r}")
         return out
 
+    def snapshot_words(self, sa: Any) -> Any:
+        """The words a tape entry holds, as an array of the reverse's own (never the unpack scratch, which the next
+        reverse kernel reuses): snapshots, recomputed outputs, host copies; anything else as it is."""
+        if isinstance(sa, _RecomputedSnap):
+            return sa.words(self)
+        if isinstance(sa, _HbmSnap):
+            mode = getattr(sa, "mode", "f32")
+            if mode == "f32":
+                return sa.arr
+            if mode == "zero":
+                return cp.zeros(sa.shape, dtype=cp.float32)
+            return self.unpack_arena_snapshot(sa).copy()
+        if isinstance(sa, np.ndarray) and sa.ndim > 0:
+            return self._from_host(sa)
+        return sa
+
     def _copy_to_hbm(self, arr: cp.ndarray) -> cp.ndarray | None:
         nb = int(arr.nbytes)
+        if self._tw_measure:
+            # sized, not taken: the measuring run is never reversed, so the buffer itself stands in
+            self.hbm_snap_bytes_total += nb
+            return arr
         src = arr if arr.flags.c_contiguous else cp.ascontiguousarray(arr)
         dst = self._arena_alloc(tuple(src.shape), src.dtype)
         if dst is not None:
@@ -539,7 +954,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             self.hbm_snap_bytes_total += nb
             return dst
         pool = cp.get_default_memory_pool()
-        if int(pool.used_bytes()) + nb <= self.hbm_snap_cap_bytes:
+        if self._snapshot_fits(nb):
             try:
                 copy = src.copy()
             except cp.cuda.memory.OutOfMemoryError:
@@ -561,8 +976,26 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         """Capture a primal tensor snapshot into the bump-pointer HBM arena (modes: f32, bf16, u16_unit, sign2)."""
         if tok.bid in self._static_bids:
             return arr
+        tw = self._tw
+        if tw is not None and not (tw[0] <= self._tw_ops < tw[1]):
+            return _TW_SKIPPED
         eff_mode = mode if (arr.dtype == cp.float32 and mode in ("bf16", "u16_unit", "sign2")) else "f32"
         cached = self._host_val_by_bid.get(tok.bid)
+        if isinstance(cached, _SliceSnaps):
+            hit = cached.get(tok, eff_mode)
+            if hit is not None:
+                return hit
+            cached = None
+        if isinstance(cached, _RecomputedSnap):
+            if tok == cached.token:
+                return cached
+            if tok.dtype == cached.token.dtype and tok.size:
+                return _RecomputedSnap(cached.rc, cached.j, tok)    # a part of the recomputed buffer
+            cached = None
+        if isinstance(cached, _HbmSnap) and getattr(cached, "mode", "f32") == "zero":
+            if tok.dtype == cached.token.dtype:
+                return cached if tok == cached.token else zero_snapshot(tok)
+            cached = None
         if isinstance(cached, _HbmSnap):
             c_mode = getattr(cached, "mode", "f32")
             mode_compat = (c_mode == eff_mode) or (c_mode == "f32" and eff_mode in ("bf16", "u16_unit"))
@@ -591,6 +1024,11 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         ):
             return cached
 
+        if eff_mode == "f32":
+            twin = self._twin_snapshot(arr, tok)
+            if twin is not None:
+                return twin
+
         src = arr if arr.flags.c_contiguous else cp.ascontiguousarray(arr)
         full_root = (tok.elem_off == 0 and tok.size == tok.root_size and arr.flags.c_contiguous)
 
@@ -598,8 +1036,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             copy = self._copy_to_hbm(src)
             if copy is not None:
                 val: Any = _HbmSnap(copy, tok.shape, tok, full_root, mode="f32", orig_dtype=tok.dtype)
-                if cached is None or full_root:
-                    self._host_val_by_bid[tok.bid] = val
+                self._remember_snapshot(tok, val, full_root, cached)
                 return val
         else:
             n = int(src.size)
@@ -610,11 +1047,11 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
                 packed_shape = ((n + 3) // 4,)
                 packed_dtype = cp.uint8
             packed_nb = int(np.prod(packed_shape)) * int(cp.dtype(packed_dtype).itemsize)
-            dst = self._arena_alloc(packed_shape, packed_dtype)
-            from_arena = (dst is not None)
+            dst = src if self._tw_measure else self._arena_alloc(packed_shape, packed_dtype)
+            from_arena = (dst is not None) and not self._tw_measure
             if dst is None:
                 pool = cp.get_default_memory_pool()
-                if int(pool.used_bytes()) + packed_nb <= self.hbm_snap_cap_bytes:
+                if self._snapshot_fits(packed_nb):
                     try:
                         dst = cp.empty(packed_shape, dtype=packed_dtype)
                     except cp.cuda.memory.OutOfMemoryError:
@@ -623,7 +1060,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
                         pool.free_all_blocks()
                         dst = None
             if dst is not None:
-                if n > 0:
+                if n > 0 and not self._tw_measure:
                     if eff_mode == "bf16":
                         g, b = _arena_grid(n)
                         _arena_pack_fn("arena_f32_to_bf16")(g, b, (np.int64(n), src, dst))
@@ -659,9 +1096,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
 
         # Fallback: Pinned host memory spill via CuPy PinnedMemoryPool (zero page faults, ~50 GB/s PCIe DMA)
         nb = int(src.nbytes)
-        _pmem = cp.cuda.alloc_pinned_memory(nb)
-        snap = np.frombuffer(_pmem, dtype=src.dtype, count=int(src.size)).reshape(src.shape)
-        src.get(out=snap)
+        snap = self._to_host(src)
         spill = getattr(super(), "_spill_numpy", None)
         if spill is not None:
             val = spill(snap)
@@ -677,6 +1112,74 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         if full_root and eff_mode == "f32":
             self._host_val_by_bid[tok.bid] = val
         return val
+
+    def _twin_snapshot(self, arr: cp.ndarray, tok: _BufToken) -> Any:
+        """A snapshot of these words the tape holds already under a buffer that holds the same words (a copy of this
+        one, or its source, neither written since), or None."""
+        twins = getattr(self._host_val_by_bid, "twins", None)
+        if not twins or tok.bid not in twins or not tape_dedup_on():
+            return None
+        for p in tuple(twins[tok.bid]):
+            pc = self._host_val_by_bid.get(p)
+            if isinstance(pc, _RecomputedSnap):
+                if pc.token.dtype == tok.dtype and tok.size:
+                    return _RecomputedSnap(pc.rc, pc.j, tok)
+            elif isinstance(pc, _SliceSnaps):
+                hit = pc.get(tok, "f32")          # twins have one layout: a part is the same part of the other
+                if hit is not None:
+                    return _HbmSnap(hit.arr, tok.shape, tok, False, mode="f32", orig_dtype=tok.dtype)
+            elif isinstance(pc, _HbmSnap) and pc.token.dtype == tok.dtype:
+                m = getattr(pc, "mode", "f32")
+                if m == "zero":
+                    return zero_snapshot(tok)
+                if m == "f32" and pc.flat_root and tok.size and arr.flags.c_contiguous:
+                    off = tok.elem_off * arr.itemsize
+                    if 0 <= off and off + arr.nbytes <= pc.arr.nbytes:
+                        view = cp.ndarray(tok.shape, dtype=tok.dtype, memptr=pc.arr.data + off, strides=tok.strides)
+                        return _HbmSnap(view, tok.shape, tok, False, mode="f32", orig_dtype=tok.dtype)
+        return None
+
+    def record_copy_edge(self, src: Any, dst: Any) -> None:
+        """The engine's copy edge; the copy then holds its source's words, so one snapshot of them serves both."""
+        super().record_copy_edge(src, dst)
+        if not (self.offload_intermediates and tape_dedup_on()):
+            return
+        cache = self._host_val_by_bid
+        if not isinstance(cache, _SnapCache):
+            return
+        prev = self._in_hook
+        self._in_hook = True
+        try:
+            st, dt_ = self._tok(src), self._tok(dst)
+        finally:
+            self._in_hook = prev
+        if not (
+            st.elem_off == 0 and dt_.elem_off == 0 and st.size == st.root_size and dt_.size == dt_.root_size
+            and st.shape == dt_.shape and st.strides == dt_.strides and st.dtype == dt_.dtype
+            and st.bid not in self._static_bids
+        ):
+            return
+        sv = cache.get(st.bid)
+        if isinstance(sv, _HbmSnap) and sv.flat_root and getattr(sv, "mode", "f32") in ("f32", "zero"):
+            cache[dt_.bid] = sv
+        else:
+            cache.twin(st.bid, dt_.bid)
+
+    def _remember_snapshot(self, tok: _BufToken, val: Any, full_root: bool, cached: Any) -> None:
+        """Keep a new f32 snapshot as the buffer's current words: the whole buffer replaces what was kept; a part is
+        kept beside the other parts already kept (_SliceSnaps)."""
+        cur = self._host_val_by_bid.get(tok.bid)
+        if full_root or cur is None:
+            self._host_val_by_bid[tok.bid] = val
+            return
+        if not tape_dedup_on():
+            if cached is None:
+                self._host_val_by_bid[tok.bid] = val
+            return
+        if isinstance(cur, _SliceSnaps):
+            cur.by_key[_slice_key(tok)] = val
+        elif isinstance(cur, _HbmSnap) and not cur.flat_root and getattr(cur, "mode", "f32") == "f32":
+            self._host_val_by_bid[tok.bid] = _SliceSnaps(cur, val)
 
     def _capture_host_snapshot(self, arr: cp.ndarray, tok: _BufToken) -> Any:
         return self.capture_arena_snapshot(arr, tok, mode="f32")
@@ -702,6 +1205,9 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             return super().reverse_all()
         self.active = False
         self._host_val_by_bid.clear()
+        # The forward's snapshots are all in host memory, and the last reverse step's read-backs are done with theirs.
+        cp.cuda.get_current_stream().synchronize()
+        self.__dict__.setdefault("_in_flight", []).clear()
         # Pop, so mask, pointer-table, and halo closures release HBM captures immediately
         # as each reverse launch returns. The worker uses the same CUDA stream.
         while self._offload_ops:
@@ -716,6 +1222,8 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         _used_before = int(cp.get_default_memory_pool().used_bytes())
         self.pool_step_peak_bytes = max(self.pool_step_peak_bytes, _used_before)
         self.live_step_peak_bytes = max(self.live_step_peak_bytes, _used_before - int(self.excluded_bytes))
+        self._tw = None
+        self._tw_measure = False
         for finalizer in self._finalizers:
             finalizer.detach()
         self._finalizers.clear()
@@ -782,8 +1290,15 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         """
         if not getattr(self, "pointer_tables", False) or not hasattr(self, "_pointer_tables_of"):
             return {}
+        tw = self._tw
+        if tw is not None and not (tw[0] <= self._tw_ops < tw[1]):
+            return {}
         tables = self._pointer_tables_of(kname, kargs_list)
         if not tables:
+            return {}
+        if self._tw_measure:
+            for _ii, ptrs, shape in tables:
+                self.hbm_snap_bytes_total += 4 * len(ptrs) * int(np.prod(shape))
             return {}
         out: dict[int, tuple[Any, list[Any]]] = {}
         pool = cp.get_default_memory_pool()
@@ -810,7 +1325,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
                     )
                 )
             nb = int(vals.nbytes)
-            if int(pool.used_bytes()) <= self.hbm_snap_cap_bytes:
+            if self._snapshot_fits(0):
                 self.hbm_snap_hits += 1
                 self.hbm_snap_bytes_total += nb
                 out[ii] = (vals, targets)
@@ -821,9 +1336,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
                     f"live and a {self.hbm_snap_cap_bytes}-byte capture limit"
                 )
             else:
-                _pmem = cp.cuda.alloc_pinned_memory(int(vals.nbytes))
-                host_vals = np.frombuffer(_pmem, dtype=vals.dtype, count=int(vals.size)).reshape(vals.shape)
-                vals.get(out=host_vals)
+                host_vals = self._to_host(vals)
                 del vals
                 self.host_snap_spills += 1
                 self.host_snap_bytes_total += nb
@@ -911,7 +1424,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             meta = self._build_meta(grid, block, kargs_list, kwargs)
             self.recorded_kernels.append(kname)
             self._budget_check_counter += 1
-            if (self._budget_check_counter & 15) == 0 and int(cp.get_default_memory_pool().total_bytes()) > self.max_vram_bytes:
+            if (self._budget_check_counter & 3) == 0 and self._over_budget():
                 self._enforce_vram_budget()
 
             def _rev_offload():
@@ -946,7 +1459,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
                             tmp_refs.append(tmp)
                             rev_args.append(tmp)
                         elif isinstance(sa, np.ndarray):
-                            tmp = cp.asarray(sa)
+                            tmp = self._from_host(sa)
                             self._temp_arr_to_tok[id(tmp)] = toks[i]
                             tmp_refs.append(tmp)
                             rev_args.append(tmp)
@@ -956,7 +1469,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
                         if isinstance(vals, cp.ndarray):
                             rev_args[ii] = vals
                         else:
-                            tmp = cp.asarray(vals)
+                            tmp = self._from_host(vals)
                             tmp_refs.append(tmp)
                             rev_args[ii] = tmp
                     if fwd_out_snaps_off:
@@ -969,7 +1482,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
                                 tmp_refs.append(ftmp)
                                 fwd_outs_dev[oi] = ftmp
                             elif isinstance(fsa, np.ndarray):
-                                ftmp = cp.asarray(fsa)
+                                ftmp = self._from_host(fsa)
                                 tmp_refs.append(ftmp)
                                 fwd_outs_dev[oi] = ftmp
                             else:
@@ -1050,7 +1563,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
                     fwd_out_snaps_off.clear()
                     ptr_rows_off.clear()
                     self._budget_check_counter += 1
-                    if int(cp.get_default_memory_pool().total_bytes()) > self.max_vram_bytes:
+                    if self._over_budget():
                         self._enforce_vram_budget(keep_bids={t.bid for t in toks.values()})
 
             self.record_custom_op(f"cuda::{kname}", _rev_offload, snapshot_ids=(), auto_restore=False)

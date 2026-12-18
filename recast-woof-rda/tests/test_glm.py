@@ -195,13 +195,14 @@ def test_build_glm_writes_the_engine_schema_and_the_engine_reads_it(tmp_path):
     assert d["fed_5min_10km"][b].max() == 2.0          # the two flashes at one centroid light its cell twice
     # the 1200 km2 flash lights a ~20 km radius disc: more cells than the 100 and 300 km2 ones
     assert int((d["fed_5min_10km"][b] > 0).sum()) > 5 and float(d["fed_5min_10km"].sum()) > 3.0
-    # upstream's recipes read it directly; the any-area recipes read it when no MTG LI file is there
-    assert R._lightning_file(tmp_path, {}) == out
-    assert R._lightning_file(tmp_path, {"mtg_li_lightning": True, "goes_glm_lightning": False}) == out
+    # a recipe without MTG LI reads every GLM file (upstream 1.2.5); an MTG LI recipe reads it when no MTG LI file is
+    # there
+    assert R._lightning_files(tmp_path, {}) == [out]
+    assert R._lightning_files(tmp_path, {"mtg_li_lightning": True, "goes_glm_lightning": False}) == [out]
     li = mtg.build_li(T0, BOX, 60, tmp_path, group={
         "time_coverage_start": _Arr([]), "time_coverage_end": _Arr([]), "flash_file_index": _Arr([])})
-    assert R._lightning_file(tmp_path, {"mtg_li_lightning": True}) == li
-    assert R._lightning_file(tmp_path, {}) == out
+    assert R._lightning_files(tmp_path, {"mtg_li_lightning": True}) == [li]
+    assert R._lightning_files(tmp_path, {}) == [out]
     # the empty-window guard counts it as observations
     assert cli._npz_rows(out, T0.timestamp()) > 0
 

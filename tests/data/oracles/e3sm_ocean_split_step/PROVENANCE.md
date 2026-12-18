@@ -83,3 +83,14 @@ compiled (pinned in SOURCES.sha256) and the driver calling
 `ocn_time_integration_split_ab2_init` and `ocn_time_integrator_split_ab2`
 when `config_time_integrator = 'split_explicit_ab2'`. The four AB2 cases
 added; every earlier case's inputs and outputs are unchanged.
+
+Regenerated 2026-12-18 (E4b leftovers) on pb with the E4c build (E3SM
+648b167b, Reference LAPACK 3.12.0): two split-implicit cases added.
+`e3sm_si_fallback_1210` is `split_defaults`' mesh drawn at 1210 cells (same
+seed) under E3SM's default 'ras': above 1200 cells per rank the LAPACK build
+switches to Jacobi and 's-step CG' with serial sums. The fixture keeps only
+its step's state, `barotropicThicknessFlux` and four solver vectors.
+`e3sm_si_two_iter_large1_sunk` runs two iterations of one large iteration,
+with cell 1's layers thinned so its column top is 12 m down (the init's
+minimum SSH is below -10 m, so ismf = 0). Every earlier case's inputs and
+outputs are byte-identical.
