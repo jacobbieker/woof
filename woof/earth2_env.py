@@ -307,6 +307,9 @@ def _build_python(extras, progress, log: Path) -> dict:
     wanted = _extras(extras)
     pip_extras = [e for e in wanted if not isinstance(substitutes.get(e), list)]
     packages = [p for e in wanted if isinstance(substitutes.get(e), list) for p in substitutes[e]]
+    # An extra whose package declares a narrower torch than the recipe installs keeps the recipe's torch.
+    pins = table().get("extra_overrides", {}).get(recipe_key, {})
+    overrides = list(dict.fromkeys(p for e in wanted if isinstance(pins.get(e), list) for p in pins[e]))
     uv = _uv(base, log)
     start = time.monotonic()
     _say(progress, f"earth2: building {env} (recipe {recipe_key}, earth2studio=={pinned_version()}"
@@ -322,9 +325,19 @@ def _build_python(extras, progress, log: Path) -> dict:
         if packages and any(a.startswith("earth2studio") for a in argv):
             argv += packages
             toolkit = _compiler_toolkit(uv, recipe, env, log)
+            if overrides:
+                argv += ["--override", _override_file(base, overrides)]
         _run(argv, log, env=toolkit)
     return dict(python=str(managed_python()), recipe=recipe_key, extras=wanted,
-                substituted_packages=packages, seconds=time.monotonic() - start)
+                substituted_packages=packages, overrides=overrides, seconds=time.monotonic() - start)
+
+
+def _override_file(base: Path, overrides) -> str:
+    """The uv ``--override`` requirements file holding ``overrides`` (an extra's ``extra_overrides`` pins)."""
+    path = Path(base) / "overrides.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"{line}\n" for line in overrides), encoding="utf-8")
+    return str(path)
 
 
 def _compiler_toolkit(uv: str, recipe: dict, env: Path, log: Path):
