@@ -172,12 +172,12 @@ def unique(a, **kw):
     return tuple(asarray(x) for x in r) if isinstance(r, tuple) else asarray(r)
 
 
-def sort(a, axis=-1):
+def sort(a, axis=-1, kind=None):
     from woof.backend.facade._indexglue import sort as device_sort
-    r = device_sort(a, axis)
+    r = device_sort(a, axis, kind)
     if r is not None:
         return r
-    return asarray(np.sort(asnumpy(a), axis=axis))
+    return asarray(np.sort(asnumpy(a), axis=axis, kind=kind))
 
 
 def median(a, axis=None, out=None, overwrite_input=False, keepdims=False):
