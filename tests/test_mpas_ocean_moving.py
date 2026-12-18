@@ -12,6 +12,8 @@ THE BREAKAGES THESE PREVENT
 5. New wet levels (a deeper target) left empty, or a move whose bathymetry change is beyond the
    threshold taken silently.
 6. A barotropic correction that does not reach its target divergence.
+7. Reference depths (M1c) that are not additive: any tiling's area x depth must sum to the reference's
+   volume, so two members rest at the same volume (without partial-bottom-cell clamping).
 """
 from __future__ import annotations
 
@@ -510,3 +512,63 @@ def test_ssh_drift_check_totals_the_shifts_and_warns_beyond_its_bound():
         total = mv.ssh_drift_check(receipts)
     assert total == pytest.approx(0.026, abs=1e-15)
     assert mv.ssh_drift_check(receipts, warn_m=None) == pytest.approx(0.026, abs=1e-15)
+
+
+# ---------------------------------------------------------------- reference depths (M1c)
+
+
+def _reference(level=4, seed=3):
+    arrays = _graded(level=level, zoom=1.0)
+    cells = _cells(arrays)
+    rng = np.random.default_rng(seed)
+    return mv.ReferenceDepths(cells=cells, depth=rng.uniform(1000.0, 4500.0, cells.area.size))
+
+
+def test_overlap_depths_hold_the_references_volume_on_any_tiling():
+    """Every member cell's area x depth adds up to the reference's volume, whatever the tiling: two
+    rotations of a graded mesh hold the same volume to rounding (the M1c additivity)."""
+    ref = _reference()
+    total = math.fsum(ref.cells.area * ref.depth)
+    rng = np.random.default_rng(5)
+    for rot in (np.eye(3), _rotation(rng, 20.0), _rotation(rng, 40.0)):
+        cells = _cells(_rotated(_graded(), rot))
+        d = mv.overlap_depths(ref, cells)
+        assert np.all(np.isfinite(d))
+        assert d.min() >= ref.depth.min() and d.max() <= ref.depth.max()
+        assert abs(math.fsum(cells.area * d) / total - 1.0) < 1e-12
+
+
+def test_overlap_depths_skip_land_tiles():
+    ref = _reference()
+    depth = ref.depth.copy()
+    depth[::3] = np.nan
+    land = mv.ReferenceDepths(cells=ref.cells, depth=depth)
+    d = mv.overlap_depths(land, _cells(_graded()))
+    # a cell inside one land tile has no wet depth (NaN); the rest are wet means within the tiles' range
+    wet = np.isfinite(d)
+    assert 0.5 < wet.mean() < 1.0
+    assert d[wet].min() >= np.nanmin(depth) and d[wet].max() <= np.nanmax(depth)
+    dry = mv.overlap_depths(mv.ReferenceDepths(cells=ref.cells, depth=np.full(depth.shape, np.nan)),
+                            _cells(_graded()))
+    assert np.all(np.isnan(dry))
+    with pytest.raises(mv.MoveRefusal, match="cell polygons"):
+        mv.member_columns(mv.GeometryMaster(bathymetry=None, reference=land), None)
+
+
+@requires_gpu
+def test_reference_depths_make_two_members_rest_at_the_same_volume():
+    """Without partial-bottom-cell clamping (``min_pbc_fraction`` 0) and within the vertical grid, the
+    members' resting volume is the reference's, so a move has no band offset to reconcile."""
+    from woof.hex.mpas_ocean import global_init_v842 as gi
+    ref = _reference()
+    opts = gi.InitOptions(vertical_grid="uniform", n_levels=10, max_depth=5000.0, smooth_topography=False,
+                          min_pbc_fraction=0.0)
+    master = mv.GeometryMaster(bathymetry=None, options=opts, reference=ref)
+    vols = []
+    for rot in (np.eye(3), _rotation(np.random.default_rng(8), 25.0)):
+        arrays = _rotated(_graded(), rot)
+        geom = gi.CellGeometry.from_arrays({**arrays, "areaCell": np.asarray(arrays["areaCell"]) * RADIUS ** 2},
+                                           one_based=False)
+        cols = mv.member_columns(master, geom, cells=_cells(arrays))
+        vols.append(math.fsum(cols.area * cols.resting.sum(axis=1)))
+    assert abs(vols[1] / vols[0] - 1.0) < 1e-12, vols

@@ -18,6 +18,8 @@ THE BREAKAGES THESE PREVENT
    window, on the moved state's own samples) each < 1% of the feature's and < 2x the no-move control's;
    a move removes no more than 5% of the eddy's kinetic energy.
 5. Volume, heat or salt lost at a move (G-M1 inside the model, 1e-14 relative).
+6. A moving region whose members rest at different volumes (M1c): with exact-overlap depths and
+   ``min_pbc_fraction`` 0 a lake over relief has no band offset (< 1 micrometre) and no global shift.
 """
 from __future__ import annotations
 
@@ -53,12 +55,12 @@ def meshes(tmp_path_factory):
     return tmp_path_factory.mktemp("moving-ocean-meshes")
 
 
-def _family(meshes, *, bathymetry, stratified, centres, eddy=None, mesh=None):
+def _family(meshes, *, bathymetry, stratified, centres, eddy=None, mesh=None, master=None):
     from woof.verify import mpas_ocean_moving as om
-    tag = f"{bathymetry}.{'s' if stratified else 'h'}{'.e' if eddy else ''}"
+    tag = f"{bathymetry}.{'s' if stratified else 'h'}{'.e' if eddy else ''}{'.ref' if master is not None else ''}"
     mesh = MESH if mesh is None else mesh
     out = meshes / "_".join(f"{mesh[k]:g}" for k in sorted(mesh))
-    return om.family(out, centres, master=om.idealised_master(bathymetry),
+    return om.family(out, centres, master=master or om.idealised_master(bathymetry),
                      analysis=om.idealised_analysis(stratified=stratified, eddy_centre_deg=eddy), start=START,
                      tag=tag, **mesh)
 
@@ -192,3 +194,31 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, record_prop
         assert kept >= 0.95, report[-1]
     record_property("g_m3", report)
     assert math.isfinite(sum(r["ke_kept"] for r in report))
+
+
+def test_m1c_exact_overlap_members_rest_at_one_volume(meshes, record_property):
+    """The moving region's master (exact-overlap depths of a reference tiling, ``min_pbc_fraction`` 0):
+    a lake over relief moved 10 times has no band offset to reconcile (with v8.4.2's 0.1 and raster cell
+    means the same walk's offsets are 2-66 cm), so the global mean stays put; the receipts name the master."""
+    from woof.hex.mpas_ocean import moving as mv
+    from woof.verify import mpas_ocean_moving as om
+    n_moves = 10
+    centres = om.random_walk((20.0, -40.0), n_moves)
+    master = om.idealised_master("relief", reference_grid=om.uniform_mesh(meshes / "reference", 120.0))
+    assert master.options.min_pbc_fraction == mv.MOVING_MIN_PBC_FRACTION == 0.0
+    inits = _family(meshes, bathymetry="relief", stratified=False, centres=centres, master=master)
+    run = om.MovingOcean(om.namelist_config(start=START), inits, member=0, master=master)
+    umax = 0.0
+    for k in range(1, n_moves + 1):
+        run.advance(STEPS_PER_MOVE)
+        rec = run.move_to(k)
+        _check_g_m1(rec)
+        assert rec["geometry_master"]["min_pbc_fraction"] == 0.0
+        assert rec["geometry_master"]["cell_depths"].startswith("exact overlap")
+        umax = max(umax, om.max_speed(om.snapshot(run)))
+    offsets = [r["ssh_band_offset_m"] for r in run.receipts]
+    record_property("band_offsets_m", offsets)
+    record_property("cumulative_global_ssh_shift_m", run.receipts[-1]["ssh_cumulative_shift_m"])
+    assert max(abs(v) for v in offsets) < 1e-6, offsets
+    assert abs(run.receipts[-1]["ssh_cumulative_shift_m"]) < 1e-7
+    assert umax < 1e-8, umax

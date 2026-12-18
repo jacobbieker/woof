@@ -111,8 +111,12 @@ def member_init(grid, out_path, *, master, analysis, start: str) -> Path:
 
     out_path = Path(out_path)
     if not out_path.exists():
+        observed = None
+        if master.reference is not None:
+            from woof.hex.mpas_ocean import moving as mv
+            observed = mv.overlap_depths(master.reference, grid_cells(grid))
         gi.build_init_file(mesh_path=grid, bathymetry=master.bathymetry, analysis=analysis, out_path=out_path,
-                           start_time=start, options=master.options)
+                           start_time=start, options=master.options, bottom_depth_observed=observed)
     return out_path
 
 
@@ -151,7 +155,8 @@ class MovingOcean:
     init files (the same start time); ``member``: where it starts; ``reconcile``: ``'ocean'`` (the volume
     the band's new geometry holds differently spread over the whole ocean) or ``'band'`` (M1a); each move's
     receipt has the global mean ssh's total shift so far (``ssh_cumulative_shift_m``), with a warning
-    beyond ``ssh_drift_warn_m``."""
+    beyond ``ssh_drift_warn_m``; ``master``: the members' geometry master, summarised in every receipt
+    (``geometry_master``: its ``min_pbc_fraction`` and where the cell depths came from)."""
 
     config: dict
     inits: Sequence[Path]
@@ -159,6 +164,7 @@ class MovingOcean:
     ssh_band_threshold_m: float | None = None
     reconcile: str = "ocean"
     ssh_drift_warn_m: float | None = 1.0e-2
+    master: Any = None
     receipts: list = field(default_factory=list)
     _maps: dict = field(default_factory=dict)
 
@@ -225,6 +231,8 @@ class MovingOcean:
         self.member = member
         self.receipts.append(receipt)
         receipt["ssh_cumulative_shift_m"] = mv.ssh_drift_check(self.receipts, warn_m=self.ssh_drift_warn_m)
+        if self.master is not None:
+            receipt["geometry_master"] = self.master.summary()
         return receipt
 
 
@@ -232,10 +240,13 @@ class MovingOcean:
 
 
 def idealised_master(kind: str, *, n_levels: int = 10, max_depth: float = 5000.0, step_deg: float = 0.25,
-                     relief_centre_deg=(22.0, -45.0), min_pbc_fraction: float = 0.1, block: int = 4):
+                     relief_centre_deg=(22.0, -45.0), min_pbc_fraction: float = 0.1, block: int = 4,
+                     reference_grid=None):
     """A :class:`woof.hex.mpas_ocean.moving.GeometryMaster` on an idealised global raster: ``'flat'``
     (3750 m everywhere, mid-level) or ``'relief'`` (4000 m less a 2500 m Gaussian seamount of 4 degrees at
-    ``relief_centre_deg``, plus a 500 m ``sin(3 lat) cos(2 lon)`` undulation)."""
+    ``relief_centre_deg``, plus a 500 m ``sin(3 lat) cos(2 lon)`` undulation).  ``reference_grid``: an MPAS
+    grid whose cells become the master's :class:`~woof.hex.mpas_ocean.moving.ReferenceDepths`, making it the
+    moving region's master (:func:`~woof.hex.mpas_ocean.moving.moving_master`, ``min_pbc_fraction`` 0; M1c)."""
     from woof.hex.mpas_ocean import global_init_v842 as gi, moving as mv
 
     lat = np.arange(-90.0 + step_deg / 2, 90.0, step_deg)
@@ -252,6 +263,9 @@ def idealised_master(kind: str, *, n_levels: int = 10, max_depth: float = 5000.0
     bathy = gi.Bathymetry(lat=lat, lon=lon, elevation=-depth, source=f"idealised {kind}")
     opts = gi.InitOptions(vertical_grid="uniform", n_levels=n_levels, max_depth=max_depth, smooth_topography=False,
                           min_pbc_fraction=min_pbc_fraction, bathymetry_block=block)
+    if reference_grid is not None:
+        reference = mv.ReferenceDepths.from_grid(reference_grid, bathy, block=block, radius_m=RADIUS)
+        return mv.moving_master(bathy, opts, reference=reference)
     return mv.GeometryMaster(bathymetry=bathy, options=opts)
 
 
