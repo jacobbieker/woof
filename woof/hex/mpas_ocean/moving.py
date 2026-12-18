@@ -889,24 +889,86 @@ class DualMesh:
                                    counts=np.full(idx.size, 3, np.int64), area=self.triangle_area[idx], radius_m=1.0)
 
 
+def _clip_batch(poly, count, normal):
+    """One Sutherland-Hodgman step for many convex unit-sphere polygons at once: keep the side of the plane
+    through the origin with ``normal`` (``poly`` ``(P, M, 3)``, ``count`` ``(P,)``); returns both, compacted."""
+    n_poly, m, _ = poly.shape
+    idx = np.arange(m)
+    valid = idx[None, :] < count[:, None]
+    prev = (idx[None, :] - 1) % np.maximum(count, 1)[:, None]
+    dq = np.einsum("pmk,pk->pm", poly, normal)
+    p = np.take_along_axis(poly, prev[..., None], axis=1)
+    dp = np.take_along_axis(dq, prev, axis=1)
+    qin, pin = dq >= 0.0, dp >= 0.0
+    cross = valid & (pin != qin)
+    den = np.where(cross, dq - dp, 1.0)
+    x = (dq[..., None] * p - dp[..., None] * poly) / den[..., None]
+    x /= np.maximum(np.linalg.norm(x, axis=2), 1e-300)[..., None]
+    slots = np.stack((x, poly), axis=2).reshape(n_poly, 2 * m, 3)
+    keep = np.stack((cross, valid & qin), axis=2).reshape(n_poly, 2 * m)
+    order = np.argsort(~keep, axis=1, kind="stable")
+    new_count = keep.sum(axis=1)
+    width = max(int(new_count.max()) if new_count.size else 0, 1)
+    out = np.take_along_axis(slots, order[:, :width, None], axis=1)
+    return out, new_count
+
+
+def _triangle_overlaps(subject, clip):
+    """The unit-sphere areas of ``subject[i]`` ∩ ``clip[i]`` (both ``(P, 3, 3)``, convex, counter-clockwise),
+    vectorised over the pairs (``woof.hex.moving_remap.overlap_polygon``'s clipping, batched)."""
+    poly, count = subject.copy(), np.full(subject.shape[0], 3, np.int64)
+    centre = clip.sum(axis=1)
+    centre /= np.linalg.norm(centre, axis=1)[:, None]
+    for j in range(3):
+        a, b = clip[:, j], clip[:, (j + 1) % 3]
+        nrm = np.cross(a, b - a)
+        nrm /= np.linalg.norm(nrm, axis=1)[:, None]
+        nrm *= np.where(np.einsum("pk,pk->p", nrm, centre) < 0, -1.0, 1.0)[:, None]
+        poly, count = _clip_batch(poly, count, nrm)
+    area = np.zeros(poly.shape[0])
+    a0 = poly[:, 0]
+    for k in range(1, poly.shape[1] - 1):
+        use = count > k + 1
+        if not use.any():
+            break
+        area += np.where(use, _unit_triangle_area(a0, poly[:, k], poly[:, k + 1]), 0.0)
+    return np.where(count >= 3, area, 0.0)
+
+
 def dual_map(source: DualMesh, target: DualMesh, target_vertices) -> "Any":
     """The overlap (unit sphere) of the target's vertex triangles ``target_vertices`` with the source's, a
-    ``scipy.sparse`` matrix (target vertices x source vertices; rows outside ``target_vertices`` empty)."""
+    ``scipy.sparse`` matrix (target vertices x source vertices; rows outside ``target_vertices`` empty).
+    Candidates within the two triangles' circumradii; the clipping batched (:func:`_triangle_overlaps`);
+    overlaps below 1e-14 of the smaller triangle dropped, as the cell map's."""
     from scipy.sparse import csr_matrix
+    from scipy.spatial import cKDTree
 
-    from woof.hex.moving_remap import _accelerator, _overlap_groups, _overlap_rows
     t_idx = np.asarray(target_vertices, np.int64)
     t_idx = t_idx[target.vertex_ok[t_idx]]
-    s_idx, s_cells = source.cells()
+    s_idx = np.flatnonzero(source.vertex_ok)
     shape = (target.n_vertices, source.n_vertices)
     if t_idx.size == 0 or s_idx.size == 0:
         return csr_matrix(shape)
-    _, t_cells = target.cells(t_idx)
-    sr, tr = s_cells.angular_radius(), t_cells.angular_radius()
-    rows, cols, vals, _ = _overlap_rows(s_cells, t_cells, sr, tr, _overlap_groups(s_cells, sr), _accelerator(),
-                                        0, t_idx.size)
-    m = csr_matrix((np.asarray(vals, np.float64), (t_idx[np.asarray(rows, np.int64)],
-                                                   s_idx[np.asarray(cols, np.int64)])), shape=shape)
+
+    def centres_radii(tri):
+        c = tri.sum(axis=1)
+        c /= np.linalg.norm(c, axis=1)[:, None]
+        return c, np.max(np.linalg.norm(tri - c[:, None, :], axis=2), axis=1)
+
+    s_tri, t_tri = source.triangles[s_idx], target.triangles[t_idx]
+    sc, sr = centres_radii(s_tri)
+    tc, tr = centres_radii(t_tri)
+    hits = cKDTree(sc).query_ball_point(tc, tr + float(sr.max()) + 1e-12)
+    rows = np.repeat(np.arange(t_idx.size), [len(h) for h in hits])
+    cols = np.fromiter((c for h in hits for c in sorted(h)), np.int64, count=rows.size)
+    near = np.linalg.norm(sc[cols] - tc[rows], axis=1) <= sr[cols] + tr[rows] + 1e-12
+    rows, cols = rows[near], cols[near]
+    vals = np.empty(rows.size)
+    for start in range(0, rows.size, 65536):
+        sl = slice(start, start + 65536)
+        vals[sl] = _triangle_overlaps(s_tri[cols[sl]], t_tri[rows[sl]])
+    keep = vals > 1e-14 * np.minimum(source.triangle_area[s_idx[cols]], target.triangle_area[t_idx[rows]])
+    m = csr_matrix((vals[keep], (t_idx[rows[keep]], s_idx[cols[keep]])), shape=shape)
     m.sum_duplicates()
     m.sort_indices()
     return m
