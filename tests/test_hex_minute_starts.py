@@ -363,3 +363,118 @@ def test_wrf_route_still_refuses_a_minute_start_by_name():
     with pytest.raises(GoRefusal, match="forecast_start_hour starts at"):
         checked_config_fetch_cycle(dict(fetch, initial_source="gfs-pressure"),
                                    start_time=datetime(2026, 11, 5, 7, 40))
+
+
+# ---------------------------------------------------------------------------
+# review follow-ups: edge clocks, other doors' names, normalisation
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("flags,expect", [
+    # exactly past a 3-hourly boundary time: the floor is that time
+    (["--boundary-source", "ifs", "--cycle", "2026-11-05T06:20", "--hours", "6"],
+     ("2026-11-05T06", 0, 3, "2026-11-05_06:00:00", "2026-11-05_15:00:00")),
+    # crossing midnight from the 18Z cycle
+    (["--boundary-source", "gfs", "--cycle", "2026-11-05T23:40", "--hours", "3"],
+     ("2026-11-05T18", 5, 1, "2026-11-05_23:00:00", "2026-11-06_03:00:00")),
+    # just after midnight, on the 00Z cycle
+    (["--boundary-source", "gfs", "--cycle", "2026-11-06T00:20", "--hours", "3"],
+     ("2026-11-06T00", 0, 1, "2026-11-06_00:00:00", "2026-11-06_04:00:00")),
+    # an explicit boundary step keeps the floor on that step
+    (["--boundary-source", "gfs", "--cycle", MINUTE, "--hours", "12", "--boundary-interval-hours", "3"],
+     ("2026-11-05T06", 1, 3, "2026-11-05_07:00:00", "2026-11-05_22:00:00")),
+])
+def test_minute_start_edge_clocks(tmp_path, flags, expect):
+    _, value = _plan(tmp_path, "--source", "earth2-aida", *flags)
+    assert (value["boundary_cycle"], value["boundary_lead_hours"], value["boundary_interval_hours"],
+            value["boundary_start_time"], value["boundary_stop_time"]) == expect
+    assert value["boundary_start_time"] <= value["start_time"] < value["boundary_stop_time"]
+    assert value["stop_time"] <= value["boundary_stop_time"]
+
+
+def test_a_minute_written_on_the_hour_is_the_whole_hour(tmp_path):
+    _, written = _plan(tmp_path / "a", "--source", "earth2-aida", "--cycle", "2026-11-05T06:00",
+                       "--boundary-source", "gfs", "--hours", "3")
+    _, hour = _plan(tmp_path / "b", "--source", "earth2-aida", "--cycle", "2026-11-05T06",
+                    "--boundary-source", "gfs", "--hours", "3")
+    assert written["cycle"] == hour["cycle"] == "2026-11-05T06"
+    assert "boundary_start_time" not in written
+    assert {k: v for k, v in written.items() if k != "paths"} == {k: v for k, v in hour.items() if k != "paths"}
+
+
+def test_adaptive_timestep_in_one_token_is_read():
+    assert door._adaptive_timestep_asked(["--adaptive-timestep on"]) == "on"
+    assert door._adaptive_timestep_asked(["--adaptive-timestep off", "--adaptive-timestep=off"]) is None
+
+
+def test_the_aida_row_names_its_model_rows_contract_and_weights():
+    from woof import earth2_run
+    from woof.hex import init_sources
+    row = init_sources.resolve_source(init_sources.load_table(), "earth2-aida")
+    _, model = earth2_run.resolve_model("aida")
+    # the runtime code commit (weathermesh-5c on GitHub) and the weights revision (Hugging Face) are two repositories
+    assert row["generation"]["contract_source"] == model["contract_source"]
+    assert row["license"]["weights"]["source"].endswith(f"/{model['weights']['revision']}/LICENSE.md")
+
+
+@pytest.mark.parametrize("source", ["gfs", "ifs", "earth2-fcn3"])
+def test_init_source_refuses_minutes_on_a_whole_hour_row(source):
+    from woof.hex import init_sources
+    row = init_sources.resolve_source(init_sources.load_table(), source)
+    with pytest.raises(init_sources.InitSourceRefusal, match="carries minutes"):
+        init_sources.admit_cycle(row, init_sources.Cycle.parse(MINUTE))
+    init_sources.admit_cycle(row, init_sources.Cycle.parse("2026-11-05T06"))
+
+
+def test_init_source_takes_minutes_on_an_analysis_row():
+    from woof.hex import init_sources
+    for source in ("earth2-aida", "earth2-healda-v2"):
+        row = init_sources.resolve_source(init_sources.load_table(), source)
+        init_sources.admit_cycle(row, init_sources.Cycle.parse(MINUTE))
+
+
+def test_tc_and_surface_names_follow_the_cycle():
+    """The TC composition and surface-input intermediates share _met_name: hour names unchanged; a minute cycle (which
+    admit_cycle refuses on their rows before they run) could not take the hour's name."""
+    import inspect
+    from woof.hex import init_sources, tc_vortex
+    assert init_sources._met_name(init_sources.Cycle.parse("2026-11-05T06"), "SFC") == "SFC:2026-11-05_06"
+    assert init_sources._met_name(init_sources.Cycle.parse(MINUTE), "SFC") == "SFC:2026-11-05_07:40"
+    assert "_met_name(cycle)" in inspect.getsource(tc_vortex)
+    assert '_met_name(analysis, "SFC")' in inspect.getsource(init_sources.decode_surface_input)
+
+
+def test_country_door_refuses_a_minute_cycle(tmp_path):
+    from woof.hex.country_door import plan
+    from woof.hex.errors import MpasPortError
+    args = build_parser().parse_args(['country', '--point=37,-96.5', '--radius-km', '300', '--fine-dx-m', '3000',
+                                      '--background-km', '96', '--source', 'gfs', '--cycle', MINUTE,
+                                      '--work-dir', str(tmp_path)])
+    with pytest.raises(MpasPortError, match="YYYY-MM-DDTHH"):
+        plan(args)
+
+
+def test_energy_hex_plan_refuses_a_minute_start():
+    from woof.energy.plan_hex import HexPlanRefusal, _check_start
+    with pytest.raises(HexPlanRefusal, match="YYYY-MM-DDTHH"):
+        _check_start(MINUTE)
+    assert _check_start("2026-11-05T07") == "2026-11-05T07"
+
+
+def test_go_hex_refuses_seconds(tmp_path):
+    from woof.go_hex import HexGoRefusal
+    with pytest.raises(HexGoRefusal, match="whole minute"):
+        _go(tmp_path, start="2026-11-05T07:40:30")
+
+
+def test_analysis_start_requires_a_minute_analysis_initial_source():
+    from woof.go_cli import GoRefusal, checked_config_fetch_cycle
+    fetch = {"source": "gfs", "cycle": "2026-11-05T06", "forecast_start_hour": 1, "initial_source": "rap"}
+    with pytest.raises(GoRefusal, match="Earth-2 analysis row"):
+        checked_config_fetch_cycle(fetch, start_time=datetime(2026, 11, 5, 7), analysis_start=True)
+
+
+def test_wrf_route_refuses_a_non_minute_initial_source_inside_the_hour():
+    from woof.go_cli import GoRefusal, checked_config_fetch_cycle
+    fetch = {"source": "gfs-pressure", "cycle": "2026-11-05T06", "forecast_start_hour": 1,
+             "initial_source": "rap"}
+    with pytest.raises(GoRefusal, match="forecast_start_hour starts at 2026-11-05T07:00:00"):
+        checked_config_fetch_cycle(fetch, start_time=datetime(2026, 11, 5, 7, 40))

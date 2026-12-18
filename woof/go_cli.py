@@ -172,6 +172,13 @@ def checked_config_fetch_cycle(fetch_table: dict, *, start_time=None, analysis_s
     from woof.initial_source import boundary_fetch_request
 
     initial = fetch_table.get("initial_source")
+    if initial and analysis_start:
+        # Only an analysis made at the start time skips the staged-chain check below.
+        from woof.fetch import source_takes_minute_cycle
+        if not isinstance(initial, str) or not source_takes_minute_cycle(initial):
+            raise GoRefusal(
+                f"[fetch].initial_source = {initial!r}: a run that starts from its initial source's own analysis "
+                "takes an Earth-2 analysis row (earth2-aida, earth2-healda-v2)")
     if initial and not analysis_start:
         # Only the staged (mapped-source) chain fetches and decodes a separate
         # analysis (runplan._staged_chain).  Breakage it prevents: the HiresW
