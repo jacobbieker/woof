@@ -1098,3 +1098,22 @@ def test_replay_mynn_header_refuses_wrong_pin_before_compiling(tmp_path):
                             text=True, capture_output=True)
     assert result.returncode == 2
     assert 'MYNN replay math header SHA-256 mismatch' in result.stderr
+
+
+def test_sm86_images_are_selectable_and_the_supplement_is_exact_compiler_bound(tmp_path, monkeypatch):
+    """The hex pack holds sm_89/90/100/120; the sm86hex supplement adds sm_86 rows for the recorded DA-lane
+    requests, read only for the compiler that built them."""
+    from woof.hex.cuda_backend import aot
+    write = pytest.importorskip("woof.hex.kernel_pack").write
+    monkeypatch.delenv("WOOF_HEX_AOT", raising=False)
+    assert "sm_86" in aot.EXTRA_ARCHITECTURES and "sm_86" not in aot.ARCHITECTURES
+    path = tmp_path / "sm86hex.json"
+    write(path, {"compiler": "test"}, [row("sm_86")])
+    monkeypatch.setattr(aot, "supplement_path", lambda identity: path)
+    assert len(aot.supplement_rows({"compiler": "test"})) == 1
+    assert aot.supplement_rows({"compiler": "another"}) == []
+    held = Pack(path, identity={"compiler": "test"})
+    assert held.select("hexcore.test", "source", ["--fmad=false"], "sm_86")[1] is None
+    assert held.select("hexcore.test", "source", ["--fmad=false"], "sm_80") == (None, "architecture_mismatch")
+    monkeypatch.setattr(aot, "supplement_path", lambda identity: tmp_path / "none.json")
+    assert aot.supplement_rows({"compiler": "test"}) == []

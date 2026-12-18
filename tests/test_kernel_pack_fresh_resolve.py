@@ -113,7 +113,7 @@ def test_a_fresh_resolve_starts_from_shipped_images(combination, monkeypatch):
     assert held.reason is None, (
         f"woof[{','.join(combination)}] resolves {identity['nvrtc_package']} and no shipped pack holds images "
         f"for it ({held.reason}): build them with tools/build_firstrun_pack.py in that environment")
-    assert {row["arch"] for row in held.rows} == set(aot.ARCHITECTURES)
+    assert {row["arch"] for row in held.rows} - set(aot.EXTRA_ARCHITECTURES) == set(aot.ARCHITECTURES)
     assert aot.unit_pack_path("firstrun", identity).is_file()
 
 
