@@ -77,6 +77,7 @@ def _run(cp, op, args):
 @pytest.mark.parametrize("op,args,bound", CASES, ids=[c[0] for c in CASES])
 def test_fast_route_on_gpu_close_to_numpy(cp, uploads, op, args, bound):
     dev = [cp.asarray(x) if isinstance(x, np.ndarray) else x for x in args]
+    getattr(cp, op)(*dev).get()      # first call: builds the kernel and uploads its constant tables once
     del uploads[:]
     got = getattr(cp, op)(*dev).get()
     assert not uploads, f"{op}: the fast route uploaded host words {uploads}"
