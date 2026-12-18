@@ -1810,7 +1810,17 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)
-runs on the WOOF column route (R1) only, and is refused with `--nudging`.
+runs on the WOOF column route (R1) and, opt-in, on the MPAS v8.4.2 suite
+route (R2, one card, cold start). On R2 each step re-binds every holder
+of the step (the dycore, the native physics scalars, the welded physics
+slots and the native clock), and the clock lands on the physics periods
+and the stream intervals. Held at a fixed step, the R2 adaptive run
+matches the fixed-step run bitwise. R2 refuses these by name: a cumulus
+interval, IAU, a named MPAS library, moving regions, restarts and
+checkpoints, and every attachment or diagnostic that reads the step once
+at setup (the accumulation, reduction, AFWA, lightning, HAILCAST and
+space-weather diagnostics, LES, chemistry, nudging and others). Both
+routes refuse it with `--nudging`.
 Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
