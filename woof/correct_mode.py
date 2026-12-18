@@ -258,13 +258,23 @@ PHYSICS_MODE_DEFAULT = PHYSICS_MODE_EXACT if STRICT else PHYSICS_MODE_CORRECT
 EXACT_RUN_ENV = "WOOF_PHYSICS_EXACT"
 
 
+_MARKED = False        # whether this module set the variable (it never clears one the user set)
+
+
 def mark_exact_run(mode) -> bool:
-    """Record an exact run for this process and the processes it starts
-    (``WOOF_PHYSICS_EXACT=1``); a correct-mode ``mode`` records nothing.
-    Returns whether it set the variable."""
+    """Record the run's mode for this process and the processes it starts: an
+    exact ``mode`` sets ``WOOF_PHYSICS_EXACT=1``, and a later correct-mode run in
+    the same process clears what an earlier exact run set here (a variable set
+    from outside is left alone).  Returns whether it set the variable."""
     import os
+    global _MARKED
     if mode != PHYSICS_MODE_EXACT:
+        if _MARKED:
+            os.environ.pop(EXACT_RUN_ENV, None)
+            _MARKED = False
         return False
+    if os.environ.get(EXACT_RUN_ENV) != "1":
+        _MARKED = True
     os.environ[EXACT_RUN_ENV] = "1"
     return True
 

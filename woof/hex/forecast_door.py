@@ -2068,6 +2068,9 @@ def _physics_mode_fields(arguments: argparse.Namespace,
                 f"applies {sorted(correct_mode.route_findings('arwen-column'))}")
     except correct_mode.CorrectModeRefusal as error:
         raise _refuse(str(error)) from error
+    # every route of an exact run keeps the host words of process-wide fast routes (woof.correct_mode.mark_exact_run)
+    from woof.correct_mode import mark_exact_run
+    mark_exact_run(mode)
     return {"physics_mode": mode, "physics_correct_skip": skip}
 
 

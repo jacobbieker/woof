@@ -30,7 +30,7 @@ import numpy as np
 
 from . import varchange as vc
 from .geometry import HexVarGeometry
-from .geovals import LinearGetValues, get_values
+from .geovals import GeoVaLsRefusal, LinearGetValues, get_values
 from .interp import MISSING, BarycentricInterpolator
 from .ioda import ObsSpace
 from .filters import FilterData, ObsFilters, QCState, huber_error, huber_options, huber_rho
@@ -71,6 +71,12 @@ class _Space:
         names = tuple(dict.fromkeys((*self.nl.geovars, *self.lin.geovars, *sorted(self.filters.geovars()))))
         self.geovals = (get_values(geom, state, self.interp, names) if traj is None
                         else traj.get_values(geom, self.interp, names, slot))
+        for g in dict.fromkeys((*self.nl.optional_geovars, *self.lin.optional_geovars)):
+            try:                                              # trajectory-only: skipped when the state lacks it
+                self.geovals.update(get_values(geom, state, self.interp, (g,)) if traj is None
+                                    else traj.get_values(geom, self.interp, (g,), slot))
+            except GeoVaLsRefusal:
+                pass
         self.qc = None
         if self.filters:
             self.qc = qc if qc is not None else QCState.initial(cfg.obs, self.simulated)

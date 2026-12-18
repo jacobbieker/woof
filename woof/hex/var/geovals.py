@@ -34,7 +34,11 @@ IDENTITY = {
     "eastward_wind_at_10m": "eastward_wind_at_10m", "northward_wind_at_10m": "northward_wind_at_10m",
     "air_temperature_at_2m": "air_temperature_at_2m",
     "skin_temperature_at_surface": "skin_temperature_at_surface",
+    "water_vapor_mixing_ratio_wrt_dry_air_at_2m": "water_vapor_mixing_ratio_wrt_dry_air_at_2m",
+    "land_sea_mask": "land_sea_mask",
 }
+Q2 = "water_vapor_mixing_ratio_wrt_dry_air_at_2m"   # MPAS q2 (mixing ratio wrt dry air), RdaSurface's 2 m humidity
+XLAND = "land_sea_mask"                              # MPAS xland (1 land, 2 water), RdaSurface's land mask
 TV = "virtual_temperature"
 GPH = "geopotential_height"
 GEOMZ = "height_above_mean_sea_level"
@@ -47,7 +51,8 @@ GEOMETRIC = frozenset({GPH, GEOMZ, SFC_GPH, SFC_GEOMZ})
 
 #: MPAS file fields -> state variables beyond :func:`~woof.hex.var.varchange.model_to_analysis`
 MPAS_EXTRA = {"u10": "eastward_wind_at_10m", "v10": "northward_wind_at_10m", "t2m": "air_temperature_at_2m",
-              "skintemp": "skin_temperature_at_surface"}
+              "skintemp": "skin_temperature_at_surface", "q2": "water_vapor_mixing_ratio_wrt_dry_air_at_2m",
+              "xland": "land_sea_mask"}
 
 
 class GeoVaLsRefusal(ValueError):
