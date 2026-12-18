@@ -46,7 +46,7 @@ __device__ static float iono_fexp(float x) {
 
 // Epstein layer, peak Nm at hm, scale B; zero above alpha > 25 as in IRI.
 __device__ static float iono_epstein(float nm, float hm, float b, float h) {
-    const float alpha = (b != 0.0f) ? (h - hm) / b : 30.0f;
+    const float alpha = (b != 0.0f) ? __fdiv_rn((h - hm), b) : 30.0f;
     if (alpha > 25.0f) return 0.0f;
     const float e = iono_fexp(alpha);
     const float d = 1.0f + e;
