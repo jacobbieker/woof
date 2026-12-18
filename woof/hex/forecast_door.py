@@ -6686,6 +6686,9 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                 # native MPAS-A takes one scalar transport step per model step (woof.hex.scalar_substep)
                 from .scalar_substep import follow_native_exact
                 follow_native_exact()
+                # and process-wide fast routes keep their host words (woof.correct_mode.mark_exact_run)
+                from woof.correct_mode import mark_exact_run
+                mark_exact_run("exact")
             announce_cpu_slots(native_config)
             announce_mynn_version(native_config)
             if not _no_card and not _card_problems:

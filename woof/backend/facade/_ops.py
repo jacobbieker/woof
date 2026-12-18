@@ -516,13 +516,16 @@ def _f64_on_device() -> bool:
 def _f64_fast() -> bool:
     """The fast-mode GPU routes whose words can differ from NumPy's host
     words (user decision 2026-12-18) are on: binary64 runs on the GPU
-    (:func:`_f64_on_device`) and the process is not in exact mode or strict
-    numerics (``GPUWM_WRF_EXACT=1``, ``GPUWM_NUMERICS=strict``,
-    ``WOOF_HEX_NUMERICS=strict``: woof.determinism's forcing variables), which
-    keep NumPy's words.  Read per call, so a test may switch it."""
+    (:func:`_f64_on_device`), the process is not in strict numerics
+    (``GPUWM_WRF_EXACT=1``, ``GPUWM_NUMERICS=strict``,
+    ``WOOF_HEX_NUMERICS=strict``: woof.determinism's forcing variables) and no
+    run in it named ``physics.mode = 'exact'`` (``WOOF_PHYSICS_EXACT=1``,
+    woof.correct_mode.mark_exact_run); those keep NumPy's words.  Read per
+    call, so a test may switch it."""
     import os
+    from woof.correct_mode import exact_run
     from woof.determinism import _forced_by
-    return _f64_on_device() and _forced_by(os.environ) is None
+    return _f64_on_device() and _forced_by(os.environ) is None and not exact_run()
 
 
 def _f64_astype(a, dtype):

@@ -49,7 +49,7 @@ def cp(monkeypatch):
     from woof import backend
     if backend.active() != "mlx":
         pytest.skip("runs under WOOF_BACKEND=mlx")
-    for name in ("GPUWM_WRF_EXACT", "GPUWM_NUMERICS", "WOOF_HEX_NUMERICS", "WOOF_METAL_F64_HOST"):
+    for name in ("GPUWM_WRF_EXACT", "GPUWM_NUMERICS", "WOOF_HEX_NUMERICS", "WOOF_METAL_F64_HOST", "WOOF_PHYSICS_EXACT"):
         monkeypatch.delenv(name, raising=False)
     import cupy
     return cupy
@@ -103,7 +103,8 @@ def test_fast_route_same_words_every_run_and_deterministic(cp, monkeypatch, op, 
 
 
 @pytest.mark.parametrize("env", [("GPUWM_WRF_EXACT", "1"), ("GPUWM_NUMERICS", "strict"),
-                                 ("WOOF_HEX_NUMERICS", "strict"), ("WOOF_METAL_F64_HOST", "1")])
+                                 ("WOOF_HEX_NUMERICS", "strict"), ("WOOF_METAL_F64_HOST", "1"),
+                                 ("WOOF_PHYSICS_EXACT", "1")])
 @pytest.mark.parametrize("op,args,bound", CASES, ids=[c[0] for c in CASES])
 def test_exact_and_strict_keep_numpy_words(cp, monkeypatch, env, op, args, bound):
     monkeypatch.setenv(*env)
