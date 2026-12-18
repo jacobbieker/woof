@@ -5,8 +5,8 @@ connectivity and the column extents, every field below and writes the
 integer ones back to the mesh pool: the minimum and maximum levels of
 edges and vertices (ocn_meshMinMaxLevel), the edge, cell and vertex masks
 and boundary flags, the edge signs and the kite index (ocn_meshSignIndexFields),
-the del2/del4 mesh scaling (ocn_meshScaling: ones, or the reference cell
-width's; the mesh-density form is refused), the reference vertical profile and the
+the del2/del4 mesh scaling (ocn_meshScaling: ones, the reference cell
+width's, or the mesh density's), the reference vertical profile and the
 vertical coordinate's movement weights (ocn_meshVertCoordInit), and the
 dummy cell's area (-1e34).  v8.4.2 takes these from the mesh file and its
 init routines; E3SM's forward step starts from E3SM's.  Integer work and
@@ -135,7 +135,42 @@ def vert_coord(ref_bottom_depth, configs: dict, real=np.float64) -> dict:
 X86_DEFAULT_NAN = np.uint64(0xFFF8000000000000).view(np.float64)
 
 
-def mesh_scaling(scaling_del2, scaling_del4, configs: dict, *, area_cell=None, cells_on_edge=None) -> dict:
+def max_mesh_density(mesh_density, configs: dict) -> float:
+    """``config_maxMeshDensity`` as ocn_meshCreate settles it (mpas_ocn_mesh.F:518-523): its
+    own value when not negative, else ``maxval(meshDensity)`` over the whole array as
+    allocated (the dummy cell's word among them; a maximum is exact in any order, so the
+    device's reduction is the oracle's word)."""
+    value = float(configs.get("config_maxMeshDensity", -1.0))
+    if value < 0.0:
+        import cupy as cp
+        value = float(cp.max(cp.asarray(mesh_density, dtype=cp.float64)))
+    return value
+
+
+def _density_scaling(del2, del4, mesh_density, cells_on_edge, max_density: float) -> None:
+    """The mesh-density form of ocn_meshScaling (mpas_ocn_mesh.F:1808-1818) on edges
+    1..nEdgesAll, in place: ``1/(avg/max)**(1/4)`` and ``1/(avg/max)**(3/4)`` with
+    ``avg = (meshDensity(cell1) + meshDensity(cell2))/2``.  v8.4.2's
+    ``ocn_init_routines_compute_mesh_scaling`` spells the same operations in the same order
+    (its ``meshScaling``, which E3SM does not keep, goes to scratch), so this is that
+    routine's device kernel (glibc's binary64 ``pow``, Arm optimized-routines)."""
+    import cupy as cp
+    from woof.hex.mpas_ocean import init_v842
+
+    n_edges = len(del2) - 1
+    d2 = cp.asarray(np.ascontiguousarray(del2, np.float64))
+    d4 = cp.asarray(np.ascontiguousarray(del4, np.float64))
+    scratch = cp.empty_like(d2)
+    density = cp.asarray(np.ascontiguousarray(mesh_density, np.float64))
+    coe = cp.asarray(np.ascontiguousarray(cells_on_edge, np.int32))
+    init_v842._launch("r8", "ocn_init_mesh_scaling_v842", n_edges, (
+        d2, d4, scratch, density, coe, np.int32(n_edges), np.float64(max_density)))
+    del2[:-1] = cp.asnumpy(d2)[:-1]
+    del4[:-1] = cp.asnumpy(d4)[:-1]
+
+
+def mesh_scaling(scaling_del2, scaling_del4, configs: dict, *, area_cell=None, cells_on_edge=None,
+                 mesh_density=None) -> dict:
     """ocn_meshScaling (mpas_ocn_mesh.F:1765-1828) on edges 1..nEdgesAll (the
     dummy edge keeps its words).  Without config_hmix_scaleWithMesh: ones.
     With it and config_hmix_use_ref_cell_width: the effective cell width
@@ -145,18 +180,19 @@ def mesh_scaling(scaling_del2, scaling_del4, configs: dict, *, area_cell=None, c
     is read as it stands before ocn_meshCreate writes the dummy cell's area,
     so an edge on the dummy cell takes that word (a negative one gives a NaN,
     :data:`X86_DEFAULT_NAN`; such an edge has no levels, so no tendency reads
-    it).  The mesh-density form (no reference width) is refused."""
+    it).  Without the reference width: the mesh-density form
+    (:func:`_density_scaling`, on the device) against :func:`max_mesh_density`;
+    an edge on the dummy cell reads the dummy cell's ``meshDensity`` word."""
     del2, del4 = np.array(scaling_del2), np.array(scaling_del4)
     if not configs.get("config_hmix_scaleWithMesh", False):
         del2[:-1] = 1.0
         del4[:-1] = 1.0
         return {"meshScalingDel2": del2, "meshScalingDel4": del4}
     if not configs.get("config_hmix_use_ref_cell_width", False):
-        raise ConfigurationRefusal(knob="config_hmix_use_ref_cell_width", value=False,
-                                   reason="the E3SM mesh init's mesh-density scaling (config_maxMeshDensity) "
-                                          "is not ported; the reference cell width is",
-                                   declaration="config_hmix_use_ref_cell_width = .true. "
-                                               "(or config_hmix_scaleWithMesh = .false.)")
+        if mesh_density is None:
+            raise ValueError("the mesh-density scaling needs meshDensity")
+        _density_scaling(del2, del4, mesh_density, cells_on_edge, max_mesh_density(mesh_density, configs))
+        return {"meshScalingDel2": del2, "meshScalingDel4": del4}
     ref = float(configs["config_hmix_ref_cell_width"])
     if not ref > 0.0:
         raise ConfigurationRefusal(knob="config_hmix_ref_cell_width", value=ref,
@@ -190,7 +226,8 @@ def mesh_create(mesh: dict, vertical_mesh: dict, configs: dict, n_levels: int) -
     mesh.update(levels)
     mesh.update(signs)
     mesh.update(mesh_scaling(mesh["meshScalingDel2"], mesh["meshScalingDel4"], configs,
-                             area_cell=mesh["areaCell"], cells_on_edge=mesh["cellsOnEdge"]))
+                             area_cell=mesh["areaCell"], cells_on_edge=mesh["cellsOnEdge"],
+                             mesh_density=mesh.get("meshDensity")))
     mesh["refBottomDepthTopOfCell"] = vert["refBottomDepthTopOfCell"]
     mesh["vertCoordMovementWeights"] = vert["vertCoordMovementWeights"]
     vertical_mesh["refLayerThickness"], vertical_mesh["refZMid"] = vert["refLayerThickness"], vert["refZMid"]

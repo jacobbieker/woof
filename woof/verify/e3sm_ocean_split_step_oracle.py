@@ -722,6 +722,13 @@ MESH_CASES = (
     # plan E2c: the reference-cell-width scaling, on positive scrambled areas
     # (the dummy cell's among them, so every edge's scaling is finite)
     ("e3sm_mesh_ref_cell_width", "e3sm_split_defaults", {**REFWIDTH_BASE, "_positive_area": True}),
+    # plan S2b: the mesh-density scaling, densities 0.02 to 1 (16x in cell
+    # width): the maximum from maxval(meshDensity) with the dummy cell's word
+    # 0 (MPAS's fill), and a given maximum below the densest cells (scalings
+    # above and below one) with a drawn dummy word
+    ("e3sm_mesh_density", "e3sm_split_defaults", {"config_hmix_scaleWithMesh": True, "_density": "zero_dummy"}),
+    ("e3sm_mesh_density_given_max", "e3sm_split_defaults", {
+        "config_hmix_scaleWithMesh": True, "config_maxMeshDensity": 0.6, "_density": "drawn"}),
 )
 
 #: every field ocn_meshCreate writes
@@ -760,6 +767,10 @@ def make_mesh_case(name: str, split_name: str, overrides: dict, precision: str =
             m[field] = (rs.random_sample(old.shape) - 0.5).astype(old.dtype)
     if overrides.get("_positive_area"):
         m["areaCell"] = 1.5e8 + 6.5e8 * rs.random_sample(np.shape(m["areaCell"]))
+    if overrides.get("_density"):
+        m["meshDensity"] = 0.02 + 0.98 * rs.random_sample(np.shape(m["meshDensity"]))
+        if overrides["_density"] == "zero_dummy":
+            m["meshDensity"][-1] = 0.0
     vm = split["pools"]["verticalMesh"]
     for field in ("refLayerThickness", "refZMid"):
         vm[field] = rs.random_sample(np.shape(vm[field]))
