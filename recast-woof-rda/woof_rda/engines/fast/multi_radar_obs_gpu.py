@@ -6,7 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -15,8 +15,8 @@ import netCDF4 as nc
 import numpy as np
 from scipy.spatial import cKDTree
 
+from ..det_scatter import GatherPlan, add_at_each
 from .mpas_4dvar_dyn_gpu import MpasGpuGeometry
-from .. import ordered_scatter as _ordered_scatter
 from .tempo_refl_gpu import tempo_refl_fwd_adj_s
 
 _OBS_CUDA = r"""
@@ -75,34 +75,6 @@ extern "C" __global__ void obs_interp3d_adj_f32(
     atomicAdd(&adj_field[i2 + kk1], g2 * z1);
 }
 
-// The same adjoint in a fixed order (WOOF_DETERMINISTIC=1, woof/determinism.py): one thread per
-// target point gathers its contributions in observation order, then corner order (0: c0,k0  1: c0,k1
-// 2: c1,k0  3: c1,k1  4: c2,k0  5: c2,k1), the order of a serial loop over the observations.  Each
-// contribution is the atomic kernel's (g * w) * z; the explicit roundings keep the sum uncontracted.
-extern "C" __global__ void obs_interp3d_adj_ordered_f32(
-    const int nTarget,
-    const int* __restrict__ target, const int* __restrict__ start, const int* __restrict__ entry,
-    const float* __restrict__ w0, const float* __restrict__ w1, const float* __restrict__ w2,
-    const float* __restrict__ wz0, const float* __restrict__ wz1,
-    const float* __restrict__ adj_out,
-    float* __restrict__ adj_field
-) {
-    int t = blockDim.x * blockIdx.x + threadIdx.x;
-    if (t >= nTarget) return;
-    int i = target[t];
-    float acc = adj_field[i];
-    for (int e = start[t]; e < start[t + 1]; ++e) {
-        int oc = entry[e];
-        int o = oc / 6, j = oc - 6 * o;
-        float g = adj_out[o];
-        if (g == 0.0f) continue;
-        float w = (j < 2) ? w0[o] : ((j < 4) ? w1[o] : w2[o]);
-        float z = (j & 1) ? wz1[o] : wz0[o];
-        acc = __fadd_rn(acc, __fmul_rn(__fmul_rn(g, w), z));
-    }
-    adj_field[i] = acc;
-}
-
 // Huber loss + gradient wrt y_mod:
 //   r = (y_mod - y_obs) / sigma
 //   if |r| <= delta: L = 0.5 * r^2,            dL/dy = r / sigma
@@ -142,15 +114,6 @@ extern "C" __global__ void huber_loss_grad_f32(
 _OBS_MOD = None
 
 
-def _deterministic() -> bool:
-    try:
-        from woof.determinism import enabled
-    except ImportError:     # a recast-woof without the switch: the variable alone
-        import os
-        return os.environ.get("WOOF_DETERMINISTIC", "0").strip() == "1"
-    return enabled()
-
-
 def _get_obs_mod():
     global _OBS_MOD
     if _OBS_MOD is None:
@@ -172,8 +135,6 @@ class GpuObsInterp3D:
     k1: cp.ndarray
     wz0: cp.ndarray
     wz1: cp.ndarray
-    # (target, start, entry) of the ordered adjoint, built on its first use
-    _ordered: Optional[Tuple[cp.ndarray, cp.ndarray, cp.ndarray]] = field(default=None, repr=False, compare=False)
 
     def fwd(self, field: cp.ndarray) -> cp.ndarray:
         if self.nObs == 0:
@@ -190,47 +151,26 @@ class GpuObsInterp3D:
         )
         return out
 
-    def _ordered_plan(self) -> Tuple[cp.ndarray, cp.ndarray, cp.ndarray]:
-        """Each target point's contributions, as flat ``6 * obs + corner`` entries, grouped by target and
-        in observation then corner order within a target (a sort on a unique key, so no stability is
-        assumed)."""
-        if self._ordered is None:
-            nv, n6 = self.nVert, 6 * self.nObs
-            cells = (self.c0, self.c0, self.c1, self.c1, self.c2, self.c2)
-            levels = (self.k0, self.k1) * 3
-            flat = cp.stack([cells[j].astype(cp.int64) * nv + levels[j] for j in range(6)], axis=1).reshape(n6)
-            entry = cp.argsort(flat * n6 + cp.arange(n6, dtype=cp.int64))
-            ordered = flat[entry]
-            heads = cp.flatnonzero(cp.concatenate([cp.ones(1, dtype=bool), ordered[1:] != ordered[:-1]]))
-            start = cp.concatenate([heads, cp.asarray([n6], dtype=heads.dtype)]).astype(cp.int32)
-            self._ordered = (ordered[heads].astype(cp.int32), start, entry.astype(cp.int32))
-        return self._ordered
-
     def adj(self, adj_out: cp.ndarray, adj_field: cp.ndarray) -> None:
-        """``adj_field += H^T adj_out``.  By default the contributions are atomic adds, so their order (and
-        the last bits) varies run to run; with ``WOOF_DETERMINISTIC=1`` (or exact or strict numerics) the
-        ordered kernel sums each point's contributions in observation order."""
+        """adj_field (cells, nVert) += the transpose of fwd applied to adj_out.
+
+        Each model point sums the observations that read it in a fixed order (det_scatter), so the result is the
+        same word for word on every run (a float atomicAdd here made two identical 4D-Var runs differ).
+        """
         if self.nObs == 0:
             return
-        mod = _get_obs_mod()
-        if _deterministic():
-            target, start, entry = self._ordered_plan()
-            kern = mod.get_function("obs_interp3d_adj_ordered_f32")
-            n = int(target.size)
-            tpb = 256
-            kern(
-                ((n + tpb - 1) // tpb,), (tpb,),
-                (n, target, start, entry, self.w0, self.w1, self.w2, self.wz0, self.wz1, adj_out, adj_field),
-            )
-            return
-        kern = mod.get_function("obs_interp3d_adj_f32")
-        tpb = 256
-        kern(
-            ((self.nObs + tpb - 1) // tpb,), (tpb,),
-            (self.nObs, self.nVert, self.c0, self.c1, self.c2,
-             self.w0, self.w1, self.w2, self.k0, self.k1, self.wz0, self.wz1,
-             adj_out, adj_field),
-        )
+        plan = self.__dict__.get("_det_plan")
+        if plan is None:
+            nv = np.int64(self.nVert)
+            c0, c1, c2 = (c.astype(cp.int64) * nv for c in (self.c0, self.c1, self.c2))
+            k0, k1 = self.k0.astype(cp.int64), self.k1.astype(cp.int64)
+            tgt = cp.stack([c0 + k0, c0 + k1, c1 + k0, c1 + k1, c2 + k0, c2 + k1], axis=1)
+            plan = GatherPlan(tgt.ravel(), cp.repeat(cp.arange(self.nObs, dtype=cp.int64), 6))
+            w = cp.stack([self.w0 * self.wz0, self.w0 * self.wz1, self.w1 * self.wz0,
+                          self.w1 * self.wz1, self.w2 * self.wz0, self.w2 * self.wz1], axis=1)
+            plan.weight("w", w)
+            self.__dict__["_det_plan"] = plan
+        plan.gather(adj_field, cp.ascontiguousarray(adj_out, dtype=cp.float32), wa=plan.weight("w", None))
 
 
 def build_obs_interp3d(
@@ -876,7 +816,16 @@ def eval_mrms_3d_grid_and_cloud_rh(
             comp_obs_safe = cp.where(comp_valid > 0.5, comp_obs, np.float32(0.0))
             lzc, dJ_dZc = huber_loss_and_grad(z_comp_mod, comp_obs_safe, inv_sig_c, w_c, np.float32(4.0))
             loss_z += lzc
-            dzc_dZ = sm_w * (np.float32(1.0) + tau * (Z_grid - z_comp_mod[:, None]))
+            # Below the exponential floor only the weighted value depends on Z.
+            # Moving the column maximum shifts every unfloored logit. The full
+            # normalized logit gradient sums to zero, so transfer the omitted
+            # terms to the maximum. Split that subgradient across tied maxima.
+            floored = tau * (Z_grid - z_max) <= np.float32(-30.)
+            top = Z_grid == z_max
+            centered = tau * (Z_grid - z_comp_mod[:, None])
+            shift = cp.sum(cp.where(floored, sm_w * centered, np.float32(0)), axis=1, keepdims=True)
+            dzc_dZ = cp.where(floored, sm_w, sm_w * (np.float32(1.) + centered))
+            dzc_dZ += top * (shift / cp.sum(top, axis=1, keepdims=True, dtype=cp.float32))
             dJ_dZ_tot += dJ_dZc[:, None] * dzc_dZ
 
         _, g_sr, g_ss, g_sg = tempo_refl_fwd_adj_s(sr, ss, sg, rho, temp, n0r, n0g, rhog, dJ_dZ=dJ_dZ_tot, z_floor=1.0)
@@ -907,7 +856,9 @@ def eval_mrms_3d_grid_and_cloud_rh(
         def_rh = cp.maximum(np.float32(0.0), rh_tgt - rh) * is_storm
         inv_s_c = np.float32(1.0 / sigma_rh_cloud)
         l_moist = float(cp.sum((0.5 * w_cloud_rh * 0.85) * (def_rh * inv_s_c).astype(cp.float64) ** 2).get())
-        adj_qv -= (np.float32(w_cloud_rh * 0.85) * def_rh * (inv_s_c * inv_s_c)) / cp.maximum(np.float32(1.0e-5), qvs)
+        # The cost squares the gated deficit. Differentiate the gate
+        # multiplier too, even where it lies strictly between zero and one.
+        adj_qv -= (np.float32(w_cloud_rh * 0.85) * def_rh * is_storm * (inv_s_c * inv_s_c)) / cp.maximum(np.float32(1.0e-5), qvs)
 
         in_dry_z = ((z_agl >= 1400.0) & (z_agl <= 8500.0)).astype(cp.float32) * mrms.valid_mask
         is_false = mrms.clear_mask * ((comp_obs_g[:, None] < 10.0).astype(cp.float32)) * ((z_bg_3d >= 10.0).astype(cp.float32)) * in_dry_z
@@ -1027,8 +978,5 @@ def eval_asos_train_slot(
     lu, gu = huber_loss_and_grad(u_mod, asos.u_obs, cp.full_like(u_mod, np.float32(1.0 / sigma_uv)), wuv, 3.0)
     lv, gv = huber_loss_and_grad(v_mod, asos.v_obs, cp.full_like(v_mod, np.float32(1.0 / sigma_uv)), wuv, 3.0)
 
-    _ordered_scatter.add_at(adj_dth[:, 0], ci, gt * ex0)
-    _ordered_scatter.add_at(adj_dqv[:, 0], ci, gq)
-    _ordered_scatter.add_at(adj_u[:, 0], ci, gu)
-    _ordered_scatter.add_at(adj_v[:, 0], ci, gv)
+    add_at_each(ci, (adj_dth[:, 0], gt * ex0), (adj_dqv[:, 0], gq), (adj_u[:, 0], gu), (adj_v[:, 0], gv))
     return lt + lq + lu + lv
