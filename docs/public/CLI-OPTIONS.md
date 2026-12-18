@@ -807,7 +807,7 @@ Everything is listed with the help text the tool itself prints.  A door's positi
 | `--accept-licence LICENCE` | explicitly accept a model row's exact restricted/unresolved weight licence; repeat for multiple licences |
 | `--area` | south,west,north,east; without --nest, author a 3 km regional domain |
 | `--card` | planning card name or capacity, passed to domain/cyclone-setup |
-| `--cycle` | explicit initialization in UTC, YYYY-MM-DDTHH |
+| `--cycle` | explicit initialization in UTC, YYYY-MM-DDTHH; YYYY-MM-DDTHH:MM with an Earth-2 analysis --ic-source (earth2-healda-v2, earth2-aida) |
 | `--diagnose` | diagnostic table rows: derived-ws10m, windgust |
 | `--dry-run` | check the job against every refusal the real run applies and write its canonical JobSpec, without fetching or running |
 | `--earth2-input` | reuse a completed fetch directory after checking model, cycle, horizon, coverage and artifact hashes; auto placement searches a regional input's area |
@@ -816,7 +816,8 @@ Everything is listed with the help text the tool itself prints.  A door's positi
 | `--export {earth2}` | _(the parser declares no help text for this option)_ |
 | `--geog-root DIR` | geography tree the regional or nest preparation reads (default: the staged WPS_GEOG tree); a dry run checks the named tree |
 | `--hours` | _(the parser declares no help text for this option)_ |
-| `--ic-source` | initial conditions: era5, gfs, hrrr, ifs, nnja |
+| `--ic-analysis DIR` | start from a finished Earth-2 analysis folder (earth2-healda-v2 or earth2-aida) instead of running it; its model and cycle are checked; repeat for each input-history time |
+| `--ic-source` | initial conditions: era5, gfs, hrrr, ifs, nnja, earth2-aida, earth2-healda-v2 |
 | `--mix` | parent sources and counts, e.g. source:18,source:18 |
 | `--model` | table id or alias |
 | `--nest` | inner grid spacing, e.g. 2.5km |
@@ -1755,7 +1756,8 @@ Takes no options of its own.
 | `--da-obs-half-width HOURS` | earth2-aida: narrow each update's observation window to +-HOURS around it (the model reads at most its training +-1.5 h); HealDA v2's frame windows are fixed at +-3 h |
 | `--earth2-batch-root` | shared generated-member batch folder |
 | `--earth2-batch-size` | members per admitted GPU sub-batch |
-| `--earth2-ic-source NAME` | Earth-2 sources: the analysis the model starts from (a runtime row of woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs); default the model row's own (IFS for the AIFS rows, else ERA5) |
+| `--earth2-ic-analysis DIR` | Earth-2 forecast rows: start from a finished Earth-2 analysis folder (a fetch of earth2-healda-v2 or earth2-aida) instead of running it; its model and cycle are checked. Repeat for each input-history time (T-6 h ...); times without a folder are run |
+| `--earth2-ic-source NAME` | Earth-2 sources: the analysis the model starts from (a runtime row of woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs, or an Earth-2 analysis earth2-healda-v2 / earth2-aida, which woof runs at --cycle, any minute, and at each input-history time the row reads); default the model row's own (IFS for the AIFS rows, else ERA5) |
 | `--earth2-members` | complete comma-separated Earth-2 noise-id roster |
 | `--earth2-obs {nnja,wis2,nnja+wis2,wis2-only}` | Earth-2 analysis rows (earth2-healda-v2, earth2-aida): the observations assimilated. nnja (default): the model's NNJA archive; wis2: the streams the WIS2 Global Cache archive covers (bkr/obs/wis2.icechunk, woof.obs.wis2's QC: conventional, GPS-RO, AMVs, AMSU-A, and for HealDA v2 IASI and CrIS) from WIS2, the rest from NNJA; nnja+wis2: NNJA plus each WIS2 report it lacks; wis2-only: WIS2 alone |
 | `--earth2-weights-package` | local pinned Earth2Studio weight package |

@@ -707,10 +707,15 @@ def prefetch_initial_conditions(request, input_coords, workers):
     """Pull the rollout's initial state into this run's data cache on the CPU."""
     import numpy as np
     import torch
-    import earth2studio.data as data
     from earth2studio.data import fetch_data
     torch.set_num_threads(workers)
-    source = getattr(data, request["ic_class"])(**request.get("ic_kwargs", {}))
+    if request["ic_class"] == WOOF_ANALYSIS and not request.get("ic_kwargs", {}).get("frames"):
+        # The analyses this forecast starts from had only their CPU stage; their frames come with a card.
+        return dict(source=WOOF_ANALYSIS, init=request["init"], cache=None, variables=len(input_coords["variable"]),
+                    deferred="the Earth-2 analysis frames are made by the generating run")
+    source = _ic_source(request)
+    if isinstance(source, WoofAnalysisSource):
+        source.require(input_coords["variable"])
     x = fetch_data(source=source, time=np.array([np.datetime64(request["init"])]),
                    variable=np.array(input_coords["variable"]),
                    lead_time=np.array(input_coords["lead_time_ns"], dtype="timedelta64[ns]"),
@@ -794,10 +799,9 @@ def prepare_loader_inputs(request):
             continue
         import numpy as np
         import torch
-        import earth2studio.data as data
         from earth2studio.data import fetch_data
         torch.set_num_threads(_cpu_count())
-        source = getattr(data, source_class)(**source_kwargs)
+        source = _ic_source(request, source_class, source_kwargs)
         x = fetch_data(source=source, time=np.array([np.datetime64(clock)]),
                        variable=preparation["variables"], device=torch.device("cpu"))
         temporary = path.with_suffix(path.suffix + ".new")
@@ -1627,6 +1631,96 @@ def _woof_background(plan, variables, signature):
                                 "variable": variables, "lat": grid_lat, "lon": grid_lon})
 
 
+WOOF_ANALYSIS = "WoofAnalysis"
+
+
+def _ic_source(request, class_name=None, kwargs=None):
+    """The initial-condition data source a request names: an Earth2Studio class, or woof's analysis frames."""
+    name = request["ic_class"] if class_name is None else class_name
+    kwargs = request.get("ic_kwargs", {}) if kwargs is None else kwargs
+    if name == WOOF_ANALYSIS:
+        return WoofAnalysisSource(**kwargs)
+    import earth2studio.data as data
+    return getattr(data, name)(**kwargs)
+
+
+class WoofAnalysisSource:
+    """An Earth2Studio data source over the Earth-2 analyses woof made (``ic_class`` ``WoofAnalysis``).
+
+    ``frames`` maps each analysis time (naive UTC ISO) to member 0's lead-0 frame of that analysis run, the
+    NetCDF layout ``_write_frame`` writes (and :func:`_woof_background` reads). ``source(time, variable)``
+    gives an ``xr.DataArray`` over ``(time, variable, lat, lon)`` in ARCO's conventions (latitude from north
+    to south, longitude 0..360 east), so ``fetch_data`` takes it as it takes ARCO: history leads are times
+    here, and a model grid that is an exact subset (720 rows of HealDA's 721) is selected by ``fetch_data``.
+    A time or variable the analyses lack is refused; nothing is regridded or filled."""
+
+    def __init__(self, frames, analysis=None, **_):
+        import numpy as np
+        self.analysis = analysis or "Earth-2"
+        self.frames = {np.datetime64(str(moment), "ns"): str(path) for moment, path in dict(frames).items()}
+        self._variables = None
+        self._grid = None
+
+    def _read(self, path):
+        import xarray as xr
+        return xr.open_dataset(path)
+
+    def _inventory(self):
+        if self._variables is None:
+            import numpy as np
+            with self._read(next(iter(self.frames.values()))) as frame:
+                self._variables = [str(name) for name in frame.data_vars
+                                   if frame[name].ndim >= 2 and name not in ("lat", "lon")]
+                self._grid = (np.asarray(frame["lat"].values), np.asarray(frame["lon"].values))
+        return self._variables, self._grid
+
+    def require(self, variables, coords=None):
+        """Refuse a model whose inputs the analysis lacks, or whose grid it does not hold exactly."""
+        import numpy as np
+        have, (lat, lon) = self._inventory()
+        missing = [str(name) for name in np.asarray(variables).tolist() if str(name) not in have]
+        if missing:
+            raise ValueError(f"the {self.analysis} analysis has no {', '.join(missing)}, which the model takes as "
+                             "input; start it from another source")
+        if coords is not None and "lat" in _sizes(coords) and "lon" in _sizes(coords):
+            want_lat = np.round(np.asarray(_labels(coords, "lat"), dtype=float), 6)
+            want_lon = np.round(np.asarray(_labels(coords, "lon"), dtype=float) % 360.0, 6)
+            if not (np.isin(want_lat, np.round(lat.astype(float), 6)).all()
+                    and np.isin(want_lon, np.round(lon.astype(float) % 360.0, 6)).all()):
+                raise ValueError(f"the model reads a {want_lat.size}x{want_lon.size} grid the {self.analysis} "
+                                 f"analysis ({lat.size}x{lon.size}) does not hold; it is not regridded")
+
+    def __call__(self, time, variable):
+        import numpy as np
+        import xarray as xr
+        times = np.atleast_1d(np.asarray(time, dtype="datetime64[ns]"))
+        variables = [variable] if isinstance(variable, str) else [str(name) for name in np.asarray(variable).tolist()]
+        stacks, grid = [], None
+        for moment in times:
+            path = self.frames.get(moment)
+            if path is None:
+                raise ValueError(f"no {self.analysis} analysis at {moment}; woof made them at "
+                                 + ", ".join(str(key) for key in sorted(self.frames)))
+            with self._read(path) as frame:
+                missing = [name for name in variables if name not in frame.data_vars]
+                if missing:
+                    raise ValueError(f"the {self.analysis} analysis at {moment} has no {', '.join(missing)}; "
+                                     "a model input is never filled")
+                stack = np.stack([np.asarray(frame[name].values).reshape(frame[name].shape[-2:])
+                                  for name in variables])
+                lat, lon = np.asarray(frame["lat"].values), np.asarray(frame["lon"].values) % 360.0
+            # ARCO's order: latitude north to south, longitude ascending from 0.
+            lat_order, lon_order = np.argsort(-lat, kind="stable"), np.argsort(lon, kind="stable")
+            stack, lat, lon = stack[:, lat_order][:, :, lon_order], lat[lat_order], lon[lon_order]
+            if grid is not None and not (np.array_equal(grid[0], lat) and np.array_equal(grid[1], lon)):
+                raise ValueError(f"the {self.analysis} analyses are on different grids")
+            grid = (lat, lon)
+            stacks.append(stack)
+        return xr.DataArray(np.stack(stacks), dims=("time", "variable", "lat", "lon"),
+                            coords={"time": times, "variable": np.array(variables),
+                                    "lat": grid[0], "lon": grid[1]})
+
+
 def _observations_with_wis2(wis2, streams, sources, schemas, init, fetch_dataframes):
     """The model's frames with WIS2's (``woof/obs/e2s_obs_merge.py``, loaded by path), and rows by source."""
     from importlib.util import module_from_spec, spec_from_file_location
@@ -1825,7 +1919,10 @@ def main(argv) -> int:
         stage("model_load", started, f"{build_threads} threads" + (" + GPU basis" if disco_on_gpu else "")
               + " / network")
         _progress(clock, f"model on cuda; model_load {loaded - started:.1f}s")
-        source = getattr(data, request["ic_class"])(**request.get("ic_kwargs", {}))
+        source = _ic_source(request)
+        if isinstance(source, WoofAnalysisSource):
+            # The model's own inputs, before any rollout: every variable, on a grid the analysis holds.
+            source.require(_labels(model.input_coords(), "variable"), model.input_coords())
         output_coords = OrderedDict()
         area = request.get("area")
         # Use the model's declared output grid, including 720-row or regional

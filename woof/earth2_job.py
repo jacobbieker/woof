@@ -165,7 +165,7 @@ def _preflight(spec):
         raise ValueError("a regional forecast needs --area, or --storm with --nest")
 
 
-def run_job(spec, out, *, earth2_input=None, geog_root=None):
+def run_job(spec, out, *, earth2_input=None, geog_root=None, ic_analysis=None):
     root = Path(out).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     if (root / "receipt.json").exists():
@@ -190,9 +190,10 @@ def run_job(spec, out, *, earth2_input=None, geog_root=None):
         config = root / "cyclone.toml" if spec["nest_km"] is not None else root / "regional.toml"
         wps = config.with_suffix(".namelist.wps")
         source = _source_token(spec["model"])
-        # The job contract uses full UTC ISO; existing public setup flags
-        # deliberately accept only YYYY-MM-DDTHH.
-        cycle_token = datetime.fromisoformat(spec["cycle"].replace("Z", "+00:00")).strftime("%Y-%m-%dT%H")
+        # The job contract uses full UTC ISO; the public setup flags take YYYY-MM-DDTHH, and YYYY-MM-DDTHH:MM
+        # off the hour (a start from an Earth-2 analysis), which strftime("%H") silently dropped.
+        from woof.fetch import cycle_text
+        cycle_token = cycle_text(datetime.fromisoformat(spec["cycle"].replace("Z", "+00:00")))
         history_interval = str(min(21600, spec["hours"] * 3600))
         hardware_args = ["--card", spec["card"]] if "card" in spec else []
         # --geog-root names the tree every preparation of this job reads (domain, prep, ensemble).
@@ -220,6 +221,9 @@ def run_job(spec, out, *, earth2_input=None, geog_root=None):
         if earth2_input is not None:
             receipt["earth2_input"] = str(Path(earth2_input).expanduser().resolve())
             fetch_command.extend(("--earth2-input", receipt["earth2_input"]))
+        for folder in ic_analysis or ():
+            receipt.setdefault("ic_analysis", []).append(str(Path(folder).expanduser().resolve()))
+            fetch_command.extend(("--ic-analysis", str(Path(folder).expanduser().resolve())))
         _command("fetch-model", fetch_command, root, receipt)
         fetched = json.loads((root / "source" / "earth2-run.json").read_text())
         runner = fetched.get("runner", {})
@@ -356,7 +360,7 @@ def run_job(spec, out, *, earth2_input=None, geog_root=None):
     return 0
 
 
-def _fetch(spec_path, out, input_dir=None):
+def _fetch(spec_path, out, input_dir=None, ic_analysis=()):
     from woof.earth2_run import run_model
     from woof.earth2_fetch_cache import remember, reuse
     spec = json.loads(Path(spec_path).read_text())
@@ -368,7 +372,8 @@ def _fetch(spec_path, out, input_dir=None):
     if (reuse(spec, out, input_dir) if input_dir is not None else reuse(spec, out)) is not None:
         return
     run_model(model=spec["model"], cycle=datetime.fromisoformat(spec["cycle"].replace("Z", "+00:00")),
-              hours=spec["hours"], area=spec["area"], out=Path(out), ic_source=spec["ic_source"])
+              hours=spec["hours"], area=spec["area"], out=Path(out), ic_source=spec["ic_source"],
+              **({"ic_analysis": list(ic_analysis)} if ic_analysis else {}))
     remember(spec, Path(out) / "earth2-run.json")
 
 
@@ -383,6 +388,7 @@ if __name__ == "__main__":
             inputs = list(_values(sys.argv[4:], "--earth2-input"))
             if len(inputs) > 1:
                 raise ValueError("supply --earth2-input once")
-            _fetch(sys.argv[2], sys.argv[3], inputs[0] if inputs else None)
+            _fetch(sys.argv[2], sys.argv[3], inputs[0] if inputs else None,
+                   list(_values(sys.argv[4:], "--ic-analysis")))
     else:
         raise SystemExit("internal entry: fetch JOB_SPEC OUT, or stage ADMISSION COMMAND ...")
