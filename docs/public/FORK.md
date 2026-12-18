@@ -851,8 +851,8 @@ the predicates, `max`/`min`/`nanmax`/`nanmin`/`any`/`all` over any axes,
 `_indexglue.py`). In the component tests that use them (hex stochastic
 physics, LETKF, MALI, MICM, nudging) the facade's host fallbacks drop from
 14,490 calls (890 ms) to 2,075 (145 ms). What stays on the host: the
-transcendentals (fast mode runs them on the GPU, see the next paragraph),
-`matmul` (on the GPU it would change the words), a
+transcendentals and `matmul` (fast mode runs them on the GPU, see the next
+paragraphs), a
 default-kind float `argsort`/`sort` (its ties are not defined), and a
 binary64 running sum over a few long lines (`cumsum`, an axis-0 `sum`),
 which the host's NumPy runs faster than one GPU thread per line.
@@ -876,6 +876,20 @@ sets `WOOF_PHYSICS_EXACT=1` for the process, and a later correct-mode run in
 the same process clears it) and strict numerics
 (`GPUWM_NUMERICS=strict`, `WOOF_HEX_NUMERICS=strict`) keep NumPy's host
 words, as does `WOOF_METAL_F64_HOST=1`.
+Fast mode also runs float `matmul`, `@` and 1-D/2-D `dot` on the Metal GPU
+(`woof.backend.facade._matmul`): one thread per output element, a fused
+multiply-add per contracted index in index order (the fixed-order `bgemm`),
+so the words are the same on every run and differ from the host BLAS's by
+rounding (max error relative to sum |a_i b_i|, about 1e-15 per contracted
+element in binary64, 1e-6 in binary32). Time on an M3 Max, host to GPU: the
+RdaEnsembleB ensemble square-root products (binary32) 27 to 4.3 ms, the
+LETKF `C Yb` batch (5520 of 10x200x10, binary64) 68 to 14 ms. Large
+binary64 products are the exception, because the host BLAS beats a
+thread-per-output kernel: a single product at 64^3 multiply-adds or more
+(`HOST_F64_SINGLE_MNK`, 512^3 took 2.4 ms on the host and 16 ms on the GPU)
+and a batch whose matrices have 2M or more each (`HOST_F64_BATCH_ITEM_MNK`) run on
+the host BLAS, with its words. Binary32 products of any size stay on the GPU.
+Exact mode and strict numerics keep the host BLAS for every product.
 `WOOF_METAL_GPU_TIMES` times each kernel. Its per-launch command
 buffers also hold the lazy MLX work the launch waited on, and their GPU
 intervals overlap, so a facade write (`woof_copy_4`) used to carry other

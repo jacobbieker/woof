@@ -978,9 +978,22 @@ ndarray.__pos__ = lambda self: self.copy()
 ndarray.__abs__ = lambda self: UFUNCS["abs"](self)
 ndarray.__invert__ = lambda self: _apply("invert", "bitwise_invert", self)
 ndarray.__hash__ = None
-# a @ b: NumPy's matmul on the host words (cupy.matmul in the facade)
-ndarray.__matmul__ = lambda self, other: from_host(np.matmul(self.get(), _host(other)))
-ndarray.__rmatmul__ = lambda self, other: from_host(np.matmul(_host(other), self.get()))
+# a @ b: on the GPU in fast mode (woof.backend.facade._matmul), else NumPy's
+# matmul on the host words (cupy.matmul in the facade)
+def _matmul(a, b):
+    from woof.backend.facade._matmul import matmul
+    r = matmul(a, b)
+    return r if r is not None else from_host(np.matmul(_host(a), _host(b)))
+
+
+def _dot(a, b):
+    from woof.backend.facade._matmul import dot
+    r = dot(a, b)
+    return r if r is not None else from_host(np.dot(_host(a), _host(b)))
+
+
+ndarray.__matmul__ = lambda self, other: _matmul(self, other)
+ndarray.__rmatmul__ = lambda self, other: _matmul(other, self)
 
 def _cumsum(a, axis=None, dtype=None):
     from woof.backend.facade._indexglue import cumsum
@@ -1023,7 +1036,7 @@ METHODS.update({
     "round": lambda a, decimals=0: UFUNCS["round"](a) if decimals == 0 else
     from_host(np.round(a.get(), decimals)),
     "cumsum": lambda a, axis=None, dtype=None, out=None: _scan_out(_cumsum(a, axis, dtype), out),
-    "dot": lambda a, b: from_host(np.dot(a.get(), _host(b))),
+    "dot": _dot,
     "take": lambda a, indices, axis=None, out=None, mode="raise": _scan_out(
         _take(a, indices, axis, mode), out),
 })
