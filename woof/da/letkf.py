@@ -2153,7 +2153,9 @@ def analyze(
     # The kernel takes CuPy arrays only; a host namespace (numpy, or a test's
     # numpy-backed stand-in) keeps its own products, which are already one
     # answer per input.
-    on_cupy = getattr(solve_xp, "__name__", "") == "cupy"
+    # woof's Metal facade stands in for CuPy and takes the same device route.
+    on_cupy = (getattr(solve_xp, "__name__", "") == "cupy"
+               or bool(getattr(solve_xp, "__woof_facade__", False)))
     fixed_order = on_cupy and config.matmul == "fixed-order"
     diagnostics.matmul = str(config.matmul) if on_cupy else "numpy"
     if fixed_order:
