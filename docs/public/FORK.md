@@ -842,6 +842,11 @@ for the ranks and an index-ordered scan for the emission, with the same
 words (a 360 x 360 fine fire grid: 3.86 to 0.011 s per generation on an
 A6000, 27.2 to 0.012 s on an M3 Max; a 1000 x 1000 grid takes 0.03 s,
 where the old selection had not finished one generation after 28 minutes).
+Inserting the new firebrands into the particle arrays
+(`sfire_spotting_generate`, also one GPU thread over the whole capacity)
+is parallel too: a count, a check, a write and a consume kernel give the
+serial insert's particles, identifiers and counters word for word; a
+refused insert still raises at the insert.
 The `woof.radtran` spectral diagnostic (`radtran_*`) is cheaper, keeping
 the same words. `radtran_disort.cu` compiles in about 6 minutes in
 0.55 GB, against over an hour in over 17 GB before: its helpers are kept
