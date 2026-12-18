@@ -632,6 +632,10 @@ def regional_argv(request: Mapping[str, Any], args, config: Path, *, shape: Path
     """The ``woof hex regional`` command this go run is."""
 
     cycle, lead = _cycle_and_lead(request, args)
+    if cycle.minute:
+        raise HexGoRefusal(
+            f"cycle {cycle:%Y-%m-%dT%H:%M} is off the hour: the hex regional door starts only "
+            "at a whole-hour source cycle, so a minute-resolution analysis cannot start a hex run yet")
     argv = ["regional", "--shape", str(shape), "--cycle", cycle.strftime("%Y-%m-%dT%H"),
             "--source", str(request["fetch"]["source"]), "--hours", str(request["hours"]),
             "--history-every-minutes", str(request["history_every_minutes"]),

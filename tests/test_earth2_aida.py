@@ -72,10 +72,11 @@ def test_the_update_count_puts_the_background_on_an_ifs_ens_cycle(hour, steps, l
     assert (datetime(2026, 11, 5, hour).hour + lead) % 6 == 0
 
 
-def test_an_analysis_off_the_three_hour_clock_is_refused():
+def test_an_analysis_off_the_three_hour_clock_takes_two_updates_from_a_planned_background():
     model_id, row = _row()
-    with pytest.raises(ValueError, match="3 h update clock"):
-        earth2_run.analysis_observations(model_id, row, datetime(2026, 11, 5, 1))
+    obs = earth2_run.analysis_observations(model_id, row, datetime(2026, 11, 5, 1))
+    plan = obs["background_plan"]
+    assert obs["assimilation_steps"] == 2 and (plan["init"], plan["leads_hours"]) == ("2026-11-04T18:00:00", [0, 3])
 
 
 def test_a_zoned_cycle_is_ruled_on_its_utc_hour():
@@ -87,7 +88,8 @@ def test_a_zoned_cycle_is_ruled_on_its_utc_hour():
 
 def test_healda_observations_are_unchanged_by_the_step_rule():
     model_id, row = earth2_run.resolve_model("healda-v2")
-    assert earth2_run.analysis_observations(model_id, row, datetime(2026, 11, 5)) == row["observations"]
+    assert earth2_run.analysis_observations(model_id, row, datetime(2026, 11, 5)) == dict(
+        row["observations"], time_of_day_out_of_training=False)
 
 
 def test_metal_is_refused_by_name_before_anything_is_fetched(monkeypatch, tmp_path):
