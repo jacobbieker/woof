@@ -404,9 +404,10 @@ def generate_particles(coordinates, prop, ident, release, release_prop, control,
         *map(np.int32,(capacity,nrel,imported,source_prefix))))
     _launch("sfire_spotting_generate_consume",max(3*nrel,1),(release,work,*dims))
     _launch("sfire_spotting_generate_finish",1,(control,work,np.int32(capacity)))
-    # a resident step defers the refusal word to its end-of-step drain (site "sfire-")
+    # read now (describe=None), as the serial insert did: a deferred refusal would let
+    # the step compact a partly written particle state before the drain raised
     from woof.core.health_ledger import read_status
-    if read_status(control[2:],site="sfire-spotting-insert",describe=_insert_refused):
+    if read_status(control[2:],site="sfire-spotting-insert",describe=None):
         _insert_refused(1)
     return coords,prop,ident,release,control
 
