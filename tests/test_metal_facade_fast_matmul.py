@@ -21,7 +21,7 @@ _RNG = np.random.default_rng(20261218)
 
 #: (shape of a, shape of b): 2-D, batched, broadcast batches, 1-D operands
 SHAPES = [((7, 5), (5, 3)), ((4, 6, 9), (4, 9, 6)), ((6, 9), (4, 9, 2)), ((3, 1, 4, 5), (2, 5, 4)),
-          ((5,), (5, 3)), ((4, 5), (5,)), ((8,), (8,)), ((64, 320), (320, 320))]
+          ((5,), (5, 3)), ((4, 5), (5,)), ((8,), (8,)), ((40, 300), (300, 20))]
 
 
 @pytest.fixture
@@ -122,3 +122,41 @@ def test_refusals_keep_numpy(cp):
     np.testing.assert_array_equal(ints, np.arange(6).reshape(2, 3) @ np.arange(6).reshape(3, 2))
     empty = (cp.asarray(np.ones((0, 4))) @ cp.asarray(np.ones((4, 2)))).get()
     assert empty.shape == (0, 2)
+
+
+def _on_host(cp, uploads, a, b):
+    """Run a @ b and say whether it took the host route (it uploads NumPy's words)."""
+    da, db = cp.asarray(a), cp.asarray(b)
+    del uploads[:]
+    got = (da @ db).get()
+    return bool(uploads), got
+
+
+def test_large_f64_products_take_the_host_blas_at_the_documented_threshold(cp, uploads):
+    from woof.backend.facade import _matmul
+    assert _matmul.HOST_F64_SINGLE_MNK == 1 << 18 and _matmul.HOST_F64_BATCH_ITEM_MNK == 1 << 22
+    k = _matmul.HOST_F64_SINGLE_MNK
+    for kk, host in ((k - 1, False), (k, True)):       # (1,k) @ (k,1): m*n*k = k
+        a, b = _RNG.standard_normal((1, kk)), _RNG.standard_normal((kk, 1))
+        went_host, got = _on_host(cp, uploads, a, b)
+        assert went_host is host
+        if host:
+            assert got.tobytes() == np.matmul(a, b).tobytes()      # NumPy's words
+    bk = _matmul.HOST_F64_BATCH_ITEM_MNK
+    for kk, host in ((bk - 1, False), (bk, True)):      # (2,1,k) @ (2,k,1): m*n*k per matrix = k
+        a, b = _RNG.standard_normal((2, 1, kk)), _RNG.standard_normal((2, kk, 1))
+        went_host, got = _on_host(cp, uploads, a, b)
+        assert went_host is host
+
+
+def test_f32_and_batched_small_f64_products_stay_on_the_gpu_however_large(cp, uploads):
+    a = _RNG.standard_normal((512, 512)).astype(np.float32)
+    assert _on_host(cp, uploads, a, a)[0] is False                       # f32 single, 134M multiply-adds
+    a = _RNG.standard_normal((64, 64, 64))
+    assert _on_host(cp, uploads, a, a)[0] is False                       # f64 batch of small matrices
+
+
+def test_exact_mode_keeps_the_host_route_below_the_threshold_too(cp, uploads, monkeypatch):
+    monkeypatch.setenv("WOOF_PHYSICS_EXACT", "1")
+    a = _RNG.standard_normal((4, 5))
+    assert _on_host(cp, uploads, a, a.T)[0] is True
