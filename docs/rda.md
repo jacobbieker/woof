@@ -52,3 +52,9 @@ woof hex forecast --analysis RDA_BUNDLE --mesh x1.40962 --grid GRID --static STA
   was. The regional engines are refused with these flags: they
   analyse on the meshes their own recipes build. The flags are read by the `woof rda` door, not by the
   `woof-rda` console script.
+
+Gate (Mac Metal, `rda-mlx`, WOOF-RDA 1.2.7):
+- Input: a 120 km (x1.40962) hex init at 2026-12-17 00 UTC as `--bundle-in`, with GDAS prepbufr and GPS-RO from `--raw-dir`.
+- RDA's global 4D-Var (30 min window, 6 L-BFGS iterations) lowers J from 70513 to 58353 (-17%).
+- `--bundle-iau-window 1800` gives an init bundle with an IAU increment.
+- `woof hex forecast --analysis` runs it 1 hour with IAU on.
