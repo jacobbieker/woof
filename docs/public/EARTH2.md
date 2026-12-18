@@ -602,7 +602,15 @@ repeated, once per history time. woof checks each folder's
 - the model must be the analysis row named;
 - the cycle must be T or one of its history times;
 - the analysis must be the whole globe;
-- the hash of member 0's lead-0 frame must match.
+- the hash of member 0's lead-0 frame must match;
+- the frame itself is opened: its latitudes must run pole to pole (or one
+  row short at one pole, as AIDA's 720 do) and its longitudes all the
+  way round, and it must hold every input variable the row reads.
+
+A forecast fetch started from adopted folders is reused (from its `--out`
+or the `woof earth2` fetch cache) only with the same folders and their
+receipts unchanged; the cache key holds each folder and its receipt's
+sha256. Whole-hour keys are unchanged.
 
 Without `--earth2-ic-source`, the folder's model picks the analysis.
 History times with no folder are run. Hourly IC sources (`era5`, `ifs`,
@@ -612,7 +620,13 @@ route.
 The runner reads the frames through `WoofAnalysisSource`, an Earth2Studio
 data source with ARCO's conventions: `(time, variable, lat, lon)`,
 latitude north to south, longitude 0 to 360. Before the rollout it checks
-the model's own `input_coords`. Nothing is regridded or filled:
+the model's own `input_coords`: every input variable; every input time
+(the cycle plus each `lead_time`, which must be an analysis woof made, so
+a model whose history disagrees with the table's `input_history_hours` is
+refused by name); and the grid. The source then selects the model's own
+lat/lon labels itself and checks the shape, rather than leaving the subset
+to Earth2Studio (whose `map_field` falls back to a nearest-label
+selection). Nothing is regridded or filled:
 
 - a 720-row model reads HealDA v2's 721 rows as an exact subset;
 - 1 and 1.5 degree rows read every 4th or 6th point;
@@ -624,9 +638,27 @@ the model's own `input_coords`. Nothing is regridded or filled:
 - the analysis model and source;
 - its folders, and each frame with its hash;
 - whether each folder was adopted or run;
-- for HealDA v2 off its 3-hour clock, `model_time` and `shift_minutes`;
+- `shift_minutes` for every analysis (0 when unshifted), and for HealDA v2
+  off its 3-hour clock its `model_time`;
 - `time_of_day_out_of_training` (true for HealDA v2 off 00/06/12/18 UTC,
-  and for AIDA off its 3-hour clock).
+  and for AIDA off its 3-hour clock), taken at the time the analysis model
+  ran (`model_time` when there is one), with the valid time's own flag
+  kept beside it as `valid_time_of_day_out_of_training`;
+- the observation source and DA options the analyses ran with;
+- the interpreter the analyses ran in (`interpreter`);
+- under `--prepare-only`, that the forecast's initial state is deferred.
+
+The analyses run in the forecast's Earth2Studio interpreter unless one of
+these names another (useful when the forecast environment lacks the
+analysis row's extras, such as HealDA v2's `healda` and `earth2grid`):
+
+- `WOOF_EARTH2_ANALYSIS_PYTHON`: the analyses' interpreter, used as
+  `WOOF_EARTH2_PYTHON` is;
+- `WOOF_EARTH2_ANALYSIS_ENV`: a managed environment root for the analyses,
+  used as `WOOF_EARTH2_ENV` is (`WOOF_EARTH2_PYTHON` is set aside for them).
+
+The forecast itself still runs in `WOOF_EARTH2_PYTHON` (or the managed
+environment).
 
 `--earth2-obs` and the `--da-*` options pass through to the analyses.
 `--prepare-only` runs only the analyses' CPU stages, and the forecast
@@ -646,7 +678,13 @@ forecast row itself with `woof fetch`.
 
 Which rows can start, from the table (`input_channels`, else `channels`;
 `graphcast-operational` takes no `tp06`, per Earth2Studio 1.0.0's
-`input_coords`), and why the others are refused:
+`input_coords`), and why the others are refused. The admitted rows' input
+variables were audited against the Earth2Studio 1.0.0 source (the module
+lists each `input_coords` returns): they match for every admitted row.
+`fcn3`, `sfno` and `interpmodafno` read their channel list from the
+checkpoint's config at load, so for those three the match is with the
+module default only; the runner's check of the loaded model's
+`input_coords` refuses at run time, by name, if a checkpoint differs.
 
 | row | earth2-healda-v2 | earth2-aida |
 |---|---|---|

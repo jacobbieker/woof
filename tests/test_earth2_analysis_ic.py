@@ -169,6 +169,8 @@ def _frame(path, variables, *, lat, lon, value=0.0, ascending=False):
     return str(path)
 
 
+ANALYSIS_CHANNELS = {row["earth2studio_class"]: row["channels"]
+                     for row in earth2_run.model_table()["models"].values() if row.get("kind") == "assimilation"}
 POLES = np.linspace(90, -90, 5)          # a pole-inclusive grid (HealDA-like)
 NO_SOUTH_POLE = np.linspace(90, -54, 4)  # an even grid a step short of -90 (AIDA-like)
 LON = np.arange(8) * 45.0
@@ -250,13 +252,21 @@ def stand_in(monkeypatch, tmp_path):
 
     def run(command, **kwargs):
         request = json.loads(Path(command[-1]).read_text())
+        request["_python"] = command[0]
         requests.append(request)
         stem = Path(request["output"])
         files = []
         leads = [0] if request.get("kind") == "assimilation" else range(0, 6 * request["steps"] + 1, 6)
         for lead in leads:
             path = stem.with_name(f"{stem.stem}-m0000-f{lead:04d}.nc")
-            path.write_bytes(f"{request['model_class']} {request['init']} {lead}".encode())
+            if request.get("kind") == "assimilation":
+                # A real (tiny) whole-globe frame: adoption opens it and checks its grid and variables.
+                _frame(path, ANALYSIS_CHANNELS[request["model_class"]], lat=POLES, lon=LON)
+            else:
+                # A tiny frame with the attributes reuse checks (member, seed); its bytes name the run.
+                xr.Dataset({"x": ("n", np.zeros(1, np.float32))},
+                           attrs={"earth2_member": 0, "earth2_generation_seed": request["seed"],
+                                  "made": f"{request['model_class']} {request['init']} {lead}"}).to_netcdf(path)
             files.append({"path": str(path), "member": 0, "lead_hours": lead, "seed": request["seed"],
                           "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
         report = {"schema": "gpuwm-earth2-run-v2", "stages": [], "files": files, "seed": request["seed"],
@@ -290,7 +300,15 @@ def test_a_history_row_runs_one_analysis_per_input_time_then_steps_from_them(sta
     assert block["folders"] == [str(out / "ic-analysis" / "20261105T0140"), str(out / "ic-analysis" / "20261105T0740")]
     assert block["time_of_day_out_of_training"] is True
     assert block["model_time"] == {"2026-11-05T07:40:00": "2026-11-05T06:00:00"}
-    assert block["shift_minutes"] == {"2026-11-05T07:40:00": -100}
+    # Every analysis has its shift (0 unshifted); the training flag is that of the time HealDA ran at
+    # (its 06:00 model_time, in training), with the valid time's flag kept beside it.
+    assert block["shift_minutes"] == {"2026-11-05T01:40:00": 0, "2026-11-05T07:40:00": -100}
+    early, late = block["analyses"]
+    assert early["time_of_day_out_of_training"] is True and "model_time" not in early
+    assert late["time_of_day_out_of_training"] is False and late["valid_time_of_day_out_of_training"] is True
+    assert block["observation_source"] == "nnja" and block["da_options"] == {}
+    assert early["grid"] == {"rows": 5, "columns": 8}
+    assert block["interpreter"]["python"] == sys.executable and block["interpreter"]["override"] is None
     assert [item["lead_hours"] for item in block["analyses"]] == [-6, 0]
     assert json.loads((out / "earth2-run.json").read_text())["ic_analysis"] == block
 
@@ -374,3 +392,207 @@ def test_fetch_takes_the_minute_with_an_analysis_ic(monkeypatch, tmp_path):
     args.earth2_ic_source = "era5"
     with pytest.raises(ValueError, match="earth2-fcn3 at a minute: the initial-condition source era5"):
         earth2_run.fetch(args)
+
+
+# ---------------------------------------------------------------- review fixes
+
+
+def test_the_model_reads_its_lat_lon_labels_exactly_721_to_720(tmp_path):
+    lat721, lon = np.linspace(90, -90, 721), np.arange(1440) * 0.25
+    frames = {"2026-11-05T07:40:00": _frame(tmp_path / "h.nc", ["t2m"], lat=lat721, lon=lon)}
+    source = earth2_runner.WoofAnalysisSource(frames, analysis="healda-v2", model="aurora")
+    lat720 = np.linspace(90, -89.75, 720)
+    source.require(["t2m"], {"variable": np.array(["t2m"]), "lat": lat720, "lon": lon})
+    x = source(np.array(["2026-11-05T07:40"], dtype="datetime64[ns]"), ["t2m"])
+    assert x.shape == (1, 1, 720, 1440)
+    assert np.array_equal(x.coords["lat"].values, lat720)
+    assert float(x.values[0, 0, -1, 0]) == pytest.approx(-89.75)      # the -90 row is dropped, not blended
+
+
+def test_the_model_reads_a_one_degree_subset_of_a_quarter_degree_analysis(tmp_path):
+    frames = {"2026-11-05T07:40:00": _frame(tmp_path / "h.nc", ["t2m"], lat=np.linspace(90, -90, 721),
+                                            lon=np.arange(1440) * 0.25)}
+    source = earth2_runner.WoofAnalysisSource(frames, analysis="healda-v2", model="gencast-mini")
+    lat, lon = np.linspace(90, -90, 181), np.arange(360) * 1.0
+    source.require(["t2m"], {"variable": np.array(["t2m"]), "lat": lat, "lon": lon})
+    x = source(np.array(["2026-11-05T07:40"], dtype="datetime64[ns]"), np.array(["t2m"]))
+    assert x.shape == (1, 1, 181, 360)
+    assert np.allclose(x.values[0, 0, :, 0], lat)
+    # A grid the analysis does not hold is refused, by the model's name.
+    with pytest.raises(ValueError, match="ucast reads a 121x240 grid.*not regridded"):
+        earth2_runner.WoofAnalysisSource(frames, model="ucast").require(
+            ["t2m"], {"lat": np.linspace(90, -90, 121), "lon": np.arange(240) * 1.5 + 0.1})
+
+
+def test_the_runner_refuses_a_model_whose_history_disagrees_with_the_table(tmp_path):
+    frames = {"2026-11-05T07:40:00": _frame(tmp_path / "h.nc", ["t2m"], lat=POLES, lon=LON)}
+    source = earth2_runner.WoofAnalysisSource(frames, analysis="healda-v2", model="fcn3")
+    # A stand-in model whose input_coords read T-6 h too, which the table (history [0]) did not ask for.
+    model = xr.DataArray(np.zeros((2, 1, 5, 8)), dims=("lead_time", "variable", "lat", "lon"), coords={
+        "lead_time": np.array([-6, 0], dtype="timedelta64[h]"), "variable": ["t2m"], "lat": POLES, "lon": LON})
+    with pytest.raises(ValueError, match="fcn3 reads its input at 2026-11-05T01:40, 2026-11-05T07:40.*"
+                                         "no 2026-11-05T01:40.*input_history_hours"):
+        source.require(["t2m"], model, init="2026-11-05T07:40:00")
+    source.require(["t2m"], model.isel(lead_time=[1]), init="2026-11-05T07:40:00")
+
+
+def test_the_cpu_prefetch_checks_the_leads_too(monkeypatch, tmp_path):
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(set_num_threads=lambda n: None))
+    monkeypatch.setitem(sys.modules, "earth2studio", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "earth2studio.data", SimpleNamespace(fetch_data=lambda **k: pytest.fail("fetched")))
+    frames = {"2026-11-05T07:40:00": _frame(tmp_path / "h.nc", ["t2m"], lat=POLES, lon=LON)}
+    with pytest.raises(ValueError, match="weathernext2 reads its input at"):
+        earth2_runner.prefetch_initial_conditions(
+            {"ic_class": "WoofAnalysis", "ic_kwargs": {"frames": frames, "model": "weathernext2"},
+             "init": "2026-11-05T07:40:00", "data_cache": "x"},
+            {"variable": ["t2m"], "lead_time_ns": [-6 * 3600 * 10**9, 0]}, 1)
+
+
+def test_adoption_opens_the_frame_whole_globe_and_every_input(stand_in, tmp_path):
+    made = tmp_path / "made"
+    earth2_run.run_model(model="healda-v2", cycle=datetime(2026, 11, 5, 7, 40), hours=0, area=None, out=made)
+    saved = json.loads((made / "earth2-run.json").read_text())
+    frame = Path(saved["runner"]["files"][0]["path"])
+
+    def rewrite(**kwargs):
+        _frame(frame, **kwargs)
+        saved["runner"]["files"][0]["sha256"] = hashlib.sha256(frame.read_bytes()).hexdigest()
+        (made / "earth2-run.json").write_text(json.dumps(saved))
+
+    rewrite(variables=ANALYSIS_CHANNELS["HealDAv2"], lat=np.linspace(60, -60, 5), lon=LON)
+    with pytest.raises(ValueError, match="covers latitude -60..60.*whole globe"):
+        earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 7, 40), hours=6, area=None,
+                             out=tmp_path / "f", ic_analysis=[made])
+    rewrite(variables=[name for name in ANALYSIS_CHANNELS["HealDAv2"] if name != "tcwv"], lat=POLES, lon=LON)
+    with pytest.raises(ValueError, match="has no tcwv, which the forecast row takes as input"):
+        earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 7, 40), hours=6, area=None,
+                             out=tmp_path / "f", ic_analysis=[made])
+
+
+def test_an_undeclared_grid_is_refused_as_not_declared():
+    row = dict(earth2_run.model_table()["models"]["fcn3"], grid="0.25-degree global")
+    assert "grid: grid not declared" in earth2_run.analysis_ic_refusal("fcn3", row, HEALDA)
+    row = dict(row, grid="HEALPix nside 64")
+    assert "is not a global latitude-longitude grid" in earth2_run.analysis_ic_refusal("fcn3", row, HEALDA)
+
+
+def test_the_analysis_runs_use_their_own_interpreter_when_named(stand_in, monkeypatch, tmp_path):
+    import os
+    monkeypatch.setattr(earth2_run, "earth2_python",
+                        lambda extras=(): os.environ.get("WOOF_EARTH2_PYTHON", sys.executable))
+    monkeypatch.setenv("WOOF_EARTH2_PYTHON", "/forecast/bin/python")
+    monkeypatch.setenv("WOOF_EARTH2_ANALYSIS_PYTHON", "/healda/bin/python")
+    receipt = earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 7, 40), hours=6, area=None,
+                                   out=tmp_path / "f", ic_source=HEALDA)
+    assert [item["_python"] for item in stand_in] == ["/healda/bin/python", "/forecast/bin/python"]
+    assert receipt["ic_analysis"]["interpreter"] == {
+        "python": "/healda/bin/python",
+        "override": {"env": "WOOF_EARTH2_ANALYSIS_PYTHON", "python": "/healda/bin/python"}}
+    assert os.environ["WOOF_EARTH2_PYTHON"] == "/forecast/bin/python"   # restored
+    # WOOF_EARTH2_ANALYSIS_ENV names a managed root instead, as WOOF_EARTH2_ENV does.
+    monkeypatch.delenv("WOOF_EARTH2_ANALYSIS_PYTHON")
+    monkeypatch.setenv("WOOF_EARTH2_ANALYSIS_ENV", str(tmp_path / "healda-env"))
+    seen = []
+    monkeypatch.setattr(earth2_run, "earth2_python", lambda extras=(): seen.append(
+        (os.environ.get("WOOF_EARTH2_PYTHON"), os.environ.get("WOOF_EARTH2_ENV"))) or sys.executable)
+    receipt = earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 7, 40), hours=6, area=None,
+                                   out=tmp_path / "g", ic_source=HEALDA)
+    assert seen[0] == (None, str(tmp_path / "healda-env")) and seen[1][0] == "/forecast/bin/python"
+    assert receipt["ic_analysis"]["interpreter"]["override"]["env"] == "WOOF_EARTH2_ANALYSIS_ENV"
+
+
+def test_the_cpu_stage_records_the_deferred_initial_state(stand_in, tmp_path):
+    report = earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 7, 40), hours=6, area=None,
+                                  out=tmp_path / "f", ic_source=HEALDA, prepare_only=True)
+    block = report["ic_analysis"]
+    assert block["initial_conditions"]["deferred"]
+    assert all(item.get("staged") for item in block["analyses"])
+
+
+def test_a_forecast_is_reused_only_with_the_same_adopted_analyses(stand_in, tmp_path):
+    made = tmp_path / "made"
+    earth2_run.run_model(model="healda-v2", cycle=datetime(2026, 11, 5, 7, 40), hours=0, area=None, out=made)
+    out = tmp_path / "f"
+    earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 7, 40), hours=6, area=None, out=out,
+                         ic_analysis=[made])
+    stand_in.clear()
+    earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 7, 40), hours=6, area=None, out=out,
+                         ic_analysis=[made])
+    assert stand_in == []                                   # same adopted folder, same receipt: reused
+    receipt = json.loads((made / "earth2-run.json").read_text())
+    (made / "earth2-run.json").write_text(json.dumps(dict(receipt, note="changed")))
+    with pytest.raises(ValueError, match="already holds forecast frames"):   # changed receipt: not reused
+        earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 7, 40), hours=6, area=None, out=out,
+                             ic_analysis=[made])
+    other = tmp_path / "other"
+    earth2_run.run_model(model="healda-v2", cycle=datetime(2026, 11, 5, 7, 40), hours=0, area=None, out=other)
+    with pytest.raises(ValueError, match="already holds forecast frames"):   # another folder: not reused
+        earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 7, 40), hours=6, area=None, out=out,
+                             ic_analysis=[other])
+
+
+def test_whole_hour_reuse_is_unchanged(stand_in, tmp_path):
+    out = tmp_path / "f"
+    earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 6), hours=6, area=None, out=out)
+    stand_in.clear()
+    calls = []
+    real = earth2_run.reuse_completed
+    earth2_run_reuse = lambda **kwargs: calls.append(sorted(kwargs)) or real(**kwargs)
+    import pytest as _pytest
+    with _pytest.MonkeyPatch.context() as patch:
+        patch.setattr(earth2_run, "reuse_completed", earth2_run_reuse)
+        receipt = earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 6), hours=6, area=None, out=out)
+    assert stand_in == [] and receipt["reuse"]["verified_files"] == 2
+    # The whole-hour call passes exactly the arguments it did before analysis ICs existed.
+    assert calls == [sorted(["root", "out", "model_id", "row", "cycle", "hours", "crop", "ic_source", "members",
+                             "forecast_start_hour", "obs_source", "analysis_options", "amv_direct"])]
+
+
+def WHOLE_HOUR_SETUP_ARGV(tmp_path):
+    """The setup argv base 787142cd5 gives for this whole-hour spec (checked against that commit)."""
+    root = (tmp_path / "job").resolve()
+    return [sys.executable, "-m", "woof", "domain", "--source", "earth2-fcn3", "--cycle", "2026-11-05T06",
+            "--hours", "24", "--polygon", str(root / "area.geojson"), "--root-dx", "3", "--nz", "49",
+            "--history-interval", "21600", "--out", str(root / "regional.toml")]
+
+
+def test_whole_hour_cache_identity_and_job_argv_are_unchanged(monkeypatch, tmp_path):
+    from woof import earth2_fetch_cache
+    spec = earth2_door.build_spec(model="fcn3", cycle="2026-11-05T06", area=[10, -80, 30, -60])
+    identity = earth2_fetch_cache._identity(spec)
+    assert sorted(identity) == ["area", "cycle", "hours", "ic_source", "model", "search_region", "table"]
+    adopted = dict(spec, ic_source=HEALDA,
+                   ic_analysis=earth2_fetch_cache.adopted_analyses([tmp_path / "b", tmp_path / "a"]))
+    keyed = earth2_fetch_cache._identity(adopted)
+    assert [entry["folder"] for entry in keyed["ic_analysis"]] == [str((tmp_path / name).resolve())
+                                                                    for name in ("a", "b")]
+    assert earth2_fetch_cache._index(adopted) != earth2_fetch_cache._index(dict(spec, ic_source=HEALDA))
+    seen = []
+
+    def command(stage, argv, root, receipt):
+        seen.append([str(item) for item in argv])
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(earth2_job, "_command", command)
+    with pytest.raises(RuntimeError):
+        earth2_job.run_job(spec, tmp_path / "job")
+    argv = seen[0]
+    tail = argv[argv.index("--cycle"):]
+    assert "--ic-analysis" not in argv and tail[:2] == ["--cycle", "2026-11-05T06"]
+    assert argv == WHOLE_HOUR_SETUP_ARGV(tmp_path)
+
+
+def test_the_job_keys_its_fetch_cache_by_the_adopted_folders(monkeypatch, tmp_path):
+    from woof import earth2_fetch_cache
+    seen = {}
+    monkeypatch.setattr(earth2_fetch_cache, "reuse", lambda spec, out, *a: seen.setdefault("spec", spec) and None)
+    monkeypatch.setattr(earth2_fetch_cache, "remember", lambda spec, path: None)
+    monkeypatch.setattr(earth2_run, "run_model", lambda **kwargs: seen.setdefault("kwargs", kwargs))
+    spec = earth2_door.build_spec(model="fcn3", cycle="2026-11-05T07:40", ic_source=HEALDA)
+    (tmp_path / "a").mkdir()
+    (tmp_path / "a" / "earth2-run.json").write_text("{}")
+    (tmp_path / "spec.json").write_text(json.dumps(spec))
+    earth2_job._fetch(tmp_path / "spec.json", tmp_path / "out", ic_analysis=[tmp_path / "a"])
+    assert seen["spec"]["ic_analysis"] == [{"folder": str((tmp_path / "a").resolve()),
+                                           "receipt_sha256": hashlib.sha256(b"{}").hexdigest()}]
+    assert seen["kwargs"]["ic_analysis"] == [tmp_path / "a"]

@@ -4504,7 +4504,11 @@ lacks are refused by name, with the reason:
 - needs forcing (ACE2);
 - IFS-only inputs (AIFS).
 
-`earth2-run.json` records an `ic_analysis` block. The hourly IC sources
+`earth2-run.json` records an `ic_analysis` block. Adopted frames are
+opened and checked (whole globe, every input variable), and the runner
+checks the model's input times and selects its grid exactly.
+`WOOF_EARTH2_ANALYSIS_PYTHON` (or `WOOF_EARTH2_ANALYSIS_ENV`) runs the
+analyses in their own interpreter. The hourly IC sources
 still refuse a minute and name this route. Whole-hour runs from them are
 unchanged; only the table hash moved. `woof earth2` regional and nest jobs
 still stop at their domain setup until the WRF minute starts land.

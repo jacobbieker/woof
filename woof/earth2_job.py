@@ -369,6 +369,9 @@ def _fetch(spec_path, out, input_dir=None, ic_analysis=()):
     from woof.earth2_run import resolve_model
     step = int(resolve_model(spec["model"])[1]["step_hours"])
     spec["hours"] = ((spec["hours"] + step - 1) // step) * step
+    if ic_analysis:
+        from woof.earth2_fetch_cache import adopted_analyses
+        spec["ic_analysis"] = adopted_analyses(ic_analysis)
     if (reuse(spec, out, input_dir) if input_dir is not None else reuse(spec, out)) is not None:
         return
     run_model(model=spec["model"], cycle=datetime.fromisoformat(spec["cycle"].replace("Z", "+00:00")),
