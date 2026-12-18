@@ -127,7 +127,8 @@ def test_g_m2_stratified_over_relief_adds_nothing_to_the_models_own_spurious_flo
     assert grow_m <= 1.1 * grow_c, (grow_m, grow_c)
 
 
-def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, record_property):
+@pytest.mark.parametrize("velocity_remap", ["psichi", "cell"])
+def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, velocity_remap, record_property):
     """A 2 K warm anomaly (300 km, 600 m deep) adjusts into an eddy over a day; then three moves of up
     to 1 degree, 12 h apart, each judged over the 6 h after it against the same run without moves.  The
     eddy's kinetic energy is its resolved part (:func:`woof.verify.mpas_ocean_moving.resolved`): the
@@ -146,7 +147,8 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, record_prop
         ke = om.kinetic_energy_parts(snap, om.region_edges(snap, eddy, 600.0))
         series.append((snap["seconds"], om.probe_ssh(snap, points), ke["total"], ke["barotropic"]))
 
-    control, run = om.MovingOcean(cfg, inits, member=0), om.MovingOcean(cfg, inits, member=0)
+    control = om.MovingOcean(cfg, inits, member=0)
+    run = om.MovingOcean(cfg, inits, member=0, velocity_remap=velocity_remap)
     s_c, s_m, pre, post = [], [], [], []
     control.advance(spin, every=1, observe=lambda r: observe(r, s_c))
     run.advance(spin, every=1, observe=lambda r: observe(r, s_m))
@@ -154,7 +156,7 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, record_prop
         snap = om.snapshot(run)
         region = om.region_edges(snap, eddy, 600.0)
         pre.append((snap["seconds"], om.kinetic_energy_parts(om.resolved(run, snap), region)["total"],
-                    float(np.var(om.probe_ssh(snap, points)))))
+                    float(np.var(om.probe_ssh(snap, points))), om.kinetic_energy_parts(snap, region)["total"]))
         _check_g_m1(run.move_to(k))
         moved = om.snapshot(run)
         # the moved edges are made from the cells' vectors already (resolving them again would smooth twice)
@@ -174,7 +176,7 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, record_prop
     t_m, ssh_m, _, bt_m = arrays(s_m)
     np.testing.assert_array_equal(t_c, t_m)
     report = []
-    for (t0, ke0, var0), ke1 in zip(pre, post):
+    for (t0, ke0, var0, ke0_full), ke1 in zip(pre, post):
         # the 6 h after the move on the moved state's own samples, less a quadratic in time: the
         # variability faster than about 3 h (a probe point that falls in another cell makes no step)
         w = (t_m >= t0) & (t_m <= t0 + 6 * 3600.0)
@@ -186,7 +188,8 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, record_prop
         bt_hp_m = float(np.max(np.abs(r["bt"][1])))
         kept = float(ke1 / ke0)
         report.append({"t": t0, "feature_ssh_var": var0, "ssh_hp_var": [ssh_hp_c, ssh_hp_m], "feature_ke": ke0,
-                       "bt_ke_hp": [bt_hp_c, bt_hp_m], "ke_kept": kept})
+                       "bt_ke_hp": [bt_hp_c, bt_hp_m], "ke_kept": kept, "ke_kept_of_full": float(ke1 / ke0_full),
+                       "velocity_remap": velocity_remap})
         assert ssh_hp_m < 0.01 * var0, report[-1]
         assert ssh_hp_m < 2.0 * ssh_hp_c + 1e-6 * var0, report[-1]
         assert bt_hp_m < 0.01 * ke0, report[-1]
