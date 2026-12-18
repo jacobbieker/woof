@@ -148,7 +148,7 @@ def test_where_words(cp, host_calls):
     _same(cp.where(C[:64, None], A[None, :64], B[:64, None]), np.where(c[:64, None], a[None, :64], b[:64, None]))
     head = A[:100].reshape(50, 2)
     _same(cp.where(C[:50, None], head, head.dtype.type(0)), np.where(c[:50, None], a[:100].reshape(50, 2), 0.0))
-    o = cp.asarray(a.copy())
+    o = A.copy()
     cp.copyto(o, B, where=C)
     want = a.copy()
     np.copyto(want, b, where=c)
