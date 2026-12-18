@@ -7710,8 +7710,8 @@
       "cuda_only": "AIDA runs only on CUDA: weathermesh-5c's tri_conatten neighbourhood attention is a Triton kernel with no torch form, and its fp16 autocast is enabled only on CUDA; there is no Metal (torch MPS) path. Run it on a CUDA host and copy the analysis",
       "contract_source": "earth2studio/models/da/aida.py (1.0.0); weathermesh-5c b27c315175982f5bb057c644d4bc0e1a16e0f790",
       "analysis_note": "Background-updating analysis: an IFS ENS member plus OISST, advanced and corrected by observations in 3 h updates. The packaged profile takes its 13 pressure levels (50-1000 hPa), t2m, u10m, v10m and msl; the other fields come from the profile's physical donor at the same cycle, as for every pl13 row",
-      "min_vram_gib": 40.0,
-      "vram_note": "AIDA needs about 40 GB of GPU memory (earth2studio AIDA badge gpu:40gb); the runtime checks for 16 GiB free before loading, and uncapped observation volume raises the need."
+      "min_vram_gib": 16.0,
+      "vram_note": "Measured on an RTX A6000 (2026-11-05T00, NNJA, 6.3 M observations): peak 11.5 GiB allocated, 13.4 GiB reserved. The runtime itself checks for 16 GiB free before loading; earth2studio's AIDA badge says gpu:40gb, and a larger observation volume raises the need."
     }
   },
   "consumers": {

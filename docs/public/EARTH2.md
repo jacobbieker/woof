@@ -140,7 +140,7 @@ the map displays wind speed in knots.
 
 <!-- earth2-models:begin -->
 Generated from `woof/authorities/earth2-models.v1.json`.
-Authority SHA-256: `e5b3bb83d5ed910418e613d0b8346b370f31c01fb34e31e65e9c311f9f5096c8`.
+Authority SHA-256: `a6a300be51a82b2b5b175a73a1117567b254cd74b1c3527ef70436915d7ca318`.
 
 These are authority declarations, not a list of measured forecasts.
 Gated rows declared here: none.
@@ -149,7 +149,7 @@ Account-required rows declared here: none.
 | ID | Model | Step (h) | Licence declared for weights | Use | Weight access declared | Profile | Inference memory |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | ace2 | ACE2ERA5 | 6 | Apache-2.0 | See declared licence | No account declared | Not declared | Capacity floor not declared |
-| aida | AIDA | 3 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | 40.0 GiB free; AIDA needs about 40 GB of GPU memory (earth2studio AIDA badge gpu:40gb); the runtime checks for 16 GiB free before loading, and uncapped observation volume raises the need. |
+| aida | AIDA | 3 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | 16.0 GiB free; Measured on an RTX A6000 (2026-11-05T00, NNJA, 6.3 M observations): peak 11.5 GiB allocated, 13.4 GiB reserved. The runtime itself checks for 16 GiB free before loading; earth2studio's AIDA badge says gpu:40gb, and a larger observation volume raises the need. |
 | aifs | AIFS | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | aifs-ens | AIFSENS | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | aifs2 | AIFS2 | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
@@ -378,7 +378,8 @@ it on a CUDA host and copy the fetch directory (`--reuse-fetch`). The
 `da-aida` extra is built only by the `cu13` recipe. It installs
 weathermesh-5c from its git revision, cuDF and earth2bufr, and keeps the
 recipe's torch 2.14.1 with a uv override, because weathermesh-5c declares
-torch below 2.14. Earth2Studio's badge asks for a 40 GB GPU.
+torch below 2.14. Earth2Studio's badge asks for a 40 GB GPU. The row's floor is
+16 GiB free, the runtime's own check before loading.
 
 ### What AIDA reads, from NNJA and from WIS2
 
@@ -403,3 +404,50 @@ expect.
 WIS2 aircraft, wind profiler and ASCAT reports have no AIDA slot. Neither
 do the IASI and CrIS brightness temperatures. The receipt lists them as
 not taken.
+
+### Measured on pb, 2026-11-05T00, NNJA
+
+On an RTX A6000 (CUDA 13, torch 2.14.1+cu130), AIDA's two updates took 124 s.
+That was 12 s for the model load, 63 s for the IFS ENS and OISST fetch, 5 s
+for the observations and 40 s for the analysis. Peak GPU memory was 11.5 GiB
+allocated (13.4 GiB reserved). The slots held 2.41 M GPS-RO levels, 3.56 M
+AMVs, 162 k AMSU-A footprints, 92 k surface reports and 68 k sounding levels.
+NNJA had no MHS, ATMS or IASI files for the window, and the WindBorne slot
+was empty. HealDA v2 on the same card took 268 s (195 s of analysis), with a
+22.7 GiB peak.
+
+The two analyses were checked against NNJA PrepBUFR reports within 1.5 h of
+the cycle: sondes (types 120 and 220) at the 13 profile levels, and land
+surface reports (181/187 and 281/287). Model values are bilinear at the
+report, with no height correction at the surface. O-B is the IFS ENS member
+1 forecast from 2026-11-04T18 at 6 h, the run AIDA's background comes from.
+Mean / RMS of observation minus model:
+
+| | n | AIDA (O-A) | HealDA v2 (O-A) | IFS ENS m1 +6 h (O-B) |
+| --- | --- | --- | --- | --- |
+| sonde T (K) | 2 977 | +0.23 / 1.49 | +0.32 / 1.39 | +0.30 / 1.55 |
+| sonde q (g/kg) | 2 929 | +0.04 / 0.56 | +0.03 / 0.53 | +0.05 / 0.66 |
+| sonde u (m/s) | 6 020 | +0.10 / 4.29 | +0.09 / 4.24 | +0.20 / 4.48 |
+| sonde v (m/s) | 6 020 | +0.06 / 2.98 | +0.05 / 2.87 | +0.11 / 3.34 |
+| surface T2m (K) | 39 975 | +1.27 / 2.61 | +1.47 / 2.69 | +1.77 / 3.00 |
+| surface u10 (m/s) | 38 151 | +0.23 / 2.43 | +0.22 / 2.44 | +0.16 / 2.44 |
+| surface v10 (m/s) | 38 151 | -0.11 / 2.03 | -0.11 / 2.00 | -0.08 / 2.02 |
+
+The inputs differ, so this is not a like-for-like ranking:
+
+- AIDA starts from the IFS ENS member 1 analysis at T-6 h and OISST. It
+  updates twice from about 6.3 M reports within 1.5 h of T-3 h and T.
+- HealDA v2 has no background. It reads about 53 M NNJA reports from T-45 h
+  to T+3 h, including PrepBUFR aircraft, profiler and scatterometer reports
+  that AIDA has no slot for.
+- Both assimilated the sondes and surface reports used here, so O-A measures
+  fit, not independent skill. AIDA reads them from the raw ADPUPA/ADPSFC
+  dumps and HealDA from PrepBUFR.
+
+Both analyses fit the sondes better than the 6 h IFS forecast, for every
+variable. HealDA v2 fits the sondes slightly more closely, and AIDA fits
+surface temperature slightly more closely. The large sonde u RMS comes from
+a few outlying winds (up to 249 m/s) that no QC here removes. At 500 hPa the
+RMS is 1.62 m/s for AIDA and 1.55 m/s for HealDA v2. The surface T2m bias
+is the same sign for all three. No height correction is applied, so it
+reflects station height against model orography.

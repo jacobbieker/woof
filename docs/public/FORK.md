@@ -4082,6 +4082,12 @@ is Apache-2.0. Its optional LGPL NCEPLIBS-bufr installer is never
 installed or called, and nothing is added to the wheel. No default
 changes ([docs/public/EARTH2.md](EARTH2.md#aida-windborne-weathermesh-5c-analysis)).
 
+On an RTX A6000 at 2026-11-05T00 (NNJA), the analysis took 124 s with an
+11.5 GiB GPU peak. Against NNJA sondes within 1.5 h, the RMS of O-A was
+1.49 K for T and 2.98 m/s for v, against 1.39 K and 2.87 m/s for HealDA v2
+and 1.55 K and 3.34 m/s for the 6 h IFS ENS background forecast (O-B). The
+inputs differ (EARTH2.md has the full table and the caveats).
+
 ## Data sources, products and tooling
 
 ### More data sources
