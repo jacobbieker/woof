@@ -3763,7 +3763,10 @@ same report. The keys are:
 - soundings: station and cycle;
 - other reports: position, minute and pressure;
 - occultations: satellite, transmitter and minute;
-- AMVs: satellite, ten minutes, position and pressure.
+- AMVs: satellite, NCEP subset and hour. A WIS2 or direct wind is dropped
+  when NNJA holds any wind of that satellite and subset in that hour, so
+  two producers' winds from one image (JMA and NESDIS Himawari, EUMETSAT
+  and NESDIS Metop) are not both assimilated.
 
 `woof/obs/e2s_obs_merge.py` does this inside the Earth2Studio runtime,
 which loads it by path. `land_reports(..., extras=True)` also carries snow
@@ -3801,6 +3804,7 @@ snapshot `R24W7D2KCQAGK7V1QC3G`:
 Gaps:
 
 - WIS2 has no GOES or Himawari AMVs that pass the reader's quality index.
+  `--earth2-amv` adds them from NOAA's archives (below).
 - GK-2A AMI (satellite 811) AMVs have no NCEP subset that HealDA types,
   so they are dropped and counted.
 - Only Metop scatterometers are passed (HealDA treats ASCAT as the only

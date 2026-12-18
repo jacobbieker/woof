@@ -130,7 +130,7 @@ def test_window_lists_each_hour_and_reads_both_sources():
                ("noaa-himawari9", "AHI-L2-FLDK-Winds/2008/02/05/1200/NDMW-AHI-C14CT_v1r2_h09_s.nc"): _himawari()}
     counts = Counter()
     out = direct.amv_arrays("2008-02-05T11:30:00", "2008-02-05T12:30:00", wis2_e2s.GLOBE, counts,
-                            get=_bucket(objects), workers=2)
+                            ("goes-nodd", "himawari"), get=_bucket(objects), workers=2)
     assert counts["e2s_amvd_goes_files"] == 1 and counts["e2s_amvd_himawari_files"] == 1
     assert sorted(out["subset"].tolist()) == ["NC005030", "NC005044", "NC005044"]
     assert [h.astype(str) for h in direct.hours(LO, HI)] == ["2008-02-05T11", "2008-02-05T12", "2008-02-05T13"]
@@ -157,9 +157,9 @@ def test_build_adds_direct_winds_only_when_asked(tmp_path):
     plain = wis2_e2s.build("2008-02-05T12:00:00", tmp_path / "a", streams=("satwnd",), window_hours=(-1, 1),
                            root=_amv(), snapshot="S", box=BOX)
     rich = wis2_e2s.build("2008-02-05T12:00:00", tmp_path / "b", streams=("satwnd",), window_hours=(-1, 1),
-                          root=_amv(), snapshot="S", box=BOX, amv_direct=("goes",), amv_get=_bucket(objects))
+                          root=_amv(), snapshot="S", box=BOX, amv_direct=("goes-nodd",), amv_get=_bucket(objects))
     assert plain["amv_direct"] == {"sources": [], "licences": {}}
-    assert rich["amv_direct"]["sources"] == ["goes"] and "NODD" in rich["amv_direct"]["licences"]["goes"]
+    assert rich["amv_direct"]["sources"] == ["goes-nodd"] and "NODD" in rich["amv_direct"]["licences"]["goes-nodd"]
     assert rich["streams"]["satwnd"]["rows"] == plain["streams"]["satwnd"]["rows"] + 1
     with pytest.raises(wis2_e2s.E2SError, match="unknown AMV source"):
         wis2_e2s.build("2008-02-05T12:00:00", tmp_path / "c", streams=("satwnd",), root=_amv(), amv_direct=("gk2a",))
@@ -182,3 +182,54 @@ def test_archive_satellite_product_hour_wins_in_the_union():
                    "2008-02-05T13:00"], [60.0, 61.0, 41.0, 42.0, 43.0])
     # same satellite, subset and hour as an archive wind: dropped, wherever it is
     assert merge.unseen("satwnd", archive, extra).tolist() == [False, True, False, True, True]
+
+
+def _points(files):
+    """A made-up ``dmw_f_c14``-style point group: each file's rows appended, small chunks to cross boundaries."""
+    zarr = pytest.importorskip("zarr")
+    root = zarr.open_group(zarr.storage.MemoryStore(), mode="w")
+    g = root.create_group("dmw_f_c14")
+    starts = [J2000_NOON + 3600.0 * f["hour"] for f in files]
+    g.create_array("time_bounds", data=np.array([[s - 300, s + 300] for s in starts]))
+    g.create_array("band_id", data=np.array([[f.get("band", 14)] for f in files], np.int8))
+    g.create_array("target_type", data=np.array([f.get("target", 1) for f in files], np.int32))
+    cols = {k: [] for k in ("wind_file_index", "time", "latitude", "longitude", "wind_speed", "wind_direction",
+                            "pressure", "local_zenith_angle", "data_quality_flag")}
+    for k, (f, s) in enumerate(zip(files, starts)):
+        n = f["n"]
+        cols["wind_file_index"] += [k] * n
+        cols["time"] += [s] * n
+        cols["latitude"] += list(np.linspace(30.0, 40.0, n))
+        cols["longitude"] += [-95.0] * n
+        cols["wind_speed"] += [10.0] * n
+        cols["wind_direction"] += [270.0] * n
+        cols["pressure"] += [500.0] * (n - 1) + [-999.0]  # the last row's pressure is the fill value
+        cols["local_zenith_angle"] += [30.0] * n
+        cols["data_quality_flag"] += [0] * n
+    dtypes = {"wind_file_index": np.int32, "data_quality_flag": np.int8}
+    for name, values in cols.items():
+        fill = -999.0 if name == "pressure" else None
+        a = g.create_array(name, data=np.array(values, dtypes.get(name, np.float64)), chunks=(3,),
+                           **({"fill_value": fill} if fill is not None else {}))
+        if name == "data_quality_flag":
+            a.attrs["_FillValue"] = -128
+    return root
+
+
+def test_goes_point_store_slices_the_window_files():
+    root = _points([{"hour": -5, "n": 4}, {"hour": 0, "n": 5}, {"hour": 1, "n": 2}, {"hour": 6, "n": 3}])
+    counts = Counter()
+    out = direct.goes_store_arrays(LO, HI, wis2_e2s.GLOBE, counts, open_store=lambda n: root if n == 19 else None)
+    # files 1 and 2 overlap the window; each loses its fill-pressure row
+    assert counts["e2s_amvd_goes_files"] == 2 and counts["e2s_amvd_goes18_no_store"] == 1
+    assert counts["e2s_amvd_goes_pressure_out_of_bounds"] == 2
+    assert out["time"].size == 4 + 1 and set(out["subset"]) == {"NC005030"} and set(out["said"]) == {273.0}
+    rows = direct._Rows(root["dmw_f_c14"]["wind_file_index"])
+    assert [rows.first(k) for k in range(5)] == [0, 4, 9, 11, 14]
+
+
+def test_goes_and_goes_nodd_are_one_source():
+    with pytest.raises(ValueError, match="not both"):
+        direct.amv_arrays(LO, HI, wis2_e2s.GLOBE, Counter(), ("goes", "goes-nodd"))
+    with pytest.raises(ValueError, match="unknown AMV source"):
+        direct.amv_arrays(LO, HI, wis2_e2s.GLOBE, Counter(), ("gk2a",))

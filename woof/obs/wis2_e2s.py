@@ -734,14 +734,15 @@ def surface_frame(reports, counts: Counter, errors=None):
 
 # ----------------------------------------------------------------------------- build and write
 def build(init, out_dir, *, streams=HEALDA_STREAMS, window_hours=WINDOW_HOURS, root=None, snapshot=None,
-          box=GLOBE, amv_direct=(), amv_get=None) -> dict:
+          box=GLOBE, amv_direct=(), amv_get=None, amv_store=None) -> dict:
     """Read the window around ``init``, build ``streams`` and write each as ``<stream>.parquet``.
 
     Returns the receipt, also written as ``wis2-e2s.json``: the store and
     snapshot, the window, rows per stream and per report type, and every QC
-    count. ``amv_direct`` (opt-in; :data:`woof.obs.e2s_amv_direct.SOURCES`) adds
-    the AMVs WIS2 lacks to ``satwnd`` from the producers' open archives
-    (``amv_get`` replaces their HTTP reader, for tests).
+    count. ``amv_direct`` (opt-in; :data:`woof.obs.e2s_amv_direct.KNOWN_SOURCES`)
+    adds the AMVs WIS2 lacks to ``satwnd`` from the producers' open archives
+    (``amv_get`` and ``amv_store`` replace the HTTP reader and the GOES point
+    store opener, for tests).
     """
     from woof.obs import e2s_amv_direct
     from woof.obs.obserr_wrfda import ObsErrTable
@@ -749,9 +750,9 @@ def build(init, out_dir, *, streams=HEALDA_STREAMS, window_hours=WINDOW_HOURS, r
     if unknown:
         raise E2SError(f"unknown stream(s) {unknown}; known: {', '.join(STREAMS)}")
     amv_direct = tuple(dict.fromkeys(amv_direct or ()))
-    unknown = sorted(set(amv_direct) - set(e2s_amv_direct.SOURCES))
+    unknown = sorted(set(amv_direct) - set(e2s_amv_direct.KNOWN_SOURCES))
     if unknown:
-        raise E2SError(f"unknown AMV source(s) {unknown}; known: {', '.join(e2s_amv_direct.SOURCES)}")
+        raise E2SError(f"unknown AMV source(s) {unknown}; known: {', '.join(e2s_amv_direct.KNOWN_SOURCES)}")
     init = np.datetime64(wis2._naive(init), "s")
     start = (init + np.timedelta64(int(window_hours[0]), "h")).astype(object)
     end = (init + np.timedelta64(int(window_hours[1]), "h")).astype(object)
@@ -789,7 +790,8 @@ def build(init, out_dir, *, streams=HEALDA_STREAMS, window_hours=WINDOW_HOURS, r
         amv = amv_arrays(root, start, end, box, counts)
         if amv_direct:
             direct = e2s_amv_direct.amv_arrays(start, end, box, counts, amv_direct,
-                                               **({"get": amv_get} if amv_get is not None else {}))
+                                               **({"get": amv_get} if amv_get is not None else {}),
+                                               **({"open_store": amv_store} if amv_store is not None else {}))
             amv = e2s_amv_direct.merge(amv, direct, counts)
         frames["satwnd"] = satwnd_frame(amv, counts, errors)
     channels = {}
@@ -854,7 +856,8 @@ def register_cli(sub) -> None:
     p.add_argument("--snapshot", help="read this Icechunk snapshot id instead of main's head")
     p.add_argument("--amv-direct", default="", metavar="SOURCES",
                    help="opt-in: add the AMVs WIS2 lacks to satwnd from the producers' open archives, a comma "
-                        "list of goes (GOES-R ABI DMW, NOAA NODD) and himawari (AHI NESDIS NDMW, NOAA NODD); "
+                        "list of goes (GOES-R ABI DMW, read in place from bkr/geo's point stores; goes-nodd reads "
+                        "NOAA's NODD files instead) and himawari (AHI NESDIS NDMW, NOAA NODD); "
                         "a satellite's product-hour WIS2 already holds is kept from WIS2 (woof.obs.e2s_amv_direct)")
     p.set_defaults(func=_cli)
 
