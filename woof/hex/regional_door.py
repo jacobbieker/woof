@@ -156,7 +156,7 @@ def _cycle(text: str, source_id: str | None = None) -> datetime:
                     return datetime.strptime(text, "%Y-%m-%dT%H:%M")
                 except ValueError:
                     pass
-            else:
+            elif text[14:16] != "00":
                 raise RegionalRefusal(
                     f"--cycle {text!r} carries minutes, but {source_id} is posted at whole-hour cycles; only an "
                     "Earth-2 analysis row (earth2-aida, earth2-healda-v2) starts at any minute") from error
@@ -208,6 +208,8 @@ def _adaptive_timestep_asked(flags: Sequence[str]) -> str | None:
     for index, item in enumerate(flags):
         if item.startswith("--adaptive-timestep="):
             mode = item.split("=", 1)[1]
+        elif item.startswith("--adaptive-timestep "):
+            mode = item.split(None, 1)[1].strip()
         elif item == "--adaptive-timestep" and index + 1 < len(flags):
             mode = flags[index + 1]
         else:
@@ -1045,7 +1047,9 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
             args, float(args.fine_dx_m if args.fine_dx_m is not None else row["fine_dx_m"])))}
            if getattr(args, "density_raster", None) else {}),
         "card": args.card,
-        "cycle": (_cycle_text(cycle) if minute_start else args.cycle) if parent is None else parent["start"],
+        # A cycle written with minutes is kept in cycle_text's form (``T07:40``; ``T07:00`` is the whole hour ``T07``),
+        # every other one as given.
+        "cycle": (_cycle_text(cycle) if ":" in args.cycle else args.cycle) if parent is None else parent["start"],
         "parent": parent,
         # The hex default physics (MPAS suite by mesh, woof.hex.physics_default) is written into the region's
         # forecast flags here, so the init, step and species rules below see the suite the forecast runs.

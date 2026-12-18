@@ -520,6 +520,10 @@ def read_request(document: Mapping[str, Any], *, source: str = "CONFIG") -> dict
     if not isinstance(start, datetime) or start.tzinfo is not None:
         raise HexGoRefusal(f"[experiment] start_time = {start!r}: write an offset-free TOML datetime "
                            "(UTC, e.g. 2025-05-30T12:00:00), as the WRF experiment loader requires")
+    if start.second or start.microsecond:
+        raise HexGoRefusal(f"[experiment] start_time = {start.isoformat()}: the hex route starts at a whole minute "
+                           "(the regional door's --cycle is YYYY-MM-DDTHH or, for an Earth-2 analysis row, "
+                           "YYYY-MM-DDTHH:MM)")
     run_seconds = float(experiment["run_seconds"])
     if run_seconds <= 0 or run_seconds % 3600:
         raise HexGoRefusal(f"[experiment] run_seconds = {run_seconds:g}: a hex regional run lasts whole hours "

@@ -542,11 +542,17 @@ def _validate_cycles(row_id: Any, cycles: Any) -> None:
 def admit_cycle(row: dict[str, Any], cycle: "Cycle | datetime") -> None:
     """Refuse, from the table alone, a source cycle the row's publisher never posted or posted without what an
     init needs (the row's ``cycles`` block).  Called before any acquisition, so a refused cycle moves no byte."""
+    when = cycle.when if isinstance(cycle, Cycle) else cycle
+    when = when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
+    if (when.minute or when.second) and (row.get("generation") or {}).get("analysis") is not True:
+        # Only an analysis row (an Earth-2 data-assimilation row: earth2-aida, earth2-healda-v2) is made at the minute
+        # asked; every other row is a cycle on the hour, and its intermediates, surface files and TC composition are
+        # named and dated by the hour.
+        _refuse(f"source {row['id']!r} cycle {when:%Y-%m-%dT%H:%M} carries minutes; {row['id']} posts whole-hour "
+                "cycles (only an Earth-2 analysis row, earth2-aida or earth2-healda-v2, starts at any minute)")
     cycles = row.get("cycles")
     if not cycles:
         return
-    when = cycle.when if isinstance(cycle, Cycle) else cycle
-    when = when.replace(tzinfo=timezone.utc) if when.tzinfo is None else when.astimezone(timezone.utc)
     label = when.strftime("%Y-%m-%dT%H")
     hours = cycles.get("hours")
     if hours is not None and (when.hour not in hours or when.minute or when.second):
@@ -1766,11 +1772,11 @@ def global_surface_donor(row: dict[str, Any], generated: dict[str, Any], out_dir
     generated["hex_binding"]["global_donor"] = result
 
 
-def _met_name(cycle: Cycle) -> str:
+def _met_name(cycle: Cycle, prefix: str = "MET") -> str:
     """The intermediate's file name: ``MET:YYYY-MM-DD_HH`` at a whole hour (as always), ``MET:YYYY-MM-DD_HH:MM`` for
     an analysis made at a minute (an Earth-2 data-assimilation row's ``--cycle 2026-11-05T07:40``), so a minute
     start's file is never taken for its hour's."""
-    return f"MET:{cycle.when.strftime('%Y-%m-%d_%H:%M' if cycle.when.minute else '%Y-%m-%d_%H')}"
+    return f"{prefix}:{cycle.when.strftime('%Y-%m-%d_%H:%M' if cycle.when.minute else '%Y-%m-%d_%H')}"
 
 
 def decode_generated(row: dict[str, Any], generated: dict[str, Any], cycle: Cycle,
@@ -1890,7 +1896,7 @@ def decode_surface_input(row: dict[str, Any], inputs: list[str], analysis: Cycle
     vtable = resolve_surface_input_vtable(row, vtable_root)
     work = out_dir / "surface-input"
     work.mkdir(parents=True, exist_ok=True)
-    met = work / f"SFC:{analysis.when.strftime('%Y-%m-%d_%H')}"
+    met = work / _met_name(analysis, "SFC")
     argv = [str(writer), "--vtable", str(vtable), "--date", analysis.wps_date,
             "--map-source", spec["map_source"], "--out", str(met), *inputs]
     completed = subprocess.run(argv, capture_output=True, text=True)
