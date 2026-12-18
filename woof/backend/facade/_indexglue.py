@@ -19,10 +19,16 @@ and give NumPy's words (a NaN only has to be a NaN):
   on keys ordering the words as NumPy compares them (-0 equal to +0, a NaN
   above everything); ``sort`` of integers and bool.
 
-The default ``argsort``/``sort`` of floats stay on the host: NumPy's
-quicksort orders ties (and so -0 against +0) in its own way.  Everything
-here returns None when it does not apply, and the caller keeps the host
-route.  tests/test_metal_facade_index_glue.py.
+The default ``argsort``/``sort`` of floats (NumPy's quicksort, which orders
+ties, and so -0 against +0, in its own way) run on the GPU in fast mode only
+(user decision 2026-12-18): the stable order above, so tied keys keep their
+index order where NumPy's may not, and ``sort`` gathers the words in that
+order (the values are NumPy's; a -0 and a +0, or two NaN payloads, can trade
+places).  The result is the same on every run, so ``WOOF_DETERMINISTIC=1``
+keeps it; exact mode and strict numerics keep NumPy's host route
+(woof.backend.facade._ops._f64_fast).  Everything here returns None when it
+does not apply, and the caller keeps the host route.
+tests/test_metal_facade_index_glue.py, tests/test_metal_facade_fast_sort.py.
 """
 
 from __future__ import annotations
@@ -449,11 +455,23 @@ extern "C" __global__ void woof_line_rank(const unsigned long long* s, const uns
 """
 
 
+def _fast_float_default(a, kind) -> bool:
+    """A default-kind (``None``/"quicksort"/"heapsort") sort of binary32 or
+    binary64 that fast mode runs as the stable one on the GPU."""
+    if kind not in (None, "quicksort", "heapsort") or a.dtype not in (_F32, _F64):
+        return False
+    from woof.backend.facade._ops import _f64_fast
+    return _f64_fast()
+
+
 def argsort(a, axis=-1, kind=None):
     """A stable ``argsort`` (``kind`` "stable" or "mergesort"; for integers
     and bool, whose ties NumPy's default kind also leaves in index order only
-    when stable, the same), or None."""
-    if kind not in ("stable", "mergesort") or not _metal() or not _real(a):
+    when stable, the same; in fast mode also a default-kind one of floats),
+    or None."""
+    if not _metal() or not _real(a):
+        return None
+    if kind not in ("stable", "mergesort") and not _fast_float_default(a, kind):
         return None
     mx = _mx()
     v = a._values()
@@ -470,10 +488,23 @@ def argsort(a, axis=-1, kind=None):
     return None if order is None else _wrap(order, np.int64)
 
 
-def sort(a, axis=-1):
+def sort(a, axis=-1, kind=None):
     """``sort`` of integers and bool (their words are the values, so any
-    order of ties gives NumPy's), or None."""
-    if not _metal() or not isinstance(a, ndarray) or a.dtype.kind not in "biu" or a.ndim == 0:
+    order of ties gives NumPy's), in fast mode of floats too (the words in
+    their stable order), or None."""
+    if not _metal() or not isinstance(a, ndarray) or a.ndim == 0:
+        return None
+    if a.dtype.kind == "f":
+        if not _real(a) or not _fast_float_default(a, kind):
+            return None
+        order = argsort(a, axis, "stable")
+        if order is None:
+            return None
+        mx = _mx()
+        if axis is None:
+            return _wrap(mx.take(a._values().reshape(-1), order._values()), a.dtype)
+        return _wrap(mx.take_along_axis(a._values(), order._values(), axis=int(axis) % a.ndim), a.dtype)
+    if a.dtype.kind not in "biu":
         return None
     mx = _mx()
     if axis is None:

@@ -852,8 +852,8 @@ the predicates, `max`/`min`/`nanmax`/`nanmin`/`any`/`all` over any axes,
 physics, LETKF, MALI, MICM, nudging) the facade's host fallbacks drop from
 14,490 calls (890 ms) to 2,075 (145 ms). What stays on the host: the
 transcendentals and `matmul` (fast mode runs them on the GPU, see the next
-paragraphs), a
-default-kind float `argsort`/`sort` (its ties are not defined), and a
+paragraphs), a default-kind float `argsort`/`sort` in exact mode (its ties
+are not defined), and a
 binary64 running sum over a few long lines (`cumsum`, an axis-0 `sum`),
 which the host's NumPy runs faster than one GPU thread per line.
 `WOOF_METAL_F64_HOST=1` keeps all binary64 glue on the host.
@@ -890,6 +890,18 @@ thread-per-output kernel: a single product at 64^3 multiply-adds or more
 and a batch whose matrices have 2M or more each (`HOST_F64_BATCH_ITEM_MNK`) run on
 the host BLAS, with its words. Binary32 products of any size stay on the GPU.
 Exact mode and strict numerics keep the host BLAS for every product.
+Fast mode also runs the default-kind float `argsort` and `sort` (binary32
+and binary64) on the Metal GPU as the stable order
+(`woof.backend.facade._indexglue`), instead of NumPy's quicksort on the host.
+Where keys tie (equal values, -0 against +0, NaNs) the stable order keeps the
+index order, which NumPy's quicksort does not promise (NumPy's own `sort`
+gives different bytes for -0/+0 ties on repeated calls of one array), so an
+index, the sign of a zero or a NaN payload can differ; the sorted values are
+equal (maximum relative difference 0) and every run gives the same result.
+Time on an M3 Max, host to GPU: `argsort` of 2M binary64 368 to 24 ms (216 to
+77 ms on a loaded machine), `sort` 140 to 44 ms (59 to 41 ms),
+`argsort` of 2000x1000 binary32 along the last axis 186 to 3 ms. Exact mode
+and strict numerics keep NumPy's host sort.
 `WOOF_METAL_GPU_TIMES` times each kernel. Its per-launch command
 buffers also hold the lazy MLX work the launch waited on, and their GPU
 intervals overlap, so a facade write (`woof_copy_4`) used to carry other
