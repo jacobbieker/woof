@@ -45,6 +45,7 @@ def test_the_extra_is_cu13_only_never_ncepbufr_and_keeps_the_recipe_torch():
     torch_pin = next(a for c in earth2_env.runtime()["install_recipes"]["cu13"]["commands"]
                      for a in c.split() if a.startswith("torch=="))
     assert table["extra_overrides"]["cu13"]["da-aida"] == [torch_pin]
+    assert f"earth2studio[data]=={earth2_env.pinned_version()}" in packages
 
 
 def test_the_build_passes_the_override_file_to_the_earth2studio_install(monkeypatch, tmp_path):
@@ -75,6 +76,13 @@ def test_an_analysis_off_the_three_hour_clock_is_refused():
     model_id, row = _row()
     with pytest.raises(ValueError, match="3 h update clock"):
         earth2_run.analysis_observations(model_id, row, datetime(2026, 11, 5, 1))
+
+
+def test_a_zoned_cycle_is_ruled_on_its_utc_hour():
+    from datetime import timedelta, timezone
+    model_id, row = _row()
+    cycle = datetime(2026, 11, 5, 1, tzinfo=timezone(timedelta(hours=1)))
+    assert earth2_run.analysis_observations(model_id, row, cycle)["assimilation_steps"] == 2
 
 
 def test_healda_observations_are_unchanged_by_the_step_rule():

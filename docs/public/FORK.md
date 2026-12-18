@@ -69,6 +69,7 @@ specifics here.
   - [HealDA v2 observation-only analysis (opt-in source)](#healda-v2-observation-only-analysis-opt-in-source)
   - [WIS2 observations for HealDA v2 and the other Earth2Studio DA models (opt-in)](#wis2-observations-for-healda-v2-and-the-other-earth2studio-da-models-opt-in)
   - [WIS2 live feed (opt-in)](#wis2-live-feed-opt-in)
+  - [AIDA (WindBorne WeatherMesh-5c) analysis (opt-in source, CUDA only)](#aida-windborne-weathermesh-5c-analysis-opt-in-source-cuda-only)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -3984,9 +3985,10 @@ The other Earth2Studio DA models:
 
 - HealDA v1 reads long `amsua`/`atms`/`mhs`/`amsub` frames. Only `amsua`
   applies, and woof has no HealDA v1 run path.
-- AIDA reads `1bamua` (antenna temperature, as here) and `mtiasi`
-  radiances on its own channel set. Its runtime (`weathermesh5c`) is not
-  installed, so neither is wired up.
+- AIDA (`earth2-aida`) reads `1bamua` (antenna temperature, as here),
+  so WIS2 `amsua` feeds it. Its `mtiasi` slot reads radiances on its own
+  616 channels, which WIS2's IASI frame does not carry (see the next
+  section).
 
 Cost: a 48 h window reads every row's time, then the radiance chunks the
 window touches, 6 h at a time.
@@ -4053,6 +4055,32 @@ time and never reused as archive frames.
   - 72 459 `prepbufr` rows and 16 375 `surface` rows;
   - 8 868 `gpsro` and 96 351 `satwnd` rows;
   - 9 660 `amsua`, 24 300 `mhs_tb` and 27 902 `iasi` footprints.
+### AIDA (WindBorne WeatherMesh-5c) analysis (opt-in source, CUDA only)
+
+`earth2-aida` runs AIDA, WindBorne Systems' WeatherMesh-5c data
+assimilation model, through Earth2Studio 1.0's `AIDA` wrapper. It starts
+from the IFS ENS member 1 open-data analysis and the previous day's
+OISST, then updates it every 3 h with NNJA or WIS2 reports
+(`--earth2-obs`, as for HealDA v2). It writes one global 0.25° lead-0
+frame in the `earth2-pl13-q-netcdf-v1` layout. Two updates are run at
+00/06/12/18 UTC and three at 03/09/15/21 UTC, so the background falls on
+an IFS ENS cycle. Other hours are refused. The receipt records the
+background, the update count, the observation count per slot and a gap
+matrix of what AIDA reads against what NNJA and WIS2 hold. WIS2 feeds
+AMSU-A, GPS-RO, soundings, AMVs and surface reports. MHS, ATMS and IASI
+radiances come from NNJA only. The WindBorne sounding slot stays empty
+without a WindBorne API key.
+
+It runs on CUDA 13 only (the `da-aida` extra, weathermesh-5c from its git
+revision with torch kept at 2.14.1), and is refused on Metal by name:
+its attention is a Triton kernel and its fp16 autocast is CUDA-only.
+Weights are CC BY 4.0 by WindBorne Systems, Inc.
+(huggingface.co/windborne/weathermesh-5c). The same revision also carries
+a contradictory "Private preview notice" `NOTICE.md`, and woof follows
+`LICENSE.md` and the model card (user decision, 2026-12-18). The runtime
+is Apache-2.0. Its optional LGPL NCEPLIBS-bufr installer is never
+installed or called, and nothing is added to the wheel. No default
+changes ([docs/public/EARTH2.md](EARTH2.md#aida-windborne-weathermesh-5c-analysis)).
 
 ## Data sources, products and tooling
 

@@ -5,7 +5,7 @@ profiles and donor policy are data, shared by fetch and the go launch route.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
@@ -617,6 +617,8 @@ def analysis_observations(model_id, row, cycle) -> dict:
     by_steps = observations.get("window_hours_by_steps")
     if not by_steps:
         return observations
+    if cycle.tzinfo is not None:
+        cycle = cycle.astimezone(timezone.utc).replace(tzinfo=None)
     update = int(observations["update_hours"])
     clock = int(observations["background"]["cycle_hours"])
     if (cycle.hour * 60 + cycle.minute) % (update * 60) or cycle.second or cycle.microsecond:

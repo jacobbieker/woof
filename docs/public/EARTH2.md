@@ -336,3 +336,70 @@ recorded SHA-256. No model runtime or GPU is opened. For `woof hex
 global`, copy a global analysis (fetched without `--area`) to
 `WORK_DIR/init/generation` before the run. Hex reuses it from there, and
 refuses a copy that was cropped.
+
+## AIDA (WindBorne WeatherMesh-5c) analysis
+
+`earth2-aida` (model row `aida`) runs AIDA, WindBorne Systems' WeatherMesh-5c
+data assimilation model, through Earth2Studio's `AIDA` wrapper. Unlike
+HealDA v2 it starts from a background. That background is the ECMWF
+open-data IFS ENS member 1 at its step 0 (Google Cloud mirror) plus the
+previous day's NOAA OISST v2.1. AIDA then updates it every 3 h with the
+reports within 1.5 h of each update. The output is a global 0.25 degree
+(720 x 1440) analysis of z, t, u, v, q on 25 levels and 10 surface
+channels, written as one lead-0 frame in the `earth2-pl13-q-netcdf-v1`
+layout.
+
+```sh
+woof fetch --source earth2-aida --cycle 2026-11-05T00 --hours 0 --earth2-obs nnja
+```
+
+IFS ENS runs at 00, 06, 12 and 18 UTC, so woof picks the number of updates
+that puts the background on one of those cycles. At 00, 06, 12 and 18 UTC
+there are two updates and the background is valid 6 h before the cycle. At
+03, 09, 15 and 21 UTC there are three and it is valid 9 h before. Any other
+hour is refused. The receipt records the update count, the background's
+source and valid time, the observation count per slot and the gap matrix
+below.
+
+Weights: CC BY 4.0, by WindBorne Systems, Inc.
+(<https://huggingface.co/windborne/weathermesh-5c>, revision `260377d3`).
+The same revision also carries a `NOTICE.md` headed "Private preview
+notice" that grants no licence, which contradicts `LICENSE.md` and the
+model card. woof follows `LICENSE.md` and the model card (user decision,
+2026-12-18). The runtime `weathermesh-5c` (WindBorne, git revision
+`b27c3151`) and Earth2Studio's wrapper are Apache-2.0. The runtime has an
+optional installer for NCEPLIBS-bufr (LGPL-3.0). woof never installs or
+calls it, and reads BUFR through earth2bufr.
+
+AIDA runs on CUDA only. Its neighbourhood attention (`tri_conatten`) is a
+Triton kernel with no torch form, and its fp16 autocast is enabled only on
+CUDA. On a Mac the row is refused by name before anything is fetched. Run
+it on a CUDA host and copy the fetch directory (`--reuse-fetch`). The
+`da-aida` extra is built only by the `cu13` recipe. It installs
+weathermesh-5c from its git revision, cuDF and earth2bufr, and keeps the
+recipe's torch 2.14.1 with a uv override, because weathermesh-5c declares
+torch below 2.14. Earth2Studio's badge asks for a 40 GB GPU.
+
+### What AIDA reads, from NNJA and from WIS2
+
+`--earth2-obs` works as it does for HealDA v2. With `wis2` the slots WIS2
+covers come from WIS2 and the rest from NNJA. With `nnja+wis2` each WIS2
+report NNJA lacks is added. With `wis2-only` only WIS2 is used.
+`woof/obs/e2s_aida.py` lays the WIS2 frames out as the runtime's slots
+expect.
+
+| AIDA slot | NNJA | WIS2 | Note |
+| --- | --- | --- | --- |
+| `1bmhs` | MHS level-1b antenna temperature | none | WIS2 MHS is brightness temperature, with no per-footprint antenna correction |
+| `1bamua` | AMSU-A level-1b antenna temperature | `amsua` | converted from brightness temperature by woof's fitted table |
+| `atms` | ATMS TDR antenna temperature | none | WIS2 ATMS is SDR brightness temperature |
+| `mtiasi` | IASI radiances, AIDA's 616 channels | none | WIS2's IASI frame is brightness temperature on HealDA v2's 32 channels |
+| `gpsro` | bending angle and refractivity | `gpsro` | levels paired in profile order, confidence 100 |
+| `adpupa` | raw TEMP dump | `prepbufr` | mass and wind joined per level, dew point from q |
+| `windborne` | none | none | needs a WindBorne API key; left empty |
+| `satwnd` | satellite winds | `satwnd` | WIS2 has no GOES or Himawari AMVs |
+| `adpsfc` | raw SYNOP and ship dump | `surface` | no visibility or precipitation from WIS2 |
+
+WIS2 aircraft, wind profiler and ASCAT reports have no AIDA slot. Neither
+do the IASI and CrIS brightness temperatures. The receipt lists them as
+not taken.
