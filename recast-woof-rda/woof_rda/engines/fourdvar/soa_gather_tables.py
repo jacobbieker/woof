@@ -6,9 +6,9 @@ Pure FP32 / INT32 GPU tables — zero double precision, zero per-step allocation
 """
 from __future__ import annotations
 
+import hashlib
 import functools
-import os
-from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
+from typing import Any, Dict, FrozenSet, Optional, Tuple
 import cupy as cp
 import numpy as np
 
@@ -244,33 +244,49 @@ def _pack_soa_from_pairs(
     return cp.asarray(counts), cp.asarray(src_soa), tuple(ext_soas), ovf_res
 
 
-def _canonical_args(fn: Callable[..., Any]) -> Callable[..., Any]:
-    """fork: route every array argument through SoaGatherMeshCache._canon before the pointer-keyed lookup."""
+RECENT_ADDRESSES = 3
 
+
+def _by_content(fn):
+    """A mesh table getter keyed by its arrays' card addresses also matches by their content.
+
+    THE BREAKAGE THIS PREVENTS: each reverse step hands the getters restored copies of the same mesh arrays at new
+    addresses. The address key missed every time, so the table was rebuilt on the CPU (a third of the adjoint sweep)
+    and both it and the copies were kept for ever: about 4 GiB of card memory a sweep at 129,000 cells, until the
+    analysis ran out. A content match returns the table already built. The last RECENT_ADDRESSES sets of arrays of
+    each content stay registered by address, and are held while they are, because the card hands a freed address
+    out again; so the dycore's own arrays are compared once and the copies of a reverse step pass through.
+    """
     @functools.wraps(fn)
-    def wrapper(self: "SoaGatherMeshCache", *args: Any, **kwargs: Any) -> Any:
-        if not self._canon_on:
-            return fn(self, *args, **kwargs)
-        args = tuple(self._canon(a) if isinstance(a, cp.ndarray) else a for a in args)
-        kwargs = {k: (self._canon(v) if isinstance(v, cp.ndarray) else v) for k, v in kwargs.items()}
-        return fn(self, *args, **kwargs)
+    def get(self, *args, **kwargs):
+        items = [*args, *(kwargs[k] for k in sorted(kwargs))]
+        arrays = [a for a in items if isinstance(a, cp.ndarray)]
+        rest = tuple(a for a in items if not isinstance(a, cp.ndarray))
+        if fn.__name__ != "get_soa_t":   # the tape learns which arguments are mesh constants
+            self.table_args.update(id(a) for a in arrays)
+        where = (fn.__name__, tuple((int(a.data.ptr), tuple(a.shape), a.dtype.str) for a in arrays), rest)
+        if where in self._tables_by_address:
+            return self._tables_by_address[where]
+        digest = hashlib.blake2b(digest_size=16)
+        for a in arrays:
+            host = np.ascontiguousarray(cp.asnumpy(a))
+            digest.update(f"{host.dtype.str}{host.shape}".encode())
+            digest.update(host.view(np.uint8).reshape(-1).data)
+        what = (fn.__name__, digest.digest(), rest)
+        if what not in self._tables_by_content:
+            self._tables_by_content[what] = fn(self, *args, **kwargs)
+        table = self._tables_by_address[where] = self._tables_by_content[what]
+        recent = self._recent_addresses.setdefault(what, [])
+        recent.append((where, arrays))
+        if len(recent) > RECENT_ADDRESSES:
+            self._tables_by_address.pop(recent.pop(0)[0], None)
+        return table
 
-    return wrapper
+    return get
 
 
 class SoaGatherMeshCache:
-    """Builds and caches static coalesced SOA gather tables ONCE per mesh on GPU.
-
-    fork: the tables are keyed by device pointer, but the HBM adjoint engine hands the reverse kernels per-step
-    snapshot copies of the mesh tables, so every step brought new pointers, and with them a new transposed copy
-    plus a kept-alive source (about 1.6 GiB per gradient on a 35,875-cell mesh, never released). Array arguments
-    are now first mapped to a private canonical copy with bitwise-equal contents, so each distinct table is built
-    once and the outputs are bitwise those of a fresh build. WOOF_RDA_SOA_CANON=0 restores the pointer-only keys.
-    """
-
-    # past this many distinct contents for one (shape, dtype, strides), stop canonicalising that signature
-    # (it is not a static table) and fall back to pointer keys
-    _CANON_MAX_PER_SIG = 64
+    """Builds and caches static coalesced SOA gather tables ONCE per mesh on GPU."""
 
     def __init__(self) -> None:
         self._soa_t: Dict[Tuple[int, Tuple[int, ...]], cp.ndarray] = {}
@@ -283,28 +299,10 @@ class SoaGatherMeshCache:
         self._adv_in: Dict[Tuple[Any, ...], Tuple[Any, ...]] = {}
         self._eoe_in: Dict[Tuple[Any, ...], Tuple[Any, ...]] = {}
         self._owners: list[Any] = []
-        self._canon_on = os.environ.get("WOOF_RDA_SOA_CANON", "1").strip() != "0"
-        self._canon_by_sig: Dict[Tuple[Any, ...], List[cp.ndarray]] = {}
-
-    def _canon(self, arr: cp.ndarray) -> cp.ndarray:
-        """A cache-owned array with arr's exact bytes, shape, dtype and strides (one per distinct content)."""
-        sig = (tuple(arr.shape), arr.dtype.str, tuple(arr.strides))
-        cands = self._canon_by_sig.setdefault(sig, [])
-        contiguous = bool(arr.flags.c_contiguous)
-        for c in cands:
-            if c is arr:
-                return c
-            if contiguous:
-                same = bool(cp.array_equal(c.view(cp.uint8), arr.view(cp.uint8)))
-            else:
-                same = bool(cp.array_equal(c, arr))
-            if same:
-                return c
-        if not contiguous or len(cands) >= self._CANON_MAX_PER_SIG:
-            return arr
-        c = arr.copy()
-        cands.append(c)
-        return c
+        self.table_args: set[int] = set()
+        self._tables_by_address: dict[Any, Any] = {}
+        self._tables_by_content: dict[Any, Any] = {}
+        self._recent_addresses: dict[Any, list[Any]] = {}
 
     def clear(self) -> None:
         self._soa_t.clear()
@@ -317,9 +315,11 @@ class SoaGatherMeshCache:
         self._adv_in.clear()
         self._eoe_in.clear()
         self._owners.clear()
-        self._canon_by_sig.clear()
+        self._tables_by_address.clear()
+        self._tables_by_content.clear()
+        self._recent_addresses.clear()
 
-    @_canonical_args
+    @_by_content
     def get_soa_t(self, arr: cp.ndarray) -> cp.ndarray:
         key = (int(arr.data.ptr), tuple(arr.shape))
         t = self._soa_t.get(key)
@@ -329,7 +329,7 @@ class SoaGatherMeshCache:
             self._owners.append(arr)
         return t
 
-    @_canonical_args
+    @_by_content
     def get_coe_topo_soa(
         self,
         cells_on_edge: cp.ndarray,
@@ -358,7 +358,7 @@ class SoaGatherMeshCache:
         self._owners.append(cells_on_edge)
         return res
 
-    @_canonical_args
+    @_by_content
     def get_coe_soa(
         self,
         cells_on_edge: cp.ndarray,
@@ -392,7 +392,7 @@ class SoaGatherMeshCache:
         self._owners.extend((cells_on_edge, inv_dc_edge))
         return res
 
-    @_canonical_args
+    @_by_content
     def get_coe_damp_soa(
         self,
         cells_on_edge: cp.ndarray,
@@ -429,7 +429,7 @@ class SoaGatherMeshCache:
         self._owners.extend((cells_on_edge, spec_mask))
         return res
 
-    @_canonical_args
+    @_by_content
     def get_eoc_2cell_soa(
         self,
         edges_on_cell: cp.ndarray,
@@ -564,7 +564,7 @@ class SoaGatherMeshCache:
             self._owners.append(inv_area_cell)
         return res
 
-    @_canonical_args
+    @_by_content
     def get_rs_ts_soa(
         self,
         cells_on_edge: cp.ndarray,
@@ -684,7 +684,7 @@ class SoaGatherMeshCache:
         self._owners.append(cells_on_edge)
         return res
 
-    @_canonical_args
+    @_by_content
     def get_voe_soa(
         self,
         vertices_on_edge: cp.ndarray,
@@ -714,7 +714,7 @@ class SoaGatherMeshCache:
         self._owners.extend((vertices_on_edge, inv_dv_edge))
         return res
 
-    @_canonical_args
+    @_by_content
     def get_adv_in_soa(
         self,
         adv_cells: cp.ndarray,
@@ -785,7 +785,7 @@ class SoaGatherMeshCache:
         self._owners.extend((adv_cells, n_adv, adv, adv3))
         return res
 
-    @_canonical_args
+    @_by_content
     def get_eoe_in_soa(
         self,
         edges_on_edge: cp.ndarray,

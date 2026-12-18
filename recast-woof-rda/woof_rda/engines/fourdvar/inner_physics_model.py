@@ -30,6 +30,7 @@ import netCDF4 as nc
 import numpy as np
 
 
+from ..det_scatter import edge_on_cell_transpose
 from .compiled_hrrrv5_model import CP, CV, GAMMA, P0, PROG_KEYS, RCP, RD, RVORD, RV_OVER_RD_F32
 from .fast_compiled_hrrrv5_model import FastCompiledHrrrv5Model
 from .pbl_sfclay_lsm_rad_ad import (
@@ -112,7 +113,7 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         enable_rad: bool = True,
         rad_step_interval: int = 1,
         smooth_switches: bool = True,
-        freeze_pbl_mom_diff_coeff_ad: bool = True,
+        freeze_pbl_mom_diff_coeff_ad: bool = False,
         freeze_pbl_diff_coeff_ad: bool = False,
         tempo_ad_mode: str = "full",
         tempo_ad_damping_scale: float = 1.0,
@@ -230,17 +231,51 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
             "ad_phys_prep_s": 0.0,
         })
 
-        # Explicit provenance metadata
-        diff_list = ["MPAS-A v8.4.1 nonhydrostatic RK3"]
-        if self.use_tempo:
-            diff_list.append(
-                "Smooth TEMPO v3.2.5 microphysics + lagged diabatic heating"
-                if self.smooth_switches
-                else "TEMPO v3.2.5 microphysics + lagged diabatic heating"
-            )
+        self._record_inner_physics()
+        self.metrics["ptx_zero_f64_verified"] = all(
+            v.get("f64_ptx_count", -1) == 0 and v.get("ptx_verified_text", False)
+            for v in self.ptx_verification.values()
+        )
+        print(
+            f"[InnerPhysicsCompiledHrrrv5Model] Ready | pbl={self.enable_pbl} lsm={self.enable_lsm} "
+            f"rad={self.enable_rad} smooth={self.smooth_switches} (qs={self.smooth_tempo_q_scale:.1e}) | "
+            f"omitted={self.inner_window_omitted_physics} | ptx_0_f64={self.metrics['ptx_zero_f64_verified']}",
+            flush=True,
+        )
+
+    def _record_inner_physics(self) -> None:
+        """List the active reverse paths after installing the physics adapters."""
+        dycore = "MPAS-A v8.4.1 nonhydrostatic RK3"
+        if getattr(self, "freeze_fct_limiter_ad", False):
+            dycore += " (transport limiter weights held along the trajectory)"
+        elif getattr(self, "hold_fct_bounds_ad", False):
+            dycore += " (transport limiter bounds held along the trajectory)"
+        diff_list = [dycore]
         omitted_list: List[str] = []
+        if self.use_tempo:
+            label = ("Smooth " if self.smooth_switches else "") + "TEMPO v3.2.5 microphysics"
+            if self.use_lagged_heating:
+                label += " + lagged diabatic heating"
+            else:
+                omitted_list.append("lagged diabatic heating")
+            if self.tempo_ad_mode == "passthrough":
+                omitted_list.append(label + " (passthrough)")
+            else:
+                if self.tempo_ad_mode == "damped":
+                    # Only the tuned zero-tape reverse step blends its seeds.
+                    if getattr(self, "use_zero_tape_tempo", False):
+                        label += " (damped adjoint)"
+                    else:
+                        label += " (full adjoint, damping unavailable)"
+                diff_list.append(label)
+        else:
+            omitted_list.extend(["TEMPO microphysics", "lagged diabatic heating"])
         if self.enable_pbl:
             diff_list.append("MYNN-aligned Implicit PBL + Monin-Obukhov Surface Layer")
+            if self.freeze_pbl_diff_coeff_ad:
+                omitted_list.append("PBL diffusion coefficients")
+            elif self.freeze_pbl_mom_diff_coeff_ad:
+                omitted_list.append("PBL momentum mixing coefficients")
         else:
             omitted_list.append("PBL + Surface Layer")
         if self.enable_lsm:
@@ -256,16 +291,6 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         self.inner_window_omitted_physics: List[str] = omitted_list
         self.metrics["inner_window_differentiated_physics"] = list(diff_list)
         self.metrics["inner_window_omitted_physics"] = list(omitted_list)
-        self.metrics["ptx_zero_f64_verified"] = all(
-            v.get("f64_ptx_count", -1) == 0 and v.get("ptx_verified_text", False)
-            for v in self.ptx_verification.values()
-        )
-        print(
-            f"[InnerPhysicsCompiledHrrrv5Model] Ready | pbl={self.enable_pbl} lsm={self.enable_lsm} "
-            f"rad={self.enable_rad} smooth={self.smooth_switches} (qs={self.smooth_tempo_q_scale:.1e}) | "
-            f"omitted={self.inner_window_omitted_physics} | ptx_0_f64={self.metrics['ptx_zero_f64_verified']}",
-            flush=True,
-        )
 
     def _pad1d(self, a: np.ndarray) -> cp.ndarray:
         out = np.empty((self.n_cells_pad,), dtype=np.float32)
@@ -561,12 +586,10 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         if k_len == self.nz:
             return self.edge_to_cell_uv_adj(adj_u_cell_k, adj_v_cell_k)
         adj_ue = cp.zeros((k_len, self.n_edges_pad), dtype=cp.float32)
-        tot = k_len * self.n_cells
-        tpb = 256
-        self._wind_mod.get_function("edge_to_cell_uv_adj_f32")(
-            ((tot + tpb - 1) // tpb,), (tpb,),
-            (k_len, self.n_cells, self.n_edges_pad, self.max_edges,
-             self.eoc_d, self.we_d, self.wn_d, adj_u_cell_k, adj_v_cell_k, adj_ue),
+        # each edge sums the cells that read it in a fixed order (det_scatter; same bits every run)
+        edge_on_cell_transpose(self).apply_uv(
+            self.we_d, self.wn_d, cp.ascontiguousarray(adj_u_cell_k, dtype=cp.float32),
+            cp.ascontiguousarray(adj_v_cell_k, dtype=cp.float32), adj_ue, k_len,
         )
         return adj_ue
 
@@ -748,6 +771,29 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
             self.tsoil_d = tsoil_out
             self.prof["fwd_phys_prep_s"] += time.perf_counter() - tp1
 
+    def _add_thermo_adjoint(
+        self, a_rt, a_rho, rt, rho_zz, pres, exner, g_lsm, g_pbl, g_rad,
+    ) -> None:
+        """Pull pressure, Exner, layer mass and physical density back to the state."""
+        # The same recovered fields feed radiation, mixing and the land update.
+        # Only the bottom level of pressure and density enters the last two.
+        zz = self.zz_pad_d[:rt.shape[0]]
+        if g_rad is not None:
+            a_phys = g_rad["rho"] + g_rad["dp"] * np.float32(9.80665) * self.dz_d[:rt.shape[0]]
+            a_rho += cp.where(rho_zz > np.float32(1.e-5), a_phys * zz, 0)
+            live = np.float32(RD) * zz * rt / np.float32(P0) > np.float32(1.e-6)
+            a_logp = g_rad["exner"] * exner * np.float32(RCP)
+            a_rt += cp.where(live & (pres > 100), np.float32(GAMMA) * a_logp / cp.where(live, rt, 1), 0)
+        if g_lsm is not None or g_pbl is not None:
+            a_p = g_lsm["p0"] if g_lsm is not None else 0
+            a_r = g_lsm["rho0"] if g_lsm is not None else 0
+            if g_pbl is not None:
+                a_p = a_p + g_pbl["pres"][0]
+                a_r = a_r + g_pbl["rho"][0]
+            live = np.float32(RD) * zz[0] * rt[0] / np.float32(P0) > np.float32(1.e-6)
+            a_rt[0] += cp.where(live, np.float32(GAMMA) * a_p * pres[0] / cp.where(live, rt[0], 1), 0)
+            a_rho[0] += cp.where(rho_zz[0] > np.float32(1.e-5), a_r * zz[0], 0)
+
     def _phase3_ad_step(
         self,
         phys_snap: Mapping[str, Any],
@@ -758,6 +804,7 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
     ) -> Dict[str, cp.ndarray]:
         if not self._any_phase3():
             return xbar
+        g_lsm = g_pbl = g_rad = None
         tp0 = time.perf_counter()
         K = self._k_pbl
         do_rad = self.enable_rad and (int(step_idx) % self.rad_step_interval == 0)
@@ -811,7 +858,7 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
             a_ru_out_k = a_ru_out[:K]
             qv_out_pos_k = cp.maximum(np.float32(0.0), qv_out_k)
             denom_out_k = np.float32(1.0) + np.float32(RVORD) * qv_out_pos_k
-            a_rho_acc_k = a_rho_out_k + a_rt_out_k * th_out_k * denom_out_k
+            a_rho_acc_k = a_rho_out_k + cp.where(rho_zz_k > np.float32(1.e-5), a_rt_out_k * th_out_k * denom_out_k, 0)
             a_th_out_k = a_rt_out_k * rho_s_k * denom_out_k
             a_qv_out_k = a_sc_out[0, :K] + cp.where(
                 qv_out_k > np.float32(0.0),
@@ -896,6 +943,9 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
 
             a_rt_in_k = a_th_in_k / (rho_s_k * denom_in_k)
             a_rho_in_k = a_rho_acc_k - cp.where(rho_zz_k > np.float32(1.0e-5), a_th_in_k * (th_in_k / rho_s_k), np.float32(0.0))
+            self._add_thermo_adjoint(
+                a_rt_in_k, a_rho_in_k, rt_k, rho_zz_k, pres_k, exner_k, g_lsm, g_pbl, g_rad,
+            )
             a_qv_in_k = a_qv_in_k + cp.where(
                 qv_k > np.float32(0.0), -a_th_in_k * th_in_k * np.float32(RVORD) / denom_in_k, np.float32(0.0)
             )
@@ -970,7 +1020,7 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
 
         qv_out_pos = cp.maximum(np.float32(0.0), qv_out)
         denom_out = np.float32(1.0) + np.float32(RVORD) * qv_out_pos
-        a_rho_acc = a_rho_out + a_rt_out * th_out * denom_out
+        a_rho_acc = a_rho_out + cp.where(rho_zz > np.float32(1.e-5), a_rt_out * th_out * denom_out, 0)
         a_th_out = a_rt_out * rho_s * denom_out
         a_qv_out = a_sc_out[0] + cp.where(qv_out > np.float32(0.0), a_rt_out * rho_s * th_out * np.float32(RVORD), np.float32(0.0))
         self.prof["ad_phys_prep_s"] += time.perf_counter() - tp0
@@ -1084,6 +1134,9 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
 
         a_rt_in = a_th_in / (rho_s * denom_in)
         a_rho_in = a_rho_acc - cp.where(rho_zz > np.float32(1.0e-5), a_th_in * (th_in / rho_s), np.float32(0.0))
+        self._add_thermo_adjoint(
+            a_rt_in, a_rho_in, rt, rho_zz, pres, exner, g_lsm, g_pbl, g_rad,
+        )
         a_qv_in = a_qv_in + cp.where(qv_in > np.float32(0.0), -a_th_in * th_in * np.float32(RVORD) / denom_in, np.float32(0.0))
         a_sc_in[0] = a_qv_in
         self.prof["ad_phys_prep_s"] += time.perf_counter() - tp1
@@ -1167,9 +1220,17 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
         th0 = cache["th0"]
         rho_s0 = cache["rho_s0"]
         denom0 = cache["denom0"]
-        rt0_s = cp.maximum(np.float32(1.0e-3), cache["rt0"])
-        cot_pad["rho_theta"][0, :nC] += a_th0 / (rho_s0 * denom0) + g["ex0"] * np.float32(RD / CV) * (cache["ex0"] / rt0_s)
-        cot_pad["rho"][0, :nC] += -cp.where(cache["rho_zz0"] > np.float32(1.0e-5), a_th0 * (th0 / rho_s0), np.float32(0.0))
+        # Both thermodynamic paths see the same resolved pressure. Reverse
+        # the pressure and Exner floors independently, then the density floor.
+        rt0, p0 = cache["rt0"], cache["p0"]
+        zz = self.zz_d[0, :nC]
+        live = np.float32(RD) * zz * rt0 / np.float32(P0) > np.float32(1.e-6)
+        a_logp = g["p0"] * p0 + g["ex0"] * cache["ex0"] * np.float32(RCP) * (p0 > 100)
+        a_rt = cp.where(live, np.float32(GAMMA) * a_logp / cp.where(live, rt0, 1), 0)
+        cot_pad["rho_theta"][0, :nC] += a_th0 / (rho_s0 * denom0) + a_rt
+        cot_pad["rho"][0, :nC] += cp.where(
+            cache["rho_zz0"] > np.float32(1.e-5), g["rho0"] * zz - a_th0 * (th0 / rho_s0), 0
+        )
         cot_pad["scalars"][0, 0, :nC] += g["qv0"] + cp.where(
             cache["qv0"] > np.float32(0.0), -a_th0 * th0 * np.float32(RVORD) / denom0, np.float32(0.0)
         )
@@ -1234,10 +1295,10 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
             if store_for_adjoint:
                 ts = time.perf_counter()
                 if self.use_pinned_snaps:
-                    self._snapshot_into(self._pinned_pre[k])
+                    self._snapshot_into(self._pinned_pre[k], slot="pre")
                     pre_snaps.append(self._pinned_pre[k])
                     if diabatic is not None and self.use_lagged_heating:
-                        diabatic.get(out=self._pinned_rates[k])
+                        self._snapshot_rate_into(diabatic, self._pinned_rates[k])
                         self._pinned_valid_rate[k] = True
                         lagged_rates.append(self._pinned_rates[k])
                     else:
@@ -1274,7 +1335,7 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
                     if self.tempo_ad_mode != "passthrough":
                         ts = time.perf_counter()
                         if self.use_pinned_snaps:
-                            self._snapshot_into(self._pinned_mid[k])
+                            self._snapshot_into(self._pinned_mid[k], slot="mid")
                             mid_snaps.append(self._pinned_mid[k])
                         else:
                             mid_snaps.append(self._snapshot_state_cpu())
@@ -1319,6 +1380,7 @@ class InnerPhysicsCompiledHrrrv5Model(FastCompiledHrrrv5Model):
             if on_step is not None:
                 on_step(k + 1, self._current_full_state_view())
 
+        self._snap_async_flush()
         if self.use_tempo and int(self._invalid_acc.get()[0]) != 0:
             raise FloatingPointError("TEMPO Phase-2 recovery produced invalid/NaN state in trajectory")
 
