@@ -2187,7 +2187,14 @@ friends). So far:
   `1/(mean density/max)^(1/4)` for del2 and `^(3/4)` for del4, with
   `config_maxMeshDensity` given or taken from the mesh, on the device
   (glibc's `pow`). It is word-exact against E3SM v3.2.0's `ocn_meshCreate`
-  on two new oracle mesh cases (`tests/test_e3sm_ocean_oracle.py`);
+  on two new oracle mesh cases (`tests/test_e3sm_ocean_oracle.py`).
+  A two-resolution transition gate (`woof.verify.mpas_ocean_transition`,
+  slow): a zonal flow through a 240-60 km cap with the `--fit` settings
+  keeps the band's 2-dx KE-change noise within the hex screen's factor 2
+  of the cap and far field, and below the unscaled run's. The band is
+  still about 7x noisier than a uniform 240 km mesh. That is TRiSK's
+  truncation on graded cells, which viscosity does not damp, so it is
+  reported, not gated;
 - MPAS-Ocean moving high-resolution region, the remap (plan M1a,
   woof-original, opt-in; nothing default changes): an ocean member's
   columns (`bottomDepth`, `maxLevelCell`, resting partial bottom cells)
