@@ -128,23 +128,116 @@ class Columns:
 
 
 @dataclass(frozen=True)
+class ReferenceDepths:
+    """A fixed fine tiling of the sphere with a depth per tile (M1c): ``cells``
+    (:class:`woof.hex.moving_remap.SphericalCells`), ``depth`` (m, positive down; NaN: land).
+
+    A member cell's depth is the overlap-weighted mean of the tiles it covers (:func:`overlap_depths`),
+    the overlaps exact spherical polygon areas, so ``area * depth`` summed over any set of cells is the
+    tiles' volume over their union whatever the cells' shapes: two members rest at the same volume
+    over the region where they differ (open ocean, before partial bottom cells)."""
+
+    cells: Any
+    depth: np.ndarray
+
+    @classmethod
+    def from_grid(cls, grid, bathymetry, *, block: int = 4, radius_m: float = 6371229.0) -> "ReferenceDepths":
+        """A reference from an MPAS grid file (any spacing; its cells' bathymetry means, as the init's)."""
+        from types import SimpleNamespace
+
+        from netCDF4 import Dataset
+
+        from ..hydro_remap import mesh_cells
+        from . import global_init_v842 as gi
+        names = ("latCell", "lonCell", "nEdgesOnCell", "cellsOnCell", "verticesOnCell", "areaCell", "latVertex",
+                 "lonVertex")
+        with Dataset(grid) as ds:
+            arrays = {k: np.asarray(ds.variables[k][:]) for k in names}
+        depth, _ = gi.bathymetry_cell_means(gi.CellGeometry.from_arrays(arrays, one_based=True), bathymetry,
+                                            block=block)
+        # polygon areas on ``radius_m`` (the file's areaCell may be on another sphere)
+        poly = {k: v for k, v in arrays.items() if k != "areaCell"}
+        poly["verticesOnCell"] = arrays["verticesOnCell"].astype(np.int64) - 1
+        cells = mesh_cells(SimpleNamespace(arrays=poly, n_cells=len(arrays["latCell"]), attrs={}), radius_m=radius_m)
+        return cls(cells=cells, depth=np.asarray(depth, np.float64))
+
+
+def overlap_depths(reference: ReferenceDepths, cells) -> np.ndarray:
+    """Each of ``cells``' (:class:`~woof.hex.moving_remap.SphericalCells`) wet mean depth over the
+    reference tiles it overlaps, weighted by the exact overlap areas (NaN: no wet tile). ``cells`` must
+    tile the whole sphere, as the reference does (a culled mesh is refused)."""
+    from ..moving_remap import ConservativeMap
+
+    try:
+        ov = ConservativeMap.build(reference.cells, cells).overlap.tocsr()
+    except ValueError as exc:
+        raise MoveRefusal(f"reference depths need a member that tiles the sphere as the reference does: {exc}") \
+            from exc
+    wet = np.isfinite(reference.depth)
+    num = ov @ np.where(wet, reference.depth, 0.0)
+    den = ov @ wet.astype(np.float64)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return np.where(den > 0, num / np.where(den > 0, den, 1.0), np.nan)
+
+
+@dataclass(frozen=True)
 class GeometryMaster:
     """The immutable source of every member's columns: a bathymetry
     (:class:`woof.hex.mpas_ocean.global_init_v842.Bathymetry`) and the init options (vertical grid,
-    minimum depth, partial bottom cells)."""
+    minimum depth, partial bottom cells); with ``reference`` (:class:`ReferenceDepths`, M1c) a member
+    cell's observed depth is its exact-overlap mean of the reference instead of the raster's cell mean."""
 
     bathymetry: Any
     options: Any = None
+    reference: ReferenceDepths | None = None
+
+    def summary(self) -> dict:
+        """What the members' geometry came from, for the move receipts."""
+        from . import global_init_v842 as gi
+        o = self.options or gi.InitOptions()
+        out = {"bathymetry": getattr(self.bathymetry, "source", None), "vertical_grid": o.vertical_grid,
+               "alter_ics_for_pbcs": bool(o.alter_ics_for_pbcs), "min_pbc_fraction": float(o.min_pbc_fraction),
+               "cell_depths": "exact overlap of the reference" if self.reference is not None else "raster cell means"}
+        if self.reference is not None:
+            out["reference_cells"] = int(self.reference.depth.shape[0])
+            h = hashlib.sha256(b"woof-hex.ocean-reference-depths.v1\0")
+            h.update(self.reference.cells.fingerprint().encode())
+            h.update(np.ascontiguousarray(self.reference.depth, np.float64).tobytes())
+            out["reference_sha256"] = h.hexdigest()
+        return out
 
 
-def member_columns(master: GeometryMaster, geom, *, bottom_depth_observed=None) -> Columns:
+#: the moving region's partial-bottom-cell threshold (M1c, user decision 2026-12-18): v8.4.2's 0.1 moves a
+#: thin bottom cell's floor by up to a tenth of its layer, which no two tilings do alike, so members would
+#: rest at volumes centimetres apart however their depths are averaged; with 0 and exact-overlap depths
+#: the members rest at the reference's volume and a move has no offset to reconcile.  Moving members only:
+#: every other init keeps v8.4.2's 0.1.
+MOVING_MIN_PBC_FRACTION = 0.0
+
+
+def moving_master(bathymetry, options=None, *, reference: ReferenceDepths) -> GeometryMaster:
+    """The geometry master of a moving region: exact-overlap depths from ``reference`` and
+    :data:`MOVING_MIN_PBC_FRACTION` (``options`` otherwise kept)."""
+    import dataclasses
+
+    from . import global_init_v842 as gi
+    opts = dataclasses.replace(options or gi.InitOptions(), min_pbc_fraction=MOVING_MIN_PBC_FRACTION)
+    return GeometryMaster(bathymetry=bathymetry, options=opts, reference=reference)
+
+
+def member_columns(master: GeometryMaster, geom, *, bottom_depth_observed=None, cells=None) -> Columns:
     """A member's columns from the master (``geom``: :class:`~woof.hex.mpas_ocean.global_init_v842.CellGeometry`
     of the member's ocean cells, areas in m^2). ``bottom_depth_observed`` replaces the cell means
-    (e.g. :mod:`woof.hex.mpas_ocean.geography`'s passage depths and smoothing, themselves deterministic)."""
+    (e.g. :mod:`woof.hex.mpas_ocean.geography`'s passage depths and smoothing, themselves deterministic).
+    A master with a ``reference`` needs the member's ``cells`` (polygons) for :func:`overlap_depths`."""
     from . import global_init_v842 as gi
 
     options = master.options or gi.InitOptions()
     ref = gi.reference_levels(options.vertical_grid, options.n_levels, options.max_depth)
+    if bottom_depth_observed is None and master.reference is not None:
+        if cells is None:
+            raise MoveRefusal("the master's reference depths need the member's cell polygons (cells=)")
+        bottom_depth_observed = overlap_depths(master.reference, cells)
     if bottom_depth_observed is None:
         obs, _ = gi.bathymetry_cell_means(geom, master.bathymetry, block=options.bathymetry_block)
     else:

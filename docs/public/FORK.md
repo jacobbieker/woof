@@ -2422,6 +2422,22 @@ friends). So far:
     that cell vectors cannot hold (17-35% of an adjusting eddy's KE here),
     and no move can carry it, so the gate measures the resolved part
     (agreed 2026-12-18).
+- MPAS-Ocean moving high-resolution region, exact-overlap bathymetry (plan
+  M1c, woof-original, opt-in for moving members only):
+  - `ReferenceDepths` is a fixed fine tiling with a depth per tile, and
+    `moving_master` builds the moving region's geometry master from it.
+  - Each member cell's depth is the overlap-weighted mean of the tiles it
+    covers, using exact spherical overlaps. So area x depth summed over any
+    set of cells is the reference's volume over their union, whatever the
+    mesh.
+  - Moving members use `min_pbc_fraction` 0 (user decision 2026-12-18).
+    v8.4.2's 0.1 moves a thin bottom cell's floor by up to a tenth of its
+    layer, and no two tilings do that alike. Every other init keeps 0.1.
+  - Result on a relief walk: the band offset per move goes from 2-66 cm
+    (raster means, 0.1) to exactly 0. Exact overlap with 0.1 alone still
+    leaves 0.5-20 cm. The global mean ssh no longer shifts.
+  - Every move receipt names the master's `min_pbc_fraction` and where its
+    cell depths came from.
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
