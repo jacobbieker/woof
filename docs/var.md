@@ -1721,8 +1721,27 @@ sondes, 1500 aircraft and 800 surface reports, and assimilates T only.
 
 An uncorrelated B fits the observations where they are (O-A 0.54 K) and leaves the
 next background as it was. A correlated B carries the fit into the next leg: O-B and
-the error against the nature run fall in every cycle. The 60 km 5-day cycle with the
-production B (RdaB) is the next H5c step.
+the error against the nature run fall in every cycle.
+
+The files are in IODA's own types: float32 values, metadata and errors, an int32
+`Location` coordinate, an int64 `dateTime` and string `stationIdentification`, with the
+`_ioda_layout` attributes. IODA's reader refuses float64 variables, so MPAS-JEDI can read
+the same files that `woof hex var` reads.
+
+J-hex lane (`tests/test_hex_var_h5c_jhex.py`, data from `tools/mpasjedi_oracle/dump_h5c.sh`).
+MPAS-JEDI 4.0.1 and `woof hex var` run the same 3D-Var on the same files:
+- The background is a hex forecast: a `woof hex forecast --jedi-background` 1-hour
+  `mpasout` on x1.40962, valid 2022-09-24 01 UTC.
+- The observations are synthetic var-osse files.
+- Both use the MPAS static B and 2 x 10 DRPCG in exact mode.
+
+| | MPAS-JEDI 4.0.1 | hex var |
+|---|---|---|
+| J(0) | 5742.504360063868 | 5742.504363205279 (rel 5.5e-10) |
+| increment corr, T/u/v/q/ps, both loops | | 1.000000000000 |
+| increment rel max, T/u/v | | 3e-7 to 7e-7 |
+
+The gate is corr >= 0.999999 and a max difference within 1e-5 of the largest value, per variable and loop, and J(0) within 1e-8.
 
 ### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
 
@@ -1770,6 +1789,38 @@ iterations, in exact mode.
 
 The synthetic tests (filters one by one, the obs term's adjoint with filters,
 the Huber minimum, QC carried across loops) run without the oracle data.
+
+### Hex observations: RDA's surface operator (H2d, opt-in)
+
+`woof.hex.var.rda_surface` is WOOF-RDA's global surface operator
+(`_CompiledSurfaceOp`) as a hex 3D-Var obs operator. It is RDA's operator, not
+MPAS-JEDI's, so there is no MPAS-JEDI oracle. An obs space uses it only when its
+YAML names it:
+
+```yaml
+obs operator: {name: RdaSurface, gross check sigma: 8.0, station_altitude: stationElevation}
+```
+
+- Simulated variables, any subset: `stationPressure`, `airTemperature`,
+  `specificHumidity`, `windEastward`, `windNorthward`. All read the lowest
+  model level. Pressure is scaled hypsometrically by the station elevation
+  minus the model surface height. Temperature and humidity add RDA's clipped
+  2 m offsets and a lapse-rate term. Winds are scaled by RDA's 10 m factor.
+- The factors come from RDA's `compute_surface_transfer_fields`. The 10 m
+  wind, 2 m temperature, 2 m humidity (`q2`) and land mask (`xland`) are
+  used when the background state has them; without them RDA's own defaults apply.
+- The linear operator is RDA's `forward(linear=True)`: the offsets drop out and
+  the factors stay at the background's values. Only the lowest level gets
+  increments in the adjoint.
+- The gross check (default 8 sigma, 0 = off) sets H(x) missing for a
+  `stationPressure` or `airTemperature` row that departs from the observation
+  by more than that many ObsErrors. It is about the state the term is built on.
+- Without WOOF-RDA installed the operator is refused with an install hint.
+
+Gate (`tests/test_hex_var_h2d.py`, CPU, synthetic): with observations at cell
+centres, H(x), the TL, the adjoint and the gross-check masks equal RDA's
+operator (k_nn=1) to 1e-12 relative. The obs term passes the dot-product test,
+and a short 3D-Var run lowers Jo.
 
 ### Hex FGAT: 3D-FGAT and 4DFGAT (H6, opt-in, Python API)
 

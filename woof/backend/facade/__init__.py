@@ -172,12 +172,12 @@ def unique(a, **kw):
     return tuple(asarray(x) for x in r) if isinstance(r, tuple) else asarray(r)
 
 
-def sort(a, axis=-1):
+def sort(a, axis=-1, kind=None):
     from woof.backend.facade._indexglue import sort as device_sort
-    r = device_sort(a, axis)
+    r = device_sort(a, axis, kind)
     if r is not None:
         return r
-    return asarray(np.sort(asnumpy(a), axis=axis))
+    return asarray(np.sort(asnumpy(a), axis=axis, kind=kind))
 
 
 def median(a, axis=None, out=None, overwrite_input=False, keepdims=False):
@@ -240,7 +240,8 @@ def diff(a, n=1, axis=-1, prepend=np._NoValue, append=np._NoValue):
 
 
 def dot(a, b):
-    return asarray(np.dot(asnumpy(a), asnumpy(b)))
+    from woof.backend.facade._ops import _dot
+    return _dot(a, b)
 
 
 def vdot(a, b):
@@ -309,6 +310,19 @@ for _name in ("eye", "identity", "broadcast_arrays", "bincount", "interp", "grad
               "argwhere", "divmod", "angle"):
     globals()[_name] = _on_host(getattr(np, _name))
 broadcast_shapes = np.broadcast_shapes
+_host_matmul = matmul
+
+
+def matmul(a, b, out=None, **kwargs):
+    """``cupy.matmul``: on the GPU in fast mode (woof.backend.facade._matmul), else NumPy's on the host."""
+    if out is None and not kwargs:
+        from woof.backend.facade._matmul import matmul as device_matmul
+        r = device_matmul(a, b)
+        if r is not None:
+            return r
+    if out is not None:
+        kwargs["out"] = out
+    return _host_matmul(a, b, **kwargs)
 
 
 def moveaxis(a, source, destination):

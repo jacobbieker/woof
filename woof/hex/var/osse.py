@@ -160,25 +160,38 @@ def synthetic_obs(geom, nature: Mapping[str, np.ndarray], out_dir: str | Path, *
 
 def _write_ioda(path: Path, meta: Mapping[str, np.ndarray], values: Mapping[str, np.ndarray],
                 errors: Mapping[str, np.ndarray]) -> None:
+    """An IODA v3 ObsGroup file in the types IODA's own reader takes (MPAS-JEDI reads it too): a
+    ``Location`` coordinate, float32 values, int32 integers, an int64 ``dateTime`` and string station
+    identifiers.  IODA's reader refuses float64 variables (``is not of any supported type``)."""
+
     from netCDF4 import Dataset
 
     n = len(meta["latitude"])
     partial = path.with_name(path.name + ".partial")
     with Dataset(partial, "w") as ds:
         ds.createDimension("Location", n)
+        ds.createVariable("Location", "i4", ("Location",))[:] = np.arange(n, dtype=np.int32)
+        ds.setncattr("_ioda_layout", "ObsGroup")
+        ds.setncattr("_ioda_layout_version", np.int32(0))
         ds.setncattr("source", "woof.hex.var.osse synthetic observations (seeded; no station data)")
         g = ds.createGroup("MetaData")
         for name, value in meta.items():
             value = np.asarray(value)
-            kind = "i8" if value.dtype.kind in "iu" else "f8"
-            v = g.createVariable(name, kind, ("Location",))
-            v[:] = value
             if name == "dateTime":
+                v = g.createVariable(name, "i8", ("Location",))
+                v[:] = value.astype(np.int64)
                 v.units = EPOCH
+            elif name == "stationIdentification":
+                v = g.createVariable(name, str, ("Location",))
+                v[:] = np.asarray([str(int(x)) for x in value], dtype=object)
+            elif value.dtype.kind in "iu":
+                g.createVariable(name, "i4", ("Location",))[:] = value.astype(np.int32)
+            else:
+                g.createVariable(name, "f4", ("Location",))[:] = value.astype(np.float32)
         for group, columns in (("ObsValue", values), ("ObsError", errors)):
             gg = ds.createGroup(group)
             for name, value in columns.items():
-                gg.createVariable(name, "f8", ("Location",))[:] = np.asarray(value, dtype=np.float64)
+                gg.createVariable(name, "f4", ("Location",))[:] = np.asarray(value, dtype=np.float32)
     partial.replace(path)
 
 

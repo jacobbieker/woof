@@ -265,7 +265,17 @@ Notes on the 1.2.0 to 1.2.7 syncs:
   memory of the driver process), and `woof rda coverage --area global`
   says what the run needs and the memory per mesh. A window without any
   observation, an init from another time, the regional engine's flags
-  and the fast engine are refused by name. The 4dvar engine
+  and the fast engine are refused by name. The global run also takes and gives the hex
+  analysis bundle (RH1, fork wrapper `woof/rda_bundle.py`; WOOF-RDA is
+  unchanged): `woof rda run --engine 4dvar --area global --bundle-in B
+  --bundle-out O` starts RDA from an init-form bundle's state on its own
+  mesh (its carried grid, `--start` its valid time) and writes RDA's
+  `analysis.nc` as bundle O on the same mesh, static and physics
+  (`--bundle-iau-window S` adds the increment for IAU), so a hex
+  forecast or a `woof hex var` cycle starts from RDA's analysis.
+  Without `--bundle-in` the bundle is made from `--grid-nc`/`--init-nc`.
+  An mpasout-form bundle and the regional engines are refused by name;
+  the flags work through `woof rda`, not the `woof-rda` script. The 4dvar engine
   also starts from the fork's global backgrounds (`--background ifs`,
   `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
   them: `4dvar_europe_ifs_2026-12-13.yaml` and
@@ -841,11 +851,57 @@ the predicates, `max`/`min`/`nanmax`/`nanmin`/`any`/`all` over any axes,
 `_indexglue.py`). In the component tests that use them (hex stochastic
 physics, LETKF, MALI, MICM, nudging) the facade's host fallbacks drop from
 14,490 calls (890 ms) to 2,075 (145 ms). What stays on the host: the
-transcendentals and `matmul` (on the GPU they would change the words), a
-default-kind float `argsort`/`sort` (its ties are not defined), and a
+transcendentals and `matmul` (fast mode runs them on the GPU, see the next
+paragraphs), a default-kind float `argsort`/`sort` in exact mode (its ties
+are not defined), and a
 binary64 running sum over a few long lines (`cumsum`, an axis-0 `sum`),
 which the host's NumPy runs faster than one GPU thread per line.
 `WOOF_METAL_F64_HOST=1` keeps all binary64 glue on the host.
+Fast mode (the default) runs the binary64 transcendentals on the Metal GPU
+(`exp`, `expm1`, `log`, `log2`, `log10`, `log1p`, `sin`, `cos`, `tan`,
+`arcsin`, `arccos`, `arctan`, `arctan2`, `sinh`, `cosh`, `tanh`, `hypot`,
+`power`), as the df64 libm kernels instead of NumPy's host `libm`. This
+changes the words: the result is within about 1e-14 relative of NumPy's
+(measured at 1M points: `exp` 7.6e-15, `sin` 1.1e-14, `tanh` 2.1e-14,
+`arctan2` 1.2e-14, `power` 7.7e-14; `arcsin` 2.2e-16). Time per call at 1M
+points, host to GPU: `exp` 16.6 to 2.05 ms, `sin` 21.6 to 1.6 ms, `arctan2`
+63 to 0.8 ms, `power` 17.3 to 0.73 ms, and nothing is uploaded. In the
+consumers: the LETKF great-circle distance for 2M pairs 147 to 60 ms (max
+relative difference 3.3e-13, a composite of several calls), the hex
+stochastic-physics `exp` over 4M points 32 to 3.2 ms (9e-15), MICM
+`cos_sza` over 40,962 cells 13.8 to 7.2 ms (3e-10 relative, at values near
+the terminator where cos(sza) is near zero). Exact mode
+(`--physics-mode exact`, or a WRF config that resolves to exact; either
+sets `WOOF_PHYSICS_EXACT=1` for the process, and a later correct-mode run in
+the same process clears it) and strict numerics
+(`GPUWM_NUMERICS=strict`, `WOOF_HEX_NUMERICS=strict`) keep NumPy's host
+words, as does `WOOF_METAL_F64_HOST=1`.
+Fast mode also runs float `matmul`, `@` and 1-D/2-D `dot` on the Metal GPU
+(`woof.backend.facade._matmul`): one thread per output element, a fused
+multiply-add per contracted index in index order (the fixed-order `bgemm`),
+so the words are the same on every run and differ from the host BLAS's by
+rounding (max error relative to sum |a_i b_i|, about 1e-15 per contracted
+element in binary64, 1e-6 in binary32). Time on an M3 Max, host to GPU: the
+RdaEnsembleB ensemble square-root products (binary32) 27 to 4.3 ms, the
+LETKF `C Yb` batch (5520 of 10x200x10, binary64) 68 to 14 ms. Large
+binary64 products are the exception, because the host BLAS beats a
+thread-per-output kernel: a single product at 64^3 multiply-adds or more
+(`HOST_F64_SINGLE_MNK`, 512^3 took 2.4 ms on the host and 16 ms on the GPU)
+and a batch whose matrices have 2M or more each (`HOST_F64_BATCH_ITEM_MNK`) run on
+the host BLAS, with its words. Binary32 products of any size stay on the GPU.
+Exact mode and strict numerics keep the host BLAS for every product.
+Fast mode also runs the default-kind float `argsort` and `sort` (binary32
+and binary64) on the Metal GPU as the stable order
+(`woof.backend.facade._indexglue`), instead of NumPy's quicksort on the host.
+Where keys tie (equal values, -0 against +0, NaNs) the stable order keeps the
+index order, which NumPy's quicksort does not promise (NumPy's own `sort`
+gives different bytes for -0/+0 ties on repeated calls of one array), so an
+index, the sign of a zero or a NaN payload can differ; the sorted values are
+equal (maximum relative difference 0) and every run gives the same result.
+Time on an M3 Max, host to GPU: `argsort` of 2M binary64 368 to 24 ms (216 to
+77 ms on a loaded machine), `sort` 140 to 44 ms (59 to 41 ms),
+`argsort` of 2000x1000 binary32 along the last axis 186 to 3 ms. Exact mode
+and strict numerics keep NumPy's host sort.
 `WOOF_METAL_GPU_TIMES` times each kernel. Its per-launch command
 buffers also hold the lazy MLX work the launch waited on, and their GPU
 intervals overlap, so a facade write (`woof_copy_4`) used to carry other
@@ -3501,7 +3557,14 @@ in by IAU. With zero observations the restart route continues the free forecast
 word for word.
 `woof hex var-osse` draws seeded synthetic sondes, aircraft and surface reports
 from a hex nature run (random locations, no site data) and scores cycled and free
-runs against them (O-B, O-A and the error against the nature run).
+runs against them (O-B, O-A and the error against the nature run). Its files are in
+IODA's own types, so MPAS-JEDI reads them too: on a hex forecast background,
+MPAS-JEDI 4.0.1 and `woof hex var` agree on J(0) to 5.5e-10, and their increments
+correlate at 1.000000000000 (the J-hex lane, `tools/mpasjedi_oracle/dump_h5c.sh`).
+Hex 3D-Var has an opt-in `RdaSurface` obs operator (`woof.hex.var.rda_surface`): WOOF-RDA's
+global surface operator on the lowest model level, with its elevation, 2 m and 10 m
+transfer factors and gross check. With the observations at cell centres it matches RDA's
+own operator to 1e-12 (hex interpolates GeoVaLs barycentrically, RDA by nearest cells).
 MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
 compare each observation with the background trajectory at its own time; on
 MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the

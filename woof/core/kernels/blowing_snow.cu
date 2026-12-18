@@ -59,8 +59,8 @@ extern "C" __global__ void blowing_snow_dery_yau(
     const float u = sqrtf(uu * uu + vv * vv);
     if (!(u > ut)) return;
     // xi (Rogers & Yau 1989): Fk heat conduction, Fd vapour diffusion
-    const float esi = qsi * p / BS_EPS;
-    const float diff = 2.21e-5f * powf(t / 273.15f, 1.94f) * (101325.0f / p);
+    const float esi = __fdiv_rn(qsi * p, BS_EPS);
+    const float diff = 2.21e-5f * powf(__fdiv_rn(t, 273.15f), 1.94f) * (101325.0f / p);
     const float fk = (BS_LS / (BS_RV * t) - 1.0f) * BS_LS / (BS_KAIR * t);
     const float fd = BS_RV * t / (diff * esi);
     const float xi = (rhi - 1.0f) / (2.0f * BS_RHO_ICE * (fk + fd));
@@ -70,7 +70,7 @@ extern "C" __global__ void blowing_snow_dery_yau(
         + u * u * (1.24600e-2f + x * 1.56862e-3f)
         + u * u * u * -2.93002e-4f;
     if (!(qs > 0.0f)) return;                 // mm day-1 SWE
-    float dm = qs * dt / 86400.0f;            // kg m-2 this step
+    float dm = __fdiv_rn(qs * dt, 86400.0f);            // kg m-2 this step
     if (layered) {
         const long long it = (long long)top * n + c;
         const float ice = snice[it];

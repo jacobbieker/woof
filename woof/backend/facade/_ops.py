@@ -486,6 +486,21 @@ _F64_DEVICE = {
     "greater": "(double)a > (double)b", "greater_equal": "(double)a >= (double)b",
     "equal": "(double)a == (double)b", "not_equal": "(double)a != (double)b",
 }
+#: binary64 transcendentals on the GPU in fast mode only (user decision
+#: 2026-12-18): woof's binary64 libm (woof/backend/translate/vendor_libm64.cuh:
+#: exp, log, log10, sin, atan, pow correctly rounded; the rest Rust libm
+#: transcriptions), not NumPy's, so a last-bit word can differ from the host
+#: route's (tests/test_metal_facade_fast_transcendentals.py bounds it).
+#: Exact mode and strict numerics keep NumPy's words on the host (:func:`_f64_fast`).
+_F64_DEVICE_FAST = {
+    "exp": "exp((double)a)", "log": "log((double)a)", "log10": "log10((double)a)",
+    "log2": "log2((double)a)", "log1p": "log1p((double)a)", "expm1": "expm1((double)a)",
+    "sin": "sin((double)a)", "cos": "cos((double)a)", "tan": "tan((double)a)",
+    "arcsin": "asin((double)a)", "arccos": "acos((double)a)", "arctan": "atan((double)a)",
+    "sinh": "sinh((double)a)", "cosh": "cosh((double)a)", "tanh": "tanh((double)a)",
+    "arctan2": "atan2((double)a, (double)b)", "hypot": "hypot((double)a, (double)b)",
+    "power": "pow((double)a, (double)b)",
+}
 _F64_KERNELS: dict = {}
 _F64_FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
 
@@ -496,6 +511,21 @@ def _f64_on_device() -> bool:
     import os
     from woof.backend import active
     return active() == "mlx" and os.environ.get("WOOF_METAL_F64_HOST") != "1"
+
+
+def _f64_fast() -> bool:
+    """The fast-mode GPU routes whose words can differ from NumPy's host
+    words (user decision 2026-12-18) are on: binary64 runs on the GPU
+    (:func:`_f64_on_device`), the process is not in strict numerics
+    (``GPUWM_WRF_EXACT=1``, ``GPUWM_NUMERICS=strict``,
+    ``WOOF_HEX_NUMERICS=strict``: woof.determinism's forcing variables) and no
+    run in it named ``physics.mode = 'exact'`` (``WOOF_PHYSICS_EXACT=1``,
+    woof.correct_mode.mark_exact_run); those keep NumPy's words.  Read per
+    call, so a test may switch it."""
+    import os
+    from woof.correct_mode import exact_run
+    from woof.determinism import _forced_by
+    return _f64_on_device() and _forced_by(os.environ) is None and not exact_run()
 
 
 def _f64_astype(a, dtype):
@@ -522,6 +552,8 @@ def _f64_device(np_name, args, result_dtype):
     facade float arrays and float (or exactly representable int) scalars."""
     expr = _F64_DEVICE.get(np_name)
     rdt = np.dtype(result_dtype)
+    if expr is None and rdt == np.float64 and np_name in _F64_DEVICE_FAST and _f64_fast():
+        expr = _F64_DEVICE_FAST[np_name]
     if expr is None or rdt not in (np.dtype(np.float64), np.dtype(np.bool_)) or not _f64_on_device():
         return None
     operands = []
@@ -946,9 +978,22 @@ ndarray.__pos__ = lambda self: self.copy()
 ndarray.__abs__ = lambda self: UFUNCS["abs"](self)
 ndarray.__invert__ = lambda self: _apply("invert", "bitwise_invert", self)
 ndarray.__hash__ = None
-# a @ b: NumPy's matmul on the host words (cupy.matmul in the facade)
-ndarray.__matmul__ = lambda self, other: from_host(np.matmul(self.get(), _host(other)))
-ndarray.__rmatmul__ = lambda self, other: from_host(np.matmul(_host(other), self.get()))
+# a @ b: on the GPU in fast mode (woof.backend.facade._matmul), else NumPy's
+# matmul on the host words (cupy.matmul in the facade)
+def _matmul(a, b):
+    from woof.backend.facade._matmul import matmul
+    r = matmul(a, b)
+    return r if r is not None else from_host(np.matmul(_host(a), _host(b)))
+
+
+def _dot(a, b):
+    from woof.backend.facade._matmul import dot
+    r = dot(a, b)
+    return r if r is not None else from_host(np.dot(_host(a), _host(b)))
+
+
+ndarray.__matmul__ = lambda self, other: _matmul(self, other)
+ndarray.__rmatmul__ = lambda self, other: _matmul(other, self)
 
 def _cumsum(a, axis=None, dtype=None):
     from woof.backend.facade._indexglue import cumsum
@@ -991,7 +1036,7 @@ METHODS.update({
     "round": lambda a, decimals=0: UFUNCS["round"](a) if decimals == 0 else
     from_host(np.round(a.get(), decimals)),
     "cumsum": lambda a, axis=None, dtype=None, out=None: _scan_out(_cumsum(a, axis, dtype), out),
-    "dot": lambda a, b: from_host(np.dot(a.get(), _host(b))),
+    "dot": _dot,
     "take": lambda a, indices, axis=None, out=None, mode="raise": _scan_out(
         _take(a, indices, axis, mode), out),
 })
