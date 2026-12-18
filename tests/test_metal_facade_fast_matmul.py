@@ -132,7 +132,7 @@ def _on_host(cp, uploads, a, b):
     return bool(uploads), got
 
 
-def test_large_f64_products_take_the_host_blas_at_the_documented_threshold(cp, uploads):
+def test_large_f64_products_take_the_host_blas_at_the_documented_threshold(cp, uploads, monkeypatch):
     from woof.backend.facade import _matmul
     assert _matmul.HOST_F64_SINGLE_MNK == 1 << 18 and _matmul.HOST_F64_BATCH_ITEM_MNK == 1 << 21
     k = _matmul.HOST_F64_SINGLE_MNK
@@ -142,8 +142,8 @@ def test_large_f64_products_take_the_host_blas_at_the_documented_threshold(cp, u
         assert went_host is host
         if host:
             assert got.tobytes() == np.matmul(a, b).tobytes()      # NumPy's words
-    bk = _matmul.HOST_F64_BATCH_ITEM_MNK
-    for kk, host in ((bk - 1, False), (bk, True)):      # (2,1,k) @ (2,k,1): m*n*k per matrix = k
+    monkeypatch.setattr(_matmul, "HOST_F64_BATCH_ITEM_MNK", 1000)   # the 2M-long serial sums would be slow
+    for kk, host in ((999, False), (1000, True)):      # (2,1,k) @ (2,k,1): m*n*k per matrix = k
         a, b = _RNG.standard_normal((2, 1, kk)), _RNG.standard_normal((2, kk, 1))
         went_host, got = _on_host(cp, uploads, a, b)
         assert went_host is host
