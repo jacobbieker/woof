@@ -140,7 +140,7 @@ the map displays wind speed in knots.
 
 <!-- earth2-models:begin -->
 Generated from `woof/authorities/earth2-models.v1.json`.
-Authority SHA-256: `07cfc53fc4a4bb214217248f1ac3b925bccb8c8104e76a8d80cea89a3b7b00b4`.
+Authority SHA-256: `e5b3bb83d5ed910418e613d0b8346b370f31c01fb34e31e65e9c311f9f5096c8`.
 
 These are authority declarations, not a list of measured forecasts.
 Gated rows declared here: none.
@@ -149,6 +149,7 @@ Account-required rows declared here: none.
 | ID | Model | Step (h) | Licence declared for weights | Use | Weight access declared | Profile | Inference memory |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | ace2 | ACE2ERA5 | 6 | Apache-2.0 | See declared licence | No account declared | Not declared | Capacity floor not declared |
+| aida | AIDA | 3 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | 40.0 GiB free; AIDA needs about 40 GB of GPU memory (earth2studio AIDA badge gpu:40gb); the runtime checks for 16 GiB free before loading, and uncapped observation volume raises the need. |
 | aifs | AIFS | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | aifs-ens | AIFSENS | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | aifs2 | AIFS2 | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |

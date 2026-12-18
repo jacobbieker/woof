@@ -549,10 +549,10 @@ OBS_SOURCES = ("nnja", "wis2", "nnja+wis2", "wis2-only")
 WIS2_OBS_DIR = "wis2-obs"
 
 
-def _amsua_ta_fitted(receipt):
+def _amsua_ta_fitted(receipt, streams=None):
     """When the AMSU-A TB -> TA table was fitted: the one ``receipt``'s frames used, or (None) the shipped one."""
     from woof.obs import wis2_e2s, wis2_e2s_sat
-    if "amsua" not in wis2_e2s.HEALDA_STREAMS:
+    if "amsua" not in (wis2_e2s.HEALDA_STREAMS if streams is None else streams):
         return None
     if receipt is None:
         return wis2_e2s_sat.load_ta_table().get("fitted")
@@ -575,6 +575,8 @@ def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str)
     live = os.environ.get("WOOF_WIS2_LIVE", "").strip()
     directory = Path(out) / WIS2_OBS_DIR
     window = [int(hours) for hours in observations["window_hours"]]
+    # The row's WIS2 streams (AIDA's differ from HealDA v2's); HealDA v2's by default.
+    streams = tuple(observations.get("wis2_streams", wis2_e2s.HEALDA_STREAMS))
     path = directory / "wis2-e2s.json"
     try:
         receipt = json.loads(path.read_text()) if path.is_file() else None
@@ -590,12 +592,11 @@ def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str)
     elif (receipt is None or receipt.get("schema") != wis2_e2s.SCHEMA or receipt.get("init") != str(init)
             or str(receipt.get("store", "")).startswith("live:")
             or receipt.get("window_hours") != window or receipt.get("box") != list(wis2_e2s.GLOBE)
-            or set(receipt.get("requested", receipt.get("streams", ()))) != set(wis2_e2s.HEALDA_STREAMS)
-            or _amsua_ta_fitted(receipt) != _amsua_ta_fitted(None)
+            or set(receipt.get("requested", receipt.get("streams", ()))) != set(streams)
+            or _amsua_ta_fitted(receipt, streams) != _amsua_ta_fitted(None, streams)
             or not all((directory / item["path"]).is_file() for item in receipt["streams"].values())):
         print(f"fetch: reading WIS2 observations over {window} h around {init} into {directory}", flush=True)
-        receipt = wis2_e2s.build(init.astype(object), directory, streams=wis2_e2s.HEALDA_STREAMS,
-                                 window_hours=window)
+        receipt = wis2_e2s.build(init.astype(object), directory, streams=streams, window_hours=window)
     return {"mode": mode, "directory": str(directory),
             "frames": {stream: item["path"] for stream, item in receipt["streams"].items()},
             "channels": {stream: meta["channels"] for stream, meta in receipt.get("channels", {}).items()},
@@ -603,6 +604,30 @@ def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str)
                                                           "streams", "channels", "quality_mark", "errors", "licence",
                                                           "qc", "live")
                          if key in receipt or key != "live"}}
+
+
+def analysis_observations(model_id, row, cycle) -> dict:
+    """An analysis row's observation block for ``cycle``.
+
+    A background-updating row (AIDA) updates every ``update_hours`` from a background on its
+    ``background.cycle_hours`` clock: the update count is the one in ``window_hours_by_steps`` (largest
+    first) that puts the background on such a cycle, and sets the WIS2 read window. Others are as declared.
+    """
+    observations = dict(row["observations"])
+    by_steps = observations.get("window_hours_by_steps")
+    if not by_steps:
+        return observations
+    update = int(observations["update_hours"])
+    clock = int(observations["background"]["cycle_hours"])
+    if (cycle.hour * 60 + cycle.minute) % (update * 60) or cycle.second or cycle.microsecond:
+        raise ValueError(f"{model_id} analyses fall on its {update} h update clock; {cycle:%Y-%m-%dT%H:%M} does not")
+    for steps in sorted((int(key) for key in by_steps), reverse=True):
+        if (cycle.hour - update * steps) % clock == 0:
+            observations.update(assimilation_steps=steps, window_hours=list(by_steps[str(steps)]),
+                                background_lead_hours=-update * steps)
+            return observations
+    raise ValueError(f"{model_id}: no update count in {sorted(by_steps)} puts the background at {cycle:%HZ} on its "
+                     f"{clock} h cycle")
 
 
 def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path,
@@ -668,6 +693,10 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
     if not prepare_only and no_local_gpu():
         raise ValueError(f"{NO_LOCAL_GPU_ENV} is set; Earth2 generation cannot open the local GPU. "
                          "Run generation in an admitted GPU environment with this switch unset")
+    if row.get("cuda_only") and sys.platform == "darwin":
+        # Named before the environment, weights or observations are fetched (AIDA: Triton kernels).
+        raise ValueError(f"{model_id}: {row['cuda_only']}")
+    observations = analysis_observations(model_id, row, cycle) if row.get("kind") == "assimilation" else None
     memory_admission = None if prepare_only else require_inference_vram(model_id, row)
     python = (earth2_python((row["earth2studio_extra"],)) if row.get("kind") == "assimilation"
               else earth2_python())
@@ -697,15 +726,20 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                "ic_kwargs": dict(ic.get("kwargs", {}), **row.get("ic_kwargs", {})),
                "runtime_env": row.get("runtime_env", {})}
     if row.get("kind") == "assimilation":
-        request.update(kind="assimilation", observations=row["observations"],
+        request.update(kind="assimilation", observations=observations,
                        runtime_distributions=row.get("runtime_distributions", []),
                        # auto: upstream kernels on CUDA, torch forms on Metal; torch: torch forms on CUDA too
                        healda_kernels=os.environ.get("WOOF_HEALDA_KERNELS", "auto"))
+        if row.get("cuda_only"):
+            request["cuda_only"] = f"{model_id}: {row['cuda_only']}"
         if request["healda_kernels"] not in ("auto", "torch"):
             raise ValueError(f"WOOF_HEALDA_KERNELS={request['healda_kernels']!r}: use auto or torch")
+        if "assimilation_steps" in observations:
+            request["loader_kwargs"] = dict(request["loader_kwargs"],
+                                            assimilation_steps=observations["assimilation_steps"])
         if obs_source != "nnja":
-            request["observations"] = dict(row["observations"],
-                                           wis2=wis2_observations(out, cycle, row["observations"], obs_source))
+            request["observations"] = dict(observations,
+                                           wis2=wis2_observations(out, cycle, observations, obs_source))
     if row.get("members"):
         policy = row["members"]
         request["member_policy"] = policy
