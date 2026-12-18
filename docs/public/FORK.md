@@ -4195,7 +4195,12 @@ their usual clocks nothing changes, bit for bit.
   keeps it in `[fetch].cycle`. Starting a WRF, hex or `woof earth2` run at
   the minute is the next change; those routes refuse it by name.
 
-GATES_TBD
+On pb at 2026-11-05 (NNJA), the RMS of 2 m temperature O-A against
+surface reports within 1.5 h was 2.82 K for AIDA at 07:40 (O-B 2.90 K)
+and 2.66 K for HealDA v2 at 07:40 (O-B 2.90 K). The whole-hour brackets
+were 2.57 K at 06:00 and 09:00 (AIDA) and 2.55 to 2.63 K (HealDA v2).
+AIDA's small gain at 07:40 is a known limitation: 07:20, 08:00 and 08:20
+gain 0.23 to 0.27 K, and the cause is not found.
 
 No default changes. Details in
 [docs/public/EARTH2.md](EARTH2.md#off-cycle-analyses-any-minute).

@@ -526,3 +526,32 @@ its offset. A forecast does not yet start at the minute: WRF takes an
 analysis as `[fetch].initial_source` on a whole-hour boundary cycle, and
 the hex regional door and the `woof earth2` job door refuse a minute
 cycle by name. Minute starts on those routes are the next change.
+
+Gate, 2026-11-05 (pb, RTX A6000, NNJA). RMS against NNJA PrepBUFR
+surface reports within 1.5 h of T (2 m temperature, K). O-B is the
+IFS ENS member 1 forecast from 00 UTC, interpolated to T:
+
+| analysis | background | O-A | O-B |
+|---|---|---|---|
+| AIDA 06:00 | exact (00 UTC lead 0) | 2.568 | 2.860 |
+| AIDA 06:00 | 18 UTC lead 6 | 2.630 | 2.860 |
+| AIDA 06:00 | 18 UTC leads 3 and 9, interpolated | 2.587 | 2.860 |
+| AIDA 07:40 | 00 UTC leads 0 and 3, interpolated | 2.822 | 2.901 |
+| AIDA 07:40 | GFS (opt-in) | 2.884 | 2.937 (GFS) |
+| AIDA 09:00 | exact (00 UTC lead 0, three updates) | 2.569 | 2.914 |
+| HealDA v2 06:00 | none | 2.626 | 2.860 |
+| HealDA v2 07:40 (run at 09:00, +80 min) | none | 2.661 | 2.901 |
+| HealDA v2 09:00 | none | 2.632 | 2.914 |
+| HealDA v2 12:00 | none | 2.552 | 2.878 |
+
+At 06:00 the analysis from the interpolated background differs from the
+one from the 18 UTC lead 6 background by 0.37 K RMS in 2 m temperature
+and 32 m in 500 hPa height; the lead 6 and exact-background analyses
+differ by 0.48 K and 27 m. Known limitation: AIDA at 07:40 gains only 0.08 K over its
+background, against 0.23 to 0.27 K at 07:20, 08:00 and 08:20 (same
+setup) and 0.29 to 0.35 K at the whole hours. The cause is not found.
+The bin fix restored the 07:40 sondes and surface reports (surface
+23.8k to 27.3k); the background interpolation is not the cause (07:00
+also interpolates and gains 0.28 K). HealDA v2 at 07:40 gains 0.24 K, as
+at its brackets (0.23 to 0.33 K), and differs from its own 09:00 analysis by
+0.54 K RMS in 2 m temperature.
