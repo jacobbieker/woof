@@ -2438,6 +2438,31 @@ friends). So far:
     leaves 0.5-20 cm. The global mean ssh no longer shifts.
   - Every move receipt names the master's `min_pbc_fraction` and where its
     cell depths came from.
+- MPAS-Ocean moving high-resolution region, carried by the controller
+  (plan M2, woof-original, opt-in; nothing default changes):
+  - `woof hex moving run` couples MPAS-Ocean when the case has an
+    `mpas_ocean` block. Preparation builds each member's own ocean init
+    (`global_init_v842 --moving-reference GRID`: exact-overlap depths of
+    the reference, `min_pbc_fraction` 0; the reference's tile depths are
+    cached beside the members), and each segment gets
+    `--ocean-mode mpas-ocean --mpas-ocean-init` for its member.
+  - At a move the moving route hands the coupled ocean the move's overlap
+    map. `woof.hex.coupled.ocean_moving` restricts it to the two members'
+    ocean cells and carries the state with `move_pools` and
+    `reconcile='ocean'` (user decision 2026-12-18). The clock, window
+    count, books and E3SM budget tables carry on. The atmosphere's window
+    sums are remapped conservatively, so a move inside a window loses no
+    flux. The receipt lists every move with the cumulative global ssh
+    shift, and a warning is logged beyond 1 cm. The coupled sea ice is
+    refused on a moving run for now.
+  - The ocean-only driver (`woof.verify.mpas_ocean_moving.MovingOcean`)
+    can checkpoint and resume. A resumed run, before or after a move, ends
+    on the straight run's words.
+  - G-M4 (`tests/test_mpas_ocean_moving_m2.py`, slow): a warm-core eddy
+    drifting west, followed by a 60 km cap in a 240 km mesh, against a
+    uniform 60 km reference. The eddy centre must stay within half a fine
+    cell, and the resolved KE and surface APE within 10% of the
+    reference's. The run is 60 days on CUDA and 10 days elsewhere.
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because

@@ -14,7 +14,7 @@ own init with the old ocean's state written into its pools by :func:`woof.hex.mp
   the window count and the export follow (the export from the carried state, as ``ocn_init_mct``'s).
 * **The coupler**: the atmosphere's window sums (per atmosphere cell, flux times seconds) remapped as intensive
   fields, so a move inside a window loses no flux; the books, the window count and E3SM's budget tables
-  (global sums) carried as they are; the runoff's last accumulation remapped as the physics' runoff is.
+  (global sums) carried as they are; the runoff is the new member's own (not carried).
 * **Receipts**: every move's (:func:`~woof.hex.mpas_ocean.moving.remap_state`'s: G-M1 conservation, the
   band's and the global mean's ssh shift), with the cumulative global ssh shift and its drift guard
   (:func:`~woof.hex.mpas_ocean.moving.ssh_drift_check`, a warning beyond 1 cm).
