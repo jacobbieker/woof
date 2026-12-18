@@ -159,14 +159,20 @@ class GoRefusal(ValueError):
     """A config this command will not half-orchestrate."""
 
 
-def checked_config_fetch_cycle(fetch_table: dict, *, start_time=None):
-    """Keep a saved experiment and its download on the same fixed clock."""
+def checked_config_fetch_cycle(fetch_table: dict, *, start_time=None, analysis_start=False):
+    """Keep a saved experiment and its download on the same fixed clock.
+
+    ``analysis_start``: the caller (the hex route, :mod:`woof.go_hex`) starts from ``[fetch].initial_source``'s own
+    analysis at ``start_time`` and reads only the boundaries from ``source`` and ``cycle``.  An initial source that
+    makes its analysis at any minute (:func:`woof.fetch.source_takes_minute_cycle`: earth2-aida, earth2-healda-v2)
+    may then start inside the hour after ``cycle`` plus ``forecast_start_hour`` (a 07:40 start from the 06Z
+    boundary cycle at lead 1).  Every other caller keeps the exact clock."""
     from datetime import datetime, timedelta
     from woof.fetch import parse_cycle
     from woof.initial_source import boundary_fetch_request
 
     initial = fetch_table.get("initial_source")
-    if initial:
+    if initial and not analysis_start:
         # Only the staged (mapped-source) chain fetches and decodes a separate
         # analysis (runplan._staged_chain).  Breakage it prevents: the HiresW
         # CONUS row (source "gfs", initial_source "rap") ran on 2.9.12 from the
@@ -198,7 +204,18 @@ def checked_config_fetch_cycle(fetch_table: dict, *, start_time=None):
         if isinstance(lead, bool) or not isinstance(lead, int) or lead < 0:
             raise GoRefusal("[fetch].forecast_start_hour must be a nonnegative integer.")
         expected = cycle + timedelta(hours=lead)
-        if start_time != expected:
+        minutes = (bool(initial) and isinstance(initial, str) and start_time.minute
+                   and expected < start_time < expected + timedelta(hours=1))
+        if minutes:
+            from woof.fetch import source_takes_minute_cycle
+            minutes = source_takes_minute_cycle(initial)
+        if minutes and not analysis_start:
+            raise GoRefusal(
+                f"[experiment].start_time {start_time:%Y-%m-%dT%H:%M} starts at a minute from the "
+                f"{initial} analysis: the WRF route starts only at its boundary source's whole hour "
+                f"({expected:%Y-%m-%dT%H:%M:%S} UTC here). A minute start from {initial} runs on the hex "
+                "route ([model] engine = \"hex\"); on WRF, start at the whole hour.")
+        if start_time != expected and not minutes:
             raise GoRefusal(
                 f"[fetch].cycle plus forecast_start_hour starts at "
                 f"{expected:%Y-%m-%dT%H:%M:%S} UTC, but "

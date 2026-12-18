@@ -143,13 +143,78 @@ def resolve_regional_source(name: str, source_table=None) -> tuple[dict[str, Any
 # ---------------------------------------------------------------------------
 # the plan
 # ---------------------------------------------------------------------------
-def _cycle(text: str) -> datetime:
+def _cycle(text: str, source_id: str | None = None) -> datetime:
+    """``--cycle``: a whole UTC hour, or ``YYYY-MM-DDTHH:MM`` for a start row that makes its analysis at the minute
+    asked (an Earth-2 data-assimilation row, :func:`woof.fetch.source_takes_minute_cycle`): a minute start."""
     try:
         return datetime.strptime(text, "%Y-%m-%dT%H")
     except ValueError as error:
+        if source_id is not None and len(text) == 16 and text[13] == ":":
+            from woof.fetch import source_takes_minute_cycle
+            if source_takes_minute_cycle(source_id):
+                try:
+                    return datetime.strptime(text, "%Y-%m-%dT%H:%M")
+                except ValueError:
+                    pass
+            else:
+                raise RegionalRefusal(
+                    f"--cycle {text!r} carries minutes, but {source_id} is posted at whole-hour cycles; only an "
+                    "Earth-2 analysis row (earth2-aida, earth2-healda-v2) starts at any minute") from error
         raise RegionalRefusal(
             f"--cycle {text!r} is not YYYY-MM-DDTHH; it is the source cycle the "
             "init's valid time and every boundary time are counted from") from error
+
+
+def _plan_cycle(text: str) -> datetime:
+    """A plan's ``cycle`` text read back: ``YYYY-MM-DDTHH`` (read as it always was), or ``YYYY-MM-DDTHH:MM`` for a
+    minute start."""
+    try:
+        return datetime.strptime(text, "%Y-%m-%dT%H")
+    except ValueError:
+        from woof.source_availability import parse_cycle
+
+        return parse_cycle(text, minutes=True)
+
+
+def _cycle_text(moment: datetime) -> str:
+    from woof.fetch import cycle_text
+
+    return cycle_text(moment)
+
+
+def _latest_posted_cycle(boundary: Mapping[str, Any], moment: datetime) -> datetime:
+    """The boundary row's latest cycle at or before ``moment``: on its posting (or published) cycle hours, else the
+    whole hour at or before it (an hourly row, an analysis series)."""
+    hours = ((boundary.get("posting") or {}).get("cycle_hours")
+             or (boundary.get("cycles") or {}).get("hours"))
+    when = moment.replace(minute=0, second=0, microsecond=0)
+    if hours:
+        for _ in range(24):
+            if when.hour in hours:
+                break
+            when -= timedelta(hours=1)
+    return when
+
+
+def _minute_hours(start: datetime, hours: int, first: datetime) -> int:
+    """Whole hours from a minute start's first boundary time ``first`` (at or before the start) through the run's
+    end: the boundary series' own length, ending at or past ``start + hours``."""
+    return int(math.ceil((start + timedelta(hours=int(hours)) - first).total_seconds() / 3600.0))
+
+
+def _adaptive_timestep_asked(flags: Sequence[str]) -> str | None:
+    """The ``--adaptive-timestep`` mode a forecast flag list asks for, when it is not ``off``."""
+    flags = [str(item) for item in flags]
+    for index, item in enumerate(flags):
+        if item.startswith("--adaptive-timestep="):
+            mode = item.split("=", 1)[1]
+        elif item == "--adaptive-timestep" and index + 1 < len(flags):
+            mode = flags[index + 1]
+        else:
+            continue
+        if mode != "off":
+            return mode
+    return None
 
 
 def _ladder_cycle(issued: datetime) -> "datetime | int":
@@ -226,17 +291,30 @@ def boundary_plan(source, cycle, lead, hours, *, name=None, boundary_cycle=None,
     if allowed.get("selectable") and boundary["id"] not in allowed["selectable"]:
         raise RegionalRefusal(f"{source['id']} cannot use {boundary['id']} boundaries; choose "
                               + ", ".join(allowed["selectable"]))
-    text = boundary_cycle or cycle.strftime("%Y-%m-%dT%H")
+    start = cycle + timedelta(hours=lead)
+    # A minute start (an Earth-2 analysis at 07:40): the boundaries stay on the boundary row's own clock, from its
+    # last boundary time at or before the start (07:00 on GFS's hourly leads, 06:00 on IFS's 3-hourly) through the
+    # first at or past the end; the forecast's boundary pool starts inside that first interval, as between any two.
+    minute = bool(start.minute or start.second)
+    if minute and boundary["id"] == source["id"]:
+        raise RegionalRefusal(
+            f"--cycle {_cycle_text(start)} starts {source['id']} at a minute, and its own rows cannot drive the "
+            "boundaries on that clock; name a boundary row with --boundary-source (gfs, ifs, ...): its boundaries "
+            "stay on its own clock from its last boundary time at or before the start")
+    text = boundary_cycle or (_latest_posted_cycle(boundary, start) if minute else cycle).strftime("%Y-%m-%dT%H")
     try:
         issued = datetime.strptime(text, "%Y-%m-%dT%H")
     except ValueError:
         raise RegionalRefusal(f"--boundary-cycle {text!r} is not YYYY-MM-DDTHH") from None
     admit_boundary_cycle(boundary, issued)
-    start = cycle + timedelta(hours=lead)
     offset = int((start - issued).total_seconds() // 3600)
-    if offset < 0:
+    span = hours
+    if minute:
+        span = _minute_hours(start, hours, issued + timedelta(hours=max(offset, 0)))
+    if offset < 0 or start < issued:
         raise RegionalRefusal(f"{boundary['id']} boundary cycle {text} is later than the run's start "
-                              f"{start:%Y-%m-%dT%H}; choose an earlier boundary cycle")
+                              f"{_cycle_text(start) if minute else format(start, '%Y-%m-%dT%H')}; "
+                              "choose an earlier boundary cycle")
     road = boundary.get("intermediate") or {}
     if road.get("row") and road.get("backend") != "mapped-composition" and requested is not None:
         # The row's own intermediate door writes every hour it posts and the boundary producer reads every file it
@@ -249,13 +327,22 @@ def boundary_plan(source, cycle, lead, hours, *, name=None, boundary_cycle=None,
     step = None
     if cadence:
         posting = _ladder_cycle(issued)
-        step = _boundary_step(cadence, posting, offset, hours, requested)
+        if minute:
+            # The latest boundary lead at or before the start from which a posted step reaches the end.
+            for first in range(offset, -1, -1):
+                length = _minute_hours(start, hours, issued + timedelta(hours=first))
+                step = _boundary_step(cadence, posting, first, length, requested)
+                if step:
+                    offset, span = first, length
+                    break
+        else:
+            step = _boundary_step(cadence, posting, offset, hours, requested)
         if not step:
             last, most = _boundary_reach(cadence, posting, offset, requested)
             raise RegionalRefusal(
                 (f"--boundary-interval-hours {requested}: " if requested is not None else "")
                 + f"{boundary['id']} boundary cycle {text} writes no lead at every boundary time from "
-                f"{offset} h to {offset + hours} h through the run's end "
+                f"{offset} h to {offset + span} h through the run's end "
                 f"{start + timedelta(hours=hours):%Y-%m-%dT%H}: its last posted hour is f{last:03d}, and "
                 + (f"the longest run from f{offset:03d} with a posted boundary hour at or past its end is {most} h"
                    if most else f"no run from f{offset:03d} has a posted boundary step")
@@ -363,7 +450,7 @@ def member_rows(source, cycle, boundary, issued, member, boundary_member=None):
         if row.get("members") is None:
             continue
         try:
-            template_context(Cycle.parse(when.strftime("%Y-%m-%dT%H")), row, number)
+            template_context(Cycle.parse(_cycle_text(when)), row, number)
         except InitSourceRefusal as error:
             raise RegionalRefusal(str(error)) from None
         if row["id"] not in rows:
@@ -616,6 +703,15 @@ def _geometry_two_reach(args: argparse.Namespace, point: tuple[float, float], ra
     return _mesh_row_reach(request.ask, point)
 
 
+def _admit_minute_start(source, lead) -> None:
+    """Refuse a minute start (``--cycle 2026-11-05T07:40`` on an Earth-2 analysis row) at a start lead: the start
+    row makes its analysis at the minute asked, so the start is the analysis itself.  boundary_plan refuses edges
+    from the start row itself; plan refuses an adaptive step (it lands on boundary times counted from the start)."""
+    if lead:
+        raise RegionalRefusal(f"--lead-hours {lead} with a minute start: {source['id']} is an analysis at the minute "
+                              "asked; give the start time itself as --cycle")
+
+
 def plan(args: argparse.Namespace) -> dict[str, Any]:
     from . import mesh_shape
     from .drivers.samehost_forecast_v841 import validate_partition_options
@@ -685,7 +781,10 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
             # the analysis the forecast work starts from.
             blend = source["id"]
             table, source = resolve_regional_source(source["blend"]["outside"])
-        cycle = _cycle(args.cycle)
+        cycle = _cycle(args.cycle, source["id"])
+        if blend and cycle.minute:
+            raise RegionalRefusal(f"--cycle {args.cycle}: the blend row {blend} starts at whole-hour cycles; a "
+                                  "minute start is an Earth-2 analysis row (earth2-aida, earth2-healda-v2)")
         from .init_sources import admit_cycle
 
         # Refused before the mesh and any download: a cycle the source never posted or posted without what
@@ -717,6 +816,8 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
     if parent is None:
         if lead < 0:
             raise RegionalRefusal(f"--lead-hours {lead} is negative; choose a posted start lead")
+        if cycle.minute:
+            _admit_minute_start(source, lead)
         boundary, issued, boundary_lead, interval = boundary_plan(
             source, cycle, lead, hours, name=getattr(args, "boundary_source", None),
             boundary_cycle=getattr(args, "boundary_cycle", None), requested=requested)
@@ -754,7 +855,7 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
             # (the boundary plan checked the boundary row's leads; a split start is checked here in the row's words).
             from .init_sources import Cycle, InitSourceRefusal, template_context
             try:
-                template_context(Cycle.parse(cycle.strftime("%Y-%m-%dT%H")), source,
+                template_context(Cycle.parse(_cycle_text(cycle)), source,
                                  member if source.get("members") is not None else None, lead)
             except InitSourceRefusal as error:
                 raise RegionalRefusal(str(error)) from None
@@ -829,6 +930,11 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
         fine_dx_m=float(args.fine_dx_m if args.fine_dx_m is not None else row["fine_dx_m"]))
     start = cycle + timedelta(hours=lead)
     stop = start + timedelta(hours=hours)
+    # A minute start's boundary series begins at the boundary row's last boundary time at or before the start
+    # (boundary_plan), so its length is counted from there; a whole-hour start's series begins at the start.
+    minute_start = parent is None and bool(start.minute)
+    first_boundary = issued + timedelta(hours=boundary_lead) if minute_start else start
+    boundary_hours = boundary_span(_minute_hours(start, hours, first_boundary) if minute_start else hours, interval)
     vertical = Path(args.vertical_spec) if args.vertical_spec else (data_dir / row["vertical_spec"])
     if parent is not None and not args.vertical_spec:
         # THE BREAKAGE THIS PREVENTS (3 Dec 2026, 2 March 2012 Kentucky chain): a region cut from a hrrrv5 parent
@@ -844,6 +950,12 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
     from .global_door import forecast_arg_physics
     physics_flags = _physics_default_flags(args, source=source["id"], cold=parent is None, row=row)
     from .mpasphys.forecast_v842 import forecast_args_slot_refusal
+    adaptive = _adaptive_timestep_asked(physics_flags) if minute_start else None
+    if adaptive is not None:
+        raise RegionalRefusal(
+            f"--adaptive-timestep {adaptive} with a minute start: the adaptive step lands on boundary times counted "
+            "from the start, and a minute start sits between two of them; run it with --adaptive-timestep off "
+            "or start at a whole hour")
     slot_refusal = forecast_args_slot_refusal(physics_flags)
     if slot_refusal is not None:
         # The forecast door's own refusal, read before the mesh and any download (forecast_args_slot_refusal).
@@ -933,7 +1045,7 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
             args, float(args.fine_dx_m if args.fine_dx_m is not None else row["fine_dx_m"])))}
            if getattr(args, "density_raster", None) else {}),
         "card": args.card,
-        "cycle": args.cycle if parent is None else parent["start"],
+        "cycle": (_cycle_text(cycle) if minute_start else args.cycle) if parent is None else parent["start"],
         "parent": parent,
         # The hex default physics (MPAS suite by mesh, woof.hex.physics_default) is written into the region's
         # forecast flags here, so the init, step and species rules below see the suite the forecast runs.
@@ -948,8 +1060,12 @@ def plan(args: argparse.Namespace) -> dict[str, Any]:
         "stop_time": _stamp(stop),
         # The last boundary time: the first one on the step at or past the run's end (boundary_span). The boundary
         # stages read and write the series through it; the forecast stops at stop_time, between its last two.
-        "boundary_hours": boundary_span(hours, interval),
-        "boundary_stop_time": _stamp(start + timedelta(hours=boundary_span(hours, interval))),
+        "boundary_hours": boundary_hours,
+        "boundary_stop_time": _stamp(first_boundary + timedelta(hours=boundary_hours)),
+        # A minute start only (so a whole-hour plan is the plan it was): the series' first boundary time, at or
+        # before the start on the boundary row's own clock; the boundary stages read and write from it, the init and
+        # the forecast start at start_time inside its first interval.
+        **({"boundary_start_time": _stamp(first_boundary)} if minute_start else {}),
         "run_switches": {key: value for key, value in switches.items() if key != "about"},
         "paths": {
             "work": str(root),
@@ -1019,6 +1135,9 @@ def _met_series(value):
     start = dict(value, hours=0, boundary_interval_hours=1)
     boundary = dict(value, source=value["boundary_source"], cycle=value["boundary_cycle"],
                     lead_hours=value["boundary_lead_hours"], boundary_series=True)
+    if "boundary_start_time" in value:
+        # A minute start: the series runs from its first boundary time (at or before the start) for its own length.
+        boundary["hours"] = value["boundary_hours"]
     if "boundary_member" in value:
         # The boundary series reads its own member (--boundary-member): every road reads the series' "member".
         boundary["member"] = value["boundary_member"]
@@ -1422,14 +1541,14 @@ def _stage_intermediate_from_table(args, value, status) -> dict[str, Any]:
     # the one cycle for a forecast row, the analysis at that valid time (lead 0) for an analysis series (ERA5).
     from .lbc_producer import endpoint_clock
     _, row = resolve_regional_source(value["source"]["id"])
-    cycle = datetime.strptime(value["cycle"], "%Y-%m-%dT%H")
+    cycle = _plan_cycle(value["cycle"])
 
     def one(lead: int) -> dict[str, Any]:
         out = met / "leads" / f"f{lead:03d}"
         out.mkdir(parents=True, exist_ok=True)
         when, read = endpoint_clock(row, cycle, lead)
         argv = [sys.executable, "-m", "woof.hex.cli", "init-source", "--source", value["source"]["id"],
-                "--cycle", when.strftime("%Y-%m-%dT%H"), "--lead-hours", str(read), "--out-dir", str(out),
+                "--cycle", _cycle_text(when), "--lead-hours", str(read), "--out-dir", str(out),
                 "--stop-after", "decode"]
         if row.get("coverage", "global") != "global":
             # A limited-area row on the table road (ICON-EU, ICON-D2): init-source resolves it for a regional cut.
@@ -1578,7 +1697,8 @@ def _init_levels(init: Path) -> int | None:
 def _met_file(value: Mapping[str, Any]) -> Path:
     receipt = json.loads((Path(value["paths"]["met"]) / "intermediate-receipt.json").read_text(encoding="utf-8"))
     files = [Path(item["path"]) for item in receipt["files"]]
-    stamp = value["start_time"][:13]
+    # A minute start's analysis is named to the minute (MET:2026-11-05_07:40); every other start by its hour.
+    stamp = value["start_time"][:13] if value["start_time"][14:16] in ("", "00") else value["start_time"][:16]
     found = [path for path in files if path.name.endswith(":" + stamp)]
     if len(found) != 1:
         raise RegionalRefusal(
@@ -2050,7 +2170,9 @@ def _stage_lbc(args, value, status) -> dict[str, Any]:
     guess = _first_guess(value, boundary=True)
     switches = value["run_switches"]
     argv = ["lbc", "--grid", value["paths"]["init"], "--met-dir", value["paths"].get("lbc_met", value["paths"]["met"]),
-            "--out-dir", str(lbc_dir), "--start-time", value["start_time"],
+            # The series' first boundary time: the start, or for a minute start the boundary row's last boundary
+            # time at or before it (plan boundary_start_time); the forecast starts inside its first interval.
+            "--out-dir", str(lbc_dir), "--start-time", value.get("boundary_start_time", value["start_time"]),
             # The series' last boundary time, at or past the run's end (plan boundary_stop_time).
             "--stop-time", value.get("boundary_stop_time", value["stop_time"]), "--nfglevels", str(guess["nfglevels"]),
             "--extrap-airtemp", switches["extrap_airtemp"], "--use-spechumd", guess["use_spechumd"],
@@ -2334,7 +2456,7 @@ def member_brand_argv(args, value) -> list[str]:
     source = str(row["label"])
     if value.get("member") is not None and row.get("members") is not None:
         source += f" {member_tag(row, int(value['member']))}"
-    cycle = datetime.strptime(value["cycle"], "%Y-%m-%dT%H").strftime("%Y-%m-%d_%H:%M:%S")
+    cycle = _plan_cycle(value["cycle"]).strftime("%Y-%m-%d_%H:%M:%S")
     text = default_brand(shape="region", spacing_km=float(value["fine_dx_m"]) / 1000.0, source=source, start=cycle)
     lead = int(value.get("lead_hours") or 0)
     text += f" +{lead}h" if lead else ""
@@ -2618,7 +2740,9 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
                         metavar="LAT,LON,SEMI_MAJOR_KM,SEMI_MINOR_KM[,AZIMUTH_DEG]",
                         help="a drawn elliptical fine core (azimuth of the major axis from north)")
     parser.add_argument("--cycle", default=None, metavar="YYYY-MM-DDTHH",
-                        help="the source cycle (UTC); not given when the region is cut from a kept hex run (--parent-*)")
+                        help="the source cycle (UTC); not given when the region is cut from a kept hex run (--parent-*). "
+                             "An Earth-2 analysis row (earth2-aida, earth2-healda-v2) also takes YYYY-MM-DDTHH:MM and "
+                             "starts at that minute, with --boundary-source naming its boundaries")
     parser.add_argument("--work-dir", type=Path, required=True, metavar="DIR")
     parser.add_argument("--row", default=None,
                         help="limited-area row of data/countries.v1.json (default: the table's own default)")
@@ -2665,7 +2789,8 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
                              "start with GEFS, IFS ENS or AIFS ENS edges: --boundary-source gefs --boundary-member 3; "
                              "or another REFS member: --boundary-member m001). Default: the start's member")
     parser.add_argument("--boundary-cycle", metavar="YYYY-MM-DDTHH",
-                        help="boundary source cycle, possibly earlier than the start cycle")
+                        help="boundary source cycle, possibly earlier than the start cycle (a minute start: "
+                             "default the boundary source's latest cycle at or before the start)")
     parser.add_argument("--boundary-interval-hours", type=int, default=None, metavar="H",
                         help="boundary step of a table source (gfs, ifs, gefs ...). Default: the finest step the "
                              "source posts over the run (GFS 1 h to 120 h, IFS and GEFS 3 h); a coarser H reads "
