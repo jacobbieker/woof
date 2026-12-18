@@ -171,14 +171,15 @@ def aida_bins(hours, valid: datetime, window=(-1.5, 1.5)):
 
     AIDA's packed hours are named by their end: the file of hour ``H`` holds the reports in ``[H - 1 h, H)``
     (weathermesh5c ``_reltime``), and an update reads those within ``window`` hours of ``valid``. A file
-    overlaps that window when ``valid + window[0] < H <= valid + window[1] + 1 h``. At a whole hour this is
-    Earth2Studio 1.0.0's own ``(valid - 2 h, valid + 2 h]``. At 07:40 that fixed selection ends with the 09
+    overlaps that window when ``valid + window[0] < H < valid + window[1] + 1 h``. At a whole hour this is
+    Earth2Studio 1.0.0's own ``(valid - 2 h, valid + 2 h]``; at 07:30 the window ends at 09:00, so the 10 file
+    (09:00 onwards) is not read. At 07:40 that fixed selection ends with the 09
     file, so the reports at 09:00 itself (the 09 UTC synoptic hour, filed in the 10 file) are dropped from a
     window that runs to 09:10; this one keeps the 10 file.
     """
     low = valid + timedelta(hours=window[0])
     high = valid + timedelta(hours=window[1] + 1)
-    return [(hour, values) for hour, values in hours if low < hour <= high]
+    return [(hour, values) for hour, values in hours if low < hour < high]
 
 
 def nearest_on_clock(moment: datetime, hours: int = 3) -> datetime:
@@ -226,8 +227,10 @@ def shift_frame(frame, delta: timedelta, request_time: datetime):
             times = times.dt.tz_convert("UTC").dt.tz_localize(None)
         cycles = archive_cycle(times.to_numpy(dtype="datetime64[ns]"))
         cycles = pd.Series(cycles, index=out.index)
-        zone = getattr(out["cycle_time"].dtype, "tz", None)
-        out["cycle_time"] = cycles if zone is None else cycles.dt.tz_localize("UTC").dt.tz_convert(zone)
+        dtype = out["cycle_time"].dtype
+        zone = getattr(dtype, "tz", None)
+        cycles = cycles.dt.tz_localize("UTC").dt.tz_convert(zone) if zone is not None else cycles
+        out["cycle_time"] = cycles.astype(dtype)
     out.attrs = dict(frame.attrs)
     out.attrs["request_time"] = np.array([np.datetime64(request_time, "ns")])
     return out

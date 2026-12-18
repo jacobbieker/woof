@@ -107,6 +107,8 @@ def test_at_0740_the_file_with_the_0900_reports_is_kept_and_the_0600_file_droppe
     hours = _hours(datetime(2026, 11, 5, 4), 8)
     kept = [hour.hour for hour, _ in bg.aida_bins(hours, T)]
     assert kept == [7, 8, 9, 10]
+    # At 07:30 the window ends at 09:00 exactly: the 10 file (09:00 onwards) lies outside it.
+    assert [hour.hour for hour, _ in bg.aida_bins(hours, datetime(2026, 11, 5, 7, 30))] == [7, 8, 9]
 
 
 def test_healda_off_the_clock_runs_at_the_nearest_clock_time():
@@ -141,6 +143,9 @@ def test_a_shifted_frame_keeps_each_reports_offset_and_refiles_it():
     assert moved["cycle_time"].tolist() == [pd.Timestamp("2026-11-05T12:00"), pd.Timestamp("2026-11-05T12:00"),
                                             pd.Timestamp("2026-11-05T06:00")]
     assert moved["lat"].tolist() == [1.0, 2.0, 3.0] and frame["time"].iloc[0] == pd.Timestamp(T)
+    assert moved["cycle_time"].dtype == frame["cycle_time"].dtype
+    micro = frame.astype({"cycle_time": "datetime64[us]"})
+    assert bg.shift_frame(micro, anchor - T, anchor)["cycle_time"].dtype == np.dtype("datetime64[us]")
     assert moved.attrs["request_time"].tolist() == np.array([np.datetime64(anchor, "ns")]).tolist()
 
 
@@ -221,6 +226,11 @@ def test_a_woof_forecast_background_plans_on_its_own_leads(tmp_path):
     plan = obs["background_plan"]
     assert (plan["init"], plan["leads_hours"], plan["mode"]) == ("2026-11-05T00:00:00", [0, 6], "interpolated")
     assert plan["weights"][1] == pytest.approx((1 + 40 / 60) / 6, abs=1e-6)
+    with pytest.raises(ValueError, match="differs from the woof forecast's own init"):
+        earth2_run.analysis_observations(model_id, row, T, background=f"woof:{tmp_path}",
+                                         background_init="2026-11-04T18")
+    with pytest.raises(ValueError, match="name the forecast"):
+        earth2_run.analysis_observations(model_id, row, T, background="woof")
 
 
 # --------------------------------------------------------------------------- runner: AIDA's planned background

@@ -684,14 +684,19 @@ def analysis_observations(model_id, row, cycle, *, background=None, background_i
     choices = observations["background_choices"]
     key = "woof" if choice.startswith("woof:") else choice
     if key == "woof":
+        if ":" not in choice or not choice.split(":", 1)[1]:
+            raise ValueError(f"{model_id}: --da-background {choice!r}; name the forecast: woof:<forecast folder>")
         choice = "woof:" + str(Path(choice.split(":", 1)[1]).expanduser().resolve())
     if key not in choices:
         raise ValueError(f"{model_id}: --da-background {choice!r}; known: "
                          f"{', '.join(sorted(name for name in choices if name != 'woof'))}, woof:<forecast folder>")
     spec = choices[key]
     if key == "woof":
-        spec = dict(spec, **_woof_background_grid(Path(choice.split(":", 1)[1]), valid))
-        background_init = background_init or spec["init"]
+        spec = dict(spec, **_woof_background_grid(Path(choice.split(":", 1)[1])))
+        if background_init is not None and _naive(background_init) != spec["init"]:
+            raise ValueError(f"{model_id}: --da-background-init {background_init} differs from the woof "
+                             f"forecast's own init {spec['init']:%Y-%m-%dT%H:%M}")
+        background_init = spec["init"]
     init = background_init
     if isinstance(init, str):
         init = datetime.fromisoformat(init)
@@ -702,7 +707,14 @@ def analysis_observations(model_id, row, cycle, *, background=None, background_i
     return observations
 
 
-def _woof_background_grid(root: Path, valid: datetime) -> dict:
+def _naive(moment) -> datetime:
+    """A ``datetime`` (or ISO text) as naive UTC."""
+    if isinstance(moment, str):
+        moment = datetime.fromisoformat(moment)
+    return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo is not None else moment
+
+
+def _woof_background_grid(root: Path) -> dict:
     """A woof Earth-2 forecast's init (its cycle) and lead grid, from the run receipt in ``root``."""
     path = Path(root) / RECEIPT
     if not path.is_file():
