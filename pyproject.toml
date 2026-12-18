@@ -476,8 +476,10 @@ git = "*"
 # numcodecs, icechunk, rapidgzip, google-crc32c), as the woof command line's
 # own re-exec does; activation variables from the other features (mlx's
 # WOOF_BACKEND and PYTHONPATH) are merged with it.
+# At least 3.14.11: 3.14.10t kept the memory one thread frees for another (CPython gh-161420), so the
+# WIS2 archive reader's zarr decodes held every chunk they read (woof/obs/wis2_e2s_sat.py).
 [tool.pixi.feature.freethreaded.dependencies]
-python-freethreading = "3.14.*"
+python-freethreading = ">=3.14.11,<3.15"
 
 [tool.pixi.feature.freethreaded.activation.env]
 PYTHON_GIL = "0"
