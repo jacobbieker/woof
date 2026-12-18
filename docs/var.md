@@ -1741,7 +1741,7 @@ MPAS-JEDI 4.0.1 and `woof hex var` run the same 3D-Var on the same files:
 | increment corr, T/u/v/q/ps, both loops | | 1.000000000000 |
 | increment rel max, T/u/v | | 3e-7 to 7e-7 |
 
-The gate is corr >= 0.999999 per variable and loop, and J(0) within 1e-8.
+The gate is corr >= 0.999999 and a max difference within 1e-5 of the largest value, per variable and loop, and J(0) within 1e-8.
 
 ### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
 

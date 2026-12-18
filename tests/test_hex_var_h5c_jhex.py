@@ -3,8 +3,8 @@
 ``tools/mpasjedi_oracle/dump_h5c.sh DATA`` runs MPAS-JEDI's 3D-Var (MPASstatic B, synthetic
 Radiosonde/Aircraft/SfcPressure IODA, 2 x 10 DRPCG) on a ``woof hex forecast --jedi-background``
 state on x1.40962; here ``woof hex var`` runs the same configuration on the same files.  The gate:
-every analysed variable's increment, per outer loop, correlates with MPAS-JEDI's at >= 0.999999, and
-the first quadratic J agrees to 1e-8.
+every analysed variable's increment, per outer loop, correlates with MPAS-JEDI's at >= 0.999999
+and agrees to 1e-5 of its largest value, and the first quadratic J agrees to 1e-8.
 
 ``WOOF_MPASJEDI_H5C_DATA`` names DATA: ``init0.nc``, ``mpasout.f001.nc``, ``obs/*_2022092401.nc4`` and
 the oracle's ``out/`` (``inc1``/``inc2``, ``run2.log``).  On pb: /mnt/NVME1/woof-work/mpasjedi/dumps/h5c.
@@ -23,6 +23,7 @@ DATA = os.environ.get("WOOF_MPASJEDI_H5C_DATA")
 pytestmark = pytest.mark.skipif(not DATA, reason="WOOF_MPASJEDI_H5C_DATA is not set (H5c J-hex lane dumps)")
 DATE = "2022-09-24_01.00.00"
 CORR = 0.999999
+REL_MAX = 1e-5  # max |hex - JEDI| / max |JEDI| per variable; 7e-7 measured (docs/var.md)
 J_TOL = 1e-8
 
 
@@ -65,3 +66,4 @@ def test_hex_var_matches_mpasjedi_on_a_hex_background(tmp_path):
             y = np.asarray(got[name], np.float64).ravel()
             assert x.size == y.size and np.all(np.isfinite(y)), name
             assert np.corrcoef(x, y)[0, 1] >= CORR, (k, name)
+            assert np.max(np.abs(y - x)) <= REL_MAX * np.max(np.abs(x)), (k, name)
