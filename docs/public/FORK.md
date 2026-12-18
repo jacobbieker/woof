@@ -39,6 +39,7 @@ specifics here.
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
   - [Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request](#noah-mp-follows-wrf-471s-submodule-e5c0859-at-the-users-request)
+  - [Blowing-snow sublimation (opt-in, not WRF)](#blowing-snow-sublimation-opt-in-not-wrf)
   - [MPAS-Ocean, MPAS-Seaice and MALI land ice](#mpas-ocean-mpas-seaice-and-mali-land-ice)
   - [Hex atmosphere + MPAS-Ocean (X1, experimental, opt-in)](#hex-atmosphere--mpas-ocean-x1-experimental-opt-in)
 - [Terrain, buildings and LES](#terrain-buildings-and-les)
@@ -1899,6 +1900,21 @@ the glacier energy integrals already use the glacier column's own heat
 capacity, and e5c0859's other edits are dead in WRF or arithmetic-neutral.
 `noahmp_snow_age = "wrf_461"` keeps WRF 4.6.1's daytime-only aging.
 
+### Blowing-snow sublimation (opt-in, not WRF)
+
+`blowing_snow = "dery-yau"` adds the Dery and Yau (2001, 2002) column
+sublimation of drifting snow, with the Li and Pomeroy (1997) wind threshold,
+after the Noah-MP call. One hook in the physics driver serves the WRF route
+and hex R1 (`--physics blowing_snow=dery-yau`). The mass comes off the top
+snow layer and enters the air through `qfx`/`lh`/`hfx` before the PBL; the
+total is in `acbssub`. It is woof's own code, written from the papers, and
+runs in one GPU launch on CUDA and Metal. It is off by default (no word
+changes), refused in exact mode and with any land surface but Noah-MP.
+Limitations: the 2002 paper gives no value for its saltation normaliser U',
+so the fit runs at its reference threshold; there is no horizontal transport
+(PBSM); `acbssub` is not in history or restart files. Details:
+[CONFIGURATION.md](CONFIGURATION.md#blowing-snow-sublimation-opt-in-not-wrf).
+
 ### MPAS-Ocean, MPAS-Seaice and MALI land ice
 
 ported a piece at a time,
@@ -2762,6 +2778,9 @@ and ported to the device.
   3.996e3 unless the namelist names it (v8.4.2's Registry has 3985,
   which would leave the ocean 3996/3985 of the latent heat it hands the
   ice). That default applies only to coupled frazil with the sea ice.
+  A namelist (or a prebuilt ocean) naming another specific heat under
+  the coupled frazil is refused by name, since the books count the
+  ocean's heat at 3.996e3.
 - **Observed ice at the start (X3, the default in the corrected mode;
   `--mpas-ocean-sea-ice-obs default|prior|osisaf|nsidc`).** The coupled
   sea ice starts from an OSI SAF or NOAA/NSIDC concentration analysis
@@ -3156,7 +3175,10 @@ per-type error rules. On the tutorial case it keeps the same
 same grid indices and errors. Reading the tutorial's `ob.ascii` takes about
 0.6 s (it took about 5 s): each repeated argument to the correctly rounded
 `sin`, `cos`, `exp` and `pow` is evaluated once, and the wind rotation and
-the domain check run over arrays, with the same words. `VarCost` and `minimise_cg` add the cost
+the domain check run over arrays, with the same words. The correctly
+rounded `exp`, `log`, `pow`, `sin` and `cos` evaluate at 28 digits first
+and keep that result where Ziv's test settles it (the 80-digit words,
+about 3x faster), which takes 1-3 s off each analysis's innovations. `VarCost` and `minimise_cg` add the cost
 function, its gradient and WRFDA's conjugate-gradient minimiser in
 WRFDA's operation order, printing WRFDA's iteration log.
 It computes WRFDA's innovations, background
@@ -3273,7 +3295,10 @@ does with `var4d_lbc` off, and carries each loop's table increment to
 the next. Against compiled WRFDA 4.8.1 + WRFPLUS 4.8.1 (and 4.7.1) on
 the adiabatic L1 lane it agrees to tolerance, not word for word, because woof runs its
 own trajectory (docs/var.md). The window model is binary64 and refused
-on Metal.
+on Metal. With a CUDA device each slot's conventional `H'`
+and `H'^T` run on the device in binary64, with the host stencil's words
+(`WOOF_VAR4D_OBS=host` keeps them on the host, as does the host rerun on Metal); on the L1 lane that
+removes the ~9 s host scatter.
 Radiance scenes of one sensor with different bands share one VarBC channel
 layout (the missing band is rejected by QC); agreeing scenes are untouched.
 WRFDA's lightning assimilation (experimental; `woof var --lightning-obs
@@ -3344,7 +3369,10 @@ Metal in float32. On Metal the facade still does its matmul on the host.
 Hex 4DEnVar (`woof.hex.var.envar`, opt-in, Python API) adds a time-slot axis
 to both ensemble Bs, with per-slot backgrounds, increments and analyses; it
 matches MPAS-JEDI's `4denvar_bumploc` ctest's J to 2e-15 and its increments to
-4e-14. The CLI door does not take an ensemble yet.
+4e-14. `woof hex var` takes both, and hybrids of them, in MPAS-JEDI's YAML shapes
+(opt-in: `covariance: {kind: ensemble|rda ensemble|hybrid|rda hybrid}`, and
+`cost type: 4denvar` with `subwindow`); on the four H7 lanes the CLI equals the
+Python API word for word. Without those keys nothing changes.
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
 4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15

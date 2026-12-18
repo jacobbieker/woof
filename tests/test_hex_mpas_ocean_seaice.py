@@ -392,6 +392,17 @@ def test_frazil_from_a_supercooled_start_reaches_the_ice_and_the_books_close(sup
     with pytest.raises(ha.MpasOceanRefusal, match="frazil makes sea ice"):
         ha.MpasOceanCoupled({"init": str(init), "coupling_seconds": WINDOW_S, "physics_mode": "correct"},
                             ocean=ocean).step(IcyAtmosphere(ocean, cp).pools, ATM_DT)
+    # a prebuilt ocean whose frazil runs at another specific heat than the books' is refused at the start
+    cp_key = "config_specific_heat_sea_water"
+    kept = ocean.configs[cp_key]
+    ocean.configs[cp_key] = 3985.0
+    try:
+        with pytest.raises(ha.MpasOceanRefusal, match=cp_key):
+            ha.MpasOceanCoupled({"init": str(init), "namelist": str(nml), "coupling_seconds": WINDOW_S,
+                                 "physics_mode": "correct", "sea_ice": "mpas-seaice", "sea_ice_obs": "prior"},
+                                ocean=ocean).step(IcyAtmosphere(ocean, cp).pools, ATM_DT)
+    finally:
+        ocean.configs[cp_key] = kept
     run = ha.MpasOceanCoupled({"init": str(init), "namelist": str(nml), "coupling_seconds": WINDOW_S,
                                "physics_mode": "correct", "sea_ice": "mpas-seaice", "sea_ice_obs": "prior"},
                               ocean=ocean)
@@ -425,6 +436,60 @@ def test_frazil_from_a_supercooled_start_reaches_the_ice_and_the_books_close(sup
         assert book["ice_energy_gate"] in ("change", "content")
         assert abs(book["ice_energy_closed_rel_content"]) <= x1_budgets.CONTENT_TOLERANCE
     assert run.windows == WINDOWS
+
+
+def test_a_frazil_specific_heat_other_than_the_books_is_refused(tmp_path):
+    """The ocean's frazil hands the sea ice heat at config_specific_heat_sea_water and the books count the ocean's
+    heat at E3SM's 3.996e3: a namelist naming another value under the coupled frazil is refused by name; one naming
+    none (or the same value) gets the books' value."""
+    from woof.hex.coupled import hex_atmosphere as ha
+    on = "&frazil_ice\n config_use_frazil_ice_formation = .true.\n"
+    other = tmp_path / "other.ocean"
+    other.write_text(on + " config_specific_heat_sea_water = 3985.0\n/\n")
+    with pytest.raises(ha.MpasOceanRefusal, match="config_specific_heat_sea_water"):
+        ha.ocean_config(namelist=other, sea_ice=True)
+    same = tmp_path / "same.ocean"
+    same.write_text(on + " config_specific_heat_sea_water = 3996.0\n/\n")
+    assert ha.ocean_config(namelist=same, sea_ice=True)["config_specific_heat_sea_water"] == 3.996e3
+    unnamed = tmp_path / "unnamed.ocean"
+    unnamed.write_text(on + "/\n")
+    assert ha.ocean_config(namelist=unnamed, sea_ice=True)["config_specific_heat_sea_water"] == 3.996e3
+    # without the frazil the books never see the frazil's specific heat, so any value runs
+    off = tmp_path / "off.ocean"
+    off.write_text("&frazil_ice\n config_specific_heat_sea_water = 3985.0\n/\n")
+    assert ha.ocean_config(namelist=off)["config_specific_heat_sea_water"] == 3985.0
+
+
+def test_the_slot_threshold_is_mpas_fractional_threshold():
+    """The step-B blend and the open-water override test MPAS's own fractional threshold (config_frac_seaice,
+    which the coupled sea ice requires)."""
+    from woof.hex.coupled import seaice_coupled
+    from woof.hex.mpasphys import seaice_v842
+    options = seaice_v842.options_from_MPAS(600.0, config_frac_seaice=True)
+    assert np.float32(options.xice_threshold) == np.float32(seaice_coupled.XICE_THRESHOLD)
+
+
+def test_the_woof_frazil_rows_come_from_one_flux_pass(monkeypatch):
+    """With WOOF's frazil rows the member's step sums come from one pass (rows 9 and 11 hold only the frazil's
+    terms): the member's own rows 9 and 11 stay zero and WOOF's take that pass's."""
+    from woof.hex.mpas_seaice import conservation_check_v842 as cc
+    calls = []
+
+    def fake(pools, configs, summation, *, frazil=None):
+        calls.append(frazil)
+        return np.arange(1.0, 13.0) if frazil else np.where(np.isin(np.arange(12), (9, 11)), 0.0,
+                                                            np.arange(1.0, 13.0))
+    monkeypatch.setattr(cc, "flux_sums", fake)
+    configs = {"config_update_ocean_fluxes": True, "config_thermodynamics_type": "BL99", "config_dt": 1800.0}
+    check = cc.ConservationCheck(configs, summation="serial", woof_frazil=True)
+    assert check.woof_frazil
+    check.compute({}, configs, ringing=False)
+    assert calls == [True]
+    rows = (*cc.ACCUMULATED["energy"], *cc.ACCUMULATED["mass"], *cc.ACCUMULATED["salt"])
+    plain = cc.ConservationCheck(configs, summation="serial")
+    plain.compute({}, configs, ringing=False)
+    assert [check.values[r] for r in rows] == [plain.values[r] for r in rows]
+    assert [check.values[r] for r in cc.WOOF_FRAZIL] == [10.0, 12.0]
 
 
 def test_the_ice_books_gate_can_fail():

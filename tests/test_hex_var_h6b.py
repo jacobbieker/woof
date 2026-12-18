@@ -6,6 +6,7 @@ CLI, on the 3dfgat and 4dfgat ctests' observations, UFO filters and MPASstatic B
 """
 from __future__ import annotations
 
+import itertools
 import json
 import os
 from pathlib import Path
@@ -138,15 +139,17 @@ def test_a_constant_trajectory_is_the_3dvar_run(tmp_path, case, cost):
                 assert np.abs(x - y).max() <= 1e-6 * np.abs(y).max()
     manifest = json.loads((tmp_path / "bundle" / "manifest.json").read_text())
     assert f"hex-{cost}" in json.dumps(manifest)
+    assert list(manifest["notes"]) == [cost]   # the bundle's notes carry the cost type's name
 
 
 def test_refusals(tmp_path, case, capsys):
     ioda = _ioda(tmp_path, case, 86400)
     base = _config(tmp_path, case, ioda)
+    counter = itertools.count()
 
     def refuses(cfg: Path, fragment: str) -> None:
         capsys.readouterr()
-        out = tmp_path / f"o{abs(hash((str(cfg), fragment)))}"
+        out = tmp_path / f"o{next(counter)}"
         assert _main(str(cfg), "--out", str(out)) == 2
         assert fragment in capsys.readouterr().err, fragment
 
