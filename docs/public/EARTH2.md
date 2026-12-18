@@ -140,7 +140,7 @@ the map displays wind speed in knots.
 
 <!-- earth2-models:begin -->
 Generated from `woof/authorities/earth2-models.v1.json`.
-Authority SHA-256: `a6a300be51a82b2b5b175a73a1117567b254cd74b1c3527ef70436915d7ca318`.
+Authority SHA-256: `5f859ad68127b112c84bb15fb76bd598a29ac15bbd5dac80b8dd29075cf73a3c`.
 
 These are authority declarations, not a list of measured forecasts.
 Gated rows declared here: none.
@@ -451,3 +451,16 @@ a few outlying winds (up to 249 m/s) that no QC here removes. At 500 hPa the
 RMS is 1.62 m/s for AIDA and 1.55 m/s for HealDA v2. The surface T2m bias
 is the same sign for all three. No height correction is applied, so it
 reflects station height against model orography.
+
+With `--earth2-obs nnja+wis2` at the same cycle (WIS2 snapshot
+`DSYPQ0J6H2VGWQH7TW50`), WIS2 added reports NNJA lacked:
+
+- 355 k AMSU-A footprints;
+- 444 k GPS-RO levels;
+- 78 k sounding levels;
+- 1.43 M AMVs;
+- 211 k surface reports.
+
+The analysis took 66 s with a 13.6 GiB peak. Against the same NNJA sondes, O-A RMS moved from
+1.49 to 1.49 K for T, 2.98 to 2.96 m/s for v, and 1.62 to 1.55 m/s for u at
+500 hPa. The surface fit was unchanged.

@@ -62,7 +62,8 @@ def attribution(key, row):
     if licence not in ATTRIBUTION_LICENCES:
         return None
     where = weights.get("repository") or weights.get("metadata_url") or "the model card"
-    return (f"{key} weights ({where}), {licence}; run through Earth2Studio by woof, which regrids its output "
+    owner = f" by {weights['owner']}" if weights.get("owner") else ""
+    return (f"{key} weights ({where}){owner}, {licence}; run through Earth2Studio by woof, which regrids its output "
             "into the initial and boundary conditions of physics members")
 
 

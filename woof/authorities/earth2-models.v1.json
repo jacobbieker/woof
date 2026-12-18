@@ -7696,7 +7696,8 @@
         ],
         "gated": false,
         "account_needed": false,
-        "licence": "CC BY 4.0"
+        "licence": "CC BY 4.0",
+        "owner": "WindBorne Systems, Inc."
       },
       "licence_class": "permissive",
       "licence_note": "Weights CC BY 4.0 by WindBorne Systems, Inc. (LICENSE.md and the model card at revision 260377d3; credit WindBorne Systems, Inc. and link https://huggingface.co/windborne/weathermesh-5c). The same revision also carries a NOTICE.md headed 'Private preview notice' that grants no licence; the two contradict each other. The user chose to follow LICENSE.md and the model card (2026-12-18). Runtime weathermesh-5c (WindBorne) Apache-2.0; Earth2Studio's AIDA wrapper Apache-2.0. The runtime's optional NCEPLIBS-bufr installer (LGPL-3.0) is never installed or called",

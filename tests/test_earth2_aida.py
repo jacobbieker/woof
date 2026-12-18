@@ -366,3 +366,10 @@ def test_the_runner_takes_wis2_slots_from_the_frames(fake_runtime, tmp_path):
     assert len(frames["adpsfc"]) == 2 and len(frames["adpupa"]) == 0
     assert result["observations"]["by_source"]["adpsfc"] == {"wis2": 2}
     assert result["observations"]["source"] == "wis2"
+
+
+def test_the_receipt_credits_windborne():
+    from woof import earth2_licensing
+    model_id, row = _row()
+    credit = earth2_licensing.attribution(model_id, row)
+    assert "by WindBorne Systems, Inc., CC BY 4.0" in credit
