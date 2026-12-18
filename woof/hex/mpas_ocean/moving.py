@@ -824,8 +824,10 @@ class DualMesh:
         n, nv = c.shape[0], v.shape[0]
         edge_ok = np.all((coe >= 0) & (coe < n), axis=1)
         nrm = edge_normals(mesh, one_based=one_based)
-        mid = c[np.where(edge_ok, coe[:, 0], 0)] + c[np.where(edge_ok, coe[:, 1], 0)]
         vok = (voe >= 0) & (voe < nv)
+        # the Voronoi edge's own midpoint (between its vertices): on graded and stitched meshes the cells'
+        # midpoint can lie beyond an end of the edge, which would turn a vertex's sign
+        mid = v[np.where(vok[:, 0], voe[:, 0], 0)] + v[np.where(vok[:, 1], voe[:, 1], 0)]
         sign = np.zeros(voe.shape)
         for j in range(2):
             rv = v[np.where(vok[:, j], voe[:, j], 0)]
@@ -1002,10 +1004,16 @@ def psichi_velocity(source_mesh: Mapping, source_nv, source_max_level, target_me
     s, t = DualMesh.of(source_mesh, one_based=one_based), DualMesh.of(target_mesh, one_based=one_based)
     s_div, s_circ = s.operators()
     t_div, t_circ = t.operators()
-    u_src = np.asarray(source_nv, np.float64)
     u0 = np.asarray(first_guess, np.float64)
     nl = u0.shape[1]
     s_mlc, t_mlc = np.asarray(source_max_level), np.asarray(target_max_level)
+    # MPAS keeps a fill value on the levels below an edge's shallower cell: only wet edges count
+    u_src = np.asarray(source_nv, np.float64)
+    s_edge_wet = np.zeros(u_src.shape, bool)
+    w_s = s.wet_edges(s_mlc)[:, :nl]
+    s_edge_wet[:, :w_s.shape[1]] = w_s
+    u_src = np.where(s_edge_wet, u_src, 0.0)
+    u0 = np.where(np.isfinite(u0), u0, 0.0)
     s_cell_wet = np.arange(nl)[None, :] < s_mlc[:, None]
     t_cell_wet = np.arange(nl)[None, :] < t_mlc[:, None]
     s_vert_wet = s.wet_vertices(s_mlc, nl)
