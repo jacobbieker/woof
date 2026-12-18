@@ -126,11 +126,14 @@ def test_strict_wrf_mode_forces_exact_and_records_it():
     # (woof/wrf_exact.py install, sealed by the assembled-legacy proofs),
     # and that hook imports cupy.cuda.compiler.  On a host without CuPy (the
     # public CI cpu job, test host A's Stage 1) the probe hands it a stand-in
-    # compiler whose two hooked entry points are never called: this test
+    # compiler whose two hooked entry points are never called (not under a facade backend, WOOF_BACKEND=host
+    # or mlx, whose own `cupy` the stand-in would shadow): this test
     # reads the mode resolution only, and no kernel is compiled.
     stub = (
         "import importlib.util, sys, types\n"
-        "if importlib.util.find_spec('cupy') is None:\n"
+        "import os\n"
+        "if (importlib.util.find_spec('cupy') is None\n"
+        "        and os.environ.get('WOOF_BACKEND', 'auto') not in ('host', 'mlx')):\n"
         "    class _Program:\n"
         "        def compile(self, options=(), log_stream=None):\n"
         "            raise RuntimeError('no CuPy on this host')\n"

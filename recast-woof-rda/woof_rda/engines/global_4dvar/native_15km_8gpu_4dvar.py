@@ -26,6 +26,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import gc
+import hashlib
 import json
 import math
 import multiprocessing as mp
@@ -150,6 +151,37 @@ def prog_to_phys_state_zz(
     }
 
 
+def _geom_transposes(geom: MpasThermodynamicsGeometry) -> Dict[str, Any]:
+    """The fixed-order transposes of the (GPU) geometry's two edge reads, built once and kept on ``geom``.
+
+    THE BREAKAGE THIS PREVENTS: the reverse added these with float atomics (``cupyx.scatter_add``), in the order the
+    card's threads arrived, so two runs of the 60 km globe with the same build and inputs took different gradients
+    and ended at different analyses (the 1.2.7 release card, 17 Dec 2026).
+      ``eoc``         edges from the cells that read them: u_edge_bar[k, e] += recon_u[c, j]*u_bar[k, c]
+                      + recon_v[c, j]*v_bar[k, c] over the slots (c, j) with edges_on_cell[c, j] == e
+      ``edge_cells``  cells from their edges' two ends: out[k, c] += w_side[e]*val[k, e]
+    Slots and ends whose weights are zero (a cell's spare slots, an end outside the partition) are left out.
+    """
+    got = getattr(geom, "_det_transposes", None)
+    if got is None:
+        import cupy as cp
+        from woof_rda.engines.det_scatter import FixedTranspose, edge_sides_transpose
+
+        eoc = cp.asarray(geom.edges_on_cell)
+        n_cells, max_e = int(eoc.shape[0]), int(eoc.shape[1])
+        ru = cp.asarray(geom.recon_u).ravel()
+        rv = cp.asarray(geom.recon_v).ravel()
+        got = {
+            "eoc": FixedTranspose(
+                eoc.ravel(), cp.arange(n_cells * max_e, dtype=cp.int64) // max_e, ru, rv,
+                keep=(ru != 0) | (rv != 0), n_targets=int(geom.n_edges),
+            ),
+            "edge_cells": edge_sides_transpose(geom.c0_edge, geom.c1_edge, geom.w0_edge, geom.w1_edge, int(geom.n_cells)),
+        }
+        geom._det_transposes = got
+    return got
+
+
 def phys_cotangent_to_prog_zz(
     phys_bar: Mapping[str, Any],
     prog: Mapping[str, Any],
@@ -158,7 +190,6 @@ def phys_cotangent_to_prog_zz(
 ) -> Dict[str, Any]:
     """Exact algebraic transpose adjoint of :func:`prog_to_phys_state_zz` on GPU."""
     import cupy as cp
-    import cupyx
 
     rho_zz = prog["rho"]
     dtype = rho_zz.dtype
@@ -225,15 +256,13 @@ def phys_cotangent_to_prog_zz(
     v_b = phys_bar.get("v")
     if u_b is not None or v_b is not None:
         nz, nC = rho_zz.shape
-        maxE = int(geom.edges_on_cell.shape[1])
-        du_on_cell_bar = cp.zeros((nz, nC, maxE), dtype=dtype)
-        if u_b is not None:
-            du_on_cell_bar += cp.asarray(u_b, dtype=dtype)[:, :, None] * geom.recon_u[None, :, :]
-        if v_b is not None:
-            du_on_cell_bar += cp.asarray(v_b, dtype=dtype)[:, :, None] * geom.recon_v[None, :, :]
+        gu = cp.ascontiguousarray(u_b, dtype=dtype) if u_b is not None else cp.zeros((nz, nC), dtype=dtype)
+        gv = cp.ascontiguousarray(v_b, dtype=dtype) if v_b is not None else cp.zeros((nz, nC), dtype=dtype)
 
+        # Transpose of u_cell = sum_j recon_u[c, j] * u_edge[:, eoc[c, j]] (and v): each edge sums the (cell, slot)
+        # pairs that read it in one fixed order, so the reverse gives the same bits every run (no float atomics).
         u_edge_bar = cp.zeros_like(prog["rho_u"])
-        cupyx.scatter_add(u_edge_bar, (slice(None), geom.edges_on_cell.reshape(-1)), du_on_cell_bar.reshape(nz, -1))
+        _geom_transposes(geom)["eoc"].apply(u_edge_bar, gu, gv)
 
         rho_edge_raw = (
             geom.w0_edge[None, :] * rho_zz_s[:, geom.c0_edge]
@@ -244,9 +273,8 @@ def phys_cotangent_to_prog_zz(
         u_edge = prog["rho_u"] / rho_edge
 
         dru_bar = dru_bar + u_edge_bar / rho_edge
-        drho_edge_bar = (-u_edge_bar * u_edge / rho_edge) * re_mask
-        cupyx.scatter_add(drho_s_bar, (slice(None), geom.c0_edge), drho_edge_bar * geom.w0_edge[None, :])
-        cupyx.scatter_add(drho_s_bar, (slice(None), geom.c1_edge), drho_edge_bar * geom.w1_edge[None, :])
+        drho_edge_bar = cp.ascontiguousarray((-u_edge_bar * u_edge / rho_edge) * re_mask)
+        _geom_transposes(geom)["edge_cells"].apply(drho_s_bar, drho_edge_bar)
 
     dscalars_bar = cp.zeros_like(prog["scalars"])
     dscalars_bar[0] = dqv_bar
@@ -283,7 +311,7 @@ class GpuDistributedBalancedScale:
         p_ref_pa: Optional[np.ndarray] = None,
     ) -> None:
         import cupy as cp
-        import cupyx.scipy.sparse as cpx_sp
+        from woof_rda.engines.det_scatter import FixedTranspose, csr_rows_transpose
 
         self.cfg = cfg
         self.comm = comm
@@ -310,11 +338,13 @@ class GpuDistributedBalancedScale:
         self.Lv_d = cp.asarray(L_v_np)
         self.LvT_d = cp.ascontiguousarray(self.Lv_d.T)
 
+        # The node gradients and their transposes as sparse products summed in one fixed order (each row over its
+        # columns in ascending order), so the control transform and its adjoint give the same bits every run.
         G_e_sp, G_n_sp = build_tangent_plane_gradient_operators(node_xyz, node_lat, node_lon)
-        self.Ge_d = cpx_sp.csr_matrix(G_e_sp.astype(np.float32))
-        self.Gn_d = cpx_sp.csr_matrix(G_n_sp.astype(np.float32))
-        self.GeT_d = cpx_sp.csr_matrix(G_e_sp.T.tocsr().astype(np.float32))
-        self.GnT_d = cpx_sp.csr_matrix(G_n_sp.T.tocsr().astype(np.float32))
+        self.Ge_d = csr_rows_transpose(G_e_sp.astype(np.float32))
+        self.Gn_d = csr_rows_transpose(G_n_sp.astype(np.float32))
+        self.GeT_d = csr_rows_transpose(G_e_sp.T.tocsr().astype(np.float32))
+        self.GnT_d = csr_rows_transpose(G_n_sp.T.tocsr().astype(np.float32))
 
         D_th_np = _build_thermal_wind_vertical_diff(self.n_levels, p_ref_pa=p_ref_pa).astype(np.float32)
         self.Dth_d = cp.asarray(D_th_np)
@@ -336,6 +366,12 @@ class GpuDistributedBalancedScale:
         self.idx_d = cp.asarray(idx.astype(np.int32))  # (n_own, 4)
         self.w_d = cp.asarray(w.astype(np.float32))    # (n_own, 4)
         self.k_nn = 4
+        # Its transpose (owned cells onto nodes), each node summing its cells in one fixed order: no float atomics,
+        # so the gradient is the same bits every run (many cells share a node).
+        self.node_adj = FixedTranspose(
+            self.idx_d.ravel(), cp.repeat(cp.arange(self.n_own, dtype=cp.int64), self.k_nn), self.w_d.ravel(),
+            n_targets=self.n_nodes,
+        )
 
         n3 = self.n_levels * self.n_nodes
         self.slices = {
@@ -353,9 +389,13 @@ class GpuDistributedBalancedScale:
     def _smooth_3d_adj(self, bar_nz_n):
         return self.LvT_d @ (bar_nz_n @ self.W_d)
 
-    def _apply_grad_rows(self, G_sp, arr_nz_n):
-        # Compute arr_nz_n @ G_sp.T == (G_sp @ arr_nz_n.T).T cleanly on GPU
-        return (G_sp @ arr_nz_n.T).T
+    def _apply_grad_rows(self, G, arr_nz_n):
+        # arr_nz_n @ G.T == (G @ arr_nz_n.T).T, each row of G summed in a fixed order
+        import cupy as cp
+        a = arr_nz_n if arr_nz_n.strides[-1] == arr_nz_n.itemsize else cp.ascontiguousarray(arr_nz_n)
+        out = cp.zeros((int(a.shape[0]), G.n_targets), dtype=a.dtype)
+        G.apply(out, a)
+        return out
 
     def _interp_3d_fwd(self, node_nz_n):
         import cupy as cp
@@ -366,10 +406,9 @@ class GpuDistributedBalancedScale:
 
     def _interp_3d_adj(self, cell_bar_nz_c):
         import cupy as cp
-        import cupyx
+        a = cell_bar_nz_c if cell_bar_nz_c.strides[-1] == cell_bar_nz_c.itemsize else cp.ascontiguousarray(cell_bar_nz_c)
         out = cp.zeros((self.n_levels, self.n_nodes), dtype=cp.float32)
-        for j in range(self.k_nn):
-            cupyx.scatter_add(out, (slice(None), self.idx_d[:, j]), cell_bar_nz_c * self.w_d[:, j][None, :])
+        self.node_adj.apply(out, cp.asarray(a, dtype=cp.float32))
         return out
 
     def _interp_2d_fwd(self, node_n):
@@ -381,10 +420,8 @@ class GpuDistributedBalancedScale:
 
     def _interp_2d_adj(self, cell_bar_c):
         import cupy as cp
-        import cupyx
         out = cp.zeros((self.n_nodes,), dtype=cp.float32)
-        for j in range(self.k_nn):
-            cupyx.scatter_add(out, self.idx_d[:, j], cell_bar_c * self.w_d[:, j])
+        self.node_adj.apply(out, cp.ascontiguousarray(cell_bar_c, dtype=cp.float32))
         return out
 
     def forward(self, v_s_d):
@@ -569,6 +606,9 @@ class DistributedMultiScaleGlobalControlTransform:
         )
         self.cos_ae_own = cp.cos(geom_gpu.angle_edge[: self.nE_own]).astype(cp.float32)
         self.sin_ae_own = cp.sin(geom_gpu.angle_edge[: self.nE_own]).astype(cp.float32)
+        # Transpose of the owned edges' read of their two cells, each cell summing its edges in one fixed order
+        from woof_rda.engines.det_scatter import edge_sides_transpose
+        self.edge_cells_own = edge_sides_transpose(c0_own, c1_own, w0_own, w1_own, self.nC_loc)
 
         # Two balanced spherical scales (calibrated wind sigmas compensating W = D^{-1/2} K D^{-1/2})
         _sig = calibrated_multiscale_b_sigmas()
@@ -653,7 +693,6 @@ class DistributedMultiScaleGlobalControlTransform:
     def adjoint(self, xbar_pad: Mapping[str, Any]) -> np.ndarray:
         """Exact transpose of :meth:`forward` (expects xbar_pad post-H_init^T)."""
         import cupy as cp
-        import cupyx
 
         drho_b = xbar_pad["rho"][:, : self.nC_own]
         drt_b = xbar_pad["rho_theta"][:, : self.nC_own]
@@ -665,14 +704,12 @@ class DistributedMultiScaleGlobalControlTransform:
         dT_b = drho_b * (-self.rho_zz0 / self.T_bg) + dT_hyd_b
         dqv_b = dqv_b + drho_b * (-self.rho_zz0 * np.float32(RV_OVER_RD) / self.coeff_bg) + dqv_hyd_b
 
-        du_e_b = dru_b * self.rho_edge_own * self.cos_ae_own[None, :]
-        dv_e_b = dru_b * self.rho_edge_own * self.sin_ae_own[None, :]
+        du_e_b = cp.ascontiguousarray(dru_b * self.rho_edge_own * self.cos_ae_own[None, :])
+        dv_e_b = cp.ascontiguousarray(dru_b * self.rho_edge_own * self.sin_ae_own[None, :])
         du_full_b = cp.zeros((self.nz, self.nC_loc), dtype=cp.float32)
         dv_full_b = cp.zeros((self.nz, self.nC_loc), dtype=cp.float32)
-        cupyx.scatter_add(du_full_b, (slice(None), self.c0_own), du_e_b * self.w0_own[None, :])
-        cupyx.scatter_add(du_full_b, (slice(None), self.c1_own), du_e_b * self.w1_own[None, :])
-        cupyx.scatter_add(dv_full_b, (slice(None), self.c0_own), dv_e_b * self.w0_own[None, :])
-        cupyx.scatter_add(dv_full_b, (slice(None), self.c1_own), dv_e_b * self.w1_own[None, :])
+        self.edge_cells_own.apply(du_full_b, du_e_b)
+        self.edge_cells_own.apply(dv_full_b, dv_e_b)
 
         # Exact transpose H_1ring^T folds ring-1 cell cotangents back onto owning ranks!
         self.halo_exch.exchange_cell_1ring_nzc_ad(du_full_b)
@@ -1105,6 +1142,59 @@ def _active_rms(vec: np.ndarray) -> float:
     return float(np.sqrt(np.mean(vec * vec))) if vec.size > 0 else 0.0
 
 
+def grad_digest(g: np.ndarray) -> str:
+    """The first 16 hex digits of the sha256 of the gradient's float64 words. Two runs whose log and receipt show the
+    same digest at every iteration took the same gradients bit for bit."""
+    return hashlib.sha256(np.ascontiguousarray(g, dtype=np.float64).tobytes()).hexdigest()[:16]
+
+
+def _forward_or_none(eval_forward: Any, v_try: np.ndarray, *, store_for_ad: bool, rank: int, label: str) -> Optional[Dict[str, Any]]:
+    """One line-search trial; a trial whose model state goes non-finite is a rejected step (None).
+
+    THE BREAKAGE THIS PREVENTS: on the 60 km globe (x1.163842, dt 360 s, a 60-minute window) the first trial step,
+    0.05 rms in control units, left the density non-positive at step 2; the FloatingPointError ended both ranks and
+    the run before any analysis was written. The state check is all-reduced, so every rank raises on the same trial
+    and every rank rejects it; the next trial sets the whole state again from its control vector.
+    """
+    try:
+        return eval_forward(v_try, store_for_ad=store_for_ad)
+    except FloatingPointError as exc:
+        if rank == 0:
+            print(f"[GDA-15KM L-BFGS] {label}: the trial state went non-finite ({exc}); step rejected", flush=True)
+        return None
+
+
+def centred_fd_checks(eval_forward: Any, g: np.ndarray, j0: float, steps_rms: Sequence[float]) -> List[Dict[str, Any]]:
+    """Centred differences of J along the first gradient's normalised steepest-descent direction from v = 0.
+
+    For each step s (rms in control units): (J(+e d) - J(-e d)) / 2 against the adjoint's prediction e g.d, with
+    e = s sqrt(n). The one-sided check before the minimiser keeps the second-order term; this one cancels it.
+    """
+    gn = float(np.linalg.norm(g))
+    out: List[Dict[str, Any]] = []
+    if gn <= 0.0:
+        return out
+    d_unit = -g / gn
+    for s_rms in steps_rms:
+        eps = float(s_rms) * math.sqrt(float(d_unit.size))
+        pred = float(np.dot(g, eps * d_unit))
+        rec: Dict[str, Any] = {"step_rms": float(s_rms), "eps": eps, "pred_dJ_ad": pred}
+        try:
+            jp = float(eval_forward(eps * d_unit, store_for_ad=False)["J"])
+            jm = float(eval_forward(-eps * d_unit, store_for_ad=False)["J"])
+        except FloatingPointError as exc:
+            rec.update({"J_plus": None, "J_minus": None, "dJ_centred": None, "fd_over_ad": None, "error": str(exc)})
+            out.append(rec)
+            continue
+        dj = 0.5 * (jp - jm)
+        rec.update({
+            "J_plus": jp, "J_minus": jm, "dJ_centred": dj, "dJ_one_sided": jp - float(j0),
+            "fd_over_ad": (dj / pred) if abs(pred) > 1e-30 else None,
+        })
+        out.append(rec)
+    return out
+
+
 # ---------------------------------------------------------------------------
 # 6. Dedicated Per-GPU Worker Process
 # ---------------------------------------------------------------------------
@@ -1118,7 +1208,9 @@ def _worker_main(
     cfg: Dict[str, Any],
     work_dir: str,
 ) -> None:
-    os.environ["CUDA_VISIBLE_DEVICES"] = str(int(gpu_id))
+    from woof_rda.devices import card_id
+
+    os.environ["CUDA_VISIBLE_DEVICES"] = card_id(gpu_id)
     os.environ["WOOF_SATMEDMF_FAST_FLOAT"] = "1"
     os.environ["WOOF_SATMEDMF_SCALAR_PROMOTE"] = "1"
     os.environ["WOOF_SAS_FAST_FLOAT"] = "1"
@@ -1190,6 +1282,7 @@ def _worker_main(
             freeze_pbl_diff_coeff_ad=bool(cfg.get("freeze_pbl_diff_coeff_ad", False)),
             tempo_ad_mode=str(cfg.get("tempo_ad_mode", "full")),
             freeze_fct_limiter_ad=bool(cfg.get("freeze_fct_limiter_ad", False)),
+            hold_fct_bounds_ad=cfg.get("hold_fct_bounds_ad"),
             smooth_switches=True,
             smooth_tempo_q_scale=5.0e-6,
             t0_utc_epoch=t0_epoch,
@@ -1618,10 +1711,12 @@ def _worker_main(
         fam_init = cur["fam_summary"]
         g, ad0_s = _eval_gradient(v, cur)
         gnorm0 = float(np.linalg.norm(g))
+        g_sha0 = grad_digest(g) if rank == 0 else ""
         if rank == 0:
             print(
                 f"[GDA-15KM] iter=0 J={cur['J']:,.2f} Jb=0.00 Jo={cur['Jo']:,.2f} |g|={gnorm0:.3e} "
-                f"(fwd={cur['fwd_s']:.2f}s obs={cur['obs_s']:.2f}s ad={ad0_s:.2f}s wengert_hits={model.metrics['wengert_hits']})",
+                f"(fwd={cur['fwd_s']:.2f}s obs={cur['obs_s']:.2f}s ad={ad0_s:.2f}s wengert_hits={model.metrics['wengert_hits']}) "
+                f"J_exact={cur['J']!r} g_sha={g_sha0}",
                 flush=True,
             )
             for fn, md in fam_init.items():
@@ -1639,7 +1734,9 @@ def _worker_main(
 
             p_plus = _eval_forward(eps_fd * d_unit, store_for_ad=False)
             dj_fd = p_plus["J"] - j_init
-            fd_over_ad = dj_fd / pred_dj if abs(pred_dj) > 1e-30 else float("nan")
+            # a cost that did not change judges nothing: fd_over_ad is then None in the receipt
+            fd_judged = dj_fd != 0.0 and math.isfinite(dj_fd) and abs(pred_dj) > 1e-30
+            fd_over_ad = dj_fd / pred_dj if fd_judged else float("nan")
             fd_receipt = {
                 "direction": "normalized_steepest_descent",
                 "xform_dot_ratio": round(float(xform_dot_ratio), 7),
@@ -1649,7 +1746,8 @@ def _worker_main(
                 "J_eps": round(float(p_plus["J"]), 4),
                 "dJ_fd": round(float(dj_fd), 4),
                 "pred_dJ_ad": round(float(pred_dj), 4),
-                "fd_over_ad": round(float(fd_over_ad), 5),
+                "fd_over_ad": round(float(fd_over_ad), 5) if fd_judged else None,
+                "judged": bool(fd_judged),
                 "wall_s": round(time.perf_counter() - t_fd0, 2),
             }
             if rank == 0:
@@ -1659,6 +1757,22 @@ def _worker_main(
                     f"({fd_receipt['wall_s']:.2f}s)",
                     flush=True,
                 )
+        if cfg.get("fd_steps"):
+            t_fc0 = time.perf_counter()
+            fd_receipt["centred"] = centred_fd_checks(_eval_forward, g, j_init, cfg["fd_steps"])
+            fd_receipt["centred_wall_s"] = round(time.perf_counter() - t_fc0, 2)
+            if rank == 0:
+                for rec in fd_receipt["centred"]:
+                    if rec.get("fd_over_ad") is None:
+                        print(f"[GDA-15KM FD-CENTRED] step_rms={rec['step_rms']:.2e} no result ({rec.get('error')})", flush=True)
+                        continue
+                    print(
+                        f"[GDA-15KM FD-CENTRED] step_rms={rec['step_rms']:.2e} J+={rec['J_plus']:,.4f} "
+                        f"J-={rec['J_minus']:,.4f} dJ_centred={rec['dJ_centred']:,.4f} "
+                        f"dJ_one_sided={rec['dJ_one_sided']:,.4f} pred_dJ_ad={rec['pred_dJ_ad']:,.4f} "
+                        f"fd_over_ad={rec['fd_over_ad']:.5f}",
+                        flush=True,
+                    )
 
         # 8b. Build SPD block-diagonal preconditioner p_diag so all 10 control blocks
         #     (syn & meso x {psi, chi, T_u, qv_u, Ps_u}) descend cleanly together!
@@ -1697,9 +1811,11 @@ def _worker_main(
             {
                 "iter": 0,
                 "J": round(cur["J"], 3),
+                "J_exact": float(cur["J"]),
                 "Jb": round(cur["Jb"], 3),
                 "Jo": round(cur["Jo"], 3),
                 "gnorm": round(gnorm0, 4),
+                "grad_sha": g_sha0,
                 "alpha": 0.0,
                 "step_rms": 0.0,
             }
@@ -1761,11 +1877,17 @@ def _worker_main(
             last_fd_ratio = float("nan")
             for ls in range(6):
                 v_try = np.clip(v + alpha * d, -box_clip, box_clip)
-                trial = _eval_forward(v_try, store_for_ad=need_ad_after)
+                trial = _forward_or_none(
+                    _eval_forward, v_try, store_for_ad=need_ad_after, rank=rank,
+                    label=f"iter={it} ls={ls} alpha={alpha:.4f}",
+                )
+                if trial is None:
+                    alpha *= 0.35
+                    continue
                 est_fwd_s = float(trial["fwd_s"])
                 pred_dj_ls = alpha * slope
                 dj_ls = trial["J"] - cur["J"]
-                if abs(pred_dj_ls) > 1e-30:
+                if abs(pred_dj_ls) > 1e-30 and dj_ls != 0.0:     # an unchanged cost judges nothing
                     last_fd_ratio = dj_ls / pred_dj_ls
                 if rank == 0:
                     print(
@@ -1799,7 +1921,12 @@ def _worker_main(
                     d_sd = d_sd * (init_step_scale / rms_sd)
                 for a_sd in (1.0, 0.25, 0.0625):
                     v_try = np.clip(v + a_sd * d_sd, -box_clip, box_clip)
-                    trial = _eval_forward(v_try, store_for_ad=need_ad_after)
+                    trial = _forward_or_none(
+                        _eval_forward, v_try, store_for_ad=need_ad_after, rank=rank,
+                        label=f"iter={it} steepest descent alpha={a_sd:.4f}",
+                    )
+                    if trial is None:
+                        continue
                     if trial["J"] < cur["J"]:
                         best_trial = (v_try, trial, a_sd)
                         accepted = True
@@ -1828,13 +1955,14 @@ def _worker_main(
                         f"[GDA-15KM L-BFGS] iter={it}/{max_iters} (FINAL) J={cur['J']:,.2f} (-{drop_j:.2f}%) "
                         f"Jb={cur['Jb']:,.2f} Jo={cur['Jo']:,.2f} (-{drop_jo:.2f}%) "
                         f"alpha={alpha_used:.3f} step_rms={_active_rms(s_vec):.4f} "
-                        f"iter_wall={it_wall:.2f}s wengert_hits={model.metrics['wengert_hits']}",
+                        f"iter_wall={it_wall:.2f}s wengert_hits={model.metrics['wengert_hits']} J_exact={cur['J']!r}",
                         flush=True,
                     )
                 history.append(
                     {
                         "iter": it,
                         "J": round(cur["J"], 3),
+                        "J_exact": float(cur["J"]),
                         "Jb": round(cur["Jb"], 3),
                         "Jo": round(cur["Jo"], 3),
                         "cost_drop_pct": round(drop_j, 3),
@@ -1873,23 +2001,27 @@ def _worker_main(
             it_wall = time.perf_counter() - t_it0
             drop_j = 100.0 * (j_init - cur["J"]) / max(abs(j_init), 1e-30)
             drop_jo = 100.0 * (jo_init - cur["Jo"]) / max(abs(jo_init), 1e-30)
+            g_sha = grad_digest(g) if rank == 0 else ""
             if rank == 0:
                 print(
                     f"[GDA-15KM L-BFGS] iter={it}/{max_iters} J={cur['J']:,.2f} (-{drop_j:.2f}%) "
                     f"Jb={cur['Jb']:,.2f} Jo={cur['Jo']:,.2f} (-{drop_jo:.2f}%) "
                     f"|g|={float(np.linalg.norm(g)):.3e} alpha={alpha_used:.3f} step_rms={_active_rms(s_vec):.4f} "
-                    f"iter_wall={it_wall:.2f}s wengert_hits={model.metrics['wengert_hits']}",
+                    f"iter_wall={it_wall:.2f}s wengert_hits={model.metrics['wengert_hits']} "
+                    f"J_exact={cur['J']!r} g_sha={g_sha}",
                     flush=True,
                 )
             history.append(
                 {
                     "iter": it,
                     "J": round(cur["J"], 3),
+                    "J_exact": float(cur["J"]),
                     "Jb": round(cur["Jb"], 3),
                     "Jo": round(cur["Jo"], 3),
                     "cost_drop_pct": round(drop_j, 3),
                     "jo_drop_pct": round(drop_jo, 3),
                     "gnorm": round(float(np.linalg.norm(g)), 4),
+                    "grad_sha": g_sha,
                     "alpha": float(alpha_used),
                     "step_rms": round(_active_rms(s_vec), 5),
                     "fd_over_ad": round(float(last_fd_ratio), 4) if math.isfinite(last_fd_ratio) else None,
@@ -1917,6 +2049,7 @@ def _worker_main(
                 "iters_completed": len(history) - 1,
                 "J_init": round(float(j_init), 3),
                 "J_final": round(float(cur["J"]), 3),
+                "J_final_exact": float(cur["J"]),
                 "Jb_final": round(float(cur["Jb"]), 3),
                 "Jo_init": round(float(jo_init), 3),
                 "Jo_final": round(float(cur["Jo"]), 3),
@@ -1942,6 +2075,7 @@ def _worker_main(
                     "freeze_pbl_diff_coeff_ad": bool(model.freeze_pbl_diff_coeff_ad),
                     "tempo_ad_mode": str(model.tempo_ad_mode),
                     "freeze_fct_limiter_ad": bool(model.freeze_fct_limiter_ad),
+                    "hold_fct_bounds_ad": bool(model.hold_fct_bounds_ad),
                 },
                 "worker_wall_s": round(time.perf_counter() - t_wall0, 2),
                 "model_build_s": round(t_model_s, 2),
@@ -2197,6 +2331,18 @@ def assemble_and_write_zero_shock_analysis(
 # 8. Driver Entrypoint (rank 0)
 # ---------------------------------------------------------------------------
 
+def frozen_limiter_ad(window_minutes: float, force_on: bool, force_off: bool) -> bool:
+    """Whether the reverse holds the transport limiter's weights fixed along the trajectory.
+
+    Off unless asked for, whatever the window. Before 1.2.5 it came on by itself for windows over 30 minutes.
+    THE BREAKAGE THIS PREVENTS: with the weights held, the reverse of the shared inner-loop model gave a first
+    gradient of 2.6e21 (entries up to 1e26) on a 15-minute storm window, against centred differences of 3 to 90,
+    with the tuned reverse kernels on and off alike; a minimiser cannot follow it. The exact reverse passes there.
+    """
+    del window_minutes
+    return bool(force_on) and not bool(force_off)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="8-GPU Native 15 km Global 4D-Var Driver")
     ap.add_argument("--grid-nc", default="<grid_nc>")
@@ -2231,13 +2377,18 @@ def main() -> int:
     ap.add_argument("--syn-L-km", type=float, default=500.0)
     ap.add_argument("--meso-nodes", type=int, default=6400)
     ap.add_argument("--meso-L-km", type=float, default=150.0)
-    ap.add_argument("--max-vram-gib", type=float, default=92.0)
+    # 60, below the tape arena's threshold of 64 GiB: a run over halos tapes whole, and at 64 or more the arena
+    # leaves no room for the step scratch and the TEMPO reverse's kernel stack, so the 15 km globe on 8 x 96 GB
+    # cards ran out of card memory at the first adjoint at 92 (the old default) and at 84; at 60 it runs.
+    ap.add_argument("--max-vram-gib", type=float, default=60.0,
+                    help="Card memory budget of each rank in GiB (default 60); the tape goes to host memory past it")
     ap.add_argument("--no-fd-check", action="store_true")
+    ap.add_argument("--fd-steps", default="", help="Also check the first gradient by centred differences at these steps (rms in control units, comma-separated, e.g. 1e-3,3e-4,1e-4); two forwards a step; off by default")
     ap.add_argument("--freeze-pbl-diff-coeff-ad", action="store_true", help="Freeze d(Km,Kh,cdrag,chv)/d(Ri,S2) in PBL AD (Mahfouf 1999 / ECMWF IFS; auto-ON for window > 30m)")
     ap.add_argument("--no-freeze-pbl-diff-coeff-ad", action="store_true", help="Force-disable frozen-K PBL AD even for windows > 30m")
     ap.add_argument("--tempo-ad-mode", type=str, default="auto", choices=["auto", "full", "damped", "passthrough"], help="Phase-2 TEMPO AD mode (auto: full for <=30m, passthrough for >30m)")
-    ap.add_argument("--freeze-fct-limiter-ad", action="store_true", help="Freeze FCT monotonic limiter weights in scalar transport AD (auto-ON for window > 30m)")
-    ap.add_argument("--no-freeze-fct-limiter-ad", action="store_true", help="Force-disable frozen FCT limiter AD even for windows > 30m")
+    ap.add_argument("--freeze-fct-limiter-ad", action="store_true", help="Hold the FCT monotonic limiter weights in the scalar transport reverse (experimental: its gradient is wrong in 1.2.5, see ADJOINT.md)")
+    ap.add_argument("--no-freeze-fct-limiter-ad", action="store_true", help="Differentiate the FCT limiter weights (the default since 1.2.5)")
     args = ap.parse_args()
 
     gpu_ids = [int(x) for x in args.gpus.split(",") if x.strip() != ""]
@@ -2307,7 +2458,7 @@ def main() -> int:
     part_info_path = work_dir / "part_info.pkl"
     part_info_path.write_bytes(pickle.dumps(part_info, protocol=pickle.HIGHEST_PROTOCOL))
     print(
-        f"[GDA-15KM] Partitioned x1.2621442 ({part_info['n_global_cells']:,} cells, {part_info['n_global_edges']:,} edges) "
+        f"[GDA-15KM] Partitioned x1.{part_info['n_global_cells']} ({part_info['n_global_cells']:,} cells, {part_info['n_global_edges']:,} edges) "
         f"into {n_ranks} ranks in {part_wall:.1f}s",
         flush=True,
     )
@@ -2371,6 +2522,7 @@ def main() -> int:
         "meso_L_km": float(args.meso_L_km),
         "max_vram_gib": float(args.max_vram_gib),
         "run_fd_check": not bool(args.no_fd_check),
+        "fd_steps": [float(x) for x in str(args.fd_steps).split(",") if x.strip()],
         "freeze_pbl_diff_coeff_ad": (
             False if bool(args.no_freeze_pbl_diff_coeff_ad)
             else (True if bool(args.freeze_pbl_diff_coeff_ad) else (window_minutes > 30.0))
@@ -2380,9 +2532,8 @@ def main() -> int:
             if str(args.tempo_ad_mode) == "auto"
             else str(args.tempo_ad_mode)
         ),
-        "freeze_fct_limiter_ad": (
-            False if bool(args.no_freeze_fct_limiter_ad)
-            else (True if bool(args.freeze_fct_limiter_ad) else (window_minutes > 30.0))
+        "freeze_fct_limiter_ad": frozen_limiter_ad(
+            window_minutes, bool(args.freeze_fct_limiter_ad), bool(args.no_freeze_fct_limiter_ad)
         ),
     }
 
@@ -2478,7 +2629,8 @@ def _finish_global_4dvar(
     receipt = {
         "schema": "woof_rda.engines.global_4dvar.native_15km_8gpu_4dvar/r2",
         "start_time_iso": args.start_time_iso,
-        "mesh": "hex-x1.2621442-native (15 km, 2,621,442 cells, 0 LBCs)",
+        # THE BREAKAGE THIS PREVENTS: run on the 60 km globe, the receipt said 15 km and 2,621,442 cells.
+        "mesh": f"hex-x1.{part_info['n_global_cells']}-native ({part_info['n_global_cells']:,} cells, 0 LBCs)",
         "gpus": gpu_ids,
         "window_minutes": float(window_minutes),
         "fgat_window_minutes": float(obs_win_minutes),

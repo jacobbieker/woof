@@ -29,7 +29,6 @@ import netCDF4 as nc
 import numpy as np
 
 
-from woof_rda.engines import ordered_scatter as _ordered_scatter
 from woof.hex.ad.compiled import engine as _eng_mod
 from woof.hex.ad.compiled.kernels import mpas_dycore_ad as _mpas_dycore_ad
 from woof.hex.ad.compiled.kernels import mpas_v841_fast_gather as _fg
@@ -67,6 +66,7 @@ from woof.hex.offcentering_v841 import build_v841_acoustic_offcentering
 from woof.hex.rust_geometry import derived_geometry
 from woof.hex.state import PrognosticState
 from woof.hex.transport import build_advection_coefficients
+from ..det_scatter import edge_on_cell_transpose, edges_to_cells
 from .global_vr_support import detect_mesh_topology
 from .hbm_adjoint_engine import HbmFirstCompiledAdjointEngine
 
@@ -96,6 +96,85 @@ def _detect_u_var(nc_path: Path | str) -> str:
 def _ensure_tempo_scheme_row(scalar_names: Sequence[str]) -> str:
     from woof.hex.ad import external_tendency as ET
     return ET._ensure_gfs_v17_species_row(tuple(scalar_names))
+
+
+def load_earth_mesh(grid_nc: Path | str, init_nc: Path | str) -> Mesh:
+    """The Earth-scaled mesh of a regional or global init file, with its derived geometry."""
+    with nc.Dataset(str(grid_nc), "r") as ds_g, nc.Dataset(str(init_nc), "r") as ds_i:
+        ds_i.set_auto_maskandscale(False)
+        required = {"fEdge", "fVertex", "deriv_two", "coeffs_reconstruct", "cellTangentPlane"}
+        keep = set(ds_g.variables) | required
+        if float(getattr(ds_i, "sphere_radius", 0.0)) < 1000.0 or not required.issubset(ds_i.variables):
+            raise ValueError(f"{init_nc}: expected Earth-scaled native MPAS init")
+        mesh = Mesh.from_netcdf(init_nc, exclude_variables=frozenset(set(ds_i.variables) - keep))
+    for k, v in derived_geometry(mesh).items():
+        mesh.arrays.setdefault(k, v)
+    for k in ("defc_a", "defc_b"):
+        mesh.arrays.setdefault(k, np.zeros((mesh.n_cells, mesh.max_edges), dtype=np.float32))
+    return mesh
+
+
+def wind_projection_tables(
+    lat: np.ndarray,
+    lon: np.ndarray,
+    coeffs_rec: np.ndarray,
+    eoc_1b: np.ndarray,
+    neoc: np.ndarray,
+    coe_1b: np.ndarray,
+    env_vec: Optional[np.ndarray],
+    n_edges: int,
+    angle_edge: Optional[np.ndarray] = None,
+) -> Dict[str, np.ndarray]:
+    """Edge to cell wind reconstruction weights and cell to edge projection weights, on the host."""
+    n_cells, max_edges = eoc_1b.shape
+    slat = np.sin(lat)
+    clat = np.cos(lat)
+    slon = np.sin(lon)
+    clon = np.cos(lon)
+    we = (-slon[:, None] * coeffs_rec[:, :, 0] + clon[:, None] * coeffs_rec[:, :, 1]).astype(np.float32)
+    wn = (
+        -slat[:, None] * clon[:, None] * coeffs_rec[:, :, 0]
+        - slat[:, None] * slon[:, None] * coeffs_rec[:, :, 1]
+        + clat[:, None] * coeffs_rec[:, :, 2]
+    ).astype(np.float32)
+    eoc0 = eoc_1b - 1
+    valid_j = (np.arange(max_edges)[None, :] < neoc[:, None]) & (eoc0 >= 0) & (eoc0 < n_edges)
+    we = np.where(valid_j, we, 0.0).astype(np.float32)
+    wn = np.where(valid_j, wn, 0.0).astype(np.float32)
+    eoc_safe = np.where(valid_j, eoc0, 0).astype(np.int32)
+
+    c0 = coe_1b[:, 0] - 1
+    c1 = coe_1b[:, 1] - 1
+    v0 = (c0 >= 0) & (c0 < n_cells)
+    v1 = (c1 >= 0) & (c1 < n_cells)
+    c0_s = np.where(v0, c0, 0).astype(np.int32)
+    c1_s = np.where(v1, c1, 0).astype(np.int32)
+    w0 = np.where(v0 & v1, 0.5, np.where(v0, 1.0, 0.0)).astype(np.float64)
+    w1 = np.where(v0 & v1, 0.5, np.where(v1, 1.0, 0.0)).astype(np.float64)
+
+    if env_vec is not None:
+        ex0 = (-np.sin(lon[c0_s]) * env_vec[:, 0] + np.cos(lon[c0_s]) * env_vec[:, 1])
+        ny0 = (
+            -np.sin(lat[c0_s]) * np.cos(lon[c0_s]) * env_vec[:, 0]
+            - np.sin(lat[c0_s]) * np.sin(lon[c0_s]) * env_vec[:, 1]
+            + np.cos(lat[c0_s]) * env_vec[:, 2]
+        )
+        ex1 = (-np.sin(lon[c1_s]) * env_vec[:, 0] + np.cos(lon[c1_s]) * env_vec[:, 1])
+        ny1 = (
+            -np.sin(lat[c1_s]) * np.cos(lon[c1_s]) * env_vec[:, 0]
+            - np.sin(lat[c1_s]) * np.sin(lon[c1_s]) * env_vec[:, 1]
+            + np.cos(lat[c1_s]) * env_vec[:, 2]
+        )
+    else:
+        ang = np.asarray(angle_edge, dtype=np.float64)
+        ex0 = ex1 = np.cos(ang)
+        ny0 = ny1 = np.sin(ang)
+    return {
+        "eoc": eoc_safe, "we": we, "wn": wn, "c0": c0_s, "c1": c1_s,
+        "ex0": (w0 * ex0).astype(np.float32), "ny0": (w0 * ny0).astype(np.float32),
+        "ex1": (w1 * ex1).astype(np.float32), "ny1": (w1 * ny1).astype(np.float32),
+        "w0": w0.astype(np.float32), "w1": w1.astype(np.float32),
+    }
 
 
 class _DeferredTempoPhase2:
@@ -161,13 +240,9 @@ class RegionalCompiledHrrrv5Model:
         self.halo_exchanger = halo_exchanger
 
         # 1. Load Earth-scaled regional mesh from init_template_nc
-        with nc.Dataset(str(self.grid_nc), "r") as ds_g, nc.Dataset(str(self.init_template_nc), "r") as ds_i:
+        mesh = load_earth_mesh(self.grid_nc, self.init_template_nc)
+        with nc.Dataset(str(self.init_template_nc), "r") as ds_i:
             ds_i.set_auto_maskandscale(False)
-            required = {"fEdge", "fVertex", "deriv_two", "coeffs_reconstruct", "cellTangentPlane"}
-            keep = set(ds_g.variables) | required
-            if float(getattr(ds_i, "sphere_radius", 0.0)) < 1000.0 or not required.issubset(ds_i.variables):
-                raise ValueError(f"{self.init_template_nc}: expected Earth-scaled native MPAS init")
-            mesh = Mesh.from_netcdf(self.init_template_nc, exclude_variables=frozenset(set(ds_i.variables) - keep))
             n_c_tmp = int(len(ds_i.dimensions["nCells"]))
             n_e_tmp = int(len(ds_i.dimensions["nEdges"]))
             self.bdy_mask_cell = (
@@ -194,12 +269,6 @@ class RegionalCompiledHrrrv5Model:
             neoc = np.asarray(ds_i["nEdgesOnCell"][:], dtype=np.int64)
             coe_1b = np.asarray(ds_i["cellsOnEdge"][:], dtype=np.int64)
             env_vec = np.asarray(ds_i["edgeNormalVectors"][:], dtype=np.float64) if "edgeNormalVectors" in ds_i.variables else None
-
-        geom = derived_geometry(mesh)
-        for k, v in geom.items():
-            mesh.arrays.setdefault(k, v)
-        for k in ("defc_a", "defc_b"):
-            mesh.arrays.setdefault(k, np.zeros((mesh.n_cells, mesh.max_edges), dtype=np.float32))
 
         # 2. Load native 59-level vertical grid & terrain metrics from init_template_nc
         native = load_mpas_vertical_grid(self.init_template_nc, mesh, allow_regional_sentinels=True)
@@ -582,60 +651,21 @@ class RegionalCompiledHrrrv5Model:
         coe_1b: np.ndarray,
         env_vec: Optional[np.ndarray],
     ) -> None:
-        slat = np.sin(self.lat_cell)
-        clat = np.cos(self.lat_cell)
-        slon = np.sin(self.lon_cell)
-        clon = np.cos(self.lon_cell)
-        we = (-slon[:, None] * coeffs_rec[:, :, 0] + clon[:, None] * coeffs_rec[:, :, 1]).astype(np.float32)
-        wn = (
-            -slat[:, None] * clon[:, None] * coeffs_rec[:, :, 0]
-            - slat[:, None] * slon[:, None] * coeffs_rec[:, :, 1]
-            + clat[:, None] * coeffs_rec[:, :, 2]
-        ).astype(np.float32)
-        eoc0 = eoc_1b - 1
-        valid_j = (np.arange(self.max_edges)[None, :] < neoc[:, None]) & (eoc0 >= 0) & (eoc0 < self.n_edges)
-        we = np.where(valid_j, we, 0.0).astype(np.float32)
-        wn = np.where(valid_j, wn, 0.0).astype(np.float32)
-        eoc_safe = np.where(valid_j, eoc0, 0).astype(np.int32)
-
-        c0 = coe_1b[:, 0] - 1
-        c1 = coe_1b[:, 1] - 1
-        v0 = (c0 >= 0) & (c0 < self.n_cells)
-        v1 = (c1 >= 0) & (c1 < self.n_cells)
-        c0_s = np.where(v0, c0, 0).astype(np.int32)
-        c1_s = np.where(v1, c1, 0).astype(np.int32)
-        w0 = np.where(v0 & v1, 0.5, np.where(v0, 1.0, 0.0)).astype(np.float64)
-        w1 = np.where(v0 & v1, 0.5, np.where(v1, 1.0, 0.0)).astype(np.float64)
-
-        if env_vec is not None:
-            ex0 = (-np.sin(self.lon_cell[c0_s]) * env_vec[:, 0] + np.cos(self.lon_cell[c0_s]) * env_vec[:, 1])
-            ny0 = (
-                -np.sin(self.lat_cell[c0_s]) * np.cos(self.lon_cell[c0_s]) * env_vec[:, 0]
-                - np.sin(self.lat_cell[c0_s]) * np.sin(self.lon_cell[c0_s]) * env_vec[:, 1]
-                + np.cos(self.lat_cell[c0_s]) * env_vec[:, 2]
-            )
-            ex1 = (-np.sin(self.lon_cell[c1_s]) * env_vec[:, 0] + np.cos(self.lon_cell[c1_s]) * env_vec[:, 1])
-            ny1 = (
-                -np.sin(self.lat_cell[c1_s]) * np.cos(self.lon_cell[c1_s]) * env_vec[:, 0]
-                - np.sin(self.lat_cell[c1_s]) * np.sin(self.lon_cell[c1_s]) * env_vec[:, 1]
-                + np.cos(self.lat_cell[c1_s]) * env_vec[:, 2]
-            )
-        else:
-            ang = np.asarray(self.mesh.arrays["angleEdge"], dtype=np.float64)
-            ex0 = ex1 = np.cos(ang)
-            ny0 = ny1 = np.sin(ang)
-
-        self.eoc_d = cp.asarray(eoc_safe)
-        self.we_d = cp.asarray(we)
-        self.wn_d = cp.asarray(wn)
-        self.coe_c0_d = cp.asarray(c0_s)
-        self.coe_c1_d = cp.asarray(c1_s)
-        self.proj_ex0_d = cp.asarray((w0 * ex0).astype(np.float32))
-        self.proj_ny0_d = cp.asarray((w0 * ny0).astype(np.float32))
-        self.proj_ex1_d = cp.asarray((w1 * ex1).astype(np.float32))
-        self.proj_ny1_d = cp.asarray((w1 * ny1).astype(np.float32))
-        self.w0_e_d = cp.asarray(w0.astype(np.float32))
-        self.w1_e_d = cp.asarray(w1.astype(np.float32))
+        t = wind_projection_tables(
+            self.lat_cell, self.lon_cell, coeffs_rec, eoc_1b, neoc, coe_1b, env_vec, self.n_edges,
+            None if env_vec is not None else self.mesh.arrays["angleEdge"],
+        )
+        self.eoc_d = cp.asarray(t["eoc"])
+        self.we_d = cp.asarray(t["we"])
+        self.wn_d = cp.asarray(t["wn"])
+        self.coe_c0_d = cp.asarray(t["c0"])
+        self.coe_c1_d = cp.asarray(t["c1"])
+        self.proj_ex0_d = cp.asarray(t["ex0"])
+        self.proj_ny0_d = cp.asarray(t["ny0"])
+        self.proj_ex1_d = cp.asarray(t["ex1"])
+        self.proj_ny1_d = cp.asarray(t["ny1"])
+        self.w0_e_d = cp.asarray(t["w0"])
+        self.w1_e_d = cp.asarray(t["w1"])
 
         self._wind_mod = cp.RawModule(code=r"""
         extern "C" __global__ void edge_to_cell_uv_f32(
@@ -667,32 +697,6 @@ class RegionalCompiledHrrrv5Model:
             v_cell[idx] = sv;
         }
 
-        extern "C" __global__ void edge_to_cell_uv_adj_f32(
-            const int nz, const int nCells, const int nEdgesPad, const int maxEdges,
-            const int* __restrict__ eoc, const float* __restrict__ we, const float* __restrict__ wn,
-            const float* __restrict__ adj_u_cell, const float* __restrict__ adj_v_cell,
-            float* __restrict__ adj_u_edge
-        ) {
-            int idx = blockDim.x * blockIdx.x + threadIdx.x;
-            int total = nz * nCells;
-            if (idx >= total) return;
-            int k = idx / nCells;
-            int c = idx - k * nCells;
-            float gu = adj_u_cell[idx];
-            float gv = adj_v_cell[idx];
-            if (gu == 0.0f && gv == 0.0f) return;
-            const int* e_row = eoc + c * maxEdges;
-            const float* we_row = we + c * maxEdges;
-            const float* wn_row = wn + c * maxEdges;
-            float* aue_k = adj_u_edge + k * nEdgesPad;
-            for (int j = 0; j < maxEdges; ++j) {
-                float contrib = we_row[j] * gu + wn_row[j] * gv;
-                if (contrib != 0.0f) {
-                    atomicAdd(&aue_k[e_row[j]], contrib);
-                }
-            }
-        }
-
         extern "C" __global__ void cell_uv_to_edge_f32(
             const int nz, const int nCells, const int nEdges, const int nEdgesPad,
             const int* __restrict__ c0, const int* __restrict__ c1,
@@ -712,29 +716,6 @@ class RegionalCompiledHrrrv5Model:
                       + ex1[e] * u_cell[i1] + ny1[e] * v_cell[i1];
             u_edge[k * nEdgesPad + e] = val;
         }
-
-        extern "C" __global__ void cell_uv_to_edge_adj_f32(
-            const int nz, const int nCells, const int nEdges, const int nEdgesPad,
-            const int* __restrict__ c0, const int* __restrict__ c1,
-            const float* __restrict__ ex0, const float* __restrict__ ny0,
-            const float* __restrict__ ex1, const float* __restrict__ ny1,
-            const float* __restrict__ adj_u_edge,
-            float* __restrict__ adj_u_cell, float* __restrict__ adj_v_cell
-        ) {
-            int idx = blockDim.x * blockIdx.x + threadIdx.x;
-            int total = nz * nEdges;
-            if (idx >= total) return;
-            int k = idx / nEdges;
-            int e = idx - k * nEdges;
-            float g = adj_u_edge[k * nEdgesPad + e];
-            if (g == 0.0f) return;
-            int i0 = k * nCells + c0[e];
-            int i1 = k * nCells + c1[e];
-            atomicAdd(&adj_u_cell[i0], ex0[e] * g);
-            atomicAdd(&adj_v_cell[i0], ny0[e] * g);
-            atomicAdd(&adj_u_cell[i1], ex1[e] * g);
-            atomicAdd(&adj_v_cell[i1], ny1[e] * g);
-        }
         """, options=("--std=c++17",))
 
     def edge_to_cell_uv(self, u_edge_pad: cp.ndarray) -> Tuple[cp.ndarray, cp.ndarray]:
@@ -751,14 +732,14 @@ class RegionalCompiledHrrrv5Model:
         return u_c, v_c
 
     def edge_to_cell_uv_adj(self, adj_u_cell: cp.ndarray, adj_v_cell: cp.ndarray) -> cp.ndarray:
-        """Exact adjoint of edge_to_cell_uv: (nz, nCells) -> (nz, nEdges+1)."""
+        """Exact adjoint of edge_to_cell_uv: (nz, nCells) -> (nz, nEdges+1).
+
+        Each edge sums the cells that read it in a fixed order (det_scatter; no float atomics: same bits every run).
+        """
         adj_ue = cp.zeros((self.nz, self.n_edges_pad), dtype=cp.float32)
-        tot = self.nz * self.n_cells
-        tpb = 256
-        self._wind_mod.get_function("edge_to_cell_uv_adj_f32")(
-            ((tot + tpb - 1) // tpb,), (tpb,),
-            (self.nz, self.n_cells, self.n_edges_pad, self.max_edges,
-             self.eoc_d, self.we_d, self.wn_d, adj_u_cell, adj_v_cell, adj_ue),
+        edge_on_cell_transpose(self).apply_uv(
+            self.we_d, self.wn_d, cp.ascontiguousarray(adj_u_cell, dtype=cp.float32),
+            cp.ascontiguousarray(adj_v_cell, dtype=cp.float32), adj_ue, self.nz,
         )
         return adj_ue
 
@@ -776,39 +757,16 @@ class RegionalCompiledHrrrv5Model:
         return ue
 
     def cell_uv_to_edge_adj(self, adj_u_edge_pad: cp.ndarray) -> Tuple[cp.ndarray, cp.ndarray]:
-        """Exact adjoint of cell_uv_to_edge.  A cell takes one atomic add from each of its edges, so the last
-        bits vary run to run; under ``WOOF_DETERMINISTIC=1`` the ordered variant sums the same products in
-        edge order."""
-        if _ordered_scatter.deterministic():
-            return self._cell_uv_to_edge_adj_ordered(adj_u_edge_pad)
+        """Exact adjoint of cell_uv_to_edge.
+
+        Each cell sums its edges in a fixed order (det_scatter; no float atomics: same bits every run).
+        """
         au = cp.zeros((self.nz, self.n_cells), dtype=cp.float32)
         av = cp.zeros((self.nz, self.n_cells), dtype=cp.float32)
-        tot = self.nz * self.n_edges
-        tpb = 256
-        self._wind_mod.get_function("cell_uv_to_edge_adj_f32")(
-            ((tot + tpb - 1) // tpb,), (tpb,),
-            (self.nz, self.n_cells, self.n_edges, self.n_edges_pad,
-             self.coe_c0_d, self.coe_c1_d, self.proj_ex0_d, self.proj_ny0_d,
-             self.proj_ex1_d, self.proj_ny1_d, adj_u_edge_pad, au, av),
-        )
+        g = cp.ascontiguousarray(adj_u_edge_pad, dtype=cp.float32)
+        edges_to_cells(self, g, self.proj_ex0_d, self.proj_ex1_d, au, "proj_ex")
+        edges_to_cells(self, g, self.proj_ny0_d, self.proj_ny1_d, av, "proj_ny")
         return au, av
-
-    def _cell_uv_to_edge_adj_ordered(self, adj_u_edge_pad: cp.ndarray) -> Tuple[cp.ndarray, cp.ndarray]:
-        """cell_uv_to_edge_adj with each cell's contributions summed in the order of a serial loop over
-        edges (edge e's c0 side, then its c1 side); the same products as the atomic kernel."""
-        nE = self.n_edges
-        p = getattr(self, "_cuv2e_plan", None)
-        if p is None:
-            p = _ordered_scatter.plan(cp.stack([self.coe_c0_d[:nE], self.coe_c1_d[:nE]], axis=1))
-            self._cuv2e_plan = p
-        g = cp.ascontiguousarray(adj_u_edge_pad[:, :nE].T)     # (nE, nz)
-        out = []
-        for w0, w1 in ((self.proj_ex0_d, self.proj_ex1_d), (self.proj_ny0_d, self.proj_ny1_d)):
-            vals = cp.stack([w0[:nE, None] * g, w1[:nE, None] * g], axis=1).reshape(2 * nE, self.nz)
-            acc = cp.zeros((self.n_cells, self.nz), dtype=cp.float32)
-            _ordered_scatter.apply(p, acc, vals)
-            out.append(cp.ascontiguousarray(acc.T))
-        return out[0], out[1]
 
     def _pad_state_dict(self, host_state: Mapping[str, np.ndarray]) -> Dict[str, cp.ndarray]:
         out: Dict[str, cp.ndarray] = {}
@@ -916,6 +874,11 @@ class RegionalCompiledHrrrv5Model:
                 return
 
     def mask_cotangent_lbc(self, xbar: Dict[str, cp.ndarray]) -> Dict[str, cp.ndarray]:
+        # Mirror _apply_lbc_clamp_inplace. With no prescribed boundary,
+        # even the padded atmospheric entries pass through unchanged.
+        # Surface temperatures have a separate clamp in the inner model.
+        if not self.config_apply_lbcs or not self.bdy_series:
+            return {key: xbar[key].copy() for key in PROG_KEYS}
         return {
             "rho": xbar["rho"] * self.cell_keep_d[None, :],
             "rho_theta": xbar["rho_theta"] * self.cell_keep_d[None, :],

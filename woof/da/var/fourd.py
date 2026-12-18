@@ -353,6 +353,66 @@ def _host64(v):
     return np.asarray(v, dtype=np.float64)
 
 
+def device_obs_default() -> bool:
+    """Whether :class:`FourDObsTerm` runs the slots' conventional ``H'`` and ``H'^T`` on the device.
+
+    Yes on a CUDA device or on Metal (the device term gives the host term's
+    words); no on the host backend, without a device, or with
+    ``WOOF_VAR4D_OBS=host``."""
+    import os
+
+    if os.environ.get("WOOF_VAR4D_OBS", "").strip().lower() == "host":
+        return False
+    from woof import backend
+
+    try:
+        name = backend.requested()
+    except backend.BackendUnavailable:
+        return False
+    if name == "mlx":   # an explicit WOOF_BACKEND=mlx without MLX keeps the host term
+        import importlib.util
+
+        return importlib.util.find_spec("mlx") is not None
+    if name != "cuda":
+        return False
+    try:
+        import cupy as cp
+
+        return cp.cuda.runtime.getDeviceCount() > 0
+    except Exception:   # no driver, no CuPy, no device: the host term
+        return False
+
+
+class _DeviceSlot:
+    """A slot's :class:`~woof.da.var.obsop_wrfda.FlatObsTerm` with its ``tl``/``ad`` on the device
+    (:class:`~woof.da.var.obsop_device.DeviceObsTerm`, the oracle tier: binary64, the host term's
+    words); host binary64 in and out, as the flat term."""
+
+    _KEYS = ("u", "v", "t", "q", "psfc", "p", "rho")
+
+    def __init__(self, flat):
+        from .obsop_device import DeviceObsTerm
+
+        self.flat = flat
+        self.dev = DeviceObsTerm(flat, "oracle")
+        self.d, self.err, self.mask, self.size = flat.d, flat.err, flat.mask, flat.size
+
+    def jo_split(self):
+        return self.flat.jo_split()
+
+    def tl(self, x):
+        import cupy as cp
+
+        xd = {k: cp.asarray(np.ascontiguousarray(_host64(x[k]))) for k in self._KEYS if k in x}
+        return _host64(self.dev.tl(xd))
+
+    def ad(self, y):
+        import cupy as cp
+
+        g = self.dev.ad(cp.asarray(np.ascontiguousarray(_host64(y))))
+        return {k: _host64(v) for k, v in g.items()}
+
+
 def slot_jo_groups(terms: Sequence, offsets) -> list:
     """``da_jo_and_grady``'s groups over per-slot flat terms laid end to end
     (slot ``n``'s ``y`` at ``offsets[n]``): per type, each variable's indices
@@ -407,12 +467,18 @@ class FourDObsTerm:
     :class:`~woof.da.var.cost.ReferenceU`); the term then has a control block
     of ``u.cv_size`` (``Jl``'s, module docstring), read from ``x["var4d_lbc"]``
     and returned under that key by :meth:`ad`.
+
+    ``device_obs`` (default :func:`device_obs_default`: a CUDA device or
+    Metal) runs each slot's conventional ``H'`` and ``H'^T`` on the device
+    (:class:`~woof.da.var.obsop_device.DeviceObsTerm` in binary64, the host
+    stencil's words); ``False`` keeps them on the host.
     """
 
 
     def __init__(self, iv, slots: Sequence, start: tuple, *, model: TLModel | None = None, press: str = "wrfda",
                  ph: str = "zero", libm: str = "correctly-rounded", lightning=None,
-                 lbc_end: tuple | None = None, jcdfi=None, jc_coef=None, radiance=None):
+                 lbc_end: tuple | None = None, jcdfi=None, jc_coef=None, radiance=None,
+                 device_obs: bool | None = None):
         from . import fgat as fm
         from .obsop_wrfda import FlatObsTerm
 
@@ -434,6 +500,10 @@ class FourDObsTerm:
         kte = xb0["t"].shape[2]
         self.terms = [FlatObsTerm(fm.concat([fm.slot(iv, n)], kte=kte), self.slots[n][0], libm=libm)
                       for n in range(self.nslots)]
+        if device_obs is None:
+            device_obs = device_obs_default()
+        if device_obs:   # the host stencil's serial scatter as the device's ordered gather: the same words
+            self.terms = [_DeviceSlot(t) if t.term.xtoxa is None else t for t in self.terms]
         if lightning is not None:   # WRFDA's lightning (obNN.lightning): each slot's H' about its own xb, xa%w live
             from .lightning_wrfda import LightningTerm
 

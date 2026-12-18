@@ -29,6 +29,7 @@ kernel of each physics family; :func:`load` and :func:`check` reach the rest.
 from __future__ import annotations
 
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -176,9 +177,39 @@ def _with_device_callees(code: str, body: str) -> str:
     return "\n".join(out)
 
 
-def launch_shape(dk: DerivativeKernels, kernel: str):
+_FLAT_INDEX = re.compile(r"\b(\w+)\s*=\s*(?:blockDim\.x\s*\*\s*blockIdx\.x|blockIdx\.x\s*\*\s*blockDim\.x)"
+                         r"\s*\+\s*threadIdx\.x\s*;")
+
+
+def _flat_extent(body: str, scalars: dict | None) -> int:
+    """How many threads cover the flat index space of ``body``: the bound of its ``if (i >= EXPR) return;`` /
+    ``if (i < EXPR) {`` guard on ``i = blockDim.x * blockIdx.x + threadIdx.x``, evaluated at the synthetic integer
+    scalars (so rrtmgp_append_profile's ``ncol * (nlay + 1)`` is 136, not the 32 a fixed launch covers).  0 when
+    the body has no such guard or its bound is not a pure scalar expression."""
+    best = 0
+    env = {n: int(v) for n, v in (scalars or {}).items() if isinstance(v, (int, np.integer))}
+    for d in re.finditer(r"\b(?:const\s+)?(?:int|unsigned|size_t)\s+(\w+)\s*=\s*([\w\s\*\+\-\(\)]+?);", body):
+        try:    # a local such as ``const int nlay = model_nlay + upper_nlay;``, in source order
+            env[d.group(1)] = int(eval(d.group(2), {"__builtins__": {}}, dict(env)))  # noqa: S307
+        except Exception:
+            pass
+    for m in _FLAT_INDEX.finditer(body):
+        v = re.escape(m.group(1))
+        for g in re.finditer(rf"\bif\s*\(\s*{v}\s*(?:>=|<)\s*([\w\s\*\+\-\(\)]+?)\)\s*(?:return|\{{)", body):
+            expr = g.group(1).strip()
+            if expr.count("(") != expr.count(")") or not set(re.findall(r"[A-Za-z_]\w*", expr)) <= set(env):
+                continue
+            try:
+                best = max(best, int(eval(expr, {"__builtins__": {}}, dict(env))))  # noqa: S307
+            except Exception:
+                continue
+    return min(best, N_ELEM)   # the synthetic arrays hold N_ELEM words: a thread past them would index out of bounds
+
+
+def launch_shape(dk: DerivativeKernels, kernel: str, scalars: dict | None = None):
     """A launch with no two threads on the same indices: only the dimensions the
-    kernel's own body reads are larger than one."""
+    kernel's own body reads are larger than one.  Given the synthetic ``scalars``, the x extent also grows to cover
+    the kernel's whole flat index space (a guard ``index >= ncol * (nlay + 1)``), so no index is left unlaunched."""
     code = (dk.generated_dir / f"{dk.stem}_ad.cu").read_text(encoding="utf-8")
     i = code.find(f"void {kernel}_ad(")
     body = code[i:]
@@ -186,8 +217,12 @@ def launch_shape(dk: DerivativeKernels, kernel: str):
     body = body[:j] if j > 0 else body
     body = _with_device_callees(code, body)
     uses = lambda s: s in body  # noqa: E731
-    return ((2 if uses("blockIdx.x") else 1, 8 if uses("blockIdx.y") else 1, 4 if uses("blockIdx.z") else 1),
-            (16 if uses("threadIdx.x") else 1, 4 if uses("threadIdx.y") else 1, 2 if uses("threadIdx.z") else 1))
+    grid = (2 if uses("blockIdx.x") else 1, 8 if uses("blockIdx.y") else 1, 4 if uses("blockIdx.z") else 1)
+    block = (16 if uses("threadIdx.x") else 1, 4 if uses("threadIdx.y") else 1, 2 if uses("threadIdx.z") else 1)
+    need = _flat_extent(body, scalars) if grid[0] > 1 and block[0] > 1 else 0
+    if need > grid[0] * block[0]:
+        grid = (-(-need // block[0]), grid[1], grid[2])
+    return grid, block
 
 
 def _dot(a: dict, b: dict) -> float:
@@ -225,11 +260,15 @@ def check(module: str, kernel: str, *, seed: int = 7, values=None, scalars=None,
                                       generated_dir=generated_dir) for p in ("float64", "float32"))
     if values is None:
         values, scalars = synthetic_inputs(d64, kernel, seed)
-        grid, block = launch_shape(d64, kernel)
+        grid, block = launch_shape(d64, kernel, scalars)
         recs = (_entry(module, kernel) or {}).get("checks", {})
-        rec_checks = recs.get("synthetic") or _launch_record(recs)
-        if rec_checks.get("grid") and rec_checks.get("block"):
-            grid, block = tuple(rec_checks["grid"]), tuple(rec_checks["block"])   # the launch the record used
+        rec_checks = {}
+        for cand in (recs.get("synthetic"), _launch_record(recs)):
+            rg, rb = (cand or {}).get("grid"), (cand or {}).get("block")
+            if rg and rb and rg[0] * rb[0] >= grid[0] * block[0]:
+                # the launch a record used, unless it leaves indices unlaunched: then the next record, else the full one
+                rec_checks, grid, block = cand, tuple(rg), tuple(rb)
+                break
         peak = rec_checks.get("tape_peak_nodes") or 0
         while max_nodes < 2 * peak:
             max_nodes *= 2

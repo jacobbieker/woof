@@ -439,6 +439,8 @@ runtime = types.SimpleNamespace(
     memcpyPeerAsync=lambda dst, dst_dev, src, src_dev, size, stream=0: _memcpy(dst, src, size, 3),
     is_hip=False,
     CUDARuntimeError=RuntimeError,
+    # cudaStreamCaptureMode: Stream.begin_capture records under any mode, as the Metal facade's does
+    streamCaptureModeGlobal=0, streamCaptureModeThreadLocal=1, streamCaptureModeRelaxed=2,
 )
 
 

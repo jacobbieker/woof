@@ -1878,7 +1878,50 @@ B = ens.RdaEnsembleB(ens.unit_xyz(geom["latCell"], geom["lonCell"]), members)
 res = HexThreeDVar(geom, background, B, spaces).run((10, 10))
 ```
 
-The CLI door (`woof hex var`) does not take an ensemble yet.
+The CLI door takes it too (H7 door, below).
+
+#### The CLI door: ensemble, 4DEnVar and hybrid (H7 door, opt-in)
+
+`woof hex var` reads MPAS-JEDI's ensemble and hybrid shapes. Without these
+keys nothing changes. 3DEnVar is `cost type: 3dvar` (the default) with an
+ensemble or hybrid covariance, as in MPAS-JEDI; 4DEnVar is `cost type: 4denvar`.
+
+```yaml
+cost type: 4denvar            # 3D runs leave it out
+subwindow: PT3H               # seconds or ISO duration (not tstep); slots at begin + k * subwindow
+slot backgrounds: [mpasout.21.nc, mpasout.00.nc, mpasout.03.nc]   # one per slot, no `background` key
+covariance:
+  kind: hybrid                # ensemble | rda ensemble | hybrid | rda hybrid
+  components:                 # OOPS HybridCovariance, weight: {value: w}
+  - covariance: {kind: nicas, nicas: bump/bumpcov.nc, stddev: bump/stddev.nc}   # a 3D static B
+    weight: {value: 0.5}      #   is duplicated in time for 4DEnVar (TimeDuplicatedB)
+  - covariance:
+      kind: ensemble          # OOPS EnsembleCovariance
+      members:                # >= 2; a date template is expanded at the window midpoint (3D)
+      - {filename: ens/mem01/EnsForCov.$Y-$M-$D_$h.$m.$s.nc}   # or at each slot time (4D);
+      - {filename: ens/mem02/EnsForCov.$Y-$M-$D_$h.$m.$s.nc}   # filename: [a.nc, b.nc, c.nc] is one per slot
+      localization: {kind: nicas, nicas: bump/bumploc.nc}      # optional; BUMP NICAS, bump opt-in
+    weight: {value: 0.5}
+```
+
+- `kind: ensemble` is `EnsembleB` (`inflation value` optional);
+  `kind: rda ensemble` is `RdaEnsembleB` (`options: {n_loc_nodes, L_h_km, L_v_levels, device, dtype}`).
+- `kind: hybrid` is `HybridB`; any covariance kind is a component.
+  `kind: rda hybrid` is the production form, `rda_hybrid_b(static, ensemble, beta_ens)`:
+  `static:` an rda block, `ensemble:` an rda ensemble block, `beta_ens` (default 0.5).
+- 4DEnVar writes `increment.loop<k>.slot<t>.nc` and `analysis.slot<t>.nc` per slot;
+  `analysis.nc` is the midpoint slot's (the first when the midpoint is no slot) and is what
+  `--bundle` takes. The receipt gains `cost_type`, `tstep_s` (the sub-window) and `covariance`.
+- Refused: an ensemble with FGAT, a 3D covariance under `cost type: 4denvar`, `tstep` with
+  4denvar (or `subwindow` without it), a `background` key with 4denvar, a wrong number of
+  slot files or per-slot member files, fewer than 2 members, `weight: {increment: ...}`
+  (field weights are not ported), a hybrid inside a hybrid, and stray keys.
+- The bundle's `notes` key now carries the cost type's name (it was `3dvar` for FGAT runs too).
+
+Gate: the CLI is the Python API word for word (every J, Jo, Jb, increment and
+analysis bit) on the four H7 oracle lanes, and MPAS-JEDI's costs to 1e-10
+(`tests/test_hex_var_h7door.py`; needs `WOOF_MPASJEDI_H7_DATA` and the bump opt-in),
+and on the synthetic mesh for every kind that runs without them.
 
 Gates (x1.2562, MPAS-JEDI's `3denvar_bumploc` ctest: 5 members, BUMP NICAS
 localisation, UFO filters, 2 x 10 DRPCG; `tools/mpasjedi_oracle/dump_h7.sh`,

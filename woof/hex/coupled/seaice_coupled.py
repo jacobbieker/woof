@@ -65,7 +65,9 @@ import numpy as np
 SW_SPLIT = (("Faxa_swvdr", 0.28), ("Faxa_swndr", 0.31), ("Faxa_swvdf", 0.24), ("Faxa_swndf", 0.17))
 #: xao's open-water albedos (all four set to the one open-water albedo)
 XAO_ALBEDOS = ("So_avsdr", "So_anidr", "So_avsdf", "So_anidf")
-#: MPAS's fractional sea-ice threshold (config_frac_seaice: xice below it is open water)
+#: MPAS's fractional sea-ice threshold (config_frac_seaice: xice below it is open water); the coupled sea ice
+#: requires config_frac_seaice, so this is ``seaice_v842.options_from_MPAS(dt, config_frac_seaice=True).xice_threshold``
+#: (the slot reads the options' own; a test holds the two equal)
 XICE_THRESHOLD = 0.02
 #: the extra step sums this mode accumulates, in this order, after :data:`.hex_atmosphere.EXPORT_ORDER`
 ICE_EXPORT_ORDER = ("Sa_z", "Sa_ptem", "Sa_shum", "Sa_tbot_level", "Faxa_swdn")
@@ -385,7 +387,8 @@ def new_ice_to_atmosphere(n_atmosphere: int) -> dict:
     return acc
 
 
-def _ice_fluxes(work: dict, surface: dict, dt: float, books: dict | None) -> None:
+def _ice_fluxes(work: dict, surface: dict, dt: float, books: dict | None,
+                threshold: float = XICE_THRESHOLD) -> None:
     """Step B in the slot, after the Noah sea ice and before ``seaice_to_MPAS``: the ice's fluxes, skin temperature
     and emissivity as the ice part's where MPAS blends the cell as iced (``seaice_to_MPAS``'s test) and the ice
     holds ice; with ``books``, what the ice part now carries (read back from the arrays the blend reads, times
@@ -395,7 +398,7 @@ def _ice_fluxes(work: dict, surface: dict, dt: float, books: dict | None) -> Non
     if "has_ice" not in surface:
         raise ValueError("the coupled sea ice's surface carries no fluxes for the atmosphere (ice_surface)")
     x = work["xice"]
-    iced = (x >= np.float32(XICE_THRESHOLD)) & (x <= np.float32(1.0))
+    iced = (x >= np.float32(threshold)) & (x <= np.float32(1.0))
     on = iced & surface["has_ice"]
     for key, _, _ in ICE_FLUXES:
         work[key][...] = cp.where(on, surface[key], work[key])
@@ -446,7 +449,7 @@ def launch_seaice_slot(call, surface: dict, books: dict | None = None):
             _launch_on(work, cells, coupled, s.launch_seaice_noah)
         if int(rest.size):
             _launch_on(work, rest, options, s.launch_seaice_noah)
-    _ice_fluxes(work, surface, call.dt, books)
+    _ice_fluxes(work, surface, call.dt, books, threshold=options.xice_threshold)
     state = p.get("seaice_module_state")
     if state is not None:
         # MPAS module_sf_noah_seaice.F:208-209: the last column the Noah sea ice ran, in the run's cell order
