@@ -108,7 +108,8 @@ def test_fold_is_the_wrf_launcher_on_the_same_columns(option):
         if module.due(step):
             due.append(step)
         module.update(step, driver, refl=refl)
-    assert due == [1, 4, 7] and module.activations == 3
+    # WRF's inclusive window: 60 s ends step 3 ([40, 60]), 120 s ends step 6
+    assert due == [1, 3, 6] and module.activations == 3
     once = _reference(cp, host, option, dt, 60.0)
     arrays = module.history_arrays()
     assert set(arrays) == set(config.names)
