@@ -1629,6 +1629,101 @@ IAU made 3 active calls and admitted the whole increment. On the Metal
 translation, `iau_v842` records that no NVRTC ran instead of refusing the
 compile; CUDA is unchanged.
 
+### Hex 3D-Var cycling: `woof hex var-cycle` (H5b)
+
+`woof hex var-cycle CONFIG --out DIR --route restart|iau --init INIT --start-time T0
+--cycles N --cycle-hours H --mesh M --grid G --static S` cycles `woof hex var` with the
+hex forecast (`woof.hex.var.cycle`). Each cycle is a forecast leg, then the 3D-Var
+on the leg's JEDI background (`mpasout`) at the cycle time, then the bundle the next
+leg starts from. Every step is its own process (`python -m woof hex forecast|var`),
+so a leg's device memory is released before the next step.
+
+- `--route restart`: MPAS's DA cycling. The legs are one run continued from its own
+  checkpoints: `--restart-from fcNN/checkpoint.fHHH.pkl --analysis anNN` with the first
+  leg's `--init` and `--start-time`, `--hours` growing by a cycle. The bundle is
+  `mpasout`-form; the analysis replaces the dycore state and the physics carries on
+  from the checkpoint. In correct mode an unchanged column keeps the forecast's words.
+- `--route iau --iau-window S`: every leg is a cold start. The background at the cycle
+  time goes into init form (`init_form_background`, from the leg's history frame and
+  its own init), the bundle carries `increment.nc`, and the next leg starts from
+  `--analysis` with IAU on. Fields the history frame does not publish (TKE, SST, sea
+  ice) keep the leg's init values, and the physics starts cold at each cycle; the
+  receipt lists what was not carried.
+- The configuration is a template. Per cycle the driver writes `varNN.yaml`: `background`
+  is the leg's `mpasout` at the cycle time, `window` is centred on it (`--window-hours`,
+  default one cycle), relative paths become absolute, and each observation `file` goes
+  through `strftime` of the cycle time (`obs_%Y%m%d%H.nc4`).
+- `--first-leg-hours` lengthens the first leg (a cycle that starts from an older
+  analysis); `--forecast-args='...'` (with `=`) adds flags to every leg (`--jedi-background` is
+  always on; the flags the driver sets per leg are refused there); `--mode` is the
+  3D-Var's.
+- `DIR/var-cycle.json` records each step's command, return code, time and outputs, and
+  each analysis's final J and observation count. `--resume` reruns only the steps it
+  does not record as done; `--prune` deletes each finished cycle's checkpoints, bundle,
+  door work and init-form background (histories, `mpasout` files and var receipts stay).
+
+Gates (x1.40962 global mesh, 2022-09-24 00 UTC, Metal, zero observations, B = 4I, two
+1-hour cycles):
+
+- restart route: the cycled run's 03:00 history (138 variables), `mpasout` (80) and diag
+  (109) equal the uninterrupted 3-hour free forecast's word for word;
+- IAU route: the second leg's 02:00 history, `mpasout` and diag equal a cold forecast
+  started from the same init-form background word for word (a zero increment adds nothing).
+
+### Hex OSSE harness: `woof hex var-osse` (H5c)
+
+`woof hex var-osse` makes and scores observing-system simulation experiments for
+`woof hex var-cycle`. Every observation is synthetic and seeded. Locations are drawn
+uniformly on the sphere; no station list or site is read.
+
+```
+woof hex var-osse obs --start-time T0 --cycles N --cycle-hours H [--first-leg-hours F] \
+    --geometry MESH --nature NATURE_RUN --out OBS --seed S --sondes 150 --aircraft 1500 --surface 800
+woof hex var-osse score --geometry MESH --obs OBS --run cycled=CYCLE_OUT --run free=FREE_RUN --out score.json
+```
+
+- `obs` reads the nature run's `mpasout` (a hex forecast run with `--jedi-background`) at
+  each analysis time of the cycle (`T0 + F + k H`, as `var-cycle` places them). It sees
+  that state through the 3D-Var's own UFO operators (`HexObsTerm`) and adds Gaussian
+  noise: T 1 K, winds 2 m/s, q 1e-3 kg/kg (not clipped at zero) and station pressure
+  100 Pa.
+  - Sondes report the 11 mandatory levels from 1000 to 100 hPa.
+  - Aircraft report T and winds at a uniform pressure in 200-850 hPa.
+  - Surface stations sit at the model's surface height (`SfcCorrected`, UKMO), so their
+    H(x) is the surface pressure.
+- The draws depend only on the seed, the valid time and the kind
+  (`numpy.random.default_rng([seed, time, kind])`).
+- It writes one IODA file per kind and time (`{kind}_%Y%m%d%H%M.nc4`), `osse-obs.json`
+  (the request and per-file counts) and `observations.yaml`. That file is the
+  `observations` block for a `var-cycle` template; `var-cycle` strftimes each `file` per
+  cycle.
+- `score` reports, at each cycle time and for each run, the departures (count, mean and
+  RMS per kind and variable) and the RMS error against the nature run for theta, qv,
+  zonal and meridional wind, and surface pressure.
+  - A `var-cycle` folder is scored about both its background (O-B) and its analysis (O-A).
+  - A free forecast folder is scored about its `mpasout` at that time.
+  - The cycle times, the nature run and the mode come from `osse-obs.json`.
+- The door refuses an empty request, negative counts or seed, a non-empty `--out`, a
+  `%` in `--out`, a missing nature state at any cycle time (before writing anything),
+  and an unnamed `--run`.
+
+Gate (identical twin, x1.40962 global mesh, Metal, 2022-09-24 00 UTC; 3 cycles of 1 hour on
+the restart route). The nature run is a free forecast. The control and the cycled runs
+start from the same init with theta + 1.5 K cos(2 lon) cos(lat). Each cycle has 150
+sondes, 1500 aircraft and 800 surface reports, and assimilates T only.
+
+| 03 UTC | O-B sonde T (K) | O-B aircraft T (K) | theta error vs nature (K) |
+|---|---|---|---|
+| control (no DA) | 1.16 | 1.16 | 0.716 |
+| cycled, B = 4 I (no correlation) | 1.16 | 1.16 | 0.715 |
+| cycled, smooth B (about 400 km, gate-only) | 1.13 | 1.12 | 0.688 |
+| nature | 1.00 | 0.98 | 0 |
+
+An uncorrelated B fits the observations where they are (O-A 0.54 K) and leaves the
+next background as it was. A correlated B carries the fit into the next leg: O-B and
+the error against the nature run fall in every cycle. The 60 km 5-day cycle with the
+production B (RdaB) is the next H5c step.
+
 ### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
 
 `woof.hex.var.filters` ports the subset of UFO 1.13.0's filters that the
@@ -1705,7 +1800,28 @@ slots = Slots.make("2018-04-14T21:00:00Z", "2018-04-15T03:00:00Z", 2700)
 var = HexFGAT(geom, trajectory, B, spaces, slots=slots, kind="3dfgat", mode="exact")
 ```
 
-3D-Var is unchanged; the CLI door (`woof hex var`) does not take FGAT yet.
+3D-Var is unchanged. The CLI door takes it too (H6b, opt-in; without `cost type`
+nothing changes):
+
+```yaml
+cost type: 3dfgat            # or 4dfgat; default 3dvar
+tstep: 2700                  # slot spacing, seconds or PT45M
+slot backgrounds: [bg.t0.nc, ..., bg.t8.nc]   # one file per slot, window start to end inclusive
+covariance: {kind: mpas static, var scaling: {air_temperature: 0.25}}   # MPASstatic (or any other kind)
+```
+
+`background` defaults to the anchor slot (3dfgat: the window midpoint, so the
+analysis is valid there; 4dfgat: the window start). The door has no model: 4dfgat
+re-linearises about each slot background plus the increments through `add_incr`
+after the first loop (the first loop is MPAS-JEDI's; its later loops rerun MPAS).
+The receipt gains `cost_type` and `tstep_s`. Refused: `tstep` that does not divide
+the window, a 3dfgat midpoint that is not a slot, a wrong number of slot files, FGAT
+keys without a `cost type`. Gates: a constant trajectory gives the 3D-Var run through
+the CLI (3dfgat's J to 1e-12, analysis to 1e-6; 4dfgat's first loop); and on the
+ctests' observations, UFO filters and MPASstatic B the CLI is the Python API word
+for word (`tests/test_hex_var_h6b.py`). The ctest arithmetic parity stays with the
+dumped trajectories above: the oracle's `State::write` files differ from them
+(Radiosonde Jo to 2%, GNSS-RO and surface more), so they gate the wiring only.
 
 Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
 `tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;
@@ -1762,7 +1878,50 @@ B = ens.RdaEnsembleB(ens.unit_xyz(geom["latCell"], geom["lonCell"]), members)
 res = HexThreeDVar(geom, background, B, spaces).run((10, 10))
 ```
 
-The CLI door (`woof hex var`) does not take an ensemble yet.
+The CLI door takes it too (H7 door, below).
+
+#### The CLI door: ensemble, 4DEnVar and hybrid (H7 door, opt-in)
+
+`woof hex var` reads MPAS-JEDI's ensemble and hybrid shapes. Without these
+keys nothing changes. 3DEnVar is `cost type: 3dvar` (the default) with an
+ensemble or hybrid covariance, as in MPAS-JEDI; 4DEnVar is `cost type: 4denvar`.
+
+```yaml
+cost type: 4denvar            # 3D runs leave it out
+subwindow: PT3H               # seconds or ISO duration (not tstep); slots at begin + k * subwindow
+slot backgrounds: [mpasout.21.nc, mpasout.00.nc, mpasout.03.nc]   # one per slot, no `background` key
+covariance:
+  kind: hybrid                # ensemble | rda ensemble | hybrid | rda hybrid
+  components:                 # OOPS HybridCovariance, weight: {value: w}
+  - covariance: {kind: nicas, nicas: bump/bumpcov.nc, stddev: bump/stddev.nc}   # a 3D static B
+    weight: {value: 0.5}      #   is duplicated in time for 4DEnVar (TimeDuplicatedB)
+  - covariance:
+      kind: ensemble          # OOPS EnsembleCovariance
+      members:                # >= 2; a date template is expanded at the window midpoint (3D)
+      - {filename: ens/mem01/EnsForCov.$Y-$M-$D_$h.$m.$s.nc}   # or at each slot time (4D);
+      - {filename: ens/mem02/EnsForCov.$Y-$M-$D_$h.$m.$s.nc}   # filename: [a.nc, b.nc, c.nc] is one per slot
+      localization: {kind: nicas, nicas: bump/bumploc.nc}      # optional; BUMP NICAS, bump opt-in
+    weight: {value: 0.5}
+```
+
+- `kind: ensemble` is `EnsembleB` (`inflation value` optional);
+  `kind: rda ensemble` is `RdaEnsembleB` (`options: {n_loc_nodes, L_h_km, L_v_levels, device, dtype}`).
+- `kind: hybrid` is `HybridB`; any covariance kind is a component.
+  `kind: rda hybrid` is the production form, `rda_hybrid_b(static, ensemble, beta_ens)`:
+  `static:` an rda block, `ensemble:` an rda ensemble block, `beta_ens` (default 0.5).
+- 4DEnVar writes `increment.loop<k>.slot<t>.nc` and `analysis.slot<t>.nc` per slot;
+  `analysis.nc` is the midpoint slot's (the first when the midpoint is no slot) and is what
+  `--bundle` takes. The receipt gains `cost_type`, `tstep_s` (the sub-window) and `covariance`.
+- Refused: an ensemble with FGAT, a 3D covariance under `cost type: 4denvar`, `tstep` with
+  4denvar (or `subwindow` without it), a `background` key with 4denvar, a wrong number of
+  slot files or per-slot member files, fewer than 2 members, `weight: {increment: ...}`
+  (field weights are not ported), a hybrid inside a hybrid, and stray keys.
+- The bundle's `notes` key now carries the cost type's name (it was `3dvar` for FGAT runs too).
+
+Gate: the CLI is the Python API word for word (every J, Jo, Jb, increment and
+analysis bit) on the four H7 oracle lanes, and MPAS-JEDI's costs to 1e-10
+(`tests/test_hex_var_h7door.py`; needs `WOOF_MPASJEDI_H7_DATA` and the bump opt-in),
+and on the synthetic mesh for every kind that runs without them.
 
 Gates (x1.2562, MPAS-JEDI's `3denvar_bumploc` ctest: 5 members, BUMP NICAS
 localisation, UFO filters, 2 x 10 DRPCG; `tools/mpasjedi_oracle/dump_h7.sh`,
@@ -1880,7 +2039,7 @@ same files and test module). Exact mode, Mac host and pb:
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.
-- Hex meshes: UFO filters beyond H2c's subset, bias correction, radiances, FGAT in `woof hex var`,
+- Hex meshes: UFO filters beyond H2c's subset, bias correction, radiances,
   4D-Var with a linear model, and the hybrid
   (plan items H4 onwards); BUMP files written for several MPI tasks, NICAS's
   multivariate strategies, and vertical-balance interpolations other than BUMP's

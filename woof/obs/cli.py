@@ -1007,6 +1007,9 @@ def register_cli(subparsers) -> None:
     # Snow depth/SWE, precipitation-type and sea-ice verification (opt-in; scores, no forecast change).
     from woof.obs.snow_ice_verif import register_cli as register_snowice
     register_snowice(obs_sub)
+    # Snow-depth OI on a model file (opt-in; a cycled run's surface step, woof/ingest/snow_depth_da.py).
+    from woof.ingest.snow_depth_da import register_cli as register_snowda
+    register_snowda(obs_sub)
 
 
 __all__ = ["register_cli"]

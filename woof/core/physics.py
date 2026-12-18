@@ -8458,6 +8458,14 @@ class PhysicsDriver:
                 from woof.ocean.seaice import capture_precipitation, step as seaice_step
                 capture_precipitation(self, atmosphere)
                 getattr(self, land_method)(atmosphere, cfg, itimestep)
+                if getattr(cfg, "blowing_snow", "off") != "off":
+                    # Opt-in blowing-snow sublimation (Dery-Yau, not WRF):
+                    # off the top snow layer, into qfx/hfx/lh before the
+                    # PBL reads them (woof.core.blowing_snow).
+                    from woof.core.blowing_snow import step as blowing_snow_step
+                    blowing_snow_step(
+                        self.fields, dt=float(self.bldt_seconds),
+                        xice_threshold=float(self.noahmp_params.xice_threshold))
                 seaice_step(self, atmosphere, cfg)
                 if self.tc_surface is not None:
                     self.tc_surface.spray(atmosphere, self.fields)

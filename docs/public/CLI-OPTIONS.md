@@ -2849,6 +2849,21 @@ Takes no options of its own.
 | `--out` | output folder for the JSON receipt, the case and campaign tables and the native sheets |
 | `--timeout` | seconds allowed for each existing observation door |
 
+## `woof obs snowda`
+
+Takes no options of its own.
+
+## `woof obs snowda apply`
+
+| argument | what it does |
+|---|---|
+| `file` | the NetCDF file the next cycle starts from |
+
+| option | what it does |
+|---|---|
+| `--out` | write the JSON receipt here (default stdout) |
+| `--valid` | valid time, ISO 8601 UTC (default: the file's own) |
+
 ## `woof obs snowice`
 
 Takes no options of its own.
@@ -2962,7 +2977,7 @@ Takes no options of its own.
 | `--init` | analysis time, ISO 8601 UTC |
 | `--out` | directory for <stream>.parquet and wis2-e2s.json |
 | `--snapshot` | read this Icechunk snapshot id instead of main's head |
-| `--streams` | comma list of prepbufr, gpsro, satwnd, surface (default: HealDA v2's three) |
+| `--streams` | comma list of prepbufr, gpsro, satwnd, surface, amsua, iasi, cris, amsua_tb, atms_tb, mhs_tb, mws, mwhs2, mwts2, seviri_asr, fci_asr, ami_csr (default: HealDA v2's: prepbufr, gpsro, satwnd, amsua, iasi, cris; amsua_tb, atms_tb, mhs_tb, mws, mwhs2, mwts2, seviri_asr, fci_asr, ami_csr are for fine-tuning and no unmodified model reads them) |
 | `--window ('FROM_H', 'TO_H')` | window around --init in hours (default HealDA v2's -45 3) |
 
 ## `woof obs wis2 fetch`
@@ -2978,6 +2993,33 @@ Takes no options of its own.
 | `--start` | window start, ISO 8601 UTC |
 | `--table` | write gpuwm-obs.table.v2 CSV here (for the ensemble filter) |
 | `--thin-km` | keep one AMV per box of this size and 50 hPa layer (highest QI) and one scatterometer wind per box; 0 (the default) keeps them all |
+
+## `woof obs wis2 live`
+
+Takes no options of its own.
+
+## `woof obs wis2 live collect`
+
+| option | what it does |
+|---|---|
+| `--any-cache` | also take other Global Caches' copies (default: only the archive's cache, https://wis2globalcache.s3.amazonaws.com/) |
+| `--broker` | broker host, repeatable, in failover order (default: globalbroker.meteo.fr, globalbroker.inmet.gov.br, gb.wis.cma.cn, wis2globalbroker.nws.noaa.gov) |
+| `--keep-hours` | drop objects older than this (default 51) |
+| `--max-gb` | spool size bound; the oldest objects go first (default 20) |
+| `--minutes` | how long to stay subscribed (default: until interrupted) |
+| `--spool` | spool directory (objects, index.jsonl, receipt.json) |
+| `--topic` | topic filter, repeatable (default: cache/a/wis2/#) |
+| `--workers` | download threads (default 8) |
+
+## `woof obs wis2 live e2s`
+
+| option | what it does |
+|---|---|
+| `--init` | analysis time, ISO 8601 UTC |
+| `--out` | directory for <stream>.parquet and wis2-e2s.json |
+| `--spool` | a spool `collect` wrote |
+| `--streams` | comma list of prepbufr, gpsro, satwnd, surface, amsua, iasi, cris, amsua_tb, atms_tb, mhs_tb, mws, mwhs2, mwts2, seviri_asr, fci_asr, ami_csr (default: HealDA v2's) |
+| `--window ('FROM_H', 'TO_H')` | window around --init in hours (default HealDA v2's -45 3) |
 
 ## `woof obs wis2 radiances`
 

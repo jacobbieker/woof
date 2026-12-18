@@ -10,8 +10,8 @@
 ! reductions): one-rank stand-ins below, each the rank's own words: the
 ! reproducible sum's local Knuth double-double accumulation verbatim (an
 ! allreduce over one rank returns its input), MPI_Allreduce a copy.  The
-! LAPACK routines its 'ras' and 'block_jacobi' preconditioners call stop
-! (plan E4c).
+! LAPACK routines its 'ras' and 'block_jacobi' preconditioners call are
+! Reference LAPACK's own (lapack/, compiled by build.sh).
 
 module mpas_stream_manager
   use mpas_kind_types
@@ -217,35 +217,3 @@ subroutine MPI_Allreduce(sendbuf, recvbuf, count, datatype, op, comm, ierr)
   recvbuf(:) = sendbuf(:)
   ierr = 0
 end subroutine MPI_Allreduce
-
-! The packed-storage LAPACK and BLAS the split-implicit 'ras' and
-! 'block_jacobi' preconditioners call (USE_LAPACK; plan E4c): not driven here
-subroutine DPPTRF(uplo, n, ap, info)
-  implicit none
-  character, intent(in) :: uplo
-  integer, intent(in) :: n
-  real(kind=8), intent(inout) :: ap(*)
-  integer, intent(out) :: info
-  print *, 'oracle stub: DPPTRF (the ras/block_jacobi preconditioner is plan E4c)'
-  stop 8
-end subroutine DPPTRF
-
-subroutine DPPTRI(uplo, n, ap, info)
-  implicit none
-  character, intent(in) :: uplo
-  integer, intent(in) :: n
-  real(kind=8), intent(inout) :: ap(*)
-  integer, intent(out) :: info
-  print *, 'oracle stub: DPPTRI (the ras/block_jacobi preconditioner is plan E4c)'
-  stop 8
-end subroutine DPPTRI
-
-subroutine DSPMV(uplo, n, alpha, ap, x, incx, beta, y, incy)
-  implicit none
-  character, intent(in) :: uplo
-  integer, intent(in) :: n, incx, incy
-  real(kind=8), intent(in) :: alpha, beta, ap(*), x(*)
-  real(kind=8), intent(inout) :: y(*)
-  print *, 'oracle stub: DSPMV (the ras/block_jacobi preconditioner is plan E4c)'
-  stop 8
-end subroutine DSPMV

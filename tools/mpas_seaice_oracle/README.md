@@ -171,6 +171,15 @@ under `config_use_advection`, `seaice_run_advection` (both
 (with `--sphere`, the spherical cases into
 `tests/data/oracles/mpas_seaice_step_remap_sphere`).
 
+## The mesh-init oracle (`run_mesh_init.F90`)
+
+`seaice_init_mesh`, `rescale_mesh`, `coriolis_parameter`, `init_boundary` and the `interior_*` routines are
+cut verbatim out of `mpas_seaice_mesh.F` (`mesh_init_cut_head.F90` is the module head) and built at RKIND 8
+on the ocean oracle's framework stand-ins plus `conservation_standins.F90`'s stream manager (no streams:
+`get_next_stream` is `.false.`). `make_mesh_init_fixture.py` writes `tests/data/oracles/mpas_seaice_mesh_init`
+(cases: `woof.verify.mpas_seaice_mesh_init_oracle`); the port is
+`woof.hex.mpas_seaice.mesh_init_v842`.
+
 ## The column-package oracle (`run_column.F90`, `run_init_thermo.F90`)
 
 `run_column.F90` drives MPAS-Seaice v8.4.2's column package (colpkg) on one

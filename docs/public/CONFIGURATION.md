@@ -2054,7 +2054,60 @@ Each entry gives the before, the after and how to restore the before.
 - **Prepared-start identity.** `WOOF_SNOW_ANALYSIS`, `WOOF_SNOW_COVER`, `WOOF_SEA_ICE_ANALYSIS`,
   `WOOF_SEA_ICE_THICKNESS`, `WOOF_HEX_SNOW_ANALYSIS`, `WOOF_HEX_SNOW_COVER`, `WOOF_HEX_SEA_ICE_ANALYSIS` and
   `WOOF_HEX_NOAHMP_SNOW_TINIT` are part of a prepared cache's identity; a cache prepared under one setting
-  is refused under another.
+  is refused under another. So are `WOOF_SNOW_DA` and `WOOF_HEX_SNOW_DA` (below).
+
+## Snow-depth data assimilation (opt-in, not WRF)
+
+A 2-D optimal interpolation of WIS2 SYNOP snow depth onto the start's snow (`woof/ingest/snow_depth_da.py`;
+Brasnett 1999, with ECMWF's parameters from de Rosnay et al. 2014). It is off by default; when off, the start
+is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
+
+| Where | Switch | Runs |
+|---|---|---|
+| WRF route | `WOOF_SNOW_DA=oi` | in `preprocess_land_surface_soil`, after the IMS cover, SNODAS and sea-ice passes |
+| Hex | `woof hex init --snow-da oi` or `WOOF_HEX_SNOW_DA=oi` | in the init door, after `--snow-cover` and `--snow-analysis` |
+| A cycled run, or a WOOF-RDA surface step | `woof obs snowda apply FILE [--valid T] [--out receipt.json]` | in place on a wrfinput, wrfvar_output, or MPAS init/restart/analysis file |
+
+- **Observations.** SYNOP snow depth is read in place from `bkr/obs/wis2_land.icechunk`: per station, the
+  report nearest the start within +-3 h. SNOTEL is not assimilated; it stays independent for verification.
+- **Background error.** sigma_b is 3 cm and sigma_o is 4 cm. The correlation is SOAR with L = 55 km, times a
+  vertical Gaussian with h = 800 m, times a Gaspari-Cohn taper that is zero at 250 km.
+- **Quality control.** Gross: depth outside [0, 15] m. Station-model elevation: more than 1500 m apart.
+  First guess: more than 5 sqrt(sigma_o^2 + sigma_b^2) + 0.5 max(o, b); the relative term is woof's own, so
+  a real pack where the forcing has none is kept. Outside the domain: farther from a land cell than that
+  cell's spacing (or 10 km). The file step refuses a layered Noah-MP restart (ISNOW/SNEQV); run it on the
+  init.
+- **Solve and result.** An exact sparse dual-form OI on the host, deterministic. Depth is kept at or above
+  0. Snow water keeps the background density, or 200 kg m-3 where the background is under 1 cm deep. On
+  hex, the init's cap and `snowc` rule are applied again.
+- **Receipt.** The land receipt (`snow_da`) or the hex init receipt (`observed_snow.snow_da`) records the
+  window, each QC count, the increments and the parameter digest. If the store cannot be read, or holds no
+  report in the window, the start is left unchanged and the receipt says why.
+- **Limitation.** The store's snow depth runs only as far as its last partition: as of 2026-12-17 it has
+  reports from 2026-10-06 to 2026-11-09. Starts outside that range find no observation.
+
+## Blowing-snow sublimation (opt-in, not WRF)
+
+`blowing_snow = "dery-yau"` (`[run]` or `[[domain]]`; hex: `--physics blowing_snow=dery-yau`) sublimates
+drifting snow off a Noah-MP snowpack after each land-surface call (`woof/core/blowing_snow.py`,
+`woof/core/kernels/blowing_snow.cu`). The default `"off"` runs nothing and changes no word. It is written
+from the papers, not WRF, so no oracle gates it.
+
+- **Rate.** The column sublimation fit of Dery and Yau (2001, BLM 99; the same fit as Dery and Yau 2002,
+  JGR 107 D23 4679): a cubic in U10 and the thermodynamic term of Rogers and Yau (1989), mm/day of water,
+  clamped at zero. At -10 C, RHi 0.7 and U10 15 m/s it gives 2.86 mm/day.
+- **When.** Yes/no, as in Dery and Yau (2002): the column has snow, T2 is below 0 C, RHi is below 1, and
+  U10 exceeds the Li and Pomeroy (1997) threshold (9.43 + 0.18 T + 0.0033 T^2 m/s for dry snow, 9.9 m/s
+  when the top layer holds liquid). Water and sea-ice cells are skipped.
+- **Coupling.** The mass leaves the top snow layer (its ice and thickness, at the layer's ice density),
+  or SNEQV and SNOWH when there are no layers. At least 0.1 kg/m2 is left. It enters the air as a surface
+  vapour flux before the PBL: `qfx` + Qs, `lh` + Ls Qs and `hfx` - Ls Qs. The total is accumulated in
+  `acbssub` (kg/m2).
+- **Refused** with any land surface other than Noah-MP (`sf_surface_physics = 4`), and in exact mode
+  (`physics.mode = "exact"` or `GPUWM_WRF_EXACT=1`). Runs on the GPU (CUDA and Metal) in one launch.
+- **Limitations.** The 2002 paper's saltation normaliser U' has no published value, so the fit is used at
+  its reference threshold (6.975 m/s) without the qbsalt(Ut)/qb0 scaling of the 2001 paper. There is no
+  horizontal transport (PBSM is not carried). `acbssub` is not written to history or restart files.
 
 ## Runtime choices on an existing prepared state
 

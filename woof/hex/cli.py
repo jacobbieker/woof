@@ -545,6 +545,8 @@ _DOORS: tuple[tuple[tuple[str, ...], Callable[[argparse._SubParsersAction], None
     (("ice",), _door(".mpas_ice.cli", "add_ice_parser")),
     (("tangent", "adjoint-test", "sensitivity", "param-grad"), _door(".ad_doors", "add_ad_parsers")),
     (("var",), _door(".var.door", "add_var_parser")),
+    (("var-cycle",), _door(".var.cycle", "add_var_cycle_parser")),
+    (("var-osse",), _door(".var.osse", "add_var_osse_parser")),
 )
 
 

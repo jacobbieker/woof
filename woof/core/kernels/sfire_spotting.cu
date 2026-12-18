@@ -291,6 +291,59 @@ extern "C" __global__ void sfire_spotting_generate(float *coordinates,float *pro
     for(int q=0;q<3*nrel;++q)release[q]=0.0f;
     control[1]=active+count;
 }
+// The parallel insert: sfire_spotting_generate's words, the serial kernel above
+// kept as their reference (tests/test_sfire_spotting_generate_parallel.py).
+// work[0] counts the active particles, work[1] the valid releases and work[2]
+// holds the first refused release (INT_MAX when none): count, check, write,
+// consume and finish run in stream order.
+extern "C" __global__ void sfire_spotting_generate_count(const int *ident,const float *release,int *work,
+ int capacity,int nrel) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x;
+    if(q<capacity && ident[q]>0)atomicAdd(work,1);
+    if(q<nrel && (int)release[q]>0 && (int)release[nrel+q]>0)atomicAdd(work+1,1);
+}
+extern "C" __global__ void sfire_spotting_generate_check(const int *ident,const float *release,int *work,
+ int capacity,int nrel) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x,active=work[0],count=work[1];
+    if(q>=count||active+count>capacity)return;
+    if(ident[active+q]!=0||(int)release[q]==0||(int)release[nrel+q]==0)atomicMin(work+2,q);
+}
+// The serial counter's word after item q: it restarts from 0 once it is within
+// 10 of INT_MAX before an increment, and cannot get there twice in one insert.
+__device__ int sfire_spotting_ident(int start,int q) {
+    long long restart=2147483647LL-10-(long long)start;
+    if(restart<0)restart=0;
+    return q<restart?(int)((long long)start+q+1):(int)(q-restart+1);
+}
+extern "C" __global__ void sfire_spotting_generate_write(float *coordinates,float *prop,int *ident,
+ const float *release,const float *rprop,const int *rlife,const int *rsrc,const int *control,const int *work,
+ int capacity,int nrel,int imported,int source_prefix) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x,active=work[0],count=work[1];
+    if(!count||active+count>capacity||q>=min(work[2],count))return;
+    int p=active+q,id=sfire_spotting_ident(control[0],q);
+    ident[p]=id;
+    ident[capacity+p]=imported?rsrc[q]:source_prefix+id;
+    ident[2*capacity+p]=imported?rlife[q]:0;
+    for(int k=0;k<3;++k)coordinates[k*capacity+p]=release[k*nrel+q];
+    sfire_brand_write(prop,capacity,p,sfire_brand_read(rprop,nrel,q));
+}
+extern "C" __global__ void sfire_spotting_generate_consume(float *release,const int *work,int capacity,int nrel) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x,active=work[0],count=work[1];
+    if(q<3*nrel && count && active+count<=capacity && work[2]>=count)release[q]=0.0f;
+}
+extern "C" __global__ void sfire_spotting_generate_finish(int *control,const int *work,int capacity) {
+    if(blockIdx.x||threadIdx.x)return;
+    int active=work[0],count=work[1],refused=work[2];
+    control[1]=active;
+    if(!count||active+count>capacity)return;
+    if(refused<count) {
+        if(refused>0)control[0]=sfire_spotting_ident(control[0],refused-1);
+        control[2]=1;
+        return;
+    }
+    control[0]=sfire_spotting_ident(control[0],count-1);
+    control[1]=active+count;
+}
 extern "C" __global__ void sfire_spotting_order(const float *a,float *out,int n,int order) {
     if(blockIdx.x||threadIdx.x||!n)return;
     int diff=n-1,best=0;
