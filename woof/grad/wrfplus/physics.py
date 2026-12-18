@@ -348,7 +348,6 @@ def _start_ad(ax, base, s):
     import cupy as cp
     dtype = _dtype([base[n] for n in start_active(s)] + [ax[n] for n in START_HELD])
     T = Tape(cp, dtype, on=True)
-    T.adjoint_only = True       # DUCU's fused route skips its unread base
     d, out = _start_record(T, cp, _start_base(base, s), s)
     ins = T.ad({v: ax[held][key].copy() for held, key, _, v in out})
     for n in start_active(s):

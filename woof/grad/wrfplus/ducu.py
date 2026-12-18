@@ -346,13 +346,8 @@ def _fused_record(T, xp, b, geom: CUGeometry, d=None):
     kern, grid, block = _fused_launch(xp, K, C, dtype)
     prm = _fused_params(geom, dtype)
     nc = np.int32(C)
-    if getattr(T, "adjoint_only", False):
-        # an adjoint's tape (its base tendencies unread): zeros stand in,
-        # the AD kernel recomputes the base it needs
-        rth, rqv = xp.zeros(shape, dtype), xp.zeros(shape, dtype)
-    else:
-        rth, rqv = xp.empty(shape, dtype), xp.empty(shape, dtype)
-        kern("ducu_base")(grid, block, (*base, rth, rqv, nc, *prm))
+    rth, rqv = xp.empty(shape, dtype), xp.empty(shape, dtype)
+    kern("ducu_base")(grid, block, (*base, rth, rqv, nc, *prm))
     out = {"rthcuten": rth, "rqvcuten": rqv}
     if not T.on:
         return d, out, {}
@@ -412,7 +407,6 @@ def cu_ad(adj_state, traj, adj, geom: CUGeometry) -> None:
     names += [("adj", n, adj[n]) for n in CU_ACTIVE]
     dtype = _prepare(geom, names)
     T = Tape(cp, dtype, on=True)
-    T.adjoint_only = True       # the fused route skips the unread base
     d, _, outd = _record(T, cp, _cols(traj, geom), geom)
     c = geom.cols
     cot = {}
