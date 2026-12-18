@@ -1,0 +1,225 @@
+"""Adaptive time step on the MPAS v8.4.2 suite route (woof.hex.mpasphys.adaptive_v842): host-only checks.
+
+The GPU evidence (pinned adaptive == fixed step bitwise, at the row's step and at another step) is in the PR; these
+check the refusals, the deadlines, the welded slots and the per-step rebinding without a card.
+"""
+
+from __future__ import annotations
+
+from fractions import Fraction
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from woof.hex import adaptive_dt
+from woof.hex.mpasphys import adaptive_v842 as av
+from woof.hex.mpasphys.driver_v842 import Alarm
+from woof.hex.mpasphys.framework_init_v842 import step_scalars
+
+
+def _arguments(**values):
+    base = dict(adaptive_timestep="on", dt="row", hosts=None, restart_from=None, checkpoint_hours=None)
+    base.update(values)
+    return SimpleNamespace(**base)
+
+
+def _configs(**values):
+    base = dict(config_radtlw_interval="00:30:00", config_radtsw_interval="00:30:00", config_conv_interval="none",
+                config_pbl_interval="none", config_microp_scheme="mp_thompson", config_do_restart=False,
+                config_IAU_option="off", config_time_integration_order=2)
+    base.update(values)
+    return base
+
+
+def test_off_refuses_nothing():
+    assert av.door_refusal(_arguments(adaptive_timestep="off"), None, library=False) is None
+    assert not av.requested(_arguments(adaptive_timestep="off"))
+
+
+def test_door_admits_the_v842_table_and_refuses_the_rest_by_name(monkeypatch):
+    for key in [k for k in __import__("os").environ if k.startswith("WOOF_HEX_MOVING")]:
+        monkeypatch.delenv(key)
+    monkeypatch.delenv("WOOF_HEX_HOSTS", raising=False)
+    config = SimpleNamespace(table_key="mpasphys_v842")
+    assert av.door_refusal(_arguments(), config, library=False) is None
+    assert "physics table" in av.door_refusal(_arguments(), SimpleNamespace(table_key="mpasphys_rrfs"),
+                                              library=False)
+    assert "native MPAS library" in av.door_refusal(_arguments(), config, library=True)
+    assert "--restart-from" in av.door_refusal(_arguments(restart_from="x"), config, library=False)
+    assert "--checkpoint-hours" in av.door_refusal(_arguments(checkpoint_hours="1"), config, library=False)
+    assert "--hosts" in av.door_refusal(_arguments(hosts="a,b"), config, library=False)
+    # the shared refusals (woof.hex.adaptive_dt.refusal) apply too
+    assert "--dt" in av.door_refusal(_arguments(dt="12"), config, library=False)
+    monkeypatch.setenv("WOOF_HEX_MOVING_TRACK", "1")
+    assert "moving region" in av.door_refusal(_arguments(), config, library=False)
+
+
+def test_runtime_backstop_names_each_refusal():
+    layout = SimpleNamespace(configs=_configs())
+    ok = dict(layout=layout, config=None, library=None, moving=None, execution=None, attachments={"LES": None})
+    assert av.runtime_refusal(**ok) is None
+    assert "native MPAS library" in av.runtime_refusal(**{**ok, "library": "lib.so"})
+    assert "moving region" in av.runtime_refusal(**{**ok, "moving": object()})
+    assert "execution" in av.runtime_refusal(**{**ok, "execution": object()})
+    assert "config_conv_interval" in av.runtime_refusal(
+        **{**ok, "layout": SimpleNamespace(configs=_configs(config_conv_interval="00:10:00"))})
+    assert "config_IAU_option" in av.runtime_refusal(
+        **{**ok, "layout": SimpleNamespace(configs=_configs(config_IAU_option="on"))})
+    assert "config_do_restart" in av.runtime_refusal(
+        **{**ok, "layout": SimpleNamespace(configs=_configs(config_do_restart=True))})
+    assert "LES" in av.runtime_refusal(**{**ok, "attachments": {"LES": object()}})
+    assert av.diagnostics_refusal(SimpleNamespace(accdiag=None, lightning=object())).endswith(
+        "the lightning diagnostics hold the step read at setup")
+
+
+def test_step_scalars_follow_physics_run_init():
+    f = np.float32
+    values = step_scalars(_configs(), f(18))
+    assert values["dt_dyn"] == f(18) and values["n_microp"] == 1 and values["dt_microp"] == f(18)
+    assert values["dt_radtlw"] == f(1800) and values["dt_cu"] == f(18) and values["dt_pbl"] == f(18)
+    assert values["n_cu"] == 1
+    # Thompson sub-steps past 135 s (manager.F: nint(dt/90))
+    values = step_scalars(_configs(), f(180))
+    assert values["n_microp"] == 2 and values["dt_microp"] == f(90)
+    values = step_scalars(_configs(config_microp_scheme="mp_wsm6"), f(180))
+    assert values["n_microp"] == 1 and values["dt_microp"] == f(180)
+
+
+def _manager(dt, *, intervals):
+    dt = Fraction(dt)
+    alarms = {slot: Alarm(Fraction(period), Fraction(0)) for slot, period in intervals.items()}
+    scheme_dt = {slot: Fraction(intervals[slot]) if slot in intervals else dt for slot in av._BASE_SLOTS}
+    for slot in ("oml", "seaice", "gwdo", "ngw"):
+        scheme_dt[slot] = scheme_dt["pbl"]
+    return SimpleNamespace(dt=dt, alarms=alarms, scheme_dt=scheme_dt)
+
+
+def test_welded_slots_are_the_slots_without_an_interval():
+    manager = _manager(18, intervals={"radiation_lw": 1800, "radiation_sw": 1800})
+    assert av.welded_slots(manager) == {"convection", "pbl", "oml", "seaice", "gwdo", "ngw"}
+    manager = _manager(18, intervals={"radiation_lw": 1800, "radiation_sw": 1800, "pbl": 18})
+    # an interval equal to the step is a period, not a weld: it stays on model time
+    assert av.welded_slots(manager) == {"convection"}
+
+
+def test_stream_periods_skip_what_has_no_fixed_interval():
+    streams = [SimpleNamespace(output_interval="00:30:00", input_interval="none"),
+               SimpleNamespace(output_interval="none", input_interval="03:00:00"),
+               SimpleNamespace(output_interval="initial_only", input_interval="initial_only")]
+    assert av.stream_periods(streams) == [Fraction(1800), Fraction(10800)]
+
+
+class _Clock:
+    def __init__(self, dt):
+        self.dt = Fraction(dt)
+        self.current = Fraction(0)
+
+    def advance(self):
+        self.current += self.dt
+
+
+class _Native:
+    abi = {"variables": {name: {"kind": "integer" if name.startswith("n_") else "real"}
+                         for name in ("dt_dyn", "dt_microp", "n_microp", "dt_radtlw", "dt_radtsw", "dt_cu",
+                                      "dt_pbl", "n_cu")}}
+
+    def __init__(self, dt):
+        self.clock_state = _Clock(dt)
+        self.variables = {}
+
+    def put_variable(self, name, value):
+        self.variables[name] = value
+
+
+class _Dycore:
+    def __init__(self, dt):
+        self.config = SimpleNamespace(config_dt=float(dt), config_number_of_sub_steps=2)
+        self.readmitted = []
+        self.cp = SimpleNamespace(asarray=np.asarray, zeros=np.zeros, float32=np.float32, max=np.max,
+                                  abs=np.abs, maximum=np.maximum, stack=np.stack, asnumpy=np.asarray)
+        self.atmosphere = SimpleNamespace(saved=SimpleNamespace(normal_velocity=np.full((3, 4), 5.0)))
+
+    def readmit_adaptive_step(self, config):
+        self.readmitted.append((config.config_dt, config.config_number_of_sub_steps))
+        self.config = config
+
+
+def _run(monkeypatch, *, start="18", lo="12", hi="36", hours=Fraction(1, 6)):
+    monkeypatch.setattr(adaptive_dt.MeshCflProbe, "attach", lambda self, driver: None)
+    import dataclasses
+
+    @dataclasses.dataclass
+    class Config:
+        config_dt: float = 18.0
+        config_number_of_sub_steps: int = 2
+
+        def validate(self):
+            return True
+
+    row = Fraction(18)
+    options = adaptive_dt.resolve_options(
+        SimpleNamespace(adaptive_timestep="on", dt="row", adaptive_starting_dt=start, adaptive_min_dt=lo,
+                        adaptive_max_dt=hi),
+        row_dt=18.0, row_substeps=2, order=2, center_latitude=56.0)
+    dycore = _Dycore(18)
+    dycore.config = Config()
+    native = _Native(18)
+    manager = _manager(18, intervals={"radiation_lw": 600, "radiation_sw": 600})
+    session = SimpleNamespace(driver=SimpleNamespace(manager=manager))
+    mesh = SimpleNamespace(dcEdge=np.full(4, 3000.0))
+    vertical = SimpleNamespace(rdzu=np.full(3, 0.01), fzm=np.full(3, 0.5), fzp=np.full(3, 0.5))
+    layout = SimpleNamespace(configs=_configs(), dimensions={"nCells": 2, "nEdges": 4})
+    streams = [SimpleNamespace(output_interval="00:05:00", input_interval="none")]
+    run = av.SuiteAdaptiveRun(options, dycore=dycore, session=session, native=native, mesh=mesh,
+                              vertical=vertical, layout=layout, streams=streams, end=hours * 3600)
+    run.probe.vertical_max = np.zeros((), dtype=np.float32)
+    return run, dycore, native, manager
+
+
+def test_the_loop_rebinds_every_holder_of_the_step_and_lands_on_every_deadline(monkeypatch):
+    run, dycore, native, manager = _run(monkeypatch)
+    seen = []
+    for step in run.steps():
+        steps = run.bound(step)
+        if step == 0:
+            assert steps == 1
+            continue
+        plan = run.plan
+        dt = Fraction(str(run.dt))
+        assert dt == plan.dt
+        assert dycore.config.config_dt == float(dt)
+        assert native.clock_state.dt == dt and manager.dt == dt
+        for slot in ("convection", "pbl", "oml", "seaice", "gwdo", "ngw"):
+            assert manager.scheme_dt[slot] == dt
+        assert manager.scheme_dt["radiation_lw"] == 600
+        assert native.variables["dt_dyn"] == np.float32(float(dt))
+        assert native.variables["dt_radtlw"] == np.float32(1800)  # configs: 00:30:00
+        assert run.start_seconds(step) == float(plan.start)
+        run.probe.observed = 1
+        run.after_step(step)
+        native.clock_state.advance()
+        seen.append((step, steps, plan.end))
+        assert run.seconds_at(step) == float(plan.end)
+    ends = [end for _, _, end in seen]
+    assert ends[-1] == 600 and seen[-1][1] == seen[-1][0]
+    assert all(bound == step + 1 for step, bound, _ in seen[:-1])
+    # every 5-minute frame (and the 10-minute radiation period) is landed on exactly
+    assert {300, 600} <= set(ends)
+    assert native.clock_state.current == 600
+    receipt = run.receipt()
+    assert receipt["route"].startswith("MPAS v8.4.2") and receipt["summary"]["steps"] == len(seen)
+
+
+def test_pinned_clock_takes_the_pinned_step(monkeypatch):
+    run, dycore, native, manager = _run(monkeypatch, start="12", lo="12", hi="12")
+    steps = []
+    for step in run.steps():
+        if step:
+            run.probe.observed = 1
+            run.after_step(step)
+            native.clock_state.advance()
+            steps.append(step)
+    assert len(steps) == 50
+    assert {row["dt"] for row in run.clock.series} == {"12"}
+    assert set(dycore.readmitted) == {(12.0, 2)}
