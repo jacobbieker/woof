@@ -45,8 +45,8 @@ Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
 ``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`) and
 ``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`); exact mode is E3SM's
 arithmetic word for word. What the lane does not carry (CVMix, GOTM,
-the bulk and land-ice forcing, short-wave absorption, KPP, the mesh-density
-mixing scaling, tidal forcing, columns below the top) is refused by name (:func:`check_config`, :func:`tendency.check_mesh`).
+the bulk and land-ice forcing, short-wave absorption, KPP, tidal forcing,
+columns below the top) is refused by name (:func:`check_config`, :func:`tendency.check_mesh`).
 """
 from __future__ import annotations
 
