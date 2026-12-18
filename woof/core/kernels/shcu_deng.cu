@@ -902,10 +902,10 @@ __device__ void deng_shcu(
                 float r1;
                 if (tu(nk1) > TBFRZ) {
                     if (ttemp > TTFRZ) ttemp = TTFRZ;
-                    frc1 = (ttemp - tu(nk1)) / (TTFRZ - TBFRZ);
+                    frc1 = __fdiv_rn((ttemp - tu(nk1)), (TTFRZ - TBFRZ));
                     r1 = (ttemp - tu(nk1)) / (ttemp - TBFRZ);
                 } else {
-                    frc1 = (ttemp - TBFRZ) / (TTFRZ - TBFRZ);
+                    frc1 = __fdiv_rn((ttemp - TBFRZ), (TTFRZ - TBFRZ));
                     r1 = 1.0f;
                     iflag = 1;
                 }
@@ -922,12 +922,12 @@ __device__ void deng_shcu(
             float be, boterm, enterm, dzz;
             if (nk == k) {
                 be = (tv_ini + tvu(nk1)) / (tven_ini + tv0(nk1)) - 1.0f;
-                boterm = (((2.0f * (z0(nk1) - z_ini)) * g_) * be) / 1.5f;
+                boterm = __fdiv_rn((((2.0f * (z0(nk1) - z_ini)) * g_) * be), 1.5f);
                 enterm = 0.0f;
                 dzz = z0(nk1) - z_ini;
             } else {
                 be = (tvu(nk) + tvu(nk1)) / (tv0(nk) + tv0(nk1)) - 1.0f;
-                boterm = (((2.0f * dza(nk)) * g_) * be) / 1.5f;
+                boterm = __fdiv_rn((((2.0f * dza(nk)) * g_) * be), 1.5f);
                 enterm = ((2.0f * uer(nk)) * wtw) / upold;
                 dzz = dza(nk);
             }
