@@ -3977,6 +3977,7 @@ time and never reused as archive frames.
   - 72 459 `prepbufr` rows and 16 375 `surface` rows;
   - 8 868 `gpsro` and 96 351 `satwnd` rows;
   - 9 660 `amsua`, 24 300 `mhs_tb` and 27 902 `iasi` footprints.
+
 ## Data sources, products and tooling
 
 ### More data sources
