@@ -101,7 +101,9 @@ extern "C" __global__ void ocn_move_fix(
 // The donors' range per target cell and level (M1b: the content fixer's per-cell bound): lo/hi[t,k,q] the
 // least and greatest of the tracer q < nt over the donors wet at level k with a positive overlap; a wet level
 // no donor reaches takes the level above's range (its value is the level above's, ocn_move_level). Only
-// comparisons, so every backend gives the same words. One thread per target column.
+// comparisons, so every backend gives the same words. One thread per target column. Level 0 always has a
+// donor: a band column without a wet donor at its top level is refused before the fixer (ocn_move_level,
+// status 3).
 extern "C" __global__ void ocn_move_range(
     const long long* __restrict__ indptr, const long long* __restrict__ indices, const double* __restrict__ w,
     const double* __restrict__ f, const int* __restrict__ mlc_src, const int* __restrict__ mlc_tgt,

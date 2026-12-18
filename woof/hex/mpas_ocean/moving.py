@@ -15,7 +15,9 @@ member's geometry):
   correctly rounded, :func:`_fsum`, so every backend and host gives the same words):
 
   1. *Copies*: a target cell with the same column as its only donor, which overlaps nothing else, is
-     copied bit for bit (:func:`identical_columns`): the far field, whose generators are frozen.
+     copied bit for bit (:func:`identical_columns`): the far field, whose generators are frozen
+     (with ``reconcile='ocean'`` their thicknesses and ssh then take the ocean-wide offset; tracers and
+     velocity stay word for word).
   2. *Level stacking* (the band): per target cell and level, the donor layer volumes
      ``sum_j w_ij h_jk`` and contents ``sum_j w_ij h_jk f_jk`` over the first-order spherical overlap
      ``w`` (:class:`woof.hex.moving_remap.ConservativeMap`, m^2), donors wet at ``k`` only. ``f`` is every
@@ -399,7 +401,8 @@ def remap_state(source: Columns, state: OceanState, target: Columns, mapping: Oc
             rest_c = d["rest"][ct]
             wet_c = cp.arange(nl)[None, :] < d["mlc_t"][ct][:, None]
             big_h = cp.sum(cp.where(wet_c, rest_c, 0.0), axis=1)
-            h_out[ct] = cp.where(wet_c, h_out[ct] + rest_c * (delta / big_h)[:, None], 0.0)
+            h_out[ct] = cp.where(wet_c, h_out[ct] + rest_c * (delta / cp.where(big_h > 0, big_h, 1.0))[:, None],
+                                 0.0)
             ssh[ct] = ssh[ct] + delta
     # the monotone content fixer, tracers only (M1b): each cell's bound is its own donors' max (content
     # missing) or min (in excess) at the level, so a fixed value stays within the range of the water it came
@@ -599,7 +602,8 @@ def transport_divergence(mesh: Mapping, normal_velocity, layer_thickness, max_le
 
 
 def divergence_correction(mesh: Mapping, normal_velocity, layer_thickness, max_level, area, target_div, *,
-                          one_based: bool = True, radius: float = 1.0, active=None) -> tuple[np.ndarray, dict]:
+                          one_based: bool = True, radius: float = 1.0, active=None,
+                          fixed=None) -> tuple[np.ndarray, dict]:
     """``normal_velocity`` plus a barotropic potential's gradient (the same on every wet level of an
     edge) so its transport divergence equals ``target_div`` per cell (m/s; the mean over each connected
     ocean is removed, as a closed basin's must be zero). One sparse SPD solve per call.
@@ -607,7 +611,8 @@ def divergence_correction(mesh: Mapping, normal_velocity, layer_thickness, max_l
     ``active`` (bool per cell, M1b): the potential lives on these cells alone and is zero on the rest, so
     an edge between two inactive cells (a copied far field's) keeps its velocity bit for bit and only the
     active cells' divergences are set; an active region that touches no inactive cell is a closed basin
-    (its mean removed, one cell pinned)."""
+    (its mean removed, one cell pinned). ``fixed`` (bool per edge): edges held bit for bit whatever their
+    cells (copied edges between active cells at the band's edge); the potential does not act across them."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
     from scipy.sparse.linalg import spsolve
@@ -617,6 +622,8 @@ def divergence_correction(mesh: Mapping, normal_velocity, layer_thickness, max_l
     n = area.shape[0]
     big_h = np.sum(h_edge, axis=1)
     use = ok & (big_h > 0)
+    if fixed is not None:
+        use &= ~np.asarray(fixed, bool)
     k = np.where(use, big_h * dv / np.where(dc > 0, dc, 1.0), 0.0)            # flux per unit potential jump
     now = transport_divergence(mesh, normal_velocity, layer_thickness, max_level, area,
                                one_based=one_based, radius=radius)
@@ -654,7 +661,8 @@ def divergence_correction(mesh: Mapping, normal_velocity, layer_thickness, max_l
     labels = np.full(n, n_comp, np.int64)
     labels[cells] = sub_labels
     du = np.where(use, (phi[a] - phi[b]) / np.where(big_h > 0, big_h, 1.0) * (k / np.where(dv > 0, dv, 1.0)), 0.0)
-    corrected = np.where(wet, np.asarray(normal_velocity, np.float64) + du[:, None], 0.0)
+    nv_in = np.asarray(normal_velocity, np.float64)
+    corrected = np.where(wet, np.where(use[:, None], nv_in + du[:, None], nv_in), 0.0)
     after = transport_divergence(mesh, corrected, layer_thickness, max_level, area, one_based=one_based, radius=radius)
     resid = np.asarray(target_div, np.float64) - after
     comp_area = np.bincount(labels, weights=area, minlength=n_comp + 1)
@@ -819,7 +827,7 @@ def move_pools(source_pools: Mapping, target_host: dict, mapping: OceanMap, *,
     copies = copy_of >= 0
     target_div[copies] = div_src[copy_of[copies]]
     nv, velocity = divergence_correction(t_mesh, nv, out.layer_thickness, target.max_level, target.area, target_div,
-                                         active=active)
+                                         active=active, fixed=copied_edge)
     m = target_host["mesh"]
     n, ne = int(m["nCells"]), int(m["nEdges"])
     st, tr = target_host["state"], target_host["tracers"]

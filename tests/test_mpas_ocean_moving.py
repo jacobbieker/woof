@@ -431,6 +431,29 @@ def test_divergence_correction_leaves_inactive_edges_alone():
     assert rep["grounded_components"] == rep["components"] >= 1
 
 
+def test_divergence_correction_holds_fixed_edges_between_active_cells():
+    """Copied edges at the band's edge join two active cells; held ``fixed`` they keep their velocity bit
+    for bit and the other edges still reach the target divergence."""
+    a = _graded(level=3, zoom=2.0)
+    n = len(a["latCell"])
+    rng = np.random.default_rng(13)
+    mlc = np.full(n, 2)
+    h = np.full((n, 2), 80.0)
+    area = np.asarray(a["areaCell"], np.float64)
+    un = rng.normal(scale=0.1, size=(len(a["dvEdge"]), 2))
+    active = np.asarray(a["latCell"]) > np.radians(30.0)
+    coe = np.asarray(a["cellsOnEdge"])
+    both = active[coe[:, 0]] & active[coe[:, 1]]
+    held = both & (rng.uniform(size=both.size) < 0.2)
+    assert held.any()
+    target = mv.transport_divergence(a, un, h, mlc, area, one_based=False)
+    target[active] = 0.0
+    out, _ = mv.divergence_correction(a, un, h, mlc, area, target, one_based=False, active=active, fixed=held)
+    np.testing.assert_array_equal(out[held], un[held])
+    after = mv.transport_divergence(a, out, h, mlc, area, one_based=False)
+    assert np.max(np.abs(after[active])) < 1e-10 * np.max(np.abs(target))
+
+
 # ---------------------------------------------------------------- ssh reconciliation over the ocean (M1b)
 
 
