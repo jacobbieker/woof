@@ -151,7 +151,8 @@ def test_index_is_bitwise_the_forward_walk_on_the_card(case):
     old, new, old_diag, new_diag = _both(prior, obs, grid, cfg, cp)
     for name in prior:
         np.testing.assert_array_equal(new[name], old[name])
-    assert new_diag.neighbor_index["namespace"] == "cupy"
+    # the name of the array module the index ran on: cupy on CUDA, woof's facade on Metal
+    assert new_diag.neighbor_index["namespace"] in ("cupy", "woof.backend.facade")
     assert new_diag.active_points == old_diag.active_points
     again = letkf.analyze(prior, obs, grid, cfg, solve_namespace=cp)
     for name in prior:
