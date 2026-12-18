@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import shutil
 import sys
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
@@ -66,6 +67,10 @@ def _split(argv: Sequence[str]) -> tuple[argparse.Namespace, list[str]]:
     return mine, rest
 
 
+#: RDA's flags the wrapper reads or sets; an abbreviation of one is refused (argparse would take it)
+WATCHED = ("--area", "--engine", "--grid-nc", "--hex-work-dir", "--init-nc", "--out-dir", "--start")
+
+
 def _value(rest: Sequence[str], flag: str) -> str | None:
     """The value of ``flag`` in ``rest`` (``--flag V`` or ``--flag=V``); the last one wins, as argparse does."""
 
@@ -89,6 +94,11 @@ def plan(argv: Sequence[str]) -> dict[str, Any]:
     from woof.hex.analysis_bundle import load_bundle, mpas_time, sha256_file
 
     mine, rest = _split(argv[1:])
+    for token in rest:
+        name = token.split("=", 1)[0]
+        if name.startswith("--") and name not in WATCHED and any(f.startswith(name) for f in WATCHED):
+            raise RdaBundleRefusal(f"{name}: give {', '.join(f for f in WATCHED if f.startswith(name))} in full "
+                                   "with the --bundle-* flags (the wrapper reads them by their full names)")
     if mine.bundle_in is None and mine.bundle_out is None:
         raise RdaBundleRefusal("the --bundle-* flags shape --bundle-in/--bundle-out: give one of them")
     if mine.bundle_out is None:
@@ -215,9 +225,18 @@ def run(argv: Sequence[str], entry: Callable[[list[str]], Any]) -> int:
     rc = 0 if rc is None else int(rc)
     if rc != 0 or facts["bundle_out"] is None:
         return rc
+    target = Path(facts["bundle_out"])
+    existed = target.exists()
     try:
         out = write_bundle(facts)
-    except (RdaBundleRefusal, ValueError, OSError) as error:
+    except Exception as error:
+        # leave --bundle-out as it was (absent or empty), so a rerun is not refused as non-empty
+        if target.is_dir():
+            shutil.rmtree(target)
+        if existed:
+            target.mkdir(parents=True, exist_ok=True)
+        if not isinstance(error, (RdaBundleRefusal, ValueError, OSError)):
+            raise
         print(f"woof rda run: --bundle-out: {error}", file=sys.stderr)
         return 2
     print(f"woof rda run: analysis bundle {out}", file=sys.stderr)

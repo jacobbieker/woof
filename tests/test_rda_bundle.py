@@ -171,6 +171,8 @@ def test_rdas_failure_writes_no_bundle(case, tmp_path):
     (("--bundle-out", "{root}/o", "--grid-nc", "{grid}"), "needs --grid-nc and --init-nc"),
     (("--bundle-in", "{bundle}", "--bundle-out", "{root}/o", "--bundle-mesh-id", "x"), "keeps the input"),
     (("--bundle-in", "{bundle}", "--bundle-out", "{root}/o", "--bundle-iau-window", "-1"), "not a positive"),
+    (("--bundle-in", "{bundle}", "--sta", "2022-09-24T00:00:00Z"), "--start in full"),
+    (("--bundle-in", "{bundle}", "--init=x.nc"), "--init-nc in full"),
 ])
 def test_refusals(case, tmp_path, capsys, extra, words):
     fill = {"bundle": case["bundle"], "init": case["init"], "mpasout": case["mpasout_bundle"], "grid": case["grid"],
@@ -216,3 +218,17 @@ def test_the_front_door_routes_bundle_runs_through_the_wrapper(case, tmp_path, m
     rc = components.dispatch_component(["rda", *_argv("--out-dir", str(tmp_path / "w"),
                                                        "--bundle-in", str(case["bundle"]), "--bundle-out", str(out))])
     assert rc == 0 and len(fake.calls) == 1 and (out / "manifest.json").is_file()
+
+
+def test_a_failed_bundle_write_leaves_no_partial_bundle(case, tmp_path, monkeypatch, capsys):
+    out = tmp_path / "o"
+
+    def broken(facts):
+        Path(facts["bundle_out"]).mkdir(parents=True, exist_ok=True)
+        (Path(facts["bundle_out"]) / "analysis.nc").write_text("partial")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(rb, "write_bundle", broken)
+    assert rb.run(_argv("--out-dir", str(tmp_path / "w"), "--bundle-in", str(case["bundle"]),
+                        "--bundle-out", str(out)), FakeRda()) == 2
+    assert not out.exists() and "disk full" in capsys.readouterr().err

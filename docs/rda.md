@@ -45,6 +45,10 @@ woof hex forecast --analysis RDA_BUNDLE --mesh x1.40962 --grid GRID --static STA
   RDA started from); `--bundle-carry-mesh` carries the grid and static. Without `--bundle-in`, `--grid-nc` and
   `--init-nc` are the inputs and `--bundle-mesh-id`, `--bundle-static`, `--bundle-physics-suite` (default
   `gfs_v17`, the global 4D-Var's inner physics) and `--bundle-physics-mode` describe the output.
-- Every other flag goes to `woof rda run` unchanged. The regional engines are refused with these flags: they
+- An input bundle's own `increment.nc` and IAU window are not carried: RDA starts from its analysis, and the
+  output's increment is about that analysis.
+- Every other flag goes to `woof rda run` unchanged; RDA's `--start`, `--init-nc`, `--grid-nc`, `--out-dir`,
+  `--engine`, `--area` and `--hex-work-dir` must be given in full. A failed bundle write leaves `--bundle-out` as it
+  was. The regional engines are refused with these flags: they
   analyse on the meshes their own recipes build. The flags are read by the `woof rda` door, not by the
   `woof-rda` console script.
