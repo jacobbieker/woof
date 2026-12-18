@@ -155,17 +155,24 @@ class ReferenceDepths:
             arrays = {k: np.asarray(ds.variables[k][:]) for k in names}
         depth, _ = gi.bathymetry_cell_means(gi.CellGeometry.from_arrays(arrays, one_based=True), bathymetry,
                                             block=block)
-        poly = dict(arrays, verticesOnCell=arrays["verticesOnCell"].astype(np.int64) - 1)
+        # polygon areas on ``radius_m`` (the file's areaCell may be on another sphere)
+        poly = {k: v for k, v in arrays.items() if k != "areaCell"}
+        poly["verticesOnCell"] = arrays["verticesOnCell"].astype(np.int64) - 1
         cells = mesh_cells(SimpleNamespace(arrays=poly, n_cells=len(arrays["latCell"]), attrs={}), radius_m=radius_m)
         return cls(cells=cells, depth=np.asarray(depth, np.float64))
 
 
 def overlap_depths(reference: ReferenceDepths, cells) -> np.ndarray:
     """Each of ``cells``' (:class:`~woof.hex.moving_remap.SphericalCells`) wet mean depth over the
-    reference tiles it overlaps, weighted by the exact overlap areas (NaN: no wet tile)."""
+    reference tiles it overlaps, weighted by the exact overlap areas (NaN: no wet tile). ``cells`` must
+    tile the whole sphere, as the reference does (a culled mesh is refused)."""
     from ..moving_remap import ConservativeMap
 
-    ov = ConservativeMap.build(reference.cells, cells).overlap.tocsr()
+    try:
+        ov = ConservativeMap.build(reference.cells, cells).overlap.tocsr()
+    except ValueError as exc:
+        raise MoveRefusal(f"reference depths need a member that tiles the sphere as the reference does: {exc}") \
+            from exc
     wet = np.isfinite(reference.depth)
     num = ov @ np.where(wet, reference.depth, 0.0)
     den = ov @ wet.astype(np.float64)
@@ -193,7 +200,10 @@ class GeometryMaster:
                "cell_depths": "exact overlap of the reference" if self.reference is not None else "raster cell means"}
         if self.reference is not None:
             out["reference_cells"] = int(self.reference.depth.shape[0])
-            out["reference_sha256"] = self.reference.cells.fingerprint()
+            h = hashlib.sha256(b"woof-hex.ocean-reference-depths.v1\0")
+            h.update(self.reference.cells.fingerprint().encode())
+            h.update(np.ascontiguousarray(self.reference.depth, np.float64).tobytes())
+            out["reference_sha256"] = h.hexdigest()
         return out
 
 

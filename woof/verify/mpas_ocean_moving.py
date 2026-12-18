@@ -246,7 +246,8 @@ def idealised_master(kind: str, *, n_levels: int = 10, max_depth: float = 5000.0
     (3750 m everywhere, mid-level) or ``'relief'`` (4000 m less a 2500 m Gaussian seamount of 4 degrees at
     ``relief_centre_deg``, plus a 500 m ``sin(3 lat) cos(2 lon)`` undulation).  ``reference_grid``: an MPAS
     grid whose cells become the master's :class:`~woof.hex.mpas_ocean.moving.ReferenceDepths`, making it the
-    moving region's master (:func:`~woof.hex.mpas_ocean.moving.moving_master`, ``min_pbc_fraction`` 0; M1c)."""
+    moving region's master (:func:`~woof.hex.mpas_ocean.moving.moving_master`, M1c), whose
+    ``min_pbc_fraction`` is always 0 (``min_pbc_fraction`` here is then refused unless left at 0.1)."""
     from woof.hex.mpas_ocean import global_init_v842 as gi, moving as mv
 
     lat = np.arange(-90.0 + step_deg / 2, 90.0, step_deg)
@@ -264,6 +265,8 @@ def idealised_master(kind: str, *, n_levels: int = 10, max_depth: float = 5000.0
     opts = gi.InitOptions(vertical_grid="uniform", n_levels=n_levels, max_depth=max_depth, smooth_topography=False,
                           min_pbc_fraction=min_pbc_fraction, bathymetry_block=block)
     if reference_grid is not None:
+        if min_pbc_fraction != 0.1:
+            raise ValueError("a moving master's min_pbc_fraction is moving.MOVING_MIN_PBC_FRACTION")
         reference = mv.ReferenceDepths.from_grid(reference_grid, bathy, block=block, radius_m=RADIUS)
         return mv.moving_master(bathy, opts, reference=reference)
     return mv.GeometryMaster(bathymetry=bathy, options=opts)
