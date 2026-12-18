@@ -60,6 +60,12 @@ def _advanced_key(key):
     out = []
     for k in items:
         if isinstance(k, ndarray) and k.dtype == np.bool_:
+            # NumPy's nonzero(mask), on the GPU (one count read)
+            from woof.backend.facade._indexglue import nonzero
+            positions = nonzero(k) if k.ndim else None
+            if positions is not None:
+                out.extend(p._values() for p in positions)
+                continue
             k = k.get()
         if isinstance(k, ndarray):
             out.append(k._values())

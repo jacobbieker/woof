@@ -118,6 +118,11 @@ def copy(a):
 
 
 def flatnonzero(a):
+    from woof.backend.facade._indexglue import flat_nonzero
+    flat = flat_nonzero(a)
+    if flat is not None:
+        from woof.backend.facade._ops import _wrap
+        return _wrap(flat, np.int64, fresh=True)
     return asarray(np.flatnonzero(asnumpy(a)))
 
 
@@ -126,6 +131,13 @@ def nonzero(a):
 
 
 def take(a, indices, axis=None, out=None, mode="raise"):
+    from woof.backend.facade._indexglue import take as device_take
+    r = device_take(a, indices, axis, mode)
+    if r is not None:
+        if out is not None:
+            copyto(out, r)
+            return out
+        return r
     host = np.take(asnumpy(a), asnumpy(indices) if isinstance(indices, ndarray) else indices,
                    axis=axis, mode=mode)
     if out is not None:
@@ -161,6 +173,10 @@ def unique(a, **kw):
 
 
 def sort(a, axis=-1):
+    from woof.backend.facade._indexglue import sort as device_sort
+    r = device_sort(a, axis)
+    if r is not None:
+        return r
     return asarray(np.sort(asnumpy(a), axis=axis))
 
 
@@ -193,15 +209,25 @@ quantile = _host_quantile(np.quantile)
 
 def argsort(a, axis=-1, kind=None):
     # CuPy's signature: the MPAS longwave groups columns with kind='stable'.
+    from woof.backend.facade._indexglue import argsort as device_argsort
+    r = device_argsort(a, axis, kind)
+    if r is not None:
+        return r
     return asarray(np.argsort(asnumpy(a), axis=axis, kind=kind))
 
 
 def searchsorted(a, v, side="left"):
+    from woof.backend.facade._indexglue import searchsorted as device_search
+    r = device_search(a, v, side)
+    if r is not None:
+        return r
     return asarray(np.searchsorted(asnumpy(a), asnumpy(v), side=side))
 
 
 def cumsum(a, axis=None, dtype=None, out=None):
-    r = asarray(np.cumsum(asnumpy(a), axis=axis, dtype=dtype))
+    from woof.backend.facade._indexglue import cumsum as device_cumsum
+    r = device_cumsum(a, axis, dtype)
+    r = r if r is not None else asarray(np.cumsum(asnumpy(a), axis=axis, dtype=dtype))
     if out is not None:
         out[...] = r
         return out
