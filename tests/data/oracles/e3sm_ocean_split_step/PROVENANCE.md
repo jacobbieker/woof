@@ -49,6 +49,8 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
 | `e3sm_ab2_cold_filter_upwind` | 40 | 8 | plan E4a: a cold start with `config_filter_btr_mode` (fixed coordinates, as E3SM's init requires), upwind thickness fluxes, two first-iteration baroclinic iterations |
 | `e3sm_mesh_stretching` | 40 | 8 | `ocn_meshCreate` alone on that mesh with the derived fields scrambled, `minLevelCell` in 1..`maxLevelCell`, unmatched kites; `uniform_stretching` |
 | `e3sm_mesh_fixed` | 40 | 8 | the same with `config_vert_coord_movement = 'fixed'` |
+| `e3sm_mesh_density` | 40 | 8 | plan S2b: `config_hmix_scaleWithMesh` without the reference width (the mesh-density form), `meshDensity` drawn in [0.02, 1), the dummy cell's 0, `config_maxMeshDensity` -1 (the array's maximum) |
+| `e3sm_mesh_density_given_max` | 40 | 8 | plan S2b: the same with `config_maxMeshDensity` 0.6 (scalings above and below one) and a drawn dummy density |
 
 The mesh cases keep only the fields `ocn_meshCreate` writes
 (`MESH_OUTPUTS`). The split-step outputs are the reference
@@ -94,3 +96,8 @@ its step's state, `barotropicThicknessFlux` and four solver vectors.
 with cell 1's layers thinned so its column top is 12 m down (the init's
 minimum SSH is below -10 m, so ismf = 0). Every earlier case's inputs and
 outputs are byte-identical.
+
+Regenerated 2026-12-18 (plan S2b, after the E4b leftovers) with the same sources and driver: the two
+mesh-density mesh cases added (densities drawn after the scrambled fields,
+so the other cases' draws are unchanged). Every earlier case's inputs and
+outputs are unchanged.

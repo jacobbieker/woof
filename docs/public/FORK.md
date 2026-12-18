@@ -2258,9 +2258,22 @@ friends). So far:
   (`--lane e3sm`); `--fit MESH` gives WOOF's settings for any mesh: mesh
   scaling on, del4 at the finest cells 1.5e10 (dx_min/10 km)^3 m^4/s
   (E3SM's RRS and QU rows lie on it to 4 %; the EC rows sit lower) and
-  the CFL report's steps. Limit: the E3SM lane still refuses mesh scaling
-  without `config_hmix_use_ref_cell_width` (the mesh-density form), which
-  most of the E3SM rows set (S2b ports it);
+  the CFL report's steps. The E3SM lane's mesh-density form (`config_hmix_scaleWithMesh`
+  without `config_hmix_use_ref_cell_width`, which most of the E3SM rows
+  and `--fit` set) is ported by S2b, below;
+- MPAS-Ocean mesh-density mixing scaling in the E3SM lane (plan S2b,
+  opt-in; nothing default changes): `ocn_meshScaling`'s mesh-density form,
+  `1/(mean density/max)^(1/4)` for del2 and `^(3/4)` for del4, with
+  `config_maxMeshDensity` given or taken from the mesh, on the device
+  (glibc's `pow`). It is word-exact against E3SM v3.2.0's `ocn_meshCreate`
+  on two new oracle mesh cases (`tests/test_e3sm_ocean_oracle.py`).
+  A two-resolution transition gate (`woof.verify.mpas_ocean_transition`,
+  slow): a zonal flow through a 240-60 km cap with the `--fit` settings
+  keeps the band's 2-dx KE-change noise within the hex screen's factor 2
+  of the cap and far field, and below the unscaled run's. The band is
+  still about 7x noisier than a uniform 240 km mesh. That is TRiSK's
+  truncation on graded cells, which viscosity does not damp, so it is
+  reported, not gated;
 - MPAS-Ocean moving high-resolution region, the remap (plan M1a,
   woof-original, opt-in; nothing default changes): an ocean member's
   columns (`bottomDepth`, `maxLevelCell`, resting partial bottom cells)
@@ -2548,7 +2561,7 @@ friends). So far:
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
   constants. CVMix, GOTM, the bulk and land-ice forcing,
-  short-wave absorption, the mesh-density mixing scaling, tidal
+  short-wave absorption, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference`
@@ -2588,9 +2601,9 @@ friends). So far:
   `config_hmix_use_ref_cell_width`: each edge's effective width
   `2*sqrt(mean area/pi)` over `config_hmix_ref_cell_width`, cubed for
   del4), with `ocn_meshScaling` held on its own mesh case. E3SM's Leith
-  reads `meshScalingDel2` (v8.4.2's reads `meshScaling`). The
-  mesh-density scaling and a del2 or del4 viscosity that is on but not
-  positive (E3SM's init stops) are refused by name. E3SM's default
+  reads `meshScalingDel2` (v8.4.2's reads `meshScaling`). A del2 or del4
+  viscosity that is on but not positive (E3SM's init stops) is refused by
+  name. E3SM's default
   integrator, `'split_explicit_ab2'` (plan E4a,
   `ocn_time_integrator_split_ab2` and its init), is word-exact too: on a
   restart, one outer iteration of two baroclinic iterations with AB2 on the
