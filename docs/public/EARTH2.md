@@ -357,9 +357,9 @@ IFS ENS runs at 00, 06, 12 and 18 UTC, so woof picks the number of updates
 that puts the background on one of those cycles. At 00, 06, 12 and 18 UTC
 there are two updates and the background is valid 6 h before the cycle. At
 03, 09, 15 and 21 UTC there are three and it is valid 9 h before. Any other
-hour is refused. The receipt records the update count, the background's
-source and valid time, the observation count per slot and the gap matrix
-below.
+time, to the minute, is an off-cycle analysis (below). The receipt records
+the update count, the background's source, plan and valid time, the
+observation count per slot and the gap matrix below.
 
 Weights: CC BY 4.0, by WindBorne Systems, Inc.
 (<https://huggingface.co/windborne/weathermesh-5c>, revision `260377d3`).
