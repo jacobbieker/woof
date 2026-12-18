@@ -3478,7 +3478,8 @@ MPAS-JEDI 4.0.1 and `woof hex var` agree on J(0) to 5.5e-10, and their increment
 correlate at 1.000000000000 (the J-hex lane, `tools/mpasjedi_oracle/dump_h5c.sh`).
 Hex 3D-Var has an opt-in `RdaSurface` obs operator (`woof.hex.var.rda_surface`): WOOF-RDA's
 global surface operator on the lowest model level, with its elevation, 2 m and 10 m
-transfer factors and gross check. It matches RDA's own operator to 1e-12.
+transfer factors and gross check. With the observations at cell centres it matches RDA's
+own operator to 1e-12 (hex interpolates GeoVaLs barycentrically, RDA by nearest cells).
 MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
 compare each observation with the background trajectory at its own time; on
 MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the

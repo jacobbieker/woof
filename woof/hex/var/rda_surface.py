@@ -130,6 +130,8 @@ class RdaSurface(Operator):
         q2 = None
         if safe[Q2] is not None:                       # MPAS q2 is a mixing ratio wrt dry air; q0 is specific
             q2 = vc.w_to_q(safe[Q2])
+        # RDA's per-cell path (compute_surface_transfer_fields, as its global run feeds f_10m_cell and the
+        # offset cells): an unclipped qv0 in the q offset and the 0.8575 wind fallback without a land mask
         have10 = safe[U10] is not None and safe[V10] is not None
         res = transfer(u0_bg=safe[vc.UZ], v0_bg=safe[vc.UM], T0_bg=t0, qv0_bg=q0,
                        u10_bg=safe[U10] if have10 else None, v10_bg=safe[V10] if have10 else None,
