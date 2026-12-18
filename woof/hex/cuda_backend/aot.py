@@ -26,6 +26,9 @@ import time
 #: Ada (sm_89: RTX 4090, L40S), Hopper (sm_90: H100, H200), Blackwell
 #: datacenter (sm_100: B200) and Blackwell RTX (sm_120: RTX 5090, RTX PRO 6000).
 ARCHITECTURES = ("sm_89", "sm_90", "sm_100", "sm_120")
+#: Ampere workstation cards (sm_86: RTX A6000, RTX 3090) are held only by the ``sm86`` supplement beside the wheel's
+#: data (tools/build_sm86_pack.py --hex): the requests the DA lanes record.  The pinned release packs are not rebuilt.
+EXTRA_ARCHITECTURES = ("sm_86",)
 _BRIDGE_LOCK = threading.RLock()
 _SITE_TOKEN = "@SITE@"
 _PACKS: dict = {}
@@ -218,6 +221,29 @@ def cache_identity():
     return compiler_identity()
 
 
+def supplement_path(identity):
+    """``woof/data/kernel-packs/sm86hex-<compiler digest>.json.xz``, the sm_86 images for this exact compiler."""
+    from woof.hex.kernel_pack import digest
+    return Path(__file__).resolve().parents[2] / "data" / "kernel-packs" / ("sm86hex-" + digest(identity) + ".json.xz")
+
+
+def supplement_rows(identity):
+    """The supplement's verified rows for this compiler, else none (a missing or stale file never raises)."""
+    path = supplement_path(identity)
+    if not path.is_file():
+        return []
+    from woof.hex.kernel_pack import read
+    try:
+        stat = path.stat()
+        memo = ("sm86hex", str(path), stat.st_size, stat.st_mtime_ns, json.dumps(identity, sort_keys=True))
+        rows = _PACKS.get(memo)
+        if rows is None:
+            rows = _PACKS[memo] = read(path, identity)
+        return rows
+    except (OSError, ValueError, TypeError, KeyError, lzma.LZMAError):
+        return []
+
+
 def default_pack(identity):
     """Resolve a pinned on-demand pack, or None for the NVRTC compile path."""
     explicit = os.environ.get("WOOF_HEX_AOT_PACK")
@@ -375,7 +401,7 @@ class Pack:
             if rows is None:
                 rows = read(path, measured)
                 _PACKS[memo] = rows
-            self.rows = rows
+            self.rows = [*rows, *supplement_rows(measured)] if not requested else rows
             self.compiler = measured
         except (OSError, ValueError, TypeError, KeyError, lzma.LZMAError) as error:
             self.reason = "pack_invalid_or_compiler_mismatch"
@@ -403,7 +429,7 @@ class Pack:
     def select(self, module_key, source, options, sm, *, metadata=None):
         if self.reason:
             return None, self.reason
-        if sm not in ARCHITECTURES or sm not in self._architectures:
+        if sm not in (*ARCHITECTURES, *EXTRA_ARCHITECTURES) or sm not in self._architectures:
             held = ", ".join(sorted(self._architectures)) or "no architecture"
             _warn_once(("arch", sm), f"the prebuilt kernel pack holds {held}, not this "
                        f"card's {sm}; every CUDA module compiles through NVRTC on first use")
@@ -724,6 +750,7 @@ def _install_recorder():
     target = os.environ.get("WOOF_HEX_AOT_RECORD")
     if not target:
         return
+    target = target.replace("{pid}", str(os.getpid()))   # one file per process, as WOOF_AOT_RECORD does
     from cupy.cuda import compiler
     if getattr(compiler._compile_with_cache_cuda, "_hex_aot_recorder", False):
         return

@@ -34,6 +34,10 @@ DEFAULT_PACK = _default_pack_path()
 #: Ada (sm_89: RTX 4090, L40S), Hopper (sm_90: H100, H200), Blackwell
 #: datacenter (sm_100: B200) and Blackwell RTX (sm_120: RTX 5090, RTX PRO 6000).
 ARCHITECTURES = ("sm_89", "sm_90", "sm_100", "sm_120")
+#: Ampere consumer and workstation cards (sm_86: RTX A6000, RTX 3090) are held only by the ``sm86`` supplement
+#: (tools/build_sm86_pack.py): the requests the DA lanes record, not every pack's full set.  A card with no supplement
+#: row for a request compiles it through NVRTC as before.
+EXTRA_ARCHITECTURES = ("sm_86",)
 _BRIDGE_LOCK = threading.RLock()
 _SITE_TOKEN = "@SITE@"
 _PACKS: dict = {}
@@ -79,7 +83,7 @@ def _pack_digest(path: Path, stat) -> str:
 #: doors' first runs request that an identity's other packs do not serve, for
 #: the compiler each extra resolves fresh: PyTorch pins its own NVRTC, so
 #: gpu-cu13,regional-torch and gpu-cu12,regional-torch-cu12 never get the general packs' compiler.
-UNIT_PACK_FAMILIES = ("gfdleta", "mskf", "firstrun")
+UNIT_PACK_FAMILIES = ("gfdleta", "mskf", "firstrun", "sm86")
 
 
 def unit_pack_path(family, identity):
@@ -87,7 +91,15 @@ def unit_pack_path(family, identity):
     if family not in UNIT_PACK_FAMILIES:
         raise ValueError(f"unknown kernel unit pack family {family!r}")
     from woof.kernel_pack import digest
-    return _companion_pack(family + "-" + digest(identity) + ".json.xz")
+    filename = family + "-" + digest(identity) + ".json.xz"
+    path = _companion_pack(filename)
+    if family == "sm86" and not path.is_file() and DEFAULT_PACK == _default_pack_path():
+        # The fork's own wheel carries this one (the kernels companions are the engine's, published by it): the
+        # supplement lives in woof/data/kernel-packs, a source checkout and an install alike.
+        own = Path(__file__).resolve().parent / "data" / "kernel-packs" / filename
+        if own.is_file():
+            return own
+    return path
 
 
 def _companion_pack(filename):
@@ -523,7 +535,7 @@ class Pack:
     def select(self, module_key, source, options, sm, *, metadata=None):
         if self.reason:
             return None, self.reason
-        if sm not in ARCHITECTURES or sm not in self._architectures:
+        if sm not in (*ARCHITECTURES, *EXTRA_ARCHITECTURES) or sm not in self._architectures:
             held = ", ".join(sorted(self._architectures)) or "no architecture"
             _warn_once(("arch", sm), f"the prebuilt kernel pack holds {held}, not this "
                        f"card's {sm}; matching retained images and CuPy's disk cache remain available; "
