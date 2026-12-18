@@ -4002,9 +4002,12 @@ def source_for_cycle(source: str, cycle) -> str:
     if isinstance(cycle, str):
         if cycle == "latest":
             return source
-        from woof.fetch import source_takes_minute_cycle
+        from woof.fetch import _earth2_forecast_source, source_takes_minute_cycle
         from woof.source_availability import parse_cycle
-        cycle = parse_cycle(cycle, minutes=source_takes_minute_cycle(str(source)))
+        # An Earth-2 forecast row takes a minute cycle from an Earth-2 analysis IC; its own fetch
+        # (woof.earth2_run.fetch) judges that against --earth2-ic-source, so the minute passes here.
+        cycle = parse_cycle(cycle, minutes=source_takes_minute_cycle(str(source))
+                            or _earth2_forecast_source(str(source)))
     if not isinstance(cycle, datetime):
         return source
     if cycle.tzinfo is not None:

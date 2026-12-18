@@ -140,7 +140,7 @@ the map displays wind speed in knots.
 
 <!-- earth2-models:begin -->
 Generated from `woof/authorities/earth2-models.v1.json`.
-Authority SHA-256: `5f859ad68127b112c84bb15fb76bd598a29ac15bbd5dac80b8dd29075cf73a3c`.
+Authority SHA-256: `bfb9af2db0955dacea415a3a0c9f82cec2886ef0ccf86ef3e9d52da18f7c24cd`.
 
 These are authority declarations, not a list of measured forecasts.
 Gated rows declared here: none.
@@ -540,8 +540,8 @@ after them. Refused by name: a minute start with no other boundary
 source, a minute `--cycle` on a source that posts whole hours, a start
 lead, and `--adaptive-timestep` (it lands on boundary times counted from
 the start). WRF still starts only at the whole hour (it refuses a minute
-`start_time` by name), and the `woof earth2` job door still refuses a
-minute cycle.
+`start_time` by name). An Earth-2 forecast row starts at the minute from such an
+analysis ([below](#forecast-rows-from-an-analysis-at-any-minute)).
 
 Gate, 2026-11-05 (pb, RTX A6000, NNJA). RMS against NNJA PrepBUFR
 surface reports within 1.5 h of T (2 m temperature, K). O-B is the
@@ -571,3 +571,99 @@ The bin fix restored the 07:40 sondes and surface reports (surface
 also interpolates and gains 0.28 K). HealDA v2 at 07:40 gains 0.24 K, as
 at its brackets (0.23 to 0.33 K), and differs from its own 09:00 analysis by
 0.54 K RMS in 2 m temperature.
+
+### Forecast rows from an analysis at any minute
+
+A forecast row can start from an Earth-2 analysis made at any minute.
+Name the analysis as the initial-condition source:
+
+```sh
+woof fetch --source earth2-fcn3 --cycle 2026-11-05T07:40 \
+  --earth2-ic-source earth2-healda-v2 --hours 24 --out fcn3-0740
+woof earth2 --model fcn3 --ic-source earth2-healda-v2 \
+  --cycle 2026-11-05T07:40 --hours 24 --area 10,-80,30,-60
+```
+
+(The `woof earth2` job stops at its WRF setup stage at a minute for now;
+see below.)
+
+woof runs the analysis (an ordinary `earth2-healda-v2` or `earth2-aida`
+fetch, whole globe) at T. A row that reads input history also gets one
+analysis at each history time: T-6 h for the two-state rows, T-12 h for
+`gencast-mini` and `ucast`. Each analysis lands in
+`<out>/ic-analysis/<YYYYmmddTHHMM>/`. The forecast then steps from those
+fields. An analysis at a whole hour works the same way.
+
+`--earth2-ic-analysis DIR` (`--ic-analysis DIR` on `woof earth2`) adopts a
+finished analysis folder instead of running one. The flag can be
+repeated, once per history time. woof checks each folder's
+`earth2-run.json` before using it:
+
+- the model must be the analysis row named;
+- the cycle must be T or one of its history times;
+- the analysis must be the whole globe;
+- the hash of member 0's lead-0 frame must match.
+
+Without `--earth2-ic-source`, the folder's model picks the analysis.
+History times with no folder are run. Hourly IC sources (`era5`, `ifs`,
+`gfs`, `hrrr`) still refuse a minute cycle, and the refusal names this
+route.
+
+The runner reads the frames through `WoofAnalysisSource`, an Earth2Studio
+data source with ARCO's conventions: `(time, variable, lat, lon)`,
+latitude north to south, longitude 0 to 360. Before the rollout it checks
+the model's own `input_coords`. Nothing is regridded or filled:
+
+- a 720-row model reads HealDA v2's 721 rows as an exact subset;
+- 1 and 1.5 degree rows read every 4th or 6th point;
+- AIDA's 720 rows have no -90 row, so they cannot feed a pole-inclusive
+  grid.
+
+`earth2-run.json` gets an `ic_analysis` block with:
+
+- the analysis model and source;
+- its folders, and each frame with its hash;
+- whether each folder was adopted or run;
+- for HealDA v2 off its 3-hour clock, `model_time` and `shift_minutes`;
+- `time_of_day_out_of_training` (true for HealDA v2 off 00/06/12/18 UTC,
+  and for AIDA off its 3-hour clock).
+
+`--earth2-obs` and the `--da-*` options pass through to the analyses.
+`--prepare-only` runs only the analyses' CPU stages, and the forecast
+reads their frames when it runs with a card.
+
+Each history analysis is a full analysis, donor included. AIDA runs on
+CUDA only. The ERA5 donor of the forecast is the hour at or before T.
+Noise-member batches (`--earth2-members`) still start from their hourly
+analysis only.
+
+`woof earth2` now passes the minute to its setup stage (`woof domain` or
+`cyclone-setup`); it used to drop it. Setup and WRF preparation still
+refuse an Earth-2 forecast source at a minute, by name, until the WRF and
+hex minute-start changes land. Until then a `woof earth2` regional or nest
+job at a minute stops at its setup stage (a `--dry-run` passes), so run the
+forecast row itself with `woof fetch`.
+
+Which rows can start, from the table (`input_channels`, else `channels`;
+`graphcast-operational` takes no `tp06`, per Earth2Studio 1.0.0's
+`input_coords`), and why the others are refused:
+
+| row | earth2-healda-v2 | earth2-aida |
+|---|---|---|
+| fcn3, sfno, pangu, fengwu, dlwp, weathernext2, graphcast-operational | yes (history: fengwu, dlwp, weathernext2, graphcast-operational) | grid: 721 rows |
+| gencast-mini, ucast, weathernext2-mini | yes, with history | grid: 181 or 121 rows |
+| aurora15, aurora15-6h, aurora15-ensemble, aurora15-ensemble-6h | yes, with history | missing tcwv, sp, lcc, mcc, hcc, skt, stl1, swvl1, sic, sd |
+| interpmodafno | yes | missing sp, tcwv |
+| aurora | yes, with history (the row itself is refused for its weights) | yes, with history (same) |
+| fcn | missing r500, r850 | missing sp, r500, r850, tcwv |
+| fuxi | missing r50 ... r1000, tp06 | grid; missing r*, tp06 |
+| atlas, atlas-si, graphcast-small | missing tp06 | grid; missing tp06 (and more) |
+| stormcast, stormcast-conus | needs HRRR (regional HRRR state, GFS_FX conditioning) | same |
+| ace2 | needs forcing (ERA5 SST, sea ice, insolation, CO2 every step) | same |
+| aifs, aifs2, aifs-ens, aifs2-ens | IFS-only inputs (6 h accumulations, invariants; aifs-ens also ARCO statics at the init hour) | same |
+| dlesym | grid: HEALPix, -48 h ocean history | same |
+| fuxi-s2s | daily-mean states | same |
+
+`woof.earth2_run.analysis_ic_coverage()` prints this from the table. The
+named refusals are in `runtime.analysis_initial_conditions` in
+`woof/authorities/earth2-models.v1.json`.

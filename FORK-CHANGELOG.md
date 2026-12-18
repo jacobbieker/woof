@@ -59,6 +59,19 @@ releases and is kept as upstream wrote it.
     Refused on Metal by name. The LGPL NCEPLIBS-bufr installer is never run; nothing enters the wheel.
   - Weights CC BY 4.0 by WindBorne Systems, Inc. (the contradictory NOTICE.md is noted in EARTH2.md).
   - No default changes. The pl13 profile's provenance lists the new model, so its digest changes.
+- Earth-2: forecast rows start from an Earth-2 analysis at any minute (opt-in). `--earth2-ic-source
+  earth2-healda-v2|earth2-aida` (`woof earth2 --ic-source`) runs the analysis at T and at each input-history
+  time (T-6 h, T-12 h). `--earth2-ic-analysis DIR` (`--ic-analysis`) adopts a finished analysis folder after
+  checking its model, cycle and frame hash. The runner reads the frames through `WoofAnalysisSource`.
+  - Rows the analysis cannot feed are refused by name, with the reason: missing variables, grid (AIDA's
+    720 rows are never regridded to 721), needs HRRR, needs forcing, IFS-only inputs. The refusals come from
+    the table (`runtime.analysis_initial_conditions`) and are checked again against the model's `input_coords`.
+  - `earth2-run.json` gains an `ic_analysis` block: model, folders, frames, HealDA's `model_time` and shift,
+    `time_of_day_out_of_training`. The hourly sources (era5, ifs, gfs, hrrr) still refuse a minute and name
+    this route.
+  - Fix: the `woof earth2` job's setup cycle token keeps the minute (`%H` dropped it; latent until now).
+  - No default changes. Whole-hour requests, file names and receipts are unchanged apart from the table hash,
+    which moves with the new table entries. WRF prep from a minute start waits on the WRF and hex minute-start changes.
 - Earth-2: off-cycle analyses. `earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute.
   - AIDA off its 3 h clock plans its background from IFS ENS member 1 leads (exact, one lead, or two
     bracketing leads blended per variable, accumulations as rates). OISST is interpolated between 12 UTC days,
