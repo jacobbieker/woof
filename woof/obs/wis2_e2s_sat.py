@@ -120,10 +120,10 @@ def keeps_cross_thread_frees(version=None, free_threaded=None, malloc=None) -> b
     import sysconfig
     v = tuple(sys.version_info[:3]) if version is None else tuple(version)
     ft = bool(sysconfig.get_config_var("Py_GIL_DISABLED")) if free_threaded is None else bool(free_threaded)
-    mimalloc = os.environ.get("PYTHONMALLOC", "").startswith("mimalloc") if malloc is None else malloc == "mimalloc"
+    mimalloc = str(os.environ.get("PYTHONMALLOC", "") if malloc is None else malloc).startswith("mimalloc")
     if not (ft or mimalloc):
         return False
-    return v < (3, 14, 11) or (3, 15, 0) <= v < (3, 15, 3)
+    return v < (3, 14, 11) or (3, 15, 0) <= v < (3, 15, 3)  # gh-161420 names 3.15.2; 3.15.3t measured flat
 
 
 # Where the interpreter keeps cross-thread frees (keeps_cross_thread_frees), these sensors build each piece

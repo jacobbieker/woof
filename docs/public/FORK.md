@@ -3915,8 +3915,9 @@ window touches, 6 h at a time.
   decoded IASI chunk stayed resident: a 12 h window held 12.8 GB while
   Python's own allocations stayed under 0.1 GB. The pixi environments now
   pin `python-freethreading >= 3.14.11`, and the reader keeps all pieces
-  in one process. On an affected interpreter (free-threaded before 3.14.11,
-  or 3.15 before 3.15.3), each 6 h IASI piece still runs in a child Python
+  in one process. On an affected interpreter (free-threaded or run with
+  `PYTHONMALLOC=mimalloc`, before 3.14.11 or on 3.15 before 3.15.3), each
+  6 h IASI piece still runs in a child Python
   with zarr's fetches capped at 2.
 - Keep a memory cap on a build. Uncapped, the first radiance build reached
   20 GB on pb and the kernel killed other processes.

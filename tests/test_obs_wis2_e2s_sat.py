@@ -403,6 +403,7 @@ def test_iasi_radiance_reads_cap_zarr_concurrency(monkeypatch):
     ((3, 15, 3), True, None, False),
     ((3, 14, 10), False, None, False),  # the GIL build's pymalloc
     ((3, 14, 10), False, "mimalloc", True),
+    ((3, 14, 10), False, "mimalloc_debug", True),
     ((3, 16, 0), True, None, False),
 ])
 def test_the_fresh_process_workaround_follows_the_interpreter(version, free_threaded, malloc, kept):
@@ -411,8 +412,6 @@ def test_the_fresh_process_workaround_follows_the_interpreter(version, free_thre
 
 def test_the_pinned_interpreter_needs_no_workaround():
     """pixi pins python-freethreading >= 3.14.11; on it the IASI pieces build in this process."""
-    import sys
-    import sysconfig
-    if sys.version_info[:3] < (3, 14, 11) and sysconfig.get_config_var("Py_GIL_DISABLED"):
+    if sat.keeps_cross_thread_frees():
         pytest.skip("an affected interpreter: the workaround applies")
     assert not sat.LEAKY_INTERPRETER and sat.FRESH_PROCESS == frozenset() and sat.READ_CONCURRENCY == {}
