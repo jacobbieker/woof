@@ -281,3 +281,21 @@ def test_off_the_hour_the_update_files_are_chosen_relative_to_the_update(stand_i
     with contextlib.ExitStack() as stack:
         record = earth2_runner._aida_windows(SimpleNamespace(), {}, {"init": "2026-11-05T06:00:00"}, stack)
         assert wrapper._prepare_packed == "installed" and "Earth2Studio" in record["observation_binning"]
+
+
+def test_a_woof_forecast_background_is_read_from_its_run_receipt(tmp_path):
+    lat, lon = np.array([1.0, 0.0]), np.array([0.0, 1.0, 2.0])
+    files = []
+    for hours in (0, 6):
+        path = tmp_path / f"f{hours}.nc"
+        xr.Dataset({"t2m": (("lat", "lon"), np.full((2, 3), 280.0 + hours))},
+                   coords={"lat": lat, "lon": lon}).to_netcdf(path)
+        files.append({"member": 0, "lead_hours": hours, "path": str(path)})
+    (tmp_path / earth2_run.RECEIPT).write_text(json.dumps({"cycle": "2026-11-05T00:00:00",
+                                                           "runner": {"files": files}}))
+    plan = {"source": f"woof:{tmp_path}", "init": "2026-11-05T00:00:00", "leads_hours": [0, 6]}
+    signature = SimpleNamespace(coords={"lat": SimpleNamespace(values=lat), "lon": SimpleNamespace(values=lon)})
+    fields = earth2_runner._woof_background(plan, ["t2m"], signature)
+    assert fields.shape == (1, 2, 1, 2, 3) and float(fields[0, 1, 0, 0, 0]) == 286.0
+    with pytest.raises(ValueError, match=r"lacks the background's \['skt'\]"):
+        earth2_runner._woof_background(plan, ["t2m", "skt"], signature)

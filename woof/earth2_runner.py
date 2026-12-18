@@ -1591,7 +1591,7 @@ def _woof_background(plan, variables, signature):
     import numpy as np
     import xarray as xr
     root = Path(plan["source"].split(":", 1)[1])
-    receipt = json.loads((root / "fetch-receipt.json").read_text())
+    receipt = json.loads((root / "earth2-run.json").read_text())
     files = {int(item["lead_hours"]): item["path"] for item in receipt["runner"]["files"] if item["member"] == 0}
     arrays = []
     for hours in plan["leads_hours"]:

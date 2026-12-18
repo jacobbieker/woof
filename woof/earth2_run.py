@@ -683,6 +683,8 @@ def analysis_observations(model_id, row, cycle, *, background=None, background_i
     choice = background or "ifs-ens"
     choices = observations["background_choices"]
     key = "woof" if choice.startswith("woof:") else choice
+    if key == "woof":
+        choice = "woof:" + str(Path(choice.split(":", 1)[1]).expanduser().resolve())
     if key not in choices:
         raise ValueError(f"{model_id}: --da-background {choice!r}; known: "
                          f"{', '.join(sorted(name for name in choices if name != 'woof'))}, woof:<forecast folder>")
