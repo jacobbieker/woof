@@ -2379,9 +2379,15 @@ friends). So far:
     faster. v8.4.2's pressure-gradient error alone reaches 0.04 m/s in
     63 h there, so the plan's absolute criterion cannot be met. This
     deviation from the plan was agreed 2026-12-18.
-  - G-M3: after each move of a warm-core eddy, the < 3 h ssh variance and
-    barotropic KE are < 1% of the eddy's and < 2x the control's, and the
-    move keeps at least 95% of the eddy's KE.
+  - G-M3, on a 240/60 km family: after each move of a warm-core eddy, the
+    fast ssh variance and barotropic KE are < 1% of the eddy's and < 2x
+    the control's. "Fast" means the 6 h after the move minus a quadratic
+    in time, measured on the moved state's own samples. The move also
+    keeps at least 95% of the eddy's resolved KE, the KE of
+    edge(cell vectors(u)). On hexagons the edges carry a grid-scale mode
+    that cell vectors cannot hold (17-35% of an adjusting eddy's KE here),
+    and no move can carry it, so the gate measures the resolved part
+    (agreed 2026-12-18).
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because

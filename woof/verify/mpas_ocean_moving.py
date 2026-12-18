@@ -15,7 +15,7 @@ Woof-original verification; nothing here changes a default numeric result or exa
   reads the next member's init file, writes the carried state into its pools, and starts it as from
   an init file (the barotropic split and the diagnostics from the carried state).  The clock goes on.
 * **The analysers**: maximum speed, ssh moments, kinetic energy, the conservation receipts of every
-  move, and a high-pass of the ssh (G-M3) -- numpy only.
+  move, and the fast part of a window of probes (G-M3) -- numpy only.
 """
 from __future__ import annotations
 
@@ -414,20 +414,31 @@ def kinetic_energy_parts(snap: dict, edges=None) -> dict:
     return {"total": float(np.sum(w[:, None] * he * u * u)), "barotropic": float(np.sum(w * big_h * ubt * ubt))}
 
 
-def highpass(series, dt_s: float, cutoff_s: float = 3 * 3600.0) -> np.ndarray:
-    """``series`` (time first) less its centred running mean over ``cutoff_s`` (the ends: NaN)."""
+def resolved(run: MovingOcean, snap: dict) -> dict:
+    """``snap`` with its ``normalVelocity`` replaced by the part the cells' vectors carry (edges from
+    :func:`~woof.hex.mpas_ocean.moving.cell_vectors` and back): what a move can carry.  On hexagons the
+    edges hold a third more freedom than the cells' vectors -- a grid-scale mode no other mesh can
+    represent, which a move projects out; G-M3 judges the feature by its resolved part."""
+    from woof.hex.mpas_ocean import moving as mv
+    state, _ = mv.pool_state(run.pools)
+    cols = mv.pool_columns(run.pools)
+    e = mv.edge_velocity(mv.pool_mesh(run.pools), state.velocity, cols.max_level)
+    return dict(snap, normalVelocity=np.asarray(e[:snap["normalVelocity"].shape[0]], np.float64))
+
+
+def window_residual(times, series, order: int = 2) -> np.ndarray:
+    """``series`` (time first) less its least-squares polynomial of ``order`` in time over the window: what
+    varies faster than the window resolves (G-M3 judges each move on the moved state's own samples, so a
+    probe that falls in another cell after the move makes no step)."""
+    t = np.asarray(times, np.float64)
     x = np.asarray(series, np.float64)
-    m = max(1, int(round(cutoff_s / dt_s)))
-    half = m // 2
-    out = np.full(x.shape, np.nan)
-    c = np.cumsum(np.concatenate([np.zeros((1,) + x.shape[1:]), x]), axis=0)
-    for i in range(half, x.shape[0] - (m - 1 - half)):
-        lo = i - half
-        out[i] = x[i] - (c[lo + m] - c[lo]) / m
-    return out
+    tt = (t - t.mean()) / max(np.ptp(t), 1.0)
+    basis = np.stack([tt ** p for p in range(order + 1)], -1)
+    coef, *_ = np.linalg.lstsq(basis, x.reshape(x.shape[0], -1), rcond=None)
+    return (x.reshape(x.shape[0], -1) - basis @ coef).reshape(x.shape)
 
 
-__all__ = ["RADIUS", "MovingOcean", "disc_points", "family", "grid_cells", "highpass", "idealised_analysis",
+__all__ = ["RADIUS", "MovingOcean", "disc_points", "family", "grid_cells", "idealised_analysis",
            "idealised_master", "kinetic_energy", "kinetic_energy_parts", "max_speed", "member_init", "member_meshes",
-           "namelist_config", "probe_ssh", "random_walk", "region_edges", "snapshot", "ssh_stats", "uniform_mesh",
-           "wet_edges"]
+           "namelist_config", "probe_ssh", "random_walk", "region_edges", "resolved", "snapshot", "ssh_stats",
+           "uniform_mesh", "wet_edges", "window_residual"]
