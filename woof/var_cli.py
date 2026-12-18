@@ -853,11 +853,12 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
         if args.tl == "window":
             from woof import wrf_exact
 
-            if not wrf_exact.DIAGNOSTICS_ENABLED:
-                # the window is P3a's port of WRF's strict-order step: it reads the forecast's
-                # p_perturbation, which woof keeps only in strict mode (woof/grad/wrfplus/model.py)
-                raise ValueError("--tl window linearises about WRF's strict-order step: run with "
-                                 "GPUWM_WRF_EXACT=1 (and WOOF_WRF_EXACT_DIAGNOSTICS not 0)")
+            if wrf_exact.ENABLED and not wrf_exact.DIAGNOSTICS_ENABLED:
+                # the window is P3a's port of WRF's strict-order step.  Default (fast) mode's
+                # states are re-expressed in its storage (woof/grad/wrfplus/model.py
+                # strict_storage); a strict run with the diagnosis control off is neither
+                raise ValueError("--tl window: GPUWM_WRF_EXACT=1 with WOOF_WRF_EXACT_DIAGNOSTICS=0 keeps no p'; "
+                                 "run exact mode whole or the default (fast) mode")
         import datetime as dt
 
         t0 = dt.datetime.strptime(tmin[:19], "%Y-%m-%d_%H:%M:%S")
@@ -905,6 +906,14 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                       namelist={"name": Path(args.namelist).name, "sha256": _sha256(args.namelist)})
         if plan["schemes"]:
             recipe["schemes"] = plan["schemes"]
+        if args.tl == "window":
+            from woof import wrf_exact
+            from woof.grad.wrfplus import _fused
+
+            # exact: the word-exact tape route; fast (the default): the fused DUCU and
+            # Kessler kernels on CUDA (WOOF_WRFPLUS_FUSED_PHYSICS=0 keeps the tape)
+            recipe["window"] = {"mode": "exact" if wrf_exact.ENABLED else "fast",
+                                "physics_route": _fused.route()}
     if args.var4d_lbc:
         recipe["var4d_lbc"] = {"first_guess": Path(args.var4d_lbc_first_guess).name, "end": args.var4d_lbc_end,
                                "wrfbdy": Path(args.boundary).name if args.boundary is not None else None}

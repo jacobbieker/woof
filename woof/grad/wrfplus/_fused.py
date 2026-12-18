@@ -15,9 +15,11 @@ take inside a composite's tape (4D-Var L0).
 
 ``WOOF_WRFPLUS_FUSED_PHYSICS`` unset (or ``auto``): fused on CUDA outside
 exact mode (``GPUWM_WRF_EXACT=1``), tape in exact mode.  ``1`` asks for the
-fused route in either mode (an explicit opt-in: the 4D-Var window runs
-only in exact mode, so this is how L0 takes the fused kernels); ``0`` keeps
-the tape route.
+fused route in either mode (an explicit opt-in in exact mode, whose words
+it changes); ``0`` keeps the tape route.  The 4D-Var window runs in either
+mode (fast, the default, since 2026-12-18), so L0 takes the fused kernels
+by default and the tape in exact mode; ``woof var``'s receipt records the
+route (:func:`route`).
 """
 
 from __future__ import annotations
@@ -46,3 +48,14 @@ def active(xp) -> bool:
         if wrf_exact.ENABLED:
             return False
     return _real_cupy(xp)
+
+
+def route(xp=None) -> str:
+    """``"fused"`` or ``"tape"``: the route :func:`active` picks for ``xp``
+    (default: CuPy if importable; off CUDA the tape)."""
+    if xp is None:
+        try:
+            import cupy as xp
+        except ImportError:
+            return "tape"
+    return "fused" if active(xp) else "tape"

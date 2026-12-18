@@ -1019,6 +1019,42 @@ def _xland(state):
     return fields.get("xland")
 
 
+def strict_storage(out: dict, state, dtype) -> None:
+    """Re-express a default-mode (fast) state's arrays in ``out`` in the
+    strict storage the step's kernels read, in place.  Outside
+    ``GPUWM_WRF_EXACT=1`` woof holds theta' as ``theta - thb`` and keeps
+    only the full pressure; the step reads ``thp`` (and ``thp0``) as WRF's
+    ``t_2 = theta - 300`` (kernels/rk_stage.cu, small_step.cu, advance_w.cu,
+    lbc.cu take ``300 + thp``) and ``p_pert`` as WRF's p'.  So here, in
+    ``dtype``: ``thp = (thb + thp) - 300``, ``thb = 300`` and ``p_pert = p
+    - pb`` (when the state carries no p').  The lateral tables already hold
+    WRF's coupled ``theta - 300`` in both modes, and diff_opt 1's
+    ``diff1_theta_initial`` is ``theta - 300`` in both.  Under
+    ``GPUWM_WRF_EXACT=1`` the state already is in this storage (the
+    wrfinput door's ``thb = 300``, ``adopt_wrf_theta_carrier``) and nothing
+    changes, so exact mode's words are untouched."""
+    from woof import wrf_exact
+    if wrf_exact.ENABLED:
+        return
+    import cupy as cp
+    from woof.core.constants import T0
+    nz, ny, nx = out["thp"].shape
+    thb = cp.asarray(state.thb).astype(dtype)
+    if thb.ndim == 1:
+        thb = thb[:, None, None]
+    t0 = np.dtype(dtype).type(T0)
+    for n in ("thp", "thp0"):
+        if n in out:
+            out[n] = cp.ascontiguousarray((thb + out[n]) - t0)
+    if "thb" in out:
+        out["thb"] = cp.ascontiguousarray(cp.full((nz, ny, nx), t0, dtype=dtype))
+    if getattr(state, "p_perturbation", None) is None and "p_pert" in out:
+        pb = cp.asarray(state.pb).astype(dtype)
+        if pb.ndim == 1:
+            pb = pb[:, None, None]
+        out["p_pert"] = cp.ascontiguousarray(cp.asarray(state.p).astype(dtype) - pb)
+
+
 def run_state(state, cfg, dtype=np.float64, *, physics: str | None = None) -> dict:
     """The step dict of ``state``: device copies in ``dtype`` of every
     array the step's operators name, the base state 3-D, the strict
@@ -1049,6 +1085,8 @@ def run_state(state, cfg, dtype=np.float64, *, physics: str | None = None) -> di
             a = m if m is not None else state.mub2d + state.mup
         elif n == "p_pert":
             a = state.p_perturbation
+            if a is None:   # default storage keeps no p' (strict_storage below)
+                a = state.p
         else:
             a = getattr(state, n)
         a = cp.asarray(a)
@@ -1056,6 +1094,7 @@ def run_state(state, cfg, dtype=np.float64, *, physics: str | None = None) -> di
             lev = a.shape[0]
             a = cp.broadcast_to(a[:, None, None], (lev, ny, nx))
         out[n] = cp.ascontiguousarray(a.astype(dtype, copy=True))
+    strict_storage(out, state, dtype)
     for n in ("fnm", "fnp"):  # the acoustic operators take nz + 1 levels
         out[n + "_w"] = cp.concatenate([out[n], cp.zeros(1, dtype=dtype)])
     species = tl_species(state, physics)
