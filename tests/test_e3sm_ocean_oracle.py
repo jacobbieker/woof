@@ -486,6 +486,58 @@ def test_e4c_cases_exercise_their_options(reference):
     assert not _mismatches(as_block, ras)
 
 
+#: the parallel route's stated tolerance against the serial sums (both in
+#: correct mode): the largest change relative to the field's largest magnitude
+SI_PARALLEL_TOLERANCE = 1e-12
+
+
+def test_si_parallel_route_is_correct_mode_only():
+    assert split_step.si_parallel({"config_physics_mode": "correct"})
+    assert not split_step.si_parallel({"config_physics_mode": "exact"})
+
+
+@pytest.mark.parametrize("name", E4B_CASES + E4C_CASES)
+def test_si_parallel_route_is_within_tolerance_of_the_serial_sums(monkeypatch, name):
+    """User decision 2026-12-17: in correct mode the split-implicit
+    reductions are parallel block sums with the loop test on the device (and
+    'ras'/'block_jacobi' take the parallel packed inverse); the serial route
+    in the same mode is the reference."""
+    case = _case(name)
+    parallel = split_step.run_case(case, physics_mode="correct")
+    monkeypatch.setattr(split_step, "si_parallel", lambda configs: False)
+    serial = split_step.run_case(case, physics_mode="correct")
+    moved = 0
+    for key in ("state/ssh@2", "state/sshSubcycle@2", "state/normalVelocity@2", "state/layerThickness@2",
+                "state/normalBarotropicVelocity@2", "diagnostics/barotropicThicknessFlux"):
+        a, b = parallel[key][:-1], serial[key][:-1]
+        assert np.isfinite(a).all(), key
+        assert np.abs(a - b).max() <= SI_PARALLEL_TOLERANCE * np.abs(b).max(), key
+        moved += int((a != b).sum())
+    assert moved  # the parallel route ran (its sums are not the serial ones)
+
+
+def test_si_parallel_inverse_is_the_packed_inverse():
+    import cupy as cp
+    for n in (1, 2, 7, 64):
+        rs = np.random.RandomState(n)
+        b = rs.random_sample((n, n)) - 0.5
+        a = b @ b.T + n * np.eye(n)
+        packed = np.concatenate([a[:j + 1, j] for j in range(n)])
+        par, ser, info = cp.asarray(packed), cp.asarray(packed), cp.zeros(2, np.int32)
+        assert split_step._parallel_inverse(par, n)
+        split_step._launch("ocn_si_dpptrf_e3sm", 1, (ser, np.int32(n), info[:1]))
+        split_step._launch("ocn_si_dpptri_e3sm", 1, (ser, np.int32(n), info[1:]))
+        assert not cp.asnumpy(info).any()
+        par, ser = cp.asnumpy(par), cp.asnumpy(ser)
+        assert np.abs(par - ser).max() <= 1e-13 * np.abs(ser).max(), n
+    # a pivot that is not positive: the matrix back as it came (the init then takes LAPACK's routines)
+    a = np.diag([1.0, -1.0, 2.0])
+    packed = np.concatenate([a[:j + 1, j] for j in range(3)])
+    dev = cp.asarray(packed)
+    assert not split_step._parallel_inverse(dev, 3)
+    assert (cp.asnumpy(dev) == packed).all()
+
+
 def test_redi_options_refused_by_name():
     config = _case("e3sm_redi_constant_ramp")["config"]
     for knob, value in (("config_Redi_closure", "lat_depth"), ("config_Redi_horizontal_taper", "cosine")):
