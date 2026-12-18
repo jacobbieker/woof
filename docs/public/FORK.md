@@ -926,18 +926,24 @@ pack family, `sm86` (`woof.kernel_aot.UNIT_PACK_FAMILIES`), holds sm_86 images
 for the requests those lanes record, one file per compiler
 (`sm86-<compiler digest>.json.xz`) in `woof/data/kernel-packs`, which the fork's own
 wheel carries (the kernels companions are the engine's, so the fork cannot add to
-them; the pack is about 1.2 MB against 10.7 MB of room under PyPI's 100 MB file
+them; the two packs are 5.8 MB against 10.7 MB of room under PyPI's 100 MB file
 limit). It is the same
 NVRTC compile of the same source with the same options, bound by the same
 identity, source, option, header-tree and image checks as every other pack, so
 output is byte-identical to the JIT build; a request it lacks compiles as
 before. `ARCHITECTURES` is unchanged (the other packs are not rebuilt); the
-loader also accepts `EXTRA_ARCHITECTURES = ("sm_86",)`. Opt-in sources
+loader also accepts `EXTRA_ARCHITECTURES = ("sm_86",)`. The hex core
+(`woof.hex.cuda_backend.aot`, which RDA's model build compiles through: 244 of
+its 322 cold seconds) has its own pack loader, so it has its own supplement,
+`sm86hex-<compiler digest>.json.xz` (301 images, 4.6 MB; the other is 107
+images, 1.2 MB). Both are for NVRTC 13.4.92 (`gpu-cu13`) only; other compilers
+compile as before. A kernel source edit leaves its image unbound (it compiles
+through NVRTC) until the pack is re-recorded. Opt-in sources
 (`cuda_powf`) are never put in it, so it carries no NVIDIA-derived or LGPL
 code. Re-record when a kernel the lanes use changes:
 `tools/record_sm86_requests.sh OUT COMMAND...` on a card in the exact
-CuPy/NVRTC environment, then `tools/build_sm86_pack.py --recordings OUT/rec-*.json`
-(CPU workers; cap them on a shared host).
+CuPy/NVRTC environment, then `tools/build_sm86_pack.py --recordings OUT/rec-*.json` and
+`--hex --recordings OUT/hex-*.json` (CPU workers; cap them on a shared host).
 
 ### Continuous integration and releases
 
