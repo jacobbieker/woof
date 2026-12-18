@@ -61,6 +61,10 @@ releases and is kept as upstream wrote it.
     `time_of_day_out_of_training`. The hourly sources (era5, ifs, gfs, hrrr) still refuse a minute and name
     this route.
   - Fix: the `woof earth2` job's setup cycle token keeps the minute (`%H` dropped it; latent until now).
+  - Adopted frames are opened (whole globe, every input variable); the runner checks the model's input times
+    against the analyses made and selects the model's own lat/lon labels exactly. Forecast reuse and the job's
+    fetch cache key on the adopted folders and their receipt hashes. `WOOF_EARTH2_ANALYSIS_PYTHON` /
+    `WOOF_EARTH2_ANALYSIS_ENV` give the analyses their own interpreter (recorded in `ic_analysis`).
   - No default changes. Whole-hour requests, file names and receipts are unchanged apart from the table hash,
     which moves with the new table entries. WRF prep from a minute start waits on the WRF and hex minute-start changes.
 - Earth-2: off-cycle analyses. `earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute.

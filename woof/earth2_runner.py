@@ -715,7 +715,9 @@ def prefetch_initial_conditions(request, input_coords, workers):
                     deferred="the Earth-2 analysis frames are made by the generating run")
     source = _ic_source(request)
     if isinstance(source, WoofAnalysisSource):
-        source.require(input_coords["variable"])
+        source.require(input_coords["variable"],
+                       {"lead_time": np.array(input_coords["lead_time_ns"], dtype="timedelta64[ns]")},
+                       init=request["init"])
     x = fetch_data(source=source, time=np.array([np.datetime64(request["init"])]),
                    variable=np.array(input_coords["variable"]),
                    lead_time=np.array(input_coords["lead_time_ns"], dtype="timedelta64[ns]"),
@@ -1650,16 +1652,22 @@ class WoofAnalysisSource:
     ``frames`` maps each analysis time (naive UTC ISO) to member 0's lead-0 frame of that analysis run, the
     NetCDF layout ``_write_frame`` writes (and :func:`_woof_background` reads). ``source(time, variable)``
     gives an ``xr.DataArray`` over ``(time, variable, lat, lon)`` in ARCO's conventions (latitude from north
-    to south, longitude 0..360 east), so ``fetch_data`` takes it as it takes ARCO: history leads are times
-    here, and a model grid that is an exact subset (720 rows of HealDA's 721) is selected by ``fetch_data``.
-    A time or variable the analyses lack is refused; nothing is regridded or filled."""
+    to south, longitude 0..360 east); history leads are times here. Once :meth:`require` has the model's
+    ``input_coords``, the source itself selects the model's lat/lon labels exactly (720 rows of HealDA's 721,
+    a 1-degree grid from a 0.25-degree one) and checks the shape, rather than relying on Earth2Studio's
+    ``map_field`` (whose fallback is a nearest-label selection). A time or variable the analyses lack is
+    refused; nothing is regridded or filled."""
 
-    def __init__(self, frames, analysis=None, **_):
+    def __init__(self, frames, analysis=None, model=None, lat=None, lon=None, **_):
         import numpy as np
         self.analysis = analysis or "Earth-2"
+        self.model = model or "the model"
         self.frames = {np.datetime64(str(moment), "ns"): str(path) for moment, path in dict(frames).items()}
         self._variables = None
         self._grid = None
+        self._target = None
+        if lat is not None and lon is not None:
+            self.target(lat, lon)
 
     def _read(self, path):
         import xarray as xr
@@ -1674,21 +1682,43 @@ class WoofAnalysisSource:
                 self._grid = (np.asarray(frame["lat"].values), np.asarray(frame["lon"].values))
         return self._variables, self._grid
 
-    def require(self, variables, coords=None):
-        """Refuse a model whose inputs the analysis lacks, or whose grid it does not hold exactly."""
+    def target(self, lat, lon):
+        """Serve the model's own lat/lon labels (selected exactly from the analysis grid, never regridded)."""
+        import numpy as np
+        self._target = (np.asarray(lat, dtype=float), np.asarray(lon, dtype=float))
+
+    def require(self, variables, coords=None, *, init=None):
+        """Refuse a model whose inputs the analysis lacks, whose grid it does not hold exactly, or whose
+        input times (``init`` + each ``input_coords`` lead) are not among the analyses woof made."""
         import numpy as np
         have, (lat, lon) = self._inventory()
         missing = [str(name) for name in np.asarray(variables).tolist() if str(name) not in have]
         if missing:
-            raise ValueError(f"the {self.analysis} analysis has no {', '.join(missing)}, which the model takes as "
-                             "input; start it from another source")
-        if coords is not None and "lat" in _sizes(coords) and "lon" in _sizes(coords):
+            raise ValueError(f"{self.model}: the {self.analysis} analysis has no {', '.join(missing)}, which the "
+                             "model takes as input; start it from another source")
+        if coords is None:
+            return
+        sizes = _sizes(coords)
+        if "lat" in sizes and "lon" in sizes:
             want_lat = np.round(np.asarray(_labels(coords, "lat"), dtype=float), 6)
             want_lon = np.round(np.asarray(_labels(coords, "lon"), dtype=float) % 360.0, 6)
             if not (np.isin(want_lat, np.round(lat.astype(float), 6)).all()
                     and np.isin(want_lon, np.round(lon.astype(float) % 360.0, 6)).all()):
-                raise ValueError(f"the model reads a {want_lat.size}x{want_lon.size} grid the {self.analysis} "
+                raise ValueError(f"{self.model} reads a {want_lat.size}x{want_lon.size} grid the {self.analysis} "
                                  f"analysis ({lat.size}x{lon.size}) does not hold; it is not regridded")
+            self.target(_labels(coords, "lat"), _labels(coords, "lon"))
+        if init is not None and "lead_time" in sizes:
+            leads = np.asarray(_labels(coords, "lead_time")).astype("timedelta64[ns]")
+            start = np.datetime64(str(init), "ns")
+            absent = [start + lead for lead in leads if start + lead not in self.frames]
+            if absent:
+                raise ValueError(
+                    f"{self.model} reads its input at "
+                    + ", ".join(str(start + lead)[:16] for lead in leads)
+                    + f"; woof made the {self.analysis} analyses at "
+                    + ", ".join(str(moment)[:16] for moment in sorted(self.frames))
+                    + f" (no {', '.join(str(moment)[:16] for moment in absent)}). The table's "
+                    "input_history_hours for this row disagree with the model; it is not started")
 
     def __call__(self, time, variable):
         import numpy as np
@@ -1716,9 +1746,29 @@ class WoofAnalysisSource:
                 raise ValueError(f"the {self.analysis} analyses are on different grids")
             grid = (lat, lon)
             stacks.append(stack)
-        return xr.DataArray(np.stack(stacks), dims=("time", "variable", "lat", "lon"),
-                            coords={"time": times, "variable": np.array(variables),
-                                    "lat": grid[0], "lon": grid[1]})
+        values, (lat, lon) = np.stack(stacks), grid
+        if self._target is not None:
+            values, lat, lon = self._select(values, lat, lon)
+        return xr.DataArray(values, dims=("time", "variable", "lat", "lon"),
+                            coords={"time": times, "variable": np.array(variables), "lat": lat, "lon": lon})
+
+    def _select(self, values, lat, lon):
+        """The model's lat/lon labels, each an exact analysis label (rounded to 1e-6 degrees)."""
+        import numpy as np
+        want_lat, want_lon = self._target
+        rows = {value: index for index, value in enumerate(np.round(lat.astype(float), 6).tolist())}
+        columns = {value: index for index, value in enumerate(np.round(lon.astype(float) % 360.0, 6).tolist())}
+        try:
+            row_index = [rows[value] for value in np.round(want_lat, 6).tolist()]
+            column_index = [columns[value] for value in np.round(want_lon % 360.0, 6).tolist()]
+        except KeyError as error:
+            raise ValueError(f"{self.model} reads a {want_lat.size}x{want_lon.size} grid the {self.analysis} "
+                             f"analysis ({lat.size}x{lon.size}) does not hold; it is not regridded") from error
+        values = values[:, :, row_index][:, :, :, column_index]
+        if values.shape[-2:] != (want_lat.size, want_lon.size):
+            raise ValueError(f"{self.model}: the {self.analysis} analysis selected onto {values.shape[-2:]}, "
+                             f"not the model's {want_lat.size}x{want_lon.size}")
+        return values, want_lat, want_lon
 
 
 def _observations_with_wis2(wis2, streams, sources, schemas, init, fetch_dataframes):
@@ -1922,7 +1972,9 @@ def main(argv) -> int:
         source = _ic_source(request)
         if isinstance(source, WoofAnalysisSource):
             # The model's own inputs, before any rollout: every variable, on a grid the analysis holds.
-            source.require(_labels(model.input_coords(), "variable"), model.input_coords())
+            # Then the model's input times, init + each input_coords lead, must be analyses woof made,
+            # and the source serves the model's lat/lon labels itself.
+            source.require(_labels(model.input_coords(), "variable"), model.input_coords(), init=request["init"])
         output_coords = OrderedDict()
         area = request.get("area")
         # Use the model's declared output grid, including 720-row or regional
