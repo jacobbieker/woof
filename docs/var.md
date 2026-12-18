@@ -1754,17 +1754,22 @@ WIS2 observations at 12 UTC (some held out) and at 15 UTC.
 | RMS | background | RDA 4D-Var | hex 3D-Var |
 |---|---|---|---|
 | analysis, assimilated sonde T (K) | 0.919 | 0.649 | 0.391 |
+| analysis, assimilated AMV v (m/s) | 5.18 | 3.58 | 4.42 |
 | analysis, assimilated station pressure (Pa) | 74.9 | 75.3 | 21.7 |
 | analysis, held-out sonde T (K) | 1.113 | 1.123 | 1.108 |
 | analysis, held-out sonde v (m/s) | 1.680 | 1.833 | 1.685 |
-| 3 h forecast, sonde T (K) | 1.488 | 1.422 | 1.486 |
-| 3 h forecast, aircraft v (m/s) | 1.663 | 1.692 | 1.655 |
-| 3 h forecast, station pressure (Pa) | 92.0 | 94.0 | 92.4 |
+| 3 h forecast, 15 UTC sonde T (K) | 1.488 | 1.422 | 1.486 |
+| 3 h forecast, 15 UTC sonde u (m/s) | 0.839 | 0.776 | 0.846 |
+| 3 h forecast, 15 UTC aircraft v (m/s) | 1.663 | 1.692 | 1.655 |
+| 3 h forecast, 15 UTC station pressure (Pa) | 92.0 | 94.0 | 92.4 |
 
-- Hex 3D-Var fits the assimilated observations more closely.
-- On held-out upper air, hex 3D-Var is level with or slightly better than the background.
-- By 3 hours the boundaries dominate this small domain. All three forecasts are within a few percent of each other.
-- Run times on an A6000: RDA 20 minutes and 11.5 GB of GPU memory; hex 3D-Var 4.4 minutes and 0.5 GB.
+- Hex 3D-Var fits the assimilated sondes, aircraft and station pressure more closely than RDA does. RDA fits the
+  assimilated AMVs more closely.
+- On the held-out observations, hex 3D-Var stays within 0.5% of the background. RDA's analysis is further from the
+  held-out sonde winds.
+- At 3 hours, RDA's forecast is better for sondes (T 4%, u 8% better than the background forecast). Hex 3D-Var's
+  forecast is within 1% of the background forecast's. Both are slightly worse for station pressure.
+- Run times on an A6000: RDA 20 minutes and 11 GiB of GPU memory; hex 3D-Var 4.4 minutes and 0.5 GiB.
 
 ### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
 
