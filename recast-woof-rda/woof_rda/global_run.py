@@ -212,6 +212,15 @@ def check_fits(mesh: Mapping[str, Any], n_steps: int, need: Mapping[str, Any], f
     return avail
 
 
+DEFAULT_CAP_GIB = 60.0   # the driver's own default (upstream 1.2.7): below the tape arena's 64 GiB threshold
+
+
+def resolve_default_cap(avail_gib: float) -> float:
+    """The budget passed to the driver without --max-vram-gib: the driver's 60 GiB, or the floor of what the
+    device has when that is smaller (a card with 64 GiB or more free no longer gets an arena-sized budget)."""
+    return float(min(DEFAULT_CAP_GIB, math.floor(avail_gib)))
+
+
 # ------------------------------------------------------------------------------------------------- observations
 def ingest_raw(raw_dir: Path, out_dir: Path, t0: dt.datetime) -> Dict[str, Any]:
     """GDAS prepbufr / GPS-RO BUFR under ``raw_dir`` into the driver's npz files (obs_ingest)."""
@@ -423,7 +432,7 @@ def run(args: Any, area: Any) -> int:
     need = estimate_device_gib(mesh["cells"], mesh["edges"], mesh["levels"], n_steps, be)
     name, free = device_available(gpu, be)
     avail = check_fits(mesh, n_steps, need, free, args.max_vram_gib, name, be)
-    cap = float(args.max_vram_gib) if args.max_vram_gib is not None else math.floor(avail)
+    cap = float(args.max_vram_gib) if args.max_vram_gib is not None else resolve_default_cap(avail)
     print(f"[global] {mesh['name']} ({mesh['cells']:,} cells, {mesh['levels']} levels) window {window:g} min "
           f"({n_steps} x {dt_s:g} s), {max_iters} iterations on {name} ({be}): needs about {need['need_gib']:.1f} GiB, "
           f"{avail:.1f} GiB available; {sum(counts.values()):,} observations in the window", flush=True)
