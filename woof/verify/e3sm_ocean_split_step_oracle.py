@@ -201,6 +201,19 @@ CASES = (
     # inverse on nCellsHalo(2) cells, DSPMV each application) under sbicg on
     # a restart; 'block_jacobi' (the owned cells) on a cold start with one
     # outer iteration (two large barotropic iterations)
+    # E4b leftovers: above SI_RAS_CELL_LIMIT (1200) cells E3SM's LAPACK build
+    # swaps 'ras' for Jacobi and s-step CG with serial sums (a 1210-cell draw
+    # of the same mesh, the fixture keeping the step's state and the solver's
+    # vectors); two iterations of one large iteration each with a cell whose
+    # column top is 12 m down (ismf = 0, the solver about the bottom depth)
+    ("e3sm_si_fallback_1210", "split_defaults", {
+        "config_time_integrator": "split_implicit", "_n_cells": 1210,
+        "_keep": ("state/ssh@2", "state/sshSubcycle@2", "state/normalBarotropicVelocity@2",
+                  "state/normalVelocity@2", "state/layerThickness@2", "diagnostics/barotropicThicknessFlux",
+                  "diagnostics/SIvec_r0", "diagnostics/SIvec_r1", "diagnostics/SIvec_rh1",
+                  "diagnostics/SIvec_q0")}),
+    ("e3sm_si_two_iter_large1_sunk", "split_defaults", {
+        **SI_BASE, "config_n_ts_iter": 2, "config_n_btr_si_large_iter": 1, "_sunk_cell": 12.0}),
     ("e3sm_si_ras_sbicg", "split_defaults", {"config_time_integrator": "split_implicit"}),
     ("e3sm_si_block_jacobi_cold", "split_defaults", {
         "config_time_integrator": "split_implicit", "config_btr_si_preconditioner": "block_jacobi",
@@ -237,6 +250,20 @@ def _physical_inputs(case: dict, config: dict) -> None:
         f["vegetationDensity"] = 50.0 + 950.0 * rs.random_sample(n)
         f["vegetationDensity"][::5] = 0.0
         f["vegetationManning"] = rs.random_sample(n)
+
+
+def _sunk_cell(case: dict, depth: float) -> None:
+    """Cell 1's layers thinned by one factor so that its column top (the
+    sum of its thicknesses less the bottom depth, the split-implicit init's
+    new SSH) sits ``depth`` m below the surface, with the SSH there too:
+    below -10 m, ocn_time_integration_si_init linearizes the solver about the
+    bottom depth alone (ismf = 0)."""
+    m, st = case["pools"]["mesh"], case["pools"]["state"]
+    h = st["layerThickness"]
+    lo, hi = int(m["minLevelCell"][0]) - 1, int(m["maxLevelCell"][0])
+    bottom = float(m["bottomDepth"][0])
+    h[0, lo:hi] *= (bottom - depth) / float(np.sum(h[0, lo:hi]))
+    st["ssh"][0] = -depth
 
 
 def _consistent_cell_edges(case: dict) -> None:
@@ -280,6 +307,8 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
     if precision != "r8":
         raise ValueError("the E3SM ocean oracle is built at RKIND 8 only (E3SM's ocean is double precision)")
     row = next(r for r in _v842.CASES if r[0] == v842_name)
+    if overrides.get("_n_cells"):  # the v8.4.2 case's mesh drawn at another size (same seed)
+        row = (row[0], row[1], int(overrides["_n_cells"]), *row[3:])
     case = _v842.make_case(*row, precision=precision)
     case["name"], case["seed"] = name, row[1]
     v842cfg = case["config"]
@@ -299,6 +328,10 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
         _consistent_cell_edges(case)
     _e3sm_mesh(case, config)
     _physical_inputs(case, config)
+    if overrides.get("_sunk_cell"):
+        _sunk_cell(case, float(overrides["_sunk_cell"]))
+    if overrides.get("_keep"):  # the fields the fixture keeps (a large case's)
+        case["keep"] = tuple(overrides["_keep"])
     # the v8.4.2 case's own options ride along; no E3SM routine reads them
     case["config"] = {**{k: v for k, v in v842cfg.items() if k not in types}, **config}
     case["v842_case"] = v842_name
@@ -609,25 +642,31 @@ def _claim_kites(m: dict, rs: np.random.RandomState) -> None:
     nv1, vd = cov.shape
     owner = np.zeros((nv1, vd), np.int32)  # 0: free
     order = rs.permutation(nv1 - 1)
+    # the cells' claimed vertices and the first vertex in `order` with a free
+    # slot (slots are only ever taken, so that position only moves forward)
+    claimed: list[set] = [set() for _ in range(len(nec) - 1)]
+    first_spare = 0
     for c in range(len(nec) - 1):
         for i in range(int(nec[c])):
             v = int(voc[c, i]) - 1
-            if (owner[v] == c + 1).any():
+            if v in claimed[c]:
                 continue
             free = np.flatnonzero(owner[v] == 0)
             if not len(free):
-                mine = [u for u in range(nv1 - 1) if (owner[u] == c + 1).any()]
-                spare = [u for u in order if (owner[u] == 0).any()]
-                v = mine[0] if mine else (spare[0] if spare else None)
+                while first_spare < len(order) and not (owner[order[first_spare]] == 0).any():
+                    first_spare += 1
+                mine = min(claimed[c]) if claimed[c] else None
+                v = mine if mine is not None else (int(order[first_spare]) if first_spare < len(order) else None)
                 if v is None:
                     raise ValueError("no free vertex slot for a kite")
                 voc[c, i] = v + 1
-                if mine:
+                if mine is not None:
                     continue
                 free = np.flatnonzero(owner[v] == 0)
             j = int(free[0])
             owner[v, j] = c + 1
             cov[v, j] = c + 1
+            claimed[c].add(v)
 
 
 def _e3sm_mesh(case: dict, config: dict) -> None:

@@ -205,6 +205,10 @@ _PROVIDERS: dict[str, tuple[str, ...]] = {
     "numcodecs": ("numcodecs",),
     "google": ("google-cloud-storage",),
     "osmium": ("osmium",),
+    # The opt-in WIS2 live feed (woof obs wis2 live): MQTT, and the archive's
+    # own decoders -- see _OPTIONAL_BY_DESIGN.
+    "paho": ("paho-mqtt",),
+    "planetary_datasets": ("planetary-datasets",),
 }
 
 #: Modules this project deliberately never declares, because a *declared*
@@ -536,6 +540,16 @@ _OPTIONAL_BY_DESIGN: dict[str, str] = {
         "woof/energy/inventory_global.py reads .osm.pbf extracts with "
         "pyosmium only for --format osm-pbf and raises InventoryRefused "
         "naming the install (and the Overpass alternative) without it."
+    ),
+    "paho": (
+        "woof/obs/wis2_live.py subscribes to the WIS2 Global Broker with "
+        "paho-mqtt only for `woof obs wis2 live collect`, and raises LiveError "
+        "naming the install without it; nothing else in woof uses MQTT."
+    ),
+    "planetary_datasets": (
+        "woof/obs/wis2_live.py decodes live WIS2 objects with the archive's own "
+        "targets (planetary-datasets, a git install with eccodes) only for the "
+        "opt-in live feed, and raises LiveError naming the install without it."
     ),
 }
 

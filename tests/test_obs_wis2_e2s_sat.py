@@ -382,10 +382,36 @@ def test_iasi_radiance_reads_cap_zarr_concurrency(monkeypatch):
     import contextlib
     seen, real = [], sat._zarr_concurrency
     monkeypatch.setattr(sat, "_zarr_concurrency", lambda limit: (seen.append(limit), contextlib.nullcontext())[1])
+    monkeypatch.setattr(sat, "READ_CONCURRENCY", {"iasi": 2})  # what an affected interpreter gets
     sat.ir_frame(_iasi_root(), "iasi", START, END, Counter())
-    assert seen == [sat.READ_CONCURRENCY["iasi"]] == [2]
+    monkeypatch.setattr(sat, "READ_CONCURRENCY", {})
+    sat.ir_frame(_iasi_root(), "iasi", START, END, Counter())
+    assert seen == [2, None]
     zarr = pytest.importorskip("zarr")
     before = zarr.config.get("async.concurrency")
     with real(2):
         assert zarr.config.get("async.concurrency") == 2
     assert zarr.config.get("async.concurrency") == before
+
+
+@pytest.mark.parametrize("version, free_threaded, malloc, kept", [
+    ((3, 14, 10), True, None, True),  # gh-161420: the pixi envs' interpreter until the 3.14.11 pin
+    ((3, 14, 0), True, None, True),
+    ((3, 13, 1), True, None, True),  # older free-threaded builds: not measured, so kept as affected
+    ((3, 14, 11), True, None, False),
+    ((3, 15, 2), True, None, True),
+    ((3, 15, 3), True, None, False),
+    ((3, 14, 10), False, None, False),  # the GIL build's pymalloc
+    ((3, 14, 10), False, "mimalloc", True),
+    ((3, 14, 10), False, "mimalloc_debug", True),
+    ((3, 16, 0), True, None, False),
+])
+def test_the_fresh_process_workaround_follows_the_interpreter(version, free_threaded, malloc, kept):
+    assert sat.keeps_cross_thread_frees(version, free_threaded, malloc or "") is kept
+
+
+def test_the_pinned_interpreter_needs_no_workaround():
+    """pixi pins python-freethreading >= 3.14.11; on it the IASI pieces build in this process."""
+    if sat.keeps_cross_thread_frees():
+        pytest.skip("an affected interpreter: the workaround applies")
+    assert not sat.LEAKY_INTERPRETER and sat.FRESH_PROCESS == frozenset() and sat.READ_CONCURRENCY == {}

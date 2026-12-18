@@ -393,11 +393,27 @@ def generate_particles(coordinates, prop, ident, release, release_prop, control,
     source = cp.zeros(nrel,cp.int32) if not imported else cp.ascontiguousarray(cp.asarray(release_source,dtype=cp.int32))
     if life.shape!=(nrel,) or source.shape!=(nrel,):
         raise ValueError("imported firebrand records must align with release positions")
-    _launch("sfire_spotting_generate",1,(coords,prop,ident,release,release_prop,life,source,control,
+    # sfire_spotting_generate's words in parallel kernels (that one-thread kernel is
+    # their reference): count, check, write, consume, finish
+    work = cp.zeros(3,cp.int32)
+    work[2:] = 2147483647
+    dims = tuple(map(np.int32,(capacity,nrel)))
+    _launch("sfire_spotting_generate_count",max(capacity,nrel,1),(ident,release,work,*dims))
+    _launch("sfire_spotting_generate_check",max(nrel,1),(ident,release,work,*dims))
+    _launch("sfire_spotting_generate_write",max(nrel,1),(coords,prop,ident,release,release_prop,life,source,control,work,
         *map(np.int32,(capacity,nrel,imported,source_prefix))))
-    if int(control[2].item()):
-        raise ValueError("firebrand insertion requires contiguous active particles and valid positive release positions")
+    _launch("sfire_spotting_generate_consume",max(3*nrel,1),(release,work,*dims))
+    _launch("sfire_spotting_generate_finish",1,(control,work,np.int32(capacity)))
+    # read now (describe=None), as the serial insert did: a deferred refusal would let
+    # the step compact a partly written particle state before the drain raised
+    from woof.core.health_ledger import read_status
+    if read_status(control[2:],site="sfire-spotting-insert",describe=None):
+        _insert_refused(1)
     return coords,prop,ident,release,control
+
+
+def _insert_refused(flags):
+    raise ValueError("firebrand insertion requires contiguous active particles and valid positive release positions")
 
 
 def approximate_order(values, order):

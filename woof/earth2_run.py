@@ -565,10 +565,14 @@ def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str)
     The frames are :mod:`woof.obs.wis2_e2s`'s over the row's observation
     window; a directory already holding frames of this cycle and window is
     reused (a CPU-stage run builds them, the generating run reads them).
+    ``WOOF_WIS2_LIVE=<spool>`` (opt-in) builds them from a live-feed spool
+    (:mod:`woof.obs.wis2_live`) instead of the archive, every time: a spool still
+    collecting can give the generating run more objects than the CPU stage saw.
     """
     from datetime import timezone
     import numpy as np
     from woof.obs import wis2_e2s
+    live = os.environ.get("WOOF_WIS2_LIVE", "").strip()
     directory = Path(out) / WIS2_OBS_DIR
     window = [int(hours) for hours in observations["window_hours"]]
     path = directory / "wis2-e2s.json"
@@ -578,7 +582,13 @@ def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str)
         receipt = None
     init = np.datetime64(cycle.replace(tzinfo=None) if cycle.tzinfo is None else
                          cycle.astimezone(timezone.utc).replace(tzinfo=None), "s")
-    if (receipt is None or receipt.get("schema") != wis2_e2s.SCHEMA or receipt.get("init") != str(init)
+    if live:
+        from woof.obs import wis2_live
+        print(f"fetch: reading the live WIS2 spool {live} over {window} h around {init} into {directory}", flush=True)
+        receipt = wis2_live.e2s(live, init.astype(object), directory, streams=wis2_e2s.HEALDA_STREAMS,
+                                window_hours=window)
+    elif (receipt is None or receipt.get("schema") != wis2_e2s.SCHEMA or receipt.get("init") != str(init)
+            or str(receipt.get("store", "")).startswith("live:")
             or receipt.get("window_hours") != window or receipt.get("box") != list(wis2_e2s.GLOBE)
             or set(receipt.get("requested", receipt.get("streams", ()))) != set(wis2_e2s.HEALDA_STREAMS)
             or _amsua_ta_fitted(receipt) != _amsua_ta_fitted(None)
@@ -591,7 +601,8 @@ def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str)
             "channels": {stream: meta["channels"] for stream, meta in receipt.get("channels", {}).items()},
             "receipt": {key: receipt.get(key) for key in ("schema", "store", "snapshot", "init", "window_hours",
                                                           "streams", "channels", "quality_mark", "errors", "licence",
-                                                          "qc")}}
+                                                          "qc", "live")
+                         if key in receipt or key != "live"}}
 
 
 def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path,
