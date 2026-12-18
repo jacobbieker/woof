@@ -787,9 +787,13 @@ extern "C" __global__ void ocn_ab2_init_cold_e3sm(
 // s-step BiCGStab ('sbicg') on vectors 1..nPrecVec (the owned cells); the
 // SIcst scalars live in cst (SI_* below), updated by one thread, so the
 // iteration's algebra and its x**2.0 (glibc's pow) run on the device. The
-// reductions are one thread's sum in the oracle's order: a serial sum over
-// 1..nCellsOwned (the one-rank MPI_Allreduce), or with partition match
-// mpas_global_sum_nfld's Knuth double-double accumulation (its high word).
+// reductions are, in exact mode, one thread's sum in the oracle's order: a
+// serial sum over 1..nCellsOwned (the one-rank MPI_Allreduce), or with
+// partition match mpas_global_sum_nfld's Knuth double-double accumulation
+// (its high word). In fast/corrected mode (user decision 2026-12-17) they are
+// parallel block sums (ocn_si_dot_par_e3sm) and the loop test runs on the
+// device (si_running), so the host reads the residual only every few
+// iterations; an iteration after convergence changes nothing.
 #define SI_ALPHA0 0
 #define SI_ALPHA1 1
 #define SI_BETA0 2
@@ -801,6 +805,12 @@ extern "C" __global__ void ocn_ab2_init_cold_e3sm(
 #define SI_RHO1 8
 #define SI_RESID 9
 #define SI_G 10  // the reduction's results, SI_G + field
+// the parallel route's convergence state (fast/corrected mode): the solve's
+// tolerance, its iteration count, and whether this iteration ran (its tail
+// reads it; the scalar kernel sets it)
+#define SI_TOL 20
+#define SI_ITER 21
+#define SI_ACTIVE 22
 
 // ocn_time_integration_si_init's scalars, one thread: out = [area_mean,
 // mean_num_cells, tolerance_outer, tolerance_inner, dt_si, R1_alpha1s_g_dts,
@@ -952,6 +962,203 @@ extern "C" __global__ void ocn_si_precond_e3sm(rk *out, const rk *in, const rk *
     out[c] = jacobi ? M(in[c], prec[c]) : in[c];
 }
 
+// 'ras' and 'block_jacobi' (ocn_time_integrator_si_preconditioner, LAPACK
+// build): the packed upper triangle of the barotropic operator on cells
+// 1..nPrecVec, AP(i + (j-1)*j/2) = A(i,j) for i <= j, row iCell's entries
+// summed in its edge order (+-edgeSign*dvEdge*min(bottomDepth)/dcEdge), the
+// diagonal less 4/(g*dt**2)*area; one thread per row, ap zeroed before
+extern "C" __global__ void ocn_si_prec_ras_build_e3sm(
+    rk *ap, const rk *bottomDepth, const rk *dvEdge, const rk *dcEdge, const rk *areaCell,
+    const int *nEdgesOnCell, const int *edgesOnCell, const int *edgeSignOnCell, const int *cellsOnEdge,
+    int nPrecVec, int me, rk gravity, rk dt)
+{
+    const int c = e3_thread();
+    if (c >= nPrecVec) return;
+    for (int i = 0; i < nEdgesOnCell[c]; ++i) {
+        const int e = edgesOnCell[c * me + i] - 1;
+        const int c1 = cellsOnEdge[e * 2] - 1, c2 = cellsOnEdge[e * 2 + 1] - 1;
+        const rk thick = e3_min(bottomDepth[c1], bottomDepth[c2]);
+        const rk flux = D(M(M((rk)edgeSignOnCell[c * me + i], dvEdge[e]), thick), dcEdge[e]);
+        // one rank: globalCellId is the cell's index, so its test is cell <= nPrecVec
+        if (c1 >= c && c1 < nPrecVec) { const int a = c + c1 * (c1 + 1) / 2; ap[a] = A(ap[a], flux); }
+        if (c2 >= c && c2 < nPrecVec) { const int a = c + c2 * (c2 + 1) / 2; ap[a] = S(ap[a], flux); }
+    }
+    const int d = c + c * (c + 1) / 2;
+    ap[d] = S(ap[d], M(D(4.0, M(gravity, glibc_pow(dt, 2.0))), areaCell[c]));
+}
+
+// prec_ivmat(:,1) = -prec_ivmat(:,1), the packed matrix's n entries
+extern "C" __global__ void ocn_si_negate_e3sm(rk *ap, int n)
+{
+    const int k = e3_thread();
+    if (k >= n) return;
+    ap[k] = -ap[k];
+}
+
+// Reference-LAPACK 3.12.0's DPPTRF('U'), one thread (each column's DTPSV
+// forward substitution and DDOT in their serial order; DDOT's unrolled
+// sum is left-to-right). info: 0, or the column whose pivot is not
+// positive (its AP(JJ) left as AJJ, as DPPTRF does)
+extern "C" __global__ void ocn_si_dpptrf_e3sm(rk *ap, int n, int *info)
+{
+    if (e3_thread() != 0) return;
+    int jj = 0;
+    for (int J = 1; J <= n; ++J) {
+        const int jc = jj + 1;
+        jj += J;
+        const int x0 = jc - 2;  // X(i) is ap[x0 + i]
+        int kk = 1;  // DTPSV('Upper', 'Transpose', 'Non-unit', J-1, AP, AP(JC), 1)
+        for (int j = 1; j <= J - 1; ++j) {
+            rk temp = ap[x0 + j];
+            int k = kk;
+            for (int i = 1; i <= j - 1; ++i) { temp = S(temp, M(ap[k - 1], ap[x0 + i])); ++k; }
+            temp = D(temp, ap[kk + j - 2]);
+            ap[x0 + j] = temp;
+            kk += j;
+        }
+        rk dot = 0.0;  // DDOT(J-1, AP(JC), 1, AP(JC), 1)
+        for (int i = 1; i <= J - 1; ++i) dot = A(dot, M(ap[x0 + i], ap[x0 + i]));
+        const rk ajj = S(ap[jj - 1], dot);
+        if (ajj <= 0.0) { ap[jj - 1] = ajj; *info = J; return; }
+        ap[jj - 1] = __dsqrt_rn(ajj);
+    }
+    *info = 0;
+}
+
+// Reference-LAPACK 3.12.0's DPPTRI('U'), one thread: DTPTRI('U', 'Non-unit')
+// (info: the first zero pivot, and nothing changed) then inv(U)*inv(U)**T
+// by DSPR and DSCAL, each in its serial order
+extern "C" __global__ void ocn_si_dpptri_e3sm(rk *ap, int n, int *info)
+{
+    if (e3_thread() != 0) return;
+    int jj = 0;
+    for (int J = 1; J <= n; ++J) {
+        jj += J;
+        if (ap[jj - 1] == 0.0) { *info = J; return; }
+    }
+    int jc = 1;
+    for (int J = 1; J <= n; ++J) {
+        ap[jc + J - 2] = D(1.0, ap[jc + J - 2]);
+        const rk ajj = -ap[jc + J - 2];
+        const int x0 = jc - 2;  // X(i) is ap[x0 + i]
+        int kk = 1;  // DTPMV('Upper', 'No transpose', 'Non-unit', J-1, AP, AP(JC), 1)
+        for (int j = 1; j <= J - 1; ++j) {
+            if (ap[x0 + j] != 0.0) {
+                const rk temp = ap[x0 + j];
+                int k = kk;
+                for (int i = 1; i <= j - 1; ++i) { ap[x0 + i] = A(ap[x0 + i], M(temp, ap[k - 1])); ++k; }
+                ap[x0 + j] = M(ap[x0 + j], ap[kk + j - 2]);
+            }
+            kk += j;
+        }
+        if (ajj != 1.0)  // DSCAL(J-1, AJJ, AP(JC), 1)
+            for (int i = 1; i <= J - 1; ++i) ap[x0 + i] = M(ajj, ap[x0 + i]);
+        jc += J;
+    }
+    jj = 0;
+    for (int J = 1; J <= n; ++J) {
+        jc = jj + 1;
+        jj += J;
+        const int x0 = jc - 2;  // X(i) is ap[x0 + i]
+        int kk = 1;  // DSPR('Upper', J-1, ONE, AP(JC), 1, AP)
+        for (int j = 1; j <= J - 1; ++j) {
+            if (ap[x0 + j] != 0.0) {
+                const rk temp = M(1.0, ap[x0 + j]);
+                int k = kk;
+                for (int i = 1; i <= j; ++i) { ap[k - 1] = A(ap[k - 1], M(ap[x0 + i], temp)); ++k; }
+            }
+            kk += j;
+        }
+        const rk ajj = ap[jj - 1];
+        if (ajj != 1.0)  // DSCAL(J, AJJ, AP(JC), 1)
+            for (int i = 1; i <= J; ++i) ap[jc + i - 2] = M(ajj, ap[jc + i - 2]);
+    }
+    *info = 0;
+}
+
+// ---- the packed Cholesky inverse in parallel (fast/corrected mode; exact
+// mode keeps the one-thread DPPTRF and DPPTRI above). AP(i,j), i <= j, is
+// ap[i - 1 + (j - 1) * j / 2]. ocn_si_pchol_step_e3sm(k), k = 1..n+1, is
+// the right-looking factor U**T*U = A: launch k sets row k-1 of U (its
+// diagonal piv[k-1] and the row divided by it) and takes row k's outer
+// product, A(k,i)*A(k,j)/A(k,k), from the trailing matrix. info: the first
+// column whose pivot is not positive (the launches after it do nothing; the
+// driver then redoes the init with LAPACK's routines)
+#define SI_AP(i, j) ap[(i) - 1 + ((j) - 1) * (j) / 2]
+extern "C" __global__ void ocn_si_pchol_step_e3sm(rk *ap, rk *piv, int n, int k, int *info)
+{
+    const long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (*info != 0) return;
+    const int m = n - k;  // the trailing matrix's order
+    const long long nTrail = k <= n ? (long long)m * m : 0;
+    if (t < nTrail) {
+        const int i = k + 1 + (int)(t % m), j = k + 1 + (int)(t / m);
+        const rk d = SI_AP(k, k);
+        if (d <= 0.0 || i > j) return;
+        SI_AP(i, j) = S(SI_AP(i, j), D(M(SI_AP(k, i), SI_AP(k, j)), d));
+        return;
+    }
+    const long long r = t - nTrail;  // row k-1's entries, columns k-1..n
+    if (r > n - k + 1) return;
+    if (r == 0 && k <= n) {  // this launch's pivot
+        const rk d = SI_AP(k, k);
+        if (!(d > 0.0)) *info = k;  // not positive, or NaN (LAPACK's DISNAN)
+        else piv[k] = __dsqrt_rn(d);
+    }
+    if (k == 1) return;
+    if (r == 0) SI_AP(k - 1, k - 1) = piv[k - 1];
+    else SI_AP(k - 1, k - 1 + (int)r) = D(SI_AP(k - 1, k - 1 + (int)r), piv[k - 1]);
+}
+
+// DTPTRI's inverse of U in parallel, one thread per column j of X = inv(U)
+// (back substitution, U(i,i)*X(i,j) = -sum_{k=i+1..j} U(i,k)*X(k,j)), into x
+extern "C" __global__ void ocn_si_ptri_cols_e3sm(rk *x, const rk *ap, int n)
+{
+    const int j = e3_thread() + 1;
+    if (j > n) return;
+    const int xj = (j - 1) * j / 2 - 1;  // X(i,j) is x[xj + i]
+    x[xj + j] = D(1.0, SI_AP(j, j));
+    for (int i = j - 1; i >= 1; --i) {
+        rk sum = 0.0;
+        for (int k = i + 1; k <= j; ++k) sum = A(sum, M(SI_AP(i, k), x[xj + k]));
+        x[xj + i] = -D(sum, SI_AP(i, i));
+    }
+}
+
+// inv(A) = X*X**T, upper packed into ap, one thread per (i, j), i <= j: the
+// sum over k = j..n of X(i,k)*X(j,k)
+extern "C" __global__ void ocn_si_pinv_prod_e3sm(rk *ap, const rk *x, int n)
+{
+    const long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= (long long)n * n) return;
+    const int i = 1 + (int)(t % n), j = 1 + (int)(t / n);
+    if (i > j) return;
+    rk sum = 0.0;
+    for (int k = j; k <= n; ++k) {
+        const int col = (k - 1) * k / 2 - 1;
+        sum = A(sum, M(x[col + i], x[col + j]));
+    }
+    SI_AP(i, j) = sum;
+}
+#undef SI_AP
+
+// si_precond for 'ras' and 'block_jacobi': Reference BLAS's
+// DSPMV('U', nPrecVec, 1, AP, in, 1, 0, out, 1), one thread per row. Row
+// I's sum is DSPMV's own order: zero, plus column I's diagonal term and its
+// TEMP2 (the column's entries above I times x, serially), then the row's
+// entries in later columns in column order
+extern "C" __global__ void ocn_si_precond_ras_e3sm(rk *out, const rk *in, const rk *ap, int nPrecVec)
+{
+    const int I = e3_thread() + 1;
+    if (I > nPrecVec) return;
+    const int kk = (I - 1) * I / 2;  // column I starts at AP(kk + 1)
+    rk temp2 = 0.0;
+    for (int k = 1; k <= I - 1; ++k) temp2 = A(temp2, M(ap[kk + k - 1], in[k - 1]));
+    rk y = A(A(0.0, M(in[I - 1], ap[kk + I - 1])), temp2);
+    for (int J = I + 1; J <= nPrecVec; ++J) y = A(y, M(in[J - 1], ap[(J - 1) * J / 2 + I - 1]));
+    out[I - 1] = y;
+}
+
 // si_matvec_mul, cells 1..nPrecVec, the water column on ssh
 extern "C" __global__ void ocn_si_matvec_e3sm(
     rk *out, const rk *in, const rk *ssh, const rk *bottomDepthEdge, const int *nEdgesOnCell,
@@ -996,9 +1203,8 @@ extern "C" __global__ void ocn_si_dot_e3sm(rk *out, const rk *a, const rk *b, in
 // the solvers' scalar algebra, one thread: step 0 the 'sbicg' start, 1 the
 // 'scg' start, 2 an 'scg' iteration, 3 an 'sbicg' iteration, 4 resid's start
 // (tolerance + 100)**2
-extern "C" __global__ void ocn_si_scalars_e3sm(rk *cst, int step, rk tolerance)
+__device__ void si_scalars(rk *cst, int step, rk tolerance)
 {
-    if (e3_thread() != 0) return;
     const rk *g = cst + SI_G;
     if (step == 0) {
         cst[SI_RHO0] = g[0];
@@ -1041,16 +1247,116 @@ extern "C" __global__ void ocn_si_scalars_e3sm(rk *cst, int step, rk tolerance)
         cst[SI_RHO0] = rho1;
     } else {
         cst[SI_RESID] = glibc_pow(A(tolerance, 100.0), 2.0);
+        cst[SI_TOL] = tolerance;
+        cst[SI_ITER] = 0.0;
+        cst[SI_ACTIVE] = 1.0;
+    }
+}
+
+extern "C" __global__ void ocn_si_scalars_e3sm(rk *cst, int step, rk tolerance)
+{
+    if (e3_thread() != 0) return;
+    si_scalars(cst, step, tolerance);
+}
+
+// the parallel route's loop test, the serial driver's: sqrt(resid) > tolerance
+// (a negative resid's NaN ends the loop, as Fortran's dsqrt does)
+__device__ __forceinline__ bool si_running(const rk *cst)
+{
+    return __dsqrt_rn(cst[SI_RESID]) > cst[SI_TOL];
+}
+
+// ---- the parallel reductions (fast/corrected mode; exact mode keeps the
+// serial sums above). Up to SI_NPAIR sums of a*b over 0..n-1 at once: pass 1,
+// gridDim.x blocks of SI_TPB threads, each thread a running sum over a grid
+// stride and each block a halving tree into part[pair * gridDim.x + block];
+// pass 2 (ocn_si_fold_scalars_e3sm), one block folding the block sums the same
+// way into cst[SI_G + pair] and then the scalar algebra. The order is fixed by
+// the launch shape: the same words on every run, but not the serial sum's.
+#define SI_TPB 256
+#define SI_NPAIR 9
+
+__device__ __forceinline__ const rk *si_pick(int p, const rk *x0, const rk *x1, const rk *x2, const rk *x3,
+                                             const rk *x4, const rk *x5, const rk *x6, const rk *x7, const rk *x8)
+{
+    switch (p) {
+    case 0: return x0;
+    case 1: return x1;
+    case 2: return x2;
+    case 3: return x3;
+    case 4: return x4;
+    case 5: return x5;
+    case 6: return x6;
+    case 7: return x7;
+    default: return x8;
+    }
+}
+
+extern "C" __global__ void ocn_si_dot_par_e3sm(
+    rk *part, const rk *a0, const rk *b0, const rk *a1, const rk *b1, const rk *a2, const rk *b2, const rk *a3,
+    const rk *b3, const rk *a4, const rk *b4, const rk *a5, const rk *b5, const rk *a6, const rk *b6, const rk *a7,
+    const rk *b7, const rk *a8, const rk *b8, int npairs, int n)
+{
+    __shared__ rk sh[SI_NPAIR * SI_TPB];
+    const int t = threadIdx.x;
+    const int stride = gridDim.x * blockDim.x;
+    for (int p = 0; p < npairs; ++p) {
+        const rk *a = si_pick(p, a0, a1, a2, a3, a4, a5, a6, a7, a8);
+        const rk *b = si_pick(p, b0, b1, b2, b3, b4, b5, b6, b7, b8);
+        rk acc = 0.0;
+        for (int i = blockIdx.x * blockDim.x + t; i < n; i += stride) acc = A(acc, M(a[i], b[i]));
+        sh[p * SI_TPB + t] = acc;
+    }
+    __syncthreads();
+    for (int h = SI_TPB / 2; h > 0; h >>= 1) {
+        if (t < h)
+            for (int p = 0; p < npairs; ++p) sh[p * SI_TPB + t] = A(sh[p * SI_TPB + t], sh[p * SI_TPB + t + h]);
+        __syncthreads();
+    }
+    if (t < npairs) part[t * gridDim.x + blockIdx.x] = sh[t * SI_TPB];
+}
+
+// pass 2 and the scalar algebra, one block of SI_TPB threads. gated (the
+// parallel solve's iterations): nothing once the loop test fails (SI_ACTIVE 0
+// tells the iteration's tail), else SI_ACTIVE 1 and the iteration counted
+extern "C" __global__ void ocn_si_fold_scalars_e3sm(
+    rk *cst, const rk *part, int npairs, int nblocks, int step, rk tolerance, int gated)
+{
+    __shared__ rk sh[SI_NPAIR * SI_TPB];
+    const int t = threadIdx.x;
+    const bool run = !gated || si_running(cst);
+    __syncthreads();  // every thread has read the loop test before thread 0 writes
+    if (!run) {
+        if (t == 0) cst[SI_ACTIVE] = 0.0;
+        return;
+    }
+    for (int p = 0; p < npairs; ++p) {
+        rk acc = 0.0;
+        for (int j = t; j < nblocks; j += SI_TPB) acc = A(acc, part[p * nblocks + j]);
+        sh[p * SI_TPB + t] = acc;
+    }
+    __syncthreads();
+    for (int h = SI_TPB / 2; h > 0; h >>= 1) {
+        if (t < h)
+            for (int p = 0; p < npairs; ++p) sh[p * SI_TPB + t] = A(sh[p * SI_TPB + t], sh[p * SI_TPB + t + h]);
+        __syncthreads();
+    }
+    if (t != 0) return;
+    for (int p = 0; p < npairs; ++p) cst[SI_G + p] = sh[p * SI_TPB];
+    si_scalars(cst, step, tolerance);
+    if (gated) {
+        cst[SI_ACTIVE] = 1.0;
+        cst[SI_ITER] = A(cst[SI_ITER], 1.0);
     }
 }
 
 // si_solver_scg's iteration head, cells 1..nPrecVec
 extern "C" __global__ void ocn_si_scg_update_e3sm(
     rk *z1, rk *s1, rk *sshSolved, rk *r1, const rk *rh0, const rk *z0, const rk *w0, const rk *s0, const rk *r0,
-    const rk *cst, int nPrecVec)
+    const rk *cst, int nPrecVec, int gated)
 {
     const int c = e3_thread();
-    if (c >= nPrecVec) return;
+    if (c >= nPrecVec || (gated && !si_running(cst))) return;
     const rk beta0 = cst[SI_BETA0], alpha0 = cst[SI_ALPHA0];
     z1[c] = A(rh0[c], M(beta0, z0[c]));
     s1[c] = A(w0[c], M(beta0, s0[c]));
@@ -1061,10 +1367,10 @@ extern "C" __global__ void ocn_si_scg_update_e3sm(
 // si_solver_scg's iteration tail, cells 1..nPrecVec: the new vectors become the old
 extern "C" __global__ void ocn_si_scg_shift_e3sm(
     rk *r0, rk *s0, rk *w0, rk *z0, rk *rh0, const rk *r1, const rk *s1, const rk *w1, const rk *z1,
-    const rk *rh1, int nPrecVec)
+    const rk *rh1, const rk *cst, int nPrecVec, int gated)
 {
     const int c = e3_thread();
-    if (c >= nPrecVec) return;
+    if (c >= nPrecVec || (gated && cst[SI_ACTIVE] == 0.0)) return;
     r0[c] = r1[c];
     s0[c] = s1[c];
     w0[c] = w1[c];
@@ -1076,10 +1382,10 @@ extern "C" __global__ void ocn_si_scg_shift_e3sm(
 extern "C" __global__ void ocn_si_sbicg_update1_e3sm(
     rk *ph1, rk *s1, rk *sh1, rk *z1, rk *q0, rk *qh0, rk *y0, const rk *rh0, const rk *ph0, const rk *sh0,
     const rk *w0, const rk *s0, const rk *z0, const rk *wh0, const rk *zh0, const rk *t0, const rk *v0,
-    const rk *r0, const rk *cst, int nPrecVec)
+    const rk *r0, const rk *cst, int nPrecVec, int gated)
 {
     const int c = e3_thread();
-    if (c >= nPrecVec) return;
+    if (c >= nPrecVec || (gated && !si_running(cst))) return;
     const rk beta1 = cst[SI_BETA1], omega0 = cst[SI_OMEGA0], alpha1 = cst[SI_ALPHA1];
     ph1[c] = A(rh0[c], M(beta1, S(ph0[c], M(omega0, sh0[c]))));
     s1[c] = A(w0[c], M(beta1, S(s0[c], M(omega0, z0[c]))));
@@ -1094,10 +1400,10 @@ extern "C" __global__ void ocn_si_sbicg_update1_e3sm(
 extern "C" __global__ void ocn_si_sbicg_update2_e3sm(
     rk *sshSolved, rk *r0, rk *rh0, rk *w0, rk *s0, rk *z0, rk *sh0, rk *ph0, rk *zh0, const rk *ph1,
     const rk *qh0, const rk *q0, const rk *y0, const rk *wh0, const rk *zh1, const rk *t0, const rk *v0,
-    const rk *s1, const rk *z1, const rk *sh1, const rk *cst, int nPrecVec)
+    const rk *s1, const rk *z1, const rk *sh1, const rk *cst, int nPrecVec, int gated)
 {
     const int c = e3_thread();
-    if (c >= nPrecVec) return;
+    if (c >= nPrecVec || (gated && cst[SI_ACTIVE] == 0.0)) return;
     const rk alpha0 = cst[SI_ALPHA0], omega0 = cst[SI_OMEGA0];
     sshSolved[c] = A(A(sshSolved[c], M(alpha0, ph1[c])), M(omega0, qh0[c]));
     r0[c] = S(q0[c], M(omega0, y0[c]));

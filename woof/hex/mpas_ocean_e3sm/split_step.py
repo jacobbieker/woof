@@ -4,9 +4,13 @@
 default ``'split_explicit_ab2'`` (AB2 on the baroclinic momentum, the
 thickness recomputed from the mean of the new and current thicknesses), or
 ``'split_implicit'`` (the barotropic SSH solved implicitly by E3SM's s-step
-CG or BiCGStab with the Jacobi preconditioner or none; partition-match mode's
-Knuth double-double reductions; every reduction one thread's sum in the
-oracle's serial order); :func:`split_init` is their init. Word-exact in exact
+CG or BiCGStab with the RAS, block-Jacobi or Jacobi preconditioner or none
+(RAS and block-Jacobi: Reference LAPACK's packed Cholesky inverse, DPPTRF
+and DPPTRI, applied by DSPMV, each in its serial order); partition-match mode's
+Knuth double-double reductions; in exact mode every reduction one thread's
+sum in the oracle's serial order, in correct mode parallel block sums with the
+solver's loop test on the device and a parallel packed inverse, user
+decision 2026-12-17); :func:`split_init` is their init. Word-exact in exact
 mode against the E3SM oracle (``tools/e3sm_ocean_oracle``, ``tests/test_e3sm_ocean_oracle.py``). Where E3SM's step differs from
 v8.4.2's (:mod:`woof.hex.mpas_ocean.split_step_v842`), this lane follows
 E3SM:
@@ -80,8 +84,7 @@ NOT_COMPILED = {
 }
 #: integrators the lane is built for
 INTEGRATORS = ("split_explicit", "split_explicit_ab2", "split_implicit")
-#: config_btr_si_preconditioner values E3SM takes ('ras' and 'block_jacobi'
-#: are plan item E4c below E3SM's 1200-cell switch to Jacobi)
+#: config_btr_si_preconditioner values E3SM takes
 SI_PRECONDITIONERS = ("ras", "block_jacobi", "jacobi", "none")
 #: ocn_time_integrator_si_preconditioner's switch from 'ras'/'block_jacobi'
 #: to Jacobi and 'scg' above this many cells per rank, in the CPU (LAPACK)
@@ -92,6 +95,10 @@ SI_VECTORS = ("ph0", "ph1", "q0", "qh0", "r0", "r00", "r1", "rh0", "rh1", "s0", 
               "v0", "w0", "w1", "wh0", "wh1", "y0", "z0", "z1", "zh0", "zh1")
 MODULE_OPTIONS = COMPILE_OPTIONS
 _BLOCK = 128
+#: the parallel reductions' block size and most first-pass blocks (split_step.cu's SI_TPB)
+_SI_TPB, _SI_GRID = 256, 256
+#: the parallel route's solver iterations between the host's convergence reads
+SI_CHECK_EVERY = 8
 
 
 def check_config(configs: dict) -> None:
@@ -204,6 +211,19 @@ def _launch(name: str, n: int, args: tuple) -> None:
             ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
 
 
+def _launch_shape(name: str, grid: int, block: int, args: tuple) -> None:
+    import cupy as cp
+    _module_on(cp.cuda.Device().id, launch_options(), rkind.trig64()).get_function(name)((grid,), (block,), args)
+
+
+def si_parallel(configs: dict) -> bool:
+    """Whether the split-implicit solver takes the parallel route: in correct
+    (fast) mode, its reductions as parallel block sums and its loop test on
+    the device (user decision 2026-12-17); in exact mode E3SM's serial sums
+    and the host's test every iteration, word for word."""
+    return quirk_corrections.default_umbrella(configs.get(quirk_corrections.MODE_KEY)) == "all"
+
+
 def integrator(configs: dict) -> str:
     """The case's ``config_time_integrator`` (E3SM's default, AB2, when absent)."""
     return str(configs.get("config_time_integrator", "split_explicit_ab2")).strip()
@@ -272,19 +292,12 @@ def _cold_split(*, pools: dict, configs: dict, n_cells: int, n_edges: int) -> No
 def _si_preconditioner(configs: dict, owned: int) -> tuple[str, str]:
     """``ocn_time_integrator_si_preconditioner``'s choice on one rank (where
     ``mean_num_cells`` is the owned cells): (preconditioner, algorithm).
-    Partition match forces Jacobi and 'scg'; 'ras' and 'block_jacobi' above
-    :data:`SI_RAS_CELL_LIMIT` cells fall back to the same, and otherwise are
-    plan item E4c (refused)."""
+    Partition match forces Jacobi and 'scg'; so do 'ras' and 'block_jacobi'
+    above :data:`SI_RAS_CELL_LIMIT` cells."""
     pre = str(configs.get("config_btr_si_preconditioner", "ras")).strip()
     if bool(configs.get("config_btr_si_partition_match_mode", False)) or \
             (pre in ("ras", "block_jacobi") and owned > SI_RAS_CELL_LIMIT):
         return "jacobi", "scg"
-    if pre in ("ras", "block_jacobi"):
-        raise ConfigurationRefusal(knob="config_btr_si_preconditioner", value=pre,
-                                   reason="the RAS and block-Jacobi preconditioners (LAPACK's packed Cholesky "
-                                   f"inverse) are plan item E4c; E3SM's LAPACK build takes Jacobi above "
-                                   f"{SI_RAS_CELL_LIMIT} cells per rank",
-                                   declaration="config_btr_si_preconditioner = 'jacobi' or 'none'")
     return pre, "sbicg"
 
 
@@ -294,10 +307,15 @@ def _si_init(*, dt: float, pools: dict, configs: dict) -> None:
     and the tolerances, ``zTop`` and the new SSH (whose minimum below -10 m
     linearizes the solver about the bottom depth alone), the large-iteration
     count and time step, the solver's constants (glibc's pow, on the device)
-    and the preconditioner. Partition match forces Jacobi and 'scg'; 'ras' and
-    'block_jacobi' on more than 1200 cells fall back to the same, and below
-    that are plan item E4c (refused). The solver's state is kept in
-    ``pools["_si"]``."""
+    and the preconditioner. Partition match forces Jacobi and 'scg'; so do
+    'ras' and 'block_jacobi' on more than 1200 cells, and below that they
+    are the packed inverse of the operator on ``nCellsHalo(2)`` cells
+    ('ras') or the owned cells ('block_jacobi'): DPPTRF and DPPTRI on one
+    GPU thread, whose ``info`` E3SM's LAPACK build does not read (a pivot
+    that is not positive leaves the factor as LAPACK does, and the step goes
+    on with it). In correct mode the inverse is formed in parallel
+    (:func:`_parallel_inverse`; LAPACK's routines when a pivot is not
+    positive). The solver's state is kept in ``pools["_si"]``."""
     import cupy as cp
     m, st, d = pools["mesh"], pools["state"], pools["diagnostics"]
     i32, real = np.int32, np.float64
@@ -322,17 +340,54 @@ def _si_init(*, dt: float, pools: dict, configs: dict) -> None:
     for name in SI_VECTORS:  # E3SM's persistent work vectors (the stream's when it carries them)
         if d.get(f"SIvec_{name}") is None:
             d[f"SIvec_{name}"] = cp.zeros(int(m["nCells"]) + 1, dtype=real)
-    prec = None
-    if pre == "jacobi":
+    prec, packed, n_prec = None, None, owned
+    if pre in ("ras", "block_jacobi"):
+        n_prec = _halo(m["nCellsArray"], 2) if pre == "ras" else owned
+        n_packed = n_prec * (n_prec + 1) // 2
+        packed, info = cp.zeros(n_packed, dtype=real), cp.zeros(2, dtype=i32)
+        _launch("ocn_si_prec_ras_build_e3sm", n_prec, (
+            packed, m["bottomDepth"], m["dvEdge"], m["dcEdge"], m["areaCell"], m["nEdgesOnCell"], m["edgesOnCell"],
+            m["edgeSignOnCell"], m["cellsOnEdge"], i32(n_prec), i32(m["edgesOnCell"].shape[1]), gravity, real(dt)))
+        _launch("ocn_si_negate_e3sm", n_packed, (packed, i32(n_packed)))
+        if not (si_parallel(configs) and _parallel_inverse(packed, n_prec)):
+            _launch("ocn_si_dpptrf_e3sm", 1, (packed, i32(n_prec), info[:1]))
+            _launch("ocn_si_dpptri_e3sm", 1, (packed, i32(n_prec), info[1:]))
+        _launch("ocn_si_negate_e3sm", n_packed, (packed, i32(n_packed)))
+    elif pre == "jacobi":
         prec = cp.zeros(owned + 1, dtype=real)
         _launch("ocn_si_prec_jacobi_e3sm", owned, (
             prec, m["bottomDepth"], m["dvEdge"], m["dcEdge"], m["areaCell"], m["nEdgesOnCell"], m["edgesOnCell"],
             m["edgeSignOnCell"], m["cellsOnEdge"], i32(owned), i32(m["edgesOnCell"].shape[1]), gravity, real(dt)))
-    pools["_si"] = {"dt": float(dt), "algorithm": algorithm, "prec": prec, "knuth": match, "n_prec": owned, "n_owned": owned,
+    pools["_si"] = {"dt": float(dt), "algorithm": algorithm, "prec": prec, "packed": packed, "knuth": match, "n_prec": n_prec, "n_owned": owned,
                     "n_large": n_large, "dt_si": dt_si, "ismf": ismf, "alpha1": alpha1, "alpha2": alpha2,
                     "r1dts": r1dts, "r1dt": r1dt, "r1g": r1g, "tol_outer": tol_outer, "tol_inner": tol_inner,
                     "max_iter": int(mean_num_cells * 5), "area_mean": area_mean,
-                    "cst": cp.zeros(32, dtype=real)}
+                    "cst": cp.zeros(32, dtype=real), "parallel": si_parallel(configs),
+                    "part": cp.zeros(_SI_NPAIR * _SI_GRID, dtype=real)}
+
+
+def _parallel_inverse(packed, n: int) -> bool:
+    """Correct mode's packed inverse of the SPD matrix ``packed`` (order
+    ``n``), in place: the right-looking Cholesky factor (n + 1 launches),
+    then inv(U) by columns and inv(U)*inv(U)**T, each in parallel. False,
+    with ``packed`` as it came, when a pivot is not positive (the caller then
+    takes LAPACK's DPPTRF and DPPTRI, whose result on such a matrix E3SM
+    carries on with)."""
+    import cupy as cp
+    i32 = np.int32
+    saved = packed.copy()
+    piv, info = cp.zeros(n + 1, dtype=packed.dtype), cp.zeros(1, dtype=i32)
+    for k in range(1, n + 2):
+        m = max(n - k, 0)
+        threads = m * m + (n - k + 2)
+        _launch_shape("ocn_si_pchol_step_e3sm", -(-threads // _BLOCK), _BLOCK, (packed, piv, i32(n), i32(k), info))
+    if int(info.get()[0]) != 0:
+        cp.copyto(packed, saved)
+        return False
+    x = cp.empty_like(packed)
+    _launch("ocn_si_ptri_cols_e3sm", n, (x, packed, i32(n)))
+    _launch("ocn_si_pinv_prod_e3sm", n * n, (packed, x, i32(n)))
+    return True
 
 
 def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, checkpoint=None,
@@ -705,7 +760,12 @@ def _si_barotropic_stage(*, step: int, mesh: dict, state: dict, diagnostics: dic
     subcycle's mean) the Coriolis term, the outer solve for the subcycle's SSH
     on the current SSH, the predicted barotropic velocity and its Coriolis
     term, the inner solve linearized about the outer solve's SSH, the
-    corrected velocity, its mean and the barotropic thickness flux."""
+    corrected velocity, its mean and the barotropic thickness flux. In
+    correct mode (:func:`si_parallel`) the solver's reductions are parallel
+    block sums and its loop test runs on the device, read back every
+    :data:`SI_CHECK_EVERY` iterations; exact mode keeps E3SM's serial sums
+    and tests every iteration."""
+    import cupy as cp
     m, st, d = mesh, state, diagnostics
     i32, real = np.int32, np.float64
     nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
@@ -730,17 +790,35 @@ def _si_barotropic_stage(*, step: int, mesh: dict, state: dict, diagnostics: dic
                  m["dcEdge"], m["dvEdge"], m["areaCell"])
 
     def precond(out, inp) -> None:
+        if si["packed"] is not None:
+            _launch("ocn_si_precond_ras_e3sm", n_prec, (out, inp, si["packed"], i32(n_prec)))
+            return
         _launch("ocn_si_precond_e3sm", n_prec, (out, inp, si["prec"] if jacobi else inp, i32(n_prec),
                                                 i32(jacobi)))
 
     def matvec(out, inp, ssh) -> None:
         _launch("ocn_si_matvec_e3sm", n_prec, (out, inp, ssh, bde, *cell_mesh, i32(n_prec), i32(me), ismf, r1dts))
 
+    parallel = si["parallel"]
+    grid = max(1, min(_SI_GRID, -(-n_owned // _SI_TPB)))
+    n_pairs = 0
+
     def reduce(*pairs) -> None:
+        nonlocal n_pairs
+        if parallel:  # pass 1 here, pass 2 in scalars()
+            n_pairs = len(pairs)
+            flat = [x for pair in pairs for x in pair]
+            flat += flat[:2] * (_SI_NPAIR - len(pairs))
+            _launch_shape("ocn_si_dot_par_e3sm", grid, _SI_TPB, (si["part"], *flat, i32(n_pairs), i32(n_owned)))
+            return
         for i, (a, b) in enumerate(pairs):
             _launch("ocn_si_dot_e3sm", 1, (cst[_SI_G + i:], a, b, i32(n_owned), i32(si["knuth"])))
 
     def scalars(kind: int, tolerance: float = 0.0) -> None:
+        if parallel and kind != 4:
+            _launch_shape("ocn_si_fold_scalars_e3sm", 1, _SI_TPB, (
+                cst, si["part"], i32(n_pairs), i32(grid), i32(kind), real(tolerance), i32(kind >= 2)))
+            return
         _launch("ocn_si_scalars_e3sm", 1, (cst, i32(kind), real(tolerance)))
 
     def coriolis(a, b, n_edges: int, half: int) -> None:
@@ -771,43 +849,63 @@ def _si_barotropic_stage(*, step: int, mesh: dict, state: dict, diagnostics: dic
             reduce((v["r0"], v["rh0"]), (v["w0"], v["rh0"]))
             scalars(1)
 
+    def iteration(solved, ssh) -> None:
+        # one solver iteration; on the parallel route its head, scalar
+        # kernel and tail do nothing once the device's loop test fails (the
+        # preconditioner and matvec then rewrite the words they hold)
+        gated = i32(parallel)
+        if si["algorithm"] == "scg":
+            _launch("ocn_si_scg_update_e3sm", n_prec, (
+                v["z1"], v["s1"], solved, v["r1"], v["rh0"], v["z0"], v["w0"], v["s0"], v["r0"], cst,
+                i32(n_prec), gated))
+            precond(v["rh1"], v["r1"])
+            matvec(v["w1"], v["rh1"], ssh)
+            reduce((v["r1"], v["rh1"]), (v["w1"], v["rh1"]), (v["r1"], v["r1"]))
+            scalars(2)
+            _launch("ocn_si_scg_shift_e3sm", n_prec, (
+                v["r0"], v["s0"], v["w0"], v["z0"], v["rh0"], v["r1"], v["s1"], v["w1"], v["z1"], v["rh1"], cst,
+                i32(n_prec), gated))
+        else:
+            _launch("ocn_si_sbicg_update1_e3sm", n_prec, (
+                v["ph1"], v["s1"], v["sh1"], v["z1"], v["q0"], v["qh0"], v["y0"], v["rh0"], v["ph0"], v["sh0"],
+                v["w0"], v["s0"], v["z0"], v["wh0"], v["zh0"], v["t0"], v["v0"], v["r0"], cst, i32(n_prec), gated))
+            precond(v["zh1"], v["z1"])
+            matvec(v["v0"], v["zh1"], ssh)
+            r00, q0, y0 = v["r00"], v["q0"], v["y0"]
+            reduce((r00, v["s1"]), (r00, v["z1"]), (q0, y0), (y0, y0), (r00, q0), (r00, y0), (r00, v["t0"]),
+                   (r00, v["v0"]), (q0, q0))
+            scalars(3)
+            _launch("ocn_si_sbicg_update2_e3sm", n_prec, (
+                solved, v["r0"], v["rh0"], v["w0"], v["s0"], v["z0"], v["sh0"], v["ph0"], v["zh0"], v["ph1"],
+                v["qh0"], q0, y0, v["wh0"], v["zh1"], v["t0"], v["v0"], v["s1"], v["z1"], v["sh1"], cst,
+                i32(n_prec), gated))
+            precond(v["wh0"], v["w0"])
+            matvec(v["t0"], v["wh0"], ssh)
+
+    def too_many(it: int) -> RuntimeError:  # E3SM stops (MPAS_LOG_CRIT)
+        return RuntimeError(f"split-implicit {si['algorithm']}: {it} iterations exceed E3SM's maximum "
+                            f"{si['max_iter']} (int(mean_num_cells*5))")
+
     def solve(solved, ssh, tolerance: float) -> None:
         scalars(4, tolerance)
+        if parallel:  # SI_CHECK_EVERY iterations per host read; the device counts the ones that ran
+            while True:
+                for _ in range(SI_CHECK_EVERY):
+                    iteration(solved, ssh)
+                held = cp.asnumpy(cst[:_SI_ITER + 1])
+                resid, it = float(held[_SI_RESID]), float(held[_SI_ITER])
+                if it > si["max_iter"]:
+                    raise too_many(int(it))
+                if not _sqrt(resid) > tolerance:
+                    return
         resid = float(cst[_SI_RESID].get())
         it = 0
         while _sqrt(resid) > tolerance:
             it += 1
-            if si["algorithm"] == "scg":
-                _launch("ocn_si_scg_update_e3sm", n_prec, (
-                    v["z1"], v["s1"], solved, v["r1"], v["rh0"], v["z0"], v["w0"], v["s0"], v["r0"], cst,
-                    i32(n_prec)))
-                precond(v["rh1"], v["r1"])
-                matvec(v["w1"], v["rh1"], ssh)
-                reduce((v["r1"], v["rh1"]), (v["w1"], v["rh1"]), (v["r1"], v["r1"]))
-                scalars(2)
-                _launch("ocn_si_scg_shift_e3sm", n_prec, (
-                    v["r0"], v["s0"], v["w0"], v["z0"], v["rh0"], v["r1"], v["s1"], v["w1"], v["z1"], v["rh1"],
-                    i32(n_prec)))
-            else:
-                _launch("ocn_si_sbicg_update1_e3sm", n_prec, (
-                    v["ph1"], v["s1"], v["sh1"], v["z1"], v["q0"], v["qh0"], v["y0"], v["rh0"], v["ph0"], v["sh0"],
-                    v["w0"], v["s0"], v["z0"], v["wh0"], v["zh0"], v["t0"], v["v0"], v["r0"], cst, i32(n_prec)))
-                precond(v["zh1"], v["z1"])
-                matvec(v["v0"], v["zh1"], ssh)
-                r00, q0, y0 = v["r00"], v["q0"], v["y0"]
-                reduce((r00, v["s1"]), (r00, v["z1"]), (q0, y0), (y0, y0), (r00, q0), (r00, y0), (r00, v["t0"]),
-                       (r00, v["v0"]), (q0, q0))
-                scalars(3)
-                _launch("ocn_si_sbicg_update2_e3sm", n_prec, (
-                    solved, v["r0"], v["rh0"], v["w0"], v["s0"], v["z0"], v["sh0"], v["ph0"], v["zh0"], v["ph1"],
-                    v["qh0"], q0, y0, v["wh0"], v["zh1"], v["t0"], v["v0"], v["s1"], v["z1"], v["sh1"], cst,
-                    i32(n_prec)))
-                precond(v["wh0"], v["w0"])
-                matvec(v["t0"], v["wh0"], ssh)
+            iteration(solved, ssh)
             resid = float(cst[_SI_RESID].get())
-            if it > si["max_iter"]:  # E3SM stops (MPAS_LOG_CRIT)
-                raise RuntimeError(f"split-implicit {si['algorithm']}: {it} iterations exceed E3SM's maximum "
-                                   f"{si['max_iter']} (int(mean_num_cells*5))")
+            if it > si["max_iter"]:
+                raise too_many(it)
 
     if configs.get("config_filter_btr_mode", False):
         forcing[:_halo(edges, nh)] = 0
@@ -841,8 +939,10 @@ def _si_barotropic_stage(*, step: int, mesh: dict, state: dict, diagnostics: dic
         btr_new[:ne] = bsub_cur[:ne]
 
 
-#: ocn_si_scalars_e3sm's cst slots (split_step.cu's SI_RESID, SI_G)
-_SI_RESID, _SI_G = 9, 10
+#: ocn_si_scalars_e3sm's cst slots (split_step.cu's SI_RESID, SI_G, SI_ITER)
+_SI_RESID, _SI_G, _SI_ITER = 9, 10, 21
+#: the most sums one reduction takes (split_step.cu's SI_NPAIR)
+_SI_NPAIR = 9
 
 
 def _sqrt(x: float) -> float:

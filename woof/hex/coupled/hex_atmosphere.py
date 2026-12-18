@@ -316,11 +316,24 @@ def ocean_config(*, namelist=None, physics_mode: str | None = None, start_time: 
         for key, value in COUPLED_FRAZIL_DEFAULTS.items():
             if key not in named:
                 config[key] = value
+        _check_frazil_constants(config)
     if physics_mode is not None:
         config[qc.MODE_KEY] = str(physics_mode)
     if start_time is not None:
         config["config_start_time"] = str(start_time)
     return config
+
+
+def _check_frazil_constants(config) -> None:
+    """Refuse a frazil specific heat other than the books' (:data:`COUPLED_FRAZIL_DEFAULTS`): the ocean's frazil
+    turns its latent heat into a temperature tendency at ``config_specific_heat_sea_water``, and the books (and
+    the bulk forcing) count the ocean's heat at E3SM's 3.996e3, so another value would leave the frazil's heat
+    unclosed by cp/3.996e3 - 1."""
+    for key, value in COUPLED_FRAZIL_DEFAULTS.items():
+        if float(config.get(key, value)) != float(value):
+            _refuse(key, config.get(key), f"the coupled books count the ocean's heat at {value!r} J/(kg K), and the "
+                    "ocean's frazil would hand the sea ice heat at another specific heat", f"{key} = {value!r}, or "
+                    "drop it from the namelist")
 
 
 def _named_keys(namelist) -> set:
@@ -798,6 +811,9 @@ class MpasOceanCoupled:
             _refuse("config_use_frazil_ice_formation", True, "frazil makes sea ice, and this mode has none "
                     "(X3 couples MPAS-Seaice)", f"config_use_frazil_ice_formation = .false., or --mpas-ocean-sea-ice "
                     f"{SEA_ICE}")
+        if self.ocean.opts.frazil_ice_active:
+            # a prebuilt ocean (``ocean=``) never went through ocean_config's frazil default
+            _check_frazil_constants(self.ocean.configs)
         if int(self.ocean.opts.ocn_cpl_dt) != int(self.window_s):
             _refuse("ocn_cpl_dt", self.ocean.opts.ocn_cpl_dt, f"the window is {self.window_s:g} s",
                     "the ocean built for the run's window")
