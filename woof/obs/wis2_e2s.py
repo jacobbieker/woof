@@ -18,7 +18,8 @@ in place of, or beside, its own archive:
 * ``satwnd``: the wide frame of ``NNJAObsSatwnd``: AMV u and v at the assigned
   pressure with the satellite, the computation method and the NCEP dump
   subset (``NC005xxx``) that the HealDA loader types it from. HealDA v2's
-  ``satwnd`` stream.
+  ``satwnd`` stream. WIS2 carries no GOES or Himawari AMVs; ``amv_direct``
+  (opt-in, :mod:`woof.obs.e2s_amv_direct`) adds them from NOAA's open archives.
 * ``surface``: a long frame (``time``, ``lat``, ``lon``, ``variable``,
   ``observation``) of screen-level and sea-level observations under
   Earth2Studio's variable names (``t2m``, ``d2m``, ``u10m``, ``v10m``,
@@ -640,12 +641,17 @@ def _amv_window(root, start, end, box, counts):
 
 
 def satwnd_frame(amv: dict, counts: Counter, errors=None):
-    """The wide ``NNJAObsSatwnd`` frame of :func:`amv_arrays`'s winds."""
+    """The wide ``NNJAObsSatwnd`` frame of :func:`amv_arrays`'s winds.
+
+    An ``amv["subset"]`` entry (the direct archives', :mod:`woof.obs.e2s_amv_direct`)
+    names a wind's subset; None there, or no entry, maps it by satellite and method.
+    """
     import pandas as pd
     n = amv["time"].size
     method = np.where(np.isfinite(amv["method"]), amv["method"], -1).astype(np.int64)
-    subset = np.array([amv_subset(int(s), int(m), i) for s, m, i in zip(amv["said"], method, amv["imager"])],
-                      dtype=object)
+    given = amv.get("subset")  # the direct archives' winds know theirs (woof.obs.e2s_amv_direct)
+    subset = np.array([given[k] if given is not None and given[k] is not None else amv_subset(int(s), int(m), i)
+                       for k, (s, m, i) in enumerate(zip(amv["said"], method, amv["imager"]))], dtype=object)
     mapped = np.array([s is not None for s in subset], bool) if n else np.zeros(0, bool)
     for s, m in sorted(set(zip(amv["said"][~mapped].astype(int).tolist(), method[~mapped].tolist()))):
         counts[f"e2s_amv_satellite_{s}_method_{m}_no_subset"] += int(
@@ -728,17 +734,24 @@ def surface_frame(reports, counts: Counter, errors=None):
 
 # ----------------------------------------------------------------------------- build and write
 def build(init, out_dir, *, streams=HEALDA_STREAMS, window_hours=WINDOW_HOURS, root=None, snapshot=None,
-          box=GLOBE) -> dict:
+          box=GLOBE, amv_direct=(), amv_get=None) -> dict:
     """Read the window around ``init``, build ``streams`` and write each as ``<stream>.parquet``.
 
     Returns the receipt, also written as ``wis2-e2s.json``: the store and
     snapshot, the window, rows per stream and per report type, and every QC
-    count.
+    count. ``amv_direct`` (opt-in; :data:`woof.obs.e2s_amv_direct.SOURCES`) adds
+    the AMVs WIS2 lacks to ``satwnd`` from the producers' open archives
+    (``amv_get`` replaces their HTTP reader, for tests).
     """
+    from woof.obs import e2s_amv_direct
     from woof.obs.obserr_wrfda import ObsErrTable
     unknown = sorted(set(streams) - set(STREAMS))
     if unknown:
         raise E2SError(f"unknown stream(s) {unknown}; known: {', '.join(STREAMS)}")
+    amv_direct = tuple(dict.fromkeys(amv_direct or ()))
+    unknown = sorted(set(amv_direct) - set(e2s_amv_direct.SOURCES))
+    if unknown:
+        raise E2SError(f"unknown AMV source(s) {unknown}; known: {', '.join(e2s_amv_direct.SOURCES)}")
     init = np.datetime64(wis2._naive(init), "s")
     start = (init + np.timedelta64(int(window_hours[0]), "h")).astype(object)
     end = (init + np.timedelta64(int(window_hours[1]), "h")).astype(object)
@@ -773,7 +786,12 @@ def build(init, out_dir, *, streams=HEALDA_STREAMS, window_hours=WINDOW_HOURS, r
     if "gpsro" in streams:
         frames["gpsro"] = gpsro_frame(root, start, end, counts, box)
     if "satwnd" in streams:
-        frames["satwnd"] = satwnd_frame(amv_arrays(root, start, end, box, counts), counts, errors)
+        amv = amv_arrays(root, start, end, box, counts)
+        if amv_direct:
+            direct = e2s_amv_direct.amv_arrays(start, end, box, counts, amv_direct,
+                                               **({"get": amv_get} if amv_get is not None else {}))
+            amv = e2s_amv_direct.merge(amv, direct, counts)
+        frames["satwnd"] = satwnd_frame(amv, counts, errors)
     channels = {}
     for name in streams:
         if name not in RADIANCE_STREAMS:
@@ -800,6 +818,8 @@ def build(init, out_dir, *, streams=HEALDA_STREAMS, window_hours=WINDOW_HOURS, r
                "requested": list(streams), "streams": files, "channels": channels, "quality_mark": QUALITY_MARK,
                "errors": "WRF 4.7.1 OBSPROC obserr.txt (woof/obs/data/wrfda_obserr.txt)",
                "licence": "WMO Unified Data Policy (Resolution 1, Cg-Ext(2021)) core data via the WIS2 Global Cache",
+               "amv_direct": {"sources": list(amv_direct) if "satwnd" in streams else [],
+                              "licences": {s: e2s_amv_direct.LICENCES[s] for s in amv_direct}},
                "qc": dict(sorted(counts.items()))}
     (out_dir / "wis2-e2s.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return receipt
@@ -809,7 +829,8 @@ def _cli(args) -> int:
     streams = tuple(s.strip() for s in args.streams.split(",") if s.strip())
     try:
         receipt = build(dt.datetime.fromisoformat(args.init.replace("Z", "+00:00")), args.out, streams=streams,
-                        window_hours=tuple(args.window), snapshot=args.snapshot)
+                        window_hours=tuple(args.window), snapshot=args.snapshot,
+                        amv_direct=tuple(s.strip() for s in (args.amv_direct or "").split(",") if s.strip()))
     except wis2.Wis2Error as error:
         print(f"woof obs wis2 e2s: {error}", file=sys.stderr)
         return 1
@@ -831,6 +852,10 @@ def register_cli(sub) -> None:
     p.add_argument("--window", nargs=2, type=int, default=list(WINDOW_HOURS), metavar=("FROM_H", "TO_H"),
                    help="window around --init in hours (default HealDA v2's -45 3)")
     p.add_argument("--snapshot", help="read this Icechunk snapshot id instead of main's head")
+    p.add_argument("--amv-direct", default="", metavar="SOURCES",
+                   help="opt-in: add the AMVs WIS2 lacks to satwnd from the producers' open archives, a comma "
+                        "list of goes (GOES-R ABI DMW, NOAA NODD) and himawari (AHI NESDIS NDMW, NOAA NODD); "
+                        "a satellite's product-hour WIS2 already holds is kept from WIS2 (woof.obs.e2s_amv_direct)")
     p.set_defaults(func=_cli)
 
 

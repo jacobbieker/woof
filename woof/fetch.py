@@ -9776,6 +9776,10 @@ def register_cli(subparsers) -> None:
              "model's NNJA archive; wis2: the conventional, GPS-RO and AMV streams from the WIS2 Global "
              "Cache archive (bkr/obs/wis2.icechunk, woof.obs.wis2's QC), radiances from NNJA; nnja+wis2: "
              "NNJA plus each WIS2 report it lacks; wis2-only: WIS2 alone, no radiances")
+    parser.add_argument("--earth2-amv", default=None, metavar="SOURCES",
+        help="Earth-2 analysis rows with a WIS2 --earth2-obs mode (opt-in): add the AMVs WIS2 lacks to satwnd "
+             "from NOAA's open archives, a comma list of goes (GOES-R ABI derived motion winds) and himawari "
+             "(AHI NESDIS winds); WIS2 keeps a satellite's product-hour it already holds")
     parser.add_argument("--prepare-only", action="store_true",
         help="Earth-2 sources: run only the CPU stage (weights, CPU model construction, initial "
              "conditions, donor) with no GPU, so it can run outside a card lease; the same "
