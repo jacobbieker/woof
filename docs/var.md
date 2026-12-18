@@ -1743,6 +1743,29 @@ MPAS-JEDI 4.0.1 and `woof hex var` run the same 3D-Var on the same files:
 
 The gate is corr >= 0.999999 and a max difference within 1e-5 of the largest value, per variable and loop, and J(0) within 1e-8.
 
+### Hex 3D-Var and WOOF-RDA 4D-Var, one cycle and its forecast (H5d)
+
+Both analyse the same regional case: a 3 km core, 250 km radius, IFS 0.1 degree background and hrrrv5 physics, with
+WIS2 observations at 12 UTC (some held out) and at 15 UTC.
+- WOOF-RDA 1.2.7: `woof rda run --engine 4dvar`.
+- Hex: `woof hex var` with `RdaB` (normalised).
+- Then three 3-hour hex forecasts run on the same mesh and boundaries: from the background and from each analysis.
+
+| RMS | background | RDA 4D-Var | hex 3D-Var |
+|---|---|---|---|
+| analysis, assimilated sonde T (K) | 0.919 | 0.649 | 0.391 |
+| analysis, assimilated station pressure (Pa) | 74.9 | 75.3 | 21.7 |
+| analysis, held-out sonde T (K) | 1.113 | 1.123 | 1.108 |
+| analysis, held-out sonde v (m/s) | 1.680 | 1.833 | 1.685 |
+| 3 h forecast, sonde T (K) | 1.488 | 1.422 | 1.486 |
+| 3 h forecast, aircraft v (m/s) | 1.663 | 1.692 | 1.655 |
+| 3 h forecast, station pressure (Pa) | 92.0 | 94.0 | 92.4 |
+
+- Hex 3D-Var fits the assimilated observations more closely.
+- On held-out upper air, hex 3D-Var is level with or slightly better than the background.
+- By 3 hours the boundaries dominate this small domain. All three forecasts are within a few percent of each other.
+- Run times on an A6000: RDA 20 minutes and 11.5 GB of GPU memory; hex 3D-Var 4.4 minutes and 0.5 GB.
+
 ### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
 
 `woof.hex.var.filters` ports the subset of UFO 1.13.0's filters that the
