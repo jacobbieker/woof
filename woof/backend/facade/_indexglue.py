@@ -78,6 +78,21 @@ def _truth(a: ndarray):
 
 # ---------------------------------------------------------------- nonzero
 
+_NONZERO = r"""
+extern "C" __global__ void woof_nonzero_from_scan(const int* c, long long* out, long long n, long long total) {
+  long long j = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (j >= total) return;
+  int key = (int)(j + 1);
+  long long lo = 0, hi = n;
+  while (lo < hi) {
+    long long mid = (lo + hi) >> 1;
+    if (c[mid] < key) lo = mid + 1; else hi = mid;
+  }
+  out[j] = lo;
+}
+"""
+
+
 def flat_nonzero(a):
     """The flat C-order positions of ``a``'s nonzero elements (an mx int64
     array), or None."""
@@ -90,12 +105,19 @@ def flat_nonzero(a):
         return mx.zeros((0,), dtype=mx.int64)
     if n >= 2 ** 31 - 1:
         return None
-    # (MLX's GPU scatter takes int32 updates, not int64)
     c = mx.cumsum(m.astype(mx.int32))
     total = int(c[-1].item())
-    pos = mx.where(m, c - 1, total)
-    out = mx.zeros((total + 1,), dtype=mx.int32).at[pos].add(mx.arange(n, dtype=mx.int32))
-    return out[:total].astype(mx.int64)
+    if total == 0:
+        return mx.zeros((0,), dtype=mx.int64)
+    # the j-th position is the first whose running count reaches j + 1: a
+    # binary search per output over the scan, no scatter
+    fn = _KERNELS.get("nonzero")
+    if fn is None:
+        from woof.backend.facade import RawModule
+        fn = _KERNELS["nonzero"] = RawModule(code=_NONZERO).get_function("woof_nonzero_from_scan")
+    out = _wrap(mx.zeros((total,), dtype=mx.int64), np.int64)
+    fn(((total + 255) // 256,), (256,), (_wrap(c, np.int32), out, np.int64(n), np.int64(total)))
+    return out._values()
 
 
 def nonzero(a):
