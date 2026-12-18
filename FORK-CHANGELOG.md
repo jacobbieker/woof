@@ -50,6 +50,14 @@ releases and is kept as upstream wrote it.
     Refused on Metal by name. The LGPL NCEPLIBS-bufr installer is never run; nothing enters the wheel.
   - Weights CC BY 4.0 by WindBorne Systems, Inc. (the contradictory NOTICE.md is noted in EARTH2.md).
   - No default changes. The pl13 profile's provenance lists the new model, so its digest changes.
+- WRF starts at the minute from an Earth-2 analysis (`[fetch].initial_source = "earth2-aida"` or
+  `earth2-healda-v2`, whole-hour boundary `source`/`cycle`, `start_time` e.g. 2026-11-05T07:40).
+  - The analysis is fetched at the start's minute (`initial_fetch_request` used to spell the cycle `%H`).
+  - The mapped preparation retimes the boundary series onto start + k x the source's step (still WRF's
+    `interval_seconds`): each time is the linear blend of the two bracketing source times; accumulated fields
+    are refused. Recorded as `initial_source.boundary_retime` in the prepared proof.
+  - Refused by name: a minute start with no separate analysis, or fetched as posted (use `--whole-cycle`).
+  - No default changes: a start on the source's clock is untouched, bit for bit.
 - Earth-2: off-cycle analyses. `earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute.
   - AIDA off its 3 h clock plans its background from IFS ENS member 1 leads (exact, one lead, or two
     bracketing leads blended per variable, accumulations as rates). OISST is interpolated between 12 UTC days,

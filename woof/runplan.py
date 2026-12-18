@@ -7019,7 +7019,12 @@ def _staged_chain(plan: RunPlan, *, config_path: Path, exp,
     # source. An explicit inventory wins over the recipe's automatic fetch.
     from woof.initial_source import initial_fetch_request, initial_inputs_from_fetch
     initial_inputs = plan.run_options.get("initial_inputs")
-    initial_hints = initial_fetch_request(raw.get("fetch", {}))
+    # The experiment's start: an Earth-2 analysis is fetched at its minute.
+    try:
+        initial_hints = initial_fetch_request(raw.get("fetch", {}),
+                                              start_time=exp.start_time)
+    except ValueError as refusal:
+        raise PlanError(str(refusal)) from None
     if initial_inputs is None and initial_hints is not None and not defer_initial:
         initial_hints = _pinned_fetch_hints(plan, initial_hints, pin_cycle=False)
         # An analysis is one complete object set, never a streaming window.
