@@ -627,15 +627,24 @@ def prepare_member_ocean(case: dict[str, Any], folder: Path, name: str, *, env=N
     """The member's coupled ocean init (``NAME.ocean.init.nc``), rebuilt when the member's init is newer."""
     init, ocean = folder / f"{name}.init.nc", folder / f"{name}.ocean.init.nc"
     receipt = folder / f"{name}-ocean.json"
-    if ocean.is_file() and receipt.is_file() and json.loads(receipt.read_text()).get("init_sha256") == _sha256(init):
-        return ocean
     argv = member_ocean_argv(case, folder, name)
+    # the build's inputs: the command and the files it names (path, size, mtime), so a changed reference grid,
+    # bathymetry, analysis or option rebuilds the member's ocean
+    inputs = [str(a) for a in argv[1:]]
+    inputs += [f"{p}:{Path(p).stat().st_size}:{Path(p).stat().st_mtime_ns}" for p in inputs
+               if p.startswith("/") and Path(p).is_file()]
+    key = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+    if ocean.is_file() and receipt.is_file():
+        old = json.loads(receipt.read_text())
+        if old.get("init_sha256") == _sha256(init) and old.get("inputs_sha256") == key:
+            return ocean
     ocean.unlink(missing_ok=True)
     seconds = _run_logged(argv, folder / "logs" / f"{name}-ocean.log", env=env)
     if not ocean.is_file():
         raise MovingCaseError(f"the ocean init builder wrote no {ocean} (see logs/{name}-ocean.log)")
     receipt.write_text(json.dumps(dict(argv=[str(a) for a in argv], seconds=round(seconds, 1),
-                                       init_sha256=_sha256(init), ocean_sha256=_sha256(ocean)), indent=2) + "\n")
+                                       init_sha256=_sha256(init), inputs_sha256=key, ocean_sha256=_sha256(ocean)),
+                                  indent=2) + "\n")
     _stamp(folder, name, f"ocean {seconds:.0f}s")
     log(f"prepare: {name} coupled ocean init {ocean.name} ({seconds:.0f}s)")
     return ocean

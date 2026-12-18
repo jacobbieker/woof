@@ -141,8 +141,10 @@ class ReferenceDepths:
     depth: np.ndarray
 
     @classmethod
-    def from_grid(cls, grid, bathymetry, *, block: int = 4, radius_m: float = 6371229.0) -> "ReferenceDepths":
-        """A reference from an MPAS grid file (any spacing; its cells' bathymetry means, as the init's)."""
+    def from_grid(cls, grid, bathymetry, *, block: int = 4, radius_m: float = 6371229.0,
+                  depths=None) -> "ReferenceDepths":
+        """A reference from an MPAS grid file (any spacing; its cells' bathymetry means, as the init's, or
+        ``depths`` when given: the same grid's tile depths computed before)."""
         from types import SimpleNamespace
 
         from netCDF4 import Dataset
@@ -153,8 +155,13 @@ class ReferenceDepths:
                  "lonVertex")
         with Dataset(grid) as ds:
             arrays = {k: np.asarray(ds.variables[k][:]) for k in names}
-        depth, _ = gi.bathymetry_cell_means(gi.CellGeometry.from_arrays(arrays, one_based=True), bathymetry,
-                                            block=block)
+        if depths is None:
+            depth, _ = gi.bathymetry_cell_means(gi.CellGeometry.from_arrays(arrays, one_based=True), bathymetry,
+                                                block=block)
+        else:
+            depth = np.asarray(depths, np.float64).reshape(-1)
+            if depth.shape[0] != arrays["latCell"].shape[0]:
+                raise MoveRefusal(f"{depth.shape[0]} tile depths for a reference grid of {arrays['latCell'].shape[0]}")
         # polygon areas on ``radius_m`` (the file's areaCell may be on another sphere)
         poly = {k: v for k, v in arrays.items() if k != "areaCell"}
         poly["verticesOnCell"] = arrays["verticesOnCell"].astype(np.int64) - 1

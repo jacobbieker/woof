@@ -230,14 +230,29 @@ class MovingOcean:
     def resume(cls, config: dict, inits: Sequence[Path], saved: dict, **kwargs) -> "MovingOcean":
         """A run from :meth:`checkpoint`: started on the saved member's init, then every pool word and the clock
         put back (the diagnostics and the barotropic split are the saved ones, not diagnosed again)."""
-        from woof.hex.coupled.hex_atmosphere import ocean_restore
+        from woof.hex.mpas_ocean import moving as mv
         run = cls(config, inits, member=int(saved["member"]), **kwargs)
-        o2x = np.zeros(0)
-        holder = SimpleNamespace(pools=run.pools, clock=run.clock, windows=0, _o2x_vector=o2x, _o2x=None)
+        for pool, fields in saved["pools"].items():
+            live = run.pools[pool]
+            for name, value in fields.items():
+                cur = live.get(name)
+                if isinstance(value, np.ndarray) and cur is not None and not isinstance(cur, (str, int, float)):
+                    if tuple(cur.shape) != value.shape or np.dtype(cur.dtype) != value.dtype:
+                        raise mv.MoveRefusal(f"resume: {pool}/{name} is {value.shape} {value.dtype}")
+                    if isinstance(cur, np.ndarray):
+                        cur[...] = value
+                    else:
+                        import cupy as cp
+                        cur[...] = cp.asarray(value)
+                else:
+                    live[name] = value
         start, now, step, calendar = saved["clock"]
-        if run.clock.start != start:
-            run.clock.start = start  # a member started after a move keeps the run's start
-        ocean_restore(holder, {"pools": saved["pools"], "clock": saved["clock"], "windows": 0, "o2x": o2x})
+        if (int(run.clock.step), str(run.clock.calendar)) != (step, calendar):
+            raise mv.MoveRefusal("resume: the clock's step or calendar differs")
+        run.clock.start, run.clock.now = int(start), int(now)
+        if saved["receipts"]:
+            # a member started at a move runs with config_start_time the move's (``_start``)
+            run.configs["config_start_time"] = saved["receipts"][-1]["time"]
         run.pools["diagnostics"]["xtime"] = run.clock.time_stamp
         run.receipts = [dict(r) for r in saved["receipts"]]
         return run

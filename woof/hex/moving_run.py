@@ -217,6 +217,11 @@ def member_ocean_arguments(case, member, extra=()) -> list[str]:
         # Breakage prevented: one ocean init for every member; a move needs the member's own (culled from its mesh)
         raise SystemExit('the case mpas_ocean block gives each member its own --mpas-ocean-init; drop it from '
                          'physics_args and --forecast-arg')
+    ice = [given[i + 1] for i, arg in enumerate(given[:-1]) if arg == '--mpas-ocean-sea-ice']
+    ice += [arg.split('=', 1)[1] for arg in given if arg.startswith('--mpas-ocean-sea-ice=')]
+    if any(value != 'none' for value in ice):
+        # refused here, not at the first move: the coupled sea ice's state is not carried across a move yet
+        raise SystemExit('a moving run does not carry the coupled sea ice yet; drop --mpas-ocean-sea-ice')
     modes = [given[i + 1] for i, arg in enumerate(given[:-1]) if arg == '--ocean-mode']
     modes += [arg.split('=', 1)[1] for arg in given if arg.startswith('--ocean-mode=')]
     if any(mode != 'mpas-ocean' for mode in modes):

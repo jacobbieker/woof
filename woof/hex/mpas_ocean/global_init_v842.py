@@ -1019,6 +1019,28 @@ def _cache_dir(raw=None) -> Path:
     return Path(raw or os.environ.get("WOOF_MPAS_OCEAN_INIT_CACHE") or Path.home() / ".cache/woof/mpas_ocean_init")
 
 
+def _moving_reference(grid: Path, bathymetry_path: Path, bathymetry: Bathymetry, out_dir: Path):
+    """The moving family's :class:`~woof.hex.mpas_ocean.moving.ReferenceDepths`, its tile depths kept in
+    ``out_dir`` (every member of a family is built there; the depths are the costly part) and used again while
+    the reference grid and the bathymetry file are the same (path, size and modification time)."""
+    import json
+    import os
+
+    from .moving import ReferenceDepths
+    key = json.dumps([[str(p.resolve()), p.stat().st_size, p.stat().st_mtime_ns] for p in (grid, bathymetry_path)])
+    cache = out_dir / f"{grid.name}.reference-depths.npz"
+    if cache.is_file():
+        with np.load(cache) as f:
+            if str(f["key"]) == key:
+                return ReferenceDepths.from_grid(grid, None, depths=np.asarray(f["depth"], np.float64))
+    reference = ReferenceDepths.from_grid(grid, bathymetry)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    partial = cache.with_suffix(f".{os.getpid()}.partial.npz")
+    np.savez(partial, key=np.asarray(key), depth=reference.depth)
+    partial.replace(cache)
+    return reference
+
+
 def main(argv=None) -> int:
     """``python -m woof.hex.mpas_ocean.global_init_v842 --atm-grid G --atm-init I --out-dir D``: the coupled
     ocean (:func:`build_coupled_ocean`) from the cached ETOPO 2022 and HYCOM GOFS 3.1 npz files
@@ -1059,8 +1081,7 @@ def main(argv=None) -> int:
     bathymetry = load_bathymetry(bathy)
     reference = None
     if a.moving_reference:
-        from .moving import ReferenceDepths
-        reference = ReferenceDepths.from_grid(a.moving_reference, bathymetry)
+        reference = _moving_reference(Path(a.moving_reference), bathy, bathymetry, Path(a.out_dir))
     report = build_coupled_ocean(atm_grid=a.atm_grid, atm_init=a.atm_init, out_dir=a.out_dir,
                                  bathymetry=bathymetry, analysis=load_analysis(analysis), moving_reference=reference,
                                  start_time=a.start_time, name=a.name, keep_sea_ice=a.keep_sea_ice,

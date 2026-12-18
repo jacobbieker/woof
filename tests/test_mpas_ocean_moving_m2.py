@@ -84,6 +84,8 @@ def test_each_member_gets_its_own_ocean_init_and_the_mode():
         member_ocean_arguments(case, member, ["--mpas-ocean-init", "/f/one.nc"])
     with pytest.raises(SystemExit, match="--ocean-mode"):
         member_ocean_arguments(case, member, ["--ocean-mode", "pwp"])
+    with pytest.raises(SystemExit, match="sea ice"):
+        member_ocean_arguments(case, member, ["--mpas-ocean-sea-ice", "mpas-seaice"])
     with pytest.raises(SystemExit, match="no ocean init"):
         member_ocean_arguments(case, {"name": "m2"})
     # no mpas_ocean block: nothing added (every other moving run unchanged)
@@ -105,6 +107,50 @@ def test_member_ocean_init_names_the_case_reference(tmp_path):
         member_ocean_argv(dict(case, mpas_ocean={"vertical_grid": "uniform"}), tmp_path, "m1")
     with pytest.raises(MovingCaseError, match="unknown keys"):
         member_ocean_argv(dict(case, mpas_ocean={"reference_grid": "r", "min_pbc_fraction": 0.1}), tmp_path, "m1")
+
+
+@pytest.mark.slow
+def test_a_members_coupled_ocean_init_takes_the_reference_depths(meshes, tmp_path, monkeypatch):
+    """``global_init_v842 --moving-reference``: a member's coupled ocean from the moving region's master
+    (exact-overlap depths, ``min_pbc_fraction`` 0, named in the report); the reference's tile depths are
+    kept beside the members and used again for the next member."""
+    from netCDF4 import Dataset
+
+    from woof.hex.mpas_ocean import global_init_v842 as gi
+    from woof.verify import mpas_ocean_moving as om
+    grid = om.uniform_mesh(meshes / "atm", 480.0)
+    reference = om.uniform_mesh(meshes / "reference", 240.0)
+    with Dataset(grid) as ds:
+        lat = np.asarray(ds.variables["latCell"][:], np.float64)
+    atm_init = tmp_path / "atm.init.nc"
+    with Dataset(atm_init, "w") as ds:
+        ds.createDimension("nCells", lat.size)
+        ds.createDimension("Time", None)
+        ds.createDimension("StrLen", 64)
+        ds.createVariable("landmask", "i4", ("nCells",))[:] = (np.abs(lat) > np.radians(60.0)).astype(np.int32)
+        ds.createVariable("xice", "f4", ("Time", "nCells"))[0, :] = 0.0
+        x = ds.createVariable("xtime", "S1", ("Time", "StrLen"))
+        x[0, :] = np.array(list(START.ljust(64)), dtype="S1")
+    master = om.idealised_master("relief")
+    b = master.bathymetry
+    np.savez(tmp_path / "bathy.npz", lat=b.lat, lon=b.lon, elevation=b.elevation, source="idealised relief")
+    a = om.idealised_analysis(stratified=True)
+    np.savez(tmp_path / "analysis.npz", lat=a.lat, lon=a.lon, depth=a.depth, temperature=a.temperature,
+             salinity=a.salinity, temperature_kind="potential")
+    argv = ["--atm-grid", str(grid), "--atm-init", str(atm_init), "--bathymetry", str(tmp_path / "bathy.npz"),
+            "--analysis", str(tmp_path / "analysis.npz"), "--moving-reference", str(reference)]
+    assert gi.main([*argv, "--out-dir", str(tmp_path / "m1"), "--name", "m1"]) == 0
+    cache = tmp_path / "m1" / f"{reference.name}.reference-depths.npz"
+    assert cache.is_file()
+    report = gi.build_coupled_ocean(atm_grid=grid, atm_init=atm_init, out_dir=tmp_path / "m2", name="m2",
+                                    bathymetry=b, analysis=a, moving_reference=gi._moving_reference(
+                                        reference, tmp_path / "bathy.npz", b, tmp_path / "m1"))
+    assert report["geometry_master"]["min_pbc_fraction"] == 0.0
+    assert report["geometry_master"]["cell_depths"].startswith("exact overlap")
+    # the cached depths are used again: no raster means are taken for the reference a second time
+    monkeypatch.setattr(gi, "bathymetry_cell_means", lambda *a, **k: (_ for _ in ()).throw(AssertionError("again")))
+    again = gi._moving_reference(reference, tmp_path / "bathy.npz", b, tmp_path / "m1")
+    np.testing.assert_array_equal(again.depth, np.load(cache)["depth"])
 
 
 def test_a_move_is_refused_where_it_cannot_carry_the_ocean():

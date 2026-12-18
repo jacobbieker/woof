@@ -822,11 +822,10 @@ class MpasOceanCoupled:
             start = {"atmosphere_start_time": self.atmosphere_start_time}
             if self._pending_move is not None:
                 carried, move = self._move_carrier(n)
-            carried_run = move["saved"] if move is not None else self._pending_restore
-            if carried_run is not None:
-                # a moving segment's atmosphere starts at the move or the checkpoint (resume_namelist); the ocean
-                # keeps the run's start, its clock the carried one (:meth:`_move_clock`, :func:`ocean_restore`)
-                start = {"start_time": self._carried_start(carried_run)}
+            if move is not None:
+                # a moving segment's atmosphere starts at the move (resume_namelist); the ocean keeps the run's
+                # start, its clock the carried one (:meth:`_move_clock`)
+                start = {"start_time": self._carried_start(move["saved"])}
             self.ocean = build_ocean(self.options["init"], window_s=self.window_s,
                                      namelist=self.options.get("namelist"),
                                      physics_mode=self.options.get("physics_mode"), sea_ice=self.sea_ice_on,
@@ -1146,6 +1145,7 @@ class MpasOceanCoupled:
             _refuse("restart", "moving mesh", "the previous member's ocean clock has another start, step or "
                     "calendar", "one start and ocean step on every member")
         c.now = int(now)
+        self.ocean.pools["diagnostics"]["xtime"] = c.time_stamp
         self.ocean.windows = int(saved["windows"])
         self._move_receipt = move["receipt"]
 
@@ -1166,11 +1166,8 @@ class MpasOceanCoupled:
         self.atm.steps = int(saved["atm_steps"])
         self.windows = int(saved["windows"])
         self.books = list(saved.get("books", []))
-        if (saved.get("runoff_prev") is None) != (self.router is None):
-            _refuse("restart", "runoff", "the previous member and this one differ in routing land runoff",
-                    "ocean inits built alike for every member")
-        if self.router is not None:
-            self._runoff_prev = cp.asarray(ocean_moving.intensive(weights, saved["runoff_prev"]))
+        # the runoff's last accumulation stays this member's own (_start_runoff, from the carried atmosphere's
+        # remapped runoff): each member routes its own land source cells, so the old member's are not remapped
         if self._tables is not None and saved.get("seq_diag") is not None:
             d = self._tables.diag
             for live, value in zip((d.budg_dataL, d.budg_dataG, d.budg_ns), saved["seq_diag"]):
