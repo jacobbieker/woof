@@ -153,6 +153,12 @@ Notes on the 1.2.0 to 1.2.7 syncs:
   - (1.2.6) the global driver rejects a trial step that breaks the model.
 
   Fork deltas layered on top:
+  - The multi-card `distributed_4dvar` defaults its per-rank card budget to
+    60 GiB (it was 88), as 1.2.7 did for `global_4dvar`: at 64 or more the
+    tape arena leaves no room for step scratch over halos. `woof rda global`
+    without `--max-vram-gib` passes the driver 60 GiB, or the floor of the
+    free memory when that is smaller (it passed the floor of the free memory,
+    64 or more on big cards).
   - `WOOF_DETERMINISTIC=1` also ordered 1.2.5's new observation-operator
     scatter-adds (superseded by 1.2.7's fixed order).
   - 1.2.5's mesh-sized card budget (`woof_rda.vram_need`) replaces the
