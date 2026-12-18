@@ -3383,7 +3383,22 @@ CG log are byte-identical to main's, and it runs in about 1,650 s instead
 of about 2,540 s on pb's A6000 (back to back on a shared card: 1,655 s
 with graphs, 3,008 s without).
 `WOOF_WRFPLUS_TAPE_GRAPH=0` turns it off. Metal and the host run the
-calls eagerly as before. The window
+calls eagerly as before. DUCU and the modified Kessler also have fused
+CUDA kernels (`kernels/ducu.cu`, `kernels/mkessler.cu`): one launch for
+the base and TL and one for the AD per routine, recorded on the tape as a
+single statement (`woof.grad.wrfplus._fused`). Each Kessler column loops
+its own sedimentation substeps, so no substep count is read from the card
+before a call. They sum in another order than the tape, so their words
+differ in the last bits (fused vs tape in binary64: base, TL and AD within
+4e-16 of each output's largest value; the user accepted this for the fast
+default, 2026-12-17). `WOOF_WRFPLUS_FUSED_PHYSICS` selects the route: unset
+(or `auto`) runs the fused kernels on CUDA outside exact mode and the tape
+in exact mode, `1` runs the fused kernels in either mode, `0` runs the
+tape. The 4D-Var window runs only in exact mode, so L0 keeps the tape's
+words by default; with `WOOF_WRFPLUS_FUSED_PHYSICS=1` it runs in about
+935 s instead of about 1,340 s on pb's A6000, with the same 40 CG
+iterations, a final cost within 7e-18 of the tape's, and an analysis.nc
+whose fields are identical at their stored precision. The window
 also runs about a convective forecast's full-physics trajectory
 (4D.6.A1): Thompson's ice species ride in the TL state as WRFPLUS's
 `g_moist` does, with moist `diff_opt` 2 / `km_opt` 4, sixth-order
