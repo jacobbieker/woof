@@ -1102,7 +1102,7 @@ extern "C" __global__ void ocn_si_pchol_step_e3sm(rk *ap, rk *piv, int n, int k,
     if (r > n - k + 1) return;
     if (r == 0 && k <= n) {  // this launch's pivot
         const rk d = SI_AP(k, k);
-        if (d <= 0.0) *info = k;
+        if (!(d > 0.0)) *info = k;  // not positive, or NaN (LAPACK's DISNAN)
         else piv[k] = __dsqrt_rn(d);
     }
     if (k == 1) return;
