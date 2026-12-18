@@ -51,6 +51,9 @@ def test_door_admits_the_v842_table_and_refuses_the_rest_by_name(monkeypatch):
     assert "--hosts" in av.door_refusal(_arguments(hosts="a,b"), config, library=False)
     # the shared refusals (woof.hex.adaptive_dt.refusal) apply too
     assert "--dt" in av.door_refusal(_arguments(dt="12"), config, library=False)
+    monkeypatch.setenv("WOOF_HEX_RADAR_MINUTES", "5")
+    assert "WOOF_HEX_RADAR_MINUTES" in av.door_refusal(_arguments(), config, library=False)
+    monkeypatch.delenv("WOOF_HEX_RADAR_MINUTES")
     monkeypatch.setenv("WOOF_HEX_MOVING_TRACK", "1")
     assert "moving region" in av.door_refusal(_arguments(), config, library=False)
 

@@ -2815,7 +2815,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                  'observation nudging': getattr(coupling, 'obs_nudging', None),
                                  'the WRF-Solar EPS': getattr(session, 'wrfsolar_eps', None),
                                  'the full-step LTS shadow': fullstep_shadow,
-                                 'the coupled ocean': getattr(session, 'ocean_coupled', None)})
+                                 'the coupled ocean': getattr(session, 'ocean_coupled', None),
+                                 'the PWP ocean': getattr(session, 'ocean_pwp', None)})
                 receipt['adaptive_timestep'] = adaptive.receipt()
                 print(json.dumps({'adaptive_timestep': receipt['adaptive_timestep']}), flush=True)
             for step in (range(steps+1) if adaptive is None else adaptive.steps()):

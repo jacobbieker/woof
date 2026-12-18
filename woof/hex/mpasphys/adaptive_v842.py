@@ -88,6 +88,9 @@ def door_refusal(arguments: Any, config: Any, *, library: bool) -> str | None:
         return f"{lead} with WOOF_HEX_LEARNED_CORRECTION: the correction binds the route's fixed step"
     if os.environ.get("WOOF_NN_CONFIG"):
         return f"{lead} with --nn: the NN column seat binds the route's fixed step"
+    if os.environ.get("WOOF_HEX_RADAR_MINUTES"):
+        return (f"{lead} with WOOF_HEX_RADAR_MINUTES: the radar columns are marked at whole multiples of the fixed "
+                "step")
     return None
 
 
