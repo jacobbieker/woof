@@ -924,7 +924,10 @@ NVRTC at first use: a cold RDA 4dvar spent about 283 s of its `model_build`
 (302 s cold, 19 s warm) and the WRF-exact 4D-Var lanes about 30 s. A new unit
 pack family, `sm86` (`woof.kernel_aot.UNIT_PACK_FAMILIES`), holds sm_86 images
 for the requests those lanes record, one file per compiler
-(`sm86-<compiler digest>.json.xz`, beside the other unit packs). It is the same
+(`sm86-<compiler digest>.json.xz`) in `woof/data/kernel-packs`, which the fork's own
+wheel carries (the kernels companions are the engine's, so the fork cannot add to
+them; the pack is about 1.2 MB against 10.7 MB of room under PyPI's 100 MB file
+limit). It is the same
 NVRTC compile of the same source with the same options, bound by the same
 identity, source, option, header-tree and image checks as every other pack, so
 output is byte-identical to the JIT build; a request it lacks compiles as

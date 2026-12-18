@@ -91,7 +91,15 @@ def unit_pack_path(family, identity):
     if family not in UNIT_PACK_FAMILIES:
         raise ValueError(f"unknown kernel unit pack family {family!r}")
     from woof.kernel_pack import digest
-    return _companion_pack(family + "-" + digest(identity) + ".json.xz")
+    filename = family + "-" + digest(identity) + ".json.xz"
+    path = _companion_pack(filename)
+    if family == "sm86" and not path.is_file() and DEFAULT_PACK == _default_pack_path():
+        # The fork's own wheel carries this one (the kernels companions are the engine's, published by it): the
+        # supplement lives in woof/data/kernel-packs, a source checkout and an install alike.
+        own = Path(__file__).resolve().parent / "data" / "kernel-packs" / filename
+        if own.is_file():
+            return own
+    return path
 
 
 def _companion_pack(filename):
