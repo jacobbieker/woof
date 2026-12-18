@@ -287,6 +287,8 @@ def read_goes_points(group, number: int, *, lo, hi, box, counts: Counter) -> dic
         return empty()
     bands = np.asarray(group["band_id"][:]).reshape(bounds.shape[0], -1)[:, 0]
     targets = np.asarray(group["target_type"][:]).ravel()
+    if bands.size != bounds.shape[0] or targets.size != bounds.shape[0]:
+        raise ValueError(f"{group.path}: band_id / target_type are not one per file")
     rows = _Rows(group["wind_file_index"])
     parts = []
     for first, last in _runs(wanted):
@@ -321,9 +323,10 @@ def _filled_zarr(array, a: int, b: int) -> np.ndarray:
     values = raw.astype(float)
     if raw.dtype.kind == "f":
         fill = array.fill_value
+        fill = None if fill is None or float(fill) == 0.0 else fill  # zarr's default 0.0 is no fill
     else:
-        fill = array.attrs.get("_FillValue")
-        fill = fill if isinstance(fill, (int, float, np.integer, np.floating)) else None
+        fill = np.asarray(array.attrs.get("_FillValue", np.nan), dtype=object).ravel()
+        fill = fill[0] if fill.size == 1 and isinstance(fill[0], (int, float, np.integer, np.floating)) else None
     if fill is not None and np.isfinite(float(fill)):
         values[raw == fill] = np.nan
     return values

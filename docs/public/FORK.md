@@ -3897,6 +3897,44 @@ Gaps:
 - Only Metop scatterometers are passed (HealDA treats ASCAT as the only
   scatterometer).
 
+#### GOES and Himawari AMVs from the producers' archives (opt-in)
+
+`--earth2-amv goes,himawari` (with a WIS2 `--earth2-obs` mode) or
+`woof obs wis2 e2s --amv-direct goes,himawari` adds the satellite winds
+WIS2 lacks to `satwnd` (`woof/obs/e2s_amv_direct.py`). Both are read in
+place, with nothing mirrored.
+
+- `goes`: GOES-R ABI derived motion winds, full disk, hourly. The reader
+  takes them from the `dmw_f_*` and `dmwv_f_c08` groups of
+  `bkr/geo/goes18_l2_points.icechunk` and `goes19_l2_points.icechunk`
+  (approved 2026-12-18, like GLM). `goes-nodd` reads the same NetCDF files
+  from NOAA's `noaa-goes1x` buckets instead.
+- `himawari`: Himawari-9 AHI NESDIS winds (NDMW) from `noaa-himawari9`,
+  one 10-minute slot an hour. A wind is kept at quality index (no
+  forecast) of at least 80 and flag 0.
+- Licences: both are NOAA Open Data Dissemination. NOAA (and JMA for
+  Himawari) ask for attribution, no implied endorsement, and that modified
+  data is not presented as the original. The receipt records the licences.
+- GK-2A has no open AMV source. KMA's needs an NMSC key, and HealDA has no
+  type rule for it.
+- Each wind gets the NCEP dump subset and computation method NNJA files the
+  same product under, so HealDA types it the same way.
+- WIS2 keeps a satellite's subset-hour it already holds; the direct winds
+  fill the rest.
+
+Against NNJA `satwnd` at 2026-11-05T00 (window -45 to +3 h):
+
+- GOES-18/19: the direct winds are NNJA's, one for one. Counts match per
+  subset and hour (16.06 M rows). Positions agree within 2 m, speed to
+  0.03 m/s and pressure to 0.03 hPa. The one exception is clear-sky water
+  vapour (NC005031), which has 6% more winds from the DMWV product.
+- Himawari-9: NNJA's JMA winds cover 23 of the 48 hours; NESDIS NDMW covers
+  all 48 (3.19 M winds kept). They are different retrievals. Pairs within
+  25 km differ by about 1 m/s and 50 hPa (robust sd).
+- In `nnja+wis2`, NNJA already holds 91.6% of the direct winds by
+  satellite, subset and hour, so they are dropped there. The rest are
+  Himawari hours NNJA lacks.
+
 #### WIS2 radiances
 
 `woof/obs/wis2_e2s_sat.py` builds the satellite streams as the wide

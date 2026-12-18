@@ -640,7 +640,7 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         raise ValueError(f"{model_id} assimilates no observations; --earth2-obs applies to analysis rows only")
     if obs_source not in OBS_SOURCES:
         raise ValueError(f"unknown observation source {obs_source!r}; known: {', '.join(OBS_SOURCES)}")
-    amv_direct = tuple(dict.fromkeys(amv_direct or ()))
+    amv_direct = tuple(sorted(set(amv_direct or ())))  # one order, so a reordered request reuses
     if amv_direct and obs_source == "nnja":
         raise ValueError("--earth2-amv adds AMVs to the WIS2 streams: give --earth2-obs wis2, nnja+wis2 or wis2-only")
     if cadence is not None and int(cadence) != step:
