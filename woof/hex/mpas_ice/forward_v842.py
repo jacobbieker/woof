@@ -471,10 +471,13 @@ def _mesh_view(pools: dict) -> dict:
     return dict(m, nCellsSolve=m["nEdgesOnCell"].shape[0], nEdgesSolve=m["cellsOnEdge"].shape[0])
 
 
-def _set_days_since_start(pools: dict, clock: Clock, real) -> None:
+def _set_days_since_start(pools: dict, clock: Clock, real) -> float:
+    """Sets ``daysSinceStart`` from the clock; returns the word it holds."""
     mesh = pools["mesh"]
     start = parse_time(mesh["simulationStartTime"], clock.calendar, "simulationStartTime")
-    mesh["daysSinceStart"][...] = interval_dt(clock.now - start, real) / real(float(SECONDS_PER_DAY))
+    days = mesh["daysSinceStart"].dtype.type(interval_dt(clock.now - start, real) / real(float(SECONDS_PER_DAY)))
+    mesh["daysSinceStart"][...] = days
+    return float(days)
 
 
 def _shift_time_levels(geometry: dict) -> None:
@@ -633,32 +636,38 @@ def advance(*, pools: dict, config: dict, clock: Clock, n_steps: int | None = No
     mesh = _mesh_view(pools)
     analysis = analysis_v842.init(config, clock, streams)
     taken = 0
+    # the host's copies of the clock words this loop sets (one read here, none per step)
+    step_number = int(m["timestepNumber"].get()[0]) if not clock.stopped else 0
+    days = None
     while not clock.stopped and (n_steps is None or taken < n_steps):
         counters = (m["timestepNumber"].copy(), m["deltat"].copy())
         m["timestepNumber"][...] += 1
         # li_timestep
-        m["deltat"][...] = real(0.0) if adaptive else interval_dt(clock.step, real)
+        deltat = real(0.0) if adaptive else interval_dt(clock.step, real)
+        m["deltat"][...] = deltat
         try:
             # an adaptive step's time step is refused (a whole positive number of
             # seconds, as the clock counts) as soon as set_timestep forms it,
             # before the step changes any prognostic field
-            fe.forward_euler_step(
+            deltat = fe.forward_euler_step(
                 mesh=mesh, geometry=g, thermal=pools["thermal"], velocity=pools["velocity"], config=config,
                 hydro=pools.get("hydro"),
                 seconds_to_next_force_time=(interval_dt(clock.seconds_to_next_force_time(), real) if adaptive
-                                            else None))
+                                            else None), deltat=None if adaptive else deltat,
+                days_since_start=days)
         except BaseException:
             m["timestepNumber"][...], m["deltat"][...] = counters
             raise
+        step_number += 1
         if adaptive:
-            clock.step = int(float(m["deltat"].get()[0]))
+            clock.step = int(float(deltat))
         clock.now += clock.step
         m["xtime"] = clock.time_stamp
-        _set_days_since_start(pools, clock, real)
+        days = _set_days_since_start(pools, clock, real)
         _shift_time_levels(g)
         clock.reset_force_alarm()
         taken += 1
-        if statistics_v842.due(config, int(m["timestepNumber"].get()[0])):
+        if statistics_v842.due(config, step_number):
             _statistics(pools, config, on_statistics)
         analysis_v842.compute(analysis, pools=pools, config=config, clock=clock, stream_ringing=stream_ringing,
                               on_analysis=on_analysis)
