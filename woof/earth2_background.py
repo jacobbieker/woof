@@ -12,11 +12,12 @@ imports no woof package and loads this file by path) use:
   bracketing leads with different accumulation periods still give the period the caller asks for.
 * :func:`sst_plan`: the bracketing daily SST analyses (each valid at 12 UTC) and their weights, holding the
   latest day when the later one is not published.
-* :func:`aida_bins` and :func:`relative_window`: the observation bins of an update or a frame relative to
-  ``T`` itself, so an analysis at 07:40 reads the reports within its window of 07:40 rather than of the
-  clock hour its archive files are named for.
+* :func:`aida_bins`: the observation files of an AIDA update relative to ``T`` itself, so an analysis at
+  07:40 reads the reports within its window of 07:40 rather than of the clock hour.
+* :func:`nearest_on_clock` and :func:`shift_frame`: HealDA v2 off its clock runs at the nearest three-hour
+  time with every report moved by the same offset, so each keeps its offset from ``T``.
 
-No function here imports the network, torch or earth2studio.
+No function here imports the network, torch or earth2studio (numpy and pandas are imported where used).
 """
 
 from __future__ import annotations
@@ -180,24 +181,56 @@ def aida_bins(hours, valid: datetime, window=(-1.5, 1.5)):
     return [(hour, values) for hour, values in hours if low < hour <= high]
 
 
-def relative_window(time, anchor, spacing_hours: int = 3):
-    """End-aligned ``spacing_hours`` windows anchored at ``anchor`` for each observation ``time``.
+def nearest_on_clock(moment: datetime, hours: int = 3) -> datetime:
+    """The time on the ``hours`` clock (00 UTC aligned) nearest ``moment``; a tie takes the earlier."""
+    low = floor_to_clock(moment, hours)
+    if moment == low:
+        return low
+    high = low + timedelta(hours=hours)
+    return low if moment - low <= high - moment else high
 
-    ``anchor + spacing * ceil((time - anchor) / spacing)``: a report at ``anchor`` itself closes the window
-    ending there. With ``anchor`` on the spacing's clock this is HealDA's archive window; off it, the frames
-    of an analysis at ``anchor`` read the reports within their window of ``anchor`` and its six-hourly
-    predecessors. NaT stays NaT.
+
+def archive_cycle(time):
+    """The six-hourly NCEP file cycle holding each observation ``time`` (``datetime64[ns]``; NaT stays NaT).
+
+    The rule HealDA's ``archive_cycle_and_window`` uses: ``floor((time + 3 h) / 6 h) * 6 h``.
     """
     import numpy as np
     time = np.asarray(time, dtype="datetime64[ns]")
-    anchor = np.datetime64(anchor, "ns")
-    spacing = np.timedelta64(int(spacing_hours) * 3600 * 10**9, "ns")
+    hour = 3_600_000_000_000
     missing = np.isnat(time)
-    delta = np.where(missing, 0, (time - anchor).astype("int64"))
-    steps = -np.floor_divide(-delta, spacing.astype("int64"))  # ceil division on integers
-    window = anchor + steps * spacing
-    window[missing] = np.datetime64("NaT", "ns")
-    return window
+    ticks = np.where(missing, 0, time.view(np.int64))
+    cycle = ((ticks + 3 * hour) // (6 * hour) * (6 * hour)).view("datetime64[ns]")
+    cycle[missing] = np.datetime64("NaT", "ns")
+    return cycle
+
+
+def shift_frame(frame, delta: timedelta, request_time: datetime):
+    """An observation DataFrame with every time column moved by ``delta`` and ``attrs["request_time"]`` set.
+
+    HealDA v2 reads its reports by the six-hourly archive file they came from, and its loaders take only
+    analysis times on the three-hour clock. An analysis at 07:40 is run at the clock time nearest it with
+    every report moved by the same ``delta``, so each report keeps its offset from the analysis time.
+    ``cycle_time`` (the file) is recomputed from the moved ``time``.
+    """
+    import numpy as np
+    import pandas as pd
+    out = frame.copy()
+    step = pd.Timedelta(delta)
+    for name in out.columns:
+        if pd.api.types.is_datetime64_any_dtype(out[name]):
+            out[name] = out[name] + step
+    if "cycle_time" in out.columns and "time" in out.columns:
+        times = pd.to_datetime(out["time"])
+        if getattr(times.dt, "tz", None) is not None:
+            times = times.dt.tz_convert("UTC").dt.tz_localize(None)
+        cycles = archive_cycle(times.to_numpy(dtype="datetime64[ns]"))
+        cycles = pd.Series(cycles, index=out.index)
+        zone = getattr(out["cycle_time"].dtype, "tz", None)
+        out["cycle_time"] = cycles if zone is None else cycles.dt.tz_localize("UTC").dt.tz_convert(zone)
+    out.attrs = dict(frame.attrs)
+    out.attrs["request_time"] = np.array([np.datetime64(request_time, "ns")])
+    return out
 
 
 def time_of_day_out_of_training(model_class: str, moment: datetime) -> bool:

@@ -1178,22 +1178,28 @@ def _analysis_time(request):
     return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo else moment
 
 
-def _healda_windows(request, stack):
-    """Off the three-hour clock, bin HealDA's observations into windows relative to the analysis time.
+def _healda_clock(request, frames):
+    """HealDA v2 off its three-hour clock: the frames moved onto the nearest clock time, and the record.
 
-    HealDA v2 reads, for each of its eight six-hourly frames, the rows whose ``DA_window`` is the frame's
-    time or three hours after it; the NNJA adapter names a row's window after its archive file's cycle
-    (``archive_window``), so at 07:40 no row would match. Anchored at the analysis time instead, each frame
-    reads the reports within three hours of it. On the clock the adapter's own windows are kept."""
+    HealDA's loaders take analysis times on the three-hour clock only and read each report by its
+    six-hourly archive file. Off the clock the analysis runs at the nearest clock time ``T0`` with every
+    report moved by ``T0 - T`` (``earth2_background.shift_frame``), so each report keeps its offset from
+    ``T``; the analysis is labelled ``T``. The model's own time inputs (time of day, solar geometry) are
+    those of ``T0``. On the clock nothing changes. Returns ``(frames, record, T0)``."""
     background = _background_module()
     moment = _analysis_time(request)
     if background.on_clock(moment, 3):
-        return {"binning": "archive files (on the three-hour clock)"}
-    from healda.observations.adapters import e2s_nnja
-    anchor = moment
-    stack.enter_context(_replaced(e2s_nnja, "archive_window",
-                                  lambda time, cycle: background.relative_window(time, anchor, 3)))
-    return {"binning": f"three-hour windows relative to {moment:%Y-%m-%dT%H:%M}"}
+        return frames, {"binning": "archive files (on the three-hour clock)"}, None
+    anchor = background.nearest_on_clock(moment, 3)
+    delta = anchor - moment
+    moved = [None if frame is None else background.shift_frame(
+        frame.to_pandas() if type(frame).__module__.startswith("cudf") else frame,
+        delta, anchor) for frame in frames]
+    minutes = int(delta.total_seconds() // 60)
+    return moved, {"binning": f"reports moved {minutes:+d} min onto {anchor:%Y-%m-%dT%H:%M}, the nearest "
+                              f"three-hour time, keeping each report's offset from {moment:%Y-%m-%dT%H:%M}; "
+                              f"the model's time of day is {anchor:%H:%M}",
+                   "model_time": anchor.isoformat(), "shift_minutes": minutes}, anchor
 
 
 def _synchronize(torch, device):
@@ -1283,9 +1289,12 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
                          "an analysis from no observations is refused")
     _synchronize(torch, device)
     begin = time.perf_counter()
-    with ExitStack() as stack:
-        binning = _healda_windows(request, stack) if request["model_class"] == "HealDAv2" else None
-        analysis = model(*frames)
+    binning = None
+    if request["model_class"] == "HealDAv2":
+        frames, binning, model_time = _healda_clock(request, frames)
+    analysis = model(*frames)
+    if binning is not None and model_time is not None:
+        analysis = analysis.assign_coords(time=np.array([np.datetime64(_analysis_time(request), "ns")]))
     _synchronize(torch, device)
     inference = time.perf_counter() - begin
     stage("analysis", begin, "GPU")
@@ -1310,6 +1319,7 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
                      satellite=bool(obs.get("satellite", True)), archive=obs.get("archive"))
     if binning is not None:
         inventory.update(analysis_time=request["init"], observation_binning=binning["binning"],
+                         model_time=binning.get("model_time"), shift_minutes=binning.get("shift_minutes", 0),
                          time_of_day_out_of_training=_background_module().time_of_day_out_of_training(
                              request["model_class"], _analysis_time(request)))
     if sources_by_stream is not None:

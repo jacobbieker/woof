@@ -504,18 +504,25 @@ at 07:40 drops the files holding the 06 and 09 UTC synoptic reports
 picks the files overlapping each update's window instead, by an
 in-process override; installed files are not changed.
 
-HealDA v2 off-cycle reads its eight six-hourly frames ending at T, each
-from the reports within 3 h of it: woof bins the reports into windows
-relative to T (the NNJA adapter names them after their archive files, so
-no report would reach a 07:40 frame otherwise). HealDA v2 was trained on
-00/06/12/18 UTC analyses only.
+HealDA v2 reads its eight six-hourly frames by the six-hourly archive
+file each report came from, and its loaders take only analysis times on
+the three-hour clock. Off it, woof runs the analysis at the nearest
+three-hour time (07:40 runs at 09:00) with every report moved by the same
+offset (+80 min), so each keeps its offset from T, and labels the result
+T. The model's own time inputs (time of day, solar geometry) are then
+those of the clock time. HealDA v2 was trained on 00/06/12/18 UTC
+analyses only.
 
 The receipt records the analysis time, the background plan (init, leads,
 weights, how each variable was blended), the SST days and weights, the
-observation binning and `time_of_day_out_of_training`: true for HealDA v2
+observation binning (for HealDA v2 the clock time it ran at and the
+shift) and `time_of_day_out_of_training`: true for HealDA v2
 off 00/06/12/18 UTC and for AIDA off its three-hour clock. The analysis
 frame and handoff carry the minute (`earth2-aida-20261105T0740-...`,
-prep-arguments cycle `2026-11-05T07:40`), and the WRF route starts the
-run at 07:40. The ERA5 donor is the hour at or before T, recorded with its
-offset. The hex regional door still starts only at whole hours and
-refuses a minute cycle by name.
+prep-arguments cycle `2026-11-05T07:40`), and `woof domain --cycle
+2026-11-05T07:40` keeps the minute in `[fetch].cycle` beside the 07:40
+`start_time`. The ERA5 donor is the hour at or before T, recorded with
+its offset. A forecast does not yet start at the minute: WRF takes an
+analysis as `[fetch].initial_source` on a whole-hour boundary cycle, and
+the hex regional door and the `woof earth2` job door refuse a minute
+cycle by name. Minute starts on those routes are the next change.

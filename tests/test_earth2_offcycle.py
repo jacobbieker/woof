@@ -109,15 +109,51 @@ def test_at_0740_the_file_with_the_0900_reports_is_kept_and_the_0600_file_droppe
     assert kept == [7, 8, 9, 10]
 
 
-def test_relative_windows_match_the_archive_on_the_clock_and_follow_the_time_off_it():
-    times = np.array(["2026-11-05T04:00", "2026-11-05T06:00", "2026-11-05T06:01", "NaT"], dtype="datetime64[ns]")
-    on = bg.relative_window(times, np.datetime64("2026-11-05T06:00"))
-    assert on[:3].tolist() == np.array(["2026-11-05T06:00", "2026-11-05T06:00", "2026-11-05T09:00"],
-                                       dtype="datetime64[ns]").tolist()
-    assert np.isnat(on[3])
-    off = bg.relative_window(times[:3], np.datetime64("2026-11-05T07:40"))
-    assert off.tolist() == np.array(["2026-11-05T04:40", "2026-11-05T07:40", "2026-11-05T07:40"],
-                                    dtype="datetime64[ns]").tolist()
+def test_healda_off_the_clock_runs_at_the_nearest_clock_time():
+    assert bg.nearest_on_clock(T, 3) == datetime(2026, 11, 5, 9)            # 07:40 -> 09:00 (80 min away)
+    assert bg.nearest_on_clock(datetime(2026, 11, 5, 7, 20), 3) == datetime(2026, 11, 5, 6)
+    assert bg.nearest_on_clock(datetime(2026, 11, 5, 7, 30), 3) == datetime(2026, 11, 5, 6)  # a tie: earlier
+    assert bg.nearest_on_clock(datetime(2026, 11, 5, 22, 30), 3) == datetime(2026, 11, 5, 21)
+    assert bg.nearest_on_clock(datetime(2026, 11, 5, 23, 0), 3) == datetime(2026, 11, 6, 0)
+
+
+def test_the_archive_cycle_is_healdas_file_rule():
+    times = np.array(["2026-11-05T02:59", "2026-11-05T03:00", "2026-11-05T08:59", "NaT"], dtype="datetime64[ns]")
+    cycles = bg.archive_cycle(times)
+    assert cycles[:3].tolist() == np.array(["2026-11-05T00:00", "2026-11-05T06:00", "2026-11-05T06:00"],
+                                           dtype="datetime64[ns]").tolist()
+    assert np.isnat(cycles[3])
+
+
+def test_a_shifted_frame_keeps_each_reports_offset_and_refiles_it():
+    import pandas as pd
+    frame = pd.DataFrame({"time": pd.to_datetime(["2026-11-05T07:40", "2026-11-05T10:39", "2026-11-05T04:41"]),
+                          "cycle_time": pd.to_datetime(["2026-11-05T06:00", "2026-11-05T12:00", "2026-11-05T06:00"]),
+                          "report_time": pd.to_datetime(["2026-11-05T07:30", "2026-11-05T10:30", "2026-11-05T04:30"]),
+                          "lat": [1.0, 2.0, 3.0]})
+    frame.attrs["request_time"] = np.array([np.datetime64(T, "ns")])
+    anchor = bg.nearest_on_clock(T, 3)
+    moved = bg.shift_frame(frame, anchor - T, anchor)
+    assert (moved["time"] - frame["time"]).eq(pd.Timedelta(minutes=80)).all()
+    assert (moved["report_time"] - frame["report_time"]).eq(pd.Timedelta(minutes=80)).all()
+    assert moved["time"].iloc[0] == pd.Timestamp("2026-11-05T09:00")
+    # 09:00 opens the 12 UTC file (HealDA's rule: [cycle - 3 h, cycle + 3 h)); 06:01 stays in the 06 UTC one.
+    assert moved["cycle_time"].tolist() == [pd.Timestamp("2026-11-05T12:00"), pd.Timestamp("2026-11-05T12:00"),
+                                            pd.Timestamp("2026-11-05T06:00")]
+    assert moved["lat"].tolist() == [1.0, 2.0, 3.0] and frame["time"].iloc[0] == pd.Timestamp(T)
+    assert moved.attrs["request_time"].tolist() == np.array([np.datetime64(anchor, "ns")]).tolist()
+
+
+def test_the_runner_runs_healda_off_the_clock_at_the_nearest_clock_time():
+    import pandas as pd
+    frame = pd.DataFrame({"time": pd.to_datetime(["2026-11-05T07:40"]),
+                          "cycle_time": pd.to_datetime(["2026-11-05T06:00"])})
+    frames, record, model_time = earth2_runner._healda_clock({"init": T.isoformat()}, [frame, None])
+    assert model_time == datetime(2026, 11, 5, 9) and frames[1] is None
+    assert frames[0]["time"].iloc[0] == pd.Timestamp("2026-11-05T09:00")
+    assert record["shift_minutes"] == 80 and "nearest three-hour time" in record["binning"]
+    same, record, model_time = earth2_runner._healda_clock({"init": "2026-11-05T06:00:00"}, [frame])
+    assert same[0] is frame and model_time is None and "archive files" in record["binning"]
 
 
 def test_the_training_times_of_day():
