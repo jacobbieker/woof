@@ -633,6 +633,11 @@ def test_psichi_keeps_an_eddys_energy_across_a_move():
         kept_pc, kept_cell = _ke(dst, out) / _ke(src, un), _ke(dst, first) / _ke(src, un)
         assert kept_pc > kept_cell + 0.05, (kept_pc, kept_cell)
         assert err(out) < 0.6 * err(first), (err(out), err(first))
+        # grid-scale noise (an ocean at rest's round-off) must not grow from move to move
+        noise = rng.normal(scale=1e-12, size=un.shape)
+        _, nfirst = _cell_remap(src, dst, noise)
+        nout, _ = mv.psichi_velocity(src, noise, np.full(ns, 2), dst, nfirst, np.full(nt, 2), w, one_based=False)
+        assert _ke(dst, nout) < _ke(src, noise), (_ke(dst, nout), _ke(src, noise))
 
 
 def test_psichi_keeps_rest_at_rest_and_fixed_edges_bit_for_bit():
@@ -654,8 +659,27 @@ def test_psichi_keeps_rest_at_rest_and_fixed_edges_bit_for_bit():
     coe = np.asarray(a["cellsOnEdge"])
     dry = np.minimum(mlc[coe[:, 0]], mlc[coe[:, 1]]) < 2
     assert np.all(out[dry, 1] == 0.0)
+    # THE BREAKAGE (pb G-M2, 2026-12-18): MPAS keeps a fill value on dry edge levels; read as velocity it
+    # made 1e-2 m/s from an ocean at rest. Below the bottom the source's words must not matter.
+    rest = np.zeros((ne, 2))
+    rest[dry, 1] = -1.0e34
+    still, _ = mv.psichi_velocity(a, rest, mlc, a, np.zeros((ne, 2)), mlc, w, one_based=False)
+    assert np.all(still == 0.0)
 
 
 def test_move_pools_refuses_an_unknown_velocity_remap():
     with pytest.raises(mv.MoveRefusal, match="velocity_remap"):
         mv.move_pools({}, {}, None, velocity_remap="nearest")
+
+
+@pytest.mark.parametrize("zoom", [1.0, 6.0])
+def test_dual_mesh_signs_make_the_curl_divergence_free(zoom):
+    """THE BREAKAGE (pb G-M2, 2026-12-18): vertex signs taken from the cells' midpoint flip where a
+    stitched or strongly graded mesh's cell-to-cell line misses the Voronoi edge; the rotational part then
+    carried divergence and the solve made 1e-2 m/s from an ocean at rest. ``D W^-1 C^T`` must vanish."""
+    from scipy.sparse import diags
+    a = _graded(level=3, zoom=zoom)
+    t = mv.DualMesh.of(a, one_based=False)
+    div, circ = t.operators()
+    assert abs(div @ diags(1.0 / (t.dv * t.dc)) @ circ.T).max() < 1e-12
+    np.testing.assert_allclose(t.triangle_area.sum(), 4 * math.pi, rtol=1e-12)
