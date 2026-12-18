@@ -249,8 +249,14 @@ def forward_euler_step(*, mesh: dict, geometry: dict, thermal: dict, velocity: d
         g["layerThickness"], g["cellMask"], m["nEdgesOnCell"], m["dcEdge"], np.int32(n_cells),
         np.int32(n_levels)))
     diff_dt = _min(precision, cell_dt, 1.0e16)
-    # the two CFL limits in one read
-    advec, diff = (real(x) for x in cp.concatenate((advec_dt.reshape(-1)[:1], diff_dt.reshape(-1)[:1])).get())
+    # the two CFL limits in one read (copied side by side on the device)
+    if advec_dt.dtype == diff_dt.dtype:
+        limits = cp.empty(2, dtype=advec_dt.dtype)
+        limits[0:1] = advec_dt.reshape(-1)[:1]
+        limits[1:2] = diff_dt.reshape(-1)[:1]
+        advec, diff = (real(x) for x in limits.get())
+    else:
+        advec, diff = real(advec_dt.get()[0]), real(diff_dt.get()[0])
     if c["config_adaptive_timestep"]:
         if seconds_to_next_force_time is None:
             raise ValueError("an adaptive time step needs seconds_to_next_force_time")
