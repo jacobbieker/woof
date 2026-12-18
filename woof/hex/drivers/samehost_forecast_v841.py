@@ -1775,6 +1775,8 @@ def installed(forecast, *, devices, layouts_path, part_path, transport="auto", r
         refuse_unwired("a same-host rank run")
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(kwargs.get("host"), "a same-host rank run")
+        from woof.hex.arwen_lightning import refuse_unwired as refuse_lightning
+        refuse_lightning(kwargs.get("host"), "a same-host rank run")
         # The driver always forwards the full-step option (None when off).
         options = kwargs.pop("fullstep_lts_options", None)
         kwargs["fingerprint_every"] = fingerprint_every

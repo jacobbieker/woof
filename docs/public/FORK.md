@@ -1720,10 +1720,25 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 - severe weather on the MPAS v8.4.2 suite route (R2): lightning
   (`lightning_option = 1, 2, 3, 11`, flash counts, rates and LPI; PR92 on
   Thompson and WSM6, option 11 on Grell-Freitas' deep-cloud top) and
-  HAILCAST. The WOOF column route (R1) refuses `lightning_option`,
-  `hailcast_opt`, `nwp_diagnostics`, `gsd_diagnostics` and `afwa_diag_opt`
-  by name and points at R2, because R1 never runs WRF's end-of-step
-  diagnostics.
+  HAILCAST. The WOOF column route (R1) refuses `hailcast_opt`,
+  `nwp_diagnostics`, `gsd_diagnostics` and `afwa_diag_opt` by name and
+  points at R2, because R1 never runs WRF's end-of-step diagnostics;
+- lightning on the WOOF column route (R1), opt-in (`--physics
+  lightning_option=1|2|3` with WRF's `lightning_dt`,
+  `lightning_start_seconds`, `flashrate_factor`, `iccg_method`,
+  `iccg_prescribed_num/den` and `cellcount_method`;
+  `woof/hex/arwen_lightning.py`). After each committed step that WRF's
+  activation clock makes due, the driver's end state goes through WRF's
+  own launcher, one mesh cell per WRF column, as on R2. Options 1 and 2
+  read the step's 10 cm reflectivity, which the microphysics forms on
+  those steps only. The flash counts, the last activation's rates and LPI
+  are written to every R1 history frame under WRF's names and units.
+  Refused by name: option 11 (the column seam returns no Grell-Freitas
+  deep-cloud top, so it runs on R2 only), `cldtop_adjustment`,
+  `iccg_method = 4`, same-host ranks, local time stepping, the adaptive
+  time step, and `--restart-from`/`--checkpoint-hours` (the R1
+  checkpoint does not carry the counts or the activation clock). Off,
+  the history is bitwise unchanged on CUDA and Metal;
   `woof hex products` draws these, the AFWA fields and the PSD hail sizes
   whenever a run writes them (HAILCAST and PSD hail on the renderer's hail
   maps; lightning and AFWA as plain field maps with generic colour scales),
