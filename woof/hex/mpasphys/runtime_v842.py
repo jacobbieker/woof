@@ -2807,7 +2807,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 from .adaptive_v842 import attach as attach_adaptive
                 adaptive = attach_adaptive(arguments, config=config, layout=layout, dycore=dycore, session=session,
                     native=native, mesh=mesh, vertical=grid.vertical_grid, streams=streams, dt=dt, steps=steps,
-                    library=library, moving=moving, execution=execution, diagnostics=diagnostics,
+                    library=library, moving=moving, execution=execution, diagnostics=diagnostics, output=output,
                     attachments={'chemistry': chemistry, 'config_solar_diagnostics': solar, 'LES': les,
                                  'the wave coupling': wave_binding, 'nest triggers': nest_look,
                                  'the balance series': balance, 'the stochastic physics': getattr(coupling, 'stochastic', None),

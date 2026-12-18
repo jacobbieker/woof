@@ -193,6 +193,21 @@ class SuiteAdaptiveRun:
         self.final_step: int | None = None
         self.exact_time: dict[int, Fraction] = {0: Fraction(0)}
         self.dt = float(options.starting_dt)
+        self.row = Fraction(options.row_dt)
+
+    def request_step(self, step: int) -> int:
+        """The native request's step at the end of ``step`` (its frames are sealed against ``steps`` of ``dt``)."""
+
+        count = self.exact_time[int(step)] / self.row
+        if count.denominator != 1:
+            raise ValueError(f"adaptive step {step} ends at {self.exact_time[int(step)]} s, not a whole number of "
+                             f"the request's {self.row} s steps, so its frame has no native request step")
+        return int(count)
+
+    def bind_output(self, output: Any) -> None:
+        """Seal each history frame against the native request's step at its time (streams_output_v842)."""
+
+        output._identity_step = self.request_step
 
     # -- the loop's side ---------------------------------------------------------------------------------------
     def steps(self) -> Iterator[int]:
@@ -280,7 +295,7 @@ class SuiteAdaptiveRun:
 
 def attach(arguments: Any, *, config: Any, layout: Any, dycore: Any, session: Any, native: Any, mesh: Any,
            vertical: Any, streams: Any, dt: float, steps: int, library: Any, moving: Any, execution: Any,
-           diagnostics: Any, attachments: Mapping[str, Any]) -> SuiteAdaptiveRun:
+           diagnostics: Any, attachments: Mapping[str, Any], output: Any = None) -> SuiteAdaptiveRun:
     """The run's adaptive clock, or a named refusal of what it cannot run with."""
 
     from .. import adaptive_dt
@@ -296,8 +311,11 @@ def attach(arguments: Any, *, config: Any, layout: Any, dycore: Any, session: An
         order=int(getattr(dycore.config, "config_time_integration_order",
                       configs.get("config_time_integration_order", 2))), center_latitude=_center_latitude(mesh))
     row = Fraction(str(float(dt)))
-    return SuiteAdaptiveRun(options, dycore=dycore, session=session, native=native, mesh=mesh, vertical=vertical,
-                            layout=layout, streams=streams, end=int(steps) * row)
+    run = SuiteAdaptiveRun(options, dycore=dycore, session=session, native=native, mesh=mesh, vertical=vertical,
+                           layout=layout, streams=streams, end=int(steps) * row)
+    if output is not None:
+        run.bind_output(output)
+    return run
 
 
 def _center_latitude(mesh: Any) -> float | None:
