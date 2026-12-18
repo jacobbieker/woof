@@ -513,7 +513,7 @@ def test_the_sm86_packs_stay_inside_the_wheels_size_budget():
     well under the cap (tools/battery/wheel_size.py measures the built wheel)."""
     from pathlib import Path
     folder = Path(__file__).resolve().parents[1] / "woof" / "data" / "kernel-packs"
-    assert sum(p.stat().st_size for p in folder.glob("sm86-*.json.xz")) <= 5_000_000
+    assert sum(p.stat().st_size for p in folder.glob("sm86*.json.xz")) <= 5_000_000
 
 
 def test_the_sm86_pack_resolves_from_the_fork_data_folder(tmp_path):

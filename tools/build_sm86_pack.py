@@ -30,14 +30,46 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 OPT_IN_MARKERS = ("cuda_powf",)
 
 
+def build_hex(args):
+    from woof.hex.cuda_backend import aot
+    from woof.hex.cuda_backend.aot_build import build
+    from woof.hex.kernel_pack import read, write
+    identity = aot.compiler_identity()
+    rows, skipped = {}, {"unsupported_route": 0, "opt_in": 0}
+    for catalog in args.recordings:
+        for entry in read(catalog, identity):
+            try:
+                row = aot.recipe(entry)
+            except ValueError:
+                skipped["unsupported_route"] += 1
+                continue
+            if any(marker in row["source"] for marker in OPT_IN_MARKERS):
+                skipped["opt_in"] += 1
+                continue
+            rows.setdefault((row["module_key"], tuple(row["options"]), json.dumps(row["compile_request"], sort_keys=True)),
+                            row)
+    if not rows:
+        raise SystemExit("no recorded request this pack can serve")
+    output = args.output or aot.supplement_path(identity)
+    result = build(output, entries=list(rows.values()), architectures=aot.EXTRA_ARCHITECTURES, workers=args.workers,
+                   base_pack=args.base_pack)
+    print(json.dumps(dict(result, output=str(output), skipped=skipped, compiler=identity), sort_keys=True))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--recordings", type=Path, nargs="+", required=True,
                         help="WOOF_AOT_RECORD catalogs written in this environment")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--workers", type=int)
+    parser.add_argument("--hex", action="store_true",
+                        help="the hex (MPAS) core's requests, recorded with WOOF_HEX_AOT_RECORD (it has its own "
+                             "pack loader and compiler path: RDA's model build compiles through it); writes "
+                             "sm86hex-<compiler digest>.json.xz")
     parser.add_argument("--base-pack", type=Path, help="an earlier sm86 pack for this compiler whose images are kept")
     args = parser.parse_args()
+    if args.hex:
+        return build_hex(args)
     from build_firstrun_pack import unbindable
     from woof import kernel_aot as aot
     from woof.kernel_aot_build import build

@@ -12,7 +12,7 @@ from functools import lru_cache
 from pathlib import Path
 import re
 
-from .aot import (ARCHITECTURES, DIRECT_ROUTE, RAW_ROUTE, compiler_identity, local_options,
+from .aot import (ARCHITECTURES, EXTRA_ARCHITECTURES, DIRECT_ROUTE, RAW_ROUTE, compiler_identity, local_options,
                   portable_options, preserve_final_options, recipe, source_hash)
 
 
@@ -1141,8 +1141,9 @@ def build(output, *, entries=None, architectures=ARCHITECTURES, base_pack=None, 
     """
     from .aot import Pack
     from woof.hex.kernel_pack import write
-    if tuple(architectures) != ARCHITECTURES:
-        raise ValueError(f"the shipped pack covers exactly {', '.join(ARCHITECTURES)}")
+    if tuple(architectures) not in (ARCHITECTURES, EXTRA_ARCHITECTURES):
+        raise ValueError(f"the shipped pack covers exactly {', '.join(ARCHITECTURES)} (the sm86 supplement, "
+                         f"{', '.join(EXTRA_ARCHITECTURES)})")
     if workers is not None and workers < 1:
         raise ValueError("workers must be positive")
     identity = compiler_identity()
