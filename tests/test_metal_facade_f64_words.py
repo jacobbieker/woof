@@ -234,8 +234,11 @@ def test_reductions_words(cp, host_calls):
             if np.isnan(h).any():
                 continue
             if len(shape) > 1:
-                # (the host route sums a C-ordered copy of a view)
-                _same(cp.sum(d.T, axis=0), np.sum(np.ascontiguousarray(h.T), axis=0))
+                # a strided view keeps the host route: NumPy sums it in its memory order
+                n0 = len(host_calls)
+                _same(cp.sum(d.T, axis=0), np.sum(d.T.get(), axis=0))
+                _same(cp.sum(d.T), np.sum(d.T.get()))
+                del host_calls[n0:]
     # (the pairwise plans' int32/int64 index tables upload once per row length)
     words = [c for c in host_calls if c[0] not in ("<i4", "<i8")]
     assert words == [], words[:5]

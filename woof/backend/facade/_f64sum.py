@@ -263,8 +263,7 @@ def _layout(shape, axes):
 
 def axis_sum(a, axes):
     """NumPy's ``sum`` of the binary64 facade array ``a`` over ``axes``, in
-    NumPy's order for a C-contiguous array (the host route sums a C-ordered
-    copy), flat over the kept elements in C order; None when the layout is
+    NumPy's order for a C-contiguous array (callers pass no other), flat over the kept elements in C order; None when the layout is
     not one :func:`_layout` takes.  A reduced block last is NumPy's pairwise
     sum of each row (``0.0 + pairwise(row)``, the tree :func:`_plan` lays
     out, one thread per leaf or join of every row); a block followed by kept

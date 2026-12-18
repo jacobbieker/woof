@@ -359,6 +359,10 @@ def reduce(np_name, a: ndarray, axis, dtype, keepdims):
         r = mx.any(nz, axis=axes) if np_name == "any" else mx.all(nz, axis=axes)
         return _wrap(r.reshape(shape), np.bool_)
     if np_name in ("sum", "mean"):
+        # NumPy sums a strided view in its memory order (the host route sums
+        # the view's own layout), so only a C-contiguous array is laid out here
+        if not a.flags.c_contiguous:
+            return None
         from woof.backend.facade import _f64sum
         r = _f64sum.axis_sum(a, axes)
         if r is None:
