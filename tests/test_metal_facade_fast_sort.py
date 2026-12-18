@@ -91,7 +91,16 @@ def test_exact_and_strict_keep_numpy(cp, monkeypatch, env):
     x = _data(np.float64, (3000,))
     d = cp.asarray(x)
     np.testing.assert_array_equal(cp.argsort(d).get(), np.argsort(x))
-    assert cp.sort(d).get().tobytes() == np.sort(x).tobytes()
+    # NumPy's default sort is not byte-stable for ties across calls (a -0 and a +0,
+    # NaN payloads: np.sort(x) twice on one array gives different bytes), so the
+    # exact route is held to NumPy's values (equal zeros, NaNs in place).
+    np.testing.assert_array_equal(cp.sort(d).get(), np.sort(x))
+
+
+def test_numpy_default_sort_is_not_byte_stable_for_ties():
+    """Why the exact-mode sort test compares values, not bytes."""
+    x = _data(np.float64, (3000,))
+    assert len({np.sort(x).tobytes() for _ in range(20)}) > 1
 
 
 def test_integer_default_kind_keeps_host_order(cp):
