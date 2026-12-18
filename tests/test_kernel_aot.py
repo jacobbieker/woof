@@ -483,3 +483,25 @@ def test_a_base_pack_image_is_reused_under_the_local_include_roots(tmp_path, mon
     assert all(options == ["-I" + site + "/cupy/_core/include"] for options in asked)
     assert result["reused"] == 1 and result["compiled"] == 1
     assert sorted((row["arch"], row["cubin_sha256"]) for row in written) == [("sm_120", "new"), ("sm_89", "sm_89")]
+
+
+def test_sm86_supplement_serves_an_ampere_card_beside_the_shipped_architectures(tmp_path, monkeypatch):
+    """The shipped packs hold sm_89/90/100/120; the sm86 unit pack adds sm_86 rows for the recorded DA-lane requests
+    and changes nothing for the other architectures or for another compiler."""
+    from woof import kernel_aot as aot
+    from woof.kernel_pack import write
+    identity = {'nvrtc': [13, 4], 'build': 'exact-bytes'}
+    monkeypatch.setattr(aot, 'DEFAULT_PACK', tmp_path/'kernel-pack.json')
+    monkeypatch.delenv('WOOF_AOT', raising=False)
+    monkeypatch.delenv('WOOF_AOT_PACK', raising=False)
+    write(aot.DEFAULT_PACK, identity, [row('sm_120')])
+    assert Pack(identity=identity).select('hexcore.test', 'source', ['--fmad=false'], 'sm_86') == (None, 'architecture_mismatch')
+    write(aot.unit_pack_path('sm86', identity), identity, [row('sm_86')])
+    held = Pack(identity=identity)
+    assert held.reason is None and "sm_86" in aot.EXTRA_ARCHITECTURES and "sm_86" not in aot.ARCHITECTURES
+    assert held.select('hexcore.test', 'source', ['--fmad=false'], 'sm_86')[1] is None
+    assert held.select('hexcore.test', 'source', ['--fmad=false'], 'sm_120')[1] is None
+    assert held.select('hexcore.test', 'changed', ['--fmad=false'], 'sm_86') == (None, 'source_hash_mismatch')
+    assert held.select('hexcore.test', 'source', ['--fmad=false'], 'sm_80') == (None, 'architecture_mismatch')
+    # another compiler's sm_86 images are never substituted
+    assert Pack(identity={**identity, 'build': 'changed'}).reason is not None

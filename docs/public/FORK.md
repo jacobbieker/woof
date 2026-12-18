@@ -916,6 +916,26 @@ rolled back by the step that produced it (Edinburgh 3 km on Metal: 257
 to 247 ms per step, byte-identical; `WOOF_HEALTH_READBACK=immediate`
 restores the per-check reads).
 
+### sm_86 kernel images for the DA lanes
+
+The shipped kernel packs hold sm_89, sm_90, sm_100 and sm_120, so an Ampere
+workstation card (sm_86: RTX A6000, RTX 3090) compiled every kernel through
+NVRTC at first use: a cold RDA 4dvar spent about 283 s of its `model_build`
+(302 s cold, 19 s warm) and the WRF-exact 4D-Var lanes about 30 s. A new unit
+pack family, `sm86` (`woof.kernel_aot.UNIT_PACK_FAMILIES`), holds sm_86 images
+for the requests those lanes record, one file per compiler
+(`sm86-<compiler digest>.json.xz`, beside the other unit packs). It is the same
+NVRTC compile of the same source with the same options, bound by the same
+identity, source, option, header-tree and image checks as every other pack, so
+output is byte-identical to the JIT build; a request it lacks compiles as
+before. `ARCHITECTURES` is unchanged (the other packs are not rebuilt); the
+loader also accepts `EXTRA_ARCHITECTURES = ("sm_86",)`. Opt-in sources
+(`cuda_powf`) are never put in it, so it carries no NVIDIA-derived or LGPL
+code. Re-record when a kernel the lanes use changes:
+`tools/record_sm86_requests.sh OUT COMMAND...` on a card in the exact
+CuPy/NVRTC environment, then `tools/build_sm86_pack.py --recordings OUT/rec-*.json`
+(CPU workers; cap them on a shared host).
+
 ### Continuous integration and releases
 
 GitHub Actions on Linux and
