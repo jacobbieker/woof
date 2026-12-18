@@ -256,6 +256,269 @@ def _within_run_window(snapshots, start, run_seconds):
     return tuple(snapshots[index] for index in keep)
 
 
+#: Accumulated totals among the names a regular snapshot could carry
+#: (WPS/GRIB spellings beside the Earth2Studio lexicon names
+#: :data:`woof.earth2_background.ACCUMULATED`).  A blend of two totals over
+#: different periods is not the total at the time between them, and a
+#: snapshot carries no accumulation period to turn one into a rate.
+_ACCUMULATED_SNAPSHOT_FIELDS = frozenset({
+    "APCP", "ACPCP", "NCPCP", "RAINC", "RAINNC", "ACSNOW", "SNOWNC",
+    "GRAUPELNC", "HAILNC", "TP"})
+
+
+def _accumulated_field(name: str) -> bool:
+    from woof.earth2_background import kind
+    return kind(name) == "accumulated" or name in _ACCUMULATED_SNAPSHOT_FIELDS
+
+
+def _blend_snapshots(low, high, weight: float, valid_time):
+    """``low`` and ``high`` blended at ``weight`` on ``high``, valid at ``valid_time``.
+
+    Every field is instantaneous state and is interpolated linearly in time,
+    ``low + weight * (high - low)``, so a field the two times share bit for bit
+    (terrain, land fraction) stays bit for bit.  An accumulated field is
+    refused: the snapshot carries no period to blend it as a rate.  The two
+    snapshots must share their geometry, level ladder and field inventory.
+    """
+
+    from dataclasses import replace
+
+    if type(low) is not type(high):
+        raise ValueError(
+            f"retiming blends two {type(low).__name__} and {type(high).__name__} "
+            "snapshots; both bracketing times must be the same kind")
+    for name in ("levels_hpa", "latitude", "longitude"):
+        if not np.array_equal(getattr(low, name), getattr(high, name)):
+            raise ValueError(
+                f"retiming needs one {name} at {low.valid_time} and "
+                f"{high.valid_time}; the source changed it between them")
+    if low.projection != high.projection \
+            or getattr(low, "window", None) != getattr(high, "window", None):
+        raise ValueError(
+            f"retiming needs one source grid at {low.valid_time} and "
+            f"{high.valid_time}; the source changed it between them")
+    if set(low.fields) != set(high.fields):
+        raise ValueError(
+            f"retiming needs one field inventory at {low.valid_time} and "
+            f"{high.valid_time}; they differ by "
+            f"{sorted(set(low.fields) ^ set(high.fields))}")
+    accumulated = sorted(name for name in low.fields if _accumulated_field(name))
+    if accumulated:
+        raise ValueError(
+            f"retiming refuses the accumulated field(s) {accumulated}: a total "
+            "over a period ending at each lead is not interpolated linearly, and "
+            "the snapshot names no period to blend it as a rate")
+    weight = float(weight)
+    fields = {}
+    for name, values in low.fields.items():
+        other = high.fields[name]
+        if values.shape != other.shape:
+            raise ValueError(
+                f"retiming: {name} has shape {values.shape} at {low.valid_time} "
+                f"and {other.shape} at {high.valid_time}")
+        fields[name] = values + weight * (other - values)
+    options = {"valid_time": valid_time, "fields": fields}
+    if hasattr(low, "full_factory"):
+        # A windowed snapshot reloads its full atmosphere on demand; the
+        # retimed one reloads both bracketing atmospheres and blends them.
+        low_full, high_full = low.full_snapshot, high.full_snapshot
+        options["full_factory"] = lambda: _blend_snapshots(
+            low_full(), high_full(), weight, valid_time)
+    return replace(low, **options)
+
+
+class _RetimedSnapshots:
+    """A forcing series moved onto a start between the source's own times.
+
+    ``start + k * step`` for ``k = 0 .. count - 1``, where ``step`` is the
+    source's own spacing: each time is the linear blend of the two source
+    snapshots bracketing it (:func:`_blend_snapshots`), every one at the same
+    weight ``(start - floor) / step`` on the later.  WRF's real.exe reads
+    met_em at exactly ``start + k * interval_seconds``; this is the series
+    WPS would have written had the source been valid at those times.  Lazy
+    like the sequence it wraps: a time is blended when it is asked for.
+    """
+
+    def __init__(self, snapshots, *, start, step_seconds: int, first: int,
+                 count: int, weight: float):
+        from datetime import timedelta
+        self._snapshots = snapshots
+        self.start = start
+        self.step_seconds = int(step_seconds)
+        self.first = int(first)
+        self.weight = float(weight)
+        self._times = tuple(start + timedelta(seconds=k * self.step_seconds)
+                            for k in range(int(count)))
+        self._source_cache = (None, None)
+        self._cached = (None, None)
+
+    def __len__(self) -> int:
+        return len(self._times)
+
+    @property
+    def valid_times(self) -> tuple:
+        return self._times
+
+    def bracket(self, position: int) -> tuple[int, int]:
+        """The source positions blended into ``position``."""
+        low = self.first + int(position)
+        return low, low + 1
+
+    def _position(self, position) -> int:
+        value = int(position)
+        if value < 0:
+            value += len(self)
+        if not 0 <= value < len(self):
+            raise IndexError(position)
+        return value
+
+    def _source(self, index: int, *, uncached: bool):
+        if uncached:
+            pack = getattr(self._snapshots, "pack_uncached", None)
+            return pack(index) if pack is not None else self._snapshots[index]
+        if self._source_cache[0] == index:
+            return self._source_cache[1]
+        value = self._snapshots[index]
+        self._source_cache = (index, value)
+        return value
+
+    def _blend(self, position: int, *, uncached: bool):
+        low, high = self.bracket(position)
+        low_snapshot = self._source(low, uncached=uncached)
+        high_snapshot = self._source(high, uncached=uncached)
+        return _blend_snapshots(low_snapshot, high_snapshot, self.weight,
+                                self._times[position])
+
+    def __getitem__(self, position):
+        if isinstance(position, slice):
+            return tuple(self[index] for index in range(*position.indices(len(self))))
+        value = self._position(position)
+        if self._cached[0] == value:
+            return self._cached[1]
+        self._cached = (None, None)
+        snapshot = self._blend(value, uncached=False)
+        self._cached = (value, snapshot)
+        return snapshot
+
+    def pack_uncached(self, position):
+        """``self[position]``, blended from source snapshots packed without a cache."""
+        return self._blend(self._position(position), uncached=True)
+
+    def select(self, positions):
+        positions = tuple(self._position(value) for value in positions)
+        if not positions or positions != tuple(
+                range(positions[0], positions[0] + len(positions))):
+            raise ValueError("a retimed forcing series selects one consecutive window")
+        from datetime import timedelta
+        return _RetimedSnapshots(
+            self._snapshots,
+            start=self.start + timedelta(seconds=positions[0] * self.step_seconds),
+            step_seconds=self.step_seconds, first=self.first + positions[0],
+            count=len(positions), weight=self.weight)
+
+    def snapshot_metadata(self, position):
+        from woof.ingest.source_metadata import snapshot_metadata
+        return snapshot_metadata(self._snapshots, self.bracket(self._position(position))[0])
+
+    def source_pressure_hpa(self, position):
+        low, high = self.bracket(self._position(position))
+        read = getattr(self._snapshots, "source_pressure_hpa", None)
+        if read is None:
+            # A blend shares its bracketing snapshots' ladder (_blend_snapshots).
+            return np.asarray(self._snapshots[low].levels_hpa)
+        below, above = np.asarray(read(low)), np.asarray(read(high))
+        return below + self.weight * (above - below)
+
+    def surface_field_values(self, position, legacy):
+        read = getattr(self._snapshots, "surface_field_values", None)
+        if read is None:
+            return None
+        low, high = self.bracket(self._position(position))
+        below, above = read(low, legacy), read(high, legacy)
+        if below is None or above is None:
+            return None
+        return below + self.weight * (above - below)
+
+    def prefetch_through(self, positions) -> None:
+        hook = getattr(self._snapshots, "prefetch_through", None)
+        positions = [self.bracket(self._position(value))[1] for value in positions]
+        if hook is not None and positions:
+            hook(positions)
+
+    def receipt(self) -> dict:
+        return {"start": self.start.isoformat(), "step_seconds": self.step_seconds,
+                "weight_on_later": self.weight,
+                "times": [value.isoformat() for value in self._times],
+                "kinds": "instantaneous: linear; accumulated: refused"}
+
+
+def _retimed_to_start(snapshots, start, run_seconds, *, separate_initial: bool,
+                      as_posted: bool = False):
+    """``snapshots`` moved onto ``start`` when it falls between two source times.
+
+    A start on the source's clock (a source time equals it, or no source time
+    precedes it) returns ``snapshots`` itself: the whole-hour path is the one
+    it always was.  A start between two source times (07:40 between the 07
+    and 08 leads) returns a :class:`_RetimedSnapshots` at ``start + k * step``
+    through the first time at or after the run's end, ``step`` the source's
+    own spacing, which stays WRF's ``interval_seconds``.
+
+    Refused, by name: a series fetched as posted (its later leads are not
+    there to blend), a start with no separate initial analysis (the run would
+    start from a blend of two forecast leads; name ``[fetch].initial_source``,
+    an Earth-2 analysis made at the start), a start that is not a whole
+    second, and a source whose spacing changes inside the window.
+    """
+
+    from datetime import timedelta
+    import math
+
+    times = _forcing_valid_times(snapshots)
+    if not times or start in times or times[0] > start:
+        return snapshots
+    before = [index for index, value in enumerate(times) if value < start]
+    first = max(before, key=lambda index: times[index])
+    if first + 1 >= len(times):
+        return snapshots
+    stamp = f"{start:%Y-%m-%dT%H:%M:%S}"
+    if as_posted:
+        raise ValueError(
+            f"the run starts at {stamp}, between the source's leads "
+            f"{times[first]:%Y-%m-%dT%H:%M} and {times[first + 1]:%Y-%m-%dT%H:%M}; "
+            "its boundary series is retimed onto the start from the whole window, "
+            "and an as-posted fetch has not posted it; run with --whole-cycle")
+    if not separate_initial:
+        raise ValueError(
+            f"the run starts at {stamp}, between the source's leads "
+            f"{times[first]:%Y-%m-%dT%H:%M} and {times[first + 1]:%Y-%m-%dT%H:%M}; "
+            "a start between leads takes its initial state from a separate "
+            "analysis made at that minute ([fetch].initial_source, e.g. "
+            "earth2-aida), not from a blend of two forecast leads")
+    step = (times[first + 1] - times[first]).total_seconds()
+    offset = (start - times[first]).total_seconds()
+    if not step.is_integer() or not offset.is_integer():
+        raise ValueError(
+            f"the run starts at {start.isoformat()}; retiming needs whole-second "
+            "source spacing and start offset")
+    step = int(step)
+    count = math.ceil(float(run_seconds) / step) + 1
+    # Every pair the window blends has the same spacing; past the source's
+    # last time the series simply ends and the coverage check refuses it.
+    count = min(count, len(times) - 1 - first)
+    for k in range(count):
+        spacing = (times[first + k + 1] - times[first + k]).total_seconds()
+        if spacing != step:
+            raise ValueError(
+                f"retiming onto {stamp} needs one source spacing; the source steps "
+                f"{step} s and then {spacing:g} s at {times[first + k]:%Y-%m-%dT%H:%M}")
+    retimed = _RetimedSnapshots(snapshots, start=start, step_seconds=step,
+                                first=first, count=count, weight=offset / step)
+    print(f"  boundary series retimed onto {stamp}: {count} times every {step} s, "
+          f"each {retimed.weight:.6g} of the way from one source time to the next "
+          "(instantaneous fields linear in time)", file=sys.stderr, flush=True)
+    return retimed
+
+
 def _source_top_pressure_pa(snapshots, count: int | None = None, *,
                             mapping_contract=None) -> float:
     """The highest source level the whole forcing series reaches, in Pa.
@@ -1927,6 +2190,14 @@ def prepare_mapped_wrf(
             or boundary_prestage is not None or physical_input_store is not None
             or physical_input_provider is not None or physical_output_store is not None):
         raise ValueError("storm merge requires a complete canonical forcing window without a separate initial-state override")
+    if as_posted is not None and (exp.start_time.minute or exp.start_time.second):
+        # A start off the whole hour falls between a posting source's leads:
+        # its boundary series is retimed from the bracketing leads
+        # (_retimed_to_start), which needs the window whole.
+        raise ValueError(
+            f"the run starts at {exp.start_time:%Y-%m-%dT%H:%M:%S}, off the whole "
+            "hour; a minute start is retimed from the complete forcing window, and "
+            "this run fetches its forcing as it posts; run with --whole-cycle")
     if initial_inputs is not None or boundary_prestage is not None:
         # The independent start must be applied to every child before a tree
         # can use it. Refuse a tree here instead of silently starting children
@@ -2189,6 +2460,20 @@ def prepare_mapped_wrf(
     for_grids = getattr(snapshots, "for_grids", None)
     if for_grids is not None:
         snapshots = for_grids(grids)
+    # A start between two source times (an Earth-2 analysis at 07:40 beside
+    # whole-hour boundaries): the boundary series moves onto start + k * step.
+    # A start on the source's clock leaves the series as it is.
+    try:
+        snapshots = _retimed_to_start(
+            snapshots, exp.start_time, exp.run_seconds,
+            separate_initial=initial_request is not None,
+            as_posted=posted_source is not None)
+    except ValueError:
+        if posted_source is not None:
+            posted_source.close()
+        raise
+    boundary_retime_receipt = (snapshots.receipt()
+                               if isinstance(snapshots, _RetimedSnapshots) else None)
     snapshots = _within_run_window(snapshots, exp.start_time, exp.run_seconds)
     # The backend resolves later; an explicit --preprocess-workers is the
     # count every host step takes, and without one the automatic count.
@@ -2686,6 +2971,10 @@ def prepare_mapped_wrf(
                             analysis.snapshot, grid, experiment_config)
                         initial_source_receipt = {
                             **analysis.receipt,
+                            # The boundary series retimed onto a start between
+                            # the boundary source's times (_retimed_to_start).
+                            **({"boundary_retime": boundary_retime_receipt}
+                               if boundary_retime_receipt is not None else {}),
                             "boundary_head_preprocessing": boundary_head_preprocessing,
                             "aerosol_source": ("boundary-analysis" if aerosol_met is not None
                                                else "initial-analysis"),

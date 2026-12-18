@@ -522,10 +522,22 @@ frame and handoff carry the minute (`earth2-aida-20261105T0740-...`,
 prep-arguments cycle `2026-11-05T07:40`), and `woof domain --cycle
 2026-11-05T07:40` keeps the minute in `[fetch].cycle` beside the 07:40
 `start_time`. The ERA5 donor is the hour at or before T, recorded with
-its offset. A forecast does not yet start at the minute: WRF takes an
-analysis as `[fetch].initial_source` on a whole-hour boundary cycle, and
-the hex regional door and the `woof earth2` job door refuse a minute
-cycle by name. Minute starts on those routes are the next change.
+its offset. The hex regional door and the `woof earth2` job door do not
+yet start a forecast at the minute; they refuse a minute cycle by name.
+
+WRF starts at the minute from an analysis named as
+`[fetch].initial_source = "earth2-aida"` (or `earth2-healda-v2`) beside a
+whole-hour boundary `source` and `cycle` (e.g. `gfs-pressure`
+`2026-11-05T06`, `forecast_start_hour = 1`) and a `start_time` of
+`2026-11-05T07:40`. The analysis is fetched at 07:40. The boundary series
+is retimed in the preparation onto 07:40 + k x the source's own step
+(which stays WRF's `interval_seconds`), as real.exe needs: each time is
+the linear blend of the two source times bracketing it (here 2/3 of the
+way from each hour to the next). A source field that is an accumulation
+is refused. The prepared receipt's `initial_source.boundary_retime`
+records the times and weight. A minute start with no separate analysis,
+or fetched as posted, is refused by name. Whole-hour starts are
+unchanged, bit for bit.
 
 Gate, 2026-11-05 (pb, RTX A6000, NNJA). RMS against NNJA PrepBUFR
 surface reports within 1.5 h of T (2 m temperature, K). O-B is the

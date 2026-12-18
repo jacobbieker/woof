@@ -4302,8 +4302,16 @@ their usual clocks nothing changes, bit for bit.
 - The receipt records the plan (init, leads, weights, per-variable
   blend), the SST days, the binning and `time_of_day_out_of_training`.
   The frame and prep-arguments handoff carry the minute, and `woof domain`
-  keeps it in `[fetch].cycle`. Starting a WRF, hex or `woof earth2` run at
+  keeps it in `[fetch].cycle`. Starting a hex or `woof earth2` run at
   the minute is the next change; those routes refuse it by name.
+
+WRF starts at the minute with an Earth-2 analysis as
+`[fetch].initial_source` beside a whole-hour boundary source and cycle.
+The analysis is fetched at the start (07:40), and the preparation
+retimes the boundary series onto 07:40 + k x the source's step, each time
+a linear blend of the two bracketing source times; accumulations are
+refused. A minute start without a separate analysis, or fetched as
+posted, is refused by name. Whole-hour starts are unchanged.
 
 On pb at 2026-11-05 (NNJA), the RMS of 2 m temperature O-A against
 surface reports within 1.5 h was 2.82 K for AIDA at 07:40 (O-B 2.90 K)
