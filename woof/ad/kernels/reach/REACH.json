@@ -3281,6 +3281,40 @@
      "G4": true,
      "card": "NVIDIA RTX A6000",
      "note": "regenerated from the fork forward source (sync to upstream 1.2.0); checked on this card only, the sm_89/sm_120 records above are of the pre-sync source"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 3.634612085464339e-15,
+     "G2_float32": 3.29510378305847e-06,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      792,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 100
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -4533,6 +4567,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 3.750805928327413e-16,
+     "G2_float32": 4.971861434289772e-08,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      5,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 22
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -5130,6 +5198,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 4.073593474355161e-16,
+     "G2_float32": 2.1512867505461616e-07,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      5,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 30
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -5830,6 +5932,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 1.15003623872075e-16,
+     "G2_float32": 4.5729791723897534e-08,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      4,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 23
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -5950,6 +6086,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 8.626492249661147e-15,
+     "G2_float32": 2.1522494835262425e-05,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      32,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 35
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -6142,6 +6312,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 4.074867928384015e-16,
+     "G2_float32": 6.203744334766975e-07,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      36,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 24
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -10311,6 +10515,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 1.224664527521471e-16,
+     "G2_float32": 1.2220979360641643e-07,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      4,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 50
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -10375,6 +10613,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 1.2241917219996331e-16,
+     "G2_float32": 1.5051893162903765e-07,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      4,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 50
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -10439,6 +10711,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 2.404234864437362e-16,
+     "G2_float32": 1.655168598617753e-08,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      28,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 20
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -11152,6 +11458,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 1.281044548426689e-15,
+     "G2_float32": 3.282841203734036e-08,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      36,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 6
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -11216,6 +11556,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 3.378109266796757e-14,
+     "G2_float32": 2.9216036926841718e-05,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      24,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 12
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -11344,6 +11718,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 1.5025186614372608e-15,
+     "G2_float32": 2.5195777888883507e-06,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      56,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 77
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -12121,12 +12529,12 @@
      "verdict": "CORRECT",
      "G1_words": 0,
      "G1_max_relative": 0.0,
-     "G2_float64": 4.934370932434737e-16,
-     "G2_float32": 5.15013554529427e-07,
+     "G2_float64": 1.8513778164036845e-16,
+     "G2_float32": 2.074561747624892e-07,
      "G3": "taylor",
      "G4": true,
      "grid": [
-      2,
+      4,
       1,
       1
      ],
@@ -12263,11 +12671,11 @@
      "G1_words": 0,
      "G1_max_relative": 0.0,
      "G2_float64": 0.0,
-     "G2_float32": 1.6582326390934155e-07,
+     "G2_float32": 1.1117632785857643e-07,
      "G3": "first-order",
      "G4": true,
      "grid": [
-      2,
+      4,
       1,
       1
      ],
@@ -12310,11 +12718,11 @@
      "G1_words": 0,
      "G1_max_relative": 0.0,
      "G2_float64": 0.0,
-     "G2_float32": 3.7999816330375914e-08,
+     "G2_float32": 2.969006025883166e-08,
      "G3": "first-order",
      "G4": true,
      "grid": [
-      2,
+      4,
       1,
       1
      ],
@@ -12357,11 +12765,11 @@
      "G1_words": 0,
      "G1_max_relative": 0.0,
      "G2_float64": 0.0,
-     "G2_float32": 7.671107459882894e-08,
+     "G2_float32": 1.2922956999082243e-07,
      "G3": "first-order",
      "G4": true,
      "grid": [
-      2,
+      4,
       1,
       1
      ],
@@ -12403,12 +12811,12 @@
      "verdict": "CORRECT",
      "G1_words": 0,
      "G1_max_relative": 0.0,
-     "G2_float64": 1.8066553664435186e-16,
-     "G2_float32": 4.1922155410024585e-08,
+     "G2_float64": 7.4778798870134625e-16,
+     "G2_float32": 3.227205563663978e-07,
      "G3": "first-order",
      "G4": true,
      "grid": [
-      2,
+      4,
       1,
       1
      ],
@@ -12450,12 +12858,12 @@
      "verdict": "CORRECT",
      "G1_words": 0,
      "G1_max_relative": 0.0,
-     "G2_float64": 2.4538054390346727e-16,
-     "G2_float32": 8.035476194372917e-09,
+     "G2_float64": 0.0,
+     "G2_float32": 7.756158512179167e-08,
      "G3": "first-order",
      "G4": true,
      "grid": [
-      2,
+      4,
       1,
       1
      ],
@@ -12497,12 +12905,12 @@
      "verdict": "CORRECT",
      "G1_words": 0,
      "G1_max_relative": 0.0,
-     "G2_float64": 3.2297108644617255e-16,
-     "G2_float32": 1.2562937165129588e-07,
+     "G2_float64": 1.0141488254800502e-15,
+     "G2_float32": 3.5181728448948465e-07,
      "G3": "first-order",
      "G4": true,
      "grid": [
-      2,
+      9,
       1,
       1
      ],
@@ -12544,12 +12952,12 @@
      "verdict": "CORRECT",
      "G1_words": 0,
      "G1_max_relative": 0.0,
-     "G2_float64": 3.2297109972380215e-16,
+     "G2_float64": 2.0720577754224196e-16,
      "G2_float32": null,
      "G3": "first-order",
      "G4": true,
      "grid": [
-      2,
+      9,
       1,
       1
      ],
@@ -12591,12 +12999,12 @@
      "verdict": "CORRECT",
      "G1_words": 0,
      "G1_max_relative": 0.0,
-     "G2_float64": 1.4330674099313432e-15,
+     "G2_float64": 2.302193670912663e-15,
      "G2_float32": null,
      "G3": "first-order",
      "G4": true,
      "grid": [
-      2,
+      9,
       1,
       1
      ],
@@ -13871,6 +14279,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 2.795204457478871e-16,
+     "G2_float32": 9.627508367400536e-08,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      4,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 10
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -15202,6 +15644,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 0.0,
+     "G2_float32": 1.5157400808917507e-08,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      32,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 3
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -15609,6 +16085,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 1.7708452323882599e-15,
+     "G2_float32": 1.8692356366621512e-07,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      4,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 56
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -18109,6 +18619,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 0.0,
+     "G2_float32": 7.718271465498279e-08,
+     "G3": "first-order",
+     "G4": true,
+     "grid": [
+      4,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 0
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -18208,6 +18752,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 7.438048079136281e-16,
+     "G2_float32": 1.2767691632860267e-07,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      4,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 652
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [
@@ -18790,6 +19368,40 @@
      "G4": true,
      "nvrtc": "13.4",
      "card": "NVIDIA GeForce RTX 5070 Ti"
+    },
+    "synthetic_sm_86": {
+     "seeds": [
+      7,
+      13
+     ],
+     "card": "NVIDIA RTX A6000",
+     "nvrtc": "13.4",
+     "verdict": "CORRECT",
+     "G1_words": 0,
+     "G1_max_relative": 0.0,
+     "G2_float64": 1.2871170526336822e-15,
+     "G2_float32": 3.1407049104745527e-07,
+     "G3": "taylor",
+     "G4": true,
+     "grid": [
+      4,
+      1,
+      1
+     ],
+     "block": [
+      16,
+      1,
+      1
+     ],
+     "tape_peak_nodes": 100
+    },
+    "static_sm_100": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
+    },
+    "static_sm_120": {
+     "verdict": "COMPILES",
+     "nvrtc": "13.4"
     }
    },
    "proven_on": [

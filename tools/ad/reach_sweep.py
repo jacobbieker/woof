@@ -142,6 +142,9 @@ def main(argv=None) -> int:
     ap.add_argument("--generator", type=Path)
     ap.add_argument("--seeds", type=int, nargs="+", default=[7, 13])
     ap.add_argument("--static-arch", nargs="*", default=[])
+    ap.add_argument("--kernel", action="append", default=[],
+                    help="check only these kernels of the named modules (the module is still generated whole); a "
+                         "kernel that faults on the card leaves it unusable, so keep such a kernel out of the list")
     ap.add_argument("--keep", type=Path, help="keep the generated files of each module under this folder")
     args = ap.parse_args(argv)
     import cupy as cp
@@ -194,7 +197,7 @@ def main(argv=None) -> int:
             if rec["outcome"] != "compiles":
                 continue
             names = rec["generated"]
-            for k in list(names):
+            for k in [n for n in names if not args.kernel or n in args.kernel]:
                 try:
                     c = check_kernel(module, k, gen, args.seeds, arch, card, nvrtc)
                 except Exception as exc:  # noqa: BLE001
@@ -204,7 +207,7 @@ def main(argv=None) -> int:
                 checks.append(c)
                 print(f"  {k}: {c['verdict']} {c.get('reason', '')[:120]}")
             for sm in args.static_arch:
-                checks += static_compile(module, gen, sm, list(names))
+                checks += static_compile(module, gen, sm, [n for n in names if not args.kernel or n in args.kernel])
     args.out_dir.mkdir(parents=True, exist_ok=True)
     (args.out_dir / "sweep.json").write_text(json.dumps(sweep, indent=1) + "\n", encoding="utf-8")
     (args.out_dir / "checks.json").write_text(json.dumps(checks, indent=1) + "\n", encoding="utf-8")

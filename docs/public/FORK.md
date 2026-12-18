@@ -3181,7 +3181,10 @@ per-type error rules. On the tutorial case it keeps the same
 same grid indices and errors. Reading the tutorial's `ob.ascii` takes about
 0.6 s (it took about 5 s): each repeated argument to the correctly rounded
 `sin`, `cos`, `exp` and `pow` is evaluated once, and the wind rotation and
-the domain check run over arrays, with the same words. `VarCost` and `minimise_cg` add the cost
+the domain check run over arrays, with the same words. The correctly
+rounded `exp`, `log`, `pow`, `sin` and `cos` evaluate at 28 digits first
+and keep that result where Ziv's test settles it (the 80-digit words,
+about 3x faster), which takes 1-3 s off each analysis's innovations. `VarCost` and `minimise_cg` add the cost
 function, its gradient and WRFDA's conjugate-gradient minimiser in
 WRFDA's operation order, printing WRFDA's iteration log.
 It computes WRFDA's innovations, background
@@ -3298,7 +3301,10 @@ does with `var4d_lbc` off, and carries each loop's table increment to
 the next. Against compiled WRFDA 4.8.1 + WRFPLUS 4.8.1 (and 4.7.1) on
 the adiabatic L1 lane it agrees to tolerance, not word for word, because woof runs its
 own trajectory (docs/var.md). The window model is binary64 and refused
-on Metal.
+on Metal. With a CUDA device each slot's conventional `H'`
+and `H'^T` run on the device in binary64, with the host stencil's words
+(`WOOF_VAR4D_OBS=host` keeps them on the host, as does the host rerun on Metal); on the L1 lane that
+removes the ~9 s host scatter.
 Radiance scenes of one sensor with different bands share one VarBC channel
 layout (the missing band is rejected by QC); agreeing scenes are untouched.
 WRFDA's lightning assimilation (experimental; `woof var --lightning-obs

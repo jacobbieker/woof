@@ -318,7 +318,7 @@ def test_probe_sensitivity_control_moves_the_bit_column(receipt, request):
         return
     words = probe.sensitivity_words(receipt)
     from woof import backend
-    if backend.active() != "mlx":
+    if backend.active() == "cuda":   # the host backend runs the PTX as plain C++: the mutation cannot move a bit there
         for name, pair in words.items():
             assert pair["mutated"] != pair["shipped"], (
                 f"{name} produced identical words after its instruction was "
