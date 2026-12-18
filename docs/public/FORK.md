@@ -2580,6 +2580,11 @@ One command builds the ocean, its mesh, its cell map and its init:
 The init comes from ETOPO 2022 and HYCOM GOFS 3.1
 (`tools/fetch_mpas_ocean_init_data.py`).
 
+With the ocean on its own card (`--coupled-ocean-device K`), the coupled
+fields cross between the cards with a peer copy, ordered by events on both
+streams, when the pair passes the startup peer self-test
+(`woof/hex/peer_self_test.py`); otherwise they go through the host.
+
 Every coupling window is booked: the exchange word for word; heat, volume
 and salt through fixed-order double-double sums, identical on CUDA, Metal
 and the host; and E3SM's `seq_diag_mct` budget tables, also word for word
