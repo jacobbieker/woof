@@ -834,11 +834,25 @@ the predicates, `max`/`min`/`nanmax`/`nanmin`/`any`/`all` over any axes,
 `_indexglue.py`). In the component tests that use them (hex stochastic
 physics, LETKF, MALI, MICM, nudging) the facade's host fallbacks drop from
 14,490 calls (890 ms) to 2,075 (145 ms). What stays on the host: the
-transcendentals and `matmul` (on the GPU they would change the words), a
+transcendentals (fast mode runs them on the GPU, see the next paragraph),
+`matmul` (on the GPU it would change the words), a
 default-kind float `argsort`/`sort` (its ties are not defined), and a
 binary64 running sum over a few long lines (`cumsum`, an axis-0 `sum`),
 which the host's NumPy runs faster than one GPU thread per line.
 `WOOF_METAL_F64_HOST=1` keeps all binary64 glue on the host.
+Fast mode (the default) runs the binary64 transcendentals on the Metal GPU
+(`exp`, `expm1`, `log`, `log2`, `log10`, `log1p`, `sin`, `cos`, `tan`,
+`arcsin`, `arccos`, `arctan`, `arctan2`, `sinh`, `cosh`, `tanh`, `hypot`,
+`power`), as the df64 libm kernels instead of NumPy's host `libm`. This
+changes the words: the result is within about 1e-14 relative of NumPy's
+(measured at 1M points: `exp` 7.6e-15, `sin` 1.1e-14, `tanh` 2.1e-14,
+`arctan2` 1.2e-14, `power` 7.7e-14; `arcsin` 2.2e-16). Time per call at 1M
+points, host to GPU: `exp` 16.6 to 2.05 ms, `sin` 21.6 to 1.6 ms, `arctan2`
+63 to 0.8 ms, `power` 17.3 to 0.73 ms, and nothing is uploaded. Exact mode
+(`--physics-mode exact` / config `physics_mode = "exact"`, which sets
+`WOOF_PHYSICS_EXACT=1` for the process) and strict numerics
+(`GPUWM_NUMERICS=strict`, `WOOF_HEX_NUMERICS=strict`) keep NumPy's host
+words, as does `WOOF_METAL_F64_HOST=1`.
 `WOOF_METAL_GPU_TIMES` times each kernel. Its per-launch command
 buffers also hold the lazy MLX work the launch waited on, and their GPU
 intervals overlap, so a facade write (`woof_copy_4`) used to carry other
