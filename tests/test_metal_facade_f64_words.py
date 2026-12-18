@@ -31,6 +31,10 @@ def cp(request, monkeypatch):
         pytest.skip("runs under WOOF_BACKEND=mlx")
     monkeypatch.setenv("GPUWM_WRF_EXACT", request.param)
     monkeypatch.delenv("WOOF_METAL_F64_HOST", raising=False)
+    # every shape on the GPU (the words are what is graded; the serial-length
+    # host choice is graded on its own)
+    from woof.backend.facade import _f64sum
+    monkeypatch.setattr(_f64sum, "COLUMNS_MIN", 0)
     import cupy
     return cupy
 
@@ -242,6 +246,20 @@ def test_reductions_words(cp, host_calls):
     # (the pairwise plans' int32/int64 index tables upload once per row length)
     words = [c for c in host_calls if c[0] not in ("<i4", "<i8")]
     assert words == [], words[:5]
+
+
+def test_few_long_columns_stay_on_the_host(cp, monkeypatch, host_calls):
+    from woof.backend.facade import _f64sum
+    monkeypatch.setattr(_f64sum, "COLUMNS_MIN", 1024)
+    rng = np.random.default_rng(37)
+    long_few = rng.standard_normal((5000, 16))
+    short = rng.standard_normal((40, 16))
+    L, S = cp.asarray(long_few), cp.asarray(short)
+    host_calls.clear()
+    _same(cp.sum(S, axis=0), np.sum(short, axis=0))
+    assert [c for c in host_calls if c[0] not in ("<i4", "<i8")] == []
+    _same(cp.sum(L, axis=0), np.sum(long_few, axis=0))
+    assert [c[0] for c in host_calls if c[0] not in ("<i4", "<i8")] == ["<f8"]
 
 
 def test_sum_needs_numpys_layout_else_host(cp):

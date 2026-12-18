@@ -317,7 +317,10 @@ def _axes(a, axis):
     host route raises NumPy's error)."""
     if axis is None:
         return tuple(range(a.ndim))
-    given = [int(x) for x in np.atleast_1d(axis)]
+    given = list(axis) if isinstance(axis, tuple) else [axis]
+    if not all(isinstance(x, (int, np.integer)) and not isinstance(x, bool) for x in given):
+        return None
+    given = [int(x) for x in given]
     if any(not -a.ndim <= x < a.ndim for x in given) or len({x % a.ndim for x in given}) != len(given):
         return None
     return tuple(sorted(x % max(a.ndim, 1) for x in given))
@@ -351,6 +354,8 @@ def reduce(np_name, a: ndarray, axis, dtype, keepdims):
         return None
     mx = _mx()
     shape = _out_shape(a, axes, keepdims)
+    if not axes and np_name in ("max", "min", "nanmax", "nanmin", "any", "all"):
+        return None     # (no axis reduced: the host route's copy)
     if np_name in ("max", "min", "nanmax", "nanmin"):
         r = _minmax(a._values(), axes, np_name.endswith("max"), np_name.startswith("nan"))
         return _wrap(r.reshape(shape), F64)
@@ -403,6 +408,8 @@ def arg_extreme(a: ndarray, axis, larger: bool):
     """argmax (``larger``) or argmin of a real array as int64, or None."""
     from woof import backend
     if backend.active() != "mlx" or not isinstance(a, ndarray) or a.size == 0:
+        return None
+    if a.dtype == F64 and not on():
         return None
     if axis is not None and not (isinstance(axis, (int, np.integer)) and -a.ndim <= int(axis) < a.ndim):
         return None

@@ -25,6 +25,10 @@ def cp(request, monkeypatch):
         pytest.skip("runs under WOOF_BACKEND=mlx")
     monkeypatch.setenv("GPUWM_WRF_EXACT", request.param)
     monkeypatch.delenv("WOOF_METAL_F64_HOST", raising=False)
+    # every shape on the GPU (the words are what is graded; the serial-length
+    # host choice is graded on its own)
+    from woof.backend.facade import _indexglue
+    monkeypatch.setattr(_indexglue, "CUMSUM_MIN_LINES", 0)
     import cupy
     return cupy
 
@@ -209,3 +213,40 @@ def test_stable_argsort_and_integer_sort(cp, host_calls):
             for axis in [None, -1] + list(range(h.ndim)):
                 _same(cp.sort(d, axis=axis), np.sort(h, axis=axis))
     assert host_calls == []
+
+
+def test_few_long_binary64_lines_stay_on_the_host(cp, monkeypatch, host_calls):
+    from woof.backend.facade import _indexglue
+    monkeypatch.setattr(_indexglue, "CUMSUM_MIN_LINES", 256)
+    rng = np.random.default_rng(47)
+    long_few = rng.standard_normal((5000, 8))
+    short_many = rng.standard_normal((60, 300))
+    L, S = cp.asarray(long_few), cp.asarray(short_many)
+    host_calls.clear()
+    _same(cp.cumsum(S, axis=0), np.cumsum(short_many, axis=0))
+    assert host_calls == []
+    _same(cp.cumsum(L, axis=0), np.cumsum(long_few, axis=0))
+    assert [c[0] for c in host_calls] == ["<f8"]
+
+
+def test_what_the_host_refuses_is_still_refused(cp):
+    """Out-of-range indices, float16 keys and empty or unreduced inputs keep
+    the host route's answer (its error, or NumPy's result)."""
+    import cupyx
+    a = cp.zeros((2, 3))
+    with pytest.raises(IndexError):
+        cupyx.scatter_add(a, (slice(None), cp.asarray([3])), cp.ones((2, 1)))
+    with pytest.raises(IndexError):
+        cp.add.at(cp.zeros(4), cp.asarray([0, -5]), 1.0)
+    with pytest.raises(IndexError):
+        cp.take(cp.arange(3.0), cp.asarray([5]))
+    _same(cp.take(cp.arange(3.0), cp.asarray([5, -4]), mode="wrap"), np.take(np.arange(3.0), [5, -4], mode="wrap"))
+    h = np.array([3.0, 1.0, 1.0, 2.0], np.float16)
+    _same(cp.argsort(cp.asarray(h), kind="stable"), np.argsort(h, kind="stable"))
+    _same(cp.searchsorted(cp.asarray(np.sort(h)), cp.asarray(h)), np.searchsorted(np.sort(h), h))
+    _same(cp.searchsorted(cp.asarray(np.zeros(0)), cp.asarray([1.0, -2.0])), np.searchsorted(np.zeros(0), [1.0, -2.0]))
+    d = np.array([[1.5, -0.0], [np.nan, 2.0]])
+    for name in ("max", "min", "any", "all", "sum"):
+        _same(getattr(cp, name)(cp.asarray(d), axis=()), getattr(np, name)(d, axis=()))
+        _same(getattr(cp, name)(cp.asarray(np.float64(-0.0))), getattr(np, name)(np.float64(-0.0)))
+    _same(cp.flatnonzero(cp.asarray(np.float64(2.0))), np.flatnonzero(np.float64(2.0)))

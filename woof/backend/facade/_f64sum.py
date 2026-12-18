@@ -261,6 +261,15 @@ def _layout(shape, axes):
             (False, True, False): tuple(sizes)}.get(kinds)
 
 
+#: A reduced block followed by kept axes is a running sum per output (NumPy's
+#: order), serial over the block: one GPU thread per output at about 1 us a
+#: soft-f64 add.  With fewer than COLUMNS_MIN outputs over a block longer than
+#: COLUMNS_SERIAL_MAX the host is faster (facade64_bench: 64 outputs of 16384
+#: took 16.7 ms on the GPU against 1.0 ms on the host), so those stay there.
+COLUMNS_MIN = 1024
+COLUMNS_SERIAL_MAX = 64
+
+
 def axis_sum(a, axes):
     """NumPy's ``sum`` of the binary64 facade array ``a`` over ``axes``, in
     NumPy's order for a C-contiguous array (callers pass no other), flat over the kept elements in C order; None when the layout is
@@ -273,6 +282,8 @@ def axis_sum(a, axes):
     if lay is None:
         return None
     outer, r, inner = lay
+    if inner > 1 and outer * inner < COLUMNS_MIN and r > COLUMNS_SERIAL_MAX:
+        return None
     flat = ascontiguousarray(a).reshape(outer * r * inner)
     out = empty((outer * inner,), np.float64)
     k = _kernels()

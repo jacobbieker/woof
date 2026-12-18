@@ -52,7 +52,14 @@ def _wrap(values, dtype) -> ndarray:
 
 
 def _real(a) -> bool:
-    return isinstance(a, ndarray) and a.dtype.kind in "biuf" and a.dtype.itemsize <= 8
+    """bool, integers, binary32 and binary64 (WOOF_METAL_F64_HOST=1 keeps
+    binary64 on the host); float16 keeps the host route."""
+    if not isinstance(a, ndarray) or a.dtype.kind not in "biuf" or a.dtype.itemsize > 8:
+        return False
+    if a.dtype.kind == "f":
+        from woof.backend.facade import _f64words
+        return a.dtype == np.float32 or (a.dtype == _F64 and _f64words.on())
+    return True
 
 
 def _truth(a: ndarray):
@@ -74,7 +81,7 @@ def _truth(a: ndarray):
 def flat_nonzero(a):
     """The flat C-order positions of ``a``'s nonzero elements (an mx int64
     array), or None."""
-    if not _metal() or not _real(a):
+    if not _metal() or not _real(a) or a.ndim == 0:
         return None
     mx = _mx()
     m = _truth(a).reshape(-1)
@@ -113,12 +120,13 @@ def nonzero(a):
 
 def _index_values(indices):
     mx = _mx()
+    # (a uint64 index past int64 would wrap; the host route refuses it)
     if isinstance(indices, ndarray):
-        if indices.dtype.kind not in "iu":
+        if indices.dtype.kind not in "iu" or indices.dtype == np.uint64:
             return None
         return indices._values().astype(mx.int64)
     host = np.asarray(indices)
-    if host.dtype.kind not in "iu" and not (host.size == 0):
+    if (host.dtype.kind not in "iu" or host.dtype == np.uint64) and not (host.size == 0):
         return None
     return mx.array(host.astype(np.int64))
 
@@ -126,6 +134,10 @@ def _index_values(indices):
 def take(a, indices, axis=None, mode="raise"):
     """``take`` as a gather of words, or None."""
     if not _metal() or not isinstance(a, ndarray) or a.dtype == np.complex128:
+        return None
+    if a.dtype == _F64 and not _real(a):
+        return None
+    if mode not in ("raise", "wrap", "clip"):
         return None
     idx = _index_values(indices)
     if idx is None:
@@ -141,6 +153,8 @@ def take(a, indices, axis=None, mode="raise"):
     n = v.shape[ax]
     if n == 0:
         return None
+    if mode == "raise" and idx.size and bool(mx.any((idx < -n) | (idx >= n)).item()):
+        return None     # (the host route raises NumPy's IndexError)
     idx = mx.clip(idx, 0, n - 1) if mode == "clip" else mx.remainder(idx, n)
     return _wrap(mx.take(v, idx, axis=ax), a.dtype)
 
@@ -175,7 +189,11 @@ def add_at_f64(a: ndarray, items, b) -> bool:
     mx = _mx()
     n = a.shape[lead]
     lshape, tshape = a.shape[:lead], a.shape[lead + 1:]
+    if items[lead].dtype == np.uint64:
+        return False
     k = items[lead]._values().astype(mx.int64)
+    if k.size and bool(mx.any((k < -n) | (k >= n)).item()):
+        return False    # (the host route raises NumPy's IndexError)
     k = mx.where(k < 0, k + n, k)
     ushape = lshape + tuple(k.shape) + tshape
     L, S, T = int(np.prod(lshape)), int(k.size), int(np.prod(tshape))
@@ -220,8 +238,14 @@ extern "C" __global__ void woof_f64_cumsum_lines(const double* a, double* out, l
   for (long long i = 1; i < r; i++) { acc += p[i * inner]; q[i * inner] = acc; }
 }
 """
-#: one binary64 line longer than this is summed on the host (one thread per line)
-CUMSUM_SERIAL_MAX = 1 << 16
+#: A binary64 running sum is serial along its line (its words are the order's),
+#: one GPU thread per line at about 1 us a soft-f64 step on an M-series GPU,
+#: where the host's NumPy takes a few ns an element.  So lines longer than
+#: CUMSUM_SERIAL_MAX go to the GPU only when there are at least
+#: CUMSUM_MIN_LINES of them (facade64_bench: 8 lines of 131072 took 113 ms on
+#: the GPU against 3.7 ms on the host).
+CUMSUM_SERIAL_MAX = 64
+CUMSUM_MIN_LINES = 256
 
 
 def cumsum(a, axis=None, dtype=None):
@@ -253,7 +277,7 @@ def cumsum(a, axis=None, dtype=None):
     outer = int(np.prod(shape[:ax]))
     r = shape[ax]
     inner = int(np.prod(shape[ax + 1:]))
-    if outer * inner == 1 and r > CUMSUM_SERIAL_MAX:
+    if outer * inner < CUMSUM_MIN_LINES and r > CUMSUM_SERIAL_MAX:
         return None
     src = ascontiguousarray(a).reshape(shape)
     out = empty(shape, _F64)
@@ -331,6 +355,10 @@ def searchsorted(a, v, side="left"):
         return None
     mx = _mx()
     ka, kq = _keys(a._values(), a.dtype), _keys(q, a.dtype)
+    if ka is None or kq is None:
+        return None
+    if a.size == 0:
+        return _wrap(mx.zeros(tuple(kq.shape), dtype=mx.int64), np.int64)
     shape = tuple(kq.shape)
     m = int(np.prod(shape)) if shape else 1
     out = mx.zeros((m,), dtype=mx.int64)
@@ -413,9 +441,10 @@ def argsort(a, axis=-1, kind=None):
         if a.ndim == 0 or not -a.ndim <= int(axis) < a.ndim:
             return None
         ax = int(axis) % a.ndim
-    if v.size == 0:
+    keys = _keys(v, a.dtype)
+    if v.size == 0 or keys is None:
         return None
-    order = _stable_order(_keys(v, a.dtype), ax)
+    order = _stable_order(keys, ax)
     return None if order is None else _wrap(order, np.int64)
 
 
