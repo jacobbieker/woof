@@ -157,6 +157,8 @@ def _density_scaling(del2, del4, mesh_density, cells_on_edge, max_density: float
     import cupy as cp
     from woof.hex.mpas_ocean import init_v842
 
+    if np.asarray(del2).dtype != np.float64 or np.asarray(del4).dtype != np.float64:
+        raise ValueError("the mesh-density scaling is held at r8 only")
     n_edges = len(del2) - 1
     d2 = cp.asarray(np.ascontiguousarray(del2, np.float64))
     d4 = cp.asarray(np.ascontiguousarray(del4, np.float64))

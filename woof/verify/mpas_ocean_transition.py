@@ -15,8 +15,9 @@ noise is at most :data:`IMPRINT_FACTOR` times the larger of the cap's and the fa
 ``tools/hex_varres.py`` screen's factor), and (b) at most the same run's without mesh scaling.  The
 uniform background mesh's noise in the same band is measured and reported, not gated: on the 240-60 km
 mesh the band is about 7 times noisier than the uniform mesh after two days (8.6e-6 against 1.3e-6
-m^2 s^-2, the flow's KE 4.7e-3), and the cap and the far field are about 3 times noisier than the
-uniform mesh's.  The noise grows linearly in time and does not answer to the viscosity (del2 50 m^2/s
+m^2 s^-2, the flow's KE 4.7e-3), and the cap and the far field (5.3e-6 and 4.4e-6, so the band
+sits at 1.6 times the larger) are about 3 times noisier than the uniform mesh's (1.8e-6, 1.3e-6).
+Without mesh scaling the band is 9.4e-6.  The noise grows linearly in time and does not answer to the viscosity (del2 50 m^2/s
 on top of the fit's del4 leaves it within 0.2 %; del4 ten times the fit's is unstable), so it is
 TRiSK's truncation on the graded cells, not something the scale-aware settings can damp.  Meshes come
 from ``rw_mpas_mesh`` (never committed).
