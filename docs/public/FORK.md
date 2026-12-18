@@ -70,6 +70,7 @@ specifics here.
   - [WIS2 observations for HealDA v2 and the other Earth2Studio DA models (opt-in)](#wis2-observations-for-healda-v2-and-the-other-earth2studio-da-models-opt-in)
   - [WIS2 live feed (opt-in)](#wis2-live-feed-opt-in)
   - [AIDA (WindBorne WeatherMesh-5c) analysis (opt-in source, CUDA only)](#aida-windborne-weathermesh-5c-analysis-opt-in-source-cuda-only)
+  - [Off-cycle Earth-2 analyses (any minute)](#off-cycle-earth-2-analyses-any-minute)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -4259,6 +4260,44 @@ On an RTX A6000 at 2026-11-05T00 (NNJA), the analysis took 124 s with an
 1.49 K for T and 2.98 m/s for v, against 1.39 K and 2.87 m/s for HealDA v2
 and 1.55 K and 3.34 m/s for the 6 h IFS ENS background forecast (O-B). The
 inputs differ (EARTH2.md has the full table and the caveats).
+
+### Off-cycle Earth-2 analyses (any minute)
+
+`earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute
+(`--cycle 2026-11-05T07:40`); other sources still take whole hours. On
+their usual clocks nothing changes, bit for bit.
+
+- AIDA off its three-hour clock runs two updates from a background at
+  T-6 h, taken from the latest IFS ENS member 1 forecast whose leads land
+  on or bracket it. Two bracketing leads are blended per variable
+  (accumulations as rates). OISST is interpolated between the bracketing
+  12 UTC days, or the earlier day is held. `--da-background gfs` and
+  `--da-background woof:<forecast folder>` are opt-in and outside AIDA's
+  training distribution. `--da-background-init`, `--da-background-leads`
+  and `--da-obs-half-width` (narrow only) are diagnostics.
+- Earth2Studio 1.0.0 picks the hourly report files within 2 h of each
+  update, which at 07:40 dropped the files with the 06 and 09 UTC
+  synoptic reports. Off the hour woof picks the files overlapping each
+  update's window, by an in-process override.
+- HealDA v2's loaders take only three-hour clock times. Off the clock it
+  runs at the nearest one (07:40 at 09:00) with every report moved by the
+  same offset, so each keeps its offset from T; the model's time of day is
+  the clock time's.
+- The receipt records the plan (init, leads, weights, per-variable
+  blend), the SST days, the binning and `time_of_day_out_of_training`.
+  The frame and prep-arguments handoff carry the minute, and `woof domain`
+  keeps it in `[fetch].cycle`. Starting a WRF, hex or `woof earth2` run at
+  the minute is the next change; those routes refuse it by name.
+
+On pb at 2026-11-05 (NNJA), the RMS of 2 m temperature O-A against
+surface reports within 1.5 h was 2.82 K for AIDA at 07:40 (O-B 2.90 K)
+and 2.66 K for HealDA v2 at 07:40 (O-B 2.90 K). The whole-hour brackets
+were 2.57 K at 06:00 and 09:00 (AIDA) and 2.55 to 2.63 K (HealDA v2).
+AIDA's small gain at 07:40 is a known limitation: 07:20, 08:00 and 08:20
+gain 0.23 to 0.27 K, and the cause is not found.
+
+No default changes. Details in
+[docs/public/EARTH2.md](EARTH2.md#off-cycle-analyses-any-minute).
 
 ## Data sources, products and tooling
 

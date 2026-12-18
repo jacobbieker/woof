@@ -140,13 +140,19 @@ def readiness(source, cycle, hours, *, now=None, **options):
 
     checked = readiness_api._naive(now) if now else readiness_api._utc_now()
     named_cycle = None
+    donor_cycle = None
     try:
         adapter = get_source_adapter(source)
         model, row = resolve_model(adapter.model_key)
         named_cycle = (fetch.parse_cycle(cycle, source)
                        if isinstance(cycle, str) and cycle != "latest" else cycle)
+        donor_cycle = (named_cycle.replace(minute=0, second=0, microsecond=0)
+                       if isinstance(named_cycle, datetime) else named_cycle)
         donor = resolve_donor_policy(
-            row, checked if named_cycle == "latest" else named_cycle, now=checked)
+            row, checked if named_cycle == "latest" else donor_cycle, now=checked)
+        if donor_cycle != named_cycle:
+            donor = {**donor, "valid_offset_minutes":
+                     int((named_cycle - donor_cycle).total_seconds() // 60)}
     except ValueError as error:
         return (readiness_api._refusal_document(
             source, named_cycle if isinstance(named_cycle, datetime) else None,
@@ -155,7 +161,7 @@ def readiness(source, cycle, hours, *, now=None, **options):
     # The donor is an analysis at lead zero, not an AI-member forecast
     # window. In particular, the AI member number is not a donor member.
     donor_document, code = readiness_api.readiness(
-        donor["source"], named_cycle, donor["hours"], start_hour=0,
+        donor["source"], donor_cycle, donor["hours"], start_hour=0,
         provider=donor["provider"], transport=options.get("transport"),
         no_probe=options.get("no_probe", False), probe=options.get("probe"),
         as_posted=options.get("as_posted", True), now=checked)
@@ -250,7 +256,22 @@ def members_from_flag(member) -> list[int]:
 
 
 def _donor(*, table, row, cycle, area, out, force):
-    """A donor acquisition owner may supply the policy's bound supplements."""
+    """A donor acquisition owner may supply the policy's bound supplements.
+
+    The donor is an hourly analysis. An analysis time off the hour (a minute cycle) is read from the
+    whole hour at or before it, and the receipt says so (``valid_offset_minutes``, ``donor_valid``).
+    """
+    analysis_cycle = cycle
+    cycle = analysis_cycle.replace(minute=0, second=0, microsecond=0)
+    offset = int((analysis_cycle - cycle).total_seconds() // 60)
+    found = _donor_at_hour(table=table, row=row, cycle=cycle, area=area, out=out, force=force)
+    if offset:
+        found = {**found, "cycle": cycle.isoformat(), "donor_valid": cycle.isoformat(),
+                 "valid_offset_minutes": offset}
+    return found
+
+
+def _donor_at_hour(*, table, row, cycle, area, out, force):
     from importlib import import_module
     policy = table.get("donor_policy", {})
     owner = policy.get("acquisition_owner")
@@ -449,7 +470,7 @@ def _rebased(saved: dict, root: Path) -> dict:
 
 
 def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
-                    ic_source, members, forecast_start_hour, obs_source="nnja"):
+                    ic_source, members, forecast_start_hour, obs_source="nnja", analysis_options=None):
     """Verify recorded bytes, then publish handoffs without a model runtime.
 
     The original receipt and payloads stay in the shared root. A different
@@ -474,6 +495,7 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
             or saved.get("model_table_sha256") != hashlib.sha256(TABLE.read_bytes()).hexdigest()
             or saved.get("initial_condition_source") != ic_source
             or saved.get("observation_source", "nnja") != obs_source
+            or saved.get("analysis_options", {}) != (analysis_options or {})
             or utc(saved["cycle"]) != utc(cycle.isoformat())
             or not set(members).issubset(saved.get("members", []))):
         return None
@@ -606,36 +628,115 @@ def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str)
                          if key in receipt or key != "live"}}
 
 
-def analysis_observations(model_id, row, cycle) -> dict:
-    """An analysis row's observation block for ``cycle``.
+def analysis_observations(model_id, row, cycle, *, background=None, background_init=None,
+                          background_leads=None, half_width=None) -> dict:
+    """An analysis row's observation block for ``cycle`` (any minute, UTC).
 
     A background-updating row (AIDA) updates every ``update_hours`` from a background on its
-    ``background.cycle_hours`` clock: the update count is the one in ``window_hours_by_steps`` (largest
-    first) that puts the background on such a cycle, and sets the WIS2 read window. Others are as declared.
+    ``background.cycle_hours`` clock: on its update clock the update count is the one in
+    ``window_hours_by_steps`` (largest first) that puts the background on such a cycle, and sets the WIS2
+    read window. Off it (07:40, or 07:00) the update count is ``offcycle_steps`` and the background valid
+    ``update_hours * steps`` before the cycle comes from the latest forecast whose leads land on or bracket
+    that time (:func:`woof.earth2_background.background_plan`): ``background_plan`` in the block, as
+    ``background`` (``ifs-ens``, the default; ``gfs``; ``woof:<forecast folder>``), ``background_init`` and
+    ``background_leads`` choose. ``half_width`` narrows each update's observation window (hours).
+
+    Every analysis row records ``time_of_day_out_of_training`` and the analysis time.
     """
+    from woof import earth2_background
     observations = dict(row["observations"])
-    by_steps = observations.get("window_hours_by_steps")
-    if not by_steps:
-        return observations
     if cycle.tzinfo is not None:
         cycle = cycle.astimezone(timezone.utc).replace(tzinfo=None)
+    if cycle.second or cycle.microsecond:
+        raise ValueError(f"{model_id}: an analysis time is given to the minute; {cycle.isoformat()} is not")
+    model_class = row.get("earth2studio_class", "")
+    observations["time_of_day_out_of_training"] = earth2_background.time_of_day_out_of_training(model_class,
+                                                                                                cycle)
+    if half_width is not None:
+        trained = float(observations.get("half_width_hours", 0))
+        if not 0 < float(half_width) <= trained or "window_hours_by_steps" not in observations:
+            raise ValueError(f"{model_id}: an observation half-width of {half_width} h; this model reads "
+                             + (f"at most +-{trained:g} h around each update" if "window_hours_by_steps"
+                                in observations else f"its fixed +-{trained:g} h frame windows"))
+        observations.update(half_width_hours=float(half_width), trained_half_width_hours=trained)
+    by_steps = observations.get("window_hours_by_steps")
+    if not by_steps:
+        if background or background_init or background_leads:
+            raise ValueError(f"{model_id} reads observations only; it takes no background")
+        return observations
     update = int(observations["update_hours"])
     clock = int(observations["background"]["cycle_hours"])
-    if (cycle.hour * 60 + cycle.minute) % (update * 60) or cycle.second or cycle.microsecond:
-        raise ValueError(f"{model_id} analyses fall on its {update} h update clock; {cycle:%Y-%m-%dT%H:%M} does not")
-    for steps in sorted((int(key) for key in by_steps), reverse=True):
-        if (cycle.hour - update * steps) % clock == 0:
-            observations.update(assimilation_steps=steps, window_hours=list(by_steps[str(steps)]),
-                                background_lead_hours=-update * steps)
-            return observations
-    raise ValueError(f"{model_id}: no update count in {sorted(by_steps)} puts the background at {cycle:%HZ} on its "
-                     f"{clock} h cycle")
+    steps = None
+    if earth2_background.on_clock(cycle, update):
+        for candidate in sorted((int(key) for key in by_steps), reverse=True):
+            if (cycle.hour - update * candidate) % clock == 0:
+                steps = candidate
+                break
+        else:
+            raise ValueError(f"{model_id}: no update count in {sorted(by_steps)} puts the background at "
+                             f"{cycle:%HZ} on its {clock} h cycle")
+    else:
+        steps = int(observations["offcycle_steps"])
+    observations.update(assimilation_steps=steps, window_hours=list(by_steps[str(steps)]),
+                        background_lead_hours=-update * steps)
+    valid = cycle - timedelta(hours=update * steps)
+    choice = background or "ifs-ens"
+    choices = observations["background_choices"]
+    key = "woof" if choice.startswith("woof:") else choice
+    if key == "woof":
+        if ":" not in choice or not choice.split(":", 1)[1]:
+            raise ValueError(f"{model_id}: --da-background {choice!r}; name the forecast: woof:<forecast folder>")
+        choice = "woof:" + str(Path(choice.split(":", 1)[1]).expanduser().resolve())
+    if key not in choices:
+        raise ValueError(f"{model_id}: --da-background {choice!r}; known: "
+                         f"{', '.join(sorted(name for name in choices if name != 'woof'))}, woof:<forecast folder>")
+    spec = choices[key]
+    if key == "woof":
+        spec = dict(spec, **_woof_background_grid(Path(choice.split(":", 1)[1])))
+        if background_init is not None and _naive(background_init) != spec["init"]:
+            raise ValueError(f"{model_id}: --da-background-init {background_init} differs from the woof "
+                             f"forecast's own init {spec['init']:%Y-%m-%dT%H:%M}")
+        background_init = spec["init"]
+    init = background_init
+    if isinstance(init, str):
+        init = datetime.fromisoformat(init)
+    plan = earth2_background.background_plan(valid, cycle_hours=spec["cycle_hours"], grid=spec["lead_grid"],
+                                             init=init, leads=background_leads)
+    plan["source"] = choice
+    observations["background_plan"] = plan
+    return observations
+
+
+def _naive(moment) -> datetime:
+    """A ``datetime`` (or ISO text) as naive UTC."""
+    if isinstance(moment, str):
+        moment = datetime.fromisoformat(moment)
+    return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo is not None else moment
+
+
+def _woof_background_grid(root: Path) -> dict:
+    """A woof Earth-2 forecast's init (its cycle) and lead grid, from the run receipt in ``root``."""
+    path = Path(root) / RECEIPT
+    if not path.is_file():
+        raise ValueError(f"--da-background woof:{root}: no {RECEIPT} there (a woof Earth-2 forecast folder)")
+    receipt = json.loads(path.read_text())
+    leads = sorted({int(item["lead_hours"]) for item in receipt["runner"]["files"] if item["member"] == 0})
+    steps = {right - left for left, right in zip(leads, leads[1:])}
+    if len(steps) != 1 or leads[0] != 0:
+        raise ValueError(f"--da-background woof:{root}: leads {leads} are not one regular grid from 0")
+    init = datetime.fromisoformat(str(receipt["cycle"]))
+    if init.tzinfo is not None:
+        init = init.astimezone(timezone.utc).replace(tzinfo=None)
+    return {"init": init, "cycle_hours": None,
+            "lead_grid": {"step": steps.pop(), "max": leads[-1]}}
 
 
 def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path,
               ic_source: str | None = None, force: bool = False, member=None,
               forecast_start_hour: int = 0, cadence=None, prepare_only: bool = False,
-              reuse_fetch=None, obs_source: str = "nnja") -> dict:
+              reuse_fetch=None, obs_source: str = "nnja", da_background: str | None = None,
+              da_background_init: str | None = None, da_background_leads=None,
+              da_obs_half_width: float | None = None) -> dict:
     """Generate forcing, or run its whole CPU stage before a card is admitted.
 
     prepare_only touches no GPU and replaces no forecast file. It fetches and
@@ -682,6 +783,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                 min(90., north + .5), (east + .5) % 360]
         if crop[1] > crop[3]:
             raise ValueError("the selected crop crosses 0 degrees; split it into two areas")
+    da_options = dict(background=da_background, background_init=da_background_init,
+                      background_leads=da_background_leads, half_width=da_obs_half_width)
     # Reuse a sealed local or external fetch before inference admission;
     # an already complete forecast needs no GPU or CPU model construction.
     if not force:
@@ -689,7 +792,7 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
             reused = reuse_completed(root=root, out=out, model_id=model_id, row=row,
                                      cycle=cycle, hours=hours, crop=crop, ic_source=ic_source,
                                      members=members, forecast_start_hour=forecast_start_hour,
-                                     obs_source=obs_source)
+                                     obs_source=obs_source, analysis_options=_set_options(da_options))
             if reused is not None:
                 return reused
     if not prepare_only and no_local_gpu():
@@ -698,12 +801,17 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
     if row.get("cuda_only") and sys.platform == "darwin":
         # Named before the environment, weights or observations are fetched (AIDA: Triton kernels).
         raise ValueError(f"{model_id}: {row['cuda_only']}")
-    observations = analysis_observations(model_id, row, cycle) if row.get("kind") == "assimilation" else None
+    if row.get("kind") != "assimilation" and any(value is not None for value in da_options.values()):
+        raise ValueError(f"{model_id} is not an analysis row; the --da-background/--da-obs-half-width "
+                         "options belong to AIDA and HealDA v2")
+    observations = (analysis_observations(model_id, row, cycle, **da_options)
+                    if row.get("kind") == "assimilation" else None)
     memory_admission = None if prepare_only else require_inference_vram(model_id, row)
     python = (earth2_python((row["earth2studio_extra"],)) if row.get("kind") == "assimilation"
               else earth2_python())
     out.mkdir(parents=True, exist_ok=True)
-    forecast = out / f"earth2-{model_id}-{cycle:%Y%m%dT%H}.nc"
+    forecast = out / (f"earth2-{model_id}-{cycle:%Y%m%dT%H%M}.nc" if cycle.minute
+                      else f"earth2-{model_id}-{cycle:%Y%m%dT%H}.nc")
     existing = list(out.glob(forecast.stem + "-m*-f*.nc"))
     if existing and not force and not prepare_only:
         raise ValueError(f"{out} already holds forecast frames; use another --out or --force-refetch")
@@ -793,6 +901,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                "wall_seconds": round(time.perf_counter() - started, 3)}
     if obs_source != "nnja":
         receipt["observation_source"] = obs_source
+    if _set_options(da_options):
+        receipt["analysis_options"] = _set_options(da_options)
     from woof.earth2_licensing import attribution
     credit = attribution(model_id, row)
     if credit:
@@ -804,6 +914,23 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
     return receipt
 
 
+def _set_options(options):
+    """The analysis options a run was given (``--da-background`` ...), as its receipt records them."""
+    return {key: list(value) if isinstance(value, tuple) else value
+            for key, value in (options or {}).items() if value is not None}
+
+
+def _leads(text):
+    """``--da-background-leads LOW,HIGH`` as two hours, or None."""
+    if text is None:
+        return None
+    try:
+        low, high = (float(part) for part in str(text).split(","))
+    except ValueError as error:
+        raise ValueError(f"--da-background-leads {text!r}: give two lead hours, LOW,HIGH") from error
+    return low, high
+
+
 def fetch(args) -> int:
     from woof.fetch import _resolve_area, parse_cycle
     if args.cycle in (None, "latest") or args.hours is None or args.out is None:
@@ -812,13 +939,16 @@ def fetch(args) -> int:
     if area is not None:
         area = (area.lat_south, area.lon_west, area.lat_north, area.lon_east)
     from woof.source_adapters import get_source_adapter
+    # A generic earth2 source with --model names its row, so a minute cycle is judged by that row.
+    cycle_source = (f"earth2-{args.model}" if str(args.source) in ("earth2", "earth2studio")
+                    and getattr(args, "model", None) else str(args.source))
     if str(args.source).startswith("earth2-") and getattr(args, "model", None):
         if resolve_model(args.source)[0] != resolve_model(args.model)[0]:
             raise ValueError("--source and --model select different model rows")
     if getattr(args, "earth2_members", None) or str(getattr(args, "member", "") or "").startswith("n"):
         from woof.earth2_members import fetch_member
         fetch_member(args, model=getattr(args, "model", None) or get_source_adapter(args.source).model_key,
-                     cycle=parse_cycle(args.cycle, "era5"), area=area)
+                     cycle=parse_cycle(args.cycle, cycle_source), area=area)
         return 0
     source = str(args.source)
     model = getattr(args, "model", None) or get_source_adapter(source).model_key
@@ -829,13 +959,17 @@ def fetch(args) -> int:
     visible = os.environ.get("CUDA_VISIBLE_DEVICES")
     hidden = visible is not None and visible.strip() in ("", "-1")
     prepare_only = bool(getattr(args, "prepare_only", False)) or hidden or no_local_gpu()
-    report = run_model(model=model, cycle=parse_cycle(args.cycle, "era5"), hours=int(args.hours), area=area,
+    report = run_model(model=model, cycle=parse_cycle(args.cycle, cycle_source), hours=int(args.hours), area=area,
                        out=Path(args.out), force=bool(args.force_refetch), member=getattr(args, "member", None),
                        forecast_start_hour=getattr(args, "forecast_start_hour", None) or 0,
                        cadence=getattr(args, "cadence", None), prepare_only=prepare_only,
                        reuse_fetch=getattr(args, "reuse_fetch", None),
                        **({"ic_source": args.earth2_ic_source} if getattr(args, "earth2_ic_source", None) else {}),
-                       **({"obs_source": args.earth2_obs} if getattr(args, "earth2_obs", None) else {}))
+                       **({"obs_source": args.earth2_obs} if getattr(args, "earth2_obs", None) else {}),
+                       da_background=getattr(args, "da_background", None),
+                       da_background_init=getattr(args, "da_background_init", None),
+                       da_background_leads=_leads(getattr(args, "da_background_leads", None)),
+                       da_obs_half_width=getattr(args, "da_obs_half_width", None))
     if prepare_only:
         why = ("--prepare-only" if getattr(args, "prepare_only", False) else
                "CUDA devices are hidden" if hidden else f"{NO_LOCAL_GPU_ENV} is set")
@@ -946,14 +1080,14 @@ def verify_handoff(hints, handoff, *, out):
         from woof.earth2_members import verify_handoff as verify_noise
         return verify_noise(hints, handoff, out=out)
     from concurrent.futures import ThreadPoolExecutor
-    from woof.fetch import parse_cycle
+    from woof.fetch import cycle_text, parse_cycle
     from woof.member_grammar import MemberIdentityRefusal
     from woof.source_adapters import get_source_adapter
     source = get_source_adapter(hints["source"]).source_id
     member, = members_from_flag(hints.get("member"))
     if handoff.get("source") != source or handoff.get("member") != str(member):
         raise MemberIdentityRefusal("Generated source/member differs from the selected handoff")
-    if parse_cycle(handoff["cycle"], "era5") != parse_cycle(hints["cycle"], "era5"):
+    if parse_cycle(handoff["cycle"], source) != parse_cycle(hints["cycle"], source):
         raise MemberIdentityRefusal("Generated forcing cycle differs from the selected cycle")
     arguments = list(handoff["argv"])
     if arguments.count("--input-list") != 1:
@@ -961,8 +1095,8 @@ def verify_handoff(hints, handoff, *, out):
     listing = Path(arguments[arguments.index("--input-list") + 1]).resolve(strict=True)
     fetched = json.loads((listing.parent / RECEIPT).read_text())
     if (fetched["source"] != source or
-            parse_cycle(datetime.fromisoformat(str(fetched["cycle"])).strftime("%Y-%m-%dT%H"), "era5")
-            != parse_cycle(hints["cycle"], "era5")):
+            parse_cycle(cycle_text(datetime.fromisoformat(str(fetched["cycle"]))), source)
+            != parse_cycle(hints["cycle"], source)):
         raise MemberIdentityRefusal("Generated receipt source/cycle differs from the request")
     expected = [item for item in fetched["runner"]["files"]
                 if item["member"] == member and item["lead_hours"] >= fetched["forecast_start_hour"]]

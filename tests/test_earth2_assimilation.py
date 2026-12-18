@@ -196,7 +196,7 @@ def test_analysis_request_carries_the_observation_contract(monkeypatch, tmp_path
                          out=tmp_path, prepare_only=True)
     _, row = _row()
     assert seen["kind"] == "assimilation" and seen["steps"] == 0
-    assert seen["observations"] == row["observations"]
+    assert seen["observations"] == dict(row["observations"], time_of_day_out_of_training=False)
     assert seen["model_class"] == "HealDAv2" and seen["ic_class"] == "NNJAObsConv"
     assert seen["python_extras"] == (row["earth2studio_extra"],)
 

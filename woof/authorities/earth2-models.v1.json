@@ -7360,6 +7360,7 @@
           -45,
           3
         ],
+        "half_width_hours": 3,
         "satellite": true,
         "async_timeout_seconds": 1800,
         "note": "HealDA v2 reads eight six-hourly frames ending at the cycle, every observation within 3 h of each frame (earth2studio HealDAv2.default_sources, 1.0.0): NNJA PrepBUFR conventional and GPS-RO, satellite winds, and the microwave and infrared radiance sensors. The analysis at a cycle exists only 3 h after it, plus the archive's latency"
@@ -7589,6 +7590,47 @@
           "note": "earth2studio AIDA.default_sources (1.0.0): the ECMWF open-data IFS ENS perturbed member 1 at its step 0 (Google Cloud mirror, CC BY 4.0) valid 3 h x updates before the analysis, and the prior day's NOAA OISST v2.1. IFS ENS runs at 00, 06, 12 and 18 UTC, so the update count is the one that puts the background on such a cycle: two updates (background at -6 h) for an analysis at 00/06/12/18 UTC, three (-9 h) at 03/09/15/21 UTC"
         },
         "update_hours": 3,
+        "half_width_hours": 1.5,
+        "offcycle_steps": 2,
+        "background_choices": {
+          "ifs-ens": {
+            "class": "IFS_ENS_FX",
+            "kwargs": {
+              "source": "google",
+              "member": 1
+            },
+            "lexicon": "IFSLexicon",
+            "cycle_hours": 6,
+            "lead_grid": {
+              "step": 3,
+              "max": 144,
+              "step_beyond": 6,
+              "max_beyond": 360
+            },
+            "note": "The default, and AIDA's training background: the same IFS ENS perturbed member 1 as the on-cycle background, from the latest 00/06/12/18 UTC init whose leads land on or bracket the background's valid time (open data: 3-hourly leads to 144 h, 6-hourly to 360 h). At a whole six-hour cycle it is the model's own IFS_ENS step-0 field"
+          },
+          "gfs": {
+            "class": "GFS_FX",
+            "kwargs": {},
+            "lexicon": "GFSLexicon",
+            "lexicon_additions": {
+              "skt": "TMP::surface",
+              "lsm": "LAND::surface"
+            },
+            "cycle_hours": 6,
+            "lead_grid": {
+              "step": 1,
+              "max": 120,
+              "step_beyond": 3,
+              "max_beyond": 384
+            },
+            "note": "Opt-in. NOAA GFS 0.25 degree forecast fields under the IFS names AIDA reads; skin temperature is GFS's surface TMP and the land-sea mask its LAND flag (0/1, where IFS gives a fraction). OUT OF AIDA'S TRAINING DISTRIBUTION: AIDA was trained to correct an IFS ENS background"
+          },
+          "woof": {
+            "class": "woof Earth-2 forecast frames",
+            "note": "Opt-in, --da-background woof:<folder>: member 0 of a woof Earth-2 forecast on AIDA's 0.25 degree grid that carries every background field under its Earth2Studio name; a missing field or another grid is refused. OUT OF AIDA'S TRAINING DISTRIBUTION"
+          }
+        },
         "window_hours_by_steps": {
           "2": [
             -5,

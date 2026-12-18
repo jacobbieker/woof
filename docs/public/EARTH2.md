@@ -357,9 +357,9 @@ IFS ENS runs at 00, 06, 12 and 18 UTC, so woof picks the number of updates
 that puts the background on one of those cycles. At 00, 06, 12 and 18 UTC
 there are two updates and the background is valid 6 h before the cycle. At
 03, 09, 15 and 21 UTC there are three and it is valid 9 h before. Any other
-hour is refused. The receipt records the update count, the background's
-source and valid time, the observation count per slot and the gap matrix
-below.
+time, to the minute, is an off-cycle analysis (below). The receipt records
+the update count, the background's source, plan and valid time, the
+observation count per slot and the gap matrix below.
 
 Weights: CC BY 4.0, by WindBorne Systems, Inc.
 (<https://huggingface.co/windborne/weathermesh-5c>, revision `260377d3`).
@@ -464,3 +464,94 @@ With `--earth2-obs nnja+wis2` at the same cycle (WIS2 snapshot
 The analysis took 66 s with a 13.6 GiB peak. Against the same NNJA sondes, O-A RMS moved from
 1.49 to 1.49 K for T, 2.98 to 2.96 m/s for v, and 1.62 to 1.55 m/s for u at
 500 hPa. The surface fit was unchanged.
+
+### Off-cycle analyses: any minute
+
+`earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute
+(`--cycle 2026-11-05T07:40`); every other source still takes whole hours.
+
+```sh
+woof fetch --source earth2-aida --cycle 2026-11-05T07:40 --hours 0
+```
+
+AIDA off its three-hour update clock runs two updates, at T-3 h and T,
+from a background valid at T-6 h. That background comes from the latest
+forecast whose leads land on or bracket T-6 h:
+
+- the field valid exactly then (an IFS ENS analysis, lead 0);
+- else one lead landing on it;
+- else the two bracketing leads, blended per variable: instantaneous fields
+  linearly, accumulated fields as rates over their periods.
+
+The default forecast is the same IFS ENS member 1 AIDA was trained on
+(open data, 3-hourly leads to 144 h). `--da-background gfs` (NOAA GFS,
+skin temperature from surface TMP and the land mask from LAND) and
+`--da-background woof:<folder>` (member 0 of a woof Earth-2 forecast on
+AIDA's grid) are opt-in and OUT OF AIDA'S TRAINING DISTRIBUTION; a
+background missing a field is refused. `--da-background-init` and
+`--da-background-leads LOW,HIGH` name the init and the bracketing leads,
+for diagnostics. The SST is OISST at the background time less AIDA's
+one-day lag, interpolated between the bracketing daily fields (each taken
+as valid at 12 UTC), or the earlier day held when the later is not
+published. On the update clock nothing changes: the model's own IFS ENS
+step-0 field and prior-day OISST, bit for bit.
+
+Each update reads the reports within 1.5 h of it (`--da-obs-half-width`
+can narrow this, not widen it). Earth2Studio 1.0.0 hands an update the
+hourly report files within 2 h of it, which is right at a whole hour but
+at 07:40 drops the files holding the 06 and 09 UTC synoptic reports
+(sondes at the 07:40 update fell from 611 levels to 0). Off the hour woof
+picks the files overlapping each update's window instead, by an
+in-process override; installed files are not changed.
+
+HealDA v2 reads its eight six-hourly frames by the six-hourly archive
+file each report came from, and its loaders take only analysis times on
+the three-hour clock. Off it, woof runs the analysis at the nearest
+three-hour time (07:40 runs at 09:00) with every report moved by the same
+offset (+80 min), so each keeps its offset from T, and labels the result
+T. The model's own time inputs (time of day, solar geometry) are then
+those of the clock time. HealDA v2 was trained on 00/06/12/18 UTC
+analyses only.
+
+The receipt records the analysis time, the background plan (init, leads,
+weights, how each variable was blended), the SST days and weights, the
+observation binning (for HealDA v2 the clock time it ran at and the
+shift) and `time_of_day_out_of_training`: true for HealDA v2
+off 00/06/12/18 UTC and for AIDA off its three-hour clock. The analysis
+frame and handoff carry the minute (`earth2-aida-20261105T0740-...`,
+prep-arguments cycle `2026-11-05T07:40`), and `woof domain --cycle
+2026-11-05T07:40` keeps the minute in `[fetch].cycle` beside the 07:40
+`start_time`. The ERA5 donor is the hour at or before T, recorded with
+its offset. A forecast does not yet start at the minute: WRF takes an
+analysis as `[fetch].initial_source` on a whole-hour boundary cycle, and
+the hex regional door and the `woof earth2` job door refuse a minute
+cycle by name. Minute starts on those routes are the next change.
+
+Gate, 2026-11-05 (pb, RTX A6000, NNJA). RMS against NNJA PrepBUFR
+surface reports within 1.5 h of T (2 m temperature, K). O-B is the
+IFS ENS member 1 forecast from 00 UTC, interpolated to T:
+
+| analysis | background | O-A | O-B |
+|---|---|---|---|
+| AIDA 06:00 | exact (00 UTC lead 0) | 2.568 | 2.860 |
+| AIDA 06:00 | 18 UTC lead 6 | 2.630 | 2.860 |
+| AIDA 06:00 | 18 UTC leads 3 and 9, interpolated | 2.587 | 2.860 |
+| AIDA 07:40 | 00 UTC leads 0 and 3, interpolated | 2.822 | 2.901 |
+| AIDA 07:40 | GFS (opt-in) | 2.884 | 2.937 (GFS) |
+| AIDA 09:00 | exact (00 UTC lead 0, three updates) | 2.569 | 2.914 |
+| HealDA v2 06:00 | none | 2.626 | 2.860 |
+| HealDA v2 07:40 (run at 09:00, +80 min) | none | 2.661 | 2.901 |
+| HealDA v2 09:00 | none | 2.632 | 2.914 |
+| HealDA v2 12:00 | none | 2.552 | 2.878 |
+
+At 06:00 the analysis from the interpolated background differs from the
+one from the 18 UTC lead 6 background by 0.37 K RMS in 2 m temperature
+and 32 m in 500 hPa height; the lead 6 and exact-background analyses
+differ by 0.48 K and 27 m. Known limitation: AIDA at 07:40 gains only 0.08 K over its
+background, against 0.23 to 0.27 K at 07:20, 08:00 and 08:20 (same
+setup) and 0.29 to 0.35 K at the whole hours. The cause is not found.
+The bin fix restored the 07:40 sondes and surface reports (surface
+23.8k to 27.3k); the background interpolation is not the cause (07:00
+also interpolates and gains 0.28 K). HealDA v2 at 07:40 gains 0.24 K, as
+at its brackets (0.23 to 0.33 K), and differs from its own 09:00 analysis by
+0.54 K RMS in 2 m temperature.

@@ -1401,8 +1401,12 @@ def _run_option(key: str, value: object, base: Path) -> Any:
         try:
             datetime.strptime(text, "%Y-%m-%dT%H")
         except ValueError:
-            raise PlanError(f"{label} = {value!r} must be YYYY-MM-DDTHH (UTC) "
-                            "or 'latest'") from None
+            try:
+                # Minutes are for an Earth-2 analysis source; parse_cycle refuses them for any other.
+                datetime.strptime(text, "%Y-%m-%dT%H:%M")
+            except ValueError:
+                raise PlanError(f"{label} = {value!r} must be YYYY-MM-DDTHH (UTC) "
+                                "or 'latest'") from None
         return text
     if key == "late_after_minutes":
         if value is None:

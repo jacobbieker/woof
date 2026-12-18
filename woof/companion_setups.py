@@ -84,6 +84,12 @@ _FORBIDDEN_NAME_CHARACTERS = frozenset('/\\:*?"<>|')
 # Names and slugs
 # ---------------------------------------------------------------------------
 
+
+def _cycle_text(cycle):
+    """A cycle as ``[fetch].cycle`` writes it: the hour, or the minute when an analysis row's cycle has one."""
+    from woof.fetch import cycle_text
+    return cycle_text(cycle)
+
 def setup_name(value) -> str:
     """The trimmed name a person typed, or the one sentence that says why not."""
 
@@ -515,7 +521,7 @@ def start_setup(*, setup_path, cycle, hours, forecast_start_hour, name, out):
     delayed = _move_delayed_nests(
         retimed, start_time - original["experiment"]["start_time"])
     retimed["experiment"]["run_seconds"] = hours * 3600
-    retimed["fetch"]["cycle"] = resolved_cycle.strftime("%Y-%m-%dT%H")
+    retimed["fetch"]["cycle"] = _cycle_text(resolved_cycle)
     retimed["fetch"]["hours"] = fetch_hours
     if lead:
         retimed["fetch"]["forecast_start_hour"] = lead
@@ -557,7 +563,7 @@ def start_setup(*, setup_path, cycle, hours, forecast_start_hour, name, out):
             "takes its source's own interval.")
     validate_boundary_timing(exp, int(boundary_seconds), source="saved setup start")
     outlines = domains.native_domain_outlines(exp)
-    timing = {"source": source, "cycle": resolved_cycle.strftime("%Y-%m-%dT%H"),
+    timing = {"source": source, "cycle": _cycle_text(resolved_cycle),
               "forecast_start_hour": lead, "hours": hours,
               "fetch_hours": fetch_hours,
               "start_time": start_time.isoformat(), "cadence_hours": cadence}
@@ -764,7 +770,7 @@ def retime_to_cycle(config_path, cycle: datetime, out) -> dict:
 
     retimed = copy.deepcopy(original)
     retimed["experiment"]["start_time"] = new_start
-    retimed["fetch"]["cycle"] = cycle.strftime("%Y-%m-%dT%H")
+    retimed["fetch"]["cycle"] = _cycle_text(cycle)
     moved = {"experiment.start_time", *_move_delayed_nests(retimed, shift)}
     stranded = sorted(set(_datetime_fields(original)) - moved)
     if stranded:

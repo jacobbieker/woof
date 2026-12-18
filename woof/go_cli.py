@@ -6547,10 +6547,10 @@ def _flag_cycle(args, payload: dict) -> str | None:
         return None
     if value.lower() == "latest":
         return "latest"
-    from woof.fetch import parse_cycle
+    from woof.fetch import cycle_text, parse_cycle
 
     try:
-        return parse_cycle(value, str(fetch_table["source"])).strftime("%Y-%m-%dT%H")
+        return cycle_text(parse_cycle(value, str(fetch_table["source"])))
     except ValueError as error:
         raise GoRefusal(str(error)) from error
 
@@ -7351,10 +7351,10 @@ def _recipe_flag_cycle(args, payload: dict) -> str | None:
     value = str(value).strip()
     if value.lower() == "latest":
         return "latest"
-    from woof.fetch import parse_cycle
+    from woof.fetch import cycle_text, parse_cycle
 
     try:
-        return parse_cycle(value, str(fetch_table["source"])).strftime("%Y-%m-%dT%H")
+        return cycle_text(parse_cycle(value, str(fetch_table["source"])))
     except ValueError as error:
         raise GoRefusal(str(error)) from error
 
@@ -8789,6 +8789,10 @@ def _cycle_stamp(cycle: str) -> str:
 
     from woof.fetch import parse_cycle
 
+    if len(cycle) == 16:
+        # Minutes only come from an Earth-2 analysis source, already checked against it.
+        from datetime import datetime as _dt
+        return f"{_dt.strptime(cycle, '%Y-%m-%dT%H:%M'):%Y-%m-%d_%H:%M:%S}"
     return f"{parse_cycle(cycle, 'gfs'):%Y-%m-%d_%H:%M:%S}"
 
 
