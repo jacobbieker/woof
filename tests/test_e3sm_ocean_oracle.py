@@ -459,8 +459,8 @@ def test_each_e4b_case_is_word_exact_in_exact_mode(reference, name):
 
 def test_e4b_cases_exercise_their_options(reference):
     base = reference["e3sm_split_defaults"]
-    assert len(E4B_CASES) == 4
-    for name in E4B_CASES:
+    assert len(E4B_CASES) == 6
+    for name in (n for n in E4B_CASES if n != "e3sm_si_fallback_1210"):  # the 40-cell mesh
         for key in ("state/normalVelocity@2", "state/ssh@2", "state/layerThickness@2"):
             assert oo.word_mismatches(reference[name][key], base[key]), (name, key)
     # 'sbicg' writes its own vectors and not s-step CG's, partition match (scg) the reverse
@@ -471,6 +471,35 @@ def test_e4b_cases_exercise_their_options(reference):
         assert written == in_sbicg, key
         given_scg = np.asarray(_case("e3sm_si_partition_match")["pools"]["diagnostics"][key])
         assert (oo.word_mismatches(scg[f"diagnostics/{key}"], given_scg) > 0) == (not in_sbicg), key
+
+
+def _si_state(name: str) -> dict:
+    """The case's split-implicit solver state after its init."""
+    from woof.verify import mpas_ocean_stream as stream
+    case = _case(name)
+    configs = {**case["config"], "config_physics_mode": "exact"}
+    dev = stream.on_device(oo.FIELDS, case)
+    split_step.split_init(pools=dev, configs=configs, dt=case["dt"])
+    return dev["_si"]
+
+
+def test_e4b_leftover_cases_exercise_their_options(reference):
+    # above SI_RAS_CELL_LIMIT cells 'ras' becomes Jacobi and s-step CG (serial
+    # sums, no partition match); the s-step CG vectors are written, not sbicg's
+    fallback = _si_state("e3sm_si_fallback_1210")
+    assert fallback["n_owned"] > split_step.SI_RAS_CELL_LIMIT
+    assert (fallback["algorithm"], fallback["prec"] is not None, fallback["packed"], fallback["knuth"]) == \
+        ("scg", True, None, False)
+    given = _case("e3sm_si_fallback_1210")["pools"]["diagnostics"]
+    ref = reference["e3sm_si_fallback_1210"]
+    assert oo.word_mismatches(ref["diagnostics/SIvec_r1"], np.asarray(given["SIvec_r1"]))
+    assert not oo.word_mismatches(ref["diagnostics/SIvec_q0"], np.asarray(given["SIvec_q0"]))
+    # the sunk cell: ismf = 0, one large iteration over two iterations
+    sunk = _si_state("e3sm_si_two_iter_large1_sunk")
+    assert (sunk["ismf"], sunk["n_large"], sunk["algorithm"]) == (0.0, 1, "sbicg")
+    assert _si_state("e3sm_si_jacobi_sbicg")["ismf"] == 1.0
+    base = reference["e3sm_si_jacobi_sbicg"]
+    assert oo.word_mismatches(reference["e3sm_si_two_iter_large1_sunk"]["state/ssh@2"], base["state/ssh@2"])
 
 
 def test_e4b_refusals(reference):
@@ -519,6 +548,58 @@ def test_e4c_cases_exercise_their_options(reference):
     case = _case("e3sm_si_ras_sbicg")
     as_block = split_step.run_case(dict(case, config={**case["config"], "config_btr_si_preconditioner": "block_jacobi"}))
     assert not _mismatches(as_block, ras)
+
+
+#: the parallel route's stated tolerance against the serial sums (both in
+#: correct mode): the largest change relative to the field's largest magnitude
+SI_PARALLEL_TOLERANCE = 1e-12
+
+
+def test_si_parallel_route_is_correct_mode_only():
+    assert split_step.si_parallel({"config_physics_mode": "correct"})
+    assert not split_step.si_parallel({"config_physics_mode": "exact"})
+
+
+@pytest.mark.parametrize("name", E4B_CASES + E4C_CASES)
+def test_si_parallel_route_is_within_tolerance_of_the_serial_sums(monkeypatch, name):
+    """User decision 2026-12-17: in correct mode the split-implicit
+    reductions are parallel block sums with the loop test on the device (and
+    'ras'/'block_jacobi' take the parallel packed inverse); the serial route
+    in the same mode is the reference."""
+    case = _case(name)
+    parallel = split_step.run_case(case, physics_mode="correct")
+    monkeypatch.setattr(split_step, "si_parallel", lambda configs: False)
+    serial = split_step.run_case(case, physics_mode="correct")
+    moved = 0
+    for key in ("state/ssh@2", "state/sshSubcycle@2", "state/normalVelocity@2", "state/layerThickness@2",
+                "state/normalBarotropicVelocity@2", "diagnostics/barotropicThicknessFlux"):
+        a, b = parallel[key][:-1], serial[key][:-1]
+        assert np.isfinite(a).all(), key
+        assert np.abs(a - b).max() <= SI_PARALLEL_TOLERANCE * np.abs(b).max(), key
+        moved += int((a != b).sum())
+    assert moved  # the parallel route ran (its sums are not the serial ones)
+
+
+def test_si_parallel_inverse_is_the_packed_inverse():
+    import cupy as cp
+    for n in (1, 2, 7, 64):
+        rs = np.random.RandomState(n)
+        b = rs.random_sample((n, n)) - 0.5
+        a = b @ b.T + n * np.eye(n)
+        packed = np.concatenate([a[:j + 1, j] for j in range(n)])
+        par, ser, info = cp.asarray(packed), cp.asarray(packed), cp.zeros(2, np.int32)
+        assert split_step._parallel_inverse(par, n)
+        split_step._launch("ocn_si_dpptrf_e3sm", 1, (ser, np.int32(n), info[:1]))
+        split_step._launch("ocn_si_dpptri_e3sm", 1, (ser, np.int32(n), info[1:]))
+        assert not cp.asnumpy(info).any()
+        par, ser = cp.asnumpy(par), cp.asnumpy(ser)
+        assert np.abs(par - ser).max() <= 1e-13 * np.abs(ser).max(), n
+    # a pivot that is not positive: the matrix back as it came (the init then takes LAPACK's routines)
+    a = np.diag([1.0, -1.0, 2.0])
+    packed = np.concatenate([a[:j + 1, j] for j in range(3)])
+    dev = cp.asarray(packed)
+    assert not split_step._parallel_inverse(dev, 3)
+    assert (cp.asnumpy(dev) == packed).all()
 
 
 def test_redi_options_refused_by_name():
@@ -678,6 +759,19 @@ def test_the_gate_sees_a_changed_word(reference):
      "const rk lagArea = lagged ? M(M(r1dts, sshLag[c]), areaCell[c]) : curArea;",
      "const rk lagArea = lagged ? M(r1dts, M(sshLag[c], areaCell[c])) : curArea;",
      "state/normalVelocity@2", "e3sm_si_none_cold_filter"),
+    # E4b leftovers: sbicg's scalar algebra regrouped (gamma1's last term, beta1 as one quotient),
+    # caught on the unpreconditioned case, whose inner solves take ten iterations (the
+    # Jacobi cases converge in one, before beta1 or gamma1 is read). resid's omega0**2 is not
+    # listed: glibc's pow(x, 2) is x*x correctly rounded, so a regrouping there moves only the
+    # loop test's last bits, and the iteration count does not change
+    ("woof.hex.mpas_ocean_e3sm.split_step",
+     "const rk gamma1 = A(S(g[5], M(omega0, g[6])), M(M(omega0, alpha0), g[7]));",
+     "const rk gamma1 = A(S(g[5], M(omega0, g[6])), M(omega0, M(alpha0, g[7])));",
+     "state/sshSubcycle@2", "e3sm_si_none_cold_filter"),
+    ("woof.hex.mpas_ocean_e3sm.split_step",
+     "const rk beta1 = M(D(alpha0, omega0), D(rho1, cst[SI_RHO0]));",
+     "const rk beta1 = D(M(alpha0, rho1), M(omega0, cst[SI_RHO0]));",
+     "state/sshSubcycle@2", "e3sm_si_none_cold_filter"),
     # E4c: DPPTRF's substitution multiplying by the pivot's reciprocal; DSPMV's TEMP2 summed
     # from the far end
     ("woof.hex.mpas_ocean_e3sm.split_step",

@@ -68,6 +68,7 @@ specifics here.
   - [Earth-2 models on Earth2Studio 1.0](#earth-2-models-on-earth2studio-10)
   - [HealDA v2 observation-only analysis (opt-in source)](#healda-v2-observation-only-analysis-opt-in-source)
   - [WIS2 observations for HealDA v2 and the other Earth2Studio DA models (opt-in)](#wis2-observations-for-healda-v2-and-the-other-earth2studio-da-models-opt-in)
+  - [WIS2 live feed (opt-in)](#wis2-live-feed-opt-in)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -93,7 +94,7 @@ specifics here.
 ## Sync notes
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.4 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.7 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -108,8 +109,65 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0 to 1.2.4 syncs:
+Notes on the 1.2.0 to 1.2.7 syncs:
 
+- Upstream 1.2.7 (patch on 1.2.6; engines and forecasts unchanged) is taken
+  as shipped (user decision 2026-12-17):
+  - every WOOF-RDA reverse scatter-add (regional `4dvar`, the analysis split
+    over cards, `global_4dvar`) sums in one fixed order
+    (`woof_rda/engines/det_scatter.py`), with no switch, so the gradient and
+    the analysis repeat bit for bit. This is the one exception to the fork's
+    "fastest by default, determinism opt-in" rule: upstream measured it at
+    about the cost of the atomics. The fork's own ordered variants (#1318)
+    give way to it, and `WOOF_DETERMINISTIC=1` no longer changes WOOF-RDA;
+  - the global driver's default card budget is 60 GiB a rank (was 92);
+  - a difference check that judges no point fails;
+  - `4dvar` reads `woof rda build-obs`'s training stations and its radar
+    window folder (it analysed neither before);
+  - `--gpu`/`--gpus` count the cards `CUDA_VISIBLE_DEVICES` leaves visible;
+  - a dynamics step's reverse tape is kept in one window where it fits;
+  - a hex work folder moved after its stages ran is read from where it is;
+  - CuPy is held below 14.3.
+
+  Fork deltas kept on top: a recipe that names its surface source still
+  reads only that builder's file (no build-obs fallback); the Metal card
+  path and the fork's card-sized `--phase da` budget stay.
+- Upstream 1.2.5 and 1.2.6 change only WOOF-RDA (`recast-woof-rda`). `recast-woof`
+  and `recast-woof-data` change only their version, and the engines and
+  forecasts are unchanged (gpuwm 3.0.14, gpuwm-hex 0.7.6). The fork takes
+  the 1.2.5 and 1.2.6 RDA defaults as shipped (user decision 2026-12-17), so every
+  `4dvar` and `fast` analysis, the fork's area, global, composite-radar
+  and radio-occultation recipes included, changes from 1.2.4's:
+  - corrected gradients;
+  - momentum mixing differentiated in the reverse;
+  - gradient-spike limiting;
+  - the rain-number floor and ice-number split in the inner model, and a
+    drop number for trace rain in the analysis;
+  - the global driver's transport limiter differentiated
+    (`--freeze-fct-limiter-ad` holds it);
+  - `WOOF_RDA_RELEASE_LOCAL_MEMORY=1`;
+  - observation times off a model step refused;
+  - (1.2.6) the transport limiter's bounds held along the trajectory in the
+    reverse (`WOOF_RDA_HOLD_FCT_BOUNDS=0` or `hold_fct_bounds_ad: false`
+    differentiates them as 1.2.5 did);
+  - (1.2.6) the global driver rejects a trial step that breaks the model.
+
+  Fork deltas layered on top:
+  - `WOOF_DETERMINISTIC=1` also ordered 1.2.5's new observation-operator
+    scatter-adds (superseded by 1.2.7's fixed order).
+  - 1.2.5's mesh-sized card budget (`woof_rda.vram_need`) replaces the
+    fork's own default budget, and `--phase da` called directly takes it
+    too. Metal sizing goes through `woof_rda.device` as before.
+  - A recipe that names its surface source (`observations.sources.surface`)
+    still reads that builder's one file. A recipe with MTG LI lightning
+    reads its one lightning file. Otherwise every file of a family is read,
+    as 1.2.5 does.
+  - 1.2.5's lightning loop uses the fork's spherical locator.
+  - 1.2.5's content-keyed SoA gather-table cache replaces the fork's
+    (#1299, `WOOF_RDA_SOA_CANON` is gone).
+
+  The composite-radar stage-2 weight of 0.20 (#1334) was tuned on 1.2.4's
+  gradients and is kept until it is re-tuned.
 - Upstream 1.2.3 and 1.2.4 (gpuwm 3.0.14, gpuwm-hex 0.7.6) come in as
   upstream ships them, defaults included. WOOF-ArWen's fast numerics
   defaults (fast RRTMG, Thompson fast `pow`, fast acoustic, advection and
@@ -146,7 +204,7 @@ Notes on the 1.2.0 to 1.2.4 syncs:
   forecast legs take `woof rda run --physics-mode correct|exact` (default
   `correct`) and record the mode, the hrrrv5 corrections applied and
   upstream's set in the cycle receipt (`physics_mode`). `exact` is the
-  forecast upstream RDA 1.2.4 ran (its door default, correct mode with
+  forecast upstream RDA 1.2.4 to 1.2.6 ran (its door default, correct mode with
   RC1 and TP4-TP7), not the hex door's `--physics-mode exact`; it is
   refused by name if the fork's route ever applies a different set. On
   today's tree the two modes run the same forecast. A recipe names its
@@ -784,6 +842,11 @@ for the ranks and an index-ordered scan for the emission, with the same
 words (a 360 x 360 fine fire grid: 3.86 to 0.011 s per generation on an
 A6000, 27.2 to 0.012 s on an M3 Max; a 1000 x 1000 grid takes 0.03 s,
 where the old selection had not finished one generation after 28 minutes).
+Inserting the new firebrands into the particle arrays
+(`sfire_spotting_generate`, also one GPU thread over the whole capacity)
+is parallel too: a count, a check, a write and a consume kernel give the
+serial insert's particles, identifiers and counters word for word; a
+refused insert still raises at the insert.
 The `woof.radtran` spectral diagnostic (`radtran_*`) is cheaper, keeping
 the same words. `radtran_disort.cu` compiles in about 6 minutes in
 0.55 GB, against over an hour in over 17 GB before: its helpers are kept
@@ -1082,15 +1145,14 @@ so do word gates. Receipts record it under `determinism`
   pairwise words under the switch.
 - Metal facade float64 `linalg.norm` (whole array, 2-norm): the device sum
   by default, NumPy's host norm under the switch.
-- WOOF-RDA fast engine 3-D observation adjoint and surface-station
-  adjoint: atomic adds by default, a serial loop's order under the switch.
-- WOOF-RDA 4dvar (single card) scatter-adds: the control transform's
-  adjoint (cell-to-edge wind transpose, synoptic and surface coarse-grid
-  transposes) and the observation operators' `cp.add.at` (ABI/FCI water
-  vapour, GLM/LI, surface, radar cloud) add atomically by default, in a
-  serial loop's order under the switch, so two runs write byte-identical
-  `an_*.nc`. The multi-card driver's adjoints and the PBL edge-momentum
-  adjoint of the coefficients (frozen by default) are not covered.
+- WOOF-RDA does not read the switch: since upstream 1.2.7 (user decision
+  2026-12-17) every reverse scatter-add of the `fast`, `4dvar` and
+  `global_4dvar` engines sums in one fixed order by default
+  (`woof_rda/engines/det_scatter.py`), so two runs give the same gradients
+  and byte-identical `an_*.nc`. It is the one route ordered by default,
+  because the order costs about what the atomics did. Only
+  `WOOF_ZERO_ATOMIC_GATHER=0` (not the default) brings the dynamics
+  reverse's atomic scatters back.
 
 ## WRF physics and the WRF reference
 
@@ -2548,7 +2610,20 @@ friends). So far:
   DSPMV with one thread per row, in Reference LAPACK's order; the oracle
   links Reference-LAPACK 3.12.0's routines verbatim. Above 1200 cells per
   rank, E3SM's LAPACK build switches to Jacobi and 'scg', and so does the
-  lane.
+  lane. The oracle holds that fallback on a 1210-cell mesh, a column
+  sunk 12 m (SSH below -10 m, as under an ice shelf, which turns off the
+  operator's ismf term), and
+  two baroclinic iterations with one large iteration; the lane test
+  catches a regrouped s-step BiCGStab scalar. In corrected mode (user decision 2026-12-17) the solver's sums are
+  parallel block sums in a fixed order. The loop test runs on the device and
+  the host reads it every 8 iterations, so iterations after convergence
+  change nothing. The packed Cholesky inverse is formed in parallel, and
+  falls back to LAPACK's routines when a pivot is not positive. CUDA and
+  Metal give the same words; the result is within 1e-12 of the serial sums.
+  On a 20k-cell mesh the barotropic stage goes from 0.42 s to 0.011 s on
+  Metal and from 31 ms to 1.6 ms on CUDA. The 1200-cell 'ras' init goes
+  from 470 s to 1.1 s on Metal and from 100-260 s to 0.47 s on CUDA. Exact
+  mode keeps the serial sums and is word-exact.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
@@ -3934,16 +4009,63 @@ window touches, 6 h at a time.
     peak 12.2 GB;
   - CrIS: 11.6 M footprints in 17 min, peak 11.9 GB;
   - AMSU-A: 2.3 M footprints.
-- The IASI pieces are read differently, for memory:
-  - The archive reader holds native memory for what it has read: a 2 h
-    IASI window reaches 12 GB RSS while Python's own allocations stay
-    under 0.1 GB.
-  - So each 6 h IASI piece runs in a child Python, which returns that
-    memory when it exits.
-  - Its reads cap zarr's fetches in flight at 2 (12.2 GB down to 5.3 GB
-    for 2 h, at 1.7x the time).
+- Memory: free-threaded CPython 3.14.10 kept the memory that one thread
+  frees for another (CPython gh-161420, fixed in 3.14.11). zarr decodes
+  chunks on worker threads and frees them on its event loop, so every
+  decoded IASI chunk stayed resident: a 12 h window held 12.8 GB while
+  Python's own allocations stayed under 0.1 GB. The pixi environments now
+  pin `python-freethreading >= 3.14.11`, and the reader keeps all pieces
+  in one process. On an affected interpreter (free-threaded or run with
+  `PYTHONMALLOC=mimalloc`, before 3.14.11 or on 3.15 before 3.15.3), each
+  6 h IASI piece still runs in a child Python
+  with zarr's fetches capped at 2.
 - Keep a memory cap on a build. Uncapped, the first radiance build reached
   20 GB on pb and the kernel killed other processes.
+
+### WIS2 live feed (opt-in)
+
+`woof obs wis2 live collect --spool DIR [--minutes N]` subscribes to a WIS2
+Global Broker and spools the objects the WIS2 archive would hold.
+`woof obs wis2 live e2s --spool DIR --init T --out OUT` writes the same
+frames as `woof obs wis2 e2s`, for windows the archive (built every 12 h)
+has not reached. `WOOF_WIS2_LIVE=<spool>` makes `--earth2-obs wis2` (and its
+merges) read the spool instead of the archive. Live frames are rebuilt every
+time and never reused as archive frames.
+
+- Collection (`woof/obs/wis2_live.py`, needs `paho-mqtt`): MQTT v5 over TLS,
+  QoS 1, clean start, the brokers' public `everyone`/`everyone` login, and
+  a generic client id (`woof-wis2-<random>`). Downloads send only
+  `User-Agent: woof-wis2-live`.
+  - It takes notifications whose canonical link is the archive's own Global
+    Cache (Met Office/NOAA, `wis2globalcache`). `--any-cache` also takes the
+    other caches' copies.
+  - Dedupe follows the WIS2 Guide: by message `id`, then `data_id` and the
+    archive key (a later `update` replaces). Every body is checked against
+    its integrity hash.
+  - Notifications wait in a bounded queue; when it is full, they are
+    dropped and counted rather than stalling the broker. The spool is
+    bounded in bytes (20 GB) and age (51 h), and the oldest objects go first.
+  - A lost connection is retried with backoff (1 s to 2 min). After three
+    failures it moves to the next broker.
+  - `receipt.json` records each session's brokers, topics, connected spells
+    and counts.
+- Frames (needs `planetary-datasets` and `eccodes`): the spooled objects go
+  through the archive's own decoders (planetary-datasets' WIS2 targets) into
+  a local store laid out like `bkr/obs/wis2.icechunk`. The unchanged frame
+  builders then read that store. The receipt names the spool (`live:<dir>`)
+  and its coverage, and says whether the window is fully covered.
+- How it differs from the archive:
+  - An object's arrival time is its notification `pubtime`.
+  - Only objects announced while subscribed are held. A HealDA window
+    (-45 to +3 h) needs 48 h of collection.
+- Smoke run (Mac, 2026-12-18, `globalbroker.meteo.fr`): 6 min of collection
+  took 34 214 notifications, 0 reconnects. It stored 2 767 objects
+  (321 MB). It skipped 28 300 other-cache copies and 3 102 objects no
+  target reads, and caught 45 duplicates. Building the frames took 98 s for
+  init 2026-12-18T00, window -1 to +1 h:
+  - 72 459 `prepbufr` rows and 16 375 `surface` rows;
+  - 8 868 `gpsro` and 96 351 `satwnd` rows;
+  - 9 660 `amsua`, 24 300 `mhs_tb` and 27 902 `iasi` footprints.
 
 ## Data sources, products and tooling
 

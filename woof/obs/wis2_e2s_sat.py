@@ -59,6 +59,7 @@ here.
 from __future__ import annotations
 
 import json
+import os
 import pickle
 import subprocess
 import sys
@@ -103,13 +104,34 @@ READ_WORKERS = 4
 # copies of a footprint share its time, so the duplicate selection is unchanged.
 PIECE_HOURS = 6
 _SCANS: dict = {}  # label -> (lo, hi, index, time) of build_sensor's scan of the whole window
-# The archive reader keeps native memory for what it has read (on pb a 2 h IASI window ends at 10 GB RSS
-# with Python's own allocations at 0.08 GB; glibc arena and trim settings do not return it), so the sensors
-# here build each piece in a fresh process, which hands that memory back when it exits.
-FRESH_PROCESS = frozenset({"iasi"})
-# zarr's chunk fetches in flight per read (``async.concurrency``) for a sensor's radiance reads. On pb a 2 h
-# IASI window peaks at 12.2 GB RSS with zarr's default and 5.3 GB at 2 (148 s -> 247 s).
-READ_CONCURRENCY = {"iasi": 2}
+
+
+def keeps_cross_thread_frees(version=None, free_threaded=None, malloc=None) -> bool:
+    """Whether this interpreter keeps the memory one thread frees for another (CPython gh-161420).
+
+    zarr decodes chunks on ``asyncio.to_thread`` workers and its event loop frees them. The
+    mimalloc 2.5.2 that free-threaded CPython 3.14 vendors until 3.14.11 (3.15 until 3.15.3)
+    left the delayed frees unprocessed, so every decoded chunk stayed resident: a 12 h IASI
+    window held 12.8 GB, all of it outside Python's own (traced) allocations. A GIL build is
+    unaffected with pymalloc or the system malloc; with PYTHONMALLOC=mimalloc it counts as
+    affected (the same allocator, not measured). Older free-threaded builds are not measured
+    either, so they count as affected too.
+    """
+    import sysconfig
+    v = tuple(sys.version_info[:3]) if version is None else tuple(version)
+    ft = bool(sysconfig.get_config_var("Py_GIL_DISABLED")) if free_threaded is None else bool(free_threaded)
+    mimalloc = str(os.environ.get("PYTHONMALLOC", "") if malloc is None else malloc).startswith("mimalloc")
+    if not (ft or mimalloc):
+        return False
+    return v < (3, 14, 11) or (3, 15, 0) <= v < (3, 15, 3)  # gh-161420 names 3.15.2; 3.15.3t measured flat
+
+
+# Where the interpreter keeps cross-thread frees (keeps_cross_thread_frees), these sensors build each piece
+# in a fresh process, which hands that memory back when it exits, and cap zarr's chunk fetches in flight
+# (``async.concurrency``) for their radiance reads. Elsewhere neither is needed (pixi pins 3.14.11).
+LEAKY_INTERPRETER = keeps_cross_thread_frees()
+FRESH_PROCESS = frozenset({"iasi"}) if LEAKY_INTERPRETER else frozenset()
+READ_CONCURRENCY = {"iasi": 2} if LEAKY_INTERPRETER else {}
 TIME_BLOCK = 8_388_608  # rows of ``time`` scanned at once
 
 AMSUA_TA_TABLE = Path(__file__).with_name("data") / "wis2_amsua_ta.json"

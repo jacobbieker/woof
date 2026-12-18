@@ -10,7 +10,7 @@ Subcommands:
   - woof-rda run --engine 4dvar --area global --start T0 --out-dir D (--hex-work-dir W | --grid-nc G --init-nc I)
     (--raw-dir GDAS | --obs-dir NPZ) [--gpu N] [--window-minutes 30] [--max-iters 6]   (woof_rda.global_run)
   - woof-rda coverage --area ... [--start ...] [--json]
-  - woof-rda doctor [--engine 4dvar|fast] [--gpu 0] [--strict] [--json]
+  - woof-rda doctor [--engine 4dvar|fast] [--gpu 0] [--mesh-receipt PATH] [--strict] [--json]
   - woof-rda verify-receipt <cycle_receipt.json> [--json]
   - woof-rda build-obs ...
   - woof-rda mesh-receipt ...
@@ -173,10 +173,12 @@ def _cmd_doctor(argv: Sequence[str]) -> int:
     ap = _SingleLineArgumentParser(prog=f"{_prog()} doctor", description="Check WOOF-RDA installation, config locks, and GPUs")
     ap.add_argument("--engine", choices=("4dvar", "fast"), default=None)
     ap.add_argument("--gpu", type=int, default=None)
+    ap.add_argument("--mesh-receipt", type=Path, default=None,
+                    help="size the 4dvar card check from this mesh receipt (cells and levels)")
     ap.add_argument("--strict", action="store_true")
     ap.add_argument("--json", action="store_true", dest="as_json")
     args = ap.parse_args(argv)
-    rep = run_doctor(engine=args.engine, gpu_id=args.gpu, strict=args.strict)
+    rep = run_doctor(engine=args.engine, gpu_id=args.gpu, strict=args.strict, mesh_receipt=args.mesh_receipt)
     print(format_doctor_report(rep, as_json=args.as_json))
     return EXIT_OK if rep["ok"] else EXIT_REFUSED_INPUT
 
@@ -577,24 +579,20 @@ def _count_locations(paths) -> int:
     return total
 
 
-def _fourdvar_obs_counts(obs_dir: Path, t0_dt: dt.datetime) -> dict:
-    """Observations by kind in the files a 4dvar cycle at T0 reads: the 15-minute radar window (its folder
-    under --obs-dir, or --obs-dir itself) and the surface file the fast engine's resolver picks (never the
-    held-out stations)."""
-    from .engines.fast.cycle_driver import resolve_surface_obs_path
+def _fourdvar_obs_counts(obs_dir: Path, t0_dt: dt.datetime, receipt: Optional[dict] = None) -> dict:
+    """Observations by kind that a 4dvar cycle at T0 used: the 15-minute radar window (its folder under
+    --obs-dir, or --obs-dir itself) and the surface stations its analysis read, as its receipt counts them
+    (0 when it read none; before 1.2.7 this counted the stations of build-obs's file, which the analysis
+    did not read)."""
+    from .engines.fourdvar.runner import resolve_radar_window_dir
 
-    begin = t0_dt - dt.timedelta(minutes=15)
-    window = obs_dir / f"w15_{begin:%H%M}_{t0_dt:%H%M}Z"
-    radar = window if (window / "radar_z.nc4").is_file() else obs_dir
-    try:
-        surface = [resolve_surface_obs_path(obs_dir, t0_dt, begin)]
-    except MissingDataError:
-        surface = []
+    radar = resolve_radar_window_dir(obs_dir, t0_dt, 15)
+    stations = int(((receipt or {}).get("surface_stations") or {}).get("stations_used") or 0)
     return {
         "radar_z": _count_locations([radar / "radar_z.nc4"]),
         "radar_vr": _count_locations([radar / "radar_vr.nc4"]),
         "radar_wind_profile_obs": 0,
-        "asos": _count_locations(surface),
+        "asos": stations,
     }
 
 
@@ -643,7 +641,7 @@ def _fourdvar_publish(out_dir: Path, mesh_receipt: Path, obs_dir: Path, t0_dt: d
             "maps": len(rendered["products"])}
     (out_dir / "done.json").write_text(json.dumps(done, indent=2) + "\n", encoding="utf-8")
     fd.write_status_files(out_dir, cycle_id, t0_dt, "complete", receipt.get("stage_wall_times_s", {}),
-                          _fourdvar_obs_counts(obs_dir, t0_dt),
+                          _fourdvar_obs_counts(obs_dir, t0_dt, receipt),
                           "National hourly analysis" if region.name == "conus" else "Hourly analysis", done=True,
                           public_label=label, forecast_ready_utc=ready,
                           measured_cycle_s=receipt.get("total_wall_s"))
