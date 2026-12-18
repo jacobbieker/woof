@@ -855,7 +855,12 @@ changes the words: the result is within about 1e-14 relative of NumPy's
 (measured at 1M points: `exp` 7.6e-15, `sin` 1.1e-14, `tanh` 2.1e-14,
 `arctan2` 1.2e-14, `power` 7.7e-14; `arcsin` 2.2e-16). Time per call at 1M
 points, host to GPU: `exp` 16.6 to 2.05 ms, `sin` 21.6 to 1.6 ms, `arctan2`
-63 to 0.8 ms, `power` 17.3 to 0.73 ms, and nothing is uploaded. Exact mode
+63 to 0.8 ms, `power` 17.3 to 0.73 ms, and nothing is uploaded. In the
+consumers: the LETKF great-circle distance for 2M pairs 147 to 60 ms (max
+relative difference 3.3e-13, a composite of several calls), the hex
+stochastic-physics `exp` over 4M points 32 to 3.2 ms (9e-15), MICM
+`cos_sza` over 40,962 cells 13.8 to 7.2 ms (3e-10 relative, at values near
+the terminator where cos(sza) is near zero). Exact mode
 (`--physics-mode exact` / config `physics_mode = "exact"`, which sets
 `WOOF_PHYSICS_EXACT=1` for the process) and strict numerics
 (`GPUWM_NUMERICS=strict`, `WOOF_HEX_NUMERICS=strict`) keep NumPy's host
