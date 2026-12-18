@@ -124,6 +124,13 @@ def dispatch_component(tokens: list[str]) -> int | None:
     saved = sys.argv[0]
     sys.argv[0] = prog
     try:
+        if word == "rda":
+            # fork (RH1): `woof rda run ... --bundle-in/--bundle-out` wraps RDA's global 4D-Var in the hex
+            # analysis bundle (woof/rda_bundle.py); WOOF-RDA itself sees only its own flags
+            from . import rda_bundle
+
+            if rda_bundle.wants_bundle(tokens[1:]):
+                return rda_bundle.run(tokens[1:], entry)
         result = entry(tokens[1:])
     except SystemExit as stop:
         code = stop.code
