@@ -123,7 +123,8 @@ def add_arguments(parser: Any) -> None:
 
     parser.add_argument(
         "--adaptive-timestep", choices=MODES, default="off",
-        help="OPT-IN, default off: WRF's adaptive time step (use_adaptive_time_step) on the WOOF column route. "
+        help="OPT-IN, default off: WRF's adaptive time step (use_adaptive_time_step) on the WOOF column route "
+             "and the MPAS v8.4.2 suite route. "
              "'on' takes WRF's targets (vertical Courant 1.2, horizontal 0.84, 5 %% growth per step) from the mesh "
              "row's step, between 3/4 and 2x of it; 'tropical' is woof domain --clock tropical-adaptive's "
              "(vertical Courant 1.0, the row's step as the floor), refused outside |lat| < 25.  Steps land on "

@@ -715,7 +715,6 @@ def _arm_mpas(diagnostics, output, hail, *, execution, indices, psd):
                 out[name] = a("diag_physics", name)
         return out
 
-    dt = float(diagnostics.dycore.config.config_dt)
     original = diagnostics._update_convective
 
     def update_convective_and_hail():
@@ -725,7 +724,8 @@ def _arm_mpas(diagnostics, output, hail, *, execution, indices, psd):
             try:
                 seconds = ((when.replace(tzinfo=None) - datetime(1970, 1, 1)).total_seconds()
                            if isinstance(when, datetime) else float(when))
-                hail.update(arrays(), seconds=seconds, dt=dt)
+                # the live step: the MPAS suite route's adaptive step (woof.hex.mpasphys.adaptive_v842) rebinds it
+                hail.update(arrays(), seconds=seconds, dt=float(diagnostics.dycore.config.config_dt))
             except Exception as error:  # noqa: BLE001
                 hail.fail("pool views", error)
 
