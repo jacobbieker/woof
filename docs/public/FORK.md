@@ -3430,7 +3430,10 @@ in by IAU. With zero observations the restart route continues the free forecast
 word for word.
 `woof hex var-osse` draws seeded synthetic sondes, aircraft and surface reports
 from a hex nature run (random locations, no site data) and scores cycled and free
-runs against them (O-B, O-A and the error against the nature run).
+runs against them (O-B, O-A and the error against the nature run). Its files are in
+IODA's own types, so MPAS-JEDI reads them too: on a hex forecast background,
+MPAS-JEDI 4.0.1 and `woof hex var` agree on J(0) to 5.5e-10, and their increments
+correlate at 1.000000000000 (the J-hex lane, `tools/mpasjedi_oracle/dump_h5c.sh`).
 MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
 compare each observation with the background trajectory at its own time; on
 MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the
