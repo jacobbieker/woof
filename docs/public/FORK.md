@@ -265,7 +265,17 @@ Notes on the 1.2.0 to 1.2.7 syncs:
   memory of the driver process), and `woof rda coverage --area global`
   says what the run needs and the memory per mesh. A window without any
   observation, an init from another time, the regional engine's flags
-  and the fast engine are refused by name. The 4dvar engine
+  and the fast engine are refused by name. The global run also takes and gives the hex
+  analysis bundle (RH1, fork wrapper `woof/rda_bundle.py`; WOOF-RDA is
+  unchanged): `woof rda run --engine 4dvar --area global --bundle-in B
+  --bundle-out O` starts RDA from an init-form bundle's state on its own
+  mesh (its carried grid, `--start` its valid time) and writes RDA's
+  `analysis.nc` as bundle O on the same mesh, static and physics
+  (`--bundle-iau-window S` adds the increment for IAU), so a hex
+  forecast or a `woof hex var` cycle starts from RDA's analysis.
+  Without `--bundle-in` the bundle is made from `--grid-nc`/`--init-nc`.
+  An mpasout-form bundle and the regional engines are refused by name;
+  the flags work through `woof rda`, not the `woof-rda` script. The 4dvar engine
   also starts from the fork's global backgrounds (`--background ifs`,
   `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
   them: `4dvar_europe_ifs_2026-12-13.yaml` and
