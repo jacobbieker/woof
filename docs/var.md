@@ -1765,7 +1765,7 @@ WIS2 observations at 12 UTC (some held out) and at 15 UTC.
 
 - Hex 3D-Var fits the assimilated sondes, aircraft and station pressure more closely than RDA does. RDA fits the
   assimilated AMVs more closely.
-- On the held-out observations, hex 3D-Var stays within 0.5% of the background. RDA's analysis is further from the
+- On the held-out sondes, hex 3D-Var stays within 0.5% of the background. RDA's analysis is further from the
   held-out sonde winds.
 - At 3 hours, RDA's forecast is better for sondes (T 4%, u 8% better than the background forecast). Hex 3D-Var's
   forecast is within 1% of the background forecast's. Both are slightly worse for station pressure.
