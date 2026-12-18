@@ -455,6 +455,10 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
     if groups.get(wrfsolar_eps.GROUP):
         raise ValueError(f"&{wrfsolar_eps.GROUP} (WRF-Solar EPS) is not available on the RRFS fork "
                          "route; it is an MPAS-A v8.4.2 suite-route option")
+    from .. import spp_v842 as spp
+    if groups.get(spp.GROUP):
+        raise ValueError(f"&{spp.GROUP} (WRF's spp_pbl on MYNN) is not available on the RRFS fork route; "
+                         "it is an MPAS-A v8.4.2 suite-route option")
     from .. import solar_diagnostics_v842 as solar
     if solar.resolve(groups):
         raise ValueError(f"&{solar.GROUP} {solar.OPTION} is not available on the RRFS fork route; "

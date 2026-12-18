@@ -1741,7 +1741,11 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   v8.4.2 suite route (R2, one card, cold start), which reads WRF's PBL
   and surface-layer inputs from the suite's own fields;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
-  column route, WRF-Solar EPS (`multi_perturb`) on regional meshes, and
+  column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in
+  `&spp config_spp_pbl`, `--physics config_spp_pbl=true`), which switches
+  on the stochastic branches MPAS's MYNN PBL and MYNN surface layer already
+  carry with the column route's pattern (`spp_conv`/`spp_lsm` refused there
+  by name: MPAS's schemes have no SPP consumer); WRF-Solar EPS (`multi_perturb`) on regional meshes, and
   WRF's inflow perturbation on the regional relax rings
   (`woof hex forecast --inflow-perturbation`, which takes its depth from
   the run's own boundary-layer height since hex has no parent model).

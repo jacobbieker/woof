@@ -1521,6 +1521,12 @@ def bind_native_pools(provider, call):
     nz = fields["kte"] - fields["kts"] + 1
     fields["rthraten"] = driver.adapter.radiation(tendencies["rthratenlw"][:nz],
                                                 tendencies["rthratensw"][:nz])
+    # WOOF-only SPP (spp_v842, &spp config_spp_pbl): WRF's spp_pbl = 1 with pattern_spp_pbl, which native
+    # MPAS fixes at 0 above; the module's own optional-pattern branch (module_bl_mynn.F:462-476) reads it.
+    spp = getattr(getattr(provider, "session", None), "spp", None)
+    if spp is not None:
+        fields["spp_pbl"] = 1
+        fields["pattern_spp"] = spp.column_grid(call.time_seconds, count, nz)
     return {"mynn_v842": {"provider": provider, "driver": driver,
                          "arguments": fields, "constants": constants}}
 
