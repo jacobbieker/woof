@@ -32,7 +32,10 @@ from woof.hex.ad.compiled.engine import (
     _FWD_BRANCH_OUT_INDICES,
     canonical_kernel,
 )
-from .hbm_adjoint_engine import HbmFirstCompiledAdjointEngine, _HbmSnap
+from .hbm_adjoint_engine import (
+    HbmFirstCompiledAdjointEngine, _HbmSnap, _Recompute, _RecomputedSnap, _TW_SKIPPED, tape_dedup_on,
+    tape_recompute_on, zero_snapshot,
+)
 from .soa_gather_tables import (
     COMPLETE_PRIMAL_READ_INDICES,
     FROZEN_FCT_SKIP_BRANCH_OUTS,
@@ -45,6 +48,28 @@ from .soa_gather_tables import (
 # Public export (complete 77-kernel table by default)
 PRIMAL_READ_INDICES: Dict[str, FrozenSet[int]] = COMPLETE_PRIMAL_READ_INDICES
 
+#: The five FCT kernels of the monotonic scalar transport whose reverse can hold the flux limiter fixed.
+FCT_LIMITER_KERNELS: FrozenSet[str] = frozenset({
+    "fct_minmax_source_elem_v841", "fct_vertical_low_order_v841", "fct_horizontal_low_order_scale_elem_v841",
+    "fct_limit_horizontal_elem_v841", "fct_limit_vertical_elem_v841",
+})
+#: The kernel that forms the limiter's bounds: each cell's least and greatest value over itself and its neighbours.
+FCT_BOUNDS_KERNELS: FrozenSet[str] = frozenset({"fct_minmax_source_elem_v841"})
+
+
+def fct_held_kernels(freeze_weights: bool, hold_bounds: bool) -> FrozenSet[str]:
+    """The FCT kernels whose reverse holds the limiter along the trajectory: all five when its weights are held
+    (``freeze_fct_limiter_ad``), the bounds kernel alone when only its bounds are (``hold_fct_bounds_ad``).
+
+    With the bounds held, the reverse leaves out the derivative of each cell's least and greatest neighbouring
+    value, which it gives whole to the one neighbour that holds it. THE BREAKAGE THIS PREVENTS (a 15-minute
+    window of a summer storm, 129,042 cells, surface stations only): the first gradient read 181,345 along its own
+    direction against centred differences of 78,600 to 81,500 at steps 0.1 to 3, one rain-shaft column's vapour
+    gradient 7.2e8 against 6.3e5 elsewhere; with the bounds held 118,911 against 119,269 at step 0.3 (3.0e-3)."""
+    if freeze_weights:
+        return FCT_LIMITER_KERNELS
+    return FCT_BOUNDS_KERNELS if hold_bounds else frozenset()
+
 _CU_PATH = pathlib.Path(__file__).resolve().parent / "uf_zero_atomic_gather_ad.cu"
 
 
@@ -53,6 +78,12 @@ def _env_flag(name: str, default: bool = True) -> bool:
     if v is None:
         return default
     return str(v).strip().lower() not in ("0", "false", "no", "off", "")
+
+
+def _exact_on(name: str) -> bool:
+    """An exact speed change of the dynamics reverse (its gradients word for word those without it): on unless its own
+    switch or WOOF_RDA_DYN_EXACT is 0. Read at each use, so a run can compare both on the same inputs."""
+    return _env_flag("WOOF_RDA_DYN_EXACT", True) and _env_flag(name, True)
 
 
 def _g1d(n: int, b: int = 256) -> Tuple[Tuple[int], Tuple[int]]:
@@ -134,6 +165,9 @@ class LevelHoistedDycoreKernelSuite:
             "acoustic_col_fused":     self.mod.get_function("uf_acoustic_column_fused_ad"),
             "acoustic_post_w":        self.mod.get_function("uf_acoustic_column_post_w_ad"),
             "acoustic_sweep":         self.mod.get_function("uf_acoustic_column_sweep_ad"),
+            "acoustic_sweep2":        self.mod.get_function("uf_acoustic_column_sweep2_ad"),
+            "acoustic_coef_col":      self.mod.get_function("uf_acoustic_coefficients_col_ad"),
+            "acoustic_coef_lev":      self.mod.get_function("uf_acoustic_coefficients_lev_ad"),
             # RK3 momentum / theta / w / pv / terrain
             "vector_mom_edge":        self.mod.get_function("uf_vector_momentum_gather_edge_ad"),
             "vector_mom_cell":        self.mod.get_function("uf_vector_momentum_gather_cell_ad"),
@@ -189,6 +223,9 @@ class LevelHoistedDycoreKernelSuite:
             "tend_w_omega_eoc_ovf":   self.mod.get_function("uf_tend_w_omega_eoc_ovf_ad"),
         }
         self.soa_cache = SoaGatherMeshCache()
+        #: kernel -> its arguments that mesh tables are built from; kept here because the engine is made anew
+        #: for each reverse step and this suite is not
+        self.mesh_args: dict[str, set[int]] = {}
         self.arena = WorkspaceArena()
         self.overwrite_grad_hits = 0
 
@@ -378,13 +415,54 @@ class LevelHoistedDycoreKernelSuite:
             g_a  = dg.buf(a_tri)
             g_al = dg.buf(alpha_tri)
             g_gm = dg.buf(gamma_tri)
-            g_rw = dg.buf(rw_p)
             g, b = _g1d(ncells)
+            if _exact_on("WOOF_RDA_DYN_SWEEP2"):
+                # WOOF_RDA_DYN_SWEEP2=0: the reverse below, with rw_p's gradient zeroed, read and added in a pass of
+                # its own; sweep2 gives the same words
+                g_rw, acc_rw = dg.buf_mode(rw_p)
+                self.fns["acoustic_sweep2"](g, b, (
+                    np.int32(nlev), np.int32(ncells), dts,
+                    a_tri, alpha_tri, gamma_tri, rw_p, gy_rw,
+                    g_a, g_al, g_gm, g_rw, np.int32(acc_rw),
+                ))
+                return _finish()
+            g_rw = dg.buf(rw_p)
             self.fns["acoustic_sweep"](g, b, (
                 np.int32(nlev), np.int32(ncells), dts,
                 a_tri, alpha_tri, gamma_tri, rw_p, gy_rw,
                 g_a, g_al, g_gm, g_rw,
             ))
+            return _finish()
+
+        if kname == "acoustic_coefficients_v841" and _env_flag("WOOF_RDA_DYN_COEF_AD", False):
+            # EXPERIMENTAL, off by default: WOOF_RDA_DYN_COEF_AD=1 runs this reverse in two passes (1.0 ms a launch at
+            # 129,042 columns, against 3.3 ms for fast_acoustic_coefficients_ad, one thread a column holding twenty-odd
+            # columns in local memory). Same formulas and order, but the compiler contracts some products into other
+            # sums than there, so the words differ at single-precision rounding (largest relative difference 2.4e-8 in
+            # a step's gradient on the 129,042-column mesh); without it the gradients are those of before.
+            nlev, ncells = int(kargs[0]), int(kargs[1])
+            if nlev > 64:
+                return False
+            # cotangents of cofwz, coftz, cofwt, a, b, c, alpha, gamma (cofwr's is not used, as there)
+            gys = [_cot_opt(i) for i in (22, 23, 24, 26, 27, 28, 29, 30)]
+            g_cqw, a0 = dg.buf_mode(kargs[7])
+            g_ex, a1 = dg.buf_mode(kargs[8])
+            g_th, a2 = dg.buf_mode(kargs[9])
+            g_rtp, a3 = dg.buf_mode(kargs[13])
+            g_qt, a4 = dg.buf_mode(kargs[14])
+            s_ga = cp.empty((nlev, ncells), dtype=cp.float32)
+            s_gb = cp.empty((nlev, ncells), dtype=cp.float32)
+            s_gc = cp.empty((nlev, ncells), dtype=cp.float32)
+            nl, nc = np.int32(nlev), np.int32(ncells)
+            dts, grav, rgas, cpv = (np.float32(kargs[i]) for i in (2, 3, 4, 5))
+            col_in = tuple(kargs[6:21]) + (kargs[25],)
+            g, b = _g1d(ncells)
+            self.fns["acoustic_coef_col"](g, b, (nl, nc, dts, grav, rgas, cpv) + col_in + (
+                gys[3], gys[4], gys[5], gys[6], gys[7], s_ga, s_gb, s_gc))
+            acc = int(a0) | (int(a1) << 1) | (int(a2) << 2) | (int(a3) << 3) | (int(a4) << 4)
+            g, b = _g1d(nlev * ncells)
+            self.fns["acoustic_coef_lev"](g, b, (nl, nc, grav, rgas, cpv, np.int32(acc)) + col_in + (
+                gys[0], gys[1], gys[2], s_ga, s_gb, s_gc, g_cqw, g_ex, g_th, g_rtp, g_qt))
             return _finish()
 
         # If acoustic_ru_v841 sstep==1 with dead_tape_prune=True, handle directly even if gather=0
@@ -500,7 +578,11 @@ class LevelHoistedDycoreKernelSuite:
             dg.flush()
             self.overwrite_grad_hits += dg.overwrite_hits
             # In-place ru_p += damp -> identity pass-through on ru_p[10]!
-            add_grad_fn(kargs[10], gy_rup)
+            adopt = getattr(getattr(add_grad_fn, "__self__", None), "adopt_grad", None)
+            if adopt is not None and gy_rup is cots.get(10):
+                adopt(kargs[10], gy_rup)
+            else:
+                add_grad_fn(kargs[10], gy_rup)
             return True
 
         # 3. acoustic_rs_ts_chunk_v841 (12x/step!)
@@ -1107,6 +1189,18 @@ class LevelHoistedDycoreKernelSuite:
         return False
 
 
+class _IntArgs:
+    """A launch's scalar arguments read as integers (sizes)."""
+
+    __slots__ = ("a",)
+
+    def __init__(self, a: list) -> None:
+        self.a = a
+
+    def __getitem__(self, i: int) -> int:
+        return int(self.a[i])
+
+
 class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
     """HbmFirstCompiledAdjointEngine with 77-kernel PRIMAL_READ_INDICES, Frozen-FCT dead-tape pruning,
     4-kernel fused acoustic column AD, and Pure-FP32 Zero-Atomic SOA Gather Kernel Suite.
@@ -1117,6 +1211,7 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
         *args: Any,
         tuned_suite: Optional[LevelHoistedDycoreKernelSuite] = None,
         freeze_fct_limiter_ad: bool = False,
+        hold_fct_bounds_ad: bool = False,
         zero_atomic_gather: Optional[bool] = None,
         fused_acoustic_col: Optional[bool] = None,
         dead_tape_prune: Optional[bool] = None,
@@ -1133,6 +1228,7 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
             )
         )
         self.freeze_fct_limiter_ad = bool(freeze_fct_limiter_ad)
+        self.hold_fct_bounds_ad = bool(hold_fct_bounds_ad)
         self.dead_tape_prune = (
             self.tuned_suite.dead_tape_prune if dead_tape_prune is None else bool(dead_tape_prune)
         )
@@ -1150,6 +1246,223 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
         self.fused_acoustic_col_hits = 0
         self._ac_col_seq.clear()
         self._ac_col_op_len = -1
+
+    def adopt_grad(self, arr: Any, cot: cp.ndarray) -> None:
+        """add_grad(arr, cot) for a cotangent this reverse operation took from arr's own gradient and passes through
+        unchanged (an in-place update). When arr has no gradient now and covers its whole buffer, cot becomes its
+        gradient with 0 added in place: the words add_grad gives (0 + cot) without a zeroed buffer and a second pass.
+        WOOF_RDA_DYN_ADOPT=0: add_grad."""
+        if self.offload_intermediates and _exact_on("WOOF_RDA_DYN_ADOPT") and isinstance(cot, cp.ndarray) \
+                and cot.dtype == self._grad_dtype and cot.flags.c_contiguous:
+            tok = self._tok(arr)
+            if (
+                tok.bid not in self._grad_by_root
+                and tok.elem_off == 0
+                and tok.size == tok.root_size == cot.size
+                and tuple(cot.shape) == tuple(tok.shape)
+                and tuple(cot.strides) == tuple((st // tok.dtype.itemsize) * self._grad_itemsize for st in tok.strides)
+            ):
+                cot += cot.dtype.type(0)
+                self._grad_by_root[tok.bid] = cot.reshape(-1)
+                return
+        self.add_grad(arr, cot)
+
+    def _capture_host_snapshot(self, arr: Any, tok: _BufToken) -> Any:
+        """EXPERIMENTAL, off by default, not exact: WOOF_RDA_TAPE_BF16=1 keeps the tape's float32 fields as bfloat16
+        (8 bits of significand), half the bytes, so a step's tape fits the card in fewer windows; the reverse then
+        linearises about the rounded fields and its gradients differ from the exact ones (4 steps on the 129,042-column
+        mesh: relative L2 difference 3-10% by field, against 3e-7 to 4e-4 between two exact runs). Read at each
+        snapshot."""
+        if (
+            getattr(arr, "dtype", None) == cp.float32
+            and getattr(arr, "ndim", 0) >= 2
+            and _env_flag("WOOF_RDA_TAPE_BF16", False)
+        ):
+            return self.capture_arena_snapshot(arr, tok, mode="bf16")
+        return self.capture_arena_snapshot(arr, tok, mode="f32")
+
+    # ---- Exact tape savings: words the tape already holds are not copied again (WOOF_RDA_TAPE_DEDUP=0: copied) ----
+    # THE BREAKAGE THIS PREVENTS: 4.7 of the 25.5 GiB a dynamics step taped at 129,042 cells were copies of words the
+    # tape held already (acoustic_prepare_v841 at small step > 1 is declared to write five buffers and writes one, so
+    # the next readers copied four unchanged buffers again; at small step 1 it zeroes five buffers, each then copied as
+    # a snapshot of zeros), and the step needed two tape windows, so its forward ran 1.4 times.
+
+    def _unread_args(self, kname: str, kargs_list: list[Any]) -> Tuple[int, ...]:
+        """Arguments this launch's reverse never reads, kept as tokens instead of copies."""
+        if (
+            kname in ("acoustic_ru_v841", "acoustic_ru_chunk_v841")
+            and len(kargs_list) > 16
+            and int(kargs_list[3]) == 1
+            and (self.tuned_suite.zero_atomic_gather or self.dead_tape_prune)
+            and self.use_fast_gather
+            and tape_dedup_on()
+        ):
+            # small step 1: ru_p = dts * tend_ru; the reverse (LevelHoistedDycoreKernelSuite.dispatch, small step 1)
+            # reads neither rho_pp (15) nor rtheta_pp (16)
+            return (15, 16)
+        return ()
+
+    def _outs_kept(self, kname: str, kargs_list: list[Any], toks: Dict[int, Any]) -> Tuple[int, ...]:
+        """Declared outputs of this launch whose words it leaves as they were: their snapshots stay current."""
+        if kname == "acoustic_prepare_v841" and len(kargs_list) > 7 and tape_dedup_on():
+            if int(kargs_list[2]) > 1:
+                return (3, 4, 6, 7)      # small step > 1 writes rtheta_pp_old (5) only, as a copy of rtheta_pp (4)
+            return (3, 4, 5, 6, 7)       # small step 1 writes zeros into all five (below)
+        return ()
+
+    def _note_written_words(self, kname: str, kargs_list: list[Any], toks: Dict[int, Any]) -> None:
+        """What the tape knows of the words a kept-output launch wrote (acoustic_prepare_v841)."""
+        nlev, ncells = int(kargs_list[0]), int(kargs_list[1])
+        full = {
+            oi: (toks.get(oi) is not None and toks[oi].elem_off == 0 and toks[oi].size == toks[oi].root_size
+                 and toks[oi].dtype == cp.float32 and kargs_list[oi].flags.c_contiguous
+                 and tuple(toks[oi].shape) == ((nlev + 1, ncells) if oi in (3, 7) else (nlev, ncells)))
+            for oi in (3, 4, 5, 6, 7)
+        }
+        if int(kargs_list[2]) == 1:
+            # every word of the five buffers is now 0
+            for oi in (3, 4, 5, 6, 7):
+                if oi in toks:
+                    if full[oi]:
+                        self._host_val_by_bid[toks[oi].bid] = zero_snapshot(toks[oi])
+                    else:
+                        self._host_val_by_bid.pop(toks[oi].bid, None)
+            return
+        # rtheta_pp_old (5) now holds the words of rtheta_pp (4): the snapshot of those words serves both
+        self._host_val_by_bid.pop(toks[5].bid, None)
+        src = self._host_val_by_bid.get(toks[4].bid)
+        if (
+            full[4] and full[5]
+            and isinstance(src, _HbmSnap)
+            and src.flat_root
+            and getattr(src, "mode", "f32") in ("f32", "zero")
+            and tuple(src.shape) == tuple(toks[5].shape)
+        ):
+            self._host_val_by_bid[toks[5].bid] = src
+
+    # ---- Exact tape savings: outputs the reverse can compute again (WOOF_RDA_TAPE_RECOMPUTE=0: copied) ------------
+    #: kernel -> (outputs written whole, outputs updated in place, outputs not kept) for the launches whose outputs the
+    #: tape keeps as a recipe (the launch and the snapshots of its inputs) instead of a copy. Each is a forward kernel
+    #: without atomics: the same launch on the same words writes the same words. Only an output the launch writes in
+    #: every word of the buffer is kept so (written whole, or updated in place from a snapshot of its input words);
+    #: the outputs not kept are scratch at the rerun (no output kept reads them).
+    RECOMPUTE = {
+        # rs, ts from the momentum, w and perturbation fields at the substep's start
+        "acoustic_rs_ts_chunk_v841": ((22, 23), (), ()),
+        # rw_p after the explicit right-hand side; ww_avg (16) is scratch
+        "acoustic_column_pre_v841": ((), (13,), (16,)),
+        # ru_p after the momentum update (ru_avg, 18, scratch); at small step 1 ru_p = dts * tend_ru, nothing else read
+        "acoustic_ru_v841": ((), (17,), (18,)),
+        # ru_p after the divergence damping
+        "divergence_damping_f32": ((), (10,), ()),
+        # the scalar transport's high-order edge values and vertical fluxes, and the limiter's low-order parts
+        "transport_edge_values_hoist_v841": ((12,), (), ()),
+        "transport_edge_values_mono_hoist_v841": ((12,), (), ()),
+        "transport_vertical_flux": ((8,), (), ()),
+        "fct_minmax_source_elem_v841": ((10, 11, 12), (), ()),
+        "fct_vertical_low_order_v841": ((9, 10, 11, 12), (), ()),
+        "fct_edge_residual_elem_v841": ((10, 11), (), ()),
+        # the large step's diagnostics from the recovered momentum: ru (recover_edges; flux_u, 7, aliases ru_avg_p,
+        # 5, neither read for ru), u, rho_edge and ke_edge, the vertex and cell diagnostics, pv and its gradients, and
+        # the mass flux divergence
+        "recover_edges_f32": ((6,), (), (5, 7)),
+        "recover_edge_velocity_f32": ((3,), (), ()),
+        "edge_fields_from_saved_u_f32": ((8, 9), (), ()),
+        "vertex_diagnostics_v841_f32": ((11, 12, 13), (), ()),
+        "cell_diagnostics_chunk_v841_f32": ((17, 18), (), ()),
+        "pv_edge_base_f32": ((5,), (), ()),
+        "pv_cell_chunk_v841_f32": ((11,), (), ()),
+        "pv_apvm_v841_f32": ((14, 15), (13,), ()),
+        "mass_flux_divergence_chunk_v841_f32": ((10,), (), ()),
+    }
+
+    #: kernel -> the words each output written whole holds, from the launch's sizes: a recipe is made only when the
+    #: buffer is exactly that size (a launch writing part of a larger buffer keeps its copy: the rest is not its words)
+    RECOMPUTE_WORDS = {
+        "acoustic_rs_ts_chunk_v841": lambda a: {22: a[0] * a[1], 23: a[0] * a[1]},
+        "acoustic_ru_v841": lambda a: {17: a[0] * a[1]},
+        "transport_edge_values_hoist_v841": lambda a: {12: a[0] * a[1] * a[3]},
+        "transport_edge_values_mono_hoist_v841": lambda a: {12: a[0] * a[1] * a[3]},
+        "transport_vertical_flux": lambda a: {8: a[0] * (a[1] + 1) * a[2]},
+        "fct_minmax_source_elem_v841": lambda a: {10: a[0] * a[1] * a[2], 11: a[0] * a[1] * a[2],
+                                                  12: a[0] * a[1] * a[2]},
+        "fct_vertical_low_order_v841": lambda a: {9: a[0] * a[1] * a[2], 10: a[0] * (a[1] + 1) * a[2],
+                                                  11: a[0] * a[1] * a[2], 12: a[0] * a[1] * a[2]},
+        "fct_edge_residual_elem_v841": lambda a: {10: a[0] * a[1] * a[3], 11: a[0] * a[1] * a[3]},
+        "recover_edges_f32": lambda a: {6: a[0] * a[1]},
+        "recover_edge_velocity_f32": lambda a: {3: a[4] * a[6]},
+        "edge_fields_from_saved_u_f32": lambda a: {8: a[5] * a[7], 9: a[5] * a[7]},
+        "vertex_diagnostics_v841_f32": lambda a: {11: a[7] * a[9], 12: a[7] * a[9], 13: a[7] * a[9]},
+        "cell_diagnostics_chunk_v841_f32": lambda a: {17: a[11] * a[12], 18: a[11] * a[12]},
+        "pv_edge_base_f32": lambda a: {5: a[2] * a[3]},
+        "pv_cell_chunk_v841_f32": lambda a: {11: a[6] * a[7]},
+        "pv_apvm_v841_f32": lambda a: {14: a[9] * a[11], 15: a[9] * a[11]},
+        "mass_flux_divergence_chunk_v841_f32": lambda a: {10: a[6] * a[7]},
+    }
+
+    #: recipes left off unless asked for (WOOF_RDA_TAPE_RECOMPUTE_<KERNEL>=1, for a tape that does not fit one window
+    #: without them): exact, but ru_p's recipes chain through every substep of a large step (the large step's
+    #: recovered momentum reads the last ru_p), so the reverse runs all of that step's momentum updates and dampings
+    #: again at once and keeps them. At 129,042 columns, --max-vram-gib 27.8: with them the tape is 8.78 GiB, the pool
+    #: beside it 9.88 GiB and the dynamics reverse 557 ms a step; without them 11.60 GiB, 7.48 GiB and 535 ms, still
+    #: one window.
+    RECOMPUTE_OPT_IN = frozenset({"acoustic_ru_v841", "divergence_damping_f32"})
+
+    def _recipe_switch(self, kname: str) -> bool:
+        return tape_recompute_on() and _env_flag("WOOF_RDA_TAPE_RECOMPUTE_" + kname.upper(),
+                                                 kname not in self.RECOMPUTE_OPT_IN)
+
+    def _recipe_spec(self, kname: str, kargs_list: list[Any]):
+        spec = self.RECOMPUTE.get(kname)
+        if spec is not None and kname == "acoustic_ru_v841" and int(kargs_list[3]) == 1:
+            # small step 1 reads tend_ru (14) only: ru_p written whole, every other array argument unread
+            return ((17,), (), (18, 10, 11, 12, 13, 15, 16))
+        return spec
+
+    def _recipe_before(self, kname, kernel_fn, grid, block, kwargs, kargs_list, toks):
+        """Before a launch: its recipe (the snapshots of the words it reads), or None."""
+        spec = self._recipe_spec(kname, kargs_list)
+        if spec is None or not self._recipe_switch(kname):
+            return None
+        outs, inout, scratch = spec
+        provides = tuple(outs) + tuple(inout)
+        for j in provides:
+            tk = toks.get(j)
+            if tk is None or not (tk.elem_off == 0 and tk.size == tk.root_size and kargs_list[j].flags.c_contiguous):
+                return None
+        if outs:
+            words = self.RECOMPUTE_WORDS.get(kname)
+            try:
+                want = words(_IntArgs(kargs_list)) if words else {}
+            except (TypeError, ValueError, IndexError):
+                return None
+            if any(int(kargs_list[j].size) != want.get(j, -1) for j in outs):
+                return None
+        args: list = []
+        fresh: dict = {}
+        for j, a in enumerate(kargs_list):
+            if not isinstance(a, cp.ndarray):
+                args.append(a)
+                continue
+            if not a.flags.c_contiguous:
+                return None
+            tk = toks[j]
+            if tk.bid in self._static_bids and j not in outs and j not in inout:
+                args.append(a)
+                continue
+            if j in outs or j in scratch:
+                fresh[j] = (tuple(a.shape), a.dtype, None)
+                args.append(None)
+                continue
+            sn = self._capture_host_snapshot(a, tk)
+            if sn is _TW_SKIPPED or sn is None:
+                return None
+            if j in inout:
+                fresh[j] = (tuple(a.shape), a.dtype, sn)
+                args.append(None)
+            else:
+                args.append(sn)
+        return _Recompute(kernel_fn, grid, block, dict(kwargs), args, fresh), provides
 
     def _fast_grad_empty(self, arr: Any) -> Optional[Tuple[cp.ndarray, bool]]:
         """Allocate uninitialized `cp.empty` grad buffer on first write (full-root contiguous only)."""
@@ -1178,6 +1491,10 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
         view = cp.ndarray(shape=tok.shape, dtype=self._grad_dtype, memptr=memptr, strides=g_strides)
         return view, False
 
+    def _frz(self, kname: str) -> bool:
+        """Whether this kernel's reverse holds the limiter (fct_held_kernels), read at each launch."""
+        return kname in fct_held_kernels(self.freeze_fct_limiter_ad, self.hold_fct_bounds_ad)
+
     def _resolve_primal_reads(self, kname: str, kargs_list: list[Any]) -> Optional[FrozenSet[int]]:
         if not self.use_fast_gather:
             return None
@@ -1186,7 +1503,7 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
         # Dynamic sstep==1 optimization: acoustic_ru_v841 reads ZERO primal arrays on small_step==1!
         if kname == "acoustic_ru_v841" and len(kargs_list) > 3 and int(kargs_list[3]) == 1:
             return frozenset()
-        if self.freeze_fct_limiter_ad and kname in PRIMAL_READ_INDICES_FROZEN_FCT:
+        if self._frz(kname) and kname in PRIMAL_READ_INDICES_FROZEN_FCT:
             return PRIMAL_READ_INDICES_FROZEN_FCT[kname]
         return COMPLETE_PRIMAL_READ_INDICES.get(kname)
 
@@ -1198,11 +1515,15 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
         rev_args: list[Any] = []
         for i, sa in enumerate(saved_args):
             if isinstance(sa, _HbmSnap):
-                tmp = sa.arr
+                tmp = sa.arr if getattr(sa, "mode", "f32") == "f32" else self.unpack_arena_snapshot(sa)
+                self._temp_arr_to_tok[id(tmp)] = toks[i]
+                rev_args.append(tmp)
+            elif isinstance(sa, _RecomputedSnap):
+                tmp = sa.words(self)
                 self._temp_arr_to_tok[id(tmp)] = toks[i]
                 rev_args.append(tmp)
             elif isinstance(sa, np.ndarray) and sa.ndim > 0:
-                tmp = cp.asarray(sa)
+                tmp = self._from_host(sa)
                 self._temp_arr_to_tok[id(tmp)] = toks[i]
                 rev_args.append(tmp)
             else:
@@ -1343,8 +1664,15 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
             out_set = set(out_idxs)
             primal_reads = self._resolve_primal_reads(kname, kargs_list)
 
+            for at in self.tuned_suite.mesh_args.get(kname, ()):
+                if isinstance(kargs_list[at], cp.ndarray):
+                    bid = self._tok(kargs_list[at]).bid
+                    if bid not in self._written_ptrs and bid not in self._protected_grad_roots:
+                        self.mark_static(kargs_list[at])
+
             toks: dict[int, _BufToken] = {}
             saved_args: list[Any] = []
+            unread = self._unread_args(kname, kargs_list)
             for i, a in enumerate(kargs_list):
                 if isinstance(a, cp.ndarray):
                     tk = self._tok(a)
@@ -1352,6 +1680,8 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
                     is_dynamic = (tk.bid in self._written_ptrs) or (tk.bid in self._protected_grad_roots)
                     if tk.bid in self._static_bids:
                         saved_args.append(a)
+                    elif i in unread:
+                        saved_args.append(tk)
                     elif (not is_dynamic) and (i not in out_set):
                         saved_args.append(self._capture_host_snapshot(a, tk))
                     elif primal_reads is not None:
@@ -1366,6 +1696,8 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
                 else:
                     saved_args.append(a)
 
+            recipe = self._recipe_before(kname, kernel_fn, grid, block, kwargs, kargs_list, toks)
+
             ptr_rows_off = self._capture_ptr_table_rows(kname, kargs_list)
             out_rows_off = (
                 [(ii, ptrs, shape) for ii, ptrs, shape, _t in self._pointer_out_tables_of(kname, kargs_list)]
@@ -1374,18 +1706,26 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
             )
 
             res = kernel_fn(grid, block, tuple(kargs_list), **kwargs)
+            kept = self._outs_kept(kname, kargs_list, toks)
             for oi in out_idxs:
                 if oi in toks:
                     tk = toks[oi]
                     self._written_ptrs.add(tk.bid)
-                    self._host_val_by_bid.pop(tk.bid, None)
+                    if oi not in kept:
+                        self._host_val_by_bid.pop(tk.bid, None)
                     if len(tk.shape) == 2:
                         self._last_2d_written[tk.shape] = tk
+            if kept:
+                self._note_written_words(kname, kargs_list, toks)
+            if recipe is not None:
+                rc, provides = recipe
+                for j in provides:
+                    self._host_val_by_bid[toks[j].bid] = _RecomputedSnap(rc, j, toks[j])
 
             # Skip dead _FWD_BRANCH_OUT_INDICES on frozen-FCT kernels when dead_tape_prune=True
             skip_branch = (
                 self.dead_tape_prune
-                and self.freeze_fct_limiter_ad
+                and self._frz(kname)
                 and (kname in FROZEN_FCT_SKIP_BRANCH_OUTS)
             )
             branch_outs_off = None if skip_branch else _FWD_BRANCH_OUT_INDICES.get(kname)
@@ -1397,7 +1737,7 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
 
             self.recorded_kernels.append(kname)
             self._budget_check_counter += 1
-            if (self._budget_check_counter & 31) == 0 and int(cp.get_default_memory_pool().total_bytes()) > self.max_vram_bytes:
+            if (self._budget_check_counter & 3) == 0 and self._over_budget():
                 self._enforce_vram_budget()
 
             gdtype = getattr(self, "_grad_dtype", cp.float32)
@@ -1405,6 +1745,8 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
             # Peephole check for 4-kernel acoustic column fusion: [pre, sweep, post_w, post_rt]
             can_fuse_col = (
                 self.fused_acoustic_col
+                and self._tw is None          # a windowed run keeps its operations one for one
+                and getattr(self, "fuse_acoustic_col_ok", True)   # tuned_compiled_model.tape_fits_as_stored
                 and self.use_fast_gather
                 and gdtype == cp.float32
                 and not ptr_rows_off
@@ -1465,19 +1807,20 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
                 try:
                     rev_args = self._resolve_saved_list(saved_args, toks)
                     for ii, (vals, _targets) in ptr_rows_off.items():
-                        rev_args[ii] = cp.asarray(vals) if (isinstance(vals, np.ndarray) and vals.ndim > 0) else vals
+                        rev_args[ii] = self._from_host(vals) if (isinstance(vals, np.ndarray) and vals.ndim > 0) else vals
                     if fwd_out_snaps_off:
                         fwd_outs_dev = {
                             oi: (
-                                fsa.arr
+                                (fsa.arr if getattr(fsa, "mode", "f32") == "f32" else self.unpack_arena_snapshot(fsa))
                                 if isinstance(fsa, _HbmSnap)
-                                else (cp.asarray(fsa) if (isinstance(fsa, np.ndarray) and fsa.ndim > 0) else fsa)
+                                else fsa.words(self) if isinstance(fsa, _RecomputedSnap)
+                                else (self._from_host(fsa) if (isinstance(fsa, np.ndarray) and fsa.ndim > 0) else fsa)
                             )
                             for oi, fsa in fwd_out_snaps_off.items()
                         }
 
                     # 0. Trajectory-frozen FCT limiter AD
-                    if self.freeze_fct_limiter_ad:
+                    if self._frz(kname):
                         if kname == "fct_limit_horizontal_elem_v841":
                             gy_res = cots.get(7)
                             if gy_res is not None:
@@ -1532,7 +1875,13 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
                                 return
 
                     # 1. Try Tuned Pure-FP32 Zero-Atomic SOA Gather Kernel Suite first!
-                    if self.use_fast_gather and self.tuned_suite.dispatch(
+                    # An argument a mesh table is built from is a mesh constant: from the next launch of this kernel on,
+                    # the tape holds it by reference. THE BREAKAGE THIS PREVENTS: the edge signs and the transport
+                    # coefficients were copied to host memory and back at every launch, and the tables then had to
+                    # compare the content of each copy: two thirds of the deterministic sweep.
+                    tables = self.tuned_suite.soa_cache
+                    tables.table_args.clear()
+                    tuned = self.use_fast_gather and self.tuned_suite.dispatch(
                         kname,
                         rev_args,
                         cots,
@@ -1540,9 +1889,14 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
                         self.grad_view,
                         grad_dtype=gdtype,
                         fwd_outputs=fwd_outs_dev,
-                        freeze_fct_limiter_ad=self.freeze_fct_limiter_ad,
+                        freeze_fct_limiter_ad=self._frz(kname),
                         fast_empty_fn=self._fast_grad_empty,
-                    ):
+                    )
+                    if tables.table_args:
+                        self.tuned_suite.mesh_args.setdefault(kname, set()).update(
+                            at for at, a in enumerate(rev_args) if id(a) in tables.table_args
+                        )
+                    if tuned:
                         self.fast_gather_hits += 1
                         self.tuned_hits += 1
                         if self.profile_kernels:
@@ -1563,6 +1917,7 @@ class PrunedSnapshotHbmAdjointEngine(HbmFirstCompiledAdjointEngine):
                         ),
                         "primal_precision": getattr(self, "precision", "f32"),
                         "assume_geometry_static": True,
+                        "freeze_fct_limiter_ad": self._frz(kname),
                     }
                     if self.use_fast_gather and fast_gather.dispatch_fast_gather_bwd(
                         kname, rev_args, cots, self.add_grad, self.grad_view, **fg_kwargs

@@ -5009,7 +5009,7 @@
    },
    {
     "file": "woof/core/kernels/sfire_spotting.cu",
-    "sha256": "83370f557b3b1671734d6c90f44e988576c164235eda68023e6c81557ed7961b"
+    "sha256": "c343b96c4ab8448b6fc28c900e72eff720ee5fe37b5d271f15ec4a04f5892208"
    },
    {
     "file": "woof/core/kernels/sfire_wind.cu",
@@ -5843,7 +5843,7 @@
    },
    {
     "file": "woof/ad/reach.py",
-    "sha256": "e98b6a336b5ec1f40b064a9a23243568b2e4f26e9af3978079c47597ceaebc1b"
+    "sha256": "ef841379e2e0e029242c45651dbb996bcf9f91615e342f9837f001d11751fc88"
    },
    {
     "file": "woof/ad/regional/families/acoustic_adv/acoustic_col_ad.py",
@@ -6391,7 +6391,7 @@
    },
    {
     "file": "woof/core/sfire_spotting.py",
-    "sha256": "4e3af4f70921f516fb6b0f71eb81ba09b2d53cc6d5fd8c9990c0757751105aaf"
+    "sha256": "a897254e6a8478d340a00b2ddf5c12c93642415a31f76b0e917ad44c0bbcb835"
    },
    {
     "file": "woof/core/sfire_wind.py",
@@ -24475,16 +24475,12 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "94a37c11f4f8f9eebb36a8ab3b51a3f076a7b4cd2a0f0db6ca51549ce0862df2",
-    "sites": {
-     "100": 209
-    }
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
    },
    "native_differences": {
-    "sha256": "094c503276904816814f8c5c69bda1bed67c873b38fed72886d6e00bdf245514",
-    "sites": {
-     "100": 20
-    }
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
    },
    "native_errors": {},
    "options": {
@@ -24505,7 +24501,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "25d39e113c944108c4454c0221e3070a144b1c7ed559c1fa01ba006f1ebb4f60"
+   "source_sha256": "59341dba39ba67927f7fae4aea17f9f9be05bae3b097da2026d0218792e6b63f"
   },
   "kernels:sfire_wind": {
    "assessment": "static_diagnostic_only",

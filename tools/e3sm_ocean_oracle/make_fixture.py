@@ -40,7 +40,8 @@ def main() -> int:
     digests = []
     for case in oo.cases("r8"):
         for field, value in run_case(binary, case).items():
-            arrays[f"{case['name']}/{field}"] = value
+            if field in case.get("keep", (field,)):
+                arrays[f"{case['name']}/{field}"] = value
         digests.append(f"{oo.input_digest(case)}  {case['name']}/r8")
     for case in oo.mesh_cases("r8"):
         out = run_case(binary, case, "mesh")
