@@ -94,4 +94,4 @@ def test_peer_copy_words_and_order(monkeypatch):
         assert got.flags.c_contiguous and got.dtype == host.dtype
         assert (got.view(np.uint64) == np.ascontiguousarray(host[:, ::2]).view(np.uint64)).all()
     out = oc.copy_between_cards(cp, host[:3], dev, dev)    # a host array takes the host route
-    assert (cp.asnumpy(out) == host[:3]).all()
+    assert (cp.asnumpy(out).view(np.uint64) == host[:3].view(np.uint64)).all()   # (host[0, 0] is a NaN)
