@@ -134,7 +134,7 @@ def _on_host(cp, uploads, a, b):
 
 def test_large_f64_products_take_the_host_blas_at_the_documented_threshold(cp, uploads):
     from woof.backend.facade import _matmul
-    assert _matmul.HOST_F64_SINGLE_MNK == 1 << 18 and _matmul.HOST_F64_BATCH_ITEM_MNK == 1 << 22
+    assert _matmul.HOST_F64_SINGLE_MNK == 1 << 18 and _matmul.HOST_F64_BATCH_ITEM_MNK == 1 << 21
     k = _matmul.HOST_F64_SINGLE_MNK
     for kk, host in ((k - 1, False), (k, True)):       # (1,k) @ (k,1): m*n*k = k
         a, b = _RNG.standard_normal((1, kk)), _RNG.standard_normal((kk, 1))

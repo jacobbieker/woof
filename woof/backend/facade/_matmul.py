@@ -16,11 +16,11 @@ tests/test_metal_facade_fast_matmul.py bounds the difference.
 The GPU kernel is one thread per output element, so a large binary64 product
 is slower on it than in the host's BLAS (measured on an M3 Max, 2026-12-18,
 host against GPU: single 64^3 0.2 against 1.5 ms, 512^3 7.5 against 17.7 ms,
-1024^3 53 against 247 ms; a batch of 16 at 256^3 10.5 against 36 ms).  Fast mode takes the
+1024^3 53 against 247 ms; a batch of 16 at 160^3 6.1 against 14.5 ms).  Fast mode takes the
 fastest route, so a binary64 product at or above :data:`HOST_F64_SINGLE_MNK`
 multiply-adds (m*n*k; a single product) or :data:`HOST_F64_BATCH_ITEM_MNK`
 (per matrix of a batch) returns None and runs on the host BLAS.  Small
-products, batches of small matrices (64 of 128^3: 26 against 39 ms; the
+products, batches of small matrices (64 of 64^3: 8.9 against 10.2 ms; the
 LETKF's 5520 of 10x200x10: 14 against 68 ms) and every binary32 product (the
 ensemble square roots of RdaEnsembleB: 4.3 against 27 ms) stay on the GPU.
 """
@@ -35,9 +35,10 @@ _FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
 
 #: m*n*k at which a single (unbatched) binary64 product goes to the host BLAS: 64^3.
 HOST_F64_SINGLE_MNK = 1 << 18
-#: m*n*k per matrix at which a batched binary64 product goes to the host BLAS: 4M
-#: (2M per matrix still wins on the GPU for a batch of 32 or more, 16M loses).
-HOST_F64_BATCH_ITEM_MNK = 1 << 22
+#: m*n*k per matrix at which a batched binary64 product goes to the host BLAS: 2M
+#: (128^3).  At 2M the host wins for a batch of 8 or 16 and ties at 32; the GPU
+#: wins only for 64 or more, and above 4M the host wins by 2.5x or more at every batch.
+HOST_F64_BATCH_ITEM_MNK = 1 << 21
 
 
 def matmul(a, b):
