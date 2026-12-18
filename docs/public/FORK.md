@@ -2535,7 +2535,16 @@ friends). So far:
   DSPMV with one thread per row, in Reference LAPACK's order; the oracle
   links Reference-LAPACK 3.12.0's routines verbatim. Above 1200 cells per
   rank, E3SM's LAPACK build switches to Jacobi and 'scg', and so does the
-  lane.
+  lane. In corrected mode (user decision 2026-12-17) the solver's sums are
+  parallel block sums in a fixed order. The loop test runs on the device and
+  the host reads it every 8 iterations, so iterations after convergence
+  change nothing. The packed Cholesky inverse is formed in parallel, and
+  falls back to LAPACK's routines when a pivot is not positive. CUDA and
+  Metal give the same words; the result is within 1e-12 of the serial sums.
+  On a 20k-cell mesh the barotropic stage goes from 0.42 s to 0.011 s on
+  Metal and from 31 ms to 1.6 ms on CUDA. The 1200-cell 'ras' init goes
+  from 470 s to 1.1 s on Metal and from 100-260 s to 0.47 s on CUDA. Exact
+  mode keeps the serial sums and is word-exact.
 - The same hybrid for the sea ice (`woof/hex/coupled/hybrid_seaice.py`,
   opt-in): the MPAS v8.4.2 sea ice (this fork's port, column package and
   velocity solver) run as E3SM v3.2.0's `ice_init_mct` and `ice_run_mct`
