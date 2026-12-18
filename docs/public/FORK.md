@@ -787,8 +787,8 @@ where the old selection had not finished one generation after 28 minutes).
 Inserting the new firebrands into the particle arrays
 (`sfire_spotting_generate`, also one GPU thread over the whole capacity)
 is parallel too: a count, a check, a write and a consume kernel give the
-serial insert's particles, identifiers and counters word for word, and a
-refused insert is read once through the health ledger.
+serial insert's particles, identifiers and counters word for word; a
+refused insert still raises at the insert.
 The `woof.radtran` spectral diagnostic (`radtran_*`) is cheaper, keeping
 the same words. `radtran_disort.cu` compiles in about 6 minutes in
 0.55 GB, against over an hour in over 17 GB before: its helpers are kept
