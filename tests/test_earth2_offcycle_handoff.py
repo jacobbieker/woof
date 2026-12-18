@@ -97,3 +97,10 @@ def test_hex_go_refuses_an_off_hour_cycle(tmp_path):
                "hours": 6, "history_every_minutes": 60, "dx_m": 3000.0}
     with pytest.raises(go_hex.HexGoRefusal, match="off the hour"):
         go_hex.regional_argv(request, SimpleNamespace(cycle=None), tmp_path / "c.toml", shape=tmp_path / "s")
+
+
+def test_the_domain_wizard_writes_the_minute_into_the_fetch_cycle():
+    # woof go checks [fetch].cycle against [experiment].start_time; an hour-only cycle at 07:40 was refused.
+    from woof import domain_wizard
+    assert domain_wizard._fetch_cycle_text(datetime(2026, 11, 5, 7, 40)) == MINUTE
+    assert domain_wizard._fetch_cycle_text(datetime(2026, 11, 5, 7)) == "2026-11-05T07"
