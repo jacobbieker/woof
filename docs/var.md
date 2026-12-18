@@ -1721,8 +1721,27 @@ sondes, 1500 aircraft and 800 surface reports, and assimilates T only.
 
 An uncorrelated B fits the observations where they are (O-A 0.54 K) and leaves the
 next background as it was. A correlated B carries the fit into the next leg: O-B and
-the error against the nature run fall in every cycle. The 60 km 5-day cycle with the
-production B (RdaB) is the next H5c step.
+the error against the nature run fall in every cycle.
+
+The files are in IODA's own types: float32 values, metadata and errors, an int32
+`Location` coordinate, an int64 `dateTime` and string `stationIdentification`, with the
+`_ioda_layout` attributes. IODA's reader refuses float64 variables, so MPAS-JEDI can read
+the same files that `woof hex var` reads.
+
+J-hex lane (`tests/test_hex_var_h5c_jhex.py`, data from `tools/mpasjedi_oracle/dump_h5c.sh`).
+MPAS-JEDI 4.0.1 and `woof hex var` run the same 3D-Var on the same files:
+- The background is a hex forecast: a `woof hex forecast --jedi-background` 1-hour
+  `mpasout` on x1.40962, valid 2022-09-24 01 UTC.
+- The observations are synthetic var-osse files.
+- Both use the MPAS static B and 2 x 10 DRPCG in exact mode.
+
+| | MPAS-JEDI 4.0.1 | hex var |
+|---|---|---|
+| J(0) | 5742.504360063868 | 5742.504363205279 (rel 5.5e-10) |
+| increment corr, T/u/v/q/ps, both loops | | 1.000000000000 |
+| increment rel max, T/u/v | | 3e-7 to 7e-7 |
+
+The gate is corr >= 0.999999 and a max difference within 1e-5 of the largest value, per variable and loop, and J(0) within 1e-8.
 
 ### Hex observations: UFO QC filters and Huber VarQC (H2c, opt-in)
 

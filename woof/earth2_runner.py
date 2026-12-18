@@ -1181,6 +1181,10 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     import earth2studio.data as data
     from earth2studio.data import fetch_dataframes
     obs = request["observations"]
+    if request.get("cuda_only") and device != "cuda":
+        raise RuntimeError(request["cuda_only"])
+    if request["model_class"] == "AIDA":
+        return assimilate_aida(request, workers, clock, stage, device)
     # The kernels go in before earth2studio.models.da is imported: it imports healda once, and
     # off CUDA healda imports Triton, which only the install's stub supplies.
     if device != "cuda" and request["model_class"] != "HealDAv2":
@@ -1261,6 +1265,127 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
         inventory.update(source=wis2["mode"], by_source=sources_by_stream, wis2=wis2.get("receipt"))
     return dict(files=files, observations=inventory, inference_seconds=round(inference, 3), device=device,
                 kernels=kernels)
+
+
+def _load_obs_module(name):
+    """``woof/obs/<name>.py`` loaded by path: this interpreter imports no woof package."""
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+    spec = spec_from_file_location(f"_gpuwm_{name}", Path(__file__).with_name("obs") / f"{name}.py")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _analysis_frame(analysis):
+    """An analysis as the (ensemble, time, lead_time, variable, lat, lon) lead-0 frame the writer takes."""
+    import numpy as np
+    if "batch" in analysis.dims:
+        analysis = analysis.isel(batch=0, drop=True)
+    if "lead_time" in analysis.dims:
+        leads = np.asarray(analysis.coords["lead_time"].values).astype("timedelta64[ns]")
+        if leads.shape != (1,) or leads[0] != np.timedelta64(0, "ns"):
+            raise ValueError(f"the analysis is at leads {leads}, not the cycle itself")
+        analysis = analysis.assign_coords(lead_time=np.array([np.timedelta64(0, "h")]))
+    else:
+        analysis = analysis.expand_dims(lead_time=np.array([np.timedelta64(0, "h")]), axis=1)
+    return analysis.expand_dims(ensemble=np.array([0]), axis=0)
+
+
+def assimilate_aida(request, workers, clock, stage, device):
+    """Run one AIDA analysis: an IFS ENS member and OISST, updated by observations every 3 h.
+
+    The background and SST come from the model's own ``default_sources`` (Earth2Studio 1.0.0: IFS ENS
+    member 1 on the Google Cloud mirror, prior-day OISST) at the background lead
+    (``observations.background_lead_hours``); the observation slots from NNJA, or with WIS2 laid out by
+    ``woof/obs/e2s_aida.py``. The network stays on the GPU; the analysis is written as the lead-0 frame
+    of member 0. Returns the observation inventory (rows per slot, by source, and the gap matrix), the
+    background and the files and timings.
+    """
+    import numpy as np
+    import torch
+    import earth2studio.models.da as da
+    from earth2studio.data import fetch_data, fetch_dataframes
+    from earth2studio.grids import infer_grid
+    obs = request["observations"]
+    aida = _load_obs_module("e2s_aida")
+    begin = time.perf_counter()
+    model = da.AIDA.load_model(_package(request, da.AIDA), **request.get("loader_kwargs", {}))
+    model = model.to(torch.device(device))
+    stage("model_load", begin, f"{workers} CPU threads / network")
+    _progress(clock, f"AIDA on {device}, {model.assimilation_steps} updates; model_load "
+              f"{time.perf_counter() - begin:.1f}s")
+    signatures = list(model.input_coords())
+    sources = list(model.default_sources())
+    slots = list(aida.SLOTS)
+    if len(signatures) != 2 + len(slots) or len(sources) != len(signatures):
+        raise ValueError(f"AIDA declares {len(signatures)} inputs and {len(sources)} sources; "
+                         f"woof maps 2 fields and {len(slots)} observation slots")
+    init = np.array([np.datetime64(request["init"])], dtype="datetime64[ns]")
+    lead = np.asarray(signatures[0].coords["lead_time"].values).astype("timedelta64[ns]")
+    if int(lead[-1] / np.timedelta64(1, "h")) != int(obs["background_lead_hours"]):
+        raise ValueError(f"AIDA's background lead is {lead}, the request's {obs['background_lead_hours']} h")
+    begin = time.perf_counter()
+    background, sst = (fetch_data(source, init, np.asarray(signature.coords["variable"].values), lead_time=lead,
+                                  target_grid=infer_grid(signature))
+                       for source, signature in zip(sources[:2], signatures[:2]))
+    stage("background", begin, "network")
+    valid = str((init[0] + lead[-1]).astype("datetime64[s]"))
+    _progress(clock, f"background (IFS ENS member, OISST) valid {valid} in {time.perf_counter() - begin:.1f}s")
+    request_time = init
+    wis2 = obs.get("wis2")
+    keep = aida.archive_slots(wis2["mode"] if wis2 else "nnja")
+    pairs = [(slot, source, signature) for slot, source, signature in zip(slots, sources[2:], signatures[2:])
+             if source is not None and slot in keep]
+    begin = time.perf_counter()
+    archive = {}
+    if pairs:
+        fetched = fetch_dataframes([(source, signature) for _, source, signature in pairs], request_time)
+        archive = {slot: frame for (slot, _, _), frame in zip(pairs, fetched)}
+    if wis2 is None:
+        frames = [archive.get(slot) for slot in slots]
+        by_source = None
+    else:
+        merge = _load_obs_module("e2s_obs_merge")
+        streams = merge.read_frames(wis2["directory"], wis2["frames"], wis2.get("channels"))
+        frames, by_source = aida.combine(wis2["mode"], archive, aida.adapt(streams), request_time)
+    stage("observations", begin, f"{workers} CPU threads / network")
+    counts = {slot: (0 if frame is None else int(len(frame))) for slot, frame in zip(slots, frames)}
+    _progress(clock, f"observations in {time.perf_counter() - begin:.1f}s: {counts}")
+    if not any(counts.values()):
+        raise ValueError(f"no observations in the window around {request['init']}; "
+                         "an analysis from no observations is refused")
+    _synchronize(torch, device)
+    begin = time.perf_counter()
+    analysis = model(background, sst, *frames)
+    _synchronize(torch, device)
+    inference = time.perf_counter() - begin
+    stage("analysis", begin, "GPU")
+    _progress(clock, f"analysis in {inference:.1f}s")
+    analysis = _analysis_frame(analysis)
+    area = request.get("area")
+    if area:
+        south, west, north, east = (float(value) for value in area)
+        lat, lon = _labels(analysis, "lat"), _labels(analysis, "lon")
+        analysis = analysis.isel(lat=np.flatnonzero((lat >= south) & (lat <= north)))
+        analysis = analysis.isel(lon=np.flatnonzero((lon >= west) & (lon <= east)))
+    begin = time.perf_counter()
+    io = ParallelFrames(request["output"], request["members"], int(request["seed"]), workers,
+                        None, request.get("output_attributes"))
+    io.add_array(analysis)
+    io.write(analysis)
+    files = io.close()
+    stage("staging_tail", begin, f"{workers} processes")
+    inventory = dict(counts=counts, window_hours=obs["window_hours"], satellite=True, archive=obs.get("archive"),
+                     assimilation_steps=int(model.assimilation_steps), gap_matrix=aida.GAP_MATRIX,
+                     wis2_not_taken=list(aida.NOT_TAKEN),
+                     background=dict(source=type(sources[0]).__name__, sst=type(sources[1]).__name__,
+                                     kwargs=obs.get("background", {}).get("kwargs"),
+                                     lead_hours=int(obs["background_lead_hours"]), valid=valid))
+    if by_source is not None:
+        inventory.update(source=wis2["mode"], by_source=by_source, wis2=wis2.get("receipt"))
+    return dict(files=files, observations=inventory, inference_seconds=round(inference, 3), device=device,
+                kernels=None)
 
 
 def _observations_with_wis2(wis2, streams, sources, schemas, init, fetch_dataframes):

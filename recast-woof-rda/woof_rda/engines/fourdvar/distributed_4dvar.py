@@ -76,6 +76,16 @@ from .analysis_writer import WholeMeshWriter, write_analysis, write_corrected_bo
 from woof_rda.device import is_metal, metal_used_mib, refuse_on_metal
 
 # Multi-card only: refused by name on Metal (woof_rda.device), which has one GPU and no CUDA IPC.
+#: Card budget of each rank when ``max_vram_gib`` is None (fork, as upstream 1.2.7 did for global_4dvar). Below the
+#: tape arena's 64 GiB threshold: a run over halos tapes whole, and at 64 or more the arena leaves no room for the
+#: step scratch, so the old 88 ran out of card memory at the first adjoint on 96 GB cards.
+DEFAULT_MAX_VRAM_GIB = 60.0
+
+
+def resolve_max_vram_gib(max_vram_gib: Optional[float]) -> float:
+    return float(max_vram_gib) if max_vram_gib is not None else DEFAULT_MAX_VRAM_GIB
+
+
 _SHM_COMM_WHAT = "the /dev/shm pinned-DMA halo communicator ShmComm (distributed 4dvar, global 15 km 8-card driver)"
 _SHM_COMM_WHY = "it needs one CUDA card per rank, cudaHostRegister and CUDA stream memory operations"
 
@@ -4597,7 +4607,7 @@ def _phase_da_worker_main(
             smooth_switches=bool(m_cfg["smooth_switches"]),
             smooth_tempo_q_scale=float(m_cfg["smooth_tempo_q_scale"]),
             t0_utc_epoch=t_beg_ep,
-            max_vram_gib=float(max_vram_gib) if max_vram_gib is not None else 88.0,
+            max_vram_gib=resolve_max_vram_gib(max_vram_gib),
             bdy_target_ncs=bdy_targets,
             config_apply_lbcs=apply_lbcs,
             mesh_topology=mesh_topology,
