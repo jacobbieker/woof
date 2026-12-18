@@ -52,6 +52,7 @@ from ..ocean_coupled import (
     assert_books_close,
     cell_ocean_fraction,
     coastline_terms,
+    copy_between_cards,
     coverage_refusal,
     open_ocean_sea_mask,
     options as coupled_options,
@@ -525,19 +526,14 @@ class MpasCoupledOcean:
 
         if self.ocean_device == self.atm_device or not hasattr(v, "shape"):
             return v
-        host = cp.asnumpy(v)
-        with cp.cuda.Device(self.ocean_device):
-            return cp.asarray(host)
+        return copy_between_cards(cp, v, self.atm_device, self.ocean_device)
 
     def _from_ocean_card(self, v):
         import cupy as cp
 
         if self.ocean_device == self.atm_device:
             return v
-        with cp.cuda.Device(self.ocean_device):
-            host = cp.asnumpy(v)
-        with cp.cuda.Device(self.atm_device):
-            return cp.asarray(host)
+        return copy_between_cards(cp, v, self.ocean_device, self.atm_device)
 
     def _pull_ocean_state(self) -> None:
         import cupy as cp

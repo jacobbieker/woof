@@ -325,6 +325,7 @@ test refuses any drift between the two.
 | `earth2-fuxi-s2s` | -- |
 | `earth2-stormcast-conus` | -- |
 | `earth2-healda-v2` | `earth2-healda`, `earth2-healdav2` |
+| `earth2-aida` | `earth2-weathermesh-5c-aida`, `earth2-windborne-aida` |
 | `earth2-atlas-crps` | -- |
 | `earth2-derived-ws10m` | `earth2-derived-ws` |
 | `earth2-windgust` | `earth2-windgust-afno` |

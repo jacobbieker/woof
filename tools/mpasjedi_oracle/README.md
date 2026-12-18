@@ -51,6 +51,11 @@ CRTMv3 v3.1.4 is acceptable (R10). No source is vendored or patched in this repo
   preloaded, which writes every state MPAS's forecast makes (`State::toFieldSet`, binary64, read only) to
   `traj<run>.<time>.f64`. The script checks that both runs give the same test channel. Default OUT is
   `ROOT/dumps/h6` (58 files in the manifest).
+- `dump_h5c.sh DATA [ROOT]` (H5c, the J-hex lane): runs `h5c/jhex.yaml`, MPAS-JEDI 3D-Var (MPASstatic B,
+  Radiosonde/Aircraft VertInterp and SfcCorrected, 2 x 10 DRPCG) on a hex forecast's JEDI background on x1.40962,
+  so MPAS-JEDI reads what `woof hex forecast --jedi-background` writes. DATA holds the hex inputs (init0.nc,
+  mpasout.f001.nc, obs/ from `woof hex var-osse obs`); the run writes DATA/out. `tests/test_hex_var_h5c_jhex.py`
+  compares hex var on the same inputs (`WOOF_MPASJEDI_H5C_DATA=DATA`).
 
 ## Reproducibility
 Two `dump.sh` runs (1 MPI task, `OMP_NUM_THREADS=1`) give identical manifests (61 files, 9 tests). Raw netCDF
