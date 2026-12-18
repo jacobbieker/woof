@@ -871,8 +871,9 @@ relative difference 3.3e-13, a composite of several calls), the hex
 stochastic-physics `exp` over 4M points 32 to 3.2 ms (9e-15), MICM
 `cos_sza` over 40,962 cells 13.8 to 7.2 ms (3e-10 relative, at values near
 the terminator where cos(sza) is near zero). Exact mode
-(`--physics-mode exact` / config `physics_mode = "exact"`, which sets
-`WOOF_PHYSICS_EXACT=1` for the process) and strict numerics
+(`--physics-mode exact`, or a WRF config that resolves to exact; either
+sets `WOOF_PHYSICS_EXACT=1` for the process, and a later correct-mode run in
+the same process clears it) and strict numerics
 (`GPUWM_NUMERICS=strict`, `WOOF_HEX_NUMERICS=strict`) keep NumPy's host
 words, as does `WOOF_METAL_F64_HOST=1`.
 `WOOF_METAL_GPU_TIMES` times each kernel. Its per-launch command
