@@ -585,10 +585,60 @@ def prepare_member(case_path: Path, folder: Path, name: str, lat: float, lon: fl
             init_receipt.write_text(json.dumps(record, indent=2) + "\n")
             _stamp(folder, name, f"init {seconds:.0f}s ({_cores(env)})")
         write_member_sources(init, stage, folder / f"{name}.grid.nc")
+        if case.get("mpas_ocean"):
+            prepare_member_ocean(case, folder, name, env=env, log=log)
         member = register_member(case, name, float(lat), float(lon), folder)
         _stamp(folder, name, "rows-done")
     log(json.dumps(member))
     return member
+
+
+#: a case's ``mpas_ocean`` block (plan M2): ``reference_grid`` (required: the moving region's geometry master,
+#: woof.hex.mpas_ocean.moving.ReferenceDepths), then the coupled ocean init builder's own options
+MPAS_OCEAN_KEYS = ("reference_grid", "cache", "bathymetry", "analysis", "vertical_grid", "ssh", "velocity")
+
+
+def member_ocean_argv(case: dict[str, Any], folder: Path, name: str) -> list[str]:
+    """The coupled ocean init builder's command for one member (``python -m woof.hex.mpas_ocean.global_init_v842``):
+    the member's mesh culled to its water, every cell's depth from the case's reference grid (one geometry
+    master for the whole family, ``min_pbc_fraction`` 0: woof.hex.mpas_ocean.moving.moving_master)."""
+    block = case["mpas_ocean"]
+    if not isinstance(block, dict):
+        raise MovingCaseError("mpas_ocean must be an object naming at least reference_grid")
+    unknown = sorted(set(block) - set(MPAS_OCEAN_KEYS))
+    if unknown:
+        raise MovingCaseError(f"mpas_ocean: unknown keys {unknown}; known: {list(MPAS_OCEAN_KEYS)}")
+    if not block.get("reference_grid"):
+        raise MovingCaseError("mpas_ocean.reference_grid is required: a moving family's members take their ocean "
+                              "depths from one reference tiling (plan M1c)")
+    argv = [sys.executable, "-m", "woof.hex.mpas_ocean.global_init_v842", "--atm-grid", str(folder / f"{name}.grid.nc"),
+            "--atm-init", str(folder / f"{name}.init.nc"), "--out-dir", str(folder), "--name", name,
+            "--moving-reference", str(_case_path(case, block["reference_grid"]))]
+    for key in ("cache", "bathymetry", "analysis"):
+        if block.get(key):
+            argv += [f"--{key}", str(_case_path(case, block[key]))]
+    for key in ("vertical_grid", "ssh", "velocity"):
+        if block.get(key):
+            argv += [f"--{key.replace('_', '-')}", str(block[key])]
+    return argv
+
+
+def prepare_member_ocean(case: dict[str, Any], folder: Path, name: str, *, env=None, log=print) -> Path:
+    """The member's coupled ocean init (``NAME.ocean.init.nc``), rebuilt when the member's init is newer."""
+    init, ocean = folder / f"{name}.init.nc", folder / f"{name}.ocean.init.nc"
+    receipt = folder / f"{name}-ocean.json"
+    if ocean.is_file() and receipt.is_file() and json.loads(receipt.read_text()).get("init_sha256") == _sha256(init):
+        return ocean
+    argv = member_ocean_argv(case, folder, name)
+    ocean.unlink(missing_ok=True)
+    seconds = _run_logged(argv, folder / "logs" / f"{name}-ocean.log", env=env)
+    if not ocean.is_file():
+        raise MovingCaseError(f"the ocean init builder wrote no {ocean} (see logs/{name}-ocean.log)")
+    receipt.write_text(json.dumps(dict(argv=[str(a) for a in argv], seconds=round(seconds, 1),
+                                       init_sha256=_sha256(init), ocean_sha256=_sha256(ocean)), indent=2) + "\n")
+    _stamp(folder, name, f"ocean {seconds:.0f}s")
+    log(f"prepare: {name} coupled ocean init {ocean.name} ({seconds:.0f}s)")
+    return ocean
 
 
 def write_member_sources(init: Path, stage: dict[str, Any], grid: Path) -> Path:

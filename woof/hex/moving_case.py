@@ -256,6 +256,9 @@ def register_member(case: dict[str, Any], name: str, lat: float, lon: float, fol
               "grid": str(folder / f"{name}.grid.nc"), "static": str(folder / f"{name}.static.nc"),
               "init": str(folder / f"{name}.init.nc"), "mesh_rows": str(rows_path),
               "dt_seconds": float(case["dt_seconds"]), "n_cells": int(row.n_cells)}
+    if case.get("mpas_ocean"):
+        # the member's own coupled ocean (plan M2), passed to its segments as --mpas-ocean-init
+        member["ocean_init"] = str(folder / f"{name}.ocean.init.nc")
     (folder / f"{name}-case.json").write_text(json.dumps(member, indent=2) + "\n")
     family_path = folder / "family.json"
     with _locked(folder / ".family.lock"):
