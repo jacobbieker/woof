@@ -1586,8 +1586,16 @@ def _load_wis2_upper_air(
         w_raob=float(o_cfg.get("w_raob", 1.0)), w_acars=float(o_cfg.get("w_acars", 1.0)),
         qc=rda_locator.qc_limits(o_cfg),
         raob_path=_source_path(aux_obs_root, "raob", o_cfg),
-        acars_path=_source_path(aux_obs_root, "acars", o_cfg),
+        acars_path=_source_path(aux_obs_root, "acars", o_cfg) if rda_sources.sources(o_cfg) else _fork_acars_file(aux_obs_root),
     )
+
+
+def _fork_acars_file(aux_obs_root: Any) -> Path:
+    """Without ``observations.sources``: the first aircraft file the fork's builders wrote (``acars_wis2_*`` or
+    ``acars_prepbufr_*``), else a path that is no file. Other ``acars_*.npz`` (``woof rda sharp-acars``) belong to
+    upstream's aircraft-profile term, so the fork's term never reads them as well."""
+    hits = [p for p in sorted(Path(aux_obs_root).glob("acars_*.npz")) if p.name.startswith(_FORK_ACARS_PREFIXES)]
+    return hits[0] if hits else Path(aux_obs_root) / "acars_no_fork_builder_file.npz"
 
 
 def _source_path(aux_obs_root: Any, stem: str, o_cfg: Mapping[str, Any]) -> Optional[Path]:

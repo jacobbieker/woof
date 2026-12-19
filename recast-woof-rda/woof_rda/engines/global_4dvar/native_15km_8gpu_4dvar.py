@@ -2599,6 +2599,8 @@ def main() -> int:
             _worker_main(0, gpu_ids[0], None, str(part_info_path), obs_rank_paths[0], cfg, str(work_dir))
         finally:
             vram_info = mon.stop()
+            if args.tape_spill_dir is not None:   # the rank's tape files: this run's scratch (as the ranks' below)
+                shutil.rmtree(Path(args.tape_spill_dir) / "rank0", ignore_errors=True)
         vram_info.update(_single_rank_peak_memory())
         return _finish_global_4dvar(
             args, init_nc, grid_nc, out_dir, part_info, work_dir, gpu_ids, window_minutes, obs_win_minutes,
