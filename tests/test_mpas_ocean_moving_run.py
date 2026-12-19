@@ -196,6 +196,9 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, velocity_re
         assert bt_hp_m < 0.01 * ke0, report[-1]
         assert bt_hp_m < 2.0 * bt_hp_c + 1e-6 * ke0, report[-1]
         assert kept >= 0.95, report[-1]
+        # no move makes kinetic energy: the whole KE after a move never exceeds the whole KE before it (a
+        # resolved-KE ratio above 1 is the grid-scale mode the psi/chi remap carries, not new energy)
+        assert report[-1]["ke_kept_of_full"] <= 1.0, report[-1]
         if velocity_remap == "psichi":
             # the psi/chi remap carries the grid-scale mode too: judged on the whole KE (0.870-0.969 on pb
             # CUDA, 2026-12-19; the cell remap keeps 0.798-0.941 of it)

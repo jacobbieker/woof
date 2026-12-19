@@ -2474,6 +2474,10 @@ friends). So far:
     (was 0.963-0.973). The fast ssh variance and barotropic KE after a move
     stay below the no-move control's. The new gate for psi/chi is >= 0.85
     of the whole KE per move, on top of the existing >= 0.95 resolved.
+    Both remaps also have an upper bound: no move may raise the whole KE
+    (ratio <= 1). The resolved ratio above 1 is the grid-scale mode that
+    psi/chi carries, not new energy: the whole KE always falls at a move,
+    and grid-scale noise shrinks (KE x0.64 per move on the stitched family).
   - G-M2 still passes. A lake over relief stays at max |u| 2.6e-11 m/s,
     and a stratified flat ocean at 3.7e-12. A stratified ocean over relief
     reaches at most 0.61x the no-move control's max |u| and 0.52x its KE.
