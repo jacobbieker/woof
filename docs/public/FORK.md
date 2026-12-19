@@ -3667,7 +3667,9 @@ Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
 4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15
 and increments to 7e-14; the production hybrid is WOOF-RDA's static B plus
-`RdaEnsembleB`.
+`RdaEnsembleB`. `woof hex var` refuses a `kind: rda` covariance (alone or as
+`rda hybrid`'s static part) unless `stddev` covers every analysed variable;
+it no longer takes 1.0 for the missing ones.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into
