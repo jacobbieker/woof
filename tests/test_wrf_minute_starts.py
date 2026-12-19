@@ -277,3 +277,76 @@ def test_initial_evidence_accepts_only_a_retiming_that_starts_at_the_analysis():
                                    "weight_on_later": 0.5}}
     with pytest.raises(ValueError, match="boundary retiming must start"):
         validate_initial_evidence("/nonexistent", receipt, valid_time=_START.isoformat())
+
+
+# -- woof go plans the WRF minute config ---------------------------------------
+
+def _wrf_minute_config(tmp_path):
+    """`woof domain`'s GFS 0.25 (gfs-pressure, 3-hourly) config from the 06Z cycle,
+    started at 07:40 from the AIDA analysis: the boundary window 06..12Z covers 07:40..10:40."""
+    import re
+    from woof.cli import main
+
+    config = tmp_path / "wrf minute.toml"
+    assert main(["domain", "--point=39,-98", "--card", "16gb", "--ladder", "12",
+                 "--source", "gfs-pressure", "--cycle", "2026-11-05T06",
+                 "--hours", "6", "--out", str(config)]) == 0
+    text = config.read_text(encoding="utf-8")
+    text = text.replace("start_time = 2026-11-05T06:00:00", "start_time = 2026-11-05T07:40:00", 1)
+    text = re.sub(r"(?m)^run_seconds = .*$", "run_seconds = 10800.0", text, count=1)
+    text = text.replace('[fetch]\n', '[fetch]\ninitial_source = "earth2-aida"\n', 1)
+    assert "07:40:00" in text and 'initial_source = "earth2-aida"' in text
+    config.write_text(text, encoding="utf-8")
+    return config
+
+
+def test_woof_go_dry_run_plans_a_wrf_minute_start(tmp_path, capsys):
+    from _staged_geog import staged_geog_tree
+    from woof.cli import main
+
+    config = _wrf_minute_config(tmp_path)
+    geog = staged_geog_tree(tmp_path / "geog" / "WPS_GEOG")
+    capsys.readouterr()
+    rc = main(["go", str(config), "--dry-run", "--geog-root", str(geog),
+               "--outdir", str(tmp_path / "out")])
+    captured = capsys.readouterr()
+    assert rc == 0, captured.out + captured.err
+    assert "starts at a minute" not in captured.err
+    assert "forecast_start_hour starts at" not in captured.err
+
+
+def test_run_plan_resolves_the_wrf_minute_config_and_its_analysis_request(tmp_path):
+    import tomllib
+    from woof import runplan
+    from woof.go_cli import checked_config_fetch_cycle
+
+    config = _wrf_minute_config(tmp_path)
+    raw = tomllib.loads(config.read_text(encoding="utf-8"))
+    assert checked_config_fetch_cycle(raw["fetch"], start_time=raw["experiment"]["start_time"]) \
+        == datetime(2026, 11, 5, 6)
+    assert initial_fetch_request(raw["fetch"], start_time=raw["experiment"]["start_time"])["cycle"] \
+        == "2026-11-05T07:40"
+    plan = runplan.build_plan({"schema": runplan.PLAN_SCHEMA, "name": "minute",
+        "route": "prepared", "config": {"path": str(config)},
+        "output_root": str(tmp_path / "run")},
+        source="test", base_dir=tmp_path, sha256="0" * 64)
+    # Resolution reads the config through checked_config_fetch_cycle (runplan.resolve_plan).
+    _resolution, exp, _data = runplan.resolve_plan(plan, require_inputs=False)
+    assert exp.start_time == _START
+
+
+def test_woof_go_dry_run_still_refuses_a_start_off_the_minute(tmp_path, capsys):
+    """Negative control: the same config at 07:40:30 is refused at planning."""
+    from _staged_geog import staged_geog_tree
+    from woof.cli import main
+
+    config = _wrf_minute_config(tmp_path)
+    config.write_text(config.read_text(encoding="utf-8").replace(
+        "2026-11-05T07:40:00", "2026-11-05T07:40:30"), encoding="utf-8")
+    geog = staged_geog_tree(tmp_path / "geog" / "WPS_GEOG")
+    capsys.readouterr()
+    rc = main(["go", str(config), "--dry-run", "--geog-root", str(geog),
+               "--outdir", str(tmp_path / "out")])
+    captured = capsys.readouterr()
+    assert rc == 2, captured.out + captured.err
+    assert "forecast_start_hour starts at" in captured.err
