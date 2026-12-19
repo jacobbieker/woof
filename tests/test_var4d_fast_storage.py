@@ -63,6 +63,19 @@ def test_fast_state_in_strict_storage(monkeypatch):
     np.testing.assert_array_equal(cp.asnumpy(out["p"]), cp.asnumpy(s.p).astype(np.float64))   # full pressure kept
 
 
+def test_fast_state_in_strict_storage_binary32(monkeypatch):
+    import cupy as cp
+
+    monkeypatch.setattr(wrf_exact, "ENABLED", False)
+    s = _state(np.random.default_rng(1))
+    out = {"thp": s.thp.copy(), "thb": cp.broadcast_to(s.thb[:, None, None], s.thp.shape).copy(), "p_pert": s.p.copy()}
+    M.strict_storage(out, s, np.float32)
+    thb = cp.asnumpy(s.thb)[:, None, None]
+    assert out["thp"].dtype == np.float32
+    np.testing.assert_array_equal(cp.asnumpy(out["thp"]), (thb + cp.asnumpy(s.thp)) - np.float32(300.0))
+    np.testing.assert_array_equal(cp.asnumpy(out["p_pert"]), cp.asnumpy(s.p) - cp.asnumpy(s.pb)[:, None, None])
+
+
 def test_exact_state_untouched(monkeypatch):
     import cupy as cp
 

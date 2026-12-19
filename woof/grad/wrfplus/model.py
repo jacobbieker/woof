@@ -1086,6 +1086,10 @@ def run_state(state, cfg, dtype=np.float64, *, physics: str | None = None) -> di
         elif n == "p_pert":
             a = state.p_perturbation
             if a is None:   # default storage keeps no p' (strict_storage below)
+                from woof import wrf_exact
+                if wrf_exact.ENABLED:
+                    raise ValueError("run_state: a strict state with no p_perturbation "
+                                     "(GPUWM_WRF_EXACT=1 with WOOF_WRF_EXACT_DIAGNOSTICS=0)")
                 a = state.p
         else:
             a = getattr(state, n)
@@ -1120,7 +1124,9 @@ def run_state(state, cfg, dtype=np.float64, *, physics: str | None = None) -> di
     if _mixes(cfg):
         out.update(_mix_state(state, cfg, dtype))
     if _diff2(cfg):
-        # the base theta (calculate_N2, the theta row's full_theta), 3-D
+        # the base theta (calculate_N2, the theta row's full_theta), 3-D.  This replaces
+        # strict_storage's thb = 300: correct only because diff_opt 2 is refused outside
+        # exact mode (above), where strict_storage changes nothing
         thb = cp.asarray(state.thb)
         if thb.ndim == 1:
             thb = cp.broadcast_to(thb[:, None, None], (nz, ny, nx))
