@@ -784,12 +784,13 @@ def store_label(spool_dir) -> str:
     return f"live:{Path(spool_dir).resolve().name}"  # the name only: receipts carry no local paths
 
 
-def e2s(spool_dir, init, out_dir, *, streams=None, window_hours=None, box=None, decoder=None) -> dict:
+def e2s(spool_dir, init, out_dir, *, streams=None, window_hours=None, box=None, decoder=None, amv_direct=()) -> dict:
     """:func:`woof.obs.wis2_e2s.build` over the spooled objects of the window around ``init``.
 
     The objects that arrived from the window's start (less the archive's look-back)
     to its end go through the archive targets into ``<spool>/e2s-store``; the frames are
-    built from it. The receipt names the live spool and its coverage.
+    built from it. The receipt names the live spool and its coverage. ``amv_direct``
+    is :func:`woof.obs.wis2_e2s.build`'s (the GOES / Himawari AMVs WIS2 lacks).
     """
     import numpy as np
 
@@ -812,7 +813,7 @@ def e2s(spool_dir, init, out_dir, *, streams=None, window_hours=None, box=None, 
     ingest = decoder.ingest(spool.objects(fed_from, fed_to), fed_from, fed_to, partition)
     root, snapshot = decoder.open()
     receipt = wis2_e2s.build(init, out_dir, streams=streams, window_hours=window_hours, root=root,
-                             snapshot=snapshot, box=box)
+                             snapshot=snapshot, box=box, amv_direct=amv_direct)
     first, latest = spool.coverage()
     sessions = _read_receipt(spool_dir).get("sessions", [])
     uncovered = uncovered_seconds(sessions, start, end)

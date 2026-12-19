@@ -4142,7 +4142,10 @@ same report. The keys are:
 - soundings: station and cycle;
 - other reports: position, minute and pressure;
 - occultations: satellite, transmitter and minute;
-- AMVs: satellite, ten minutes, position and pressure.
+- AMVs: satellite, NCEP subset and hour. A WIS2 or direct wind is dropped
+  when NNJA holds any wind of that satellite and subset in that hour, so
+  two producers' winds from one image (JMA and NESDIS Himawari, EUMETSAT
+  and NESDIS Metop) are not both assimilated.
 
 `woof/obs/e2s_obs_merge.py` does this inside the Earth2Studio runtime,
 which loads it by path. `land_reports(..., extras=True)` also carries snow
@@ -4180,10 +4183,69 @@ snapshot `R24W7D2KCQAGK7V1QC3G`:
 Gaps:
 
 - WIS2 has no GOES or Himawari AMVs that pass the reader's quality index.
+  `--earth2-amv` adds them from NOAA's archives (below).
 - GK-2A AMI (satellite 811) AMVs have no NCEP subset that HealDA types,
   so they are dropped and counted.
 - Only Metop scatterometers are passed (HealDA treats ASCAT as the only
   scatterometer).
+
+#### GOES and Himawari AMVs from the producers' archives (opt-in)
+
+`--earth2-amv goes,himawari` (with a WIS2 `--earth2-obs` mode) or
+`woof obs wis2 e2s --amv-direct goes,himawari` adds the satellite winds
+WIS2 lacks to `satwnd` (`woof/obs/e2s_amv_direct.py`). Both are read in
+place, with nothing mirrored.
+
+- `goes`: GOES-R ABI derived motion winds, full disk, hourly. The reader
+  takes them from the `dmw_f_*` and `dmwv_f_c08` groups of
+  `bkr/geo/goes18_l2_points.icechunk` and `goes19_l2_points.icechunk`
+  (approved 2026-12-18, like GLM). `goes-nodd` reads the same NetCDF files
+  from NOAA's `noaa-goes1x` buckets instead.
+- `himawari`: Himawari-9 AHI NESDIS winds (NDMW) from `noaa-himawari9`,
+  one 10-minute slot an hour. A wind is kept at quality index (no
+  forecast) of at least 80 and flag 0.
+- Licences: both are NOAA Open Data Dissemination. NOAA (and JMA for
+  Himawari) ask for attribution, no implied endorsement, and that modified
+  data is not presented as the original. The receipt records the licences.
+- GK-2A has no open AMV source. KMA's needs an NMSC key, and HealDA has no
+  type rule for it.
+- Each wind gets the NCEP dump subset and computation method NNJA files the
+  same product under, so HealDA types it the same way.
+- WIS2 keeps a satellite's subset-hour it already holds; the direct winds
+  fill the rest.
+
+Against NNJA `satwnd` at 2026-11-05T00 (window -45 to +3 h):
+
+- GOES-18/19: the direct winds are NNJA's, one for one. Counts match per
+  subset and hour (16.06 M rows). Positions agree within 2 m, speed to
+  0.03 m/s and pressure to 0.03 hPa. The one exception is clear-sky water
+  vapour (NC005031), which has 6% more winds from the DMWV product.
+- Himawari-9: NNJA's JMA winds cover 23 of the 48 hours; NESDIS NDMW covers
+  all 48 (3.19 M winds kept). They are different retrievals. Pairs within
+  25 km differ by about 1 m/s and 50 hPa (robust sd).
+- In `nnja+wis2`, NNJA already holds 91.6% of the direct winds by
+  satellite, subset and hour, so they are dropped there. The rest are
+  Himawari hours NNJA lacks.
+
+HealDA v2 on pb, same cycle. For this run, WIS2 gives GPS-RO and AMVs;
+PrepBUFR and radiances come from NNJA in every analysis, so only the
+winds differ. "Before" leaves out the direct winds and uses the old AMV
+key. O-A mean / RMSE (m/s or K), at most 3 h from the cycle:
+
+| obs set | `nnja` | `wis2` before | `wis2` direct | `nnja+wis2` before | `nnja+wis2` direct |
+|---|---|---|---|---|---|
+| NNJA sonde u, n 69 417 | -0.09 / 2.63 | -0.09 / 2.64 | -0.09 / 2.63 | -0.10 / 2.63 | -0.10 / 2.63 |
+| NNJA sonde T, n 12 939 | -0.32 / 1.74 | -0.31 / 1.74 | -0.31 / 1.73 | -0.31 / 1.74 | -0.31 / 1.74 |
+| NNJA GOES AMV u, n 2.52 M | +0.03 / 2.22 | +0.07 / 2.45 | +0.04 / 2.22 | +0.03 / 2.22 | +0.03 / 2.22 |
+| NNJA Himawari AMV u, n 128 k | -0.17 / 2.09 | -0.47 / 2.72 | -0.25 / 2.23 | -0.18 / 2.10 | -0.17 / 2.09 |
+| NESDIS Himawari AMV u, n 601 k | -0.09 / 2.30 | -0.20 / 2.53 | -0.05 / 2.19 | -0.10 / 2.30 | -0.07 / 2.23 |
+
+With the direct winds, the `wis2` analysis fits GOES winds as closely as
+the NNJA analysis does (2.22 m/s, against 2.45 m/s without them), and
+closes most of its Himawari gap. Sondes move by 0.01 m/s or less. In
+`nnja+wis2` the new key changes little beyond adding the Himawari hours
+NNJA lacks. On pb this cycle's WIS2 PrepBUFR build ran out of 16 GB (a
+reader regression, queued separately), so it was not rebuilt here.
 
 #### WIS2 radiances
 
