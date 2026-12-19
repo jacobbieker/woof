@@ -572,3 +572,117 @@ def test_reference_depths_make_two_members_rest_at_the_same_volume():
         cols = mv.member_columns(master, geom, cells=_cells(arrays))
         vols.append(math.fsum(cols.area * cols.resting.sum(axis=1)))
     assert abs(vols[1] / vols[0] - 1.0) < 1e-12, vols
+
+
+# ---------------------------------------------------------------- the psi/chi velocity remap (M2)
+
+
+def _eddy_edges(arrays, centre=(1.0, 0.3, 0.2), radius=0.3, nl=2):
+    """A Gaussian streamfunction's velocity ``r x grad psi`` along the edge normals (unit sphere)."""
+    xe = np.stack([np.asarray(arrays[c + "Edge"], np.float64) for c in "xyz"], axis=-1)
+    c = np.asarray(centre, np.float64) / np.linalg.norm(centre)
+    g = -2.0 * (xe - c) / radius ** 2 * np.exp(-np.sum((xe - c) ** 2, 1) / radius ** 2)[:, None]
+    g -= np.sum(g * xe, 1)[:, None] * xe
+    un = np.einsum("ek,ek->e", np.cross(xe, g), mv.edge_normals(arrays, one_based=False))
+    return un[:, None] * np.ones((1, nl))
+
+
+def _cell_remap(src, dst, un, nl=2):
+    """The M1a velocity on ``dst``: the cells' vectors, overlap-weighted, and the edges their mean."""
+    from scipy.sparse import csr_matrix as _csr
+    from woof.hex.moving_remap import ConservativeMap
+    w = _csr(ConservativeMap.build(_cells(src), _cells(dst)).overlap)
+    ns, nt = len(src["latCell"]), len(dst["latCell"])
+    vec = mv.cell_vectors(src, un, np.full(ns, nl), one_based=False)
+    tot = np.asarray(w.sum(axis=1)).ravel()
+    vt = (w @ vec.reshape(ns, -1)).reshape(nt, nl, 3) / tot[:, None, None]
+    return w, mv.edge_velocity(dst, vt, np.full(nt, nl), one_based=False)
+
+
+def _ke(arrays, u):
+    return float(np.sum(0.5 * np.asarray(arrays["dvEdge"]) * np.asarray(arrays["dcEdge"]) * u[:, 0] ** 2))
+
+
+def test_psichi_carries_the_grid_scale_mode_the_cells_cannot():
+    """THE BREAKAGE: edges -> cell vectors -> edges loses the hexagonal C-grid's extra mode (a third of the
+    edges' freedom) at every move; on the same mesh the psi/chi remap gives the edges back."""
+    a = _graded(level=3, zoom=2.0)
+    n = len(a["latCell"])
+    un = np.random.default_rng(21).normal(scale=0.1, size=(len(a["dvEdge"]), 2))
+    w, first = _cell_remap(a, a, un)
+    assert np.max(np.abs(first - un)) > 1e-2
+    out, rep = mv.psichi_velocity(a, un, np.full(n, 2), a, first, np.full(n, 2), w, one_based=False)
+    np.testing.assert_allclose(out, un, atol=1e-6 * np.max(np.abs(un)))
+    assert rep["divergence_residual_rel"] < 1e-6 and rep["circulation_residual_rel"] < 1e-6
+
+
+def test_psichi_keeps_an_eddys_energy_across_a_move():
+    """On a moved (rotated) graded mesh the psi/chi remap keeps far more of an eddy's kinetic energy, and is
+    nearer the eddy sampled on the new mesh, than the cells' vectors (KE 0.89-0.91 against 0.67-0.69 at
+    level 4; level 3 here)."""
+    src = _graded(level=3, zoom=3.0)
+    rng = np.random.default_rng(5)
+    for _ in range(2):
+        dst = _rotated(src, _rotation(rng, 3.0))
+        un, exact = _eddy_edges(src, radius=0.5), _eddy_edges(dst, radius=0.5)
+        w, first = _cell_remap(src, dst, un)
+        ns, nt = len(src["latCell"]), len(dst["latCell"])
+        out, _ = mv.psichi_velocity(src, un, np.full(ns, 2), dst, first, np.full(nt, 2), w, one_based=False)
+        wt = 0.5 * np.asarray(dst["dvEdge"]) * np.asarray(dst["dcEdge"])
+        err = lambda u: math.sqrt(np.sum(wt * (u[:, 0] - exact[:, 0]) ** 2) / np.sum(wt * exact[:, 0] ** 2))  # noqa: E731
+        kept_pc, kept_cell = _ke(dst, out) / _ke(src, un), _ke(dst, first) / _ke(src, un)
+        assert kept_pc > kept_cell + 0.05, (kept_pc, kept_cell)
+        assert err(out) < 0.6 * err(first), (err(out), err(first))
+        # grid-scale noise (an ocean at rest's round-off) must not grow from move to move
+        noise = rng.normal(scale=1e-12, size=un.shape)
+        _, nfirst = _cell_remap(src, dst, noise)
+        nout, _ = mv.psichi_velocity(src, noise, np.full(ns, 2), dst, nfirst, np.full(nt, 2), w, one_based=False)
+        assert _ke(dst, nout) < _ke(src, noise), (_ke(dst, nout), _ke(src, noise))
+
+
+def test_psichi_keeps_rest_at_rest_and_fixed_edges_bit_for_bit():
+    a = _graded(level=3, zoom=2.0)
+    n, ne = len(a["latCell"]), len(a["dvEdge"])
+    rng = np.random.default_rng(22)
+    w, _ = _cell_remap(a, a, np.zeros((ne, 2)))
+    zero, rep = mv.psichi_velocity(a, np.zeros((ne, 2)), np.full(n, 2), a, np.zeros((ne, 2)), np.full(n, 2), w,
+                                   one_based=False)
+    assert np.all(zero == 0.0)
+    un = rng.normal(scale=0.1, size=(ne, 2))
+    guess = un + rng.normal(scale=0.01, size=(ne, 2))
+    held = np.asarray(a["latEdge"]) < np.radians(-20.0)
+    out, _ = mv.psichi_velocity(a, un, np.full(n, 2), a, guess, np.full(n, 2), w, fixed=held, one_based=False)
+    np.testing.assert_array_equal(out[held], guess[held])
+    # a dry level stays dry: no velocity on edges below either cell's bottom
+    mlc = np.where(np.asarray(a["latCell"]) > 0, 1, 2)
+    out, _ = mv.psichi_velocity(a, un, mlc, a, guess, mlc, w, one_based=False)
+    coe = np.asarray(a["cellsOnEdge"])
+    dry = np.minimum(mlc[coe[:, 0]], mlc[coe[:, 1]]) < 2
+    assert np.all(out[dry, 1] == 0.0)
+    # THE BREAKAGE (pb G-M2, 2026-12-18): MPAS keeps a fill value on dry edge levels; read as velocity it
+    # made 1e-2 m/s from an ocean at rest. Below the bottom the source's words must not matter.
+    rest = np.zeros((ne, 2))
+    rest[dry, 1] = -1.0e34
+    still, _ = mv.psichi_velocity(a, rest, mlc, a, np.zeros((ne, 2)), mlc, w, one_based=False)
+    assert np.all(still == 0.0)
+    # ... nor the first guess's: copied edges bring the source's fill value with them
+    still, _ = mv.psichi_velocity(a, rest, mlc, a, rest.copy(), mlc, w, fixed=dry, one_based=False)
+    assert np.all(still == 0.0)
+
+
+def test_move_pools_refuses_an_unknown_velocity_remap():
+    with pytest.raises(mv.MoveRefusal, match="velocity_remap"):
+        mv.move_pools({}, {}, None, velocity_remap="nearest")
+
+
+@pytest.mark.parametrize("zoom", [1.0, 6.0])
+def test_dual_mesh_signs_make_the_curl_divergence_free(zoom):
+    """THE BREAKAGE (pb G-M2, 2026-12-18): vertex signs taken from the cells' midpoint flip where a
+    stitched or strongly graded mesh's cell-to-cell line misses the Voronoi edge; the rotational part then
+    carried divergence and the solve made 1e-2 m/s from an ocean at rest. ``D W^-1 C^T`` must vanish."""
+    from scipy.sparse import diags
+    a = _graded(level=3, zoom=zoom)
+    t = mv.DualMesh.of(a, one_based=False)
+    div, circ = t.operators()
+    assert abs(div @ diags(1.0 / (t.dv * t.dc)) @ circ.T).max() < 1e-12
+    np.testing.assert_allclose(t.triangle_area.sum(), 4 * math.pi, rtol=1e-12)

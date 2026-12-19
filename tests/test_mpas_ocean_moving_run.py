@@ -16,7 +16,8 @@ THE BREAKAGES THESE PREVENT
 4. A move that makes spurious waves or removes the feature (G-M3, a warm-core eddy): the fast ssh
    variance and barotropic kinetic energy in the 6 h after a move (less a quadratic in time over the
    window, on the moved state's own samples) each < 1% of the feature's and < 2x the no-move control's;
-   a move removes no more than 5% of the eddy's kinetic energy.
+   a move removes no more than 5% of the eddy's resolved kinetic energy, and with the psi/chi velocity remap
+   (the default) no more than 15% of its whole kinetic energy, grid-scale mode included.
 5. Volume, heat or salt lost at a move (G-M1 inside the model, 1e-14 relative).
 6. A moving region whose members rest at different volumes (M1c): with exact-overlap depths and
    ``min_pbc_fraction`` 0 a lake over relief has no band offset (< 1 micrometre) and no global shift.
@@ -127,7 +128,8 @@ def test_g_m2_stratified_over_relief_adds_nothing_to_the_models_own_spurious_flo
     assert grow_m <= 1.1 * grow_c, (grow_m, grow_c)
 
 
-def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, record_property):
+@pytest.mark.parametrize("velocity_remap", ["psichi", "cell"])
+def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, velocity_remap, record_property):
     """A 2 K warm anomaly (300 km, 600 m deep) adjusts into an eddy over a day; then three moves of up
     to 1 degree, 12 h apart, each judged over the 6 h after it against the same run without moves.  The
     eddy's kinetic energy is its resolved part (:func:`woof.verify.mpas_ocean_moving.resolved`): the
@@ -146,7 +148,8 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, record_prop
         ke = om.kinetic_energy_parts(snap, om.region_edges(snap, eddy, 600.0))
         series.append((snap["seconds"], om.probe_ssh(snap, points), ke["total"], ke["barotropic"]))
 
-    control, run = om.MovingOcean(cfg, inits, member=0), om.MovingOcean(cfg, inits, member=0)
+    control = om.MovingOcean(cfg, inits, member=0)
+    run = om.MovingOcean(cfg, inits, member=0, velocity_remap=velocity_remap)
     s_c, s_m, pre, post = [], [], [], []
     control.advance(spin, every=1, observe=lambda r: observe(r, s_c))
     run.advance(spin, every=1, observe=lambda r: observe(r, s_m))
@@ -154,10 +157,10 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, record_prop
         snap = om.snapshot(run)
         region = om.region_edges(snap, eddy, 600.0)
         pre.append((snap["seconds"], om.kinetic_energy_parts(om.resolved(run, snap), region)["total"],
-                    float(np.var(om.probe_ssh(snap, points)))))
+                    float(np.var(om.probe_ssh(snap, points))), om.kinetic_energy_parts(snap, region)["total"]))
         _check_g_m1(run.move_to(k))
         moved = om.snapshot(run)
-        # the moved edges are made from the cells' vectors already (resolving them again would smooth twice)
+        # the moved edges as the move made them (resolving them again would smooth twice)
         post.append(om.kinetic_energy_parts(moved, om.region_edges(moved, eddy, 600.0))["total"])
         s_m[-1] = None  # the sample at the move's time is the moved state's
         observe(run, s_m)
@@ -174,7 +177,7 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, record_prop
     t_m, ssh_m, _, bt_m = arrays(s_m)
     np.testing.assert_array_equal(t_c, t_m)
     report = []
-    for (t0, ke0, var0), ke1 in zip(pre, post):
+    for (t0, ke0, var0, ke0_full), ke1 in zip(pre, post):
         # the 6 h after the move on the moved state's own samples, less a quadratic in time: the
         # variability faster than about 3 h (a probe point that falls in another cell makes no step)
         w = (t_m >= t0) & (t_m <= t0 + 6 * 3600.0)
@@ -186,12 +189,20 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, record_prop
         bt_hp_m = float(np.max(np.abs(r["bt"][1])))
         kept = float(ke1 / ke0)
         report.append({"t": t0, "feature_ssh_var": var0, "ssh_hp_var": [ssh_hp_c, ssh_hp_m], "feature_ke": ke0,
-                       "bt_ke_hp": [bt_hp_c, bt_hp_m], "ke_kept": kept})
+                       "bt_ke_hp": [bt_hp_c, bt_hp_m], "ke_kept": kept, "ke_kept_of_full": float(ke1 / ke0_full),
+                       "velocity_remap": velocity_remap})
         assert ssh_hp_m < 0.01 * var0, report[-1]
         assert ssh_hp_m < 2.0 * ssh_hp_c + 1e-6 * var0, report[-1]
         assert bt_hp_m < 0.01 * ke0, report[-1]
         assert bt_hp_m < 2.0 * bt_hp_c + 1e-6 * ke0, report[-1]
         assert kept >= 0.95, report[-1]
+        # no move makes kinetic energy: the whole KE after a move never exceeds the whole KE before it (a
+        # resolved-KE ratio above 1 is the grid-scale mode the psi/chi remap carries, not new energy)
+        assert report[-1]["ke_kept_of_full"] <= 1.0, report[-1]
+        if velocity_remap == "psichi":
+            # the psi/chi remap carries the grid-scale mode too: judged on the whole KE (0.870-0.969 on pb
+            # CUDA, 2026-12-19; the cell remap keeps 0.798-0.941 of it)
+            assert report[-1]["ke_kept_of_full"] >= 0.85, report[-1]
     record_property("g_m3", report)
     assert math.isfinite(sum(r["ke_kept"] for r in report))
 
