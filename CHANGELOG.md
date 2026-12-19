@@ -1,5 +1,226 @@
 # Changelog
 
+## 1.2.9 (2026-12-19)
+
+WOOF 1.2.9 is a patch release on 1.2.8. `recast-woof` and `recast-woof-data`
+move to 1.2.9 with it and change in nothing but their version: the same
+engines (gpuwm 3.0.14, gpuwm-hex 0.7.6) and the same forecasts.
+WOOF-RDA adds 4D-Var with a PyTorch weather model (experimental, opt-in,
+the new `torch` extra); its global ingest leaves out the temperatures of
+stuck aircraft sensors; and at a card budget of 64 GiB or more the global
+driver makes its tape arena beside the physics reverse it measured (not yet
+run on the 15 km globe; the default budget stays at most 60 GiB).
+
+- New, experimental, opt-in: `woof rda torch-4dvar` runs WOOF-RDA's global 4D-Var with a PyTorch weather model as
+  the forecast model, its own torch backward as the adjoint, and RDA's observations, error model, balanced B and
+  L-BFGS on the model's grid and levels; `woof rda torch-frames` writes start frames on the model's grid from the
+  public ARCO-ERA5 store and `woof rda torch-maps` draws a run. It needs the new `torch` extra
+  (`pip install "recast-woof-rda[torch,gpu]"`: torch, transformers 5.26 or later, safetensors, xarray, zarr,
+  gcsfs); without it no module imports torch and every other command is unchanged. WeatherNext 2 (Hugging Face
+  Transformers) is two rows of a model table (`weathernext2-mini`, 1 degree; `weathernext2`, 0.25 degree); another
+  model enters as a row, or from Python as `CallableModel(step, schema)`; only WeatherNext 2 has been run on real
+  cases. WeatherNext 2 at 0.25 degree on one 96 GB card, 6 h window 09-15Z, 9 iterations, 17.6 min a window with
+  its gradient check: withheld surface pressure RMS 126.6 -> 123.1 Pa and 2 m temperature 1.76 -> 1.46 K on
+  2025-01-06, 119.0 -> 106.5 Pa and 1.67 -> 1.51 K on 2023-03-31; 25 and 24 of 31 withheld rows better; the
+  gradient check passes and the gradient repeats bit for bit. Those runs read the surface pressure with the rule
+  the next bullet replaces, and kept the aircraft temperatures the ingest now leaves out. The global solver takes
+  an adapter's own state conversions (optional; the MPAS path is unchanged). Tests: `tests/test_torch_4dvar.py`.
+- `torch-4dvar` reads the surface pressure with the lapse inside the layer, a change made after the runs above. They
+  read it where the model's geopotential profile meets its orography with log pressure linear in height between the
+  levels either side, which leaves out the lapse inside the layer (64.5 Pa low at 2,000 m, between the 850 and 700
+  hPa levels, in a constant-lapse atmosphere); their stations above 1,500 m kept a surface-pressure O-B bias of +71
+  Pa (+71.5 and +70.9 Pa, 952 and 989 withheld reports). The read is now the hypsometric equation from each of the
+  two levels to the ground, with the layer's mean virtual temperature, weighted by where the ground sits between
+  them: within 0.2 Pa of a constant-lapse atmosphere, exact for an isothermal one, and continuous in the ground
+  height and the state. With ERA5 (2025-01-06 12Z, 0.25 degree, its 13 levels) as the background, stations above
+  1,500 m within 500 m of its ground have O-B +54.6 Pa through the old read, +14.4 Pa through the new and +5.7 Pa
+  with ERA5's own surface pressure; the old read was 41 to 63 Pa below ERA5's own surface pressure over ground above
+  1,500 m on 2025-01-06 and 2023-03-31 12Z. The 1 degree model, run with both reads on 2025-01-06 and 2023-03-31
+  (O-B of withheld stations): above 1,500 m (788 and 833 reports) +15.2 and +23.4 Pa through the old read, -21.0 and
+  -22.8 through the new; at or below 500 m -32.4 and -29.2 through the old, -35.9 and -33.6 through the new. The
+  high stations' bias against the low ones falls from 47.5 and 52.7 Pa to 14.8 and 10.7; the RMS over all stations
+  is 134.1 and 123.0 Pa through the old read, 135.1 and 124.5 through the new. The 0.25 degree runs above have not
+  been repeated. The MPAS path reads its own surface pressure and is unchanged. Test:
+  `tests/test_torch_surface_pressure.py`.
+- `global_4dvar` at `--max-vram-gib` 64 or more: the tape arena keeps room for the physics reverse it has measured
+  (the known issue of 1.2.8). The 15 km globe has not been run with this arena, so the default budget is 1.2.8's:
+  each rank's share of its card less 1 GiB, at most 60, below the arena's threshold. The arena's plan kept free the
+  dynamics step's scratch, 4.2 GiB per 100,000 cells. The TEMPO reverse takes 6.4 GiB per 100,000 cells at 55 levels
+  (120 km globe at a 90 s step, 18 Dec 2026), and the first reverse step leaves 1.1 GiB per 100,000 cells more in
+  use. On the 15 km globe with one rank on each 96 GB card, at a 94 GiB budget the 52 GiB arena left 21.5 GiB beside
+  it; the first steps' TEMPO reverse fitted and a later one ran out of card memory. The engine now measures what
+  each physics reverse stage (TEMPO; land, boundary layer and radiation) takes on the card above its entry, and the
+  arena is made after the first whole reverse step, beside the larger of the step scratch and 1.15 times that
+  measure, with the live state that step leaves counted as in use. The first reverse step keeps its tape in the
+  card's pool and host memory, as a run without an arena does. A run whose budget is below 64 GiB makes no arena and
+  is unchanged, and the regional `4dvar` engine keeps 1.2.8's arena. Tests: `tests/test_arena_physics_reverse.py`
+  (on the card: the TEMPO reverse alone at 55 levels takes 4.5 GiB per 100,000 columns, more than the step scratch;
+  a stage of 1.5 times the step scratch runs out of card memory beside an arena sized as 1.2.8 sized it, and runs
+  beside the arena made after the measured first step).
+- The global ingest (`global_4dvar` and `torch-4dvar`) leaves out the temperatures of stuck aircraft sensors (a
+  1.2.8 defect). The GDAS aircraft dumps carry no NCEP quality mark on most reports, and 1.2.8 kept every
+  temperature they hold. On 2025-01-06 09-15Z, 34 aircraft reported 267-276 K wherever they flew, from 1,019 to 206
+  hPa (an independent walk of the dump reads the same values), and 5,727 aircraft temperatures above 300 hPa were
+  warmer than 260 K. The ingest now leaves out all the temperatures of an aircraft whose temperatures span less than
+  a quarter of the standard atmosphere's change across the pressures it reported at (5 reports and 20 K of change at
+  least), or of one with at least 3, and a fifth, of its temperatures outside gross limits (departures from the
+  standard atmosphere of -50 to +30 K above 700 hPa and -90 to +45 K below), and any single temperature outside
+  those limits. Their winds are kept. 2025-01-06 09-15Z: 34 aircraft and 7,176 temperatures left out, and 2 single
+  temperatures; no aircraft temperature above 300 hPa warmer than 260 K is left, and the aircraft left depart from
+  the standard atmosphere above 400 hPa by -19.0 to +21.5 K. 2023-03-31 09-15Z (the pre-flight's cycle): nothing
+  changes. The manifest counts them under `aircraft_temperature_screen`. Test:
+  `tests/test_aircraft_temperature_screen.py` (with the 2025-01-06 files: 5,727 warm temperatures on the 1.2.8
+  ingest, none now).
+
+## 1.2.8 (2026-12-18)
+
+WOOF 1.2.8 is a patch release on 1.2.7. `recast-woof` and `recast-woof-data`
+move to 1.2.8 with it and change in nothing but their version: the same
+engines (gpuwm 3.0.14, gpuwm-hex 0.7.6) and the same forecasts.
+WOOF-RDA analyses change: the global ingest reads the GDAS aircraft dumps
+(22,164 aircraft records for 2023-03-31 12:00-13:00Z where 1.2.7 kept 558);
+the global cost leaves out upper-air winds far from the background and,
+with one step, counts each observation once; one failed rank stops every
+rank; the tape arena is sized against the card; the tape can go to disk,
+and a host short of memory is named before it runs out; the dynamics
+reverse of both engines is cut further, word for word (the storm stage
+361.1 s on the release box, the same analysis as 1.2.7).
+
+Scope of the figures below, unless a bullet says otherwise: the release
+box, 8 x 96 GB cards, single-precision (FP32) arithmetic with fast
+numerics, the 1.2.8 wheels; the global runs start from the GFS analysis of
+31 Mar 2023 12Z with the GDAS observations of 12:00 to 13:00Z.
+
+Fixed (in the WOOF-RDA distribution, `recast-woof-rda`):
+
+- `global_4dvar` observations, aircraft: the ingest
+  (`python -m woof_rda.engines.global_4dvar.obs_ingest`) read aircraft from the GDAS prepBUFR in `--raw-dir` only.
+  The public, non-restricted prepBUFR (`prepbufr.gdas.*.nr`, NCAR ds337.0) carries no AIRCAR message (MDCRS ACARS)
+  at all, and AIRCFT only (AMDAR, AIREP, PIREP): 4,543 aircraft reports in the whole 2023-03-31 12Z file, of which
+  558 were kept for 12:00-13:00Z. The ingest now also reads the GDAS aircraft dumps it finds in the raw folder
+  (`gdas.aircar.tHHz.YYYYMMDD.bufr` and `gdas.aircft.tHHz.YYYYMMDD.bufr` from NCAR ds351.0
+  `gdasupaobs.YYYYMMDD.tar.gz`, or the operational `gdas.tHHz.aircar.tm00.bufr_d`): every NC004 message type the
+  dump's tables define, one record a report that has a pressure (reported, or from its pressure altitude by the ICAO
+  standard atmosphere) and a temperature or a wind whose quality mark is 0 to 3, under the range checks of the
+  prepBUFR reports; a wind reported with direction 0 and a speed is no wind (WMO code table 0 11 001: 0 is
+  calm), in the dumps and in the prepBUFR aircraft alike. A report carried twice (the prepBUFR AIRCFT and the dump's
+  AMDAR, or one AMDAR in its alphanumeric and BUFR forms) is kept once, the first record taking the temperature or
+  wind it lacks from its twin: two records within 60 s, 0.02 degrees, 3 hPa, 0.5 K and 2 m/s are one report. For
+  2023-03-31 12:00-13:00Z the ingest keeps 22,164 aircraft records (17,797 MDCRS ACARS reports among them; 940
+  twins merged), against 558; for 2025-01-05 23:00Z to 2025-01-06 01:00Z, 60,643 against 599. The manifest lists each
+  dump's reports by type, those in the window, those kept and their quality marks, and the citation ds351.0's
+  CC BY 4.0 licence asks for (https://doi.org/10.5065/39C5-Z211). ds351.0 holds both dumps for
+  every day from 1 Dec 2024 to 30 Nov 2025 but 30 Sep 2025. Test: `tests/test_global_aircraft_dumps.py` (with the
+  files, `WOOF_RDA_TEST_AIRCRAFT_DUMP` and `WOOF_RDA_TEST_PREPBUFR`: the reports of each message type read from the
+  messages' Sections 1 and 3 alone, and a Python walk of Section 4 for a sample of messages, against the decoder;
+  without them: the standard atmosphere, the choice of files, the removal and merging of twins).
+
+  The global 4D-Var results stated for 1.2.7 and earlier used the non-restricted prepBUFR alone: their aircraft
+  term holds about 550 to 800 reports an hour, where GDAS assimilates tens of thousands.
+- `global_4dvar`: an upper-air wind (radiosonde, aircraft, satellite) whose vector differs from the background's by
+  more than 25 m/s is left out of the cost, both components; only the surface pressure and temperature had a
+  background check. Airline AIREP winds south of the equator with their direction mirrored (180 - d; 2025-01-06
+  09-13Z, 0-9S 143-148W: four flights, 50-110 m/s from the neighbouring ACARS winds) reached the cost marked "good"
+  by NCEP's prepBUFR, and Huber VarQC bounded their pull without removing it. `--upper-wind-gross-ms` sets the
+  threshold (0 turns the check off); the receipt names it, and each family's `n` on the `[obs0]` lines counts what
+  the cost kept. On the 120 km globe (2023-03-31 12Z, the aircraft dumps in) it left out 14 radiosonde and 2
+  aircraft wind values of 58,308 and 49,706. Test: `tests/test_global_upper_wind_gross.py`.
+- `global_4dvar` and the multi-card `4dvar`: one failed rank stops every rank (the known issue of 1.2.7). The
+  drivers joined their rank processes one after another; when a rank stopped with an error, the others waited for
+  it at their next halo exchange and the driver waited for ever (15 km globe at `--max-vram-gib 84`, 17 Dec 2026:
+  three ranks out of card memory, five holding their cards at 0 % until ended by hand). The driver now waits on
+  every rank at once: the first failure, an error or a non-zero exit, raises a shared stop flag; ranks still
+  running 10 s later get SIGTERM, and SIGKILL 10 s after that; the driver raises `RankFailure` naming the rank
+  that failed first, its error type and first line, and the ranks it stopped. Ranks end with their driver, so a
+  driver ended from outside leaves no rank holding a card. On the release box, when the 15 km globe ran out of card
+  memory at a 94 GiB budget (Known issue), rank 5 failed first, the driver ended the other seven 24 s later, no rank
+  process was left and every card was back at 0 MiB. Test: `tests/test_rank_stop.py`.
+- `global_4dvar` and `4dvar`: the adjoint's tape arena is sized against the card. At a card budget of 64 GiB or
+  more it took min(52, 0.65 x budget) GiB and up to 4 GiB of unpack scratch whatever the card held already, and on
+  the 15 km globe (eight 96 GB cards) every rank at `--max-vram-gib 92` ran out of card memory launching the TEMPO
+  rain-sedimentation reverse, about 4 GiB short. The arena is now made when the first snapshot asks for it: the
+  per-thread stack of the largest reverse kernel is reserved first (tangent-linear kernels left out; 5.4 GiB on a
+  96 GB card), then everything in use, the step scratch, the unpack scratch and 1 GiB are kept free, and ranks
+  sharing a card keep room for each other's stack and scratch; an engine with an arena keeps the stack it was sized
+  beside through the dynamics tape. Room for the TEMPO reverse stack is made from the memory pool's cached blocks
+  before its launch, and a budget larger than the card counts as the card. Less than 1 GiB left: no arena, the tape
+  goes to the pool and host memory. One line a rank prints the figures; the global receipt carries rank 0's. The
+  storm window at a 90 GiB budget (a 52 GiB arena) ran on one 96 GB card. The global driver's default budget is each
+  rank's share of its card less 1 GiB, at most 60 GiB, below the arena (Known issue). Tests:
+  `tests/test_tape_arena_room.py`, `tests/test_global_default_budget.py`, `tests/test_global_driver_starts.py`.
+- `global_4dvar`: with `--n-steps 1` the driver's default observation slots were 0, 0 and 1; slot 0 had two
+  observation operators and its observations were counted twice. On the 120 km globe (2023-03-31 12Z, one step)
+  the radiosonde term held 114,960 values against 58,294 now, and the first cost was 138,425 against 84,647. Each
+  slot is now taken once. Test: `tests/test_global_driver_starts.py`.
+- `global_4dvar`, `4dvar` (multi-card) and `fast`: card memory read for a card named by its UUID. With
+  `CUDA_VISIBLE_DEVICES` set to card UUIDs (as some card schedulers set it) the card monitors matched
+  `nvidia-smi`'s answer by index alone and found nothing: the global receipt said 0 GiB for a card holding
+  24,994 MiB, and the `fast` engine's memory check would have refused a card it could not find. The cards are now
+  matched by index or UUID. Test: `tests/test_global_driver_starts.py`.
+- `global_4dvar` and `4dvar`: the tape that leaves the card went to pinned host memory with no other place and no
+  check. The 60 km globe at its start, two ranks on one 32 GB card, needed 77,298 MiB of host memory beside
+  24,994 MiB on the card (2025-02-15 00Z), more than a 62 GB host has, with nothing to stop it by name. The engine now
+  reads the memory the host has left (and the process's memory cgroup, v2 or v1, its page cache counted as free and
+  its shared memory not) once per GiB the tape sends it, and stops with `InsufficientHostMemoryError` before less
+  than 4 GiB would be left, naming what was sent and what is left; the global driver's `RankFailure` names it. On
+  the release box the 60 km globe (two ranks on one card, two steps, 13 GiB a rank) in a 40 GiB memory scope stopped
+  so after 7.4 GiB of tape, and ran to the end with no scope (49.6 GiB of host memory). `--tape-spill-dir DIR` (global driver) or
+  `WOOF_RDA_TAPE_SPILL_DIR=DIR` (either engine) puts the snapshots of 4 MiB and more that leave the card in files
+  in a private folder under DIR instead, read back through a read-only memory map; a step's files are removed
+  once its reverse is done, and the folder at the end. On the 120 km globe (six steps, `--max-vram-gib 2.5`) the
+  cost and the gradient were the same bit for bit from host memory and from disk; the folder peaked at 5.4 GB and
+  the adjoint took 46 s from disk against 8 s from host memory. Test: `tests/test_global_driver_starts.py`.
+
+Changed (in the WOOF-RDA distribution, `recast-woof-rda`):
+
+- `4dvar` and `global_4dvar`: the dynamics reverse is cut further, word for word. The acoustic column's four
+  reverse kernels run as one launch (`WOOF_RDA_DYN_COL_CHAIN`), the new gradient is formed in one pass in place of
+  a fill and an add (`WOOF_RDA_DYN_GRAD_ONE_PASS`), the acoustic `ru` reverse adopts its average's cotangent as
+  its own buffer and forms the cell term once (`WOOF_RDA_DYN_RU_RAVG_ADOPT`, `WOOF_RDA_DYN_RU_CELL_EFF`), and the
+  damping's pass-through is no longer copied (`WOOF_RDA_DYN_DAMP_P0`). Each is on by default; `=0` turns one off
+  and `WOOF_RDA_DYN_EXACT=0` all. On the storm window (129,042 columns, four steps, one 32 GB card) the four
+  cuts after the column launch took the dynamics reverse from 1465.8 to 1445.0 ms, and the reverse's products
+  were the same bit for bit with them on and off. On the release box, three storm-window runs at once on three
+  96 GB cards and nothing else: the storm stage took 361.1 s, against 393.7 s with `WOOF_RDA_DYN_EXACT=0` (which
+  also turns off the two exact cuts of 1.2.7), the analysis the same in all 156 variables as 1.2.7's; 1.2.7 from
+  PyPI beside them took 26.7 to 30.0 s for each iteration's adjoint, 1.2.8 25.8 to 26.1 s. Tests:
+  `tests/test_acoustic_column_chain_gpu.py`,
+  `tests/test_acoustic_ru_reverse_cuts_gpu.py`, `tests/test_grad_one_pass_gpu.py`.
+
+Known issue:
+
+- `global_4dvar`: at a budget of 64 GiB or more (the tape arena) the 15 km globe with one rank on each 96 GB card
+  still runs out of card memory in the TEMPO reverse of the first adjoint (at 94 GiB, a 52 GiB arena: the reverse
+  needs more than the 14.1 GiB of step scratch the arena leaves). The default stays below it. At the default of
+  60 GiB, with the 1.2.8 observations (the aircraft dumps in), the 15 km globe (2,621,442 cells, eight ranks) ran a
+  15-minute window of 10 steps of 90 s: nine iterations lowered the cost from 66,206.7 to 56,725.2 (-14.32 %),
+  centred checks of 0.99920, 0.99910 and 0.99952 at steps 1e-3, 3e-4 and 1e-4, card peaks of 63.4 to 64.7 GiB,
+  701.3 GiB of host memory, 883 s.
+
+Added (in the WOOF-RDA distribution, `recast-woof-rda`), experimental and opt-in:
+
+- `woof rda sharp-acars --t0 T --window-min 15 --out-dir AUX`: aircraft ascent and descent soundings from the
+  University of Oklahoma SHARP archive (https://sharp.weather.ou.edu/soundings/acars/, text soundings of about 40
+  North American airports an hour since 2019) into the regional 4dvar engine's aircraft file (`acars_sharp_*.npz`
+  and a JSON record of the files read), each level at its airport (OurAirports positions, Public Domain, shipped as
+  `woof_rda/obs/na_airports_ourairports.json`). The site states no terms of use and the reports are airline data,
+  which NCEP restricts for 48 hours after observation: the command is for research and verification, refuses a
+  window less than 48 hours old, and nothing fetches from it unless asked. The 4dvar engine reads an `acars_*.npz` in
+  `--aux-obs-dir` beside the VAD winds (both routes), and the receipt names it (`aircraft_profiles`); a recipe's
+  `aircraft_profiles: false` leaves it out. 2026-12-10 04:15-04:30Z: 57 soundings, 1,342 levels, 96 in the analysis
+  window; 2025-07-15 21:15-21:30Z: 106, 2,607 and 294. Test: `tests/test_sharp_acars.py`.
+- `WOOF_RDA_AD_ACOUSTIC_SUBSTEPS=N`, not exact: the adjoint records and reverses each dynamics step with N
+  acoustic substeps a Runge-Kutta stage instead of the forecast's own count. The forecast, the cost and the
+  trajectory are unchanged; each reversed step starts from the trajectory's own state, but the gradient is that of
+  a step with fewer, longer acoustic substeps. Storm window (129,042 columns, four steps, one 32 GB card): N=2
+  took the adjoint from 2.836 to 2.543 s, with relative L2 gradient differences of 0.019 (density), 0.029 (u),
+  0.12 (w), 0.37 (theta), 0.006 (scalars) and 0.70 (skin and soil temperature). The receipt and the log name it
+  (`fast_adjoint`). Refused under a linked authority ruler.
+- `WOOF_RDA_AD_FREEZE_FCT=1`, not exact: the reverse holds the whole transport limiter along the trajectory, its
+  scale factors as well as its bounds. With the bounds already held (the default since 1.2.6) it saves little:
+  storm window, four steps, adjoint 2.836 to 2.810 s, gradient moved 0.16 to 0.44 relative by field.
+  Test: `tests/test_fast_adjoint_switches.py`.
+
 ## 1.2.7 (2026-12-17)
 
 WOOF 1.2.7 is a patch release on 1.2.6. `recast-woof` and `recast-woof-data`

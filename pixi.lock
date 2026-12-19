@@ -167,7 +167,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/42/73/17dce073a6ae259bb32cf9d686c4079d2e538868bc45967462bf33df914a/kiwisolver-1.5.1-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/45/46/396e0307dbf1c1f2d0a3654caa6dbc780dd5379f5f11257369cf8d21d9fe/matplotlib-3.11.2-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl
@@ -331,7 +331,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/40/90/15649af836d88c9f154e5be87e64ae7d2b1baa5a3ef317cb0c8fafcd882d/ruff-0.13.3-py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl
@@ -519,7 +519,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/37/95/56868445f8d1a840030cb2127797c2337629b89433a5a7f3020701b2dcb5/rapidgzip-0.16.2-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl
@@ -683,7 +683,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/40/90/15649af836d88c9f154e5be87e64ae7d2b1baa5a3ef317cb0c8fafcd882d/ruff-0.13.3-py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4c/a0/bba05f0a25bfeb0475c2f2a87958b31103aa6b7a5386017afb1a96212825/matplotlib-3.11.2-cp314-cp314-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
@@ -857,7 +857,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/42/73/17dce073a6ae259bb32cf9d686c4079d2e538868bc45967462bf33df914a/kiwisolver-1.5.1-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/45/46/396e0307dbf1c1f2d0a3654caa6dbc780dd5379f5f11257369cf8d21d9fe/matplotlib-3.11.2-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/46/0c/c75bbfb967457a0b7670b8ad267bfc4fffdf341c074e0a80db06c24ccfd4/nvidia_nvjitlink_cu12-12.9.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl
@@ -1037,7 +1037,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/46/0c/c75bbfb967457a0b7670b8ad267bfc4fffdf341c074e0a80db06c24ccfd4/nvidia_nvjitlink_cu12-12.9.86-py3-none-manylinux2010_x86_64.manylinux_2_12_x86_64.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4b/eb/dfbce2a6028198d65d238370f42ced033a506d61804fcb3b882e08f2d930/netcdf4-1.7.5.1.post1-cp311-abi3-manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
@@ -1216,7 +1216,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/42/73/17dce073a6ae259bb32cf9d686c4079d2e538868bc45967462bf33df914a/kiwisolver-1.5.1-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/45/46/396e0307dbf1c1f2d0a3654caa6dbc780dd5379f5f11257369cf8d21d9fe/matplotlib-3.11.2-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl
@@ -1392,7 +1392,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/40/90/15649af836d88c9f154e5be87e64ae7d2b1baa5a3ef317cb0c8fafcd882d/ruff-0.13.3-py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4b/49/f5e3e7e1419872b69f6f5e82ba56e33955a74bd537d8a1f5f1eff2f3668a/libclang-18.1.1-1-py2.py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
@@ -1564,7 +1564,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/37/95/56868445f8d1a840030cb2127797c2337629b89433a5a7f3020701b2dcb5/rapidgzip-0.16.2-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4b/eb/dfbce2a6028198d65d238370f42ced033a506d61804fcb3b882e08f2d930/netcdf4-1.7.5.1.post1-cp311-abi3-manylinux_2_28_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
@@ -1740,7 +1740,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/40/90/15649af836d88c9f154e5be87e64ae7d2b1baa5a3ef317cb0c8fafcd882d/ruff-0.13.3-py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4b/49/f5e3e7e1419872b69f6f5e82ba56e33955a74bd537d8a1f5f1eff2f3668a/libclang-18.1.1-1-py2.py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/4c/a0/bba05f0a25bfeb0475c2f2a87958b31103aa6b7a5386017afb1a96212825/matplotlib-3.11.2-cp314-cp314-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
@@ -2064,7 +2064,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/40/90/15649af836d88c9f154e5be87e64ae7d2b1baa5a3ef317cb0c8fafcd882d/ruff-0.13.3-py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4b/49/f5e3e7e1419872b69f6f5e82ba56e33955a74bd537d8a1f5f1eff2f3668a/libclang-18.1.1-1-py2.py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
@@ -2239,7 +2239,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/40/90/15649af836d88c9f154e5be87e64ae7d2b1baa5a3ef317cb0c8fafcd882d/ruff-0.13.3-py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4b/49/f5e3e7e1419872b69f6f5e82ba56e33955a74bd537d8a1f5f1eff2f3668a/libclang-18.1.1-1-py2.py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/4c/a0/bba05f0a25bfeb0475c2f2a87958b31103aa6b7a5386017afb1a96212825/matplotlib-3.11.2-cp314-cp314-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
@@ -2521,7 +2521,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/42/73/17dce073a6ae259bb32cf9d686c4079d2e538868bc45967462bf33df914a/kiwisolver-1.5.1-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/45/46/396e0307dbf1c1f2d0a3654caa6dbc780dd5379f5f11257369cf8d21d9fe/matplotlib-3.11.2-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl
@@ -2703,7 +2703,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/40/90/15649af836d88c9f154e5be87e64ae7d2b1baa5a3ef317cb0c8fafcd882d/ruff-0.13.3-py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4b/49/f5e3e7e1419872b69f6f5e82ba56e33955a74bd537d8a1f5f1eff2f3668a/libclang-18.1.1-1-py2.py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
@@ -2911,7 +2911,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/42/73/17dce073a6ae259bb32cf9d686c4079d2e538868bc45967462bf33df914a/kiwisolver-1.5.1-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl
       - pypi: https://files.pythonhosted.org/packages/45/46/396e0307dbf1c1f2d0a3654caa6dbc780dd5379f5f11257369cf8d21d9fe/matplotlib-3.11.2-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl
@@ -3082,7 +3082,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/40/90/15649af836d88c9f154e5be87e64ae7d2b1baa5a3ef317cb0c8fafcd882d/ruff-0.13.3-py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/39/1f5d8c8877a0fa327db959c19341d4be61660de1ab6b7391f9eb805bcd67/pytest-9.2.0-py3-none-any.whl
@@ -3262,7 +3262,7 @@ environments:
       - pypi: https://files.pythonhosted.org/packages/40/90/15649af836d88c9f154e5be87e64ae7d2b1baa5a3ef317cb0c8fafcd882d/ruff-0.13.3-py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/40/9e/2b38731e0fc536806f16490e1a12d7f0dc2a1235aa8cc07bcc75416a7daa/pluggy-1.7.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/41/45/1a4ed80516f02155c51f51e8cedb3c1902296743db0bbc66608a0db2814f/jsonschema_specifications-2025.9.1-py3-none-any.whl
-      - pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/4b/49/f5e3e7e1419872b69f6f5e82ba56e33955a74bd537d8a1f5f1eff2f3668a/libclang-18.1.1-1-py2.py3-none-macosx_11_0_arm64.whl
       - pypi: https://files.pythonhosted.org/packages/4f/f4/4a65460d5cb6784128019fd707a87993f378db25e796eba01400a0903f62/cdsapi-0.7.7-py2.py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/51/08/819acc91da8652385887b205bccc2c31e5d1adb22eb2829eb8ee97f8664b/gpuwm_kernels-3.0.14-py3-none-any.whl
@@ -10894,7 +10894,7 @@ packages:
   - pyshp>=2.3
   - cdsapi>=0.7.7
   - psutil>=5.9
-  - recast-woof-data==1.2.7
+  - recast-woof-data==1.2.9
   - gpuwm-kernels==3.0.14
   - gpuwm-kernels-startup==3.0.14
   - rapidgzip>=0.16.0
@@ -10947,7 +10947,7 @@ packages:
   - nvidia-nvjitlink<13.3 ; extra == 'regional-torch'
   - recast-woof[gpu-cu12] ; extra == 'regional-torch-cu12'
   - torch>=2.4 ; extra == 'regional-torch-cu12'
-  - recast-woof-rda==1.2.7 ; extra == 'rda'
+  - recast-woof-rda==1.2.9 ; extra == 'rda'
   - nvidia-nccl-cu12>=2.32 ; extra == 'nccl-cu12'
   - nvidia-nccl-cu13>=2.32 ; extra == 'nccl-cu13'
   - nvidia-nccl-cu12>=2.32 ; extra == 'multihost'
@@ -10956,7 +10956,7 @@ packages:
 - pypi: ./recast-woof-rda
   name: recast-woof-rda
   requires_dist:
-  - recast-woof==1.2.7
+  - recast-woof==1.2.9
   - numpy>=2.0
   - scipy>=1.11
   - netcdf4>=1.6
@@ -10966,6 +10966,12 @@ packages:
   - eccodes>=2.37
   - cupy-cuda12x[ctk]>=14.0,<14.3 ; extra == 'gpu'
   - pytest>=8.0 ; extra == 'dev'
+  - torch>=2.4 ; extra == 'torch'
+  - transformers>=5.26 ; extra == 'torch'
+  - safetensors>=0.4 ; extra == 'torch'
+  - xarray>=2024.1 ; extra == 'torch'
+  - zarr>=2.17 ; extra == 'torch'
+  - gcsfs>=2024.2 ; extra == 'torch'
   requires_python: '>=3.11'
 - pypi: https://files.pythonhosted.org/packages/04/37/b751de2b59b0197a1d92a5dd491de88e8a5e928c2e6562581974f1e85263/rpds_py-2026.9.1-cp314-cp314-macosx_11_0_arm64.whl
   name: rpds-py
@@ -11462,10 +11468,10 @@ packages:
   version: 12.9.86
   sha256: e3f1171dbdc83c5932a45f0f4c99180a70de9bd2718c1ab77d14104f6d7147f9
   requires_python: '>=3'
-- pypi: https://files.pythonhosted.org/packages/ab/53/682d8c54c43147c703de2ba8b2f69daef33a996fda5d605862bc09ad5bf5/recast_woof_data-1.2.7-py3-none-any.whl
+- pypi: https://files.pythonhosted.org/packages/cb/35/f3e54d7ebd0afba909a176bc441abd5101faead36c336bd98e4373913a14/recast_woof_data-1.2.9-py3-none-any.whl
   name: recast-woof-data
-  version: 1.2.7
-  sha256: 71ebc8f55133cc54acd91fe25ec835779b714951675c5b300617d02a98fd5f42
+  version: 1.2.9
+  sha256: af348b36ee7ee47ff64c9aeecbac400c7932da5a6c72a601a4ee11e5f5fb9a34
   requires_python: '>=3.11'
 - pypi: https://files.pythonhosted.org/packages/4b/49/f5e3e7e1419872b69f6f5e82ba56e33955a74bd537d8a1f5f1eff2f3668a/libclang-18.1.1-1-py2.py3-none-macosx_11_0_arm64.whl
   name: libclang
