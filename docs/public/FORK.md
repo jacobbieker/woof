@@ -3582,6 +3582,11 @@ on Metal. With a CUDA device each slot's conventional `H'`
 and `H'^T` run on the device in binary64, with the host stencil's words
 (`WOOF_VAR4D_OBS=host` keeps them on the host, as does the host rerun on Metal); on the L1 lane that
 removes the ~9 s host scatter.
+The 4D-Var window (`--tl window`) also runs in the default (fast) mode:
+the forecast's states are re-expressed in the window's strict storage,
+and on CUDA the L0 simplified physics take the fused kernels. Fast mode's
+starting cost is within 3.5e-3 of WRFDA 4.8.1's on the L0 lane (exact
+mode: 6e-4); parity gates stay in exact mode, whose words are unchanged.
 Radiance scenes of one sensor with different bands share one VarBC channel
 layout (the missing band is rejected by QC); agreeing scenes are untouched.
 WRFDA's lightning assimilation (experimental; `woof var --lightning-obs

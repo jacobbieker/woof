@@ -227,13 +227,16 @@ def test_forecast_plan_and_its_refusals(tmp_path, capsys, monkeypatch):
         assert match in capsys.readouterr().err
     assert main(_forecast_argv(tmp_path, obs, "--var4d-bin", "3600", "--ntmax", "50,75", first=fgs[0])) == 2
     assert "--ntmax gives 2 counts for 1 outer loop(s)" in capsys.readouterr().err
+    # the window runs in exact mode whole or in the default (fast) mode; a strict run with
+    # the diagnosis control off keeps no p' and is refused
+    monkeypatch.setattr(wrf_exact, "ENABLED", True)
     monkeypatch.setattr(wrf_exact, "DIAGNOSTICS_ENABLED", False)
     assert main(_forecast_argv(tmp_path, obs, "--var4d-bin", "3600", first=fgs[0])) == 2
-    assert "run with GPUWM_WRF_EXACT=1" in capsys.readouterr().err
+    assert "WOOF_WRF_EXACT_DIAGNOSTICS=0 keeps no p'" in capsys.readouterr().err
     monkeypatch.setattr(backend, "active", lambda: "mlx")
     assert main(_forecast_argv(tmp_path, obs, "--var4d-bin", "3600", first=fgs[0])) == 2
-    assert "run with GPUWM_WRF_EXACT=1" in capsys.readouterr().err   # checked before the rerun
-    monkeypatch.setattr(wrf_exact, "DIAGNOSTICS_ENABLED", True)
+    assert "WOOF_WRF_EXACT_DIAGNOSTICS=0 keeps no p'" in capsys.readouterr().err   # checked before the rerun
+    monkeypatch.setattr(wrf_exact, "ENABLED", False)
     # Metal (4D.6.M4 step 1): the whole command reruns in a host-backend child, its status this one's
     import subprocess
     import sys
