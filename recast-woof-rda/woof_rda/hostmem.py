@@ -1,6 +1,7 @@
 """Host memory a process may still take, for the adjoint tape's spill to pinned host memory (WOOF-RDA 1.2.8)."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 #: Host memory kept free while the tape spills to it (the rest of the process tree, the system, the file cache).
@@ -29,6 +30,11 @@ def host_bytes_left(meminfo: str = "/proc/meminfo", cgroup: str = "/sys/fs/cgrou
                 break
     except OSError:
         pass
+    if left is None and sys.platform == "darwin" and meminfo == "/proc/meminfo":
+        # fork (Metal): a Mac has no /proc/meminfo; vm_stat's free, inactive, purgeable and speculative pages
+        from woof_rda.device import host_available_bytes
+
+        left = host_available_bytes()
     try:
         rel = Path(self_cgroup).read_text().splitlines()
         sub = next((ln.split(":", 2)[2] for ln in rel if ln.startswith("0::")), "")

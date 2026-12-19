@@ -96,7 +96,7 @@ specifics here.
 ## Sync notes
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.7 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.9 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -111,8 +111,22 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0 to 1.2.7 syncs:
+Notes on the 1.2.0 to 1.2.9 syncs:
 
+- Upstream 1.2.8 and 1.2.9 (patches; engines and forecasts unchanged; only
+  WOOF-RDA changes) are taken as shipped: the global ingest reads the GDAS
+  aircraft dumps and screens stuck aircraft temperatures, the global cost
+  drops upper-air winds 25 m/s from the background, one failed rank stops
+  every rank, the tape arena is sized against the card, the tape can spill to
+  disk and a host short of memory is named, the dynamics reverse is cut word
+  for word, and the opt-in `sharp-acars`, `torch-4dvar`, `torch-frames` and
+  `torch-maps` commands arrive.
+
+  Fork deltas kept on top: the regional aircraft-profile term leaves out the
+  aircraft files of the fork's `build-wis2` and `build-prepbufr` (read by the
+  fork's own `include_acars` term); the one-rank (Metal) global run keeps its
+  in-process path beside the rank stop; the host-memory check reads `vm_stat`
+  on a Mac.
 - Upstream 1.2.7 (patch on 1.2.6; engines and forecasts unchanged) is taken
   as shipped (user decision 2026-12-17):
   - every WOOF-RDA reverse scatter-add (regional `4dvar`, the analysis split

@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Carries upstream WOOF 1.2.9 (1.2.8 and 1.2.9 merged on 1.2.7; recast-woof-data 1.2.9;
+  engines unchanged). Only WOOF-RDA changes upstream, taken as shipped: global aircraft
+  dumps, the aircraft temperature screen and a 25 m/s upper-wind gross check in
+  `global_4dvar` (DEFAULT RESULT CHANGE for global analyses), rank stop, a card-sized tape
+  arena, host-memory stop and `--tape-spill-dir`, word-exact dynamics reverse cuts, and the
+  opt-in `sharp-acars` and `torch-4dvar`/`torch-frames`/`torch-maps` (torch extra). Fork
+  deltas: the regional aircraft-profile term skips the fork builders' `acars_wis2_*` and
+  `acars_prepbufr_*` files; the one-rank global run keeps its in-process path; the
+  host-memory check uses `vm_stat` on macOS.
 - Carries upstream WOOF 1.2.7 (1.2.5, 1.2.6 and 1.2.7 merged on 1.2.4; recast-woof-data
   1.2.7; engines unchanged: gpuwm 3.0.14, gpuwm-hex 0.7.6). Only WOOF-RDA changes
   upstream, apart from CuPy held below 14.3 and hex reading a moved work folder.

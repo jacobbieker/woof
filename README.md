@@ -396,7 +396,7 @@ beside the new `WOOF_*` spelling.
 ## This fork
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.7 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.9 and adds
 work on top of it: a Metal backend for Apple silicon, a CPU backend, a wider
 hex (MPAS) model, more data assimilation, chemistry and coupling, and a set
 of WRF-parity checks. It does not change upstream's defaults: each new option
