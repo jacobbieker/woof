@@ -1720,10 +1720,25 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 - severe weather on the MPAS v8.4.2 suite route (R2): lightning
   (`lightning_option = 1, 2, 3, 11`, flash counts, rates and LPI; PR92 on
   Thompson and WSM6, option 11 on Grell-Freitas' deep-cloud top) and
-  HAILCAST. The WOOF column route (R1) refuses `lightning_option`,
-  `hailcast_opt`, `nwp_diagnostics`, `gsd_diagnostics` and `afwa_diag_opt`
-  by name and points at R2, because R1 never runs WRF's end-of-step
-  diagnostics.
+  HAILCAST. The WOOF column route (R1) refuses `hailcast_opt`,
+  `nwp_diagnostics`, `gsd_diagnostics` and `afwa_diag_opt` by name and
+  points at R2, because R1 never runs WRF's end-of-step diagnostics;
+- lightning on the WOOF column route (R1), opt-in (`--physics
+  lightning_option=1|2|3` with WRF's `lightning_dt`,
+  `lightning_start_seconds`, `flashrate_factor`, `iccg_method`,
+  `iccg_prescribed_num/den` and `cellcount_method`;
+  `woof/hex/arwen_lightning.py`). After each committed step that WRF's
+  activation clock makes due, the driver's end state goes through WRF's
+  own launcher, one mesh cell per WRF column, as on R2. Options 1 and 2
+  read the step's 10 cm reflectivity, which the microphysics forms on
+  those steps only. The flash counts, the last activation's rates and LPI
+  are written to every R1 history frame under WRF's names and units.
+  Refused by name: option 11 (the column seam returns no Grell-Freitas
+  deep-cloud top, so it runs on R2 only), `cldtop_adjustment`,
+  `iccg_method = 4`, same-host ranks, local time stepping, the adaptive
+  time step, and `--restart-from`/`--checkpoint-hours` (the R1
+  checkpoint does not carry the counts or the activation clock). Off,
+  the history is bitwise unchanged on CUDA and Metal;
   `woof hex products` draws these, the AFWA fields and the PSD hail sizes
   whenever a run writes them (HAILCAST and PSD hail on the renderer's hail
   maps; lightning and AFWA as plain field maps with generic colour scales),
@@ -1811,7 +1826,17 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)
-runs on the WOOF column route (R1) only, and is refused with `--nudging`.
+runs on the WOOF column route (R1) and, opt-in, on the MPAS v8.4.2 suite
+route (R2, one card, cold start). On R2 each step re-binds every holder
+of the step (the dycore, the native physics scalars, the welded physics
+slots and the native clock), and the clock lands on the physics periods
+and the stream intervals. Held at a fixed step, the R2 adaptive run
+matches the fixed-step run bitwise. R2 refuses these by name: a cumulus
+interval, IAU, a named MPAS library, moving regions, restarts and
+checkpoints, and every attachment or diagnostic that reads the step once
+at setup (the accumulation, reduction, AFWA, lightning, HAILCAST and
+space-weather diagnostics, LES, chemistry, nudging and others). Both
+routes refuse it with `--nudging`.
 Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
@@ -2438,6 +2463,44 @@ friends). So far:
     leaves 0.5-20 cm. The global mean ssh no longer shifts.
   - Every move receipt names the master's `min_pbc_fraction` and where its
     cell depths came from.
+- MPAS-Ocean moving high-resolution region, the psi/chi velocity remap
+  (plan M2, woof-original; the moving region's default, approved by the
+  user 2026-12-18 for moving members only; nothing else changes):
+  - `move_pools(..., velocity_remap='psichi')` also carries each level's
+    relative vorticity at the vertices and divergence at the cells. The
+    vorticity goes over the exact overlap of the two members' vertex
+    triangles (`dual_map`, batched spherical clipping) and the divergence
+    over the cell map, each as an intensive mean over the donors wet at
+    the level.
+  - The edges from the cell remap are then corrected by the smallest
+    change, weighted by each edge's KE weight `dvEdge dcEdge`, that meets
+    both. That change is a streamfunction's curl plus a potential's
+    gradient, so the first guess keeps its harmonic part. Copied edges stay
+    bit for bit, and the barotropic transport correction runs afterwards as
+    before. There is one sparse direct solve per wet pattern, on the host,
+    deterministic.
+  - This carries the hexagonal C-grid's grid-scale mode, which the cell
+    vectors cannot hold. `velocity_remap='cell'` keeps the M1a projection.
+  - Volume, heat, salt and tracers are unchanged (G-M1), and a state at
+    rest stays exactly at rest.
+  - G-M3 (240/60 km, three moves, pb CUDA): a move keeps 0.870-0.969 of
+    the eddy's whole KE, against 0.798-0.941 with the cell remap. Measured
+    as before, against the resolved KE before the move, it keeps 1.02-1.11
+    (was 0.963-0.973). The fast ssh variance and barotropic KE after a move
+    stay below the no-move control's. The new gate for psi/chi is >= 0.85
+    of the whole KE per move, on top of the existing >= 0.95 resolved.
+    Both remaps also have an upper bound: no move may raise the whole KE
+    (ratio <= 1). The resolved ratio above 1 is the grid-scale mode that
+    psi/chi carries, not new energy: the whole KE always falls at a move,
+    and grid-scale noise shrinks (max |u| x0.64 per move on the stitched family).
+  - G-M2 still passes. A lake over relief stays at max |u| 2.6e-11 m/s,
+    and a stratified flat ocean at 3.7e-12. A stratified ocean over relief
+    reaches at most 0.61x the no-move control's max |u| and 0.52x its KE.
+  - Gates: `tests/test_mpas_ocean_moving.py` (the vorticity/divergence
+    solve is the identity on one mesh, grid-scale noise does not grow, a
+    curl carries no divergence on graded meshes, dry levels' fill values
+    are ignored) and `tests/test_mpas_ocean_moving_run.py` (G-M3 run with
+    both remaps).
 - MPAS-Ocean moving high-resolution region, carried by the controller
   (plan M2, woof-original, opt-in; nothing default changes):
   - `woof hex moving run` couples MPAS-Ocean when the case has an
@@ -3597,6 +3660,11 @@ on Metal. With a CUDA device each slot's conventional `H'`
 and `H'^T` run on the device in binary64, with the host stencil's words
 (`WOOF_VAR4D_OBS=host` keeps them on the host, as does the host rerun on Metal); on the L1 lane that
 removes the ~9 s host scatter.
+The 4D-Var window (`--tl window`) also runs in the default (fast) mode:
+the forecast's states are re-expressed in the window's strict storage,
+and on CUDA the L0 simplified physics take the fused kernels. Fast mode's
+starting cost is within 3.5e-3 of WRFDA 4.8.1's on the L0 lane (exact
+mode: 6e-4); parity gates stay in exact mode, whose words are unchanged.
 Radiance scenes of one sensor with different bands share one VarBC channel
 layout (the missing band is rejected by QC); agreeing scenes are untouched.
 WRFDA's lightning assimilation (experimental; `woof var --lightning-obs
@@ -3657,6 +3725,9 @@ runs against them (O-B, O-A and the error against the nature run). Its files are
 IODA's own types, so MPAS-JEDI reads them too: on a hex forecast background,
 MPAS-JEDI 4.0.1 and `woof hex var` agree on J(0) to 5.5e-10, and their increments
 correlate at 1.000000000000 (the J-hex lane, `tools/mpasjedi_oracle/dump_h5c.sh`).
+A 5-day, 6-hourly 60 km global OSSE cycle with the production hybrid B (RdaB plus
+`RdaEnsembleB`) is stable, and its error against the nature run is below the free run's:
+day-5 theta error 1.72 K against 2.32 K, zonal wind 2.38 m/s against 3.93 m/s.
 Hex 3D-Var has an opt-in `RdaSurface` obs operator (`woof.hex.var.rda_surface`): WOOF-RDA's
 global surface operator on the lowest model level, with its elevation, 2 m and 10 m
 transfer factors and gross check. With the observations at cell centres it matches RDA's
@@ -3682,7 +3753,9 @@ Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
 4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15
 and increments to 7e-14; the production hybrid is WOOF-RDA's static B plus
-`RdaEnsembleB`.
+`RdaEnsembleB`. `woof hex var` refuses a `kind: rda` covariance (alone or as
+`rda hybrid`'s static part) unless `stddev` covers every analysed variable;
+it no longer takes 1.0 for the missing ones.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

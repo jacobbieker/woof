@@ -839,7 +839,7 @@ class DualMesh:
         for j in range(2):
             rv = v[np.where(vok[:, j], voe[:, j], 0)]
             s = np.sign(np.einsum("ek,ek->e", nrm, np.cross(rv, mid)))
-            sign[:, j] = np.where(vok[:, j] & edge_ok, s, 0.0)
+            sign[:, j] = np.where(vok.all(axis=1) & edge_ok, s, 0.0)
         vertex_ok = np.all((cov >= 0) & (cov < n), axis=1)
         cv = np.where(vertex_ok[:, None], cov, 0)
         a, b, d = c[cv[:, 0]], c[cv[:, 1]], c[cv[:, 2]]
@@ -1028,6 +1028,8 @@ def psichi_velocity(source_mesh: Mapping, source_nv, source_max_level, target_me
     t_edge_wet = np.zeros(u0.shape, bool)
     w_e = t.wet_edges(t_mlc)
     t_edge_wet[:, :w_e.shape[1]] = w_e
+    # the first guess's copied edges carry the source's fill value below the bottom too
+    u0 = np.where(t_edge_wet, u0, 0.0)
     free = t_edge_wet & ~(np.zeros(u0.shape[0], bool) if fixed is None else np.asarray(fixed, bool))[:, None]
     # vertices and cells the solve can change
     any_free = free.any(axis=1)
@@ -1042,7 +1044,8 @@ def psichi_velocity(source_mesh: Mapping, source_nv, source_max_level, target_me
     w_inv = 1.0 / np.where(t.dv * t.dc > 0, t.dv * t.dc, 1.0)
     cache: dict = {}
     rep = {"levels": 0, "solves": 0, "vertex_rows": 0, "cell_rows": 0, "max_change_m_s": 0.0,
-           "circulation_residual_rel": 0.0, "divergence_residual_rel": 0.0}
+           "circulation_residual_rel": 0.0, "divergence_residual_rel": 0.0,
+           "circulation_residual_abs": 0.0, "divergence_residual_abs": 0.0}
     for k in range(nl):
         fk = free[:, k]
         if not fk.any():
@@ -1075,10 +1078,15 @@ def psichi_velocity(source_mesh: Mapping, source_nv, source_max_level, target_me
         got = np.concatenate([(t_div @ out[:, k])[cells], (t_circ @ out[:, k])[verts]])
         want = np.concatenate([dt[cells] * t.area[cells], zt[verts] * t.triangle_area[verts]])
         nc = cells.size
-        for name, sl in (("divergence_residual_rel", slice(0, nc)), ("circulation_residual_rel", slice(nc, None))):
-            scale = float(np.max(np.abs(want[sl]))) if want[sl].size else 0.0
+        for name, sl in (("divergence", slice(0, nc)), ("circulation", slice(nc, None))):
+            if not want[sl].size:
+                continue
+            # the absolute residual always; the relative one only against a nonzero target
+            err = float(np.max(np.abs(got[sl] - want[sl])))
+            rep[name + "_residual_abs"] = max(rep[name + "_residual_abs"], err)
+            scale = float(np.max(np.abs(want[sl])))
             if scale > 0:
-                rep[name] = max(rep[name], float(np.max(np.abs(got[sl] - want[sl]))) / scale)
+                rep[name + "_residual_rel"] = max(rep[name + "_residual_rel"], err / scale)
     rep["vertex_overlaps"] = int(vmap.nnz)
     return np.where(t_edge_wet, out, 0.0), rep
 

@@ -57,6 +57,26 @@ def initialize_aerosol_emissions(nwfa, rho_zz, zz, zgrid, area):
     return f(f(f(nwfa * f(0.000196)) * airmass) * f(0.5e-10))
 
 
+def step_scalars(configs, dt):
+    """The module scalars manager.F:376-766 derives from the dynamics step ``dt`` (an RKIND word).
+
+    ``physics_run_init`` sets them once; the hex adaptive step (woof.hex.mpasphys.adaptive_v842) sets them again
+    before every step it changes the step of, with the same operations.
+    """
+    c, f = configs, np.float32
+    values = dict(dt_dyn=dt, dt_microp=dt, n_microp=1)
+    for variable, key in (('dt_radtlw', 'config_radtlw_interval'),
+                          ('dt_radtsw', 'config_radtsw_interval'),
+                          ('dt_cu', 'config_conv_interval'), ('dt_pbl', 'config_pbl_interval')):
+        seconds = interval_seconds(c[key])
+        values[variable] = dt if seconds is None else f(float(seconds))
+    if c['config_microp_scheme'] in ('mp_thompson', 'mp_thompson_aerosols'):
+        values['n_microp'] = max(int(np.floor(f(f(dt/f(90)) + f(.5)))), 1)
+        values['dt_microp'] = f(dt/f(values['n_microp']))
+    values['n_cu'] = max(int(np.floor(f(f(values['dt_cu']/dt) + f(.5)))), 1)
+    return values
+
+
 class FrameworkInitialization:
     def __init__(self, session):
         self.session, self.native = session, session.native
@@ -170,17 +190,9 @@ class FrameworkInitialization:
             l_conv=False, l_radtlw=False, l_radtsw=False, l_diags=False,
             l_camlw=False, l_acrain=False, l_acradt=False,
             xice_threshold=.02 if c['config_frac_seaice'] else .5)
-        for variable, key in (('dt_radtlw', 'config_radtlw_interval'),
-                              ('dt_radtsw', 'config_radtsw_interval'),
-                              ('dt_cu', 'config_conv_interval'), ('dt_pbl', 'config_pbl_interval')):
-            seconds = interval_seconds(c[key])
-            values[variable] = dt if seconds is None else f(float(seconds))
+        values.update(step_scalars(c, dt))
         if c['config_lsm_scheme'] == 'sf_noah':
             values['sf_surface_physics'] = 2
-        if c['config_microp_scheme'] in ('mp_thompson', 'mp_thompson_aerosols'):
-            values['n_microp'] = max(int(np.floor(f(f(dt/f(90)) + f(.5)))), 1)
-            values['dt_microp'] = f(dt/f(values['n_microp']))
-        values['n_cu'] = max(int(np.floor(f(f(values['dt_cu']/dt) + f(.5)))), 1)
         re = (c['config_microp_re'] and c['config_microp_scheme'] in
               ('mp_thompson', 'mp_thompson_aerosols', 'mp_wsm6') and
               c['config_radt_lw_scheme'] == 'rrtmg_lw' and c['config_radt_sw_scheme'] == 'rrtmg_sw')

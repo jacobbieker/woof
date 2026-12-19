@@ -218,7 +218,8 @@ class RdaB:
     """WOOF-RDA's ``MultiScaleMpasB`` as a :class:`HexB`: B = Sigma S S Sigma per variable, S
     applied on the GPU in float32 on each ``(nCells, nVertLevels)`` field (surface fields as one
     level).  ``stddev`` maps variable -> standard deviation (scalar or array); variables without
-    one are taken as unit.  This is the production covariance, not an MPAS-JEDI parity path.
+    one are taken as unit (``woof hex var`` refuses that: its configs must cover every variable).
+    This is the production covariance, not an MPAS-JEDI parity path.
 
     As RDA builds it, S S is not a correlation: its diagonal is far below one (about 0.008 at
     the storm-scale ``scales`` RDA's 4dvar engine uses), so ``stddev`` is not the background
