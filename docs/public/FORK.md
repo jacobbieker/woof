@@ -2477,7 +2477,7 @@ friends). So far:
     Both remaps also have an upper bound: no move may raise the whole KE
     (ratio <= 1). The resolved ratio above 1 is the grid-scale mode that
     psi/chi carries, not new energy: the whole KE always falls at a move,
-    and grid-scale noise shrinks (KE x0.64 per move on the stitched family).
+    and grid-scale noise shrinks (max |u| x0.64 per move on the stitched family).
   - G-M2 still passes. A lake over relief stays at max |u| 2.6e-11 m/s,
     and a stratified flat ocean at 3.7e-12. A stratified ocean over relief
     reaches at most 0.61x the no-move control's max |u| and 0.52x its KE.
