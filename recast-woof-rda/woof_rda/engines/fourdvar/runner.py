@@ -1271,6 +1271,30 @@ def _load_optional_aux_obs(
                 vad_s1 = _mk_vad(w_vad_s1)
                 vad_s2 = _mk_vad(w_vad_s2)
 
+    # 1b. Aircraft ascent/descent profiles: the acars_*.npz an aux folder holds (only when a user put one there:
+    # `woof rda sharp-acars` writes one), each level within the analysis window; recipe key aircraft_profiles: false
+    # leaves them out
+    ac_up = None
+    ac_info: Dict[str, Any] = {"enabled": bool(o_cfg.get("aircraft_profiles", True)), "levels": 0, "files": []}
+    # fork: the aircraft files of the fork's own builders (build-wis2 / build-prepbufr) are the fork's include_acars
+    # term (_load_wis2_upper_air), never this one, so a WIS2 or PrepBUFR folder is read as before
+    ac_files = [p for p in sorted(Path(aux_obs_root).glob("acars_*.npz"))
+                if not p.name.startswith(_FORK_ACARS_PREFIXES)] if (
+        ac_info["enabled"] and aux_obs_root is not None and Path(aux_obs_root).is_dir()) else []
+    if ac_files:
+        from woof_rda.engines.fourdvar.all7_obs_operators_gpu import load_upper_air_3d_obs
+
+        ac_up = load_upper_air_3d_obs(
+            Path(aux_obs_root), geom, tree_deg, t_beg_ep, t0_ep, logp_model_cnz=None, include_raob=False,
+            include_acars=True, include_vad=False, w_acars=float(o_cfg.get("w_aircraft_profiles", 1.0)),
+            acars_path=ac_files[0],
+        )
+        ac_info["files"] = [str(ac_files[0])]
+        ac_info["levels"] = int(ac_up.interp.nObs) if ac_up is not None else 0
+    vad_on = bool(o_cfg.get("vad_wind_profiles", True))
+    upper_s1 = _merge_upper_air(vad_s1 if vad_on else None, ac_up, geom)
+    upper_s2 = _merge_upper_air(vad_s2 if vad_on else None, ac_up, geom)
+
     # 2. Dense surface training stations (strictly split_withheld == 0)
     sfc_slots: List[Optional[DenseSurfaceObs]] = []
     if (rda_sources.sources(o_cfg) or {}).get("surface"):
@@ -1357,8 +1381,29 @@ def _load_optional_aux_obs(
         "stations_per_slot": [int(s.n_train_stations) if s is not None else 0 for s in sfc_slots],
         "obs_per_slot": [int(s.n_obs) if s is not None else 0 for s in sfc_slots],
     }
-    return {"vad_s1": vad_s1, "vad_s2": vad_s2, "sfc_slots": sfc_slots, "glm_slots": glm_slots, "center_lat": center_lat,
-            "sfc_info": sfc_info}
+    return {"vad_s1": vad_s1, "vad_s2": vad_s2, "upper_s1": upper_s1, "upper_s2": upper_s2, "sfc_slots": sfc_slots,
+            "glm_slots": glm_slots, "center_lat": center_lat, "sfc_info": sfc_info, "aircraft_profiles": ac_info}
+
+
+#: fork: the aircraft files ``woof rda build-wis2`` and ``build-prepbufr`` write (read by _load_wis2_upper_air)
+_FORK_ACARS_PREFIXES = ("acars_wis2_", "acars_prepbufr_")
+
+
+def _merge_upper_air(a: Any, b: Any, geom: Any) -> Any:
+    """One UpperAir3DObs of two (VAD winds and aircraft profiles); either may be None."""
+    if a is None or b is None:
+        return a if b is None else b
+    import cupy as cp
+    from woof_rda.engines.fourdvar.all7_obs_operators_gpu import UpperAir3DObs, _concat_interp3d
+
+    cat = lambda name: cp.concatenate([getattr(a, name), getattr(b, name)])
+    counts = {k: int(a.counts.get(k, 0)) + int(b.counts.get(k, 0)) for k in set(a.counts) | set(b.counts)}
+    return UpperAir3DObs(
+        interp=_concat_interp3d([a.interp, b.interp], geom.nVert),
+        u_obs=cat("u_obs"), v_obs=cat("v_obs"), t_obs=cat("t_obs"), qv_obs=cat("qv_obs"),
+        inv_sig_uv=cat("inv_sig_uv"), inv_sig_t=cat("inv_sig_t"), inv_sig_qv=cat("inv_sig_qv"),
+        w_uv=cat("w_uv"), w_t=cat("w_t"), w_qv=cat("w_qv"), counts=counts,
+    )
 
 
 def _load_goes_abi_closest(
@@ -1605,25 +1650,6 @@ def _load_composite(aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, slot
     return (slots if any(x is not None for x in slots) else None), counts
 
 
-def _upper_air(vad: Any, wis2: Any) -> Any:
-    """The upper-air term's observations: the VAD winds, WIS2's, or both in one set (upstream: VAD alone)."""
-    if wis2 is None or wis2.interp.nObs == 0:
-        return vad
-    if vad is None or vad.interp.nObs == 0:
-        return wis2
-    import cupy as cp
-    from woof_rda.engines.fourdvar.all7_obs_operators_gpu import UpperAir3DObs, _concat_interp3d
-
-    cat = lambda name: cp.concatenate([getattr(vad, name), getattr(wis2, name)])  # noqa: E731
-    counts = {k: int(vad.counts.get(k, 0)) + int(wis2.counts.get(k, 0)) for k in set(vad.counts) | set(wis2.counts)}
-    return UpperAir3DObs(
-        interp=_concat_interp3d([vad.interp, wis2.interp], vad.interp.nVert),
-        **{k: cat(k) for k in ("u_obs", "v_obs", "t_obs", "qv_obs", "inv_sig_uv", "inv_sig_t", "inv_sig_qv", "w_uv",
-                               "w_t", "w_qv")},
-        counts=counts,
-    )
-
-
 def _load_clear_wv(
     sat: Mapping[str, Any], aux_obs_root: Optional[Path], geom: Any, tree_deg: Any, t0_dt: dt.datetime,
     center_lat: float, t_g: Any, qv_g: Any, p_g: Any, o_cfg: Mapping[str, Any], col_levels: Mapping[str, Any],
@@ -1846,8 +1872,7 @@ def run_phase_da(
                 "rh": None,
                 "glm": None,
                 "sfc": None,
-                "upper": _upper_air(aux["vad_s1"] if bool(o_cfg.get("vad_wind_profiles", True)) else None, wis2_upper)
-                if m == win_min else None,
+                "upper": _merge_upper_air(aux["upper_s1"], wis2_upper, geom) if m == win_min else None,
                 "abi": abi_obs if m == win_min else None,
                 **({"ro": gnss_ro if m == win_min else None} if gnss_ro is not None else {}),
                 **({"composite": comp_slots[i]} if comp_slots is not None else {}),
@@ -1953,8 +1978,7 @@ def run_phase_da(
             "rh": rh_slots[i],
             "glm": aux["glm_slots"][i] if sat_terms["lightning"] is not None else None,
             "sfc": aux["sfc_slots"][i],
-            "upper": _upper_air(aux["vad_s2"] if bool(o_cfg.get("vad_wind_profiles", True)) else None, wis2_upper)
-            if m == win_min else None,
+            "upper": _merge_upper_air(aux["upper_s2"], wis2_upper, geom) if m == win_min else None,
             "abi": abi_obs if m == win_min else None,
             **({"ro": gnss_ro if m == win_min else None} if gnss_ro is not None else {}),
             **({"composite": comp_slots[i]} if comp_slots is not None else {}),
@@ -2015,6 +2039,7 @@ def run_phase_da(
     )
     stage_times["write_analysis_s"] = round(time.perf_counter() - t_wr0, 2)
     surface_stations = dict(aux["sfc_info"])
+    aircraft_profiles = dict(aux.get("aircraft_profiles", {}))
     sfc_t0 = aux["sfc_slots"][-1] if aux["sfc_slots"] else None
     surface_stations["t0_against_background_and_analysis"] = (
         _station_omb_oma(sfc_t0, Path(h_end), out_an) if sfc_t0 is not None and sfc_t0.n_obs > 0 else None
@@ -2074,6 +2099,7 @@ def run_phase_da(
         "incremental_writeback_stats": wb_stats,
         "mrms_files_opened": _mrms_tracker.mrms_files_analysis(),
         "surface_stations": surface_stations,
+        "aircraft_profiles": aircraft_profiles,
         "out_an_nc": str(out_an),
         "lbc_dir": str(fc_lbc_dir),
     }
@@ -2440,6 +2466,7 @@ def _run_full_cycle_locked(
         "incremental_writeback_stats": da_rec["incremental_writeback_stats"],
         "radar_window_dir": str(obs_win_dir),
         "surface_stations": da_rec.get("surface_stations"),
+        "aircraft_profiles": da_rec.get("aircraft_profiles"),
         "out_an_nc": da_rec["out_an_nc"],
         "forecast_dir": str(fc_dir) if not skip_forecast else None,
         rda_physics_mode.RECEIPT_KEY: physics_mode_record,

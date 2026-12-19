@@ -681,6 +681,12 @@ def _cmd_mesh_receipt(argv: Sequence[str]) -> int:
         sys.argv = old_argv
 
 
+def _cmd_sharp_acars(argv: Sequence[str]) -> int:
+    from .obs import sharp_acars
+
+    return int(sharp_acars.main(list(argv)))
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args_list = list(sys.argv[1:] if argv is None else argv)
     try:
@@ -700,7 +706,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "  build-wis2      Build surface, sounding, aircraft and radio-occultation files from the WIS2 archive for the 4dvar engine\n"
                 "  build-prepbufr  Build the same files from NCEP GDAS PrepBUFR and GNSS-RO (any date since 1997)\n"
                 "  build-composite Build a 2-D radar composite reflectivity file (OPERA, Nordic, UK) for the 4dvar engine\n"
-                "  coverage        What the engines can run and assimilate over an --area (box, circle, cap, global)"
+                "  coverage        What the engines can run and assimilate over an --area (box, circle, cap, global)\n"
+                "  sharp-acars     Aircraft ascent/descent soundings from the OU SHARP archive into an aux folder (opt-in;\n"
+                "                  research and verification, cases older than 48 hours; the site states no terms)"
             )
             return EXIT_OK
         if args_list[0] in ("-V", "--version"):
@@ -747,9 +755,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             from .obs import composite
 
             return composite.main(rest)
+        if sub == "sharp-acars":
+            return _cmd_sharp_acars(rest)
         raise RefusedInputError(f"UNKNOWN COMMAND '{sub}': expected one of run, doctor, verify-receipt, build-obs, "
                                 "mesh-receipt, build-mtg, build-geo-wv, build-glm, build-wis2, build-prepbufr, "
-                                "build-composite, coverage")
+                                "build-composite, coverage, sharp-acars")
     except (RefusedInputError, MissingDataError, InsufficientVramError) as exc:
         print(f"REFUSED (rc={exc.exit_code}): {exc}", file=sys.stderr, flush=True)
         return int(exc.exit_code)
