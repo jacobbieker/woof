@@ -1829,11 +1829,14 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   rows run on both within the baseline's budget tolerances, KF-CuP among
   them with no negative `rainc` (the capped-downdraft floor), and the
   hail-aware Thompson (mp38) on its staged tables. CAM radiation runs on
-  CUDA and is refused on Metal. Slab and RUC land run but are not
-  graded: they need their own soil-level init, so the baseline has no
-  run on it. Pleim-Xiu, SSiB, land off, the surface-layer off and
+  CUDA and is refused on Metal. Land off, the surface-layer off and
   ideal-SCM rows, MAD-WRF, Eta (mp95), Dudhia and GSFC shortwave-only
-  and radiation off are refused by name on both.
+  and radiation off are refused by name on both, as is slab land on the
+  case's four soil levels. The land schemes that integrate other soil
+  levels run on their own init (`option-matrix-varres-soil.json`): slab
+  (5) and RUC (9) run on both backends, ungraded because the baseline
+  has no run on that init; Pleim-Xiu (no `landusef` in the surface
+  statics) and SSiB (3 levels) are refused by name.
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)
