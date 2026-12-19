@@ -684,9 +684,18 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   command in a host-backend child process (CPU binary64; it prints that it
   does): a process has one backend, and the window's binary64 kernels do not
   run on Metal yet. The child is slow (about 150 s per TL or AD sweep of the
-  L0 tutorial on an M3 Max). `--tl window` needs strict mode (`GPUWM_WRF_EXACT=1`): the
-  window ports WRF's strict-order step and reads the forecast's
-  perturbation pressure, which woof keeps only there.
+  L0 tutorial on an M3 Max). `--tl window` runs in either mode. The
+  window ports WRF's strict-order step; in the default (fast) mode the
+  forecast's states are re-expressed in its storage (`theta - 300` and
+  p'), and on CUDA the L0 simplified physics take the fused kernels
+  (`WOOF_WRFPLUS_FUSED_PHYSICS=0` keeps the tape). The receipt's
+  `recipe.window` names the mode and the physics route. Fast mode is not
+  word-exact: on the L0 4.8.1 lane its starting cost is 57,416 against
+  WRFDA's 57,215 (3.5e-3; exact mode 57,248, 6e-4), a tolerance the
+  user accepted (2026-12-19). Parity gates run in exact mode
+  (`GPUWM_WRF_EXACT=1`), whose words are unchanged.
+  `GPUWM_WRF_EXACT=1` with `WOOF_WRF_EXACT_DIAGNOSTICS=0` is refused: it
+  keeps no p'.
 - **Defaults.** The window runs from `--first-guess`'s time to
   `--time-window-max`, or to the last slot at `--var4d-bin` spacing.
   `--time-step` defaults to the first guess's `DT` and must equal the
