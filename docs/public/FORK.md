@@ -3642,6 +3642,9 @@ runs against them (O-B, O-A and the error against the nature run). Its files are
 IODA's own types, so MPAS-JEDI reads them too: on a hex forecast background,
 MPAS-JEDI 4.0.1 and `woof hex var` agree on J(0) to 5.5e-10, and their increments
 correlate at 1.000000000000 (the J-hex lane, `tools/mpasjedi_oracle/dump_h5c.sh`).
+A 5-day, 6-hourly 60 km global OSSE cycle with the production hybrid B (RdaB plus
+`RdaEnsembleB`) is stable, and its error against the nature run is below the free run's:
+day-5 theta error 1.72 K against 2.32 K, zonal wind 2.38 m/s against 3.93 m/s.
 Hex 3D-Var has an opt-in `RdaSurface` obs operator (`woof.hex.var.rda_surface`): WOOF-RDA's
 global surface operator on the lowest model level, with its elevation, 2 m and 10 m
 transfer factors and gross check. With the observations at cell centres it matches RDA's
