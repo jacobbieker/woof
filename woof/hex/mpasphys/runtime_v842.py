@@ -2800,7 +2800,30 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             columns = None
             from ..turbo_controls import fwd_speed_enabled as _fwd_speed_step_ctx, set_step_context as _turbo_set_step
             _fwd_ctx_active = _fwd_speed_step_ctx()
-            for step in range(steps+1):
+            # --adaptive-timestep (woof.hex.mpasphys.adaptive_v842): WRF's adaptive step on this route; off by default,
+            # and with it off nothing below differs from the fixed step's loop.
+            adaptive = None
+            if (getattr(arguments, 'adaptive_timestep', 'off') or 'off') != 'off':
+                from .adaptive_v842 import attach as attach_adaptive
+                adaptive = attach_adaptive(arguments, config=config, layout=layout, dycore=dycore, session=session,
+                    native=native, mesh=mesh, vertical=grid.vertical_grid, streams=streams, dt=dt, steps=steps,
+                    library=library, moving=moving, execution=execution, diagnostics=diagnostics, output=output,
+                    attachments={'chemistry': chemistry, 'config_solar_diagnostics': solar, 'LES': les,
+                                 'the wave coupling': wave_binding, 'nest triggers': nest_look,
+                                 'the balance series': balance, 'the stochastic physics': getattr(coupling, 'stochastic', None),
+                                 'IAU': coupling.iau, 'nudging': getattr(coupling, 'nudging', None),
+                                 'observation nudging': getattr(coupling, 'obs_nudging', None),
+                                 'the WRF-Solar EPS': getattr(session, 'wrfsolar_eps', None),
+                                 'the full-step LTS shadow': fullstep_shadow,
+                                 'the coupled ocean': getattr(session, 'ocean_coupled', None),
+                                 'the PWP ocean': getattr(session, 'ocean_pwp', None)})
+                receipt['adaptive_timestep'] = adaptive.receipt()
+                print(json.dumps({'adaptive_timestep': receipt['adaptive_timestep']}), flush=True)
+            for step in (range(steps+1) if adaptive is None else adaptive.steps()):
+                if adaptive is not None:
+                    # The live step for every reader below, and the loop's end at the clock's last step.
+                    dt = adaptive.dt
+                    steps = adaptive.bound(step)
                 if step and nest_look is not None:
                     nest_look.begin(step)
                 if step:
@@ -2841,7 +2864,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             # Keyed by the physics call's itimestep (tempo_v303.radii_due), the continued one on a resume.
                             session.pool_readers_after_step = (step+physics_step_offset, physics_pool_readers_due(
                                 output, step=step, steps=steps, dt=dt, moving=moving, execution=execution))
-                            session.begin_step(step+physics_step_offset,physics_seconds_offset+(step-1)*dt)
+                            session.begin_step(step+physics_step_offset,physics_seconds_offset+(step-1)*dt
+                                               if adaptive is None else adaptive.start_seconds(step))
                             commit_outer_scalar_groups(session, dycore.atmosphere, dycore.cp)
                         coupling.itimestep=step
                         acoustic_output = {}
@@ -2884,6 +2908,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             wave_binding.after_mpas_step(session, wave_offset+step*dt)
                         if nest_look is not None:
                             nest_look.after_step(step, dycore)
+                        if adaptive is not None:
+                            adaptive.after_step(step)
                         deferred_checks.flush(step)
                     if step == 1:
                         time_ledger.emit("forecast.first_step", "end", attrs=card_attrs)
@@ -2966,7 +2992,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             timing['pools_downloaded'] = True
                         writing = perf_counter()
                         write_native_output(native,streams,step=step,receipt=receipt,session=session,
-                                            time_seconds=step*dt,output=output,dt=dt)
+                                            time_seconds=step*dt if adaptive is None else adaptive.seconds_at(step),
+                                            output=output,dt=dt)
                         timing['write_seconds'] = perf_counter() - writing
                         if wave_binding is not None:
                             wave_binding.service.output(wave_offset+step*dt)
@@ -3001,6 +3028,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                     break
             if _fwd_ctx_active:
                 _turbo_set_step(None, is_history=False)
+            if adaptive is not None:
+                receipt['adaptive_timestep'] = adaptive.receipt()
+                adaptive.write_series(out/'adaptive-timestep.jsonl')
             deferred_checks.finish()
             receipt['deferred_checks'] = deferred_checks.receipt()
             time_ledger.end_if_open("forecast.integrate")

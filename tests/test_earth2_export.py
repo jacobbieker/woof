@@ -69,6 +69,14 @@ def test_tick_zero_reflectivity_uses_initial_hydrometeors():
     state.ng = cp.zeros(shape, dtype=cp.float32)
     state.volg = cp.zeros(shape, dtype=cp.float32)
     for mp in (5, 900):
+        if mp == 900:
+            # TEMPO's tables come from the Rust init library, which a fresh
+            # checkout has not built.
+            from woof.core import tempo_rust
+            try:
+                tempo_rust.resolve()
+            except FileNotFoundError as error:
+                pytest.skip(f"rw-tempo library not built: {error}")
         cfg = SimpleNamespace(mp_physics=mp, dt=60)
         prognostic = {n: getattr(state, n).copy() for n in
                       ('p', 'thp', 'qv', 'qc', 'qr', 'qi', 'qs', 'qg', 'nr', 'ng', 'volg', 'f_rimef')}
