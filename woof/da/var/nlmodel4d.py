@@ -290,6 +290,27 @@ def _host(a) -> np.ndarray:
     return np.asarray(a.get() if hasattr(a, "get") else a, dtype=np.float64)
 
 
+def _slot_array(state, w: str):
+    """The forecast's array for :data:`SLOT_FIELDS` name ``w``, as WRF's
+    history holds it: ``T`` is ``theta - 300`` and ``P`` is p'.  Strict
+    mode stores both so (``thb = 300``, the carried p'); default mode holds
+    ``theta - thb`` and the full pressure, re-expressed here in binary32
+    (``(thb + thp) - 300`` and ``p - pb``, the words its history writes)."""
+    if w == "p_pert":
+        p = getattr(state, "p_perturbation", None)
+        if p is not None:
+            return p
+        pb = state.pb if state.pb.ndim == 3 else state.pb[:, None, None]
+        return state.p - pb
+    if w == "thp":
+        from woof import wrf_exact
+        if wrf_exact.ENABLED:
+            return state.thp
+        thb = state.thb if state.thb.ndim == 3 else state.thb[:, None, None]
+        return (thb + state.thp) - np.float32(300.0)
+    return getattr(state, w)
+
+
 def _slot_firstguess(base, arrays: dict, n: int, seconds: float):
     """Slot ``n``'s first guess: ``base``'s fields with :data:`SLOT_FIELDS`
     from ``arrays`` (woof's ``(k, j, i)`` names), stamped ``seconds`` after ``base``."""
@@ -449,9 +470,7 @@ class ForecastModel:
                         x[halo][...] = x["mup"]
                 box["states"].append(x)
             if k % self.sps == 0:
-                box["slots"][k // self.sps] = {w: _host(getattr(state, w) if w != "p_pert"
-                                                        else state.p_perturbation)
-                                               for w in SLOT_FIELDS.values()}
+                box["slots"][k // self.sps] = {w: _host(_slot_array(state, w)) for w in SLOT_FIELDS.values()}
 
         self.write(f"4D-Var: nonlinear model (woof forecast), outer loop {it}: {self.nsteps} steps of "
                    f"{self.time_step} s ({'full physics' if _has_physics(cfg) else 'adiabatic'})")

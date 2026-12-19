@@ -1811,7 +1811,17 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)
-runs on the WOOF column route (R1) only, and is refused with `--nudging`.
+runs on the WOOF column route (R1) and, opt-in, on the MPAS v8.4.2 suite
+route (R2, one card, cold start). On R2 each step re-binds every holder
+of the step (the dycore, the native physics scalars, the welded physics
+slots and the native clock), and the clock lands on the physics periods
+and the stream intervals. Held at a fixed step, the R2 adaptive run
+matches the fixed-step run bitwise. R2 refuses these by name: a cumulus
+interval, IAU, a named MPAS library, moving regions, restarts and
+checkpoints, and every attachment or diagnostic that reads the step once
+at setup (the accumulation, reduction, AFWA, lightning, HAILCAST and
+space-weather diagnostics, LES, chemistry, nudging and others). Both
+routes refuse it with `--nudging`.
 Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
@@ -3572,6 +3582,11 @@ on Metal. With a CUDA device each slot's conventional `H'`
 and `H'^T` run on the device in binary64, with the host stencil's words
 (`WOOF_VAR4D_OBS=host` keeps them on the host, as does the host rerun on Metal); on the L1 lane that
 removes the ~9 s host scatter.
+The 4D-Var window (`--tl window`) also runs in the default (fast) mode:
+the forecast's states are re-expressed in the window's strict storage,
+and on CUDA the L0 simplified physics take the fused kernels. Fast mode's
+starting cost is within 3.5e-3 of WRFDA 4.8.1's on the L0 lane (exact
+mode: 6e-4); parity gates stay in exact mode, whose words are unchanged.
 Radiance scenes of one sensor with different bands share one VarBC channel
 layout (the missing band is rejected by QC); agreeing scenes are untouched.
 WRFDA's lightning assimilation (experimental; `woof var --lightning-obs
@@ -3632,6 +3647,9 @@ runs against them (O-B, O-A and the error against the nature run). Its files are
 IODA's own types, so MPAS-JEDI reads them too: on a hex forecast background,
 MPAS-JEDI 4.0.1 and `woof hex var` agree on J(0) to 5.5e-10, and their increments
 correlate at 1.000000000000 (the J-hex lane, `tools/mpasjedi_oracle/dump_h5c.sh`).
+A 5-day, 6-hourly 60 km global OSSE cycle with the production hybrid B (RdaB plus
+`RdaEnsembleB`) is stable, and its error against the nature run is below the free run's:
+day-5 theta error 1.72 K against 2.32 K, zonal wind 2.38 m/s against 3.93 m/s.
 Hex 3D-Var has an opt-in `RdaSurface` obs operator (`woof.hex.var.rda_surface`): WOOF-RDA's
 global surface operator on the lowest model level, with its elevation, 2 m and 10 m
 transfer factors and gross check. With the observations at cell centres it matches RDA's
@@ -3657,7 +3675,9 @@ Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
 4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15
 and increments to 7e-14; the production hybrid is WOOF-RDA's static B plus
-`RdaEnsembleB`.
+`RdaEnsembleB`. `woof hex var` refuses a `kind: rda` covariance (alone or as
+`rda hybrid`'s static part) unless `stddev` covers every analysed variable;
+it no longer takes 1.0 for the missing ones.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into

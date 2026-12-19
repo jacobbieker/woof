@@ -684,9 +684,18 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   command in a host-backend child process (CPU binary64; it prints that it
   does): a process has one backend, and the window's binary64 kernels do not
   run on Metal yet. The child is slow (about 150 s per TL or AD sweep of the
-  L0 tutorial on an M3 Max). `--tl window` needs strict mode (`GPUWM_WRF_EXACT=1`): the
-  window ports WRF's strict-order step and reads the forecast's
-  perturbation pressure, which woof keeps only there.
+  L0 tutorial on an M3 Max). `--tl window` runs in either mode. The
+  window ports WRF's strict-order step; in the default (fast) mode the
+  forecast's states are re-expressed in its storage (`theta - 300` and
+  p'), and on CUDA the L0 simplified physics take the fused kernels
+  (`WOOF_WRFPLUS_FUSED_PHYSICS=0` keeps the tape). The receipt's
+  `recipe.window` names the mode and the physics route. Fast mode is not
+  word-exact: on the L0 4.8.1 lane its starting cost is 57,416 against
+  WRFDA's 57,215 (3.5e-3; exact mode 57,248, 6e-4), a tolerance the
+  user accepted (2026-12-19). Parity gates run in exact mode
+  (`GPUWM_WRF_EXACT=1`), whose words are unchanged.
+  `GPUWM_WRF_EXACT=1` with `WOOF_WRF_EXACT_DIAGNOSTICS=0` is refused: it
+  keeps no p'.
 - **Defaults.** The window runs from `--first-guess`'s time to
   `--time-window-max`, or to the last slot at `--var4d-bin` spacing.
   `--time-step` defaults to the first guess's `DT` and must equal the
@@ -1528,6 +1537,12 @@ no wheel). Without it, `NicasB` refuses and hex 3D-Var uses `RdaB`.
   about 1e-7, so DRPCG with `RdaB` stops reducing the residual near there: give it
   a gradient norm reduction of 1e-6 or more, not the parity lane's 1e-10. B^-1 is SABER's: GMRESR from zero,
   10 iterations, tolerance 1e-3. It gives only the printed nonlinear Jb.
+- `woof hex var` refuses a `kind: rda` covariance (also the `static` part of
+  `rda hybrid`) unless `stddev` gives every analysed variable a standard deviation,
+  as a mapping or a control-stream file (user decision, 2026-12-19). `RdaB` would
+  otherwise take 1.0 for each missing variable, which is 1 kg/kg for humidity and
+  1 Pa for surface pressure. The first 60 km H5c cycle ran that way by mistake.
+  The Python `RdaB` keeps its 1.0 default. Test: `tests/test_hex_var_rdab_stddev.py`.
 - `RdaB` options (H4a; `normalise` is the default since 2026-12-17, `synoptic` is
   opt-in). As RDA builds it, S S
   is not a correlation. Its diagonal is about 0.008 at RDA's storm-scale scales,
@@ -1742,6 +1757,52 @@ MPAS-JEDI 4.0.1 and `woof hex var` run the same 3D-Var on the same files:
 | increment rel max, T/u/v | | 3e-7 to 7e-7 |
 
 The gate is corr >= 0.999999 and a max difference within 1e-5 of the largest value, per variable and loop, and J(0) within 1e-8.
+
+60 km, 5-day cycle with the production hybrid B (identical twin, x1.163842 global mesh,
+Metal, from 2022-09-24 00 UTC). The nature run is a 120-hour free forecast. The control
+(no DA) and the cycled run start from init + 1.5 K cos(2 lon) cos(lat) in theta.
+- `var-cycle` runs 20 cycles of 6 hours on the restart route, with `--prune`.
+- Each cycle assimilates 400 sondes (T, u, v, q), 4,000 aircraft (T, u, v) and 2,000
+  surface pressures (seed 1218), with 2 x 15 DRPCG iterations.
+- B is `kind: rda hybrid` with `beta_ens: 0.5`. The static part is `RdaB` (normalised),
+  with stddev T 1 K, q 1e-3 kg/kg, u and v 2.5 m/s and ps 100 Pa. The ensemble part is
+  `RdaEnsembleB` on 8 members: 6-hour forecasts from seeded 1 K RMS theta perturbations.
+- A 3D-Var takes about 2.2 minutes and a 6-hour leg about 6 minutes.
+
+Means over the 20 cycles (the last 5 cycles in brackets):
+
+| | cycled O-B | control O-B | cycled O-A |
+|---|---|---|---|
+| sonde T (K) | 1.24 (1.40) | 1.31 (1.49) | 0.83 |
+| sonde u (m/s) | 2.69 (3.13) | 3.54 (4.47) | 1.63 |
+| sonde q (g/kg) | 1.1 (1.1) | 1.2 (1.3) | 0.9 |
+| aircraft T (K) | 1.19 (1.32) | 1.29 (1.50) | 0.82 |
+| station pressure (Pa) | 125 (124) | 180 (199) | 71 |
+
+| background error vs nature | cycled, mean | control, mean | cycled, day 5 | control, day 5 |
+|---|---|---|---|---|
+| theta (K) | 1.29 | 1.75 | 1.72 | 2.32 |
+| zonal wind (m/s) | 1.71 | 2.68 | 2.38 | 3.93 |
+| meridional wind (m/s) | 1.66 | 2.41 | 2.34 | 3.80 |
+| surface pressure (Pa) | 71 | 149 | 83 | 220 |
+| qv (g/kg) | 0.5 | 0.7 | 0.7 | 1.0 |
+
+- The cycle is stable. In cycle 1, J falls by 71 %. In cycles 2 to 20 it falls by 56
+  to 60 %: from between 17,700 and 33,800 at the start to between 7,600 and 13,600.
+- From the second cycle on, the cycled run's error against the nature run is below
+  the control's at every time and in every variable. Its O-B is lower too, except
+  for T at two times (cycles 7 and 8: aircraft 1.19 against 1.18 K, sonde 1.26
+  against 1.25 K). The first background is the control itself.
+- The error against the nature run still grows in both runs: theta from 0.76 K to
+  1.72 K cycled, and to 2.32 K in the control. This is the twin's fast error growth;
+  by day 5, cycling has cut it by about a quarter in theta and by about 40 % in wind.
+- The analysis fits the observations closely (sonde T O-A 0.83 K), but it barely
+  lowers the global theta error between the stations after cycle 1 (for example
+  1.55 K before and after at 2022-09-28 00 UTC).
+- An earlier run left out `stddev`, so RdaB took 1.0 for every variable. Its
+  increments were about 1e-3 K, and the cycled run did worse than the control.
+  `woof hex var` now refuses a `kind: rda` B without a stddev for every analysed
+  variable.
 
 ### Hex 3D-Var and WOOF-RDA 4D-Var, one cycle and its forecast (H5d)
 
