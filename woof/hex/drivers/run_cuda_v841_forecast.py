@@ -4036,6 +4036,10 @@ def execute_forecast(
             ),
         )
     join_prepared_fingerprint(host)
+    # WRF's lightning on this route (woof.hex.arwen_lightning, opt-in): the layouts it is not wired to are refused
+    # by name before a card is taken; off, nothing here runs.
+    from woof.hex import arwen_lightning as arwen_lightning_module
+    arwen_lightning_module.refuse_for_run(host, adaptive=adaptive, cycling=cycling)
     tc_frame_count = 0
     tc_allowance = 0
     if tc_climate is not None:
@@ -4062,6 +4066,7 @@ def execute_forecast(
         refuse_unwired("active full-step local time stepping (the class executor)")
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(host, "active full-step local time stepping (the class executor)")
+        arwen_lightning_module.refuse_unwired(host, "active full-step local time stepping (the class executor)")
         if nudging is not None:
             # The class executor is handed no nudging, so the forecast would run without the forcing it asked for;
             # the door refuses the same combination (HEX_NUDGING_LTS), this is the driver's own entry point.
@@ -4383,6 +4388,7 @@ def execute_forecast(
     if lts_attachment is not None:
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(host, "local time stepping")
+        arwen_lightning_module.refuse_unwired(host, "local time stepping")
     # The opt-in LES closure is attached inside the device stack
     # (proof._construct_device_stack), so every stack that carries an LES
     # configuration carries the closure; None when config_les_model='none'.
@@ -4630,6 +4636,10 @@ def execute_forecast(
     uh_frames = {}
     from woof.hex import uh_layers as uh_layers_module
     uh_layers = uh_layers_module.for_arwen(cp, host["prepared"].mesh, n_cells=int(N_CELLS))
+    # WRF's lightning_option 1-3 (woof.hex.arwen_lightning): None unless --physics lightning_option asks for it.
+    lightning_frames = {}
+    lightning = arwen_lightning_module.for_arwen(cp, host, stack["backend"], n_cells=int(N_CELLS),
+                                                 dt=float(DT_SECONDS))
     # The GFS v17 history stream (woof.hex.gfs_history): GFS's diag-table fields, units and time operations in a
     # gfs-sfcf.<valid>.nc beside each history frame.  Off unless WOOF_HEX_GFS_HISTORY=1: None, nothing else runs.
     from woof.hex import gfs_history as gfs_history_module
@@ -4741,6 +4751,8 @@ def execute_forecast(
             snapshot['spacewx_fields'] = spacewx_frames.pop(step)
         if step in uh_frames:
             snapshot['arrays'].update(uh_frames.pop(step))
+        if step in lightning_frames:
+            snapshot['arrays'].update(lightning_frames.pop(step))
         time_ledger.emit("forecast.output.capture.finish", "begin", attrs={"step": step})
         if step == 0:
             if "f000_completed_surface_diagnostics" not in snapshot["receipt"]:
@@ -4927,6 +4939,8 @@ def execute_forecast(
                 int(host["prepared"].mesh.n_cells))
         if uh_layers is not None:
             uh_frames[step] = uh_layers_module.arwen_history_arrays(uh_layers)
+        if lightning is not None:
+            lightning_frames[step] = lightning.history_arrays()
         if gfs_stream is not None and gfs_stream.error is None:
             # the rows formed on the card, their one copy queued on the producer stream (no sync here)
             gfs_frames[step] = gfs_history_module.take_frame(gfs_stream, float(step) * float(DT_SECONDS))
@@ -5112,6 +5126,7 @@ def execute_forecast(
                              graph_controller.stats["replayed_subcycles"])
             from woof.hex.turbo_controls import set_step_context as _turbo_set_step
             _turbo_set_step(step, is_history=(step in capture_steps or step == steps))
+            lightning_due = lightning is not None and lightning.due(step)
             try:
                 result = proof.execute_composite_step(
                     driver=stack["driver"],
@@ -5126,7 +5141,8 @@ def execute_forecast(
                     # computes refl10cm inside its own microphysics call.
                     refl_10cm_due=(step in capture_steps or radar.due(step) or
                                    (nest_trigger is not None and nest_trigger.due(step)
-                                    and "refl10cm" in nest_trigger.needed_sources())),
+                                    and "refl10cm" in nest_trigger.needed_sources()) or
+                                   (lightning_due and lightning.needs_reflectivity)),
                     **({} if iau_forcing is None and nudging_forcing is None and obs_forcing is None
                        else {"held_forcing": (
                         lambda held, start, length, **context: [
@@ -5209,6 +5225,9 @@ def execute_forecast(
             receipt_writer.submit(step, elapsed, result, surface_execution)
             if uh_layers is not None:
                 uh_layers_module.update_from_driver(uh_layers, stack["driver"])
+            if lightning_due:
+                lightning.update(step, stack["driver"], refl=(stack["backend"].peek_history_refl10cm()
+                                                              if lightning.needs_reflectivity else None))
             if gfs_stream is not None:
                 gfs_history_module.update_from_backend(gfs_stream, stack["backend"],
                                                        t_seconds=float(step) * float(DT_SECONDS),
@@ -5227,6 +5246,9 @@ def execute_forecast(
                         # capture is handed this step's reflectivity.
                         stack["backend"].take_history_refl10cm()
                 nest_trigger.poll()
+            if lightning_due and lightning.needs_reflectivity and step not in capture_steps and not radar.due(step):
+                # Formed only for the lightning: clear it so no later capture is handed this step's reflectivity.
+                stack["backend"].take_history_refl10cm()
             pending_health = (step, current_health, stack["driver"].atmosphere)
             if step == 1 and first_call is not None:
                 hand_f000_first_call(stack["backend"])
@@ -5286,6 +5308,8 @@ def execute_forecast(
     if held_f000:
         finish_capture(0, held_f000.pop(), cycling_done=True)
     loop_seconds = time.perf_counter() - loop_started
+    if lightning is not None:
+        lightning.write_receipt(output_root / "lightning-receipt.json")
     if nest_trigger is not None:
         nest_trigger.poll(final=True)
         (output_root / "nest-trigger-receipt.json").write_text(
