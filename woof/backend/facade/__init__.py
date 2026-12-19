@@ -310,7 +310,7 @@ for _name in ("eye", "identity", "broadcast_arrays", "bincount", "interp", "grad
               "argwhere", "divmod", "angle"):
     globals()[_name] = _on_host(getattr(np, _name))
 broadcast_shapes = np.broadcast_shapes
-_host_matmul = matmul
+_host_matmul = globals()["matmul"]
 
 
 def matmul(a, b, out=None, **kwargs):
@@ -367,7 +367,7 @@ def _norm(x, ord=None, axis=None, keepdims=False):
         from woof.backend.facade._ops import _f64_on_device
         from woof.determinism import enabled
         if x.size >= MIN_DEVICE and x.is_c_contiguous() and _f64_on_device() and not enabled():
-            r = sqrt(REDUCTIONS["sum"](UFUNCS["square"](x)))
+            r = UFUNCS["sqrt"](REDUCTIONS["sum"](UFUNCS["square"](x)))
             v = float(r.get())
             if np.isfinite(v) and v >= 1e-140:
                 return r.reshape((1,) * x.ndim) if keepdims else r
