@@ -2448,6 +2448,44 @@ friends). So far:
     leaves 0.5-20 cm. The global mean ssh no longer shifts.
   - Every move receipt names the master's `min_pbc_fraction` and where its
     cell depths came from.
+- MPAS-Ocean moving high-resolution region, the psi/chi velocity remap
+  (plan M2, woof-original; the moving region's default, approved by the
+  user 2026-12-18 for moving members only; nothing else changes):
+  - `move_pools(..., velocity_remap='psichi')` also carries each level's
+    relative vorticity at the vertices and divergence at the cells. The
+    vorticity goes over the exact overlap of the two members' vertex
+    triangles (`dual_map`, batched spherical clipping) and the divergence
+    over the cell map, each as an intensive mean over the donors wet at
+    the level.
+  - The edges from the cell remap are then corrected by the smallest
+    change, weighted by each edge's KE weight `dvEdge dcEdge`, that meets
+    both. That change is a streamfunction's curl plus a potential's
+    gradient, so the first guess keeps its harmonic part. Copied edges stay
+    bit for bit, and the barotropic transport correction runs afterwards as
+    before. There is one sparse direct solve per wet pattern, on the host,
+    deterministic.
+  - This carries the hexagonal C-grid's grid-scale mode, which the cell
+    vectors cannot hold. `velocity_remap='cell'` keeps the M1a projection.
+  - Volume, heat, salt and tracers are unchanged (G-M1), and a state at
+    rest stays exactly at rest.
+  - G-M3 (240/60 km, three moves, pb CUDA): a move keeps 0.870-0.969 of
+    the eddy's whole KE, against 0.798-0.941 with the cell remap. Measured
+    as before, against the resolved KE before the move, it keeps 1.02-1.11
+    (was 0.963-0.973). The fast ssh variance and barotropic KE after a move
+    stay below the no-move control's. The new gate for psi/chi is >= 0.85
+    of the whole KE per move, on top of the existing >= 0.95 resolved.
+    Both remaps also have an upper bound: no move may raise the whole KE
+    (ratio <= 1). The resolved ratio above 1 is the grid-scale mode that
+    psi/chi carries, not new energy: the whole KE always falls at a move,
+    and grid-scale noise shrinks (max |u| x0.64 per move on the stitched family).
+  - G-M2 still passes. A lake over relief stays at max |u| 2.6e-11 m/s,
+    and a stratified flat ocean at 3.7e-12. A stratified ocean over relief
+    reaches at most 0.61x the no-move control's max |u| and 0.52x its KE.
+  - Gates: `tests/test_mpas_ocean_moving.py` (the vorticity/divergence
+    solve is the identity on one mesh, grid-scale noise does not grow, a
+    curl carries no divergence on graded meshes, dry levels' fill values
+    are ignored) and `tests/test_mpas_ocean_moving_run.py` (G-M3 run with
+    both remaps).
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
