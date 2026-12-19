@@ -1420,7 +1420,17 @@ pub fn plan_bound_fields(
                     )));
                 }
                 let (analysis_time, entry) = supplied.iter().next().expect("one record");
-                if *analysis_time != primary_cycles[0] {
+                // A minute analysis (an Earth-2 data-assimilation row at 07:40) borrows the
+                // hourly donor's whole hour at or before it (woof.earth2_run._donor records
+                // the offset as valid_offset_minutes); any other cycle stays exact.
+                let minute_floor = {
+                    use chrono::Timelike;
+                    let cycle = primary_cycles[0];
+                    (cycle.minute() != 0 || cycle.second() != 0 || cycle.nanosecond() != 0)
+                        .then(|| cycle.with_minute(0).and_then(|t| t.with_second(0)).and_then(|t| t.with_nanosecond(0)))
+                        .flatten()
+                };
+                if *analysis_time != primary_cycles[0] && Some(*analysis_time) != minute_floor {
                     return Err(frame_invalid(format!(
                         "contributing source binding {quoted} supplies {} at {}, \
                          which is not the primary source cycle {}; a hybrid \
@@ -2245,6 +2255,30 @@ mod tests {
         forecast.source_cycle = cycle - chrono::Duration::hours(6);
         let wrong_cycle = collection(&[10.0, 11.0], &[0.0, 1.0], vec![forecast]);
         assert!(plan_bound_fields(&header, &wrong_cycle, &rule).is_err());
+    }
+
+    #[test]
+    fn a_minute_analysis_takes_the_whole_hour_donor_and_nothing_else() {
+        // An Earth-2 analysis at 07:40 borrows the hourly donor at 07:00 (woof.earth2_run._donor);
+        // HealDA's float time axis lands a few nanoseconds past the minute.
+        let floor = at("2026-11-05 07:00:00");
+        for start in [floor + chrono::Duration::minutes(40),
+                      floor + chrono::Duration::minutes(40) + chrono::Duration::nanoseconds(4800)] {
+            let cycles = BTreeMap::from([((start, None), start)]);
+            let names = BTreeSet::from(["surface_pressure".to_owned()]);
+            let header = PrimaryHeader {
+                latitude: &[10.0, 11.0], longitude: &[0.0, 1.0],
+                vertical_values: &[], source_cycles: &cycles, direct_names: &names,
+            };
+            let rule = binding("source_cycle_analysis_broadcast");
+            let donor = collection(&[10.0, 11.0], &[0.0, 1.0], vec![field(floor, "land_fraction", grid(2, 2))]);
+            assert!(plan_bound_fields(&header, &donor, &rule).is_ok());
+            for wrong in [floor - chrono::Duration::hours(1), floor + chrono::Duration::hours(1)] {
+                let donor = collection(&[10.0, 11.0], &[0.0, 1.0], vec![field(wrong, "land_fraction", grid(2, 2))]);
+                let refusal = plan_bound_fields(&header, &donor, &rule).err().unwrap();
+                assert!(refusal.message.contains("not the primary source cycle"), "{refusal}");
+            }
+        }
     }
 
     #[test]

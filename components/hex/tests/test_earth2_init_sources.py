@@ -16,7 +16,7 @@ def row(name='earth2-fcn3'):
 def test_bindings_cover_every_declared_channel_and_complete_pressure_column():
     table = src.load_table()
     generated = [r for r in table['sources'] if r.get('generation')]
-    assert len(generated) == 35
+    assert len(generated) == 36
     for r in generated:
         g = r['generation']
         assert [b['channel'] for b in g['bindings']] == g['channels']
@@ -39,7 +39,7 @@ def test_default_licences_and_research_opt_in_are_enforced_before_generation():
     # code under CC BY 4.0).  NC/ND and unresolved grants stay refused.
     attributed = {'earth2-aifs', 'earth2-aifs2', 'earth2-aifs-ens', 'earth2-aifs2-ens', 'earth2-atlas',
                   'earth2-atlas-si', 'earth2-gencast-mini', 'earth2-weathernext2', 'earth2-weathernext2-mini'}
-    assert {r['id'] for r in defaults} == {'earth2-fcn3', 'earth2-sfno', 'earth2-aurora', *attributed, 'earth2-healda-v2'}
+    assert {r['id'] for r in defaults} == {'earth2-fcn3', 'earth2-sfno', 'earth2-aurora', *attributed, 'earth2-healda-v2', 'earth2-aida'}
     for r in defaults:
         assert src.resolve_source(table, r['id']) is r
         assert all(r['license'][kind]['source'].startswith('https://') for kind in ('code','weights'))
