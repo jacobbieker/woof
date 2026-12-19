@@ -1609,7 +1609,13 @@ def _compose_bound_fields(
                     "broadcast requires exactly one analysis record"
                 )
             analysis_time = next(iter(supplied))
-            if analysis_time != primary_cycles[0]:
+            # A minute analysis (an Earth-2 data-assimilation row at 07:40) borrows the hourly
+            # donor's whole hour at or before it (woof.earth2_run._donor records the offset as
+            # valid_offset_minutes); any other cycle stays exact.  Mirrors mapped-engine join.rs.
+            cycle = primary_cycles[0]
+            minute_floor = (cycle.replace(minute=0, second=0, microsecond=0)
+                            if (cycle.minute or cycle.second or cycle.microsecond) else None)
+            if analysis_time != cycle and analysis_time != minute_floor:
                 raise ValueError(
                     f"contributing source binding {binding_name!r} supplies "
                     f"{name!r} at {analysis_time.isoformat()}, which is not "
