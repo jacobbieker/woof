@@ -344,8 +344,11 @@ def scan_met_file(met: Path, *, nfglevels: int, start_time: str) -> MetInventory
             f"the intermediate file {met} carries no ST*/SM*/SOILT*/SOILM* soil layers; "
             "tslb/smois cannot be initialized. Use a source/Vtable with the declared soil column"
         )
-    stamp = start_time[:13]
-    stamps = sorted(value[:13] for value in valid_times)
+    # To the hour, as always; to the minute for a minute start (an Earth-2 analysis at 07:40), so the 07:00 file
+    # cannot pass for it.
+    width = 13 if start_time[14:16] in ("", "00") else 16
+    stamp = start_time[:width]
+    stamps = sorted(value[:width] for value in valid_times)
     if stamps and stamp not in stamps:
         _refuse(
             f"--start-time {start_time} is not among met valid times {', '.join(stamps)}; "
