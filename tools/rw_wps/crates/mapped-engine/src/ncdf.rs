@@ -1029,6 +1029,18 @@ fn parse_utc_offset(token: &str, timestamp: &str) -> Result<i64> {
     Ok(sign * magnitude_seconds)
 }
 
+/// A decoded offset within the f64 representation error of a whole second is that second.
+///
+/// "hours since 0001-01-01" (Earth2Studio's clock) cannot hold 07:40 exactly: 17758183.67 h sits
+/// a few microseconds off the minute, whichever double is written. Snapping only inside the
+/// value's own rounding error (a few ulps, scaled to seconds) never moves a time the file
+/// represents exactly, nor a genuine sub-second one.
+fn snap_to_whole_second(value: f64, seconds: f64, unit_seconds: f64) -> f64 {
+    let tolerance = 4.0 * f64::EPSILON * value.abs() * unit_seconds;
+    let nearest = seconds.round();
+    if (seconds - nearest).abs() <= tolerance { nearest } else { seconds }
+}
+
 fn decode_times(reference: &CfReference, values: &[f64]) -> Result<Vec<NaiveDateTime>> {
     values
         .iter()
@@ -1053,6 +1065,7 @@ fn decode_times(reference: &CfReference, values: &[f64]) -> Result<Vec<NaiveDate
                     "time coordinate out of representable range: {value}"
                 )));
             }
+            let seconds = snap_to_whole_second(*value, seconds, reference.unit.seconds());
             let whole = seconds.floor();
             let nanos = ((seconds - whole) * 1e9).round() as i64;
             reference
@@ -2779,6 +2792,21 @@ mod tests {
                 "{units}: {refusal}"
             );
         }
+    }
+
+    #[test]
+    fn a_minute_on_the_ancient_hour_clock_decodes_to_the_whole_second() {
+        // 2026-11-05T07:40 as Earth2Studio writes it (f8 hours since 0001-01-01): a few
+        // microseconds off the minute in any double; the decode lands on the minute exactly.
+        let ancient = parse_cf_units("hours since 0001-01-01 00:00:00.0").unwrap().unwrap();
+        let hours: f64 = 17_758_183.0 + 40.0 / 60.0;
+        let want = chrono::NaiveDate::from_ymd_opt(2026, 11, 5).unwrap().and_hms_opt(7, 40, 0).unwrap();
+        for value in [hours, f64::from_bits(hours.to_bits() + 1), f64::from_bits(hours.to_bits() - 1)] {
+            assert_eq!(decode_times(&ancient, &[value]).unwrap(), vec![want]);
+        }
+        let modern = parse_cf_units("seconds since 2024-09-25 00:00:00").unwrap().unwrap();
+        let kept = decode_times(&modern, &[0.001]).unwrap()[0];
+        assert_eq!(kept.and_utc().timestamp_subsec_millis(), 1);
     }
 
     #[test]

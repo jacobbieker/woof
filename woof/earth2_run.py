@@ -383,7 +383,8 @@ def _analysis_frame_entry(saved: dict, analysis_id: str, valid: datetime, *, ado
 
 
 def analysis_initial_conditions(*, model_id, row, ic_source, cycle, out, ic_analysis=(), force=False,
-                                prepare_only=False, obs_source="nnja", da_options=None) -> tuple[dict, dict]:
+                                prepare_only=False, obs_source="nnja", da_options=None,
+                                amv_direct=()) -> tuple[dict, dict]:
     """Run (or adopt) the analyses forecast row ``model_id`` starts from: ``(ic_kwargs, ic_analysis block)``.
 
     One analysis at the cycle and at each input-history time of the row (``input_history_hours``: T-6 h ...),
@@ -429,7 +430,8 @@ def analysis_initial_conditions(*, model_id, row, ic_source, cycle, out, ic_anal
                                    da_background_init=(da_options or {}).get("background_init"),
                                    da_background_leads=(da_options or {}).get("background_leads"),
                                    da_obs_half_width=(da_options or {}).get("half_width"),
-                                   _record_interpreter=True)
+                                   _record_interpreter=True,
+                                   **({"amv_direct": amv_direct} if amv_direct else {}))
             interpreter = dict(report.get("analysis_interpreter") or {}, override=override)
             if prepare_only:
                 analyses.append({"valid": valid.isoformat(), "lead_hours": needed[valid], "folder": str(folder),
@@ -447,6 +449,8 @@ def analysis_initial_conditions(*, model_id, row, ic_source, cycle, out, ic_anal
              "shift_minutes": {item["valid"]: item.get("shift_minutes", 0) for item in analyses},
              "observation_source": obs_source,
              "da_options": _set_options(da_options or {})}
+    if amv_direct:
+        block["amv_direct"] = list(amv_direct)
     model_times = {item["valid"]: item["model_time"] for item in analyses if item.get("model_time")}
     if model_times:
         block["model_time"] = model_times
@@ -1197,7 +1201,7 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         ic_kwargs, ic_block = analysis_initial_conditions(
             model_id=model_id, row=row, ic_source=ic_source, cycle=cycle, out=Path(out).resolve(),
             ic_analysis=ic_analysis, force=force, prepare_only=prepare_only, obs_source=obs_source,
-            da_options=da_options)
+            da_options=da_options, amv_direct=amv_direct)
     memory_admission = None if prepare_only else require_inference_vram(model_id, row)
     python = (earth2_python((row["earth2studio_extra"],)) if row.get("kind") == "assimilation"
               else earth2_python())

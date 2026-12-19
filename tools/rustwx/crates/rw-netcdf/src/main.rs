@@ -1812,6 +1812,18 @@ fn parse_utc_offset(token: &str, timestamp: &str) -> Result<i64, String> {
     Ok(sign * magnitude_seconds)
 }
 
+/// A decoded offset within the f64 representation error of a whole second is that second.
+///
+/// "hours since 0001-01-01" (Earth2Studio's clock) cannot hold 07:40 exactly: 17758183.67 h sits
+/// a few microseconds off the minute, whichever double is written. Snapping only inside the
+/// value's own rounding error (a few ulps, scaled to seconds) never moves a time the file
+/// represents exactly, nor a genuine sub-second one. (The mapped engine snaps the same way.)
+fn snap_to_whole_second(value: f64, seconds: f64, unit_seconds: f64) -> f64 {
+    let tolerance = 4.0 * f64::EPSILON * value.abs() * unit_seconds;
+    let nearest = seconds.round();
+    if (seconds - nearest).abs() <= tolerance { nearest } else { seconds }
+}
+
 fn decode_times(reference: &CfReference, values: &[f64]) -> Result<Vec<String>, String> {
     values
         .iter()
@@ -1831,6 +1843,13 @@ fn decode_times(reference: &CfReference, values: &[f64]) -> Result<Vec<String>, 
             if !seconds.is_finite() || seconds.abs() >= i64::MAX as f64 {
                 return Err(format!("time coordinate out of representable range: {value}"));
             }
+            let unit_seconds = match reference.unit {
+                CfUnit::Seconds => 1.0,
+                CfUnit::Minutes => 60.0,
+                CfUnit::Hours => 3600.0,
+                CfUnit::Days => 86_400.0,
+            };
+            let seconds = snap_to_whole_second(value, seconds, unit_seconds);
             let whole = Duration::try_seconds(seconds.trunc() as i64)
                 .ok_or_else(|| format!("time coordinate out of representable range: {value}"))?;
             let fraction = Duration::nanoseconds((seconds.fract() * 1e9).round() as i64);
@@ -1872,6 +1891,20 @@ mod tests {
         let times = decode_times(&reference, &[0.0, 1.5]).expect("decoded");
         assert_eq!(times[0], "1970-01-01T00:00:00Z");
         assert_eq!(times[1], "1970-01-01T01:30:00Z");
+    }
+
+    #[test]
+    fn a_minute_on_the_ancient_hour_clock_decodes_to_the_whole_second() {
+        // 2026-11-05T07:40 as Earth2Studio writes it (f8 hours since 0001-01-01): a few
+        // microseconds off the minute in any double; the decode lands on the minute exactly.
+        let ancient = reference("hours since 0001-01-01 00:00:00.0");
+        let hours: f64 = 17_758_183.0 + 40.0 / 60.0;
+        for value in [hours, f64::from_bits(hours.to_bits() + 1), f64::from_bits(hours.to_bits() - 1)] {
+            assert_eq!(decode_times(&ancient, &[value]).unwrap(), vec!["2026-11-05T07:40:00Z"]);
+        }
+        // A genuine sub-second offset on a modern clock is kept.
+        let modern = reference("seconds since 2024-09-25 00:00:00");
+        assert_eq!(decode_times(&modern, &[0.001]).unwrap(), vec!["2024-09-25T00:00:00.001Z"]);
     }
 
     #[test]

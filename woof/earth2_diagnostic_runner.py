@@ -89,9 +89,19 @@ def main(request_path):
         request_sha256=hashlib.sha256(Path(request_path).read_bytes()).hexdigest(),
         output=request["output"], output_sha256=hashlib.sha256(Path(request["output"]).read_bytes()).hexdigest(),
         output_bytes=Path(request["output"]).stat().st_size,
-        valid_times=[str(t) for t in times], frames=len(times), wall_seconds=time.monotonic()-start,
+        valid_times=[str(t) for t in _whole_seconds(times)], frames=len(times), wall_seconds=time.monotonic()-start,
         peak_vram_mib=torch.cuda.max_memory_allocated(device)/2**20 if device.type == "cuda" else 0)
     Path(request["output"]).with_suffix(".receipt.json").write_text(json.dumps(report, indent=2)+"\n")
+
+
+def _whole_seconds(times):
+    """Times within 1 ms of a whole second on it: f8 hours since 0001-01-01 decodes a minute such as
+    07:40 microseconds off (07:40:00.000004). Mirrors ``woof.earth2_runner.whole_seconds`` (this file
+    runs without woof)."""
+    import numpy as np
+    values = np.atleast_1d(np.asarray(times, dtype="datetime64[ns]"))
+    nearest = (values + np.timedelta64(500, "ms")).astype("datetime64[s]").astype("datetime64[ns]")
+    return np.where(np.abs((values - nearest).astype("int64")) <= 1_000_000, nearest, values)
 
 
 def _write_output(path, frames, times, row):
@@ -121,7 +131,7 @@ def _write_output(path, frames, times, row):
     root = Dataset(path, mode="w", format="NETCDF4")
     try:
         for name in dims:
-            labels = (np.asarray(times).astype("datetime64[us]") if name == "time"
+            labels = (_whole_seconds(times).astype("datetime64[us]") if name == "time"
                       else np.asarray(first.coords[name].values))
             root.createDimension(name, labels.shape[0])
             if name == "time":

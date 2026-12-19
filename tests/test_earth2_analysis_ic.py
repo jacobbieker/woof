@@ -596,3 +596,59 @@ def test_the_job_keys_its_fetch_cache_by_the_adopted_folders(monkeypatch, tmp_pa
     assert seen["spec"]["ic_analysis"] == [{"folder": str((tmp_path / "a").resolve()),
                                            "receipt_sha256": hashlib.sha256(b"{}").hexdigest()}]
     assert seen["kwargs"]["ic_analysis"] == [tmp_path / "a"]
+
+
+# ---------------------------------------------------------------- minute times on the f8 hour clock
+
+
+def _written(tmp_path, moment):
+    """A runner frame at ``moment``, written by the runner's own writer (f8 hours since 0001-01-01)."""
+    path = tmp_path / f"frame-{moment.replace(':', '')}.nc"
+    coords = {"ensemble": np.array([0]), "time": np.array([moment], dtype="datetime64[ns]"),
+              "lead_time": np.array([0], dtype="timedelta64[h]"),
+              "lat": np.array([90.0, -90.0]), "lon": np.array([0.0, 180.0])}
+    earth2_runner._write_frame(path, [np.zeros((1, 1, 1, 2, 2), np.float32)], coords, ["t2m"], 0, 7)
+    return path
+
+
+def test_whole_hour_frames_keep_their_time_bytes(tmp_path):
+    from netCDF4 import Dataset
+    with Dataset(_written(tmp_path, "2026-11-05T06:00")) as frame:
+        time = frame.variables["time"]
+        assert time.units == "hours since 0001-01-01 00:00:00.0" and time.calendar == "proleptic_gregorian"
+        assert time.dtype == np.float64 and float(time[0]) == 17758182.0      # exact, as before
+
+
+def test_a_minute_frame_round_trips_to_the_exact_second(tmp_path):
+    from cftime import num2date
+    from netCDF4 import Dataset
+    path = _written(tmp_path, "2026-11-05T07:40")
+    with Dataset(path) as frame:
+        time = frame.variables["time"]
+        # The prep mappings declare these units, so they stay; the double cannot hold 07:40 exactly ...
+        assert time.units == "hours since 0001-01-01 00:00:00.0"
+        raw = num2date(time[:], time.units, time.calendar, only_use_cftime_datetimes=False,
+                       only_use_python_datetimes=True)[0]
+    decoded = np.datetime64(raw, "ns")
+    # ... and every reader takes it on the whole second.
+    assert earth2_runner.whole_seconds(decoded)[0] == np.datetime64("2026-11-05T07:40:00", "ns")
+    assert earth2_runner.whole_seconds(np.datetime64("2026-11-05T07:40:00.25"))[0] == \
+        np.datetime64("2026-11-05T07:40:00.25")                              # a real fraction is kept
+    frames = {"2026-11-05T07:40:00": _frame(tmp_path / "a.nc", ["t2m"], lat=POLES, lon=LON)}
+    source = earth2_runner.WoofAnalysisSource(frames, analysis="healda-v2")
+    x = source(decoded, ["t2m"])
+    assert x.coords["time"].values[0] == np.datetime64("2026-11-05T07:40:00", "ns")
+
+
+def test_the_rust_decoder_reads_a_minute_frame_exactly(tmp_path):
+    from woof import netcdf_bridge
+    try:
+        binary = netcdf_bridge.find_netcdf_bin()
+    except (FileNotFoundError, OSError):
+        binary = None
+    if binary is None:
+        pytest.skip("rw_netcdf is not built here")
+    with netcdf_bridge.Dataset(_written(tmp_path, "2026-11-05T07:40"), executable=binary) as frame:
+        assert [str(value) for value in frame.variables["time"].times()] == ["2026-11-05 07:40:00"]
+    with netcdf_bridge.Dataset(_written(tmp_path, "2026-11-05T06:00"), executable=binary) as frame:
+        assert [str(value) for value in frame.variables["time"].times()] == ["2026-11-05 06:00:00"]

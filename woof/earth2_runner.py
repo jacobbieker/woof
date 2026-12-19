@@ -1636,6 +1636,19 @@ def _woof_background(plan, variables, signature):
 WOOF_ANALYSIS = "WoofAnalysis"
 
 
+def whole_seconds(times):
+    """Decoded times on the nearest whole second when they sit within a millisecond of it.
+
+    ``time`` is written as f8 hours since 0001-01-01 (Earth2Studio's clock, and the prep mappings'
+    declared units), which cannot hold a minute such as 07:40 exactly: it decodes a few microseconds
+    off (07:40:00.000004). Readers snap it back; a time further than 1 ms from a second is kept."""
+    import numpy as np
+    values = np.atleast_1d(np.asarray(times, dtype="datetime64[ns]"))
+    nearest = (values + np.timedelta64(500, "ms")).astype("datetime64[s]").astype("datetime64[ns]")
+    close = np.abs((values - nearest).astype("int64")) <= 1_000_000
+    return np.where(close, nearest, values)
+
+
 def _ic_source(request, class_name=None, kwargs=None):
     """The initial-condition data source a request names: an Earth2Studio class, or woof's analysis frames."""
     name = request["ic_class"] if class_name is None else class_name
@@ -1662,7 +1675,8 @@ class WoofAnalysisSource:
         import numpy as np
         self.analysis = analysis or "Earth-2"
         self.model = model or "the model"
-        self.frames = {np.datetime64(str(moment), "ns"): str(path) for moment, path in dict(frames).items()}
+        self.frames = {whole_seconds(np.datetime64(str(moment), "ns"))[0]: str(path)
+                       for moment, path in dict(frames).items()}
         self._variables = None
         self._grid = None
         self._target = None
@@ -1709,7 +1723,7 @@ class WoofAnalysisSource:
             self.target(_labels(coords, "lat"), _labels(coords, "lon"))
         if init is not None and "lead_time" in sizes:
             leads = np.asarray(_labels(coords, "lead_time")).astype("timedelta64[ns]")
-            start = np.datetime64(str(init), "ns")
+            start = whole_seconds(np.datetime64(str(init), "ns"))[0]
             absent = [start + lead for lead in leads if start + lead not in self.frames]
             if absent:
                 raise ValueError(
@@ -1723,7 +1737,7 @@ class WoofAnalysisSource:
     def __call__(self, time, variable):
         import numpy as np
         import xarray as xr
-        times = np.atleast_1d(np.asarray(time, dtype="datetime64[ns]"))
+        times = whole_seconds(time)
         variables = [variable] if isinstance(variable, str) else [str(name) for name in np.asarray(variable).tolist()]
         stacks, grid = [], None
         for moment in times:
