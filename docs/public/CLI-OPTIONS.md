@@ -1753,6 +1753,7 @@ Takes no options of its own.
 | `--da-background-init YYYY-MM-DDTHH` | earth2-aida: the background forecast's init (default: the latest at or before the background time) |
 | `--da-background-leads LOW,HIGH` | earth2-aida: two published leads (hours) of the background forecast to interpolate between (default: one landing on the background time, else the two bracketing it); a diagnostic, e.g. 3,9 interpolates across the exact lead 6 |
 | `--da-obs-half-width HOURS` | earth2-aida: narrow each update's observation window to +-HOURS around it (the model reads at most its training +-1.5 h); HealDA v2's frame windows are fixed at +-3 h |
+| `--earth2-amv SOURCES` | Earth-2 analysis rows with a WIS2 --earth2-obs mode (opt-in): add the AMVs WIS2 lacks to satwnd from NOAA's open archives, a comma list of goes (GOES-R ABI derived motion winds, from bkr/geo's point stores; goes-nodd reads NOAA's files instead) and himawari (AHI NESDIS winds); WIS2 keeps a satellite's product-hour it already holds |
 | `--earth2-batch-root` | shared generated-member batch folder |
 | `--earth2-batch-size` | members per admitted GPU sub-batch |
 | `--earth2-ic-source NAME` | Earth-2 sources: the analysis the model starts from (a runtime row of woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs); default the model row's own (IFS for the AIFS rows, else ERA5) |
@@ -2978,6 +2979,7 @@ Takes no options of its own.
 
 | option | what it does |
 |---|---|
+| `--amv-direct SOURCES` | opt-in: add the AMVs WIS2 lacks to satwnd from the producers' open archives, a comma list of goes (GOES-R ABI DMW, read in place from bkr/geo's point stores; goes-nodd reads NOAA's NODD files instead) and himawari (AHI NESDIS NDMW, NOAA NODD); a satellite's product-hour WIS2 already holds is kept from WIS2 (woof.obs.e2s_amv_direct) |
 | `--init` | analysis time, ISO 8601 UTC |
 | `--out` | directory for <stream>.parquet and wis2-e2s.json |
 | `--snapshot` | read this Icechunk snapshot id instead of main's head |

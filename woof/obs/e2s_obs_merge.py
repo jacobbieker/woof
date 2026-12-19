@@ -20,7 +20,12 @@ In ``nnja+wis2`` a WIS2 row is dropped when the archive holds the same report:
   cycle; the rest (aircraft, profilers, scatterometer) by class, mass or wind,
   position (0.1 degree), minute and pressure (10 hPa).
 * ``gpsro``: by satellite, transmitter and minute of the occultation.
-* ``satwnd``: by satellite, ten minutes, position (0.1 degree) and pressure (10 hPa).
+* ``satwnd``: by satellite, NCEP subset and hour. A WIS2 (or direct-archive)
+  wind is dropped when the archive holds any wind of the same satellite and
+  subset in the same hour. Producers track, time and height the same imagery
+  differently (Metop AVHRR winds in each archive, JMA's and NESDIS's Himawari
+  winds), so one wind is never matched to one wind; each satellite-product-hour
+  comes from one source, the archive's where it has it.
 * radiances (``amsua``, ``iasi``, ``cris``): by satellite, second, scan position,
   detector and position (0.01 degree).
 
@@ -131,10 +136,8 @@ def report_keys(stream: str, frame):
         return keys
     if stream == "satwnd":
         keys["kind"] = np.nan_to_num(_floats(frame["satellite_id"]), nan=-1).astype(np.int64)
-        keys["when"] = _ns(frame["time"]) // (10 * minute)
-        keys["lat"] = np.round(_floats(frame["lat"]), 1)
-        keys["lon"] = np.round(np.mod(_floats(frame["lon"]), 360.0), 1)
-        keys["pres"] = np.round(_floats(frame["pres"]) / 1000.0)
+        keys["station"] = _strings(frame["subset"])
+        keys["when"] = _ns(frame["time"]) // (60 * minute)
         return keys
     raise ValueError(f"no report key for stream {stream!r}")
 
