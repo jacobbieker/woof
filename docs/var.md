@@ -1772,18 +1772,18 @@ Means over the 20 cycles (the last 5 cycles in brackets):
 | surface pressure (Pa) | 71 | 149 | 83 | 220 |
 | qv (g/kg) | 0.5 | 0.7 | 0.7 | 1.0 |
 
-- The cycle is stable. In every 3D-Var, J falls by 55 to 60 %: from between 17,700
-  and 33,800 at the start to between 7,600 and 13,600 at the end.
+- The cycle is stable. In cycle 1, J falls by 71 %. In cycles 2 to 20 it falls by 56
+  to 60 %: from between 17,700 and 33,800 at the start to between 7,600 and 13,600.
 - From the second cycle on, the cycled run's error against the nature run is below
   the control's at every time and in every variable. Its O-B is lower too, except
   for T at two times (cycles 7 and 8: aircraft 1.19 against 1.18 K, sonde 1.26
   against 1.25 K). The first background is the control itself.
 - The error against the nature run still grows in both runs: theta from 0.76 K to
   1.72 K cycled, and to 2.32 K in the control. This is the twin's fast error growth;
-  the 3D-Var slows it by about a quarter in theta and by about 40 % in wind.
+  by day 5, cycling has cut it by about a quarter in theta and by about 40 % in wind.
 - The analysis fits the observations closely (sonde T O-A 0.83 K), but it barely
-  lowers the global theta error between the stations (for example 1.55 K before
-  and after at 2022-09-28 00 UTC).
+  lowers the global theta error between the stations after cycle 1 (for example
+  1.55 K before and after at 2022-09-28 00 UTC).
 - An earlier run left out `stddev`, so RdaB took 1.0 for every variable. Its
   increments were about 1e-3 K, and the cycled run did worse than the control.
   `woof hex var` now refuses a `kind: rda` B without a stddev for every analysed
