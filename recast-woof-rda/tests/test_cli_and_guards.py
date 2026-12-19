@@ -38,6 +38,9 @@ ALLOWED_THIRD_PARTY = {
     "numpy", "scipy", "netCDF4", "yaml", "PIL", "requests", "urllib3",
     "cupy", "cupyx", "woof", "eccodes", "woof_rda",
     "mlx",  # woof's Metal backend: woof_rda.device sizes the Apple GPU with it
+    # the optional `torch` extra (woof_rda/torch_model only, imported lazily): the forecast model's framework, its
+    # model hub and the ERA5 store reader; none of them assimilates data.
+    "torch", "transformers", "xarray",
 }
 
 
