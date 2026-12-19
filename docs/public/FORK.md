@@ -3935,6 +3935,26 @@ Against NNJA `satwnd` at 2026-11-05T00 (window -45 to +3 h):
   satellite, subset and hour, so they are dropped there. The rest are
   Himawari hours NNJA lacks.
 
+HealDA v2 on pb, same cycle. For this run, WIS2 gives GPS-RO and AMVs;
+PrepBUFR and radiances come from NNJA in every analysis, so only the
+winds differ. "Before" leaves out the direct winds and uses the old AMV
+key. O-A mean / RMSE (m/s or K), at most 3 h from the cycle:
+
+| obs set | `nnja` | `wis2` before | `wis2` direct | `nnja+wis2` before | `nnja+wis2` direct |
+|---|---|---|---|---|---|
+| NNJA sonde u, n 69 417 | -0.09 / 2.63 | -0.09 / 2.64 | -0.09 / 2.63 | -0.10 / 2.63 | -0.10 / 2.63 |
+| NNJA sonde T, n 12 939 | -0.32 / 1.74 | -0.31 / 1.74 | -0.31 / 1.73 | -0.31 / 1.74 | -0.31 / 1.74 |
+| NNJA GOES AMV u, n 2.52 M | +0.03 / 2.22 | +0.07 / 2.45 | +0.04 / 2.22 | +0.03 / 2.22 | +0.03 / 2.22 |
+| NNJA Himawari AMV u, n 128 k | -0.17 / 2.09 | -0.47 / 2.72 | -0.25 / 2.23 | -0.18 / 2.10 | -0.17 / 2.09 |
+| NESDIS Himawari AMV u, n 601 k | -0.09 / 2.30 | -0.20 / 2.53 | -0.05 / 2.19 | -0.10 / 2.30 | -0.07 / 2.23 |
+
+With the direct winds, the `wis2` analysis fits GOES winds as closely as
+the NNJA analysis does (2.22 m/s, against 2.45 m/s without them), and
+closes most of its Himawari gap. Sondes move by 0.01 m/s or less. In
+`nnja+wis2` the new key changes little beyond adding the Himawari hours
+NNJA lacks. On pb this cycle's WIS2 PrepBUFR build ran out of 16 GB (a
+reader regression, queued separately), so it was not rebuilt here.
+
 #### WIS2 radiances
 
 `woof/obs/wis2_e2s_sat.py` builds the satellite streams as the wide
