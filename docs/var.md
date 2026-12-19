@@ -1743,6 +1743,52 @@ MPAS-JEDI 4.0.1 and `woof hex var` run the same 3D-Var on the same files:
 
 The gate is corr >= 0.999999 and a max difference within 1e-5 of the largest value, per variable and loop, and J(0) within 1e-8.
 
+60 km, 5-day cycle with the production hybrid B (identical twin, x1.163842 global mesh,
+Metal, from 2022-09-24 00 UTC). The nature run is a 120-hour free forecast. The control
+(no DA) and the cycled run start from init + 1.5 K cos(2 lon) cos(lat) in theta.
+- `var-cycle` runs 20 cycles of 6 hours on the restart route, with `--prune`.
+- Each cycle assimilates 400 sondes (T, u, v, q), 4,000 aircraft (T, u, v) and 2,000
+  surface pressures (seed 1218), with 2 x 15 DRPCG iterations.
+- B is `kind: rda hybrid` with `beta_ens: 0.5`. The static part is `RdaB` (normalised),
+  with stddev T 1 K, q 1e-3 kg/kg, u and v 2.5 m/s and ps 100 Pa. The ensemble part is
+  `RdaEnsembleB` on 8 members: 6-hour forecasts from seeded 1 K RMS theta perturbations.
+- A 3D-Var takes about 2.2 minutes and a 6-hour leg about 6 minutes.
+
+Means over the 20 cycles (the last 5 cycles in brackets):
+
+| | cycled O-B | control O-B | cycled O-A |
+|---|---|---|---|
+| sonde T (K) | 1.24 (1.40) | 1.31 (1.49) | 0.83 |
+| sonde u (m/s) | 2.69 (3.13) | 3.54 (4.47) | 1.63 |
+| sonde q (g/kg) | 1.1 (1.1) | 1.2 (1.3) | 0.9 |
+| aircraft T (K) | 1.19 (1.32) | 1.29 (1.50) | 0.82 |
+| station pressure (Pa) | 125 (124) | 180 (199) | 71 |
+
+| background error vs nature | cycled, mean | control, mean | cycled, day 5 | control, day 5 |
+|---|---|---|---|---|
+| theta (K) | 1.29 | 1.75 | 1.72 | 2.32 |
+| zonal wind (m/s) | 1.71 | 2.68 | 2.38 | 3.93 |
+| meridional wind (m/s) | 1.66 | 2.41 | 2.34 | 3.80 |
+| surface pressure (Pa) | 71 | 149 | 83 | 220 |
+| qv (g/kg) | 0.5 | 0.7 | 0.7 | 1.0 |
+
+- The cycle is stable. In every 3D-Var, J falls by 55 to 60 %: from between 17,700
+  and 33,800 at the start to between 7,600 and 13,600 at the end.
+- From the second cycle on, the cycled run's error against the nature run is below
+  the control's at every time and in every variable. Its O-B is lower too, except
+  for T at two times (cycles 7 and 8: aircraft 1.19 against 1.18 K, sonde 1.26
+  against 1.25 K). The first background is the control itself.
+- The error against the nature run still grows in both runs: theta from 0.76 K to
+  1.72 K cycled, and to 2.32 K in the control. This is the twin's fast error growth;
+  the 3D-Var slows it by about a quarter in theta and by about 40 % in wind.
+- The analysis fits the observations closely (sonde T O-A 0.83 K), but it barely
+  lowers the global theta error between the stations (for example 1.55 K before
+  and after at 2022-09-28 00 UTC).
+- An earlier run left out `stddev`, so RdaB took 1.0 for every variable. Its
+  increments were about 1e-3 K, and the cycled run did worse than the control.
+  `woof hex var` now refuses a `kind: rda` B without a stddev for every analysed
+  variable.
+
 ### Hex 3D-Var and WOOF-RDA 4D-Var, one cycle and its forecast (H5d)
 
 Both analyse the same regional case: a 3 km core, 250 km radius, IFS 0.1 degree background and hrrrv5 physics, with
