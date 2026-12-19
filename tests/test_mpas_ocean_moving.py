@@ -648,6 +648,11 @@ def test_psichi_keeps_rest_at_rest_and_fixed_edges_bit_for_bit():
     zero, rep = mv.psichi_velocity(a, np.zeros((ne, 2)), np.full(n, 2), a, np.zeros((ne, 2)), np.full(n, 2), w,
                                    one_based=False)
     assert np.all(zero == 0.0)
+    # a zero target is still reported: the regularised solve leaves a (tiny) absolute residual against it
+    _, rep = mv.psichi_velocity(a, np.zeros((ne, 2)), np.full(n, 2), a, rng.normal(scale=0.1, size=(ne, 2)),
+                                np.full(n, 2), w, one_based=False)
+    assert rep["divergence_residual_rel"] == 0.0 and 0.0 < rep["divergence_residual_abs"] < 1e-6
+    assert 0.0 < rep["circulation_residual_abs"] < 1e-6
     un = rng.normal(scale=0.1, size=(ne, 2))
     guess = un + rng.normal(scale=0.01, size=(ne, 2))
     held = np.asarray(a["latEdge"]) < np.radians(-20.0)

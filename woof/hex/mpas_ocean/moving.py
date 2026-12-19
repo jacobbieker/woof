@@ -1037,7 +1037,8 @@ def psichi_velocity(source_mesh: Mapping, source_nv, source_max_level, target_me
     w_inv = 1.0 / np.where(t.dv * t.dc > 0, t.dv * t.dc, 1.0)
     cache: dict = {}
     rep = {"levels": 0, "solves": 0, "vertex_rows": 0, "cell_rows": 0, "max_change_m_s": 0.0,
-           "circulation_residual_rel": 0.0, "divergence_residual_rel": 0.0}
+           "circulation_residual_rel": 0.0, "divergence_residual_rel": 0.0,
+           "circulation_residual_abs": 0.0, "divergence_residual_abs": 0.0}
     for k in range(nl):
         fk = free[:, k]
         if not fk.any():
@@ -1070,10 +1071,15 @@ def psichi_velocity(source_mesh: Mapping, source_nv, source_max_level, target_me
         got = np.concatenate([(t_div @ out[:, k])[cells], (t_circ @ out[:, k])[verts]])
         want = np.concatenate([dt[cells] * t.area[cells], zt[verts] * t.triangle_area[verts]])
         nc = cells.size
-        for name, sl in (("divergence_residual_rel", slice(0, nc)), ("circulation_residual_rel", slice(nc, None))):
-            scale = float(np.max(np.abs(want[sl]))) if want[sl].size else 0.0
+        for name, sl in (("divergence", slice(0, nc)), ("circulation", slice(nc, None))):
+            if not want[sl].size:
+                continue
+            # the absolute residual always; the relative one only against a nonzero target
+            err = float(np.max(np.abs(got[sl] - want[sl])))
+            rep[name + "_residual_abs"] = max(rep[name + "_residual_abs"], err)
+            scale = float(np.max(np.abs(want[sl])))
             if scale > 0:
-                rep[name] = max(rep[name], float(np.max(np.abs(got[sl] - want[sl]))) / scale)
+                rep[name + "_residual_rel"] = max(rep[name + "_residual_rel"], err / scale)
     rep["vertex_overlaps"] = int(vmap.nnz)
     return np.where(t_edge_wet, out, 0.0), rep
 
