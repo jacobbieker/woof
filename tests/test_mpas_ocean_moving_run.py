@@ -16,7 +16,8 @@ THE BREAKAGES THESE PREVENT
 4. A move that makes spurious waves or removes the feature (G-M3, a warm-core eddy): the fast ssh
    variance and barotropic kinetic energy in the 6 h after a move (less a quadratic in time over the
    window, on the moved state's own samples) each < 1% of the feature's and < 2x the no-move control's;
-   a move removes no more than 5% of the eddy's kinetic energy.
+   a move removes no more than 5% of the eddy's resolved kinetic energy, and with the psi/chi velocity remap
+   (the default) no more than 15% of its whole kinetic energy, grid-scale mode included.
 5. Volume, heat or salt lost at a move (G-M1 inside the model, 1e-14 relative).
 6. A moving region whose members rest at different volumes (M1c): with exact-overlap depths and
    ``min_pbc_fraction`` 0 a lake over relief has no band offset (< 1 micrometre) and no global shift.
@@ -159,7 +160,7 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, velocity_re
                     float(np.var(om.probe_ssh(snap, points))), om.kinetic_energy_parts(snap, region)["total"]))
         _check_g_m1(run.move_to(k))
         moved = om.snapshot(run)
-        # the moved edges are made from the cells' vectors already (resolving them again would smooth twice)
+        # the moved edges as the move made them (resolving them again would smooth twice)
         post.append(om.kinetic_energy_parts(moved, om.region_edges(moved, eddy, 600.0))["total"])
         s_m[-1] = None  # the sample at the move's time is the moved state's
         observe(run, s_m)
@@ -195,6 +196,10 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, velocity_re
         assert bt_hp_m < 0.01 * ke0, report[-1]
         assert bt_hp_m < 2.0 * bt_hp_c + 1e-6 * ke0, report[-1]
         assert kept >= 0.95, report[-1]
+        if velocity_remap == "psichi":
+            # the psi/chi remap carries the grid-scale mode too: judged on the whole KE (0.870-0.969 on pb
+            # CUDA, 2026-12-19; the cell remap keeps 0.798-0.941 of it)
+            assert report[-1]["ke_kept_of_full"] >= 0.85, report[-1]
     record_property("g_m3", report)
     assert math.isfinite(sum(r["ke_kept"] for r in report))
 
