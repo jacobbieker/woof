@@ -522,10 +522,26 @@ frame and handoff carry the minute (`earth2-aida-20261105T0740-...`,
 prep-arguments cycle `2026-11-05T07:40`), and `woof domain --cycle
 2026-11-05T07:40` keeps the minute in `[fetch].cycle` beside the 07:40
 `start_time`. The ERA5 donor is the hour at or before T, recorded with
-its offset. A forecast does not yet start at the minute: WRF takes an
-analysis as `[fetch].initial_source` on a whole-hour boundary cycle, and
-the hex regional door and the `woof earth2` job door refuse a minute
-cycle by name. Minute starts on those routes are the next change.
+its offset.
+
+A hex region starts at the minute: `woof hex regional --source
+earth2-aida --cycle 2026-11-05T07:40 --boundary-source gfs --hours 12`
+(or `earth2-healda-v2`) starts the init and the forecast at 07:40. The
+boundaries stay on the boundary source's own clock, from its last
+boundary time at or before the start (07:00 from the 06Z GFS at lead 1;
+06:00 on IFS's 3-hourly leads) through the first at or past the end
+(20:00), and the boundary pool interpolates linearly in time to 07:40,
+as it does between any two boundary times. `--boundary-cycle` defaults
+to the boundary source's latest cycle at or before the start. `woof go`
+does the same on the hex route (`[model] engine = "hex"`) from
+`[fetch].initial_source = "earth2-aida"` with a whole-hour `source`,
+`cycle` and `forecast_start_hour` and a `start_time` inside the hour
+after them. Refused by name: a minute start with no other boundary
+source, a minute `--cycle` on a source that posts whole hours, a start
+lead, and `--adaptive-timestep` (it lands on boundary times counted from
+the start). WRF still starts only at the whole hour (it refuses a minute
+`start_time` by name), and the `woof earth2` job door still refuses a
+minute cycle.
 
 Gate, 2026-11-05 (pb, RTX A6000, NNJA). RMS against NNJA PrepBUFR
 surface reports within 1.5 h of T (2 m temperature, K). O-B is the

@@ -163,6 +163,24 @@ Rows without a weight grant or a compatible global pressure-column contract
 refuse with the concrete missing requirement. A research opt-in does not
 override those refusals.
 
+Two rows are analyses, not forecasts: `earth2-healda-v2` and
+`earth2-aida` (data assimilation, lead 0 only). Their `--cycle` may carry
+minutes on the regional door, which then starts at that minute and takes
+its boundaries from `--boundary-source` on that source's own clock:
+
+```sh
+woof hex regional --point=37,-96.5 --source earth2-aida \
+  --cycle 2026-11-05T07:40 --boundary-source gfs --hours 12 --work-dir aida-0740
+```
+
+The boundary series runs from the boundary source's last boundary time at
+or before the start (07:00, the 06Z GFS at lead 1; `--boundary-cycle`
+defaults to its latest cycle at or before the start) through the first at
+or past the end (20:00). The init and forecast start at 07:40 and the
+boundary pool interpolates in time inside the first interval. A minute
+start refuses the start row as its own boundary source, a start lead and
+`--adaptive-timestep`.
+
 Install the engine's Earth2Studio environment and set `WOOF_EARTH2_PYTHON`
 to its interpreter. The shared runner checks its pinned Earth2Studio version;
 model-specific runtime dependencies remain the engine's responsibility.

@@ -299,6 +299,9 @@ def test_earth2_obs_refused_on_forecast_rows(tmp_path):
     with pytest.raises(ValueError, match="analysis rows only"):
         earth2_run.run_model(model="fcn3", cycle=datetime(2026, 1, 15), hours=6, area=None, out=tmp_path,
                              prepare_only=True, obs_source="wis2")
+    with pytest.raises(ValueError, match="--earth2-amv adds AMVs to the WIS2 streams"):
+        earth2_run.run_model(model="healda-v2", cycle=datetime(2026, 1, 15), hours=0, area=None, out=tmp_path,
+                             prepare_only=True, amv_direct=("goes",))
 
 
 def test_wis2_frames_are_reused_for_the_same_cycle_and_window(monkeypatch, tmp_path):
@@ -307,11 +310,11 @@ def test_wis2_frames_are_reused_for_the_same_cycle_and_window(monkeypatch, tmp_p
     from woof.obs import wis2_e2s_sat
     built, fitted = [], wis2_e2s_sat.load_ta_table()["fitted"]
 
-    def build(init, directory, *, streams, window_hours):
+    def build(init, directory, *, streams, window_hours, amv_direct=()):
         built.append(str(init))
         receipt = {"schema": wis2_e2s.SCHEMA, "store": "s3://x", "snapshot": "S", "init": "2026-01-15T00:00:00",
                    "window_hours": list(window_hours), "box": list(wis2_e2s.GLOBE), "quality_mark": 2.0,
-                   "errors": "e", "licence": "l", "qc": {},
+                   "errors": "e", "licence": "l", "qc": {}, "amv_direct": {"sources": list(amv_direct)},
                    "channels": {"amsua": {"channels": list(range(1, 16)),
                                           "antenna_temperature": {"fitted": fitted}}},
                    "streams": {s: {"path": f"{s}.parquet", "rows": 0} for s in streams}}
@@ -337,6 +340,10 @@ def test_wis2_frames_are_reused_for_the_same_cycle_and_window(monkeypatch, tmp_p
     earth2_run.wis2_observations(tmp_path, datetime(2026, 1, 15), obs, "nnja+wis2")
     assert len(built) == 3
     assert first["frames"] == {s: f"{s}.parquet" for s in wis2_e2s.HEALDA_STREAMS}
+    # asking for the direct AMVs builds again, and then reuses that build
+    rich = earth2_run.wis2_observations(tmp_path, datetime(2026, 1, 15), obs, "nnja+wis2", ("goes",))
+    earth2_run.wis2_observations(tmp_path, datetime(2026, 1, 15), obs, "nnja+wis2", ("goes",))
+    assert len(built) == 4 and rich["receipt"]["amv_direct"] == {"sources": ["goes"]}
 
 
 def test_gpsro_a_refused_first_copy_does_not_hide_a_valid_later_one():

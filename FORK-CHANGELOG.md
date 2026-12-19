@@ -63,6 +63,19 @@ releases and is kept as upstream wrote it.
     a minute are the next change. Known limitation: AIDA at 07:40 gains only 0.08 K in 2 m temperature.
   - No default changes: whole-hour analyses take the same inputs as before (the 06:00 gate scored as the
     pre-change run); their receipts gain the new fields.
+- Hex minute starts: `woof hex regional --source earth2-aida|earth2-healda-v2 --cycle 2026-11-05T07:40
+  --boundary-source gfs` starts the init and forecast at 07:40, with boundaries on the boundary source's own clock
+  from its last boundary time at or before the start (`lbc --start-time` 07:00 on GFS, 06:00 on IFS; plan key
+  `boundary_start_time`, minute starts only) and `--boundary-cycle` defaulting to its latest cycle at or before the
+  start. `earth2-aida` gains a hex start row (an analysis, lead 0). `woof go` on hex reads
+  `[fetch].initial_source` (an Earth-2 analysis row) and starts there at `[experiment].start_time`, to the minute,
+  with `[fetch].source`/`cycle` as the boundaries (`checked_config_fetch_cycle(..., analysis_start=True)` admits a
+  start inside the hour after cycle + `forecast_start_hour`). Refused by name: a minute start without another
+  boundary source, minutes on a whole-hour source, a start lead, `--adaptive-timestep`, and (unchanged route) a
+  minute start on WRF. A minute start's intermediate is `MET:YYYY-MM-DD_HH:MM` and the init's met check matches the
+  minute. The mapped composition (Rust engine and its Python twin) lets a minute analysis borrow the hourly
+  surface donor's whole hour at or before it (`earth2_run._donor` already records the offset); whole-hour cycles
+  stay exact. Whole-hour plans, file names and argv are unchanged.
 - Coupled hex sea ice (X3 step B, `--mpas-ocean-sea-ice mpas-seaice`): the atmosphere takes the ice's own surface
   over the ice. Where MPAS counts a coupled cell as iced and the ice's last export holds ice, the sea-ice slot sets
   the ice part's `hfx`, `lh`, `qfx` to `-Faii_sen`, `-Faii_lat`, `-Faii_evap`, its skin temperature to `Si_t` and

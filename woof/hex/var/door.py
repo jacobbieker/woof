@@ -390,6 +390,14 @@ def build_covariance(cfg: Mapping[str, Any], base: Path, geom, variables, mode: 
             from .increment_io import read_analysis_increment
 
             stddev = read_analysis_increment(_path(base, stddev, "covariance: stddev"), variables)
+        # (user 2026-12-19) every analysed variable needs its standard deviation: RdaB's 1.0 for a variable left
+        # out is 1 kg/kg for specific humidity and 1 Pa for surface pressure, which no one means
+        if not isinstance(stddev, Mapping):
+            raise VarConfigRefusal(f"covariance: kind rda needs stddev for every analysed variable ({', '.join(variables)})"
+                                   ": a mapping of variable to standard deviation, or a control-stream file")
+        missing = [n for n in variables if stddev.get(n) is None]
+        if missing:
+            raise VarConfigRefusal(f"covariance: kind rda needs stddev for every analysed variable; missing {missing}")
         options = dict(cfg.get("options") or {})
         clash = sorted({"normalise", "synoptic", "stddev"} & set(options))
         if clash:

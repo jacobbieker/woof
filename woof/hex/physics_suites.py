@@ -710,6 +710,8 @@ def resolve_physics(
         if typed is not _REFUSED:
             settings[key] = typed
 
+    from .arwen_lightning import KEYS as _LIGHTNING_KEYS, requested as _lightning_requested
+    lightning_on = _lightning_requested(given)
     for key, value in given.items():
         if key in keys or key in aliases:
             target = key if key in keys else aliases[key]
@@ -776,6 +778,14 @@ def resolve_physics(
                 table["refused_settings"]["settings"][key], value):
             row_ = table["refused_settings"]["settings"][key]
             refusals.append(OptionRefusal(key, value, str(row_["reason"]), str(row_["follow_up"])))
+        elif lightning_on and key in _LIGHTNING_KEYS:
+            # The opt-in WRF lightning (woof.hex.arwen_lightning): recorded, never handed to the engine, whose column
+            # seam runs no end-of-step diagnostics.  Off, the keys take the engine road below as before.
+            from .arwen_lightning import typed_value as _lightning_typed
+            try:
+                recorded[key] = _lightning_typed(key, value)
+            except ConfigurationRefusal as error:
+                refusals.append(OptionRefusal(key, value, error.reason, error.declaration))
         elif key in table["refused_settings"]["settings"] and not table[
                 "refused_settings"]["settings"][key].get("engine_field", True):
             # An explicit off value of a key WOOF's config has no field for
@@ -791,6 +801,12 @@ def resolve_physics(
             recorded[key] = typed
 
     from .arwen_ngw import SCHEME_KEY as _NGW_KEY, TAUAMP_KEY as _NGW_TAUAMP
+    if lightning_on and not any(item.knob in _LIGHTNING_KEYS for item in refusals):
+        from .arwen_lightning import request_from as _lightning_request
+        try:
+            _lightning_request(recorded)
+        except ConfigurationRefusal as error:
+            refusals.append(OptionRefusal(error.knob, error.value, error.reason, error.declaration))
     if _NGW_TAUAMP in recorded and _NGW_KEY not in recorded:
         refusals.append(OptionRefusal(
             _NGW_TAUAMP, recorded[_NGW_TAUAMP],

@@ -585,7 +585,7 @@
     "sbu_ylin": "49d48208e991be18d526a6b5172b5d7720273028e983c125a8e7dbef5bf1bba4",
     "sbu_ylin_edge": "d8ab5d48a704a2fbb12417730383d5f397e179470bb81aebadfe2b11b9b444e4",
     "sf_gfs": "fe3d0b42ab2a81a2175d72b30257208969627c245d9ac4599c25ee5e98777a69",
-    "shcu_deng": "88339388912066a69ad27dace3785ed2a399a1d5026d93edda173c84b6720ce0",
+    "shcu_deng": "71347fed74988abdf509b52109c2d996276a2098ad8b4ddb35b5bea22176fafd",
     "shcu_nscv": "9406ee37c4e73226725f194cdd4aa35a52a35a9b83f7eb8ec0f3bab02dd52b08",
     "slab": "b8eec66caf0178220a5cf9e44b43c8b54be6e62b9c18b697a3b6320309e7ddda",
     "smag2d_theta_m": "85e469baf5494063679403def8bc1256932ebe972cf4ebb53fd1b44bbe2b9f5a",
@@ -631,7 +631,7 @@
     "chem_radm2_emiss": "77443617d519d649a5640c7bbf9926ba558b91a6f377327a51013fb97790ae5d",
     "chem_activation": "bbccda68823fcae78ba55cf36cf4ee649f5d298044bc7eaa78339818ba03ccc5",
     "chem_modal_optics": "d320574ffe24079ab5d05a1555e2d8d4b68c054f479806fe4074d19593df797b",
-    "spacewx_ionosphere": "1e4acc234eb8defe8d3894459ac395eef324a031be400b898d4b89b147fa0eb0",
+    "spacewx_ionosphere": "cc78504b61892660e09980374ddf922f9733190b75154d0f1a5f34f94291bb89",
     "spacewx_aurora": "eb3a726d7779747582f25adf61bf9058aef07b6874e26d78be7fb3bebd63866c",
     "smag2d_wfaces": "0b2e88e8ccff6941a963ad07e3ddb5870877ede92cfff5a4ff871b29b0fef3f3"
   },

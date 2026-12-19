@@ -34,8 +34,9 @@ REFUSED = [
      "grid index", "irr_ph=0"),
     ({"sf_surf_irr_scheme": 2, "irr_num_hours": 4, "irr_ph": 2}, "irr_ph",
      "RANDOM_NUMBER", "irr_ph=0"),
-    ({"lightning_option": 1, "do_radar_ref": 1}, "lightning_option", "discarded",
-     "lightning_option=0"),
+    # options 1-3 run on R1 since woof.hex.arwen_lightning (tests/test_hex_arwen_lightning.py); 11 is refused
+    ({"lightning_option": 11, "cu_physics": 3}, "lightning_option", "ktop_deep",
+     "lightning_option=1, 2 or 3"),
 ]
 
 

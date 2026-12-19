@@ -156,7 +156,9 @@ class MovingOcean:
     the band's new geometry holds differently spread over the whole ocean) or ``'band'`` (M1a); each move's
     receipt has the global mean ssh's total shift so far (``ssh_cumulative_shift_m``), with a warning
     beyond ``ssh_drift_warn_m``; ``master``: the members' geometry master, summarised in every receipt
-    (``geometry_master``: its ``min_pbc_fraction`` and where the cell depths came from)."""
+    (``geometry_master``: its ``min_pbc_fraction`` and where the cell depths came from); ``velocity_remap``:
+    ``'psichi'`` (each level's vorticity and divergence carried, the default) or ``'cell'`` (the cells'
+    vectors, M1a; :func:`woof.hex.mpas_ocean.moving.move_pools`)."""
 
     config: dict
     inits: Sequence[Path]
@@ -165,6 +167,7 @@ class MovingOcean:
     reconcile: str = "ocean"
     ssh_drift_warn_m: float | None = 1.0e-2
     master: Any = None
+    velocity_remap: str = "psichi"  # woof.hex.mpas_ocean.moving.MOVING_VELOCITY_REMAP
     receipts: list = field(default_factory=list)
     _maps: dict = field(default_factory=dict)
 
@@ -222,7 +225,7 @@ class MovingOcean:
 
         def carried(host):
             receipt.update(mv.move_pools(self.pools, host, mapping, ssh_band_threshold_m=self.ssh_band_threshold_m,
-                                         reconcile=self.reconcile))
+                                         reconcile=self.reconcile, velocity_remap=self.velocity_remap))
 
         self.pools, self.configs, clock = self._start(member, carried)
         clock.now = self.clock.now
