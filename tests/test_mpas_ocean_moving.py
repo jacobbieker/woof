@@ -665,6 +665,9 @@ def test_psichi_keeps_rest_at_rest_and_fixed_edges_bit_for_bit():
     rest[dry, 1] = -1.0e34
     still, _ = mv.psichi_velocity(a, rest, mlc, a, np.zeros((ne, 2)), mlc, w, one_based=False)
     assert np.all(still == 0.0)
+    # ... nor the first guess's: copied edges bring the source's fill value with them
+    still, _ = mv.psichi_velocity(a, rest, mlc, a, rest.copy(), mlc, w, fixed=dry, one_based=False)
+    assert np.all(still == 0.0)
 
 
 def test_move_pools_refuses_an_unknown_velocity_remap():

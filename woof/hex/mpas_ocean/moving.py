@@ -832,7 +832,7 @@ class DualMesh:
         for j in range(2):
             rv = v[np.where(vok[:, j], voe[:, j], 0)]
             s = np.sign(np.einsum("ek,ek->e", nrm, np.cross(rv, mid)))
-            sign[:, j] = np.where(vok[:, j] & edge_ok, s, 0.0)
+            sign[:, j] = np.where(vok.all(axis=1) & edge_ok, s, 0.0)
         vertex_ok = np.all((cov >= 0) & (cov < n), axis=1)
         cv = np.where(vertex_ok[:, None], cov, 0)
         a, b, d = c[cv[:, 0]], c[cv[:, 1]], c[cv[:, 2]]
@@ -1021,6 +1021,8 @@ def psichi_velocity(source_mesh: Mapping, source_nv, source_max_level, target_me
     t_edge_wet = np.zeros(u0.shape, bool)
     w_e = t.wet_edges(t_mlc)
     t_edge_wet[:, :w_e.shape[1]] = w_e
+    # the first guess's copied edges carry the source's fill value below the bottom too
+    u0 = np.where(t_edge_wet, u0, 0.0)
     free = t_edge_wet & ~(np.zeros(u0.shape[0], bool) if fixed is None else np.asarray(fixed, bool))[:, None]
     # vertices and cells the solve can change
     any_free = free.any(axis=1)
