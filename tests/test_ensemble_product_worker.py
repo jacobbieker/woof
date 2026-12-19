@@ -156,7 +156,9 @@ class ProductWorkerTest(unittest.TestCase):
             coordinate = Path(request["coordinate_file"]["path"])
             class ChangedCoordinates:
                 def __enter__(self):
-                    coordinate.write_bytes(b"changed coordinate payload")
+                    # a different size, so the replacement shows even when the rewrite lands
+                    # inside the same mtime tick as the fixture's own write
+                    coordinate.write_bytes(b"changed coordinate payload, longer")
                     return SimpleNamespace(variables={"XLAT": np.ones((2, 2), np.float32),
                                                        "XLONG": np.ones((2, 2), np.float32)})
                 def __exit__(self, *unused):
