@@ -182,9 +182,12 @@ def test_upper_air_merge():
                                          "w_uv", "w_t", "w_qv")}, counts=counts)
 
     vad, w2 = _obs(2, 1.0, {"vad": 2}), _obs(3, 2.0, {"raob": 2, "acars": 1})
-    assert R._upper_air(vad, None) is vad and R._upper_air(None, w2) is w2 and R._upper_air(None, None) is None
+    geom = types.SimpleNamespace(nVert=59)
+    # the fork's WIS2 upper air merges through upstream's _merge_upper_air (1.2.8)
+    assert (R._merge_upper_air(vad, None, geom) is vad and R._merge_upper_air(None, w2, geom) is w2
+            and R._merge_upper_air(None, None, geom) is None)
     with mock.patch.dict(sys.modules, {"cupy": fake_cp, "woof_rda.engines.fourdvar.all7_obs_operators_gpu": fake_all7}):
-        both = R._upper_air(vad, w2)
+        both = R._merge_upper_air(vad, w2, geom)
     assert both.interp.nObs == 5 and list(both.u_obs) == [1, 1, 2, 2, 2]
     assert both.counts == {"vad": 2, "raob": 2, "acars": 1}
 
