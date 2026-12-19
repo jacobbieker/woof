@@ -74,6 +74,9 @@ releases and is kept as upstream wrote it.
     against the analyses made and selects the model's own lat/lon labels exactly. Forecast reuse and the job's
     fetch cache key on the adopted folders and their receipt hashes. `WOOF_EARTH2_ANALYSIS_PYTHON` /
     `WOOF_EARTH2_ANALYSIS_ENV` give the analyses their own interpreter (recorded in `ic_analysis`).
+  - Minute times: the f8 hours-since-0001 time axis decodes 07:40 as 07:40:00.000004; the Rust decoders
+    (mapped engine, `rw_netcdf`) snap an offset within its own f64 rounding error to the whole second, and
+    `WoofAnalysisSource` and the diagnostic runner snap within 1 ms. Writers and whole-hour bytes are unchanged.
   - No default changes. Whole-hour requests, file names and receipts are unchanged apart from the table hash,
     which moves with the new table entries. WRF prep from a minute start waits on the WRF and hex minute-start changes.
 - Earth-2: off-cycle analyses. `earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute.

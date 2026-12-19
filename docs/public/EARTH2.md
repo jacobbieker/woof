@@ -660,6 +660,15 @@ analysis row's extras, such as HealDA v2's `healda` and `earth2grid`):
 The forecast itself still runs in `WOOF_EARTH2_PYTHON` (or the managed
 environment).
 
+Frames keep Earth2Studio's time axis, f8 hours since 0001-01-01, which
+every prep mapping declares; whole-hour frames are byte-identical. That
+double cannot hold a minute such as 07:40 exactly (it reads
+07:40:00.000004), so the readers take it on the whole second: the Rust
+decoders (the mapped engine and `rw_netcdf`) snap an offset within its
+own floating-point rounding error, and `WoofAnalysisSource` and the
+diagnostic runner snap times within 1 ms. Rebuild the bridges
+(`woof fetch-bridges` or the cargo builds) to get the snap.
+
 `--earth2-obs` and the `--da-*` options pass through to the analyses.
 `--prepare-only` runs only the analyses' CPU stages, and the forecast
 reads their frames when it runs with a card.
