@@ -124,7 +124,8 @@ window: {{begin: '2018-04-14T21:00:00Z', end: '2018-04-15T03:00:00Z'}}
 geometry: {case['geometry']}
 background: {case[background]}
 mode: correct
-covariance: {{kind: rda}}
+covariance: {{kind: rda, stddev: {{air_temperature: 1.0, water_vapor_mixing_ratio_wrt_moist_air: 0.001,
+  eastward_wind: 2.5, northward_wind: 2.5, air_pressure_at_surface: 100.0}}}}
 observations:
 - name: Radiosonde
   file: {case['ioda']}

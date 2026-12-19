@@ -58,6 +58,12 @@ member's geometry):
   barotropic potential is solved once (:func:`divergence_correction`, a sparse SPD solve on the host,
   deterministic) so the target's barotropic transport divergence matches the donors' remapped one
   (zero for a state at rest). Vorticity and the parameterisations' state are diagnosed afterwards.
+  The hexagonal C-grid's edges hold a third more freedom than the cells' vectors (a grid-scale mode),
+  which that projection drops at every move; the moving region's default, ``velocity_remap='psichi'``
+  (M2, :func:`psichi_velocity`), therefore also carries each level's relative vorticity at the vertices
+  (by the overlap of the members' vertex triangles, :func:`dual_map`) and divergence at the cells, and
+  corrects the projected edges by the least change (a streamfunction's curl plus a potential's gradient)
+  that meets both; ``'cell'`` keeps the projection alone. Either way the barotropic correction follows.
 
 * **Receipts** (:func:`conservation`): volume, heat (``sum rho0 cp T V``), salt and every tracer
   content, before and after, summed in a fixed order; the relative changes; tracer ranges (monotone);
@@ -769,6 +775,316 @@ def divergence_correction(mesh: Mapping, normal_velocity, layer_thickness, max_l
 
 
 # ---------------------------------------------------------------------------
+# velocity by vorticity and divergence (the psi/chi remap, woof-original, the moving region's default)
+# ---------------------------------------------------------------------------
+
+#: a move's velocity remaps: ``'psichi'`` (vorticity at the vertices and divergence at the cells carried and
+#: the edges solved for them) and ``'cell'`` (the cells' vectors carried, the edges their mean, M1a)
+VELOCITY_REMAPS = ("psichi", "cell")
+#: the moving ocean region's velocity remap
+MOVING_VELOCITY_REMAP = "psichi"
+#: the Tikhonov weight of the psi/chi solve, relative to its operator's mean diagonal (a bias of about
+#: ``weight / lambda_min``, 1e-5 or less for a band of a few thousand cells; the null space is not reached)
+PSICHI_REGULARISATION = 1.0e-8
+
+
+def _unit_triangle_area(a, b, c) -> np.ndarray:
+    det = np.einsum("ij,ij->i", np.cross(a, b), c)
+    den = 1.0 + np.einsum("ij,ij->i", a, b) + np.einsum("ij,ij->i", b, c) + np.einsum("ij,ij->i", c, a)
+    return np.abs(2.0 * np.arctan2(det, den))
+
+
+@dataclass
+class DualMesh:
+    """A mesh's edge-cell and edge-vertex incidence for divergence and circulation (0-based): per edge the
+    two cells (normal from the first to the second) and two vertices with the sign of the edge's normal
+    velocity in the counter-clockwise circulation about each vertex (from the geometry, so two members'
+    signs agree); per vertex its three cells and the area of their triangle on the unit sphere."""
+
+    edge_cells: np.ndarray       # (ne, 2)
+    edge_ok: np.ndarray          # (ne,)
+    edge_vertices: np.ndarray    # (ne, 2)
+    vertex_sign: np.ndarray      # (ne, 2), 0 where the vertex is missing
+    vertex_cells: np.ndarray     # (nv, 3)
+    vertex_ok: np.ndarray        # (nv,)
+    triangles: np.ndarray        # (nv, 3, 3) unit corners, counter-clockwise
+    triangle_area: np.ndarray    # (nv,) unit sphere
+    area: np.ndarray             # (n,) cell area (the mesh's units)
+    dv: np.ndarray
+    dc: np.ndarray
+
+    @classmethod
+    def of(cls, mesh: Mapping, *, one_based: bool = True) -> "DualMesh":
+        o = 1 if one_based else 0
+        coe = np.asarray(mesh["cellsOnEdge"], np.int64) - o
+        voe = np.asarray(mesh["verticesOnEdge"], np.int64) - o
+        cov = np.asarray(mesh["cellsOnVertex"], np.int64) - o
+        c = _xyz(mesh["latCell"], mesh["lonCell"])
+        v = _xyz(mesh["latVertex"], mesh["lonVertex"])
+        n, nv = c.shape[0], v.shape[0]
+        edge_ok = np.all((coe >= 0) & (coe < n), axis=1)
+        nrm = edge_normals(mesh, one_based=one_based)
+        vok = (voe >= 0) & (voe < nv)
+        # the Voronoi edge's own midpoint (between its vertices): on graded and stitched meshes the cells'
+        # midpoint can lie beyond an end of the edge, which would turn a vertex's sign
+        mid = v[np.where(vok[:, 0], voe[:, 0], 0)] + v[np.where(vok[:, 1], voe[:, 1], 0)]
+        sign = np.zeros(voe.shape)
+        for j in range(2):
+            rv = v[np.where(vok[:, j], voe[:, j], 0)]
+            s = np.sign(np.einsum("ek,ek->e", nrm, np.cross(rv, mid)))
+            sign[:, j] = np.where(vok.all(axis=1) & edge_ok, s, 0.0)
+        vertex_ok = np.all((cov >= 0) & (cov < n), axis=1)
+        cv = np.where(vertex_ok[:, None], cov, 0)
+        a, b, d = c[cv[:, 0]], c[cv[:, 1]], c[cv[:, 2]]
+        flip = np.einsum("ij,ij->i", np.cross(a, b), d) < 0
+        b, d = np.where(flip[:, None], d, b), np.where(flip[:, None], b, d)
+        tri = np.stack((a, b, d), axis=1)
+        return cls(edge_cells=np.where(edge_ok[:, None], coe, 0), edge_ok=edge_ok,
+                   edge_vertices=np.where(vok, voe, 0), vertex_sign=sign, vertex_cells=cv, vertex_ok=vertex_ok,
+                   triangles=tri, triangle_area=np.where(vertex_ok, _unit_triangle_area(a, b, d), 0.0),
+                   area=np.asarray(mesh["areaCell"], np.float64), dv=np.asarray(mesh["dvEdge"], np.float64),
+                   dc=np.asarray(mesh["dcEdge"], np.float64))
+
+    @property
+    def n_vertices(self) -> int:
+        return self.vertex_cells.shape[0]
+
+    def wet_edges(self, max_level) -> np.ndarray:
+        mlc = np.asarray(max_level)
+        nl = int(mlc.max()) if mlc.size else 0
+        top = np.minimum(mlc[self.edge_cells[:, 0]], mlc[self.edge_cells[:, 1]])
+        return self.edge_ok[:, None] & (np.arange(nl)[None, :] < top[:, None])
+
+    def wet_vertices(self, max_level, nl: int) -> np.ndarray:
+        """``(nv, nl)``: a vertex whose three cells are wet at the level (its triangle is ocean)."""
+        mlc = np.asarray(max_level)
+        top = np.min(mlc[self.vertex_cells], axis=1)
+        return self.vertex_ok[:, None] & (np.arange(nl)[None, :] < top[:, None])
+
+    def operators(self):
+        """The flux divergence (cells x edges, ``s dvEdge``) and circulation (vertices x edges, ``s dcEdge``)."""
+        from scipy.sparse import csr_matrix
+        ne = self.edge_cells.shape[0]
+        e = np.arange(ne)
+        ok = self.edge_ok
+        div = csr_matrix((np.concatenate([self.dv[ok], -self.dv[ok]]),
+                          (np.concatenate([self.edge_cells[ok, 0], self.edge_cells[ok, 1]]),
+                           np.concatenate([e[ok], e[ok]]))), shape=(self.area.shape[0], ne))
+        rows, cols, vals = [], [], []
+        for j in range(2):
+            use = self.vertex_sign[:, j] != 0
+            rows.append(self.edge_vertices[use, j])
+            cols.append(e[use])
+            vals.append(self.vertex_sign[use, j] * self.dc[use])
+        circ = csr_matrix((np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+                          shape=(self.n_vertices, ne))
+        return div, circ
+
+    def cells(self, vertices=None):
+        """The vertices' triangles as :class:`woof.hex.moving_remap.SphericalCells` on the unit sphere."""
+        from woof.hex.moving_remap import SphericalCells
+        idx = np.flatnonzero(self.vertex_ok) if vertices is None else np.asarray(vertices, np.int64)
+        tri = self.triangles[idx]
+        centre = tri.sum(axis=1)
+        centre /= np.linalg.norm(centre, axis=1)[:, None]
+        return idx, SphericalCells(centers=centre, vertices=np.ascontiguousarray(tri),
+                                   counts=np.full(idx.size, 3, np.int64), area=self.triangle_area[idx], radius_m=1.0)
+
+
+def _clip_batch(poly, count, normal):
+    """One Sutherland-Hodgman step for many convex unit-sphere polygons at once: keep the side of the plane
+    through the origin with ``normal`` (``poly`` ``(P, M, 3)``, ``count`` ``(P,)``); returns both, compacted."""
+    n_poly, m, _ = poly.shape
+    idx = np.arange(m)
+    valid = idx[None, :] < count[:, None]
+    prev = (idx[None, :] - 1) % np.maximum(count, 1)[:, None]
+    dq = np.einsum("pmk,pk->pm", poly, normal)
+    p = np.take_along_axis(poly, prev[..., None], axis=1)
+    dp = np.take_along_axis(dq, prev, axis=1)
+    qin, pin = dq >= 0.0, dp >= 0.0
+    cross = valid & (pin != qin)
+    den = np.where(cross, dq - dp, 1.0)
+    x = (dq[..., None] * p - dp[..., None] * poly) / den[..., None]
+    x /= np.maximum(np.linalg.norm(x, axis=2), 1e-300)[..., None]
+    slots = np.stack((x, poly), axis=2).reshape(n_poly, 2 * m, 3)
+    keep = np.stack((cross, valid & qin), axis=2).reshape(n_poly, 2 * m)
+    order = np.argsort(~keep, axis=1, kind="stable")
+    new_count = keep.sum(axis=1)
+    width = max(int(new_count.max()) if new_count.size else 0, 1)
+    out = np.take_along_axis(slots, order[:, :width, None], axis=1)
+    return out, new_count
+
+
+def _triangle_overlaps(subject, clip):
+    """The unit-sphere areas of ``subject[i]`` ∩ ``clip[i]`` (both ``(P, 3, 3)``, convex, counter-clockwise),
+    vectorised over the pairs (``woof.hex.moving_remap.overlap_polygon``'s clipping, batched)."""
+    poly, count = subject.copy(), np.full(subject.shape[0], 3, np.int64)
+    centre = clip.sum(axis=1)
+    centre /= np.linalg.norm(centre, axis=1)[:, None]
+    for j in range(3):
+        a, b = clip[:, j], clip[:, (j + 1) % 3]
+        nrm = np.cross(a, b - a)
+        nrm /= np.linalg.norm(nrm, axis=1)[:, None]
+        nrm *= np.where(np.einsum("pk,pk->p", nrm, centre) < 0, -1.0, 1.0)[:, None]
+        poly, count = _clip_batch(poly, count, nrm)
+    area = np.zeros(poly.shape[0])
+    a0 = poly[:, 0]
+    for k in range(1, poly.shape[1] - 1):
+        use = count > k + 1
+        if not use.any():
+            break
+        area += np.where(use, _unit_triangle_area(a0, poly[:, k], poly[:, k + 1]), 0.0)
+    return np.where(count >= 3, area, 0.0)
+
+
+def dual_map(source: DualMesh, target: DualMesh, target_vertices) -> "Any":
+    """The overlap (unit sphere) of the target's vertex triangles ``target_vertices`` with the source's, a
+    ``scipy.sparse`` matrix (target vertices x source vertices; rows outside ``target_vertices`` empty).
+    Candidates within the two triangles' circumradii; the clipping batched (:func:`_triangle_overlaps`);
+    overlaps below 1e-14 of the smaller triangle dropped, as the cell map's."""
+    from scipy.sparse import csr_matrix
+    from scipy.spatial import cKDTree
+
+    t_idx = np.asarray(target_vertices, np.int64)
+    t_idx = t_idx[target.vertex_ok[t_idx]]
+    s_idx = np.flatnonzero(source.vertex_ok)
+    shape = (target.n_vertices, source.n_vertices)
+    if t_idx.size == 0 or s_idx.size == 0:
+        return csr_matrix(shape)
+
+    def centres_radii(tri):
+        c = tri.sum(axis=1)
+        c /= np.linalg.norm(c, axis=1)[:, None]
+        return c, np.max(np.linalg.norm(tri - c[:, None, :], axis=2), axis=1)
+
+    s_tri, t_tri = source.triangles[s_idx], target.triangles[t_idx]
+    sc, sr = centres_radii(s_tri)
+    tc, tr = centres_radii(t_tri)
+    hits = cKDTree(sc).query_ball_point(tc, tr + float(sr.max()) + 1e-12)
+    rows = np.repeat(np.arange(t_idx.size), [len(h) for h in hits])
+    cols = np.fromiter((c for h in hits for c in sorted(h)), np.int64, count=rows.size)
+    near = np.linalg.norm(sc[cols] - tc[rows], axis=1) <= sr[cols] + tr[rows] + 1e-12
+    rows, cols = rows[near], cols[near]
+    vals = np.empty(rows.size)
+    for start in range(0, rows.size, 65536):
+        sl = slice(start, start + 65536)
+        vals[sl] = _triangle_overlaps(s_tri[cols[sl]], t_tri[rows[sl]])
+    keep = vals > 1e-14 * np.minimum(source.triangle_area[s_idx[cols]], target.triangle_area[t_idx[rows]])
+    m = csr_matrix((vals[keep], (t_idx[rows[keep]], s_idx[cols[keep]])), shape=shape)
+    m.sum_duplicates()
+    m.sort_indices()
+    return m
+
+
+def _intensive(weights, values, donor_wet):
+    """Per target row, the overlap-weighted mean of ``values`` over the wet donors; NaN where none is wet."""
+    w = weights.multiply(donor_wet[None, :]).tocsr() if donor_wet is not None else weights
+    total = np.asarray(w.sum(axis=1)).ravel()
+    mean = w @ np.where(donor_wet, values, 0.0) if donor_wet is not None else w @ values
+    return np.where(total > 0, mean / np.where(total > 0, total, 1.0), np.nan)
+
+
+def psichi_velocity(source_mesh: Mapping, source_nv, source_max_level, target_mesh: Mapping, first_guess,
+                    target_max_level, cell_weights, *, fixed=None, one_based: bool = True,
+                    regularisation: float = PSICHI_REGULARISATION) -> tuple[np.ndarray, dict]:
+    """The target's ``normalVelocity`` whose vorticity at the vertices and divergence at the cells, level by
+    level, are the source's remapped (the psi/chi remap): the source's relative vorticity (circulation over
+    the triangle of three wet cells) carried by the overlap of the members' vertex triangles
+    (:func:`dual_map`), its divergence by ``cell_weights`` (target x source cells, e.g. the
+    :class:`OceanMap`'s), each as an intensive mean over the donors wet at the level. ``first_guess``
+    (the cell remap's edges) is corrected by the least weighted change (``dvEdge dcEdge``, the edge's
+    kinetic-energy weight) that meets both, on the edges that are wet and not ``fixed``: the correction is a
+    discrete streamfunction's curl plus a potential's gradient, so the first guess keeps its harmonic part
+    (the circulation about an island) and a field the target can hold is carried whole -- the hexagonal
+    C-grid's grid-scale mode included, which the cells' vectors cannot carry. One sparse direct solve per
+    distinct wet pattern (host, deterministic). Returns the edges and a receipt."""
+    from scipy.sparse import csr_matrix, diags, identity, vstack
+    from scipy.sparse.linalg import splu
+
+    s, t = DualMesh.of(source_mesh, one_based=one_based), DualMesh.of(target_mesh, one_based=one_based)
+    s_div, s_circ = s.operators()
+    t_div, t_circ = t.operators()
+    u0 = np.asarray(first_guess, np.float64)
+    nl = u0.shape[1]
+    s_mlc, t_mlc = np.asarray(source_max_level), np.asarray(target_max_level)
+    # MPAS keeps a fill value on the levels below an edge's shallower cell: only wet edges count
+    u_src = np.asarray(source_nv, np.float64)
+    s_edge_wet = np.zeros(u_src.shape, bool)
+    w_s = s.wet_edges(s_mlc)[:, :nl]
+    s_edge_wet[:, :w_s.shape[1]] = w_s
+    u_src = np.where(s_edge_wet, u_src, 0.0)
+    u0 = np.where(np.isfinite(u0), u0, 0.0)
+    s_cell_wet = np.arange(nl)[None, :] < s_mlc[:, None]
+    t_cell_wet = np.arange(nl)[None, :] < t_mlc[:, None]
+    s_vert_wet = s.wet_vertices(s_mlc, nl)
+    t_vert_wet = t.wet_vertices(t_mlc, nl)
+    t_edge_wet = np.zeros(u0.shape, bool)
+    w_e = t.wet_edges(t_mlc)
+    t_edge_wet[:, :w_e.shape[1]] = w_e
+    # the first guess's copied edges carry the source's fill value below the bottom too
+    u0 = np.where(t_edge_wet, u0, 0.0)
+    free = t_edge_wet & ~(np.zeros(u0.shape[0], bool) if fixed is None else np.asarray(fixed, bool))[:, None]
+    # vertices and cells the solve can change
+    any_free = free.any(axis=1)
+    t_vertices = np.unique(t.edge_vertices[any_free][t.vertex_sign[any_free] != 0])
+    vmap = dual_map(s, t, t_vertices)
+    cmap = csr_matrix(cell_weights)
+    # the source's vorticity (per unit-sphere area) and divergence, level by level
+    zeta_s = (s_circ @ u_src) / np.where(s.triangle_area > 0, s.triangle_area, 1.0)[:, None]
+    delta_s = (s_div @ u_src) / s.area[:, None]
+    circ0, flux0 = t_circ @ u0, t_div @ u0
+    out = u0.copy()
+    w_inv = 1.0 / np.where(t.dv * t.dc > 0, t.dv * t.dc, 1.0)
+    cache: dict = {}
+    rep = {"levels": 0, "solves": 0, "vertex_rows": 0, "cell_rows": 0, "max_change_m_s": 0.0,
+           "circulation_residual_rel": 0.0, "divergence_residual_rel": 0.0,
+           "circulation_residual_abs": 0.0, "divergence_residual_abs": 0.0}
+    for k in range(nl):
+        fk = free[:, k]
+        if not fk.any():
+            continue
+        zt = _intensive(vmap, zeta_s[:, k], s_vert_wet[:, k])
+        dt = _intensive(cmap, delta_s[:, k], s_cell_wet[:, k])
+        a_c = t_div[:, fk]
+        a_v = t_circ[:, fk]
+        cells = np.flatnonzero(t_cell_wet[:, k] & np.isfinite(dt) & (np.diff(a_c.indptr) > 0))
+        verts = np.flatnonzero(t_vert_wet[:, k] & np.isfinite(zt) & (np.diff(a_v.indptr) > 0))
+        a = vstack([a_c[cells], a_v[verts]]).tocsr()
+        r = np.concatenate([dt[cells] * t.area[cells] - flux0[cells, k],
+                            zt[verts] * t.triangle_area[verts] - circ0[verts, k]])
+        key = (fk.tobytes(), cells.tobytes(), verts.tobytes())
+        if key not in cache:
+            wk = diags(w_inv[fk])
+            m = (a @ wk @ a.T).tocsc()
+            eps = regularisation * float(m.diagonal().mean()) if m.shape[0] else 0.0
+            cache[key] = (splu((m + eps * identity(m.shape[0], format="csc")).tocsc()), (wk @ a.T).tocsr())
+            rep["solves"] += 1
+        lu, back = cache[key]
+        if r.size == 0:
+            continue
+        du = back @ lu.solve(r)
+        out[fk, k] = u0[fk, k] + du
+        rep["levels"] += 1
+        rep["cell_rows"] += int(cells.size)
+        rep["vertex_rows"] += int(verts.size)
+        rep["max_change_m_s"] = max(rep["max_change_m_s"], float(np.max(np.abs(du))) if du.size else 0.0)
+        got = np.concatenate([(t_div @ out[:, k])[cells], (t_circ @ out[:, k])[verts]])
+        want = np.concatenate([dt[cells] * t.area[cells], zt[verts] * t.triangle_area[verts]])
+        nc = cells.size
+        for name, sl in (("divergence", slice(0, nc)), ("circulation", slice(nc, None))):
+            if not want[sl].size:
+                continue
+            # the absolute residual always; the relative one only against a nonzero target
+            err = float(np.max(np.abs(got[sl] - want[sl])))
+            rep[name + "_residual_abs"] = max(rep[name + "_residual_abs"], err)
+            scale = float(np.max(np.abs(want[sl])))
+            if scale > 0:
+                rep[name + "_residual_rel"] = max(rep[name + "_residual_rel"], err / scale)
+    rep["vertex_overlaps"] = int(vmap.nnz)
+    return np.where(t_edge_wet, out, 0.0), rep
+
+
+# ---------------------------------------------------------------------------
 # the model's pools (M1b): a running member's state onto the next member's init pools
 # ---------------------------------------------------------------------------
 
@@ -790,7 +1106,9 @@ def pool_mesh(pools: Mapping) -> dict:
     m = pools["mesh"]
     n, ne = int(m["nCells"]), int(m["nEdges"])
     out = {k: _host_array(m[k])[:n] for k in ("latCell", "lonCell", "edgesOnCell", "nEdgesOnCell", "areaCell")}
-    out.update({k: _host_array(m[k])[:ne] for k in ("cellsOnEdge", "dvEdge", "dcEdge")})
+    out.update({k: _host_array(m[k])[:ne] for k in ("cellsOnEdge", "dvEdge", "dcEdge", "verticesOnEdge")})
+    nv = int(m["nVertices"])
+    out.update({k: _host_array(m[k])[:nv] for k in ("cellsOnVertex", "latVertex", "lonVertex")})
     return out
 
 
@@ -875,20 +1193,26 @@ def _copied_edges(source_mesh: Mapping, target_mesh: Mapping, copy_of: np.ndarra
 
 
 def move_pools(source_pools: Mapping, target_host: dict, mapping: OceanMap, *,
-               ssh_band_threshold_m: float | None = DEFAULT_SSH_BAND_THRESHOLD_M, reconcile: str = "band") -> dict:
+               ssh_band_threshold_m: float | None = DEFAULT_SSH_BAND_THRESHOLD_M, reconcile: str = "band",
+               velocity_remap: str = MOVING_VELOCITY_REMAP) -> dict:
     """Carry a running member's state (``source_pools``, device or host) onto the next member's host
     pools (``target_host``: :func:`woof.hex.mpas_ocean.stream_io_v842.read_input` of its init file, the
     state written in place) through ``mapping`` (:func:`ocean_map`, target x source ocean cells).
 
     The columns are remapped by :func:`remap_state`; the target's ``normalVelocity`` is its cells'
     remapped vectors along the edge normals (:func:`edge_velocity`), except edges between two copied cells
-    that were one source edge, which are copied bit for bit; then :func:`divergence_correction`, its
+    that were one source edge, which are copied bit for bit; with ``velocity_remap='psichi'`` (the moving
+    region's default, :data:`MOVING_VELOCITY_REMAP`) the other edges are then corrected so each level's
+    vorticity and divergence are the source's remapped (:func:`psichi_velocity`; ``'cell'``: the cells'
+    vectors alone, M1a); then :func:`divergence_correction`, its
     potential on the cells that are not copies or touch a non-copied edge, sets their barotropic transport
     divergence to the donors' (the source's divergence remapped as an intensive field), so a state at rest
     stays at rest and the far field is the source's word for word. The target then starts as from an init
     file (``woof.hex.mpas_ocean.mesh_init_v842.forward_mode_init``): the barotropic split, the diagnostics
     and the parameterisations' state are diagnosed from the carried state, not carried. Returns the
     receipt (:func:`remap_state`'s, plus the velocity's)."""
+    if velocity_remap not in VELOCITY_REMAPS:
+        raise MoveRefusal(f"velocity_remap {velocity_remap!r}: one of {VELOCITY_REMAPS}")
     if _tracer_names(source_pools) != _tracer_names(target_host):
         raise MoveRefusal("the members carry different tracers")
     source = pool_columns(source_pools)
@@ -908,6 +1232,12 @@ def move_pools(source_pools: Mapping, target_host: dict, mapping: OceanMap, *,
     ok = np.all((t_coe >= 0) & (t_coe < n_t), axis=1)
     copied_edge = np.zeros(t_coe.shape[0], bool)
     copied_edge[rows] = True
+    psichi = None
+    if velocity_remap == "psichi":
+        from scipy.sparse import csr_matrix as _csr
+        cells_w = _csr((mapping.weights, mapping.indices, mapping.indptr), shape=(n_t, mapping.n_source))
+        nv, psichi = psichi_velocity(s_mesh, nv_src, source.max_level, t_mesh, nv, target.max_level, cells_w,
+                                     fixed=copied_edge)
     active = copy_of < 0
     loose = ok & ~copied_edge
     active[t_coe[loose, 0]] = True
@@ -933,5 +1263,8 @@ def move_pools(source_pools: Mapping, target_host: dict, mapping: OceanMap, *,
         k = int(np.shape(tr[group])[2])
         tr[group][:n] = out.tracers[:, :, q:q + k]
         q += k
-    receipt["velocity"] = dict(velocity, copied_edges=int(rows.size), active_cells=int(active.sum()))
+    receipt["velocity"] = dict(velocity, copied_edges=int(rows.size), active_cells=int(active.sum()),
+                               remap=velocity_remap)
+    if psichi is not None:
+        receipt["velocity"]["psichi"] = psichi
     return receipt

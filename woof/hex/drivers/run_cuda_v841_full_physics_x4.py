@@ -63,6 +63,7 @@ if not any(isinstance(entry, str) and Path(entry or ".").resolve() == SRC.resolv
 # gate never hashes one copy of a module while another copy executes.
 from woof.hex import shipped_sources  # noqa: E402
 from woof.hex.stochastic_timing import timed_arwen_step  # noqa: E402
+from woof.lightning_contract import FIELD_METADATA as _LIGHTNING_FIELD_METADATA  # noqa: E402
 
 
 SCHEMA = "mpas-port.cuda-v841-real-x4-full-physics/v2"
@@ -4416,6 +4417,11 @@ def species_attributes(names: Sequence[str]) -> dict[str, tuple[str, str]]:
 HISTORY_STRLEN = 64
 
 
+#: WRF's lightning fields (woof.lightning_contract), the ones woof.hex.arwen_lightning writes.
+_LIGHTNING_METADATA = {name: row for name, row in _LIGHTNING_FIELD_METADATA.items()
+                       if name in ("ic_flashcount", "cg_flashcount", "ic_flashrate", "cg_flashrate", "lpi")}
+
+
 def write_snapshot_netcdf(
     path: Path,
     snapshot: Mapping[str, Any],
@@ -4685,7 +4691,10 @@ def write_snapshot_netcdf(
             "updraft_helicity_max_01": "m2 s-2",
             "updraft_helicity_max_02": "m2 s-2",
             "updraft_helicity_max_03": "m2 s-2",
+            # woof.hex.arwen_lightning (written only when the run asks for lightning_option 1-3): WRF's units.
+            **{name: row["units"] for name, row in _LIGHTNING_METADATA.items()},
         }
+        long_names.update({name: row["description"] for name, row in _LIGHTNING_METADATA.items()})
         long_names.update({
             "swdown": "downward shortwave flux at the surface, last radiation call",
             "swddni": "surface direct-normal shortwave (SWDDIR / COSZEN), last radiation call",
