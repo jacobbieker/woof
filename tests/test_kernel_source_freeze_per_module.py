@@ -338,7 +338,8 @@ BASELINE_PINNED: dict[str, str] = {
     # The opt-in blowing-snow sublimation (blowing_snow = "dery-yau", woof's
     # own, written from Dery & Yau 2001/2002): a new unit, against the float64
     # paper formulas (tests/test_blowing_snow.py); off, never loaded.
-    "blowing_snow": "44f8f8a1feda09b4f7da74ff78156e802fd376af58c3425a5265b491c2691e30",
+    # re-pinned after #1426 (__fdiv_rn for divisions by compile-time constants).
+    "blowing_snow": "66223480c85e8dafa1c5941315bf056fcbf866af150d2398a027ec015b3869bc",
     # e677dccb6: active table edits multiply binary64 values on the GPU,
     # round once to REAL, and reject non-positive crop roughness.
     "physics_params":
@@ -409,7 +410,8 @@ BASELINE_PINNED: dict[str, str] = {
     # 47 original/corrected native controls, 96 complete frames, and
     # mapped-host/streamed/disk twins on both GPUs. Eight-composition
     # census and exact receipts accompany the source in the SFIRE tools.
-    "sfire_spotting": "83370f557b3b1671734d6c90f44e988576c164235eda68023e6c81557ed7961b",
+    # re-pinned after #1418 (parallel firebrand insert, the serial insert's words).
+    "sfire_spotting": "c343b96c4ab8448b6fc28c900e72eff720ee5fe37b5d271f15ec4a04f5892208",
     # Compiled original ideal initialization controls on both GPUs, with
     # separately retained native geometry and table-boundary defects.
     "sfire_ideal": "fb453b222c1915be8bce43f491a5ab634c11ccad6e688644bce27f8711251adc",
