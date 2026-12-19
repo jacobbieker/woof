@@ -1823,6 +1823,17 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   4.8.0 sync: the case runs the default Grell-Freitas
   (`gfl_873b414`), which is refused on Metal, so they refresh after the
   GF Metal port lands.
+  On the variable-resolution case (`tools/hex_varres.py edi-vr`, a 3 km
+  core graded to 20 km, 55 levels, 1 h) every row now has a CUDA and a
+  Metal entry (`components/hex/evidence/option-matrix-varres.json`): 21
+  rows run on both within the baseline's budget tolerances, KF-CuP among
+  them with no negative `rainc` (the capped-downdraft floor), and the
+  hail-aware Thompson (mp38) on its staged tables. CAM radiation runs on
+  CUDA and is refused on Metal. Slab and RUC land run but are not
+  graded: they need their own soil-level init, so the baseline has no
+  run on it. Pleim-Xiu, SSiB, land off, the surface-layer off and
+  ideal-SCM rows, MAD-WRF, Eta (mp95), Dudhia and GSFC shortwave-only
+  and radiation off are refused by name on both.
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)
