@@ -1151,6 +1151,57 @@ def _healda_kernels(device, request):
     return module.install(device, kernels=request.get("healda_kernels", "auto"))
 
 
+def _background_module():
+    """woof/earth2_background.py (the off-cycle timing and blending rules), loaded by path."""
+    from pathlib import Path
+    from importlib.util import module_from_spec, spec_from_file_location
+    spec = spec_from_file_location("_gpuwm_earth2_background", Path(__file__).with_name("earth2_background.py"))
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@contextmanager
+def _replaced(module, name, value):
+    """``module.name`` is ``value`` inside the block (an in-process override; no installed file changes)."""
+    saved = getattr(module, name)
+    setattr(module, name, value)
+    try:
+        yield
+    finally:
+        setattr(module, name, saved)
+
+
+def _analysis_time(request):
+    from datetime import datetime, timezone
+    moment = datetime.fromisoformat(request["init"])
+    return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo else moment
+
+
+def _healda_clock(request, frames):
+    """HealDA v2 off its three-hour clock: the frames moved onto the nearest clock time, and the record.
+
+    HealDA's loaders take analysis times on the three-hour clock only and read each report by its
+    six-hourly archive file. Off the clock the analysis runs at the nearest clock time ``T0`` with every
+    report moved by ``T0 - T`` (``earth2_background.shift_frame``), so each report keeps its offset from
+    ``T``; the analysis is labelled ``T``. The model's own time inputs (time of day, solar geometry) are
+    those of ``T0``. On the clock nothing changes. Returns ``(frames, record, T0)``."""
+    background = _background_module()
+    moment = _analysis_time(request)
+    if background.on_clock(moment, 3):
+        return frames, {"binning": "archive files (on the three-hour clock)"}, None
+    anchor = background.nearest_on_clock(moment, 3)
+    delta = anchor - moment
+    moved = [None if frame is None else background.shift_frame(
+        frame.to_pandas() if type(frame).__module__.startswith("cudf") else frame,
+        delta, anchor) for frame in frames]
+    minutes = int(delta.total_seconds() // 60)
+    return moved, {"binning": f"reports moved {minutes:+d} min onto {anchor:%Y-%m-%dT%H:%M}, the nearest "
+                              f"three-hour time, keeping each report's offset from {moment:%Y-%m-%dT%H:%M}; "
+                              f"the model's time of day is {anchor:%H:%M}",
+                   "model_time": anchor.isoformat(), "shift_minutes": minutes}, anchor
+
+
 def _synchronize(torch, device):
     (torch.cuda.synchronize if device == "cuda" else torch.mps.synchronize)()
 
@@ -1181,6 +1232,10 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     import earth2studio.data as data
     from earth2studio.data import fetch_dataframes
     obs = request["observations"]
+    if request.get("cuda_only") and device != "cuda":
+        raise RuntimeError(request["cuda_only"])
+    if request["model_class"] == "AIDA":
+        return assimilate_aida(request, workers, clock, stage, device)
     # The kernels go in before earth2studio.models.da is imported: it imports healda once, and
     # off CUDA healda imports Triton, which only the install's stub supplies.
     if device != "cuda" and request["model_class"] != "HealDAv2":
@@ -1234,7 +1289,12 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
                          "an analysis from no observations is refused")
     _synchronize(torch, device)
     begin = time.perf_counter()
+    binning = None
+    if request["model_class"] == "HealDAv2":
+        frames, binning, model_time = _healda_clock(request, frames)
     analysis = model(*frames)
+    if binning is not None and model_time is not None:
+        analysis = analysis.assign_coords(time=np.array([np.datetime64(_analysis_time(request), "ns")]))
     _synchronize(torch, device)
     inference = time.perf_counter() - begin
     stage("analysis", begin, "GPU")
@@ -1257,10 +1317,314 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     stage("staging_tail", begin, f"{workers} processes")
     inventory = dict(counts=counts, window_hours=obs["window_hours"],
                      satellite=bool(obs.get("satellite", True)), archive=obs.get("archive"))
+    if binning is not None:
+        inventory.update(analysis_time=request["init"], observation_binning=binning["binning"],
+                         model_time=binning.get("model_time"), shift_minutes=binning.get("shift_minutes", 0),
+                         time_of_day_out_of_training=_background_module().time_of_day_out_of_training(
+                             request["model_class"], _analysis_time(request)))
     if sources_by_stream is not None:
         inventory.update(source=wis2["mode"], by_source=sources_by_stream, wis2=wis2.get("receipt"))
     return dict(files=files, observations=inventory, inference_seconds=round(inference, 3), device=device,
                 kernels=kernels)
+
+
+def _load_obs_module(name):
+    """``woof/obs/<name>.py`` loaded by path: this interpreter imports no woof package."""
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+    spec = spec_from_file_location(f"_gpuwm_{name}", Path(__file__).with_name("obs") / f"{name}.py")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _analysis_frame(analysis):
+    """An analysis as the (ensemble, time, lead_time, variable, lat, lon) lead-0 frame the writer takes."""
+    import numpy as np
+    if "batch" in analysis.dims:
+        analysis = analysis.isel(batch=0, drop=True)
+    if "lead_time" in analysis.dims:
+        leads = np.asarray(analysis.coords["lead_time"].values).astype("timedelta64[ns]")
+        if leads.shape != (1,) or leads[0] != np.timedelta64(0, "ns"):
+            raise ValueError(f"the analysis is at leads {leads}, not the cycle itself")
+        analysis = analysis.assign_coords(lead_time=np.array([np.timedelta64(0, "h")]))
+    else:
+        analysis = analysis.expand_dims(lead_time=np.array([np.timedelta64(0, "h")]), axis=1)
+    return analysis.expand_dims(ensemble=np.array([0]), axis=0)
+
+
+def assimilate_aida(request, workers, clock, stage, device):
+    """Run one AIDA analysis: an IFS ENS member and OISST, updated by observations every 3 h.
+
+    The background and SST come from the model's own ``default_sources`` (Earth2Studio 1.0.0: IFS ENS
+    member 1 on the Google Cloud mirror, prior-day OISST) at the background lead
+    (``observations.background_lead_hours``); the observation slots from NNJA, or with WIS2 laid out by
+    ``woof/obs/e2s_aida.py``. The network stays on the GPU; the analysis is written as the lead-0 frame
+    of member 0. Returns the observation inventory (rows per slot, by source, and the gap matrix), the
+    background and the files and timings.
+    """
+    import numpy as np
+    import torch
+    import earth2studio.models.da as da
+    from earth2studio.data import fetch_data, fetch_dataframes
+    from earth2studio.grids import infer_grid
+    obs = request["observations"]
+    aida = _load_obs_module("e2s_aida")
+    begin = time.perf_counter()
+    model = da.AIDA.load_model(_package(request, da.AIDA), **request.get("loader_kwargs", {}))
+    model = model.to(torch.device(device))
+    stage("model_load", begin, f"{workers} CPU threads / network")
+    _progress(clock, f"AIDA on {device}, {model.assimilation_steps} updates; model_load "
+              f"{time.perf_counter() - begin:.1f}s")
+    signatures = list(model.input_coords())
+    sources = list(model.default_sources())
+    slots = list(aida.SLOTS)
+    if len(signatures) != 2 + len(slots) or len(sources) != len(signatures):
+        raise ValueError(f"AIDA declares {len(signatures)} inputs and {len(sources)} sources; "
+                         f"woof maps 2 fields and {len(slots)} observation slots")
+    init = np.array([np.datetime64(request["init"])], dtype="datetime64[ns]")
+    lead = np.asarray(signatures[0].coords["lead_time"].values).astype("timedelta64[ns]")
+    if int(lead[-1] / np.timedelta64(1, "h")) != int(obs["background_lead_hours"]):
+        raise ValueError(f"AIDA's background lead is {lead}, the request's {obs['background_lead_hours']} h")
+    begin = time.perf_counter()
+    plan = obs.get("background_plan")
+    if plan is None or (plan["mode"] == "exact" and plan.get("source", "ifs-ens") == "ifs-ens"):
+        # The model's own sources: the IFS ENS member at its step 0 and the lagged OISST day
+        background, sst = (fetch_data(source, init, np.asarray(signature.coords["variable"].values),
+                                      lead_time=lead, target_grid=infer_grid(signature))
+                           for source, signature in zip(sources[:2], signatures[:2]))
+        background_record = dict(source=type(sources[0]).__name__, sst=type(sources[1]).__name__,
+                                 kwargs=obs.get("background", {}).get("kwargs"),
+                                 lead_hours=int(obs["background_lead_hours"]))
+        if plan is not None:
+            background_record.update(plan=plan)
+    else:
+        background, sst, background_record = _planned_aida_background(
+            plan, obs, signatures[:2], init, lead, fetch_data, infer_grid)
+    stage("background", begin, "network")
+    valid = str((init[0] + lead[-1]).astype("datetime64[s]"))
+    background_record.update(valid=valid)
+    _progress(clock, f"background ({background_record['source']}, {background_record.get('sst')}) valid {valid} "
+              f"in {time.perf_counter() - begin:.1f}s")
+    request_time = init
+    wis2 = obs.get("wis2")
+    keep = aida.archive_slots(wis2["mode"] if wis2 else "nnja")
+    pairs = [(slot, source, signature) for slot, source, signature in zip(slots, sources[2:], signatures[2:])
+             if source is not None and slot in keep]
+    begin = time.perf_counter()
+    archive = {}
+    if pairs:
+        fetched = fetch_dataframes([(source, signature) for _, source, signature in pairs], request_time)
+        archive = {slot: frame for (slot, _, _), frame in zip(pairs, fetched)}
+    if wis2 is None:
+        frames = [archive.get(slot) for slot in slots]
+        by_source = None
+    else:
+        merge = _load_obs_module("e2s_obs_merge")
+        streams = merge.read_frames(wis2["directory"], wis2["frames"], wis2.get("channels"))
+        frames, by_source = aida.combine(wis2["mode"], archive, aida.adapt(streams), request_time)
+    stage("observations", begin, f"{workers} CPU threads / network")
+    counts = {slot: (0 if frame is None else int(len(frame))) for slot, frame in zip(slots, frames)}
+    _progress(clock, f"observations in {time.perf_counter() - begin:.1f}s: {counts}")
+    if not any(counts.values()):
+        raise ValueError(f"no observations in the window around {request['init']}; "
+                         "an analysis from no observations is refused")
+    _synchronize(torch, device)
+    begin = time.perf_counter()
+    with ExitStack() as stack:
+        binning = _aida_windows(model, obs, request, stack)
+        analysis = model(background, sst, *frames)
+    _synchronize(torch, device)
+    inference = time.perf_counter() - begin
+    stage("analysis", begin, "GPU")
+    _progress(clock, f"analysis in {inference:.1f}s")
+    analysis = _analysis_frame(analysis)
+    area = request.get("area")
+    if area:
+        south, west, north, east = (float(value) for value in area)
+        lat, lon = _labels(analysis, "lat"), _labels(analysis, "lon")
+        analysis = analysis.isel(lat=np.flatnonzero((lat >= south) & (lat <= north)))
+        analysis = analysis.isel(lon=np.flatnonzero((lon >= west) & (lon <= east)))
+    begin = time.perf_counter()
+    io = ParallelFrames(request["output"], request["members"], int(request["seed"]), workers,
+                        None, request.get("output_attributes"))
+    io.add_array(analysis)
+    io.write(analysis)
+    files = io.close()
+    stage("staging_tail", begin, f"{workers} processes")
+    inventory = dict(counts=counts, window_hours=obs["window_hours"], satellite=True, archive=obs.get("archive"),
+                     assimilation_steps=int(model.assimilation_steps), gap_matrix=aida.GAP_MATRIX,
+                     wis2_not_taken=list(aida.NOT_TAKEN), background=background_record,
+                     analysis_time=request["init"], **binning,
+                     time_of_day_out_of_training=_background_module().time_of_day_out_of_training(
+                         "AIDA", _analysis_time(request)))
+    if by_source is not None:
+        inventory.update(source=wis2["mode"], by_source=by_source, wis2=wis2.get("receipt"))
+    return dict(files=files, observations=inventory, inference_seconds=round(inference, 3), device=device,
+                kernels=None)
+
+
+def _aida_windows(model, obs, request, stack):
+    """AIDA's update windows: half-widths (narrowed on request) and the hourly files each update reads.
+
+    Earth2Studio 1.0.0 hands an update at ``valid`` the files in ``(valid - 2 h, valid + 2 h]``: right at a
+    whole hour, but at 07:40 it drops the files ending at 10:00 and 07:00, which hold the 09 and 06 UTC
+    synoptic reports inside the +-1.5 h windows of the 07:40 and 04:40 updates. Off the hour the selection
+    is made relative to the update time (``earth2_background.aida_bins``) by an in-process override."""
+    background = _background_module()
+    half = float(obs.get("half_width_hours", 1.5))
+    window = (-half, half)
+    if "trained_half_width_hours" in obs:
+        meshes = [mesh for encoder in model._runtime._model.obs_encoders for mesh in encoder.meshes]
+        trained = float(obs["trained_half_width_hours"])
+        declared = {tuple(float(edge) for edge in mesh.da_window_size) for mesh in meshes}
+        if declared != {(-trained, trained)} or not 0 < half <= trained:
+            raise ValueError(f"an AIDA half-width of {half:g} h: the model's meshes read {sorted(declared)}")
+        for mesh in meshes:
+            stack.enter_context(_replaced(mesh, "da_window_size", window))
+    record = {"half_width_hours": window[1]}
+    if background.on_clock(_analysis_time(request), 1):
+        record["observation_binning"] = "hourly files within (update - 2 h, update + 2 h] (Earth2Studio)"
+        return record
+    import earth2studio.models.da.aida as wrapper
+
+    def select(runtime, source, hours, valid_time, cap):
+        kept = background.aida_bins(hours, valid_time, window)
+        if not kept:
+            import torch
+            return torch.empty((1, 0, 0), device=runtime.device)
+        return runtime.prepare_observations(source, kept, valid_time, max_observations=cap)
+    stack.enter_context(_replaced(wrapper, "_prepare_packed", select))
+    record["observation_binning"] = "hourly files overlapping each update's window (relative to the update)"
+    return record
+
+
+def _planned_aida_background(plan, obs, signatures, init, lead, fetch_data, infer_grid):
+    """AIDA's background and SST from ``plan`` (``earth2_background.background_plan``): one lead, or two
+    bracketing leads blended per variable; the SST from the bracketing daily OISST fields.
+
+    The fields are relabelled to the analysis's own (time, lead) so the model takes them as its
+    background at ``init + lead``. Returns ``(background, sst, record)``."""
+    from datetime import datetime
+    import numpy as np
+    background_module = _background_module()
+    name = plan.get("source", "ifs-ens")
+    choice = obs["background_choices"]["woof" if name.startswith("woof:") else name]
+    background_signature, sst_signature = signatures
+    variables = [str(item) for item in np.asarray(background_signature.coords["variable"].values)]
+    record = dict(source=choice["class"], kwargs=choice.get("kwargs"), choice=name, plan=plan,
+                  lead_hours=int(obs["background_lead_hours"]))
+    if choice.get("note"):
+        record["note"] = choice["note"]
+    if name.startswith("woof:"):
+        fields = _woof_background(plan, variables, background_signature)
+    else:
+        import earth2studio.data as data
+        import earth2studio.lexicon as lexicon
+        vocabulary = getattr(lexicon, choice["lexicon"]).VOCAB
+        if choice.get("lexicon_additions"):
+            # In-process: the background's own files carry these fields under the keys the mapping names
+            for key, value in choice["lexicon_additions"].items():
+                vocabulary.setdefault(key, value)
+            record["lexicon_additions"] = choice["lexicon_additions"]
+        missing = [item for item in variables if item not in vocabulary]
+        if missing:
+            raise ValueError(f"the {name} background has no {missing}; AIDA takes no background with a field missing")
+        source = getattr(data, choice["class"])(**choice.get("kwargs", {}))
+        leads = np.array([np.timedelta64(int(hours), "h") for hours in plan["leads_hours"]]).astype("timedelta64[ns]")
+        start = np.array([np.datetime64(datetime.fromisoformat(plan["init"]))], dtype="datetime64[ns]")
+        fields = fetch_data(source, start, np.asarray(variables), lead_time=leads,
+                            target_grid=infer_grid(background_signature))
+    fields = fields.transpose("time", "lead_time", "variable", "lat", "lon")
+    values = np.asarray(_host_values(fields))
+    if len(plan["leads_hours"]) == 1:
+        blended = values[0, 0]
+        record["kinds"] = ["one lead, unchanged"]
+    else:
+        step = plan["leads_hours"][1] - plan["leads_hours"][0]
+        blended, kinds = background_module.blend(values[0, 0], values[0, 1], plan["weights"][1], variables,
+                                                 periods=(step, step))
+        record["kinds"] = sorted(set(kinds.values()))
+    background = _relabelled(fields.isel(lead_time=[0]), blended, init, lead)
+    sst, record["sst"] = _planned_sst(obs, sst_signature, init, lead, fetch_data, infer_grid)
+    return background, sst, record
+
+
+def _relabelled(template, values, init, lead):
+    """``template`` (one time, one lead) holding ``values`` at the analysis's time and the model's lead."""
+    import numpy as np
+    shaped = np.asarray(values).reshape(template.shape)
+    out = template.copy(data=shaped)
+    return out.assign_coords(time=np.asarray(init, dtype="datetime64[ns]"),
+                             lead_time=np.asarray(lead[-1:], dtype="timedelta64[ns]"))
+
+
+def _planned_sst(obs, signature, init, lead, fetch_data, infer_grid):
+    """OISST at the background's lagged time, interpolated between the bracketing daily fields (12 UTC each),
+    or the earlier one held when the later is not published. Returns ``(sst, record)``."""
+    from datetime import datetime, timedelta
+    import numpy as np
+    import earth2studio.data as data
+    background_module = _background_module()
+    lag = int(obs["background"].get("sst_kwargs", {}).get("lag_days", 1))
+    valid = (init[0] + lead[-1]).astype("datetime64[s]").astype(datetime)
+    variables = np.asarray(signature.coords["variable"].values)
+    fields = {}
+
+    def day(stamp):
+        if stamp not in fields:
+            source = data.OISST(lag_days=0, lookback_days=1)
+            fields[stamp] = fetch_data(source, np.array([np.datetime64(f"{stamp}T00:00")], dtype="datetime64[ns]"),
+                                       variables, lead_time=np.array([np.timedelta64(0, "ns")]),
+                                       target_grid=infer_grid(signature))
+        return fields[stamp]
+
+    def published(date):
+        try:
+            day(f"{date:%Y-%m-%d}")
+            return True
+        except Exception:  # not yet posted (or unreachable): the earlier day is held
+            return False
+    moment = valid - timedelta(days=lag)
+    plan = background_module.sst_plan(moment, published=published)
+    parts = [np.asarray(day(stamp).values) for stamp in plan["days"]]
+    values = sum(weight * part for weight, part in zip(plan["weights"], parts))
+    sst = _relabelled(day(plan["days"][0]), values, init, lead)
+    return sst, dict(plan, source="OISST", lag_days=lag, at=f"{moment:%Y-%m-%dT%H:%M}")
+
+
+def _woof_background(plan, variables, signature):
+    """A woof Earth-2 forecast's frames (``--da-background woof:<dir>``) at the plan's leads, as one
+    (time, lead_time, variable, lat, lon) array on the model's grid; a missing variable is refused."""
+    import json
+    from pathlib import Path
+    import numpy as np
+    import xarray as xr
+    root = Path(plan["source"].split(":", 1)[1])
+    receipt = json.loads((root / "earth2-run.json").read_text())
+    files = {int(item["lead_hours"]): item["path"] for item in receipt["runner"]["files"] if item["member"] == 0}
+    arrays = []
+    for hours in plan["leads_hours"]:
+        if hours not in files:
+            raise ValueError(f"the woof forecast in {root} has no lead {hours} h (it has {sorted(files)})")
+        with xr.open_dataset(files[hours]) as frame:
+            missing = [name for name in variables if name not in frame.data_vars]
+            if missing:
+                raise ValueError(f"the woof forecast in {root} lacks the background's {missing}; "
+                                 "AIDA takes no background with a field missing")
+            stack = np.stack([np.asarray(frame[name].values).reshape(frame[name].shape[-2:]) for name in variables])
+            lat, lon = np.asarray(frame["lat"].values), np.asarray(frame["lon"].values)
+        arrays.append(stack)
+    grid_lat = np.asarray(signature.coords["lat"].values)
+    grid_lon = np.asarray(signature.coords["lon"].values)
+    if lat.shape != grid_lat.shape or lon.shape != grid_lon.shape or not (
+            np.allclose(lat, grid_lat) and np.allclose(lon, grid_lon)):
+        raise ValueError(f"the woof forecast in {root} is on a {lat.size}x{lon.size} grid, not AIDA's "
+                         f"{grid_lat.size}x{grid_lon.size} 0.25 degree grid; it is not regridded")
+    return xr.DataArray(np.stack(arrays)[None], dims=("time", "lead_time", "variable", "lat", "lon"),
+                        coords={"time": [np.datetime64(plan["init"], "ns")],
+                                "lead_time": np.array([np.timedelta64(int(h), "h") for h in plan["leads_hours"]]),
+                                "variable": variables, "lat": grid_lat, "lon": grid_lon})
 
 
 def _observations_with_wis2(wis2, streams, sources, schemas, init, fetch_dataframes):

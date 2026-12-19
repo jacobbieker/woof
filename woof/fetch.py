@@ -1181,14 +1181,44 @@ def validate_fetch_area(source: str, area: Area) -> None:
             f"{remedy}")
 
 
+def source_takes_minute_cycle(source: str) -> bool:
+    """True for an Earth-2 data-assimilation source (``aida``, ``healda-v2``):
+    its analysis is made at the time asked, so ``--cycle`` may carry minutes."""
+
+    from woof.earth2_run import model_table
+    from woof.source_adapters import get_source_adapter
+
+    try:
+        key = get_source_adapter(source).model_key
+    except (ValueError, KeyError):
+        return False
+    return bool(key) and model_table()["models"].get(key, {}).get("kind") == "assimilation"
+
+
+def cycle_text(cycle: datetime) -> str:
+    """``YYYY-MM-DDTHH`` at a whole hour (as always), ``YYYY-MM-DDTHH:MM`` off it."""
+
+    return f"{cycle:%Y-%m-%dT%H:%M}" if cycle.minute else f"{cycle:%Y-%m-%dT%H}"
+
+
 def parse_cycle(raw: str, source: str) -> datetime:
-    """Parse ``YYYY-MM-DDTHH`` and enforce the source's cycle cadence."""
+    """Parse ``YYYY-MM-DDTHH`` and enforce the source's cycle cadence.
+
+    An Earth-2 data-assimilation source also takes ``YYYY-MM-DDTHH:MM``.
+    """
 
     try:
         cycle = datetime.strptime(raw, "%Y-%m-%dT%H")
     except ValueError as error:
+        if len(raw) == 16 and raw[13] == ":" and source_takes_minute_cycle(source):
+            try:
+                return datetime.strptime(raw, "%Y-%m-%dT%H:%M")
+            except ValueError:
+                pass
         raise ValueError(
-            f"--cycle {raw!r} must be YYYY-MM-DDTHH (UTC) or 'latest'"
+            f"--cycle {raw!r} must be YYYY-MM-DDTHH (UTC) or 'latest'; only "
+            "the Earth-2 analysis sources (earth2-aida, earth2-healda-v2) "
+            "take YYYY-MM-DDTHH:MM"
         ) from error
     if source in GFS_CONTAINER_SOURCES and cycle.hour not in GFS_CYCLE_HOURS:
         raise ValueError(
@@ -9772,15 +9802,33 @@ def register_cli(subparsers) -> None:
              "woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs); default the model row's own "
              "(IFS for the AIFS rows, else ERA5)")
     parser.add_argument("--earth2-obs", default=None, choices=("nnja", "wis2", "nnja+wis2", "wis2-only"),
-        help="Earth-2 analysis rows (earth2-healda-v2): the observations assimilated. nnja (default): the "
-             "model's NNJA archive; wis2: the conventional, GPS-RO and AMV streams from the WIS2 Global "
-             "Cache archive (bkr/obs/wis2.icechunk, woof.obs.wis2's QC), radiances from NNJA; nnja+wis2: "
-             "NNJA plus each WIS2 report it lacks; wis2-only: WIS2 alone, no radiances")
+        help="Earth-2 analysis rows (earth2-healda-v2, earth2-aida): the observations assimilated. nnja "
+             "(default): the model's NNJA archive; wis2: the streams the WIS2 Global Cache archive covers "
+             "(bkr/obs/wis2.icechunk, woof.obs.wis2's QC: conventional, GPS-RO, AMVs, AMSU-A, and for "
+             "HealDA v2 IASI and CrIS) from WIS2, the rest from NNJA; nnja+wis2: NNJA plus each WIS2 report "
+             "it lacks; wis2-only: WIS2 alone")
     parser.add_argument("--earth2-amv", default=None, metavar="SOURCES",
         help="Earth-2 analysis rows with a WIS2 --earth2-obs mode (opt-in): add the AMVs WIS2 lacks to satwnd "
              "from NOAA's open archives, a comma list of goes (GOES-R ABI derived motion winds, from bkr/geo's "
              "point stores; goes-nodd reads NOAA's files instead) and himawari "
              "(AHI NESDIS winds); WIS2 keeps a satellite's product-hour it already holds")
+    parser.add_argument("--da-background", default=None, metavar="NAME",
+        help="earth2-aida: the forecast its background comes from. ifs-ens (default, AIDA's training "
+             "background): the IFS ENS perturbed member 1 from the latest 00/06/12/18 UTC init whose leads land "
+             "on or bracket the background time, interpolated per variable between two leads when none lands "
+             "on it; gfs: NOAA GFS under the same names; woof:<folder>: member 0 of a woof Earth-2 forecast "
+             "on AIDA's 0.25 degree grid. gfs and woof: are OUT OF AIDA'S TRAINING DISTRIBUTION; a background "
+             "missing a field is refused")
+    parser.add_argument("--da-background-init", default=None, metavar="YYYY-MM-DDTHH",
+        help="earth2-aida: the background forecast's init (default: the latest at or before the "
+             "background time)")
+    parser.add_argument("--da-background-leads", default=None, metavar="LOW,HIGH",
+        help="earth2-aida: two published leads (hours) of the background forecast to interpolate between "
+             "(default: one landing on the background time, else the two bracketing it); a diagnostic, "
+             "e.g. 3,9 interpolates across the exact lead 6")
+    parser.add_argument("--da-obs-half-width", type=float, default=None, metavar="HOURS",
+        help="earth2-aida: narrow each update's observation window to +-HOURS around it (the model "
+             "reads at most its training +-1.5 h); HealDA v2's frame windows are fixed at +-3 h")
     parser.add_argument("--prepare-only", action="store_true",
         help="Earth-2 sources: run only the CPU stage (weights, CPU model construction, initial "
              "conditions, donor) with no GPU, so it can run outside a card lease; the same "

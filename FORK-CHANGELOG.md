@@ -41,6 +41,28 @@ releases and is kept as upstream wrote it.
   - The fork's SoA table cache (#1299) gives way to 1.2.5's content-keyed one.
 
   The forecasts are unchanged.
+- Earth-2: AIDA (WindBorne WeatherMesh-5c) analysis as the opt-in source `earth2-aida` (model row `aida`, kind
+  `assimilation`). It starts from IFS ENS member 1 and OISST, updates every 3 h from NNJA or WIS2
+  (`--earth2-obs`), and writes one global lead-0 frame in the `earth2-pl13-q-netcdf-v1` layout.
+  - The update count (2 at 00/06/12/18 UTC, 3 at 03/09/15/21 UTC) puts the background on an IFS ENS cycle; other
+    hours are refused. The receipt records the background, per-slot counts and the NNJA/WIS2 gap matrix.
+  - CUDA 13 only, through the `da-aida` extra (weathermesh-5c git pin; torch kept at 2.14.1 by a uv override).
+    Refused on Metal by name. The LGPL NCEPLIBS-bufr installer is never run; nothing enters the wheel.
+  - Weights CC BY 4.0 by WindBorne Systems, Inc. (the contradictory NOTICE.md is noted in EARTH2.md).
+  - No default changes. The pl13 profile's provenance lists the new model, so its digest changes.
+- Earth-2: off-cycle analyses. `earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute.
+  - AIDA off its 3 h clock plans its background from IFS ENS member 1 leads (exact, one lead, or two
+    bracketing leads blended per variable, accumulations as rates). OISST is interpolated between 12 UTC days,
+    or the earlier day is held. Opt-in `--da-background gfs|woof:<folder>`, `--da-background-init`,
+    `--da-background-leads` and `--da-obs-half-width`.
+  - Fix: off the hour, each AIDA update reads the hourly report files overlapping its window. Earth2Studio
+    1.0.0's fixed +-2 h pick dropped the 06 and 09 UTC synoptic files at 07:40.
+  - HealDA v2 off its clock runs at the nearest 3 h time, with the reports moved by the same offset.
+  - The receipt records the plan, the SST days, the binning and `time_of_day_out_of_training`. Frames,
+    prep-arguments and `woof domain`'s `[fetch].cycle` carry the minute. WRF, hex and `woof earth2` starts at
+    a minute are the next change. Known limitation: AIDA at 07:40 gains only 0.08 K in 2 m temperature.
+  - No default changes: whole-hour analyses take the same inputs as before (the 06:00 gate scored as the
+    pre-change run); their receipts gain the new fields.
 - Coupled hex sea ice (X3 step B, `--mpas-ocean-sea-ice mpas-seaice`): the atmosphere takes the ice's own surface
   over the ice. Where MPAS counts a coupled cell as iced and the ice's last export holds ice, the sea-ice slot sets
   the ice part's `hfx`, `lh`, `qfx` to `-Faii_sen`, `-Faii_lat`, `-Faii_evap`, its skin temperature to `Si_t` and

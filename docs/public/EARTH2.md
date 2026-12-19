@@ -140,7 +140,7 @@ the map displays wind speed in knots.
 
 <!-- earth2-models:begin -->
 Generated from `woof/authorities/earth2-models.v1.json`.
-Authority SHA-256: `07cfc53fc4a4bb214217248f1ac3b925bccb8c8104e76a8d80cea89a3b7b00b4`.
+Authority SHA-256: `5f859ad68127b112c84bb15fb76bd598a29ac15bbd5dac80b8dd29075cf73a3c`.
 
 These are authority declarations, not a list of measured forecasts.
 Gated rows declared here: none.
@@ -149,6 +149,7 @@ Account-required rows declared here: none.
 | ID | Model | Step (h) | Licence declared for weights | Use | Weight access declared | Profile | Inference memory |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | ace2 | ACE2ERA5 | 6 | Apache-2.0 | See declared licence | No account declared | Not declared | Capacity floor not declared |
+| aida | AIDA | 3 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | 16.0 GiB free; Measured on an RTX A6000 (2026-11-05T00, NNJA, 6.3 M observations): peak 11.5 GiB allocated, 13.4 GiB reserved. The runtime itself checks for 16 GiB free before loading; earth2studio's AIDA badge says gpu:40gb, and a larger observation volume raises the need. |
 | aifs | AIFS | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | aifs-ens | AIFSENS | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
 | aifs2 | AIFS2 | 6 | CC BY 4.0 | See declared licence | No account declared | earth2-pl13-q-netcdf-v1 | Capacity floor not declared |
@@ -335,3 +336,222 @@ recorded SHA-256. No model runtime or GPU is opened. For `woof hex
 global`, copy a global analysis (fetched without `--area`) to
 `WORK_DIR/init/generation` before the run. Hex reuses it from there, and
 refuses a copy that was cropped.
+
+## AIDA (WindBorne WeatherMesh-5c) analysis
+
+`earth2-aida` (model row `aida`) runs AIDA, WindBorne Systems' WeatherMesh-5c
+data assimilation model, through Earth2Studio's `AIDA` wrapper. Unlike
+HealDA v2 it starts from a background. That background is the ECMWF
+open-data IFS ENS member 1 at its step 0 (Google Cloud mirror) plus the
+previous day's NOAA OISST v2.1. AIDA then updates it every 3 h with the
+reports within 1.5 h of each update. The output is a global 0.25 degree
+(720 x 1440) analysis of z, t, u, v, q on 25 levels and 10 surface
+channels, written as one lead-0 frame in the `earth2-pl13-q-netcdf-v1`
+layout.
+
+```sh
+woof fetch --source earth2-aida --cycle 2026-11-05T00 --hours 0 --earth2-obs nnja
+```
+
+IFS ENS runs at 00, 06, 12 and 18 UTC, so woof picks the number of updates
+that puts the background on one of those cycles. At 00, 06, 12 and 18 UTC
+there are two updates and the background is valid 6 h before the cycle. At
+03, 09, 15 and 21 UTC there are three and it is valid 9 h before. Any other
+time, to the minute, is an off-cycle analysis (below). The receipt records
+the update count, the background's source, plan and valid time, the
+observation count per slot and the gap matrix below.
+
+Weights: CC BY 4.0, by WindBorne Systems, Inc.
+(<https://huggingface.co/windborne/weathermesh-5c>, revision `260377d3`).
+The same revision also carries a `NOTICE.md` headed "Private preview
+notice" that grants no licence, which contradicts `LICENSE.md` and the
+model card. woof follows `LICENSE.md` and the model card (user decision,
+2026-12-18). The runtime `weathermesh-5c` (WindBorne, git revision
+`b27c3151`) and Earth2Studio's wrapper are Apache-2.0. The runtime has an
+optional installer for NCEPLIBS-bufr (LGPL-3.0). woof never installs or
+calls it, and reads BUFR through earth2bufr.
+
+AIDA runs on CUDA only. Its neighbourhood attention (`tri_conatten`) is a
+Triton kernel with no torch form, and its fp16 autocast is enabled only on
+CUDA. On a Mac the row is refused by name before anything is fetched. Run
+it on a CUDA host and copy the fetch directory (`--reuse-fetch`). The
+`da-aida` extra is built only by the `cu13` recipe. It installs
+weathermesh-5c from its git revision, cuDF and earth2bufr, and keeps the
+recipe's torch 2.14.1 with a uv override, because weathermesh-5c declares
+torch below 2.14. Earth2Studio's badge asks for a 40 GB GPU. The row's floor is
+16 GiB free, the runtime's own check before loading.
+
+### What AIDA reads, from NNJA and from WIS2
+
+`--earth2-obs` works as it does for HealDA v2. With `wis2` the slots WIS2
+covers come from WIS2 and the rest from NNJA. With `nnja+wis2` each WIS2
+report NNJA lacks is added. With `wis2-only` only WIS2 is used.
+`woof/obs/e2s_aida.py` lays the WIS2 frames out as the runtime's slots
+expect.
+
+| AIDA slot | NNJA | WIS2 | Note |
+| --- | --- | --- | --- |
+| `1bmhs` | MHS level-1b antenna temperature | none | WIS2 MHS is brightness temperature, with no per-footprint antenna correction |
+| `1bamua` | AMSU-A level-1b antenna temperature | `amsua` | converted from brightness temperature by woof's fitted table |
+| `atms` | ATMS TDR antenna temperature | none | WIS2 ATMS is SDR brightness temperature |
+| `mtiasi` | IASI radiances, AIDA's 616 channels | none | WIS2's IASI frame is brightness temperature on HealDA v2's 32 channels |
+| `gpsro` | bending angle and refractivity | `gpsro` | levels paired in profile order, confidence 100 |
+| `adpupa` | raw TEMP dump | `prepbufr` | mass and wind joined per level, dew point from q |
+| `windborne` | none | none | needs a WindBorne API key; left empty |
+| `satwnd` | satellite winds | `satwnd` | WIS2 has no GOES or Himawari AMVs |
+| `adpsfc` | raw SYNOP and ship dump | `surface` | no visibility or precipitation from WIS2 |
+
+WIS2 aircraft, wind profiler and ASCAT reports have no AIDA slot. Neither
+do the IASI and CrIS brightness temperatures. The receipt lists them as
+not taken.
+
+### Measured on pb, 2026-11-05T00, NNJA
+
+On an RTX A6000 (CUDA 13, torch 2.14.1+cu130), AIDA's two updates took 124 s.
+That was 12 s for the model load, 63 s for the IFS ENS and OISST fetch, 5 s
+for the observations and 40 s for the analysis. Peak GPU memory was 11.5 GiB
+allocated (13.4 GiB reserved). The slots held 2.41 M GPS-RO levels, 3.56 M
+AMVs, 162 k AMSU-A footprints, 92 k surface reports and 68 k sounding levels.
+NNJA had no MHS, ATMS or IASI files for the window, and the WindBorne slot
+was empty. HealDA v2 on the same card took 268 s (195 s of analysis), with a
+22.7 GiB peak.
+
+The two analyses were checked against NNJA PrepBUFR reports within 1.5 h of
+the cycle: sondes (types 120 and 220) at the 13 profile levels, and land
+surface reports (181/187 and 281/287). Model values are bilinear at the
+report, with no height correction at the surface. O-B is the IFS ENS member
+1 forecast from 2026-11-04T18 at 6 h, the run AIDA's background comes from.
+Mean / RMS of observation minus model:
+
+| | n | AIDA (O-A) | HealDA v2 (O-A) | IFS ENS m1 +6 h (O-B) |
+| --- | --- | --- | --- | --- |
+| sonde T (K) | 2 977 | +0.23 / 1.49 | +0.32 / 1.39 | +0.30 / 1.55 |
+| sonde q (g/kg) | 2 929 | +0.04 / 0.56 | +0.03 / 0.53 | +0.05 / 0.66 |
+| sonde u (m/s) | 6 020 | +0.10 / 4.29 | +0.09 / 4.24 | +0.20 / 4.48 |
+| sonde v (m/s) | 6 020 | +0.06 / 2.98 | +0.05 / 2.87 | +0.11 / 3.34 |
+| surface T2m (K) | 39 975 | +1.27 / 2.61 | +1.47 / 2.69 | +1.77 / 3.00 |
+| surface u10 (m/s) | 38 151 | +0.23 / 2.43 | +0.22 / 2.44 | +0.16 / 2.44 |
+| surface v10 (m/s) | 38 151 | -0.11 / 2.03 | -0.11 / 2.00 | -0.08 / 2.02 |
+
+The inputs differ, so this is not a like-for-like ranking:
+
+- AIDA starts from the IFS ENS member 1 analysis at T-6 h and OISST. It
+  updates twice from about 6.3 M reports within 1.5 h of T-3 h and T.
+- HealDA v2 has no background. It reads about 53 M NNJA reports from T-45 h
+  to T+3 h, including PrepBUFR aircraft, profiler and scatterometer reports
+  that AIDA has no slot for.
+- Both assimilated the sondes and surface reports used here, so O-A measures
+  fit, not independent skill. AIDA reads them from the raw ADPUPA/ADPSFC
+  dumps and HealDA from PrepBUFR.
+
+Both analyses fit the sondes better than the 6 h IFS forecast, for every
+variable. HealDA v2 fits the sondes slightly more closely, and AIDA fits
+surface temperature slightly more closely. The large sonde u RMS comes from
+a few outlying winds (up to 249 m/s) that no QC here removes. At 500 hPa the
+RMS is 1.62 m/s for AIDA and 1.55 m/s for HealDA v2. The surface T2m bias
+is the same sign for all three. No height correction is applied, so it
+reflects station height against model orography.
+
+With `--earth2-obs nnja+wis2` at the same cycle (WIS2 snapshot
+`DSYPQ0J6H2VGWQH7TW50`), WIS2 added reports NNJA lacked:
+
+- 355 k AMSU-A footprints;
+- 444 k GPS-RO levels;
+- 78 k sounding levels;
+- 1.43 M AMVs;
+- 211 k surface reports.
+
+The analysis took 66 s with a 13.6 GiB peak. Against the same NNJA sondes, O-A RMS moved from
+1.49 to 1.49 K for T, 2.98 to 2.96 m/s for v, and 1.62 to 1.55 m/s for u at
+500 hPa. The surface fit was unchanged.
+
+### Off-cycle analyses: any minute
+
+`earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute
+(`--cycle 2026-11-05T07:40`); every other source still takes whole hours.
+
+```sh
+woof fetch --source earth2-aida --cycle 2026-11-05T07:40 --hours 0
+```
+
+AIDA off its three-hour update clock runs two updates, at T-3 h and T,
+from a background valid at T-6 h. That background comes from the latest
+forecast whose leads land on or bracket T-6 h:
+
+- the field valid exactly then (an IFS ENS analysis, lead 0);
+- else one lead landing on it;
+- else the two bracketing leads, blended per variable: instantaneous fields
+  linearly, accumulated fields as rates over their periods.
+
+The default forecast is the same IFS ENS member 1 AIDA was trained on
+(open data, 3-hourly leads to 144 h). `--da-background gfs` (NOAA GFS,
+skin temperature from surface TMP and the land mask from LAND) and
+`--da-background woof:<folder>` (member 0 of a woof Earth-2 forecast on
+AIDA's grid) are opt-in and OUT OF AIDA'S TRAINING DISTRIBUTION; a
+background missing a field is refused. `--da-background-init` and
+`--da-background-leads LOW,HIGH` name the init and the bracketing leads,
+for diagnostics. The SST is OISST at the background time less AIDA's
+one-day lag, interpolated between the bracketing daily fields (each taken
+as valid at 12 UTC), or the earlier day held when the later is not
+published. On the update clock nothing changes: the model's own IFS ENS
+step-0 field and prior-day OISST, bit for bit.
+
+Each update reads the reports within 1.5 h of it (`--da-obs-half-width`
+can narrow this, not widen it). Earth2Studio 1.0.0 hands an update the
+hourly report files within 2 h of it, which is right at a whole hour but
+at 07:40 drops the files holding the 06 and 09 UTC synoptic reports
+(sondes at the 07:40 update fell from 611 levels to 0). Off the hour woof
+picks the files overlapping each update's window instead, by an
+in-process override; installed files are not changed.
+
+HealDA v2 reads its eight six-hourly frames by the six-hourly archive
+file each report came from, and its loaders take only analysis times on
+the three-hour clock. Off it, woof runs the analysis at the nearest
+three-hour time (07:40 runs at 09:00) with every report moved by the same
+offset (+80 min), so each keeps its offset from T, and labels the result
+T. The model's own time inputs (time of day, solar geometry) are then
+those of the clock time. HealDA v2 was trained on 00/06/12/18 UTC
+analyses only.
+
+The receipt records the analysis time, the background plan (init, leads,
+weights, how each variable was blended), the SST days and weights, the
+observation binning (for HealDA v2 the clock time it ran at and the
+shift) and `time_of_day_out_of_training`: true for HealDA v2
+off 00/06/12/18 UTC and for AIDA off its three-hour clock. The analysis
+frame and handoff carry the minute (`earth2-aida-20261105T0740-...`,
+prep-arguments cycle `2026-11-05T07:40`), and `woof domain --cycle
+2026-11-05T07:40` keeps the minute in `[fetch].cycle` beside the 07:40
+`start_time`. The ERA5 donor is the hour at or before T, recorded with
+its offset. A forecast does not yet start at the minute: WRF takes an
+analysis as `[fetch].initial_source` on a whole-hour boundary cycle, and
+the hex regional door and the `woof earth2` job door refuse a minute
+cycle by name. Minute starts on those routes are the next change.
+
+Gate, 2026-11-05 (pb, RTX A6000, NNJA). RMS against NNJA PrepBUFR
+surface reports within 1.5 h of T (2 m temperature, K). O-B is the
+IFS ENS member 1 forecast from 00 UTC, interpolated to T:
+
+| analysis | background | O-A | O-B |
+|---|---|---|---|
+| AIDA 06:00 | exact (00 UTC lead 0) | 2.568 | 2.860 |
+| AIDA 06:00 | 18 UTC lead 6 | 2.630 | 2.860 |
+| AIDA 06:00 | 18 UTC leads 3 and 9, interpolated | 2.587 | 2.860 |
+| AIDA 07:40 | 00 UTC leads 0 and 3, interpolated | 2.822 | 2.901 |
+| AIDA 07:40 | GFS (opt-in) | 2.884 | 2.937 (GFS) |
+| AIDA 09:00 | exact (00 UTC lead 0, three updates) | 2.569 | 2.914 |
+| HealDA v2 06:00 | none | 2.626 | 2.860 |
+| HealDA v2 07:40 (run at 09:00, +80 min) | none | 2.661 | 2.901 |
+| HealDA v2 09:00 | none | 2.632 | 2.914 |
+| HealDA v2 12:00 | none | 2.552 | 2.878 |
+
+At 06:00 the analysis from the interpolated background differs from the
+one from the 18 UTC lead 6 background by 0.37 K RMS in 2 m temperature
+and 32 m in 500 hPa height; the lead 6 and exact-background analyses
+differ by 0.48 K and 27 m. Known limitation: AIDA at 07:40 gains only 0.08 K over its
+background, against 0.23 to 0.27 K at 07:20, 08:00 and 08:20 (same
+setup) and 0.29 to 0.35 K at the whole hours. The cause is not found.
+The bin fix restored the 07:40 sondes and surface reports (surface
+23.8k to 27.3k); the background interpolation is not the cause (07:00
+also interpolates and gains 0.28 K). HealDA v2 at 07:40 gains 0.24 K, as
+at its brackets (0.23 to 0.33 K), and differs from its own 09:00 analysis by
+0.54 K RMS in 2 m temperature.

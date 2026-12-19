@@ -6,6 +6,7 @@
     "primary_atmosphere": {
       "product": "Earth2Studio NetCDF4Backend forecast output",
       "models_with_this_vocabulary": [
+        "aida",
         "aifs",
         "aifs-ens",
         "aifs2",

@@ -28,8 +28,10 @@
 * the del2, Leith and del4 momentum and tracer mixing (plan E2c), scaled by
   the reference cell width (``config_hmix_use_ref_cell_width``) or not,
   are word-exact in exact mode case by case; the scaling itself is held on a
-  mesh case; the mesh-density scaling and non-positive viscosities are
-  refused by name;
+  mesh case; non-positive viscosities are refused by name;
+* the mesh-density scaling (plan S2b: ``config_hmix_scaleWithMesh`` without
+  the reference width, ``config_maxMeshDensity`` computed or given) is
+  word-exact against ``ocn_meshCreate`` on two mesh cases;
 * split_explicit_ab2 (plan E4a, E3SM's default integrator) is word-exact in
   exact mode on a restart (AB2 on the old tendency and Coriolis term, the
   recomputed thickness) and on a cold start (the init's barotropic split,
@@ -123,8 +125,7 @@ def test_split_case_meshes_are_ocn_meshcreates(reference):
 
 def test_mesh_port_refuses_what_it_does_not_carry(mesh_cases):
     case = dict(mesh_cases[0])
-    for knob, value, refused in (("config_vert_coord_movement", "tapered", "config_vert_coord_movement"),
-                                 ("config_hmix_scaleWithMesh", True, "config_hmix_use_ref_cell_width")):
+    for knob, value, refused in (("config_vert_coord_movement", "tapered", "config_vert_coord_movement"),):
         case["config"] = {**mesh_cases[0]["config"], knob: value}
         with pytest.raises(ConfigurationRefusal, match=refused):
             oo.mesh_create_host(case)
@@ -148,6 +149,40 @@ def test_the_reference_width_scaling_is_held(reference, mesh_cases):
     words = split["mesh/meshScalingDel2"][:-1]
     assert (words[dummy].view(np.uint64) == np.float64(e3mesh.X86_DEFAULT_NAN).view(np.uint64)).all()
     assert np.isfinite(words[~dummy]).all()
+
+
+DENSITY_CASES = ("e3sm_mesh_density", "e3sm_mesh_density_given_max")
+
+
+def test_the_mesh_density_scaling_is_held(reference, mesh_cases):
+    """Plan S2b: the scalings are finite, each the inverse fourth root (del2)
+    and its cube (del4, to a few ulp: two pow calls) of the edge's mean
+    density over the maximum; the computed maximum is the array's (the dummy
+    cell's 0 among it), the given one leaves scalings above and below one."""
+    cases = {case["name"]: case for case in mesh_cases}
+    for name in DENSITY_CASES:
+        case, ref = cases[name], reference[name]
+        density = np.asarray(case["pools"]["mesh"]["meshDensity"])
+        coe = np.asarray(case["pools"]["mesh"]["cellsOnEdge"])[:-1] - 1
+        given = case["config"]["config_maxMeshDensity"]
+        top = density.max() if given < 0 else given
+        ratio = (density[coe[:, 0]] + density[coe[:, 1]]) / 2.0 / top
+        del2, del4 = ref["mesh/meshScalingDel2"][:-1], ref["mesh/meshScalingDel4"][:-1]
+        assert np.isfinite(del2).all() and np.isfinite(del4).all(), name
+        np.testing.assert_allclose(del2, ratio ** -0.25, rtol=4e-16)
+        np.testing.assert_allclose(del4, ratio ** -0.75, rtol=4e-16)
+        assert np.ptp(del2) > 0.5, name
+    assert cases["e3sm_mesh_density"]["pools"]["mesh"]["meshDensity"][-1] == 0.0
+    assert reference["e3sm_mesh_density"]["mesh/meshScalingDel2"][:-1].min() >= 1.0
+    given = reference["e3sm_mesh_density_given_max"]["mesh/meshScalingDel2"][:-1]
+    assert given.min() < 1.0 < given.max()
+
+
+def test_the_mesh_density_scaling_needs_the_density():
+    from woof.hex.mpas_ocean_e3sm import mesh as e3mesh
+    with pytest.raises(ValueError, match="meshDensity"):
+        e3mesh.mesh_scaling(np.zeros(3), np.zeros(3), {"config_hmix_scaleWithMesh": True},
+                            cells_on_edge=np.ones((3, 2), np.int32))
 
 
 #: the oracle's words (z16.16 of each RKIND 8 value), printed by a program

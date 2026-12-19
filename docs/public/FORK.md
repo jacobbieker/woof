@@ -69,6 +69,8 @@ specifics here.
   - [HealDA v2 observation-only analysis (opt-in source)](#healda-v2-observation-only-analysis-opt-in-source)
   - [WIS2 observations for HealDA v2 and the other Earth2Studio DA models (opt-in)](#wis2-observations-for-healda-v2-and-the-other-earth2studio-da-models-opt-in)
   - [WIS2 live feed (opt-in)](#wis2-live-feed-opt-in)
+  - [AIDA (WindBorne WeatherMesh-5c) analysis (opt-in source, CUDA only)](#aida-windborne-weathermesh-5c-analysis-opt-in-source-cuda-only)
+  - [Off-cycle Earth-2 analyses (any minute)](#off-cycle-earth-2-analyses-any-minute)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -153,6 +155,12 @@ Notes on the 1.2.0 to 1.2.7 syncs:
   - (1.2.6) the global driver rejects a trial step that breaks the model.
 
   Fork deltas layered on top:
+  - The multi-card `distributed_4dvar` defaults its per-rank card budget to
+    60 GiB (it was 88), as 1.2.7 did for `global_4dvar`: at 64 or more the
+    tape arena leaves no room for step scratch over halos. `woof rda global`
+    without `--max-vram-gib` passes the driver 60 GiB, or the floor of the
+    free memory when that is smaller (it passed the floor of the free memory,
+    64 or more on big cards).
   - `WOOF_DETERMINISTIC=1` also ordered 1.2.5's new observation-operator
     scatter-adds (superseded by 1.2.7's fixed order).
   - 1.2.5's mesh-sized card budget (`woof_rda.vram_need`) replaces the
@@ -258,7 +266,17 @@ Notes on the 1.2.0 to 1.2.7 syncs:
   memory of the driver process), and `woof rda coverage --area global`
   says what the run needs and the memory per mesh. A window without any
   observation, an init from another time, the regional engine's flags
-  and the fast engine are refused by name. The 4dvar engine
+  and the fast engine are refused by name. The global run also takes and gives the hex
+  analysis bundle (RH1, fork wrapper `woof/rda_bundle.py`; WOOF-RDA is
+  unchanged): `woof rda run --engine 4dvar --area global --bundle-in B
+  --bundle-out O` starts RDA from an init-form bundle's state on its own
+  mesh (its carried grid, `--start` its valid time) and writes RDA's
+  `analysis.nc` as bundle O on the same mesh, static and physics
+  (`--bundle-iau-window S` adds the increment for IAU), so a hex
+  forecast or a `woof hex var` cycle starts from RDA's analysis.
+  Without `--bundle-in` the bundle is made from `--grid-nc`/`--init-nc`.
+  An mpasout-form bundle and the regional engines are refused by name;
+  the flags work through `woof rda`, not the `woof-rda` script. The 4dvar engine
   also starts from the fork's global backgrounds (`--background ifs`,
   `ifs-0p1` or `gfs`, `woof_rda.backgrounds`) with a recipe that admits
   them: `4dvar_europe_ifs_2026-12-13.yaml` and
@@ -822,6 +840,69 @@ variable-resolution: Noah-MP's surface identity check from 3.6 ms to
 0.16 ms per step and the transport species-word check from 1.4 ms to
 0.18 ms, byte-identical; `WOOF_METAL_SPLIT_REDUCTIONS=0` restores the
 serial fold).
+The Metal facade's binary64 glue now runs on the GPU instead of on a host
+copy, with NumPy's words (a NaN only has to be a NaN): `where`, narrowing
+`astype` (to float32 with subnormals kept, bool and the integers),
+`abs`/`floor`/`ceil`/`trunc`/`rint`/`sign`, `maximum`/`minimum`/`fmax`/`fmin`,
+the predicates, `max`/`min`/`nanmax`/`nanmin`/`any`/`all` over any axes,
+`sum`/`mean` over the axes of a C-contiguous array, `argmax`/`argmin`,
+`nonzero` and boolean-mask indexing, `take`, binary64 `add.at`/`scatter_add`
+(NumPy's order for a repeated index), `cumsum`, `searchsorted`, stable
+`argsort` and integer `sort` (`woof/backend/facade/_f64words.py`,
+`_indexglue.py`). In the component tests that use them (hex stochastic
+physics, LETKF, MALI, MICM, nudging) the facade's host fallbacks drop from
+14,490 calls (890 ms) to 2,075 (145 ms). What stays on the host: the
+transcendentals and `matmul` (fast mode runs them on the GPU, see the next
+paragraphs), a default-kind float `argsort`/`sort` in exact mode (its ties
+are not defined), and a
+binary64 running sum over a few long lines (`cumsum`, an axis-0 `sum`),
+which the host's NumPy runs faster than one GPU thread per line.
+`WOOF_METAL_F64_HOST=1` keeps all binary64 glue on the host.
+Fast mode (the default) runs the binary64 transcendentals on the Metal GPU
+(`exp`, `expm1`, `log`, `log2`, `log10`, `log1p`, `sin`, `cos`, `tan`,
+`arcsin`, `arccos`, `arctan`, `arctan2`, `sinh`, `cosh`, `tanh`, `hypot`,
+`power`), as the df64 libm kernels instead of NumPy's host `libm`. This
+changes the words: the result is within about 1e-14 relative of NumPy's
+(measured at 1M points: `exp` 7.6e-15, `sin` 1.1e-14, `tanh` 2.1e-14,
+`arctan2` 1.2e-14, `power` 7.7e-14; `arcsin` 2.2e-16). Time per call at 1M
+points, host to GPU: `exp` 16.6 to 2.05 ms, `sin` 21.6 to 1.6 ms, `arctan2`
+63 to 0.8 ms, `power` 17.3 to 0.73 ms, and nothing is uploaded. In the
+consumers: the LETKF great-circle distance for 2M pairs 147 to 60 ms (max
+relative difference 3.3e-13, a composite of several calls), the hex
+stochastic-physics `exp` over 4M points 32 to 3.2 ms (9e-15), MICM
+`cos_sza` over 40,962 cells 13.8 to 7.2 ms (3e-10 relative, at values near
+the terminator where cos(sza) is near zero). Exact mode
+(`--physics-mode exact`, or a WRF config that resolves to exact; either
+sets `WOOF_PHYSICS_EXACT=1` for the process, and a later correct-mode run in
+the same process clears it) and strict numerics
+(`GPUWM_NUMERICS=strict`, `WOOF_HEX_NUMERICS=strict`) keep NumPy's host
+words, as does `WOOF_METAL_F64_HOST=1`.
+Fast mode also runs float `matmul`, `@` and 1-D/2-D `dot` on the Metal GPU
+(`woof.backend.facade._matmul`): one thread per output element, a fused
+multiply-add per contracted index in index order (the fixed-order `bgemm`),
+so the words are the same on every run and differ from the host BLAS's by
+rounding (max error relative to sum |a_i b_i|, about 1e-15 per contracted
+element in binary64, 1e-6 in binary32). Time on an M3 Max, host to GPU: the
+RdaEnsembleB ensemble square-root products (binary32) 27 to 4.3 ms, the
+LETKF `C Yb` batch (5520 of 10x200x10, binary64) 68 to 14 ms. Large
+binary64 products are the exception, because the host BLAS beats a
+thread-per-output kernel: a single product at 64^3 multiply-adds or more
+(`HOST_F64_SINGLE_MNK`, 512^3 took 2.4 ms on the host and 16 ms on the GPU)
+and a batch whose matrices have 2M or more each (`HOST_F64_BATCH_ITEM_MNK`) run on
+the host BLAS, with its words. Binary32 products of any size stay on the GPU.
+Exact mode and strict numerics keep the host BLAS for every product.
+Fast mode also runs the default-kind float `argsort` and `sort` (binary32
+and binary64) on the Metal GPU as the stable order
+(`woof.backend.facade._indexglue`), instead of NumPy's quicksort on the host.
+Where keys tie (equal values, -0 against +0, NaNs) the stable order keeps the
+index order, which NumPy's quicksort does not promise (NumPy's own `sort`
+gives different bytes for -0/+0 ties on repeated calls of one array), so an
+index, the sign of a zero or a NaN payload can differ; the sorted values are
+equal (maximum relative difference 0) and every run gives the same result.
+Time on an M3 Max, host to GPU: `argsort` of 2M binary64 368 to 24 ms (216 to
+77 ms on a loaded machine), `sort` 140 to 44 ms (59 to 41 ms),
+`argsort` of 2000x1000 binary32 along the last axis 186 to 3 ms. Exact mode
+and strict numerics keep NumPy's host sort.
 `WOOF_METAL_GPU_TIMES` times each kernel. Its per-launch command
 buffers also hold the lazy MLX work the launch waited on, and their GPU
 intervals overlap, so a facade write (`woof_copy_4`) used to carry other
@@ -891,6 +972,35 @@ once, just before the step commits, so a failure is still refused and
 rolled back by the step that produced it (Edinburgh 3 km on Metal: 257
 to 247 ms per step, byte-identical; `WOOF_HEALTH_READBACK=immediate`
 restores the per-check reads).
+
+### sm_86 kernel images for the DA lanes
+
+The shipped kernel packs hold sm_89, sm_90, sm_100 and sm_120, so an Ampere
+workstation card (sm_86: RTX A6000, RTX 3090) compiled every kernel through
+NVRTC at first use: a cold RDA 4dvar spent about 283 s of its `model_build`
+(302 s cold, 19 s warm) and the WRF-exact 4D-Var lanes about 30 s. A new unit
+pack family, `sm86` (`woof.kernel_aot.UNIT_PACK_FAMILIES`), holds sm_86 images
+for the requests those lanes record, one file per compiler
+(`sm86-<compiler digest>.json.xz`) in `woof/data/kernel-packs`, which the fork's own
+wheel carries (the kernels companions are the engine's, so the fork cannot add to
+them; the two packs are 5.8 MB against 10.7 MB of room under PyPI's 100 MB file
+limit). It is the same
+NVRTC compile of the same source with the same options, bound by the same
+identity, source, option, header-tree and image checks as every other pack, so
+output is byte-identical to the JIT build; a request it lacks compiles as
+before. `ARCHITECTURES` is unchanged (the other packs are not rebuilt); the
+loader also accepts `EXTRA_ARCHITECTURES = ("sm_86",)`. The hex core
+(`woof.hex.cuda_backend.aot`, which RDA's model build compiles through: 244 of
+its 322 cold seconds) has its own pack loader, so it has its own supplement,
+`sm86hex-<compiler digest>.json.xz` (301 images, 4.6 MB; the other is 107
+images, 1.2 MB). Both are for NVRTC 13.4.92 (`gpu-cu13`) only; other compilers
+compile as before. A kernel source edit leaves its image unbound (it compiles
+through NVRTC) until the pack is re-recorded. Opt-in sources
+(`cuda_powf`) are never put in it, so it carries no NVIDIA-derived or LGPL
+code. Re-record when a kernel the lanes use changes:
+`tools/record_sm86_requests.sh OUT COMMAND...` on a card in the exact
+CuPy/NVRTC environment, then `tools/build_sm86_pack.py --recordings OUT/rec-*.json` and
+`--hex --recordings OUT/hex-*.json` (CPU workers; cap them on a shared host).
 
 ### Continuous integration and releases
 
@@ -1632,7 +1742,11 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   v8.4.2 suite route (R2, one card, cold start), which reads WRF's PBL
   and surface-layer inputs from the suite's own fields;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
-  column route, WRF-Solar EPS (`multi_perturb`) on regional meshes, and
+  column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in
+  `&spp config_spp_pbl`, `--physics config_spp_pbl=true`), which switches
+  on the stochastic branches MPAS's MYNN PBL and MYNN surface layer already
+  carry with the column route's pattern (`spp_conv`/`spp_lsm` refused there
+  by name: MPAS's schemes have no SPP consumer); WRF-Solar EPS (`multi_perturb`) on regional meshes, and
   WRF's inflow perturbation on the regional relax rings
   (`woof hex forecast --inflow-perturbation`, which takes its depth from
   the run's own boundary-layer height since hex has no parent model).
@@ -1697,7 +1811,17 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 
 Limits: the MPAS v8.4.2 suite route (R2) takes a subset of these, and
 refuses the rest by name. WRF's adaptive time step (`--adaptive-timestep`)
-runs on the WOOF column route (R1) only, and is refused with `--nudging`.
+runs on the WOOF column route (R1) and, opt-in, on the MPAS v8.4.2 suite
+route (R2, one card, cold start). On R2 each step re-binds every holder
+of the step (the dycore, the native physics scalars, the welded physics
+slots and the native clock), and the clock lands on the physics periods
+and the stream intervals. Held at a fixed step, the R2 adaptive run
+matches the fixed-step run bitwise. R2 refuses these by name: a cumulus
+interval, IAU, a named MPAS library, moving regions, restarts and
+checkpoints, and every attachment or diagnostic that reads the step once
+at setup (the accumulation, reduction, AFWA, lightning, HAILCAST and
+space-weather diagnostics, LES, chemistry, nudging and others). Both
+routes refuse it with `--nudging`.
 Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
@@ -2241,9 +2365,22 @@ friends). So far:
   (`--lane e3sm`); `--fit MESH` gives WOOF's settings for any mesh: mesh
   scaling on, del4 at the finest cells 1.5e10 (dx_min/10 km)^3 m^4/s
   (E3SM's RRS and QU rows lie on it to 4 %; the EC rows sit lower) and
-  the CFL report's steps. Limit: the E3SM lane still refuses mesh scaling
-  without `config_hmix_use_ref_cell_width` (the mesh-density form), which
-  most of the E3SM rows set (S2b ports it);
+  the CFL report's steps. The E3SM lane's mesh-density form (`config_hmix_scaleWithMesh`
+  without `config_hmix_use_ref_cell_width`, which most of the E3SM rows
+  and `--fit` set) is ported by S2b, below;
+- MPAS-Ocean mesh-density mixing scaling in the E3SM lane (plan S2b,
+  opt-in; nothing default changes): `ocn_meshScaling`'s mesh-density form,
+  `1/(mean density/max)^(1/4)` for del2 and `^(3/4)` for del4, with
+  `config_maxMeshDensity` given or taken from the mesh, on the device
+  (glibc's `pow`). It is word-exact against E3SM v3.2.0's `ocn_meshCreate`
+  on two new oracle mesh cases (`tests/test_e3sm_ocean_oracle.py`).
+  A two-resolution transition gate (`woof.verify.mpas_ocean_transition`,
+  slow): a zonal flow through a 240-60 km cap with the `--fit` settings
+  keeps the band's 2-dx KE-change noise within the hex screen's factor 2
+  of the cap and far field, and below the unscaled run's. The band is
+  still about 7x noisier than a uniform 240 km mesh. That is TRiSK's
+  truncation on graded cells, which viscosity does not damp, so it is
+  reported, not gated;
 - MPAS-Ocean moving high-resolution region, the remap (plan M1a,
   woof-original, opt-in; nothing default changes): an ocean member's
   columns (`bottomDepth`, `maxLevelCell`, resting partial bottom cells)
@@ -2260,6 +2397,57 @@ friends). So far:
   salt, passive content to 1e-14, monotone) and the static G-M2 (20 random
   moves keep a lake and a stratified ocean at rest)
   (`tests/test_mpas_ocean_moving.py`);
+- MPAS-Ocean moving high-resolution region, the model run (plan M1b,
+  woof-original, opt-in; nothing default changes): `move_pools` carries a
+  running MPAS-Ocean v8.4.2 member's pools onto the next member's init
+  pools. Edges between two copied cells are copied bit for bit. The
+  barotropic correction is confined to the cells that are not copies, with
+  a zero potential on the copies. The tracer fixer first bounds each cell
+  by its own donors' range at the level, and falls back to the band's range
+  only where that cannot restore the content. `reconcile='ocean'` spreads
+  the volume a band's new bathymetry holds differently over the whole
+  ocean, stretching the copied columns as z* does, so no ssh step forms at
+  the band's edge. Every receipt carries the band's offset and the global
+  mean's shift; `ssh_drift_check` totals the shift (it is bounded by how
+  much the members' geometry disagrees and does not grow with the number
+  of moves) and warns beyond 1 cm. `woof.verify.mpas_ocean_moving` runs
+  the ocean on a family of stitched members and uses `'ocean'` by default:
+  with relief, partial bottom cells and cell-mean sampling leave band
+  offsets of 2 to 66 cm per move, which would make waves. Gates
+  (`tests/test_mpas_ocean_moving_run.py`, slow):
+  - G-M2 absolute, 20 moves 3 h apart: a lake over relief and a
+    stratified ocean over a flat bottom keep max |u| below 1e-8 m/s and
+    the ssh rms about its mean below 1e-6 m.
+  - G-M2 relative for a stratified ocean over relief: max |u| and kinetic
+    energy are no more than 10% above a no-move control's, and grow no
+    faster. v8.4.2's pressure-gradient error alone reaches 0.04 m/s in
+    63 h there, so the plan's absolute criterion cannot be met. This
+    deviation from the plan was agreed 2026-12-18.
+  - G-M3, on a 240/60 km family: after each move of a warm-core eddy, the
+    fast ssh variance and barotropic KE are < 1% of the eddy's and < 2x
+    the control's. "Fast" means the 6 h after the move minus a quadratic
+    in time, measured on the moved state's own samples. The move also
+    keeps at least 95% of the eddy's resolved KE, the KE of
+    edge(cell vectors(u)). On hexagons the edges carry a grid-scale mode
+    that cell vectors cannot hold (17-35% of an adjusting eddy's KE here),
+    and no move can carry it, so the gate measures the resolved part
+    (agreed 2026-12-18).
+- MPAS-Ocean moving high-resolution region, exact-overlap bathymetry (plan
+  M1c, woof-original, opt-in for moving members only):
+  - `ReferenceDepths` is a fixed fine tiling with a depth per tile, and
+    `moving_master` builds the moving region's geometry master from it.
+  - Each member cell's depth is the overlap-weighted mean of the tiles it
+    covers, using exact spherical overlaps. So area x depth summed over any
+    set of cells is the reference's volume over their union, whatever the
+    mesh.
+  - Moving members use `min_pbc_fraction` 0 (user decision 2026-12-18).
+    v8.4.2's 0.1 moves a thin bottom cell's floor by up to a tenth of its
+    layer, and no two tilings do that alike. Every other init keeps 0.1.
+  - Result on a relief walk: the band offset per move goes from 2-66 cm
+    (raster means, 0.1) to exactly 0. Exact overlap with 0.1 alone still
+    leaves 0.5-20 cm. The global mean ssh no longer shifts.
+  - Every move receipt names the master's `min_pbc_fraction` and where its
+    cell depths came from.
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
@@ -2531,7 +2719,7 @@ friends). So far:
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
   constants. CVMix, GOTM, the bulk and land-ice forcing,
-  short-wave absorption, the mesh-density mixing scaling, tidal
+  short-wave absorption, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference`
@@ -2571,9 +2759,9 @@ friends). So far:
   `config_hmix_use_ref_cell_width`: each edge's effective width
   `2*sqrt(mean area/pi)` over `config_hmix_ref_cell_width`, cubed for
   del4), with `ocn_meshScaling` held on its own mesh case. E3SM's Leith
-  reads `meshScalingDel2` (v8.4.2's reads `meshScaling`). The
-  mesh-density scaling and a del2 or del4 viscosity that is on but not
-  positive (E3SM's init stops) are refused by name. E3SM's default
+  reads `meshScalingDel2` (v8.4.2's reads `meshScaling`). A del2 or del4
+  viscosity that is on but not positive (E3SM's init stops) is refused by
+  name. E3SM's default
   integrator, `'split_explicit_ab2'` (plan E4a,
   `ocn_time_integrator_split_ab2` and its init), is word-exact too: on a
   restart, one outer iteration of two baroclinic iterations with AB2 on the
@@ -2654,6 +2842,11 @@ One command builds the ocean, its mesh, its cell map and its init:
 `python -m woof.hex.mpas_ocean.global_init_v842 --atm-grid --atm-init --out-dir`.
 The init comes from ETOPO 2022 and HYCOM GOFS 3.1
 (`tools/fetch_mpas_ocean_init_data.py`).
+
+With the ocean on its own card (`--coupled-ocean-device K`), the coupled
+fields cross between the cards with a peer copy, ordered by events on both
+streams, when the pair passes the startup peer self-test
+(`woof/hex/peer_self_test.py`); otherwise they go through the host.
 
 Every coupling window is booked: the exchange word for word; heat, volume
 and salt through fixed-order double-double sums, identical on CUDA, Metal
@@ -3200,7 +3393,22 @@ CG log are byte-identical to main's, and it runs in about 1,650 s instead
 of about 2,540 s on pb's A6000 (back to back on a shared card: 1,655 s
 with graphs, 3,008 s without).
 `WOOF_WRFPLUS_TAPE_GRAPH=0` turns it off. Metal and the host run the
-calls eagerly as before. The window
+calls eagerly as before. DUCU and the modified Kessler also have fused
+CUDA kernels (`kernels/ducu.cu`, `kernels/mkessler.cu`): one launch for
+the base and TL and one for the AD per routine, recorded on the tape as a
+single statement (`woof.grad.wrfplus._fused`). Each Kessler column loops
+its own sedimentation substeps, so no substep count is read from the card
+before a call. They sum in another order than the tape, so their words
+differ in the last bits (fused vs tape in binary64: base, TL and AD within
+4e-16 of each output's largest value; the user accepted this for the fast
+default, 2026-12-17). `WOOF_WRFPLUS_FUSED_PHYSICS` selects the route: unset
+(or `auto`) runs the fused kernels on CUDA outside exact mode and the tape
+in exact mode, `1` runs the fused kernels in either mode, `0` runs the
+tape. The 4D-Var window runs only in exact mode, so L0 keeps the tape's
+words by default; with `WOOF_WRFPLUS_FUSED_PHYSICS=1` it runs in about
+935 s instead of about 1,340 s on pb's A6000, with the same 40 CG
+iterations, a final cost within 7e-18 of the tape's, and an analysis.nc
+whose fields are identical at their stored precision. The window
 also runs about a convective forecast's full-physics trajectory
 (4D.6.A1): Thompson's ice species ride in the TL state as WRFPLUS's
 `g_moist` does, with moist `diff_opt` 2 / `km_opt` 4, sixth-order
@@ -3374,6 +3582,11 @@ on Metal. With a CUDA device each slot's conventional `H'`
 and `H'^T` run on the device in binary64, with the host stencil's words
 (`WOOF_VAR4D_OBS=host` keeps them on the host, as does the host rerun on Metal); on the L1 lane that
 removes the ~9 s host scatter.
+The 4D-Var window (`--tl window`) also runs in the default (fast) mode:
+the forecast's states are re-expressed in the window's strict storage,
+and on CUDA the L0 simplified physics take the fused kernels. Fast mode's
+starting cost is within 3.5e-3 of WRFDA 4.8.1's on the L0 lane (exact
+mode: 6e-4); parity gates stay in exact mode, whose words are unchanged.
 Radiance scenes of one sensor with different bands share one VarBC channel
 layout (the missing band is rejected by QC); agreeing scenes are untouched.
 WRFDA's lightning assimilation (experimental; `woof var --lightning-obs
@@ -3430,7 +3643,17 @@ in by IAU. With zero observations the restart route continues the free forecast
 word for word.
 `woof hex var-osse` draws seeded synthetic sondes, aircraft and surface reports
 from a hex nature run (random locations, no site data) and scores cycled and free
-runs against them (O-B, O-A and the error against the nature run).
+runs against them (O-B, O-A and the error against the nature run). Its files are in
+IODA's own types, so MPAS-JEDI reads them too: on a hex forecast background,
+MPAS-JEDI 4.0.1 and `woof hex var` agree on J(0) to 5.5e-10, and their increments
+correlate at 1.000000000000 (the J-hex lane, `tools/mpasjedi_oracle/dump_h5c.sh`).
+A 5-day, 6-hourly 60 km global OSSE cycle with the production hybrid B (RdaB plus
+`RdaEnsembleB`) is stable, and its error against the nature run is below the free run's:
+day-5 theta error 1.72 K against 2.32 K, zonal wind 2.38 m/s against 3.93 m/s.
+Hex 3D-Var has an opt-in `RdaSurface` obs operator (`woof.hex.var.rda_surface`): WOOF-RDA's
+global surface operator on the lowest model level, with its elevation, 2 m and 10 m
+transfer factors and gross check. With the observations at cell centres it matches RDA's
+own operator to 1e-12 (hex interpolates GeoVaLs barycentrically, RDA by nearest cells).
 MPAS-JEDI's 3D-FGAT and 4DFGAT (`woof.hex.var.fgat`, opt-in, Python API)
 compare each observation with the background trajectory at its own time; on
 MPAS-JEDI's `3dfgat` and `4dfgat` ctests they match every J to 1e-10 and the
@@ -3452,7 +3675,9 @@ Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
 4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15
 and increments to 7e-14; the production hybrid is WOOF-RDA's static B plus
-`RdaEnsembleB`.
+`RdaEnsembleB`. `woof hex var` refuses a `kind: rda` covariance (alone or as
+`rda hybrid`'s static part) unless `stddev` covers every analysed variable;
+it no longer takes 1.0 for the missing ones.
 Section 11 plans geostationary imager
 radiances for initial conditions: Google's SatWeave mosaic and the native
 GOES ABI, Himawari AHI and Meteosat imagers, through an opt-in CRTM into
@@ -4046,9 +4271,10 @@ The other Earth2Studio DA models:
 
 - HealDA v1 reads long `amsua`/`atms`/`mhs`/`amsub` frames. Only `amsua`
   applies, and woof has no HealDA v1 run path.
-- AIDA reads `1bamua` (antenna temperature, as here) and `mtiasi`
-  radiances on its own channel set. Its runtime (`weathermesh5c`) is not
-  installed, so neither is wired up.
+- AIDA (`earth2-aida`) reads `1bamua` (antenna temperature, as here),
+  so WIS2 `amsua` feeds it. Its `mtiasi` slot reads radiances on its own
+  616 channels, which WIS2's IASI frame does not carry (see the next
+  section).
 
 Cost: a 48 h window reads every row's time, then the radiance chunks the
 window touches, 6 h at a time.
@@ -4115,6 +4341,76 @@ time and never reused as archive frames.
   - 72 459 `prepbufr` rows and 16 375 `surface` rows;
   - 8 868 `gpsro` and 96 351 `satwnd` rows;
   - 9 660 `amsua`, 24 300 `mhs_tb` and 27 902 `iasi` footprints.
+### AIDA (WindBorne WeatherMesh-5c) analysis (opt-in source, CUDA only)
+
+`earth2-aida` runs AIDA, WindBorne Systems' WeatherMesh-5c data
+assimilation model, through Earth2Studio 1.0's `AIDA` wrapper. It starts
+from the IFS ENS member 1 open-data analysis and the previous day's
+OISST, then updates it every 3 h with NNJA or WIS2 reports
+(`--earth2-obs`, as for HealDA v2). It writes one global 0.25° lead-0
+frame in the `earth2-pl13-q-netcdf-v1` layout. Two updates are run at
+00/06/12/18 UTC and three at 03/09/15/21 UTC, so the background falls on
+an IFS ENS cycle. Other hours are refused. The receipt records the
+background, the update count, the observation count per slot and a gap
+matrix of what AIDA reads against what NNJA and WIS2 hold. WIS2 feeds
+AMSU-A, GPS-RO, soundings, AMVs and surface reports. MHS, ATMS and IASI
+radiances come from NNJA only. The WindBorne sounding slot stays empty
+without a WindBorne API key.
+
+It runs on CUDA 13 only (the `da-aida` extra, weathermesh-5c from its git
+revision with torch kept at 2.14.1), and is refused on Metal by name:
+its attention is a Triton kernel and its fp16 autocast is CUDA-only.
+Weights are CC BY 4.0 by WindBorne Systems, Inc.
+(huggingface.co/windborne/weathermesh-5c). The same revision also carries
+a contradictory "Private preview notice" `NOTICE.md`, and woof follows
+`LICENSE.md` and the model card (user decision, 2026-12-18). The runtime
+is Apache-2.0. Its optional LGPL NCEPLIBS-bufr installer is never
+installed or called, and nothing is added to the wheel. No default
+changes ([docs/public/EARTH2.md](EARTH2.md#aida-windborne-weathermesh-5c-analysis)).
+
+On an RTX A6000 at 2026-11-05T00 (NNJA), the analysis took 124 s with an
+11.5 GiB GPU peak. Against NNJA sondes within 1.5 h, the RMS of O-A was
+1.49 K for T and 2.98 m/s for v, against 1.39 K and 2.87 m/s for HealDA v2
+and 1.55 K and 3.34 m/s for the 6 h IFS ENS background forecast (O-B). The
+inputs differ (EARTH2.md has the full table and the caveats).
+
+### Off-cycle Earth-2 analyses (any minute)
+
+`earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute
+(`--cycle 2026-11-05T07:40`); other sources still take whole hours. On
+their usual clocks nothing changes, bit for bit.
+
+- AIDA off its three-hour clock runs two updates from a background at
+  T-6 h, taken from the latest IFS ENS member 1 forecast whose leads land
+  on or bracket it. Two bracketing leads are blended per variable
+  (accumulations as rates). OISST is interpolated between the bracketing
+  12 UTC days, or the earlier day is held. `--da-background gfs` and
+  `--da-background woof:<forecast folder>` are opt-in and outside AIDA's
+  training distribution. `--da-background-init`, `--da-background-leads`
+  and `--da-obs-half-width` (narrow only) are diagnostics.
+- Earth2Studio 1.0.0 picks the hourly report files within 2 h of each
+  update, which at 07:40 dropped the files with the 06 and 09 UTC
+  synoptic reports. Off the hour woof picks the files overlapping each
+  update's window, by an in-process override.
+- HealDA v2's loaders take only three-hour clock times. Off the clock it
+  runs at the nearest one (07:40 at 09:00) with every report moved by the
+  same offset, so each keeps its offset from T; the model's time of day is
+  the clock time's.
+- The receipt records the plan (init, leads, weights, per-variable
+  blend), the SST days, the binning and `time_of_day_out_of_training`.
+  The frame and prep-arguments handoff carry the minute, and `woof domain`
+  keeps it in `[fetch].cycle`. Starting a WRF, hex or `woof earth2` run at
+  the minute is the next change; those routes refuse it by name.
+
+On pb at 2026-11-05 (NNJA), the RMS of 2 m temperature O-A against
+surface reports within 1.5 h was 2.82 K for AIDA at 07:40 (O-B 2.90 K)
+and 2.66 K for HealDA v2 at 07:40 (O-B 2.90 K). The whole-hour brackets
+were 2.57 K at 06:00 and 09:00 (AIDA) and 2.55 to 2.63 K (HealDA v2).
+AIDA's small gain at 07:40 is a known limitation: 07:20, 08:00 and 08:20
+gain 0.23 to 0.27 K, and the cause is not found.
+
+No default changes. Details in
+[docs/public/EARTH2.md](EARTH2.md#off-cycle-analyses-any-minute).
 
 ## Data sources, products and tooling
 

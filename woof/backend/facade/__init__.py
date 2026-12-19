@@ -118,6 +118,11 @@ def copy(a):
 
 
 def flatnonzero(a):
+    from woof.backend.facade._indexglue import flat_nonzero
+    flat = flat_nonzero(a)
+    if flat is not None:
+        from woof.backend.facade._ops import _wrap
+        return _wrap(flat, np.int64, fresh=True)
     return asarray(np.flatnonzero(asnumpy(a)))
 
 
@@ -126,6 +131,13 @@ def nonzero(a):
 
 
 def take(a, indices, axis=None, out=None, mode="raise"):
+    from woof.backend.facade._indexglue import take as device_take
+    r = device_take(a, indices, axis, mode)
+    if r is not None:
+        if out is not None:
+            copyto(out, r)
+            return out
+        return r
     host = np.take(asnumpy(a), asnumpy(indices) if isinstance(indices, ndarray) else indices,
                    axis=axis, mode=mode)
     if out is not None:
@@ -160,8 +172,12 @@ def unique(a, **kw):
     return tuple(asarray(x) for x in r) if isinstance(r, tuple) else asarray(r)
 
 
-def sort(a, axis=-1):
-    return asarray(np.sort(asnumpy(a), axis=axis))
+def sort(a, axis=-1, kind=None):
+    from woof.backend.facade._indexglue import sort as device_sort
+    r = device_sort(a, axis, kind)
+    if r is not None:
+        return r
+    return asarray(np.sort(asnumpy(a), axis=axis, kind=kind))
 
 
 def median(a, axis=None, out=None, overwrite_input=False, keepdims=False):
@@ -193,15 +209,25 @@ quantile = _host_quantile(np.quantile)
 
 def argsort(a, axis=-1, kind=None):
     # CuPy's signature: the MPAS longwave groups columns with kind='stable'.
+    from woof.backend.facade._indexglue import argsort as device_argsort
+    r = device_argsort(a, axis, kind)
+    if r is not None:
+        return r
     return asarray(np.argsort(asnumpy(a), axis=axis, kind=kind))
 
 
 def searchsorted(a, v, side="left"):
+    from woof.backend.facade._indexglue import searchsorted as device_search
+    r = device_search(a, v, side)
+    if r is not None:
+        return r
     return asarray(np.searchsorted(asnumpy(a), asnumpy(v), side=side))
 
 
 def cumsum(a, axis=None, dtype=None, out=None):
-    r = asarray(np.cumsum(asnumpy(a), axis=axis, dtype=dtype))
+    from woof.backend.facade._indexglue import cumsum as device_cumsum
+    r = device_cumsum(a, axis, dtype)
+    r = r if r is not None else asarray(np.cumsum(asnumpy(a), axis=axis, dtype=dtype))
     if out is not None:
         out[...] = r
         return out
@@ -214,7 +240,8 @@ def diff(a, n=1, axis=-1, prepend=np._NoValue, append=np._NoValue):
 
 
 def dot(a, b):
-    return asarray(np.dot(asnumpy(a), asnumpy(b)))
+    from woof.backend.facade._ops import _dot
+    return _dot(a, b)
 
 
 def vdot(a, b):
@@ -283,6 +310,19 @@ for _name in ("eye", "identity", "broadcast_arrays", "bincount", "interp", "grad
               "argwhere", "divmod", "angle"):
     globals()[_name] = _on_host(getattr(np, _name))
 broadcast_shapes = np.broadcast_shapes
+_host_matmul = matmul
+
+
+def matmul(a, b, out=None, **kwargs):
+    """``cupy.matmul``: on the GPU in fast mode (woof.backend.facade._matmul), else NumPy's on the host."""
+    if out is None and not kwargs:
+        from woof.backend.facade._matmul import matmul as device_matmul
+        r = device_matmul(a, b)
+        if r is not None:
+            return r
+    if out is not None:
+        kwargs["out"] = out
+    return _host_matmul(a, b, **kwargs)
 
 
 def moveaxis(a, source, destination):

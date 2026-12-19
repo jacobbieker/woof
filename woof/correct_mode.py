@@ -249,6 +249,42 @@ STRICT = _strict()
 #: The mode an unnamed ``physics.mode`` resolves to in this process.
 PHYSICS_MODE_DEFAULT = PHYSICS_MODE_EXACT if STRICT else PHYSICS_MODE_CORRECT
 
+#: ``1`` once a run in this process (or the process that started it) names
+#: ``physics.mode = 'exact'``: the hex forecast door and the WRF run-config
+#: battery set it (:func:`mark_exact_run`).  Process-wide routes that do not
+#: see the run's config read it (:func:`exact_run`): the Metal facade's
+#: fast-mode binary64 routes, whose words differ from NumPy's, keep NumPy's
+#: host words in an exact run (woof.backend.facade._ops._f64_fast).
+EXACT_RUN_ENV = "WOOF_PHYSICS_EXACT"
+
+
+_MARKED = False        # whether this module set the variable (it never clears one the user set)
+
+
+def mark_exact_run(mode) -> bool:
+    """Record the run's mode for this process and the processes it starts: an
+    exact ``mode`` sets ``WOOF_PHYSICS_EXACT=1``, and a later correct-mode run in
+    the same process clears what an earlier exact run set here (a variable set
+    from outside is left alone).  Returns whether it set the variable."""
+    import os
+    global _MARKED
+    if mode != PHYSICS_MODE_EXACT:
+        if _MARKED:
+            os.environ.pop(EXACT_RUN_ENV, None)
+            _MARKED = False
+        return False
+    if os.environ.get(EXACT_RUN_ENV) != "1":
+        _MARKED = True
+    os.environ[EXACT_RUN_ENV] = "1"
+    return True
+
+
+def exact_run(environ=None) -> bool:
+    """Whether a run in this process named exact mode (:func:`mark_exact_run`)."""
+    import os
+    env = os.environ if environ is None else environ
+    return (env.get(EXACT_RUN_ENV) or "").strip() == "1"
+
 #: The RunConfig default of every correction key in this process.
 CORRECT_KEYS_DEFAULT = PHYSICS_MODE_DEFAULT == PHYSICS_MODE_CORRECT
 

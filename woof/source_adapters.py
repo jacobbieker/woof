@@ -3642,8 +3642,9 @@ def source_top_pa_for_cycle(source, cycle) -> float | None:
     if isinstance(cycle, str):
         if cycle == "latest":
             return None
+        from woof.fetch import source_takes_minute_cycle
         from woof.source_availability import parse_cycle
-        cycle = parse_cycle(cycle)
+        cycle = parse_cycle(cycle, minutes=source_takes_minute_cycle(str(source)))
     if not isinstance(cycle, datetime):
         return None
     if cycle.tzinfo is not None:
@@ -4001,8 +4002,9 @@ def source_for_cycle(source: str, cycle) -> str:
     if isinstance(cycle, str):
         if cycle == "latest":
             return source
+        from woof.fetch import source_takes_minute_cycle
         from woof.source_availability import parse_cycle
-        cycle = parse_cycle(cycle)
+        cycle = parse_cycle(cycle, minutes=source_takes_minute_cycle(str(source)))
     if not isinstance(cycle, datetime):
         return source
     if cycle.tzinfo is not None:

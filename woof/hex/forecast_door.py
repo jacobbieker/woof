@@ -2068,6 +2068,9 @@ def _physics_mode_fields(arguments: argparse.Namespace,
                 f"applies {sorted(correct_mode.route_findings('arwen-column'))}")
     except correct_mode.CorrectModeRefusal as error:
         raise _refuse(str(error)) from error
+    # every route of an exact run keeps the host words of process-wide fast routes (woof.correct_mode.mark_exact_run)
+    from woof.correct_mode import mark_exact_run
+    mark_exact_run(mode)
     return {"physics_mode": mode, "physics_correct_skip": skip}
 
 
@@ -6643,10 +6646,13 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             if getattr(arguments, "tc_climate", None) is not None:
                 raise ValueError("--tc-climate currently requires the WOOF-ArWen forecast executor")
             if getattr(arguments, "adaptive_timestep", "off") != "off":
-                raise ValueError(
-                    "--adaptive-timestep runs on the WOOF column route (--physics-suite arwen_mpas_column or "
-                    "arwen_thompson_column): the MPAS v8.4.2 suite route's framework clock and physics alarms take "
-                    "one fixed step (HEX-WRF parity item 4.1 covers the WOOF route first)")
+                # WRF's adaptive step on this route (woof.hex.mpasphys.adaptive_v842); what it cannot run with yet
+                # is refused by name here, and the rest before the first step.
+                from .mpasphys.adaptive_v842 import door_refusal as _adaptive_refusal
+                _adaptive_problem = _adaptive_refusal(
+                    arguments, native_config, library=bool(named_library_route(arguments, native_config)))
+                if _adaptive_problem is not None:
+                    raise ValueError(_adaptive_problem)
             # Retired (named gap W1-G2): the suite route applies IAU now (mpasphys.runtime_v842.SuiteIau, MPAS's
             # atm_add_tend_anal_incr once per step).  The door's IAU flags become MPAS's own &iau group and iau
             # stream input, so a flag run and a namelist run execute the same code.
@@ -6686,6 +6692,9 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                 # native MPAS-A takes one scalar transport step per model step (woof.hex.scalar_substep)
                 from .scalar_substep import follow_native_exact
                 follow_native_exact()
+                # and process-wide fast routes keep their host words (woof.correct_mode.mark_exact_run)
+                from woof.correct_mode import mark_exact_run
+                mark_exact_run("exact")
             announce_cpu_slots(native_config)
             announce_mynn_version(native_config)
             if not _no_card and not _card_problems:

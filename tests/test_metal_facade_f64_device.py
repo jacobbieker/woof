@@ -9,8 +9,9 @@ be a NaN: payloads are not compared, as elsewhere on Metal): random words,
 signed zeros, infinities, NaNs, subnormals, binary32, NumPy and Python scalar
 operands, 0-d and strided arrays, broadcasts, operator expressions and
 in-place updates, under fast and exact numerics.  ``WOOF_METAL_F64_HOST=1``
-keeps the host route.  Narrowing ``astype`` stays on the host (Metal flushes
-binary32 subnormal kernel results), and its words are checked too.
+keeps the host route.  Narrowing ``astype`` runs on the GPU too
+(woof.backend.facade._f64words writes the binary32 bits, which a float store
+would flush), and its words are checked too.
 """
 
 import importlib.util

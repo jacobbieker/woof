@@ -1,0 +1,58 @@
+test:
+  float relative tolerance: 0.00000001
+  integer tolerance: 0
+  reference filename: /jhex/out/jhex.ref
+  log output filename: /jhex/out/jhex.run
+  test output filename: /jhex/out/jhex.run.ref
+cost function:
+  cost type: 3D-Var
+  time window: {begin: '2022-09-24T00:30:00Z', length: PT1H}
+  geometry: {nml_file: /jhex/namelist.atmosphere, streams_file: /jhex/streams.atmosphere}
+  analysis variables: [air_temperature, water_vapor_mixing_ratio_wrt_moist_air, eastward_wind, northward_wind, air_pressure_at_surface]
+  background:
+    state variables: [air_temperature, water_vapor_mixing_ratio_wrt_moist_air, eastward_wind, northward_wind, air_pressure_at_surface, air_potential_temperature, dry_air_density, u, water_vapor_mixing_ratio_wrt_dry_air, air_pressure, landmask, seaice_fraction, snowc, skin_temperature_at_surface, ivgtyp, isltyp, snowh, vegetation_area_fraction, eastward_wind_at_10m, northward_wind_at_10m, lai, smois, tslb, pressure_p]
+    filename: /jhex/mpasout.f001.nc
+    date: '2022-09-24T01:00:00Z'
+  background error:
+    covariance model: MPASstatic
+    date: '2022-09-24T01:00:00Z'
+  observations:
+    observers:
+    - obs space:
+        name: Radiosonde
+        obsdatain: {engine: {type: H5File, obsfile: /jhex/obs/sonde_2022092401.nc4}}
+        obsdataout: {engine: {type: H5File, obsfile: /jhex/out/obsout_Radiosonde.nc4}}
+        simulated variables: [airTemperature, windEastward, windNorthward, specificHumidity]
+      obs operator: {name: VertInterp, observation alias file: testinput/obsop_name_map.yaml}
+      obs error: {covariance model: diagonal}
+    - obs space:
+        name: Aircraft
+        obsdatain: {engine: {type: H5File, obsfile: /jhex/obs/aircraft_2022092401.nc4}}
+        obsdataout: {engine: {type: H5File, obsfile: /jhex/out/obsout_Aircraft.nc4}}
+        simulated variables: [airTemperature, windEastward, windNorthward]
+      obs operator: {name: VertInterp, observation alias file: testinput/obsop_name_map.yaml}
+      obs error: {covariance model: diagonal}
+    - obs space:
+        name: SfcPressure
+        obsdatain: {engine: {type: H5File, obsfile: /jhex/obs/surface_2022092401.nc4}}
+        obsdataout: {engine: {type: H5File, obsfile: /jhex/out/obsout_SfcPressure.nc4}}
+        simulated variables: [stationPressure]
+      obs operator: {name: SfcCorrected, correction scheme to use: UKMO, station_altitude: stationElevation}
+      linear obs operator: {name: Identity, observation alias file: testinput/obsop_name_map.yaml}
+      obs error: {covariance model: diagonal}
+output: {filename: "/jhex/out/an.$Y-$M-$D_$h.$m.$s.nc", stream name: analysis}
+variational:
+  minimizer: {algorithm: DRPCG}
+  iterations:
+  - geometry: {nml_file: /jhex/namelist.atmosphere, streams_file: /jhex/streams.atmosphere}
+    ninner: '10'
+    gradient norm reduction: 1e-10
+    online diagnostics:
+      write increment: true
+      increment: {state component: {filename: "/jhex/out/inc1.$Y-$M-$D_$h.$m.$s.nc", stream name: control}}
+  - geometry: {nml_file: /jhex/namelist.atmosphere, streams_file: /jhex/streams.atmosphere}
+    ninner: '10'
+    gradient norm reduction: 1e-10
+    online diagnostics:
+      write increment: true
+      increment: {state component: {filename: "/jhex/out/inc2.$Y-$M-$D_$h.$m.$s.nc", stream name: control}}

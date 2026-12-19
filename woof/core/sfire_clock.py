@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
+
 
 def _check_clock(old, prior_atmosphere, step_count):
     if not math.isfinite(old) or not math.isfinite(prior_atmosphere):
@@ -15,9 +17,15 @@ def _move_source_clock(array, old, new):
     if array is None:
         return
     # A zero source clock before first emission is not a completed step.
-    first = float(array[0,0].item())
-    if first == old:
-        array.fill(new)
+    if isinstance(array, np.ndarray):
+        if float(array[0,0]) == old:
+            array.fill(new)
+        return
+    # On the device, with no read: the first word compared in binary64 (as
+    # float(item) did) selects the whole field's fill.
+    import cupy as cp
+    moved = array[:1,:1].astype(cp.float64) == old
+    array[...] = cp.where(moved, array.dtype.type(new), array)
 
 
 def bind_state_clock(state, seconds):

@@ -85,6 +85,55 @@ extern "C" __global__ void woof_f64sum_joins(double* s, const int* join, long lo
   if (j[0] == root) { res = 0.0 + res; out[0] = res; }
   s[j[0]] = res;
 }
+
+extern "C" __global__ void woof_f64sum_row_leaves(const double* a, const long long* lo, const int* len,
+                                                  double* s, long long nleaf, long long rows, long long r,
+                                                  long long nodes, long long root, double* out) {
+  long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (t >= nleaf * rows) return;
+  long long row = t / nleaf, leaf = t - row * nleaf;
+  const double* p = a + row * r + lo[leaf];
+  long long n = len[leaf];
+  double res;
+  if (n < 8) {
+    res = 0.0;
+    for (long long i = 0; i < n; i++) res += p[i];
+  } else {
+    double r0 = p[0], r1 = p[1], r2 = p[2], r3 = p[3], r4 = p[4], r5 = p[5], r6 = p[6], r7 = p[7];
+    long long i = 8;
+    for (; i < n - (n % 8); i += 8) {
+      r0 += p[i + 0]; r1 += p[i + 1]; r2 += p[i + 2]; r3 += p[i + 3];
+      r4 += p[i + 4]; r5 += p[i + 5]; r6 += p[i + 6]; r7 += p[i + 7];
+    }
+    res = ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7));
+    for (; i < n; i++) res += p[i];
+  }
+  if (leaf == root) { res = 0.0 + res; out[row] = res; }
+  s[row * nodes + leaf] = res;
+}
+
+extern "C" __global__ void woof_f64sum_row_joins(double* s, const int* join, long long first, long long m,
+                                                 long long rows, long long nodes, long long root, double* out) {
+  long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (t >= m * rows) return;
+  long long row = t / m;
+  const int* j = join + 3 * (first + (t - row * m));
+  double* q = s + row * nodes;
+  double res = q[j[1]] + q[j[2]];
+  if (j[0] == root) { res = 0.0 + res; out[row] = res; }
+  q[j[0]] = res;
+}
+
+extern "C" __global__ void woof_f64sum_columns(const double* a, double* out, long long outer, long long r,
+                                               long long inner) {
+  long long t = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+  if (t >= outer * inner) return;
+  long long o = t / inner, b = t - o * inner;
+  const double* p = a + o * r * inner + b;
+  double acc = 0.0;
+  for (long long i = 0; i < r; i++) acc += p[i * inner];
+  out[t] = acc;
+}
 """
 
 
@@ -144,7 +193,8 @@ def _kernels():
     from woof.backend.facade import RawModule
     m = RawModule(code=_SOURCE)
     return m.get_function("woof_f64sum_leaves"), m.get_function("woof_f64sum_joins"), \
-        m.get_function("woof_f64sum_blocks")
+        m.get_function("woof_f64sum_blocks"), m.get_function("woof_f64sum_row_leaves"), \
+        m.get_function("woof_f64sum_row_joins"), m.get_function("woof_f64sum_columns")
 
 
 @lru_cache(maxsize=64)
@@ -177,7 +227,7 @@ def _pairwise_sum(a):
     from woof.backend.facade._ops import empty
     n = int(a.size)
     d_lo, d_ln, d_join, bounds, nodes, root, nleaf = _device_plan(n)
-    leaves, joins, _ = _kernels()
+    leaves, joins = _kernels()[:2]
     s = empty((nodes,), np.float64)
     out = empty((), np.float64)    # the root's words, apart from the node buffer
     flat = a.reshape(n)
@@ -187,4 +237,67 @@ def _pairwise_sum(a):
         m = end - first
         joins(((m + _TPB - 1) // _TPB,), (_TPB,),
               (s, d_join, np.int64(first), np.int64(m), np.int64(root), out))
+    return out
+
+
+def _layout(shape, axes):
+    """``(outer, r, inner)``: NumPy's iteration over a C-contiguous array of
+    ``shape`` reducing ``axes``, with the size-1 axes dropped and neighbours
+    of a kind merged, when it is ``outer`` kept, ``r`` reduced, ``inner``
+    kept; else None (two reduced blocks apart)."""
+    runs = []
+    for i, n in enumerate(shape):
+        if n == 1:
+            continue
+        kind = i in axes
+        if runs and runs[-1][0] == kind:
+            runs[-1][1] *= n
+        else:
+            runs.append([kind, n])
+    kinds, sizes = tuple(k for k, _ in runs), [n for _, n in runs]
+    return {(): (1, 1, 1), (True,): (1, sizes[0], 1) if sizes else None,
+            (False,): (sizes[0], 1, 1) if sizes else None,
+            (False, True): tuple(sizes) + (1,), (True, False): (1,) + tuple(sizes),
+            (False, True, False): tuple(sizes)}.get(kinds)
+
+
+#: A reduced block followed by kept axes is a running sum per output (NumPy's
+#: order), serial over the block: one GPU thread per output at about 1 us a
+#: soft-f64 add.  With fewer than COLUMNS_MIN outputs over a block longer than
+#: COLUMNS_SERIAL_MAX the host is faster (facade64_bench: 64 outputs of 16384
+#: took 16.7 ms on the GPU against 1.0 ms on the host), so those stay there.
+COLUMNS_MIN = 1024
+COLUMNS_SERIAL_MAX = 64
+
+
+def axis_sum(a, axes):
+    """NumPy's ``sum`` of the binary64 facade array ``a`` over ``axes``, in
+    NumPy's order for a C-contiguous array (callers pass no other), flat over the kept elements in C order; None when the layout is
+    not one :func:`_layout` takes.  A reduced block last is NumPy's pairwise
+    sum of each row (``0.0 + pairwise(row)``, the tree :func:`_plan` lays
+    out, one thread per leaf or join of every row); a block followed by kept
+    axes is a running sum from 0.0 per output, in order."""
+    from woof.backend.facade._ops import ascontiguousarray, empty
+    lay = _layout(a.shape, axes)
+    if lay is None:
+        return None
+    outer, r, inner = lay
+    if inner > 1 and outer * inner < COLUMNS_MIN and r > COLUMNS_SERIAL_MAX:
+        return None
+    flat = ascontiguousarray(a).reshape(outer * r * inner)
+    out = empty((outer * inner,), np.float64)
+    k = _kernels()
+    if inner > 1:
+        n = outer * inner
+        k[5](((n + _TPB - 1) // _TPB,), (_TPB,), (flat, out, np.int64(outer), np.int64(r), np.int64(inner)))
+        return out
+    d_lo, d_ln, d_join, bounds, nodes, root, nleaf = _device_plan(r)
+    s = empty((outer * nodes,), np.float64)
+    t = nleaf * outer
+    k[3](((t + _TPB - 1) // _TPB,), (_TPB,), (flat, d_lo, d_ln, s, np.int64(nleaf), np.int64(outer), np.int64(r),
+                                            np.int64(nodes), np.int64(root), out))
+    for first, end in bounds:
+        t = (end - first) * outer
+        k[4](((t + _TPB - 1) // _TPB,), (_TPB,), (s, d_join, np.int64(first), np.int64(end - first),
+                                                np.int64(outer), np.int64(nodes), np.int64(root), out))
     return out

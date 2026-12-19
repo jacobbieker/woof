@@ -8,9 +8,10 @@ only has to be a NaN): random magnitudes over 600 binades, cancelling sums,
 signed zeros, infinities, NaNs, subnormals, lengths on and off the tree's
 8- and 128-element boundaries, shapes, ``keepdims``, ``axis`` naming every
 axis, ``out=``, under fast and exact numerics.  The plan itself is checked
-against ``np.sum`` with no GPU.  Axis sums and strided views stay on the
-host (NumPy's order there follows the memory layout), as does everything
-under ``WOOF_METAL_F64_HOST=1``.
+against ``np.sum`` with no GPU.  Axis sums, strided views and short arrays
+do not take this whole-array route (tests/test_metal_facade_f64_words.py
+grades their GPU route, ``_f64sum.axis_sum``), nor does anything under
+``WOOF_METAL_F64_HOST=1``.
 """
 
 import importlib.util
@@ -181,7 +182,7 @@ def test_special_values_shapes_and_arguments(cp, monkeypatch):
           np.sum(f.astype(np.float64) * g.astype(np.float64)))
     device = len(calls)
     assert device == 14
-    # host routes: an axis sum, a strided view, a short array, binary32
+    # not the whole-array route: an axis sum, a strided view, a short array
     _same(cp.sum(M, axis=1), np.sum(m, axis=1))
     _same(cp.sum(M.T), np.sum(m.T))
     _same(cp.sum(cp.asarray(a)[::2]), np.sum(a[::2]))

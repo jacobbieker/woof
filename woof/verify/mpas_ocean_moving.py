@@ -1,0 +1,461 @@
+"""An ocean-only moving high-resolution region (plan M1b): MPAS-Ocean v8.4.2 running on a family of
+members whose fine region moves, carried across each move by :func:`woof.hex.mpas_ocean.moving.move_pools`.
+
+Woof-original verification; nothing here changes a default numeric result or exact mode.
+
+* **Members** (:func:`member_meshes`): a frame (a uniform mesh at the background spacing) and a template
+  (a fine cap about the first centre on the same background); each member is stitched from them
+  (:func:`woof.hex.moving_zone.build_insert_member`, as ``woof hex moving`` builds its members): the
+  template's fine region rigidly rotated onto the member's centre, the frame's generators kept beyond
+  a seam, so two members share every far-field cell word for word.  Meshes come from ``rw_mpas_mesh``
+  (never committed).
+* **Geometry** (:func:`member_init`): every member's init file from one
+  :class:`woof.hex.mpas_ocean.moving.GeometryMaster` (bathymetry and vertical grid) and one analysis.
+* **The run** (:class:`MovingOcean`): ``ocn_forward_mode_run``'s steps on the current member; a move
+  reads the next member's init file, writes the carried state into its pools, and starts it as from
+  an init file (the barotropic split and the diagnostics from the carried state).  The clock goes on.
+* **The analysers**: maximum speed, ssh moments, kinetic energy, the conservation receipts of every
+  move, and the fast part of a window of probes (G-M3) -- numpy only.
+"""
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, Callable, Sequence
+
+import numpy as np
+
+#: MPAS-A's sphere (rw_mpas_mesh writes unit-sphere grids; the init scales them to it)
+RADIUS = 6371229.0
+
+
+# ---------------------------------------------------------------- members
+
+
+def _tool() -> str:
+    from woof.hex import engines
+    return str(engines.resolve(engines.MESH))
+
+
+def _cap(centre, *, background_km, fine_km, radius_km, transition_km) -> dict:
+    return {"background_km": float(background_km),
+            "regions": [{"shape": {"kind": "cap", "center_deg": [float(centre[0]), float(centre[1])],
+                                   "radius_km": float(radius_km)},
+                         "spacing_km": float(fine_km), "transition_km": float(transition_km)}]}
+
+
+def _centres(path) -> np.ndarray:
+    from netCDF4 import Dataset
+    with Dataset(path) as ds:
+        return np.stack([np.asarray(ds.variables[k][:], np.float64) for k in ("xCell", "yCell", "zCell")], -1)
+
+
+def member_meshes(out_dir, centres: Sequence[tuple[float, float]], *, background_km: float, fine_km: float,
+                  radius_km: float, transition_km: float, seam_rows: int = 6) -> list[Path]:
+    """One grid per centre (degrees), stitched from a frame and a template in ``out_dir`` (kept when
+    present).  Returns the grids' paths in the order of ``centres``."""
+    from woof.hex.moving_zone import build_insert_member, spec_anchor, unit_from_deg, write_centres
+
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tool = _tool()
+    frame = out_dir / "frame.grid.nc"
+    if not frame.exists():
+        subprocess.run([tool, "--background-km", str(background_km), "--out", str(frame), "--clobber"], check=True,
+                       capture_output=True)
+    template = out_dir / "template.grid.nc"
+    template_spec = _cap(centres[0], background_km=background_km, fine_km=fine_km, radius_km=radius_km,
+                         transition_km=transition_km)
+    if not template.exists():
+        spec = out_dir / "template.spec.json"
+        spec.write_text(json.dumps(template_spec), encoding="utf-8")
+        subprocess.run([tool, "--spec", str(spec), "--out", str(template), "--clobber"], check=True,
+                       capture_output=True)
+    inner = float(radius_km) + float(transition_km)
+    paths = []
+    for i, centre in enumerate(centres):
+        grid = out_dir / f"member{i:03d}.grid.nc"
+        paths.append(grid)
+        if grid.exists():
+            continue
+        spec = _cap(centre, background_km=background_km, fine_km=fine_km, radius_km=radius_km,
+                    transition_km=transition_km)
+        result = build_insert_member(_centres(frame), _centres(template), spec_anchor(template_spec),
+                                     unit_from_deg(float(centre[0]), float(centre[1])), spec,
+                                     inner_radius_km=inner, outer_radius_km=inner + seam_rows * background_km,
+                                     fixed_spacing_km=background_km)
+        request = out_dir / f"member{i:03d}.centres.nc"
+        write_centres(request, result, template, spec=spec)
+        subprocess.run([tool, "--from-centres", str(request), "--out", str(grid), "--clobber"], check=True,
+                       capture_output=True)
+    return paths
+
+
+def uniform_mesh(out_dir, spacing_km: float) -> Path:
+    """A uniform grid (the reference of G-M4), kept when present."""
+    out = Path(out_dir) / f"uniform{spacing_km:g}.grid.nc"
+    if not out.exists():
+        out.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([_tool(), "--background-km", str(spacing_km), "--out", str(out), "--clobber"], check=True,
+                       capture_output=True)
+    return out
+
+
+def member_init(grid, out_path, *, master, analysis, start: str) -> Path:
+    """The member's init file from the geometry master (kept when present)."""
+    from woof.hex.mpas_ocean import global_init_v842 as gi
+
+    out_path = Path(out_path)
+    if not out_path.exists():
+        observed = None
+        if master.reference is not None:
+            from woof.hex.mpas_ocean import moving as mv
+            observed = mv.overlap_depths(master.reference, grid_cells(grid))
+        gi.build_init_file(mesh_path=grid, bathymetry=master.bathymetry, analysis=analysis, out_path=out_path,
+                           start_time=start, options=master.options, bottom_depth_observed=observed)
+    return out_path
+
+
+def grid_cells(grid):
+    """A grid file's cells as :class:`woof.hex.moving_remap.SphericalCells` on :data:`RADIUS` (polygon areas)."""
+    from netCDF4 import Dataset
+
+    from woof.hex.hydro_remap import mesh_cells
+    with Dataset(grid) as ds:
+        arrays = {k: np.asarray(ds.variables[k][:]) for k in ("latCell", "lonCell", "latVertex", "lonVertex",
+                                                                "nEdgesOnCell", "verticesOnCell")}
+    arrays["verticesOnCell"] = arrays["verticesOnCell"].astype(np.int64) - 1
+    return mesh_cells(SimpleNamespace(arrays=arrays, n_cells=len(arrays["latCell"]), attrs={}), radius_m=RADIUS)
+
+
+# ---------------------------------------------------------------- the run
+
+
+def namelist_config(text: str = "", *, start: str, dt: str = "00:30:00", btr_dt: str = "00:01:00") -> dict:
+    """v8.4.2's Registry defaults, then ``text`` (namelist records), with the start and the steps."""
+    import tempfile
+
+    from woof.hex.mpas_ocean import stream_io_v842 as sio
+    body = (f"&time_management\n    config_start_time = '{start}'\n/\n"
+            f"&time_integration\n    config_dt = '{dt}'\n/\n"
+            f"&split_explicit_ts\n    config_btr_dt = '{btr_dt}'\n/\n") + text
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "namelist.ocean"
+        path.write_text(body, encoding="utf-8")
+        return sio.read_namelist(path)
+
+
+@dataclass
+class MovingOcean:
+    """The ocean on one member at a time.  ``config``: :func:`namelist_config`'s; ``inits``: the members'
+    init files (the same start time); ``member``: where it starts; ``reconcile``: ``'ocean'`` (the volume
+    the band's new geometry holds differently spread over the whole ocean) or ``'band'`` (M1a); each move's
+    receipt has the global mean ssh's total shift so far (``ssh_cumulative_shift_m``), with a warning
+    beyond ``ssh_drift_warn_m``; ``master``: the members' geometry master, summarised in every receipt
+    (``geometry_master``: its ``min_pbc_fraction`` and where the cell depths came from)."""
+
+    config: dict
+    inits: Sequence[Path]
+    member: int = 0
+    ssh_band_threshold_m: float | None = None
+    reconcile: str = "ocean"
+    ssh_drift_warn_m: float | None = 1.0e-2
+    master: Any = None
+    receipts: list = field(default_factory=list)
+    _maps: dict = field(default_factory=dict)
+
+    def __post_init__(self):
+        from woof.hex.mpas_ocean import moving as mv
+        mv.check_carried(self.config)
+        self.pools, self.configs, self.clock = self._start(self.member, None)
+
+    def _host(self, member: int):
+        from woof.hex.mpas_ocean import stream_io_v842 as sio
+        return sio.read_input(self.inits[member], config=self.config, precision="r8")
+
+    def _start(self, member: int, carried: Callable | None):
+        from woof.hex.mpas_ocean import mesh_init_v842, stream_io_v842 as sio, vmix_v842
+        host, geometry = self._host(member)
+        start_text = host["diagnostics"]["simulationStartTime"]
+        configs = {**self.config, **geometry, "diagnostics:simulationStartTime": start_text,
+                   "package:thicknessFilterActive": bool(self.config["config_use_freq_filtered_thickness"]),
+                   vmix_v842.DEFAULT_REAL_8: True}
+        if carried is not None:
+            carried(host)
+            configs["config_start_time"] = self.clock.time_stamp
+            host["diagnostics"]["xtime"] = self.clock.time_stamp
+        pools = sio.device_pools(host)
+        clock = mesh_init_v842.forward_mode_init(pools=pools, configs=configs)
+        pools["diagnostics"]["xtime"] = clock.time_stamp
+        if carried is not None:
+            clock.start = self.clock.start
+        return pools, configs, clock
+
+    def advance(self, n_steps: int, every: int | None = None, observe: Callable | None = None) -> None:
+        """``n_steps`` steps; ``observe(self)`` after every ``every`` steps."""
+        from woof.hex.mpas_ocean import forward_v842
+        for i in range(n_steps):
+            forward_v842.advance(pools=self.pools, configs=self.configs, clock=self.clock, n_steps=1)
+            if observe is not None and every and (i + 1) % every == 0:
+                observe(self)
+
+    def ocean_map(self, src: int, dst: int):
+        from woof.hex.moving_remap import ConservativeMap
+        from woof.hex.mpas_ocean import moving as mv
+        key = (src, dst)
+        if key not in self._maps:
+            grids = [Path(str(self.inits[i]).replace(".init.nc", ".grid.nc")) for i in (src, dst)]
+            cm = ConservativeMap.build(grid_cells(grids[0]), grid_cells(grids[1]))
+            cols = mv.pool_columns(self.pools) if src == self.member else mv.pool_columns(self._host(src)[0])
+            self._maps[key] = mv.ocean_map(cm.overlap, cols.area)
+        return self._maps[key]
+
+    def move_to(self, member: int) -> dict:
+        """Carry the state onto ``member`` and continue there; returns the move's receipt."""
+        from woof.hex.mpas_ocean import moving as mv
+        mapping = self.ocean_map(self.member, member)
+        receipt = {}
+
+        def carried(host):
+            receipt.update(mv.move_pools(self.pools, host, mapping, ssh_band_threshold_m=self.ssh_band_threshold_m,
+                                         reconcile=self.reconcile))
+
+        self.pools, self.configs, clock = self._start(member, carried)
+        clock.now = self.clock.now
+        self.clock = clock
+        receipt["from"], receipt["to"], receipt["time"] = self.member, member, self.clock.time_stamp
+        self.member = member
+        self.receipts.append(receipt)
+        receipt["ssh_cumulative_shift_m"] = mv.ssh_drift_check(self.receipts, warn_m=self.ssh_drift_warn_m)
+        if self.master is not None:
+            receipt["geometry_master"] = self.master.summary()
+        return receipt
+
+
+# ---------------------------------------------------------------- idealised cases (G-M2, G-M3)
+
+
+def idealised_master(kind: str, *, n_levels: int = 10, max_depth: float = 5000.0, step_deg: float = 0.25,
+                     relief_centre_deg=(22.0, -45.0), min_pbc_fraction: float = 0.1, block: int = 4,
+                     reference_grid=None):
+    """A :class:`woof.hex.mpas_ocean.moving.GeometryMaster` on an idealised global raster: ``'flat'``
+    (3750 m everywhere, mid-level) or ``'relief'`` (4000 m less a 2500 m Gaussian seamount of 4 degrees at
+    ``relief_centre_deg``, plus a 500 m ``sin(3 lat) cos(2 lon)`` undulation).  ``reference_grid``: an MPAS
+    grid whose cells become the master's :class:`~woof.hex.mpas_ocean.moving.ReferenceDepths`, making it the
+    moving region's master (:func:`~woof.hex.mpas_ocean.moving.moving_master`, M1c), whose
+    ``min_pbc_fraction`` is always 0 (``min_pbc_fraction`` here is then refused unless left at 0.1)."""
+    from woof.hex.mpas_ocean import global_init_v842 as gi, moving as mv
+
+    lat = np.arange(-90.0 + step_deg / 2, 90.0, step_deg)
+    lon = np.arange(-180.0 + step_deg / 2, 180.0, step_deg)
+    la, lo = np.meshgrid(np.radians(lat), np.radians(lon), indexing="ij")
+    if kind == "flat":
+        depth = np.full(la.shape, 3750.0)
+    elif kind == "relief":
+        c0 = np.radians(np.asarray(relief_centre_deg, np.float64))
+        d2 = (la - c0[0]) ** 2 + ((lo - c0[1]) * np.cos(c0[0])) ** 2
+        depth = 4000.0 - 2500.0 * np.exp(-d2 / np.radians(4.0) ** 2) + 500.0 * np.sin(3 * la) * np.cos(2 * lo)
+    else:
+        raise ValueError(f"kind={kind!r}: 'flat' or 'relief'")
+    bathy = gi.Bathymetry(lat=lat, lon=lon, elevation=-depth, source=f"idealised {kind}")
+    opts = gi.InitOptions(vertical_grid="uniform", n_levels=n_levels, max_depth=max_depth, smooth_topography=False,
+                          min_pbc_fraction=min_pbc_fraction, bathymetry_block=block)
+    if reference_grid is not None:
+        if min_pbc_fraction != 0.1:
+            raise ValueError("a moving master's min_pbc_fraction is moving.MOVING_MIN_PBC_FRACTION")
+        reference = mv.ReferenceDepths.from_grid(reference_grid, bathy, block=block, radius_m=RADIUS)
+        return mv.moving_master(bathy, opts, reference=reference)
+    return mv.GeometryMaster(bathymetry=bathy, options=opts)
+
+
+def idealised_analysis(*, stratified: bool, eddy_centre_deg=None, eddy_radius_km: float = 300.0,
+                       eddy_amplitude_K: float = 4.0, eddy_depth_m: float = 600.0):
+    """A resting analysis on a 1-degree grid: potential temperature ``2 + 23 exp(-z/800)`` (stratified) or
+    10 degC (homogeneous), salinity 35; ``eddy_centre_deg`` adds a warm Gaussian anomaly
+    ``A exp(-r^2/R^2 - z/D)`` (a feature that adjusts into a warm-core eddy)."""
+    from woof.hex.mpas_ocean import global_init_v842 as gi
+
+    alat = np.arange(-90.0, 90.1, 1.0)
+    alon = np.arange(-180.0, 180.1, 1.0)
+    z = np.linspace(0.0, 6000.0, 121)
+    t1 = (2.0 + 23.0 * np.exp(-z / 800.0)) if stratified else np.full(z.shape, 10.0)
+    shape = (z.size, alat.size, alon.size)
+    temp = np.broadcast_to(t1[:, None, None], shape).astype(np.float64).copy()
+    if eddy_centre_deg is not None:
+        la, lo = np.meshgrid(np.radians(alat), np.radians(alon), indexing="ij")
+        c = np.radians(np.asarray(eddy_centre_deg, np.float64))
+        cosd = np.clip(np.sin(la) * np.sin(c[0]) + np.cos(la) * np.cos(c[0]) * np.cos(lo - c[1]), -1.0, 1.0)
+        r = RADIUS * np.arccos(cosd)
+        bump = eddy_amplitude_K * np.exp(-(r / (eddy_radius_km * 1e3)) ** 2)
+        temp += bump[None] * np.exp(-z / eddy_depth_m)[:, None, None]
+    return gi.Analysis(lat=alat, lon=alon, depth=z, temperature=temp.astype(np.float32),
+                       salinity=np.full(shape, 35.0, np.float32), temperature_kind="potential", source="idealised")
+
+
+def random_walk(start_deg, n_moves: int, *, step_deg: float = 1.5, seed: int = 2026) -> list[tuple[float, float]]:
+    """``n_moves + 1`` centres: ``start_deg`` then uniform steps of up to ``step_deg`` in lat and lon."""
+    rng = np.random.default_rng(seed)
+    out = [tuple(map(float, start_deg))]
+    for _ in range(n_moves):
+        out.append((out[-1][0] + rng.uniform(-step_deg, step_deg), out[-1][1] + rng.uniform(-step_deg, step_deg)))
+    return out
+
+
+def family(out_dir, centres, *, master, analysis, start: str, tag: str, **mesh) -> list[Path]:
+    """The members' init files (``memberNNN.<tag>.init.nc`` beside their grids, each with a
+    ``memberNNN.<tag>.grid.nc`` link so :meth:`MovingOcean.ocean_map` finds its grid)."""
+    grids = member_meshes(out_dir, centres, **mesh)
+    inits = []
+    for g in grids:
+        init = member_init(g, Path(str(g).replace(".grid.nc", f".{tag}.init.nc")), master=master,
+                           analysis=analysis, start=start)
+        link = Path(str(init).replace(".init.nc", ".grid.nc"))
+        if not link.exists():
+            link.symlink_to(g.resolve())
+        inits.append(init)
+    return inits
+
+
+# ---------------------------------------------------------------- analysers (numpy only)
+
+
+def snapshot(run: MovingOcean) -> dict:
+    """The current state on the host: per cell ``ssh``, ``lat``, ``lon``, ``area``; per edge and level the
+    ``normalVelocity`` (wet levels only nonzero); the cells' layer thicknesses and tracers."""
+    from woof.hex.mpas_ocean import moving as mv
+    st, m = run.pools["state"], run.pools["mesh"]
+    n, ne = int(m["nCells"]), int(m["nEdges"])
+    h = lambda v: mv._host_array(v)  # noqa: E731
+    return {"member": run.member, "seconds": int(run.clock.now - run.clock.start),
+            "ssh": np.asarray(h(st["ssh"])[:n], np.float64), "lat": np.asarray(h(m["latCell"])[:n], np.float64),
+            "lon": np.asarray(h(m["lonCell"])[:n], np.float64), "area": np.asarray(h(m["areaCell"])[:n], np.float64),
+            "normalVelocity": np.asarray(h(st["normalVelocity"])[:ne], np.float64),
+            "layerThickness": np.asarray(h(st["layerThickness"])[:n], np.float64),
+            "maxLevelCell": np.asarray(h(m["maxLevelCell"])[:n], np.int64),
+            "bottomDepth": np.asarray(h(m["bottomDepth"])[:n], np.float64),
+            "cellsOnEdge": np.asarray(h(m["cellsOnEdge"])[:ne], np.int64) - 1,
+            "dcEdge": np.asarray(h(m["dcEdge"])[:ne], np.float64),
+            "dvEdge": np.asarray(h(m["dvEdge"])[:ne], np.float64)}
+
+
+def kinetic_energy(snap: dict) -> float:
+    """The total kinetic energy per unit density (m^5 s^-2): ``sum_e 0.5 dc dv h_e u^2`` over wet levels."""
+    coe = snap["cellsOnEdge"]
+    n = snap["ssh"].shape[0]
+    ok = np.all((coe >= 0) & (coe < n), axis=1)
+    a, b = np.where(ok, coe[:, 0], 0), np.where(ok, coe[:, 1], 0)
+    he = 0.5 * (snap["layerThickness"][a] + snap["layerThickness"][b])
+    w = (0.5 * snap["dcEdge"] * snap["dvEdge"] * ok)[:, None]
+    return float(np.sum(np.where(wet_edges(snap), w * he * snap["normalVelocity"] ** 2, 0.0)))
+
+
+def ssh_stats(snap: dict) -> dict:
+    a = snap["area"]
+    mean = float(np.sum(a * snap["ssh"]) / np.sum(a))
+    return {"mean": mean, "rms": float(math.sqrt(np.sum(a * (snap["ssh"] - mean) ** 2) / np.sum(a))),
+            "max_abs": float(np.max(np.abs(snap["ssh"])))}
+
+
+def wet_edges(snap: dict) -> np.ndarray:
+    """``(nEdges, nl)``: the levels wet on both of an edge's cells (MPAS keeps a fill value below them)."""
+    coe = snap["cellsOnEdge"]
+    n = snap["ssh"].shape[0]
+    ok = np.all((coe >= 0) & (coe < n), axis=1)
+    a, b = np.where(ok, coe[:, 0], 0), np.where(ok, coe[:, 1], 0)
+    top = np.minimum(snap["maxLevelCell"][a], snap["maxLevelCell"][b])
+    return ok[:, None] & (np.arange(snap["normalVelocity"].shape[1])[None, :] < top[:, None])
+
+
+def max_speed(snap: dict) -> float:
+    """The largest ``|normalVelocity|`` over wet edge levels."""
+    u = np.where(wet_edges(snap), np.abs(snap["normalVelocity"]), 0.0)
+    return float(np.max(u)) if u.size else 0.0
+
+
+def _xyz(lat, lon) -> np.ndarray:
+    lat, lon = np.asarray(lat, np.float64), np.asarray(lon, np.float64)
+    return np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1)
+
+
+def disc_points(centre_deg, radius_km: float, spacing_km: float) -> np.ndarray:
+    """Fixed probe points (radians, ``(n, 2)`` lat, lon) on a local grid of ``spacing_km`` within
+    ``radius_km`` of ``centre_deg``: G-M3 follows the ssh at them across moves."""
+    c = np.radians(np.asarray(centre_deg, np.float64))
+    k = int(radius_km // spacing_km)
+    dy, dx = np.meshgrid(np.arange(-k, k + 1), np.arange(-k, k + 1), indexing="ij")
+    dy, dx = dy.ravel() * spacing_km * 1e3, dx.ravel() * spacing_km * 1e3
+    keep = dx * dx + dy * dy <= (radius_km * 1e3) ** 2
+    lat = c[0] + dy[keep] / RADIUS
+    lon = c[1] + dx[keep] / (RADIUS * np.cos(lat))
+    return np.stack([lat, lon], -1)
+
+
+def probe_ssh(snap: dict, points) -> np.ndarray:
+    """The ssh of the cell holding each point (an MPAS cell is its centre's Voronoi region: the nearest)."""
+    from scipy.spatial import cKDTree
+    tree = cKDTree(_xyz(snap["lat"], snap["lon"]))
+    _, idx = tree.query(_xyz(points[:, 0], points[:, 1]))
+    return snap["ssh"][idx]
+
+
+def region_edges(snap: dict, centre_deg, radius_km: float) -> np.ndarray:
+    """Edges whose two cells' centres both lie within ``radius_km`` of ``centre_deg``."""
+    c = _xyz(*np.radians(np.asarray(centre_deg, np.float64)))
+    d = RADIUS * np.arccos(np.clip(_xyz(snap["lat"], snap["lon"]) @ c, -1.0, 1.0))
+    inside = d <= radius_km * 1e3
+    coe = snap["cellsOnEdge"]
+    n = inside.shape[0]
+    ok = np.all((coe >= 0) & (coe < n), axis=1)
+    return ok & inside[np.where(ok, coe[:, 0], 0)] & inside[np.where(ok, coe[:, 1], 0)]
+
+
+def kinetic_energy_parts(snap: dict, edges=None) -> dict:
+    """``total`` and ``barotropic`` kinetic energy (m^5 s^-2 per unit density, ``dcEdge dvEdge / 2`` per edge)
+    over ``edges`` (a mask; None: all); the barotropic part from the thickness-weighted column mean."""
+    coe = snap["cellsOnEdge"]
+    n = snap["ssh"].shape[0]
+    ok = np.all((coe >= 0) & (coe < n), axis=1)
+    if edges is not None:
+        ok = ok & edges
+    a, b = np.where(ok, coe[:, 0], 0), np.where(ok, coe[:, 1], 0)
+    wet = wet_edges(snap) & ok[:, None]
+    he = np.where(wet, 0.5 * (snap["layerThickness"][a] + snap["layerThickness"][b]), 0.0)
+    u = np.where(wet, snap["normalVelocity"], 0.0)
+    w = 0.5 * snap["dcEdge"] * snap["dvEdge"] * ok
+    big_h = he.sum(1)
+    ubt = np.where(big_h > 0, (he * u).sum(1) / np.where(big_h > 0, big_h, 1.0), 0.0)
+    return {"total": float(np.sum(w[:, None] * he * u * u)), "barotropic": float(np.sum(w * big_h * ubt * ubt))}
+
+
+def resolved(run: MovingOcean, snap: dict) -> dict:
+    """``snap`` with its ``normalVelocity`` replaced by the part the cells' vectors carry (edges from
+    :func:`~woof.hex.mpas_ocean.moving.cell_vectors` and back): what a move can carry.  On hexagons the
+    edges hold a third more freedom than the cells' vectors -- a grid-scale mode no other mesh can
+    represent, which a move projects out; G-M3 judges the feature by its resolved part."""
+    from woof.hex.mpas_ocean import moving as mv
+    state, _ = mv.pool_state(run.pools)
+    cols = mv.pool_columns(run.pools)
+    e = mv.edge_velocity(mv.pool_mesh(run.pools), state.velocity, cols.max_level)
+    return dict(snap, normalVelocity=np.asarray(e[:snap["normalVelocity"].shape[0]], np.float64))
+
+
+def window_residual(times, series, order: int = 2) -> np.ndarray:
+    """``series`` (time first) less its least-squares polynomial of ``order`` in time over the window: what
+    varies faster than the window resolves (G-M3 judges each move on the moved state's own samples, so a
+    probe that falls in another cell after the move makes no step)."""
+    t = np.asarray(times, np.float64)
+    x = np.asarray(series, np.float64)
+    tt = (t - t.mean()) / max(np.ptp(t), 1.0)
+    basis = np.stack([tt ** p for p in range(order + 1)], -1)
+    coef, *_ = np.linalg.lstsq(basis, x.reshape(x.shape[0], -1), rcond=None)
+    return (x.reshape(x.shape[0], -1) - basis @ coef).reshape(x.shape)
+
+
+__all__ = ["RADIUS", "MovingOcean", "disc_points", "family", "grid_cells", "idealised_analysis",
+           "idealised_master", "kinetic_energy", "kinetic_energy_parts", "max_speed", "member_init", "member_meshes",
+           "namelist_config", "probe_ssh", "random_walk", "region_edges", "resolved", "snapshot", "ssh_stats",
+           "uniform_mesh", "wet_edges", "window_residual"]

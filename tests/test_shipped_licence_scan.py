@@ -233,10 +233,15 @@ for _root in ("licenses", "gpuwm-kernels/licenses",
         frozenset({"non-commercial"}), _WHY_AER_WRF)
 _EXPLAINED.update({
     "woof/authorities/earth2-models.v1.json": (
-        frozenset({"cc-nc-nd-id"}),
+        frozenset({"cc-nc-nd-id", "gpl-id"}),
         "Earth-2 model authority: records each model card's licence so "
         "NC/ND weights are refused or kept owner-only, never downloaded "
-        "by a default path"),
+        "by a default path; the AIDA row names the LGPL NCEPLIBS-bufr "
+        "installer of its runtime only to say it is never run"),
+    "woof/authorities/earth2-env.v1.json": (
+        frozenset({"gpl-id"}),
+        "Earth2Studio environment authority: names the LGPL NCEPLIBS-bufr "
+        "installer of the AIDA runtime only to say it is never run"),
     "woof/authorities/hf-earth2-inventory.v1.json": (
         frozenset({"non-commercial"}),
         "inventory of upstream model cards, with the non-commercial ones "

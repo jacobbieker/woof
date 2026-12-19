@@ -149,7 +149,8 @@ def launch_ftuv(fields, *, chem_opt, julday, gmt, curr_secs, aer_ra_feedback=0,
     ws_d = cp.empty(batch * ws_d_per, dtype=cp.float64)
     ws_i = cp.empty(batch * ws_i_per, dtype=cp.int32)
     out = cp.zeros((len(PHOTOLYSIS), nz, ny, nx), dtype=cp.float32)
-    fatal = cp.zeros(batch, dtype=cp.int32)
+    # one word per column (each batch writes its own); one count read after the batches
+    fatal = cp.zeros(ncol, dtype=cp.int32)
     # solar_ssi_opt: the GPUWM_FTUV_ETF tier, one more argument; the default
     # module is WRF's transcription, unchanged.
     kernel = (get_kernel_int_defines("chem_ftuv", "chem_ftuv", ETF_TIER) if extra
@@ -158,15 +159,15 @@ def launch_ftuv(fields, *, chem_opt, julday, gmt, curr_secs, aer_ra_feedback=0,
         n = min(batch, ncol - col0)
         kernel((-(-n // 64),), (64,),
                (shared_d, shared_i, scal_d, scal_i, ws_d, ws_i,
-                np.int64(ws_d_per), np.int64(ws_i_per), inp, out, fatal,
+                np.int64(ws_d_per), np.int64(ws_i_per), inp, out, fatal[col0:],
                 np.int32(col0), np.int32(n), np.int32(nx), np.int32(ny), np.int32(nz),
                 np.int32(nzm), np.int32(chem_opt), np.int32(aer_ra_feedback),
                 np.int32(julday), np.float32(gmt), np.float64(curr_secs)) + extra)
-        bad = fatal[:n].get()
-        if bad.any():
-            line = int(bad[bad != 0][0])
-            what = "workspace overrun in the routine at" if line < 0 else "fatal at"
-            raise RuntimeError(f"Fast-TUV {what} module_ftuv_*.F line {abs(line)}")
+    if int(cp.count_nonzero(fatal)):
+        bad = fatal.get()
+        line = int(bad[bad != 0][0])
+        what = "workspace overrun in the routine at" if line < 0 else "fatal at"
+        raise RuntimeError(f"Fast-TUV {what} module_ftuv_*.F line {abs(line)}")
     return {name: out[k] for k, name in enumerate(PHOTOLYSIS)}
 
 

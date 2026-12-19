@@ -69,13 +69,16 @@ class ArchiveWindow:
             raise ValueError("An archive bound needs its transport and evidence.")
 
 
-def parse_cycle(value: str) -> datetime:
-    """Read an exact UTC hour without silently discarding minutes or offsets."""
+def parse_cycle(value: str, *, minutes: bool = False) -> datetime:
+    """Read an exact UTC hour without silently discarding minutes or offsets.
+
+    ``minutes``: the source makes its product at any minute (an Earth-2 analysis row), so a whole minute
+    is read as given."""
     try:
         result = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
     except ValueError as error:
         raise ValueError("Enter a UTC cycle as YYYY-MM-DDTHH, for example 2026-09-05T06.") from error
-    if "T" not in value or result.minute or result.second or result.microsecond:
+    if "T" not in value or (result.minute and not minutes) or result.second or result.microsecond:
         raise ValueError("Choose an exact UTC hour: YYYY-MM-DDTHH.")
     if result.tzinfo is not None:
         if result.utcoffset() != timedelta(0):

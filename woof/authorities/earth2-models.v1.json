@@ -7360,6 +7360,7 @@
           -45,
           3
         ],
+        "half_width_hours": 3,
         "satellite": true,
         "async_timeout_seconds": 1800,
         "note": "HealDA v2 reads eight six-hourly frames ending at the cycle, every observation within 3 h of each frame (earth2studio HealDAv2.default_sources, 1.0.0): NNJA PrepBUFR conventional and GPS-RO, satellite winds, and the microwave and infrared radiance sensors. The analysis at a cycle exists only 3 h after it, plus the archive's latency"
@@ -7410,6 +7411,350 @@
       "analysis_note": "Observation-only analysis (no background). The packaged profile takes its 13 pressure levels (50-1000 hPa), t2m, u10m, v10m and msl; surface pressure, terrain, land mask, skin and sea temperature, sea ice, soil and snow come from the profile's physical donor at the same cycle, as for every pl13 row. HealDA's own 10 hPa level and its sst, sic, sp, d2m, skt, soil and snow channels are written to the frame but not read (soil and snow are not validated in the HealDA v2 paper)",
       "min_vram_gib": 40.0,
       "vram_note": "HealDA v2 needs about 36 GiB of GPU memory per analysis in bf16 and about 40 GB of host memory (earth2studio HealDAv2 badge gpu:40gb; HealDA README)."
+    },
+    "aida": {
+      "name": "AIDA",
+      "aliases": [
+        "weathermesh-5c-aida",
+        "windborne-aida"
+      ],
+      "earth2studio_class": "AIDA",
+      "earth2studio_extra": "da-aida",
+      "kind": "assimilation",
+      "step_hours": 3,
+      "grid": "0.25-degree global 720x1440 (90 to -89.75 N, 0 to 359.75 E)",
+      "channels": [
+        "z10",
+        "z30",
+        "z50",
+        "z70",
+        "z100",
+        "z150",
+        "z200",
+        "z250",
+        "z300",
+        "z350",
+        "z400",
+        "z450",
+        "z500",
+        "z550",
+        "z600",
+        "z650",
+        "z700",
+        "z750",
+        "z800",
+        "z850",
+        "z900",
+        "z925",
+        "z950",
+        "z975",
+        "z1000",
+        "t10",
+        "t30",
+        "t50",
+        "t70",
+        "t100",
+        "t150",
+        "t200",
+        "t250",
+        "t300",
+        "t350",
+        "t400",
+        "t450",
+        "t500",
+        "t550",
+        "t600",
+        "t650",
+        "t700",
+        "t750",
+        "t800",
+        "t850",
+        "t900",
+        "t925",
+        "t950",
+        "t975",
+        "t1000",
+        "u10",
+        "u30",
+        "u50",
+        "u70",
+        "u100",
+        "u150",
+        "u200",
+        "u250",
+        "u300",
+        "u350",
+        "u400",
+        "u450",
+        "u500",
+        "u550",
+        "u600",
+        "u650",
+        "u700",
+        "u750",
+        "u800",
+        "u850",
+        "u900",
+        "u925",
+        "u950",
+        "u975",
+        "u1000",
+        "v10",
+        "v30",
+        "v50",
+        "v70",
+        "v100",
+        "v150",
+        "v200",
+        "v250",
+        "v300",
+        "v350",
+        "v400",
+        "v450",
+        "v500",
+        "v550",
+        "v600",
+        "v650",
+        "v700",
+        "v750",
+        "v800",
+        "v850",
+        "v900",
+        "v925",
+        "v950",
+        "v975",
+        "v1000",
+        "q10",
+        "q30",
+        "q50",
+        "q70",
+        "q100",
+        "q150",
+        "q200",
+        "q250",
+        "q300",
+        "q350",
+        "q400",
+        "q450",
+        "q500",
+        "q550",
+        "q600",
+        "q650",
+        "q700",
+        "q750",
+        "q800",
+        "q850",
+        "q900",
+        "q925",
+        "q950",
+        "q975",
+        "q1000",
+        "u10m",
+        "v10m",
+        "t2m",
+        "msl",
+        "d2m",
+        "u100m",
+        "v100m",
+        "tcc",
+        "ws10m",
+        "ws100m"
+      ],
+      "channel_lexicon": "earth2studio.models.da.aida (1.0.0) and weathermesh5c.inference (b27c315): z, t, u, v, q on the decoder's 25 levels (10-1000 hPa), then u10m, v10m, t2m, msl, d2m, u100m, v100m, tcc, ws10m, ws100m; AIDA's time statistics (snswrf:mean:1h, tp:sum:3h, t2m:max:3h, t2m:min:3h) are not instantaneous and are not written",
+      "observations": {
+        "archive": "nnja",
+        "adapter": "aida",
+        "slots": [
+          "1bmhs",
+          "1bamua",
+          "atms",
+          "mtiasi",
+          "gpsro",
+          "adpupa",
+          "windborne",
+          "satwnd",
+          "adpsfc"
+        ],
+        "background": {
+          "class": "IFS_ENS",
+          "kwargs": {
+            "source": "google",
+            "member": 1
+          },
+          "cycle_hours": 6,
+          "sst_class": "OISST",
+          "sst_kwargs": {
+            "lag_days": 1,
+            "lookback_days": 7
+          },
+          "note": "earth2studio AIDA.default_sources (1.0.0): the ECMWF open-data IFS ENS perturbed member 1 at its step 0 (Google Cloud mirror, CC BY 4.0) valid 3 h x updates before the analysis, and the prior day's NOAA OISST v2.1. IFS ENS runs at 00, 06, 12 and 18 UTC, so the update count is the one that puts the background on such a cycle: two updates (background at -6 h) for an analysis at 00/06/12/18 UTC, three (-9 h) at 03/09/15/21 UTC"
+        },
+        "update_hours": 3,
+        "half_width_hours": 1.5,
+        "offcycle_steps": 2,
+        "background_choices": {
+          "ifs-ens": {
+            "class": "IFS_ENS_FX",
+            "kwargs": {
+              "source": "google",
+              "member": 1
+            },
+            "lexicon": "IFSLexicon",
+            "cycle_hours": 6,
+            "lead_grid": {
+              "step": 3,
+              "max": 144,
+              "step_beyond": 6,
+              "max_beyond": 360
+            },
+            "note": "The default, and AIDA's training background: the same IFS ENS perturbed member 1 as the on-cycle background, from the latest 00/06/12/18 UTC init whose leads land on or bracket the background's valid time (open data: 3-hourly leads to 144 h, 6-hourly to 360 h). At a whole six-hour cycle it is the model's own IFS_ENS step-0 field"
+          },
+          "gfs": {
+            "class": "GFS_FX",
+            "kwargs": {},
+            "lexicon": "GFSLexicon",
+            "lexicon_additions": {
+              "skt": "TMP::surface",
+              "lsm": "LAND::surface"
+            },
+            "cycle_hours": 6,
+            "lead_grid": {
+              "step": 1,
+              "max": 120,
+              "step_beyond": 3,
+              "max_beyond": 384
+            },
+            "note": "Opt-in. NOAA GFS 0.25 degree forecast fields under the IFS names AIDA reads; skin temperature is GFS's surface TMP and the land-sea mask its LAND flag (0/1, where IFS gives a fraction). OUT OF AIDA'S TRAINING DISTRIBUTION: AIDA was trained to correct an IFS ENS background"
+          },
+          "woof": {
+            "class": "woof Earth-2 forecast frames",
+            "note": "Opt-in, --da-background woof:<folder>: member 0 of a woof Earth-2 forecast on AIDA's 0.25 degree grid that carries every background field under its Earth2Studio name; a missing field or another grid is refused. OUT OF AIDA'S TRAINING DISTRIBUTION"
+          }
+        },
+        "window_hours_by_steps": {
+          "2": [
+            -5,
+            2
+          ],
+          "3": [
+            -8,
+            2
+          ]
+        },
+        "wis2_streams": [
+          "prepbufr",
+          "gpsro",
+          "satwnd",
+          "surface",
+          "amsua"
+        ],
+        "satellite": true,
+        "async_timeout_seconds": 1800,
+        "note": "AIDA updates the background every 3 h with the reports within 1.5 h of each update (the runtime's da_window_size): NNJA level-1b MHS, AMSU-A and ATMS, IASI radiances on its 616 channels, GPS-RO bending angle and refractivity, raw ADPUPA soundings, satellite winds and raw ADPSFC/SFCSHP surface reports. The WindBorne sounding slot needs a WindBorne API key and stays empty. window_hours_by_steps is the WIS2 read window, a superset of the model's own"
+      },
+      "weights": {
+        "host": "huggingface",
+        "repository": "windborne/weathermesh-5c",
+        "revision": "260377d3534a098a5a3369adab309f897a351bc3",
+        "revision_kind": "git_commit",
+        "uri": "hf://windborne/weathermesh-5c@260377d3534a098a5a3369adab309f897a351bc3",
+        "metadata_url": "https://huggingface.co/api/models/windborne/weathermesh-5c/revision/260377d3534a098a5a3369adab309f897a351bc3",
+        "files": [
+          {
+            "path": "manifest.json",
+            "size": 2145,
+            "sha256": "4aba05ed67fc0df9e17a7003743deb1ea8e101c7409abea0ced8c9315020389f"
+          },
+          {
+            "path": "weights/weather-mesh-5c-aida.pt",
+            "size": 2841543169,
+            "sha256": "20d6a06cf75f6fa42c8796bc39fa7e426ea08be390a895b6236a6f03aabe73d2"
+          },
+          {
+            "path": "assets/global/land_mask.npy",
+            "size": 8306048,
+            "sha256": "6542ae38406341a69ff7bccf86ae82503829ed0339b43fb0f67d07aa03ce1985"
+          },
+          {
+            "path": "assets/global/soil_type.npy",
+            "size": 8306048,
+            "sha256": "3aa3dc0aee7a3a53ff305f91aad0f8e43abdcf552da0568954b6889b5f344bc9"
+          },
+          {
+            "path": "assets/global/topography.npy",
+            "size": 4153088,
+            "sha256": "9732d89e52d654c748072f28f13cea8911f83f74509cc0530be22ccf83caea0f"
+          },
+          {
+            "path": "assets/global/meshes/hgrid_nu32_D6_KL21_KD5_B16.npz",
+            "size": 22426598,
+            "sha256": "5b9b3dc3a1df1aa1895762460d5a249fefb3a8f2bc0de8602921b21630edb6d9"
+          },
+          {
+            "path": "assets/global/meshes/hgrid_da_442adbe5eb4a688c.npz",
+            "size": 344310758,
+            "sha256": "68d7dda53e5e33ab53f83b31ee20ad7e0806557e5d9ddd63c7855ac51ead3fbb"
+          },
+          {
+            "path": "assets/global/meshes/hgrid_da_791b788601d0fc08.npz",
+            "size": 31212518,
+            "sha256": "cd55353512c1a6d9c722b5bc560a368464a020767872835bcf6f500593e4962c"
+          },
+          {
+            "path": "assets/global/meshes/healpix_8.npz",
+            "size": 44040962,
+            "sha256": "742de166bf49ad88644324aff7bd1f74075070e7e03fe72dc819bdf6e3583649"
+          },
+          {
+            "path": "assets/global/meshes/healpix_g2m_7.npz",
+            "size": 31457806,
+            "sha256": "5626408baca3dbce4dd3c98a72ef42fc6b71c46365f4e04bc660be95f0506fff"
+          },
+          {
+            "path": "assets/global/meshes/healpix_m2g_7_c40.npz",
+            "size": 200018586,
+            "sha256": "62ed4aa06455e48c907a1ec8ee63d8e298bb9ef7076b883853281f7924f732d9"
+          },
+          {
+            "path": "LICENSE.md",
+            "size": 620,
+            "sha256": "600d155e3e30d787349418ea7410af1ee9750d04e6f4916fb8872d2e6bdac318"
+          },
+          {
+            "path": "NOTICE.md",
+            "size": 417,
+            "sha256": "6a48a30214e7f2d6976db33475b9a9d5f5c39b23b5bddaa8e78be6f16f2ede8a"
+          },
+          {
+            "path": "README.md",
+            "size": 3439,
+            "sha256": "a7ce6be0705bcd117376319d8085863a34345ffb67412943ba7d455a2125d529"
+          },
+          {
+            "path": "PROVENANCE.md",
+            "size": 5047,
+            "sha256": "9ef5202cd5fbd72fe009163a19d8624caedc05d6f8e59c52b34dd77e78a10f80"
+          }
+        ],
+        "gated": false,
+        "account_needed": false,
+        "licence": "CC BY 4.0",
+        "owner": "WindBorne Systems, Inc."
+      },
+      "licence_class": "permissive",
+      "licence_note": "Weights CC BY 4.0 by WindBorne Systems, Inc. (LICENSE.md and the model card at revision 260377d3; credit WindBorne Systems, Inc. and link https://huggingface.co/windborne/weathermesh-5c). The same revision also carries a NOTICE.md headed 'Private preview notice' that grants no licence; the two contradict each other. The user chose to follow LICENSE.md and the model card (2026-12-18). Runtime weathermesh-5c (WindBorne) Apache-2.0; Earth2Studio's AIDA wrapper Apache-2.0. The runtime's optional NCEPLIBS-bufr installer (LGPL-3.0) is never installed or called",
+      "profile": "earth2-pl13-q-netcdf-v1",
+      "initial_condition_source": "nnja",
+      "runtime_distributions": [
+        "weathermesh-5c",
+        "cudf-cu13"
+      ],
+      "stochastic": false,
+      "cuda_only": "AIDA runs only on CUDA: weathermesh-5c's tri_conatten neighbourhood attention is a Triton kernel with no torch form, and its fp16 autocast is enabled only on CUDA; there is no Metal (torch MPS) path. Run it on a CUDA host and copy the analysis",
+      "contract_source": "earth2studio/models/da/aida.py (1.0.0); weathermesh-5c b27c315175982f5bb057c644d4bc0e1a16e0f790",
+      "analysis_note": "Background-updating analysis: an IFS ENS member plus OISST, advanced and corrected by observations in 3 h updates. The packaged profile takes its 13 pressure levels (50-1000 hPa), t2m, u10m, v10m and msl; the other fields come from the profile's physical donor at the same cycle, as for every pl13 row",
+      "min_vram_gib": 16.0,
+      "vram_note": "Measured on an RTX A6000 (2026-11-05T00, NNJA, 6.3 M observations): peak 11.5 GiB allocated, 13.4 GiB reserved. The runtime itself checks for 16 GiB free before loading; earth2studio's AIDA badge says gpu:40gb, and a larger observation volume raises the need."
     }
   },
   "consumers": {

@@ -306,6 +306,8 @@ class NativePhysicsSession:
             result["shcu_deng_service"] = self.shcu_deng_service.restart_state()
         if getattr(self, 'wrfsolar_eps', None) is not None:
             result["wrfsolar_eps"] = self.wrfsolar_eps.restart_state()
+        if getattr(self, 'spp', None) is not None:
+            result["spp"] = self.spp.restart_state()
         return result
 
     def restore(self, fields: Mapping[str, Any]) -> None:
@@ -314,6 +316,9 @@ class NativePhysicsSession:
         multi = fields.pop('wrfsolar_eps', None)
         if (multi is None) != (getattr(self, 'wrfsolar_eps', None) is None):
             raise ValueError('WRF-Solar EPS restart state/configuration differs')
+        spp = fields.pop('spp', None)
+        if (spp is None) != (getattr(self, 'spp', None) is None):
+            raise ValueError('SPP (&spp) restart state/configuration differs')
         deng = fields.pop('shcu_deng_service', None)
         if (deng is None) != (getattr(self, 'shcu_deng_service', None) is None):
             raise ValueError('Deng shallow cumulus service restart state/backend differs')
@@ -347,3 +352,5 @@ class NativePhysicsSession:
             self.shcu_deng_service.restore_restart_state(deng)
         if multi is not None:
             self.wrfsolar_eps.restore_restart_state(multi)
+        if spp is not None:
+            self.spp.restore_restart_state(spp)

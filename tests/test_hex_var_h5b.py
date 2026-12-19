@@ -79,6 +79,9 @@ class FakeRunner:
         return 0
 
 
+STDDEV = {"air_temperature": 1.0, "water_vapor_mixing_ratio_wrt_moist_air": 0.001, "eastward_wind": 2.5, "northward_wind": 2.5, "air_pressure_at_surface": 100.0}
+
+
 @pytest.fixture
 def case(tmp_path):
     d = tmp_path / "case"
@@ -88,7 +91,7 @@ def case(tmp_path):
     (d / "var.yaml").write_text(yaml.safe_dump({
         "window": {"begin": "2000-01-01T00:00:00Z", "end": "2000-01-01T01:00:00Z"},
         "geometry": "init.nc", "background": "nowhere.nc",
-        "covariance": {"kind": "rda", "init": "init.nc", "stddev": {"air_temperature": 1.0}},
+        "covariance": {"kind": "rda", "init": "init.nc", "stddev": STDDEV},
         "observations": [{"name": "Radiosonde", "file": "obs_%Y%m%d%H.nc4",
                           "simulated variables": ["airTemperature"], "obs operator": {"name": "VertInterp"}}]}))
     return d
@@ -170,7 +173,7 @@ def test_cycle_config_makes_paths_absolute_and_dates_the_observations(case, tmp_
     cfg = yaml.safe_load(out.read_text())
     assert cfg["geometry"] == str(case / "init.nc")
     assert cfg["covariance"]["init"] == str(case / "init.nc")
-    assert cfg["covariance"]["stddev"] == {"air_temperature": 1.0}
+    assert cfg["covariance"]["stddev"] == STDDEV
     assert cfg["observations"][0]["file"] == str(case / "obs_2022092406.nc4")
     assert cfg["window"] == {"begin": "2022-09-24T05:00:00Z", "end": "2022-09-24T07:00:00Z"}
     assert cfg["background"] == str(tmp_path / "bg.nc")

@@ -4655,6 +4655,12 @@ def _printed_path(path) -> str:
     return shlex.quote(_posix(path))
 
 
+def _fetch_cycle_text(cycle) -> str:
+    """The [fetch] cycle: ``YYYY-MM-DDTHH``, or ``YYYY-MM-DDTHH:MM`` for an off-hour analysis cycle."""
+    from woof.fetch import cycle_text
+    return cycle_text(cycle)
+
+
 def _relative_or_absolute(path: Path, base: Path) -> str:
     try:
         return _posix(os.path.relpath(path, base))
@@ -8674,7 +8680,7 @@ def _domain_main(args, *, sizing_budget: SizingBudget | None = None,
         # CYCLE, never the start time: they differ by the forecast lead,
         # and a fetch aimed at start_time would ask for the wrong cycle
         # entirely.
-        "source": args.source, "cycle": cycle.strftime("%Y-%m-%dT%H"),
+        "source": args.source, "cycle": _fetch_cycle_text(cycle),
         "hours": (args.hours if cadence is None else
                   max(cadence, math.ceil(args.hours / cadence) * cadence)),
         "area": area_hint,

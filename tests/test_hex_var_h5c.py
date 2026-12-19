@@ -121,14 +121,35 @@ def test_a_seed_and_a_time_fix_every_draw(case, geom, tmp_path):
     assert one["files"]["sonde"]["drawn"] == 40 * len(osse.SONDE_LEVELS)
 
 
+def test_the_files_are_in_iodas_own_types(case, geom, tmp_path):
+    """IODA's reader (MPAS-JEDI's) refuses float64 variables: values float32, integers int32, a Location
+    coordinate, an int64 dateTime, string station identifiers and the ObsGroup layout attributes."""
+    from netCDF4 import Dataset
+
+    summary = osse.synthetic_obs(geom, osse.read_state(case["nature"]), tmp_path, valid=WHEN, counts=COUNTS, seed=3)
+    for kind, row in summary["files"].items():
+        with Dataset(row["path"]) as ds:
+            assert ds.getncattr("_ioda_layout") == "ObsGroup" and int(ds.getncattr("_ioda_layout_version")) == 0
+            assert ds["Location"].dtype == np.int32 and len(ds["Location"]) == row["locations"]
+            meta = ds["MetaData"]
+            assert meta["dateTime"].dtype == np.int64 and meta["latitude"].dtype == np.float32
+            if kind == "sonde":
+                assert meta["stationIdentification"].dtype == str
+            for group in ("ObsValue", "ObsError"):
+                assert {v.dtype for v in ds[group].variables.values()} == {np.dtype(np.float32)}
+
+
 def test_observations_are_the_nature_state_plus_their_error(case, geom, tmp_path):
     nature = osse.read_state(case["nature"])
     window = dict(begin="2018-04-14T21:00:00Z", end="2018-04-15T03:00:00Z")
     tiny = {v: 1e-9 for v in osse.ERRORS}
     exact = osse.synthetic_obs(geom, nature, tmp_path / "t", valid=WHEN, counts=COUNTS, seed=1, errors=tiny)
+    # the files hold float32 (IODA's types): an exact observation is the nature state rounded to float32
+    bound = {"airTemperature": 400.0, "windEastward": 150.0, "windNorthward": 150.0, "specificHumidity": 0.05,
+             "stationPressure": 1.1e5}
     for kind, rows in osse.departures(geom, nature, _files(exact), **window).items():
         for v, r in rows.items():
-            assert r["n"] > 0 and r["rms"] < 1e-6, (kind, v, r)
+            assert r["n"] > 0 and r["rms"] < bound[v] * 2.0 ** -24 + 1e-8, (kind, v, r)
     noisy = osse.synthetic_obs(geom, nature, tmp_path / "n", valid=WHEN, counts=COUNTS, seed=1)
     for kind, rows in osse.departures(geom, nature, _files(noisy), **window).items():
         for v, r in rows.items():

@@ -12,9 +12,12 @@ THE BREAKAGES THESE PREVENT
 5. New wet levels (a deeper target) left empty, or a move whose bathymetry change is beyond the
    threshold taken silently.
 6. A barotropic correction that does not reach its target divergence.
+7. Reference depths (M1c) that are not additive: any tiling's area x depth must sum to the reference's
+   volume, so two members rest at the same volume (without partial-bottom-cell clamping).
 """
 from __future__ import annotations
 
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -376,3 +379,196 @@ def test_divergence_correction_reaches_a_nonzero_target():
     after = mv.transport_divergence(a, fixed, h, mlc, area, one_based=False)
     np.testing.assert_allclose(after, target, atol=1e-9 * np.max(np.abs(target)))
     assert rep["components"] == 1
+
+
+# ---------------------------------------------------------------- M1b: per-cell fixer, active-region correction
+
+
+@requires_gpu
+@pytest.mark.parametrize("seed", [1, 2, 3, 4, 5, 6])
+def test_the_fixer_keeps_each_cell_within_its_own_donors(seed):
+    """THE BREAKAGE: the M1a fixer pulled a cell toward the band's donor extreme, so a cell could leave the
+    range of the water it was made of (a cold cell next to a warm one warmed past every donor it has)."""
+    rng, m, source, target = _random_move(seed)
+    state = _state(rng, source)
+    om = mv.ocean_map(m, source.area)
+    out, rec = mv.remap_state(source, state, target, om, ssh_band_threshold_m=None)
+    for key in ("volume_m3", "temperature_content", "salinity_content", "passive_content"):
+        assert abs(rec["relative_change"][key]) <= 1e-14, (key, rec["relative_change"][key])
+    kinds = rec["content_fixer_bound"]
+    assert set(kinds.values()) <= {"cell", "band", "none"}
+    for q, name in enumerate(NAMES):
+        if kinds[name] != "cell":
+            continue
+        for t in range(target.n):
+            donors = om.indices[om.indptr[t]:om.indptr[t + 1]]
+            for k in range(int(target.max_level[t])):
+                wet = donors[source.max_level[donors] > k]
+                if wet.size == 0:
+                    continue
+                v = state.tracers[wet, k, q]
+                got = out.tracers[t, k, q]
+                assert v.min() - 1e-12 * abs(v.min()) <= got <= v.max() + 1e-12 * abs(v.max()), (name, t, k)
+    assert any(v == "cell" for v in kinds.values())
+
+
+def test_divergence_correction_leaves_inactive_edges_alone():
+    a = _graded(level=3, zoom=2.0)
+    n = len(a["latCell"])
+    rng = np.random.default_rng(12)
+    mlc = np.full(n, 2)
+    h = np.full((n, 2), 80.0)
+    area = np.asarray(a["areaCell"], np.float64)
+    un = rng.normal(scale=0.1, size=(len(a["dvEdge"]), 2))
+    lat = np.asarray(a["latCell"])
+    active = lat > np.radians(30.0)
+    target = mv.transport_divergence(a, un, h, mlc, area, one_based=False)
+    target[active] = 0.0
+    fixed, rep = mv.divergence_correction(a, un, h, mlc, area, target, one_based=False, active=active)
+    coe = np.asarray(a["cellsOnEdge"])
+    inactive_edges = ~active[coe[:, 0]] & ~active[coe[:, 1]]
+    np.testing.assert_array_equal(fixed[inactive_edges], un[inactive_edges])
+    after = mv.transport_divergence(a, fixed, h, mlc, area, one_based=False)
+    assert np.max(np.abs(after[active])) < 1e-10 * np.max(np.abs(target))
+    assert rep["grounded_components"] == rep["components"] >= 1
+
+
+def test_divergence_correction_holds_fixed_edges_between_active_cells():
+    """Copied edges at the band's edge join two active cells; held ``fixed`` they keep their velocity bit
+    for bit and the other edges still reach the target divergence."""
+    a = _graded(level=3, zoom=2.0)
+    n = len(a["latCell"])
+    rng = np.random.default_rng(13)
+    mlc = np.full(n, 2)
+    h = np.full((n, 2), 80.0)
+    area = np.asarray(a["areaCell"], np.float64)
+    un = rng.normal(scale=0.1, size=(len(a["dvEdge"]), 2))
+    active = np.asarray(a["latCell"]) > np.radians(30.0)
+    coe = np.asarray(a["cellsOnEdge"])
+    both = active[coe[:, 0]] & active[coe[:, 1]]
+    held = both & (rng.uniform(size=both.size) < 0.2)
+    assert held.any()
+    target = mv.transport_divergence(a, un, h, mlc, area, one_based=False)
+    target[active] = 0.0
+    out, _ = mv.divergence_correction(a, un, h, mlc, area, target, one_based=False, active=active, fixed=held)
+    np.testing.assert_array_equal(out[held], un[held])
+    after = mv.transport_divergence(a, out, h, mlc, area, one_based=False)
+    assert np.max(np.abs(after[active])) < 1e-10 * np.max(np.abs(target))
+
+
+# ---------------------------------------------------------------- ssh reconciliation over the ocean (M1b)
+
+
+def _partial_copy_move(seed, n_copy=15, ns_band=10, nt_band=8):
+    """Cells 0..n_copy-1 copied one to one (the same columns); the rest a band of random overlaps."""
+    from scipy.sparse import block_diag
+    rng = np.random.default_rng(seed)
+    copy_area = rng.uniform(1e8, 1e10, n_copy)
+    band = _overlap(rng, ns_band, nt_band)
+    m = block_diag([csr_matrix(np.diag(copy_area)), band]).tocsr()
+    src_area = np.asarray(m.sum(axis=0)).ravel()
+    tgt_area = np.asarray(m.sum(axis=1)).ravel()
+    source = _columns(rng, src_area)
+    t_band = _columns(rng, tgt_area[n_copy:])
+    target = mv.Columns(area=tgt_area, bottom_depth=np.concatenate([source.bottom_depth[:n_copy], t_band.bottom_depth]),
+                        max_level=np.concatenate([source.max_level[:n_copy], t_band.max_level]).astype(np.int32),
+                        resting=np.concatenate([source.resting[:n_copy], t_band.resting]))
+    return rng, m, source, target
+
+
+@requires_gpu
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_ocean_reconciliation_spreads_the_band_surplus_over_the_whole_ocean(seed):
+    rng, m, source, target = _partial_copy_move(seed)
+    state = _state(rng, source)
+    om = mv.ocean_map(m, source.area)
+    out, rec = mv.remap_state(source, state, target, om, ssh_band_threshold_m=None, reconcile="ocean")
+    for key in ("volume_m3", "temperature_content", "salinity_content", "passive_content", "heat_J"):
+        assert abs(rec["relative_change"][key]) <= 1e-14, (key, rec["relative_change"][key])
+    assert rec["copied_cells"] == 15
+    shift = rec["ssh_global_shift_m"]
+    assert rec["ssh_applied_offset_m"] == shift and shift != 0.0
+    a_band = math.fsum(target.area[15:])
+    np.testing.assert_allclose(shift * math.fsum(target.area), rec["ssh_band_offset_m"] * a_band, rtol=1e-12)
+    # the copies: ssh up by the one shift, layers stretched by it, tracers and velocity word for word
+    np.testing.assert_allclose(out.ssh[:15], state.ssh[:15] + shift, rtol=0, atol=1e-14)
+    big_h = target.resting[:15].sum(1)
+    np.testing.assert_allclose(out.layer_thickness[:15],
+                               state.layer_thickness[:15] + target.resting[:15] * (shift / big_h)[:, None],
+                               rtol=1e-15)
+    np.testing.assert_array_equal(out.tracers[:15], state.tracers[:15])
+    np.testing.assert_array_equal(out.velocity[:15], state.velocity[:15])
+    # the band: its donors' ssh plus the same shift, so no step at its edge
+    w = csr_matrix((om.weights, om.indices, om.indptr), shape=(om.n_target, om.n_source))
+    s_ref = (w @ state.ssh) / np.asarray(w.sum(axis=1)).ravel()
+    np.testing.assert_allclose(out.ssh[15:] - s_ref[15:], shift, atol=1e-12)
+
+
+def test_ssh_drift_check_totals_the_shifts_and_warns_beyond_its_bound():
+    receipts = [{"ssh_global_shift_m": v} for v in (0.004, -0.001, 0.003)]
+    assert mv.ssh_drift_check(receipts) == pytest.approx(0.006, abs=1e-15)
+    receipts.append({"ssh_global_shift_m": 0.02})
+    with pytest.warns(RuntimeWarning, match="global mean ssh"):
+        total = mv.ssh_drift_check(receipts)
+    assert total == pytest.approx(0.026, abs=1e-15)
+    assert mv.ssh_drift_check(receipts, warn_m=None) == pytest.approx(0.026, abs=1e-15)
+
+
+# ---------------------------------------------------------------- reference depths (M1c)
+
+
+def _reference(level=4, seed=3):
+    arrays = _graded(level=level, zoom=1.0)
+    cells = _cells(arrays)
+    rng = np.random.default_rng(seed)
+    return mv.ReferenceDepths(cells=cells, depth=rng.uniform(1000.0, 4500.0, cells.area.size))
+
+
+def test_overlap_depths_hold_the_references_volume_on_any_tiling():
+    """Every member cell's area x depth adds up to the reference's volume, whatever the tiling: two
+    rotations of a graded mesh hold the same volume to rounding (the M1c additivity)."""
+    ref = _reference()
+    total = math.fsum(ref.cells.area * ref.depth)
+    rng = np.random.default_rng(5)
+    for rot in (np.eye(3), _rotation(rng, 20.0), _rotation(rng, 40.0)):
+        cells = _cells(_rotated(_graded(), rot))
+        d = mv.overlap_depths(ref, cells)
+        assert np.all(np.isfinite(d))
+        assert d.min() >= ref.depth.min() and d.max() <= ref.depth.max()
+        assert abs(math.fsum(cells.area * d) / total - 1.0) < 1e-12
+
+
+def test_overlap_depths_skip_land_tiles():
+    ref = _reference()
+    depth = ref.depth.copy()
+    depth[::3] = np.nan
+    land = mv.ReferenceDepths(cells=ref.cells, depth=depth)
+    d = mv.overlap_depths(land, _cells(_graded()))
+    # a cell inside one land tile has no wet depth (NaN); the rest are wet means within the tiles' range
+    wet = np.isfinite(d)
+    assert 0.5 < wet.mean() < 1.0
+    assert d[wet].min() >= np.nanmin(depth) and d[wet].max() <= np.nanmax(depth)
+    dry = mv.overlap_depths(mv.ReferenceDepths(cells=ref.cells, depth=np.full(depth.shape, np.nan)),
+                            _cells(_graded()))
+    assert np.all(np.isnan(dry))
+    with pytest.raises(mv.MoveRefusal, match="cell polygons"):
+        mv.member_columns(mv.GeometryMaster(bathymetry=None, reference=land), None)
+
+
+@requires_gpu
+def test_reference_depths_make_two_members_rest_at_the_same_volume():
+    """Without partial-bottom-cell clamping (``min_pbc_fraction`` 0) and within the vertical grid, the
+    members' resting volume is the reference's, so a move has no band offset to reconcile."""
+    from woof.hex.mpas_ocean import global_init_v842 as gi
+    ref = _reference()
+    opts = gi.InitOptions(vertical_grid="uniform", n_levels=10, max_depth=5000.0, smooth_topography=False,
+                          min_pbc_fraction=0.0)
+    master = mv.GeometryMaster(bathymetry=None, options=opts, reference=ref)
+    vols = []
+    for rot in (np.eye(3), _rotation(np.random.default_rng(8), 25.0)):
+        arrays = _rotated(_graded(), rot)
+        geom = gi.CellGeometry.from_arrays({**arrays, "areaCell": np.asarray(arrays["areaCell"]) * RADIUS ** 2},
+                                           one_based=False)
+        cols = mv.member_columns(master, geom, cells=_cells(arrays))
+        vols.append(math.fsum(cols.area * cols.resting.sum(axis=1)))
+    assert abs(vols[1] / vols[0] - 1.0) < 1e-12, vols

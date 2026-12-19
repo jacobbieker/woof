@@ -405,7 +405,10 @@ class HexMicmChemistry:
         out, status, _steps = solve(self.mech, conc, temperature=T, pressure=P, air_density=P / (GAS_R * T),
                                     params=params, time_step=chem_dt, rtol=self.settings["rtol"],
                                     atol=self.settings["atol"])
-        bad = int(cp.count_nonzero(status != 2))
+        # one word, read now or (a deferring health ledger active) at its drain
+        from woof.core.health_ledger import read_status
+        word = cp.count_nonzero(status != 2).astype(cp.int32).reshape(1)
+        bad = read_status(word, site="chem-micm", describe=_micm_not_converged)
         if bad:
             raise FloatingPointError(f"MICM did not converge at {bad} hex grid points "
                                      f"(states {sorted(set(cp.asnumpy(status).tolist()))})")
@@ -553,3 +556,7 @@ def seed(runtime, scalars):
                          "initial_mass_mixing_ratio")
     for i, r in enumerate(runtime.rows):
         rows[i] = np.float32(runtime.settings["initial"].get(r.species, 0.0))
+
+
+def _micm_not_converged(flags):
+    raise FloatingPointError("MICM did not converge at one or more hex grid points")

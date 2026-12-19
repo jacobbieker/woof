@@ -31,6 +31,7 @@ from ..mpasdiag import lightning_diag_v842 as _lightning
 from ..mpasdiag import hailcast_diag_v842 as _hailcast
 from ..mpasdiag import reduction_diag_v842 as _reduce
 from . import wrfsolar_eps_v842 as _eps
+from . import spp_v842 as _spp
 from . import clm_lake_v842 as _clm_lake
 
 SCHEMA = "mpas-port.physics-driver-v842/v1"
@@ -414,6 +415,9 @@ class DriverConfig:
     #: WOOF's &wrfsolar_eps group (wrfsolar_eps_v842): WRF-Solar EPS's multi_perturb hooks at the
     #: FARMS, Deng, Thompson and cloudiness seats, or None.  Not a Registry option.
     wrfsolar_eps: Any = None
+    #: WOOF's &spp group (spp_v842): WRF's spp_pbl pattern for the MYNN PBL and surface layer, or None.
+    #: Not a Registry option.
+    spp: Any = None
     # Engine extension; never insert these keys into the native Registry.
     tc_surface: Mapping[str, str] = field(default_factory=dict)
     #: --ocean-mode pwp on this route (woof.hex.mpasphys.ocean_pwp_v842): the PWP column table the OML slot runs.
@@ -608,6 +612,8 @@ class DriverConfig:
             o = self.wrfsolar_eps
             result["wrfsolar_eps"] = dict(switches=list(o.switches), degree=o.degree,
                                           **{k: v for k, v in sorted(o.values.items())})
+        if self.spp is not None:
+            result["spp"] = dict(schemes=list(self.spp.schemes))
         return result
 
 
@@ -829,6 +835,7 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
             options[key] = float(options[key])
     groups = parse_fortran_namelist(text)
     _eps.refuse_madwrf(groups)          # MAD-WRF, by name, before the generic Registry refusal
+    _spp.refuse_wrf_keys(groups)        # WRF's spp_* switches, by name, with this route's spelling
     supplied = groups.get("physics", {})
     for name, value in supplied.items():
         key = name.casefold()
@@ -928,6 +935,7 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
     hailcast = _hailcast.resolve(groups)
     reductions = _reduce.resolve(groups)
     multi_perturb = _eps.resolve(groups)
+    spp = _spp.resolve(groups)
 
     def record(config: DriverConfig) -> DriverConfig:
         _check_convective_cloud(config)
@@ -961,6 +969,9 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         if multi_perturb is not None:
             config = _replace(config, wrfsolar_eps=multi_perturb)
             _eps.check(config)
+        if spp is not None:
+            config = _replace(config, spp=spp)
+            _spp.check(config)
         if library:
             return config
         return _replace(config, cpu_slots=cpu_slot_record(config, "mpasphys_v842", cpu_reasons, explicit))

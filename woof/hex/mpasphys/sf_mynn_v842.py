@@ -1572,11 +1572,16 @@ def launch_slot(call):
     # Native parameters at sfclayer.F:30-32; the driver passes no stochastic
     # pattern to this wrapper, so sf_mynn_pre.F:142-156 leaves it inactive.
     from ..wave_surface import feedback
+    # WOOF-only SPP (spp_v842, &spp config_spp_pbl): WRF's surface driver hands MYNN-SL spp_pbl and
+    # pattern_spp_pbl's lowest level (module_sf_mynn.F:223-388); native MPAS passes neither.
+    spp = getattr(getattr(pools, 'session', None), 'spp', None)
+    pattern = None if spp is None else spp.cells(call.time_seconds, surface['xland'].size)
     result = driver(mesh, diagnostics, surface, profiles, constants,
                   itimestep=call.itimestep, config_do_restart=restart,
                   len_disp=len_disp, xice_threshold=threshold,
                   config_frac_seaice=fraction, isfflx=1, isftcflx=0,
-                  iz0tlnd=0, spp_pbl=0, sea_state=pools['prepared'],
+                  iz0tlnd=0, spp_pbl=0 if spp is None else 1, pattern_spp=pattern,
+                  sea_state=pools['prepared'],
                   corrections=getattr(call, 'corrections', frozenset()), ocean_z0=feedback(pools))
     _discard_native_profile_inputs(pools)
     return result
