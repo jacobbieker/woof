@@ -1528,6 +1528,12 @@ no wheel). Without it, `NicasB` refuses and hex 3D-Var uses `RdaB`.
   about 1e-7, so DRPCG with `RdaB` stops reducing the residual near there: give it
   a gradient norm reduction of 1e-6 or more, not the parity lane's 1e-10. B^-1 is SABER's: GMRESR from zero,
   10 iterations, tolerance 1e-3. It gives only the printed nonlinear Jb.
+- `woof hex var` refuses a `kind: rda` covariance (also the `static` part of
+  `rda hybrid`) unless `stddev` gives every analysed variable a standard deviation,
+  as a mapping or a control-stream file (user decision, 2026-12-19). `RdaB` would
+  otherwise take 1.0 for each missing variable, which is 1 kg/kg for humidity and
+  1 Pa for surface pressure. The first 60 km H5c cycle ran that way by mistake.
+  The Python `RdaB` keeps its 1.0 default. Test: `tests/test_hex_var_rdab_stddev.py`.
 - `RdaB` options (H4a; `normalise` is the default since 2026-12-17, `synoptic` is
   opt-in). As RDA builds it, S S
   is not a correlation. Its diagonal is about 0.008 at RDA's storm-scale scales,
