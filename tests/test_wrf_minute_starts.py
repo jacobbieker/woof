@@ -9,6 +9,7 @@ start + k * interval_seconds.  A whole-hour start is untouched.
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+import json
 
 import numpy as np
 import pytest
@@ -82,6 +83,43 @@ def _series(hours=range(0, 6), **kwargs):
     return tuple(_snapshot(hour, **kwargs) for hour in hours)
 
 
+def _series_at(first, count, step_hours=1):
+    """Snapshots at ``first + k * step`` whose T is the hours since _T0."""
+    out = []
+    for k in range(count):
+        valid = first + timedelta(hours=k * step_hours)
+        hours = (valid - _T0) / timedelta(hours=1)
+        base = _snapshot(0)
+        fields = dict(base.fields)
+        fields["T"] = 280.0 + np.arange(8, dtype=np.float64).reshape(2, 2, 2) + 10.0 * hours
+        out.append(Era5Snapshot(valid_time=valid, levels_hpa=base.levels_hpa,
+                                latitude=base.latitude, longitude=base.longitude,
+                                fields=fields))
+    return tuple(out)
+
+
+class _Packing:
+    """A tuple-backed sequence with the lazy sequence's pack_uncached."""
+
+    def __init__(self, snapshots):
+        self._snapshots = tuple(snapshots)
+        self.packed = []
+
+    def __len__(self):
+        return len(self._snapshots)
+
+    def __getitem__(self, index):
+        return self._snapshots[index]
+
+    @property
+    def valid_times(self):
+        return tuple(s.valid_time for s in self._snapshots)
+
+    def pack_uncached(self, index):
+        self.packed.append(index)
+        return self._snapshots[index]
+
+
 def test_retimed_series_times_weights_and_blended_values():
     source = _series()                     # 06, 07, ..., 11
     retimed = mapped_direct._retimed_to_start(
@@ -105,9 +143,14 @@ def test_retimed_series_times_weights_and_blended_values():
         assert np.array_equal(snapshot.fields["LANDSEA"], source[0].fields["LANDSEA"])
         assert np.array_equal(snapshot.fields["SOURCE_OROGRAPHY"],
                               source[0].fields["SOURCE_OROGRAPHY"])
-        uncached = retimed.pack_uncached(k)
-        assert all(np.array_equal(uncached.fields[name], snapshot.fields[name])
+        uncached = _Packing(source)
+        packed = mapped_direct._retimed_to_start(
+            uncached, _START, 2 * _HOUR, separate_initial=True).pack_uncached(k)
+        assert all(np.array_equal(packed.fields[name], snapshot.fields[name])
                    for name in snapshot.fields)
+    # A wrapped sequence without pack_uncached gives none: concurrent builds
+    # then take the locked indexed read.
+    assert retimed.pack_uncached is None
     # The run window then keeps every retimed time and the checks after it pass.
     windowed = mapped_direct._within_run_window(retimed, _START, 2 * _HOUR)
     assert windowed is retimed
@@ -181,9 +224,16 @@ def test_uneven_source_spacing_is_refused():
         mapped_direct._retimed_to_start(source, _START, 3 * _HOUR, separate_initial=True)
 
 
-def test_the_preparation_refuses_a_minute_start_as_posted_before_decoding(
+def test_a_minute_source_started_on_its_own_clock_as_posted_is_not_refused(
         monkeypatch, tmp_path):
+    """A source whose own times include the minute start (an Earth-2 forecast
+    from a 07:40 analysis) is not retimed, so its as-posted route stays open:
+    the preparation reaches the posted source instead of refusing the minute."""
     from tests.test_mapped_direct import _install_prepare_fakes
+
+    source = _series_at(_START, 3)
+    assert mapped_direct._retimed_to_start(
+        source, _START, _HOUR, separate_initial=False, as_posted=True) is source
 
     args, _calls, expected = _install_prepare_fakes(
         monkeypatch, tmp_path, domain_count=1, backend="cpu")
@@ -192,11 +242,14 @@ def test_the_preparation_refuses_a_minute_start_as_posted_before_decoding(
     # As posted, the manifest is written at the seal (no digest beforehand).
     args["input_manifest_sha256"] = None
 
-    def no_decode(*_args, **_kwargs):  # pragma: no cover - the refusal is first
-        raise AssertionError("decoded before refusing the as-posted minute start")
+    class Reached(Exception):
+        pass
 
-    monkeypatch.setattr(mapped_direct, "decode_composed_source", no_decode)
-    with pytest.raises(ValueError, match="off the whole hour.*--whole-cycle"):
+    def posted(*_args, **_kwargs):
+        raise Reached
+
+    monkeypatch.setattr(mapped_direct, "_PostedMappedSource", posted)
+    with pytest.raises(Reached):
         mapped_direct.prepare_mapped_wrf(**args)
 
 
@@ -277,6 +330,10 @@ def test_initial_evidence_accepts_only_a_retiming_that_starts_at_the_analysis():
                                    "weight_on_later": 0.5}}
     with pytest.raises(ValueError, match="boundary retiming must start"):
         validate_initial_evidence("/nonexistent", receipt, valid_time=_START.isoformat())
+    receipt["boundary_retime"] = {"start": _START.isoformat(), "times": [_START.isoformat()],
+                                  "weight_on_later": "two thirds"}
+    with pytest.raises(ValueError, match="boundary retiming must start"):
+        validate_initial_evidence("/nonexistent", receipt, valid_time=_START.isoformat())
 
 
 # -- woof go plans the WRF minute config ---------------------------------------
@@ -350,3 +407,105 @@ def test_woof_go_dry_run_still_refuses_a_start_off_the_minute(tmp_path, capsys):
     captured = capsys.readouterr()
     assert rc == 2, captured.out + captured.err
     assert "forecast_start_hour starts at" in captured.err
+
+
+# -- review follow-ups: dtypes, fills, names, clocks ----------------------------
+
+def _blend_field(low, high, weight=0.25, name="X"):
+    return mapped_direct._blend_field(name, low, high, weight, _T0, _T0 + timedelta(hours=1))
+
+
+@pytest.mark.parametrize("dtype", [np.bool_, np.int32, np.uint8])
+def test_a_non_floating_field_is_taken_when_equal_and_refused_when_not(dtype):
+    same = np.array([[1, 0], [0, 1]], dtype=dtype)
+    kept = _blend_field(same, same.copy())
+    assert kept.dtype == dtype and np.array_equal(kept, same)
+    with pytest.raises(ValueError, match=f"X is a {np.dtype(dtype)} field"):
+        _blend_field(same, np.array([[1, 1], [0, 1]], dtype=dtype))
+
+
+def test_bit_identical_floating_sides_are_taken_as_they_are():
+    values = np.array([1.0, np.nan, 9.999e20, -0.0])
+    assert _blend_field(values, values.copy()) is values
+
+
+@pytest.mark.parametrize("fill", [np.nan, 9.999e20, -9.999e20, np.inf])
+def test_missing_cells_must_match_and_keep_the_earlier_word(fill):
+    low = np.array([1.0, fill, 3.0])
+    high = np.array([5.0, fill, 7.0])
+    blended = _blend_field(low, high)
+    np.testing.assert_allclose(blended[[0, 2]], [2.0, 4.0])
+    assert np.array_equal(blended[1:2], low[1:2], equal_nan=True)
+    with pytest.raises(ValueError, match="missing values .* different cells"):
+        _blend_field(low, np.array([5.0, 6.0, fill]))
+
+
+def test_a_changed_dtype_is_refused():
+    with pytest.raises(ValueError, match="shape or dtype"):
+        _blend_field(np.zeros(2, np.float32), np.ones(2, np.float64))
+
+
+def test_every_regular_snapshot_name_is_instantaneous():
+    """Every field the mapped snapshot ABI packs is state at its valid time, so
+    each is blended linearly; none is on the accumulated list (refused)."""
+    from woof.ingest.analyzed_numbers import CANONICAL_NUMBER_FIELDS
+    from woof.mapped_source import (
+        REGULAR_SNAPSHOT_LEGACY_NAMES, VERTICAL_VELOCITY_LEGACY_NAMES)
+    names = (set(REGULAR_SNAPSHOT_LEGACY_NAMES.values())
+             | set(CANONICAL_NUMBER_FIELDS.values())
+             | {legacy for legacy, _units in VERTICAL_VELOCITY_LEGACY_NAMES.values()})
+    accumulated = {name for name in names if mapped_direct._accumulated_field(name)}
+    assert accumulated == set(), accumulated
+    # and the list does catch the totals a source could carry
+    assert all(mapped_direct._accumulated_field(name)
+               for name in ("APCP", "RAINC", "RAINNC", "tp", "ssrd"))
+
+
+@pytest.mark.parametrize("start", [datetime(2026, 11, 5, 5, 40), datetime(2026, 11, 5, 12, 40)])
+def test_a_minute_start_outside_the_source_window_is_refused(start):
+    with pytest.raises(ValueError, match="outside the source's window"):
+        mapped_direct._retimed_to_start(_series(), start, _HOUR, separate_initial=True)
+
+
+def test_a_three_hourly_source_retimes_on_its_own_step():
+    source = _series_at(_T0, 4, step_hours=3)          # 06, 09, 12, 15
+    retimed = mapped_direct._retimed_to_start(source, _START, 3 * _HOUR, separate_initial=True)
+    assert retimed.step_seconds == 3 * _HOUR
+    assert retimed.valid_times == (_START, _START + timedelta(hours=3))
+    assert retimed.weight == pytest.approx(100 / 180)
+    for k, value in enumerate(retimed.valid_times):
+        hours = (value - _T0) / timedelta(hours=1)
+        np.testing.assert_allclose(
+            retimed[k].fields["T"], 280.0 + np.arange(8).reshape(2, 2, 2) + 10.0 * hours)
+
+
+def test_a_retimed_series_crosses_midnight():
+    first = datetime(2026, 11, 5, 22)
+    source = _series_at(first, 4)                      # 22, 23, 00, 01
+    start = datetime(2026, 11, 5, 23, 30)
+    retimed = mapped_direct._retimed_to_start(source, start, _HOUR, separate_initial=True)
+    assert retimed.valid_times == (start, datetime(2026, 11, 6, 0, 30))
+    hours = (datetime(2026, 11, 6, 0, 30) - _T0) / timedelta(hours=1)
+    np.testing.assert_allclose(
+        retimed[1].fields["T"], 280.0 + np.arange(8).reshape(2, 2, 2) + 10.0 * hours)
+
+
+def test_a_whole_hour_preparation_hands_the_same_series_on(monkeypatch, tmp_path):
+    """The whole-hour route never wraps: _retimed_to_start returns the very
+    sequence the window and the builds then read."""
+    from tests.test_mapped_direct import _install_prepare_fakes
+
+    args, _calls, expected = _install_prepare_fakes(
+        monkeypatch, tmp_path, domain_count=1, backend="cpu")
+    seen = []
+    original = mapped_direct._retimed_to_start
+
+    def recording(snapshots, *positional, **keywords):
+        result = original(snapshots, *positional, **keywords)
+        seen.append((snapshots, result))
+        return result
+
+    monkeypatch.setattr(mapped_direct, "_retimed_to_start", recording)
+    proof = mapped_direct.prepare_mapped_wrf(**args)
+    assert len(seen) == 1 and seen[0][1] is seen[0][0]
+    assert "boundary_retime" not in json.dumps(proof, default=str)

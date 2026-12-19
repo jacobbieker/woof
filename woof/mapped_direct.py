@@ -271,12 +271,51 @@ def _accumulated_field(name: str) -> bool:
     return kind(name) == "accumulated" or name in _ACCUMULATED_SNAPSHOT_FIELDS
 
 
+#: A value at or beyond this magnitude is a fill (GRIB/NetCDF missing-value
+#: words such as 9.999e20), not weather; NaN is the decoders' missing value.
+_FILL_MAGNITUDE = 1.0e20
+
+
+def _blend_field(name, values, other, weight, low_time, high_time):
+    """One field of :func:`_blend_snapshots`.
+
+    Bit-identical sides are taken as they are.  A non-floating field
+    (a category, a mask) is never interpolated: it must be equal at both
+    times.  A floating field blends linearly where both sides hold a value;
+    its missing cells (NaN or a fill) must be the same cells at both times
+    and keep the earlier side's word.
+    """
+
+    values = np.asarray(values)
+    other = np.asarray(other)
+    where = f"{name} at {low_time} and {high_time}"
+    if values.shape != other.shape or values.dtype != other.dtype:
+        raise ValueError(
+            f"retiming: {where} differ in shape or dtype "
+            f"({values.shape} {values.dtype}, {other.shape} {other.dtype})")
+    if values.tobytes() == other.tobytes():
+        return values
+    if not np.issubdtype(values.dtype, np.floating):
+        raise ValueError(
+            f"retiming: {name} is a {values.dtype} field (a category or mask, not "
+            f"interpolated in time) and differs between {low_time} and {high_time}")
+    missing = ~np.isfinite(values) | (np.abs(values) >= _FILL_MAGNITUDE)
+    other_missing = ~np.isfinite(other) | (np.abs(other) >= _FILL_MAGNITUDE)
+    if not np.array_equal(missing, other_missing):
+        raise ValueError(
+            f"retiming: {where} have missing values (NaN or fill) in different cells; "
+            "a blend would mix a fill word into weather")
+    with np.errstate(invalid="ignore", over="ignore"):
+        blended = values + weight * (other - values)
+    return np.where(missing, values, blended).astype(values.dtype, copy=False)
+
+
 def _blend_snapshots(low, high, weight: float, valid_time):
     """``low`` and ``high`` blended at ``weight`` on ``high``, valid at ``valid_time``.
 
     Every field is instantaneous state and is interpolated linearly in time,
-    ``low + weight * (high - low)``, so a field the two times share bit for bit
-    (terrain, land fraction) stays bit for bit.  An accumulated field is
+    ``low + weight * (high - low)`` (:func:`_blend_field`); a field the two
+    times share bit for bit (terrain, land fraction) is taken as it is.  An accumulated field is
     refused: the snapshot carries no period to blend it as a rate.  The two
     snapshots must share their geometry, level ladder and field inventory.
     """
@@ -309,14 +348,9 @@ def _blend_snapshots(low, high, weight: float, valid_time):
             "over a period ending at each lead is not interpolated linearly, and "
             "the snapshot names no period to blend it as a rate")
     weight = float(weight)
-    fields = {}
-    for name, values in low.fields.items():
-        other = high.fields[name]
-        if values.shape != other.shape:
-            raise ValueError(
-                f"retiming: {name} has shape {values.shape} at {low.valid_time} "
-                f"and {other.shape} at {high.valid_time}")
-        fields[name] = values + weight * (other - values)
+    fields = {name: _blend_field(name, values, high.fields[name], weight,
+                                 low.valid_time, high.valid_time)
+              for name, values in low.fields.items()}
     options = {"valid_time": valid_time, "fields": fields}
     if hasattr(low, "full_factory"):
         # A windowed snapshot reloads its full atmosphere on demand; the
@@ -351,6 +385,12 @@ class _RetimedSnapshots:
                             for k in range(int(count)))
         self._source_cache = (None, None)
         self._cached = (None, None)
+        self._lock = threading.Lock()
+        if getattr(snapshots, "pack_uncached", None) is None:
+            # Concurrent forcing builds call pack_uncached only where the
+            # wrapped sequence packs without a shared cache; without one they
+            # take the locked indexed read (mapped_direct's build_forcing_time).
+            self.pack_uncached = None
 
     def __len__(self) -> int:
         return len(self._times)
@@ -375,12 +415,14 @@ class _RetimedSnapshots:
     def _source(self, index: int, *, uncached: bool):
         if uncached:
             pack = getattr(self._snapshots, "pack_uncached", None)
-            return pack(index) if pack is not None else self._snapshots[index]
-        if self._source_cache[0] == index:
-            return self._source_cache[1]
-        value = self._snapshots[index]
-        self._source_cache = (index, value)
-        return value
+            if pack is not None:
+                return pack(index)
+        with self._lock:
+            if self._source_cache[0] == index:
+                return self._source_cache[1]
+            value = self._snapshots[index]
+            self._source_cache = (index, value)
+            return value
 
     def _blend(self, position: int, *, uncached: bool):
         low, high = self.bracket(position)
@@ -474,13 +516,20 @@ def _retimed_to_start(snapshots, start, run_seconds, *, separate_initial: bool,
     import math
 
     times = _forcing_valid_times(snapshots)
-    if not times or start in times or times[0] > start:
+    if not times or start in times:
+        return snapshots
+    stamp = f"{start:%Y-%m-%dT%H:%M:%S}"
+    if not (min(times) < start < max(times)):
+        if start.minute or start.second or start.microsecond:
+            raise ValueError(
+                f"the run starts at {stamp}, outside the source's window "
+                f"{min(times):%Y-%m-%dT%H:%M} to {max(times):%Y-%m-%dT%H:%M}; a minute "
+                "start is retimed from the two source times bracketing it, so fetch "
+                "a boundary window that begins at or before the start")
+        # A whole-hour start keeps the refusals after the run window.
         return snapshots
     before = [index for index, value in enumerate(times) if value < start]
     first = max(before, key=lambda index: times[index])
-    if first + 1 >= len(times):
-        return snapshots
-    stamp = f"{start:%Y-%m-%dT%H:%M:%S}"
     if as_posted:
         raise ValueError(
             f"the run starts at {stamp}, between the source's leads "
@@ -2190,14 +2239,6 @@ def prepare_mapped_wrf(
             or boundary_prestage is not None or physical_input_store is not None
             or physical_input_provider is not None or physical_output_store is not None):
         raise ValueError("storm merge requires a complete canonical forcing window without a separate initial-state override")
-    if as_posted is not None and (exp.start_time.minute or exp.start_time.second):
-        # A start off the whole hour falls between a posting source's leads:
-        # its boundary series is retimed from the bracketing leads
-        # (_retimed_to_start), which needs the window whole.
-        raise ValueError(
-            f"the run starts at {exp.start_time:%Y-%m-%dT%H:%M:%S}, off the whole "
-            "hour; a minute start is retimed from the complete forcing window, and "
-            "this run fetches its forcing as it posts; run with --whole-cycle")
     if initial_inputs is not None or boundary_prestage is not None:
         # The independent start must be applied to every child before a tree
         # can use it. Refuse a tree here instead of silently starting children

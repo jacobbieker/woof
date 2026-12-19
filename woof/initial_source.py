@@ -371,10 +371,14 @@ def validate_initial_evidence(prepared_root, receipt, *, valid_time):
             raise ValueError("initial analysis boundary-head preprocessing contains invalid metadata") from error
     if "boundary_retime" in receipt:
         retime = receipt["boundary_retime"]
+        try:
+            weight = float(retime.get("weight_on_later", 0.0)) if isinstance(retime, dict) else 0.0
+        except (TypeError, ValueError):
+            weight = 0.0
         if (not isinstance(retime, dict) or retime.get("start") != valid_time
                 or not isinstance(retime.get("times"), list)
                 or retime["times"][:1] != [valid_time]
-                or not 0.0 < float(retime.get("weight_on_later", 0.0)) < 1.0):
+                or not 0.0 < weight < 1.0):
             raise ValueError("initial analysis boundary retiming must start at the analysis time")
     adapter = get_source_adapter(receipt["source"])
     if adapter.packaged_profile is None:
