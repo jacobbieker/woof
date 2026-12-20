@@ -50,6 +50,13 @@ def test_door_refuses_arwen_active_lts_h22():
     message = nest_trigger_route_refusal(_arguments(fullstep_local_timestep=True, fullstep_lts_mode="active"),
                                          native=False, environ={})
     assert message and "active full-step local time stepping" in message and "hex_nests" in message
+    # Before the request: the door's LTS choice may still pick the fixed step, which arms the look.
+    assert nest_trigger_route_refusal(_arguments(fullstep_local_timestep=True, fullstep_lts_mode="active"),
+                                      native=False, environ={}, check_lts=False) is None
+    # The resolved request decides: a choice that turned LTS off passes, active LTS is refused.
+    chosen_fixed = Namespace(fullstep_local_timestep=False, fullstep_lts_mode=None, fullstep_lts_max_rate=None)
+    assert nest_trigger_route_refusal(_arguments(fullstep_local_timestep=True, fullstep_lts_mode="active"),
+                                      native=False, request=chosen_fixed, environ={}) is None
     request = Namespace(fullstep_local_timestep=True, fullstep_lts_mode="active", fullstep_lts_max_rate=8)
     assert "active full-step" in nest_trigger_route_refusal(_arguments(), native=False, request=request,
                                                             environ={})
