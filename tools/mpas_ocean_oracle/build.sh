@@ -9,7 +9,8 @@
 # barotropic stage; run_split_step: the whole split-explicit step;
 # run_forward: the forward mode over N steps; run_frazil: frazil formation;
 # run_land_ice: the land-ice fluxes and effective density; run_gm: the GM
-# bolus velocity; run_init: the init mode's shared machinery, idealised
+# bolus velocity; run_units: fraction absorbed, the coupled time averages and
+# the frequency-filtered thickness tendency, one unit a run; run_init: the init mode's shared machinery, idealised
 # cases and isomip_plus) at the strict
 # recipe, in both precisions.
 #
@@ -240,6 +241,9 @@ for precision in r4 r8; do
         echo "end module ocn_split_step_cut"; } > ocn_split_step_cut.F
       "${fc[@]}" "${flags[@]}" -I.. ocn_split_step_cut.F
       "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/run_split_step.F90"
+      # three units the steps reach only whole: fraction absorbed, the coupled time
+      # averages and the frequency-filtered thickness tendency (run_units.F90)
+      "${fc[@]}" "${flags[@]}" -I.. "${script_dir}/run_units.F90"
       # RK4, verbatim (mpas_ocn_time_integration_rk4.F), against the same modules as the split step
       "${fc[@]}" "${flags[@]}" -I.. "${source_root}/src/core_ocean/mode_forward/mpas_ocn_time_integration_rk4.F"
       # the forward mode: ocn_timestep and ocn_timestep_init cut verbatim
@@ -376,6 +380,18 @@ for precision in r4 r8; do
         mpas_ocn_vel_*.o mpas_ocn_thick_hadv.o mpas_ocn_thick_vadv.o mpas_ocn_thick_surface_flux.o mpas_ocn_forcing.o \
         mpas_ocn_high_freq_thickness_hmix_del2.o mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o \
         ${libm_objects[@]+"${libm_objects[@]}"}
+    # the units: the step's objects, driven one unit at a time
+    "${fc[@]}" -o "${build_dir}/run_units_${precision}" eos/run_units.o eos/oracle_stream.o \
+        eos/ocn_split_step_cut.o eos/mpas_vector_reconstruction_cut.o eos/stubs_split.o \
+        eos/mpas_ocn_gm.o eos/ocn_gm_vectors_cut.o \
+        eos/mpas_ocn_time_average_coupled.o eos/mpas_ocn_effective_density_in_land_ice.o \
+        eos/mpas_ocn_tendency.o eos/mpas_ocn_surface_bulk_forcing.o eos/mpas_ocn_frazil_forcing.o \
+        eos/mpas_ocn_surface_land_ice_fluxes.o eos/mpas_ocn_tracer_*.o mpas_ocn_tracer_*.o \
+        eos/mpas_tracer_advection_helpers_cut.o eos/ocn_diagnostics_cut.o eos/mpas_ocn_diagnostics_routines.o \
+        eos/mpas_ocn_thick_ale.o eos/mpas_ocn_vmix*.o eos/stubs_vmix.o eos/mpas_ocn_equation_of_state*.o \
+        mpas_ocn_vel_*.o mpas_ocn_thick_hadv.o mpas_ocn_thick_vadv.o mpas_ocn_thick_surface_flux.o mpas_ocn_forcing.o \
+        mpas_ocn_high_freq_thickness_hmix_del2.o mpas_ocn_constants.o mpas_constants.o stubs_unported.o stubs.o mpas_kind_types.o \
+        ${libm_objects[@]+"${libm_objects[@]}"}
     "${fc[@]}" -o "${build_dir}/run_forward_${precision}" eos/run_forward.o eos/ocn_timestep_cut.o eos/oracle_stream.o \
         eos/ocn_init_routines_cut.o \
         eos/mpas_ocn_time_integration_rk4.o eos/ocn_split_step_cut.o eos/mpas_vector_reconstruction_cut.o eos/stubs_split.o \
@@ -423,4 +439,4 @@ done
     cat "${build_dir}/r4/libm.txt"
     if [[ -n ${cvmix_root} ]]; then echo "CVMix: ${cvmix_root} (CVMIX_SOURCES.sha256), RKIND 8 only"; fi
 } > "${build_dir}/TOOLCHAIN.txt"
-echo "built ${build_dir}/run_{oracle,pgrad_hmix,tendency,eos,diagnostics,tracer_advection,tracer_hmix,tend_tracer,vmix,vert_transport,btr_subcycle,split_step,forward,frazil,land_ice,gm,init}_{r4,r8}${cvmix_root:+ and run_vmix_cvmix_r8, run_split_step_cvmix_r8, run_forward_cvmix_r8}"
+echo "built ${build_dir}/run_{oracle,pgrad_hmix,tendency,eos,diagnostics,tracer_advection,tracer_hmix,tend_tracer,vmix,vert_transport,btr_subcycle,split_step,forward,frazil,land_ice,gm,init,units}_{r4,r8}${cvmix_root:+ and run_vmix_cvmix_r8, run_split_step_cvmix_r8, run_forward_cvmix_r8}"
