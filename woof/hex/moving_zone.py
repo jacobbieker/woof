@@ -295,19 +295,19 @@ def _finish_acute(points, free, *, target=SEAM_FINISH_TARGET, margin=1.15, max_r
     goal = float(np.arctan(1.0 / (margin * target)))
     original = points.copy()
     history = []
-    for _ in range(int(max_rounds)):
+    for done in range(int(max_rounds) + 1):
         quads, qs = _seam_edges(points, free, centre)
         low = np.flatnonzero(qs < target)
         history.append(dict(edges_under_target=int(len(low)), min_q=float(qs.min())))
         if not len(low):
             break
+        if done == int(max_rounds):
+            raise ValueError(f'the acute seam finish left {history[-1]["edges_under_target"]} edges under dv/dc '
+                             f'{target:g} (min {history[-1]["min_q"]:.3g}) after {max_rounds} rounds')
         for index in low[np.argsort(qs[low])]:
             i, j, k, o = (int(v) for v in quads[index])
             _close_angle(points, free, k, i, j, goal)
             _close_angle(points, free, o, i, j, goal)
-    else:
-        raise ValueError(f'the acute seam finish left {history[-1]["edges_under_target"]} edges under dv/dc '
-                         f'{target:g} (min {history[-1]["min_q"]:.3g}) after {max_rounds} rounds')
     moved = np.flatnonzero(np.any(points != original, axis=1))
     return dict(target=float(target), margin=float(margin), rounds=len(history) - 1,
                 edges_under_target_before=history[0]['edges_under_target'], min_q_before=history[0]['min_q'],
@@ -620,6 +620,9 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
         if len(flags['low_coordination']):
             raise ValueError(f'the acute seam finish left {len(flags["low_coordination"])} under-coordinated '
                              f'seam generators')
+        if flags['min_q'] < quality_floor:
+            raise ValueError(f'the acute seam finish left a seam edge at dv/dc {flags["min_q"]:.3g}, under the '
+                             f'quality floor {quality_floor:g}')
     insert_keep = np.ones(len(insert), dtype=bool)
     insert_keep[released_insert] = False
     frame_keep = np.ones(len(keep), dtype=bool)

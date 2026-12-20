@@ -90,3 +90,12 @@ def test_the_jolt_check_takes_the_corridor_family_and_keeps_its_default(tmp_path
         moving_jolt_check.run_check(tmp_path, device="cpu", family="globe")
     case = moving_jolt_check.CORRIDOR_CASE
     assert moving_members.mesh_words(case) == [] and moving_members.corridor_seam_finish(case) is None
+
+
+def test_the_finish_refuses_when_its_rounds_run_out_and_accepts_the_last_one() -> None:
+    points, free = _patch()
+    with pytest.raises(ValueError, match="after 0 rounds"):
+        moving_zone._finish_acute(points.copy(), free, max_rounds=0)
+    rounds = moving_zone._finish_acute(points.copy(), free)["rounds"]
+    # converging on its last allowed round is not a refusal
+    assert moving_zone._finish_acute(points.copy(), free, max_rounds=rounds)["rounds"] == rounds
