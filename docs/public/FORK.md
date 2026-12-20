@@ -2544,9 +2544,11 @@ friends). So far:
     KE in 16 days. That mode belongs to one mesh, so no remap can carry it
     to another: each move lost 15-20% of the KE, although every stage of
     a move is lossless between identical members (new regression test).
-    Damped, the mode holds about 1% and a move keeps 99%. G-M4 then keeps
-    at least 0.969 of the control's KE, the centre stays within 11.3 km
-    and the APE within 1.0% (Metal, 60 days, 3 moves).
+    Damped, the mode holds about 1% and a move keeps 99%. On pb CUDA (60
+    days, 3 moves), G-M4 then keeps at least 0.982 of the control's KE.
+    The centre stays within 11.4 km of the reference's and the APE within
+    0.6%. Damped, a G-M3 move keeps 0.918-0.977 of the whole KE with
+    psi/chi, against 0.848-0.943 with the cell remap.
   - The moving-family cap meshes have edges with dvEdge/dcEdge down to
     0.044, and the 60 km preset del4 is unstable on them. That is queued
     as its own item, so the gates use del2.
