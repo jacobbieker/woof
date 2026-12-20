@@ -385,6 +385,8 @@ def compute(opts: Options, col: atmosphere.Column, clouds_in: CloudLayers | None
     flags = (solver.DELTAM if opts.use_deltam else 0)
     if opts.rte_solver == "twostr":
         flags |= solver.TWOSTREAM
+        if opts.twostream_lambert == "flux":
+            flags |= solver.LAMBERT_FLUX
     if opts.pseudospherical:
         flags |= solver.SPHERICAL
     if opts.umu and opts.disort_intcor == "moments":

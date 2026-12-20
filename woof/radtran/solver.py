@@ -15,6 +15,8 @@ DELTAM = 1
 SPHERICAL = 2
 TWOSTREAM = 4
 TMS = 8
+#: two-stream only: the Lambert surface reflects A*F (default: 2/sqrt(3)*A*F, as libRadtran twostr)
+LAMBERT_FLUX = 16
 
 MAX_STREAMS = 32
 MAX_UMU = 32
