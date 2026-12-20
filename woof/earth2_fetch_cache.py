@@ -140,6 +140,23 @@ def _area_text(area, outward=False):
     return ",".join(f"{v:.2f}" for v in (max(-90., down(south)), down(west), min(90., up(north)), up(east)))
 
 
+def _reads_back(text, width):
+    """Whether the fetch door's ``parse_area`` reads ``text`` back as a box WIDTH degrees wide.
+
+    parse_area sorts the two longitudes, so a box exactly 180 degrees wide over the
+    antimeridian (``S,90,N,-90``) comes back as its complement (-90..90): same width,
+    other hemisphere. Compare the western edge too, modulo 360."""
+
+    from woof.fetch import parse_area
+    south, west, north, east = (float(v) for v in text.split(","))
+    try:
+        parsed = parse_area(text)
+    except ValueError:
+        return False
+    return (abs((parsed.lon_east - parsed.lon_west) % 360 - width % 360) < 0.05
+            and abs((parsed.lon_west - west + 180) % 360 - 180) < 0.05)
+
+
 def _rerun_remedy(area):
     """How to rerun a nest job whose fresh fetch missed AREA (the job area widened to the parent).
 
@@ -154,6 +171,10 @@ def _rerun_remedy(area):
         return (f"the parent needs a fetch {width:.1f} degrees of longitude wide, wider than one --area "
                 f"can express (180 degrees); {alternative}, or run a global fetch (no --area) "
                 "and select the storm with --storm")
+    if not _reads_back(_area_text(area, outward=True), width):
+        return (f"the widened area {_area_text(area, outward=True)} spans 180 degrees across the "
+                f"antimeridian, which --area reads as the opposite hemisphere; {alternative}, or run a "
+                "global fetch (no --area) and select the storm with --storm")
     if (west - .5) % 360 > (east + .5) % 360:
         return (f"the widened area {_area_text(area, outward=True)} crosses 0 degrees longitude, which "
                 f"one Earth-2 crop cannot (run_model refuses it); {alternative}, or run a global fetch "

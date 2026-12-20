@@ -376,3 +376,30 @@ def test_regional_job_with_an_uncovered_hint_still_reaches_prep(tmp_path, monkey
     with pytest.raises(RuntimeError, match="reached prep"):
         earth2_job.run_job(spec, tmp_path / "job", geog_root=tmp_path)
     assert stages == ["setup", "fetch-model", "prep"]
+
+
+def test_a_remedy_exactly_180_degrees_over_the_antimeridian_is_not_offered_as_an_area():
+    # parse_area sorts the longitudes, so 10,90,30,-90 would come back as -90..90: the other hemisphere.
+    message = cache._rerun_remedy([10.0, 90.0, 30.0, -90.0])
+    assert "opposite hemisphere" in message and "--earth2-input" in message
+    assert "Rerun with --area" not in message
+    # 180 degrees that do not wrap read back as written, so they are still offered.
+    assert cache._rerun_remedy([10.0, 10.0, 30.0, 190.0]).startswith("Rerun with --area 10.00,10.00,30.00,190.00")
+
+
+def test_a_narrow_remedy_over_the_antimeridian_is_still_offered_and_reads_back():
+    from woof.fetch import parse_area
+
+    message = cache._rerun_remedy([10.0, 170.0, 30.0, -170.0])
+    assert message.startswith("Rerun with --area 10.00,170.00,30.00,-170.00")
+    parsed = parse_area("10.00,170.00,30.00,-170.00")
+    assert (parsed.lon_west, parsed.lon_east) == (170.0, -170.0)
+
+
+def test_a_reused_fetch_is_checked_without_fresh(tmp_path):
+    config = tmp_path / "cyclone.toml"
+    config.write_text('[fetch]\narea = "18.8,125.71,40.83,157.39"\n')
+    reused = dict(source="earth2-fcn3", area=None,
+                  cache_reuse=dict(coverage=dict(available_area=[19.5, 127.5, 40.5, 152.5])))
+    with pytest.raises(ValueError, match="does not cover"):
+        cache.check_domain_coverage(reused, config)
