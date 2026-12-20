@@ -13,7 +13,7 @@ THE BREAKAGES THESE PREVENT
    word, the clock and the move receipts come back, before or after a move, bit for bit.
 3. A family whose members share one ocean init (a move needs each member's own, culled from its mesh), or
    whose members' depths come from different tilings (each member's init names the case's reference grid).
-4. A moving region that loses or misplaces the feature it follows (G-M4): a warm-core eddy drifting west
+4. A moving region that loses or misplaces the feature it follows (G-M4): a well-resolved warm-core eddy (600 km, ~20 fine cells across) drifting west
    for 60 days (CUDA; 10 days elsewhere), the fine cap moved after it: centre within half a fine cell and
    surface potential energy within 10% of the same eddy on a uniform mesh at the cap's spacing; kinetic
    energy, averaged over an inertial period, no more than ``G_M4_KE_LIMIT`` below the same family's first
@@ -282,8 +282,10 @@ def _inertial_steps(lat_deg: float, dt_s: float = 1800.0) -> int:
 @requires_gpu
 @pytest.mark.slow
 def test_g_m4_a_translating_eddy_followed_by_the_fine_region(meshes, record_property):
-    """A 4 K warm anomaly (300 km, 600 m) at 20N adjusts into a warm-core eddy that drifts west.  The moving
-    run (a 60 km cap of 800 km in a 240 km mesh, the moving region's master) checks the eddy's centre daily
+    """A 4 K warm anomaly (600 km e-folding, 600 m) at 20N adjusts into a warm-core eddy that drifts west.  The
+    eddy spans some 20 fine cells across its e-folding diameter (user decision 2026-12-20: the gate tests the
+    moves on a well-resolved eddy; a 300 km eddy lost 8-17% of its KE per fine-to-fine remap).  The moving
+    run (a 60 km cap of 1600 km in a 240 km mesh, the moving region's master) checks the eddy's centre daily
     and moves the cap onto it once it has drifted 1 degree.  Two others run alongside: the same first member
     never moved (the control) and a uniform 60 km mesh (the reference).
 
@@ -296,13 +298,13 @@ def test_g_m4_a_translating_eddy_followed_by_the_fine_region(meshes, record_prop
     from woof import backend
     from woof.verify import mpas_ocean_moving as om
     days = 60 if backend.active() == "cuda" else 10
-    mesh = {"background_km": 240.0, "fine_km": 60.0, "radius_km": 800.0, "transition_km": 1200.0}
-    eddy, radius_km, steps_per_day = (20.0, -40.0), 600.0, 48
+    mesh = {"background_km": 240.0, "fine_km": 60.0, "radius_km": 1600.0, "transition_km": 1200.0}
+    eddy, eddy_km, radius_km, steps_per_day = (20.0, -40.0), 600.0, 1200.0, 48
     window = _inertial_steps(eddy[0])
     out = meshes / "g_m4"
     reference_master = om.idealised_master("flat")
     master = om.idealised_master("flat", reference_grid=om.uniform_mesh(meshes / "reference", 120.0))
-    analysis = om.idealised_analysis(stratified=True, eddy_centre_deg=eddy)
+    analysis = om.idealised_analysis(stratified=True, eddy_centre_deg=eddy, eddy_radius_km=eddy_km)
     grid = om.uniform_mesh(out, mesh["fine_km"])
     ref_init = om.member_init(grid, out / "uniform.init.nc", master=reference_master, analysis=analysis, start=START)
     link = out / "uniform.grid.nc"
@@ -361,7 +363,8 @@ def test_g_m4_a_translating_eddy_followed_by_the_fine_region(meshes, record_prop
              "ke_total_vs_ref_range": [min(r["ke_total_vs_ref"] for r in gated),
                                        max(r["ke_total_vs_ref"] for r in gated)],
              "inertial_window_steps": window, "drift_km": om.distance_km(eddy, track["ref"]),
-             "moves": len(run.receipts), "velocity_remap": run.velocity_remap}
+             "moves": len(run.receipts), "velocity_remap": run.velocity_remap, "eddy_radius_km": eddy_km,
+             "fine_cells_across": 2.0 * eddy_km / mesh["fine_km"]}
     record_property("g_m4_worst", worst)
     assert worst["error_km"] < 0.5 * mesh["fine_km"], (worst, report[-1])
     assert worst["ape_ratio"] <= 0.10, (worst, report[-1])
