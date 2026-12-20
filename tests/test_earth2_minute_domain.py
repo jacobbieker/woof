@@ -189,7 +189,7 @@ def test_verify_handoff_whole_hour_from_era5_is_unchanged(tmp_path):
     assert receipt["cycle"] == "2026-11-05T06"
 
 
-def test_prep_handoff_passes_a_minute_handoff_and_refuses_a_minute_member_set_by_name(tmp_path):
+def test_prep_handoff_passes_a_minute_handoff_and_reads_a_minute_member_cycle(tmp_path):
     from woof import prep_handoff
     handoff = _generated(tmp_path, cycle=datetime(2026, 11, 5, 7, 40))
     assert prep_handoff.preparation_arguments(handoff) == handoff["argv"]
@@ -197,8 +197,14 @@ def test_prep_handoff_passes_a_minute_handoff_and_refuses_a_minute_member_set_by
                   member_prep={"set": "gefs", "member": "c00", "cycle": MINUTE, "steps": [0],
                                "inputs": str(tmp_path), "output": str(tmp_path), "input_list_after": "x"})
     staged["cycle"] = MINUTE
-    with pytest.raises(ValueError, match="not a whole-hour YYYY-MM-DDTHH cycle; posted member sets"):
+    # A minute member-preparation cycle is read (analysis ensembles start at a minute): the refusal is now the
+    # member's missing inputs, not its cycle; a cycle in neither form is refused by name.
+    with pytest.raises(Exception) as caught:
         prep_handoff.preparation_arguments(staged)
+    assert "YYYY-MM-DDTHH" not in str(caught.value)
+    bad = dict(staged, cycle="2026-11-05 07", member_prep=dict(staged["member_prep"], cycle="2026-11-05 07"))
+    with pytest.raises(ValueError, match="neither YYYY-MM-DDTHH nor YYYY-MM-DDTHH:MM"):
+        prep_handoff.preparation_arguments(bad)
 
 
 # ---------------------------------------------------------------- the woof earth2 job

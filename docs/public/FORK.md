@@ -73,6 +73,7 @@ specifics here.
   - [WIS2 live feed (opt-in)](#wis2-live-feed-opt-in)
   - [AIDA (WindBorne WeatherMesh-5c) analysis (opt-in source, CUDA only)](#aida-windborne-weathermesh-5c-analysis-opt-in-source-cuda-only)
   - [Off-cycle Earth-2 analyses (any minute)](#off-cycle-earth-2-analyses-any-minute)
+  - [Earth-2 analysis ensembles (opt-in)](#earth-2-analysis-ensembles-opt-in)
   - [Calibrated ensemble products (opt-in)](#calibrated-ensemble-products-opt-in)
   - [Neural-network column physics (opt-in, inference only; in progress)](#neural-network-column-physics-opt-in-inference-only-in-progress)
 - [Data sources, products and tooling](#data-sources-products-and-tooling)
@@ -4611,6 +4612,34 @@ gain 0.23 to 0.27 K, and the cause is not found.
 
 No default changes. Details in
 [docs/public/EARTH2.md](EARTH2.md#off-cycle-analyses-any-minute).
+
+### Earth-2 analysis ensembles (opt-in)
+
+`earth2-aida` and `earth2-healda-v2` make ensemble initial conditions
+with `woof fetch --member 0,1,...` and at least one of:
+
+- `--da-obs-thin FRACTION`: a different stratified subset of reports per
+  member, by stream, platform and 10 degree box;
+- `--da-obs-perturb SCALE`: Gaussian noise of SCALE x the WRFDA OBSPROC
+  observation error (`obserr.txt`, by platform, variable and pressure)
+  on conventional reports;
+- `--da-background-members` (AIDA only): member k starts from IFS ENS
+  member k + 1. HealDA v2 refuses it.
+
+`--da-obs-deny TYPES` drops observation types from every member, and
+from a single analysis. Seeds are `SeedSequence(--seed).spawn(N)`, with
+the default derived from the row and cycle. Member 0 is the unperturbed
+control, bit for bit today's analysis, and a fetch with none of the
+options is unchanged. The model is loaded once and looped over the
+members. Frames are named `earth2-<row>-<T>-mNNNN-f0000.nc` and the
+receipt's `analysis_ensemble` block records the seeds, noise ids and
+per-member counts. The member handoffs serve WRF (`verify_handoff`) and
+hex (`--members earth2-aida:m0000-m0009 --earth2-input DIR`).
+`prep_handoff` now takes a minute cycle. `tools/earth2_da_spread_skill.py`
+scores spread against the RMSE of the ensemble mean using NNJA PrepBUFR.
+
+No default changes. Details in
+[docs/public/EARTH2.md](EARTH2.md#ensemble-initial-conditions-from-the-analysis-rows).
 
 ## Data sources, products and tooling
 

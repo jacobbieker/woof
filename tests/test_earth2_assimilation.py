@@ -248,7 +248,8 @@ def test_hex_analysis_row_has_no_spinup_and_only_lead_zero(tmp_path):
     assert row["license"]["weights"]["name"] == model["weights"]["licence"]
     with pytest.raises(Exception, match="no lead 6 h"):
         init_sources.generate(row, init_sources.Cycle.parse("2026-01-15T00"), 6, None, tmp_path)
-    assert row["members"] is None  # one deterministic analysis: no --member to pass
+    # member 0 is the deterministic analysis; analysis-ensemble members come from woof fetch --da-obs-*
+    assert row["members"] == {"control": {"number": 0, "tag": "m{member:04d}"}, "perturbed": {"first": 1, "last": 999, "tag": "m{member:04d}"}}
     assert init_sources.template_context(init_sources.Cycle.parse("2026-01-15T00"), row, None, 0)["member"] == 0
 
 

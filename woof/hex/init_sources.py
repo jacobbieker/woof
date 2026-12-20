@@ -553,7 +553,7 @@ def admit_cycle(row: dict[str, Any], cycle: "Cycle | datetime") -> None:
     cycles = row.get("cycles")
     if not cycles:
         return
-    label = when.strftime("%Y-%m-%dT%H")
+    label = when.strftime("%Y-%m-%dT%H:%M" if when.minute else "%Y-%m-%dT%H")
     hours = cycles.get("hours")
     if hours is not None and (when.hour not in hours or when.minute or when.second):
         _refuse(f"source {row['id']!r} has no full state at cycle {label}; choose UTC hours {hours}")

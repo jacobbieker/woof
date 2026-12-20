@@ -236,7 +236,7 @@ def fetch_argv(row: dict[str, Any], cycle, hours: tuple[int, ...], grib_dir: Pat
     source = row["engine_source_id"]
     start = int(hours[0]) if int(lead_hours) else 0
     argv = [sys.executable, "-m", "woof.cli", "fetch", "--source", source,
-            "--cycle", cycle.strftime("%Y-%m-%dT%H"), "--hours", str(int(hours[-1]) - start), "--out", str(grib_dir)]
+            "--cycle", cycle.strftime("%Y-%m-%dT%H:%M" if cycle.minute else "%Y-%m-%dT%H"), "--hours", str(int(hours[-1]) - start), "--out", str(grib_dir)]
     if start:
         argv += ["--forecast-start-hour", str(start)]
     if member is not None:

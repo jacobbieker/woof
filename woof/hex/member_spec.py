@@ -75,9 +75,20 @@ def generated_seed_base(row: dict[str, Any]) -> int | None:
     return None if first is None else int(first)
 
 
+def analysis_members(row: dict[str, Any]) -> bool:
+    """Whether ``row`` is an Earth-2 analysis row (``earth2-aida``, ``earth2-healda-v2``) whose members are an analysis
+    ensemble's: member 0 the deterministic control, member k the k-th analysis of a ``woof fetch --member 0,1,...
+    --da-obs-thin/--da-obs-perturb/--da-background-members`` folder handed in with ``--earth2-input``. Their words are
+    the row's tags (``m0003``, or ``3``), not noise ids: an analysis member has no generation seed of its own."""
+    return bool((row.get("generation") or {}).get("analysis")) and row.get("members") is not None
+
+
 def generated_prefix(row: dict[str, Any]) -> str | None:
-    """The key prefix of a generated row's members: its model (``fcn3``, ``aifs-ens``); None for any other row."""
-    return str(row["generation"]["model"]).lower() if generated_seed_base(row) is not None else None
+    """The key prefix of a generated row's members: its model (``fcn3``, ``aifs-ens``, ``aida``); None for any other
+    row."""
+    if generated_seed_base(row) is not None or analysis_members(row):
+        return str(row["generation"]["model"]).lower()
+    return None
 
 
 def _blocks(row: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
@@ -316,6 +327,6 @@ def with_lags(members: Iterable[MemberRef], lags: Iterable[int]) -> list[MemberR
     return result
 
 
-__all__ = ["ALL_LIMIT", "MemberRef", "MemberSpecRefusal", "declared_numbers", "generated_prefix",
+__all__ = ["ALL_LIMIT", "MemberRef", "MemberSpecRefusal", "analysis_members", "declared_numbers", "generated_prefix",
            "generated_seed_base", "member_tag", "parse_member_spec",
            "parse_one_member", "published_words", "with_lags"]

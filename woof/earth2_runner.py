@@ -1293,32 +1293,43 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
     if not any(counts.values()):
         raise ValueError(f"no observations in the window around {request['init']}; "
                          "an analysis from no observations is refused")
-    _synchronize(torch, device)
-    begin = time.perf_counter()
     binning = None
     if request["model_class"] == "HealDAv2":
         frames, binning, model_time = _healda_clock(request, frames)
-    analysis = model(*frames)
-    if binning is not None and model_time is not None:
-        analysis = analysis.assign_coords(time=np.array([np.datetime64(_analysis_time(request), "ns")]))
-    _synchronize(torch, device)
-    inference = time.perf_counter() - begin
-    stage("analysis", begin, "GPU")
-    _progress(clock, f"analysis in {inference:.1f}s")
-    analysis = analysis.expand_dims(ensemble=np.array([0]), axis=0).expand_dims(
-        lead_time=np.array([np.timedelta64(0, "h")]), axis=2)
-    area = request.get("area")
-    if area:
-        south, west, north, east = (float(value) for value in area)
-        lat, lon = _labels(analysis, "lat"), _labels(analysis, "lon")
-        # One axis at a time: a device-backed array then never sees a two-array (pointwise) index.
-        analysis = analysis.isel(lat=np.flatnonzero((lat >= south) & (lat <= north)))
-        analysis = analysis.isel(lon=np.flatnonzero((lon >= west) & (lon <= east)))
+    names = [streams[index] if index < len(streams) else f"stream{index}" for index in range(len(frames))]
+    spec, ensemble = _analysis_ensemble(request)
+    io, inference, members = None, 0.0, []
+    for index, member in _member_runs(request, spec):
+        # Member 0 with no --da-obs-deny reads the frames as fetched: the deterministic analysis.
+        member_frames, record = ((frames, None) if spec is None
+                                 else ensemble.apply_member(frames, names, spec, member))
+        _synchronize(torch, device)
+        begin = time.perf_counter()
+        analysis = model(*member_frames)
+        if binning is not None and model_time is not None:
+            analysis = analysis.assign_coords(time=np.array([np.datetime64(_analysis_time(request), "ns")]))
+        _synchronize(torch, device)
+        seconds = time.perf_counter() - begin
+        inference += seconds
+        stage("analysis" if spec is None else f"analysis-m{member:04d}", begin, "GPU")
+        _progress(clock, f"analysis in {seconds:.1f}s" + ("" if spec is None else f" (member {member})"))
+        analysis = analysis.expand_dims(ensemble=np.array([index]), axis=0).expand_dims(
+            lead_time=np.array([np.timedelta64(0, "h")]), axis=2)
+        area = request.get("area")
+        if area:
+            south, west, north, east = (float(value) for value in area)
+            lat, lon = _labels(analysis, "lat"), _labels(analysis, "lon")
+            # One axis at a time: a device-backed array then never sees a two-array (pointwise) index.
+            analysis = analysis.isel(lat=np.flatnonzero((lat >= south) & (lat <= north)))
+            analysis = analysis.isel(lon=np.flatnonzero((lon >= west) & (lon <= east)))
+        if io is None:
+            io = ParallelFrames(request["output"], request["members"], int(request["seed"]), workers,
+                                _frame_seeds(request, spec), request.get("output_attributes"))
+            io.add_array(analysis)
+        io.write(analysis)
+        if record is not None:
+            members.append(dict(record, inference_seconds=round(seconds, 3)))
     begin = time.perf_counter()
-    io = ParallelFrames(request["output"], request["members"], int(request["seed"]), workers,
-                        None, request.get("output_attributes"))
-    io.add_array(analysis)
-    io.write(analysis)
     files = io.close()
     stage("staging_tail", begin, f"{workers} processes")
     inventory = dict(counts=counts, window_hours=obs["window_hours"],
@@ -1330,8 +1341,11 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
                              request["model_class"], _analysis_time(request)))
     if sources_by_stream is not None:
         inventory.update(source=wis2["mode"], by_source=sources_by_stream, wis2=wis2.get("receipt"))
-    return dict(files=files, observations=inventory, inference_seconds=round(inference, 3), device=device,
-                kernels=kernels)
+    result = dict(files=files, observations=inventory, inference_seconds=round(inference, 3), device=device,
+                  kernels=kernels)
+    if spec is not None:
+        result["ensemble"] = _ensemble_record(spec, members)
+    return result
 
 
 def _load_obs_module(name):
@@ -1435,27 +1449,51 @@ def assimilate_aida(request, workers, clock, stage, device):
     if not any(counts.values()):
         raise ValueError(f"no observations in the window around {request['init']}; "
                          "an analysis from no observations is refused")
-    _synchronize(torch, device)
+    spec, ensemble = _analysis_ensemble(request)
+    io, inference, members = None, 0.0, []
+    for index, member in _member_runs(request, spec):
+        # Member 0 with no --da-obs-deny reads the frames as fetched and the default background: the
+        # deterministic analysis.
+        member_frames, record = ((frames, None) if spec is None
+                                 else ensemble.apply_member(frames, slots, spec, member))
+        member_background = background
+        if spec is not None and spec.get("background_members") and member:
+            begin = time.perf_counter()
+            ens_member = int(spec["background_mapping"][str(member)])
+            member_background, member_record = _aida_member_background(
+                obs, signatures[:2], sources, init, lead, fetch_data, infer_grid, ens_member)
+            stage(f"background-m{member:04d}", begin, "network")
+            record = dict(record, background=dict(member_record, valid=valid))
+        elif record is not None:
+            record = dict(record, background={"ens_member": (background_record.get("kwargs") or {}).get("member"),
+                                              "source": background_record.get("source"), "shared": True})
+        _synchronize(torch, device)
+        begin = time.perf_counter()
+        with ExitStack() as stack:
+            binning = _aida_windows(model, obs, request, stack)
+            analysis = model(member_background, sst, *member_frames)
+        _synchronize(torch, device)
+        seconds = time.perf_counter() - begin
+        inference += seconds
+        stage("analysis" if spec is None else f"analysis-m{member:04d}", begin, "GPU")
+        _progress(clock, f"analysis in {seconds:.1f}s" + ("" if spec is None else f" (member {member})"))
+        analysis = _analysis_frame(analysis)
+        if index:
+            analysis = analysis.assign_coords(ensemble=np.array([index]))
+        area = request.get("area")
+        if area:
+            south, west, north, east = (float(value) for value in area)
+            lat, lon = _labels(analysis, "lat"), _labels(analysis, "lon")
+            analysis = analysis.isel(lat=np.flatnonzero((lat >= south) & (lat <= north)))
+            analysis = analysis.isel(lon=np.flatnonzero((lon >= west) & (lon <= east)))
+        if io is None:
+            io = ParallelFrames(request["output"], request["members"], int(request["seed"]), workers,
+                                _frame_seeds(request, spec), request.get("output_attributes"))
+            io.add_array(analysis)
+        io.write(analysis)
+        if record is not None:
+            members.append(dict(record, inference_seconds=round(seconds, 3)))
     begin = time.perf_counter()
-    with ExitStack() as stack:
-        binning = _aida_windows(model, obs, request, stack)
-        analysis = model(background, sst, *frames)
-    _synchronize(torch, device)
-    inference = time.perf_counter() - begin
-    stage("analysis", begin, "GPU")
-    _progress(clock, f"analysis in {inference:.1f}s")
-    analysis = _analysis_frame(analysis)
-    area = request.get("area")
-    if area:
-        south, west, north, east = (float(value) for value in area)
-        lat, lon = _labels(analysis, "lat"), _labels(analysis, "lon")
-        analysis = analysis.isel(lat=np.flatnonzero((lat >= south) & (lat <= north)))
-        analysis = analysis.isel(lon=np.flatnonzero((lon >= west) & (lon <= east)))
-    begin = time.perf_counter()
-    io = ParallelFrames(request["output"], request["members"], int(request["seed"]), workers,
-                        None, request.get("output_attributes"))
-    io.add_array(analysis)
-    io.write(analysis)
     files = io.close()
     stage("staging_tail", begin, f"{workers} processes")
     inventory = dict(counts=counts, window_hours=obs["window_hours"], satellite=True, archive=obs.get("archive"),
@@ -1466,8 +1504,72 @@ def assimilate_aida(request, workers, clock, stage, device):
                          "AIDA", _analysis_time(request)))
     if by_source is not None:
         inventory.update(source=wis2["mode"], by_source=by_source, wis2=wis2.get("receipt"))
-    return dict(files=files, observations=inventory, inference_seconds=round(inference, 3), device=device,
-                kernels=None)
+    result = dict(files=files, observations=inventory, inference_seconds=round(inference, 3), device=device,
+                  kernels=None)
+    if spec is not None:
+        result["ensemble"] = _ensemble_record(spec, members)
+    return result
+
+
+def _aida_member_background(obs, signatures, sources, init, lead, fetch_data, infer_grid, ens_member):
+    """An analysis-ensemble member's AIDA background (``--da-background-members``): IFS ENS member
+    ``ens_member`` in place of the default member 1, by the same route as the control's (the model's own
+    IFS_ENS step 0 at a whole six-hour background, else the planned lead or blend). The SST stays the
+    control's. Returns ``(background, record)``."""
+    import numpy as np
+    plan = obs.get("background_plan")
+    if plan is None or (plan["mode"] == "exact" and plan.get("source", "ifs-ens") == "ifs-ens"):
+        kwargs = dict(obs.get("background", {}).get("kwargs") or {}, member=int(ens_member))
+        source = type(sources[0])(**kwargs)
+        background = fetch_data(source, init, np.asarray(signatures[0].coords["variable"].values),
+                                lead_time=lead, target_grid=infer_grid(signatures[0]))
+        return background, dict(source=type(sources[0]).__name__, kwargs=kwargs, ens_member=int(ens_member),
+                                lead_hours=int(obs["background_lead_hours"]))
+    background, _, record = _planned_aida_background(plan, obs, signatures, init, lead, fetch_data, infer_grid,
+                                                     ens_member=ens_member, with_sst=False)
+    return background, dict(record, ens_member=int(ens_member))
+
+
+def _analysis_ensemble(request):
+    """An analysis ensemble's spec (``request["ensemble"]``) and woof/obs/e2s_da_ensemble.py, or ``(None, None)``
+    for the deterministic analysis."""
+    spec = request.get("ensemble")
+    if not spec:
+        return None, None
+    return spec, _load_obs_module("e2s_da_ensemble")
+
+
+def _member_runs(request, spec):
+    """``(index, member)`` per analysis: every requested member of an ensemble, one after the other with the model
+    loaded once (no batch axis: each member reads its own observation frames); otherwise the one member."""
+    members = [int(member) for member in request["members"]]
+    return list(enumerate(members)) if spec is not None else [(0, members[0])]
+
+
+def _frame_seeds(request, spec):
+    """Each member frame's ``earth2_generation_seed``: the control keeps the run's seed (its frame is today's),
+    the others their spawned seed. ``None`` (the run's seed) without an ensemble."""
+    if spec is None or not spec.get("member_plan"):
+        return None
+    seeds = {int(item["member"]): int(item["seed"]) for item in spec["member_plan"]}
+    # The control's seed is the row's (a plain member-0 run's), whatever the member list's order (2,0 runs with the
+    # request seed of member 2).
+    control = int(spec.get("control_seed", request["seed"]))
+    return [control if int(member) == 0 else seeds[int(member)] for member in request["members"]]
+
+
+def _ensemble_record(spec, members):
+    """The runner's account of an analysis ensemble: how the members ran and what each read."""
+    plan = {int(item["member"]): item for item in spec.get("member_plan") or ()}
+    blank = {"seed": None, "spawn_key": None, "noise_ids": {}}
+    return {"execution": "loop",
+            "why": "the model is loaded once and called once per member: each member reads its own observation "
+                   "frames (and, with --da-background-members, its own background), which the analysis "
+                   "models take one analysis time at a time, with no member (batch) axis",
+            "base_seed": spec.get("base_seed"),
+            "members": [dict(record, seed=plan.get(int(record["member"]), blank)["seed"],
+                             spawn_key=plan.get(int(record["member"]), blank)["spawn_key"],
+                             noise_ids=plan.get(int(record["member"]), blank)["noise_ids"]) for record in members]}
 
 
 def _aida_windows(model, obs, request, stack):
@@ -1505,12 +1607,15 @@ def _aida_windows(model, obs, request, stack):
     return record
 
 
-def _planned_aida_background(plan, obs, signatures, init, lead, fetch_data, infer_grid):
+def _planned_aida_background(plan, obs, signatures, init, lead, fetch_data, infer_grid, ens_member=None,
+                             with_sst=True):
     """AIDA's background and SST from ``plan`` (``earth2_background.background_plan``): one lead, or two
     bracketing leads blended per variable; the SST from the bracketing daily OISST fields.
 
     The fields are relabelled to the analysis's own (time, lead) so the model takes them as its
-    background at ``init + lead``. Returns ``(background, sst, record)``."""
+    background at ``init + lead``. ``ens_member`` (an analysis ensemble's ``--da-background-members``) takes
+    that IFS ENS member instead of the choice's own; ``with_sst`` False leaves the SST (``None``) to the
+    caller. Returns ``(background, sst, record)``."""
     from datetime import datetime
     import numpy as np
     background_module = _background_module()
@@ -1518,7 +1623,8 @@ def _planned_aida_background(plan, obs, signatures, init, lead, fetch_data, infe
     choice = obs["background_choices"]["woof" if name.startswith("woof:") else name]
     background_signature, sst_signature = signatures
     variables = [str(item) for item in np.asarray(background_signature.coords["variable"].values)]
-    record = dict(source=choice["class"], kwargs=choice.get("kwargs"), choice=name, plan=plan,
+    kwargs = choice.get("kwargs") if ens_member is None else dict(choice.get("kwargs") or {}, member=int(ens_member))
+    record = dict(source=choice["class"], kwargs=kwargs, choice=name, plan=plan,
                   lead_hours=int(obs["background_lead_hours"]))
     if choice.get("note"):
         record["note"] = choice["note"]
@@ -1536,7 +1642,7 @@ def _planned_aida_background(plan, obs, signatures, init, lead, fetch_data, infe
         missing = [item for item in variables if item not in vocabulary]
         if missing:
             raise ValueError(f"the {name} background has no {missing}; AIDA takes no background with a field missing")
-        source = getattr(data, choice["class"])(**choice.get("kwargs", {}))
+        source = getattr(data, choice["class"])(**(kwargs or {}))
         leads = np.array([np.timedelta64(int(hours), "h") for hours in plan["leads_hours"]]).astype("timedelta64[ns]")
         start = np.array([np.datetime64(datetime.fromisoformat(plan["init"]))], dtype="datetime64[ns]")
         fields = fetch_data(source, start, np.asarray(variables), lead_time=leads,
@@ -1552,6 +1658,8 @@ def _planned_aida_background(plan, obs, signatures, init, lead, fetch_data, infe
                                                  periods=(step, step))
         record["kinds"] = sorted(set(kinds.values()))
     background = _relabelled(fields.isel(lead_time=[0]), blended, init, lead)
+    if not with_sst:
+        return background, None, record
     sst, record["sst"] = _planned_sst(obs, sst_signature, init, lead, fetch_data, infer_grid)
     return background, sst, record
 
@@ -1960,6 +2068,13 @@ def main(argv) -> int:
             Path(request["output"]).with_suffix(".weights.json").write_text(
                 json.dumps(assets, indent=2) + "\n", encoding="utf-8")
         finished = time.perf_counter()
+        # An analysis ensemble (woof/obs/e2s_da_ensemble.py): one model call per member, its record beside.
+        extra = ({} if result.get("ensemble") is None else
+                 {"ensemble": result["ensemble"], "workflow_calls": len(request["members"]),
+                  "seeds": _frame_seeds(request, request["ensemble"]),
+                  "seed_scope": "analysis ensemble: member 0 is the deterministic control; members past it "
+                                "draw their observation thinning and perturbation from SeedSequence(base_seed)"
+                                ".spawn(N); the analysis models themselves draw no random numbers"})
         print(json.dumps({
             "schema": "gpuwm-earth2-run-v2", "kind": "assimilation", "stages": stages,
             "package_root": request.get("package_root") or request.get("weights_package"),
@@ -1977,7 +2092,7 @@ def main(argv) -> int:
             "files": result["files"], "observations": result["observations"],
             "inference_seconds": result["inference_seconds"],
             "loader_inputs": [], "constructed_model": None,
-            "weight_cache": request["weight_cache"], "weights": assets,
+            "weight_cache": request["weight_cache"], "weights": assets, **extra,
         }), flush=True)
         return 0
     io = None
