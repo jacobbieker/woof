@@ -67,7 +67,8 @@ def main_4dvar(argv: Sequence[str], prog: str = "woof rda torch-4dvar") -> int:
     ap.add_argument("--out-dir", type=Path, required=True)
     ap.add_argument("--max-iters", type=int, default=9)
     ap.add_argument("--slot-minutes", type=float, default=60.0)
-    ap.add_argument("--device", default="cuda")
+    ap.add_argument("--device", default="auto", help="cuda, mps (the Metal GPU, float32) or cpu; auto takes cuda, then mps, "
+                    "then cpu (default)")
     ap.add_argument("--noise-seed", type=int, default=0, help="seed of the one fixed noise vector (default 0)")
     ap.add_argument("--gradient-check", type=int, default=2, help="random directions in the gradient check besides "
                     "the steepest descent (default 2; -1 skips the check)")
@@ -94,7 +95,11 @@ def main_4dvar(argv: Sequence[str], prog: str = "woof rda torch-4dvar") -> int:
     t0 = parse_utc(args.start)
     hours = _hours(args.window)
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    model = load_model(args.model, revision=args.revision, device=args.device, noise_seed=args.noise_seed,
+    from .precision import precision_for, resolve_device
+
+    device = resolve_device(args.device)
+    print(f"torch-4dvar: device {device}, arithmetic {precision_for(device).name}")
+    model = load_model(args.model, revision=args.revision, device=device, noise_seed=args.noise_seed,
                        gradient_checkpointing=args.gradient_checkpointing, local_files_only=args.local_files_only,
                        deterministic=not args.nondeterministic, offload_activations=args.offload_activations,
                        checkpoint_rows=args.checkpoint_rows)
@@ -128,6 +133,7 @@ def main_4dvar(argv: Sequence[str], prog: str = "woof rda torch-4dvar") -> int:
                          "command": " ".join([prog] + list(argv))}
     (args.out_dir / "receipt.json").write_text(json.dumps(receipt, indent=2, default=str) + "\n", encoding="utf-8")
     s = receipt["solver"]
+    print(f"torch-4dvar: precision {json.dumps(receipt['precision'])}")
     print(f"torch-4dvar: J {s['J_init']:.3f} -> {s['J_final']:.3f} ({s['cost_drop_pct']:.2f} %), "
           f"{s['iters_completed']} iterations; receipt {args.out_dir / 'receipt.json'}")
     return 0

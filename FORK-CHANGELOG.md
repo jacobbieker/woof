@@ -16,6 +16,10 @@ releases and is kept as upstream wrote it.
   written as `-mNNNN-f0000.nc` with WRF and hex member handoffs; `prep_handoff`
   takes a minute cycle; `tools/earth2_da_spread_skill.py` scores spread and skill.
   The two analysis rows now declare members in the hex init table.
+- Fix: Earth-2 analyses (AIDA, HealDA) that read NNJA observations load earth2bufr's Rust extension
+  once, before decoding starts. earth2bufr 0.1.x loads it lazily without a lock, so concurrent
+  decoder threads (an off-cycle AIDA analysis reads the 06 and 12 UTC files together) could see
+  `None` and fail with `'NoneType' object has no attribute 'set_num_threads_rust'`. No numeric change.
 - Carries upstream WOOF 1.2.9 (1.2.8 and 1.2.9 merged on 1.2.7; recast-woof-data 1.2.9;
   engines unchanged). Only WOOF-RDA changes upstream, taken as shipped: global aircraft
   dumps, the aircraft temperature screen and a 25 m/s upper-wind gross check in

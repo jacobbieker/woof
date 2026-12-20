@@ -319,3 +319,28 @@ mesh order; each moved member binds its own mask. Old prepared 20-class
 inputs without this field are refused for TC exchange because lake
 identity cannot be reconstructed from category 17. Use identical prepared
 inputs for the TC ON/OFF comparison.
+
+To couple MPAS-Ocean v8.4.2 to a moving run (`--ocean-mode mpas-ocean`,
+experimental, plan M2), add an `mpas_ocean` block to the case before
+preparation:
+
+```json
+"mpas_ocean": {"reference_grid": "x1.655362.grid.nc", "vertical_grid": "60layerPHC"}
+```
+
+`reference_grid` is required. It is the moving region's geometry master:
+every member's ocean cell takes its depth as the exact-overlap mean of this
+grid's cells, with `min_pbc_fraction` 0, so the members rest at one volume.
+The optional keys `cache`, `bathymetry`, `analysis`, `vertical_grid`, `ssh`
+and `velocity` are passed to `python -m woof.hex.mpas_ocean.global_init_v842`.
+Preparation builds each member's own `NAME.ocean.init.nc` beside its init,
+and every segment gets `--ocean-mode mpas-ocean --mpas-ocean-init` for its
+member. Do not name `--mpas-ocean-init` in `physics_args` or `--forecast-arg`.
+At a move the carrier's coupled ocean is remapped onto the new member's
+ocean (`woof.hex.coupled.ocean_moving`). Volume, heat and salt are
+conserved to 1e-14, and the volume a band's new bathymetry holds
+differently is spread over the whole ocean. The atmosphere's window sums
+are remapped too, and the books, clock and window count carry on. The
+coupled run's receipt lists the moves with their cumulative global ssh
+shift, and a warning is logged beyond 1 cm. The coupled sea ice
+(`--mpas-ocean-sea-ice`) is refused on a moving run for now.

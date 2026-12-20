@@ -35,6 +35,7 @@ from ..engines.global_4dvar.global_obs_ops import (
     SurfaceObsSet,
     UpperAirObsSet,
 )
+from .det_index import take_level, take_rows, use_det_index
 from .schema import StateSchema
 
 #: Standard-atmosphere lapse rate used to reduce sea-level pressure to the orography [K m-1].
@@ -96,8 +97,11 @@ def surface_pressure(h, T, qv, p_lev, z_sfc):
     k = torch.where(above.any(0), above.to(torch.float32).argmax(0), torch.full_like(z_sfc, nz - 1, dtype=torch.int64))
     under = k > 0
     km = (k - 1).clamp(min=0)
-    h_k, h_km = h.gather(0, k[None])[0], h.gather(0, km[None])[0]
-    tv_k, tv_km = tv.gather(0, k[None])[0], tv.gather(0, km[None])[0]
+    if use_det_index(h.device):                          # MPS: no scatter in the backward (det_index)
+        h_k, h_km, tv_k, tv_km = take_level(h, k), take_level(h, km), take_level(tv, k), take_level(tv, km)
+    else:
+        h_k, h_km = h.gather(0, k[None])[0], h.gather(0, km[None])[0]
+        tv_k, tv_km = tv.gather(0, k[None])[0], tv.gather(0, km[None])[0]
     span = torch.where(under, h_k - h_km, torch.ones_like(h_k))
     w = (z_sfc - h_km) / span
     tv_s = tv_km + w * (tv_k - tv_km)
@@ -118,9 +122,14 @@ def operator_fields(tables: GridTables, state: Mapping[str, Any], static: Mappin
     any_t = state[sch.key("T")]
     dev, dt = any_t.device, any_t.dtype
     order = torch.as_tensor(tables.order, device=dev)
+    if use_det_index(dev):                               # MPS: the level permutation's backward is a gather
+        inv = torch.as_tensor(np.argsort(tables.order), device=dev)
 
-    def lv(role: str):
-        return state[sch.key(role)][0].index_select(0, order).reshape(nz, nc)
+        def lv(role: str):
+            return take_rows(state[sch.key(role)][0], order, inv).reshape(nz, nc)
+    else:
+        def lv(role: str):
+            return state[sch.key(role)][0].index_select(0, order).reshape(nz, nc)
 
     up: Dict[str, Any] = {"T": lv("T"), "u": lv("u"), "v": lv("v")}
     up["qv"] = lv("qv") if sch.key("qv") in sch.level_keys else torch.zeros((nz, nc), device=dev, dtype=dt)

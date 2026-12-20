@@ -727,7 +727,11 @@ class MovingRoute:
         if cpl is None and physics.get("ocean_coupled") is not None:
             raise ValueError("the checkpoint ran the coupled ocean; this run does not select --ocean-mode coupled")
         if cpl is not None:
-            cpl.restore_state(physics.get("ocean_coupled"), donors if weights is not None else None)
+            if weights is not None and getattr(cpl, "moves_with_weights", False):
+                # --ocean-mode mpas-ocean: the ocean carried by its own conservative map (plan M2)
+                cpl.restore_state(physics.get("ocean_coupled"), weights=weights)
+            else:
+                cpl.restore_state(physics.get("ocean_coupled"), donors if weights is not None else None)
 
     @staticmethod
     def _pool_name(layout, pool, name):

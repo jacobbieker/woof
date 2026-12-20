@@ -204,6 +204,31 @@ def card_arguments(cards: int, case, extra=()) -> list[str]:
     return ['--samehost-devices', ','.join(str(card) for card in range(cards))]
 
 
+def member_ocean_arguments(case, member, extra=()) -> list[str]:
+    """A moving run's coupled MPAS-Ocean (a case ``mpas_ocean`` block, plan M2): each member's own ocean init
+    (``--mpas-ocean-init``, prepared beside its atmosphere init) and ``--ocean-mode mpas-ocean``."""
+    if not member.get('ocean_init'):
+        if case.get('mpas_ocean'):
+            raise SystemExit(f'member {member.get("name")} has no ocean init; prepare it again (case mpas_ocean)')
+        return []
+    from .moving_case import resolve_physics
+    given = [str(arg) for arg in resolve_physics(case, extra)]
+    if any(arg == '--mpas-ocean-init' or arg.startswith('--mpas-ocean-init=') for arg in given):
+        # Breakage prevented: one ocean init for every member; a move needs the member's own (culled from its mesh)
+        raise SystemExit('the case mpas_ocean block gives each member its own --mpas-ocean-init; drop it from '
+                         'physics_args and --forecast-arg')
+    ice = [given[i + 1] for i, arg in enumerate(given[:-1]) if arg == '--mpas-ocean-sea-ice']
+    ice += [arg.split('=', 1)[1] for arg in given if arg.startswith('--mpas-ocean-sea-ice=')]
+    if any(value != 'none' for value in ice):
+        # refused here, not at the first move: the coupled sea ice's state is not carried across a move yet
+        raise SystemExit('a moving run does not carry the coupled sea ice yet; drop --mpas-ocean-sea-ice')
+    modes = [given[i + 1] for i, arg in enumerate(given[:-1]) if arg == '--ocean-mode']
+    modes += [arg.split('=', 1)[1] for arg in given if arg.startswith('--ocean-mode=')]
+    if any(mode != 'mpas-ocean' for mode in modes):
+        raise SystemExit(f'the case mpas_ocean block couples MPAS-Ocean, and the physics name --ocean-mode {modes}')
+    return [*([] if modes else ['--ocean-mode', 'mpas-ocean']), '--mpas-ocean-init', str(member['ocean_init'])]
+
+
 def label_argv(arguments) -> list[str]:
     """The run's ``--model-label``/``--brand``, for every segment's product stage."""
 
@@ -221,7 +246,7 @@ def segment_command(case, member, seg: Path, hours: float, history_minutes: floa
     visible cards of this host (:func:`card_arguments`).
     """
     from .moving_case import resolve_physics
-    extra = [*extra, *card_arguments(cards, case, extra)]
+    extra = [*extra, *card_arguments(cards, case, extra), *member_ocean_arguments(case, member, extra)]
     return hexcore_command(
         'forecast', '--mesh', member['mesh'], '--grid', member['grid'], '--static', member['static'],
         '--init', member['init'], '--start-time', case['start_time'], '--init-source', init_source,
@@ -441,6 +466,10 @@ class Controller:
         # has no progress or carrier hooks, so refuse before any member preparation.
         from .moving_case import resolve_physics
         flags = resolve_physics(self.case, getattr(a, 'forecast_arg', []))
+        from .nest_triggers import moving_refusal as nest_moving_refusal
+        nest_refusal = nest_moving_refusal(flags)
+        if nest_refusal is not None:
+            raise SystemExit(nest_refusal)
         rate = '8'
         for index, flag in enumerate(flags):
             if flag == '--fullstep-lts-max-rate' and index + 1 < len(flags):

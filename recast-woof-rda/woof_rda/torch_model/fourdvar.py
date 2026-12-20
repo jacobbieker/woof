@@ -47,6 +47,16 @@ TAYLOR_STEPS = (1e-1, 3e-2, 1e-2, 3e-3, 1e-3)
 GRADIENT_CHECK_RTOL = 0.02
 
 
+def _host_vec(a: Any) -> np.ndarray:
+    """A device vector as host float64 (receipt and gate copies, outside the solve)."""
+    return a.detach().cpu().double().numpy()
+
+
+def _host_phys(by_step: Mapping[int, Mapping[str, Mapping[str, Any]]]) -> Dict[int, Dict[str, Dict[str, np.ndarray]]]:
+    return {s: {part: {k: t.detach().cpu().double().numpy() for k, t in f.items()} for part, f in d.items()}
+            for s, d in by_step.items()}
+
+
 def _sha16(a: np.ndarray) -> str:
     return hashlib.sha256(np.ascontiguousarray(a).tobytes()).hexdigest()[:16]
 
@@ -88,8 +98,13 @@ class TorchWindow:
     grad_keys = B_KEYS
 
     def __init__(self, model: Any, tables: GridTables, xb: Mapping[str, Any], static: Mapping[str, Any],
-                 history: Sequence[Mapping[str, Any]], t0_s: int, n_steps: int, slot_s: float):
+                 history: Sequence[Mapping[str, Any]], t0_s: int, n_steps: int, slot_s: float,
+                 precision: Any = None):
         self.model = model
+        # a precision not on the host (float32 on MPS): the increment, the operator fields, their cotangents and the
+        # gradient stay device tensors in its dtype; otherwise NumPy float64 in and out, as before
+        self.precision = precision if (precision is not None and not precision.on_host) else None
+        self.op_dtype = self.precision.torch_dtype() if self.precision is not None else None
         self.tables = tables
         self.schema = model.schema
         self.xb = dict(xb)
@@ -99,7 +114,8 @@ class TorchWindow:
         self.n_steps = int(n_steps)
         self.dt_s = int(model.schema.time_step_s)
         self.slot_s = float(slot_s)
-        self.inc = IncrementMap(tables, self.schema, self.xb, self.static)
+        self.inc = (IncrementMap(tables, self.schema, self.xb, self.static) if self.precision is None
+                    else IncrementMap(tables, self.schema, self.xb, self.static, dtype=self.op_dtype))
         self.device = self.xb[self.schema.key("T")].device
         self._leaf = None
         self._slots = None
@@ -137,6 +153,8 @@ class TorchWindow:
         import torch
 
         dt = self.xb[self.schema.key("T")].dtype
+        if self.precision is not None:
+            return {k: dx_np[k].detach().to(device=self.device, dtype=dt).clone().requires_grad_(grad) for k in B_KEYS}
         return {k: torch.tensor(np.asarray(dx_np[k]), dtype=dt, device=self.device, requires_grad=grad) for k in B_KEYS}
 
     # -- the solver's adapter interface --------------------------------------------------------------------------
@@ -156,12 +174,19 @@ class TorchWindow:
         return slots
 
     def slot_to_phys(self, slot: Mapping[str, Mapping[str, Any]]):
+        if self.precision is not None:
+            return {part: {k: t.detach().to(self.op_dtype).contiguous() for k, t in f.items()}
+                    for part, f in slot.items() if f}
         return {part: to_operator_arrays(f) for part, f in slot.items() if f}
 
     def phys_cot_to_slot(self, cot: Mapping[str, Mapping[str, Any]], slot: Mapping[str, Mapping[str, Any]]):
         out = {}
         for part, c in cot.items():
             f = slot[part]
+            if self.precision is not None:
+                out[part] = {k: c[k].to(f[k].dtype).reshape(f[k].shape) for k in c
+                             if k in f and getattr(f[k], "requires_grad", False)}
+                continue
             out[part] = {k: from_operator_array(c[k], f[k]) for k in c if k in f and getattr(f[k], "requires_grad", False)}
         return out
 
@@ -179,8 +204,13 @@ class TorchWindow:
                     grads.append(g)
         if tensors:
             torch.autograd.backward(tensors, grads)
-        out = {k: (leaf.grad.detach().double().cpu().numpy() if leaf.grad is not None
-                   else np.zeros(tuple(leaf.shape))) for k, leaf in self._leaf.items()}
+        if self.precision is not None:
+            out = {k: (leaf.grad.detach().to(self.op_dtype) if leaf.grad is not None
+                       else torch.zeros(tuple(leaf.shape), device=self.device, dtype=self.op_dtype))
+                   for k, leaf in self._leaf.items()}
+        else:
+            out = {k: (leaf.grad.detach().double().cpu().numpy() if leaf.grad is not None
+                       else np.zeros(tuple(leaf.shape))) for k, leaf in self._leaf.items()}
         self._slots = None
         self.n_backward += 1
         self._sync()
@@ -192,6 +222,8 @@ class TorchWindow:
 
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
+        elif self.device.type == "mps":
+            torch.mps.synchronize()
 
     # -- without the graph ---------------------------------------------------------------------------------------
     def states(self, dx_np: Optional[Mapping[str, np.ndarray]]) -> List[Dict[str, Any]]:
@@ -215,6 +247,8 @@ def cost(window: TorchWindow, B: LatLonBalancedB, ops: Mapping[int, SlotOperator
     traj = window.states(dx)
     phys = window.slot_phys(traj, sorted(ops))
     jo = sum(ops[s].eval_cost_and_cotangent(phys[s])[0] for s in sorted(ops))
+    if window.precision is not None:                     # device tensors: one read of the scalar
+        return float(0.5 * (v * v).sum() + jo)
     return 0.5 * float(np.dot(v, v)) + float(jo)
 
 
@@ -232,6 +266,8 @@ def cost_and_gradient(window: TorchWindow, B: LatLonBalancedB, ops: Mapping[int,
             c = {part: {k: a * 0.0 for k, a in d.items()} for part, d in c.items()}
         cots[s] = window.phys_cot_to_slot(c, slots[s])
     g_dx = window.adjoint_slots(cots)
+    if window.precision is not None:                     # the gradient stays on the device
+        return float(0.5 * (v * v).sum() + jo), v + B.adjoint_from_prog_cot(g_dx)
     return 0.5 * float(np.dot(v, v)) + float(jo), np.asarray(v, dtype=np.float64) + B.adjoint_from_prog_cot(g_dx)
 
 
@@ -285,7 +321,7 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
                     verify_withheld: bool = True, huber_delta: float = 3.0,
                     upper_wind_gross_ms: float = UPPER_WIND_GROSS_MS, repeat_check: bool = True,
                     write_outputs: bool = True, b_options: Optional[Mapping[str, Any]] = None,
-                    deterministic: bool = True,
+                    deterministic: bool = True, precision: Any = None,
                     log=print) -> Dict[str, Any]:
     """One 4D-Var window: returns the receipt (also written to ``out_dir/receipt.json``).
 
@@ -311,6 +347,14 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
     slot_s = float(slot_minutes) * 60.0
     n_slots = int(round(n_steps * sch.time_step_s / slot_s)) + 1
     dev = getattr(model, "device", torch.device("cpu"))
+    from .precision import PRECISIONS, precision_for
+
+    # the device's arithmetic (float32 on MPS, float64 elsewhere), or a named / given ``Precision`` (tests, FU-S3b)
+    prec = precision_for(dev) if precision is None else (PRECISIONS[precision] if isinstance(precision, str)
+                                                         else precision)
+    if getattr(prec, "emulated", False):
+        raise NotImplementedError("ff64 (emulated float64) covers B so far; the operators and the solver follow "
+                                  "(FU-S3b)")
     if dev.type == "cuda":
         torch.cuda.reset_peak_memory_stats(dev)
     card = CardPeak()
@@ -318,6 +362,12 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
     try:
         t = time.perf_counter()
         decode_check = None
+        from .metal_bridge import frame_to_device, frames_to_device, has_facade
+
+        facade_in = has_facade(static, background, history, background_from)
+        if facade_in:                                    # woof Metal arrays: zero-copy MPS views
+            static, background = frame_to_device(static), frame_to_device(background)
+            history, background_from = frames_to_device(history), frames_to_device(background_from)
         model.bind(static=static, history=history)
         hist = [model.prepare(h) for h in history]
         if background is None:
@@ -338,7 +388,8 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
         t = time.perf_counter()
         tables = GridTables(sch)
         window = TorchWindow(model, tables, xb, model.static if hasattr(model, "static") else static, hist, t0_s,
-                             n_steps, slot_s)
+                             n_steps, slot_s, precision=prec)
+        on_device = window.precision is not None        # float32 on MPS: B, operators, control and solver on the GPU
         traj_b = window.states(None)
         steps = list(range(n_slots))
         bg_phys_np = {}
@@ -366,6 +417,12 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
         T_mean = bg_phys_np[0]["upper"]["T"].mean(axis=1)
         qv_mean = bg_phys_np[0]["upper"]["qv"].mean(axis=1)
         B = LatLonBalancedB(tables, T_mean, qv_mean, **dict(b_options or {}))
+        if on_device:                                    # built once on the host, uploaded once
+            from .device_b import DeviceLatLonBalancedB
+            from .device_obs import DeviceSlotOperator
+
+            B = DeviceLatLonBalancedB(B, dev, prec.torch_dtype())
+            ops = {s: DeviceSlotOperator(op, tables, dev, prec.torch_dtype()) for s, op in ops.items()}
         stages["background_error_s"] = time.perf_counter() - t
 
         receipt: Dict[str, Any] = {
@@ -377,8 +434,9 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
                        "slots": n_slots, "slot_minutes": float(slot_minutes),
                        "time_interpolation": "linear between the model states either side of a slot",
                        "history": f"{len(hist)} earlier frame(s) bound, not controlled", "background": bg_note},
-            "precision": {"model": str(xb[sch.key('T')].dtype).replace("torch.", ""), "operators": "float64",
-                          "control_and_B": "float64"},
+            "precision": ({"model": str(xb[sch.key('T')].dtype).replace("torch.", ""), "operators": "float64",
+                           "control_and_B": "float64"} if prec.name == "float64" else
+                          prec.describe(str(xb[sch.key('T')].dtype).replace("torch.", ""))),
             "decode_check": decode_check,
             "deterministic_algorithms": deterministic_on,
             "device": str(dev), "card": torch.cuda.get_device_name(dev) if dev.type == "cuda" else None,
@@ -389,21 +447,30 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
                                             f"{huber_delta}, upper-air wind gross check {upper_wind_gross_ms} m/s"},
         }
 
+        if on_device:                                    # the gate of B's adjoint at the device precision
+            from .device_b import adjoint_dot_test
+
+            dot = adjoint_dot_test(B)
+            receipt["adjoint_dot_test"] = {**dot, "rtol": prec.dot_rtol, "passed": bool(dot["rel"] < prec.dot_rtol)}
         # zero in, zero out; first cost and gradient; repeat
         t = time.perf_counter()
-        v0 = np.zeros(B.total_size)
+        v0 = (torch.zeros(B.total_size, device=dev, dtype=prec.torch_dtype()) if on_device
+              else np.zeros(B.total_size))
         with torch.no_grad():
             x_zero = window.start_state(window._dx_tensors(B.forward(v0), False))
         zero_state = all(bool(torch.equal(x_zero[k], xb[k])) for k in sch.dynamic_keys)
         _, g_zero = cost_and_gradient(window, B, ops, v0, zero_cotangent=True)
         j0, g0 = cost_and_gradient(window, B, ops, v0)
         stages["first_gradient_s"] = time.perf_counter() - t
+        if on_device:                                    # the receipt's copies (the solve itself never reads them)
+            g_zero, g0 = _host_vec(g_zero), _host_vec(g0)
         receipt["zero_in_zero_out"] = {"start_equals_background_at_v0": zero_state,
                                        "gradient_max_abs_with_zero_cotangent": float(np.max(np.abs(g_zero))),
                                        "passed": bool(zero_state and float(np.max(np.abs(g_zero))) == 0.0)}
         receipt["first"] = {"J": j0, "gradient_norm": float(np.linalg.norm(g0)), "gradient_sha16": _sha16(g0)}
         if repeat_check:
             j0b, g0b = cost_and_gradient(window, B, ops, v0)
+            g0b = _host_vec(g0b) if on_device else g0b
             receipt["repeat"] = {"J_equal": j0b == j0, "gradient_equal": bool(np.array_equal(g0b, g0)),
                                  "gradient_max_rel_diff": float(np.max(np.abs(g0b - g0)) / max(np.max(np.abs(g0)), 1e-300)),
                                  "J_second": j0b, "gradient_sha16_second": _sha16(g0b)}
@@ -411,17 +478,28 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
 
         t = time.perf_counter()
         if gradient_check_directions >= 0:
-            receipt["gradient_check"] = gradient_check(lambda vv: cost(window, B, ops, vv), v0, j0, g0,
-                                                       n_random=gradient_check_directions, steps=taylor_steps, log=log)
+            if on_device:                                # each perturbed control uploaded once per cost
+                J_check = lambda vv: cost(window, B, ops, torch.as_tensor(vv).to(device=dev, dtype=v0.dtype))
+            else:
+                J_check = lambda vv: cost(window, B, ops, vv)
+            receipt["gradient_check"] = gradient_check(J_check, _host_vec(v0) if on_device else v0, j0, g0,
+                                                       n_random=gradient_check_directions, steps=taylor_steps,
+                                                       rtol=prec.taylor_rtol, log=log)
         stages["gradient_check_s"] = time.perf_counter() - t
 
         t = time.perf_counter()
-        _, _, v_opt, sol = run_global_4dvar_lbfgs(
+        if on_device:
+            from .device_solver import run_device_4dvar_lbfgs
+
+            solver, solver_name = run_device_4dvar_lbfgs, "run_device_4dvar_lbfgs (run_global_4dvar_lbfgs on the device)"
+        else:
+            solver, solver_name = run_global_4dvar_lbfgs, "run_global_4dvar_lbfgs"
+        _, _, v_opt, sol = solver(
             window, B, ops, n_steps, max_iters=int(max_iters), lbfgs_m=SOLVER_DEFAULTS["lbfgs_m"],
             init_step_scale=SOLVER_DEFAULTS["init_step_scale"], max_step_rms=SOLVER_DEFAULTS["max_step_rms"],
             box_clip=SOLVER_DEFAULTS["box_clip"], tag="torch_4dvar")
         stages["minimisation_s"] = time.perf_counter() - t
-        receipt["solver"] = {"name": "run_global_4dvar_lbfgs", **SOLVER_DEFAULTS, "max_iters": int(max_iters),
+        receipt["solver"] = {"name": solver_name, **SOLVER_DEFAULTS, "max_iters": int(max_iters),
                              "loops": "one loop: every iteration runs the full model and its backward", **sol}
         receipt["solver"]["model_forward_calls"] = window.n_forward
         receipt["solver"]["model_backward_calls"] = window.n_backward
@@ -429,6 +507,8 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
         t = time.perf_counter()
         dx_opt = B.forward(v_opt)
         traj_a = window.states(dx_opt)
+        if on_device:
+            v_opt = _host_vec(v_opt)
         receipt["analysis_v"] = {"rms": float(np.sqrt(np.mean(v_opt ** 2))), "sha16": _sha16(v_opt)}
         if verify_withheld:
             wslots, wsum = load_slots(obs_dir, tables, t0_s, slot_s, n_slots, withheld=True)
@@ -437,6 +517,8 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
             wops = {s: op for s, op in wops.items() if op.parts()}
             pb = window.slot_phys(traj_b, sorted(wops))
             pa = window.slot_phys(traj_a, sorted(wops))
+            if on_device:                                # verification reads host arrays
+                pb, pa = _host_phys(pb), _host_phys(pa)
             rows_b, rows_a = [], []
             for s in sorted(wops):
                 rows_b += innovations(wops[s], pb[s], wslots[s])
@@ -466,7 +548,9 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
             for i, h in enumerate(history):
                 files[f"history_{i}.nc"] = write_frame(out_dir / f"history_{i}.nc", model.restore_missing(model.prepare(h)),
                                                        sch, keys=keys)
-            files["static.nc"] = write_frame(out_dir / "static.nc", static, sch, keys=list(sch.static_keys))
+            static_out = ({k: (v.detach().cpu().numpy() if hasattr(v, "detach") else v) for k, v in static.items()}
+                          if facade_in else static)      # the file is written from the host
+            files["static.nc"] = write_frame(out_dir / "static.nc", static_out, sch, keys=list(sch.static_keys))
             receipt["outputs"] = {"files": files, "start_frames": (
                 "history_0.nc then analysis.nc start the model at the window start; analysis.nc then "
                 "analysis_end.nc start it at the window end")}
