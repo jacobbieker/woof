@@ -1,4 +1,6 @@
-"""[hex_nests] on runs whose loop never arms the look: refused by name, not silently dropped (gap H22, H23, H25).
+"""[hex_nests] on runs whose loop never arms the look: refused by name, not silently dropped (gap H23, H25).
+
+H22 (ArWen active LTS) was refused by A0 and is retired by A1 on one card (woof.hex.nest_look_lts).
 
 CPU only: the refusals are read at the door, in the drivers' entry points and in the moving case reader, before any
 card or member preparation."""
@@ -7,6 +9,7 @@ from __future__ import annotations
 
 import json
 from argparse import Namespace
+from types import SimpleNamespace
 
 import pytest
 
@@ -46,20 +49,10 @@ def test_door_passes_what_arms_and_unarmed_runs():
                                                  fullstep_lts_mode="active"), native=True, environ=environ) is None
 
 
-def test_door_refuses_arwen_active_lts_h22():
-    message = nest_trigger_route_refusal(_arguments(fullstep_local_timestep=True, fullstep_lts_mode="active"),
-                                         native=False, environ={})
-    assert message and "active full-step local time stepping" in message and "hex_nests" in message
-    # Before the request: the door's LTS choice may still pick the fixed step, which arms the look.
+def test_door_passes_arwen_active_lts_on_one_card_a1():
+    """Retired by A1: one-card active LTS looks at macro boundaries (woof.hex.nest_look_lts)."""
     assert nest_trigger_route_refusal(_arguments(fullstep_local_timestep=True, fullstep_lts_mode="active"),
-                                      native=False, environ={}, check_lts=False) is None
-    # The resolved request decides: a choice that turned LTS off passes, active LTS is refused.
-    chosen_fixed = Namespace(fullstep_local_timestep=False, fullstep_lts_mode=None, fullstep_lts_max_rate=None)
-    assert nest_trigger_route_refusal(_arguments(fullstep_local_timestep=True, fullstep_lts_mode="active"),
-                                      native=False, request=chosen_fixed, environ={}) is None
-    request = Namespace(fullstep_local_timestep=True, fullstep_lts_mode="active", fullstep_lts_max_rate=8)
-    assert "active full-step" in nest_trigger_route_refusal(_arguments(), native=False, request=request,
-                                                            environ={})
+                                      native=False, environ={}) is None
 
 
 def test_door_refuses_arwen_several_cards_h23():
@@ -122,7 +115,6 @@ def test_moving_controller_refuses_a_forecast_arg_naming_nest_triggers_before_me
 def test_samehost_executor_refuses_instead_of_dropping_the_look_h23(monkeypatch):
     """THE BREAKAGE (confirmed on bee856a9f by this test without the guard): the installed same-host execute_forecast
     handed a --nest-triggers run to execute_samehost, whose rank loops never arm the look."""
-    from types import SimpleNamespace
 
     from woof.hex import arwen_lightning, solar_sites, wrf_hydro_hex
     from woof.hex.drivers import samehost_forecast_v841 as samehost
@@ -146,7 +138,8 @@ def test_samehost_executor_refuses_instead_of_dropping_the_look_h23(monkeypatch)
     assert len(reached) == 1
 
 
-def test_driver_refuses_nest_triggers_before_the_class_executor_h22(monkeypatch):
+def test_driver_hands_a_one_card_lts_look_to_the_class_executor_a1(monkeypatch):
+    """Retired by A1: execute_forecast hands an armed active-LTS run to the class executor, which arms the look."""
     from woof.hex import wrf_hydro_hex
     from woof.hex.drivers import fullstep_lts_forecast_v841 as fullstep
     from woof.hex.drivers import run_cuda_v841_forecast as drv
@@ -155,15 +148,22 @@ def test_driver_refuses_nest_triggers_before_the_class_executor_h22(monkeypatch)
     monkeypatch.setattr(drv, "join_prepared_fingerprint", lambda host: None)
     monkeypatch.setattr(wrf_hydro_hex, "refuse_unwired", lambda *a, **k: None)
     monkeypatch.setattr(fullstep, "execute_fullstep_lts", lambda *a, **k: delegated.append(k) or {})
-    monkeypatch.delenv(NEST_TRIGGERS_ENV, raising=False)
-    kwargs = dict(schedule={}, cache_root=None, output_root=None, arwen_checkout=None, source_receipt={},
-                  authority_receipt={}, fingerprint_every=0,
-                  fullstep_lts_options={"fullstep_lts_mode": "active", "fullstep_lts_max_rate": 8})
-    drv.execute_forecast(host={}, **kwargs)
-    assert len(delegated) == 1
-    with pytest.raises(NestTriggerRefusal, match="active full-step"):
-        drv.execute_forecast(host={"nest_triggers": "/t.toml"}, **kwargs)
     monkeypatch.setenv(NEST_TRIGGERS_ENV, "/t.toml")
-    with pytest.raises(NestTriggerRefusal, match="active full-step"):
-        drv.execute_forecast(host={}, **kwargs)
+    drv.execute_forecast(host={"nest_triggers": "/t.toml"}, schedule={}, cache_root=None, output_root=None,
+                         arwen_checkout=None, source_receipt={}, authority_receipt={}, fingerprint_every=0,
+                         fullstep_lts_options={"fullstep_lts_mode": "active", "fullstep_lts_max_rate": 8})
     assert len(delegated) == 1
+
+
+@pytest.mark.parametrize("moving", (True, False))
+def test_class_executor_refuses_moving_and_several_cards_before_any_carrier(monkeypatch, moving):
+    from woof.hex.drivers import fullstep_lts_forecast_v841 as fullstep
+    from woof.hex import fullstep_lts_admission
+
+    monkeypatch.setenv(NEST_TRIGGERS_ENV, "/t.toml")
+    monkeypatch.setattr(fullstep_lts_admission, "moving_region_requested", lambda: moving)
+    with pytest.raises(NestTriggerRefusal, match=MOVING_SPEC_NAME if moving else "one card"):
+        fullstep.execute_fullstep_lts(SimpleNamespace(proof=None), native_execute=None, policy={}, host={},
+                                      schedule={}, cache_root=None, output_root=None, arwen_checkout=None,
+                                      source_receipt={}, authority_receipt={}, fingerprint_every=0,
+                                      devices=None if moving else (0, 1))

@@ -1951,6 +1951,14 @@ moving (storm-following) run (`hexNestsMoving`: the case `physics_args`,
 `--forecast-arg` or a segment). Conditional nests run on whole globes,
 zoom globes and limited-area regions. No numerics change.
 
+Under active full-step LTS on one card (both physics routes) the look now
+runs at macro boundaries: each rate class scatters its owned area cells of
+every look source into one global device buffer (through a device copy of
+its `cell_l2g`) and the unchanged evaluator runs on those buffers, on CUDA
+and on Metal. A cadence that is not a whole number of macro steps is refused
+by name; several cards and moving runs stay refused. Unarmed runs are
+unchanged.
+
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
 The default hex `convection_permitting` suite's Grell-Freitas cumulus is a known regional bias over warm-pool
