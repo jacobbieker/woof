@@ -17,7 +17,9 @@ THE BREAKAGES THESE PREVENT
    variance and barotropic kinetic energy in the 6 h after a move (less a quadratic in time over the
    window, on the moved state's own samples) each < 1% of the feature's and < 2x the no-move control's;
    a move removes no more than 5% of the eddy's resolved kinetic energy, and with the psi/chi velocity remap
-   (the default) no more than 15% of its whole kinetic energy, grid-scale mode included.
+   (the default) no more than 15% of its whole kinetic energy, grid-scale mode included; the eddy runs with
+   a Laplacian momentum viscosity (``EDDY_GATE_HMIX``), as the hexagonal C-grid's spurious mode cannot be
+   carried by any remap.
 5. Volume, heat or salt lost at a move (G-M1 inside the model, 1e-14 relative).
 6. A moving region whose members rest at different volumes (M1c): with exact-overlap depths and
    ``min_pbc_fraction`` 0 a lake over relief has no band offset (< 1 micrometre) and no global shift.
@@ -134,13 +136,14 @@ def test_g_m3_moves_make_no_spurious_waves_and_keep_the_eddy(meshes, velocity_re
     to 1 degree, 12 h apart, each judged over the 6 h after it against the same run without moves.  The
     eddy's kinetic energy is its resolved part (:func:`woof.verify.mpas_ocean_moving.resolved`): the
     hexagonal C-grid's extra grid-scale mode (17-35% of the energy in this spin-up) is not the feature
-    and no move can carry it."""
+    and no move can carry it.  The ocean is damped (:data:`woof.verify.mpas_ocean_moving.EDDY_GATE_HMIX`,
+    del2 5000 m^2/s, user decision 2026-12-20) so that mode does not hold the feature's energy."""
     from woof.verify import mpas_ocean_moving as om
     eddy = (20.0, -40.0)
     n_moves, spin, gap = 3, 48, 24  # steps of 30 min
     centres = om.random_walk(eddy, n_moves, step_deg=1.0, seed=7)
     inits = _family(meshes, bathymetry="flat", stratified=True, centres=centres, eddy=eddy, mesh=MESH_G_M3)
-    cfg = om.namelist_config(start=START)
+    cfg = om.namelist_config(om.EDDY_GATE_HMIX, start=START)
     points = om.disc_points(eddy, 600.0, 60.0)
 
     def observe(run, series):

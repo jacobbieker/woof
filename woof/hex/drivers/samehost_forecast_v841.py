@@ -1777,6 +1777,11 @@ def installed(forecast, *, devices, layouts_path, part_path, transport="auto", r
         refuse_solar(kwargs.get("host"), "a same-host rank run")
         from woof.hex.arwen_lightning import refuse_unwired as refuse_lightning
         refuse_lightning(kwargs.get("host"), "a same-host rank run")
+        # The rank loops never arm the [hex_nests] look (run_cuda_v841_forecast._arm_nest_trigger): refused, not
+        # silently dropped (H23).
+        from woof.hex.nest_triggers import NEST_TRIGGERS_ENV, NestTriggerRefusal, arwen_route_refusal
+        if (kwargs.get("host") or {}).get("nest_triggers") or os.environ.get(NEST_TRIGGERS_ENV):
+            raise NestTriggerRefusal(arwen_route_refusal(samehost=True))
         # The driver always forwards the full-step option (None when off).
         options = kwargs.pop("fullstep_lts_options", None)
         kwargs["fingerprint_every"] = fingerprint_every

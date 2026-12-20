@@ -387,12 +387,15 @@ def _check_start(ocean_start, atmosphere_start, what: str) -> None:
 
 
 def build_ocean(ocean_init, *, window_s: float, namelist=None, physics_mode: str | None = None,
-                start_time: str | None = None, atmosphere_start_time: str | None = None, sea_ice: bool = False):
+                start_time: str | None = None, atmosphere_start_time: str | None = None, sea_ice: bool = False,
+                carried=None):
     """The coupled ocean (:class:`.hybrid_ocean.HybridOcean`, real(8)) from the ``ocean_init`` file.
     ``atmosphere_start_time`` (the atmosphere run's, 'YYYY-MM-DD_hh:mm:ss'): when given, the ocean's start (its
     init's ``simulationStartTime`` and the clock's ``config_start_time``) must be it, or the ocean is refused;
     a namelist that does not name ``config_start_time`` (or no namelist) takes it. ``sea_ice``: the coupled sea
-    ice runs (the ocean's frazil is allowed, :func:`ocean_config`)."""
+    ice runs (the ocean's frazil is allowed, :func:`ocean_config`). ``carried``: a moving run's
+    ``carried(host)`` (:func:`.ocean_moving.carrier`), writing the previous member's ocean into the init's host
+    pools before they go to the device (None: the init's own state)."""
     from woof.hex.mpas_ocean import mesh_init_v842, stream_io_v842, vmix_v842
 
     from .hybrid_ocean import HybridOcean
@@ -409,6 +412,10 @@ def build_ocean(ocean_init, *, window_s: float, namelist=None, physics_mode: str
     if not geometry.get("mesh:on_a_sphere"):
         _refuse("ocean_init", str(ocean_init), "the coupled ocean is on the atmosphere's sphere", "a spherical mesh")
     _coupled_host_pools(host, frazil=bool(config.get("config_use_frazil_ice_formation")))
+    if carried is not None:
+        from woof.hex.mpas_ocean import moving as mv
+        mv.check_carried(config)
+        carried(host)
     configs = {**config, **geometry, "diagnostics:simulationStartTime": host["diagnostics"]["simulationStartTime"],
                "package:thicknessFilterActive": False, vmix_v842.DEFAULT_REAL_8: True}
     pools = stream_io_v842.device_pools(host)
@@ -419,6 +426,11 @@ def build_ocean(ocean_init, *, window_s: float, namelist=None, physics_mode: str
                 "--coupled-ocean-seconds a positive whole number")
     return HybridOcean(pools=pools, configs=configs, x2o_fields=LISTS["x2o"], o2x_fields=LISTS["o2x"],
                        ocn_cpl_dt=int(w))
+
+
+def _move_summary(moves):
+    from .ocean_moving import move_summary
+    return move_summary(moves)
 
 
 def _ice_snapshot(ice) -> dict:
@@ -676,6 +688,9 @@ class MpasOceanCoupled:
     None). ``mapper``: a :class:`CopyMapper` (None: the identity on the atmosphere's cells). ``ocean``: a
     built :class:`.hybrid_ocean.HybridOcean` (None: :func:`build_ocean` from ``init`` at the first step)."""
 
+    #: the moving route hands :meth:`restore_state` the move's overlap map (plan M2), not donors
+    moves_with_weights = True
+
     def __init__(self, options: dict, *, mapper: CopyMapper | None = None, ocean=None, budgets: bool = True):
         self.options = {k: options.get(k) for k in OPTION_KEYS}
         self.window_s = float(options.get("coupling_seconds") or DEFAULT_WINDOW_S)
@@ -695,6 +710,9 @@ class MpasOceanCoupled:
         self.setup_seconds = 0.0
         self._started = False
         self._pending_restore = None
+        #: a moving run's carried previous member and the move's map (:meth:`restore_state`); every move's receipt
+        self._pending_move = None
+        self.moves: list[dict] = []
         self._final_logged = False
         self._tables = None
         #: the land runoff's map (:class:`.runoff_map.Router`; None: the ocean init carries none, nothing routed),
@@ -800,10 +818,23 @@ class MpasOceanCoupled:
         if self.ocean is None:
             if not self.options.get("init"):
                 _refuse("--mpas-ocean-init", None, "the coupled ocean needs its start", "--mpas-ocean-init FILE")
+            carried = move = None
+            start = {"atmosphere_start_time": self.atmosphere_start_time}
+            if self._pending_move is not None:
+                carried, move = self._move_carrier(n)
+            if move is not None:
+                # a moving segment's atmosphere starts at the move (resume_namelist); the ocean keeps the run's
+                # start, its clock the carried one (:meth:`_move_clock`)
+                start = {"start_time": self._carried_start(move["saved"])}
             self.ocean = build_ocean(self.options["init"], window_s=self.window_s,
                                      namelist=self.options.get("namelist"),
-                                     physics_mode=self.options.get("physics_mode"),
-                                     atmosphere_start_time=self.atmosphere_start_time, sea_ice=self.sea_ice_on)
+                                     physics_mode=self.options.get("physics_mode"), sea_ice=self.sea_ice_on,
+                                     carried=carried, **start)
+            if move is not None:
+                self._move_clock(move)
+        elif self._pending_move is not None:
+            _refuse("restart", "moving mesh", "a move carries the ocean into this member's own init, and this run "
+                    "was handed a built ocean", "the moving route's coupled ocean built from --mpas-ocean-init")
         if self.ocean.n_cells_solve != self.mapper.n_ocean:
             _refuse("--mpas-ocean-init", self.ocean.n_cells_solve,
                     f"the mapper maps {self.mapper.n_ocean} ocean cells", "an ocean start on the mapper's cells")
@@ -877,6 +908,9 @@ class MpasOceanCoupled:
             # after the books' tables exist, so a restore before the start puts E3SM's budget tables back too
             saved, self._pending_restore = self._pending_restore, None
             self._apply_restore(saved)
+        if self._pending_move is not None:
+            (saved, weights), self._pending_move = self._pending_move, None
+            self._apply_move_coupler(saved, weights, n)
         self._reset_books_file()
         self._update_ice_surface()
         self._check_ice(pools["sfc_input"])
@@ -1032,6 +1066,7 @@ class MpasOceanCoupled:
                 "ocean": ocean_snapshot(self.ocean), "books": list(self.books),
                 "runoff_prev": None if self._runoff_prev is None else cp.asnumpy(self._runoff_prev),
                 "r2x_o": None if self._r2x_o is None else cp.asnumpy(self._r2x_o),
+                "moves": list(self.moves),
                 "ice": None if self.ice is None else _ice_snapshot(self.ice),
                 "i2x": cp.asnumpy(self._i2x),
                 "ice_to_atm": (None if self._ice_to_atm is None else
@@ -1041,18 +1076,111 @@ class MpasOceanCoupled:
                              [cp.asnumpy(t) for t in (self._tables.diag.budg_dataL, self._tables.diag.budg_dataG,
                                                       self._tables.diag.budg_ns)])}
 
-    def restore_state(self, saved: dict | None, donors=None) -> None:
+    def restore_state(self, saved: dict | None, donors=None, weights=None) -> None:
+        """A checkpoint of this run (same mesh), or with ``weights`` (the move's atmosphere overlap map) the
+        previous member's run carried onto this member (plan M2, :mod:`.ocean_moving`), before the first step."""
         if saved is None:
             return
-        if donors is not None:
-            _refuse("restart", "moving mesh", "the coupled ocean's restart is on its own fixed mesh",
-                    "a fixed-mesh run")
         if saved.get("mode") != MODE:
             _refuse("restart", saved.get("mode"), "the checkpoint is not an mpas-ocean run's", f"--ocean-mode {MODE}")
+        if weights is not None:
+            self._check_move(saved)
+            self._pending_move = (saved, weights)
+            return
+        if donors is not None:
+            _refuse("restart", "moving mesh", "a move of the coupled ocean needs the move's overlap map, not donors",
+                    "the moving route's remap weights")
         if self._started:
             self._apply_restore(saved)
         else:
             self._pending_restore = saved
+
+    # -- a moving run's move (plan M2, :mod:`.ocean_moving`)
+
+    def _check_move(self, saved: dict) -> None:
+        if self._started:
+            _refuse("restart", "moving mesh", "a move carries the ocean before the member's first step",
+                    "the moving route's restore before the run starts")
+        if self.sea_ice_on or saved.get("ice") is not None:
+            _refuse("restart", "moving mesh", "the coupled sea ice's state is not carried across a move yet",
+                    "a moving run without --mpas-ocean-sea-ice")
+        keep = ("coupling_seconds", "physics_mode", "namelist")
+        if {k: saved["options"].get(k) for k in keep} != {k: self.options.get(k) for k in keep}:
+            _refuse("restart", "options", "the previous member's ocean ran another window, physics mode or namelist",
+                    "the same --mpas-ocean-* options on every member")
+        if saved["options"].get("init") == self.options.get("init"):
+            _refuse("--mpas-ocean-init", self.options.get("init"), "a move needs this member's own ocean init "
+                    "(culled from its mesh), and this is the previous member's", "each member's ocean init")
+
+    def _move_carrier(self, n: int):
+        """``(carried, move)`` for :func:`build_ocean`: the previous member's ocean through the move's map."""
+        from . import ocean_moving
+        saved, weights = self._pending_move
+        n_t, n_s = weights.overlap.shape
+        if n_t != n:
+            _refuse("restart", "moving mesh", f"the move's map is onto {n_t} cells and this member has {n}",
+                    "the move's own weights")
+        source = mapper_from_init(saved["options"]["init"], n_s)
+        n_saved = int(saved["ocean"]["pools"]["mesh"]["nCells"])
+        if source.n_ocean != n_saved:
+            _refuse("restart", "moving mesh", f"the previous member's ocean init maps {source.n_ocean} cells and "
+                    f"its checkpoint holds {n_saved}", "the carrier's own ocean init")
+        carried, receipt = ocean_moving.carrier(saved["ocean"], weights, source_cells=source.ocean_cells,
+                                                target_cells=self.mapper.ocean_cells)
+        return carried, {"saved": saved, "receipt": receipt}
+
+    @staticmethod
+    def _carried_start(saved: dict) -> str:
+        stamp = saved["ocean"]["pools"].get("diagnostics", {}).get("simulationStartTime")
+        if not isinstance(stamp, str) or not stamp.strip():
+            _refuse("restart", "ocean start", "the carried ocean names no simulationStartTime",
+                    "a checkpoint of a coupled-ocean run")
+        return stamp.strip()
+
+    def _move_clock(self, move: dict) -> None:
+        saved = move["saved"]["ocean"]
+        start, now, step, calendar = saved["clock"]
+        c = self.ocean.clock
+        if (int(c.start), int(c.step), str(c.calendar)) != (start, step, calendar):
+            _refuse("restart", "moving mesh", "the previous member's ocean clock has another start, step or "
+                    "calendar", "one start and ocean step on every member")
+        c.now = int(now)
+        self.ocean.pools["diagnostics"]["xtime"] = c.time_stamp
+        self.ocean.windows = int(saved["windows"])
+        self._move_receipt = move["receipt"]
+
+    def _apply_move_coupler(self, saved: dict, weights, n: int) -> None:
+        """The coupler's side of a move: the atmosphere's window sums remapped (intensive), the books, the
+        window count and E3SM's budget tables carried, the move's receipt with the drift guard."""
+        import cupy as cp
+
+        from woof.hex.mpas_ocean import moving as mv
+
+        from . import ocean_moving
+        if set(saved["acc"]) != set(self.atm.acc):
+            _refuse("restart", "moving mesh", "the previous member's window sums are of other fields",
+                    "the same coupled-ocean options on every member")
+        for k, v in saved["acc"].items():
+            self.atm.acc[k][...] = cp.asarray(ocean_moving.intensive(weights, v))
+        self.atm.acc_s = float(saved["acc_s"])
+        self.atm.steps = int(saved["atm_steps"])
+        self.windows = int(saved["windows"])
+        self.books = list(saved.get("books", []))
+        # the runoff's last accumulation stays this member's own (_start_runoff, from the carried atmosphere's
+        # remapped runoff): each member routes its own land source cells, so the old member's are not remapped
+        if self._tables is not None and saved.get("seq_diag") is not None:
+            d = self._tables.diag
+            for live, value in zip((d.budg_dataL, d.budg_dataG, d.budg_ns), saved["seq_diag"]):
+                live[...] = cp.asarray(value)
+        receipt = dict(getattr(self, "_move_receipt", None) or {})
+        receipt.update(reconcile=ocean_moving.RECONCILE, window=self.windows, ocean_clock=str(self.ocean.clock.time_stamp),
+                       source_init=str(saved["options"].get("init")), target_init=str(self.options.get("init")))
+        self.moves = list(saved.get("moves") or []) + [receipt]
+        receipt["ssh_cumulative_shift_m"] = mv.ssh_drift_check(self.moves)
+        rel = receipt.get("relative_change", {})
+        _log(f"move {len(self.moves)}: ocean carried onto {self.mapper.n_ocean} cells, volume {rel.get('volume_m3')}, "
+             f"heat {rel.get('heat_J')}, salt {rel.get('salinity_content')} relative; band ssh offset "
+             f"{receipt.get('ssh_band_offset_m')} m, global mean shift so far {receipt['ssh_cumulative_shift_m']} m")
 
     def _ice_report(self) -> dict:
         """The ice's conservation-check output for the window just run; a window without one is refused, so
@@ -1111,6 +1239,7 @@ class MpasOceanCoupled:
         self.atm.steps = int(saved["atm_steps"])
         self.windows = int(saved["windows"])
         self.books = list(saved.get("books", []))
+        self.moves = list(saved.get("moves") or [])
         if (saved.get("runoff_prev") is None) != (self.router is None):
             _refuse("restart", "runoff", "the checkpoint and this run differ in routing land runoff",
                     "the checkpointed run's ocean init")
@@ -1142,6 +1271,7 @@ class MpasOceanCoupled:
                              "atmosphere_takes_ice_fluxes": self.seaice_slot_hooked}),
                 "ocean_seconds": self.ocean_seconds, "setup_seconds": self.setup_seconds,
                 "books_last": ({k: v for k, v in self.books[-1].items() if k != "seq_diag"} if self.books else None),
+                "moves": _move_summary(self.moves),
                 "books_worst": worst, "books_content_gated": sum(b.get("gate") == "content" for b in self.books),
                 "exchange_exact": all(b.get("exchange_exact") is True for b in self.books) if self.books else None}
 

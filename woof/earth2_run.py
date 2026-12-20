@@ -854,7 +854,7 @@ def _same_adopted_analyses(block, folders, settings=None) -> bool:
 
 def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
                     ic_source, members, forecast_start_hour, obs_source="nnja", analysis_options=None,
-                    amv_direct=(), ic_analysis=None):
+                    amv_direct=(), ic_analysis=None, analysis_ensemble=None):
     """Verify recorded bytes, then publish handoffs without a model runtime.
 
     The original receipt and payloads stay in the shared root. A different
@@ -888,6 +888,24 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
             saved.get("ic_analysis"), ic_analysis,
             _requested_settings(obs_source, amv_direct, analysis_options)):
         return None
+    # An analysis ensemble (--da-obs-*, --da-background-members) is reused only by the same ensemble request;
+    # a request naming none may still adopt one of its members from a folder it was handed (--reuse-fetch,
+    # hex --earth2-input), never from its own --out.
+    # A plain request adopts from a handed folder only:
+    # - never from a deny folder (every member, m0000 included, has had observation types removed);
+    # - m0000 from a noise-only folder, which is the plain analysis itself;
+    # - a member past 0 as that ensemble member, on request (hex --earth2-input, --reuse-fetch --member k): a plain
+    #   analysis has no such member to make, so the adoption is recorded as such.
+    made = (saved.get("analysis_ensemble") or {}).get("options")
+    if analysis_ensemble is not None and made != analysis_ensemble:
+        return None
+    adopted_members = None
+    if analysis_ensemble is None and made is not None:
+        if root == Path(out).expanduser().resolve() or made.get("deny"):
+            return None
+        adopted_members = {"control": [m for m in members if int(m) == 0],
+                           "ensemble_members": [m for m in members if int(m) != 0],
+                           "from": str(root)}
     first = saved["forecast_start_hour"]
     last = first + saved["hours"]
     if first > forecast_start_hour or last < forecast_start_hour + hours:
@@ -948,6 +966,8 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
                           "verified_files": len(files), "verified_donor": analysis,
                           "seconds": time.perf_counter()-started,
                           "parallelism": "up to four hash threads; serial HDF5 metadata"})
+    if adopted_members is not None:
+        receipt["adopted_analysis_members"] = adopted_members
     out.mkdir(parents=True, exist_ok=True)
     if not same_root:
         (out / RECEIPT).write_text(json.dumps(receipt, indent=2) + "\n")
@@ -1130,6 +1150,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
               reuse_fetch=None, obs_source: str = "nnja", da_background: str | None = None,
               da_background_init: str | None = None, da_background_leads=None,
               da_obs_half_width: float | None = None, amv_direct=(), ic_analysis=(),
+              da_obs_thin: float | None = None, da_obs_deny=(), da_obs_perturb: float | None = None,
+              da_background_members: bool = False, seed: int | None = None,
               _record_interpreter: bool = False) -> dict:
     """Generate forcing, or run its whole CPU stage before a card is admitted.
 
@@ -1185,8 +1207,14 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
     population = row.get("members", {}).get("population")
     if population is not None and max(members) >= int(population):
         raise ValueError(f"member ID must be below the row population {population}")
-    if len(members) > 1 and not row.get("stochastic", row.get("ensemble", row.get("members", {}).get("kind") in ("native_noise", "native_ensemble", "perturbation"))):
-        raise ValueError("this row declares no stochastic ensemble; a member list would repeat one trajectory")
+    ensemble = analysis_ensemble(model_id, row, cycle, members, thin=da_obs_thin, deny=da_obs_deny,
+                                 perturb=da_obs_perturb, background_members=da_background_members, seed=seed,
+                                 background=da_background)
+    if (len(members) > 1 and not (ensemble or {}).get("member_plan")
+            and not row.get("stochastic", row.get("ensemble", row.get("members", {}).get("kind") in ("native_noise", "native_ensemble", "perturbation")))):
+        raise ValueError("this row declares no stochastic ensemble; a member list would repeat one trajectory"
+                         + ("; an analysis ensemble also needs --da-obs-thin, --da-obs-perturb or "
+                            "--da-background-members" if row.get("kind") == "assimilation" else ""))
     ic = runtime["initial_condition_sources"].get(ic_source)
     if ic is None:
         raise ValueError(f"initial-condition source {ic_source!r} is absent from the runtime table")
@@ -1209,15 +1237,27 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                                      members=members, forecast_start_hour=forecast_start_hour,
                                      obs_source=obs_source, analysis_options=_set_options(da_options),
                                      amv_direct=amv_direct,
-                                     **({"ic_analysis": ic_analysis} if from_analysis else {}))
+                                     **({"ic_analysis": ic_analysis} if from_analysis else {}),
+                                     **({"analysis_ensemble": ensemble_identity(ensemble)} if ensemble else {}))
             if reused is not None:
                 return reused
+    if (row.get("kind") == "assimilation" and not (ensemble or {}).get("member_plan")
+            and any(int(m) != 0 for m in members)):
+        raise ValueError(f"{model_id} member {', '.join(str(m) for m in members if int(m) != 0)}: an analysis "
+                         "has one member (0) unless it is an ensemble; make the ensemble with --da-obs-thin, "
+                         "--da-obs-perturb or --da-background-members, or adopt its member from that ensemble's "
+                         "folder (--reuse-fetch DIR, hex --earth2-input DIR)")
     if not prepare_only and no_local_gpu():
         raise ValueError(f"{NO_LOCAL_GPU_ENV} is set; Earth2 generation cannot open the local GPU. "
                          "Run generation in an admitted GPU environment with this switch unset")
     if row.get("cuda_only") and sys.platform == "darwin":
         # Named before the environment, weights or observations are fetched (AIDA: Triton kernels).
         raise ValueError(f"{model_id}: {row['cuda_only']}")
+    if row.get("kind") != "assimilation" and (da_obs_thin is not None or da_obs_perturb is not None
+                                              or da_background_members or da_obs_deny or seed is not None):
+        raise ValueError(f"{model_id} is not an analysis row; --da-obs-thin, --da-obs-deny, --da-obs-perturb, "
+                         "--da-background-members and --seed make analysis ensembles of earth2-aida and "
+                         "earth2-healda-v2 (fetch them, then start each forecast member from one)")
     if (row.get("kind") != "assimilation" and not from_analysis
             and any(value is not None for value in da_options.values())):
         raise ValueError(f"{model_id} is not an analysis row; the --da-background/--da-obs-half-width "
@@ -1273,6 +1313,10 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         if "assimilation_steps" in observations:
             request["loader_kwargs"] = dict(request["loader_kwargs"],
                                             assimilation_steps=observations["assimilation_steps"])
+        if ensemble:
+            # Opt-in only: a request without the --da-obs-* / --da-background-members words is unchanged.
+            request["ensemble"] = (dict(ensemble, control_seed=int(row.get("seed", row.get("member", {}).get("seed", 0))))
+                                   if ensemble.get("member_plan") else ensemble)
         if obs_source != "nnja":
             request["observations"] = dict(observations,
                                            wis2=wis2_observations(out, cycle, observations, obs_source,
@@ -1337,6 +1381,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         receipt["amv_direct"] = list(amv_direct)
     if _set_options(da_options):
         receipt["analysis_options"] = _set_options(da_options)
+    if ensemble:
+        receipt["analysis_ensemble"] = ensemble_receipt(ensemble, report.get("ensemble"))
     if ic_block is not None:
         receipt["ic_analysis"] = ic_block
     if _record_interpreter:
@@ -1367,6 +1413,91 @@ def _leads(text):
     except ValueError as error:
         raise ValueError(f"--da-background-leads {text!r}: give two lead hours, LOW,HIGH") from error
     return low, high
+
+
+def analysis_ensemble(model_id, row, cycle, members, *, thin=None, deny=(), perturb=None,
+                      background_members=False, seed=None, background=None) -> dict | None:
+    """The analysis-ensemble spec an analysis row's request carries (woof/obs/e2s_da_ensemble.py), or None.
+
+    None, and so a request exactly as before, unless one of ``--da-obs-thin``, ``--da-obs-deny``,
+    ``--da-obs-perturb`` or ``--da-background-members`` is given. Member 0 is the unperturbed control (deny
+    still applies to it); members past it draw their thinning and perturbation from
+    ``SeedSequence(seed).spawn(max(members) + 1)``. ``seed`` defaults to one derived from the row and the cycle,
+    and is recorded either way."""
+    from woof.obs import e2s_da_ensemble as ens
+    deny = tuple(dict.fromkeys(str(token).strip() for token in (deny or ()) if str(token).strip()))
+    for token in deny:
+        ens.deny_token(token)  # an unknown prefix is refused before anything is fetched
+    if seed is not None and int(seed) < 0:
+        raise ValueError(f"--seed {seed}: the base seed of numpy.random.SeedSequence must be a non-negative integer")
+    noise = thin is not None or perturb is not None or bool(background_members)
+    if row.get("kind") != "assimilation" or not (noise or deny):
+        if seed is not None and row.get("kind") == "assimilation":
+            raise ValueError("--seed seeds an analysis ensemble's thinning and perturbation: give --da-obs-thin, "
+                             "--da-obs-perturb or --da-background-members with it")
+        return None
+    if thin is not None and not 0.0 < float(thin) <= 1.0:
+        raise ValueError(f"--da-obs-thin {thin}: give the fraction of reports each member keeps, in (0, 1]")
+    if perturb is not None and not float(perturb) > 0.0:
+        raise ValueError(f"--da-obs-perturb {perturb}: give a positive multiple of the observation error")
+    if background_members:
+        if "background" not in (row.get("observations") or {}):
+            raise ValueError(f"--da-background-members: {model_id} assimilates observations alone, with no "
+                             "background to vary; its members take --da-obs-thin, --da-obs-deny and "
+                             "--da-obs-perturb")
+        if background not in (None, "ifs-ens"):
+            raise ValueError(f"--da-background-members takes IFS ENS members; --da-background {background} has none")
+        if max(members) >= ens.ENS_PERTURBED_MEMBERS:
+            raise ValueError(f"--da-background-members: member k takes IFS ENS member k + 1, and IFS ENS has "
+                             f"{ens.ENS_PERTURBED_MEMBERS} perturbed members; name members below "
+                             f"{ens.ENS_PERTURBED_MEMBERS}")
+    if noise and members == [0]:
+        raise ValueError("member 0 is the unperturbed control: name the members of the ensemble, "
+                         "--member 0,1,...,N-1 (any member past 0 alone is also reproducible)")
+    spec = {"deny": list(deny)}
+    if noise:
+        base = int(seed) if seed is not None else ens.default_seed(model_id, cycle)
+        spec.update(base_seed=base,
+                    seed_source=("--seed" if seed is not None
+                                 else "derived from the row and the cycle (sha256, woof.obs.e2s_da_ensemble.default_seed)"),
+                    members=list(members), thin=None if thin is None else float(thin),
+                    thin_bin_degrees=ens.BIN_DEGREES, perturb=None if perturb is None else float(perturb),
+                    background_members=bool(background_members),
+                    background_mapping=({str(m): m + 1 for m in members} if background_members else None),
+                    member_plan=ens.member_plan(base, members))
+        if perturb is not None:
+            spec["obs_error_table"] = ens.obs_error_table()
+    return spec
+
+
+def ensemble_identity(spec) -> dict | None:
+    """What makes two analysis-ensemble requests the same (the reuse key): the options and the seed, with the
+    error table by its digest; not the member list (a folder serves any of its members)."""
+    if not spec:
+        return None
+    identity = {key: value for key, value in spec.items()
+                if key not in ("members", "member_plan", "obs_error_table", "background_mapping", "seed_source")}
+    if spec.get("obs_error_table") is not None:
+        identity["obs_error_table_sha256"] = hashlib.sha256(
+            json.dumps(spec["obs_error_table"], sort_keys=True).encode()).hexdigest()
+    return identity
+
+
+def ensemble_receipt(spec, runner) -> dict:
+    """The receipt's ``analysis_ensemble`` block: the options (the reuse key), the seed, the background mapping,
+    the error table's source, and per member its seed, noise ids and what it read."""
+    block = {"options": ensemble_identity(spec), "seed_source": spec.get("seed_source"),
+             "members": spec.get("members"), "member_plan": spec.get("member_plan"),
+             "background_mapping": spec.get("background_mapping")}
+    if spec.get("obs_error_table") is not None:
+        table = spec["obs_error_table"]
+        block["obs_error"] = {"source": table["source"], "units": table["units"],
+                              "class_platform": table["class_platform"]}
+    if runner is not None:
+        block["execution"] = runner.get("execution")
+        block["execution_why"] = runner.get("why")
+        block["per_member"] = runner.get("members")
+    return block
 
 
 def fetch(args) -> int:
@@ -1421,7 +1552,8 @@ def fetch(args) -> int:
                        da_background_leads=_leads(getattr(args, "da_background_leads", None)),
                        da_obs_half_width=getattr(args, "da_obs_half_width", None),
                        **({"amv_direct": tuple(s.strip() for s in args.earth2_amv.split(",") if s.strip())}
-                          if getattr(args, "earth2_amv", None) else {}))
+                          if getattr(args, "earth2_amv", None) else {}),
+                       **ensemble_arguments(args))
     if prepare_only:
         why = ("--prepare-only" if getattr(args, "prepare_only", False) else
                "CUDA devices are hidden" if hidden else f"{NO_LOCAL_GPU_ENV} is set")
@@ -1431,6 +1563,22 @@ def fetch(args) -> int:
               "No forecast was generated; run the same command with a card admitted to generate it "
               "from this staged state", flush=True)
     return 0
+
+
+def ensemble_arguments(args) -> dict:
+    """The analysis-ensemble words of ``woof fetch`` as :func:`run_model` keywords; only those given."""
+    words = {}
+    if getattr(args, "da_obs_thin", None) is not None:
+        words["da_obs_thin"] = float(args.da_obs_thin)
+    if getattr(args, "da_obs_deny", None):
+        words["da_obs_deny"] = tuple(token.strip() for token in str(args.da_obs_deny).split(",") if token.strip())
+    if getattr(args, "da_obs_perturb", None) is not None:
+        words["da_obs_perturb"] = float(args.da_obs_perturb)
+    if getattr(args, "da_background_members", False):
+        words["da_background_members"] = True
+    if getattr(args, "seed", None) is not None:
+        words["seed"] = int(args.seed)
+    return words
 
 
 def prepare_launch(args):
