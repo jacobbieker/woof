@@ -30,6 +30,7 @@ pub mod ramp;
 pub mod raster;
 pub mod regional;
 pub mod surgery;
+pub mod trisk_check;
 pub mod validate;
 
 use rayon::prelude::*;

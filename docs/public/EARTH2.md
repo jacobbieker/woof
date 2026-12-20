@@ -864,3 +864,8 @@ ratio. Run it with `$WOOF_EARTH2_PYTHON`, or pass `--obs REPORTS.parquet`.
 pressure; WRFDA's `check_max_iv` uses K = 5 on O-B. Humidity is not
 checked. Each set records `gross_rejected`. Without it, sonde u reports
 up to 249 m/s (bad decodes) dominate the sonde wind RMS.
+`--obs-error` (off by default) adds, per set with an OBSPROC error,
+`sigma_o_rms`, `spread_total` = sqrt(spread^2 + sigma_o_rms^2) and
+`spread_total_over_rmse`. Against reports, RMSE^2 ~ spread^2 + sigma_o^2
+for a well-spread ensemble, so this ratio, not `spread_over_rmse`, is the
+one to bring near 1. Humidity gets none.

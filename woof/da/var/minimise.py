@@ -91,8 +91,13 @@ def _precon(cost, ghat, j0_total: float, precondition_factor: float):
     cv_u = getattr(cost, "cv_u", cost.cv_size)
     gu = ghat if cv_u == cost.cv_size else ghat[:cv_u]  # U's levels only; VarBC blocks keep 1
     g_total = ops.dot(gu, gu)
+    # U's protocol: ``precon_blocks`` [(modes, block size), ...] in cv order, else WRFDA's ``cv_mz``
+    # (one nx*ny block per mode of v1..v5)
     blocks = getattr(cost.u, "precon_blocks", None)
     if blocks is None:
+        if not hasattr(cost.u, "cv_mz"):
+            raise ValueError(f"precondition_cg needs cost.u.precon_blocks or cost.u.cv_mz; "
+                             f"{type(cost.u).__name__} has neither")
         blocks = [(m, cost.nx * cost.ny) for m in cost.u.cv_mz[:5]]
     # jo_partial = j0_total / SUM(be%cv_mz(1:nv_precon)): every block's mode
     # count, the hybrid's alpha%mz (not mz*ne) included.  A block with no modes
