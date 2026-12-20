@@ -583,6 +583,17 @@ def keeps_kernel_stack(card_ranks: int, arena_planned: bool) -> bool:
     return int(card_ranks or 1) > 1 or bool(arena_planned)
 
 
+def _max_piece_bytes(total: int, *, whole: bool = True) -> int:
+    """The largest single allocation the array backend takes, in bytes, 256-aligned: the whole of ``total`` where there
+    is no cap (CUDA); the Metal facade's MAX_ALLOCATION_BYTES (MLX sizes an array with int32) where there is.  With
+    ``whole`` False the result is capped at ``total``."""
+    cap = getattr(cp, "MAX_ALLOCATION_BYTES", None)
+    if not cap:
+        return int(total)
+    cap = int(cap) & ~255
+    return min(cap, int(total)) if not whole else cap if total > cap else int(total)
+
+
 def largest_local_frame(*roots: Any, depth: int = 4) -> int:
     """The largest per-thread local frame (bytes) among the compiled CuPy kernels that roots hold, directly or through
     woof's own objects and the dicts, lists and tuples they hold, depth levels down; tangent-linear kernels (held under
@@ -601,7 +612,10 @@ def largest_local_frame(*roots: Any, depth: int = 4) -> int:
         seen.add(id(obj))
         if isinstance(obj, cp.RawKernel):
             try:
-                best = max(best, int(obj.local_size_bytes))
+                frame = getattr(obj, "local_size_bytes", None)
+                if frame is None:       # a backend whose kernel keeps it in its attributes dict (the Metal facade's)
+                    frame = obj.attributes["local_size_bytes"]
+                best = max(best, int(frame))
             except Exception:
                 pass
             continue
@@ -705,7 +719,8 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         self.physics_reverse_bytes: int = 0
         self.reverse_steps_done: int = 0
         self.arena_waits_for_reverse_step: bool = False
-        self._arena_buf: cp.ndarray | None = None
+        self._arena_bufs: list = []
+        self._arena_piece: int = 0
         self._arena_off: int = 0
         self._arena_peak_off: int = 0
         self._arena_alloc_failed: bool = False
@@ -1036,6 +1051,17 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             self._ensure_tape_arena()
             self.__dict__.pop("_arena_made_in_stage", None)
 
+    @property
+    def _arena_buf(self) -> Any:
+        """The arena's first (on CUDA, only) buffer, or None; setting None gives every piece back."""
+        bufs = self.__dict__.get("_arena_bufs")
+        return bufs[0] if bufs else None
+
+    @_arena_buf.setter
+    def _arena_buf(self, value: Any) -> None:
+        self._arena_bufs = [] if value is None else [value]
+        self._arena_piece = 0
+
     def _ensure_tape_arena(self) -> bool:
         if self._arena_buf is not None:
             return True
@@ -1048,11 +1074,16 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
         target = self.size_tape_arena(int(self._arena_bytes))
         while target >= ARENA_MIN_BYTES:
             try:
-                self._arena_buf = cp.empty((target,), dtype=cp.uint8)
+                # One buffer on CUDA.  On a backend that caps one allocation (the Metal facade: MLX sizes an array
+                # with int32) the arena is that many pieces laid end to end; _arena_alloc never straddles a join.
+                piece = _max_piece_bytes(target)
+                bufs = [cp.empty((min(piece, target - at),), dtype=cp.uint8) for at in range(0, target, piece)]
+                self._arena_bufs, self._arena_piece = bufs, piece
                 self._arena_bytes = target
                 self._arena_made_in_stage = int(target)
                 return True
             except cp.cuda.memory.OutOfMemoryError:
+                self._arena_bufs = []
                 cp.get_default_memory_pool().free_all_blocks()
                 if self.strict_hbm:
                     raise
@@ -1130,6 +1161,20 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             n_elems *= int(d)
         nbytes = int(n_elems) * int(dt.itemsize)
         aligned = (self._arena_off + 255) & ~255
+        bufs = getattr(self, "_arena_bufs", None)
+        piece = int(getattr(self, "_arena_piece", 0))
+        if bufs and piece and len(bufs) > 1:
+            if nbytes > piece:
+                return None
+            if aligned // piece != (aligned + nbytes - 1) // piece:
+                aligned = (aligned // piece + 1) * piece     # to the next piece: a view lives in one buffer
+            if aligned + nbytes <= self._arena_bytes:
+                memptr = bufs[aligned // piece].data + (aligned % piece)
+                self._arena_off = aligned + nbytes
+                if self._arena_off > self._arena_peak_off:
+                    self._arena_peak_off = self._arena_off
+                return cp.ndarray(shape, dtype=dt, memptr=memptr)
+            return None
         if aligned + nbytes <= self._arena_bytes:
             memptr = self._arena_buf.data + aligned
             self._arena_off = aligned + nbytes
@@ -1146,6 +1191,7 @@ class HbmFirstCompiledAdjointEngine(NativeCompiledAdjointEngine):
             n_elems *= int(d)
         nbytes = int(n_elems) * int(dt.itemsize)
         if self._unpack_bytes > 0 and self._unpack_buf is None:
+            self._unpack_bytes = _max_piece_bytes(self._unpack_bytes, whole=False)   # one buffer: capped where a backend caps one allocation
             try:
                 self._unpack_buf = cp.empty((self._unpack_bytes,), dtype=cp.uint8)
             except cp.cuda.memory.OutOfMemoryError:
