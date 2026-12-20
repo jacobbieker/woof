@@ -239,6 +239,8 @@ _OPEN_FINDINGS: dict[str, str] = {
     "woof/obs/imager_scene.py": "writes and reads the imager scene file with netCDF4",
     "woof/obs/lightning.py": "reads flash fields with netCDF4 (CF unpacking, grouped files)",
     "woof/obs/lightning_calibration.py": "reads flash fields from in-memory bytes with netCDF4 (the bridge takes a path)",
+    "woof/obs/e2s_amv_direct.py": "reads AMV point products from in-memory bytes with netCDF4 (the bridge takes a path)",
+    "woof/ingest/snow_depth_da.py": "analyses snow depth in place (r+) on a wrfinput or MPAS file and decodes station-id character arrays with netCDF4",
     "woof/obs/satweave.py": "writes and reads the satweave scene with netCDF4",
     "woof/solar_nsrdb.py": "writes and reads the solar series product with xarray",
     "woof/static/buildings.py": "writes and reads the building-morphology NetCDF4 with netCDF4",
@@ -352,7 +354,7 @@ def test_the_sweep_actually_converted_something():
     is an open finding by prefix (73 importers at 1.1.6), and the tree
     outside it has since grown declared importers too (21 at upstream
     1.1.0, 72 with the 35 found by the CPU triage of 2026-12 each
-    classified above, 73 with the Earth-2 runner's own writer (E2DA-0), 76 with the ensemble calibration reader, the fire what-if product and the user chem inventory reader, 77 with the snow and ice verification harness (2026-12-15, declared above, not converted: each reads or writes a path-shaped product with CF attributes); the hex tree 136, the 2026-12 pin: mpas_ocean/run_v842.py and mpas_ocean/stream_io_v842.py
+    classified above, 73 with the Earth-2 runner's own writer (E2DA-0), 76 with the ensemble calibration reader, the fire what-if product and the user chem inventory reader, 77 with the snow and ice verification harness (2026-12-15, declared above, not converted: each reads or writes a path-shaped product with CF attributes); 77 -> 79 with the AMV in-memory reader and the in-place snow-depth analysis; the hex tree 140 (136 at the 2026-12 pin, then four more: the var cycle, init-form and OSSE doors read xtime characters and write IODA with netCDF4, and the Ocean moving reference grid read went onto the bridge), the 2026-12 pin: mpas_ocean/run_v842.py and mpas_ocean/stream_io_v842.py
         (#1231, #1245) went onto the Rust bridge and writer, which dropped the 138), so the count is held at today's population, every one
     declared: it may fall, and a new importer has to raise it here with its
     reason.
@@ -368,9 +370,9 @@ def test_the_sweep_actually_converted_something():
         f"{declared} are declared exempt")
     hex_tree = sum(1 for name in importers
                    if any(name.startswith(prefix) for prefix in _OPEN_FINDING_PREFIXES))
-    assert hex_tree <= 137 and len(importers) - hex_tree <= 77, (
-        f"{len(importers) - hex_tree} importers outside the hex tree (77 when "
-        f"this was pinned) and {hex_tree} in it (137): the population climbed")
+    assert hex_tree <= 140 and len(importers) - hex_tree <= 79, (
+        f"{len(importers) - hex_tree} importers outside the hex tree (79 when "
+        f"this was pinned) and {hex_tree} in it (140): the population climbed")
 
 
 @pytest.mark.parametrize("module", sorted(_DECODERS))
