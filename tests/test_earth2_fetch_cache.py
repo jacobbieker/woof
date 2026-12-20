@@ -383,8 +383,13 @@ def test_a_remedy_exactly_180_degrees_over_the_antimeridian_is_not_offered_as_an
     message = cache._rerun_remedy([10.0, 90.0, 30.0, -90.0])
     assert "opposite hemisphere" in message and "--earth2-input" in message
     assert "Rerun with --area" not in message
-    # 180 degrees that do not wrap read back as written, so they are still offered.
-    assert cache._rerun_remedy([10.0, 10.0, 30.0, 190.0]).startswith("Rerun with --area 10.00,10.00,30.00,190.00")
+    # Just under 180 degrees, outward rounding takes it past 180 and parse_area would swap it.
+    message = cache._rerun_remedy([10.0, -90.0001, 30.0, 89.9999])
+    assert "does not read back as the same box" in message and "Rerun with --area" not in message
+    # A wrapped 180-degree box that does not cross the antimeridian crosses 0 instead.
+    assert "crosses 0 degrees" in cache._rerun_remedy([10.0, -100.0, 30.0, 80.0])
+    # The 0..360 form reads back as written and is offered.
+    assert cache._rerun_remedy([10.0, 100.0, 30.0, 260.0]).startswith("Rerun with --area 10.00,100.00,30.00,260.00")
 
 
 def test_a_narrow_remedy_over_the_antimeridian_is_still_offered_and_reads_back():

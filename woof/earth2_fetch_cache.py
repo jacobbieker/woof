@@ -148,12 +148,12 @@ def _reads_back(text, width):
     other hemisphere. Compare the western edge too, modulo 360."""
 
     from woof.fetch import parse_area
-    south, west, north, east = (float(v) for v in text.split(","))
+    west = float(text.split(",")[1])
     try:
         parsed = parse_area(text)
     except ValueError:
         return False
-    return (abs((parsed.lon_east - parsed.lon_west) % 360 - width % 360) < 0.05
+    return (abs((parsed.lon_east - parsed.lon_west) % 360 - width % 360) < 0.03
             and abs((parsed.lon_west - west + 180) % 360 - 180) < 0.05)
 
 
@@ -172,9 +172,10 @@ def _rerun_remedy(area):
                 f"can express (180 degrees); {alternative}, or run a global fetch (no --area) "
                 "and select the storm with --storm")
     if not _reads_back(_area_text(area, outward=True), width):
-        return (f"the widened area {_area_text(area, outward=True)} spans 180 degrees across the "
-                f"antimeridian, which --area reads as the opposite hemisphere; {alternative}, or run a "
-                "global fetch (no --area) and select the storm with --storm")
+        return (f"the widened area {_area_text(area, outward=True)} does not read back as the same box "
+                "through --area (a box about 180 degrees of longitude wide is read as the opposite "
+                f"hemisphere); {alternative}, or run a global fetch (no --area) and select the storm "
+                "with --storm")
     if (west - .5) % 360 > (east + .5) % 360:
         return (f"the widened area {_area_text(area, outward=True)} crosses 0 degrees longitude, which "
                 f"one Earth-2 crop cannot (run_model refuses it); {alternative}, or run a global fetch "
