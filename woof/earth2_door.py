@@ -78,7 +78,9 @@ def _positive_int(value, label):
     return n
 
 
-def _cycle(value):
+def _cycle(value, ic_source=None):
+    """The job's UTC cycle, ``YYYY-MM-DDTHH:MM:SSZ``. Minutes only from an Earth-2 analysis IC, which is made
+    at the minute asked; the hourly IC sources (era5, ifs, gfs, hrrr) keep whole hours."""
     if not value or str(value).lower() == "latest":
         raise ValueError("--cycle must be an explicit UTC initialization, YYYY-MM-DDTHH")
     try:
@@ -86,8 +88,13 @@ def _cycle(value):
     except ValueError:
         raise ValueError("--cycle must be an explicit UTC initialization, YYYY-MM-DDTHH") from None
     moment = moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
-    if moment.minute or moment.second or moment.microsecond:
+    if moment.second or moment.microsecond:
         raise ValueError("--cycle must name a whole UTC hour")
+    if moment.minute:
+        from woof.earth2_run import analysis_ic, minute_cycle_refusal
+        if ic_source is None or analysis_ic(ic_source) is None:
+            raise ValueError("--cycle must name a whole UTC hour: "
+                             + minute_cycle_refusal(ic_source, flag="--ic-source", folder_flag="--ic-analysis"))
     return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -112,6 +119,11 @@ def build_spec(*, model, cycle, hours=24, ic_source=None, storm=None,
         # row keeps the door's ERA5 default.  --ic-source names another.
         ic_source = "ifs" if row.get("initial_condition_source") == "ifs" else "era5"
     ic_source, _ = _named_row(ic_source, table["runtime"]["initial_condition_sources"], kind="initial-condition source")
+    from woof.earth2_run import analysis_ic, analysis_ic_refusal
+    if analysis_ic(ic_source) is not None:
+        refusal = analysis_ic_refusal(model, row, ic_source)
+        if refusal:
+            raise ValueError(refusal)
     if nest is not None and nest_km is not None:
         raise ValueError("Supply nest or nest_km once")
     spacing = nest if nest is not None else nest_km
@@ -164,7 +176,7 @@ def build_spec(*, model, cycle, hours=24, ic_source=None, storm=None,
             raise ValueError("--storm must be auto, a storm name or an ATCF id")
         if storm.lower() == "auto":
             storm = "auto"
-    spec = dict(schema=SCHEMA, model=model, ic_source=ic_source, cycle=_cycle(cycle),
+    spec = dict(schema=SCHEMA, model=model, ic_source=ic_source, cycle=_cycle(cycle, ic_source),
                 hours=hours, storm=storm, nest_km=spacing, area=area,
                 ensemble=None if members is None else dict(members=members, mix=mix),
                 diagnose=diagnostics, export=exports,
@@ -204,7 +216,11 @@ def register_cli(subparsers):
         description="Earth-2 model rows: " + ", ".join(sorted(table["models"])))
     parser.add_argument("--model", help="table id or alias")
     parser.add_argument("--ic-source", default=None, help="initial conditions: " + ", ".join(table["runtime"]["initial_condition_sources"]))
-    parser.add_argument("--cycle", help="explicit initialization in UTC, YYYY-MM-DDTHH")
+    parser.add_argument("--ic-analysis", action="append", type=Path, default=None, metavar="DIR",
+                        help="start from a finished Earth-2 analysis folder (earth2-healda-v2 or earth2-aida) instead "
+                             "of running it; its model and cycle are checked; repeat for each input-history time")
+    parser.add_argument("--cycle", help="explicit initialization in UTC, YYYY-MM-DDTHH; YYYY-MM-DDTHH:MM with an "
+                                        "Earth-2 analysis --ic-source (earth2-healda-v2, earth2-aida)")
     parser.add_argument("--hours", type=int, default=None)
     parser.add_argument("--storm", help="auto, ATCF id or storm name; auto ranks cycle strength within --area or the configured basin")
     parser.add_argument("--nest", help="inner grid spacing, e.g. 2.5km")
@@ -230,6 +246,10 @@ def main(args):
     try:
         keys = ("model", "cycle", "hours", "ic_source", "storm", "nest", "area", "ensemble", "mix", "diagnose", "export", "card")
         options = {k: getattr(args, k) for k in keys if getattr(args, k) is not None}
+        ic_analysis = [str(Path(folder).expanduser().resolve()) for folder in (getattr(args, "ic_analysis", None) or ())]
+        if ic_analysis and "ic_source" not in options and not args.spec:
+            from woof.earth2_run import ic_source_of_analysis
+            options["ic_source"] = ic_source_of_analysis(ic_analysis)
         if args.spec:
             if options:
                 raise ValueError("--spec cannot be combined with job flags; edit or rebuild the saved job")
@@ -259,6 +279,13 @@ def main(args):
             print(document, end="")
             return 0
         from woof.earth2_job import run_job
+        if ic_analysis:
+            from woof.earth2_run import analysis_ic
+            if analysis_ic(spec["ic_source"]) is None:
+                raise ValueError(f"--ic-analysis gives an analysis to start from; --ic-source {spec['ic_source']} "
+                                 "is not an Earth-2 analysis")
+            return run_job(spec, args.out, earth2_input=getattr(args, "earth2_input", None),
+                           geog_root=getattr(args, "geog_root", None), ic_analysis=ic_analysis)
         return run_job(spec, args.out, earth2_input=getattr(args, "earth2_input", None),
                        geog_root=getattr(args, "geog_root", None))
     except (ValueError, TypeError, KeyError, OSError, RuntimeError) as error:

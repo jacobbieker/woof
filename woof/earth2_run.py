@@ -5,6 +5,7 @@ profiles and donor policy are data, shared by fetch and the go launch route.
 """
 from __future__ import annotations
 
+import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -120,6 +121,354 @@ def _admitted_model(model_id: str, row: dict) -> tuple[str, dict]:
         raise ValueError(f"{model_id}: weights need an account at {weights.get('host')}; "
                          "only anonymous public weights are acquired")
     return model_id, row
+
+
+ANALYSIS_IC_CLASS = "WoofAnalysis"
+ANALYSIS_IC_DIR = "ic-analysis"
+
+
+def resolve_ic_source(name: str | None) -> str | None:
+    """A runtime initial-condition source key, through the analysis entries' aliases (``healda-v2``)."""
+    if name is None:
+        return None
+    sources = model_table()["runtime"]["initial_condition_sources"]
+    if name in sources:
+        return name
+    wanted = str(name).strip().lower()
+    for key, entry in sources.items():
+        if wanted == key or wanted in (alias.lower() for alias in entry.get("aliases", ())):
+            return key
+    return name
+
+
+def analysis_ic(ic_source: str | None) -> tuple[str, dict] | None:
+    """``(analysis row id, its row)`` when ``ic_source`` names an Earth-2 analysis IC, else None."""
+    table = model_table()
+    entry = table["runtime"]["initial_condition_sources"].get(resolve_ic_source(ic_source) or "")
+    if not entry or entry.get("kind") != "analysis":
+        return None
+    return entry["model"], table["models"][entry["model"]]
+
+
+def analysis_ic_names() -> list[str]:
+    return sorted(key for key, entry in model_table()["runtime"]["initial_condition_sources"].items()
+                  if entry.get("kind") == "analysis")
+
+
+def minute_cycle_refusal(ic_source: str | None, *, flag: str = "--earth2-ic-source",
+                         folder_flag: str = "--earth2-ic-analysis") -> str:
+    """Why an hourly IC source refuses a minute cycle, naming the analysis route."""
+    names = analysis_ic_names()
+    hourly = f"the initial-condition source {ic_source}" if ic_source else "the row's own initial-condition source"
+    return (f"{hourly} is an hourly analysis and cannot start a forecast off the hour; start from an Earth-2 "
+            f"analysis made at that minute: {flag} {' or '.join(names)}, or {folder_flag} DIR "
+            "(a finished analysis folder)")
+
+
+def _global_grid(row: dict) -> tuple[int, int] | str:
+    """``(rows, columns)`` of a row's global latitude-longitude grid, else why not (a refusal reason).
+
+    The table has no structured grid field; the ``grid`` text is read (``0.25-degree global 721x1440``).
+    Text that names no ``RxC`` shape is "not declared", never guessed."""
+    import re
+    text = str(row.get("grid") or "")
+    if "HEALPix" in text or "Gaussian" in text or (text and "global" not in text):
+        return f"{text} is not a global latitude-longitude grid"
+    match = re.search(r"(\d+)x(\d+)", text)
+    if not match:
+        return f"grid not declared (the table's grid is {text!r}, with no rows x columns)"
+    return int(match.group(1)), int(match.group(2))
+
+
+def _latitudes(rows: int) -> set[float]:
+    """An odd row count holds both poles (90..-90); an even one stops a step short of -90 (720: 90..-89.75)."""
+    import numpy as np
+    last = -90.0 if rows % 2 else -90.0 + 180.0 / rows
+    return {round(float(value), 6) for value in np.linspace(90.0, last, rows)}
+
+
+def _longitudes(columns: int) -> set[float]:
+    return {round(360.0 * index / columns, 6) for index in range(columns)}
+
+
+def _input_channels(model_id: str, row: dict) -> list[str]:
+    """The row's input variables: ``input_channels``, else ``channels``, less the table's output-only ones."""
+    policy = model_table()["runtime"].get("analysis_initial_conditions", {})
+    dropped = set((policy.get("output_only_channels", {}).get(model_id) or {}).get("channels", ()))
+    return [name for name in (row.get("input_channels") or row.get("channels") or ()) if name not in dropped]
+
+
+def analysis_ic_refusal(model_id: str, row: dict, ic_source: str) -> str | None:
+    """Why forecast row ``model_id`` cannot start from the Earth-2 analysis ``ic_source``; None when it can.
+
+    From the table: a named refusal (HRRR, forcing, IFS-only inputs), the grid (the analysis grid must hold
+    the row's grid exactly; nothing is regridded, so AIDA's 720 rows cannot feed a 721-row model), then the
+    input variables. The runner checks the model's own ``input_coords`` again before the rollout."""
+    found = analysis_ic(ic_source)
+    if found is None:
+        return None
+    analysis_id, analysis_row = found
+    lead = f"{model_id} cannot start from the {analysis_id} analysis ({resolve_ic_source(ic_source)})"
+    if row.get("kind") == "assimilation":
+        return f"{lead}: it is itself an analysis row"
+    policy = model_table()["runtime"].get("analysis_initial_conditions", {})
+    named = policy.get("refusals", {}).get(model_id)
+    if named:
+        return f"{lead}: {named}"
+    reasons = []
+    if row.get("conditioning"):
+        reasons.append(f"needs forcing: {row['conditioning'].get('earth2studio_class')} conditioning at every step")
+    if any("data_class" not in item for item in row.get("loader_preparations", ())):
+        reasons.append("its loader prepares inputs from the initial-condition source at the init time")
+    grid, analysis_grid = _global_grid(row), _global_grid(analysis_row)
+    if isinstance(grid, str):
+        reasons.append(f"grid: {grid}")
+    elif isinstance(analysis_grid, str):
+        reasons.append(f"grid: the {analysis_id} analysis's {analysis_grid}")
+    elif not (
+            _latitudes(grid[0]) <= _latitudes(analysis_grid[0])
+            and _longitudes(grid[1]) <= _longitudes(analysis_grid[1])):
+        reasons.append(f"grid: the row reads {grid[0]}x{grid[1]} ({row.get('grid')}), which the analysis's "
+                       f"{analysis_grid[0]}x{analysis_grid[1]} ({analysis_row.get('grid')}) does not hold; "
+                       "it is not regridded")
+    channels = _input_channels(model_id, row)
+    if not channels:
+        reasons.append("the table declares no input variables for it")
+    missing = [name for name in channels if name not in set(analysis_row.get("channels", ()))]
+    if missing:
+        reasons.append(f"missing variables: the analysis has no {', '.join(missing)}")
+    return f"{lead}: {'; '.join(reasons)}" if reasons else None
+
+
+def analysis_ic_coverage() -> dict:
+    """Every forecast row against every analysis IC: ``{row: {ic: None | refusal}}`` (docs, tests)."""
+    table = model_table()
+    return {model_id: {ic: analysis_ic_refusal(model_id, row, ic) for ic in analysis_ic_names()}
+            for model_id, row in sorted(table["models"].items())
+            if row.get("kind") in ("prognostic", "cadence")}
+
+
+def _history_hours(row: dict) -> list[int]:
+    return sorted({int(hours) for hours in (row.get("input_history_hours") or [0])} | {0})
+
+
+def _utc_naive(moment: datetime) -> datetime:
+    return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo is not None else moment
+
+
+def adopted_analysis(folder) -> dict:
+    """A finished Earth-2 analysis folder's receipt (``earth2-run.json``), read for adoption."""
+    root = Path(folder).expanduser().resolve()
+    path = root / RECEIPT
+    if not path.is_file():
+        raise ValueError(f"--earth2-ic-analysis {root}: no {RECEIPT} there (a finished Earth-2 analysis folder)")
+    saved = _rebased(json.loads(path.read_text()), root)
+    return dict(saved, _root=str(root), _receipt_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+def ic_source_of_analysis(folders) -> str:
+    """The analysis IC an adopted folder names (``earth2-<its model>``)."""
+    models = {str(adopted_analysis(folder).get("model")) for folder in folders}
+    names = {f"earth2-{model}" for model in models}
+    if len(names) != 1 or not analysis_ic(next(iter(names))):
+        raise ValueError(f"--earth2-ic-analysis folders hold {sorted(models)}; give folders of one analysis row "
+                         f"({', '.join(analysis_ic_names())})")
+    return names.pop()
+
+
+ANALYSIS_PYTHON_ENV = "WOOF_EARTH2_ANALYSIS_PYTHON"
+ANALYSIS_ROOT_ENV = "WOOF_EARTH2_ANALYSIS_ENV"
+
+
+@contextlib.contextmanager
+def _analysis_interpreter():
+    """The interpreter the analysis sub-runs use: ``WOOF_EARTH2_ANALYSIS_PYTHON`` (as ``WOOF_EARTH2_PYTHON``),
+    else ``WOOF_EARTH2_ANALYSIS_ENV`` (a managed environment root, as ``WOOF_EARTH2_ENV``), else the forecast's.
+
+    A forecast environment may lack an analysis row's extras (HealDA v2: healda, earth2grid); a combined run
+    then names a second environment for its analyses only. Yields what was set, for the receipt."""
+    # Not thread-safe: it sets process-wide environment variables around the sub-run. The analyses of
+    # one forecast run one after another, and no other thread resolves an interpreter meanwhile.
+    from woof import earth2_env
+    named, root = os.environ.get(ANALYSIS_PYTHON_ENV), os.environ.get(ANALYSIS_ROOT_ENV)
+    if not named and not root:
+        yield None
+        return
+    saved = {key: os.environ.get(key) for key in (earth2_env.PYTHON_ENV, earth2_env.ROOT_ENV)}
+    try:
+        if named:
+            os.environ[earth2_env.PYTHON_ENV] = named
+            used = {"env": ANALYSIS_PYTHON_ENV, "python": named}
+        else:
+            os.environ.pop(earth2_env.PYTHON_ENV, None)
+            os.environ[earth2_env.ROOT_ENV] = root
+            used = {"env": ANALYSIS_ROOT_ENV, "root": root}
+        yield used
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
+def _analysis_frame_inventory(path: str, where: str, needed) -> dict:
+    """Open an analysis frame: refuse one that is not the whole globe or lacks a variable the row reads."""
+    import numpy as np
+    from netCDF4 import Dataset
+    with _HDF5_LOCK, Dataset(path) as frame:
+        names = {name for name, item in frame.variables.items()
+                 if item.ndim >= 2 and name not in ("lat", "lon")}
+        if "lat" not in frame.variables or "lon" not in frame.variables:
+            raise ValueError(f"{where}: the analysis frame {path} has no lat/lon coordinates")
+        lat = np.sort(np.asarray(frame.variables["lat"][:], dtype=float).ravel())
+        lon = np.unique(np.asarray(frame.variables["lon"][:], dtype=float).ravel() % 360.0)
+    step_lat = float(np.median(np.diff(lat))) if lat.size > 1 else 180.0
+    step_lon = float(np.median(np.diff(lon))) if lon.size > 1 else 360.0
+    tolerance = 1e-6
+    # Pole to pole, or one row short at one pole (an even grid such as AIDA's 720: 90..-89.75).
+    if (lat.size < 2 or (90.0 - lat[-1]) + (lat[0] + 90.0) > step_lat + tolerance
+            or lon.size * step_lon < 360.0 - tolerance):
+        raise ValueError(f"{where}: the analysis frame covers latitude {lat[0]:g}..{lat[-1]:g} and "
+                         f"{lon.size} longitudes every {step_lon:g} degrees; a forecast row starts from the whole "
+                         "globe")
+    missing = [name for name in needed if name not in names]
+    if missing:
+        raise ValueError(f"{where}: the analysis frame has no {', '.join(missing)}, which the forecast row "
+                         "takes as input")
+    return {"rows": int(lat.size), "columns": int(lon.size)}
+
+
+def _analysis_frame_entry(saved: dict, analysis_id: str, valid: datetime, *, adopted: bool,
+                          needed=()) -> dict:
+    """Member 0's lead-0 frame of an analysis receipt, checked against what the forecast needs."""
+    from woof import earth2_background
+    root = saved.get("_root") or str(Path(saved["runner"]["output"]).parent)
+    where = f"--earth2-ic-analysis {root}" if adopted else f"the {analysis_id} analysis in {root}"
+    if saved.get("schema") != "gpuwm-earth2-fetch-v2" or saved.get("model") != analysis_id:
+        raise ValueError(f"{where} is a {saved.get('model')!r} run, not a {analysis_id} analysis")
+    made = _utc_naive(datetime.fromisoformat(str(saved["cycle"]).replace("Z", "+00:00")))
+    if made != valid:
+        raise ValueError(f"{where} is the analysis at {made:%Y-%m-%dT%H:%M}, not {valid:%Y-%m-%dT%H:%M}")
+    if saved.get("area") is not None:
+        raise ValueError(f"{where} is cropped to {saved['area']}; a forecast row starts from the whole globe")
+    frames = [item for item in saved["runner"]["files"] if item["member"] == 0 and int(item["lead_hours"]) == 0]
+    if len(frames) != 1:
+        raise ValueError(f"{where} has {len(frames)} member-0 analysis frames, not one")
+    frame = frames[0]
+    with Path(frame["path"]).open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != frame["sha256"]:
+            raise ValueError(f"{where}: the analysis frame's hash differs: {frame['path']}")
+    grid = _analysis_frame_inventory(frame["path"], where, needed)
+    observations = (saved.get("runner") or {}).get("observations") or {}
+    model_time = observations.get("model_time")
+    # HealDA off its 3-hourly clock runs at model_time (the nearest 3 h) with shifted observations; the
+    # training-time flag is that of the time the model actually ran at, with the valid time kept beside it.
+    clock = (_utc_naive(datetime.fromisoformat(str(model_time).replace("Z", "+00:00")))
+             if model_time else valid)
+    entry = {"valid": valid.isoformat(), "folder": root, "adopted": adopted, "frame": frame["path"],
+             "sha256": frame["sha256"], "grid": grid,
+             "time_of_day_out_of_training": earth2_background.time_of_day_out_of_training(
+                 saved["model_row"]["earth2studio_class"], clock),
+             "shift_minutes": int(observations.get("shift_minutes") or 0)}
+    if model_time:
+        entry["model_time"] = model_time
+        entry["valid_time_of_day_out_of_training"] = earth2_background.time_of_day_out_of_training(
+            saved["model_row"]["earth2studio_class"], valid)
+    if saved.get("_receipt_sha256"):
+        entry["receipt_sha256"] = saved["_receipt_sha256"]
+    if observations.get("observation_binning") is not None:
+        entry["observation_binning"] = observations["observation_binning"]
+    if saved.get("analysis_interpreter"):
+        entry["interpreter"] = saved["analysis_interpreter"]
+    return entry
+
+
+def analysis_initial_conditions(*, model_id, row, ic_source, cycle, out, ic_analysis=(), force=False,
+                                prepare_only=False, obs_source="nnja", da_options=None,
+                                amv_direct=()) -> tuple[dict, dict]:
+    """Run (or adopt) the analyses forecast row ``model_id`` starts from: ``(ic_kwargs, ic_analysis block)``.
+
+    One analysis at the cycle and at each input-history time of the row (``input_history_hours``: T-6 h ...),
+    each a whole-globe ``run_model`` of the analysis row in ``out/ic-analysis/<YYYYmmddTHHMM>``, unless a
+    folder in ``ic_analysis`` already holds that analysis (its receipt's model and cycle are checked, its
+    frame's hash verified, and the frame opened: whole globe, every input variable the row reads).
+    ``prepare_only`` runs only the analyses' CPU stages; the frames then follow. The analyses run in
+    ``WOOF_EARTH2_ANALYSIS_PYTHON`` / ``WOOF_EARTH2_ANALYSIS_ENV`` when either is set."""
+    analysis_id, analysis_row = analysis_ic(ic_source)
+    cycle = _utc_naive(cycle)
+    history = _history_hours(row)
+    needed = {cycle + timedelta(hours=hours): hours for hours in history}
+    variables = _input_channels(model_id, row)
+    adopted = {}
+    for folder in ic_analysis or ():
+        saved = adopted_analysis(folder)
+        made = _utc_naive(datetime.fromisoformat(str(saved.get("cycle")).replace("Z", "+00:00")))
+        if saved.get("model") != analysis_id:
+            raise ValueError(f"--earth2-ic-analysis {saved['_root']} is a {saved.get('model')!r} run, not a "
+                             f"{analysis_id} analysis ({ic_source})")
+        if made not in needed:
+            raise ValueError(f"--earth2-ic-analysis {saved['_root']} is the analysis at {made:%Y-%m-%dT%H:%M}; "
+                             f"{model_id} at {cycle:%Y-%m-%dT%H:%M} reads the analyses at "
+                             + ", ".join(f"{moment:%Y-%m-%dT%H:%M}" for moment in sorted(needed)))
+        if made in adopted:
+            raise ValueError(f"--earth2-ic-analysis names two folders for {made:%Y-%m-%dT%H:%M}")
+        had, wanted = _analysis_settings(saved), _requested_settings(obs_source, amv_direct, da_options)
+        if had != wanted:
+            differs = "; ".join(f"{key} {had[key]!r}, this request {wanted[key]!r}"
+                                for key in had if had[key] != wanted[key])
+            raise ValueError(f"--earth2-ic-analysis {saved['_root']} was run with other analysis settings "
+                             f"({differs}); adopt a folder made with this request's --earth2-obs, "
+                             "--earth2-amv and --da-* options, or let woof run the analysis")
+        adopted[made] = saved
+    # Adopted folders are checked before any analysis runs.
+    checked = {valid: _analysis_frame_entry(saved, analysis_id, valid, adopted=True, needed=variables)
+               for valid, saved in adopted.items()}
+    analyses, frames, interpreter = [], {}, None
+    for valid in sorted(needed):
+        if valid in checked:
+            entry = checked[valid]
+        else:
+            folder = Path(out) / ANALYSIS_IC_DIR / f"{valid:%Y%m%dT%H%M}"
+            print(f"fetch: {model_id} starts from the {analysis_id} analysis at {valid:%Y-%m-%dT%H:%M} "
+                  f"(lead {needed[valid]:+d} h); running it in {folder}", flush=True)
+            with _analysis_interpreter() as override:
+                report = run_model(model=analysis_id, cycle=valid, hours=0, area=None, out=folder, force=force,
+                                   prepare_only=prepare_only, obs_source=obs_source,
+                                   da_background=(da_options or {}).get("background"),
+                                   da_background_init=(da_options or {}).get("background_init"),
+                                   da_background_leads=(da_options or {}).get("background_leads"),
+                                   da_obs_half_width=(da_options or {}).get("half_width"),
+                                   _record_interpreter=True,
+                                   **({"amv_direct": amv_direct} if amv_direct else {}))
+            interpreter = dict(report.get("analysis_interpreter") or {}, override=override)
+            if prepare_only:
+                analyses.append({"valid": valid.isoformat(), "lead_hours": needed[valid], "folder": str(folder),
+                                 "adopted": False, "staged": "CPU stage only; the analysis runs with a card"})
+                continue
+            entry = _analysis_frame_entry(dict(report, _root=str(folder.resolve())), analysis_id, valid,
+                                          adopted=False, needed=variables)
+        entry["lead_hours"] = needed[valid]
+        analyses.append(entry)
+        frames[f"{valid:%Y-%m-%dT%H:%M:%S}"] = entry["frame"]
+    block = {"model": analysis_id, "source": resolve_ic_source(ic_source), "cycle": cycle.isoformat(),
+             "history_hours": history, "folders": [item["folder"] for item in analyses],
+             "analyses": analyses,
+             "time_of_day_out_of_training": any(item.get("time_of_day_out_of_training") for item in analyses),
+             "shift_minutes": {item["valid"]: item.get("shift_minutes", 0) for item in analyses},
+             "observation_source": obs_source,
+             "da_options": _set_options(da_options or {})}
+    if amv_direct:
+        block["amv_direct"] = list(amv_direct)
+    model_times = {item["valid"]: item["model_time"] for item in analyses if item.get("model_time")}
+    if model_times:
+        block["model_time"] = model_times
+    if interpreter is not None:
+        block["interpreter"] = interpreter
+    if prepare_only:
+        block["initial_conditions"] = {"deferred": "the forecast's initial state is read from the analyses' "
+                                                   "frames, which the generating run makes"}
+    return {"frames": frames, "analysis": analysis_id, "model": model_id}, block
 
 
 def acquisition_facts(source: str) -> dict:
@@ -469,9 +818,42 @@ def _rebased(saved: dict, root: Path) -> dict:
     return move(saved)
 
 
+def _analysis_settings(saved: dict) -> dict:
+    """What an analysis receipt was run with: observation source, direct AMVs and DA options."""
+    return {"observation_source": saved.get("observation_source", "nnja"),
+            "amv_direct": sorted(saved.get("amv_direct") or ()),
+            "da_options": saved.get("analysis_options") or {}}
+
+
+def _requested_settings(obs_source="nnja", amv_direct=(), da_options=None) -> dict:
+    return {"observation_source": obs_source, "amv_direct": sorted(amv_direct or ()),
+            "da_options": _set_options(da_options or {})}
+
+
+def _same_adopted_analyses(block, folders, settings=None) -> bool:
+    """A forecast started from analyses is reused only with the same adopted folders, their receipts
+    unchanged, and (``settings``, :func:`_requested_settings`) the same observation source, direct AMVs
+    and DA options."""
+    if not block:
+        return False
+    if settings is not None and {"observation_source": block.get("observation_source", "nnja"),
+                                 "amv_direct": sorted(block.get("amv_direct") or ()),
+                                 "da_options": block.get("da_options") or {}} != settings:
+        return False
+    wanted = sorted(str(Path(folder).expanduser().resolve()) for folder in folders or ())
+    had = [item for item in block.get("analyses", []) if item.get("adopted")]
+    if sorted(item["folder"] for item in had) != wanted:
+        return False
+    for item in had:
+        path = Path(item["folder"]) / RECEIPT
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != item.get("receipt_sha256"):
+            return False
+    return True
+
+
 def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
                     ic_source, members, forecast_start_hour, obs_source="nnja", analysis_options=None,
-                    amv_direct=()):
+                    amv_direct=(), ic_analysis=None):
     """Verify recorded bytes, then publish handoffs without a model runtime.
 
     The original receipt and payloads stay in the shared root. A different
@@ -500,6 +882,10 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
             or saved.get("analysis_options", {}) != (analysis_options or {})
             or utc(saved["cycle"]) != utc(cycle.isoformat())
             or not set(members).issubset(saved.get("members", []))):
+        return None
+    if ic_analysis is not None and not _same_adopted_analyses(
+            saved.get("ic_analysis"), ic_analysis,
+            _requested_settings(obs_source, amv_direct, analysis_options)):
         return None
     first = saved["forecast_start_hour"]
     last = first + saved["hours"]
@@ -742,7 +1128,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
               forecast_start_hour: int = 0, cadence=None, prepare_only: bool = False,
               reuse_fetch=None, obs_source: str = "nnja", da_background: str | None = None,
               da_background_init: str | None = None, da_background_leads=None,
-              da_obs_half_width: float | None = None, amv_direct=()) -> dict:
+              da_obs_half_width: float | None = None, amv_direct=(), ic_analysis=(),
+              _record_interpreter: bool = False) -> dict:
     """Generate forcing, or run its whole CPU stage before a card is admitted.
 
     prepare_only touches no GPU and replaces no forecast file. It fetches and
@@ -752,12 +1139,30 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
     reuses all of it, so its card lease covers the inference, not the ~16 min
     of CPU model construction (FCN3 on G12, 2026-10-20: 970 s of a 1025 s
     lease). The inference VRAM check stays on the generating path only.
+
+    ``ic_source`` may name an Earth-2 analysis (``earth2-healda-v2``, ``earth2-aida``): the forecast then
+    starts from that analysis made at the cycle, which may carry minutes, and at each input-history time
+    (:func:`analysis_initial_conditions`); ``ic_analysis`` names finished analysis folders to adopt.
     """
     from woof.local_gpu import NO_LOCAL_GPU_ENV, no_local_gpu
     model_id, row = resolve_model(model)
     table = model_table()
     runtime = table["runtime"]
+    if ic_analysis and not ic_source:
+        ic_source = ic_source_of_analysis(ic_analysis)
     ic_source = ic_source or row.get("initial_condition_source", "era5")
+    if ic_source not in runtime["initial_condition_sources"]:
+        ic_source = resolve_ic_source(ic_source)
+    from_analysis = analysis_ic(ic_source) is not None
+    if from_analysis:
+        refusal = analysis_ic_refusal(model_id, row, ic_source)
+        if refusal:
+            raise ValueError(refusal)
+    elif ic_analysis:
+        raise ValueError(f"--earth2-ic-analysis gives an analysis to start from; the initial-condition source "
+                         f"{ic_source} is not one ({', '.join(analysis_ic_names())} are)")
+    elif row.get("kind") != "assimilation" and (cycle.minute or cycle.second or cycle.microsecond):
+        raise ValueError(f"{model_id} at {cycle:%Y-%m-%dT%H:%M}: " + minute_cycle_refusal(ic_source))
     step = int(row["step_hours"])
     if row.get("kind") == "assimilation":
         # An analysis has one valid time, the cycle: no forecast leads.
@@ -766,7 +1171,7 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                              "the cycle only; ask for --hours 0 and take boundaries from another source")
     elif hours <= 0 or hours % step or forecast_start_hour < 0 or forecast_start_hour % step:
         raise ValueError(f"hours and forecast_start_hour must follow the row's {step} h clock")
-    if obs_source != "nnja" and row.get("kind") != "assimilation":
+    if obs_source != "nnja" and row.get("kind") != "assimilation" and not from_analysis:
         raise ValueError(f"{model_id} assimilates no observations; --earth2-obs applies to analysis rows only")
     if obs_source not in OBS_SOURCES:
         raise ValueError(f"unknown observation source {obs_source!r}; known: {', '.join(OBS_SOURCES)}")
@@ -802,7 +1207,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                                      cycle=cycle, hours=hours, crop=crop, ic_source=ic_source,
                                      members=members, forecast_start_hour=forecast_start_hour,
                                      obs_source=obs_source, analysis_options=_set_options(da_options),
-                                     amv_direct=amv_direct)
+                                     amv_direct=amv_direct,
+                                     **({"ic_analysis": ic_analysis} if from_analysis else {}))
             if reused is not None:
                 return reused
     if not prepare_only and no_local_gpu():
@@ -811,11 +1217,20 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
     if row.get("cuda_only") and sys.platform == "darwin":
         # Named before the environment, weights or observations are fetched (AIDA: Triton kernels).
         raise ValueError(f"{model_id}: {row['cuda_only']}")
-    if row.get("kind") != "assimilation" and any(value is not None for value in da_options.values()):
+    if (row.get("kind") != "assimilation" and not from_analysis
+            and any(value is not None for value in da_options.values())):
         raise ValueError(f"{model_id} is not an analysis row; the --da-background/--da-obs-half-width "
                          "options belong to AIDA and HealDA v2")
     observations = (analysis_observations(model_id, row, cycle, **da_options)
                     if row.get("kind") == "assimilation" else None)
+    ic_kwargs = dict(ic.get("kwargs", {}), **row.get("ic_kwargs", {}))
+    ic_block = None
+    if from_analysis:
+        # The analyses first: each takes its own card admission, and the forecast's follows.
+        ic_kwargs, ic_block = analysis_initial_conditions(
+            model_id=model_id, row=row, ic_source=ic_source, cycle=cycle, out=Path(out).resolve(),
+            ic_analysis=ic_analysis, force=force, prepare_only=prepare_only, obs_source=obs_source,
+            da_options=da_options, amv_direct=amv_direct)
     memory_admission = None if prepare_only else require_inference_vram(model_id, row)
     python = (earth2_python((row["earth2studio_extra"],)) if row.get("kind") == "assimilation"
               else earth2_python())
@@ -843,7 +1258,7 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                "loader_preparations": row.get("loader_preparations", []),
                "model_calls": row.get("model_calls", []),
                "output_grid": row.get("output_grid"),
-               "ic_kwargs": dict(ic.get("kwargs", {}), **row.get("ic_kwargs", {})),
+               "ic_kwargs": ic_kwargs,
                "runtime_env": row.get("runtime_env", {})}
     if row.get("kind") == "assimilation":
         request.update(kind="assimilation", observations=observations,
@@ -896,6 +1311,10 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
             {"stage": "donor", "seconds": round(time.perf_counter() - donor_start, 3),
              "parallelism": donor.get("parallelism", "native threads / network; see donor receipt")}]
         report["wall_seconds"] = round(time.perf_counter() - started, 3)
+        if ic_block is not None:
+            report["ic_analysis"] = ic_block
+        if _record_interpreter:
+            report["analysis_interpreter"] = {"python": python}
         (out / "earth2-loader-preparation.json").write_text(json.dumps(report, indent=2) + "\n")
         return report
     donor_start = time.perf_counter()
@@ -917,6 +1336,10 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         receipt["amv_direct"] = list(amv_direct)
     if _set_options(da_options):
         receipt["analysis_options"] = _set_options(da_options)
+    if ic_block is not None:
+        receipt["ic_analysis"] = ic_block
+    if _record_interpreter:
+        receipt["analysis_interpreter"] = {"python": python}
     from woof.earth2_licensing import attribution
     credit = attribution(model_id, row)
     if credit:
@@ -959,7 +1382,16 @@ def fetch(args) -> int:
     if str(args.source).startswith("earth2-") and getattr(args, "model", None):
         if resolve_model(args.source)[0] != resolve_model(args.model)[0]:
             raise ValueError("--source and --model select different model rows")
+    # An Earth-2 analysis IC (--earth2-ic-source earth2-healda-v2, or a finished --earth2-ic-analysis folder)
+    # lets a forecast row start at any minute.
+    ic_analysis = list(getattr(args, "earth2_ic_analysis", None) or ())
+    ic_source = getattr(args, "earth2_ic_source", None)
+    if ic_analysis and not ic_source:
+        ic_source = ic_source_of_analysis(ic_analysis)
     if getattr(args, "earth2_members", None) or str(getattr(args, "member", "") or "").startswith("n"):
+        if analysis_ic(ic_source) is not None:
+            raise ValueError("Earth-2 noise-member batches start from their hourly analysis only; start a "
+                             "member list (--member 0,1,...) from an Earth-2 analysis instead")
         from woof.earth2_members import fetch_member
         fetch_member(args, model=getattr(args, "model", None) or get_source_adapter(args.source).model_key,
                      cycle=parse_cycle(args.cycle, cycle_source), area=area)
@@ -973,12 +1405,15 @@ def fetch(args) -> int:
     visible = os.environ.get("CUDA_VISIBLE_DEVICES")
     hidden = visible is not None and visible.strip() in ("", "-1")
     prepare_only = bool(getattr(args, "prepare_only", False)) or hidden or no_local_gpu()
-    report = run_model(model=model, cycle=parse_cycle(args.cycle, cycle_source), hours=int(args.hours), area=area,
+    cycle = (parse_cycle(args.cycle, cycle_source, ic_source=ic_source) if ic_source
+             else parse_cycle(args.cycle, cycle_source))
+    report = run_model(model=model, cycle=cycle, hours=int(args.hours), area=area,
                        out=Path(args.out), force=bool(args.force_refetch), member=getattr(args, "member", None),
                        forecast_start_hour=getattr(args, "forecast_start_hour", None) or 0,
                        cadence=getattr(args, "cadence", None), prepare_only=prepare_only,
                        reuse_fetch=getattr(args, "reuse_fetch", None),
-                       **({"ic_source": args.earth2_ic_source} if getattr(args, "earth2_ic_source", None) else {}),
+                       **({"ic_source": ic_source} if ic_source else {}),
+                       **({"ic_analysis": ic_analysis} if ic_analysis else {}),
                        **({"obs_source": args.earth2_obs} if getattr(args, "earth2_obs", None) else {}),
                        da_background=getattr(args, "da_background", None),
                        da_background_init=getattr(args, "da_background_init", None),

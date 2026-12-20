@@ -70,6 +70,26 @@ releases and is kept as upstream wrote it.
     after `cycle` + `forecast_start_hour` from an Earth-2 analysis `initial_source` (it was refused with a pointer
     to hex). The analysis composes with the hourly ERA5 donor at or before it (#1445's join).
   - No default changes: a start on the source's clock is untouched, bit for bit.
+- Earth-2: forecast rows start from an Earth-2 analysis at any minute (opt-in). `--earth2-ic-source
+  earth2-healda-v2|earth2-aida` (`woof earth2 --ic-source`) runs the analysis at T and at each input-history
+  time (T-6 h, T-12 h). `--earth2-ic-analysis DIR` (`--ic-analysis`) adopts a finished analysis folder after
+  checking its model, cycle and frame hash. The runner reads the frames through `WoofAnalysisSource`.
+  - Rows the analysis cannot feed are refused by name, with the reason: missing variables, grid (AIDA's
+    720 rows are never regridded to 721), needs HRRR, needs forcing, IFS-only inputs. The refusals come from
+    the table (`runtime.analysis_initial_conditions`) and are checked again against the model's `input_coords`.
+  - `earth2-run.json` gains an `ic_analysis` block: model, folders, frames, HealDA's `model_time` and shift,
+    `time_of_day_out_of_training`. The hourly sources (era5, ifs, gfs, hrrr) still refuse a minute and name
+    this route.
+  - Fix: the `woof earth2` job's setup cycle token keeps the minute (`%H` dropped it; latent until now).
+  - Adopted frames are opened (whole globe, every input variable); the runner checks the model's input times
+    against the analyses made and selects the model's own lat/lon labels exactly. Forecast reuse and the job's
+    fetch cache key on the adopted folders and their receipt hashes. `WOOF_EARTH2_ANALYSIS_PYTHON` /
+    `WOOF_EARTH2_ANALYSIS_ENV` give the analyses their own interpreter (recorded in `ic_analysis`).
+  - Minute times: the f8 hours-since-0001 time axis decodes 07:40 a few microseconds off; the Rust decoders
+    (mapped engine, `rw_netcdf`) snap an offset within its own f64 rounding error to the whole second, and
+    `WoofAnalysisSource` and the diagnostic runner use the same rule. Writers and whole-hour bytes are unchanged.
+  - No default changes. Whole-hour requests, file names and receipts are unchanged apart from the table hash,
+    which moves with the new table entries.
 - Earth-2: off-cycle analyses. `earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute.
   - AIDA off its 3 h clock plans its background from IFS ENS member 1 leads (exact, one lead, or two
     bracketing leads blended per variable, accumulations as rates). OISST is interpolated between 12 UTC days,

@@ -1181,9 +1181,30 @@ def validate_fetch_area(source: str, area: Area) -> None:
             f"{remedy}")
 
 
-def source_takes_minute_cycle(source: str) -> bool:
+def source_takes_minute_cycle(source: str, ic_source: str | None = None) -> bool:
     """True for an Earth-2 data-assimilation source (``aida``, ``healda-v2``):
-    its analysis is made at the time asked, so ``--cycle`` may carry minutes."""
+    its analysis is made at the time asked, so ``--cycle`` may carry minutes.
+
+    An Earth-2 forecast row started from an Earth-2 analysis IC
+    (``ic_source`` ``earth2-healda-v2`` or ``earth2-aida``) takes minutes too:
+    the analysis is made at that minute.  The hourly IC sources (era5, ifs,
+    gfs, hrrr) never do."""
+
+    from woof.earth2_run import analysis_ic, model_table
+    from woof.source_adapters import get_source_adapter
+
+    try:
+        key = get_source_adapter(source).model_key
+    except (ValueError, KeyError):
+        return False
+    kind = model_table()["models"].get(key, {}).get("kind") if key else None
+    if kind == "assimilation":
+        return True
+    return kind is not None and ic_source is not None and analysis_ic(ic_source) is not None
+
+
+def _earth2_forecast_source(source: str) -> bool:
+    """An Earth-2 forecast row (not an analysis row): its minute refusal names the analysis IC route."""
 
     from woof.earth2_run import model_table
     from woof.source_adapters import get_source_adapter
@@ -1192,7 +1213,7 @@ def source_takes_minute_cycle(source: str) -> bool:
         key = get_source_adapter(source).model_key
     except (ValueError, KeyError):
         return False
-    return bool(key) and model_table()["models"].get(key, {}).get("kind") == "assimilation"
+    return bool(key) and model_table()["models"].get(key, {}).get("kind") not in (None, "assimilation")
 
 
 def cycle_text(cycle: datetime) -> str:
@@ -1201,25 +1222,31 @@ def cycle_text(cycle: datetime) -> str:
     return f"{cycle:%Y-%m-%dT%H:%M}" if cycle.minute else f"{cycle:%Y-%m-%dT%H}"
 
 
-def parse_cycle(raw: str, source: str) -> datetime:
+def parse_cycle(raw: str, source: str, *, ic_source: str | None = None) -> datetime:
     """Parse ``YYYY-MM-DDTHH`` and enforce the source's cycle cadence.
 
-    An Earth-2 data-assimilation source also takes ``YYYY-MM-DDTHH:MM``.
+    An Earth-2 data-assimilation source also takes ``YYYY-MM-DDTHH:MM``,
+    and so does an Earth-2 forecast row started from an Earth-2 analysis
+    (``ic_source``, :func:`source_takes_minute_cycle`).
     """
 
     try:
         cycle = datetime.strptime(raw, "%Y-%m-%dT%H")
     except ValueError as error:
-        if len(raw) == 16 and raw[13] == ":" and source_takes_minute_cycle(source):
+        minute = len(raw) == 16 and raw[13] == ":"
+        if minute and source_takes_minute_cycle(source, ic_source):
             try:
                 return datetime.strptime(raw, "%Y-%m-%dT%H:%M")
             except ValueError:
                 pass
-        raise ValueError(
-            f"--cycle {raw!r} must be YYYY-MM-DDTHH (UTC) or 'latest'; only "
-            "the Earth-2 analysis sources (earth2-aida, earth2-healda-v2) "
-            "take YYYY-MM-DDTHH:MM"
-        ) from error
+        message = (f"--cycle {raw!r} must be YYYY-MM-DDTHH (UTC) or 'latest'; only "
+                   "the Earth-2 analysis sources (earth2-aida, earth2-healda-v2) "
+                   "take YYYY-MM-DDTHH:MM")
+        if minute and _earth2_forecast_source(source):
+            from woof.earth2_run import minute_cycle_refusal
+            message = (f"--cycle {raw!r}: {source} at a minute: {minute_cycle_refusal(ic_source)}; "
+                       "otherwise give YYYY-MM-DDTHH (UTC) or 'latest'")
+        raise ValueError(message) from error
     if source in GFS_CONTAINER_SOURCES and cycle.hour not in GFS_CYCLE_HOURS:
         raise ValueError(
             f"{source.upper()} cycles run at 00/06/12/18 UTC only")
@@ -9799,8 +9826,13 @@ def register_cli(subparsers) -> None:
     parser.add_argument("--earth2-weights-package", help="local pinned Earth2Studio weight package")
     parser.add_argument("--earth2-ic-source", default=None, metavar="NAME",
         help="Earth-2 sources: the analysis the model starts from (a runtime row of "
-             "woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs); default the model row's own "
-             "(IFS for the AIFS rows, else ERA5)")
+             "woof/authorities/earth2-models.v1.json: era5, gfs, hrrr, ifs, or an Earth-2 analysis "
+             "earth2-healda-v2 / earth2-aida, which woof runs at --cycle, any minute, and at each "
+             "input-history time the row reads); default the model row's own (IFS for the AIFS rows, else ERA5)")
+    parser.add_argument("--earth2-ic-analysis", action="append", default=None, metavar="DIR",
+        help="Earth-2 forecast rows: start from a finished Earth-2 analysis folder (a fetch of "
+             "earth2-healda-v2 or earth2-aida) instead of running it; its model and cycle are checked. "
+             "Repeat for each input-history time (T-6 h ...); times without a folder are run")
     parser.add_argument("--earth2-obs", default=None, choices=("nnja", "wis2", "nnja+wis2", "wis2-only"),
         help="Earth-2 analysis rows (earth2-healda-v2, earth2-aida): the observations assimilated. nnja "
              "(default): the model's NNJA archive; wis2: the streams the WIS2 Global Cache archive covers "

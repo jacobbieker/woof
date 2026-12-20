@@ -4488,7 +4488,6 @@ their usual clocks nothing changes, bit for bit.
   its last boundary time at or before the start (07:00 on GFS, 06:00 on
   IFS) and are interpolated in time to 07:40. `earth2-aida` is now a hex
   start row beside `earth2-healda-v2`. Whole-hour runs are unchanged.
-  `woof earth2` starts at the minute are still refused by name.
 
 WRF starts at the minute with an Earth-2 analysis as
 `[fetch].initial_source` beside a whole-hour boundary source and cycle.
@@ -4497,6 +4496,29 @@ retimes the boundary series onto 07:40 + k x the source's step, each time
 a linear blend of the two bracketing source times; accumulations are
 refused. A minute start without a separate analysis, or fetched as
 posted, is refused by name. Whole-hour starts are unchanged.
+
+An Earth-2 forecast row starts from such an analysis at any minute.
+`--earth2-ic-source earth2-healda-v2` (or `earth2-aida`; `--ic-source` on
+`woof earth2`) runs the analysis at T and at each input-history time the
+row reads (T-6 h, T-12 h). `--earth2-ic-analysis DIR` adopts a finished
+analysis folder after checking its model, cycle and frame hash. The
+forecast then steps from those fields. Rows whose inputs the analysis
+lacks are refused by name, with the reason:
+
+- missing variables (`tp06`, relative humidity);
+- grid (AIDA has no -90 row; nothing is regridded);
+- needs HRRR (StormCast);
+- needs forcing (ACE2);
+- IFS-only inputs (AIFS).
+
+`earth2-run.json` records an `ic_analysis` block. Adopted frames are
+opened and checked (whole globe, every input variable), and the runner
+checks the model's input times and selects its grid exactly.
+`WOOF_EARTH2_ANALYSIS_PYTHON` (or `WOOF_EARTH2_ANALYSIS_ENV`) runs the
+analyses in their own interpreter. The hourly IC sources
+still refuse a minute and name this route. Whole-hour runs from them are
+unchanged; only the table hash moved. `woof earth2` regional and nest jobs
+still stop at their domain setup (the next change).
 
 On pb at 2026-11-05 (NNJA), the RMS of 2 m temperature O-A against
 surface reports within 1.5 h was 2.82 K for AIDA at 07:40 (O-B 2.90 K)

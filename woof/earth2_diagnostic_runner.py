@@ -89,9 +89,36 @@ def main(request_path):
         request_sha256=hashlib.sha256(Path(request_path).read_bytes()).hexdigest(),
         output=request["output"], output_sha256=hashlib.sha256(Path(request["output"]).read_bytes()).hexdigest(),
         output_bytes=Path(request["output"]).stat().st_size,
-        valid_times=[str(t) for t in times], frames=len(times), wall_seconds=time.monotonic()-start,
+        valid_times=[str(t) for t in _whole_seconds(times)], frames=len(times), wall_seconds=time.monotonic()-start,
         peak_vram_mib=torch.cuda.max_memory_allocated(device)/2**20 if device.type == "cuda" else 0)
     Path(request["output"]).with_suffix(".receipt.json").write_text(json.dumps(report, indent=2)+"\n")
+
+
+def _whole_seconds(times, *, raw=None, unit_seconds=3600.0):
+    """Mirrors ``woof.earth2_runner.whole_seconds`` (this file runs without woof). Decoded times on the nearest whole second when they lie within the f64 rounding error of it.
+
+    The rule is the Rust decoders' (mapped engine, rw_netcdf ``snap_to_whole_second``): a time is
+    snapped when it is within ``4 * eps * |value| * unit_seconds`` of a whole second, ``value`` being
+    the raw coordinate in its CF unit. Give ``raw`` and ``unit_seconds`` when the reader has them.
+    Without them the bound is taken on Earth2Studio's clock (f8 hours since 0001-01-01, the units
+    these frames carry), which is ``4 * eps * |seconds since 0001-01-01|``: tens of microseconds in
+    this era, the tightest bound that still covers that clock's rounding. f8 hours since 0001-01-01
+    cannot hold a minute such as 07:40 exactly and decodes it microseconds off; a genuine fraction of
+    a second (0.0005 s) is never moved."""
+    import numpy as np
+    values = np.atleast_1d(np.asarray(times, dtype="datetime64[ns]"))
+    nanos = values.astype("int64")
+    second = 1_000_000_000
+    nearest = np.floor_divide(nanos + second // 2, second) * second
+    if raw is not None:
+        tolerance = 4.0 * np.finfo(np.float64).eps * np.abs(np.atleast_1d(np.asarray(raw, dtype=float))) \
+            * float(unit_seconds)
+    else:
+        epoch = np.datetime64("0001-01-01T00:00:00", "s")
+        since = (nearest // second).astype("datetime64[s]") - epoch
+        tolerance = 4.0 * np.finfo(np.float64).eps * np.abs(since.astype("int64").astype(float))
+    close = np.abs(nanos - nearest) <= tolerance * 1e9
+    return np.where(close, nearest, nanos).astype("datetime64[ns]")
 
 
 def _write_output(path, frames, times, row):
@@ -121,7 +148,7 @@ def _write_output(path, frames, times, row):
     root = Dataset(path, mode="w", format="NETCDF4")
     try:
         for name in dims:
-            labels = (np.asarray(times).astype("datetime64[us]") if name == "time"
+            labels = (_whole_seconds(times).astype("datetime64[us]") if name == "time"
                       else np.asarray(first.coords[name].values))
             root.createDimension(name, labels.shape[0])
             if name == "time":

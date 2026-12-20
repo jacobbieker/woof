@@ -36,6 +36,49 @@
         "earth2studio_class": "NNJAObsConv",
         "keyless": true,
         "note": "NOAA-NASA Joint Archive (NNJA-AI) observations on AWS (s3://noaa-reanalyses-pds, anonymous): the conventional, GPS-RO, satellite-wind and radiance streams an observation-only analysis row (kind assimilation) reads over its window; no gridded initial state"
+      },
+      "earth2-aida": {
+        "earth2studio_class": "WoofAnalysis",
+        "kind": "analysis",
+        "model": "aida",
+        "aliases": [
+          "aida"
+        ],
+        "keyless": true,
+        "note": "An AIDA analysis woof runs (or a finished one, --earth2-ic-analysis) at the cycle and at each input-history time the forecast row needs: any minute, CUDA only; 0.25 degree 720x1440 (90 to -89.75 N), so a row on a pole-inclusive grid (721 rows, 1 or 1.5 degree) is refused, never regridded"
+      },
+      "earth2-healda-v2": {
+        "earth2studio_class": "WoofAnalysis",
+        "kind": "analysis",
+        "model": "healda-v2",
+        "aliases": [
+          "healda-v2",
+          "healda"
+        ],
+        "keyless": true,
+        "note": "A HealDA v2 analysis woof runs (or a finished one, --earth2-ic-analysis) at the cycle and at each input-history time the forecast row needs: any minute, CUDA or Metal; 0.25 degree 721x1440, which 720-row and coarser global rows read as an exact subset"
+      }
+    },
+    "analysis_initial_conditions": {
+      "note": "Forecast rows started from an Earth-2 analysis IC (kind analysis above). A row starts only when the analysis carries every input variable (input_channels, else channels, less output_only_channels) on a grid that holds the row's grid exactly; the runner checks the model's own input_coords again. refusals names rows that cannot start this way for another reason.",
+      "output_only_channels": {
+        "graphcast-operational": {
+          "channels": [
+            "tp06"
+          ],
+          "basis": "earth2studio 1.0.0 GraphCastOperational.input_coords is VARIABLES without tp06 (the operational model does not take precipitation); tp06 is its output only"
+        }
+      },
+      "refusals": {
+        "stormcast": "needs HRRR: a regional 3 km HRRR state on native hybrid levels (Z1hl...), plus GFS_FX forecast conditioning at every step; a global pressure-level analysis supplies neither",
+        "stormcast-conus": "needs HRRR: a regional 3 km HRRR state on native hybrid levels (Z1hl...), plus GFS_FX forecast conditioning at every step; a global pressure-level analysis supplies neither",
+        "ace2": "needs forcing: ERA5 SST, sea ice, insolation and CO2 at every step, on a 1-degree Gaussian grid of eight hybrid layers; an analysis gives one pressure-level state",
+        "aifs": "IFS-only inputs: the 6 h accumulations (cp06, tp06, ro06, sf06) and IFS invariants beside the state, which only the IFS analysis carries",
+        "aifs2": "IFS-only inputs: the 6 h accumulations, wave fields (cdww, mwd, h* spectra) and IFS invariants beside the state, which only the IFS analysis carries",
+        "aifs-ens": "IFS-only inputs: the 6 h accumulations (cp06, tp06, ro06, sf06) and IFS invariants, plus ARCO ERA5 statics read at the init hour",
+        "aifs2-ens": "IFS-only inputs: the 6 h accumulations, wave fields (cdww, mwd, h* spectra) and IFS invariants beside the state, which only the IFS analysis carries",
+        "dlesym": "grid: HEALPix nside=64 with a -48 h ocean history (tau300-700, sst) no analysis supplies",
+        "fuxi-s2s": "daily-mean states (tp, ttr) on 1.5 degree, not an instantaneous analysis"
       }
     },
     "install_recipes": {

@@ -27,7 +27,22 @@ def _identity(spec):
     from woof.cyclone_search import resolve_region
     identity = {key: spec[key] for key in ("model", "cycle", "hours", "area", "ic_source", "table")}
     identity["search_region"] = resolve_region(spec["area"], automatic=spec["storm"] == "auto")
+    # A forecast from adopted analyses is keyed by them too (job specs carry no observation or DA
+    # options: a job's analyses always run with the defaults). Whole-hour specs have no ic_analysis,
+    # so their keys are unchanged.
+    if spec.get("ic_analysis"):
+        identity["ic_analysis"] = spec["ic_analysis"]
     return identity
+
+
+def adopted_analyses(folders):
+    """``--ic-analysis`` folders as a cache identity: resolved, sorted, each with its receipt's sha256."""
+    entries = []
+    for folder in folders or ():
+        root = Path(folder).expanduser().resolve()
+        receipt = root / "earth2-run.json"
+        entries.append({"folder": str(root), "receipt_sha256": _hash(receipt) if receipt.is_file() else None})
+    return sorted(entries, key=lambda entry: entry["folder"])
 
 
 def _index(spec):
@@ -145,6 +160,12 @@ def _verify(spec, path, *, explicit_input=False):
             raise ValueError(f"fetch cache {key} differs")
     if receipt["hours"] < spec["hours"]:
         raise ValueError("fetch cache forecast is shorter than the requested window")
+    if spec.get("ic_analysis"):
+        from woof.earth2_run import _requested_settings, _same_adopted_analyses
+        if not _same_adopted_analyses(receipt.get("ic_analysis"),
+                                      [entry["folder"] for entry in spec["ic_analysis"]],
+                                      _requested_settings()):
+            raise ValueError("fetch cache started from other (or changed) adopted analyses")
     request_path = path.parent / "earth2-request.json"
     if request_path.is_file():
         request = json.loads(request_path.read_text())
