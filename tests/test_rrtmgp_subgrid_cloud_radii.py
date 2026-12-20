@@ -72,6 +72,17 @@ _ETA = np.array([
 _P_TOP = 5000.0
 
 
+def _numpy_for_cupy(monkeypatch):
+    """NumPy stands in for CuPy.  The WRF ice radius table is a per-device
+    ``cuda_cache`` upload (aafa2776c8), so under the stand-in the product's
+    own factory is called uncached: same ``_RETAB`` words, no CUDA owner."""
+    monkeypatch.setitem(sys.modules, "cupy", np)
+    from woof.core import rrtmgp
+
+    monkeypatch.setattr(rrtmgp, "_cloud_ice_radius_table",
+                        rrtmgp._cloud_ice_radius_table.__wrapped__)
+
+
 def _legacy_radii(effc, effi, cldfra, tlay, xland, supplied_liquid=None,
                   supplied_ice=None):
     """The legacy engine's radii, in microns: its adapter's MYNN step, then
@@ -702,7 +713,7 @@ def _adapter_call(engine, columns, *, mp_physics, bl_pbl_physics):
         cfg=SimpleNamespace(mp_physics=mp_physics, dt=60.0, radt=12.0,
                             radt_minutes=12.0, bl_pbl_physics=bl_pbl_physics,
                             icloud_bl=1, icloud=1, sf_surface_physics=2,
-                            use_theta_m=0))
+                            use_theta_m=0))  # RunConfig default (536883f27b)
     return cp.asnumpy(result.swdown).reshape(-1)
 
 

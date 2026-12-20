@@ -208,7 +208,7 @@ BASELINE_PINNED: dict[str, str] = {
     # turns x / C into x * RN(1/C) on Blackwell).  Strict arithmetic, where
     # x / C was already IEEE, is unchanged; the device oracle reruns on the
     # GPU shard.
-    "goddard": "05d66de119882ea269e05f27469e0ab922fa70dd362d6ab40595870ce6a45776",
+    "goddard": "c0810e00c3c277ae374c89b1be2049b8f0bd495269546b0da87c63c18fa365f5",
     # aer_opt = 2 user AOD/Angstrom optics, lane aer-opt2-aod.
     "aer_opt2": "8f35a7663dd28386c27dbe7c36e614c5da687e58b23e78d20d1fdcb7067e3475",
     # aer_opt = 1 six-type climatology optics, lane aer-opt1-climatology.
@@ -1080,8 +1080,12 @@ BASELINE_PINNED: dict[str, str] = {
     # Fortran's declared REAL/DOUBLE types with WRF's radar words, graded by
     # the same oracle; refl.cu's copied prologue is unchanged.  Previously
     # 5dff160d.
+    # RE-PINNED 2026-12-19 (3.0.18, with wdm7_refl in kernel_source_pins.json):
+    # rain at or below nrmin takes the scheme's own number, so the snow and
+    # graupel echo of its cell is kept (tests/test_wdm_refl_numberless_rain.py);
+    # every other cell keeps its word.  Previously 16b57270.
     "wdm6_refl":
-        "16b57270344b0f89c12f44c5a11619b162a0a2e5ed73fe1cdb8ac547a5dfea32",
+        "7bef5ed62c2104d244836962bb41f3b5ee4f70a051d8e0cb9a5a183229945aac",
     # c5afbc870 Batch YSU output validation
     "ysu_validation":
         "ed125e770df19cb3161c4a8bed53e55cc0d740f521f318cf9166e2a1063ddd25",
@@ -1259,8 +1263,11 @@ BASELINE_PINNED: dict[str, str] = {
     # unchanged text.  Previously b19b4e13.
     # CONUS strict wrapper repair: WRF driver SW round trip, 0/56523227 words
     # at each of steps 67 and 100, receipts in conus-suite-exact/mp-rad-lsm.
+    # RE-PINNED for 3.0.16 (pbl-rad): rla_mynn_preserve added (EXPERIMENTAL,
+    # GPUWM_MYNN_RADIATION_CLOUD=preserve, tests/test_mynn_radiation_preserve.py);
+    # every existing entry point is unchanged text.  Was 50f9f763.
     "rrtmg_legacy_adapter":
-        "50f9f763628cd2253192fa2a82e1379c2abd59c48ecea6cbaf5d9e279c960717",
+        "cba6063e80d980e75096cc754120935e2aaa27763871fa220f9352cff1a3d1e6",
     # Coastal LW native-entry regression: the positivity guard counts only
     # retained interfaces; WRF overwrites the final interface with zero.
     # Re-pinned for the source-selected NOAA WRF 3.9 SW cloud optics:
@@ -1349,8 +1356,14 @@ BASELINE_PINNED: dict[str, str] = {
     # IEVA_KMAX 65/129/257, unchanged, so no frame recording or price moves.
     # CONUS strict stored MF_VX_INV carried through the column-mass caller;
     # the fast branch retains its original quotient.
+    # 3.0.16 (default arithmetic): every entry takes ``flux``; with it set the
+    # column-mass estimate integrates with advance_mu_t's sign and the s/u/v/w
+    # rows conserve each column's total on hybrid levels
+    # (tests/test_ieva_flux_form.py).  ``flux = 0``, which strict arithmetic
+    # passes, is the operator above word for word
+    # (tests/test_zadvect_implicit.py, tests/test_zadvect_legacy.py).
     "ieva":
-        "c8ca76913ae424717c93b5a2dc48113f7bd628fefd013b0c105d445aa234c528",
+        "2c2d162d2e70f8d846a88c72f48438609698ba409cb1893da185ec4ea8c800d4",
     # Lane 281-namelist-gaps: WRF v4.7.1 slope_rad / topo_shading
     # (module_radiation_driver.F toposhad/topo_rad_adj), held bit for bit
     # to WRF's Fortran by tests/test_topo_radiation.py on a card.
@@ -1577,16 +1590,21 @@ BASELINE_PINNED: dict[str, str] = {
     "nssl2_diagnostics_default": "a95ae9e0bc3dd20a13865cfa6d1148d2a78ee5d7c17c9c1bca9a0c8dbdf19868",
     "nssl2_driver_support_default": "5f0c1fa888b7d350fa6c8274d932f3f5721c08e59f9ee06d93312d62dbdcf4bb",
     "nssl2_fused_gs_default": "07dff4bf34509e89b75683a83d356c4691b6eab1aa96140af3e6fa5b00fe429b",
-    "nssl2_nucond_default": "45a31a20d2e957a70607189a63ebbad1500dcf6f10399dccba969da59383f38a",
+    # Fast graupel intercept bound for calls with frozen fields.
+    "nssl2_nucond_default": "ee7af417f2d1c11dc05bbc81f79c51cb81e13558982349c85afe88a630a22a93",
     "physics_exner": "14d8847f39847e9637efc83b63dbf323eddfe4d3f21675210b6398ffe85c3636",
-    "rrtmgp_gas_default": '7d5ed9dc092d0f5eae99fb300b09bf0b5d5856d7d1aa2a4b91304e169e142a19',
-    "rrtmgp_rte_default": '09fcc4ebfd0c2eaf3e1d4ea31ed848cd8127ac7ebb275cf1cb5e725b22ed07c8',
-    # RE-PINNED 2026-11-23 (FQ5 thompson_rain_snow_closure): #ifdef THOMPSON_RAIN_SNOW_CLOSURE blocks only; without the define the unit's program is unchanged (tests/test_thompson_rain_snow_closure.py).
-    # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
-    "thompson_classic": 'fb2b28c86cbda0092a0dfb63b0de363de3e1da5a22c53dbba7aab1a967790582',
-    # RE-PINNED 2026-11-23 (FQ7 thompson_lamc_updated_rc): #ifdef THOMPSON_LAMC_UPDATED_RC block only; without the define the unit's program is unchanged (tests/test_thompson_lamc_updated_rc.py).
-    "thompson_fork": "3f3c7f12faa3f42d125b442c6ee72906c70baf642e55c66ca9a7c1f3f2fed4be",
-    "ysu_default": 'd48445d9aec8429df80e99cffea6b36c6ba54edf3037325b74ac254472fd699c',
+    # NEEDS-REPIN: upstream 1.2.10 values below for units the fork also edits (rrtmgp, thompson, ysu).
+    "rrtmgp_gas_default": '057bb354209bf2f4c901e0f9d0d1e6158023c89cc9c727b9b15f19ba64dc43e2',
+    # RE-PINNED for 3.0.16 (pbl-rad): the SW PIFM coefficients in h = 1 - ssa
+    # (tests/test_rrtmgp_sw_energy_closure_gpu.py). Was 8828f3a9.
+    "rrtmgp_rte_default": 'a5e0444c296b8dd0f662ff28c5218f1f98f950fee497ca4d0cd66a0c4603ae87',
+    # RE-PINNED on exact/3.0.13 (b64262be94): the strict classic unit calls
+    # glibc's FMA powf (gfk_pow_fma) at its 72 powf sites; QSNOW at step 11
+    # of the 21 May 2024 3 km case is WRF's word
+    # (tests/test_strict_wrf461_seeds_20240521.py).
+    "thompson_classic": '9325e28eea7dee4041f4630f458e635907a1c75a59da6c1204c90dbf922d99f8',
+    "thompson_fork": "c7313ce62d863bdeb9478b7a503c8faffae6d17c8a20cbb1b6d458c216e4c947",
+    "ysu_default": 'a707e08230d605193406ed43ad43c8c534d3e5b5aa449871f32aeb5688c3a730',
     # feat/live-vertical-nesting: WRF v4.7.1 vertical grid nesting
     # (vert_refine_method = 2), the vertical interpolation and the
     # rebalance, word for word against WRF's own Fortran and the binary32
@@ -1615,6 +1633,10 @@ BASELINE_PINNED: dict[str, str] = {
     # r290 exact-chain intake: source identity, numerical gates separate.
     'etanew': 'c4aaeb0613aac95fd3cdef789dbdd24bf899a56b557775a5e8af80499584a477',
     'idealscmsfclay': '52bc878fab77015d31c79d1c1be7b0af3ee32b9885323f5d7214358c3ee927d6',
+    # The experimental physics options (cloud_shadow_3d, pbl3d_opt, p3_wet_ice_refl), opt-in.
+    'cloud_shadow3d': '0ae7e611c9e5e5868db19fceeaa06acffde5a0e5a9d8f24178ea1605bc8d769b',
+    'pbl3d': '9f07fe893fc21a5f75b531edb42d0f9ac89d976b73ef6afbe512fa23e9eb5eb7',
+    'p3_wet_ice': '968245aa500f168cf6b1061859f4e56ec5d134ff71db90597cce68ec3ed8846e',
     # r290 exact-chain intake: source identity, numerical gates separate.
     # wrf481-p3a: fogdes_column_wrf481, WRF v4.8.1 bl_fogdes upwind settling flux
     # (fogdes_version, default wrf_481); fogdes_column (wrf_471) unchanged.
@@ -1631,7 +1653,8 @@ BASELINE_PINNED: dict[str, str] = {
     'sfclay_tofd': 'cc082df0074b78841c58b2d66ae7ed368da1c1ed5b8e45220bb7529a9a0ea87a',
     # r290 exact-chain intake: source identity, numerical gates separate.
     'rcon': '3d4d3e1b6584c7ea558a75adac9ddf0839d3b6058027b6dae9a9b9d5d0a60e5b',
-    'udm': 'bdb41754f151bcfa329e21b3e12c673a0bb9f23f5e3c719baabc088d22d9371a',
+    # 3.0.18: strict numerics writes WRF's max(-35., NaN) = -35; the default's statement is as it was.
+    'udm': '8fb138624d4235785be9f7f1f366a911e5860dd0fb0169c203dd45bf7af9f73d',
     # r290 exact-chain intake: source identity, numerical gates separate.
     # RE-PINNED by RunConfig.diff_metrics_seam_slope (FQ12): its inner-axis
     # test reads the boundary flag's bounded bit (flag 2 is periodic).
@@ -1822,7 +1845,12 @@ PINNED_HEADERS = {
     # cover rebuild select on GPUWM_RUC_SNOW_V461; tests/test_ruc_sfctmp_fused.py
     # grades it against the array orchestration under both names.
     # Prevents either lineage changing unseen.  Previously 97f28c5d.
-    "ruc_fused_sfctmp.cuh": "767102b293783e84887b0c5ffec1e7409a35cf014f61f157a6a9b5c057126d2f",
+    # Re-pinned for 3.0.16: the snow energy closure's calls (ruc_snow_closure,
+    # opt-in), each behind GPUWM_RUC_SNOW_CLOSURE.  Reading: with the define
+    # absent the preprocessed unit is the one pinned before, and a 292x230x50
+    # 3 km forecast with the switch off writes the 3.0.16 candidate's history
+    # word for word (2,688 variable-frames over 4 h).  Previously 767102b2.
+    "ruc_fused_sfctmp.cuh": "c1e9ce8099ec23da4d605cca7246af15a304b8d8c915956ec8a9fc027d169500",
     # 2.8.4: mosaic mixtures and irrigation match WRF column words; mixed
     # 5,917-column calls match the resident reference for all selector pairs.
     # Prevent omitting irrigation or bypassing a lake when its model is off.
@@ -1904,7 +1932,11 @@ PINNED_HEADERS = {
     'km5_math.cuh': 'd3c096f002a8bca46a3fe4dcf762256f3b80fbb29ec7aa3fe72dd4b0b50fbcab',
     'lin_support.cuh': 'b75aa705f7598bc7131e3891c2f6ff6c81e5b99e5ce06c6303fb7924cdbb395c',
     'lin_wrf.cuh': '3954ddbef0420d1f88f0eba3ae81e5db9df3918a58f60779d1b5055e9ee8c2d0',
-    'mynn_pbl.cu': 'c13ee57a4fcd738ad5366ce46bc21d362963495ac08da5753817f9aa3beff82e',
+    # 3.0.16: correct-mode MY2 (MYNN_COLUMN_MASS, off by define) and mynn_generated_post_mass; the
+    # other entries compile as before (tests/test_mp8_frozen.py mynn_pbl row). Was c13ee57a.
+    # 3.0.18: correct-mode MY3 (MYNN_FILL_HEAT_ONCE, off by define); every entry compiles as
+    # before without it (tests/test_mp8_frozen.py mynn_pbl row). Was 29715094.
+    'mynn_pbl.cu': 'eb64bd554f761c95e05b7a9f0a8643e3134c075cd4974dafad45f96109807431',
     'nsas_constants.cuh': 'e50bd02c62e11ec3c4bf5619bab6e30805832401df930c1235a136db2fb4c907',
     'radar_backscatter_common.cuh': '7564e059e3e99be94134b97c625d85a9a74fdee872bba193197ade7196d9fd72',
     'refl.cu': '1e2c45699a721b4b042769f9f868d85d8a6eb4960fc547ce9affb59b69f43f66',
@@ -1947,7 +1979,8 @@ PINNED_HEADERS = {
     # r290 exact-chain intake: source identity, numerical gates separate.
     'rcon_generated.cuh': '80f53e2cba923455fb587935df624c07aaf3c3cdf0155ed3471c2db915613894',
     'rcon_math.cuh': 'addef84feb517485b080087a191922e8c6633a12a4610cc2e6a7217c7cb19831',
-    'udm_generated.cuh': '06c73cad4ed21031297f3595f7189aa53309f0cdc418dc2b4567c4dfb5a723d7',
+    # 3.0.18: the reflectivity gives rain at or below nrmin the scheme's own number; strict numerics keeps WRF's words.
+    'udm_generated.cuh': '15c6ea983e6eb354ca6ce7a5b76144a3509aa79547e5e1a9b5690e2f729a71f5',
     'udm_math.cuh': '114e56c297d4ded4632df451077798b56db39a610b791c7358683c1b378df3a9',
 }
 
@@ -1963,8 +1996,9 @@ COMPOSED_HEADERS = {
     # rule; compiler census: 0 sites compute_120 rewrites, 1 in each unit before).
     "samf_deep32_ccpp.cuh": "922bfb5d5be2ad90fa1b156174ff42af546ccf0abc84c587c1ee2ac0fe55336d",
     "samf_shal32_ccpp.cuh": "37d248bf8b6086896c2a4b8313b5d1d112f123998c89c16a7e05852e65e2187e",
-    # GSFC SW production fast image, port-ra2-gsfcsw d15d6f3; re-pinned for the GSFC_KMAX arena macros (128 expands to the old literals; word identity in tests/test_gsfcsw_256_levels.py and the oracle replay). Numerical checks are separate.
-    'gsfcsw_fast.cuh': 'e7899fc52c5d29127acbe23472fd4392b2e2f7f9341f29f8b153a0f753d5d183',
+    # GSFC SW production fast image, port-ra2-gsfcsw d15d6f3. Numerical checks are separate.
+    # 3.0.18: the cloud borders stay at kts + 1 or deeper (tests/test_gsfcsw_gpu.py, low model top).
+    'gsfcsw_fast.cuh': '008224ed6d19bf4ff12d1232f5d0e15912884c6bfd9b089bd2ea426239b5c167',
     # LF-normalized at golden/wrf-fixes: the lane blob ended in one stray CR after
     # its final #endif; the oracle-only helper is otherwise byte-identical.
     "urban_root_uptake_480.cuh": "30d091b0ce27830798128f1bb0228c6c8101435c1bf3e530320a723386b237f8",

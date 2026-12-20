@@ -603,11 +603,11 @@ def test_the_prepared_cache_identity_needs_no_scheme_entry():
                                     if k not in ("cu_gf_version",
                                                  "gf_deep_rain_evaporation_booking")},
                                  "cu_physics": 16, **wb4}
-    # and drops the Grell-Freitas booking key it no longer reads.
+    # The WB4 key is bound in the identity but preparation-inert since 3.0.17
+    # (prepared_cache.PREPARATION_INERT_RUN_FIELDS): the comparison drops it.
     assert compare(cached, new_scheme) == (
         [], ["run.cu_physics"]
-        + (["run.gf_deep_rain_evaporation_booking"] if fq else [])
-        + (["run.ntiedtke_dry_mass_coupling"] if wb4 else []))
+        + (["run.gf_deep_rain_evaporation_booking"] if fq else []))
     # A selected-field or per-scheme serializer cannot drop unrelated
     # trajectory controls or the newly serialized delayed-domain date.
     changed = identity(replace(domain, run=replace(run, dt=10.),
