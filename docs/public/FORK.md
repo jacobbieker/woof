@@ -2399,6 +2399,21 @@ friends). So far:
   QU240 with ETOPO 2022 the Mediterranean stays joined, passages sit at
   their sills, rx0 <= 0.2, and an unstratified lake at rest stays at rest
   for 24 steps (`tests/test_mpas_ocean_geography.py`);
+- MPAS-Ocean strait tests, idealised (plan S3a, woof-original, test-only;
+  nothing default changes). `woof.verify.mpas_ocean_planar.planar_hex`
+  builds MPAS-Tools' doubly periodic planar hexagonal mesh (checked against
+  the compass lock exchange's mesh: the same cells, stencils and TRiSK
+  weights). `woof.verify.mpas_ocean_straits` joins two basins by a channel
+  one, three or six cells wide and releases the lock exchange's cold and
+  warm water at the channel's middle, with the basins as deep as the
+  channel (a contraction) or three times deeper (a sill). The exchange is
+  compared with two-layer hydraulics' 1/4 W sqrt(g' H^3). Measured
+  (contraction / sill): 0.55 / 0.48, 0.68 / 0.63 and 0.76 / 0.66 of the
+  theory one, three and six cells wide; the shortfall is the walls'
+  viscous drag. The gate is at least 0.55 three and six cells wide and an
+  exchange that grows with the width (`tests/test_mpas_ocean_straits.py`);
+  the plan's 15 % is not met, and is reported. The global var-res strait
+  run (S3b) is not done;
 - MPAS-Ocean scale-aware settings per mesh (plan S2a, opt-in; nothing
   default changes): `woof hex ocean preset NAME` prints E3SM v3.2.0's own
   per-mesh row (28 meshes, from `namelist_defaults_mpaso.xml` at the
