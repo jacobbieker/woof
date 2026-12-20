@@ -2514,8 +2514,9 @@ friends). So far:
     ocean cells and carries the state with `move_pools` and
     `reconcile='ocean'` (user decision 2026-12-18). The clock, window
     count, books and E3SM budget tables carry on. The atmosphere's window
-    sums are remapped conservatively, so a move inside a window loses no
-    flux. The receipt lists every move with the cumulative global ssh
+    sums are remapped conservatively (both members cover the whole sphere),
+    so a move inside a window loses no flux. The river runoff is not
+    carried: after a move it restarts from the new member's own state. The receipt lists every move with the cumulative global ssh
     shift, and a warning is logged beyond 1 cm. The coupled sea ice is
     refused on a moving run for now.
   - The ocean-only driver (`woof.verify.mpas_ocean_moving.MovingOcean`)
@@ -2532,7 +2533,9 @@ friends). So far:
     - the KE, averaged over an inertial period, stays no more than 10%
       below the control's (one-sided; user decisions 2026-12-18 and
       2026-12-20).
-    The run is 60 days on CUDA and 10 days elsewhere.
+    The run is 60 days on CUDA and 10 days elsewhere. The eddy first
+    leaves its member's centre after about 16 days, so the 10-day run
+    tests only the no-move path.
   - The eddy gates G-M3 and G-M4 run with a Laplacian momentum viscosity
     of 5000 m^2/s (`EDDY_GATE_HMIX`; user decision 2026-12-20). The
     v8.4.2 defaults have no horizontal momentum dissipation. Undamped, the

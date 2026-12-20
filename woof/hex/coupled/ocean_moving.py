@@ -84,7 +84,8 @@ def carrier(saved_ocean: dict, weights, *, source_cells, target_cells,
 
 def intensive(weights, values: np.ndarray) -> np.ndarray:
     """A per-cell field (last axis the source atmosphere's cells) on the target's cells, its area mean over
-    each target cell's overlaps (``sum_j w_ij x_j / A_i``), f64 on the host."""
+    each target cell's overlaps (``sum_j w_ij x_j / A_i``), f64 on the host.  The members each cover the
+    whole sphere, so every target cell is covered by its overlaps and the area integral is kept."""
     x = np.asarray(values, np.float64)
     if x.shape[-1] != weights.overlap.shape[1]:
         raise ValueError(f"a field on {x.shape[-1]} cells for a move from {weights.overlap.shape[1]}")

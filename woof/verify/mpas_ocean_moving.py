@@ -238,7 +238,7 @@ class MovingOcean:
         snap = ocean_snapshot(SimpleNamespace(pools=self.pools, clock=self.clock, windows=0,
                                               _o2x_vector=np.zeros(0)))
         return {"member": int(self.member), "pools": snap["pools"], "clock": snap["clock"],
-                "receipts": [dict(r) for r in self.receipts]}
+                "receipts": [dict(r) for r in self.receipts], "velocity_remap": self.velocity_remap}
 
     @classmethod
     def resume(cls, config: dict, inits: Sequence[Path], saved: dict, **kwargs) -> "MovingOcean":
@@ -246,6 +246,9 @@ class MovingOcean:
         put back (the diagnostics and the barotropic split are the saved ones, not diagnosed again)."""
         from woof.hex.mpas_ocean import moving as mv
         run = cls(config, inits, member=int(saved["member"]), **kwargs)
+        if saved.get("velocity_remap", run.velocity_remap) != run.velocity_remap:
+            raise mv.MoveRefusal(f"resume: the run moved with velocity_remap {saved['velocity_remap']!r}, "
+                                 f"not {run.velocity_remap!r}")
         for pool, fields in saved["pools"].items():
             live = run.pools[pool]
             for name, value in fields.items():

@@ -18,7 +18,9 @@ THE BREAKAGES THESE PREVENT
    elsewhere), the fine cap moved after it: centre within half a fine cell and
    surface potential energy within 10% of the same eddy on a uniform mesh at the cap's spacing; kinetic
    energy, averaged over an inertial period, no more than ``G_M4_KE_LIMIT`` below the same family's first
-   member run without moves (one-sided, user decision 2026-12-18); G-M1 at every move.
+   member run without moves (one-sided, user decision 2026-12-18); G-M1 at every move.  The eddy first
+   leaves its member's centre after about 16 days, so the 10-day run tests the no-move path only; the
+   moves are gated on CUDA.
 """
 from __future__ import annotations
 
