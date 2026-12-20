@@ -9,6 +9,7 @@ import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -1151,7 +1152,7 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
               da_background_init: str | None = None, da_background_leads=None,
               da_obs_half_width: float | None = None, amv_direct=(), ic_analysis=(),
               da_obs_thin: float | None = None, da_obs_deny=(), da_obs_perturb: float | None = None,
-              da_background_members: bool = False, seed: int | None = None,
+              da_background_members: bool = False, seed: int | None = None, da_inflate: float | None = None,
               _record_interpreter: bool = False) -> dict:
     """Generate forcing, or run its whole CPU stage before a card is admitted.
 
@@ -1209,7 +1210,7 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         raise ValueError(f"member ID must be below the row population {population}")
     ensemble = analysis_ensemble(model_id, row, cycle, members, thin=da_obs_thin, deny=da_obs_deny,
                                  perturb=da_obs_perturb, background_members=da_background_members, seed=seed,
-                                 background=da_background)
+                                 background=da_background, inflate=da_inflate)
     if (len(members) > 1 and not (ensemble or {}).get("member_plan")
             and not row.get("stochastic", row.get("ensemble", row.get("members", {}).get("kind") in ("native_noise", "native_ensemble", "perturbation")))):
         raise ValueError("this row declares no stochastic ensemble; a member list would repeat one trajectory"
@@ -1254,9 +1255,10 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         # Named before the environment, weights or observations are fetched (AIDA: Triton kernels).
         raise ValueError(f"{model_id}: {row['cuda_only']}")
     if row.get("kind") != "assimilation" and (da_obs_thin is not None or da_obs_perturb is not None
-                                              or da_background_members or da_obs_deny or seed is not None):
+                                              or da_background_members or da_obs_deny or seed is not None
+                                              or da_inflate is not None):
         raise ValueError(f"{model_id} is not an analysis row; --da-obs-thin, --da-obs-deny, --da-obs-perturb, "
-                         "--da-background-members and --seed make analysis ensembles of earth2-aida and "
+                         "--da-background-members, --da-inflate and --seed make analysis ensembles of earth2-aida and "
                          "earth2-healda-v2 (fetch them, then start each forecast member from one)")
     if (row.get("kind") != "assimilation" and not from_analysis
             and any(value is not None for value in da_options.values())):
@@ -1416,14 +1418,15 @@ def _leads(text):
 
 
 def analysis_ensemble(model_id, row, cycle, members, *, thin=None, deny=(), perturb=None,
-                      background_members=False, seed=None, background=None) -> dict | None:
+                      background_members=False, seed=None, background=None, inflate=None) -> dict | None:
     """The analysis-ensemble spec an analysis row's request carries (woof/obs/e2s_da_ensemble.py), or None.
 
     None, and so a request exactly as before, unless one of ``--da-obs-thin``, ``--da-obs-deny``,
     ``--da-obs-perturb`` or ``--da-background-members`` is given. Member 0 is the unperturbed control (deny
     still applies to it); members past it draw their thinning and perturbation from
     ``SeedSequence(seed).spawn(max(members) + 1)``. ``seed`` defaults to one derived from the row and the cycle,
-    and is recorded either way."""
+    and is recorded either way. ``inflate`` (``--da-inflate ALPHA``) scales every member past 0 about the control,
+    ``x0 + ALPHA (x - x0)``; the spec carries it only when given, so an ensemble without it keeps its identity."""
     from woof.obs import e2s_da_ensemble as ens
     deny = tuple(dict.fromkeys(str(token).strip() for token in (deny or ()) if str(token).strip()))
     for token in deny:
@@ -1431,6 +1434,13 @@ def analysis_ensemble(model_id, row, cycle, members, *, thin=None, deny=(), pert
     if seed is not None and int(seed) < 0:
         raise ValueError(f"--seed {seed}: the base seed of numpy.random.SeedSequence must be a non-negative integer")
     noise = thin is not None or perturb is not None or bool(background_members)
+    if inflate is not None and row.get("kind") == "assimilation":
+        if not noise:
+            raise ValueError("--da-inflate scales the members about the control: give --da-obs-thin, "
+                             "--da-obs-perturb or --da-background-members with it")
+        if not (math.isfinite(float(inflate)) and float(inflate) > 0.0) or float(inflate) == 1.0:
+            raise ValueError(f"--da-inflate {inflate}: give a finite positive factor other than 1 "
+                             "(1 changes nothing)")
     if row.get("kind") != "assimilation" or not (noise or deny):
         if seed is not None and row.get("kind") == "assimilation":
             raise ValueError("--seed seeds an analysis ensemble's thinning and perturbation: give --da-obs-thin, "
@@ -1467,6 +1477,8 @@ def analysis_ensemble(model_id, row, cycle, members, *, thin=None, deny=(), pert
                     member_plan=ens.member_plan(base, members))
         if perturb is not None:
             spec["obs_error_table"] = ens.obs_error_table()
+        if inflate is not None:
+            spec["inflate"] = float(inflate)
     return spec
 
 
@@ -1593,6 +1605,8 @@ def ensemble_arguments(args) -> dict:
         words["da_background_members"] = True
     if getattr(args, "seed", None) is not None:
         words["seed"] = int(args.seed)
+    if getattr(args, "da_inflate", None) is not None:
+        words["da_inflate"] = float(args.da_inflate)
     return words
 
 

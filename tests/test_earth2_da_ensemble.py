@@ -669,6 +669,83 @@ def test_hex_cycle_words_keep_a_minute():
     assert hourly[hourly.index("--cycle") + 1] == "2026-11-05T06"
 
 
+# --------------------------------------------------------------------------- --da-inflate (opt-in)
+def test_inflate_is_off_by_default_and_named_only_when_given():
+    _, row = earth2_run.resolve_model("aida")
+    plain = earth2_run.analysis_ensemble("aida", row, T, [0, 1, 2], thin=0.5, seed=3)
+    inflated = earth2_run.analysis_ensemble("aida", row, T, [0, 1, 2], thin=0.5, seed=3, inflate=2.5)
+    assert "inflate" not in plain and "inflate" not in earth2_run.ensemble_identity(plain)
+    assert inflated["inflate"] == 2.5 and earth2_run.ensemble_identity(inflated) == dict(
+        earth2_run.ensemble_identity(plain), inflate=2.5)
+    assert earth2_runner._member_runs({"members": [0, 1, 2]}, plain) == [(0, 0, True), (1, 1, True), (2, 2, True)]
+
+
+@pytest.mark.parametrize("words,match", [({"inflate": 2.0}, "give --da-obs-thin"),
+                                         ({"thin": 0.5, "inflate": 0.0}, "positive factor other than 1"),
+                                         ({"thin": 0.5, "inflate": -1.0}, "positive factor other than 1"),
+                                         ({"thin": 0.5, "inflate": 1.0}, "1 changes nothing"),
+                                         ({"thin": 0.5, "inflate": float("inf")}, "finite positive factor")])
+def test_inflate_refusals(words, match):
+    _, row = earth2_run.resolve_model("aida")
+    with pytest.raises(ValueError, match=match):
+        earth2_run.analysis_ensemble("aida", row, T, [0, 1], **words)
+
+
+def test_a_forecast_row_refuses_inflate(request_capture, tmp_path):
+    with pytest.raises(ValueError, match="--da-inflate"):
+        earth2_run.run_model(model="earth2-fcn3", cycle=datetime(2026, 11, 5), hours=6, area=None,
+                             out=tmp_path / "fcn3", prepare_only=True, da_inflate=2.0)
+
+
+def test_the_fetch_word_inflate_reaches_run_model():
+    from woof import fetch
+    parser = argparse.ArgumentParser()
+    fetch.register_cli(parser.add_subparsers(dest="command"))
+    args = parser.parse_args(["fetch", "--source", "earth2-aida", "--member", "0,1", "--da-obs-thin", "0.8",
+                              "--da-inflate", "3"])
+    assert earth2_run.ensemble_arguments(args) == {"da_obs_thin": 0.8, "da_inflate": 3.0}
+
+
+def _counting_model(runtime):
+    model = sys.modules["earth2studio.models.da"].AIDA
+    plain = model.__call__
+
+    def call(self, background, sst, *frames):
+        return plain(self, background, sst, *frames) * float(len(runtime["model"]))  # call k gives k
+    model.__call__ = call
+
+
+def test_inflate_scales_members_about_the_control_and_keeps_member_zero(runtime, tmp_path):
+    _counting_model(runtime)
+    _, row = earth2_run.resolve_model("aida")
+    words = dict(thin=0.5, seed=21)
+    plain = earth2_run.analysis_ensemble("aida", row, datetime(2026, 11, 5), [0, 1, 2], **words)
+    earth2_runner.assimilate(_request(tmp_path, [0, 1, 2], plain), 2, 0.0, None, lambda *_: None, "cuda")
+    before = [a.values.copy() for a in runtime["written"]]
+    runtime["model"].clear()
+    spec = earth2_run.analysis_ensemble("aida", row, datetime(2026, 11, 5), [0, 1, 2], inflate=2.0, **words)
+    result = earth2_runner.assimilate(_request(tmp_path, [0, 1, 2], spec), 2, 0.0, None, lambda *_: None, "cuda")
+    after = [a.values for a in runtime["written"]]
+    assert np.array_equal(after[0], before[0])  # the control, bit for bit
+    for got, was in zip(after[1:], before[1:]):
+        assert np.array_equal(got, before[0] + 2.0 * (was - before[0]))
+    assert [m["member"] for m in result["ensemble"]["members"]] == [0, 1, 2]
+
+
+def test_inflate_runs_the_control_unwritten_when_it_is_not_requested(runtime, tmp_path):
+    _counting_model(runtime)
+    _, row = earth2_run.resolve_model("aida")
+    spec = earth2_run.analysis_ensemble("aida", row, datetime(2026, 11, 5), [2, 1], thin=0.5, seed=21, inflate=3.0)
+    assert earth2_runner._member_runs({"members": [2, 1]}, spec) == [(0, 0, False), (0, 2, True), (1, 1, True)]
+    result = earth2_runner.assimilate(_request(tmp_path, [2, 1], spec), 2, 0.0, None, lambda *_: None, "cuda")
+    assert len(runtime["model"]) == 3 and len(runtime["written"]) == 2
+    assert [float(a.values.flat[0]) for a in runtime["written"]] == [1 + 3 * (2 - 1), 1 + 3 * (3 - 1)]
+    assert [int(a["ensemble"].values[0]) for a in runtime["written"]] == [0, 1]
+    assert [m["member"] for m in result["ensemble"]["members"]] == [2, 1]
+    assert result["ensemble"]["inflate"] == {"alpha": 3.0, "about": "member 0 (the control)",
+                                             "control_written": False}
+
+
 def test_spread_skill_gross_error_check_is_opt_in_and_uses_obsproc_sigma():
     # Sonde u reports up to 249 m/s (bad decodes) inflated the O-A RMS; --gross-error K drops |O-A| > K sigma_o.
     from woof.obs.obserr_wrfda import ObsErrTable
