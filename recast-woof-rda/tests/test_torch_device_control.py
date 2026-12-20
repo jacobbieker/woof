@@ -96,3 +96,22 @@ def test_a_float64_device_window_equals_the_host_window_to_rounding():
     _, gd = _grad(dev, {k: torch.as_tensor(a) for k, a in dx.items()})
     for k in B_KEYS:
         np.testing.assert_allclose(gd[k].numpy(), gh[k], rtol=1e-12, atol=1e-12 * np.abs(gh[k]).max())
+
+
+def test_det_index_reads_equal_torchs_gathers_forward_and_backward():
+    """The MPS reads (``det_index``) give torch's ``index_select`` / ``gather`` values and gradients exactly."""
+    from woof_rda.torch_model.det_index import take_level, take_rows
+
+    rng = np.random.default_rng(4)
+    x = torch.tensor(rng.normal(size=(7, 30)), requires_grad=True)
+    perm = torch.as_tensor(rng.permutation(7))
+    inv = torch.argsort(perm)
+    k = torch.as_tensor(rng.integers(0, 7, size=30))
+    g1, g2 = torch.as_tensor(rng.normal(size=(7, 30))), torch.as_tensor(rng.normal(size=30))
+    a = take_rows(x, perm, inv)
+    b = take_level(x, k)
+    (ga,) = torch.autograd.grad((a * g1).sum() + (b * g2).sum(), x)
+    a0 = x.index_select(0, perm)
+    b0 = x.gather(0, k[None])[0]
+    (gb,) = torch.autograd.grad((a0 * g1).sum() + (b0 * g2).sum(), x)
+    assert torch.equal(a, a0) and torch.equal(b, b0) and torch.allclose(ga, gb, rtol=0, atol=1e-15)
