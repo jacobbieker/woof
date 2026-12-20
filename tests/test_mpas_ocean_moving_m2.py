@@ -23,8 +23,8 @@ THE BREAKAGES THESE PREVENT
    moves are gated on CUDA.
 5. A family whose meshes leave v8.4.2's 60 km preset del4 (3.24e12 m^4/s, scaleWithMesh, 30 min) unstable:
    the version-1 template's near-cocircular quads (dvEdge/dcEdge 0.044) blew it up on day 2.  Every member's
-   stiffest del4 mode stays under half the explicit limit (``del4_stiffness``), a stale version-1 template is
-   refused, and the preset runs across a move (16 days on CUDA, 4 elsewhere).
+   stiffest del4 mode stays below 0.5 (``del4_stiffness``), a stale version-1 template is refused, and the
+   preset runs across a move (16 days on CUDA, 4 elsewhere).
 """
 from __future__ import annotations
 
@@ -416,14 +416,13 @@ PRESET_DEL4 = ("&hmix\n    config_hmix_scaleWithMesh = .true.\n/\n&hmix_del4\n  
 
 
 def test_the_family_meshes_keep_the_preset_del4_stiffness_low(meshes):
-    """dt nu4 lambda_max of the preset del4 on every member, below 1 (an explicit step is unstable above 2;
-    the version-1 template measured 5.3, the default 0.04 seam floor 1.0)."""
+    """dt nu4 lambda_max of the preset del4 on every member, below 0.5 (the version-1 family measured 1.18
+    and blew up on day 2; this one 0.34 and ran 16 days)."""
     from woof.verify import mpas_ocean_moving as om
     grids = om.member_meshes(meshes / "del4", DEL4_CENTRES, **DEL4_MESH)
     for grid in grids:
         stiff = om.del4_stiffness(grid)
-        assert stiff["dt_nu4_lambda"] < 1.0, (grid.name, stiff)
-        assert stiff["min_dv_over_dc"] >= 0.1, (grid.name, stiff)
+        assert stiff["dt_nu4_lambda"] < 0.5, (grid.name, stiff)
 
 
 def test_a_version_1_template_is_refused(meshes, tmp_path):

@@ -8,8 +8,8 @@ Woof-original verification; nothing here changes a default numeric result or exa
   (:func:`woof.hex.moving_zone.build_insert_member`, as ``woof hex moving`` builds its members): the
   template's fine region rigidly rotated onto the member's centre, the frame's generators kept beyond
   a seam, so two members share every far-field cell word for word.  Meshes come from ``rw_mpas_mesh``
-  (never committed); the template is built with :data:`TEMPLATE_WORDS` and the seam repaired to
-  :data:`SEAM_QUALITY_FLOOR`, so the v8.4.2 preset del4 is stable on every member (:func:`del4_stiffness`).
+  (never committed); the template is built with :data:`TEMPLATE_WORDS`, so the v8.4.2 preset del4 is stable
+  on every member (:func:`del4_stiffness`).
 * **Geometry** (:func:`member_init`): every member's init file from one
   :class:`woof.hex.mpas_ocean.moving.GeometryMaster` (bathymetry and vertical grid) and one analysis.
 * **The run** (:class:`MovingOcean`): ``ocn_forward_mode_run``'s steps on the current member; a move
@@ -43,13 +43,10 @@ RADIUS = 6371229.0
 
 #: the template's generator words: geometry 2's finishing relaxation (no obtuse triangle) on version 1's stepped
 #: field, so the spacing profile and the cell count stay version 1's (12,570 against 12,574 cells for 240/60 km,
-#: cap 1600 km, transition 1200 km).  Version 1 alone leaves near-cocircular quads (dvEdge/dcEdge 0.044); the
-#: del4 operator's curl term goes as 1/dvEdge, so its stiffest mode there is 12x a well-shaped mesh's and the
-#: 60 km preset (3.24e12 m^4/s, scaleWithMesh, 30 min) blew up on day 2 (dt nu4 lambda_max 6.2 > 2).
+#: cap 1600 km, transition 1200 km).  Version 1 alone left near-cocircular quads (dvEdge/dcEdge 0.044), where
+#: del4's curl terms divide by dvEdge: the 60 km preset (3.24e12 m^4/s, scaleWithMesh, 30 min) had
+#: :func:`del4_stiffness` 1.18 and blew up on day 2; with these words it is 0.34 and runs 16 days.
 TEMPLATE_WORDS = ("--geometry", "2", "--field", "steps")
-#: the seam annulus's near-cocircular quad floor (dvEdge/dcEdge); ``build_insert_member``'s default 0.04 left
-#: dt nu4 lambda_max at 1.2 on the seam.  0.1 converges in at most 6 surgery rounds on every centre tried.
-SEAM_QUALITY_FLOOR = 0.1
 
 
 def _tool() -> str:
@@ -106,7 +103,7 @@ def member_meshes(out_dir, centres: Sequence[tuple[float, float]], *, background
         result = build_insert_member(_centres(frame), _centres(template), spec_anchor(template_spec),
                                      unit_from_deg(float(centre[0]), float(centre[1])), spec,
                                      inner_radius_km=inner, outer_radius_km=inner + seam_rows * background_km,
-                                     fixed_spacing_km=background_km, quality_floor=SEAM_QUALITY_FLOOR)
+                                     fixed_spacing_km=background_km)
         request = out_dir / f"member{i:03d}.centres.nc"
         write_centres(request, result, template, spec=spec)
         subprocess.run([tool, "--from-centres", str(request), "--out", str(grid), "--clobber"], check=True,
@@ -169,7 +166,7 @@ def grid_cells(grid):
 #: it to another, so an undamped eddy lost 15-20% of its energy per move although every stage of the move is
 #: lossless between identical members.  Damped, the mode holds about 1% and a move keeps 99%.  (The gates
 #: chose del2 when the family's meshes had near-cocircular quads on which the 60 km preset del4 was unstable;
-#: :data:`TEMPLATE_WORDS` and :data:`SEAM_QUALITY_FLOOR` have since made it stable.)
+#: :data:`TEMPLATE_WORDS` has since made it stable.)
 EDDY_GATE_HMIX = "&hmix_del2\n    config_use_mom_del2 = .true.\n    config_mom_del2 = 5000.0\n/\n"
 
 
@@ -465,8 +462,8 @@ def del4_stiffness(grid, *, mom_del4: float = 3.24e12, dt_s: float = 1800.0, sca
 
     Args: the grid, ``config_mom_del4`` (m^4/s), the step (s), ``config_hmix_scaleWithMesh``.
     Needs: the grid's meshDensity (scaled as ``ocn_init_routines_compute_mesh_scaling``).
-    Returns: ``dt_nu4_lambda`` (dt mom_del4 |lambda_max| of ``meshScalingDel4 * L L``, L the edge Laplacian
-    ``grad div - curl vort``; an explicit step is unstable above 2), the dvEdge/dcEdge and meshScalingDel4 of
+    Returns: ``dt_nu4_lambda`` (dt mom_del4 |lambda_max| of ``meshScalingDel4 * L2 L1``, the edge Laplacians
+    ``grad div - curl vort`` of the tendency's two passes; measured: 1.18 blew up on day 2, 0.34 ran 16 days), the dvEdge/dcEdge and meshScalingDel4 of
     the edge the mode peaks on, and the grid's smallest dvEdge/dcEdge.
     """
     import scipy.sparse as sp
@@ -484,12 +481,17 @@ def del4_stiffness(grid, *, mom_del4: float = 3.24e12, dt_s: float = 1800.0, sca
     div = sp.csr_matrix((np.r_[dv, -dv], (np.r_[coe[:, 0], coe[:, 1]], both)), (len(ac), ne))
     grad = sp.csr_matrix((np.r_[-1 / dc, 1 / dc], (both, np.r_[coe[:, 0], coe[:, 1]])), (ne, len(ac)))
     vort = sp.csr_matrix((np.r_[dc, -dc], (np.r_[voe[:, 0], voe[:, 1]], both)), (len(at), ne))
-    curl = sp.csr_matrix((np.r_[-1 / dv, 1 / dv], (both, np.r_[voe[:, 0], voe[:, 1]])), (ne, len(at)))
-    lap = grad @ sp.diags(1 / ac) @ div + curl @ sp.diags(1 / at) @ vort
+    def laplacian(dv_curl):
+        curl = sp.csr_matrix((np.r_[-1 / dv_curl, 1 / dv_curl], (both, np.r_[voe[:, 0], voe[:, 1]])), (ne, len(at)))
+        return grad @ sp.diags(1 / ac) @ div + curl @ sp.diags(1 / at) @ vort
+
+    # delsq_u's curl divides by max(dvEdge, 0.25 dcEdge); the tendency's by dvEdge
+    first, second = laplacian(np.maximum(dv, 0.25 * dc)), laplacian(dv)
     md = g["meshDensity"]
     scale = (1.0 / ((0.5 * (md[coe[:, 0]] + md[coe[:, 1]]) / md.max()) ** 0.75) if scale_with_mesh
              else np.ones(ne))
-    value, vector = eigs(sp.diags(scale) @ (lap @ lap), k=1, which="LM")
+    value, vector = eigs(sp.diags(scale) @ (second @ first), k=1, which="LM", ncv=40, tol=1e-6,
+                         maxiter=20 * ne)
     peak = int(np.argmax(np.abs(vector[:, 0])))
     q = dv / dc
     return {"dt_nu4_lambda": float(dt_s * mom_del4 * abs(value[0])), "peak_dv_over_dc": float(q[peak]),

@@ -2636,17 +2636,15 @@ friends). So far:
     psi/chi, against 0.848-0.943 with the cell remap.
   - Mesh quality of the moving family (`woof.verify.mpas_ocean_moving`).
     The version-1 cap template had near-cocircular quads (dvEdge/dcEdge
-    down to 0.044). The del4 curl term goes as 1/dvEdge, so the 60 km
+    down to 0.044). The del4 tendency's curl term divides by dvEdge, so the 60 km
     preset del4 (3.24e12 m^4/s, scaleWithMesh, 30 min) blew up on day 2.
     The template is now built with `--geometry 2 --field steps`: geometry
     2's finishing relaxation on version 1's stepped field, so the spacing
     profile and the cell count are kept (12,570 against 12,574 cells).
-    The seam is repaired to dvEdge/dcEdge >= 0.1 (it was 0.04). The new
-    analyser `del4_stiffness` gives dt nu4 lambda_max of the preset del4;
-    an explicit step is unstable above 2:
-    - version-1 template: 5.3;
-    - new template with the old seam floor: 1.0;
-    - new family: 0.44 on every member tried.
+    The new analyser `del4_stiffness` gives dt nu4 lambda_max of the
+    preset del4 (the kernel's two passes): 1.18 on the version-1 family,
+    which blew up on day 2, and 0.34 on the new one, on every member
+    tried. A test keeps every member below 0.5.
     The preset now runs 16 days across a move without growth. A stale
     version-1 template in a kept directory is refused. The eddy gates
     keep del2 (`EDDY_GATE_HMIX`, the user decision). No default numerics
