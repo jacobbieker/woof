@@ -189,6 +189,21 @@ def test_mpas_static_b():
         bm.MpasStaticB(var_scaling={vc.T: 0.0})
 
 
+def test_b_mode_must_match_the_run_mode(setup):
+    # an exact run with a correct-mode MpasStaticB (the default) mixed modes silently (torch-hex TH40a)
+    from woof.hex.var.hybrid import HybridB
+    from woof.hex.var.threedvar import HexThreeDVar, ThreeDVarRefusal
+
+    _h2a, geom, state, spaces, _slots = setup
+    s = _model_state(state)
+    for B in (bm.MpasStaticB(), HybridB([(1.0, bm.MpasStaticB())])):
+        with pytest.raises(ThreeDVarRefusal, match="mode='exact'"):
+            HexThreeDVar(geom, s, B, spaces, mode="exact")
+    HexThreeDVar(geom, s, bm.MpasStaticB(mode="exact"), spaces, mode="exact")
+    with pytest.raises(ThreeDVarRefusal, match="mode='correct'"):
+        HexThreeDVar(geom, s, bm.MpasStaticB(mode="exact"), spaces)
+
+
 def test_3dfgat_on_a_constant_trajectory_is_3dvar(setup):
     from woof.hex.var.threedvar import HexThreeDVar
 

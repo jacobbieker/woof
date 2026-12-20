@@ -744,3 +744,56 @@ def test_inflate_runs_the_control_unwritten_when_it_is_not_requested(runtime, tm
     assert [m["member"] for m in result["ensemble"]["members"]] == [2, 1]
     assert result["ensemble"]["inflate"] == {"alpha": 3.0, "about": "member 0 (the control)",
                                              "control_written": False}
+
+
+def test_spread_skill_gross_error_check_is_opt_in_and_uses_obsproc_sigma():
+    # Sonde u reports up to 249 m/s (bad decodes) inflated the O-A RMS; --gross-error K drops |O-A| > K sigma_o.
+    from woof.obs.obserr_wrfda import ObsErrTable
+    tool = _tool()
+    lat, lon = np.linspace(90, -90, 19), np.arange(0, 360, 10.0)
+    rng = np.random.default_rng(9)
+    frames = [xr.Dataset({"u500": (("lat", "lon"), 10 + rng.normal(0, 0.5, (19, 36))),
+                          "t2m": (("lat", "lon"), 285 + rng.normal(0, 0.5, (19, 36)))},
+                         coords={"lat": lat, "lon": lon}) for _ in range(4)]
+    n = 200
+    sonde = pd.DataFrame({"type": 220, "variable": "u", "lat": rng.uniform(-60, 60, n),
+                          "lon": rng.uniform(0, 350, n), "pres": 50000.0, "observation": 10 + rng.normal(0, 1, n)})
+    sonde.loc[:4, "observation"] = 249.0
+    surface = pd.DataFrame({"type": 181, "variable": "t", "lat": rng.uniform(-60, 60, n),
+                            "lon": rng.uniform(0, 350, n), "pres": np.r_[np.full(n - 1, 100000.0), np.nan],
+                            "observation": 285 + rng.normal(0, 1, n)})
+    surface.loc[n - 2:, "observation"] = 330.0  # one with a pressure, one without
+    sets = tool.report_sets(pd.concat([sonde, surface], ignore_index=True))
+    plain = tool.score(frames, sets)
+    checked = tool.score(frames, sets, gross=5.0)
+    assert "gross_rejected" not in plain["sonde_u"] and plain["sonde_u"]["rmse_mean"] > 30
+    assert checked["sonde_u"]["gross_rejected"] == 5 and checked["sonde_u"]["n"] == n - 5
+    assert checked["sonde_u_500"]["gross_rejected"] == 5 and checked["sonde_u"]["rmse_mean"] < 2
+    assert checked["surface_t2m"]["gross_rejected"] == 1 and checked["surface_t2m"]["n"] == n - 1
+    sigma = tool.obs_sigma("sonde_u", sets["sonde_u"].head(1))
+    assert sigma[0] == ObsErrTable.load().errors(35, 50000.0)["u"]
+    assert tool.obs_sigma("sonde_q", sets["sonde_u"]) is None
+
+
+def test_spread_skill_obs_error_is_opt_in_and_adds_obsproc_sigma():
+    from woof.obs.obserr_wrfda import ObsErrTable
+    tool = _tool()
+    lat, lon = np.linspace(90, -90, 19), np.arange(0, 360, 10.0)
+    rng = np.random.default_rng(5)
+    frames = [xr.Dataset({"u500": (("lat", "lon"), 10 + rng.normal(0, 0.5, (19, 36))),
+                          "q500": (("lat", "lon"), 0.002 + rng.normal(0, 1e-4, (19, 36)))},
+                         coords={"lat": lat, "lon": lon}) for _ in range(4)]
+    n = 300
+    sonde = pd.DataFrame({"type": np.r_[np.full(n, 220), np.full(n, 120)], "variable": ["u"] * n + ["q"] * n,
+                          "lat": rng.uniform(-60, 60, 2 * n), "lon": rng.uniform(0, 350, 2 * n), "pres": 50000.0,
+                          "observation": np.r_[10 + rng.normal(0, 3, n), 0.002 + rng.normal(0, 3e-4, n)]})
+    sets = tool.report_sets(sonde)
+    plain = tool.score(frames, sets)
+    added = tool.score(frames, sets, obs_error=True)
+    assert "spread_total" not in plain["sonde_u"] and "spread_total" not in added["sonde_q"]
+    sigma = ObsErrTable.load().errors(35, 50000.0)["u"]
+    got = added["sonde_u_500"]
+    assert np.isclose(got["sigma_o_rms"], sigma, atol=1e-4)
+    assert np.isclose(got["spread_total"], np.hypot(got["spread"], sigma), atol=1e-3)
+    assert np.isclose(got["spread_total_over_rmse"], got["spread_total"] / got["rmse_mean"], atol=1e-3)
+    assert {k: v for k, v in added["sonde_u"].items() if k in plain["sonde_u"]} == plain["sonde_u"]

@@ -13,6 +13,14 @@ releases and is kept as upstream wrote it.
   the control runs first, and runs unwritten when it is not requested. It needs
   `--da-obs-thin`, `--da-obs-perturb` or `--da-background-members`; ALPHA <= 0 and ALPHA = 1
   are refused. The ensemble identity carries it only when given. No default change.
+- `tools/earth2_da_spread_skill.py --obs-error` (opt-in): each set with an OBSPROC sigma_o also
+  records `sigma_o_rms`, `spread_total` = sqrt(spread^2 + sigma_o_rms^2) and
+  `spread_total_over_rmse`, the spread-skill ratio against reports that carry their own error.
+  Scores without the flag are unchanged.
+- `tools/earth2_da_spread_skill.py --gross-error K` (opt-in): leaves out reports with
+  |O - control| > K sigma_o (WRFDA OBSPROC `obserr.txt`, FM-35 sondes, FM-12 land surface; WRFDA's
+  check_max_iv uses K = 5) and records `gross_rejected` per set. Sonde u outliers up to 249 m/s had
+  dominated the sonde wind RMS. Scores without the flag are unchanged.
 - Fix: the Earth2Studio remedy line for the `[cyclone]` extra (WOOF_EARTH2_PYTHON or no
   managed environment) now names the packages the managed build installs for this driver's
   recipe, with cuCIM held below 26.12 (`cucim-cu13>=25.4.0,<26.12`, or the cu12 wheels on a

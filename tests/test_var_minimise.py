@@ -125,6 +125,27 @@ def test_cg_matches_dense_solve(small, kw):
     assert r.iterations <= cost.terms[0].d.size + 1
 
 
+def test_precon_names_the_u_protocol(small):
+    # a U without precon_blocks or cv_mz: a named refusal, not an AttributeError deep in _precon
+    class NoLayout:
+        def __init__(self, u):
+            self._u = u
+
+        def __getattr__(self, name):
+            if name in ("cv_mz", "precon_blocks"):
+                raise AttributeError(name)
+            return getattr(self._u, name)
+
+    cost, _ = small
+    u = cost.u
+    cost.u = NoLayout(u)
+    try:
+        with pytest.raises(ValueError, match="precon_blocks or cost.u.cv_mz"):
+            minimise_cg(cost, ntmax=2, precondition_cg=True)
+    finally:
+        cost.u = u
+
+
 def test_cg_stops_at_eps(small):
     cost, _ = small
     r = minimise_cg(cost, ntmax=200, eps=0.01, orthonorm_gradient=True)

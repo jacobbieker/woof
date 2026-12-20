@@ -12,7 +12,13 @@ object exists:
   of the run) must fall on a step boundary of the coarsest class.
 
 Classes are static: the bounds are taken from the initial state with margin
-and nothing re-admits a class during a run.
+and nothing re-admits a class during a run.  The one exception is a mesh
+epoch change inside a run (in-run AMR, ``woof.hex.refine_amr``): the new
+epoch is re-admitted with ``reference_spacing_m`` (the ladder measured from
+the arm-time finest spacing, not the epoch's own minimum, so adding or
+dropping fine cells does not move the far field's ladder) and ``pinned``
+(the far field keeps its pre-adapt rates).  Both default to off, and with
+both off the admission is the one above, word for word.
 """
 from __future__ import annotations
 
@@ -227,6 +233,8 @@ def admit_mesh_rates(
     acoustic_substeps: int,
     boundary_rate: int = BOUNDARY_RATE,
     convective_spacing_m: float = 8000.0,
+    reference_spacing_m: float | None = None,
+    pinned: tuple[np.ndarray, np.ndarray] | None = None,
 ) -> tuple[np.ndarray, dict[str, Any]]:
     """Dyadic rate per cell (int32) and the receipt of how it was decided.
 
@@ -238,6 +246,25 @@ def admit_mesh_rates(
     A mesh whose geometry gives one class returns all ones before any bound is
     evaluated: the caller dispatches to the native step, and no bound of a
     class map applies to a run that has none.
+
+    RE-ADMISSION OF A NEW MESH EPOCH (in-run AMR; both off by default):
+
+    * ``reference_spacing_m`` -- the geometric ladder is ``spacing >= rate *
+      reference`` (metres of shortest incident dcEdge) instead of ``rate *``
+      the mesh's own minimum.  An AMR run fixes it at arm time from its
+      ``dx_min``: measured from the epoch's minimum, the first patch finer
+      than every cell of the base mesh would halve every far-field rate.
+      Cells finer than the reference take rate 1 (the base-step bound below
+      still refuses a base step they cannot take).
+    * ``pinned=(mask, rates)`` -- cells under ``mask`` keep ``rates`` (their
+      pre-adapt rates), so the far field steps exactly as before the adapt.
+      Only a LOWER rate can be forced on a pinned cell, by the buffer rings
+      of a finer unpinned cell or by the factor-2 grading; such a cell
+      widens the re-admitted zone and is counted in
+      ``info["pinned"]["widened"]`` (a lower rate is always within the
+      bounds).  A pinned cell whose current-state bound is below its pinned
+      rate keeps the pinned rate (classes are static, as above) and is
+      counted in ``info["pinned"]["over_current_bound"]``.
     """
 
     from .fullstep_lts import buffer_rates, geometric_rates
@@ -250,7 +277,29 @@ def admit_mesh_rates(
     info: dict[str, Any] = {"source": "cell minimum dcEdge over the mesh minimum, dyadic"}
     regional = bool(np.any(coe < 0))
     zone = boundary_zone(mesh, coe, n_cells) if regional else None
-    if regional:
+    pin_mask = pin_rates = None
+    if pinned is not None:
+        pin_mask = np.asarray(pinned[0], dtype=bool).reshape(-1)
+        pin_rates = np.asarray(pinned[1]).reshape(-1)
+        if pin_mask.shape != (n_cells,) or pin_rates.shape != (n_cells,):
+            raise ValueError(f"pinned mask and rates must both hold one entry per cell ({n_cells})")
+        if np.any(~np.isin(pin_rates[pin_mask], DYADIC)):
+            raise ValueError("pinned rates must be dyadic 1,2,4,8,16,32")
+        if np.any(pin_rates[pin_mask] > int(max_rate)):
+            raise ValueError(f"a pinned rate exceeds max_rate {int(max_rate)}: the class ladder was fixed at arm time")
+        pin_rates = pin_rates.astype(np.int32)
+    if reference_spacing_m is not None:
+        reference = float(reference_spacing_m)
+        if not np.isfinite(reference) or reference <= 0.0:
+            raise ValueError(f"reference_spacing_m must be finite and > 0, got {reference_spacing_m!r}")
+        spacing_geo = cell_spacing(dc, coe, n_cells)
+        rates = np.ones(n_cells, dtype=np.int32)
+        for rate in DYADIC[1:]:
+            if rate <= int(max_rate):
+                rates[spacing_geo >= reference * rate] = rate
+        info["source"] = "cell minimum dcEdge over the arm-time reference spacing, dyadic"
+        info["reference_spacing_m"] = reference
+    elif regional:
         # geometric_rates refuses the absent-cell sentinel of a limited-area
         # mesh's outer edges; this is its ladder on the incident-edge minimum
         spacing_geo = cell_spacing(dc, coe, n_cells)
@@ -279,7 +328,7 @@ def admit_mesh_rates(
         rates = np.where(held, 1, rates).astype(np.int32)
         info["convective_spacing_m"] = convective_spacing
         info["convective_cells_held_at_base_rate"] = int(np.count_nonzero(held))
-    if int(rates.max()) == 1:
+    if int(rates.max()) == 1 and pin_mask is None:
         info["cells"] = dict(info["geometric_cells"])
         return rates.astype(np.int32), info
     speed = np.abs(np.asarray(saved.normal_velocity, dtype=np.float64)).max(axis=0) / dc
@@ -319,7 +368,15 @@ def admit_mesh_rates(
                        "acoustic_substeps": int(acoustic_substeps)}
     if target_transport is not None:
         info["targets"]["transport_donor_initial_state"] = float(target_transport)
-    rates = buffer_rates(rates, inner_edges(coe))
+    raw = rates
+    rates = buffer_rates(raw, inner_edges(coe))
+    if pin_mask is not None:
+        # a pinned cell takes no part as a source of the buffer (its rate is
+        # already the pre-adapt buffered one); an unpinned finer cell within
+        # the buffer rings still lowers it
+        reach = buffer_rates(np.where(pin_mask, np.int32(DYADIC[-1]), raw).astype(np.int32), inner_edges(coe))
+        rates = np.where(pin_mask, np.minimum(pin_rates, reach), rates).astype(np.int32)
+        over = pin_mask & (raw < pin_rates)
     for mask, rate in demote:
         rates = np.where(np.asarray(mask, dtype=bool), np.minimum(rates, int(rate)), rates).astype(np.int32)
     if zone is not None:
@@ -335,6 +392,10 @@ def admit_mesh_rates(
                        "so the zone is one class on one clock and its forcing runs on that class's step"),
             "rate": int(zone_rates[0]), "cells": int(np.count_nonzero(zone)),
             "buffer_rings": BOUNDARY_BUFFER_RINGS}
+    if pin_mask is not None:
+        widened = pin_mask & (rates != pin_rates)
+        info["pinned"] = {"cells": int(np.count_nonzero(pin_mask)), "widened": int(np.count_nonzero(widened)),
+                          "over_current_bound": int(np.count_nonzero(over))}
     info["cells"] = {str(r): int(np.count_nonzero(rates == r)) for r in DYADIC}
     return rates.astype(np.int32), info
 
