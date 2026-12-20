@@ -213,6 +213,29 @@ def test_a_resumed_moving_run_is_the_straight_run(meshes):
 
 @requires_gpu
 @pytest.mark.slow
+def test_a_move_between_identical_members_keeps_the_kinetic_energy(meshes):
+    """Two members built for the same centre are the same mesh: a move between them must keep the kinetic
+    energy (2026-12-20 root cause of G-M4's KE loss: the move's stages -- remap, psi/chi, the transport
+    correction and the restart -- are lossless here, while the cell vectors alone drop the hexagonal
+    C-grid's grid-scale mode, which no other mesh can hold)."""
+    from woof.verify import mpas_ocean_moving as om
+    centre = (20.0, -40.0)
+    inits = _family(meshes, [centre, centre], eddy=centre, tag="ident")
+    cfg = om.namelist_config(start=START)
+    kept = {}
+    for remap in ("psichi", "cell"):
+        run = om.MovingOcean(cfg, inits, velocity_remap=remap)
+        run.advance(48)
+        before = om.kinetic_energy(om.snapshot(run))
+        receipt = run.move_to(1)
+        _check_g_m1(receipt)
+        kept[remap] = om.kinetic_energy(om.snapshot(run)) / before
+    assert abs(kept["psichi"] - 1.0) <= 1e-8, kept
+    assert kept["cell"] <= kept["psichi"], kept
+
+
+@requires_gpu
+@pytest.mark.slow
 def test_the_coupled_ocean_is_carried_across_a_move(meshes):
     """MpasOceanCoupled's move: the previous member's coupled ocean (two windows run) into the next member's
     own init by the move's overlap map; G-M1, the clock and the windows carried; the atmosphere's window sums
