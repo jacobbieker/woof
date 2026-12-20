@@ -126,9 +126,10 @@ def make_case(name, unit, seed, n_cells, n_levels, n_tracers, solved, overrides,
     for e in range(ne):
         edge_mask[e, :mlet[e]] = 1
     edge_mask[:ne][rs.random_sample((ne, nl)) < 0.03] = 0
-    # attenuation lengths from 0.2 m (the -100 clamp binds within a layer) to 40 m
-    attenuation = np.exp(uniform(np.log(0.2), np.log(40.0), nc + 1))
-    attenuation_runoff = np.exp(uniform(np.log(0.2), np.log(40.0), nc + 1))
+    # attenuation lengths from 0.2 m (the -100 clamp binds within a layer) to 40 m, skewed short;
+    # arithmetic only, so the inputs are the same bytes on every libm
+    attenuation = 0.2 + 39.8 * uniform(0.0, 1.0, nc + 1) ** 2
+    attenuation_runoff = 0.2 + 39.8 * uniform(0.0, 1.0, nc + 1) ** 2
     dims = {"nCells": nc, "nEdges": ne, "nVertLevels": nl, "nTracers": nt, "maxEdges": me}
     case = {"name": name, "precision": precision, "dims": dims, "config": config, "dt": 600.0}
     values = {
