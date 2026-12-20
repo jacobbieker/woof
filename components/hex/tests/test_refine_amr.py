@@ -1,4 +1,4 @@
-"""[hex_amr] C0: the table, the run-level refusals by name, arm-time capacity and the global-length pins."""
+"""[hex_amr] C0 and C0b: the table, the refusals by name, arm-time capacity, the global-length pins, and coarsening below the base."""
 from __future__ import annotations
 
 import math
@@ -148,3 +148,87 @@ def test_load_table_file(tmp_path):
     assert ra.load_table_file(path)["patch"] == {"dx_km": 4.0, "size_km": 900.0}
     with pytest.raises(ra.AmrRefusal, match="exact"):
         ra.load_table_file(path, physics_mode="exact")
+
+
+QUIET_WHEN = [{"all": [{"field": "refl", "op": "<", "value": 10}]}]
+
+
+def _quiet(**over):
+    quiet = {"dx_km": 60.0, "when": QUIET_WHEN}
+    quiet.update(over)
+    return quiet
+
+
+def test_quiet_coarsens_below_the_base_without_a_patch():
+    raw = {"dx_min_km": 15.0, "max_cells": 400000, "dx_max_km": 60.0, "quiet": _quiet()}
+    table = ra.resolve(raw, background_km=15.0, cumulus="grell_freitas")
+    quiet = table["quiet"]
+    assert table["patch"] is None and table["when"] is None
+    assert quiet["ramp_km"] == pytest.approx(ra.ramp_km(15.0, 60.0, 46))
+    # two doublings at 46 cells each, cells growing from 15 to 60 km: about (60 - 15) * 46 / ln 2 km
+    assert 2500.0 < quiet["ramp_km"] < 3200.0
+    assert quiet["min_size_km"] == pytest.approx(3.0 * quiet["ramp_km"])
+    assert quiet["ladder_max_rate"] == 4 and quiet["release_fraction"] == 0.6
+    # without the base spacing the ramp is the one-doubling floor (patch generation re-checks)
+    assert ra.resolve(raw)["quiet"]["ramp_km"] == pytest.approx(ra.ramp_km(30.0, 60.0, 46))
+
+
+def test_refine_and_quiet_together():
+    table = ra.resolve(_raw(patch={"dx_km": 3.0, "size_km": 2000.0}, dx_max_km=48.0, quiet=_quiet(dx_km=48.0)),
+                       background_km=12.0)
+    assert table["patch"]["dx_km"] == 3.0 and table["quiet"]["dx_km"] == 48.0
+    assert table["quiet"]["ladder_max_rate"] == 8            # 48 / 3 = 16, capped at the default 8
+
+
+@pytest.mark.parametrize("over, kwargs, words", [
+    ({"dx_max_km": 60.0, "patch": {"dx_km": 15.0, "size_km": 4000.0}, "when": WHEN}, {},
+     "needs a [hex_amr.quiet]"),
+    ({"quiet": _quiet()}, {}, "needs dx_max_km"),
+    ({"dx_max_km": 30.0, "quiet": _quiet()}, {}, "coarser than dx_max_km"),
+    ({"dx_max_km": 60.0, "quiet": _quiet(dx_km=12.0)}, {"background_km": 15.0}, "not coarser than the base"),
+    ({"dx_max_km": 60.0, "quiet": _quiet(spline=1)}, {}, "does not have key"),
+    ({"dx_max_km": 60.0, "quiet": {"dx_km": 60.0}}, {}, "needs when"),
+    ({"dx_max_km": 60.0, "quiet": _quiet(when=WHEN)}, {}, "stays below"),
+    ({"dx_max_km": 60.0, "quiet": _quiet(release_fraction=1.5)}, {}, "release_fraction"),
+    ({"dx_max_km": 60.0, "quiet": _quiet(sustain_looks=0)}, {}, "sustain_looks"),
+    ({"dx_max_km": 60.0, "quiet": _quiet(min_size_km=500.0)}, {"background_km": 15.0}, "min_size_km 500"),
+    ({"dx_max_km": 60.0, "quiet": _quiet(area={"circle": {"lat": 0, "lon": -140, "radius_km": 1500}})},
+     {"background_km": 15.0}, "narrowest"),
+    ({"dx_max_km": 60.0, "quiet": _quiet()}, {"background_km": 15.0, "cumulus": "off"}, "cumulus scheme off"),
+])
+def test_quiet_refusals(over, kwargs, words):
+    raw = {"dx_min_km": 15.0, "max_cells": 400000, **over}
+    with pytest.raises(ra.AmrRefusal) as caught:
+        ra.resolve(raw, **kwargs)
+    assert words in str(caught.value)
+
+
+def test_quiet_area_and_cumulus_that_fit():
+    big = {"box": {"south": -60.0, "north": 30.0, "west": -180.0, "east": -80.0}}
+    raw = {"dx_min_km": 15.0, "max_cells": 400000, "dx_max_km": 60.0, "quiet": _quiet(area=big)}
+    assert ra.resolve(raw, background_km=15.0, cumulus="ntiedtke")["quiet"]["area"]["kind"] == "box"
+    # a convection-permitting base may thin inside the grey zone with no cumulus scheme
+    raw = {"dx_min_km": 3.0, "max_cells": 400000, "dx_max_km": 9.0, "quiet": _quiet(dx_km=9.0)}
+    assert ra.resolve(raw, background_km=3.0, cumulus="off")["quiet"]["dx_km"] == 9.0
+
+
+def test_ramp_and_ladder_helpers():
+    assert ra.ramp_km(3.0, 6.0, 46) == pytest.approx(ra.ramp_km(6.0, 3.0, 46))
+    assert ra.ramp_km(3.0, 3.0, 46) == pytest.approx(ra.ramp_km(3.0, 6.0, 46))   # at least one doubling
+    assert ra.ladder_max_rate(3.0, None) == 8
+    assert [ra.ladder_max_rate(15.0, d) for d in (15.0, 29.0, 30.0, 60.0, 240.0)] == [1, 1, 2, 4, 8]
+    assert ra.ladder_max_rate(3.0, 48.0, cap=32) == 16
+
+
+def test_density_floor_at_dx_max():
+    ra.check_epoch(_mesh(nominal=15000.0, density=(1.0, (15.0 / 60.0) ** 4)), 15000.0, 60000.0)
+    with pytest.raises(ra.AmrRefusal, match="coarser than dx_max"):
+        ra.check_epoch(_mesh(nominal=15000.0, density=(1.0, (15.0 / 120.0) ** 4)), 15000.0, 60000.0)
+
+
+def test_input_nits_refuse_or_default():
+    # background_km of the wrong type is a refusal, not a ValueError; mpi_hosts None means one host
+    for bad in ("abc", [1], True, float("nan"), -3.0):
+        with pytest.raises(ra.AmrRefusal, match="background_km"):
+            ra.resolve(_raw(), background_km=bad)
+    assert ra.run_refusal(mpi_hosts=None) is None

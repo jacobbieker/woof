@@ -1978,7 +1978,10 @@ refusals by name (exact mode, acoustic LTS, multi-host MPI, `adaptive_dt`, `[hex
 capacity and card check (+15 % while two epochs are resident); the audit of global mesh lengths, which every epoch
 must hold at the run's `dx_min` (`nominalMinDc`, so `config_len_disp`; `meshDensity` normalised to `dx_min`); and
 LTS re-admission of a new epoch on an arm-time ladder with the far field's rates pinned
-(`admit_mesh_rates(reference_spacing_m=, pinned=)`). Nothing generates a patch yet. A run with no `[hex_amr]` table
+(`admit_mesh_rates(reference_spacing_m=, pinned=)`). C0b: coarsening below the base mesh in the grammar
+(`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
+quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
+`dx_max`, and an epoch coarser than `dx_max` is refused. Nothing generates a patch yet. A run with no `[hex_amr]` table
 is unchanged.
 
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
