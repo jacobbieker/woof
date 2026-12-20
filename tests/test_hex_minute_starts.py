@@ -348,13 +348,17 @@ def test_checked_config_fetch_cycle_window():
                                    start_time=start, analysis_start=True)
 
 
-def test_wrf_route_still_refuses_a_minute_start_by_name():
+def test_wrf_route_admits_a_minute_start_from_a_minute_analysis():
     from woof.go_cli import GoRefusal, checked_config_fetch_cycle
-    # the WRF route's staged chain reads initial_source; it starts at the boundary source's whole hour only
+    # the WRF route's staged chain fetches the analysis at the start and retimes the boundary series onto it
+    # (tests/test_wrf_minute_starts.py), so any whole-minute start after cycle + lead
     fetch = {"source": "gfs-pressure", "cycle": "2026-11-05T06", "forecast_start_hour": 1,
              "initial_source": "earth2-aida"}
-    with pytest.raises(GoRefusal, match="starts at a minute from the earth2-aida analysis.*hex"):
-        checked_config_fetch_cycle(fetch, start_time=datetime(2026, 11, 5, 7, 40))
+    for start in (datetime(2026, 11, 5, 7, 40), datetime(2026, 11, 5, 8, 40)):
+        assert checked_config_fetch_cycle(fetch, start_time=start) == datetime(2026, 11, 5, 6)
+    for wrong in (datetime(2026, 11, 5, 6, 40), datetime(2026, 11, 5, 7, 40, 30), datetime(2026, 11, 5, 8)):
+        with pytest.raises(GoRefusal, match="forecast_start_hour starts at"):
+            checked_config_fetch_cycle(fetch, start_time=wrong)
     assert checked_config_fetch_cycle(fetch, start_time=datetime(2026, 11, 5, 7)) == datetime(2026, 11, 5, 6)
     # a source the staged chain does not run is refused first, as before
     with pytest.raises(GoRefusal, match="read only by the staged"):
