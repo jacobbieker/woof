@@ -659,6 +659,7 @@ def _donor_at_hour(*, table, row, cycle, area, out, force):
     else:
         # Reuse the public fetch route, including its inventory checks and
         # endpoint policy. A donor is an analysis, so only lead zero is read.
+        # The donor is hourly: a minute cycle's donor is the whole hour at or before it (resolve_donor_policy).
         tokens = [sys.executable, "-m", "woof", "fetch", "--source", recipe["source"],
                   "--cycle", cycle.strftime("%Y-%m-%dT%H"), "--hours", "0", "--out", str(analysis)]
         if recipe.get("area"):

@@ -121,7 +121,9 @@ def test_boundary_offsets_refuse_a_minute_cycle_by_name():
 
 def test_download_budget_reads_the_minute_not_the_hour_before():
     from woof import download_budget
-    assert download_budget._cycle({"cycle": MINUTE}, "earth2-fcn3") == datetime(2026, 11, 5, 7, 40)
+    assert download_budget._cycle({"cycle": MINUTE, "earth2_ic_source": HEALDA},
+                                  "earth2-fcn3") == datetime(2026, 11, 5, 7, 40)
+    assert download_budget._cycle({"cycle": "2026-11-05T07:40:00Z"}, "earth2-aida") == datetime(2026, 11, 5, 7, 40)
     assert download_budget._cycle({"cycle": "2026-11-05T06:00:00Z"}, "gfs") == datetime(2026, 11, 5, 6)
 
 
@@ -292,3 +294,82 @@ def test_cyclone_setup_reads_a_minute_cycle_only_with_the_analysis_ic():
         cyclone_sources.EARTH2_IC_SOURCE.reset(token)
     assert cyclone_sources.cycle_stamp(datetime(2026, 11, 5, 7, 40)) == "202611050740"
     assert cyclone_sources.cycle_stamp(datetime(2026, 11, 5, 6)) == "2026110506"
+
+
+# ---------------------------------------------------------------- review follow-ups
+
+
+def test_a_whole_hour_analysis_ic_job_keeps_main_s_setup_argv_and_config(monkeypatch, tmp_path, capsys):
+    """A whole-hour job from healda-v2 names no IC to setup: its config, fetch argv and handoff checks are main's."""
+    spec = earth2_door.build_spec(model="fcn3", cycle="2026-11-05T06", ic_source=HEALDA, hours=12,
+                                  area=[50, -5, 55, 2])
+    seen = {}
+
+    def command(stage, argv, root, receipt):
+        argv = [str(item) for item in argv]
+        seen.setdefault(stage, argv)
+        if stage == "setup":
+            assert cli.main([*argv[3:], "--vram-gib", "32"]) == 0
+        raise RuntimeError("stop after setup")
+
+    monkeypatch.setattr(earth2_job, "_command", command)
+    with pytest.raises(RuntimeError, match="stop after setup"):
+        earth2_job.run_job(spec, tmp_path / "job")
+    setup = seen["setup"]
+    assert "--earth2-ic-source" not in setup and setup[setup.index("--cycle") + 1] == "2026-11-05T06"
+    raw = tomllib.loads((tmp_path / "job" / "regional.toml").read_text())
+    assert raw["fetch"]["cycle"] == "2026-11-05T06" and "earth2_ic_source" not in raw["fetch"]
+    from woof.runplan import _fetch_arguments_from_hints
+    assert "--earth2-ic-source" not in _fetch_arguments_from_hints(raw["fetch"], out=Path("data"))
+    from woof import download_budget
+    assert "earth2_ic_source" not in (download_budget.request_from_arguments(
+        _fetch_arguments_from_hints(raw["fetch"], out=Path("data"))) or {})
+
+
+def test_a_whole_hour_cyclone_table_names_no_ic(monkeypatch):
+    from woof import cyclone_sources
+    token = cyclone_sources.EARTH2_IC_SOURCE.set(HEALDA)
+    try:
+        assert cyclone_sources.resolve_cycle("2026-11-05T06", source="earth2-fcn3") == datetime(2026, 11, 5, 6)
+    finally:
+        cyclone_sources.EARTH2_IC_SOURCE.reset(token)
+
+
+def test_the_ic_hint_and_initial_source_together_are_refused_by_name():
+    with pytest.raises(ValueError, match="earth2_ic_source and initial_source .* keep one"):
+        fetch.validate_fetch_hints({"source": "earth2-fcn3", "cycle": MINUTE, "hours": 6,
+                                    "earth2_ic_source": HEALDA, "initial_source": "earth2-aida"}, source="t")
+
+
+def test_the_0740_config_renders_start_minute_40_and_its_frames_are_not_retimed(tmp_path, capsys):
+    """The WRF namelist for the job's config starts at 07:40, and the forecast's own frames (07:40 + k x 6 h)
+    are the forcing times as they are: this route writes no met_em files; its forcing frames carry these times."""
+    import re
+    from woof import mapped_direct
+    from woof.hrrr_route_inputs import render_namelist_input
+    from tests.test_wrf_minute_starts import _series_at
+    code, out = _domain(tmp_path, extra=["--earth2-ic-source", HEALDA])
+    assert code == 0
+    exp = domain_wizard.experiment_from_text(out.read_text(), source=str(out))
+    text = render_namelist_input(exp)
+
+    def value(key):
+        return re.search(rf"^\s*{key}\s*=\s*([^,\n]+)", text, re.M).group(1).strip()
+
+    assert (value("start_year"), value("start_month"), value("start_day"), value("start_hour"),
+            value("start_minute"), value("start_second")) == ("2026", "11", "05", "07", "40", "00")
+    # The boundary interval the preparation and WRF read is namelist.wps's (the forecast's 6 h step).
+    assert "interval_seconds = 21600" in out.with_suffix(".namelist.wps").read_text()
+    frames = _series_at(datetime(2026, 11, 5, 7, 40), 3, step_hours=6)
+    assert mapped_direct._retimed_to_start(frames, exp.start_time, exp.run_seconds,
+                                           separate_initial=False) is frames
+    kept = mapped_direct._within_run_window(frames, exp.start_time, exp.run_seconds)
+    assert [f"met_em.d01.{s.valid_time:%Y-%m-%d_%H:%M:%S}.nc" for s in kept] == [
+        "met_em.d01.2026-11-05_07:40:00.nc", "met_em.d01.2026-11-05_13:40:00.nc",
+        "met_em.d01.2026-11-05_19:40:00.nc"]
+
+
+def test_schedule_matching_keeps_the_minute():
+    assert fetch.cycle_key("2026-11-05T07:40") == fetch.cycle_key("2026-11-05T07:40:00Z") == MINUTE
+    assert fetch.cycle_key("2026-11-05T06") == fetch.cycle_key("2026-11-05T06:00:00Z") == "2026-11-05T06"
+    assert fetch.cycle_key("2026-11-05T07:40") != fetch.cycle_key("2026-11-05T07:20")
