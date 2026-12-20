@@ -16,6 +16,11 @@ read once and uploaded once. Then on the device:
 
 ``eval_cost_and_cotangent`` returns the cost as a 0-d device tensor (no host read) and the per-family metrics as device
 tensors; ``metrics_to_host`` reads them once, when they are reported.
+
+With ``dtype=ff.FF64`` (emulated float64) the observations, sigmas, scales, offsets and stencil weights are
+double-float, the fields may come in as float32 tensors (the model's) or ``ff.FF``, and the interpolation, GNSS-RO
+refractivity, Huber cost and its derivative, the per-family cost sums and the cotangents are all double-float; the cost
+is a 0-d ``FF`` and the cotangents ``FF`` fields.
 """
 from __future__ import annotations
 
@@ -26,6 +31,8 @@ from scipy import sparse
 
 from ..engines.global_4dvar.global_obs_ops import EPS_MOIST, GlobalObsOperator
 from .device_ops import DeviceSparse
+from .ff import FF, as_ff, is_ff
+from . import ff as _ff
 
 FIELDS_3D = ("u", "v", "T", "qv", "p")
 
@@ -59,6 +66,8 @@ class _DeviceFamily:
         import torch
 
         def t(a):
+            if is_ff(dtype):
+                return FF.from_float64(np.asarray(a, dtype=np.float64), device)
             return torch.as_tensor(np.asarray(a, dtype=np.float64)).to(device=device, dtype=dtype)
 
         self.name, self.n_obs, self.weight = name, int(op.n_obs), float(op.weight)
@@ -111,15 +120,13 @@ class _DeviceFamily:
 
     def gpsro(self, phys: Mapping[str, Any]):
         """N(p, T, qv) at the observations and its partials (``gpsro_refractivity_fwd`` with the dry mask)."""
-        import torch
-
         H = self.ro[0]
         p, T, q = H(phys["p"].reshape(-1)), H(phys["T"].reshape(-1)), H(phys["qv"].reshape(-1))
         p_hpa = 0.01 * p
-        t_safe = torch.clamp(T, min=100.0)
-        t_mask = (T > 100.0).to(T.dtype)
-        q_pos = torch.clamp(q, min=0.0)
-        q_mask = (q > 0.0).to(T.dtype)
+        t_safe = _clamp_min(T, 100.0)
+        t_mask = _mask(T > 100.0, T)
+        q_pos = _clamp_min(q, 0.0)
+        q_mask = _mask(q > 0.0, T)
         denom = EPS_MOIST + (1.0 - EPS_MOIST) * q_pos
         e_eff = self.wet * (p_hpa * q_pos / denom)
         de_dp = self.wet * (q_pos / denom)
@@ -132,9 +139,26 @@ class _DeviceFamily:
         return n, parts
 
 
+def _clamp_min(x, lo: float):
+    import torch
+
+    if isinstance(x, FF):
+        return _ff.clamp(x, min=lo)
+    return torch.clamp(x, min=lo)
+
+
+def _mask(cond, like):
+    """A 0/1 mask in the arithmetic of ``like`` (float32 storage for double-float: 0 and 1 are exact)."""
+    import torch
+
+    return cond.to(torch.float32 if isinstance(like, FF) else like.dtype)
+
+
 def _pad_level0(g, nz: int):
     import torch
 
+    if isinstance(g, FF):
+        return FF.cat([g[None], g.new_zeros((nz - 1,) + tuple(g.shape))], dim=0)
     return torch.cat([g[None], g.new_zeros((nz - 1,) + tuple(g.shape))], dim=0)
 
 
@@ -142,6 +166,8 @@ def huber_varqc(innov, sigma, delta: float, weight: float, mask=None):
     """``huber_varqc`` on device tensors: the cost as a 0-d tensor and dJ/d(Hx)."""
     import torch
 
+    if isinstance(innov, FF) or isinstance(sigma, FF):
+        return _huber_varqc_ff(as_ff(innov), as_ff(sigma), delta, weight, mask)
     sig = torch.clamp(sigma, min=1e-12)
     r = innov / sig
     ar = r.abs()
@@ -154,12 +180,27 @@ def huber_varqc(innov, sigma, delta: float, weight: float, mask=None):
     return (weight * rho).sum(), (weight / sig) * psi
 
 
+def _huber_varqc_ff(innov: FF, sigma: FF, delta: float, weight: float, mask=None):
+    """``huber_varqc`` in double-float: the quadratic / linear switch compares the double-float ``|r|`` with delta."""
+    sig = _ff.clamp(sigma, min=1e-12)
+    r = innov / sig
+    ar = r.abs()
+    quad = ar <= delta
+    rho = _ff.where(quad, 0.5 * r * r, delta * (ar - 0.5 * delta))
+    psi = _ff.where(quad, r, delta * r.sign())
+    if mask is not None:
+        rho = rho * mask
+        psi = psi * mask
+    return (weight * rho).sum(), (weight / sig) * psi
+
+
 class DeviceObsOperator:
     """A host ``GlobalObsOperator`` on the device: ``eval_cost_and_cotangent(phys)`` with device tensors in and out."""
 
     def __init__(self, host: GlobalObsOperator, nz: int, nc: int, device: Any, dtype: Any):
         self.step, self.huber_delta = host.step, host.huber_delta
         self.nz, self.nc = int(nz), int(nc)
+        self.ff = is_ff(dtype)
         self.ops = {name: _DeviceFamily(name, op, self.nz, self.nc, device, dtype) for name, op in host.ops.items()}
 
     def eval_cost_and_cotangent(self, phys: Mapping[str, Any]):
@@ -167,6 +208,9 @@ class DeviceObsOperator:
 
         T = phys["T"]
         nz, nc = self.nz, self.nc
+        if self.ff and not isinstance(T, FF):             # the model's float32 fields, read as double-float
+            phys = {k: as_ff(a) for k, a in phys.items()}
+            T = phys["T"]
         cot = {k: T.new_zeros((nz, nc)) for k in FIELDS_3D}
         cot["p_sfc"] = T.new_zeros((nc,))
         jo = T.new_zeros(())
@@ -179,13 +223,20 @@ class DeviceObsOperator:
                 HT = f.ro[1]
                 for vn in ("p", "T", "qv"):
                     cot[vn] = cot[vn] + HT(d_hx * parts[vn]).reshape(nz, nc)
-                mask = torch.ones_like(innov)
+                mask = torch.ones_like(innov.hi) if self.ff else torch.ones_like(innov)
             else:
                 innov = f.forward(phys) - f.obs
                 mask = f.mask
                 c, d_hx = huber_varqc(innov, f.sigma, self.huber_delta, f.weight, mask)
                 f.adjoint(d_hx, cot)
             jo = jo + c
+            if self.ff:
+                n_acc = as_ff(mask).sum()
+                denom = _ff.clamp(n_acc, min=1.0)
+                metrics[name] = {"jo": c, "n_obs": f.n_obs, "n_accepted": n_acc,
+                                 "rmse": (((innov * mask) ** 2).sum() / denom).sqrt(),
+                                 "norm_rmse": ((((innov / f.sigma) * mask) ** 2).sum() / denom).sqrt()}
+                continue
             n_acc = mask.sum()
             denom = torch.clamp(n_acc, min=1.0)
             metrics[name] = {"jo": c, "n_obs": f.n_obs, "n_accepted": n_acc,

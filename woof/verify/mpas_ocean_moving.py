@@ -53,8 +53,8 @@ def _cap(centre, *, background_km, fine_km, radius_km, transition_km) -> dict:
 
 
 def _centres(path) -> np.ndarray:
-    from netCDF4 import Dataset
-    with Dataset(path) as ds:
+    from woof import netcdf_bridge
+    with netcdf_bridge.open_dataset(path) as ds:
         return np.stack([np.asarray(ds.variables[k][:], np.float64) for k in ("xCell", "yCell", "zCell")], -1)
 
 
@@ -126,10 +126,9 @@ def member_init(grid, out_path, *, master, analysis, start: str) -> Path:
 
 def grid_cells(grid):
     """A grid file's cells as :class:`woof.hex.moving_remap.SphericalCells` on :data:`RADIUS` (polygon areas)."""
-    from netCDF4 import Dataset
-
+    from woof import netcdf_bridge
     from woof.hex.hydro_remap import mesh_cells
-    with Dataset(grid) as ds:
+    with netcdf_bridge.open_dataset(grid) as ds:
         arrays = {k: np.asarray(ds.variables[k][:]) for k in ("latCell", "lonCell", "latVertex", "lonVertex",
                                                                 "nEdgesOnCell", "verticesOnCell")}
     arrays["verticesOnCell"] = arrays["verticesOnCell"].astype(np.int64) - 1

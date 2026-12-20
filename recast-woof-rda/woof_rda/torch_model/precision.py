@@ -3,9 +3,11 @@
 ``--device auto`` takes CUDA, then MPS (Apple's Metal GPU), then the CPU. CUDA and the CPU keep float64 for the
 control, the balanced B, the observation operators and the solver, as before. MPS has no float64, so there all of that
 runs in float32 on the Metal GPU, and the gates (the Taylor / gradient check and the adjoint dot test) are judged at
-float32 tolerances. The result is a :class:`Precision`, recorded in the receipt and printed by the command line; a
-later emulated-float64 mode on MPS is another entry of ``PRECISIONS``, which is why the arithmetic is named and carried
-as one object instead of being tested for ``device.type == "mps"`` where it is used.
+float32 tolerances. The result is a :class:`Precision`, recorded in the receipt and printed by the command line; the
+arithmetic is named and carried as one object instead of being tested for ``device.type == "mps"`` where it is used.
+
+``ff64`` is emulated float64 on the device (double-float pairs of float32, ``ff``), opt-in on MPS: about 48 significant
+bits for the parts ported to it; float32 stays the MPS default.
 """
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ FLOAT64_TAYLOR_RTOL = 0.02
 class Precision:
     """The arithmetic of the control vector, B, the operators and the solver, and the tolerances its gates are judged at."""
 
-    name: str                 # "float64" | "float32"
+    name: str                 # "float64" | "float32" | "ff64" (emulated float64: double-float pairs of float32)
     taylor_rtol: float        # a direction passes when its best centred ratio is within this of 1
     dot_rtol: float           # |<Bx,y> - <x,B^T y>| / (|<Bx,y>| + |<x,B^T y>|) of the adjoint dot test
     on_host: bool             # the control, B and operators live on the host in NumPy (CUDA and CPU), not on the device
@@ -28,7 +30,15 @@ class Precision:
     def torch_dtype(self):
         import torch
 
+        if self.name == "ff64":
+            from .ff import FF64
+
+            return FF64
         return {"float64": torch.float64, "float32": torch.float32}[self.name]
+
+    @property
+    def emulated(self) -> bool:
+        return self.name == "ff64"
 
     def describe(self, model_dtype: Optional[str] = None) -> Dict[str, Any]:
         out = {"model": model_dtype, "operators": self.name, "control_and_B": self.name,
@@ -41,6 +51,9 @@ PRECISIONS = {
     "float64": Precision("float64", FLOAT64_TAYLOR_RTOL, 1e-8, on_host=True),
     # MPS: float32 on the Metal GPU, everything on the device (user decision, 2026-12-20)
     "float32": Precision("float32", 0.05, 1e-4, on_host=False),
+    # MPS opt-in (FU-S3b, 2026-12-20): emulated float64. The B dot test measures 4e-15..2e-14 (CPU and Metal), so
+    # 1e-12 leaves two decades; the Taylor tolerance stays the float32 one while the model itself runs in float32.
+    "ff64": Precision("ff64", 0.05, 1e-12, on_host=False),
 }
 
 

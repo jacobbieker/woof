@@ -152,7 +152,8 @@ def namespace_argv(args: argparse.Namespace, parser: argparse.ArgumentParser,
 # the plan
 # ---------------------------------------------------------------------------
 def _stamp_cycle(moment: datetime) -> str:
-    return moment.strftime("%Y-%m-%dT%H")
+    # The minute stays: an Earth-2 analysis ensemble starts its members at the analysis's own minute (07:40).
+    return moment.strftime("%Y-%m-%dT%H:%M" if moment.minute else "%Y-%m-%dT%H")
 
 
 def _member_boundary(args, ref, start_row: Mapping[str, Any], row: Mapping[str, Any]) -> str | None:
@@ -249,12 +250,17 @@ def member_requests(args: argparse.Namespace, run: Path) -> tuple[dict[str, Any]
         raise RegionalEnsembleRefusal(f"--members '{spec}' needs --cycle, the cycle every member's start is valid at "
                                       "(a lagged member starts from an earlier cycle's lead at that time)")
     try:
-        issued = datetime.strptime(args.cycle, "%Y-%m-%dT%H")
+        issued = _cycle_parse(args.cycle).replace(tzinfo=None)
     except ValueError:
-        raise RegionalEnsembleRefusal(f"--cycle {args.cycle!r} is not YYYY-MM-DDTHH") from None
+        raise RegionalEnsembleRefusal(f"--cycle {args.cycle!r} is not YYYY-MM-DDTHH (or YYYY-MM-DDTHH:MM for an "
+                                      "Earth-2 analysis row)") from None
     row_name = args.source or load_row(args.row, args.table)[0]["init_source"]
     try:
         table, start_row = resolve_regional_source(row_name)
+        if issued.minute and not (start_row.get("generation") or {}).get("analysis"):
+            raise RegionalEnsembleRefusal(f"--cycle {args.cycle}: a regional ensemble starts at a minute only from an "
+                                          "Earth-2 analysis row (earth2-aida, earth2-healda-v2); "
+                                          f"{start_row['id']} starts on whole hours")
         refs = parse_member_spec(spec, start_row, table)
         lags = parse_lags(args.lagged) if args.lagged is not None else [0]
         refs = with_lags(refs, lags)
@@ -307,14 +313,17 @@ def _ml_members(args, requests: list[dict[str, Any]], table: Mapping[str, Any], 
     from woof.earth2_licensing import model_row
 
     from .init_sources import Cycle
-    from .member_spec import generated_seed_base
+    from .member_spec import analysis_members, generated_seed_base
     from .regional_door import resolve_regional_source
 
     marked = False
     for request in requests:
         _, row = resolve_regional_source(request["row"], table)
         base = generated_seed_base(row)
-        if base is None:
+        # An Earth-2 analysis ensemble's member (earth2-aida, earth2-healda-v2) is read from the --earth2-input folder
+        # `woof fetch --member 0,1,... --da-obs-*` made; its seeds are in that folder's receipt, not first_seed + k.
+        analysis = analysis_members(row)
+        if base is None and not analysis:
             continue
         marked = True
         generation = row["generation"]
@@ -327,18 +336,39 @@ def _ml_members(args, requests: list[dict[str, Any]], table: Mapping[str, Any], 
         ic_source = (getattr(args, "earth2_ic_source", None)
                      or (engine[1].get("initial_condition_source") if engine else None) or generation["ic_source"])
         request["ml"] = {
-            "model": generation["model"], "noise_id": request["member_tag"], "seed": base + number,
+            "model": generation["model"], "noise_id": request["member_tag"],
+            "seed": None if base is None else base + number,
             "member_index": number, "ic_source": ic_source, "spinup_hours": generation["spinup_hours"],
-            "inference_cycle": inference.strftime("%Y-%m-%dT%H"),
+            "inference_cycle": _cycle_word(inference),
             "licence": {"code": row["license"]["code"]["name"], "weights": row["license"]["weights"]["name"]},
             "attribution": _attribution(row),
             # the one card job of this model and cycle (made in the preparation, before any forecast), or the
             # completed batches the caller supplied (--earth2-input: made on a CUDA host, read on any)
-            "earth2_input": supplied or [str(run / EARTH2_DIR / f"{generation['model']}-{inference:%Y%m%dT%H}")],
+            "earth2_input": supplied or [str(run / EARTH2_DIR / (f"{generation['model']}-{inference:%Y%m%dT%H%M}"
+                                                                  if inference.minute else
+                                                                  f"{generation['model']}-{inference:%Y%m%dT%H}"))],
             "supplied": bool(supplied)}
+        if analysis:
+            request["ml"]["analysis_ensemble"] = True
     if marked:
         for request in requests:
             request["parent_family"] = "ai" if request.get("ml") else "physics"
+
+
+def _cycle_word(moment: datetime) -> str:
+    """An inference cycle as the record writes it: ``2026-11-05T00``, or ``2026-11-05T07:40`` at a minute (an Earth-2
+    analysis ensemble made off the hour)."""
+    return moment.strftime("%Y-%m-%dT%H:%M" if moment.minute else "%Y-%m-%dT%H")
+
+
+def _cycle_parse(text: str) -> datetime:
+    """:func:`_cycle_word` read back, in UTC."""
+    for pattern in ("%Y-%m-%dT%H", "%Y-%m-%dT%H:%M"):
+        try:
+            return datetime.strptime(str(text), pattern).replace(tzinfo=timezone.utc)
+        except ValueError:
+            continue
+    raise ValueError(f"inference cycle {text!r} is neither YYYY-MM-DDTHH nor YYYY-MM-DDTHH:MM")
 
 
 def _declared_ic_source(name: str) -> str | None:
@@ -804,7 +834,7 @@ def _stage_generation(planned, todo: Sequence[Mapping[str, Any]], record: Record
         if ml and ml["supplied"]:
             # a batch made elsewhere is read, never run: one that does not hold this member to its last lead is
             # refused here, before any member's door (which would otherwise fall through to inference)
-            when = datetime.strptime(ml["inference_cycle"], "%Y-%m-%dT%H").replace(tzinfo=timezone.utc)
+            when = _cycle_parse(ml["inference_cycle"])
             row = resolve_source(load_table(), request["row"])
             if generation_reuse(row, when, ml["member_index"], [Path(p) for p in ml["earth2_input"]],
                                 hours=_generation_hours(request), ic_source=ml["ic_source"]) is None:
@@ -849,7 +879,7 @@ def _stage_generation(planned, todo: Sequence[Mapping[str, Any]], record: Record
         try:
             with licence_scope(accepted_licences()):
                 made = run_model(model=group["model"],
-                                 cycle=datetime.strptime(group["cycle"], "%Y-%m-%dT%H").replace(tzinfo=timezone.utc),
+                                 cycle=_cycle_parse(group["cycle"]),
                                  hours=group["hours"], area=None, out=out, ic_source=group["ic_source"],
                                  member=members)
         except Exception as error:  # the members of this model are lost; the others run
@@ -1215,7 +1245,7 @@ def _member_brand(args, value) -> list[str]:
 
     try:
         row = resolve_source(load_table(), value["source"]["id"], coverage="limited_area")
-        cycle = datetime.strptime(value["cycle"], "%Y-%m-%dT%H").strftime("%Y-%m-%d_%H:%M:%S")
+        cycle = _cycle_parse(value["cycle"]).strftime("%Y-%m-%d_%H:%M:%S")
         spacing = float(value["fine_dx_m"]) / 1000.0
     except Exception:  # noqa: BLE001 - the words are a label; the receipt holds the record
         return []

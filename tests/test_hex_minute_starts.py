@@ -115,7 +115,8 @@ def test_the_aida_row_is_an_analysis_with_its_model_channels():
     assert generation["channels"] == model["channels"]
     assert generation["weights_revision"] == model["weights"]["revision"]
     assert row["license"]["weights"]["name"] == model["weights"]["licence"]
-    assert row["forecast"]["max_hours"] == 0 and row["members"] is None
+    assert row["forecast"]["max_hours"] == 0
+    assert row["members"] == {"control": {"number": 0, "tag": "m{member:04d}"}, "perturbed": {"first": 1, "last": 999, "tag": "m{member:04d}"}}
 
 
 # ---------------------------------------------------------------------------

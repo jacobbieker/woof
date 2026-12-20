@@ -22276,7 +22276,17 @@
         "policy": "physical donor at the analysis cycle; HealDA's own surface, soil and snow channels are not substituted"
       },
       "status": "runnable",
-      "members": null
+      "members": {
+        "control": {
+          "number": 0,
+          "tag": "m{member:04d}"
+        },
+        "perturbed": {
+          "first": 1,
+          "last": 999,
+          "tag": "m{member:04d}"
+        }
+      }
     },
     {
       "id": "earth2-aida",
@@ -23358,7 +23368,17 @@
         "policy": "physical donor at the analysis time; AIDA's own surface channels beyond 2 m temperature, 10 m wind and mean sea-level pressure are not substituted"
       },
       "status": "runnable",
-      "members": null
+      "members": {
+        "control": {
+          "number": 0,
+          "tag": "m{member:04d}"
+        },
+        "perturbed": {
+          "first": 1,
+          "last": 999,
+          "tag": "m{member:04d}"
+        }
+      }
     }
   ]
 }

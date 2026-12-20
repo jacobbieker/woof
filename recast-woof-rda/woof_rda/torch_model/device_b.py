@@ -14,6 +14,11 @@ once. Then, on the device:
 
 The control vector has the host's layout (``slices``) and the adjoint is the exact transpose of the forward in exact
 arithmetic, as on the host; in float32 the adjoint dot test holds to ``Precision.dot_rtol`` (1e-4).
+
+With ``dtype=ff.FF64`` (emulated float64, opt-in on MPS) every factor is a double-float (``ff.FF``) and so are the
+control and the increments: ``W_smooth`` is applied as the sparse fixed-order gather it is on the host (instead of the
+dense float32 matmul), ``L_v`` and ``D_thermo`` as double-float dense products summed by ``ff.fsum``, and the
+gradients and interpolation as double-float ``DeviceSparse``. The forward and adjoint code is the same for both.
 """
 from __future__ import annotations
 
@@ -24,12 +29,37 @@ import numpy as np
 from ..engines.global_4dvar.balanced_hybrid_b import BalancedSphericalB
 from .background_error import B_KEYS, LatLonBalancedB
 from .device_ops import DeviceSparse
+from .ff import FF, as_ff, is_ff
 
 
 def _t(a: Any, device: Any, dtype: Any):
     import torch
 
+    if is_ff(dtype):
+        return FF.from_float64(np.asarray(a, dtype=np.float64), device)
     return torch.as_tensor(np.asarray(a, dtype=np.float64)).to(device=device, dtype=dtype)
+
+
+def _cat(xs):
+    import torch
+
+    if any(isinstance(x, FF) for x in xs):
+        return FF.cat(xs)
+    return torch.cat(xs)
+
+
+class _SparseMatrix:
+    """A sparse ``M`` that is used as ``M @ x`` (along the last axis of x) and ``b @ M`` (``(M^T b^T)^T``), each a
+    fixed-order double-float gather (``DeviceSparse``)."""
+
+    def __init__(self, M: Any, device: Any, dtype: Any):
+        self.op, self.op_T = DeviceSparse.pair(M, device, dtype)
+
+    def __matmul__(self, x):
+        return self.op(x)
+
+    def __rmatmul__(self, b):
+        return self.op_T(b)
 
 
 class DeviceBalancedSphericalB:
@@ -44,8 +74,12 @@ class DeviceBalancedSphericalB:
         self.n_levels, self.n_nodes, self.n_cells = host.n_levels, host.n_nodes, host.n_cells
         self.slices = dict(host.slices)
         self.control_size = int(host.control_size)
-        self.W = _t(host.W_smooth.toarray(), device, dtype)          # symmetric in exact arithmetic
-        self.WT = _t(host.W_smooth.T.toarray(), device, dtype)
+        if is_ff(dtype):                                    # the host's sparse W, as a fixed-order gather
+            self.W = _SparseMatrix(host.W_smooth, device, dtype)
+            self.WT = _SparseMatrix(host.W_smooth.T.tocsr(), device, dtype)
+        else:
+            self.W = _t(host.W_smooth.toarray(), device, dtype)          # symmetric in exact arithmetic
+            self.WT = _t(host.W_smooth.T.toarray(), device, dtype)
         self.L_v = _t(host.L_v, device, dtype)
         self.D_thermo = _t(host.D_thermo, device, dtype)
         self.f_eff = _t(host.f_eff, device, dtype)
@@ -76,21 +110,19 @@ class DeviceBalancedSphericalB:
                 "p_sfc": self.P(Ps_node)}
 
     def adjoint(self, dx_bar: Mapping[str, Any]):
-        import torch
-
         c = self.cfg
         u_b, v_b = self.P_T(dx_bar["u"]), self.P_T(dx_bar["v"])
         T_b, qv_b = self.P_T(dx_bar["T"]), self.P_T(dx_bar["qv"])
         Ps_b = self.P_T(dx_bar["p_sfc"])
         psi_b = (self.D_thermo.T @ T_b) * self.f_eff[None, :]
-        psi_b = torch.cat([(psi_b[0] + self.ps_geo_coeff * Ps_b)[None], psi_b[1:]], dim=0)
+        psi_b = _cat([(psi_b[0] + self.ps_geo_coeff * Ps_b)[None], psi_b[1:]])
         psi_b = psi_b - self.G_north_T(u_b) + self.G_east_T(v_b)
         chi_b = self.G_east_T(u_b) + self.G_north_T(v_b)
-        return torch.cat([self._smooth_3d_adj(psi_b * c.sigma_psi).reshape(-1),
-                          self._smooth_3d_adj(chi_b * c.sigma_chi).reshape(-1),
-                          self._smooth_3d_adj(T_b * c.sigma_T_u).reshape(-1),
-                          self._smooth_3d_adj(qv_b * c.sigma_qv_u).reshape(-1),
-                          self.WT @ (Ps_b * c.sigma_Ps_u)])
+        return _cat([self._smooth_3d_adj(psi_b * c.sigma_psi).reshape(-1),
+                     self._smooth_3d_adj(chi_b * c.sigma_chi).reshape(-1),
+                     self._smooth_3d_adj(T_b * c.sigma_T_u).reshape(-1),
+                     self._smooth_3d_adj(qv_b * c.sigma_qv_u).reshape(-1),
+                     self.WT @ (Ps_b * c.sigma_Ps_u)])
 
 
 class DeviceLatLonBalancedB:
@@ -120,12 +152,13 @@ class DeviceLatLonBalancedB:
         return dx
 
     def adjoint(self, dx_bar: Mapping[str, Any]):
-        import torch
-
-        bar = {k: dx_bar[k].to(self.dtype) for k in B_KEYS}
+        if is_ff(self.dtype):
+            bar = {k: as_ff(dx_bar[k]) for k in B_KEYS}
+        else:
+            bar = {k: dx_bar[k].to(self.dtype) for k in B_KEYS}
         bar["T"] = bar["T"] * self.T_taper
         bar["qv"] = bar["qv"] * self.qv_taper
-        return torch.cat([self.w_syn * self.syn.adjoint(bar), self.w_meso * self.meso.adjoint(bar)])
+        return _cat([self.w_syn * self.syn.adjoint(bar), self.w_meso * self.meso.adjoint(bar)])
 
     def forward_prog_state(self, v) -> Tuple[Dict[str, Any], Dict[str, Any]]:
         dx = self.forward(v)
@@ -141,6 +174,15 @@ def adjoint_dot_test(B: Any, *, seed: int = 0) -> Dict[str, float]:
     import torch
 
     g = torch.Generator(device="cpu").manual_seed(int(seed))
+    if is_ff(B.dtype):                                   # double-float in, read back as the exact float64 of the pairs
+        v = FF.from_float64(torch.randn(B.total_size, generator=g, dtype=torch.float64), B.device)
+        dx = B.forward(v)
+        y = {k: FF.from_float64(torch.randn(tuple(dx[k].shape), generator=g, dtype=torch.float64), B.device)
+             for k in B_KEYS}
+        vy = B.adjoint(y)
+        lhs = sum(float((dx[k].to_float64() * y[k].to_float64()).sum()) for k in B_KEYS)
+        rhs = float((v.to_float64() * vy.to_float64()).sum())
+        return {"lhs": lhs, "rhs": rhs, "rel": abs(lhs - rhs) / max(abs(lhs) + abs(rhs), 1e-300)}
     v = torch.randn(B.total_size, generator=g, dtype=torch.float64).to(device=B.device, dtype=B.dtype)
     dx = B.forward(v)
     y = {k: torch.randn(tuple(dx[k].shape), generator=g, dtype=torch.float64).to(device=B.device, dtype=B.dtype)
