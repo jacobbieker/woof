@@ -1521,12 +1521,27 @@ def fetch(args) -> int:
     if ic_analysis and not ic_source:
         ic_source = ic_source_of_analysis(ic_analysis)
     if getattr(args, "earth2_members", None) or str(getattr(args, "member", "") or "").startswith("n"):
-        if analysis_ic(ic_source) is not None:
-            raise ValueError("Earth-2 noise-member batches start from their hourly analysis only; start a "
-                             "member list (--member 0,1,...) from an Earth-2 analysis instead")
+        # A noise batch from an Earth-2 analysis starts every member from the same analysed state, at any minute.
+        if ensemble_arguments(args):
+            raise ValueError("--da-obs-thin, --da-obs-deny, --da-obs-perturb, --da-background-members and --seed "
+                             "make analysis ensembles; a noise-member batch starts every member from one analysis")
+        da_options = dict(background=getattr(args, "da_background", None),
+                          background_init=getattr(args, "da_background_init", None),
+                          background_leads=_leads(getattr(args, "da_background_leads", None)),
+                          half_width=getattr(args, "da_obs_half_width", None))
+        amv = tuple(s.strip() for s in (getattr(args, "earth2_amv", None) or "").split(",") if s.strip())
+        if analysis_ic(ic_source) is None and (any(v is not None for v in da_options.values()) or amv
+                                               or getattr(args, "earth2_obs", None)):
+            raise ValueError("--earth2-obs, --earth2-amv, --da-background* and --da-obs-half-width set the "
+                             "analysis a noise-member batch starts from; name it with --earth2-ic-source "
+                             f"{' or '.join(analysis_ic_names())}")
         from woof.earth2_members import fetch_member
         fetch_member(args, model=getattr(args, "model", None) or get_source_adapter(args.source).model_key,
-                     cycle=parse_cycle(args.cycle, cycle_source), area=area)
+                     cycle=(parse_cycle(args.cycle, cycle_source, ic_source=ic_source) if ic_source
+                            else parse_cycle(args.cycle, cycle_source)), area=area,
+                     ic_source=ic_source, ic_analysis=ic_analysis,
+                     obs_source=getattr(args, "earth2_obs", None) or "nnja",
+                     da_options=da_options, amv_direct=amv)
         return 0
     source = str(args.source)
     model = getattr(args, "model", None) or get_source_adapter(source).model_key
