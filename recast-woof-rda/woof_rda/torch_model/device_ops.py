@@ -9,6 +9,9 @@ the same terms in the same order on every call and on every device: the determin
 
 The transpose of an operator is another ``DeviceSparse`` of ``A.T`` (``DeviceSparse.pair``), so an adjoint is a gather
 too. The index tables are built once on the host from the CSR structure and uploaded once.
+
+With ``dtype=ff.FF64`` (emulated float64) the values are double-float pairs, ``x`` is an ``ff.FF``, the products are
+double-float products and each padded gather is summed by ``ff.fsum`` (pairwise, fixed order) over the same tables.
 """
 from __future__ import annotations
 
@@ -16,6 +19,8 @@ from typing import Any, List, Tuple
 
 import numpy as np
 from scipy import sparse
+
+from .ff import FF, as_ff, fsum, is_ff
 
 #: Terms summed by one padded gather; a longer row is summed in chunks of this many, then the chunk sums.
 REDUCE_WIDTH = 32
@@ -64,7 +69,11 @@ class DeviceSparse:
         self.shape: Tuple[int, int] = (int(A.shape[0]), int(A.shape[1]))
         self.nnz = int(A.nnz)
         self.cols = torch.as_tensor(A.indices.astype(np.int64), device=device)
-        self.vals = torch.as_tensor(np.asarray(A.data, dtype=np.float64), device="cpu").to(device=device, dtype=dtype)
+        self.ff = is_ff(dtype)
+        if self.ff:
+            self.vals = FF.from_float64(np.asarray(A.data, dtype=np.float64), device)
+        else:
+            self.vals = torch.as_tensor(np.asarray(A.data, dtype=np.float64), device="cpu").to(device=device, dtype=dtype)
         self.levels = [torch.as_tensor(idx, device=device) for idx in _reduction_levels(A.indptr, int(width))]
         self.depth = len(self.levels)
 
@@ -77,9 +86,23 @@ class DeviceSparse:
     def __call__(self, x: Any) -> Any:
         import torch
 
+        if self.ff:
+            return self._call_ff(x)
         lead = x.shape[:-1]
         z = x.index_select(-1, self.cols) * self.vals                    # (..., nnz), CSR order
         for idx in self.levels:
             z = torch.cat([z, z.new_zeros(lead + (1,))], dim=-1)
             z = z.index_select(-1, idx.reshape(-1)).reshape(lead + tuple(idx.shape)).sum(dim=-1)
+        return z
+
+    def _call_ff(self, x: Any) -> FF:
+        import torch
+
+        x = as_ff(x)
+        lead = tuple(x.shape[:-1])
+        z = x.index_select(-1, self.cols) * self.vals                    # (..., nnz), CSR order
+        for idx in self.levels:
+            pad = torch.zeros(lead + (1,), dtype=torch.float32, device=z.device)
+            z = FF(torch.cat([z.hi, pad], dim=-1), torch.cat([z.lo, pad], dim=-1))
+            z = fsum(z.index_select(-1, idx.reshape(-1)).reshape(lead + tuple(idx.shape)), dim=-1)
         return z
