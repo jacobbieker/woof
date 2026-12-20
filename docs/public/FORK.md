@@ -802,6 +802,21 @@ copy (`WOOF_HEX_MOVING_PREPARE_HOST_GATE=0` always prepares;
 free; the copy is priced at the last preparation's peak growth times
 `WOOF_HEX_MOVING_PREPARE_HOST_MARGIN`, default 1.25), and on Linux it gives the freed heap back at each move. A skipped
 preparation makes the move slower; the words are the same.
+Hex `woof hex moving` corridors: an opt-in acute seam finish
+(`"seam_finish": "acute"` in the case's `mesh.corridor` block). Frame and
+template are built with `--geometry 2 --field steps` (version 1's stepped
+rings, geometry 2's finishing relaxation). The stitch then closes the two
+angles facing every seam edge whose dvEdge/dcEdge is under 0.08, moving
+seam generators only. On the moving48 corridor (members 0, 180 and 540 km
+along the track) the members' minimum dvEdge/dcEdge rises from 0.040 to
+0.065, and from 0.040 to 0.080 at the seam. Edges under 0.1 fall from
+882-915 to 62-67. The atmosphere del4 stiffness (dt nu4 lambda_max) falls
+from 0.36 to 0.28. The default is unchanged: a corridor without the word
+is built as before (the same centres, byte for byte), and geometry 2
+without it is still refused. A stale geometry-1 frame or template is
+refused under the word. `woof hex moving check --family corridor
+[--seam-finish acute]` runs the jolt check on a reduced corridor (about
+13,600 cells) stitched the same way.
 The Metal facade's `get(out=)` reads the evaluated buffer in
 place from unified memory and copies once, into `out`: the history
 writers' per-field staging into page-locked blocks takes about half the
