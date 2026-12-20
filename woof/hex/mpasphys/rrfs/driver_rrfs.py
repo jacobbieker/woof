@@ -376,6 +376,8 @@ class DriverConfig(shared.DriverConfig):
             result["closure"] = dict(self.closure)
         if self.mynn_cadence_seconds is not None:
             result["mynn_cadence_seconds"] = str(self.mynn_cadence_seconds)
+        if self.spp is not None:
+            result["spp"] = dict(schemes=list(self.spp.schemes))
         if self.mode != "exact":
             result.update(physics_mode=self.mode, corrections=sorted(self.corrections),
                           correct_skip=sorted(self.correct_skip), correct_mode=self.correct_mode_record())
@@ -456,9 +458,7 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         raise ValueError(f"&{wrfsolar_eps.GROUP} (WRF-Solar EPS) is not available on the RRFS fork "
                          "route; it is an MPAS-A v8.4.2 suite-route option")
     from .. import spp_v842 as spp
-    if groups.get(spp.GROUP):
-        raise ValueError(f"&{spp.GROUP} (WRF's spp_pbl on MYNN) is not available on the RRFS fork route; "
-                         "it is an MPAS-A v8.4.2 suite-route option")
+    spp_options = spp.resolve_rrfs(groups, mode)
     from .. import solar_diagnostics_v842 as solar
     if solar.resolve(groups):
         raise ValueError(f"&{solar.GROUP} {solar.OPTION} is not available on the RRFS fork route; "
@@ -654,6 +654,9 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
                           MappingProxyType(chosen), mode=mode, corrections=corrections, correct_skip=skip,
                           gaps=gaps, service_backends=MappingProxyType(chosen_services),
                           mynn_version=mynn_version, _table_key=table_key)
+    if spp_options is not None:
+        config = _replace(config, spp=spp_options)
+        spp.check_rrfs(config)
     requested = os.environ.get(MYNN_CADENCE)
     if requested:
         try:
