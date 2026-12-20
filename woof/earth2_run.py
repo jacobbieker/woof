@@ -470,7 +470,8 @@ def _rebased(saved: dict, root: Path) -> dict:
 
 
 def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
-                    ic_source, members, forecast_start_hour, obs_source="nnja", analysis_options=None):
+                    ic_source, members, forecast_start_hour, obs_source="nnja", analysis_options=None,
+                    amv_direct=()):
     """Verify recorded bytes, then publish handoffs without a model runtime.
 
     The original receipt and payloads stay in the shared root. A different
@@ -495,6 +496,7 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
             or saved.get("model_table_sha256") != hashlib.sha256(TABLE.read_bytes()).hexdigest()
             or saved.get("initial_condition_source") != ic_source
             or saved.get("observation_source", "nnja") != obs_source
+            or saved.get("amv_direct", []) != list(amv_direct)
             or saved.get("analysis_options", {}) != (analysis_options or {})
             or utc(saved["cycle"]) != utc(cycle.isoformat())
             or not set(members).issubset(saved.get("members", []))):
@@ -581,12 +583,14 @@ def _amsua_ta_fitted(receipt, streams=None):
     return (((receipt.get("channels") or {}).get("amsua") or {}).get("antenna_temperature") or {}).get("fitted")
 
 
-def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str) -> dict:
+def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str, amv_direct=()) -> dict:
     """Build (or reuse) the WIS2 frames of an analysis under ``out``; the runner's ``wis2`` entry.
 
     The frames are :mod:`woof.obs.wis2_e2s`'s over the row's observation
     window; a directory already holding frames of this cycle and window is
     reused (a CPU-stage run builds them, the generating run reads them).
+    ``amv_direct`` (opt-in) adds the GOES / Himawari AMVs WIS2 lacks
+    (:mod:`woof.obs.e2s_amv_direct`).
     ``WOOF_WIS2_LIVE=<spool>`` (opt-in) builds them from a live-feed spool
     (:mod:`woof.obs.wis2_live`) instead of the archive, every time: a spool still
     collecting can give the generating run more objects than the CPU stage saw.
@@ -610,21 +614,23 @@ def wis2_observations(out: Path, cycle: datetime, observations: dict, mode: str)
         from woof.obs import wis2_live
         print(f"fetch: reading the live WIS2 spool {live} over {window} h around {init} into {directory}", flush=True)
         receipt = wis2_live.e2s(live, init.astype(object), directory, streams=wis2_e2s.HEALDA_STREAMS,
-                                window_hours=window)
+                                window_hours=window, amv_direct=tuple(amv_direct))
     elif (receipt is None or receipt.get("schema") != wis2_e2s.SCHEMA or receipt.get("init") != str(init)
             or str(receipt.get("store", "")).startswith("live:")
             or receipt.get("window_hours") != window or receipt.get("box") != list(wis2_e2s.GLOBE)
             or set(receipt.get("requested", receipt.get("streams", ()))) != set(streams)
             or _amsua_ta_fitted(receipt, streams) != _amsua_ta_fitted(None, streams)
+            or (receipt.get("amv_direct") or {}).get("sources", []) != list(amv_direct)
             or not all((directory / item["path"]).is_file() for item in receipt["streams"].values())):
         print(f"fetch: reading WIS2 observations over {window} h around {init} into {directory}", flush=True)
-        receipt = wis2_e2s.build(init.astype(object), directory, streams=streams, window_hours=window)
+        receipt = wis2_e2s.build(init.astype(object), directory, streams=streams, window_hours=window,
+                                 amv_direct=tuple(amv_direct))
     return {"mode": mode, "directory": str(directory),
             "frames": {stream: item["path"] for stream, item in receipt["streams"].items()},
             "channels": {stream: meta["channels"] for stream, meta in receipt.get("channels", {}).items()},
             "receipt": {key: receipt.get(key) for key in ("schema", "store", "snapshot", "init", "window_hours",
                                                           "streams", "channels", "quality_mark", "errors", "licence",
-                                                          "qc", "live")
+                                                          "amv_direct", "qc", "live")
                          if key in receipt or key != "live"}}
 
 
@@ -736,7 +742,7 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
               forecast_start_hour: int = 0, cadence=None, prepare_only: bool = False,
               reuse_fetch=None, obs_source: str = "nnja", da_background: str | None = None,
               da_background_init: str | None = None, da_background_leads=None,
-              da_obs_half_width: float | None = None) -> dict:
+              da_obs_half_width: float | None = None, amv_direct=()) -> dict:
     """Generate forcing, or run its whole CPU stage before a card is admitted.
 
     prepare_only touches no GPU and replaces no forecast file. It fetches and
@@ -764,6 +770,9 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
         raise ValueError(f"{model_id} assimilates no observations; --earth2-obs applies to analysis rows only")
     if obs_source not in OBS_SOURCES:
         raise ValueError(f"unknown observation source {obs_source!r}; known: {', '.join(OBS_SOURCES)}")
+    amv_direct = tuple(sorted(set(amv_direct or ())))  # one order, so a reordered request reuses
+    if amv_direct and obs_source == "nnja":
+        raise ValueError("--earth2-amv adds AMVs to the WIS2 streams: give --earth2-obs wis2, nnja+wis2 or wis2-only")
     if cadence is not None and int(cadence) != step:
         raise ValueError(f"this model produces every {step} h; cadence={cadence} would misstate its output")
     members = members_from_flag(member)
@@ -792,7 +801,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
             reused = reuse_completed(root=root, out=out, model_id=model_id, row=row,
                                      cycle=cycle, hours=hours, crop=crop, ic_source=ic_source,
                                      members=members, forecast_start_hour=forecast_start_hour,
-                                     obs_source=obs_source, analysis_options=_set_options(da_options))
+                                     obs_source=obs_source, analysis_options=_set_options(da_options),
+                                     amv_direct=amv_direct)
             if reused is not None:
                 return reused
     if not prepare_only and no_local_gpu():
@@ -849,7 +859,9 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                                             assimilation_steps=observations["assimilation_steps"])
         if obs_source != "nnja":
             request["observations"] = dict(observations,
-                                           wis2=wis2_observations(out, cycle, observations, obs_source))
+                                           wis2=wis2_observations(out, cycle, observations, obs_source,
+                                                                  **({"amv_direct": amv_direct} if amv_direct
+                                                                     else {})))
     if row.get("members"):
         policy = row["members"]
         request["member_policy"] = policy
@@ -901,6 +913,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                "wall_seconds": round(time.perf_counter() - started, 3)}
     if obs_source != "nnja":
         receipt["observation_source"] = obs_source
+    if amv_direct:
+        receipt["amv_direct"] = list(amv_direct)
     if _set_options(da_options):
         receipt["analysis_options"] = _set_options(da_options)
     from woof.earth2_licensing import attribution
@@ -969,7 +983,9 @@ def fetch(args) -> int:
                        da_background=getattr(args, "da_background", None),
                        da_background_init=getattr(args, "da_background_init", None),
                        da_background_leads=_leads(getattr(args, "da_background_leads", None)),
-                       da_obs_half_width=getattr(args, "da_obs_half_width", None))
+                       da_obs_half_width=getattr(args, "da_obs_half_width", None),
+                       **({"amv_direct": tuple(s.strip() for s in args.earth2_amv.split(",") if s.strip())}
+                          if getattr(args, "earth2_amv", None) else {}))
     if prepare_only:
         why = ("--prepare-only" if getattr(args, "prepare_only", False) else
                "CUDA devices are hidden" if hidden else f"{NO_LOCAL_GPU_ENV} is set")

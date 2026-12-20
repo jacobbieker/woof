@@ -26,7 +26,7 @@ WRF and MPAS are developed at NCAR; WOOF is not affiliated with or endorsed
 by NCAR or UCAR.
 
 Each engine keeps its own version number. WOOF-ArWen is also released on its
-own as the `gpuwm` package, and WOOF-HEX-A as `gpuwm-hex`; WOOF 1.2.7
+own as the `gpuwm` package, and WOOF-HEX-A as `gpuwm-hex`; WOOF 1.2.9
 carries gpuwm 3.0.14 and gpuwm-hex 0.7.6. In one environment install either
 `recast-woof`, or the pair `gpuwm` and `gpuwm-hex`, never `recast-woof`
 beside either of them: they install the same top-level packages and the same
@@ -396,7 +396,7 @@ beside the new `WOOF_*` spelling.
 ## This fork
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.7 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.9 and adds
 work on top of it: a Metal backend for Apple silicon, a CPU backend, a wider
 hex (MPAS) model, more data assimilation, chemistry and coupling, and a set
 of WRF-parity checks. It does not change upstream's defaults: each new option

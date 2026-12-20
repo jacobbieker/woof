@@ -9807,6 +9807,11 @@ def register_cli(subparsers) -> None:
              "(bkr/obs/wis2.icechunk, woof.obs.wis2's QC: conventional, GPS-RO, AMVs, AMSU-A, and for "
              "HealDA v2 IASI and CrIS) from WIS2, the rest from NNJA; nnja+wis2: NNJA plus each WIS2 report "
              "it lacks; wis2-only: WIS2 alone")
+    parser.add_argument("--earth2-amv", default=None, metavar="SOURCES",
+        help="Earth-2 analysis rows with a WIS2 --earth2-obs mode (opt-in): add the AMVs WIS2 lacks to satwnd "
+             "from NOAA's open archives, a comma list of goes (GOES-R ABI derived motion winds, from bkr/geo's "
+             "point stores; goes-nodd reads NOAA's files instead) and himawari "
+             "(AHI NESDIS winds); WIS2 keeps a satellite's product-hour it already holds")
     parser.add_argument("--da-background", default=None, metavar="NAME",
         help="earth2-aida: the forecast its background comes from. ifs-ens (default, AIDA's training "
              "background): the IFS ENS perturbed member 1 from the latest 00/06/12/18 UTC init whose leads land "
