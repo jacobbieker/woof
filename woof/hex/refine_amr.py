@@ -251,8 +251,12 @@ def run_refusal(*, physics_mode: str | None = None, local_timestep: bool = False
     if local_timestep:
         return (f"[{TABLE}] is refused with acoustic LTS (config_local_timestep): mesh epochs re-admit the "
                 "active full-step LTS classes, as moving segments do.  Drop config_local_timestep")
-    if int(mpi_hosts or 1) > 1:
-        return (f"[{TABLE}] is refused across {int(mpi_hosts)} MPI hosts: an epoch change re-cuts blocks on one "
+    try:
+        hosts = int(mpi_hosts or 1)
+    except (TypeError, ValueError):
+        return f"[{TABLE}] mpi_hosts must be a whole number of hosts, got {mpi_hosts!r}"
+    if hosts > 1:
+        return (f"[{TABLE}] is refused across {hosts} MPI hosts: an epoch change re-cuts blocks on one "
                 "host only in v1.  Run on one host")
     if adaptive_dt:
         return (f"[{TABLE}] is refused with adaptive_dt: the macro step and the LTS ladder are fixed at arm time "
@@ -285,6 +289,9 @@ def _resolve(raw: Mapping[str, Any], *, start: datetime | None, physics_mode: st
             raise AmrRefusal(f"[{TABLE}] needs {key}")
     if "patch" not in raw and "quiet" not in raw:
         raise AmrRefusal(f"[{TABLE}] needs patch (refinement) or quiet (coarsening below the base), or both")
+    if "patch" not in raw and "when" in raw:
+        raise AmrRefusal(f"[{TABLE}] when is the refine trigger and needs a patch; a quiet trigger goes in "
+                         f"[[{TABLE}.quiet.when]]")
     fields = nt.load_field_table() if fields is None else fields
     out: dict[str, Any] = dict(DEFAULTS)
     out.update(raw)
@@ -380,17 +387,21 @@ def _area_extent_km(area: Mapping[str, Any]) -> float | None:
 
     if area["kind"] == "circle":
         return 2.0 * area["radius_km"]
+    km = math.pi * nt.EARTH_RADIUS_M / 180.0 / 1000.0
     if area["kind"] == "box":
-        km = math.pi * nt.EARTH_RADIUS_M / 180.0 / 1000.0
-        mid = math.radians(0.5 * (area["north"] + area["south"]))
+        south, north = area["south"], area["north"]
         span_lon = (area["east"] - area["west"]) % 360.0 or 360.0
-        return min((area["north"] - area["south"]) * km, span_lon * km * math.cos(mid))
-    if area["kind"] == "polygon":
+    elif area["kind"] == "polygon":
         lats = [c[0] for c in area["corners"]]
-        lons = [c[1] for c in area["corners"]]
-        km = math.pi * nt.EARTH_RADIUS_M / 180.0 / 1000.0
-        mid = math.radians(0.5 * (max(lats) + min(lats)))
-        return min((max(lats) - min(lats)) * km, (max(lons) - min(lons)) * km * math.cos(mid))
+        south, north = min(lats), max(lats)
+        lons = sorted(c[1] % 360.0 for c in area["corners"])
+        gaps = [b - a for a, b in zip(lons, lons[1:])] + [lons[0] + 360.0 - lons[-1]]
+        span_lon = 360.0 - max(gaps)     # the shortest arc holding every corner (dateline-safe)
+    else:
+        return None
+    # the narrowest width is at the poleward edge (zero at a pole)
+    poleward = math.radians(min(90.0, max(abs(south), abs(north))))
+    return min((north - south) * km, span_lon * km * math.cos(poleward))
     return None
 
 
@@ -425,7 +436,8 @@ def _resolve_quiet(out: dict[str, Any], *, background_km: float | None,
             f"[{label}] dx_km {dx:g} is not coarser than the "
             f"{'base mesh (' + format(base, 'g') + ' km)' if base is not None else 'dx_min_km'}: a quiet patch "
             "coarsens below the base; a finer target is a refine patch")
-    if cumulus is not None and str(cumulus).strip().lower() in CUMULUS_OFF and dx_max > CONVECTION_PERMITTING_KM:
+    off = cumulus is False or (isinstance(cumulus, str) and cumulus.strip().lower() in CUMULUS_OFF)
+    if off and dx_max > CONVECTION_PERMITTING_KM:
         raise AmrRefusal(
             f"[{TABLE}] dx_max_km {dx_max:g} with the cumulus scheme off: past {CONVECTION_PERMITTING_KM:g} km the "
             "grid no longer permits convection, so quiet areas that later convect would have no convection "
@@ -444,14 +456,15 @@ def _resolve_quiet(out: dict[str, Any], *, background_km: float | None,
         quiet[key] = nt._positive(quiet, key, allow_zero=True, label=label)
     width = ramp_km(dx / 2.0 if base is None else base, dx, out["transition_cells"])
     least = 2.0 * width
+    quiet["area"] = nt._resolve_area(quiet.get("area"), label=label)
+    extent = _area_extent_km(quiet["area"])
     if not quiet["min_size_km"]:
-        quiet["min_size_km"] = 3.0 * width
+        # three ramp widths, or the whole area when it holds the two ramps but not three
+        quiet["min_size_km"] = 3.0 * width if extent is None else max(least, min(3.0 * width, extent))
     elif quiet["min_size_km"] < least:
         raise AmrRefusal(
             f"[{label}] min_size_km {quiet['min_size_km']:g} is under the {least:.0f} km a quiet patch needs to reach "
             f"{dx:g} km (a {width:.0f} km ramp each side at transition_cells {out['transition_cells']})")
-    quiet["area"] = nt._resolve_area(quiet.get("area"), label=label)
-    extent = _area_extent_km(quiet["area"])
     if extent is not None and extent < quiet["min_size_km"]:
         raise AmrRefusal(
             f"[{label}] the area is {extent:.0f} km across at its narrowest, under min_size_km "
@@ -476,6 +489,9 @@ def transition_width_km(table: Mapping[str, Any], *, background_km: float | None
     width is the sum of their spacings.
     """
 
+    if table.get("patch") is None:
+        raise AmrRefusal(f"[{TABLE}] has no patch, so it has no refine ramp; a quiet patch's ramp is "
+                         "table['quiet']['ramp_km']")
     dx = float(table["patch"]["dx_km"])
     return ramp_km(dx, dx if background_km is None else max(float(background_km), dx), int(table["transition_cells"]))
 

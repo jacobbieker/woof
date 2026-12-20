@@ -204,7 +204,7 @@ def test_quiet_refusals(over, kwargs, words):
 
 
 def test_quiet_area_and_cumulus_that_fit():
-    big = {"box": {"south": -60.0, "north": 30.0, "west": -180.0, "east": -80.0}}
+    big = {"box": {"south": -45.0, "north": 45.0, "west": -180.0, "east": -20.0}}
     raw = {"dx_min_km": 15.0, "max_cells": 400000, "dx_max_km": 60.0, "quiet": _quiet(area=big)}
     assert ra.resolve(raw, background_km=15.0, cumulus="ntiedtke")["quiet"]["area"]["kind"] == "box"
     # a convection-permitting base may thin inside the grey zone with no cumulus scheme
@@ -232,3 +232,28 @@ def test_input_nits_refuse_or_default():
         with pytest.raises(ra.AmrRefusal, match="background_km"):
             ra.resolve(_raw(), background_km=bad)
     assert ra.run_refusal(mpi_hosts=None) is None
+
+
+def test_c0b_review_edges():
+    raw = {"dx_min_km": 15.0, "max_cells": 400000, "dx_max_km": 60.0, "quiet": _quiet()}
+    table = ra.resolve(raw, background_km=15.0)
+    with pytest.raises(ra.AmrRefusal, match="no patch"):
+        ra.transition_width_km(table)
+    with pytest.raises(ra.AmrRefusal, match="quiet.when"):
+        ra.resolve({**raw, "when": WHEN})
+    for off in (False, "OFF", " none "):
+        with pytest.raises(ra.AmrRefusal, match="cumulus scheme off"):
+            ra.resolve(raw, background_km=15.0, cumulus=off)
+    assert "whole number" in ra.run_refusal(mpi_hosts="x")
+    # a box is as narrow as its poleward edge; a polygon across the dateline is measured the short way
+    tall = ra._area_extent_km({"kind": "box", "south": -80.0, "north": 80.0, "west": 0.0, "east": 10.0})
+    assert 150.0 < tall < 250.0
+    across = ra._area_extent_km({"kind": "polygon", "corners": [[-10.0, 170.0], [10.0, 170.0], [10.0, -170.0],
+                                                                [-10.0, -170.0]]})
+    assert 2000.0 < across < 2300.0
+    # an area holding two ramps but not three takes the whole area as its least quiet patch
+    width = ra.ramp_km(15.0, 60.0, 46)
+    radius = 1.25 * width
+    fit = ra.resolve({**raw, "quiet": _quiet(area={"circle": {"lat": 0, "lon": -140, "radius_km": radius}})},
+                     background_km=15.0)
+    assert fit["quiet"]["min_size_km"] == pytest.approx(2.5 * width)
