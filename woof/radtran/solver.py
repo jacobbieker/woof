@@ -87,7 +87,7 @@ def _check(nstr, flags, umu, phi):
 
 def _check_ptrue(flags, ptrue, shape, numu, nphi):
     """TMS reads ptrue (nprob, nlyr, numu, nphi) wherever it applies (delta-M, radiances, no two-stream)."""
-    if not (flags & TMS and flags & DELTAM and numu and not flags & TWOSTREAM):
+    if not (flags & TMS and flags & DELTAM and numu and nphi and not flags & TWOSTREAM):
         return
     if ptrue is None:
         raise ValueError("TMS needs ptrue, the true phase function (nprob, nlyr, numu, nphi)")
