@@ -743,7 +743,6 @@ def test_history_switch_round_trips(tmp_path):
     assert replay.root.run.history_interval_change_s == 10800.
 
 
-#: A shipped nested tree on this route.
 def test_obstacles_are_read_from_the_toml(tmp_path):
     """obstacle_opt has no WRF spelling: the round trip must not refuse an
     LES nest with buildings for the pair's silence."""
@@ -777,6 +776,7 @@ def test_obstacle_heat_is_read_from_the_toml(tmp_path):
     verify_round_trip(exp, paths["wps_namelist"], paths["namelist_input"])
 
 
+#: A shipped nested tree on this route.
 NESTED_HRRR = ROOT / "configs/les_nest_250m_grayzone.toml"
 
 #: Three WRF &dynamics settings a user asked for, alone and together.

@@ -1956,8 +1956,13 @@ FROZEN_MODULE_DIGESTS = {
         # unit rrtmgp_rte_default.cu writes the SW two-stream in 1 - ssa, so a cloud
         # that absorbs nothing keeps its light (tests/test_rrtmgp_sw_energy_closure_gpu.py).
         # Previously 6102cf8f.
+        # Re-pinned 2026-12-20 (compiled string only; the strict .cu is
+        # unchanged) for the upstream WOOF 1.2.10 merge: the default unit is
+        # upstream's 1 - ssa SW closure plus the fork's edits (as
+        # rrtmgp_rte_default in test_kernel_source_freeze_per_module); reading:
+        # the sync's pb CUDA and Metal gates.  Previously 3196dd72 (upstream).
         'df88dbe27a0e618e747df3948ee8c131d9471c14eb9ce35ff2f8246b0e8b36ea',
-        '3196dd725e99e7ea97a6051bf76dbc599c4962941943d52a7cb3674937630b7c'),
+        'cc6ed535016a1e6c7e56d16ce510347497aac7d2faf02c828ac884d2e8d1077a'),
     'rrtmgp_validation': (
         'c3a2554827e7c39db269d0fa1d5ad594d1623d6974be859a1ae3a044d438951f',
         '36f7a4dccc8c66be225e16fdd6088f0fafa7a357ac1aba9b4a99f98af297c370'),

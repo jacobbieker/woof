@@ -90,7 +90,7 @@ plot, measured by the process that published the pictures; a pinned baseline
 reading with box, card, date, and case exists in the tree
 [docs/public/PIPELINE-STAGES.md; tests/data/pre-sim-stage-baseline.json]. The
 `go` chain launches every source whose registry row declares a launch route:
-70 on the prepared route and `era5` on the experiment chain (section 5.8).
+77 on the prepared route and `era5` on the experiment chain (section 5.8).
 
 A 2.5.0 fix worth knowing because it was a composition defect: `woof sim`
 refused the run folder it had just created (the stage door allocated the stamped
