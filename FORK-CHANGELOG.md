@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: `woof earth2 --storm ... --nest ... --area` checks a fresh fetch's coverage too. The
+  forecast is fetched for the job `--area` (plus its half-degree halo) before the storm is
+  placed, so the storm-centred parent from `cyclone-setup` could reach past it, and prep
+  refused late (SourceCoverageRefusal, exit 78) after the fetch and track stages. The job
+  now refuses right after setup, before prep, naming the parent's forcing area and a
+  widened `--area` that covers it. Only cache reuse was checked before. No numeric change.
 - Earth-2 analysis ensembles (opt-in): `earth2-aida` and `earth2-healda-v2` take
   `--member 0,1,...` with `--da-obs-thin`, `--da-obs-perturb` (WRFDA OBSPROC
   sigma_o) and, for AIDA, `--da-background-members` (IFS ENS member k + 1).
