@@ -9,6 +9,7 @@ import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -1437,8 +1438,9 @@ def analysis_ensemble(model_id, row, cycle, members, *, thin=None, deny=(), pert
         if not noise:
             raise ValueError("--da-inflate scales the members about the control: give --da-obs-thin, "
                              "--da-obs-perturb or --da-background-members with it")
-        if not float(inflate) > 0.0 or float(inflate) == 1.0:
-            raise ValueError(f"--da-inflate {inflate}: give a positive factor other than 1 (1 changes nothing)")
+        if not (math.isfinite(float(inflate)) and float(inflate) > 0.0) or float(inflate) == 1.0:
+            raise ValueError(f"--da-inflate {inflate}: give a finite positive factor other than 1 "
+                             "(1 changes nothing)")
     if row.get("kind") != "assimilation" or not (noise or deny):
         if seed is not None and row.get("kind") == "assimilation":
             raise ValueError("--seed seeds an analysis ensemble's thinning and perturbation: give --da-obs-thin, "

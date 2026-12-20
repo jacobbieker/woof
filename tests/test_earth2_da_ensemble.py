@@ -683,7 +683,8 @@ def test_inflate_is_off_by_default_and_named_only_when_given():
 @pytest.mark.parametrize("words,match", [({"inflate": 2.0}, "give --da-obs-thin"),
                                          ({"thin": 0.5, "inflate": 0.0}, "positive factor other than 1"),
                                          ({"thin": 0.5, "inflate": -1.0}, "positive factor other than 1"),
-                                         ({"thin": 0.5, "inflate": 1.0}, "1 changes nothing")])
+                                         ({"thin": 0.5, "inflate": 1.0}, "1 changes nothing"),
+                                         ({"thin": 0.5, "inflate": float("inf")}, "finite positive factor")])
 def test_inflate_refusals(words, match):
     _, row = earth2_run.resolve_model("aida")
     with pytest.raises(ValueError, match=match):
@@ -741,3 +742,5 @@ def test_inflate_runs_the_control_unwritten_when_it_is_not_requested(runtime, tm
     assert [float(a.values.flat[0]) for a in runtime["written"]] == [1 + 3 * (2 - 1), 1 + 3 * (3 - 1)]
     assert [int(a["ensemble"].values[0]) for a in runtime["written"]] == [0, 1]
     assert [m["member"] for m in result["ensemble"]["members"]] == [2, 1]
+    assert result["ensemble"]["inflate"] == {"alpha": 3.0, "about": "member 0 (the control)",
+                                             "control_written": False}

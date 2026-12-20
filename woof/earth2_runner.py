@@ -1589,11 +1589,14 @@ def _ensemble_record(spec, members):
     """The runner's account of an analysis ensemble: how the members ran and what each read."""
     plan = {int(item["member"]): item for item in spec.get("member_plan") or ()}
     blank = {"seed": None, "spawn_key": None, "noise_ids": {}}
+    extra = {}
     if spec.get("inflate") is not None:  # the control ran first; the records keep the request's order
         order = [int(member) for member in spec.get("members") or ()]
         members = sorted(members, key=lambda record: order.index(int(record["member"]))
                          if int(record["member"]) in order else len(order))
-    return {"execution": "loop",
+        extra["inflate"] = {"alpha": float(spec["inflate"]), "about": "member 0 (the control)",
+                            "control_written": 0 in order}
+    return {"execution": "loop", **extra,
             "why": "the model is loaded once and called once per member: each member reads its own observation "
                    "frames (and, with --da-background-members, its own background), which the analysis "
                    "models take one analysis time at a time, with no member (batch) axis",
