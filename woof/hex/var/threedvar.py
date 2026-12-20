@@ -155,6 +155,16 @@ class ThreeDVarResult:
         return [lp.dx for lp in self.loops]
 
 
+def _b_parts(B):
+    """B and the covariances it wraps (TimeDuplicatedB's B, HybridB's components)."""
+    out = [B]
+    if hasattr(B, "B"):
+        out += _b_parts(B.B)
+    for c in getattr(B, "components", ()):
+        out += _b_parts(c[1] if isinstance(c, tuple) else c)
+    return out
+
+
 class HexThreeDVar:
     """Incremental 3D-Var on a hex (MPAS) mesh with a :class:`~woof.hex.var.bmatrix.HexB`.
 
@@ -176,6 +186,10 @@ class HexThreeDVar:
         self.variables = tuple(variables)
         if tuple(B.variables) != self.variables:
             raise ThreeDVarRefusal(f"B covers {B.variables}, the analysis variables are {self.variables}")
+        for b in _b_parts(B):
+            if getattr(b, "mode", mode) != mode:
+                raise ThreeDVarRefusal(f"the run's mode is {mode!r} but its {type(b).__name__} is mode={b.mode!r}: "
+                                       f"build the B with mode={mode!r}")
         n, nlev = geom.n_cells, geom.n_levels
         like = {v: np.zeros(n if vc.is_surface(v) else (n, nlev)) for v in self.variables}
         self.packer = Packer(like, self.variables)
@@ -210,13 +224,13 @@ class HexThreeDVar:
         # an iteration-0 ``inflate error`` would compound: pass the term ``run`` built instead.
         t, invvar, ydep = term or self._obs(state)
         jo, nobs = {}, {}
-        for s, a, b in zip(t.spaces, t.offsets[:-1], t.offsets[1:]):
+        for k, s, a, b in zip(t.names, t.spaces, t.offsets[:-1], t.offsets[1:]):
             if s.huber:
-                jo[s.name] = s.jo_nonlinear()
+                jo[k] = s.jo_nonlinear()
             else:
                 g = ydep[a:b] * invvar[a:b]
-                jo[s.name] = 0.5 * float(np.dot(ydep[a:b], g))
-            nobs[s.name] = int(t.mask[a:b].sum())
+                jo[k] = 0.5 * float(np.dot(ydep[a:b], g))
+            nobs[k] = int(t.mask[a:b].sum())
         jb = 0.0 if first else self._jb_nonlinear(state)
         return Evaluation(jo, nobs, jb, jb + sum(jo.values()))
 
