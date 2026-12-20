@@ -286,8 +286,10 @@ def run_job(spec, out, *, earth2_input=None, geog_root=None, ic_analysis=None):
                        "--history-interval", history_interval, "--nest-history-interval", history_interval, *search_args, *hardware_args, "--out", config], root, receipt)
         if not config.is_file() or not wps.is_file():
             raise ValueError(f"setup did not publish {config} and {wps}; inspect {root / 'setup.log'} for a fit proposal or admission refusal; no proposed shrink is accepted automatically")
+        # Before prep: a fresh nest fetch covers only the job --area, and the storm-centred parent
+        # cyclone-setup just wrote may reach past it; refuse here, naming the area it needs.
         from woof.earth2_fetch_cache import check_domain_coverage
-        check_domain_coverage(fetched, config)
+        check_domain_coverage(fetched, config, job_area=spec["area"])
         if spec["ensemble"]:
             # Configuration and all family selection stay in the ensemble door.
             # JSON inline objects are also valid TOML inline tables after using '='.

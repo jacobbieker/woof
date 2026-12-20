@@ -43,6 +43,13 @@ The input must match the model and cycle, contain every requested lead, and
 cover the authored domain and moving corridor. A bounded explicit input defines
 the area available to automatic storm search. An incompatible input refuses
 before inference; omitting it keeps the normal model acquisition path.
+A fresh nest fetch with `--area` covers that area plus a half-degree halo,
+and the storm is placed only after it, so the storm-centred 12 km (or 10 km)
+parent can reach past it. The job then refuses right after setup, before
+preparation, naming the parent's forcing area and a widened `--area` that
+covers it. To avoid the rerun, leave at least half the preset parent (about
+1,200 km east-west, 960 km north-south, plus a 2 degree forcing margin)
+between the storm and the `--area` edges; a parent grown along the track needs more.
 The runnable version is
 `examples/earth2/storm_nest.sh --short --fetch-receipt /path/to/earth2-run.json --out earth2-storm`.
 It completed in 297.7 seconds at 3,218 MiB peak device

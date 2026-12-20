@@ -111,11 +111,54 @@ def covers_area(available, wanted):
     return south <= s and n <= north and (width == 360 or offset + needed <= width + 1e-8)
 
 
-def check_domain_coverage(receipt, config):
-    """Check the authored parent and moving corridor before allocating prep work."""
+def _area_union(first, second):
+    """The smallest south,west,north,east box holding both, longitudes unwrapped (signed, -180..180)."""
+    spans = [(float(w) % 360, (float(e) - float(w)) % 360 if abs(float(e) - float(w)) < 360 else 360.)
+             for _, w, _, e in (first, second)]
+    best = None
+    for start, _ in spans:
+        reach = max((w - start) % 360 + width for w, width in spans)
+        if best is None or reach < best[1]:
+            best = (start, reach)
+    west, reach = best
+    south = min(float(first[0]), float(second[0]))
+    north = max(float(first[2]), float(second[2]))
+    if reach >= 360:
+        return [south, -180., north, 180.]
+    wrap = lambda lon: (lon + 180.) % 360 - 180.
+    east = wrap(west + reach)
+    return [south, wrap(west), north, 180. if east == -180. else east]
+
+
+def _area_text(area, outward=False):
+    """S,W,N,E at two decimals; OUTWARD rounds each edge away from the box."""
+    if not outward:
+        return ",".join(f"{float(v):.2f}" for v in area)
+    south, west, north, east = (float(v) for v in area)
+    down = lambda v: math.floor(round(v * 100, 6)) / 100  # round first: 125.71 * 100 is 12570.999...
+    up = lambda v: math.ceil(round(v * 100, 6)) / 100
+    return ",".join(f"{v:.2f}" for v in (down(south), down(west), up(north), up(east)))
+
+
+def check_domain_coverage(receipt, config, job_area=None):
+    """Check the authored parent and moving corridor before allocating prep work.
+
+    A reused fetch is checked against its receipt-verified coverage. A fresh
+    regional fetch is checked against the crop it recorded (``area``: the job
+    area plus its half-degree halo), because a nest job fetches before the
+    storm is placed and its storm-centred parent can reach past that crop.
+    A global fetch (``area`` None) or one that records no area is not checked.
+    ``job_area`` (the job's --area) only shapes the remedy in the refusal.
+    """
     import tomllib
-    coverage = receipt.get("cache_reuse", {}).get("coverage")
-    if coverage is None or coverage["available_area"] is None:
+    reused = receipt.get("cache_reuse", {}).get("coverage")
+    if reused is not None:
+        coverage = reused
+    elif receipt.get("area") is not None:
+        coverage = receipt.setdefault("domain_coverage", dict(available_area=receipt["area"]))
+    else:
+        return
+    if coverage["available_area"] is None:
         return
     planned = tomllib.loads(Path(config).read_text())
     area = planned.get("fetch", {}).get("area")
@@ -131,8 +174,17 @@ def check_domain_coverage(receipt, config):
     if isinstance(area, str):
         area = [float(v) for v in area.split(",")]
     if area is None or not covers_area(coverage["available_area"], area):
-        raise ValueError(f"earth2 input area {coverage['available_area']} does not cover "
-                         f"the authored storm domain/corridor {area}; supply a larger completed fetch")
+        message = (f"earth2 input area {coverage['available_area']} does not cover "
+                   f"the authored storm domain/corridor {area}")
+        if reused is not None or area is None:
+            raise ValueError(message + "; supply a larger completed fetch")
+        wider = area if job_area is None else _area_union(job_area, area)
+        raise ValueError(
+            message + f" (the storm-centred parent's forcing area {_area_text(area)} in {config}); "
+            "the forecast was fetched for the job --area before the storm was placed, so preparation "
+            f"would refuse. Rerun with --area {_area_text(wider, outward=True)} (the job area widened "
+            "to that parent; name the storm with --storm to keep this selection), or pass "
+            "--earth2-input with a completed fetch that covers it")
     coverage["checked_domain_area"] = area
 
 

@@ -247,3 +247,68 @@ def test_short_simulation_acquires_the_surrounding_model_boundaries(tmp_path, mo
     earth2_job._fetch(saved, tmp_path / "output", tmp_path / "completed")
     assert calls[0]["hours"] == earth2_run.resolve_model(spec["model"])[1]["step_hours"]
     assert json.loads(saved.read_text())["hours"] == 1
+
+
+# A fresh nest fetch covers the job --area (plus run_model's half-degree halo); the storm-centred
+# parent cyclone-setup writes afterwards can reach past it.  Field case: storm at 30.09N 141.55E.
+FRESH_AREA = [19.5, 127.5, 40.5, 152.5]
+PARENT_AREA = "18.80,125.71,40.83,157.39"
+
+
+def test_fresh_fetch_refuses_a_parent_its_crop_does_not_cover(tmp_path):
+    config = tmp_path / "cyclone.toml"
+    config.write_text(f'[fetch]\narea = "{PARENT_AREA}"\n')
+    fresh = dict(source="earth2-fcn3", area=FRESH_AREA)
+    with pytest.raises(ValueError) as caught:
+        cache.check_domain_coverage(fresh, config, job_area=[20, 128, 40, 152])
+    message = str(caught.value)
+    assert "does not cover the authored storm domain/corridor" in message
+    assert "18.80,125.71,40.83,157.39" in message and "Rerun with --area 18.80,125.71,40.83,157.39" in message
+    # A job area wider than the parent on one side keeps that side in the remedy.
+    with pytest.raises(ValueError, match="Rerun with --area 10.00,120.00,40.83,157.39"):
+        cache.check_domain_coverage(fresh, config, job_area=[10, 120, 40, 152])
+    # Inside the crop: checked and recorded on the fetch receipt.
+    config.write_text('[fetch]\narea = "21,130,39,150"\n')
+    cache.check_domain_coverage(fresh, config)
+    assert fresh["domain_coverage"] == dict(available_area=FRESH_AREA, checked_domain_area=[21, 130, 39, 150])
+    # A global fetch, or a receipt that records no area, is not checked.
+    config.write_text(f'[fetch]\narea = "{PARENT_AREA}"\n')
+    cache.check_domain_coverage(dict(source="earth2-fcn3", area=None), config)
+    cache.check_domain_coverage(dict(source="earth2-fcn3"), config)
+
+
+def test_area_union_unwraps_the_antimeridian():
+    assert cache._area_union([20, 128, 40, 152], [18.8, 125.71, 40.83, 157.39]) == pytest.approx(
+        [18.8, 125.71, 40.83, 157.39])
+    assert cache._area_union([10, 170, 20, -170], [5, 160, 15, 175]) == [5, 160, 20, -170]
+    assert cache._area_union([10, 170, 20, -170], [5, -175, 15, -160]) == [5, 170, 20, -160]
+    assert cache._area_union([0, -180, 10, 180], [5, 10, 15, 20]) == [0, -180, 15, 180]
+
+
+def test_nest_job_refuses_after_setup_and_never_reaches_prep(tmp_path, monkeypatch):
+    from woof import earth2_job
+    spec = build_spec(model="fcn3", cycle="2026-11-05T06", hours=12, area=[20, 128, 40, 152],
+                      storm="auto", nest="3km")
+    stages = []
+
+    def command(stage, argv, root, receipt):
+        stages.append(stage)
+        if stage == "fetch-model":
+            assert Path(argv[4]).name == "job-spec.json"  # a nest job fetches the job --area
+            (root / "source").mkdir(parents=True, exist_ok=True)
+            (root / "source" / "earth2-run.json").write_text(json.dumps(dict(
+                source="earth2-fcn3", area=FRESH_AREA, forecast=str(root / "source" / "f.nc"),
+                runner={}, wall_seconds=1)))
+        elif stage == "setup":
+            (root / "cyclone.toml").write_text(f'[fetch]\narea = "{PARENT_AREA}"\n')
+            (root / "cyclone.namelist.wps").write_text("")
+        elif stage not in ("track",):
+            pytest.fail(f"{stage} ran on a domain the fetch does not cover")
+
+    monkeypatch.setattr(earth2_job, "_command", command)
+    monkeypatch.setattr(earth2_job, "_preflight", lambda spec: None)
+    with pytest.raises(RuntimeError, match="Rerun with --area 18.80,125.71,40.83,157.39"):
+        earth2_job.run_job(spec, tmp_path / "job")
+    assert stages == ["fetch-model", "track", "setup"]
+    receipt = json.loads((tmp_path / "job" / "receipt.json").read_text())
+    assert receipt["status"] == "failed" and "does not cover" in receipt["error"]
