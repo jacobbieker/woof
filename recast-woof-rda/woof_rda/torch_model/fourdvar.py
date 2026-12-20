@@ -88,8 +88,13 @@ class TorchWindow:
     grad_keys = B_KEYS
 
     def __init__(self, model: Any, tables: GridTables, xb: Mapping[str, Any], static: Mapping[str, Any],
-                 history: Sequence[Mapping[str, Any]], t0_s: int, n_steps: int, slot_s: float):
+                 history: Sequence[Mapping[str, Any]], t0_s: int, n_steps: int, slot_s: float,
+                 precision: Any = None):
         self.model = model
+        # a precision not on the host (float32 on MPS): the increment, the operator fields, their cotangents and the
+        # gradient stay device tensors in its dtype; otherwise NumPy float64 in and out, as before
+        self.precision = precision if (precision is not None and not precision.on_host) else None
+        self.op_dtype = self.precision.torch_dtype() if self.precision is not None else None
         self.tables = tables
         self.schema = model.schema
         self.xb = dict(xb)
@@ -99,7 +104,8 @@ class TorchWindow:
         self.n_steps = int(n_steps)
         self.dt_s = int(model.schema.time_step_s)
         self.slot_s = float(slot_s)
-        self.inc = IncrementMap(tables, self.schema, self.xb, self.static)
+        self.inc = (IncrementMap(tables, self.schema, self.xb, self.static) if self.precision is None
+                    else IncrementMap(tables, self.schema, self.xb, self.static, dtype=self.op_dtype))
         self.device = self.xb[self.schema.key("T")].device
         self._leaf = None
         self._slots = None
@@ -137,6 +143,8 @@ class TorchWindow:
         import torch
 
         dt = self.xb[self.schema.key("T")].dtype
+        if self.precision is not None:
+            return {k: dx_np[k].detach().to(device=self.device, dtype=dt).clone().requires_grad_(grad) for k in B_KEYS}
         return {k: torch.tensor(np.asarray(dx_np[k]), dtype=dt, device=self.device, requires_grad=grad) for k in B_KEYS}
 
     # -- the solver's adapter interface --------------------------------------------------------------------------
@@ -156,12 +164,19 @@ class TorchWindow:
         return slots
 
     def slot_to_phys(self, slot: Mapping[str, Mapping[str, Any]]):
+        if self.precision is not None:
+            return {part: {k: t.detach().to(self.op_dtype).contiguous() for k, t in f.items()}
+                    for part, f in slot.items() if f}
         return {part: to_operator_arrays(f) for part, f in slot.items() if f}
 
     def phys_cot_to_slot(self, cot: Mapping[str, Mapping[str, Any]], slot: Mapping[str, Mapping[str, Any]]):
         out = {}
         for part, c in cot.items():
             f = slot[part]
+            if self.precision is not None:
+                out[part] = {k: c[k].to(f[k].dtype).reshape(f[k].shape) for k in c
+                             if k in f and getattr(f[k], "requires_grad", False)}
+                continue
             out[part] = {k: from_operator_array(c[k], f[k]) for k in c if k in f and getattr(f[k], "requires_grad", False)}
         return out
 
@@ -179,8 +194,13 @@ class TorchWindow:
                     grads.append(g)
         if tensors:
             torch.autograd.backward(tensors, grads)
-        out = {k: (leaf.grad.detach().double().cpu().numpy() if leaf.grad is not None
-                   else np.zeros(tuple(leaf.shape))) for k, leaf in self._leaf.items()}
+        if self.precision is not None:
+            out = {k: (leaf.grad.detach().to(self.op_dtype) if leaf.grad is not None
+                       else torch.zeros(tuple(leaf.shape), device=self.device, dtype=self.op_dtype))
+                   for k, leaf in self._leaf.items()}
+        else:
+            out = {k: (leaf.grad.detach().double().cpu().numpy() if leaf.grad is not None
+                       else np.zeros(tuple(leaf.shape))) for k, leaf in self._leaf.items()}
         self._slots = None
         self.n_backward += 1
         self._sync()
@@ -217,6 +237,8 @@ def cost(window: TorchWindow, B: LatLonBalancedB, ops: Mapping[int, SlotOperator
     traj = window.states(dx)
     phys = window.slot_phys(traj, sorted(ops))
     jo = sum(ops[s].eval_cost_and_cotangent(phys[s])[0] for s in sorted(ops))
+    if window.precision is not None:                     # device tensors: one read of the scalar
+        return float(0.5 * (v * v).sum() + jo)
     return 0.5 * float(np.dot(v, v)) + float(jo)
 
 
@@ -234,6 +256,8 @@ def cost_and_gradient(window: TorchWindow, B: LatLonBalancedB, ops: Mapping[int,
             c = {part: {k: a * 0.0 for k, a in d.items()} for part, d in c.items()}
         cots[s] = window.phys_cot_to_slot(c, slots[s])
     g_dx = window.adjoint_slots(cots)
+    if window.precision is not None:                     # the gradient stays on the device
+        return float(0.5 * (v * v).sum() + jo), v + B.adjoint_from_prog_cot(g_dx)
     return 0.5 * float(np.dot(v, v)) + float(jo), np.asarray(v, dtype=np.float64) + B.adjoint_from_prog_cot(g_dx)
 
 

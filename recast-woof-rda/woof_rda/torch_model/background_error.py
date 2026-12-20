@@ -109,11 +109,17 @@ class LatLonBalancedB:
 
 class IncrementMap:
     """dx of the balanced B (torch, operator layout: levels ground up, cells flattened) -> an increment of every
-    controlled key in the model's layout, by ``schema.INCREMENTS``. Linear, with the background's coefficients."""
+    controlled key in the model's layout, by ``schema.INCREMENTS``. Linear, with the background's coefficients.
+
+    ``dtype`` is the arithmetic of the map's coefficients and of the increment it builds: float64 (the default, CUDA and
+    the CPU) or the device precision's (float32 on the Metal GPU, ``precision.Precision.torch_dtype``)."""
 
     def __init__(self, tables: GridTables, schema: StateSchema, xb: Mapping[str, Any],
-                 static: Optional[Mapping[str, Any]] = None):
+                 static: Optional[Mapping[str, Any]] = None, *, dtype: Any = None):
         import torch
+
+        fdt = torch.float64 if dtype is None else dtype
+        self.dtype = fdt
 
         self.tables = tables
         self.schema = schema
@@ -122,17 +128,17 @@ class IncrementMap:
         dev = xb[t_key].device
         order = torch.as_tensor(tables.order, device=dev)
         self.inverse = torch.as_tensor(np.argsort(tables.order), device=dev)   # operator level -> model level
-        T = xb[t_key][0].index_select(0, order).reshape(nz, nc).double()
-        q = (xb[q_key][0].index_select(0, order).reshape(nz, nc).double() if q_key
+        T = xb[t_key][0].index_select(0, order).reshape(nz, nc).to(fdt)
+        q = (xb[q_key][0].index_select(0, order).reshape(nz, nc).to(fdt) if q_key
              else torch.zeros_like(T))
         self.c_T = 1.0 + 0.608 * q                      # dTv = c_T dT + c_q dq
         self.c_q = 0.608 * T
         lnp = np.log(tables.p_pa)
-        self.dlnp = torch.as_tensor(lnp[:-1] - lnp[1:], device=dev, dtype=torch.float64)[:, None]   # ln(p_k-1 / p_k)
+        self.dlnp = torch.as_tensor(lnp[:-1] - lnp[1:], device=dev, dtype=fdt)[:, None]   # ln(p_k-1 / p_k)
         mslp_key = schema.key("mslp")
         if mslp_key:
             tv0 = T[0] * self.c_T[0]
-            self.c_ps = (R_D * tv0 / xb[mslp_key][0].reshape(nc).double())   # dPhi(lowest level) / d mslp
+            self.c_ps = (R_D * tv0 / xb[mslp_key][0].reshape(nc).to(fdt))   # dPhi(lowest level) / d mslp
         else:
             self.c_ps = None
         self.rules = {k: r for k, r in INCREMENTS.items() if k in schema.dynamic_keys}
@@ -141,19 +147,19 @@ class IncrementMap:
         # profile meets the orography); the lowest level where the ground is below it, and without those fields.
         self.k_lo = torch.zeros((1, nc), dtype=torch.int64, device=dev)
         self.k_hi = torch.zeros((1, nc), dtype=torch.int64, device=dev)
-        self.w_hi = torch.zeros((1, nc), dtype=torch.float64, device=dev)
+        self.w_hi = torch.zeros((1, nc), dtype=fdt, device=dev)
         z_key, t2_key = schema.key("z_sfc"), schema.key("t2m")
         zg_key = schema.key("z")
         if static is not None and z_key in (static or {}) and ((mslp_key and t2_key) or zg_key in schema.level_keys):
-            zs = torch.as_tensor(static[z_key], device=dev, dtype=torch.float64).reshape(nc) / GRAVITY
+            zs = torch.as_tensor(static[z_key], device=dev, dtype=fdt).reshape(nc) / GRAVITY
             if zg_key in schema.level_keys:
-                h = xb[zg_key][0].index_select(0, order).reshape(nz, nc).double() / GRAVITY
+                h = xb[zg_key][0].index_select(0, order).reshape(nz, nc).to(fdt) / GRAVITY
                 ps = surface_pressure(h, T, q, tables.p_pa, zs)
             else:
-                t2 = xb[t2_key][0].reshape(nc).double()
-                ps = (xb[mslp_key][0].reshape(nc).double()
+                t2 = xb[t2_key][0].reshape(nc).to(fdt)
+                ps = (xb[mslp_key][0].reshape(nc).to(fdt)
                       * torch.exp(-GRAVITY * zs / (R_D * (t2 + 0.5 * LAPSE_RATE * zs))))
-            p_lev = torch.as_tensor(tables.p_pa, device=dev, dtype=torch.float64)
+            p_lev = torch.as_tensor(tables.p_pa, device=dev, dtype=fdt)
             above = p_lev[:, None] <= ps[None]
             k = torch.where(above.any(0), above.to(torch.float32).argmax(0), nz - 1)
             under = k > 0
@@ -167,9 +173,9 @@ class IncrementMap:
     def hydrostatic(self, dx: Mapping[str, Any]):
         import torch
 
-        dtv = self.c_T * dx["T"].double() + self.c_q * dx["qv"].double()
+        dtv = self.c_T * dx["T"].to(self.dtype) + self.c_q * dx["qv"].to(self.dtype)
         layer = R_D * 0.5 * (dtv[:-1] + dtv[1:]) * self.dlnp                 # (nz-1, nc)
-        base = (self.c_ps * dx["p_sfc"].double())[None] if self.c_ps is not None else torch.zeros_like(dtv[:1])
+        base = (self.c_ps * dx["p_sfc"].to(self.dtype))[None] if self.c_ps is not None else torch.zeros_like(dtv[:1])
         return torch.cat([base, base + torch.cumsum(layer, dim=0)], dim=0)     # (nz, nc), ground up
 
     def __call__(self, dx: Mapping[str, Any]) -> Dict[str, Any]:
