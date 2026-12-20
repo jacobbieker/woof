@@ -182,3 +182,28 @@ def test_fetch_door_hands_the_analysis_to_the_noise_batch(monkeypatch, tmp_path)
     assert seen["obs_source"] == "nnja" and seen["ic_analysis"] == []
     with pytest.raises(ValueError, match="hourly analysis and cannot start"):
         earth2_run.fetch(SimpleNamespace(**dict(vars(args), earth2_ic_source=None)))
+
+
+def test_analysis_settings_reach_the_analyses_and_the_identity(tmp_path, monkeypatch):
+    kwargs, calls = _batch(tmp_path, monkeypatch, analyses=b"healda 07:40")
+    receipt = members.acquire_batch(**dict(kwargs, obs_source="wis2", amv_direct=("goes",),
+                                           da_options={"half_width": 1.0, "background": None}))
+    seen, = calls["analysis"]
+    assert seen["obs_source"] == "wis2" and seen["amv_direct"] == ("goes",)
+    assert seen["da_options"]["half_width"] == 1.0
+    assert receipt["identity"]["ic_analysis"]["da_options"] == {"half_width": 1.0}
+    with pytest.raises(ValueError, match="analysis settings .* apply only to a batch started"):
+        members.acquire_batch(**dict(kwargs, cycle=datetime(2026, 11, 5, 6), ic_source=None, obs_source="wis2"))
+
+
+def test_fetch_door_refuses_analysis_ensemble_words_on_a_noise_batch(monkeypatch, tmp_path):
+    monkeypatch.setattr(members, "fetch_member", lambda *a, **k: None)
+    args = SimpleNamespace(source="earth2-fcn3", model=None, cycle="2026-11-05T06", hours=6,
+                           out=str(tmp_path / "m"), member="n0333", earth2_members="n0333,n0334",
+                           earth2_ic_source=None, earth2_ic_analysis=None, area="20,120,30,140",
+                           point=None, radius_km=None, preset=None)
+    with pytest.raises(ValueError, match="noise-member batch starts every member from one analysis"):
+        earth2_run.fetch(SimpleNamespace(**dict(vars(args), da_obs_thin=0.8)))
+    with pytest.raises(ValueError, match="name it with --earth2-ic-source"):
+        earth2_run.fetch(SimpleNamespace(**dict(vars(args), earth2_obs="wis2")))
+    assert earth2_run.fetch(args) == 0

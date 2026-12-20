@@ -179,18 +179,21 @@ def _stage_member(job):
 
 def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
                   weights_package=None, workers=None, ic_source=None, ic_analysis=(),
-                  obs_source="nnja"):
+                  obs_source="nnja", da_options=None, amv_direct=()):
     """Acquire all members atomically under a cross-process batch lock.
 
     Later member fetches verify the same acquisition identity and reuse the
     completed batch. A partial batch never masquerades as a completed one.
     ``ic_source`` may name an Earth-2 analysis (earth2-aida, earth2-healda-v2): every member then starts
-    from that analysis at the cycle, which may carry minutes; ``ic_analysis`` adopts finished folders.
+    from that analysis at the cycle, which may carry minutes; ``ic_analysis`` adopts finished folders, and
+    ``obs_source``, ``da_options`` and ``amv_direct`` are the analysis settings. The analyses are checked (or
+    run, if their folders were removed) before a completed batch is reused, since their frames are identity.
     """
     import fcntl
     from woof.earth2_run import (model_table, earth2_python, producer_attributes,
                                  resolve_donor_policy, _donor, analysis_ic, analysis_ic_refusal,
-                                 analysis_initial_conditions, minute_cycle_refusal, resolve_ic_source)
+                                 analysis_initial_conditions, minute_cycle_refusal, resolve_ic_source,
+                                 _set_options)
 
     key, row, policy = policy_for(model)
     ids = tuple(validate_member(member) for member in members)
@@ -230,6 +233,9 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
             raise ValueError(refusal)
     elif ic_analysis:
         raise ValueError(f"--earth2-ic-analysis gives an analysis to start from; {ic_name} is not one")
+    elif obs_source != "nnja" or amv_direct or _set_options(da_options or {}):
+        raise ValueError(f"analysis settings (observation source, AMVs, --da-*) apply only to a batch started "
+                         f"from an Earth-2 analysis; {ic_name} is not one")
     elif cycle.minute or cycle.second or cycle.microsecond:
         raise ValueError(f"Earth-2 batch {key} at {cycle:%Y-%m-%dT%H:%M}: " + minute_cycle_refusal(ic_source))
     identity = {"model": key, "cycle": cycle.isoformat(), "hours": hours,
@@ -248,9 +254,12 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
             # Under the lock: one member fetch runs the analyses, the others adopt them (their folders reuse).
             ic_kwargs, ic_block = analysis_initial_conditions(
                 model_id=key, row=row, ic_source=ic_name, cycle=cycle, out=out,
-                ic_analysis=ic_analysis, obs_source=obs_source)
+                ic_analysis=ic_analysis, obs_source=obs_source, da_options=da_options,
+                amv_direct=tuple(sorted(set(amv_direct or ()))))
             identity["ic_kwargs"] = ic_kwargs
             identity["ic_analysis"] = {"source": ic_block["source"], "observation_source": obs_source,
+                                       "amv_direct": sorted(set(amv_direct or ())),
+                                       "da_options": _set_options(da_options or {}),
                                        "frames": {item["valid"]: item["sha256"] for item in ic_block["analyses"]}}
         receipt_path = out / RECEIPT
         if receipt_path.exists():
@@ -366,7 +375,8 @@ def acquire_batch(*, model, cycle, hours, area, out, members, batch_size=None,
         return receipt
 
 
-def fetch_member(args, *, model, cycle, area, ic_source=None, ic_analysis=(), obs_source="nnja"):
+def fetch_member(args, *, model, cycle, area, ic_source=None, ic_analysis=(), obs_source="nnja",
+                 da_options=None, amv_direct=()):
     key, _, policy = policy_for(model)
     member = validate_member(args.member)
     members = getattr(args, "earth2_members", None)
@@ -379,7 +389,7 @@ def fetch_member(args, *, model, cycle, area, ic_source=None, ic_analysis=(), ob
         out=root, members=ids, batch_size=getattr(args, "earth2_batch_size", None),
         weights_package=getattr(args, "earth2_weights_package", None),
         ic_source=ic_source or getattr(args, "earth2_ic_source", None), ic_analysis=ic_analysis,
-        obs_source=obs_source)
+        obs_source=obs_source, da_options=da_options, amv_direct=amv_direct)
     selected = next(row for row in receipt["members"] if row["id"] == member)
     publish_handoff(out, [frame["path"] for frame in selected.get("forecasts", [])]
                     or selected["forecast"], receipt["donor"]["path"],
@@ -506,14 +516,21 @@ def main(argv=None):
     parser.add_argument("--weights-package")
     parser.add_argument("--workers", type=int)
     parser.add_argument("--ic-source", default=None, help="starting analysis (default: the model row's own)")
+    parser.add_argument("--ic-analysis", action="append", default=[],
+                        help="a finished Earth-2 analysis folder to start from (repeatable)")
+    parser.add_argument("--obs", default="nnja", help="observation source of the starting analysis")
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
     from woof.fetch import parse_cycle
+    if args.ic_analysis and not args.ic_source:
+        from woof.earth2_run import ic_source_of_analysis
+        args.ic_source = ic_source_of_analysis(args.ic_analysis)
     clock = f"earth2-{policy_for(args.model)[0]}" if args.ic_source else "era5"
     receipt = acquire_batch(model=args.model, cycle=parse_cycle(args.cycle, clock, ic_source=args.ic_source),
         hours=args.hours, area=list(map(float, args.area.split(","))), out=args.out,
         members=args.members.split(","), batch_size=args.batch_size,
-        weights_package=args.weights_package, workers=args.workers, ic_source=args.ic_source)
+        weights_package=args.weights_package, workers=args.workers, ic_source=args.ic_source,
+        ic_analysis=args.ic_analysis, obs_source=args.obs)
     print(json.dumps({"receipt": str(Path(args.out) / RECEIPT),
                       "members": len(receipt["members"]),
                       "inference_seconds": receipt["inference_seconds"],
