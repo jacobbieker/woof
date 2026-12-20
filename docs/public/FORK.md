@@ -31,6 +31,8 @@ specifics here.
   - [Hex (MPAS) parity with WRF's options](#hex-mpas-parity-with-wrfs-options)
   - [256-level hex member init and TC potential intensity](#256-level-hex-member-init-and-tc-potential-intensity)
   - [Late nests from a streamed parent](#late-nests-from-a-streamed-parent)
+  - [Conditional nests (`[hex_nests]`): runs the look does not reach are refused](#conditional-nests-hex_nests-runs-the-look-does-not-reach-are-refused)
+  - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
@@ -1940,6 +1942,25 @@ The nest itself is still built resident: if the plan streams it, the run
 is refused by name (give it `tiles = { mode = "off" }` or `start_from =
 "analysis"`). Covered by CPU wiring tests; not yet run on a card.
 
+### Conditional nests (`[hex_nests]`): runs the look does not reach are refused
+
+`--nest-triggers` is now refused by name, before any card or member
+preparation, wherever the look was silently dropped: active full-step LTS
+on the ArWen-physics route, the partitioned same-host executor
+(`--samehost-devices`, `--hosts`, or a partition the door picks), and a
+moving (storm-following) run (`hexNestsMoving`: the case `physics_args`,
+`--forecast-arg` or a segment). Conditional nests run on whole globes,
+zoom globes and limited-area regions. No numerics change.
+
+### Moving the hex fine region on conditions
+
+`[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
+because a condition holds, in the `[hex_nests]` grammar (area, `when` blocks of field tests with `cover_km2` or
+`object_km2`, earliest/latest, cadence, sustain, cooldown, `max_firings`, `merge_km`), plus `min_dwell_s`,
+`priority` (`biggest` or `nearest`) and `release` (`stay` by default, or `return` to the authored centre). Refused
+by name in `--physics-mode exact`. R1 of the plan: the table and the decision only (CPU tests); the look in moving
+segments and the move itself follow (R2, R3).
+
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
 The default hex `convection_permitting` suite's Grell-Freitas cumulus is a known regional bias over warm-pool
@@ -2529,6 +2550,57 @@ friends). So far:
     curl carries no divergence on graded meshes, dry levels' fill values
     are ignored) and `tests/test_mpas_ocean_moving_run.py` (G-M3 run with
     both remaps).
+- MPAS-Ocean moving high-resolution region, carried by the controller
+  (plan M2, woof-original, opt-in; nothing default changes):
+  - `woof hex moving run` couples MPAS-Ocean when the case has an
+    `mpas_ocean` block. Preparation builds each member's own ocean init
+    (`global_init_v842 --moving-reference GRID`: exact-overlap depths of
+    the reference, `min_pbc_fraction` 0; the reference's tile depths are
+    cached beside the members), and each segment gets
+    `--ocean-mode mpas-ocean --mpas-ocean-init` for its member.
+  - At a move the moving route hands the coupled ocean the move's overlap
+    map. `woof.hex.coupled.ocean_moving` restricts it to the two members'
+    ocean cells and carries the state with `move_pools` and
+    `reconcile='ocean'` (user decision 2026-12-18). The clock, window
+    count, books and E3SM budget tables carry on. The atmosphere's window
+    sums are remapped conservatively (both members cover the whole sphere),
+    so a move inside a window loses no flux. The river runoff is not
+    carried: after a move it restarts from the new member's own state. The receipt lists every move with the cumulative global ssh
+    shift, and a warning is logged beyond 1 cm. The coupled sea ice is
+    refused on a moving run for now.
+  - The ocean-only driver (`woof.verify.mpas_ocean_moving.MovingOcean`)
+    can checkpoint and resume. A resumed run, before or after a move, ends
+    on the straight run's words.
+  - G-M4 (`tests/test_mpas_ocean_moving_m2.py`, slow): a warm-core eddy
+    (600 km, about 20 fine cells across) drifting west for 60 days, with a
+    60 km cap of 1600 km in a 240 km mesh moved after it. The run is
+    compared with a uniform 60 km reference and with the same first member
+    never moved (the control). The gates:
+    - the eddy centre stays within half a fine cell (30 km) of the
+      reference's;
+    - the surface APE stays within 10% of the reference's;
+    - the KE, averaged over an inertial period, stays no more than 10%
+      below the control's (one-sided; user decisions 2026-12-18 and
+      2026-12-20).
+    The run is 60 days on CUDA and 10 days elsewhere. The eddy first
+    leaves its member's centre after about 16 days, so the 10-day run
+    tests only the no-move path.
+  - The eddy gates G-M3 and G-M4 run with a Laplacian momentum viscosity
+    of 5000 m^2/s (`EDDY_GATE_HMIX`; user decision 2026-12-20). The
+    v8.4.2 defaults have no horizontal momentum dissipation. Undamped, the
+    hexagonal C-grid's spurious vorticity mode (the part of the edge
+    velocities that no cell vector holds) grows to about 28% of the eddy's
+    KE in 16 days. That mode belongs to one mesh, so no remap can carry it
+    to another: each move lost 15-20% of the KE, although every stage of
+    a move is lossless between identical members (new regression test).
+    Damped, the mode holds about 1% and a move keeps 99%. On pb CUDA (60
+    days, 3 moves), G-M4 then keeps at least 0.982 of the control's KE.
+    The centre stays within 11.4 km of the reference's and the APE within
+    0.6%. Damped, a G-M3 move keeps 0.918-0.977 of the whole KE with
+    psi/chi, against 0.848-0.943 with the cell remap.
+  - The moving-family cap meshes have edges with dvEdge/dcEdge down to
+    0.044, and the 60 km preset del4 is unstable on them. That is queued
+    as its own item, so the gates use del2.
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because

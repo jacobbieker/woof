@@ -1820,6 +1820,28 @@ def _observations_with_wis2(wis2, streams, sources, schemas, init, fetch_datafra
     return merge.combine(wis2["mode"], streams, archive, frames, request_time)
 
 
+def _load_earth2bufr() -> None:
+    """Load earth2bufr's Rust extension once, before any decoder thread starts.
+
+    earth2bufr 0.1.x loads ``earth2bufr._lib`` lazily from ``_get_lib()`` with
+    no lock. When Earth2Studio's NNJA sources decode several BUFR files at once
+    (``asyncio.to_thread``; an off-cycle AIDA analysis reads the 06 and 12 UTC
+    files together), a second thread can import while the first is still
+    loading: ``import earth2bufr._lib as m`` then reads the package's
+    ``_lib = None`` placeholder, and ``set_num_threads`` fails with
+    ``'NoneType' object has no attribute 'set_num_threads_rust'``. Loading it
+    here, on one thread, leaves every later call the loaded module. Runtimes
+    without earth2bufr are untouched."""
+
+    try:
+        import earth2bufr
+    except ImportError:
+        return
+    loader = getattr(earth2bufr, "_get_lib", None)
+    if loader is not None:
+        loader()
+
+
 def main(argv) -> int:
     import os
     # Growable segments keep the decoder allocation beside live tensors.
@@ -1853,6 +1875,7 @@ def main(argv) -> int:
     os.environ["EARTH2STUDIO_MODEL_CACHE"] = request["weight_cache"]
     os.environ["EARTH2STUDIO_CACHE"] = request["data_cache"]
     os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
+    _load_earth2bufr()
     if prepare_only:
         # The CPU stage, run before GPU admission with every device hidden:
         # loader inputs, CPU model construction into the constructed-model
