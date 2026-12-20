@@ -111,3 +111,26 @@ def test_healda_needs_no_cudf_or_cupy_on_macos(monkeypatch):
     assert {"healda", "earth2grid", "earth2bufr", "torch"} <= set(mac)
     assert not {"cudf", "cupy"} & set(mac)
     assert "reason" not in mac
+
+
+def test_cyclone_remedy_caps_cucim_like_the_managed_build(monkeypatch):
+    # Defect (07:40 nest run, pb 2026-12-20): the remedy named `earth2studio[cyclone]==1.0.0`, which
+    # resolves cuCIM 26.12; it dropped min_size, so every tracker call raised TypeError.
+    for recipe, cupy, cucim in (("cu13", "cupy-cuda13x", "cucim-cu13"), ("cu12", "cupy-cuda12x", "cucim-cu12")):
+        monkeypatch.setattr(earth2_env, "recipe_name", lambda r=recipe: r)
+        line = earth2_env.install_line(["cyclone"])
+        assert "[cyclone]" not in line, line
+        assert f"'{cucim}>=25.4.0,<26.12'" in line and cupy in line and "scikit-image" in line, line
+        assert line in earth2_env.remedy(["cyclone"])
+
+
+def test_remedy_keeps_git_extras_as_extras(monkeypatch):
+    monkeypatch.setattr(earth2_env, "recipe_name", lambda: "cu13")
+    line = earth2_env.install_line(["fcn3", "cyclone"])
+    assert "earth2studio[fcn3]==" in line and "git+" not in line and "<26.12" in line, line
+    assert earth2_env.install_line() == f"pip install earth2studio=={earth2_env.pinned_version()}"
+
+
+def test_remedy_survives_a_bad_recipe_override(monkeypatch):
+    monkeypatch.setenv(earth2_env.RECIPE_ENV, "cu99")
+    assert earth2_env.install_line(["cyclone"]).startswith("pip install 'earth2studio[cyclone]==")
