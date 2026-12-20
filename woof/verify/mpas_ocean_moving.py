@@ -139,6 +139,17 @@ def grid_cells(grid):
 # ---------------------------------------------------------------- the run
 
 
+#: the namelist records of the moving region's eddy gates (G-M3, G-M4; user decision 2026-12-20): a Laplacian
+#: momentum viscosity of 5000 m^2/s.  Inviscid (the v8.4.2 registry defaults: del2 and del4 off), the hexagonal
+#: C-grid's spurious vorticity mode -- the part of the edges no cell vector holds -- grows to some 28% of an
+#: eddy's kinetic energy within 16 days (37% at mid depth).  That mode belongs to one mesh: no remap can carry
+#: it to another, so an undamped eddy lost 15-20% of its energy per move although every stage of the move is
+#: lossless between identical members.  Damped, the mode holds about 1% and a move keeps 99%.  (del2, not
+#: the presets' del4: the moving family's cap meshes have edges with dvEdge/dcEdge down to 0.044, on which
+#: the 60 km preset del4 is unstable.)
+EDDY_GATE_HMIX = "&hmix_del2\n    config_use_mom_del2 = .true.\n    config_mom_del2 = 5000.0\n/\n"
+
+
 def namelist_config(text: str = "", *, start: str, dt: str = "00:30:00", btr_dt: str = "00:01:00") -> dict:
     """v8.4.2's Registry defaults, then ``text`` (namelist records), with the start and the steps."""
     import tempfile
