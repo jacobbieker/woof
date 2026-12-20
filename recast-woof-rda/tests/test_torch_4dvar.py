@@ -149,6 +149,8 @@ def test_true_backward_passes_and_cost_falls(tmp_path):
     s = r["solver"]
     assert s["J_final"] < s["J_init"]
     assert r["zero_in_zero_out"]["passed"]
+    # the CPU (and CUDA) receipt's precision line is the one it always was
+    assert r["precision"] == {"model": "float64", "operators": "float64", "control_and_B": "float64"}
     assert r["repeat"]["J_equal"] and r["repeat"]["gradient_equal"]
     fams = r["observations"]["assimilated"]
     assert {"global_raob", "global_aircraft", "global_sfc", "global_satwnd"} <= set(fams)
