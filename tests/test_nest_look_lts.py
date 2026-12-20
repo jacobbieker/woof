@@ -177,3 +177,66 @@ def test_mpas_admission_refuses_moving_and_several_cards_only(monkeypatch):
     assert lts_v842.admission_refusal(one, layout, config, object()) == nt.MOVING_REFUSAL
     message = lts_v842.admission_refusal(one, layout, config, None)
     assert message is None or "nest" not in message, message
+
+
+def _device_cupy():
+    try:
+        from woof import backend
+        if backend.active() not in ("cuda", "mlx"):
+            return None
+        return importlib.import_module("cupy")
+    except Exception:
+        return None
+
+
+TABLE_TOML = """[hex_nests]
+max_firings = 2
+sustain_looks = 1
+cadence_s = 900
+area = { box = { south = 31, north = 39, west = -103, east = -93 } }
+nest = { dx_km = 3, size_km = 400, hours = 6 }
+
+[[hex_nests.when]]
+all = [ { field = "storm_object", op = ">=", value = 45, object_km2 = 500 } ]
+
+[[hex_nests.when]]
+all = [ { field = "wmax", op = ">=", value = 12.0, cover_km2 = 200 } ]
+"""
+
+
+def test_the_arwen_class_executor_arms_and_looks_on_the_device(tmp_path):
+    """The ArWen route's arming (fullstep_lts_forecast_v841._arm_class_look) on the card: CUDA, or Metal."""
+    cp = _device_cupy()
+    if cp is None:
+        pytest.skip("needs the CUDA or Metal backend")
+    from woof.hex.drivers.fullstep_lts_forecast_v841 import _arm_class_look
+
+    la, lo, coc, ne, area = grid()
+    mesh = SimpleNamespace(latCell=np.radians(la), lonCell=np.radians(lo), areaCell=area, cellsOnCell=coc,
+                           nEdgesOnCell=ne, n_cells=int(la.size))
+    path = tmp_path / "table.toml"
+    path.write_text(TABLE_TOML)
+    parts = classes(la.size)
+    run = tmp_path / "run"
+    run.mkdir()
+    look = _arm_class_look(str(path), host={"prepared": SimpleNamespace(mesh=mesh), "scalar_names": ["qv"]},
+                           schedule={"steps": 60, "start_time": START, "forecast_hours": 12.0}, output_root=run, start_step=0, base_dt=DT,
+                           top=5, stacks=[{"backend": SimpleNamespace(computes_reflectivity=lambda: True)}] * 3,
+                           layouts=[SimpleNamespace(cell_l2g=l2g, n_owned_cells=owned) for l2g, owned in parts],
+                           class_meshes=[None] * 3, n_global_cells=int(la.size), cp=cp)
+    assert look.due(15) and not look.due(10)
+    refl, w = fields(la.size)
+    refls, drivers = {}, {}
+    for index, (l2g, owned) in enumerate(parts):
+        refls[index] = cp.asarray(refl[:, l2g])
+        drivers[index] = SimpleNamespace(atmosphere=SimpleNamespace(saved=SimpleNamespace(
+            vertical_velocity=cp.asarray(w[:, l2g]))))
+    look.look(15, refl=refls, drivers=drivers)
+    receipt = look.finish(run)
+    assert receipt["looks"] == 1 and receipt["local_time_stepping"]["classes"] == 3
+    import json
+    row = [json.loads(line) for line in (run / nt.LOOKS_NAME).read_text().splitlines()][-1]
+    assert [block["held"] for block in row["blocks"]] == [True, True], row
+    # The firing itself waits on the measured nest budget (woof.hex.nest_budget), as on the fixed step.
+    assert "card fit" in row["decision"], row["decision"]
+    assert (run / "nest-trigger-receipt.json").is_file()
