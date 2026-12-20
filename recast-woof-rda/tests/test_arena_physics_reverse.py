@@ -296,9 +296,9 @@ def test_on_the_card_an_engine_that_does_not_wait_plans_as_in_1_2_8():
 
 
 def _stage(nbytes, chunks=8):
-    chunks = max(chunks, -(-int(nbytes) // (1 << 30)))        # no piece past 1 GiB (the Metal facade caps one allocation)
     """A physics reverse stage: takes nbytes on the card in pieces, as the TEMPO stage's work arrays do, then gives
     them back."""
+    chunks = max(chunks, -(-int(nbytes) // (1 << 30)))        # no piece past 1 GiB (the Metal facade caps one allocation)
     held = [cp.empty((int(nbytes) // chunks,), dtype=cp.uint8) for _ in range(chunks)]
     for h in held:
         h.fill(1)
