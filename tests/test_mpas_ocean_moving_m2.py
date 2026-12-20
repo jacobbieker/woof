@@ -221,7 +221,8 @@ def test_a_move_between_identical_members_keeps_the_kinetic_energy(meshes):
     C-grid's grid-scale mode, which no other mesh can hold)."""
     from woof.verify import mpas_ocean_moving as om
     centre = (20.0, -40.0)
-    inits = _family(meshes, [centre, centre], eddy=centre, tag="ident")
+    # its own directory: the module's family directory keeps member files other tests built for other centres
+    inits = _family(meshes / "identical", [centre, centre], eddy=centre, tag="ident")
     cfg = om.namelist_config(start=START)
     kept = {}
     for remap in ("psichi", "cell"):
