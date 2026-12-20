@@ -27,6 +27,7 @@ from ..engines.global_4dvar.physics_calibration import (
     calibrated_multiscale_b_sigmas,
     upper_temperature_taper,
 )
+from .det_index import take_level, take_rows, use_det_index
 from .grid_obs import LAPSE_RATE, GridTables, surface_pressure
 from .schema import INCREMENTS, StateSchema
 
@@ -128,6 +129,8 @@ class IncrementMap:
         dev = xb[t_key].device
         order = torch.as_tensor(tables.order, device=dev)
         self.inverse = torch.as_tensor(np.argsort(tables.order), device=dev)   # operator level -> model level
+        self.order = order
+        self.det_index = use_det_index(dev)              # MPS: reads whose backward is a gather (det_index)
         T = xb[t_key][0].index_select(0, order).reshape(nz, nc).to(fdt)
         q = (xb[q_key][0].index_select(0, order).reshape(nz, nc).to(fdt) if q_key
              else torch.zeros_like(T))
@@ -178,6 +181,10 @@ class IncrementMap:
         base = (self.c_ps * dx["p_sfc"].to(self.dtype))[None] if self.c_ps is not None else torch.zeros_like(dtv[:1])
         return torch.cat([base, base + torch.cumsum(layer, dim=0)], dim=0)     # (nz, nc), ground up
 
+    def _levels(self, f):
+        """Operator levels (ground up) -> the model's level order."""
+        return take_rows(f, self.inverse, self.order) if self.det_index else f.index_select(0, self.inverse)
+
     def __call__(self, dx: Mapping[str, Any]) -> Dict[str, Any]:
         ny, nx, nz = self.tables.ny, self.tables.nx, self.tables.nz
         out: Dict[str, Any] = {}
@@ -185,17 +192,21 @@ class IncrementMap:
         for key, rule in self.rules.items():
             if rule.startswith("level:"):
                 f = dx[rule.split(":", 1)[1]]
-                out[key] = f.index_select(0, self.inverse).reshape(1, nz, ny, nx)
+                out[key] = self._levels(f).reshape(1, nz, ny, nx)
             elif rule.startswith("lowest:"):
                 f = dx[rule.split(":", 1)[1]]
                 w = self.w_hi.to(f.dtype)
-                out[key] = ((1.0 - w) * f.gather(0, self.k_lo) + w * f.gather(0, self.k_hi)).reshape(1, ny, nx)
+                if self.det_index:
+                    lo, hi = take_level(f, self.k_lo[0])[None], take_level(f, self.k_hi[0])[None]
+                else:
+                    lo, hi = f.gather(0, self.k_lo), f.gather(0, self.k_hi)
+                out[key] = ((1.0 - w) * lo + w * hi).reshape(1, ny, nx)
             elif rule == "mslp":
                 out[key] = dx["p_sfc"].reshape(1, ny, nx)
             elif rule == "hydrostatic":
                 if phi is None:
                     phi = self.hydrostatic(dx)
-                out[key] = phi.index_select(0, self.inverse).reshape(1, nz, ny, nx)
+                out[key] = self._levels(phi).reshape(1, nz, ny, nx)
             else:
                 raise ValueError(f"unknown increment rule {rule!r} for {key!r}")
         return out

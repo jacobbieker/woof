@@ -47,6 +47,16 @@ TAYLOR_STEPS = (1e-1, 3e-2, 1e-2, 3e-3, 1e-3)
 GRADIENT_CHECK_RTOL = 0.02
 
 
+def _host_vec(a: Any) -> np.ndarray:
+    """A device vector as host float64 (receipt and gate copies, outside the solve)."""
+    return a.detach().cpu().double().numpy()
+
+
+def _host_phys(by_step: Mapping[int, Mapping[str, Mapping[str, Any]]]) -> Dict[int, Dict[str, Dict[str, np.ndarray]]]:
+    return {s: {part: {k: t.detach().cpu().double().numpy() for k, t in f.items()} for part, f in d.items()}
+            for s, d in by_step.items()}
+
+
 def _sha16(a: np.ndarray) -> str:
     return hashlib.sha256(np.ascontiguousarray(a).tobytes()).hexdigest()[:16]
 
@@ -311,7 +321,7 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
                     verify_withheld: bool = True, huber_delta: float = 3.0,
                     upper_wind_gross_ms: float = UPPER_WIND_GROSS_MS, repeat_check: bool = True,
                     write_outputs: bool = True, b_options: Optional[Mapping[str, Any]] = None,
-                    deterministic: bool = True,
+                    deterministic: bool = True, precision: Any = None,
                     log=print) -> Dict[str, Any]:
     """One 4D-Var window: returns the receipt (also written to ``out_dir/receipt.json``).
 
@@ -337,9 +347,11 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
     slot_s = float(slot_minutes) * 60.0
     n_slots = int(round(n_steps * sch.time_step_s / slot_s)) + 1
     dev = getattr(model, "device", torch.device("cpu"))
-    from .precision import precision_for
+    from .precision import PRECISIONS, precision_for
 
-    prec = precision_for(dev)
+    # the device's arithmetic (float32 on MPS, float64 elsewhere), or a named / given ``Precision`` (tests, FU-S3b)
+    prec = precision_for(dev) if precision is None else (PRECISIONS[precision] if isinstance(precision, str)
+                                                         else precision)
     if dev.type == "cuda":
         torch.cuda.reset_peak_memory_stats(dev)
     card = CardPeak()
@@ -367,7 +379,8 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
         t = time.perf_counter()
         tables = GridTables(sch)
         window = TorchWindow(model, tables, xb, model.static if hasattr(model, "static") else static, hist, t0_s,
-                             n_steps, slot_s)
+                             n_steps, slot_s, precision=prec)
+        on_device = window.precision is not None        # float32 on MPS: B, operators, control and solver on the GPU
         traj_b = window.states(None)
         steps = list(range(n_slots))
         bg_phys_np = {}
@@ -395,6 +408,12 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
         T_mean = bg_phys_np[0]["upper"]["T"].mean(axis=1)
         qv_mean = bg_phys_np[0]["upper"]["qv"].mean(axis=1)
         B = LatLonBalancedB(tables, T_mean, qv_mean, **dict(b_options or {}))
+        if on_device:                                    # built once on the host, uploaded once
+            from .device_b import DeviceLatLonBalancedB
+            from .device_obs import DeviceSlotOperator
+
+            B = DeviceLatLonBalancedB(B, dev, prec.torch_dtype())
+            ops = {s: DeviceSlotOperator(op, tables, dev, prec.torch_dtype()) for s, op in ops.items()}
         stages["background_error_s"] = time.perf_counter() - t
 
         receipt: Dict[str, Any] = {
@@ -421,19 +440,23 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
 
         # zero in, zero out; first cost and gradient; repeat
         t = time.perf_counter()
-        v0 = np.zeros(B.total_size)
+        v0 = (torch.zeros(B.total_size, device=dev, dtype=prec.torch_dtype()) if on_device
+              else np.zeros(B.total_size))
         with torch.no_grad():
             x_zero = window.start_state(window._dx_tensors(B.forward(v0), False))
         zero_state = all(bool(torch.equal(x_zero[k], xb[k])) for k in sch.dynamic_keys)
         _, g_zero = cost_and_gradient(window, B, ops, v0, zero_cotangent=True)
         j0, g0 = cost_and_gradient(window, B, ops, v0)
         stages["first_gradient_s"] = time.perf_counter() - t
+        if on_device:                                    # the receipt's copies (the solve itself never reads them)
+            g_zero, g0 = _host_vec(g_zero), _host_vec(g0)
         receipt["zero_in_zero_out"] = {"start_equals_background_at_v0": zero_state,
                                        "gradient_max_abs_with_zero_cotangent": float(np.max(np.abs(g_zero))),
                                        "passed": bool(zero_state and float(np.max(np.abs(g_zero))) == 0.0)}
         receipt["first"] = {"J": j0, "gradient_norm": float(np.linalg.norm(g0)), "gradient_sha16": _sha16(g0)}
         if repeat_check:
             j0b, g0b = cost_and_gradient(window, B, ops, v0)
+            g0b = _host_vec(g0b) if on_device else g0b
             receipt["repeat"] = {"J_equal": j0b == j0, "gradient_equal": bool(np.array_equal(g0b, g0)),
                                  "gradient_max_rel_diff": float(np.max(np.abs(g0b - g0)) / max(np.max(np.abs(g0)), 1e-300)),
                                  "J_second": j0b, "gradient_sha16_second": _sha16(g0b)}
@@ -441,18 +464,28 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
 
         t = time.perf_counter()
         if gradient_check_directions >= 0:
-            receipt["gradient_check"] = gradient_check(lambda vv: cost(window, B, ops, vv), v0, j0, g0,
+            if on_device:                                # each perturbed control uploaded once per cost
+                J_check = lambda vv: cost(window, B, ops, torch.as_tensor(vv).to(device=dev, dtype=v0.dtype))
+            else:
+                J_check = lambda vv: cost(window, B, ops, vv)
+            receipt["gradient_check"] = gradient_check(J_check, _host_vec(v0) if on_device else v0, j0, g0,
                                                        n_random=gradient_check_directions, steps=taylor_steps,
                                                        rtol=prec.taylor_rtol, log=log)
         stages["gradient_check_s"] = time.perf_counter() - t
 
         t = time.perf_counter()
-        _, _, v_opt, sol = run_global_4dvar_lbfgs(
+        if on_device:
+            from .device_solver import run_device_4dvar_lbfgs
+
+            solver, solver_name = run_device_4dvar_lbfgs, "run_device_4dvar_lbfgs (run_global_4dvar_lbfgs on the device)"
+        else:
+            solver, solver_name = run_global_4dvar_lbfgs, "run_global_4dvar_lbfgs"
+        _, _, v_opt, sol = solver(
             window, B, ops, n_steps, max_iters=int(max_iters), lbfgs_m=SOLVER_DEFAULTS["lbfgs_m"],
             init_step_scale=SOLVER_DEFAULTS["init_step_scale"], max_step_rms=SOLVER_DEFAULTS["max_step_rms"],
             box_clip=SOLVER_DEFAULTS["box_clip"], tag="torch_4dvar")
         stages["minimisation_s"] = time.perf_counter() - t
-        receipt["solver"] = {"name": "run_global_4dvar_lbfgs", **SOLVER_DEFAULTS, "max_iters": int(max_iters),
+        receipt["solver"] = {"name": solver_name, **SOLVER_DEFAULTS, "max_iters": int(max_iters),
                              "loops": "one loop: every iteration runs the full model and its backward", **sol}
         receipt["solver"]["model_forward_calls"] = window.n_forward
         receipt["solver"]["model_backward_calls"] = window.n_backward
@@ -460,6 +493,8 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
         t = time.perf_counter()
         dx_opt = B.forward(v_opt)
         traj_a = window.states(dx_opt)
+        if on_device:
+            v_opt = _host_vec(v_opt)
         receipt["analysis_v"] = {"rms": float(np.sqrt(np.mean(v_opt ** 2))), "sha16": _sha16(v_opt)}
         if verify_withheld:
             wslots, wsum = load_slots(obs_dir, tables, t0_s, slot_s, n_slots, withheld=True)
@@ -468,6 +503,8 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
             wops = {s: op for s, op in wops.items() if op.parts()}
             pb = window.slot_phys(traj_b, sorted(wops))
             pa = window.slot_phys(traj_a, sorted(wops))
+            if on_device:                                # verification reads host arrays
+                pb, pa = _host_phys(pb), _host_phys(pa)
             rows_b, rows_a = [], []
             for s in sorted(wops):
                 rows_b += innovations(wops[s], pb[s], wslots[s])
