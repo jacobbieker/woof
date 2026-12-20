@@ -9885,6 +9885,24 @@ def register_cli(subparsers) -> None:
     parser.add_argument("--da-obs-half-width", type=float, default=None, metavar="HOURS",
         help="earth2-aida: narrow each update's observation window to +-HOURS around it (the model "
              "reads at most its training +-1.5 h); HealDA v2's frame windows are fixed at +-3 h")
+    parser.add_argument("--da-obs-thin", type=float, default=None, metavar="FRACTION",
+        help="Earth-2 analysis ensembles (earth2-aida, earth2-healda-v2, with --member 0,1,...): each member "
+             "past 0 keeps FRACTION of the reports of every stratum (observation type and platform, 10 degree "
+             "box), a different random subset per member; member 0 is the unperturbed control")
+    parser.add_argument("--da-obs-deny", default=None, metavar="TYPES",
+        help="Earth-2 analysis rows (earth2-aida, earth2-healda-v2): leave these observation types out of every "
+             "member, a comma list of streams or AIDA slots (adpsfc, satwnd, gpsro, 1bamua ...), PrepBUFR "
+             "classes (ADPUPA, AIRCFT ...), report types (120) or satellites; also for one analysis")
+    parser.add_argument("--da-obs-perturb", type=float, default=None, metavar="SCALE",
+        help="Earth-2 analysis ensembles: add Gaussian noise of SCALE x the observation error (WRFDA OBSPROC "
+             "obserr.txt, by platform, variable and pressure) to each conventional temperature, dew point, wind "
+             "and pressure report of every member past 0")
+    parser.add_argument("--da-background-members", action="store_true",
+        help="earth2-aida ensembles: member k takes IFS ENS perturbed member k + 1 as its background (member 0 "
+             "keeps AIDA's member 1); refused for HealDA v2, which has no background")
+    parser.add_argument("--seed", type=int, default=None, metavar="N",
+        help="Earth-2 analysis ensembles: the base seed of SeedSequence(N).spawn(members) (default: derived "
+             "from the row and the cycle; recorded in earth2-run.json)")
     parser.add_argument("--prepare-only", action="store_true",
         help="Earth-2 sources: run only the CPU stage (weights, CPU model construction, initial "
              "conditions, donor) with no GPU, so it can run outside a card lease; the same "

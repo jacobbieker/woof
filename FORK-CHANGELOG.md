@@ -7,6 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Earth-2 analysis ensembles (opt-in): `earth2-aida` and `earth2-healda-v2` take
+  `--member 0,1,...` with `--da-obs-thin`, `--da-obs-perturb` (WRFDA OBSPROC
+  sigma_o) and, for AIDA, `--da-background-members` (IFS ENS member k + 1).
+  `--da-obs-deny` drops observation types from every member and from one analysis.
+  `--seed` sets the SeedSequence base (default from the row and cycle). Member 0
+  is today's analysis bit for bit; the model is loaded once and looped. Members are
+  written as `-mNNNN-f0000.nc` with WRF and hex member handoffs; `prep_handoff`
+  takes a minute cycle; `tools/earth2_da_spread_skill.py` scores spread and skill.
+  The two analysis rows now declare members in the hex init table.
 - Carries upstream WOOF 1.2.9 (1.2.8 and 1.2.9 merged on 1.2.7; recast-woof-data 1.2.9;
   engines unchanged). Only WOOF-RDA changes upstream, taken as shipped: global aircraft
   dumps, the aircraft temperature screen and a 25 m/s upper-wind gross check in

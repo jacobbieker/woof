@@ -1,0 +1,216 @@
+"""Spread and skill of an Earth-2 analysis ensemble against NNJA PrepBUFR reports.
+
+Usage::
+
+    python tools/earth2_da_spread_skill.py DIR [--obs REPORTS.parquet] [--out SCORES.json]
+
+``DIR`` is a ``woof fetch --source earth2-aida|earth2-healda-v2 --member 0,1,... --da-obs-*`` folder: its
+``earth2-run.json`` names every member's lead-0 frame (``earth2-<row>-<T>-mNNNN-f0000.nc``). The reports are the
+ones the O-A gate of docs/public/EARTH2.md used: NNJA PrepBUFR (Earth2Studio ``NNJAObsConv``, long layout) within
++-1.5 h of the analysis time,
+
+* surface: land reports, types 181/187 (2 m temperature) and 281/287 (10 m wind);
+* sondes: types 120 (t, q) and 220 (u, v) at the pressure levels the frames carry, and at 500 hPa alone.
+
+Model values are bilinear in latitude and longitude at each report, with no height correction at the surface.
+For each set: the RMSE of the ensemble mean against the reports, the ensemble spread (the square root of the
+mean, over reports, of the members' variance, ddof 1), their ratio, and the spread scaled by sqrt((N+1)/N) for
+an N-member ensemble against a single verifying value. Spread does not include the observation error, so a
+well-spread analysis ensemble has RMSE^2 ~ spread^2 + sigma_o^2.
+
+The reports are fetched with Earth2Studio (run it with ``$WOOF_EARTH2_PYTHON``), or read from ``--obs``, a
+Parquet file of NNJAObsConv's long layout (``type``, ``variable``, ``observation``, ``lat``, ``lon``, ``pres``,
+``time``) made elsewhere. This script imports nothing from woof: numpy, pandas, xarray (and earth2studio when
+it fetches).
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+
+LEVELS = (50, 100, 150, 200, 250, 300, 400, 500, 600, 700, 850, 925, 1000)
+HALF_WIDTH = timedelta(minutes=90)
+
+
+def member_frames(folder) -> dict[int, str]:
+    """Each member's lead-0 frame, from the run receipt (else by name)."""
+    folder = Path(folder)
+    receipt = folder / "earth2-run.json"
+    if receipt.is_file():
+        saved = json.loads(receipt.read_text())
+        files = {int(item["member"]): item["path"] for item in saved["runner"]["files"]
+                 if int(item["lead_hours"]) == 0}
+        here = {member: path if Path(path).is_file() else str(folder / Path(path).name)
+                for member, path in files.items()}
+        return dict(sorted(here.items()))
+    found = {}
+    for path in sorted(folder.glob("*-m[0-9][0-9][0-9][0-9]-f0000.nc")):
+        found[int(path.name.rsplit("-m", 1)[1][:4])] = str(path)
+    return found
+
+
+def analysis_time(folder) -> datetime:
+    saved = json.loads((Path(folder) / "earth2-run.json").read_text())
+    moment = datetime.fromisoformat(str(saved["cycle"]).replace("Z", "+00:00"))
+    return moment if moment.tzinfo is None else moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def bilinear(values, lat_axis, lon_axis, lat, lon):
+    """``values`` (lat, lon) bilinear at the points; longitudes wrap, latitude may descend."""
+    values = np.asarray(values, dtype=np.float64)
+    lat_axis = np.asarray(lat_axis, dtype=np.float64)
+    lon_axis = np.asarray(lon_axis, dtype=np.float64)
+    lat = np.asarray(lat, dtype=np.float64)
+    lon = np.mod(np.asarray(lon, dtype=np.float64), 360.0)
+    step = lon_axis[1] - lon_axis[0]
+    position = (lon - lon_axis[0]) / step
+    i0 = np.floor(position).astype(int) % len(lon_axis)
+    i1 = (i0 + 1) % len(lon_axis)
+    wx = position - np.floor(position)
+    order = np.argsort(lat_axis)
+    ascending = lat_axis[order]
+    j = np.clip(np.searchsorted(ascending, lat) - 1, 0, len(ascending) - 2)
+    wy = (lat - ascending[j]) / (ascending[j + 1] - ascending[j])
+    j0, j1 = order[j], order[j + 1]
+    return ((1 - wy) * ((1 - wx) * values[j0, i0] + wx * values[j0, i1])
+            + wy * ((1 - wx) * values[j1, i0] + wx * values[j1, i1]))
+
+
+def report_sets(reports) -> dict:
+    """The O-A gate's report sets from NNJAObsConv long rows (see the module notes)."""
+    out = {}
+    finite = reports[np.isfinite(reports["observation"]) & np.isfinite(reports["lat"]) & np.isfinite(reports["lon"])]
+    sonde_mass, sonde_wind = finite[finite["type"] == 120], finite[finite["type"] == 220]
+    for variable, rows in (("t", sonde_mass), ("q", sonde_mass), ("u", sonde_wind), ("v", sonde_wind)):
+        rows = rows[rows["variable"] == variable]
+        hpa = (rows["pres"] / 100.0).round(1)
+        keep = hpa.isin(LEVELS)
+        out[f"sonde_{variable}"] = rows[keep].assign(level=hpa[keep].astype(int))
+    surface_mass = finite[finite["type"].isin([181, 187])]
+    surface_wind = finite[finite["type"].isin([281, 287])]
+    out["surface_t2m"] = surface_mass[surface_mass["variable"] == "t"]
+    out["surface_u10m"] = surface_wind[surface_wind["variable"] == "u"]
+    out["surface_v10m"] = surface_wind[surface_wind["variable"] == "v"]
+    return out
+
+
+def at_reports(frame, key, rows):
+    """One member's values at the reports of set ``key`` (NaN where the frame lacks the field)."""
+    lat, lon = rows["lat"].to_numpy(np.float64), rows["lon"].to_numpy(np.float64)
+    values = np.full(len(rows), np.nan)
+
+    def field(name):
+        if name not in frame:
+            return None
+        array = frame[name]
+        for dim in list(array.dims):
+            if dim not in ("lat", "lon"):
+                array = array.isel({dim: 0})
+        return array
+    if key.startswith("sonde_"):
+        variable = key.split("_")[1]
+        levels = rows["level"].to_numpy()
+        for level in LEVELS:
+            mask = levels == level
+            array = field(f"{variable}{level}") if mask.any() else None
+            if array is not None:
+                values[mask] = bilinear(array.values, array["lat"].values, array["lon"].values, lat[mask], lon[mask])
+        return values
+    array = field(key.split("_")[1])
+    if array is not None:
+        values[:] = bilinear(array.values, array["lat"].values, array["lon"].values, lat, lon)
+    return values
+
+
+def spread_skill(model, observed, scale=1.0) -> dict:
+    """Spread and ensemble-mean skill of ``model`` (members x reports) against ``observed``."""
+    model = np.asarray(model, dtype=np.float64) * scale
+    observed = np.asarray(observed, dtype=np.float64) * scale
+    usable = np.isfinite(observed) & np.all(np.isfinite(model), axis=0)
+    members = model.shape[0]
+    if not usable.any() or members < 2:
+        return {"n": int(usable.sum()), "members": int(members)}
+    model, observed = model[:, usable], observed[usable]
+    mean = model.mean(axis=0)
+    error = observed - mean
+    rmse = float(np.sqrt(np.mean(error ** 2)))
+    spread = float(np.sqrt(np.mean(model.var(axis=0, ddof=1))))
+    control = observed - model[0]
+    return {"n": int(usable.sum()), "members": int(members), "mean_bias": round(float(error.mean()), 4),
+            "rmse_mean": round(rmse, 4), "rmse_control": round(float(np.sqrt(np.mean(control ** 2))), 4),
+            "spread": round(spread, 4),
+            "spread_adjusted": round(spread * float(np.sqrt((members + 1) / members)), 4),
+            "spread_over_rmse": round(spread / rmse, 4) if rmse else None}
+
+
+def score(frames, sets) -> dict:
+    """Spread-skill per report set (and per sonde set at 500 hPa) for frames opened as xarray Datasets."""
+    result = {}
+    for key, rows in sets.items():
+        if not len(rows):
+            result[key] = {"n": 0}
+            continue
+        model = np.stack([at_reports(frame, key, rows) for frame in frames])
+        observed = rows["observation"].to_numpy(np.float64)
+        scale = 1000.0 if key == "sonde_q" else 1.0
+        result[key] = spread_skill(model, observed, scale)
+        if key.startswith("sonde_"):
+            mask = rows["level"].to_numpy() == 500
+            result[key + "_500"] = spread_skill(model[:, mask], observed[mask], scale)
+    return result
+
+
+def fetch_reports(moment: datetime):
+    """NNJA PrepBUFR (long) within +-1.5 h of ``moment``: the O-A gate's own fetch."""
+    from earth2studio.data import NNJAObsConv
+    source = NNJAObsConv(source="prepbufr", time_tolerance=(np.timedelta64(-90, "m"), np.timedelta64(90, "m")),
+                         verbose=False, exclude_message_types=("SATWND",))
+    return source(moment, ["t", "q", "u", "v"])
+
+
+def within(reports, moment: datetime):
+    import pandas as pd
+    if "time" not in reports.columns:
+        return reports
+    times = pd.to_datetime(reports["time"])
+    return reports[(times >= moment - HALF_WIDTH) & (times <= moment + HALF_WIDTH)]
+
+
+def main(argv=None) -> int:
+    import pandas as pd
+    import xarray as xr
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("folder", type=Path, help="the analysis-ensemble folder (earth2-run.json)")
+    parser.add_argument("--obs", type=Path, default=None, help="NNJAObsConv long rows as Parquet (default: fetch)")
+    parser.add_argument("--out", type=Path, default=None, help="write the scores here as JSON (default: print)")
+    args = parser.parse_args(argv)
+    frames_by_member = member_frames(args.folder)
+    if len(frames_by_member) < 2:
+        raise SystemExit(f"{args.folder}: {len(frames_by_member)} member frame(s); spread needs two or more")
+    moment = analysis_time(args.folder)
+    reports = pd.read_parquet(args.obs) if args.obs else fetch_reports(moment)
+    sets = report_sets(within(reports, moment))
+    frames = [xr.open_dataset(path) for path in frames_by_member.values()]
+    try:
+        scores = score(frames, sets)
+    finally:
+        for frame in frames:
+            frame.close()
+    document = {"folder": str(args.folder.resolve()), "analysis_time": moment.isoformat(),
+                "members": list(frames_by_member), "observations": "NNJA PrepBUFR (NNJAObsConv) within +-1.5 h"
+                + (f", read from {args.obs}" if args.obs else ""),
+                "units": {"t": "K", "q": "g/kg", "u": "m/s", "v": "m/s"}, "scores": scores}
+    text = json.dumps(document, indent=1)
+    if args.out:
+        args.out.write_text(text + "\n")
+    print(text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

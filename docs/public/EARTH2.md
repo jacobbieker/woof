@@ -744,3 +744,90 @@ module default only; the runner's check of the loaded model's
 `woof.earth2_run.analysis_ic_coverage()` prints this from the table. The
 named refusals are in `runtime.analysis_initial_conditions` in
 `woof/authorities/earth2-models.v1.json`.
+
+## Ensemble initial conditions from the analysis rows
+
+`earth2-aida` and `earth2-healda-v2` make an analysis ensemble when they
+are given a member list and at least one way to vary the members.
+Every option is off by default. A fetch with none of them is today's
+single analysis, bit for bit.
+
+```sh
+woof fetch --source earth2-aida --cycle 2026-11-05T07:40 --hours 0 \
+  --member 0,1,2,3,4,5,6,7,8,9 --da-obs-thin 0.8 --da-obs-perturb 1 \
+  --da-background-members --out aida-ens
+woof fetch --source earth2-healda-v2 --cycle 2026-11-05T00 --hours 0 \
+  --member 0,1,2,3,4,5,6,7,8,9 --da-obs-thin 0.8 --da-obs-perturb 1 --out healda-ens
+```
+
+Member 0 is the unperturbed control. It reads the fetched frames as they
+are, with the background and seed of a plain fetch. The options:
+
+- `--da-obs-thin FRACTION`: each member past 0 keeps FRACTION of the
+  reports of every stratum. A stratum is the stream, the platform columns
+  (class, type, satellite) and a 10 degree latitude-longitude box. A
+  stratum of n reports keeps floor(FRACTION n), plus one more with
+  probability frac(FRACTION n). A report is a PrepBUFR report (its
+  `report` id, else station and report time): a kept sounding keeps all
+  its levels. Each member keeps a different subset.
+- `--da-obs-perturb SCALE`: each member past 0 adds Gaussian noise of
+  standard deviation SCALE x sigma_o to each conventional temperature,
+  dew point, wind component and surface pressure report. sigma_o is the
+  WRFDA OBSPROC error (`var/obsproc/obserr.txt`, WRF v4.7.1, public
+  domain, as ported in `woof/obs/obserr_wrfda.py`) for the report's
+  platform (PrepBUFR class to SOUND, SYNOP, SHIPS, AIREP, SATOB and so
+  on), variable and pressure. It is interpolated in ln p for temperature
+  and linearly in p for wind and pressure. Humidity, radiances, GPS-RO
+  and a sounding's level pressure are left alone; the receipt lists them.
+- `--da-background-members` (AIDA only): member k starts from IFS ENS
+  perturbed member k + 1 (member 0 keeps AIDA's member 1). The mapping is
+  recorded. Up to 50 members. HealDA v2 has no background and refuses it.
+- `--da-obs-deny TYPES`: drop these from every member, and also from a
+  single analysis. TYPES is a comma list of streams or AIDA slots
+  (`adpsfc`, `satwnd`, `1bamua`), PrepBUFR classes (`ADPUPA`), report
+  types (`120`) or satellites; `stream:`, `class:`, `type:` and
+  `satellite:` prefixes name the column.
+- `--seed N`: the base seed. Member k draws from
+  `numpy.random.SeedSequence(N).spawn(...)[k]` (its stream per operation
+  and observation slot is `SeedSequence(N, spawn_key=(k, op, slot))`).
+  The default is derived from the row and the cycle (sha256), so the same
+  command makes the same ensemble. Draws are keyed by each report's
+  identity, not its row, so the order of the fetched rows does not
+  matter.
+
+A member list without one of thin, perturb or background members is
+refused, as is `--seed` without them. Forecast rows refuse every option.
+
+The model is loaded once and called once per member (a loop: the DA
+models take one set of observation frames per call and have no member
+axis). Each member writes `earth2-<row>-<T>-mNNNN-f0000.nc`, the naming
+the forecast rows' members use. `earth2-run.json` has an
+`analysis_ensemble` block: the options (the reuse key), the base seed
+and where it came from, the background mapping, the error table's
+source, the execution (`loop`) and why, and per member its seed, spawn
+key, noise ids (`base/k/0` thin, `base/k/1` perturb), and the reports
+denied, kept and perturbed per slot.
+
+A folder is reused only by the same ensemble request. A plain request may
+take one member from a folder handed to it (`--reuse-fetch`, or hex
+`--earth2-input`), never from its own `--out`.
+
+Handoffs:
+
+- WRF: each member has `member-NNNN/prep-arguments.json` and
+  `inputs-mNNNN.txt`, and `verify_handoff` checks member N at the minute.
+  The member-preparation handoff (`prep_handoff`) now takes a minute
+  cycle (`YYYY-MM-DDTHH:MM`).
+- Hex: the two analysis rows declare members (`m0000` control, `m0001`
+  onward perturbed). `woof hex regional --members
+  earth2-aida:m0000-m0009 --cycle 2026-11-05T07:40 --earth2-input
+  aida-ens` runs each member from the handed folder. The folder must be
+  the whole globe. Hex does not make the ensemble itself; run `woof
+  fetch` first.
+
+`tools/earth2_da_spread_skill.py DIR` scores an ensemble folder against
+NNJA PrepBUFR within 1.5 h of the analysis time. It uses the report sets
+of the O-A check above (land surface 2 m temperature and 10 m wind,
+sondes at 13 levels and at 500 hPa). For each set it gives the RMSE of
+the ensemble mean, the control's RMSE, the spread (ddof 1) and their
+ratio. Run it with `$WOOF_EARTH2_PYTHON`, or pass `--obs REPORTS.parquet`.
