@@ -2136,7 +2136,6 @@ def bind_mesh(
     pbl: str = "ysu",
     les_model: str | None = "off",
     allow_pbl_off_gray_zone: bool = False,
-    microphysics: str | None = "mp_wsm6",
     time_integration_order: int = mpas_defaults.DEFAULT_TIME_INTEGRATION_ORDER,
     acoustic_substeps: int = mpas_defaults.DEFAULT_ACOUSTIC_SUBSTEPS,
     radiation_seconds: float = mpas_defaults.DEFAULT_RADIATION_SECONDS,
@@ -2178,8 +2177,7 @@ def bind_mesh(
     (``nVertLevels``) is held to the row's and the bound modules take that
     count.  ``pbl``/``les_model``/``allow_pbl_off_gray_zone`` decide the PBL
     slot (:mod:`woof.hex.pbl_admission`) from this mesh's finest spacing.
-    ``microphysics`` is the run's ``config_microp_scheme`` (the frozen WSM6
-    lane by default); with ``pbl`` it sets the deepest column the bind admits
+    ``microphysics`` is also the run's ``config_microp_scheme`` for the column; with ``pbl`` it sets the deepest column the bind admits
     (:func:`woof.hex.vertical_spec.hex_column_level_ceiling`).  ``None`` means
     the caller cannot name it yet, and the forecast driver checks the
     resolved scheme before it seals the physics seam.
