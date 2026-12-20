@@ -187,7 +187,13 @@ def _cycle(request: Mapping[str, Any], source: str) -> datetime | None:
         return raw.replace(tzinfo=None)
     from woof import fetch
 
-    return fetch.parse_cycle(str(raw)[:13], source)
+    text = str(raw)
+    if len(text) >= 16 and text[13] == ":" and text[14:16] != "00":
+        # A minute cycle (an Earth-2 analysis, or an Earth-2 forecast from
+        # one; the fetch parser admitted it): priced at its own minute, where
+        # [:13] read it as the hour before.
+        return datetime.strptime(text[:16], "%Y-%m-%dT%H:%M")
+    return fetch.parse_cycle(text[:13], source)
 
 
 def _int(request: Mapping[str, Any], key: str, default: int | None) -> int | None:

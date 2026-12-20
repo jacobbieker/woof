@@ -1216,6 +1216,24 @@ def _earth2_forecast_source(source: str) -> bool:
     return bool(key) and model_table()["models"].get(key, {}).get("kind") not in (None, "assimilation")
 
 
+def _check_earth2_ic_source_hint(source: str, ic_source: str) -> None:
+    """``[fetch] earth2_ic_source``: an Earth-2 forecast row's initial-condition source, by name.
+
+    A key that the source would ignore is refused, not carried: on any other
+    source it named nothing the fetch reads, and an unknown name would reach
+    the model run only after the domain and download were written."""
+
+    from woof.earth2_run import model_table, resolve_ic_source
+
+    if not _earth2_forecast_source(source):
+        raise ValueError(f"earth2_ic_source applies to an Earth-2 forecast source (earth2-fcn3, ...), "
+                         f"not {source}; remove it")
+    known = model_table()["runtime"]["initial_condition_sources"]
+    if resolve_ic_source(ic_source) not in known:
+        raise ValueError(f"earth2_ic_source = {ic_source!r} is not an initial-condition source; "
+                         f"one of {', '.join(sorted(known))}")
+
+
 def cycle_text(cycle: datetime) -> str:
     """``YYYY-MM-DDTHH`` at a whole hour (as always), ``YYYY-MM-DDTHH:MM`` off it."""
 
@@ -2713,7 +2731,9 @@ def readiness_for_fetch(args, *, no_probe: bool | None = None,
         late_after_minutes=getattr(args, "late_after_minutes", None),
         nest_start_leads=nest_start_leads,
         no_probe=bool(getattr(args, "no_probe", False)
-                      if no_probe is None else no_probe))
+                      if no_probe is None else no_probe),
+        **({"ic_source": args.earth2_ic_source}
+           if getattr(args, "earth2_ic_source", None) else {}))
 
 
 def _readiness_main(args, source: str) -> int:
@@ -9594,7 +9614,11 @@ def validate_fetch_hints(table: dict, *, source: str) -> None:
             if key in table and not table[key].strip():
                 raise ValueError(f"{key} must be a nonempty string")
         raw_cycle = table.get("cycle")
-        cycle = parse_cycle(raw_cycle, name) if raw_cycle not in (None, "latest") else None
+        ic_source = table.get("earth2_ic_source")
+        if ic_source is not None:
+            _check_earth2_ic_source_hint(name, ic_source)
+        cycle = (parse_cycle(raw_cycle, name, ic_source=ic_source)
+                 if raw_cycle not in (None, "latest") else None)
         if "retrieve" in table and not source_adapters.get_source_adapter(name).fetch_requires_retrieve:
             raise ValueError(_retrieve_inapplicable_refusal(name))
         era5_keys = {"era5_provider", "era5_product"} & table.keys()

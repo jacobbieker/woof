@@ -2867,7 +2867,8 @@ def _warn_future_cycle(cycle: datetime, *, source: str, start_hour: int = 0,
 
 
 def _resolve_cycle(raw: str, *, source: str, hours: int,
-                   start_hour: int = 0, **selection) -> datetime:
+                   start_hour: int = 0, ic_source: str | None = None,
+                   **selection) -> datetime:
     """Parse ``--cycle``, resolving ``latest`` the way ``fetch`` does.
 
     v1.0.0 refused ``--cycle latest`` here with a message that said
@@ -2879,10 +2880,14 @@ def _resolve_cycle(raw: str, *, source: str, hours: int,
     ``start_hour`` is the forecast lead the run will START at, so
     ``latest`` resolves to a cycle complete through the END of the
     window (lead + length) rather than through its length alone.
+
+    ``ic_source`` is an Earth-2 forecast row's initial-condition source
+    (``--earth2-ic-source``): an Earth-2 analysis (earth2-healda-v2,
+    earth2-aida) lets the cycle carry a minute (:func:`woof.fetch.parse_cycle`).
     """
 
     if raw.strip().lower() != "latest":
-        cycle = parse_cycle(raw, source)
+        cycle = parse_cycle(raw, source, ic_source=ic_source)
         _warn_future_cycle(cycle, source=source, start_hour=start_hour)
         return cycle
     # NO PER-SOURCE BRANCH HERE.  This door used to refuse era5 by name
@@ -8218,7 +8223,8 @@ def _domain_main(args, *, sizing_budget: SizingBudget | None = None,
         # asks it; `latest` takes the finest spacing any cycle hour
         # publishes over the window, which is the one its walk admits.
         named_cycle = (None if str(args.cycle).strip().lower() == "latest"
-                       else parse_cycle(args.cycle, args.source))
+                       else parse_cycle(args.cycle, args.source,
+                                        ic_source=getattr(args, "earth2_ic_source", None)))
         usual = _fetch_cadence_h(args.source, start_hour)
         by_lead = _fetch_cadence_h(args.source, start_hour, args.hours,
                                    cycle=named_cycle)
@@ -8255,7 +8261,9 @@ def _domain_main(args, *, sizing_budget: SizingBudget | None = None,
                 if "era5_provider" in acquisition else {})
     cycle = _resolve_cycle(
         args.cycle, source=args.source, hours=acquisition["hours"],
-        start_hour=start_hour, **{key: value for key, value in selection.items() if key != "start_hour"},
+        start_hour=start_hour,
+        **({"ic_source": acquisition["earth2_ic_source"]} if acquisition.get("earth2_ic_source") else {}),
+        **{key: value for key, value in selection.items() if key != "start_hour"},
         **provider)
     if args.source == "hrrr":
         # The cycle horizon is a property of the cycle hour (48 h at
@@ -8748,7 +8756,8 @@ def _domain_main(args, *, sizing_budget: SizingBudget | None = None,
     # per-source coverage gate) is round-tripped again through
     # `validate_fetch_hints` when `experiment_from_text` re-loads the
     # rendered bytes below, still before the file lands on disk.
-    parse_cycle(fetch_hints["cycle"], args.source)
+    parse_cycle(fetch_hints["cycle"], args.source,
+                ic_source=fetch_hints.get("earth2_ic_source"))
     if emitted_fetch_hints is not None:
         validate_fetch_hints(emitted_fetch_hints, source=str(out))
 

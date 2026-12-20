@@ -692,8 +692,13 @@ def readiness(source: str, cycle: datetime | str, hours: int, *,
               late_after_minutes: float | None = None,
               nest_start_leads: Mapping[str, int] | None = None,
               no_probe: bool = False, probe=None,
-              now: datetime | None = None) -> tuple[dict[str, object], int]:
+              now: datetime | None = None,
+              ic_source: str | None = None) -> tuple[dict[str, object], int]:
     """The ``gpuwm.readiness.v1`` document and its exit code (DESIGN A136 3.4).
+
+    ``ic_source``: an Earth-2 forecast row's ``--earth2-ic-source``, passed to
+    its acquisition owner only when named (an Earth-2 analysis admits a
+    minute ``cycle``).
 
     ``cycle`` may be ``"latest"``: under ``as_posted`` that is
     :func:`resolve_startable_cycle`, otherwise the whole-cycle rule.
@@ -719,7 +724,7 @@ def readiness(source: str, cycle: datetime | str, hours: int, *,
             member=member, transport=transport, provider=provider,
             as_posted=as_posted, late_after_minutes=late_after_minutes,
             nest_start_leads=nest_start_leads, no_probe=no_probe,
-            probe=probe, now=now)
+            probe=probe, now=now, **({"ic_source": ic_source} if ic_source else {}))
 
     checked = _naive(now) if now is not None else _utc_now()
     transport = fetch_endpoints.policy_transport(source, transport)

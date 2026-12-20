@@ -543,6 +543,7 @@ Everything is listed with the help text the tool itself prints.  A door's positi
 | `--advisory-position LAT,LON` | advisory center; bounds the field search and is the last fallback |
 | `--card` | a tier (12gb/16gb/24gb/32gb), a size ('10gb') or a model with a recorded size ('RTX 3080') |
 | `--cycle` | _(the parser declares no help text for this option)_ |
+| `--earth2-ic-source NAME` | Earth-2 forecast sources: the analysis the model starts from (written as [fetch].earth2_ic_source); an Earth-2 analysis (earth2-healda-v2, earth2-aida) lets --cycle carry a minute (YYYY-MM-DDTHH:MM) |
 | `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
 | `--hardware-json` | _(the parser declares no help text for this option)_ |
 | `--history-interval SECONDS` | how often the 12 km parent writes a wrfout (default 3600) |
@@ -604,6 +605,7 @@ Everything is listed with the help text the tool itself prints.  A door's positi
 | `--dzstretch-u X` | layer stretch factor aloft for WRF compute_eta level generation (auto_levels_opt 2; WRF default 1.1); any of these generates --nz levels to the model top, unset ones take WRF's own default |
 | `--earth2-batch-root` | shared generated-member batch directory |
 | `--earth2-batch-size` | members per admitted GPU sub-batch |
+| `--earth2-ic-source` | the analysis the model starts from (era5, gfs, hrrr, ifs, or an Earth-2 analysis earth2-healda-v2 / earth2-aida, which lets --cycle carry a minute) |
 | `--earth2-members` | complete comma-separated noise-id roster |
 | `--earth2-weights-package` | local pinned model weight package |
 | `--era5-product {reanalysis,ensemble_members}` | explicit ERA5 product; default reanalysis has no member axis |

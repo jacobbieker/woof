@@ -4517,8 +4517,18 @@ checks the model's input times and selects its grid exactly.
 `WOOF_EARTH2_ANALYSIS_PYTHON` (or `WOOF_EARTH2_ANALYSIS_ENV`) runs the
 analyses in their own interpreter. The hourly IC sources
 still refuse a minute and name this route. Whole-hour runs from them are
-unchanged; only the table hash moved. `woof earth2` regional and nest jobs
-still stop at their domain setup.
+unchanged; only the table hash moved.
+
+- `woof earth2` regional and nest jobs at a minute run setup, fetch, prep
+  and sim (`woof earth2 --model fcn3 --ic-source earth2-healda-v2 --cycle
+  2026-11-05T07:40 --area ...`). `woof domain` and `cyclone-setup` take
+  `--earth2-ic-source` and write it as `[fetch].earth2_ic_source` beside
+  the minute `[fetch].cycle`; the WRF start is the cycle at lead 0. The
+  forecast frames are already at 07:40 + k x step, so nothing is
+  retimed. `woof go` takes the config: it names the analysis to its
+  fetch, and `verify_handoff` checks the receipt's `ic_analysis` block.
+  A minute without an Earth-2 analysis IC is still refused by name, and
+  whole-hour configs and argv are unchanged.
 
 On pb at 2026-11-05 (NNJA), the RMS of 2 m temperature O-A against
 surface reports within 1.5 h was 2.82 K for AIDA at 07:40 (O-B 2.90 K)

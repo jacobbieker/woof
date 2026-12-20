@@ -194,6 +194,11 @@ def run_job(spec, out, *, earth2_input=None, geog_root=None, ic_analysis=None):
         # off the hour (a start from an Earth-2 analysis), which strftime("%H") silently dropped.
         from woof.fetch import cycle_text
         cycle_token = cycle_text(datetime.fromisoformat(spec["cycle"].replace("Z", "+00:00")))
+        # A forecast from an Earth-2 analysis IC (--ic-source earth2-healda-v2) names it to setup, which
+        # writes it as [fetch].earth2_ic_source and admits the minute cycle on it; the hourly ICs say nothing.
+        from woof.earth2_run import analysis_ic
+        ic_args = (["--earth2-ic-source", spec["ic_source"]]
+                   if analysis_ic(spec.get("ic_source")) is not None else [])
         history_interval = str(min(21600, spec["hours"] * 3600))
         hardware_args = ["--card", spec["card"]] if "card" in spec else []
         # --geog-root names the tree every preparation of this job reads (domain, prep, ensemble).
@@ -203,7 +208,7 @@ def run_job(spec, out, *, earth2_input=None, geog_root=None, ic_analysis=None):
             south, west, north, east = spec["area"]
             polygon = root / "area.geojson"
             _write(polygon, dict(type="Polygon", coordinates=[[[west, south], [east, south], [east, north], [west, north], [west, south]]]))
-            _command("setup", [*cli, "domain", "--source", source, "--cycle", cycle_token,
+            _command("setup", [*cli, "domain", "--source", source, "--cycle", cycle_token, *ic_args,
                 "--hours", str(spec["hours"]), "--polygon", polygon, "--root-dx", "3", "--nz", "49",
                 "--history-interval", history_interval, *hardware_args, *geog_args, "--out", config], root, receipt)
             planned = tomllib.loads(config.read_text())
@@ -274,7 +279,7 @@ def run_job(spec, out, *, earth2_input=None, geog_root=None, ic_analysis=None):
                 search_area = coverage["search_region"]["area"]
             search_args = (["--search-area=" + ",".join(str(v) for v in search_area)]
                            if search_area is not None else [])
-            _command("setup", [*cli, "cyclone-setup", "--source", source, "--cycle", cycle_token,
+            _command("setup", [*cli, "cyclone-setup", "--source", source, "--cycle", cycle_token, *ic_args,
                        "--hours", str(spec["hours"]), "--tracks", root / "tracks" / "tracks.json",
                        "--storm", spec["storm"], "--nest-km", str(spec["nest_km"]),
                        "--history-interval", history_interval, "--nest-history-interval", history_interval, *search_args, *hardware_args, "--out", config], root, receipt)

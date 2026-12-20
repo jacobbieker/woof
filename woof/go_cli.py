@@ -207,7 +207,11 @@ def checked_config_fetch_cycle(fetch_table: dict, *, start_time=None, analysis_s
             "[experiment].start_time. Regenerate the config with "
             "`woof domain --cycle latest` and the same domain options, "
             "which resolves the cycle and experiment start together.")
-    cycle = parse_cycle(raw, str(fetch_table["source"]))
+    # An Earth-2 forecast row started from an Earth-2 analysis
+    # ([fetch].earth2_ic_source) runs at the cycle's minute; its start is
+    # that cycle at lead 0, so the exact-clock check below holds as written.
+    cycle = parse_cycle(raw, str(fetch_table["source"]),
+                        ic_source=fetch_table.get("earth2_ic_source"))
     if isinstance(start_time, datetime) and start_time.tzinfo is None:
         lead = fetch_table.get("forecast_start_hour", 0)
         if isinstance(lead, bool) or not isinstance(lead, int) or lead < 0:

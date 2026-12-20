@@ -236,7 +236,16 @@ def preparation_arguments(handoff: Mapping[str, object]) -> list[str]:
             "Rebuild the acquisition handoff.")
     if spec["set"] != handoff.get("member_set") or spec["member"] != handoff.get("member"):
         raise ValueError("Member preparation disagrees with the selected member. Rebuild the handoff.")
-    cycle = datetime.strptime(str(spec["cycle"]), "%Y-%m-%dT%H")
+    try:
+        cycle = datetime.strptime(str(spec["cycle"]), "%Y-%m-%dT%H")
+    except ValueError:
+        # A posted member set (the routes' member grammars) starts on its
+        # source's whole-hour cycles; only an Earth-2 forecast from an
+        # analysis runs at a minute, and it carries no member_prep.
+        raise ValueError(
+            f"Member preparation cycle {spec['cycle']!r} is not a whole-hour YYYY-MM-DDTHH cycle; "
+            "posted member sets start on whole hours (a minute start comes only from an Earth-2 "
+            "analysis, which stages no member). Rebuild the handoff.") from None
     if handoff.get("cycle") != spec["cycle"]:
         raise ValueError("Member preparation disagrees with the cycle. Rebuild the handoff.")
     steps = spec["steps"]
