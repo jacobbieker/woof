@@ -157,11 +157,11 @@ def load_field_table(path: Path | None = None) -> dict[str, dict[str, Any]]:
     return {row["name"]: row for row in data["fields"]}
 
 
-def _seconds(value: Any, *, key: str, start: datetime | None) -> float | None:
+def _seconds(value: Any, *, key: str, start: datetime | None, label: str = TABLE) -> float | None:
     if value is None:
         return None
     if isinstance(value, bool):
-        raise NestTriggerRefusal(f"[{TABLE}] {key} must be seconds, \"+Nh\", \"+Nm\" or an ISO time")
+        raise NestTriggerRefusal(f"[{label}] {key} must be seconds, \"+Nh\", \"+Nm\" or an ISO time")
     if isinstance(value, (int, float)):
         return float(value)
     text = str(value).strip()
@@ -169,21 +169,21 @@ def _seconds(value: Any, *, key: str, start: datetime | None) -> float | None:
     if match:
         return float(match.group(1)) * {"h": 3600.0, "m": 60.0, "s": 1.0}[match.group(2)]
     if start is None:
-        raise NestTriggerRefusal(f"[{TABLE}] {key}={text!r} is a time; the run start is needed to read it")
+        raise NestTriggerRefusal(f"[{label}] {key}={text!r} is a time; the run start is needed to read it")
     try:
         moment = datetime.fromisoformat(text.replace("Z", "").replace("_", "T"))
     except ValueError:
         raise NestTriggerRefusal(
-            f"[{TABLE}] {key}={text!r} is not seconds, \"+Nh\", \"+Nm\" or an ISO time") from None
+            f"[{label}] {key}={text!r} is not seconds, \"+Nh\", \"+Nm\" or an ISO time") from None
     return (moment - start).total_seconds()
 
 
-def _positive(table: Mapping[str, Any], key: str, *, allow_zero: bool = False) -> float:
+def _positive(table: Mapping[str, Any], key: str, *, allow_zero: bool = False, label: str = TABLE) -> float:
     value = table[key]
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(float(value)):
-        raise NestTriggerRefusal(f"[{TABLE}] {key} must be a finite number, got {value!r}")
+        raise NestTriggerRefusal(f"[{label}] {key} must be a finite number, got {value!r}")
     if float(value) < 0 or (float(value) == 0 and not allow_zero):
-        raise NestTriggerRefusal(f"[{TABLE}] {key} must be {'>= 0' if allow_zero else '> 0'}, got {value!r}")
+        raise NestTriggerRefusal(f"[{label}] {key} must be {'>= 0' if allow_zero else '> 0'}, got {value!r}")
     return float(value)
 
 
@@ -225,17 +225,36 @@ def resolve(raw: Mapping[str, Any], *, start: datetime | None = None,
     out["nest"] = resolved_nest
     if not out["merge_km"]:
         out["merge_km"] = 0.5 * resolved_nest["size_km"]
-    blocks = out.get("when")
+    out["when"] = resolve_when(out.get("when"), fields=fields)
+    hold = out.get("hold")
+    if hold is not None:
+        if not isinstance(hold, Mapping) or set(hold) - HOLD_KEYS or (
+                not {"hold_cents", "reserve_cents", "per_firing_cents", "overrun_factor"} <= set(hold)):
+            raise NestTriggerRefusal(f"[{TABLE}] hold takes {sorted(HOLD_KEYS)} (hold_cents, reserve_cents, "
+                                     f"per_firing_cents and overrun_factor required)")
+        out["hold"] = {k: float(v) for k, v in hold.items()}
+        if out["hold"]["hold_cents"] < out["hold"]["reserve_cents"] + out["hold"]["per_firing_cents"]:
+            raise NestTriggerRefusal(f"[{TABLE}] hold_cents does not cover one firing plus the reserve")
+    out["schema"] = SCHEMA
+    return out
+
+
+def resolve_when(blocks: Any, *, fields: Mapping[str, Mapping[str, Any]], label: str = TABLE) -> list[list[dict[str, Any]]]:
+    """The ``when`` blocks (any one block; every test in it), checked against the field table.
+
+    Shared by every table in this grammar (``[hex_nests]``, ``[hex_refine]``); ``label`` names the table in a refusal.
+    """
+
     if not isinstance(blocks, list) or not blocks:
-        raise NestTriggerRefusal(f"[{TABLE}] needs at least one [[{TABLE}.when]] block")
+        raise NestTriggerRefusal(f"[{label}] needs at least one [[{label}.when]] block")
     resolved_blocks = []
     for b, block in enumerate(blocks):
         if not isinstance(block, Mapping) or set(block) != {"all"} or not isinstance(block["all"], list) \
                 or not block["all"]:
-            raise NestTriggerRefusal(f"[{TABLE}] when[{b}] must be {{ all = [ test, ... ] }}")
+            raise NestTriggerRefusal(f"[{label}] when[{b}] must be {{ all = [ test, ... ] }}")
         tests = []
         for t, test in enumerate(block["all"]):
-            where = f"[{TABLE}] when[{b}].all[{t}]"
+            where = f"[{label}] when[{b}].all[{t}]"
             if not isinstance(test, Mapping):
                 raise NestTriggerRefusal(f"{where} must be a table")
             bad = sorted(set(test) - TEST_KEYS)
@@ -259,47 +278,36 @@ def resolve(raw: Mapping[str, Any], *, start: datetime | None = None,
             row = {"field": name, "op": op, "value": value}
             for key in ("cover_km2", "object_km2"):
                 if key in test:
-                    row[key] = _positive(test, key)
+                    row[key] = _positive(test, key, label=label)
             tests.append(row)
         resolved_blocks.append(tests)
-    out["when"] = resolved_blocks
-    hold = out.get("hold")
-    if hold is not None:
-        if not isinstance(hold, Mapping) or set(hold) - HOLD_KEYS or (
-                not {"hold_cents", "reserve_cents", "per_firing_cents", "overrun_factor"} <= set(hold)):
-            raise NestTriggerRefusal(f"[{TABLE}] hold takes {sorted(HOLD_KEYS)} (hold_cents, reserve_cents, "
-                                     f"per_firing_cents and overrun_factor required)")
-        out["hold"] = {k: float(v) for k, v in hold.items()}
-        if out["hold"]["hold_cents"] < out["hold"]["reserve_cents"] + out["hold"]["per_firing_cents"]:
-            raise NestTriggerRefusal(f"[{TABLE}] hold_cents does not cover one firing plus the reserve")
-    out["schema"] = SCHEMA
-    return out
+    return resolved_blocks
 
 
-def _resolve_area(area: Any) -> dict[str, Any]:
+def _resolve_area(area: Any, label: str = TABLE) -> dict[str, Any]:
     if area is None:
         return {"kind": "everywhere"}
     if not isinstance(area, Mapping) or len(area) != 1:
-        raise NestTriggerRefusal(f"[{TABLE}] area must be one of {{box}}, {{circle}} or {{polygon}}")
+        raise NestTriggerRefusal(f"[{label}] area must be one of {{box}}, {{circle}} or {{polygon}}")
     (kind, spec), = area.items()
     if kind == "box":
         need = ("south", "north", "west", "east")
         if not isinstance(spec, Mapping) or any(k not in spec for k in need):
-            raise NestTriggerRefusal(f"[{TABLE}] area.box needs {list(need)}")
+            raise NestTriggerRefusal(f"[{label}] area.box needs {list(need)}")
         box = {k: float(spec[k]) for k in need}
         if box["north"] <= box["south"]:
-            raise NestTriggerRefusal(f"[{TABLE}] area.box north must exceed south")
+            raise NestTriggerRefusal(f"[{label}] area.box north must exceed south")
         return {"kind": "box", **box}
     if kind == "circle":
         need = ("lat", "lon", "radius_km")
         if not isinstance(spec, Mapping) or any(k not in spec for k in need):
-            raise NestTriggerRefusal(f"[{TABLE}] area.circle needs {list(need)}")
+            raise NestTriggerRefusal(f"[{label}] area.circle needs {list(need)}")
         return {"kind": "circle", **{k: float(spec[k]) for k in need}}
     if kind == "polygon":
         if not isinstance(spec, list) or len(spec) < 3:
-            raise NestTriggerRefusal(f"[{TABLE}] area.polygon needs at least three [lat, lon] corners")
+            raise NestTriggerRefusal(f"[{label}] area.polygon needs at least three [lat, lon] corners")
         return {"kind": "polygon", "corners": [[float(a), float(b)] for a, b in spec]}
-    raise NestTriggerRefusal(f"[{TABLE}] area kind {kind!r} is not box, circle or polygon")
+    raise NestTriggerRefusal(f"[{label}] area kind {kind!r} is not box, circle or polygon")
 
 
 def _wrap(lon_deg: np.ndarray) -> np.ndarray:

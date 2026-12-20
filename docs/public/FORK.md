@@ -31,6 +31,7 @@ specifics here.
   - [Hex (MPAS) parity with WRF's options](#hex-mpas-parity-with-wrfs-options)
   - [256-level hex member init and TC potential intensity](#256-level-hex-member-init-and-tc-potential-intensity)
   - [Late nests from a streamed parent](#late-nests-from-a-streamed-parent)
+  - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
@@ -1939,6 +1940,15 @@ second birth reads only setup arrays, which the restore point leaves alone.
 The nest itself is still built resident: if the plan streams it, the run
 is refused by name (give it `tiles = { mode = "off" }` or `start_from =
 "analysis"`). Covered by CPU wiring tests; not yet run on a card.
+
+### Moving the hex fine region on conditions
+
+`[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
+because a condition holds, in the `[hex_nests]` grammar (area, `when` blocks of field tests with `cover_km2` or
+`object_km2`, earliest/latest, cadence, sustain, cooldown, `max_firings`, `merge_km`), plus `min_dwell_s`,
+`priority` (`biggest` or `nearest`) and `release` (`stay` by default, or `return` to the authored centre). Refused
+by name in `--physics-mode exact`. R1 of the plan: the table and the decision only (CPU tests); the look in moving
+segments and the move itself follow (R2, R3).
 
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
