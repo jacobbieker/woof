@@ -13,6 +13,9 @@ releases and is kept as upstream wrote it.
   refused late (SourceCoverageRefusal, exit 78) after the fetch and track stages. The job
   now refuses right after setup, before prep, naming the parent's forcing area and a
   widened `--area` that covers it. Only cache reuse was checked before. No numeric change.
+  The widened `--area` is offered only when the fetch door reads it back as the same box; a box
+  exactly 180 degrees wide over the antimeridian (read as the opposite hemisphere), one wider
+  than 180 degrees, or one crossing 0 degrees points to `--earth2-input` or a global fetch instead.
 - Earth-2 analysis ensembles (opt-in): `earth2-aida` and `earth2-healda-v2` take
   `--member 0,1,...` with `--da-obs-thin`, `--da-obs-perturb` (WRFDA OBSPROC
   sigma_o) and, for AIDA, `--da-background-members` (IFS ENS member k + 1).

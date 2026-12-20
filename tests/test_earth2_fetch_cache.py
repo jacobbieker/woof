@@ -376,3 +376,35 @@ def test_regional_job_with_an_uncovered_hint_still_reaches_prep(tmp_path, monkey
     with pytest.raises(RuntimeError, match="reached prep"):
         earth2_job.run_job(spec, tmp_path / "job", geog_root=tmp_path)
     assert stages == ["setup", "fetch-model", "prep"]
+
+
+def test_a_remedy_exactly_180_degrees_over_the_antimeridian_is_not_offered_as_an_area():
+    # parse_area sorts the longitudes, so 10,90,30,-90 would come back as -90..90: the other hemisphere.
+    message = cache._rerun_remedy([10.0, 90.0, 30.0, -90.0])
+    assert "opposite hemisphere" in message and "--earth2-input" in message
+    assert "Rerun with --area" not in message
+    # Just under 180 degrees, outward rounding takes it past 180 and parse_area would swap it.
+    message = cache._rerun_remedy([10.0, -90.0001, 30.0, 89.9999])
+    assert "does not read back as the same box" in message and "Rerun with --area" not in message
+    # A wrapped 180-degree box that does not cross the antimeridian crosses 0 instead.
+    assert "crosses 0 degrees" in cache._rerun_remedy([10.0, -100.0, 30.0, 80.0])
+    # The 0..360 form reads back as written and is offered.
+    assert cache._rerun_remedy([10.0, 100.0, 30.0, 260.0]).startswith("Rerun with --area 10.00,100.00,30.00,260.00")
+
+
+def test_a_narrow_remedy_over_the_antimeridian_is_still_offered_and_reads_back():
+    from woof.fetch import parse_area
+
+    message = cache._rerun_remedy([10.0, 170.0, 30.0, -170.0])
+    assert message.startswith("Rerun with --area 10.00,170.00,30.00,-170.00")
+    parsed = parse_area("10.00,170.00,30.00,-170.00")
+    assert (parsed.lon_west, parsed.lon_east) == (170.0, -170.0)
+
+
+def test_a_reused_fetch_is_checked_without_fresh(tmp_path):
+    config = tmp_path / "cyclone.toml"
+    config.write_text('[fetch]\narea = "18.8,125.71,40.83,157.39"\n')
+    reused = dict(source="earth2-fcn3", area=None,
+                  cache_reuse=dict(coverage=dict(available_area=[19.5, 127.5, 40.5, 152.5])))
+    with pytest.raises(ValueError, match="does not cover"):
+        cache.check_domain_coverage(reused, config)
