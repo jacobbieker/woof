@@ -213,7 +213,7 @@ def read_streams(path) -> dict:
                 out["forcing"] = {"file": path.parent / (template or "forcing_data.nc"),
                                   "members": [(m.tag, m.get("name")) for m in stream]}
             continue
-        if name not in ("mesh", "input", "output", "restart") and (stream.get("type") or "") == "input":
+        if name not in ("mesh", "input", "output", "restart") and "input" in (stream.get("type") or "").split(";"):
             # another input stream (read by what needs it: transectTransport's transects)
             out["inputs"][name] = {"name": name, "file": path.parent / (template or ""),
                                    "interval": (stream.get("input_interval") or "initial_only").strip(),

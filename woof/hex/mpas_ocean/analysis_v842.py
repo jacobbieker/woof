@@ -972,7 +972,9 @@ def transect_group_all(configs: dict) -> bool:
 def _transect_stream(inputs: dict | None) -> dict:
     knob = _key("transectTransport", "enable")
     declaration = ('<stream name="transects" type="input" filename_template="transects.nc" '
-                   'input_interval="initial_only"><var_struct name="transects"/></stream> in streams.ocean')
+                   'input_interval="initial_only"> with <var name="..."/> entries transectEdgeMasks, '
+                   'transectEdgeMaskSigns, nTransectsInGroup and transectsInGroup (exact mode), or '
+                   '<var_struct name="transects"/> (correct mode), in streams.ocean')
     found = [s for s in (inputs or {}).values()
              if set(TRANSECT_FIELDS) & set(sio.input_members(s["members"]))]
     if not found:
@@ -1002,7 +1004,7 @@ def read_transects(inputs: dict | None, pools: dict, configs: dict) -> dict:
                 "the stream's <var> entries transectEdgeMasks, transectEdgeMaskSigns, nTransectsInGroup and "
                 f"transectsInGroup (the group names stay blank: transect_group = ''), or {TRANSECT_GROUP_KEY} = 'all'")
     path = Path(stream["file"])
-    if not path.exists():
+    if not path.is_file():
         _refuse(f"streams.{stream['name']}.filename_template", str(path), "the transects file does not exist",
                 "a transects file (mpas_tools' compute_mpas_transect_masks, with its group fields)")
     m = pools["mesh"]
