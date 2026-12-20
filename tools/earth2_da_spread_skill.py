@@ -25,6 +25,11 @@ error (WRFDA ``obserr.txt``) for a sonde (FM-35) or a land surface report (FM-12
 check_max_iv applies the same test to O-B with K = 5. Humidity has no OBSPROC error in these units and is not
 checked. Each set records ``gross_rejected``. Without the flag the scores are unchanged.
 
+Observation error in the spread (opt-in, ``--obs-error``): each set with an OBSPROC error also records
+``sigma_o_rms`` (the root mean square of sigma_o over the scored reports), ``spread_total`` =
+sqrt(spread^2 + sigma_o_rms^2) and ``spread_total_over_rmse``, the ratio a well-spread ensemble brings near 1
+against reports that carry their own error. Humidity has none and gets no such fields.
+
 The reports are fetched with Earth2Studio (run it with ``$WOOF_EARTH2_PYTHON``), or read from ``--obs``, a
 Parquet file of NNJAObsConv's long layout (``type``, ``variable``, ``observation``, ``lat``, ``lon``, ``pres``,
 ``time``) made elsewhere. This script imports nothing from woof except ``woof.obs.obserr_wrfda`` for
@@ -155,8 +160,9 @@ def at_reports(frame, key, rows):
     return values
 
 
-def spread_skill(model, observed, scale=1.0) -> dict:
-    """Spread and ensemble-mean skill of ``model`` (members x reports) against ``observed``."""
+def spread_skill(model, observed, scale=1.0, sigma=None) -> dict:
+    """Spread and ensemble-mean skill of ``model`` (members x reports) against ``observed``; with ``sigma`` (sigma_o
+    per report, in the reports' units) also the spread with the observation error added."""
     model = np.asarray(model, dtype=np.float64) * scale
     observed = np.asarray(observed, dtype=np.float64) * scale
     usable = np.isfinite(observed) & np.all(np.isfinite(model), axis=0)
@@ -164,16 +170,24 @@ def spread_skill(model, observed, scale=1.0) -> dict:
     if not usable.any() or members < 2:
         return {"n": int(usable.sum()), "members": int(members)}
     model, observed = model[:, usable], observed[usable]
+    if sigma is not None:
+        sigma = np.asarray(sigma, dtype=np.float64)[usable] * scale
     mean = model.mean(axis=0)
     error = observed - mean
     rmse = float(np.sqrt(np.mean(error ** 2)))
     spread = float(np.sqrt(np.mean(model.var(axis=0, ddof=1))))
     control = observed - model[0]
-    return {"n": int(usable.sum()), "members": int(members), "mean_bias": round(float(error.mean()), 4),
-            "rmse_mean": round(rmse, 4), "rmse_control": round(float(np.sqrt(np.mean(control ** 2))), 4),
-            "spread": round(spread, 4),
-            "spread_adjusted": round(spread * float(np.sqrt((members + 1) / members)), 4),
-            "spread_over_rmse": round(spread / rmse, 4) if rmse else None}
+    out = {"n": int(usable.sum()), "members": int(members), "mean_bias": round(float(error.mean()), 4),
+           "rmse_mean": round(rmse, 4), "rmse_control": round(float(np.sqrt(np.mean(control ** 2))), 4),
+           "spread": round(spread, 4),
+           "spread_adjusted": round(spread * float(np.sqrt((members + 1) / members)), 4),
+           "spread_over_rmse": round(spread / rmse, 4) if rmse else None}
+    if sigma is not None and np.isfinite(sigma).any():
+        sigma_rms = float(np.sqrt(np.nanmean(sigma ** 2)))  # a report without a pressure has no sigma_o
+        total = float(np.hypot(spread, sigma_rms))
+        out.update(sigma_o_rms=round(sigma_rms, 4), spread_total=round(total, 4),
+                   spread_total_over_rmse=round(total / rmse, 4) if rmse else None)
+    return out
 
 
 #: OBSPROC error slot per report set variable; ``q`` has none.
@@ -204,10 +218,11 @@ def obs_sigma(key, rows, table=None):
     return out
 
 
-def score(frames, sets, gross=None, table=None) -> dict:
+def score(frames, sets, gross=None, table=None, obs_error=False) -> dict:
     """Spread-skill per report set (and per sonde set at 500 hPa) for frames opened as xarray Datasets.
 
-    ``gross``: K of the opt-in gross-error check (see the module notes); None scores every report."""
+    ``gross``: K of the opt-in gross-error check (see the module notes); None scores every report.
+    ``obs_error``: add the OBSPROC sigma_o to the spread (``--obs-error``)."""
     result = {}
     for key, rows in sets.items():
         if not len(rows):
@@ -216,16 +231,17 @@ def score(frames, sets, gross=None, table=None) -> dict:
         model = np.stack([at_reports(frame, key, rows) for frame in frames])
         observed = rows["observation"].to_numpy(np.float64)
         bad = None
-        if gross is not None:
-            sigma = obs_sigma(key, rows, table)
-            if sigma is not None:
-                bad = np.abs(observed - model[0]) > float(gross) * sigma
-                observed = np.where(bad, np.nan, observed)
+        sigma = obs_sigma(key, rows, table) if gross is not None or obs_error else None
+        if gross is not None and sigma is not None:
+            bad = np.abs(observed - model[0]) > float(gross) * sigma
+            observed = np.where(bad, np.nan, observed)
         scale = 1000.0 if key == "sonde_q" else 1.0
-        result[key] = spread_skill(model, observed, scale)
+        added = sigma if obs_error else None
+        result[key] = spread_skill(model, observed, scale, added)
         if key.startswith("sonde_"):
             mask = rows["level"].to_numpy() == 500
-            result[key + "_500"] = spread_skill(model[:, mask], observed[mask], scale)
+            result[key + "_500"] = spread_skill(model[:, mask], observed[mask], scale,
+                                                None if added is None else added[mask])
             if bad is not None:
                 result[key + "_500"]["gross_rejected"] = int(bad[mask].sum())
         if bad is not None:
@@ -258,6 +274,8 @@ def main(argv=None) -> int:
     parser.add_argument("--out", type=Path, default=None, help="write the scores here as JSON (default: print)")
     parser.add_argument("--gross-error", type=float, default=None, metavar="K",
                         help="leave out reports with |O - control| > K * OBSPROC sigma_o (WRFDA uses 5); default off")
+    parser.add_argument("--obs-error", action="store_true",
+                        help="also score the spread with OBSPROC sigma_o added, sqrt(spread^2 + sigma_o^2); default off")
     args = parser.parse_args(argv)
     frames_by_member = member_frames(args.folder)
     if len(frames_by_member) < 2:
@@ -269,7 +287,7 @@ def main(argv=None) -> int:
     try:
         if args.gross_error is not None and not args.gross_error > 0:
             raise SystemExit("--gross-error K needs K > 0")
-        scores = score(frames, sets, gross=args.gross_error)
+        scores = score(frames, sets, gross=args.gross_error, obs_error=args.obs_error)
     finally:
         for frame in frames:
             frame.close()
@@ -279,6 +297,9 @@ def main(argv=None) -> int:
                 **({"gross_error": {"k": args.gross_error, "test": "|O - control| > k * sigma_o",
                                     "sigma_o": "WRFDA OBSPROC obserr.txt (FM-35 sondes, FM-12 land surface)"}}
                    if args.gross_error is not None else {}),
+                **({"obs_error": {"spread_total": "sqrt(spread^2 + sigma_o_rms^2)",
+                                  "sigma_o": "WRFDA OBSPROC obserr.txt (FM-35 sondes, FM-12 land surface)"}}
+                   if args.obs_error else {}),
                 "units": {"t": "K", "q": "g/kg", "u": "m/s", "v": "m/s"}, "scores": scores}
     text = json.dumps(document, indent=1)
     if args.out:
