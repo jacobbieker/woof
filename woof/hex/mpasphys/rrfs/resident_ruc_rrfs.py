@@ -493,6 +493,12 @@ class ResidentRucSlot:
         closure.after_land_step(self.provider, call)
         return result
 
+    def _draw_spp(self, call):
+        """This call's lsm pattern into pattern_spp_lsm, the same value at every level (correct mode, spp on)."""
+        if self.spp is not None:
+            self.cp.copyto(self.result['pattern_spp_lsm'],
+                           self.spp.lsm_cells(call.time_seconds, self._cells())[None, :])
+
     def _run(self, call):
         cp = self.cp
         dt = self.dt if self.dt is not None else call.dt
@@ -506,8 +512,7 @@ class ResidentRucSlot:
         self.gather()
         for array in self.per_call:
             array.fill(call.itimestep)
-        if self.spp is not None:
-            cp.copyto(self.result['pattern_spp_lsm'], self.spp.lsm_cells(call.time_seconds, self._cells())[None, :])
+        self._draw_spp(call)
         if self.main.hip_tiles:
             all_boundaries = (*self.launches, self.main, *((self.blend,) if self.blend is not None else ()))
             storage = cp.empty(max(b.rows * b.work_columns for b in all_boundaries), cp.float32)

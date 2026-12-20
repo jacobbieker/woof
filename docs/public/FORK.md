@@ -1927,7 +1927,10 @@ every level, and zero in a regional mesh's boundary zone. The receipt lists
 `config_spp_pbl` / `config_spp_conv` stay refused on this route. Without the
 switch the RUC kernel is the pinned source (its digest is unchanged), so
 default output changes only when `config_spp_lsm` is on. It runs on the
-resident RUC slot only; the native library route refuses it.
+resident RUC slot only; the native library route refuses it. The default
+build keeps subnormals, as the WRF route's kernel does; the opt-in
+`GPUWM_FWD_SPEED=1` build flushes them and its multiplies are not
+round-to-nearest, so its words differ from the WRF route's.
 
 ### 256-level hex member init and TC potential intensity
 

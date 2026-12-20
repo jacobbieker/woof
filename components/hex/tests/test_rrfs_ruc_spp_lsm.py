@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """RRFS RUC reads the SPP-LSM pattern in correct mode only (&spp config_spp_lsm, WRF V3.9.1's hydraulic operator).
 
+The operator sits at the end of land_soilprop, which land_soil and land_snowsoil both call, so the probe kernel's
+land_soilprop covers the snow-covered site too.
+
 RUC 8c9f1a8 copies pattern_spp_lsm into rstoch and never reads it.  THE BREAKAGE THESE TESTS PREVENT: the operator
 leaking into exact mode or the spp-off source (exact is the pinned fork word for word), an operator that is not the
 WRF route's (woof.core.ruc_spp: field_sf = hydro*p, hydro*(1+p), FP32 round-to-nearest), or a soil-moisture solve
@@ -75,6 +78,109 @@ def test_native_library_route_refuses_the_pattern():
     assert slot.spp_lsm(SimpleNamespace(session=SimpleNamespace(spp=None))) is None
     with pytest.raises(ValueError, match="resident RUC land slot"):
         slot._require_resident_spp(provider)
+
+
+# ---------------------------------------------------------------- resident slot wiring (CPU, fake device)
+class _Plan:
+    def __init__(self, name):
+        self.filled = set()
+
+    def fill(self, dst, value):
+        dst[...] = value
+        self.filled.add(id(dst))
+
+    def copy(self, dst, src):
+        dst[...] = src
+
+    def build(self):
+        return lambda: None
+
+
+class _Pools(dict):
+    def __missing__(self, key):
+        flag = key[0] == 'diag_physics' and key[1] in ('spp_lsm_loc', 'mosaic_lu', 'mosaic_soil')
+        self[key] = np.array(0, np.int32) if flag else np.zeros((3, 5), np.float32)
+        return self[key]
+
+
+class _Scalars(dict):
+    def __missing__(self, key):
+        return 0
+
+
+def _slot(monkeypatch, entry, spp):
+    from types import SimpleNamespace
+    from woof.hex.mpasphys.rrfs import resident_ruc_rrfs as rs
+    monkeypatch.setattr(rs, '_scalars', lambda *a: (_Scalars(kms=1, kme=9, its=1, ite=5), None))
+    monkeypatch.setattr(rs.ruc, '_native_interval', lambda provider: 60.)
+    monkeypatch.setattr(rs, 'CopyPlan', _Plan)
+    boundaries = []
+
+    def boundary(entry, arguments, tables, workspace, errors, present=None, scalars=None, spp_lsm=False):
+        boundaries.append((entry, spp_lsm))
+        return SimpleNamespace(rows=1, hip_tiles=False)
+    monkeypatch.setattr(rs, '_Boundary', boundary)
+    session = SimpleNamespace(spp=spp)
+    provider = SimpleNamespace(native=SimpleNamespace(), cp=np, session=session)
+    slot = rs.ResidentRucSlot(provider, SimpleNamespace(options={}), entry)
+    slot.pools = _Pools()
+    slot._call_dt = 60.
+    slot._build()
+    return slot, boundaries
+
+
+class _Spp:
+    options = mpspp.SppOptions(("lsm",))
+
+    def lsm_cells(self, time_seconds, cells):
+        return np.arange(cells.start, cells.stop, dtype=np.float32) * np.float32(time_seconds)
+
+
+def test_resident_slot_selects_the_spp_module_flag_and_pattern_only_with_spp_on(monkeypatch):
+    from types import SimpleNamespace
+    off, launches = _slot(monkeypatch, 'land_ruc_land', None)
+    assert off.spp is None and launches[-1] == ('land_ruc_land', False)
+    assert not off.result['spp_lsm'].any() and not off.result['pattern_spp_lsm'].any()
+    on, launches = _slot(monkeypatch, 'land_ruc_land', _Spp())
+    assert launches[-1] == ('land_ruc_land', True)
+    assert (on.result['spp_lsm'] == 1).all()
+    on._draw_spp(SimpleNamespace(time_seconds=2.))
+    expected = np.broadcast_to(np.arange(5, dtype=np.float32) * 2, (9, 5))
+    np.testing.assert_array_equal(on.result['pattern_spp_lsm'], expected)
+    ice, launches = _slot(monkeypatch, 'ice_ruc_ice', _Spp())
+    assert ice.spp is None and ('ice_ruc_ice', False) in launches and not any(flag for _, flag in launches)
+
+
+def test_boundary_loads_the_pinned_module_unless_spp_is_on(monkeypatch):
+    import sys
+    import types
+    from types import SimpleNamespace
+    from woof.hex.mpasphys.rrfs import resident_ruc_rrfs as rs
+
+    class Arr:
+        def __init__(self, shape, dtype=np.float32):
+            self.shape = tuple(shape) if hasattr(shape, '__len__') else (int(shape),)
+            self.dtype, self.size = np.dtype(dtype), int(np.prod(self.shape))
+            self.flags, self.data = SimpleNamespace(c_contiguous=True), SimpleNamespace(ptr=1)
+    fake = types.ModuleType('cupy')
+    fake.ndarray, fake.float32, fake.int32, fake.uint64 = Arr, np.float32, np.int32, np.uint64
+    fake.empty, fake.asarray = Arr, np.asarray
+    fake.cuda = SimpleNamespace(Device=lambda: SimpleNamespace(id=0))
+    monkeypatch.setitem(sys.modules, 'cupy', fake)
+    monkeypatch.setitem(rs.ruc.ARGUMENTS, 'land_ruc_land', [dict(name='x', type='float', optional=False)])
+    monkeypatch.setattr(rs.ruc, 'arena_rows', lambda *a, **k: (8, 8))
+    loads = []
+    monkeypatch.setattr(rs.ruc, '_module', lambda *a: loads.append(a) or SimpleNamespace(get_function=str))
+    for spp in (False, True):
+        rs._Boundary('land_ruc_land', {'x': Arr((5,))}, Arr((ruc.TABLE_WORDS,)), None, None, spp_lsm=spp)
+    assert loads == [(0, False, False), (0, False, True)]
+
+
+def test_device_image_with_spp_lsm_is_refused(monkeypatch):
+    monkeypatch.setenv('MPAS_RUC_DEVICE_IMAGE', '/nonexistent.cubin')
+    monkeypatch.setattr(ruc, '_module_cached', lambda *a: pytest.fail('image or JIT reached'))
+    with pytest.raises(ValueError, match="MPAS_RUC_DEVICE_IMAGE"):
+        ruc._module(0, False, True)
 
 
 # ---------------------------------------------------------------- device: land_soilprop + land_soilmoist

@@ -5576,7 +5576,9 @@ def source_digest():
 
 #: Correct mode, &spp config_spp_lsm only: WRF V3.9.1 module_sf_ruclsm.F:6358-6365 (woof.core.ruc_spp, the WRF
 #: route's operator), at the end of SOILPROP, which only SOIL and SNOWSOIL call, before SOILMOIST.  RUC 8c9f1a8
-#: copies the pattern into rstochcol and never reads it; exact mode keeps CUDA_SOURCE and that behaviour.
+#: copies the pattern into rstochcol and never reads it; exact mode keeps CUDA_SOURCE and that behaviour.  The JIT
+#: build keeps --ftz=false (keep_ftz), so words match ruc_spp.cu, subnormals included; the opt-in GPUWM_FWD_SPEED
+#: build (--ftz=true, ruc_fmul/ruc_fadd, contractable) is not round-to-nearest and flushes subnormals.
 SPP_LSM_OPERATOR_ID = "wrf-v3.9.1-ruc-hydraulic-spp-v1"
 _SPP_LSM_ANCHOR = "    } loop3_exit: ; // L5187\n}\n"
 _SPP_LSM_TEXT = (
@@ -5660,6 +5662,9 @@ def _module_cached(device, ice_entry_context=False, fast_speed=False, explicit_i
 def _module(device, ice_entry_context=False, spp_lsm=False):
     from ...turbo_controls import fwd_speed_enabled as _fwd_ruc
     explicit = os.environ.get('MPAS_RUC_ICE_DEVICE_IMAGE' if ice_entry_context else 'MPAS_RUC_DEVICE_IMAGE') or ''
+    if explicit and spp_lsm:
+        raise ValueError('MPAS_RUC_DEVICE_IMAGE holds the pinned RUC image; &spp config_spp_lsm needs the '
+                         'SPP-LSM source (spp_lsm_source), so unset the image to run it')
     return _module_cached(device, ice_entry_context, bool(_fwd_ruc()), explicit, bool(spp_lsm))
 
 
@@ -5919,7 +5924,10 @@ def _launch_boundary(entry, arguments, tables, *, workspace=None, errors=None, s
             'arguments':arguments,'tables':tables,'entry_storage':entry_storage,'native_entry':native_entry,'entry_calls':entry_calls}
 
 def launch_boundary(entry, arguments, tables, *, workspace=None, errors=None, stream=None, present=None, entry_storage=None, trace_entry_calls=False, scalars=None, spp_lsm=False):
-    """Allocate and launch on one stream, preserving producer dependencies."""
+    """Allocate and launch on one stream, preserving producer dependencies.
+
+    ``spp_lsm`` only selects the SPP-LSM module (land entry); the caller sets the spp_lsm word to 1 and fills
+    pattern_spp_lsm."""
     import cupy as cp
     with stream or cp.cuda.get_current_stream():
         return _launch_boundary(entry,arguments,tables,workspace=workspace,errors=errors,stream=stream,present=present,entry_storage=entry_storage,trace_entry_calls=trace_entry_calls,scalars=scalars,spp_lsm=spp_lsm)
