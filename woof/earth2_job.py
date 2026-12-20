@@ -289,7 +289,8 @@ def run_job(spec, out, *, earth2_input=None, geog_root=None, ic_analysis=None):
         # Before prep: a fresh nest fetch covers only the job --area, and the storm-centred parent
         # cyclone-setup just wrote may reach past it; refuse here, naming the area it needs.
         from woof.earth2_fetch_cache import check_domain_coverage
-        check_domain_coverage(fetched, config, job_area=spec["area"])
+        check_domain_coverage(fetched, config, job_area=spec["area"],
+                              fresh=spec["nest_km"] is not None)
         if spec["ensemble"]:
             # Configuration and all family selection stay in the ensemble door.
             # JSON inline objects are also valid TOML inline tables after using '='.
