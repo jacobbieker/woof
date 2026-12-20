@@ -65,7 +65,6 @@ class _DeviceFamily:
         self.obs = t(op.obs_val)
         self.sigma = t(op.sigma)
         self.mask = t(getattr(op, "qc_mask", np.ones(self.n_obs)))
-        self.has_mask = name != "global_gpsro"
         self.stencils: Dict[str, Tuple[DeviceSparse, DeviceSparse, bool]] = {}   # field -> (H, H^T, level-0 only)
         scale = np.ones(self.n_obs)
         offset = np.zeros(self.n_obs)
@@ -93,10 +92,10 @@ class _DeviceFamily:
         self.nz, self.nc = nz, nc
 
     def forward(self, phys: Mapping[str, Any]):
-        hx = None
+        hx = self.offset.new_zeros((self.n_obs,))        # an observation of no stencil's variable reads 0
         for vn, (H, _, lev0) in self.stencils.items():
             f = phys[vn][0] if lev0 else phys[vn].reshape(-1)
-            hx = H(f) if hx is None else hx + H(f)
+            hx = hx + H(f)
         return hx * self.scale + self.offset
 
     def adjoint(self, d_hx, cot: Dict[str, Any]) -> None:
@@ -219,12 +218,12 @@ class DeviceSlotOperator:
         return list(self._parts)
 
     def eval_cost_and_cotangent(self, phys: Mapping[str, Mapping[str, Any]]):
-        jo = None
+        jo = 0.0                                          # no parts: 0, as the host
         metrics: Dict[str, Dict[str, Any]] = {}
         cot: Dict[str, Dict[str, Any]] = {}
         for part, op in self._parts:
             j, m, c = op.eval_cost_and_cotangent(phys[part])
-            jo = j if jo is None else jo + j
+            jo = jo + j
             metrics.update(m)
             cot[part] = c
         return jo, metrics, cot
