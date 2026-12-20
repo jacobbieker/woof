@@ -8,6 +8,10 @@ Dekker and Knuth, which hold whenever every float32 add, subtract and multiply i
   * ``two_prod(a, b)`` -> ``p + e == a * b`` exactly (Dekker's split by 4097 = 2**12 + 1; MPS has no exposed fused
     multiply-add: ``torch.addcmul`` is measured not to be fused, so the split is used everywhere).
 
+Range: Dekker's split multiplies by 4097, so a factor above about 8e34 overflows, and a product's error term below
+float32's normal range (about 1e-38, i.e. products below about 1e-31) loses bits: the 48-bit accuracy holds for
+magnitudes between about 1e-20 and 1e30, which covers RDA's fields, increments, costs and controls.
+
 Measured on the Metal GPU (torch 2.15 MPS, 2026-12-20): float32 add, multiply, divide and sqrt equal the CPU's IEEE
 results bit for bit on 4M random operands over 1e-30..1e30, and ``two_sum`` / ``two_prod`` are exact on all of them.
 Each torch call is its own kernel, so nothing is reassociated or contracted between the steps of a transform.
@@ -30,6 +34,8 @@ from typing import Any, Iterable, Optional, Sequence, Tuple
 import numpy as np
 
 SPLITTER = 4097.0  # 2**12 + 1: splits a 24-bit significand into two 12-bit halves
+#: ``matmul`` forms at most this many double-float products at a time (each output column is independent)
+MATMUL_ELEMENTS = 1 << 24
 
 
 class _FF64Dtype:
@@ -113,11 +119,11 @@ class FF:
         import torch
 
         t = a.detach() if isinstance(a, torch.Tensor) else torch.as_tensor(np.asarray(a, dtype=np.float64))
+        if t.device.type == "mps":
+            raise ValueError("MPS has no float64: give the float64 values on the host")
         if t.dtype != torch.float64:
             t = t.to(torch.float64)
         dev = t.device if device is None else torch.device(device)
-        if t.device.type == "mps":
-            raise ValueError("MPS has no float64: give the float64 values on the host")
         hi = t.to(torch.float32)
         lo = (t - hi.to(torch.float64)).to(torch.float32)
         return cls(hi.to(dev), lo.to(dev))
@@ -263,6 +269,11 @@ class FF:
         n = self.numel()
         return fsum(self) / float(n)
 
+    def __eq__(self, other):
+        raise TypeError("FF == : compare with <, <=, >, >= or read the values (to_float64)")
+
+    __hash__ = None
+
     # order (exact: hi first, then lo, for normalised pairs)
     def _cmp(self, other):
         o = as_ff(other, self)
@@ -389,7 +400,7 @@ def div(x: Any, y: Any) -> FF:
 
 
 def sqrt(x: FF) -> FF:
-    """Double-float square root (one correction of the float32 root); 0 at 0."""
+    """Double-float square root (one correction of the float32 root); 0 at 0, NaN below 0 (as float64's)."""
     import torch
 
     pos = x.hi > 0
@@ -397,7 +408,7 @@ def sqrt(x: FF) -> FF:
     p, e = two_prod(s, s)
     r = add(x, FF(-p, -e))
     hi, lo = quick_two_sum(s, r.hi / (2.0 * s))
-    z = torch.zeros_like(hi)
+    z = torch.where(x.hi < 0, torch.full_like(hi, float("nan")), torch.zeros_like(hi))
     return FF(torch.where(pos, hi, z), torch.where(pos, lo, z))
 
 
@@ -456,8 +467,10 @@ def matmul(a: Any, b: Any) -> FF:
     vec = b.dim() == 1
     if vec:
         b = b.reshape(-1, 1)
-    prod = mul(a[:, :, None], b[None, :, :])           # (m, k, n)
-    out = fsum(prod, dim=1)                           # (m, n)
+    m, k, n = a.shape[0], a.shape[1], b.shape[1]
+    step = max(1, MATMUL_ELEMENTS // max(m * k, 1))    # columns of b per piece: (m, k, step) products at a time
+    outs = [fsum(mul(a[:, :, None], b[None, :, j:j + step]), dim=1) for j in range(0, n, step)]
+    out = outs[0] if len(outs) == 1 else FF.cat(outs, dim=1)
     return out[:, 0] if vec else out
 
 
