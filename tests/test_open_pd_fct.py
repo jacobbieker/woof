@@ -26,8 +26,11 @@ def test_the_switch_is_off_by_default_recorded_and_refused_under_strict(monkeypa
     from woof import numerics
     from woof.core import open_pd_fct, regional_speed
 
+    from woof import backend
+
     monkeypatch.setattr(numerics, "_mode", None)
     monkeypatch.setattr(exact, "ENABLED", False)
+    monkeypatch.setattr(backend, "active", lambda: "cuda")   # the Metal refusal: the test below
     for name in (open_pd_fct.ENV, "GPUWM_WRF_EXACT", "GPUWM_NUMERICS", regional_speed.ALL_FAST_ENV):
         monkeypatch.delenv(name, raising=False)
     assert not open_pd_fct.enabled()
@@ -41,6 +44,32 @@ def test_the_switch_is_off_by_default_recorded_and_refused_under_strict(monkeypa
     assert regional_speed.refused_under_strict() == [f"{open_pd_fct.ENV}=1"]
     with pytest.raises(ValueError, match="refused under strict numerics"):
         open_pd_fct.enabled()
+
+
+@pytest.mark.parametrize("active", ["mlx", "cpu"])
+def test_the_switch_is_refused_by_name_off_cuda(monkeypatch, active):
+    """kernels/open_pd_fct.cu's directed-rounding binary64 operations have no Metal translation."""
+    import woof.wrf_exact as exact
+    from woof import backend, numerics
+    from woof.core import open_pd_fct
+
+    monkeypatch.setattr(numerics, "_mode", None)
+    monkeypatch.setattr(exact, "ENABLED", False)
+    monkeypatch.setattr(backend, "active", lambda: active)
+    for name in ("GPUWM_WRF_EXACT", "GPUWM_NUMERICS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv(open_pd_fct.ENV, raising=False)
+    assert not open_pd_fct.enabled()          # unset: nothing to refuse
+    monkeypatch.setenv(open_pd_fct.ENV, "1")
+    with pytest.raises(ValueError, match=rf"GPUWM_OPEN_PD_FCT=1 is refused on WOOF_BACKEND={active}"):
+        open_pd_fct.enabled()
+
+
+def _skip_off_cuda():
+    from woof import backend
+    if backend.active() not in ("cuda", "hip", "hip-nvidia"):
+        pytest.skip(f"GPUWM_OPEN_PD_FCT=1 is refused by name on WOOF_BACKEND={backend.active()} "
+                    "(test_the_switch_is_refused_by_name_off_cuda)")
 
 
 def test_only_radiative_open_domains_are_covered():
@@ -107,6 +136,7 @@ def _mass(cp, state, q, mu, dnw):
 def test_every_cell_pays_only_what_it_holds_and_faces_balance(open_x, open_y, courant, vorder):
     """No floor (clamp=False) and no negative value, at Courant numbers above one as well; the total
     changes by exactly the donor flux through the open edges."""
+    _skip_off_cuda()
     import cupy as cp
     from woof.core import open_pd_fct
 
@@ -147,6 +177,7 @@ def test_every_cell_pays_only_what_it_holds_and_faces_balance(open_x, open_y, co
 def test_unlimited_interior_is_the_default_operator():
     """Where nothing is limited, cells clear of the open edges take the same high-order update as the
     default positive-definite stage."""
+    _skip_off_cuda()
     import cupy as cp
     from woof.core import moist, open_pd_fct
 
@@ -176,6 +207,8 @@ def test_forecast_off_is_the_default_and_on_needs_no_floor(monkeypatch):
     from woof.core import open_pd_fct
     from woof.core.dycore import step
     from test_open_pd_boundary import _open_moist_case
+
+    _skip_off_cuda()
 
     def run(value):
         if value is None:
