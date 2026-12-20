@@ -19,10 +19,16 @@ mean, over reports, of the members' variance, ddof 1), their ratio, and the spre
 an N-member ensemble against a single verifying value. Spread does not include the observation error, so a
 well-spread analysis ensemble has RMSE^2 ~ spread^2 + sigma_o^2.
 
+Gross-error check (opt-in, ``--gross-error K``): a report is left out of every score when
+``|O - A| > K * sigma_o``, with ``A`` the control (member 0) at the report and ``sigma_o`` OBSPROC's observation
+error (WRFDA ``obserr.txt``) for a sonde (FM-35) or a land surface report (FM-12) at its pressure. WRFDA's
+check_max_iv applies the same test to O-B with K = 5. Humidity has no OBSPROC error in these units and is not
+checked. Each set records ``gross_rejected``. Without the flag the scores are unchanged.
+
 The reports are fetched with Earth2Studio (run it with ``$WOOF_EARTH2_PYTHON``), or read from ``--obs``, a
 Parquet file of NNJAObsConv's long layout (``type``, ``variable``, ``observation``, ``lat``, ``lon``, ``pres``,
-``time``) made elsewhere. This script imports nothing from woof: numpy, pandas, xarray (and earth2studio when
-it fetches).
+``time``) made elsewhere. This script imports nothing from woof except ``woof.obs.obserr_wrfda`` for
+``--gross-error``: numpy, pandas, xarray (and earth2studio when it fetches).
 """
 from __future__ import annotations
 
@@ -170,8 +176,38 @@ def spread_skill(model, observed, scale=1.0) -> dict:
             "spread_over_rmse": round(spread / rmse, 4) if rmse else None}
 
 
-def score(frames, sets) -> dict:
-    """Spread-skill per report set (and per sonde set at 500 hPa) for frames opened as xarray Datasets."""
+#: OBSPROC error slot per report set variable; ``q`` has none.
+GROSS_SLOT = {"t": "t", "u": "u", "v": "v", "t2m": "t", "u10m": "u", "v10m": "v"}
+#: FM codes: FM-35 TEMP (sondes), FM-12 SYNOP (land surface).
+GROSS_FM = {"sonde": 35, "surface": 12}
+
+
+def obs_sigma(key, rows, table=None):
+    """OBSPROC sigma_o at each report of set ``key``, or None for a variable OBSPROC gives no error."""
+    slot = GROSS_SLOT.get(key.split("_", 1)[1])
+    if slot is None:
+        return None
+    if table is None:
+        from woof.obs.obserr_wrfda import ObsErrTable
+        table = ObsErrTable.load()
+    fm = GROSS_FM[key.split("_", 1)[0]]
+    pressure = rows["pres"].to_numpy(np.float64)
+    cache = {}
+    out = np.empty(len(pressure))
+    for index, value in enumerate(pressure):
+        if not np.isfinite(value):
+            out[index] = np.nan  # no pressure: no sigma_o, so the report is kept
+            continue
+        if value not in cache:
+            cache[value] = float(table.errors(fm, float(value))[slot])
+        out[index] = cache[value]
+    return out
+
+
+def score(frames, sets, gross=None, table=None) -> dict:
+    """Spread-skill per report set (and per sonde set at 500 hPa) for frames opened as xarray Datasets.
+
+    ``gross``: K of the opt-in gross-error check (see the module notes); None scores every report."""
     result = {}
     for key, rows in sets.items():
         if not len(rows):
@@ -179,11 +215,21 @@ def score(frames, sets) -> dict:
             continue
         model = np.stack([at_reports(frame, key, rows) for frame in frames])
         observed = rows["observation"].to_numpy(np.float64)
+        bad = None
+        if gross is not None:
+            sigma = obs_sigma(key, rows, table)
+            if sigma is not None:
+                bad = np.abs(observed - model[0]) > float(gross) * sigma
+                observed = np.where(bad, np.nan, observed)
         scale = 1000.0 if key == "sonde_q" else 1.0
         result[key] = spread_skill(model, observed, scale)
         if key.startswith("sonde_"):
             mask = rows["level"].to_numpy() == 500
             result[key + "_500"] = spread_skill(model[:, mask], observed[mask], scale)
+            if bad is not None:
+                result[key + "_500"]["gross_rejected"] = int(bad[mask].sum())
+        if bad is not None:
+            result[key]["gross_rejected"] = int(bad.sum())
     return result
 
 
@@ -210,6 +256,8 @@ def main(argv=None) -> int:
     parser.add_argument("folder", type=Path, help="the analysis-ensemble folder (earth2-run.json)")
     parser.add_argument("--obs", type=Path, default=None, help="NNJAObsConv long rows as Parquet (default: fetch)")
     parser.add_argument("--out", type=Path, default=None, help="write the scores here as JSON (default: print)")
+    parser.add_argument("--gross-error", type=float, default=None, metavar="K",
+                        help="leave out reports with |O - control| > K * OBSPROC sigma_o (WRFDA uses 5); default off")
     args = parser.parse_args(argv)
     frames_by_member = member_frames(args.folder)
     if len(frames_by_member) < 2:
@@ -219,13 +267,18 @@ def main(argv=None) -> int:
     sets = report_sets(within(reports, moment))
     frames = [xr.open_dataset(path) for path in frames_by_member.values()]
     try:
-        scores = score(frames, sets)
+        if args.gross_error is not None and not args.gross_error > 0:
+            raise SystemExit("--gross-error K needs K > 0")
+        scores = score(frames, sets, gross=args.gross_error)
     finally:
         for frame in frames:
             frame.close()
     document = {"folder": str(args.folder.resolve()), "analysis_time": moment.isoformat(),
                 "members": list(frames_by_member), "observations": "NNJA PrepBUFR (NNJAObsConv) within +-1.5 h"
                 + (f", read from {args.obs}" if args.obs else ""),
+                **({"gross_error": {"k": args.gross_error, "test": "|O - control| > k * sigma_o",
+                                    "sigma_o": "WRFDA OBSPROC obserr.txt (FM-35 sondes, FM-12 land surface)"}}
+                   if args.gross_error is not None else {}),
                 "units": {"t": "K", "q": "g/kg", "u": "m/s", "v": "m/s"}, "scores": scores}
     text = json.dumps(document, indent=1)
     if args.out:
