@@ -6657,13 +6657,15 @@ class _PostedFetch:
         from woof import fetch_as_posted
         from woof.source_posting import POSTING_DIRNAME
 
+        from woof.fetch import cycle_key as fetch_cycle_key
+
         self.data_dir = Path(data_dir)
         self.folder = self.data_dir / POSTING_DIRNAME
         cycle = str(hints.get("cycle") or "")
         #: What :func:`woof.go_cli._record_fetch_end` matches the
         #: schedule against; ``latest`` takes the schedule's own cycle.
         self.plan = {"data": str(self.data_dir), "source": str(hints["source"]),
-                     "cycle": None if cycle == "latest" else cycle[:13]}
+                     "cycle": None if cycle == "latest" else fetch_cycle_key(cycle)}
         self.view = _GoObserver(observer)
         self.launched = time.time()
         self.stop_event = fetch_as_posted.stop_event(self.data_dir)
@@ -6766,7 +6768,8 @@ class _PostedFetch:
         schedule = self._fresh(self.folder / POSTING_SCHEDULE_NAME)
         if schedule is None or schedule.get("source") != self.plan["source"]:
             return None
-        cycle = str(schedule.get("cycle") or "")[:13]
+        from woof.fetch import cycle_key
+        cycle = cycle_key(schedule.get("cycle"))
         if self.plan["cycle"] is None:
             self.plan["cycle"] = cycle
         return schedule if cycle == self.plan["cycle"] else None

@@ -3211,7 +3211,8 @@ def future_cycle_refusal(plan: dict, *, now=None) -> str | None:
         return None
     source = str(plan.get("source") or "")
     try:
-        cycle = _datetime.strptime(str(plan.get("cycle") or "")[:13], "%Y-%m-%dT%H")
+        key = fetch.cycle_key(plan.get("cycle"))
+        cycle = _datetime.strptime(key, "%Y-%m-%dT%H:%M" if len(key) == 16 else "%Y-%m-%dT%H")
         if not (fetch.cycle_is_probeable(source)
                 and source_posting.posting(source).waited):
             return None
@@ -3912,9 +3913,10 @@ def _fresh_schedule(folder: Path, plan: dict, *, since: float) -> bool:
         return False
     if not isinstance(schedule, dict):
         return False
-    cycle = str(plan.get("cycle") or "")[:13]
+    from woof.fetch import cycle_key
+    cycle = cycle_key(plan.get("cycle"))
     return (schedule.get("source") == plan.get("source")
-            and str(schedule.get("cycle") or "")[:13] == cycle)
+            and cycle_key(schedule.get("cycle")) == cycle)
 
 
 def _record_fetch_end(folder: Path, plan: dict, *, since: float,

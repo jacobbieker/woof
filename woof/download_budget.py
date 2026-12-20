@@ -61,7 +61,7 @@ REQUEST_KEYS = ("source", "cycle", "hours", "area", "point", "radius_km",
                 "cadence", "forecast_start_hour", "source_root",
                 "era5_provider", "era5_product", "member", "mode",
                 "transport", "p_top_pa", "all_levels", "out",
-                "source_parameters")
+                "source_parameters", "earth2_ic_source")
 
 
 def table_path() -> Path:
@@ -187,13 +187,11 @@ def _cycle(request: Mapping[str, Any], source: str) -> datetime | None:
         return raw.replace(tzinfo=None)
     from woof import fetch
 
-    text = str(raw)
-    if len(text) >= 16 and text[13] == ":" and text[14:16] != "00":
-        # A minute cycle (an Earth-2 analysis, or an Earth-2 forecast from
-        # one; the fetch parser admitted it): priced at its own minute, where
-        # [:13] read it as the hour before.
-        return datetime.strptime(text[:16], "%Y-%m-%dT%H:%M")
-    return fetch.parse_cycle(text[:13], source)
+    # A minute cycle (an Earth-2 analysis, or an Earth-2 forecast from one)
+    # keeps its minute, where [:13] read 07:40 as 07:00.
+    ic_source = request.get("earth2_ic_source")
+    return fetch.parse_cycle(fetch.cycle_key(raw), source,
+                             **({"ic_source": ic_source} if ic_source else {}))
 
 
 def _int(request: Mapping[str, Any], key: str, default: int | None) -> int | None:

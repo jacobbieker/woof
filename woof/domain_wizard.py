@@ -2107,6 +2107,8 @@ def local_staging_lines(source: str, *, cycle: str, hours, cadence,
     lines: list[str] = []
     request = layout["request"]
     try:
+        # A root-layout (local-file) source posts whole hours; a minute cycle
+        # (only an Earth-2 source, which has no root layout) skips these lines.
         first = datetime.strptime(str(cycle), "%Y-%m-%dT%H") + timedelta(
             hours=int(start_hour or 0))
         step = int(cadence) if cadence else int(

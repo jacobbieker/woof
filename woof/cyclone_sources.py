@@ -278,7 +278,8 @@ def fetch_hints(*, source: str, moment: datetime, hours: int,
     hints = {"source": source, "cycle": cycle_text(moment),
              "hours": rounded, "out": f"data/{source}-cyclone-{cycle_stamp(moment)}"}
     hints.update(owned_hints)
-    if EARTH2_IC_SOURCE.get() is not None:
+    if EARTH2_IC_SOURCE.get() is not None and moment.minute:
+        # Only a minute cycle needs it; a whole-hour table stays as it always was.
         hints["earth2_ic_source"] = EARTH2_IC_SOURCE.get()
     if cadence is not None and not adapter.acquisition_owner:
         hints["cadence"] = cadence

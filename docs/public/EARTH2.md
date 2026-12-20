@@ -710,9 +710,11 @@ analysis. `woof domain --source earth2-fcn3 --cycle 2026-11-05T07:40
 
 Refused by name: a minute cycle on an Earth-2 forecast source with no
 Earth-2 analysis IC (or an hourly one such as `era5`), `earth2_ic_source`
-on any other source, boundary cycle or lead offsets on a minute cycle,
+on any other source or beside `initial_source`, boundary cycle or lead
+offsets on a minute cycle,
 re-timing a config to or from a minute with `woof go --cycle`, and a
-minute cycle in a posted member set's preparation handoff. Whole-hour
+minute cycle in a posted member set's preparation handoff. A whole-hour
+job names no IC to setup (healda-v2 or aida included), so whole-hour
 configs, argv and handoffs are unchanged.
 
 Which rows can start, from the table (`input_channels`, else `channels`;

@@ -473,10 +473,12 @@ def need_answer(window: Window, need: Need, *, probe=None,
 def _refusal_document(source: str, cycle: datetime | None, basis: str,
                       hours: int | None, as_posted: bool, why: str,
                       checked: datetime) -> dict[str, object]:
+    from woof.fetch import cycle_text
+
     return {
         "schema": READINESS_SCHEMA, "checked_at": rows.instant(checked),
         "source": source, "member": None,
-        "cycle": None if cycle is None else cycle.strftime("%Y-%m-%dT%H"),
+        "cycle": None if cycle is None else cycle_text(cycle),
         "cycle_basis": basis, "window": {"hours": hours},
         "as_posted": bool(as_posted), "posting": None, "state": "refused",
         "ready": False, "start_needs": [], "expected_ready_at": None,
@@ -795,7 +797,7 @@ def readiness(source: str, cycle: datetime | str, hours: int, *,
         "checked_at": rows.instant(checked),
         "source": source,
         "member": window.member,
-        "cycle": window.cycle.strftime("%Y-%m-%dT%H"),
+        "cycle": fetch.cycle_text(window.cycle),
         "cycle_basis": basis,
         "window": {"start_lead": window.start_lead, "hours": hours,
                    "cadence": window.spacing,

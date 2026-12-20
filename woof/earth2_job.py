@@ -194,11 +194,12 @@ def run_job(spec, out, *, earth2_input=None, geog_root=None, ic_analysis=None):
         # off the hour (a start from an Earth-2 analysis), which strftime("%H") silently dropped.
         from woof.fetch import cycle_text
         cycle_token = cycle_text(datetime.fromisoformat(spec["cycle"].replace("Z", "+00:00")))
-        # A forecast from an Earth-2 analysis IC (--ic-source earth2-healda-v2) names it to setup, which
-        # writes it as [fetch].earth2_ic_source and admits the minute cycle on it; the hourly ICs say nothing.
+        # A forecast at a minute from an Earth-2 analysis IC (--ic-source earth2-healda-v2) names it to setup,
+        # which writes it as [fetch].earth2_ic_source and admits the minute cycle on it.  A whole-hour job (any
+        # IC) says nothing, so its config, fetch argv and handoff checks stay as they were.
         from woof.earth2_run import analysis_ic
         ic_args = (["--earth2-ic-source", spec["ic_source"]]
-                   if analysis_ic(spec.get("ic_source")) is not None else [])
+                   if ":" in cycle_token and analysis_ic(spec.get("ic_source")) is not None else [])
         history_interval = str(min(21600, spec["hours"] * 3600))
         hardware_args = ["--card", spec["card"]] if "card" in spec else []
         # --geog-root names the tree every preparation of this job reads (domain, prep, ensemble).

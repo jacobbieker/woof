@@ -1234,6 +1234,17 @@ def _check_earth2_ic_source_hint(source: str, ic_source: str) -> None:
                          f"one of {', '.join(sorted(known))}")
 
 
+def cycle_key(text: object) -> str:
+    """A cycle string's match key: ``YYYY-MM-DDTHH`` for a whole hour (as the
+    ``[:13]`` matches always read it), ``YYYY-MM-DDTHH:MM`` for a minute cycle,
+    whichever spelling (``2026-11-05T07:40`` or ``2026-11-05T07:40:00Z``) it came in."""
+
+    value = str(text or "")
+    if len(value) >= 16 and value[13] == ":" and value[14:16] != "00":
+        return value[:16]
+    return value[:13]
+
+
 def cycle_text(cycle: datetime) -> str:
     """``YYYY-MM-DDTHH`` at a whole hour (as always), ``YYYY-MM-DDTHH:MM`` off it."""
 
@@ -4406,6 +4417,7 @@ def _fetch_gfs_locked(*, cycle: datetime, hours: tuple[int, ...], area: Area,
             area.lat_north, area.lon_east))
         command = [
             "woof", "fetch", "--source", source,
+            # Posted GRIB sources only: their cycles are whole hours (parse_cycle refuses a minute).
             "--cycle", cycle.strftime("%Y-%m-%dT%H"),
             # --hours is the window LENGTH, so a window that begins at a
             # forecast lead resumes to the same set it was cut from.
@@ -4950,6 +4962,7 @@ def _fetch_gfs_fullfile_locked(*, cycle: datetime, hours: tuple[int, ...],
         cadence = hours[1] - hours[0] if len(hours) > 1 else 3
         command = [
             "woof", "fetch", "--source", source,
+            # Posted GRIB sources only: their cycles are whole hours (parse_cycle refuses a minute).
             "--cycle", cycle.strftime("%Y-%m-%dT%H"),
             "--hours", str(hours[-1] - hours[0]),
             "--cadence", str(cadence),
@@ -9533,6 +9546,12 @@ def validate_fetch_hints(table: dict, *, source: str) -> None:
     if table.get("mode") is not None and table["mode"] not in FETCH_MODES:
         raise ValueError(f"mode = {table['mode']!r} in {prefix} is not a fetch mode; "
                          f"what to do: write one of {', '.join(repr(m) for m in FETCH_MODES)}.")
+    if table.get("earth2_ic_source") is not None and table.get("initial_source") is not None:
+        # Asked before boundary_fetch_request, which takes initial_source off the table.
+        raise ValueError(
+            f"earth2_ic_source and initial_source in {prefix} both name the run's start: "
+            "earth2_ic_source is the analysis an Earth-2 forecast source starts from, "
+            "initial_source a separate analysis beside a mapped boundary source; keep one")
     from woof.initial_source import boundary_fetch_request
     table = boundary_fetch_request(table)
     # Common spellings precede every source, product and local-input branch.
