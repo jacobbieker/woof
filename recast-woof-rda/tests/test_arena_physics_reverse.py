@@ -306,7 +306,8 @@ def _stage(nbytes, chunks=8):
     del held
 
 
-@pytest.mark.skipif(not _card(), reason="needs a CUDA card")
+@pytest.mark.skipif(not _card() or getattr(cp, "__woof_facade__", False),
+                    reason="needs a CUDA card: it drives the card out of memory, which Metal reports as a command-buffer RuntimeError")
 def test_on_the_card_a_physics_reverse_beyond_the_scratch_runs_beside_the_arena_made_after_it():
     """The driver's order on the card. The first reverse step runs with no arena and its physics reverse is measured;
     the arena is made after it. The stage takes 1.5 x the step scratch (the TEMPO stage's ratio in the driver, 6.4 to
