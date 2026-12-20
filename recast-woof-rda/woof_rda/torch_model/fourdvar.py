@@ -352,6 +352,9 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
     # the device's arithmetic (float32 on MPS, float64 elsewhere), or a named / given ``Precision`` (tests, FU-S3b)
     prec = precision_for(dev) if precision is None else (PRECISIONS[precision] if isinstance(precision, str)
                                                          else precision)
+    if getattr(prec, "emulated", False):
+        raise NotImplementedError("ff64 (emulated float64) covers B so far; the operators and the solver follow "
+                                  "(FU-S3b)")
     if dev.type == "cuda":
         torch.cuda.reset_peak_memory_stats(dev)
     card = CardPeak()

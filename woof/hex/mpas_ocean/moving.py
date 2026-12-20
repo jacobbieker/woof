@@ -153,13 +153,13 @@ class ReferenceDepths:
         ``depths`` when given: the same grid's tile depths computed before)."""
         from types import SimpleNamespace
 
-        from netCDF4 import Dataset
+        from woof import netcdf_bridge
 
         from ..hydro_remap import mesh_cells
         from . import global_init_v842 as gi
         names = ("latCell", "lonCell", "nEdgesOnCell", "cellsOnCell", "verticesOnCell", "areaCell", "latVertex",
                  "lonVertex")
-        with Dataset(grid) as ds:
+        with netcdf_bridge.open_dataset(grid) as ds:
             arrays = {k: np.asarray(ds.variables[k][:]) for k in names}
         if depths is None:
             depth, _ = gi.bathymetry_cell_means(gi.CellGeometry.from_arrays(arrays, one_based=True), bathymetry,
