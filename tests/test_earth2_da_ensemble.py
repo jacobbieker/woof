@@ -427,7 +427,7 @@ def test_member_frames_are_named_like_the_forecast_rows_members(tmp_path):
     assert submitted == [(f"earth2-aida-20261105T0740-m{m:04d}-f0000.nc", m, s) for m, s in ((0, 0), (1, 11), (2, 22))]
 
 
-def _ensemble_folder(root, members=(0, 1, 2)):
+def _ensemble_folder(root, members=(0, 1, 2), deny=()):
     from netCDF4 import Dataset
     _, row = earth2_run.resolve_model("aida")
     root.mkdir(parents=True)
@@ -444,7 +444,7 @@ def _ensemble_folder(root, members=(0, 1, 2)):
                       "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
     donor = root / "donor.nc"
     donor.write_bytes(b"donor")
-    spec = earth2_run.analysis_ensemble("aida", row, T, list(members), thin=0.8, seed=5)
+    spec = earth2_run.analysis_ensemble("aida", row, T, list(members), thin=0.8, seed=5, deny=deny)
     receipt = {"schema": "gpuwm-earth2-fetch-v2", "source": "earth2-aida", "model": "aida", "model_row": row,
                "model_table_sha256": hashlib.sha256(earth2_run.TABLE.read_bytes()).hexdigest(),
                "initial_condition_source": "nnja", "cycle": T.isoformat(), "hours": 0, "forecast_start_hour": 0,
@@ -567,3 +567,103 @@ def test_spread_skill_of_a_synthetic_ensemble(tmp_path):
     assert 0.6 < surface["spread"] < 1.05 and surface["rmse_mean"] < 1.0
     assert scores["sonde_t_500"]["n"] == n and scores["sonde_u"] == {"n": 0}
     assert np.isclose(tool.bilinear(grid.values, lat, lon, [lat[3]], [lon[5]])[0], truth[3, 5])
+
+
+# --------------------------------------------------------------------------- review fixes
+def test_a_reports_stratum_does_not_depend_on_the_order_of_its_rows():
+    # Soundings that drift across a 10 degree box between levels: the box comes from a canonical row.
+    rows = []
+    for index in range(400):
+        for level, pressure in enumerate((85000.0, 50000.0, 25000.0)):
+            rows.append({"time": pd.Timestamp("2026-11-05T07:30"), "station": f"U{index:04d}", "class": "ADPUPA",
+                         "type": 120.0, "pres": pressure, "lat": 9.0 + 0.9 * level + (index % 3) * 0.01,
+                         "lon": 9.5 + 0.4 * level, "observation_t": 250.0})
+    frame = pd.DataFrame(rows)
+    key = ens.stream_key(4, 1, "thin", 0)
+    kept, record = ens.thin(frame, "prepbufr", 0.5, key)
+    for seed in (1, 2, 3):
+        shuffled = frame.sample(frac=1.0, random_state=seed)
+        again, other = ens.thin(shuffled, "prepbufr", 0.5, key)
+        assert set(again["station"]) == set(kept["station"]) and other["strata"] == record["strata"]
+        ids, _ = ens.report_ids(shuffled)
+        first = ens.canonical_rows(shuffled, ids)
+        codes, _ = ens.strata(shuffled, first, "prepbufr", ens.BIN_DEGREES)
+        assert len(set(codes)) == record["strata"]
+
+
+def test_a_plain_request_never_adopts_a_deny_folder_and_adopts_noise_members_on_record(tmp_path, request_capture):
+    _, row = earth2_run.resolve_model("aida")
+    common = dict(model_id="aida", row=row, cycle=T, hours=0, crop=None, ic_source="nnja", forecast_start_hour=0)
+    denied, _ = _ensemble_folder(tmp_path / "denied", deny=("satwnd",))
+    for members in ([0], [2]):
+        assert earth2_run.reuse_completed(root=denied, out=tmp_path / f"d{members[0]}", members=members,
+                                          **common) is None
+    noise, _ = _ensemble_folder(tmp_path / "noise")
+    control = earth2_run.reuse_completed(root=noise, out=tmp_path / "c", members=[0], **common)
+    assert control["adopted_analysis_members"]["control"] == [0]
+    assert control["adopted_analysis_members"]["ensemble_members"] == []
+    member = earth2_run.reuse_completed(root=noise, out=tmp_path / "m", members=[2], **common)
+    assert member["adopted_analysis_members"] == {"control": [], "ensemble_members": [2], "from": str(noise)}
+    # with nothing to adopt, a plain member past 0 is not a deterministic analysis to make
+    with pytest.raises(ValueError, match="an analysis has one member"):
+        request_capture("lone", model="earth2-aida", member="2")
+
+
+def test_deny_refuses_unknown_prefixes_and_tokens_that_match_nothing():
+    _, row = earth2_run.resolve_model("aida")
+    with pytest.raises(ValueError, match="unknown prefix 'platform'"):
+        earth2_run.analysis_ensemble("aida", row, T, [0], deny=["platform:SYNOP"])
+    with pytest.raises(ValueError, match="unknown prefix"):
+        ens.deny(_reports(10), "prepbufr", ["kind:x"])
+    frames = [_reports(200), _reports(50)]
+    with pytest.raises(ValueError, match="matched no report in any stream"):
+        ens.apply_member(frames, ["adpsfc", "adpupa"], {"deny": ["ADPUPA", "type:999"]}, 0)
+    out, record = ens.apply_member(frames, ["adpsfc", "adpupa"], {"deny": ["ADPUPA"]}, 0)
+    assert record["deny"] == {"adpsfc": 600, "adpupa": 650}  # the token also names the adpupa stream
+
+
+def test_a_perturbation_that_perturbs_nothing_is_refused():
+    spec = {"base_seed": 1, "perturb": 1.0, "obs_error_table": ens.obs_error_table(), "deny": []}
+    radiances = pd.DataFrame({"lat": [1.0, 2.0], "lon": [3.0, 4.0], "observation": [250.0, 251.0]})
+    with pytest.raises(ValueError, match="no conventional temperature"):
+        ens.apply_member([radiances], ["1bamua"], spec, 1)
+    out, record = ens.apply_member([radiances, _reports(50)], ["1bamua", "adpsfc"], spec, 1)
+    assert set(record["perturb"]) == {"adpsfc"}
+
+
+def test_spread_skill_leaves_out_reports_off_a_regional_frame():
+    tool = _tool()
+    lat = np.array([50.0, 45.0, 40.0])
+    lon = np.array([350.0, 355.0, 0.0, 5.0])
+    values = np.arange(12.0).reshape(3, 4)
+    got = tool.bilinear(values, lat, lon, [45.0, 45.0, 60.0, 45.0, 45.0], [355.0, -2.5, 45.0, 20.0, 340.0])
+    assert got[0] == values[1, 1] and np.isclose(got[1], (values[1, 1] + values[1, 2]) / 2)
+    assert np.isnan(got[2:]).all()  # north of the frame, east of it, and west (no wrap on a regional axis)
+    world = np.arange(36.0)[None, :].repeat(3, axis=0)
+    wrapped = tool.bilinear(world, lat, np.arange(0, 360, 10.0), [45.0], [355.0])
+    assert np.isclose(wrapped[0], 17.5)  # global: 350 to 0 wraps
+    stats = tool.spread_skill(np.array([[1.0, np.nan], [2.0, np.nan]]), np.array([1.5, 3.0]))
+    assert stats["n"] == 1
+
+
+def test_member_zero_keeps_the_row_seed_in_any_member_order(request_capture):
+    request = request_capture("order", model="earth2-aida", member="2,0", da_obs_thin=0.8, seed=11)
+    spec = request["ensemble"]
+    plan = {item["member"]: item["seed"] for item in spec["member_plan"]}
+    plain = request_capture("plain0", model="earth2-aida")
+    assert spec["control_seed"] == plain["seed"] != request["seed"]
+    assert earth2_runner._frame_seeds(request, spec) == [plan[2], plain["seed"]]
+
+
+def test_a_negative_seed_is_refused():
+    _, row = earth2_run.resolve_model("aida")
+    with pytest.raises(ValueError, match="non-negative integer"):
+        earth2_run.analysis_ensemble("aida", row, T, [0, 1], thin=0.5, seed=-1)
+
+
+def test_hex_cycle_words_keep_a_minute():
+    from woof.hex import packaged_intermediate
+    argv = packaged_intermediate.fetch_argv({"engine_source_id": "earth2-aida"}, T, (0,), Path("g"))
+    assert argv[argv.index("--cycle") + 1] == "2026-11-05T07:40"
+    hourly = packaged_intermediate.fetch_argv({"engine_source_id": "gfs"}, datetime(2026, 11, 5, 6), (0, 6), Path("g"))
+    assert hourly[hourly.index("--cycle") + 1] == "2026-11-05T06"

@@ -12,7 +12,8 @@ ones the O-A gate of docs/public/EARTH2.md used: NNJA PrepBUFR (Earth2Studio ``N
 * surface: land reports, types 181/187 (2 m temperature) and 281/287 (10 m wind);
 * sondes: types 120 (t, q) and 220 (u, v) at the pressure levels the frames carry, and at 500 hPa alone.
 
-Model values are bilinear in latitude and longitude at each report, with no height correction at the surface.
+Model values are bilinear in latitude and longitude at each report, with no height correction at the surface;
+reports outside a frame's extent are left out (NaN), and longitude wraps only on a global frame.
 For each set: the RMSE of the ensemble mean against the reports, the ensemble spread (the square root of the
 mean, over reports, of the members' variance, ddof 1), their ratio, and the spread scaled by sqrt((N+1)/N) for
 an N-member ensemble against a single verifying value. Spread does not include the observation error, so a
@@ -61,24 +62,45 @@ def analysis_time(folder) -> datetime:
 
 
 def bilinear(values, lat_axis, lon_axis, lat, lon):
-    """``values`` (lat, lon) bilinear at the points; longitudes wrap, latitude may descend."""
+    """``values`` (lat, lon) bilinear at the points; latitude may descend. Longitude wraps only on a global axis
+    (one that closes the circle within a step); points outside the frame's latitude or longitude extent are NaN."""
     values = np.asarray(values, dtype=np.float64)
     lat_axis = np.asarray(lat_axis, dtype=np.float64)
-    lon_axis = np.asarray(lon_axis, dtype=np.float64)
+    lon_axis = np.mod(np.asarray(lon_axis, dtype=np.float64), 360.0)
     lat = np.asarray(lat, dtype=np.float64)
     lon = np.mod(np.asarray(lon, dtype=np.float64), 360.0)
-    step = lon_axis[1] - lon_axis[0]
-    position = (lon - lon_axis[0]) / step
-    i0 = np.floor(position).astype(int) % len(lon_axis)
-    i1 = (i0 + 1) % len(lon_axis)
-    wx = position - np.floor(position)
+    out = np.full(lat.shape, np.nan)
+    step = float(lon_axis[1] - lon_axis[0]) if len(lon_axis) > 1 else 0.0
+    if step <= 0.0 and len(lon_axis) > 1:
+        step = float(np.mod(lon_axis[1] - lon_axis[0], 360.0))
+    if step <= 0.0 or len(lat_axis) < 2:
+        return out
+    global_lon = abs(len(lon_axis) * step - 360.0) <= 1e-6 * 360.0
+    position = np.mod(lon - lon_axis[0], 360.0) / step
+    if global_lon:
+        inside_lon = np.ones(lon.shape, dtype=bool)
+    else:
+        inside_lon = position <= len(lon_axis) - 1 + 1e-9
     order = np.argsort(lat_axis)
     ascending = lat_axis[order]
-    j = np.clip(np.searchsorted(ascending, lat) - 1, 0, len(ascending) - 2)
-    wy = (lat - ascending[j]) / (ascending[j + 1] - ascending[j])
+    inside = inside_lon & (lat >= ascending[0]) & (lat <= ascending[-1]) & np.isfinite(lat) & np.isfinite(lon)
+    if not inside.any():
+        return out
+    position, lat_in = position[inside], lat[inside]
+    i0 = np.floor(position).astype(int)
+    wx = position - i0
+    if global_lon:
+        i0 %= len(lon_axis)
+        i1 = (i0 + 1) % len(lon_axis)
+    else:
+        i0 = np.minimum(i0, len(lon_axis) - 1)
+        i1 = np.minimum(i0 + 1, len(lon_axis) - 1)
+    j = np.clip(np.searchsorted(ascending, lat_in) - 1, 0, len(ascending) - 2)
+    wy = (lat_in - ascending[j]) / (ascending[j + 1] - ascending[j])
     j0, j1 = order[j], order[j + 1]
-    return ((1 - wy) * ((1 - wx) * values[j0, i0] + wx * values[j0, i1])
-            + wy * ((1 - wx) * values[j1, i0] + wx * values[j1, i1]))
+    out[inside] = ((1 - wy) * ((1 - wx) * values[j0, i0] + wx * values[j0, i1])
+                   + wy * ((1 - wx) * values[j1, i0] + wx * values[j1, i1]))
+    return out
 
 
 def report_sets(reports) -> dict:

@@ -890,11 +890,21 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
     # An analysis ensemble (--da-obs-*, --da-background-members) is reused only by the same ensemble request;
     # a request naming none may still adopt one of its members from a folder it was handed (--reuse-fetch,
     # hex --earth2-input), never from its own --out.
+    # A plain request adopts from a handed folder only:
+    # - never from a deny folder (every member, m0000 included, has had observation types removed);
+    # - m0000 from a noise-only folder, which is the plain analysis itself;
+    # - a member past 0 as that ensemble member, on request (hex --earth2-input, --reuse-fetch --member k): a plain
+    #   analysis has no such member to make, so the adoption is recorded as such.
     made = (saved.get("analysis_ensemble") or {}).get("options")
     if analysis_ensemble is not None and made != analysis_ensemble:
         return None
-    if analysis_ensemble is None and made is not None and root == Path(out).expanduser().resolve():
-        return None
+    adopted_members = None
+    if analysis_ensemble is None and made is not None:
+        if root == Path(out).expanduser().resolve() or made.get("deny"):
+            return None
+        adopted_members = {"control": [m for m in members if int(m) == 0],
+                           "ensemble_members": [m for m in members if int(m) != 0],
+                           "from": str(root)}
     first = saved["forecast_start_hour"]
     last = first + saved["hours"]
     if first > forecast_start_hour or last < forecast_start_hour + hours:
@@ -955,6 +965,8 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
                           "verified_files": len(files), "verified_donor": analysis,
                           "seconds": time.perf_counter()-started,
                           "parallelism": "up to four hash threads; serial HDF5 metadata"})
+    if adopted_members is not None:
+        receipt["adopted_analysis_members"] = adopted_members
     out.mkdir(parents=True, exist_ok=True)
     if not same_root:
         (out / RECEIPT).write_text(json.dumps(receipt, indent=2) + "\n")
@@ -1228,6 +1240,12 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                                      **({"analysis_ensemble": ensemble_identity(ensemble)} if ensemble else {}))
             if reused is not None:
                 return reused
+    if (row.get("kind") == "assimilation" and not (ensemble or {}).get("member_plan")
+            and any(int(m) != 0 for m in members)):
+        raise ValueError(f"{model_id} member {', '.join(str(m) for m in members if int(m) != 0)}: an analysis "
+                         "has one member (0) unless it is an ensemble; make the ensemble with --da-obs-thin, "
+                         "--da-obs-perturb or --da-background-members, or adopt its member from that ensemble's "
+                         "folder (--reuse-fetch DIR, hex --earth2-input DIR)")
     if not prepare_only and no_local_gpu():
         raise ValueError(f"{NO_LOCAL_GPU_ENV} is set; Earth2 generation cannot open the local GPU. "
                          "Run generation in an admitted GPU environment with this switch unset")
@@ -1296,7 +1314,8 @@ def run_model(*, model: str | None, cycle: datetime, hours: int, area, out: Path
                                             assimilation_steps=observations["assimilation_steps"])
         if ensemble:
             # Opt-in only: a request without the --da-obs-* / --da-background-members words is unchanged.
-            request["ensemble"] = ensemble
+            request["ensemble"] = (dict(ensemble, control_seed=int(row.get("seed", row.get("member", {}).get("seed", 0))))
+                                   if ensemble.get("member_plan") else ensemble)
         if obs_source != "nnja":
             request["observations"] = dict(observations,
                                            wis2=wis2_observations(out, cycle, observations, obs_source,
@@ -1406,6 +1425,10 @@ def analysis_ensemble(model_id, row, cycle, members, *, thin=None, deny=(), pert
     and is recorded either way."""
     from woof.obs import e2s_da_ensemble as ens
     deny = tuple(dict.fromkeys(str(token).strip() for token in (deny or ()) if str(token).strip()))
+    for token in deny:
+        ens.deny_token(token)  # an unknown prefix is refused before anything is fetched
+    if seed is not None and int(seed) < 0:
+        raise ValueError(f"--seed {seed}: the base seed of numpy.random.SeedSequence must be a non-negative integer")
     noise = thin is not None or perturb is not None or bool(background_members)
     if row.get("kind") != "assimilation" or not (noise or deny):
         if seed is not None and row.get("kind") == "assimilation":

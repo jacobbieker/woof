@@ -1552,7 +1552,10 @@ def _frame_seeds(request, spec):
     if spec is None or not spec.get("member_plan"):
         return None
     seeds = {int(item["member"]): int(item["seed"]) for item in spec["member_plan"]}
-    return [int(request["seed"]) if int(member) == 0 else seeds[int(member)] for member in request["members"]]
+    # The control's seed is the row's (a plain member-0 run's), whatever the member list's order (2,0 runs with the
+    # request seed of member 2).
+    control = int(spec.get("control_seed", request["seed"]))
+    return [control if int(member) == 0 else seeds[int(member)] for member in request["members"]]
 
 
 def _ensemble_record(spec, members):

@@ -210,6 +210,15 @@ def report_ids(pdf):
     return ids, first
 
 
+def canonical_rows(pdf, ids):
+    """Each report's canonical row: the one with the smallest :func:`row_hashes` value, so the report's stratum box
+    (from that row's position) does not depend on the order of its rows."""
+    hashes = row_hashes(pdf)
+    order = np.lexsort((hashes, ids))
+    _, start = np.unique(ids[order], return_index=True)
+    return order[start]
+
+
 def strata(pdf, rows, stream, bin_degrees=BIN_DEGREES):
     """``(codes, hashes)``: the stratum number of each of ``rows`` (stream, platform columns and the
     latitude-longitude box) and one identity hash per stratum, from its label."""
@@ -242,23 +251,41 @@ def _words(series):
     return series.astype("Float64").round().astype("Int64").astype(str).to_numpy()
 
 
-def deny(frame, stream, tokens):
+DENY_PREFIXES = ("stream", "class", "type", "satellite")
+
+
+def deny_token(token):
+    """``(prefix, word)`` of a deny token (prefix "" when none); an unknown prefix is refused."""
+    text = str(token).strip()
+    kind, _, word = text.partition(":") if ":" in text else ("", "", text)
+    kind, word = kind.strip().lower(), word.strip().lower()
+    if kind and kind not in DENY_PREFIXES:
+        raise ValueError(f"--da-obs-deny {text!r}: unknown prefix {kind!r}; use one of "
+                         f"{', '.join(p + ':' for p in DENY_PREFIXES)} or a bare word")
+    if not word:
+        raise ValueError(f"--da-obs-deny {text!r}: name a stream, class, type or satellite")
+    return kind, word
+
+
+def deny(frame, stream, tokens, matched=None):
     """``frame`` without the rows any deny token matches, and the count removed. A token naming the stream
-    empties it."""
+    empties it. ``matched``, a dict, gains each token's count of matching rows."""
     if frame is None or not tokens:
         return frame, 0
     pdf, was_cudf = _pandas(frame)
     keep = np.ones(len(pdf), dtype=bool)
     for token in tokens:
-        kind, _, word = str(token).partition(":") if ":" in str(token) else ("", "", str(token))
-        word = word.strip().lower()
+        kind, word = deny_token(token)
+        hit = np.zeros(len(pdf), dtype=bool)
         if kind in ("", "stream") and word == str(stream).lower():
-            keep[:] = False
-            break
+            hit[:] = True
         for column, kinds in (("class", ("", "class")), ("type", ("", "type")),
                               ("satellite", ("", "satellite")), ("satellite_id", ("", "satellite"))):
             if kind in kinds and column in pdf.columns:
-                keep &= _words(pdf[column]) != word
+                hit |= _words(pdf[column]) == word
+        if matched is not None:
+            matched[str(token)] = matched.get(str(token), 0) + int(hit.sum())
+        keep &= ~hit
     removed = int(len(pdf) - keep.sum())
     if not removed:
         return frame, 0
@@ -271,7 +298,8 @@ def thin(frame, stream, fraction, key, bin_degrees=BIN_DEGREES):
     if frame is None or len(frame) == 0:
         return frame, {"reports": 0, "kept": 0, "strata": 0}
     pdf, was_cudf = _pandas(frame)
-    ids, first = report_ids(pdf)
+    ids, _ = report_ids(pdf)
+    first = canonical_rows(pdf, ids)
     stratum, labels = strata(pdf, first, stream, bin_degrees)
     hashes = report_hashes(pdf, first)
     draw = uniforms(hashes, key)
@@ -373,10 +401,11 @@ def apply_member(frames, streams, spec, member):
     base = spec.get("base_seed")
     record = {"member": member, "deny": {}, "thin": {}, "perturb": {}}
     out = list(frames)
+    matched = {str(token): 0 for token in tokens}
     for index, (stream, frame) in enumerate(zip(streams, frames)):
         current = frame
         if tokens:
-            current, removed = deny(current, stream, tokens)
+            current, removed = deny(current, stream, tokens, matched)
             if removed:
                 record["deny"][stream] = removed
         if member and fraction is not None and float(fraction) < 1.0:
@@ -389,9 +418,18 @@ def apply_member(frames, streams, spec, member):
             if done:
                 record["perturb"][stream] = done
         out[index] = current
+    idle = [token for token, count in matched.items() if not count]
+    if idle:
+        raise ValueError(f"--da-obs-deny {', '.join(idle)}: matched no report in any stream "
+                         f"({', '.join(map(str, streams))}); name a stream, PrepBUFR class, report type or satellite "
+                         "these observations carry")
     record["counts"] = {stream: 0 if frame is None else int(len(frame)) for stream, frame in zip(streams, out)}
     if member and scale:
         record["not_perturbed"] = list(NOT_PERTURBED)
+        if not record["perturb"]:
+            raise ValueError(f"--da-obs-perturb: member {member} has no conventional temperature, dew point, wind "
+                             f"or surface pressure report to perturb in {', '.join(map(str, streams))}; "
+                             "use --da-obs-thin or --da-background-members to vary it")
     return out, record
 
 
