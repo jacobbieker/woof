@@ -132,7 +132,7 @@ QUIET_DEFAULTS = {"min_size_km": 0.0, "sustain_looks": 4, "release_fraction": 0.
 QUIET_OPS = ("<", "<=")
 #: Spacing past which a run with no cumulus scheme is no longer convection-permitting (the grey zone's top).
 CONVECTION_PERMITTING_KM = 10.0
-CUMULUS_OFF = ("off", "none", "")
+CUMULUS_OFF = ("off", "none", "", "false", "no", "0")
 #: ``[hex_nests]`` keys that start a separate nest, and ``[hex_refine]`` keys of the one moving region.
 FOREIGN_KEYS = {"nest": "[hex_nests]", "max_live": "[hex_nests]", "lead_back_s": "[hex_nests]",
                 "hold": "[hex_nests]", "release": "[hex_refine]", "release_looks": "[hex_refine]",
@@ -402,7 +402,6 @@ def _area_extent_km(area: Mapping[str, Any]) -> float | None:
     # the narrowest width is at the poleward edge (zero at a pole)
     poleward = math.radians(min(90.0, max(abs(south), abs(north))))
     return min((north - south) * km, span_lon * km * math.cos(poleward))
-    return None
 
 
 def _resolve_quiet(out: dict[str, Any], *, background_km: float | None,
@@ -436,7 +435,7 @@ def _resolve_quiet(out: dict[str, Any], *, background_km: float | None,
             f"[{label}] dx_km {dx:g} is not coarser than the "
             f"{'base mesh (' + format(base, 'g') + ' km)' if base is not None else 'dx_min_km'}: a quiet patch "
             "coarsens below the base; a finer target is a refine patch")
-    off = cumulus is False or (isinstance(cumulus, str) and cumulus.strip().lower() in CUMULUS_OFF)
+    off = cumulus is False or (not isinstance(cumulus, bool) and cumulus == 0) or (isinstance(cumulus, str) and cumulus.strip().lower() in CUMULUS_OFF)
     if off and dx_max > CONVECTION_PERMITTING_KM:
         raise AmrRefusal(
             f"[{TABLE}] dx_max_km {dx_max:g} with the cumulus scheme off: past {CONVECTION_PERMITTING_KM:g} km the "

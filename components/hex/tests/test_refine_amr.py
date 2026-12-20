@@ -241,10 +241,15 @@ def test_c0b_review_edges():
         ra.transition_width_km(table)
     with pytest.raises(ra.AmrRefusal, match="quiet.when"):
         ra.resolve({**raw, "when": WHEN})
-    for off in (False, "OFF", " none "):
+    for off in (False, 0, "OFF", " none ", "false"):
         with pytest.raises(ra.AmrRefusal, match="cumulus scheme off"):
             ra.resolve(raw, background_km=15.0, cumulus=off)
     assert "whole number" in ra.run_refusal(mpi_hosts="x")
+    assert "MPI hosts" in ra.run_refusal(mpi_hosts="2")
+    for on in (True, "ntiedtke"):
+        assert ra.resolve(raw, background_km=15.0, cumulus=on)["dx_max_km"] == 60.0
+    wrapped = ra._area_extent_km({"kind": "box", "south": -10.0, "north": 10.0, "west": 170.0, "east": -170.0})
+    assert 2000.0 < wrapped < 2300.0
     # a box is as narrow as its poleward edge; a polygon across the dateline is measured the short way
     tall = ra._area_extent_km({"kind": "box", "south": -80.0, "north": 80.0, "west": 0.0, "east": 10.0})
     assert 150.0 < tall < 250.0
