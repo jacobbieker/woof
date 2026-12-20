@@ -10,6 +10,11 @@ The control, the gradient, the directions and the memory stay on the device in t
 only the scalars that steer the iteration (J, the slope, ``s.y``, the RMS of a step, the norms it prints), never a
 vector. The adapter, the transform and the observation operators are the device ones (``device_b``, ``device_obs``,
 ``TorchWindow`` with a device precision); per-family metrics stay device tensors until the receipt reads them.
+
+With the emulated float64 precision (``ff64``) the control, gradient, directions and memory are double-floats
+(``ff.FF``): the two-loop's dot products and updates, the soft clip, the step caps' RMS, the box clip and J are all
+double-float, read on the host as float64. The 99.9th percentile of the soft clip selects its order statistics by the
+float32 high words (a stable sort) and reads their double-float values, as ``np.percentile`` does in float64.
 """
 from __future__ import annotations
 
@@ -17,7 +22,17 @@ import math
 import time
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
+from . import ff as _ff
 from .device_obs import metrics_to_host
+from .ff import FF
+
+
+def _clamp(x, lo=None, hi=None):
+    import torch
+
+    if isinstance(x, FF):
+        return _ff.clamp(x, lo, hi)
+    return torch.clamp(x, lo, hi)
 
 
 def _soft_clip_grad(g, mult: float = 3.0):
@@ -25,13 +40,19 @@ def _soft_clip_grad(g, mult: float = 3.0):
 
     if mult <= 0.0 or g.numel() == 0:
         return g
+    if isinstance(g, FF):
+        cap = mult * _percentile_999_ff(g.abs())
+        if cap <= 1e-12:
+            return g
+        return g / (1.0 + (g / cap) ** 2).sqrt()
     cap = mult * _percentile_999(g.abs())
     if cap <= 1e-12:
         return g
     return g / torch.sqrt(1.0 + (g / cap) ** 2)
 
 
-#: torch.quantile refuses inputs above 2**24 elements; larger controls take the same value from two kthvalue reads.
+#: torch.quantile refuses inputs above 2**24 elements; larger controls take the same value from two order statistics of
+#: one sort (kthvalue has no deterministic MPS kernel: it raises under torch.use_deterministic_algorithms).
 QUANTILE_MAX = 1 << 24
 
 
@@ -44,8 +65,25 @@ def _percentile_999(a) -> float:
     flat = a.reshape(-1)
     pos = 0.999 * (flat.numel() - 1)
     lo = int(math.floor(pos))
-    v_lo = float(torch.kthvalue(flat, lo + 1).values)
-    v_hi = float(torch.kthvalue(flat, min(lo + 2, flat.numel())).values)
+    srt = torch.sort(flat).values
+    v_lo = float(srt[lo])
+    v_hi = float(srt[min(lo + 1, flat.numel() - 1)])
+    return v_lo + (pos - lo) * (v_hi - v_lo)
+
+
+def _percentile_999_ff(a: FF) -> float:
+    """``np.percentile(a, 99.9)`` of a double-float vector: the two order statistics are chosen by the high words and
+    read as double-floats (float64 on the host), then interpolated linearly."""
+    import torch
+
+    flat = a.reshape(-1)
+    n = flat.numel()
+    pos = 0.999 * (n - 1)
+    lo = int(math.floor(pos))
+    # a stable sort of the high words (kthvalue has no deterministic MPS kernel; torch.quantile sorts too)
+    order = torch.sort(flat.hi, stable=True).indices
+    idx = [int(order[lo]), int(order[min(lo + 1, n - 1)])]
+    v_lo, v_hi = (float(flat[i]) for i in idx)
     return v_lo + (pos - lo) * (v_hi - v_lo)
 
 
@@ -65,7 +103,7 @@ def _lbfgs_two_loop(g, s_hist, y_hist, rho_hist, p_diag=None):
         alphas[i] = a
         q = q - a * y_hist[i]
     if m > 0:
-        gamma_k = (s_hist[-1] * y_hist[-1]).sum() / torch.clamp((y_hist[-1] * y_hist[-1]).sum(), min=1e-30)
+        gamma_k = (s_hist[-1] * y_hist[-1]).sum() / _clamp((y_hist[-1] * y_hist[-1]).sum(), 1e-30)
     else:
         gamma_k = 1.0
     r = (gamma_k * p_diag) * q if p_diag is not None else gamma_k * q
@@ -80,6 +118,8 @@ def _active_rms(arr, eps: float = 1e-12) -> float:
 
     if arr.numel() == 0:
         return 0.0
+    if isinstance(arr, FF):
+        return _active_rms_ff(arr, eps)
     a = arr.abs()
     peak = float(a.max())
     if peak <= eps:
@@ -89,6 +129,22 @@ def _active_rms(arr, eps: float = 1e-12) -> float:
     if n == 0:
         return float(torch.sqrt((arr * arr).mean()))
     return math.sqrt(float(torch.where(keep, arr * arr, torch.zeros_like(arr)).sum()) / n)
+
+
+def _active_rms_ff(arr: FF, eps: float) -> float:
+    import torch
+
+    a = arr.abs()
+    i = int(torch.argmax(a.hi))
+    peak = float(a.reshape(-1)[i])                     # the largest |hi| is the largest value
+    if peak <= eps:
+        return 0.0
+    keep = a > 1e-6 * peak
+    n = int(keep.sum())
+    sq = arr * arr
+    if n == 0:
+        return math.sqrt(float(sq.sum()) / arr.numel())
+    return math.sqrt(float(_ff.where(keep, sq, 0.0).sum()) / n)
 
 
 def _norm(a) -> float:
@@ -105,7 +161,10 @@ def run_device_4dvar_lbfgs(adapter: Any, xform: Any, obs_ops_by_step: Mapping[in
 
     t0_wall = time.perf_counter()
     obs_steps = sorted(int(s) for s in obs_ops_by_step.keys())
-    v = torch.zeros(int(xform.total_size), device=xform.device, dtype=xform.dtype)
+    if _ff.is_ff(xform.dtype):
+        v = FF.zeros((int(xform.total_size),), xform.device)
+    else:
+        v = torch.zeros(int(xform.total_size), device=xform.device, dtype=xform.dtype)
     prof = {"n_fwd_evals": 0, "n_ad_evals": 0, "n_reused_fwd_passes": 0, "n_lbfgs_resets": 0,
             "fwd_s": 0.0, "ad_s": 0.0, "obs_s": 0.0}
 
@@ -128,7 +187,7 @@ def run_device_4dvar_lbfgs(adapter: Any, xform: Any, obs_ops_by_step: Mapping[in
                 a["jo"] = a["jo"] + md["jo"]
                 a["n_obs"] += int(md["n_obs"])
                 a["n_accepted"] = a["n_accepted"] + md["n_accepted"]
-                a["sq_sum"] = a["sq_sum"] + md["rmse"] ** 2 * torch.clamp(md["n_accepted"], min=1.0)
+                a["sq_sum"] = a["sq_sum"] + md["rmse"] ** 2 * _clamp(md["n_accepted"], 1.0)
         jo_t = jo if jo is not None else v_vec.new_zeros(())
         jb_t = 0.5 * (v_vec * v_vec).sum()
         J = float(jb_t) + float(jo_t)                    # the reads that steer the search, summed in float64
@@ -194,7 +253,7 @@ def run_device_4dvar_lbfgs(adapter: Any, xform: Any, obs_ops_by_step: Mapping[in
         accepted = False
         best = None
         for _ls in range(int(max_line_search)):
-            v_try = torch.clamp(v + alpha * d, -float(box_clip), float(box_clip))
+            v_try = _clamp(v + alpha * d, -float(box_clip), float(box_clip))
             trial = _eval_forward(v_try)
             if not math.isfinite(trial["J"]):
                 print(f"[L-BFGS {tag}] iter={it} ls={_ls} alpha={alpha:.3f} trial_rejected (non-finite J), "
@@ -221,7 +280,7 @@ def run_device_4dvar_lbfgs(adapter: Any, xform: Any, obs_ops_by_step: Mapping[in
             if rms_sd > init_step_scale and rms_sd > 0.0:
                 d_sd = d_sd * (init_step_scale / rms_sd)
             for alpha_sd in (1.0, 0.25, 0.0625):
-                v_try = torch.clamp(v + alpha_sd * d_sd, -float(box_clip), float(box_clip))
+                v_try = _clamp(v + alpha_sd * d_sd, -float(box_clip), float(box_clip))
                 trial = _eval_forward(v_try)
                 if trial["J"] < cur["J"]:
                     best = (v_try, trial, alpha_sd)

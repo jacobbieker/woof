@@ -27,6 +27,7 @@ from ..engines.fdcheck import direction as fd_direction
 from ..engines.global_4dvar.global_obs_ops import UPPER_WIND_GROSS_MS
 from ..engines.global_4dvar.solver import run_global_4dvar_lbfgs
 from .background_error import B_KEYS, IncrementMap, LatLonBalancedB
+from .ff import storage_dtype
 from .frames import iso, parse_utc, write_frame
 from .grid_obs import (
     GridTables,
@@ -48,7 +49,12 @@ GRADIENT_CHECK_RTOL = 0.02
 
 
 def _host_vec(a: Any) -> np.ndarray:
-    """A device vector as host float64 (receipt and gate copies, outside the solve)."""
+    """A device vector (a tensor or a double-float ``FF``) as host float64 (receipt and gate copies, outside the
+    solve)."""
+    from .ff import FF
+
+    if isinstance(a, FF):
+        return a.numpy()
     return a.detach().cpu().double().numpy()
 
 
@@ -103,8 +109,12 @@ class TorchWindow:
         self.model = model
         # a precision not on the host (float32 on MPS): the increment, the operator fields, their cotangents and the
         # gradient stay device tensors in its dtype; otherwise NumPy float64 in and out, as before
+        # ff64 (emulated float64): the operators, B, control and solver are double-float; the model, its autograd and
+        # the increment map into the model's state stay in the model's float32 (``storage``)
         self.precision = precision if (precision is not None and not precision.on_host) else None
         self.op_dtype = self.precision.torch_dtype() if self.precision is not None else None
+        self.ff = bool(getattr(self.precision, "emulated", False))
+        self.storage = storage_dtype(self.op_dtype) if self.precision is not None else None
         self.tables = tables
         self.schema = model.schema
         self.xb = dict(xb)
@@ -115,7 +125,7 @@ class TorchWindow:
         self.dt_s = int(model.schema.time_step_s)
         self.slot_s = float(slot_s)
         self.inc = (IncrementMap(tables, self.schema, self.xb, self.static) if self.precision is None
-                    else IncrementMap(tables, self.schema, self.xb, self.static, dtype=self.op_dtype))
+                    else IncrementMap(tables, self.schema, self.xb, self.static, dtype=self.storage))
         self.device = self.xb[self.schema.key("T")].device
         self._leaf = None
         self._slots = None
@@ -153,6 +163,9 @@ class TorchWindow:
         import torch
 
         dt = self.xb[self.schema.key("T")].dtype
+        if self.ff:                                      # the double-float increment, rounded into the model's float32
+            return {k: dx_np[k].hi.detach().to(device=self.device, dtype=dt).clone().requires_grad_(grad)
+                    for k in B_KEYS}
         if self.precision is not None:
             return {k: dx_np[k].detach().to(device=self.device, dtype=dt).clone().requires_grad_(grad) for k in B_KEYS}
         return {k: torch.tensor(np.asarray(dx_np[k]), dtype=dt, device=self.device, requires_grad=grad) for k in B_KEYS}
@@ -175,7 +188,7 @@ class TorchWindow:
 
     def slot_to_phys(self, slot: Mapping[str, Mapping[str, Any]]):
         if self.precision is not None:
-            return {part: {k: t.detach().to(self.op_dtype).contiguous() for k, t in f.items()}
+            return {part: {k: t.detach().to(self.storage).contiguous() for k, t in f.items()}
                     for part, f in slot.items() if f}
         return {part: to_operator_arrays(f) for part, f in slot.items() if f}
 
@@ -183,6 +196,10 @@ class TorchWindow:
         out = {}
         for part, c in cot.items():
             f = slot[part]
+            if self.ff:                                  # the cotangent enters the model's float32 backward
+                out[part] = {k: c[k].hi.to(f[k].dtype).reshape(f[k].shape) for k in c
+                             if k in f and getattr(f[k], "requires_grad", False)}
+                continue
             if self.precision is not None:
                 out[part] = {k: c[k].to(f[k].dtype).reshape(f[k].shape) for k in c
                              if k in f and getattr(f[k], "requires_grad", False)}
@@ -205,8 +222,8 @@ class TorchWindow:
         if tensors:
             torch.autograd.backward(tensors, grads)
         if self.precision is not None:
-            out = {k: (leaf.grad.detach().to(self.op_dtype) if leaf.grad is not None
-                       else torch.zeros(tuple(leaf.shape), device=self.device, dtype=self.op_dtype))
+            out = {k: (leaf.grad.detach().to(self.storage) if leaf.grad is not None
+                       else torch.zeros(tuple(leaf.shape), device=self.device, dtype=self.storage))
                    for k, leaf in self._leaf.items()}
         else:
             out = {k: (leaf.grad.detach().double().cpu().numpy() if leaf.grad is not None
@@ -352,9 +369,6 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
     # the device's arithmetic (float32 on MPS, float64 elsewhere), or a named / given ``Precision`` (tests, FU-S3b)
     prec = precision_for(dev) if precision is None else (PRECISIONS[precision] if isinstance(precision, str)
                                                          else precision)
-    if getattr(prec, "emulated", False):
-        raise NotImplementedError("ff64 (emulated float64) covers B so far; the operators and the solver follow "
-                                  "(FU-S3b)")
     if dev.type == "cuda":
         torch.cuda.reset_peak_memory_stats(dev)
     card = CardPeak()
@@ -454,8 +468,13 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
             receipt["adjoint_dot_test"] = {**dot, "rtol": prec.dot_rtol, "passed": bool(dot["rel"] < prec.dot_rtol)}
         # zero in, zero out; first cost and gradient; repeat
         t = time.perf_counter()
-        v0 = (torch.zeros(B.total_size, device=dev, dtype=prec.torch_dtype()) if on_device
-              else np.zeros(B.total_size))
+        if on_device and prec.emulated:
+            from .ff import FF
+
+            v0 = FF.zeros((B.total_size,), dev)
+        else:
+            v0 = (torch.zeros(B.total_size, device=dev, dtype=prec.torch_dtype()) if on_device
+                  else np.zeros(B.total_size))
         with torch.no_grad():
             x_zero = window.start_state(window._dx_tensors(B.forward(v0), False))
         zero_state = all(bool(torch.equal(x_zero[k], xb[k])) for k in sch.dynamic_keys)
@@ -478,7 +497,11 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
 
         t = time.perf_counter()
         if gradient_check_directions >= 0:
-            if on_device:                                # each perturbed control uploaded once per cost
+            if on_device and prec.emulated:              # each perturbed control uploaded once, as double-float
+                from .ff import FF
+
+                J_check = lambda vv: cost(window, B, ops, FF.from_float64(vv, dev))
+            elif on_device:                              # each perturbed control uploaded once per cost
                 J_check = lambda vv: cost(window, B, ops, torch.as_tensor(vv).to(device=dev, dtype=v0.dtype))
             else:
                 J_check = lambda vv: cost(window, B, ops, vv)
