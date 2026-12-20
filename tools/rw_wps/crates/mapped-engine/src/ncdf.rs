@@ -2794,6 +2794,35 @@ mod tests {
         }
     }
 
+    /// The time-snap cases shared with tests/test_earth2_analysis_ic.py (keep the three in step):
+    /// (units, raw value, expected instant as seconds and nanoseconds since 1970-01-01T00:00:00Z).
+    fn snap_cases() -> Vec<(&'static str, f64, i64, u32)> {
+        vec![
+            // 2026-11-05T07:40 on Earth2Studio's clock, and the doubles either side: snapped.
+            ("hours since 0001-01-01 00:00:00.0", 17_758_183.0 + 40.0 / 60.0, 1_793_864_400, 0),
+            ("hours since 0001-01-01 00:00:00.0", f64::from_bits((17_758_183.0f64 + 40.0 / 60.0).to_bits() + 1), 1_793_864_400, 0),
+            ("hours since 0001-01-01 00:00:00.0", f64::from_bits((17_758_183.0f64 + 40.0 / 60.0).to_bits() - 1), 1_793_864_400, 0),
+            // 07:40:20 in minutes, 08:00 in days: snapped.
+            ("minutes since 0001-01-01 00:00:00", 1_065_491_020.0 + 1.0 / 3.0, 1_793_864_420, 0),
+            ("days since 1970-01-01", 20_397.0 + 1.0 / 3.0, 1_762_329_600, 0),
+            // A negative offset from a later epoch: 2026-11-05T07:40, snapped.
+            ("hours since 2100-01-01 00:00:00", -641_272.0 - 1.0 / 3.0, 1_793_864_400, 0),
+            // Genuine fractions of a second are kept, positive and negative.
+            ("seconds since 1970-01-01", 1.0005, 1, 500_000),
+            ("seconds since 1970-01-01", -0.25, -1, 750_000_000),
+        ]
+    }
+
+    #[test]
+    fn the_shared_time_snap_cases_decode_as_listed() {
+        for (units, value, seconds, nanos) in snap_cases() {
+            let reference = parse_cf_units(units).unwrap().unwrap();
+            let decoded = decode_times(&reference, &[value]).unwrap()[0].and_utc();
+            assert_eq!((decoded.timestamp(), decoded.timestamp_subsec_nanos()), (seconds, nanos),
+                       "{units} {value}");
+        }
+    }
+
     #[test]
     fn a_minute_on_the_ancient_hour_clock_decodes_to_the_whole_second() {
         // 2026-11-05T07:40 as Earth2Studio writes it (f8 hours since 0001-01-01): a few

@@ -6,6 +6,7 @@ frames and report a real run would; WoofAnalysisSource reads real (tiny) NetCDF 
 from datetime import datetime
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -652,3 +653,89 @@ def test_the_rust_decoder_reads_a_minute_frame_exactly(tmp_path):
         assert [str(value) for value in frame.variables["time"].times()] == ["2026-11-05 07:40:00"]
     with netcdf_bridge.Dataset(_written(tmp_path, "2026-11-05T06:00"), executable=binary) as frame:
         assert [str(value) for value in frame.variables["time"].times()] == ["2026-11-05 06:00:00"]
+
+
+# The cases the Rust decoders test (mapped engine ncdf.rs and rw_netcdf main.rs, snap_cases): keep in step.
+SNAP_CASES = [
+    ("hours since 0001-01-01 00:00:00.0", 17_758_183.0 + 40.0 / 60.0, 1_793_864_400, 0),
+    ("hours since 0001-01-01 00:00:00.0", float(np.nextafter(17_758_183.0 + 40.0 / 60.0, np.inf)), 1_793_864_400, 0),
+    ("hours since 0001-01-01 00:00:00.0", float(np.nextafter(17_758_183.0 + 40.0 / 60.0, -np.inf)), 1_793_864_400, 0),
+    ("minutes since 0001-01-01 00:00:00", 1_065_491_020.0 + 1.0 / 3.0, 1_793_864_420, 0),
+    ("days since 1970-01-01", 20_397.0 + 1.0 / 3.0, 1_762_329_600, 0),
+    ("hours since 2100-01-01 00:00:00", -641_272.0 - 1.0 / 3.0, 1_793_864_400, 0),
+    ("seconds since 1970-01-01", 1.0005, 1, 500_000),
+    ("seconds since 1970-01-01", -0.25, -1, 750_000_000),
+]
+UNIT_SECONDS = {"seconds": 1.0, "minutes": 60.0, "hours": 3600.0, "days": 86_400.0}
+
+
+@pytest.mark.parametrize("units,value,seconds,nanos", SNAP_CASES)
+def test_the_python_snap_follows_the_rust_rule(units, value, seconds, nanos):
+    import math
+    unit, epoch = units.split(" since ")
+    # Decode as the Rust decoders do: whole seconds and the rounded nanosecond remainder.
+    offset = value * UNIT_SECONDS[unit]
+    epoch_seconds = int((np.datetime64(epoch.split(" ")[0], "s") - np.datetime64("1970-01-01", "s")).astype(int))
+    raw_nanos = (epoch_seconds + math.trunc(offset)) * 10**9 + round(math.modf(offset)[0] * 1e9)
+    decoded = np.array([raw_nanos], dtype="int64").astype("datetime64[ns]")
+    snapped = earth2_runner.whole_seconds(decoded, raw=value, unit_seconds=UNIT_SECONDS[unit])[0]
+    assert int(snapped.astype("int64")) == seconds * 10**9 + nanos
+    from woof import earth2_diagnostic_runner
+    assert earth2_diagnostic_runner._whole_seconds(decoded, raw=value, unit_seconds=UNIT_SECONDS[unit])[0] == snapped
+
+
+def test_without_the_raw_value_the_bound_is_earth2studios_clock():
+    snap = earth2_runner.whole_seconds
+    assert snap(np.datetime64("2026-11-05T07:40:00.000004"))[0] == np.datetime64("2026-11-05T07:40:00")
+    for kept in ("2026-11-05T07:40:00.0005", "2026-11-05T07:40:00.0001"):
+        assert snap(np.datetime64(kept))[0] == np.datetime64(kept)
+
+
+def test_an_adopted_analysis_must_match_the_requested_settings(stand_in, tmp_path):
+    made = tmp_path / "made"
+    earth2_run.run_model(model="healda-v2", cycle=datetime(2026, 11, 5, 7, 40), hours=0, area=None, out=made)
+    saved = json.loads((made / "earth2-run.json").read_text())
+    for change, needle in ((dict(observation_source="wis2"), "observation_source 'wis2', this request 'nnja'"),
+                           (dict(amv_direct=["goes"]), "amv_direct ['goes'], this request []"),
+                           (dict(analysis_options={"half_width": 1.5}), "da_options")):
+        (made / "earth2-run.json").write_text(json.dumps(dict(saved, **change)))
+        with pytest.raises(ValueError, match="was run with other analysis settings.*" + re.escape(needle)):
+            earth2_run.run_model(model="fcn3", cycle=datetime(2026, 11, 5, 7, 40), hours=6, area=None,
+                                 out=tmp_path / "f", ic_analysis=[made])
+    # Reuse checks the request's settings against the block too.
+    block = {"observation_source": "nnja", "da_options": {}, "analyses": []}
+    assert earth2_run._same_adopted_analyses(block, [], earth2_run._requested_settings())
+    assert not earth2_run._same_adopted_analyses(block, [], earth2_run._requested_settings("wis2"))
+    assert not earth2_run._same_adopted_analyses(block, [], earth2_run._requested_settings(amv_direct=("goes",)))
+
+
+def test_the_interpreter_override_is_restored_when_the_analysis_fails(monkeypatch, tmp_path):
+    import os
+    monkeypatch.setenv("WOOF_EARTH2_PYTHON", "/forecast/bin/python")
+    monkeypatch.setenv("WOOF_EARTH2_ENV", "/forecast-env")
+    monkeypatch.setenv("WOOF_EARTH2_ANALYSIS_PYTHON", "/healda/bin/python")
+    seen = []
+
+    def failing(**kwargs):
+        seen.append((os.environ.get("WOOF_EARTH2_PYTHON"), os.environ.get("WOOF_EARTH2_ENV")))
+        raise RuntimeError("the analysis failed")
+
+    monkeypatch.setattr(earth2_run, "run_model", failing)
+    row = earth2_run.model_table()["models"]["fcn3"]
+    with pytest.raises(RuntimeError, match="the analysis failed"):
+        earth2_run.analysis_initial_conditions(model_id="fcn3", row=row, ic_source=HEALDA,
+                                               cycle=datetime(2026, 11, 5, 7, 40), out=tmp_path)
+    # The python override wins; a pre-set WOOF_EARTH2_ENV is left as it was (the named python is used as named).
+    assert seen == [("/healda/bin/python", "/forecast-env")]
+    assert os.environ["WOOF_EARTH2_PYTHON"] == "/forecast/bin/python"
+    assert os.environ["WOOF_EARTH2_ENV"] == "/forecast-env"
+    # The environment override sets WOOF_EARTH2_PYTHON aside and both come back after a failure.
+    monkeypatch.delenv("WOOF_EARTH2_ANALYSIS_PYTHON")
+    monkeypatch.setenv("WOOF_EARTH2_ANALYSIS_ENV", "/healda-env")
+    seen.clear()
+    with pytest.raises(RuntimeError):
+        earth2_run.analysis_initial_conditions(model_id="fcn3", row=row, ic_source=HEALDA,
+                                               cycle=datetime(2026, 11, 5, 7, 40), out=tmp_path)
+    assert seen == [(None, "/healda-env")]
+    assert os.environ["WOOF_EARTH2_PYTHON"] == "/forecast/bin/python"
+    assert os.environ["WOOF_EARTH2_ENV"] == "/forecast-env"

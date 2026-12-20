@@ -1636,17 +1636,31 @@ def _woof_background(plan, variables, signature):
 WOOF_ANALYSIS = "WoofAnalysis"
 
 
-def whole_seconds(times):
-    """Decoded times on the nearest whole second when they sit within a millisecond of it.
+def whole_seconds(times, *, raw=None, unit_seconds=3600.0):
+    """Decoded times on the nearest whole second when they lie within the f64 rounding error of it.
 
-    ``time`` is written as f8 hours since 0001-01-01 (Earth2Studio's clock, and the prep mappings'
-    declared units), which cannot hold a minute such as 07:40 exactly: it decodes a few microseconds
-    off (07:40:00.000004). Readers snap it back; a time further than 1 ms from a second is kept."""
+    The rule is the Rust decoders' (mapped engine, rw_netcdf ``snap_to_whole_second``): a time is
+    snapped when it is within ``4 * eps * |value| * unit_seconds`` of a whole second, ``value`` being
+    the raw coordinate in its CF unit. Give ``raw`` and ``unit_seconds`` when the reader has them.
+    Without them the bound is taken on Earth2Studio's clock (f8 hours since 0001-01-01, the units
+    these frames carry), which is ``4 * eps * |seconds since 0001-01-01|``: tens of microseconds in
+    this era, the tightest bound that still covers that clock's rounding. f8 hours since 0001-01-01
+    cannot hold a minute such as 07:40 exactly and decodes it microseconds off; a genuine fraction of
+    a second (0.0005 s) is never moved."""
     import numpy as np
     values = np.atleast_1d(np.asarray(times, dtype="datetime64[ns]"))
-    nearest = (values + np.timedelta64(500, "ms")).astype("datetime64[s]").astype("datetime64[ns]")
-    close = np.abs((values - nearest).astype("int64")) <= 1_000_000
-    return np.where(close, nearest, values)
+    nanos = values.astype("int64")
+    second = 1_000_000_000
+    nearest = np.floor_divide(nanos + second // 2, second) * second
+    if raw is not None:
+        tolerance = 4.0 * np.finfo(np.float64).eps * np.abs(np.atleast_1d(np.asarray(raw, dtype=float))) \
+            * float(unit_seconds)
+    else:
+        epoch = np.datetime64("0001-01-01T00:00:00", "s")
+        since = (nearest // second).astype("datetime64[s]") - epoch
+        tolerance = 4.0 * np.finfo(np.float64).eps * np.abs(since.astype("int64").astype(float))
+    close = np.abs(nanos - nearest) <= tolerance * 1e9
+    return np.where(close, nearest, nanos).astype("datetime64[ns]")
 
 
 def _ic_source(request, class_name=None, kwargs=None):
