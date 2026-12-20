@@ -37,8 +37,8 @@ port's.  It has two parts:
 - the walls.  MPAS-Ocean has no free-slip option: the relative vorticity at a boundary vertex is the
   circulation with the land edges' zero velocity, a discrete no-slip wall whose vorticity also enters the
   potential-vorticity flux.  About half a row of the channel's width is lost to it (the width sweep fits
-  ``R(N) = R_inf (1 - delta / N)`` with ``delta`` about 0.55 row), whatever the viscosity, the channel's
-  length or the shape of its ends;
+  ``R(N) = R_inf (1 - delta / N)`` with ``delta`` about 0.5 row, three cells wide and wider), whatever
+  the viscosity, the channel's length or the shape of its ends;
 - the model's two-dimensional limit ``R_inf``: the same model's lock exchange with no contraction moves
   0.85-0.90 of the theory (interfacial dissipation and mixing, time truncation), as v8.4.2's compass lock
   exchange front runs at 0.92 of ``1/2 sqrt(g' H)``.
