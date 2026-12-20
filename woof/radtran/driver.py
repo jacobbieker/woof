@@ -74,7 +74,7 @@ def read_cloud_file(path: str, column: atmosphere.Column, kind: str):
     sit on the column's levels.
     """
     rows = []
-    for line in open(path):
+    for line in data.lines(path):
         s = line.split("#", 1)[0].split()
         if s:
             rows.append([float(x) for x in s[:3]])

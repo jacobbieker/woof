@@ -58,11 +58,19 @@ def solar_period_seconds(cfg, rounded_seconds):
 
 
 def solar_geometry_device(julian, xtime, gmt, latitude, longitude, *,
-                          generation=DEFAULT_SOLAR_GENERATION, declination=None):
-    """DECLIN/SOLCON, COSZEN and HRANG with WRF REAL(4) operation order."""
-    import cupy as cp
-    from woof.core.kernels import load_module
+                          generation=DEFAULT_SOLAR_GENERATION, declination=None, xp=None):
+    """DECLIN/SOLCON, COSZEN and HRANG with WRF REAL(4) operation order.
+
+    ``xp=numpy``: the same unit built as host C++ (woof.backend.host), NumPy in and out.
+    """
     from woof.core.rrtmg_legacy import _DEGRAD, _DPD
+    if xp is np:
+        cp = np
+        module = _host_solar_module()
+    else:
+        import cupy as cp
+        from woof.core.kernels import load_module
+        module = None
     solar_generation(generation)
     lat = cp.ascontiguousarray(cp.asarray(latitude, dtype=cp.float32))
     lon = cp.ascontiguousarray(cp.asarray(longitude, dtype=cp.float32))
@@ -71,7 +79,8 @@ def solar_geometry_device(julian, xtime, gmt, latitude, longitude, *,
     scalars = np.asarray([julian, xtime, gmt], np.float32)
     if not np.isfinite(scalars).all():
         raise ValueError('solar calendar scalars must be finite')
-    module = load_module('rrtmg_legacy_solar')
+    if module is None:
+        module = load_module('rrtmg_legacy_solar')
     ds = cp.empty(2, cp.float32)
     coszen = cp.empty_like(lat)
     hrang = cp.empty_like(lat)
@@ -88,7 +97,8 @@ def solar_geometry_device(julian, xtime, gmt, latitude, longitude, *,
         argument = cp.empty(1, cp.float32)
         module.get_function('rls_radconst_with_argument')((1,), (1,),
             (scalars[0], _DEGRAD, _DPD, ds, argument))
-        ds[0] = np.float32(scalar_reference_asin_f32(cp.asnumpy(argument))[0])
+        ds[0] = np.float32(scalar_reference_asin_f32(
+            argument if cp is np else cp.asnumpy(argument))[0])
     else:
         module.get_function('rls_radconst')((1,), (1,),
             (scalars[0], _DEGRAD, _DPD, ds))
@@ -99,6 +109,14 @@ def solar_geometry_device(julian, xtime, gmt, latitude, longitude, *,
             (np.int64(lat.size), lat, lon, *scalars, _DEGRAD,
              np.int32(generation == 'wrf_480'), ds, coszen, hrang))
     return ds, coszen, hrang
+
+
+def _host_solar_module():
+    """rrtmg_legacy_solar as host C++ (the CUDA source and options)."""
+    from woof.backend.host.loader import load_unit
+    from woof.core.kernels import module_options, module_source
+    name = 'rrtmg_legacy_solar'
+    return load_unit(name, module_source(name), options=module_options(name))
 
 
 def geometry_at(valid_time, latitude, longitude, *, hour_offset_seconds=0.,
