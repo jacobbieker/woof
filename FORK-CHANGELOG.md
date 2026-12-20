@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: the Earth2Studio remedy line for the `[cyclone]` extra (WOOF_EARTH2_PYTHON or no
+  managed environment) now names the packages the managed build installs for this driver's
+  recipe, with cuCIM held below 26.12 (`cucim-cu13>=25.4.0,<26.12`, or the cu12 wheels on a
+  CUDA 12 driver), instead of `earth2studio[cyclone]==1.0.0`, which resolves cuCIM 26.12 and
+  fails every tracker call (`min_size` was removed). Extras whose substitutes come from git keep
+  their `[extra]` form. No numeric change.
 - Fix: `woof earth2 --storm ... --nest ... --area` checks a fresh fetch's coverage too. The
   forecast is fetched for the job `--area` (plus its half-degree halo) before the storm is
   placed, so the storm-centred parent from `cyclone-setup` could reach past it, and prep
