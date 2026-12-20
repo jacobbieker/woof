@@ -69,6 +69,10 @@ def main_4dvar(argv: Sequence[str], prog: str = "woof rda torch-4dvar") -> int:
     ap.add_argument("--slot-minutes", type=float, default=60.0)
     ap.add_argument("--device", default="auto", help="cuda, mps (the Metal GPU, float32) or cpu; auto takes cuda, then mps, "
                     "then cpu (default)")
+    ap.add_argument("--mps-precision", choices=("float32", "ff64"), default="float32",
+                    help="the arithmetic on the Metal GPU: float32 (default) or ff64, emulated float64 (double-float "
+                         "pairs) for B, the operators, the control and the solver; the model stays float32. "
+                         "CUDA and the CPU always take float64")
     ap.add_argument("--noise-seed", type=int, default=0, help="seed of the one fixed noise vector (default 0)")
     ap.add_argument("--gradient-check", type=int, default=2, help="random directions in the gradient check besides "
                     "the steepest descent (default 2; -1 skips the check)")
@@ -98,7 +102,11 @@ def main_4dvar(argv: Sequence[str], prog: str = "woof rda torch-4dvar") -> int:
     from .precision import precision_for, resolve_device
 
     device = resolve_device(args.device)
-    print(f"torch-4dvar: device {device}, arithmetic {precision_for(device).name}")
+    on_mps = device.split(":")[0] == "mps"
+    if args.mps_precision != "float32" and not on_mps:
+        raise RefusedInputError(f"--mps-precision {args.mps_precision} is for the Metal GPU; {device} takes float64")
+    precision = args.mps_precision if on_mps else None
+    print(f"torch-4dvar: device {device}, arithmetic {precision or precision_for(device).name}")
     model = load_model(args.model, revision=args.revision, device=device, noise_seed=args.noise_seed,
                        gradient_checkpointing=args.gradient_checkpointing, local_files_only=args.local_files_only,
                        deterministic=not args.nondeterministic, offload_activations=args.offload_activations,
@@ -126,7 +134,7 @@ def main_4dvar(argv: Sequence[str], prog: str = "woof rda torch-4dvar") -> int:
         model, static=static, history=before[1:], start=args.start, window_hours=hours, obs_dir=obs_dir,
         out_dir=args.out_dir, background=background, background_from=None if background else before,
         slot_minutes=args.slot_minutes, max_iters=args.max_iters, gradient_check_directions=args.gradient_check,
-        verify_withheld=not args.no_withheld, deterministic=not args.nondeterministic)
+        verify_withheld=not args.no_withheld, deterministic=not args.nondeterministic, precision=precision)
     receipt["inputs"] = {"frames": [str(p) for p in paths], "static": str(args.frames / "static.nc"),
                          "frames_citation": frame_attr(paths[-1], "citation"),
                          "obs": str(obs_dir), "obs_citations": _obs_citations(obs_dir),
