@@ -12,8 +12,11 @@ releases and is kept as upstream wrote it.
   `earth2-healda-v2`, `--earth2-ic-analysis DIR`), at a whole hour or any minute. They were refused
   ("start from their hourly analysis only"). Every member starts from the one analysed state; the
   batch identity holds the analysis frames' sha256, and the member handoff keeps the minute. An
-  hourly IC source still refuses a minute batch by name. Whole-hour batches from hourly IC sources
-  are unchanged (same identity, same bytes).
+  hourly IC source still refuses a minute batch by name; analysis settings (`--earth2-obs`,
+  `--earth2-amv`, `--da-background*`, `--da-obs-half-width`) reach the analyses, and the
+  analysis-ensemble words are refused on a noise batch. `woof ensemble` binds the batch at a whole
+  hour; its recipes still refuse a minute start. Whole-hour batches from hourly IC sources are
+  unchanged (same identity, same bytes).
 - Fix: `woof earth2 --storm ... --nest ... --area` checks a fresh fetch's coverage too. The
   forecast is fetched for the job `--area` (plus its half-degree halo) before the storm is
   placed, so the storm-centred parent from `cyclone-setup` could reach past it, and prep

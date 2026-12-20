@@ -207,3 +207,37 @@ def test_fetch_door_refuses_analysis_ensemble_words_on_a_noise_batch(monkeypatch
     with pytest.raises(ValueError, match="name it with --earth2-ic-source"):
         earth2_run.fetch(SimpleNamespace(**dict(vars(args), earth2_obs="wis2")))
     assert earth2_run.fetch(args) == 0
+
+
+def _recipe_config(tmp_path, cycle, start):
+    import tomllib
+    from woof.toml_document import emit_experiment_toml
+    repo = Path(__file__).resolve().parents[1]
+    raw = tomllib.loads((repo / "configs/gfs_12km_quickstart.toml").read_text())
+    raw["ensemble"] = {"sources": [{"source": "earth2-fcn3", "members": 2}]}
+    raw["fetch"] = dict(raw["fetch"], source="earth2-fcn3", cycle=cycle, earth2_ic_source="earth2-healda-v2")
+    raw["experiment"]["start_time"] = start
+    path = tmp_path / "experiment.toml"
+    path.write_text(emit_experiment_toml(raw))
+    path.with_suffix(".namelist.wps").write_bytes((repo / "configs/gfs_12km_quickstart.namelist.wps").read_bytes())
+    return path
+
+
+def test_wrf_recipe_binds_the_analysis_ic_into_every_noise_member_fetch(tmp_path):
+    import tomllib
+    from woof.ensemble.wofs_recipe import WofsOptions, expand_config
+    path = _recipe_config(tmp_path, "2026-11-05T06", datetime(2026, 11, 5, 6))
+    target, _ = expand_config(path, WofsOptions(members=2, base_seed=333))
+    fetches = tomllib.loads(target.read_text())["ensemble"]["member_fetches"]
+    assert [row["member"] for row in fetches] == IDS
+    assert {row["earth2_ic_source"] for row in fetches} == {"earth2-healda-v2"}
+    assert {row["earth2_members"] for row in fetches} == {"n0333,n0334"}
+
+
+def test_wrf_recipe_at_a_minute_is_still_refused_by_name(tmp_path):
+    # The recipe layer (time-lagged rungs, lead windows, member configurations) is whole-hour; a minute
+    # start runs one member at a time (woof fetch --member n0333 --earth2-members ...) until it is not.
+    from woof.ensemble.wofs_recipe import WofsOptions, expand_config
+    path = _recipe_config(tmp_path, "2026-11-05T07:40", datetime(2026, 11, 5, 7, 40))
+    with pytest.raises(ValueError, match="source recipes need whole-hour valid times"):
+        expand_config(path, WofsOptions(members=2, base_seed=333))

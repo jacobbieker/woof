@@ -643,7 +643,14 @@ The batch runs the analyses once under its lock, in
 so a batch made from other analyses is not reused. Each member's handoff
 carries the minute, and member verification refuses a batch whose
 analysis is not `[fetch].earth2_ic_source`, or a minute batch with no
-analysis at all.
+analysis at all. `--earth2-obs`, `--earth2-amv`, `--da-background*` and
+`--da-obs-half-width` set that analysis; the analysis-ensemble words
+(`--da-obs-thin`, `--da-obs-deny`, `--da-obs-perturb`,
+`--da-background-members`, `--seed`) are refused on a noise batch. The
+`woof ensemble` recipes bind such a batch at a whole hour; at a minute
+they still refuse ("source recipes need whole-hour valid times"), so a
+minute batch is fetched with `woof fetch --member n<seed> --earth2-members
+...` and each member run from its handoff.
 
 Without `--earth2-ic-source`, the folder's model picks the analysis.
 History times with no folder are run. Hourly IC sources (`era5`, `ifs`,
