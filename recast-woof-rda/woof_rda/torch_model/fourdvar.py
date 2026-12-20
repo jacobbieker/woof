@@ -359,6 +359,12 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
     try:
         t = time.perf_counter()
         decode_check = None
+        from .metal_bridge import frame_to_device, frames_to_device, has_facade
+
+        facade_in = has_facade(static, background, history, background_from)
+        if facade_in:                                    # woof Metal arrays: zero-copy MPS views
+            static, background = frame_to_device(static), frame_to_device(background)
+            history, background_from = frames_to_device(history), frames_to_device(background_from)
         model.bind(static=static, history=history)
         hist = [model.prepare(h) for h in history]
         if background is None:
@@ -438,6 +444,11 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
                                             f"{huber_delta}, upper-air wind gross check {upper_wind_gross_ms} m/s"},
         }
 
+        if on_device:                                    # the gate of B's adjoint at the device precision
+            from .device_b import adjoint_dot_test
+
+            dot = adjoint_dot_test(B)
+            receipt["adjoint_dot_test"] = {**dot, "rtol": prec.dot_rtol, "passed": bool(dot["rel"] < prec.dot_rtol)}
         # zero in, zero out; first cost and gradient; repeat
         t = time.perf_counter()
         v0 = (torch.zeros(B.total_size, device=dev, dtype=prec.torch_dtype()) if on_device
@@ -534,7 +545,9 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
             for i, h in enumerate(history):
                 files[f"history_{i}.nc"] = write_frame(out_dir / f"history_{i}.nc", model.restore_missing(model.prepare(h)),
                                                        sch, keys=keys)
-            files["static.nc"] = write_frame(out_dir / "static.nc", static, sch, keys=list(sch.static_keys))
+            static_out = ({k: (v.detach().cpu().numpy() if hasattr(v, "detach") else v) for k, v in static.items()}
+                          if facade_in else static)      # the file is written from the host
+            files["static.nc"] = write_frame(out_dir / "static.nc", static_out, sch, keys=list(sch.static_keys))
             receipt["outputs"] = {"files": files, "start_frames": (
                 "history_0.nc then analysis.nc start the model at the window start; analysis.nc then "
                 "analysis_end.nc start it at the window end")}
