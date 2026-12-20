@@ -1094,3 +1094,50 @@ def arm_loop(table_path: Path | str, *, run_dir: Path, start_text: str, start_st
                                         "area_cells": geometry.size,
                                         "every_steps": trigger.every_steps}}), flush=True)
     return trigger
+
+
+# --------------------------------------------------------------------------- runs the look does not reach (refused)
+
+#: The spec's name for a conditional nest asked of a moving (storm-following) parent.
+MOVING_SPEC_NAME = "hexNestsMoving"
+
+MOVING_REFUSAL = (
+    f"{MOVING_SPEC_NAME}: [{TABLE}] (--nest-triggers) is refused in a moving (storm-following) run. Conditional "
+    "nests run on whole globes, zoom globes and limited-area regions; a moving run's segments run on different "
+    "member meshes with active local time stepping, and no trigger state or frame stream is carried across them "
+    "yet, so the look would be dropped. Drop --nest-triggers from the case physics_args / --forecast-arg, or run "
+    "the conditional nest on a fixed globe whose fine region covers the path")
+
+
+def names_nest_triggers(argv: Sequence[Any]) -> bool:
+    """Whether a forecast argument list names ``--nest-triggers`` (either spelling)."""
+
+    return any(str(item) == "--nest-triggers" or str(item).startswith("--nest-triggers=") for item in argv or ())
+
+
+def moving_refusal(argv: Sequence[Any]) -> str | None:
+    """:data:`MOVING_REFUSAL` when a moving run's forecast arguments name ``--nest-triggers``, else None."""
+
+    return MOVING_REFUSAL if names_nest_triggers(argv) else None
+
+
+def arwen_route_refusal(*, samehost: bool = False, hosts: bool = False, active_lts: bool = False) -> str | None:
+    """Why the ArWen-physics route cannot look for ``--nest-triggers`` on this run, or None.
+
+    THE BREAKAGE THIS PREVENTS (2026-12-20 gap matrix H22/H23): the look is armed
+    only in the one-card fixed-step loop (run_cuda_v841_forecast._arm_nest_trigger).
+    Active full-step LTS returns into the class executor before that arming, and the
+    partitioned same-host (or --hosts) executor replaces the loop with rank loops that
+    never arm, so either run finished rc 0 with no look, no firing and no refusal."""
+
+    if active_lts:
+        return (f"[{TABLE}] (--nest-triggers) with active full-step local time stepping on the ArWen-physics route "
+                "is refused: the class executor does not run the trigger look yet, so the run would finish "
+                "with no look. Run the look on the fixed step (drop --fullstep-lts-mode active) or with "
+                "--fullstep-lts-max-rate 1")
+    if samehost or hosts:
+        where = "--hosts" if hosts and not samehost else "the partitioned same-host executor (--samehost-devices)"
+        return (f"[{TABLE}] (--nest-triggers) runs its look on one card on the ArWen-physics route; {where} runs "
+                "rank loops that do not arm it, so the run would finish with no look. Run on one card: omit "
+                "--samehost-devices / --hosts and make one card visible, e.g. CUDA_VISIBLE_DEVICES=0")
+    return None

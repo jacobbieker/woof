@@ -3600,6 +3600,35 @@ def resolve_surface_statics(arguments, physics, mesh, grid, collected):
         f"-o <mesh>{surface_inputs.FILE_SUFFIX}`.", collected)
 
 
+def nest_trigger_route_refusal(arguments, *, native: bool, request=None, samehost_options=None,
+                               environ: Mapping[str, str] | None = None) -> str | None:
+    """Why ``--nest-triggers`` would be dropped on this run, or None (gap matrix H22, H23, H25).
+
+    Read at the door before any card or member preparation: a moving segment (either route), and on the
+    ArWen-physics route active full-step LTS, --samehost-devices / --hosts, or a partition the door chose
+    itself (``samehost_options``).  ``request`` (when given) is the resolved request, read for the LTS knobs."""
+
+    from .fullstep_lts_admission import moving_launch_switches
+    from .nest_triggers import MOVING_REFUSAL, arwen_route_refusal
+
+    environ = os.environ if environ is None else environ
+    if getattr(arguments, "nest_triggers", None) is None:
+        return None
+    if moving_launch_switches(environ):
+        return MOVING_REFUSAL
+    if native:
+        return None
+    source = arguments if request is None else request
+    rate = getattr(source, "fullstep_lts_max_rate", None)
+    active = bool(getattr(source, "fullstep_local_timestep", False)
+                  and getattr(source, "fullstep_lts_mode", None) == "active"
+                  and (rate is None or int(rate) != 1))
+    return arwen_route_refusal(
+        active_lts=active,
+        samehost=getattr(arguments, "samehost_devices", None) is not None or samehost_options is not None,
+        hosts=getattr(arguments, "hosts", None) is not None or bool(environ.get("WOOF_HEX_HOSTS")))
+
+
 def _partitioned_samehost_refusal(request) -> str | None:
     """Why the partitioned same-host executor cannot run ``request``, or None.
 
@@ -6542,6 +6571,11 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             obs_refusal = suite_route_obs_nudging_refusal(arguments)
             if obs_refusal is not None:
                 raise ValueError(obs_refusal)
+        # [hex_nests] on a run whose loop never arms the look (moving segments; ArWen active LTS / several
+        # cards): refused by name here, before --hosts starts and before any preparation.
+        nest_refusal = nest_trigger_route_refusal(arguments, native=native_config is not None)
+        if nest_refusal is not None:
+            raise ValueError(nest_refusal)
         if getattr(arguments, "hosts", None) is not None or os.environ.get("WOOF_HEX_HOSTS"):
             # Every other host starts now, so its preparation runs beside this host's (woof.hex.multihost).
             from . import multihost
@@ -6790,6 +6824,10 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
         # so under the umbrella it stays off (an explicit --undriven-species-boundary is refused below).
         from dataclasses import replace
         request = replace(request, undriven_species_boundary=None)
+    nest_refusal = nest_trigger_route_refusal(arguments, native=False, request=request,
+                                              samehost_options=samehost_options)
+    if nest_refusal is not None:
+        raise _refuse(nest_refusal)
     partitioned_refusal = None if samehost_options is None else _partitioned_samehost_refusal(request)
     if partitioned_refusal is not None:
         raise _refuse(partitioned_refusal)

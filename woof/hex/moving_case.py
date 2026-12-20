@@ -75,6 +75,10 @@ def load_case(path: str | Path) -> dict[str, Any]:
     refusal = moving_refusal(case["physics_args"])
     if refusal is not None:
         raise MovingCaseError(f"case file {path}: {refusal}")
+    from .nest_triggers import moving_refusal as nest_moving_refusal
+    refusal = nest_moving_refusal(case["_requested_physics_args"])
+    if refusal is not None:
+        raise MovingCaseError(f"case file {path}: {refusal}")
     case["_path"] = str(path)
     return case
 
