@@ -3600,15 +3600,14 @@ def resolve_surface_statics(arguments, physics, mesh, grid, collected):
         f"-o <mesh>{surface_inputs.FILE_SUFFIX}`.", collected)
 
 
-def nest_trigger_route_refusal(arguments, *, native: bool, request=None, samehost_options=None,
-                               environ: Mapping[str, str] | None = None, check_lts: bool = True) -> str | None:
-    """Why ``--nest-triggers`` would be dropped on this run, or None (gap matrix H22, H23, H25).
+def nest_trigger_route_refusal(arguments, *, native: bool, samehost_options=None,
+                               environ: Mapping[str, str] | None = None) -> str | None:
+    """Why ``--nest-triggers`` would be dropped on this run, or None (gap matrix H23, H25).
 
     Read at the door before any card or member preparation: a moving segment (either route), and on the
-    ArWen-physics route active full-step LTS, --samehost-devices / --hosts, or a partition the door chose
-    itself (``samehost_options``).  ``request`` (when given) is the resolved request, read for the LTS knobs.
-    ``check_lts`` False skips the LTS term: before the request is built the door's own LTS choice
-    (``lts_choice``) may still turn an asked-for active LTS into the fixed step, which arms the look."""
+    ArWen-physics route --samehost-devices / --hosts or a partition the door chose itself
+    (``samehost_options``).  Active full-step LTS on one card looks at macro boundaries (woof.hex.nest_look_lts);
+    its cadence is checked by the class executor before any class is built."""
 
     from .fullstep_lts_admission import moving_launch_switches
     from .nest_triggers import MOVING_REFUSAL, arwen_route_refusal
@@ -3620,13 +3619,7 @@ def nest_trigger_route_refusal(arguments, *, native: bool, request=None, samehos
         return MOVING_REFUSAL
     if native:
         return None
-    source = arguments if request is None else request
-    rate = getattr(source, "fullstep_lts_max_rate", None)
-    active = bool(check_lts and getattr(source, "fullstep_local_timestep", False)
-                  and getattr(source, "fullstep_lts_mode", None) == "active"
-                  and (rate is None or int(rate) != 1))
     return arwen_route_refusal(
-        active_lts=active,
         samehost=getattr(arguments, "samehost_devices", None) is not None or samehost_options is not None,
         hosts=getattr(arguments, "hosts", None) is not None or bool(environ.get("WOOF_HEX_HOSTS")))
 
@@ -6574,9 +6567,8 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             if obs_refusal is not None:
                 raise ValueError(obs_refusal)
         # [hex_nests] on a run whose loop never arms the look (moving segments; ArWen on several cards): refused
-        # by name here, before --hosts starts and before any preparation.  ArWen active LTS is read below, from
-        # the request (after the door's own LTS choice), still before any card or preparation.
-        nest_refusal = nest_trigger_route_refusal(arguments, native=native_config is not None, check_lts=False)
+        # by name here, before --hosts starts and before any preparation (a door-chosen partition below).
+        nest_refusal = nest_trigger_route_refusal(arguments, native=native_config is not None)
         if nest_refusal is not None:
             raise ValueError(nest_refusal)
         if getattr(arguments, "hosts", None) is not None or os.environ.get("WOOF_HEX_HOSTS"):
@@ -6827,8 +6819,7 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
         # so under the umbrella it stays off (an explicit --undriven-species-boundary is refused below).
         from dataclasses import replace
         request = replace(request, undriven_species_boundary=None)
-    nest_refusal = nest_trigger_route_refusal(arguments, native=False, request=request,
-                                              samehost_options=samehost_options)
+    nest_refusal = nest_trigger_route_refusal(arguments, native=False, samehost_options=samehost_options)
     if nest_refusal is not None:
         raise _refuse(nest_refusal)
     partitioned_refusal = None if samehost_options is None else _partitioned_samehost_refusal(request)

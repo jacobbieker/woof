@@ -111,11 +111,100 @@ def covers_area(available, wanted):
     return south <= s and n <= north and (width == 360 or offset + needed <= width + 1e-8)
 
 
-def check_domain_coverage(receipt, config):
-    """Check the authored parent and moving corridor before allocating prep work."""
+def _area_union(first, second):
+    """The smallest south,west,north,east box holding both, longitudes unwrapped (signed, -180..180)."""
+    spans = [(float(w) % 360, (float(e) - float(w)) % 360 if abs(float(e) - float(w)) < 360 else 360.)
+             for _, w, _, e in (first, second)]
+    best = None
+    for start, _ in spans:
+        reach = max((w - start) % 360 + width for w, width in spans)
+        if best is None or reach < best[1]:
+            best = (start, reach)
+    west, reach = best
+    south = min(float(first[0]), float(second[0]))
+    north = max(float(first[2]), float(second[2]))
+    if reach >= 360:
+        return [south, -180., north, 180.]
+    wrap = lambda lon: (lon + 180.) % 360 - 180.
+    east = wrap(west + reach)
+    return [south, wrap(west), north, 180. if east == -180. else east]
+
+
+def _area_text(area, outward=False):
+    """S,W,N,E at two decimals; OUTWARD rounds each edge away from the box (latitudes within +/-90)."""
+    if not outward:
+        return ",".join(f"{float(v):.2f}" for v in area)
+    south, west, north, east = (float(v) for v in area)
+    down = lambda v: math.floor(round(v * 100, 6)) / 100  # round first: 125.71 * 100 is 12570.999...
+    up = lambda v: math.ceil(round(v * 100, 6)) / 100
+    return ",".join(f"{v:.2f}" for v in (max(-90., down(south)), down(west), min(90., up(north)), up(east)))
+
+
+def _reads_back(text, width):
+    """Whether the fetch door's ``parse_area`` reads ``text`` back as a box WIDTH degrees wide.
+
+    parse_area sorts the two longitudes, so a box exactly 180 degrees wide over the
+    antimeridian (``S,90,N,-90``) comes back as its complement (-90..90): same width,
+    other hemisphere. Compare the western edge too, modulo 360."""
+
+    from woof.fetch import parse_area
+    west = float(text.split(",")[1])
+    try:
+        parsed = parse_area(text)
+    except ValueError:
+        return False
+    return (abs((parsed.lon_east - parsed.lon_west) % 360 - width % 360) < 0.03
+            and abs((parsed.lon_west - west + 180) % 360 - 180) < 0.05)
+
+
+def _rerun_remedy(area):
+    """How to rerun a nest job whose fresh fetch missed AREA (the job area widened to the parent).
+
+    Only an --area that the fetch door reads back as this box and that run_model crops is offered:
+    parse_area reads a box wider than 180 degrees of longitude as its complement, and run_model
+    refuses a crop (the area plus its half-degree halo, in 0..360) that crosses 0 degrees.
+    """
+    south, west, north, east = (float(v) for v in area)
+    width = (east - west) % 360 if abs(east - west) < 360 else 360.
+    alternative = "pass --earth2-input with a completed fetch that covers it"
+    if width > 180:
+        return (f"the parent needs a fetch {width:.1f} degrees of longitude wide, wider than one --area "
+                f"can express (180 degrees); {alternative}, or run a global fetch (no --area) "
+                "and select the storm with --storm")
+    if not _reads_back(_area_text(area, outward=True), width):
+        return (f"the widened area {_area_text(area, outward=True)} does not read back as the same box "
+                "through --area (a box about 180 degrees of longitude wide is read as the opposite "
+                f"hemisphere); {alternative}, or run a global fetch (no --area) and select the storm "
+                "with --storm")
+    if (west - .5) % 360 > (east + .5) % 360:
+        return (f"the widened area {_area_text(area, outward=True)} crosses 0 degrees longitude, which "
+                f"one Earth-2 crop cannot (run_model refuses it); {alternative}, or run a global fetch "
+                "(no --area) and select the storm with --storm")
+    return (f"Rerun with --area {_area_text(area, outward=True)} (the job area widened to that parent; "
+            f"name the storm with --storm to keep this selection), or {alternative}")
+
+
+def check_domain_coverage(receipt, config, job_area=None, *, fresh=False):
+    """Check the authored parent and moving corridor before allocating prep work.
+
+    A reused fetch is checked against its receipt-verified coverage. With
+    ``fresh`` (nest jobs only) a fresh regional fetch is checked against the
+    crop it recorded (``area``: the job area plus its half-degree halo),
+    because a nest job fetches before the storm is placed and its
+    storm-centred parent can reach past that crop. Without ``fresh``, or for a
+    global fetch (``area`` None) or one that records no area, a fresh fetch is
+    not checked, so a regional job is never newly refused here.
+    ``job_area`` (the job's --area) only shapes the remedy in the refusal.
+    """
     import tomllib
-    coverage = receipt.get("cache_reuse", {}).get("coverage")
-    if coverage is None or coverage["available_area"] is None:
+    reused = receipt.get("cache_reuse", {}).get("coverage")
+    if reused is not None:
+        coverage = reused
+    elif fresh and receipt.get("area") is not None:
+        coverage = receipt["domain_coverage"] = dict(available_area=receipt["area"])
+    else:
+        return
+    if coverage["available_area"] is None:
         return
     planned = tomllib.loads(Path(config).read_text())
     area = planned.get("fetch", {}).get("area")
@@ -131,8 +220,15 @@ def check_domain_coverage(receipt, config):
     if isinstance(area, str):
         area = [float(v) for v in area.split(",")]
     if area is None or not covers_area(coverage["available_area"], area):
-        raise ValueError(f"earth2 input area {coverage['available_area']} does not cover "
-                         f"the authored storm domain/corridor {area}; supply a larger completed fetch")
+        message = (f"earth2 input area {coverage['available_area']} does not cover "
+                   f"the authored storm domain/corridor {area}")
+        if reused is not None or area is None:
+            raise ValueError(message + "; supply a larger completed fetch")
+        wider = area if job_area is None else _area_union(job_area, area)
+        raise ValueError(
+            message + f" (the storm-centred parent's forcing area {_area_text(area)} in {config}); "
+            "the forecast was fetched for the job --area before the storm was placed, so preparation "
+            "would refuse. " + _rerun_remedy(wider))
     coverage["checked_domain_area"] = area
 
 

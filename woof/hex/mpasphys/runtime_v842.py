@@ -2777,14 +2777,21 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             # [hex_nests] trigger looks (forecast --nest-triggers), armed by the same
             # woof.hex.nest_triggers.arm_loop as the ArWen route; None without a table.
             from .nest_look_v842 import arm as arm_nest_look
-            nest_look = arm_nest_look(arguments, config, mesh=mesh,
+            _qv_slot = (int(layout.indices['state', 'index_qv']) - 1 if ('state', 'index_qv') in layout.indices
+                        else None)
+            # An active-LTS class joins the run's one look (woof.hex.nest_look_lts) instead of arming its own.
+            _class_look = getattr(execution, 'class_nest_look', None)
+            nest_look = (_class_look(mesh=mesh, owned_cells=(layout.dimensions['nCellsSolve']
+                                                             if 'nCellsSolve' in layout.dimensions else mesh.n_cells),
+                                     qv_index=_qv_slot, cp=dycore.cp)
+                         if _class_look is not None and getattr(execution, 'nest_look_shared', None) is not None
+                         else arm_nest_look(arguments, config, mesh=mesh,
                                       owned_cells=(layout.dimensions['nCellsSolve'] if 'nCellsSolve' in layout.dimensions
                                                    else mesh.n_cells),
                                       start=start, steps=steps, dt=dt, out=out, cp=dycore.cp,
                                       ported_framework=ported_framework, multi_rank=execution is not None,
                                       # The dycore's scalars slot of qv (zero-based), for a cape test.
-                                      qv_index=(int(layout.indices['state', 'index_qv']) - 1
-                                                if ('state', 'index_qv') in layout.indices else None))
+                                      qv_index=_qv_slot))
             session.nest_look = nest_look
             balance=balance_series_sampler(arguments,layout,names,grid.vertical_grid,dycore,out)
             from ..turbo_controls import inline_scrub_enabled

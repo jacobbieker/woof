@@ -34,8 +34,9 @@ physics runs on every local column, as a class's does on one card, so the frames
 
 Not identical to the fixed step, by design (a different time scheme); the dycore of each class is the pinned
 MPAS numerics at its own step.  Refused by name, each with its breakage (``admission_refusal``):
-DA cycling / IAU / chemistry, the balance series and nest triggers, timed surface updating, a
-limited-area mesh, a non-v8.4.2 dycore row, and stochastic forcing on several cards (as on the WOOF-ArWen route).  A
+DA cycling / IAU / chemistry, the balance series, timed surface updating, a limited-area mesh, a non-v8.4.2
+dycore row, stochastic forcing on several cards (as on the WOOF-ArWen route), and nest triggers on several cards or
+in a moving region (on one card they look at macro boundaries, woof.hex.nest_look_lts).  A
 moving segment runs on the classes (``ClassMoving``: the move hooks at macro boundaries, as on the WOOF-ArWen route's
 class executor).
 
@@ -288,6 +289,8 @@ class LtsClassExecution:
         self.stochastic_lock = None           # shared by every class: the first carried restore applies
         self.prepared_moving_class = None
         self.moving_gpu_build = False
+        self.nest_look_shared = None          # the run's LtsLook (woof.hex.nest_look_lts), armed by run_lts_classes
+        self.class_look = None                # this class's ClassNestLook seat, once its runtime joined
 
     # -- construction --------------------------------------------------------------------------------
     def receipt_path(self, out):
@@ -310,6 +313,20 @@ class LtsClassExecution:
 
     def bind_dycore(self, dycore):
         self.dycore = dycore
+
+    def class_nest_look(self, *, mesh, owned_cells, qv_index, cp):
+        """This class's seat in the run's [hex_nests] look (``runtime_v842`` arms it here), or None unarmed."""
+        shared = self.nest_look_shared
+        if shared is None:
+            return None
+        if int(owned_cells) != int(self.partition.n_owned_cells):
+            raise RuntimeError(f'class {self.index} owns {self.partition.n_owned_cells} cells, its runtime '
+                               f'{owned_cells}')
+        from .nest_look_v842 import ClassNestLook
+        shared.add_class(self.index, cell_l2g=self.partition.cell_l2g, n_owned=int(self.partition.n_owned_cells),
+                         mesh=mesh, qv_index=qv_index)
+        self.class_look = ClassNestLook(shared, self.index, self.rate, cp)
+        return self.class_look
 
     def wave_input(self):
         return self.wave_global_mesh, self.partition.cell_l2g, self.partition.n_owned_cells
@@ -1184,11 +1201,23 @@ def admission_refusal(arguments, layout, config, moving=None) -> str | None:
     # ClassMoving._seal_class; run_lts_classes restores them).
     for name, why in (('da_analysis', 'DA cycling'),
                       ('iau_window_seconds', 'IAU'), ('jedi_background', 'the JEDI background'),
-                      ('chemistry_config', 'chemistry'), ('balance_series', 'the balance series'),
-                      ('nest_triggers', 'nest triggers')):
+                      ('chemistry_config', 'chemistry'), ('balance_series', 'the balance series')):
         if getattr(arguments, name, None):
             return (f'{why} with active local time stepping on the MPAS suite route is not built: each class '
                     'session holds its own clock, pools and samplers, and no class carries it across classes yet')
+    # Retired 2026-12-20 (gap matrix H21, A1): [hex_nests] looks on one card, at macro boundaries
+    # (woof.hex.nest_look_lts).  A moving region and several cards stay refused by name.
+    from .nest_look_v842 import lts_table
+    if lts_table(arguments):
+        from ..nest_triggers import MOVING_REFUSAL, TABLE
+        if moving is not None:
+            return MOVING_REFUSAL
+        if getattr(arguments, 'samehost_devices', None):
+            from ..drivers.samehost_forecast_v841 import device_list
+            if len(set(device_list(arguments.samehost_devices))) > 1:
+                return (f'[{TABLE}] trigger looks with active local time stepping run on one card: on several '
+                        'cards each class is cut into blocks and no card holds the whole trigger area. Run the '
+                        'triggered parent on one card')
     # Retired 2026-10-27 (U-H5): stochastic forcing on one card runs the ArWen route's class-aware generator
     # (LtsStochasticPhysics, driven per macro by run_lts_classes).  Several cards stay refused, as on the ArWen route.
     if getattr(arguments, 'samehost_devices', None) and stochastic_config(arguments).enabled:
@@ -1348,6 +1377,11 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                            start, stop, dt, steps, out)
     stage_seconds['rates'] = time.perf_counter() - began - sum(stage_seconds.values())
     top = int(rates.max())
+    from .nest_look_v842 import lts_cadence_refusal
+    look_refusal = lts_cadence_refusal(arguments, start=start, base_dt=base_dt, top=top)
+    if look_refusal is not None:
+        from ..nest_triggers import NestTriggerRefusal
+        raise NestTriggerRefusal(look_refusal)
     clock = require_class_clock(base_dt, [top], _event_seconds(layout, streams, steps, dt))
     if steps % top:
         raise ValueError(f'the run is {steps} base steps, not a whole number of {top}-step macros: give --hours a '
@@ -1522,6 +1556,14 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     board = _Board(len(partitions))
     executions = [LtsClassExecution(board, index, units[index].rate, top, partitions, prepared[index][2],
                                     layout) for index in range(len(partitions))]
+    # [hex_nests] (woof.hex.nest_look_lts): armed once on the global mesh; every class joins from its runtime.
+    from .nest_look_v842 import arm_lts
+    lts_look = arm_lts(arguments, config, mesh=mesh, start=start, steps=steps, base_dt=base_dt, top=top, out=out,
+                       cp=cp, classes=len(partitions),
+                       owned_cells=(layout.dimensions['nCellsSolve'] if 'nCellsSolve' in layout.dimensions
+                                    else mesh.n_cells))
+    for execution in executions:
+        execution.nest_look_shared = lts_look
     for execution, item in zip(executions, reused):
         execution.prepared_moving_class = item
         execution.moving_gpu_build = moving is not None and resident.enabled()
@@ -1744,6 +1786,14 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
             synchronize_cards()
             if member_stochastic is not None:
                 member_stochastic.end_macro()
+            if lts_look is not None:
+                # Every class stands on the macro's committed state (refluxed, parked before its frame).
+                base_step = (macro + 1) * top
+                if lts_look.due(base_step):
+                    lts_look.look(base_step, refl={index: execution.class_look.take() for index, execution
+                                                   in enumerate(executions) if execution.class_look is not None},
+                                  drivers={index: execution.dycore for index, execution in enumerate(executions)})
+                lts_look.poll()
             ended = time.perf_counter()
             class_steps = [dict(rate=int(units[index].rate), steps=unit_step_counts[index] - counts_before[index],
                                 seconds=unit_step_seconds[index] - seconds_before[index])
@@ -1811,6 +1861,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                        class_step_handoff=('stream order (one card, legacy default stream)' if stream_ordered
                                            else 'device synchronize'),
                        registers_empty=bool(active.registers_empty()),
+                       nest_triggers=None if lts_look is None else lts_look.finish(out),
                        stochastic=None if member_stochastic is None else member_stochastic.receipt(),
                        warm_seconds_per_forecast_hour=(
                            sum(r['seconds'] for r in warm) / len(warm) * 3600.0 / (top * base_dt)

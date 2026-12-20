@@ -411,6 +411,39 @@ def installed(forecast, *, policy: Mapping[str, Any]):
         forecast.execute_forecast = previous
 
 
+def _arm_class_look(table_path, *, host, schedule, output_root, start_step, base_dt, top, stacks, layouts,
+                    class_meshes, n_global_cells, cp):
+    """The armed ``[hex_nests]`` look of a one-card class run (woof.hex.nest_look_lts), or None without a table.
+
+    The same arming as the fixed step (run_cuda_v841_forecast._arm_nest_trigger, woof.hex.nest_triggers.arm_loop)
+    on the global mesh; each class then joins with its own mesh, owned cells and ``cell_l2g``."""
+
+    if not table_path:
+        return None
+    from woof.hex import nest_look_dycore, nest_triggers
+    from woof.hex.nest_look_lts import LtsLook
+
+    mesh = host["prepared"].mesh
+    steps = int(schedule["steps"])
+    trigger = nest_triggers.arm_loop(
+        table_path, run_dir=Path(output_root), start_text=str(schedule["start_time"]), start_step=int(start_step),
+        dt_s=float(base_dt),
+        parent_seconds=(float(schedule["forecast_hours"]) * 3600.0 if schedule.get("forecast_hours") is not None
+                        else float(steps) * float(base_dt)),
+        mesh=mesh, owned_cells=int(mesh.n_cells),
+        available_sources=((["refl10cm"] if all(stack["backend"].computes_reflectivity() for stack in stacks)
+                            else []) + list(nest_look_dycore.SOURCES)),
+        cp=cp)
+    look = LtsLook(trigger, cp, n_cells=max(int(n_global_cells), int(mesh.n_cells)), top=int(top),
+                   classes=len(layouts))
+    names = list(host.get("scalar_names") or ())
+    qv_index = names.index("qv") if "qv" in names else None
+    for index, layout in enumerate(layouts):
+        look.add_class(index, cell_l2g=layout.cell_l2g, n_owned=int(layout.n_owned_cells),
+                       mesh=class_meshes[index], qv_index=qv_index)
+    return look
+
+
 def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, cache_root, output_root,
                          arwen_checkout, source_receipt, authority_receipt, fingerprint_every,
                          stop_on_refusal=False, grid_path=None, park_physics_tier=False,
@@ -427,6 +460,14 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
     # offset is 0, histories are written synchronously in the original order and
     # the receipt carries no moving keys.
     moving_requested = moving_region_requested()
+    # [hex_nests] (woof.hex.nest_look_lts): the class executor looks at macro boundaries on one card. A moving
+    # segment and the multi-card blocks are refused by name here, before any carrier or card is touched.
+    from woof.hex.nest_triggers import NEST_TRIGGERS_ENV, MOVING_REFUSAL, NestTriggerRefusal, arwen_route_refusal
+    nest_table = host.get("nest_triggers") or os.environ.get(NEST_TRIGGERS_ENV)
+    if nest_table and (moving_requested or os.environ.get("WOOF_HEX_MOVING_CHECKPOINT_IN")):
+        raise NestTriggerRefusal(MOVING_REFUSAL)
+    if nest_table and devices is not None and len(devices) > 1:
+        raise NestTriggerRefusal(arwen_route_refusal(samehost=True))
     moving_resume = None
     moving_weights = None
     moving_receipt = None
@@ -545,6 +586,12 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
     captures = set(int(step) for step in schedule["capture_steps"])
     from woof.hex.forecast_start import RadarSnapshots
     top = int(rates.max())
+    if nest_table:
+        # A look is taken at macro boundaries only: a cadence off them is refused before any class is built.
+        from woof.hex.nest_look_lts import table_cadence_refusal
+        cadence = table_cadence_refusal(nest_table, start_text=str(schedule["start_time"]), base_dt=base_dt, top=top)
+        if cadence is not None:
+            raise NestTriggerRefusal(cadence)
     radar = RadarSnapshots(output_root, schedule, base_dt, stride=top)
     events = {"run length": steps * base_dt,
               "radiation interval": float(host["constructor_values"]["radiation_seconds"])}
@@ -673,7 +720,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
     from woof.hex.class_work_arena import shared_large_work_buffers
     with scoped_physics_resources() as physics_scope, shared_large_work_buffers(cp) as work_arena:
         construct_started = time.perf_counter()
-        stacks, areas, physics_remaps = [], [], []
+        stacks, areas, physics_remaps, class_meshes = [], [], [], []
         mapped_physics_cache = {"target_landmask": host["constructor_values"]["landmask"]}
         for tables in plan.classes:
             class_cache = Path(cache_root) / f"class{tables.index}-of-{len(plan.classes)}"
@@ -732,6 +779,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
             stack["scalar_names"] = host["scalar_names"]
             stacks.append(stack)
             areas.append(area[tables.layout.cell_l2g.astype(np.int64)])
+            class_meshes.append(local_host["prepared"].mesh)
         mapped_physics_cache.clear()
         # gfs_v17: the whole mesh's step-1 interface pressure and cell areas for every class host.
         from woof.hex import gfs_v17_lts
@@ -756,6 +804,9 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
         elif ((moving_resume or checkpoint or {}).get("stochastic") is not None):
             raise ValueError("stochastic LTS restart cannot disable the carried member forcing")
         active.stochastic = stochastic
+        nest_look = _arm_class_look(nest_table, host=host, schedule=schedule, output_root=output_root,
+                                    start_step=start_step, base_dt=base_dt, top=top, stacks=stacks,
+                                    layouts=layouts, class_meshes=class_meshes, n_global_cells=n_global_cells, cp=cp)
         construct_seconds = time.perf_counter() - construct_started
         interior_budget = None
         if host.get("regional") is not None:
@@ -853,7 +904,9 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                         driver=stack["driver"], backend=stack["backend"], scalar_names=host["scalar_names"],
                         physics_geometry=stack["physics_geometry"], kernel_cache=stack["driver"].cache,
                         dt=seconds, previous_surface_updates=previous[index],
-                        dynamics_tendencies=forcing[index], refl_10cm_due=(end_step in captures or radar.due(end_step)),
+                        dynamics_tendencies=forcing[index],
+                        refl_10cm_due=(end_step in captures or radar.due(end_step)
+                                       or (nest_look is not None and nest_look.refl_due(end_step))),
                         before_phase_two=klass.exchanger.round_physics_candidate,
                         held_forcing=(member_forcing if stochastic is not None or iau_forcing is not None
                                       else None))
@@ -958,6 +1011,24 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                 return assemble_owned_arrays(layouts, arrays,
                     kinds={name: "cell" for name in arrays[0]}, native_pads=())
             radar.capture_from(step, source, proof, static)
+
+        def class_look(step: int) -> None:
+            # At a macro boundary every class stands on the committed state: each scatters its owned area
+            # cells into the look's global buffers on the card, then the one-card evaluator runs on them.
+            if nest_look.due(step):
+                device = int(cp.cuda.Device().id)
+                refl = {}
+                if nest_look.reads_refl:
+                    for index, stack in enumerate(stacks):
+                        with physics_scope.rank(index, device):
+                            refl[index] = stack["backend"].peek_history_refl10cm()
+                nest_look.look(step, refl=refl, drivers={index: stack["driver"] for index, stack in enumerate(stacks)})
+                if nest_look.reads_refl and step not in captures and not radar.due(step):
+                    # Formed only for the look: cleared so no later capture is handed this step's reflectivity.
+                    for index, stack in enumerate(stacks):
+                        with physics_scope.rank(index, device):
+                            stack["backend"].take_history_refl10cm()
+            nest_look.poll()
 
         def capture(step: int) -> None:
             nonlocal capture_seconds, write_seconds
@@ -1251,6 +1322,8 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
                       flush=True)
                 if done % totals_every == 0 or done == steps:
                     totals(done)
+                if nest_look is not None:
+                    class_look(done)
                 if radar.due(done) and done not in captures:
                     capture_radar(done)
                 if done in captures:
@@ -1349,6 +1422,7 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
             "stochastic": None if stochastic is None else stochastic.receipt(),
             "iau": (None if iau_forcing is None else {**iau_receipt, **iau_forcing.receipt()}),
             "balance_series": (None if balance is None else str(balance.path)),
+            "nest_triggers": None if nest_look is None else nest_look.finish(output_root),
         }
         if (iau_forcing is not None and done * base_dt >= iau_forcing.window_start + iau_forcing.window
                 and not iau_forcing.receipt()["complete"]):

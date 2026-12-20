@@ -44,6 +44,15 @@ class Precision:
         out = {"model": model_dtype, "operators": self.name, "control_and_B": self.name,
                "solver": self.name, "taylor_rtol": self.taylor_rtol, "adjoint_dot_rtol": self.dot_rtol,
                "arithmetic": "host NumPy" if self.on_host else "on the device"}
+        if self.emulated:
+            out["arithmetic"] = "on the device, emulated float64 (double-float pairs of float32)"
+            out["emulated_float64"] = {
+                "double_float": "B and its adjoint, the observation operators and the Huber cost, their cotangents, "
+                                "Jb and Jo, the control, the gradient (v + B^T g), the L-BFGS two-loop, its dot "
+                                "products, norms, step caps and box clip",
+                "model_precision": "the model's forward and its autograd backward, and the increment map into the "
+                                   "model's state: the double-float increment is rounded to the model's dtype, and "
+                                   "the cotangent the backward takes and the gradient it returns are in that dtype"}
         return out
 
 

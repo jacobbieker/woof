@@ -9,7 +9,9 @@ THE BREAKAGES THESE PREVENT:
   - a double-float B that is not the host's or whose adjoint is not its transpose: the ff64 device B equals the host
     float64 B to 1e-13 and its dot test holds to ``PRECISIONS["ff64"].dot_rtol`` (1e-12), at the run's full size on
     the Metal GPU too, and the adjoint is bitwise repeatable (no atomics);
-  - ff64 becoming a default: MPS still resolves to float32, CUDA/CPU to the host float64.
+  - ff64 becoming a default: MPS still resolves to float32, CUDA/CPU to the host float64;
+  - a result that is not a float32 pair, a lost low word under cancellation, sqrt / abs / clamp / where wrong at 0 or
+    below, and the two sides of the sparse W swapped (checked on a non-symmetric matrix).
 """
 from __future__ import annotations
 
@@ -141,3 +143,47 @@ def test_mps_ff64_full_size_b():
     for seed in (0, 1):
         r = adjoint_dot_test(dev, seed=seed)
         assert r["rel"] < PRECISIONS["ff64"].dot_rtol, r
+
+
+@pytest.mark.parametrize("dev", DEVICES)
+def test_results_stay_float32_pairs_and_the_edges_are_float64s(dev, monkeypatch):
+    """Every result is a pair of float32 tensors (a float64 slip in a transform would otherwise pass the exactness
+    tests); cancellation keeps the low word; sqrt is 0 at 0 and NaN below; abs / clamp / where on signed pairs."""
+    import woof_rda.torch_model.ff as ffm
+
+    rng = np.random.default_rng(7)
+    A, B = FF.from_float64(_wide(rng, 4096), dev), FF.from_float64(_wide(rng, 4096), dev)
+    M = FF.from_float64(rng.normal(size=(5, 7)), dev)
+    for r in (A + B, A - B, 2.5 - A, A * B, A * 0.1, A / B, 1.0 / A, A.abs().sqrt(), A ** 2, fsum(A), A.mean(),
+              ffm.clamp(A, -1.0, 1.0), M @ FF.from_float64(rng.normal(size=(7, 3)), dev)):
+        assert r.hi.dtype == r.lo.dtype == torch.float32 and r.hi.device.type == dev
+    x = rng.normal(size=4096)
+    tiny = x * 1e-12
+    X, T = FF.from_float64(x, dev), FF.from_float64(tiny, dev)
+    got = ((X + T) - X).numpy()                         # catastrophic cancellation: the low word is the answer
+    np.testing.assert_allclose(got, T.numpy(), rtol=0, atol=8 * U2 * np.abs(x).max())
+    s = FF.from_float64(np.array([0.0, -1.0, 4.0, 1e-20]), dev).sqrt().numpy()
+    assert s[0] == 0.0 and np.isnan(s[1]) and s[2] == 2.0 and s[3] == pytest.approx(1e-10, rel=1e-14)
+    v = FF.from_float64(np.array([-3.25, -0.0, 0.0, 2.0, -1e-9]), dev)
+    e = v.numpy()[4]                                         # -1e-9 as a double-float
+    np.testing.assert_array_equal(v.abs().numpy(), [3.25, 0.0, 0.0, 2.0, -e])
+    np.testing.assert_array_equal(ffm.clamp(v, -1.0, 1.0).numpy(), [-1.0, 0.0, 0.0, 1.0, e])
+    np.testing.assert_array_equal(ffm.where(v < 0, v, 7.0).numpy(), [-3.25, 7.0, 7.0, 7.0, e])
+    with pytest.raises(TypeError):
+        v == v                                              # noqa: B015
+    monkeypatch.setattr(ffm, "MATMUL_ELEMENTS", 40)          # the product in pieces of columns: the same values
+    Y = FF.from_float64(rng.normal(size=(7, 13)), dev)
+    np.testing.assert_allclose((M @ Y).numpy(), M.numpy() @ Y.numpy(), rtol=0, atol=1e-13)
+
+
+def test_the_sparse_matrix_sides_are_not_swapped():
+    """``M @ x`` and ``b @ M`` of the double-float sparse W of B, on a non-symmetric M."""
+    from woof_rda.torch_model.device_b import _SparseMatrix
+
+    rng = np.random.default_rng(8)
+    M = sparse.random(30, 30, density=0.2, random_state=9, format="csr")
+    assert abs(M - M.T).max() > 0
+    S = _SparseMatrix(M, "cpu", FF64)
+    x = FF.from_float64(rng.normal(size=(4, 30)))
+    np.testing.assert_allclose((S @ x[0]).numpy(), M @ x.numpy()[0], rtol=0, atol=1e-14)
+    np.testing.assert_allclose((x @ S).numpy(), x.numpy() @ M.toarray(), rtol=0, atol=1e-14)
