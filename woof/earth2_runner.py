@@ -1298,8 +1298,8 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
         frames, binning, model_time = _healda_clock(request, frames)
     names = [streams[index] if index < len(streams) else f"stream{index}" for index in range(len(frames))]
     spec, ensemble = _analysis_ensemble(request)
-    io, inference, members = None, 0.0, []
-    for index, member in _member_runs(request, spec):
+    io, inference, members, control = None, 0.0, [], None
+    for index, member, written in _member_runs(request, spec):
         # Member 0 with no --da-obs-deny reads the frames as fetched: the deterministic analysis.
         member_frames, record = ((frames, None) if spec is None
                                  else ensemble.apply_member(frames, names, spec, member))
@@ -1322,6 +1322,9 @@ def assimilate(request, workers, clock, audit, stage, device="cuda"):
             # One axis at a time: a device-backed array then never sees a two-array (pointwise) index.
             analysis = analysis.isel(lat=np.flatnonzero((lat >= south) & (lat <= north)))
             analysis = analysis.isel(lon=np.flatnonzero((lon >= west) & (lon <= east)))
+        analysis, control = _inflated(analysis, control, spec, member)
+        if not written:
+            continue
         if io is None:
             io = ParallelFrames(request["output"], request["members"], int(request["seed"]), workers,
                                 _frame_seeds(request, spec), request.get("output_attributes"))
@@ -1450,8 +1453,8 @@ def assimilate_aida(request, workers, clock, stage, device):
         raise ValueError(f"no observations in the window around {request['init']}; "
                          "an analysis from no observations is refused")
     spec, ensemble = _analysis_ensemble(request)
-    io, inference, members = None, 0.0, []
-    for index, member in _member_runs(request, spec):
+    io, inference, members, control = None, 0.0, [], None
+    for index, member, written in _member_runs(request, spec):
         # Member 0 with no --da-obs-deny reads the frames as fetched and the default background: the
         # deterministic analysis.
         member_frames, record = ((frames, None) if spec is None
@@ -1486,6 +1489,9 @@ def assimilate_aida(request, workers, clock, stage, device):
             lat, lon = _labels(analysis, "lat"), _labels(analysis, "lon")
             analysis = analysis.isel(lat=np.flatnonzero((lat >= south) & (lat <= north)))
             analysis = analysis.isel(lon=np.flatnonzero((lon >= west) & (lon <= east)))
+        analysis, control = _inflated(analysis, control, spec, member)
+        if not written:
+            continue
         if io is None:
             io = ParallelFrames(request["output"], request["members"], int(request["seed"]), workers,
                                 _frame_seeds(request, spec), request.get("output_attributes"))
@@ -1540,10 +1546,31 @@ def _analysis_ensemble(request):
 
 
 def _member_runs(request, spec):
-    """``(index, member)`` per analysis: every requested member of an ensemble, one after the other with the model
-    loaded once (no batch axis: each member reads its own observation frames); otherwise the one member."""
+    """``(index, member, written)`` per analysis: every requested member of an ensemble, one after the other with
+    the model loaded once (no batch axis: each member reads its own observation frames); otherwise the one member.
+    With ``--da-inflate`` the control (member 0) runs first, and is run unwritten when it is not requested: every
+    other member is scaled about it."""
     members = [int(member) for member in request["members"]]
-    return list(enumerate(members)) if spec is not None else [(0, members[0])]
+    if spec is None:
+        return [(0, members[0], True)]
+    runs = [(index, member, True) for index, member in enumerate(members)]
+    if spec.get("inflate") is None:
+        return runs
+    return ([run for run in runs if run[1] == 0] or [(0, 0, False)]) + [run for run in runs if run[1] != 0]
+
+
+def _inflated(analysis, control, spec, member):
+    """``(analysis, control)`` after ``--da-inflate ALPHA``: member 0 is kept as the control, bit for bit; any
+    other member becomes ``x0 + ALPHA (x - x0)`` (multiplicative inflation of its departure from the control).
+    Unchanged without the option."""
+    if spec is None or spec.get("inflate") is None:
+        return analysis, control
+    if member == 0:
+        return analysis, analysis.data
+    if control is None or control.shape != analysis.shape:
+        raise ValueError(f"--da-inflate: member {member} has no control analysis of its shape to scale about")
+    alpha = float(spec["inflate"])
+    return analysis.copy(data=control + alpha * (analysis.data - control)), control
 
 
 def _frame_seeds(request, spec):
@@ -1562,7 +1589,14 @@ def _ensemble_record(spec, members):
     """The runner's account of an analysis ensemble: how the members ran and what each read."""
     plan = {int(item["member"]): item for item in spec.get("member_plan") or ()}
     blank = {"seed": None, "spawn_key": None, "noise_ids": {}}
-    return {"execution": "loop",
+    extra = {}
+    if spec.get("inflate") is not None:  # the control ran first; the records keep the request's order
+        order = [int(member) for member in spec.get("members") or ()]
+        members = sorted(members, key=lambda record: order.index(int(record["member"]))
+                         if int(record["member"]) in order else len(order))
+        extra["inflate"] = {"alpha": float(spec["inflate"]), "about": "member 0 (the control)",
+                            "control_written": 0 in order}
+    return {"execution": "loop", **extra,
             "why": "the model is loaded once and called once per member: each member reads its own observation "
                    "frames (and, with --da-background-members, its own background), which the analysis "
                    "models take one analysis time at a time, with no member (batch) axis",

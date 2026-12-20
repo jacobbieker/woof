@@ -809,6 +809,15 @@ are, with the background and seed of a plain fetch. The options:
 - `--da-background-members` (AIDA only): member k starts from IFS ENS
   perturbed member k + 1 (member 0 keeps AIDA's member 1). The mapping is
   recorded. Up to 50 members. HealDA v2 has no background and refuses it.
+- `--da-inflate ALPHA` (opt-in): after each member's analysis, member k
+  past 0 becomes `x0 + ALPHA (x_k - x0)`, with `x0` the control (member
+  0) on the same grid. This is multiplicative inflation of the analysis
+  spread: perturbed observations through a deterministic background give
+  a spread well below the error (t2m spread/RMSE 0.07-0.10 against sondes
+  and SYNOPs). Member 0 is unchanged. The control runs first, and runs
+  without being written when the member list leaves it out. It needs one
+  of thin, perturb or background members; ALPHA <= 0 and ALPHA = 1 are
+  refused. The ensemble identity carries `inflate` only when it is given.
 - `--da-obs-deny TYPES`: drop these from every member, and also from a
   single analysis. TYPES is a comma list of streams or AIDA slots
   (`adpsfc`, `satwnd`, `1bamua`), PrepBUFR classes (`ADPUPA`), report
