@@ -26,8 +26,29 @@ The mesh is :func:`woof.verify.mpas_ocean_planar.planar_hex` culled by
 :func:`woof.hex.mpas_ocean.cull_v842.cull_mesh` to the basins and channel; the forward settings are the
 compass lock exchange's (the caller passes its namelist; ``config_dt`` / ``config_btr_dt`` scaled with
 the spacing) with Coriolis zero and :data:`GATE_OPTIONS` over them.  These are model-skill checks
-(woof-original; no oracle): the gate is in ``tests/test_mpas_ocean_straits.py``.  Measured on Metal (ratio
-to the theory, contraction / sill): one cell wide 0.55 / 0.48, three 0.68 / 0.63, six 0.76 / 0.66.  Nothing here changes a default numeric result.
+(woof-original; no oracle): the gate is in ``tests/test_mpas_ocean_straits.py``.  Nothing here changes a
+default numeric result.
+
+Why MPAS-Ocean falls short of the inviscid theory in a narrow channel (S3a investigation, 2026-12-20).
+Over the whole 24 h run of the three-cell contraction, woof in exact mode and MPAS-Model v8.4.2's own
+``ocean_model`` write the same words (every common output record), so the shortfall is v8.4.2's, not the
+port's.  It has two parts:
+
+- the walls.  MPAS-Ocean has no free-slip option: the relative vorticity at a boundary vertex is the
+  circulation with the land edges' zero velocity, a discrete no-slip wall whose vorticity also enters the
+  potential-vorticity flux.  About half a row of the channel's width is lost to it (the width sweep fits
+  ``R(N) = R_inf (1 - delta / N)`` with ``delta`` about 0.55 row), whatever the viscosity, the channel's
+  length or the shape of its ends;
+- the model's two-dimensional limit ``R_inf``: the same model's lock exchange with no contraction moves
+  0.85-0.90 of the theory (interfacial dissipation and mixing, time truncation), as v8.4.2's compass lock
+  exchange front runs at 0.92 of ``1/2 sqrt(g' H)``.
+
+So the exchange reaches 0.85 of the theory only ten or more cells wide.  Measured on Metal with
+:data:`GATE_OPTIONS` (contraction): 0.60, 0.76, 0.84, 0.88 and 0.89 one, three, six, ten and twenty
+cells wide (fitted three cells and wider: R_inf 0.92, delta 0.5 row); the sill 0.61, 0.72 and 0.76
+three, six and ten cells wide.  The sill's exchange is not steady (close to the contraction's
+in the first eight hours, then eroded by convective mixing at its steps), and its inviscid value lies
+between Farmer and Armi's (1986) 0.208 (a pure sill) and 0.25 (a sill at the contraction, as here).
 """
 from __future__ import annotations
 
@@ -45,18 +66,19 @@ GRAVITY = 9.80616
 SILL_BASIN_FACTOR = 3.0
 #: the default case: spacing (m), channel depth (m), layer thickness (m), basins and channel (km)
 DC, DEPTH, DZ = 1000.0, 20.0, 1.0
-BASIN_KM, CHANNEL_KM = (24.0, 24.0), 12.0
+BASIN_KM, CHANNEL_KM = (48.0, 48.0), 12.0
 #: the run (hours), its output interval, and the averaging window (hours)
 RUN_HOURS, OUTPUT_MINUTES = 24.0, 60
 WINDOW_HOURS = (8.0, 20.0)
 START = "0001-01-01_00:00:00"
-#: the case's settings over the compass lock exchange's (namelist literals).  Laplacian momentum viscosity
-#: 1 m^2/s, not compass's 10: in a channel a few km wide the walls' viscous drag, which the hydraulic theory
-#: lacks, takes a third of the exchange at 10 m^2/s (0.51 against 0.65 of the theory three cells wide);
-#: inviscid runs reach about 0.8 but go unstable after half a day.  Convective mixing (CVMix, BVF-based):
-#: the dense water spilling over the sill's step is statically unstable, and without it the sill case
-#: blows up within six hours.
-GATE_OPTIONS = {"config_mom_del2": "1.0", "config_use_cvmix": ".true.", "config_use_cvmix_convection": ".true."}
+#: the case's settings over the compass lock exchange's (namelist literals).  Biharmonic momentum
+#: viscosity 3e6 m^4/s in place of compass's Laplacian 10 m^2/s: a scale-selective closure suits a
+#: comparison with inviscid hydraulics (Laplacian 10 m^2/s takes a fifth of the exchange three cells
+#: wide), and 3e6 is E3SM's biharmonic scaled as dx^3 to 1 km (1e7 is unstable here, in v8.4.2 too).
+#: Convective mixing (CVMix, BVF-based): the dense water spilling over the sill's step or overturning at
+#: a front's head is statically unstable, and without it both geometries blow up within a day.
+GATE_OPTIONS = {"config_use_mom_del2": ".false.", "config_use_mom_del4": ".true.", "config_mom_del4": "3.0e6",
+                "config_use_cvmix": ".true.", "config_use_cvmix_convection": ".true."}
 _R3 = math.sqrt(3.0)
 
 
@@ -216,6 +238,15 @@ def theory(*, width: float, depth: float, reduced_gravity: float) -> float:
     return 0.25 * width * math.sqrt(reduced_gravity * depth ** 3)
 
 
+def wall_loss(ratios: dict) -> tuple[float, float]:
+    """The least-squares fit of ``R(N) = R_inf (1 - delta / N)`` (linear in ``1/N``) to ``{rows: ratio}``:
+    returns ``(R_inf, delta)``, the wall-free exchange and the width the walls take, in rows."""
+    n = np.array(sorted(ratios), dtype=np.float64)
+    r = np.array([ratios[k] for k in sorted(ratios)], dtype=np.float64)
+    slope, intercept = np.polyfit(1.0 / n, r, 1)
+    return float(intercept), float(-slope / intercept)
+
+
 def lock_edges(init: dict, west: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """The edges joining a cell west of the lock to one east of it, and the sign that makes their
     normal velocity eastward."""
@@ -273,4 +304,4 @@ def exchange(out_dir, case: dict) -> dict:
 
 
 __all__ = ["BASIN_KM", "CHANNEL_KM", "DC", "DEPTH", "SILL_BASIN_FACTOR", "WINDOW_HOURS", "GATE_OPTIONS", "build_case", "exchange",
-           "keep_cells", "layout", "lock_edges", "run_case", "theory"]
+           "keep_cells", "layout", "lock_edges", "run_case", "theory", "wall_loss"]

@@ -2403,18 +2403,29 @@ friends). So far:
   nothing default changes). `woof.verify.mpas_ocean_planar.planar_hex`
   builds MPAS-Tools' doubly periodic planar hexagonal mesh (checked against
   the compass lock exchange's mesh: the same cells, stencils and TRiSK
-  weights). `woof.verify.mpas_ocean_straits` joins two basins by a channel
-  one, three or six cells wide and releases the lock exchange's cold and
-  warm water at the channel's middle, with the basins as deep as the
-  channel (a contraction) or three times deeper (a sill). The exchange is
-  compared with two-layer hydraulics' 1/4 W sqrt(g' H^3). Measured
-  (contraction / sill): 0.55 / 0.48, 0.68 / 0.63 and 0.76 / 0.66 of the
-  theory one, three and six cells wide; the shortfall is the walls'
-  viscous drag. The gate on CUDA is 0.55 to 1.2 of the theory three and
-  six cells wide and an exchange that grows with the width; Metal and host
-  run the contraction three cells wide (`tests/test_mpas_ocean_straits.py`);
-  the plan's 15 % is not met, and is reported. The global var-res strait
-  run (S3b) is not done;
+  weights). `woof.verify.mpas_ocean_straits` joins two 48 km basins by a
+  channel 1 to 20 cells wide and releases the lock exchange's cold and warm
+  water at the channel's middle, with the basins as deep as the channel (a
+  contraction) or three times deeper (a sill), biharmonic momentum
+  viscosity 3e6 m^4/s and convective mixing. The exchange is compared with
+  two-layer hydraulics' 1/4 W sqrt(g' H^3). On the three-cell contraction
+  woof in exact mode and MPAS-Model v8.4.2's own `ocean_model` write the
+  same words for the whole 24 h run (every common output record of
+  velocity, thickness, temperature and ssh; also with biharmonic
+  viscosity), so the shortfall from the theory is v8.4.2's: MPAS-Ocean has
+  no free-slip walls (a boundary vertex's vorticity counts the land edges'
+  zero velocity), which costs about half a row of the channel's width, and
+  the same model with no contraction moves 0.85-0.90 of the theory, as
+  v8.4.2's compass lock exchange front runs at 0.92. Measured on Metal
+  (contraction): 0.60, 0.76, 0.84, 0.88 and 0.89 of the theory 1, 3, 6, 10
+  and 20 cells wide; sill 0.61, 0.72 and 0.76 three, six and ten cells
+  wide (not steady; its inviscid value lies between Farmer and Armi's
+  0.208 and 0.25). The gate on CUDA:
+  at least 0.85 ten and twenty cells wide, the exchange growing with the
+  width, the fitted wall loss at most one row, and the sill (report-only)
+  at least 0.5; Metal runs the contraction 3 and 10 cells wide
+  (`tests/test_mpas_ocean_straits.py`). The global var-res strait run
+  (S3b) is not done;
 - MPAS-Ocean scale-aware settings per mesh (plan S2a, opt-in; nothing
   default changes): `woof hex ocean preset NAME` prints E3SM v3.2.0's own
   per-mesh row (28 meshes, from `namelist_defaults_mpaso.xml` at the
