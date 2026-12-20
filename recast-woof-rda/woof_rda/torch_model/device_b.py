@@ -146,6 +146,6 @@ def adjoint_dot_test(B: Any, *, seed: int = 0) -> Dict[str, float]:
     y = {k: torch.randn(tuple(dx[k].shape), generator=g, dtype=torch.float64).to(device=B.device, dtype=B.dtype)
          for k in B_KEYS}
     vy = B.adjoint(y)
-    lhs = sum(float((dx[k].double().cpu() * y[k].double().cpu()).sum()) for k in B_KEYS)
-    rhs = float((v.double().cpu() * vy.double().cpu()).sum())
+    lhs = sum(float((dx[k].cpu().double() * y[k].cpu().double()).sum()) for k in B_KEYS)
+    rhs = float((v.cpu().double() * vy.cpu().double()).sum())
     return {"lhs": lhs, "rhs": rhs, "rel": abs(lhs - rhs) / max(abs(lhs) + abs(rhs), 1e-300)}
