@@ -103,3 +103,26 @@ window's first sample (`channel_avg` at 15 and 25 minutes;
 `woof_time_series_stats_reset_xtime_end`). Graded in exact mode; the
 corrections are tested against these cases in
 `test_the_time_series_stats_corrections_in_a_run`.
+
+`transect_transport`: `transectTransport` (stream `transectTransportOutput`,
+file `transectTransport.nc`: `xtime`, `transectVolumeTransport`,
+`transectVolumeTransportZ`), 2026-12-20. Its masks, signs and group come from
+an input stream `transects` (`transects.nc`, written by
+`make_am_fixture.py` and kept in each case: one transect and one group, as
+v8.4.2's Registry fixes `nTransects`, `nTransectGroups` and
+`maxTransectsInGroup` to 1; the edges across the mesh's middle whose normal
+has an x part, |cos angleEdge| > 0.4, within a quarter of their dcEdge of the
+middle edge column, signed as that part; CDF-2). The stream lists
+`transectEdgeMasks`, `transectEdgeMaskSigns`, `nTransectsInGroup` and
+`transectsInGroup`, not the var_struct: v8.4.2's SMIOL cannot read its 1-d
+text fields (`transectNames`, `transectGroupNames`; "1-d char variables not
+yet implemented in SMIOL", then SIGSEGV), so the group names stay blank and
+`config_AM_transectTransport_transect_group = ''` (with the default `'all'`
+no group matches and v8.4.2 reads an unset group index: SIGSEGV; both were
+run and stopped).
+
+| case | mesh | settings | records |
+|---|---|---|---|
+| `channel` | channel (6 edges at RKIND 4; 17 at RKIND 8, whose xEdge rounding puts slanted edges just inside the band, both signs) | computed and written on startup and every step | 4 |
+| `varres` | varres (20 edges, both signs) | computed every 10 minutes and on startup, no write on startup | 3 |
+| `channel_skipped` | channel | every mask 0: the transect is skipped, its sums 0 | 4 |
