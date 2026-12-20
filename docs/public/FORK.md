@@ -4660,6 +4660,8 @@ with `woof fetch --member 0,1,...` and at least one of:
   on conventional reports;
 - `--da-background-members` (AIDA only): member k starts from IFS ENS
   member k + 1. HealDA v2 refuses it.
+- `--da-inflate ALPHA` (opt-in, with one of the above): member k past 0
+  becomes `x0 + ALPHA (x_k - x0)` about the control.
 
 `--da-obs-deny TYPES` drops observation types from every member, and
 from a single analysis. Seeds are `SeedSequence(--seed).spawn(N)`, with

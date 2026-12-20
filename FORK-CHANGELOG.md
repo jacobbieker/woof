@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
+  the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
+  measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;
+  the control runs first, and runs unwritten when it is not requested. It needs
+  `--da-obs-thin`, `--da-obs-perturb` or `--da-background-members`; ALPHA <= 0 and ALPHA = 1
+  are refused. The ensemble identity carries it only when given. No default change.
 - Fix: the Earth2Studio remedy line for the `[cyclone]` extra (WOOF_EARTH2_PYTHON or no
   managed environment) now names the packages the managed build installs for this driver's
   recipe, with cuCIM held below 26.12 (`cucim-cu13>=25.4.0,<26.12`, or the cu12 wheels on a
