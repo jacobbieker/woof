@@ -2522,10 +2522,31 @@ friends). So far:
     can checkpoint and resume. A resumed run, before or after a move, ends
     on the straight run's words.
   - G-M4 (`tests/test_mpas_ocean_moving_m2.py`, slow): a warm-core eddy
-    drifting west, followed by a 60 km cap in a 240 km mesh, against a
-    uniform 60 km reference. The eddy centre must stay within half a fine
-    cell, and the resolved KE and surface APE within 10% of the
-    reference's. The run is 60 days on CUDA and 10 days elsewhere.
+    (600 km, about 20 fine cells across) drifting west for 60 days, with a
+    60 km cap of 1600 km in a 240 km mesh moved after it. The run is
+    compared with a uniform 60 km reference and with the same first member
+    never moved (the control). The gates:
+    - the eddy centre stays within half a fine cell (30 km) of the
+      reference's;
+    - the surface APE stays within 10% of the reference's;
+    - the KE, averaged over an inertial period, stays no more than 10%
+      below the control's (one-sided; user decisions 2026-12-18 and
+      2026-12-20).
+    The run is 60 days on CUDA and 10 days elsewhere.
+  - The eddy gates G-M3 and G-M4 run with a Laplacian momentum viscosity
+    of 5000 m^2/s (`EDDY_GATE_HMIX`; user decision 2026-12-20). The
+    v8.4.2 defaults have no horizontal momentum dissipation. Undamped, the
+    hexagonal C-grid's spurious vorticity mode (the part of the edge
+    velocities that no cell vector holds) grows to about 28% of the eddy's
+    KE in 16 days. That mode belongs to one mesh, so no remap can carry it
+    to another: each move lost 15-20% of the KE, although every stage of
+    a move is lossless between identical members (new regression test).
+    Damped, the mode holds about 1% and a move keeps 99%. G-M4 then keeps
+    at least 0.969 of the control's KE, the centre stays within 11.3 km
+    and the APE within 1.0% (Metal, 60 days, 3 moves).
+  - The moving-family cap meshes have edges with dvEdge/dcEdge down to
+    0.044, and the 60 km preset del4 is unstable on them. That is queued
+    as its own item, so the gates use del2.
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
