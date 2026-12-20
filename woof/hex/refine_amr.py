@@ -162,16 +162,19 @@ def _ramp_bounds(sizing: Any | None) -> tuple[int, int]:
 def resolve(raw: Mapping[str, Any], *, start: datetime | None = None, physics_mode: str | None = None,
             local_timestep: bool = False, mpi_hosts: int = 1, adaptive_dt: bool = False,
             nests_armed: bool = False, fields: Mapping[str, Mapping[str, Any]] | None = None,
-            sizing: Any | None = None) -> dict[str, Any]:
+            sizing: Any | None = None, background_km: float | None = None) -> dict[str, Any]:
     """The ``[hex_amr]`` table with defaults filled in and every key checked, or an :class:`AmrRefusal` by name.
 
     The run-level refusals come first, so a request that can never arm says why before any key is read.
+    ``background_km`` (the base mesh's coarsest spacing, when known) sizes the patch's ramp over every doubling
+    from the patch spacing to it; without it the fit check and the ``margin_km`` default take one doubling, a
+    floor that patch generation re-checks against the real background.
     """
 
     try:
         return _resolve(raw, start=start, physics_mode=physics_mode, local_timestep=local_timestep,
                         mpi_hosts=mpi_hosts, adaptive_dt=adaptive_dt, nests_armed=nests_armed, fields=fields,
-                        sizing=sizing)
+                        sizing=sizing, background_km=background_km)
     except AmrRefusal:
         raise
     except nt.NestTriggerRefusal as error:
@@ -203,7 +206,7 @@ def run_refusal(*, physics_mode: str | None = None, local_timestep: bool = False
 
 def _resolve(raw: Mapping[str, Any], *, start: datetime | None, physics_mode: str | None, local_timestep: bool,
              mpi_hosts: int, adaptive_dt: bool, nests_armed: bool, fields: Mapping[str, Mapping[str, Any]] | None,
-             sizing: Any | None) -> dict[str, Any]:
+             sizing: Any | None, background_km: float | None) -> dict[str, Any]:
 
     why = run_refusal(physics_mode=physics_mode, local_timestep=local_timestep, mpi_hosts=mpi_hosts,
                       adaptive_dt=adaptive_dt, nests_armed=nests_armed)
@@ -244,7 +247,8 @@ def _resolve(raw: Mapping[str, Any], *, start: datetime | None, physics_mode: st
     if out["velocity_remap"] not in VELOCITY_REMAPS:
         raise AmrRefusal(f"[{TABLE}] velocity_remap must be one of {list(VELOCITY_REMAPS)}, "
                          f"got {out['velocity_remap']!r}")
-    if isinstance(out["remap_order"], bool) or out["remap_order"] not in REMAP_ORDERS:
+    if isinstance(out["remap_order"], bool) or not isinstance(out["remap_order"], int) \
+            or out["remap_order"] not in REMAP_ORDERS:
         raise AmrRefusal(f"[{TABLE}] remap_order must be one of {list(REMAP_ORDERS)}, got {out['remap_order']!r}")
     if out["priority"] not in PRIORITIES:
         raise AmrRefusal(f"[{TABLE}] priority must be one of {list(PRIORITIES)}, got {out['priority']!r}")
@@ -276,11 +280,15 @@ def _resolve(raw: Mapping[str, Any], *, start: datetime | None, physics_mode: st
             "dx_min fixes the LTS ladder, the macro step and every global length (config_len_disp, the "
             "meshDensity normalisation) for the whole run.  Lower dx_min_km or coarsen the patch")
     out["patch"] = resolved_patch
-    ramp_km = transition_width_km(out)
+    if background_km is not None and (not math.isfinite(float(background_km)) or float(background_km) <= 0.0):
+        raise AmrRefusal(f"[{TABLE}] background_km must be finite and > 0, got {background_km!r}")
+    ramp_km = transition_width_km(out, background_km=background_km)
     if ramp_km >= 0.5 * resolved_patch["size_km"]:
         raise AmrRefusal(
-            f"[{TABLE}] the patch's transition ramp ({ramp_km:.0f} km at transition_cells {out['transition_cells']}) "
+            f"[{TABLE}] the patch's transition ramp ({ramp_km:.0f} km at transition_cells {out['transition_cells']}"
+            f"{'' if background_km is None else f', to a {float(background_km):g} km background'}) "
             f"does not fit inside a {resolved_patch['size_km']:g} km patch: widen size_km or lower transition_cells")
+    out["background_km"] = None if background_km is None else float(background_km)
     if not out["margin_km"]:
         out["margin_km"] = 2.0 * ramp_km
     if not out["follow_km"]:
@@ -328,19 +336,31 @@ def load_table_file(path: Path, **kwargs: Any) -> dict[str, Any]:
     return resolve(raw, **kwargs)
 
 
-def capacity(table: Mapping[str, Any], *, closed: bool = True, sizing: Any | None = None) -> dict[str, Any]:
+def capacity(table: Mapping[str, Any], *, base: tuple[int, int, int] | None = None,
+             sizing: Any | None = None) -> dict[str, Any]:
     """Arm-time array capacity for ``max_cells``, and the card check when the table names a card.
 
-    Edges and vertices follow the cells: on a closed sphere a Voronoi mesh of n generators has 3n - 6 edges and
-    2n - 4 vertices exactly; a limited-area mesh has fewer than 3n and 2n.  The card must hold the capacity
-    footprint times :data:`ADAPT_RESIDENT_FACTOR` (both epochs are resident during an adapt).
+    Edges and vertices follow the cells.  On a closed sphere a Voronoi mesh of n generators has exactly 3n - 6
+    edges and 2n - 4 vertices (``base=None``).  A limited-area mesh keeps its outer edges and vertices toward the
+    culled cells, so it has MORE than 3n and 2n by a boundary term; patches never reach the lateral boundary zone,
+    so that term is the base mesh's own: pass ``base=(nCells, nEdges, nVertices)`` of the base epoch.  The card
+    must hold the capacity footprint times :data:`ADAPT_RESIDENT_FACTOR` (both epochs are resident during an
+    adapt).
     """
 
     cells = int(table["max_cells"])
+    if base is None:
+        edges, vertices = 3 * cells - 6, 2 * cells - 4
+    else:
+        n_cells, n_edges, n_vertices = (int(v) for v in base)
+        if n_cells > cells:
+            raise AmrRefusal(f"[{TABLE}] max_cells {cells:,} is below the base mesh's {n_cells:,} cells")
+        edges = 3 * cells + max(0, n_edges - 3 * n_cells)
+        vertices = 2 * cells + max(0, n_vertices - 2 * n_cells)
     out: dict[str, Any] = {
         "cells": cells,
-        "edges": 3 * cells - 6 if closed else 3 * cells,
-        "vertices": 2 * cells - 4 if closed else 2 * cells,
+        "edges": edges,
+        "vertices": vertices,
         "adapt_resident_factor": ADAPT_RESIDENT_FACTOR,
     }
     card_key = table.get("card")
@@ -354,10 +374,10 @@ def capacity(table: Mapping[str, Any], *, closed: bool = True, sizing: Any | Non
         card = sizing.card(card_key)
         budget = card.sizing_budget_mib if table.get("budget_mib") is None else float(table["budget_mib"])
         need = card.footprint_mib(cells) * ADAPT_RESIDENT_FACTOR
+        fits = card.cells_that_fit(budget / ADAPT_RESIDENT_FACTOR) if need > budget else cells
     except MeshRequestError as error:
         raise AmrRefusal(f"[{TABLE}] card {card_key!r}: {error}") from None
     if need > budget:
-        fits = card.cells_that_fit(budget / ADAPT_RESIDENT_FACTOR)
         raise AmrRefusal(
             f"[{TABLE}] max_cells {cells:,} needs {need:,.0f} MiB on {card.key} during an adapt (the capacity "
             f"footprint {card.footprint_mib(cells):,.0f} MiB x {ADAPT_RESIDENT_FACTOR}: the old and the new "

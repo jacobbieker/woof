@@ -49,6 +49,10 @@ def test_off_is_the_default_admission():
     assert np.array_equal(default, off)
     assert default_info == off_info
     assert "pinned" not in off_info and "reference_spacing_m" not in off_info
+    # the words main admits on this chain (ladder from the mesh's own 3 km minimum, two buffer rings, graded)
+    expected = np.array([1] * 12 + [2] * 20 + [4] * 28, dtype=np.int32)
+    assert np.array_equal(default, expected)
+    assert default_info["source"] == "cell minimum dcEdge over the mesh minimum, dyadic"
 
 
 def test_reference_ladder_is_measured_from_the_arm_time_spacing():
@@ -96,11 +100,32 @@ def test_a_patch_keeps_the_far_field_and_widens_only_where_it_must():
     assert np.all(np.maximum(new[1:], new[:-1]) <= 2 * np.minimum(new[1:], new[:-1]))
 
 
+def test_a_pin_below_the_free_rate_stays_and_a_pin_above_the_bound_is_counted():
+    spacings = [12000.0] * 30
+    free, _ = _admit(spacings, reference_spacing_m=3000.0)
+    assert np.all(free == 4)
+    mask = np.zeros(30, bool)
+    mask[:10] = True
+    low = np.where(mask, 2, 0).astype(np.int32)
+    rates, info = _admit(spacings, reference_spacing_m=3000.0, pinned=(mask, low))
+    assert np.all(rates[:10] == 2) and info["pinned"]["widened"] == 0
+    assert np.all(rates[11:] == 4)                # graded up again away from the pin
+    # a far-field pin above what the current state now admits keeps its rate, and is counted
+    fast = list(spacings)
+    rates8, _ = admit_mesh_rates(*_chain(fast), dt=6.0, max_rate=8, acoustic_substeps=6, target_transport=None,
+                                 convective_spacing_m=0.0, reference_spacing_m=1500.0)
+    assert np.all(rates8 == 8)
+    held, info = _admit(spacings, reference_spacing_m=3000.0, pinned=(mask, np.where(mask, 8, 0).astype(np.int32)))
+    assert np.all(held[:8] == 8) and info["pinned"]["over_current_bound"] == 10
+
+
 def test_pinned_rates_must_fit_the_mesh():
     spacings = [12000.0] * 10
     with pytest.raises(ValueError, match="one entry per cell"):
         _admit(spacings, pinned=(np.ones(9, bool), np.ones(9, np.int32)))
     with pytest.raises(ValueError, match="dyadic"):
         _admit(spacings, pinned=(np.ones(10, bool), np.full(10, 3, np.int32)))
+    with pytest.raises(ValueError, match="exceeds max_rate"):
+        _admit(spacings, pinned=(np.ones(10, bool), np.full(10, 16, np.int32)))
     with pytest.raises(ValueError, match="reference_spacing_m"):
         _admit(spacings, reference_spacing_m=0.0)

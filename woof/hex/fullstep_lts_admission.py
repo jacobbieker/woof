@@ -285,6 +285,8 @@ def admit_mesh_rates(
             raise ValueError(f"pinned mask and rates must both hold one entry per cell ({n_cells})")
         if np.any(~np.isin(pin_rates[pin_mask], DYADIC)):
             raise ValueError("pinned rates must be dyadic 1,2,4,8,16,32")
+        if np.any(pin_rates[pin_mask] > int(max_rate)):
+            raise ValueError(f"a pinned rate exceeds max_rate {int(max_rate)}: the class ladder was fixed at arm time")
         pin_rates = pin_rates.astype(np.int32)
     if reference_spacing_m is not None:
         reference = float(reference_spacing_m)

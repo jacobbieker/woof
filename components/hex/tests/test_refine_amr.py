@@ -59,6 +59,7 @@ def test_run_level_refusals_by_name(kwargs, words):
     ({"velocity_remap": "spectral"}, "velocity_remap"),
     ({"remap_order": 3}, "remap_order"),
     ({"remap_order": True}, "remap_order"),
+    ({"remap_order": 2.0}, "remap_order"),
     ({"release_fraction": 1.0}, "release_fraction"),
     ({"max_cells": 0}, "max_cells"),
     ({"follow": "yes"}, "follow"),
@@ -82,12 +83,19 @@ def test_capacity_counts_and_card_check():
     table = ra.resolve(_raw(max_cells=100000))
     cap = ra.capacity(table)
     assert (cap["edges"], cap["vertices"], cap["card"]) == (299994, 199996, None)
-    assert ra.capacity(table, closed=False)["edges"] == 300000
+    # a limited-area base keeps its boundary excess: 1000 cells, 3040 edges, 2041 vertices
+    regional = ra.capacity(table, base=(1000, 3040, 2041))
+    assert (regional["edges"], regional["vertices"]) == (300040, 200041)
+    with pytest.raises(ra.AmrRefusal, match="below the base mesh"):
+        ra.capacity(table, base=(200000, 600000, 400000))
 
     from woof.mpas_mesh import load_sizing
 
     sizing = load_sizing()
-    card = next(c for c in sizing.measured_cards())
+    measured = sizing.measured_cards()
+    if not measured:
+        pytest.skip("no measured card in mesh-sizing.json")
+    card = measured[0]
     fits = card.cells_that_fit(card.sizing_budget_mib / ra.ADAPT_RESIDENT_FACTOR)
     ok = ra.capacity(ra.resolve(_raw(max_cells=fits, card=card.key)), sizing=sizing)
     assert ok["footprint_mib"] <= ok["budget_mib"]
@@ -95,12 +103,24 @@ def test_capacity_counts_and_card_check():
         ra.capacity(ra.resolve(_raw(max_cells=fits + 1000, card=card.key)), sizing=sizing)
     with pytest.raises(ra.AmrRefusal, match="no card named"):
         ra.capacity(ra.resolve(_raw(card="no-such-card")), sizing=sizing)
+    # a budget below the card's fixed term is a refusal by name, not a bare MeshRequestError
+    with pytest.raises(ra.AmrRefusal, match="no mesh of ANY"):
+        ra.capacity(ra.resolve(_raw(max_cells=1000, card=card.key, budget_mib=1.0)), sizing=sizing)
 
 
 def _mesh(nominal=3000.0, density=(1.0, 0.25, 1.0 / 256.0)):
     density = np.asarray(density, dtype=np.float32)
     area = (3000.0 / density.astype(np.float64) ** 0.25) ** 2 * math.sqrt(3.0) / 2.0
     return SimpleNamespace(arrays={"nominalMinDc": np.float32(nominal), "meshDensity": density, "areaCell": area})
+
+
+def test_ramp_spans_every_doubling_to_the_background():
+    one = ra.resolve(_raw())
+    three = ra.resolve(_raw(patch={"dx_km": 3.0, "size_km": 4000.0}), background_km=24.0)
+    assert ra.transition_width_km(three, background_km=24.0) > 6.0 * ra.transition_width_km(one)
+    assert three["margin_km"] == pytest.approx(2.0 * ra.transition_width_km(three, background_km=24.0))
+    with pytest.raises(ra.AmrRefusal, match="24 km background"):
+        ra.resolve(_raw(), background_km=24.0)
 
 
 def test_epoch_lengths_are_pinned_to_dx_min():
@@ -113,6 +133,10 @@ def test_epoch_lengths_are_pinned_to_dx_min():
         ra.check_epoch(_mesh(nominal=12000.0), 3000.0)
     with pytest.raises(ra.AmrRefusal, match="meshDensity is 16"):
         ra.check_epoch(_mesh(density=(16.0, 1.0)), 3000.0)
+    # a unit-sphere grid file: areas in steradians, the mean spacing comes back in metres
+    unit = _mesh()
+    unit.arrays["areaCell"] = unit.arrays["areaCell"] / 6371229.0 ** 2
+    assert ra.arm_pins(unit, ra.resolve(_raw()))["mean_spacing_m"] == pytest.approx(pins["mean_spacing_m"])
     with pytest.raises(ra.AmrRefusal, match="no nominalMinDc"):
         ra.check_epoch({"meshDensity": np.ones(2)}, 3000.0)
 
