@@ -1944,8 +1944,8 @@ is refused by name (give it `tiles = { mode = "off" }` or `start_from =
 ### Conditional nests (`[hex_nests]`): runs the look does not reach are refused
 
 `--nest-triggers` is now refused by name, before any card or member
-preparation, wherever the look was silently dropped: active full-step LTS
-on the ArWen-physics route, the partitioned same-host executor
+preparation, wherever the look was silently dropped: the partitioned
+same-host executor on the ArWen-physics route
 (`--samehost-devices`, `--hosts`, or a partition the door picks), and a
 moving (storm-following) run (`hexNestsMoving`: the case `physics_args`,
 `--forecast-arg` or a segment). Conditional nests run on whole globes,
