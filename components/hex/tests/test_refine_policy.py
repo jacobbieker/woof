@@ -1,5 +1,6 @@
 """[hex_refine]: the moving fine region refocuses on a storm when a condition holds (decision only, host)."""
 
+import json
 import math
 
 import numpy as np
@@ -120,21 +121,65 @@ def test_window_earliest_latest():
     decision, look = policy.consider(_record(a), model_seconds=1800.0)
     assert decision is None and "before earliest" in look["decision"]
     assert policy.consider(_record(a), model_seconds=7200.0)[0] is not None
+    late = _policy(latest="+1h", max_firings=2)
+    late.consider(_record(a), model_seconds=3700.0)
+    decision, look = late.consider(_record(a), model_seconds=4600.0)
+    assert decision is None and "after latest" in look["decision"]
 
 
 def test_state_round_trips_through_the_checkpoint_dict():
-    policy = _policy()
-    a = [(38.0, -94.0, 900.0)]
+    policy = _policy(max_firings=3, min_dwell_s=1800)
+    a, b = [(38.0, -94.0, 900.0)], [(31.0, -102.0, 5000.0)]
     policy.consider(_record(a), model_seconds=900.0)
-    again = rp.RefinePolicy.from_dict(policy.to_dict())
-    d1, _ = policy.consider(_record(a), model_seconds=1800.0)
-    d2, _ = again.consider(_record(a), model_seconds=1800.0)
-    assert d1 == d2
+    assert policy.consider(_record(a), model_seconds=1800.0)[0] is not None
+    policy.consider(_record(b), model_seconds=2700.0)
+    again = rp.RefinePolicy.from_dict(json.loads(json.dumps(policy.to_dict())))
+    assert again.last_move_s == 1800.0 and again.sustain == policy.sustain and again.track == policy.track
+    d1, _ = policy.consider(_record(b), model_seconds=3600.0)
+    d2, _ = again.consider(_record(b), model_seconds=3600.0)
+    assert d1 is not None and d1 == d2
+    with pytest.raises(rp.RefineRefusal, match="saved state"):
+        rp.RefinePolicy.from_dict({**policy.to_dict(), "schema": "other"})
+
+
+def test_own_storm_does_not_hide_a_far_storm_under_either_priority():
+    own_and_far = [(35.2, -98.1, 9000.0), (38.0, -94.0, 900.0)]  # the region's own storm is nearest AND biggest
+    for priority in ("biggest", "nearest"):
+        policy = _policy(priority=priority)
+        policy.consider(_record(own_and_far), model_seconds=900.0)
+        decision, _ = policy.consider(_record(own_and_far), model_seconds=1800.0)
+        assert decision is not None and abs(decision.lat - 38.0) < 0.05, priority
+
+
+def test_a_later_block_moves_the_region_when_the_first_holds_only_on_its_own_storm():
+    when = [{"all": [{"field": "refl", "op": ">=", "value": 40, "object_km2": 400}]},
+            {"all": [{"field": "uh25", "op": ">=", "value": 75, "object_km2": 100}]}]
+    policy = _policy(when=when)
+    record = np.stack([_row([(35.2, -98.1, 3000.0)]), _row([(31.0, -102.0, 200.0)])])
+    policy.consider(record, model_seconds=900.0)
+    decision, _ = policy.consider(record, model_seconds=1800.0)
+    assert decision is not None and decision.detail["block"] == 1
+
+
+def test_cooldown_longer_than_dwell_holds_the_next_move():
+    policy = _policy(max_firings=3, min_dwell_s=900, cooldown_s=7200)
+    a, b = [(38.0, -94.0, 900.0)], [(31.0, -102.0, 5000.0)]
+    policy.consider(_record(a), model_seconds=900.0)
+    assert policy.consider(_record(a), model_seconds=1800.0)[0] is not None
+    policy.consider(_record(b), model_seconds=2700.0)
+    held, look = policy.consider(_record(b), model_seconds=3600.0)
+    assert held is None and "dwell" in look["decision"]
+    assert policy.consider(_record(b), model_seconds=9000.0)[0] is not None
+
+
+def test_a_record_with_the_wrong_block_count_is_refused():
+    with pytest.raises(ValueError, match="block rows"):
+        _policy().consider(np.stack([_row([]), _row([])]), model_seconds=900.0)
 
 
 @pytest.mark.parametrize("raw, words", [
-    ({"nest": {"dx_km": 3}}, "do not take ['nest']"),
-    ({"max_live": 2}, "do not take ['max_live']"),
+    ({"nest": {"dx_km": 3}}, "does not take ['nest']"),
+    ({"max_live": 2}, "does not take ['max_live']"),
     ({"bogus": 1}, "does not have key(s) ['bogus']"),
     ({"release": "home"}, "release must be one of"),
     ({"priority": "loudest"}, "priority must be one of"),
@@ -144,10 +189,9 @@ def test_state_round_trips_through_the_checkpoint_dict():
     ({"earliest": "+3h", "latest": "+2h"}, "latest must come after earliest"),
 ])
 def test_refusals_name_the_table_and_the_key(raw, words):
-    # RefineRefusal is a NestTriggerRefusal; the shared grammar's checks raise the base class.
-    with pytest.raises(nt.NestTriggerRefusal) as error:
+    with pytest.raises(rp.RefineRefusal) as error:
         _table(**raw)
-    assert words.replace("do not take", "does not take") in str(error.value)
+    assert words in str(error.value)
 
 
 def test_exact_mode_is_refused_by_name():

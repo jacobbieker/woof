@@ -42,7 +42,10 @@ THE DECISION, per look:
   dwell ahead), unless it is before ``earliest``, after ``latest``, ``max_firings`` moves are used, or less than
   ``max(min_dwell_s, cooldown_s)`` has passed since the last move;
 * with ``release = "return"``, ``release_looks`` looks in a row in which no block holds bring the region back to
-  its authored centre (after the dwell).
+  its authored centre (after the dwell).  A release is not a condition move: it does not count against
+  ``max_firings`` and is allowed outside ``earliest``/``latest`` (the window bounds moves ONTO storms).
+
+The ``area`` is applied by the look (the evaluator's area cells, R2), not here.
 
 EXACT MODE refuses the table by name: a moving run has no MPAS v8.4.2 counterpart, so a run that moves is not
 word-exact with MPAS whatever moved it (user decision 2026-12-20).  A run with no ``[hex_refine]`` table reads
@@ -94,7 +97,21 @@ class RefineRefusal(nt.NestTriggerRefusal):
 
 def resolve(raw: Mapping[str, Any], *, start: datetime | None = None, physics_mode: str | None = None,
             fields: Mapping[str, Mapping[str, Any]] | None = None) -> dict[str, Any]:
-    """The ``[hex_refine]`` table with defaults filled in and every key checked (refused by name otherwise)."""
+    """The ``[hex_refine]`` table with defaults filled in and every key checked (refused by name otherwise).
+
+    Every refusal is a :class:`RefineRefusal`, the shared grammar's checks included.
+    """
+
+    try:
+        return _resolve(raw, start=start, physics_mode=physics_mode, fields=fields)
+    except RefineRefusal:
+        raise
+    except nt.NestTriggerRefusal as error:
+        raise RefineRefusal(str(error)) from None
+
+
+def _resolve(raw: Mapping[str, Any], *, start: datetime | None, physics_mode: str | None,
+             fields: Mapping[str, Mapping[str, Any]] | None) -> dict[str, Any]:
 
     if physics_mode == EXACT_MODE:
         raise RefineRefusal(
@@ -227,6 +244,8 @@ class RefinePolicy:
 
     @classmethod
     def from_dict(cls, value: Mapping[str, Any]) -> "RefinePolicy":
+        if value.get("schema") != SCHEMA or (value.get("table") or {}).get("schema") != SCHEMA:
+            raise RefineRefusal(f"[{TABLE}] saved state is not {SCHEMA}; it cannot be resumed by this release")
         return cls(table=dict(value["table"]), authored=tuple(value["authored"]), radius_km=float(value["radius_km"]),
                    centre=tuple(value["centre"]), moves=list(value.get("moves") or []),
                    releases=list(value.get("releases") or []), sustain=list(value.get("sustain") or []),
@@ -242,6 +261,10 @@ class RefinePolicy:
         return max(0.0, hold - (model_seconds - float(self.last_move_s)))
 
     def _pick(self, objects: list[dict[str, float]]) -> dict[str, float] | None:
+        """The block's candidate among objects OUTSIDE the region (``merge_km``): the region's own storm never
+        hides another, whichever the priority."""
+
+        objects = [o for o in objects if _distance_km(o, *self.centre) >= self.merge_km]
         if not objects:
             return None
         if self.table["priority"] == "nearest":
@@ -255,8 +278,12 @@ class RefinePolicy:
         table = self.table
         self.looks += 1
         look: dict[str, Any] = {"model_seconds": float(model_seconds), "centre": list(self.centre), "blocks": []}
+        if len(record) != len(self.sustain):
+            raise ValueError(f"[{TABLE}] a look record has {len(record)} block rows; the table has "
+                             f"{len(self.sustain)} when blocks")
         candidate = None
         any_held = False
+        sustained_own = False
         for b, row in enumerate(record):
             held = bool(float(row[0]) > 0.5)
             any_held = any_held or held
@@ -265,9 +292,13 @@ class RefinePolicy:
             look["blocks"].append({"held": held, "sustain": self.sustain[b], "max": float(row[1]),
                                    "size_km2": round(float(row[2]), 1), "objects": objects})
             if candidate is None and held and self.sustain[b] >= table["sustain_looks"]:
+                # The first sustained block with an object outside the region; a block whose objects are all
+                # the region's own does not stop a later block from moving it.
                 picked = self._pick(objects)
                 if picked is not None:
                     candidate = (b, picked)
+                else:
+                    sustained_own = True
         earlier = list(self.track)
         self.track = (earlier + [{"model_seconds": float(model_seconds),
                                   "objects": [blk["objects"] for blk in look["blocks"]]}])[-nt.TRACK_LOOKS:]
@@ -286,13 +317,13 @@ class RefinePolicy:
                 self._moved(decision, model_seconds)
                 look["decision"] = "released to the authored centre"
                 return decision, look
-            look["decision"] = "not held" if not any_held else "held, not sustained"
+            if sustained_own:
+                look["decision"] = (f"held on the region's own storm (no object outside merge_km "
+                                    f"{self.merge_km:.0f} of the centre)")
+            else:
+                look["decision"] = "not held" if not any_held else "held, not sustained"
             return None, look
         b, target = candidate
-        if _distance_km(target, *self.centre) < self.merge_km:
-            look["decision"] = (f"held on the region's own storm ({_distance_km(target, *self.centre):.0f} km "
-                                f"from the centre, merge_km {self.merge_km:.0f})")
-            return None, look
         reasons = []
         if model_seconds < table["earliest_s"]:
             reasons.append("before earliest")
