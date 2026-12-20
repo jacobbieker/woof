@@ -1978,8 +1978,12 @@ refusals by name (exact mode, acoustic LTS, multi-host MPI, `adaptive_dt`, `[hex
 capacity and card check (+15 % while two epochs are resident); the audit of global mesh lengths, which every epoch
 must hold at the run's `dx_min` (`nominalMinDc`, so `config_len_disp`; `meshDensity` normalised to `dx_min`); and
 LTS re-admission of a new epoch on an arm-time ladder with the far field's rates pinned
-(`admit_mesh_rates(reference_spacing_m=, pinned=)`). Nothing generates a patch yet. A run with no `[hex_amr]` table
-is unchanged.
+(`admit_mesh_rates(reference_spacing_m=, pinned=)`). C1: `rw-mpas` derives a patched epoch from only the rows the
+patch touches (`MpasMesh::derive_patch`), equal word for word to a full derivation in the same numbering;
+`rw_mpas_patch` writes that epoch with its old-id maps; `woof/hex/refine_epoch.py` builds the new epoch's tables on
+the device from the old ones (gather and renumber carried rows, upload touched rows); and the G2 TRiSK identity checks
+plus a test-only shallow-water TRiSK stepper. Nothing generates a patch yet. A run with no `[hex_amr]` table is
+unchanged.
 
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 

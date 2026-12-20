@@ -634,6 +634,24 @@ or the `woof earth2` fetch cache) only with the same folders and their
 receipts unchanged; the cache key holds each folder and its receipt's
 sha256. Whole-hour keys are unchanged.
 
+A noise-member batch (`--member n0333 --earth2-members n0333,n0334`, the
+roster the WRF ensemble recipe binds) starts from the same analyses: every
+member steps from the one analysed state, and only its noise seed differs.
+The batch runs the analyses once under its lock, in
+`<batch root>/ic-analysis/`, and its `earth2-batch.json` holds the
+`ic_analysis` block; the batch identity holds each analysis frame's sha256,
+so a batch made from other analyses is not reused. Each member's handoff
+carries the minute, and member verification refuses a batch whose
+analysis is not `[fetch].earth2_ic_source`, or a minute batch with no
+analysis at all. `--earth2-obs`, `--earth2-amv`, `--da-background*` and
+`--da-obs-half-width` set that analysis; the analysis-ensemble words
+(`--da-obs-thin`, `--da-obs-deny`, `--da-obs-perturb`,
+`--da-background-members`, `--seed`) are refused on a noise batch. The
+`woof ensemble` recipes bind such a batch at a whole hour; at a minute
+they still refuse ("source recipes need whole-hour valid times"), so a
+minute batch is fetched with `woof fetch --member n<seed> --earth2-members
+...` and each member run from its handoff.
+
 Without `--earth2-ic-source`, the folder's model picks the analysis.
 History times with no folder are run. Hourly IC sources (`era5`, `ifs`,
 `gfs`, `hrrr`) still refuse a minute cycle, and the refusal names this
