@@ -320,7 +320,7 @@ def test_the_registry_prices_exactly_the_slots_the_solver_asks_for():
     from woof.core.state import DomainState
     from test_mynn_pbl_runtime import _build
 
-    from woof.core.mynn_pbl_scratch import MynnPblScratch, SLOT_ZERO_FACE
+    from woof.core.mynn_pbl_scratch import SLOT_ZERO_FACE
 
     requested: dict[str, tuple[int, ...]] = {}
     zero_views: set[str] = set()

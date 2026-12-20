@@ -64,7 +64,7 @@ def test_persistent_arena_cap_and_release_policy(monkeypatch):
     # quarter of the card's free memory, 64 MiB aligned, between 2,048 and 6,144 MiB; with no card to ask,
     # 2,048 MiB.  The card's answer is stood in for, so the test reads the rule on any host (on a 5090 with
     # 30 GB free it asserted 2,048 MiB against the rule's 6,144).
-    import sys, types
+    import types
     gib = 1024 ** 3
 
     def card(free_bytes):
@@ -401,7 +401,6 @@ def test_p0_and_p1_contracts_cpu():
 
 def test_graph_runner_retains_inputs_and_disables_on_capture_error(monkeypatch):
     """Verify P0.1 retained_refs lifecycle and P1.9 permanent disable + exception preservation."""
-    import sys
     synced_events = []
 
     class _FakeEvent:
@@ -550,7 +549,6 @@ def test_graph_runner_capture_replay_invalidation_mocked(monkeypatch):
             ),
         ),
     )
-    import sys
     monkeypatch.setitem(sys.modules, "cupy", fake_cp)
 
     runner = fg.GfsPhaseOneGraphRunner(ring_size=2)

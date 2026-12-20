@@ -6708,7 +6708,6 @@ def _stale_profile_mapping_refusal(
     """
     from woof.boundary_fields import (mapping_boundary_species,
                                        stale_boundary_refusal)
-    from woof.source_adapters import packaged_profile_sources
     from woof.source_authorities import (packaged_authorities,
                                           packaged_authority_sha256)
 
