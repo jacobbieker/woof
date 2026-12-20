@@ -30,7 +30,7 @@ def _built(name: str) -> Path | None:
 
 
 PATCH, MESH = _built("rw_mpas_patch"), _built("rw_mpas_mesh")
-pytestmark = pytest.mark.skipif(PATCH is None or MESH is None,
+needs_bins = pytest.mark.skipif(PATCH is None or MESH is None,
                                 reason="rw_mpas_patch / rw_mpas_mesh are not built (cargo build --release -p rw-mpas)")
 
 INT1 = {"cells_on_cell": "cellsOnCell", "edges_on_cell": "edgesOnCell", "vertices_on_cell": "verticesOnCell",
@@ -106,6 +106,7 @@ def check_epoch(old_grid: Path, new_grid: Path, maps, touched, tag: str):
         assert have.tobytes() == want.tobytes(), f"{tag} {name} differs"
 
 
+@needs_bins
 def test_refined_epochs_equal_the_artefact_word_for_word(tmp_path: Path) -> None:
     pytest.importorskip("netCDF4")
     old = tmp_path / "old.nc"
@@ -121,3 +122,18 @@ def test_refined_epochs_equal_the_artefact_word_for_word(tmp_path: Path) -> None
     t1 = read_tables(grid)
     grid2, maps2, touched2, _ = run_patch(grid, t1, unit([-0.5, 0.6, -0.4]), 0.5, tmp_path / "e2")
     check_epoch(grid, grid2, maps2, touched2, "epoch 2")
+
+
+def test_a_patch_that_changes_max_edges_is_refused() -> None:
+    import numpy as np
+    import pytest
+
+    from woof.hex import refine_epoch as re_
+
+    n, w = 3, 10
+    old = {"n_edges_on_cell": np.full(n, 6, np.int32), "cells_on_cell": np.zeros((n, w), np.int32),
+           "edges_on_cell": np.zeros((n, w), np.int32), "vertices_on_cell": np.zeros((n, w), np.int32),
+           "cell_xyz": np.zeros((n, 3)), "mesh_density": np.ones(n), "area_cell": np.ones(n)}
+    patch = {"n_edges_on_cell": np.array([12], np.int32), "cells_on_cell": np.zeros((1, 12), np.int32)}
+    with pytest.raises(ValueError, match="max_edges"):
+        re_.refine_tables(np, old, {"cell": np.arange(n, dtype=np.int32)}, {"cell": (np.array([0]), patch)})

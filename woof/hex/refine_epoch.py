@@ -54,9 +54,19 @@ def refine_tables(xp, old, frm, touched):
         touched: {kind: (ids int32 [t], {name: rows [t, ...]})} host or device
             rows from the artefact (ids ascending new ids).
     Needs: carried entities keep their relative order, so the padding rules of
-        ``edges_on_cell`` (max of valid) survive renumbering of untouched rows.
+        ``edges_on_cell`` (max of valid) survive renumbering of untouched rows;
+        an untouched row names no dropped entity (``derive_patch`` refuses it).
+        The old and new row widths (``max_edges``) are equal; a patch that
+        changes them is refused (capacity buffers fix the width, C5).
     Returns: {name: array} for every name in the tables above.
     """
+    for _, patch in touched.values():
+        for name, rows in patch.items():
+            width, was = tuple(getattr(rows, "shape", ())[1:]), tuple(old[name].shape[1:])
+            if width != was:
+                raise ValueError(
+                    f"{name}: the patch's rows are {width} wide and the old epoch's {was}; "
+                    "a patch that changes max_edges needs capacity buffers at the final width (AMR C5)")
     frm = {k: xp.asarray(v, dtype=xp.int32) for k, v in frm.items()}
     maps = {k: new_of_old(xp, frm[k], old[COUNT_OF[k]].shape[0]) for k in frm}
     out = {}
