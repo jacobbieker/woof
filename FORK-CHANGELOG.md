@@ -17,6 +17,16 @@ releases and is kept as upstream wrote it.
   analysis-ensemble words are refused on a noise batch. `woof ensemble` binds the batch at a whole
   hour; its recipes still refuse a minute start. Whole-hour batches from hourly IC sources are
   unchanged (same identity, same bytes).
+- `tools/earth2_da_spread_skill.py --gross-error K` (opt-in): leaves out reports with
+  |O - control| > K sigma_o (WRFDA OBSPROC `obserr.txt`, FM-35 sondes, FM-12 land surface; WRFDA's
+  check_max_iv uses K = 5) and records `gross_rejected` per set. Sonde u outliers up to 249 m/s had
+  dominated the sonde wind RMS. Scores without the flag are unchanged.
+- Fix: the Earth2Studio remedy line for the `[cyclone]` extra (WOOF_EARTH2_PYTHON or no
+  managed environment) now names the packages the managed build installs for this driver's
+  recipe, with cuCIM held below 26.12 (`cucim-cu13>=25.4.0,<26.12`, or the cu12 wheels on a
+  CUDA 12 driver), instead of `earth2studio[cyclone]==1.0.0`, which resolves cuCIM 26.12 and
+  fails every tracker call (`min_size` was removed). Extras whose substitutes come from git keep
+  their `[extra]` form. No numeric change.
 - Fix: `woof earth2 --storm ... --nest ... --area` checks a fresh fetch's coverage too. The
   forecast is fetched for the job `--area` (plus its half-degree halo) before the storm is
   placed, so the storm-centred parent from `cyclone-setup` could reach past it, and prep

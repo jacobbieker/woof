@@ -88,10 +88,24 @@ def _extras(extras) -> list[str]:
     return [e for e in dict.fromkeys(x for x in (extras or ()) if x)]
 
 
+def _pypi_substitutes() -> dict:
+    """This driver's recipe substitutes whose packages are all on PyPI (capped cuCIM, cu12 wheels)."""
+    try:
+        recipe = recipe_name()
+    except ValueError:
+        return {}
+    subs = table().get("extra_substitutes", {}).get(recipe, {})
+    return {e: v for e, v in subs.items() if isinstance(v, list) and not any(" @ " in p for p in v)}
+
+
 def install_line(extras=()) -> str:
+    """The remedy's pip line; a PyPI-only substitute replaces its extra, as the managed build does."""
     wanted = _extras(extras)
-    spec = "earth2studio" + (f"[{','.join(wanted)}]" if wanted else "") + f"=={pinned_version()}"
-    return f"pip install '{spec}'"
+    subs = _pypi_substitutes() if wanted else {}
+    kept = [e for e in wanted if e not in subs]
+    spec = "earth2studio" + (f"[{','.join(kept)}]" if kept else "") + f"=={pinned_version()}"
+    added = list(dict.fromkeys(p for e in wanted if e in subs for p in subs[e]))
+    return "pip install " + " ".join(shlex.quote(p) for p in [spec, *added])
 
 
 def required_modules(extras=()) -> list[str]:
