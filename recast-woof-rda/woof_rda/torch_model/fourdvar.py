@@ -192,6 +192,8 @@ class TorchWindow:
 
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
+        elif self.device.type == "mps":
+            torch.mps.synchronize()
 
     # -- without the graph ---------------------------------------------------------------------------------------
     def states(self, dx_np: Optional[Mapping[str, np.ndarray]]) -> List[Dict[str, Any]]:
@@ -311,6 +313,9 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
     slot_s = float(slot_minutes) * 60.0
     n_slots = int(round(n_steps * sch.time_step_s / slot_s)) + 1
     dev = getattr(model, "device", torch.device("cpu"))
+    from .precision import precision_for
+
+    prec = precision_for(dev)
     if dev.type == "cuda":
         torch.cuda.reset_peak_memory_stats(dev)
     card = CardPeak()
@@ -377,8 +382,9 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
                        "slots": n_slots, "slot_minutes": float(slot_minutes),
                        "time_interpolation": "linear between the model states either side of a slot",
                        "history": f"{len(hist)} earlier frame(s) bound, not controlled", "background": bg_note},
-            "precision": {"model": str(xb[sch.key('T')].dtype).replace("torch.", ""), "operators": "float64",
-                          "control_and_B": "float64"},
+            "precision": ({"model": str(xb[sch.key('T')].dtype).replace("torch.", ""), "operators": "float64",
+                           "control_and_B": "float64"} if prec.name == "float64" else
+                          prec.describe(str(xb[sch.key('T')].dtype).replace("torch.", ""))),
             "decode_check": decode_check,
             "deterministic_algorithms": deterministic_on,
             "device": str(dev), "card": torch.cuda.get_device_name(dev) if dev.type == "cuda" else None,
@@ -412,7 +418,8 @@ def run_torch_4dvar(model: Any, *, static: Mapping[str, np.ndarray], history: Se
         t = time.perf_counter()
         if gradient_check_directions >= 0:
             receipt["gradient_check"] = gradient_check(lambda vv: cost(window, B, ops, vv), v0, j0, g0,
-                                                       n_random=gradient_check_directions, steps=taylor_steps, log=log)
+                                                       n_random=gradient_check_directions, steps=taylor_steps,
+                                                       rtol=prec.taylor_rtol, log=log)
         stages["gradient_check_s"] = time.perf_counter() - t
 
         t = time.perf_counter()
