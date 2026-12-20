@@ -1946,12 +1946,20 @@ is refused by name (give it `tiles = { mode = "off" }` or `start_from =
 ### Conditional nests (`[hex_nests]`): runs the look does not reach are refused
 
 `--nest-triggers` is now refused by name, before any card or member
-preparation, wherever the look was silently dropped: active full-step LTS
-on the ArWen-physics route, the partitioned same-host executor
+preparation, wherever the look was silently dropped: the partitioned
+same-host executor on the ArWen-physics route
 (`--samehost-devices`, `--hosts`, or a partition the door picks), and a
 moving (storm-following) run (`hexNestsMoving`: the case `physics_args`,
 `--forecast-arg` or a segment). Conditional nests run on whole globes,
 zoom globes and limited-area regions. No numerics change.
+
+Under active full-step LTS on one card (both physics routes) the look now
+runs at macro boundaries: each rate class scatters its owned area cells of
+every look source into one global device buffer (through a device copy of
+its `cell_l2g`) and the unchanged evaluator runs on those buffers, on CUDA
+and on Metal. A cadence that is not a whole number of macro steps is refused
+by name; several cards and moving runs stay refused. Unarmed runs are
+unchanged.
 
 ### Moving the hex fine region on conditions
 

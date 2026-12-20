@@ -1129,20 +1129,15 @@ def moving_refusal(argv: Sequence[Any]) -> str | None:
     return MOVING_REFUSAL if names_nest_triggers(argv) else None
 
 
-def arwen_route_refusal(*, samehost: bool = False, hosts: bool = False, active_lts: bool = False) -> str | None:
+def arwen_route_refusal(*, samehost: bool = False, hosts: bool = False) -> str | None:
     """Why the ArWen-physics route cannot look for ``--nest-triggers`` on this run, or None.
 
-    THE BREAKAGE THIS PREVENTS (2026-12-20 gap matrix H22/H23): the look is armed
-    only in the one-card fixed-step loop (run_cuda_v841_forecast._arm_nest_trigger).
-    Active full-step LTS returns into the class executor before that arming, and the
-    partitioned same-host (or --hosts) executor replaces the loop with rank loops that
-    never arm, so either run finished rc 0 with no look, no firing and no refusal."""
+    THE BREAKAGE THIS PREVENTS (2026-12-20 gap matrix H23): the look is armed in the
+    one-card loops (run_cuda_v841_forecast._arm_nest_trigger, and at macro boundaries in
+    the one-card class executor, woof.hex.nest_look_lts).  The partitioned same-host (or
+    --hosts) executor replaces the loop with rank loops that never arm it, so such a run
+    finished rc 0 with no look, no firing and no refusal."""
 
-    if active_lts:
-        return (f"[{TABLE}] (--nest-triggers) with active full-step local time stepping on the ArWen-physics route "
-                "is refused: the class executor does not run the trigger look yet, so the run would finish "
-                "with no look. Run the look on the fixed step (drop --fullstep-lts-mode active) or with "
-                "--fullstep-lts-max-rate 1")
     if samehost or hosts:
         where = "--hosts" if hosts and not samehost else "the partitioned same-host executor (--samehost-devices)"
         return (f"[{TABLE}] (--nest-triggers) runs its look on one card on the ArWen-physics route; {where} runs "

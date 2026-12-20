@@ -4067,10 +4067,6 @@ def execute_forecast(
         from woof.hex.solar_sites import refuse_unwired as refuse_solar
         refuse_solar(host, "active full-step local time stepping (the class executor)")
         arwen_lightning_module.refuse_unwired(host, "active full-step local time stepping (the class executor)")
-        if host.get("nest_triggers") or os.environ.get(NEST_TRIGGERS_ENV):
-            # The class executor below never reaches _arm_nest_trigger: refused, not silently dropped (H22).
-            from woof.hex.nest_triggers import NestTriggerRefusal, arwen_route_refusal
-            raise NestTriggerRefusal(arwen_route_refusal(active_lts=True))
         if nudging is not None:
             # The class executor is handed no nudging, so the forecast would run without the forcing it asked for;
             # the door refuses the same combination (HEX_NUDGING_LTS), this is the driver's own entry point.
