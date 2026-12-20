@@ -32,6 +32,14 @@ and cases:
   minutes on the variable-resolution mesh, and a duration longer than its
   repeat (v8.4.2's truncation of the repeat interval). The windows are run
   through literal emulations of MPAS's clock alarms.
+- ``transect_transport/{channel,varres_strait,channel_skipped}``:
+  transectTransport's per-level and total transport through one transect of
+  edges (its masks, signs and group read from the fixture's
+  ``transects.nc`` input stream), in the default group ``'all'``, in a group
+  named in the namelist computed every 10 minutes on the
+  variable-resolution mesh, and with every mask 0 (skipped, its sums 0).
+  Correct mode's many transects and groups are checked against the same
+  words, each transect in its own row.
 
 At RKIND 8 the forward mode's ``mpas_initialize_deriv_two`` calls glibc's
 binary64 ``sin`` and ``cos``: the word-exact gate runs in exact mode with
@@ -52,6 +60,9 @@ THE BREAKAGES THESE PREVENT
    its alarms read on another step than MPAS's (the flags lag the alarms
    one compute), or its fields named otherwise than modify_stream names
    them (a var_array's constituents per buffer).
+7. transectTransport's masks read in the file's global edge order instead
+   of the block-local one (the per-level sums add in another order), a term
+   multiplied in another order, or a transect's sums in another row.
 """
 from __future__ import annotations
 
@@ -101,7 +112,14 @@ GROUPS = {
         "varres_windows": ("varres", ("timeSeriesStatsCustom.nc",), (), 6),
         "channel_truncated": ("channel", ("timeSeriesStatsCustom.nc",), (), 6),
     },
+    "transect_transport": {
+        "channel": ("channel", ("transectTransport.nc",), (), 4),
+        "varres_strait": ("varres", ("transectTransport.nc",), (), 3),
+        "channel_skipped": ("channel", ("transectTransport.nc",), (), 4),
+    },
 }
+#: the input files a group's cases read, kept beside their streams
+INPUTS = {"transect_transport": ("transects.nc",)}
 CASES = [(g, c) for g, cases in GROUPS.items() for c in cases]
 
 
@@ -134,7 +152,8 @@ def test_fixture_is_the_recorded_bytes():
     inits = {k: v for k, v in recorded.items() if k.startswith("../")}
     assert {k: v for k, v in recorded.items() if not k.startswith("../")} == files
     assert set(files) == {f"{g}/{c}/{p}/{n}" for g, c in CASES for p in BOTH
-                          for n in ("namelist.ocean", "streams.ocean", *GROUPS[g][c][1], *GROUPS[g][c][2])}
+                          for n in ("namelist.ocean", "streams.ocean", *GROUPS[g][c][1], *GROUPS[g][c][2],
+                                    *INPUTS.get(g, ()))}
     # the init files each case ran on are the stream fixture's
     for name, digest in inits.items():
         assert hashlib.sha256((FIXTURE / name).resolve().read_bytes()).hexdigest() == digest, name
@@ -707,3 +726,113 @@ def test_the_alarm_emulation():
     assert am._tokens(" initial_time ; 0001-01-01_00:05:00", 2) == (["initial_time", "0001-01-01_00:05:00"], True)
     assert am._tokens("a;b;c", 2) == (["a", "b"], False)
     assert am._tokens("a", 2) == (["a"], False)
+
+
+# ---------------------------------------------------------------- transectTransport
+
+
+def _transects(path: Path, source: Path, n_transects: int, groups) -> None:
+    """A transects file with ``n_transects`` copies of ``source``'s transect
+    and ``groups`` ([(name, [1-based transects])])."""
+    from woof.hex.mpas_ocean import stream_io_v842 as sio
+    with sio._Source(source) as ds:
+        masks = np.asarray(ds.variables["transectEdgeMasks"][...])
+        signs = np.asarray(ds.variables["transectEdgeMaskSigns"][...])
+    n_edges, width = len(masks), max(len(t) for _, t in groups)
+
+    def text(names):
+        out = np.zeros((len(names), 64), "S1")
+        for i, name in enumerate(names):
+            out[i, :len(name)] = [c.encode() for c in name]
+        return out
+
+    in_group = np.zeros((len(groups), width), np.int32)
+    for i, (_, members) in enumerate(groups):
+        in_group[i, :len(members)] = members
+    data = {"transectEdgeMasks": (np.repeat(masks, n_transects, 1), ("nEdges", "nTransects")),
+            "transectEdgeMaskSigns": (np.repeat(signs, n_transects, 1), ("nEdges", "nTransects")),
+            "transectNames": (text([f"t{i + 1}" for i in range(n_transects)]), ("nTransects", "StrLen")),
+            "transectGroupNames": (text([name for name, _ in groups]), ("nTransectGroups", "StrLen")),
+            "nTransectsInGroup": (np.array([len(t) for _, t in groups], np.int32), ("nTransectGroups",)),
+            "transectsInGroup": (in_group, ("nTransectGroups", "maxTransectsInGroup"))}
+    dims = [("nEdges", n_edges, False), ("nTransects", n_transects, False), ("nTransectGroups", len(groups), False),
+            ("maxTransectsInGroup", width, False), ("StrLen", 64, False)]
+    out = sio._start(path, dims, [], [(k, v.dtype, d, {}) for k, (v, d) in data.items()], container="cdf2")
+    for name, (value, _) in data.items():
+        out.put_fixed(name, value)
+    sio.finish_outputs(path)
+
+
+def _transect_run(tmp_path: Path, mode: str, group: str, transects: Path | None = None, streams: str | None = None):
+    """The channel r4 transect case in ``mode`` with the namelist's group
+    ``group`` and the transects file ``transects`` (the fixture's when None)."""
+    from woof.hex.mpas_ocean import run_v842
+    native = FIXTURE / "transect_transport" / "channel" / "r4"
+    work = tmp_path / "run"
+    work.mkdir(parents=True)
+    text = (native / "namelist.ocean").read_text(encoding="utf-8")
+    text, n = re.subn(r"^(\s*config_AM_transectTransport_transect_group\s*=).*$", rf"\g<1> '{group}'", text,
+                      flags=re.M)
+    assert n == 1
+    (work / "namelist.ocean").write_text(text + f"&woof\n    config_physics_mode = '{mode}'\n/\n", encoding="utf-8")
+    (work / "streams.ocean").write_text(streams if streams is not None else
+                                        (native / "streams.ocean").read_text(encoding="utf-8"), encoding="utf-8")
+    if transects is None:
+        transects = native / "transects.nc"
+    if transects != work / "transects.nc":
+        (work / "transects.nc").write_bytes(transects.read_bytes())
+    run_v842.run(namelist=work / "namelist.ocean", input=STREAM_FIXTURE / "channel" / "r4" / "init.nc",
+                 streams=work / "streams.ocean", out=work / "out")
+    from woof.hex.mpas_ocean import stream_io_v842 as sio
+    return sio.read_output(work / "out" / "transectTransport.nc")
+
+
+@requires_gpu
+def test_the_transects_in_correct_mode(tmp_path):
+    """Correct mode ('all'): three copies of the fixture's transect, group
+    'pair' holding transects 3 and 1, are summed in their own rows (v8.4.2
+    would add them at positions 1 and 2); the default 'all', which no group
+    names, takes every transect. Each computed row is the native words."""
+    from woof.hex.mpas_ocean import stream_io_v842 as sio
+    want = sio.read_output(FIXTURE / "transect_transport" / "channel" / "r4" / "transectTransport.nc")
+    path = tmp_path / "three.nc"
+    _transects(path, FIXTURE / "transect_transport" / "channel" / "r4" / "transects.nc", 3,
+               [("pair", [3, 1]), ("one", [2])])
+    for group, rows in (("pair", (0, 2)), ("all", (0, 1, 2))):
+        got = _transect_run(tmp_path / group, "correct", group, path)
+        assert got["xtime"] == want["xtime"]
+        for name in ("transectVolumeTransport", "transectVolumeTransportZ"):
+            assert got[name].shape[1] == 3, name
+            for row in range(3):
+                if row in rows:
+                    assert word_mismatches(got[name][:, row], want[name][:, 0]) == 0, (group, name, row)
+                else:
+                    assert not np.any(got[name][:, row]), (group, name, row)
+    assert np.any(want["transectVolumeTransportZ"])
+
+
+@requires_gpu
+def test_transect_transport_refusals(tmp_path):
+    from woof.hex.mpas_ocean import analysis_v842 as am
+    native = FIXTURE / "transect_transport" / "channel" / "r4"
+    streams = (native / "streams.ocean").read_text(encoding="utf-8")
+    # no transects input stream
+    without = re.sub(r'<stream name="transects".*?</stream>\n', "", streams, flags=re.S)
+    assert without != streams
+    with pytest.raises(ConfigurationRefusal, match="config_AM_transectTransport_enable"):
+        _transect_run(tmp_path / "none", "exact", "all", streams=without)
+    # exact mode: no group of the name (v8.4.2 reads an unset index), more than one transect
+    with pytest.raises(ConfigurationRefusal, match="config_AM_transectTransport_transect_group"):
+        _transect_run(tmp_path / "unset", "exact", "nope")
+    path = tmp_path / "three.nc"
+    _transects(path, native / "transects.nc", 3, [("all", [1, 2, 3])])
+    with pytest.raises(ConfigurationRefusal, match=am.TRANSECT_GROUP_KEY):
+        _transect_run(tmp_path / "three", "exact", "all", path)
+    # correct mode: a name no group has that is not 'all' or ''
+    with pytest.raises(ConfigurationRefusal, match="config_AM_transectTransport_transect_group"):
+        _transect_run(tmp_path / "unknown", "correct", "nope")
+    # a group naming a transect outside the file
+    path = tmp_path / "outside.nc"
+    _transects(path, native / "transects.nc", 1, [("all", [2])])
+    with pytest.raises(ConfigurationRefusal, match="transectsInGroup"):
+        _transect_run(tmp_path / "outside", "correct", "all", path)

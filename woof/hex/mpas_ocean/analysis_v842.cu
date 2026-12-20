@@ -11,6 +11,8 @@
 //     (ocn_compute_mixed_layer_depths and interp_bw_levels)
 //   src/core_ocean/analysis_members/mpas_ocn_time_series_stats.F
 //     (operateNr_{avg,min,max,sum,sos}, time_series_inc/operate_*.inc)
+//   src/core_ocean/analysis_members/mpas_ocn_transect_transport.F
+//     (ocn_compute_transect_transport)
 // Copyright (c) 2013-2019, Los Alamos National Security, LLC (LANS) and the
 // University Corporation for Atmospheric Research (UCAR); BSD-3-Clause, the
 // terms in licenses/LICENSE-MPAS-BSD-3-Clause.txt. This is not the version
@@ -595,4 +597,44 @@ extern "C" __global__ void ocn_am_time_series_v842(rk *out, const rk *in, int op
     else if (op == 3) out[e] = am_max(o, x);
     else if (op == 4) out[e] = A(o, x);
     else out[e] = A(o, M(x, x));
+}
+
+
+// ocn_compute_transect_transport: sumTransport(k, iTransect) for one
+// computed transect (slot s) and level k, its masked edges in MPAS's
+// block-local order (edges[start[s] .. start[s+1]), their signs), each term
+// sign*normalVelocity*dvEdge*0.5*(h1 + h2)*m3ps_to_Sv left to right (the
+// literal 1e-6 is RKIND: -fdefault-real-8 at RKIND 8), added from zero;
+// written to transectVolumeTransportZ's row row[s] (z: nRows x nl).
+extern "C" __global__ void ocn_am_transect_transport_v842(
+    rk *z, const rk *u, const rk *h, const rk *dvEdge, const int *cellsOnEdge, const int *maxLevelEdgeTop,
+    const int *edges, const int *signs, const int *start, const int *row, int nSlots, int nl)
+{
+    const int i = am_thread();
+    if (i >= nSlots * nl) return;
+    const int s = i / nl, k = i % nl;
+    rk sum = C(0.0);
+    for (int j = start[s]; j < start[s + 1]; ++j) {
+        const int e = edges[j];
+        if (k >= maxLevelEdgeTop[e]) continue;
+        const int c1 = cellsOnEdge[2 * e] - 1, c2 = cellsOnEdge[2 * e + 1] - 1;
+        rk t = M((rk)signs[j], u[(long)e * nl + k]);
+        t = M(t, dvEdge[e]);
+        t = M(t, C(0.5));
+        t = M(t, A(h[(long)c1 * nl + k], h[(long)c2 * nl + k]));
+        t = M(t, C(1.0e-6));
+        sum = A(sum, t);
+    }
+    z[(long)row[s] * nl + k] = sum;
+}
+
+// transectVolumeTransport(t) = sum(transectVolumeTransportZ(:, t)), from
+// zero in level order (gfortran's inline SUM), one thread per transect.
+extern "C" __global__ void ocn_am_transect_total_v842(rk *total, const rk *z, int nRows, int nl)
+{
+    const int t = am_thread();
+    if (t >= nRows) return;
+    rk sum = C(0.0);
+    for (int k = 0; k < nl; ++k) sum = A(sum, z[(long)t * nl + k]);
+    total[t] = sum;
 }

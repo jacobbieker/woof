@@ -51,6 +51,17 @@ Groups and cases (``GROUPS``):
     computed every 10 minutes, durations shorter than their repeats;
   - ``channel_truncated``: a duration longer than its repeat interval,
     which v8.4.2 "truncates" by setting the repeat to the reset interval.
+- ``transect_transport``: ``transectTransport``, its ``transects`` var_struct
+  read from an input stream (``transects.nc``, written here: one transect
+  and one group, as v8.4.2's Registry fixes their counts to 1; the masked
+  edges are those across the mesh's middle whose normal has an x part, the
+  sign that part's; the file is kept in the fixture).
+  - ``channel``: the group ``'all'`` (the default name), computed and
+    written on startup and every step;
+  - ``varres_strait``: the group ``'strait'`` named in the namelist,
+    computed on startup and every 10 minutes, not written on startup;
+  - ``channel_skipped``: every mask 0 (the transect is skipped: its sums
+    stay 0).
 
 Run on pb inside the ``mesh`` environment, with the native builds made by
 ``build.sh`` (the stream fixture's ``make_fixture.py`` sits beside this file):
@@ -148,6 +159,53 @@ def _tss(operation: str = "avg", compute_interval: str = "dt", on_startup: bool 
             "config_AM_timeSeriesStatsCustom_reset_intervals": f"'{reset_intervals}'"}
 
 
+_TRANSECT_STREAM = ("transectTransportOutput", "transectTransport.nc",
+                    ('<var name="xtime"/>', '<var name="transectVolumeTransport"/>',
+                     '<var name="transectVolumeTransportZ"/>'))
+#: the transects input stream (its file written by _transects_file)
+_TRANSECTS_INPUT = ('<stream name="transects" type="input" filename_template="transects.nc" '
+                    'input_interval="initial_only" >\n\t<var_struct name="transects"/>\n</stream>\n')
+
+
+def _transect(group: str = "all", compute_interval: str = "output_interval", write_on_startup: bool = True) -> dict:
+    return {**_member("transectTransport", compute_interval, write_on_startup=write_on_startup),
+            "config_AM_transectTransport_transect_group": f"'{group}'"}
+
+
+def _transects_file(init: Path, out: Path, group: str, skipped: bool = False) -> None:
+    """One transect in one group: the edges across the mesh's middle whose
+    normal has an x part (|cos angleEdge| > 0.4), within a quarter of their
+    dcEdge of the middle edge column, each signed as that part; masks all 0
+    when ``skipped``. CDF-2 (PnetCDF reads it)."""
+    import netCDF4
+    import numpy as np
+    with netCDF4.Dataset(init) as ds:
+        x = ds.variables["xEdge"][:].astype(np.float64)
+        angle = ds.variables["angleEdge"][:].astype(np.float64)
+        dc = ds.variables["dcEdge"][:].astype(np.float64)
+    across = np.abs(np.cos(angle)) > 0.4
+    middle = 0.5 * (x.min() + x.max())
+    target = x[across][np.argmin(np.abs(x[across] - middle))]
+    on = across & (np.abs(x - target) < 0.25 * dc) & (not skipped)
+    signs = np.where(on, np.where(np.cos(angle) > 0, 1, -1), 0).astype(np.int32)
+    n = len(x)
+    with netCDF4.Dataset(out, "w", format="NETCDF3_64BIT_OFFSET") as ds:
+        for name, size in (("nEdges", n), ("nTransects", 1), ("nTransectGroups", 1), ("maxTransectsInGroup", 1),
+                           ("StrLen", 64)):
+            ds.createDimension(name, size)
+        ds.createVariable("transectEdgeMasks", "i4", ("nEdges", "nTransects"))[:] = on.astype(np.int32)[:, None]
+        ds.createVariable("transectEdgeMaskSigns", "i4", ("nEdges", "nTransects"))[:] = signs[:, None]
+        for name, dim, text in (("transectNames", "nTransects", "middle"),
+                                ("transectGroupNames", "nTransectGroups", group)):
+            var = ds.createVariable(name, "S1", (dim, "StrLen"))
+            var[:] = netCDF4.stringtochar(np.array([text], "S64"))
+        ds.createVariable("nTransectsInGroup", "i4", ("nTransectGroups",))[:] = [1]
+        ds.createVariable("transectsInGroup", "i4", ("nTransectGroups", "maxTransectsInGroup"))[:] = [[1]]
+
+
+#: transect_transport cases: case -> (the group name in the file, every mask 0)
+TRANSECT_FILES = {"channel": ("all", False), "varres_strait": ("strait", False), "channel_skipped": ("all", True)}
+
 #: group -> case -> (mesh, namelist settings, AM streams)
 GROUPS = {
     "global_stats": {
@@ -186,16 +244,21 @@ GROUPS = {
         "channel_truncated": ("channel", _tss(duration_intervals="00:15:00", repeat_intervals="00:10:00",
                                               reset_intervals="00:20:00"), (_TSS_STREAM,)),
     },
+    "transect_transport": {
+        "channel": ("channel", _transect(), (_TRANSECT_STREAM,)),
+        "varres_strait": ("varres", _transect("strait", "00:10:00", write_on_startup=False), (_TRANSECT_STREAM,)),
+        "channel_skipped": ("channel", _transect(), (_TRANSECT_STREAM,)),
+    },
 }
 
 
-def _streams(am_streams, duration: str = RUN_DURATION) -> str:
+def _streams(am_streams, duration: str = RUN_DURATION, inputs: str = "") -> str:
     text = ('<streams>\n'
             '<immutable_stream name="mesh" type="input" filename_template="init.nc" input_interval="initial_only" />\n'
             '<immutable_stream name="input" type="input" filename_template="init.nc" input_interval="initial_only" />\n'
             '<immutable_stream name="restart" type="input;output" filename_template="restart.$Y-$M-$D_$h.$m.$s.nc" '
             'filename_interval="output_interval" reference_time="0001-01-01_00:00:00" clobber_mode="truncate" '
-            f'input_interval="initial_only" output_interval="{duration}" />\n')
+            f'input_interval="initial_only" output_interval="{duration}" />\n' + inputs)
     for name, filename, members in am_streams:
         text += (f'<stream name="{name}" type="output" filename_template="{filename}" filename_interval="none" '
                  f'reference_time="0001-01-01_00:00:00" clobber_mode="truncate" output_interval="{STEP}" >\n')
@@ -219,7 +282,11 @@ def make(build: Path, work: Path, stream_fixture: Path, fixture: Path, groups=No
                 for name, value in settings.items():
                     text = mf._set(text, name, value)
                 (run / "namelist.ocean").write_text(text)
-                (run / "streams.ocean").write_text(_streams(am_streams, duration))
+                transects = group == "transect_transport"
+                if transects:
+                    _transects_file(run / "init.nc", run / "transects.nc", *TRANSECT_FILES[case])
+                (run / "streams.ocean").write_text(_streams(am_streams, duration,
+                                                            _TRANSECTS_INPUT if transects else ""))
                 mf._model(build, precision, run)
                 out = fixture / group / case / precision
                 shutil.rmtree(out, ignore_errors=True)
@@ -228,6 +295,8 @@ def make(build: Path, work: Path, stream_fixture: Path, fixture: Path, groups=No
                     shutil.copy(run / name, out / name)
                 for _, filename, _ in am_streams:
                     shutil.copy(run / filename, out / filename)
+                if transects:
+                    shutil.copy(run / "transects.nc", out / "transects.nc")
                 for path in sorted((run / "analysis_members").glob("*.txt")):
                     shutil.copy(path, out / path.name)
                 print(group, case, precision, sorted(p.name for p in out.iterdir()))

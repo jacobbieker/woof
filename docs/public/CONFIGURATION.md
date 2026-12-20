@@ -865,6 +865,7 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_land_ice_hj99_advdiff = 'run'`,
   `woof_global_stats_land_ice_area = 'zero'`,
   `woof_layer_volume_max = 'max'`,
+  `woof_transect_transport_group = 'all'`,
   `woof_surface_velocity_edges = 'all'`,
   `woof_mld_density_gradient_fallback = 'gradient'`,
   `woof_mld_quadratic_endpoints = 'endpoints'`,
@@ -998,6 +999,22 @@ sample (`'v842'`, exact mode). The member's restart stream must be `'none'`;
 months or years in its intervals, a var_struct or nested stream in its output
 stream, a port restart and the Daily, Monthly and Climatology instances are
 refused.
+
+The transectTransport analysis member
+(`config_AM_transectTransport_enable`) reads its edge masks, signs and
+groups (the `transects` var_struct) from an input stream of the streams file
+(`<stream name="transects" type="input" filename_template="transects.nc"
+input_interval="initial_only"><var_struct name="transects"/></stream>`,
+read once at every start). It carries one correction.
+`woof_transect_transport_group` is `'all'` in correct mode: the file's own
+`nTransects`, `nTransectGroups` and `maxTransectsInGroup` are read, a
+`config_AM_transectTransport_transect_group` of `'all'` or `''` that names no
+group takes every transect, and each transect's sums go to its own row.
+v8.4.2's Registry fixes the three counts to 1, reads an unset group index
+when no group has the configured name, and adds a transect's sums at its
+position in the group (`'refuse'`, exact mode: a file with more than one
+transect or group, or no group of the configured name, is refused; with one
+of each the rows agree). Every computed word is the same in both modes.
 
 The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, the
 split-explicit step) carries three corrections. `woof_e3sm_framework_constants`,

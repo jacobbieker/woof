@@ -1063,6 +1063,7 @@ dicts).
   `woof_redi_k33`, `woof_kpp_surface_flux_time_level`, `woof_exponential_decay`, `woof_ideal_age_mask` and
   `woof_del4_tensor_viscosity`, `woof_land_ice_hj_transfer_velocity` and
   `woof_land_ice_hj99_advdiff`, `woof_global_stats_land_ice_area`, `woof_layer_volume_max`,
+  `woof_transect_transport_group`,
   `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback`,
   `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
   `woof_time_series_stats_duration_truncation` and
@@ -2326,8 +2327,18 @@ friends). So far:
   window's first sample sets `xtime_end`
   (`woof_time_series_stats_reset_xtime_end = 'end'`). Its restart stream,
   months or years in its intervals, a var_struct in its stream and the
-  Daily, Monthly and Climatology instances are refused. The other analysis
-  members are refused by name.
+  Daily, Monthly and Climatology instances are refused.
+  transectTransport runs too (the volume transport in Sv through each
+  transect of edges, per level and in total, its masks, signs and groups
+  read from a `transects` input stream), word for word with the native
+  `ocean_model` at RKIND 4 and 8. v8.4.2's Registry fixes the transect and
+  group counts to 1; by default (`woof_transect_transport_group = 'all'`)
+  the file's own counts are read, `'all'` or `''` naming no group takes
+  every transect, and each transect's sums go to its own row, so one run
+  carries many straits (`'refuse'`, exact mode, refuses what v8.4.2 cannot
+  run: more than one transect or group, or no group of the configured
+  name, where it reads an unset index). The other analysis members are
+  refused by name.
   `normalVelocitySurfaceLayer` is the top level's `normalVelocity` on
   every edge by default (`woof_surface_velocity_edges = 'all'`; a
   default output change: v8.4.2 copies only the first nCells local edges

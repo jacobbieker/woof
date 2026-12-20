@@ -133,7 +133,7 @@ def _run(*, namelist, input=None, streams=None, out, precision: str | None = Non
                                    reason="'file' names the restart timestamp file; a cold start needs a time",
                                    declaration="config_start_time = 'YYYY-MM-DD_hh:mm:ss'")
     if streams is None:
-        stream_files = {"mesh": None, "input": None,
+        stream_files = {"mesh": None, "input": None, "inputs": {},
                         "output": {"file": "output.nc", "interval": config["config_dt"], "reference_time": None,
                                    "members": list(DEFAULT_OUTPUT)}}
     else:
@@ -191,7 +191,8 @@ def _run(*, namelist, input=None, streams=None, out, precision: str | None = Non
                                           streams=None if streams is None else stream_files["streams"], out=out,
                                           attributes=attributes, interval_seconds=_interval,
                                           restart=restart is not None,
-                                          bootstrap=None if restart is not None else bootstrap)
+                                          bootstrap=None if restart is not None else bootstrap,
+                                          inputs=None if streams is None else stream_files["inputs"])
         analysis.startup()
     written = False
     if output is not None and config["config_write_output_on_startup"]:

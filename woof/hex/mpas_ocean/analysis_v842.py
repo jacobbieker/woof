@@ -90,6 +90,25 @@ restart stream, months or years in an interval, a var_struct in the
 stream and a port restart are refused, as are the Daily, Monthly and
 Climatology instances (not ported).
 
+transectTransport (``ocn_init_transect_transport``,
+``ocn_compute_transect_transport``): the masks, signs and groups of the
+``transects`` var_struct, read from an input stream of the streams file
+(the file's edges in global order, taken to the block-local order), then
+per computed transect and level the sum over its masked edges, in MPAS's
+block-local order, of sign * normalVelocity * dvEdge * 0.5 * (h1 + h2) *
+1e-6 (Sv) down to maxLevelEdgeTop, and the column's total (one thread per
+transect and level, the edges looped in order). A transect whose masks'
+maximum is not positive is skipped (its rows stay 0).
+
+Quirk (``woof_transect_transport_group``, QUIRKS.md): v8.4.2's Registry
+fixes nTransects, nTransectGroups and maxTransectsInGroup to 1, reads an
+unset group index when no transectGroupNames entry is the configured
+group, and adds a transect's sums at its position in the group, not its
+own index. ``'refuse'`` (exact mode) refuses a file with more than one
+transect or group and a group name no entry has; ``'all'`` (correct mode)
+reads the file's counts, takes every transect for ``'all'`` or ``''`` when
+no group has that name, and writes each transect's sums in its own row.
+
 Quirks (QUIRKS.md), each ``'v842'`` in exact mode:
 ``woof_time_series_stats_first_window`` ('reset' in correct mode: a cold
 start's first window starts at its first sample; v8.4.2 accumulates it onto
@@ -122,17 +141,18 @@ SOURCE_FILES = (
     "src/core_ocean/analysis_members/mpas_ocn_layer_volume_weighted_averages.F:131-586",
     "src/core_ocean/analysis_members/mpas_ocn_mixed_layer_depths.F:124-559",
     "src/core_ocean/analysis_members/mpas_ocn_time_series_stats.F:183-2317",
+    "src/core_ocean/analysis_members/mpas_ocn_transect_transport.F:75-324",
     "src/core_ocean/mode_forward/mpas_ocn_forward_mode.F:509-613",
 )
 MODULE_OPTIONS = COMPILE_OPTIONS
 _BLOCK = 128
 #: the analysis members the port runs (their Registry names)
 PORTED = ("globalStats", "surfaceAreaWeightedAverages", "layerVolumeWeightedAverage", "mixedLayerDepths",
-          "timeSeriesStatsCustom")
+          "timeSeriesStatsCustom", "transectTransport")
 #: each ported member's Registry var_struct
 STRUCTS = {"globalStats": "globalStatsAM", "surfaceAreaWeightedAverages": "surfaceAreaWeightedAveragesAM",
            "layerVolumeWeightedAverage": "layerVolumeWeightedAverageAM", "mixedLayerDepths": "mixedLayerDepthsAM",
-           "timeSeriesStatsCustom": "timeSeriesStatsAM"}
+           "timeSeriesStatsCustom": "timeSeriesStatsAM", "transectTransport": "transectTransportAM"}
 LAND_ICE_AREA_KEY = "woof_global_stats_land_ice_area"
 LAND_ICE_AREA_VALUES = ("v842", "zero")
 VOLUME_MAX_KEY = "woof_layer_volume_max"
@@ -206,9 +226,11 @@ class Analysis:
     alarms on ``clock``, their output streams and text files under ``out``."""
 
     def __init__(self, *, pools: dict, config: dict, configs: dict, clock, streams: dict | None, out,
-                 attributes: dict, interval_seconds, restart: bool = False, bootstrap: dict | None = None):
+                 attributes: dict, interval_seconds, restart: bool = False, bootstrap: dict | None = None,
+                 inputs: dict | None = None):
         """``streams``: the streams file's analysis output streams (None
-        without a streams file); ``restart``: a continued run, whose member
+        without a streams file); ``inputs``: its other input streams (the
+        transects); ``restart``: a continued run, whose member
         files in ``out`` are appended to; ``bootstrap``: :func:`tss_bootstrap`'s
         copies (a timeSeriesStats instance's buffers start from them)."""
         self.pools, self.config, self.configs, self.clock = pools, config, configs, clock
@@ -220,6 +242,7 @@ class Analysis:
         self.alarms: dict[str, tuple[str, int | None, int]] = {}
         self.streams: dict[str, dict | None] = {}
         self.series: dict[str, TimeSeriesStats] = {}
+        self.transects: dict | None = None
         precision = _precision_of(pools["state"]["layerThickness"])
         owners: dict[str, str] = {}
         for member in self.members:
@@ -285,6 +308,13 @@ class Analysis:
                                                       stream=stream, pools=pools, bootstrap=bootstrap or {},
                                                       interval_seconds=interval_seconds, precision=precision)
                 continue
+            if member == "transectTransport":
+                # ocn_init_transect_transport (the transects input stream is read at every start, as MPAS
+                # reads its initial_only streams, so a continued run reads it again)
+                transects = read_transects(inputs, pools, configs)
+                pools["transectTransportAM"], self.transects = transect_pool(
+                    transects, precision, int(pools["mesh"]["nVertLevels"]))
+                continue
             struct = STRUCTS[member]
             if struct not in pools:
                 pools[struct] = _member_pool(struct, precision, int(pools["mesh"]["nVertLevels"]),
@@ -322,6 +352,8 @@ class Analysis:
             compute_layer_volume_weighted_averages(pools=self.pools, configs=self.configs)
         elif member == "mixedLayerDepths":
             compute_mixed_layer_depths(pools=self.pools, config=self.config, configs=self.configs)
+        elif member == "transectTransport":
+            compute_transect_transport(pools=self.pools, work=self.transects)
         elif member == "globalStats":
             compute_global_stats(pools=self.pools, configs=self.configs, dt=self.clock.step)
             if self.config[_key(member, "text_file")]:
@@ -907,6 +939,159 @@ to view the last three values of column eight (KE) in the global average, use:
 cat stats_avg.txt | awk '{print $8}' | tail -n3
 cat stats_max.txt | awk '{print $8}' | tail -n3
 """
+
+
+# ---------------------------------------------------------------- transectTransport
+
+TRANSECT_GROUP_KEY = "woof_transect_transport_group"
+TRANSECT_GROUP_VALUES = ("refuse", "all")
+#: the transects var_struct's fields (the Registry's ``transects``)
+TRANSECT_FIELDS = ("transectEdgeMasks", "transectEdgeMaskSigns", "transectNames", "transectGroupNames",
+                   "nTransectsInGroup", "transectsInGroup")
+#: the transect dimensions v8.4.2's Registry fixes to 1
+TRANSECT_DIMS = ("nTransects", "nTransectGroups", "maxTransectsInGroup")
+
+
+def transect_group_all(configs: dict) -> bool:
+    """``woof_transect_transport_group``: 'all' (correct mode) reads the
+    transect file's own dimensions, takes every transect when no group has
+    the configured name ('all' or '') and writes each transect's sums in its
+    own row; 'refuse' (exact mode) refuses what v8.4.2 cannot run."""
+    value = quirk_corrections.option(configs, TRANSECT_GROUP_KEY)
+    if value not in TRANSECT_GROUP_VALUES:
+        _refuse(TRANSECT_GROUP_KEY, value, "transectTransport's transect groups and counts as v8.4.2 runs them "
+                "or every transect of the file", f"{TRANSECT_GROUP_KEY} = 'refuse' | 'all'")
+    return value == "all"
+
+
+def _transect_stream(inputs: dict | None) -> dict:
+    knob = _key("transectTransport", "enable")
+    declaration = ('<stream name="transects" type="input" filename_template="transects.nc" '
+                   'input_interval="initial_only"><var_struct name="transects"/></stream> in streams.ocean')
+    found = [s for s in (inputs or {}).values()
+             if set(TRANSECT_FIELDS) & set(sio.input_members(s["members"]))]
+    if not found:
+        _refuse(knob, True, "transectTransport reads its masks from the transects var_struct, which no input "
+                "stream reads (v8.4.2 then reads an unset group index)", declaration)
+    if len(found) > 1:
+        _refuse(knob, True, "more than one input stream reads the transects", "one transects input stream")
+    stream = found[0]
+    if stream["interval"] != "initial_only":
+        _refuse(f"streams.{stream['name']}.input_interval", stream["interval"],
+                "the transects are read once, at the start", 'input_interval="initial_only"')
+    return stream
+
+
+def read_transects(inputs: dict | None, pools: dict, configs: dict) -> dict:
+    """The transects input stream's fields (absent ones at MPAS's 0 and
+    blank), the edge masks and signs in the block-local edge order, and the
+    computed transects: ``slots`` (each one's 0-based transect), ``rows``
+    (the transectVolumeTransportZ row its sums go to) and ``masks_max``."""
+    every = transect_group_all(configs)
+    stream = _transect_stream(inputs)
+    wanted = set(sio.input_members(stream["members"]))
+    path = Path(stream["file"])
+    if not path.exists():
+        _refuse(f"streams.{stream['name']}.filename_template", str(path), "the transects file does not exist",
+                "a transects file (mpas_tools' compute_mpas_transect_masks, with its group fields)")
+    m = pools["mesh"]
+    n_edges = int(m["nEdges"])
+    with sio._Source(path) as ds:
+        sizes = {d: len(ds.dimensions[d]) if d in ds.dimensions else 1 for d in TRANSECT_DIMS}
+        if not every:
+            wrong = {d: n for d, n in sizes.items() if n != 1}
+            if wrong:
+                _refuse(TRANSECT_GROUP_KEY, "refuse", f"v8.4.2's Registry fixes {', '.join(wrong)} to 1 "
+                        f"(the file has {wrong}); more than one transect or group is not v8.4.2's",
+                        f"{TRANSECT_GROUP_KEY} = 'all' (correct mode), or a file with one transect and group")
+        if "nEdges" in ds.dimensions and len(ds.dimensions["nEdges"]) != n_edges:
+            _refuse(f"streams.{stream['name']}", str(path), "the transects file is not on the run's mesh "
+                    f"(nEdges {len(ds.dimensions['nEdges'])}, not {n_edges})", "masks on the run's mesh")
+
+        def read(name, shape, dtype):
+            if name not in wanted or name not in ds.variables:
+                return np.zeros(shape, dtype)
+            return np.asarray(ds.variables[name][...]).astype(dtype).reshape(shape)
+
+        nt, ng, mt = sizes["nTransects"], sizes["nTransectGroups"], sizes["maxTransectsInGroup"]
+        masks = read("transectEdgeMasks", (n_edges, nt), np.int32)
+        signs = read("transectEdgeMaskSigns", (n_edges, nt), np.int32)
+        n_in_group = read("nTransectsInGroup", (ng,), np.int32)
+        in_group = read("transectsInGroup", (ng, mt), np.int32)
+        group_names = ([sio._text(v) for v in np.asarray(ds.variables["transectGroupNames"][...]).reshape(ng, -1)]
+                       if "transectGroupNames" in wanted and "transectGroupNames" in ds.variables else [""] * ng)
+    # the file's edges are in global order: the local edge i is the file's edge indexToEdgeID(i)
+    ids = np.asarray(sio._host(m["indexToEdgeID"]))[:n_edges].astype(np.int64) - 1
+    masks, signs = masks[ids], signs[ids]
+    # ocn_init_transect_transport: max(0, maxval(transectEdgeMasks(iTransect, :)))
+    masks_max = np.maximum(masks.max(axis=0, initial=0), 0).astype(np.int32)
+    group = str(configs[_key("transectTransport", "transect_group")]).rstrip()
+    # the last group of that name (the Fortran loop does not stop at the first)
+    number = max((g for g in range(ng) if group_names[g] == group), default=None)
+    knob = _key("transectTransport", "transect_group")
+    if number is None:
+        if not every:
+            _refuse(knob, group, "no transect group has this name: v8.4.2 then reads an unset group index",
+                    f"a transectGroupNames entry '{group}' in the transects file, or {TRANSECT_GROUP_KEY} = 'all'")
+        if group not in ("all", ""):
+            _refuse(knob, group, "no transect group has this name", "'all', '' or a group of the transects file")
+        slots = list(range(nt))
+    else:
+        count = int(n_in_group[number])
+        if not 0 <= count <= mt:
+            _refuse("transects.nTransectsInGroup", count, f"group '{group}' holds {count} transects of at most "
+                    f"{mt}", "0 ... maxTransectsInGroup")
+        slots = [int(t) - 1 for t in in_group[number, :count]]
+        if any(not 0 <= t < nt for t in slots) or len(set(slots)) != len(slots):
+            _refuse("transects.transectsInGroup", [t + 1 for t in slots], f"group '{group}' names a transect "
+                    f"outside 1 ... {nt} or one twice", "distinct transects 1 ... nTransects")
+    # v8.4.2 adds a transect's sums at its position in the group; 'all' at its own index
+    rows = slots if every else list(range(len(slots)))
+    return {"masks": masks, "signs": signs, "masks_max": masks_max, "slots": slots, "rows": rows,
+            "n_transects": nt}
+
+
+def transect_pool(transects: dict, precision: str, n_levels: int) -> tuple[dict, dict]:
+    """The transectTransportAM var_struct (its sums zero) and the computed
+    transects' masked edges on the device."""
+    import cupy as cp
+    real = PRECISIONS[precision]
+    nt = transects["n_transects"]
+    edges, signs, start, rows = [], [], [0], []
+    for slot, row in zip(transects["slots"], transects["rows"]):
+        if transects["masks_max"][slot] == 0:
+            continue
+        on = np.flatnonzero(transects["masks"][:, slot])
+        edges.append(on)
+        signs.append(transects["signs"][on, slot])
+        start.append(start[-1] + len(on))
+        rows.append(row)
+    pool = {"transectEdgeMasksMax": cp.asarray(transects["masks_max"]),
+            "transectVolumeTransport": cp.zeros((nt,), real),
+            "transectVolumeTransportZ": cp.zeros((nt, n_levels), real)}
+
+    def device(parts):
+        return cp.asarray(np.concatenate(parts).astype(np.int32) if parts else np.zeros(1, np.int32))
+
+    work = {"edges": device(edges), "signs": device(signs), "start": cp.asarray(np.array(start, np.int32)),
+            "rows": device([np.array(rows, np.int32)]), "n_slots": len(rows)}
+    return pool, work
+
+
+def compute_transect_transport(*, pools: dict, work: dict) -> None:
+    """``ocn_compute_transect_transport`` for one block (nEdgesSolve =
+    nEdges), in place on ``pools['transectTransportAM']``."""
+    am, st, m = pools["transectTransportAM"], pools["state"], pools["mesh"]
+    precision = _precision_of(st["layerThickness"])
+    nt, nl = am["transectVolumeTransportZ"].shape
+    am["transectVolumeTransportZ"][...] = 0
+    n = work["n_slots"]
+    _launch(precision, "ocn_am_transect_transport_v842", n * nl, (
+        am["transectVolumeTransportZ"], st["normalVelocity"], st["layerThickness"], m["dvEdge"], m["cellsOnEdge"],
+        m["maxLevelEdgeTop"], work["edges"], work["signs"], work["start"], work["rows"], np.int32(n),
+        np.int32(nl)))
+    _launch(precision, "ocn_am_transect_total_v842", nt, (
+        am["transectVolumeTransport"], am["transectVolumeTransportZ"], np.int32(nt), np.int32(nl)))
 
 
 # ---------------------------------------------------------------- timeSeriesStats

@@ -194,11 +194,12 @@ def read_namelist(path) -> dict:
 def read_streams(path) -> dict:
     """``streams.ocean``: ``{"mesh": file, "input": file, "output": {"file",
     "interval", "reference_time", "members": [(kind, name)]} | None,
-    "streams": {name: {...}}}`` (``streams``: the other output streams, an
-    analysis member's), the files relative to the streams file's folder."""
+    "streams": {name: {...}}, "inputs": {name: {...}}}`` (``streams``: the
+    other output streams, an analysis member's; ``inputs``: the other input
+    streams, the transects'), the files relative to the streams file's folder."""
     path = Path(path)
     root = ET.fromstring(path.read_bytes().lstrip())
-    out: dict = {"mesh": None, "input": None, "output": None, "streams": {}, "forcing": None}
+    out: dict = {"mesh": None, "input": None, "output": None, "streams": {}, "forcing": None, "inputs": {}}
     for stream in root:
         name = stream.get("name")
         template = stream.get("filename_template")
@@ -212,6 +213,11 @@ def read_streams(path) -> dict:
                 out["forcing"] = {"file": path.parent / (template or "forcing_data.nc"),
                                   "members": [(m.tag, m.get("name")) for m in stream]}
             continue
+        if name not in ("mesh", "input", "output", "restart") and (stream.get("type") or "") == "input":
+            # another input stream (read by what needs it: transectTransport's transects)
+            out["inputs"][name] = {"name": name, "file": path.parent / (template or ""),
+                                   "interval": (stream.get("input_interval") or "initial_only").strip(),
+                                   "members": [(m.tag, m.get("name")) for m in stream]}
         if name not in ("mesh", "input", "output", "restart") and "output" in (stream.get("type") or ""):
             # an analysis member's stream (refused where a member writes it with a time-stamped template)
             out["streams"][name] = {"file": template, "interval": stream.get("output_interval") or "none",
@@ -877,9 +883,13 @@ def _registry_shape(entry: dict, dims: dict) -> tuple[int, ...]:
 
 def _out_dims(pools: dict) -> dict[str, int]:
     m = pools["mesh"]
-    return {"nCells": int(m["nCells"]), "nEdges": int(m["nEdges"]), "nVertices": int(m["nVertices"]),
+    dims = {"nCells": int(m["nCells"]), "nEdges": int(m["nEdges"]), "nVertices": int(m["nVertices"]),
             "nVertLevels": int(m["nVertLevels"]), "maxEdges": int(m["edgesOnCell"].shape[1]),
             "maxEdges2": int(m["edgesOnEdge"].shape[1]), "vertexDegree": int(m["cellsOnVertex"].shape[1])}
+    if "transectTransportAM" in pools:
+        # the transect file's count (v8.4.2's Registry fixes it to 1; correct mode reads the file's)
+        dims["nTransects"] = int(pools["transectTransportAM"]["transectVolumeTransport"].shape[0])
+    return dims
 
 
 def _file_value(name: str, pools: dict, dims: dict, located=None):
