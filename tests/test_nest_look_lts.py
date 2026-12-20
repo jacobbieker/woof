@@ -126,10 +126,11 @@ def test_a_look_over_classes_is_the_look_over_the_whole_mesh(name, tmp_path):
     if name == "numpy":
         assert np.array_equal(record, reference)
     else:
-        # The evaluator's device sums (object centroids, extents) use atomics, the fast default, so two
-        # whole-mesh looks over the same buffers already differ in the last ulp there; the held flags,
-        # maxima and areas the decision reads are exact.
-        assert np.array_equal(record[:, :5], reference[:, :5])
+        # The evaluator's device object sums (bincount: object areas, centroids) use atomics, the fast
+        # default, so two whole-mesh looks over the same buffers already differ in the last ulp there.  The
+        # held flags, the maxima and the counted cells are exact; column 2 (the largest object's area) and
+        # the object slots agree to 1e-12.
+        assert np.array_equal(record[:, [0, 1, 3, 4]], reference[:, [0, 1, 3, 4]])
         np.testing.assert_allclose(record, reference, rtol=1e-12, atol=0.0)
     assert record[0, 0] == 1.0 and record[1, 0] == 1.0, "both blocks hold"
     assert sum(look.classes[i].size for i in look.classes) == look.trigger.evaluator.geometry.size
