@@ -667,3 +667,32 @@ def test_hex_cycle_words_keep_a_minute():
     assert argv[argv.index("--cycle") + 1] == "2026-11-05T07:40"
     hourly = packaged_intermediate.fetch_argv({"engine_source_id": "gfs"}, datetime(2026, 11, 5, 6), (0, 6), Path("g"))
     assert hourly[hourly.index("--cycle") + 1] == "2026-11-05T06"
+
+
+def test_spread_skill_gross_error_check_is_opt_in_and_uses_obsproc_sigma():
+    # Sonde u reports up to 249 m/s (bad decodes) inflated the O-A RMS; --gross-error K drops |O-A| > K sigma_o.
+    from woof.obs.obserr_wrfda import ObsErrTable
+    tool = _tool()
+    lat, lon = np.linspace(90, -90, 19), np.arange(0, 360, 10.0)
+    rng = np.random.default_rng(9)
+    frames = [xr.Dataset({"u500": (("lat", "lon"), 10 + rng.normal(0, 0.5, (19, 36))),
+                          "t2m": (("lat", "lon"), 285 + rng.normal(0, 0.5, (19, 36)))},
+                         coords={"lat": lat, "lon": lon}) for _ in range(4)]
+    n = 200
+    sonde = pd.DataFrame({"type": 220, "variable": "u", "lat": rng.uniform(-60, 60, n),
+                          "lon": rng.uniform(0, 350, n), "pres": 50000.0, "observation": 10 + rng.normal(0, 1, n)})
+    sonde.loc[:4, "observation"] = 249.0
+    surface = pd.DataFrame({"type": 181, "variable": "t", "lat": rng.uniform(-60, 60, n),
+                            "lon": rng.uniform(0, 350, n), "pres": np.r_[np.full(n - 1, 100000.0), np.nan],
+                            "observation": 285 + rng.normal(0, 1, n)})
+    surface.loc[n - 2:, "observation"] = 330.0  # one with a pressure, one without
+    sets = tool.report_sets(pd.concat([sonde, surface], ignore_index=True))
+    plain = tool.score(frames, sets)
+    checked = tool.score(frames, sets, gross=5.0)
+    assert "gross_rejected" not in plain["sonde_u"] and plain["sonde_u"]["rmse_mean"] > 30
+    assert checked["sonde_u"]["gross_rejected"] == 5 and checked["sonde_u"]["n"] == n - 5
+    assert checked["sonde_u_500"]["gross_rejected"] == 5 and checked["sonde_u"]["rmse_mean"] < 2
+    assert checked["surface_t2m"]["gross_rejected"] == 1 and checked["surface_t2m"]["n"] == n - 1
+    sigma = tool.obs_sigma("sonde_u", sets["sonde_u"].head(1))
+    assert sigma[0] == ObsErrTable.load().errors(35, 50000.0)["u"]
+    assert tool.obs_sigma("sonde_q", sets["sonde_u"]) is None

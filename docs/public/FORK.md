@@ -2645,9 +2645,21 @@ friends). So far:
     The centre stays within 11.4 km of the reference's and the APE within
     0.6%. Damped, a G-M3 move keeps 0.918-0.977 of the whole KE with
     psi/chi, against 0.848-0.943 with the cell remap.
-  - The moving-family cap meshes have edges with dvEdge/dcEdge down to
-    0.044, and the 60 km preset del4 is unstable on them. That is queued
-    as its own item, so the gates use del2.
+  - Mesh quality of the moving family (`woof.verify.mpas_ocean_moving`).
+    The version-1 cap template had near-cocircular quads (dvEdge/dcEdge
+    down to 0.044). The del4 tendency's curl term divides by dvEdge, so the 60 km
+    preset del4 (3.24e12 m^4/s, scaleWithMesh, 30 min) blew up on day 2.
+    The template is now built with `--geometry 2 --field steps`: geometry
+    2's finishing relaxation on version 1's stepped field, so the spacing
+    profile and the cell count are kept (12,570 against 12,574 cells).
+    The new analyser `del4_stiffness` gives dt nu4 lambda_max of the
+    preset del4 (the kernel's two passes): 1.18 on the version-1 family,
+    which blew up on day 2, and 0.34 on the new one, on every member
+    tried. A test keeps every member below 0.5.
+    The preset now runs 16 days across a move without growth. A stale
+    version-1 template in a kept directory is refused. The eddy gates
+    keep del2 (`EDDY_GATE_HMIX`, the user decision). No default numerics
+    change: only the verify module's meshes do.
 - MPAS-Seaice: variational EVP internal stress with its basis set-up
   (Wachspress and PWL under every integration rule, computed on the host
   in the init; the RKIND 8 metric terms need `metric_libm` because
