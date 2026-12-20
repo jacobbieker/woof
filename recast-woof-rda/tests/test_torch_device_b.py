@@ -116,3 +116,16 @@ def test_mps_float32_full_size_b_dot_test_and_determinism():
     for k in B_KEYS:
         err = np.abs(got[k].cpu().double().numpy() - want[k]).max() / np.abs(want[k]).max()
         assert err < 1e-4, (k, err)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA card")
+def test_cuda_float64_device_b_equals_the_host_b():
+    """CUDA keeps the host B (float64); the device port in float64 on the card agrees with it to rounding."""
+    host = _host_b(**SMALL)
+    dev = DeviceLatLonBalancedB(host, "cuda", torch.float64)
+    v = np.random.default_rng(1).normal(size=host.total_size)
+    want = host.forward(v)
+    got = dev.forward(torch.as_tensor(v, device="cuda"))
+    for k in B_KEYS:
+        np.testing.assert_allclose(got[k].cpu().numpy(), want[k], rtol=1e-10, atol=1e-10 * np.abs(want[k]).max())
+    assert adjoint_dot_test(dev)["rel"] < 1e-12
