@@ -21,6 +21,10 @@ THE BREAKAGES THESE PREVENT
    member run without moves (one-sided, user decision 2026-12-18); G-M1 at every move.  The eddy first
    leaves its member's centre after about 16 days, so the 10-day run tests the no-move path only; the
    moves are gated on CUDA.
+5. A family whose meshes leave v8.4.2's 60 km preset del4 (3.24e12 m^4/s, scaleWithMesh, 30 min) unstable:
+   the version-1 template's near-cocircular quads (dvEdge/dcEdge 0.044) blew it up on day 2.  Every member's
+   stiffest del4 mode stays under half the explicit limit (``del4_stiffness``), a stale version-1 template is
+   refused, and the preset runs across a move (16 days on CUDA, 4 elsewhere).
 """
 from __future__ import annotations
 
@@ -401,3 +405,56 @@ def test_g_m4_a_translating_eddy_followed_by_the_fine_region(meshes, record_prop
     assert worst["ke_total_vs_control_min"] >= 1.0 - G_M4_KE_LIMIT, (worst, report[-1])
     if days >= 60:
         assert len(run.receipts) >= 1, "the eddy never left the first member's centre: no move was tested"
+
+
+# ---------------------------------------------------------------- the preset del4 on the family (item 5)
+
+DEL4_MESH = {"background_km": 240.0, "fine_km": 60.0, "radius_km": 1600.0, "transition_km": 1200.0}
+DEL4_CENTRES = [(20.0, -40.0), (20.046, -41.098), (25.0, -45.0), (15.0, -35.0)]
+PRESET_DEL4 = ("&hmix\n    config_hmix_scaleWithMesh = .true.\n/\n&hmix_del4\n    config_use_mom_del4 = .true.\n"
+               "    config_mom_del4 = 3.24e12\n/\n")
+
+
+def test_the_family_meshes_keep_the_preset_del4_stiffness_low(meshes):
+    """dt nu4 lambda_max of the preset del4 on every member, below 1 (an explicit step is unstable above 2;
+    the version-1 template measured 5.3, the default 0.04 seam floor 1.0)."""
+    from woof.verify import mpas_ocean_moving as om
+    grids = om.member_meshes(meshes / "del4", DEL4_CENTRES, **DEL4_MESH)
+    for grid in grids:
+        stiff = om.del4_stiffness(grid)
+        assert stiff["dt_nu4_lambda"] < 1.0, (grid.name, stiff)
+        assert stiff["min_dv_over_dc"] >= 0.1, (grid.name, stiff)
+
+
+def test_a_version_1_template_is_refused(meshes, tmp_path):
+    import subprocess
+
+    from woof.verify import mpas_ocean_moving as om
+    out = tmp_path / "stale"
+    out.mkdir()
+    subprocess.run([om._tool(), "--background-km", str(MESH["background_km"]), "--out",
+                    str(out / "template.grid.nc"), "--clobber"], check=True, capture_output=True)
+    with pytest.raises(ValueError, match="--geometry 2 --field steps"):
+        om.member_meshes(out, [(20.0, -40.0)], **MESH)
+
+
+@requires_gpu
+@pytest.mark.slow
+def test_the_preset_del4_runs_on_the_family_across_a_move(meshes):
+    """The G-M4 eddy under the 60 km preset del4 on the first member, then moved to the second: the speed
+    stays bounded every day (the version-1 family reached 121 m/s on day 2, then NaN)."""
+    from woof import backend
+    from woof.verify import mpas_ocean_moving as om
+    days = 16 if backend.active() == "cuda" else 4
+    master = om.idealised_master("flat", reference_grid=om.uniform_mesh(meshes / "reference", 120.0))
+    analysis = om.idealised_analysis(stratified=True, eddy_centre_deg=DEL4_CENTRES[0], eddy_radius_km=600.0)
+    inits = om.family(meshes / "del4", DEL4_CENTRES[:2], master=master, analysis=analysis, start=START,
+                      tag="del4", **DEL4_MESH)
+    run = om.MovingOcean(om.namelist_config(PRESET_DEL4, start=START), inits, master=master)
+    speeds = []
+    for day in range(1, days + 1):
+        if day == days // 2 + 1:
+            _check_g_m1(run.move_to(1))
+        run.advance(48)
+        speeds.append(om.max_speed(om.snapshot(run)))
+        assert np.isfinite(speeds[-1]) and speeds[-1] < 1.0, (day, speeds)
