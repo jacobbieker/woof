@@ -816,7 +816,9 @@ is built as before (the same centres, byte for byte), and geometry 2
 without it is still refused. A stale geometry-1 frame or template is
 refused under the word. `woof hex moving check --family corridor
 [--seam-finish acute]` runs the jolt check on a reduced corridor (about
-13,600 cells) stitched the same way.
+13,600 cells) stitched the same way. There, with the finish, the balanced
+move's worst jolt is 1.02 (1.05 without it; the limit is 1.5), and mass,
+theta and tracer change by at most 1.3e-12.
 The Metal facade's `get(out=)` reads the evaluated buffer in
 place from unified memory and copies once, into `out`: the history
 writers' per-field staging into page-locked blocks takes about half the
