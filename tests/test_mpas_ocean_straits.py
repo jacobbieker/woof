@@ -7,7 +7,8 @@ Plan section 2.2 asks for 15 % at ``W/dx`` in {1, 3, 6}.  MPAS-Ocean does not me
 means (contraction / sill) are 0.55 / 0.48 one cell wide, 0.68 / 0.63 three and 0.76 / 0.66 six.  The
 shortfall is the channel walls' viscous drag, which the inviscid theory lacks (at compass's 10 m^2/s the
 three-cell contraction gives 0.51, at 50 m^2/s the sill 0.24; inviscid runs reach about 0.8 before they go
-unstable).  So the gate is: at least :data:`FLOOR` of the theory three and six cells wide, and the exchange
+unstable).  So the gate (CUDA, or ``WOOF_OCEAN_S3_FULL=1``; Metal and host run only the contraction three cells wide)
+is: between :data:`FLOOR` and :data:`CEILING` of the theory three and six cells wide, and the exchange
 growing with the width, in both geometries (the basins as deep as the channel: the lock exchange through
 a contraction; the basins three times deeper: a sill).  A channel one cell wide is a chain of cells joined
 by single edges: its exchange is reported (the plan's "what a critical passage gives") and only enters the
@@ -40,8 +41,9 @@ from woof.verify import mpas_ocean_straits as st
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "tests" / "data" / "oracles" / "mpas_ocean_native_cases" / "lock_exchange"
-#: the gate's floor on the exchange over the theory (plan section 2.2 asks 0.85; see the module docstring)
-FLOOR = 0.55
+#: the gate's floor and ceiling on the exchange over the theory (plan section 2.2 asks 0.85; see the module
+#: docstring); above the ceiling the exchange beats inviscid hydraulics, which is wrong too
+FLOOR, CEILING = 0.55, 1.2
 #: the gated channel widths (rows of hexagons) and the reported one
 GATED_ROWS, REPORTED_ROWS = (3, 6), (1,)
 
@@ -80,9 +82,6 @@ def test_planar_hex_is_the_compass_lock_exchange_mesh():
     assert len(set(edge)) == edge.size and len(set(vertex)) == vertex.size
     e_inv, v_inv = np.argsort(edge), np.argsort(vertex)
 
-    def as_sets(a):
-        return [sorted(int(x) for x in row if x > 0) for row in np.asarray(a)]
-
     # cells: the same neighbours, edges and vertices, each counter-clockwise
     for name, mapping in (("cellsOnCell", None), ("edgesOnCell", edge), ("verticesOnCell", vertex)):
         a = got[name] if mapping is None else _renumber(got[name], mapping)
@@ -92,11 +91,19 @@ def test_planar_hex_is_the_compass_lock_exchange_mesh():
             if len(m) == 6:
                 k = t.index(m[0])
                 assert m == t[k:] + t[:k], name
-    # vertices: the same cells and edges, the same kites
-    assert as_sets(np.asarray(got["cellsOnVertex"])[v_inv]) == as_sets(want["cellsOnVertex"])
-    assert as_sets(_renumber(got["edgesOnVertex"], edge)[v_inv]) == as_sets(want["edgesOnVertex"])
-    np.testing.assert_allclose(np.sort(np.asarray(got["kiteAreasOnVertex"])[v_inv], axis=1),
-                               np.sort(want["kiteAreasOnVertex"], axis=1), rtol=1e-12, atol=1e-6)
+    # vertices: the same cells counter-clockwise, each edge between the same two cells, the same kites
+    cov = np.asarray(got["cellsOnVertex"])[v_inv]
+    eov = _renumber(got["edgesOnVertex"], edge)[v_inv]
+    kite = np.asarray(got["kiteAreasOnVertex"])[v_inv]
+    for v in range(cov.shape[0]):
+        t = [int(x) for x in want["cellsOnVertex"][v]]
+        if 0 in t:
+            assert sorted(int(x) for x in cov[v] if x > 0) == sorted(x for x in t if x > 0)
+            continue
+        k = t.index(int(cov[v][0]))
+        assert [int(x) for x in cov[v]] == t[k:] + t[:k], v
+        assert [int(x) for x in eov[v]] == [int(x) for x in np.roll(want["edgesOnVertex"][v], -k)], v
+        np.testing.assert_allclose(kite[v], np.roll(want["kiteAreasOnVertex"][v], -k), rtol=1e-12)
     # edges: the same cells (either way round), lengths and, orientation matched, angles and TRiSK weights
     coe = np.asarray(got["cellsOnEdge"])[e_inv]
     same = (coe == want["cellsOnEdge"]).all(axis=1)
@@ -169,9 +176,9 @@ def test_two_basin_exchange_meets_hydraulics(tmp_path, geometry):
     if not _full():
         if geometry != "contraction":
             pytest.skip("Metal and host run the contraction three cells wide (WOOF_OCEAN_S3_FULL=1 for all)")
-        assert _run(tmp_path, geometry, 3)["ratio"] >= FLOOR
+        assert FLOOR <= _run(tmp_path, geometry, 3)["ratio"] <= CEILING
         return
     ratios = {rows: _run(tmp_path, geometry, rows)["ratio"] for rows in REPORTED_ROWS + GATED_ROWS}
     print(geometry, ratios)
-    assert all(ratios[rows] >= FLOOR for rows in GATED_ROWS), ratios
+    assert all(FLOOR <= ratios[rows] <= CEILING for rows in GATED_ROWS), ratios
     assert ratios[1] < ratios[3] < ratios[6], ratios

@@ -2410,8 +2410,9 @@ friends). So far:
   compared with two-layer hydraulics' 1/4 W sqrt(g' H^3). Measured
   (contraction / sill): 0.55 / 0.48, 0.68 / 0.63 and 0.76 / 0.66 of the
   theory one, three and six cells wide; the shortfall is the walls'
-  viscous drag. The gate is at least 0.55 three and six cells wide and an
-  exchange that grows with the width (`tests/test_mpas_ocean_straits.py`);
+  viscous drag. The gate on CUDA is 0.55 to 1.2 of the theory three and
+  six cells wide and an exchange that grows with the width; Metal and host
+  run the contraction three cells wide (`tests/test_mpas_ocean_straits.py`);
   the plan's 15 % is not met, and is reported. The global var-res strait
   run (S3b) is not done;
 - MPAS-Ocean scale-aware settings per mesh (plan S2a, opt-in; nothing

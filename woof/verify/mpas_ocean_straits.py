@@ -162,7 +162,11 @@ def build_case(out_dir, *, rows: int, geometry: str, base_namelist, dc: float = 
     # the sill's deeper basins: a quarter of the step (the plunging water's vertical CFL)
     dt = 120.0 * scale / (SILL_BASIN_FACTOR + 1.0 if geometry == "sill" else 1.0)
     text = set_option(text, "config_dt", f"'{_clock(dt)}'")
-    text = set_option(text, "config_btr_dt", f"'{_clock(6.0 * scale * math.sqrt(1.0 / (basin_depth / 20.0)))}'")
+    # the barotropic step: compass's 6 s at 0.5 km and 20 m, scaled with the spacing and 1/sqrt(depth), cut
+    # to a whole number of seconds that divides the step
+    target = 6.0 * scale * math.sqrt(20.0 / basin_depth)
+    n_btr = next(n for n in range(1, int(dt) + 1) if int(dt) % n == 0 and dt / n <= target)
+    text = set_option(text, "config_btr_dt", f"'{_clock(dt / n_btr)}'")
     text = set_option(text, "config_run_duration", f"'{_clock(hours * 3600.0)}'")
     text = set_option(text, "config_write_output_on_startup", ".true.")
     for name, value in {**GATE_OPTIONS, **(options or {})}.items():

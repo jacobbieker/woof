@@ -15,7 +15,8 @@ mesh):
   ``cellsOnCell(k)`` and joins ``verticesOnCell(k-1)`` and ``verticesOnCell(k)``;
 - an edge's normal points from ``cellsOnEdge(1)`` to ``cellsOnEdge(2)`` (``angleEdge`` its angle from x),
   and ``cellsOnEdge(1)`` lies to the left of ``verticesOnEdge(1)`` -> ``verticesOnEdge(2)``;
-- ``cellsOnVertex`` and ``edgesOnVertex`` go counter-clockwise round the vertex;
+- ``cellsOnVertex`` and ``edgesOnVertex`` go counter-clockwise round the vertex, ``edgesOnVertex(k)``
+  between ``cellsOnVertex(k-1)`` and ``cellsOnVertex(k)``;
 - ``weightsOnEdge`` are Thuburn et al. (2009)'s, formed as MPAS-Tools forms them (the kite areas from the
   first cell walking counter-clockwise).
 
@@ -114,7 +115,8 @@ def planar_hex(nx: int, ny: int, dc: float) -> tuple[dict, dict]:
             a, b = int(coc[c, k]), int(coc[c, (k + 1) % 6])
             v = vertex_key[tuple(sorted((c, a, b)))]
             cov[v] = (c, a, b)
-            eov[v] = (edge_of[(c, a)], edge_of[(a, b)], edge_of[(b, c)])
+            # edgesOnVertex(k) lies between cellsOnVertex(k-1) and cellsOnVertex(k)
+            eov[v] = (edge_of[(b, c)], edge_of[(c, a)], edge_of[(a, b)])
 
     area_cell = np.full(n_cells, dc * dc * _R3 / 2.0)
     kite = np.full((n_vertices, 3), dc * dc * _R3 / 12.0)
