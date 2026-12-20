@@ -83,17 +83,46 @@ def _covering_lag(request, moment, lead, most):
     return most
 
 
-def initial_fetch_request(table):
-    """The separately named analysis, at the forecast's start valid time."""
+def initial_fetch_request(table, *, start_time=None):
+    """The separately named analysis, at the forecast's start valid time.
+
+    The start is the boundary cycle plus its lead, unless ``start_time`` (the
+    experiment's) says otherwise: an Earth-2 analysis source
+    (:func:`woof.fetch.source_takes_minute_cycle`) is made at any minute, so a
+    run may start at 07:40 between the boundary source's whole-hour leads.
+    Its analysis is fetched at 07:40 and the mapped preparation retimes the
+    boundary series onto that start (:func:`woof.mapped_direct._retimed_to_start`).
+    Breakage this prevents: the analysis cycle was spelled ``%H``, so a 07:40
+    start fetched the 07:00 analysis and the preparation refused it.
+    """
     from datetime import timedelta
-    from woof.fetch import parse_cycle
+    from woof.fetch import cycle_text, parse_cycle, source_takes_minute_cycle
     if not table.get("initial_source"):
         return None
     boundary_fetch_request(table)  # shared metadata validation
     moment = parse_cycle(str(table["cycle"]), table["source"]) + timedelta(
         hours=table.get("forecast_start_hour", 0))
-    return {"source": table["initial_source"],
-            "cycle": moment.strftime("%Y-%m-%dT%H"), "hours": 0,
+    initial = str(table["initial_source"])
+    if start_time is not None and start_time != moment:
+        if start_time.second or start_time.microsecond:
+            raise ValueError(
+                f"[experiment].start_time {start_time.isoformat()} is not a whole "
+                "minute; an initial analysis is fetched at minute resolution")
+        if not source_takes_minute_cycle(initial):
+            raise ValueError(
+                f"[experiment].start_time {start_time:%Y-%m-%dT%H:%M} differs from "
+                f"[fetch].cycle plus forecast_start_hour ({moment:%Y-%m-%dT%H:%M}), "
+                f"and [fetch].initial_source {initial!r} is analysed only on its "
+                "own cycles; only the Earth-2 analysis sources (earth2-aida, "
+                "earth2-healda-v2) start between the boundary source's leads")
+        if start_time < moment:
+            raise ValueError(
+                f"[experiment].start_time {start_time:%Y-%m-%dT%H:%M} is before the "
+                f"boundary window's first lead ({moment:%Y-%m-%dT%H:%M}); the "
+                "boundary series needs a time at or before the start to retime from")
+        moment = start_time
+    return {"source": initial,
+            "cycle": cycle_text(moment), "hours": 0,
             "as_posted": False}
 
 
@@ -323,7 +352,8 @@ def validate_initial_evidence(prepared_root, receipt, *, valid_time):
     required_receipt = {"schema", "source", "valid_time", "evidence", "aerosol_source"}
     if (not isinstance(receipt, dict)
             or not required_receipt <= set(receipt)
-            or set(receipt) - required_receipt - {"boundary_head_preprocessing"}
+            or set(receipt) - required_receipt - {"boundary_head_preprocessing",
+                                                  "boundary_retime"}
             or receipt["schema"] != RECEIPT_SCHEMA
             or receipt["valid_time"] != valid_time
             or not isinstance(receipt["source"], str)
@@ -339,6 +369,17 @@ def validate_initial_evidence(prepared_root, receipt, *, valid_time):
             json.dumps(phase, allow_nan=False, sort_keys=True)
         except (TypeError, ValueError) as error:
             raise ValueError("initial analysis boundary-head preprocessing contains invalid metadata") from error
+    if "boundary_retime" in receipt:
+        retime = receipt["boundary_retime"]
+        try:
+            weight = float(retime.get("weight_on_later", 0.0)) if isinstance(retime, dict) else 0.0
+        except (TypeError, ValueError):
+            weight = 0.0
+        if (not isinstance(retime, dict) or retime.get("start") != valid_time
+                or not isinstance(retime.get("times"), list)
+                or retime["times"][:1] != [valid_time]
+                or not 0.0 < weight < 1.0):
+            raise ValueError("initial analysis boundary retiming must start at the analysis time")
     adapter = get_source_adapter(receipt["source"])
     if adapter.packaged_profile is None:
         raise ValueError("initial analysis receipt does not name a packaged mapping")

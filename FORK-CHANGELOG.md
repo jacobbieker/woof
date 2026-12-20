@@ -59,6 +59,17 @@ releases and is kept as upstream wrote it.
     Refused on Metal by name. The LGPL NCEPLIBS-bufr installer is never run; nothing enters the wheel.
   - Weights CC BY 4.0 by WindBorne Systems, Inc. (the contradictory NOTICE.md is noted in EARTH2.md).
   - No default changes. The pl13 profile's provenance lists the new model, so its digest changes.
+- WRF starts at the minute from an Earth-2 analysis (`[fetch].initial_source = "earth2-aida"` or
+  `earth2-healda-v2`, whole-hour boundary `source`/`cycle`, `start_time` e.g. 2026-11-05T07:40).
+  - The analysis is fetched at the start's minute (`initial_fetch_request` used to spell the cycle `%H`).
+  - The mapped preparation retimes the boundary series onto start + k x the source's step (still WRF's
+    `interval_seconds`): each time is the linear blend of the two bracketing source times; accumulated fields
+    are refused. Recorded as `initial_source.boundary_retime` in the prepared proof.
+  - Refused by name: a minute start with no separate analysis, or fetched as posted (use `--whole-cycle`).
+  - `woof go` and run-plan admit it: `checked_config_fetch_cycle` takes, on the WRF route, a whole-minute start
+    after `cycle` + `forecast_start_hour` from an Earth-2 analysis `initial_source` (it was refused with a pointer
+    to hex). The analysis composes with the hourly ERA5 donor at or before it (#1445's join).
+  - No default changes: a start on the source's clock is untouched, bit for bit.
 - Earth-2: off-cycle analyses. `earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute.
   - AIDA off its 3 h clock plans its background from IFS ENS member 1 leads (exact, one lead, or two
     bracketing leads blended per variable, accumulations as rates). OISST is interpolated between 12 UTC days,
@@ -80,11 +91,11 @@ releases and is kept as upstream wrote it.
   `[fetch].initial_source` (an Earth-2 analysis row) and starts there at `[experiment].start_time`, to the minute,
   with `[fetch].source`/`cycle` as the boundaries (`checked_config_fetch_cycle(..., analysis_start=True)` admits a
   start inside the hour after cycle + `forecast_start_hour`). Refused by name: a minute start without another
-  boundary source, minutes on a whole-hour source, a start lead, `--adaptive-timestep`, and (unchanged route) a
-  minute start on WRF. A minute start's intermediate is `MET:YYYY-MM-DD_HH:MM` and the init's met check matches the
-  minute. The mapped composition (Rust engine and its Python twin) lets a minute analysis borrow the hourly
-  surface donor's whole hour at or before it (`earth2_run._donor` already records the offset); whole-hour cycles
-  stay exact. Whole-hour plans, file names and argv are unchanged.
+  boundary source, minutes on a whole-hour source, a start lead and `--adaptive-timestep`.
+  A minute start's intermediate is `MET:YYYY-MM-DD_HH:MM` and the init's met check matches the minute. The mapped
+  composition (Rust engine and its Python twin) lets a minute analysis borrow the hourly surface donor's whole hour at
+  or before it (`earth2_run._donor` already records the offset); whole-hour cycles stay exact.
+  Whole-hour plans, file names and argv are unchanged.
 - Coupled hex sea ice (X3 step B, `--mpas-ocean-sea-ice mpas-seaice`): the atmosphere takes the ice's own surface
   over the ice. Where MPAS counts a coupled cell as iced and the ice's last export holds ice, the sea-ice slot sets
   the ice part's `hfx`, `lh`, `qfx` to `-Faii_sen`, `-Faii_lat`, `-Faii_evap`, its skin temperature to `Si_t` and

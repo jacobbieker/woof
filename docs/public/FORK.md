@@ -4488,7 +4488,15 @@ their usual clocks nothing changes, bit for bit.
   its last boundary time at or before the start (07:00 on GFS, 06:00 on
   IFS) and are interpolated in time to 07:40. `earth2-aida` is now a hex
   start row beside `earth2-healda-v2`. Whole-hour runs are unchanged.
-  WRF and `woof earth2` starts at the minute are still refused by name.
+  `woof earth2` starts at the minute are still refused by name.
+
+WRF starts at the minute with an Earth-2 analysis as
+`[fetch].initial_source` beside a whole-hour boundary source and cycle.
+The analysis is fetched at the start (07:40), and the preparation
+retimes the boundary series onto 07:40 + k x the source's step, each time
+a linear blend of the two bracketing source times; accumulations are
+refused. A minute start without a separate analysis, or fetched as
+posted, is refused by name. Whole-hour starts are unchanged.
 
 On pb at 2026-11-05 (NNJA), the RMS of 2 m temperature O-A against
 surface reports within 1.5 h was 2.82 K for AIDA at 07:40 (O-B 2.90 K)
