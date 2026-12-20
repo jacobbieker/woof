@@ -169,7 +169,7 @@ def test_default_receipt_names_its_cards_compilers_and_reasons():
 
 #: The Metal build's default arm, where it measures past the CUDA bounds
 #: above (the same 78 columns and 1 percent margin; the other fields keep
-#: DEFAULT_TOLERANCE).  Its strict arm is 0 ULP on Metal, as on CUDA, and
+#: the recorded bounds).  Its strict arm is 0 ULP on Metal, as on CUDA, and
 #: its words do not change between soft-float and df64 binary64, so the
 #: translation and binary64 are not the cause.  CUDA's own default arm moves
 #: these fields by about the same with and without --fmad (WOOF_FMAD_OFF=1),
@@ -191,26 +191,19 @@ DEFAULT_TOLERANCE_CUDA = {"86": {"tssn3": 0.002593994140625 * 1.01, "tssno3": 0.
                                  "ho3": 19.75 * 1.01}}
 
 
-def _cuda_arch():
-    import cupy as cp
-    return str(cp.cuda.Device().compute_capability)
-
-
-def _default_tolerance():
+def _platform_bounds() -> dict[str, float]:
+    """:func:`_default_bounds` for this platform, raised field by field to the
+    fork's Metal and sm_86 measurements above (never lowered)."""
     from woof.verify.platform_pins import backend_variant
     if backend_variant() == "metal":
-        return {**DEFAULT_TOLERANCE, **DEFAULT_TOLERANCE_METAL}
-    return {**DEFAULT_TOLERANCE, **DEFAULT_TOLERANCE_CUDA.get(_cuda_arch(), {})}
-
-
-def _default_receipt():
-    """The default arm's word receipt for this platform: Metal's, CUDA
-    sm_86's (see DEFAULT_TOLERANCE_CUDA), or 1.1.6's own."""
-    from woof.verify.platform_pins import backend_variant
-    base = FIXTURE.with_name("default-field-receipt.json")
-    variant = "metal" if backend_variant() == "metal" else f"sm{_cuda_arch()}"
-    own = base.with_name(f"{base.stem}-{variant}{base.suffix}")
-    return own if own.exists() else base
+        # No CUDA card: the largest recorded block, then the Metal rows.
+        bounds, extra = _default_bounds(""), DEFAULT_TOLERANCE_METAL
+    else:
+        from tools.ssib_wrf461_oracle.compare import card
+        capability = str(card()["compute_capability"])
+        bounds = _default_bounds(capability)
+        extra = DEFAULT_TOLERANCE_CUDA.get(capability.replace(".", ""), {})
+    return {name: max(bound, float(extra.get(name, 0.0))) for name, bound in bounds.items()}
 
 
 @pytest.mark.gpu
@@ -225,8 +218,7 @@ def test_default_arm_within_measured_tolerance(tmp_path):
     assert np.isfinite(out).all()
     assert np.isfinite(oracle).all()
     assert errors & ~ssib.ERR_ICASE_UNSET == 0
-    from tools.ssib_wrf461_oracle.compare import card
-    bounds = _default_bounds(card()["compute_capability"])
+    bounds = _platform_bounds()
     for k, name in enumerate(ssib.STATE):
         err = float(np.max(np.abs(out[..., k].astype(np.float64)
                                   - oracle[..., k].astype(np.float64))))

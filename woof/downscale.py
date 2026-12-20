@@ -892,7 +892,9 @@ def parent_column_basis(frame_path, *, footprint=None) -> dict:
     from woof.offline_child import parent_archive_p_top
 
     ground = 0.0
-    with netCDF4.Dataset(frame_path) as dataset:
+    from woof.io.netcdf_serialization import netcdf4_session
+
+    with netcdf4_session(), netCDF4.Dataset(frame_path) as dataset:
         if "HGT" in dataset.variables:
             hgt = np.asarray(dataset.variables["HGT"][0], dtype=np.float64)
             if footprint is not None:

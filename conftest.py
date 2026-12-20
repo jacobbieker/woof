@@ -131,10 +131,18 @@ if pytest is not None:
     def pytest_make_collect_report(collector):
         """The same for a test file that imports a left-out module at its top: gpuwm 3.0.18's Stage 1 list names the
         desktop front end's tests, and one of them failing to import ended the whole collection."""
+        # Fork rule (3e3e8cb67): CollectReport carries no ``call``, so the
+        # import is asked again for the exception itself; a failure the
+        # rule does not name stays an error.
         report = yield
-        if report.failed and getattr(report, "call", None) is not None and _snapshot_module() is not None:
-            reason = report.call.excinfo is not None and _snapshot.skip_reason(report.call.excinfo.value)
-            if reason:
-                report.outcome = "skipped"
-                report.longrepr = (str(collector.path), 1, f"Skipped: {reason}")
+        if (report.failed and isinstance(collector, pytest.Module)
+                and _snapshot_module() is not None):
+            try:
+                collector.obj
+            except Exception as failure:  # noqa: BLE001 - the rule decides
+                reason = _snapshot.skip_reason(failure)
+                if reason is not None:
+                    report.outcome = "skipped"
+                    report.longrepr = (str(collector.path), 0, f"Skipped: {reason}")
+                    report.result = []
         return report

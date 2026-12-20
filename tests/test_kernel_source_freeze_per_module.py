@@ -1593,18 +1593,19 @@ BASELINE_PINNED: dict[str, str] = {
     # Fast graupel intercept bound for calls with frozen fields.
     "nssl2_nucond_default": "ee7af417f2d1c11dc05bbc81f79c51cb81e13558982349c85afe88a630a22a93",
     "physics_exner": "14d8847f39847e9637efc83b63dbf323eddfe4d3f21675210b6398ffe85c3636",
-    # NEEDS-REPIN: upstream 1.2.10 values below for units the fork also edits (rrtmgp, thompson, ysu).
-    "rrtmgp_gas_default": '057bb354209bf2f4c901e0f9d0d1e6158023c89cc9c727b9b15f19ba64dc43e2',
+    "rrtmgp_gas_default": '7d5ed9dc092d0f5eae99fb300b09bf0b5d5856d7d1aa2a4b91304e169e142a19',
     # RE-PINNED for 3.0.16 (pbl-rad): the SW PIFM coefficients in h = 1 - ssa
     # (tests/test_rrtmgp_sw_energy_closure_gpu.py). Was 8828f3a9.
-    "rrtmgp_rte_default": 'a5e0444c296b8dd0f662ff28c5218f1f98f950fee497ca4d0cd66a0c4603ae87',
-    # RE-PINNED on exact/3.0.13 (b64262be94): the strict classic unit calls
-    # glibc's FMA powf (gfk_pow_fma) at its 72 powf sites; QSNOW at step 11
-    # of the 21 May 2024 3 km case is WRF's word
-    # (tests/test_strict_wrf461_seeds_20240521.py).
-    "thompson_classic": '9325e28eea7dee4041f4630f458e635907a1c75a59da6c1204c90dbf922d99f8',
-    "thompson_fork": "c7313ce62d863bdeb9478b7a503c8faffae6d17c8a20cbb1b6d458c216e4c947",
-    "ysu_default": 'a707e08230d605193406ed43ad43c8c534d3e5b5aa449871f32aeb5688c3a730',
+    # Re-pinned 2026-12-20 for the upstream WOOF 1.2.10 merge: upstream's PIFM
+    # unit plus the fork's edits (main 09fcc4eb, upstream a5e0444c); reading:
+    # the sync's pb CUDA gate (test_rrtmgp_sw_energy_closure_gpu) and Metal gate.
+    "rrtmgp_rte_default": 'e7d7172caaa805472fe5cbfe3e83d03b26a725afc57a214a385fc771cc8c1b09',
+    # RE-PINNED 2026-11-23 (FQ5 thompson_rain_snow_closure): #ifdef THOMPSON_RAIN_SNOW_CLOSURE blocks only; without the define the unit's program is unchanged (tests/test_thompson_rain_snow_closure.py).
+    # Re-pinned 2026-12-10 for the upstream WOOF 1.2.4 merge (sync/upstream-1.2.4): the merged unit carries both the fork's and upstream 3.0.13/3.0.14's edits; reading: the sync's pb CUDA and Mac Metal gates (exact-mode parity unchanged).
+    "thompson_classic": 'fb2b28c86cbda0092a0dfb63b0de363de3e1da5a22c53dbba7aab1a967790582',
+    # RE-PINNED 2026-11-23 (FQ7 thompson_lamc_updated_rc): #ifdef THOMPSON_LAMC_UPDATED_RC block only; without the define the unit's program is unchanged (tests/test_thompson_lamc_updated_rc.py).
+    "thompson_fork": "3f3c7f12faa3f42d125b442c6ee72906c70baf642e55c66ca9a7c1f3f2fed4be",
+    "ysu_default": 'd48445d9aec8429df80e99cffea6b36c6ba54edf3037325b74ac254472fd699c',
     # feat/live-vertical-nesting: WRF v4.7.1 vertical grid nesting
     # (vert_refine_method = 2), the vertical interpolation and the
     # rebalance, word for word against WRF's own Fortran and the binary32
@@ -1998,7 +1999,9 @@ COMPOSED_HEADERS = {
     "samf_shal32_ccpp.cuh": "37d248bf8b6086896c2a4b8313b5d1d112f123998c89c16a7e05852e65e2187e",
     # GSFC SW production fast image, port-ra2-gsfcsw d15d6f3. Numerical checks are separate.
     # 3.0.18: the cloud borders stay at kts + 1 or deeper (tests/test_gsfcsw_gpu.py, low model top).
-    'gsfcsw_fast.cuh': '008224ed6d19bf4ff12d1232f5d0e15912884c6bfd9b089bd2ea426239b5c167',
+    # Re-pinned 2026-12-20 (upstream WOOF 1.2.10 merge): upstream's kts + 1 border clamp on the fork's GSFC_KMAX
+    # tier (main e7899fc5, upstream 008224ed); reading: the sync's pb CUDA gate (tests/test_gsfcsw_gpu.py) and Metal gate.
+    'gsfcsw_fast.cuh': 'a183e1fa3c84201885b762cff45c5172251c425f23fb90c340316a052c5b903d',
     # LF-normalized at golden/wrf-fixes: the lane blob ended in one stray CR after
     # its final #endif; the oracle-only helper is otherwise byte-identical.
     "urban_root_uptake_480.cuh": "30d091b0ce27830798128f1bb0228c6c8101435c1bf3e530320a723386b237f8",

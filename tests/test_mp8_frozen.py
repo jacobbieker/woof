@@ -334,11 +334,12 @@ CUDA_DEFINES_PIN = {
 #: RE-FROZEN 2026-11-23 (FQ7, thompson_lamc_updated_rc): LAMC_UPDATED_RC_
 #: DEFINES and lamc_updated_rc_due join the module for the aerosol-aware
 #: launch (thompson_aerosol_launch); no mp=8 launcher, __all__ entry or
-#: kernel moved.  NEEDS-REPIN after the 1.2.0 merge (the digest below is
-#: upstream's).
-#: NEEDS-REPIN (upstream 1.2.10 value below; the fork layers FQ5/FQ7 on thompson.py).
+#: kernel moved.
+#: Re-frozen 2026-12-20 for the upstream WOOF 1.2.10 merge: upstream's
+#: thompson.py plus the fork's FQ5/FQ7 helpers; the launch-inventory
+#: assertions below hold unchanged.  Was c2dabb12 (upstream), 02b16132 (main).
 THOMPSON_PY_SHA256 = (
-    'c2dabb121b27f80ae25a31a43532dc2d18278628072ebcc9b61544dcd335dcc8')
+    'b5a5b2519a68e0b4a31f01dbac67b79893fa2f74894db443ab0b3839c5a114aa')
 
 #: ``woof/core/thompson.py::__all__`` verbatim, in declaration order.
 #: mp=28 launchers live in the new ``thompson_aerosol_*.py`` modules; not
@@ -1257,7 +1258,10 @@ FROZEN_MODULE_DIGESTS = {
         # wrf461/gsl_wrf39 column oracles stay at 0 ULP and the surface
         # outputs are word-identical on CUDA and Metal, fast and strict.
         # Previously c0ae59ec/1f61b4c1.
-        # NEEDS-REPIN (upstream 1.2.10 values below; the fork layers the psih/Q2/psi-table kernel changes).
+        # Re-pinned 2026-12-20 for the upstream WOOF 1.2.10 merge: upstream's
+        # z/L search and anisotropic branch plus the fork's psih/Q2/psi-table
+        # blocks (off in the default string).  Reading: the sync's pb CUDA and
+        # Metal gates (tests/test_mynn_sfclay_*).  Previously 0a40048b/4675ce1b.
         # Re-pinned for 3.0.16 (gsl_wrf39's z/L search in a fast run): the
         # fork's give-up value 8*Ri (5*Ri) became MYNN_ZOLRI_GIVEUP, which is
         # that value unless MYNN_ZOLRI_SOLVE is defined, and the define enters
@@ -1271,8 +1275,8 @@ FROZEN_MODULE_DIGESTS = {
         # MYNN_SFCLAY_ANISO; without it the preprocessed unit is the previous
         # one.  Previously a02979c2, and 013ee74c
         # with the z/L search alone.
-        '0a40048b7d77ed88a7181f7be159e547c32690f2512aeeeb2380e7a692beee77',
-        '4675ce1b40e497753318f966af9780b944ef2047f281e4a7471f30c5b73bf38e'),
+        '0926244dec02f23031eb761d0eff9428b0361f280318d047a04a212f680023c4',
+        '5025653f6b32e12dc76dabefea3a9bec385f3981f3ebbf6c7d8e2ffe82169278'),
     'nest': (
         # Re-pinned for a combined four-side boundary launch. The original
         # single-side entry point and SINT expression tree remain unchanged.

@@ -289,13 +289,14 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # RE-PINNED by perf/mynn-psi-table: the psi tables are filled
             # once per module and passed as psi_tab, same words; synchronized
             # with test_mp8_frozen.  Previously 1f61b4c1.
-            # NEEDS-REPIN: upstream 1.2.10 value (the fork also edits the MYNN surface unit).
+            # Re-pinned 2026-12-20 (upstream WOOF 1.2.10 merge): synchronized
+            # with test_mp8_frozen.FROZEN_MODULE_DIGESTS.  Previously 4675ce1b.
             # RE-PINNED for 3.0.16: gsl_wrf39's give-up value is spelled through
             # MYNN_ZOLRI_GIVEUP, the same value unless MYNN_ZOLRI_SOLVE is
             # defined (a fast ArWen door); synchronized with
             # test_mp8_frozen.FROZEN_MODULE_DIGESTS.  Previously a9abd502.
             # With pbl3d_opt's anisotropic branch, compiled in only under MYNN_SFCLAY_ANISO.
-            "mynn_surface": "4675ce1b40e497753318f966af9780b944ef2047f281e4a7471f30c5b73bf38e"}
+            "mynn_surface": "5025653f6b32e12dc76dabefea3a9bec385f3981f3ebbf6c7d8e2ffe82169278"}
     for name, pin in pins.items():
         baseline = module_source(name)
         assert hashlib.sha256(baseline.encode()).hexdigest() == pin

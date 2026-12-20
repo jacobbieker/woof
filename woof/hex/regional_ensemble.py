@@ -336,7 +336,8 @@ def _ml_members(args, requests: list[dict[str, Any]], table: Mapping[str, Any], 
         generation = row["generation"]
         number = int(request["member"] or 0)
         inference = Cycle.parse(request["source_cycle"]).when - timedelta(hours=int(generation["spinup_hours"]))
-        supplied = [str(Path(p).expanduser().absolute()) for p in getattr(args, "earth2_input", None) or ()]
+        supplied = ([str(Path(args.earth2_input).expanduser().absolute())]
+                    if getattr(args, "earth2_input", None) else [])
         # The analysis the model starts from: --earth2-ic-source, else the engine model row's own, which is what WRF's
         # members start from (IFS for the AIFS rows; user decision 2026-12-14, B9), else the hex row's.
         engine = model_row(generation["model"])
@@ -400,8 +401,9 @@ def member_argv(args: argparse.Namespace, request: Mapping[str, Any], base: Sequ
     if request.get("boundary_member") is not None:
         argv.append(f"--boundary-member={request['boundary_member']}")
     ml = request.get("ml") or {}
-    for folder in ml.get("earth2_input") or ():
-        argv.append(f"--earth2-input={folder}")
+    if ml.get("earth2_input"):
+        # The regional door reads one generated forecast (upstream 1.2.10): the batch that holds this member.
+        argv.append(f"--earth2-input={ml['earth2_input'][0]}")
     if ml and ml["ic_source"] != _declared_ic_source(request["row"]):
         argv.append(f"--earth2-ic-source={ml['ic_source']}")
     if any("--source-cache" in action.option_strings for action in parser._actions):

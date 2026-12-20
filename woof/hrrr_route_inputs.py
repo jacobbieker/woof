@@ -1779,7 +1779,7 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "mynn_fixes_v61": (
         "woof/core/mynn_pbl_gpu.py, the wrf_461 MYNN column solver"),
     "pbl_boulac_down_sign": (
-        "woof/core/physics.py, the BouLac and k-epsilon length kernels"),
+        "woof/core/boulac.py, the BouLac and k-epsilon length kernels"),
     "ntiedtke_dry_mass_coupling": (
         "woof/core/ntiedtke.py, the New Tiedtke water tendencies"),
     "wsm3_conservative_surface": "woof/core/wsm3.py, WSM3 sedimentation",
@@ -1791,6 +1791,31 @@ ROUTE_FORECAST_TOML_FIELDS: Mapping[str, str] = MappingProxyType({
     "wdm6_conservative_surface": "woof/core/wdm6.py, WDM6 sedimentation",
     "noahmp_melt_reset_esat": (
         "woof/core/noahmp_runtime.py, the Noah-MP snowmelt reset leaves"),
+    # The fork's own correct-mode keys (FORK.md quirk ledger), held the same
+    # way: WRF has no key for any of them and the forecast's scheme reads
+    # each from the bound TOML.
+    "gf_deep_rain_evaporation_booking": "woof/core/gf.py, GF deep rain",
+    "ysu_surface_heat_exner": "woof/core/ysu.py, the YSU surface heat flux",
+    "mynn_sfclay_psih_zolzt": (
+        "woof/core/mynn_sfclay.py, the MYNN surface layer"),
+    "mynn_sfclay_q2_land_cap": (
+        "woof/core/mynn_sfclay.py, the MYNN surface layer"),
+    "noah_smc_floor_booking": "woof/core/noah.py, Noah soil moisture",
+    "noah_land_ice_rain_runoff": "woof/core/noah.py, Noah land ice",
+    "noah_snow_series_conductivity": "woof/core/noah.py, Noah snowpack",
+    "thompson_rain_snow_closure": "woof/core/thompson.py, Thompson rain-snow",
+    "thompson_lamc_updated_rc": "woof/core/thompson.py, Thompson cloud slope",
+    "rrtmg_lw_model_top": (
+        "woof/core/rrtmg_legacy.py, legacy RRTMG longwave"),
+    "rrtm_lw_cold_cloud_ice": "woof/core/rrtm_lw.py, RRTM longwave cloud ice",
+    "kf_capped_downdraft_rain_floor": "woof/core/kf.py, KF downdraft rain",
+    "diff_metrics_seam_slope": "woof/core/dycore.py, the diffusion metrics",
+    "diff_6th_rate_per_second": "woof/core/dycore.py, sixth-order diffusion",
+    "rhs_ph_specified_x_fourth": "woof/core/dycore.py, rhs_ph",
+    "pd_adv_west_courant": "woof/core/moist.py, positive-definite advection",
+    "eps_deng_w_factor": "woof/core/deng.py, the Deng shallow cumulus",
+    "afwa_ptype_cloud_top_intent": (
+        "woof/core/afwa_diagnostics.py, the AFWA precipitation type"),
     "zadvect_implicit_variant": (
         "woof/core/ieva.py, the final RK stage's implicit vertical "
         "advection"),

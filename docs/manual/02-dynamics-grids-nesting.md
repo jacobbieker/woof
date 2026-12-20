@@ -7,7 +7,7 @@ Runge-Kutta outer integration wrapping split-explicit acoustic steps
 (forward-backward horizontal, implicit vertical, recoupled to the large step), on a
 hybrid terrain-following dry-mass vertical coordinate, FP32 on CUDA
 [docs/gpuwm-project-history.md:65; README.md, current release scope]. The RK stage table is a
-config-visible knob (`rk_ord`, default 3) [docs/public/CONFIGURATION.md:1185].
+config-visible knob (`rk_ord`, default 3) [docs/public/CONFIGURATION.md:1789].
 
 Advection is WRF's stencils: horizontal momentum and scalars are the WRF flux5
 (5th-order) stencil, and the vertical faces take WRF's `vert_order` ladder,
@@ -17,9 +17,9 @@ selected by `v_sca_adv_order` for scalars, theta, TKE and w and by
 operational HRRR runs 5). Transported-scalar horizontal stencils are fixed at
 5th order, so the importer accepts only the Registry default
 `h_sca_adv_order = 5`; the configurable `h_sca_adv_order` (legacy default 2) feeds
-the geopotential equation only [docs/public/CONFIGURATION.md:670]. Moist transport
+the geopotential equation only [docs/public/CONFIGURATION.md:737]. Moist transport
 runs WRF option 1 (positive-definite limiter) with `scalar_adv_opt` required to
-match [docs/public/CONFIGURATION.md:674, 1190]. At vertical order 5 its
+match [docs/public/CONFIGURATION.md:1198, 1794]. At vertical order 5 its
 low-order eta flux takes the operational fork's semi-Lagrangian sum of the
 upstream cells above face Courant 1 (`woof/core/kernels/pd_vertical_sl.cu`)
 and the upwind flux elsewhere, so the limiter stays positive definite.
@@ -81,11 +81,20 @@ the Registry's 5000 Pa [docs/public/CONFIGURATION.md:186].
 
 Two hard properties a WRF user must plan around:
 
-- **No vertical nesting in a LIVE tree, by construction.** The vertical grid of an
-  inline nest tree is single-sourced from `ExperimentConfig.vertical` and per-domain
-  vertical keys are rejected outright: a 250 m LES child inside a running tree takes
-  its parents' level count [docs/public/LES.md:341-345]. The consequences for sub-km
-  work are measured in section 2.8. **An OFFLINE child is not bound by this.**
+- **Vertical nesting in a LIVE tree: one-way, WRF `vert_refine_method = 2`.** A
+  `[[domain]]` may name its own `eta_levels` (with `nz`/`e_vert` agreeing). `p_top`,
+  `hybrid_opt` and `etac` stay shared, and the root's ladder is `[shared]`'s. The
+  parent forces the nest through WRF's vertical interpolation (a monotone cubic in a
+  reference log-pressure height) and WRF's rebalance of `t`, QV and `ph` on the
+  parent's columns, before the horizontal SINT. A nest born from its parent is
+  interpolated the same way, and a nest prepared from the analysis is built on its
+  own ladder directly, as real.exe builds `wrfinput_d0N` on the nest's `e_vert`.
+  The operators are held word for word to WRF v4.7.1's Fortran on the CPU and the
+  GPU (`tools/vert_nest_wrf471_oracle`). Refused by name: feedback, moving,
+  following and spawned nests, split (`[devices]`) and streamed (`[tiles]`) edges,
+  and a nest with a different microphysics scheme. Without a ladder of its own a
+  nest takes its parent's level count, bitwise as before. **An OFFLINE child is not
+  bound by any of this.**
   `woof downscale --child-levels N,STRETCH` builds a standalone child on its own
   eta ladder off archived parent history, through a conservative vertical remap
   (`woof/vertical_remap.py`): the child's initial state and its whole lateral
@@ -124,14 +133,14 @@ as an experimental path: it runs, it is stamped as experimental in the run's own
 provenance, and one-way consumers refuse a feedback-modified parent. It feeds back
 dynamic state only, where WRF also feeds back hundreds of masked land-surface
 fields, so it is not a WRF-equivalent claim [README.md, current release scope;
-docs/public/CONFIGURATION.md:140-141]. `smooth_option` admits 0 only (the parent
+docs/public/CONFIGURATION.md:143-144]. `smooth_option` admits 0 only (the parent
 smoother acts only under two-way feedback). No receipt, gate, or measurement exists
 yet for the two-way path beyond its stamping; treat it accordingly.
 
 Execution walks parent before child on a flat integer-tick schedule so no
 floating-point clock drift can reorder coupling; child timestep derives exactly as
 `dt_child = dt_parent / parent_time_step_ratio`
-[docs/gpuwm-project-history.md:75; docs/public/CONFIGURATION.md:235].
+[docs/gpuwm-project-history.md:75; docs/public/CONFIGURATION.md:238].
 Parent-to-child initialization uses WRF's SINT interpolation family with
 stagger-aware geometry; lateral forcing is stored as value/tendency tables in WRF
 `bdy_interp1` form [docs/gpuwm-project-history.md:77]. All 128 WRF boundary tables
@@ -183,7 +192,7 @@ Two inventories move, both derived rather than hand-listed:
 1. **Serialized model state**: exactly the restart layer's serialized-state
    contract (`woof.state_serialization_contract.STATE_SERIALIZED_ATTRS`), so a
    field added to the model reaches checkpointing and relocation at once
-   [woof/core/nest_relocation.py:486-496].
+   [woof/core/nest_relocation.py:781-813].
 2. **Driver-held physics continuation state** (new in 2.5.0): everything the
    physics driver holds per column that is cross-step memory nothing recomputes:
    Kain-Fritsch NCA hold timers, held cumulus rates, PRATEC/RAINCV, the
@@ -233,6 +242,36 @@ restart fingerprint. Two pinned tests hold this
 [docs/nest-relocation-identity-decision.md:96-108]. Plan moving-nest work as
 single-segment runs, or accept re-preparation on resume.
 
+### 2.5.4 Following a known track
+
+When the target's 3-D path is known in advance, `woof relocation from-track
+PATH CONFIG` writes the itinerary instead of a tracker. PATH is a CSV with a
+header row, or a `.json` list of objects. Its column names come from
+`--time-col`, `--lat-col`, `--lon-col` and, optionally, `--height-col`
+(defaults `time`, `lat`, `lon`; height is reported but not used, because a nest
+spans the whole column). `(0, 0)` no-fix rows are dropped. CONFIG is a tree of at
+least three levels: the mover (default the deepest domain), its parent, which
+slides under `[relocation.containment]`, and a static frame. The track is
+projected with the frame's own grid, the same parent_start/ratio arithmetic
+`woof domain` writes into namelist.wps [woof/relocation_itinerary.py].
+
+The output is a `[relocation]` block, with one `[[relocation.move]]` row per
+cadence window and a containment slide, plus the initial placement. Both nests
+start centred where the path is when the mover starts (its first fix, for a path
+that starts later), so the nest waits over the start of the path until the target
+moves. Each row centres that window's stretch of track in the mover, and every
+window keeps `--margin-cells` (default 40) mover cells from the mover's edges.
+The plan is then replayed against the runner's own rules, in the runner's order
+(slide first, then row, each with its cap, overlap floor and SINT-stencil walk),
+and the container must stay `--container-margin-cells` (default 10) inside the
+frame. Anything the runner would clamp is refused with the time it happens. A
+track too fast for the cadence is refused with the largest cadence that works.
+`--write-config OUT` writes the whole config with the placement patched into
+`[[domain]]` and the companion `OUT-stem.namelist.wps`. It then reloads the
+config through admission. The library entry point is
+`itinerary_from_track(times, lats, lons, geometry, start_time, cadence_s,
+margin_cells)`, which returns a plan with `.to_toml()`.
+
 ## 2.6 LES: the two closures
 
 With `diff_opt=2`, two LES closures are selectable per domain
@@ -242,6 +281,20 @@ With `diff_opt=2`, two LES closures are selectable per domain
 |---|---|---|---|
 | 2 | 1.5-order prognostic TKE, `K = c_k sqrt(e) l` | prognostic, advected | yes, unless the parent is also `km_opt=2` |
 | 3 | 3-D Smagorinsky, `K = (c_s l)^2 |S|` | diagnostic | yes |
+| 5 | SMS-3DTKE scale-adaptive 3-D TKE (WRF v4.7.1) | prognostic, advected | yes; cold-starts TKE and `GAMU`/`GAMV` |
+
+`km_opt=5` is WRF v4.7.1's scale-adaptive closure (Zhang, Wang et al., 2018):
+its horizontal K blends 2-D Smagorinsky with the TKE K by `pthl(dx/zi)`, its
+vertical K blends the LES length with a Nakanishi-Niino/BouLac mesoscale length
+by `pu(dx/zi)`, a prescribed nonlocal heat flux and nonlocal momentum gammas
+carry the convective boundary layer's counter-gradient transport, and vertical
+mixing (with the TKE dissipation) is solved implicitly. The partial functions
+are zero for `dx <= 100 m`, so it is an LES closure there and approaches a
+mesoscale PBL scheme at kilometre spacing. It diagnoses `PBLH`/`KPBL` itself and
+replaces the PBL scheme: WRF requires `bl_pbl_physics=0` and `diff_opt=2` and a
+surface layer of 0, 1, 5 or 91. Every routine is held word for word to compiled
+WRF (`tests/test_sms3dtke_wrf471_parity.py`); it runs on periodic, specified
+and nested domains, not radiative open ones, and is WRF-only (refused on MPAS).
 
 `km_opt=2` additionally requires `bl_pbl_physics=0`: WRF will evolve TKE with the
 PBL on, but that combination has no vertical TKE mixing (WRF's
@@ -302,7 +355,7 @@ one line naming the ratio and the limit, and reported by the preflight checker
 `woof check` (section 8.5) as what the run will do. A config that writes
 `mix_isotropic = 0` keeps it, in the danger zone
 too, and gets the advisory carrying the override state
-[docs/public/LES.md:430-442; docs/public/CONFIGURATION.md:480]. Because
+[docs/public/LES.md:430-442; docs/public/CONFIGURATION.md:738]. Because
 `mix_isotropic` is inside the restart fingerprint, a checkpoint written under the
 old anisotropic default does not bit-continue under the auto-selected isotropic
 form. A guard test fails if any shipped config arrives on the exposed path, and the

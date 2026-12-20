@@ -46,15 +46,6 @@ F = np.float32
 NSSL_FLOOR_UM = np.float32(np.float32(2.51e-6) * np.float32(1.0e6))
 
 
-def _numpy_for_cupy(monkeypatch):
-    """NumPy in CuPy's place; the ice radius table is a device-cached upload
-    (``cuda_cache``, which asks CuPy for a device and a stream), so it is
-    served from the host table directly."""
-    from woof.core.rrtmg_legacy_prep import _RETAB
-    monkeypatch.setitem(sys.modules, "cupy", np)
-    monkeypatch.setattr("woof.core.rrtmgp._cloud_ice_radius_table",
-                        lambda: np.asarray(_RETAB, dtype=F))
-
 #: The product's 59-level eta ladder and model top.
 _ETA = np.array([
     1, 0.993814707, 0.985950649, 0.976014256, 0.963557541,

@@ -3380,6 +3380,15 @@ def _verified_reuse(dest: Path, entry: dict | None, *, magic: str,
     return verify_stamps.HASHED if digest == entry.get("sha256") else None
 
 
+def _reusable_entry(out: Path, plan: FetchPlan, obj: PlannedObject,
+                    prior: Mapping[str, dict]) -> dict | None:
+    """The receipt entry OBJ is reused from, or None when it must move (one object; woof.fetch_examine)."""
+    known = _recovery_entry(out, plan, obj) or prior.get(obj.relpath)
+    if _verified_reuse(out / obj.relpath, known, magic=_magic_for(plan, obj.role)):
+        return known
+    return None
+
+
 def _reusable_entries(out: Path, plan: FetchPlan, prior: Mapping[str, dict],
                       *, tally=None, workers: int | None = None,
                       stop_on_missing: bool = False

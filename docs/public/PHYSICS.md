@@ -275,13 +275,13 @@ substitution (see the end of this page).
 
 **A rung grades one OPTION, and most of the tree sits on the same
 rung.** `implemented-unverified` is not a mark against any particular
-scheme. It is carried by **67 of the registry's 108 component options**:
+scheme. It is carried by **68 of the registry's 109 component options**:
 PBL: ACM2 PBL; BouLac PBL; CCPP scale-aware TKE moist EDMF; EEPS PBL (TKE-dissipation); GBM moist TKE PBL; GFS PBL; K-epsilon PBL; MRF PBL; MYJ PBL; MYNN PBL; QNSE PBL (with the EDMF shallow mass flux); SASE PBL; Shin-Hong PBL; TEMF pbl; UW moist-turbulence PBL; YSU PBL.
 surface layer: Eta similarity surface layer; GFS surface layer; MYNN surface layer; QNSE surface layer; TEMF surface layer.
 microphysics: CAM 5.1 Morrison-Gettelman (WRF CAMMGMP); FAST_SBM spectral bin / MP30; Ferrier-Aligo advected rime / MP15; Ferrier-Aligo / MP5; Goddard GCE three-ice / MP97; Purdue Lin six-class / MP2; RCON / MP29; Milbrandt-Yau two-moment / MP9; Morrison two-moment / MP10; NTU multi-moment / MP56; P3 one-category / MP50; P3 two-category / MP52; TEMPO (Thompson-Eidhammer, RRFS v2) / named scheme "tempo"; Thompson aerosol-aware / MP28; Thompson graupel-hail / MP38; WDM6 double-moment warm rain / MP16; WSM3 simple ice / MP3; WSM5 / MP4; WSM6R revised WSM6 / MP106; WSM7 single-moment with hail / MP24.
 land surface: Four-layer Noah LSM; Noah-MP land-surface model; RUC land-surface model.
 cumulus: Betts-Miller-Janjic; CAM Zhang-McFarlane deep convection; GFS SAS; Grell 3D; Grell-Devenyi; Grell-Freitas; Kain-Fritsch (previous scheme, cu_physics=99); New SAS (YSU) with NSCV shallow convection; New Tiedtke; Original cu6 cumulus.
-radiation: WRF Fu-Liou-Gu longwave and shortwave; WRF 4.6.1 New Goddard longwave and shortwave; WRF idealized thermal relaxation and Rayleigh friction; WRF CAM3 longwave and shortwave; WRF RRTM longwave + Dudhia shortwave.
+radiation: WRF Fu-Liou-Gu longwave and shortwave; WRF 4.6.1 New Goddard longwave and shortwave; WRF RRTMG-K longwave and shortwave; WRF idealized thermal relaxation and Rayleigh friction; WRF CAM3 longwave and shortwave; WRF RRTM longwave + Dudhia shortwave.
 urban canopy: bep; bep-bem; slucm.
 turbulence: no km_opt operator (closure-supplied mixing); constant K (khdif/kvdif); 2-D Smagorinsky; 3-D Smagorinsky; 1.5-order prognostic TKE.
 It says
@@ -331,7 +331,7 @@ So, plainly, and in the order the two routes actually work:
   and the composition they name was reachable before they were added.
 
 The composition space is measured rather than argued.
-`tools/report_physics_composition_walk.py` makes 582653 physics admission
+`tools/report_physics_composition_walk.py` makes 718313 physics admission
 attempts with real experiment TOMLs, pushes every one through
 `woof.experiment.build_experiment` -- the single front door every
 runner reaches a per-domain `RunConfig` through -- and records the
@@ -339,8 +339,8 @@ verdict. `docs/public/receipts/physics-composition-walk.json` is that
 record, and `tests/test_physics_composition_walk.py` regenerates it on
 every release cut and compares it byte for byte. As measured:
 
-- **71183 of 582653 admission attempts are accepted**, covering **71173 distinct
-  accepted suites**, against 49 registered templates. The presets are a
+- **71986 of 718313 admission attempts are accepted**, covering **71976 distinct
+  accepted suites**, against 51 registered templates. The presets are a
   corner of the space, not the space.
 - **Every accepted run keeps every switch the file set**, checked
   against the resolved per-domain `RunConfig`. Zero rewrites. An
@@ -356,7 +356,7 @@ every release cut and compares it byte for byte. As measured:
   `ra_lw_physics = 1` (WRF RRTM longwave) was the last unported one;
   1.9 ports it, and it now reaches 7719 distinct accepted suites,
   including 860 paired with Dudhia shortwave.
-- **511470 refusals fall into 47 distinct rules**, every one of which
+- **646327 refusals fall into 49 distinct rules**, every one of which
   names the selector to change, and each of which has a
   demonstrated remedy -- the receipt carries a before/after pair per
   rule showing that doing what the message says reaches an accepted
@@ -557,6 +557,46 @@ nest edges involving this option are refused because their species
 closure has not been qualified. Source pins and the public-domain notice
 are recorded in
 [the GCE source audit](../../tools/gsfcgce_wrf461_oracle/SOURCE.md).
+
+**Correction: `thompson_rain_snow_closure` (on in correct mode, finding FQ5).**
+WRF 4.7.1's Thompson (`module_mp_thompson.F`) limits the rain and snow
+losses of rain-snow collection when they would exhaust either species, and
+re-pairs the transfer only above 0 C wet bulb (:2946-2950). Below it the
+graupel gain `prg_rcs` keeps its value from before the limiters, so the
+exchange creates graupel, and its freezing heat, out of rain and snow that
+ran out. With the correction on, `prg_rcs = -(prr_rcs + prs_rcs)` after the
+limiters, so the gain is what rain and snow lose, floored at zero: where
+snow's own term is a net gain that the rain limiter has shrunk rain's loss
+below, snow takes only what rain lost (`prs_rcs = -prr_rcs`) and graupel
+gains nothing, so no graupel sink is clipped at `qg = 0` into water. It is per domain, read
+only where `mp_physics = 8`, `28` or `38` (every `thompson_version`), and
+compiled in by a define, so exact mode runs WRF's program unchanged
+(`tests/test_thompson_rain_snow_closure.py`). The hex MPAS-suite Thompson
+and RCON (`mp_physics = 29`) do not carry it.
+
+**Correction: `thompson_lamc_updated_rc` (on in correct mode, finding FQ7).**
+WRF 4.7.1's Thompson balances the cloud water mass and number after the
+sources (`module_mp_thompson.F:2996-3019`): it forms the updated mass
+`xrc = (qc1d + qcten*dt)*rho` and number `xnc`, and diagnoses the slope
+`lamc` from them to keep the mean size between `D0c` and `2*D0r`. :3003
+divides by the entry mass `rc(k)` rather than `xrc` (a copy of :1833, where
+`rc` is the current mass), while the clamp branches (:3006, :3010) already
+use `xrc`. The clamp decision, and so the rediagnosed cloud number
+`ncten`, then answer a mass the cloud no longer holds. The sources only
+remove cloud water (`qcten` holds sinks), so `xrc <= rc(k)` and the entry mass
+gives a mean size that is too large, never too small: a shrinking cloud is
+clamped to `2*D0r` that the updated mass does not reach, or escapes the
+`D0c` clamp that the updated mass needs. With the correction on, `lamc` divides by
+`xrc`. The number tendency only leaves the call in the aerosol-aware
+schemes, so it is per domain, read only where `mp_physics = 28` or `38`
+(every `thompson_version`); the classic Thompson's fixed droplet number never
+leaves the call. It is compiled in by a define in the two units that hold the
+balance (`thompson_aerosol_warm.cu` and the WRF 3.9 fork's
+`thompson_fork.cu`, WRF 3.9 `module_mp_thompson.F:2839`), so exact mode runs
+WRF's program unchanged (`tests/test_thompson_lamc_updated_rc.py`). The fork
+column itself runs only in a strict `GPUWM_WRF_EXACT=1` process, where the
+correct-mode keys default off, so its block takes effect there only when the
+key is set `true` by hand; a default `wrf_39_noaa` run uses the aerosol units.
 
 ### Ferrier-Aligo with advected rime (`mp_physics = 15`)
 
@@ -1958,7 +1998,7 @@ calls (`tests/test_sfclayrev_nonfinite.py`,
 All five run. In plain words: `template` means **a preset exists**, and
 `component-override` means **a preset exists** on the routes that
 declare it and you **type it in your config** anywhere else -- which is
-how the revised MM5 row's 20382 distinct accepted combinations were measured.
+how the revised MM5 row's 20604 distinct accepted combinations were measured.
 Maturity and reachability are separate registry axes, quoted verbatim
 from the registry: `maturity` is the option's evidence tier and
 `reachability.state` is how a NAMED route can offer it. Neither column
@@ -2167,6 +2207,62 @@ one line:
   models off is untouched: the plain YSU kernel compiles from unchanged
   statements.
 
+**Correction: `noah_smc_floor_booking` (on in correct mode, finding FQ4).** WRF 4.7.1's Noah SSTEP
+(`module_sf_noahlsm.F`) clips each layer's total soil moisture to
+`MAX(MIN(STOT, SMCMAX), 0.02)` (:4030). The upper clip books its excess:
+`WPLUS` passes it to the layer below and, past the bottom layer, to
+`RUNOFF3` (:4026, :4075). The lower floor books nothing, so a sandy or
+desert layer that dries below 0.02 gains the difference from nowhere; a
+column that starts below the floor gains up to 30 mm in one step. With the
+option on, the water the floor adds is taken from the layer below as a
+negative `WPLUS`, and past the bottom layer from `RUNOFF3`, which can then
+be negative. The column water budget then closes on those columns
+(`tests/test_noah_smc_floor_booking.py`, float64 mirror and kernel). It is
+per domain, read only where `sf_surface_physics = 2` and not with a
+WRF-Hydro coupling, carried by the plain, mosaic, UA and urban-canopy Noah
+units, and not yet scored against observations. The hex MPAS-suite Noah
+(`woof/hex/mpasphys/noah_v842.py`) does not carry it yet. Off, and in exact
+mode, the arithmetic is WRF's word for word.
+
+**Correction: `noah_land_ice_rain_runoff` (on in correct mode, finding FQ8).** WRF 4.7.1's Noah
+land-ice arm (`module_sf_noahlsm_glacial_only.F`, `SFLX_GLACIAL`) sets
+`PRCPF = PRCP` for liquid rain (:287) and SNOPAC turns it into
+`PRCP1 = PRCPF*0.001` (:912); nothing reads PRCP1 again, and the rain is not
+added to the pack (only snow and freezing rain are, :259-260). The driver
+books `RUNOFF1 = SNOMLT/DT` alone (:404-406), "since there is no soil
+medium", so the rain leaves the water budget unbooked. With the option on,
+`PRCPF*0.001` is added to `RUNOFF1`: all of it, since WRF's own logic
+refreezes none of it into the pack. The pack and energy balance are
+unchanged, and the pack water budget closes
+(`tests/test_noah_land_ice_rain_runoff.py`, float64 mirror and kernel). It is
+per domain, read only where `sf_surface_physics = 2`, carried by the plain,
+mosaic, UA and urban-canopy Noah units and by a WRF-Hydro coupling (the
+glacial arm writes `sfcrunoff` only), and not yet scored against
+observations. The hex MPAS-suite Noah does not carry it. Off, and in exact
+mode, the arithmetic is WRF's word for word.
+
+**Correction: `noah_snow_series_conductivity` (on in correct mode, finding FQ9).** WRF 4.7.1's Noah
+(`module_sf_noahlsm.F`, `SFLX`) gives the first-guess soil heat flux under
+snow from a conductivity for the snowpack (depth `SNOWH`) and the half first
+soil layer (`DSOIL`). Heat crosses the two in series, whose conductivity is the
+thickness-weighted harmonic mean `DF1H = SNCOND*DF1/(FRCSOI*SNCOND +
+FRCSNO*DF1)` (:649). WRF computes it and never reads it: the flux uses
+`DF1A = FRCSNO*SNCOND + FRCSOI*DF1` (:656), the parallel-flow mean, blended
+with the snow-free `DF1` by `SNCOVR` (:663); the commented lines at :654-655
+show `DF1H` was weighed by snow cover as an alternative. Harmonic never exceeds arithmetic, and snow
+conducts far less than soil, so WRF overstates the conductivity of a thin
+pack and the heat the soil draws from the skin. With the option on, `DF1H`
+takes `DF1A`'s place. A snow-free point (`SNEQV = 0`) and a fully covered one
+(`SNCOVR > 0.97`, where `DF1 = SNCOND` and both means equal it, to
+rounding) are unchanged; on a partly covered column the ground heat flux, skin and soil
+temperatures differ, the corrected flux being smaller
+(`tests/test_noah_snow_series_conductivity.py`, float64 mirror and kernel).
+It is per domain, read only where `sf_surface_physics = 2`, carried by the
+plain, mosaic, UA and urban-canopy Noah units, and not yet scored against
+observations. The Noah sea-ice arm (`module_sf_noah_seaice.F:426`) and the hex
+MPAS-suite Noah do not carry it. Off, and in exact mode, the arithmetic is
+WRF's word for word.
+
 ## Radiation (`ra_lw_physics` / `ra_sw_physics`)
 
 | option | selection | maturity | evidence, in one line |
@@ -2177,6 +2273,7 @@ one line:
 | Original GSFC SW | any supported LW / 2 | experimental-runtime | WRF v4.7.1 `module_ra_gsfcsw.F`, identical to the v4.6.1 source; strict replay of four night and daylight tiles captured from a native forecast matches all 25,088 output words. A three-hour 30 km forecast completed through `woof go` and was viewed beside native WRF and surface observations. Complete-adapter timing is 1.049× isolated New Goddard shortwave; restart, both nest feedback modes and production ensemble products are checked; see below. |
 | WRF RRTM + Dudhia | 1/1 | implemented-unverified | RRTM longwave: line transcription of WRF v4.6.1 `module_ra_rrtm.F`, **equal to the unmodified Fortran word for word (0 ULP)** on a 79-column oracle (storms, nights, snow and ice, ocean, terrain, edge cases), every output and every intermediate, on GPU and CPU (`tests/test_rrtm_lw_wrf461_parity.py`); no matched forecast run; the Dudhia half is graded on its own |
 
+| WRF RRTMG-K | 14/14 | implemented-unverified | WRF 4.7.1 `rad_rrtmg_driver` (`module_ra_rrtmg_lwk.F`, `module_ra_rrtmg_swk.F`, `module_ra_effective_radius.F`, built with `BUILD_RRTMK=1`): the legacy RRTMG engines with K's wrapper (effectRad radii, one layer above the top to 1e-5 hPa, one 28-subcolumn McICA call for both spectra), K's taugb7 and LW heat capacity, and K's shortwave cloud optics and two-stream. Graded against a compiled WRF 4.7.1 column oracle (`tools/rrtmg_k_column_oracle`). Runs microphysics carrying snow, `aer_opt=0`, `icloud=1`, no subgrid or convective cloud merge; `rrtmg_spectral_output` is refused. `ghg_input=1` is a woof extension beyond WRF (WRF's `rad_rrtmg_driver` never reads it): each call then takes CO2, N2O, CH4, CFC-11 and CFC-12 from the CAMtr table as legacy RRTMG does (`read_CAMgases`), narrowed to the same REAL(4) values, into both spectra; O2, CFC-22 and CCl4 stay the driver's fixed values. `ghg_input=0` is the driver's fixed gases, unchanged. A K-only WRF namelist imports without `ghg_input`, as wrf.exe ran; a WRF tree mixing K with a legacy RRTMG, CAM or GSFC domain under `ghg_input=1` refuses at import, since woof's one tree-wide value would give its K domains gases wrf.exe's K never read. |
 | WRF Fu-Liou-Gu | 7/7 | implemented-unverified | Full CUDA `RAD_FLG` and `rad_all`, with all 198 pinned coefficient tables. Strict replay of twelve columns captured from a real WRF 4.6.1 run: 4,320 words, zero differences. A three-hour 73 x 60 x 32 forecast from stock WRF inputs completed through `woof go`, with hourly native and station comparisons. This is one case, not a general skill qualification. |
 
 \* "verification tier" is this page's own term, not registry
@@ -2184,6 +2281,20 @@ vocabulary. Legacy RRTMG is not a separate registry component option:
 it is the same registry option 4/4, selected by the
 `ra_rrtmg_variant = "rrtmg_legacy"` token and kept for matched-run
 verification against the WRF CPU reference.
+
+**Correction: `rrtmg_lw_model_top` (on in correct mode, finding FQ6).** WRF 4.7.1's RRTMG longwave
+wrapper (`module_ra_rrtmg_lw.F:12375-12380`) extends the column above the model
+top with a standard profile shifted by `tlev(kte) - varint(kte)`. The loop
+`do L = kte+1, nlayers+1` starts one interface too low: it overwrites
+`tlev(kte+1)`, the model-top interface temperature from `t8w`, and `tlay(kte)`,
+the top model layer's temperature from `t3d`, with the profile, and anchors at
+the interface below the top. With the option on, the loop starts at `kte+2`,
+the anchor is `tlev(kte+1) - varint(kte+1)`, and both model values are kept
+(`tests/test_rrtmg_lw_model_top.py`, Python mirror and kernel). It is per
+domain, read only by the legacy RRTMG longwave (`ra_lw_physics = 4` with
+`ra_rrtmg_variant = "rrtmg_legacy"`; RTE+RRTMGP does not carry it), and not
+yet scored against observations. Off, and in exact mode, the arithmetic is
+WRF's word for word.
 
 ### Fu-Liou-Gu (`ra_lw_physics=7`, `ra_sw_physics=7`)
 
@@ -2194,8 +2305,13 @@ Select the split pair in a stock WRF namelist or experiment configuration.
 
 The CUDA column follows WRF's stock controls: old gas quadrature, mixed ice
 optics, prescribed ozone, binary cloud occupancy and no offline aerosol
-input. Its native three cloud groups require 4 to 100 model layers. All
-column work stays on the GPU; the adapter retains its tables and workspace.
+input. Its native three cloud groups require at least 4 model layers, and
+it runs up to 256: stock WRF's `nvx = 100` scratch bound is the compile-time
+`FLG_NVX` tier, 100 (the unchanged stock bound, every column of at most 100
+layers) or 256. A 101 to 256 layer column is checked word for word against
+WRF's `module_ra_flg.F` with only `nvx` raised to 256 (the recorded patch is
+in [the provenance file](../../woof/data/wrf_radiation/flg/PROVENANCE.md)).
+All column work stays on the GPU; the adapter retains its tables and workspace.
 The default uses fast numerics. `GPUWM_WRF_EXACT=1` selects the strict
 arithmetic used by the replay. The source and all 198 coefficient tables
 come from public WRF, covered by its public-domain statement; see
@@ -2254,8 +2370,10 @@ entry points are in [the FLG oracle](../../tools/flg_wrf461_oracle/README.md).
 ### Original GSFC shortwave
 
 `ra_sw_physics = 2` selects the original GSFC algorithm, with its embedded
-WRF coefficient tables. It supports 2 to 128 mass layers and the existing
-non-chemistry radiation path. Column arithmetic, cloud fraction, packing and
+WRF coefficient tables. It supports 2 to 256 mass layers and the existing
+non-chemistry radiation path (the arena is compiled at a 128 tier, the
+unchanged source, or a 256 tier; see
+[the local-memory record](../kernel_local_memory_bounds.md)). Column arithmetic, cloud fraction, packing and
 unpacking run on the GPU. Fast numerics remain the default; strict replay
 uses `GPUWM_NUMERICS=strict`. The oracle and its source, compiler and table
 identities are under `tools/gsfcsw_wrf461_oracle/`.
@@ -2266,7 +2384,8 @@ sets. woof keeps that border, and the one between middle and low cloud, at least
 one layer down, here and in the new Goddard scheme (`ra_sw_physics = 5`).
 
 The CUDA kernel uses a private, warp-coalesced workspace, bounded to 4,096
-columns at a time. Its maximum workspace is 535,379,968 bytes. On sm_120
+columns at a time. Its maximum workspace is 535,379,968 bytes at 128 layers
+and 1,030,307,840 bytes at 129 to 256. On sm_120
 with NVRTC 13.4.92, the measured local frame is zero bytes in fast mode
 and 16 bytes in strict mode. Preflight charges both the conservative
 frame ceiling and the workspace, including partial-warp padding.
@@ -2421,6 +2540,19 @@ untouched by it.
 RRTM owns the GLW buffer: it computes the surface downward longwave from
 its own transfer and writes it, so nothing about the pair depends on
 what GLW held on entry.
+
+Under a microphysics scheme without cloud ice (WSM3, `mp_physics = 3`;
+Eta Ferrier, `95`) both halves re-phase their columns as WRF's do: below
+273.15 K cloud water becomes ice and rain becomes snow
+(`module_ra_sw.F:181-202`, `module_ra_rrtm.F:1941-1960`). RRTMLWRAD then
+overwrites the ice column with the driver's `QI3D`, the zero dummy
+moisture slot, so WRF's longwave sees no cold cloud. Exact mode keeps
+that; correct mode (finding FQ19, `rrtm_lw_cold_cloud_ice`) radiates the
+cold cloud as ice, as the shortwave does. On the WRFDA 4D-Var L0 lane
+(WSM3, cold cloud) woof radiated it as liquid until 2026-12-10: the
+second radiation call's GLW was 27 W m-2 rms from WRF's, and the 6-hour
+trajectory's J0 4.5e-3 from WRFDA's; with the re-phasing GLW is 0.3 W m-2
+rms from WRF r4 and J0 6e-5.
 
 What is implemented: `O3DATA`, `MM5ATM` with the Cavallo buffer layers
 above the model top, `SETCOEF`, the `CMBGB1`--`CMBGB16` reduction of the
@@ -2641,8 +2773,11 @@ earlier build is refused by name on resume and the run must restart from
 its prepared state; no other configuration's checkpoints are
 affected. The uncertified half is the same sentence
 YSU, MYNN and Shin-Hong carry: no matched WOOF-versus-WRF forecast
-trajectory has been run with `cu_physics = 3`, and no receipt comparing a real case against WRF or against observations
-exists -- which is why the label is
+trajectory has been run with `cu_physics = 3`, and no receipt comparing a real case against WRF
+exists. The only observation comparison is the five-case hex global Stage-IV scoring of
+the stock and booked arms under the opt-in below. It is a score of the
+two GF arms against each other and against New Tiedtke, not a check of the port against
+WRF -- which is why the label stays
 `implemented-unverified` and the scheme is always opt-in, never a
 default: a per-domain override on the named routes, or an explicit
 `cu_physics = 3` in a config you wrote.
@@ -2679,6 +2814,139 @@ the same run with Kain-Fritsch, that was the documented behaviour on 2026-08-17,
 forcing lanes were zero. It has not been re-measured since those lanes
 were connected; these numbers do not describe the expected behaviour
 of the current engine.
+
+**Correction: `kf_capped_downdraft_rain_floor` (on in correct mode, finding FQ11).**
+When the Kain-Fritsch family's downdraft would evaporate more than the
+updraft rains, WRF caps it (`DDINC = TRPPT/TDER`, `TDER = TDER*DDINC`) and
+forms the rain flux as `PPTFLX = TRPPT - TDER` with no floor
+(`module_cu_kfeta.F:1810-1821`, `module_cu_kfcup.F:2711-2721`,
+`module_cu_mskf.F:5840` of WRF 4.7.1; 4.8.1 is the same). The float64
+answer is 0, but in binary32 `TDER*DDINC` can round above `TRPPT`, and the
+flux is then a few ulp negative: `RAINCV` is negative for the whole `NCA`
+window and `RAINC` accumulates below zero. With the option on, `kf.cu`,
+`kfcup.cu` and `mskf.cu` floor the flux at zero
+(`KF_CAPPED_DOWNDRAFT_RAIN_FLOOR`); without it each unit is WRF's bare
+subtraction byte for byte (`tests/test_kf_capped_downdraft_rain_floor.py`
+strips the block and checks the digest). On the 149-level KF-CuP column
+that drove a hex forecast's `RAINC` negative, WRF's own Fortran (built as
+WRF builds it) and the port's strict arithmetic both give `RAINCV = 0`; the
+port's default arithmetic gives -2.3e-10 mm, and the option gives 0
+(`tests/test_kfcup_capped_downdraft_gpu.py`). On the seven WRF-graded
+capped KF-eta columns WRF gives 0 and the floor moves no word. It is per
+domain, read only under `cu_physics = 1, 10, 11`, and not scored against
+observations.
+
+**Correction: `gf_deep_rain_evaporation_booking` (on in correct mode, finding FQ1).** WRF
+4.6.1/4.7.1's `cup_output_ens_3d` (`module_cu_gf_deep.F`, lines 3330-3348)
+counts some deep water twice.
+- The downdraft evaporation first comes from detrained condensate. What
+  that cannot supply "needs to come from rain", and the routine
+  accumulates it as `PRE = -xmb*E`.
+- It then writes `PRE = -PRE + xmb*pwtot`. That adds this evaporation to
+  the surface rain instead of subtracting it, while the vapour tendency
+  already holds the same water.
+- On the 216 GFDRV oracle columns, the deep rain is 1.28 to 1.66 times
+  the vapour plus condensate the deep tendencies remove.
+- MPAS v8.4.2's own GF (`module_cu_gf.mpas.F`, the 2013 fork) has no such
+  step, and GSL's later GF rewrote the block.
+
+With the option on, the evaporation is subtracted (`gf.cu`,
+`GF_DEEP_EVAP_BOOKING`):
+- The deep budget closes to within 0.4 per cent on the same columns, and
+  deep rain is 0.775 times WRF's over the 60 deep columns.
+- Every tendency and every shallow output is bitwise WRF's
+  (`tests/test_gf_deep_evaporation_booking_gpu.py`).
+
+It is per domain, read only where `cu_physics = 3`, and reachable from the
+TOML (`[shared]` or `[[domain]]`) and from the hex WOOF arm with `--physics
+gf_deep_rain_evaporation_booking=true`. `false`, and exact mode, keep WRF's
+arithmetic, so the GF oracles run in exact mode.
+
+Against Stage-IV 24 h totals on five 72 h global 120 km cases, the option
+changes the scores as follows:
+- The CONUS-mean bias goes from +0.49 to −0.11 mm, with a paired 95 %
+  interval of [−0.89, −0.37] mm.
+- RMSE drops by 1.29 mm.
+- ETS at 1 mm drops by 0.02.
+- The 1 mm frequency bias goes from 0.96 to 0.88.
+
+So rain amounts improve and the rain area shrinks. The tables are in
+[declared-divergences.md](../../components/hex/docs/declared-divergences.md),
+section 2, under "Opt-in: `gf_deep_rain_evaporation_booking`".
+
+**Correction: `ysu_surface_heat_exner` (on in correct mode, finding FQ2).** WRF 4.7.1's YSU
+(`bl_ysu.F90`) adds the surface sensible heat flux to potential
+temperature as if it were a temperature flux (`sflux` :613, `hgamt`
+:687/:891, the heat solve's lowest row :1045) and converts the theta
+tendency back with pi (:1103). The surface heat therefore enters the
+column as `HFX*pi(1)`: 4.5% short at 850 hPa, 14% at 600 hPa. With the
+option on, YSU's unchanged kernel reads the theta flux `HFX/pi(1)`, so the
+surface heat enters as `HFX` (`tests/test_ysu_surface_heat_exner.py`, by
+the column heat budget). It is per domain, read only where `bl_pbl_physics
+= 1` and not with BEP/BEM (the receipt lists FQ2 as uncorrected there),
+off in exact mode, and not yet scored against observations.
+
+**Correction: `mynn_sfclay_psih_zolzt` (on in correct mode, finding FQ3).** WRF 4.7.1's MYNN
+surface layer (`module_sf_mynn.F:826-827, 839-840, 910-911, 921-922`)
+integrates the 2 m and 10 m heat stability function from `z0/L`, while the
+log term it is paired with (`gz2ozt = ln((2+z0)/zt)`) and the first-level
+`psih` start at `zt/L`. With the option on, `psih2`/`psih10` also start at
+`zt/L`, so the 2 m temperature and humidity come from one profile. Only
+T2, TH2, Q2 and the 2 m exchange coefficients move
+(`tests/test_mynn_sfclay_psih_zolzt.py`). Read only where `sf_sfclay_physics
+= 5` at the `wrf_461` variant, off in exact mode; not yet scored against
+observations.
+
+**Correction: `mynn_sfclay_q2_land_cap` (on in correct mode, finding FQ10).** WRF 4.7.1's MYNN
+surface layer ends its 2 m diagnostics with `Q2 = MIN(Q2, 1.05*QV1D)`
+(`module_sf_mynn.F:1149`), at every point, water included. The surface
+driver applies the same limit after the schemes (`module_surface_driver.F:4452-4456`)
+and only where `XLAND < 1.5`; its comment ties it to the land source terms
+("transition periods and weak winds and vegetation source"). Over water Q2
+is the Monin-Obukhov interpolation between the saturated skin and the lowest
+level, which the cap truncates: a warm sea under cooler, drier air cannot
+show a 2 m mixing ratio more than 5 per cent above the air. With the option
+on the kernel keeps the cap where `xland < 1.5` and leaves the water value,
+which stays between the lowest level and the surface mixing ratio. Only Q2
+(and what is derived from it) moves (`tests/test_mynn_sfclay_q2_land_cap.py`).
+Read only where `sf_sfclay_physics = 5` at the `wrf_461` variant, off in
+exact mode; not yet scored against observations. With `sf_surface_physics = 3`
+and `ruc_2m_diagnostic = "log_profile"` the fork diagnostic set applies its own
+final Q2 bound to water after the surface layer, so the key has no effect on
+water there.
+
+### Hex `convection_permitting` on warm-pool oceans: Grell-Freitas bias and the New Tiedtke opt-in
+
+**Known regional bias of the default hex suite.** On Hurricane Ian 2022 (GFS start, 5 days, hex x1.40962 at 120 km),
+the default `convection_permitting` suite's Grell-Freitas cumulus makes the winds and surface latent heat over
+warm-pool open ocean too high and the East Pacific stratocumulus too thick, against hourly ERA5 over off-track
+water cells (more than 500 km from the storm):
+
+| Off-track mean | ERA5 | GF 120 km | GF 60 km | Tiedtke 120 km | Tiedtke 60 km |
+|---|---|---|---|---|---|
+| Gulf of Mexico 10 m wind (m/s) | 6.13 | 7.76 | 7.70 | 6.43 | 6.39 |
+| Gulf of Mexico latent heat (W/m2) | 219 | 280 | 271 | 244 | 250 |
+| East Pacific 10 m wind (m/s) | 4.49 | 6.42 | 6.17 | 4.09 | 3.88 |
+| East Pacific liquid water path (g/m2) | 82 | 170 | 114 | 65 | 52 |
+| East Pacific shortwave down (W/m2) | 200 | 148 | 183 | 204 | 222 |
+| Minimum MSLP (hPa; observed about 937) | | 994.8 | 985.3 | 999.3 | 989.2 |
+
+Changing the PBL and surface layer (YSU + revised MM5) or the resolution alone does not remove the Gulf wind bias;
+changing only the cumulus scheme does.
+
+**Opt-in, not a default.** `--physics config_convection_scheme=cu_ntiedtke` under `convection_permitting`
+(New Tiedtke; the same key the `mesoscale_reference` suite uses) removes most of the Gulf wind and latent-heat bias
+and the East Pacific wind bias at 120 and at 60 km, and the East Pacific cloud bias at 120 km (at 60 km the cloud
+error reverses sign: liquid water 52 against 82 g/m2, shortwave down 222 against 200 W/m2). Use it for warm-pool background-state work (surface
+fluxes, SST drift, cloud and radiation over warm oceans) on meshes of 60 to 120 km. Costs, measured on the same
+case:
+- The storm is weaker: about 4.5 hPa at 120 km, about 4 hPa at 60 km (989 against 985 hPa).
+- Trade-cumulus liquid water is too low (7 to 15 g/m2 against ERA5's 36 to 43), Caribbean shortwave down is about
+  25 W/m2 high, and sensible heat is about 3 W/m2 high over the Caribbean and Atlantic.
+- East Pacific liquid water is under-estimated at 60 km (52 against 82 g/m2).
+- Coupled to MPAS-Ocean, the cold-wake gate on Ian is not met (about 0.6 se at 120 km; -0.095 K, 3.0 se, at 60 km).
+
+It is one case and one start, with no 60 km coupled Grell-Freitas baseline, so the default stays Grell-Freitas.
 
 ## Passive tracers (`tracer_opt`)
 
@@ -2863,7 +3131,7 @@ refused, not warned about -- and the refusal states its own reason:
 | `khdif = 0.0`, `kvdif = 0.0` | constant-K diffusion may not silently stack on the SASE mixing |
 | `sf_sfclay_physics != 0` | its lower boundary condition is the surface layer's friction velocity, heat and moisture fluxes and gust-corrected wind speed; with the slot off those four fields do not exist |
 | `moist = true` | it mixes water vapour, cloud water and cloud ice alongside potential temperature, and forms its stability from the saturated Brunt-Vaisala frequency |
-| `nz <= 128` | the implicit vertical solve carries its tridiagonal columns in per-thread local memory at that fixed depth |
+| `nz <= 256` | the implicit vertical solve carries its tridiagonal columns in per-thread local memory, compiled per run at the smallest of 32, 64, 128 or 256 levels that holds `nz` (so a shallow run reserves only the frame its depth needs); 256 is the dycore's own column ceiling |
 
 The shared `bldt` setting also applies to SASE: zero calls every model
 step, while a positive value selects the surface/PBL interval in minutes.
@@ -3066,8 +3334,8 @@ with Grell-Freitas, SASE on the revised MM5 surface layer, and the three
 large-eddy closures (1.5-order TKE, 3D Smagorinsky, constant K). None of
 them reads anything source-specific, so none of them is a source's
 choice to make, and every source that names any suite at all names all
-six. On the prepared single-domain route that is seventy-five of its
-seventy-six sources; the other one is the caller-supplied composition row,
+six. On the prepared single-domain route that is eighty of its
+eighty-one sources; the other one is the caller-supplied composition row,
 which names no suite because the caller states the physics. A source
 with no measured suite of its own is not emptied: it reports the suites
 that route names for every source it HAS measured, with the limitation
@@ -3130,7 +3398,7 @@ user-facing walkthrough -- the symptom, how to tell which version is
 actually executing, and how to correct the config -- is
 [NOCTURNAL-DEWPOINTS.md](NOCTURNAL-DEWPOINTS.md).
 
-The table below classifies all **46 shipped single-domain profiles**
+The table below classifies all **48 shipped single-domain profiles**
 (`woof.physics_compat.SINGLE_DOMAIN_PHYSICS_PROFILES`, which is the
 `--physics-profile` choice list). The registry carries one further
 template that no fixed-template route declares and so has no row here
@@ -3157,6 +3425,8 @@ load, by the same guard.
 | `thompson-mp8-mynn-mynn-ruc-monthly-rrtmg-legacy-v1` | legacy RRTMG / legacy RRTMG | **yes** (Thompson, MYNN and RUC with prescribed monthly surface seeds) |
 | `thompson-mp8-mynn-mynn-ruc-monthly-solar-rrtmg-legacy-v1` | legacy RRTMG / legacy RRTMG | **yes** (the monthly suite with solar-angle land albedo) |
 | `thompson-mp28-mynn-gsd41-mynn-ruc-rrtmg-legacy-v1` | legacy RRTMG / legacy RRTMG | **yes** (aerosol-aware Thompson with the GSD MYNN v4.1 form over RUC) |
+| `thompson-mp8-mynn-mynn-noahmp-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** (the root of the LES-nest tree suite `thompson-mp8-mynn-mynn-noahmp-rte-rrtmgp-les-nest-v1`) |
+| `thompson-mp8-pbl-off-mynn-noahmp-tke-1-5-order-rte-rrtmgp-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** (the nest half of that tree suite: PBL off, 1.5-order TKE) |
 | `wsm6-mynn-mynn-noahmp-rte-rrtmgp-expert-only-v1` | RTE+RRTMGP / RTE+RRTMGP | **yes** |
 | `20crv3-wsm6-ysu-mm5-noah-kf-rte-rrtmgp-implemented-unverified-v1` | RTE+RRTMGP / RTE+RRTMGP (declared as the aggregate `ra_physics = 4`) | **yes** |
 | `wsm6-ysu-mm5-noah-nsas-rrtmg-legacy-v1` | legacy RRTMG / legacy RRTMG | **yes** (WSM6 and YSU with New SAS cumulus and its NSCV shallow convection) |
@@ -3536,7 +3806,8 @@ emission; see [analyzed aerosol inputs](ANALYZED-AEROSOL-INPUT.md).
 MYJ, MYNN, UW and Shin-Hong, and is WRF's no-op with no PBL scheme.
 The other surrounding options (`qna_update`, `dust_emis`, `wif_fire_emit`,
 `wif_fire_inj`) retain their declared refusals. Fog settling 1/2 uses the
-shared surface/PBL paths. WRF 4.7.1 forces `grav_settling` to 0 for MP28/29
+shared surface/PBL paths; the PBL settling flux is WRF 4.8.1's upwind form
+by default (`fogdes_version`, `"wrf_471"` for the older two-layer mean). WRF 4.7.1 forces `grav_settling` to 0 for MP28/29
 (`share/module_check_a_mundo.F:2474-2487`); a positive request there is
 refused with that native reason. In the older source cited by the aerosol port,
 `scalar_pblmix` is forced to 1 **only** when `use_aero_icbc` or
@@ -3628,7 +3899,21 @@ each checked against WRF's own output words:
 
 ## GFDL Eta radiation (WRF options 99/99)
 
-The CUDA implementation retains WRF v4.6.1 ETARA, FST88 longwave, shortwave, cloud accumulators and CO2/O3 table initialization. Either spectrum can be selected independently. `co2tf=1` builds transmission for the run's vertical grid; `co2tf=0` requires a grid-matched CONRAD table. The packaged CONRAD table has 42 layers. The native ozone tables cover at most 81 layers.
+The CUDA implementation retains WRF v4.6.1 ETARA, FST88 longwave, shortwave, cloud accumulators and CO2/O3 table initialization. Either spectrum can be selected independently. `co2tf=1` builds transmission for the run's vertical grid; `co2tf=0` requires a grid-matched CONRAD table. The packaged CONRAD table has 42 layers.
+
+Vertical levels: 1 to 256 layers. Stock WRF has no 81-layer limit for this scheme. `module_ra_gfdleta.F` sizes every model-level array from `kte`/`kme`: CO2O3 `ALLOCATE`s its `LP1` tables, and CONRAD and RADTN use automatic arrays. Its `NL=81` is the GFDL ozone climatology's fixed pressure grid (`XDUO3N(37,NL)`, `PRGFDL(NL)`), which OZON2D interpolates to any number of model layers. The byte-unmodified module runs a 256-layer column under `-fcheck=all`.
+
+WOOF's transcription gives every per-column array fixed storage, so it has two tiers:
+
+- A column of at most 81 layers runs the unchanged shipped units word for word.
+- A column of 82 to 256 layers runs `gfdleta_column_l256` and `gfdleta_co2_init_l256`. These are the same lowering regenerated with `GFDLETA_MAXL=256` (`tools/gfdleta_wrf461_oracle/build_tier.py`). The ozone climatology stays on its 81 levels.
+
+The two tiers agree word for word:
+
+- Forcing the deep tier onto the 12- to 60-layer WRF fixtures reproduces every initialization word and every output word.
+- A 256-layer column matches stock WRF 4.6.1 at 256 layers word for word in strict numerics (`tests/test_gfdleta_256_levels.py`).
+
+The deep tier's per-column workspace is 1.30 MB, against 234 KB at the shipped tier. Preflight prices `column_chunk` slots of it, and `column_chunk` is the lever at both tiers. Pooled slots are reused in order, so the slot count does not change any word.
 
 Source pin: WRF `d66e442fccc04111067e29274c9f9eaccc3cef28`, `phys/module_ra_gfdleta.F`, `phys/module_mp_etanew.F`, and the distributed transmission tables. WRF distributes these under its public-domain notice. Source URLs, sizes and hashes are recorded in `woof/data/gfdleta/PROVENANCE.json`; the notice is retained beside the assets and CUDA source. No competitor source was used.
 
@@ -3817,6 +4102,75 @@ The public source, strict replay tools, exact commands, figures, remaining gaps
 and qualification limits are in `tools/diag_wrf471_oracle/README.md` and the
 lane report. No substitute diagnostic is selected under an unfinished option.
 
+Precipitation type carries a quirk correction (finding FQ18,
+`afwa_ptype_cloud_top_intent`, on in correct mode, off in exact mode). WRF
+4.7.1 `precip_type_diagnostics` writes
+`IF (rh .gt. 80 .and. saturation .eqv. .false.)`. Fortran's `.eqv.` binds
+weaker than `.and.`, so this reads `(rh > 80 .and. saturation) .eqv. .false.`
+and re-takes the cloud top at every level that is not both moist and already
+saturated, dry levels included. The CUDA kernel (`afwa_ptype` in
+`woof/core/kernels/afwa_diagnostics.cu`, shared by both routes) takes a
+`cloud_top_intent` argument: 0 is WRF's literal reading (exact mode, and the
+hex route), 1 is the evident intent, `rh > 80 && !saturation`, which the WRF
+route passes in correct mode. Columns with a dry gap between two moist layers
+can get another precipitation type; `tests/test_afwa_ptype_wrf471_literal.py`
+pins both readings against a transcription of the Fortran.
+
+On the hex MPAS v8.4.2 suite route, `&diagnostics config_afwa_*_opt` runs the
+same kernels per mesh column (`woof/hex/mpasdiag/afwa_diag_v842.py`), severe
+included. Severe follows WRF's `F_QNG` guard: without a graupel-number carrier
+only the 10 m gust and 0–2000 ft shear maxima move, which is WRF's own result
+for Thompson, Thompson aerosol-aware and WSM6. With a carrier, hail and tornado
+read MPAS's per-step 2–5 km updraft helicity (the value whose interval maximum
+is `updraft_helicity_max`) in place of WRF's finite-difference `cal_helicity`,
+and the tornado duration spreads over `cellsOnCell` instead of WRF's 3×3 box.
+`config_afwa_severe_ignore_qng_gate = .true.` (off by default) departs from WRF:
+it drops the `QNG` term of the guard, so hail, tornado, the w maxima, column ice
+and graupel flux also run for `mp_wsm6`, `mp_thompson` and
+`mp_thompson_aerosols`. The routine never reads `QNG`, so the fields are those
+WRF writes for a scheme that carries it; WRF itself leaves them at zero for
+these schemes.
+`config_afwa_icing_opt` alone is refused by name. WRF computes icing only for
+WDM6 and Morrison with aerosols, the named schemes that carry `QNC`, and has no
+path that derives `QNC`; Thompson aerosol-aware carries `QNC` but WRF's
+selector does not name it. `config_afwa_icing_thompson_aerosols = .true.` (off
+by default) departs from WRF: with `config_afwa_icing_opt` it runs WRF's
+droplet-number icing branch (`icing_opt` 6, Morrison with prognostic droplets,
+identical to WDM6's 7) on `mp_thompson_aerosols`, feeding the scheme's own
+`nc`, and writes WRF's seven icing fields (`FZLEV`, `ICING_LG`, `ICING_SM`,
+`QICING_LG_MAX`, `QICING_SM_MAX`, `ICINGTOP`, `ICINGBOT`). The droplet fit is
+WRF's, not Thompson's gamma distribution. The receipt records the opt-in as
+non-WRF, and any other microphysics is refused by name. Radar, VIL and visibility run with `mp_wsm6`, `mp_thompson` and
+`mp_thompson_aerosols` and are refused for other microphysics.
+
+On the same route, `&diagnostics config_lightning_option` 1, 2, 3 or 11 (with WRF's
+`lightning_dt`, `lightning_start_seconds`, `flashrate_factor`, `iccg_method`
+0–3, `iccg_prescribed_num/den`, `cellcount_method` and, for 11, `cldtop_adjustment`
+as `config_*` names)
+runs the WRF route's lightning launcher per mesh column
+(`woof/hex/mpasdiag/lightning_diag_v842.py`) and writes `ic_flashcount`,
+`cg_flashcount`, `ic_flashrate`, `cg_flashrate` and, for option 3, `lpi` to
+the diagnostics stream. PR92 (1, 2) reads the 10 cm reflectivity that the
+scheme's own radar operator gives on each lightning step's end state (Thompson's
+`calc_refl10cm`, or WSM6's `refl10cm_wsm6` with the run's native constants, which
+equals the WRF route's WSM6 reflectivity word for word), and the mesh is one WRF
+patch for the convective-cell statistics. Option 11 reads WRF's `ktop_deep` from
+the MPAS Grell-Freitas deep-cloud top (`cutop`: its level where the deep cloud
+precipitated, else no top, as WRF's `cup_gf` leaves `ktop` 0), and scales each
+cell's flash rate by its own area (WRF's one `dx*dy` on a mesh). Option 11
+without `cu_grell_freitas`, PR92 without a radar operator (`mp_kessler`), LPI without graupel, `iccg_method = 4` and multi-rank
+meshes are refused by name.
+
+`&diagnostics config_hailcast_opt` (with `config_haildt`, WRF's default 0 =
+every step, and `config_hailcast_version`, `wrf_481` by default, `wrf_461` and `wrf_39_noaa` selectable) runs the WRF
+route's HAILCAST kernels per mesh column
+(`woof/hex/mpasdiag/hailcast_diag_v842.py`) and writes the `hailcast_*`
+fields (mm) to the diagnostics stream. The 10 m/s updraft duration that gates
+HAILCAST (more than 900 s) spreads over the cell and its `cellsOnCell`
+neighbours in place of WRF's 3×3 box. The WRF route's duration kernel on the
+one-row column layout of the WOOF hex route zeroes every duration, so
+`hailcast_opt` never produced a stone there.
+
 ### Native WRF precipitation windows
 
 Stock `prec_acc_dt` follows pinned WRF 4.7.1 `module_diag_misc.F:415-448` on
@@ -3983,6 +4337,36 @@ module replay. The CUDA clock reads the solve-entry model time and step
 duration, including adaptive steps; no device readback is added. Packed
 ensembles use the existing member-local route so every member retains its
 own reports, QC, weights and captured operator.
+
+On hex meshes, `woof hex forecast --obs-nudging <config>` (or
+`--forecast-arg=--obs-nudging=<config>` on `woof hex regional`, or
+`obs_nudge_opt = 1` under `woof go` with `engine = "hex"`) runs the same
+observation nudging. The config is a TOML `[fdda]` table or a WRF `&fdda`
+namelist; `--obs-nudging-input` names the `OBS_DOMAIN` file, which by default
+sits beside the config. The kernels are WRF 4.7.1's ERROB/NUDOB arithmetic
+with one mesh cell standing for one WRF column. The mesh-specific changes are
+these:
+- reports are read without a map projection and located on the mesh's
+  Delaunay triangles;
+- barycentric interpolation replaces WRF's bilinear interpolation;
+- the horizontal radius of influence is a great-circle distance in
+  kilometres, found through a cell KD-tree;
+- the boundary-layer top comes from the nearest cell;
+- MPAS's base and perturbation pressure stand in for WRF's `pb`/`pp`;
+- no tendency is applied in the specified boundary zone.
+
+Vertical weighting, time windows, `obs_ionf` cadence, `obs_idynin` ramps
+and surface-ratio factors are WRF's. Checkpoints carry every observation
+carrier, so a restart continues the straight run bit for bit; WRF instead
+refreshes those carriers when it restarts. The MPAS v8.4.2 suite route runs
+the same forcing at the same seat on one card, reading WRF's PBL and
+surface-layer inputs from the suite's `diag_physics` (`hpbl`, `kpbl`,
+`regime`, `u10`, `v10`, `th2m`); its checkpoints do not carry the report
+book yet, so a suite run with `--obs-nudging` starts cold (no checkpoint
+resume, no native restart) and writes no checkpoint. A suite without a PBL
+scheme and a surface layer is refused, and WRF's STEPBL follows the suite's
+PBL cadence (`config_pbl_interval` under correct mode). Adaptive time steps, LTS, partitioned runs and
+`obs_scl_neg_qv_innov` are each refused by name. `woof/hex/obs_nudging.py` documents each adaptation.
 
 ### WRF selector 31 forcing
 

@@ -256,7 +256,6 @@ _OPEN_FINDINGS: dict[str, str] = {
     "woof/static/buildings.py": "writes and reads the building-morphology NetCDF4 with netCDF4",
     "woof/track/splice.py": "reads and rewrites history frames with netCDF4 (d97400bcc)",
     "woof/ukv_source.py": "reads and writes UKV fields with netCDF4 (8929f6032)",
-    "woof/hex/": "the folded-in hex model's MPAS mesh and history I/O is netCDF4 throughout",
 }
 
 #: The hex model folded into the package (woof/hex, from components/hex at
@@ -458,7 +457,9 @@ def test_every_netcdf4_reader_takes_the_process_wide_lock():
     assert not unlocked, (
         "netCDF4 file(s) opened outside woof.io.netcdf_serialization."
         f"netcdf4_session: {unlocked}")
-    stale = sorted(name for name in _UNLOCKED_OPENS if not opens.get(name))
+    from _woof_snapshot import left_out
+    stale = sorted(name for name in _UNLOCKED_OPENS
+                   if not opens.get(name) and not left_out(name))
     assert not stale, f"_UNLOCKED_OPENS names modules with no such open: {stale}"
 
 

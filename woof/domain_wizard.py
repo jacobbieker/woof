@@ -2101,8 +2101,7 @@ def hrrr_route_commands(out: "Path", exp: ExperimentConfig, *,
     corridor = (() if selection is None else
                 (("--statics-corridor" if selection == "all"
                   else f"--statics-corridor {selection}"),)
-                + ((f"--experiment-config {_printed_path(out)}",)
-                   if config_declares_follow_source(exp) else ()))
+                + (f"--experiment-config {_printed_path(out)}",))
     manifest = f"{source_root}/SHA256SUMS"
     manifest_digest = "<printed by woof fetch>"
     prepare_arguments = (

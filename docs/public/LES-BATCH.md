@@ -157,10 +157,12 @@ card itself, not the per-process overhead, sets the limit at this shape.
 Identity, same card: 4 members (full physics; and `km_opt = 3` with specified
 sides) and all 32 members (full physics) are byte-identical to the same members
 run alone in default numerics; 4 and 32 members with Thompson physics are
-byte-identical in strict numerics. Strict numerics with RRTMGP is refused by the
-engine itself for this low-topped column (its strict long-wave route holds at
-most 128 layers including the buffer above the model top; a 40-level case of
-this kind already needs 194).
+byte-identical in strict numerics. Strict numerics with RRTMGP was not measured:
+upstream's engine refuses it for this low-topped column (its strict long-wave
+route holds at most 128 layers including the buffer above the model top; a
+40-level case of this kind already needs 194). This fork's stand-alone Planck
+kernel keeps no such ceiling, so the run is admitted to RTE+RRTMGP's model-level
+bound (`MAX_RRTMGP_MODEL_LEVELS`) and is unmeasured here.
 
 ## What it refuses
 

@@ -27,9 +27,12 @@ def test_page_plan_loads_and_alone_ids_are_plan_members(tmp_path):
         assert member_id in ids, f"--alone {member_id} is not a member of the page's plan {sorted(ids)}"
 
 
-def test_the_pages_strict_radiation_refusal_stands_while_the_engine_has_it():
-    """Strict numerics launch the stand-alone Planck kernel, which holds 128 layers. When that ceiling goes, this
-    fails and the page's sentence goes with it."""
+def test_the_pages_strict_radiation_sentence_matches_the_engine():
+    """Upstream's strict long-wave route holds 128 layers; this fork's stand-alone Planck kernel has no such
+    ceiling (tests/test_rrtmgp_layer_ceiling.py), so the page names the fork's bound instead of a refusal."""
     from woof.core import rrtmgp
+    from woof.physics_vertical_contract import MAX_RRTMGP_MODEL_LEVELS
     text = " ".join(PAGE.read_text(encoding="utf-8").split())
-    assert f"at most {rrtmgp.STANDALONE_PLANCK_MAX_LAYERS} layers including the buffer above the model top" in text
+    assert not hasattr(rrtmgp, "STANDALONE_PLANCK_MAX_LAYERS")
+    assert MAX_RRTMGP_MODEL_LEVELS >= 128
+    assert "keeps no such ceiling" in text and "`MAX_RRTMGP_MODEL_LEVELS`" in text

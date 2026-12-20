@@ -1266,8 +1266,8 @@ def _generation_words(args) -> list[str]:
     words: list[str] = []
     for licence in getattr(args, "accept_licence", None) or ():
         words.append(f"--accept-licence={licence}")
-    for folder in getattr(args, "earth2_input", None) or ():
-        words.append(f"--earth2-input={Path(folder).expanduser().absolute()}")
+    if getattr(args, "earth2_input", None):
+        words.append(f"--earth2-input={Path(args.earth2_input).expanduser().absolute()}")
     if getattr(args, "earth2_ic_source", None):
         words.append(f"--earth2-ic-source={args.earth2_ic_source}")
     return words
@@ -1296,7 +1296,7 @@ def _decode_table_source(argv: list[str]) -> int:
     parser.add_argument("plan")
     parser.add_argument("workers", type=int)
     parser.add_argument("--accept-licence", action="append", default=[])
-    parser.add_argument("--earth2-input", action="append", default=[])
+    parser.add_argument("--earth2-input", default=None)
     parser.add_argument("--earth2-ic-source", default=None)
     words = parser.parse_args(argv)
     value = json.loads(Path(words.plan).read_text(encoding="utf-8"))
@@ -2062,9 +2062,8 @@ def _stage_intermediate_from_table(args, value, status) -> dict[str, Any]:
             argv += ["--accept-licence", str(licence)]
         if shared is not None:
             argv += ["--earth2-input", str(shared)]
-        elif row.get("generation"):
-            for folder in getattr(args, "earth2_input", None) or ():
-                argv += ["--earth2-input", str(Path(folder).expanduser().absolute())]
+        elif row.get("generation") and getattr(args, "earth2_input", None):
+            argv += ["--earth2-input", str(Path(args.earth2_input).expanduser().absolute())]
         if row.get("generation") and getattr(args, "earth2_ic_source", None):
             argv += ["--earth2-ic-source", str(args.earth2_ic_source)]
         # Only the initial hour needs a cold land donor. Boundary hours are meteorology,
@@ -3440,10 +3439,6 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
     parser.add_argument("--accept-licence", action="append", default=[], metavar="LICENCE",
                         help="research-only model opt-in naming each exact code/weight licence (a generated Earth-2 "
                              "row whose weights are not enabled by default); repeatable, handed to every member")
-    parser.add_argument("--earth2-input", type=Path, action="append", default=[], metavar="DIR",
-                        help="a generated (Earth-2) source: completed generation folders (earth2-run.json, e.g. a "
-                             "batch made on a CUDA host) its start and boundary leads are taken from, verified, "
-                             "instead of running inference; repeatable")
     parser.add_argument("--earth2-ic-source", default=None, metavar="NAME",
                         help="a generated (Earth-2) source: the analysis the model starts from (era5, gfs, hrrr, ifs). "
                              "A single region keeps the row's declared one; ML members of a regional ensemble start "

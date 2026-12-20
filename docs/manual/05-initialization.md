@@ -8,8 +8,8 @@ per-model adapter file fails the test (section 1.6).
 
 ## 5.1 The source registry: ids, coverage, horizons
 
-The registry (`woof/source_adapters.py`) holds 102 rows. 75 are runnable; 73 of them launch through `woof go` (72 on the prepared route, `era5` on the
-experiment chain; section 5.8), and 83 ids have a `woof fetch --source` door. The other
+The registry (`woof/source_adapters.py`) holds 107 rows. 80 are runnable; 78 of them launch through `woof go` (77 on the prepared route, `era5` on the
+experiment chain; section 5.8), and 88 ids have a `woof fetch --source` door. The other
 29 rows are registered and refused at the door with their own reason. Every
 count here is a live read of the registry through the functions the doors use
 (`woof.source_drivability.intent_drivability`, `woof.fetch_routes.all_fetchable_sources`),
@@ -23,6 +23,9 @@ held to the text by [tests/test_manual_registry_counts.py].
 | `gem-hrdps` | `hrdps`, `gem-hrdps-continental`, `hrdps-continental` | 1 h | f048 | `prepared:staged` | yes | GEM HRDPS (Canadian high-resolution, 2.5 km) |
 | `gem-rdps` | `rdps`, `gem-regional` | 1 h | f084 | `prepared:staged` | yes | GEM RDPS (Canadian regional, 10 km) |
 | `icon-global` | `icon`, `icon-13km`, `dwd-icon`, `dwd-icon-global` | 3 h | f180 | `prepared:staged` | yes | ICON global 13 km (DWD) |
+| `icon-global-ml` | `icon-ml`, `icon-global-model-level`, `dwd-icon-global-ml` | 3 h | f180 | `prepared:staged` | yes | ICON global 13 km, 120 model levels (DWD) |
+| `met-office-global` | `metoffice-global`, `ukmo-global`, `um-global` | 3 h | f144 | `prepared:staged` | yes | Met Office global 10 km (UM, AWS open data) |
+| `ukv` | `ukv-2km`, `met-office-ukv`, `metoffice-ukv`, `uk-deterministic-2km`, `ukv-sc` | 1 h | analysis only | `prepared:staged` | yes | UKV 2 km (Met Office UK deterministic) |
 | `icon-eu` | `dwd-icon-eu`, `icon-eu-regular` | 1 h | f120 | `prepared:staged` | yes | ICON-EU (DWD regional) |
 | `icon-d2` | `icon-2km`, `dwd-icon-d2` | 1 h | f048 | `prepared:staged` | yes | ICON-D2 2.2 km (DWD, Germany) |
 | `hrrr-ak` | `hrrrak`, `hrrr-alaska` | 1 h | f048 | `prepared:staged` | yes | HRRR Alaska (3 km polar stereographic) |
@@ -89,6 +92,8 @@ held to the text by [tests/test_manual_registry_counts.py].
 | `earth2-graphcast-operational` | `earth2-graphcast` | 6 h | f8784 | `prepared:staged` | yes | GraphCastOperational |
 | `earth2-graphcast-small` |  | 6 h | f8784 | `prepared:staged` | yes | GraphCastSmall |
 | `earth2-stormcast-conus` |  | 1 h | f8784 | `prepared:staged` | yes | StormCastCONUS |
+| `earth2-healda-v2` | `earth2-healda`, `earth2-healdav2` | 6 h | f8784 | `prepared:staged` | yes | HealDAv2 |
+| `earth2-aida` | `earth2-weathermesh-5c-aida`, `earth2-windborne-aida` | 3 h | f8784 | `prepared:staged` | yes | AIDA |
 | `earth2-atlas-crps` |  | 6 h | f8784 | `prepared:staged` | yes | Atlas CRPS |
 
 **Certification is not uniform, and the registry says so per row**: `hrrr`, `gfs`, `era5` are
@@ -101,12 +106,12 @@ directions [tests/test_documented_source_spellings.py].
 
 ## 5.2 Fetch: which sources download, which refuse by name
 
-`woof fetch --source` accepts 83 ids (`woof.fetch_routes.all_fetchable_sources`, read live; the table in 5.1 marks which). `era5` downloads keyless from the ARCO
+`woof fetch --source` accepts 88 ids (`woof.fetch_routes.all_fetchable_sources`, read live; the table in 5.1 marks which). `era5` downloads keyless from the ARCO
 store with `--era5-provider arco`. With the CDS provider, it emits the exact
 two-part `cdsapi` request (pressure-level z/t/u/v/r at all 37 levels plus 16
 single-level fields), or retrieves it with `--retrieve` and configured
 credentials. Validate the CDS retrieval with `--validate`
-[docs/public/SOURCES.md; docs/public/DATA.md]. 38 sources ride a packaged route
+[docs/public/SOURCES.md; docs/public/DATA.md]. 40 sources ride a packaged route
 table (`woof/authorities/rw-wps-fetch-routes.v1.json`, one engine;
 `woof.fetch_routes.table_route_sources`, read live); `gfs`, `gdas`,
 `hrrr`, and `era5` keep hand-written transports predating the table.
@@ -159,6 +164,12 @@ Cross-source donors are fetched for you: AIGFS and AIGEFS publish no soil, land
 mask, orography, skin temperature, surface pressure, or 2 m humidity, so the
 packaged profiles bind those canonicals to the same-cycle GDAS analysis and the
 fetch pulls the donor into `<out>/donor-gdas/` [docs/public/DATA.md].
+`met-office-global` borrows the same way for the state it does not publish (soil
+temperature and moisture, land mask, sea ice). Its 0.140625 x 0.09375 degree grid
+shares no cells with GDAS's 0.25 degrees, so its binding uses the
+`nearest_coordinate_index` grid alignment: the nearest GDAS row and column, no
+interpolation, and a borrowed coastline that follows GDAS
+[docs/public/MET-OFFICE-GLOBAL.md].
 
 Host choice can be a correctness question, carried as table data: AIGFS is
 NOMADS-only on purpose, because the public S3 bucket publishes objects under
@@ -427,11 +438,11 @@ in section 6.6.
 The single-command chain (`woof go`, fetch through render) launches a source
 through the chain its registry row declares, not through a list of model names
 [woof/runplan.py `prepared_chain_for_source`; woof/source_drivability.py
-`intent_drivability`]. Read from the registry, of its 102 source rows:
+`intent_drivability`]. Read from the registry, of its 107 source rows:
 
-- **72 sources launch on the prepared route**: `gfs` on its own preparation
-  chain (`prepared:go`), `hrrr` on its own (`prepared:hrrr`), and 70 on the mapped preparation chain (`prepared:staged`) from their packaged profiles.
-  2 of the 72 (`20crv3`, `era5-l137`) take local bytes only: `data_dir` in the
+- **77 sources launch on the prepared route**: `gfs` on its own preparation
+  chain (`prepared:go`), `hrrr` on its own (`prepared:hrrr`), and 75 on the mapped preparation chain (`prepared:staged`) from their packaged profiles.
+  2 of the 77 (`20crv3`, `era5-l137`) take local bytes only: `data_dir` in the
   plan, `woof go --data-dir DIR`, or `[fetch].source_root`.
 - **1 source (`era5`) launches on the experiment chain** (`[case_data]`
   inputs).

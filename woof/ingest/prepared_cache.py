@@ -541,63 +541,6 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     # any other cumulus scheme), so a tree prepared before they existed
     # could not have selected anything but their defaults.
     "run.nsas_dx_factor", "run.sas_pgcon",
-    # The GF deep evaporation booking (FQ1, cu_physics = 3 only, on in
-    # correct mode): step-time; preparation never reads it.
-    "run.gf_deep_rain_evaporation_booking",
-    # The YSU surface heat flux on theta (FQ2, bl_pbl_physics = 1 only, on
-    # in correct mode): step-time; preparation never reads it.
-    "run.ysu_surface_heat_exner",
-    # The MYNN surface-layer 2 m / 10 m heat profile from zt/L (FQ3,
-    # sf_sfclay_physics = 5 only, on in correct mode): step-time;
-    # preparation never reads it.
-    "run.mynn_sfclay_psih_zolzt",
-    # The Noah soil-moisture floor booking (FQ4, sf_surface_physics = 2
-    # only, on in correct mode): step-time; preparation never reads it.
-    "run.noah_smc_floor_booking",
-    # The Thompson rain-snow collection closure (FQ5, mp_physics = 8, 28,
-    # 38 only, on in correct mode): step-time; preparation never reads it.
-    "run.thompson_rain_snow_closure",
-    # The RRTMG longwave model-top correction (FQ6, the legacy RRTMG longwave
-    # only, on in correct mode): step-time; preparation never reads it.
-    "run.rrtmg_lw_model_top",
-    # The Thompson cloud slope from the updated mass (FQ7, mp_physics = 28,
-    # 38 only, on in correct mode): step-time; preparation never reads it.
-    "run.thompson_lamc_updated_rc",
-    # The Noah land-ice rain runoff (FQ8, sf_surface_physics = 2 only, on in
-    # correct mode): step-time; preparation never reads it.
-    "run.noah_land_ice_rain_runoff",
-    # The Noah snow series conductivity (FQ9, sf_surface_physics = 2 only, on
-    # in correct mode): step-time; preparation never reads it.
-    "run.noah_snow_series_conductivity",
-    # The Kain-Fritsch capped-downdraft rain floor (FQ11, cu_physics = 1,
-    # 10, 11 only, on in correct mode): step-time; preparation never reads it.
-    "run.kf_capped_downdraft_rain_floor",
-    # The diffusion-metrics periodic seam correction (FQ12, diff_opt = 1 or
-    # 2, on in correct mode): step-time; preparation never reads it.
-    "run.diff_metrics_seam_slope",
-    # The MYNN surface-layer Q2 land cap (FQ10, sf_sfclay_physics = 5 at
-    # wrf_461 only, on in correct mode): step-time; preparation never reads it.
-    "run.mynn_sfclay_q2_land_cap",
-    # The PD transport's west-face Courant order (FQ13, moist_adv_opt = 1 on
-    # a bounded x axis, on in correct mode): step-time; preparation never
-    # reads it.
-    "run.pd_adv_west_courant",
-    # WRF-Solar EPS's Deng w factor (FQ16, pert_deng only, on in correct
-    # mode): step-time; preparation never reads it.
-    "run.eps_deng_w_factor",
-    # rhs_ph's forced x pickup (FQ17, h_sca_adv_order = 5 / 6 on a
-    # specified or nested domain, on in correct mode): step-time;
-    # preparation never reads it.
-    "run.rhs_ph_specified_x_fourth",
-    # AFWA's precipitation-type cloud top (FQ18, afwa_ptype_opt = 1 only, on
-    # in correct mode): step-time diagnostic; preparation never reads it.
-    "run.afwa_ptype_cloud_top_intent",
-    # RRTM longwave's cold cloud (FQ19, ra_lw_physics = 1 only, on in correct
-    # mode): step-time radiation; preparation never reads it.
-    "run.rrtm_lw_cold_cloud_ice",
-    # The per-second sixth-order filter (FQ20, diff_6th_opt = 1 / 2 only, on
-    # in correct mode): step-time dynamics; preparation never reads it.
-    "run.diff_6th_rate_per_second",
     # The opt-in TSI forcing (woof.spacewx), appended off.
     "run.solar_tsi_opt", "run.solar_tsi_source", "run.solar_tsi_mode",
     # The opt-in solar band shares (woof.spacewx), appended off.
@@ -1286,6 +1229,66 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     "run.wsm3_conservative_surface", "run.wsm5_conservative_surface",
     "run.wsm6_conservative_surface", "run.wsm7_conservative_surface",
     "run.wdm6_conservative_surface", "run.noahmp_melt_reset_esat",
+    # The fork's own step-time correct-mode keys (FQ1-FQ20), moved here
+    # with upstream's for the same reason: nothing under woof/ingest reads
+    # any of them.  They stay in the restart and trajectory identity.
+    # The GF deep evaporation booking (FQ1, cu_physics = 3 only, on in
+    # correct mode): step-time; preparation never reads it.
+    "run.gf_deep_rain_evaporation_booking",
+    # The YSU surface heat flux on theta (FQ2, bl_pbl_physics = 1 only, on
+    # in correct mode): step-time; preparation never reads it.
+    "run.ysu_surface_heat_exner",
+    # The MYNN surface-layer 2 m / 10 m heat profile from zt/L (FQ3,
+    # sf_sfclay_physics = 5 only, on in correct mode): step-time;
+    # preparation never reads it.
+    "run.mynn_sfclay_psih_zolzt",
+    # The Noah soil-moisture floor booking (FQ4, sf_surface_physics = 2
+    # only, on in correct mode): step-time; preparation never reads it.
+    "run.noah_smc_floor_booking",
+    # The Thompson rain-snow collection closure (FQ5, mp_physics = 8, 28,
+    # 38 only, on in correct mode): step-time; preparation never reads it.
+    "run.thompson_rain_snow_closure",
+    # The RRTMG longwave model-top correction (FQ6, the legacy RRTMG longwave
+    # only, on in correct mode): step-time; preparation never reads it.
+    "run.rrtmg_lw_model_top",
+    # The Thompson cloud slope from the updated mass (FQ7, mp_physics = 28,
+    # 38 only, on in correct mode): step-time; preparation never reads it.
+    "run.thompson_lamc_updated_rc",
+    # The Noah land-ice rain runoff (FQ8, sf_surface_physics = 2 only, on in
+    # correct mode): step-time; preparation never reads it.
+    "run.noah_land_ice_rain_runoff",
+    # The Noah snow series conductivity (FQ9, sf_surface_physics = 2 only, on
+    # in correct mode): step-time; preparation never reads it.
+    "run.noah_snow_series_conductivity",
+    # The Kain-Fritsch capped-downdraft rain floor (FQ11, cu_physics = 1,
+    # 10, 11 only, on in correct mode): step-time; preparation never reads it.
+    "run.kf_capped_downdraft_rain_floor",
+    # The diffusion-metrics periodic seam correction (FQ12, diff_opt = 1 or
+    # 2, on in correct mode): step-time; preparation never reads it.
+    "run.diff_metrics_seam_slope",
+    # The MYNN surface-layer Q2 land cap (FQ10, sf_sfclay_physics = 5 at
+    # wrf_461 only, on in correct mode): step-time; preparation never reads it.
+    "run.mynn_sfclay_q2_land_cap",
+    # The PD transport's west-face Courant order (FQ13, moist_adv_opt = 1 on
+    # a bounded x axis, on in correct mode): step-time; preparation never
+    # reads it.
+    "run.pd_adv_west_courant",
+    # WRF-Solar EPS's Deng w factor (FQ16, pert_deng only, on in correct
+    # mode): step-time; preparation never reads it.
+    "run.eps_deng_w_factor",
+    # rhs_ph's forced x pickup (FQ17, h_sca_adv_order = 5 / 6 on a
+    # specified or nested domain, on in correct mode): step-time;
+    # preparation never reads it.
+    "run.rhs_ph_specified_x_fourth",
+    # AFWA's precipitation-type cloud top (FQ18, afwa_ptype_opt = 1 only, on
+    # in correct mode): step-time diagnostic; preparation never reads it.
+    "run.afwa_ptype_cloud_top_intent",
+    # RRTM longwave's cold cloud (FQ19, ra_lw_physics = 1 only, on in correct
+    # mode): step-time radiation; preparation never reads it.
+    "run.rrtm_lw_cold_cloud_ice",
+    # The per-second sixth-order filter (FQ20, diff_6th_opt = 1 / 2 only, on
+    # in correct mode): step-time dynamics; preparation never reads it.
+    "run.diff_6th_rate_per_second",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",

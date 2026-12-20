@@ -9,12 +9,12 @@ hunt for them.
   certifies only the packaged mapping authorities by digest; a caller-supplied
   mapping is refused at the door with the limit named (section 5.4)
   [tests/test_stage_seams.py].
-- **29 of 102 registered sources have no one-command launch.** `woof go`
-  launches 72 sources on the prepared route and 1 (`era5`) on the experiment
+- **29 of 107 registered sources have no one-command launch.** `woof go`
+  launches 77 sources on the prepared route and 1 (`era5`) on the experiment
   chain; the other 29 rows, the generic `mapped` adapter among them, are refused
   at the door with their own reason (section 5.8).
 - **Certification is not uniform across sources.** 3 rows (`hrrr`, `gfs`,
-  `era5`) are `certified_stock_wrf`; the other 72 runnable rows are
+  `era5`) are `certified_stock_wrf`; the other 77 runnable rows are
   `runnable_mapping_not_stock_wrf_certified` (section 5.1).
 - **Only GRIB2 preparations are sliced per valid time.** The host-memory scale
   bound that stood here -- the 3 km CONUS 7-valid-time prep peaking near 107
@@ -31,13 +31,15 @@ hunt for them.
   takes 99.8 s against 27.6 s whole-decode, of which 37.5 s is the inventory
   pass alone. An uncompressed multi-message source shows no such cost (RAP, 6
   valid times: 13.34 s against 13.33 s).
-- **No vertical nesting in a live tree; explicit eta levels only; nz above 128
-  admitted but unrun** (section 2.2). Sub-km children of a RUNNING tree take their
-  parents' level count, which makes the inline nested 250 m capability coarse LES at
-  the gray-zone edge (effective dz 96.7 m measured in-PBL on the 49-level tree,
-  section 2.8). An OFFLINE child escapes this: `woof downscale --child-levels`
-  gives a standalone child its own deeper ladder through a conservative remap, which
-  is the route for LES downscaling off an archived parent (section 2.2).
+- **Vertical nesting in a live tree is one-way; explicit eta levels only; nz above
+  128 admitted but unrun** (section 2.2). A nest that names its own `eta_levels` is
+  forced through WRF's `vert_refine_method = 2` operators. Without one, sub-km
+  children of a RUNNING tree take their parents' level count, which makes the inline
+  nested 250 m capability coarse LES at the gray-zone edge (effective dz 96.7 m
+  measured in-PBL on the 49-level tree, section 2.8). Feedback across two ladders,
+  and a moving nest on its own ladder, are not implemented. An OFFLINE child gets
+  its own ladder from `woof downscale --child-levels`, through a conservative remap
+  (section 2.2).
 - **Two-way feedback is experimental and unmeasured**; it feeds back dynamic
   state only and is stamped in provenance (section 2.4).
 - **A nest relocation invalidates restart claims and prepared caches** (section
@@ -51,11 +53,11 @@ hunt for them.
 - **The t=0 full-state comparison against WRF is a FAIL on all four domains** of
   the reference case; decay tables mix initial-state difference with forecast
   divergence (section 7.1).
-- **67 of 107 implemented physics options carry implemented-unverified** (108
+- **68 of 108 implemented physics options carry implemented-unverified** (109
   registered), with their evidence stated per option in the current registry
   [woof/physics_registry_v2.json]. 27 are `supported`, 9
   `experimental-runtime`, 3 `wrf-matched-run-candidate` (NSSL-2, WDM5, WDM7) and
-  1 `wrf-matched-run` (Thompson); YSU and Noah are among the 67, so every
+  1 `wrf-matched-run` (Thompson); YSU and Noah are among the 68, so every
   template that selects them is capped there unless an owner decision exempts
   it. Several schemes
   (MYJ, WDM6, Milbrandt-Yau, RRTM 1/1) have no oracle comparison

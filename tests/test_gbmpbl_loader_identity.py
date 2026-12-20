@@ -47,8 +47,9 @@ def test_shared_loader_is_pinned_after_qualified_port_merges():
     # arrays in a device workspace; a run that asks for neither compiles the same text, and the legacy word replays read
     # 0 differing words between af085969d8 and 55ceebf568 in all three families (source-extension.json).
     root = Path(__file__).resolve().parents[1]
-    # NEEDS-REPIN: upstream 1.2.10 digest; the fork edits woof/core/kernels/__init__.py (numerics-mode options, face-route units).
-    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "584148d5219de8265f85724cd80e90be2912e6c24d20c8ab9e7c23195ab2c0fa"
+    # Re-pinned 2026-12-20 for the upstream WOOF 1.2.10 merge: upstream's loader plus the fork's numerics-mode options
+    # and face-route units; reading: the sync's pb CUDA and Metal gates.
+    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "990b64d3923d73479623641a2f2b78b09a8e9ce14a5ca26bd1cd770cc9a3ea21"
 
 
 def test_fast_transcendentals_leave_the_strict_replay_image_unchanged(monkeypatch):

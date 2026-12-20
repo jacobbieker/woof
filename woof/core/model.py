@@ -3167,6 +3167,10 @@ def execute_experiment(
             adaptive_driver.before_period = (
                 lambda: settle_health("before the adaptive step choice"))
 
+    # The parent's edge strips (upstream 1.2.10): the restart and period
+    # callbacks above read ``strips``; the schedule walk captures and closes it.
+    from woof.parent_strip import tree_strips
+    strips = tree_strips(model, output_directory, adaptive_driver)
     if restart_handler is not None:
         from woof.io.async_checkpoint import open_checkpoint_writer
         checkpoint_writer = open_checkpoint_writer(
@@ -3185,7 +3189,7 @@ def execute_experiment(
                        "period_begin": on_period_begin,
                        "period_end": on_period_end,
                        "period_commit": on_period_commit},
-            step_observer=step_observer)
+            step_observer=step_observer, strips=strips)
         # The end of the run is a checkpoint of truth: the last steps'
         # records are read before anything reports the run complete.
         settle_health("at the end of the run")
@@ -3221,7 +3225,7 @@ def execute_experiment(
 
 def _run_schedule(model, *, schedule_dispatch, steppers, adaptive_driver,
                   clocks, skip_feedback_path, start_period, callbacks,
-                  step_observer=None):
+                  step_observer=None, strips=None):
     """Hand the executor's callbacks to the schedule walk (or a dispatcher)."""
     from woof.core.clock import execute_schedule
 
@@ -3244,8 +3248,6 @@ def _run_schedule(model, *, schedule_dispatch, steppers, adaptive_driver,
             {k: callbacks[k] for k in _keys}, steppers)
         callbacks = {**callbacks, **{k: _timed[k] for k in _keys}}
 
-    from woof.parent_strip import tree_strips
-    strips = tree_strips(model, output_directory, adaptive_driver)
     finished = False
     try:
         if strips is not None:

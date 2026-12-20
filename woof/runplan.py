@@ -7175,6 +7175,28 @@ def _staged_chain(plan: RunPlan, *, config_path: Path, exp,
                                               start_time=exp.start_time)
     except ValueError as refusal:
         raise PlanError(str(refusal)) from None
+    if (initial_hints is None and initial_inputs is None
+            and not (raw.get("fetch") or {}).get("initial_source")):
+        # A plain RRFS run: its start is its own first lead read with the
+        # state profile (the five condensates); its boundary rows keep water
+        # vapour only, as in 3.0.14.
+        initial_hints = own_start_request(hints)
+    blend = initial_blend_name(raw.get("fetch", {}))
+    if (raw.get("fetch") or {}).get("initial_source") and initial_inputs is None:
+        # A separate start this domain cannot take is refused before anything
+        # is downloaded, on the grid the preparation itself builds: a blend
+        # that adds nothing (woof.initial_blend.refusal), or a plain source
+        # whose grid does not hold the domain.
+        from woof.initial_blend import BlendRefusal, check_initial_source_domain
+        from woof.native_wrf_contract import validate_native_lambert_contract
+        try:
+            check_initial_source_domain(raw["fetch"]["initial_source"], validate_native_lambert_contract(
+                exp, namelist, source_name="mapped source"),
+                spec_bdy_width=int(exp.root.run.spec_bdy_width))
+        except BlendRefusal as refusal:
+            raise PlanError(str(refusal)) from None
+    #: The analysis' fetch, running beside the boundary fetch (_InitialFetch).
+    initial_fetch = None
     if initial_inputs is None and initial_hints is not None and not defer_initial:
         initial_hints = _pinned_fetch_hints(plan, initial_hints, pin_cycle=False)
         # An analysis is one complete object set, never a streaming window.
