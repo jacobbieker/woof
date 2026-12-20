@@ -25,10 +25,28 @@ def _soft_clip_grad(g, mult: float = 3.0):
 
     if mult <= 0.0 or g.numel() == 0:
         return g
-    cap = mult * float(torch.quantile(g.abs(), 0.999))      # linear interpolation, as np.percentile
+    cap = mult * _percentile_999(g.abs())
     if cap <= 1e-12:
         return g
     return g / torch.sqrt(1.0 + (g / cap) ** 2)
+
+
+#: torch.quantile refuses inputs above 2**24 elements; larger controls take the same value from two kthvalue reads.
+QUANTILE_MAX = 1 << 24
+
+
+def _percentile_999(a) -> float:
+    """``np.percentile(a, 99.9)`` (linear interpolation between the order statistics either side)."""
+    import torch
+
+    if a.numel() <= QUANTILE_MAX:
+        return float(torch.quantile(a, 0.999))
+    flat = a.reshape(-1)
+    pos = 0.999 * (flat.numel() - 1)
+    lo = int(math.floor(pos))
+    v_lo = float(torch.kthvalue(flat, lo + 1).values)
+    v_hi = float(torch.kthvalue(flat, min(lo + 2, flat.numel())).values)
+    return v_lo + (pos - lo) * (v_hi - v_lo)
 
 
 def _dot(a, b) -> float:
@@ -113,7 +131,7 @@ def run_device_4dvar_lbfgs(adapter: Any, xform: Any, obs_ops_by_step: Mapping[in
                 a["sq_sum"] = a["sq_sum"] + md["rmse"] ** 2 * torch.clamp(md["n_accepted"], min=1.0)
         jo_t = jo if jo is not None else v_vec.new_zeros(())
         jb_t = 0.5 * (v_vec * v_vec).sum()
-        J = float(jb_t + jo_t)                                            # the one read that steers the search
+        J = float(jb_t) + float(jo_t)                    # the reads that steer the search, summed in float64
         prof["obs_s"] += time.perf_counter() - to
         return {"J": J, "Jb_t": jb_t, "Jo_t": jo_t, "x0_prog": x0_prog, "dx_phys": dx_phys,
                 "cot_by_step": cot_by_step, "fam": fam}

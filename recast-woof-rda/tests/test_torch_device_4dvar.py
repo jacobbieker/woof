@@ -73,3 +73,15 @@ def test_mps_runs_float32_on_the_metal_gpu(tmp_path):
     r = _run(tmp_path, device="mps", dtype=torch.float32)
     assert r["device"].startswith("mps")
     _check_float32(r)
+
+
+def test_the_large_control_percentile_equals_numpys(monkeypatch):
+    import numpy as np
+
+    from woof_rda.torch_model import device_solver as DS
+
+    a = np.abs(np.random.default_rng(3).normal(size=5003))
+    want = float(np.percentile(a, 99.9))
+    assert DS._percentile_999(torch.as_tensor(a)) == pytest.approx(want, rel=1e-12)
+    monkeypatch.setattr(DS, "QUANTILE_MAX", 100)               # the kthvalue path
+    assert DS._percentile_999(torch.as_tensor(a)) == pytest.approx(want, rel=1e-12)
