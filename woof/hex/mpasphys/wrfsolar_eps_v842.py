@@ -331,14 +331,25 @@ def farms_inputs(session, *, albedo, aod, angexp, aerasy, qv, qc, qs):
                   qv=qv, qc=qc, qs=qs)
 
 
+def _level_cell(a, what):
+    """[level, cell] -> (level, 1, cell) view; 3-D passes through."""
+    if a.ndim == 3:
+        return a
+    if a.ndim != 2 or not a.flags.c_contiguous:
+        raise ValueError(f"pert_deng needs contiguous [level, cell] or [level, 1, cell] {what}")
+    return a.reshape(a.shape[0], 1, a.shape[1])
+
+
 def deng_inputs(session, *, qv, qc, w):
     """pert_deng's Add_ on the Deng service's copies of QV, QC and W
-    ([level, cell]; w on nl+1 levels).  TH is not a Deng input on MPAS."""
+    ([level, cell] or [level, 1, cell]; w on nl+1 levels).  TH is not a
+    Deng input on MPAS."""
     p = provider_of(session)
     fac = None if p is None else p.options.factors("pert_deng")
     if fac is None:
         return
     import cupy as cp
+    qv, qc, w = (_level_cell(a, n) for a, n in ((qv, "qv"), (qc, "qc"), (w, "w")))
     pats = p.level_patterns()
     dummy = cp.zeros_like(qv)
     eps.deng_add(pats, fac, th=dummy, qv=qv, qc=qc, w=w, w_factor_fix=p.w_factor_fix)
@@ -384,8 +395,9 @@ def _columns_last(a, what):
 
 def mynn_pair(session, *, tkeadvect):
     """(add, remove) callables around the MYNN driver call on its [cell,
-    level] arguments (th, sqv, sqc and qke, or qke_adv under
-    bl_mynn_tkeadvect), or None.  As WRF's pbl driver (module_pbl_driver.F
+    level] arguments (th, qv, qc and qke, or qke_adv under
+    bl_mynn_tkeadvect), or None; qv and qc are the wrapper's mixing ratios,
+    as WRF's driver perturbs moist(P_QV/P_QC) before the call.  As WRF's pbl driver (module_pbl_driver.F
     :2334-2435) the round trip's residue stays in the arrays, and qke ends
     as qke_adv under bl_mynn_tkeadvect (:2421)."""
     p = provider_of(session)
@@ -396,7 +408,7 @@ def mynn_pair(session, *, tkeadvect):
 
     def views(fields):
         return {k: _columns_last(fields[n], "mynn")
-                for k, n in (("th", "th"), ("qv", "sqv"), ("qc", "sqc"), ("qke", tke))}
+                for k, n in (("th", "th"), ("qv", "qv"), ("qc", "qc"), ("qke", tke))}
 
     def add(fields):
         v = views(fields)
