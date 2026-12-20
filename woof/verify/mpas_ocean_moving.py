@@ -14,8 +14,12 @@ Woof-original verification; nothing here changes a default numeric result or exa
 * **The run** (:class:`MovingOcean`): ``ocn_forward_mode_run``'s steps on the current member; a move
   reads the next member's init file, writes the carried state into its pools, and starts it as from
   an init file (the barotropic split and the diagnostics from the carried state).  The clock goes on.
+* **Checkpoint and resume** (plan M2, :meth:`MovingOcean.checkpoint`, :meth:`MovingOcean.resume`): the
+  member, every pool word, the clock and the move receipts on the host; a resumed run is the straight run bit
+  for bit, before or after a move.
 * **The analysers**: maximum speed, ssh moments, kinetic energy, the conservation receipts of every
-  move, and the fast part of a window of probes (G-M3) -- numpy only.
+  move, and the fast part of a window of probes (G-M3); an eddy's centre and energies (G-M4,
+  :func:`eddy_centre`, :func:`surface_ape`) -- numpy only.
 """
 from __future__ import annotations
 
@@ -135,6 +139,17 @@ def grid_cells(grid):
 # ---------------------------------------------------------------- the run
 
 
+#: the namelist records of the moving region's eddy gates (G-M3, G-M4; user decision 2026-12-20): a Laplacian
+#: momentum viscosity of 5000 m^2/s.  Inviscid (the v8.4.2 registry defaults: del2 and del4 off), the hexagonal
+#: C-grid's spurious vorticity mode -- the part of the edges no cell vector holds -- grows to some 28% of an
+#: eddy's kinetic energy within 16 days (37% at mid depth).  That mode belongs to one mesh: no remap can carry
+#: it to another, so an undamped eddy lost 15-20% of its energy per move although every stage of the move is
+#: lossless between identical members.  Damped, the mode holds about 1% and a move keeps 99%.  (del2, not
+#: the presets' del4: the moving family's cap meshes have edges with dvEdge/dcEdge down to 0.044, on which
+#: the 60 km preset del4 is unstable.)
+EDDY_GATE_HMIX = "&hmix_del2\n    config_use_mom_del2 = .true.\n    config_mom_del2 = 5000.0\n/\n"
+
+
 def namelist_config(text: str = "", *, start: str, dt: str = "00:30:00", btr_dt: str = "00:01:00") -> dict:
     """v8.4.2's Registry defaults, then ``text`` (namelist records), with the start and the steps."""
     import tempfile
@@ -216,6 +231,48 @@ class MovingOcean:
             cols = mv.pool_columns(self.pools) if src == self.member else mv.pool_columns(self._host(src)[0])
             self._maps[key] = mv.ocean_map(cm.overlap, cols.area)
         return self._maps[key]
+
+    def checkpoint(self) -> dict:
+        """The run on the host (picklable): the member, every pool word, the clock and the move receipts."""
+        from woof.hex.coupled.hex_atmosphere import ocean_snapshot
+        snap = ocean_snapshot(SimpleNamespace(pools=self.pools, clock=self.clock, windows=0,
+                                              _o2x_vector=np.zeros(0)))
+        return {"member": int(self.member), "pools": snap["pools"], "clock": snap["clock"],
+                "receipts": [dict(r) for r in self.receipts], "velocity_remap": self.velocity_remap}
+
+    @classmethod
+    def resume(cls, config: dict, inits: Sequence[Path], saved: dict, **kwargs) -> "MovingOcean":
+        """A run from :meth:`checkpoint`: started on the saved member's init, then every pool word and the clock
+        put back (the diagnostics and the barotropic split are the saved ones, not diagnosed again)."""
+        from woof.hex.mpas_ocean import moving as mv
+        run = cls(config, inits, member=int(saved["member"]), **kwargs)
+        if saved.get("velocity_remap", run.velocity_remap) != run.velocity_remap:
+            raise mv.MoveRefusal(f"resume: the run moved with velocity_remap {saved['velocity_remap']!r}, "
+                                 f"not {run.velocity_remap!r}")
+        for pool, fields in saved["pools"].items():
+            live = run.pools[pool]
+            for name, value in fields.items():
+                cur = live.get(name)
+                if isinstance(value, np.ndarray) and cur is not None and not isinstance(cur, (str, int, float)):
+                    if tuple(cur.shape) != value.shape or np.dtype(cur.dtype) != value.dtype:
+                        raise mv.MoveRefusal(f"resume: {pool}/{name} is {value.shape} {value.dtype}")
+                    if isinstance(cur, np.ndarray):
+                        cur[...] = value
+                    else:
+                        import cupy as cp
+                        cur[...] = cp.asarray(value)
+                else:
+                    live[name] = value
+        start, now, step, calendar = saved["clock"]
+        if (int(run.clock.step), str(run.clock.calendar)) != (step, calendar):
+            raise mv.MoveRefusal("resume: the clock's step or calendar differs")
+        run.clock.start, run.clock.now = int(start), int(now)
+        if saved["receipts"]:
+            # a member started at a move runs with config_start_time the move's (``_start``)
+            run.configs["config_start_time"] = saved["receipts"][-1]["time"]
+        run.pools["diagnostics"]["xtime"] = run.clock.time_stamp
+        run.receipts = [dict(r) for r in saved["receipts"]]
+        return run
 
     def move_to(self, member: int) -> dict:
         """Carry the state onto ``member`` and continue there; returns the move's receipt."""
@@ -446,6 +503,37 @@ def resolved(run: MovingOcean, snap: dict) -> dict:
     return dict(snap, normalVelocity=np.asarray(e[:snap["normalVelocity"].shape[0]], np.float64))
 
 
+def eddy_centre(snap: dict, guess_deg, radius_km: float) -> tuple[float, float]:
+    """A warm-core eddy's centre (degrees): the centroid on the sphere of the ssh above its median within
+    ``radius_km`` of ``guess_deg``, weighted by that excess and the cell area (G-M4's tracker)."""
+    c = _xyz(*np.radians(np.asarray(guess_deg, np.float64)))
+    xyz = _xyz(snap["lat"], snap["lon"])
+    inside = RADIUS * np.arccos(np.clip(xyz @ c, -1.0, 1.0)) <= radius_km * 1e3
+    ssh = snap["ssh"][inside]
+    w = np.maximum(ssh - np.median(ssh), 0.0) * snap["area"][inside]
+    p = (w[:, None] * xyz[inside]).sum(0)
+    p /= np.linalg.norm(p)
+    return float(np.degrees(np.arcsin(p[2]))), float(np.degrees(np.arctan2(p[1], p[0])))
+
+
+def distance_km(a_deg, b_deg) -> float:
+    """Great-circle distance (km) between two (lat, lon) points in degrees."""
+    a, b = (_xyz(*np.radians(np.asarray(x, np.float64))) for x in (a_deg, b_deg))
+    return float(RADIUS * np.arccos(np.clip(a @ b, -1.0, 1.0)) / 1e3)
+
+
+def surface_ape(snap: dict, centre_deg, radius_km: float, g: float = 9.80616) -> float:
+    """The eddy's surface available potential energy per unit density (m^5 s^-2): ``g/2 sum A (ssh - m)^2``
+    over the cells within ``radius_km`` of ``centre_deg``, ``m`` the area mean of the ssh in a ring of
+    ``radius_km`` to ``1.5 radius_km`` (the eddy's surroundings)."""
+    c = _xyz(*np.radians(np.asarray(centre_deg, np.float64)))
+    d = RADIUS * np.arccos(np.clip(_xyz(snap["lat"], snap["lon"]) @ c, -1.0, 1.0)) / 1e3
+    inside, ring = d <= radius_km, (d > radius_km) & (d <= 1.5 * radius_km)
+    a = snap["area"]
+    m = float(np.sum(a[ring] * snap["ssh"][ring]) / np.sum(a[ring]))
+    return float(0.5 * g * np.sum(a[inside] * (snap["ssh"][inside] - m) ** 2))
+
+
 def window_residual(times, series, order: int = 2) -> np.ndarray:
     """``series`` (time first) less its least-squares polynomial of ``order`` in time over the window: what
     varies faster than the window resolves (G-M3 judges each move on the moved state's own samples, so a
@@ -458,7 +546,8 @@ def window_residual(times, series, order: int = 2) -> np.ndarray:
     return (x.reshape(x.shape[0], -1) - basis @ coef).reshape(x.shape)
 
 
-__all__ = ["RADIUS", "MovingOcean", "disc_points", "family", "grid_cells", "idealised_analysis",
+__all__ = ["RADIUS", "MovingOcean", "disc_points", "distance_km", "eddy_centre", "family", "grid_cells",
+           "idealised_analysis", "surface_ape",
            "idealised_master", "kinetic_energy", "kinetic_energy_parts", "max_speed", "member_init", "member_meshes",
            "namelist_config", "probe_ssh", "random_walk", "region_edges", "resolved", "snapshot", "ssh_stats",
            "uniform_mesh", "wet_edges", "window_residual"]

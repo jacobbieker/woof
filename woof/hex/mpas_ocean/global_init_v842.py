@@ -934,7 +934,7 @@ def runoff_variables(*, mesh: dict, cell_to_old, landmask, init_path, sphere_rad
 
 def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, analysis: Analysis,
                         start_time: str | None = None, options: InitOptions | None = None,
-                        name: str | None = None, keep_sea_ice: bool = False) -> dict:
+                        name: str | None = None, keep_sea_ice: bool = False, moving_reference=None) -> dict:
     """The ocean ``--ocean-mode mpas-ocean`` runs under the hex atmosphere: the atmosphere's mesh
     ``atm_grid`` culled to :func:`coupled_keep_mask` (from ``atm_init``'s ``landmask`` and ``xice``) by
     :mod:`.cull_v842` (MpasCellCuller.x word for word), then :func:`build_init_file` on it, then the cell
@@ -942,7 +942,13 @@ def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, 
     (:data:`woof.hex.coupled.hex_atmosphere.CELL_MAP_VARIABLE`), so the door's ``--mpas-ocean-init`` file
     carries its own copy mapper. ``start_time`` defaults to the atmosphere init's ``xtime``. Writes
     ``<name>.ocean_mesh.nc``, ``<name>.ocean.init.nc`` and ``cellMapBackward.txt`` in ``out_dir``; returns
-    the build's report with the paths and the cull's counts."""
+    the build's report with the paths and the cull's counts.
+
+    ``moving_reference`` (a :class:`woof.hex.mpas_ocean.moving.ReferenceDepths`; a moving run's member, plan
+    M2): the moving region's geometry master (:func:`woof.hex.mpas_ocean.moving.moving_master`), every ocean
+    cell's depth its exact-overlap mean of the reference over the atmosphere cell it is, and
+    ``min_pbc_fraction`` 0, so members rest at one volume (M1c). None (the default): the raster's cell
+    means and ``options`` as given."""
     from woof.hex.coupled import runoff_map
     from woof.hex.coupled.hex_atmosphere import CELL_MAP_ATTRIBUTE, CELL_MAP_VARIABLE
 
@@ -970,8 +976,24 @@ def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, 
     for path in (mesh_path, init_path):
         path.unlink(missing_ok=True)
     cull_v842.write_culled_mesh(mesh_path, culled, cell_maps=True)
+    observed = None
+    if moving_reference is not None:
+        from types import SimpleNamespace
+
+        from woof.hex.hydro_remap import mesh_cells
+
+        from . import moving as mv
+        master = mv.moving_master(bathymetry, options, reference=moving_reference)
+        options = master.options
+        poly = {k: np.asarray(mesh[k]) for k in ("latCell", "lonCell", "latVertex", "lonVertex", "nEdgesOnCell")}
+        poly["verticesOnCell"] = np.asarray(mesh["verticesOnCell"]).astype(np.int64) - 1
+        cells = mesh_cells(SimpleNamespace(arrays=poly, n_cells=n_atm, attrs={}),
+                           radius_m=float(moving_reference.cells.radius_m))
+        observed = mv.overlap_depths(moving_reference, cells)[np.asarray(culled.cell_to_old, np.int64)]
     report = build_init_file(mesh_path=mesh_path, bathymetry=bathymetry, analysis=analysis, out_path=init_path,
-                             start_time=start_time, options=options)
+                             start_time=start_time, options=options, bottom_depth_observed=observed)
+    if moving_reference is not None:
+        report["geometry_master"] = master.summary()
     built, _, _ = stream_io_v842.read_mesh_file(init_path, ("maxLevelCell",))
     shallow = int((np.asarray(built["maxLevelCell"]).reshape(-1) < 2).sum())
     if shallow:
@@ -995,6 +1017,28 @@ def build_coupled_ocean(*, atm_grid, atm_init, out_dir, bathymetry: Bathymetry, 
 def _cache_dir(raw=None) -> Path:
     import os
     return Path(raw or os.environ.get("WOOF_MPAS_OCEAN_INIT_CACHE") or Path.home() / ".cache/woof/mpas_ocean_init")
+
+
+def _moving_reference(grid: Path, bathymetry_path: Path, bathymetry: Bathymetry, out_dir: Path):
+    """The moving family's :class:`~woof.hex.mpas_ocean.moving.ReferenceDepths`, its tile depths kept in
+    ``out_dir`` (every member of a family is built there; the depths are the costly part) and used again while
+    the reference grid and the bathymetry file are the same (path, size and modification time)."""
+    import json
+    import os
+
+    from .moving import ReferenceDepths
+    key = json.dumps([[str(p.resolve()), p.stat().st_size, p.stat().st_mtime_ns] for p in (grid, bathymetry_path)])
+    cache = out_dir / f"{grid.name}.reference-depths.npz"
+    if cache.is_file():
+        with np.load(cache) as f:
+            if str(f["key"]) == key:
+                return ReferenceDepths.from_grid(grid, None, depths=np.asarray(f["depth"], np.float64))
+    reference = ReferenceDepths.from_grid(grid, bathymetry)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    partial = cache.with_suffix(f".{os.getpid()}.partial.npz")
+    np.savez(partial, key=np.asarray(key), depth=reference.depth)
+    partial.replace(cache)
+    return reference
 
 
 def main(argv=None) -> int:
@@ -1021,6 +1065,9 @@ def main(argv=None) -> int:
     ap.add_argument("--vertical-grid", default="60layerPHC")
     ap.add_argument("--keep-sea-ice", action="store_true",
                     help="keep the iced water in the ocean (X3: for a coupled run with sea ice)")
+    ap.add_argument("--moving-reference", default=None, metavar="GRID",
+                    help="a moving run's member (plan M2): cell depths are exact-overlap means of this reference "
+                         "MPAS grid's cells, min_pbc_fraction 0 (the moving region's geometry master)")
     a = ap.parse_args(argv)
     cache = _cache_dir(a.cache)
     bathy = Path(a.bathymetry) if a.bathymetry else cache / "etopo" / "etopo2022_60s_surface.npz"
@@ -1031,8 +1078,12 @@ def main(argv=None) -> int:
         if not found:
             ap.error(f"no HYCOM npz in {cache / 'hycom'}: run tools/fetch_mpas_ocean_init_data.py first")
         analysis = found[-1]
+    bathymetry = load_bathymetry(bathy)
+    reference = None
+    if a.moving_reference:
+        reference = _moving_reference(Path(a.moving_reference), bathy, bathymetry, Path(a.out_dir))
     report = build_coupled_ocean(atm_grid=a.atm_grid, atm_init=a.atm_init, out_dir=a.out_dir,
-                                 bathymetry=load_bathymetry(bathy), analysis=load_analysis(analysis),
+                                 bathymetry=bathymetry, analysis=load_analysis(analysis), moving_reference=reference,
                                  start_time=a.start_time, name=a.name, keep_sea_ice=a.keep_sea_ice,
                                  options=InitOptions(vertical_grid=a.vertical_grid, ssh=a.ssh, velocity=a.velocity))
     print(json.dumps(report, indent=1, sort_keys=True, default=str))
