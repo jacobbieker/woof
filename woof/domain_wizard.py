@@ -2095,13 +2095,8 @@ def hrrr_route_commands(out: "Path", exp: ExperimentConfig, *,
     from woof.static.corridor import configured_statics_corridor
 
     selection = configured_statics_corridor(exp)
-    # The config rides with the flag: the hierarchy imports the
-    # namelists, which cannot spell [relocation], and sizes the corridor
-    # from the config's moves and containment.
-    corridor = (() if selection is None else
-                (("--statics-corridor" if selection == "all"
-                  else f"--statics-corridor {selection}"),)
-                + (f"--experiment-config {_printed_path(out)}",))
+    corridor = (() if selection is None else ("--statics-corridor",) if selection == "all"
+                else (f"--statics-corridor {selection}",))
     manifest = f"{source_root}/SHA256SUMS"
     manifest_digest = "<printed by woof fetch>"
     prepare_arguments = (
