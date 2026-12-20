@@ -32,14 +32,14 @@ and cases:
   minutes on the variable-resolution mesh, and a duration longer than its
   repeat (v8.4.2's truncation of the repeat interval). The windows are run
   through literal emulations of MPAS's clock alarms.
-- ``transect_transport/{channel,varres_strait,channel_skipped}``:
+- ``transect_transport/{channel,varres,channel_skipped}``:
   transectTransport's per-level and total transport through one transect of
   edges (its masks, signs and group read from the fixture's
-  ``transects.nc`` input stream), in the default group ``'all'``, in a group
-  named in the namelist computed every 10 minutes on the
+  ``transects.nc`` input stream; the group ``''``, as v8.4.2 cannot read
+  the group names), computed every step, every 10 minutes on the
   variable-resolution mesh, and with every mask 0 (skipped, its sums 0).
-  Correct mode's many transects and groups are checked against the same
-  words, each transect in its own row.
+  Correct mode's many transects and named groups are checked against the
+  same words, each transect in its own row.
 
 At RKIND 8 the forward mode's ``mpas_initialize_deriv_two`` calls glibc's
 binary64 ``sin`` and ``cos``: the word-exact gate runs in exact mode with
@@ -114,7 +114,7 @@ GROUPS = {
     },
     "transect_transport": {
         "channel": ("channel", ("transectTransport.nc",), (), 4),
-        "varres_strait": ("varres", ("transectTransport.nc",), (), 3),
+        "varres": ("varres", ("transectTransport.nc",), (), 3),
         "channel_skipped": ("channel", ("transectTransport.nc",), (), 4),
     },
 }
@@ -763,9 +763,11 @@ def _transects(path: Path, source: Path, n_transects: int, groups) -> None:
     sio.finish_outputs(path)
 
 
-def _transect_run(tmp_path: Path, mode: str, group: str, transects: Path | None = None, streams: str | None = None):
+def _transect_run(tmp_path: Path, mode: str, group: str, transects: Path | None = None, streams: str | None = None,
+                  names: bool = False):
     """The channel r4 transect case in ``mode`` with the namelist's group
-    ``group`` and the transects file ``transects`` (the fixture's when None)."""
+    ``group`` and the transects file ``transects`` (the fixture's when None);
+    ``names``: the stream reads the whole var_struct (the text fields too)."""
     from woof.hex.mpas_ocean import run_v842
     native = FIXTURE / "transect_transport" / "channel" / "r4"
     work = tmp_path / "run"
@@ -775,8 +777,13 @@ def _transect_run(tmp_path: Path, mode: str, group: str, transects: Path | None 
                       flags=re.M)
     assert n == 1
     (work / "namelist.ocean").write_text(text + f"&woof\n    config_physics_mode = '{mode}'\n/\n", encoding="utf-8")
-    (work / "streams.ocean").write_text(streams if streams is not None else
-                                        (native / "streams.ocean").read_text(encoding="utf-8"), encoding="utf-8")
+    if streams is None:
+        streams = (native / "streams.ocean").read_text(encoding="utf-8")
+    if names:
+        streams, n = re.subn(r'(<stream name="transects"[^>]*>).*?(</stream>)',
+                             r'\g<1>\n\t<var_struct name="transects"/>\n\g<2>', streams, flags=re.S)
+        assert n == 1
+    (work / "streams.ocean").write_text(streams, encoding="utf-8")
     if transects is None:
         transects = native / "transects.nc"
     if transects != work / "transects.nc":
@@ -799,7 +806,7 @@ def test_the_transects_in_correct_mode(tmp_path):
     _transects(path, FIXTURE / "transect_transport" / "channel" / "r4" / "transects.nc", 3,
                [("pair", [3, 1]), ("one", [2])])
     for group, rows in (("pair", (0, 2)), ("all", (0, 1, 2))):
-        got = _transect_run(tmp_path / group, "correct", group, path)
+        got = _transect_run(tmp_path / group, "correct", group, path, names=True)
         assert got["xtime"] == want["xtime"]
         for name in ("transectVolumeTransport", "transectVolumeTransportZ"):
             assert got[name].shape[1] == 3, name
@@ -821,13 +828,16 @@ def test_transect_transport_refusals(tmp_path):
     assert without != streams
     with pytest.raises(ConfigurationRefusal, match="config_AM_transectTransport_enable"):
         _transect_run(tmp_path / "none", "exact", "all", streams=without)
-    # exact mode: no group of the name (v8.4.2 reads an unset index), more than one transect
+    # exact mode: no group of the name (the default 'all': v8.4.2 reads an unset index), the text
+    # fields read (v8.4.2's SMIOL cannot), more than one transect
     with pytest.raises(ConfigurationRefusal, match="config_AM_transectTransport_transect_group"):
-        _transect_run(tmp_path / "unset", "exact", "nope")
+        _transect_run(tmp_path / "unset", "exact", "all")
+    with pytest.raises(ConfigurationRefusal, match="streams.transects"):
+        _transect_run(tmp_path / "text", "exact", "", names=True)
     path = tmp_path / "three.nc"
-    _transects(path, native / "transects.nc", 3, [("all", [1, 2, 3])])
+    _transects(path, native / "transects.nc", 3, [("", [1, 2, 3])])
     with pytest.raises(ConfigurationRefusal, match=am.TRANSECT_GROUP_KEY):
-        _transect_run(tmp_path / "three", "exact", "all", path)
+        _transect_run(tmp_path / "three", "exact", "", path)
     # correct mode: a name no group has that is not 'all' or ''
     with pytest.raises(ConfigurationRefusal, match="config_AM_transectTransport_transect_group"):
         _transect_run(tmp_path / "unknown", "correct", "nope")
@@ -835,4 +845,4 @@ def test_transect_transport_refusals(tmp_path):
     path = tmp_path / "outside.nc"
     _transects(path, native / "transects.nc", 1, [("all", [2])])
     with pytest.raises(ConfigurationRefusal, match="transectsInGroup"):
-        _transect_run(tmp_path / "outside", "correct", "all", path)
+        _transect_run(tmp_path / "outside", "correct", "all", path, names=True)

@@ -230,9 +230,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "the layer minima"),
     QuirkCorrection(
         "woof_transect_transport_group", "mpas_ocean", "refuse", "all", "config_AM_transectTransport_enable",
-        "transectTransport reads the transect file's own counts, takes every transect when no group has the "
-        "configured name ('all' or '') and sums each transect in its own row, not v8.4.2's one transect and "
-        "group (its Registry fixes the counts to 1), unset group index and in-group position"),
+        "transectTransport reads the transect file's own counts and group names, takes every transect when no "
+        "group has the configured name ('all' or '') and sums each transect in its own row, not v8.4.2's one "
+        "transect and group (its Registry fixes the counts to 1), unread text fields (SMIOL), unset group index "
+        "and in-group position"),
     QuirkCorrection(
         "woof_surface_velocity_edges", "mpas_ocean", "v842", "all", "every diagnostic solve",
         "normalVelocitySurfaceLayer is copied from the top level on every edge, not on the first nCells local "

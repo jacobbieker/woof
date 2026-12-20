@@ -2332,13 +2332,13 @@ friends). So far:
   transect of edges, per level and in total, its masks, signs and groups
   read from a `transects` input stream), word for word with the native
   `ocean_model` at RKIND 4 and 8. v8.4.2's Registry fixes the transect and
-  group counts to 1; by default (`woof_transect_transport_group = 'all'`)
-  the file's own counts are read, `'all'` or `''` naming no group takes
-  every transect, and each transect's sums go to its own row, so one run
-  carries many straits (`'refuse'`, exact mode, refuses what v8.4.2 cannot
-  run: more than one transect or group, or no group of the configured
-  name, where it reads an unset index). The other analysis members are
-  refused by name.
+  group counts to 1, its SMIOL cannot read the group names (1-d text), and
+  its default group `'all'` then matches nothing (an unset index, SIGSEGV);
+  by default (`woof_transect_transport_group = 'all'`) the file's own
+  counts and names are read, `'all'` or `''` naming no group takes every
+  transect, and each transect's sums go to its own row, so one run carries
+  many straits (`'refuse'`, exact mode, refuses what v8.4.2 cannot run).
+  The other analysis members are refused by name.
   `normalVelocitySurfaceLayer` is the top level's `normalVelocity` on
   every edge by default (`woof_surface_velocity_edges = 'all'`; a
   default output change: v8.4.2 copies only the first nCells local edges

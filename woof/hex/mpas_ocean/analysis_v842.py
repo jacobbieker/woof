@@ -101,13 +101,18 @@ transect and level, the edges looped in order). A transect whose masks'
 maximum is not positive is skipped (its rows stay 0).
 
 Quirk (``woof_transect_transport_group``, QUIRKS.md): v8.4.2's Registry
-fixes nTransects, nTransectGroups and maxTransectsInGroup to 1, reads an
-unset group index when no transectGroupNames entry is the configured
-group, and adds a transect's sums at its position in the group, not its
-own index. ``'refuse'`` (exact mode) refuses a file with more than one
-transect or group and a group name no entry has; ``'all'`` (correct mode)
-reads the file's counts, takes every transect for ``'all'`` or ``''`` when
-no group has that name, and writes each transect's sums in its own row.
+fixes nTransects, nTransectGroups and maxTransectsInGroup to 1; its SMIOL
+cannot read the 1-d text fields transectNames and transectGroupNames (it
+logs "1-d char variables not yet implemented in SMIOL" and stops, SIGSEGV),
+so the group names stay blank and only ``transect_group = ''`` names a
+group; with no group of the configured name (the default ``'all'``) it
+reads an unset group index (SIGSEGV); and it adds a transect's sums at its
+position in the group, not its own index. ``'refuse'`` (exact mode)
+refuses a file with more than one transect or group, a stream reading the
+text fields and a group name no entry has; ``'all'`` (correct mode) reads
+the names and the file's counts, takes every transect for ``'all'`` or
+``''`` when no group has that name, and writes each transect's sums in its
+own row.
 
 Quirks (QUIRKS.md), each ``'v842'`` in exact mode:
 ``woof_time_series_stats_first_window`` ('reset' in correct mode: a cold
@@ -990,6 +995,12 @@ def read_transects(inputs: dict | None, pools: dict, configs: dict) -> dict:
     every = transect_group_all(configs)
     stream = _transect_stream(inputs)
     wanted = set(sio.input_members(stream["members"]))
+    text = sorted(wanted & {"transectNames", "transectGroupNames"})
+    if text and not every:
+        _refuse(f"streams.{stream['name']}", ", ".join(text), "v8.4.2's SMIOL cannot read the transects' 1-d text "
+                "fields ('1-d char variables not yet implemented in SMIOL') and then stops (SIGSEGV)",
+                "the stream's <var> entries transectEdgeMasks, transectEdgeMaskSigns, nTransectsInGroup and "
+                f"transectsInGroup (the group names stay blank: transect_group = ''), or {TRANSECT_GROUP_KEY} = 'all'")
     path = Path(stream["file"])
     if not path.exists():
         _refuse(f"streams.{stream['name']}.filename_template", str(path), "the transects file does not exist",

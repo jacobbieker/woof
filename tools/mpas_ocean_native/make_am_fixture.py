@@ -51,15 +51,19 @@ Groups and cases (``GROUPS``):
     computed every 10 minutes, durations shorter than their repeats;
   - ``channel_truncated``: a duration longer than its repeat interval,
     which v8.4.2 "truncates" by setting the repeat to the reset interval.
-- ``transect_transport``: ``transectTransport``, its ``transects`` var_struct
+- ``transect_transport``: ``transectTransport``, its masks, signs and group
   read from an input stream (``transects.nc``, written here: one transect
   and one group, as v8.4.2's Registry fixes their counts to 1; the masked
   edges are those across the mesh's middle whose normal has an x part, the
-  sign that part's; the file is kept in the fixture).
-  - ``channel``: the group ``'all'`` (the default name), computed and
-    written on startup and every step;
-  - ``varres_strait``: the group ``'strait'`` named in the namelist,
-    computed on startup and every 10 minutes, not written on startup;
+  sign that part's; the file is kept in the fixture). The stream reads the
+  four integer fields only: v8.4.2's SMIOL cannot read the var_struct's 1-d
+  text fields (``transectNames``, ``transectGroupNames``: "1-d char
+  variables not yet implemented in SMIOL", then SIGSEGV), so the group
+  names stay blank and the namelist's group is ``''`` (the default
+  ``'all'`` matches no group and v8.4.2 reads an unset index: SIGSEGV).
+  - ``channel``: computed and written on startup and every step;
+  - ``varres``: computed on startup and every 10 minutes, not written on
+    startup;
   - ``channel_skipped``: every mask 0 (the transect is skipped: its sums
     stay 0).
 
@@ -164,10 +168,13 @@ _TRANSECT_STREAM = ("transectTransportOutput", "transectTransport.nc",
                      '<var name="transectVolumeTransportZ"/>'))
 #: the transects input stream (its file written by _transects_file)
 _TRANSECTS_INPUT = ('<stream name="transects" type="input" filename_template="transects.nc" '
-                    'input_interval="initial_only" >\n\t<var_struct name="transects"/>\n</stream>\n')
+                    'input_interval="initial_only" >\n'
+                    + "".join(f'\t<var name="{n}"/>\n' for n in ("transectEdgeMasks", "transectEdgeMaskSigns",
+                                                                 "nTransectsInGroup", "transectsInGroup"))
+                    + '</stream>\n')
 
 
-def _transect(group: str = "all", compute_interval: str = "output_interval", write_on_startup: bool = True) -> dict:
+def _transect(group: str = "", compute_interval: str = "output_interval", write_on_startup: bool = True) -> dict:
     return {**_member("transectTransport", compute_interval, write_on_startup=write_on_startup),
             "config_AM_transectTransport_transect_group": f"'{group}'"}
 
@@ -203,8 +210,8 @@ def _transects_file(init: Path, out: Path, group: str, skipped: bool = False) ->
         ds.createVariable("transectsInGroup", "i4", ("nTransectGroups", "maxTransectsInGroup"))[:] = [[1]]
 
 
-#: transect_transport cases: case -> (the group name in the file, every mask 0)
-TRANSECT_FILES = {"channel": ("all", False), "varres_strait": ("strait", False), "channel_skipped": ("all", True)}
+#: transect_transport cases: case -> (the group name in the file (not read), every mask 0)
+TRANSECT_FILES = {"channel": ("all", False), "varres": ("all", False), "channel_skipped": ("all", True)}
 
 #: group -> case -> (mesh, namelist settings, AM streams)
 GROUPS = {
@@ -246,7 +253,7 @@ GROUPS = {
     },
     "transect_transport": {
         "channel": ("channel", _transect(), (_TRANSECT_STREAM,)),
-        "varres_strait": ("varres", _transect("strait", "00:10:00", write_on_startup=False), (_TRANSECT_STREAM,)),
+        "varres": ("varres", _transect(compute_interval="00:10:00", write_on_startup=False), (_TRANSECT_STREAM,)),
         "channel_skipped": ("channel", _transect(), (_TRANSECT_STREAM,)),
     },
 }

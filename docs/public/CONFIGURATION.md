@@ -1007,14 +1007,20 @@ groups (the `transects` var_struct) from an input stream of the streams file
 input_interval="initial_only"><var_struct name="transects"/></stream>`,
 read once at every start). It carries one correction.
 `woof_transect_transport_group` is `'all'` in correct mode: the file's own
-`nTransects`, `nTransectGroups` and `maxTransectsInGroup` are read, a
-`config_AM_transectTransport_transect_group` of `'all'` or `''` that names no
-group takes every transect, and each transect's sums go to its own row.
-v8.4.2's Registry fixes the three counts to 1, reads an unset group index
-when no group has the configured name, and adds a transect's sums at its
-position in the group (`'refuse'`, exact mode: a file with more than one
-transect or group, or no group of the configured name, is refused; with one
-of each the rows agree). Every computed word is the same in both modes.
+`nTransects`, `nTransectGroups` and `maxTransectsInGroup` and its group names
+are read, a `config_AM_transectTransport_transect_group` of `'all'` or `''`
+that names no group takes every transect, and each transect's sums go to its
+own row. v8.4.2's Registry fixes the three counts to 1; its SMIOL cannot read
+the 1-d text fields `transectNames` and `transectGroupNames` (it logs "1-d
+char variables not yet implemented in SMIOL" and stops), so the group names
+stay blank and only `transect_group = ''` names a group; with no group of the
+configured name (the default `'all'`) it reads an unset group index and
+stops; and it adds a transect's sums at its position in the group
+(`'refuse'`, exact mode: more than one transect or group, a stream reading
+the text fields, or no group of the configured name is refused; the stream
+then lists `transectEdgeMasks`, `transectEdgeMaskSigns`, `nTransectsInGroup`
+and `transectsInGroup` as `<var>` entries, with `transect_group = ''`). Every
+computed word is the same in both modes.
 
 The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, the
 split-explicit step) carries three corrections. `woof_e3sm_framework_constants`,
