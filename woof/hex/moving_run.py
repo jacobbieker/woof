@@ -466,6 +466,10 @@ class Controller:
         # has no progress or carrier hooks, so refuse before any member preparation.
         from .moving_case import resolve_physics
         flags = resolve_physics(self.case, getattr(a, 'forecast_arg', []))
+        from .nest_triggers import moving_refusal as nest_moving_refusal
+        nest_refusal = nest_moving_refusal(flags)
+        if nest_refusal is not None:
+            raise SystemExit(nest_refusal)
         rate = '8'
         for index, flag in enumerate(flags):
             if flag == '--fullstep-lts-max-rate' and index + 1 < len(flags):

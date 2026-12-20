@@ -31,6 +31,7 @@ specifics here.
   - [Hex (MPAS) parity with WRF's options](#hex-mpas-parity-with-wrfs-options)
   - [256-level hex member init and TC potential intensity](#256-level-hex-member-init-and-tc-potential-intensity)
   - [Late nests from a streamed parent](#late-nests-from-a-streamed-parent)
+  - [Conditional nests (`[hex_nests]`): runs the look does not reach are refused](#conditional-nests-hex_nests-runs-the-look-does-not-reach-are-refused)
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
@@ -1940,6 +1941,16 @@ second birth reads only setup arrays, which the restore point leaves alone.
 The nest itself is still built resident: if the plan streams it, the run
 is refused by name (give it `tiles = { mode = "off" }` or `start_from =
 "analysis"`). Covered by CPU wiring tests; not yet run on a card.
+
+### Conditional nests (`[hex_nests]`): runs the look does not reach are refused
+
+`--nest-triggers` is now refused by name, before any card or member
+preparation, wherever the look was silently dropped: active full-step LTS
+on the ArWen-physics route, the partitioned same-host executor
+(`--samehost-devices`, `--hosts`, or a partition the door picks), and a
+moving (storm-following) run (`hexNestsMoving`: the case `physics_args`,
+`--forecast-arg` or a segment). Conditional nests run on whole globes,
+zoom globes and limited-area regions. No numerics change.
 
 ### Moving the hex fine region on conditions
 
