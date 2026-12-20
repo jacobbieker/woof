@@ -261,7 +261,8 @@ def edit_schedule(request):
         if required_seconds is None or required_seconds % 3600:
             raise ValueError("The saved fetch route requires a whole-hour closing boundary")
         fetch_hours = int(required_seconds / 3600)
-        cycle = fetch.parse_cycle(str(hints.get("cycle", "")), source)
+        cycle = fetch.parse_cycle(str(hints.get("cycle", "")), source,
+                                  ic_source=hints.get("earth2_ic_source"))
         expected_start = cycle + timedelta(hours=hints.get("forecast_start_hour", 0))
         if expected_start != exp.start_time:
             raise ValueError("The saved fetch cycle and forecast lead do not match the experiment initialization")

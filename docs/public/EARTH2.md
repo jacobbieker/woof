@@ -597,8 +597,8 @@ woof earth2 --model fcn3 --ic-source earth2-healda-v2 \
   --cycle 2026-11-05T07:40 --hours 24 --area 10,-80,30,-60
 ```
 
-(The `woof earth2` job stops at its WRF setup stage at a minute for now;
-see below.)
+The `woof earth2` regional and nest jobs run through to WRF at the minute
+(below).
 
 woof runs the analysis (an ordinary `earth2-healda-v2` or `earth2-aida`
 fetch, whole globe) at T. A row that reads input history also gets one
@@ -694,12 +694,28 @@ CUDA only. The ERA5 donor of the forecast is the hour at or before T.
 Noise-member batches (`--earth2-members`) still start from their hourly
 analysis only.
 
-`woof earth2` now passes the minute to its setup stage (`woof domain` or
-`cyclone-setup`); it used to drop it. Setup and WRF preparation still
-refuse an Earth-2 forecast source at a minute, by name, until the WRF and
-hex minute-start changes land. Until then a `woof earth2` regional or nest
-job at a minute stops at its setup stage (a `--dry-run` passes), so run the
-forecast row itself with `woof fetch`.
+`woof earth2` regional and nest jobs at a minute run setup, fetch, prep and
+sim. The job passes the minute and the analysis to its setup stage
+(`woof domain` or `cyclone-setup` with `--cycle 2026-11-05T07:40
+--earth2-ic-source earth2-healda-v2`). Setup writes `[fetch].cycle =
+"2026-11-05T07:40"` and `earth2_ic_source = "earth2-healda-v2"`, and the
+WRF start is the cycle itself (`start_time` 07:40, lead 0). The WRF
+boundary source is the forecast. Its frames are at 07:40 + k x step, so
+the preparation retimes nothing and the met_em times are 07:40, 13:40,
+and so on. `woof go` reads the same config: the fetch it starts names
+`--earth2-ic-source`, and its handoff check (`verify_handoff`) takes the
+minute only when the forecast receipt's `ic_analysis` block names that
+analysis. `woof domain --source earth2-fcn3 --cycle 2026-11-05T07:40
+--earth2-ic-source earth2-healda-v2 ...` writes the same config by hand.
+
+Refused by name: a minute cycle on an Earth-2 forecast source with no
+Earth-2 analysis IC (or an hourly one such as `era5`), `earth2_ic_source`
+on any other source or beside `initial_source`, boundary cycle or lead
+offsets on a minute cycle,
+re-timing a config to or from a minute with `woof go --cycle`, and a
+minute cycle in a posted member set's preparation handoff. A whole-hour
+job names no IC to setup (healda-v2 or aida included), so whole-hour
+configs, argv and handoffs are unchanged.
 
 Which rows can start, from the table (`input_channels`, else `channels`;
 `graphcast-operational` takes no `tp06`, per Earth2Studio 1.0.0's

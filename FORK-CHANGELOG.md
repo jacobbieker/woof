@@ -90,6 +90,20 @@ releases and is kept as upstream wrote it.
     `WoofAnalysisSource` and the diagnostic runner use the same rule. Writers and whole-hour bytes are unchanged.
   - No default changes. Whole-hour requests, file names and receipts are unchanged apart from the table hash,
     which moves with the new table entries.
+- Earth-2: `woof earth2` regional and nest jobs run at a minute from an Earth-2 analysis IC (`--ic-source
+  earth2-healda-v2 --cycle 2026-11-05T07:40`): setup, fetch, prep and sim. They stopped at setup before.
+  - `woof domain` and `cyclone-setup` take `--earth2-ic-source`, written as the new `[fetch].earth2_ic_source`
+    hint (Earth-2 forecast sources only, a known IC name). It admits a minute `[fetch].cycle`; the WRF start
+    is the cycle at lead 0. The forecast frames are at 07:40 + k x step, so nothing is retimed.
+  - The minute is kept by `validate_fetch_hints`, `checked_config_fetch_cycle`, `woof go`'s fetch argv,
+    readiness, `verify_handoff` (which also checks the receipt's `ic_analysis` block names that analysis),
+    the cyclone fetch table, out folder and receipt (`YYYYMMDDHHMM`), and download pricing (`[:13]` read
+    07:40 as 07:00).
+  - Refused by name: a minute without an analysis IC, `earth2_ic_source` beside `initial_source`, boundary
+    cycle/lead offsets on a minute cycle, `woof go --cycle` re-timing to or from a minute, a minute in a posted
+    member set's `member_prep`. Posting-schedule matches compare the minute (`fetch.cycle_key`), not `[:13]`.
+  - No default changes. The job and cyclone table write `earth2_ic_source` only at a minute, so whole-hour
+    configs, job argv (healda-v2/aida included), download identity and handoff checks are unchanged.
 - Earth-2: off-cycle analyses. `earth2-aida` and `earth2-healda-v2` take `--cycle` to the minute.
   - AIDA off its 3 h clock plans its background from IFS ENS member 1 leads (exact, one lead, or two
     bracketing leads blended per variable, accumulations as rates). OISST is interpolated between 12 UTC days,

@@ -2375,6 +2375,9 @@ _ADAPTERS = (
             ("earth2_batch_root", "string", None, "shared generated-member batch directory"),
             ("earth2_batch_size", "integer", None, "members per admitted GPU sub-batch"),
             ("earth2_weights_package", "string", None, "local pinned model weight package"),
+            ("earth2_ic_source", "string", None,
+             "the analysis the model starts from (era5, gfs, hrrr, ifs, or an Earth-2 analysis "
+             "earth2-healda-v2 / earth2-aida, which lets --cycle carry a minute)"),
         ),
         cycles=CycleGrid(tuple(range(24)), 0.0, basis="caller-selected analysis initialization"),
         upstream_model_id=None,

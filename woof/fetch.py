@@ -1216,6 +1216,35 @@ def _earth2_forecast_source(source: str) -> bool:
     return bool(key) and model_table()["models"].get(key, {}).get("kind") not in (None, "assimilation")
 
 
+def _check_earth2_ic_source_hint(source: str, ic_source: str) -> None:
+    """``[fetch] earth2_ic_source``: an Earth-2 forecast row's initial-condition source, by name.
+
+    A key that the source would ignore is refused, not carried: on any other
+    source it named nothing the fetch reads, and an unknown name would reach
+    the model run only after the domain and download were written."""
+
+    from woof.earth2_run import model_table, resolve_ic_source
+
+    if not _earth2_forecast_source(source):
+        raise ValueError(f"earth2_ic_source applies to an Earth-2 forecast source (earth2-fcn3, ...), "
+                         f"not {source}; remove it")
+    known = model_table()["runtime"]["initial_condition_sources"]
+    if resolve_ic_source(ic_source) not in known:
+        raise ValueError(f"earth2_ic_source = {ic_source!r} is not an initial-condition source; "
+                         f"one of {', '.join(sorted(known))}")
+
+
+def cycle_key(text: object) -> str:
+    """A cycle string's match key: ``YYYY-MM-DDTHH`` for a whole hour (as the
+    ``[:13]`` matches always read it), ``YYYY-MM-DDTHH:MM`` for a minute cycle,
+    whichever spelling (``2026-11-05T07:40`` or ``2026-11-05T07:40:00Z``) it came in."""
+
+    value = str(text or "")
+    if len(value) >= 16 and value[13] == ":" and value[14:16] != "00":
+        return value[:16]
+    return value[:13]
+
+
 def cycle_text(cycle: datetime) -> str:
     """``YYYY-MM-DDTHH`` at a whole hour (as always), ``YYYY-MM-DDTHH:MM`` off it."""
 
@@ -2713,7 +2742,9 @@ def readiness_for_fetch(args, *, no_probe: bool | None = None,
         late_after_minutes=getattr(args, "late_after_minutes", None),
         nest_start_leads=nest_start_leads,
         no_probe=bool(getattr(args, "no_probe", False)
-                      if no_probe is None else no_probe))
+                      if no_probe is None else no_probe),
+        **({"ic_source": args.earth2_ic_source}
+           if getattr(args, "earth2_ic_source", None) else {}))
 
 
 def _readiness_main(args, source: str) -> int:
@@ -4386,6 +4417,7 @@ def _fetch_gfs_locked(*, cycle: datetime, hours: tuple[int, ...], area: Area,
             area.lat_north, area.lon_east))
         command = [
             "woof", "fetch", "--source", source,
+            # Posted GRIB sources only: their cycles are whole hours (parse_cycle refuses a minute).
             "--cycle", cycle.strftime("%Y-%m-%dT%H"),
             # --hours is the window LENGTH, so a window that begins at a
             # forecast lead resumes to the same set it was cut from.
@@ -4930,6 +4962,7 @@ def _fetch_gfs_fullfile_locked(*, cycle: datetime, hours: tuple[int, ...],
         cadence = hours[1] - hours[0] if len(hours) > 1 else 3
         command = [
             "woof", "fetch", "--source", source,
+            # Posted GRIB sources only: their cycles are whole hours (parse_cycle refuses a minute).
             "--cycle", cycle.strftime("%Y-%m-%dT%H"),
             "--hours", str(hours[-1] - hours[0]),
             "--cadence", str(cadence),
@@ -9513,6 +9546,12 @@ def validate_fetch_hints(table: dict, *, source: str) -> None:
     if table.get("mode") is not None and table["mode"] not in FETCH_MODES:
         raise ValueError(f"mode = {table['mode']!r} in {prefix} is not a fetch mode; "
                          f"what to do: write one of {', '.join(repr(m) for m in FETCH_MODES)}.")
+    if table.get("earth2_ic_source") is not None and table.get("initial_source") is not None:
+        # Asked before boundary_fetch_request, which takes initial_source off the table.
+        raise ValueError(
+            f"earth2_ic_source and initial_source in {prefix} both name the run's start: "
+            "earth2_ic_source is the analysis an Earth-2 forecast source starts from, "
+            "initial_source a separate analysis beside a mapped boundary source; keep one")
     from woof.initial_source import boundary_fetch_request
     table = boundary_fetch_request(table)
     # Common spellings precede every source, product and local-input branch.
@@ -9594,7 +9633,11 @@ def validate_fetch_hints(table: dict, *, source: str) -> None:
             if key in table and not table[key].strip():
                 raise ValueError(f"{key} must be a nonempty string")
         raw_cycle = table.get("cycle")
-        cycle = parse_cycle(raw_cycle, name) if raw_cycle not in (None, "latest") else None
+        ic_source = table.get("earth2_ic_source")
+        if ic_source is not None:
+            _check_earth2_ic_source_hint(name, ic_source)
+        cycle = (parse_cycle(raw_cycle, name, ic_source=ic_source)
+                 if raw_cycle not in (None, "latest") else None)
         if "retrieve" in table and not source_adapters.get_source_adapter(name).fetch_requires_retrieve:
             raise ValueError(_retrieve_inapplicable_refusal(name))
         era5_keys = {"era5_provider", "era5_product"} & table.keys()

@@ -493,7 +493,7 @@ def readiness(source, cycle, hours, *, now=None, **options):
     try:
         adapter = get_source_adapter(source)
         model, row = resolve_model(adapter.model_key)
-        named_cycle = (fetch.parse_cycle(cycle, source)
+        named_cycle = (fetch.parse_cycle(cycle, source, ic_source=options.get("ic_source"))
                        if isinstance(cycle, str) and cycle != "latest" else cycle)
         donor_cycle = (named_cycle.replace(minute=0, second=0, microsecond=0)
                        if isinstance(named_cycle, datetime) else named_cycle)
@@ -659,6 +659,7 @@ def _donor_at_hour(*, table, row, cycle, area, out, force):
     else:
         # Reuse the public fetch route, including its inventory checks and
         # endpoint policy. A donor is an analysis, so only lead zero is read.
+        # The donor is hourly: a minute cycle's donor is the whole hour at or before it (resolve_donor_policy).
         tokens = [sys.executable, "-m", "woof", "fetch", "--source", recipe["source"],
                   "--cycle", cycle.strftime("%Y-%m-%dT%H"), "--hours", "0", "--out", str(analysis)]
         if recipe.get("area"):
@@ -1531,14 +1532,18 @@ def verify_handoff(hints, handoff, *, out):
         from woof.earth2_members import verify_handoff as verify_noise
         return verify_noise(hints, handoff, out=out)
     from concurrent.futures import ThreadPoolExecutor
-    from woof.fetch import cycle_text, parse_cycle
+    from woof.fetch import cycle_text, parse_cycle, source_takes_minute_cycle
     from woof.member_grammar import MemberIdentityRefusal
     from woof.source_adapters import get_source_adapter
     source = get_source_adapter(hints["source"]).source_id
     member, = members_from_flag(hints.get("member"))
     if handoff.get("source") != source or handoff.get("member") != str(member):
         raise MemberIdentityRefusal("Generated source/member differs from the selected handoff")
-    if parse_cycle(handoff["cycle"], source) != parse_cycle(hints["cycle"], source):
+    # [fetch].earth2_ic_source names an Earth-2 analysis IC: the cycle may then
+    # carry the minute the analysis (and so the forecast) was made at.
+    ic_source = hints.get("earth2_ic_source")
+    cycle = parse_cycle(hints["cycle"], source, ic_source=ic_source)
+    if parse_cycle(handoff["cycle"], source, ic_source=ic_source) != cycle:
         raise MemberIdentityRefusal("Generated forcing cycle differs from the selected cycle")
     arguments = list(handoff["argv"])
     if arguments.count("--input-list") != 1:
@@ -1546,9 +1551,17 @@ def verify_handoff(hints, handoff, *, out):
     listing = Path(arguments[arguments.index("--input-list") + 1]).resolve(strict=True)
     fetched = json.loads((listing.parent / RECEIPT).read_text())
     if (fetched["source"] != source or
-            parse_cycle(cycle_text(datetime.fromisoformat(str(fetched["cycle"]))), source)
-            != parse_cycle(hints["cycle"], source)):
+            parse_cycle(cycle_text(datetime.fromisoformat(str(fetched["cycle"]))), source, ic_source=ic_source)
+            != cycle):
         raise MemberIdentityRefusal("Generated receipt source/cycle differs from the request")
+    # The receipt's ic_analysis block is what the forecast actually started from.
+    made_from = (fetched.get("ic_analysis") or {}).get("source")
+    if cycle.minute and made_from is None and not source_takes_minute_cycle(source):
+        raise MemberIdentityRefusal("Generated forecast at a minute names no Earth-2 analysis IC (ic_analysis) "
+                                    "in its receipt; only a forecast started from one runs off the hour")
+    if analysis_ic(ic_source) is not None and made_from != resolve_ic_source(ic_source):
+        raise MemberIdentityRefusal(f"Generated forecast started from {made_from or 'its hourly analysis'}, "
+                                    f"not [fetch].earth2_ic_source = {ic_source}")
     expected = [item for item in fetched["runner"]["files"]
                 if item["member"] == member and item["lead_hours"] >= fetched["forecast_start_hour"]]
     paths = [str(Path(line).resolve(strict=True)) for line in listing.read_text().splitlines() if line.strip()]

@@ -48,7 +48,15 @@ def boundary_fetch_request(table):
             raise ValueError("boundary cycle and lead offsets must sum to zero to preserve the forecast start")
         lag = -cycle_offset
         if request.get("cycle") and request["cycle"] != "latest":
-            moment = parse_cycle(str(request["cycle"]), request["source"])
+            moment = parse_cycle(str(request["cycle"]), request["source"],
+                                 ic_source=request.get("earth2_ic_source"))
+            if moment.minute:
+                # An Earth-2 forecast started from an analysis at a minute is
+                # its own run; it has no earlier posted cycle to lag onto.
+                raise ValueError(
+                    f"[fetch].cycle {request['cycle']} starts at a minute from an Earth-2 analysis; "
+                    "boundary_cycle_offset_hours and boundary_lead_offset_hours lag onto an earlier "
+                    "posted cycle, which a run made at that minute does not have; remove them")
             lag = _covering_lag(request, moment, lead, lag)
             request["cycle"] = (moment - timedelta(hours=lag)).strftime("%Y-%m-%dT%H")
         request["forecast_start_hour"] = lead + lag

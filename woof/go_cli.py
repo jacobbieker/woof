@@ -207,7 +207,11 @@ def checked_config_fetch_cycle(fetch_table: dict, *, start_time=None, analysis_s
             "[experiment].start_time. Regenerate the config with "
             "`woof domain --cycle latest` and the same domain options, "
             "which resolves the cycle and experiment start together.")
-    cycle = parse_cycle(raw, str(fetch_table["source"]))
+    # An Earth-2 forecast row started from an Earth-2 analysis
+    # ([fetch].earth2_ic_source) runs at the cycle's minute; its start is
+    # that cycle at lead 0, so the exact-clock check below holds as written.
+    cycle = parse_cycle(raw, str(fetch_table["source"]),
+                        ic_source=fetch_table.get("earth2_ic_source"))
     if isinstance(start_time, datetime) and start_time.tzinfo is None:
         lead = fetch_table.get("forecast_start_hour", 0)
         if isinstance(lead, bool) or not isinstance(lead, int) or lead < 0:
@@ -3207,7 +3211,8 @@ def future_cycle_refusal(plan: dict, *, now=None) -> str | None:
         return None
     source = str(plan.get("source") or "")
     try:
-        cycle = _datetime.strptime(str(plan.get("cycle") or "")[:13], "%Y-%m-%dT%H")
+        key = fetch.cycle_key(plan.get("cycle"))
+        cycle = _datetime.strptime(key, "%Y-%m-%dT%H:%M" if len(key) == 16 else "%Y-%m-%dT%H")
         if not (fetch.cycle_is_probeable(source)
                 and source_posting.posting(source).waited):
             return None
@@ -3908,9 +3913,10 @@ def _fresh_schedule(folder: Path, plan: dict, *, since: float) -> bool:
         return False
     if not isinstance(schedule, dict):
         return False
-    cycle = str(plan.get("cycle") or "")[:13]
+    from woof.fetch import cycle_key
+    cycle = cycle_key(plan.get("cycle"))
     return (schedule.get("source") == plan.get("source")
-            and str(schedule.get("cycle") or "")[:13] == cycle)
+            and cycle_key(schedule.get("cycle")) == cycle)
 
 
 def _record_fetch_end(folder: Path, plan: dict, *, since: float,
