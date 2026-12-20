@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Earth-2 noise-member batches (`--member n<seed>` with `--earth2-members`, as the WRF ensemble
+  recipe binds them) start from an Earth-2 analysis (`--earth2-ic-source earth2-aida` or
+  `earth2-healda-v2`, `--earth2-ic-analysis DIR`), at a whole hour or any minute. They were refused
+  ("start from their hourly analysis only"). Every member starts from the one analysed state; the
+  batch identity holds the analysis frames' sha256, and the member handoff keeps the minute. An
+  hourly IC source still refuses a minute batch by name. Whole-hour batches from hourly IC sources
+  are unchanged (same identity, same bytes).
 - Fix: `woof earth2 --storm ... --nest ... --area` checks a fresh fetch's coverage too. The
   forecast is fetched for the job `--area` (plus its half-degree halo) before the storm is
   placed, so the storm-centred parent from `cyclone-setup` could reach past it, and prep

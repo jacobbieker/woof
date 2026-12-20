@@ -1521,12 +1521,13 @@ def fetch(args) -> int:
     if ic_analysis and not ic_source:
         ic_source = ic_source_of_analysis(ic_analysis)
     if getattr(args, "earth2_members", None) or str(getattr(args, "member", "") or "").startswith("n"):
-        if analysis_ic(ic_source) is not None:
-            raise ValueError("Earth-2 noise-member batches start from their hourly analysis only; start a "
-                             "member list (--member 0,1,...) from an Earth-2 analysis instead")
+        # A noise batch from an Earth-2 analysis starts every member from the same analysed state, at any minute.
         from woof.earth2_members import fetch_member
         fetch_member(args, model=getattr(args, "model", None) or get_source_adapter(args.source).model_key,
-                     cycle=parse_cycle(args.cycle, cycle_source), area=area)
+                     cycle=(parse_cycle(args.cycle, cycle_source, ic_source=ic_source) if ic_source
+                            else parse_cycle(args.cycle, cycle_source)), area=area,
+                     ic_source=ic_source, ic_analysis=ic_analysis,
+                     obs_source=getattr(args, "earth2_obs", None) or "nnja")
         return 0
     source = str(args.source)
     model = getattr(args, "model", None) or get_source_adapter(source).model_key
