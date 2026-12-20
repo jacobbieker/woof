@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `tools/earth2_da_spread_skill.py --gross-error K` (opt-in): leaves out reports with
+  |O - control| > K sigma_o (WRFDA OBSPROC `obserr.txt`, FM-35 sondes, FM-12 land surface; WRFDA's
+  check_max_iv uses K = 5) and records `gross_rejected` per set. Sonde u outliers up to 249 m/s had
+  dominated the sonde wind RMS. Scores without the flag are unchanged.
 - Fix: the Earth2Studio remedy line for the `[cyclone]` extra (WOOF_EARTH2_PYTHON or no
   managed environment) now names the packages the managed build installs for this driver's
   recipe, with cuCIM held below 26.12 (`cucim-cu13>=25.4.0,<26.12`, or the cu12 wheels on a

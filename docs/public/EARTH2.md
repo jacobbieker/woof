@@ -840,3 +840,9 @@ of the O-A check above (land surface 2 m temperature and 10 m wind,
 sondes at 13 levels and at 500 hPa). For each set it gives the RMSE of
 the ensemble mean, the control's RMSE, the spread (ddof 1) and their
 ratio. Run it with `$WOOF_EARTH2_PYTHON`, or pass `--obs REPORTS.parquet`.
+`--gross-error K` (off by default) leaves out reports with
+|O - control| > K sigma_o, sigma_o being OBSPROC's error (WRFDA
+`obserr.txt`) for a sonde (FM-35) or land surface report (FM-12) at its
+pressure; WRFDA's `check_max_iv` uses K = 5 on O-B. Humidity is not
+checked. Each set records `gross_rejected`. Without it, sonde u reports
+up to 249 m/s (bad decodes) dominate the sonde wind RMS.
