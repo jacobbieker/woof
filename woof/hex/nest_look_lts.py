@@ -157,7 +157,8 @@ class LtsLook:
     def __init__(self, trigger: Any, cp: Any, *, n_cells: int, top: int, classes: int) -> None:
         refusal = None
         #: A moving segment's carried trigger (A2): each look's state is written before the segment can seal
-        #: its carrier, so a pre-launched next segment arms on it (one wait on the card per look).
+        #: its carrier, so a pre-launched next segment arms on it (every poll drains; it waits on the card only
+        #: while a look is pending).
         self.carried = getattr(trigger, "clock_offset_s", None) is not None
         if self.carried:
             from .nest_triggers import carried_clock_refusal

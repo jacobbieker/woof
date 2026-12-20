@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import json
+from pathlib import Path
 from argparse import Namespace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -326,11 +327,19 @@ def test_arwen_class_executor_passes_the_nest_check_with_the_root(monkeypatch, c
     else:
         monkeypatch.delenv(CARRIED_ROOT_ENV, raising=False)
     monkeypatch.setattr(fullstep_lts_admission, "moving_region_requested", lambda: True)
+
+    class Passed(Exception):
+        pass
+
+    class Host(dict):
+        def __getitem__(self, key):        # the host's first indexed read comes after the nest check
+            raise Passed(key)
+
     call = lambda: fullstep.execute_fullstep_lts(
-        SimpleNamespace(proof=None), native_execute=None, policy={}, host={}, schedule={}, cache_root=None,
+        SimpleNamespace(proof=None), native_execute=None, policy={}, host=Host(), schedule={}, cache_root=None,
         output_root=None, arwen_checkout=None, source_receipt={}, authority_receipt={}, fingerprint_every=0)
     if carried:
-        with pytest.raises(KeyError, match="config"):     # past the nest check: the next read is the host's config
+        with pytest.raises(Passed):
             call()
     else:
         with pytest.raises(NestTriggerRefusal, match=nt.MOVING_SPEC_NAME):
@@ -426,3 +435,50 @@ def test_the_carried_look_on_the_device_is_the_host_look(route, tmp_path, monkey
         assert np.array_equal(device_record[:, [0, 1, 3]], host_record[:, [0, 1, 3]])
         np.testing.assert_allclose(device_record, host_record, rtol=1e-12 if active == "cuda" else 1e-9,
                                    atol=0.0 if active == "cuda" else 1e-9)
+
+
+# --------------------------------------------------------------------------- re-runs, stale roots, odd dt
+
+def test_a_re_run_segment_resumes_the_state_at_its_own_start(host_card, tmp_path):
+    """A segment re-run from an earlier carrier (retry, fallback, resumed controller) must not count looks,
+    sustain or firings a later segment already took: it resumes the carried history at its start."""
+    _records, root = run_moving("arwen", np, tmp_path)
+    final = json.loads((root / nt.STATE_NAME).read_text())["state"]
+    at_move = nt.carried_state(root, 2700.0)
+    assert len(final["firings"]) == 2 and len(at_move.firings) == 1
+    history = [json.loads(line) for line in (root / nt.STATE_HISTORY_NAME).read_text().splitlines()]
+    assert [row["model_seconds"] for row in history] == [900.0, 1800.0, 2700.0, 3600.0, 4500.0, 5400.0, 6300.0]
+    assert at_move.to_dict() == history[2]["state"]
+    assert nt.carried_state(root, 0.0) is None
+
+
+def test_a_fresh_run_sets_aside_a_stale_root_once(tmp_path, monkeypatch):
+    from woof.hex.moving_run import Controller
+
+    monkeypatch.delenv(CARRIED_ROOT_ENV, raising=False)
+    root = tmp_path / "run" / "nest-triggers"
+    root.mkdir(parents=True)
+    (root / nt.LOOKS_NAME).write_text("{}\n")
+    events = []
+    fake = _controller(tmp_path, ["--nest-triggers", "t.toml"])
+    fake.state = {"segments": []}
+    fake.event = lambda kind, **data: events.append((kind, data))
+    member = dict(mesh_rows=str(tmp_path / "rows.json"))
+    Controller.segment_env(fake, member, tmp_path / "c", tmp_path / "b.pkl", None, None, None)
+    assert [kind for kind, _ in events] == ["set-aside-stale-nest-triggers"]
+    assert root.is_dir() and not (root / nt.LOOKS_NAME).exists()
+    assert (Path(events[0][1]["retained"]) / nt.LOOKS_NAME).is_file()
+    (root / nt.LOOKS_NAME).write_text("{}\n")            # this run's own rows are kept on the next segment
+    Controller.segment_env(fake, member, tmp_path / "c", tmp_path / "b.pkl", None, None, None)
+    assert len(events) == 1 and (root / nt.LOOKS_NAME).is_file()
+    resumed = _controller(tmp_path, ["--nest-triggers", "t.toml"])
+    resumed.state = {"segments": [{"index": 0}]}
+    resumed.event = fake.event
+    Controller.segment_env(resumed, member, tmp_path / "c", tmp_path / "b.pkl", None, None, None)
+    assert len(events) == 1
+
+
+def test_a_decimal_dt_on_the_macro_grid_is_admitted(tmp_path):
+    assert nt.carried_clock_refusal(900.0, 0.1, 2700.0, top=5) is None
+    assert nt.carried_clock_refusal(900.0, 1.0 / 3.0, 2700.0, top=3) is None
+    assert "starts at 2700.05 s" in nt.carried_clock_refusal(900.0, 0.1, 2700.05, top=5)

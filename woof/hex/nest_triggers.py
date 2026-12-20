@@ -108,6 +108,9 @@ FIRING_SCHEMA = "gpuwm-hex.nest-firing.v1"
 FIRINGS_NAME = "nest-triggers.jsonl"
 LOOKS_NAME = "nest-trigger-looks.jsonl"
 STATE_NAME = "nest-trigger-state.json"
+#: A moving run's carried root (A2): one state row per look on the run clock, so a re-run segment resumes
+#: the state as it stood at its own start, not a later segment's.
+STATE_HISTORY_NAME = "nest-trigger-state-history.jsonl"
 #: Every nest add-nest starts on this parent (hand-placed, added mid-run, or a
 #: firing), one row when its forecast starts and one when it ends.  The loop reads
 #: it so a firing never lands on a storm a nest the user already has covers.
@@ -976,6 +979,9 @@ class LoopTrigger:
         temporary.write_text(json.dumps({"step": meta["step"], "state": self.state.to_dict()}, sort_keys=True),
                              encoding="utf-8")
         os.replace(temporary, state)
+        if self.clock_offset_s is not None:
+            append_row(self.run_dir / STATE_HISTORY_NAME, {"model_seconds": float(meta["model_seconds"]),
+                                                           "step": meta["step"], "state": self.state.to_dict()})
         if firing is not None:
             firing = {**firing, "look_valid": look["valid"],
                       "nest_start_valid": valid_time(self.run_start, firing["nest_start_s"]),
@@ -1000,11 +1006,16 @@ def carried_clock_refusal(cadence_s: float, dt_s: float, clock_offset_s: float, 
 
     macro = float(dt_s) * int(top)
     unit = f"macro step ({int(top)} x {float(dt_s):g} s)" if int(top) > 1 else f"step ({float(dt_s):g} s)"
-    if float(cadence_s) % macro:
+
+    def off(value: float) -> bool:
+        whole = round(float(value) / macro)
+        return abs(float(value) - whole * macro) > 1e-9 * max(1.0, abs(float(value)))
+
+    if off(cadence_s):
         return (f"[{TABLE}] cadence_s {float(cadence_s):g} s is not a whole number of this member's {unit}: a "
                 "moving run looks on its own clock across members, so the cadence must be a whole number of "
                 "macro steps on every member's dt. Set cadence_s to a multiple of every member's macro step")
-    if float(clock_offset_s) % macro:
+    if off(clock_offset_s):
         return (f"[{TABLE}] this moving segment starts at {float(clock_offset_s):g} s, off this member's {unit} "
                 f"grid, so its looks at multiples of cadence_s {float(cadence_s):g} s would miss the macro "
                 "boundaries. Move only on frames that are whole macro steps of every member's dt")
@@ -1099,6 +1110,24 @@ NEST_TRIGGERS_ENV = "WOOF_HEX_NEST_TRIGGERS"
 CARRIED_ROOT_ENV = "WOOF_HEX_CARRIED_NEST_TRIGGERS"
 
 
+def carried_state(root: Path, clock_offset_s: float) -> TriggerState | None:
+    """The carried state as it stood at ``clock_offset_s`` (the last look at or before it), or None.
+
+    A segment re-run from an earlier carrier (a retry, a fallback, a resumed controller) must not count the
+    looks, sustain or firings a later segment already took (:data:`STATE_HISTORY_NAME`)."""
+
+    path = Path(root) / STATE_HISTORY_NAME
+    if clock_offset_s <= 0.0 or not path.is_file():
+        return None
+    best = None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.strip():
+            row = json.loads(line)
+            if float(row["model_seconds"]) <= clock_offset_s + 1e-6:
+                best = row
+    return None if best is None else TriggerState.from_dict(best["state"])
+
+
 def arm_loop(table_path: Path | str, *, run_dir: Path, start_text: str, start_step: int, dt_s: float,
              parent_seconds: float, mesh: Any, owned_cells: int, available_sources: Sequence[str],
              cp: Any, clock_offset_s: float | None = None) -> LoopTrigger:
@@ -1130,7 +1159,9 @@ def arm_loop(table_path: Path | str, *, run_dir: Path, start_text: str, start_st
         n_edges_on_cell=np.asarray(mesh.nEdgesOnCell), owned_cells=int(owned_cells))
     state = None
     state_path = Path(run_dir) / STATE_NAME
-    if (start_step > 0 or (clock_offset_s or 0.0) > 0.0) and state_path.is_file():
+    if clock_offset_s is not None:
+        state = carried_state(Path(run_dir), float(clock_offset_s))
+    elif start_step > 0 and state_path.is_file():
         state = TriggerState.from_dict(json.loads(state_path.read_text(encoding="utf-8"))["state"])
     # The two fire-time checks (woof.hex.nest_budget): the remaining hold must
     # cover one more nest (the site's prices, <out>/nest-hold.json), and the
@@ -1162,8 +1193,9 @@ MOVING_REFUSAL = (
     f"{MOVING_SPEC_NAME}: [{TABLE}] (--nest-triggers) is refused in a moving (storm-following) run. Conditional "
     "nests run on whole globes, zoom globes and limited-area regions; a moving run's segments run on different "
     "member meshes with active local time stepping; the trigger state is carried across them, but no add-nest "
-    "--watch frame stream is stitched across them yet, so a firing's nest could not follow. Drop --nest-triggers from the case physics_args / --forecast-arg, or run "
-    "the conditional nest on a fixed globe whose fine region covers the path")
+    "--watch frame stream is stitched across them yet, so a firing's nest could not follow. Drop --nest-triggers "
+    "from the case physics_args / --forecast-arg, or run the conditional nest on a fixed globe whose fine region "
+    "covers the path")
 
 
 def names_nest_triggers(argv: Sequence[Any]) -> bool:

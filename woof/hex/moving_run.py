@@ -65,13 +65,14 @@ CARRIED_STATE_VARIABLES = ('WOOF_HEX_CARRIED_NEST_TRIGGERS',)
 NEST_TRIGGER_ROOT = 'nest-triggers'
 
 
-def nest_trigger_root(case, a):
-    """``<out>/nest-triggers`` when the case or --forecast-arg names --nest-triggers, else None."""
+def nest_trigger_root(case, a, source=None):
+    """``<out>/nest-triggers`` when the segment's flags (case, --forecast-arg, ``source`` defaults) name
+    --nest-triggers, else None."""
     if not case:
         return None
     from .moving_case import resolve_physics
     from .nest_triggers import names_nest_triggers
-    if not names_nest_triggers(resolve_physics(case, getattr(a, 'forecast_arg', None) or [])):
+    if not names_nest_triggers(resolve_physics(case, getattr(a, 'forecast_arg', None) or [], source=source)):
         return None
     return Path(a.out) / NEST_TRIGGER_ROOT
 
@@ -1587,10 +1588,19 @@ class Controller:
             env[RESIDENT_ENV] = '1'
         if self.a.device is not None:
             env['CUDA_VISIBLE_DEVICES'] = visible_devices_for(self.a.device)
-        root = nest_trigger_root(getattr(self, 'case', None), self.a)
+        root = nest_trigger_root(getattr(self, 'case', None), self.a, getattr(self, 'init_source', None))
         if root is not None:
-            # One trigger state for the whole run (A2): every segment arms there on its member mesh.
+            # One trigger state for the whole run (A2): every segment arms there on its member mesh.  A fresh
+            # run (no segment recorded yet) sets aside what an earlier run left in the same --out.
             from .nest_triggers import CARRIED_ROOT_ENV
+            state = getattr(self, 'state', None)
+            if (root.exists() and state is not None and not state.get('segments')
+                    and not getattr(self, '_nest_root_fresh', False)):
+                from uuid import uuid4
+                stale = root.with_name(f'{root.name}.stale-{uuid4().hex}')
+                root.rename(stale)
+                self.event('set-aside-stale-nest-triggers', path=str(root), retained=str(stale))
+            self._nest_root_fresh = True
             root.mkdir(parents=True, exist_ok=True)
             env[CARRIED_ROOT_ENV] = str(root)
         if checkpoint_in:
