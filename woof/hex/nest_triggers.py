@@ -876,7 +876,7 @@ class LoopTrigger:
                  state: TriggerState | None = None,
                  fits: Callable[[Mapping[str, Any]], tuple[bool, str]] | None = None,
                  hold_left: Callable[[Mapping[str, Any]], tuple[bool, str]] | None = None,
-                 parent_seconds: float | None = None) -> None:
+                 parent_seconds: float | None = None, clock_offset_s: float | None = None) -> None:
         self.fields = load_field_table() if fields is None else dict(fields)
         self.table = dict(table)
         self.run_dir = Path(run_dir)
@@ -884,6 +884,15 @@ class LoopTrigger:
         self.dt_s = float(dt_s)
         every = self.table["cadence_s"] / self.dt_s
         self.every_steps = max(1, int(round(every)))
+        # A moving segment (carried trigger, A2): looks on the run clock, which starts ``clock_offset_s``
+        # before this segment's step 0.  None: the run's own clock (every other run, unchanged).
+        self.clock_offset_s = None if clock_offset_s is None else float(clock_offset_s)
+        self.offset_steps = 0
+        if self.clock_offset_s is not None:
+            refusal = carried_clock_refusal(self.table["cadence_s"], self.dt_s, self.clock_offset_s)
+            if refusal is not None:
+                raise NestTriggerRefusal(refusal)
+            self.offset_steps = int(round(self.clock_offset_s / self.dt_s))
         self.evaluator = DeviceEvaluator(self.table, geometry, self.fields, xp=xp)
         if available_sources is not None:
             missing = sorted(set(self.evaluator.needed_sources()) - set(available_sources))
@@ -907,13 +916,22 @@ class LoopTrigger:
         self.hold_left = hold_left
         self.look_seconds = 0.0
         self.looks_launched = 0
-        append_row(self.run_dir / LOOKS_NAME, {"armed": True, "schema": SCHEMA, "table": self.table,
-                                               "area_cells": geometry.size,
-                                               "area_km2": round(float(geometry.area_km2.sum()), 1),
-                                               "every_steps": self.every_steps})
+        armed = {"armed": True, "schema": SCHEMA, "table": self.table, "area_cells": geometry.size,
+                 "area_km2": round(float(geometry.area_km2.sum()), 1), "every_steps": self.every_steps}
+        if self.clock_offset_s is not None:
+            # One armed row per segment: the area re-cut on this member's mesh, on the run clock.
+            armed.update(clock_offset_s=self.clock_offset_s, offset_steps=self.offset_steps, dt_s=self.dt_s)
+        append_row(self.run_dir / LOOKS_NAME, armed)
 
     def due(self, step: int) -> bool:
-        return step % self.every_steps == 0
+        return (self.offset_steps + step) % self.every_steps == 0
+
+    def model_seconds(self, step: int) -> float:
+        """Run-clock seconds at this segment's local ``step``."""
+
+        if self.clock_offset_s is None:
+            return step * self.dt_s
+        return self.clock_offset_s + step * self.dt_s
 
     def needed_sources(self) -> list[str]:
         """The sources this table's tests read (a route forms only these on a look step)."""
@@ -933,8 +951,8 @@ class LoopTrigger:
     def look(self, step: int, arrays: Mapping[str, Any]) -> None:
         import time as _time
         mark = _time.perf_counter()
-        model_seconds = step * self.dt_s
-        self.evaluator.launch(arrays, step=step, model_seconds=model_seconds,
+        model_seconds = self.model_seconds(step)
+        self.evaluator.launch(arrays, step=self.offset_steps + step, model_seconds=model_seconds,
                               nests=self.live_footprints(model_seconds))
         self.look_seconds += _time.perf_counter() - mark
         self.looks_launched += 1
@@ -966,9 +984,31 @@ class LoopTrigger:
         return firing
 
     def receipt(self) -> dict[str, Any]:
-        return {"schema": SCHEMA, "looks": self.looks_launched, "every_steps": self.every_steps,
-                "launch_host_seconds": round(self.look_seconds, 4),
-                "firings": self.state.firings, "state": self.state.to_dict()}
+        receipt = {"schema": SCHEMA, "looks": self.looks_launched, "every_steps": self.every_steps,
+                   "launch_host_seconds": round(self.look_seconds, 4),
+                   "firings": self.state.firings, "state": self.state.to_dict()}
+        if self.clock_offset_s is not None:
+            receipt["carried"] = {"root": str(self.run_dir), "clock_offset_s": self.clock_offset_s,
+                                  "offset_steps": self.offset_steps, "dt_s": self.dt_s}
+        return receipt
+
+
+def carried_clock_refusal(cadence_s: float, dt_s: float, clock_offset_s: float, top: int = 1) -> str | None:
+    """Why a carried look (moving segment) cannot keep the run's cadence on this member, or None.
+
+    Needs the cadence and the segment start to be whole multiples of ``top`` member steps of ``dt_s``."""
+
+    macro = float(dt_s) * int(top)
+    unit = f"macro step ({int(top)} x {float(dt_s):g} s)" if int(top) > 1 else f"step ({float(dt_s):g} s)"
+    if float(cadence_s) % macro:
+        return (f"[{TABLE}] cadence_s {float(cadence_s):g} s is not a whole number of this member's {unit}: a "
+                "moving run looks on its own clock across members, so the cadence must be a whole number of "
+                "macro steps on every member's dt. Set cadence_s to a multiple of every member's macro step")
+    if float(clock_offset_s) % macro:
+        return (f"[{TABLE}] this moving segment starts at {float(clock_offset_s):g} s, off this member's {unit} "
+                f"grid, so its looks at multiples of cadence_s {float(cadence_s):g} s would miss the macro "
+                "boundaries. Move only on frames that are whole macro steps of every member's dt")
+    return None
 
 
 def read_other_nests(run_dir: Path, run_start: str) -> list[dict[str, Any]]:
@@ -1053,9 +1093,15 @@ def load_table_file(path: Path, *, start: datetime | None = None) -> dict[str, A
 NEST_TRIGGERS_ENV = "WOOF_HEX_NEST_TRIGGERS"
 
 
+#: A moving run's carried trigger root (``<run>/nest-triggers``): set by the moving controller only
+#: (moving_run.Controller.segment_env); each segment arms there on its member mesh and the run clock.
+#: Not a ``WOOF_HEX_MOVING_*`` name: alone it must not read as a moving launch.
+CARRIED_ROOT_ENV = "WOOF_HEX_CARRIED_NEST_TRIGGERS"
+
+
 def arm_loop(table_path: Path | str, *, run_dir: Path, start_text: str, start_step: int, dt_s: float,
              parent_seconds: float, mesh: Any, owned_cells: int, available_sources: Sequence[str],
-             cp: Any) -> LoopTrigger:
+             cp: Any, clock_offset_s: float | None = None) -> LoopTrigger:
     """The armed look for one forecast's step loop: the ArWen-physics driver and the MPAS-physics route both call this.
 
     THE BREAKAGE ONE ARMING PREVENTS: until 2026-10-24 the arming lived inside
@@ -1068,6 +1114,9 @@ def arm_loop(table_path: Path | str, *, run_dir: Path, start_text: str, start_st
     are the arrays the route forms on the card; a table reading another is
     refused here by :class:`LoopTrigger`, before the first step.  A resumed run
     (``start_step`` > 0) carries its firings, sustain counters and cooldown.
+
+    ``clock_offset_s`` (a moving segment, A2): ``run_dir`` is the run's carried root, ``start_text`` the
+    run's start, ``parent_seconds`` the whole run; a segment past 0 resumes the carried state.
     """
 
     from .card_ledger import CardLedger
@@ -1081,7 +1130,7 @@ def arm_loop(table_path: Path | str, *, run_dir: Path, start_text: str, start_st
         n_edges_on_cell=np.asarray(mesh.nEdgesOnCell), owned_cells=int(owned_cells))
     state = None
     state_path = Path(run_dir) / STATE_NAME
-    if start_step > 0 and state_path.is_file():
+    if (start_step > 0 or (clock_offset_s or 0.0) > 0.0) and state_path.is_file():
         state = TriggerState.from_dict(json.loads(state_path.read_text(encoding="utf-8"))["state"])
     # The two fire-time checks (woof.hex.nest_budget): the remaining hold must
     # cover one more nest (the site's prices, <out>/nest-hold.json), and the
@@ -1094,7 +1143,7 @@ def arm_loop(table_path: Path | str, *, run_dir: Path, start_text: str, start_st
     trigger = LoopTrigger(
         table, run_dir=Path(run_dir), run_start=start_text, dt_s=float(dt_s),
         geometry=geometry, xp=cp, available_sources=list(available_sources), state=state,
-        parent_seconds=float(parent_seconds),
+        parent_seconds=float(parent_seconds), clock_offset_s=clock_offset_s,
         fits=nest_budget.card_fit_hook(Path(run_dir), ledger),
         hold_left=nest_budget.hold_left_hook(Path(run_dir), lambda: holder["trigger"].state.firings))
     holder["trigger"] = trigger
@@ -1112,8 +1161,8 @@ MOVING_SPEC_NAME = "hexNestsMoving"
 MOVING_REFUSAL = (
     f"{MOVING_SPEC_NAME}: [{TABLE}] (--nest-triggers) is refused in a moving (storm-following) run. Conditional "
     "nests run on whole globes, zoom globes and limited-area regions; a moving run's segments run on different "
-    "member meshes with active local time stepping, and no trigger state or frame stream is carried across them "
-    "yet, so the look would be dropped. Drop --nest-triggers from the case physics_args / --forecast-arg, or run "
+    "member meshes with active local time stepping; the trigger state is carried across them, but no add-nest "
+    "--watch frame stream is stitched across them yet, so a firing's nest could not follow. Drop --nest-triggers from the case physics_args / --forecast-arg, or run "
     "the conditional nest on a fixed globe whose fine region covers the path")
 
 

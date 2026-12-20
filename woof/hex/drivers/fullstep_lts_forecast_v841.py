@@ -411,12 +411,38 @@ def installed(forecast, *, policy: Mapping[str, Any]):
         forecast.execute_forecast = previous
 
 
+def nest_carried_root(nest_table, *, moving, environ=None):
+    """The carried trigger root of a moving segment (woof.hex.nest_triggers.CARRIED_ROOT_ENV), or None."""
+
+    from woof.hex.nest_triggers import CARRIED_ROOT_ENV
+
+    environ = os.environ if environ is None else environ
+    return (environ.get(CARRIED_ROOT_ENV) or None) if nest_table and moving else None
+
+
+def nest_class_refusal(nest_table, *, moving, devices, environ=None):
+    """Why this class run cannot arm ``[hex_nests]``, or None: a moving segment without the controller's
+    carried root (A2), or several cards."""
+
+    from woof.hex.nest_triggers import MOVING_REFUSAL, arwen_route_refusal
+
+    if not nest_table:
+        return None
+    if moving and nest_carried_root(nest_table, moving=moving, environ=environ) is None:
+        return MOVING_REFUSAL
+    if devices is not None and len(devices) > 1:
+        return arwen_route_refusal(samehost=True)
+    return None
+
+
 def _arm_class_look(table_path, *, host, schedule, output_root, start_step, base_dt, top, stacks, layouts,
-                    class_meshes, n_global_cells, cp):
+                    class_meshes, n_global_cells, cp, carried_root=None, clock_offset=0.0):
     """The armed ``[hex_nests]`` look of a one-card class run (woof.hex.nest_look_lts), or None without a table.
 
     The same arming as the fixed step (run_cuda_v841_forecast._arm_nest_trigger, woof.hex.nest_triggers.arm_loop)
-    on the global mesh; each class then joins with its own mesh, owned cells and ``cell_l2g``."""
+    on the global mesh; each class then joins with its own mesh, owned cells and ``cell_l2g``.  A moving
+    segment (``carried_root``) arms in the run's carried root on the run clock: ``clock_offset`` is the
+    segment's start and ``schedule`` the run's start and the rest of its hours."""
 
     if not table_path:
         return None
@@ -425,15 +451,16 @@ def _arm_class_look(table_path, *, host, schedule, output_root, start_step, base
 
     mesh = host["prepared"].mesh
     steps = int(schedule["steps"])
+    segment_seconds = (float(schedule["forecast_hours"]) * 3600.0 if schedule.get("forecast_hours") is not None
+                       else float(steps) * float(base_dt))
     trigger = nest_triggers.arm_loop(
-        table_path, run_dir=Path(output_root), start_text=str(schedule["start_time"]), start_step=int(start_step),
-        dt_s=float(base_dt),
-        parent_seconds=(float(schedule["forecast_hours"]) * 3600.0 if schedule.get("forecast_hours") is not None
-                        else float(steps) * float(base_dt)),
+        table_path, run_dir=Path(carried_root or output_root), start_text=str(schedule["start_time"]),
+        start_step=int(start_step), dt_s=float(base_dt),
+        parent_seconds=(segment_seconds if carried_root is None else float(clock_offset) + segment_seconds),
         mesh=mesh, owned_cells=int(mesh.n_cells),
         available_sources=((["refl10cm"] if all(stack["backend"].computes_reflectivity() for stack in stacks)
                             else []) + list(nest_look_dycore.SOURCES)),
-        cp=cp)
+        cp=cp, clock_offset_s=None if carried_root is None else float(clock_offset))
     look = LtsLook(trigger, cp, n_cells=max(int(n_global_cells), int(mesh.n_cells)), top=int(top),
                    classes=len(layouts))
     names = list(host.get("scalar_names") or ())
@@ -461,13 +488,15 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
     # the receipt carries no moving keys.
     moving_requested = moving_region_requested()
     # [hex_nests] (woof.hex.nest_look_lts): the class executor looks at macro boundaries on one card. A moving
-    # segment and the multi-card blocks are refused by name here, before any carrier or card is touched.
-    from woof.hex.nest_triggers import NEST_TRIGGERS_ENV, MOVING_REFUSAL, NestTriggerRefusal, arwen_route_refusal
+    # segment without the controller's carried root (A2) and the multi-card blocks are refused by name here,
+    # before any carrier or card is touched.
+    from woof.hex.nest_triggers import NEST_TRIGGERS_ENV, NestTriggerRefusal
     nest_table = host.get("nest_triggers") or os.environ.get(NEST_TRIGGERS_ENV)
-    if nest_table and (moving_requested or os.environ.get("WOOF_HEX_MOVING_CHECKPOINT_IN")):
-        raise NestTriggerRefusal(MOVING_REFUSAL)
-    if nest_table and devices is not None and len(devices) > 1:
-        raise NestTriggerRefusal(arwen_route_refusal(samehost=True))
+    nest_moving = bool(moving_requested or os.environ.get("WOOF_HEX_MOVING_CHECKPOINT_IN"))
+    nest_refusal = nest_class_refusal(nest_table, moving=nest_moving, devices=devices)
+    if nest_refusal is not None:
+        raise NestTriggerRefusal(nest_refusal)
+    nest_root = nest_carried_root(nest_table, moving=nest_moving)
     moving_resume = None
     moving_weights = None
     moving_receipt = None
@@ -589,7 +618,8 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
     if nest_table:
         # A look is taken at macro boundaries only: a cadence off them is refused before any class is built.
         from woof.hex.nest_look_lts import table_cadence_refusal
-        cadence = table_cadence_refusal(nest_table, start_text=str(schedule["start_time"]), base_dt=base_dt, top=top)
+        cadence = table_cadence_refusal(nest_table, start_text=str(schedule["start_time"]), base_dt=base_dt, top=top,
+                                        clock_offset_s=None if nest_root is None else clock_offset)
         if cadence is not None:
             raise NestTriggerRefusal(cadence)
     radar = RadarSnapshots(output_root, schedule, base_dt, stride=top)
@@ -806,7 +836,8 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
         active.stochastic = stochastic
         nest_look = _arm_class_look(nest_table, host=host, schedule=schedule, output_root=output_root,
                                     start_step=start_step, base_dt=base_dt, top=top, stacks=stacks,
-                                    layouts=layouts, class_meshes=class_meshes, n_global_cells=n_global_cells, cp=cp)
+                                    layouts=layouts, class_meshes=class_meshes, n_global_cells=n_global_cells, cp=cp,
+                                    carried_root=nest_root, clock_offset=clock_offset)
         construct_seconds = time.perf_counter() - construct_started
         interior_budget = None
         if host.get("regional") is not None:

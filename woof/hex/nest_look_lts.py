@@ -47,14 +47,21 @@ def cadence_refusal(every_steps: int, top: int) -> str | None:
             "macro boundary, so a look can be taken only there. Set cadence_s to a multiple of the macro step")
 
 
-def table_cadence_refusal(table_path: Any, *, start_text: str, base_dt: float, top: int) -> str | None:
-    """:func:`cadence_refusal` for a table file, read before any class is built (no card is touched)."""
+def table_cadence_refusal(table_path: Any, *, start_text: str, base_dt: float, top: int,
+                          clock_offset_s: float | None = None) -> str | None:
+    """:func:`cadence_refusal` for a table file, read before any class is built (no card is touched).
+
+    ``clock_offset_s`` (a carried moving segment): also :func:`woof.hex.nest_triggers.carried_clock_refusal`."""
 
     from datetime import datetime
 
-    from .nest_triggers import load_table_file
+    from .nest_triggers import carried_clock_refusal, load_table_file
 
     table = load_table_file(Path(table_path), start=datetime.strptime(str(start_text), "%Y-%m-%d_%H:%M:%S"))
+    if clock_offset_s is not None:
+        refusal = carried_clock_refusal(table["cadence_s"], base_dt, clock_offset_s, top=int(top))
+        if refusal is not None:
+            return refusal
     return cadence_refusal(max(1, int(round(float(table["cadence_s"]) / float(base_dt)))), int(top))
 
 
@@ -148,7 +155,17 @@ class LtsLook:
     """The armed trigger of an active-LTS run on one card and the classes that feed it at macro boundaries."""
 
     def __init__(self, trigger: Any, cp: Any, *, n_cells: int, top: int, classes: int) -> None:
-        refusal = cadence_refusal(trigger.every_steps, top)
+        refusal = None
+        #: A moving segment's carried trigger (A2): each look's state is written before the segment can seal
+        #: its carrier, so a pre-launched next segment arms on it (one wait on the card per look).
+        self.carried = getattr(trigger, "clock_offset_s", None) is not None
+        if self.carried:
+            from .nest_triggers import carried_clock_refusal
+
+            refusal = carried_clock_refusal(trigger.table["cadence_s"], trigger.dt_s, trigger.clock_offset_s,
+                                            top=int(top))
+        if refusal is None:
+            refusal = cadence_refusal(trigger.every_steps, top)
         if refusal is None:
             refusal = column_reduction_refusal(trigger.fields, trigger.needed_sources())
         if refusal is not None:
@@ -176,7 +193,7 @@ class LtsLook:
         return look
 
     def due(self, base_step: int) -> bool:
-        """A look at this base step: only at a macro boundary on the table's cadence."""
+        """A look at this local base step: only at a macro boundary on the table's (run-clock) cadence."""
 
         return int(base_step) % self.top == 0 and bool(self.trigger.due(int(base_step)))
 
@@ -196,7 +213,7 @@ class LtsLook:
         self.trigger.look(int(base_step), dict(self.buffers.arrays))
 
     def poll(self, *, final: bool = False) -> Any:
-        return self.trigger.poll(final=final)
+        return self.trigger.poll(final=final or self.carried)
 
     def finish(self, out: Any) -> dict[str, Any]:
         self.trigger.poll(final=True)

@@ -189,7 +189,37 @@ def lts_table(arguments: Any) -> str | None:
     return getattr(arguments, "nest_triggers", None) or os.environ.get(nest_triggers.NEST_TRIGGERS_ENV) or None
 
 
-def lts_cadence_refusal(arguments: Any, *, start: str, base_dt: float, top: int) -> str | None:
+def carried_root(arguments: Any, moving: Any) -> str | None:
+    """A moving segment's carried trigger root (woof.hex.nest_triggers.CARRIED_ROOT_ENV), or None."""
+
+    import os
+
+    from ..nest_triggers import CARRIED_ROOT_ENV
+
+    if moving is None or not lts_table(arguments):
+        return None
+    return os.environ.get(CARRIED_ROOT_ENV) or None
+
+
+def lts_run_clock(arguments: Any, moving: Any, *, start: str, steps: int, base_dt: float) -> dict[str, Any]:
+    """Where the look arms and on which clock.
+
+    Needs ``start``/``steps``: this segment's start and length.  Returns ``run_dir`` (None: the output
+    folder), ``start`` (the run's start), ``clock_offset_s`` (None off a carried segment) and
+    ``parent_seconds``.  A carried segment's start is its carrier's (``moving.offset_seconds``) on the run
+    that began at ``moving.origin_time``."""
+
+    root = carried_root(arguments, moving)
+    segment = float(steps) * float(base_dt)
+    if root is None:
+        return {"run_dir": None, "start": str(start), "clock_offset_s": None, "parent_seconds": segment}
+    offset = float(getattr(moving, "offset_seconds", 0.0) or 0.0)
+    return {"run_dir": root, "start": str(getattr(moving, "origin_time", None) or start),
+            "clock_offset_s": offset, "parent_seconds": offset + segment}
+
+
+def lts_cadence_refusal(arguments: Any, *, start: str, base_dt: float, top: int,
+                        clock_offset_s: float | None = None) -> str | None:
     """The table's cadence against the macro step, read before any class is built (woof.hex.nest_look_lts)."""
 
     from ..nest_look_lts import table_cadence_refusal
@@ -197,16 +227,18 @@ def lts_cadence_refusal(arguments: Any, *, start: str, base_dt: float, top: int)
     table_path = lts_table(arguments)
     if not table_path:
         return None
-    return table_cadence_refusal(table_path, start_text=str(start), base_dt=base_dt, top=top)
+    return table_cadence_refusal(table_path, start_text=str(start), base_dt=base_dt, top=top,
+                                 clock_offset_s=clock_offset_s)
 
 
 def arm_lts(arguments: Any, config: Any, *, mesh: Any, owned_cells: int, start: str, steps: int, base_dt: float,
-            top: int, out: Any, cp: Any, classes: int) -> Any | None:
+            top: int, out: Any, cp: Any, classes: int, clock: Mapping[str, Any] | None = None) -> Any | None:
     """The shared look of an active-LTS run on one card (:class:`woof.hex.nest_look_lts.LtsLook`), or None.
 
     Armed once on the global mesh by the class executor's coordinator (classes run the ported framework, so
     their sources are :func:`route_sources` with ``ported_framework=True``); each class joins it from its own
-    runtime through :meth:`woof.hex.mpasphys.lts_v842.LtsClassExecution.class_nest_look`."""
+    runtime through :meth:`woof.hex.mpasphys.lts_v842.LtsClassExecution.class_nest_look`.  ``clock``
+    (:func:`lts_run_clock`) arms a moving segment in the run's carried root on the run clock."""
 
     from pathlib import Path
 
@@ -216,10 +248,14 @@ def arm_lts(arguments: Any, config: Any, *, mesh: Any, owned_cells: int, start: 
     table_path = lts_table(arguments)
     if not table_path:
         return None
+    clock = dict(clock or {})
     trigger = nest_triggers.arm_loop(
-        table_path, run_dir=Path(out), start_text=str(start), start_step=0, dt_s=float(base_dt),
-        parent_seconds=float(steps) * float(base_dt), mesh=mesh, owned_cells=int(owned_cells),
-        available_sources=route_sources(config, ported_framework=True), cp=cp)
+        table_path, run_dir=Path(clock.get("run_dir") or out), start_text=str(clock.get("start") or start),
+        start_step=0, dt_s=float(base_dt),
+        parent_seconds=float(clock["parent_seconds"]) if clock.get("parent_seconds") is not None
+        else float(steps) * float(base_dt), mesh=mesh, owned_cells=int(owned_cells),
+        available_sources=route_sources(config, ported_framework=True), cp=cp,
+        clock_offset_s=clock.get("clock_offset_s"))
     return LtsLook(trigger, cp, n_cells=int(owned_cells), top=int(top), classes=int(classes))
 
 

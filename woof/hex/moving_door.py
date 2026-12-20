@@ -206,7 +206,7 @@ def _fixed(arguments: argparse.Namespace) -> int:
     from .wave_options import argument_values as wave_arguments
     from .moving_case import load_case
     from .moving_members import read_stage
-    from .moving_run import RUN_STATE_VARIABLES, label_argv, segment_command
+    from .moving_run import CARRIED_STATE_VARIABLES, RUN_STATE_VARIABLES, label_argv, segment_command
 
     case = load_case(arguments.case)
     casedir = Path(arguments.casedir).expanduser().absolute()
@@ -219,7 +219,7 @@ def _fixed(arguments: argparse.Namespace) -> int:
                           extra=[*arguments.forecast_arg, *label_argv(arguments), *argument_values(arguments),
                                  *wave_arguments(arguments)], cards=arguments.cards,
                           source_id=stage["source"])
-    env = {k: v for k, v in os.environ.items() if k not in RUN_STATE_VARIABLES}
+    env = {k: v for k, v in os.environ.items() if k not in RUN_STATE_VARIABLES and k not in CARRIED_STATE_VARIABLES}
     # The shock series is recorded so a moving run can be compared against the same times.
     env.update(WOOF_HEX_MOVING_SHOCK="1", GPUWM_WRF_EXACT="0", WOOF_HEX_MESH_ROWS=member["mesh_rows"])
     if arguments.device is not None:

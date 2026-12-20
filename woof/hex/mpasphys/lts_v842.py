@@ -1206,11 +1206,12 @@ def admission_refusal(arguments, layout, config, moving=None) -> str | None:
             return (f'{why} with active local time stepping on the MPAS suite route is not built: each class '
                     'session holds its own clock, pools and samplers, and no class carries it across classes yet')
     # Retired 2026-12-20 (gap matrix H21, A1): [hex_nests] looks on one card, at macro boundaries
-    # (woof.hex.nest_look_lts).  A moving region and several cards stay refused by name.
-    from .nest_look_v842 import lts_table
+    # (woof.hex.nest_look_lts).  A moving region without the controller's carried root (A2) and several cards
+    # stay refused by name.
+    from .nest_look_v842 import carried_root, lts_table
     if lts_table(arguments):
         from ..nest_triggers import MOVING_REFUSAL, TABLE
-        if moving is not None:
+        if moving is not None and carried_root(arguments, moving) is None:
             return MOVING_REFUSAL
         if getattr(arguments, 'samehost_devices', None):
             from ..drivers.samehost_forecast_v841 import device_list
@@ -1377,8 +1378,10 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                            start, stop, dt, steps, out)
     stage_seconds['rates'] = time.perf_counter() - began - sum(stage_seconds.values())
     top = int(rates.max())
-    from .nest_look_v842 import lts_cadence_refusal
-    look_refusal = lts_cadence_refusal(arguments, start=start, base_dt=base_dt, top=top)
+    from .nest_look_v842 import lts_cadence_refusal, lts_run_clock
+    look_clock = lts_run_clock(arguments, moving, start=start, steps=steps, base_dt=base_dt)
+    look_refusal = lts_cadence_refusal(arguments, start=look_clock['start'], base_dt=base_dt, top=top,
+                                       clock_offset_s=look_clock['clock_offset_s'])
     if look_refusal is not None:
         from ..nest_triggers import NestTriggerRefusal
         raise NestTriggerRefusal(look_refusal)
@@ -1559,7 +1562,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     # [hex_nests] (woof.hex.nest_look_lts): armed once on the global mesh; every class joins from its runtime.
     from .nest_look_v842 import arm_lts
     lts_look = arm_lts(arguments, config, mesh=mesh, start=start, steps=steps, base_dt=base_dt, top=top, out=out,
-                       cp=cp, classes=len(partitions),
+                       cp=cp, classes=len(partitions), clock=look_clock,
                        owned_cells=(layout.dimensions['nCellsSolve'] if 'nCellsSolve' in layout.dimensions
                                     else mesh.n_cells))
     for execution in executions:

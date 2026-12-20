@@ -58,6 +58,22 @@ SCHEMA = 'gpuwm-hex.moving-longrun/v1'
 RUN_STATE_VARIABLES = ('GPUWM_HEX_MOVING_ANALYSIS', 'GPUWM_HEX_MOVING_BACKGROUND', 'WOOF_HEX_MOVING_CHECKPOINT_IN', 'WOOF_HEX_MOVING_CHECKPOINT_OUT',
                        'WOOF_HEX_MOVING_CHECKPOINT_WAIT', 'WOOF_HEX_MOVING_CONTROL', 'WOOF_HEX_MOVING_OPERATOR',
                        'WOOF_HEX_MOVING_SOURCE_GRID', 'WOOF_HEX_MOVING_ZONE', 'WOOF_HEX_MOVING_SHOCK_ZONE')
+#: Run state the controller sets that is not a moving launch switch (fullstep_lts_admission.MOVING_LAUNCH_VARIABLES):
+#: alone it must not make a forecast a moving one.  Never inherited from the caller either.
+CARRIED_STATE_VARIABLES = ('WOOF_HEX_CARRIED_NEST_TRIGGERS',)
+#: The run's carried [hex_nests] trigger root (woof.hex.nest_triggers.CARRIED_ROOT_ENV), under the run's out.
+NEST_TRIGGER_ROOT = 'nest-triggers'
+
+
+def nest_trigger_root(case, a):
+    """``<out>/nest-triggers`` when the case or --forecast-arg names --nest-triggers, else None."""
+    if not case:
+        return None
+    from .moving_case import resolve_physics
+    from .nest_triggers import names_nest_triggers
+    if not names_nest_triggers(resolve_physics(case, getattr(a, 'forecast_arg', None) or [])):
+        return None
+    return Path(a.out) / NEST_TRIGGER_ROOT
 
 
 from .moving_control import (RESIDENT_CLOSED, RESIDENT_ENV, RESIDENT_NEXT, RESIDENT_READY,
@@ -1557,7 +1573,8 @@ class Controller:
         # The run-state switches (carrier, operator, zone) are set here and only here: a
         # segment never inherits them from the caller's environment.  Knobs such as
         # WOOF_HEX_MOVING_BALANCE (the balanced remap initialization, default on) pass through.
-        env = {k: v for k, v in os.environ.items() if k not in RUN_STATE_VARIABLES}
+        env = {k: v for k, v in os.environ.items()
+               if k not in RUN_STATE_VARIABLES and k not in CARRIED_STATE_VARIABLES}
         env.update(WOOF_HEX_MOVING_SHOCK='1', GPUWM_WRF_EXACT='0', OMP_NUM_THREADS='2',
                    OPENBLAS_NUM_THREADS='1', WOOF_HEX_MESH_ROWS=member['mesh_rows'],
                    WOOF_HEX_MOVING_CHECKPOINT_OUT=str(out_boundary),
@@ -1570,6 +1587,12 @@ class Controller:
             env[RESIDENT_ENV] = '1'
         if self.a.device is not None:
             env['CUDA_VISIBLE_DEVICES'] = visible_devices_for(self.a.device)
+        root = nest_trigger_root(getattr(self, 'case', None), self.a)
+        if root is not None:
+            # One trigger state for the whole run (A2): every segment arms there on its member mesh.
+            from .nest_triggers import CARRIED_ROOT_ENV
+            root.mkdir(parents=True, exist_ok=True)
+            env[CARRIED_ROOT_ENV] = str(root)
         if checkpoint_in:
             env['WOOF_HEX_MOVING_CHECKPOINT_IN'] = str(checkpoint_in)
         if operator and str(operator).endswith('.zone.npz'):

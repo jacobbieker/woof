@@ -1961,6 +1961,15 @@ and on Metal. A cadence that is not a whole number of macro steps is refused
 by name; several cards and moving runs stay refused. Unarmed runs are
 unchanged.
 
+Moving segments now carry one trigger state: the controller hands every
+segment one root under the run (`<out>/nest-triggers`), and each segment
+arms there with the area re-cut on its member mesh and looks on the run's
+own clock, so firings, sustain, cooldown, looks and live nests run on across
+moves. A cadence or segment start that is not a whole number of macro steps
+on a member's dt is refused by name. `--nest-triggers` stays refused in
+moving runs (`hexNestsMoving`) until `add-nest --watch` is stitched across
+segments (A3).
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
