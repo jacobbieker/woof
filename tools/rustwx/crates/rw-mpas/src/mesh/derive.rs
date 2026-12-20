@@ -410,6 +410,20 @@ fn bad_edge_refusal(e: usize, c0: usize, c1: usize, code: u8) -> MpasError {
 }
 
 /// The ring checks every derivation runs first, and the mesh-wide widths.
+/// Refuse a carried-id list that is not strictly increasing old ids, or
+/// longer than the new epoch.
+fn check_carried(old: &MpasMesh, carried: &[u32], n_cells: usize) -> MpasResult<()> {
+    if carried.len() > n_cells || carried.windows(2).any(|w| w[0] >= w[1])
+        || carried.last().is_some_and(|&c| c as usize >= old.n_cells)
+    {
+        return Err(MpasError::Refusal(format!(
+            "carried cells must be strictly increasing old ids below {} and no more than the {n_cells} new cells: a carried cell out of order would flip the orientation of its carried edges",
+            old.n_cells
+        )));
+    }
+    Ok(())
+}
+
 fn check_inputs(cell_xyz: &[V3], mesh_density: &[f64], rings: &Rings) -> MpasResult<usize> {
     let n_cells = cell_xyz.len();
     if n_cells < 4 {
@@ -802,8 +816,9 @@ impl MpasMesh {
     /// `edgesOnCell` and the sum that makes `areaCell`, so a triangulation
     /// rebuilt from scratch would mark nearly every cell changed. `carried[k]`
     /// is the old id of new cell `k` for `k < carried.len()`; new cells follow.
-    pub fn align_rings(old: &MpasMesh, carried: &[u32], rings: &Rings) -> Rings {
+    pub fn align_rings(old: &MpasMesh, carried: &[u32], rings: &Rings) -> MpasResult<Rings> {
         let n = rings.n_cells();
+        check_carried(old, carried, n)?;
         let new_of_old = new_of_old(old.n_cells, carried);
         let mut values = Vec::with_capacity(rings.values.len());
         for k in 0..n {
@@ -817,7 +832,7 @@ impl MpasMesh {
             };
             values.extend(ring[start..].iter().chain(ring[..start].iter()));
         }
-        Rings { offsets: rings.offsets.clone(), values }
+        Ok(Rings { offsets: rings.offsets.clone(), values })
     }
 
     /// A mesh epoch after a patch: the generators outside the patch are the
@@ -831,6 +846,8 @@ impl MpasMesh {
     ///   centre must be its old centre's exact words.
     /// * `rings` is the new epoch's whole ring table (align it with
     ///   [`MpasMesh::align_rings`] first).
+    /// * needs: `old` came from [`MpasMesh::derive`], `derive_numbered` or
+    ///   `derive_patch` (its tables are not re-checked).
     ///
     /// A carried cell whose ring (in old ids, from the same starting slot) is
     /// unchanged is UNTOUCHED: its rows, and the rows of every edge and vertex
@@ -850,14 +867,7 @@ impl MpasMesh {
         let max_edges = check_inputs(&cell_xyz, &mesh_density, rings)?;
         let n_cells = cell_xyz.len();
         let n_carried = carried.len();
-        if n_carried > n_cells || carried.windows(2).any(|w| w[0] >= w[1])
-            || carried.last().is_some_and(|&c| c as usize >= old.n_cells)
-        {
-            return Err(MpasError::Refusal(format!(
-                "carried cells must be strictly increasing old ids below {} and no more than the {n_cells} new cells: a carried cell out of order would flip the orientation of its carried edges",
-                old.n_cells
-            )));
-        }
+        check_carried(old, carried, n_cells)?;
         if let Some(k) = (0..n_carried).find(|&k| {
             let (a, b) = (cell_xyz[k], old.cell_xyz[carried[k] as usize]);
             (0..3).any(|d| a[d].to_bits() != b[d].to_bits())
@@ -897,12 +907,16 @@ impl MpasMesh {
 
         // ------------------------------------------------------ numbering
         let pair_in = |a: u32, b: u32| rings.ring(a as usize).contains(&b);
+        // a triangle every corner's ring agrees on
         let triangle_in = |t: [u32; 3]| {
-            let ring = rings.ring(t[0] as usize);
-            let deg = ring.len();
-            (0..deg).any(|j| {
-                let (x, y) = (ring[j], ring[(j + 1) % deg]);
-                (x == t[1] && y == t[2]) || (x == t[2] && y == t[1])
+            (0..3).all(|s| {
+                let (c, p, q) = (t[s], t[(s + 1) % 3], t[(s + 2) % 3]);
+                let ring = rings.ring(c as usize);
+                let deg = ring.len();
+                (0..deg).any(|j| {
+                    let (x, y) = (ring[j], ring[(j + 1) % deg]);
+                    (x == p && y == q) || (x == q && y == p)
+                })
             })
         };
         let mut edge_from: Vec<i32> = Vec::with_capacity(3 * n_cells);
@@ -961,6 +975,11 @@ impl MpasMesh {
         fresh_edges.dedup();
         fresh_vertices.par_sort_unstable();
         fresh_vertices.dedup();
+        if let Some(t) = fresh_vertices.iter().find(|&&t| !triangle_in(t)) {
+            return Err(MpasError::Refusal(format!(
+                "triangle {t:?} is in one cell's ring but not in another corner's; the patch's ring table is not a triangulation"
+            )));
+        }
         edge_from.extend(std::iter::repeat(-1).take(fresh_edges.len()));
         edge_keys.extend(fresh_edges);
         vertex_from.extend(std::iter::repeat(-1).take(fresh_vertices.len()));
