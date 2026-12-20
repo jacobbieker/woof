@@ -287,6 +287,8 @@ def _analysis_interpreter():
 
     A forecast environment may lack an analysis row's extras (HealDA v2: healda, earth2grid); a combined run
     then names a second environment for its analyses only. Yields what was set, for the receipt."""
+    # Not thread-safe: it sets process-wide environment variables around the sub-run. The analyses of
+    # one forecast run one after another, and no other thread resolves an interpreter meanwhile.
     from woof import earth2_env
     named, root = os.environ.get(ANALYSIS_PYTHON_ENV), os.environ.get(ANALYSIS_ROOT_ENV)
     if not named and not root:
@@ -411,6 +413,13 @@ def analysis_initial_conditions(*, model_id, row, ic_source, cycle, out, ic_anal
                              + ", ".join(f"{moment:%Y-%m-%dT%H:%M}" for moment in sorted(needed)))
         if made in adopted:
             raise ValueError(f"--earth2-ic-analysis names two folders for {made:%Y-%m-%dT%H:%M}")
+        had, wanted = _analysis_settings(saved), _requested_settings(obs_source, amv_direct, da_options)
+        if had != wanted:
+            differs = "; ".join(f"{key} {had[key]!r}, this request {wanted[key]!r}"
+                                for key in had if had[key] != wanted[key])
+            raise ValueError(f"--earth2-ic-analysis {saved['_root']} was run with other analysis settings "
+                             f"({differs}); adopt a folder made with this request's --earth2-obs, "
+                             "--earth2-amv and --da-* options, or let woof run the analysis")
         adopted[made] = saved
     # Adopted folders are checked before any analysis runs.
     checked = {valid: _analysis_frame_entry(saved, analysis_id, valid, adopted=True, needed=variables)
@@ -809,9 +818,27 @@ def _rebased(saved: dict, root: Path) -> dict:
     return move(saved)
 
 
-def _same_adopted_analyses(block, folders) -> bool:
-    """A forecast started from analyses is reused only with the same adopted folders, their receipts unchanged."""
+def _analysis_settings(saved: dict) -> dict:
+    """What an analysis receipt was run with: observation source, direct AMVs and DA options."""
+    return {"observation_source": saved.get("observation_source", "nnja"),
+            "amv_direct": sorted(saved.get("amv_direct") or ()),
+            "da_options": saved.get("analysis_options") or {}}
+
+
+def _requested_settings(obs_source="nnja", amv_direct=(), da_options=None) -> dict:
+    return {"observation_source": obs_source, "amv_direct": sorted(amv_direct or ()),
+            "da_options": _set_options(da_options or {})}
+
+
+def _same_adopted_analyses(block, folders, settings=None) -> bool:
+    """A forecast started from analyses is reused only with the same adopted folders, their receipts
+    unchanged, and (``settings``, :func:`_requested_settings`) the same observation source, direct AMVs
+    and DA options."""
     if not block:
+        return False
+    if settings is not None and {"observation_source": block.get("observation_source", "nnja"),
+                                 "amv_direct": sorted(block.get("amv_direct") or ()),
+                                 "da_options": block.get("da_options") or {}} != settings:
         return False
     wanted = sorted(str(Path(folder).expanduser().resolve()) for folder in folders or ())
     had = [item for item in block.get("analyses", []) if item.get("adopted")]
@@ -856,7 +883,9 @@ def reuse_completed(*, root, out, model_id, row, cycle, hours, crop,
             or utc(saved["cycle"]) != utc(cycle.isoformat())
             or not set(members).issubset(saved.get("members", []))):
         return None
-    if ic_analysis is not None and not _same_adopted_analyses(saved.get("ic_analysis"), ic_analysis):
+    if ic_analysis is not None and not _same_adopted_analyses(
+            saved.get("ic_analysis"), ic_analysis,
+            _requested_settings(obs_source, amv_direct, analysis_options)):
         return None
     first = saved["forecast_start_hour"]
     last = first + saved["hours"]

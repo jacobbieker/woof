@@ -6,6 +6,11 @@ import os
 import numpy as np
 import pytest
 
+try:   # install the backend's cupy (the Metal facade) before the import, whatever the collection order
+    import woof.backend
+    woof.backend.install()
+except Exception:
+    pass
 cp = pytest.importorskip("cupy")
 try:
     _READY = cp.cuda.runtime.getDeviceCount() > 0

@@ -59,6 +59,17 @@ releases and is kept as upstream wrote it.
     Refused on Metal by name. The LGPL NCEPLIBS-bufr installer is never run; nothing enters the wheel.
   - Weights CC BY 4.0 by WindBorne Systems, Inc. (the contradictory NOTICE.md is noted in EARTH2.md).
   - No default changes. The pl13 profile's provenance lists the new model, so its digest changes.
+- WRF starts at the minute from an Earth-2 analysis (`[fetch].initial_source = "earth2-aida"` or
+  `earth2-healda-v2`, whole-hour boundary `source`/`cycle`, `start_time` e.g. 2026-11-05T07:40).
+  - The analysis is fetched at the start's minute (`initial_fetch_request` used to spell the cycle `%H`).
+  - The mapped preparation retimes the boundary series onto start + k x the source's step (still WRF's
+    `interval_seconds`): each time is the linear blend of the two bracketing source times; accumulated fields
+    are refused. Recorded as `initial_source.boundary_retime` in the prepared proof.
+  - Refused by name: a minute start with no separate analysis, or fetched as posted (use `--whole-cycle`).
+  - `woof go` and run-plan admit it: `checked_config_fetch_cycle` takes, on the WRF route, a whole-minute start
+    after `cycle` + `forecast_start_hour` from an Earth-2 analysis `initial_source` (it was refused with a pointer
+    to hex). The analysis composes with the hourly ERA5 donor at or before it (#1445's join).
+  - No default changes: a start on the source's clock is untouched, bit for bit.
 - Earth-2: forecast rows start from an Earth-2 analysis at any minute (opt-in). `--earth2-ic-source
   earth2-healda-v2|earth2-aida` (`woof earth2 --ic-source`) runs the analysis at T and at each input-history
   time (T-6 h, T-12 h). `--earth2-ic-analysis DIR` (`--ic-analysis`) adopts a finished analysis folder after
@@ -74,22 +85,11 @@ releases and is kept as upstream wrote it.
     against the analyses made and selects the model's own lat/lon labels exactly. Forecast reuse and the job's
     fetch cache key on the adopted folders and their receipt hashes. `WOOF_EARTH2_ANALYSIS_PYTHON` /
     `WOOF_EARTH2_ANALYSIS_ENV` give the analyses their own interpreter (recorded in `ic_analysis`).
-  - Minute times: the f8 hours-since-0001 time axis decodes 07:40 as 07:40:00.000004; the Rust decoders
+  - Minute times: the f8 hours-since-0001 time axis decodes 07:40 a few microseconds off; the Rust decoders
     (mapped engine, `rw_netcdf`) snap an offset within its own f64 rounding error to the whole second, and
-    `WoofAnalysisSource` and the diagnostic runner snap within 1 ms. Writers and whole-hour bytes are unchanged.
+    `WoofAnalysisSource` and the diagnostic runner use the same rule. Writers and whole-hour bytes are unchanged.
   - No default changes. Whole-hour requests, file names and receipts are unchanged apart from the table hash,
     which moves with the new table entries.
-- WRF starts at the minute from an Earth-2 analysis (`[fetch].initial_source = "earth2-aida"` or
-  `earth2-healda-v2`, whole-hour boundary `source`/`cycle`, `start_time` e.g. 2026-11-05T07:40).
-  - The analysis is fetched at the start's minute (`initial_fetch_request` used to spell the cycle `%H`).
-  - The mapped preparation retimes the boundary series onto start + k x the source's step (still WRF's
-    `interval_seconds`): each time is the linear blend of the two bracketing source times; accumulated fields
-    are refused. Recorded as `initial_source.boundary_retime` in the prepared proof.
-  - Refused by name: a minute start with no separate analysis, or fetched as posted (use `--whole-cycle`).
-  - `woof go` and run-plan admit it: `checked_config_fetch_cycle` takes, on the WRF route, a whole-minute start
-    after `cycle` + `forecast_start_hour` from an Earth-2 analysis `initial_source` (it was refused with a pointer
-    to hex). The analysis composes with the hourly ERA5 donor at or before it (#1445's join).
-  - No default changes: a start on the source's clock is untouched, bit for bit.
 - Earth-2: `woof earth2` regional and nest jobs run at a minute from an Earth-2 analysis IC (`--ic-source
   earth2-healda-v2 --cycle 2026-11-05T07:40`): setup, fetch, prep and sim. They stopped at setup before.
   - `woof domain` and `cyclone-setup` take `--earth2-ic-source`, written as the new `[fetch].earth2_ic_source`

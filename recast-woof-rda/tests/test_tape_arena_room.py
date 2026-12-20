@@ -107,6 +107,11 @@ def _card():
         return False
 
 
+def _cuda_stack():
+    """A CUDA card, whose per-thread kernel stack (cudaLimitStackSize) the reverse reserves: the Metal facade has none."""
+    return _card() and not getattr(cp, "__woof_facade__", False)
+
+
 def _twin():
     pytest.importorskip("woof.ad.gfs_v17.analytical.tempo325_ad_fast")
     from types import SimpleNamespace
@@ -121,7 +126,7 @@ class _Holder:
 _Holder.__module__ = "woof_rda.engines.fourdvar.inner_loop_model"
 
 
-@pytest.mark.skipif(not _card(), reason="needs a CUDA card")
+@pytest.mark.skipif(not _cuda_stack(), reason="needs a CUDA card (its per-thread kernel stack)")
 def test_the_largest_frame_is_found_through_the_wrappers():
     tw = _twin()
     outer, inner = _Holder(), _Holder()
@@ -152,7 +157,7 @@ def _engine(budget_bytes, cells, frame):
     return eng
 
 
-@pytest.mark.skipif(not _card(), reason="needs a CUDA card")
+@pytest.mark.skipif(not _cuda_stack(), reason="needs a CUDA card (its per-thread kernel stack)")
 def test_on_the_card_the_reverse_runs_beside_the_arena():
     """A budget of 64 GiB on a smaller card, as --max-vram-gib 64 asks: the arena is made, and then the reverse's own
     needs (its kernel stack, the step scratch, the unpack scratch) are taken and its kernel launched, as the first
@@ -189,7 +194,7 @@ def test_on_the_card_the_reverse_runs_beside_the_arena():
         rt.deviceSetLimit(lim, 1024)
 
 
-@pytest.mark.skipif(not _card(), reason="needs a CUDA card")
+@pytest.mark.skipif(not _cuda_stack(), reason="needs a CUDA card (its per-thread kernel stack)")
 def test_room_is_made_for_the_stack_from_the_pool_cache():
     """The pool's cached blocks fill the card; the stack the reverse's largest kernel needs is given room before its
     launch, on the first adjoint too (no release has measured it yet)."""
@@ -239,3 +244,50 @@ def test_ranks_sharing_a_card_keep_each_scratch_free():
     eng.card_ranks = 2
     eng._outside_tick = 0
     assert not eng._snapshot_fits(nb)
+
+
+def test_the_largest_frame_is_the_largest_of_the_reverse_kernels_on_any_backend():
+    class _K(cp.RawKernel):
+        def __init__(self, frame):                        # a compiled kernel stood in for: only its frame matters
+            self._frame = frame
+
+        @property
+        def local_size_bytes(self):
+            return self._frame
+
+    class _Model:
+        pass
+
+    _Model.__module__ = "woof_rda.engines.fourdvar.inner_loop_model"
+    m, inner = _Model(), _Model()
+    inner._k_fwd, inner._k_rsl_ad = _K(11_592), _K(19_952)
+    inner._k_big_tl = _K(40_000)                           # tangent-linear: never launched by the reverse
+    m.phase2 = inner
+    assert H.largest_local_frame(m) == 19_952
+    assert H.largest_local_frame(object()) == 0
+
+
+def test_the_arena_in_pieces_never_straddles_a_join(monkeypatch):
+    """Where the backend caps one allocation (the Metal facade) the arena is several buffers end to end; a view lives
+    in one of them, one bigger than a piece is not made, and the cursor runs on across the joins."""
+    piece = 4 * MiB
+    eng = object.__new__(H.HbmFirstCompiledAdjointEngine)
+    eng._arena_bufs = [cp.empty((piece,), dtype=cp.uint8) for _ in range(2)] + [cp.empty((2 * MiB,), dtype=cp.uint8)]
+    eng._arena_piece, eng._arena_bytes = piece, 10 * MiB
+    eng._arena_off = eng._arena_peak_off = 0
+    eng._ensure_tape_arena = lambda: True
+    first = eng._arena_alloc((3 * MiB,), cp.uint8)
+    second = eng._arena_alloc((2 * MiB,), cp.uint8)          # would straddle 4 MiB: starts the next piece
+    assert eng._arena_off == piece + 2 * MiB
+    assert eng._arena_alloc((piece + 1,), cp.uint8) is None   # bigger than a piece
+    third = eng._arena_alloc((2 * MiB,), cp.uint8)
+    assert eng._arena_off == 2 * piece
+    fourth = eng._arena_alloc((2 * MiB,), cp.uint8)           # the short last piece
+    assert fourth is not None and eng._arena_off == 8 * MiB + 2 * MiB
+    assert eng._arena_alloc((256,), cp.uint8) is None          # full
+    for a, v in ((first, 1), (second, 2), (third, 3), (fourth, 4)):
+        a.fill(v)
+    assert int(first[0]) == 1 and int(first[-1]) == 1 and int(second[0]) == 2 and int(third[0]) == 3
+    assert int(fourth[0]) == 4 and int(fourth[-1]) == 4
+    eng._arena_buf = None
+    assert eng._arena_bufs == []

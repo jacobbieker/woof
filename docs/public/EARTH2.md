@@ -619,6 +619,8 @@ repeated, once per history time. woof checks each folder's
 - the frame itself is opened: its latitudes must run pole to pole (or one
   row short at one pole, as AIDA's 720 do) and its longitudes all the
   way round, and it must hold every input variable the row reads.
+- it must have been run with this request's observation source
+  (`--earth2-obs`), direct AMVs (`--earth2-amv`) and `--da-*` options.
 
 A forecast fetch started from adopted folders is reused (from its `--out`
 or the `woof earth2` fetch cache) only with the same folders and their
@@ -675,12 +677,13 @@ environment).
 
 Frames keep Earth2Studio's time axis, f8 hours since 0001-01-01, which
 every prep mapping declares; whole-hour frames are byte-identical. That
-double cannot hold a minute such as 07:40 exactly (it reads
-07:40:00.000004), so the readers take it on the whole second: the Rust
-decoders (the mapped engine and `rw_netcdf`) snap an offset within its
-own floating-point rounding error, and `WoofAnalysisSource` and the
-diagnostic runner snap times within 1 ms. Rebuild the bridges
-(`woof fetch-bridges` or the cargo builds) to get the snap.
+double cannot hold a minute such as 07:40 exactly (it reads a few
+microseconds off), so the readers take it on the whole second: the Rust
+decoders (the mapped engine and `rw_netcdf`) and the Python readers
+(`WoofAnalysisSource`, the diagnostic runner) all snap an offset only
+within its own f64 rounding error, `4 * eps * |value| * unit seconds`.
+Rebuild the bridges (`woof fetch-bridges` or the cargo builds) to get the
+snap.
 
 `--earth2-obs` and the `--da-*` options pass through to the analyses.
 `--prepare-only` runs only the analyses' CPU stages, and the forecast
