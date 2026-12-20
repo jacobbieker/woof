@@ -83,5 +83,5 @@ def test_the_large_control_percentile_equals_numpys(monkeypatch):
     a = np.abs(np.random.default_rng(3).normal(size=5003))
     want = float(np.percentile(a, 99.9))
     assert DS._percentile_999(torch.as_tensor(a)) == pytest.approx(want, rel=1e-12)
-    monkeypatch.setattr(DS, "QUANTILE_MAX", 100)               # the kthvalue path
+    monkeypatch.setattr(DS, "QUANTILE_MAX", 100)               # the sorted path
     assert DS._percentile_999(torch.as_tensor(a)) == pytest.approx(want, rel=1e-12)

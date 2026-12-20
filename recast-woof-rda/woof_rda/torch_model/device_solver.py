@@ -14,7 +14,7 @@ vector. The adapter, the transform and the observation operators are the device 
 With the emulated float64 precision (``ff64``) the control, gradient, directions and memory are double-floats
 (``ff.FF``): the two-loop's dot products and updates, the soft clip, the step caps' RMS, the box clip and J are all
 double-float, read on the host as float64. The 99.9th percentile of the soft clip selects its order statistics by the
-float32 high words (``kthvalue``) and reads their double-float values, as ``np.percentile`` does in float64.
+float32 high words (a stable sort) and reads their double-float values, as ``np.percentile`` does in float64.
 """
 from __future__ import annotations
 
@@ -51,7 +51,8 @@ def _soft_clip_grad(g, mult: float = 3.0):
     return g / torch.sqrt(1.0 + (g / cap) ** 2)
 
 
-#: torch.quantile refuses inputs above 2**24 elements; larger controls take the same value from two kthvalue reads.
+#: torch.quantile refuses inputs above 2**24 elements; larger controls take the same value from two order statistics of
+#: one sort (kthvalue has no deterministic MPS kernel: it raises under torch.use_deterministic_algorithms).
 QUANTILE_MAX = 1 << 24
 
 
@@ -64,8 +65,9 @@ def _percentile_999(a) -> float:
     flat = a.reshape(-1)
     pos = 0.999 * (flat.numel() - 1)
     lo = int(math.floor(pos))
-    v_lo = float(torch.kthvalue(flat, lo + 1).values)
-    v_hi = float(torch.kthvalue(flat, min(lo + 2, flat.numel())).values)
+    srt = torch.sort(flat).values
+    v_lo = float(srt[lo])
+    v_hi = float(srt[min(lo + 1, flat.numel() - 1)])
     return v_lo + (pos - lo) * (v_hi - v_lo)
 
 
@@ -78,7 +80,9 @@ def _percentile_999_ff(a: FF) -> float:
     n = flat.numel()
     pos = 0.999 * (n - 1)
     lo = int(math.floor(pos))
-    idx = [int(torch.kthvalue(flat.hi, k).indices) for k in (lo + 1, min(lo + 2, n))]
+    # a stable sort of the high words (kthvalue has no deterministic MPS kernel; torch.quantile sorts too)
+    order = torch.sort(flat.hi, stable=True).indices
+    idx = [int(order[lo]), int(order[min(lo + 1, n - 1)])]
     v_lo, v_hi = (float(flat[i]) for i in idx)
     return v_lo + (pos - lo) * (v_hi - v_lo)
 

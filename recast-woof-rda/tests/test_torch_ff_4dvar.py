@@ -76,3 +76,24 @@ def test_mps_ff64_on_the_metal_gpu(tmp_path):
     r = _run(tmp_path, device="mps", dtype=torch.float32, precision="ff64", max_iters=6)
     assert r["device"].startswith("mps")
     _check_ff64(r)
+
+
+@pytest.mark.parametrize("dev", ["cpu", pytest.param("mps", marks=pytest.mark.skipif(not MPS, reason="needs MPS"))])
+def test_soft_clip_percentiles_under_deterministic_algorithms(dev, monkeypatch):
+    """The 99.9th percentile of the soft clip equals NumPy's, in float32 (also above torch.quantile's size limit) and
+    in double-float, with torch's deterministic algorithms on (no kthvalue: it has no deterministic MPS kernel)."""
+    from woof_rda.torch_model import device_solver as DS
+    from woof_rda.torch_model.ff import FF
+
+    a = np.abs(np.random.default_rng(3).normal(size=5003))
+    a32 = a.astype(np.float32)
+    prev = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        f = FF.from_float64(a, dev)
+        assert DS._percentile_999_ff(f) == pytest.approx(float(np.percentile(f.numpy(), 99.9)), rel=1e-15)
+        monkeypatch.setattr(DS, "QUANTILE_MAX", 100)
+        got = DS._percentile_999(torch.as_tensor(a32).to(dev))
+        assert got == pytest.approx(float(np.percentile(a32.astype(np.float64), 99.9)), rel=1e-6)
+    finally:
+        torch.use_deterministic_algorithms(prev)
