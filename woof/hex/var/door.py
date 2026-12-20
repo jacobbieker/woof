@@ -585,11 +585,12 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
                                  "increment": [f.name for f in inc] if cost == "4denvar" else inc.name})
     f = result.final
     receipt["final"] = {"jo": f.jo, "nobs": f.nobs, "jb": f.jb, "j": f.j}
+    from woof.hex.var.obs import space_keys
     qc_counts = {}
-    for sp, qc in zip(spaces, result.qc or ()):
+    for key, qc in zip(space_keys([sp.obs for sp in spaces]), result.qc or ()):
         if qc is not None:
             flags, counts = np.unique(qc.flags, return_counts=True)
-            qc_counts[sp.obs.name] = {str(int(k)): int(c) for k, c in zip(flags, counts)}
+            qc_counts[key] = {str(int(k)): int(c) for k, c in zip(flags, counts)}
     if qc_counts:
         receipt["qc_flags"] = qc_counts
     if cost == "4denvar":   # one analysis per slot (each rewrites its slot background); analysis.nc is the anchor's
