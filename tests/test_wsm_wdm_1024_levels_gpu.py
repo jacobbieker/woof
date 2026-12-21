@@ -69,6 +69,9 @@ def _rows(monkeypatch):
 
 def _in_frame(monkeypatch):
     """The same launchers with the arrays left in the thread's frame."""
+    from woof.core import wsm_family
+    # WSM7's modules are cached by tier: compile this arm's own.
+    monkeypatch.setattr(wsm_family, "_module", wsm_family._module.__wrapped__)
     monkeypatch.setattr(cw, "uses_workspace", lambda nz: False)
     monkeypatch.setattr(cw, "unit_defines", lambda unit, nz: (
         (cw.FRAME_UNITS[unit], cw.capacity(nz)),))
