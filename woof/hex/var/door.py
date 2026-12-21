@@ -30,6 +30,8 @@ The configuration (relative paths are taken from the configuration's folder)::
     # slot backgrounds: [bg.t0.nc, ...]       # FGAT: one file per slot, window start to end, begin and end
     #                                         # included; background defaults to the anchor slot (3dfgat: the
     #                                         # window midpoint, 4dfgat: the start)
+    # 10 m winds: {roughness: 0.1}            # opt-in: a background without u10/v10 gets the lowest level's
+    #                                         # wind on a neutral profile (metres, or znt: the background's)
     # linearisation: full                     # opt-in: ufo (default, UFO's linear operators) or full, the
     #                                         # derivative of the nonlinear H(x) (woof.hex.var.fulltl)
     observations:
@@ -456,10 +458,34 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
         raise VarConfigRefusal(f"cost type: {cost!r} (3dvar, 3dfgat, 4dfgat or 4denvar)")
     names = [n for n in BACKGROUND_FIELDS if n != "pressure_base" or "pressure base" not in cfg]
 
+    roughness = None
+    if "10 m winds" in cfg:
+        ten = cfg["10 m winds"]
+        roughness = ten.get("roughness") if isinstance(ten, Mapping) and set(ten) == {"roughness"} else None
+        if roughness != "znt":
+            try:   # YAML 1.1 reads 1e-4 as a string
+                roughness = None if isinstance(roughness, bool) else float(roughness)
+            except (TypeError, ValueError):
+                roughness = None
+        if roughness is None:
+            raise VarConfigRefusal("10 m winds: give {roughness: znt} (the background's) or {roughness: metres}")
+        if mode == "exact":
+            raise VarConfigRefusal("10 m winds: MPAS-JEDI does not make them, so this does not run in mode exact")
+    made = []
+
     def read_background(path: Path) -> dict:
         fields = io.read_fields(path, names, optional=("u10", "v10", *vc.HYDROMETEORS))
         if "pressure base" in cfg:
             fields.update(io.read_fields(_path(base, cfg["pressure base"], "pressure base"), ["pressure_base"]))
+        half = {"u10", "v10"} & set(fields)
+        if roughness is not None and len(half) == 1:
+            raise VarConfigRefusal(f"10 m winds: {path} has {half.pop()} alone")
+        if roughness is not None and not half:
+            from .geovals import neutral_10m_winds
+
+            z0 = io.read_fields(path, ["znt"])["znt"] if roughness == "znt" else roughness
+            fields.update(neutral_10m_winds(geom, fields, z0))
+            made.append(str(path))
         return fields
 
     slots = trajectory = None
@@ -575,6 +601,7 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
                                "window": [begin, end], "background": str(background),
                                **({"cost_type": cost, "tstep_s": slots.tstep} if slots else {}),
                                **({"linearisation": linearisation} if linearisation != "ufo" else {}),
+                               **({"neutral_10m_winds": {"roughness": roughness, "files": sorted(set(made))}} if made else {}),
                                **({"covariance": {"kind": ckind, **({"n_slots": slots.n} if cost == "4denvar" else {})}}
                                   if ckind in ENSEMBLE_KINDS else {}),
                                "geometry": str(_path(base, cfg.get("geometry"), "geometry")), "loops": []}

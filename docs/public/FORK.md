@@ -3983,6 +3983,10 @@ Hex 4D-Var's observation term (`woof.hex.var.fourd`, opt-in, Python API) takes H
 at every time slot through a pluggable tangent-linear model. With the identity model
 it is the 4DFGAT term above; MPAS-JEDI has no tangent-linear MPAS, so any other model
 is gated by dot products only.
+Hex var's exact mode runs UFO's linear `VertInterp` with a GeoVaL scaling field (scaled 10 m winds), its early
+read of the factor included, to MPAS-JEDI's costs; `10 m winds: {roughness: ...}` (opt-in) gives a background
+without `u10`/`v10` neutral ones.
+
 Hex var's full linear form (`woof.hex.var.fulltl`, opt-in `linearisation: full`): the minimisation uses
 the derivative of the nonlinear H(add_incr(x, dx)) about each observation's own slot, not UFO's held
 linear operators. No MPAS-JEDI counterpart; finite differences and dot products are its gates.
