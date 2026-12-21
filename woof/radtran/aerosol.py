@@ -147,7 +147,7 @@ def species_nodes(name: str) -> tuple:
     if name not in _CFG_INDEX:
         raise ValueError(f"unknown OPAC species {name!r}; known: {', '.join(SPECIES)}")
     rows = []
-    for line in open(data.path("aerosol", "OPAC", "size_distr.cfg")):
+    for line in data.lines(data.path("aerosol", "OPAC", "size_distr.cfg")):
         s = line.split("#", 1)[0].split()
         if len(s) == 7 and int(s[0]) == _CFG_INDEX[name]:
             rh, rmin, rmax, rmod, rho, sig = (float(v) for v in s[1:])
@@ -161,7 +161,7 @@ def _refr_path(name: str, rh: float) -> Path:
 
 @lru_cache(maxsize=None)
 def _refr_table(name: str, rh: float) -> np.ndarray:
-    rows = [[float(v) for v in l.split()[:3]] for l in open(_refr_path(name, rh)) if l.strip()]
+    rows = [[float(v) for v in l.split()[:3]] for l in data.lines(_refr_path(name, rh)) if l.strip()]
     return np.array(rows)
 
 
@@ -420,7 +420,7 @@ def mixture(name: str):
         raise ValueError(f"unknown OPAC mixture {name!r}; known: {', '.join(MIXTURES)}")
     species = None
     rows = []
-    for line in open(data.path("aerosol", "OPAC", "standard_aerosol_files", f"{name}.dat")):
+    for line in data.lines(data.path("aerosol", "OPAC", "standard_aerosol_files", f"{name}.dat")):
         s = line.split()
         if not s:
             continue
