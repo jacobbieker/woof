@@ -41,7 +41,7 @@
 // RKIND 8 calls glibc 2.39's sin, cos and asin behind MI_TRIG_GLIBC (the
 // opt-in LGPL transcription), else the correctly rounded sin and cos
 // (wcr_sin, uw_cos); a sphere's asin there (MI_CR_SPHERE, corrected mode) is
-// the platform's device asin. pii = 2.*asin(1.0) is folded by gfortran at the default real
+// CORE-MATH's correctly rounded asin (uw_asin, cr_asin_flt64.cuh). pii = 2.*asin(1.0) is folded by gfortran at the default real
 // kind: binary32 pi at RKIND 4, binary64 pi at RKIND 8 (MPAS's double build
 // promotes the default real: -fdefault-real-8 -fdefault-double-8).
 //

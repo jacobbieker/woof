@@ -23,7 +23,8 @@ releases and is kept as upstream wrote it.
     `extract_noahmp_step_fluxes` take `T**4` as `(T*T)*(T*T)`, the same words on every
     backend; `T ** 4` was each array library's pow. On 268-325 K, the new words differ from
     the old on 52 % of temperatures on the Mac host (at most 2 ulp) and on 99.4 % on Metal
-    (at most 577 ulp, Metal's pow).
+    (at most 577 ulp, Metal's pow). The MPAS-physics coupled path
+    (`ocean_coupled_v842.extract_mpas_step_fluxes`) keeps `** 4`; it was not in the approved change.
   - No pinned digest or tolerance moved; exact mode and the glibc opt-in are unchanged.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which

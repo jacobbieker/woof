@@ -75,7 +75,8 @@ def _refuse(knob: str, value, reason: str, declaration: str):
 
 def module_source(precision: str = "r4", trig: str = "cr") -> str:
     """The kernel unit; at RKIND 8 ``trig`` picks glibc's binary64 sin/cos/asin
-    (``'glibc'``, the opt-in transcription) or the correctly rounded sin/cos (``'cr'``)."""
+    (``'glibc'``, the opt-in transcription), the correctly rounded sin/cos (``'cr'``) or those and
+    CORE-MATH's correctly rounded asin (``'cr_sphere'``, corrected mode on a sphere)."""
     if precision not in PRECISIONS:
         raise ValueError(f"precision must be one of {sorted(PRECISIONS)}")
     import woof.core.kernels as kernels
