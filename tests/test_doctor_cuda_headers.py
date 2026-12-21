@@ -676,3 +676,23 @@ def test_a_full_card_is_not_judged_as_missing_headers(monkeypatch):
     assert check.status == "info"
     assert not check.blocking
     assert "not judged" in check.detail
+
+
+def test_the_cuda13_remedy_pins_sit_inside_gpu_cu13_and_in_the_lock():
+    """The remedy's exact pins cannot go stale: each fits the [gpu-cu13] range and is locked."""
+    from packaging.requirements import Requirement
+
+    from test_doctor import _extras
+
+    root = pathlib.Path(__file__).parents[1]
+    pins = {}
+    for token in re.findall(r"'?([A-Za-z0-9_.\-]+(?:\[[a-z,]+\])?==[0-9.]+)'?", doctor._cupy_ctk_install(13)):
+        requirement = Requirement(token)
+        pins[requirement.name] = next(iter(requirement.specifier)).version
+    assert set(pins) == {"cuda-toolkit", "nvidia-cublas", "nvidia-cusolver", "nvidia-cuda-nvrtc"}, pins
+    declared = {Requirement(text).name: Requirement(text) for text in _extras()["gpu-cu13"]}
+    lock = (root / "pixi.lock").read_text(encoding="utf-8", errors="replace")
+    for name, version in pins.items():
+        assert declared[name].specifier.contains(version), f"{name}=={version} is outside [gpu-cu13]: {declared[name]}"
+        assert re.search(rf"name: {re.escape(name)}\n\s+version: {re.escape(version)}\n", lock), (
+            f"{name}=={version} is not a version pixi.lock holds")
