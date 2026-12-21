@@ -278,8 +278,8 @@ def unit_to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
     body = _UNIT_DECLARATION.sub(declaration, text)
     if not moved:
         raise ValueError(f"{unit}: no capacity-sized column array found")
-    left = re.findall(r"[^\n]*\w\s*\[[^\]\n]*\b(?:" + "|".join(names) + r")\b[^\]\n]*\][^\n]*",
-                      _strip_comments(body))
+    left = [name + bound for name, bound in re.findall(
+        r"(\w+)[ \t]*(\[[^\]\n]*\])", _strip_comments(body)) if sized.search(bound)]
     if left:
         raise ValueError(f"{unit}: capacity-sized storage the workspace route "
                          f"cannot move: {left[:3]}")
