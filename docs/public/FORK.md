@@ -29,6 +29,7 @@ specifics here.
   - [Clear-sky surface shortwave in history](#clear-sky-surface-shortwave-in-history)
 - [Hex (MPAS) model](#hex-mpas-model)
   - [Hex (MPAS) parity with WRF's options](#hex-mpas-parity-with-wrfs-options)
+  - [RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)](#ruc-hydraulic-spp-on-the-rrfs-route-spp-config_spp_lsm-correct-mode)
   - [256-level hex member init and TC potential intensity](#256-level-hex-member-init-and-tc-potential-intensity)
   - [Late nests from a streamed parent](#late-nests-from-a-streamed-parent)
   - [Conditional nests (`[hex_nests]`): runs the look does not reach are refused](#conditional-nests-hex_nests-runs-the-look-does-not-reach-are-refused)
@@ -1800,7 +1801,9 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   `&spp config_spp_pbl`, `--physics config_spp_pbl=true`), which switches
   on the stochastic branches MPAS's MYNN PBL and MYNN surface layer already
   carry with the column route's pattern (`spp_conv`/`spp_lsm` refused there
-  by name: MPAS's schemes have no SPP consumer); WRF-Solar EPS (`multi_perturb`) on regional meshes, and
+  by name: MPAS's schemes have no SPP consumer), and `spp_lsm` on the RRFS
+  fork route in correct mode (`&spp config_spp_lsm`, RUC's hydraulic
+  operator); WRF-Solar EPS (`multi_perturb`) on regional meshes, and
   WRF's inflow perturbation on the regional relax rings
   (`woof hex forecast --inflow-perturbation`, which takes its depth from
   the run's own boundary-layer height since hex has no parent model).
@@ -1929,6 +1932,27 @@ not name it runs exact, so replays of the fork stay word-exact.
   00Z forecast scored 12-18Z goes from FSS 0.222 to 0.303 (FCI BT <= 235 K,
   31 km) and from 0.491 to 0.479 (LI flashes, 35 km).
   Exact mode keeps the fork's numbers.
+
+### RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)
+
+RUC 8c9f1a8, as the RRFS fork runs it, copies `pattern_spp_lsm` into
+`rstoch` and never reads it. With `&spp config_spp_lsm = .true.`
+(`--physics config_spp_lsm=true`) on the RRFS fork route (hrrrv5, RUC on
+hex-cuda), correct mode applies the operator the WRF route applies
+(`woof.core.ruc_spp`, WRF V3.9.1 `module_sf_ruclsm.F:6358-6365`) at the end
+of SOILPROP, before SOILMOIST, at every soil level: `field_sf = hydro *
+p`, then `hydro = hydro * (1 + p)`, in FP32 round-to-nearest. The pattern is
+the MPAS suite route's SPP law (`woof.hex.spp`, WRF's `spp_lsm` parameter
+row, the run's `--stochastic` member and seed), one value per column at
+every level, and zero in a regional mesh's boundary zone. The receipt lists
+`spp: {schemes: [lsm]}`. Exact mode refuses `config_spp_lsm` by name, and
+`config_spp_pbl` / `config_spp_conv` stay refused on this route. Without the
+switch the RUC kernel is the pinned source (its digest is unchanged), so
+default output changes only when `config_spp_lsm` is on. It runs on the
+resident RUC slot only; the native library route refuses it. The default
+build keeps subnormals, as the WRF route's kernel does; the opt-in
+`GPUWM_FWD_SPEED=1` build flushes them and its multiplies are not
+round-to-nearest, so its words differ from the WRF route's.
 
 ### 256-level hex member init and TC potential intensity
 
