@@ -287,8 +287,9 @@ static inline f64 __drcp_rn(f64 a) { return f64(1) / a; }
 // The directed modes (dir -1 _rd, 0 _rz, +1 _ru): the round-to-nearest word r, then
 // one step when the exact error points past r in the mode's direction.  + - * fma are
 // exact soft operations and / is the correctly rounded word in both numerics, so the
-// TwoSum error and the fma residuals of * and / are exact (a residual too small for
-// binary64 is not).  e: the sign of (exact - r), 0 when r is exact.
+// TwoSum error is exact; the fma residuals of * and / keep their sign, read on operands
+// scaled by 2^300 where a small product or numerator would take the residual below
+// binary64's range.  e: the sign of (exact - r), 0 when r is exact.
 static inline f64 __woof_dir(f64 r, int e, bool finite_ops, int dir) {
   if (isnan(r)) return r;
   if (isinf(r)) {  // overflow: the mode may stop at the largest finite word
@@ -317,6 +318,11 @@ static inline f64 __woof_dmul(f64 a, f64 b, int dir) {
   bool fin = !isinf(a) && !isinf(b) && !isnan(a) && !isnan(b);
   if (!fin || isinf(p) || a == f64(0.0f) || b == f64(0.0f)) return __woof_dir(p, 0, fin, dir);
   if (p == f64(0.0f)) return __woof_dir(p, signbit(a) != signbit(b) ? -1 : 1, true, dir);
+  if (fabs(p) < f64::bits(0x07B0000000000000UL)) {  // |p| < 2^-900: scale the smaller operand
+    f64 s = f64::bits(0x52B0000000000000UL);         // 2^300, exact
+    bool sa = fabs(a) < fabs(b);
+    return __woof_dir(p, __woof_sgn(fma(sa ? a * s : a, sa ? b : b * s, -(p * s))), true, dir);
+  }
   return __woof_dir(p, __woof_sgn(fma(a, b, -p)), true, dir);
 }
 static inline f64 __woof_ddiv(f64 a, f64 b, int dir) {
@@ -324,6 +330,10 @@ static inline f64 __woof_ddiv(f64 a, f64 b, int dir) {
   bool fin = !isinf(a) && !isinf(b) && !isnan(a) && !isnan(b) && b != f64(0.0f);
   if (!fin || isinf(q) || a == f64(0.0f)) return __woof_dir(q, 0, fin, dir);
   if (q == f64(0.0f)) return __woof_dir(q, signbit(a) != signbit(b) ? -1 : 1, true, dir);
+  if (fabs(a) < f64::bits(0x07B0000000000000UL)) {  // |a| < 2^-900: a and q scaled by 2^300
+    f64 s = f64::bits(0x52B0000000000000UL);
+    return __woof_dir(q, __woof_sgn(fma(-(q * s), b, a * s)) * __woof_sgn(b), true, dir);
+  }
   return __woof_dir(q, __woof_sgn(fma(-q, b, a)) * __woof_sgn(b), true, dir);
 }
 static inline f64 __dadd_rd(f64 a, f64 b) { return __woof_dadd(a, b, -1); }
