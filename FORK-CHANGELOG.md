@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
+  route's series and scaling) and `alb_sol=1` (HRRR's sun-angle land albedo, also Noah's
+  background). Opt-in; needs the RRTMG shortwave. No default change.
 - Hex MPAS suite route: WRF's `--physics swint_opt=1` (surface shortwave and `gsw` interpolated
   with the sun on every step, on the WRF route's kernels), `swint_opt=2` (FARMS) and
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG

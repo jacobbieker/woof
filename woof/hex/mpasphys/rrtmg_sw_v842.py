@@ -105,6 +105,10 @@ def bind_native_pools(provider, call):
     if call.options["config_microp_scheme"] == "mp_thompson_aerosols":
         sounding.update(nwfa=prepared["nwfa_p"][:nl], nifa=prepared["nifa_p"][:nl],
                         aerosol_qv=prepared["qv_p"][:nl], ht=provider["mesh"]["zgrid"][0])
+    # --physics solar_tsi_opt=1 (solar_forcing_v842): TSI(t)/reference at the call; None without the key.
+    if getattr(getattr(provider.session, "config", None), "solar_tsi", None) is not None:
+        from .solar_forcing_v842 import variability
+        sounding["solar_factor"] = variability(provider.session).factor(call.time_seconds)
     provider.values.update(nCellsSolve=provider.session.layout.dimensions["nCellsSolve"],
                            rrtmg_sw_engine=engine, radiation_sw_input=sounding)
     return provider
@@ -153,6 +157,9 @@ def shortwave_slot(call):
     out = real() if stand_in is None else stand_in(
         fields=fields, surface=surface, lat_cell=mesh["latCell"][:nc], lon_cell=mesh["lonCell"][:nc],
         options=options, real=real, aerosols=aerosols, time_seconds=call.time_seconds)
+    if "solar_factor" in sounding:
+        from .solar_forcing_v842 import scale_shortwave
+        out = scale_shortwave(out, sounding["solar_factor"])
     for name in SCALAR_OUTPUTS:
         diag[name][:nc] = out[name]
     for name in slot_fields("sw", spectral):

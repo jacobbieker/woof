@@ -1326,7 +1326,9 @@ shortwave, off by default. `swint_opt = 1` moves the surface shortwave
 with the sun on every step, Noah's `gsw` included. `swint_opt = 2` is
 FARMS, which only writes `swdnb`, `swddir`, `swddni` and `swddif` unless
 `couple_farms = .true.` hands its shortwave to the land surface and sea
-ice too. The `woof hex regional` rows
+ice too. `solar_tsi_opt = 1` (with `solar_tsi_source` and
+`solar_tsi_mode`) scales the shortwave by the measured solar irradiance,
+and `alb_sol = 1` gives snow-free land HRRR's sun-angle albedo. The `woof hex regional` rows
 `solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
 variable-resolution cut centred on the point:
 - Thompson microphysics;

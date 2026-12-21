@@ -174,6 +174,16 @@ class NativePhysicsSession:
             from .farms_v842 import FarmsService
             self.farms_service = FarmsService(self)
             self.hooks.external.update(self.farms_service.callbacks())
+        # WOOF-only: HRRR's alb_sol (solar_forcing_v842), and the solar_tsi_opt series, read here so that one that
+        # misses the run is refused before the first step.
+        from . import solar_forcing_v842 as _forcing
+        if str(getattr(config, 'service_backends', {}).get(_forcing.SERVICE, 'off')) == 'hex-cuda':
+            if cuda_device is None:
+                raise RuntimeError("the solar_albedo service runs on the CUDA device pools; this session has no CUDA "
+                                   "device")
+            self.hooks.external.update(_forcing.SolarAlbedoService(self).callbacks())
+        if getattr(config, 'solar_tsi', None) is not None:
+            _forcing.variability(self)
         # WOOF-only: WRF's swint_opt = 1 and couple_farms (swint_v842), glue operations on the same views.
         for service in ('swint_sw', 'farms_couple'):
             if str(getattr(config, 'service_backends', {}).get(service, 'off')) == 'hex-cuda':

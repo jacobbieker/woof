@@ -58,19 +58,24 @@ def packages(config) -> set[str]:
     return {PACKAGE} if str(getattr(config, "service_backends", {}).get("swint_sw", "off")) != "off" else set()
 
 
-def extend_registry(root, active: set[str]) -> None:
-    """Add :data:`STATE` to the diag_physics struct and the restart stream when the package is active."""
+def add_restart_fields(root, fields, package: str) -> None:
+    """Add ``fields`` (name -> units, description), [nCells] and gated on ``package``, to the diag_physics struct and
+    the restart stream of a parsed Registry."""
     import xml.etree.ElementTree as ET
-    if PACKAGE not in active:
-        return
     struct = root.find("./var_struct[@name='diag_physics']")
     stream = root.find("./streams/stream[@name='restart']")
-    for name, (units, description) in STATE.items():
+    for name, (units, description) in fields.items():
         if struct.find(f"./var[@name='{name}']") is None:
             ET.SubElement(struct, "var", {"name": name, "type": "real", "dimensions": "nCells Time", "units": units,
-                                          "description": description, "default_value": "0.0", "packages": PACKAGE})
+                                          "description": description, "default_value": "0.0", "packages": package})
         if stream is not None and stream.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(stream, "var", {"name": name, "packages": PACKAGE})
+            ET.SubElement(stream, "var", {"name": name, "packages": package})
+
+
+def extend_registry(root, active: set[str]) -> None:
+    """Add :data:`STATE` when the package is active."""
+    if PACKAGE in active:
+        add_restart_fields(root, STATE, PACKAGE)
 
 
 def enabled(config, service: str) -> bool:
