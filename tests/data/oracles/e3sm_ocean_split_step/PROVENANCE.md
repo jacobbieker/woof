@@ -116,7 +116,7 @@ Extended 2026-12-21 (W04) with the same sources and driver: five cases of
 `split_explicit`'s cold start and the barotropic SSH corrector. They are in a
 file of their own, `oracle-r8-w04.npz`, so later cases do not rewrite the
 earlier 15 MB; `oracle-r8.npz` was regenerated word for word and is unchanged.
-Four cases of the frequency-filtered thickness were added the same day (its
+Five cases of the frequency-filtered thickness were added the same day (its
 state and tendencies drawn from a stream of their own, seed + 59); no earlier
 case changed. `config_use_highFreqThick_del2` has no case: E3SM's
 `ocn_high_freq_thickness_hmix_del2_tend` reads four local pointers it never

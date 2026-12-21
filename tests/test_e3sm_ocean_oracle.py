@@ -498,6 +498,8 @@ def test_filtered_thickness_cases_exercise_the_filter(reference):
         for field in ("highFreqThickness", "lowFreqDivergence"):
             assert oo.word_mismatches(np.asarray(ref[f"state/{field}@2"]),
                                       case["pools"]["state"][field]), (name, field)
+        if name == "e3sm_ztilde_split_restore_iter3":  # no case differs from it by the filter alone
+            continue
         plain = reference[unfiltered.get(name, "e3sm_split_defaults")]
         assert oo.word_mismatches(ref["state/layerThickness@2"], plain["state/layerThickness@2"]), name
 
@@ -509,7 +511,8 @@ def test_ab2s_recomputed_thickness_keeps_the_filter_in_correct_mode(reference):
     key = "woof_e3sm_ab2_filtered_thickness"
 
     def drift(name: str, value: str) -> float:
-        """How far one step moves a uniform salinity with no surface flux."""
+        """How far one step moves a uniform salinity with no surface flux,
+        below the top layer (AB2 alone moves the top one, by 0.003)."""
         case = _case(name)
         pools = case["pools"]
         salt = int(pools["tracers"]["index_salinity"]) - 1
@@ -520,13 +523,15 @@ def test_ab2s_recomputed_thickness_keeps_the_filter_in_correct_mode(reference):
             if isinstance(x, np.ndarray) and x.dtype.kind == "f":
                 pools["tracersSurfaceFlux"][field] = np.zeros_like(x)
         out = split_step.run_case({**case, "config": {**case["config"], key: value}})
-        wet = [out["tracers/activeTracers@2"][i, :bottom, salt]
-               for i, bottom in enumerate(np.asarray(pools["mesh"]["maxLevelCell"])[:int(pools["mesh"]["nCells"])])]
+        wet = [out["tracers/activeTracers@2"][i, top:bottom, salt]
+               for i, (top, bottom) in enumerate(zip(np.asarray(pools["mesh"]["minLevelCell"]),
+                                                     np.asarray(pools["mesh"]["maxLevelCell"])))
+               if i < int(pools["mesh"]["nCells"])]
         return float(np.abs(np.concatenate(wet) - 35.0).max())
 
-    without = drift("e3sm_ab2_defaults", "e3sm")  # AB2's own drift, no filter
-    assert drift("e3sm_ztilde_ab2", "filtered") < 3.0 * without
-    assert drift("e3sm_ztilde_ab2", "e3sm") > 100.0 * without
+    assert drift("e3sm_ab2_defaults", "e3sm") < 1.0e-11  # no filter
+    assert drift("e3sm_ztilde_ab2", "filtered") < 1.0e-11  # 1 % off in the field gives 0.008
+    assert drift("e3sm_ztilde_ab2", "e3sm") > 0.1
     # a cold start's step does not recompute the thickness
     cold = _case("e3sm_ztilde_ab2_cold")
     out = split_step.run_case({**cold, "config": {**cold["config"], key: "filtered"}})
