@@ -50,7 +50,11 @@ FRAME_UNITS = {
     "refl": "REFL_KMAX",
     "wdm6_refl": "REFL_KMAX",
     "wdm7_refl": "REFL_KMAX",
+    "goddard": "GDD_MAX_LEVELS",
 }
+
+#: Integer constants a unit's array bounds name beside its capacity.
+_BOUND_CONSTANTS = {"goddard": {"nband_sw": 11, "nband_lw": 10}}
 
 #: Local frame each :data:`FRAME_UNITS` unit keeps on the workspace route.
 #: Driver readings (max over the unit's launched kernels and both
@@ -64,6 +68,7 @@ WORKSPACE_FRAME_BYTES = {
     "refl": 1024,
     "wdm6_refl": 1024,
     "wdm7_refl": 1024,
+    "goddard": 2048,
 }
 
 #: Entry kernels of :data:`FRAME_UNITS` that run one thread for one column
@@ -224,11 +229,12 @@ _PRELUDE = (
     "          * GPUWM_CWS_STRIDE + offset;\n"
     "}}\n")
 
-_UNIT_SIZES = {**_SIZES, "unsigned char": 1}
+_UNIT_SIZES = {**_SIZES, "unsigned char": 1, "GReal": 8}
 _UNIT_DECLARATION = re.compile(
-    r"(?m)^(?P<indent>[ \t]*)(?P<type>unsigned char|float|double|int|bool)[ \t]+"
-    r"(?P<items>[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*"
-    r"(?:,\s*[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*)*);")
+    r"(?m)^(?P<indent>[ \t]*)(?P<type>unsigned char|float|double|int|bool|GReal)[ \t]+"
+    r"(?P<items>[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*(?:=\s*\{0?\}\s*)?"
+    r"(?:,\s*[A-Za-z_]\w*[ \t]*\[[^\]\n]*\]\s*(?:=\s*\{0?\}\s*)?)*);")
+_UNIT_ITEM = re.compile(r"([A-Za-z_]\w*)[ \t]*\[([^\]\n]*)\]\s*(=\s*\{0?\})?")
 _ENTRY = re.compile(r'extern "C" __global__\s+void\s+(\w+)\s*\(')
 _COLUMN_INDEX = re.compile(r"blockIdx\.x\s*\*\s*blockDim\.x\s*\+\s*threadIdx\.x")
 
@@ -260,14 +266,19 @@ def unit_to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
         nonlocal offset, moved
         kind = match.group("type")
         kept, pointers = [], []
-        for name, bound in _ITEM.findall(match.group("items")):
+        for name, bound, zero in _UNIT_ITEM.findall(match.group("items")):
             if not sized.search(bound):
-                kept.append(f"{name}[{bound}]")
+                kept.append(f"{name}[{bound}]{zero}")
                 continue
             offset = -(-offset // _ALIGN) * _ALIGN
             pointers.append(f"{kind}* {name} = ({kind}*)gpuwm_cws({offset}ull);")
-            offset += _UNIT_SIZES[kind] * _elements(
-                sized.sub(str(int(cap)), bound), macro, cap)
+            for constant, value in _BOUND_CONSTANTS.get(unit, {}).items():
+                bound = re.sub(rf"\b{constant}\b", str(value), bound)
+            count = _elements(sized.sub(str(int(cap)), bound), macro, cap)
+            if zero:
+                pointers.append(f"for (int gpuwm_z = 0; gpuwm_z < {count}; ++gpuwm_z) "
+                                f"{name}[gpuwm_z] = 0;")
+            offset += _UNIT_SIZES[kind] * count
             moved += 1
         if not pointers:
             return match.group(0)
@@ -278,8 +289,8 @@ def unit_to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
     body = _UNIT_DECLARATION.sub(declaration, text)
     if not moved:
         raise ValueError(f"{unit}: no capacity-sized column array found")
-    left = re.findall(r"[^\n]*\w\s*\[[^\]\n]*\b(?:" + "|".join(names) + r")\b[^\]\n]*\][^\n]*",
-                      _strip_comments(body))
+    left = [name + bound for name, bound in re.findall(
+        r"(\w+)[ \t]*(\[[^\]\n]*\])", _strip_comments(body)) if sized.search(bound)]
     if left:
         raise ValueError(f"{unit}: capacity-sized storage the workspace route "
                          f"cannot move: {left[:3]}")
