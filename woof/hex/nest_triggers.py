@@ -414,9 +414,51 @@ PLACEMENT_EDGE_FRACTION = 0.15
 #: test), n_cells_meeting outside the live nests, the area meeting the first
 #: test everywhere in the area (live nests included: the look's whole echo),
 #: then OBJECT_SLOTS x (centroid x, y, z, object_km2), biggest first,
-#: zero-padded.
+#: zero-padded, then (appended, hex_amr C2) min_value_first_test.
 RECORD_HEAD = 5
-RECORD_WIDTH = RECORD_HEAD + 4 * OBJECT_SLOTS
+RECORD_MIN = RECORD_HEAD + 4 * OBJECT_SLOTS
+RECORD_WIDTH = RECORD_MIN + 1
+
+
+def indicator_sign(test: Mapping[str, Any]) -> int:
+    """+1 when the test fires as its indicator rises (``>``, ``>=``, cover, object), -1 for ``<`` / ``<=`` point tests."""
+
+    if "cover_km2" in test or "object_km2" in test:
+        return 1
+    return -1 if test.get("op", ">=") in ("<", "<=") else 1
+
+
+def indicator_threshold(test: Mapping[str, Any]) -> float:
+    """T for ``indicator_value``: ``object_km2`` / ``cover_km2`` for an area test, else the test's ``value``."""
+
+    for key in ("object_km2", "cover_km2"):
+        if key in test:
+            return float(test[key])
+    return float(test["value"])
+
+
+def indicator_value(record: Any, test: Mapping[str, Any], xp: Any = None) -> Any:
+    """The continuous indicator I of a look for a resolved test (pure; ``record`` is one block's row or a stack).
+
+    The look kernel keeps statistics of a block's FIRST test only, so ``test`` must be that test.  With
+    ``g = sign * (I - T)`` (``indicator_sign``, ``indicator_threshold``; the test holds when g >= 0, > 0 for ``>``/``<``):
+
+    * point test ``>`` / ``>=``: I = max of the field over the area, T = value, sign +1;
+    * point test ``<`` / ``<=``: I = min of the field over the area, T = value, sign -1 (g = value - min);
+    * ``cover_km2``: I = km2 of cells meeting the test outside live nests, T = cover_km2, sign +1;
+    * ``object_km2``: I = km2 of the biggest object meeting the test, T = object_km2, sign +1.
+
+    A quiet ("stays below") test uses the same I with the sign flipped by the caller.  ``xp`` is the array module
+    (default NumPy); the result has the record's leading shape.
+    """
+
+    xp = np if xp is None else xp
+    rec = xp.asarray(record)
+    if rec.shape[-1] != RECORD_WIDTH:
+        raise ValueError(f"look record must be {RECORD_WIDTH} wide, got {rec.shape[-1]}")
+    if "cover_km2" in test or "object_km2" in test:
+        return rec[..., 2]
+    return rec[..., RECORD_MIN] if test.get("op", ">=") in ("<", "<=") else rec[..., 1]
 
 
 class DeviceEvaluator:
@@ -563,6 +605,7 @@ class DeviceEvaluator:
                           xp.asarray(size, dtype=xp.float64), meets.sum().astype(xp.float64),
                           xp.asarray(every, dtype=xp.float64)]),
                 top.astype(xp.float64).reshape(-1),
+                xp.min(values).astype(xp.float64).reshape(1),
             ]))
         return xp.stack(rows)
 

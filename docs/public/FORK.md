@@ -2031,7 +2031,7 @@ the device from the old ones (gather and renumber carried rows, upload touched r
 plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mesh in the grammar
 (`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
 quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
-`dx_max`, and an epoch coarser than `dx_max` is refused. Nothing generates a patch yet. A run with no `[hex_amr]` table is unchanged.
+`dx_max`, and an epoch coarser than `dx_max` is refused. Nothing generates a patch yet. A run with no `[hex_amr]` table is unchanged. C2 (in progress): the `woof.hex.amr_schedule/1` adapt and look rows (`woof/hex/refine_schedule.py`), the `near_miss_margin` key, AMR's own ramp bounds (`transition_cells` default 32, refused below 24; the mesh door's bounds are unchanged), and the continuous indicator `nest_triggers.indicator_value` (the look record gains the field minimum at its end).
 
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
