@@ -117,7 +117,7 @@ def test_slow_tendencies_are_the_ordinary_ones_to_rounding(vertical, monkeypatch
     out = []
     for parts in ((), SLOW):
         _parts(monkeypatch)
-        state, cfg = _state(v_sca_adv_order=vertical, v_mom_adv_order=vertical)
+        state, cfg = _state(v_sca_adv_order=vertical, v_mom_adv_order=vertical, rhs_ph_specified_x_fourth=False)
         _parts(monkeypatch, *parts)
         for name in fields:
             getattr(state, name)[...] = 0
@@ -128,6 +128,16 @@ def test_slow_tendencies_are_the_ordinary_ones_to_rounding(vertical, monkeypatch
     assert all(np.isfinite(out[1][name].get()).all() for name in fields)
     assert max(rel.values()) < 1e-5, rel
     assert taken == [True, "slow"], "the fused launches did not run"
+
+
+def test_a_forced_domain_with_the_fq17_arm_keeps_the_ordinary_slow_forcing():
+    """The fused slow forcing takes dycore_fast's geopotential kernel, which omits FQ17's x fourth-order pickup."""
+    from woof.core import arwen_plus_rk3_slow
+    state, cfg = _state()
+    assert not arwen_plus_rk3_slow.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=True))
+    assert arwen_plus_rk3_slow.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=False))
+    state, cfg = _state(specified=False)
+    assert arwen_plus_rk3_slow.slow_applies(state, dataclasses.replace(cfg, rhs_ph_specified_x_fourth=True))
 
 
 @pytest.mark.parametrize("form", ["wrf_461", "noaa_wrf39"])

@@ -59,6 +59,11 @@ def slow_applies(state, cfg) -> bool:
         return False
     if (cfg.open_x or cfg.open_y) and not _dy._boundary_forced(cfg):
         return False
+    # The geopotential forcing is dycore_fast's kernel, which has no x fourth-order pickup at the third column
+    # from a forced edge (RunConfig.rhs_ph_specified_x_fourth, correct-mode FQ17): as dycore_fast.slow_applies,
+    # such a domain keeps the ordinary launches (1e-3 apart there otherwise).
+    if _dy.geopotential_specified_flag(cfg) & 2:
+        return False
     return True
 
 
