@@ -76,12 +76,28 @@ def _members(root_path):
 
 def _chain(case, **kw):
     from woof.verify.partial_nest_envelope import build_chain
-    return lambda: build_chain(case, **kw)[0]
+    return lambda directory: build_chain(case, **kw)[0]
 
 
-def _urban():
-    from woof.verify.partial_nest_envelope import build_urban_les
-    return (build_urban_les()[0],)
+def _urban(directory, **kw):
+    """The urban LES band with its buildings read from obstacle_file, as a
+    checkpointed run needs them (a checkpoint binds the product's bytes)."""
+    from woof.core import obstacles
+    from woof.static.buildings import write_product
+    from woof.verify.partial_nest_envelope import build_urban_les, urban_morphology
+    nest = build_urban_les(**kw)[0]
+    band, dx = nest.band, nest.pcfg.dx
+    origins = {"root": (0.0, 0.0), "band": ((band.i_parent_start - 1) * dx,
+                                            (band.j_parent_start - 1) * dx)}
+    configs = {}
+    for name, state, cfg in (("root", nest.parent, nest.pcfg), ("band", nest.child, nest.ccfg)):
+        path = directory / f"buildings-{name}.nc"
+        if not path.exists():
+            write_product(path, urban_morphology(cfg.nx, cfg.ny, cfg.dx, *origins[name]))
+        configs[name] = dataclasses.replace(cfg, obstacle_file=str(path))
+        assert obstacles.attach(state, configs[name]) is not None
+    nest.pcfg, nest.ccfg = configs["root"], configs["band"]
+    return (nest,)
 
 
 CASES = {
@@ -106,9 +122,9 @@ def test_a_resumed_band_is_the_continuous_band(name, tmp_path):
     build, seconds, interval, time_step, fract = CASES[name]
     options = dict(name=name, seconds=seconds, restart_s=interval, time_step=time_step,
                    fract=fract)
-    whole = _run(_tree(build(), **options), tmp_path / "whole")
+    whole = _run(_tree(build(tmp_path), **options), tmp_path / "whole")
     assert {interval, seconds} <= set(whole)
-    nests = build()
+    nests = build(tmp_path)
     model = _tree(nests, **options)
     info = restore_tree_restart(whole[interval], model)
     assert info.elapsed_ticks == interval * info.tick_den
@@ -144,7 +160,7 @@ def test_a_restore_forgets_the_abandoned_forcing(tmp_path):
     from woof.core.partial_nest_run import ChildTop
     from woof.io.restart import restore_tree_restart
     build, seconds, interval, time_step, fract = CASES["one_band"]
-    nests = build()
+    nests = build(tmp_path)
     model = _tree(nests, name="roll", seconds=seconds, restart_s=interval,
                   time_step=time_step, fract=fract)
     whole = _run(model, tmp_path / "whole")
