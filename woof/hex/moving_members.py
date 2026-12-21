@@ -309,6 +309,15 @@ def _from_centres(request: Path, grid: Path, receipt: Path) -> None:
                     "--clobber"], check=True)
 
 
+def _grid_geometry(grid: Path) -> int:
+    """The generator geometry in a grid's receipt (1 when none is)."""
+    from netCDF4 import Dataset
+
+    with Dataset(grid) as ds:
+        text = ds.getncattr("rw_mesh_receipt_json") if "rw_mesh_receipt_json" in ds.ncattrs() else "{}"
+    return int((json.loads(text).get("finishing") or {}).get("geometry", 1))
+
+
 def build_stitched_mesh(case: dict[str, Any], name: str, lat: float, lon: float, folder: Path) -> dict[str, Any]:
     """A member stitched from FOLDER/frame.grid.nc and FOLDER/template.grid.nc (corridor case)."""
 
@@ -322,6 +331,14 @@ def build_stitched_mesh(case: dict[str, Any], name: str, lat: float, lon: float,
     started = time.time()
     frame, template = _grid_centres(folder / "frame.grid.nc"), _grid_centres(template_grid)
     rows = int(case["mesh"]["corridor"].get("seam_rows", 6))
+    finish = corridor_seam_finish(case)
+    if finish:
+        for stem in ("frame", "template"):
+            if _grid_geometry(folder / f"{stem}.grid.nc") != 2:
+                raise MovingCaseError(
+                    f"{folder / stem}.grid.nc is a geometry-1 build and seam_finish 'acute' stitches geometry-2 "
+                    f"meshes: delete it and its {stem}-mesh.json so prepare rebuilds it with "
+                    f"{' '.join(CORRIDOR_ACUTE_WORDS)}")
     attempts = []
     for extra in (0, 1, 2, 3):
         # A stubborn seam defect belongs to where the seam lies: a wider annulus moves it.
@@ -331,6 +348,7 @@ def build_stitched_mesh(case: dict[str, Any], name: str, lat: float, lon: float,
                 inner_radius_km=radii["inner_radius_km"],
                 outer_radius_km=radii["outer_radius_km"] + extra * radii["fixed_spacing_km"],
                 fixed_spacing_km=radii["fixed_spacing_km"],
+                **({"seam_finish": finish} if finish else {}),
                 progress=lambda row: print(json.dumps(row), flush=True))
             break
         except ValueError as error:
@@ -420,23 +438,48 @@ def _tool_env(threads: int | None, tile_workers: int | None) -> dict[str, str]:
     return env
 
 
+#: A corridor's opt-in finish (``mesh.corridor.seam_finish``): frame and template are built with these words (the
+#: geometry-1 stepped field and its rings, geometry 2's acute finish) and the stitch runs the acute finish on its
+#: seam (:func:`woof.hex.moving_zone.build_insert_member`).  Without it a corridor is built as it always was.
+CORRIDOR_ACUTE_WORDS = ("--geometry", "2", "--field", "steps")
+
+
+def corridor_seam_finish(case: dict[str, Any]) -> str | None:
+    """A corridor case's ``seam_finish`` (None or ``'acute'``)."""
+    corridor = (case.get("mesh") or {}).get("corridor")
+    finish = corridor.get("seam_finish") if isinstance(corridor, dict) else None
+    if finish not in (None, "acute"):
+        raise MovingCaseError(f"mesh.corridor.seam_finish is 'acute' or absent, not {finish!r}")
+    return finish
+
+
 def mesh_words(case: dict[str, Any]) -> list[str]:
     """The generator's words for a case's mesh block: nothing unless the block names geometry 2
-    (``moving case --geometry 2``), then the words every member and the rotation template are built with."""
-    generator = (case.get("mesh") or {}).get("generator")
-    if not generator:
+    (``moving case --geometry 2``) or a corridor opts into ``seam_finish: 'acute'``, then the words every member
+    and the rotation template (or a corridor's frame and template) are built with."""
+    mesh = case.get("mesh") or {}
+    generator = mesh.get("generator")
+    finish = corridor_seam_finish(case)
+    if not generator and not finish:
         return []
     from . import mesh_ask
 
     try:
-        asked = mesh_ask.generator_request({"generator": dict(generator)})
+        asked = mesh_ask.generator_request({"generator": dict(generator or {"geometry": 2})})
     except mesh_ask.MeshAskRefusal as error:
         raise MovingCaseError(str(error)) from error
-    if asked["geometry"] == 2 and (case.get("mesh") or {}).get("corridor"):
+    if finish:
+        if asked["geometry"] != 2 or asked["ramp_onset"]:
+            raise MovingCaseError(
+                "seam_finish 'acute' builds the corridor's frame and template with --geometry 2 --field steps (the "
+                "stepped rings kept); drop the generator block or name geometry 2 without ramp_onset")
+        return list(CORRIDOR_ACUTE_WORDS)
+    if asked["geometry"] == 2 and mesh.get("corridor"):
         raise MovingCaseError(
             "geometry 2 is not built for a corridor case: a corridor's members are stitched from cell centres "
-            "around fixed rings, and geometry 2 lays no rings.  Use geometry 1 for a corridor, or a whole-globe "
-            "moving case for geometry 2")
+            "around fixed rings, and geometry 2 lays no rings.  Use geometry 1 for a corridor, opt in with "
+            "mesh.corridor.seam_finish 'acute' (--geometry 2 --field steps, rings kept), or a whole-globe moving "
+            "case for geometry 2")
     # Each region of the block is one someone asked for; none is a halving ring to replace.
     return [*asked["words"], "--rings", "keep"] if asked["geometry"] == 2 else []
 

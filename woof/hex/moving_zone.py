@@ -20,6 +20,9 @@ from dataclasses import dataclass
 import numpy as np
 
 EARTH_RADIUS_M = 6_371_229.0  # rw-mpas mesh/geom.rs EARTH_RADIUS_M
+#: The opt-in acute seam finish's dvEdge/dcEdge floor (the geometry-2 template's 3 km core holds 0.081 on the
+#: moving48 corridor, measured 2026-12-20).
+SEAM_FINISH_TARGET = 0.08
 
 
 def unit_from_deg(lat, lon):
@@ -234,6 +237,83 @@ def _apply_surgery(points, free, origin, flags, spec, memory=None):
                                       released_carried=released), np.asarray(claimed)
 
 
+def _close_angle(points, free, a, b, c, goal):
+    """Bring the angle at `a` of triangle (a, b, c) down to `goal` by the smallest first-order step of its free
+    corners (rw-mpas mesh/polish.rs close_angle, fixed corners held). Returns whether a corner moved."""
+    p = points[[a, b, c]]
+    u, w = p[1] - p[0], p[2] - p[0]
+    lu, lw = np.linalg.norm(u), np.linalg.norm(w)
+    if lu <= 0 or lw <= 0:
+        return False
+    uh, wh = u / lu, w / lw
+    cos = float(np.clip(uh @ wh, -1.0, 1.0))
+    sin = float(np.sqrt(max(0.0, 1.0 - cos * cos)))
+    theta = float(np.arctan2(sin, cos))
+    if theta <= goal or sin < 1e-9:
+        return False
+    g = np.zeros((3, 3))
+    g[1] = -(wh - uh * cos) / (sin * lu)
+    g[2] = -(uh - wh * cos) / (sin * lw)
+    g[0] = -(g[1] + g[2])
+    corners = np.array([a, b, c])
+    move = free[corners]
+    g2 = float(np.sum(g[move] ** 2))
+    if g2 <= 0:
+        return False
+    points[corners[move]] = _unit(p[move] - (theta - goal) / g2 * g[move])
+    return True
+
+
+def _seam_edges(points, free, centre):
+    """Delaunay edges (i, j) with their facing corners (k, l) and dvEdge/dcEdge, for quads touching the seam."""
+    from scipy.spatial import Delaunay
+    tri = Delaunay(_stereographic(points, centre))
+    simplices, neighbours = tri.simplices, tri.neighbors
+    circum = _circumcentres(points, simplices)
+    every = np.arange(len(simplices))
+    quads, qs = [], []
+    for m in range(3):
+        u = neighbours[:, m]
+        ok = u > every
+        t, u = every[ok], u[ok]
+        i, j, k = simplices[t, (m + 1) % 3], simplices[t, (m + 2) % 3], simplices[t, m]
+        o = simplices[u].sum(axis=1) - i - j
+        q = np.linalg.norm(circum[t] - circum[u], axis=1) / np.linalg.norm(points[i] - points[j], axis=1)
+        touch = free[i] | free[j] | free[k] | free[o]
+        quads.append(np.stack((i, j, k, o), axis=1)[touch])
+        qs.append(q[touch])
+    return np.concatenate(quads), np.concatenate(qs)
+
+
+def _finish_acute(points, free, *, target=SEAM_FINISH_TARGET, margin=1.15, max_rounds=50):
+    """The acute seam finish, in place: every seam edge with dvEdge/dcEdge under `target` has the two angles
+    facing it closed to arccot(margin * target) by the smallest step of their free corners
+    (:func:`_close_angle`); the triangulation is rebuilt and looked at again until no edge is under `target`.
+    An edge's ratio is half the sum of the cotangents of the angles facing it, so closing both lifts it to
+    margin * target. Fixed generators never move. Returns the report (raises if `max_rounds` do not do it)."""
+    centre = _unit(points[free].mean(axis=0))
+    goal = float(np.arctan(1.0 / (margin * target)))
+    original = points.copy()
+    history = []
+    for done in range(int(max_rounds) + 1):
+        quads, qs = _seam_edges(points, free, centre)
+        low = np.flatnonzero(qs < target)
+        history.append(dict(edges_under_target=int(len(low)), min_q=float(qs.min())))
+        if not len(low):
+            break
+        if done == int(max_rounds):
+            raise ValueError(f'the acute seam finish left {history[-1]["edges_under_target"]} edges under dv/dc '
+                             f'{target:g} (min {history[-1]["min_q"]:.3g}) after {max_rounds} rounds')
+        for index in low[np.argsort(qs[low])]:
+            i, j, k, o = (int(v) for v in quads[index])
+            _close_angle(points, free, k, i, j, goal)
+            _close_angle(points, free, o, i, j, goal)
+    moved = np.flatnonzero(np.any(points != original, axis=1))
+    return dict(target=float(target), margin=float(margin), rounds=len(history) - 1,
+                edges_under_target_before=history[0]['edges_under_target'], min_q_before=history[0]['min_q'],
+                min_q_after=history[-1]['min_q'], cells_moved=int(len(moved)))
+
+
 @dataclass
 class MemberCentres:
     centres: np.ndarray        # (n, 3) unit vectors, carried cells first in source order
@@ -434,7 +514,7 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
                         inner_radius_km, outer_radius_km, fixed_spacing_km, guard_rows=4,
                         tolerance=2e-3, max_tolerance=2e-2, accept_tolerance=1e-2, sweeps=300, min_sweeps=10,
                         omega=1.4, quality_floor=0.04, surgery_rounds=20, surgery_sweeps=8,
-                        admission_floor=0.02, progress=None):
+                        admission_floor=0.02, seam_finish=None, progress=None):
     """Generator points of a member stitched from two generator meshes.
 
     FRAME is the generator's mesh of the fixed corridor rings alone (no fine region); TEMPLATE is the
@@ -445,7 +525,11 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
     them, which lies wholly in the fixed ring's uniform spacing. No member is built from another
     member, so edge quality cannot degrade along a chain, and every member shares the frame's far
     field exactly.
+    With `seam_finish='acute'` (opt-in) the seam generators then get the acute finish
+    (:func:`_finish_acute`); the default leaves them where the surgery put them.
     """
+    if seam_finish not in (None, 'acute'):
+        raise ValueError(f"seam_finish is None or 'acute', not {seam_finish!r}")
     began = time.perf_counter()
     from scipy.spatial import cKDTree
     frame = _unit(np.asarray(frame_centres, dtype=np.float64))
@@ -527,6 +611,18 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
             local = free & (near_distance < 4 * h_points)
             for _ in range(int(surgery_sweeps)):
                 points[local] = _voronoi_centroids(points, local, member_spec)
+    finish = None
+    if seam_finish == 'acute':
+        finish = _finish_acute(points, free)
+        flags = _quad_flags(points, free, quality_floor)
+        if progress is not None:
+            progress(dict(seam_finish=finish))
+        if len(flags['low_coordination']):
+            raise ValueError(f'the acute seam finish left {len(flags["low_coordination"])} under-coordinated '
+                             f'seam generators')
+        if flags['min_q'] < quality_floor:
+            raise ValueError(f'the acute seam finish left a seam edge at dv/dc {flags["min_q"]:.3g}, under the '
+                             f'quality floor {quality_floor:g}')
     insert_keep = np.ones(len(insert), dtype=bool)
     insert_keep[released_insert] = False
     frame_keep = np.ones(len(keep), dtype=bool)
@@ -551,6 +647,8 @@ def build_insert_member(frame_centres, template_centres, template_anchor, new_an
         relaxation_max_delta_over_h=history[-1][1], relaxation_tolerance=tolerance,
         relaxation_accepted_above_tolerance=accepted_loose, omega=omega, surgery=surgery,
         quality_floor=quality_floor, seconds=time.perf_counter() - began)
+    if finish is not None:
+        receipt['seam_finish'] = finish
     return MemberCentres(centres, density, np.arange(int(frame_keep.sum())), receipt)
 
 
