@@ -90,6 +90,9 @@ NOT_COMPILED = {
     "config_use_MacroMoleculesTracers": False,
     "config_use_CFCTracers": False,
     "config_use_self_attraction_loading": False,
+    "config_use_wetting_drying": False,  # RK4's drying limiter and check
+    "config_use_time_varying_atmospheric_forcing": False,
+    "config_use_time_varying_land_ice_forcing": False,
 }
 #: integrators the lane is built for
 INTEGRATORS = ("split_explicit", "split_explicit_ab2", "split_implicit", "RK4")

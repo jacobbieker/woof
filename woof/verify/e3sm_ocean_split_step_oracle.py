@@ -271,6 +271,9 @@ CASES = (
     ("e3sm_rk4_prescribed", "split_defaults", {
         **RK4_BASE, "config_prescribe_velocity": True, "config_prescribe_thickness": True,
         "config_disable_tr_all_tend": True}),
+    # config_disable_vel_coriolis: the planetary vorticity alone
+    ("e3sm_rk4_no_coriolis", "split_defaults", {**RK4_BASE, "config_disable_vel_coriolis": True}),
+    ("e3sm_split_no_coriolis", "split_defaults", {"config_disable_vel_coriolis": True}),
 )
 
 

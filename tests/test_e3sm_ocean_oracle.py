@@ -495,7 +495,7 @@ def test_each_rk4_case_is_word_exact_in_exact_mode(monkeypatch, reference, name)
 
 def test_rk4_cases_exercise_their_options(reference):
     base = reference["e3sm_rk4_defaults"]
-    assert len(RK4_CASES) == 7
+    assert len(RK4_CASES) == 8
     for name in RK4_CASES[1:]:
         for key in ("state/normalVelocity@2", "state/layerThickness@2"):
             assert oo.word_mismatches(reference[name][key], base[key]), (name, key)
@@ -526,9 +526,23 @@ def test_rk4s_filtered_tendency_has_no_mean_in_correct_mode(reference):
         assert (out[:ne][~wet] == tend[:ne][~wet]).all()
         left.append(np.abs((np.where(wet, h[:ne] * out[:ne], 0.0)).sum(axis=1)).max())
     assert left[0] < 1.0e-18 and left[1] > 1.0e-7
+    # and the step hands the key to the filter
+    out = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_filter_btr_tend": "column"}})
+    assert _mismatches(out, reference["e3sm_rk4_filter_btr"])
     plain = _case("e3sm_rk4_defaults")
     out = split_step.run_case({**plain, "config": {**plain["config"], "woof_e3sm_filter_btr_tend": "column"}})
     assert not _mismatches(out, reference["e3sm_rk4_defaults"])
+
+
+def test_disabling_coriolis_leaves_the_momentum_advection(reference):
+    """config_disable_vel_coriolis takes the planetary vorticity out of RK4's
+    tendency and nothing out of the split step's, which has none in it
+    (v8.4.2 drops the relative vorticity and the kinetic energy too)."""
+    name = "e3sm_split_no_coriolis"
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+    held = reference["e3sm_split_defaults"]
+    assert not _mismatches(reference[name], held)
+    assert _mismatches(reference["e3sm_rk4_no_coriolis"], reference["e3sm_rk4_defaults"])
 
 
 ZTILDE_CASES = ("e3sm_ztilde_split", "e3sm_ztilde_split_restore_iter3", "e3sm_ztilde_ab2",

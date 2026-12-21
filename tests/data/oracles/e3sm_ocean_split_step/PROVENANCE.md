@@ -64,6 +64,8 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
 | `e3sm_rk4_filter_btr` | 40 | 8 | W04: RK4 with `config_filter_btr_mode`, upwind thickness fluxes, explicit bottom drag |
 | `e3sm_rk4_wetting_factor` | 40 | 8 | W04: RK4 with a drawn `wettingVelocityFactor` (0 to 0.4) |
 | `e3sm_rk4_prescribed` | 40 | 8 | W04: RK4 with prescribed velocity and thickness, no tracer tendency |
+| `e3sm_rk4_no_coriolis` | 40 | 8 | W04: RK4 with `config_disable_vel_coriolis` |
+| `e3sm_split_no_coriolis` | 40 | 8 | W04: `split_explicit` with `config_disable_vel_coriolis` |
 | `e3sm_mesh_stretching` | 40 | 8 | `ocn_meshCreate` alone on that mesh with the derived fields scrambled, `minLevelCell` in 1..`maxLevelCell`, unmatched kites; `uniform_stretching` |
 | `e3sm_mesh_fixed` | 40 | 8 | the same with `config_vert_coord_movement = 'fixed'` |
 | `e3sm_mesh_density` | 40 | 8 | plan S2b: `config_hmix_scaleWithMesh` without the reference width (the mesh-density form), `meshDensity` drawn in [0.02, 1), the dummy cell's 0, `config_maxMeshDensity` -1 (the array's maximum) |

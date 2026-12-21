@@ -128,17 +128,18 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
     # split_explicit_ab2 and split_implicit as for split_explicit (the step
     # adds the Coriolis term). RK4 carries it: E3SM adds the two vorticities
     # edge by edge (tmpVorticity) before the pair's mean, v8.4.2's kernel one
-    # after the other, so the sum goes in as the relative vorticity
+    # after the other, so the sum goes in as the relative vorticity.
+    # config_disable_vel_coriolis takes out the planetary vorticity alone
+    # (v8.4.2's takes out the whole term)
     vorticity = dc["normalizedRelativeVorticityEdge"]
-    if str(c["config_time_integrator"]).strip() == "RK4":
+    if str(c["config_time_integrator"]).strip() == "RK4" and not c["config_disable_vel_coriolis"]:
         vorticity = vorticity + dc["normalizedPlanetaryVorticityEdge"]
     tend_v842.vel_coriolis_tend(
         mesh=mc, normalized_relative_vorticity_edge=vorticity,
         normalized_planetary_vorticity_edge=dc["normalizedPlanetaryVorticityEdge"],
         layer_thickness_edge=dc["layerThicknessEdgeFlux"], normal_velocity=u,
         kinetic_energy_cell=dc["kineticEnergyCell"], tend=t,
-        config_time_integrator="split_explicit",
-        config_disable_vel_coriolis=c["config_disable_vel_coriolis"])
+        config_time_integrator="split_explicit")
     tend_v842.vel_vadv_tend(
         mesh=mc, normal_velocity=u, layer_thickness_edge=dc["layerThicknessEdgeFlux"],
         vert_ale_transport_top=dc["vertAleTransportTop"], tend=t,

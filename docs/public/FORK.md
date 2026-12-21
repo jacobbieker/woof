@@ -3124,7 +3124,9 @@ friends). So far:
   thickness, a wetting factor, the prescribed velocity and thickness, and
   `config_filter_btr_mode`. E3SM takes that filter's mean from sums that leave
   out the top level; correction `woof_e3sm_filter_btr_tend` (`'column'`) takes
-  the whole column's. Wetting and drying, tidal forcing and vertical
+  the whole column's. `config_disable_vel_coriolis` takes out the planetary
+  vorticity alone, as E3SM's does (before, it also dropped the momentum
+  advection). Wetting and drying, tidal and time-varying forcing and vertical
   remapping stay refused, as do the local time stepping integrators.
   `'split_implicit'` (plan E4b, `ocn_time_integrator_si` and its init and
   preconditioner) is word-exact too: stage 1's baroclinic iterations with
