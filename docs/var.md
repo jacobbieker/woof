@@ -1454,6 +1454,10 @@ OOPS 1.13.0 / UFO / IODA 2.12.0 that MPAS-JEDI 4.0.1 builds with (plan item H2a)
 - `geovals`: MPAS-JEDI's `Model2GeoVars` (identity fields, virtual temperature,
   mid-level and surface heights, the 10 m wind reduction factor) and its linear
   form, then the interpolation; GeoVaLs are top-down as in UFO.
+  The factor needs the background's `u10` and `v10`; without them it is refused, or
+  `10 m winds: {roughness: znt}` (or metres) in the configuration makes them from the
+  lowest level's wind on a neutral profile (opt-in, not MPAS-JEDI's, so not in exact mode;
+  the receipt names the files it was made for).
 - `ioda.read_obs_space`: an IODA ObsGroup file and the window `(begin, end]`.
 - `ufo`: `VertInterp` (linear/log-linear, optional scaling field), `GnssroRefNCEP`,
   `SfcCorrected` (UKMO, nonlinear only, as in UFO) and `Identity`, built from their
@@ -1464,8 +1468,10 @@ OOPS 1.13.0 / UFO / IODA 2.12.0 that MPAS-JEDI 4.0.1 builds with (plan item H2a)
 
 Exact mode reproduces UFO, with three differences from correct mode (the default).
 UFO's linear `VertInterp` reads its GeoVaL scaling field one element early
-(`vals(0,:)`), so exact mode refuses that combination; correct mode uses the
-location's own factor. `SfcCorrected` rounds to binary32 where UFO's C++ does in
+(`vals(0,:)`): exact mode scales each location by the one before it and the first by
+the word before the array (glibc's block size, zero as a real), correct mode by its
+own factor. MPAS-JEDI minimising with scaled winds (`dump_h2e.sh`,
+`tests/test_hex_var_h2e.py`) gives the same quadratic costs to 2e-15. `SfcCorrected` rounds to binary32 where UFO's C++ does in
 exact mode only. Exact mode also takes `log`, `exp`, `sin` and `pow` from the C
 library, and a profile's log from glibc's libmvec (UFO's `-O3` build vectorises
 that loop); without libmvec (macOS) a log-pressure `VertInterp` is a few ULP off.
@@ -1962,6 +1968,20 @@ ctests' observations, UFO filters and MPASstatic B the CLI is the Python API wor
 for word (`tests/test_hex_var_h6b.py`). The ctest arithmetic parity stays with the
 dumped trajectories above: the oracle's `State::write` files differ from them
 (Radiosonde Jo to 2%, GNSS-RO and surface more), so they gate the wiring only.
+
+`linearisation: full` (opt-in; `ufo` is the default, and MPAS-JEDI's) minimises with
+the derivative of each observation's nonlinear H(x) about its own slot's state
+(`woof.hex.var.fulltl`), for 3D-Var, FGAT and 4DEnVar. UFO's linear operators hold
+some things fixed: `VertInterp`'s weights and 10 m wind factor, `GnssroRefNCEP`'s
+extrapolation temperature, the pressure increment `add_incr` makes, and in 3D-FGAT's
+first outer loop (later loops are 3D-Var at the midpoint) every observation's slot state; `SfcCorrected` has no UFO linear operator. The full
+form keeps them. It covers `VertInterp`, `Identity`, `GnssroRefNCEP` and
+`SfcCorrected`, and refuses `RdaSurface` and `mode: exact`. The receipt gains
+`linearisation`. It has no MPAS-JEDI counterpart: its gates are central differences of
+the nonlinear operator (relative difference < 1e-6, second-order convergence) and dot
+products < 1e-13 (`tests/test_hex_var_fulltl.py`). An obs space's `linear obs operator`
+is not used, so locations only that operator lacks stay in Jo. QC masks, Huber weights and
+horizontal stencils are still held within an outer loop.
 
 Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
 `tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;

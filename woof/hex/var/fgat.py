@@ -27,6 +27,10 @@ appropriate time") and differ in where the increment lives.  Ported from OOPS 1.
   linear model's nonlinear counterpart, a woof choice that MPAS-JEDI does not offer; the first
   loop is exact either way).
 
+``linearisation="full"`` (opt-in, :mod:`.fulltl`) replaces these held linear operators, in both kinds,
+by the derivative of each observation's nonlinear H(x) about its own slot's state.  The loops keep
+OOPS's order (3D-FGAT is 3D-Var at the midpoint after the first).
+
 Nothing here changes 3D-Var: :class:`~woof.hex.var.threedvar.HexThreeDVar` builds its obs term
 about one state as before.
 """
@@ -37,6 +41,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .fulltl import FullLinearGetValues
 from .geometry import HexVarGeometry
 from .geovals import LinearGetValues, get_values
 from .interp import MISSING, BarycentricInterpolator
@@ -111,17 +116,18 @@ def _rows(interp: BarycentricInterpolator, rows: np.ndarray) -> BarycentricInter
 
 class SlotLinearGetValues:
     """Linear GetValues of 4DFGAT: each slot's locations through that slot's linear
-    ``Model2GeoVars`` (the identity model gives every slot the same increment)."""
+    ``Model2GeoVars`` (the identity model gives every slot the same increment); ``make`` is that
+    change's class."""
 
     def __init__(self, geom: HexVarGeometry, states: Sequence[Mapping[str, np.ndarray]],
-                 interp: BarycentricInterpolator, names, slot: np.ndarray) -> None:
+                 interp: BarycentricInterpolator, names, slot: np.ndarray, make=LinearGetValues) -> None:
         self.n = interp.n_locs
         self.parts = []
         for k, state in enumerate(states):
             rows = np.flatnonzero(slot == k)
             if rows.size:
-                self.parts.append((rows, LinearGetValues(geom, state, _rows(interp, rows), names)))
-        self.empty = LinearGetValues(geom, states[0], _rows(interp, np.zeros(0, dtype=np.int64)), names)
+                self.parts.append((rows, make(geom, state, _rows(interp, rows), names)))
+        self.empty = make(geom, states[0], _rows(interp, np.zeros(0, dtype=np.int64)), names)
 
     def tl(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         out = {g: np.full((self.n, v.shape[1]), MISSING) for g, v in self.empty.tl(dx).items()}
@@ -173,6 +179,11 @@ class Trajectory:
         if self.linear is not None:
             return LinearGetValues(geom, self.states[self.linear], interp, names)
         return SlotLinearGetValues(geom, self.states, interp, names, slot)
+
+    def full_linear_get_values(self, geom: HexVarGeometry, interp: BarycentricInterpolator, names, slot: np.ndarray):
+        """The full linear form (:mod:`.fulltl`): about each location's own slot, in 3D-FGAT too."""
+
+        return SlotLinearGetValues(geom, self.states, interp, names, slot, FullLinearGetValues)
 
 
 Runner = Callable[[Mapping[str, np.ndarray], int], Sequence[Mapping[str, np.ndarray]]]
