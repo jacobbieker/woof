@@ -88,6 +88,12 @@ class HexFourDObsTerm:
         self.start, self.at_slots = start, None if at_slots is None else list(at_slots)
         self.keys = tuple(analysis_variables)
         self.slot_variables = tuple(slot_variables) if slot_variables is not None else self.keys
+        if linearisation == "full":
+            from .fulltl import HELD
+
+            unread = sorted((HELD | {vc.QV}) & set(self.slot_variables))
+            if unread:
+                raise FourDRefusal(f"linearisation full holds or derives {unread}, so a model's increment of them would be lost")
         self.nslots = slots.n
         self.obs = HexObsTerm(geom, EnVarTrajectory(slots, states), spaces, mode=mode, qc=qc, iteration=iteration,
                               analysis_variables=vc.slot_keys(self.slot_variables, slots.n),

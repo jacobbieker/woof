@@ -120,6 +120,11 @@ def test_a_model_that_carries_pressure_gives_it(setup, trajectory):  # noqa: F81
                               at_slots=[Pressure(s) for s in trajectory],
                               slot_variables=(*vc.ANALYSIS_VARIABLES, vc.P), linearisation="full")
     ref = fourd.HexFourDObsTerm(geom, slots, trajectory, spaces, linearisation="full")
+    # an increment the full form would not read is refused, not dropped
+    for name in ("eastward_wind_at_10m", vc.QV):
+        with pytest.raises(fourd.FourDRefusal, match="would be lost"):
+            fourd.HexFourDObsTerm(geom, slots, trajectory, spaces, start=Same(), at_slots=[Same()] * slots.n,
+                                  slot_variables=(*vc.ANALYSIS_VARIABLES, name), linearisation="full")
     x, y = _dx(geom, 3), np.random.default_rng(4).standard_normal(t.d.size)
     np.testing.assert_allclose(t.tl(x), ref.tl(x), rtol=1e-12, atol=1e-12 * np.abs(ref.tl(x)).max())
     assert h2a._dot_ok(float(np.dot(t.tl(x), y)), h2a._dot(x, t.ad(y))) < h2a.DOT_TOL

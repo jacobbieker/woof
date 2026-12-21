@@ -1967,8 +1967,8 @@ dumped trajectories above: the oracle's `State::write` files differ from them
 the derivative of each observation's nonlinear H(x) about its own slot's state
 (`woof.hex.var.fulltl`), for 3D-Var, FGAT and 4DEnVar. UFO's linear operators hold
 some things fixed: `VertInterp`'s weights and 10 m wind factor, `GnssroRefNCEP`'s
-extrapolation temperature, the pressure increment `add_incr` makes, and in 3D-FGAT
-every observation's slot state; `SfcCorrected` has no UFO linear operator. The full
+extrapolation temperature, the pressure increment `add_incr` makes, and in 3D-FGAT's
+first outer loop (later loops are 3D-Var at the midpoint) every observation's slot state; `SfcCorrected` has no UFO linear operator. The full
 form keeps them. It covers `VertInterp`, `Identity`, `GnssroRefNCEP` and
 `SfcCorrected`, and refuses `RdaSurface` and `mode: exact`. The receipt gains
 `linearisation`. It has no MPAS-JEDI counterpart: its gates are central differences of
