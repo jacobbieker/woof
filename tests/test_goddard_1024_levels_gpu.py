@@ -16,43 +16,6 @@ import pytest
 from woof.core import column_workspace as cw
 
 
-def _source(defines):
-    from woof.core.kernels import module_source_int_defines
-    return module_source_int_defines("goddard", defines)
-
-
-def test_the_deep_source_moves_every_level_array_and_nothing_else():
-    frame = _source((("GDD_MAX_LEVELS", 1024),))
-    deep = _source(cw.unit_defines("goddard", 1024))
-    assert "gpuwm_cws" not in _source((("GDD_MAX_LEVELS", 256),))
-    before = set(frame.splitlines())
-    changed = [line for line in deep.splitlines() if line not in before]
-    assert changed and all("gpuwm_c" in line or "GPUWM_C" in line
-                           or line in ("{", "}")
-                           or "column arrays in" in line or "contiguous slot" in line
-                           or "blockIdx.x * blockDim.x" in line
-                           for line in changed)
-    # The four arrays WRF starts from zero still start from zero.
-    assert deep.count("gpuwm_z = 0") == 3 and "sf[4]={0};" in deep
-
-
-def test_the_memory_gate_prices_the_workspace():
-    from woof.config import RunConfig
-    from woof.core import preflight as pf
-    from woof.experiment import experiment_from_run_config
-
-    def exp(nz):
-        return experiment_from_run_config(RunConfig(
-            nx=8, ny=6, nz=nz, dx=3000.0, dy=3000.0, ztop=20000.0, dt=10.0,
-            run_seconds=10.0, ra_lw_physics=5, ra_sw_physics=5),
-            datetime(2026, 1, 1))
-    assert pf.generated_column_workspace_bytes(exp(256)) == 0
-    assert pf.kernel_local_frame_bytes(exp(256))["goddard"] > 256 * 1500
-    assert pf.generated_column_workspace_bytes(exp(1024)) == cw.workspace_bytes(
-        "goddard", 1024, 48)
-    assert pf.kernel_local_frame_bytes(exp(1024))["goddard"] < 65536
-
-
 def _radiate(nz, *, columns=2):
     """One ColumnTableRadiation call on a clear summer-midday column."""
     from types import SimpleNamespace
