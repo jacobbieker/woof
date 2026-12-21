@@ -318,9 +318,6 @@ def test_the_registry_prices_exactly_the_slots_the_solver_asks_for():
     from woof.core import preflight as pf
     from woof.core.dycore import step
     from woof.core.state import DomainState
-    from woof.core.mynn_pbl_scratch import (
-        MYNN_PBL_CONSTANT_ZERO_SLOTS, MynnPblScratch)
-
     from test_mynn_pbl_runtime import _build
 
     from woof.core.mynn_pbl_scratch import MynnPblScratch, SLOT_ZERO_FACE
@@ -330,17 +327,8 @@ def test_the_registry_prices_exactly_the_slots_the_solver_asks_for():
     original = DomainState.scratch
     original_from_state = MynnPblScratch.__dict__["from_state"]
 
-    def recording(self, buffers, **kw):
-        original(self, buffers, **kw)
-        for slot, buffer in buffers.items():
-            if slot.startswith("mynn_pbl_"):
-                requested[slot] = tuple(buffer.shape)
-
-    # The tendency fields are drawn straight from DomainState.scratch.
-    drawn = DomainState.scratch
-
-    def recording_scratch(self, shape, slot, dtype=None):
-        buffer = drawn(self, shape, slot, dtype=dtype)
+    def recording(self, shape, slot, dtype=None):
+        buffer = original(self, shape, slot, dtype=dtype)
         if slot.startswith("mynn_pbl_"):
             requested[slot] = tuple(buffer.shape)
         return buffer
@@ -381,10 +369,7 @@ def test_the_registry_prices_exactly_the_slots_the_solver_asks_for():
     assert set(requested) == set(priced), (
         f"unpriced: {sorted(set(requested) - set(priced))}; "
         f"stale registry rows: {sorted(set(priced) - set(requested))}")
-    # A borrowing domain hands every constant-zero name one zero face view.
-    shared = set(MYNN_PBL_CONSTANT_ZERO_SLOTS)
-    assert ({k: v for k, v in requested.items() if k not in shared}
-            == {k: v for k, v in priced.items() if k not in shared})
+    assert requested == priced
 
     # And every one of them is classified in the lifetime audit, which is
     # what decides whether the shared arena may back it.
