@@ -19,6 +19,8 @@ OPTIONAL = ('restart', 'cycling', 'initflag', 'sf_mynn_sfcflux_water', 'sf_mynn_
 MPAS_PRESENT = 130023647
 SOURCE = r"""
 __device__ float psim_stab[1001];
+// W09: set when a psi lookup takes a negative table index (module_sf_mynnsfc psi*_stable/unstable); refused.
+__device__ int w09_nzol_status;
 __device__ float psim_unstab[1001];
 __device__ float psih_stab[1001];
 __device__ float psih_unstab[1001];
@@ -1041,6 +1043,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn(zolf,0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn(zolf,0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psim_stab[nzol],__fmul_rn(rzol,__fsub_rn(psim_stab[(nzol+1)],psim_stab[nzol])));
@@ -1059,6 +1062,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn(zolf,0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn(zolf,0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psih_stab[nzol],__fmul_rn(rzol,__fsub_rn(psih_stab[(nzol+1)],psih_stab[nzol])));
@@ -1077,6 +1081,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn((-zolf),0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn((-zolf),0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psim_unstab[nzol],__fmul_rn(rzol,__fsub_rn(psim_unstab[(nzol+1)],psim_unstab[nzol])));
@@ -1095,6 +1100,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn((-zolf),0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn((-zolf),0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psih_unstab[nzol],__fmul_rn(rzol,__fsub_rn(psih_unstab[(nzol+1)],psih_unstab[nzol])));
@@ -2164,6 +2170,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn(zolf,0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn(zolf,0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psim_stab[nzol],__fmul_rn(rzol,__fsub_rn(psim_stab[(nzol+1)],psim_stab[nzol])));
@@ -2182,6 +2189,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn(zolf,0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn(zolf,0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psih_stab[nzol],__fmul_rn(rzol,__fsub_rn(psih_stab[(nzol+1)],psih_stab[nzol])));
@@ -2200,6 +2208,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn((-zolf),0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn((-zolf),0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psim_unstab[nzol],__fmul_rn(rzol,__fsub_rn(psim_unstab[(nzol+1)],psim_unstab[nzol])));
@@ -2218,6 +2227,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn((-zolf),0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn((-zolf),0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psih_unstab[nzol],__fmul_rn(rzol,__fsub_rn(psih_unstab[(nzol+1)],psih_unstab[nzol])));
@@ -2961,6 +2971,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn(zolf,0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn(zolf,0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psim_stab[nzol],__fmul_rn(rzol,__fsub_rn(psim_stab[(nzol+1)],psim_stab[nzol])));
@@ -2979,6 +2990,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn(zolf,0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn(zolf,0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psih_stab[nzol],__fmul_rn(rzol,__fsub_rn(psih_stab[(nzol+1)],psih_stab[nzol])));
@@ -2997,6 +3009,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn((-zolf),0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn((-zolf),0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psim_unstab[nzol],__fmul_rn(rzol,__fsub_rn(psim_unstab[(nzol+1)],psim_unstab[nzol])));
@@ -3015,6 +3028,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn((-zolf),0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn((-zolf),0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<1000)) {
 result = __fadd_rn(psih_unstab[nzol],__fmul_rn(rzol,__fsub_rn(psih_unstab[(nzol+1)],psih_unstab[nzol])));
@@ -3597,10 +3611,16 @@ def run_packed(fields, options, *, vegtype=None, errors=None,
         if value.dtype!=cp.int32 or value.shape!=(n,) or not value.flags.c_contiguous:
             raise TypeError('MYNN-SFC integer carriers require contiguous int32 (nCells,) storage')
     if n:
-        module(waves=ocean_z0 is not None, corrections=corrections).get_function('mynnsfc_columns')(((n+127)//128,),(128,),
+        compiled=module(waves=ocean_z0 is not None, corrections=corrections)
+        status=cp.ndarray((1,),cp.int32,memptr=compiled.get_global('w09_nzol_status'))
+        status.fill(0)
+        compiled.get_function('mynnsfc_columns')(((n+127)//128,),(128,),
             (fields,options,vegtype,errors,np.float32(xice_threshold),np.uint64(present),np.int32(n),
              np.int32(-1 if itimestep is None else itimestep),
              np.int32(-1 if initflag is None else initflag)) + wave_args)
+        from woof.hex.errors import UndefinedReadRefusal
+        from ..deferred_checks_v842 import defer
+        defer(status,'MYNN-SFC v6.0 psi lookup at a negative table index',error=UndefinedReadRefusal)
     return errors
 
 # Appended verbatim to the generated runtime module by assemble.py.

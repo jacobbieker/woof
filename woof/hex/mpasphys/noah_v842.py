@@ -848,6 +848,7 @@ WETTY[(K)-(1)] = 0x1.0000000000000p+0f; // module_sf_noahlsm.F:1992
 ETT = 0x0.0p+0f; // module_sf_noahlsm.F:1997
 ETT1 = 0x0.0p+0f; // module_sf_noahlsm.F:1998
 ETPND1 = 0x0.0p+0f; // module_sf_noahlsm.F:2001
+if (!(ETP > 0x0.0p+0f) && !(ETP <= 0x0.0p+0f)) { tables.error = 2004; return; } // W09: a NaN ETP takes neither ETP branch and leaves ETA unset; refused
 if ((ETP > 0x0.0p+0f)) { // module_sf_noahlsm.F:2004
 {  noah_evapo(tables,ETA1,SMC,NSOIL,CMC,ETP1,DT,ZSOIL,SH2O,SMCMAX,BEXP,PC,SMCWLT,DKSAT,DWSAT,SMCREF,SHDFAC,CMCMAX,SMCDRY,CFACTR,EDIR1,EC1,ET1,ETT1,SFCTMP,Q2,NROOT,RTDIS,FXEXP,SFHEAD1RT,ETPND1); if(tables.error)return; } // module_sf_noahlsm.F:2005
 if ((FASDAS == 1)) { // module_sf_noahlsm.F:2015

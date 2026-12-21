@@ -684,6 +684,8 @@ template<class T, int R> struct MynnArray {
         return out;
     }
 };
+// W09: a downdraft row below kts (bl_mynn_subroutines.F90:6233-6240 reads k-1 at k = kts) is 0.
+template<class T> __device__ float w09_below(int k, int kts, const MynnArray<T,2>& x, int i) { return k > kts ? x(k - 1, i) : 0.f; }
 // MPAS physics_mmm/bl_mynn.F90:197-435; represent original array bounds, sections and optional presence.
 template<class T,int R> __device__ MynnArray<T,R> mynn_array(MynnArena& arena, MynnIndices<R> lo, MynnIndices<R> hi) {
     static_assert(sizeof(T) == 4, "MYNN warp scratch requires four-byte elements");
@@ -3672,6 +3674,8 @@ MynnArray<float, 1> dzinv = mynn_array<float, 1>(arena, {kts}, {kte});
 int k;
 MynnArray<float, 1> qkw = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> bp = mynn_array<float, 1>(arena, {kts}, {kte});
+// W09: the fill loops stop at kte-1, and bl_mynn_subroutines.F90:2349 reads bp(kte).
+bp(kte) = 0.f;
 MynnArray<float, 1> rp = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> df3q = mynn_array<float, 1>(arena, {kts}, {kte});
 float vkz;
@@ -4035,6 +4039,8 @@ MynnArray<float, 1> a = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> bet = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> b = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> ql = mynn_array<float, 1>(arena, {kts}, {kte});
+// W09: cloudpdf 2 never writes ql, and bl_mynn_subroutines.F90:2968 copies ql(kte-1) to ql(kte).
+for (int mynn_element=0; mynn_element < (ql).size(); ++mynn_element) { ql.linear(mynn_element) = 0.f; }
 MynnArray<float, 1> q1 = mynn_array<float, 1>(arena, {kts}, {kte});
 MynnArray<float, 1> rh = mynn_array<float, 1>(arena, {kts}, {kte});
 double t3sq;
@@ -8079,17 +8085,17 @@ for (k=qltop; ((-(1))) > 0 ? k <= (kts) : k >= (kts); k += ((-(1)))) {
 // bl_mynn_subroutines.F90:6234
 for (i=1; (1) > 0 ? i <= (ndown) : i >= (ndown); i += (1)) {
 // bl_mynn_subroutines.F90:6235
-edmf_a_dd(k) = mpas_add(edmf_a_dd(k), downa(((k) - (1)), i));
+edmf_a_dd(k) = mpas_add(edmf_a_dd(k), w09_below(k, kts, downa, i));
 // bl_mynn_subroutines.F90:6236
-edmf_w_dd(k) = mpas_add(edmf_w_dd(k), mpas_mul(downa(((k) - (1)), i), downw(((k) - (1)), i)));
+edmf_w_dd(k) = mpas_add(edmf_w_dd(k), mpas_mul(w09_below(k, kts, downa, i), w09_below(k, kts, downw, i)));
 // bl_mynn_subroutines.F90:6237
-edmf_qt_dd(k) = mpas_add(edmf_qt_dd(k), mpas_mul(downa(((k) - (1)), i), downqt(((k) - (1)), i)));
+edmf_qt_dd(k) = mpas_add(edmf_qt_dd(k), mpas_mul(w09_below(k, kts, downa, i), w09_below(k, kts, downqt, i)));
 // bl_mynn_subroutines.F90:6238
-edmf_thl_dd(k) = mpas_add(edmf_thl_dd(k), mpas_mul(downa(((k) - (1)), i), downthl(((k) - (1)), i)));
+edmf_thl_dd(k) = mpas_add(edmf_thl_dd(k), mpas_mul(w09_below(k, kts, downa, i), w09_below(k, kts, downthl, i)));
 // bl_mynn_subroutines.F90:6239
-edmf_ent_dd(k) = mpas_add(edmf_ent_dd(k), mpas_mul(downa(((k) - (1)), i), ent(((k) - (1)), i)));
+edmf_ent_dd(k) = mpas_add(edmf_ent_dd(k), mpas_mul(w09_below(k, kts, downa, i), w09_below(k, kts, ent, i)));
 // bl_mynn_subroutines.F90:6240
-edmf_qc_dd(k) = mpas_add(edmf_qc_dd(k), mpas_mul(downa(((k) - (1)), i), downqc(((k) - (1)), i)));
+edmf_qc_dd(k) = mpas_add(edmf_qc_dd(k), mpas_mul(w09_below(k, kts, downa, i), w09_below(k, kts, downqc, i)));
 // bl_mynn_subroutines.F90:6241
 }
 // bl_mynn_subroutines.F90:6243

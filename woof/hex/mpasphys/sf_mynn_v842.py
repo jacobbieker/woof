@@ -23,6 +23,8 @@ CONSTANTS = ('cp', 'g', 'rovcp', 'r', 'xlv', 'svp1', 'svp2', 'svp3', 'svpt0', 'e
 OPTIONAL = ('isftcflx', 'iz0tlnd', 'ck', 'cka', 'cd', 'cda', 'ustm')
 SOURCE = r"""
 __device__ float psim_stab[1001];
+// W09: set when a psi lookup takes a negative table index (sf_mynn.F90 psi*_stable/unstable); refused.
+__device__ int w09_nzol_status;
 __device__ float psim_unstab[1001];
 __device__ float psih_stab[1001];
 __device__ float psih_unstab[1001];
@@ -1107,6 +1109,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn(zolf,0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn(zolf,0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<=1000)) {
 result = __fadd_rn(psim_stab[nzol],__fmul_rn(rzol,__fsub_rn(psim_stab[(nzol+1)],psim_stab[nzol])));
@@ -1125,6 +1128,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn(zolf,0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn(zolf,0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<=1000)) {
 result = __fadd_rn(psih_stab[nzol],__fmul_rn(rzol,__fsub_rn(psih_stab[(nzol+1)],psih_stab[nzol])));
@@ -1143,6 +1147,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn((-zolf),0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn((-zolf),0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<=1000)) {
 result = __fadd_rn(psim_unstab[nzol],__fmul_rn(rzol,__fsub_rn(psim_unstab[(nzol+1)],psim_unstab[nzol])));
@@ -1161,6 +1166,7 @@ float result;
 int nzol;
 float rzol;
 nzol = (int)(__fmul_rn((-zolf),0x1.9000000000000p+6f));
+if (nzol < 0) w09_nzol_status = 1;
 rzol = __fsub_rn(__fmul_rn((-zolf),0x1.9000000000000p+6f),nzol);
 if (((nzol+1)<=1000)) {
 result = __fadd_rn(psih_unstab[nzol],__fmul_rn(rzol,__fsub_rn(psih_unstab[(nzol+1)],psih_unstab[nzol])));
@@ -1253,11 +1259,18 @@ def run_packed(fields, constants, *, itimestep, isfflx=1, spp_pbl=False,
         validate(ocean_z0, n)
         wave_args = (ocean_z0,)
     if n:
-        _module(waves=ocean_z0 is not None).get_function('sf_mynn_columns')(
+        module = _module(waves=ocean_z0 is not None)
+        status = cp.ndarray((1,), cp.int32, memptr=module.get_global('w09_nzol_status'))
+        status.fill(0)
+        module.get_function('sf_mynn_columns')(
             ((n + 63) // 64,), (64,),
             (fields, constants, np.int32(itimestep), np.int32(isfflx),
              np.int32(spp_pbl), np.int32(isftcflx), np.int32(iz0tlnd),
              np.uint32(present), np.int32(n)) + wave_args)
+        from woof.hex.errors import UndefinedReadRefusal
+        from .deferred_checks_v842 import defer
+        defer(status, "MYNN surface layer psi lookup at a negative table index (sf_mynn.F90:2135-2228)",
+              error=UndefinedReadRefusal)
     return fields
 
 
