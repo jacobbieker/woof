@@ -2464,8 +2464,8 @@ def check_table_overrun(module, corrections) -> None:
     if "OB2" in corrections:
         return
     import cupy as cp
-    from .deferred_checks_v842 import defer
-    flag = cp.ndarray((1,), cp.uint32, memptr=module.get_global("kf_oob"))
+    from .deferred_checks_v842 import defer, device_global
+    flag = device_global(module, "kf_oob", cp.uint32)
     defer(flag, lambda n: f"Kain-Fritsch TPMIX2/TPMIX2DD read outside its {TABLE_WORDS}-word lookup buffer {n} "
           "time(s) (module_cu_kfeta.F:2404-2431, 2691-2713); exact mode keeps the upstream read, correct mode "
           "clamps the table indexes (OB2)", error=RuntimeError)

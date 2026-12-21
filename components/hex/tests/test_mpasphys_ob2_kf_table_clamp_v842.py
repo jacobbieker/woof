@@ -155,3 +155,21 @@ def test_OB2_settles_for_kain_fritsch_only():
     assert config.selectors['convection'] == 'cu_kain_fritsch'
     assert 'OB2' in config.corrections and not any(g.finding == 'OB2' for g in config.gaps)
     assert 'OB2' not in resolve_namelist(deck(mode='correct')).corrections
+
+
+def test_the_counter_reads_through_a_loaded_cuda_module():
+    """A loaded cupy Module has get_global_var only; exact mode must still read (and refuse on) the counter."""
+    cp = pytest.importorskip('cupy')
+    import woof.backend
+    if woof.backend.active() != 'cuda':
+        pytest.skip('needs the CUDA backend')
+    from woof.hex.mpasphys import kain_fritsch_v842, thompson_v842
+    from woof.hex.mpasphys.deferred_checks_v842 import device_global
+    module = thompson_v842.compile_module('__device__ unsigned int kf_oob[1];\n'
+                                          'extern "C" __global__ void bump() { atomicAdd(kf_oob, 2u); }')
+    assert not hasattr(module, 'get_global')
+    kain_fritsch_v842.check_table_overrun(module, ())
+    module.get_function('bump')((1,), (1,), ())
+    assert int(device_global(module, 'kf_oob', cp.uint32)[0]) == 2
+    with pytest.raises(RuntimeError, match='OB2'):
+        kain_fritsch_v842.check_table_overrun(module, ())
