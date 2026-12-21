@@ -613,6 +613,13 @@ static inline float erfcf(float x) {
   }
   return x > 0.0f ? 0.0f : 2.0f;
 }
+// CUDA's float overloads of the three names above.  MSL has none, so in a
+// template on T = float a call such as expm1(x) would convert to f64 and take
+// the binary64 overload (upstream 1.2.10's rte_sw_pifm<float>, an f64 arm
+// against a float one).
+static inline float expm1(float x) { return expm1f(x); }
+static inline float erf(float x) { return erff(x); }
+static inline float erfc(float x) { return erfcf(x); }
 // hypotf and remainderf have no MSL builtin; upstream's wind_farm.cu (1.1.5)
 // calls both.  hypotf scales by the larger magnitude so neither the square
 // nor the sum overflows or flushes (CUDA's is within 2 ulp, as this is).
@@ -624,6 +631,7 @@ static inline float hypotf(float a, float b) {
     float r = n / m;
     return m * metal::precise::sqrt(metal::fma(r, r, 1.0f));
 }
+static inline float hypot(float a, float b) { return hypotf(a, b); }
 // IEEE remainder: x - n*y, n the integer nearest x/y with ties to even.
 static inline float remainderf(float x, float y) {
     float ay = metal::fabs(y);
