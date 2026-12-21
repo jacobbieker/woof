@@ -176,8 +176,11 @@ def test_default_receipt_names_its_cards_compilers_and_reasons():
 #: so contraction is not either: what remains is the binary32 libm, MSL's
 #: metal::precise exp/log/pow (woof/backend/metal/prelude.h) where CUDA has
 #: libdevice -- neither correctly rounded, and the snow layers carry the
-#: difference forward step to step.
-DEFAULT_TOLERANCE_METAL = {'smois3': 1.806020736694336e-06, 'snowh': 1.9866228103637694e-06, 'ssib_cm': 0.0011882327776402235, 'swe': 3.38628888130188e-07, 'snowden': 1.781940460205078e-05, 'snowdepth': 1.9866228103637694e-06, 'dzo1': 1.3244152069091796e-06, 'wo1': 2.502091228961945e-07, 'tssn1': 0.0004315185546875, 'tssno1': 0.0004315185546875, 'fio1': 3.070235252380371e-06, 'flo1': 3.070235252380371e-06, 'blo1': 0.000416107177734375, 'ho1': 79.79, 'dzo2': 6.622076034545898e-07, 'wo2': 9.312294423580169e-08, 'tssn2': 0.00033905029296875, 'tssno2': 0.0003082275390625, 'fio2': 4.0936470031738285e-06, 'flo2': 4.0936470031738285e-06, 'blo2': 0.0004250168800354004}
+#: difference forward step to step.  canwat through dzo3 at the end are
+#: 1.2.10's per-card receipts (12.0, 8.9), tighter than 1.1.6's ceilings
+#: that Metal sat inside; measured on Metal (M-series) with the canopy
+#: repair off, as the test grades.
+DEFAULT_TOLERANCE_METAL = {'smois3': 1.806020736694336e-06, 'snowh': 1.9866228103637694e-06, 'ssib_cm': 0.0011882327776402235, 'swe': 3.38628888130188e-07, 'snowden': 1.781940460205078e-05, 'snowdepth': 1.9866228103637694e-06, 'dzo1': 1.3244152069091796e-06, 'wo1': 2.502091228961945e-07, 'tssn1': 0.0004315185546875, 'tssno1': 0.0004315185546875, 'fio1': 3.070235252380371e-06, 'flo1': 3.070235252380371e-06, 'blo1': 0.000416107177734375, 'ho1': 79.79, 'dzo2': 6.622076034545898e-07, 'wo2': 9.312294423580169e-08, 'tssn2': 0.00033905029296875, 'tssno2': 0.0003082275390625, 'fio2': 4.0936470031738285e-06, 'flo2': 4.0936470031738285e-06, 'blo2': 0.0004250168800354004, 'canwat': 0.00043398141860961914 * 1.01, 'ssib_eci': 4.6002197265625 * 1.01, 'ssib_shc': 4.231771469116211 * 1.01, 'bwo2': 0.0005645751953125 * 1.01, 'bto2': 0.0005645751953125 * 1.01, 'cto2': 1.1875 * 1.01, 'ho2': 29.0 * 1.01, 'dzo3': 1.30385160446167e-08 * 1.01}
 
 
 #: CUDA sm_86 (RTX A6000), where it measures past the bounds above: those
@@ -365,7 +368,13 @@ def test_table_views_accept_both_cuda_module_interfaces():
     # The loader compiles SSiB on the direct no-FTZ route (A146 IEEE
     # division, 2fe8903a99): a driver Module behind the loader's wrapper.
     native = getattr(module, "_module", module)
-    assert isinstance(native, cp.cuda.function.Module)
+    from woof.verify.platform_pins import backend_variant
+    if backend_variant() == "metal":
+        # The Metal loader's module, which serves get_global_var itself.
+        from woof.backend.metal.loader import MetalModule
+        assert isinstance(native, MetalModule)
+    else:
+        assert isinstance(native, cp.cuda.function.Module)
     # The other interface, a CuPy RawModule, holding the same symbol.
     raw = cp.RawModule(code=f"__constant__ float ssib_tab[{ssib.NTAB}];")
     ssib._table_view(raw).set(tab)

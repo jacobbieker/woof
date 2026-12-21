@@ -468,10 +468,11 @@ def test_preflight_roster_and_cold_start_match_the_authorities():
 
     cfg = _micro_run_config()
     assert pf.shinhong_output_transient_shapes(cfg) == {}   # bl=1: none
-    # shinhong_version defaults to wrf_480 (b91254f8cf): 10 + 6 outputs;
-    # the wrf_461 generation keeps the 6 + 4 + 3 roster of 13.
-    assert cfg.shinhong_version == "wrf_480"
-    for version, count in (("wrf_480", 16), ("wrf_461", 13)):
+    # shinhong_version defaults to wrf_481 (the fork's 4.8.1 re-pin); the
+    # 4.8.x units carry 10 + 6 outputs, wrf_461 the 6 + 4 + 3 roster of 13.
+    assert cfg.shinhong_version == "wrf_481"
+    for version, count in (("wrf_481", 16), ("wrf_480", 16),
+                           ("wrf_461", 13)):
         shapes = pf.shinhong_output_transient_shapes(dataclasses.replace(
             cfg, bl_pbl_physics=11, shinhong_version=version))
         assert len(shapes) == count, (version, sorted(shapes))
