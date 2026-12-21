@@ -40,13 +40,20 @@ E3SM:
   before the step as ``ocn_forward_mode_run`` does) join the transport
   velocity, and the step ends with ``ocn_reconstruct_eddy_vectors``;
   Redi's slopes and k33 come from the same pre-step, its tracer tendency
-  and vertical diffusivity (:mod:`.redi`) from the step.
+  and vertical diffusivity (:mod:`.redi`) from the step;
+* the frequency-filtered thickness (``config_use_freq_filtered_thickness``,
+  z-tilde) runs in every integrator on v8.4.2's kernels
+  (:mod:`woof.hex.mpas_ocean.freq_filtered_thickness_v842`), its
+  divergence summed to ``maxLevelEdgeTop`` as E3SM's is.
 
 Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
 (:mod:`.constants`), ``woof_e3sm_ri_unset_levels`` (:mod:`.diagnostics`),
-``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`) and
-``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`); exact mode is E3SM's
-arithmetic word for word. What the lane does not carry (CVMix, GOTM,
+``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`),
+``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`) and
+``woof_e3sm_ab2_filtered_thickness`` (AB2's recomputed thickness takes the
+high-frequency thickness, which E3SM leaves out there though the tracer
+tendency's vertical transport had it, so a uniform tracer would not stay
+uniform); exact mode is E3SM's arithmetic word for word. What the lane does not carry (CVMix, GOTM,
 the bulk and land-ice forcing, short-wave absorption, KPP, tidal forcing,
 columns below the top) is refused by name (:func:`check_config`, :func:`tendency.check_mesh`).
 """
@@ -61,6 +68,7 @@ import numpy as np
 from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ice import rkind
+from woof.hex.mpas_ocean import freq_filtered_thickness_v842 as fft
 from woof.hex.mpas_ocean import vert_transport_v842
 from woof.hex.mpas_ocean import split_step_v842 as v842
 from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
@@ -93,6 +101,7 @@ SI_RAS_CELL_LIMIT = 1200
 #: the SIvec_* work vectors E3SM keeps (diagnostics, semiImplicitTimePKG)
 SI_VECTORS = ("ph0", "ph1", "q0", "qh0", "r0", "r00", "r1", "rh0", "rh1", "s0", "s1", "sh0", "sh1", "t0", "t1",
               "v0", "w0", "w1", "wh0", "wh1", "y0", "z0", "z1", "zh0", "zh1")
+AB2_FILTER_KEY = "woof_e3sm_ab2_filtered_thickness"
 MODULE_OPTIONS = COMPILE_OPTIONS
 _BLOCK = 128
 #: the parallel reductions' block size and most first-pass blocks (split_step.cu's SI_TPB)
@@ -150,11 +159,7 @@ def check_config(configs: dict) -> None:
         raise ConfigurationRefusal(knob="config_vert_advection_method", value=method,
                                    reason="vertical remapping (PPR) is plan item E3",
                                    declaration="config_vert_advection_method = 'flux-form'")
-    knob = "config_use_freq_filtered_thickness"
-    if configs.get(knob, False):
-        raise ConfigurationRefusal(knob=knob, value=configs[knob],
-                                   reason="the E3SM lane does not carry this option yet",
-                                   declaration=f"{knob} = .false.")
+    ab2_filter(configs)
     v842.refuse_sphere_exact(configs, "r8")  # exact mode's sphere needs the glibc opt-in
     if e3diag.pressure_gradient_type(configs) == "constant_forced" and not rkind.trig64() \
             and not quirk_corrections.all_on(configs):
@@ -174,6 +179,17 @@ def check_config(configs: dict) -> None:
         if (str(value).strip() if isinstance(carried, str) else value) != carried:
             raise ConfigurationRefusal(knob=knob, value=value, reason="the E3SM lane's coupler means do not carry "
                                        "this option yet", declaration=f"{knob} = {carried!r}")
+
+
+def ab2_filter(configs: dict) -> bool:
+    """Correction ``woof_e3sm_ab2_filtered_thickness``: whether AB2's
+    recomputed thickness keeps the high-frequency thickness ('filtered',
+    correct mode) or drops it ('e3sm', exact mode)."""
+    value = str(quirk_corrections.option(configs, AB2_FILTER_KEY)).strip()
+    if value not in ("e3sm", "filtered"):
+        raise ConfigurationRefusal(knob=AB2_FILTER_KEY, value=value, reason="not an option",
+                                   declaration=f"{AB2_FILTER_KEY} = 'e3sm' | 'filtered'")
+    return value == "filtered"
 
 
 def module_source() -> str:
@@ -462,6 +478,20 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         e3diag.diagnostic_solve(dt=dt, mesh=m, state=state_at(level), tracers=tracers_at(level), diagnostics=d,
                                 forcing=f, vertical_mesh=vm, configs=configs, full=full)
 
+    zt = fft.active(configs)
+    if zt:
+        fft.check_pools(pools)
+        fft_mesh = {**m, "maxLevelEdgeBot": m["maxLevelEdgeTop"]}  # E3SM's edge loop ends at maxLevelEdgeTop
+
+    def vert_transport(normal_velocity, filtered: bool = True) -> None:
+        # ocn_vert_transport_velocity_top on the current thickness and SSH
+        vert_transport_v842.vert_transport_velocity_top(
+            mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
+            layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=normal_velocity,
+            old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"],
+            configs=configs if filtered else {**configs, "config_use_freq_filtered_thickness": False},
+            new_high_freq_thickness=st["highFreqThickness@2"] if zt and filtered else None)
+
     ab2 = integrator(configs) == "split_explicit_ab2"
     cold = ab2 and first_step and not configs.get("config_do_restart", False)
 
@@ -474,6 +504,9 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     _launch("ocn_ss_prep_cells_e3sm", nc, (
         st["ssh@2"], st["layerThickness@2"], tr["activeTracers@2"], st["ssh"], st["layerThickness"],
         tr["activeTracers"], m["minLevelCell"], m["maxLevelCell"], i32(nc), i32(nl), i32(nt)))
+    if zt:
+        for name in fft.TWO_LEVEL:
+            st[f"{name}@2"][:nc] = st[name][:nc]
     if si:  # the subcycle's SSH starts at the current
         st["sshSubcycle"][:nc] = st["ssh"][:nc]
         st["sshSubcycle@2"][:nc] = st["ssh"][:nc]
@@ -488,11 +521,19 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     bcl_thickness = cp.zeros(ne + 1, dtype=real)
     for step in range(1, n_ts + 1):
         level = min(step, 2)
-        # stage 1: the vertical transport, the momentum tendency, the baroclinic iterations
-        vert_transport_v842.vert_transport_velocity_top(
-            mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
-            layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=lv(st, "normalVelocity", level),
-            old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs)
+        # stage 1: the filtered thickness's tendencies and h^{hf}_{n+1}, the vertical transport, the momentum
+        # tendency, the baroclinic iterations
+        if zt:
+            fft.tend(mesh=fft_mesh, normal_velocity=lv(st, "normalVelocity", level),
+                     layer_thickness=lv(st, "layerThickness", level),
+                     low_freq_divergence=lv(st, "lowFreqDivergence", level),
+                     high_freq_thickness=lv(st, "highFreqThickness", level),
+                     layer_thickness_edge=d["layerThicknessEdgeFlux"],
+                     tend_low_freq_divergence=td["lowFreqDivergence"],
+                     tend_high_freq_thickness=td["highFreqThickness"], configs=configs)
+            fft.axpy(st["highFreqThickness@2"], st["highFreqThickness"], rdt, td["highFreqThickness"], mesh=m,
+                     to_max_level=True)
+        vert_transport(lv(st, "normalVelocity", level))
         tendency.tend_vel(mesh=m, state={"normalVelocity": lv(st, "normalVelocity", level),
                                          "activeTracers": lv(tr, "activeTracers", level),
                                          "ssh": lv(st, "ssh", level)},
@@ -546,10 +587,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
                               configs=configs, bcl_thickness=bcl_thickness, gravity=gravity, ab2=ab2)
         ck("stage2")
         # stage 3
-        vert_transport_v842.vert_transport_velocity_top(
-            mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
-            layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=d["normalTransportVelocity"],
-            old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs)
+        vert_transport(d["normalTransportVelocity"])
         tendency.tend_thick(mesh=m, diagnostics=d, forcing=f, tend=td["layerThickness"], configs=configs)
         ck("tendthick")
         tendency.tend_tracer(dt=dt, mesh=m, layer_thickness=st["layerThickness@2"], tracers=tracers_at(2),
@@ -563,6 +601,10 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
                 h_new, tr_new, h_cur, td["layerThickness"], tr_cur, tt["activeTracersTend"], m["minLevelCell"],
                 m["maxLevelCell"], i32(nc), i32(nl), i32(nt), i32(tr["activeGRP_start"]), i32(tr["activeGRP_end"]),
                 rdt))
+            if zt:
+                fft.split_mid(mesh=m, hhf_new=st["highFreqThickness@2"], lfd_new=st["lowFreqDivergence@2"],
+                              hhf_cur=st["highFreqThickness"], lfd_cur=st["lowFreqDivergence"],
+                              lfd_tend=td["lowFreqDivergence"], dt=rdt)
             _launch("ocn_ss_mid_edges_e3sm", ne * nl, (
                 st["normalVelocity@2"], st["normalBarotropicVelocity@2"], st["normalBaroclinicVelocity@2"],
                 m["edgeMask"], i32(ne), i32(nl)))
@@ -581,10 +623,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
                 _launch("ocn_ab2_z_e3sm", nc, (
                     d["zMid"], d["zTop"], h_new, h_cur, m["bottomDepth"], m["minLevelCell"], m["maxLevelCell"],
                     i32(nc), i32(nl)))
-                vert_transport_v842.vert_transport_velocity_top(
-                    mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
-                    layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=d["normalTransportVelocity"],
-                    old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs)
+                vert_transport(d["normalTransportVelocity"], filtered=ab2_filter(configs))
                 tendency.tend_thick(mesh=m, diagnostics=d, forcing=f, tend=td["layerThickness"], configs=configs)
                 _launch("ocn_ss_final_thickness_e3sm", nc, (
                     h_new, h_cur, td["layerThickness"], m["minLevelCell"], m["maxLevelCell"], i32(nc), i32(nl), rdt))
@@ -592,6 +631,9 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
             _launch("ocn_ss_final_tracers_e3sm", nc, (
                 tr_new, tr_cur, tt["activeTracersTend"], h_cur, h_new, m["minLevelCell"], m["maxLevelCell"],
                 i32(nc), i32(nl), i32(nt), i32(tr["index_salinity"]), rdt))
+            if zt:
+                fft.axpy(st["lowFreqDivergence@2"], st["lowFreqDivergence"], rdt, td["lowFreqDivergence"], mesh=m,
+                         to_max_level=True)
             _launch("ocn_ss_final_velocity_e3sm", ne * nl, (
                 st["normalVelocity@2"], st["normalBarotropicVelocity@2"], st["normalBaroclinicVelocity@2"],
                 st["normalBaroclinicVelocity"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(ne), i32(nl)))
