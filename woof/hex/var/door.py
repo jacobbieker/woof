@@ -30,6 +30,8 @@ The configuration (relative paths are taken from the configuration's folder)::
     # slot backgrounds: [bg.t0.nc, ...]       # FGAT: one file per slot, window start to end, begin and end
     #                                         # included; background defaults to the anchor slot (3dfgat: the
     #                                         # window midpoint, 4dfgat: the start)
+    # linearisation: full                     # opt-in: ufo (default, UFO's linear operators) or full, the
+    #                                         # derivative of the nonlinear H(x) (woof.hex.var.fulltl)
     observations:
     - name: Radiosonde
       file: obs/sondes_obs_2018041500_m.nc4
@@ -536,6 +538,11 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
                                      filters=[dict(f) for f in filters], varqc=ob.get("varqc")))
     if not spaces:
         raise VarConfigRefusal("observations: none given")
+    linearisation = cfg.get("linearisation", "ufo")
+    if linearisation not in ("ufo", "full"):
+        raise VarConfigRefusal(f"linearisation: {linearisation!r} (ufo or full)")
+    if linearisation == "full" and mode == "exact":
+        raise VarConfigRefusal("linearisation: full has no MPAS-JEDI counterpart, so it does not run in mode exact")
     loops = cfg.get("outer loops") or [{"ninner": 10}]
     if not all(isinstance(lp, Mapping) for lp in loops):
         raise VarConfigRefusal("outer loops: each loop is a mapping (ninner, gradient norm reduction)")
@@ -543,13 +550,14 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
     tolerance = [float(lp.get("gradient norm reduction", 1.0e-10)) for lp in loops]
 
     if cost == "3dvar":
-        var = HexThreeDVar(geom, bg, B, spaces, mode=mode, variables=variables)
+        var = HexThreeDVar(geom, bg, B, spaces, mode=mode, variables=variables, linearisation=linearisation)
     elif cost == "4denvar":
         from .envar import HexEnVar4D
         from .fgat import FgatRefusal
 
         try:
-            var = HexEnVar4D(geom, trajectory, B, spaces, slots=slots, mode=mode, variables=variables)
+            var = HexEnVar4D(geom, trajectory, B, spaces, slots=slots, mode=mode, variables=variables,
+                             linearisation=linearisation)
         except FgatRefusal as error:
             raise VarConfigRefusal(f"cost type {cost}: {error}") from error
     else:
@@ -557,7 +565,7 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
 
         try:
             var = HexFGAT(geom, trajectory, B, spaces, slots=slots, kind=cost, background=state_from_background(bg),
-                          mode=mode, variables=variables)
+                          mode=mode, variables=variables, linearisation=linearisation)
         except FgatRefusal as error:
             raise VarConfigRefusal(f"cost type {cost}: {error}") from error
     result = var.run(ninner, tolerance=tolerance, log=log)
@@ -566,6 +574,7 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
     receipt: dict[str, Any] = {"config": str(config.resolve()), "config_sha256": cfg_sha, "mode": mode,
                                "window": [begin, end], "background": str(background),
                                **({"cost_type": cost, "tstep_s": slots.tstep} if slots else {}),
+                               **({"linearisation": linearisation} if linearisation != "ufo" else {}),
                                **({"covariance": {"kind": ckind, **({"n_slots": slots.n} if cost == "4denvar" else {})}}
                                   if ckind in ENSEMBLE_KINDS else {}),
                                "geometry": str(_path(base, cfg.get("geometry"), "geometry")), "loops": []}

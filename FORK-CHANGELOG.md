@@ -11,6 +11,17 @@ releases and is kept as upstream wrote it.
   `restart_interval_s` and resume with `--restart`; they wrote none and refused the resume. The
   resumed run is the continuous run word for word (`tests/test_partial_nest_restart.py`). A WRF
   restart file is still refused with a band. Runs without a band are unchanged.
+- Fix: partial-depth bands (`partial_nest`) with paired RRTMG or RTE+RRTMGP radiation (longwave and
+  shortwave 4) stopped at their first radiation call ("declares supplies_surface_clearsky ... but
+  returned no SWDOWNC, SWDDIRC"), on `woof go` too: the extended-column wrapper kept the driver's
+  request for the surface fluxes instead of passing it to the adapter it wraps. The band's column now
+  also carries the microphysics' cloud radii (`effc`/`effi`/`effs`); it held their allocation
+  background, so bands whose radiation did run (RRTMG in one spectrum, another scheme in the other)
+  change where that scheme reads the radii. Runs without a band are unchanged.
+- `woof cell-growth` (opt-in verification): tracks convective cells in WRF output and in the `bkr` radar
+  composites, regresses lifetime-maximum depth on width plus near-cloud MUCAPE, 5 km RH and 0-6 km shear
+  (after Feng et al. 2026), and scores a run against radar on the width-depth slope and the narrow-cell RH
+  slope. Radar depth needs a supplied echo-top field. No default change.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
   measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;
