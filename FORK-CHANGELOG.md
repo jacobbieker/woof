@@ -19,12 +19,12 @@ releases and is kept as upstream wrote it.
       `derivTwo`'s error relative to the field's largest word falls from 1.5e-12 to 6.7e-15.
     - On the deriv_two oracle's three spheres, `derivTwo`'s error against v8.4.2 falls from
       8.2e-12 to 3.7e-15 relative (unit sphere).
-  - **Ocean coupling longwave.** `extract_gfs_v17_step_fluxes` and
-    `extract_noahmp_step_fluxes` take `T**4` as `(T*T)*(T*T)`, the same words on every
+  - **Ocean coupling longwave.** `extract_gfs_v17_step_fluxes`,
+    `extract_noahmp_step_fluxes` and the MPAS-physics `extract_mpas_step_fluxes` take `T**4` as `(T*T)*(T*T)`, the same words on every
     backend; `T ** 4` was each array library's pow. On 268-325 K, the new words differ from
     the old on 52 % of temperatures on the Mac host (at most 2 ulp) and on 99.4 % on Metal
-    (at most 577 ulp, Metal's pow). The MPAS-physics coupled path
-    (`ocean_coupled_v842.extract_mpas_step_fluxes`) keeps `** 4`; it was not in the approved change.
+    (at most 577 ulp, Metal's pow). On the MPAS-physics path's skin range, 180-340 K, the share is 49.9 % on
+    the host (at most 2 ulp) and 99.4 % on Metal (at most 594 ulp).
   - No pinned digest or tolerance moved; exact mode and the glibc opt-in are unchanged.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
