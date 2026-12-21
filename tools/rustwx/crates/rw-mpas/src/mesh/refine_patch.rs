@@ -966,36 +966,83 @@ fn polish(l: &mut Local, opts: &PatchOptions, goal: f64, cap: f64, moved: &mut [
 }
 
 /// Polish at the highest goal of `[polish_target, 0.15, 0.1, 0.05, 0.02]` (those <= polish_target)
-/// whose band stays centroidal (mean delta/h <= `target`). First a deeper Lloyd (to target/4, never
-/// a refusal) buys headroom; per goal: polish, re-centre the band with the polished generators held,
-/// repeat up to three times. Restores the relaxed band if no goal holds. Returns (moves, goal).
-fn polish_ladder<F: DensityField + Sync>(l: &mut Local, field: &F, opts: &PatchOptions, target: f64) -> Result<(usize, f64, usize), PatchRefusal> {
-    let band_q = |l: &Local| l.moving_ids().par_iter().map(|&i| local_quality(&l.pts, &l.rings, i)).reduce(|| f64::INFINITY, f64::min);
-    let (deep, _, _) = l.lloyd(field, opts.max_sweeps, 0.25 * target, opts.omega)?;
+/// whose band stays centroidal (mean delta/h <= `target`) and clears the admission floor. A deeper
+/// Lloyd (to target/4, never a refusal) first buys headroom. Per goal, up to four rounds of: polish
+/// (cap widening x1, x1.5, x2, x2.5), and if sites stay under the floor, delete one generator of each
+/// (an independent set of band cells whose ring is all band, worst first), then re-centre the band with
+/// the polished generators held. Restores the relaxed band if no goal holds.
+/// Returns (moves, goal reached or 0, extra Lloyd sweeps, generators deleted).
+fn polish_ladder<F: DensityField + Sync>(
+    l: &mut Local,
+    field: &F,
+    opts: &PatchOptions,
+    target: f64,
+) -> Result<(usize, f64, usize, usize), PatchRefusal> {
+    let quality = |l: &Local| -> Vec<(f64, usize)> {
+        l.moving_ids().par_iter().map(|&i| (local_quality(&l.pts, &l.rings, i), i)).collect()
+    };
+    let band_q = |l: &Local| quality(l).iter().map(|x| x.0).fold(f64::INFINITY, f64::min);
+    let (mut sweeps, _, _) = l.lloyd(field, opts.max_sweeps, 0.25 * target, opts.omega)?;
     if opts.polish_rounds == 0 || band_q(l) >= opts.polish_target {
-        return Ok((0, opts.polish_target, deep));
+        return Ok((0, opts.polish_target, sweeps, 0));
     }
-    let saved = (l.pts.clone(), l.tri.clone(), l.rings.clone());
+    let saved = (l.pts.clone(), l.label.clone(), l.moving.clone(), l.tri.clone(), l.rings.clone());
     let mut goals: Vec<f64> = vec![opts.polish_target];
     goals.extend([0.15, 0.1, 0.05, 0.02].into_iter().filter(|&g| g < opts.polish_target));
     for goal in goals {
-        (l.pts, l.tri, l.rings) = (saved.0.clone(), saved.1.clone(), saved.2.clone());
+        (l.pts, l.label, l.moving, l.tri, l.rings) = (saved.0.clone(), saved.1.clone(), saved.2.clone(), saved.3.clone(), saved.4.clone());
         let mut moved = vec![false; l.pts.len()];
-        let mut moves = 0usize;
-        let mut mean = f64::INFINITY;
-        for _ in 0..3 {
-            moves += polish(l, opts, goal, opts.polish_cap, &mut moved)?;
-            mean = l.lloyd_holding(field, 30, 0.0, 1.0, Some(&moved))?.1;
-            if band_q(l) >= goal {
+        let (mut moves, mut deleted, mut extra) = (0usize, 0usize, 0usize);
+        for round in 0..4 {
+            let cap = opts.polish_cap * [1.0, 1.5, 2.0, 2.5][round];
+            moves += polish(l, opts, goal, cap, &mut moved)?;
+            if band_q(l) >= goal || round == 3 {
                 break;
             }
+            let mut bad: Vec<(f64, usize)> = quality(l)
+                .into_iter()
+                .filter(|&(q, i)| q < opts.admission_floor && l.rings.ring(i).iter().all(|&j| l.moving[j as usize]))
+                .collect();
+            if !bad.is_empty() {
+                bad.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                let mut drop = vec![false; l.pts.len()];
+                let mut blocked = vec![false; l.pts.len()];
+                for (_, i) in bad {
+                    if blocked[i] {
+                        continue;
+                    }
+                    drop[i] = true;
+                    blocked[i] = true;
+                    for &j in l.rings.ring(i) {
+                        blocked[j as usize] = true;
+                    }
+                }
+                deleted += drop.iter().filter(|&&d| d).count();
+                let mut k = 0;
+                for i in 0..moved.len() {
+                    if !drop[i] {
+                        moved[k] = moved[i];
+                        k += 1;
+                    }
+                }
+                moved.truncate(k);
+                l.keep(&drop);
+                l.rebuild()?;
+            }
+            extra += l.lloyd_holding(field, 30, 0.0, 1.0, Some(&moved))?.0;
         }
-        if mean <= target && band_q(l) >= opts.admission_floor {
-            return Ok((moves, goal, deep));
+        let mean = l.lloyd_holding(field, 0, 0.0, 1.0, None)?.1;
+        let q = band_q(l);
+        if std::env::var_os("WOOF_AMR_DEBUG").is_some() {
+            eprintln!("polish goal {goal}: moves {moves} deleted {deleted} q {q:.4} mean {mean:.3e} target {target:.3e}");
+        }
+        if mean <= target && q >= opts.admission_floor && coordination_defects(l).is_empty() {
+            sweeps += extra;
+            return Ok((moves, goal, sweeps, deleted));
         }
     }
-    (l.pts, l.tri, l.rings) = saved;
-    Ok((0, 0.0, deep))
+    (l.pts, l.label, l.moving, l.tri, l.rings) = saved;
+    Ok((0, 0.0, sweeps, 0))
 }
 
 fn basis(p: V3) -> Option<(V3, V3)> {
@@ -1265,8 +1312,9 @@ pub fn refine_patch(old: &MpasMesh, req: &PatchRequest, pop: Option<PopSource<'_
         return refuse("coordination", format!("band cell with {} neighbours after repair", l.rings.degree(i)));
     }
     let q_before = l.moving_ids().par_iter().map(|&i| local_quality(&l.pts, &l.rings, i)).reduce(|| f64::INFINITY, f64::min);
-    let (polish_moves, polish_goal, deep_sweeps) = polish_ladder(&mut l, &new_field, opts, target)?;
+    let (polish_moves, polish_goal, deep_sweeps, polish_deleted) = polish_ladder(&mut l, &new_field, opts, target)?;
     sweeps += deep_sweeps;
+    deleted += polish_deleted;
 
     // ------------------------------------------------------------ splice
     let keep_old = |i: usize| !in_band(i);

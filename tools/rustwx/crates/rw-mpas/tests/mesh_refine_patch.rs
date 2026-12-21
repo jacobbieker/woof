@@ -14,6 +14,10 @@ const R_KM: f64 = 6371.229;
 
 /// A relaxed uniform Goldberg mesh GP(m, 0), turned off the poles, and its across-flats spacing (km).
 pub fn base(m: u32) -> (MpasMesh, f64) {
+    base_at(m, 2e-4)
+}
+
+pub fn base_at(m: u32, tolerance: f64) -> (MpasMesh, f64) {
     let (a, b) = (0.37f64, 0.21f64);
     let mut pts: Vec<V3> = icosa::seed(m, 0)
         .unwrap()
@@ -25,7 +29,7 @@ pub fn base(m: u32) -> (MpasMesh, f64) {
         .collect();
     let n = pts.len() as f64;
     let h = (4.0 * std::f64::consts::PI * R_KM * R_KM / (n * 3f64.sqrt() / 2.0)).sqrt();
-    let opts = LloydOptions { tolerance: 2e-4, max_sweeps: 400, ..Default::default() };
+    let opts = LloydOptions { tolerance, max_sweeps: 400, ..Default::default() };
     lloyd::relax(&mut pts, &MeshSpec::uniform(h), &opts).unwrap();
     let rings = delaunay_rings(&pts).unwrap();
     let density = vec![(h / h).powi(4); pts.len()];
@@ -147,7 +151,7 @@ fn probe_quality() {
 fn latency_table() {
     let m: u32 = std::env::var("AMR_LATENCY_GP").ok().and_then(|v| v.parse().ok()).unwrap_or(256);
     let t0 = std::time::Instant::now();
-    let (old, h) = base(m);
+    let (old, h) = base_at(m, 1e-3);
     eprintln!("base GP({m}): {} cells, h {h:.2} km, {:.1}s", old.n_cells, t0.elapsed().as_secs_f64());
     let k = h / 30.0;
     for (label, kind, r_out) in [
@@ -158,6 +162,9 @@ fn latency_table() {
         ("coarsen ~50k", PatchKind::Quiet, 3520.0 * k),
         ("coarsen ~200k", PatchKind::Quiet, 7040.0 * k),
     ] {
+        if std::env::var("AMR_LATENCY_ONLY").is_ok_and(|o| !label.contains(o.as_str())) {
+            continue;
+        }
         let dx = if kind == PatchKind::Refine { h / 2.0 } else { 2.0 * h };
         let p = patch("p", kind, dx, 2.0 * r_out);
         let mut req = request(h, vec![], Change::Add(p), h / 2.0, Some(2.0 * h));
