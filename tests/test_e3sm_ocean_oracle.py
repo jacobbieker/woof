@@ -308,6 +308,30 @@ def test_gm_in_correct_mode_runs(monkeypatch):
     assert np.isfinite(out["state/normalVelocity@2"][:-1]).all()
 
 
+def test_eddy_pools_missing_or_short_are_refused():
+    """GM + submeso on a case whose pools were built without the submeso
+    package (torch-hex H14): refused by name, not a null-pointer launch."""
+    from woof.hex.mpas_ocean_e3sm import eddy
+    case = _case("e3sm_gm_visbeck")
+    m, d = case["pools"]["mesh"], case["pools"]["diagnostics"]
+    config = case["config"]
+    eddy.check_pools(mesh=m, diagnostics=d, configs=config)
+    with pytest.raises(ConfigurationRefusal, match="normalMLEvelocity.*missing"):
+        eddy.check_pools(mesh=m, diagnostics=d, configs={**config, "config_submesoscale_enable": True})
+    short = {**d, "gradDensityEddy": d["gradDensityEddy"][:2]}
+    with pytest.raises(ConfigurationRefusal, match="gradDensityEddy"):
+        eddy.check_pools(mesh=m, diagnostics=short, configs=config)
+    for name in ("e3sm_gm_eden_greatbatch_submeso", "e3sm_submeso", "e3sm_gm_redi_rossby", "e3sm_split_defaults"):
+        ok = _case(name)
+        eddy.check_pools(mesh=ok["pools"]["mesh"], diagnostics=ok["pools"]["diagnostics"], configs=ok["config"])
+    with pytest.raises(ConfigurationRefusal, match="vertMLEBolusVelocityTop"):
+        eddy.check_pools(mesh=m, diagnostics={**d, "normalMLEvelocity": d["normalGMBolusVelocity"]},
+                         configs={**config, "config_submesoscale_enable": True})
+    with pytest.raises(ConfigurationRefusal, match="config_use_Redi.*RediKappa"):
+        eddy.check_pools(mesh=m, diagnostics={k: v for k, v in d.items() if k != "RediKappa"},
+                         configs={**config, "config_use_GM": False, "config_use_Redi": True})
+
+
 def test_e2a_options_refused_by_name():
     config = _case("e3sm_gm_constant_ramp")["config"]
     for knob, value in (("config_GM_closure", "lat_depth"), ("config_GM_horizontal_taper", "cosine"),
