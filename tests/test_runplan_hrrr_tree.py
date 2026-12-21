@@ -342,8 +342,12 @@ def test_a_still_nested_hrrr_plan_composes_exactly_what_it_always_did(
     hierarchy.remove("--statics-corridor")
     at = hierarchy.index("--lifecycle-config")
     del hierarchy[at:at + 2]
+    # Fork: the corridor's own --experiment-config (runplan, the config's [relocation]) rides with it.
+    at = hierarchy.index("--experiment-config")
+    del hierarchy[at:at + 2]
     assert still_shape["hierarchy"] == hierarchy
     assert "--lifecycle-config" not in still_shape["hierarchy"]
+    assert "--experiment-config" not in still_shape["hierarchy"]
 
 
 def test_the_flag_the_chain_composes_is_the_one_the_stage_accepts(
