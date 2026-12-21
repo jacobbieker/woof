@@ -1963,6 +1963,20 @@ for word (`tests/test_hex_var_h6b.py`). The ctest arithmetic parity stays with t
 dumped trajectories above: the oracle's `State::write` files differ from them
 (Radiosonde Jo to 2%, GNSS-RO and surface more), so they gate the wiring only.
 
+`linearisation: full` (opt-in; `ufo` is the default, and MPAS-JEDI's) minimises with
+the derivative of each observation's nonlinear H(x) about its own slot's state
+(`woof.hex.var.fulltl`), for 3D-Var, FGAT and 4DEnVar. UFO's linear operators hold
+some things fixed: `VertInterp`'s weights and 10 m wind factor, `GnssroRefNCEP`'s
+extrapolation temperature, the pressure increment `add_incr` makes, and in 3D-FGAT's
+first outer loop (later loops are 3D-Var at the midpoint) every observation's slot state; `SfcCorrected` has no UFO linear operator. The full
+form keeps them. It covers `VertInterp`, `Identity`, `GnssroRefNCEP` and
+`SfcCorrected`, and refuses `RdaSurface` and `mode: exact`. The receipt gains
+`linearisation`. It has no MPAS-JEDI counterpart: its gates are central differences of
+the nonlinear operator (relative difference < 1e-6, second-order convergence) and dot
+products < 1e-13 (`tests/test_hex_var_fulltl.py`). An obs space's `linear obs operator`
+is not used, so locations only that operator lacks stay in Jo. QC masks, Huber weights and
+horizontal stencils are still held within an outer loop.
+
 Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
 `tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;
 `WOOF_MPASJEDI_H6_DATA` enables the parity tests, no BUMP needed). The dump
