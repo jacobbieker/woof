@@ -725,7 +725,10 @@ def central_rounding(sizes, fd, ymag) -> dict:
     forward's own rounding, measured as :func:`_measured_rounding`'s central part (the departure of the three
     smallest sizes' differences from their median, capped at 2^20 eps |y|): a whole step that cancels inside keeps
     more than eps |y| of rounding, and a finer size must not be read past it.  ``fd`` and ``ymag`` map a size to the
-    centred difference (divided by 2h) and to max(|y+|, |y-|), word by word.  NumPy or CuPy arrays alike."""
+    centred difference (divided by 2h) and to max(|y+|, |y-|), word by word.  NumPy or CuPy arrays alike.  No
+    sizes (the whole step's dot-only gate): no rounding."""
+    if not sizes:
+        return {}
     cp = _xp(next(iter(fd.values())))
     rnd = 0.0
     if len(sizes) >= 3:
