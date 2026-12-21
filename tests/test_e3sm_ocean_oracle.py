@@ -233,15 +233,18 @@ def test_the_step_is_word_exact_in_exact_mode(reference):
     assert not _mismatches(out, ref)
 
 
+# the W04 cases (oo.W04_FIRST on) have their own tests below
+_NAMES = [row[0] for row in oo.CASES]
+_PLAN_NAMES = _NAMES[:_NAMES.index(oo.W04_FIRST)]
 E2C_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_hmix_")]
 E2B_CASES = [row[0] for row in oo.CASES if "_redi_" in row[0]]
 E2A_CASES = [row[0] for row in oo.CASES
              if row[0].startswith(("e3sm_gm_", "e3sm_submeso")) and row[0] not in E2B_CASES]
-E4A_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_ab2_")]
+E4A_CASES = [name for name in _PLAN_NAMES if name.startswith("e3sm_ab2_")]
 E4C_CASES = [row[0] for row in oo.CASES if row[0].startswith(("e3sm_si_ras", "e3sm_si_block_jacobi"))]
 E4B_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_si_") and row[0] not in E4C_CASES]
-E1_CASES = [row[0] for row in oo.CASES[1:]
-            if row[0] not in E2A_CASES + E2B_CASES + E2C_CASES + E4A_CASES + E4B_CASES + E4C_CASES]
+E1_CASES = [name for name in _PLAN_NAMES[1:]
+            if name not in E2A_CASES + E2B_CASES + E2C_CASES + E4A_CASES + E4B_CASES + E4C_CASES]
 
 
 def _case(name: str) -> dict:
@@ -816,7 +819,7 @@ def test_the_gate_sees_a_changed_word(reference):
     # W04: the SSH corrector's weighted velocity and SSH regrouped; the cold start's mean by a reciprocal
     ("woof.hex.mpas_ocean_e3sm.split_step", "velTemp[e] = A(M(S(1.0, gam1), btrSubCur[e]), M(gam1, btrSubNew[e]));",
      "velTemp[e] = A(btrSubCur[e], M(gam1, S(btrSubNew[e], btrSubCur[e])));",
-     "state/ssh@2", "e3sm_split_ssh2_upwind_gam3"),
+     "state/normalVelocity@2", "e3sm_split_ssh2_upwind_gam3"),
     ("woof.hex.mpas_ocean_e3sm.split_step", "const rk v = D(sum, thick);", "const rk v = M(sum, D(1.0, thick));",
      "state/normalBarotropicVelocity", "e3sm_split_cold_start"),
     # E4b: partition match's sums without Knuth's low word; the Jacobi diagonal's area term regrouped;
