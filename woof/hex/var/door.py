@@ -30,6 +30,8 @@ The configuration (relative paths are taken from the configuration's folder)::
     # slot backgrounds: [bg.t0.nc, ...]       # FGAT: one file per slot, window start to end, begin and end
     #                                         # included; background defaults to the anchor slot (3dfgat: the
     #                                         # window midpoint, 4dfgat: the start)
+    # 10 m winds: {roughness: 0.1}            # opt-in: a background without u10/v10 gets the lowest level's
+    #                                         # wind on a neutral profile (metres, or znt: the background's)
     # linearisation: full                     # opt-in: ufo (default, UFO's linear operators) or full, the
     #                                         # derivative of the nonlinear H(x) (woof.hex.var.fulltl)
     observations:
@@ -456,10 +458,22 @@ def run_config(config: str | Path, out: str | Path, *, mode: str | None = None, 
         raise VarConfigRefusal(f"cost type: {cost!r} (3dvar, 3dfgat, 4dfgat or 4denvar)")
     names = [n for n in BACKGROUND_FIELDS if n != "pressure_base" or "pressure base" not in cfg]
 
+    roughness = None
+    if "10 m winds" in cfg:
+        ten = cfg["10 m winds"]
+        roughness = ten.get("roughness") if isinstance(ten, Mapping) and set(ten) == {"roughness"} else None
+        if roughness != "znt" and (isinstance(roughness, bool) or not isinstance(roughness, (int, float))):
+            raise VarConfigRefusal("10 m winds: give {roughness: znt} (the background's) or {roughness: metres}")
+
     def read_background(path: Path) -> dict:
         fields = io.read_fields(path, names, optional=("u10", "v10", *vc.HYDROMETEORS))
         if "pressure base" in cfg:
             fields.update(io.read_fields(_path(base, cfg["pressure base"], "pressure base"), ["pressure_base"]))
+        if roughness is not None and not {"u10", "v10"} <= set(fields):
+            from .geovals import neutral_10m_winds
+
+            z0 = io.read_fields(path, ["znt"])["znt"] if roughness == "znt" else roughness
+            fields.update(neutral_10m_winds(geom, fields, z0))
         return fields
 
     slots = trajectory = None

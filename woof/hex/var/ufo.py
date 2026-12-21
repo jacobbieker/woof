@@ -30,8 +30,8 @@ location-major).  Missing values are :data:`~woof.hex.var.interp.MISSING` (binar
 * ``VertInterp``'s linear operator reads the scaling field as ``vals(0, :)``
   (``ufo_vertinterp_tlad_mod.F90``, ``settraj``), one element before each location's value, so
   the tangent linear scales location ``i`` by location ``i-1``'s factor and the first location by
-  memory outside the array.  Exact mode refuses a linear VertInterp with a GeoVaL scaling field
-  (MPAS-JEDI's ctests pair it with ``Identity``); correct mode uses ``vals(1, :)``.
+  the word before the array (under glibc the block's size, zero as a real: ``malloc`` puts it there).
+  Exact mode does the same (``tests/test_hex_var_h2e.py``); correct mode uses ``vals(1, :)``.
 * ``stationPressure_UKMO`` stores station height, station and model surface pressure, the
   corrected pressure and H(x) in binary32 (``std::vector<float>``).  Exact mode rounds where the
   C++ does; correct mode keeps binary64.
@@ -291,11 +291,17 @@ class VertInterp(Operator):
             return None
         if self.hofx_scaling_field_group != "GeoVaLs":
             return obs.get_f64(self.hofx_scaling_field_group, self.hofx_scaling_field)
+        field = np.asarray(gv[self.hofx_scaling_field], dtype=np.float64)
         if linear and self.mode == "exact":
-            raise OperatorRefusal(
-                "exact mode: UFO's linear VertInterp reads the GeoVaL scaling field out of bounds "
-                "(vals(0,:), ufo_vertinterp_tlad_mod settraj); use correct mode or an Identity linear operator")
-        return np.asarray(gv[self.hofx_scaling_field], dtype=np.float64)[:, 0]
+            # UFO's settraj reads vals(0, :) of an array that starts at 1: the word before each location's column,
+            # which is the previous location's last level.  The first location's is the word before the array: under
+            # glibc malloc the block's size, which as a real is about 1e-320, so its derivative is zero.
+            before = np.concatenate([np.zeros(min(1, field.shape[0])), field[:-1, -1]])
+            if np.any(before == MISSING):
+                raise OperatorRefusal("exact mode: UFO's linear VertInterp would scale a location by its neighbour's "
+                                      "missing factor (vals(0, :)); use mode correct or an Identity linear operator")
+            return before
+        return field[:, 0]
 
     def simulate(self, gv: Mapping[str, np.ndarray], obs: ObsSpace) -> np.ndarray:
         wi, wf = self._weights(gv, obs)
