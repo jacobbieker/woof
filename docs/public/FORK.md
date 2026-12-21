@@ -1628,8 +1628,9 @@ fewer compiles the unchanged source (every output word is the same), a
 deeper column compiles the same source at the next tier, and preflight
 prices the deeper per-thread frame (WSM3 and WSM5 22,560 B, WSM7 28,720 B,
 WDM5 36,896 B and WDM7 38,960 B at 256, against 7,000-12,000 B at 80).
-Past 256 is refused by name. Hex runs these through the generic column
-seam and follows the same bound. WSM6 and WDM6 already ran 256 levels on
+On the WRF route a column past 256 levels, to 1,024, keeps the arrays in a
+device workspace instead (WSM6 and WDM6 always did), with the same words.
+Hex runs these through the generic column seam and stops at its own 256. WSM6 and WDM6 already ran 256 levels on
 a column workspace; the five here keep the per-thread arrays, so a
 256-level run reserves several GiB of local memory on a large card
 ([the frame table](../kernel_local_memory_bounds.md)). On the hex
