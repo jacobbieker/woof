@@ -479,8 +479,8 @@ def test_w04_cases_exercise_their_options(reference):
     assert not np.asarray(reference["e3sm_split_cold_filter_upwind"]["state/normalBarotropicVelocity"]).any()
 
 
-ZTILDE_CASES = ("e3sm_ztilde_split", "e3sm_ztilde_split_restore_iter3", "e3sm_ztilde_ab2_iter2",
-                "e3sm_ztilde_si")
+ZTILDE_CASES = ("e3sm_ztilde_split", "e3sm_ztilde_split_restore_iter3", "e3sm_ztilde_ab2",
+                "e3sm_ztilde_ab2_cold", "e3sm_ztilde_si")
 
 
 @pytest.mark.parametrize("name", ZTILDE_CASES)
@@ -491,13 +491,15 @@ def test_each_filtered_thickness_case_is_word_exact_in_exact_mode(reference, nam
 
 
 def test_filtered_thickness_cases_exercise_the_filter(reference):
+    unfiltered = {"e3sm_ztilde_ab2": "e3sm_ab2_defaults", "e3sm_ztilde_ab2_cold": "e3sm_ab2_cold_start",
+                  "e3sm_ztilde_si": "e3sm_si_jacobi_sbicg"}  # the same integrator without the filter
     for name in ZTILDE_CASES:
         case, ref = _case(name), reference[name]
         for field in ("highFreqThickness", "lowFreqDivergence"):
             assert oo.word_mismatches(np.asarray(ref[f"state/{field}@2"]),
                                       case["pools"]["state"][field]), (name, field)
-        assert oo.word_mismatches(ref["state/layerThickness@2"],
-                                  reference["e3sm_split_defaults"]["state/layerThickness@2"]), name
+        plain = reference[unfiltered.get(name, "e3sm_split_defaults")]
+        assert oo.word_mismatches(ref["state/layerThickness@2"], plain["state/layerThickness@2"]), name
 
 
 def test_ab2s_recomputed_thickness_keeps_the_filter_in_correct_mode(reference):
@@ -505,10 +507,30 @@ def test_ab2s_recomputed_thickness_keeps_the_filter_in_correct_mode(reference):
     high-frequency thickness out of AB2's recomputed thickness, 'filtered'
     puts it in. The other integrators have no such recomputation."""
     key = "woof_e3sm_ab2_filtered_thickness"
-    name = "e3sm_ztilde_ab2_iter2"
-    case = _case(name)
-    fixed = split_step.run_case({**case, "config": {**case["config"], key: "filtered"}})
-    assert oo.word_mismatches(fixed["state/layerThickness@2"], reference[name]["state/layerThickness@2"])
+
+    def drift(name: str, value: str) -> float:
+        """How far one step moves a uniform salinity with no surface flux."""
+        case = _case(name)
+        pools = case["pools"]
+        salt = int(pools["tracers"]["index_salinity"]) - 1
+        tracers = np.array(pools["tracers"]["activeTracers"])
+        tracers[..., salt] = 35.0
+        pools["tracers"]["activeTracers"] = tracers
+        for field, x in pools["tracersSurfaceFlux"].items():
+            if isinstance(x, np.ndarray) and x.dtype.kind == "f":
+                pools["tracersSurfaceFlux"][field] = np.zeros_like(x)
+        out = split_step.run_case({**case, "config": {**case["config"], key: value}})
+        wet = [out["tracers/activeTracers@2"][i, :bottom, salt]
+               for i, bottom in enumerate(np.asarray(pools["mesh"]["maxLevelCell"])[:int(pools["mesh"]["nCells"])])]
+        return float(np.abs(np.concatenate(wet) - 35.0).max())
+
+    without = drift("e3sm_ab2_defaults", "e3sm")  # AB2's own drift, no filter
+    assert drift("e3sm_ztilde_ab2", "filtered") < 3.0 * without
+    assert drift("e3sm_ztilde_ab2", "e3sm") > 100.0 * without
+    # a cold start's step does not recompute the thickness
+    cold = _case("e3sm_ztilde_ab2_cold")
+    out = split_step.run_case({**cold, "config": {**cold["config"], key: "filtered"}})
+    assert not _mismatches(out, reference["e3sm_ztilde_ab2_cold"])
     split = _case("e3sm_ztilde_split")
     out = split_step.run_case({**split, "config": {**split["config"], key: "filtered"}})
     assert not _mismatches(out, reference["e3sm_ztilde_split"])

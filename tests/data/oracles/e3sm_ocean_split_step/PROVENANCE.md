@@ -54,7 +54,8 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
 | `e3sm_ab2_ssh2_gam3` | 40 | 8 | W04: the corrector under `'split_explicit_ab2'` on a restart, gam3 0.6 |
 | `e3sm_ztilde_split` | 40 | 8 | W04: `config_use_freq_filtered_thickness`, a quarter-day filter |
 | `e3sm_ztilde_split_restore_iter3` | 40 | 8 | W04: with the restoring, min/max thickness, three iterations |
-| `e3sm_ztilde_ab2_iter2` | 40 | 8 | W04: with the restoring under `'split_explicit_ab2'`, two iterations |
+| `e3sm_ztilde_ab2` | 40 | 8 | W04: with the restoring under `'split_explicit_ab2'`, a restart (one iteration) |
+| `e3sm_ztilde_ab2_cold` | 40 | 8 | W04: the same on a cold start (two iterations, no recomputed thickness) |
 | `e3sm_ztilde_si` | 40 | 8 | W04: the filter under `'split_implicit'` |
 | `e3sm_mesh_stretching` | 40 | 8 | `ocn_meshCreate` alone on that mesh with the derived fields scrambled, `minLevelCell` in 1..`maxLevelCell`, unmatched kites; `uniform_stretching` |
 | `e3sm_mesh_fixed` | 40 | 8 | the same with `config_vert_coord_movement = 'fixed'` |

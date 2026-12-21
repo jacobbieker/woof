@@ -240,12 +240,14 @@ CASES = (
         **AB2_BASE, "config_btr_solve_SSH2": True, "config_btr_gam3_velWt2": 0.6}),
     # W04: the frequency-filtered thickness (config_use_freq_filtered_thickness)
     # in each integrator: plain, with its restoring over three
-    # iterations (two half steps), under AB2 (two iterations) and split-implicit
+    # iterations (two half steps), under AB2 (a restart, one iteration, and a
+    # cold start, two) and split-implicit
     ("e3sm_ztilde_split", "split_defaults", {**ZTILDE_BASE}),
     ("e3sm_ztilde_split_restore_iter3", "split_defaults", {
         **ZTILDE_BASE, **ZTILDE_RESTORE, "config_n_ts_iter": 3, "config_use_min_max_thickness": True}),
-    ("e3sm_ztilde_ab2_iter2", "split_defaults", {
-        **AB2_BASE, **ZTILDE_BASE, **ZTILDE_RESTORE, "config_n_ts_iter": 2}),
+    ("e3sm_ztilde_ab2", "split_defaults", {**AB2_BASE, **ZTILDE_BASE, **ZTILDE_RESTORE}),
+    ("e3sm_ztilde_ab2_cold", "split_defaults", {
+        **AB2_BASE, **ZTILDE_BASE, **ZTILDE_RESTORE, "config_do_restart": False}),
     ("e3sm_ztilde_si", "split_defaults", {**SI_BASE, **ZTILDE_BASE}),
 )
 

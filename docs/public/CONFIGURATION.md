@@ -1035,7 +1035,8 @@ column has one: E3SM reads an uninitialised value there).
 thickness AB2 recomputes at the end of a step takes the high-frequency
 thickness, as the tracers' vertical transport did; E3SM leaves it out there
 (`'e3sm'`), so the tracers are divided by a thickness their transport did
-not have.
+not have. With `config_vel_correction` (the default) a uniform tracer then
+stays uniform to the drift the step has without the filter.
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that

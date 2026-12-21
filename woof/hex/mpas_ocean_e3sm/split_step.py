@@ -495,7 +495,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
             mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
             layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=normal_velocity,
             old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"],
-            configs=configs if filtered else {**configs, "config_use_freq_filtered_thickness": False},
+            configs=configs if filtered else {**configs, "config_use_freq_filtered_thickness": False,
+                                                     "package:thicknessFilterActive": False},
             new_high_freq_thickness=st["highFreqThickness@2"] if zt and filtered else None)
 
     ab2 = integrator(configs) == "split_explicit_ab2"
