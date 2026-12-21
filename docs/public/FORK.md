@@ -3393,6 +3393,14 @@ and ported to the device.
   HYCOM GOFS 3.1 is from the HYCOM consortium, who ask for credit. Both
   are downloaded to a cache outside the repository and never committed.
 
+### Tripolar ocean exchange as `woof.globe.ocean_dyn` (exchange subset)
+
+`woof/globe/ocean_dyn/` carries gpuwm-global 0.5.3's (Apache-2.0) `grid`, `tripolar`, `exchange` and `eos`, so the
+conservative atmosphere to Murray-grid weights, the 3-D tangent-vector rotation (`to_ocean_vector`), `route_runoff`
+and `coupling_books` import from the wheel with numpy and scipy only, no engine and no GPU stack. The dynamic ocean
+(`model`, `driver`, `init`, sea ice) stays in gpuwm-global; `COMPLETE = False` makes the coupled door refuse by name.
+Oracle words: `components/hex/tests/globe_exchange_oracle/exchange_words.npz` (regenerate with `capture.py`). No default numerics change.
+
 ## Terrain, buildings and LES
 
 ### Terrain: GEM-15 (experimental)
@@ -4784,6 +4792,11 @@ with `woof fetch --member 0,1,...` and at least one of:
   member k + 1. HealDA v2 refuses it.
 - `--da-inflate ALPHA` (opt-in, with one of the above): member k past 0
   becomes `x0 + ALPHA (x_k - x0)` about the control.
+
+The same pieces are importable without the Earth2Studio runtime as
+`woof.ml_da_members` (`plan`, `member_observations`,
+`aida_background_member`, `inflate`; numpy and pandas only, opt-in, same
+seed gives the same members).
 
 `--da-obs-deny TYPES` drops observation types from every member, and
 from a single analysis. Seeds are `SeedSequence(--seed).spawn(N)`, with
