@@ -127,6 +127,9 @@ def test_ob5_text_and_activation():
     on = resolve_namelist(text.format("config_mynn_edmf_dd=1"), default_backend="hex-cuda", physics_mode="correct")
     off = resolve_namelist(text.format(""), default_backend="hex-cuda", physics_mode="correct")
     assert "OB5" in on.corrections and "OB5" not in off.corrections
+    no_edmf = resolve_namelist(text.format("config_mynn_edmf=0 config_mynn_edmf_dd=1"), default_backend="hex-cuda",
+                               physics_mode="correct")
+    assert "OB5" not in no_edmf.corrections
 
 
 @pytest.mark.gpu  # MYNN does not compile on the host backend
