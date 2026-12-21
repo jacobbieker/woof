@@ -73,20 +73,30 @@ def submeso_on(configs: dict) -> bool:
     return bool(configs.get("config_submesoscale_enable", False))
 
 
-#: the eddy diagnostics each package allocates (Registry): (name, levels +
-#: 1, on edges); a missing pool would reach the kernels as a null pointer
+#: the eddy diagnostics the step's kernels dereference, by switch (Registry
+#: packages gm, submeso, gm;submeso): (name, extra levels or None for a
+#: single level, on edges); a missing pool would reach a kernel as a null
+#: pointer
 _POOLS = {
-    "gm": (("normalGMBolusVelocity", 0, 1), ("vertGMBolusVelocityTop", 1, 0)),
+    "any": (("normalGMBolusVelocity", 0, 1),),
+    "gm": (("vertGMBolusVelocityTop", 1, 0), ("gmStreamFuncTopOfEdge", 1, 1), ("GMBolusVelocityZonal", 0, 0),
+           ("GMBolusVelocityMeridional", 0, 0), ("gmBolusKappa", None, 1), ("gmHorizontalTaper", None, 1),
+           ("gmKappaScaling", 1, 1), ("cGMphaseSpeed", None, 1)),
+    "bolus": (("k33", 1, 0), ("RediKappaSfcTaper", 1, 0)),
+    "redi": (("RediKappa", None, 1), ("RediHorizontalTaper", None, 1)),
     "submeso": (("normalMLEvelocity", 0, 1), ("vertMLEBolusVelocityTop", 1, 0)),
     "either": (("gradDensityEddy", 0, 1), ("eddyVelocityX", 0, 0), ("eddyVelocityY", 0, 0),
                ("eddyVelocityZ", 0, 0), ("mleVelocityZonal", 0, 0), ("mleVelocityMeridional", 0, 0)),
 }
+_KNOBS = {"any": "config_use_GM", "gm": "config_use_GM", "bolus": "config_use_GM", "redi": "config_use_Redi",
+          "submeso": "config_submesoscale_enable", "either": "config_use_GM"}
 
 
 def check_pools(*, mesh: dict, diagnostics: dict, configs: dict) -> None:
-    """Refuse a missing or short GM / submesoscale diagnostic pool."""
-    on = {"gm": gm_on(configs), "submeso": submeso_on(configs)}
-    on["either"] = on["gm"] or on["submeso"]
+    """Refuse a missing or short GM / Redi / submesoscale diagnostic pool."""
+    gm, sub, redi_on = gm_on(configs), submeso_on(configs), bool(configs.get("config_use_Redi", False))
+    on = {"any": gm or sub or redi_on, "gm": gm, "bolus": gm or redi_on, "redi": redi_on, "submeso": sub,
+          "either": gm or sub}
     nl = int(mesh["nVertLevels"])
     counts = (int(mesh["nCells"]), int(mesh["nEdges"]))
     for package, fields in _POOLS.items():
@@ -94,14 +104,13 @@ def check_pools(*, mesh: dict, diagnostics: dict, configs: dict) -> None:
             continue
         for name, extra, edges in fields:
             a = diagnostics.get(name)
-            need = (nl + extra) * counts[edges]
-            if a is None or int(getattr(a, "size", 0)) < need:
-                have = "missing" if a is None else f"{int(getattr(a, 'size', 0))} elements"
-                knob = "config_submesoscale_enable" if package == "submeso" else "config_use_GM"
+            need = (1 if extra is None else nl + extra) * counts[edges]
+            size = 0 if a is None else int(getattr(a, "size", 0))
+            if a is None or size < need:
+                have = "missing" if a is None else f"{size} elements"
                 raise ConfigurationRefusal(
-                    knob=knob, value=True,
-                    reason=f"diagnostics pool {name!r} is {have}, needs {need}",
-                    declaration=f"diagnostics[{name!r}] allocated as the {package} package's Registry field")
+                    knob=_KNOBS[package], value=True, reason=f"diagnostics pool {name!r} is {have}, needs {need}",
+                    declaration=f"diagnostics[{name!r}] allocated as its Registry field")
 
 
 def mld_reference(configs: dict) -> str:

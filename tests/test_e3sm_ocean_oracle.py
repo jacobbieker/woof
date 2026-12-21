@@ -321,8 +321,15 @@ def test_eddy_pools_missing_or_short_are_refused():
     short = {**d, "gradDensityEddy": d["gradDensityEddy"][:2]}
     with pytest.raises(ConfigurationRefusal, match="gradDensityEddy"):
         eddy.check_pools(mesh=m, diagnostics=short, configs=config)
-    sub = _case("e3sm_gm_eden_greatbatch_submeso")
-    eddy.check_pools(mesh=sub["pools"]["mesh"], diagnostics=sub["pools"]["diagnostics"], configs=sub["config"])
+    for name in ("e3sm_gm_eden_greatbatch_submeso", "e3sm_submeso", "e3sm_gm_redi_rossby", "e3sm_split_defaults"):
+        ok = _case(name)
+        eddy.check_pools(mesh=ok["pools"]["mesh"], diagnostics=ok["pools"]["diagnostics"], configs=ok["config"])
+    with pytest.raises(ConfigurationRefusal, match="vertMLEBolusVelocityTop"):
+        eddy.check_pools(mesh=m, diagnostics={**d, "normalMLEvelocity": d["normalGMBolusVelocity"]},
+                         configs={**config, "config_submesoscale_enable": True})
+    with pytest.raises(ConfigurationRefusal, match="config_use_Redi.*RediKappa"):
+        eddy.check_pools(mesh=m, diagnostics={k: v for k, v in d.items() if k != "RediKappa"},
+                         configs={**config, "config_use_GM": False, "config_use_Redi": True})
 
 
 def test_e2a_options_refused_by_name():
