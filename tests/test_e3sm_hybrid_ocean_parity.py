@@ -81,6 +81,8 @@ def test_the_r4_oracle_is_the_hybrid_at_single_precision():
     assert {name: sorted(out) for name, out in r4.items()} == {name: sorted(out) for name, out in r8.items()}
     # frazil forms where a small difference passes zero: its rate keeps two digits, not six
     loose = {"Fioo_frazil": 0.3}
+    # the first window starts level, so the surface's height and slopes are r4 rounding of the depth (m, m/m)
+    floor = {"So_ssh": 2.0e-4, "So_dhdx": 1.0e-7, "So_dhdy": 1.0e-7}
     for case in cases:
         name = case["name"]
         for w in range(case["hybrid"]["windows"] + 1):
@@ -88,7 +90,8 @@ def test_the_r4_oracle_is_the_hybrid_at_single_precision():
             assert a.dtype == np.float32 and np.isfinite(a).all()
             for i, field in enumerate(oracle.O2X_FIELDS):
                 scale = np.abs(b[:, i]).max()
-                assert np.abs(a[:, i] - b[:, i]).max() <= loose.get(field, 1.0e-4) * scale, (name, w, field)
+                bound = max(loose.get(field, 1.0e-4) * scale, floor.get(field, 0.0))
+                assert np.abs(a[:, i] - b[:, i]).max() <= bound, (name, w, field)
         for key, value in r4[name].items():
             want = np.float32 if r8[name][key].dtype == np.float64 else r8[name][key].dtype
             assert value.dtype == want, (name, key)
