@@ -46,8 +46,10 @@ or the diurnal cycle's scheme 0 with the implicit stress (both multiply by
 (``wav_atm_coup = 'twoway'``) and an xao with the water isotopes' fluxes.
 
 MAX and MIN in the new schemes are gfortran's (a tie or a NaN gives the
-second argument, or the non-constant one); the E3SMv1 kernel keeps the
-first, which no case of its fixture tells apart.
+second argument, or the non-constant one). The E3SMv1 kernel takes
+gfortran's in exact mode (``FluxOptions.physics_mode = 'exact'``) and
+otherwise keeps the first argument: the two differ on a NaN wind or
+``seq_flux_atmocn_minwind``.
 
 ``psimhu``, ``psiuo``, ``psit_30`` and ``psi_ua`` call glibc's binary64 ``atan``; it is LGPL
 and not correctly rounded, so the flux compiles only with the opt-in
@@ -124,8 +126,10 @@ XAO_DIURNAL = ("So_warm_diurn", "So_salt_diurn", "So_speed_diurn", "So_regime_di
 XAO_LOOKED_UP = ("Faox_swdn", "Faox_swup")
 XAO_ISOTOPES = ("Faox_evap_16O", "Faox_evap_HDO", "Faox_evap_18O")
 FLUX_METHODS = ("explicit", "implicit_stress")
+PHYSICS_MODES = ("correct", "exact")
 WAV_ATM_COUPLINGS = ("none", "twoway")
 _F_DEAD, _F_IMPLICIT, _F_GUST, _F_COLDAIR, _F_COLD_START, _F_NOT_PROGNOSTIC, _F_FIRST_CALL = 1, 2, 4, 8, 16, 32, 64
+_F_EXACT = 128
 
 
 class CouplingAbort(RuntimeError):
@@ -147,7 +151,9 @@ class FluxOptions:
     ``coldair_outbreak_mod``, ``flux_convergence``, ``flux_max_iteration``,
     -1 meaning 30 with the implicit stress and 2 otherwise), seq_flds_mod's
     (``atm_flux_method``, ``atm_gustiness``, ``wav_atm_coup``) and the
-    namelist's ``seq_flux_atmocn_minwind``."""
+    namelist's ``seq_flux_atmocn_minwind``. ``physics_mode`` is woof's
+    (``config_physics_mode``): 'exact' takes gfortran's MAX in the E3SMv1
+    scheme."""
 
     dead_comps: bool = False
     ocn_surface_flux_scheme: int = 0
@@ -163,8 +169,11 @@ class FluxOptions:
     #: infodata's read_restart and ocn_prognostic (the diurnal cycle reads them)
     read_restart: bool = False
     ocn_prognostic: bool = True
+    physics_mode: str = "correct"
 
     def check(self) -> None:
+        if self.physics_mode not in PHYSICS_MODES:
+            raise ValueError(f"physics_mode {self.physics_mode!r}: one of {PHYSICS_MODES}")
         if self.atm_flux_method not in FLUX_METHODS:
             raise ValueError(f"atm_flux_method {self.atm_flux_method!r}: one of {FLUX_METHODS}")
         if self.wav_atm_coup not in WAV_ATM_COUPLINGS:
@@ -434,7 +443,7 @@ def seq_flux_atmocn(*, a2x, a2x_fields, o2x, o2x_fields, xao, xao_fields, mask, 
     ka = np.array([apos.get(f, -1) if f in a_needed else -1 for f in A2X_FIELDS], dtype=np.int32)
     ko = np.array([opos[f] for f in O2X_FIELDS], dtype=np.int32)
     flags = (_F_DEAD * options.dead_comps) | (_F_IMPLICIT * implicit) | (_F_GUST * options.atm_gustiness) \
-        | (_F_COLDAIR * options.coldair_outbreak_mod)
+        | (_F_COLDAIR * options.coldair_outbreak_mod) | (_F_EXACT * (options.physics_mode == "exact"))
     if n == 0:
         return
     work = cp.empty((n, 14), dtype=np.float64)

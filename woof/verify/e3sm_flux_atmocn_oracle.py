@@ -51,13 +51,14 @@ DENS_BETWEEN = 9.999999999e-13
 
 
 def _spec(name, *, seed, n=96, dead=False, implicit=False, gust=False, coldair=False, maxit=-1, tol=0.0,
-          minwind=0.5, scheme=0, diurnal=False, aborts=False, n_a2x=None, drop=(), cycle=None, dense=False):
+          minwind=0.5, scheme=0, diurnal=False, aborts=False, n_a2x=None, drop=(), cycle=None, dense=False,
+          nan_wind=False):
     """``cycle``: the diurnal cycle's call, ``(tod, dt, read_restart, ocn_prognostic)``,
     with its state in xao and longitudes over the day (``diurnal`` without it: E3SM's
     first call at tod 0, dt 1800, inputs as the other cases'). ``dense``: point 51's
     density 1.2, and point 41 (calm, its tbot 30 K over its potential temperature)
     moving 0.5 m/s over the ocean with tbot 1 K under it: COARE's u* is NaN at both, and a
-    NaN's bits are the machine's."""
+    NaN's bits are the machine's. ``nan_wind``: point 10's eastward wind NaN."""
     spec = dict(name=name, seed=seed, n=n, dead=dead, implicit=implicit, gust=gust, coldair=coldair, maxit=maxit,
                 tol=tol, minwind=minwind, scheme=scheme, diurnal=diurnal or cycle is not None, aborts=aborts,
                 n_a2x=n if n_a2x is None else n_a2x, drop=tuple(drop))
@@ -65,6 +66,8 @@ def _spec(name, *, seed, n=96, dead=False, implicit=False, gust=False, coldair=F
         spec["cycle"] = tuple(int(v) for v in cycle)
     if dense:
         spec["dense"] = True
+    if nan_wind:
+        spec["nan_wind"] = True
     return spec
 
 
@@ -110,7 +113,15 @@ SPECS = (
     _spec("abort_diurnal_coare_nan", seed=38, scheme=1, implicit=True, aborts=True, cycle=(30000, 1800, 1, 1)),
     _spec("abort_diurnal_tolerance_one", seed=39, tol=1.0, aborts=True, cycle=(0, 1800, 1, 1)),
     _spec("abort_diurnal_scheme_3", seed=40, scheme=3, aborts=True, cycle=(0, 1800, 1, 1)),
+    # scheme 0's max(seq_flux_atmocn_minwind, vmag) on a NaN, where gfortran's MAX (the second argument,
+    # vmag) and a MAX keeping its first part; exact mode only. A NaN minimum wind leaves vmag, so E3SM's
+    # words are finite; a NaN wind gives a NaN vmag, so E3SM stops
+    _spec("tie_nan_minwind", seed=41, minwind=float("nan")),
+    _spec("tie_nan_minwind_implicit_gust", seed=42, minwind=float("nan"), implicit=True, gust=True, tol=0.01),
+    _spec("abort_tie_nan_wind", seed=43, nan_wind=True, aborts=True),
 )
+#: the cases that tell the two MAX rules apart: exact mode's words alone
+TIE_CASES = ("tie_nan_minwind", "tie_nan_minwind_implicit_gust", "abort_tie_nan_wind")
 
 
 def _uniform(rng, low: float, high: float, n) -> np.ndarray:
@@ -187,6 +198,8 @@ def _build(spec) -> dict:
         a["Sa_dens"][51] = 1.2
         a["Sa_u"][41] = a["Sa_u"][41] + 0.5
         a["Sa_tbot"][41] = a["Sa_ptem"][41] - 1.0
+    if spec.get("nan_wind"):
+        a["Sa_u"][10] = np.nan
     a2x_fields = _fields(spec, "a2x", A2X_FIELDS)
     xao_fields = _fields(spec, "xao", XAO_FIELDS)
     a2x = np.column_stack([a[f] for f in a2x_fields])
@@ -287,7 +300,7 @@ def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
     return outputs, aborts
 
 
-def options_for(case: dict):
+def options_for(case: dict, physics_mode: str = "correct"):
     from woof.hex.coupled import flux_atmocn_e3sm as fx
     s = case["spec"]
     _, _, restart, prognostic = s.get("cycle", (0, 1800, 0, 1))
@@ -296,7 +309,8 @@ def options_for(case: dict):
                           flux_max_iteration=s["maxit"],
                           atm_flux_method="implicit_stress" if s["implicit"] else "explicit",
                           atm_gustiness=s["gust"], seq_flux_atmocn_minwind=s["minwind"],
-                          read_restart=bool(restart), ocn_prognostic=bool(prognostic))
+                          read_restart=bool(restart), ocn_prognostic=bool(prognostic),
+                          physics_mode=physics_mode)
 
 
 def cycle_for(case: dict, dom) -> dict:
@@ -309,7 +323,7 @@ def cycle_for(case: dict, dom) -> dict:
     return {"tod": int(tod), "dt": int(dt), "first_call": True, "lons": dom[:, k].copy()}
 
 
-def run_gpu(case: dict) -> dict[str, np.ndarray]:
+def run_gpu(case: dict, physics_mode: str = "correct") -> dict[str, np.ndarray]:
     """The port, xao as the oracle writes it."""
     import cupy as cp
     from woof.hex.coupled import flux_atmocn_e3sm as fx
@@ -319,17 +333,18 @@ def run_gpu(case: dict) -> dict[str, np.ndarray]:
                         fractions_fields=FR_FIELDS)
     fx.seq_flux_atmocn(a2x=dev["a2x"], a2x_fields=case["a2x_fields"], o2x=dev["o2x"],
                        o2x_fields=case["o2x_fields"], xao=dev["xao"], xao_fields=case["xao_fields"], mask=mask,
-                       options=options_for(case), **cycle_for(case, dev["dom"]))
+                       options=options_for(case, physics_mode), **cycle_for(case, dev["dom"]))
     return {"xao": cp.asnumpy(dev["xao"])}
 
 
-def measure() -> dict[str, dict[str, int]]:
-    """case -> xao -> words that differ from the oracle."""
+def measure(physics_mode: str = "exact") -> dict[str, dict[str, int]]:
+    """case -> xao -> words that differ from the oracle. Outside exact mode the
+    cases that tell the MAX rules apart (:data:`TIE_CASES`) are left out."""
     outputs, _ = load_fixture()
     report = {}
     for case in cases():
-        if case["aborts"]:
+        if case["aborts"] or (physics_mode != "exact" and case["name"] in TIE_CASES):
             continue
-        got, want = run_gpu(case), outputs[case["name"]]
+        got, want = run_gpu(case, physics_mode), outputs[case["name"]]
         report[case["name"]] = {k: word_mismatches(got[k], want[k]) for k in want}
     return report

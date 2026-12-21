@@ -27,11 +27,14 @@ THE BREAKAGES THESE PREVENT
    iteration, the minimum wind, dead models, the mask and emask on both
    sides of their bounds, calm, stable, unstable and neutral points, and
    every stop (E3SM's and MCT's).
-4. The default path running LGPL code: without the opt-in the port refuses
+4. Exact mode keeping the first argument where gfortran's MAX does not,
+   or the other modes' words moving with it: the cases ``TIE_CASES`` grade
+   the first, the earlier cases in both modes the second.
+5. The default path running LGPL code: without the opt-in the port refuses
    by name and the source holds no kernel.
-5. A gate that cannot fail: mutated kernels, constants and switches must
+6. A gate that cannot fail: mutated kernels, constants and switches must
    mismatch or change the outcome.
-6. The default changed: nothing in woof/ calls this.
+7. The default changed: nothing in woof/ calls this.
 
 QUIRKS (E3SM v3.2.0, seq_flux_mct.F90 / shr_flux_mod.F90)
 ---------------------------------------------------------
@@ -50,6 +53,9 @@ QUIRKS (E3SM v3.2.0, seq_flux_mct.F90 / shr_flux_mod.F90)
   oracle (refused). UA with the implicit stress, and the diurnal cycle's
   scheme 0 with it, multiply by vscl, set only for a cold-air point
   (refused).
+- The E3SMv1 scheme takes that rule in exact mode alone
+  (``FluxOptions.physics_mode``); otherwise it keeps the first argument,
+  which differs on a NaN wind or ``seq_flux_atmocn_minwind``.
 - gfortran 16 -O0's MIN/MAX give the second argument on a tie or NaN, and
   the non-constant one where an argument is a constant (measured; COARE's
   zoq = MIN(1.15e-4, NaN) is NaN, so a density of 1e-12 gives NaN u* and
@@ -221,9 +227,67 @@ def test_the_options_are_typed():
 @requires_gpu
 @pytest.mark.usefixtures("glibc239")
 def test_gpu_matches_the_e3sm_oracle_word_for_word():
-    report = fx.measure()
-    bad = {case: {k: v for k, v in fields.items() if v} for case, fields in report.items()}
-    assert not any(bad.values()), bad
+    ran = {c["name"] for c in fx.cases() if not c["aborts"]}
+    for mode, names in (("exact", ran), ("correct", ran - set(fx.TIE_CASES))):
+        report = fx.measure(mode)
+        assert set(report) == names, mode
+        bad = {case: {k: v for k, v in fields.items() if v} for case, fields in report.items()}
+        assert not any(bad.values()), (mode, bad)
+
+
+@requires_gpu
+@pytest.mark.usefixtures("glibc239")
+@pytest.mark.parametrize("name", ["tie_nan_minwind", "tie_nan_minwind_implicit_gust", "abort_tie_nan_wind"])
+def test_outside_exact_mode_max_keeps_the_first_argument(name):
+    """A NaN minimum wind is kept (no point iterates) and a NaN wind is
+    replaced by the minimum wind (the call runs on): the opposite of E3SM."""
+    case = _case(name)
+    if case["aborts"]:
+        assert not isinstance(_outcome(case, "correct"), str)
+    else:
+        with pytest.raises(fxe.FluxAbort, match="No iterations performed"):
+            fx.run_gpu(case, "correct")
+
+
+def test_the_physics_mode_is_checked():
+    assert fxe.FluxOptions().physics_mode == "correct"
+    with pytest.raises(ValueError, match="physics_mode"):
+        fxe.FluxOptions(physics_mode="strict").check()
+
+
+_PROBE = ROOT / "tools" / "e3sm_coupler_oracle" / "probe_minmax.expected"
+
+
+@requires_gpu
+def test_the_kernels_max_and_min_are_gfortrans():
+    """gmax and gmin give probe_minmax.F90's words on every pair of +0, -0, a
+    NaN and 1; max_first and min_first do not."""
+    import cupy as cp
+    from woof.nvrtc_ptx_cache import compile_using_nvrtc
+    pairs = [(int(a, 16), int(b, 16), int(r, 16), name) for name, a, b, r in
+             (line.split() for line in _PROBE.read_text(encoding="utf-8").splitlines() if len(line.split()) == 4)]
+    assert len(pairs) == 32
+    body = fxe.module_source()
+    start = body.index("__device__ __forceinline__ r8 max_first")
+    helpers = body[start:body.index("// shr_flux_mod's parameters", start)]
+    source = ("typedef double r8;\n" + helpers + """
+extern "C" __global__ void probe(const r8* a, const r8* b, const int* is_max, r8* g, r8* f, int n)
+{
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    g[i] = is_max[i] ? gmax(a[i], b[i]) : gmin(a[i], b[i]);
+    f[i] = is_max[i] ? max_first(a[i], b[i]) : min_first(a[i], b[i]);
+}
+""")
+    image, _ = compile_using_nvrtc(source, fxe.COMPILE_OPTIONS, None, "probe_minmax.cu")
+    module = cp.cuda.function.Module()
+    module.load(image.encode() if isinstance(image, str) else image)
+    a, b, want = (cp.asarray(np.array([p[k] for p in pairs], dtype=np.uint64).view(np.float64)) for k in range(3))
+    is_max = cp.asarray(np.array([p[3] == "max" for p in pairs], dtype=np.int32))
+    g, f = cp.empty_like(a), cp.empty_like(a)
+    module.get_function("probe")((1,), (64,), (a, b, is_max, g, f, np.int32(len(pairs))))
+    assert cp.asnumpy(g).tobytes() == cp.asnumpy(want).tobytes()
+    assert cp.asnumpy(f).tobytes() != cp.asnumpy(want).tobytes()
 
 
 @requires_gpu
@@ -251,7 +315,7 @@ def test_the_port_stops_where_e3sm_does(glibc239):
         if not case["aborts"]:
             continue
         with pytest.raises((fxe.FluxAbort, fxe.CouplingAbort)) as stopped:
-            fx.run_gpu(case)
+            fx.run_gpu(case, "exact")
         assert _same_stop(str(stopped.value), aborts[case["name"]]), (case["name"], str(stopped.value))
     # a stop leaves xao and the mask as they were
     case = _case("abort_no_iteration")
@@ -331,7 +395,8 @@ def test_waves_isotopes_and_bad_arrays_are_refused(glibc239, monkeypatch):
     import cupy as cp
     case = _case("explicit_default")
     real = fx.options_for
-    monkeypatch.setattr(fx, "options_for", lambda c: fxe.FluxOptions(**{**real(c).__dict__, "wav_atm_coup": "twoway"}))
+    monkeypatch.setattr(fx, "options_for", lambda c, *m: fxe.FluxOptions(**{**real(c, *m).__dict__,
+                                                                              "wav_atm_coup": "twoway"}))
     with pytest.raises(fxe.FluxRefusal, match="wave"):
         fx.run_gpu(case)
     monkeypatch.setattr(fx, "options_for", real)
@@ -358,16 +423,16 @@ def test_waves_isotopes_and_bad_arrays_are_refused(glibc239, monkeypatch):
         fx.run_gpu(case)
 
 
-def _outcome(case):
+def _outcome(case, mode="correct"):
     try:
-        return fx.run_gpu(case)
+        return fx.run_gpu(case, mode)
     except (fxe.FluxAbort, fxe.CouplingAbort) as stop:
         return str(stop)
 
 
 def _caught(case_name):
     outputs, aborts = fx.load_fixture()
-    got = _outcome(_case(case_name))
+    got = _outcome(_case(case_name), "exact" if case_name in fx.TIE_CASES else "correct")
     if case_name in aborts:
         return not isinstance(got, str)
     if isinstance(got, str):
@@ -404,7 +469,11 @@ def _caught(case_name):
     # u10withgusts from u10
     ("x[kx[X_U10G]] = sqrt(w[W_DUU10N]);", "x[kx[X_U10G]] = w[W_U10RES];", "gustiness"),
     # the minimum wind not applied
-    ("return max_first(minwind, v);", "return v;", "high_minwind"),
+    ("max_first(minwind, v);", "v;", "high_minwind"),
+    # exact mode's MAX(seq_flux_atmocn_minwind, vmag) keeping its first argument
+    ("gmax(minwind, v) :", "max_first(minwind, v) :", "tie_nan_minwind"),
+    ("gmax(minwind, v) :", "max_first(minwind, v) :", "tie_nan_minwind_implicit_gust"),
+    ("gmax(minwind, v) :", "max_first(minwind, v) :", "abort_tie_nan_wind"),
     # gfortran's MIN keeping its first argument on a NaN (COARE's zoq): the NaN u* runs on
     ("return __longlong_as_double(a < b ? __double_as_longlong(a) : __double_as_longlong(b));",
      "return __longlong_as_double(b < a ? __double_as_longlong(b) : __double_as_longlong(a));",

@@ -90,6 +90,15 @@ the 0.99 * wind0 cap (60, 61), no gust (62).
 | `abort_diurnal_coare_nan` | scheme 1, density 1e-12 | NaN u*: "No iterations performed" (line 1930) |
 | `abort_diurnal_tolerance_one` | tol 1 | the same |
 | `abort_diurnal_scheme_3` | scheme 3, diurnal | the diurnal cycle's scheme check |
+| `tie_nan_minwind`, `tie_nan_minwind_implicit_gust` | minwind NaN; with implicit, gust, tol 0.01 | `max(seq_flux_atmocn_minwind, vmag)` returns vmag: finite words |
+| `abort_tie_nan_wind` | point 10's eastward wind NaN | the same MAX keeps the NaN: "No iterations performed" (line 476) |
+
+The `tie_` cases grade exact mode alone: outside it the port's E3SMv1
+kernel keeps the first argument. `tools/e3sm_coupler_oracle/probe_minmax.F90`
+prints gfortran's MAX and MIN on every ordered pair of +0, -0, a quiet NaN
+and 1, and on scheme 0's forms with a literal (`probe_minmax.expected`,
+same compiler and flags); no E3SM input reaches a +0/-0 tie in scheme 0, so
+that half is held at the helpers.
 
 The diurnal cases put points 70-75 just inside the local-time windows
 (midnight, 1:30 pm, 1:30 am, the day's end) and give 76 a negative local

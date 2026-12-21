@@ -2960,6 +2960,10 @@ friends). So far:
   state in xao). real(r8), word-exact on CUDA and Metal against the
   routines compiled verbatim on MCT. It calls glibc's atan, so it runs
   only with `WOOF_GLIBC239_LIBM64=1` and is refused by name without it.
+  In exact mode (`FluxOptions(physics_mode="exact")`) the E3SMv1 scheme's
+  MAX is gfortran's, the second argument on a NaN; otherwise it keeps the
+  first. The two give other words only on a NaN wind or
+  `seq_flux_atmocn_minwind`.
   Refused by name: the combinations where E3SM's own result is undefined
   (COARE with the explicit stress reads an absent array; UA and the
   diurnal scheme 0 with the implicit stress read an unset `vscl`), the
