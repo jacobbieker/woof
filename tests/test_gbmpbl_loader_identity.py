@@ -35,13 +35,21 @@ def test_shared_loader_is_pinned_after_qualified_port_merges():
     # Re-pinned on exact/3.0.13 (b64262be94): the strict classic Thompson unit composes
     # glibc_flt32_fma.cuh; no default unit's source moves (tests/test_flg_wiring.py, and the default
     # 3 km HRRR-route forecasts are byte-identical to 2c146f5f3d).
-    # Re-pinned at the fork's upstream 1.2.1 sync: upstream's loader (3.0.9
-    # added the fast_libm switch, off by default) with the fork's modules and
-    # options merged in (the fork's face-route units, the numerics-mode
-    # options); the GBM source and options above are unchanged.
-    # Re-pinned at the fork's upstream 1.2.4 sync: upstream's 1.2.4 loader changes merged with the fork's.
+    # Re-pinned at 3.0.15 E3: cb694668ea (KF-CuP strict compiles WRF's arithmetic) and 9e9ce3ed86 (one stable
+    # function per symbol on the direct driver route); the legacy word replays read 0 differing words between
+    # 32c0ee8df0 and 885bd9d549 in all three families (source-extension.json).
+    # Re-pinned for 3.0.16: the loader composes the wave-30 kernel forms (closed/ and w30/); the legacy word
+    # replays read 0 differing words between 5f7936cd94 and 130b7a65cc in all three families (source-extension.json).
+    # Re-pinned for 3.0.17: the loader builds the advection unit's backward (dt < 0) tier in memory (f439a880f2);
+    # the legacy word replays read 0 differing words between 745ad008de and af085969d8 in all three families
+    # (source-extension.json).
+    # Re-pinned for 3.0.18: the loader builds vert_interp's opt-in ground-floor tier and, above 256 levels, the column
+    # arrays in a device workspace; a run that asks for neither compiles the same text, and the legacy word replays read
+    # 0 differing words between af085969d8 and 55ceebf568 in all three families (source-extension.json).
     root = Path(__file__).resolve().parents[1]
-    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "a4a524054fd18ad70db77dc108183486dbc2b56f4c47080bbd36eb1466c1fcb3"
+    # Re-pinned 2026-12-20 for the upstream WOOF 1.2.10 merge: upstream's loader plus the fork's numerics-mode options
+    # and face-route units; reading: the sync's pb CUDA and Metal gates.
+    assert hashlib.sha256((root / "woof/core/kernels/__init__.py").read_bytes()).hexdigest() == "990b64d3923d73479623641a2f2b78b09a8e9ce14a5ca26bd1cd770cc9a3ea21"
 
 
 def test_fast_transcendentals_leave_the_strict_replay_image_unchanged(monkeypatch):

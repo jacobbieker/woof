@@ -156,7 +156,9 @@ def prepare_case(wrfinput, boundary, namelist_text: str, out, overrides: dict | 
     if ov.get("mp_physics0"):
         import netCDF4
 
-        with netCDF4.Dataset(out / "wrfinput_d01", "a") as d:
+        from woof.io.netcdf_serialization import netcdf4_session
+
+        with netcdf4_session(), netCDF4.Dataset(out / "wrfinput_d01", "a") as d:
             for k, v in _ADIABATIC_ATTRS.items():
                 if k in d.ncattrs():
                     d.setncattr(k, np.int32(v))

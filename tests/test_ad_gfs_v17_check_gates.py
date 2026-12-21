@@ -598,6 +598,17 @@ def test_whole_step_gate_judges_a_field_that_holds_filler_words_and_names_what_i
     assert r.get("fields_with_no_tangent_where_the_forward_moves") == ["yout"]
 
 
+def test_the_dot_only_whole_step_gate_takes_no_sizes():
+    """columns.run_columns gates the composed step with sizes=() (dot test only): no centred difference to round."""
+    cp = _cupy()
+    from woof.ad.gfs_v17.check import central_rounding, step_gates
+    assert central_rounding((), {}, {}) == {}
+    n = 64
+    pool = {"xin": cp.asarray(np.random.default_rng(3).uniform(0.5, 1.0, n)), "yout": cp.zeros(n),
+            "physics_timestep_initial_air_temperature": cp.full((2, n), 280.0)}
+    r = step_gates(_Step(cp.exp, _Twin(cp.exp)), pool, SimpleNamespace(iteration=0), inputs=["xin"], sizes=())
+    assert r["dot"] is not None
+
 # -- the dot test's two forms (engine audit P0, check.py:39): a skew error in the adjoint ---------------------------
 class _SkewTwin(_Twin):
     """An identity tangent (yout = xin) whose adjoint carries a skew matrix S on top of the identity's transpose."""

@@ -192,12 +192,10 @@ def test_every_packaged_source_row_points_at_a_shipped_profile():
             assert adapter.runnable is False
             assert adapter.composition_requirement
         elif source == "narr":
-            # Refused by name since upstream 3.0.10 (terrain/surface-pressure
-            # inconsistency): the fetch, profile and decode are kept, a start
-            # is not built.
-            from woof.source_adapters import NARR_TERRAIN_REFUSAL
+            # A profile that decodes while its start is refused by name
+            # (3.0.10: NARR's fixed-file terrain); the row says why.
             assert adapter.runnable is False
-            assert adapter.composition_requirement == NARR_TERRAIN_REFUSAL
+            assert "NARR starts are refused" in adapter.composition_requirement
         else:
             assert adapter.runnable is True
         # The file family the registry advertises and the format the

@@ -136,7 +136,7 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
                 f_qc=int(cfg.mp_physics)!=0, f_qi=fqi).reshape(nz,ny,nx)
         if int(cfg.icloud) == 1:
             from woof.core.uwpbl import uwpbl_radiation_cloud_fraction
-            from woof.core.mynn_radiation import merge_mynn_bl_clouds, mynn_bl_cloud_active, wrf_itimestep
+            from woof.core.mynn_radiation import merge_mynn_bl_clouds, mynn_bl_cloud_active, wrf_itimestep, phase_elapsed
             if not diagnosed:
                 if int(cfg.mp_physics) == 95:
                     # Eta carries its saturation ice weight as F_ICE_PHY.
@@ -156,7 +156,7 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
                     qc_bl=driver.fields.get('qc_bl'), qi_bl=driver.fields.get('qi_bl'),
                     cldfra_bl=driver.fields.get('cldfra_bl'),
                     bl_pbl_physics=cfg.bl_pbl_physics, icloud_bl=cfg.icloud_bl,
-                    itimestep=wrf_itimestep(state.elapsed_seconds,cfg.dt),
+                    itimestep=wrf_itimestep(phase_elapsed(state),cfg.dt),
                     bl_mynn_version=cfg.bl_mynn_version,
                     temperature=atmosphere['temperature'])
         if int(cfg.shcu_physics) == 5:
@@ -324,7 +324,7 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
         six fluxes written straight into the driver's fields and the merged
         fraction into ``driver.cldfra`` (the words of the per-step glue in
         :meth:`every_step`)."""
-        from woof.core.mynn_radiation import wrf_itimestep
+        from woof.core.mynn_radiation import phase_elapsed, wrf_itimestep
         from woof.core.rrtmg_legacy import legacy_cloud_fraction_flags
         from woof.core.swint import calendar_scalars
         inputs = self._fused_inputs(driver, atmosphere, state, cfg)
@@ -339,7 +339,7 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
         if inputs['mynn'] is not None:
             # WRF applies the mass merge on timestep one too; the fraction
             # replacement waits for a carried previous interval.
-            replace = wrf_itimestep(state.elapsed_seconds, cfg.dt) != 1
+            replace = wrf_itimestep(phase_elapsed(state), cfg.dt) != 1
             mynn = (int(replace), *(column(value) for value in inputs['mynn']))
         flags = inputs['flags']
         radii = tuple(column(value) if value is not None else column(atmosphere['qv'])
