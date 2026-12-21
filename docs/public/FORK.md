@@ -2978,7 +2978,8 @@ friends). So far:
   verbatim, linked and driven in that order on MCT. Like the flux, exact
   mode needs `WOOF_GLIBC239_LIBM64=1` and correct mode takes the correctly
   rounded atan (0 differing words on every fixture); the wave couplings
-  are refused by name.
+  are refused by name, as is the orbital albedo inside the interval (its
+  orbit and coordinates are not passed through yet).
   Per-step inputs (`nextsw_cday`, `flux_epbalfact`, the runoff, land-ice
   and wave exports) go through `set_inputs`. A `seq_frac_set` stop
   comes through the chain.
