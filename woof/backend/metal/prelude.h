@@ -284,6 +284,60 @@ static inline f64 __dmul_rn(f64 a, f64 b) { return a * b; }
 static inline f64 __ddiv_rn(f64 a, f64 b) { return a / b; }
 static inline f64 __dsqrt_rn(f64 a) { return sqrt(a); }
 static inline f64 __drcp_rn(f64 a) { return f64(1) / a; }
+// The directed modes (dir -1 _rd, 0 _rz, +1 _ru): the round-to-nearest word r, then
+// one step when the exact error points past r in the mode's direction.  + - * fma are
+// exact soft operations and / is the correctly rounded word in both numerics, so the
+// TwoSum error and the fma residuals of * and / are exact (a residual too small for
+// binary64 is not).  e: the sign of (exact - r), 0 when r is exact.
+static inline f64 __woof_dir(f64 r, int e, bool finite_ops, int dir) {
+  if (isnan(r)) return r;
+  if (isinf(r)) {  // overflow: the mode may stop at the largest finite word
+    bool keep = !finite_ops || (dir > 0 && !signbit(r)) || (dir < 0 && signbit(r));
+    return keep ? r : f64::bits((r.b & 0x8000000000000000UL) | 0x7FEFFFFFFFFFFFFFUL);
+  }
+  bool down = dir < 0 ? e < 0 : dir > 0 ? false : (e < 0 && !signbit(r) && r != f64(0.0f));
+  bool up = dir > 0 ? e > 0 : dir < 0 ? false : (e > 0 && signbit(r) && r != f64(0.0f));
+  if (down) return nextafter(r, f64::bits(0xFFF0000000000000UL));
+  if (up) return nextafter(r, f64::bits(0x7FF0000000000000UL));
+  return r;
+}
+static inline int __woof_sgn(f64 a) { return a > f64(0.0f) ? 1 : a < f64(0.0f) ? -1 : 0; }
+static inline f64 __woof_dadd(f64 a, f64 b, int dir) {
+  f64 s = a + b;
+  bool fin = !isinf(a) && !isinf(b) && !isnan(a) && !isnan(b);
+  if (!fin || isinf(s)) return __woof_dir(s, 0, fin, dir);
+  f64 bb = s - a, err = (a - (s - bb)) + (b - bb);
+  // an exact zero sum of words that are not both +0 is -0 rounding down
+  if (s == f64(0.0f) && err == f64(0.0f))
+    return (dir < 0 && (a.b | b.b) != 0UL) ? f64::bits(0x8000000000000000UL) : s;
+  return __woof_dir(s, __woof_sgn(err), true, dir);
+}
+static inline f64 __woof_dmul(f64 a, f64 b, int dir) {
+  f64 p = a * b;
+  bool fin = !isinf(a) && !isinf(b) && !isnan(a) && !isnan(b);
+  if (!fin || isinf(p) || a == f64(0.0f) || b == f64(0.0f)) return __woof_dir(p, 0, fin, dir);
+  if (p == f64(0.0f)) return __woof_dir(p, signbit(a) != signbit(b) ? -1 : 1, true, dir);
+  return __woof_dir(p, __woof_sgn(fma(a, b, -p)), true, dir);
+}
+static inline f64 __woof_ddiv(f64 a, f64 b, int dir) {
+  f64 q = a / b;
+  bool fin = !isinf(a) && !isinf(b) && !isnan(a) && !isnan(b) && b != f64(0.0f);
+  if (!fin || isinf(q) || a == f64(0.0f)) return __woof_dir(q, 0, fin, dir);
+  if (q == f64(0.0f)) return __woof_dir(q, signbit(a) != signbit(b) ? -1 : 1, true, dir);
+  return __woof_dir(q, __woof_sgn(fma(-q, b, a)) * __woof_sgn(b), true, dir);
+}
+static inline f64 __dadd_rd(f64 a, f64 b) { return __woof_dadd(a, b, -1); }
+static inline f64 __dadd_ru(f64 a, f64 b) { return __woof_dadd(a, b, 1); }
+static inline f64 __dadd_rz(f64 a, f64 b) { return __woof_dadd(a, b, 0); }
+static inline f64 __dsub_rd(f64 a, f64 b) { return __woof_dadd(a, -b, -1); }
+static inline f64 __dsub_ru(f64 a, f64 b) { return __woof_dadd(a, -b, 1); }
+static inline f64 __dsub_rz(f64 a, f64 b) { return __woof_dadd(a, -b, 0); }
+static inline f64 __dmul_rd(f64 a, f64 b) { return __woof_dmul(a, b, -1); }
+static inline f64 __dmul_ru(f64 a, f64 b) { return __woof_dmul(a, b, 1); }
+static inline f64 __dmul_rz(f64 a, f64 b) { return __woof_dmul(a, b, 0); }
+static inline f64 __ddiv_rd(f64 a, f64 b) { return __woof_ddiv(a, b, -1); }
+static inline f64 __ddiv_ru(f64 a, f64 b) { return __woof_ddiv(a, b, 1); }
+static inline f64 __ddiv_rz(f64 a, f64 b) { return __woof_ddiv(a, b, 0); }
 static inline f64 __fma_rn(f64 a, f64 b, f64 c) { return fma(a, b, c); }
 static inline long __double_as_longlong(f64 a) { return (long)a.b; }
 static inline f64 __longlong_as_double(long u) { return f64::bits((ulong)u); }
