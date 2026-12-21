@@ -1147,7 +1147,7 @@ def _cuda_headers_remedy(box_major: int | None) -> tuple[str, str]:
             f"#   {_cupy_ctk_install(13)}",
         ]
         action = ("nvidia-smi  # then pip install "
-                  "'cupy-cuda12x[ctk]' or the CUDA 13 line to match")
+                  "'cupy-cuda12x[ctk]' or the cuda-13 line to match")
     else:
         lines += [
             f"# this box's driver serves CUDA {box_major}, so it is this one",
