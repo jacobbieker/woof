@@ -516,6 +516,18 @@ def _wrf_domain(raw, valid_time, *, reader=None) -> tuple[dict, dict]:
     return planes, receipt
 
 
+def saved_above(checkpoint):
+    """:data:`WRF_SAVED` of the run that wrote ``checkpoint``: the nearest ``input/`` above it."""
+
+    from pathlib import Path
+
+    for folder in Path(checkpoint).resolve().parents:
+        found = folder / "input" / WRF_SAVED
+        if found.is_file():
+            return found
+    return None
+
+
 def wrf_door(raw_by_id: dict, valid_times: dict, *, saved=None, reader=None) -> tuple[dict, dict, dict]:
     """``woof run --wrfinput --snow-da oi``: ``(planes by domain, receipt, arrays to keep)``.
 

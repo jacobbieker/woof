@@ -432,12 +432,12 @@ def test_wrf_input_preparation_binds_the_analysis_and_a_restart_reuses_it(tmp_pa
     reader = _reader(_obs(60.0, 10.0, 0.2, times=[np.datetime64(exp.start_time.replace(tzinfo=None), "s")]))
     monkeypatch.setattr(verif, "read_wis2_snow", reader)
 
-    off = wrfinput_forecast.prepare_wrf_run(run, tmp_path / "off")
+    off = wrfinput_forecast.prepare_wrf_run(run, tmp_path / "off" / "input")
     assert not reader.calls and "snow_da" not in json.loads(off.artifact_paths["preparation_receipt"].read_text())
     assert not list(off.prepared_root.glob("*.npz"))
     seen.clear()
 
-    on = wrfinput_forecast.prepare_wrf_run(run, tmp_path / "on", snow_da="oi")
+    on = wrfinput_forecast.prepare_wrf_run(run, tmp_path / "on" / "input", snow_da="oi")
     receipt = json.loads(on.artifact_paths["preparation_receipt"].read_text())
     assert receipt["snow_da"]["domains"]["d01"]["analysis"] == "oi"
     assert "snow_da" in receipt["source_files"] and "snow_da" in on.artifact_paths
@@ -447,9 +447,23 @@ def test_wrf_input_preparation_binds_the_analysis_and_a_restart_reuses_it(tmp_pa
     def unreadable(*a):
         raise AssertionError("a resume reads no observation")
     monkeypatch.setattr(verif, "read_wis2_snow", unreadable)
-    again = wrfinput_forecast.prepare_wrf_run(run, tmp_path / "on", snow_da="oi", resume=True)
-    assert again.prepared_root == on.prepared_root and dict(again.authority_sha256) == dict(on.authority_sha256)
+    # As the door resumes: a claimed output is not empty, so the resume prepares into segment-001,
+    # and a second resume starts from a checkpoint of that segment.
+    from woof.stage_reuse import claim_run_output
+    out = tmp_path / "on"
+    for _ in range(2):
+        checkpoint = out / "gpuwmrst_d01"
+        checkpoint.write_bytes(b"checkpoint")
+        claim = claim_run_output(tmp_path / "on", resume=checkpoint)
+        claim.close()
+        assert claim.path != out
+        again = wrfinput_forecast.prepare_wrf_run(run, claim.path / "input", snow_da="oi", resume=checkpoint)
+        assert json.loads(again.artifact_paths["preparation_receipt"].read_text()) == receipt
+        assert again.artifact_paths["snow_da"].parent == claim.path / "input"
+        assert again.authority_sha256["snow_da"] == on.authority_sha256["snow_da"]
+        out = claim.path
     with pytest.raises(ValueError, match="checkpoint"):
-        wrfinput_forecast.prepare_wrf_run(run, tmp_path / "off", snow_da="oi", resume=True)
+        wrfinput_forecast.prepare_wrf_run(run, tmp_path / "fresh" / "input", snow_da="oi",
+                                          resume=tmp_path / "fresh" / "gpuwmrst_d01")
     with pytest.raises(ValueError):
-        wrfinput_forecast.prepare_wrf_run(run, tmp_path / "on")
+        wrfinput_forecast.prepare_wrf_run(run, tmp_path / "on" / "input")

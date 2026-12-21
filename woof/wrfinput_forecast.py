@@ -437,7 +437,7 @@ def admit_wrf_forecast(run, exp):
 
 def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
                     soil_source=None, boundary_pair_file=None,
-                    admit_forecast=None, snow_da=None, resume=False) -> WrfTreeInputs:
+                    admit_forecast=None, snow_da=None, resume=None) -> WrfTreeInputs:
     """Validate the complete CPU handoff and bind the exact input bytes.
 
     ``admit_forecast(run, exp)`` is the forecast door's own question about
@@ -451,7 +451,8 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
     ``snow_da="oi"`` (``--snow-da``, off by default) analyses SYNOP snow depth onto each
     domain's SNOW/SNOWH as read (:func:`woof.ingest.snow_depth_da.wrf_door`); the analysed
     planes and their receipt are kept beside the import receipt and bound into it, and
-    ``resume`` (``--restart``) reuses them instead of reading observations again."""
+    ``resume`` (the ``--restart`` checkpoint) reuses the planes of the run that wrote it, found
+    above the checkpoint: a resume prepares into a new ``segment-NNN`` of the output."""
     import re
     import tomllib
     from woof.config import ConfigurationRefused, soil_layer_count
@@ -604,10 +605,13 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
     if snow_da == 'oi':
         from woof.ingest import snow_depth_da
         saved = Path(directory)/snow_depth_da.WRF_SAVED
+        if resume is not None:
+            saved = snow_depth_da.saved_above(resume) or saved
         if not saved.is_file():
-            if resume:
-                raise ValueError(f'--snow-da oi with --restart: the state comes from the checkpoint and {saved} '
-                                 'is not there, so an analysis now would change nothing the run integrates')
+            if resume is not None:
+                raise ValueError(f'--snow-da oi with --restart: the state comes from the checkpoint and no '
+                                 f'{snow_depth_da.WRF_SAVED} of the run that wrote {resume} is beside it, so an '
+                                 'analysis now would change nothing the run integrates')
             saved = None
         # Before land use and the land state are initialised, so both see the analysed snow.
         planes, snow_da_receipt, snow_da_arrays = snow_depth_da.wrf_door(
@@ -704,7 +708,6 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
     for name, path in paths.items():
         if _sha(path) != original_hashes[name]:
             raise ValueError(f'{path}: changed while its input fields were read')
-    requested_directory = Path(directory)
     directory, reused = preparation_directory(
         directory, receipt='wrf-import.json', source_files=original_hashes,
         documents={'experiment.toml': config.encode('utf-8')})
@@ -788,15 +791,14 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
         }
     if snow_da_receipt is not None:
         receipt['snow_da'] = snow_da_receipt
-        saved = directory/snow_depth_da.WRF_SAVED
+        kept = directory/snow_depth_da.WRF_SAVED
         if not reused:
-            # A resume that moved to a new generation keeps the planes it reused, byte for byte.
-            earlier = requested_directory/snow_depth_da.WRF_SAVED
-            if earlier.is_file():
-                saved.write_bytes(earlier.read_bytes())
+            # A resume keeps the planes it reused, byte for byte, in its own preparation.
+            if saved is not None:
+                kept.write_bytes(saved.read_bytes())
             else:
-                np.savez(saved, **snow_da_arrays)
-        paths['snow_da'] = saved
+                np.savez(kept, **snow_da_arrays)
+        paths['snow_da'] = kept
     write_document(receipt_path, json_bytes(receipt), reused=reused)
     paths.update(experiment_config=config_path, preparation_receipt=receipt_path)
     hashes = {name:_sha(path) for name,path in paths.items()}
@@ -1421,7 +1423,7 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
         inputs = prepare_wrf_run(run, worker_output/'input', run_seconds=run_seconds,
                                  admit_forecast=admit_wrf_forecast,
                                  **({} if soil_source is None else {'soil_source': soil_source}),
-                                 **({} if snow_da != 'oi' else {'snow_da': snow_da, 'resume': restart is not None}),
+                                 **({} if snow_da != 'oi' else {'snow_da': snow_da, 'resume': restart}),
                                  **({} if plan_document is None or not plan_document.get('boundary_pair_file')
                                     else {'boundary_pair_file': plan_document['boundary_pair_file']}))
         if marks is not None:
