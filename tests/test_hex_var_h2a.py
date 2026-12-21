@@ -529,3 +529,14 @@ def test_oracle_obs_term_dot(x1):
     dy = rng.standard_normal(term.d.size)
     x = term.ad(dy)
     assert _dot_ok(float(np.sum(term.tl(dx) * dy)), sum(float(np.sum(dx[k] * x[k])) for k in x)) < DOT_TOL
+
+
+def test_repeated_space_names_keep_every_jo(geom, state, spaces):
+    # two obs spaces named sfc: jo_nonlinear keyed by name dropped one (torch-hex TH35-TH40)
+    term = HexObsTerm(geom, state, spaces)
+    assert term.names == ["sondes", "gnssro", "sfc_uv", "sfc[3]", "sfc[4]"]
+    jo = term.jo_nonlinear()
+    assert list(jo) == term.names
+    assert jo["sfc[3]"] == term.spaces[3].jo_nonlinear() and jo["sfc[4]"] == term.spaces[4].jo_nonlinear()
+    # err_obs: the obs errors before any Huber reweighting, as each space's (torch-hex TH40a)
+    np.testing.assert_array_equal(term.err_obs, np.concatenate([s.err_obs for s in term.spaces]))

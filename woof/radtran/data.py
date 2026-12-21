@@ -23,6 +23,12 @@ class LibradtranDataMissing(FileNotFoundError):
     pass
 
 
+def lines(path) -> list[str]:
+    """The lines of a text file (newlines kept); the file is closed on return."""
+    with open(path) as fh:
+        return fh.readlines()
+
+
 def _candidates():
     v = os.environ.get(ENV)
     if v:

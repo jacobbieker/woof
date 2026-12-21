@@ -15,6 +15,8 @@ DELTAM = 1
 SPHERICAL = 2
 TWOSTREAM = 4
 TMS = 8
+#: two-stream only: the Lambert surface reflects A*F (default: 2/sqrt(3)*A*F, as libRadtran twostr)
+LAMBERT_FLUX = 16
 
 MAX_STREAMS = 32
 MAX_UMU = 32
@@ -85,6 +87,27 @@ def _check(nstr, flags, umu, phi):
         raise ValueError("umu must not be zero")
 
 
+def _check_ptrue(flags, ptrue, shape, numu, nphi):
+    """TMS reads ptrue (nprob, nlyr, numu, nphi) wherever it applies (delta-M, radiances, no two-stream)."""
+    if not (flags & TMS and flags & DELTAM and numu and nphi and not flags & TWOSTREAM):
+        return
+    if ptrue is None:
+        raise ValueError("TMS needs ptrue, the true phase function (nprob, nlyr, numu, nphi)")
+    want = (*shape, numu, nphi)
+    if np.size(ptrue) != int(np.prod(want)):
+        raise ValueError(f"ptrue must hold {want} values; got shape {np.shape(ptrue)}")
+
+
+def _finite(flags, flux, rad):
+    """Refuse non-finite output rather than return it."""
+    if np.isfinite(flux).all() and np.isfinite(rad).all():
+        return flux, rad
+    hint = ("" if flags & (DELTAM | TWOSTREAM) else
+            "; without delta-M the azimuth modes m >= 1 of a strongly peaked phase function"
+            " need not be positive definite: enable delta-M")
+    raise FloatingPointError(f"radtran solver produced non-finite fluxes or radiances{hint}")
+
+
 def solve(*, nstr, flags, dtau, ssa, pmom, umu0, fbeam, albedo, zlev=None, radius=6370.0,
           outlev, umu=(), phi=(), ptrue=None, backend="gpu", budget_bytes=None, nprob_total=None):
     """Fluxes (nprob, nout, 6) and radiances (nprob, nout, numu, nphi).
@@ -96,11 +119,12 @@ def solve(*, nstr, flags, dtau, ssa, pmom, umu0, fbeam, albedo, zlev=None, radiu
     umu = [float(u) for u in umu]
     phi = [float(p) for p in phi]
     _check(nstr, flags, umu, phi)
+    _check_ptrue(flags, ptrue, np.shape(dtau), len(umu), len(phi))
     if backend == "host":
         from woof.radtran import _host
-        return _host.solve(nstr=nstr, flags=flags, dtau=dtau, ssa=ssa, pmom=pmom, umu0=umu0,
-                           fbeam=fbeam, albedo=albedo, zlev=zlev, radius=radius, outlev=outlev,
-                           umu=umu, phi=phi, ptrue=ptrue)
+        return _finite(flags, *_host.solve(nstr=nstr, flags=flags, dtau=dtau, ssa=ssa, pmom=pmom,
+                                           umu0=umu0, fbeam=fbeam, albedo=albedo, zlev=zlev,
+                                           radius=radius, outlev=outlev, umu=umu, phi=phi, ptrue=ptrue))
     import cupy as cp
     from woof.core.kernels import get_kernel
     dtau = np.ascontiguousarray(dtau, dtype=np.float64)
@@ -158,4 +182,4 @@ def solve(*, nstr, flags, dtau, ssa, pmom, umu0, fbeam, albedo, zlev=None, radiu
             kern(((n + _TPB - 1) // _TPB,), (_TPB,), common(p0, n) + (work, np.int64(wstride), flux, rad))
     flux_h = cp.asnumpy(flux)
     rad_h = cp.asnumpy(rad)[:, :, :numu, :nphi]
-    return flux_h, rad_h
+    return _finite(flags, flux_h, rad_h)

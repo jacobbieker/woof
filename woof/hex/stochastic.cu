@@ -211,9 +211,10 @@ extern "C" __global__ void force_edges(
     int k=i/edges, e=i%edges;
     long long m=k*ms0+e*ms1;
     float value=momentum[m];
-    if (sppt) {
-        int a=coe[2*e], b=coe[2*e+1];
-        // A limited-area boundary edge has one cell (-1 marks the other).
+    int a=coe[2*e], b=coe[2*e+1];
+    // A limited-area boundary edge has one cell (-1 marks the other); an edge
+    // with neither cell is left unperturbed.
+    if (sppt && (a>=0 || b>=0)) {
         if (a<0) a=b;
         if (b<0) b=a;
         float fa=sppt_factor(pattern[a],taper[k*cells+a],clip,logit);
@@ -250,8 +251,8 @@ extern "C" __global__ void force_lts_edges(
     int k=i/edges, e=i%edges, g=edge_l2g[e];
     long long m=k*ms0+e*ms1;
     float value=momentum[m];
-    if (sppt) {
-        int a=coe[2*g], b=coe[2*g+1];
+    int a=coe[2*g], b=coe[2*g+1];
+    if (sppt && (a>=0 || b>=0)) {
         if (a<0) a=b;
         if (b<0) b=a;
         float fa=sppt_factor(pattern[a],taper[k*cells+a],clip,logit);

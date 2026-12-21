@@ -2403,7 +2403,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                                   n_solve=int(layout.dimensions['nCellsSolve']),
                                                   w_factor_fix=getattr(config,'mode','exact')=='correct')
         if getattr(config,'spp',None) is not None:
-            # WOOF's &spp (spp_v842): WRF's spp_pbl pattern for MYNN and its surface layer, the column route's
+            # WOOF's &spp (spp_v842): WRF's spp_pbl pattern for MYNN and its surface layer (or spp_lsm for RUC on the
+            # RRFS route, correct mode), the column route's
             # law (woof.hex.spp) at the owned cells, with the run's --stochastic member and seed.
             from .spp_v842 import MpasSpp
             session.spp=MpasSpp(config.spp,mesh,n_solve=int(layout.dimensions['nCellsSolve']),

@@ -10498,6 +10498,10 @@ def register_cli(subparsers) -> None:
     parser.add_argument("--da-background-members", action="store_true",
         help="earth2-aida ensembles: member k takes IFS ENS perturbed member k + 1 as its background (member 0 "
              "keeps AIDA's member 1); refused for HealDA v2, which has no background")
+    parser.add_argument("--da-inflate", type=float, default=None, metavar="ALPHA",
+        help="Earth-2 analysis ensembles (opt-in): scale each member past 0 about the control, x0 + ALPHA (x - x0) "
+             "(multiplicative inflation of the analysis spread; member 0 is unchanged and runs, unwritten, when "
+             "not requested); off by default")
     parser.add_argument("--seed", type=int, default=None, metavar="N",
         help="Earth-2 analysis ensembles: the base seed of SeedSequence(N).spawn(members) (default: derived "
              "from the row and the cycle; recorded in earth2-run.json)")

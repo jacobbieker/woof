@@ -697,6 +697,24 @@ or the `woof earth2` fetch cache) only with the same folders and their
 receipts unchanged; the cache key holds each folder and its receipt's
 sha256. Whole-hour keys are unchanged.
 
+A noise-member batch (`--member n0333 --earth2-members n0333,n0334`, the
+roster the WRF ensemble recipe binds) starts from the same analyses: every
+member steps from the one analysed state, and only its noise seed differs.
+The batch runs the analyses once under its lock, in
+`<batch root>/ic-analysis/`, and its `earth2-batch.json` holds the
+`ic_analysis` block; the batch identity holds each analysis frame's sha256,
+so a batch made from other analyses is not reused. Each member's handoff
+carries the minute, and member verification refuses a batch whose
+analysis is not `[fetch].earth2_ic_source`, or a minute batch with no
+analysis at all. `--earth2-obs`, `--earth2-amv`, `--da-background*` and
+`--da-obs-half-width` set that analysis; the analysis-ensemble words
+(`--da-obs-thin`, `--da-obs-deny`, `--da-obs-perturb`,
+`--da-background-members`, `--seed`) are refused on a noise batch. The
+`woof ensemble` recipes bind such a batch at a whole hour; at a minute
+they still refuse ("source recipes need whole-hour valid times"), so a
+minute batch is fetched with `woof fetch --member n<seed> --earth2-members
+...` and each member run from its handoff.
+
 Without `--earth2-ic-source`, the folder's model picks the analysis.
 History times with no folder are run. Hourly IC sources (`era5`, `ifs`,
 `gfs`, `hrrr`) still refuse a minute cycle, and the refusal names this
@@ -854,6 +872,15 @@ are, with the background and seed of a plain fetch. The options:
 - `--da-background-members` (AIDA only): member k starts from IFS ENS
   perturbed member k + 1 (member 0 keeps AIDA's member 1). The mapping is
   recorded. Up to 50 members. HealDA v2 has no background and refuses it.
+- `--da-inflate ALPHA` (opt-in): after each member's analysis, member k
+  past 0 becomes `x0 + ALPHA (x_k - x0)`, with `x0` the control (member
+  0) on the same grid. This is multiplicative inflation of the analysis
+  spread: perturbed observations through a deterministic background give
+  a spread well below the error (t2m spread/RMSE 0.07-0.10 against sondes
+  and SYNOPs). Member 0 is unchanged. The control runs first, and runs
+  without being written when the member list leaves it out. It needs one
+  of thin, perturb or background members; ALPHA <= 0 and ALPHA = 1 are
+  refused. The ensemble identity carries `inflate` only when it is given.
 - `--da-obs-deny TYPES`: drop these from every member, and also from a
   single analysis. TYPES is a comma list of streams or AIDA slots
   (`adpsfc`, `satwnd`, `1bamua`), PrepBUFR classes (`ADPUPA`), report
@@ -909,3 +936,8 @@ ratio. Run it with `$WOOF_EARTH2_PYTHON`, or pass `--obs REPORTS.parquet`.
 pressure; WRFDA's `check_max_iv` uses K = 5 on O-B. Humidity is not
 checked. Each set records `gross_rejected`. Without it, sonde u reports
 up to 249 m/s (bad decodes) dominate the sonde wind RMS.
+`--obs-error` (off by default) adds, per set with an OBSPROC error,
+`sigma_o_rms`, `spread_total` = sqrt(spread^2 + sigma_o_rms^2) and
+`spread_total_over_rmse`. Against reports, RMSE^2 ~ spread^2 + sigma_o^2
+for a well-spread ensemble, so this ratio, not `spread_over_rmse`, is the
+one to bring near 1. Humidity gets none.

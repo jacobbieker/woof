@@ -687,6 +687,7 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
         groups = {name:dict(options) for name,options in parse_fortran_namelist(text).items()}
         tc_surface = {}
         from ..mpasdiag import spacewx_diag_v842 as _spacewx
+        from . import spp_v842 as _spp
         for override in overrides:
             key, separator, value = override.partition('=')
             if not separator:
@@ -732,7 +733,7 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
             registry_groups = spec.get('registry_groups',{})
             owners = [name for name,keys in registry_groups.items() if option in keys]
             group = (spec['backend_namelist_group'] if option in backend_options
-                     else owners[0] if owners else 'physics')
+                     else owners[0] if owners else _spp.GROUP if option in _spp.OPTIONS else 'physics')
             value = override_literal(key.strip(), value.strip(), spec)
             parsed = parse_fortran_namelist(f'&{group}\n{key}={value}\n/')[group]
             groups.setdefault(group, {}).update(parsed)

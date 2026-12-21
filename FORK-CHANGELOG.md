@@ -7,6 +7,26 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
+  the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
+  measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;
+  the control runs first, and runs unwritten when it is not requested. It needs
+  `--da-obs-thin`, `--da-obs-perturb` or `--da-background-members`; ALPHA <= 0 and ALPHA = 1
+  are refused. The ensemble identity carries it only when given. No default change.
+- Earth-2 noise-member batches (`--member n<seed>` with `--earth2-members`, as the WRF ensemble
+  recipe binds them) start from an Earth-2 analysis (`--earth2-ic-source earth2-aida` or
+  `earth2-healda-v2`, `--earth2-ic-analysis DIR`), at a whole hour or any minute. They were refused
+  ("start from their hourly analysis only"). Every member starts from the one analysed state; the
+  batch identity holds the analysis frames' sha256, and the member handoff keeps the minute. An
+  hourly IC source still refuses a minute batch by name; analysis settings (`--earth2-obs`,
+  `--earth2-amv`, `--da-background*`, `--da-obs-half-width`) reach the analyses, and the
+  analysis-ensemble words are refused on a noise batch. `woof ensemble` binds the batch at a whole
+  hour; its recipes still refuse a minute start. Whole-hour batches from hourly IC sources are
+  unchanged (same identity, same bytes).
+- `tools/earth2_da_spread_skill.py --obs-error` (opt-in): each set with an OBSPROC sigma_o also
+  records `sigma_o_rms`, `spread_total` = sqrt(spread^2 + sigma_o_rms^2) and
+  `spread_total_over_rmse`, the spread-skill ratio against reports that carry their own error.
+  Scores without the flag are unchanged.
 - `tools/earth2_da_spread_skill.py --gross-error K` (opt-in): leaves out reports with
   |O - control| > K sigma_o (WRFDA OBSPROC `obserr.txt`, FM-35 sondes, FM-12 land surface; WRFDA's
   check_max_iv uses K = 5) and records `gross_rejected` per set. Sonde u outliers up to 249 m/s had

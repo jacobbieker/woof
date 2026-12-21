@@ -128,6 +128,12 @@ class _Space:
         return self.lgv.ad(self.lin.ad(dy), keys)
 
 
+def space_keys(spaces) -> list[str]:
+    """One key per obs space: its name, or ``name[i]`` (i its position) when the name repeats."""
+    names = [s.name for s in spaces]
+    return [n if names.count(n) == 1 else f"{n}[{i}]" for i, n in enumerate(names)]
+
+
 class HexObsTerm:
     """:class:`woof.da.var.cost.ObsTerm` over hex obs spaces (binary64 NumPy).
 
@@ -150,6 +156,8 @@ class HexObsTerm:
         self.offsets = np.cumsum([0] + [s.size for s in self.spaces])
         self.d = np.concatenate([s.d for s in self.spaces]) if self.spaces else np.zeros(0)
         self.err = np.concatenate([s.err for s in self.spaces]) if self.spaces else np.zeros(0)
+        self.err_obs = np.concatenate([s.err_obs for s in self.spaces]) if self.spaces else np.zeros(0)
+        self.names = space_keys(self.spaces)
         self.mask = np.concatenate([s.mask for s in self.spaces]) if self.spaces else np.zeros(0, dtype=bool)
         self._shapes = {"cell": geom.n_cells, "level": geom.n_levels}
 
@@ -160,7 +168,8 @@ class HexObsTerm:
         return [s.qc for s in self.spaces]
 
     def jo_nonlinear(self) -> dict[str, float]:
-        return {s.name: s.jo_nonlinear() for s in self.spaces}
+        """Jo per obs space, keyed by :attr:`names` (a repeated space name gets ``name[i]``)."""
+        return {k: s.jo_nonlinear() for k, s in zip(self.names, self.spaces)}
 
     @property
     def hofx(self) -> np.ndarray:

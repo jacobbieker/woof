@@ -143,6 +143,56 @@ def build_family(folder: Path, *, members: int = 4, log=print) -> dict[str, Any]
     return dict(tool=str(tool), meshes=meshes, overlaps=overlaps, receipts=receipts)
 
 
+#: The reduced corridor (``--family corridor``): a 75 km fine cap of 900 km and one fixed 150 km ring about the
+#: path along 15N, over a 300 km background (about 11,000 cells); members at 0, 5, 10 and 15 degrees east are
+#: stitched by the production path (:func:`woof.hex.moving_members.build_stitched_mesh`).
+CORRIDOR_CASE = {
+    "hours": 24.0,
+    "storm": {"initial_center_deg": [15.0, 0.0], "initial_motion": {"heading_deg": 90.0, "speed_kmh": 70.0}},
+    "mesh": {"background_km": 300.0, "fine_km": 75.0, "fine_radius_km": 900.0, "fine_transition_km": 1350.0,
+             "rings": [{"spacing_km": 150.0, "extra_radius_km": 3000.0, "transition_km": 2700.0, "fixed": True}],
+             "corridor": {"cross_track_km": 4000.0, "step_km": 300.0, "seam_rows": 6}}}
+FAMILIES = ("contracted", "corridor")
+
+
+def build_corridor_family(folder: Path, *, seam_finish: str | None = None, members: int = 4,
+                          log=print) -> dict[str, Any]:
+    """The reduced corridor's frame, template and ``members`` stitched members, with each move's overlap."""
+
+    import copy
+
+    from . import moving_members
+    from .moving_case import frame_spec
+    from .moving_remap import ConservativeMap, SphericalCells
+
+    case = copy.deepcopy(CORRIDOR_CASE)
+    if seam_finish:
+        case["mesh"]["corridor"]["seam_finish"] = seam_finish
+    folder.mkdir(parents=True, exist_ok=True)
+    words = moving_members.mesh_words(case)
+    lat, lon = case["storm"]["initial_center_deg"]
+    env = moving_members._tool_env(None, None)
+    for name, body in (("frame", frame_spec(case)), ("template", moving_members.member_spec(case, "template", lat, lon))):
+        spec_path = folder / f"{name}.spec.json"
+        spec_path.write_text(json.dumps(body, indent=2) + "\n")
+        (folder / f"{name}.grid.nc").unlink(missing_ok=True)
+        moving_members.generate_mesh(spec_path, folder / f"{name}.grid.nc", folder / f"{name}-mesh.json",
+                                     folder / "logs" / f"{name}-mesh.log", env, words)
+    meshes, overlaps, receipts = [], [], []
+    for i in range(members):
+        name = f"corridor-{i}"
+        built = moving_members.build_stitched_mesh(case, name, lat, lon + 5.0 * i, folder)
+        out = folder / f"{name}.grid.nc"
+        meshes.append(out)
+        receipts.append(dict(mesh=out.name, sha256=built["emitted"]["sha256"],
+                             seam_finish=built["moving_zone"].get("seam_finish")))
+        if i:
+            overlaps.append(ConservativeMap.build(SphericalCells.read(meshes[i - 1]), SphericalCells.read(out)))
+        log(f"check: corridor member {i} built ({out.name})")
+    return dict(tool=str(moving_members._tool("MESH")), meshes=meshes, overlaps=overlaps, receipts=receipts,
+                words=words)
+
+
 def _sha256(path: Path) -> str:
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -706,7 +756,8 @@ def _cpu_workers(arms):
 
 def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: float = 0.25,
               arms=ARMS, limit: float = 1.5, budget: float = 1e-9, keep_meshes: bool = False,
-              cards: int = 1, cases=None, log=print) -> dict[str, Any]:
+              cards: int = 1, cases=None, family: str = "contracted", seam_finish: str | None = None,
+              log=print) -> dict[str, Any]:
     # Keep the public fixture selection stable; --cases selects either or both
     # on either device. CPU arms execute concurrently, with vectorized operators.
     cases = tuple(CASES if device == "gpu" else ("gentle",)) if cases is None else tuple(cases)
@@ -720,6 +771,10 @@ def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: 
         raise ValueError("--cards splits the production LTS executor's classes across cards; add --lts")
     if "fixed" not in arms:
         raise ValueError("the fixed arm is the reference every ratio is taken against")
+    if family not in FAMILIES:
+        raise ValueError(f"unknown jolt check family {family!r}; the families are {', '.join(FAMILIES)}")
+    if seam_finish and family != "corridor":
+        raise ValueError("--seam-finish is the corridor's stitch: add --family corridor")
     out = Path(out).expanduser().absolute()
     out.mkdir(parents=True, exist_ok=True)
     # The fixture's host preparation is small and owned by this run: no shared caches.
@@ -729,7 +784,8 @@ def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: 
     began = time.monotonic()
     stages = []
     with stage(stages, "mesh-family", parallelism={"device": "CPU", "threads": int(os.environ.get("RAYON_NUM_THREADS", "1"))}):
-        family = build_family(out / "meshes", log=log)
+        family = (build_family(out / "meshes", log=log) if family == "contracted" else
+                  dict(build_corridor_family(out / "meshes", seam_finish=seam_finish, log=log), name="corridor"))
     graded = {}
     for case in cases:
         if device == "cpu":
@@ -766,7 +822,8 @@ def run_check(out: Path, *, device: str = "gpu", lts: bool = False, rate_shift: 
     receipt = dict(schema=SCHEMA, created_utc=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                    device=device, lts=lts, cards=int(cards), rate_shift=rate_shift if lts else 0.0, steps=STEPS, dt_seconds=30.0,
                    move_seconds=[s * 30.0 for s in MOVE_STEPS], window_seconds=WINDOW_STEPS * 30.0,
-                   meshes=dict(generator=family["tool"], members=family["receipts"]),
+                   meshes=dict(generator=family["tool"], members=family["receipts"],
+                               **({"family": "corridor", "words": family["words"]} if "name" in family else {})),
                    **top, cases={c: dict(graded[c], levels=levels_for(c)) for c in others},
                    seconds=round(time.monotonic() - began, 1), stages=stages)
     if device == "gpu":

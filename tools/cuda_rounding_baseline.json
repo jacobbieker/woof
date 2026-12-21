@@ -4492,6 +4492,10 @@
     "sha256": "7564e059e3e99be94134b97c625d85a9a74fdee872bba193197ade7196d9fd72"
    },
    {
+    "file": "woof/core/kernels/radtran_disort.cu",
+    "sha256": "993ccc8c3f017f91a1e310d1e1ea900ee1c9e333d4f6293985e77b086de57bd2"
+   },
+   {
     "file": "woof/core/kernels/rcon.cu",
     "sha256": "3d4d3e1b6584c7ea558a75adac9ddf0839d3b6058027b6dae9a9b9d5d0a60e5b"
    },
@@ -6859,7 +6863,7 @@
    },
    {
     "file": "woof/backend/facade/__init__.py",
-    "sha256": "7cfb42a2e2d8cfd950cf7bc88beaa23ba2f0bf4829b32aaf5eee83e6b290ba01"
+    "sha256": "76cfa038e4add87ab8a7c551a398336c328da161f3386c14197651b0cec36508"
    },
    {
     "file": "woof/backend/facade/_elementwise.py",
@@ -7171,7 +7175,7 @@
    },
    {
     "file": "woof/doctor.py",
-    "sha256": "d263a6142f4ce262b2af8d82683b0e97966672cff3b6eab8ceb900203ec131f8"
+    "sha256": "57f5386f35785044ca834600685b50b67e416a73b84c8f9320d0b1a486e4603f"
    },
    {
     "file": "woof/ensemble/batch_acoustic_fusion.py",
@@ -20863,6 +20867,55 @@
     ]
    },
    "source_sha256": "15d6ee7335378faa295af51207a902944c0f61c2fe0a84fd8f5f5b75e572fdbc"
+  },
+  "kernels:radtran_disort": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "08e68179dfc669901e24748e0e70f7f6a9b68f04ee309900016b334841608962",
+    "sites": {
+     "100": 2
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "a152f90cce1a91aa1f24393dda60db1d14b6c15ca7131ec1a31133ef28754380",
+    "sites": {
+     "100": 276
+    }
+   },
+   "native_differences": {
+    "sha256": "f6d60a7867505e806aabf1fd7209e513706e40cdeb553c005c25d5a21ca44e71",
+    "sites": {
+     "100": 328
+    }
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "--fmad=false",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "--fmad=false",
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "e4c45732de47e2add1123e3cd678fe25262e7a1c21e04ae58b69fa27e256993a"
   },
   "kernels:rcon": {
    "assessment": "static_diagnostic_only",
