@@ -439,7 +439,9 @@ def wrf_times(path) -> list:
     """A WRF file's ``Times`` records as strings (its ``START_DATE`` if it has none)."""
     import netCDF4
 
-    with netCDF4.Dataset(Path(path)) as nc:
+    from woof.io.netcdf_serialization import netcdf4_session
+
+    with netcdf4_session(), netCDF4.Dataset(Path(path)) as nc:
         nc.set_auto_mask(False)
         if "Times" in nc.variables:
             v = nc.variables["Times"]

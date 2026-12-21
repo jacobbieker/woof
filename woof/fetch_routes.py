@@ -40,6 +40,7 @@ as printed.
 from __future__ import annotations
 
 import contextlib
+import contextvars
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
@@ -55,7 +56,7 @@ from time import perf_counter
 from types import MappingProxyType
 from typing import Mapping, Sequence
 
-from woof import fetch_endpoints, fetch_pool, source_adapters
+from woof import fetch_endpoints, fetch_pool, fetch_store, source_adapters
 from woof.fetch_endpoints import Endpoint
 from woof.filesystem_paths import io_path as _io_path
 from woof.filesystem_paths import replace_file_with_retry
@@ -164,8 +165,25 @@ ROUTE_TABLE_SHA256 = (
     # file-name change), the later one refused by name.
     # Moved by refs/engine-refs-domains: the rrfs-ens-ak, -hi and -pr member
     # routes (Alaska polar-stereographic, Hawaii and Puerto Rico Mercator).
-    # Re-pinned at the fork's upstream 1.2.4 sync (upstream's v1 ICON rows and the fork's rows merged).
-    "c9c357fb261d07a601616d25d889526d342c5d3dc17bd9ba0ea518bc5e3098ff"
+    # Moved by default-start/arwen: gfs-pressure takes only the records its
+    # mapping binds (record_index) and its ladder is GFS 0.25's own (hourly
+    # to f120, 3-hourly to f384), for an HRRR start under GFS edges.
+    # Moved by 3.0.15: the rows' "why" texts name no recorded run (the routes are unchanged).
+    # Moved by 3.0.16: the rap13 and rap-native-na routes (RAP's wrfprs and
+    # wrfnat on its own rotated grid); nam218's later era is read (its
+    # refusal is gone, its last run is dated, and a window may not cross a
+    # change of the model's terrain) and its NCEI door is two dated doors at
+    # NCEI's present address.
+    # Moved by feat/wn2-arwen: every ecmwf-open-data oper-fc row and the
+    # ecmwf-ens member row also take sd, the snow water equivalent the Earth-2
+    # IFS donor binds.
+    # Moved by fix/ifs-snow: the ECMWF open-data rows take the files' snow
+    # water and snow density, and the GFS f000 that lends sea ice lends snow
+    # water too, to AIFS single and to IFS cycles before 2025-11-20 12Z.
+    # The GEFS halves take the snow water and depth that GEFS publishes.
+    # Re-pinned at the 1.2.10 sync to the merged table (upstream's rap13/rap-native-na and snow routes beside the fork's
+    # ICON, UKV and run-listing rows).
+    "24b03bf268fcc735e2a17c2c4e73bd6dfead9af18da84f0939c48385972c28a6"
 )
 
 #: Sources whose acquisition predates the route table and keeps its own
@@ -195,6 +213,10 @@ PATH_TOKENS = frozenset({
     # START with the valid time, so a lead's key needs both instants.
     "RUN_MO", "VALID_MO", "STEP_MO",
 })
+
+#: The tokens that name an object by its valid time.
+VALID_TIME_TOKENS = frozenset(token for token in PATH_TOKENS
+                              if token.startswith("V"))
 
 _TOKEN_RE = re.compile(r"\{([A-Za-z_]+)\}")
 
@@ -384,6 +406,9 @@ class Route:
     prep: Mapping[str, object]
     first_lead: int = 0
     publication_eras: tuple[PublicationEra, ...] = ()
+    #: Times a window may not cross, each with its reason: an analysis
+    #: series whose model terrain changed on the way.
+    window_breaks: tuple[tuple[datetime, str], ...] = ()
     #: How a cycle posts and how long a run waits for a lead
     #: (:class:`PostingRow`).  Every loaded route has one: the loader
     #: refuses a row without it.
@@ -965,6 +990,9 @@ def _build_routes() -> Mapping[str, Route]:
             window_limit=(MappingProxyType(dict(raw["window_limit"]))
                           if raw.get("window_limit") else None),
             attribution=str(raw.get("attribution", "")),
+            window_breaks=tuple(
+                (datetime.fromisoformat(row["at"]), str(row["why"]))
+                for row in raw.get("window_breaks", [])),
         )
     for route in routes.values():
         limit = route.window_limit
@@ -1479,11 +1507,55 @@ def publication_era(route: Route, cycle: datetime) -> PublicationEra | None:
         if cycle < first:
             raise ValueError(
                 f"{route.label} begins {first:%Y-%m-%dT%H} UTC; this cycle predates it")
+        closed = record_closed_at(route)
+        if closed is not None and cycle >= closed:
+            raise ValueError(
+                f"{route.label} ended before {closed:%Y-%m-%dT%H} UTC; "
+                "no publication era holds this cycle")
         reason = "no publication era" if not matches else "overlapping publication eras"
         raise ValueError(
             f"--source {route.source_id} --cycle {cycle:%Y-%m-%dT%H}: {reason}; "
             "the route table cannot select a file layout for this cycle")
     return matches[0]
+
+
+def _named_by_valid_time(row: FileRow) -> bool:
+    """Whether a file row's object is named by its VALID time, not its cycle."""
+
+    return any("{" + token + "}" in row.path for token in VALID_TIME_TOKENS)
+
+
+def _row_at_valid_time(route: Route, row: FileRow, valid: datetime) -> FileRow:
+    """``row`` as the archive names it at ``valid``.
+
+    An analysis series (NAM 218) names each file by its valid time, so the
+    layout of a file is the era open at THAT time.  Breakage it prevents: a
+    window that runs past the series' last analysis asked for files that were
+    never made, and ended on a 404.
+    """
+
+    if not route.publication_eras or not _named_by_valid_time(row):
+        return row
+    era = publication_era(route, valid)
+    return next((other for other in era.files if other.role == row.role), row)
+
+
+def _refuse_a_broken_window(route: Route, cycle: datetime, leads) -> None:
+    """Refuse a window across a time the route's row says it may not cross.
+
+    Breakage it prevents: a preparation holds one model terrain for the whole
+    window, so a NAM 218 window from 2017-03-21 06Z to 12Z was downloaded and
+    then stopped on "terrain supplement changes across supplied valid times".
+    """
+
+    first, last = (cycle + timedelta(hours=lead) for lead in (min(leads), max(leads)))
+    for at, why in route.window_breaks:
+        if first < at <= last:
+            raise ValueError(
+                f"--source {route.source_id} --cycle {cycle:%Y-%m-%dT%H}: the window "
+                f"{first:%Y-%m-%dT%H} to {last:%Y-%m-%dT%H} UTC crosses {at:%Y-%m-%dT%H}, and "
+                f"{why}; a preparation holds one model terrain. Start at {at:%Y-%m-%dT%H} or "
+                "later, or end before it.")
 
 
 def _era_cycles(era: PublicationEra) -> tuple[datetime, ...]:
@@ -1502,6 +1574,13 @@ def first_preparable_cycle(route: Route) -> datetime | None:
     """One authority for the calendar's bound and the fetch's remedy."""
     return min((cycle for era in route.publication_eras if not era.prep_refusal
                 for cycle in _era_cycles(era)), default=None)
+
+
+def record_closed_at(route: Route) -> datetime | None:
+    """When the last era of a closed archive ends; None while one is open."""
+
+    ends = [era.valid_until for era in route.publication_eras]
+    return max(ends) if ends and None not in ends else None
 
 
 def planning_cycles(route: Route) -> tuple[datetime, ...]:
@@ -2364,6 +2443,7 @@ def resolve_request(source: str, *, cycle: datetime, hours: int,
     files = era.files if era is not None else route.files
     leads = resolve_leads(route, cycle, hours, cadence=cadence,
                           start_hour=start_hour)
+    _refuse_a_broken_window(route, cycle, leads)
     if host is not None:
         route.host(host)          # refuses in the route's own words
     ladder = endpoint_ladder(route, cycle, host=host, now=now)
@@ -2372,7 +2452,9 @@ def resolve_request(source: str, *, cycle: datetime, hours: int,
         # RRFS retrospectives' three seasons): a cycle outside every window
         # is held by no host.  It used to stop on an IndexError here.
         held = "; ".join(
-            f"{rung.name} {rung.cycle_window[0]}Z to {rung.cycle_window[1]}Z"
+            f"{rung.name} {rung.cycle_window[0]}Z "
+            + ("on" if rung.cycle_window[1] is None
+               else f"to {rung.cycle_window[1]}Z")
             for rung in fetch_endpoints.ladder(route.source_id)
             if rung.cycle_window is not None)
         raise ValueError(
@@ -2420,6 +2502,7 @@ def resolve_request(source: str, *, cycle: datetime, hours: int,
         lead_context = dict(context)
         if lead is not None:
             lead_context.update(_lead_context(cycle, lead))
+            row = _row_at_valid_time(route, row, cycle + timedelta(hours=lead))
         for entry in (_axis_entries(route, row.axis) if row.axis else ({},)):
             key = _render(row.path, {**lead_context, **entry})
             identity = (key, lead) if row.member_index and row.member_index.get("format") == "wgrib2" else key
@@ -3196,7 +3279,7 @@ def _recovery_path(out: Path, obj: PlannedObject) -> Path:
 #: as RRFS v1's), so it is read with ``.get``: absent on both sides is a
 #: match.  Indexing it raised KeyError on every profile-less request that met
 #: a receipt -- an ensemble member reusing another member's download
-#: (WOOF 2026-11-01 run_f6d6c7bb888f5f85, "member 5's preparation failed:
+#: (a run on 2026-11-01, "member 5's preparation failed:
 #: KeyError: 'record_profile'") and every managed retry.
 _RECOVERY_IDENTITY_KEYS = ("source", "cycle", "host", "member", "record_profile")
 
@@ -3295,6 +3378,15 @@ def _verified_reuse(dest: Path, entry: dict | None, *, magic: str,
     if tally is not None:
         tally.add(verify_stamps.HASHED, identity.size)
     return verify_stamps.HASHED if digest == entry.get("sha256") else None
+
+
+def _reusable_entry(out: Path, plan: FetchPlan, obj: PlannedObject,
+                    prior: Mapping[str, dict]) -> dict | None:
+    """The receipt entry OBJ is reused from, or None when it must move (one object; woof.fetch_examine)."""
+    known = _recovery_entry(out, plan, obj) or prior.get(obj.relpath)
+    if _verified_reuse(out / obj.relpath, known, magic=_magic_for(plan, obj.role)):
+        return known
+    return None
 
 
 def _reusable_entries(out: Path, plan: FetchPlan, prior: Mapping[str, dict],
@@ -3449,7 +3541,8 @@ def _request_identity(plan: FetchPlan) -> dict:
 def check_prior_request(out: Path, plan: FetchPlan | None = None, *,
                         source: str | None = None, cycle: datetime | None = None,
                         host: str | None = None, member: str | None = None,
-                        source_parameters: str | None = None) -> None:
+                        source_parameters: str | None = None,
+                        record_profile: str | None = None) -> None:
     """Refuse two requests in one directory, also during managed cache selection.
 
     The explicit identity form checks the same source/cycle/host/member
@@ -3457,7 +3550,8 @@ def check_prior_request(out: Path, plan: FetchPlan | None = None, *,
     """
     out = _io_path(out)
     if plan is not None:
-        if any(value is not None for value in (source, cycle, host, member, source_parameters)):
+        if any(value is not None for value in (source, cycle, host, member, source_parameters,
+                                                record_profile)):
             raise ValueError("Supply a fetch plan or request identity, not both")
         wanted = _request_identity(plan)
         route = plan.route
@@ -3473,6 +3567,8 @@ def check_prior_request(out: Path, plan: FetchPlan | None = None, *,
         parameters = resolve_parameters(route, source_parameters)
         if parameters:
             wanted["source_parameters"] = parameters
+        if record_profile:
+            wanted["record_profile"] = record_profile
 
     def differs(recorded: dict, key: str) -> bool:
         if key == "source_parameters":
@@ -3517,6 +3613,9 @@ def _quarantine(out: Path, progress) -> Path | None:
                if not entry.name.startswith("quarantine-")]
     if not entries:
         return None
+    from woof.fetch_folder import refuse_move
+
+    refuse_move(entries[0])
     stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
     aside = out / f"quarantine-{stamp}"
     generation = 0
@@ -3543,7 +3642,7 @@ def _quarantine(out: Path, progress) -> Path | None:
 def run_plan(plan: FetchPlan, *, out: Path, force: bool = False,
              file_workers: int | None = None, progress=print,
              opener=None, downloader=None, probe=None,
-             lead_gate=None, on_lead=None, lister=None) -> dict:
+             lead_gate=None, on_lead=None, lister=None, settled=None) -> dict:
     """Move the planned objects, compose the primaries, write the receipts.
 
     Every file rides :mod:`woof.fetch_pool`, so a table route is
@@ -3575,6 +3674,8 @@ def run_plan(plan: FetchPlan, *, out: Path, force: bool = False,
     keys``, defaulting to :func:`list_run_directory`), asked only when
     the rung heading the ladder declares a ``run_listing``: such a run
     is checked whole before anything moves (:func:`_check_listed_run`).
+    ``settled`` is a run's :class:`woof.fetch_folder.Settled`: the objects it
+    found to match this plan, in this folder or beside it, are used as they are.
     """
 
     from woof import verify_stamps
@@ -3625,6 +3726,20 @@ def run_plan(plan: FetchPlan, *, out: Path, force: bool = False,
     # substitutes its own transport (an offline replay, a standby store)
     # keeps moving whole objects, as it always has.
     records = downloader is None or bool(getattr(downloader, "route_transport", False))
+    # ONE COPY PER BOX (woof.fetch_store): an object another fetch on this
+    # box already moved is linked from the store, and one it is moving now
+    # is waited for, not downloaded a second time.  The route's own
+    # transports only: a substituted transport or opener (an offline
+    # replay, a standby store) is not the published object.
+    store = (fetch_store.store_root(out) if records and opener is None else None)
+    if store is not None:
+        try:
+            store.mkdir(parents=True, exist_ok=True)
+            fetch_store.prune(store)
+        except OSError as error:
+            progress(f"fetch {plan.source_id}: the box store {store} is not usable ({error}); "
+                     "fetching into this folder alone")
+            store = None
 
     # Which objects this run still has to move -- the only ones worth
     # asking a host about.
@@ -3643,6 +3758,14 @@ def run_plan(plan: FetchPlan, *, out: Path, force: bool = False,
                                 workers=verification_workers)
 
     def local_entry(obj):
+        beside = None if settled is None else settled.place(obj.relpath)
+        if beside is not None and (out / obj.relpath).is_file():
+            by_hand = bool(beside.get("adoption"))
+            entry = {**beside, "relpath": obj.relpath, "role": obj.role, "lead": obj.lead,
+                     "adopted": by_hand, "reused": not by_hand, "downloaded": False}
+            _write_json(_recovery_path(out, obj), {
+                "request": _request_identity(plan), "key": obj.key, "file": entry})
+            return entry, verify_stamps.HASHED
         known = answers.get(obj.relpath)
         if known is not None:
             entry, how = known
@@ -3673,6 +3796,10 @@ def run_plan(plan: FetchPlan, *, out: Path, force: bool = False,
             reuse[obj.relpath] = known
         else:
             pending.append(obj)
+    slots = {obj.relpath: _box_store_slot(store, plan, obj) for obj in pending}
+    # Objects the box store already holds ask no host anything.
+    asking = [obj for obj in pending
+              if slots[obj.relpath] is None or fetch_store.stored_entry(slots[obj.relpath]) is None]
 
     # A mirror whose runs can be incomplete is listed before anything is
     # fetched from it, and a part-run is refused naming what is missing.
@@ -3688,7 +3815,7 @@ def run_plan(plan: FetchPlan, *, out: Path, force: bool = False,
     # that it does takes it.  See _probe_transfer_ladders.
     if lead_gate is None:
         promoted, probe_receipt = _probe_transfer_ladders(
-            plan, pending, workers=workers, progress=progress,
+            plan, asking, workers=workers, progress=progress,
             probe=(fetch_endpoints.object_available if probe is None
                    else probe))
     else:
@@ -3751,32 +3878,39 @@ def run_plan(plan: FetchPlan, *, out: Path, force: bool = False,
 
         def _get(obj=obj, dest=dest, magic=magic, relpath=obj.relpath,
                  role=obj.role, lead=obj.lead, rungs=rungs,
-                 group=groups[len(jobs)]) -> dict:
+                 group=groups[len(jobs)], slot=slots.get(obj.relpath)) -> dict:
             if lead_gate is not None:
                 rungs = _headed(rungs, lead_gate(group))
             if dest.exists():
                 from woof.fetch_guard import quarantine
                 aside = quarantine(dest)
                 progress(f"fetch {plan.source_id}: moved rejected file aside to {aside.name}")
-            while True:
-                try:
-                    entry = _download_along_ladder(
-                        plan, obj, dest, magic=magic, fetch=fetch,
-                        opener=opener, progress=progress, ladder=rungs,
-                        records=records)
-                except ValueError as error:
-                    # A payload that did not verify, or every rung
-                    # refusing it once its own retries are spent.  A
-                    # HEAD can answer before the server has finished
-                    # writing, so under the gate it is asked again next
-                    # round until the lead's late time.
-                    if lead_gate is None:
-                        raise
-                    rungs = _headed(rungs, lead_gate.refetch(group, error))
-                    continue
-                break
-            entry = {**entry, "relpath": relpath, "role": role, "lead": lead,
-                     "reused": False, "adopted": False, "downloaded": True}
+
+            def download(rungs=rungs) -> dict:
+                while True:
+                    try:
+                        return _download_along_ladder(
+                            plan, obj, dest, magic=magic, fetch=fetch,
+                            opener=opener, progress=progress, ladder=rungs,
+                            records=records)
+                    except ValueError as error:
+                        # A payload that did not verify, or every rung
+                        # refusing it once its own retries are spent.  A
+                        # HEAD can answer before the server has finished
+                        # writing, so under the gate it is asked again next
+                        # round until the lead's late time.
+                        if lead_gate is None:
+                            raise
+                        rungs = _headed(rungs, lead_gate.refetch(group, error))
+
+            if slot is None:
+                entry = {**download(), "reused": False, "adopted": False, "downloaded": True}
+            else:
+                entry = fetch_store.through(
+                    slot, dest, download, name=f"fetch {plan.source_id}: {obj.relpath}",
+                    publish=lambda landed, obj=obj: _store_keyed(obj, landed),
+                    stopped=fetch_pool.raise_if_stopped, progress=progress)
+            entry = {**entry, "relpath": relpath, "role": role, "lead": lead}
             _write_json(_recovery_path(out, obj), {
                 "request": _request_identity(plan), "key": obj.key, "file": entry})
             return entry
@@ -3815,7 +3949,9 @@ def run_plan(plan: FetchPlan, *, out: Path, force: bool = False,
         + (f", member {plan.member}" if plan.member else "")
         + (f"; {behind} behind it" if behind else "")
         + (f"; {adopted} adopted" if adopted else "")
-        + (f"; {reused} already present" if reused else ""))
+        + (f"; {reused} already present" if reused else "")
+        + (f"; {len(pending) - len(asking)} in the box store"
+           if len(pending) > len(asking) else ""))
 
     # WHAT IT IS DOING, per object, as the verified prefix grows.  The
     # measured shape of this finding: a 792 MB hrrr-prs request printed
@@ -3875,12 +4011,33 @@ def run_plan(plan: FetchPlan, *, out: Path, force: bool = False,
             _write_sha256sums(out, admitted, composed_so_far)
             on_lead(lead, [], composed_lead)
 
+    # START NEEDS FIRST, as posted: the preparation beside this fetch starts
+    # on its start time and first edge (the first two leads), so those move
+    # first, on the whole socket budget, and the rest of the window after.
+    # The breakage it prevents (a storm-scale ensemble's centre member at
+    # 518 x 380 x 49, 11 Dec 2026, a 16 GB card): with 17 GFS leads moving ten at a time,
+    # f006 landed at 123.8 s with the rest of the first ten, and the
+    # preparation could not start before it.
+    head = _start_need_prefix(groups, plan.leads) if on_lead is not None else 0
     try:
-        entries, receipt = fetch_pool.run_transfers(
-            jobs, workers=workers, on_admitted=_admitted, monitor=monitor,
-            # A host's table row may widen a default pool while it serves
-            # slowly; an asked-for --fetch-workers is kept exactly.
-            widen=file_workers is None)
+        monitor.begin(files=[(job.name, job.expected_bytes) for job in jobs])
+        phases = ((0, jobs[:head]), (head, jobs[head:])) if 0 < head < len(jobs) else ((0, jobs),)
+        parts = []
+        for offset, part in phases:
+            if offset:
+                wait = LATER_LEADS_AFTER.get()
+                if wait is not None:
+                    wait()
+            parts.append(fetch_pool.run_transfers(
+                part, workers=workers, monitor=monitor,
+                on_admitted=(lambda index, entry, offset=offset: _admitted(index + offset, entry)),
+                # A host's table row may widen a default pool while it serves
+                # slowly; an asked-for --fetch-workers is kept exactly.
+                widen=file_workers is None))
+        entries = [entry for part_entries, _ in parts for entry in part_entries]
+        receipt = _joined_pool_receipts([part_receipt for _, part_receipt in parts])
+        if len(parts) > 1:
+            receipt["start_needs_first"] = {"files": head, "wall_seconds": parts[0][1]["wall_seconds"]}
     finally:
         monitor.close()
         counter.close()
@@ -3927,6 +4084,86 @@ def _companion_cache_slot(plan: FetchPlan, obj) -> Path | None:
     return Path(plan.companion_cache, *folder.parts, f"sel-{selection}", remote.name)
 
 
+#: A callable the as-posted fetch waits on between its start needs and the
+#: rest of its window: another start need moving beside it (the staged
+#: chain's separate start analysis, ``runplan._InitialFetch.wait``).  The
+#: breakage it prevents (518 x 380 x 49 at 3 km, 11 Dec 2026): with GFS's later leads
+#: sharing the link, the HRRR analysis landed at about 85 s although GFS's
+#: start leads were down at 26.8 s, and the preparation waits for both.
+LATER_LEADS_AFTER: contextvars.ContextVar = contextvars.ContextVar(
+    "gpuwm_fetch_later_leads_after", default=None)
+
+
+def _start_need_prefix(groups: Sequence[int], leads: Sequence[int]) -> int:
+    """How many leading jobs belong to the window's first two leads (start and first edge), or 0.
+
+    0 when the window has two leads or fewer, or when those jobs are not a
+    prefix of the plan's order (the admitted prefix is kept in plan order).
+    """
+
+    if len(leads) <= 2:
+        return 0
+    needs = set(leads[:2])
+    head = 0
+    while head < len(groups) and groups[head] in needs:
+        head += 1
+    return head if all(group not in needs for group in groups[head:]) else 0
+
+
+def _joined_pool_receipts(receipts: Sequence[dict]) -> dict:
+    """One pool receipt for transfers run in phases (sums, merged maps, the slowest width)."""
+
+    if len(receipts) == 1:
+        return receipts[0]
+    joined = dict(receipts[-1])
+    for key in ("files", "bytes", "wall_seconds", "modeled_serial_seconds"):
+        joined[key] = sum(receipt.get(key) or 0 for receipt in receipts)
+    for key in ("streams_used", "connection_slots_per_file", "host_caps", "host_widened"):
+        merged = {}
+        for receipt in receipts:
+            merged.update(receipt.get(key) or {})
+        if merged or key in joined:
+            joined[key] = merged
+    joined["workers_effective"] = max(receipt.get("workers_effective") or 0 for receipt in receipts)
+    joined["wall_seconds"] = round(joined["wall_seconds"], 6)
+    joined["modeled_serial_seconds"] = round(joined["modeled_serial_seconds"], 6)
+    joined["effective_speedup"] = (round(joined["modeled_serial_seconds"] / joined["wall_seconds"], 2)
+                                   if joined["wall_seconds"] > 0 else None)
+    return joined
+
+
+def _box_store_slot(store: Path | None, plan: FetchPlan, obj) -> Path | None:
+    """Where ``obj`` lives in the box store (:mod:`woof.fetch_store`), or None.
+
+    Keyed by the source, the object's host-independent key and every part of
+    the selection that decides its bytes (the record declaration, an archive
+    member, its ordinal and its lead: one GEFS reforecast object holds every
+    lead, and a key without it gave each lead the first one's records).  A further supplement that rides an explicit
+    ``--companion-cache`` keeps that cache.
+    """
+
+    if store is None or _companion_cache_slot(plan, obj) is not None:
+        return None
+    return fetch_store.object_slot(
+        store, source=plan.source_id, key=str(obj.key or obj.url),
+        selection={"records": obj.record_index, "member_index": obj.member_index,
+                   "member_ordinal": obj.member_ordinal, "index_key": obj.index_key,
+                   **({"lead": obj.lead} if obj.member_index is not None else {})})
+
+
+def _store_keyed(obj, entry: Mapping[str, object]) -> bool:
+    """Is ``entry`` the object as the store keys it?
+
+    A record selection the endpoint could not serve as records (a paced host,
+    a missing index) moved the whole object instead; those bytes are not the
+    selection's, so they stay in this folder alone.
+    """
+
+    if obj.record_index is not None and obj.member_index is None:
+        return "selected_records" in entry
+    return True
+
+
 @contextlib.contextmanager
 def _exclusive(path: Path):
     """An exclusive advisory lock on ``path`` held for the block (fcntl, or msvcrt on Windows)."""
@@ -3970,7 +4207,9 @@ def _through_companion_cache(slot: Path, dest: Path, download, *, progress, sour
     receipt = slot.with_name(slot.name + ".entry.json")
     with _exclusive(slot.with_name(slot.name + ".lock")):
         if dest.exists():
-            dest.unlink()
+            from woof.fetch_guard import quarantine
+            aside = quarantine(dest)
+            progress(f"fetch {source}: moved rejected file aside to {aside.name}")
         dest.parent.mkdir(parents=True, exist_ok=True)
         if slot.is_file() and receipt.is_file():
             entry = json.loads(receipt.read_text(encoding="utf-8"))

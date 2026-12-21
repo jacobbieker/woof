@@ -4872,7 +4872,29 @@ _MVD_INDEX = "((int)(tc_mul(mvd_c[0+tc_sub(k,(kts))*(1)],1.e6f)))"
 #: mpas_atmphys_driver_microphysics.F:614-617 divides the dry rho_p by (1+qv) a second time.  OB1:
 #: module_mp_thompson.F:1994, 2183 read t_Efrw/t_Efsw(idx, int(mvd_c*1e6)) with no upper clamp, past the 100-wide
 #: table once mvd_c >= 101 um; correct mode clamps the index at the table edge as idx is clamped.
+# Credit exactly the cloud flux used by the bottom tendency. Cloud fallout
+# takes one full dt. Only lane zero books the bottom-face flux in warp mode.
+# Apply these after phase splitting so native source checks still cover the loop.
+def _cloud_arguments(count):
+    # CLOUDNCV accumulates all microphysics substeps without changing rain,
+    # the snow ratio, land forcing, or any prognostic field.
+    return (("struct ThompsonColumn {", "struct ThompsonColumn { float* cloudncv;", 1),
+            ("int nz,int columns,float dt,int has_reqc",
+             "float* settled,int nz,int columns,float dt,int has_reqc", count),
+            ("m.nt_c=ntc[col];", "m.cloudncv=settled+col;m.nt_c=ntc[col];", count))
+
+
+_CLOUD_WARP = _cloud_arguments(10) + (
+    ("int ksed1,float dt,float qmin) {", "int ksed1,float dt,float qmin,float* cloudncv) {", 1),
+    ("ksed1[4],dt,r1);", "ksed1[4],dt,r1,cloudncv);", 1),
+    ("qcten[j]=tc_add(qcten[j],tc_mul(tc_mul((tc_sub(uc,sc[i]))",
+     "if(j==0) *cloudncv=tc_add(*cloudncv,tc_mul(sc[i],dt));\n            "
+     "qcten[j]=tc_add(qcten[j],tc_mul(tc_mul((tc_sub(uc,sc[i]))", 1),
+)
 CORRECT_MODE_SOURCE = {
+    "WB1": _cloud_arguments(1) + (("// MPAS module_mp_thompson.F:3456",
+             "if(ksed1[4]>=kts) *cloudncv=tc_add(*cloudncv,tc_mul(sed_c[0],dt));\n"
+             "// MPAS module_mp_thompson.F:3456", 1),),
     "WB3": (('float rho_a=tc_div(rho[idx],(tc_add(1.0f,qv[idx])));', 'float rho_a=rho[idx];', 1),),
     "OB1": tuple((f'{head}{table}[0+tc_sub(idx,(1))*(1)+tc_sub({_MVD_INDEX},(1))*tc_mul(1,((100)-(1)+1))];',
                   f'{head}{table}[0+tc_sub(idx,(1))*(1)+tc_sub(tc_min(100,{_MVD_INDEX}),(1))*tc_mul(1,((100)-(1)+1))];', 1)
@@ -5293,9 +5315,12 @@ def cuda_source(*, device_math_source: str, max_levels: int = MAX_LEVELS, correc
             text = split_source(text, _body_end)
             text = _compact_workspace_source(text)
     from .driver_v842 import correct_source
+    rules = CORRECT_MODE_SOURCE
+    if workspace and mode == "fast":
+        rules = {**rules, "WB1": _CLOUD_WARP}
     if "OB1" not in corrections:
         text = OOB_EFR_DECLARATION + correct_source(text, {"OB1": OOB_EFR_GUARD}, ("OB1",), "thompson_v842 guard")
-    return correct_source(text, CORRECT_MODE_SOURCE, corrections, "thompson_v842") if corrections else text
+    return correct_source(text, rules, corrections, "thompson_v842")
 
 
 def workspace_layout():
@@ -5410,7 +5435,8 @@ def launch_driver(fields: Mapping, surface: Mapping, tables: Mapping, *, dt: flo
         array=fields[name]
         if array.shape != shape or array.dtype != cp.float32 or not array.flags.c_contiguous or array.device.id != device:
             raise ValueError(f"{name} must be contiguous float32 on the tile device with shape {shape}")
-    for name in SURFACE_ARGUMENTS:
+    surface_names = SURFACE_ARGUMENTS + (("cloudncv",) if "WB1" in corrections else ())
+    for name in surface_names:
         array=surface[name]
         if array.shape != (columns,) or array.dtype != cp.float32 or not array.flags.c_contiguous or array.device.id != device:
             raise ValueError(f"{name} must be contiguous float32 with one entry per column on the tile device")
@@ -5424,7 +5450,7 @@ def launch_driver(fields: Mapping, surface: Mapping, tables: Mapping, *, dt: flo
     workspace=workspace_enabled()
     corrections=tuple(corrections)
     module=_module(device,device_math_source,nz,corrections,workspace)
-    args=tuple(fields[n] for n in FIELD_ARGUMENTS)+tuple(surface[n] for n in SURFACE_ARGUMENTS)
+    args=tuple(fields[n] for n in FIELD_ARGUMENTS)+tuple(surface[n] for n in surface_names)
     args+=(np.int32(nz),np.int32(columns),np.float32(dt),np.int32(has_reqc),np.int32(has_reqi),np.int32(has_reqs))
     args+=tuple(tables[n] for n in TABLE_ARGUMENTS)
     _launch_columns("mpas_thompson_step",module,args,nz,columns,workspace)
@@ -5697,6 +5723,12 @@ def _bind_native_views(provider, call, *, writeback_levels=None):
     pair=thompson_pair(getattr(provider,"session",None))
     if pair is not None:
         p["eps_pair"]=pair
+    if "WB1" in getattr(call, "corrections", ()):
+        if getattr(provider.session, "cloudnc", None) is None:
+            provider.session.cloudnc = provider.cp.zeros_like(surface["rainnc"], dtype="d")
+            provider.session.cloudncv = provider.cp.zeros_like(surface["rainncv"])
+        p["cloudnc"] = provider.session.cloudnc
+        surface["cloudncv"] = provider.session.cloudncv
     return {"thompson_v842": p}
 
 
@@ -5766,10 +5798,19 @@ def _run_bound_slot(call):
     # pair around mp_gt_driver (module_microphysics_driver.F:1314-1381) on the driver's fields.
     eps_pair=p.get("eps_pair");eps_saved=None if eps_pair is None else eps_pair[0](fields)
     from .driver_v842 import slot_corrections
-    corrections=slot_corrections(call,CORRECT_MODE_SOURCE)
+    corrections = slot_corrections(call, CORRECT_MODE_SOURCE)
+    if "WB1" in corrections:
+        p["surface"]["cloudncv"].fill(0)
+    from .budget_v842 import shadow_driver
     for _ in range(p["n_microp"]):
-        launch_driver(fields,p["surface"],p["tables"],dt=p["dt_microp"],device_math_source=maths,corrections=corrections,
+        compare = shadow_driver(launch_driver, fields, p, maths, corrections)
+        launch_driver(fields,p["surface"],p["tables"],dt=p["dt_microp"],device_math_source=maths,
+                      corrections=corrections if "WB1" in corrections else tuple(k for k in corrections if k == "OB1"),
                       **{n:p[n] for n in ("has_reqc","has_reqi","has_reqs")})
+        if compare is not None:
+            compare()
+    if "WB1" in corrections:
+        p["cloudnc"] += p["surface"]["cloudncv"]
     if call.flags.diagnostics:
         launch_radar(fields,p["diagnostics"],device_math_source=maths)
     if p.get("nest_look") is not None:

@@ -7,7 +7,7 @@ legs is chosen here and recorded in the cycle receipt:
 * ``correct`` (the default, D9): the fork's correct mode.  The leg is passed ``--physics-mode correct`` and applies
   every correction the fork carries on its route.
 * ``exact``: upstream WOOF-RDA 1.2.4's words.  Upstream RDA passes no ``--physics-mode``, so its legs run upstream
-  1.2.4's door default, which is correct mode with upstream's correction set (on hrrrv5: RC1, TP4, TP5, TP6, TP7 of
+  1.2.4's door default, which is correct mode with upstream's correction set (on hrrrv5: RC1 and TP4 to TP7 in 1.2.4, RC1 and TP4 to TP9 since 1.2.10, of
   ``woof.hex.mpasphys.rrfs.fork_corrections``).  So RDA's exact mode is NOT the hex door's ``--physics-mode exact``
   (the native MPAS-RRFS arithmetic, which upstream RDA never ran): it is the forecast upstream RDA ran.  It runs
   only while the fork's route applies exactly upstream's set (:data:`UPSTREAM_1_2_4_CORRECTIONS`) and is refused
@@ -30,12 +30,14 @@ PHYSICS_MODES = (PHYSICS_MODE_CORRECT, PHYSICS_MODE_EXACT)
 DEFAULT_PHYSICS_MODE = PHYSICS_MODE_CORRECT
 
 #: What exact mode reproduces.
-UPSTREAM_REFERENCE = "recast-woof-rda 1.2.4 (upstream-v1.2.4): hex forecast legs at the door default, correct mode"
+UPSTREAM_REFERENCE = "recast-woof-rda 1.2.10 (upstream-v1.2.10; the set was 1.2.4's until 1.2.10): hex forecast legs at the door default, correct mode"
 
 #: The corrections upstream WOOF 1.2.4's hex door applies to each forecast suite RDA runs, resolved from the
 #: upstream-v1.2.4 tree (woof.hex.mpasphys.forecast_v842.native_route, door default 'correct').
+#: Upstream 1.2.10 added TP8 (TEMPO dry-mass) and TP9 to the hrrrv5 route at the door default, so the set
+#: upstream RDA 1.2.10 runs is RC1 and TP4 to TP9 (the name is kept for its callers).
 UPSTREAM_1_2_4_CORRECTIONS: Dict[str, frozenset] = {
-    "hrrrv5": frozenset({"RC1", "TP4", "TP5", "TP6", "TP7"}),
+    "hrrrv5": frozenset({"RC1", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"}),
 }
 
 #: The receipt key.

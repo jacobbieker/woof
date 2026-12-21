@@ -1,4 +1,6 @@
-"""E3SM v3.2.0's atmosphere-ocean flux (seq_flux_atmocn_mct), word for word.
+"""E3SM v3.2.0's atmosphere-ocean flux (seq_flux_atmocn_mct), word for word:
+the E3SMv1 scheme (0), COARE (1), UA (2) and the diurnal cycle
+(flux_diurnal, over 0 and 1).
 
 The reference is E3SM v3.2.0's own ``seq_flux_init_mct`` and
 ``seq_flux_atmocn_mct`` (cut verbatim out of
@@ -41,7 +43,21 @@ QUIRKS (E3SM v3.2.0, seq_flux_mct.F90 / shr_flux_mod.F90)
   with shr_const_spval (kept).
 - A ``flux_convergence`` of 1 or more stops the coupler: the iteration's
   first test, |(u* - 2u*)/u*| = 1, is not above it, so no point iterates
-  and shr_flux_atmOcn stops with "No iterations performed" (kept).
+  and shr_flux_atmOcn stops with "No iterations performed" (kept; the
+  diurnal cycle's at its line 1930 likewise, and where u* is NaN).
+- COARE with the explicit stress passes wsresp(n) and tau_est(n) of
+  unallocated (absent) arrays to cor30a: undefined, it segfaults in the
+  oracle (refused). UA with the implicit stress, and the diurnal cycle's
+  scheme 0 with it, multiply by vscl, set only for a cold-air point
+  (refused).
+- gfortran 16 -O0's MIN/MAX give the second argument on a tie or NaN, and
+  the non-constant one where an argument is a constant (measured; COARE's
+  zoq = MIN(1.15e-4, NaN) is NaN, so a density of 1e-12 gives NaN u* and
+  the diurnal cycle stops). The NaN cases are aborts only: NaN bits differ
+  between machines.
+- The diurnal cycle leaves the outputs at emask-dropped points as its
+  module arrays hold them: 0 on the first call (the fixture), then what the
+  last call wrote into xao (kept).
 """
 from __future__ import annotations
 
@@ -92,8 +108,12 @@ def test_fixture_covers_the_branches():
     assert set(outputs) | set(aborts) == set(cases)
     assert set(aborts) == {n for n, c in cases.items() if c["aborts"]}
     run = [c["spec"] for c in cases.values() if not c["aborts"]]
-    for key in ("dead", "implicit", "gust", "coldair"):
+    for key in ("dead", "implicit", "gust", "coldair", "diurnal"):
         assert {s[key] for s in run} == {True, False}, key
+    assert {s["scheme"] for s in run} == {0, 1, 2}
+    assert {s["scheme"] for s in run if s["diurnal"]} == {0, 1}
+    cycles = [s["cycle"] for s in run if s["diurnal"]]
+    assert {c[2] for c in cycles} == {0, 1} and {c[3] for c in cycles} == {0, 1}
     assert {s["maxit"] for s in run} >= {-1, 1, 3, 10} and {s["tol"] > 0 for s in run} == {True, False}
     d = outputs["explicit_default"]["xao"]
     c = cases["explicit_default"]
@@ -119,12 +139,18 @@ def test_fixture_covers_the_branches():
         "No iterations performed ERROR in shr_flux_mod.F90 at line 476",
         "(seq_flux_atmocn_mct) ERROR nloc sizes do not match",
         "(shr_flux_atmOcn)  subroutine shr_flux_atmOcn requires ocn_surface_flux_scheme = 0 or 1",
-        "(seq_flux_atmocn_mct) ERROR cannot use flux_diurnal with UA flux scheme"}
+        "(seq_flux_atmocn_mct) ERROR cannot use flux_diurnal with UA flux scheme",
+        "No iterations performed ERROR in shr_flux_mod.F90 at line 1930",
+        "(shr_flux_atmOcn_diurnal)  shr_flux_atmOcn_diurnal requires ocn_surface_flux_scheme = 0 or 1"}
     assert sum("FATAL" in line for line in aborts.values()) == 3
 
 
 def test_the_constants_are_e3sms():
     assert fxe.folded_al2() == 1.6094379124341003
+    # log(1e5), 2 atan(1), sqrt(3), 4 atan(1)/sqrt(3), 1.574**(1/3), 0.465**(-1/3), pexp, swpen, ocnsal
+    assert fxe.folded() == (11.512925464970229, 1.5707963267948966, 1.7320508075688772, 1.8137993642342178,
+                            1.1632370937226377, 1.2907704538434486, 1.0910804693473324, 0.3099710685060588,
+                            0.0347)
     assert fxe.SHR_CONST_STEBOL == 5.670374419e-8
     assert fxe.FluxOptions().max_iteration() == 2
     assert fxe.FluxOptions(atm_flux_method="implicit_stress").max_iteration() == 30
@@ -182,7 +208,8 @@ def test_the_mask_needs_no_opt_in(monkeypatch):
 
 
 def test_the_options_are_typed():
-    for name in ("dead_comps", "flux_diurnal", "coldair_outbreak_mod", "atm_gustiness"):
+    for name in ("dead_comps", "flux_diurnal", "coldair_outbreak_mod", "atm_gustiness", "read_restart",
+                 "ocn_prognostic"):
         with pytest.raises(TypeError, match=f"{name} must be a bool"):
             fxe.FluxOptions(**{name: 1}).check()
     with pytest.raises(TypeError, match="integer"):
@@ -246,13 +273,57 @@ def _with(case, **spec):
 
 @requires_gpu
 @pytest.mark.parametrize("change, match", [
-    (dict(scheme=1), "COARE"),
-    (dict(scheme=2), "UA"),
-    (dict(diurnal=True), "shr_flux_atmOcn_diurnal"),
+    (dict(scheme=1), "absent optional"),
+    (dict(scheme=1, diurnal=True), "absent optional"),
+    (dict(scheme=2, implicit=True), "shr_flux_atmOcn_UA.*vscl"),
+    (dict(diurnal=True, implicit=True), "shr_flux_atmOcn_diurnal.*vscl"),
 ])
 def test_what_is_not_ported_is_refused(glibc239, change, match):
     with pytest.raises(fxe.FluxRefusal, match=match):
         fx.run_gpu(_with(_case("explicit_default"), **change))
+
+
+@requires_gpu
+def test_the_diurnal_cycle_needs_its_clock(glibc239):
+    import cupy as cp
+    case = _case("diurnal_restart")
+    dev = {k: cp.asarray(case[k]) for k in ("dom", "fractions", "a2x", "o2x", "xao")}
+    mask = fxe.flux_mask(dom=dev["dom"], dom_fields=case["dom_fields"], fractions=dev["fractions"],
+                         fractions_fields=fx.FR_FIELDS)
+    kw = dict(a2x=dev["a2x"], a2x_fields=case["a2x_fields"], o2x=dev["o2x"], o2x_fields=case["o2x_fields"],
+              xao=dev["xao"], xao_fields=case["xao_fields"], mask=mask, options=fx.options_for(case))
+    cycle = fx.cycle_for(case, dev["dom"])
+    with pytest.raises(ValueError, match="lons"):
+        fxe.seq_flux_atmocn(**kw, **dict(cycle, lons=None))
+    with pytest.raises(TypeError, match="tod and dt"):
+        fxe.seq_flux_atmocn(**kw, **dict(cycle, tod=1.5))
+    with pytest.raises(TypeError, match="first_call"):
+        fxe.seq_flux_atmocn(**kw, **dict(cycle, first_call=1))
+    assert cp.asnumpy(dev["xao"]).tobytes() == case["xao"].tobytes()
+
+
+@requires_gpu
+def test_a_later_call_keeps_the_dropped_points_outputs(glibc239):
+    """After the first call E3SM's module arrays at emask-dropped points hold
+    what it last wrote into xao: the port reads them back."""
+    import cupy as cp
+    case = dict(_case("diurnal_restart"))
+    sen, duu, u10 = (_col(case, f) for f in ("Faox_sen", "So_duu10n", "So_u10"))
+    case["xao"] = case["xao"].copy()
+    case["xao"][[50, 52], duu] = 4.0
+    first = fx.run_gpu(case)["xao"]
+    dev = {k: cp.asarray(case[k]) for k in ("dom", "fractions", "a2x", "o2x", "xao")}
+    mask = fxe.flux_mask(dom=dev["dom"], dom_fields=case["dom_fields"], fractions=dev["fractions"],
+                         fractions_fields=fx.FR_FIELDS)
+    fxe.seq_flux_atmocn(a2x=dev["a2x"], a2x_fields=case["a2x_fields"], o2x=dev["o2x"],
+                        o2x_fields=case["o2x_fields"], xao=dev["xao"], xao_fields=case["xao_fields"], mask=mask,
+                        options=fx.options_for(case), **dict(fx.cycle_for(case, dev["dom"]), first_call=False))
+    later = cp.asnumpy(dev["xao"])
+    for k in (50, 52):   # dropped by emask, kept by the mask
+        assert first[k, sen] == 0.0 and later[k, sen] == case["xao"][k, sen], k
+        assert later[k, u10] == 2.0, k
+    live = [k for k in range(case["spec"]["n"]) if k not in (50, 52)]
+    assert later[live].tobytes() == first[live].tobytes()
 
 
 @requires_gpu
@@ -334,6 +405,26 @@ def _caught(case_name):
     ("x[kx[X_U10G]] = sqrt(w[W_DUU10N]);", "x[kx[X_U10G]] = w[W_U10RES];", "gustiness"),
     # the minimum wind not applied
     ("return max_first(minwind, v);", "return v;", "high_minwind"),
+    # gfortran's MIN keeping its first argument on a NaN (COARE's zoq): the NaN u* runs on
+    ("return __longlong_as_double(a < b ? __double_as_longlong(a) : __double_as_longlong(b));",
+     "return __longlong_as_double(b < a ? __double_as_longlong(b) : __double_as_longlong(a));",
+     "abort_diurnal_coare_nan"),
+    # COARE's gustiness parameter, Charnock's high-wind slope
+    ("const r8 Beta = 1.2, von = 0.4", "const r8 Beta = 1.25, von = 0.4", "coare_implicit"),
+    ("M(D(S(ut, 10.0), 8.0), 0.0069999999999999993)", "M(D(S(ut, 10.0), 8.0), 0.007)", "coare_implicit"),
+    # UA's unstable cut-off
+    ("#define ZETAM (-1.574)", "#define ZETAM (-1.5)", "ua_explicit"),
+    # the diurnal cycle: the cool skin's default-real literal, the midnight reset, the cold start, the
+    # ocean's salinity without a prognostic ocean, the daily averages
+    ("M(D((r8)6.6e-5f, dcool)", "M(D(6.6e-5, dcool)", "diurnal_restart"),
+    ("        st[D_REGIME] = 1.0;\n", "", "diurnal_daily"),
+    ("        st[D_WARM] = 0.0;\n        st[D_SALT] = 0.0;\n", "", "diurnal_restart"),
+    ("st[D_TSKIN_DAY] = p.ts; st[D_TSKIN_NIGHT] = p.ts;", ";", "diurnal_cold_start"),
+    ("{ swpen = f.swpen; ocnsal = f.ocnsal; }", "{ swpen = f.swpen; }", "diurnal_not_prognostic"),
+    ("st[D_QSOLAVG] = D(st[D_QSOLINC], __int2double_rn(nsum + 1));",
+     "st[D_QSOLAVG] = D(st[D_QSOLINC], __int2double_rn(nsum));", "diurnal_daily"),
+    # the 1:30 pm window
+    ("lsecs >= 48600 && lsecs < 48600 + dt", "lsecs >= 48600 && lsecs < 48600 + 1", "diurnal_restart"),
 ])
 def test_a_mutated_kernel_is_caught(glibc239, monkeypatch, original, mutated, case):
     real = fxe.module_source
@@ -348,12 +439,24 @@ def test_a_mutated_kernel_is_caught(glibc239, monkeypatch, original, mutated, ca
 
 @requires_gpu
 @pytest.mark.parametrize("name, value, case", [
+    ("SHR_CONST_TKFRZ", 273.16, "ua_explicit"),
     ("SHR_CONST_STEBOL", 5.67e-8, "explicit_default"),
     ("SHR_CONST_KARMAN", 0.41, "explicit_default"),
     ("SHR_CONST_ZVIR", 0.61, "explicit_default"),
 ])
 def test_a_mutated_constant_is_caught(glibc239, monkeypatch, name, value, case):
     monkeypatch.setattr(fxe, name, value)
+    assert _caught(case)
+
+
+@requires_gpu
+@pytest.mark.parametrize("k, case", [(0, "coare_implicit"), (1, "coare_implicit"), (2, "coare_implicit"),
+                                     (3, "coare_implicit"), (4, "ua_explicit"), (5, "ua_explicit"),
+                                     (6, "diurnal_not_prognostic"), (7, "diurnal_not_prognostic"),
+                                     (8, "diurnal_not_prognostic")])
+def test_a_mutated_folded_constant_is_caught(glibc239, monkeypatch, k, case):
+    real = fxe.folded()
+    monkeypatch.setattr(fxe, "folded", lambda: real[:k] + (np.nextafter(real[k], np.inf),) + real[k + 1:])
     assert _caught(case)
 
 

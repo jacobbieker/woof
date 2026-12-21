@@ -1,6 +1,6 @@
 [
   {
-    "module": "gpuwm.core.dycore",
+    "module": "woof.core.dycore",
     "name": "step",
     "signature": {
       "positional": [
@@ -22,7 +22,7 @@
     }
   },
   {
-    "module": "gpuwm.core.resident_admission",
+    "module": "woof.core.resident_admission",
     "name": "device_free_bytes",
     "signature": {
       "positional": [],
@@ -35,11 +35,11 @@
     }
   },
   {
-    "module": "gpuwm.core.state",
+    "module": "woof.core.state",
     "name": "DTYPE"
   },
   {
-    "module": "gpuwm.core.state",
+    "module": "woof.core.state",
     "name": "init_at_rest",
     "signature": {
       "positional": [
@@ -57,7 +57,7 @@
     }
   },
   {
-    "module": "gpuwm.core.diagnostics",
+    "module": "woof.core.diagnostics",
     "name": "update_diagnostics",
     "signature": {
       "positional": [
@@ -75,7 +75,7 @@
     }
   },
   {
-    "module": "gpuwm.core.grid",
+    "module": "woof.core.grid",
     "name": "make_base_state",
     "signature": {
       "positional": [
@@ -94,7 +94,7 @@
     }
   },
   {
-    "module": "gpuwm.core.grid",
+    "module": "woof.core.grid",
     "name": "make_vertical_coord",
     "signature": {
       "positional": [
@@ -113,7 +113,7 @@
     }
   },
   {
-    "module": "gpuwm.core.moist",
+    "module": "woof.core.moist",
     "name": "init_moist_balanced",
     "signature": {
       "positional": [
@@ -132,7 +132,7 @@
     }
   },
   {
-    "module": "gpuwm.core.moist",
+    "module": "woof.core.moist",
     "name": "_extra_water_species",
     "signature": {
       "positional": [
@@ -147,27 +147,27 @@
     }
   },
   {
-    "module": "gpuwm.core.constants",
+    "module": "woof.core.constants",
     "name": "RD"
   },
   {
-    "module": "gpuwm.core.constants",
+    "module": "woof.core.constants",
     "name": "P0"
   },
   {
-    "module": "gpuwm.core.constants",
+    "module": "woof.core.constants",
     "name": "RVOVRD"
   },
   {
-    "module": "gpuwm.core.constants",
+    "module": "woof.core.constants",
     "name": "CV"
   },
   {
-    "module": "gpuwm.core.constants",
+    "module": "woof.core.constants",
     "name": "CP"
   },
   {
-    "module": "gpuwm.config",
+    "module": "woof.config",
     "name": "RunConfig",
     "fields": [
       "nx",
@@ -655,7 +655,7 @@
     ]
   },
   {
-    "module": "gpuwm.config",
+    "module": "woof.config",
     "name": "validate_run_config",
     "signature": {
       "positional": [
@@ -672,11 +672,11 @@
     }
   },
   {
-    "module": "gpuwm.physics_compat",
+    "module": "woof.physics_compat",
     "name": "SINGLE_DOMAIN_PHYSICS_PROFILES"
   },
   {
-    "module": "gpuwm.physics_compat",
+    "module": "woof.physics_compat",
     "name": "single_domain_runtime_switches",
     "signature": {
       "positional": [
@@ -691,11 +691,11 @@
     }
   },
   {
-    "module": "gpuwm.physics_compat",
+    "module": "woof.physics_compat",
     "name": "DECLARED_CONSTANT_GLW_WM2"
   },
   {
-    "module": "gpuwm.physics_registry",
+    "module": "woof.physics_registry",
     "name": "physics_registry",
     "signature": {
       "positional": [],
@@ -708,7 +708,7 @@
     }
   },
   {
-    "module": "gpuwm.core.physics_inventory",
+    "module": "woof.core.physics_inventory",
     "name": "physics_enabled",
     "signature": {
       "positional": [
@@ -723,7 +723,7 @@
     }
   },
   {
-    "module": "gpuwm.core.physics",
+    "module": "woof.core.physics",
     "name": "initialize_physics",
     "signature": {
       "positional": [
@@ -786,7 +786,7 @@
     }
   },
   {
-    "module": "gpuwm.ingest.lateral_bc",
+    "module": "woof.ingest.lateral_bc",
     "name": "LateralBoundaries",
     "fields": [
       "intervals",
@@ -797,7 +797,7 @@
     ]
   },
   {
-    "module": "gpuwm.ingest.lateral_bc",
+    "module": "woof.ingest.lateral_bc",
     "name": "build_lateral_interval_from_sides",
     "signature": {
       "positional": [
@@ -819,7 +819,7 @@
     }
   },
   {
-    "module": "gpuwm.ingest.lateral_bc",
+    "module": "woof.ingest.lateral_bc",
     "name": "attach_lateral_boundaries",
     "signature": {
       "positional": [
@@ -835,7 +835,7 @@
     }
   },
   {
-    "module": "gpuwm.ingest.lateral_bc",
+    "module": "woof.ingest.lateral_bc",
     "name": "domain_boundary_snapshot",
     "signature": {
       "positional": [
@@ -850,7 +850,7 @@
     }
   },
   {
-    "module": "gpuwm.ingest.lateral_bc",
+    "module": "woof.ingest.lateral_bc",
     "name": "extract_lateral_side",
     "signature": {
       "positional": [
@@ -867,7 +867,7 @@
     }
   },
   {
-    "module": "gpuwm.ingest.lateral_bc",
+    "module": "woof.ingest.lateral_bc",
     "name": "_coupled_device_fields",
     "signature": {
       "positional": [
@@ -882,7 +882,7 @@
     }
   },
   {
-    "module": "gpuwm.boundary_fields",
+    "module": "woof.boundary_fields",
     "name": "external_scalar_fields",
     "signature": {
       "positional": [
@@ -900,11 +900,11 @@
     }
   },
   {
-    "module": "gpuwm.io.restart",
+    "module": "woof.io.restart",
     "name": "RestartManifestError"
   },
   {
-    "module": "gpuwm.io.restart",
+    "module": "woof.io.restart",
     "name": "classify_state_attr",
     "signature": {
       "positional": [
@@ -919,7 +919,7 @@
     }
   },
   {
-    "module": "gpuwm.io.restart",
+    "module": "woof.io.restart",
     "name": "classify_scratch_slot",
     "signature": {
       "positional": [
@@ -934,7 +934,7 @@
     }
   },
   {
-    "module": "gpuwm.da.obsop",
+    "module": "woof.da.obsop",
     "name": "simulated_reflectivity",
     "signature": {
       "positional": [
@@ -954,7 +954,7 @@
     }
   },
   {
-    "module": "gpuwm.core.morrison",
+    "module": "woof.core.morrison",
     "name": "launch_refl10cm_wrf",
     "signature": {
       "positional": [
@@ -980,15 +980,15 @@
     }
   },
   {
-    "module": "gpuwm.era5_arco",
+    "module": "woof.era5_arco",
     "name": "ARCO_STORE"
   },
   {
-    "module": "gpuwm.fetch",
+    "module": "woof.fetch",
     "name": "ERA5_PRESSURE_LEVELS_HPA"
   },
   {
-    "module": "gpuwm.zarr_bridge",
+    "module": "woof.zarr_bridge",
     "name": "extract_regular_zarr",
     "signature": {
       "positional": [
@@ -1010,7 +1010,7 @@
     }
   },
   {
-    "module": "gpuwm.cli",
+    "module": "woof.cli",
     "name": "main",
     "signature": {
       "positional": [
@@ -1025,7 +1025,7 @@
     }
   },
   {
-    "module": "gpuwm.tempo_assets",
+    "module": "woof.tempo_assets",
     "name": "ensure_tempo_tables",
     "signature": {
       "positional": [

@@ -22,10 +22,10 @@ def test_defaults_and_derived_lengths():
     table = ra.resolve(_raw())
     assert table["schema"] == ra.SCHEMA
     assert table["velocity_remap"] == "cell" and table["remap_order"] == 1
-    # the default ramp is the mesh-sizing warn bound: 1.53 %/cell -> 46 cells per doubling
-    assert table["transition_cells"] == ra.doubling_cells(1.53) == 46
+    # the default ramp is the AMR warn bound: 32 cells per doubling (2.19 %/cell)
+    assert table["transition_cells"] == ra.AMR_WARN_CELLS == ra.doubling_cells(2.19) == 32
     ramp = ra.transition_width_km(table)
-    assert 3.0 * 46 < ramp < 6.0 * 46               # cells grow from 3 to 6 km across one doubling
+    assert 3.0 * 32 < ramp < 6.0 * 32               # cells grow from 3 to 6 km across one doubling
     assert table["margin_km"] == pytest.approx(2.0 * ramp)
     assert table["follow_km"] == 400.0
     assert table["area"] == {"kind": "everywhere"} and table["earliest_s"] == 0.0
@@ -54,7 +54,7 @@ def test_run_level_refusals_by_name(kwargs, words):
     ({"spline": 1}, "does not have key"),
     ({"patch": {"dx_km": 1.5, "size_km": 800.0}}, "finer than dx_min_km"),
     ({"patch": {"dx_km": 3.0}}, "patch takes exactly"),
-    ({"transition_cells": 8}, ">= 23"),
+    ({"transition_cells": 8}, ">= 24"),
     ({"transition_cells": 300}, "does not fit inside"),
     ({"velocity_remap": "spectral"}, "velocity_remap"),
     ({"remap_order": 3}, "remap_order"),
@@ -164,13 +164,13 @@ def test_quiet_coarsens_below_the_base_without_a_patch():
     table = ra.resolve(raw, background_km=15.0, cumulus="grell_freitas")
     quiet = table["quiet"]
     assert table["patch"] is None and table["when"] is None
-    assert quiet["ramp_km"] == pytest.approx(ra.ramp_km(15.0, 60.0, 46))
-    # two doublings at 46 cells each, cells growing from 15 to 60 km: about (60 - 15) * 46 / ln 2 km
-    assert 2500.0 < quiet["ramp_km"] < 3200.0
+    assert quiet["ramp_km"] == pytest.approx(ra.ramp_km(15.0, 60.0, 32))
+    # two doublings at 32 cells each, cells growing from 15 to 60 km: about (60 - 15) * 32 / ln 2 km
+    assert 1900.0 < quiet["ramp_km"] < 2300.0
     assert quiet["min_size_km"] == pytest.approx(3.0 * quiet["ramp_km"])
     assert quiet["ladder_max_rate"] == 4 and quiet["release_fraction"] == 0.6
     # without the base spacing the ramp is the one-doubling floor (patch generation re-checks)
-    assert ra.resolve(raw)["quiet"]["ramp_km"] == pytest.approx(ra.ramp_km(30.0, 60.0, 46))
+    assert ra.resolve(raw)["quiet"]["ramp_km"] == pytest.approx(ra.ramp_km(30.0, 60.0, 32))
 
 
 def test_refine_and_quiet_together():
@@ -257,8 +257,20 @@ def test_c0b_review_edges():
                                                                 [-10.0, -170.0]]})
     assert 2000.0 < across < 2300.0
     # an area holding two ramps but not three takes the whole area as its least quiet patch
-    width = ra.ramp_km(15.0, 60.0, 46)
+    width = ra.ramp_km(15.0, 60.0, 32)
     radius = 1.25 * width
     fit = ra.resolve({**raw, "quiet": _quiet(area={"circle": {"lat": 0, "lon": -140, "radius_km": radius}})},
                      background_km=15.0)
     assert fit["quiet"]["min_size_km"] == pytest.approx(2.5 * width)
+
+
+def test_amr_ramp_bounds_and_near_miss_margin():
+    assert (ra.AMR_WARN_CELLS, ra.AMR_REFUSE_CELLS) == (32, 24)
+    assert ra.resolve({**_raw(), "transition_cells": 24})["transition_cells"] == 24
+    with pytest.raises(ra.AmrRefusal, match=">= 24"):
+        ra.resolve({**_raw(), "transition_cells": 23})
+    assert ra.resolve(_raw())["near_miss_margin"] == 0.1
+    assert ra.resolve({**_raw(), "near_miss_margin": 0})["near_miss_margin"] == 0.0
+    for bad in (1.0, -0.1, True, "0.1"):
+        with pytest.raises(ra.AmrRefusal, match="near_miss_margin"):
+            ra.resolve({**_raw(), "near_miss_margin": bad})

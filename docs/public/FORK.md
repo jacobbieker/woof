@@ -34,6 +34,7 @@ specifics here.
   - [Late nests from a streamed parent](#late-nests-from-a-streamed-parent)
   - [Conditional nests (`[hex_nests]`): runs the look does not reach are refused](#conditional-nests-hex_nests-runs-the-look-does-not-reach-are-refused)
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
+  - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
   - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
@@ -65,6 +66,7 @@ specifics here.
   - [Irradiance verification against NREL NSRDB](#irradiance-verification-against-nrel-nsrdb)
   - [Satellite precipitation verification: CMORPH CDR](#satellite-precipitation-verification-cmorph-cdr)
   - [Snow and ice verification harness](#snow-and-ice-verification-harness)
+  - [Convective cell growth: width, depth and environment (opt-in)](#convective-cell-growth-width-depth-and-environment-opt-in)
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
@@ -101,7 +103,7 @@ specifics here.
 ## Sync notes
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.9 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.10 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -116,7 +118,17 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0 to 1.2.9 syncs:
+Notes on the 1.2.0 to 1.2.10 syncs:
+
+- Upstream 1.2.10 (gpuwm 3.0.18, gpuwm-hex 0.7.13) comes in as shipped,
+  its default-forecast changes included (the MYNN, RUC, HRRR-start, soil
+  and hex changes its changelog lists). Fork deltas kept on top:
+  RTE+RRTMGP and legacy longwave stay held at 256 levels (upstream admits
+  RTE+RRTMGP to the dycore's 1,024; the fork's lift is a follow-up); the
+  closed Thompson limiter forms supersede correction FQ5
+  inside the limiter blocks they replace; the fork's corridor
+  `--experiment-config` sits beside upstream's `--lifecycle-config`; and
+  the domain wizard writes upstream's corridor flags.
 
 - Upstream 1.2.8 and 1.2.9 (patches; engines and forecasts unchanged; only
   WOOF-RDA changes) are taken as shipped: the global ingest reads the GDAS
@@ -2032,7 +2044,17 @@ the device from the old ones (gather and renumber carried rows, upload touched r
 plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mesh in the grammar
 (`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
 quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
-`dx_max`, and an epoch coarser than `dx_max` is refused. Nothing generates a patch yet. A run with no `[hex_amr]` table is unchanged.
+`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes torch-hex needs for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. Nothing calls the generator during a run yet (C4/C5). A run with no `[hex_amr]` table is unchanged.
+
+### SPPT/SKEB on the simplified (T1) physics step (opt-in)
+
+`SimplifiedPhysicsRegionalModel(..., stochastic=<StochasticConfig json>)`
+(`--inner-physics simplified`) builds a `StochasticPhysics` on
+`dycore.stochastic` and applies SPPT/SKEB to each step's simplified-physics
+increment (`woof.hex.stochastic.perturb_update`: the increment is the held
+tendency, perturbed by the same kernels as the full-physics x4 driver, then
+added back). Off by default: no `dycore.stochastic`, the step is unchanged.
+Forward only; the reverse refuses.
 
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
@@ -2490,6 +2512,12 @@ friends). So far:
   (`tools/mpas_ocean_native/make_isomip_ocean0.py`) where a native build
   is (`WOOF_MPAS_OCEAN_NATIVE`); otherwise it skips
   (`tests/test_mpas_ocean_isomip_ocean0.py`);
+- MPAS-Ocean oracle fixtures, test-only (no model change): a split-explicit
+  step with edges that have no levels (both cells outside the mesh) and
+  `mpas_initialize_deriv_two` on spherical meshes, both generated by v8.4.2's
+  own routines (`tools/mpas_ocean_oracle`, `--piece split_step_dry` and
+  `--piece deriv_two`). Hex matches the step word for word; its sphere
+  `deriv_two` agrees to rounding, not word for word (measured on Metal).
 - MPAS-Ocean mesh geography for straits and variable resolution
   (`woof.hex.mpas_ocean.geography`, plan S1; woof-original, no upstream
   oracle, no model numerics touched). Density builders for `woof mesh
@@ -2945,13 +2973,18 @@ friends). So far:
 - The coupler's atmosphere-ocean flux, E3SM v3.2.0's
   `seq_flux_atmocn_mct` over `shr_flux_atmOcn`
   (`woof/hex/coupled/flux_atmocn_e3sm.py`, opt-in): `seq_flux_init_mct`'s
-  mask and the E3SMv1 scheme into `xao`, with the implicit stress,
-  gustiness, the cold-air outbreak scaling, the convergence switches and
-  dead models, and E3SM's and MCT's stops. real(r8), word-exact on CUDA
-  and Metal against the routines compiled verbatim on MCT. It calls
-  glibc's atan, so it runs only with `WOOF_GLIBC239_LIBM64=1` and is
-  refused by name without it. COARE, UA, the diurnal cycle, the two-way
-  wave drag and the water isotopes are refused by name.
+  mask and the E3SMv1 scheme (the default) into `xao`, with the implicit
+  stress, gustiness, the cold-air outbreak scaling, the convergence
+  switches and dead models, and E3SM's and MCT's stops. Also COARE v3.0
+  (scheme 1, implicit stress), UA (scheme 2, explicit stress) and the
+  diurnal cycle (`flux_diurnal`, over scheme 0 or COARE, its warm-layer
+  state in xao). real(r8), word-exact on CUDA and Metal against the
+  routines compiled verbatim on MCT. It calls glibc's atan, so it runs
+  only with `WOOF_GLIBC239_LIBM64=1` and is refused by name without it.
+  Refused by name: the combinations where E3SM's own result is undefined
+  (COARE with the explicit stress reads an absent array; UA and the
+  diurnal scheme 0 with the implicit stress read an unset `vscl`), the
+  two-way wave drag and the water isotopes.
 - The coupler's ocean albedos, E3SM v3.2.0's `seq_flux_ocnalb_mct`
   (`woof/hex/coupled/ocnalb_e3sm.py`, opt-in): `flux_albav`'s namelist
   albedos and radiative fractions, or the net shortwave from xao's
@@ -3368,6 +3401,14 @@ and ported to the device.
 - Data: ETOPO 2022 is NOAA NCEI, doi:10.25921/fd45-gt74 (public domain).
   HYCOM GOFS 3.1 is from the HYCOM consortium, who ask for credit. Both
   are downloaded to a cache outside the repository and never committed.
+
+### Tripolar ocean exchange as `woof.globe.ocean_dyn` (exchange subset)
+
+`woof/globe/ocean_dyn/` carries gpuwm-global 0.5.3's (Apache-2.0) `grid`, `tripolar`, `exchange` and `eos`, so the
+conservative atmosphere to Murray-grid weights, the 3-D tangent-vector rotation (`to_ocean_vector`), `route_runoff`
+and `coupling_books` import from the wheel with numpy and scipy only, no engine and no GPU stack. The dynamic ocean
+(`model`, `driver`, `init`, sea ice) stays in gpuwm-global; `COMPLETE = False` makes the coupled door refuse by name.
+Oracle words: `components/hex/tests/globe_exchange_oracle/exchange_words.npz` (regenerate with `capture.py`). No default numerics change.
 
 ## Terrain, buildings and LES
 
@@ -4153,6 +4194,14 @@ Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs`
 | SNODAS | NSIDC G02158 (`noaadata.apps.nsidc.org`) | NOAA NOHRSC, US government work (public domain); NSIDC asks for the citation doi:10.7265/N5TB14TC. SNODAS assimilates SNOTEL, so a SNODAS-against-SNOTEL score is a decode and grid check, not independent skill. |
 | OSI SAF sea-ice concentration OSI-401 | `thredds.met.no` (MET Norway/EUMETSAT) | File metadata says "Free", "Copyright 2026 EUMETSAT". The OSI SAF policy allows free use with attribution (acknowledge "EUMETSAT OSI SAF"); a formal redistribution grant is not stated in the file, so this harness does not redistribute it. |
 
+### Convective cell growth: width, depth and environment (opt-in)
+
+`woof cell-growth {model,score}` (`woof/verify/cell_growth.py`, readers in `cell_growth_io.py`) tracks convective cells in WRF history files and in a radar composite, and regresses each complete track's lifetime-maximum depth on its width plus the near-cloud environment at initiation, after Feng et al. (2026, JGR-A, doi:10.1029/2026JD046369) and Varble et al. (2024, doi:10.1029/2024JD041769). `score` fits the same regression to radar cells on the model grid and reports, model against radar, the width-depth slope (all cells) and the mid-level RH slope of narrow cells, with difference, ratio and z. It reads and scores only; nothing in a forecast changes.
+
+- Cells: 4-connected composite reflectivity >= 30 dBZ, >= 2 pixels. Width: area-equivalent diameter of the cell, or (model) of the w >= 1 m/s points at the most-unstable parcel's LCL height inside the cell. Depth: 10 dBZ echo-top height (or, model, cloud top minus LCL). Environment: the mean profile over clear points 5-20 km beyond the cell's equivalent radius from its centroid; MUCAPE (as sqrt(2 CAPE)), RH at 5 km ASL, 0-6 km bulk wind difference. Narrow < 12 km, wide > 16 km. Tracks that split off, merge, touch the edge or run past either end of the series are excluded. Every threshold is a field of `CellGrowthConfig`.
+- Radar: `--radar {mrms,opera,norway}` reads `bkr/mrms/mrms.icechunk` (rain rate, Z = 200 R^1.6), `bkr/precipradar/opera_dbz.icechunk` or `norway_radar.icechunk` anonymously and averages in linear Z onto the model grid; `--radar-npz` takes a composite already on the grid. Radar environment comes from the run itself.
+- Limitation: the `bkr` stores hold 2-D composites only, with no volume or echo-top product, so radar depth needs `--radar-eth` (echo tops on the model grid); without it the scores refuse. The ESSOAr preprint and the paper's full text were not retrievable: the definitions follow the abstract and Varble et al. (2024). Both papers are CC BY-NC-ND; no text or code from them, or from PyFLEXTRKR, is used.
+
 ## Ensembles and machine learning
 
 ### Adaptive ensemble member count (opt-in)
@@ -4760,6 +4809,11 @@ with `woof fetch --member 0,1,...` and at least one of:
   member k + 1. HealDA v2 refuses it.
 - `--da-inflate ALPHA` (opt-in, with one of the above): member k past 0
   becomes `x0 + ALPHA (x_k - x0)` about the control.
+
+The same pieces are importable without the Earth2Studio runtime as
+`woof.ml_da_members` (`plan`, `member_observations`,
+`aida_background_member`, `inflate`; numpy and pandas only, opt-in, same
+seed gives the same members).
 
 `--da-obs-deny TYPES` drops observation types from every member, and
 from a single analysis. Seeds are `SeedSequence(--seed).spawn(N)`, with

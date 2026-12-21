@@ -46,6 +46,7 @@ from woof.hex.timestep_admission import (
     admit_timestep,
     edge_length_authority,
 )
+from woof.hex.netcdf_lock import NETCDF
 
 __all__ = [
     "MeshBindingError",
@@ -1438,7 +1439,7 @@ def _static_edge_authority(static_path: Path) -> EdgeLengthAuthority:
 
     import netCDF4
 
-    with netCDF4.Dataset(str(static_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(static_path)) as dataset:
         raw_dc = dataset.variables.get("dcEdge")
         if raw_dc is None:
             raise MeshBindingMismatch(
@@ -1464,7 +1465,7 @@ def _grid_cell_spacing(grid_path: Path, len_disp_m: float) -> Any:
 
     import netCDF4
 
-    with netCDF4.Dataset(str(grid_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(grid_path)) as dataset:
         raw = dataset.variables.get("meshDensity")
         if raw is None:
             return None
@@ -1485,7 +1486,7 @@ def _grid_cell_coordination(grid_path: Path) -> Any:
 
     import netCDF4
 
-    with netCDF4.Dataset(str(grid_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(grid_path)) as dataset:
         raw = dataset.variables.get("nEdgesOnCell")
         if raw is None:
             raise MeshBindingMismatch(
@@ -1504,7 +1505,7 @@ def _static_dual_edges(static_path: Path) -> tuple[Any, Any, Any]:
 
     import netCDF4
 
-    with netCDF4.Dataset(str(static_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(static_path)) as dataset:
         missing = [
             name
             for name in ("dvEdge", "dcEdge")
@@ -1576,7 +1577,7 @@ def regional_mask_digest(grid_path: Path) -> str:
 
     import netCDF4
 
-    with netCDF4.Dataset(str(grid_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(grid_path)) as dataset:
         missing = [
             name
             for name in _REGIONAL_MASK_NAMES
@@ -1677,7 +1678,8 @@ def _require_file(role: str, path: Path, want_bytes: int, want_sha: str, mesh: s
         record["registered"] = {"bytes": int(want_bytes), "sha256": str(want_sha)}
         import netCDF4
         try:
-            netCDF4.Dataset(str(resolved)).close()
+            with NETCDF, netCDF4.Dataset(str(resolved)):
+                pass
         except OSError as error:
             raise MeshBindingMismatch(
                 f"mesh {mesh!r}: {role} {resolved} is not the registered file and cannot be read as netCDF ({error})"
@@ -1690,7 +1692,7 @@ def _require_file(role: str, path: Path, want_bytes: int, want_sha: str, mesh: s
 def _inspect_grid(grid_path: Path, binding: MeshBinding) -> dict[str, Any]:
     import netCDF4
 
-    with netCDF4.Dataset(str(grid_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(grid_path)) as dataset:
         dims = {key: len(value) for key, value in dataset.dimensions.items()}
         observed_cells = dims.get("nCells")
         observed_edges = dims.get("nEdges")
@@ -1757,7 +1759,7 @@ def _inspect_static(
 ) -> dict[str, Any]:
     import netCDF4
 
-    with netCDF4.Dataset(str(static_path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(static_path)) as dataset:
         dims = {key: len(value) for key, value in dataset.dimensions.items()}
         radius = float(getattr(dataset, "sphere_radius", 0.0) or 0.0)
         raw_nominal = dataset.variables.get("nominalMinDc")
@@ -1897,7 +1899,7 @@ def _inspect_init_column(
             f"mesh {binding.name!r}: init {path} does not exist, so its column "
             "cannot be checked against the row"
         )
-    with netCDF4.Dataset(str(path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(path)) as dataset:
         dims = {key: len(value) for key, value in dataset.dimensions.items()}
     levels = dims.get("nVertLevels")
     interfaces = dims.get("nVertLevelsP1")
@@ -2092,6 +2094,31 @@ def _claim_parts(claim: str) -> tuple[str, str, str, str, str]:
     return head, using, schemes, at, tail
 
 
+def convection_bind_line(decision: Mapping[str, Any]) -> str:
+    """The bind's one log line on the convection decision, naming the threshold of the rule that decided.
+
+    THE BREAKAGE IT PREVENTS (0.7.10 card proof, SHIELD Oklahoma, P3 on a 3 km region graded to 7.7 km): the line
+    always named the 3 km ruling's threshold, so the run logged "finest spacing 3000.0 m vs 3000 m threshold -> off
+    (resolution)".  3,000 m is not below 3,000 m, and the rule that switched convection off, P3 and ISHMAEL on a
+    limited-area mesh whose finest cell is under 4,000 m (woof.hex.convection_admission.EXPLICIT_ICE_RULING), went
+    unnamed.  When that rule applies the line names it and its 4,000 m; every other decision's line is unchanged.
+    """
+
+    rule = decision.get("explicit_ice_rule") or {}
+    if rule.get("applied"):
+        threshold = (
+            f"{float(rule['threshold_m']):.0f} m threshold of the P3 and ISHMAEL "
+            f"limited-area rule"
+        )
+    else:
+        threshold = f"{decision['threshold_m']:.0f} m threshold"
+    return (
+        f"[mesh-binding] convection: finest spacing "
+        f"{decision['finest_spacing_m']:.1f} m vs {threshold} -> "
+        f"{decision['scheme']} ({decision['source']})"
+    )
+
+
 def bind_mesh(
     proof: Any,
     mesh_name: str,
@@ -2101,13 +2128,14 @@ def bind_mesh(
     forecast: Any = None,
     verify_frozen_sources: bool = True,
     convection: str = "auto",
+    microphysics: Any = None,
+    limited_area: bool = False,
     pbl_cadence: str = "auto",
     experimental_dt: bool = False,
     init: Path | None = None,
     pbl: str = "ysu",
     les_model: str | None = "off",
     allow_pbl_off_gray_zone: bool = False,
-    microphysics: str | None = "mp_wsm6",
     time_integration_order: int = mpas_defaults.DEFAULT_TIME_INTEGRATION_ORDER,
     acoustic_substeps: int = mpas_defaults.DEFAULT_ACOUSTIC_SUBSTEPS,
     radiation_seconds: float = mpas_defaults.DEFAULT_RADIATION_SECONDS,
@@ -2119,6 +2147,10 @@ def bind_mesh(
     soil_levels: int | None = None,
 ) -> dict[str, Any]:
     """Cross-examine, stability-admit, and bind one registered mesh before CUDA.
+
+    ``microphysics`` (the run's microphysics selector) and ``limited_area`` (the run is handed a boundary series) are
+    what the convection decision reads besides the spacing (woof.hex.convection_admission): the forecast door passes
+    the run's own, and the driver holds its own to them.
 
     ``max_wind_m_s`` is the run's ``--max-wind``: the largest horizontal
     wind the advective stability estimate assumes, in place of the row's
@@ -2145,8 +2177,7 @@ def bind_mesh(
     (``nVertLevels``) is held to the row's and the bound modules take that
     count.  ``pbl``/``les_model``/``allow_pbl_off_gray_zone`` decide the PBL
     slot (:mod:`woof.hex.pbl_admission`) from this mesh's finest spacing.
-    ``microphysics`` is the run's ``config_microp_scheme`` (the frozen WSM6
-    lane by default); with ``pbl`` it sets the deepest column the bind admits
+    ``microphysics`` is also the run's ``config_microp_scheme`` for the column; with ``pbl`` it sets the deepest column the bind admits
     (:func:`woof.hex.vertical_spec.hex_column_level_ceiling`).  ``None`` means
     the caller cannot name it yet, and the forecast driver checks the
     resolved scheme before it seals the physics seam.
@@ -2296,15 +2327,12 @@ def bind_mesh(
         cell_spacing_m=_grid_cell_spacing(
             Path(files["grid"]["path"]), float(binding.nominal_dx_m)
         ),
+        microphysics=microphysics,
+        limited_area=limited_area,
     )
     observed["convection_admission"] = convection_decision
     cumulus_scheme = convection_decision["constructor_scheme"]
-    log(
-        f"[mesh-binding] convection: finest spacing "
-        f"{convection_decision['finest_spacing_m']:.1f} m vs "
-        f"{convection_decision['threshold_m']:.0f} m threshold -> "
-        f"{convection_decision['scheme']} ({convection_decision['source']})"
-    )
+    log(convection_bind_line(convection_decision))
     # The surface/PBL cadence is taken here from the run's timestep.  'auto'
     # is the weld (config_bldt_seconds = config_dt), which is MPAS-A's own
     # default (config_pbl_interval = 'none' -> dt_pbl = dt,

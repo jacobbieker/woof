@@ -321,8 +321,10 @@ def test_the_table_road_hands_licences_and_batches_only_to_a_generated_row(tmp_p
     for source, member_rows in (("earth2-fcn3", ["earth2-fcn3"]), ("gfs", [])):
         seen.clear()
         value = {"paths": {"met": str(tmp_path / source)}, "lead_hours": 0, "boundary_interval_hours": 6, "hours": 6,
-                 "source": {"id": source}, "cycle": "2025-06-15T00", "member_rows": member_rows, "member": 1}
-        args = argparse.Namespace(workers=1, accept_licence=["CC BY 4.0"], earth2_input=[tmp_path / "batch"],
+                 "source": {"id": source}, "cycle": "2025-06-15T00", "member_rows": member_rows, "member": 1,
+                 # the plan stage writes --earth2-input here (upstream 1.2.10: one forecast every hour reads)
+                 **({"earth2_input": str(tmp_path / "batch")} if member_rows else {})}
+        args = argparse.Namespace(workers=1, accept_licence=["CC BY 4.0"], earth2_input=tmp_path / "batch",
                                   earth2_ic_source="ifs")
         regional_door._stage_intermediate_from_table(args, value, Status())
         assert all(argv.count("--accept-licence") == 1 for argv in seen)
@@ -331,9 +333,14 @@ def test_the_table_road_hands_licences_and_batches_only_to_a_generated_row(tmp_p
         # a run that names neither writes the command it always wrote
         seen.clear()
         (tmp_path / source / "intermediate-receipt.json").unlink()
+        value.pop("earth2_input", None)       # nor a plan made without --earth2-input
         regional_door._stage_intermediate_from_table(argparse.Namespace(workers=1), value, Status())
-        assert not any("--accept-licence" in argv or "--earth2-input" in argv or "--earth2-ic-source" in argv
-                       for argv in seen)
+        assert not any("--accept-licence" in argv or "--earth2-ic-source" in argv for argv in seen)
+        # upstream 1.2.10: a generated row's leads read the one forecast this stage made, and nothing else
+        shared = str(tmp_path / source / "forecast")
+        assert all(argv[argv.index("--earth2-input") + 1].startswith(shared)
+                   for argv in seen if "--earth2-input" in argv)
+        assert any("--earth2-input" in argv for argv in seen) == bool(member_rows)
 
 
 def test_a_supplied_batch_that_falls_short_is_refused_before_any_member_runs(tmp_path, monkeypatch):
@@ -433,7 +440,7 @@ def test_the_background_decode_carries_the_door_s_licences_and_earth2_batch(tmp_
     # B9 gate (pb, 2026-12-14): the background half dropped --earth2-input, so each lead ran its own FCN3 job
     from woof.hex import regional_door
 
-    args = argparse.Namespace(accept_licence=["cc-by-4.0"], earth2_input=[tmp_path / "batch"], earth2_ic_source="era5")
+    args = argparse.Namespace(accept_licence=["cc-by-4.0"], earth2_input=tmp_path / "batch", earth2_ic_source="era5")
     words = regional_door._generation_words(args)
     plan = tmp_path / "regional-plan.json"
     plan.write_text(json.dumps({"hours": 3}))
@@ -441,7 +448,7 @@ def test_the_background_decode_carries_the_door_s_licences_and_earth2_batch(tmp_
     monkeypatch.setattr(regional_door, "_stage_intermediate_from_table", lambda a, value, status: seen.append(a))
     assert regional_door._decode_table_source([str(plan), "6", *words]) == 0
     assert seen[0].workers == 6 and seen[0].accept_licence == ["cc-by-4.0"]
-    assert seen[0].earth2_input == [str((tmp_path / "batch").absolute())] and seen[0].earth2_ic_source == "era5"
+    assert seen[0].earth2_input == str((tmp_path / "batch").absolute()) and seen[0].earth2_ic_source == "era5"
     assert regional_door._generation_words(argparse.Namespace()) == []
 
 

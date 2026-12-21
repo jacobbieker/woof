@@ -94,7 +94,7 @@ def test_the_named_forecast_pair_is_masked_digest_identical(receipts):
 SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     "src/hexcore/cuda_driver.py": {
         "recorded": "cb6477ef2fd02ad551e9b6c8af0724c94fc4d90bdc712fff1378d218662f5d04",
-        "current": "14c23d147d2f60784ae164c001d34c372b5f7072d74a5347cef80b9e92e1fb75",
+        "current": "9e475372bfb2d05d5509c5ee81fa2c6c6b5c7577bcecb60f30439a7aa68635c7",
         "why": (
             "Upstream 1.2.0/1.2.1 sync (2026-12-04): re-derived from the merged "
             "bytes (upstream 1.2.0 host-side edits plus the fork's; 1.2.1 leaves "
@@ -154,7 +154,7 @@ SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     },
     "src/hexcore/cuda_regional_forecast_v841.py": {
         "recorded": "3aa30ec3c3a11c1152a67d1fcbc8b2d470fd8ac2446ec8f7ec34906873421e88",
-        "current": "b0ed871532e67bd6a9a4e139b041df9bfeb1ee65e1067bf7a2bf0b1d4bb78704",
+        "current": "d66db5150dd4e547f169a8c10b517e5ee498ee5a6b9234b1a9c361739fd1bfe9",
         "why": (
             "2026-11-19 current-source refresh: host-side merges only "
             "(scratch outputs #614, the LBC tendency cache #640, the opt-in "
@@ -420,7 +420,7 @@ SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     },
     "src/hexcore/cuda_transport_v841.py": {
         "recorded": "55c66759d9c81f65ed71ce77570897c102fd64661da6ad6c37b438b27771ab23",
-        "current": "9af78ec02d8dca6d1733b506e96fc86d8e73d5cd49717e013f5b3943a61331b8",
+        "current": "b38196822df541cf767baab964d578b2dfcf95dff1d37a45e23dc8fded92e9a3",
         "why": (
             "2026-10-28 level-parallel integer zero classification: cells then "
             "levels preserve uint32 OR exactly; fast and strict device "

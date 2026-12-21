@@ -598,19 +598,10 @@ class ResidentNestedEdgeFactory:
                 edge.feedback_prepare(parent_clocks=[node.parent.clock for node in nodes], child_clocks=[node.clock for node in nodes])
                 edge.feedback_commit()
                 parent.copy_mutations_to_originals(tuple(_STATE_NAMES.get(name, name) for name in self.fields[gid]))
-                # The rest of the original commit follows the restriction on
-                # each member's own state: trajectories, the slab/Noah-MP/SSiB
-                # surface inventories, exact mode's base state, and the
-                # Registry surface/physics feedback (map factors and geography
-                # included). None of them reads or writes a packed field.
-                from woof.core.trajectory import feedback as trajectory_feedback
-                for request, node in zip(group.requests, nodes, strict=True):
-                    coupler, run = node.coupler, request.binding.context.run
-                    run(trajectory_feedback, node.parent.state, node.state)
-                    run(coupler._feedback_scheme_surfaces, node)
-                    run(coupler._feedback_base_state, node)
-                    run(coupler._feedback_surface, coupler._prepared_feedback["surface"])
-                    run(coupler.feedback_registry_fields, node)
+                # The rest of the original commit (trajectories, scheme surfaces,
+                # exact mode's base state, Registry surface and physics rows) runs
+                # on each member's own state in the replay
+                # (NestCoupler.feedback_commit_beside_packed_edge).
         elif kind == "feedback_finalize":
             edge.feedback_finalize()
             # Exact mode re-diagnoses nothing after feedback; the bank's p/al/alt
@@ -979,6 +970,9 @@ def _replay_edge_metadata(node, edge, kind, slot):
             if candidate is not node or kind != "feedback_commit":
                 raise ValueError("packed feedback metadata replay differs from the original child")
             if original.feedback:
+                # The packed edge wrote the prognostics; the original coupler
+                # writes every other feedback row on this member.
+                original.feedback_commit_beside_packed_edge(node, start=start)
                 original.feedback_count += 1
                 original.last_feedback_ticks = int(node.clock.ticks)
 

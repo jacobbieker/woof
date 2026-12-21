@@ -2,6 +2,7 @@
 from types import SimpleNamespace
 import numpy as np
 import pytest
+import _numerics_child
 from woof.core import ssib
 from woof.physics_registry import column_surface_contract
 from woof.wrf_exact import ENABLED
@@ -76,7 +77,18 @@ def test_strided_fields_and_rebound_atmosphere_round_trip():
 
 @pytest.mark.gpu
 def test_resident_fields_match_records_bitwise_on_all_oracle_columns():
-    """The same arithmetic reaches strided fields, including integer snow state."""
+    """The same arithmetic reaches strided fields, including integer snow state.
+
+    Bitwise under WRF-exact arithmetic (--fmad=false), where the packed and the
+    resident builds of ssib.cu have one rounding.  Default arithmetic contracts
+    multiply-adds, and NVRTC contracts the two builds differently (114-117 of
+    8658 words at a few ULP on sm_120, under either loader route), so a default
+    process runs this in a WRF-exact child.
+    """
+    from woof import wrf_exact
+    if not wrf_exact.ENABLED:
+        pytest.skip("bitwise under GPUWM_WRF_EXACT=1 "
+                    "(test_resident_fields_match_records_in_a_wrf_exact_child)")
     import json
     from pathlib import Path
     import cupy as cp
@@ -121,14 +133,13 @@ def test_resident_fields_match_records_bitwise_on_all_oracle_columns():
         ssib.step(static,packed,owner.forcing,nz=nz,itimestep=step+1)
         ssib.step_fields(owner,rec,nz=nz,itimestep=step+1,status=status)
         actual = cp.stack([target(name).astype(cp.float32).reshape(-1) for name in ssib.STATE])
-        if ENABLED:
-            np.testing.assert_array_equal(actual.get().view('u4'),packed.get().view('u4'))
-        else:
-            # The resident and packed units are two compiled layouts of one
-            # source; without --fmad=false NVRTC contracts them differently,
-            # so the default build agrees to within an ulp (exact mode is
-            # bitwise, above).
-            from woof.core.fp32_ulp import monotone_fp32_key
-            got = monotone_fp32_key(actual.get()).astype(np.int64)
-            want = monotone_fp32_key(packed.get()).astype(np.int64)
-            assert int(np.abs(got - want).max()) <= 1
+        np.testing.assert_array_equal(actual.get().view('u4'),packed.get().view('u4'))
+
+
+@pytest.mark.gpu
+def test_resident_fields_match_records_in_a_wrf_exact_child():
+    from woof import wrf_exact
+    if wrf_exact.ENABLED:
+        pytest.skip("this process is WRF-exact: the bitwise check ran in place")
+    _numerics_child.run(__file__, ["test_resident_fields_match_records_bitwise_on_all_oracle_columns"],
+                        "strict", "1")
