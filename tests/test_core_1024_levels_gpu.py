@@ -1,6 +1,6 @@
 """The WRF route's core at 1,024 levels: the implicit vertical advection
-(IEVA) solve, the partial-depth nest's w''-phi'' solve and legacy RRTMG
-shortwave.  RTE+RRTMGP and legacy longwave are in tests/test_rrtmgp.py and
+(IEVA) solve.  The ladders and prices are in tests/test_core_1024_levels.py,
+RTE+RRTMGP and legacy longwave are in tests/test_rrtmgp.py and
 tests/test_rrtmg_lw_deep_columns.py; the acoustic tiers in
 tests/test_deep_columns.py.
 
@@ -12,33 +12,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
-
-def test_the_ieva_ladder_keeps_its_shallow_tiers_and_reaches_1024():
-    from woof.core.ieva_constants import level_tier
-    assert [level_tier(n) for n in (1, 64, 65, 128, 129, 256)] == [65, 65, 129, 129, 257, 257]
-    assert [level_tier(n) for n in (257, 512, 513, 1024)] == [513, 513, 1025, 1025]
-    with pytest.raises(ValueError, match="1024 half levels"):
-        level_tier(1025)
-
-
-def test_the_ieva_price_follows_the_tier():
-    from woof.core.preflight import IEVA_TIER_FRAME
-    assert [IEVA_TIER_FRAME.frame_bytes(t) for t in (65, 257, 1025)] == [1040, 4112, 16400]
-
-
-def test_the_partial_nest_solve_takes_the_acoustic_ladder(monkeypatch):
-    """At 128 levels or fewer no define is injected; deeper, only the tier."""
-    from woof.core import kernels, partial_nest_dyn as pn
-    seen = []
-    monkeypatch.setattr(pn, "get_kernel", lambda *a: seen.append(("plain", a)))
-    monkeypatch.setattr(kernels, "get_kernel_int_defines", lambda *a: seen.append(("tier", a)))
-    for nz in (40, 128, 129, 1024):
-        pn._w_phi_top_kernel("advance_w_phi_top", nz)
-    base = ("nest_top", "advance_w_phi_top")
-    assert seen == [("plain", base), ("plain", base),
-                    ("tier", base + ((("WPHI_MAX_LEV", 193),),)),
-                    ("tier", base + ((("WPHI_MAX_LEV", 1025),),))]
 
 
 def _solve(nz: int, tier: int):

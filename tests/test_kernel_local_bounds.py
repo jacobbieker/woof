@@ -542,6 +542,15 @@ def test_the_rrtmgp_rte_layer_frames_are_what_preflight_prices():
             int(_rte_kernel("rrtmgp_lw_noscat", nz + lw_upper)
                 .attributes["local_size_bytes"]))
         assert compiled <= pf.rrtmgp_rte_frame_bytes(nz, p_top), (nz, p_top)
+    # Above 256 levels the paired solvers are priced too.
+    for nz, p_top in ((257, 100.0), (512, 5000.0), (1024, 100.0)):
+        lw_upper, sw_upper = rrtmgp_above_model_layer_counts(p_top)
+        for name, layers, one in (
+                ("rrtmgp_sw_2stream_pair", nz + sw_upper, "longwave"),
+                ("rrtmgp_lw_noscat_pair", nz + lw_upper, "shortwave")):
+            compiled = int(_rte_kernel(name, layers).attributes["local_size_bytes"])
+            assert compiled <= pf.rrtmgp_rte_frame_bytes(
+                nz, p_top, **{one: False}), (name, nz, compiled)
 
 
 def test_hail_frames_bound_the_actual_production_image():

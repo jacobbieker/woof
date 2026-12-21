@@ -3614,6 +3614,17 @@ RRTMGP_RTE_SW_TIER_FRAME = TieredKernelFrame(
     "rrtmgp_rte", "RRTMGP_MAX_LAYERS", 128, 28, alignment_bytes=16)
 #: ``rrtmgp_lw_noscat``'s two ``float[RRTMGP_MAX_LAYERS]`` columns.
 RRTMGP_RTE_LW_BYTES_PER_LAYER = 8
+#: The default mode solves all-sky and clear-sky in one pass
+#: (``rrtmgp_sw_2stream_pair``, ``rrtmgp_lw_noscat_pair``), whose column
+#: arrays are wider: 52 and 17 B a layer (PTX depot of the default unit at
+#: 128, 257 and 1,025 layers, NVRTC compute_86, 2026-12-21).  Priced above
+#: 256 model levels only.  At 256 or fewer the price is still the unpaired
+#: solver's, short of the pair by up to 6,176 B a thread, because raising it
+#: would refuse runs that are admitted today.
+RRTMGP_RTE_PAIR_LEVELS = 256
+RRTMGP_RTE_SW_PAIR_BYTES_PER_LAYER = 52
+RRTMGP_RTE_LW_PAIR_BYTES_PER_LAYER = 17
+RRTMGP_RTE_PAIR_FIXED_BYTES = 48
 
 
 def rrtmgp_rte_frame_bytes(nz: int, p_top: float, *, longwave: bool = True,
@@ -3636,7 +3647,26 @@ def rrtmgp_rte_frame_bytes(nz: int, p_top: float, *, longwave: bool = True,
             max(spec.shipped_tier, nz + sw_upper)))
     if longwave:
         frame = max(frame, RRTMGP_RTE_LW_BYTES_PER_LAYER * (nz + lw_upper))
+    if nz > RRTMGP_RTE_PAIR_LEVELS:
+        if shortwave:
+            frame = max(frame, RRTMGP_RTE_PAIR_FIXED_BYTES
+                        + RRTMGP_RTE_SW_PAIR_BYTES_PER_LAYER * (nz + sw_upper))
+        if longwave:
+            frame = max(frame, RRTMGP_RTE_PAIR_FIXED_BYTES
+                        + RRTMGP_RTE_LW_PAIR_BYTES_PER_LAYER * (nz + lw_upper))
+        frame = -(-frame // 16) * 16
     return frame
+
+
+def vert_interp_frame_bytes(parent_levels: int) -> int:
+    """``vert_interp``'s frame when a child reads a parent this deep: the
+    recorded 768 B at the 64-level tier, plus the two column arrays."""
+    from woof.ingest.vert import wrf_vert_interp_level_tier
+    tier = wrf_vert_interp_level_tier(int(parent_levels) + 1)
+    row = int(KERNEL_MAX_LOCAL_SIZE_BYTES["vert_interp"])
+    # No tier: the CPU bridge runs it.  To the 256 tier the row stands.
+    return row if tier is None or tier <= 256 else row + 8 * (tier - 64)
+
 
 LIN_TIER_FRAME = TieredKernelFrame("lin", "LIN_KMAX", 128, 60)
 # The linear frame is evaluated at the launcher's 128/256/512 tiers.
@@ -5320,6 +5350,12 @@ def kernel_local_frame_bytes(
             dc, prices_refl=prices_refl)]
     if sase_frames:
         frames[SASE_TIER_FRAME.module] = max(sase_frames)
+
+    # A nest's preparation compiles the interpolation at its parent's depth.
+    if len(exp.domains) > 1:
+        frames["vert_interp"] = max(
+            [frames.get("vert_interp", 0)]
+            + [vert_interp_frame_bytes(dc.run.nz) for dc in exp.domains])
 
     # ``rrtmgp_rte`` compiles its solvers to each call's radiation layer
     # count, so a domain whose column passes 128 layers prices above the

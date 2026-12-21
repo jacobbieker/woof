@@ -417,6 +417,34 @@ def test_the_column_tier_is_an_allocation_size_and_moves_no_bit():
 
 @requires_gpu
 @pytest.mark.gpu
+@pytest.mark.parametrize("nsource", [255, 256, 300, 1024])
+def test_the_deep_tiers_give_the_cpu_bridges_words(nsource):
+    """Sources of 256 to 1,024 levels ran on the bridge before the tiers."""
+    import cupy as cp
+    from woof.ingest.cpu_backend import CpuPreprocessBackend
+    from woof.ingest.vert import wrf_vert_interp_gpu
+
+    try:
+        bridge = CpuPreprocessBackend()
+    except (FileNotFoundError, OSError) as exc:
+        pytest.skip(f"native CPU bridge is not built: {exc}")
+    source, values, psfc, sfc_values, target = _deep_columns(nsource, 77)
+    for extrap in ("constant", "temperature"):
+        for logp in (True, False):
+            got = wrf_vert_interp_gpu(
+                cp.asarray(values, cp.float32),
+                cp.asarray(sfc_values, cp.float32),
+                cp.asarray(source, cp.float32), cp.asarray(psfc, cp.float32),
+                cp.asarray(target, cp.float32),
+                interp_in_logp=logp, extrap=extrap)
+            np.testing.assert_array_equal(
+                cp.asnumpy(got), bridge.wrf_vertical_interpolate(
+                    values, sfc_values, source, psfc, target,
+                    interp_in_logp=logp, extrap=extrap))
+
+
+@requires_gpu
+@pytest.mark.gpu
 def test_a_column_deeper_than_the_top_tier_runs_on_the_cpu_bridge():
     """1,100 levels: the CUDA backend hands the plan to the CPU bridge.
 
