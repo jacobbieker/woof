@@ -191,6 +191,14 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                                                                 "(mp_thompson_aerosols)",
                                         "mp_kessler": "hex Kessler microphysics port (mp_kessler)"}},
             "breakage": "precipitable water divides the dry density by (1+qv) a second time (0.6 % low, up to 1.3 %)"},
+    # OB2 (W09, hex-only): KF TPMIX2/TPMIX2DD (module_cu_kfeta.F:2404-2431, 2691-2713) index the flat TTAB/QSTAB/THE0K
+    # lookup with IPTB/ITHTB unbounded; WRF prints a diagnostic and reads on.  Correct mode clamps IPTB to 1..219 and
+    # ITHTB to 1..249; exact mode keeps the read and refuses once one leaves the 110423-word buffer.
+    "OB2": {"slots": {"convection": ("cu_kain_fritsch",)},
+            "owners": {"convection": "hex Kain-Fritsch convection port (cu_kain_fritsch)"},
+            "breakage": "KF's saturation lookup reads the wrong table, or memory past the table buffer, where the "
+                        "lifting-condensation pressure or the equivalent potential temperature leaves the table range "
+                        "(about 12 % of one 11776-column test deck)"},
 })
 #: The reason every slot gap carries, and what the run does instead.
 GAP_REASON = "slot does not implement it"
@@ -662,6 +670,8 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("RP6")
     if on("microphysics"):
         active.add("WB3")
+    if on("convection") and selectors["convection"] == "cu_kain_fritsch":
+        active.add("OB2")
     if on("microphysics") and selectors["microphysics"] == "mp_wsm6":
         active.add("WB5")
     return frozenset(active - skip)

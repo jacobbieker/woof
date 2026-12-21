@@ -36,6 +36,7 @@ specifics here.
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
   - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
+  - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
@@ -2053,6 +2054,26 @@ config_convection_scheme=cu_ntiedtke` is an opt-in that removes most of it (Gulf
 65 g/m2) but weakens the storm (999 against 995 hPa at 120 km; 989 against 985 at 60 km), under-makes trade-cumulus
 cloud water and does not meet the coupled wake gate. No default changed. Numbers and caveats: PHYSICS.md, "Hex
 `convection_permitting` on warm-pool oceans".
+
+### Kain-Fritsch lookup-table overrun (OB2)
+
+`TPMIX2` and `TPMIX2DD` index the flat KF lookup buffer (TTAB, QSTAB, THE0K,
+ALU; 110423 words) with `IPTB` and `ITHTB` unbounded
+(`module_cu_kfeta.F:2404-2431`, `:2691-2713`). WRF prints a diagnostic when
+`IPTB >= 220` or `<= 1`, or `ITHTB >= 250` or `<= 1`, and reads on: past
+column 250 it reads the next TTAB column, past row 220 another table, and
+far enough it leaves the buffer. In correct mode (the default, finding OB2,
+`--physics-correct-skip OB2` turns it off) hex clamps `IPTB` to 1..219 and
+`ITHTB` to 1..249, so every read stays in its own table. In exact mode the
+upstream reads stay word for word, including those that land in the wrong
+table; the kernel counts a read that leaves the buffer and the step then
+stops with a message naming OB2, through the deferred device check. On the
+oracle's 11776-column deck 1252 columns have an index outside the clamp range
+and 415 of them change words in correct mode (63811 words); none leaves the
+buffer, so exact mode does not refuse there. The WRF route's KF
+(`woof/core/kernels/kf.cu`) is a separate port that clamps the flat table
+offset; it is not changed. Words:
+`components/hex/tests/mpas_ob2_v842/fixtures/ob2_kf_words.npz`.
 
 ## Chemistry, smoke and fire
 
