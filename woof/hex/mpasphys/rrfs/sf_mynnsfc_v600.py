@@ -3612,7 +3612,8 @@ def run_packed(fields, options, *, vegtype=None, errors=None,
             raise TypeError('MYNN-SFC integer carriers require contiguous int32 (nCells,) storage')
     if n:
         compiled=module(waves=ocean_z0 is not None, corrections=corrections)
-        status=cp.ndarray((1,),cp.int32,memptr=compiled.get_global('w09_nzol_status'))
+        from ..deferred_checks_v842 import device_global
+        status=device_global(compiled,'w09_nzol_status',cp.int32)
         status.fill(0)
         compiled.get_function('mynnsfc_columns')(((n+127)//128,),(128,),
             (fields,options,vegtype,errors,np.float32(xice_threshold),np.uint64(present),np.int32(n),

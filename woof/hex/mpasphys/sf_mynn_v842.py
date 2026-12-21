@@ -1260,7 +1260,8 @@ def run_packed(fields, constants, *, itimestep, isfflx=1, spp_pbl=False,
         wave_args = (ocean_z0,)
     if n:
         module = _module(waves=ocean_z0 is not None)
-        status = cp.ndarray((1,), cp.int32, memptr=module.get_global('w09_nzol_status'))
+        from .deferred_checks_v842 import device_global
+        status = device_global(module, 'w09_nzol_status', cp.int32)
         status.fill(0)
         module.get_function('sf_mynn_columns')(
             ((n + 63) // 64,), (64,),
