@@ -30,6 +30,23 @@ def test_case_inputs_are_the_recorded_bytes():
 
 
 @pytest.mark.parametrize("precision", BOTH)
+def test_the_generator_reproduces_the_recorded_inputs_to_rounding(precision):
+    """The recorded words come from one host's libm; the generator here must still build those meshes."""
+    tolerance = {"r4": 1.0e-5, "r8": 1.0e-13}[precision]
+    for row, made, recorded in zip(oo.CASES, oo.cases(precision, recorded=False), oo.cases(precision), strict=True):
+        radius = row[3]
+        for pool, name, kind, _ in oo.FIELDS:
+            if kind not in (oo.REAL, oo.INT):
+                continue
+            got, want = made["pools"][pool][name], recorded["pools"][pool][name]
+            assert got.shape == want.shape and got.dtype == want.dtype, (row[0], name)
+            if kind == oo.INT:
+                assert (got == want).all(), (row[0], name)
+            else:
+                assert np.abs(got - want).max() <= tolerance * max(radius, np.pi), (row[0], name)
+
+
+@pytest.mark.parametrize("precision", BOTH)
 def test_fixture_covers_the_branches(precision):
     fixture = oo.load_fixture(precision)
     cases = {case["name"]: case for case in oo.cases(precision)}
