@@ -1143,6 +1143,14 @@ def build_parser(*, prog=None):
 DOOR = 'woof run --wrfinput'
 
 
+def _door_initialization(initialization, plan_path, outdir):
+    """``initialization``, or the analysis door's wrapper of it when a plan was resolved."""
+    if plan_path is None:
+        return initialization
+    from woof.da.analysis_door import AnalysisInitialization, load_plan
+    return AnalysisInitialization(initialization, load_plan(plan_path), outdir=outdir)
+
+
 #: Backends with no NVIDIA card for the supervisor to select.  The supervised
 #: launch reserves its card through nvidia-smi (woof.supervisor.select_gpu),
 #: so on these it failed closed before a step ("nvidia-smi was not found")
