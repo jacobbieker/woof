@@ -184,7 +184,7 @@ def to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
         brace = body.index("{", k)
         pieces += [body[last:k - 1], ", char* gpuwm_cws_param, int gpuwm_col0)",
                    body[k:brace + 1],
-                   "\n    if(threadIdx.x==0)gpuwm_cws_shared=gpuwm_cws_param;__syncthreads();"]
+                   "\n    if(threadIdx.x==0)gpuwm_cws_shared[0]=gpuwm_cws_param;__syncthreads();"]
         last = brace + 1
         entries += 1
     pieces.append(body[last:])
@@ -201,11 +201,11 @@ def to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
     prelude = (
         "// GPUWM_COLUMN_WORKSPACE: column arrays in a device workspace, one\n"
         "// contiguous slot per thread of the launch (woof.core.column_workspace).\n"
-        "__shared__ char* gpuwm_cws_shared;\n"
+        "__shared__ char* gpuwm_cws_shared[1];\n"
         f"#define GPUWM_CWS_STRIDE {stride}ull\n"
         "__device__ __forceinline__ char* gpuwm_cws(unsigned long long offset)\n"
         "{\n"
-        "    return gpuwm_cws_shared\n"
+        "    return gpuwm_cws_shared[0]\n"
         "        + (unsigned long long)(blockIdx.x * blockDim.x + threadIdx.x)\n"
         "          * GPUWM_CWS_STRIDE + offset;\n"
         "}\n")
@@ -215,11 +215,11 @@ def to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
 _PRELUDE = (
     "// GPUWM_COLUMN_WORKSPACE: column arrays in a device workspace, one\n"
     "// contiguous slot per thread of the launch (woof.core.column_workspace).\n"
-    "__shared__ char* gpuwm_cws_shared;\n"
+    "__shared__ char* gpuwm_cws_shared[1];\n"
     "#define GPUWM_CWS_STRIDE {stride}ull\n"
     "__device__ __forceinline__ char* gpuwm_cws(unsigned long long offset)\n"
     "{{\n"
-    "    return gpuwm_cws_shared\n"
+    "    return gpuwm_cws_shared[0]\n"
     "        + (unsigned long long)(blockIdx.x * blockDim.x + threadIdx.x)\n"
     "          * GPUWM_CWS_STRIDE + offset;\n"
     "}}\n")
@@ -296,15 +296,18 @@ def unit_to_workspace(text: str, unit: str, cap: int) -> tuple[str, int]:
             k += 1
         brace = body.index("{", k)
         end = entries[n + 1].start() if n + 1 < len(entries) else len(body)
-        tail, count = _COLUMN_INDEX.subn(
+        # The entry's own body only: a called function may follow it.
+        close = body.index("\n}", brace)
+        own, count = _COLUMN_INDEX.subn(
             "gpuwm_col0+blockIdx.x*blockDim.x+threadIdx.x",
-            body[brace + 1:end], count=1)
+            body[brace + 1:close], count=1)
+        tail = own + body[close:end]
         if not count and match.group(1) not in _ONE_THREAD_ENTRIES:
             raise ValueError(f"{unit}: {match.group(1)} has no "
                              "one-thread-per-column index")
         pieces += [body[last:k - 1], ", char* gpuwm_cws_param, int gpuwm_col0)",
                    body[k:brace + 1],
-                   "\n    if(threadIdx.x==0)gpuwm_cws_shared=gpuwm_cws_param;__syncthreads();",
+                   "\n    if(threadIdx.x==0)gpuwm_cws_shared[0]=gpuwm_cws_param;__syncthreads();",
                    tail]
         last = end
     return _PRELUDE.format(stride=stride) + "".join(pieces), stride

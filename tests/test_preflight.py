@@ -6317,8 +6317,8 @@ def test_wdm6_is_priced_as_a_workspace_that_follows_nz_not_a_tiered_frame():
         tile * WDM6WS_SLOTS * 257 * 4)
     assert pf.column_workspace_bytes(big) >= pf.wdm6_column_workspace_bytes(big)
     # Deeper than the ceiling is a refusal, not a guess ...
-    with pytest.raises(ValueError, match="WDM6 requires 2 <= nz <= 256"):
-        pf.wdm6_column_workspace_bytes(exp(257))
+    with pytest.raises(ValueError, match="WDM6 requires 2 <= nz <= 1024"):
+        pf.wdm6_column_workspace_bytes(exp(1025))
     # ... and a scheme that does not launch WDM6 never reaches that bound.
     assert pf.wdm6_column_workspace_bytes(exp(300, mp_physics=10)) == 0
     assert pf.kernel_local_frame_bytes(exp(96, mp_physics=10)).get("wdm6") is None
