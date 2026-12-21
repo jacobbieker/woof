@@ -2925,13 +2925,18 @@ friends). So far:
 - The coupler's atmosphere-ocean flux, E3SM v3.2.0's
   `seq_flux_atmocn_mct` over `shr_flux_atmOcn`
   (`woof/hex/coupled/flux_atmocn_e3sm.py`, opt-in): `seq_flux_init_mct`'s
-  mask and the E3SMv1 scheme into `xao`, with the implicit stress,
-  gustiness, the cold-air outbreak scaling, the convergence switches and
-  dead models, and E3SM's and MCT's stops. real(r8), word-exact on CUDA
-  and Metal against the routines compiled verbatim on MCT. It calls
-  glibc's atan, so it runs only with `WOOF_GLIBC239_LIBM64=1` and is
-  refused by name without it. COARE, UA, the diurnal cycle, the two-way
-  wave drag and the water isotopes are refused by name.
+  mask and the E3SMv1 scheme (the default) into `xao`, with the implicit
+  stress, gustiness, the cold-air outbreak scaling, the convergence
+  switches and dead models, and E3SM's and MCT's stops. Also COARE v3.0
+  (scheme 1, implicit stress), UA (scheme 2, explicit stress) and the
+  diurnal cycle (`flux_diurnal`, over scheme 0 or COARE, its warm-layer
+  state in xao). real(r8), word-exact on CUDA and Metal against the
+  routines compiled verbatim on MCT. It calls glibc's atan, so it runs
+  only with `WOOF_GLIBC239_LIBM64=1` and is refused by name without it.
+  Refused by name: the combinations where E3SM's own result is undefined
+  (COARE with the explicit stress reads an absent array; UA and the
+  diurnal scheme 0 with the implicit stress read an unset `vscl`), the
+  two-way wave drag and the water isotopes.
 - The coupler's ocean albedos, E3SM v3.2.0's `seq_flux_ocnalb_mct`
   (`woof/hex/coupled/ocnalb_e3sm.py`, opt-in): `flux_albav`'s namelist
   albedos and radiative fractions, or the net shortwave from xao's
