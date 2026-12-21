@@ -50,9 +50,8 @@ def check_history():
     import cupy as cp
     from woof.core import sfire_spotting as sp
     rng = np.random.default_rng(20261222)
-    reached = set()
     for (ny, nx), sr_x, sr_y, pad in (((4, 6), 2, 3, 0), ((37, 51), 5, 4, 2), ((138, 138), 5, 5, 2)):
-        for kind in ("none", "burnt", "full", "nan"):
+        for kind in ("none", "burnt", "full", "ragged", "fraction", "infinite"):
             for crosswalk in (False, True):
                 fy, fx, padded = ny * sr_y, nx * sr_x, (ny + 8, nx + 8)
                 fine = dict(fire_area=rng.uniform(0, 1, (fy, fx + pad)).astype(np.float32),
@@ -61,16 +60,17 @@ def check_history():
                             nfuel_cat=rng.integers(1, 15, (fy, fx + pad)).astype(np.float32))
                 if kind != "burnt":
                     fine["fire_area"][:, fx // 3:] = 0.0
-                if kind == "nan":
-                    fine["fgip"][::3, ::2] = 0.0
-                    fine["fmc_g"][::3, ::4] = 0.0
+                if kind == "infinite":  # -(fmc / -0) gives an infinite risk
+                    fine["fgip"][::3, ::2] = -0.0
                 hist = np.zeros(padded, np.float32)
                 if kind != "none":
                     hits = rng.uniform(size=padded) < 0.3
                     hist[hits] = rng.integers(1, 9, int(hits.sum()))
-                    if kind == "nan":
+                    if kind in ("ragged", "infinite"):
                         hist[::5, ::3] = -2.0
                         hist[1::5, ::3] = 0.75
+                    if kind == "fraction":  # every count truncates to 0: the total is 0
+                        hist[hits] = 0.75
                 data = {key: _floats(rng, padded) for key in sp.COARSE_REAL_FIELDS}
                 data.update(fs_count_landed_hist=hist, fs_landing_mask=rng.integers(0, 2, padded).astype(np.int32))
                 want = {key: cp.asarray(value) for key, value in data.items()}
@@ -84,9 +84,14 @@ def check_history():
                 sp.landing_history(views, got, coarse_shape=(ny, nx), sr_x=sr_x, sr_y=sr_y, fuel_crosswalk=crosswalk)
                 for key in want:
                     _check((ny, nx, kind, crosswalk, key), got[key], want[key])
-                risk = cp.asnumpy(want["fs_fuel_spotting_risk"])
-                reached.add("full" if risk.tobytes() != data["fs_fuel_spotting_risk"].tobytes() else kind)
-    assert reached == {"none", "burnt", "full"}
+                # the kernel reached the pass this case is for
+                full = cp.asnumpy(want["fs_fuel_spotting_risk"]).tobytes() != data["fs_fuel_spotting_risk"].tobytes()
+                assert full == (kind not in ("none", "burnt")), kind
+                likelihood = cp.asnumpy(want["fs_spotting_lkhd"])
+                if kind == "fraction":
+                    assert np.isnan(cp.asnumpy(want["fs_frac_landed"])).any()
+                if kind == "infinite" and ny > 4:
+                    assert np.isnan(likelihood).any()
 
 
 if __name__ == "__main__":

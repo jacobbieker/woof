@@ -11,8 +11,9 @@ THE BREAKAGES THESE PREVENT
 2. The three exits of the history kernel: nothing landed, everything landed
    inside the fire, and the full pass. The first two leave the mask and/or
    the risk field as they were.
-3. NaN risk (0/0 moisture), negative and fractional landing counts, padded
-   cells and rows wider than the fire grid.
+3. NaN reaching the maximum (counts that all truncate to 0, or an infinite
+   risk), negative and fractional landing counts, padded cells and rows wider
+   than the fire grid.
 4. A difference that exists in one numerics mode only: the conftest pins
    strict and forecasts run fast, so both modes run in child processes.
 """
