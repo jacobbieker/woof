@@ -2161,7 +2161,9 @@ regional model: dust, sea salt, dry deposition, vertical mixing, settling,
 ageing, wet deposition and optics. RADM2 and RADM2SORG (`chem_opt = 1, 2`)
 run there with their emissions, input chemistry, regional boundary
 values, fire smoke and plume rise, aerosol feedback on radiation and
-Thompson aerosol coupling, also on the MPAS v8.4.2 suite route. An MICM
+Thompson aerosol coupling, also on the MPAS v8.4.2 suite route, except
+the radiation feedback and regional boundary values. The coupling needs
+`mp_thompson_aerosols` there. An MICM
 gas-phase option (NCAR MUSICA's Rosenbrock solver) is word-exact to its
 oracle; its photolysis is the `j_max` form by default, or a port of NCAR
 TUV-x v0.17.0 under `"photolysis": "tuvx"` (input files are fetched,

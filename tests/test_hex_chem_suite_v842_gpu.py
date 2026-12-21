@@ -69,7 +69,8 @@ def _prepared(columns):
                            qr_p=columns["qr"], u_p=columns["u"], v_p=columns["v"], w_p=columns["w"])
 
 
-def _suite(tmp_path, raw, area, *, restart=None, water=False):
+def _suite(tmp_path, raw, area, *, restart=None, water=False, registry=REGISTRY, configs=CONFIGS,
+           columns=None):
     """A SuiteChemistry on a stand-in mesh, dycore and coupling; the preparation is the step's columns."""
     path = tmp_path / "chemistry.json"
     path.write_text(json.dumps(raw))
@@ -77,11 +78,11 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False):
                            arrays={"areaCell": np.asarray(area, np.float64), "latCell": LAT, "lonCell": LON})
     zw = np.linspace(0.0, 16000.0, NZ + 1)
     vertical = SimpleNamespace(zw=zw, zgrid=np.repeat(zw[None, :], NCOL, axis=0))
-    chem = suite.SuiteChemistry(path, registry_names=REGISTRY, mesh=mesh, nlev=NZ, grid_path=path,
+    chem = suite.SuiteChemistry(path, registry_names=registry, mesh=mesh, nlev=NZ, grid_path=path,
                                 start_text=CONFIGS["config_start_time"], vertical=vertical,
-                                configs=dict(CONFIGS), dt=DT)
+                                configs=dict(configs), dt=DT)
     rng = np.random.default_rng(7)
-    host = SimpleNamespace(scalars=rng.uniform(1e-6, 1e-3, (len(REGISTRY), NZ, NCOL)).astype(np.float32))
+    host = SimpleNamespace(scalars=rng.uniform(1e-6, 1e-3, (len(registry), NZ, NCOL)).astype(np.float32))
     if restart is not None:
         chem.restart = restart["payload"]
         host.scalars = restart["scalars"].copy()
@@ -89,9 +90,9 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False):
     dycore = SimpleNamespace(atmosphere=SimpleNamespace(state=SimpleNamespace(scalars=cp.asarray(host.scalars))))
     session = _Session()
     session.pools["sfc_input", "xland"] = cp.asarray(np.where(base.WATER & water, 2.0, 1.0), dtype=cp.float32)
-    holder = SimpleNamespace(columns=None)
+    holder = SimpleNamespace(columns=columns)
     chem._columns = lambda atmosphere: _prepared(holder.columns)
-    chem.bind(dycore=dycore, cache=None, coupling=SimpleNamespace(session=session, names=REGISTRY))
+    chem.bind(dycore=dycore, cache=None, coupling=SimpleNamespace(session=session, names=registry))
     return chem, dycore, session, holder
 
 
@@ -297,6 +298,54 @@ def test_couplings_the_suite_does_not_share_are_refused(tmp_path, block, message
         suite.SuiteChemistry(path, registry_names=REGISTRY, mesh=mesh, nlev=NZ, grid_path=path,
                              start_text=CONFIGS["config_start_time"], vertical=SimpleNamespace(),
                              configs=CONFIGS, dt=DT)
+
+
+def test_the_diagnose_coupling_writes_the_suites_thompson_numbers(tmp_path, monkeypatch):
+    """Beside mp_thompson_aerosols coupling.thompson overwrites the Registry's own number rows from the source
+    composition at the start, and after a step from the step's rows: GSL's operator's words.  A number no
+    chemistry row feeds, and every other Registry row, keep theirs."""
+    from test_hex_chem_inputs import _synthetic_source
+    from woof.core.chem_mp_coupling import TARGETS, launch_niwfa, pack_terms, rows as coupled_rows
+    _synthetic_source(monkeypatch)
+    original = chem_wrf.attach_statics
+    monkeypatch.setattr(chem_wrf, "attach_statics",
+                        lambda runtime, **kw: original(runtime, lat_deg=None, lon_deg=None, fields=base._statics()))
+    seam = base._seam()
+    inputs = base._profile()
+    state2 = {n: inputs[n].copy() for n in
+              ("theta", "qv", "qc", "qr", "qi", "qs", "qg", "pressure", "rho_dry", "z_interface")}
+    seam.run_phase1(dt=DT, **inputs)
+    seam.run_phase2(**state2)
+    columns = base._columns(inputs, state2)
+    registry = (*REGISTRY, "nifa", "nwfa")      # not the WOOF row's order: the rows are found by name
+    configs = {**CONFIGS, "config_microp_scheme": "mp_thompson_aerosols"}
+    raw = {"schema": "gpuwm-hex.chemistry/v1",
+           "wrf_chem": {"chem_opt": 401, "chem_in_opt": 1, "aerosol_mp_coupling": "diagnose"}}
+    held = np.random.default_rng(7).uniform(1e-6, 1e-3, (len(registry), NZ, NCOL)).astype(np.float32)
+    chem, dycore, session, holder = _suite(tmp_path, raw, np.full(NCOL, 2.25e8), registry=registry, configs=configs,
+                                            columns=columns)
+    runtime, scalars = chem.runtime, dycore.atmosphere.state.scalars
+    assert runtime.cfg.mp_physics == 28 and runtime.coupling == "diagnose"
+    terms = pack_terms(coupled_rows(runtime.table))
+    fed = {TARGETS[t.target] for t in terms}
+    assert "nifa" in fed
+
+    def check(when):
+        want = {name: cp.asarray(held[registry.index(name)]).reshape(NZ, 1, NCOL).copy() for name in TARGETS}
+        launch_niwfa({t.name: cp.ascontiguousarray(scalars[chem.row.index_of(t.name)]).reshape(NZ, 1, NCOL)
+                      for t in terms}, terms, want["nifa"], want["nwfa"])
+        for i, name in enumerate(registry):
+            expect = cp.asnumpy(want[name]).reshape(NZ, NCOL) if name in fed else held[i]
+            assert cp.asnumpy(scalars[i]).tobytes() == expect.tobytes(), (when, name)
+
+    check("start")
+    start = cp.asnumpy(scalars[registry.index("nifa")])
+    assert (start > 0).all()
+    session.publish(seam._driver.fields, albedo=cp.full(NCOL, 0.2, cp.float32))
+    session.pools["diag_physics", "gsw"] = cp.full(NCOL, 300.0, cp.float32)
+    chem.step(session=session, dt=DT)
+    check("after a step")
+    assert cp.asnumpy(scalars[registry.index("nifa")]).tobytes() != start.tobytes()
 
 
 def test_suite_selections_resolve_as_mpas_does():
