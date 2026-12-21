@@ -122,3 +122,20 @@ def test_committed_index_words():
             assert r['word_exact'] == r['word_correct']                       # in-table columns do not change
         else:
             assert r['j_upstream'] > 100 and r['j_correct'] == 100
+
+
+def test_the_counter_reads_through_a_loaded_cuda_module():
+    """A loaded cupy Module has get_global_var only; exact mode must still read (and refuse on) the counter."""
+    cp = pytest.importorskip('cupy')
+    import woof.backend
+    if woof.backend.active() != 'cuda':
+        pytest.skip('needs the CUDA backend')
+    from woof.hex.mpasphys.deferred_checks_v842 import device_global
+    module = thompson_v842.compile_module('__device__ unsigned int tc_oob_efr[1];\n'
+                                          'extern "C" __global__ void bump() { atomicAdd(tc_oob_efr, 3u); }')
+    assert not hasattr(module, 'get_global')
+    thompson_v842.check_efr_overrun(module, ())
+    module.get_function('bump')((1,), (1,), ())
+    assert int(device_global(module, 'tc_oob_efr', cp.uint32)[0]) == 3
+    with pytest.raises(RuntimeError, match='OB1'):
+        thompson_v842.check_efr_overrun(module, ())

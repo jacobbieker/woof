@@ -5438,8 +5438,8 @@ def check_efr_overrun(module, corrections) -> None:
     if "OB1" in corrections:
         return
     import cupy as cp
-    from .deferred_checks_v842 import defer
-    flag=cp.ndarray((1,),cp.uint32,memptr=module.get_global("tc_oob_efr"))
+    from .deferred_checks_v842 import defer, device_global
+    flag=device_global(module,"tc_oob_efr",cp.uint32)
     defer(flag,lambda n:f"Thompson t_Efrw/t_Efsw read past the 100-wide table {n} time(s): int(mvd_c*1e6) >= 101 "
           "(module_mp_thompson.F:1994, 2183); exact mode keeps the upstream read, correct mode clamps it (OB1)",
           error=RuntimeError)
