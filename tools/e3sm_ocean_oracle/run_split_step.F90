@@ -90,6 +90,7 @@ program run_split_step
   use ocn_gm
   use ocn_eddy_parameterization_helpers
   use ocn_vertical_advection
+  use ocn_vertical_remap
   use ocn_stokes_drift
   use ocn_manufactured_solution
   use ocn_time_integration_split
@@ -198,6 +199,9 @@ program run_split_step
   call ocn_vmix_init(domain, err); ierr = ior(ierr, err)
   call ocn_tendency_init(err); ierr = ior(ierr, err)
   call ocn_vertical_advection_init(err); ierr = ior(ierr, err)
+  if (trim(config_vert_advection_method) == 'remap') then
+    call ocn_vertical_remap_init(err); ierr = ior(ierr, err)
+  end if
   call ocn_stokes_drift_init(err); ierr = ior(ierr, err)
   call ocn_manufactured_solution_init(domain, err); ierr = ior(ierr, err)
   if (ierr /= 0) then

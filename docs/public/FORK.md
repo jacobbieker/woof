@@ -3126,8 +3126,22 @@ friends). So far:
   out the top level; correction `woof_e3sm_filter_btr_tend` (`'column'`) takes
   the whole column's. `config_disable_vel_coriolis` takes out the planetary
   vorticity alone, as E3SM's does (before, it also dropped the momentum
-  advection). Wetting and drying, tidal and time-varying forcing and vertical
-  remapping stay refused, as do the local time stepping integrators.
+  advection). Wetting and drying and tidal and time-varying forcing stay
+  refused, as do the local time stepping integrators.
+  Vertical remapping (`config_vert_advection_method = 'remap'`,
+  `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
+  E3SM's z-star grids, the interface depths and the vertical velocity they
+  give; the column remap itself is PPR (Darren Engwirda,
+  <https://github.com/dengwirda/PPR>). PPR is free for private, research and
+  institutional use, but no compensation may be received through its use, and
+  it may be distributed in a commercial system only by arrangement with its
+  author, so no part of it is in WOOF. To use it, read those terms, get the
+  `optional/ppr` directory of this fork's branch `addon/ppr`, and set
+  `WOOF_ENABLE_PPR=1` and `WOOF_PPR_DIR` to that directory. WOOF loads only
+  the version whose digest it is tested with. With the add-on, orders 1, 2, 3
+  and 5 and the three limiters run in the split-explicit, AB2 and
+  split-implicit steps. RK4, a remap interval above 1 and the
+  frequency-filtered thickness are refused by name with it.
   The oracle also runs at RKIND 4 (`oracle-r4.npz`: 11 cases of this lane and
   the five of the hybrid ocean), a reference for single-precision ports; the
   lane itself is binary64 only.
