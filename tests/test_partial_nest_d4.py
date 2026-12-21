@@ -325,6 +325,53 @@ def test_the_extended_column_is_the_child_below_and_the_parent_above():
     assert float(res.rthratensw[k - 1].max()) == 2.0 * (k - 1)
 
 
+def test_an_output_asked_of_the_wrapper_reaches_the_wrapped_adapter():
+    """The driver asks for SWDDIR/SWDDIF and SWDOWNC/SWDDIRC by setting an
+    attribute on the attached adapter; the wrapped one computes them."""
+    from types import SimpleNamespace
+    from woof.core.partial_nest_physics import ExtendedColumnRadiation
+    inner, column = SimpleNamespace(surface_clearsky_requested=False), object()
+    wrapper = ExtendedColumnRadiation(inner, column)
+    wrapper.surface_direct_requested = True
+    wrapper.surface_clearsky_requested = True
+    assert inner.surface_direct_requested is inner.surface_clearsky_requested is True
+    assert wrapper.inner is inner and wrapper.column is column
+    assert set(vars(wrapper)) == {"inner", "column"}
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_a_band_radiates_with_its_microphysics_cloud_radii(monkeypatch):
+    """A Thompson band under RRTMG: the run passes its radiation calls, the
+    driver holds the surface direct and clear-sky fluxes, and the extended
+    column holds the band's cloud radii below the interface and the
+    parent's above."""
+    _skip_strict()
+    import cupy as cp
+    from woof.core.nest_interp import sint
+    from woof.core.partial_nest_run import run
+    from woof.verify import partial_nest_envelope as E
+    case = E.CASES["moist_bubble"]
+    monkeypatch.setitem(E.CASES, "moist_bubble", dataclasses.replace(
+        case, physics=dict(case.physics, mp_physics=8, moist_cq=True)))
+    nests, _, _ = E.build_chain("moist_bubble")
+    nest, = nests
+    run(nests, run_seconds=72.0, time_step=12)
+    driver = nest.child.physics
+    for name in ("surface_dni", "surface_dif", "surface_swdownc", "surface_swddirc"):
+        assert float(getattr(driver, name).min()) > 0.0, name
+    # Planted radii, away from the allocation background.
+    ramp = cp.arange(nest.child.p.size, dtype=cp.float32).reshape(nest.child.p.shape) % 40
+    for i, name in enumerate(("effc", "effi", "effs")):
+        getattr(nest.child, name)[...] = 10.0 + 5 * i + ramp
+        getattr(nest.parent, name)[...] = 20.0 + 5 * i
+    ext, k = nest.extended.refresh(), nest.k
+    for name in ("effc", "effi", "effs"):
+        _same(getattr(ext, name)[:k], getattr(nest.child, name), f"{name} below")
+        _same(getattr(ext, name)[k:], sint(cp.ascontiguousarray(
+            getattr(nest.parent, name)[k:]), nest.regs[""]), f"{name} above")
+
+
 @requires_gpu
 @pytest.mark.gpu
 def test_a_two_band_chain_stays_at_rest():

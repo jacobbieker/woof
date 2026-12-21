@@ -19,8 +19,10 @@ column is a full-depth :class:`woof.core.state.DomainState` on the child's
 grid with the root's vertical coordinate: its base state is the root's
 (profiles, or SINT-ed 3-D fields over terrain), its column mass the child's
 plus the constant mass above the interface (``mu' `` is shared), and its
-perturbation theta, geopotential, EOS pressure, inverse density and moist
-scalars are refreshed at each radiation call.  The radiation adapter
+perturbation theta, geopotential, EOS pressure, inverse density, moist
+scalars and cloud effective radii (where the band's microphysics and its
+parent's both hold them) are refreshed at each radiation call.  The
+radiation adapter
 (:func:`woof.core.radiation_composition.make_radiation`, built for that
 column with the root's ``p_top``) runs on it through the ordinary
 ``phy_prep`` (:func:`woof.core.physics._prepare_atmosphere`), and
@@ -47,6 +49,9 @@ _THREADS = 256
 
 #: Half-level fields refreshed above the interface at each radiation call.
 _HALF_REFRESH = ("p", "alt")
+
+#: The microphysics' cloud radii the radiation adapters read from the state.
+_RADII = ("effc", "effi", "effs")
 
 
 def _xp():
@@ -172,22 +177,49 @@ class ExtendedColumn:
                     out=ext.php)
         for name in _HALF_REFRESH + tuple(nest.species):
             self._fill(getattr(ext, name), getattr(c, name), getattr(src, name), False)
+        self._refresh_radii(ext, c, src)
         ext.mup[...] = c.mup
         ext.elapsed_seconds = c.elapsed_seconds
         return ext
 
 
+    def _refresh_radii(self, ext, child, src) -> None:
+        """The cloud radii the microphysics wrote.  Left at their allocation
+        background (2.49/4.99/9.99 um under Thompson) every band cloud would
+        radiate as the smallest particles.  A parent whose scheme holds no
+        radius leaves the levels above at that background."""
+        from woof.core.rrtmgp import absent_radii_at_background
+        cp = _xp()
+        for name in _RADII:
+            out, below, above = (getattr(s, name, None) for s in (ext, child, src))
+            if out is None or below is None:
+                continue
+            if above is None:
+                out[:self.k] = below
+                continue
+            # A scheme that writes 0 for an absent species must not have that
+            # 0 blended with a neighbour's radius: the background first.
+            above = absent_radii_at_background(self.nest.pcfg.mp_physics, {name: above})[name]
+            self._fill(out, below, cp.ascontiguousarray(above), False)
+
+
 class ExtendedColumnRadiation:
     """A radiation adapter run on the child's extended column; the driver
     receives the child's levels (module docstring).  Every other attribute
-    is the wrapped adapter's."""
+    is the wrapped adapter's, read and written: the physics driver asks an
+    adapter for optional outputs by setting ``surface_direct_requested`` and
+    ``surface_clearsky_requested`` on it, and the adapter that answers is
+    the wrapped one."""
 
     def __init__(self, inner, column: ExtendedColumn):
-        self.inner = inner
-        self.column = column
+        object.__setattr__(self, "inner", inner)
+        object.__setattr__(self, "column", column)
 
     def __getattr__(self, name):
         return getattr(self.inner, name)
+
+    def __setattr__(self, name, value):
+        setattr(self.inner, name, value)
 
     def restart_identity(self) -> dict:
         """The checkpoint's name for this adapter (woof.io.restart's custom
