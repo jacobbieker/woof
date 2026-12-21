@@ -1685,7 +1685,9 @@ def test_a_280_receipt_names_a_component_added_since_and_selected():
 
 #: The registry document WOOF 1.2.9 shipped (gpuwm 3.0.14's, in WOOF's names), as
 #: woof/physics_registry_history.json holds it: the release whose preparations this one must accept.
-DOCUMENT_129 = "82bea593944c76b5851e932b1b8cd1d673f9d7f1f948f7bfa1423231de3efdfd"
+#: Fork: the fork's last release is its own 1.2.9 sync (bc803b8f9, upstream's 82bea593... plus the
+#: fork's registry parts), so its document is the one this tree's preparations meet.
+DOCUMENT_129 = "08352a8eb7f4ebaf222391ee6c6d0e73874f2679c04f26593447e7de77bfd9d6"
 
 
 def _single_domain_profiles():
