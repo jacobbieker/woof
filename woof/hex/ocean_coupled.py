@@ -630,8 +630,8 @@ def _read_gfs_surface_masks(service, *, whole_mesh: bool = False) -> dict[str, n
 
 
 def _fourth(t):
-    """t**4 as (t*t)*(t*t): two roundings of squares, the same words on every backend (``t ** 4`` is each
-    array library's pow)."""
+    """t**4 as (t*t)*(t*t): the same words on every backend (``t ** 4`` is each array library's pow: up to
+    2 ulp from this on the Mac host, 577 on Metal)."""
     t2 = t * t
     return t2 * t2
 
