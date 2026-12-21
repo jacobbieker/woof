@@ -415,7 +415,6 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     d, f, td = pools["diagnostics"], pools["forcing"], pools["tend"]
     tt, tsf, vm = pools["tracersTend"], pools["tracersSurfaceFlux"], pools["verticalMesh"]
     check_config(configs)
-    eddy.check_pools(mesh=m, diagnostics=d, configs=configs)
     if integrator(configs) == "split_explicit_ab2" and first_step is None:
         raise TypeError("split_step: 'split_explicit_ab2' needs first_step (is this the run's first step?)")
     si = integrator(configs) == "split_implicit"
@@ -424,6 +423,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     if si and float(dt) != pools["_si"]["dt"]:
         raise ValueError(f"split_step: dt {dt} is not the {pools['_si']['dt']} the split-implicit init formed its "
                          "solver for (dt_si, the preconditioner)")
+    eddy.check_pools(mesh=m, diagnostics=d, configs=configs)
     i32, real = np.int32, np.float64
     nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
     me2 = int(m["edgesOnEdge"].shape[1])
