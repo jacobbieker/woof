@@ -573,7 +573,8 @@ def acquire_zarr(row, valid_time, cache):
                                  progress=lambda line: None)
             # Every field: a partly written hour cached here would bind
             # all-missing fields for every later run at this time.
-            with Dataset(staged) as ds:
+            from woof.io.netcdf_serialization import netcdf4_session  # one thread in HDF5 at a time
+            with netcdf4_session(), Dataset(staged) as ds:
                 written = all(bool(np.isfinite(np.asarray(ds.variables[f['variable']][0])).any())
                               for f in row['field'])
             if written:

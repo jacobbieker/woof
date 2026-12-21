@@ -116,7 +116,7 @@ ACTED_ON_IN_SHARED_CODE = {
 # feedback and smoothing.
 NEST_ONLY = {
     "nest_microphysics_transition", "relocation", "smooth_option", "follow",
-    "spawn", "chem_sets", "blend_width", "smooth_cg_topo",
+    "spawn", "chem_sets", "blend_width", "smooth_cg_topo", "partial_nest",
 }
 
 

@@ -368,6 +368,8 @@ def test_large_in_process_receipt_does_not_duplicate_it_in_host_ram(tmp_path, ca
     def prepare():
         sys.stdout.write(payload)
         return 0
+    # Lazy imports and caches the first call fills are not the receipt: warm them before the meter starts.
+    prep_output.run_preparation(args, lambda: 0)
     tracemalloc.start()
     try:
         assert prep_output.run_preparation(args, prepare) == 0
@@ -375,7 +377,8 @@ def test_large_in_process_receipt_does_not_duplicate_it_in_host_ram(tmp_path, ca
     finally:
         tracemalloc.stop()
     assert peak < 2 * 1024 * 1024, f"host copied a large receipt: {peak} bytes"
-    assert next(tmp_path.glob("prepared-prep-*.log")).read_text() == payload
+    log = max(tmp_path.glob("prepared-prep-*.log"), key=lambda path: path.stat().st_size)
+    assert log.read_text() == payload
     assert payload[:200] not in capsys.readouterr().out
 
 

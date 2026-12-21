@@ -39,7 +39,7 @@ def _drive(tmp_path, monkeypatch, hours):
                       area=[29, -82, 35, -74])
     monkeypatch.setattr(earth2_job, "_preflight", lambda spec: None)
     from woof import earth2_fetch_cache
-    monkeypatch.setattr(earth2_fetch_cache, "check_domain_coverage", lambda fetched, config: None)
+    monkeypatch.setattr(earth2_fetch_cache, "check_domain_coverage", lambda fetched, config, **kw: None)
     seen = {}
 
     def stage(name, command, root, receipt):

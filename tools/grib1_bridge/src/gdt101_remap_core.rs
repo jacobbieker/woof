@@ -1249,14 +1249,16 @@ mod tests {
         assert_eq!(regional_wire_digest(), 0x9035_82bd_b1be_94bd);
     }
     #[test] fn the_regional_envelope_is_exactly_as_it_was() {
-        // 2M points, a sub-180-degree span and +/-88 degrees still bound a
-        // regional window, whatever the global mode admits.
-        let wide = Target { west: -100., south: 0., dx: 0.125, dy: 0.125, nx: 1441, ny: 2 };
+        // The memory envelope, a meridian held twice and rows beyond the
+        // poles still bound a regional window, whatever the global mode
+        // admits.  (The fork's 18 Dec 2026 lift took the 180 degree and
+        // +/-88 degree limits off it: its winds go as vectors.)
+        let wide = Target { west: -100., south: 0., dx: 0.125, dy: 0.125, nx: 2881, ny: 2 };
         assert!(wide.validate().is_err());
-        assert!(Target { nx: 1440, ..wide }.validate().is_ok());
+        assert!(Target { nx: 2880, ..wide }.validate().is_ok());
         let big = Target { west: 0., south: 0., dx: 0.01, dy: 0.01, nx: 1415, ny: 1414 };
         assert!(big.validate().is_err());
-        assert!(Target { south: -88.125, ..target() }.validate().is_err());
+        assert!(Target { south: -90.125, ..target() }.validate().is_err());
         assert!(Target::global(0.125).unwrap().validate().is_err());
     }
 

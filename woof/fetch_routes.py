@@ -3765,7 +3765,7 @@ def run_plan(plan: FetchPlan, *, out: Path, force: bool = False,
                      "adopted": by_hand, "reused": not by_hand, "downloaded": False}
             _write_json(_recovery_path(out, obj), {
                 "request": _request_identity(plan), "key": obj.key, "file": entry})
-            return entry
+            return entry, verify_stamps.HASHED
         known = answers.get(obj.relpath)
         if known is not None:
             entry, how = known

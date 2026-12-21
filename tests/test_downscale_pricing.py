@@ -688,7 +688,12 @@ def _fine_child(**changes):
     return replace(cfg, **changes)
 
 
-def _fine_price(cfg, *, sms=142, budget=4600 * 2**20, mode="auto",
+#: The card lease the shallow child must fit.  4,600 MiB on upstream; the fork books 70 MB more arrays on this child
+#: (the six Smagorinsky flux slots, the solar surface fields, radiation_coszen, lbc_relax_mu), so 4,700.
+LEASE_MIB = 4700
+
+
+def _fine_price(cfg, *, sms=142, budget=LEASE_MIB * 2**20, mode="auto",
                 platform=("89", "13.2.51")):
     from woof.core.device_inventory import DeviceLocalMemoryProfile
 
@@ -702,7 +707,7 @@ def _fine_price(cfg, *, sms=142, budget=4600 * 2**20, mode="auto",
 @pytest.mark.parametrize("sms,peak_mib", [(142, 4495), (128, 4386)])
 def test_shallow_child_resident_peak_covers_card_and_fits_lease(fast_cuda, sms, peak_mib):
     price = _fine_price(_fine_child(), sms=sms)
-    assert peak_mib * 2**20 <= price.peak_envelope_bytes <= 4600 * 2**20
+    assert peak_mib * 2**20 <= price.peak_envelope_bytes <= LEASE_MIB * 2**20
     assert price.mode == "resident"
     assert price.decision.resident_bytes == price.peak_envelope_bytes
     assert _fine_price(_fine_child(), sms=sms,
@@ -777,7 +782,7 @@ def test_live_child_uses_same_compiler_profile_as_review(fast_cuda, monkeypatch,
     monkeypatch.setattr(Machine, "detect", classmethod(lambda cls, **kw: machine))
     monkeypatch.setattr(preflight, "read_compile_platform", lambda: platform)
     cfg = _fine_child()
-    options = streaming.StreamingOptions(mode="auto", vram_budget_bytes=4600 * 2**20)
+    options = streaming.StreamingOptions(mode="auto", vram_budget_bytes=LEASE_MIB * 2**20)
     card = downscale_pricing.cold_card(options, cfg=cfg)
     assert card.machine.device_profile == card.profile
     live = downscale_pricing.price_child(
@@ -799,9 +804,9 @@ def test_fit_and_explicit_size_agree_for_shallow_child(fast_cuda):
     size, estimate = _fit_child_size(
         parent, config, j0=56, i0=56, ratio=3, run_seconds=7200.,
         output_interval_s=300., vram_gib=45., profile=profile,
-        measured_free_bytes=(4600 + 512 + 256) * 2**20)
+        measured_free_bytes=(LEASE_MIB + 512 + 256) * 2**20)
     assert size == 240
-    assert 4495 * 2**20 <= estimate.peak_envelope_bytes <= 4600 * 2**20
+    assert 4495 * 2**20 <= estimate.peak_envelope_bytes <= LEASE_MIB * 2**20
 
 
 def test_unmeasured_numerics_keep_general_price(fast_cuda, monkeypatch):

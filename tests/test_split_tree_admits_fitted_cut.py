@@ -188,6 +188,9 @@ domains = [4]
 def _a_gpuwm_process(monkeypatch):
     """Every WOOF-ArWen door enters the fast defaults, whose work planes are priced."""
     monkeypatch.setenv("WOOF_FAST_DEFAULTS", "1")
+    # The split is a CUDA road (the fork's validate_device_count refuses count > 1 elsewhere); these price its cuts.
+    from woof import backend
+    monkeypatch.setattr(backend, "active", lambda: "cuda")
 
 
 @pytest.fixture(scope="module")
@@ -446,7 +449,9 @@ def test_an_admitted_tree_is_not_refused_at_its_birth(tree, monkeypatch):
 
 
 def test_given_shares_and_a_fitting_even_cut_leave_the_birth_and_the_receipt_alone(tree, monkeypatch):
-    cards = _Cards(AT_START, monkeypatch)
+    # The fork books 0.13 GiB more on d04's card than the ledger box measured (Smagorinsky flux slots, solar fields):
+    # one GiB of headroom keeps this card's even cut a fitting one.
+    cards = _Cards({card: free + GIB for card, free in AT_START.items()}, monkeypatch)
     given = replace(tree, devices=replace(tree.devices, shares=(44.0, 56.0)))
     admission = _admit(given)
     assert "fitted_shares" not in admission and "shares" not in _d04(admission)

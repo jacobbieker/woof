@@ -22,6 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 EXPERIMENTAL_ROWS = ("snow_nbm_window", "snowfall_10to1_24h", "snowfall_kuchera_24h", "snowfall_explicit_24h",
                      "snowfall_nbm_24h", "snow_liquid_accumulation", "ice_pellets_accumulation",
                      "freezing_rain_accumulation", "rain_accumulation")
+#: Recipes the fork drew that gpuwm 3.0.14 did not; the pin below counts neither them nor the experimental rows.
+FORK_RECIPES = ("snow_cobb_window",)
 #: gpuwm 3.0.14's plot recipe slugs (ae1e73b498 rustwx-models/src/lib.rs): their count and the sha256 of the sorted
 #: slugs joined by newlines.
 RECIPES_3014 = (323, "16fd9021489aff168f1dfcd0ae2889d1c279d23bbde677f479e75009007d2533")
@@ -42,7 +44,7 @@ def test_renderer_all_draws_the_3014_recipes_and_experimental_adds_exactly_the_n
     assert 'pub const EXPERIMENTAL_KEYWORD: &str = "experimental";' in _rust("rustwx-products/src/plot_design.rs")
     slugs = set(re.findall(r'slug: "([a-z0-9_]+)"', _rust("rustwx-models/src/lib.rs")))
     assert set(EXPERIMENTAL_ROWS) <= slugs, "each experimental row is a recipe, drawn when named"
-    older = sorted(slugs - set(EXPERIMENTAL_ROWS))
+    older = sorted(slugs - set(EXPERIMENTAL_ROWS) - set(FORK_RECIPES))
     assert (len(older), hashlib.sha256("\n".join(older).encode()).hexdigest()) == RECIPES_3014
 
 

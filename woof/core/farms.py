@@ -324,7 +324,7 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
         six fluxes written straight into the driver's fields and the merged
         fraction into ``driver.cldfra`` (the words of the per-step glue in
         :meth:`every_step`)."""
-        from woof.core.mynn_radiation import wrf_itimestep
+        from woof.core.mynn_radiation import phase_elapsed, wrf_itimestep
         from woof.core.rrtmg_legacy import legacy_cloud_fraction_flags
         from woof.core.swint import calendar_scalars
         inputs = self._fused_inputs(driver, atmosphere, state, cfg)
@@ -339,7 +339,7 @@ class FastSurfaceShortwave(ShortwaveInterpolation):
         if inputs['mynn'] is not None:
             # WRF applies the mass merge on timestep one too; the fraction
             # replacement waits for a carried previous interval.
-            replace = wrf_itimestep(state.elapsed_seconds, cfg.dt) != 1
+            replace = wrf_itimestep(phase_elapsed(state), cfg.dt) != 1
             mynn = (int(replace), *(column(value) for value in inputs['mynn']))
         flags = inputs['flags']
         radii = tuple(column(value) if value is not None else column(atmosphere['qv'])

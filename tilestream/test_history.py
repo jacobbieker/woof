@@ -991,6 +991,7 @@ def dispatch_writers(cls, outdir: Path, node, writer):
     """
     import threading
 
+    from woof.io.history_staging import resolve_queue_depth
     from woof.io.level_output import LevelOutputWriters
 
     writers = object.__new__(cls)
@@ -1009,9 +1010,17 @@ def dispatch_writers(cls, outdir: Path, node, writer):
     writers._published_paths = set()
     writers._frame_log = []
     writers._captured_paths = []
+    writers._hub_wind_by_grid_id = {}
+    writers._windfarm_power_by_grid_id = {}
+    writers._windfarm_power_state_by_grid_id = {}
+    writers._solar_sites_by_grid_id = {}
+    writers._solar_sites_state_by_grid_id = {}
     writers._abort_event = threading.Event()
     writers._output_observer = None
     writers._simulated_radar = None
+    writers._queue_depth = resolve_queue_depth(None)
+    writers._archived_receipts = []
+    writers._pinned_blocks_freed = 0
     writers._auxiliary = LevelOutputWriters(writers)
     writers.last_durable_wrfout = None
     missing = sorted(init_attributes(cls) - set(vars(writers)))
