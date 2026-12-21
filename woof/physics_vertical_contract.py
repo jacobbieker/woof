@@ -199,7 +199,7 @@ from woof.core.wsm6_constants import WSM5_VERTICAL_LEVEL_BOUNDS
 #: (the 256-level workspace ceiling).
 # Sedimentation uses adjacent level geometry; workspace is sized from nz.
 GSFCGCE4ICE_VERTICAL_LEVEL_BOUNDS = (2, None)
-THOMPSON_VERTICAL_LEVEL_BOUNDS = (2, 256)
+THOMPSON_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 #: Aerosol-aware Thompson (mp_physics=28).  Identical to the classic
 #: Thompson bound and NOT a copy of a number: the mp=28 sedimentation
 #: translation unit declares the same ``THOMPSON_AA_KMAX_GENERIC 256``
@@ -210,9 +210,11 @@ THOMPSON_VERTICAL_LEVEL_BOUNDS = (2, 256)
 #: so the two cannot drift.  Held as its own name rather than aliased to
 #: THOMPSON_VERTICAL_LEVEL_BOUNDS because the two schemes' kernels are
 #: separate translation units that a future change could size differently.
-THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS = (2, 256)
-UDM_VERTICAL_LEVEL_BOUNDS = (2, 256)
-RCON_VERTICAL_LEVEL_BOUNDS = (2, 256)
+THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS = (2, 1024)
+#: UDM and RCON: 1024 since 3.0.18 -- above 256 levels their column arrays
+#: move to a device workspace (woof.core.column_workspace).
+UDM_VERTICAL_LEVEL_BOUNDS = (2, 1024)
+RCON_VERTICAL_LEVEL_BOUNDS = (2, 1024)
 MORRISON_VERTICAL_LEVEL_BOUNDS = (2, 256)
 MORRISON_AERO_VERTICAL_LEVEL_BOUNDS = (2, 256)
 NSSL2_VERTICAL_LEVEL_BOUNDS = (3, 256)
@@ -314,7 +316,7 @@ GD_VERTICAL_LEVEL_BOUNDS = (6, None)
 #: tier ``woof.core.acoustic`` compiles the implicit w''-phi'' solve at.
 #: Bound to the launcher's ladder by
 #: ``tests/test_acoustic_nz_tiers.py::test_the_contract_bound_is_the_launcher_bound``.
-ACOUSTIC_VERTICAL_LEVEL_BOUNDS = (1, 256)
+ACOUSTIC_VERTICAL_LEVEL_BOUNDS = (1, 1024)
 
 RRTMGP_TOA_PRESSURE_PA = 1.005183574463
 WRF_LW_UPPER_DELTA_P_PA = 400.0
@@ -342,7 +344,10 @@ MAX_RRTMGP_MODEL_LEVELS = 256
 #: :func:`max_legacy_longwave_layers` ``(p_top)`` = 256 + nint(p_top/400 Pa)
 #: layers.  (Until 2026-10 this was a flat 128-layer
 #: ``MAX_LEGACY_LONGWAVE_LAYERS``, the then-fixed ``RLW_MAXLAY``.)
-MAX_LEGACY_LONGWAVE_MODEL_LEVELS = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
+#: Held at 256 at the 1.2.10 sync: upstream's 3.0.18 lift took the acoustic
+#: bound this followed to 1,024, and no legacy longwave column above 256 has
+#: been run or priced here (the 1,024-level follow-up lifts it).
+MAX_LEGACY_LONGWAVE_MODEL_LEVELS = 256
 #: ``RLW_MAXLAY`` as ``kernels/rrtmg_lw_chain.cu`` declares it by default:
 #: every run of at most this many LW layers compiles the unchanged source.
 LEGACY_LONGWAVE_SHIPPED_LAYER_TIER = 128

@@ -101,7 +101,7 @@ specifics here.
 ## Sync notes
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.9 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.10 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -116,7 +116,17 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0 to 1.2.9 syncs:
+Notes on the 1.2.0 to 1.2.10 syncs:
+
+- Upstream 1.2.10 (gpuwm 3.0.18, gpuwm-hex 0.7.13) comes in as shipped,
+  its default-forecast changes included (the MYNN, RUC, HRRR-start, soil
+  and hex changes its changelog lists). Fork deltas kept on top:
+  RTE+RRTMGP and legacy longwave stay held at 256 levels (upstream admits
+  RTE+RRTMGP to the dycore's 1,024; the fork's lift is a follow-up); the
+  closed Thompson limiter forms supersede correction FQ5
+  inside the limiter blocks they replace; the fork's corridor
+  `--experiment-config` sits beside upstream's `--lifecycle-config`; and
+  the domain wizard writes upstream's corridor flags.
 
 - Upstream 1.2.8 and 1.2.9 (patches; engines and forecasts unchanged; only
   WOOF-RDA changes) are taken as shipped: the global ingest reads the GDAS

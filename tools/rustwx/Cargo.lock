@@ -1825,6 +1825,8 @@ dependencies = [
  "num-traits",
  "png 0.18.1",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -3935,6 +3937,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "rw-awips"
+version = "0.1.0"
+dependencies = [
+ "bowecho_simradar",
+ "chrono",
+ "netcdf-writer",
+ "netcrust",
+ "rayon",
+ "rustwx-calc",
+ "rw-grib2export",
+ "rw-mlexport",
+ "serde",
+ "serde_json",
+ "sha2",
+ "wx-core 0.3.10",
+]
+
+[[package]]
 name = "rw-columns"
 version = "0.1.0"
 dependencies = [
@@ -4343,6 +4363,7 @@ dependencies = [
  "recast-radar-io-odim",
  "rustwx-core",
  "rustwx-render",
+ "rw-awips",
  "rw-host-memory",
  "rw-wrfbatch",
  "serde",
@@ -4375,6 +4396,7 @@ dependencies = [
  "rw-store",
  "serde",
  "serde_json",
+ "sha2",
  "sharppyrs",
  "sharprs",
  "tokio",

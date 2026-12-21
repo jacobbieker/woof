@@ -311,16 +311,16 @@ def test_an_unevaluated_projection_family_is_refused_by_name():
         latitude=np.arange(5.0), longitude=np.arange(5.0), fields={},
         # rotated_latitude_longitude was this test's example until the
         # HRDPS/RDPS rows taught the pairing that family (feat/hrdps-source),
-        # polar stereographic until HRRR Alaska (3.0.10), and Mercator until
-        # the REFS Hawaii and Puerto Rico rows; a Lambert azimuthal
-        # equal-area grid is still unevaluated.
-        projection={"family": "lambert_azimuthal_equal_area",
+        # polar stereographic until HRRR Alaska (3.0.10) and Mercator until
+        # the RRFS members on Hawaii and Puerto Rico (3.0.13); a satellite
+        # view is still unevaluated.
+        projection={"family": "space_view",
                     "parameters": {}})
     for reader in (declared_source_projection, source_coordinate_transform,
                    source_axis_space):
         with pytest.raises(SourceProjectionRefusal) as raised:
             reader(snapshot)
-        assert "lambert_azimuthal_equal_area" in str(raised.value)
+        assert "space_view" in str(raised.value)
         assert "lambert_conformal" in str(raised.value)
 
 

@@ -56,7 +56,7 @@ def test_update_upgrades_the_distribution_that_actually_provides_gpuwm(
     assert cli.main(["update"]) == 0
     out = capsys.readouterr().out
     assert "pip install --upgrade rw-wps" in out
-    assert "--upgrade woof" not in out
+    assert "--upgrade recast-woof" not in out
 
 
 def test_update_says_so_when_there_is_no_distribution_to_upgrade(

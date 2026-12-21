@@ -94,6 +94,10 @@ EXPECTED_POLICY = {
     "icon-global-ml": "node_point_samples",
     "rap": "node_point_samples",
     "rap-native": "node_point_samples",
+    # 3.0.16: RAP's wrfprs and wrfnat on its own rotated grid carry the same
+    # nine RUC nodes as awip32 and awp130bgrb (0, 1, 4, 10, 30, 60, 100, 160, 300 cm).
+    "rap13": "node_point_samples",
+    "rap-native-na": "node_point_samples",
     "rrfs": "node_point_samples",
     # Soil carried in band from the same-hour ERA5: the ERA5 layer column.
     "ukv": "layer_midpoint_samples",
