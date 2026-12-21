@@ -3658,16 +3658,6 @@ def rrtmgp_rte_frame_bytes(nz: int, p_top: float, *, longwave: bool = True,
     return frame
 
 
-def vert_interp_frame_bytes(parent_levels: int) -> int:
-    """``vert_interp``'s frame when a child reads a parent this deep: the
-    recorded 768 B at the 64-level tier, plus the two column arrays."""
-    from woof.ingest.vert import wrf_vert_interp_level_tier
-    tier = wrf_vert_interp_level_tier(int(parent_levels) + 1)
-    row = int(KERNEL_MAX_LOCAL_SIZE_BYTES["vert_interp"])
-    # No tier: the CPU bridge runs it.  To the 256 tier the row stands.
-    return row if tier is None or tier <= 256 else row + 8 * (tier - 64)
-
-
 LIN_TIER_FRAME = TieredKernelFrame("lin", "LIN_KMAX", 128, 60)
 # The linear frame is evaluated at the launcher's 128/256/512 tiers.
 LIN_REFL_TIER_FRAME = TieredKernelFrame(
@@ -5350,12 +5340,6 @@ def kernel_local_frame_bytes(
             dc, prices_refl=prices_refl)]
     if sase_frames:
         frames[SASE_TIER_FRAME.module] = max(sase_frames)
-
-    # A nest's preparation compiles the interpolation at its parent's depth.
-    if len(exp.domains) > 1:
-        frames["vert_interp"] = max(
-            [frames.get("vert_interp", 0)]
-            + [vert_interp_frame_bytes(dc.run.nz) for dc in exp.domains])
 
     # ``rrtmgp_rte`` compiles its solvers to each call's radiation layer
     # count, so a domain whose column passes 128 layers prices above the

@@ -38,7 +38,7 @@ WRF_TARGET_ABOVE_TOP_MESSAGE = (
 #: levels (GFS and ERA5 pressure levels, HRRR native levels) keeps the
 #: binary it always ran; 160 holds ERA5's 137 model levels plus the surface
 #: and ICON's model levels; 256 is headroom above those; 512 and 1,025 hold
-#: a WOOF parent of up to 1,024 levels plus the surface.  A column deeper
+#: a source of up to 1,024 levels plus the surface.  A column deeper
 #: than the top tier runs on the packaged CPU bridge instead
 #: (:func:`wrf_vertical_route`), which takes any level count.
 WRF_VERT_INTERP_LEVEL_TIERS = (64, 160, 256, 512, 1025)

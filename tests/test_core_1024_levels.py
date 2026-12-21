@@ -43,12 +43,3 @@ def test_the_paired_rrtmgp_solvers_are_priced_above_256_levels():
     # Depot bytes of the paired solvers (see RRTMGP_RTE_SW_PAIR_BYTES_PER_LAYER).
     assert 53328 <= price(1024, 100.0) <= 53328 + 64
     assert 17428 <= price(1024, 100.0, shortwave=False) <= 17428 + 64
-
-
-def test_a_deep_parent_prices_the_interpolation_at_its_tier():
-    from woof.core.preflight import vert_interp_frame_bytes as price
-
-    assert [price(n) for n in (40, 137, 255)] == [768] * 3
-    assert price(256) == price(511) == 768 + 8 * 448
-    assert price(512) == price(1024) == 768 + 8 * 961
-    assert price(2000) == 768

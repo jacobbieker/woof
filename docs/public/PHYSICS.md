@@ -3704,12 +3704,12 @@ not a limitation, and it is why HRRR's default differs from the others'.
 Three consequences worth stating plainly:
 
 * **Layer ceiling.** The two arms differ here. The legacy longwave arm
-  bounds a column at 128 radiation layers: `RLW_MAXLAY`, a compile-time
-  constant of the longwave chain kernel
-  (`woof/core/kernels/rrtmg_lw_chain.cu`, asserted host-side as
-  `MAX_RADIATION_LAYERS` in `woof/core/rrtmg_lw.py`), declared once as
-  `MAX_LEGACY_LONGWAVE_LAYERS` in `woof/physics_vertical_contract.py`
-  and refused by number in the resolved vertical preflight
+  bounds a run at 1,024 model levels, with WRF's cap layers on top:
+  `RLW_MAXLAY`, a compile-time constant of the longwave chain kernel
+  (`woof/core/kernels/rrtmg_lw_chain.cu`), is 128 up to 128 radiation
+  layers and grows in steps of 64 past that. The bound is
+  `MAX_LEGACY_LONGWAVE_MODEL_LEVELS` in `woof/physics_vertical_contract.py`,
+  refused by number in the resolved vertical preflight
   (`woof.physics_compat`), before anything is paid for. The default
   RTE+RRTMGP route has no fixed layer ceiling since 3.0.8: its solvers
   compile to the run's own layer count and derive the Planck sources in
@@ -3723,8 +3723,7 @@ Three consequences worth stating plainly:
   allocation. A column carries more layers than the ladder has levels
   because a cap is built above the model top either way: at
   `p_top = 5000` Pa both arms add 13 longwave layers, so a 51-level
-  ladder is 64 longwave layers, and on the legacy arm 115 levels reach
-  the bound exactly and 116 are refused. Earlier revisions of this page
+  ladder is 64 longwave layers. Earlier revisions of this page
   called 64 a wrapper cap; it is not a cap at all, it is the layer count
   that ladder reaches. The legacy shortwave workspace is sized at run
   time and declares no ceiling (`woof/core/rrtmg_sw.py`).
