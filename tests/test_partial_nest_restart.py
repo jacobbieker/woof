@@ -43,7 +43,8 @@ def _tree(nests, *, name, seconds, restart_s, time_step, fract=(0, 1)):
     model = assemble_idealized_tree(
         exp, nests[0].parent, grids=[SimpleNamespace()] * len(exp.domains),
         child_initializer=lambda dc, parent: SimpleNamespace(state=by_id[dc.grid_id].child),
-        coupler_factory=lambda node: PartialNestCoupler(by_id[node.cfg.grid_id]),
+        coupler_factory=lambda node: PartialNestCoupler(
+            by_id[node.cfg.grid_id], node=node),
         domain_preparer=lambda *a: None)
     model._partial_nests = by_id
     return model
@@ -175,6 +176,27 @@ def test_a_restore_forgets_the_abandoned_forcing(tmp_path):
     for gid in want:
         for key, value in want[gid].items():
             assert got[gid][key].tobytes() == value.tobytes(), f"d{gid:02d} {key}"
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_a_band_resumed_at_its_stop_tick_writes_its_receipt(tmp_path):
+    """``--restart`` from the last checkpoint has nothing left to integrate;
+    the route still publishes the transition receipt."""
+    _skip_strict()
+    from woof.io.restart import restore_tree_restart
+    from woof.runtime import _write_microphysics_transition_receipt
+    build, seconds, interval, time_step, fract = CASES["one_band"]
+    options = dict(name="stop", seconds=seconds, restart_s=interval,
+                   time_step=time_step, fract=fract)
+    whole = _run(_tree(build(tmp_path), **options), tmp_path / "whole")
+    model = _tree(build(tmp_path), **options)
+    restore_tree_restart(whole[seconds], model)
+    edge = model.node(2).coupler.transition_receipt()
+    assert edge["process_force_count"] == 0 and edge["current_process_coverage_complete"]
+    path, _, _ = _write_microphysics_transition_receipt(
+        tmp_path, model, SimpleNamespace(name="stop"), resumed=True)
+    assert path.is_file()
 
 
 def test_the_prepared_tree_writes_and_resumes_band_checkpoints():

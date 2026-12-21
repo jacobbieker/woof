@@ -1123,7 +1123,7 @@ class PartialNestCoupler:
     (``force``, the three-phase feedback, ``valid``) over one
     :class:`PartialNest` (:func:`woof.core.model.partial_nest_steppers`)."""
 
-    def __init__(self, nest: PartialNest, surface=None):
+    def __init__(self, nest: PartialNest, surface=None, *, node):
         self.nest = nest
         #: The node's full-depth :class:`woof.core.nest.NestCoupler` on a real
         #: tree, whose surface, soil and carried-physics feedback (WRF
@@ -1133,7 +1133,9 @@ class PartialNestCoupler:
         #: idealized tree (no land surface).
         self.surface = surface
         self.valid = False
-        self.child_node = None
+        #: The band's node, as NestCoupler holds its own: a run resumed at
+        #: its stop tick writes its receipt without a FORCE.
+        self.child_node = node
         self.force_count = 0
         self.first_parent_ticks = self.last_parent_ticks = None
         self.first_parent_step = self.last_parent_step = None
@@ -1141,7 +1143,6 @@ class PartialNestCoupler:
     def force(self, node) -> None:
         self.nest.force(node.clock, node.parent.clock)
         node.clock.mark_force()
-        self.child_node = node
         ticks, step = int(node.parent.clock.ticks), int(node.parent.clock.step_count)
         if self.first_parent_ticks is None:
             self.first_parent_ticks, self.first_parent_step = ticks, step
@@ -1159,8 +1160,6 @@ class PartialNestCoupler:
         (:func:`mixed_scheme_transition`)."""
         from types import MappingProxyType
         node = self.child_node
-        if node is None:
-            raise RuntimeError("a partial band's receipt before its first FORCE")
         parent = node.parent
         parent_ticks = int(parent.clock.ticks)
         interval = int(parent.clock.step_ticks)
