@@ -13,6 +13,18 @@
 //! little-endian int32 files: `cell_from.i32`, `edge_from.i32`,
 //! `vertex_from.i32` (new id -> old id, -1 fresh) and `touched_cells.i32`,
 //! `touched_edges.i32`, `touched_vertices.i32` (new ids, ascending).
+//!
+//! GENERATE (hex AMR C2): the patch from a density change, `mesh::refine_patch`.
+//!
+//! usage: rw_mpas_patch --generate REQUEST.json --old OLD.grid.nc --out DIR
+//!            [--pop-lineage LINEAGE.json --pop-epoch BEFORE.grid.nc] [--clobber]
+//!
+//! REQUEST is a `refine_patch::PatchRequest` (base spec, live patches, change,
+//! transition_cells, dx_min_km, dx_max_km, options). `--pop-*` give the record
+//! that made OLD and the epoch it replaced: a fresh `remove` of that patch
+//! returns that epoch. DIR gets `grid.nc`, the six maps above, `lineage.json`
+//! (the record), `band_cells.i32`, `area_cells.i32` and `band_values.f64`.
+//! A refused patch writes `refusal.json` ({code, message}) and exits 3.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -24,6 +36,13 @@ use rw_mpas::mesh::hull::delaunay_rings;
 use rw_mpas::mesh::Provenance;
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--generate") {
+        return generate(&args).unwrap_or_else(|e| {
+            eprintln!("rw_mpas_patch: {e}");
+            ExitCode::from(2)
+        });
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -96,6 +115,66 @@ fn read_mesh(path: &str) -> Result<MpasMesh, String> {
         area_triangle: f("areaTriangle")?,
         kite_areas_on_vertex: f("kiteAreasOnVertex")?,
     })
+}
+
+fn generate(args: &[String]) -> Result<ExitCode, String> {
+    use rw_mpas::mesh::refine_patch::{PatchRecord, PatchRequest, PopSource, refine_patch};
+    let (mut request, mut old, mut out, mut pop_lineage, mut pop_epoch) = (None, None, None, None, None);
+    let mut clobber = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |n: &str| it.next().cloned().ok_or(format!("{n} needs a value"));
+        match a.as_str() {
+            "--generate" => request = Some(value(a)?),
+            "--old" => old = Some(value(a)?),
+            "--out" => out = Some(PathBuf::from(value(a)?)),
+            "--pop-lineage" => pop_lineage = Some(value(a)?),
+            "--pop-epoch" => pop_epoch = Some(value(a)?),
+            "--clobber" => clobber = true,
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    let request = request.ok_or("--generate is required")?;
+    let text = std::fs::read_to_string(&request).map_err(|e| format!("{request}: {e}"))?;
+    let req: PatchRequest = serde_json::from_str(&text).map_err(|e| format!("{request}: {e}"))?;
+    let old = read_mesh(&old.ok_or("--old is required")?)?;
+    let out = out.ok_or("--out is required")?;
+    let pop = match (pop_lineage, pop_epoch) {
+        (Some(l), Some(e)) => {
+            let t = std::fs::read_to_string(&l).map_err(|x| format!("{l}: {x}"))?;
+            let rec: PatchRecord = serde_json::from_str(&t).map_err(|x| format!("{l}: {x}"))?;
+            Some((rec, read_mesh(&e)?))
+        }
+        (None, None) => None,
+        _ => return Err("--pop-lineage and --pop-epoch go together".into()),
+    };
+    let src = pop.as_ref().map(|(r, m)| PopSource { lineage: r, before: m });
+    std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    // a reused DIR must not mix a refusal with an earlier epoch's artefacts (or the reverse)
+    for stale in ["refusal.json", "lineage.json"] {
+        let _ = std::fs::remove_file(out.join(stale));
+    }
+    let r = match refine_patch(&old, &req, src) {
+        Ok(r) => r,
+        Err(refusal) => {
+            let j = serde_json::to_string_pretty(&refusal).map_err(|e| e.to_string())?;
+            std::fs::write(out.join("refusal.json"), j).map_err(|e| format!("refusal.json: {e}"))?;
+            eprintln!("rw_mpas_patch: {refusal}");
+            return Ok(ExitCode::from(3));
+        }
+    };
+    write_grid(&r.mesh, &out.join("grid.nc"), &Provenance::default(), clobber).map_err(|e| e.to_string())?;
+    for (name, words) in r.maps.named() {
+        put_i32(&out, &format!("{name}.i32"), words.into_iter())?;
+    }
+    put_i32(&out, "band_cells.i32", r.band_cells.iter().copied())?;
+    put_i32(&out, "area_cells.i32", r.area_cells.iter().copied())?;
+    let bytes: Vec<u8> = r.band_values.iter().flat_map(|x| x.to_le_bytes()).collect();
+    std::fs::write(out.join("band_values.f64"), bytes).map_err(|e| format!("band_values.f64: {e}"))?;
+    let j = serde_json::to_string_pretty(&r.record).map_err(|e| e.to_string())?;
+    std::fs::write(out.join("lineage.json"), j).map_err(|e| format!("lineage.json: {e}"))?;
+    println!("{}\t{}\t{}", r.record.epoch_after, r.mesh.n_cells, r.band_cells.len());
+    Ok(ExitCode::SUCCESS)
 }
 
 fn run() -> Result<(), String> {
