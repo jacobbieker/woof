@@ -15,6 +15,10 @@ releases and is kept as upstream wrote it.
   WOOF column route. The per-site PV sidecar (`solar_d01_<time>.nc`) is the WRF core's window on
   the nearest cells; the solar fields join the default `output` stream. One card, RRTMG
   shortwave, fixed mesh; other run modes are refused by name. No default change.
+- `woof cell-growth` (opt-in verification): tracks convective cells in WRF output and in the `bkr` radar
+  composites, regresses lifetime-maximum depth on width plus near-cloud MUCAPE, 5 km RH and 0-6 km shear
+  (after Feng et al. 2026), and scores a run against radar on the width-depth slope and the narrow-cell RH
+  slope. Radar depth needs a supplied echo-top field. No default change.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
   measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;
