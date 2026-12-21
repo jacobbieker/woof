@@ -6,7 +6,7 @@ storm.  It cannot add a second refined area, and it cannot grow or shrink one.  
 spacing, every generator outside the patch is kept bit for bit, and the state is carried across by the
 conservative zone remap.
 
-This module is phase C0 only: the grammar, the refusals, the arm-time capacity check, and the arm-time length
+This module is phases C0 and C0b: the grammar, the refusals, the arm-time capacity check, and the arm-time length
 pins.  Nothing here generates a patch, touches a field or opens a device.  A run with no ``[hex_amr]`` table
 never imports it.
 
@@ -39,6 +39,24 @@ the same functions)::
     [[hex_amr.when]]
     all = [ { field = "refl", op = ">=", value = 40, object_km2 = 400 } ]
 
+COARSENING BELOW THE BASE (C0b; design note §15): quiet areas thin past the base spacing up to ``dx_max_km``
+and return to the base when conditions do.  ``patch`` is optional when ``quiet`` is given::
+
+    dx_max_km = 60.0          # largest spacing anywhere (the coarsening floor)
+
+    [hex_amr.quiet]
+    dx_km          = 60.0     # target spacing of a quiet patch, <= dx_max_km
+    min_size_km    = 0        # 0: three ramp widths (a ramp each side and an interior as wide)
+    sustain_looks  = 4
+    release_fraction      = 0.6   # re-refine to the base at I >= value / release_fraction
+    release_sustain_looks = 2
+    min_dwell_s    = 10800
+    cooldown_s     = 3600
+    area           = { box = { south = -40, north = 0, west = -160, east = -90 } }   # optional
+
+    [[hex_amr.quiet.when]]    # every test is a "field stays below": op "<" or "<="
+    all = [ { field = "refl", op = "<", value = 10 } ]
+
 REFUSED BY NAME (user decision D4, 2026-12-20), before any preparation:
 
 * exact mode (``--physics-mode exact``): AMR has no MPAS v8.4.2 counterpart; per-mesh oracle coverage comes from
@@ -46,7 +64,10 @@ REFUSED BY NAME (user decision D4, 2026-12-20), before any preparation:
 * acoustic LTS (``config_local_timestep``): AMR runs on the active full-step route, as moving segments do;
 * multi-host MPI;
 * ``adaptive_dt``: the macro step is fixed at arm time from ``dx_min``;
-* ``[hex_nests]`` together with ``[hex_amr]`` (until the nest-in-AMR stage).
+* ``[hex_nests]`` together with ``[hex_amr]`` (until the nest-in-AMR stage);
+* coarsening past ``CONVECTION_PERMITTING_KM`` with the cumulus scheme off (a convection-permitting base thinned
+  to a grid that needs parameterised convection);
+* a quiet ``area`` or ``min_size_km`` smaller than the two ramps a quiet patch needs to reach ``dx_km``.
 
 THE LENGTH AUDIT (C0; ``woof/hex`` read on origin/main 47ec4b1c4).  Every hex coefficient that reads a mesh length
 reads either a per-cell/per-edge field, which a patch re-derives for its own rows, or one of these GLOBAL scalars,
@@ -101,8 +122,17 @@ KEYS = frozenset({
     "dx_min_km", "max_cells", "max_patches", "transition_cells", "card", "budget_mib", "velocity_remap",
     "remap_order", "release_fraction", "release_sustain_looks", "min_dwell_s", "cooldown_s", "margin_km", "follow",
     "follow_km", "priority", "cadence_s", "sustain_looks", "earliest", "latest", "patch", "area", "when",
+    "dx_max_km", "quiet",
 })
 PATCH_KEYS = frozenset({"dx_km", "size_km"})
+QUIET_KEYS = frozenset({"dx_km", "min_size_km", "sustain_looks", "release_fraction", "release_sustain_looks",
+                        "min_dwell_s", "cooldown_s", "area", "when"})
+QUIET_DEFAULTS = {"min_size_km": 0.0, "sustain_looks": 4, "release_fraction": 0.6, "release_sustain_looks": 2,
+                  "min_dwell_s": 10800.0, "cooldown_s": 3600.0}
+QUIET_OPS = ("<", "<=")
+#: Spacing past which a run with no cumulus scheme is no longer convection-permitting (the grey zone's top).
+CONVECTION_PERMITTING_KM = 10.0
+CUMULUS_OFF = ("off", "none", "", "false", "no", "0")
 #: ``[hex_nests]`` keys that start a separate nest, and ``[hex_refine]`` keys of the one moving region.
 FOREIGN_KEYS = {"nest": "[hex_nests]", "max_live": "[hex_nests]", "lead_back_s": "[hex_nests]",
                 "hold": "[hex_nests]", "release": "[hex_refine]", "release_looks": "[hex_refine]",
@@ -129,6 +159,8 @@ DEFAULTS = {
     "sustain_looks": 2,
     "earliest": 0.0,
     "latest": None,
+    "dx_max_km": None,
+    "quiet": None,
 }
 EXACT_MODE = "exact"
 #: The old and the new epoch are both resident during an adapt: the +15 % measured for moves (54 -> ~62 GB).
@@ -141,6 +173,31 @@ DENSITY_CEILING = 1.0 + 8.0 * float(np.finfo(np.float32).eps)
 
 class AmrRefusal(nt.NestTriggerRefusal):
     """A ``[hex_amr]`` request (or an epoch) this module will not arm."""
+
+
+def ramp_km(dx_from_km: float, dx_to_km: float, cells: int) -> float:
+    """Width of a ramp from ``dx_from_km`` to ``dx_to_km`` at ``cells`` per doubling (either direction).
+
+    Returns: the sum of the ramp cells' spacings, starting at the finer end; at least one doubling.
+    """
+
+    fine, coarse = sorted((float(dx_from_km), float(dx_to_km)))
+    doublings = max(1.0, math.log2(coarse / fine))
+    n = int(math.ceil(int(cells) * doublings))
+    growth = 2.0 ** (1.0 / int(cells))
+    return fine * (growth ** n - 1.0) / (growth - 1.0)
+
+
+def ladder_max_rate(dx_min_km: float, dx_max_km: float | None, cap: int = 8) -> int:
+    """Largest dyadic LTS rate the arm-time ladder needs: <= dx_max / dx_min and <= ``cap``."""
+
+    if dx_max_km is None:
+        return int(cap)
+    ratio = float(dx_max_km) / float(dx_min_km)
+    rate = 1
+    while rate * 2 <= ratio * (1.0 + 1.0e-9) and rate * 2 <= int(cap):
+        rate *= 2
+    return rate
 
 
 def doubling_cells(percent_per_cell: float) -> int:
@@ -162,19 +219,21 @@ def _ramp_bounds(sizing: Any | None) -> tuple[int, int]:
 def resolve(raw: Mapping[str, Any], *, start: datetime | None = None, physics_mode: str | None = None,
             local_timestep: bool = False, mpi_hosts: int = 1, adaptive_dt: bool = False,
             nests_armed: bool = False, fields: Mapping[str, Mapping[str, Any]] | None = None,
-            sizing: Any | None = None, background_km: float | None = None) -> dict[str, Any]:
+            sizing: Any | None = None, background_km: float | None = None,
+            cumulus: str | None = None) -> dict[str, Any]:
     """The ``[hex_amr]`` table with defaults filled in and every key checked, or an :class:`AmrRefusal` by name.
 
     The run-level refusals come first, so a request that can never arm says why before any key is read.
     ``background_km`` (the base mesh's coarsest spacing, when known) sizes the patch's ramp over every doubling
     from the patch spacing to it; without it the fit check and the ``margin_km`` default take one doubling, a
-    floor that patch generation re-checks against the real background.
+    floor that patch generation re-checks against the real background.  ``cumulus`` is the bound cumulus scheme
+    (``"off"`` for none; None when not known, which skips that check).
     """
 
     try:
         return _resolve(raw, start=start, physics_mode=physics_mode, local_timestep=local_timestep,
                         mpi_hosts=mpi_hosts, adaptive_dt=adaptive_dt, nests_armed=nests_armed, fields=fields,
-                        sizing=sizing, background_km=background_km)
+                        sizing=sizing, background_km=background_km, cumulus=cumulus)
     except AmrRefusal:
         raise
     except nt.NestTriggerRefusal as error:
@@ -192,8 +251,12 @@ def run_refusal(*, physics_mode: str | None = None, local_timestep: bool = False
     if local_timestep:
         return (f"[{TABLE}] is refused with acoustic LTS (config_local_timestep): mesh epochs re-admit the "
                 "active full-step LTS classes, as moving segments do.  Drop config_local_timestep")
-    if int(mpi_hosts) > 1:
-        return (f"[{TABLE}] is refused across {int(mpi_hosts)} MPI hosts: an epoch change re-cuts blocks on one "
+    try:
+        hosts = int(mpi_hosts or 1)
+    except (TypeError, ValueError):
+        return f"[{TABLE}] mpi_hosts must be a whole number of hosts, got {mpi_hosts!r}"
+    if hosts > 1:
+        return (f"[{TABLE}] is refused across {hosts} MPI hosts: an epoch change re-cuts blocks on one "
                 "host only in v1.  Run on one host")
     if adaptive_dt:
         return (f"[{TABLE}] is refused with adaptive_dt: the macro step and the LTS ladder are fixed at arm time "
@@ -206,7 +269,7 @@ def run_refusal(*, physics_mode: str | None = None, local_timestep: bool = False
 
 def _resolve(raw: Mapping[str, Any], *, start: datetime | None, physics_mode: str | None, local_timestep: bool,
              mpi_hosts: int, adaptive_dt: bool, nests_armed: bool, fields: Mapping[str, Mapping[str, Any]] | None,
-             sizing: Any | None, background_km: float | None) -> dict[str, Any]:
+             sizing: Any | None, background_km: float | None, cumulus: str | None = None) -> dict[str, Any]:
 
     why = run_refusal(physics_mode=physics_mode, local_timestep=local_timestep, mpi_hosts=mpi_hosts,
                       adaptive_dt=adaptive_dt, nests_armed=nests_armed)
@@ -221,9 +284,14 @@ def _resolve(raw: Mapping[str, Any], *, start: datetime | None, physics_mode: st
     unknown = sorted(set(raw) - KEYS)
     if unknown:
         raise AmrRefusal(f"[{TABLE}] does not have key(s) {unknown}; it takes {sorted(KEYS)}")
-    for key in ("dx_min_km", "max_cells", "patch"):
+    for key in ("dx_min_km", "max_cells"):
         if key not in raw:
             raise AmrRefusal(f"[{TABLE}] needs {key}")
+    if "patch" not in raw and "quiet" not in raw:
+        raise AmrRefusal(f"[{TABLE}] needs patch (refinement) or quiet (coarsening below the base), or both")
+    if "patch" not in raw and "when" in raw:
+        raise AmrRefusal(f"[{TABLE}] when is the refine trigger and needs a patch; a quiet trigger goes in "
+                         f"[[{TABLE}.quiet.when]]")
     fields = nt.load_field_table() if fields is None else fields
     out: dict[str, Any] = dict(DEFAULTS)
     out.update(raw)
@@ -267,6 +335,27 @@ def _resolve(raw: Mapping[str, Any], *, start: datetime | None, physics_mode: st
     if out["budget_mib"] is not None:
         out["budget_mib"] = nt._positive(out, "budget_mib", label=TABLE)
 
+    if background_km is not None:
+        if isinstance(background_km, bool) or not isinstance(background_km, (int, float)) \
+                or not math.isfinite(float(background_km)) or float(background_km) <= 0.0:
+            raise AmrRefusal(f"[{TABLE}] background_km must be finite and > 0, got {background_km!r}")
+        background_km = float(background_km)
+    out["background_km"] = background_km
+    out["patch"] = None if out.get("patch") is None else _resolve_patch(out, background_km)
+    _resolve_quiet(out, background_km=background_km, fields=fields, cumulus=cumulus)
+
+    out["earliest_s"] = nt._seconds(out.pop("earliest"), key="earliest", start=start, label=TABLE) or 0.0
+    out["latest_s"] = nt._seconds(out.pop("latest"), key="latest", start=start, label=TABLE)
+    if out["latest_s"] is not None and out["latest_s"] <= out["earliest_s"]:
+        raise AmrRefusal(f"[{TABLE}] latest must come after earliest")
+    out["area"] = nt._resolve_area(out.get("area"), label=TABLE)
+    out["when"] = nt.resolve_when(out.get("when"), fields=fields, label=TABLE) if out["patch"] is not None \
+        else None
+    out["schema"] = SCHEMA
+    return out
+
+
+def _resolve_patch(out: dict[str, Any], background_km: float | None) -> dict[str, Any]:
     patch = out["patch"]
     if not isinstance(patch, Mapping):
         raise AmrRefusal(f"[{TABLE}] patch must be a table {{ dx_km, size_km }}")
@@ -279,29 +368,117 @@ def _resolve(raw: Mapping[str, Any], *, start: datetime | None, physics_mode: st
             f"[{TABLE}] patch dx_km {resolved_patch['dx_km']:g} is finer than dx_min_km {out['dx_min_km']:g}: "
             "dx_min fixes the LTS ladder, the macro step and every global length (config_len_disp, the "
             "meshDensity normalisation) for the whole run.  Lower dx_min_km or coarsen the patch")
-    out["patch"] = resolved_patch
-    if background_km is not None and (not math.isfinite(float(background_km)) or float(background_km) <= 0.0):
-        raise AmrRefusal(f"[{TABLE}] background_km must be finite and > 0, got {background_km!r}")
-    ramp_km = transition_width_km(out, background_km=background_km)
-    if ramp_km >= 0.5 * resolved_patch["size_km"]:
+    width = ramp_km(resolved_patch["dx_km"], resolved_patch["dx_km"] if background_km is None
+                    else max(background_km, resolved_patch["dx_km"]), out["transition_cells"])
+    if width >= 0.5 * resolved_patch["size_km"]:
         raise AmrRefusal(
-            f"[{TABLE}] the patch's transition ramp ({ramp_km:.0f} km at transition_cells {out['transition_cells']}"
-            f"{'' if background_km is None else f', to a {float(background_km):g} km background'}) "
+            f"[{TABLE}] the patch's transition ramp ({width:.0f} km at transition_cells {out['transition_cells']}"
+            f"{'' if background_km is None else f', to a {background_km:g} km background'}) "
             f"does not fit inside a {resolved_patch['size_km']:g} km patch: widen size_km or lower transition_cells")
-    out["background_km"] = None if background_km is None else float(background_km)
     if not out["margin_km"]:
-        out["margin_km"] = 2.0 * ramp_km
+        out["margin_km"] = 2.0 * width
     if not out["follow_km"]:
         out["follow_km"] = 0.5 * resolved_patch["size_km"]
+    return resolved_patch
 
-    out["earliest_s"] = nt._seconds(out.pop("earliest"), key="earliest", start=start, label=TABLE) or 0.0
-    out["latest_s"] = nt._seconds(out.pop("latest"), key="latest", start=start, label=TABLE)
-    if out["latest_s"] is not None and out["latest_s"] <= out["earliest_s"]:
-        raise AmrRefusal(f"[{TABLE}] latest must come after earliest")
-    out["area"] = nt._resolve_area(out.get("area"), label=TABLE)
-    out["when"] = nt.resolve_when(out.get("when"), fields=fields, label=TABLE)
-    out["schema"] = SCHEMA
-    return out
+
+def _area_extent_km(area: Mapping[str, Any]) -> float | None:
+    """Least extent of a resolved area (box: the shorter side; circle: the diameter); None if unbounded."""
+
+    if area["kind"] == "circle":
+        return 2.0 * area["radius_km"]
+    km = math.pi * nt.EARTH_RADIUS_M / 180.0 / 1000.0
+    if area["kind"] == "box":
+        south, north = area["south"], area["north"]
+        span_lon = (area["east"] - area["west"]) % 360.0 or 360.0
+    elif area["kind"] == "polygon":
+        lats = [c[0] for c in area["corners"]]
+        south, north = min(lats), max(lats)
+        lons = sorted(c[1] % 360.0 for c in area["corners"])
+        gaps = [b - a for a, b in zip(lons, lons[1:])] + [lons[0] + 360.0 - lons[-1]]
+        span_lon = 360.0 - max(gaps)     # the shortest arc holding every corner (dateline-safe)
+    else:
+        return None
+    # the narrowest width is at the poleward edge (zero at a pole)
+    poleward = math.radians(min(90.0, max(abs(south), abs(north))))
+    return min((north - south) * km, span_lon * km * math.cos(poleward))
+
+
+def _resolve_quiet(out: dict[str, Any], *, background_km: float | None,
+                   fields: Mapping[str, Mapping[str, Any]], cumulus: str | None) -> None:
+    raw, dx_max = out.get("quiet"), out.get("dx_max_km")
+    if raw is None:
+        if dx_max is not None:
+            raise AmrRefusal(f"[{TABLE}] dx_max_km needs a [{TABLE}.quiet] table (what may coarsen, and when)")
+        return
+    label = f"{TABLE}.quiet"
+    if not isinstance(raw, Mapping):
+        raise AmrRefusal(f"[{label}] must be a table")
+    unknown = sorted(set(raw) - QUIET_KEYS)
+    if unknown:
+        raise AmrRefusal(f"[{label}] does not have key(s) {unknown}; it takes {sorted(QUIET_KEYS)}")
+    for key in ("dx_km", "when"):
+        if key not in raw:
+            raise AmrRefusal(f"[{label}] needs {key}")
+    if dx_max is None:
+        raise AmrRefusal(f"[{TABLE}] quiet needs dx_max_km (the coarsening floor)")
+    dx_max = nt._positive(out, "dx_max_km", label=TABLE)
+    out["dx_max_km"] = dx_max
+    quiet: dict[str, Any] = dict(QUIET_DEFAULTS)
+    quiet.update(raw)
+    dx = nt._positive(quiet, "dx_km", label=label)
+    base = background_km
+    if dx > dx_max * (1.0 + 1.0e-9):
+        raise AmrRefusal(f"[{label}] dx_km {dx:g} is coarser than dx_max_km {dx_max:g}")
+    if dx <= out["dx_min_km"] or (base is not None and dx <= base):
+        raise AmrRefusal(
+            f"[{label}] dx_km {dx:g} is not coarser than the "
+            f"{'base mesh (' + format(base, 'g') + ' km)' if base is not None else 'dx_min_km'}: a quiet patch "
+            "coarsens below the base; a finer target is a refine patch")
+    off = cumulus is False or (not isinstance(cumulus, bool) and cumulus == 0) or (isinstance(cumulus, str) and cumulus.strip().lower() in CUMULUS_OFF)
+    if off and dx_max > CONVECTION_PERMITTING_KM:
+        raise AmrRefusal(
+            f"[{TABLE}] dx_max_km {dx_max:g} with the cumulus scheme off: past {CONVECTION_PERMITTING_KM:g} km the "
+            "grid no longer permits convection, so quiet areas that later convect would have no convection "
+            "scheme.  Bind a scale-aware cumulus scheme, or keep dx_max_km <= "
+            f"{CONVECTION_PERMITTING_KM:g}")
+    for key, low in (("sustain_looks", 1), ("release_sustain_looks", 1)):
+        value = quiet[key]
+        if isinstance(value, bool) or not isinstance(value, int) or value < low:
+            raise AmrRefusal(f"[{label}] {key} must be a whole number >= {low}, got {value!r}")
+    fraction = quiet["release_fraction"]
+    if isinstance(fraction, bool) or not isinstance(fraction, (int, float)) or not 0.0 < float(fraction) < 1.0:
+        raise AmrRefusal(f"[{label}] release_fraction must lie strictly between 0 and 1 (re-refine above "
+                         f"value / release_fraction, or a quiet patch can thrash), got {fraction!r}")
+    quiet["release_fraction"] = float(fraction)
+    for key in ("min_dwell_s", "cooldown_s", "min_size_km"):
+        quiet[key] = nt._positive(quiet, key, allow_zero=True, label=label)
+    width = ramp_km(dx / 2.0 if base is None else base, dx, out["transition_cells"])
+    least = 2.0 * width
+    quiet["area"] = nt._resolve_area(quiet.get("area"), label=label)
+    extent = _area_extent_km(quiet["area"])
+    if not quiet["min_size_km"]:
+        # three ramp widths, or the whole area when it holds the two ramps but not three
+        quiet["min_size_km"] = 3.0 * width if extent is None else max(least, min(3.0 * width, extent))
+    elif quiet["min_size_km"] < least:
+        raise AmrRefusal(
+            f"[{label}] min_size_km {quiet['min_size_km']:g} is under the {least:.0f} km a quiet patch needs to reach "
+            f"{dx:g} km (a {width:.0f} km ramp each side at transition_cells {out['transition_cells']})")
+    if extent is not None and extent < quiet["min_size_km"]:
+        raise AmrRefusal(
+            f"[{label}] the area is {extent:.0f} km across at its narrowest, under min_size_km "
+            f"{quiet['min_size_km']:.0f} km (two {width:.0f} km ramps plus an interior): coarsening to {dx:g} km "
+            "needs a bigger quiet area, a nearer dx_km, or a lower transition_cells")
+    quiet["when"] = nt.resolve_when(quiet["when"], fields=fields, label=label)
+    for b, block in enumerate(quiet["when"]):
+        for t, test in enumerate(block):
+            if test["op"] not in QUIET_OPS:
+                raise AmrRefusal(f"[{label}] when[{b}].all[{t}] op must be one of {list(QUIET_OPS)} (a quiet "
+                                 f"test says a field stays below a value), got {test['op']!r}")
+    quiet["dx_km"] = dx
+    quiet["ramp_km"] = width
+    quiet["ladder_max_rate"] = ladder_max_rate(out["dx_min_km"], dx_max)
+    out["quiet"] = quiet
 
 
 def transition_width_km(table: Mapping[str, Any], *, background_km: float | None = None) -> float:
@@ -311,12 +488,11 @@ def transition_width_km(table: Mapping[str, Any], *, background_km: float | None
     width is the sum of their spacings.
     """
 
+    if table.get("patch") is None:
+        raise AmrRefusal(f"[{TABLE}] has no patch, so it has no refine ramp; a quiet patch's ramp is "
+                         "table['quiet']['ramp_km']")
     dx = float(table["patch"]["dx_km"])
-    cells = int(table["transition_cells"])
-    doublings = 1.0 if background_km is None else max(1.0, math.log2(max(float(background_km), dx) / dx))
-    n = int(math.ceil(cells * doublings))
-    growth = 2.0 ** (1.0 / cells)
-    return dx * (growth ** n - 1.0) / (growth - 1.0)
+    return ramp_km(dx, dx if background_km is None else max(float(background_km), dx), int(table["transition_cells"]))
 
 
 def load_table_file(path: Path, **kwargs: Any) -> dict[str, Any]:
@@ -387,12 +563,13 @@ def capacity(table: Mapping[str, Any], *, base: tuple[int, int, int] | None = No
     return out
 
 
-def check_epoch(mesh: Any, dx_min_m: float) -> dict[str, Any]:
+def check_epoch(mesh: Any, dx_min_m: float, dx_max_m: float | None = None) -> dict[str, Any]:
     """Refuse a mesh epoch whose global lengths are not the run's arm-time ones; return what was checked.
 
     Every epoch (the base mesh at arm, and each patched mesh) must carry ``nominalMinDc = dx_min`` (so
     ``config_len_disp`` and every scale-aware ``L / meshDensity**0.25`` mean the same in every epoch) and a
-    ``meshDensity`` normalised to ``dx_min`` (no cell above 1).  See the module docstring for the audit.
+    ``meshDensity`` normalised to ``dx_min`` (no cell above 1), and with ``dx_max_m`` no cell below
+    ``(dx_min / dx_max)**4`` (a cell coarser than the coarsening floor).  See the module docstring for the audit.
     """
 
     dx_min = float(dx_min_m)
@@ -419,14 +596,23 @@ def check_epoch(mesh: Any, dx_min_m: float) -> dict[str, Any]:
             f"[{TABLE}] cell {cell}'s meshDensity is {peak:.6g} > 1: the epoch is either finer than dx_min "
             f"{dx_min:g} m or normalised to its own finest cell, so the del2/del4 scaling and column dx of "
             "unchanged cells would move.  Normalise meshDensity to dx_min ((dx_min / h)**4)")
-    return {"nominalMinDc_m": nominal, "meshDensity_max": peak, "dx_min_m": dx_min}
+    low = float(density.min())
+    if dx_max_m is not None:
+        floor = (dx_min / float(dx_max_m)) ** 4 * (1.0 - 8.0 * float(np.finfo(np.float32).eps))
+        if low < floor:
+            cell = int(np.argmin(density))
+            raise AmrRefusal(
+                f"[{TABLE}] cell {cell}'s meshDensity is {low:.6g} < (dx_min / dx_max)**4 = {floor:.6g}: the epoch "
+                f"is coarser than dx_max {float(dx_max_m):g} m there")
+    return {"nominalMinDc_m": nominal, "meshDensity_max": peak, "meshDensity_min": low, "dx_min_m": dx_min}
 
 
 def arm_pins(mesh: Any, table: Mapping[str, Any]) -> dict[str, Any]:
     """The global lengths a run holds from arm time to its end (the C0 audit), after :func:`check_epoch`."""
 
     dx_min_m = 1000.0 * float(table["dx_min_km"])
-    checked = check_epoch(mesh, dx_min_m)
+    dx_max_km = table.get("dx_max_km")
+    checked = check_epoch(mesh, dx_min_m, None if dx_max_km is None else 1000.0 * float(dx_max_km))
     arrays = getattr(mesh, "arrays", mesh)
     area = np.asarray(arrays["areaCell"], dtype=np.float64).reshape(-1)
     mean_spacing = float(np.sqrt(np.mean(area)))
@@ -442,4 +628,6 @@ def arm_pins(mesh: Any, table: Mapping[str, Any]) -> dict[str, Any]:
         "admission_spacing_m": dx_min_m,
         # sqrt(mean(areaCell)): the ArWen GFS v17 drag row and the lightning diagnostic
         "mean_spacing_m": mean_spacing,
+        # the full-step ladder spans dx_min .. dx_max (coarsening below the base); capped by the macro clock (C5)
+        "ladder_max_rate": ladder_max_rate(float(table["dx_min_km"]), dx_max_km),
     }
