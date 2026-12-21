@@ -51,7 +51,8 @@ def test_two_resident_members_on_one_card_get_their_own_column_counter(monkeypat
     # stand-in carries one stream; hex 0.7.7 device run on the installed pair, 12 Dec 2026, found the old stand-in
     # without it.
     stream = SimpleNamespace(ptr=0)
-    fake = SimpleNamespace(zeros=lambda *a, **k: _Counter(), uint64="uint64",
+    # The fork's gfl reads cupy.uint32 too (1.2.4 merge stand-in).
+    fake = SimpleNamespace(zeros=lambda *a, **k: _Counter(), uint64="uint64", uint32="uint32",
                            cuda=SimpleNamespace(Device=_Device, get_current_stream=lambda: stream))
     monkeypatch.setitem(sys.modules, "cupy", fake)
     monkeypatch.setattr(gfl, "_NEXT", {})
