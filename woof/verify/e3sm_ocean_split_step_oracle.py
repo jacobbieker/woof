@@ -91,10 +91,10 @@ AB2_BASE = {"config_time_integrator": "split_explicit_ab2"}
 SI_BASE = {"config_time_integrator": "split_implicit", "config_btr_si_preconditioner": "jacobi"}
 
 #: the frequency-filtered thickness cases' common options (W04), and its
-#: restoring and diffusion
+#: restoring (E3SM's diffusion, config_use_highFreqThick_del2, reads pointers
+#: it never associates and crashes: refused, so no case)
 ZTILDE_BASE = {"config_use_freq_filtered_thickness": True, "config_thickness_filter_timescale": 0.25}
-ZTILDE_ALL = {"config_use_highFreqThick_restore": True, "config_highFreqThick_restore_time": 2.0,
-              "config_use_highFreqThick_del2": True, "config_highFreqThick_del2": 400.0}
+ZTILDE_RESTORE = {"config_use_highFreqThick_restore": True, "config_highFreqThick_restore_time": 2.0}
 
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
@@ -239,13 +239,13 @@ CASES = (
     ("e3sm_ab2_ssh2_gam3", "split_defaults", {
         **AB2_BASE, "config_btr_solve_SSH2": True, "config_btr_gam3_velWt2": 0.6}),
     # W04: the frequency-filtered thickness (config_use_freq_filtered_thickness)
-    # in each integrator: plain, with its restoring and diffusion over three
+    # in each integrator: plain, with its restoring over three
     # iterations (two half steps), under AB2 (two iterations) and split-implicit
     ("e3sm_ztilde_split", "split_defaults", {**ZTILDE_BASE}),
-    ("e3sm_ztilde_split_restore_del2_iter3", "split_defaults", {
-        **ZTILDE_BASE, **ZTILDE_ALL, "config_n_ts_iter": 3, "config_use_min_max_thickness": True}),
+    ("e3sm_ztilde_split_restore_iter3", "split_defaults", {
+        **ZTILDE_BASE, **ZTILDE_RESTORE, "config_n_ts_iter": 3, "config_use_min_max_thickness": True}),
     ("e3sm_ztilde_ab2_iter2", "split_defaults", {
-        **AB2_BASE, **ZTILDE_BASE, **ZTILDE_ALL, "config_n_ts_iter": 2}),
+        **AB2_BASE, **ZTILDE_BASE, **ZTILDE_RESTORE, "config_n_ts_iter": 2}),
     ("e3sm_ztilde_si", "split_defaults", {**SI_BASE, **ZTILDE_BASE}),
 )
 

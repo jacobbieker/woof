@@ -160,6 +160,12 @@ def check_config(configs: dict) -> None:
                                    reason="vertical remapping (PPR) is plan item E3",
                                    declaration="config_vert_advection_method = 'flux-form'")
     ab2_filter(configs)
+    knob = "config_use_highFreqThick_del2"
+    if fft.active(configs) and configs.get(knob, False):
+        raise ConfigurationRefusal(knob=knob, value=True,
+                                   reason="E3SM crashes: ocn_high_freq_thickness_hmix_del2_tend reads areaCell, "
+                                   "dvEdge, dcEdge and meshScalingDel2 through local pointers it never associates",
+                                   declaration=f"{knob} = .false.")
     v842.refuse_sphere_exact(configs, "r8")  # exact mode's sphere needs the glibc opt-in
     if e3diag.pressure_gradient_type(configs) == "constant_forced" and not rkind.trig64() \
             and not quirk_corrections.all_on(configs):

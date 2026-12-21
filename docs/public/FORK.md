@@ -3107,8 +3107,10 @@ friends). So far:
   which has no such corrector, and under AB2 on a mesh with halo cells,
   where E3SM reads its work array past what it wrote. The
   frequency-filtered thickness (z-tilde,
-  `config_use_freq_filtered_thickness`, with its restoring and diffusion)
-  is carried in all three integrators on v8.4.2's kernels and word-exact.
+  `config_use_freq_filtered_thickness`, with its restoring) is carried in
+  all three integrators on v8.4.2's kernels and word-exact. Its diffusion
+  (`config_use_highFreqThick_del2`) is refused by name: E3SM's routine reads
+  pointers it never associates and crashes.
   AB2 recomputes its thickness without the high-frequency thickness that
   the tracers' vertical transport had; correction
   `woof_e3sm_ab2_filtered_thickness` (`'filtered'`) keeps it.

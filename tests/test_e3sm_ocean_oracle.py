@@ -50,7 +50,8 @@
   SSH corrector (``config_btr_solve_SSH2``, under split_explicit and AB2)
   are word-exact in exact mode;
 * the frequency-filtered thickness (W04) is word-exact in exact mode under
-  split_explicit, AB2 and split-implicit, with its restoring and diffusion;
+  split_explicit, AB2 and split-implicit, with its restoring; its diffusion
+  (E3SM crashes) is refused;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -478,7 +479,7 @@ def test_w04_cases_exercise_their_options(reference):
     assert not np.asarray(reference["e3sm_split_cold_filter_upwind"]["state/normalBarotropicVelocity"]).any()
 
 
-ZTILDE_CASES = ("e3sm_ztilde_split", "e3sm_ztilde_split_restore_del2_iter3", "e3sm_ztilde_ab2_iter2",
+ZTILDE_CASES = ("e3sm_ztilde_split", "e3sm_ztilde_split_restore_iter3", "e3sm_ztilde_ab2_iter2",
                 "e3sm_ztilde_si")
 
 
@@ -1003,10 +1004,10 @@ def test_unported_options_are_refused_by_name():
         flips += [(k, "other" if isinstance(v, str) else not v) for k, v in table.items()]
     flips += [("config_time_integrator", "RK4"), ("config_vert_advection_method", "remap"),
               ("config_flux_limiter", "none"), ("config_horiz_tracer_adv_order", 2),
-              ("woof_e3sm_ab2_filtered_thickness", "other")]
+              ("woof_e3sm_ab2_filtered_thickness", "other"), ("config_use_highFreqThick_del2", True)]
     for knob, value in flips:
         with pytest.raises(ConfigurationRefusal, match=knob):
-            split_step.check_config({**case["config"], knob: value})
+            split_step.check_config({**case["config"], "config_use_freq_filtered_thickness": True, knob: value})
     assert tracer_advection.orders({"config_horiz_tracer_adv_order": 4, "config_vert_tracer_adv_flux_order": 4}) \
         == (0.0, 4)
 
