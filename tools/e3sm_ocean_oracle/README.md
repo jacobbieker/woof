@@ -13,7 +13,11 @@ pixi run -e default python tools/e3sm_ocean_oracle/make_fixture.py BUILD_DIR
 `share/util` is enough. build.sh checks every file it uses against
 `SOURCES.sha256`, preprocesses `Registry.xml` and runs the framework's
 registry parser for `mpas_ocn_config.F`'s include files, and links
-`run_split_step_r8`. gfortran, cpp and the C compiler are the `mpas-oracle`
+`run_split_step_r8` and `run_split_step_r4` (`-DSINGLE_PRECISION`, the
+framework's own RKIND 4 switch). E3SM runs its ocean at RKIND 8 only; the r4
+build is a reference for single-precision ports. It has no split-implicit
+step: `mpas_ocn_time_integration_si.F` calls `dsqrt` on RKIND reals, which
+no compiler accepts at RKIND 4. gfortran, cpp and the C compiler are the `mpas-oracle`
 pixi environment's unless `GFORTRAN`, `CPP`, `CC` name others.
 
 - `run_split_step.F90`: the driver (`INPUT OUTPUT [mesh]`); the stream is
