@@ -1,7 +1,7 @@
 """woof.radtran's opt-in parametric aerosol (Angstrom law + Henyey-Greenstein).
 
 The torch twin gates against these words: parametric_optics, the optics
-_layer_optics adds, and compute()'s irradiances.  None must keep every word.
+_layer_optics adds, and compute()'s irradiances.  None is the default path.
 """
 
 from __future__ import annotations
@@ -69,16 +69,27 @@ def test_layer_optics_adds_the_parametric_words():
     np.testing.assert_allclose(with_a[1] * with_a[0], plain[1] * plain[0] + tau * w, rtol=1e-13)
 
 
-def test_compute_none_keeps_words_and_zero_tau_is_no_aerosol():
+def test_compute_zero_tau_is_no_aerosol_and_haze_dims_the_direct_beam():
     rep, col, pa = _case()
     opts = Options(wavelength=(550.0, 550.0), rte_solver="twostr", sza=30.0, albedo=0.1,
                    zout=("sur", "toa"))
     base = driver.compute(opts, col, backend="host")
-    none = driver.compute(opts, col, backend="host", parametric=None)
     zero = driver.compute(opts, col, backend="host", parametric=driver.ParametricAerosol(tau550=0.0))
     hazy = driver.compute(opts, col, backend="host", parametric=pa)
     for name in driver.FLUX_NAMES:
-        assert np.array_equal(_bits(getattr(base, name)), _bits(getattr(none, name))), name
         np.testing.assert_allclose(getattr(zero, name), getattr(base, name), rtol=1e-13, atol=1e-300)
     assert np.all(hazy.edir[0] <= base.edir[0])
     assert np.any(hazy.edir[2, 0] < base.edir[2, 0])
+
+
+def test_compute_night_column_subsets_the_aerosol_with_the_day_columns():
+    rep, col, pa = _case()
+    opts = Options(wavelength=(550.0, 550.0), rte_solver="disort", albedo=0.1, umu=(-0.6, 0.6), phi=(0.0, 90.0),
+                   zout=("sur", "toa"))
+    every = driver.compute(opts, col, backend="host", parametric=pa, umu0=np.array([0.8, 0.7, 0.5]))
+    night = driver.compute(opts, col, backend="host", parametric=pa, umu0=np.array([0.8, -0.1, 0.5]))
+    for name in driver.FLUX_NAMES + ("uu",):
+        words = getattr(night, name)
+        assert np.array_equal(_bits(words[[0, 2]]), _bits(getattr(every, name)[[0, 2]])), name
+        assert np.all(words[1] == 0.0), name
+    assert np.any(night.uu[2] != 0.0)
