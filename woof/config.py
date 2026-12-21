@@ -5181,14 +5181,15 @@ def validate_rrtmgk_config(cfg, ra_lw_physics, ra_sw_physics) -> None:
             f"{', '.join(merges)} with ra_lw_physics=ra_sw_physics=14: the "
             "RRTMG-K port radiates the resolved cloud only; the driver's "
             "subgrid and convective cloud merges are not ported for it. "
-            "Turn the named merge off (icloud_bl=0, cu_rad_feedback=.false., "
+            "Set the named merge off (icloud_bl=0, cu_rad_feedback=.false., "
             "bmj_rad_feedback=.false., shcu_physics=0, a cu_physics other "
             "than 10) to radiate the resolved cloud.")
     if int(getattr(cfg, "mp_physics", 0) or 0) in (11, 95):
         raise ConfigurationRefused(
             f"mp_physics={cfg.mp_physics} with ra_lw_physics=ra_sw_physics=14: "
             "this scheme supplies radiation clouds through a path "
-            "rad_rrtmg_driver is not ported for.")
+            "rad_rrtmg_driver is not ported for.  Select another "
+            "mp_physics, or another ra_lw_physics/ra_sw_physics pair.")
     if cfg.moist and cfg.mp_physics:
         from woof.wrf_physics_inventory import stock_wrf_physics_inventory
         try:
@@ -5203,12 +5204,14 @@ def validate_rrtmgk_config(cfg, ra_lw_physics, ra_sw_physics) -> None:
                 "ra_sw_physics=14: the RRTMG-K port runs rad_rrtmg_driver's "
                 "snow-carrying cloud optics (iceflag 5), which needs a "
                 "microphysics scheme whose Registry package carries QS (and "
-                "a packaged package contract to read F_QNC from).")
+                "a packaged package contract to read F_QNC from).  Select a "
+                "scheme that carries QS, or another ra_lw_physics/ra_sw_physics "
+                "pair.")
     else:
         raise ConfigurationRefused(
             "ra_lw_physics=ra_sw_physics=14 needs moist microphysics with "
             "snow: rad_rrtmg_driver's ported cloud optics are the iceflag 5 "
-            "arm.")
+            "arm.  Select a moist microphysics scheme that carries snow.")
 
 
 def wrf_unported_reason(key: str, value: int) -> str:

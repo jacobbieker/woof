@@ -293,47 +293,48 @@ class ResidentOutputDiagnostics:
         self._bind_vertex_order()
         self.accumulates = any(self.utils.stream_inclusion_count(name, Direction.OUTPUT)
                                for name in self.convective_maxima)
-        if _nwp.PACKAGE in self.session.layout.packages:
+        packages = frozenset(getattr(self.session.layout, 'packages', ()) or ())
+        if _nwp.PACKAGE in packages:
             self.nwp = _nwp.NwpDiagnosticsModule(self)
             self.produced = PRODUCED | frozenset(_nwp.NAMES)
             self.nwp.setup(self.utils)
             self.accumulates = self.accumulates or self.nwp.accumulates
-        stations = getattr(self.session.config, 'tslist', None)
+        stations = getattr(getattr(self.session, 'config', None), 'tslist', None)
         if stations is not None:
             self.tslist = _tslist.TslistModule(self, stations)
             self.tslist.setup()
             self.accumulates = True
-        if {_acc.PREC_PACKAGE, _acc.TEND_PACKAGE} & set(self.session.layout.packages):
+        if {_acc.PREC_PACKAGE, _acc.TEND_PACKAGE} & packages:
             self.accdiag = _acc.AccumulatorModule(self, self.session.config.acc_diagnostics)
             self.produced = self.produced | frozenset(_acc.NAMES)
             self.accdiag.setup(self.utils, self.dycore.config.config_dt)
             self.accumulates = self.accumulates or self.accdiag.accumulates
-        if set(_reduce.PACKAGES) & set(self.session.layout.packages):
+        if set(_reduce.PACKAGES) & packages:
             self.reduction = _reduce.ReductionModule(self, self.session.config.reduction_diagnostics)
             self.produced = self.produced | frozenset(_reduce.NAMES)
             self.reduction.setup(self.utils, self.dycore.config.config_dt)
             self.accumulates = self.accumulates or self.reduction.accumulates
-        if set(_afwa.PACKAGES) & set(self.session.layout.packages):
+        if set(_afwa.PACKAGES) & packages:
             self.afwa = _afwa.AfwaModule(self, self.session.config.afwa_diagnostics)
             self.produced = self.produced | frozenset(_afwa.NAMES)
-            if _afwa.ICING_SELECTOR in self.session.layout.packages:
+            if _afwa.ICING_SELECTOR in packages:
                 self.produced = self.produced | frozenset(_afwa.ICING_NAMES)
             self.afwa.setup(self.utils)
             self.accumulates = self.accumulates or self.afwa.accumulates
-        if set(_lightning.PACKAGES.values()) & set(self.session.layout.packages):
+        if set(_lightning.PACKAGES.values()) & packages:
             self.lightning = _lightning.LightningModule(self, self.session.config.lightning_diagnostics)
             self.produced = self.produced | frozenset(_lightning.NAMES)
             self.lightning.setup(self.utils)
             self.accumulates = True
-        if _hailcast.PACKAGE in self.session.layout.packages:
+        if _hailcast.PACKAGE in packages:
             self.hailcast = _hailcast.HailcastModule(self, self.session.config.hailcast_diagnostics)
             self.produced = self.produced | frozenset(_hailcast.NAMES)
             self.hailcast.setup(self.utils)
             self.accumulates = True
-        if set(_spacewx.PACKAGES) & set(self.session.layout.packages):
+        if set(_spacewx.PACKAGES) & packages:
             self.spacewx = _spacewx.SpacewxModule(self, self.session.config.spacewx_diagnostics)
             self.spacewx.setup(self.utils)
-        if {_plevel.P_PACKAGE, _plevel.Z_PACKAGE} & set(self.session.layout.packages):
+        if {_plevel.P_PACKAGE, _plevel.Z_PACKAGE} & packages:
             self.plevel = _plevel.LevelDiagnosticsModule(self, self.session.config.plevel_diagnostics)
             self.produced = self.produced | frozenset(_plevel.NAMES)
             self.plevel.setup(self.utils)
