@@ -692,6 +692,15 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
         from ..mpasdiag import spacewx_diag_v842 as _spacewx
         from ..mpasdiag import solar_sites_v842 as _solar_sites
         from . import spp_v842 as _spp
+        from . import swint_v842 as _swint
+        # WRF's swint_opt / couple_farms spell WOOF services of this route (swint_v842): each becomes its backend selector.
+        wrf_shortwave = {k.strip().casefold(): v for k, _, v in (item.partition('=') for item in overrides)
+                         if k.strip().casefold() in _swint.KEYS}
+        if wrf_shortwave and 'swint_sw' not in matches[0][1].get('services', {}):
+            raise ValueError(f"--physics {', '.join(sorted(wrf_shortwave))}: this route's physics table carries no such "
+                             "service; run an MPAS v8.4.2 suite or WOOF's column physics")
+        overrides = [item for item in overrides if item.partition('=')[0].strip().casefold() not in _swint.KEYS]
+        overrides += [f'{key}={value}' for key, value in _swint.wrf_options(wrf_shortwave).items()]
         for override in overrides:
             key, separator, value = override.partition('=')
             if not separator:

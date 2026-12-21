@@ -30,6 +30,7 @@ from ..mpasdiag import afwa_diag_v842 as _afwa
 from ..mpasdiag import lightning_diag_v842 as _lightning
 from ..mpasdiag import hailcast_diag_v842 as _hailcast
 from ..mpasdiag import reduction_diag_v842 as _reduce
+from . import swint_v842 as _swint
 from . import wrfsolar_eps_v842 as _eps
 from . import spp_v842 as _spp
 from . import clm_lake_v842 as _clm_lake
@@ -950,6 +951,7 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
     def record(config: DriverConfig) -> DriverConfig:
         _check_convective_cloud(config)
         _clm_lake.check(config)
+        _swint.check(config)
         if radtran is not None:
             config = _replace(config, radtran=radtran)
         if spectral != "none":
@@ -1460,6 +1462,10 @@ class NativeDriverHooks:
                 operations.add("update_convection_step2")
             if farms_enabled(config):
                 operations.add("farms_sw")
+            if _swint.enabled(config, "swint_sw"):
+                operations.add("swint_sw")
+            if _swint.enabled(config, "farms_couple"):
+                operations.update(("farms_couple", "farms_uncouple"))
             if shcu_deng_enabled(config):
                 operations.update(("shcu_deng", "shcu_deng_tend"))
             if clm_lake_enabled(config):
@@ -1660,6 +1666,9 @@ class PhysicsDriver:
         # ENDIF Radiation_step under swint_opt = 2.  Off (the default) calls nothing.
         if farms_enabled(c):
             glue("farms_sw")
+        # WOOF-only: WRF's swint_opt = 1 (services.swint_sw, woof.hex.mpasphys.swint_v842) at the same seat.
+        if _swint.enabled(c, "swint_sw"):
+            glue("swint_sw")
         # RP6: pbl_due is False only in correct mode, between the calls config_pbl_interval sets.
         due = self.manager.pbl_due
         # RP6 (correct mode with config_pbl_interval): every step's precipitation is added to the window the
@@ -1676,6 +1685,10 @@ class PhysicsDriver:
         if c.active("land_surface") and due:
             if window:
                 glue("open_surface_precipitation_window")
+            # WOOF-only: WRF's couple_farms (services.farms_couple): FARMS's shortwave for the land and sea ice.
+            coupled = _swint.enabled(c, "farms_couple")
+            if coupled:
+                glue("farms_couple")
             if c.selectors["land_surface"] == "sf_noah":
                 glue("allocate_lsm")
             run("land_surface")
@@ -1685,6 +1698,8 @@ class PhysicsDriver:
                 glue("allocate_seaice")
                 run("seaice")
                 glue("deallocate_seaice")
+            if coupled:
+                glue("farms_uncouple")
             if window:
                 glue("close_surface_precipitation_window")
             glue("atmphys_sfc_diagnostics")

@@ -141,7 +141,7 @@ class _Owner:
         self.cp = np
         self.pool = {("mesh", k): v for k, v in mesh.items()}
         rows = [{"pool": "diag_physics", "pool_name": n} for n in fields]
-        self.session = SimpleNamespace(layout=SimpleNamespace(
+        self.session = SimpleNamespace(config=SimpleNamespace(), layout=SimpleNamespace(
             dimensions={"nCellsSolve": NC}, configs={"config_apply_lbcs": lbcs}, fields=rows))
         self.dycore = SimpleNamespace(config=SimpleNamespace(config_dt=DT))
         due = lambda name, when: name == "output" and (when - START).total_seconds() % (frame_every * DT) == 0
