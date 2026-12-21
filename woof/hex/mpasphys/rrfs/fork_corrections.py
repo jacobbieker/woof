@@ -76,12 +76,6 @@ FORK_CORRECTIONS: Mapping[str, Mapping[str, Any]] = MappingProxyType({
         "breakage": "(.not. restart .or. .not. cycling) is true unless both are set, so a restart or a DA-cycled "
                     "start wipes the surface heat and moisture fluxes, the Obukhov scale and the PBL height it was "
                     "handed at its first step"},
-    "OB6": {
-        "slot": "surface_layer", "schemes": ("sf_mynnsfclay",),
-        "carried_by": (),
-        "upstream": "MPAS v8.4.2 sf_mynn (qstar carried between calls, W09)",
-        "what": "qstar persists between calls in each column, as v8.4.2's sf_mynn carries it",
-        "breakage": "after the first step qstar is a fresh local the source reads before it is set (W09)"},
     "TP1": {
         "slot": "microphysics", "schemes": ("mp_tempo",),
         "carried_by": ("rrfs.tempo_v325",),

@@ -117,33 +117,21 @@ SOURCE = _apply(_pinned.SOURCE)
 _MODULES = {}
 
 
-#: Fork ids this version applies (OB6: the driver's qstar, as in v6.0.0); SF1 is carried by its own text.
-CORRECTIONS = ("OB6",)
-
-
-def _corrections_key(corrections) -> tuple:
-    return tuple(sorted(set(corrections or ()) & set(CORRECTIONS)))
-
-
-def _body(corrections):
-    return _pinned.apply_ob6(SOURCE) if "OB6" in _corrections_key(corrections) else SOURCE
-
-
-def cuda_source(waves=False, corrections=()):
+def cuda_source(waves=False):
     """NCAR/MYNN-SFC v6.1.0 src/module_sf_mynnsfc_driver.F90:73-87 @a038a9e."""
     kernels=files('woof').joinpath('core/kernels')
     source = ("typedef float real;\n#define SL_LOG mynn_glibc_logf\n"
             "#define SL_EXP mynn_glibc_expf\n#define SL_POW mynn_glibc_powf\n"
             "#define SL_ATAN glibc_atanf\n#define SL_SQRT __fsqrt_rn\n"
             + kernels.joinpath('mynn_libm.cuh').read_text()
-            + kernels.joinpath('glibc_trig_flt32.cuh').read_text() + _body(corrections) + _driver_source())
+            + kernels.joinpath('glibc_trig_flt32.cuh').read_text() + SOURCE + _driver_source())
     if waves:
         from ...wave_surface import rrfs_mynn_source
         source = rrfs_mynn_source(source)
     return source
 
 
-def fast_cuda_source(waves=False, corrections=()):
+def fast_cuda_source(waves=False):
     """Pure-FP32 hardware CUDA math + native FMA for MYNN-SFC v6.1.0 under GPUWM_FWD_SPEED=1 (0 .f64 ops)."""
     header = r"""typedef float real;
 __device__ __forceinline__ float sl_fadd(float a, float b) { return a + b; }
@@ -162,7 +150,7 @@ __device__ __forceinline__ float sl_fast_powf(float x, float y) {
 #define SL_SQRT sqrtf
 """
     body = (
-        (_body(corrections) + _driver_source())
+        (SOURCE + _driver_source())
         .replace("__fadd_rn(", "sl_fadd(")
         .replace("__fsub_rn(", "sl_fsub(")
         .replace("__fmul_rn(", "sl_fmul(")
@@ -187,16 +175,14 @@ def module(waves=False, corrections=()):
     from ...turbo_controls import fwd_speed_enabled as _fwd_sfc
     fast_on = bool(_fwd_sfc())
     dev=cp.cuda.runtime.getDevice()
-    chosen = _corrections_key(corrections)
     key = (dev, waves, 'v610', fast_on) if fast_on else (dev, waves, 'v610')
-    key = key + chosen
     if key not in _MODULES:
         arch = _compilation_target(dev, xp=cp)
         obj = function.Module()
         if fast_on:
             from cupy_backends.cuda.libs import nvrtc as _nvrtc
             nvrtc_ver = '.'.join(map(str, _nvrtc.getVersion()))
-            src = fast_cuda_source(waves=waves, corrections=chosen)
+            src = fast_cuda_source(waves=waves)
             opts = ('--std=c++17', '--fmad=true', '--ftz=true', '--prec-div=false', '--prec-sqrt=false')
             cdir = Path(os.environ.get('XDG_CACHE_HOME', str(Path.home() / '.cache'))) / 'woof hex' / 'mynnsfc-fast'
             ckey = hashlib.sha256((src + '|' + arch + '|' + nvrtc_ver + '|' + '|'.join(opts)).encode('utf-8')).hexdigest()[:24]
@@ -223,7 +209,7 @@ def module(waves=False, corrections=()):
                 except OSError:
                     pass
         else:
-            binary,_=compiler.compile_using_nvrtc(cuda_source(waves=waves, corrections=chosen),
+            binary,_=compiler.compile_using_nvrtc(cuda_source(waves=waves),
                 options=_hex_numerics.options(('--std=c++17','--fmad=false','--ftz=false',
                          '--prec-div=true','--prec-sqrt=true')),
                 arch=arch,cache_in_memory=True)
@@ -260,14 +246,14 @@ def launch_slot(call):
     mesh,diag,sfc,atm,configs,state=(pools[k] for k in
         ('mesh','diag_physics','sfc_input','atm_input','configs','scalar_state'))
     from ...wave_surface import feedback
-    return driver(mesh,diag,sfc,atm,itimestep=call.itimestep,qstar=_pinned._ob6_buffers(pools,call),
+    return driver(mesh,diag,sfc,atm,itimestep=call.itimestep,
         len_disp=configs['config_len_disp'],xice_threshold=state['xice_threshold'],
         config_do_restart=configs['config_do_restart'],config_do_DAcycling=configs['config_do_DAcycling'],
         config_frac_seaice=call.options['config_frac_seaice'],
         config_lsm_scheme=call.options['config_lsm_scheme'],
         config_mynn_sfcflux_land=call.options['config_mynn_sfcflux_land'],
         config_mynn_sfcflux_water=call.options['config_mynn_sfcflux_water'],
-        sea_state=pools['prepared'],ocean_z0=feedback(pools),corrections=getattr(call,'corrections',()))
+        sea_state=pools['prepared'],ocean_z0=feedback(pools))
 
 
 def register_backend(registry):

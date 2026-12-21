@@ -2061,6 +2061,21 @@ unset, `module_sf_noahlsm.F:2004`); a sf_mynn or MYNN-SFC v6.0 psi lookup at a n
 oracle deck and the RP7 MYNN column (DDMF and TKE budget on) give the same words with either byte and on main.
 Tests: `components/hex/tests/test_w09_oob_refusals_v842.py`.
 
+Correct mode defines three more such reads; exact mode refuses each. OB3: with a 3-D `aod5503d` and
+`aer_angexp_opt` 1 or 2 the RRTMG-SW aerosol optics leave `aod550spc3d` unset
+(`module_ra_rrtmg_sw_aerosols.F:278-286`); correct mode spreads each layer's 550 nm depth over the bands
+with the 2-D path's rate (`ConfigurationRefusal` without it). OB4: a one-level ozone climatology read at
+exactly that level's pressure leaves the table (`module_ra_rrtmg_vinterp.F:148-170`); correct mode takes
+the level's ozone, exact mode raises `UndefinedReadRefusal`, and an empty table is refused in both. OB5:
+MYNN's downdraft passes an unset `qcn` to its first condensation call (`bl_mynn_subroutines.F90:7585-7589`,
+`config_mynn_edmf_dd = 1` only); correct mode starts it at 0. No MPAS input reaches OB3 or OB4 (the driver
+passes `aer_angexp_opt` 3 and the 59-level ozone table), so they are keywords on `aerosol_optics` and
+`rrtmg_swrad` and not in the suite ledger; OB5 is ledger row `OB5` and its images are left out of the
+ahead-of-time pack (no preset sets `edmf_dd`). The RRFS MYNN-SFC `qstar` read is not corrected: the only
+reader, `m_land_yang_2008`, computes `qstar2` and never uses it (`zq = zt`), so no output word depends on it.
+Fixtures for torch-hex: `components/hex/tests/w09_fixtures/` (uint32 words), gated by
+`components/hex/tests/test_w09_correct_definitions_v842.py`.
+
 ## Chemistry, smoke and fire
 
 ### Inventory temporal profiles

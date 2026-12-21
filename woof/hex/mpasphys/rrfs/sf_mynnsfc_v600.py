@@ -3547,8 +3547,6 @@ def cuda_source(waves=False, corrections=(), *, native_math=False):
         if body.count(_SF1[0])!=1:
             raise ValueError(f"MYNN-SFC correct mode: SF1 anchor found {body.count(_SF1[0])} times")
         body=body.replace(*_SF1)
-    if "OB6" in _corrections_key(corrections):
-        body=apply_ob6(body)
     maths = ("#define SL_LOG logf\n#define SL_EXP expf\n#define SL_POW powf\n#define SL_ATAN atanf\n" if native_math else
              "#define SL_LOG mynn_glibc_logf\n#define SL_EXP mynn_glibc_expf\n#define SL_POW mynn_glibc_powf\n"
              "#define SL_ATAN glibc_atanf\n")
@@ -3586,14 +3584,12 @@ def module(waves=False, corrections=()):
 
 def run_packed(fields, options, *, vegtype=None, errors=None,
                xice_threshold=0.02, present=MPAS_PRESENT,
-               itimestep=None, initflag=None, ocean_z0=None, corrections=(), qstar=None):
+               itimestep=None, initflag=None, ocean_z0=None, corrections=()):
     """RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/physics_noaa/MYNN-SFC/MPAS/module_sf_mynnsfc_driver.F90:103-740.
 
     Two lowest profile levels use FIELDS u3d/u3d2, v3d/v3d2, dz8w/dz8w2.
     Other fields use the MPAS driver argument names; no host field arithmetic.
     Optional presence is a uint64 mask (34 arguments). Errors stay on device.
-    ``qstar`` (correct mode, OB6): the float32 (nCells,) buffer that carries qstar between calls; without one
-    a zero buffer is used, so qstar is 0 every call.
     """
     import cupy as cp
     if (not isinstance(fields,cp.ndarray) or fields.dtype!=cp.float32
@@ -3618,17 +3614,10 @@ def run_packed(fields, options, *, vegtype=None, errors=None,
         compiled=module(waves=ocean_z0 is not None, corrections=corrections)
         status=cp.ndarray((1,),cp.int32,memptr=compiled.get_global('w09_nzol_status'))
         status.fill(0)
-        qstar_args = ()
-        if "OB6" in _corrections_key(corrections):
-            if qstar is None:
-                qstar = cp.zeros(n, dtype=cp.float32)
-            if qstar.dtype!=cp.float32 or qstar.shape!=(n,) or not qstar.flags.c_contiguous:
-                raise TypeError('MYNN-SFC qstar requires contiguous float32 (nCells,) storage')
-            qstar_args = (qstar,)
         compiled.get_function('mynnsfc_columns')(((n+127)//128,),(128,),
             (fields,options,vegtype,errors,np.float32(xice_threshold),np.uint64(present),np.int32(n),
              np.int32(-1 if itimestep is None else itimestep),
-             np.int32(-1 if initflag is None else initflag)) + qstar_args + wave_args)
+             np.int32(-1 if initflag is None else initflag)) + wave_args)
         from woof.hex.errors import UndefinedReadRefusal
         from ..deferred_checks_v842 import defer
         defer(status,'MYNN-SFC v6.0 psi lookup at a negative table index',error=UndefinedReadRefusal)
@@ -3741,10 +3730,8 @@ def driver(mesh, diagnostics, surface, profiles, *, itimestep,len_disp,
            xice_threshold,config_frac_seaice=False,config_do_restart=False,
            config_do_DAcycling=False,config_lsm_scheme='sf_ruc',
            config_mynn_sfcflux_land=0,config_mynn_sfcflux_water=0,spp_pbl=0,
-           sea_state=None, ocean_z0=None, corrections=(), qstar=None):
-    """RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_sfclayer.F:1148-1209,1390-1463 @1d6e370e.
-
-    qstar: OB6's (land, sea) per-column buffers, carried by the caller between calls."""
+           sea_state=None, ocean_z0=None, corrections=()):
+    """RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_sfclayer.F:1148-1209,1390-1463 @1d6e370e."""
     import cupy as cp
     initflag=int(not (config_do_restart or config_do_DAcycling or itimestep>1))
     lsm={'sf_noaa':1,'sf_noahmp':2,'sf_ruc':3}.get(config_lsm_scheme,4)
@@ -3755,15 +3742,12 @@ def driver(mesh, diagnostics, surface, profiles, *, itimestep,len_disp,
     options=cp.asarray([values[name] for name in OPTIONS],cp.int32)
     packed,sea=from_mpas(mesh,diagnostics,surface,profiles,len_disp=len_disp,
                          xice_threshold=xice_threshold,config_frac_seaice=config_frac_seaice)
-    land_q, sea_q = (None, None) if qstar is None else qstar
-    errors=run_packed(packed,options,xice_threshold=xice_threshold,ocean_z0=ocean_z0,corrections=corrections,
-                      qstar=land_q)
+    errors=run_packed(packed,options,xice_threshold=xice_threshold,ocean_z0=ocean_z0,corrections=corrections)
     if config_frac_seaice:
         # hpbl_p is shared by both native calls; the first cold-start update
         # is visible to the sea call, without modifying diag_physics%hpbl.
         sea[FIELDS.index('pblh')]=packed[FIELDS.index('pblh')]
-        errors=run_packed(sea,options,xice_threshold=xice_threshold,errors=errors,ocean_z0=ocean_z0,corrections=corrections,
-                          qstar=sea_q)
+        errors=run_packed(sea,options,xice_threshold=xice_threshold,errors=errors,ocean_z0=ocean_z0,corrections=corrections)
         # RRFS MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_sfclayer.F:335-361,1434-1445 @1d6e370e
         # These globals survive sfclayer deallocation for native sea-ice/RUC.
         if sea_state is not None:
@@ -3786,7 +3770,7 @@ def launch_slot(call):
     mesh,diag,sfc,atm,configs,state=(pools[k] for k in
         ('mesh','diag_physics','sfc_input','atm_input','configs','scalar_state'))
     from ...wave_surface import feedback
-    return driver(mesh,diag,sfc,atm,itimestep=call.itimestep,qstar=_ob6_buffers(pools,call),
+    return driver(mesh,diag,sfc,atm,itimestep=call.itimestep,
         len_disp=configs['config_len_disp'],xice_threshold=state['xice_threshold'],
         config_do_restart=configs['config_do_restart'],config_do_DAcycling=configs['config_do_DAcycling'],
         config_frac_seaice=call.options['config_frac_seaice'],
@@ -3794,18 +3778,6 @@ def launch_slot(call):
         config_mynn_sfcflux_land=call.options['config_mynn_sfcflux_land'],
         config_mynn_sfcflux_water=call.options['config_mynn_sfcflux_water'],
         sea_state=pools['prepared'],ocean_z0=feedback(pools),corrections=getattr(call,'corrections',()))
-
-
-def _ob6_buffers(pools, call):
-    """OB6's (land, sea) qstar carriers, kept in the call's pools; None without OB6 or a dict pool."""
-    if 'OB6' not in getattr(call, 'corrections', ()) or not isinstance(pools, dict):
-        return None
-    import cupy as cp
-    n = int(pools['sfc_input']['xland'].size)
-    held = pools.get('_ob6_qstar')
-    if held is None or held[0].shape != (n,):
-        held = pools['_ob6_qstar'] = (cp.zeros(n, cp.float32), cp.zeros(n, cp.float32))
-    return held
 
 
 def register_backend(registry):
@@ -3818,26 +3790,7 @@ def register_backend(registry):
 # Exact mode never calls cuda_source with an id: its source is the pinned transcription byte for byte.
 # ---------------------------------------------------------------------------------------------------
 #: The fork correction ids this implementation applies (declared in the suite table's cuda_entries row).
-CORRECTIONS = ("SF1", "OB6")
-#: OB6 (W09): the driver's qstar is a local set only at itimestep 1 (module_sf_mynnsfc_driver.F90), so
-#: m_land_yang_2008 (sf_mynn_sfcflux_land 2) reads stack garbage after it. Correct mode carries it per column
-#: as MPAS v8.4.2 sf_mynn does (its qstar field): zero at step 1, the last call's value after.
-_OB6 = (("bool has_qflx, bool has_stress)", "bool has_qflx, bool has_stress, float &w09_qstar)", 2),
-        ("if ((itimestep==1)) {\nqstar = 0x0.0p+0f;\n}\n",
-         "if ((itimestep==1)) {\nqstar = 0x0.0p+0f;\n} else {\nqstar = w09_qstar;\n}\n", 1),
-        ("wstar = wstar_1;\nqstar = qstar_1;\n", "wstar = wstar_1;\nqstar = qstar_1;\nw09_qstar = qstar;\n", 1),
-        ("int step_override=-1, int init_override=-1) {",
-         "int step_override=-1, int init_override=-1, float *w09_qstar=nullptr) {", 1),
-        ("(present & (1ull<<33))!=0);", "(present & (1ull<<33))!=0,w09_qstar[c]);", 1))
-
-
-def apply_ob6(body):
-    """The OB6 text on a MYNN-SFC v6.0/v6.1 body (count-checked)."""
-    for old, new, count in _OB6:
-        if body.count(old) != count:
-            raise ValueError(f"MYNN-SFC correct mode: OB6 anchor {old[:40]!r} found {body.count(old)} times")
-        body = body.replace(old, new)
-    return body
+CORRECTIONS = ("SF1",)
 #: SF1 (MYNN-SFC f0c1839): the cold-start reset condition, upstream's .not.(restart .or. loc_cycle).
 _SF1 = ("if (((itimestep==1)&&((!restart)||(!loc_cycle)))) {",
         "if (((itimestep==1)&&(!(restart||loc_cycle)))) {")

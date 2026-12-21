@@ -3204,7 +3204,7 @@
           "sf_mynnsfclay": {
             "module": "rrfs.sf_mynnsfc_v600",
             "call": "launch_slot",
-            "corrections": ["SF1", "OB6"],
+            "corrections": ["SF1"],
             "profiles": {
               "u3d": "u_p",
               "v3d": "v_p",
@@ -6783,7 +6783,7 @@
           "sf_mynnsfclay": {
             "module": "rrfs.sf_mynnsfc_v600",
             "call": "launch_slot",
-            "corrections": ["SF1", "OB6"],
+            "corrections": ["SF1"],
             "profiles": {
               "u3d": "u_p",
               "v3d": "v_p",

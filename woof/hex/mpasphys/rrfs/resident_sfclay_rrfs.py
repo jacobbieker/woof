@@ -54,9 +54,6 @@ class ResidentSfclaySlot:
         self.sea = cp.empty_like(self.packed) if self.frac else self.packed
         self.vegetation = cp.ones(self.n, cp.int32)
         self.errors = cp.empty(self.n, cp.int32)
-        # OB6 (correct mode): qstar carried per column between calls, one buffer per surface call.
-        self.qstar = cp.zeros(self.n, cp.float32)
-        self.qstar_sea = cp.zeros(self.n, cp.float32) if self.frac else None
         lsm = {'sf_noaa': 1, 'sf_noahmp': 2, 'sf_ruc': 3}.get(call.options['config_lsm_scheme'], 4)
         values = dict(ivegsrc=0, redrag=0, sfc_z0_type=0, spp_pbl=0,
                       sf_mynn_sfcflux_water=call.options['config_mynn_sfcflux_water'],
@@ -133,12 +130,12 @@ class ResidentSfclaySlot:
                       corrections=getattr(call, 'corrections', ()))
         from ...wave_surface import feedback
         kwargs['ocean_z0'] = feedback(self.provider)
-        self.sfc.run_packed(self.packed, self.options, qstar=self.qstar, **kwargs)
+        self.sfc.run_packed(self.packed, self.options, **kwargs)
         if self.frac:
             # This dependency sits between the two column calls, not in pack.
             index = self.sfc.FIELDS.index('pblh')
             self.sea[index] = self.packed[index]
-            self.sfc.run_packed(self.sea, self.options, qstar=self.qstar_sea, **kwargs)
+            self.sfc.run_packed(self.sea, self.options, **kwargs)
             if n:
                 self._to(grid, block, (self.packed, self.sea, self.ice, self.threshold, np.int32(n)))
         unpack()
