@@ -1714,6 +1714,8 @@ _IMPORT_NAME = {
     # nvidia namespace package, and the installed version is judged against the declared range.
     "nvidia-cuda-nvrtc": "nvidia",
     "nvidia-nvjitlink": "nvidia",
+    "nvidia-cublas": "nvidia",
+    "nvidia-cusolver": "nvidia",
     # (WOOF 1.1.7) [ad], WOOF-HEX-A's derivative commands: the toolkit the recorded plans replay, CUPTI and the
     # CUDA headers the recorder builds against.  cuda-toolkit is a metapackage over the nvidia namespace wheels;
     # each is judged by its installed version against the declared range.

@@ -263,6 +263,15 @@ _CONSTRAINTS: dict[str, tuple[str, str]] = {
         "replay cuBLAS of cuda-toolkit 13.4.3 byte for byte, and the derivative doors refuse another "
         "(woof/hex/data/ad-doors.v1.json).",
     ),
+    "nvidia-cublas": (
+        "cupy-cuda13x",
+        "cupy's [ctk] pinned cuBLAS through cuda-toolkit[cublas], which PyTorch 2.16 (nvidia-cublas 13.4.3) cannot share; "
+        "[gpu-cu13] names it, below 13.9, the cuBLAS of CUDA 13.4.",
+    ),
+    "nvidia-cusolver": (
+        "cupy-cuda13x",
+        "named beside nvidia-cublas for the same reason; below 12.4, the cuSOLVER of CUDA 13.4.",
+    ),
     "nvidia-nvjitlink": (
         "cupy-cuda13x",
         "cuda-toolkit 13.4.3 pins every component but nvJitLink (>=13.4.92,<14); [gpu-cu13] keeps it with NVRTC "

@@ -3093,6 +3093,13 @@ def test_the_gpu_extras_carry_the_cuda_toolkit_cupy_cannot_run_without():
         resolved = _resolve_extra(extras, f"gpu-cu{major}")
         wheel = [dep for dep in resolved if dep.startswith("cupy")]
         assert len(wheel) == 1, resolved
+        if major == 13:
+            assert wheel[0].startswith("cupy-cuda13x>="), wheel
+            assert any(d.startswith("cuda-toolkit[cudart,cufft,curand,cusparse]") for d in resolved), resolved
+            assert any(d.startswith("nvidia-cublas") for d in resolved), resolved
+            assert any(d.startswith("nvidia-cusolver") for d in resolved), resolved
+            assert any(d.startswith("nvidia-cuda-nvrtc") for d in resolved), resolved
+            continue
         assert wheel[0].startswith(f"cupy-cuda{major}x[ctk]"), (
             f"[gpu-cu{major}] asks for {wheel[0]!r}; without the [ctk] "
             "extra a driver-only box installs a CuPy that cannot compile "
