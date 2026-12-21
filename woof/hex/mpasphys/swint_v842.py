@@ -14,12 +14,13 @@ step; these are WRF's two ways, as glue services of the physics-suite profile, b
     ``gsw`` is what MPAS's Noah, sea ice, ocean mixed layer and skin SST read, so the interpolation is prognostic,
     as in WRF.  The heating rates stay the radiation call's.  The kernels are WRF's (woof/core/kernels/swint.cu);
     the cosines are MPAS's: ``coszr`` of the radiation call, and MPAS's radiation geometry at the step's time
-    (farms_mpas_coszen, the one FARMS uses).
+    (farms_mpas_coszen, the one FARMS uses).  With buckets on (``config_bucket_update``), MPAS's ``acswdnb`` is
+    summed before this service, so between radiation steps it adds the previous step's ``swdnb``.
 
 ``farms_couple`` (``config_couple_farms_backend``)
     WRF's ``couple_farms = .true.``: SWDOWN <- FARMS's SWDOWN2, which the land and sea-ice surface schemes read;
     WRF leaves GSW, which its ocean mixed layer and skin SST read, at the radiation call's.  MPAS's Noah and sea
-    ice have no SWDOWN argument and form it as ``gsw / (1 - sfc_albedo)``, so around those two slots ``gsw`` is
+    ice, and the CLM lake service, form it as ``gsw / (1 - sfc_albedo)``, so around each of them ``gsw`` is
     ``swdnb * (1 - sfc_albedo)`` of FARMS's ``swdnb``, and the radiation call's ``gsw`` returns after them.  The
     schemes' SWDOWN is therefore FARMS's to the rounding of that product and quotient (at most a few units in the
     last place).
@@ -31,6 +32,8 @@ from typing import Any
 import numpy as np
 
 F = np.float32
+#: Default-off services a receipt names only when they are on (PhysicsConfig.receipt).
+LATE_SERVICES = ("swint_sw", "farms_couple")
 #: woof.core.swint field -> the MPAS diag_physics field it overwrites.
 OVERWRITES = (("swdown", "swdnb"), ("swddir", "swddir"), ("swddni", "swddni"), ("swddif", "swddif"), ("gsw", "gsw"))
 #: ``--physics`` spelling of WRF's options -> the services they select here.
