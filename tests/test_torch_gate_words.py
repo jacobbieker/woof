@@ -37,6 +37,10 @@ def test_fixture_is_small_and_names_its_source(name):
 @requires_gpu
 @pytest.mark.parametrize("name", NAMES)
 def test_words_are_the_captured_words(name):
+    from woof import backend
+
+    if backend.active() != "cuda":
+        pytest.skip("the fixtures are CUDA words")
     done = subprocess.run((sys.executable, str(D / "capture.py"), name), capture_output=True, text=True)
     if done.returncode == 3:
         pytest.skip(done.stdout.strip())
