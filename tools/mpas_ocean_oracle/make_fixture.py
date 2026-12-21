@@ -43,8 +43,10 @@ and ``--piece forward_rk4_frazil`` and ``--piece forward_rk4_land_ice`` ``run_fo
 (their cases are built per precision), and ``--piece forward_ztilde`` and ``--piece forward_rk4_ztilde``
 ``run_forward_{r4,r8}`` (the frequency-filtered thickness on each integrator) into ``_forward_ztilde``
 and ``_forward_rk4_ztilde``, ``--piece forward_mesh_scaling`` ``run_forward_{r4,r8}``
-(``config_hmix_scaleWithMesh`` on) into ``tests/data/oracles/mpas_ocean_forward_mesh_scaling``, and ``--piece init`` ``run_init_{r4,r8}`` (the init
-mode) into ``tests/data/oracles/mpas_ocean_init``.  A piece's ``EXTRA_PRECISIONS`` (the
+(``config_hmix_scaleWithMesh`` on) into ``tests/data/oracles/mpas_ocean_forward_mesh_scaling``, ``--piece init`` ``run_init_{r4,r8}`` (the init
+mode) into ``tests/data/oracles/mpas_ocean_init``, and ``--piece units`` ``run_units_{r4,r8}``
+(fraction absorbed, the coupled time averages, the frequency-filtered thickness tendency)
+into ``tests/data/oracles/mpas_ocean_units``.  A piece's ``EXTRA_PRECISIONS`` (the
 tendency's ``r8-glibc239``: its RKIND 8 bulk wind stress) add fixtures run by
 the binary they name.  Writes ``oracle-r4.npz`` and
 ``oracle-r8.npz`` (``<case>/<field>``) and ``inputs.sha256`` (every case's
@@ -76,7 +78,8 @@ from woof.verify import (  # noqa: E402
     mpas_ocean_split_step_cvmix_oracle, mpas_ocean_forward_cvmix_oracle,
     mpas_ocean_forward_rk4_oracle, mpas_ocean_forward_rk4_gm_oracle, mpas_ocean_forward_rk4_cvmix_oracle,
     mpas_ocean_forward_rk4_frazil_oracle, mpas_ocean_forward_rk4_land_ice_oracle, mpas_ocean_forward_ztilde_oracle,
-    mpas_ocean_forward_rk4_ztilde_oracle, mpas_ocean_init_oracle, mpas_ocean_forward_mesh_scaling_oracle)
+    mpas_ocean_forward_rk4_ztilde_oracle, mpas_ocean_init_oracle, mpas_ocean_forward_mesh_scaling_oracle,
+    mpas_ocean_units_oracle)
 
 #: piece -> (case module, binary stem)
 PIECES = {"tend": (mpas_ocean_tend_oracle, "run_oracle"),
@@ -114,7 +117,8 @@ PIECES = {"tend": (mpas_ocean_tend_oracle, "run_oracle"),
           "forward_rk4_land_ice": (mpas_ocean_forward_rk4_land_ice_oracle, "run_forward"),
           "forward_ztilde": (mpas_ocean_forward_ztilde_oracle, "run_forward"),
           "forward_rk4_ztilde": (mpas_ocean_forward_rk4_ztilde_oracle, "run_forward"),
-          "init": (mpas_ocean_init_oracle, "run_init")}
+          "init": (mpas_ocean_init_oracle, "run_init"),
+          "units": (mpas_ocean_units_oracle, "run_units")}
 
 
 def run_case(oo, binary: Path, case: dict, precision: str) -> dict[str, np.ndarray]:

@@ -2260,7 +2260,10 @@ friends). So far:
   implicit solve; transcribed
   under CVMix's Apache-2.0 grant, with the two v0.84-only options
   (`config_cvmix_kpp_EkmanOBL`, `config_cvmix_kpp_use_enhanced_diff =
-  .false.`) refused by name. `woof hex ocean options` lists the v8.4.2
+  .false.`) refused by name. Three units the steps reach only whole also have
+  their own oracle (`run_units.F90`): the short-wave fraction absorbed, the
+  coupler's time averages (with the land-ice means) and the
+  frequency-filtered thickness tendency. `woof hex ocean options` lists the v8.4.2
   inventory (248 options) and, with `--lane e3sm`, E3SM v3.2.0's (389), each
   with a status (G ported and gated, U ungated, P partial, M missing, E
   E3SM only; `--status` filters), and `data/source-diff-v842-e3sm.json`
