@@ -4773,6 +4773,11 @@ with `woof fetch --member 0,1,...` and at least one of:
 - `--da-inflate ALPHA` (opt-in, with one of the above): member k past 0
   becomes `x0 + ALPHA (x_k - x0)` about the control.
 
+The same pieces are importable without the Earth2Studio runtime as
+`woof.ml_da_members` (`plan`, `member_observations`,
+`aida_background_member`, `inflate`; numpy and pandas only, opt-in, same
+seed gives the same members).
+
 `--da-obs-deny TYPES` drops observation types from every member, and
 from a single analysis. Seeds are `SeedSequence(--seed).spawn(N)`, with
 the default derived from the row and cycle. Member 0 is the unperturbed
