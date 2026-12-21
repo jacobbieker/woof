@@ -142,6 +142,7 @@ def shortwave_slot(call):
     from .mcica_seed_rule import held as _held_seed
     # config_radt_mcica_seed = 'cell' only: the solve cells' global indices and the call's time step.
     options["mcica_seed"] = _held_seed(call.options, lambda: mesh["indexToCellID"][:nc], call.itimestep)
+    options["corrections"] = tuple(getattr(call, "corrections", ()))
     def real():
         return engine.radiation_sw_from_MPAS(fields, surface,
             sounding["p8w"][:, :nc], sounding["t8w"][:, :nc],
@@ -403,7 +404,8 @@ class MPASShortwave(CudaSW):
                        aod5503d=None, angexp2d=None, aerssa2d=None, aerasy2d=None,
                        aod_opt=2, angexp_opt=3, ssa_opt=3, asy_opt=3,
                        aod_value=.12, angexp_value=1.3, ssa_value=.85, asy_value=.9,
-                       nlayers=None):
+                       nlayers=None, corrections=()):
+        """corrections: OB3 defines 3-D tau for angexp_opt 1/2; without it that combination is refused."""
         cp = self.cp
         nc, nz = p.shape
         nl = nz + 1 if nlayers is None else int(nlayers)
@@ -448,10 +450,21 @@ class MPASShortwave(CudaSW):
             if not valid:
                 raise ValueError(f"native {name} outside [{lo},{hi}]")
         aod3 = cp.empty(0, dtype=cp.float32) if aod5503d is None else self._array("aod5503d", aod5503d, (nc, nz))
+        ob3 = aod5503d is not None and angexp_opt != 3
+        if ob3 and "OB3" not in corrections:
+            from woof.hex.errors import ConfigurationRefusal
+            raise ConfigurationRefusal(knob="aer_angexp_opt", value=angexp_opt,
+                                       reason="module_ra_rrtmg_sw_aerosols.F:278-286 reads aod550spc3d unset with "
+                                              "aod5503d and aer_angexp_opt 1/2 (correct mode: OB3)",
+                                       declaration="aer_angexp_opt = 3 with aod5503d")
         tau, ssa, asy = [cp.empty((nc, 14, nl), dtype=cp.float32) for _ in range(3)]
         self._aerosol_passes(nc, nz, nl, aod5503d is not None, aod_opt, angexp_opt, ssa_opt, asy_opt,
                              aod_value, angexp_value, ssa_value, asy_value, diag, arrays, ht, aer_type,
                              aod, aod3, ang, ssad, asyd, tau, ssa, asy)
+        if ob3 and nc:
+            self._launch("mpas_sw_aerosol_ob3", nc * nz,
+                         (np.int32(nc), np.int32(nz), np.int32(nl), np.int32(angexp_opt),
+                          np.float32(angexp_value), ang, aod3, tau))
         return {"tauaer": tau, "ssaaer": ssa, "asyaer": asy,
                 "aod5502d": aod, "angexp2d": ang, "aerssa2d": ssad, "aerasy2d": asyd}
 
@@ -641,7 +654,7 @@ class MPASShortwave(CudaSW):
                     degrad, declin, solcon, icloud, cldovrlp, idcor, o3input,
                     pin, o3clim, has_reqc=0, has_reqi=0, has_reqs=0,
                     aer_opt=0, aerosol=None, column_chunk=None, spectral_output="none",
-                    consume_fields=False, mcica_seed=None):
+                    consume_fields=False, mcica_seed=None, corrections=()):
         """``spectral_output`` "bands"/"gpoints" adds the boundary fluxes' spectral split
         (radiation_spectral_v842.slot_fields) as (count, column) slabs, zero in night columns
         as the broadband outputs are; the broadband words do not depend on it."""
@@ -662,15 +675,24 @@ class MPASShortwave(CudaSW):
         nozn = int(pin.size)
         pin = self._array("pin", pin, (nozn,))
         o3clim = self._array("o3clim", o3clim, (nc, nozn))
+        ozone_level_check = None
         if o3input == 2 and nozn < 2:
-            # MPAS module_ra_rrtmg_vinterp.F:148-170: one-level strict
-            # endpoints return normally; equality/empty tables read outside
-            # the native allocation. Retain indeterminate neighbors without
-            # a device memory fault or an invented numerical default.
+            # MPAS module_ra_rrtmg_vinterp.F:148-170 (W09): an empty table, and p == pin(1) on a one-level table,
+            # read outside the native allocation. Empty: refused. One level: its strict endpoints are native;
+            # p == pin(1) reads the (defined, unused) pad, then is refused in exact mode and set to the level's
+            # ozone in correct mode (OB4).
+            if nozn == 0:
+                from woof.hex.errors import ConfigurationRefusal
+                raise ConfigurationRefusal(knob="o3clim levels", value=0,
+                                           reason="module_ra_rrtmg_vinterp.F:148-170 reads an empty ozone table",
+                                           declaration="at least one ozone climatology level")
             padded_pin = cp.empty(3, dtype=cp.float32)
-            padded_ozone = cp.empty((nc, 3), dtype=cp.float32)
-            padded_pin[1:1 + nozn] = pin
-            padded_ozone[:, 1:1 + nozn] = o3clim
+            padded_ozone = cp.zeros((nc, 3), dtype=cp.float32)
+            padded_pin[1:2] = pin
+            padded_pin[2:3] = pin + np.float32(1)
+            padded_pin[0:1] = pin
+            padded_ozone[:, 1:2] = o3clim
+            ozone_level_check = padded_pin[1:2], o3clim
             pin, o3clim = padded_pin[1:], padded_ozone
         layers = cp.empty((15, nc, nl), dtype=cp.float32)
         interfaces = cp.empty((2, nc, nl + 1), dtype=cp.float32)
@@ -680,6 +702,17 @@ class MPASShortwave(CudaSW):
                      tuple(np.int32(v) for v in (nc, nz, icloud, o3input, has_reqc, has_reqi, has_reqs, nozn))
                      + tuple(np.float32(v) for v in (xtime, gmt, radt, degrad, declin))
                      + (f, s, p8w, t8w, pin, o3clim, layers, interfaces, height, cosine))
+        if ozone_level_check is not None:
+            level, ozone = ozone_level_check
+            at_level = layers[0] == level
+            if "OB4" in corrections:
+                layers[3] = cp.where(at_level, ozone[:, :1], layers[3])
+            else:
+                from woof.hex.errors import UndefinedReadRefusal
+                from .deferred_checks_v842 import defer
+                defer(cp.any(at_level).astype(cp.int32),
+                      "RRTMG-SW ozone interpolation at the one level's pressure reads past the table "
+                      "(module_ra_rrtmg_vinterp.F:148-170; correct mode: OB4)", error=UndefinedReadRefusal)
         # After the prep kernel only pi3d (f[3]) is read again, by mpas_sw_outputs. Keep that one
         # (nc, nz) plane and drop the twelve-field stack before the sunlit batches allocate their
         # workspace (global16 hex-fit16 2026-11-06: 412 MiB at x1.163842, held at the run's live peak).
@@ -3636,6 +3669,22 @@ extern "C" __global__ void mpas_sw_aerosol(int nc,int nz,int nl,int has3d,int ao
  else if((diagnostic_mask&2)&&ssaopt==3){float val=0.f;for(int b=7;b<=10;b++)val=FADD(val,ssa[(c*14+b)*nl]);ssa2[c]=FDIV(val,4.f);}
  if(asyopt==1)asy2[c]=asyval;
  else if((diagnostic_mask&4)&&asyopt==3){float val=0.f;for(int b=7;b<=10;b++)val=FADD(val,asy[(c*14+b)*nl]);asy2[c]=FDIV(val,4.f);}
+}
+// OB3 (W09): with aod5503d and aer_angexp_opt 1/2 the source leaves aod550spc3d unset
+// (module_ra_rrtmg_sw_aerosols.F:278-286). Correct mode spreads each layer's 550 nm AOD over the bands with the
+// 2-D path's rate (:169-208): tau(k,b) = aod5503d(k) * rate(b).
+extern "C" __global__ void mpas_sw_aerosol_ob3(int nc,int nz,int nl,int angopt,float angval,const float* ang2,
+ const float* aod3,float* tau) {
+ const long long g=(long long)blockIdx.x*blockDim.x+threadIdx.x;if(g>=(long long)nc*nz)return;
+ const long long c=g/nz;const int k=(int)(g-c*nz);
+ float exponent=angopt==1?fminf(2.5f,fmaxf(-.3f,angval)):fminf(2.5f,fmaxf(-.3f,ang2[c]));
+ for(int b=0;b<14;b++){
+  float rate;
+  if(exponent<.999f||exponent>1.001f){float one=FSUB(1.f,exponent);
+   rate=FDIV(FMUL(gfk_pow(.55f,exponent),FSUB(gfk_pow(MPAS_UPPER[b],one),gfk_pow(MPAS_LOWER[b],one))),FMUL(one,FSUB(MPAS_UPPER[b],MPAS_LOWER[b])));
+  }else rate=FMUL(FDIV(.55f,FSUB(MPAS_UPPER[b],MPAS_LOWER[b])),gfk_log(FDIV(MPAS_UPPER[b],MPAS_LOWER[b])));
+  tau[(c*14+b)*nl+k]=FMUL(aod3[c*nz+k],rate);
+ }
 }
 // mpas_sw_aerosol in three passes, the production path (MPASShortwave.aerosol_optics). Every output word is
 // the serial kernel's: the same operations on the same operands in the same order. Only the thread that runs

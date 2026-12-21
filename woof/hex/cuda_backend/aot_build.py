@@ -432,7 +432,8 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
     mode = _hex_numerics.mode() if numerics is None else _hex_numerics.normalise(numerics)
     # Every subset of the correct-mode text corrections (RP7 and RP9 always in correct mode; RP8 with mixlength 1;
     # each can be skipped by config_physics_correct_skip), so no correct-mode run compiles MYNN at its first call.
-    _ids = sorted(bl.MYNN_TEXT_CORRECTIONS)
+    # OB5 (W09) needs config_mynn_edmf_dd = 1, off in every preset: its images compile at their first call.
+    _ids = sorted(set(bl.MYNN_TEXT_CORRECTIONS) - {"OB5"})
     for corrections in (frozenset(c) for n in range(len(_ids) + 1) for c in combinations(_ids, n)):
         numerical = correct_source(bl.MYNN_MODULE_CUDA, bl.MYNN_TEXT_CORRECTIONS,
                                    corrections, "bl_mynn hex-cuda")
