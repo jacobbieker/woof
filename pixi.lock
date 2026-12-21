@@ -10901,7 +10901,7 @@ packages:
   - numcodecs>=0.12
   - cupy-cuda12x[ctk]>=14.0,<14.3 ; extra == 'gpu-cu12'
   - cupy-cuda13x>=14.0,<14.3 ; sys_platform != 'darwin' and extra == 'gpu-cu13'
-  - cuda-toolkit[cudart,cufft,curand,cusparse]>=13,<13.5 ; sys_platform != 'darwin' and extra == 'gpu-cu13'
+  - cuda-toolkit[cudart,cufft,curand,cusparse]>=13.2,<13.5 ; sys_platform != 'darwin' and extra == 'gpu-cu13'
   - nvidia-cublas>=13,<13.9 ; sys_platform != 'darwin' and extra == 'gpu-cu13'
   - nvidia-cusolver>=12,<12.4 ; sys_platform != 'darwin' and extra == 'gpu-cu13'
   - nvidia-cuda-nvrtc==13.4.92 ; sys_platform != 'darwin' and extra == 'gpu-cu13'
