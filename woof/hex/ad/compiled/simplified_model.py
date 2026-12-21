@@ -370,9 +370,10 @@ class SimplifiedPhysicsRegionalModel(RegionalMoistCompiledModel):
         stochastic = getattr(self.dycore, "stochastic", None)
         if stochastic is not None:
             from ...stochastic import perturb_update
+            self._stoch_clock = self._stoch_base + (k + 1) * self.dt
             rt, qv, ru = perturb_update(
                 stochastic, state=st, rho_edge=self.rho_edge0, normal_velocity=st.rho_u / self.rho_edge0,
-                time_seconds=k * self.dt, dt=self.dt, rho_theta=(st.rho_theta, rt), qv=(st.scalars[0], qv),
+                time_seconds=self._stoch_base + k * self.dt, dt=self.dt, rho_theta=(st.rho_theta, rt), qv=(st.scalars[0], qv),
                 rho_u=(st.rho_u, ru))
         st.rho_theta[...] = rt
         st.scalars[0][...] = qv
@@ -528,6 +529,8 @@ class SimplifiedPhysicsRegionalModel(RegionalMoistCompiledModel):
                            store_for_adjoint: bool = True) -> dict[str, Any]:
         """The regional moist forward with the physics after TEMPO each step; ``x0`` carries tskin and tsoil too."""
         t0 = time.perf_counter()
+        # the stochastic pattern clock never runs backwards: a later window continues the process
+        self._stoch_base = getattr(self, "_stoch_clock", 0.0)
         self._invalid.fill(0)
         if store_for_adjoint:
             self._ensure_ring(n_steps)

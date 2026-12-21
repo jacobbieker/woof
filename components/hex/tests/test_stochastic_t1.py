@@ -136,7 +136,25 @@ def test_model_step_with_stochastic_equals_perturb_update():
     dycore = SimpleNamespace(atmosphere=SimpleNamespace(state=state), stochastic=StochasticPhysics(mesh, vertical, config))
     model, step = _fake_model(state, new, dycore)
     model.rho_edge0 = rho_edge
-    step(model, 3)
+    model._stoch_base = 2*64.
+    step(model, 1)
     cp.testing.assert_array_equal(state.rho_theta, want[0])
     cp.testing.assert_array_equal(state.scalars[0], want[1])
     cp.testing.assert_array_equal(state.rho_u, want[2])
+
+
+def test_second_window_continues_the_pattern_clock():
+    cp = gpu()
+    from woof.hex.stochastic import StochasticPhysics
+    mesh, vertical = tetrahedron()
+    state, rho_edge, new = fields(cp)
+    dycore = SimpleNamespace(atmosphere=SimpleNamespace(state=state),
+                             stochastic=StochasticPhysics(mesh, vertical, StochasticConfig(sppt=True, degree=3)))
+    model, step = _fake_model(state, new, dycore)
+    model.rho_edge0 = rho_edge
+    model._stoch_base = 0.
+    step(model, 0)
+    step(model, 1)
+    model._stoch_base = model._stoch_clock          # the next forward_trajectory
+    step(model, 0)                                  # k restarts at 0: no 'moved backwards'
+    assert model._stoch_clock == 3*64.
