@@ -410,8 +410,10 @@ BASELINE_PINNED: dict[str, str] = {
     # 47 original/corrected native controls, 96 complete frames, and
     # mapped-host/streamed/disk twins on both GPUs. Eight-composition
     # census and exact receipts accompany the source in the SFIRE tools.
-    # re-pinned after #1418 (parallel firebrand insert, the serial insert's words).
-    "sfire_spotting": "c343b96c4ab8448b6fc28c900e72eff720ee5fe37b5d271f15ec4a04f5892208",
+    # re-pinned after #1418 (parallel firebrand insert, the serial insert's words),
+    # then for the parallel compaction and landing history: new entry points only,
+    # held to the serial kernels' words by test_sfire_spotting_compact_history_parallel.
+    "sfire_spotting": "f5f91fab47dee7962339b199722567494ad647806f3222b8551cace70093dddd",
     # Compiled original ideal initialization controls on both GPUs, with
     # separately retained native geometry and table-boundary defects.
     "sfire_ideal": "fb453b222c1915be8bce43f491a5ab634c11ccad6e688644bce27f8711251adc",

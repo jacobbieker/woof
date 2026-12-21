@@ -2677,6 +2677,7 @@ tests/test_rrtmgk_ozone_routing.py
 tests/test_rtm_emulator.py
 tests/test_ruc_wrf481_ilnb.py
 tests/test_sfire_deferred_reads_gpu.py
+tests/test_sfire_spotting_compact_history_parallel.py
 tests/test_sfire_spotting_generate_parallel.py
 tests/test_sfire_spotting_select_parallel.py
 tests/test_sfire_suppression.py
