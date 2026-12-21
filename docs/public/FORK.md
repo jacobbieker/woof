@@ -2049,7 +2049,7 @@ cloud water and does not meet the coupled wake gate. No default changed. Numbers
 Where the pinned MPAS source reads outside an array, or a word nothing wrote, hex no longer carries the read
 ("native-defect parity"). Exact mode keeps the upstream read and refuses where it leaves the allocation; correct
 mode (the default) refuses the truly undefined cases, zeroes scratch that a poison test shows is never consumed
-(`WOOF_SCRATCH_POISON=ff` and `=00` give the same words), and defines a value elsewhere (findings OB1-OB6).
+(`WOOF_SCRATCH_POISON=ff` and `=00` give the same words), and defines a value elsewhere (findings OB1-OB5).
 This change has no default word changes. It refuses, with `ConfigurationRefusal` or `UndefinedReadRefusal`:
 `aer_opt` outside 0-3 (`module_ra_rrtmg_sw.F:9331-9335`); a YSU column whose top is below 500 m (`get_pblh`
 walks past `kte`, `bl_ysu.F90:1625,1655,1673`); GF shallow closure above 9 (`xff_shal` has 9 words,
