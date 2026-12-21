@@ -183,6 +183,13 @@ CASES = (
         "config_vel_correction": False, "config_prescribe_thickness": True, "config_n_bcl_iter_mid": 1}),
     ("split_sphere", 20261404, 36, 8, {"mesh:on_a_sphere": True, "config_apvm_scale_factor": 0.5}),
 )
+#: the dry-edge cases (``_dry``): :mod:`woof.verify.mpas_ocean_split_step_dry_oracle`
+DRY_CASES = (
+    ("split_dry_edges", 20262101, 40, 8, {"_dry": True}),
+    ("split_dry_edges_jm_rich", 20262102, 44, 10, {
+        "_dry": True, "config_eos_type": "jm", "config_pressure_gradient_type": "Jacobian_from_TS",
+        "config_use_rich_visc": True, "config_use_rich_diff": True, "config_n_ts_iter": 3}),
+)
 
 
 def make_case(name: str, seed: int, n_cells: int, n_levels: int, overrides: dict, precision: str = "r4") -> dict:
@@ -208,6 +215,11 @@ def make_case(name: str, seed: int, n_cells: int, n_levels: int, overrides: dict
     cells_on_edge = ints(1, nc + 1, (ne + 1, 2))
     cells_on_edge[rs.random_sample(ne + 1) < 1.0 / 12.0, 1] = nc + 1
     cells_on_edge[ne] = nc + 1
+    if overrides.get("_dry"):
+        # dry edges: both cells outside the mesh (maxLevelEdgeTop 0, as a land edge, but with no wet side at all);
+        # a separate stream, so the other cases' words do not move
+        both = np.random.RandomState(seed + 11).choice(ne, ne // 8, replace=False)
+        cells_on_edge[both] = nc + 1
     mlet = np.minimum(mlc[cells_on_edge[:, 0] - 1], mlc[cells_on_edge[:, 1] - 1]).astype(np.int32)
     mleb = np.maximum(mlc[cells_on_edge[:, 0] - 1], mlc[cells_on_edge[:, 1] - 1]).astype(np.int32)
     mlet[ne] = mleb[ne] = 0
