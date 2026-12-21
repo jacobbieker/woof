@@ -95,6 +95,7 @@ the 0.99 * wind0 cap (60, 61), no gust (62).
 | `abort_tie_nan_wind` | point 10's eastward wind NaN | the same MAX keeps the NaN: "No iterations performed" (line 476) |
 | `tie_nan_humidity` | point 10's `Sa_shum` NaN | `min(abs(hol), 10.0)` gives 10.0: finite friction velocity |
 | `tie_nan_height` | point 10's `Sa_z` NaN | that MIN, and `max(1.0 + ..., 1.e-3)` gives 1.e-3 |
+| `tie_nan_sst` | point 10's `So_t` NaN | that MIN with a NaN from the ocean: finite friction velocity; the NaN words keep their signs (`Faox_lwup`'s is negated) |
 
 The diurnal cases put points 70-75 just inside the local-time windows
 (midnight, 1:30 pm, 1:30 am, the day's end) and give 76 a negative local

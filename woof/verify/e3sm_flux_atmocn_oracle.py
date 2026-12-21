@@ -58,7 +58,7 @@ def _spec(name, *, seed, n=96, dead=False, implicit=False, gust=False, coldair=F
     first call at tod 0, dt 1800, inputs as the other cases'). ``dense``: point 51's
     density 1.2, and point 41 (calm, its tbot 30 K over its potential temperature)
     moving 0.5 m/s over the ocean with tbot 1 K under it: COARE's u* is NaN at both, and a
-    NaN's bits are the machine's. ``nan``: an a2x field NaN at point 10."""
+    NaN's bits are the machine's. ``nan``: an a2x or o2x field NaN at point 10."""
     spec = dict(name=name, seed=seed, n=n, dead=dead, implicit=implicit, gust=gust, coldair=coldair, maxit=maxit,
                 tol=tol, minwind=minwind, scheme=scheme, diurnal=diurnal or cycle is not None, aborts=aborts,
                 n_a2x=n if n_a2x is None else n_a2x, drop=tuple(drop))
@@ -122,10 +122,11 @@ SPECS = (
     _spec("abort_tie_nan_wind", seed=43, nan="Sa_u", aborts=True),
     _spec("tie_nan_humidity", seed=44, nan="Sa_shum"),
     _spec("tie_nan_height", seed=45, nan="Sa_z"),
+    _spec("tie_nan_sst", seed=46, nan="So_t"),
 )
 #: the cases that tell the two MAX/MIN orders apart: exact mode's words alone
 TIE_CASES = ("tie_nan_minwind", "tie_nan_minwind_implicit_gust", "abort_tie_nan_wind", "tie_nan_humidity",
-             "tie_nan_height")
+             "tie_nan_height", "tie_nan_sst")
 
 
 def _uniform(rng, low: float, high: float, n) -> np.ndarray:
@@ -203,7 +204,7 @@ def _build(spec) -> dict:
         a["Sa_u"][41] = a["Sa_u"][41] + 0.5
         a["Sa_tbot"][41] = a["Sa_ptem"][41] - 1.0
     if spec.get("nan"):
-        a[spec["nan"]][10] = np.nan
+        (a if spec["nan"] in a else o)[spec["nan"]][10] = np.nan
     a2x_fields = _fields(spec, "a2x", A2X_FIELDS)
     xao_fields = _fields(spec, "xao", XAO_FIELDS)
     a2x = np.column_stack([a[f] for f in a2x_fields])

@@ -49,7 +49,7 @@ MAX and MIN in the new schemes are gfortran's (a tie or a NaN gives the
 second argument, or the non-constant one). In the E3SMv1 kernel exact mode
 (``FluxOptions.physics_mode = 'exact'``) gives the operand the compiled
 Fortran gives at each call; otherwise three calls keep their earlier order.
-The two differ only on a NaN.
+The two differ only where one of those calls meets a NaN.
 
 ``psimhu``, ``psiuo``, ``psit_30`` and ``psi_ua`` call glibc's binary64 ``atan``; it is LGPL
 and not correctly rounded, so the flux compiles only with the opt-in

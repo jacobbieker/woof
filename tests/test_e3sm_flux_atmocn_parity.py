@@ -287,9 +287,10 @@ def test_the_port_stops_where_e3sm_does(glibc239):
     for case in fx.cases():
         if not case["aborts"]:
             continue
-        with pytest.raises((fxe.FluxAbort, fxe.CouplingAbort)) as stopped:
-            fx.run_gpu(case, "exact")
-        assert _same_stop(str(stopped.value), aborts[case["name"]]), (case["name"], str(stopped.value))
+        for mode in ("exact",) if case["name"] in fx.TIE_CASES else ("exact", "correct"):
+            with pytest.raises((fxe.FluxAbort, fxe.CouplingAbort)) as stopped:
+                fx.run_gpu(case, mode)
+            assert _same_stop(str(stopped.value), aborts[case["name"]]), (case["name"], mode, str(stopped.value))
     # a stop leaves xao and the mask as they were
     case = _case("abort_no_iteration")
     dev = {k: cp.asarray(case[k]) for k in ("dom", "fractions", "a2x", "o2x", "xao")}
@@ -443,7 +444,6 @@ def _caught(case_name):
     ("x[kx[X_U10G]] = sqrt(w[W_DUU10N]);", "x[kx[X_U10G]] = w[W_U10RES];", "gustiness"),
     # the minimum wind not applied
     (": max_first(minwind, v);", ": v;", "high_minwind"),
-    # exact mode's MAX(seq_flux_atmocn_minwind, vmag) keeping its first argument
     # exact mode's order of MAX(minwind, vmag), MIN(abs(hol), 10.0) and both MAX(..., 1.e-3) undone
     ("max_first(v, minwind) :", "max_first(minwind, v) :", "tie_nan_minwind"),
     ("max_first(v, minwind) :", "max_first(minwind, v) :", "tie_nan_minwind_implicit_gust"),

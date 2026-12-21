@@ -2963,7 +2963,7 @@ friends). So far:
   In exact mode (`FluxOptions(physics_mode="exact")`) the E3SMv1 scheme's
   MAX and MIN give the operand the gfortran-compiled routine gives on a
   NaN; otherwise three calls keep their earlier order. The two differ only
-  on a NaN input or `seq_flux_atmocn_minwind`.
+  where one of those calls meets a NaN.
   Refused by name: the combinations where E3SM's own result is undefined
   (COARE with the explicit stress reads an absent array; UA and the
   diurnal scheme 0 with the implicit stress read an unset `vscl`), the
