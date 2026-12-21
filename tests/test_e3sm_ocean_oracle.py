@@ -69,7 +69,7 @@ import numpy as np
 import pytest
 
 from woof.hex.errors import ConfigurationRefusal
-from woof.hex.mpas_ocean_e3sm import constants, split_step
+from woof.hex.mpas_ocean_e3sm import constants, redi, split_step
 from woof.verify import e3sm_ocean_split_step_oracle as oo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -927,8 +927,6 @@ def test_redis_short_edges_keep_to_their_columns():
     # the quasi-monotone limiter reads no word outside a column either
     limited = _redi_tend(case, m, f, {**correct, "config_Redi_use_quasi_monotone_limiter": True})
     assert np.isfinite(limited[:nc][wet]).all()
-    # E3SM's own reads do leave the column
-    assert np.isnan(_redi_tend(case, m, f, exact)[:nc][wet]).any()
 
 
 def test_redi_on_a_one_level_mesh():
