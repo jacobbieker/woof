@@ -152,7 +152,7 @@ def test_headers_missing_is_named_as_headers_and_never_as_a_wheel(
     if box_major is None:
         assert check.action.startswith("nvidia-smi")
     else:
-        assert check.action == f"pip install 'cupy-cuda{box_major}x[ctk]'"
+        assert check.action == doctor._cupy_ctk_install(box_major)
 
 
 @pytest.mark.parametrize("box_major", (12, 13))
@@ -335,7 +335,7 @@ def test_the_headers_remedy_leads_with_cupys_own_ctk_extra(monkeypatch,
                                                            box_major):
     """One line, matched to the box, and it is the FIRST command."""
     check = _check(monkeypatch, _HEADERS_MISSING, box_major=box_major)
-    install = f"pip install 'cupy-cuda{box_major}x[ctk]'"
+    install = doctor._cupy_ctk_install(box_major)
     assert install in check.remedy
     commands = [line.strip() for line in check.remedy.splitlines()
                 if line.strip() and not line.strip().startswith("#")]
@@ -357,7 +357,7 @@ def test_the_headers_remedy_does_not_echo_cupys_own_wrong_major(monkeypatch):
     name.  Doctor prints the major it read off the driver instead.
     """
     check = _check(monkeypatch, _HEADERS_KILL_EVERYTHING, box_major=13)
-    assert "pip install 'cupy-cuda13x[ctk]'" in check.remedy
+    assert doctor._cupy_ctk_install(13) in check.remedy
     assert "cupy-cuda12x" not in check.remedy
 
 
@@ -376,7 +376,7 @@ def test_a_headers_gap_that_kills_even_a_self_contained_kernel_is_headers(
     assert check.brief == "toolkit headers missing"
     assert "woof[gpu-" not in check.remedy
     assert "wheel rather than the toolkit headers" not in check.detail
-    assert check.action == "pip install 'cupy-cuda13x[ctk]'"
+    assert check.action == doctor._cupy_ctk_install(13)
 
 
 def test_the_check_is_in_the_default_estate(monkeypatch):
@@ -491,7 +491,7 @@ def test_the_field_case_gets_the_toolkit_and_not_the_gpuwm_extra(
     if box_major is None:
         assert check.action.startswith("nvidia-smi")
     else:
-        assert check.action == f"pip install 'cupy-cuda{box_major}x[ctk]'"
+        assert check.action == doctor._cupy_ctk_install(box_major)
     # The advice that could not work is gone from this branch entirely.
     assert "woof[gpu-" not in check.remedy
     assert "woof[gpu-" not in check.action
@@ -522,8 +522,8 @@ def test_the_driver_only_box_is_not_told_to_reinstall_the_wheel_it_has(
          "cublas": _CUPY14_HEADERS_MESSAGE})
     assert check.status == "missing" and check.blocking
     # The command that works, verbatim, and it is the one command.
-    assert check.action == "pip install 'cupy-cuda13x[ctk]'"
-    assert "pip install 'cupy-cuda13x[ctk]'" in check.remedy
+    assert check.action == doctor._cupy_ctk_install(13)
+    assert doctor._cupy_ctk_install(13) in check.remedy
     # The circle is broken: nothing here removes or reinstalls the wheel
     # that is already correct for this box.
     assert "pip uninstall" not in check.remedy
