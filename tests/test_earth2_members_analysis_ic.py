@@ -242,3 +242,10 @@ def test_wrf_recipe_at_a_minute_is_still_refused_by_name(tmp_path):
     path = _recipe_config(tmp_path, "2026-11-05T07:40", datetime(2026, 11, 5, 7, 40))
     with pytest.raises(ValueError, match="source recipes need whole-hour valid times"):
         expand_config(path, WofsOptions(members=2, base_seed=333))
+
+
+def test_a_completed_fetch_cannot_seed_an_analysis_batch(tmp_path, monkeypatch):
+    kwargs, calls = _batch(tmp_path, monkeypatch, analyses=b"unused")
+    with pytest.raises(ValueError, match="cannot reuse one"):
+        members.acquire_batch(**dict(kwargs, completed=tmp_path / "done"))
+    assert calls["analysis"] == [] and calls["runner"] == []
