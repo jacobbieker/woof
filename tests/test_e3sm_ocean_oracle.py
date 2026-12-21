@@ -549,7 +549,7 @@ def test_ssh2_refusals():
 ])
 def test_ssh2_loop_extents_on_a_mesh_with_halos(monkeypatch, n_cor, want):
     """The oracle cases have no halo cells, so every extent is the same there.
-    The wanted ones follow mpas_ocn_time_integration_split.F:1088-1144,
+    The wanted ones follow mpas_ocn_time_integration_split.F:977-1144,
     1236-1403 and 1429-1534 by hand, with 4, 6, 8, 10 cells and 5, 8, 11, 14,
     17 edges out to each halo."""
     import cupy as cp
@@ -577,6 +577,14 @@ def test_ssh2_loop_extents_on_a_mesh_with_halos(monkeypatch, n_cor, want):
     assert halo == [n for subcycle in want for n in subcycle]
     # the work arrays the corrector's water column reads are whole, halos included
     assert {n for name, n in seen if name in ("ocn_btr_wct_edge_e3sm", "ocn_btr_vel_temp_e3sm")} == {ne, nc}
+
+
+def test_split_init_refuses_ab2_ssh2_on_a_mesh_with_halos_before_it_writes():
+    pools = {"mesh": {"nCells": 5, "nEdges": 9, "nVertLevels": 3, "nCellsArray": np.array([4, 5, 5, 5])}, "state": {}}
+    with pytest.raises(ConfigurationRefusal, match="config_btr_solve_SSH2"):
+        split_step.split_init(pools=pools, configs={
+            **oo.cases("r8")[0]["config"], "config_time_integrator": "split_explicit_ab2",
+            "config_do_restart": False, "config_btr_solve_SSH2": True})
 
 
 def test_ab2_later_steps_are_not_the_cold_start(reference):
