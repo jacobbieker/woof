@@ -55,14 +55,16 @@ def test_exact_mode_scales_by_the_location_before():
     assert abs(lhs - rhs) <= 1e-14 * abs(lhs)
     with pytest.raises(ufo.OperatorRefusal, match="neighbour's missing factor"):
         _operator("exact", np.array([0.5, MISSING, 0.7]))
+    # a neighbour of a missing factor that has no H(x) itself does not matter
+    last, _, gv = _operator("exact", np.array([0.5, 0.6, MISSING, MISSING]))
+    assert list(last.tl({vc.UZ: gv[vc.UZ]})[:, 0] == MISSING) == [False, False, False, True]
 
 
-def test_neutral_10m_winds(tmp_path, case, capsys):  # noqa: F811
+def test_neutral_10m_winds(case):  # noqa: F811
     from netCDF4 import Dataset
 
     from woof.hex.var import geovals as gvm
     from woof.hex.var.geometry import HexVarGeometry
-    from tests.test_hex_var_h6b import _config, _ioda, _main, _plain
 
     with Dataset(case["init_with_pressure"]) as ds:
         assert "u10" not in ds.variables
@@ -76,15 +78,59 @@ def test_neutral_10m_winds(tmp_path, case, capsys):  # noqa: F811
     for bad in (0.0, -1.0, 10.0):
         with pytest.raises(gvm.GeoVaLsRefusal, match="roughness"):
             gvm.neutral_10m_winds(geom, ones, bad)
-    # the door: refused by default, run with the key, a malformed key refused
-    ioda = _ioda(tmp_path, case, 86400 + 1200)
-    cfg = _plain(_config(tmp_path, case, ioda, form="init_with_pressure"), tmp_path)
-    text = cfg.read_text().replace(
+
+
+def test_the_door_makes_10m_winds_when_asked(tmp_path, case, monkeypatch, capsys):  # noqa: F811
+    """Refused by default; with the key, every slot background gets them, and the receipt says so."""
+
+    import json
+    import shutil
+
+    from netCDF4 import Dataset
+
+    from woof.hex.var import geovals as gvm
+    from tests.test_hex_var_h6b import _config, _ioda, _main
+
+    bg = tmp_path / "bg.nc"
+    shutil.copyfile(case["init_with_pressure"], bg)
+    with Dataset(bg, "r+") as ds:
+        theta = ds["theta"]
+        ds.createVariable("znt", "f8", theta.dimensions[:-1])[:] = 0.03
+    given = []
+    real = gvm.neutral_10m_winds
+
+    def spy(geom, fields, z0):
+        given.append(np.unique(z0).tolist())
+        return real(geom, fields, z0)
+
+    monkeypatch.setattr(gvm, "neutral_10m_winds", spy)
+    cfg = _config(tmp_path, {**case, "bg": bg}, _ioda(tmp_path, case, 86400 + 1200), form="bg", cost="4dfgat", tstep="10800",
+                  slots=3)
+    text = cfg.read_text().replace("mode: exact", "mode: correct").replace(
         "{name: VertInterp}", "{name: VertInterp, hofx scaling field: wind_reduction_factor_at_10m, "
         "hofx scaling field group: GeoVaLs}")
-    for key, code in (("", 2), ("10 m winds: {roughness: 0.1}\n", 0), ("10 m winds: neutral\n", 2)):
+
+    def run(key, out, text=text):
+        given.clear()
         cfg.write_text(text + key, encoding="utf-8")
-        assert _main(str(cfg), "--out", str(tmp_path / f"out{len(key)}")) == code, (key, capsys.readouterr().err)
+        capsys.readouterr()
+        return _main(str(cfg), "--out", str(tmp_path / out)), capsys.readouterr().err
+
+    code, err = run("", "none")
+    assert code == 2 and "10m" in err
+    for key, z0 in (("znt", 0.03), ("0.1", 0.1), ("1e-4", 1e-4)):
+        code, err = run(f"10 m winds: {{roughness: {key}}}\n", f"z{key}")
+        assert code == 0, err
+        assert len(given) >= 3 and all(g == [z0] for g in given)          # the slots' files
+        got = json.loads((tmp_path / f"z{key}" / "receipt.json").read_text())["neutral_10m_winds"]
+        assert got == {"roughness": "znt" if key == "znt" else z0, "files": [str(bg)]}
+    assert run("10 m winds: neutral\n", "bad")[0] == 2
+    code, err = run("10 m winds: {roughness: 0.1}\n", "exact", text.replace("mode: correct", "mode: exact"))
+    assert code == 2 and "mode exact" in err
+    with Dataset(bg, "r+") as ds:
+        ds.createVariable("u10", "f8", ds["theta"].dimensions[:-1])[:] = 1.0
+    code, err = run("10 m winds: {roughness: 0.1}\n", "half")
+    assert code == 2 and "u10 alone" in err
 
 
 @pytest.fixture(scope="module")
@@ -131,6 +177,7 @@ def test_the_costs_are_mpas_jedis(runs):
     assert len(ref) == 4 and ref[:2] == ref[2:]                     # the log holds dump_h2e.sh's two runs
     ref = ref[:2]
     for mode in ("exact", "correct"):
+        assert [len(lp.solve.cost) for lp in runs[mode].loops] == [len(r) for r in ref] == [11, 11]
         off = [max(abs(a / b - 1) for a, b in zip(lp.solve.cost, r)) for lp, r in zip(runs[mode].loops, ref)]
         print(mode, off, [len(r) for r in ref], [len(lp.solve.cost) for lp in runs[mode].loops])
         if mode == "exact":

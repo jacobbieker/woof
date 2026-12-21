@@ -1456,7 +1456,8 @@ OOPS 1.13.0 / UFO / IODA 2.12.0 that MPAS-JEDI 4.0.1 builds with (plan item H2a)
   form, then the interpolation; GeoVaLs are top-down as in UFO.
   The factor needs the background's `u10` and `v10`; without them it is refused, or
   `10 m winds: {roughness: znt}` (or metres) in the configuration makes them from the
-  lowest level's wind on a neutral profile (opt-in, not MPAS-JEDI's).
+  lowest level's wind on a neutral profile (opt-in, not MPAS-JEDI's, so not in exact mode;
+  the receipt names the files it was made for).
 - `ioda.read_obs_space`: an IODA ObsGroup file and the window `(begin, end]`.
 - `ufo`: `VertInterp` (linear/log-linear, optional scaling field), `GnssroRefNCEP`,
   `SfcCorrected` (UKMO, nonlinear only, as in UFO) and `Identity`, built from their

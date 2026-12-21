@@ -31,7 +31,8 @@ location-major).  Missing values are :data:`~woof.hex.var.interp.MISSING` (binar
   (``ufo_vertinterp_tlad_mod.F90``, ``settraj``), one element before each location's value, so
   the tangent linear scales location ``i`` by location ``i-1``'s factor and the first location by
   the word before the array (under glibc the block's size, zero as a real: ``malloc`` puts it there).
-  Exact mode does the same (``tests/test_hex_var_h2e.py``); correct mode uses ``vals(1, :)``.
+  Exact mode does the same (``tests/test_hex_var_h2e.py``); correct mode uses ``vals(1, :)``.  "Before" is
+  the obs space's order in one MPI task's run; with more tasks UFO's neighbours, and its costs, differ.
 * ``stationPressure_UKMO`` stores station height, station and model surface pressure, the
   corrected pressure and H(x) in binary32 (``std::vector<float>``).  Exact mode rounds where the
   C++ does; correct mode keeps binary64.
@@ -297,7 +298,7 @@ class VertInterp(Operator):
             # which is the previous location's last level.  The first location's is the word before the array: under
             # glibc malloc the block's size, which as a real is about 1e-320, so its derivative is zero.
             before = np.concatenate([np.zeros(min(1, field.shape[0])), field[:-1, -1]])
-            if np.any(before == MISSING):
+            if np.any((before == MISSING) & (field[:, 0] != MISSING)):   # its own factor missing: no H(x) there
                 raise OperatorRefusal("exact mode: UFO's linear VertInterp would scale a location by its neighbour's "
                                       "missing factor (vals(0, :)); use mode correct or an Identity linear operator")
             return before
