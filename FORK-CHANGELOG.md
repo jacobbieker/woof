@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: `config_time_integrator = 'RK4'` (`ocn_time_integrator_rk4`) runs,
+  word-exact against E3SM v3.2.0 in exact mode; it was refused. Correction
+  `woof_e3sm_filter_btr_tend` (on in correct mode, reached only with `config_filter_btr_mode`
+  under RK4) takes the filtered tendency's mean over the whole column. No default change.
 - MPAS-Ocean, E3SM lane: `'split_explicit'` takes a cold start (`config_do_restart = .false.`), and
   `config_btr_solve_SSH2` (the barotropic SSH corrector) runs under `'split_explicit'` and
   `'split_explicit_ab2'`; both were refused. Word-exact against E3SM v3.2.0. No default change.

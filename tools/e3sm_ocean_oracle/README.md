@@ -20,7 +20,8 @@ pixi environment's unless `GFORTRAN`, `CPP`, `CC` name others.
   the v8.4.2 oracle's (`tools/mpas_ocean_oracle/oracle_stream.F90`). It
   steps `ocn_time_integrator_split`, or with `config_time_integrator =
   'split_explicit_ab2'` `ocn_time_integrator_split_ab2`, or with
-  `'split_implicit'` `ocn_time_integrator_si`, each after its init.
+  `'split_implicit'` `ocn_time_integrator_si`, or with `'RK4'`
+  `ocn_time_integrator_rk4`, each after its init.
   `mpas_ocn_time_integration_si.F` is compiled with `-DUSE_LAPACK`. Its
   one-rank global sums (`mpas_global_sum_nfld`'s Knuth double-double
   accumulation, `MPI_Allreduce`) are in `stubs_e3sm.F90`, with `mpif.h`'s

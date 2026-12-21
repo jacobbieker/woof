@@ -884,8 +884,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_framework_constants = 'r8'`, `woof_e3sm_ri_unset_levels =
   'fill'`, `woof_e3sm_vmix_bottom_interface = 'zero'`,
   `woof_e3sm_eddy_mld_reference = 'column'`,
-  `woof_e3sm_ab2_filtered_thickness = 'filtered'` and
-  `woof_e3sm_redi_short_edges = 'column'`.
+  `woof_e3sm_ab2_filtered_thickness = 'filtered'`,
+  `woof_e3sm_redi_short_edges = 'column'` and
+  `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -1012,7 +1013,7 @@ stream, a port restart and the Daily, Monthly and Climatology instances are
 refused.
 
 The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, the
-split-explicit step) carries six corrections. `woof_e3sm_framework_constants`,
+split-explicit step) carries seven corrections. `woof_e3sm_framework_constants`,
 `'r8'` in correct mode: the framework constants `gravity`, `pii`, `omega`
 and `rv` take their literals at double precision. E3SM's `mpas_constants.F`
 writes them without a kind suffix, so gfortran reads binary32 words and
@@ -1048,6 +1049,11 @@ Redi tendency reads level 0 or below the bottom there, so exact mode refuses
 diagonal terms, and a one-level mesh.
 Both modes keep E3SM's double count of the along-layer term on a one-level
 edge.
+`woof_e3sm_filter_btr_tend`, `'column'` in correct mode
+(`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
+thickness-weighted mean over the whole column. E3SM's sums start at the
+bottom level and go on from the second (`'e3sm'`), so the top level is left
+out, the bottom one counts twice and a barotropic part remains.
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that
