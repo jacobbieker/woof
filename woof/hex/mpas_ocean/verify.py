@@ -7,6 +7,8 @@ docs/mpas-coupled-roadmap.md lists what remains.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 
 def verify() -> dict:
     from woof import backend, correct_mode
@@ -25,7 +27,7 @@ def verify() -> dict:
                              mpas_ocean_forward_rk4_cvmix_oracle, mpas_ocean_forward_rk4_frazil_oracle,
                              mpas_ocean_forward_rk4_land_ice_oracle, mpas_ocean_forward_ztilde_oracle,
                              mpas_ocean_forward_rk4_ztilde_oracle, mpas_ocean_init_oracle,
-                             mpas_ocean_forward_mesh_scaling_oracle)
+                             mpas_ocean_forward_mesh_scaling_oracle, mpas_ocean_units_oracle)
 
     from . import (btr_subcycle_v842, diagnostics_v842, forward_v842, split_step_v842, eos_v842, forcing_v842, pgrad_hmix_v842, tend_tracer_v842, tend_v842,
                    tracer_advection_v842, tracer_hmix_v842, vert_transport_v842, vmix_v842, frazil_v842,
@@ -74,7 +76,12 @@ def verify() -> dict:
                                         freq_filtered_thickness_v842),
                                        ("forward_mode_rk4_ztilde", mpas_ocean_forward_rk4_ztilde_oracle,
                                         freq_filtered_thickness_v842),
-                                       ("init_mode", mpas_ocean_init_oracle, init_v842)):
+                                       ("init_mode", mpas_ocean_init_oracle, init_v842),
+                                       ("forcing_and_filter_units", mpas_ocean_units_oracle, SimpleNamespace(
+                                           SOURCE_FILES=tuple(dict.fromkeys(
+                                               (*forcing_v842.SOURCE_FILES, *split_step_v842.SOURCE_FILES,
+                                                *land_ice_v842.SOURCE_FILES,
+                                                *freq_filtered_thickness_v842.SOURCE_FILES)))))):
         fixture_dir = oracle_module.FIXTURE_DIR
         for precision in oracle_module.PRECISIONS:
             if not (fixture_dir / f"oracle-{precision}.npz").is_file():
