@@ -17,7 +17,8 @@ def _batch(tmp_path, monkeypatch, *, analyses):
     """acquire_batch with the runner, donor, staging and analyses replaced; returns (kwargs, calls)."""
     from woof import era5_arco
     calls = {"runner": [], "donor": [], "analysis": []}
-    monkeypatch.setattr(earth2_run, "earth2_python", lambda: "isolated-python")
+    # upstream 1.2.10's model_python(row) calls earth2_python(row) or earth2_python(extras=...)
+    monkeypatch.setattr(earth2_run, "earth2_python", lambda *a, **k: "isolated-python")
     monkeypatch.delenv("WOOF_EARTH2_STAGE_PREFIX", raising=False)
 
     def analysis(**kwargs):
