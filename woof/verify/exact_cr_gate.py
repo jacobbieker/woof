@@ -93,12 +93,19 @@ def record(family: str) -> list[np.ndarray]:
         pass                                        # per-field dict over mpas_ocean_stream's: spied through it
     elif callable(own):
         setattr(module, comparator, lambda a, b, own=own: (seen.append(np.array(a, copy=True)), own(a, b))[1])
-    if function == "_short_runs":
-        seen += _short_runs(module, **kwargs)
-    elif function.startswith("_"):
-        globals()[function](module, **kwargs)
-    else:
-        getattr(module, function)(**kwargs)
+    try:
+        if function == "_short_runs":
+            seen += _short_runs(module, **kwargs)
+        elif function.startswith("_"):
+            globals()[function](module, **kwargs)
+        else:
+            getattr(module, function)(**kwargs)
+    finally:
+        mpas_ocean_stream.word_mismatches = original
+        if callable(own):
+            setattr(module, comparator, own)
+    if not seen:
+        raise RuntimeError(f"{family}: the measure compared no array through the spied comparator")
     return seen
 
 

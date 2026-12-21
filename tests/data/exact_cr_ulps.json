@@ -1,7 +1,8 @@
 {
  "about": "exact-cr (WOOF_EXACT_CR=1) against exact mode (WOOF_GLIBC239_LIBM64=1) on each gated RKIND 8 fixture family: words compared, words differing, the largest ulp distance and the largest |cr - exact| / max|exact| of any array (woof.verify.exact_cr_gate). Bounds: the largest measured on Mac host and Metal (2026-12-21).",
  "measured_on": [
-  "host"
+  "host",
+  "metal"
  ],
  "families": {
   "e3sm_coupler_interval": {

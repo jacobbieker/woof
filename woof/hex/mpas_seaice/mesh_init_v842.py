@@ -71,8 +71,14 @@ def module_source(trig_kind: str = "cr") -> str:
     return prelude + (root / "f64cr.cuh").read_text(encoding="utf-8") + "\n" + body
 
 
+def _route() -> str | None:
+    """The process's glibc-named trig (glibc239_gpu.route): a cache key, so glibc and exact-cr kernels never mix."""
+    from woof.core import glibc239_gpu
+    return glibc239_gpu.route()
+
+
 @lru_cache(maxsize=None)
-def _module_on(device: int, options: tuple[str, ...], trig_kind: str):
+def _module_on(device: int, options: tuple[str, ...], trig_kind: str, route: str | None = None):
     import cupy as cp
     from woof.nvrtc_ptx_cache import compile_using_nvrtc
 
@@ -132,7 +138,8 @@ def coriolis_parameter(mesh: dict, configs: dict) -> None:
     if n <= 0:
         return
     kind = trig(configs)
-    f = _module_on(cp.cuda.Device().id, launch_options(), kind).get_function("seaice_coriolis_parameter_v842")
+    f = _module_on(cp.cuda.Device().id, launch_options(), kind,
+                   _route() if kind == "glibc" else None).get_function("seaice_coriolis_parameter_v842")
     f(((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), (mesh["fVertex"], mesh["latVertex"], np.float64(OMEGA),
                                                  np.int32(n)))
 

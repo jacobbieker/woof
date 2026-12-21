@@ -1297,7 +1297,8 @@ block saying so (`woof.core.glibc239_gpu.CR_LABEL`).
   rounded header instead.
 - **Interaction with the glibc opt-in.** Setting both is refused by name.
 - **Correct mode.** Its words are unchanged, because both routes are
-  correctly rounded.
+  correctly rounded (with the sphere mesh fit's correctly rounded asin of
+  the corrected-mode change above).
 - **Out of scope.** The TEMPO glibc tables (binary32) and the strict
   powf/cuda_powf opt-ins.
 - **The gate.** `woof.verify.exact_cr_gate` and `tests/test_exact_cr.py`
