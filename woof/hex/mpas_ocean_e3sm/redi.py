@@ -25,18 +25,24 @@ With ``config_use_Redi``:
 
 The kernels are redi.cu, appended to split_step.cu's module. E3SM's loops
 are by cell, each cell writing its own side of each edge's triads; on a
-mesh whose ``edgesOnCell`` disagree with ``cellsOnEdge``, or with an ocean
-neighbour across an edge without a level, they overwrite one another or
-leave the column, and :func:`check_mesh` refuses the mesh.
+mesh whose ``edgesOnCell`` disagree with ``cellsOnEdge`` they overwrite one
+another, and :func:`check_mesh` refuses the mesh. Across an edge whose cells
+share one level (or none) they read outside the column: correction
+``woof_e3sm_redi_short_edges`` ('column', correct mode) keeps only the triads
+inside the two columns, and exact mode refuses the mesh. E3SM adds term 1
+twice on a one-level edge (its top and bottom blocks both run); both modes
+keep that.
 """
 from __future__ import annotations
 
 import numpy as np
 
+from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 
 REDI_CLOSURES = ("constant", "equalGM", "data")
 REDI_TAPERS = ("none", "ramp", "RossbyRadius")
+SHORT_EDGES_KEY = "woof_e3sm_redi_short_edges"
 
 
 def _text(configs: dict, knob: str, default: str) -> str:
@@ -47,10 +53,23 @@ def on(configs: dict) -> bool:
     return bool(configs.get("config_use_Redi", False))
 
 
+def short_edges(configs: dict) -> bool:
+    """Correction ``woof_e3sm_redi_short_edges``: whether an edge with one
+    level or none has only the triads inside its cells' columns ('column',
+    correct mode), or is refused where E3SM would read outside them
+    ('refuse', exact mode)."""
+    value = str(quirk_corrections.option(configs, SHORT_EDGES_KEY)).strip()
+    if value not in ("refuse", "column"):
+        raise ConfigurationRefusal(knob=SHORT_EDGES_KEY, value=value, reason="not an option",
+                                   declaration=f"{SHORT_EDGES_KEY} = 'refuse' | 'column'")
+    return value == "column"
+
+
 def check_config(configs: dict) -> None:
     """Refuse, by name, a Redi option ``ocn_tracer_hmix_Redi_init`` stops on."""
     if not on(configs):
         return
+    short_edges(configs)
     closure = _text(configs, "config_Redi_closure", "constant")
     if closure not in REDI_CLOSURES:
         raise ConfigurationRefusal(knob="config_Redi_closure", value=closure, reason="not an E3SM v3.2.0 Redi closure",
@@ -70,15 +89,18 @@ def check_mesh(mesh: dict, configs: dict) -> None:
     neighbour across an edge (``cellsOnCell`` not the missing cell) is
     reached through an edge without a level, or, in a column of
     ``config_Redi_min_layers_diag_terms`` levels or more, through a one-level
-    edge (the routine reads level 0); fewer than two levels."""
+    edge (the routine reads level 0); fewer than two levels. The last three
+    are only refused under ``woof_e3sm_redi_short_edges = 'refuse'``."""
     def host(name):
         value = mesh[name]
         return value.get() if hasattr(value, "get") else np.asarray(value)
 
+    column = short_edges(configs)
     nl = int(mesh["nVertLevels"])
-    if nl < 2:
+    if nl < 2 and not column:
         raise ConfigurationRefusal(knob="config_use_Redi", value=True, reason="E3SM's Redi reads level 2 of each "
-                                   "column: one-level meshes are not run", declaration="config_use_Redi = .false.")
+                                   "column: one-level meshes are not run",
+                                   declaration=f"config_use_Redi = .false., or {SHORT_EDGES_KEY} = 'column'")
     counts = [int(x) for x in host("nCellsArray")]
     nc = int(mesh["nCells"])
     n_edges_on_cell, edges_on_cell = host("nEdgesOnCell"), host("edgesOnCell")
@@ -98,6 +120,8 @@ def check_mesh(mesh: dict, configs: dict) -> None:
                                    reason=f"cells {bad[:8].tolist()} list an edge they are not on (or one edge "
                                    "twice): E3SM's Redi slopes would overwrite another cell's triads",
                                    declaration="a mesh whose edgesOnCell agree with cellsOnEdge")
+    if column:
+        return
     n = counts[min(1, len(counts) - 1)]
     listed = np.arange(me)[None, :] < n_edges_on_cell[:n, None]
     across = listed & (cells_on_cell[:n] != nc + 1)
@@ -108,7 +132,8 @@ def check_mesh(mesh: dict, configs: dict) -> None:
         raise ConfigurationRefusal(knob="config_use_Redi", value=True,
                                    reason=f"cells {bad[:8].tolist()} reach a neighbour across an edge with no level "
                                    "(or one level, in a column with Redi's diagonal terms): E3SM's Redi tendency "
-                                   "would read level 0", declaration="cellsOnCell = nCells+1 across land edges")
+                                   "would read level 0", declaration=f"cellsOnCell = nCells+1 across land edges, or "
+                                   f"{SHORT_EDGES_KEY} = 'column' (correct mode)")
 
 
 def init(*, mesh: dict, diagnostics: dict, configs: dict, launch) -> None:
@@ -188,7 +213,8 @@ def tracer_tend(*, dt: float, mesh: dict, layer_thickness, group, tend, diagnost
         m["cellsOnEdge"], m["edgeSignOnCell"], *levels, i32(cells), i32(nc + 1), i32(nl), i32(nt), i32(me),
         min_layers, i32(bool(configs.get("config_Redi_use_quasi_monotone_limiter", True))),
         real(configs["config_Redi_quasi_monotone_safety_factor"]),
-        real(1.0 if configs.get("config_Redi_limit_term1", True) else 0.0), i32(is_active), real(dt)))
+        real(1.0 if configs.get("config_Redi_limit_term1", True) else 0.0), i32(is_active), real(dt),
+        i32(short_edges(configs))))
     launch("ocn_redi_tend_e3sm", cells, (
         tend, kappa_cell, term1, term3_top, term2_edge, flux_scale, m["areaCell"], *geometry, m["edgeSignOnCell"],
         *levels, i32(cells), i32(nc + 1), i32(nl), i32(nt), i32(me), min_layers))

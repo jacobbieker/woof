@@ -25,9 +25,11 @@
 // is the pairwise chain from the left; SIGN(1, x) is copysign(1, x); an
 // integer edge sign multiplies as its real value.
 //
-// The mesh is one whose edgesOnCell agree with cellsOnEdge and whose ocean
-// edges have a level (redi.check_mesh refuses the rest): each (edge, side)
-// triad is then written by one cell, and no loop leaves its column.
+// The mesh is one whose edgesOnCell agree with cellsOnEdge (redi.check_mesh
+// refuses the rest): each (edge, side) triad is then written by one cell. Its
+// ocean edges have two levels or more next to a column with diagonal terms
+// (one or more elsewhere), or the terms run with shortEdges: no loop leaves
+// its column.
 
 __device__ __forceinline__ rk e3_safe_slope(rk num, rk den)
 {
@@ -173,7 +175,7 @@ extern "C" __global__ void ocn_redi_terms_e3sm(
     const int *nEdgesOnCell, const int *edgesOnCell, const int *cellsOnCell, const int *cellsOnEdge,
     const int *edgeSignOnCell, const int *minLevelCell, const int *maxLevelCell, const int *minLevelEdgeBot,
     const int *maxLevelEdgeTop, int nCells, int nCellsP1, int nl, int nt, int maxEdges, int minLayersDiag,
-    int quasiMonotone, rk safetyFactor, rk term1TaperFactor, int isActive, rk dt)
+    int quasiMonotone, rk safetyFactor, rk term1TaperFactor, int isActive, rk dt, int shortEdges)
 {
     const int c = e3_thread();
     if (c >= nCells) return;
@@ -215,6 +217,11 @@ extern "C" __global__ void ocn_redi_terms_e3sm(
         const int c1 = cellsOnEdge[e * 2] - 1, c2 = cellsOnEdge[e * 2 + 1] - 1;
         const int self = c1 == c ? 0 : 1;
         const int lo = minLevelEdgeBot[e], top = maxLevelEdgeTop[e];
+        // woof_e3sm_redi_short_edges 'column' (shortEdges): an edge without a
+        // level carries nothing; a one-level edge carries only the triads
+        // inside its cells' columns, once (the bottom level's block below)
+        if (shortEdges && top < lo) continue;
+        const bool oneLevel = shortEdges && top == lo;
         const rk sign = (rk)edgeSignOnCell[c * maxEdges + i];
         const rk kappa = RediKappa[e];
         if (quasiMonotone) {
@@ -249,7 +256,7 @@ extern "C" __global__ void ocn_redi_terms_e3sm(
             const rk pre = M(M(M(coef, kappa), layerThickEdgeMean[e * nl + k - 1]), 0.25);
             for (int t = 0; t < nt; ++t) {
                 E3_TERM1(k, t)
-                if (!diag) continue;
+                if (!diag || oneLevel) continue;
                 rk ft2 = M(pre, A(E3_GRAD(E3_SL(slopeDown, k, 0), k, k + 1, c1),
                                   E3_GRAD(E3_SL(slopeDown, k, 1), k, k + 1, c2)));
                 if (minLevelCell[c1] < lo) ft2 = A(ft2, D(M(M(pre, E3_SL(slopeUp, k, 0)),
@@ -286,8 +293,8 @@ extern "C" __global__ void ocn_redi_terms_e3sm(
             for (int t = 0; t < nt; ++t) {
                 E3_TERM1(k, t)
                 if (!diag) continue;
-                rk ft2 = M(pre, A(E3_GRAD(E3_SL(slopeUp, k, 0), k - 1, k, c1),
-                                  E3_GRAD(E3_SL(slopeUp, k, 1), k - 1, k, c2)));
+                rk ft2 = oneLevel ? 0.0 : M(pre, A(E3_GRAD(E3_SL(slopeUp, k, 0), k - 1, k, c1),
+                                                   E3_GRAD(E3_SL(slopeUp, k, 1), k - 1, k, c2)));
                 if (maxLevelCell[c1] > top) ft2 = A(ft2, D(M(M(pre, E3_SL(slopeDown, k, 0)),
                                                                 S(E3_T(k, c1, t), E3_T(k + 1, c1, t))),
                                                               S(E3_Z(k, c1), E3_Z(k + 1, c1))));
@@ -296,6 +303,7 @@ extern "C" __global__ void ocn_redi_terms_e3sm(
                                                               S(E3_Z(k, c2), E3_Z(k + 1, c2))));
                 E3_C(term2, k, t) = S(E3_C(term2, k, t), M(M(sign, ft2), invArea));
                 term2Edge[(e * nl + k - 1) * nt + t] = -ft2;
+                if (oneLevel) continue;  // no interface: no vertical flux
                 E3_CP(fluxZTop, k, t) = A(E3_CP(fluxZTop, k, t), M(M(0.125, dvEdge[e]), A(
                     M(E3_SL(slopeDown, k - 1, self), S(E3_T(k - 1, c2, t), E3_T(k - 1, c1, t))),
                     M(E3_SL(slopeUp, k, self), S(E3_T(k, c2, t), E3_T(k, c1, t))))));

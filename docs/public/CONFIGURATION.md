@@ -883,8 +883,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_time_series_stats_reset_xtime_end = 'end'`; the E3SM v3.2.0 ocean lane's
   `woof_e3sm_framework_constants = 'r8'`, `woof_e3sm_ri_unset_levels =
   'fill'`, `woof_e3sm_vmix_bottom_interface = 'zero'`,
-  `woof_e3sm_eddy_mld_reference = 'column'` and
-  `woof_e3sm_ab2_filtered_thickness = 'filtered'`.
+  `woof_e3sm_eddy_mld_reference = 'column'`,
+  `woof_e3sm_ab2_filtered_thickness = 'filtered'` and
+  `woof_e3sm_redi_short_edges = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -1011,7 +1012,7 @@ stream, a port restart and the Daily, Monthly and Climatology instances are
 refused.
 
 The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, the
-split-explicit step) carries five corrections. `woof_e3sm_framework_constants`,
+split-explicit step) carries six corrections. `woof_e3sm_framework_constants`,
 `'r8'` in correct mode: the framework constants `gravity`, `pii`, `omega`
 and `rv` take their literals at double precision. E3SM's `mpas_constants.F`
 writes them without a kind suffix, so gfortran reads binary32 words and
@@ -1037,6 +1038,13 @@ thickness, as the tracers' vertical transport did; E3SM leaves it out there
 (`'e3sm'`), so the tracers are divided by a thickness their transport did
 not have. With `config_vel_correction` (the default) a uniform tracer then
 stays, below the surface layer, as uniform as it does without the filter.
+`woof_e3sm_redi_short_edges`, `'column'` in correct mode
+(`config_use_Redi`): an edge whose two cells share only one level, or none,
+carries only the slope triads inside the two columns, and a one-level mesh
+runs. E3SM's Redi tendency reads level 0 or below the bottom there, so exact
+mode refuses such a mesh (`'refuse'`) next to a column with diagonal terms.
+Both modes keep E3SM's double count of the along-layer term on a one-level
+edge.
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that

@@ -1106,8 +1106,8 @@ dicts).
   `woof_time_series_stats_duration_truncation` and
   `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
-  `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference` and
-  `woof_e3sm_ab2_filtered_thickness` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+  `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
+  `woof_e3sm_ab2_filtered_thickness` and `woof_e3sm_redi_short_edges` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
   `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -3053,8 +3053,8 @@ friends). So far:
   short-wave absorption, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
-  `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference` and
-  `woof_e3sm_ab2_filtered_thickness` are on in correct mode. E3SM's
+  `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
+  `woof_e3sm_ab2_filtered_thickness` and `woof_e3sm_redi_short_edges` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
   state, the 'ssh_gradient' and 'constant_forced' pressure gradients
@@ -3081,9 +3081,11 @@ friends). So far:
   tapers, k33 (or `config_disable_redi_k33`), the three horizontal terms
   of `ocn_tracer_hmix_Redi_tend` with the quasi-monotone limiter and its
   count, and k33's vertical diffusivity. E3SM's per-cell loops need a mesh
-  whose `edgesOnCell` agree with `cellsOnEdge` and whose `cellsOnCell`
-  across a land edge are the missing cell; a mesh that breaks that is
-  refused by name (`config_use_Redi`). Bryan-Lewis needs CVMix and stays
+  whose `edgesOnCell` agree with `cellsOnEdge`; a mesh that breaks that is
+  refused by name (`config_use_Redi`). Where two cells share one level or
+  none, those loops read outside the column: exact mode refuses the mesh,
+  and correction `woof_e3sm_redi_short_edges` (`'column'`) keeps only the
+  triads inside the two columns (one-level meshes included). Bryan-Lewis needs CVMix and stays
   refused. The del2, Leith and del4 momentum mixing and the del2 and del4
   tracer mixing (plan E2c) are word-exact too, unscaled or scaled by the
   reference cell width (`config_hmix_scaleWithMesh` with
