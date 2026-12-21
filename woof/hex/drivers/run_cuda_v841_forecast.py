@@ -662,7 +662,7 @@ def _init_mminlu(init_path) -> str | None:
         return None
     from netCDF4 import Dataset
 
-    with Dataset(init_path) as dataset:
+    with NETCDF, Dataset(init_path) as dataset:
         if "mminlu" in dataset.variables:
             raw = np.asarray(dataset.variables["mminlu"][:])
             text = (raw.tobytes() if raw.dtype.kind in "SU" or raw.dtype == np.uint8
@@ -3386,7 +3386,7 @@ def load_history_zgrid(init_path: Path) -> np.ndarray:
 
     from netCDF4 import Dataset
 
-    with Dataset(init_path, "r") as dataset:
+    with NETCDF, Dataset(init_path, "r") as dataset:
         if "zgrid" not in dataset.variables:
             raise ValueError(f"{init_path} carries no zgrid")
         variable = dataset.variables["zgrid"]
@@ -6854,7 +6854,7 @@ def stamp_timestep_evidence(path: Path, decision: Mapping[str, Any]) -> dict[str
 
     from netCDF4 import Dataset
 
-    with Dataset(str(path), "a") as dataset:
+    with NETCDF, Dataset(str(path), "a") as dataset:
         dataset.setncattr("timestep_evidence", str(decision["timestep_evidence"]))
         dataset.setncattr(
             "timestep_evidence_reason", str(decision["timestep_evidence_reason"])

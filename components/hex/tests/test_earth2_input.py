@@ -39,7 +39,8 @@ def _engine(monkeypatch, reuse, run_model=None):
     module = SimpleNamespace(RECEIPT="earth2-run.json", TABLE=Path(__file__), reuse_completed=reuse_completed,
                              run_model=run, resolve_model=lambda name: (name, {"model": name}))
     monkeypatch.setitem(sys.modules, "woof.earth2_run", module)
-    monkeypatch.setitem(sys.modules, "woof.earth2_licensing", SimpleNamespace(licence_scope=lambda _: nullcontext()))
+    monkeypatch.setitem(sys.modules, "woof.earth2_licensing", SimpleNamespace(licence_scope=lambda _: nullcontext(),
+                                                                    accepted_licences=lambda: ()))
     return calls
 
 

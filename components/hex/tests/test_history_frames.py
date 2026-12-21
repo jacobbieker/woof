@@ -106,7 +106,7 @@ def test_the_one_card_forecast_hands_the_run_start_to_its_writer():
     from pathlib import Path
     source = (Path(proof.__file__).parent / "run_cuda_v841_forecast.py").read_text(encoding="utf-8")
     assert 'snapshot["start_time"] = schedule["start_time"]' in source
-    assert '"start_time": snapshot["start_time"]}' in source
+    assert '"start_time": snapshot["start_time"],' in source  # the fork's frame_options ride after it
 
 
 def test_refused_frame_is_never_announced_or_replaced(tmp_path, frame):

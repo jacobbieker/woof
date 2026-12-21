@@ -74,7 +74,8 @@ class Binding:
 def _request(zoom, init, mesh=ROW):
     return SimpleNamespace(mesh=mesh, init=init, grid=zoom.grid, static=zoom.static, time_integration_order=2,
                            acoustic_substeps=2, radiation_seconds=1800, dt_seconds=18.0, max_wind_m_s=100.0,
-                           dynamics_overrides=(), physics_backend="rrfs_v2_dev", convection=None, pbl_cadence=None)
+                           dynamics_overrides=(), physics_backend="rrfs_v2_dev", convection=None, pbl_cadence=None,
+                           experimental_dt=False, pbl="ysu", les_model="off", allow_pbl_off_gray_zone=False)
 
 
 def _bind(zoom, monkeypatch, init, row_soil=4):

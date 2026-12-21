@@ -59,6 +59,11 @@ def setUpModule():
         unittest.addModuleCleanup(patch.stop)
 
 
+def tearDownModule():
+    """pytest does not run unittest's module cleanups, and the patches above would outlive this module."""
+    unittest.case.doModuleCleanups()
+
+
 class DecodeStage(unittest.TestCase):
     def test_the_inside_prefetch_starts_beside_the_outside_decode(self):
         log = []

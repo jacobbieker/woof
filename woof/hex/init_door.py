@@ -1291,7 +1291,7 @@ def _observed_snow(arguments: argparse.Namespace, out: Path) -> dict[str, Any]:
     result: dict[str, Any] = {"choice": choice, "chosen_by": chosen_by}
     start = getattr(arguments, "start_time", None)
     from netCDF4 import Dataset as _SnowDataset
-    with _SnowDataset(out, "r+") as dataset:
+    with NETCDF, _SnowDataset(out, "r+") as dataset:
         if start is None and "config_start_time" in dataset.ncattrs():
             start = str(dataset.getncattr("config_start_time"))
         missing = [name for name in ("latCell", "lonCell", "areaCell", "landmask", "snow", "snowh", "snowc")

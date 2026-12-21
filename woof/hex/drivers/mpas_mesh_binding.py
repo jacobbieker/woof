@@ -1899,7 +1899,7 @@ def _inspect_init_column(
             f"mesh {binding.name!r}: init {path} does not exist, so its column "
             "cannot be checked against the row"
         )
-    with netCDF4.Dataset(str(path)) as dataset:
+    with NETCDF, netCDF4.Dataset(str(path)) as dataset:
         dims = {key: len(value) for key, value in dataset.dimensions.items()}
     levels = dims.get("nVertLevels")
     interfaces = dims.get("nVertLevelsP1")

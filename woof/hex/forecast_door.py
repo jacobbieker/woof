@@ -2570,6 +2570,7 @@ def resolve_request(
         pbl_decision = _decide_pbl(
             pbl=pbl, nominal_dx_m=getattr(row, "nominal_dx_m", None),
             convection=convection, les_model=les_model, allow_gray_zone=allow_gray,
+            microphysics=_physics_microphysics(physics), limited_area=_limited_area(arguments),
         )
     except ForecastDoorRefusal as error:
         if collected is None:
@@ -3073,6 +3074,8 @@ def _decide_pbl(
     convection: str,
     les_model: str,
     allow_gray_zone: bool,
+    microphysics: Any = None,
+    limited_area: bool = False,
 ) -> dict[str, Any]:
     """The door's PBL decision, or a refusal naming what would admit it."""
 
@@ -3082,7 +3085,8 @@ def _decide_pbl(
     if nominal_dx_m is not None:
         try:
             convection_scheme = convection_admission.convection_decision(
-                nominal_dx_m=float(nominal_dx_m), requested=convection
+                nominal_dx_m=float(nominal_dx_m), requested=convection,
+                microphysics=microphysics, limited_area=limited_area,
             )["scheme"]
         except convection_admission.ConvectionAdmissionError:
             convection_scheme = None
@@ -5156,7 +5160,7 @@ def _bind(binding, driver, request: ForecastRequest) -> dict[str, Any]:
             pbl_cadence=request.pbl_cadence,
             # Passed only when set, so an ordinary run calls the bind exactly
             # as it always has.
-            **({"experimental_dt": True} if request.experimental_dt else {}),
+            **({"experimental_dt": True} if getattr(request, "experimental_dt", False) else {}),
             # The init's column is held to the row's at bind.  A preflight
             # with no init yet binds on the row's declaration alone.
             init=request.init if Path(request.init).is_file() else None,
@@ -5167,14 +5171,6 @@ def _bind(binding, driver, request: ForecastRequest) -> dict[str, Any]:
             pbl=request.pbl,
             les_model=request.les_model,
             allow_pbl_off_gray_zone=request.allow_pbl_off_gray_zone,
-            # The bind prices the frozen WSM6 lane by default; a provider
-            # row's scheme is not known here (see resolve_request), so its
-            # microphysics term is left to the driver.
-            **(
-                {}
-                if request.physics_backend == DEFAULT_BACKEND
-                else {"microphysics": None}
-            ),
             **options,
         )
     except binding.MeshBindingError as error:

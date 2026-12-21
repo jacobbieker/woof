@@ -79,6 +79,8 @@ def test_the_door_step_reads_the_forecast_flags_as_the_forecast_door_does():
 _CROSS = r"""
 import contextlib, importlib.util, io, json, sys, types
 
+import woof  # installs the backend (its CuPy facade) before any stand-in below
+
 # The engine imports CuPy for its state dtype even during CPU planning.
 # Supply only that dtype in this child when CuPy is absent. Any attempt
 # to allocate an array or run a kernel still fails.

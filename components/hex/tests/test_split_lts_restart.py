@@ -213,7 +213,7 @@ def test_restored_block_cost_counts_only_new_calls(tmp_path, monkeypatch):
     host = dict(config=NS(config_dt=18), prepared=NS(mesh=mesh, vertical=NS(dzw=[1.])),
                 constructor_values=dict(landmask=None), surface_accumulators=[], scalar_names=[])
     run = forecast._execute_multi(
-        runner, policy={}, host=host, schedule=dict(steps=4, capture_steps=[], labels={}),
+        runner, policy={}, host=host, schedule=dict(steps=4, capture_steps=[], labels={}, valid_times={}),
         cache_root=tmp_path, output_root=tmp_path, arwen_checkout=None, stop_on_refusal=False,
         required_free_bytes=1, rates=rates, rate_info={}, clock={}, devices=(0, 0),
         cycling=dict(restart_from=seal))

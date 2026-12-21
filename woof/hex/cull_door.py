@@ -331,7 +331,7 @@ def check_parent_vertical(grid: Path, vertical: Path) -> dict[str, Any]:
     from netCDF4 import Dataset
     import numpy as np
 
-    with Dataset(str(vertical)) as artifact, Dataset(str(grid)) as parent:
+    with NETCDF, Dataset(str(vertical)) as artifact, Dataset(str(grid)) as parent:
         artifact.set_auto_maskandscale(False)
         parent.set_auto_maskandscale(False)
         if VERTICAL_ARTIFACT_ATTRIBUTE not in artifact.ncattrs():

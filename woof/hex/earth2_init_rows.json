@@ -23276,7 +23276,8 @@
           "name": "CC BY 4.0",
           "source": "https://huggingface.co/api/models/weathernext-community/weathernext2-model2/revision/d107de1a49211889245075de247b4bcc4d46e447"
         },
-        "default_enabled": true
+        "default_enabled": true,
+        "attribution": "WeatherNext 2 model 2 weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); run through Earth2Studio and regridded by woof into the initial conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -24149,7 +24150,8 @@
           "name": "CC BY 4.0",
           "source": "https://huggingface.co/api/models/weathernext-community/weathernext2-model3/revision/3f24fe4d6078b961660026b941065743adf34df4"
         },
-        "default_enabled": true
+        "default_enabled": true,
+        "attribution": "WeatherNext 2 model 3 weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); run through Earth2Studio and regridded by woof into the initial conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -25022,7 +25024,8 @@
           "name": "CC BY 4.0",
           "source": "https://huggingface.co/api/models/weathernext-community/weathernext2-model4/revision/af99b18a746a45e9f8fb3ea6ffe4451670e4f106"
         },
-        "default_enabled": true
+        "default_enabled": true,
+        "attribution": "WeatherNext 2 model 4 weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); run through Earth2Studio and regridded by woof into the initial conditions of physics members"
       },
       "generation": {
         "backend": "earth2studio",
@@ -27875,7 +27878,9 @@
           "last": 999,
           "tag": "m{member:04d}"
         }
-      }
+      },
+      "attribution": "AIDA (WeatherMesh-5c) weights by WindBorne Systems, Inc., CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/, https://huggingface.co/windborne/weathermesh-5c); run through Earth2Studio and regridded by woof into the initial conditions of physics members",
+      "map_credit": "© WindBorne Systems, Inc., CC BY 4.0, modified"
     }
   ]
 }
