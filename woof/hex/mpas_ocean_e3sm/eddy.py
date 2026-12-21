@@ -109,7 +109,8 @@ def check_pools(*, mesh: dict, diagnostics: dict, configs: dict) -> None:
             if a is None or size < need:
                 have = "missing" if a is None else f"{size} elements"
                 raise ConfigurationRefusal(
-                    knob=_KNOBS[package], value=True, reason=f"diagnostics pool {name!r} is {have}, needs {need}",
+                    knob=_KNOBS[package] if package != "any" or gm else
+                    ("config_submesoscale_enable" if sub else "config_use_Redi"), value=True, reason=f"diagnostics pool {name!r} is {have}, needs {need}",
                     declaration=f"diagnostics[{name!r}] allocated as its Registry field")
 
 
