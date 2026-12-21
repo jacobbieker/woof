@@ -25,7 +25,9 @@ CPU and GPU are held to raw-word equality (max ULP 0) for every output.
 
 from __future__ import annotations
 
+import hashlib
 import math
+import platform
 
 import numpy as np
 import pytest
@@ -546,11 +548,32 @@ def _assert_bits(host, dev, label):
     assert diff == 0, f"{label}: {diff} of {got.size} words differ"
 
 
+def _require_glibc_host():
+    """The full model's NumPy reference takes ``exp`` and ``pow`` from the C
+    library (:mod:`woof.core.host_libm`); its kernels carry glibc's.  Where the
+    two libraries differ (macOS's is an ULP off on some arguments) the
+    reference cannot grade a word, and
+    :func:`test_gpu_full_model_words_are_glibcs` does instead."""
+    from woof.core import host_libm
+    if (host_libm.implementation() != host_libm.GLIBC239
+            and platform.libc_ver()[0] != "glibc"):
+        pytest.skip("the NumPy reference takes exp/pow from a C library that "
+                    "is not glibc; the recorded glibc words grade the kernels")
+
+
+def _digest(arrays):
+    h = hashlib.sha256()
+    for a in arrays:
+        h.update(np.ascontiguousarray(a).tobytes())
+    return h.hexdigest()
+
+
 @pytest.mark.gpu
 @requires_gpu
 @pytest.mark.parametrize("wind_limit", R.WIND_LIMITS)
 @pytest.mark.parametrize("use_curing", (False, True))
 def test_gpu_full_model_is_bit_equal_to_numpy(wind_limit, use_curing):
+    _require_glibc_host()
     import cupy as cp
     d = _random_cells(20000)
     args = (d["fuel"], d["m1"], d["m1"] + 0.01, d["m1"] + 0.02, d["herb"],
@@ -569,6 +592,7 @@ def test_gpu_full_model_is_bit_equal_to_numpy(wind_limit, use_curing):
 @requires_gpu
 @pytest.mark.parametrize("fire_advection", (0, 1))
 def test_gpu_full_model_fire_ros_is_bit_equal_to_numpy(fire_advection):
+    _require_glibc_host()
     import cupy as cp
     d = _random_cells(20000, seed=1)
     host_p = R.rothermel_fire_params(d["fuel"], d["m1"], 0.07, 0.08, d["herb"],
@@ -586,6 +610,68 @@ def test_gpu_full_model_fire_ros_is_bit_equal_to_numpy(fire_advection):
                                    fire_advection=fire_advection)
         for name, h, g in zip(("ros_base", "ros_wind", "ros_slope"), host, dev):
             _assert_bits(h, g, f"{name} ros_max={ros_max}")
+
+
+#: sha256 of the full model's output words on the cells of the two tests
+#: above, recorded where the NumPy reference and the CUDA kernels agree word
+#: for word (glibc host, RTX A6000, strict numerics).  Every backend owes them.
+GLIBC_WORDS = {
+    "head None curing=False":
+        "3aae9b2dd0adeccd6724800ea7d7f24111d061cd7fba9fa9aeb7412bb69b1b62",
+    "head None curing=True":
+        "1c20b7d444ebbdb47a6b23673a2625c3d05e31cc5a8020f62b5889404de8cef6",
+    "head rothermel1972 curing=False":
+        "5bbdefe5b55e4327d34efaa7b2ace69840baefe71d8a8c88f23491d16d0d6db0",
+    "head rothermel1972 curing=True":
+        "3362a4e1aaaf49e0799f94e1d34e5d727efa12b9a6539d227295de42d65aa83d",
+    "head andrews2013 curing=False":
+        "c56a8ee7a5093212eeb30ad1c22aca889585ed7480dd712a5d8c21f3ce54541b",
+    "head andrews2013 curing=True":
+        "58c1d9f44c8103662c2ade4994a8ac6b848c7745dac8fcaec7eca2b502877ee8",
+    "params":
+        "5f60cc730f671377cd81de4beb4bbc898d85126df58c5e8d262a4bff5995df9b",
+    "ros advection=0 max=6.0":
+        "72c4d754b69b03a49d1afd425881c4f3533274e3c2dded0f81e4d8498778e6c0",
+    "ros advection=0 max=0.05":
+        "d12c5de31e4d1f4270329c2664a19e4f6d132fd884eed57611904ef12f80ec70",
+    "ros advection=1 max=6.0":
+        "413b5488614f31a7fa8f296c23ff191ffb6ae7a62ecd61359e11887d60e53c9a",
+    "ros advection=1 max=0.05":
+        "9993a681a8e50068484393ab3b81e2d8934130548fa9e171876000bbb7748182",
+}
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_gpu_full_model_words_are_glibcs():
+    """The full model's kernels against recorded glibc words, on any host."""
+    import cupy as cp
+    got = {}
+    d = _random_cells(20000)
+    args = tuple(cp.asarray(a) for a in (
+        d["fuel"], d["m1"], d["m1"] + 0.01, d["m1"] + 0.02, d["herb"],
+        d["woody"], d["wind"], d["slope"]))
+    for wind_limit in R.WIND_LIMITS:
+        for use_curing in (False, True):
+            s = R.rothermel_surface_fire(
+                *args, wind_limit=wind_limit,
+                curing=cp.asarray(d["curing"]) if use_curing else None)
+            got[f"head {wind_limit} curing={use_curing}"] = _digest(
+                getattr(s, name).get() for name in R.SurfaceFire.__dataclass_fields__)
+    d = _random_cells(20000, seed=1)
+    p = R.rothermel_fire_params(cp.asarray(d["fuel"]), cp.asarray(d["m1"]),
+                                0.07, 0.08, cp.asarray(d["herb"]),
+                                cp.asarray(d["woody"]))
+    got["params"] = _digest(getattr(p, name).get()
+                            for name in R.RothermelFireParams.__dataclass_fields__)
+    for fire_advection in (0, 1):
+        for ros_max in (6.0, 0.05):
+            ros = R.rothermel_fire_ros(p, *(cp.asarray(v) for v in d["vec"]),
+                                       ros_max=ros_max,
+                                       fire_advection=fire_advection)
+            got[f"ros advection={fire_advection} max={ros_max}"] = _digest(
+                a.get() for a in ros)
+    assert got == GLIBC_WORDS
 
 
 @pytest.mark.gpu
