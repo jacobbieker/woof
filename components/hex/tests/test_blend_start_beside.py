@@ -174,7 +174,7 @@ class StartHourAlone(unittest.TestCase):
     def test_write_hours_must_be_hours_of_the_series(self):
         arguments = argparse.Namespace(source="hrrr", grib_dir=Path("."), cycle="2026-12-08T06", hours="0-1",
                                        write_hours="2", decoder=None, workers=2, prefix="MET", physics_suite="hrrrv5",
-                                       out_dir=Path("."))
+                                       out_dir=Path("."), spacing_deg=None)
         with mock.patch.object(hrrr_intermediate, "_target_from_arguments", return_value=(None, {})):
             with self.assertRaisesRegex(hrrr_intermediate.IntermediateRefusal, "--write-hours"):
                 hrrr_intermediate.request_from_arguments(arguments)

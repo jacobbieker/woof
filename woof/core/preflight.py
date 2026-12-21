@@ -8901,9 +8901,8 @@ def scratch_slot_registry(cfg: RunConfig, *,
         # holds one H1/H2 face pair per row of a chunk: diff6_x/y and these.
         # WOOF_SMAG_MULTI=0 never takes that launch, so only the stored TKE
         # faces (WOOF_TKE_FACES, pair 1) still borrow one of these pairs.
-        # A stand-in dycore module (tests/test_streaming.py) has none of these: no extra pairs.
         from woof.core import dycore as _dycore
-        for extra in range(1, getattr(_dycore, "SMAG_MULTI_ROWS", 1)):
+        for extra in range(1, _dycore.SMAG_MULTI_ROWS):
             if not (_dycore.SMAG_MULTI_ENABLED
                     or (extra == 1 and _dycore._tke_faces_enabled())):
                 continue
@@ -8914,7 +8913,7 @@ def scratch_slot_registry(cfg: RunConfig, *,
         # mass points, rhoavg kavg at the corners.  km_opt=5 (km5.compute,
         # which returns ahead of the diff_opt test) reaches that launch
         # through its u/v rows; diff_opt=1's coordinate route never does.
-        _smag_uv_faces_enabled = getattr(_dycore, "_smag_uv_faces_enabled", lambda: False)
+        from woof.core.dycore import _smag_uv_faces_enabled
         if ((cfg.km_opt == 5 or cfg.diff_opt != 1)
                 and _smag_uv_faces_enabled()):
             slots.update(smag_cm=m, smag_c12=(nz, ny + 1, nx + 1))

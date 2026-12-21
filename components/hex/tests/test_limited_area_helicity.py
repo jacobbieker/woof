@@ -24,8 +24,8 @@ def test_helicity_order_at_bind(monkeypatch, rank, limited, order):
     diag = object.__new__(resident.ResidentOutputDiagnostics)
     diag.session = NS(native=NS(get_field=lambda pool, key: fields[key]),
                       layout=NS(dimensions=dict(nCellsSolve=2, nCells=2, nVertices=4),
-                                configs=dict(config_apply_lbcs=limited)),
-                      device_pools=NS(cp=np))
+                                configs=dict(config_apply_lbcs=limited), packages=()),
+                      config=NS(tslist=None), device_pools=NS(cp=np))
     diag.halo = None
     if rank:
         execution = NS(inputs=[NS(partition_source_mesh=mesh)],

@@ -5160,7 +5160,7 @@ def _bind(binding, driver, request: ForecastRequest) -> dict[str, Any]:
             pbl_cadence=request.pbl_cadence,
             # Passed only when set, so an ordinary run calls the bind exactly
             # as it always has.
-            **({"experimental_dt": True} if getattr(request, "experimental_dt", False) else {}),
+            **({"experimental_dt": True} if request.experimental_dt else {}),
             # The init's column is held to the row's at bind.  A preflight
             # with no init yet binds on the row's declaration alone.
             init=request.init if Path(request.init).is_file() else None,

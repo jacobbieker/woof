@@ -147,7 +147,8 @@ impl Target {
     }
     /// Latitude of row `j`.  A global grid's last row is the pole itself,
     /// and accumulating a decimal spacing may overshoot it by an ulp; a
-    /// regional row is at most 88 degrees, where the clamp is the identity.
+    /// regional row may reach a pole too (`validate`), and the clamp
+    /// removes the same overshoot there.
     fn latitude(&self, j: usize) -> f64 { (self.south + j as f64 * self.dy).clamp(-90., 90.) }
     /// A global initial state needs the whole sphere: a hemispheric pair of
     /// regional windows would write two records per field on two grids,

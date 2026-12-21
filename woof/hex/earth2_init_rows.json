@@ -23277,7 +23277,7 @@
           "source": "https://huggingface.co/api/models/weathernext-community/weathernext2-model2/revision/d107de1a49211889245075de247b4bcc4d46e447"
         },
         "default_enabled": true,
-        "attribution": "WeatherNext 2 model 2 weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); run through Earth2Studio and regridded by woof into the initial conditions of physics members"
+        "attribution": "WeatherNext 2 weights by Google DeepMind and Google Research, CC BY 4.0 (https://huggingface.co/weathernext-community/weathernext2-model2); model code in Hugging Face transformers (Apache-2.0), originally google-deepmind/weathernext (Apache-2.0). Initial conditions: ECMWF open data, CC BY 4.0."
       },
       "generation": {
         "backend": "earth2studio",
@@ -24151,7 +24151,7 @@
           "source": "https://huggingface.co/api/models/weathernext-community/weathernext2-model3/revision/3f24fe4d6078b961660026b941065743adf34df4"
         },
         "default_enabled": true,
-        "attribution": "WeatherNext 2 model 3 weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); run through Earth2Studio and regridded by woof into the initial conditions of physics members"
+        "attribution": "WeatherNext 2 weights by Google DeepMind and Google Research, CC BY 4.0 (https://huggingface.co/weathernext-community/weathernext2-model3); model code in Hugging Face transformers (Apache-2.0), originally google-deepmind/weathernext (Apache-2.0). Initial conditions: ECMWF open data, CC BY 4.0."
       },
       "generation": {
         "backend": "earth2studio",
@@ -25025,7 +25025,7 @@
           "source": "https://huggingface.co/api/models/weathernext-community/weathernext2-model4/revision/af99b18a746a45e9f8fb3ea6ffe4451670e4f106"
         },
         "default_enabled": true,
-        "attribution": "WeatherNext 2 model 4 weights by Google DeepMind, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); run through Earth2Studio and regridded by woof into the initial conditions of physics members"
+        "attribution": "WeatherNext 2 weights by Google DeepMind and Google Research, CC BY 4.0 (https://huggingface.co/weathernext-community/weathernext2-model4); model code in Hugging Face transformers (Apache-2.0), originally google-deepmind/weathernext (Apache-2.0). Initial conditions: ECMWF open data, CC BY 4.0."
       },
       "generation": {
         "backend": "earth2studio",

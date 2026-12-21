@@ -2022,7 +2022,7 @@ def request_from_arguments(arguments: argparse.Namespace) -> IntermediateRequest
     for flag, value in (("--grib-dir", arguments.grib_dir), ("--cycle", arguments.cycle)):
         if value is None:
             raise IntermediateRefusal(f"--source {row.name} needs {flag}; it has no default")
-    if getattr(arguments, "spacing_deg", None) is None:
+    if arguments.spacing_deg is None:
         arguments.spacing_deg = DEFAULT_SPACING_DEG
     if arguments.hours is None:
         arguments.hours = "0-3"

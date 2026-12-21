@@ -293,13 +293,13 @@ class ResidentOutputDiagnostics:
         self._bind_vertex_order()
         self.accumulates = any(self.utils.stream_inclusion_count(name, Direction.OUTPUT)
                                for name in self.convective_maxima)
-        packages = frozenset(getattr(self.session.layout, 'packages', ()) or ())
+        packages = frozenset(self.session.layout.packages)
         if _nwp.PACKAGE in packages:
             self.nwp = _nwp.NwpDiagnosticsModule(self)
             self.produced = PRODUCED | frozenset(_nwp.NAMES)
             self.nwp.setup(self.utils)
             self.accumulates = self.accumulates or self.nwp.accumulates
-        stations = getattr(getattr(self.session, 'config', None), 'tslist', None)
+        stations = getattr(self.session.config, 'tslist', None)
         if stations is not None:
             self.tslist = _tslist.TslistModule(self, stations)
             self.tslist.setup()
