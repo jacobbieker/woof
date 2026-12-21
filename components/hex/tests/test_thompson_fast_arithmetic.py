@@ -96,11 +96,12 @@ def test_offline_pack_holds_the_thompson_aerosol_image_the_forecast_compiles(mon
     for selected in ("strict", "fast"):
         rows = [row for row in physics_inventory(selected)
                 if row["physics_family"] == "thompson_aero_workspace"]
-        assert len(rows) == 2  # the MPAS (55) and RRFS (59) level grids
+        assert len(rows) == 4  # exact and OB1 variants, on the MPAS (55) and RRFS (59) level grids
         # What _aero_module compiles in a process of that numerics (launch_driver's default workspace path).
         monkeypatch.setattr(numerics, "mode", lambda: selected)
-        for row, levels in zip(rows, (55, 59)):
-            runtime = thompson_aero.cuda_source(device_math_source=maths, max_levels=levels, workspace=True)
+        for row, (levels, corrections) in zip(rows, ((55, ()), (55, ("OB1",)), (59, ()), (59, ("OB1",)))):
+            runtime = thompson_aero.cuda_source(device_math_source=maths, max_levels=levels, workspace=True,
+                                                corrections=corrections)
             assert row["module_key"] == "nvrtc.direct." + source_hash(runtime)
             assert "static constexpr bool is_aerosol_aware = true;" in row["source"]
             assert list(row["options"]) == list(numerics.options(thompson.COMPILE_OPTIONS, numerics=selected))

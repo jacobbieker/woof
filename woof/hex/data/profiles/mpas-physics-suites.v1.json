@@ -2121,6 +2121,9 @@
           "mp_thompson_aerosols": {
             "module": "thompson_aero_v842",
             "call": "run_slot",
+            "corrections": [
+              "OB1"
+            ],
             "bind": "bind_native_pools",
             "constant_aliases": {
               "R_d": "r_d",
@@ -2137,6 +2140,7 @@
             "module": "thompson_v842",
             "call": "run_slot",
             "corrections": [
+              "OB1",
               "WB3"
             ],
             "bind": "bind_native_pools",
