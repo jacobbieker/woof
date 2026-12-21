@@ -684,8 +684,6 @@ template<class T, int R> struct MynnArray {
         return out;
     }
 };
-// W09: a downdraft row below kts (bl_mynn_subroutines.F90:6233-6240 reads k-1 at k = kts) is 0.
-template<class T> __device__ float w09_below(int k, int kts, const MynnArray<T,2>& x, int i) { return k > kts ? x(k - 1, i) : 0.f; }
 // MPAS physics_mmm/bl_mynn.F90:197-435; represent original array bounds, sections and optional presence.
 template<class T,int R> __device__ MynnArray<T,R> mynn_array(MynnArena& arena, MynnIndices<R> lo, MynnIndices<R> hi) {
     static_assert(sizeof(T) == 4, "MYNN warp scratch requires four-byte elements");
@@ -7656,6 +7654,8 @@ if (((mynn_abs(mpas_sub(qc, qcold))) < (diff))) { break; }
 thl = mpas_div(mpas_sub(t, mpas_mul(mpas_div(xlv, cp), qc)), exn);
 }
 // MPAS physics_mmm/bl_mynn_subroutines.F90:5892-6269
+// W09: a downdraft row below kts (bl_mynn_subroutines.F90:6233-6240 reads k-1 at k = kts) is 0.
+template<class T> __device__ float w09_below(int k, int kts, const MynnArray<T,2>& x, int i) { return k > kts ? x(k - 1, i) : 0.f; }
 __device__ __noinline__ void f_ddmf_jpl(int kts, int kte, float dt, MynnArray<float, 1> zw, MynnArray<float, 1> dz, MynnArray<float, 1> p, MynnArray<float, 1> u, MynnArray<float, 1> v, MynnArray<float, 1> th, MynnArray<float, 1> thl, MynnArray<float, 1> thv, MynnArray<float, 1> tk, MynnArray<float, 1> qt, MynnArray<float, 1> qv, MynnArray<float, 1> qc, MynnArray<float, 1> rho, MynnArray<float, 1> exner, float ust, float wthl, float wqt, float pblh, int kpbl, MynnArray<float, 1> edmf_a_dd, MynnArray<float, 1> edmf_w_dd, MynnArray<float, 1> edmf_qt_dd, MynnArray<float, 1> edmf_thl_dd, MynnArray<float, 1> edmf_ent_dd, MynnArray<float, 1> edmf_qc_dd, MynnArray<float, 1> sd_aw, MynnArray<float, 1> sd_awthl, MynnArray<float, 1> sd_awqt, MynnArray<float, 1> sd_awqv, MynnArray<float, 1> sd_awqc, MynnArray<float, 1> sd_awu, MynnArray<float, 1> sd_awv, MynnArray<float, 1> sd_awqke, MynnArray<float, 1> qc_bl1d, MynnArray<float, 1> cldfra_bl1d, MynnArray<float, 1> rthraten) {
 MynnFrame mynn_frame(arena);
 zw.rebase({kts});

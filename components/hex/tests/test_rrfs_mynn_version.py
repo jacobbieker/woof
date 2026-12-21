@@ -138,10 +138,10 @@ def test_the_pinned_modules_parameter_hook_changes_nothing_when_unset(module, sc
 def test_pinned_module_text_is_untouched():
     # The pinned route's CUDA text never changes: sha256 of SOURCE, read at 3c9b42ac0, where the whole file still
     # had its woof hex 0.4.15 (4eee442f) hash 2333e36e.  Exact mode and every caller that names no fork id
-    # compile exactly this text.
+    # compile exactly this text.  W09 re-pin (98df75d2 -> 38f4dcaf): the nzol<0 refusal flag, no arithmetic change.
     mod = importlib.import_module('woof.hex.mpasphys.rrfs.sf_mynnsfc_v600')
     assert hashlib.sha256(mod.SOURCE.encode()).hexdigest() == (
-        '98df75d230195487a65c9f944be38aae0ac5b6c064b7a2e83f3f7248e7bf22f4')
+        '38f4dcaf7df9ba1c5e0afe6546b20891cf6e1c828535977bc2b242a56412fd8f')
     assert mod.cuda_source(corrections=('MY1', 'TP4')) == mod.cuda_source() != mod.cuda_source(corrections=('SF1',))
     # The file around that text: re-pinned once for correct mode's SF1 text pair and its keyword
     # (fork_corrections), and again in 0.7.6 for the experimental WOOF_HEX_FAST_NATIVE_MATH keyword of cuda_source
