@@ -29,6 +29,8 @@ ABSENT = frozenset((
     "not_published_on_the_dwd_regular_latlon_product_set",
     "not_in_narr_fixed_file",
     "source_absent_explicit_zero_pending_suite_policy",
+    # The fork's UKV single-cycle archive (rw-wps-ukv-sc) carries snow water, not depth.
+    "not_published_in_archive",
 ))
 PROVIDED = frozenset((
     "borrowed_from_same_cycle_analysis",
@@ -49,6 +51,10 @@ NOT_READ = {
     ("rw-wps-era5-plev-surface-donor", "snow_depth"): "the snow water is bound and the depth is made from it",
     ("rw-wps-20crv3-member-grib2", "snow_water_equivalent"): "the start says that the ground begins bare",
     ("rw-wps-20crv3-member-grib2", "snow_depth"): "the start says that the ground begins bare",
+    # The fork's Met Office Global start binds its own snow water (rw-wps-met-office-global-netcdf); this same-cycle
+    # GDAS donor supplies its land state and sea ice only.
+    ("rw-wps-gdas-pgrb2-land-ice-donor", "snow_water_equivalent"): "the Met Office Global table binds the snow water",
+    ("rw-wps-gdas-pgrb2-land-ice-donor", "snow_depth"): "the snow water is bound and the depth is made from it",
 }
 
 #: Sources whose start has no snow field, and no sea ice.

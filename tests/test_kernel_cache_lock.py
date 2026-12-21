@@ -25,7 +25,8 @@ linux = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="a holde
 RUN = textwrap.dedent("""
     import multiprocessing, os, sys, threading, time
     from types import SimpleNamespace
-    from woof import nvrtc_ptx_cache as cache
+    from woof import backend, nvrtc_ptx_cache as cache
+    backend.active = lambda: "cuda"  # the fork's facade backends return a translated image before the cache
     directory, seconds, helper = sys.argv[1], float(sys.argv[2]), sys.argv[3] == "helper"
     class Compiler:
         def get_cache_dir(self):
