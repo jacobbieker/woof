@@ -901,6 +901,18 @@ scoped by routine: they cover exp, log, pow, cos and acos in
 glibc_flt64.cuh and nothing else in the UW kernel, whose remaining code is
 a transcription of WRF.
 
+CORE-MATH's correctly rounded binary64 asin (src/binary64/asin/asin.c,
+revision 8ae55cdd0d953dc1d6f78659435283d3436865ab, "Copyright (c)
+2022-2026 Alexei Sibidanov <sibid@uvic.ca>.", MIT) is transcribed in
+woof/core/kernels/cr_asin_flt64.cuh (uw_asin), which opens with its notice;
+asin.c is kept verbatim, sha256-pinned, in the same upstream directory.
+With woof's own wcr_sin/wcr_atan (f64cr.cuh) and the CORE-MATH cos above
+(carried byte for byte, under its own guard, in
+woof/core/kernels/cr_cos_flt64.cuh, which opens with its notice) it
+stands in for glibc's binary64 trig on corrected-mode routes
+(woof/core/kernels/cr_trig64_g239.cuh, woof's own code). glibc's binary64
+asin (IBM, LGPL) is not transcribed in any shipped file.
+
 --------------------------------------------------------------------------
 
 WRF v4.8.0 gravity-wave drag statics (ELVMAX) -- WPS util/compute_gwdo.py

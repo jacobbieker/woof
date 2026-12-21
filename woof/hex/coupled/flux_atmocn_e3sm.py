@@ -32,10 +32,14 @@ schemes, the diurnal cycle (``flux_diurnal``), two-way wave coupling
 (``wav_atm_coup = 'twoway'``), and an xao with the water isotopes' fluxes.
 
 ``psimhu`` calls glibc's binary64 ``atan`` on every iteration; it is LGPL
-and not correctly rounded, so the flux compiles only with the opt-in
-transcription (``WOOF_GLIBC239_LIBM64=1``, :mod:`woof.core.glibc239_gpu`)
-and is refused by name without it (:func:`flux_mask`, which calls no
-atan, sits outside the opt-in and runs either way). ``exp``, ``log`` and ``pow`` (``x**0.5``)
+and not correctly rounded. With the opt-in transcription
+(``WOOF_GLIBC239_LIBM64=1``, :mod:`woof.core.glibc239_gpu`) the flux is
+E3SM's word for word in either physics mode. Without it, corrected mode
+(``FluxOptions.physics_mode = 'correct'``, the default) takes woof's
+correctly rounded ``wcr_atan`` (``cr_trig64_g239.cuh``): each atan within
+1 ulp of glibc's, the fields within rounding of E3SM's and not word-exact;
+exact mode is refused by name (:func:`flux_mask`, which calls no atan,
+sits outside the trig section and runs either way). ``exp``, ``log`` and ``pow`` (``x**0.5``)
 are the shared MIT transcriptions of glibc's (``glibc_flt64.cuh``); ``x**4``
 is libgcc's ``__powidf2`` as gfortran -O0 calls it; ``log(zref/ztref)``,
 which gfortran folds, is folded here on the host.
@@ -102,6 +106,7 @@ XAO_DIURNAL = ("So_warm_diurn", "So_salt_diurn", "So_speed_diurn", "So_regime_di
 XAO_LOOKED_UP = ("Faox_swdn", "Faox_swup")
 XAO_ISOTOPES = ("Faox_evap_16O", "Faox_evap_HDO", "Faox_evap_18O")
 FLUX_METHODS = ("explicit", "implicit_stress")
+PHYSICS_MODES = ("correct", "exact")
 WAV_ATM_COUPLINGS = ("none", "twoway")
 _F_DEAD, _F_IMPLICIT, _F_GUST, _F_COLDAIR = 1, 2, 4, 8
 
@@ -125,7 +130,9 @@ class FluxOptions:
     ``coldair_outbreak_mod``, ``flux_convergence``, ``flux_max_iteration``,
     -1 meaning 30 with the implicit stress and 2 otherwise), seq_flds_mod's
     (``atm_flux_method``, ``atm_gustiness``, ``wav_atm_coup``) and the
-    namelist's ``seq_flux_atmocn_minwind``."""
+    namelist's ``seq_flux_atmocn_minwind``. ``physics_mode`` is woof's
+    (``config_physics_mode``): 'correct' takes the correctly rounded atan
+    without the glibc opt-in, 'exact' needs the opt-in."""
 
     dead_comps: bool = False
     ocn_surface_flux_scheme: int = 0
@@ -138,8 +145,11 @@ class FluxOptions:
     atm_gustiness: bool = False
     wav_atm_coup: str = "none"
     seq_flux_atmocn_minwind: float = 0.5
+    physics_mode: str = "correct"
 
     def check(self) -> None:
+        if self.physics_mode not in PHYSICS_MODES:
+            raise ValueError(f"physics_mode {self.physics_mode!r}: one of {PHYSICS_MODES}")
         if self.atm_flux_method not in FLUX_METHODS:
             raise ValueError(f"atm_flux_method {self.atm_flux_method!r}: one of {FLUX_METHODS}")
         if self.wav_atm_coup not in WAV_ATM_COUPLINGS:
@@ -179,21 +189,24 @@ def constants(options: FluxOptions) -> np.ndarray:
                      float(options.flux_convergence)], dtype=np.float64)
 
 
-def module_source() -> str:
+def module_source(trig: str | None = None) -> str:
+    """The unit; ``trig`` ('glibc239', 'cr' or None) is the atan the flux compiles
+    (:func:`woof.core.glibc239_gpu.route`); None compiles the mask alone."""
     import woof.core.kernels as kernels
-    from woof.hex.mpas_ice import rkind
+    from woof.core import glibc239_gpu
     root = Path(kernels.__file__).parent
     math = "\n".join((root / name).read_text(encoding="utf-8") for name in MATH_HEADERS)
     body = files("woof.hex.coupled").joinpath("flux_atmocn_e3sm.cu").read_text(encoding="utf-8")
-    return rkind.r8_trig_prelude() + math + "\n" + body
+    return (glibc239_gpu.header_text(trig) if trig else "") + math + "\n" + body
 
 
 @lru_cache(maxsize=None)
-def _module_on(device: int, options: tuple[str, ...], trig: bool):
+def _module_on(device: int, options: tuple[str, ...], trig: str | None):
     import cupy as cp
     from woof.nvrtc_ptx_cache import compile_using_nvrtc
 
-    image, _ = compile_using_nvrtc(module_source(), options, None, "flux_atmocn_e3sm.cu")
+    image, _ = compile_using_nvrtc(module_source(trig), options, None,
+                                   f"flux_atmocn_e3sm{'_' + trig if trig else ''}.cu")
     with cp.cuda.Device(device):
         module = cp.cuda.function.Module()
         module.load(image.encode() if isinstance(image, str) else image)
@@ -209,15 +222,14 @@ def _device_of(a) -> int:
     return int(a.device.id)
 
 
-def _launch(kernel: str, n: int, args) -> None:
+def _launch(kernel: str, n: int, args, trig: str | None = None) -> None:
     import cupy as cp
-    from woof.hex.mpas_ice import rkind
     device = cp.cuda.Device().id
     for a in args:
         if isinstance(a, cp.ndarray) and _device_of(a) != device:
             raise ValueError(f"an array of {kernel} is on device {_device_of(a)}; the current device is {device}")
     if n > 0:
-        _module_on(device, _options(), rkind.trig64()).get_function(kernel)(
+        _module_on(device, _options(), trig).get_function(kernel)(
             ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), tuple(args))
 
 
@@ -271,11 +283,16 @@ def flux_mask(*, dom, dom_fields, fractions, fractions_fields):
     return mask
 
 
-def _check_trig() -> None:
+def trig_route(options: FluxOptions) -> str:
+    """The atan the flux compiles: 'glibc239' (the opt-in) or 'cr' (corrected mode without it); exact
+    mode without the opt-in is refused by name."""
     from woof.hex.mpas_ice import rkind
-    if not rkind.trig64():
-        raise FluxRefusal("seq_flux_atmocn = the E3SMv1 scheme is refused by default: "
-                          + rkind.trig_refusal("shr_flux_atmOcn's psimhu calls glibc's double atan"))
+    kind = rkind.trig64(corrected=options.physics_mode == "correct")
+    if not kind:
+        raise FluxRefusal("seq_flux_atmocn = the E3SMv1 scheme in exact mode is refused without the opt-in: "
+                          + rkind.trig_refusal("shr_flux_atmOcn's psimhu calls glibc's double atan")
+                          + "; physics_mode = 'correct' takes the correctly rounded atan")
+    return kind
 
 
 def seq_flux_atmocn(*, a2x, a2x_fields, o2x, o2x_fields, xao, xao_fields, mask, options: FluxOptions) -> None:
@@ -329,7 +346,7 @@ def seq_flux_atmocn(*, a2x, a2x_fields, o2x, o2x_fields, xao, xao_fields, mask, 
                 "only the E3SMv1 scheme (0) is ported; COARE (1) and UA (2) are not")
     if options.ocn_surface_flux_scheme != 0:
         raise FluxAbort("(shr_flux_atmOcn)  subroutine shr_flux_atmOcn requires ocn_surface_flux_scheme = 0 or 1")
-    _check_trig()
+    trig = trig_route(options)
     ka = np.array([apos.get(f, -1) if f in a_needed else -1 for f in A2X_FIELDS], dtype=np.int32)
     ko = np.array([opos[f] for f in O2X_FIELDS], dtype=np.int32)
     flags = (_F_DEAD * options.dead_comps) | (_F_IMPLICIT * implicit) | (_F_GUST * options.atm_gustiness) \
@@ -341,7 +358,7 @@ def seq_flux_atmocn(*, a2x, a2x_fields, o2x, o2x_fields, xao, xao_fields, mask, 
     keep = mask.copy()
     _launch("flux_atmocn", n, (work, noiter, mask, a2x, np.int32(len(apos)), cp.asarray(ka), o2x,
                                np.int32(len(opos)), cp.asarray(ko), cp.asarray(constants(options)),
-                               np.int32(options.max_iteration()), np.int32(flags), np.int32(n)))
+                               np.int32(options.max_iteration()), np.int32(flags), np.int32(n)), trig)
     if bool(noiter.any()):
         mask[...] = keep
         raise FluxAbort(f"No iterations performed ERROR in shr_flux_mod.F90 at line {NO_ITERATION_LINE}")
@@ -349,4 +366,4 @@ def seq_flux_atmocn(*, a2x, a2x_fields, o2x, o2x_fields, xao, xao_fields, mask, 
     kdiurnal = np.array([xpos[f] for f in XAO_DIURNAL], dtype=np.int32)
     _launch("flux_atmocn_write", n, (xao, np.int32(len(xpos)), cp.asarray(kout), cp.asarray(kdiurnal),
                                      np.int32(kdiurnal.size), work, mask, np.int32(bool(options.dead_comps)),
-                                     np.int32(n)))
+                                     np.int32(n)), trig)

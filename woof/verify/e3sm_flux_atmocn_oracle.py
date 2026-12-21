@@ -212,17 +212,17 @@ def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
     return outputs, aborts
 
 
-def options_for(case: dict):
+def options_for(case: dict, physics_mode: str = "correct"):
     from woof.hex.coupled import flux_atmocn_e3sm as fx
     s = case["spec"]
     return fx.FluxOptions(dead_comps=s["dead"], ocn_surface_flux_scheme=s["scheme"], flux_diurnal=s["diurnal"],
                           coldair_outbreak_mod=s["coldair"], flux_convergence=s["tol"],
                           flux_max_iteration=s["maxit"],
                           atm_flux_method="implicit_stress" if s["implicit"] else "explicit",
-                          atm_gustiness=s["gust"], seq_flux_atmocn_minwind=s["minwind"])
+                          atm_gustiness=s["gust"], seq_flux_atmocn_minwind=s["minwind"], physics_mode=physics_mode)
 
 
-def run_gpu(case: dict) -> dict[str, np.ndarray]:
+def run_gpu(case: dict, physics_mode: str = "correct") -> dict[str, np.ndarray]:
     """The port, xao as the oracle writes it."""
     import cupy as cp
     from woof.hex.coupled import flux_atmocn_e3sm as fx
@@ -232,7 +232,7 @@ def run_gpu(case: dict) -> dict[str, np.ndarray]:
                         fractions_fields=FR_FIELDS)
     fx.seq_flux_atmocn(a2x=dev["a2x"], a2x_fields=case["a2x_fields"], o2x=dev["o2x"],
                        o2x_fields=case["o2x_fields"], xao=dev["xao"], xao_fields=case["xao_fields"], mask=mask,
-                       options=options_for(case))
+                       options=options_for(case, physics_mode))
     return {"xao": cp.asnumpy(dev["xao"])}
 
 
@@ -246,3 +246,12 @@ def measure() -> dict[str, dict[str, int]]:
         got, want = run_gpu(case), outputs[case["name"]]
         report[case["name"]] = {k: word_mismatches(got[k], want[k]) for k in want}
     return report
+
+
+def measure_ulps(physics_mode: str = "correct") -> dict[str, tuple[int, float]]:
+    """case -> (xao words that differ from the oracle, their largest ulp distance): the correctly rounded
+    atan's distance from E3SM's glibc words (corrected mode without the opt-in)."""
+    from woof.verify.trig64_ulp import summary
+    outputs, _ = load_fixture()
+    return {case["name"]: summary(run_gpu(case, physics_mode)["xao"], outputs[case["name"]]["xao"])
+            for case in cases() if not case["aborts"]}

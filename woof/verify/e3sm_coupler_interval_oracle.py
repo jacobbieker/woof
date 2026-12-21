@@ -286,7 +286,7 @@ def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
     return outputs, aborts
 
 
-def interval_for(case: dict):
+def interval_for(case: dict, physics_mode: str = "correct"):
     """The port's interval, set up as the oracle's driver sets it up."""
     from woof.hex.coupled import flux_atmocn_e3sm as fx
     from woof.hex.coupled import interval_e3sm as ie
@@ -298,7 +298,7 @@ def interval_for(case: dict):
     else:
         mapper = sf.Mapper(s["i2a"])
     flux = fx.FluxOptions(dead_comps=s["dead"], atm_flux_method="implicit_stress" if s["implicit"] else "explicit",
-                          atm_gustiness=s["gust"])
+                          atm_gustiness=s["gust"], physics_mode=physics_mode)
     switches = ie.Switches(ocn_prognostic=s["ocn_prognostic"], ice_prognostic=s["ice_prognostic"],
                            ice_c2_ocn=s["ice_c2_ocn"], ocn_c2_ice=s["ocn_c2_ice"], atm_c2_ice=s["atm_c2_ice"],
                            flux_albav=s["albav"], nextsw_cday=120.25 if s["albav"] else -1.0,
@@ -307,10 +307,10 @@ def interval_for(case: dict):
                               switches=switches)
 
 
-def run_gpu(case: dict) -> dict[str, np.ndarray]:
+def run_gpu(case: dict, physics_mode: str = "correct") -> dict[str, np.ndarray]:
     """The port, step by step, as the oracle writes it."""
     import cupy as cp
-    interval = interval_for(case)
+    interval = interval_for(case, physics_mode)
     out, counts = {}, []
     for k, ((ocn_run, ice_run, ocn_next), step) in enumerate(zip(alarms(case["spec"]), case["steps"])):
         inputs = dict(nextsw_cday=step["nextsw_cday"], flux_epbalfact=step["flux_epbalfact"])
@@ -336,4 +336,21 @@ def measure() -> dict[str, dict[str, int]]:
         got, want = run_gpu(case), outputs[case["name"]]
         report[case["name"]] = {k: word_mismatches(got[k], want[k]) if k != "counts"
                                 else int((got[k] != want[k]).sum()) for k in want}
+    return report
+
+
+def measure_ulps(physics_mode: str = "correct") -> dict[str, tuple[int, float]]:
+    """case -> (output words that differ from the oracle, their largest ulp distance), over every step's
+    vectors: the correctly rounded atan's distance from E3SM's glibc words (corrected mode without the
+    opt-in)."""
+    from woof.verify.trig64_ulp import summary
+    outputs, _ = load_fixture()
+    report = {}
+    for case in cases():
+        if case["aborts"]:
+            continue
+        got, want = run_gpu(case, physics_mode), outputs[case["name"]]
+        keys = [k for k in want if k != "counts"]
+        report[case["name"]] = summary(np.concatenate([got[k].ravel() for k in keys]),
+                                       np.concatenate([want[k].ravel() for k in keys]))
     return report
