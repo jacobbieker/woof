@@ -4,7 +4,7 @@
     python capture.py [NAME ...]            # recompute and compare with the committed NAME.npz
     python capture.py --write [NAME ...]    # regenerate (CUDA; record a clean woof commit)
 
-NAMES (default all): deng, thompson_aero_sw, moving_balance, gsl_drag. Strict numerics are set here.
+NAMES (default all): deng, thompson_aero_sw, moving_balance, gsl_drag, grid_nudging, obs_nudging. Strict numerics are set here.
 Inputs are generated (no forecast, flight or site data); keys are ``[stepN/]in|out/<pool>|<name>`` with arrays in
 hex's [level, cell] layout, and ``meta`` is JSON (card, driver, NVRTC, woof commit, scalars and options).
 
@@ -31,6 +31,9 @@ import numpy as np  # noqa: E402
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 F = np.float32
+sys.path.insert(0, str(ROOT))  # capture the checkout whose commit ``meta`` records, not an installed woof
+
+import woof  # noqa: E402,F401  (before any `import cupy`: installs the facade on a non-CUDA backend)
 
 
 class NotInstalled(RuntimeError):
@@ -48,8 +51,8 @@ def deng(steps: int = 4):
     """``shcu_deng`` (driver glue), ``couple_deng`` and the cloudiness merge, ``steps`` chained steps."""
     import cupy as cp
 
-    sys.path.insert(0, str(ROOT))
     from tools.shcu_deng_wrf471_oracle import deng_columns as DC
+    from woof.core.cumulus_radiation import merge_deng_cloud
     from woof.hex.mpasphys import shcu_deng_v842 as S
 
     case = next(c for c in DC.build_cases() if c.name == "cold-mynn-history")
@@ -114,8 +117,10 @@ def deng(steps: int = 4):
         merged, _ = S.merged_condensate(cp, qc=qc, qi=cp.zeros_like(qc), qc_cu=None, qi_cu=None, cw_rad=cw_rad,
                                         f_qc=True, f_qi=True)
         base = cp.full((nl, nc), F(0.05), dtype=cp.float32)
+        cldfrac, qc_radiation = merge_deng_cloud(base, qc, cldfra_sh=cldfra_sh, cw_rad=cw_rad)
         _put(out, post + "/cloud", {"cldfra_sh": cldfra_sh, "cw_rad": cw_rad, "qc": merged,
-                                    "cldfrac_from_0p05": cp.maximum(cldfra_sh, base)})
+                                    "qc_radiation": qc_radiation,
+                                    "cldfrac_from_0p05": cldfrac})
     meta = dict(nVertLevels=nl, nCellsSolve=nc, dt=float(case.dt), config_len_disp=float(case.dx),
                 gmt=float(case.gmt), degrad=float(degrad), steps=steps,
                 time_seconds=[float(r["xtime"]) * 60.0 for r in case.steps[:steps]],
@@ -130,13 +135,13 @@ OPTS = {"config_microp_scheme": "mp_thompson_aerosols", "config_microp_re": True
 
 
 def _sw_engine():
-    try:
-        from woof.hex.mpasphys import resources_build as rb, rrtmg_sw_v842 as sw
-        from woof.hex.mpasphys.resources_fetch import packet_path
+    from woof.hex.mpasphys import resources_build as rb, rrtmg_sw_v842 as sw
+    from woof.hex.mpasphys.resources_fetch import packet_path
 
+    try:
         rb.resolve_resource("physics-resources")
         entry = dict(rb.load_packet(packet_path())["rrtmg_sw"])
-    except Exception as exc:  # noqa: BLE001 -- the packet is absent or refused; the caller reports it
+    except rb.PhysicsResourceError as exc:  # the packet is absent or refused; the caller reports it
         raise NotInstalled(f"thompson_aero_sw: {type(exc).__name__}: {exc}") from exc
     return sw, sw.load_shortwave_resources(entry, 0)
 
@@ -327,8 +332,145 @@ def gsl_drag(nc: int = 8, nl: int = 55):
     return out, meta
 
 
+# -------------------------------------------------------------------------------- nudging seats, kernel by kernel (B122)
+def _recorded(kernels, out):
+    """``kernels`` wrapped so every launch stores its arguments and the arrays it changed, in launch order."""
+    import cupy as cp
+
+    count = [0]
+
+    def wrap(name, kernel):
+        def launch(grid, block, args):
+            count[0] += 1
+            key = f"{count[0]:02d}-{name}"
+            before = {i: cp.asnumpy(a) for i, a in enumerate(args) if isinstance(a, cp.ndarray)}
+            _put(out, f"in/{key}", {f"arg{i:02d}": before.get(i, a) for i, a in enumerate(args)})
+            _put(out, f"in/{key}", {"grid": grid, "block": block})
+            kernel(grid, block, args)
+            for i, old in before.items():
+                new = cp.asnumpy(args[i])
+                if new.tobytes() != old.tobytes():
+                    _put(out, f"out/{key}", {f"arg{i:02d}": new})
+        return launch
+
+    return {name: wrap(name, kernel) for name, kernel in kernels.items()}
+
+
+def _winds(rng, nz, nc):
+    return dict(theta_m=(300.0 + 4.0 * np.arange(nz)[:, None] + rng.normal(0, 1, (nz, nc))).astype(F),
+                qv=(0.012 * np.exp(-np.arange(nz) / 3.0)[:, None] * rng.uniform(.6, 1.2, (nz, nc))).astype(F),
+                u=rng.normal(5, 4, (nz, nc)).astype(F), v=rng.normal(-2, 4, (nz, nc)).astype(F))
+
+
+def grid_nudging():
+    """``HexNudging.tendencies``: the difference, wrf_weights and relax kernels, PBL switches and zfac on.
+
+    The wind reconstruction and edge coupling around them need a mesh and are not recorded."""
+    import cupy as cp
+
+    from woof.hex import nudging
+    from woof.spectral_nudging.config import NudgingConfig
+
+    nz, nc, dt = 8, 6, 30.0
+    rng = np.random.default_rng(122)
+    z = np.cumsum(np.full((nz + 1, nc), 400.0) + rng.uniform(0, 80, (nz + 1, nc)), axis=0)
+    z = (z - z[:1] + rng.uniform(0, 900, (1, nc))).astype(F)
+    base = _winds(rng, nz, nc)
+    analysis = [{"temperature": (base["theta_m"] / (F(1) + (F(461.6) / F(287)) * base["qv"])
+                                 + rng.normal(0, 1.5, (nz, nc))).astype(F),
+                 "qv": (base["qv"] * F(1.1 + .07 * i)).astype(F),
+                 "u": (base["u"] + rng.normal(0, 3, (nz, nc))).astype(F),
+                 "v": (base["v"] + rng.normal(0, 3, (nz, nc))).astype(F)} for i in range(2)]
+    pblh = rng.uniform(300, 2500, nc).astype(F)
+    settings = dict(enabled=True, convention="wrf", mode="grid", gfdda_interval_m=60.0, boundary_cells=1,
+                    cutoff_x=0, cutoff_y=0, guv=3e-4, gt=3e-4, gq=1e-4, if_no_pbl_nudging_uv=1,
+                    if_no_pbl_nudging_t=0, if_no_pbl_nudging_q=1, if_zfac_t=1, k_zfac_t=2, if_zfac_uv=0,
+                    if_zfac_q=0)
+    mesh = SimpleNamespace(n_cells=nc, n_edges=7, attrs={},
+                           arrays={"latCell": np.zeros(nc), "lonCell": np.zeros(nc)})
+    frames = [nudging.AnalysisFrame(None, "t", i * 3600.0, "") for i in range(2)]
+    forcing = nudging.HexNudging(
+        NudgingConfig(**settings), frames=frames, mesh=mesh,
+        prep_geometry=SimpleNamespace(n_cells=nc, n_edges=7), physics_geometry=None, zgrid=z,
+        scalar_names=("qv", "qc"), dt=dt, kernel_cache=None, run_seconds=3600.0,
+        pbl_height=lambda: cp.asarray(pblh))
+    device = [{k: cp.asarray(v) for k, v in fields.items()} for fields in analysis]
+    forcing._frame_device = lambda index: device[index]
+    winds = {"u": cp.asarray(base["u"]), "v": cp.asarray(base["v"])}
+    forcing._reconstruct = lambda normal: winds
+    out = {}
+    forcing.kernels = _recorded(forcing.kernels, out)
+    tend = forcing.tendencies(time_seconds=dt, theta_m=cp.asarray(base["theta_m"]),
+                              scalars=cp.asarray(np.stack([base["qv"], np.zeros_like(base["qv"])])),
+                              normal_velocity=None, pblh=cp.asarray(pblh))
+    _put(out, "out/tendency", tend)
+    return out, dict(nz=nz, nc=nc, dt=dt, settings=settings)
+
+
+def obs_nudging():
+    """``HexObsNudging.step_tendencies`` over two steps: publish, clock, ratios, errob, vif and nudob kernels.
+
+    A 25-cell synthetic mesh; the wind reconstruction and edge coupling are not recorded."""
+    import cupy as cp
+    from scipy.spatial import Delaunay
+
+    from woof.hex import obs_nudging as obs
+
+    nz, dt = 6, 180.0
+    rng = np.random.default_rng(122)
+    lat, lon = np.meshgrid(np.arange(39.5, 40.51, 0.25), np.arange(-100.5, -99.49, 0.25), indexing="ij")
+    lat = lat.ravel() + rng.uniform(-0.03, 0.03, lat.size)
+    lon = lon.ravel() + rng.uniform(-0.03, 0.03, lon.size)
+    nc = lat.size
+    triangles = Delaunay(np.stack([lon, lat], axis=1)).simplices
+    vertices = [[v for v, tri in enumerate(triangles) if c in tri] for c in range(nc)]
+    voc = np.full((nc, max(map(len, vertices))), -1, dtype=np.int64)
+    for c, row in enumerate(vertices):
+        voc[c, :len(row)] = row
+    mesh = SimpleNamespace(n_cells=nc, attrs={"sphere_radius": 6371229.0}, arrays={
+        "latCell": np.radians(lat), "lonCell": np.radians(lon), "verticesOnCell": voc,
+        "nEdgesOnCell": np.array([len(v) for v in vertices]), "cellsOnVertex": triangles.astype(np.int64)})
+    zgrid = np.concatenate([np.zeros((1, nc)), np.cumsum(rng.uniform(250, 450, (nz, 1)) * np.ones((1, nc)), axis=0)])
+    zgrid = (zgrid + rng.uniform(0, 300, (1, nc))).astype(F)
+    # Two surface reports, one single-level upper-air report and one three-level sounding.
+    rows = dict(latitude=[39.9, 40.2, 40.05, 39.75, 39.75, 39.75], longitude=[-100.1, -99.8, -99.95, -100.2,
+                -100.2, -100.2], rko=[1.0, 1.0, -99.0, -99.0, -99.0, -99.0], nlev=[1, 1, 1, 3, 3, 3],
+                lev=[1, 1, 1, 1, 2, 3], time=[0.05, 0.15, 0.08, 0.1, 0.1, 0.1])
+    rows = {k: np.asarray(v, dtype=np.float64 if k in ("latitude", "longitude") else F) for k, v in rows.items()}
+    pressure = [-888888.0, -888888.0, 90.0, 95.0, 88.0, 80.0]
+    rows["varobs"] = np.array([[rng.normal(4, 2), rng.normal(-1, 2), rng.normal(290, 3), rng.uniform(.002, .009),
+                                p if p > 0 else 99.0, -888888.0] for p in pressure], dtype=F)
+    rows["metadata"] = {"source": "synthetic"}
+    settings = obs._run_defaults() | dict(
+        obs_nudge_opt=1, max_obs=100, fdda_end=120.0, obs_nudge_wind=1, obs_nudge_temp=1, obs_nudge_mois=1,
+        obs_no_pbl_nudge_t=1, obs_no_pbl_nudge_q=1, obs_rinxy=60.0, obs_twindo=0.5, obs_ionf=1,
+        obs_coef_wind=6e-4, obs_coef_temp=5e-4, obs_coef_mois=4e-4)
+    surface = dict(u10=rng.normal(3, 2, nc).astype(F), v10=rng.normal(-1, 2, nc).astype(F),
+                   th2=rng.normal(298, 1, nc).astype(F), kpbl=rng.integers(2, 4, nc).astype(np.int32),
+                   regime=rng.choice([1.0, 2.0, 4.0], nc).astype(F), pblh=rng.uniform(300, 1500, nc).astype(F))
+    surface = {k: cp.asarray(v) for k, v in surface.items()} | {"sfclay": 1, "stepbl": 1}
+    forcing = obs.HexObsNudging(
+        SimpleNamespace(**settings), observations=rows, mesh=mesh,
+        prep_geometry=SimpleNamespace(n_cells=nc, n_edges=1), physics_geometry=None, zgrid=zgrid,
+        scalar_names=("qv",), dt=dt, kernel_cache=None, surface=lambda: surface)
+    out = {}
+    forcing.k = _recorded(forcing.k, out)
+    base = _winds(rng, nz, nc)
+    winds = {"u": cp.asarray(base["u"]), "v": cp.asarray(base["v"])}
+    forcing._reconstruct = lambda normal: winds
+    pb = (100000.0 * np.exp(-(0.5 * (zgrid[1:] + zgrid[:-1])) / 8000.0)).astype(F)
+    pp = rng.normal(0, 150, (nz, nc)).astype(F)
+    for step in range(2):
+        tend = forcing.step_tendencies(
+            time_seconds=step * dt, theta_m=cp.asarray(base["theta_m"]), qv=cp.asarray(base["qv"]),
+            normal_velocity=None, pressure_base=cp.asarray(pb), pressure_perturbation=cp.asarray(pp),
+            surface=surface)
+        _put(out, f"out/step{step + 1}/tendency", tend)
+    return out, dict(nz=nz, nc=nc, dt=dt, settings=settings, admitted=forcing.count)
+
+
 CASES = {"deng": deng, "thompson_aero_sw": thompson_aero_sw, "moving_balance": moving_balance,
-         "gsl_drag": gsl_drag}
+         "gsl_drag": gsl_drag, "grid_nudging": grid_nudging, "obs_nudging": obs_nudging}
 
 
 def provenance() -> dict:
@@ -377,7 +519,7 @@ def main(argv=None) -> int:
             arrays, meta = CASES[name]()
         except NotInstalled as exc:
             print(exc)
-            status = max(status, 3)
+            status = status or 3
             continue
         if a.write:
             meta.update(provenance())
@@ -387,7 +529,7 @@ def main(argv=None) -> int:
             bad = differences(name, arrays)
             print(f"{name}: {len(arrays)} arrays, {len(bad)} differ", *bad[:8], sep="\n  ")
             if bad:
-                status = 1
+                status = 1  # outranks "not installed"
     return status
 
 

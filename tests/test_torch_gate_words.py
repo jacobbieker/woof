@@ -18,7 +18,7 @@ import pytest
 from conftest import requires_gpu
 
 D = Path(__file__).resolve().parents[1] / "components/hex/tests/torch_gate_words"
-NAMES = ("deng", "thompson_aero_sw", "moving_balance", "gsl_drag")
+NAMES = ("deng", "thompson_aero_sw", "moving_balance", "gsl_drag", "grid_nudging", "obs_nudging")
 
 
 @pytest.mark.parametrize("name", NAMES)
