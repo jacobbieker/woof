@@ -46,6 +46,10 @@ CRTMv3 v3.1.4 is acceptable (R10). No source is vendored or patched in this repo
   filters restored on Radiosonde, GnssroRefNCEP and SfcCorrected, plus a Satwind space with GFS's AMV checks. Each
   obs space's output keeps `EffectiveQC`/`EffectiveError` per outer loop. Default OUT is `ROOT/dumps/h2c`
   (9 files in the manifest).
+- `dump_h2e.sh [ROOT] [OUT]` (H2e, scaled 10 m winds): runs `h2e/3dvar_h2e.yaml`, winds only (surface, sondes,
+  satwinds) with `VertInterp` scaled by `wind_reduction_factor_at_10m` as its own linear operator, MPASstatic B, two
+  outer loops of 10 iterations. The second run must reproduce the first's test
+  channel. Default OUT is `ROOT/dumps/h2e` (8 files in the manifest).
 - `dump_h6.sh [ROOT] [OUT]` (H6, hex FGAT): runs `h6/3dfgat_h6.yaml` and `h6/4dfgat_h6.yaml` (the ctests with
   each outer loop's increment written) twice: once plain, writing the reference, then with `h6/dump_traj.cc`
   preloaded, which writes every state MPAS's forecast makes (`State::toFieldSet`, binary64, read only) to
