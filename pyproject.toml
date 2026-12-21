@@ -61,7 +61,14 @@ gpu-cu12 = ["cupy-cuda12x[ctk]>=14.0,<14.3"]
 # NVRTC is pinned to the exact version tools/cuda_rounding_baseline.json was recorded with (its
 # nvrtc_version field); a refresh of that baseline and this pin move together.
 # No CUDA on macOS: the markers let [all-host] resolve on Apple silicon.
-gpu-cu13 = ["cupy-cuda13x[ctk]>=14.0,<14.3; sys_platform != 'darwin'",
+# Plain cupy-cuda13x plus its [ctk] components by name, minus cuBLAS and cuSOLVER: cupy's [ctk] goes through
+# cuda-toolkit[cublas], which pins nvidia-cublas exactly, and PyTorch 2.16 pins a newer nvidia-cublas (and
+# nvidia-cusolver) beside cuda-toolkit 13.2.2, so the two could not solve together.  The upper bounds hold a
+# non-PyTorch solve on the CUDA 13.4 libraries it had (cuBLAS 13.8, cuSOLVER 12.3).
+gpu-cu13 = ["cupy-cuda13x>=14.0,<14.3; sys_platform != 'darwin'",
+            "cuda-toolkit[cudart,cufft,curand,cusparse]>=13.2,<13.5; sys_platform != 'darwin'",
+            "nvidia-cublas>=13,<13.9; sys_platform != 'darwin'",
+            "nvidia-cusolver>=12,<12.4; sys_platform != 'darwin'",
             "nvidia-cuda-nvrtc==13.4.92; sys_platform != 'darwin'",
             "nvidia-nvjitlink>=13.0,<13.5; sys_platform != 'darwin'"]
 gpu = ["recast-woof[gpu-cu13]"]
