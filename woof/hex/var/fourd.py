@@ -17,7 +17,7 @@ The model is a :class:`HexTLModel`; :class:`IdentityModel` (WRFPLUS's ``enable_i
 ``linear model: Identity``) carries ``dx`` unchanged to every slot and needs no transfers.  With it the
 term is :class:`~woof.hex.var.fgat.HexFGAT`'s 4DFGAT term, which MPAS-JEDI's ``4dfgat`` ctest gates.
 MPAS-JEDI has no tangent-linear MPAS (its ``model_propagate_tl`` is empty), so any other model has no
-external oracle here: dot products, gradient checks and twin experiments are its gates.
+external oracle here; its dot product is the gate.
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ class HexTLModel(Protocol):
 
     ``tl(g0, nslots)`` gives the perturbation at each slot time, slot 0 (the window's start) first.
     ``ad(forcings)`` adds ``forcings[k]`` at slot ``k``'s time while it runs from the last slot back to
-    the start, and returns the adjoint of ``g0``.  A forcing may be empty, and lack a field: zero."""
+    the start, and returns the adjoint of ``g0``.  A forcing may be empty ({}): zero."""
 
     def tl(self, g0: Fields, nslots: int) -> Sequence[Fields]: ...
 
@@ -67,7 +67,8 @@ class HexFourDObsTerm:
     ``states`` is the nonlinear trajectory, one JEDI state per slot of ``slots``: H(x) and each slot's
     linear operators are taken about it.  ``start`` and ``at_slots`` are the :class:`Transfer` objects
     into and out of the model's variables (both None: the model carries the analysis variables).
-    ``slot_variables`` names what ``at_slots`` returns, by default the analysis variables; a model that
+    ``slot_variables`` names exactly what ``at_slots`` returns, by default the analysis variables (what a
+    model without transfers must return); a model that
     carries pressure adds ``air_pressure``, which the GNSS-RO operator then reads.
     ``qc`` and ``iteration`` are :class:`~woof.hex.var.obs.HexObsTerm`'s."""
 
@@ -113,7 +114,7 @@ class HexFourDObsTerm:
         return self.obs.jo_split()
 
     def _full(self, dx: Fields) -> dict[str, np.ndarray]:
-        return {k: np.asarray(dx[k], dtype=np.float64) if k in dx else np.zeros(s) for k, s in self._shape.items()}
+        return {k: np.array(dx[k], dtype=np.float64) if k in dx else np.zeros(s) for k, s in self._shape.items()}
 
     def slot_increments(self, dx: Fields) -> list[Fields]:
         """Each slot's increment of the observed variables ({} where no location is)."""
@@ -122,8 +123,13 @@ class HexFourDObsTerm:
         gs = self.model.tl(x if self.start is None else self.start.tl(x), self.nslots)
         if len(gs) != self.nslots:
             raise FourDRefusal(f"{type(self.model).__name__}.tl gave {len(gs)} slots, not {self.nslots}")
-        return [{} if k not in self.observed else gs[k] if self.at_slots is None else self.at_slots[k].tl(gs[k])
-                for k in range(self.nslots)]
+        out = [{} if k not in self.observed else gs[k] if self.at_slots is None else self.at_slots[k].tl(gs[k])
+               for k in range(self.nslots)]
+        for k in self.observed:   # an extra field would enter tl but not ad, a missing one count as zero
+            if set(out[k]) != set(self.slot_variables):
+                raise FourDRefusal(f"slot {k}'s increment has {sorted(out[k])}, not the slot variables "
+                                   f"{sorted(self.slot_variables)}")
+        return out
 
     def tl(self, x: Fields) -> np.ndarray:
         return self.obs.tl(vc.join_slots(self.slot_increments(x)))

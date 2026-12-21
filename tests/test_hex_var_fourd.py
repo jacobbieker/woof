@@ -181,6 +181,11 @@ def test_refusals(setup):  # noqa: F811
         def tl(self, g0, nslots):
             return [g0]
 
+    change = [ToAnalysis(k) for k in range(slots.n)]
+    for names in (None, (*vc.ANALYSIS_VARIABLES, vc.P, vc.RHO)):   # an undeclared field, a missing one
+        t = fourd.HexFourDObsTerm(geom, slots, states, spaces, start=ToModel(), at_slots=change, slot_variables=names)
+        with pytest.raises(fourd.FourDRefusal, match="not the slot variables"):
+            t.tl({})
     t = fourd.HexFourDObsTerm(geom, slots, states, spaces, model=Short())
     with pytest.raises(fourd.FourDRefusal, match="gave 1 slots"):
         t.tl({})
