@@ -129,11 +129,10 @@ if pytest is not None:
 
     @pytest.hookimpl(wrapper=True)
     def pytest_make_collect_report(collector):
-        # The same rule at collection: a test module whose own import reads a
-        # left-out module (``woof.gui``, ``woof.tui_worker``) never reaches
-        # pytest_runtest_makereport, so it was an ERROR rather than the named
-        # skip the rule gives a case.  The import is asked again for the
-        # exception itself (pytest keeps only its rendering); a failure the
+        """The same for a test file that imports a left-out module at its top: gpuwm 3.0.18's Stage 1 list names the
+        desktop front end's tests, and one of them failing to import ended the whole collection."""
+        # Fork rule (3e3e8cb67): CollectReport carries no ``call``, so the
+        # import is asked again for the exception itself; a failure the
         # rule does not name stays an error.
         report = yield
         if (report.failed and isinstance(collector, pytest.Module)

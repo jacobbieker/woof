@@ -21,7 +21,9 @@ byte-identical to one before it existed):
     schemes (Grell-Freitas' MPAS version, Kain-Fritsch, Tiedtke, Noah,
     Noah-MP) carry no SPP consumer.  WRF's spp_conv (GF) and spp_lsm (RUC)
     run on the WOOF column route (``--physics spp_conv=1`` / ``spp_lsm=1``,
-    woof.hex.spp).
+    woof.hex.spp).  On the RRFS fork route ``config_spp_lsm`` alone is taken
+    in correct mode (:func:`resolve_rrfs`): RUC's hydraulic operator, the
+    pattern per column at every soil level.
 
 The pattern is the column route's (woof.hex.spp.HexSppPatterns, the same
 law, seeds and WRF parameter row): hex's spherical-harmonic AR(1) process at
@@ -54,8 +56,10 @@ UNPORTED = {
                        "on the WOOF column route (--physics-suite arwen_mpas_column --physics spp_conv=1)",
     "config_spp_lsm": "MPAS v8.4.2's land surface schemes (Noah, Noah-MP) carry no SPP consumer; WRF's "
                       "spp_lsm perturbs RUC, which runs on the WOOF column route (--physics spp_lsm=1 with "
-                      "sf_surface_physics=3)",
+                      "sf_surface_physics=3) and on the RRFS fork route in correct mode",
 }
+#: WRF V3.9.1's RUC hydraulic operator (woof.core.ruc_spp.OPERATOR_ID), the RRFS route's config_spp_lsm.
+RUC_SPP_OPERATOR = "wrf-v3.9.1-ruc-hydraulic-spp-v1"
 
 
 @dataclass(frozen=True)
@@ -110,6 +114,40 @@ def check(config: Any) -> None:
                          "the surface_layer slot on hex-cuda")
 
 
+def resolve_rrfs(groups: Mapping[str, Mapping[str, Any]], mode: str) -> SppOptions | None:
+    """``&spp`` on the RRFS fork route: ``config_spp_lsm`` only, correct mode only.
+
+    RUC 8c9f1a8 copies ``pattern_spp_lsm`` into ``rstoch`` and never reads it; correct mode applies WRF V3.9.1's
+    hydraulic operator (``RUC_SPP_OPERATOR``).  Exact mode is the pinned fork word for word, so it refuses."""
+    if not groups.get(GROUP):
+        return None
+    supplied = {str(k).casefold(): v for k, v in groups[GROUP].items()}
+    unknown = sorted(set(supplied) - set(OPTIONS))
+    if unknown:
+        raise ValueError(f"&{GROUP} has no option {unknown[0]!r}; its options are " + ", ".join(OPTIONS))
+    values = {name: _logical(name, supplied.get(name, default)) for name, default in OPTIONS.items()}
+    if values["config_spp_pbl"] or values["config_spp_conv"]:
+        raise ValueError(f"&{GROUP} config_spp_pbl/config_spp_conv (WRF's spp_pbl on MYNN) are not available on the "
+                         "RRFS fork route; config_spp_pbl is an MPAS-A v8.4.2 suite-route option")
+    if not values["config_spp_lsm"]:
+        return None
+    if mode != "correct":
+        raise ValueError(f"&{GROUP} config_spp_lsm is a correct-mode extension on the RRFS fork route: RUC 8c9f1a8 "
+                         "copies the pattern and never reads it, and exact mode runs that fork word for word; use "
+                         "--physics-mode correct")
+    return SppOptions(("lsm",))
+
+
+def check_rrfs(config: Any) -> None:
+    """Refuse ``config_spp_lsm`` where RUC does not run on its GPU port (WRF: spp_lsm needs sf_surface_physics = 3)."""
+    if config.selectors.get("land_surface") != "sf_ruc":
+        raise ValueError("config_spp_lsm perturbs RUC's hydraulic conductivity (WRF sf_surface_physics = 3): it needs "
+                         "config_lsm_scheme = 'sf_ruc'")
+    if str(config.backends.get("land_surface")) != "hex-cuda":
+        raise ValueError("config_spp_lsm runs inside the RUC land slot's GPU port; put the land_surface slot on "
+                         "hex-cuda")
+
+
 class MpasSpp:
     """One run's spp_pbl pattern at its owned cells (``nCellsSolve``)."""
 
@@ -127,19 +165,22 @@ class MpasSpp:
             active[:mask.size] &= mask == 0
         radius = getattr(mesh, "attrs", {}).get("sphere_radius")
         config = StochasticConfig.parse(stochastic)
+        shapes = {"pbl": (int(levels), 1, self.n_solve), "lsm": (1, 1, self.n_solve)}
         self.source = HexSppPatterns(options.schemes, latitude_rad=lat, longitude_rad=lon,
-                                     shapes={"pbl": (int(levels), 1, self.n_solve)}, active=active,
+                                     shapes={name: shapes[name] for name in options.schemes}, active=active,
                                      member=config.member, seed=config.seed,
                                      radius=None if radius is None else float(radius))
 
     def receipt(self) -> dict:
+        consumers = {"pbl": ["bl_mynn (rstoch_col)", "sf_mynn (rstoch1d)"],
+                     "lsm": [f"sf_ruc (hydro, {RUC_SPP_OPERATOR})"]}
         return dict(self.source.receipt, route="mpas_suite",
-                    consumers=["bl_mynn (rstoch_col)", "sf_mynn (rstoch1d)"])
+                    consumers=[c for name in self.options.schemes for c in consumers[name]])
 
-    def cells(self, time_seconds: float, columns: int):
+    def cells(self, time_seconds: float, columns: int, scheme: str = "pbl"):
         """The (columns,) float32 pattern at ``time_seconds``; cells beyond nCellsSolve read zero."""
         import cupy as cp
-        value = self.source.advance(time_seconds)["pbl"]
+        value = self.source.advance(time_seconds)[scheme]
         columns = int(columns)
         if columns == self.n_solve:
             return value
@@ -154,6 +195,10 @@ class MpasSpp:
         out = cp.empty((int(columns), int(levels)), dtype=cp.float32, order="F")
         out[...] = value[:, None]
         return out
+
+    def lsm_cells(self, time_seconds: float, cells: slice):
+        """The lsm pattern at ``cells``, one value per column (RUC reads it at every soil level)."""
+        return self.cells(time_seconds, max(self.n_solve, cells.stop), "lsm")[cells]
 
     def restart_state(self):
         return self.source.snapshot()

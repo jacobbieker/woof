@@ -1279,7 +1279,7 @@ fn read_history_body_with_open_mesh(
         fields,
         latitude_degrees,
         longitude_degrees,
-        absent,
+        absent: crate::fieldmap::missed(absent),
         science_attributes,
         split,
         companion_diag: companion.filter(|c| !c.fields.is_empty()),
@@ -2047,7 +2047,7 @@ pub fn read_history_cells_on_mesh(
         fields,
         latitude_degrees,
         longitude_degrees,
-        absent,
+        absent: crate::fieldmap::missed(absent),
         science_attributes,
         split,
         companion_diag: match (companion, companion_fields.is_empty()) {

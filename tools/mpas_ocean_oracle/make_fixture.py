@@ -79,7 +79,7 @@ from woof.verify import (  # noqa: E402
     mpas_ocean_forward_rk4_oracle, mpas_ocean_forward_rk4_gm_oracle, mpas_ocean_forward_rk4_cvmix_oracle,
     mpas_ocean_forward_rk4_frazil_oracle, mpas_ocean_forward_rk4_land_ice_oracle, mpas_ocean_forward_ztilde_oracle,
     mpas_ocean_forward_rk4_ztilde_oracle, mpas_ocean_init_oracle, mpas_ocean_forward_mesh_scaling_oracle,
-    mpas_ocean_units_oracle)
+    mpas_ocean_units_oracle, mpas_ocean_split_step_dry_oracle, mpas_ocean_deriv_two_oracle)
 
 #: piece -> (case module, binary stem)
 PIECES = {"tend": (mpas_ocean_tend_oracle, "run_oracle"),
@@ -118,7 +118,9 @@ PIECES = {"tend": (mpas_ocean_tend_oracle, "run_oracle"),
           "forward_ztilde": (mpas_ocean_forward_ztilde_oracle, "run_forward"),
           "forward_rk4_ztilde": (mpas_ocean_forward_rk4_ztilde_oracle, "run_forward"),
           "init": (mpas_ocean_init_oracle, "run_init"),
-          "units": (mpas_ocean_units_oracle, "run_units")}
+          "units": (mpas_ocean_units_oracle, "run_units"),
+          "split_step_dry": (mpas_ocean_split_step_dry_oracle, "run_split_step"),
+          "deriv_two": (mpas_ocean_deriv_two_oracle, "run_deriv_two")}
 
 
 def run_case(oo, binary: Path, case: dict, precision: str) -> dict[str, np.ndarray]:

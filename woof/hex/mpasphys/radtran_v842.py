@@ -277,11 +277,18 @@ class RadtranOutput:
 
 
 def solar_cosine(when, lat_deg, lon_deg) -> np.ndarray:
-    """cos(solar zenith) at ``when`` (UTC) for each cell (woof.core.solar, WRF's formulae)."""
-    import cupy as cp
+    """cos(solar zenith) at ``when`` (UTC) for each cell (woof.core.solar, WRF's formulae).
+
+    Without CuPy (or a woof facade) the kernel runs as host C++: the same words.
+    """
     from woof.core.solar import solar_geometry_device
     from woof.core.swint import calendar_scalars
     julian, xtime, gmt = calendar_scalars(when.replace(tzinfo=None), 0.0)
-    cz = solar_geometry_device(julian, xtime, gmt, cp.asarray(np.float32(lat_deg)),
-                               cp.asarray(np.float32(lon_deg)))[1]
+    lat, lon = np.float32(lat_deg), np.float32(lon_deg)
+    try:
+        import cupy as cp
+    except ImportError:
+        cz = solar_geometry_device(julian, xtime, gmt, lat, lon, xp=np)[1]
+        return np.asarray(cz, dtype=np.float64)
+    cz = solar_geometry_device(julian, xtime, gmt, cp.asarray(lat), cp.asarray(lon))[1]
     return np.asarray(cp.asnumpy(cz), dtype=np.float64)

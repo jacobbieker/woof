@@ -17,7 +17,8 @@ def _batch(tmp_path, monkeypatch, *, analyses):
     """acquire_batch with the runner, donor, staging and analyses replaced; returns (kwargs, calls)."""
     from woof import era5_arco
     calls = {"runner": [], "donor": [], "analysis": []}
-    monkeypatch.setattr(earth2_run, "earth2_python", lambda: "isolated-python")
+    # upstream 1.2.10's model_python(row) calls earth2_python(row) or earth2_python(extras=...)
+    monkeypatch.setattr(earth2_run, "earth2_python", lambda *a, **k: "isolated-python")
     monkeypatch.delenv("WOOF_EARTH2_STAGE_PREFIX", raising=False)
 
     def analysis(**kwargs):
@@ -241,3 +242,10 @@ def test_wrf_recipe_at_a_minute_is_still_refused_by_name(tmp_path):
     path = _recipe_config(tmp_path, "2026-11-05T07:40", datetime(2026, 11, 5, 7, 40))
     with pytest.raises(ValueError, match="source recipes need whole-hour valid times"):
         expand_config(path, WofsOptions(members=2, base_seed=333))
+
+
+def test_a_completed_fetch_cannot_seed_an_analysis_batch(tmp_path, monkeypatch):
+    kwargs, calls = _batch(tmp_path, monkeypatch, analyses=b"unused")
+    with pytest.raises(ValueError, match="cannot reuse one"):
+        members.acquire_batch(**dict(kwargs, completed=tmp_path / "done"))
+    assert calls["analysis"] == [] and calls["runner"] == []

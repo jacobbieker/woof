@@ -213,7 +213,7 @@ own proof, not a recorded one (since 3.0.11; `--allow-unproven-arch` is still ac
 Scope. Each check is of one kernel alone, at one point, on the inputs named. A derivative holds
 where the forward does not switch branch; nothing here says how a gradient through many calls of
 a whole model behaves. Window length, forecast skill and comparisons with other models are outside
-it. The derivative kernels of the other engines' kernels (woof hex, woof global, woof-nam) belong
+it. The derivative kernels of the other engines' kernels (woof hex, gpuwm-global, woof-nam) belong
 to those packages; the same tool reaches them and the record lists them, but woof does not ship them.
 
 What the generator does to reach these kernels (all in the tool and the header; no kernel was
@@ -265,6 +265,14 @@ then replaces only that module's rows. A record names its card architecture
 (`checks.synthetic_sm_86`) and the row's `proven_on` lists the architectures whose records all passed;
 `checks.static_sm_100` and `static_sm_120` are NVRTC compiles that ran nothing and prove nothing.
 Then `python tools/ad/regen.py`.
+
+## The opt-in physics options (experimental)
+
+`woof adjoint-test --kernels --physics-options` runs the gates on the kernels of
+`pbl3d_opt`, `cloud_shadow_3d` and `p3_wet_ice_refl`, and the dot test of the
+whole shadow operator, on a storm built by `woof.ad.physics_options`
+([Physics options](physics-options.md)). Their generated kernels stand beside the
+self-test's in `kernels/generated/`.
 
 ## The launch observer
 

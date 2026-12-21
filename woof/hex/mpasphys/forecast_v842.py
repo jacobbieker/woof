@@ -687,6 +687,7 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
         groups = {name:dict(options) for name,options in parse_fortran_namelist(text).items()}
         tc_surface = {}
         from ..mpasdiag import spacewx_diag_v842 as _spacewx
+        from . import spp_v842 as _spp
         for override in overrides:
             key, separator, value = override.partition('=')
             if not separator:
@@ -732,7 +733,7 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
             registry_groups = spec.get('registry_groups',{})
             owners = [name for name,keys in registry_groups.items() if option in keys]
             group = (spec['backend_namelist_group'] if option in backend_options
-                     else owners[0] if owners else 'physics')
+                     else owners[0] if owners else _spp.GROUP if option in _spp.OPTIONS else 'physics')
             value = override_literal(key.strip(), value.strip(), spec)
             parsed = parse_fortran_namelist(f'&{group}\n{key}={value}\n/')[group]
             groups.setdefault(group, {}).update(parsed)
@@ -760,7 +761,7 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
         config = _clm_lake.configure(config, lake_state_explicit)
         init_soil_refusal(getattr(arguments, 'init', None), config, selected or getattr(config, 'suite', None))
         init_dimension_refusal(arguments, config, text, selected or getattr(config, 'suite', None))
-    # The closures (off unless a --physics key or a GPUWM_HEX_* word names one; refused by name otherwise).
+    # The closures (off unless a --physics key or a WOOF_HEX_* word names one; refused by name otherwise).
     config = _closures.configure(config, closures_explicit)
     config = _mynn_math.configure(config, mynn_math_explicit)
     config = _tempo_math.configure(config, tempo_math_explicit)
@@ -1715,6 +1716,11 @@ def run_forecast(arguments: Any, config: Any, text: str) -> int:
         module,callable_name=parser.split(':')
         tree=getattr(import_module(module),callable_name)(streams_path,library)
     streams=read_streams(streams_path,layout,getattr(arguments,'stream_list_directory',None),tree=tree)
+    if getattr(arguments, 'background_hours', None):
+        # The MPAS suite route publishes its background from the history stream's own alarm, every frame; it has no
+        # per-hour selection, so the flag would be accepted and every frame written anyway.
+        raise ValueError('--background-hours is the ArWen physics route\'s (one card); on the MPAS suite route '
+                         'give --jedi-background, which writes the background at every history frame')
     if getattr(arguments, 'jedi_background', False):
         from ..producer_cloud import publish_native_cloud
         from ..native_geometry import publish_native_identity

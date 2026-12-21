@@ -376,6 +376,8 @@ class DriverConfig(shared.DriverConfig):
             result["closure"] = dict(self.closure)
         if self.mynn_cadence_seconds is not None:
             result["mynn_cadence_seconds"] = str(self.mynn_cadence_seconds)
+        if self.spp is not None:
+            result["spp"] = dict(schemes=list(self.spp.schemes))
         if self.mode != "exact":
             result.update(physics_mode=self.mode, corrections=sorted(self.corrections),
                           correct_skip=sorted(self.correct_skip), correct_mode=self.correct_mode_record())
@@ -456,9 +458,7 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
         raise ValueError(f"&{wrfsolar_eps.GROUP} (WRF-Solar EPS) is not available on the RRFS fork "
                          "route; it is an MPAS-A v8.4.2 suite-route option")
     from .. import spp_v842 as spp
-    if groups.get(spp.GROUP):
-        raise ValueError(f"&{spp.GROUP} (WRF's spp_pbl on MYNN) is not available on the RRFS fork route; "
-                         "it is an MPAS-A v8.4.2 suite-route option")
+    spp_options = spp.resolve_rrfs(groups, mode)
     from .. import solar_diagnostics_v842 as solar
     if solar.resolve(groups):
         raise ValueError(f"&{solar.GROUP} {solar.OPTION} is not available on the RRFS fork route; "
@@ -654,6 +654,9 @@ def resolve_namelist(text: str, *, backends: Mapping[str, str] | None = None,
                           MappingProxyType(chosen), mode=mode, corrections=corrections, correct_skip=skip,
                           gaps=gaps, service_backends=MappingProxyType(chosen_services),
                           mynn_version=mynn_version, _table_key=table_key)
+    if spp_options is not None:
+        config = _replace(config, spp=spp_options)
+        spp.check_rrfs(config)
     requested = os.environ.get(MYNN_CADENCE)
     if requested:
         try:
@@ -1166,7 +1169,7 @@ class StrictPhysicsKernelCache(KernelCache):
         module_key = validate_module_key(module_key)
         from ...turbo_controls import fwd_speed_enabled as _fwd_strict_cache
         _fast_phys = bool(_fwd_strict_cache())
-        if module_key == 'hexcore.cuda_physics_prep_v841' and not _fast_phys:
+        if module_key in ('hexcore.cuda_physics_prep_v841', 'hexcore.cuda_winds_cell_v841') and not _fast_phys:
             # The shared carriers (wind reconstruction, interface pressure) call sinf/cosf/logf/expf. The fork
             # build takes them from GNU libm, as v8.4.2 does (mpas_vector_reconstruction.F:303-323;
             # mpas_atmphys_interface.F:504-519), so they bind to the same GNU single-precision words the
@@ -3157,19 +3160,34 @@ class ResidentDriverTendencies:
                                                    qv_index=names.index('qv'))
         self.external_targets = {}
         self.external_plan = None
+        self.external_pack_plan = None
+        self.external_local_u = None
+        self.external_local_v = None
         if self.external is not None:
             if not pbl:
                 raise ValueError('the external tendency slot joins the boundary-layer rates (rthblten, rqvblten, '
                                  'rublten, rvblten), and this run has config_pbl_scheme off')
             self.external_plan = CopyPlan('rrfs.external_tendency')
             for field, rate_name in external_tendency.RATE_OF.items():
-                scratch = cp.empty_like(rates[rate_name])
-                self.external_plan.copy(scratch, rates[rate_name])
+                # Always copy the owned (nz, nCellsSolve) scheme rate; on a partitioned rank rates['rublten']/['rvblten']
+                # point at full-extent local_rates (nz, nCells) while p.field('tend_physics', ...) is owned (nz, nCellsSolve).
+                owned_rate = p.field('tend_physics', rate_name) if (glue.halo is not None and rate_name in glue.local_rates) else rates[rate_name]
+                scratch = cp.empty_like(owned_rate)
+                self.external_plan.copy(scratch, owned_rate)
                 self.external_targets[field] = scratch
             by_rate = {rate_name: self.external_targets[field]
                        for field, rate_name in external_tendency.RATE_OF.items()}
             table_arrays = [by_rate.get(name, array) for name, array in zip(rate_names, table_arrays)]
             self.external_plan.build()
+            if glue.halo is not None:
+                # Partitioned rank: pack owned (rublten+ext_u, rvblten+ext_v) into dedicated full-extent scratch buffers
+                # and exchange their halo BEFORE edge projection so seam edges see both ranks' wind corrections.
+                self.external_local_u = cp.zeros_like(rates['rublten'])
+                self.external_local_v = cp.zeros_like(rates['rvblten'])
+                self.external_pack_plan = CopyPlan('rrfs.external_tendency.halo_pack')
+                self.external_pack_plan.copy(self.external_local_u[:, :glue.ncells], self.external_targets['u'])
+                self.external_pack_plan.copy(self.external_local_v[:, :glue.ncells], self.external_targets['v'])
+                self.external_pack_plan.build()
         from ...cuda_backend.containers import require_resident_array
         for name, array in zip(rate_names, table_arrays):
             require_resident_array(name, array, dtype=np.float32, shape=mass.shape)
@@ -3201,7 +3219,10 @@ class ResidentDriverTendencies:
             self.groups.append(group)
             inputs = [rates[zonal], rates[meridional]]
             if self.external is not None and group == 'physics:blten':
-                inputs = [self.external_targets['u'], self.external_targets['v']]
+                if self.external_pack_plan is not None:
+                    inputs = [self.external_local_u, self.external_local_v]
+                else:
+                    inputs = [self.external_targets['u'], self.external_targets['v']]
             if a.regional_garbage:
                 padded = []
                 for value in inputs:
@@ -3294,6 +3315,23 @@ class ResidentDriverTendencies:
         if (call.pools['rk_step'], call.pools['dynamics_substep']) != (1, 1):
             raise RuntimeError('resident RRFS sources must be assembled before the first RK stage')
         g = self.glue
+        if self.external is not None and self.external_pack_plan is not None:
+            # Partitioned rank with an external tendency: the owned (rublten+ext_u, rvblten+ext_v) are packed into
+            # full-extent scratch and their halo exchanged BEFORE edge projection, so seam edges see both ranks'
+            # wind corrections; the other groups exchange as before.
+            self.external_plan()
+            self.external.add(self.external_targets, dt=getattr(call, 'dt', None),
+                              time_seconds=getattr(call, 'time_seconds', None))
+            self.external_pack_plan()
+            g.halo.exchange('physics:blten', [
+                ('physics/rublten', self.external_local_u, 'cell'),
+                ('physics/rvblten', self.external_local_v, 'cell'),
+            ])
+            for group in self.groups:
+                if group != 'physics:blten':
+                    g.assembler.exchange_halo_group(group)
+            self._run_core_eager()
+            return self.result
         for group in self.groups:
             g.assembler.exchange_halo_group(group)
         if self.external is not None:

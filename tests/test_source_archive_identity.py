@@ -27,7 +27,7 @@ LISTED = ("pyproject.toml", "woof/__init__.py", "woof/data/authority.json",
 
 
 def _archive(tmp_path: Path, *, extra: tuple[str, ...] = ()) -> Path:
-    root = tmp_path / "recast-woof-2.8.0"
+    root = tmp_path / "recast_woof-2.8.0"
     (root / "woof" / "data").mkdir(parents=True)
     (root / "pyproject.toml").write_text(
         '[project]\nname = "recast-woof"\nversion = "2.8.0"\n', encoding="utf-8")

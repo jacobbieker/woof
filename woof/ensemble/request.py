@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from operator import index
 
-from woof.ensemble.batch_products import default_product_requests, DEFAULT_THRESHOLDS
+from woof.ensemble.batch_products import default_product_requests, PRODUCT_THRESHOLDS
 
 
 def _plain_copy(value):
@@ -47,13 +47,19 @@ class EnsembleRequest:
     adaptive: dict | None = None
     #: Opt-in calibrated products (woof.ensemble.calibration); None writes the raw products only.
     calibration: dict | None = None
+    #: EXPERIMENTAL (roster runs): keep every member's collector fields in
+    #: <run>/member-pool/<domain>/<member>/ for the pooled collector.
+    member_pool: bool = False
 
     def __post_init__(self):
         if self.hydro is not None:
             from woof.ensemble.optional_routing import product_options
             object.__setattr__(self, "hydro", product_options(self.hydro))
-        if self.member_fetches and (self.recipe != "wofs" or len(self.member_fetches) != self.members):
-            raise ValueError("member_fetches needs one acquisition per WoFS member")
+        if self.member_fetches and (self.recipe not in ("wofs", "member-roster")
+                                    or len(self.member_fetches) != self.members):
+            raise ValueError("member_fetches needs one acquisition per WoFS or member-roster member")
+        if not isinstance(self.member_pool, bool):
+            raise ValueError("member_pool must be true or false")
         if self.provenance and len(self.provenance) != self.members:
             raise ValueError("provenance needs one label per ensemble member")
         if self.provenance:
@@ -98,7 +104,7 @@ class EnsembleRequest:
             raise ValueError("ensemble base_seed must be a nonnegative integer")
         thresholds = dict(self.thresholds)
         # The reduction contract validates finite FP32 thresholds and units.
-        requests, _ = default_product_requests(DEFAULT_THRESHOLDS, thresholds=thresholds, comparison=self.comparison)
+        requests, _ = default_product_requests(PRODUCT_THRESHOLDS, thresholds=thresholds, comparison=self.comparison)
         if isinstance(self.comparison, dict):
             object.__setattr__(self, "comparison", dict(self.comparison))
         object.__setattr__(self, "thresholds", {
@@ -293,7 +299,8 @@ class EnsembleRequest:
                     "trajectories": [dict(item) for item in self.trajectories]}),
                 **({} if not self.member_variants else {"member_variants": [
                     {"name": item["name"], "physics": dict(item["physics"]),
-                     "surface": dict(item["surface"]), **({"wind": item["wind"]} if item.get("wind") else {})} for item in self.member_variants]}),
+                     "surface": dict(item["surface"]), **({"wind": item["wind"]} if item.get("wind") else {}),
+                     **({"anomaly": item["anomaly"]} if item.get("anomaly") else {})} for item in self.member_variants]}),
                 **({"family_weights": dict(self.family_weights)} if self.family_weights else {}),
                 **({"provenance": list(self.provenance)} if self.provenance else {}),
                 **({"member_fetches": list(self.member_fetches)} if self.member_fetches else {}),
@@ -302,4 +309,5 @@ class EnsembleRequest:
                 **({} if self.branch_at_hours is None else {"branch_at_hours": self.branch_at_hours}),
                 **({} if self.adaptive is None else {"adaptive": {key: (dict(value) if isinstance(value, dict) else value)
                     for key, value in self.adaptive.items()}}),
-                **({} if self.calibration is None else {"calibration": _plain_copy(self.calibration)})}
+                **({} if self.calibration is None else {"calibration": _plain_copy(self.calibration)}),
+                **({"member_pool": True} if self.member_pool else {})}
