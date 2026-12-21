@@ -68,10 +68,12 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, launch, surface_fields) -
         "config_disable_thick_all_tend", "config_disable_vel_all_tend", "config_disable_tr_all_tend",
         "config_filter_btr_mode", "config_prescribe_velocity", "config_prescribe_thickness")}
     tracers_on = i32(bool(configs.get("config_use_activeTracers", True)))
+    # the v8.4.2 divergence kernels end at maxLevelEdgeBot, E3SM's at
+    # maxLevelEdgeTop: below it the first stage reads the caller's transport velocity
+    edge_top = {**m, "maxLevelEdgeBot": m["maxLevelEdgeTop"]}
     zt = fft.active(configs)
     if zt:
         fft.check_pools(pools)
-        fft_mesh = {**m, "maxLevelEdgeBot": m["maxLevelEdgeTop"]}  # E3SM's edge loop ends at maxLevelEdgeTop
     index = {n: tr[n] for n in ("index_temperature", "index_salinity")}
     h_cur, u_cur, tr_cur = st["layerThickness"], st["normalVelocity"], tr["activeTracers"]
     h_new, u_new, tr_new = st["layerThickness@2"], st["normalVelocity@2"], tr["activeTracers@2"]
@@ -100,7 +102,7 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, launch, surface_fields) -
 
     def vert_transport(normal_velocity, weight) -> None:
         vert_transport_v842.vert_transport_velocity_top(
-            mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=h_cur,
+            mesh=edge_top, resting_thickness=vm["restingThickness"], old_layer_thickness=h_cur,
             layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=normal_velocity, old_ssh=st["ssh"],
             dt=weight, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs,
             new_high_freq_thickness=provis["highFreqThickness"] if zt else None)
@@ -121,7 +123,7 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, launch, surface_fields) -
     for stage in range(0 if idle else 4):
         weight = substep_weights[stage]
         if zt:
-            fft.tend(mesh=fft_mesh, normal_velocity=provis["normalVelocity"], layer_thickness=provis["layerThickness"],
+            fft.tend(mesh=edge_top, normal_velocity=provis["normalVelocity"], layer_thickness=provis["layerThickness"],
                      low_freq_divergence=provis["lowFreqDivergence"], high_freq_thickness=provis["highFreqThickness"],
                      layer_thickness_edge=d["layerThicknessEdgeFlux"],
                      tend_low_freq_divergence=td["lowFreqDivergence"],
@@ -140,7 +142,7 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, launch, surface_fields) -
         if eddy.gm_on(configs) or eddy.submeso_on(configs):
             transport_velocity(provis["normalVelocity"])
         vert_transport(d["normalTransportVelocity"], weight)
-        tendency.tend_thick(mesh=m, diagnostics=d, forcing=f, tend=h_tend, configs=configs)
+        tendency.tend_thick(mesh=edge_top, diagnostics=d, forcing=f, tend=h_tend, configs=configs)
         if not on["config_disable_tr_all_tend"]:
             if on["config_filter_btr_mode"]:
                 launch("ocn_rk4_filter_btr_tend_e3sm", ne, (
