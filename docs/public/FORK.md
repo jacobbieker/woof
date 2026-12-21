@@ -3978,6 +3978,10 @@ matches MPAS-JEDI's `4denvar_bumploc` ctest's J to 2e-15 and its increments to
 (opt-in: `covariance: {kind: ensemble|rda ensemble|hybrid|rda hybrid}`, and
 `cost type: 4denvar` with `subwindow`); on the four H7 lanes the CLI equals the
 Python API word for word. Without those keys nothing changes.
+Hex 4D-Var's observation term (`woof.hex.var.fourd`, opt-in, Python API) takes H'
+at every time slot through a pluggable tangent-linear model. With the identity model
+it is the 4DFGAT term above; MPAS-JEDI has no tangent-linear MPAS, so any other model
+is gated by dot products only.
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
 4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15
