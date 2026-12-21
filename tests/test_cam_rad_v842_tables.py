@@ -132,7 +132,20 @@ def _ulps(got, want):
     return int((a != b).sum()), int(np.abs(a - b).max())
 
 
+#: Host lane only: the host C++ kernels call the platform libm (Apple libm on macOS) where the
+#: CUDA kernels call CUDA's, so tables built through pow/exp/log differ from the gfortran capture
+#: by a few ULP. Largest ULP distance allowed per table; every other word stays bitwise.
+#:   estblh2o, estbl: 10**x and log10 in the Goff-Gratch saturation tables (esinti/radini)
+#:   ksul, ksslt, kcphil: exp/log relative-humidity interpolation in aer_optics_initialize
+HOST_LIBM_ULPS = dict(estblh2o=16, estbl=12, ksul=4, ksslt=4, kcphil=4)
+
+
 def test_initialize_reproduces_native_module_state(capture):
+    """CUDA: bitwise against the Linux/glibc gfortran capture (the exact-mode oracle).
+
+    Host lane (WOOF_BACKEND=host): bitwise except HOST_LIBM_ULPS.
+    """
+    host_lane = os.environ.get('WOOF_BACKEND', '').strip().lower() == 'host'
     cp = pytest.importorskip('cupy')
     try:
         cp.cuda.runtime.getDeviceCount()
@@ -173,7 +186,9 @@ def test_initialize_reproduces_native_module_state(capture):
             want = native[name][0]
             compared += got.size
             if got.tobytes() != want.astype(got.dtype).tobytes():
-                differing.append((name, _ulps(got, want.astype(got.dtype))))
+                count, ulps = _ulps(got, want.astype(got.dtype))
+                if not (host_lane and ulps <= HOST_LIBM_ULPS.get(name, -1)):
+                    differing.append((name, count, ulps))
             offset += 18
             continue
         word = host[offset:offset + 1]
