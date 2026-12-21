@@ -158,3 +158,9 @@ def test_second_window_continues_the_pattern_clock():
     model._stoch_base = model._stoch_clock          # the next forward_trajectory
     step(model, 0)                                  # k restarts at 0: no 'moved backwards'
     assert model._stoch_clock == 3*64.
+
+
+def test_adjoint_refuses_with_stochastic():
+    from woof.hex.ad.compiled.simplified_model import SimplifiedPhysicsRegionalModel as M
+    with pytest.raises(NotImplementedError, match='stochastic'):
+        M.adjoint_trajectory(SimpleNamespace(stochastic_config=object()), {}, {})
