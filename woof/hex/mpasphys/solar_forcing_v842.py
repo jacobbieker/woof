@@ -85,6 +85,13 @@ def variability(session):
     return held
 
 
+def segment_seconds(session) -> float:
+    """Seconds since ``clock_state.start_time`` at this physics call.  ``call.time_seconds`` is not that after a
+    checkpoint: a continuation's physics clock runs on from the original run's start (physics_clock_offset), while
+    the MPAS clock starts at the checkpoint."""
+    return float(session.native.clock_state.elapsed)
+
+
 def scale_shortwave(out: dict[str, Any], factor: float) -> dict[str, Any]:
     """Every shortwave flux and heating rate of a call times ``factor``, one float32 rounding each, as
     SolarVariability.scale does; the zenith cosine and the aerosol optical depths are not fluxes."""
