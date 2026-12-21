@@ -73,6 +73,37 @@ def submeso_on(configs: dict) -> bool:
     return bool(configs.get("config_submesoscale_enable", False))
 
 
+#: the eddy diagnostics each package allocates (Registry): (name, levels +
+#: 1, on edges); a missing pool would reach the kernels as a null pointer
+_POOLS = {
+    "gm": (("normalGMBolusVelocity", 0, 1), ("vertGMBolusVelocityTop", 1, 0)),
+    "submeso": (("normalMLEvelocity", 0, 1), ("vertMLEBolusVelocityTop", 1, 0)),
+    "either": (("gradDensityEddy", 0, 1), ("eddyVelocityX", 0, 0), ("eddyVelocityY", 0, 0),
+               ("eddyVelocityZ", 0, 0), ("mleVelocityZonal", 0, 0), ("mleVelocityMeridional", 0, 0)),
+}
+
+
+def check_pools(*, mesh: dict, diagnostics: dict, configs: dict) -> None:
+    """Refuse a missing or short GM / submesoscale diagnostic pool."""
+    on = {"gm": gm_on(configs), "submeso": submeso_on(configs)}
+    on["either"] = on["gm"] or on["submeso"]
+    nl = int(mesh["nVertLevels"])
+    counts = (int(mesh["nCells"]), int(mesh["nEdges"]))
+    for package, fields in _POOLS.items():
+        if not on[package]:
+            continue
+        for name, extra, edges in fields:
+            a = diagnostics.get(name)
+            need = (nl + extra) * counts[edges]
+            if a is None or int(getattr(a, "size", 0)) < need:
+                have = "missing" if a is None else f"{int(getattr(a, 'size', 0))} elements"
+                knob = "config_submesoscale_enable" if package == "submeso" else "config_use_GM"
+                raise ConfigurationRefusal(
+                    knob=knob, value=True,
+                    reason=f"diagnostics pool {name!r} is {have}, needs {need}",
+                    declaration=f"diagnostics[{name!r}] allocated as the {package} package's Registry field")
+
+
 def mld_reference(configs: dict) -> str:
     value = str(quirk_corrections.option(configs, MLD_REFERENCE_KEY)).strip()
     if value not in MLD_REFERENCE_VALUES:
@@ -275,6 +306,7 @@ def pre_step(*, mesh: dict, state: dict, diagnostics: dict, configs: dict, trace
     ``state``, its ``activeTracers`` and their indices in ``tracers``; the
     diagnostics of that state)."""
     check_config(configs)
+    check_pools(mesh=mesh, diagnostics=diagnostics, configs=configs)
     mixed_layer_depth(mesh=mesh, layer_thickness=state["layerThickness"], diagnostics=diagnostics, configs=configs)
     if gm_on(configs) or submeso_on(configs):
         buoyancy_gradient(mesh=mesh, diagnostics=diagnostics)

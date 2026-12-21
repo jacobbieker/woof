@@ -415,6 +415,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     d, f, td = pools["diagnostics"], pools["forcing"], pools["tend"]
     tt, tsf, vm = pools["tracersTend"], pools["tracersSurfaceFlux"], pools["verticalMesh"]
     check_config(configs)
+    eddy.check_pools(mesh=m, diagnostics=d, configs=configs)
     if integrator(configs) == "split_explicit_ab2" and first_step is None:
         raise TypeError("split_step: 'split_explicit_ab2' needs first_step (is this the run's first step?)")
     si = integrator(configs) == "split_implicit"
