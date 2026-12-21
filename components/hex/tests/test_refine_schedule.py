@@ -149,3 +149,12 @@ def test_adapt_row_from_a_generator_record():
         rs.adapt_row_from_patch({**_patch_record(), "schema": "x"}, adapt_index=0, t_adapt_s=0.0, macro_index=0,
                                 macro_step_s=1.0, look_cadence_s=1.0, look_phase_s=0.0, determinism="fast",
                                 physics_mode="corrected", woof_commit="abc", config_hash="3" * 64)
+
+
+def test_adapt_row_needs_a_base_epoch():
+    kw = dict(adapt_index=1, t_adapt_s=0.0, macro_index=0, macro_step_s=1.0, look_cadence_s=1.0, look_phase_s=0.0,
+              determinism="fast", physics_mode="corrected", woof_commit="abc", config_hash="3" * 64)
+    rec = {**_patch_record(), "base_epoch": None, "kind": "release"}
+    with pytest.raises(rs.ScheduleError, match="base_epoch"):
+        rs.adapt_row_from_patch(rec, **kw)
+    assert rs.adapt_row_from_patch(rec, base_epoch="4" * 64, **kw)["base_epoch"] == "4" * 64

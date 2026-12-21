@@ -150,6 +150,10 @@ fn generate(args: &[String]) -> Result<ExitCode, String> {
     };
     let src = pop.as_ref().map(|(r, m)| PopSource { lineage: r, before: m });
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
+    // a reused DIR must not mix a refusal with an earlier epoch's artefacts (or the reverse)
+    for stale in ["refusal.json", "lineage.json"] {
+        let _ = std::fs::remove_file(out.join(stale));
+    }
     let r = match refine_patch(&old, &req, src) {
         Ok(r) => r,
         Err(refusal) => {

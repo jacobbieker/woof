@@ -289,6 +289,9 @@ fn cone_of(p: &Patch, base: &Grading, cells: u32) -> Result<(Cone, f64, f64), Pa
     if !(p.size_km > 0.0 && p.dx_km > 0.0 && p.size_km.is_finite() && p.dx_km.is_finite()) {
         return refuse("input", format!("patch {} needs a positive size_km and dx_km", p.id));
     }
+    if !(p.margin_km >= 0.0 && p.margin_km.is_finite()) {
+        return refuse("input", format!("patch {} margin_km must be finite and >= 0, got {}", p.id, p.margin_km));
+    }
     let centre = from_lat_lon(p.centre_lat.to_radians(), p.centre_lon.to_radians());
     let from_km = base.spacing_m(centre) / 1000.0;
     let ramp = ramp_km(p.dx_km, from_km, cells);
@@ -1212,6 +1215,7 @@ pub fn refine_patch(old: &MpasMesh, req: &PatchRequest, pop: Option<PopSource<'_
     // ------------------------------------------------------------ pop
     if let (Change::Remove(id), Some(src)) = (&req.change, pop.as_ref()) {
         let fresh = &src.lineage.patch_id == id
+            && matches!(src.lineage.kind.as_str(), "refine" | "coarsen_below_base")
             && src.lineage.epoch_after == epoch_before
             && epoch_hash(src.before) == src.lineage.epoch_before;
         if fresh {

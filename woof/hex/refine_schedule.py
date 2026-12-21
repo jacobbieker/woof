@@ -101,7 +101,8 @@ PATCH_SCHEMA = "woof.hex.amr_patch/1"
 
 def adapt_row_from_patch(record: Mapping[str, Any], *, adapt_index: int, t_adapt_s: float, macro_index: int,
                          macro_step_s: float, look_cadence_s: float, look_phase_s: float, determinism: str,
-                         physics_mode: str, woof_commit: str, config_hash: str) -> dict[str, Any]:
+                         physics_mode: str, woof_commit: str, config_hash: str,
+                         base_epoch: str | None = None) -> dict[str, Any]:
     """Adapt row from a generator ``lineage.json`` (``woof.hex.amr_patch/1``, rw_mpas_patch --generate).
 
     Args: record, the parsed lineage.json; the run's macro/look timing and numerics.
@@ -110,11 +111,15 @@ def adapt_row_from_patch(record: Mapping[str, Any], *, adapt_index: int, t_adapt
 
     if record.get("schema") != PATCH_SCHEMA:
         raise ScheduleError(f"patch record schema must be {PATCH_SCHEMA!r}, got {record.get('schema')!r}")
+    base_epoch = record.get("base_epoch") if base_epoch is None else base_epoch
+    if base_epoch is None:
+        raise ScheduleError("base_epoch is required: pass the run's base epoch hash (the generator records it only when "
+                            "the request names it or the patch is the first on the base)")
     lineage = {k: record["lineage"][k] for k in LINEAGE_KEYS if k in record["lineage"]}
     return adapt_row(adapt_index=adapt_index, patch_id=record["patch_id"], parent_patch_id=record["parent_patch_id"],
                      kind=record["kind"], t_adapt_s=t_adapt_s, macro_index=macro_index, macro_step_s=macro_step_s,
                      look_cadence_s=look_cadence_s, look_phase_s=look_phase_s, epoch_before=record["epoch_before"],
-                     epoch_after=record["epoch_after"], base_epoch=record["base_epoch"],
+                     epoch_after=record["epoch_after"], base_epoch=base_epoch,
                      patch_artefact=record["patch_artefact"], operator_hashes=record["operator_hashes"],
                      lineage=lineage, footprint=record["footprint"], density=record["density"],
                      source_look=record["source_look"],
