@@ -96,6 +96,13 @@ WOOF-only solar irradiance. `--physics solar_tsi_opt=1`, `solar_tsi_source` and
 is multiplied by `TSI(t)/reference` at the call's time. A series that misses the run is
 refused before the first step, and FARMS is refused with it.
 
+WOOF-only shortwave aerosol. `--physics aer_opt=1` (Tegen climatology) and `aer_opt=2`
+(user optics, fixed or gridded from WRF `auxinput15` files) hand the RRTMG shortwave the
+WRF route's per-band optics on MPAS's sounding (`woof.hex.mpasphys.aerosol_rad_v842`).
+Gridded records are put on the cells before the run starts, on one card and a fixed mesh,
+and a resumed run keeps the straight run's record times. `mp_thompson_aerosols` (MPAS's
+own `aer_opt = 3`) and FARMS are refused with them. No AOD diagnostic is published.
+
 WOOF-only Deng shallow cumulus and cumulus-radiation feedback
 (`woof.hex.mpasphys.shcu_deng_v842`; MPAS v8.4.2 has no shallow-convection scheme and
 its radiation reads no convective cloud). `config_shcu_deng_backend='hex-cuda'`

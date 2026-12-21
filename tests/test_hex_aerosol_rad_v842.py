@@ -1,0 +1,168 @@
+"""WRF's aer_opt 1 and 2 in the MPAS v8.4.2 suite route's RRTMG shortwave (woof.hex.mpasphys.aerosol_rad_v842).
+
+* the keys are the WRF route's; off is the route as before; what the route cannot serve is refused by name;
+* the auxinput15 records are staged on the cells by the WRF cut, from the straight run's start after a resume;
+* on the device the per-band optics are the WRF kernels' words on the call's sounding, handed to the shortwave
+  where Thompson's enter, and the call without the keys hands it none.
+"""
+from __future__ import annotations
+
+from datetime import datetime
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from tests.conftest import requires_gpu
+from tests.test_hex_swint_v842 import _route
+from woof.hex.mpasphys import aerosol_rad_v842 as ar
+
+F = np.float32
+GRID = ["aer_opt=2", "aer_aod550_opt=2", "aer_auxinput15=aux_<date>.nc", "aer_auxinput15_interval=3600"]
+
+
+def test_the_keys_select_the_aerosol():
+    plain = _route([])
+    assert _route(["aer_opt=0"]).receipt() == plain.receipt() and plain.aerosol_radiation is None
+    assert "aerosol_radiation" not in plain.receipt()
+    assert _route(["aer_opt=1"]).receipt()["aerosol_radiation"] == {"aer_opt": 1}
+    fixed = _route(["aer_opt=2", "aer_aod550_val=0.3", "aer_type=3"]).aerosol_radiation
+    assert fixed.option == 2 and not fixed.gridded and fixed.wrf().aer_aod550_val == 0.3
+    assert _route(GRID).aerosol_radiation.gridded
+
+
+@pytest.mark.parametrize("physics, message", [
+    (["aer_opt=3"], "mp_thompson_aerosols"),
+    (["aer_opt=1", "aer_type=2"], "read only under aer_opt=2"),
+    (["aer_aod550_val=0.3"], "read only under aer_opt=2"),
+    (["aer_opt=2", "aer_type=4"], "aer_type must be"),
+    (["aer_opt=2", "aer_ssa_val=1.5"], "fixed-value bounds"),
+    (["aer_opt=2", "aer_aod550_opt=2"], "needs aer_auxinput15"),
+    (["aer_opt=2", "aer_auxinput15=x.nc"], "would do nothing"),
+    (["aer_opt=one"], "an integer"),
+    (["aer_opt=1", "swint_opt=2"], "FARMS takes no"),
+    (["aer_opt=1", "config_radt_sw_scheme=off"], "RRTMG shortwave"),
+    (["aer_opt=1", "config_microp_scheme=mp_thompson_aerosols"], "hands its own aerosol"),
+])
+def test_what_the_route_cannot_serve_is_refused(physics, message):
+    with pytest.raises(ValueError, match=message):
+        _route(physics)
+
+
+def test_gridded_fields_need_one_card_and_a_fixed_mesh():
+    gridded, fixed = _route(GRID), _route(["aer_opt=2"])
+    refusal = lambda config, **kw: ar.runtime_refusal(config, **{**dict(execution=None, moving=None), **kw})
+    assert refusal(gridded) is None and refusal(gridded, moving=SimpleNamespace(fixed_mesh=True)) is None
+    assert "moving region" in refusal(gridded, moving=SimpleNamespace())
+    assert "same-host rank" in refusal(gridded, execution=object())
+    assert refusal(fixed, execution=object(), moving=SimpleNamespace()) is None
+    assert refusal(_route([])) is None
+
+
+def _session(config, start="2026-06-21_00:00:00"):
+    clock = SimpleNamespace(start_time=SimpleNamespace(stamp=lambda: start))
+    return SimpleNamespace(config=config, native=SimpleNamespace(
+        clock_state=clock, get_table=lambda name: (np.array(F(171.25)), ())))
+
+
+def test_a_resumed_run_reads_the_straight_runs_records(monkeypatch):
+    from woof.hex import aerosol_inputs
+    asked = []
+
+    def stage(cfg, start, *, mesh, run_seconds):
+        asked.append((start, run_seconds))
+        offsets = np.array(aerosol_inputs.run_offsets(cfg, run_seconds))
+        return np.stack([np.full((1, 4), k, F) for k in range(offsets.size)]), offsets
+    monkeypatch.setattr(aerosol_inputs, "stage_user_aerosol", stage)
+    config = _route(GRID)
+    origin = datetime(2026, 6, 21)
+    # the straight run, and one resumed 90 minutes in
+    for start, begun in (("2026-06-21_00:00:00", 0.0), ("2026-06-21_01:30:00", 5400.0)):
+        session = _session(config, start)
+        receipt = ar.attach(session, mesh=None, origin=origin, run_seconds=4 * 3600.0)
+        assert asked[-1] == (origin, 4 * 3600.0) and receipt["offsets_seconds"] == [0.0, 3600.0, 7200.0, 10800.0]
+        for model, record in ((5400.0, 1), (7199.0, 1), (7200.0, 2), (12000.0, 3)):
+            got = ar._user_inputs(session, config.aerosol_radiation.wrf(), SimpleNamespace(time_seconds=model - begun), 4)
+            assert (got["AOD5502D"] == record).all(), (start, model)
+    assert ar.attach(_session(_route(["aer_opt=2"])), mesh=None, origin=origin, run_seconds=1.0) is None
+
+
+NC, NZ = 24, 30
+
+
+def _sounding(cp):
+    rng = np.random.default_rng(9)
+    faces = np.linspace(1.0e5, 2.0e3, NZ + 1)[None] * rng.uniform(0.97, 1.0, (NC, 1))
+    levels = lambda lo, hi: np.linspace(lo, hi, NZ)[None] * rng.uniform(0.99, 1.0, (NC, 1))
+    device = lambda a: cp.asarray(np.ascontiguousarray(a, dtype=F))
+    return dict(p=device(0.5 * (faces[:, 1:] + faces[:, :-1])), t=device(levels(295, 215)), qv=device(levels(0.012, 1e-6)),
+                dz=device(levels(150, 900)), ht=device(rng.uniform(0, 1500, NC)), p8w=device(faces),
+                latitude=device(rng.uniform(-80, 80, NC)), longitude=device(rng.uniform(0, 359.9, NC)))
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_user_optics_are_the_wrf_kernels():
+    import cupy as cp
+    from woof.core.aer_opt2 import UserAerosolFrames, optics_device
+    column, session = _sounding(cp), _session(_route(GRID))
+    depth = np.linspace(0.02, 1.4, NC, dtype=F)
+    session.user_aerosol = (UserAerosolFrames([0.0], depth[None, None], ["AOD5502D"]), datetime(2026, 6, 21))
+    provider = SimpleNamespace(session=session, native=session.native)
+    got = ar.source(provider, SimpleNamespace(time_seconds=600.0))(cp, **column)
+    tau, ssa, asy, *_ = optics_device(*(column[n] for n in ("p", "t", "qv", "dz", "ht")), options=(2, 1, 1, 1),
+                                      inputs={"AOD5502D": depth}, nlayers=NZ + 1)
+    for name, want in dict(tauaer=tau, ssaaer=ssa, asyaer=asy).items():
+        assert np.array_equal(cp.asnumpy(got[name]), cp.asnumpy(want)), name
+    assert float(got["tauaer"].max()) > 0 and got["tauaer"].shape == (NC, 14, NZ + 1)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_climatology_is_the_wrf_kernels_at_wrfs_longitudes():
+    import cupy as cp
+    from woof.core import rrtmg_aerosol_optics as optics
+    from woof.core.rrtmg_sw import load_sw_tables
+    column, session = _sounding(cp), _session(_route(["aer_opt=1"]))
+    provider = SimpleNamespace(session=session, native=session.native)
+    got = ar.source(provider, SimpleNamespace(time_seconds=0.0))(cp, **column)
+    tables = load_sw_tables(aer_opt=1)
+    east = cp.asnumpy(column["longitude"])
+    monthly = optics.aer1_climatology_device(
+        column["latitude"], cp.asarray(np.where(east > 180, east - F(360), east).astype(F)), tables.aer1_climatology)
+    aerod, *_ = optics.aer1_time_pressure_device(monthly, F(171.25), column["p"], column["p8w"], tables.aer1_climatology)
+    for name, want in zip(("tauaer", "asyaer", "ssaaer"), optics.aer1_sw_optics_device(aerod, NZ + 1, tables)):
+        assert np.array_equal(cp.asnumpy(got[name]), cp.asnumpy(want)), name
+    assert float(got["tauaer"].max()) > 0
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_shortwave_takes_the_optics_only_when_given():
+    import cupy as cp
+    from woof.hex.mpasphys.rrtmg_sw_v842 import MPASShortwave, PROFILE_OUTPUTS
+    column = _sounding(cp)
+    seen = []
+
+    def swrad(fields, surface, p8w, t8w, **options):
+        seen.append(options)
+        return dict.fromkeys((*PROFILE_OUTPUTS, "rthratensw"), cp.zeros((NC, NZ), dtype=cp.float32))
+    engine = SimpleNamespace(cp=cp, rrtmg_swrad=swrad)
+    fields = dict(p3d=column["p"].T, t3d=column["t"].T, dz8w=column["dz"].T)
+    asked = {}
+
+    def source(cp_, **sounding):
+        asked.update(sounding)
+        return "optics"
+    common = dict(lat_cell=column["latitude"] * F(0.017453292), lon_cell=column["longitude"] * F(0.017453292),
+                  microp_scheme="mp_thompson", config_microp_re=False, degrad=0.017453292)
+    call = lambda **more: MPASShortwave.radiation_sw_from_MPAS(
+        engine, fields, {}, column["p8w"].T, column["p8w"].T, **common, **more)
+    call()
+    call(aerosol_source=source, aerosol_qv=column["qv"].T, ht=column["ht"])
+    assert seen[0]["aer_opt"] == 0 and "aerosol" not in seen[0]
+    assert seen[1]["aer_opt"] == 2 and seen[1]["aerosol"] == "optics"
+    for name in ("p", "t", "qv", "dz", "ht", "p8w"):
+        assert np.array_equal(cp.asnumpy(asked[name]), cp.asnumpy(column[name])), name
+        assert asked[name].flags.c_contiguous
+    assert np.abs(cp.asnumpy(asked["longitude"] - column["longitude"])).max() < 1e-3
