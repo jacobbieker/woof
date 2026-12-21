@@ -18,6 +18,7 @@ import math
 import os
 import pathlib
 import re
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -106,7 +107,31 @@ PARTIAL_INOUT_IDENTITY: dict[str, list[tuple[int, str]]] = {
     "w_filter_lap4_v841_f32": [(12, "axis0_endpoints")],
     # writes the first n words of tend (argument 0) and leaves the rest
     "external_tendency_f32": [(2, "flat_from_arg0")],
+    # returns before writing rho_u_perturbation (argument 10) on an edge whose two cells are both outside
+    # n_cells_solve (a halo-only edge of a partitioned or limited-area launch): the tangent keeps the incoming value
+    # there, so the reverse passes the incoming gradient through on exactly those edges. THE BREAKAGE THIS PREVENTS:
+    # a unit direction and a unit seed on such an edge read tangent 1, adjoint 0 (the taped reverse returned zero).
+    "divergence_damping_f32": [(10, "halo_only_edges")],
 }
+
+def _halo_only_edges_pass_through(name: str, inputs_dev: dict, arg_specs: list, gx: "cp.ndarray",
+                                   gy: "cp.ndarray") -> None:
+    """divergence_damping_f32's untouched edges: add the incoming gradient of rho_u_perturbation to its outgoing
+    gradient at every level of each valid edge whose two cells are both at or past n_cells_solve (the forward
+    returns there before writing). Arguments: cells_on_edge 3, n_cells_solve 6, nlev 7, nedges 9; the array is
+    (nlev, nedges) in level-major order (lidx(k, edge, nedges))."""
+    if name != "divergence_damping_f32":
+        raise ValueError(f"halo_only_edges pass-through is defined for divergence_damping_f32, not {name}")
+    n_solve = int(_scalar_val(arg_specs[6]))
+    nlev, nedges = int(_scalar_val(arg_specs[7])), int(_scalar_val(arg_specs[9]))
+    coe = inputs_dev[3].reshape(-1)[: 2 * nedges].reshape(nedges, 2)
+    skipped = cp.flatnonzero((coe[:, 0] >= n_solve) & (coe[:, 1] >= n_solve))
+    if int(skipped.size) == 0:
+        return
+    gxv = gx.reshape(-1)[: nlev * nedges].reshape(nlev, nedges)
+    gyv = gy.reshape(-1)[: nlev * nedges].reshape(nlev, nedges)
+    gxv[:, skipped] += gyv[:, skipped]
+
 
 # Initial per-thread Wengert-tape node budgets (auto-expands on overflow).
 DEFAULT_MAX_NODES: dict[str, int] = {
@@ -184,14 +209,18 @@ _SCATTER_FN: cp.RawKernel | None = None
 _SPECIAL_MOD: cp.RawModule | None = None
 _MANIFEST_CACHE: dict[str, Any] | None = None
 
-# Reusable GPU tape scratch buffers (avoids repeated huge allocs/frees)
-_TAPE_POOL: dict[str, Any] = {
-    "nodes": None,
-    "adj": None,
-    "n_nodes": None,
-    "overflow": None,
-    "peak": None,
-}
+# Each rank worker writes the tape, including when device IDs repeat.
+_TAPES = threading.local()
+_TAPE_KEYS = ("nodes", "adj", "n_nodes", "overflow", "peak")
+
+
+def _tape_pool() -> dict[str, Any]:
+    if not hasattr(_TAPES, "pools"):
+        _TAPES.pools = {}
+    device = cp.cuda.runtime.getDevice()
+    if device not in _TAPES.pools:
+        _TAPES.pools[device] = dict.fromkeys(_TAPE_KEYS)
+    return _TAPES.pools[device]
 
 
 def _get_manifest() -> dict[str, Any]:
@@ -271,7 +300,8 @@ def _piece_budget_bytes() -> int | None:
 
 
 def _tape_pool_bytes() -> int:
-    return sum(int(_TAPE_POOL[k].nbytes) for k in ("nodes", "adj") if _TAPE_POOL[k] is not None)
+    pool = _tape_pool()
+    return sum(int(pool[k].nbytes) for k in ("nodes", "adj") if pool[k] is not None)
 
 
 def _facade_piece_threads(max_nodes: int, is_fp64: bool) -> int | None:
@@ -333,9 +363,8 @@ def _get_special_mod() -> cp.RawModule:
 
 
 def clear_tape_pool() -> None:
-    """Release reusable dycore Wengert-tape GPU scratch buffers."""
-    for k in ("nodes", "adj", "n_nodes", "overflow", "peak"):
-        _TAPE_POOL[k] = None
+    """Release the calling worker's tape on the active device."""
+    _tape_pool().update(dict.fromkeys(_TAPE_KEYS))
     cp.get_default_memory_pool().free_all_blocks()
 
 
@@ -346,36 +375,37 @@ def _ensure_tape(n_threads: int, max_nodes: int, *, is_fp64: bool = False):
     total_nodes = int(n_threads) * int(max_nodes)
     need_nodes_bytes = total_nodes * node_bytes
     # Release oversized cached buffers (> 2 GiB) before allocating smaller/larger ones
-    cur_nodes = _TAPE_POOL["nodes"]
+    pool = _tape_pool()
+    cur_nodes = pool["nodes"]
     if cur_nodes is not None and cur_nodes.nbytes > 2 * 1024**3 and cur_nodes.nbytes > 2 * need_nodes_bytes:
         clear_tape_pool()
-    if _TAPE_POOL["nodes"] is None or _TAPE_POOL["nodes"].nbytes < need_nodes_bytes:
-        _TAPE_POOL["nodes"] = None
-        _TAPE_POOL["adj"] = None
+    if pool["nodes"] is None or pool["nodes"].nbytes < need_nodes_bytes:
+        pool["nodes"] = None
+        pool["adj"] = None
         cp.get_default_memory_pool().free_all_blocks()
         # in 8-byte words: a real grid's tape passes 2**31 bytes, and the MLX backend sizes an array by its
         # element count in int32 (the kernels take the pointer; the element type is not read)
-        _TAPE_POOL["nodes"] = cp.empty(-(-need_nodes_bytes // 8), dtype=cp.uint64)
-    if _TAPE_POOL["adj"] is None or _TAPE_POOL["adj"].dtype != adj_dtype or _TAPE_POOL["adj"].size < total_nodes:
-        _TAPE_POOL["adj"] = cp.empty(total_nodes, dtype=adj_dtype)
+        pool["nodes"] = cp.empty(-(-need_nodes_bytes // 8), dtype=cp.uint64)
+    if pool["adj"] is None or pool["adj"].dtype != adj_dtype or pool["adj"].size < total_nodes:
+        pool["adj"] = cp.empty(total_nodes, dtype=adj_dtype)
     global TAPE_PEAK_BYTES
     TAPE_PEAK_BYTES = max(TAPE_PEAK_BYTES, _tape_pool_bytes())
-    if _TAPE_POOL["n_nodes"] is None or _TAPE_POOL["n_nodes"].size < n_threads:
-        _TAPE_POOL["n_nodes"] = cp.empty(n_threads, dtype=cp.uint32)
-    if _TAPE_POOL["overflow"] is None:
-        _TAPE_POOL["overflow"] = cp.zeros(1, dtype=cp.int32)
+    if pool["n_nodes"] is None or pool["n_nodes"].size < n_threads:
+        pool["n_nodes"] = cp.empty(n_threads, dtype=cp.uint32)
+    if pool["overflow"] is None:
+        pool["overflow"] = cp.zeros(1, dtype=cp.int32)
     else:
-        _TAPE_POOL["overflow"].fill(0)
-    if _TAPE_POOL["peak"] is None:
-        _TAPE_POOL["peak"] = cp.zeros(1, dtype=cp.uint32)
+        pool["overflow"].fill(0)
+    if pool["peak"] is None:
+        pool["peak"] = cp.zeros(1, dtype=cp.uint32)
     else:
-        _TAPE_POOL["peak"].fill(0)
+        pool["peak"].fill(0)
     return (
-        _TAPE_POOL["nodes"],
-        _TAPE_POOL["adj"],
-        _TAPE_POOL["n_nodes"],
-        _TAPE_POOL["overflow"],
-        _TAPE_POOL["peak"],
+        pool["nodes"],
+        pool["adj"],
+        pool["n_nodes"],
+        pool["overflow"],
+        pool["peak"],
     )
 
 
@@ -740,6 +770,8 @@ def _make_generated_entry(name: str, family: str, stem: str, kmeta: dict[str, An
                         elif mode == "flat_from_arg0":
                             n0 = max(0, int(_scalar_val(arg_specs[0])))
                             grads[idx_io].reshape(-1)[n0:] = gy_c.reshape(-1)[n0:]
+                        elif mode == "halo_only_edges":
+                            _halo_only_edges_pass_through(name, inputs_dev, arg_specs, grads[idx_io], gy_c)
 
             return grads
 
@@ -1282,8 +1314,7 @@ def release_module_state() -> None:
     PARALLEL_SCATTER_CALLS = 0
     PIECED_LAUNCHES.clear()
     TAPE_PEAK_BYTES = 0
-    for k in list(_TAPE_POOL):
-        _TAPE_POOL[k] = None
+    _TAPES.pools = {}
     _det_scatter.release_module_state()
 
 

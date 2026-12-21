@@ -666,6 +666,19 @@ if command -v objdump >/dev/null && objdump --version 2>&1 | grep -q 'GNU objdum
         echo "shr_flux_atmOcn's maths calls changed (${obj}/atmocn_calls.txt)" >&2
         exit 6
     fi
+    # the other schemes' (COARE, UA, the diurnal cycle) and their functions'
+    for want in "shr_flux_atmocn_ua:__powidf2 log pow " "shr_flux_atmocn_diurnal:__powidf2 atan exp log pow " \
+                "psi_ua:atan log pow " "qsat_ua:exp " "rough_ua:exp pow " "cuberoot:pow " \
+                "cor30a:__powidf2 exp log pow " "psiuo:atan exp log pow " "psit_30:atan exp log pow "; do
+        fn=${want%%:*}
+        objdump -dr --no-show-raw-insn --disassemble=__shr_flux_mod_MOD_${fn} shr_flux_mod.o \
+            | grep -oE 'R_X86_64_PLT32\s+\S+' | awk '{print $2}' | sed 's/-0x4$//' | sort -u > "${fn}_calls.txt"
+        if [[ "$(grep -xE '(exp|log|pow|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf|tanh|log10|__powidf2)[fl]?' \
+                 "${fn}_calls.txt" | tr '\n' ' ')" != "${want#*:}" ]]; then
+            echo "${fn}'s maths calls changed (${obj}/${fn}_calls.txt)" >&2
+            exit 6
+        fi
+    done
 fi
 # the cut's only libm call is seq_flux_ocnalb_mct's cosz**1.7 (pow); shr_orb_mod's (compiled verbatim, all
 # its routines) are trig: the albedo reaches shr_orb_decl's and shr_orb_cosz's sin, cos and asin
