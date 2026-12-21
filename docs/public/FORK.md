@@ -4869,15 +4869,20 @@ interpolation of WIS2 SYNOP snow depth (`woof/ingest/snow_depth_da.py`). It
 follows Brasnett (1999) with ECMWF's operational parameters (de Rosnay et al.
 2014) and is written from the papers. It runs last among the snow passes:
 `WOOF_SNOW_DA=oi` on the WRF route, `woof hex init --snow-da oi`
-(`WOOF_HEX_SNOW_DA`) on hex, and `woof obs snowda apply FILE` on a wrfinput
-or an MPAS init/restart, as a cycled run's surface step between cycles. Both
-variables are in the prepared-start identity. The solve is exact and
+(`WOOF_HEX_SNOW_DA`) on hex, `woof run --wrfinput DIR --snow-da oi` for a
+cycled WRF leg, and `woof obs snowda apply FILE` on a wrfinput or an MPAS
+init/restart between cycles. Both variables are in the prepared-start
+identity, and `--snow-da` is bound into the run's import receipt and
+checkpoint identity. The solve is exact and
 deterministic, a host step at preparation, so CUDA and Metal hosts get the
 same words. It is off by default.
 Limitations:
 - No WRF oracle exists for it.
 - SNOTEL is kept for verification only.
-- The cycle doors do not call the file step for you yet.
+- `woof hex cycle` does not run it for you: give it a parent init made with
+  `woof hex init --snow-da oi`.
+- `--snow-da` refuses a layered Noah-MP restart (a `--restart-from` wrfrst
+  of a Noah-MP run).
 - The `bkr/obs` store's snow depth currently spans 2026-10-06 to 2026-11-09.
 
 Observed sea ice at the start is **the default on the WRF route** (user decision

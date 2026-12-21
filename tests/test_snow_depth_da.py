@@ -326,3 +326,130 @@ def test_the_file_step_refuses_a_layered_noahmp_state(tmp_path):
 
 def test_a_box_reaching_a_pole_takes_every_longitude():
     assert da._bbox(np.array([88.0, 89.0]), np.array([10.0, 20.0]), 2.25)[2:] == (-180.0, 180.0)
+
+
+def _wrf_planes(n=15):
+    lat, lon = _grid(n=n)
+    zero = np.zeros(lat.shape, np.float32)
+    return {"XLAT": lat.astype(np.float32), "XLONG": lon.astype(np.float32), "HGT": zero.copy(),
+            "LANDMASK": np.ones(lat.shape, np.float32), "XICE": zero.copy(), "SNOW": zero.copy(),
+            "SNOWH": zero.copy(), "SNOWC": zero.copy()}
+
+
+def test_cycle_door_analyses_without_touching_its_input_and_a_resume_reuses_it(tmp_path):
+    raw = _wrf_planes()
+    before = {name: value.copy() for name, value in raw.items()}
+    reader = _reader(_obs(60.0, 10.0, 0.2))
+    planes, receipt, arrays = da.wrf_door({1: raw}, {1: VALID}, reader=reader)
+    assert all(np.array_equal(raw[n], before[n]) for n in raw)
+    assert sorted(planes[1]) == ["SNOW", "SNOWC", "SNOWH"] and planes[1]["SNOWH"].dtype == np.float32
+    assert planes[1]["SNOWH"][7, 7] > 0.06 and planes[1]["SNOWC"][7, 7] == 1.0
+    domain = receipt["domains"]["d01"]
+    assert domain["analysis"] == "oi" and domain["valid_time"] == "2026-02-01T12:00Z"
+    saved = tmp_path / da.WRF_SAVED
+    np.savez(saved, **arrays)
+
+    def unreadable(*a):
+        raise AssertionError("a resume reads no observation")
+    again, receipt_again, _ = da.wrf_door({1: raw}, {1: VALID}, saved=saved, reader=unreadable)
+    assert receipt_again == receipt
+    assert all(np.array_equal(again[1][n], planes[1][n]) for n in planes[1])
+    other = dict(raw, SNOWH=raw["SNOWH"] + np.float32(0.5))
+    with pytest.raises(ValueError, match="resume"):
+        da.wrf_door({1: other}, {1: VALID}, saved=saved, reader=unreadable)
+
+
+def test_cycle_door_names_an_empty_window_and_refuses_what_it_cannot_analyse(capsys):
+    raw = _wrf_planes()
+    planes, receipt, _ = da.wrf_door({1: raw}, {1: VALID}, reader=_reader(_obs([], [], [])))
+    assert planes[1] == {}
+    assert receipt["domains"]["d01"]["analysis"].startswith("none: no SYNOP snow-depth report within")
+    assert "warning: snow DA: no SYNOP snow-depth report" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="ISNOW"):
+        da.wrf_door({1: dict(raw, ISNOW=raw["SNOW"])}, {1: VALID}, reader=_reader(_obs(60.0, 10.0, 0.2)))
+    del raw["SNOWH"]
+    with pytest.raises(ValueError, match="SNOWH"):
+        da.wrf_door({1: raw}, {1: VALID}, reader=_reader(_obs(60.0, 10.0, 0.2)))
+
+
+@pytest.mark.parametrize("valid, words", [(datetime(2026, 12, 1, tzinfo=timezone.utc), "STALE"),
+                                          (datetime(2026, 1, 1, tzinfo=timezone.utc), "begins after")])
+def test_a_store_that_does_not_reach_the_start_is_named(monkeypatch, valid, words):
+    monkeypatch.setattr(da, "coverage", lambda: (datetime(2026, 10, 6, tzinfo=timezone.utc),
+                                                datetime(2026, 11, 9, tzinfo=timezone.utc)))
+    assert words in da._coverage_note(valid, 3.0)
+
+
+def test_the_wrf_input_door_takes_the_flag_off_by_default():
+    import argparse
+
+    from woof.da.analysis_door import add_snow_da_argument
+
+    parser = argparse.ArgumentParser()
+    add_snow_da_argument(parser)
+    assert parser.parse_args([]).snow_da is None and parser.parse_args(["--snow-da", "oi"]).snow_da == "oi"
+
+
+def test_wrf_input_preparation_binds_the_analysis_and_a_restart_reuses_it(tmp_path, monkeypatch):
+    """The door's preparation: off adds nothing; on analyses before land use, records, keys and resumes."""
+    from datetime import timedelta
+    from types import MappingProxyType
+
+    import woof.obs.snow_ice_verif as verif
+    from test_prepared_document_recovery import _source
+    from woof import wrfinput_forecast
+    from woof.core import landuse
+    from woof.ingest import wrfinput, wrfinput_nest_initial
+    from woof.static import projection
+
+    text, report, exp, namelist, _ = _source(tmp_path, monkeypatch)
+    boundary = tmp_path / "wrfbdy_d01"
+    boundary.write_bytes(b"boundary input")
+    inputs = {}
+    for domain in exp.domains:
+        inputs[domain.grid_id] = tmp_path / f"wrfinput_d{domain.grid_id:02d}"
+        inputs[domain.grid_id].write_bytes(b"state input")
+    run = SimpleNamespace(toml_text=text, namelist_input=namelist, wrfbdy_path=boundary, wrfinput_paths=inputs,
+                          substitution_report=report,
+                          coverage=SimpleNamespace(coverage_seconds=exp.run_seconds, times=(exp.start_time,),
+                                                   end=exp.start_time + timedelta(seconds=exp.run_seconds),
+                                                   forcing_interval_seconds=3600.))
+    attrs = dict(MMINLU="MODIFIED_IGBP_MODIS_NOAH", NUM_LAND_CAT=21, ISWATER=17, ISLAKE=21, ISICE=15,
+                 ISURBAN=13, ISOILWATER=14, CEN_LAT=60., USE_THETA_M=0)
+    raw = _wrf_planes()
+    raw.update({n: np.zeros(raw["XLAT"].shape, np.float32)
+                for n in ("LU_INDEX", "ISLTYP", "TSLB", "SST", "MAPFAC_M", "MAPFAC_U", "MAPFAC_V", "F", "E")})
+    monkeypatch.setattr(wrfinput, "read_wrfinput", lambda path, **kw: wrfinput.RestoredDomain(
+        path=path, raw=MappingProxyType(raw), dimensions={}, global_attributes=attrs, mapped_variables=(),
+        auxiliary_variables=()))
+    monkeypatch.setattr(wrfinput, "read_wrfbdy", lambda *a, **kw: object())
+    monkeypatch.setattr(wrfinput_nest_initial, "nest_input_start",
+                        lambda restored, parent, **kw: SimpleNamespace(restored=restored, receipt={}))
+    monkeypatch.setattr(wrfinput_nest_initial, "feed_back_file_fields", lambda parent, nest, **kw: parent)
+    seen = []
+    monkeypatch.setattr(landuse, "initialize_landuse", lambda *a, **kw: seen.append(kw["snow"]) or object())
+    monkeypatch.setattr(projection, "grids_from_projection_config", lambda exp: [object() for _ in exp.domains])
+    reader = _reader(_obs(60.0, 10.0, 0.2, times=[np.datetime64(exp.start_time.replace(tzinfo=None), "s")]))
+    monkeypatch.setattr(verif, "read_wis2_snow", reader)
+
+    off = wrfinput_forecast.prepare_wrf_run(run, tmp_path / "off")
+    assert not reader.calls and "snow_da" not in json.loads(off.artifact_paths["preparation_receipt"].read_text())
+    assert not list(off.prepared_root.glob("*.npz"))
+    seen.clear()
+
+    on = wrfinput_forecast.prepare_wrf_run(run, tmp_path / "on", snow_da="oi")
+    receipt = json.loads(on.artifact_paths["preparation_receipt"].read_text())
+    assert receipt["snow_da"]["domains"]["d01"]["analysis"] == "oi"
+    assert "snow_da" in receipt["source_files"] and "snow_da" in on.artifact_paths
+    assert on.domains[0].restored.raw["SNOWH"][7, 7] > 0.06 and seen[0][7, 7] > 0.0
+    assert raw["SNOWH"][7, 7] == 0.0
+
+    def unreadable(*a):
+        raise AssertionError("a resume reads no observation")
+    monkeypatch.setattr(verif, "read_wis2_snow", unreadable)
+    again = wrfinput_forecast.prepare_wrf_run(run, tmp_path / "on", snow_da="oi", resume=True)
+    assert again.prepared_root == on.prepared_root and dict(again.authority_sha256) == dict(on.authority_sha256)
+    with pytest.raises(ValueError, match="checkpoint"):
+        wrfinput_forecast.prepare_wrf_run(run, tmp_path / "off", snow_da="oi", resume=True)
+    with pytest.raises(ValueError):
+        wrfinput_forecast.prepare_wrf_run(run, tmp_path / "on")

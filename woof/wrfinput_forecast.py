@@ -437,7 +437,7 @@ def admit_wrf_forecast(run, exp):
 
 def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
                     soil_source=None, boundary_pair_file=None,
-                    admit_forecast=None) -> WrfTreeInputs:
+                    admit_forecast=None, snow_da=None, resume=False) -> WrfTreeInputs:
     """Validate the complete CPU handoff and bind the exact input bytes.
 
     ``admit_forecast(run, exp)`` is the forecast door's own question about
@@ -446,7 +446,12 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
     ``boundary_pair_file`` (the analysis door's IAU start) is the WRF-form state the boundary's
     first record is the coupling of, when it is not the run's wrfinput: the analysis the IAU
     window forces the background toward.  It is read, held to the first record by the same
-    pair check, and bound into the input hashes like every other input file."""
+    pair check, and bound into the input hashes like every other input file.
+
+    ``snow_da="oi"`` (``--snow-da``, off by default) analyses SYNOP snow depth onto each
+    domain's SNOW/SNOWH as read (:func:`woof.ingest.snow_depth_da.wrf_door`); the analysed
+    planes and their receipt are kept beside the import receipt and bound into it, and
+    ``resume`` (``--restart``) reuses them instead of reading observations again."""
     import re
     import tomllib
     from woof.config import ConfigurationRefused, soil_layer_count
@@ -595,6 +600,28 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
             paths[key] = Path(source['path'])
             original_hashes[key] = source['sha256']
         restored_by_id[domain.grid_id] = restored
+    snow_da_receipt = snow_da_arrays = None
+    if snow_da == 'oi':
+        from woof.ingest import snow_depth_da
+        saved = Path(directory)/snow_depth_da.WRF_SAVED
+        if not saved.is_file():
+            if resume:
+                raise ValueError(f'--snow-da oi with --restart: the state comes from the checkpoint and {saved} '
+                                 'is not there, so an analysis now would change nothing the run integrates')
+            saved = None
+        # Before land use and the land state are initialised, so both see the analysed snow.
+        planes, snow_da_receipt, snow_da_arrays = snow_depth_da.wrf_door(
+            {domain.grid_id: restored_by_id[domain.grid_id].raw for domain in exp.domains},
+            {domain.grid_id: run.restart_clock.valid_time if warm else domain.start_time or exp.start_time
+             for domain in exp.domains}, saved=saved)
+        for grid_id, changed in planes.items():
+            if changed:
+                restored = restored_by_id[grid_id]
+                restored_by_id[grid_id] = replace(restored, raw=MappingProxyType({**restored.raw, **changed}))
+        paths['snow_da_code'] = Path(snow_depth_da.__file__).resolve()
+        original_hashes['snow_da_code'] = _sha(paths['snow_da_code'])
+        original_hashes['snow_da'] = hashlib.sha256(
+            json.dumps(snow_da_receipt, sort_keys=True).encode('utf-8')).hexdigest()
     for domain in exp.domains:
         cfg = domain.run
         restored = restored_by_id[domain.grid_id]
@@ -677,6 +704,7 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
     for name, path in paths.items():
         if _sha(path) != original_hashes[name]:
             raise ValueError(f'{path}: changed while its input fields were read')
+    requested_directory = Path(directory)
     directory, reused = preparation_directory(
         directory, receipt='wrf-import.json', source_files=original_hashes,
         documents={'experiment.toml': config.encode('utf-8')})
@@ -758,6 +786,17 @@ def prepare_wrf_run(run, directory: Path, *, run_seconds: float | None = None,
                 f'd{bundle.grid_id:02d}': dict(bundle.restored.warm_start.dispositions)
                 for bundle in bundles},
         }
+    if snow_da_receipt is not None:
+        receipt['snow_da'] = snow_da_receipt
+        saved = directory/snow_depth_da.WRF_SAVED
+        if not reused:
+            # A resume that moved to a new generation keeps the planes it reused, byte for byte.
+            earlier = requested_directory/snow_depth_da.WRF_SAVED
+            if earlier.is_file():
+                saved.write_bytes(earlier.read_bytes())
+            else:
+                np.savez(saved, **snow_da_arrays)
+        paths['snow_da'] = saved
     write_document(receipt_path, json_bytes(receipt), reused=reused)
     paths.update(experiment_config=config_path, preparation_receipt=receipt_path)
     hashes = {name:_sha(path) for name,path in paths.items()}
@@ -1093,22 +1132,15 @@ def build_parser(*, prog=None):
     parser.add_argument('--benchmark', action='store_true',
                         help='time the forecast as a benchmark: no products, no post-run '
                              'verification, then a read, init, first step, steps and write summary')
-    from woof.da.analysis_door import add_analysis_arguments
+    from woof.da.analysis_door import add_analysis_arguments, add_snow_da_argument
     add_analysis_arguments(parser, worker=True)
+    add_snow_da_argument(parser)
     parser.add_argument('--_worker', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--_output-owner', help=argparse.SUPPRESS)
     return parser
 
 
 DOOR = 'woof run --wrfinput'
-
-
-def _door_initialization(initialization, plan_path, outdir):
-    """``initialization``, or the analysis door's wrapper of it when a plan was resolved."""
-    if plan_path is None:
-        return initialization
-    from woof.da.analysis_door import AnalysisInitialization, load_plan
-    return AnalysisInitialization(initialization, load_plan(plan_path), outdir=outdir)
 
 
 #: Backends with no NVIDIA card for the supervisor to select.  The supervised
@@ -1136,7 +1168,7 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
                      output_owner=None, soil_source=None, ensemble_request=None,
                      restart_from=None, benchmark=False, analysis=None,
                      checkpoint_at=None, lake_state=None, lake_state_path=None, edge_hold=None,
-                     edge_advect_minutes=None):
+                     edge_advect_minutes=None, snow_da=None):
     import os
     import subprocess
     import sys
@@ -1145,6 +1177,12 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
     # WRF-directory go/run launches share the same catalog admission as
     # configured go launches: an invalid name must fail before integration.
     admit_render_products(render_products)
+    if snow_da not in (None, 'off', 'oi'):
+        raise ValueError(f"--snow-da {snow_da!r} must be one of off, oi")
+    if snow_da != 'oi' and os.environ.get('WOOF_SNOW_DA', '').strip().lower() == 'oi' and not relaunched:
+        # That variable is the preparation routes' switch; said so the setting is not taken as applied.
+        print(f'{DOOR}: WOOF_SNOW_DA=oi does not reach this door; pass --snow-da oi to analyse the '
+              "input's snow.", file=sys.stderr)
     exclusive_gpu = supervised_launch(exclusive_gpu)
     from woof.stage_reuse import claim_run_output
     from woof.wrfinput_door import resolve_wrfinput_run
@@ -1308,6 +1346,8 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
                 command += ['--checkpoint-at', ','.join(checkpoint_instants)]
             if analysis_plan is not None:
                 command += ['--analysis-plan', str(analysis_plan)]
+            if snow_da == 'oi':
+                command += ['--snow-da', 'oi']
             command += ProgressOptions.worker_flags(progress_options)
             urban_columns = wrfinput_urban_columns(run)
             pricing = ({} if urban_columns is None else
@@ -1373,6 +1413,7 @@ def run_wrf_forecast(directory, outdir, *, run_seconds=None, restart=None,
         inputs = prepare_wrf_run(run, worker_output/'input', run_seconds=run_seconds,
                                  admit_forecast=admit_wrf_forecast,
                                  **({} if soil_source is None else {'soil_source': soil_source}),
+                                 **({} if snow_da != 'oi' else {'snow_da': snow_da, 'resume': restart is not None}),
                                  **({} if plan_document is None or not plan_document.get('boundary_pair_file')
                                     else {'boundary_pair_file': plan_document['boundary_pair_file']}))
         if marks is not None:
@@ -1477,7 +1518,7 @@ def _run_from_args(args, request, *, in_process):
                            analysis=analysis_request(args),
                            checkpoint_at=args.checkpoint_at,
                            lake_state=args.lake_state, lake_state_path=args.lake_state_path,
-                           edge_hold=args.edge_hold,
+                           edge_hold=args.edge_hold, snow_da=args.snow_da,
                            edge_advect_minutes=args.edge_advect_minutes,
                            **({} if request is None else {"ensemble_request": request.receipt()}))
 

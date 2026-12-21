@@ -42,7 +42,9 @@ Switches (each off by default)
 * WRF route: ``WOOF_SNOW_DA=oi``, in ``preprocess_land_surface_soil`` after the IMS, SNODAS and
   sea-ice passes.
 * Hex: ``woof hex init --snow-da oi`` (``WOOF_HEX_SNOW_DA``), after the IMS and SNODAS passes.
-* A cycled run (or a WOOF-RDA surface step): ``woof obs snowda apply FILE --valid T`` on the
+* A cycled WRF leg: ``woof run --wrfinput DIR --snow-da oi`` (:func:`wrf_door`), on the state the
+  WRF-input door read, before the forecast.  ``WOOF_SNOW_DA`` does not reach this door.
+* Any other cycled run (or a WOOF-RDA surface step): ``woof obs snowda apply FILE --valid T`` on the
   wrfinput / wrfvar_output or MPAS init/restart/analysis it starts from.
 
 Both variables are in the prepared-start key (:mod:`woof.ingest.surface_start_env`).  An
@@ -320,6 +322,38 @@ def observe(valid_time: datetime, lat, lon, *, params=None, reader=None):
     return obs, identity
 
 
+def coverage() -> tuple[datetime, datetime] | None:
+    """First and last snow-depth report in the store (reads its time and snow_depth columns)."""
+
+    import xarray as xr
+
+    from woof.obs.snow_ice_verif import WIS2_LAND, _icechunk_store
+
+    ds = xr.open_zarr(_icechunk_store(WIS2_LAND, None), consolidated=False)
+    times = ds["time"].values.astype("datetime64[s]")
+    times = times[np.isfinite(ds["snow_depth"].values)]
+    if not times.size:
+        return None
+    return tuple(datetime.fromisoformat(str(t)).replace(tzinfo=timezone.utc) for t in (times.min(), times.max()))
+
+
+def _coverage_note(valid_time: datetime, window_h: float) -> str:
+    try:
+        span = coverage()
+    except Exception as error:  # noqa: BLE001 - this only words a warning
+        return f"the store's coverage could not be read ({type(error).__name__})"
+    if span is None:
+        return "the store holds no snow depth at all"
+    first, last = span
+    text = f"the store's snow depth runs {first:%Y-%m-%dT%H:%MZ} to {last:%Y-%m-%dT%H:%MZ}"
+    window = timedelta(hours=float(window_h))
+    if _utc(valid_time) - window > last:
+        text += ", STALE: it ends before this start (refresh the store)"
+    elif _utc(valid_time) + window < first:
+        text += ", and begins after this start"
+    return text
+
+
 # --------------------------------------------------------------------------- seams
 def run(*, lat, lon, elev, land, snow, snowh, valid_time, spacing_m=0.0, chosen_by="", params=None,
         reader=None):
@@ -328,6 +362,16 @@ def run(*, lat, lon, elev, land, snow, snowh, valid_time, spacing_m=0.0, chosen_
     obs, identity = observe(valid_time, np.asarray(lat)[np.asarray(land, bool)] if np.any(land) else lat,
                             np.asarray(lon)[np.asarray(land, bool)] if np.any(land) else lon,
                             params=params, reader=reader)
+    if obs is not None and not obs["depth"].size:
+        # Named, never a quiet no-op: an empty window is either a domain with no station or a
+        # store that does not reach the valid time.
+        reason = (f"no SYNOP snow-depth report within +-{(params or PARAMS)['window_h']:g} h of "
+                  f"{_utc(valid_time):%Y-%m-%dT%H:%MZ} over the domain")
+        if reader is None:
+            reason += f"; {_coverage_note(valid_time, (params or PARAMS)['window_h'])}"
+        _note(f"{reason}; the start's snow stays", warning=True)
+        return snow, snowh, {"choice": "oi", "chosen_by": chosen_by, **identity,
+                             "analysis": f"none: {reason}"}, None
     if obs is None:
         _note(f"{identity}; the start's snow stays", warning=True)
         return snow, snowh, {"choice": "oi", "chosen_by": chosen_by, "analysis": f"none: {identity}"}, None
@@ -421,6 +465,88 @@ def overlay_mesh(*, lat_deg, lon_deg, elev, spacing_m, land, snow, snowh, snowc,
     out_snowc[changed] = (out_snow[changed] >= cover_threshold_kg_m2).astype(out_snowc.dtype)
     receipt["cells_capped"] = int(np.count_nonzero(over))
     return out_snow, out_snowh, out_snowc, receipt
+
+
+# --------------------------------------------------------------------------- the WRF cycle door
+#: What the WRF-input door keeps in the run's prepared inputs: the analysed planes and the receipt,
+#: so that ``--restart`` resumes the same start whatever the live store holds by then.
+WRF_SAVED = "snow-da.npz"
+_LAYERED = ("ISNOW", "SNEQV", "isnowxy", "sneqvxy")
+
+
+def _digest(*arrays) -> str:
+    h = hashlib.sha256()
+    for array in arrays:
+        a = np.ascontiguousarray(array)
+        h.update(f"{a.dtype.str}{a.shape}".encode())
+        h.update(a.tobytes())
+    return h.hexdigest()
+
+
+def _wrf_domain(raw, valid_time, *, reader=None) -> tuple[dict, dict]:
+    """One domain's ``(changed planes, receipt)`` from the state the WRF-input door read."""
+
+    from woof.ingest.snow_analysis import _cell_spacing_m
+
+    layered = sorted(set(_LAYERED) & set(raw))
+    if layered:
+        raise ValueError(f"--snow-da oi: the input holds a layered Noah-MP snow state ({', '.join(layered)}) "
+                         "and this analysis changes SNOW/SNOWH only; use it on a real.exe or WRFDA wrfinput")
+    missing = sorted({"XLAT", "XLONG", "HGT", "LANDMASK", "SNOW", "SNOWH"} - set(raw))
+    if missing:
+        raise ValueError(f"--snow-da oi: the input carries no {', '.join(missing)}, which the snow analysis needs")
+    lat, lon = (np.asarray(raw[name], np.float64) for name in ("XLAT", "XLONG"))
+    land = np.asarray(raw["LANDMASK"]) >= 0.5
+    for name in ("XICE", "SEAICE", "LAKEMASK"):
+        if name in raw:
+            land &= np.asarray(raw[name]) < 0.5
+    snow, snowh, receipt, changed = run(
+        lat=lat, lon=lon, elev=np.asarray(raw["HGT"], np.float64), land=land,
+        snow=np.asarray(raw["SNOW"], np.float64), snowh=np.asarray(raw["SNOWH"], np.float64),
+        valid_time=valid_time, spacing_m=_cell_spacing_m(lat, lon), chosen_by="--snow-da", reader=reader)
+    planes = {}
+    if changed is not None:
+        for name, values in (("SNOW", snow), ("SNOWH", snowh)):
+            planes[name] = np.array(raw[name], copy=True)
+            planes[name][changed] = values[changed]
+        if "SNOWC" in raw:
+            # The init's snow-cover rule (10 kg m-2), as apply_file.
+            planes["SNOWC"] = np.array(raw["SNOWC"], copy=True)
+            planes["SNOWC"][changed] = snow[changed] >= 10.0
+    return planes, receipt
+
+
+def wrf_door(raw_by_id: dict, valid_times: dict, *, saved=None, reader=None) -> tuple[dict, dict, dict]:
+    """``woof run --wrfinput --snow-da oi``: ``(planes by domain, receipt, arrays to keep)``.
+
+    ``raw_by_id`` maps a domain id to the WRF-named planes the door read; nothing in it is
+    changed.  ``saved`` is an earlier :data:`WRF_SAVED` of the same run (a resume): its planes
+    are reused and no observation is read; a different background under them is refused.
+    """
+
+    backgrounds = {gid: _digest(raw["SNOW"], raw["SNOWH"]) for gid, raw in raw_by_id.items()
+                   if "SNOW" in raw and "SNOWH" in raw}
+    if saved is not None:
+        with np.load(saved) as data:
+            receipt = json.loads(str(data["receipt"]))
+            planes = {gid: {name: np.array(data[f"d{gid:02d}/{name}"])
+                            for name in receipt["domains"][f"d{gid:02d}"]["planes"]} for gid in raw_by_id}
+        for gid in raw_by_id:
+            if receipt["domains"][f"d{gid:02d}"]["background_sha256"] != backgrounds.get(gid):
+                raise ValueError(f"--snow-da oi: d{gid:02d}'s input snow is not the one {saved} was analysed "
+                                 "from; a resume continues the run that wrote it")
+    else:
+        planes, domains = {}, {}
+        for gid, raw in sorted(raw_by_id.items()):
+            planes[gid], one = _wrf_domain(raw, valid_times[gid], reader=reader)
+            domains[f"d{gid:02d}"] = {
+                **one, "valid_time": f"{_utc(valid_times[gid]):%Y-%m-%dT%H:%MZ}",
+                "background_sha256": backgrounds[gid], "planes": sorted(planes[gid]),
+                "analysed_sha256": _digest(*[planes[gid][n] for n in sorted(planes[gid])])}
+        receipt = {"choice": "oi", "chosen_by": "--snow-da", "domains": domains}
+    arrays = {f"d{gid:02d}/{name}": value for gid, fields in planes.items() for name, value in fields.items()}
+    arrays["receipt"] = np.array(json.dumps(receipt, sort_keys=True))
+    return planes, receipt, arrays
 
 
 # --------------------------------------------------------------------------- a file, between cycles
