@@ -3012,9 +3012,9 @@ def _cupy_wheels(requirements) -> set[str]:
     """The cupy DISTRIBUTION names an extra reaches, extras stripped.
 
     ``[`` joins the split set because the requirement carries an extra of
-    its own now -- ``cupy-cuda13x[ctk]>=14.0`` -- and the thing this
+    its own now -- ``cupy-cuda12x[ctk]>=14.0``, or on CUDA 13 the named toolkit libraries -- and the thing this
     helper answers is "which wheel", which is the name in front of it.
-    Whether the ``[ctk]`` half is there is asserted on its own line
+    Whether the toolkit half is there is asserted on its own line
     below, where it can say why.
     """
     return {re.split(r"[<>=!~ \[]", dep)[0] for dep in requirements
@@ -3076,7 +3076,8 @@ def test_the_gpu_extras_carry_the_cuda_toolkit_cupy_cannot_run_without():
       * `pip install cupy-cuda13x`        -> 274 MiB venv; cuBLAS, a
         self-contained RawModule and a cupy reduction ALL fail with
         "Failed to find CUDA headers".  Nothing on the GPU works.
-      * `pip install 'cupy-cuda13x[ctk]'` -> 1867 MiB venv; all three ok.
+      * `pip install 'cupy-cuda13x[ctk]'` -> 1867 MiB venv; all three ok
+        (on CUDA 13 [gpu-cu13] names the same libraries instead of the extra).
 
     So the extra a reader is told to install has to be the second one.
     "Fixed" means a bare default run stops showing the defect, and the
@@ -3093,6 +3094,13 @@ def test_the_gpu_extras_carry_the_cuda_toolkit_cupy_cannot_run_without():
         resolved = _resolve_extra(extras, f"gpu-cu{major}")
         wheel = [dep for dep in resolved if dep.startswith("cupy")]
         assert len(wheel) == 1, resolved
+        if major == 13:
+            assert wheel[0].startswith("cupy-cuda13x>="), wheel
+            assert any(d.startswith("cuda-toolkit[cudart,cufft,curand,cusparse]") for d in resolved), resolved
+            assert any(d.startswith("nvidia-cublas") for d in resolved), resolved
+            assert any(d.startswith("nvidia-cusolver") for d in resolved), resolved
+            assert any(d.startswith("nvidia-cuda-nvrtc") for d in resolved), resolved
+            continue
         assert wheel[0].startswith(f"cupy-cuda{major}x[ctk]"), (
             f"[gpu-cu{major}] asks for {wheel[0]!r}; without the [ctk] "
             "extra a driver-only box installs a CuPy that cannot compile "

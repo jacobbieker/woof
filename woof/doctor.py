@@ -1078,6 +1078,10 @@ _CUPY_TOOLKIT_EXTRA = "ctk"
 def _cupy_ctk_install(major: int) -> str:
     """The one command that gives a driver-only box a working CuPy."""
 
+    if major == 13:
+        # [ctk] pins cuBLAS through cuda-toolkit, which PyTorch 2.16 cannot share; the extra names the same set.
+        return ("pip install cupy-cuda13x 'cuda-toolkit[cudart,cufft,curand,cusparse]==13.4.3' "
+                "nvidia-cublas==13.8.0.4 nvidia-cusolver==12.3.5.3 nvidia-cuda-nvrtc==13.4.92")
     return f"pip install 'cupy-cuda{major}x[{_CUPY_TOOLKIT_EXTRA}]'"
 
 
@@ -1096,7 +1100,7 @@ def _cuda_headers_remedy(box_major: int | None) -> tuple[str, str]:
     conda), 2026-08-17: a bare ``pip install cupy-cuda13x`` gives a 274
     MiB environment in which cuBLAS, a self-contained ``RawModule`` and a
     ``cupy.arange().sum()`` reduction ALL fail with "Failed to find CUDA
-    headers", and ``pip install 'cupy-cuda13x[ctk]'`` gives an 1867 MiB
+    headers", and ``pip install 'cupy-cuda13x[ctk]'`` (now the named set of ``[gpu-cu13]``) gives an 1867 MiB
     environment in which all three pass.  CuPy publishes the toolkit as
     an extra of its own wheel, pinned to that wheel's CUDA major, so the
     fix is one line, needs no conda, no administrator and no
@@ -1143,7 +1147,7 @@ def _cuda_headers_remedy(box_major: int | None) -> tuple[str, str]:
             f"#   {_cupy_ctk_install(13)}",
         ]
         action = ("nvidia-smi  # then pip install "
-                  "'cupy-cuda12x[ctk]' or 'cupy-cuda13x[ctk]' to match")
+                  "'cupy-cuda12x[ctk]' or the cuda-13 line to match")
     else:
         lines += [
             f"# this box's driver serves CUDA {box_major}, so it is this one",
@@ -1714,6 +1718,8 @@ _IMPORT_NAME = {
     # nvidia namespace package, and the installed version is judged against the declared range.
     "nvidia-cuda-nvrtc": "nvidia",
     "nvidia-nvjitlink": "nvidia",
+    "nvidia-cublas": "nvidia",
+    "nvidia-cusolver": "nvidia",
     # (WOOF 1.1.7) [ad], WOOF-HEX-A's derivative commands: the toolkit the recorded plans replay, CUPTI and the
     # CUDA headers the recorder builds against.  cuda-toolkit is a metapackage over the nvidia namespace wheels;
     # each is judged by its installed version against the declared range.
