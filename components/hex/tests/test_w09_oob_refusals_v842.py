@@ -120,7 +120,8 @@ def test_sf_mynn_negative_psi_index_sets_the_refusal_word(z, flagged):
     module = function.Module()
     module.load(direct_image(source, numerics.options(sf.CUDA_OPTIONS), compilation_target(0, xp=cp)))
     module.get_function("sf_mynn_tables")((1,), (1,), ())
-    status = cp.ndarray((1,), cp.int32, memptr=module.get_global("w09_nzol_status"))
+    from woof.hex.mpasphys.deferred_checks_v842 import device_global
+    status = device_global(module, "w09_nzol_status", cp.int32)
     status.fill(0)
     out = cp.zeros(2, cp.float32)
     module.get_function("w09_probe")((1,), (1,), (np.float32(z), out))

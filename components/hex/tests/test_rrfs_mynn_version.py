@@ -146,9 +146,10 @@ def test_pinned_module_text_is_untouched():
     # The file around that text: re-pinned once for correct mode's SF1 text pair and its keyword
     # (fork_corrections), and again in 0.7.6 for the experimental WOOF_HEX_FAST_NATIVE_MATH keyword of cuda_source
     # and module (the default composition is unchanged: tests/test_fast_parts_switches.py holds it byte for byte);
-    # any later edit to this file still fails here.  W09 re-pin (cd17d3ed -> e763d3fd): the nzol<0 refusal.
+    # any later edit to this file still fails here.  W09 re-pin (cd17d3ed -> 39a5844b): the nzol<0 refusal and its
+    # status word read through deferred_checks_v842.device_global.
     assert hashlib.sha256(_pinned_module_body(mod.__file__, 'mynnsfc')).hexdigest() == (
-        'e763d3fdbe7d688a886304c20aa495ce359bce20bfc1236816294e05c2fbed9a')
+        '39a5844bd3cf0e6d22589b2e02f0809e1307bac617afd5a2d8bf3b5170a790a3')
 
 
 def test_v61_selects_edmf_v611_with_its_own_image():
