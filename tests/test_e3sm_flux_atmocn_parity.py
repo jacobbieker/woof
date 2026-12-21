@@ -450,8 +450,10 @@ def test_a_mutated_constant_is_caught(glibc239, monkeypatch, name, value, case):
 
 
 @requires_gpu
-@pytest.mark.parametrize("k, case", [(0, "coare_implicit"), (4, "ua_explicit"), (6, "diurnal_not_prognostic"),
-                                     (7, "diurnal_not_prognostic")])
+@pytest.mark.parametrize("k, case", [(0, "coare_implicit"), (1, "coare_implicit"), (2, "coare_implicit"),
+                                     (3, "coare_implicit"), (4, "ua_explicit"), (5, "ua_explicit"),
+                                     (6, "diurnal_not_prognostic"), (7, "diurnal_not_prognostic"),
+                                     (8, "diurnal_not_prognostic")])
 def test_a_mutated_folded_constant_is_caught(glibc239, monkeypatch, k, case):
     real = fxe.folded()
     monkeypatch.setattr(fxe, "folded", lambda: real[:k] + (np.nextafter(real[k], np.inf),) + real[k + 1:])

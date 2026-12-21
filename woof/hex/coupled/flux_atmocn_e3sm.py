@@ -34,7 +34,8 @@ word:
   with dead models).
 
 Where E3SM stops (``shr_sys_abort``: no iteration done, the vectors' sizes
-differ, a scheme other than 0 or 1, the diurnal cycle with the UA scheme)
+differ, a scheme other than 0, 1 or 2 (0 or 1 with the diurnal cycle), the
+diurnal cycle with the UA scheme)
 this raises :class:`FluxAbort` with E3SM's message, and ``xao`` is
 unchanged. Where MCT stops (a required field missing) :class:`CouplingAbort`.
 
