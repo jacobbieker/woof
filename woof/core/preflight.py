@@ -3889,13 +3889,6 @@ PRODUCTION_LOADED_KERNEL_UNITS = {
     # the default launches 512 B (woof.core.mskf.frame_module).
     "mskf": "woof.core.mskf:frame_module",
     "mskf_aerosol": "woof.core.mskf:aerosol_frame_module",
-    # Both compile raw through their own RawModule, with none of the generic
-    # loader's preamble: the preamble's "#define G 9.81f" breaks snow_papers.cu's
-    # "double G" and vortex_init.cu fails the same way, so the generic census
-    # read neither image the run launches.  Seal-4 read them through these
-    # loaders by hand (2026-11-03); the census now does too.
-    "snow_papers": "woof.core.snow_papers:frame_module",
-    "vortex_init": "woof.tc.vortex:frame_module",
 }
 
 

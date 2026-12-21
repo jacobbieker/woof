@@ -80,7 +80,6 @@ def counts_of(phase2, fields, cols):
                for c0 in range(0, len(cols), phase2.tile)]
         return np.concatenate([np.asarray(c) for c in got])
     c = in_wide_tiles(phase2, WIDEST, run).astype(np.int64)
-    from woof.ad.tempo_gfs.runtime import IN_FIELDS
     nin = len(IN_FIELDS) * int(fields["t"].shape[0])
     return np.maximum(c[:, 0] - (nin + 1), 0), c[:, 4], c[:, 5]
 

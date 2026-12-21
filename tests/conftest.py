@@ -33,7 +33,6 @@ if os.environ.get("WOOF_BACKEND", "").strip().lower() == "host":
 import pathlib
 import sys
 import re
-import sys
 
 # Kernel numerics for the battery (owner ruling 2026-10-16: fast is the default, strict the opt-in).  The
 # column oracles grade units word for word against WRF, so the battery names strict before woof loads;

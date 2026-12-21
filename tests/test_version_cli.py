@@ -118,8 +118,6 @@ def test_an_editable_install_says_pip_upgrade_will_change_nothing(tmp_path):
 
 def test_an_editable_checkout_is_told_to_git_pull(tmp_path):
     """The reported case verbatim: an editable install of a real clone."""
-    import subprocess
-
     site = tmp_path / "site-packages"
     site.mkdir()
     source = tmp_path / "home" / "user" / "woof"
@@ -189,8 +187,6 @@ def test_a_directory_that_is_not_a_repository_reports_no_git(tmp_path):
 def test_an_absent_git_binary_is_not_an_error(tmp_path, monkeypatch):
     """Patched where git is now actually run: woof.provenance."""
 
-    import subprocess
-
     def no_git(*args, **kwargs):
         raise OSError("git: not found")
 
@@ -207,7 +203,6 @@ def test_this_checkout_reports_its_own_sha_and_branch():
     detached run (KeyError 'branch', 3.0.16 run of 15 Dec 2026).
     """
     import shutil
-    import subprocess
 
     root = Path(__file__).resolve().parents[1]
     git = version_cli._git_identity(root)
