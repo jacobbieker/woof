@@ -979,6 +979,9 @@ Lambert surface (`twostream_lambert flux`). By default it keeps libRadtran
 twostr's surface condition, which reflects 2/sqrt(3)*A*F; the opt-in reflects
 A*F. The solver's conservative-scattering accuracy limit (`RT_DITHER`) is
 documented in docs/dev/radtran.md.
+`woof.radtran.driver.compute` also takes an opt-in `parametric` aerosol
+(`ParametricAerosol`: per-layer optical depth at 550 nm, Angstrom exponent,
+single-scattering albedo, Henyey-Greenstein asymmetry). Default None.
 The `woof.radtran` spectral diagnostic (`radtran_*`) is cheaper, keeping
 the same words. `radtran_disort.cu` compiles in about 6 minutes in
 0.55 GB, against over an hour in over 17 GB before: its helpers are kept
