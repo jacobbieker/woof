@@ -362,6 +362,30 @@ class SimplifiedPhysicsRegionalModel(RegionalMoistCompiledModel):
                  "th_out": th_out, "qv_out": qv_out, "denom_out": denom_out}
         return (rt_out, qv_out, ru_out, ts_out, t1_out), cache
 
+    def _begin_stochastic_window(self) -> None:
+        """The pattern clock never runs backwards: a later window continues the process."""
+        self._stoch_base = getattr(self, "_stoch_clock", 0.0)
+
+    def stochastic_snapshot(self) -> dict | None:
+        """The pattern and its window clock, for a checkpoint (None without stochastic physics)."""
+        stochastic = getattr(self.dycore, "stochastic", None)
+        if stochastic is None:
+            return None
+        return {"process": stochastic.process.snapshot(), "clock": float(getattr(self, "_stoch_clock", 0.0))}
+
+    def stochastic_restore(self, value: Mapping[str, Any] | None) -> None:
+        """Restore :meth:`stochastic_snapshot`; a restore without it, or onto a model without stochastic physics,
+        is refused."""
+        stochastic = getattr(self.dycore, "stochastic", None)
+        if (value is None) != (stochastic is None):
+            raise ValueError("the checkpoint's stochastic state and the model's stochastic physics must both be present")
+        if stochastic is None:
+            return
+        if not isinstance(value, Mapping) or "process" not in value or "clock" not in value:
+            raise ValueError("stochastic checkpoint lacks its pattern or window clock")
+        stochastic.process.restore(value["process"])
+        self._stoch_clock = float(value["clock"])
+
     def _physics_forward(self, k: int) -> None:
         t0 = time.perf_counter()
         st = self.dycore.atmosphere.state
@@ -529,8 +553,7 @@ class SimplifiedPhysicsRegionalModel(RegionalMoistCompiledModel):
                            store_for_adjoint: bool = True) -> dict[str, Any]:
         """The regional moist forward with the physics after TEMPO each step; ``x0`` carries tskin and tsoil too."""
         t0 = time.perf_counter()
-        # the stochastic pattern clock never runs backwards: a later window continues the process
-        self._stoch_base = getattr(self, "_stoch_clock", 0.0)
+        self._begin_stochastic_window()
         self._invalid.fill(0)
         if store_for_adjoint:
             self._ensure_ring(n_steps)

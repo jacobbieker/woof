@@ -152,10 +152,11 @@ def test_second_window_continues_the_pattern_clock():
                              stochastic=StochasticPhysics(mesh, vertical, StochasticConfig(sppt=True, degree=3)))
     model, step = _fake_model(state, new, dycore)
     model.rho_edge0 = rho_edge
-    model._stoch_base = 0.
+    from woof.hex.ad.compiled.simplified_model import SimplifiedPhysicsRegionalModel as M
+    M._begin_stochastic_window(model)
     step(model, 0)
     step(model, 1)
-    model._stoch_base = model._stoch_clock          # the next forward_trajectory
+    M._begin_stochastic_window(model)               # the next forward_trajectory
     step(model, 0)                                  # k restarts at 0: no 'moved backwards'
     assert model._stoch_clock == 3*64.
 
@@ -164,3 +165,41 @@ def test_adjoint_refuses_with_stochastic():
     from woof.hex.ad.compiled.simplified_model import SimplifiedPhysicsRegionalModel as M
     with pytest.raises(NotImplementedError, match='stochastic'):
         M.adjoint_trajectory(SimpleNamespace(stochastic_config=object()), {}, {})
+
+
+def test_restore_then_forward_matches_an_uninterrupted_run():
+    cp = gpu()
+    from woof.hex.ad.compiled.simplified_model import SimplifiedPhysicsRegionalModel as M
+    from woof.hex.stochastic import StochasticPhysics
+    mesh, vertical = tetrahedron()
+    config = StochasticConfig(sppt=True, skeb=True, degree=3, amplitude=4, seed=9)
+
+    def build():
+        state, rho_edge, new = fields(cp)
+        dycore = SimpleNamespace(atmosphere=SimpleNamespace(state=state), stochastic=StochasticPhysics(mesh, vertical, config))
+        model, step = _fake_model(state, new, dycore)
+        model.rho_edge0 = rho_edge
+        model.stochastic_snapshot = lambda: M.stochastic_snapshot(model)
+        return model, step, state
+
+    def window(model, step, steps):
+        M._begin_stochastic_window(model)
+        for k in range(steps):
+            step(model, k)
+
+    a, step_a, state_a = build()
+    window(a, step_a, 2)
+    saved = a.stochastic_snapshot()
+    held = {k: getattr(state_a, k).copy() for k in ('rho_theta', 'rho_u', 'scalars')}
+    window(a, step_a, 2)
+    b, step_b, state_b = build()
+    for k, v in held.items():
+        getattr(state_b, k)[...] = v
+    M.stochastic_restore(b, saved)
+    window(b, step_b, 2)
+    cp.testing.assert_array_equal(state_b.rho_theta, state_a.rho_theta)
+    cp.testing.assert_array_equal(state_b.rho_u, state_a.rho_u)
+    with pytest.raises(ValueError, match='both be present'):
+        M.stochastic_restore(b, None)
+    with pytest.raises(ValueError, match='lacks'):
+        M.stochastic_restore(b, {'process': saved['process']})
