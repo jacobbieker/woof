@@ -54,7 +54,7 @@ def _selection(nz: int, **overrides):
         ("Grell-Freitas cumulus", {"cu_physics": 3}, 12, 11),
         ("Kessler microphysics", {"mp_physics": 1}, 256, 257),
         ("WSM6 microphysics", {"mp_physics": 6}, 2, 1),
-        ("WSM6 microphysics", {"mp_physics": 6}, 256, 257),
+        ("WSM6 microphysics", {"mp_physics": 6}, 1024, 1025),
         ("Thompson microphysics", {"mp_physics": 8}, 2, 1),
         # 1024 since 3.0.18: the fallout compiles deeper capacities
         # (woof.core.thompson_deep, refusal audit row 26).
@@ -68,7 +68,7 @@ def _selection(nz: int, **overrides):
         ("Milbrandt-Yau microphysics", {"mp_physics": 9}, 3, 2),
         ("Milbrandt-Yau microphysics", {"mp_physics": 9}, 256, 257),
         ("WDM6 microphysics", {"mp_physics": 16}, 2, 1),
-        ("WDM6 microphysics", {"mp_physics": 16}, 256, 257),
+        ("WDM6 microphysics", {"mp_physics": 16}, 1024, 1025),
         ("P3 microphysics", {"mp_physics": 50}, 1, 0),
         ("New Tiedtke cumulus", {"cu_physics": 16}, 4, 3),
         # Orographic drag is a run setting, not a registry component; its

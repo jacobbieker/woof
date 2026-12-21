@@ -6088,6 +6088,13 @@ def _consumer_rows(registry: dict) -> None:
         "THOMPSON_AEROSOL_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
         "UDM_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
         "RCON_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        # The WSM and WDM families, raised the same way (fork, 1.2.10).
+        "WSM3_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WSM5_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WSM6_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WSM7_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WDM5_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
+        "WDM6_VERTICAL_LEVEL_BOUNDS": [[2, 256]],
     }
 
     def bounds_row(component_id: str, option_id: str):

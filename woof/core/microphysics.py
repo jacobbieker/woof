@@ -1015,6 +1015,10 @@ def column_scheme_kernel(row: ColumnSchemeRow, func: str, nz: int,
     from woof.core.kernels import get_kernel_unflushed
     tier = row.level_tier(nz)
     defines = () if tier == row.shallow_tier else ((row.tier_define, tier),)
+    if tier > 256:
+        # Column arrays in a device workspace (woof.core.column_workspace).
+        from woof.core.column_workspace import unit_defines
+        defines = unit_defines(row.unit, nz)
     if conservative_surface:
         if not row.conservative_surface_define:
             raise ValueError(f"{row.label} has no conservative surface arm")
@@ -1062,7 +1066,8 @@ def launch_column_scheme(row: ColumnSchemeRow, theta, species, den, p, pii,
     ncol = ny * nx
     kernel = column_scheme_kernel(row, row.column_entry, nz,
                                   conservative_surface)
-    kernel(((ncol + _TPB - 1) // _TPB,), (_TPB,),
+    from woof.core.column_workspace import launch_columns
+    launch_columns(kernel, row.unit, nz, ncol,
            (theta, *species, den, p, pii, dz, *surface, effc, effi, effs,
             _column_words(row, "init"), DTYPE(dt),
             np.int32(nz), np.int32(ny), np.int32(nx)))
@@ -1078,7 +1083,8 @@ def launch_column_refl(row: ColumnSchemeRow, refl_species, t, p, refl) -> None:
     f32, f64 = _column_words(row, "radar")
     ncol = ny * nx
     kernel = column_scheme_kernel(row, row.refl_entry, nz)
-    kernel(((ncol + _TPB - 1) // _TPB,), (_TPB,),
+    from woof.core.column_workspace import launch_columns
+    launch_columns(kernel, row.unit, nz, ncol,
            (*refl_species, t, p, f32, f64, refl,
             np.int32(nz), np.int32(ny), np.int32(nx)))
 
