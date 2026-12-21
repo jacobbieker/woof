@@ -476,6 +476,17 @@ pub struct StaticProvenance {
     pub native_undefined_ol1_cells: Vec<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub native_undefined_exclusion_status: Option<String>,
+    /// Set on a patch static only: what the carried rows were copied from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub patch: Option<PatchProvenance>,
+}
+
+/// The patch part of [`StaticProvenance`].
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct PatchProvenance {
+    pub old_static_sha256: String,
+    pub computed_cells: usize,
+    pub computed_gwd_cells: usize,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -1263,10 +1274,13 @@ fn kd_build_slice(points: &[[f64; 3]], order: &mut [u32], axis: &mut [u8], ax: u
 impl KdTree {
     /// MPAS: mpas_kd_tree.F:64-159 (mpas_kd_build_tree).
     fn new(mesh: &Mesh) -> Self {
-        let points: Vec<[f64; 3]> = (0..mesh.n_cells).into_par_iter()
+        Self::of((0..mesh.n_cells).into_par_iter()
             .map(|c| [mesh.x_cell[c], mesh.y_cell[c], mesh.z_cell[c]])
-            .collect();
-        let mut order: Vec<u32> = (0..mesh.n_cells as u32).collect();
+            .collect())
+    }
+
+    fn of(points: Vec<[f64; 3]>) -> Self {
+        let mut order: Vec<u32> = (0..points.len() as u32).collect();
         let mut axis = vec![0u8; order.len()];
         let n = order.len();
         kd_build(&points, &mut order, &mut axis, 0, n);
@@ -2041,6 +2055,179 @@ impl TileMapCache {
     }
 }
 
+/// A refined mesh epoch's static from the replaced epoch's (hex AMR C3).
+///
+/// `maps` is the directory `rw_mpas_patch` wrote beside the new grid:
+/// `cell_from.i32` (new cell -> old cell, -1 fresh) and `touched_cells.i32`
+/// (new ids whose Voronoi polygon changed). The geography passes run for those
+/// cells alone, on the original source pixels, and every other row is the old
+/// static's row; a pixel's owner depends only on the polygon it lies in, so the
+/// file holds the words a full build of the new grid holds.
+///
+/// The caller passes the options the old static was built with. The file states
+/// some of them and those are checked; the sampling factors it does not state,
+/// so a run must fix them when it starts rather than size them per epoch.
+#[derive(Debug, Clone)]
+pub struct StaticPatch {
+    pub old_static: PathBuf,
+    pub maps: PathBuf,
+}
+
+/// The rows a patch static computes and the file the others come from.
+struct PatchRows {
+    old: netcrust::File,
+    old_sha256: String,
+    n_old: usize,
+    from: Vec<i32>,
+    /// Cells whose polygon changed: the geography rows computed here.
+    compute: Vec<bool>,
+    /// `compute` and its neighbours: the native drag variance is smoothed
+    /// with the neighbours' values.
+    gwd: Vec<bool>,
+    /// The computed cells' centres, to skip tiles none of them can own.
+    near: KdTree,
+}
+
+fn read_i32_file(path: &Path) -> MpasResult<Vec<i32>> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| MpasError::Refusal(format!("{}: {e}", path.display())))?;
+    if bytes.len() % 4 != 0 {
+        return Err(MpasError::Refusal(format!("{}: not a whole number of int32 words", path.display())));
+    }
+    Ok(bytes.chunks_exact(4).map(|b| i32::from_le_bytes(b.try_into().unwrap())).collect())
+}
+
+/// `mask` and every neighbour of a cell in it.
+fn with_neighbours(mesh: &Mesh, mask: &[bool]) -> Vec<bool> {
+    let mut out = mask.to_vec();
+    for c in (0..mesh.n_cells).filter(|&c| mask[c]) {
+        for k in 0..mesh.n_edges_on_cell[c] {
+            let n = mesh.cells_on_cell[c * mesh.max_edges + k];
+            if n < mesh.n_cells {
+                out[n] = true;
+            }
+        }
+    }
+    out
+}
+
+impl PatchRows {
+    fn open(mesh: &Mesh, patch: &StaticPatch, cfg: &StaticBuildConfig, nominal_dx_m: f64) -> MpasResult<Self> {
+        let refuse = |why: String| {
+            MpasError::Refusal(format!("patch static from {}: {why}", patch.old_static.display()))
+        };
+        if cfg.stages.gwd && cfg.native_gwd.is_none() {
+            return Err(refuse("the legacy drag statistics have no patch route; use the native ones or --no-gwd".into()));
+        }
+        let from = read_i32_file(&patch.maps.join("cell_from.i32"))?;
+        let touched = read_i32_file(&patch.maps.join("touched_cells.i32"))?;
+        if from.len() != mesh.n_cells {
+            return Err(refuse(format!("cell_from has {} rows, the grid {} cells", from.len(), mesh.n_cells)));
+        }
+        let old = netcrust::File::open(&patch.old_static)?;
+        let n_old = dim(&old, "nCells")?;
+        let mut compute: Vec<bool> = from.iter().map(|&f| f < 0).collect();
+        for &c in &touched {
+            *compute.get_mut(usize::try_from(c).unwrap_or(usize::MAX))
+                .ok_or_else(|| refuse(format!("touched cell {c} is not in the grid")))? = true;
+        }
+        if let Some(f) = from.iter().find(|&&f| f >= n_old as i32) {
+            return Err(refuse(format!("cell_from names old cell {f} of {n_old}")));
+        }
+        let stated = |name: &str| old.attribute(name).and_then(|a| a.as_string().map(str::to_string));
+        let schema = stated("rw_mpas_static_schema");
+        if schema.as_deref() != Some(schema_tag(&cfg.stages)) {
+            return Err(refuse(format!("its stream is {schema:?}, this build writes {:?}", schema_tag(&cfg.stages))));
+        }
+        let was = f64v(&old, "nominalMinDc")?.first().map(|&v| (v as f32).to_bits());
+        if was != Some((nominal_dx_m as f32).to_bits()) {
+            return Err(refuse(format!(
+                "its nominalMinDc is {:?} m and the new grid's {}; one run has one nominal length",
+                was.map(f32::from_bits), nominal_dx_m as f32)));
+        }
+        // A carried cell must sit where it sat, word for word in the static's own representation.
+        for (name, now) in [("latCell", &mesh.lat_cell), ("lonCell", &mesh.lon_cell)] {
+            let then = f64v(&old, name)?;
+            let word = |v: f64| if cfg.coordinates.is_binary64() { v } else { (v as f32) as f64 };
+            if let Some(c) = (0..mesh.n_cells).find(|&c| !compute[c] && then[from[c] as usize] != word(now[c])) {
+                return Err(refuse(format!("carried cell {c} moved ({name}); the maps belong to another grid")));
+            }
+        }
+        let points = (0..mesh.n_cells).filter(|&c| compute[c])
+            .map(|c| [mesh.x_cell[c], mesh.y_cell[c], mesh.z_cell[c]]).collect();
+        let gwd = with_neighbours(mesh, &compute);
+        Ok(Self { old_sha256: crate::sha256_file(&patch.old_static)?, old, n_old, from, compute, gwd,
+                  near: KdTree::of(points) })
+    }
+
+    /// Overwrite the rows this build did not compute with the old static's.
+    fn carry<T: Copy>(&self, name: &str, computed: &[bool], out: &mut [T], word: impl Fn(f64) -> T) -> MpasResult<()> {
+        let old = f64v(&self.old, name)?;
+        let width = out.len() / self.from.len().max(1);
+        if old.len() != self.n_old * width || out.len() != self.from.len() * width {
+            return Err(MpasError::Refusal(format!(
+                "patch static: the old static's {name} has {} values, expected {} x {width}; it was built \
+                 with other options", old.len(), self.n_old)));
+        }
+        for (c, row) in out.chunks_exact_mut(width).enumerate().filter(|(c, _)| !computed[*c]) {
+            let f = self.from[c];
+            if f < 0 {
+                return Err(MpasError::Refusal(format!("patch static: cell {c} has neither a computed nor an old {name}")));
+            }
+            for (o, &v) in row.iter_mut().zip(&old[f as usize * width..]) {
+                *o = word(v);
+            }
+        }
+        Ok(())
+    }
+
+    fn carry_f32(&self, name: &str, out: &mut [f32]) -> MpasResult<()> {
+        self.carry(name, &self.compute, out, |v| v as f32)
+    }
+
+    fn carry_i32(&self, name: &str, out: &mut [i32]) -> MpasResult<()> {
+        self.carry(name, &self.compute, out, |v| v as i32)
+    }
+
+    /// Every geography and drag field the static carries.
+    fn carry_all(&self, cfg: &StaticBuildConfig, geo: &mut GeographyFields,
+                 gwd: &mut crate::static_gwd::GwdFields) -> MpasResult<()> {
+        for (name, now) in [("isice_lu", geo.isice_lu), ("iswater_lu", geo.iswater_lu)] {
+            let was = f64v(&self.old, name)?;
+            if was.first() != Some(&f64::from(now)) {
+                return Err(MpasError::Refusal(format!(
+                    "patch static: the old static's {name} is {was:?} and this build's {now}; another land-use archive")));
+            }
+        }
+        self.carry_f32("ter", &mut geo.ter)?;
+        self.carry_i32("landmask", &mut geo.landmask)?;
+        self.carry_i32("ivgtyp", &mut geo.ivgtyp)?;
+        self.carry_i32("isltyp", &mut geo.isltyp)?;
+        self.carry_f32("greenfrac", &mut geo.greenfrac)?;
+        self.carry_f32("albedo12m", &mut geo.albedo12m)?;
+        self.carry_f32("snoalb", &mut geo.snoalb)?;
+        self.carry_f32("soiltemp", &mut geo.soiltemp)?;
+        if let Some(mask) = &mut geo.tc_lakemask { self.carry_i32("tc_lakemask", mask)?; }
+        if !cfg.stages.native_init || cfg.stages.noahmp {
+            self.carry_f32("soilcomp", &mut geo.soilcomp)?;
+            for (k, cl) in geo.soilcl.iter_mut().enumerate() {
+                self.carry_i32(&format!("soilcl{}", k + 1), cl)?;
+            }
+        }
+        if cfg.stages.gwd {
+            let one = |name: &str, v: &mut Vec<f64>| self.carry(name, &self.gwd, v, |x| x);
+            one("var2d", &mut gwd.var2d)?;
+            one("con", &mut gwd.con)?;
+            for k in 0..4 {
+                one(&format!("oa{}", k + 1), &mut gwd.oa[k])?;
+                one(&format!("ol{}", k + 1), &mut gwd.ol[k])?;
+            }
+            if !gwd.elvmax.is_empty() { one("elvmax", &mut gwd.elvmax)?; }
+        }
+        Ok(())
+    }
+}
+
 /// The mesh-side state every geography pass needs, plus the pool and cache.
 struct GeogContext<'a> {
     mesh: &'a Mesh,
@@ -2049,9 +2236,15 @@ struct GeogContext<'a> {
     workers: usize,
     pool: Option<&'a rayon::ThreadPool>,
     cache: &'a TileMapCache,
+    /// Patch builds only: the cells whose rows are wanted.
+    patch: Option<&'a PatchRows>,
 }
 
 impl GeogContext<'_> {
+    fn wants(&self, cell: usize) -> bool {
+        self.patch.map_or(true, |p| p.compute[cell])
+    }
+
     /// The destination map for one tile, from the cache when it is there.
     fn tile_map(&self, ds: &GeogDataset, tile: &TileRef, factor: usize) -> MpasResult<Vec<i32>> {
         validate_supersample(factor)?;
@@ -2065,18 +2258,29 @@ impl GeogContext<'_> {
             ys: tile.ys,
             factor,
         };
+        // An empty map is a tile no wanted cell owns a pixel of.
+        if let Some(p) = self.patch {
+            if tile_reaches_no_cell(self.mesh, &p.near, self.max_d2, ds, tile, factor) {
+                return Ok(Vec::new());
+            }
+        }
         if let Some(hit) = self.cache.get(&key, len)? {
             return Ok(hit);
         }
         // The rows of one tile go to the admitted pool (the same threads the
         // tiles run on), so the few tiles under a regional mesh's fine core
         // no longer finish on one thread each while the rest wait.
-        let map = match self.pool {
+        let mut map = match self.pool {
             Some(pool) if self.workers > 1 => pool.install(|| {
                 tile_map(self.mesh, self.tree, self.max_d2, ds, tile, factor, true)
             })?,
             _ => tile_map(self.mesh, self.tree, self.max_d2, ds, tile, factor, false)?,
         };
+        if let Some(p) = self.patch {
+            for c in map.iter_mut().filter(|c| **c >= 0) {
+                if !p.compute[*c as usize] { *c = -1; }
+            }
+        }
         self.cache.insert(key, &map)?;
         Ok(map)
     }
@@ -2113,6 +2317,11 @@ impl GeogContext<'_> {
         if tiles.len() as i64 == nx*ny && tiles.keys().all(|&(x,y)| x>=0 && x<nx && y>=0 && y<ny)
             && (0..ds.tiles.len()).all(readable) {
             return self.for_each_tile(&ds.tiles, body);
+        }
+        if self.patch.is_some() {
+            // The native order over an incomplete archive starts from every cell of the mesh.
+            return Err(MpasError::Refusal(format!(
+                "{}: a patch static needs a complete archive; build the full static instead", ds.path.display())));
         }
         // Native gen_filename uses zero-based rounded global pixels, not
         // known_x/known_y. Preserve RKIND normalization and degree conversion.
@@ -2362,7 +2571,7 @@ fn categorical_with(
     // A cell no pixel reached votes with the pixel under its centre (see
     // `centre_pixels`), folded and range-checked like any pixel.
     let empty: Vec<usize> = (0..mesh.n_cells)
-        .filter(|&c| counts[c * ncat..(c + 1) * ncat].iter().all(|v| v.load(Ordering::Relaxed) == 0))
+        .filter(|&c| ctx.wants(c) && counts[c * ncat..(c + 1) * ncat].iter().all(|v| v.load(Ordering::Relaxed) == 0))
         .collect();
     let mut seeded = 0usize;
     for (k, hits) in ds.centre_pixels(&mesh.lat_cell, &mesh.lon_cell, &empty) {
@@ -2498,7 +2707,7 @@ fn continuous_mean(
     // A cell no pixel reached takes the pixel under its centre (see
     // `centre_pixels`), under the policy's missing-value rule like any pixel.
     let empty: Vec<usize> = (0..mesh.n_cells)
-        .filter(|&c| !landmask.map_or(false, |m| m[c] == 0)
+        .filter(|&c| ctx.wants(c) && !landmask.map_or(false, |m| m[c] == 0)
             && (0..nz).all(|z| count[c * nz + z].load(Ordering::Relaxed) == 0))
         .collect();
     let mut seeded = 0usize;
@@ -3591,6 +3800,24 @@ pub fn build_static_reporting(
     cfg: &StaticBuildConfig,
     progress: &dyn Fn(&str),
 ) -> MpasResult<StaticBuildReceipt> {
+    build_static_rows(cfg, None, progress)
+}
+
+/// The static of a refined epoch from the epoch it replaces; see [`StaticPatch`].
+/// Progress adds one `PATCH` line: cells, computed cells, computed drag cells.
+pub fn build_static_patch(
+    cfg: &StaticBuildConfig,
+    patch: &StaticPatch,
+    progress: &dyn Fn(&str),
+) -> MpasResult<StaticBuildReceipt> {
+    build_static_rows(cfg, Some(patch), progress)
+}
+
+fn build_static_rows(
+    cfg: &StaticBuildConfig,
+    patch: Option<&StaticPatch>,
+    progress: &dyn Fn(&str),
+) -> MpasResult<StaticBuildReceipt> {
     if cfg.out_path.exists() && !cfg.clobber {
         return Err(MpasError::Refusal(format!(
             "{} exists; pass --clobber to replace it. Overwriting a static \
@@ -3659,6 +3886,12 @@ pub fn build_static_reporting(
     progress(
         "VECTORS\tfEdge fVertex edgeNormalVectors localVerticalUnitVectors cellTangentPlane",
     );
+
+    let patch = patch.map(|p| PatchRows::open(&mesh, p, cfg, nominal_dx_m)).transpose()?;
+    if let Some(p) = &patch {
+        let count = |m: &[bool]| m.iter().filter(|&&b| b).count();
+        progress(&format!("PATCH\t{}\t{}\t{}", mesh.n_cells, count(&p.compute), count(&p.gwd)));
+    }
 
     let (resident, per_worker, writer_slab, cache_request) = build_footprint(&mesh, cfg)?;
 
@@ -3774,6 +4007,7 @@ pub fn build_static_reporting(
         workers: plan.workers,
         pool: pool.as_ref(),
         cache: &cache,
+        patch: patch.as_ref(),
     };
 
     memory.event("operators", None, "before operator construction", None, None, None, vec![]);
@@ -3998,7 +4232,7 @@ pub fn build_static_reporting(
         }],
     );
     let t_gwd = Instant::now();
-    let gwd = if !cfg.stages.gwd {
+    let mut gwd = if !cfg.stages.gwd {
         crate::static_gwd::GwdFields {
             var2d: vec![0.0; mesh.n_cells], con: vec![0.0; mesh.n_cells],
             oa: std::array::from_fn(|_| vec![0.0; mesh.n_cells]),
@@ -4010,7 +4244,7 @@ pub fn build_static_reporting(
         native.host_memory_limit_bytes = cfg.host_memory_limit_bytes;
         native.tile_workers = cfg.tile_workers;
         native.extra_resident_bytes = resident;
-        crate::native_gwd::compute(&native, native_mesh, gwd_band_rows, progress)?
+        crate::native_gwd::compute_rows(&native, native_mesh, gwd_band_rows, patch.as_ref().map(|p| p.gwd.as_slice()), progress)?
     } else {
         let topo = GeogDataset::open(&cfg.geog.terrain)?;
         let lu = GeogDataset::open(&cfg.geog.landuse)?;
@@ -4100,11 +4334,16 @@ pub fn build_static_reporting(
         native_undefined_exclusion_status: native_mesh.as_ref().and_then(|m|
             (!m.thin_box_cells(cfg.native_gwd.as_ref().map_or_else(Default::default, |g| g.recipe)).is_empty())
                 .then(|| "PROPOSED FOR OWNER SIGN-OFF: case-specific sign-off required".into())),
+        patch: patch.as_ref().map(|p| PatchProvenance {
+            old_static_sha256: p.old_sha256.clone(),
+            computed_cells: p.compute.iter().filter(|&&b| b).count(),
+            computed_gwd_cells: p.gwd.iter().filter(|&&b| b).count(),
+        }),
     };
     let provenance_json = serde_json::to_string(&provenance)
         .map_err(|e| MpasError::Refusal(format!("cannot serialise the provenance: {e}")))?;
 
-    let geo = GeographyFields {
+    let mut geo = GeographyFields {
         tc_lakemask,
         ter,
         landmask,
@@ -4120,6 +4359,8 @@ pub fn build_static_reporting(
         iswater_lu,
         mminlu: cfg.stages.landuse_label.clone().unwrap_or_else(||landuse_ds.index.mminlu.clone()),
     };
+
+    if let Some(p) = &patch { p.carry_all(cfg, &mut geo, &mut gwd)?; }
 
     memory.event("write", None, "before static write", None, None, None, vec![]);
     write_static(cfg, &mesh, &operators, &geo, &gwd, nominal_dx_m, &provenance_json)?;
@@ -4349,6 +4590,7 @@ pub fn build_terrain_reporting(
     let ctx = GeogContext {
         mesh: &mesh, tree: &tree, max_d2: mesh.max_search_distance2(),
         workers: plan.workers, pool: pool.as_ref(), cache: &cache,
+        patch: None,
     };
     let started = Instant::now();
     take_centre_seeded();
@@ -5303,6 +5545,95 @@ mod tests {
         }
     }
 
+    /// A closed mesh and an epoch of it with the generators near `centre` moved and one removed,
+    /// written as grid files with the patch maps beside the second.
+    fn epoch_pair(dir: &Path, graded: bool, coordinates: CoordinateRepresentation) -> (PathBuf, PathBuf) {
+        use crate::mesh::{derive::MpasMesh, emit::write_grid, geom::unit, hull::delaunay_rings, icosa, Provenance};
+        let pull = if graded { 0.35 } else { 0.0 };
+        let points: Vec<[f64; 3]> = icosa::seed(9, 0).unwrap().into_iter().map(|p| {
+            // off the poles, and pulled toward one point when graded
+            let p = [p[0], 0.93 * p[1] - 0.367 * p[2], 0.367 * p[1] + 0.93 * p[2]];
+            let s = pull * (1.0 + p[2]);
+            unit([p[0] + 0.21 * p[1], p[1] - 0.21 * p[0], p[2] + s]).unwrap()
+        }).collect();
+        let rings = delaunay_rings(&points).unwrap();
+        let old = MpasMesh::derive(points.clone(), vec![1.0; points.len()], &rings, 0.01).unwrap();
+        let near = |p: &[f64; 3]| (p[0] - 0.6).powi(2) + (p[1] - 0.2).powi(2) + (p[2] - 0.77).powi(2) < 0.09;
+        let carried: Vec<u32> = (0..points.len() as u32).filter(|&i| !near(&points[i as usize])).collect();
+        let mut new: Vec<[f64; 3]> = carried.iter().map(|&i| points[i as usize]).collect();
+        new.extend(points.iter().filter(|p| near(p)).skip(1)
+            .map(|p| unit([p[0] + 0.012, p[1] - 0.009, p[2]]).unwrap()));
+        let rings = MpasMesh::align_rings(&old, &carried, &delaunay_rings(&new).unwrap()).unwrap();
+        let epoch = MpasMesh::derive_patch(&old, &carried, new.clone(), vec![1.0; new.len()], &rings).unwrap();
+        assert!(!epoch.touched_cells.is_empty() && epoch.touched_cells.len() < new.len() / 2);
+        let provenance = Provenance {
+            static_coordinates: coordinates.is_binary64().then_some(coordinates), ..Provenance::default() };
+        std::fs::create_dir_all(dir).unwrap();
+        let (a, b) = (dir.join("old.grid.nc"), dir.join("new.grid.nc"));
+        write_grid(&old, &a, &provenance, true).unwrap();
+        write_grid(&epoch.mesh, &b, &provenance, true).unwrap();
+        let words = |v: Vec<i32>| v.into_iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+        std::fs::write(dir.join("cell_from.i32"), words(epoch.cell_from.clone())).unwrap();
+        std::fs::write(dir.join("touched_cells.i32"),
+                       words(epoch.touched_cells.iter().map(|&c| c as i32).collect())).unwrap();
+        (a, b)
+    }
+
+    /// The contract of [`build_static_patch`]: a full build's words in every variable.
+    #[test]
+    fn a_patch_static_holds_the_words_of_a_full_build() {
+        for (tag, graded, wide) in [("uniform", false, true), ("graded", true, true), ("graded32", true, false)] {
+            let dir = std::env::temp_dir().join(format!("rw-mpas-patch-static-{}-{tag}", std::process::id()));
+            let coordinates = if wide { CoordinateRepresentation::Binary64EarthCentred }
+                              else { CoordinateRepresentation::Binary32EarthCentred };
+            let (old_grid, new_grid) = epoch_pair(&dir, graded, coordinates);
+            let case = SyntheticCase::build(&format!("patch-{tag}"));
+            let config = |grid: &Path, out: &str, workers: usize| {
+                let mut cfg = case.config(dir.join(out), workers);
+                cfg.grid_path = grid.to_path_buf();
+                cfg.stages.gwd = false;
+                cfg.coordinates = coordinates;
+                cfg
+            };
+            build_static(&config(&old_grid, "old.nc", 2)).expect("old static");
+            build_static(&config(&new_grid, "full.nc", 2)).expect("full static");
+            let patch = StaticPatch { old_static: dir.join("old.nc"), maps: dir.clone() };
+            let full = netcrust::File::open(&dir.join("full.nc")).unwrap();
+            for workers in [1, 4] {
+                build_static_patch(&config(&new_grid, "patch.nc", workers), &patch, &|_| {}).expect("patch static");
+                let got = netcrust::File::open(&dir.join("patch.nc")).unwrap();
+                for name in ["ter", "landmask", "ivgtyp", "isltyp", "greenfrac", "albedo12m", "snoalb", "soiltemp",
+                             "soilcomp", "soilcl1", "soilcl2", "soilcl3", "soilcl4", "latCell", "lonCell", "xCell",
+                             "areaCell", "deriv_two", "weightsOnEdge", "nominalMinDc", "cellsOnCell"] {
+                    let (a, b) = (f64v(&got, name).unwrap(), f64v(&full, name).unwrap());
+                    assert_eq!(a.len(), b.len(), "{tag} {name}");
+                    let bad = a.iter().zip(&b).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
+                    assert_eq!(bad, 0, "{tag}, {workers} workers: {name} differs from the full build");
+                }
+            }
+
+            // Inputs that belong to another epoch or another build are refused, not spliced.
+            let refused = |cfg: &StaticBuildConfig, patch: &StaticPatch| {
+                build_static_patch(cfg, patch, &|_| {}).unwrap_err().to_string()
+            };
+            let cfg = config(&new_grid, "patch.nc", 1);
+            let wrong = StaticPatch { old_static: dir.join("full.nc"), maps: dir.clone() };
+            let e = refused(&cfg, &wrong);
+            assert!(e.contains("moved") || e.contains("names old cell"), "{e}");
+            assert!(refused(&config(&old_grid, "patch.nc", 1), &patch).contains("cell_from has"));
+            let mut other = cfg.clone();
+            other.nominal_dx_m = Some(0.01 * 6371229.0 * 1.0005); // inside the grid cross-check
+            assert!(refused(&other, &patch).contains("one run has one nominal length"));
+            let mut other = cfg.clone();
+            other.stages.gwd = true;
+            assert!(refused(&other, &patch).contains("no patch route"));
+            let mut other = cfg.clone();
+            other.stages.native_init = true;
+            assert!(refused(&other, &patch).contains("its stream is"));
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
     /// Run every geography pass and write the static, at a chosen worker
     /// count and cache budget.  Returns the output path and the cache tally.
     fn run_case(
@@ -5338,6 +5669,7 @@ mod tests {
             workers,
             pool: pool.as_ref(),
             cache: &cache,
+            patch: None,
         };
 
         let (ter, _) = continuous_mean(&ctx, &cfg.geog.terrain, cfg.supersample, None, MeanPolicy::Terrain)
@@ -5475,7 +5807,7 @@ mod tests {
     fn static_modis_water_albedo_is_native_unscaled_eight() {
         let case=SyntheticCase::build("native-water-albedo");let mesh=synthetic_mesh(8);
         let tree=KdTree::new(&mesh);let cache=TileMapCache::new(0);
-        let ctx=GeogContext {mesh:&mesh,tree:&tree,max_d2:mesh.max_search_distance2(),workers:1,pool:None,cache:&cache};
+        let ctx=GeogContext {mesh:&mesh,tree:&tree,max_d2:mesh.max_search_distance2(),workers:1,pool:None,cache:&cache,patch:None};
         let mask=vec![0;mesh.n_cells];
         let (values,_)=continuous_mean(&ctx,&case.config(PathBuf::from("unused"),1).geog.albedo,2,Some(&mask),MeanPolicy::Albedo).unwrap();
         assert_eq!(values,vec![8.0;mesh.n_cells*12]);
@@ -5612,6 +5944,7 @@ mod tests {
             workers: 1,
             pool: None,
             cache: &cache,
+            patch: None,
         };
         let copy = |from: &PathBuf, tag: &str| -> (PathBuf, usize, usize) {
             let to = std::env::temp_dir().join(format!(
@@ -5745,6 +6078,7 @@ mod tests {
             workers: 1,
             pool: None,
             cache: &cache,
+            patch: None,
         };
         let mut refused = 0usize;
         let mut mapped = 0usize;
@@ -5889,6 +6223,7 @@ mod tests {
             workers: 1,
             pool: None,
             cache: &cache,
+            patch: None,
         };
         let (mut ter, _) =
             continuous_mean(&ctx, &cfg.geog.terrain, cfg.supersample, None, MeanPolicy::Terrain).expect("ter");
@@ -6060,6 +6395,7 @@ mod tests {
             workers: 1,
             pool: None,
             cache: &cache,
+            patch: None,
         };
         let (ter, ds) =
             continuous_mean(&ctx, &case.cont1, 1, None, MeanPolicy::Terrain).expect("terrain");
@@ -6128,6 +6464,7 @@ mod tests {
             workers,
             pool: pool.as_ref(),
             cache: &cache,
+            patch: None,
         };
         let started = Instant::now();
         let (ter, ds) =
@@ -6191,6 +6528,7 @@ mod tests {
             workers,
             pool: pool.as_ref(),
             cache: &cache,
+            patch: None,
         };
         let t0 = Instant::now();
         let (a, _, _, _) = categorical(&ctx, &first, 1).expect("first categorical");

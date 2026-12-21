@@ -23,7 +23,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use rw_mpas::static_builder::{
-    build_static_reporting, build_terrain_reporting, StaticBuildConfig, StaticGeogPaths, DEFAULT_VALID_TIME,
+    build_static_patch, build_static_reporting, build_terrain_reporting, StaticBuildConfig, StaticGeogPaths,
+    StaticPatch, DEFAULT_VALID_TIME,
     NOMINAL_DX_CROSS_CHECK_RELATIVE,
 };
 use rw_mpas::staticfile;
@@ -158,7 +159,13 @@ fn usage() -> String {
          --gwd-only       write only the ten native GWD fields as an init overlay.\n\
          --terrain-only   write the exact terrain and operator overlay for the vertical\n\
         \x20                 authority; only the terrain archive is read, no runnable static\n\
-         --clobber        replace an existing --out\n\n\
+         --clobber        replace an existing --out\n\
+         --patch-from OLD.static.nc --patch-maps DIR\n\
+        \x20                 the static of a refined mesh epoch from the epoch it replaces:\n\
+        \x20                 DIR is rw_mpas_patch's output for --grid. Only cells whose\n\
+        \x20                 polygon changed are read from geography, the rest are OLD's\n\
+        \x20                 rows; the fields are a full build's words. Pass the options\n\
+        \x20                 and sampling factors OLD was built with. Native stream only.\n\n\
          GRADING\n\
          --compare A B    read two statics and report every field's agreement. Prints one line\n\
         \x20                 per field: name, count, exactly-equal, worst absolute, worst relative.\n\
@@ -530,7 +537,17 @@ pub fn run(argv: Vec<std::ffi::OsString>) -> ExitCode {
         println!("FINISHED\t{:.2}", started.elapsed().as_secs_f64());
         return ExitCode::SUCCESS;
     }
-    let receipt = match build_static_reporting(&cfg, &|line| println!("{line}")) {
+    let patch = match (value(&argv, "--patch-from"), value(&argv, "--patch-maps")) {
+        (Some(old), Some(maps)) => Some(StaticPatch { old_static: old.into(), maps: maps.into() }),
+        (None, None) => None,
+        _ => { eprintln!("--patch-from and --patch-maps go together"); return ExitCode::from(2); }
+    };
+    let say = |line: &str| println!("{line}");
+    let built = match &patch {
+        Some(p) => build_static_patch(&cfg, p, &say),
+        None => build_static_reporting(&cfg, &say),
+    };
+    let receipt = match built {
         Ok(r) => r,
         Err(e) => {
             eprintln!("{e}");
