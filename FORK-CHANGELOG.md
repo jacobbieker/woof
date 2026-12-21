@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Partial-depth bands (`partial_nest`) on `woof go`'s prepared domain tree write checkpoints at
+  `restart_interval_s` and resume with `--restart`; they wrote none and refused the resume. The
+  resumed run is the continuous run word for word (`tests/test_partial_nest_restart.py`). A WRF
+  restart file is still refused with a band. Runs without a band are unchanged.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
   measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;
