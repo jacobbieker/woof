@@ -6126,6 +6126,9 @@ def _consumer_rows(registry: dict) -> None:
             # under, so its preparations still resolve (physics_compat.
             # physics_selection_differences, vertical_bounds_were_widened).
             option["compatible_previous_vertical_level_bounds"] = widened
+        else:
+            # An option built as a copy of another one brings its bound along.
+            option.pop("compatible_previous_vertical_level_bounds", None)
         if mp in transition.PORTED_MP_PHYSICS:
             rows["nest_transition"] = {
                 "mixed_edge_ported": True,
