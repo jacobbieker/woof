@@ -6826,6 +6826,7 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
         if getattr(arguments, "hosts", None) is not None or os.environ.get("WOOF_HEX_HOSTS"):
             # Every other host starts now, so its preparation runs beside this host's (woof.hex.multihost).
             from . import multihost
+            multihost.refuse_off_cuda()     # before the NCCL library check, which would name the wrong remedy
             if native_config is None:
                 arguments.multihost_beside_out = True
                 # The engine-column route's halos between hosts are NCCL's: name a missing library before any

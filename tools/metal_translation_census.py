@@ -78,7 +78,9 @@ def _loader_unit(name: str):
     to share them): GFS v17's woof/core/gfs_radiation.py (GfsRadiation,
     precision double, 64 layers), gfs_radiation_fast.py (init_fast_backend),
     gfs_radiation_inputs.py (_module(fast=False)) and woof/gfs_v17_start.py
-    (_module("double")).  None for any other unit."""
+    (_module("double")); and woof/core/open_pd_fct.py (_kernel: the
+    pd_advection unit, preamble included, then open_pd_fct.cu).  None for
+    any other unit."""
     k = ROOT / "woof" / "core" / "kernels"
     rrtmgp = ("-std=c++14", "-DMAXLAY=64", "-DNGPT_LW=128", "-DNGPT_SW=112")
     if name == "gfs_rrtmgp":
@@ -92,6 +94,12 @@ def _loader_unit(name: str):
                  "--prec-sqrt=true"))
     if name == "gfs_v17_start":
         return (k / "gfs_v17_start.cu").read_text(), ("-DGFS_V17_START_REAL=double", "--fmad=false")
+    if name == "open_pd_fct":
+        # GPUWM_OPEN_PD_FCT's unit (woof/core/open_pd_fct.py _kernel): appended to the pd_advection unit, never
+        # alone, at the default fifth-order horizontal flux, with dycore_fast's options.
+        from woof.core import open_pd_fct
+        from woof.core.dycore_fast import FAST_UNIT_OPTIONS
+        return "#define GPUWM_HORDER 5\n" + open_pd_fct.unit_source(), tuple(FAST_UNIT_OPTIONS)
     return None
 
 
