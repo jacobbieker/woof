@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route: `--physics solar_sites=FILE` and `solar_history=1` (opt-in), as on the
+  WOOF column route. The per-site PV sidecar (`solar_d01_<time>.nc`) is the WRF core's window on
+  the nearest cells; the solar fields join the default `output` stream. One card, RRTMG
+  shortwave, fixed mesh; other run modes are refused by name. No default change.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
   measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;

@@ -4945,7 +4945,11 @@ On hex, `--physics solar_sites=FILE` writes the same sidecar from the
 mesh's cells, and `--physics swint_opt=1` runs WRF's every-step shortwave
 on the generic column seam, bitwise the WRF route's on the same inputs.
 `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
-history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+history. An MPAS v8.4.2 suite (`--physics-suite convection_permitting`, RRTMG
+shortwave, one card, a mesh that does not move) takes the same two keys and
+writes the same sidecar from its own surface words; its shortwave is held
+between radiation calls, and `solar_history=1` adds `swdnb`, `swddir`,
+`swddni`, `swddif`, `coszr` and `swdnbc` to the `output` stream. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio
