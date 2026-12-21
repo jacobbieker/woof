@@ -629,6 +629,13 @@ def _read_gfs_surface_masks(service, *, whole_mesh: bool = False) -> dict[str, n
     return out
 
 
+def _fourth(t):
+    """t**4 as (t*t)*(t*t): two roundings of squares, the same words on every backend (``t ** 4`` is each
+    array library's pow)."""
+    t2 = t * t
+    return t2 * t2
+
+
 def _clean_flux(x, xp, limit: float = 1.0e12):
     a = xp.asarray(x, dtype=xp.float64).reshape(-1)
     return xp.where(xp.isfinite(a) & (xp.abs(a) < limit), a, 0.0)
@@ -706,7 +713,7 @@ def extract_gfs_v17_step_fluxes(
     else:
         semis_w = xp.full_like(tsfc_w, GFS_WATER_EMISSIVITY_DEFAULT)
     dlw = _clean_flux(_gfs_pool_get(gf, "surface_downwelling_longwave_flux"), xp)
-    lw_net_wat = semis_w * (dlw - SIGMA * (tsfc_w ** 4))
+    lw_net_wat = semis_w * (dlw - SIGMA * _fourth(tsfc_w))
     q_ns_wat = lw_net_wat - sh_wat - lh_wat
 
     dsw = xp.maximum(_clean_flux(_gfs_pool_get(gf, "surface_downwelling_shortwave_flux"), xp), 0.0)
@@ -790,8 +797,8 @@ def extract_noahmp_step_fluxes(
     swdown, glw = xp.maximum(flat(f["swdown"]), 0.0), flat(f["glw"])
     sst_f = flat(sst)
     q_sw = xp.where(iced, swdown * (1.0 - WATER_ALBEDO), swdown * (1.0 - xp.clip(flat(f["albedo"]), 0.0, 1.0)))
-    lw_open = flat(f["emiss"]) * (glw - SIGMA * flat(f["tsk"]) ** 4)
-    lw_lead = WATER_EMISSIVITY * (glw - SIGMA * sst_f ** 4)
+    lw_open = flat(f["emiss"]) * (glw - SIGMA * _fourth(flat(f["tsk"])))
+    lw_lead = WATER_EMISSIVITY * (glw - SIGMA * _fourth(sst_f))
     lw_net = xp.where(iced, lw_lead, lw_open)
     hfx_w = xp.where(iced, flat(f[seaice_prefix + "hfx"]), flat(f["hfx"]))
     lh_w = xp.where(iced, flat(f[seaice_prefix + "lh"]), flat(f["lh"]))

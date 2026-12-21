@@ -75,9 +75,8 @@ __device__ __forceinline__ rk mi_min(rk a, rk b) {
 #define MI_SIN(x) wcr_sin(x)
 #define MI_COS(x) uw_cos(x)
 #ifdef MI_CR_SPHERE
-// corrected mode on a sphere: asin has no correctly rounded transcription here, so the platform's
-// device asin (CUDA's, Metal's vendored one, the host's libm); within rounding of glibc's
-#define MI_ASIN(x) asin(x)
+// corrected mode on a sphere: CORE-MATH's correctly rounded asin (cr_asin_flt64.cuh), within 1 ulp of glibc's
+#define MI_ASIN(x) uw_asin(x)
 #define MI_HAS_ASIN 1
 #endif
 #endif

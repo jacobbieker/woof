@@ -3,8 +3,8 @@
 The sphere's mesh fit (``mpas_initialize_deriv_two``: sin, cos, asin), the velocity reconstruction
 (cos, sin) and the bulk wind stress (cos, sin) call glibc's binary64 trig in exact mode, whose LGPL words
 need ``WOOF_GLIBC239_LIBM64=1``. In corrected mode (the default) without it they take the correctly
-rounded sin/cos and the platform's device ``asin``: results within rounding of the glibc words, not
-word-exact. Exact mode without the opt-in is refused by name. With the opt-in nothing changes (the
+rounded sin/cos and CORE-MATH's correctly rounded ``asin`` (each call within 1 ulp of glibc's): results
+within rounding of the glibc words, not word-exact. Exact mode without the opt-in is refused by name. With the opt-in nothing changes (the
 word-exact gates: ``test_mpas_ocean_split_step_parity.py``, ``test_mpas_ocean_stream_io.py``, ...).
 These tests need no external data: the level-3 analytic sphere of ``test_mpas_ocean_global_init.py``.
 """
