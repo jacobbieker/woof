@@ -57,7 +57,9 @@ def _ob3_inputs(cp):
     ang[0] = 1.0                                          # the rate's log branch
     return dict(p=up(p), t=up(np.full((nc, nz), 280.0)), qv=up(np.full((nc, nz), 1.0e-3)),
                 dz=up(np.full((nc, nz), 500.0)), ht=up(np.zeros(nc)), aer_type=up(np.ones(nc), np.int32),
-                aod5503d=up(aod3), angexp2d=up(ang))
+                aod5503d=up(aod3), angexp2d=up(ang),
+                # supplied so the ssa/asy column diagnostics are written: every returned word is defined
+                aerssa2d=up(np.zeros(nc)), aerasy2d=up(np.zeros(nc)))
 
 
 def test_ob3_exact_refuses_and_correct_mode_spreads_the_3d_aod(sw):
