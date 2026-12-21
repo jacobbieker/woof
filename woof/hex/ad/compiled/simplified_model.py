@@ -122,9 +122,17 @@ class SimplifiedPhysicsRegionalModel(RegionalMoistCompiledModel):
     land_keys = LAND_KEYS
 
     def __init__(self, grid_nc: Path, init_nc: Path, start_nc: Path, *, dt: float,
-                 keep: Sequence[str] = SP.PIECES, **kwargs: Any) -> None:
+                 keep: Sequence[str] = SP.PIECES, stochastic: Any = None, **kwargs: Any) -> None:
         import netCDF4
         super().__init__(grid_nc, init_nc, start_nc, dt=dt, **kwargs)
+        self.stochastic_config = None
+        if stochastic is not None:
+            from ...stochastic import StochasticConfig, StochasticPhysics
+            config = StochasticConfig.parse(stochastic)
+            if config.enabled:
+                atm = self.dycore.atmosphere
+                self.stochastic_config = config
+                self.dycore.stochastic = StochasticPhysics(atm.mesh, atm.vertical, config)
         self.keep = SP.keep_of(",".join(tuple(keep)))   # the door's rules: unknown pieces, land without radiation
         self.t0_epoch = start_epoch(self.start_nc)
         nC, nCp, nz = self.n_cells, self.n_cells_pad, self.nz
@@ -359,6 +367,13 @@ class SimplifiedPhysicsRegionalModel(RegionalMoistCompiledModel):
         st = self.dycore.atmosphere.state
         (rt, qv, ru, ts, t1), _ = self._physics_forward_arrays(k, st.rho, st.rho_theta, st.rho_u, st.scalars,
                                                                self.tskin, self.tsoil)
+        stochastic = getattr(self.dycore, "stochastic", None)
+        if stochastic is not None:
+            from ...stochastic import perturb_update
+            rt, qv, ru = perturb_update(
+                stochastic, state=st, rho_edge=self.rho_edge0, normal_velocity=st.rho_u / self.rho_edge0,
+                time_seconds=k * self.dt, dt=self.dt, rho_theta=(st.rho_theta, rt), qv=(st.scalars[0], qv),
+                rho_u=(st.rho_u, ru))
         st.rho_theta[...] = rt
         st.scalars[0][...] = qv
         if ru is not st.rho_u:
@@ -572,6 +587,9 @@ class SimplifiedPhysicsRegionalModel(RegionalMoistCompiledModel):
                            cotangents_by_step: Mapping[int, Mapping[str, cp.ndarray]]) -> dict[str, cp.ndarray]:
         """The reverse sweep (as the base model's), with the physics reversed before TEMPO each step; the
         cotangents and the gradient carry tskin and tsoil."""
+        if self.stochastic_config is not None:
+            raise NotImplementedError("the simplified physics' reverse has no stochastic (SPPT/SKEB) step: "
+                                      "build the model without stochastic= to differentiate")
         t0 = time.perf_counter()
         n = int(traj["n_steps"])
         xbar = self.zero_cotangent()

@@ -34,6 +34,7 @@ specifics here.
   - [Late nests from a streamed parent](#late-nests-from-a-streamed-parent)
   - [Conditional nests (`[hex_nests]`): runs the look does not reach are refused](#conditional-nests-hex_nests-runs-the-look-does-not-reach-are-refused)
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
+  - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
@@ -2032,6 +2033,16 @@ plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mes
 (`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
 quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
 `dx_max`, and an epoch coarser than `dx_max` is refused. Nothing generates a patch yet. A run with no `[hex_amr]` table is unchanged.
+
+### SPPT/SKEB on the simplified (T1) physics step (opt-in)
+
+`SimplifiedPhysicsRegionalModel(..., stochastic=<StochasticConfig json>)`
+(`--inner-physics simplified`) builds a `StochasticPhysics` on
+`dycore.stochastic` and applies SPPT/SKEB to each step's simplified-physics
+increment (`woof.hex.stochastic.perturb_update`: the increment is the held
+tendency, perturbed by the same kernels as the full-physics x4 driver, then
+added back). Off by default: no `dycore.stochastic`, the step is unchanged.
+Forward only; the reverse refuses.
 
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
