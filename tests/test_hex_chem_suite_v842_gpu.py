@@ -343,6 +343,7 @@ def test_the_diagnose_coupling_writes_the_suites_thompson_numbers(tmp_path, monk
     assert (start > 0).all()
     session.publish(seam._driver.fields, albedo=cp.full(NCOL, 0.2, cp.float32))
     session.pools["diag_physics", "gsw"] = cp.full(NCOL, 300.0, cp.float32)
+    session.pools["diag_physics", "rainncv"] = cp.zeros(NCOL, cp.float32)
     chem.step(session=session, dt=DT)
     check("after a step")
     assert cp.asnumpy(scalars[registry.index("nifa")]).tobytes() != start.tobytes()
