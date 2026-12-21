@@ -256,6 +256,9 @@ def test_score_cli_against_radar_npz(tmp_path, monkeypatch):
     argv = ["score", "w1", "w2", "--radar-npz", str(tmp_path / "radar.npz"), "--out", str(out), "--narrow-km", "30",
             "--wide-km", "30"]
     assert cli.main(["cell-growth", *argv]) == 0
+    assert cli.main(["cell-growth", *argv, "--depth", "cloud"]) == 2
+    np.savez(tmp_path / "noeth.npz", zc=np.stack(rzc))
+    assert cli.main(["cell-growth", *argv, "--radar-eth", str(tmp_path / "noeth.npz")]) == 2
     doc = json.loads(out.read_text())
     s = doc["score"]["width_depth_slope"]
     assert s["model"] == pytest.approx(0.3, abs=1e-6) and s["radar"] == pytest.approx(0.2, abs=1e-6)

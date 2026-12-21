@@ -192,7 +192,8 @@ def frame_cells(zc, dx, dy, cfg: CellGrowthConfig, *, eth=None, model: ModelColu
 
     ``zc`` composite reflectivity (dBZ); ``eth`` per-column echo-top height (m ASL, NaN for none) or None;
     ``model`` the 3-D state the environment, cloud-base updraft and cloud top are read from (None for radar
-    without a gridded environment).  Returns the label image and one dict per cell (index = label - 1).
+    without a gridded environment).  Updraft width is 0 (not NaN) when the environment is valid and no footprint
+    column reaches ``updraft_w`` at the LCL height.  Returns the label image and one dict per cell (index = label - 1).
     """
     zc = np.asarray(zc, np.float64)
     ny, nx = zc.shape
@@ -259,9 +260,10 @@ def track(labels, cells, dx, dy, dt_s, cfg: CellGrowthConfig) -> list[dict]:
     ``max_speed_ms * dt_s``.  Its predecessor is the candidate with most overlap pixels (ties and the no-overlap
     case: nearest centroid).  When several cells claim one predecessor, the one with most overlap (then nearest)
     continues it and the others start new tracks marked ``split``; a cell with more than one candidate continues its
-    predecessor and the other candidates' tracks end marked ``merged``.  A track is ``complete`` when it neither
-    splits from nor merges into another, never touches the domain edge or missing data, and starts after the first
-    and ends before the last frame.
+    predecessor and the other candidates' tracks end marked ``merged``.  A track is ``complete`` when it did not
+    begin as a split, did not end by merging, never touches the domain edge or missing data, and starts after the
+    first and ends before the last frame.  As in Varble et al. (2024), only the split-born and the absorbed tracks
+    are excluded: the parent of a split and the survivor of a merge stay complete.
     """
     nt = len(labels)
     reach = cfg.max_speed_ms * dt_s

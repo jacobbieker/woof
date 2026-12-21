@@ -84,6 +84,8 @@ def _model(args) -> int:
 
 def _score(args) -> int:
     from woof.verify import cell_growth_io as io
+    if args.depth != "eth":
+        raise ValueError("score compares 10 dBZ echo tops; radar has no cloud depth (drop --depth cloud)")
     cfg = _config(args)
     frames, times, lat, lon = io.read_wrf(args.wrfout, echo_top_dbz=cfg.echo_top_dbz)
     if not math.isfinite(frames.dt_s):
@@ -103,6 +105,8 @@ def _score(args) -> int:
         source = io.RADAR_STORES[args.radar][0]
     if args.radar_eth is not None:
         radar_eth = _load_npz(args.radar_eth, "eth", nt)
+        if radar_eth is None:
+            raise ValueError(f"{args.radar_eth} has no 'eth' array")
     model = cg.diagnose(frames, cfg, depth=_DEPTH[args.depth], width="width_km")
     radar = cg.diagnose(io.radar_frames(frames, radar_zc, radar_eth, source=source), cfg, depth="eth_km",
                         width="width_km")
