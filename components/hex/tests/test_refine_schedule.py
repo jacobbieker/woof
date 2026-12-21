@@ -118,3 +118,34 @@ def test_indicator_value_refuses_wrong_width():
 
 def test_look_record_carries_min_at_the_end():
     assert nt.RECORD_WIDTH == nt.RECORD_HEAD + 4 * nt.OBJECT_SLOTS + 1 and nt.RECORD_MIN == nt.RECORD_WIDTH - 1
+
+
+def _patch_record():
+    h = "0" * 64
+    return {"schema": "woof.hex.amr_patch/1", "patch_id": "p0", "parent_patch_id": None, "kind": "refine",
+            "epoch_before": h, "epoch_after": "1" * 64, "base_epoch": h, "patch_artefact": "2" * 64,
+            "operator_hashes": {"W": h, "Wt": h, "dual": h, "trisk": h},
+            "lineage": {"fresh": True, "popped": False, "seeding": "midpoint", "doublings": 2, "lloyd_iters": 40,
+                        "frozen_ring": h, "band_before": h, "band_before_count": 10, "seeding_passes": 2,
+                        "inserted": 30, "deleted": 0},
+            "footprint": {"centre_lat": 10.0, "centre_lon": 20.0, "size_km": 3000.0, "margin_km": 0.0, "dx_km": 15.0,
+                          "dx_from_km": 60.0, "transition_cells": 32, "ramp_km": 2055.0,
+                          "band_cells": {"hash": h, "count": 40}, "area_cells": {"hash": h, "count": 50}},
+            "density": {"kind": "amr_cone/1", "params": {"transition_cells": 32}, "band_values": h},
+            "source_look": 7, "numerics": {"determinism": "deterministic"}, "quality": {"band_min_dv_over_dc": 0.3},
+            "state_hash_pre": None, "state_hash_post": None}
+
+
+def test_adapt_row_from_a_generator_record():
+    row = rs.adapt_row_from_patch(_patch_record(), adapt_index=0, t_adapt_s=3600.0, macro_index=6, macro_step_s=600.0,
+                                  look_cadence_s=900.0, look_phase_s=0.0, determinism="fast", physics_mode="corrected",
+                                  woof_commit="abc", config_hash="3" * 64)
+    assert list(row) == list(rs.ADAPT_KEYS)
+    assert list(row["lineage"]) == list(rs.LINEAGE_KEYS) and row["source_look"] == 7
+    assert row["numerics"] == {"determinism": "fast", "physics_mode": "corrected", "woof_commit": "abc",
+                               "config_hash": "3" * 64}
+    assert row["state_hash_pre"] is None and row["decision"] is None
+    with pytest.raises(rs.ScheduleError, match="amr_patch/1"):
+        rs.adapt_row_from_patch({**_patch_record(), "schema": "x"}, adapt_index=0, t_adapt_s=0.0, macro_index=0,
+                                macro_step_s=1.0, look_cadence_s=1.0, look_phase_s=0.0, determinism="fast",
+                                physics_mode="corrected", woof_commit="abc", config_hash="3" * 64)
