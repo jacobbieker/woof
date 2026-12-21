@@ -116,7 +116,7 @@ def test_vert_refine_method_two_is_accepted_and_carries_nothing(tmp_path):
 
 
 @pytest.mark.parametrize("ladder, words", [
-    ([1.0, 0.5, 0.0], "4..256"),
+    ([1.0, 0.5, 0.0], "4..1024"),
     ([1.0, 0.9, 0.95, 0.5, 0.3, 0.0], "decreasing"),
     ([0.99, 0.8, 0.6, 0.4, 0.2, 0.0], "1.0"),
 ])

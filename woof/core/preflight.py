@@ -3551,7 +3551,8 @@ GODDARD_LEVEL_FRAME = TieredKernelFrame("goddard", "GDD_MAX_LEVELS", 32, 1544)
 GODDARD_RECOVERED_REFERENCE_BYTES = 50112
 
 #: ``ieva.cu``'s ``IEVA_KMAX`` sizes two FP64 columns per thread, 16 B per
-#: level: 1,040 / 2,064 / 4,112 B at the 65 / 129 / 257 tiers
+#: level: 1,040 / 2,064 / 4,112 / 8,208 / 16,400 B at the 65 / 129 / 257 /
+#: 513 / 1,025 tiers
 #: (:data:`woof.core.ieva_constants.IEVA_LEVEL_TIERS`), read exactly so.
 IEVA_TIER_FRAME = TieredKernelFrame("ieva", "IEVA_KMAX", 65, 16)
 

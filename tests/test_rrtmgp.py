@@ -494,12 +494,12 @@ def test_above_model_profile_guard_and_model_flux_slice():
         pressure_floor=RRTMGP_TOA_PRESSURE_PA, xp=np)
     assert deep.play.shape == (1, 145)
     deepest = _extend_above_model_profile(
-        *column(256), p_top=10000.0, kind="lw",
+        *column(1024), p_top=10000.0, kind="lw",
         pressure_floor=RRTMGP_TOA_PRESSURE_PA, xp=np)
-    assert deepest.play.shape == (1, 281)
-    with pytest.raises(ValueError, match=r"at most 256 model levels.*nz=257"):
+    assert deepest.play.shape == (1, 1049)
+    with pytest.raises(ValueError, match=r"at most 1024 model levels.*nz=1025"):
         _extend_above_model_profile(
-            *column(257), p_top=10000.0, kind="lw",
+            *column(1025), p_top=10000.0, kind="lw",
             pressure_floor=RRTMGP_TOA_PRESSURE_PA, xp=np)
 
     full_flux = np.arange(2 * 28, dtype=np.float32).reshape(2, 28)
@@ -1340,17 +1340,17 @@ def _deep_driver_column(nz, p_top, *, nx=2):
 
 
 @pytest.mark.parametrize("copy", _RRTMGP_COPIES)
-def test_both_rrtmgp_copies_refuse_257_model_levels_by_the_contract(copy):
+def test_both_rrtmgp_copies_refuse_1025_model_levels_by_the_contract(copy):
     """The first-call refusal reads the contract's model-level bound."""
     import importlib
     from woof.physics_vertical_contract import MAX_RRTMGP_MODEL_LEVELS
 
     rrtmgp = importlib.import_module(copy)
-    assert rrtmgp.MAX_RADIATION_MODEL_LEVELS == MAX_RRTMGP_MODEL_LEVELS == 256
+    assert rrtmgp.MAX_RADIATION_MODEL_LEVELS == MAX_RRTMGP_MODEL_LEVELS == 1024
     assert not hasattr(rrtmgp, "MAX_RADIATION_LAYERS")
-    rrtmgp._refuse_model_levels(256)
-    with pytest.raises(ValueError, match=r"at most 256 model levels.*nz=257"):
-        rrtmgp._refuse_model_levels(257)
+    rrtmgp._refuse_model_levels(1024)
+    with pytest.raises(ValueError, match=r"at most 1024 model levels.*nz=1025"):
+        rrtmgp._refuse_model_levels(1025)
 
 
 def _run_deep_driver(nz, p_top, copy="woof.core.rrtmgp"):
@@ -1390,7 +1390,8 @@ def _run_deep_driver(nz, p_top, copy="woof.core.rrtmgp"):
 @requires_gpu
 @pytest.mark.parametrize("copy", _RRTMGP_COPIES)
 @pytest.mark.parametrize(("nz", "p_top", "coarse"),
-                         [(256, 100.0, 64), (200, 5000.0, 50)])
+                         [(256, 100.0, 64), (200, 5000.0, 50),
+                          (1024, 100.0, 128)])
 def test_driver_radiates_a_256_level_column_like_a_coarse_one(
         nz, p_top, coarse, copy):
     """End to end: the production driver on columns past the old cap.

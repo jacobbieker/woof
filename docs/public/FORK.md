@@ -21,6 +21,7 @@ specifics here.
 - [WRF physics and the WRF reference](#wrf-physics-and-the-wrf-reference)
   - [Further WRF physics](#further-wrf-physics)
   - [WRF 4.8.1 as the reference (in progress)](#wrf-481-as-the-reference-in-progress)
+  - [1,024-level columns on the WRF route](#1024-level-columns-on-the-wrf-route)
   - [256-level columns for WSM3, WSM5, WSM7, WDM5 and WDM7](#256-level-columns-for-wsm3-wsm5-wsm7-wdm5-and-wdm7)
   - [256-level columns for the GSFC shortwave scheme](#256-level-columns-for-the-gsfc-shortwave-scheme)
   - [256-level columns for GFDL Eta radiation](#256-level-columns-for-gfdl-eta-radiation)
@@ -121,9 +122,7 @@ Notes on the 1.2.0 to 1.2.10 syncs:
 - Upstream 1.2.10 (gpuwm 3.0.18, gpuwm-hex 0.7.13) comes in as shipped,
   its default-forecast changes included (the MYNN, RUC, HRRR-start, soil
   and hex changes its changelog lists). Fork deltas kept on top:
-  RTE+RRTMGP and legacy longwave stay held at 256 levels (upstream admits
-  RTE+RRTMGP to the dycore's 1,024; the fork's lift is a follow-up); the
-  closed Thompson limiter forms supersede correction FQ5
+  the closed Thompson limiter forms supersede correction FQ5
   inside the limiter blocks they replace; the fork's corridor
   `--experiment-config` sits beside upstream's `--lifecycle-config`; and
   the domain wizard writes upstream's corridor flags.
@@ -1617,6 +1616,25 @@ and FGAT re-pin to WRFDA 4.8.1 + WRFPLUS 4.8.1, built from the v4.8.1
 recursive clone; WRFDA's `var/` has no code change. WRFPLUS 4.8.1's
 nonlinear model picks up the `advance_mu_t` change, but its
 tangent-linear and adjoint code does not.
+
+### 1,024-level columns on the WRF route
+
+The acoustic solve, Thompson, UDM and RCON reach 1,024 levels upstream. The
+fork is lifting the rest of the WRF route to the same depth, one scheme
+family at a time. Depths that ran before compile the source they compiled
+before, so their output words do not move. Lifted so far:
+- RTE+RRTMGP longwave and shortwave, and legacy RRTMG longwave (256 before;
+  WRF's cap layers above the model top ride on top of the 1,024). Legacy
+  RRTMG shortwave has no fixed bound.
+- The implicit vertical advection solve (`zadvect_implicit`), 256 before.
+- A partial-depth nest's implicit solve, 128 before.
+- Vertical interpolation from a source of up to 1,024 levels on the GPU;
+  above 255 source levels it ran on the CPU bridge before.
+- Eta ladders in `woof domain` and in a nest's own `eta_levels`.
+
+A scheme that is not lifted yet still refuses a deeper column by name in
+`woof check`; [the level table](LES.md) lists each bound. The deep per-thread
+frames are priced by preflight and are large on a large card.
 
 ### 256-level columns for WSM3, WSM5, WSM7, WDM5 and WDM7
 

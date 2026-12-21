@@ -1330,8 +1330,8 @@ unread 512 B, so the shipped `rrtmgp_gas` ceiling stays 512 B. That is
 under the 1,024 B default stack, so it reserves nothing.
 
 The bound is now on **model levels**:
-`physics_vertical_contract.MAX_RRTMGP_MODEL_LEVELS = 256`, the dynamical
-core's ceiling. WRF's cap layers ride on top at any model top. At
+`physics_vertical_contract.MAX_RRTMGP_MODEL_LEVELS`, the dynamical
+core's ceiling (256 when this was written, 1,024 since the LEVELS1024 lift). WRF's cap layers ride on top at any model top. At
 `p_top = 100 Pa` that is 256 LW layers (nint(100/400) = 0) and 257 SW. At
 `p_top = 10 kPa` it is 281 LW layers and 257 SW.
 
