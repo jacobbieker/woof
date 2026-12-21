@@ -26,7 +26,7 @@ from woof.radtran import data
 
 def _read(path):
     rows = []
-    for line in open(path):
+    for line in data.lines(path):
         s = line.split()
         if not s or s[0].startswith("#") or not (s[0][0].isdigit() or s[0][0] == "."):
             continue
