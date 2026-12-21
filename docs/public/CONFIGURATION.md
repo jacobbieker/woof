@@ -1040,9 +1040,12 @@ not have. With `config_vel_correction` (the default) a uniform tracer then
 stays, below the surface layer, as uniform as it does without the filter.
 `woof_e3sm_redi_short_edges`, `'column'` in correct mode
 (`config_use_Redi`): an edge whose two cells share only one level, or none,
-carries only the slope triads inside the two columns, and a one-level mesh
-runs. E3SM's Redi tendency reads level 0 or below the bottom there, so exact
-mode refuses such a mesh (`'refuse'`) next to a column with diagonal terms.
+carries only the slope triads inside the two columns, and on a one-level
+edge only when both columns have the diagonal terms
+(`config_Redi_min_layers_diag_terms`), so that tracer is conserved. E3SM's
+Redi tendency reads level 0 or below the bottom there, so exact mode refuses
+(`'refuse'`) an edge without a level, a one-level edge at a column with
+diagonal terms, and a one-level mesh.
 Both modes keep E3SM's double count of the along-layer term on a one-level
 edge.
 

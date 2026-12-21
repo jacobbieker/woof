@@ -222,6 +222,9 @@ extern "C" __global__ void ocn_redi_terms_e3sm(
         // inside its cells' columns, once (the bottom level's block below)
         if (shortEdges && top < lo) continue;
         const bool oneLevel = shortEdges && top == lo;
+        // its slope flux needs both cells' diagonal terms: a cell without them
+        // applies no term2, and the other's share would come from nowhere
+        const bool oneSided = oneLevel && (maxLevelCell[c1] < minLayersDiag || maxLevelCell[c2] < minLayersDiag);
         const rk sign = (rk)edgeSignOnCell[c * maxEdges + i];
         const rk kappa = RediKappa[e];
         if (quasiMonotone) {
@@ -293,6 +296,10 @@ extern "C" __global__ void ocn_redi_terms_e3sm(
             for (int t = 0; t < nt; ++t) {
                 E3_TERM1(k, t)
                 if (!diag) continue;
+                if (oneSided) {
+                    term2Edge[(e * nl + k - 1) * nt + t] = 0.0;
+                    continue;
+                }
                 rk ft2 = oneLevel ? 0.0 : M(pre, A(E3_GRAD(E3_SL(slopeUp, k, 0), k - 1, k, c1),
                                                    E3_GRAD(E3_SL(slopeUp, k, 1), k - 1, k, c2)));
                 if (maxLevelCell[c1] > top) ft2 = A(ft2, D(M(M(pre, E3_SL(slopeDown, k, 0)),

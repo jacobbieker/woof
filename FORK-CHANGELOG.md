@@ -26,9 +26,9 @@ releases and is kept as upstream wrote it.
   against E3SM v3.2.0 in exact mode. Correction `woof_e3sm_ab2_filtered_thickness` (on in correct
   mode, reached only with the filter under AB2) keeps the high-frequency thickness in AB2's
   recomputed thickness. No default change.
-- MPAS-Ocean, E3SM lane: Redi runs in correct mode on meshes whose neighbouring columns share one
-  level or none, and on one-level meshes (correction `woof_e3sm_redi_short_edges`); both modes
-  refused them. Exact mode still does, since E3SM reads outside the column there. Meshes that ran
+- MPAS-Ocean, E3SM lane: Redi's tendency runs in correct mode on meshes with ocean edges that have no
+  level, with one-level edges at columns that carry the diagonal terms, and with one level in all
+  (correction `woof_e3sm_redi_short_edges`); both modes refused them. Exact mode still does, since E3SM reads outside the column there. Meshes that ran
   before give the same words.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which

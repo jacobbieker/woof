@@ -29,7 +29,10 @@ mesh whose ``edgesOnCell`` disagree with ``cellsOnEdge`` they overwrite one
 another, and :func:`check_mesh` refuses the mesh. Across an edge whose cells
 share one level (or none) they read outside the column: correction
 ``woof_e3sm_redi_short_edges`` ('column', correct mode) keeps only the triads
-inside the two columns, and exact mode refuses the mesh. E3SM adds term 1
+inside the two columns (on a one-level edge only when both columns have the
+diagonal terms, so that what one cell gains the other loses), and exact mode
+refuses the mesh when it has an edge without a level, or a one-level edge at
+a column with diagonal terms. E3SM adds term 1
 twice on a one-level edge (its top and bottom blocks both run); both modes
 keep that.
 """

@@ -3082,10 +3082,11 @@ friends). So far:
   of `ocn_tracer_hmix_Redi_tend` with the quasi-monotone limiter and its
   count, and k33's vertical diffusivity. E3SM's per-cell loops need a mesh
   whose `edgesOnCell` agree with `cellsOnEdge`; a mesh that breaks that is
-  refused by name (`config_use_Redi`). Where two cells share one level or
-  none, those loops read outside the column: exact mode refuses the mesh,
-  and correction `woof_e3sm_redi_short_edges` (`'column'`) keeps only the
-  triads inside the two columns (one-level meshes included). Bryan-Lewis needs CVMix and stays
+  refused by name (`config_use_Redi`). Across an edge without a
+  level, or a one-level edge at a column with diagonal terms, those loops
+  read outside the column: exact mode refuses the mesh (and one-level
+  meshes), and correction `woof_e3sm_redi_short_edges` (`'column'`) keeps
+  only the triads inside the two columns and conserves the tracer. Bryan-Lewis needs CVMix and stays
   refused. The del2, Leith and del4 momentum mixing and the del2 and del4
   tracer mixing (plan E2c) are word-exact too, unscaled or scaled by the
   reference cell width (`config_hmix_scaleWithMesh` with
