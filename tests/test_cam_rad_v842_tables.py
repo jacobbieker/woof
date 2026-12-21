@@ -129,7 +129,10 @@ def _ulps(got, want):
     """(differing words, largest ULP distance) between two same-dtype float arrays."""
     view = {4: np.int32, 8: np.int64}[got.dtype.itemsize]
     a, b = got.view(view).astype(np.int64), want.view(view).astype(np.int64)
-    return int((a != b).sum()), int(np.abs(a - b).max())
+    diff = a != b
+    if ((a < 0) != (b < 0))[diff].any():  # sign flip (incl. +-0): never within a ULP bound
+        return int(diff.sum()), np.iinfo(np.int64).max
+    return int(diff.sum()), int(np.abs(a - b).max())
 
 
 #: Host lane only: the host C++ kernels call the platform libm (Apple libm on macOS) where the
@@ -187,7 +190,7 @@ def test_initialize_reproduces_native_module_state(capture):
             compared += got.size
             if got.tobytes() != want.astype(got.dtype).tobytes():
                 count, ulps = _ulps(got, want.astype(got.dtype))
-                if not (host_lane and ulps <= HOST_LIBM_ULPS.get(name, -1)):
+                if not (host_lane and name in HOST_LIBM_ULPS and ulps <= HOST_LIBM_ULPS[name]):
                     differing.append((name, count, ulps))
             offset += 18
             continue
