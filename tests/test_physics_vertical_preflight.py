@@ -89,13 +89,13 @@ def test_component_owned_model_level_bound_inside_and_outside(
 
 
 def test_rte_rrtmgp_model_level_bound_inside_and_outside():
-    """RTE+RRTMGP bounds MODEL levels at 256; the cap rides on top.
+    """RTE+RRTMGP bounds MODEL levels at 1,024; the cap rides on top.
 
     The old bound was 128 radiation layers including the cap (the
     Planck-source kernel's fixed ``pfrac[128]``), so 104 levels under a
     100 hPa top (+25 cap layers) used to be refused.  No RRTMGP kernel holds
-    a fixed per-layer array now, so a column of 256 model levels plus any
-    cap is admitted and 257 levels are refused by number.
+    a fixed per-layer array now, so a column of 1,024 model levels plus any
+    cap is admitted and 1,025 levels are refused by number.
     """
     selector = {
         "mp_physics": 8,
@@ -111,37 +111,37 @@ def test_rte_rrtmgp_model_level_bound_inside_and_outside():
     assert longwave["total_layers"] == 129
 
     receipt = validate_resolved_physics_vertical_levels(
-        _selection(256, **selector), p_top=10000.0)
+        _selection(1024, **selector), p_top=10000.0)
     totals = {
         check["component"]: (check["total_layers"], check["maximum"])
         for check in receipt["checks"]
         if check["component"].startswith("RTE+RRTMGP")
     }
     assert totals == {
-        "RTE+RRTMGP longwave": (281, 281),
-        "RTE+RRTMGP shortwave": (257, 257),
+        "RTE+RRTMGP longwave": (1049, 1049),
+        "RTE+RRTMGP shortwave": (1025, 1025),
     }
     # The 1 hPa top: nint(100/400) = 0 LW cap layers, but upstream 1.2.0's
     # longwave takes at least SW's one closing layer (woof.core.rrtmgp), so
     # both carry one.
     receipt = validate_resolved_physics_vertical_levels(
-        _selection(256, **selector), p_top=100.0)
+        _selection(1024, **selector), p_top=100.0)
     totals = {
         check["component"]: check["total_layers"]
         for check in receipt["checks"]
         if check["component"].startswith("RTE+RRTMGP")
     }
-    assert totals == {"RTE+RRTMGP longwave": 257,
-                      "RTE+RRTMGP shortwave": 257}
+    assert totals == {"RTE+RRTMGP longwave": 1025,
+                      "RTE+RRTMGP shortwave": 1025}
 
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
         validate_resolved_physics_vertical_levels(
-            _selection(257, **selector), p_top=10000.0)
+            _selection(1025, **selector), p_top=10000.0)
     message = str(caught.value)
-    assert ("RTE+RRTMGP longwave requires model levels nz <= 256 "
-            "(plus 25 cap layers above the model top), got 257+25=282"
+    assert ("RTE+RRTMGP longwave requires model levels nz <= 1024 "
+            "(plus 25 cap layers above the model top), got 1025+25=1050"
             ) in message
-    assert "RTE+RRTMGP shortwave requires model levels nz <= 256" in message
+    assert "RTE+RRTMGP shortwave requires model levels nz <= 1024" in message
 
 
 def test_the_rrtmgp_receipt_bound_is_the_solvers_index_bound():
@@ -203,7 +203,7 @@ def test_legacy_rrtmg_engine_bounds_inside_and_outside():
     longwave = next(check for check in receipt["checks"]
                     if check["component"] == "legacy RRTMG longwave")
     assert longwave["total_layers"] == 129
-    assert longwave["maximum"] == 256 + 65
+    assert longwave["maximum"] == 1024 + 65
     # SW storage scales with the layer count and has no fixed ceiling.
     receipt = validate_resolved_physics_vertical_levels(
         _selection(79, **selector), p_top=5000.0)
@@ -218,8 +218,8 @@ def test_legacy_rrtmg_engine_bounds_inside_and_outside():
     # layer the runtime keeps where that rounds to none (1 hPa;
     # rrtmg_legacy_prep.compute_lw_nlayers).
     ((100.0, 1), (5000.0, 13), (26000.0, 65)))
-def test_legacy_rrtmg_longwave_is_bounded_by_model_depth_256(p_top, cap):
-    """Legacy LW refuses only past the dycore's nz <= 256, at any p_top;
+def test_legacy_rrtmg_longwave_is_bounded_by_model_depth_1024(p_top, cap):
+    """Legacy LW refuses only past the dycore's nz <= 1024, at any p_top;
     the radiation column then carries WRF's cap layers on top of it."""
     selector = {
         "mp_physics": 8,
@@ -228,20 +228,20 @@ def test_legacy_rrtmg_longwave_is_bounded_by_model_depth_256(p_top, cap):
         "ra_rrtmg_variant": "rrtmg_legacy",
     }
     receipt = validate_resolved_physics_vertical_levels(
-        _selection(256, **selector), p_top=p_top)
+        _selection(1024, **selector), p_top=p_top)
     longwave = next(check for check in receipt["checks"]
                     if check["component"] == "legacy RRTMG longwave")
-    assert longwave["model_levels"] == 256
+    assert longwave["model_levels"] == 1024
     assert longwave["above_model_layers"] == cap
-    assert longwave["total_layers"] == 256 + cap
-    assert longwave["maximum"] == 256 + cap
+    assert longwave["total_layers"] == 1024 + cap
+    assert longwave["maximum"] == 1024 + cap
 
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
         validate_resolved_physics_vertical_levels(
-            _selection(257, **selector), p_top=p_top)
+            _selection(1025, **selector), p_top=p_top)
     message = str(caught.value)
     assert "legacy RRTMG longwave" in message
-    assert f"(nz <= 256), got 257+{cap}={257 + cap}" in message
+    assert f"(nz <= 1024), got 1025+{cap}={1025 + cap}" in message
     assert "legacy RRTMG shortwave" not in message
 
 
@@ -315,7 +315,7 @@ def test_the_les_tree_suite_admits_256_levels_under_a_deep_top(
     (Thompson, MYNN or the PBL-off TKE closure, the MYNN surface layer,
     Noah-MP, RTE+RRTMGP on both streams) admits the depth, and the
     radiation column carries WRF's nint(p_top / 400 Pa) longwave cap layers
-    and one shortwave layer on top of it.  257 is refused by number.
+    and one shortwave layer on top of it.  1,025 is refused by number.
     """
     from woof.physics_compat import (LES_NEST_TREE_PROFILE_ID,
                                      TREE_PHYSICS_PROFILES,
@@ -338,4 +338,4 @@ def test_the_les_tree_suite_admits_256_levels_under_a_deep_top(
     with pytest.raises(PhysicsVerticalPreflightError,
                        match="RTE\\+RRTMGP longwave requires model levels"):
         validate_resolved_physics_vertical_levels(
-            {**switches, "nz": 257}, p_top=p_top)
+            {**switches, "nz": 1025}, p_top=p_top)

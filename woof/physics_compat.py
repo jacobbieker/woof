@@ -2495,7 +2495,7 @@ def validate_resolved_physics_vertical_levels(
         if rrtmg_variant(settings) == RRTMG_VARIANT_LEGACY:
             lw_layers, sw_layers = legacy_radiation_layer_counts(nz, top_pressure)
             # The LW maximum is the model-depth ceiling plus THIS run's cap
-            # layers, so exceeding it is exactly nz > 256 at any p_top.
+            # layers, so exceeding it is exactly nz past that ceiling at any p_top.
             for index, kind, total, maximum in (
                     (0, "longwave", lw_layers,
                      max_legacy_longwave_layers(top_pressure)),

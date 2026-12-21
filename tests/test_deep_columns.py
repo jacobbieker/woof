@@ -129,10 +129,7 @@ def _selection(nz: int, **overrides):
 @pytest.mark.parametrize("mp_physics,label", [
     (8, "Thompson microphysics"),
     (28, "Thompson aerosol-aware microphysics")])
-# Fork: RTE+RRTMGP is held at MAX_RRTMGP_MODEL_LEVELS = 256 until the 1,024-level lift is priced and validated
-# (LEVELS1024 follow-up); strict, so the lift turns these back into passes.
-@pytest.mark.parametrize("nz", [pytest.param(n, marks=pytest.mark.xfail(
-    strict=True, reason="fork holds RTE+RRTMGP at 256 levels until the LEVELS1024 lift")) for n in (300, 512, 1024)])
+@pytest.mark.parametrize("nz", [300, 512, 1024])
 def test_a_deep_thompson_mynn_ruc_rrtmgp_column_passes_the_vertical_gate(
         mp_physics, label, nz):
     """The 3 km suite run at 300 levels in the lift's record (Thompson,

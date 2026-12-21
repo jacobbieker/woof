@@ -327,12 +327,12 @@ WRF_LW_UPPER_DELTA_P_PA = 400.0
 #: the old 128-layer cap, until 2026-10).  The radiation column is
 #: therefore ``nz`` plus WRF's above-model layers
 #: (:func:`rrtmgp_above_model_layer_counts`) at ANY model top -- up to
-#: 256 + nint(p_top / 400 Pa) longwave and 256 + 1 shortwave -- and the
+#: 1,024 + nint(p_top / 400 Pa) longwave and 1,024 + 1 shortwave -- and the
 #: bound that remains is the depth the solvers are validated and priced
 #: at, which is the dynamical core's own (``ACOUSTIC_VERTICAL_LEVEL_BOUNDS``).
 #: The local frame that grows with the column is priced per layer
 #: (``woof.core.preflight.RRTMGP_RTE_LAYER_FRAME``).
-MAX_RRTMGP_MODEL_LEVELS = 256
+MAX_RRTMGP_MODEL_LEVELS = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
 #: Legacy RRTMG longwave (ra_lw_physics = 4, ra_rrtmg_variant =
 #: "rrtmg_legacy") is bounded by the MODEL depth, not by a layer count.
 #: The engine's one per-thread column (``rlw_rtrn_march``'s
@@ -341,13 +341,10 @@ MAX_RRTMGP_MODEL_LEVELS = 256
 #: it holds whatever WRF builds; the ceiling is the dynamical core's own
 #: ``nz`` bound, and the radiation column may then carry WRF's 4 hPa
 #: buffer layers above the model top on top of it -- up to
-#: :func:`max_legacy_longwave_layers` ``(p_top)`` = 256 + nint(p_top/400 Pa)
+#: :func:`max_legacy_longwave_layers` ``(p_top)`` = 1,024 + nint(p_top/400 Pa)
 #: layers.  (Until 2026-10 this was a flat 128-layer
 #: ``MAX_LEGACY_LONGWAVE_LAYERS``, the then-fixed ``RLW_MAXLAY``.)
-#: Held at 256 at the 1.2.10 sync: upstream's 3.0.18 lift took the acoustic
-#: bound this followed to 1,024, and no legacy longwave column above 256 has
-#: been run or priced here (the 1,024-level follow-up lifts it).
-MAX_LEGACY_LONGWAVE_MODEL_LEVELS = 256
+MAX_LEGACY_LONGWAVE_MODEL_LEVELS = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
 #: ``RLW_MAXLAY`` as ``kernels/rrtmg_lw_chain.cu`` declares it by default:
 #: every run of at most this many LW layers compiles the unchanged source.
 LEGACY_LONGWAVE_SHIPPED_LAYER_TIER = 128
