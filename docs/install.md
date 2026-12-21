@@ -248,7 +248,7 @@ bundle carries, and the gate below judges each one it finds built:
 | `tools/wind-table` | `rw-wind-table`, wind-turbine inventories and WRF Fitch tables (`--wind-farms`) |
 | `tools/nextgen_output` | `rw_nextgen_output`, coupled hydro history, restart and products |
 | `tools/rw_icechunk` | `rw_icechunk`, the optional Icechunk output store writer |
-| `tools/cam_tables` | `rw_cam_tables`, native CAM initialization tables |
+| `tools/cam_tables` | `rw_cam_tables`, native CAM initialization tables (WRF; hex MPAS v8.4.2 via `rw_mpas_cam_tables_*`) |
 | `tools/waves_data` | `rw_waves_data` and `rw_waves_coupled_prepare`, wave input preparation |
 | `tools/dfi-runtime` | `arwen_dfi`, digital-filter initialization |
 | `tools/tslist_bridge` | `gpuwm_tslist`, station output |
