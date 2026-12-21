@@ -3381,6 +3381,14 @@ and ported to the device.
   HYCOM GOFS 3.1 is from the HYCOM consortium, who ask for credit. Both
   are downloaded to a cache outside the repository and never committed.
 
+### Tripolar ocean exchange as `woof.globe.ocean_dyn` (exchange subset)
+
+`woof/globe/ocean_dyn/` carries gpuwm-global 0.5.3's (Apache-2.0) `grid`, `tripolar`, `exchange` and `eos`, so the
+conservative atmosphere to Murray-grid weights, the 3-D tangent-vector rotation (`to_ocean_vector`), `route_runoff`
+and `coupling_books` import from the wheel with numpy and scipy only, no engine and no GPU stack. The dynamic ocean
+(`model`, `driver`, `init`, sea ice) stays in gpuwm-global; `COMPLETE = False` makes the coupled door refuse by name.
+Oracle words: `components/hex/tests/globe_exchange_oracle/exchange_words.npz` (regenerate with `capture.py`). No default numerics change.
+
 ## Terrain, buildings and LES
 
 ### Terrain: GEM-15 (experimental)
