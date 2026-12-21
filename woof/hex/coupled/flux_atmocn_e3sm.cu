@@ -19,8 +19,14 @@
 // flux_atmocn_e3sm.py refuses otherwise). log(zref/ztref) is folded by
 // gfortran and arrives as an argument, folded on the host.
 //
-// gfortran's MAX and MIN are gmax and gmin below; the E3SMv1 scheme outside
-// exact mode keeps max_first and min_first. SIGN(a, b) is copysign(a, b).
+// max_first(a, b) and min_first(a, b) keep a unless b is strictly greater
+// (smaller), so on a NaN or a +0/-0 tie they give a; SIGN(a, b) is
+// copysign(a, b). Which operand gfortran 16 -O0 gives there depends on the
+// call (maxsd/minsd return their source operand): in shr_flux_atmOcn's
+// compiled code MAX(minwind, vmag) gives vmag, MIN(abs(hol), 10.0) gives
+// 10.0, MAX(1.0 + ..., 1.e-3) gives 1.e-3, and the other calls give what the
+// order written here gives. Exact mode (F_EXACT) swaps those three calls to
+// match; otherwise they keep the order they had.
 //
 // Attribute vectors are MCT's rAttr(nflds, lsize): field k of point n at
 // av[n * nflds + k]. One thread per point.
@@ -53,20 +59,6 @@ __device__ __forceinline__ r8 max_first(r8 a, r8 b) {
 }
 __device__ __forceinline__ r8 min_first(r8 a, r8 b) {
     return __longlong_as_double(b < a ? __double_as_longlong(b) : __double_as_longlong(a));
-}
-// MAX and MIN as gfortran 16 -O0 compiles them (measured, probe_minmax.F90):
-// MAX(a, b) = a > b ? a : b and MIN(a, b) = a < b ? a : b, so a tie (+0, -0)
-// or a NaN gives the second argument; a constant (a literal or a parameter)
-// goes first wherever the Fortran writes it, so there the other operand wins.
-// The E3SMv1 kernel takes these in exact mode (F_EXACT) and max_first /
-// min_first, which keep the first argument, otherwise. The two give other
-// words only at max(minwind, v) and max(1.0, sqrt(...)): everywhere else the
-// first argument is already the operand gfortran returns.
-__device__ __forceinline__ r8 gmax(r8 a, r8 b) {
-    return __longlong_as_double(a > b ? __double_as_longlong(a) : __double_as_longlong(b));
-}
-__device__ __forceinline__ r8 gmin(r8 a, r8 b) {
-    return __longlong_as_double(a < b ? __double_as_longlong(a) : __double_as_longlong(b));
 }
 
 // shr_flux_mod's parameters
@@ -142,7 +134,7 @@ __device__ __forceinline__ void update_stress(r8 wind0, r8 wsresp, r8 tau_est, r
 // the wind the iteration sees after a stress update (gustiness, then the minimum)
 __device__ __forceinline__ r8 gusted(r8 v, r8 ugust, int flags, r8 minwind) {
     if (flags & F_GUST) v = sqrt(A(M(v, v), M(ugust, ugust)));
-    return (flags & F_EXACT) ? gmax(minwind, v) : max_first(minwind, v);
+    return (flags & F_EXACT) ? max_first(v, minwind) : max_first(minwind, v);
 }
 
 // a point as seq_flux_atmocn_mct gathers it
@@ -248,18 +240,21 @@ extern "C" __global__ void flux_atmocn(
         ustar_prev = ustar;
         hol = D(M(M(M(c.karman, c.g), zbot), A(D(tstar, thbot), D(qstar, A(D(1.0, c.zvir), qbot)))),
                 M(ustar, ustar));
-        hol = copysign(min_first(fabs(hol), 10.0), hol);
+        const r8 ahol = fabs(hol);
+        hol = copysign((flags & F_EXACT) ? min_first(10.0, ahol) : min_first(ahol, 10.0), hol);
         stable = A(0.5, copysign(0.5, hol));
         const r8 xsq = max_first(sqrt(fabs(S(1.0, M(16.0, hol)))), 1.0);
         const r8 xqq = sqrt(xsq);
         const r8 psimh = A(M(M(-5.0, hol), stable), M(S(1.0, stable), psimhu(xqq)));
         psixh = A(M(M(-5.0, hol), stable), M(S(1.0, stable), psixhu(xqq)));
-        rd = D(rdn, max_first(A(1.0, M(D(rdn, c.karman), S(alz, psimh))), 1.e-3));
+        const r8 den = A(1.0, M(D(rdn, c.karman), S(alz, psimh)));
+        rd = D(rdn, (flags & F_EXACT) ? max_first(1.e-3, den) : max_first(den, 1.e-3));
         u10n = D(M(vmag, rd), rdn);
         rdn = sqrt(cdn(u10n));
         ren = 0.0346;
         rhn = A(M(S(1.0, stable), 0.0327), M(stable, 0.018));
-        rd = D(rdn, max_first(A(1.0, M(D(rdn, c.karman), S(alz, psimh))), 1.e-3));
+        const r8 den10 = A(1.0, M(D(rdn, c.karman), S(alz, psimh)));
+        rd = D(rdn, (flags & F_EXACT) ? max_first(1.e-3, den10) : max_first(den10, 1.e-3));
         rh = D(rhn, A(1.0, M(D(rhn, c.karman), S(alz, psixh))));
         re = D(ren, A(1.0, M(D(ren, c.karman), S(alz, psixh))));
         ustar = M(rd, vmag);
@@ -283,8 +278,7 @@ extern "C" __global__ void flux_atmocn(
     w[W_LWUP] = -M(c.stebol, pow4(ts));
     w[W_EVAP] = D(w[W_LAT], c.latvap);
     hol = D(M(hol, ZTREF), zbot);
-    const r8 x16 = sqrt(fabs(S(1.0, M(16.0, hol))));
-    const r8 xsq = (flags & F_EXACT) ? gmax(1.0, x16) : max_first(1.0, x16);
+    const r8 xsq = max_first(1.0, sqrt(fabs(S(1.0, M(16.0, hol)))));
     const r8 xqq = sqrt(xsq);
     const r8 psix2 = A(M(M(-5.0, hol), stable), M(S(1.0, stable), psixhu(xqq)));
     r8 fac = M(D(rh, c.karman), A(S(A(alz, c.al2), psixh), psix2));
@@ -296,6 +290,18 @@ extern "C" __global__ void flux_atmocn(
     w[W_USTAR] = ustar;
     w[W_RE] = re;
     w[W_SSQ] = ssq;
+}
+
+// The new schemes' MAX and MIN, as gfortran 16 -O0 compiles them (measured):
+// MAX(a, b) = a > b ? a : b and MIN(a, b) = a < b ? a : b, so a tie (+0, -0)
+// or a NaN gives the second argument; a constant (a literal or a parameter)
+// goes first wherever the Fortran writes it, so there the other operand wins.
+// (The E3SMv1 kernel takes its own calls' order in exact mode only: above.)
+__device__ __forceinline__ r8 gmax(r8 a, r8 b) {
+    return __longlong_as_double(a > b ? __double_as_longlong(a) : __double_as_longlong(b));
+}
+__device__ __forceinline__ r8 gmin(r8 a, r8 b) {
+    return __longlong_as_double(a < b ? __double_as_longlong(a) : __double_as_longlong(b));
 }
 
 // ---------------------------------------------------------------- COARE v3.0 (cor30a)

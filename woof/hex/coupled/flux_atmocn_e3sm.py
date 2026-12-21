@@ -46,10 +46,10 @@ or the diurnal cycle's scheme 0 with the implicit stress (both multiply by
 (``wav_atm_coup = 'twoway'``) and an xao with the water isotopes' fluxes.
 
 MAX and MIN in the new schemes are gfortran's (a tie or a NaN gives the
-second argument, or the non-constant one). The E3SMv1 kernel takes
-gfortran's in exact mode (``FluxOptions.physics_mode = 'exact'``) and
-otherwise keeps the first argument: the two differ on a NaN wind or
-``seq_flux_atmocn_minwind``.
+second argument, or the non-constant one). In the E3SMv1 kernel exact mode
+(``FluxOptions.physics_mode = 'exact'``) gives the operand the compiled
+Fortran gives at each call; otherwise three calls keep their earlier order.
+The two differ only on a NaN.
 
 ``psimhu``, ``psiuo``, ``psit_30`` and ``psi_ua`` call glibc's binary64 ``atan``; it is LGPL
 and not correctly rounded, so the flux compiles only with the opt-in
@@ -152,8 +152,8 @@ class FluxOptions:
     -1 meaning 30 with the implicit stress and 2 otherwise), seq_flds_mod's
     (``atm_flux_method``, ``atm_gustiness``, ``wav_atm_coup``) and the
     namelist's ``seq_flux_atmocn_minwind``. ``physics_mode`` is woof's
-    (``config_physics_mode``): 'exact' takes gfortran's MAX in the E3SMv1
-    scheme."""
+    (``config_physics_mode``): 'exact' takes the compiled Fortran's MAX and
+    MIN operands in the E3SMv1 scheme."""
 
     dead_comps: bool = False
     ocn_surface_flux_scheme: int = 0
