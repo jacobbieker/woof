@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Corrected-mode correctly rounded trig where only glibc's existed: E3SM's coupler flux
+  (`psimhu`'s atan) and coupler interval now run in correct mode (the default) without
+  `WOOF_GLIBC239_LIBM64` (0 differing words on every fixture case). E3SM's orbital ocean
+  albedo (`shr_orb_decl`/`shr_orb_cosz`) is ported: word-exact in exact mode with the opt-in,
+  within 1 ulp in correct mode. CORE-MATH asin (MIT) is in `cr_asin_flt64.cuh`, and the
+  stand-ins are `cr_trig64_g239.cuh`. Exact mode is unchanged and still needs the opt-in.
+  Runs that already ran are unchanged: these runs were refused before.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
   measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;
