@@ -370,3 +370,15 @@ def test_frame_channel_refuses_a_second_thread(monkeypatch, tmp_path):
             sessions[0].exchange_windows("frame", "x", [], [], lambda row: None)
     finally:
         _close(sessions)
+
+
+@pytest.mark.parametrize("active", ["mlx", "cpu"])
+def test_hosts_are_refused_off_cuda_before_any_host_starts(monkeypatch, active):
+    """The Metal and host facades have no NCCL: refused by name before the first host starts the others."""
+    from woof import backend
+    monkeypatch.setattr(backend, "active", lambda: active)
+    monkeypatch.setattr(multihost, "LaunchSession", lambda *a, **k: pytest.fail("a host was started"))
+    options = DeviceOptions.from_mapping({"count": 2, "grid": "1x2", "hosts": "a:0,b:0"})
+    with pytest.raises(multihost.MultiHostError, match=rf"\[devices\] hosts .*WOOF_BACKEND={active}"):
+        multihost.begin(options, runner_argv=[], outdir="unused")
+    assert multihost.session() is None

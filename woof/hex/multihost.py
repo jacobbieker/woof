@@ -429,6 +429,17 @@ def _join_from_env() -> dict[str, Any] | None:
     )
 
 
+def refuse_off_cuda() -> None:
+    """Refuse ``--hosts`` on a backend without NCCL (the Metal lane, the host facade), before any other host starts."""
+    from woof import backend
+    active = backend.active()
+    if active not in ("cuda", "hip", "hip-nvidia"):
+        raise MultiHostError(
+            f"--hosts (WOOF_HEX_HOSTS) needs a CUDA (or HIP) backend: the hosts exchange halos through NCCL, and this "
+            f"process runs WOOF_BACKEND={active}, which has none. Drop --hosts to run on this machine, or run on "
+            "CUDA hosts")
+
+
 def begin(arguments):
     """Start the multi-host run if ``--hosts`` (or WOOF_HEX_HOSTS) names one; returns the session or None.
 
@@ -442,6 +453,7 @@ def begin(arguments):
     text = _host_text(arguments)
     if text is None:
         return None
+    refuse_off_cuda()
     hosts = parse_hosts(text)
     joined = _join_from_env()
     arguments.samehost_devices = ",".join(str(card) for host in hosts for card in host.cards)
