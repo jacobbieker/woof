@@ -1,0 +1,226 @@
+"""woof.hex.var.window: the 4D-Var window over hex's dry dynamical core.
+
+The changes of variables run everywhere (NumPy): finite differences of the nonlinear maps and dot products.
+The model itself needs CUDA, the geometry bridge and MPAS files: ``WOOF_MPASJEDI_H7_DATA`` (see
+``tests/test_hex_var_h7.py``) names the x1.2562 oracle directory.  MPAS-JEDI has no tangent-linear MPAS, so
+the window's gates are dot products, differences of its own forward and agreement with the forecast's loader.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from woof.hex.var import varchange as vc
+from woof.hex.var import window as W
+from woof.hex.var.fgat import Slots
+from woof.hex.var.fourd import FourDRefusal
+from woof.hex.var.geometry import HexVarGeometry
+from woof.hex.var.threedvar import add_increment_state, analysis_fields, state_from_background
+
+DATA = os.environ.get("WOOF_MPASJEDI_H7_DATA")
+SIZE = {vc.T: 1.0, vc.SH: 1e-4, vc.UZ: 2.0, vc.UM: 2.0, vc.PS: 150.0}
+DOT = 1e-12
+
+
+def _dot(a, b):
+    return sum(float(np.sum(np.asarray(a[k]) * np.asarray(b[k]))) for k in a)
+
+
+def _rel(lhs, rhs):
+    return abs(lhs - rhs) / max(abs(lhs), abs(rhs))
+
+
+def _dx(geom, seed, scale=1.0):
+    rng = np.random.default_rng(seed)
+    return {v: scale * s * rng.standard_normal(geom.n_cells if v in vc.SURFACE else (geom.n_cells, geom.n_levels))
+            for v, s in SIZE.items()}
+
+
+@pytest.fixture(scope="module")
+def column():
+    """A small mesh with terrain coefficients, and MPAS fields on it."""
+
+    from woof.hex.graded_mesh import graded_sphere_mesh
+
+    mesh = graded_sphere_mesh(level=2, dtype=np.float64)
+    rng = np.random.default_rng(0)
+    n, nlev = mesh.arrays["latCell"].size, 9
+    zgrid = np.linspace(0.0, 24000.0, nlev + 1)[None, :] + np.linspace(300.0, 0.0, nlev + 1)[None, :] * rng.random((n, 1))
+    geom = HexVarGeometry.from_mesh(mesh, zgrid=zgrid)
+    zz = 1.0 + 0.02 * rng.standard_normal((nlev, n))
+    max_edges = geom["edgesOnCell"].shape[1]
+    vertical = SimpleNamespace(zz=zz, fzm=np.full(nlev, 0.45), fzp=np.full(nlev, 0.55))
+    terrain = SimpleNamespace(zb_cell=5.0 * rng.standard_normal((nlev + 1, n, max_edges)),
+                              zb3_cell=rng.standard_normal((nlev + 1, n, max_edges)))
+    from woof.hex.acoustic import edge_signs_on_cells
+
+    maps = W.PrognosticMaps(geom, vertical, terrain, edge_signs_on_cells(mesh))
+    p = 101325.0 * np.exp(-geom.zmid / 7600.0)
+    t = np.maximum(290.0 - 0.0065 * geom.zmid, 216.0) + rng.standard_normal(p.shape)
+    qv = 0.01 * np.exp(-geom.zmid / 2500.0) + 1e-5
+    fields = {"theta": t * (vc.P0 / p) ** vc.KAPPA, "qv": qv, "rho": p / (vc.RGAS * t * (1.0 + W.RVORD * qv)),
+              "u": 10.0 * rng.standard_normal((geom.n_edges, nlev)), "w": 0.05 * rng.standard_normal((n, nlev + 1)),
+              "qc": 1e-5 * rng.random(p.shape)}
+    return geom, maps, fields
+
+
+def test_the_prognostics_give_the_fields_back(column):
+    geom, maps, f = column
+    g = maps.prognostics(f)
+    back = maps.fields(g)
+    for k in ("rho", "theta", "qv", "u"):
+        np.testing.assert_allclose(back[k], f[k], rtol=1e-12, atol=1e-13, err_msg=k)
+    s = maps.state(g, {"eastward_wind_at_10m": np.ones(geom.n_cells)})
+    # the equation of state closes, and the ground pressure is above the lowest level's
+    np.testing.assert_allclose(s[vc.P], vc.RGAS * s[vc.RHO] * s[vc.T] * (1.0 + W.RVORD * s[vc.QV]), rtol=1e-12)
+    assert np.all(s[vc.PS] > s[vc.P][:, 0]) and s["eastward_wind_at_10m"].all()
+    assert np.array_equal(g["scalars"][1], f["qc"].T) and not g["rho_w"][[0, -1]].any()
+
+
+def test_the_slot_transfer_is_the_derivative_of_the_state(column):
+    geom, maps, f = column
+    g = maps.prognostics(f)
+    rng = np.random.default_rng(1)
+    dg = {k: 1e-3 * np.abs(v).max() * rng.standard_normal(v.shape) for k, v in g.items()}
+    lin = W.SlotTransfer(maps, g)
+    tl = lin.tl(dg)
+    h = 1e-3
+    up, down = (maps.state({k: g[k] + s * h * dg[k] for k in g}, {}) for s in (1, -1))
+    for v in W.SLOT_VARIABLES:
+        fd = (up[v] - down[v]) / (2 * h)
+        assert np.linalg.norm(tl[v] - fd) < 1e-7 * np.linalg.norm(fd), v
+    y = {v: rng.standard_normal(a.shape) / np.abs(a).max() for v, a in tl.items()}
+    assert _rel(_dot(tl, y), _dot(dg, lin.ad(y))) < DOT
+
+
+def test_the_start_transfer_is_the_derivative_of_add_incr(column):
+    geom, maps, f = column
+    state = maps.state(maps.prognostics(f), {})
+    state["mpas:u"] = f["u"]
+    start = W.StartTransfer(maps, state, f)
+    dx = _dx(geom, 2)
+    tl = start.tl(dx)
+
+    def prognostics(h):
+        s = add_increment_state(geom, state, {k: h * v for k, v in dx.items()})
+        return maps.prognostics({**f, **analysis_fields(s)})
+
+    h = 1e-3
+    up, down = prognostics(h), prognostics(-h)
+    for k in W.PROGNOSTIC:
+        fd = (up[k] - down[k]) / (2 * h)
+        assert np.linalg.norm(tl[k] - fd) < 1e-6 * np.linalg.norm(fd), k
+    rng = np.random.default_rng(3)
+    y = {k: rng.standard_normal(a.shape) / max(np.abs(a).max(), 1e-30) for k, a in tl.items()}
+    y["scalars"][1:] = 0.0
+    assert _rel(_dot(tl, y), _dot(dx, start.ad(y))) < DOT
+
+
+def test_refusals_before_any_card():
+    geom = SimpleNamespace(is_regional=True, zgrid=np.zeros((1, 4)), n_levels=3)
+    slots = Slots(0, 10800, 3600)
+    with pytest.raises(FourDRefusal, match="global"):
+        W.HexWindowModel(geom, "x", "x", slots, dt=600.0)
+    geom.is_regional = False
+    for dt in (700.0, 7200.0, 0.0):
+        with pytest.raises(FourDRefusal, match="whole number"):
+            W.HexWindowModel(geom, "x", "x", slots, dt=dt)
+
+
+# ---------------------------------------------------------------------------------------------
+# the model on x1.2562 (CUDA)
+# ---------------------------------------------------------------------------------------------
+def _cuda() -> bool:
+    from woof import backend
+
+    if backend.active() != "cuda":
+        return False
+    try:
+        import cupy
+
+        return cupy.cuda.runtime.getDeviceCount() > 0
+    except Exception:
+        return False
+
+
+FIELDS = ("theta", "rho", "qv", "u", "w", "qc", "qr", "qi", "qs", "qg", "pressure_p", "pressure_base", "surface_pressure",
+          "uReconstructZonal", "uReconstructMeridional", "u10", "v10")
+
+
+@pytest.fixture(scope="module")
+def window():
+    if not DATA:
+        pytest.skip("WOOF_MPASJEDI_H7_DATA names no oracle directory")
+    if not _cuda():
+        pytest.skip("the window model runs on CUDA")
+    from netCDF4 import Dataset
+
+    root = Path(DATA)
+    grid, bg = root / "x1.2562.invariant.nc", root / "mpasout.2018-04-14_21.00.00.nc"
+    geom = HexVarGeometry.from_mpas_file(grid)
+    with Dataset(bg) as ds:
+        fields = {k: np.asarray(ds[k][0], dtype=np.float64) for k in FIELDS if k in ds.variables}
+    model = W.HexWindowModel(geom, grid, bg, Slots(0, 7200, 3600), dt=1200.0)
+    state = state_from_background(fields)
+    return geom, model, fields, state, model.run(fields, state)
+
+
+def test_the_start_is_the_forecasts(window):
+    """The binary64 change of variables gives the state the forecast's own loader makes from the file."""
+
+    _geom, model, fields, _state, run = window
+    g = model.maps.prognostics(fields)
+    for k in W.PROGNOSTIC:
+        np.testing.assert_allclose(g[k], model.loaded[k], rtol=2e-6, atol=2e-6 * np.abs(model.loaded[k]).max(), err_msg=k)
+    # and it moves: a slot later is another state
+    assert np.abs(run.states[1][vc.T] - run.states[0][vc.T]).max() > 0.01
+
+
+def test_the_window_is_adjoint(window):
+    geom, _model, _f, _s, run = window
+    rng = np.random.default_rng(5)
+    dx = _dx(geom, 4)
+    g0 = run.start.tl(dx)
+    gs = run.tl(g0, run.nslots)
+    out = [t.tl(g) for t, g in zip(run.at_slots, gs)]
+    y = [{v: rng.standard_normal(a.shape) / np.abs(a).max() for v, a in o.items()} for o in out]
+    for live in ([0, 1, 2], [1], [0]):
+        lhs = sum(_dot(out[k], y[k]) for k in live)
+        a = run.ad([run.at_slots[k].ad(y[k]) if k in live else {} for k in range(run.nslots)])
+        rel = _rel(lhs, _dot(dx, run.start.ad(a)))
+        print("dot", live, rel)
+        assert rel < DOT, live
+    # repeatable, and linear at zero
+    again = run.tl(g0, run.nslots)
+    assert all(np.array_equal(a[k], b[k]) for a, b in zip(gs, again) for k in a)
+    zero = run.ad([{}] * run.nslots)
+    assert not any(v.any() for v in zero.values())
+
+
+def test_the_window_is_the_derivative_of_its_forecast(window):
+    """Differences of the binary32 forward, for a smooth increment: the error falls with the step until
+    binary32 rounding stops it."""
+
+    geom, model, fields, state, run = window
+    lat, lon = geom["latCell"][:, None], geom["lonCell"][:, None]
+    shape = np.cos(lat) ** 2 * np.cos(2 * lon) * np.sin(np.pi * (np.arange(geom.n_levels) + 0.5) / geom.n_levels)
+    dx = {vc.T: 2.0 * shape, vc.SH: np.zeros_like(shape), vc.UZ: 4.0 * shape, vc.UM: 2.0 * shape,
+          vc.PS: 100.0 * shape[:, 0]}
+    last = run.nslots - 1
+    tl = run.at_slots[last].tl(run.tl(run.start.tl(dx), run.nslots)[last])
+
+    def at(h):
+        s = add_increment_state(geom, state, {k: h * v for k, v in dx.items()})
+        return model.run({**fields, **analysis_fields(s)}, s).states[last]
+
+    for v in (vc.T, vc.P, vc.UZ, vc.UM, vc.PS):
+        errors = []
+        for h in (1.0, 0.25):
+            fd = (at(h)[v] - at(-h)[v]) / (2 * h)
+            errors.append(float(np.linalg.norm(fd - tl[v]) / np.linalg.norm(fd)))
+        print("difference", v, errors)
+        assert errors[-1] < 0.02, (v, errors)
