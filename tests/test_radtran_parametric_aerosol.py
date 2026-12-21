@@ -48,7 +48,7 @@ def _case():
     p = 1013.25 * np.exp(-z / 7.6)
     t = 288.0 - 6.5 * np.minimum(z, 11.0)
     col = atmosphere.model_columns(z, p, t, h2o_vmr=np.full(z.shape, 0.005), co2_vmr=4e-4)
-    L = z.shape[1] - 1
+    L = col.z.shape[1] - 1                     # model_columns splices in the atmosphere above
     pa = driver.ParametricAerosol(tau550=np.linspace(0.0, 0.08, 3 * L).reshape(3, L), angstrom=1.2,
                                   ssa=0.92, g=0.68)
     return rep, col, pa.broadcast((3, L))
