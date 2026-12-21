@@ -1,7 +1,7 @@
 # MPAS-Ocean v8.4.2 `mpas_initialize_deriv_two` oracle (spheres)
 
 Written by `tools/mpas_ocean_oracle/build.sh` and `make_fixture.py --piece deriv_two` on aero (Linux x86_64,
-glibc 2.44), 2026-12-21: the Mac's libm is not glibc and has no transcription of `asin`/`asinf`, which the sphere's
+glibc 2.44), 2026-12-21: the Mac's libm is not glibc and the oracle's glibc objects (`oracle_libm/glibc_host.cpp`) carry no `asin`/`asinf`, which the sphere's
 fit calls, so the words must come from a glibc host.
 
 - MPAS source: tag v8.4.2, commit `f34984b2c89353cf31c235b08d3b4acd96b37bb3`, byte-unmodified (`SOURCES.sha256`).
