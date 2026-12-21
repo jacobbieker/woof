@@ -110,14 +110,18 @@ def build_spec(*, model, cycle, hours=24, ic_source=None, storm=None,
     ``nest`` accepts the CLI's ``2.5km`` spelling. ``nest_km`` accepts the
     job form's numeric spacing. ``mix`` accepts ``a:n,b:m`` or row dicts.
     No directories, downloads or GPU contexts are created here.
+    ``ic_source`` defaults to the row's declared ``initial_condition_source``
+    (else ERA5), the source ``woof fetch`` starts the same row from. Named
+    breakage: the job started every row from ERA5, so a row trained on another
+    analysis (AIFS and WeatherNext 2 from IFS, StormCast from HRRR) ran from the
+    wrong start, and a completed fetch of that row was refused as a different
+    initial-condition source.
     """
     model, row = _forecast(model)
     hours = _positive_int(hours, "--hours")
     table = model_table()
     if ic_source is None:
-        # The AIFS rows start from the IFS analysis they were trained on (user decision 2026-12-14, B9); every other
-        # row keeps the door's ERA5 default.  --ic-source names another.
-        ic_source = "ifs" if row.get("initial_condition_source") == "ifs" else "era5"
+        ic_source = row.get("initial_condition_source", "era5")
     ic_source, _ = _named_row(ic_source, table["runtime"]["initial_condition_sources"], kind="initial-condition source")
     from woof.earth2_run import analysis_ic, analysis_ic_refusal
     if analysis_ic(ic_source) is not None:
@@ -215,7 +219,8 @@ def register_cli(subparsers):
     parser = subparsers.add_parser("earth2", help="run an Earth-2 forecast and optional moving nest",
         description="Earth-2 model rows: " + ", ".join(sorted(table["models"])))
     parser.add_argument("--model", help="table id or alias")
-    parser.add_argument("--ic-source", default=None, help="initial conditions: " + ", ".join(table["runtime"]["initial_condition_sources"]))
+    parser.add_argument("--ic-source", default=None, help="initial conditions: " + ", ".join(table["runtime"]["initial_condition_sources"])
+                        + "; default: the row's declared initial_condition_source, else era5")
     parser.add_argument("--ic-analysis", action="append", type=Path, default=None, metavar="DIR",
                         help="start from a finished Earth-2 analysis folder (earth2-healda-v2 or earth2-aida) instead "
                              "of running it; its model and cycle are checked; repeat for each input-history time")

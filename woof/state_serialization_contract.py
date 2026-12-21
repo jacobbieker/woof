@@ -570,6 +570,31 @@ def _cached_lateral_fingerprint(digest, state) -> str:
     return result
 
 
+def _setup_lateral_fingerprint(digest, state) -> str:
+    """Finish the setup digest: a series' own digest or per-setup cache first, else the inventory cache."""
+    boundaries = getattr(state, "lateral_boundaries", None)
+    intervals = getattr(boundaries, "intervals", None)
+    if hasattr(intervals, "setup_digest"):
+        _lateral_fingerprint_header(
+            digest, spec_bdy_width=boundaries.spec_bdy_width,
+            spec_zone=boundaries.spec_zone, relax_zone=boundaries.relax_zone,
+            count=len(intervals))
+        return intervals.setup_digest(digest)
+    # An immutable offline series may have thousands of lazy rows.
+    # Hash the original byte stream once per distinct setup, including
+    # its boundary layout. Other sources always take the full walk.
+    cache_for_setup = getattr(intervals, "_offline_setup_cache", None)
+    if cache_for_setup is not None:
+        cache = cache_for_setup()
+        key = (digest.digest(), boundaries.spec_bdy_width, boundaries.spec_zone,
+               boundaries.relax_zone, len(intervals))
+        if key not in cache:
+            _update_lateral_fingerprint(digest, state)
+            cache[key] = digest.hexdigest()
+        return cache[key]
+    return _cached_lateral_fingerprint(digest, state)
+
+
 def setup_core_fingerprint(
         state, *, error_type: type[Exception] = ValueError) -> str:
     """Hash immutable setup state without a root's growable LBC inventory."""
@@ -816,7 +841,7 @@ def setup_fingerprint(state, *, error_type: type[Exception] = ValueError) -> str
     nested = _update_setup_core(digest, state, error_type=error_type)
     if nested:
         return digest.hexdigest()
-    return _cached_lateral_fingerprint(digest, state)
+    return _setup_lateral_fingerprint(digest, state)
 
 
 def setup_fingerprints(state, *, error_type: type[Exception] = ValueError
@@ -833,7 +858,7 @@ def setup_fingerprints(state, *, error_type: type[Exception] = ValueError
     core = digest.copy().hexdigest()
     if nested:
         return core, digest.hexdigest()
-    return core, _cached_lateral_fingerprint(digest, state)
+    return core, _setup_lateral_fingerprint(digest, state)
 
 
 def legacy_derived_map_setup_fingerprint(state) -> str | None:
