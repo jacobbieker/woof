@@ -32,6 +32,7 @@ import numpy as np
 from . import varchange as vc
 from .fgat import Slots
 from .fourd import FourDRefusal
+from .fulltl import HELD   # state fields the core does not make: the background's, held through the window
 from .geometry import HexVarGeometry
 from .psichi import reconstruct, reconstruct_ad, uv_cell_to_edges, uv_cell_to_edges_ad
 
@@ -42,15 +43,13 @@ SCALARS = ("qv", "qc", "qr", "qi", "qs", "qg")
 SLOT_VARIABLES = (*vc.ANALYSIS_VARIABLES, vc.P)
 RVORD = vc.RV / vc.RGAS
 GAMMA = vc.CP / (vc.CP - vc.RGAS)
-#: the dynamical core's settings (MPAS v8.4.1 defaults, as the compiled reverse is measured with)
+#: the dynamical core's settings: MPAS v8.4.1's defaults, but no horizontal mixing (as the compiled reverse is measured)
 DYNAMICS = dict(
     config_time_integration_order=2, config_number_of_sub_steps=4, config_dynamics_split_steps=3,
     config_split_dynamics_transport=True, config_scalar_advection=True, config_monotonic=True,
     config_positive_definite=False, config_scalar_adv_order=3, config_scalar_vadv_order=3,
     config_coef_3rd_order=0.25, config_apvm_upwinding=0.5, config_divergence_damping=True, config_smdiv=0.1,
     config_xnutr=0.2, config_zd=22000.0, config_terrain_following=True)
-#: state fields the core does not make: the background's, held through the window
-HELD = ("eastward_wind_at_10m", "northward_wind_at_10m", "air_temperature_at_2m", "skin_temperature_at_surface")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -183,6 +182,8 @@ class StartTransfer:
         self.balance = vc.HydrostaticBalance(self.geom.zgrid, state[vc.T], state[vc.QV], state[vc.PS], p)
         self.cut = np.zeros(p.shape, dtype=bool)
         self.cut[:, vc.SH_CUT_LEVEL:] = p[:, vc.SH_CUT_LEVEL:] <= vc.SH_CUT_PRESSURE
+        #: add_incr leaves zero humidity here, after its balance has used the increment
+        self.clip = self.sh < 0.0
         self.about = maps._about_fields(fields)
 
     def tl(self, dx: Fields) -> dict[str, np.ndarray]:
@@ -193,12 +194,13 @@ class StartTransfer:
         dqv = vc.q_to_w_tl(np.where(self.cut, 0.0, get(vc.SH)), self.sh)
         _dp, drho, dth = self.balance.tl(get(vc.T), dqv, get(vc.PS))
         du = uv_cell_to_edges(self.geom, get(vc.UZ), get(vc.UM))
-        return self.maps.prognostics_tl(self.about, {"rho": drho.T, "theta": dth.T, "qv": dqv.T, "u": du.T})
+        return self.maps.prognostics_tl(self.about, {"rho": drho.T, "theta": dth.T, "u": du.T,
+                                                    "qv": np.where(self.clip, 0.0, dqv).T})
 
     def ad(self, y: Fields) -> dict[str, np.ndarray]:
         a = self.maps.prognostics_ad(self.about, y)
         dt, dqv, dps = self.balance.ad(np.zeros_like(self.sh), a["rho"].T, a["theta"].T)
-        dsh = np.where(self.cut, 0.0, vc.q_to_w_ad(dqv + a["qv"].T, self.sh))
+        dsh = np.where(self.cut, 0.0, vc.q_to_w_ad(dqv + np.where(self.clip, 0.0, a["qv"].T), self.sh))
         uz, um = uv_cell_to_edges_ad(self.geom, a["u"].T)
         return {vc.T: dt, vc.SH: dsh, vc.UZ: uz, vc.UM: um, vc.PS: dps}
 
@@ -252,6 +254,22 @@ class SlotTransfer:
 # ---------------------------------------------------------------------------------------------
 # the model
 # ---------------------------------------------------------------------------------------------
+def _reference_winds(files, nlev: int):
+    """The perturbation Coriolis force's ``u_init`` and ``v_init`` from the first of ``files`` with them, or zeros
+    (what real-data initial states hold)."""
+
+    from netCDF4 import Dataset
+
+    from ..dynamics_v841 import V841ReferenceWindProfiles, load_v841_reference_wind_profiles
+
+    for path in files:
+        with Dataset(path) as ds:
+            found = {"u_init", "v_init"} <= set(ds.variables)
+        if found:
+            return load_v841_reference_wind_profiles(path, n_vert_levels=nlev)
+    return V841ReferenceWindProfiles(u_init=np.zeros(nlev, dtype=np.float32), v_init=np.zeros(nlev, dtype=np.float32))
+
+
 class HexWindowModel:
     """The dry dynamical core over ``slots`` (see the module docstring).
 
@@ -275,7 +293,7 @@ class HexWindowModel:
         from ..acoustic import edge_signs_on_cells
         from ..ad.compiled import engine
         from ..config_v841 import V841DryDycoreConfig
-        from ..cuda_driver import CudaDryDycoreDriver, V841ReferenceWindProfiles
+        from ..cuda_driver import CudaDryDycoreDriver
         from ..driver import DryReferenceState, TerrainMetrics, load_mpas_initial_state, load_mpas_vertical_grid
         from ..mesh import Mesh
         from ..rust_geometry import derived_geometry
@@ -290,7 +308,16 @@ class HexWindowModel:
             mesh.arrays.setdefault(k, v)
         for k in ("defc_a", "defc_b"):
             mesh.arrays.setdefault(k, np.zeros((mesh.n_cells, mesh.max_edges), dtype=np.float32))
-        native = load_mpas_vertical_grid(grid_file, mesh)
+        #: the core's settings, for a receipt
+        self.settings = settings = {**DYNAMICS, **dict(config or {})}
+        unknown = sorted(set(settings) - set(V841DryDycoreConfig.__dataclass_fields__))
+        if unknown or "config_dt" in settings:
+            raise FourDRefusal(f"{unknown or ['config_dt']}: not a setting of the window's dynamical core")
+        try:
+            core = V841DryDycoreConfig(config_dt=self.dt, **settings)
+            native = load_mpas_vertical_grid(grid_file, mesh, config_coef_3rd_order=float(settings["config_coef_3rd_order"]))
+        except TypeError as error:
+            raise FourDRefusal(f"the window's dynamical core: {error}") from error
         state, ref = load_mpas_initial_state(reference_file, mesh, native.vertical_grid,
                                              terrain_metrics=native.terrain_metrics, scalar_names=SCALARS,
                                              cold_start=True)
@@ -309,17 +336,16 @@ class HexWindowModel:
         self.loaded = {k: np.asarray(getattr(state, k)) for k in PROGNOSTIC}
         self._engine = engine
         self._cache = engine.ObservingKernelCache()
-        settings = {**DYNAMICS, **dict(config or {})}
-        wind = np.zeros(self.maps.nlev, dtype=np.float32)
+        self.reference_winds = _reference_winds((reference_file, grid_file), self.maps.nlev)
         self.dycore = CudaDryDycoreDriver.from_host(
             mesh, PrognosticState(time_seconds=0.0, **{k: f32(v) for k, v in self.loaded.items()}),
             all_f32(native.vertical_grid),
             DryReferenceState(**{k: f32(getattr(ref, k)) for k in
                                  ("rho_base", "rho_theta_base", "pressure_base", "exner_base")}),
-            V841DryDycoreConfig(config_dt=self.dt, **settings),
+            core,
             terrain_metrics=TerrainMetrics(zb_cell=f32(native.terrain_metrics.zb_cell),
                                            zb3_cell=f32(native.terrain_metrics.zb3_cell)),
-            kernel_cache=self._cache, reference_wind_profiles=V841ReferenceWindProfiles(u_init=wind, v_init=wind))
+            kernel_cache=self._cache, reference_wind_profiles=self.reference_winds)
 
     def _snapshot(self, g: Fields) -> dict[str, np.ndarray]:
         return {**{k: np.ascontiguousarray(g[k], dtype=np.float32) for k in PROGNOSTIC}, "_time_seconds": np.zeros(1)}

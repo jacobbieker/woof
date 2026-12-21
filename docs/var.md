@@ -1967,14 +1967,31 @@ dumped trajectories above: the oracle's `State::write` files differ from them
 the derivative of each observation's nonlinear H(x) about its own slot's state
 (`woof.hex.var.fulltl`), for 3D-Var, FGAT and 4DEnVar. UFO's linear operators hold
 some things fixed: `VertInterp`'s weights and 10 m wind factor, `GnssroRefNCEP`'s
-extrapolation temperature, the pressure increment `add_incr` makes, and in 3D-FGAT
-every observation's slot state; `SfcCorrected` has no UFO linear operator. The full
+extrapolation temperature, the pressure increment `add_incr` makes, and in 3D-FGAT's
+first outer loop (later loops are 3D-Var at the midpoint) every observation's slot state; `SfcCorrected` has no UFO linear operator. The full
 form keeps them. It covers `VertInterp`, `Identity`, `GnssroRefNCEP` and
 `SfcCorrected`, and refuses `RdaSurface` and `mode: exact`. The receipt gains
 `linearisation`. It has no MPAS-JEDI counterpart: its gates are central differences of
 the nonlinear operator (relative difference < 1e-6, second-order convergence) and dot
-products < 1e-13 (`tests/test_hex_var_fulltl.py`). QC masks, Huber weights and
+products < 1e-13 (`tests/test_hex_var_fulltl.py`). An obs space's `linear obs operator`
+is not used, so locations only that operator lacks stay in Jo. QC masks, Huber weights and
 horizontal stencils are still held within an outer loop.
+
+### Hex 4D-Var's window model (H9, opt-in, Python API, CUDA)
+
+`woof.hex.var.window.HexWindowModel` runs hex's v8.4.1 dynamical core and scalar transport in
+binary32 over the time slots, from the background's MPAS fields at the window's start. Its
+`run` gives the slots' states and, about that run, the compiled binary64 tangent linear and
+adjoint of `woof.hex.ad.compiled` with the changes of variables between the analysis variables
+and the core's prognostics: what `HexFourDObsTerm` takes as `model`, `start` and `at_slots`.
+
+Limits: CUDA only; global meshes only; no physics in the window (its slots are not the
+full forecast's); every step's start state stays in host memory. The core runs without
+horizontal mixing, which the forecast has on by default.
+
+There is no external oracle: MPAS-JEDI has no tangent-linear MPAS. The gates
+(`tests/test_hex_var_window.py`) are finite differences and dot products of every change of
+variables and of the window itself on x1.2562.
 
 Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
 `tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;

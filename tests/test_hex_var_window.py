@@ -19,6 +19,7 @@ from woof.hex.var import window as W
 from woof.hex.var.fgat import Slots
 from woof.hex.var.fourd import FourDRefusal
 from woof.hex.var.geometry import HexVarGeometry
+from woof.hex.var.geovals import Q2
 from woof.hex.var.threedvar import add_increment_state, analysis_fields, state_from_background
 
 DATA = os.environ.get("WOOF_MPASJEDI_H7_DATA")
@@ -97,12 +98,27 @@ def test_the_slot_transfer_is_the_derivative_of_the_state(column):
     assert _rel(_dot(tl, y), _dot(dg, lin.ad(y))) < DOT
 
 
-def test_the_start_transfer_is_the_derivative_of_add_incr(column):
+@pytest.mark.parametrize("cut", (False, True))
+def test_the_start_transfer_is_the_derivative_of_add_incr(column, monkeypatch, cut):
+    """``cut``: with add_incr's humidity limits acting, the stratospheric cut (moved into this short column) and
+    the clip of a negative background humidity."""
+
     geom, maps, f = column
+    if cut:
+        monkeypatch.setattr(vc, "SH_CUT_LEVEL", 4)
+        monkeypatch.setattr(vc, "SH_CUT_PRESSURE", 30000.0)
+        f = {**f, "qv": f["qv"].copy()}
+        f["qv"][::7, 2] = -1e-6
     state = maps.state(maps.prognostics(f), {})
     state["mpas:u"] = f["u"]
+    if cut:
+        state[vc.QV] = f["qv"]
+        state[vc.SH] = vc.w_to_q(f["qv"])
     start = W.StartTransfer(maps, state, f)
+    assert bool(start.cut.any()) == bool(start.clip.any()) == cut
     dx = _dx(geom, 2)
+    if cut:
+        dx[vc.SH] = 0.1 * np.clip(dx[vc.SH], -1e-6, 1e-6)
     tl = start.tl(dx)
 
     def prognostics(h):
@@ -178,6 +194,23 @@ def test_the_start_is_the_forecasts(window):
         np.testing.assert_allclose(g[k], model.loaded[k], rtol=2e-6, atol=2e-6 * np.abs(model.loaded[k]).max(), err_msg=k)
     # and it moves: a slot later is another state
     assert np.abs(run.states[1][vc.T] - run.states[0][vc.T]).max() > 0.01
+    # the surface fields the observation operators may read are held in every slot
+    held = {**_state, Q2: np.full(_geom.n_cells, 0.004)}
+    assert all(np.array_equal(s[Q2], held[Q2]) for s in W.WindowTrajectory(model, fields, held, run.steps).states)
+
+
+def test_the_reference_winds_are_the_files(tmp_path):
+    from netCDF4 import Dataset
+
+    with Dataset(tmp_path / "a.nc", "w") as ds:
+        ds.createDimension("nVertLevels", 3)
+    with Dataset(tmp_path / "b.nc", "w") as ds:
+        ds.createDimension("nVertLevels", 3)
+        for k, name in enumerate(("u_init", "v_init")):
+            ds.createVariable(name, "f4", ("nVertLevels",))[:] = [k + 1.0, k + 2.0, k + 3.0]
+    assert not W._reference_winds([tmp_path / "a.nc"], 3).u_init.any()
+    got = W._reference_winds([tmp_path / "a.nc", tmp_path / "b.nc"], 3)
+    assert list(got.u_init) == [1.0, 2.0, 3.0] and list(got.v_init) == [2.0, 3.0, 4.0]
 
 
 def test_the_window_is_adjoint(window):
@@ -208,7 +241,7 @@ def test_the_window_is_the_derivative_of_its_forecast(window):
     geom, model, fields, state, run = window
     lat, lon = geom["latCell"][:, None], geom["lonCell"][:, None]
     shape = np.cos(lat) ** 2 * np.cos(2 * lon) * np.sin(np.pi * (np.arange(geom.n_levels) + 0.5) / geom.n_levels)
-    dx = {vc.T: 2.0 * shape, vc.SH: np.zeros_like(shape), vc.UZ: 4.0 * shape, vc.UM: 2.0 * shape,
+    dx = {vc.T: 2.0 * shape, vc.SH: 0.05 * np.maximum(state[vc.SH], 0.0) * shape, vc.UZ: 4.0 * shape, vc.UM: 2.0 * shape,
           vc.PS: 100.0 * shape[:, 0]}
     last = run.nslots - 1
     tl = run.at_slots[last].tl(run.tl(run.start.tl(dx), run.nslots)[last])
@@ -217,7 +250,7 @@ def test_the_window_is_the_derivative_of_its_forecast(window):
         s = add_increment_state(geom, state, {k: h * v for k, v in dx.items()})
         return model.run({**fields, **analysis_fields(s)}, s).states[last]
 
-    for v in (vc.T, vc.P, vc.UZ, vc.UM, vc.PS):
+    for v in (vc.T, vc.SH, vc.P, vc.UZ, vc.UM, vc.PS):
         errors = []
         for h in (1.0, 0.25):
             fd = (at(h)[v] - at(-h)[v]) / (2 * h)
