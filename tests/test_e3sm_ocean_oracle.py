@@ -492,6 +492,45 @@ def test_ssh2_refusals():
                                        "config_btr_solve_SSH2": True})
 
 
+@pytest.mark.parametrize("n_cor, want", [
+    # config_n_btr_cor_iter = 0, subcycle by subcycle: predictor velocity, SSH, corrected SSH, flux.
+    # The edge counter restarts at config_num_halos + 1 after each corrector; the cells' runs down.
+    (0, [(14, 8, 6, 11), (14, 6, 4, 11), (14, 4, 4, 11)]),
+    # two corrector iterations use the three halos up in one subcycle
+    (2, [(14, 8, 11, 8, 4, 5)] * 3),
+])
+def test_ssh2_loop_extents_on_a_mesh_with_halos(monkeypatch, n_cor, want):
+    """The oracle cases have no halo cells, so every extent is the same there.
+    The wanted ones follow mpas_ocn_time_integration_split.F:1088-1144,
+    1236-1403 and 1429-1534 by hand, with 4, 6, 8, 10 cells and 5, 8, 11, 14,
+    17 edges out to each halo."""
+    import cupy as cp
+    seen = []
+    monkeypatch.setattr(split_step, "_launch", lambda name, n, args: seen.append((name, n)))
+    monkeypatch.setattr(split_step, "_transport_velocity", lambda **kw: None)
+    nc, ne = 10, 17
+    mesh = {"nCells": nc, "nEdges": ne, "nVertLevels": 3, "nCellsArray": np.array([4, 6, 8, 10]),
+            "nEdgesArray": np.array([5, 8, 11, 14, 17]), "edgesOnCell": cp.zeros((nc + 1, 6), dtype=np.int32),
+            "edgesOnEdge": cp.zeros((ne + 1, 10), dtype=np.int32)}
+    for name in ("edgeMask", "cellsOnEdge", "nEdgesOnEdge", "weightsOnEdge", "fEdge", "dcEdge", "maxLevelEdgeTop",
+                 "nEdgesOnCell", "edgeSignOnCell", "dvEdge", "areaCell"):
+        mesh[name] = None
+    state = {name + level: cp.zeros((nc if "ssh" in name else ne) + 1)
+             for name in ("ssh", "sshSubcycle", "normalBarotropicVelocity", "normalBarotropicVelocitySubcycle")
+             for level in ("", "@2")}
+    split_step._barotropic_stage(
+        dt=60.0, n_btr_subcycles=3, mesh=mesh, state=state,
+        diagnostics={"barotropicForcing": cp.zeros(ne + 1), "barotropicThicknessFlux": cp.zeros(ne + 1)},
+        tend={"ssh": cp.zeros(nc + 1)}, bcl_thickness=cp.zeros(ne + 1), gravity=9.8,
+        configs={**oo.cases("r8")[0]["config"], "config_num_halos": 3, "config_n_btr_cor_iter": n_cor,
+                 "config_btr_subcycle_loop_factor": 1, "config_btr_solve_SSH2": True})
+    halo = [n for name, n in seen
+            if name in ("ocn_btr_velocity_e3sm", "ocn_btr_ssh_e3sm", "ocn_btr_flux_sum_e3sm")]
+    assert halo == [n for subcycle in want for n in subcycle]
+    # the work arrays the corrector's water column reads are whole, halos included
+    assert {n for name, n in seen if name in ("ocn_btr_wct_edge_e3sm", "ocn_btr_vel_temp_e3sm")} == {ne, nc}
+
+
 def test_ab2_later_steps_are_not_the_cold_start(reference):
     # a cold start's second step is AB2: first_step=False takes the restart branch
     import cupy as cp
@@ -816,7 +855,8 @@ def test_the_gate_sees_a_changed_word(reference):
     ("woof.hex.mpas_ocean_e3sm.split_step", "layerThickEdgeFlux[b + k] = A(M(0.25, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
      "layerThickEdgeFlux[b + k] = A(M(0.2500001, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
      "state/layerThickness@2", "e3sm_ab2_defaults"),
-    # W04: the SSH corrector's weighted velocity and SSH regrouped; the cold start's mean by a reciprocal
+    # W04: the subcycle's weighted velocity regrouped (the predictor's and the SSH corrector's kernel); the
+    # cold start's mean by a reciprocal
     ("woof.hex.mpas_ocean_e3sm.split_step", "velTemp[e] = A(M(S(1.0, gam1), btrSubCur[e]), M(gam1, btrSubNew[e]));",
      "velTemp[e] = A(btrSubCur[e], M(gam1, S(btrSubNew[e], btrSubCur[e])));",
      "state/normalVelocity@2", "e3sm_split_ssh2_upwind_gam3"),

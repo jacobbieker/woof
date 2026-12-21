@@ -259,11 +259,21 @@ def split_init(*, pools: dict, configs: dict, dt: float | None = None) -> None:
                         n_edges=_halo(m["nEdgesArray"], nh))
         _si_init(dt=dt, pools=pools, configs=configs)
         return
+    _refuse_ab2_ssh2_halos(m, configs)  # before the pools change
     if configs.get("config_do_restart", False):
         _launch("ocn_ab2_init_restart_e3sm", ne * nl, (
             st["normalVelocity"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(ne), i32(nl)))
         return
     _cold_split(pools=pools, configs=configs, n_cells=nc, n_edges=ne)
+
+
+def _refuse_ab2_ssh2_halos(mesh: dict, configs: dict) -> None:
+    if configs.get("config_btr_solve_SSH2", False) and integrator(configs) == "split_explicit_ab2" \
+            and _halo(mesh["nCellsArray"], 0) < int(mesh["nCells"]):
+        raise ConfigurationRefusal(knob="config_btr_solve_SSH2", value=True,
+                                   reason="on a mesh with halo cells ocn_time_integrator_split_ab2's SSH corrector "
+                                   "reads its work array sshTemp past the cells it wrote",
+                                   declaration="config_btr_solve_SSH2 = .false., or a mesh without halo cells")
 
 
 def _cold_split(*, pools: dict, configs: dict, n_cells: int, n_edges: int) -> None:
@@ -421,12 +431,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     if si and float(dt) != pools["_si"]["dt"]:
         raise ValueError(f"split_step: dt {dt} is not the {pools['_si']['dt']} the split-implicit init formed its "
                          "solver for (dt_si, the preconditioner)")
-    if configs.get("config_btr_solve_SSH2", False) and integrator(configs) == "split_explicit_ab2" \
-            and _halo(m["nCellsArray"], 0) < int(m["nCells"]):
-        raise ConfigurationRefusal(knob="config_btr_solve_SSH2", value=True,
-                                   reason="on a mesh with halo cells ocn_time_integrator_split_ab2's SSH corrector "
-                                   "reads its work array sshTemp past the cells it wrote",
-                                   declaration="config_btr_solve_SSH2 = .false., or a mesh without halo cells")
+    _refuse_ab2_ssh2_halos(m, configs)
     eddy.check_pools(mesh=m, diagnostics=d, configs=configs)
     i32, real = np.int32, np.float64
     nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
@@ -680,8 +685,8 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
     edge (split_explicit: the owned ones). With ``config_btr_solve_SSH2`` each
     subcycle ends with the SSH corrector (the velocity weighted by
     ``config_btr_gam3_velWt2``, the SSH by ``config_btr_gam2_SSHWt1``), and the
-    thickness flux is accumulated there, on every edge, in place of the
-    predictor's."""
+    thickness flux is accumulated there, on the halo counter's edges (those
+    without a level included), in place of the predictor's."""
     import cupy as cp
     m, st, d = mesh, state, diagnostics
     i32, real = np.int32, np.float64

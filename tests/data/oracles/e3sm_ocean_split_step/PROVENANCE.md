@@ -23,7 +23,7 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
 - Driver: `run_split_step.F90`. It follows `ocn_forward_mode_init` from the
   point the streams are read (config and constants init, `ocn_meshCreate`,
   every module init, `ocn_time_integration_split_init` with
-  `config_do_restart`), replaces E3SM's advection stencils with the
+  `config_do_restart`, off in the cold-start cases), replaces E3SM's advection stencils with the
   stream's, computes the starting state's diagnostics, takes one step and
   writes every field back. With `mesh` it writes the fields back after
   `ocn_meshCreate` and stops.
