@@ -152,7 +152,7 @@ def test_default_kernel_source_compiles_the_wrf_461_lines():
     # Nine in MYNN's own lines, and one inside the MYNN_SFCLAY_ANISO block
     # (pbl3d_opt = 1), which takes the variant's stability functions.
     assert text.count("#ifdef MYNN_SFCLAY_GSL_WRF39") == 10
-    assert "mynn_zolrib(br, za, z0, zt, gz1oz0, gz1ozt, zol)" in text
+    assert "mynn_zolrib(br, za, z0, zt, gz1oz0, gz1ozt, zol, psi_tab)" in text  # fork: the psi table argument
 
 
 def _cuda():

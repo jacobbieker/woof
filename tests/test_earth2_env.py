@@ -158,6 +158,11 @@ def test_no_line_or_build_takes_a_package_pypi_gives_to_another_project(monkeypa
     source = {name: row["requirement"] for name, row in earth2_env.table()["own_source"].items() if name != "note"}
     asked = [earth2_env.model_extras(row) for row in _rows().values()] + [["transformers"], ["cyclone"], []]
     asked += [[e] for e in sorted(NAMES_A_STRANGER & set(earth2_env.table()["extra_substitutes"][recipe]))]
+    # Fork: an extra only another recipe builds (da-healda-v2, da-aida: CUDA 13) is refused by name before
+    # any line or build (earth2_python); this recipe prints none for it.
+    subs = earth2_env.table()["extra_substitutes"][recipe]
+    elsewhere = {e for e in earth2_env._git_only_extras() if not isinstance(subs.get(e), list)}
+    asked = [extras for extras in asked if not elsewhere & set(earth2_env._extras(extras))]
     for extras in asked + [list(earth2_env.table()["default_extras"]) + ["sfno"]]:
         calls, _receipt, _envs = _built_argv(monkeypatch, tmp_path, recipe, extras or ["cyclone"])
         build = next(" ".join(argv) for argv in calls if any(a.startswith("earth2studio") for a in argv))

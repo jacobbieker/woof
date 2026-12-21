@@ -303,12 +303,16 @@ MOVED = {
     "mynn_column_mass": (dict(bl_pbl_physics=5, sf_sfclay_physics=5,
                               bl_mynn_version="gsd_41"),
                          {"mynn_column_mass", "mynn_boulac_down_sign",
-                          "mynn_fill_heat_once", "bl_mynn_version"}),
+                          "mynn_fill_heat_once", "bl_mynn_version",
+                          # Fork: FQ3/FQ10, on by default under MYNN.
+                          "mynn_sfclay_psih_zolzt", "mynn_sfclay_q2_land_cap"}),
     # MY3 (3.0.18): on by default, echoed only under a MYNN generation that
     # reads it (wrf_461 and gsd_41), with the other keys that PBL reads.
     "mynn_fill_heat_once": (dict(bl_pbl_physics=5, sf_sfclay_physics=5),
                             {"mynn_fixes_v61", "mynn_boulac_down_sign",
-                             "mynn_fill_heat_once"}),
+                             "mynn_fill_heat_once",
+                             # Fork: FQ3/FQ10, on by default under MYNN.
+                             "mynn_sfclay_psih_zolzt", "mynn_sfclay_q2_land_cap"}),
     "cycling": (dict(bl_mynn_version="gsd_41", cycling=True),
                 {"bl_mynn_version", "cycling"}),
     "diff_6th_form": (dict(diff_6th_form="noaa_wrf39", diff_6th_factor2=0.04),

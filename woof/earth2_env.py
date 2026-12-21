@@ -111,7 +111,13 @@ def install_line(extras=()) -> str:
     A package built from its source needs torch and the build tools there first, so those commands
     of the recipe come with it.
     """
-    recipe_key = recipe_name()
+    try:
+        recipe_key = recipe_name()
+    except ValueError:
+        # Fork: a bad WOOF_EARTH2_RECIPE still leaves a printable remedy (the plain extras line).
+        wanted = _extras(extras)
+        spec = "earth2studio" + (f"[{','.join(wanted)}]" if wanted else "") + f"=={pinned_version()}"
+        return f"pip install '{spec}'"
     own, packages = _requirements(_extras(extras), recipe_key)
     spec = "earth2studio" + (f"[{','.join(own)}]" if own else "") + f"=={pinned_version()}"
     line = "pip install " + " ".join(f"'{r}'" for r in (spec, *packages))

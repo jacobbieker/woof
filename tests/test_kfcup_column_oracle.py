@@ -132,7 +132,10 @@ def test_kfcup_compile_options_follow_the_numerics_mode(monkeypatch):
     # WRF-exact replays WRF's operations; the default forecast contracts
     # (woof/core/kernels/__init__.py module_options, since 1.1.6).
     import woof.wrf_exact
+    import woof.numerics as numerics
     from woof.core.kernels import module_options
+    # Since 1.2.10 strict numerics alone also selects the replay image (the test below); read the fast mode.
+    monkeypatch.setattr(numerics, 'mode', lambda: 'fast')
     monkeypatch.setattr(woof.wrf_exact, 'ENABLED', True)
     assert module_options('kfcup') == ('-std=c++17','--fmad=false','--ftz=false')
     monkeypatch.setattr(woof.wrf_exact, 'ENABLED', False)
