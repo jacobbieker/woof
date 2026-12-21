@@ -74,6 +74,23 @@ def test_the_series_is_read_on_mpas_clock_and_must_cover_the_run(tmp_path):
     assert sf.variability(SimpleNamespace(config=SimpleNamespace())) is None
 
 
+
+def test_a_resumed_run_takes_the_straight_runs_irradiance(tmp_path):
+    """A continuation's call.time_seconds runs on from the original start; the factor is the MPAS clock's instant."""
+    from woof.hex.mpasphys.framework_calendar_v842 import PhysicsClock
+    path, stop = _csv(tmp_path), "2026-06-22_12:00:00"
+
+    def at(start, steps):
+        clock = PhysicsClock(start=start, stop=stop, dt=600.0)
+        for _ in range(steps):
+            clock.advance()
+        session = SimpleNamespace(config=_session(path, stop).config, native=SimpleNamespace(clock_state=clock))
+        assert sf.segment_seconds(session) == steps * 600.0
+        return sf.variability(session).factor(sf.segment_seconds(session))
+
+    assert at("2026-06-21_00:00:00", 144 + 6) == at("2026-06-22_00:00:00", 6) != at("2026-06-21_00:00:00", 6)
+
+
 def test_a_calls_words_are_scaled_as_the_wrf_route_scales_them(tmp_path):
     from woof.core.physics import RadiationResult
     held = sf.variability(_session(_csv(tmp_path), "2026-06-22_12:00:00"))

@@ -12,6 +12,8 @@ releases and is kept as upstream wrote it.
 - Hex MPAS suite route: `--physics aer_opt=1` (Tegen climatology) and `aer_opt=2` (user aerosol,
   fixed or from `auxinput15`) in the RRTMG shortwave, on the WRF route's optics kernels.
   Opt-in. No default change.
+- Hex `aer_opt=2`: a global latitude-longitude `auxinput15` file is accepted on a global mesh. Its
+  extrapolated edges left a sliver at the date line and the poles, so every such file was refused.
 - Hex MPAS suite route: `--physics solar_tsi_opt=1` (time-varying solar irradiance, the WRF
   route's series and scaling) and `alb_sol=1` (HRRR's sun-angle land albedo, also Noah's
   background). Opt-in; needs the RRTMG shortwave. No default change.

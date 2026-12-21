@@ -133,7 +133,7 @@ def attach(session, *, mesh, origin: datetime, run_seconds: float) -> dict[str, 
                 means={name: [float(f[j].mean()) for f in frames] for j, name in enumerate(required_fields(cfg))})
 
 
-def _user_inputs(session, cfg, call, nc):
+def _user_inputs(session, cfg, nc):
     from woof.core.aer_opt2 import auxinput15_offset, required_fields
     if not required_fields(cfg):
         return {}
@@ -142,7 +142,8 @@ def _user_inputs(session, cfg, call, nc):
         raise RuntimeError("aer_opt=2's auxinput15 records were not staged for this session")
     frames, origin = staged
     start = datetime.strptime(session.native.clock_state.start_time.stamp(), "%Y-%m-%d_%H:%M:%S")
-    elapsed = (start - origin).total_seconds() + float(call.time_seconds)
+    from .solar_forcing_v842 import segment_seconds
+    elapsed = (start - origin).total_seconds() + segment_seconds(session)
     return frames.select(cfg, auxinput15_offset(cfg, elapsed), (nc,))
 
 
@@ -159,7 +160,7 @@ def source(provider, call):
             from woof.core.aer_opt2 import OPTION_KEYS, VALUE_KEYS, optics_device
             tau, ssa, asy, _aod, _diagnostics = optics_device(
                 p, t, qv, dz, ht, aer_type=cfg.aer_type, options=tuple(getattr(cfg, k) for k in OPTION_KEYS),
-                values=tuple(getattr(cfg, k) for k in VALUE_KEYS), inputs=_user_inputs(session, cfg, call, p.shape[0]),
+                values=tuple(getattr(cfg, k) for k in VALUE_KEYS), inputs=_user_inputs(session, cfg, p.shape[0]),
                 nlayers=p.shape[1] + 1)
             return dict(tauaer=tau, asyaer=asy, ssaaer=ssa)
         return user

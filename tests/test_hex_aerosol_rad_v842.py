@@ -60,7 +60,7 @@ def test_gridded_fields_need_one_card_and_a_fixed_mesh():
 
 
 def _session(config, start="2026-06-21_00:00:00"):
-    clock = SimpleNamespace(start_time=SimpleNamespace(stamp=lambda: start))
+    clock = SimpleNamespace(start_time=SimpleNamespace(stamp=lambda: start), elapsed=0)
     return SimpleNamespace(config=config, native=SimpleNamespace(
         clock_state=clock, get_table=lambda name: (np.array(F(171.25)), ())))
 
@@ -82,7 +82,8 @@ def test_a_resumed_run_reads_the_straight_runs_records(monkeypatch):
         receipt = ar.attach(session, mesh=None, origin=origin, run_seconds=4 * 3600.0)
         assert asked[-1] == (origin, 4 * 3600.0) and receipt["offsets_seconds"] == [0.0, 3600.0, 7200.0, 10800.0]
         for model, record in ((5400.0, 1), (7199.0, 1), (7200.0, 2), (12000.0, 3)):
-            got = ar._user_inputs(session, config.aerosol_radiation.wrf(), SimpleNamespace(time_seconds=model - begun), 4)
+            session.native.clock_state.elapsed = model - begun      # the MPAS clock starts at the checkpoint
+            got = ar._user_inputs(session, config.aerosol_radiation.wrf(), 4)
             assert (got["AOD5502D"] == record).all(), (start, model)
     assert ar.attach(_session(_route(["aer_opt=2"])), mesh=None, origin=origin, run_seconds=1.0) is None
 

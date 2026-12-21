@@ -140,3 +140,29 @@ def test_a_multi_record_coordinate_takes_its_one_grid(tmp_path):
     _write_records(moved, [0.0, 0.5])
     with pytest.raises(ConfigurationRefusal, match="differs between the file's records"):
         ai.grid_corners(moved)
+
+
+def test_a_global_grid_covers_the_sphere(tmp_path):
+    """Its two edges are one meridian and its end rows reach the poles, so a global mesh is covered; an interior
+    corner is the one a regional cut of the same grid gives."""
+    netCDF4 = pytest.importorskip("netCDF4")
+    from woof.hex.hydro_remap import grid_cells
+
+    def write(path, lats, lons):
+        with netCDF4.Dataset(path, "w") as ds:
+            ds.createDimension("south_north", len(lats))
+            ds.createDimension("west_east", len(lons))
+            lat, lon = np.meshgrid(lats, lons, indexing="ij")
+            ds.createVariable("XLAT", "f8", ("south_north", "west_east"))[:] = lat
+            ds.createVariable("XLONG", "f8", ("south_north", "west_east"))[:] = lon
+        return str(path)
+
+    lats, lons = np.arange(-85.0, 90.0, 10.0), np.arange(-175.0, 180.0, 10.0)
+    globe = ai.grid_corners(write(tmp_path / "globe.nc", lats, lons))
+    cells = grid_cells(*globe, radius_m=1.0)
+    cells.validate()
+    assert abs(cells.area.sum() - 4 * np.pi) < 1e-12
+    assert (cells.counts.reshape(18, 36)[[0, -1]] == 3).all() and (cells.counts == 4).sum() == 16 * 36
+    cut = ai.grid_corners(write(tmp_path / "cut.nc", lats[4:12], lons[5:20]))
+    for whole, part in zip(globe, cut):
+        np.testing.assert_array_equal(whole[5:12, 6:20], part[1:-1, 1:-1])
