@@ -4109,8 +4109,6 @@ class _BesideStage:
     def __init__(self, label: str, command: list[str], *, plan: dict,
                  explain: bool, observer=None, progress: Path | None = None,
                  run_folder=None):
-        import contextvars
-
         #: The folder the fetch chooses (woof.fetch_folder.RunFolder).
         self.run_folder = run_folder
         self.label = label

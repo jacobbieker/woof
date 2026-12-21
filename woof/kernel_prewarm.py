@@ -265,7 +265,7 @@ def static_jobs(experiment, *, columns: bool = False, hydro: bool = False) -> li
     # cold go route, so start that long compile beside the largest units.
     for name in sorted(static_modules(experiment), key=lambda n: (n != "sfclay", -_source_bytes(n), n)):
         if name == "flg_column":
-            from woof.physics_compat import radiation_scheme_ids
+            from woof.config import radiation_scheme_ids
             for nv1 in sorted({int(dc.run.nz)+1 for dc in experiment.domains
                                if radiation_scheme_ids(dc.run)[0] == 7}):
                 # FLGColumn adds the FLG_NVX tier define past 100 layers;
