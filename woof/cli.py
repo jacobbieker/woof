@@ -311,6 +311,7 @@ warm_kernels_register_cli = _lazy_register("woof.warm_kernels")
 kernels_register_cli = _lazy_register("woof.kernel_warm_pack")
 spectral_register_cli = _lazy_register("woof.verify.spectral_cli")
 cells_register_cli = _lazy_register("woof.cells.cli")
+cell_growth_register_cli = _lazy_register("woof.verify.cell_growth_cli")
 windfarm_register_cli = _lazy_register("woof.windfarm.cli")
 
 #: Discovered verification cases: name -> case module exposing
@@ -974,6 +975,7 @@ def build_parser(*, render_only: bool = False, preset_only: bool = False,
     kernels_register_cli(sub)
     spectral_register_cli(sub)
     cells_register_cli(sub)
+    cell_growth_register_cli(sub)
     lst = sub.add_parser(
         "cases", help="list the discovered verification cases and the "
                       "entry points each one declares")
