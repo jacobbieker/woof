@@ -962,6 +962,11 @@ Inserting the new firebrands into the particle arrays
 is parallel too: a count, a check, a write and a consume kernel give the
 serial insert's particles, identifiers and counters word for word; a
 refused insert still raises at the insert.
+`woof.radtran`'s two-stream solver can opt in to an energy-conserving
+Lambert surface (`twostream_lambert flux`). By default it keeps libRadtran
+twostr's surface condition, which reflects 2/sqrt(3)*A*F; the opt-in reflects
+A*F. The solver's conservative-scattering accuracy limit (`RT_DITHER`) is
+documented in docs/dev/radtran.md.
 The `woof.radtran` spectral diagnostic (`radtran_*`) is cheaper, keeping
 the same words. `radtran_disort.cu` compiles in about 6 minutes in
 0.55 GB, against over an hour in over 17 GB before: its helpers are kept
