@@ -3069,6 +3069,11 @@ friends). So far:
   subcycle's SSH, and the thickness recomputed from the mean of the new and
   current thicknesses; on a cold start, the init's barotropic split
   (`config_filter_btr_mode` included) and the forward-Euler first step.
+  `'split_explicit'` takes the same cold start (its own init's barotropic
+  split). `config_btr_solve_SSH2`, the barotropic SSH corrector, is carried
+  under both and word-exact. It is refused by name under `'split_implicit'`,
+  which has no such corrector, and under AB2 on a mesh with halo cells,
+  where E3SM reads its work array past what it wrote.
   `'split_implicit'` (plan E4b, `ocn_time_integrator_si` and its init and
   preconditioner) is word-exact too: stage 1's baroclinic iterations with
   the bottom depth on edges, then per large iteration the outer and inner

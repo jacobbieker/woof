@@ -47,6 +47,11 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
 | `e3sm_ab2_cold_start` | 40 | 8 | plan E4a: the same without `config_do_restart` (the init's barotropic split, the forward-Euler first step with the configured iteration counts) |
 | `e3sm_ab2_upwind_submeso` | 40 | 8 | plan E4a: AB2 on a restart with upwind thickness fluxes, the submesoscale eddies, gam1 0.4, gam2 0.7, one barotropic correction |
 | `e3sm_ab2_cold_filter_upwind` | 40 | 8 | plan E4a: a cold start with `config_filter_btr_mode` (fixed coordinates, as E3SM's init requires), upwind thickness fluxes, two first-iteration baroclinic iterations |
+| `e3sm_split_cold_start` | 40 | 8 | W04: `'split_explicit'` without `config_do_restart` (`ocn_time_integration_split_init`'s barotropic split) |
+| `e3sm_split_cold_filter_upwind` | 40 | 8 | W04: the same with `config_filter_btr_mode` (fixed coordinates) and upwind thickness fluxes |
+| `e3sm_split_ssh2` | 40 | 8 | W04: `config_btr_solve_SSH2`, the barotropic SSH corrector, with the registry's gam3 (1.0) and two velocity corrections |
+| `e3sm_split_ssh2_upwind_gam3` | 40 | 8 | W04: the corrector with upwind thickness fluxes, gam3 0.6, gam2 0.7, one velocity correction |
+| `e3sm_ab2_ssh2_gam3` | 40 | 8 | W04: the corrector under `'split_explicit_ab2'` on a restart, gam3 0.6 |
 | `e3sm_mesh_stretching` | 40 | 8 | `ocn_meshCreate` alone on that mesh with the derived fields scrambled, `minLevelCell` in 1..`maxLevelCell`, unmatched kites; `uniform_stretching` |
 | `e3sm_mesh_fixed` | 40 | 8 | the same with `config_vert_coord_movement = 'fixed'` |
 | `e3sm_mesh_density` | 40 | 8 | plan S2b: `config_hmix_scaleWithMesh` without the reference width (the mesh-density form), `meshDensity` drawn in [0.02, 1), the dummy cell's 0, `config_maxMeshDensity` -1 (the array's maximum) |
@@ -101,3 +106,8 @@ Regenerated 2026-12-18 (plan S2b, after the E4b leftovers) with the same sources
 mesh-density mesh cases added (densities drawn after the scrambled fields,
 so the other cases' draws are unchanged). Every earlier case's inputs and
 outputs are unchanged.
+
+Extended 2026-12-21 (W04) with the same sources and driver: five cases of
+`split_explicit`'s cold start and the barotropic SSH corrector. They are in a
+file of their own, `oracle-r8-w04.npz`, so later cases do not rewrite the
+earlier 15 MB; `oracle-r8.npz` was regenerated word for word and is unchanged.

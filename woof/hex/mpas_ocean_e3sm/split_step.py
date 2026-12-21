@@ -129,11 +129,10 @@ def check_config(configs: dict) -> None:
                                        reason="no large iteration: E3SM divides the time step by zero and skips "
                                        "the barotropic solve",
                                        declaration="config_n_btr_si_large_iter >= 1")
-    if integrator == "split_explicit" and not configs.get("config_do_restart", False):
-        raise ConfigurationRefusal(knob="config_do_restart", value=configs.get("config_do_restart", False),
-                                   reason="ocn_time_integration_split_init's cold-start barotropic split is not "
-                                   "ported for 'split_explicit' (it is for 'split_explicit_ab2')",
-                                   declaration="config_do_restart = .true.")
+    if integrator == "split_implicit" and configs.get("config_btr_solve_SSH2", False):
+        raise ConfigurationRefusal(knob="config_btr_solve_SSH2", value=configs["config_btr_solve_SSH2"],
+                                   reason="ocn_time_integrator_si has no subcycled SSH corrector: E3SM ignores it",
+                                   declaration="config_btr_solve_SSH2 = .false.")
     if configs.get("config_filter_btr_mode", False):
         movement = str(configs.get("config_vert_coord_movement", "uniform_stretching")).strip()
         if movement != "fixed":  # E3SM's ocn_mesh stops here
@@ -151,11 +150,11 @@ def check_config(configs: dict) -> None:
         raise ConfigurationRefusal(knob="config_vert_advection_method", value=method,
                                    reason="vertical remapping (PPR) is plan item E3",
                                    declaration="config_vert_advection_method = 'flux-form'")
-    for knob in ("config_btr_solve_SSH2", "config_use_freq_filtered_thickness"):
-        if configs.get(knob, False):
-            raise ConfigurationRefusal(knob=knob, value=configs[knob],
-                                       reason="the E3SM lane's barotropic stage does not carry this option yet",
-                                       declaration=f"{knob} = .false.")
+    knob = "config_use_freq_filtered_thickness"
+    if configs.get(knob, False):
+        raise ConfigurationRefusal(knob=knob, value=configs[knob],
+                                   reason="the E3SM lane does not carry this option yet",
+                                   declaration=f"{knob} = .false.")
     v842.refuse_sphere_exact(configs, "r8")  # exact mode's sphere needs the glibc opt-in
     if e3diag.pressure_gradient_type(configs) == "constant_forced" and not rkind.trig64() \
             and not quirk_corrections.all_on(configs):
@@ -230,18 +229,17 @@ def integrator(configs: dict) -> str:
 
 
 def split_init(*, pools: dict, configs: dict, dt: float | None = None) -> None:
-    """``ocn_time_integration_split_ab2_init`` ('split_explicit_ab2') or
+    """``ocn_time_integration_split_init`` ('split_explicit'),
+    ``ocn_time_integration_split_ab2_init`` ('split_explicit_ab2') or
     ``ocn_time_integration_si_init`` ('split_implicit', which needs ``dt``)
-    for one block, in place (``ocn_time_integration_split_init`` changes
-    nothing on a restart, the only start the lane takes for
-    'split_explicit'). Without ``config_do_restart`` the velocity is split
+    for one block, in place. 'split_explicit' changes nothing on a restart. Without ``config_do_restart`` the velocity is split
     into its barotropic and baroclinic parts (``config_filter_btr_mode`` first
     resets the top layers' thickness and then drops the barotropic part); AB2
     with it zeroes the velocity above ``minLevelEdgeBot`` and below
     ``maxLevelEdgeTop``. The split-implicit init then forms its solver's
     constants and preconditioner (:func:`_si_init`)."""
     kind = integrator(configs)
-    if kind == "split_explicit":
+    if kind == "split_explicit" and configs.get("config_do_restart", False):
         return
     m, st = pools["mesh"], pools["state"]
     i32 = np.int32
@@ -423,6 +421,12 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     if si and float(dt) != pools["_si"]["dt"]:
         raise ValueError(f"split_step: dt {dt} is not the {pools['_si']['dt']} the split-implicit init formed its "
                          "solver for (dt_si, the preconditioner)")
+    if configs.get("config_btr_solve_SSH2", False) and integrator(configs) == "split_explicit_ab2" \
+            and _halo(m["nCellsArray"], 0) < int(m["nCells"]):
+        raise ConfigurationRefusal(knob="config_btr_solve_SSH2", value=True,
+                                   reason="on a mesh with halo cells ocn_time_integrator_split_ab2's SSH corrector "
+                                   "reads its work array sshTemp past the cells it wrote",
+                                   declaration="config_btr_solve_SSH2 = .false., or a mesh without halo cells")
     eddy.check_pools(mesh=m, diagnostics=d, configs=configs)
     i32, real = np.int32, np.float64
     nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
@@ -673,7 +677,11 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
     on an edge is its bottom depth (``bcl_thickness``) plus the subcycle's
     SSH (split_explicit's: the baroclinic thickness plus the SSH change), and
     it accumulates and averages the barotropic velocity and flux on every
-    edge (split_explicit: the owned ones)."""
+    edge (split_explicit: the owned ones). With ``config_btr_solve_SSH2`` each
+    subcycle ends with the SSH corrector (the velocity weighted by
+    ``config_btr_gam3_velWt2``, the SSH by ``config_btr_gam2_SSHWt1``), and the
+    thickness flux is accumulated there, on every edge, in place of the
+    predictor's."""
     import cupy as cp
     m, st, d = mesh, state, diagnostics
     i32, real = np.int32, np.float64
@@ -687,6 +695,7 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
     gam1, gam2 = real(configs["config_btr_gam1_velWt1"]), real(configs["config_btr_gam2_SSHWt1"])
     flux_type = e3diag.THICK_EDGE_FLUX[str(configs.get("config_thickness_flux_type", "centered")).strip()]
     rdt = real(dt)
+    ssh2, gam3 = bool(configs.get("config_btr_solve_SSH2", False)), real(configs["config_btr_gam3_velWt2"])
     n_sub = n_btr_subcycles * int(configs["config_btr_subcycle_loop_factor"])
     ssh_new = st["ssh@2"]
     btr_new = st["normalBarotropicVelocity@2"]
@@ -716,6 +725,26 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
             m["edgesOnEdge"], m["weightsOnEdge"], m["fEdge"], m["dcEdge"], i32(n_edges), i32(nl), i32(me2), rdt,
             i32(n_btr_subcycles), gravity, i32(weighted), gam2))
 
+    def water_column(ssh) -> None:
+        _launch("ocn_btr_wct_edge_e3sm", ne, (wct, vel_temp, ssh, bcl_thickness, m["cellsOnEdge"],
+                                              m["maxLevelEdgeTop"], i32(ne), i32(flux_type)))
+
+    def subcycle_ssh(n_cells: int) -> None:
+        _launch("ocn_btr_ssh_e3sm", n_cells, (
+            ssh_sub[new], tend["ssh"], ssh_sub[old], vel_temp, wct, m["nEdgesOnCell"], m["edgesOnCell"],
+            m["edgeSignOnCell"], m["maxLevelEdgeTop"], m["dvEdge"], m["areaCell"], i32(n_cells), i32(me), rdt,
+            i32(n_btr_subcycles)))
+
+    def flux_sum(n_edges: int, wet: int) -> None:
+        _launch("ocn_btr_flux_sum_e3sm", n_edges, (flux, vel_temp, wct, m["maxLevelEdgeTop"], i32(n_edges),
+                                                   i32(wet)))
+
+    def weighted_ssh() -> None:
+        # the corrector's sshTemp, (1-gam2)*old + gam2*new (split_explicit: less the baroclinic SSH)
+        _launch("ocn_btr_vel_temp_e3sm", nc, (delta, ssh_sub[old], ssh_sub[new], gam2, i32(nc)))
+        if not ab2:
+            _launch("ocn_btr_delta_ssh_e3sm", nc, (delta, delta, ssh_new, i32(nc)))
+
     old, new = 0, 1
     cell_counter = edge_counter = 0
     for _ in range(n_sub):
@@ -729,13 +758,10 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
         _launch("ocn_btr_vel_temp_e3sm", ne, (vel_temp, u_sub[old], u_sub[new], gam1, i32(ne)))
         if not ab2:
             _launch("ocn_btr_delta_ssh_e3sm", nc, (delta, ssh_sub[old], ssh_new, i32(nc)))
-        _launch("ocn_btr_wct_edge_e3sm", ne, (wct, vel_temp, ssh_sub[old] if ab2 else delta, bcl_thickness,
-                                              m["cellsOnEdge"], m["maxLevelEdgeTop"], i32(ne), i32(flux_type)))
-        _launch("ocn_btr_ssh_e3sm", n_cells, (
-            ssh_sub[new], tend["ssh"], ssh_sub[old], vel_temp, wct, m["nEdgesOnCell"], m["edgesOnCell"],
-            m["edgeSignOnCell"], m["maxLevelEdgeTop"], m["dvEdge"], m["areaCell"], i32(n_cells), i32(me), rdt,
-            i32(n_btr_subcycles)))
-        _launch("ocn_btr_flux_sum_e3sm", n_edges, (flux, vel_temp, wct, m["maxLevelEdgeTop"], i32(n_edges), i32(1)))
+        water_column(ssh_sub[old] if ab2 else delta)
+        subcycle_ssh(n_cells)
+        if not ssh2:
+            flux_sum(n_edges, 1)
         cell_counter -= 1
         for _ in range(n_cor):
             n_copy = _halo(edges, min(edge_counter, nh)) + 1
@@ -743,6 +769,17 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
             velocity(u_sub[new], u_sub[old], vel_temp, ssh_sub[old], ssh_sub[new], 1, edges_at(edge_counter))
             edge_counter -= 1
             cell_counter -= 1
+        if ssh2:
+            # the SSH corrector: the subcycle's SSH again from the corrected velocity, then the flux on
+            # the water column of that SSH
+            weighted_ssh()
+            _launch("ocn_btr_vel_temp_e3sm", ne, (vel_temp, u_sub[old], u_sub[new], gam3, i32(ne)))
+            water_column(delta)
+            subcycle_ssh(cells_at(cell_counter))
+            weighted_ssh()
+            water_column(delta)
+            flux_sum(edges_at(edge_counter), 0)
+            edge_counter = nh + 1
         n_acc = ne if ab2 else _halo(edges, 0)
         _launch("ocn_btr_accumulate_e3sm", n_acc, (btr_new, u_sub[new], i32(n_acc)))
         old, new = new, old
