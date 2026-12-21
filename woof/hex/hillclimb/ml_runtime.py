@@ -95,9 +95,20 @@ def _column_blas():
                           "extra or expose the NVIDIA wheel's library directory to the worker") from exc
 
 
+def refuse_on_metal(architecture):
+    """The learned networks run in PyTorch on the forecast's arrays (torch.from_dlpack); Metal arrays are not handed over."""
+    from woof import backend
+
+    if architecture != ml.COLUMN and backend.active() == "mlx":
+        raise ValueError(f"{ml.ENV}: ml.architecture={architecture} is refused on WOOF_BACKEND=mlx: it runs in "
+                         f"PyTorch on the forecast's CUDA arrays (torch.from_dlpack). ml.architecture={ml.COLUMN} "
+                         "runs on Metal")
+
+
 class Correction:
     def __init__(self, text):
         self.cfg = json.loads(text)
+        refuse_on_metal(self.cfg["architecture"])
         self._blas = _column_blas() if self.cfg["architecture"] == ml.COLUMN else None
         self.step = 0
         self.column = None
