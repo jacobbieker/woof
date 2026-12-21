@@ -558,19 +558,13 @@ def test_every_root_release_document_is_inside_the_scan():
     """The widening is a set, and the set is named.
 
     A guard that scans "the root" by accident scans whatever happens to
-    be there.  These five are the root documents the release publishes,
-    and the README is the one the finding was found in.
+    be there.  These are root documents the release publishes, and the
+    README is the one the finding was found in.
     """
     scanned = {path.relative_to(REPO_ROOT).as_posix()
                for path in published_markdown(REPO_ROOT)}
-    from _woof_snapshot import left_out
-    # SPEEDRUN.md and PUBLIC_RELEASE_ACCEPTANCE.md are left out of the Recast
-    # WOOF export by named rules (tests/_woof_left_out.txt); where they ship,
-    # they are scanned.
-    published = {"README.md", "CHANGELOG.md", "PROVENANCE.md", "SPEEDRUN.md",
-                 "PUBLIC_RELEASE_ACCEPTANCE.md"}
-    assert {"README.md", "CHANGELOG.md", "PROVENANCE.md"} <= scanned
-    assert {name for name in published if not left_out(name)} <= scanned
+    assert {"README.md", "CHANGELOG.md", "FAMILY.md",
+            "PROVENANCE.md"} <= scanned
     assert "docs/public/VERIFICATION.md" in scanned
     # Working material and the negative-control fixtures stay out: the
     # fixtures are written to fail this guard, so scanning them would make

@@ -7,6 +7,14 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Corrected-mode correctly rounded trig where only glibc's existed: E3SM's coupler flux
+  (`psimhu`'s atan) and coupler interval now run in correct mode (the default) without
+  `WOOF_GLIBC239_LIBM64` (0 differing words on every fixture case but the flux's diurnal COARE
+  cold start: 6 words, at most 4 ulp). E3SM's orbital ocean
+  albedo (`shr_orb_decl`/`shr_orb_cosz`) is ported: word-exact in exact mode with the opt-in,
+  within 1 ulp in correct mode. CORE-MATH asin (MIT) is in `cr_asin_flt64.cuh`, and the
+  stand-ins are `cr_trig64_g239.cuh`. Exact mode is unchanged and still needs the opt-in.
+  Runs that already ran are unchanged: these runs were refused before.
 - Default-word changes in correct mode (approved 2026-12-21):
   - **MPAS-Ocean RKIND 8 on a sphere.** The mesh fit's asin (`mpas_initialize_deriv_two`,
     corrected mode without `WOOF_GLIBC239_LIBM64`) moves from each backend's platform asin to

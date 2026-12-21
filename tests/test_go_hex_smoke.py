@@ -19,9 +19,9 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.skipif(
+pytestmark = [pytest.mark.gpu, pytest.mark.skipif(
     os.environ.get("WOOF_HEX_GO_SMOKE") != "1",
-    reason="opt-in: needs network GFS, WPS_GEOG and a GPU (WOOF_HEX_GO_SMOKE=1)")
+    reason="opt-in: needs network GFS, WPS_GEOG and a GPU (WOOF_HEX_GO_SMOKE=1)")]
 
 TOML = """\
 [model]

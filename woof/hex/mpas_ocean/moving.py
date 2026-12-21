@@ -529,6 +529,8 @@ def remap_state(source: Columns, state: OceanState, target: Columns, mapping: Oc
     band_wet = wet_t & band[:, None]
     for q, name in enumerate(state.tracer_names):
         miss = before[f"{name}_content"] - _fsum(vstar * f_np[:, :, q])
+        if not np.isfinite(miss):
+            raise MoveRefusal(f"{name}: content miss {miss} is not finite (a non-finite remapped tracer)")
         # a miss at the sums' own rounding (a uniform tracer, identical columns) is left alone
         floor = 16.0 * np.finfo(np.float64).eps * abs(before[f"{name}_content"])
         if not abs(miss) > floor:
@@ -549,9 +551,9 @@ def remap_state(source: Columns, state: OceanState, target: Columns, mapping: Oc
         else:
             raise MoveRefusal(f"{name}: content off by {miss:.6e} and the fixer has no room to restore it "
                               f"(range [{lo_b}, {hi_b}])")
-    if np.any(lam > 1.0) or np.any(lam < 0.0):
-        raise MoveRefusal(f"the content fixer needs lambda {lam.tolist()} outside [0, 1] (a tracer's content cannot "
-                          "be restored within the donors' range)")
+    if not np.all((lam >= 0.0) & (lam <= 1.0)):
+        raise MoveRefusal(f"the content fixer needs lambda {lam.tolist()} outside [0, 1] or non-finite (a tracer's "
+                          "content cannot be restored within the donors' range)")
     by_cell = np.array([kind.get(n) == "cell" for n in state.tracer_names])
     band_u8 = cp.asarray(band.astype(np.uint8))
     if np.any(lam * by_cell):

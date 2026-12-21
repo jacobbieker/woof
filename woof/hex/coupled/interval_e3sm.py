@@ -46,9 +46,10 @@ mask is ``seq_flux_init_mct``'s, taken from the fractions at construction.
 The first merge does each merge's first-call bookkeeping, as E3SM does.
 
 ``seq_flux_atmocn_mct`` calls glibc's binary64 ``atan``: like
-:mod:`.flux_atmocn_e3sm`, an interval runs only with the opt-in
+:mod:`.flux_atmocn_e3sm`, an exact-mode interval runs only with the opt-in
 transcription (``WOOF_GLIBC239_LIBM64=1``) and is refused by name without
-it. That is under flux path A only: flux path B (the atmosphere's own ``xao``,
+it; correct mode (the default) takes the correctly rounded atan, within
+1 ulp of glibc's. That is under flux path A only: flux path B (the atmosphere's own ``xao``,
 the hex door) runs no ``seq_flux_atmocn``, so needs no opt-in here. This is
 not called by any default path; the chain is held word for word
 to E3SM's own routines, cut verbatim, linked and driven in this order
@@ -186,6 +187,9 @@ class CouplerInterval:
         flux.check()
         if flux.wav_atm_coup != "none":
             raise IntervalRefusal("wav_atm_coup = 'twoway' is not ported in an interval: there is no wave model")
+        if flux.flux_diurnal:
+            raise IntervalRefusal("flux_diurnal = True is not ported in an interval: the interval does not carry the "
+                                  "time of day, the coupling step or the first-call flag the diurnal cycle reads")
         if not isinstance(mapper_i2a, _frac.Mapper):
             raise TypeError("mapper_i2a must be a seq_frac_e3sm.Mapper")
         for name, size in (("n", n), ("n_a", n_a)):
@@ -298,7 +302,8 @@ class CouplerInterval:
             _alb.seq_flux_ocnalb(a2x=v["a2x"], a2x_fields=self.lists["a2x"], fractions=v["fractions_o"],
                                  fractions_fields=self.lists["fractions_o"], xao=v["xao"],
                                  xao_fields=self.lists["xao"], flux_albav=bool(s.flux_albav),
-                                 albdif=float(s.albdif), albdir=float(s.albdir), nextsw_cday=self.nextsw_cday)
+                                 albdif=float(s.albdif), albdir=float(s.albdir), nextsw_cday=self.nextsw_cday,
+                                 physics_mode=self.flux.physics_mode)
 
     # -- cime_run_ocn_setup_send ----------------------------------------------
     def ocn_setup_send(self) -> None:

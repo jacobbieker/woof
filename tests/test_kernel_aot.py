@@ -357,6 +357,12 @@ def test_shipped_unit_packs_hold_every_current_loader_request(tmp_path):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     directory = aot.DEFAULT_PACK.parent / 'kernel-packs'
+    # Either companion may hold a unit pack (the loader looks in both; 3.0.18 put the GFDL packs in the startup one).
+    try:
+        from gpuwm_kernels_startup import data_path as startup_data
+        folders = (directory, startup_data() / 'kernel-packs')
+    except ModuleNotFoundError:
+        folders = (directory, root / 'gpuwm-kernels-startup' / 'gpuwm_kernels_startup' / 'data' / 'kernel-packs')
     missing = []
     # The families this tool builds; firstrun is built from recorded runs (tools/build_firstrun_pack.py).
     for family in sorted(module.FAMILIES):
@@ -372,7 +378,7 @@ def test_shipped_unit_packs_hold_every_current_loader_request(tmp_path):
                 request = aot.recipe(entry)
                 wanted[(request['module_key'], tuple(request['options']))] = (
                     label, request['compile_request'])
-        files = sorted(directory.glob(family + '-*.json.xz'))
+        files = sorted({path for folder in folders for path in folder.glob(family + '-*.json.xz')})
         assert files, f'no shipped {family} unit pack'
         for path in files:
             held = {(r['module_key'], tuple(r['options']), r['arch'],
@@ -521,3 +527,40 @@ def test_the_sm86_pack_resolves_from_the_fork_data_folder(tmp_path):
     identity = {"nvrtc": [13, 4], "build": "no-such"}
     path = aot.unit_pack_path("sm86", identity)
     assert path.name.startswith("sm86-") and path.name.endswith(".json.xz")
+
+
+def test_a_recompiled_request_replaces_its_base_row_whatever_its_metadata_key_order(tmp_path, monkeypatch):
+    """3.0.16: the regional adjoint's column units kept their source while their headers changed, so the builder compiled
+    them again beside the base pack's rows.  The base rows' metadata came back from JSON with sorted keys and the fresh
+    rows' did not, the stale row stayed in front, and the loader refused it on its header tree at every first run."""
+    from woof import kernel_aot_build as build_module
+    recipe_row = {"module_key": "cupy.cache.x", "source": "src", "options": ["-O3"],
+                  "compile_request": {"extra_source": "sha256:h", "backend": "nvrtc"}}
+    written = []
+
+    class Base:
+        reason = None
+
+        def __init__(self, *args, **kwargs):
+            self.rows = [dict(recipe_row, arch="sm_120", cubin_sha256="stale",
+                              compile_request={"backend": "nvrtc", "extra_source": "sha256:h"})]
+
+        def select(self, *args, **kwargs):
+            return None, "header_tree_mismatch"
+
+        def image(self, row):
+            return b"ELF"
+
+    monkeypatch.setattr(build_module, "Pack", Base)
+    monkeypatch.setattr(build_module, "compiler_identity", lambda: {"test": 1})
+    monkeypatch.setattr(build_module, "read", lambda catalog, identity: [{"entry": 1}])
+    monkeypatch.setattr(build_module, "recipe", lambda entry: dict(recipe_row))
+    monkeypatch.setattr(build_module, "_compile_job", lambda job: dict(job[0], arch=job[1], cubin_sha256="new"))
+    monkeypatch.setattr(build_module, "write", lambda output, identity, rows: written.extend(rows))
+    import concurrent.futures
+    monkeypatch.setattr(concurrent.futures, "ProcessPoolExecutor",
+                        lambda count, mp_context=None: concurrent.futures.ThreadPoolExecutor(count))
+    build_module.build(tmp_path / "out.json.xz", [tmp_path / "catalog.json"], architectures=("sm_120",), workers=1,
+                       base_pack=tmp_path / "base.json.xz")
+    assert [row["cubin_sha256"] for row in written] == ["new"]
+

@@ -73,7 +73,7 @@ def test_the_receipt_records_the_mode():
         rec = physics_mode.receipt_record(mode, "hrrrv5")
         assert rec["mode"] == mode
         assert rec["forecast_argv"] == ["--physics-mode", "correct"]
-        assert rec["forecast_corrections"] == ["RC1", "TP4", "TP5", "TP6", "TP7"]
+        assert rec["forecast_corrections"] == ["RC1", "TP4", "TP5", "TP6", "TP7", "TP8", "TP9"]
         assert rec["upstream_corrections"] == rec["forecast_corrections"]
 
 

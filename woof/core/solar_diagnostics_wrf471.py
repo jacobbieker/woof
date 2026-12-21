@@ -229,7 +229,7 @@ def driver_clouds(state, cfg, atmosphere, fields, *, cldfra_out, qc_out, qi_out)
     from woof.core.rrtmg_legacy import legacy_cloud_fraction_flags
     from woof.core import rrtmgp as _rrtmgp
     from woof.core.mynn_radiation import (merge_mynn_bl_clouds,
-                                          mynn_bl_cloud_active, wrf_itimestep)
+                                          mynn_bl_cloud_active, phase_elapsed, wrf_itimestep)
     nz, ny, nx = atmosphere["pressure"].shape
     ncol = ny * nx
     zero = state.scratch((nz, ny, nx), "solar_step_zero")
@@ -295,7 +295,7 @@ def driver_clouds(state, cfg, atmosphere, fields, *, cldfra_out, qc_out, qi_out)
             cldfra_bl=grid(fields["cldfra_bl"]),
             bl_pbl_physics=getattr(cfg, "bl_pbl_physics", 0),
             icloud_bl=getattr(cfg, "icloud_bl", 0),
-            itimestep=wrf_itimestep(state.elapsed_seconds, cfg.dt),
+            itimestep=wrf_itimestep(phase_elapsed(state), cfg.dt),
             bl_mynn_version=getattr(cfg, "bl_mynn_version", "wrf_461"),
             temperature=t)
     if int(getattr(cfg, "shcu_physics", 0)) == 5:

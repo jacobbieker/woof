@@ -18,7 +18,12 @@ import woof.wrf_exact as exact
 # bit-identical words, was 66557cb1 at the 1.1.0 merge) on top of upstream 3.0.8's hooks. Was 057bb354 (upstream's).
 # rrtmgp_rte_default.cu keeps 99d24f488's clear-sky clr_dir fold row (SWDDIRC; other words unchanged, was 87739565).
 # Was 8828f3a9 (upstream's).
-PINS = {'rrtmgp_gas_default.cu': '7d5ed9dc092d0f5eae99fb300b09bf0b5d5856d7d1aa2a4b91304e169e142a19', 'rrtmgp_rte_default.cu': '09fcc4ebfd0c2eaf3e1d4ea31ed848cd8127ac7ebb275cf1cb5e725b22ed07c8', 'rrtmgp_cloud.cu': '2a1483321793121c4c291351cecce567239470604e6c4ab1d43b8b28b565330b', 'rrtmgp_planck_common_default.cuh': '4e1a8214ea8e2a3dbd88cc2cda260a21ff678d98acf4f22c971ba0b51b4eba36'}
+# RE-PINNED for 3.0.16 (pbl-rad): rrtmgp_rte_default.cu writes the SW PIFM coefficients in
+# h = 1 - ssa (rte_sw_pifm); a non-absorbing cloud absorbed up to 110 W/m2 under the binary32
+# k floor (tests/test_rrtmgp_sw_energy_closure_gpu.py). Was 8828f3a9.
+# RE-PINNED after the 1.2.10 merge: rrtmgp_rte_default.cu is upstream's rte_sw_pifm on top of the fork's
+# clr_dir fold row (upstream a5e0444c, fork 09fcc4eb); the other files keep the fork's pins.
+PINS = {'rrtmgp_gas_default.cu': '7d5ed9dc092d0f5eae99fb300b09bf0b5d5856d7d1aa2a4b91304e169e142a19', 'rrtmgp_rte_default.cu': 'e7d7172caaa805472fe5cbfe3e83d03b26a725afc57a214a385fc771cc8c1b09', 'rrtmgp_cloud.cu': '2a1483321793121c4c291351cecce567239470604e6c4ab1d43b8b28b565330b', 'rrtmgp_planck_common_default.cuh': '4e1a8214ea8e2a3dbd88cc2cda260a21ff678d98acf4f22c971ba0b51b4eba36'}
 BASE_HEADERS = {'rrtmgp_gas': (), 'rrtmgp_rte': ('rrtmgp_planck_common.cuh', 'rrtmgp_planck_staged_default.cuh'), 'rrtmgp_cloud': ()}
 @pytest.mark.parametrize("name", ("rrtmgp_gas", "rrtmgp_rte", "rrtmgp_cloud"))
 def test_default_source_keeps_the_base_unit_and_headers(monkeypatch,name):
