@@ -28,6 +28,7 @@ pub mod polish;
 pub mod profile;
 pub mod ramp;
 pub mod raster;
+pub mod refine_patch;
 pub mod regional;
 pub mod surgery;
 pub mod trisk_check;
