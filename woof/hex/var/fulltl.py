@@ -58,7 +58,7 @@ class FullLinearGetValues:
         if bad:
             raise gvm.GeoVaLsRefusal(f"no full linear GeoVaL for {bad}")
         self.n_cells, self.n_levels = geom.n_cells, geom.n_levels
-        self.balance = self.cut = None
+        self.balance = self.cut = self.clip = None
         need = set(self.names)
         if need & {gvm.TV, vc.QV, vc.P}:
             self.t = gvm._need(state, vc.T, "the full linear form")
@@ -68,11 +68,15 @@ class FullLinearGetValues:
             p = gvm._need(state, vc.P, "the full linear form")
             self.cut = np.zeros(p.shape, dtype=bool)
             self.cut[:, vc.SH_CUT_LEVEL:] = p[:, vc.SH_CUT_LEVEL:] <= vc.SH_CUT_PRESSURE
+            # add_incr clips a negative humidity to zero, after the balance has used its increment
+            self.clip = self.cut | (gvm._need(state, vc.SH, "the full linear form") < 0.0)
         if vc.P in need:
             if geom.zgrid is None:
                 raise gvm.GeoVaLsRefusal("the full linear form integrates hydrostatically and needs zgrid")
             qv = np.asarray(state[vc.QV], dtype=np.float64) if vc.QV in state else self.w
-            self.balance = vc.HydrostaticBalance(geom.zgrid, self.t, qv, gvm._need(state, vc.PS, vc.P), p)
+            #: only the columns the locations read: the balance is per column, its coefficients are not small
+            self.cols = c = np.unique(interp.index[interp.valid])
+            self.balance = vc.HydrostaticBalance(geom.zgrid[c], self.t[c], qv[c], gvm._need(state, vc.PS, vc.P)[c], p[c])
         if gvm.FACT10 in need:
             u, v = (gvm._need(state, k, gvm.FACT10)[:, 0] for k in (vc.UZ, vc.UM))
             f = gvm.model_to_geovars(geom, state, (gvm.FACT10,))[gvm.FACT10]
@@ -88,7 +92,7 @@ class FullLinearGetValues:
 
     def _dsh(self, dx: Mapping[str, np.ndarray]) -> np.ndarray:
         d = np.asarray(dx[vc.SH], dtype=np.float64) if vc.SH in dx else np.zeros(self._shape(vc.SH))
-        return d if vc.P in dx else np.where(self.cut, 0.0, d)   # the cut is add_incr's, not a model's
+        return d if vc.P in dx else np.where(self.clip, 0.0, d)   # add_incr's doing, not a model's
 
     def tl(self, dx: Mapping[str, np.ndarray]) -> dict[str, np.ndarray]:
         def get(name: str) -> np.ndarray:
@@ -101,10 +105,13 @@ class FullLinearGetValues:
             elif g == vc.QV:
                 cell = vc.q_to_w_tl(self._dsh(dx), self.sh)
             elif g == gvm.TV:
-                cell = get(vc.T) * (1.0 + _EPS * self.w) + self.t * _EPS * vc.q_to_w_tl(self._dsh(dx), self.sh)
+                cell = get(vc.T) * (1.0 + _EPS * np.maximum(0.0, self.w)) + self.t * _EPS * vc.q_to_w_tl(self._dsh(dx), self.sh)
             elif g == vc.P:
-                cell = get(vc.P) if vc.P in dx else \
-                    self.balance.tl(get(vc.T), vc.q_to_w_tl(self._dsh(dx), self.sh), get(vc.PS))[0]
+                cell = get(vc.P)
+                if vc.P not in dx:
+                    c = self.cols
+                    dsh = np.where(self.cut[c], 0.0, get(vc.SH)[c])
+                    cell[c] = self.balance.tl(get(vc.T)[c], vc.q_to_w_tl(dsh, self.sh[c]), get(vc.PS)[c])[0]
             elif g == gvm.FACT10:
                 cell = self.fu * get(vc.UZ)[:, 0] + self.fv * get(vc.UM)[:, 0]
             elif g in (vc.T, vc.UZ, vc.UM, vc.PS):
@@ -119,6 +126,7 @@ class FullLinearGetValues:
         keys = tuple(keys)
         given = vc.P in keys
         a = {k: np.zeros(self._shape(k)) for k in (vc.T, vc.SH, vc.UZ, vc.UM, vc.PS, vc.P)}
+        through_p = None
         for g in reversed(self.names):
             if g not in dgv or g in HELD or g in gvm.GEOMETRIC:
                 continue
@@ -126,21 +134,24 @@ class FullLinearGetValues:
             if g == vc.QV:
                 a[vc.SH] += vc.q_to_w_ad(cell, self.sh)
             elif g == gvm.TV:
-                a[vc.T] += cell * (1.0 + _EPS * self.w)
+                a[vc.T] += cell * (1.0 + _EPS * np.maximum(0.0, self.w))
                 a[vc.SH] += vc.q_to_w_ad(self.t * _EPS * cell, self.sh)
             elif g == vc.P and not given:
-                zero = np.zeros_like(cell)
-                dt, dqv, dps = self.balance.ad(cell, zero, zero)
-                a[vc.T] += dt
-                a[vc.SH] += vc.q_to_w_ad(dqv, self.sh)
-                a[vc.PS] += dps
+                c = self.cols                   # the other columns' adjoint is zero
+                zero = np.zeros((c.size, self.n_levels))
+                dt, dqv, dps = self.balance.ad(cell[c], zero, zero)
+                a[vc.T][c] += dt
+                through_p = np.where(self.cut[c], 0.0, vc.q_to_w_ad(dqv, self.sh[c]))
+                a[vc.PS][c] += dps
             elif g == gvm.FACT10:
                 a[vc.UZ][:, 0] += self.fu * cell
                 a[vc.UM][:, 0] += self.fv * cell
             else:
                 a[g] += cell
         if self.cut is not None and not given:
-            a[vc.SH] = np.where(self.cut, 0.0, a[vc.SH])
+            a[vc.SH] = np.where(self.clip, 0.0, a[vc.SH])
+        if through_p is not None:
+            a[vc.SH][self.cols] += through_p
         return {k: a[k] for k in keys if k in a}
 
 
@@ -306,6 +317,8 @@ FULL = {ufo.VertInterp: FullVertInterp, ufo.Identity: FullIdentity, ufo.GnssroRe
 def full_operator(op: ufo.Operator) -> _Full:
     """The full linear form of a nonlinear operator."""
 
+    if getattr(op, "mode", "correct") == "exact":
+        raise ufo.OperatorRefusal("linearisation full has no MPAS-JEDI counterpart, so it does not run in mode exact")
     if type(op) not in FULL:
         raise ufo.OperatorRefusal(f"linearisation full: {type(op).__name__} has no full linear form "
                                   f"({', '.join(c.__name__ for c in FULL)} do)")

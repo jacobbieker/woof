@@ -1973,7 +1973,8 @@ form keeps them. It covers `VertInterp`, `Identity`, `GnssroRefNCEP` and
 `SfcCorrected`, and refuses `RdaSurface` and `mode: exact`. The receipt gains
 `linearisation`. It has no MPAS-JEDI counterpart: its gates are central differences of
 the nonlinear operator (relative difference < 1e-6, second-order convergence) and dot
-products < 1e-13 (`tests/test_hex_var_fulltl.py`). QC masks, Huber weights and
+products < 1e-13 (`tests/test_hex_var_fulltl.py`). An obs space's `linear obs operator`
+is not used, so locations only that operator lacks stay in Jo. QC masks, Huber weights and
 horizontal stencils are still held within an outer loop.
 
 Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,

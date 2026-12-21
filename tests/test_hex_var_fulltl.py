@@ -14,6 +14,7 @@ from woof.hex.var import envar, fgat, fourd, fulltl
 from woof.hex.var import geovals as gvm
 from woof.hex.var import varchange as vc
 from woof.hex.var.geometry import HexVarGeometry
+from woof.hex.var.hybrid import TimeDuplicatedB
 from woof.hex.var.interp import BarycentricInterpolator
 from woof.hex.var.obs import HexObsTerm
 from woof.hex.var.threedvar import HexThreeDVar, add_increment_state
@@ -135,7 +136,7 @@ def test_every_geoval_and_the_humidity_cut():
     rng = np.random.default_rng(0)
     p = 101325.0 * np.exp(-geom.zmid / 7600.0)
     s = _model_state({vc.T: np.maximum(290.0 - 0.0065 * geom.zmid, 216.0), vc.P: p, vc.PS: p[:, 0] * 1.05,
-                      vc.SH: 0.01 * np.exp(-geom.zmid / 6000.0) + 1e-3, vc.UZ: 9.0 + rng.standard_normal(p.shape),
+                      vc.SH: np.where(geom.zmid < 600.0, -1e-3, 0.01 * np.exp(-geom.zmid / 6000.0) + 1e-3), vc.UZ: 9.0 + rng.standard_normal(p.shape),
                       vc.UM: rng.standard_normal(p.shape), "eastward_wind_at_10m": np.full(n, 5.0),
                       "northward_wind_at_10m": np.full(n, 1.0)})
     names = (vc.P, vc.T, vc.SH, vc.QV, vc.UZ, vc.UM, vc.PS, gvm.TV, gvm.FACT10, gvm.GEOMZ, gvm.SFC_GEOMZ,
@@ -178,14 +179,26 @@ def test_the_drivers_take_it(setup, trajectory):  # noqa: F811
         var = fgat.HexFGAT(geom, trajectory, _scaled_b(), near, slots=slots, kind=kind, linearisation="full")
         r = var.run((5,), tolerance=1e-8)
         assert r.loops[0].solve.cost[-1] < r.loops[0].evaluation.j, kind
-    one = HexThreeDVar(geom, trajectory[0], _scaled_b(), near, linearisation="full").run((5,), tolerance=1e-8)
+        held = fgat.HexFGAT(geom, trajectory, _scaled_b(), near, slots=slots, kind=kind).run((5,), tolerance=1e-8)
+        assert held.loops[0].evaluation.j == r.loops[0].evaluation.j                 # one nonlinear cost,
+        assert abs(held.loops[0].solve.cost[-1] / r.loops[0].solve.cost[-1] - 1) > 1e-6, kind   # two quadratic ones
+    one, held = (HexThreeDVar(geom, trajectory[0], _scaled_b(), near, linearisation=name).run((5,), tolerance=1e-8)
+                 for name in ("full", "ufo"))
     assert one.final.j < one.loops[0].evaluation.j
+    assert abs(held.loops[0].solve.cost[-1] / one.loops[0].solve.cost[-1] - 1) > 1e-6
+    # 4DEnVar hands it to the same term
+    seen = envar.HexEnVar4D(geom, trajectory, TimeDuplicatedB(_scaled_b(), slots.n), near, slots=slots,
+                            linearisation="full")
+    assert isinstance(seen._obs(seen.xb)[0].spaces[0].lin, fulltl.FullVertInterp)
 
 
 def test_refusals(setup, trajectory):  # noqa: F811
     _h2a, geom, _state, spaces, _slots = setup
     with pytest.raises(OperatorRefusal, match="linearisation"):
         HexObsTerm(geom, trajectory[0], spaces, linearisation="exact")
+
+    with pytest.raises(OperatorRefusal, match="mode exact"):
+        HexObsTerm(geom, trajectory[0], spaces, mode="exact", linearisation="full")
 
     class Unknown:
         pass

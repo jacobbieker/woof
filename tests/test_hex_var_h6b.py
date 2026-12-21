@@ -156,6 +156,7 @@ def test_the_full_linear_form_is_opt_in(tmp_path, case, capsys):
     assert receipts["full"]["linearisation"] == "full" and "linearisation" not in receipts["ufo"]
     assert receipts["full"]["loops"][0]["j"] == receipts["ufo"]["loops"][0]["j"]    # the same nonlinear cost
     assert receipts["full"]["final"]["j"] < receipts["full"]["loops"][0]["j"]
+    assert receipts["full"]["loops"][0]["quadratic_j"][-1] != receipts["ufo"]["loops"][0]["quadratic_j"][-1]
     capsys.readouterr()
     for old, new, why in (("mode: exact", "mode: exact\nlinearisation: full", "no MPAS-JEDI counterpart"),
                           ("mode: exact", "mode: correct\nlinearisation: tangent", "ufo or full")):
