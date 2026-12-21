@@ -19,7 +19,9 @@ way ``oops::Observers`` / ``ufo::ObsOperator`` / ``ufo::LinearObsOperator`` do i
   :class:`~.filters.QCState` (kept across loops by the caller); ``mask`` then also needs the QC
   flag to pass and ``err`` is the filters' effective error;
 * with ``varqc: {huber: delta}`` (opt-in) ``err`` is the Huber-reweighted error about this state
-  and :meth:`HexObsTerm.jo_nonlinear` the Huber Jo (:mod:`.filters`).
+  and :meth:`HexObsTerm.jo_nonlinear` the Huber Jo (:mod:`.filters`);
+* ``linearisation="full"`` (opt-in, :mod:`.fulltl`) minimises with the derivative of the nonlinear
+  operator about each observation's own state; an obs space's ``linear_operator`` is then not used.
 """
 from __future__ import annotations
 
@@ -34,6 +36,7 @@ from .geovals import GeoVaLsRefusal, LinearGetValues, get_values
 from .interp import MISSING, BarycentricInterpolator
 from .ioda import ObsSpace
 from .filters import FilterData, ObsFilters, QCState, huber_error, huber_options, huber_rho
+from .fulltl import FullLinearGetValues, check_linearisation, full_operator
 from .ufo import Operator, OperatorRefusal, make_operator
 
 
@@ -51,12 +54,14 @@ class ObsSpaceConfig:
 
 class _Space:
     def __init__(self, geom, state, cfg: ObsSpaceConfig, mode: str, qc: QCState | None = None,
-                 iteration: int = 0):
+                 iteration: int = 0, linearisation: str = "ufo"):
+        full = check_linearisation(linearisation) == "full"
         self.name = cfg.obs.name
         self.obs = cfg.obs
         self.simulated = tuple(cfg.simulated)
         self.nl: Operator = make_operator(cfg.operator, self.simulated, mode=mode)
-        self.lin: Operator = (make_operator(cfg.linear_operator, self.simulated, mode=mode)
+        self.lin: Operator = (full_operator(self.nl) if full
+                              else make_operator(cfg.linear_operator, self.simulated, mode=mode)
                               if cfg.linear_operator else self.nl)
         if not self.lin.has_linear:
             raise OperatorRefusal(f"{self.name}: {type(self.lin).__name__} has no linear operator in UFO; "
@@ -86,8 +91,12 @@ class _Space:
             self.filters.prior(data, iteration)
         self.hofx = self.nl.simulate(self.geovals, cfg.obs)
         self.lin.set_trajectory(self.geovals, cfg.obs)
-        self.lgv = (LinearGetValues(geom, state, self.interp, self.lin.linear_geovars) if traj is None
-                    else traj.linear_get_values(geom, self.interp, self.lin.linear_geovars, slot))
+        if full:
+            self.lgv = (FullLinearGetValues(geom, state, self.interp, self.lin.linear_geovars) if traj is None
+                        else traj.full_linear_get_values(geom, self.interp, self.lin.linear_geovars, slot))
+        else:
+            self.lgv = (LinearGetValues(geom, state, self.interp, self.lin.linear_geovars) if traj is None
+                        else traj.linear_get_values(geom, self.interp, self.lin.linear_geovars, slot))
         n = cfg.obs.n_locs
         nv = len(self.simulated)
         yo = np.stack([cfg.obs.get_f64("ObsValue", v) for v in self.simulated], axis=1).reshape(n, nv)
@@ -146,13 +155,13 @@ class HexObsTerm:
 
     def __init__(self, geom: HexVarGeometry, state: Mapping[str, np.ndarray], spaces: Sequence[ObsSpaceConfig], *,
                  mode: str = "correct", analysis_variables: Sequence[str] = vc.ANALYSIS_VARIABLES,
-                 qc: Sequence[QCState | None] | None = None, iteration: int = 0):
+                 qc: Sequence[QCState | None] | None = None, iteration: int = 0, linearisation: str = "ufo"):
         self.mode = mode
         self.keys = tuple(analysis_variables)
         qc = list(qc) if qc is not None else [None] * len(spaces)
         if len(qc) != len(spaces):
             raise ValueError(f"{len(spaces)} obs spaces, {len(qc)} QC states")
-        self.spaces = [_Space(geom, state, c, mode, q, iteration) for c, q in zip(spaces, qc)]
+        self.spaces = [_Space(geom, state, c, mode, q, iteration, linearisation) for c, q in zip(spaces, qc)]
         self.offsets = np.cumsum([0] + [s.size for s in self.spaces])
         self.d = np.concatenate([s.d for s in self.spaces]) if self.spaces else np.zeros(0)
         self.err = np.concatenate([s.err for s in self.spaces]) if self.spaces else np.zeros(0)

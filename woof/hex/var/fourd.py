@@ -69,14 +69,15 @@ class HexFourDObsTerm:
     into and out of the model's variables (both None: the model carries the analysis variables).
     ``slot_variables`` names exactly what ``at_slots`` returns, by default the analysis variables (what a
     model without transfers must return); a model that
-    carries pressure adds ``air_pressure``, which the GNSS-RO operator then reads.
-    ``qc`` and ``iteration`` are :class:`~woof.hex.var.obs.HexObsTerm`'s."""
+    carries pressure adds ``air_pressure``, which the GNSS-RO operator (and every operator under ``linearisation="full"``) then reads.
+    ``qc``, ``iteration`` and ``linearisation`` are :class:`~woof.hex.var.obs.HexObsTerm`'s."""
 
     def __init__(self, geom: HexVarGeometry, slots: Slots, states: Sequence[Fields],
                  spaces: Sequence[ObsSpaceConfig], *, model: HexTLModel | None = None,
                  start: Transfer | None = None, at_slots: Sequence[Transfer] | None = None,
                  mode: str = "correct", analysis_variables: Sequence[str] = vc.ANALYSIS_VARIABLES,
-                 slot_variables: Sequence[str] | None = None, qc=None, iteration: int = 0) -> None:
+                 slot_variables: Sequence[str] | None = None, qc=None, iteration: int = 0,
+                 linearisation: str = "ufo") -> None:
         if (start is None) != (at_slots is None):
             raise FourDRefusal("give both transfers (start and at_slots) or neither")
         if at_slots is not None and len(at_slots) != slots.n:
@@ -89,7 +90,8 @@ class HexFourDObsTerm:
         self.slot_variables = tuple(slot_variables) if slot_variables is not None else self.keys
         self.nslots = slots.n
         self.obs = HexObsTerm(geom, EnVarTrajectory(slots, states), spaces, mode=mode, qc=qc, iteration=iteration,
-                              analysis_variables=vc.slot_keys(self.slot_variables, slots.n))
+                              analysis_variables=vc.slot_keys(self.slot_variables, slots.n),
+                              linearisation=linearisation)
         n, nlev = geom.n_cells, geom.n_levels
         self._shape = {k: (n,) if vc.is_surface(k) else (n, nlev) for k in self.keys}
         #: the slots that hold a location: the others need no transfer
