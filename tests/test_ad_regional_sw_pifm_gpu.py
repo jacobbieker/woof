@@ -227,7 +227,8 @@ def _pre_args(x: dict) -> tuple:
     d = {i: cp.asarray(a) for i, a in x.items()}
     ncol = d[0].shape[0]
     flux = [cp.zeros((ncol, NLAY + 1), cp.float32) for _ in range(5)]
-    return (d[0], d[1], d[2], d[3], d[4], d[5], *flux, ncol, NLAY, 1, 0, 1, d[16], d[17], d[18],
+    clr_dir = cp.zeros((ncol, NLAY + 1), cp.float32)
+    return (d[0], d[1], d[2], d[3], d[4], d[5], *flux, clr_dir, 0, ncol, NLAY, 1, 0, 1, d[16], d[17], d[18],
             cp.zeros(1, cp.int32), d[0], 1, 0, np.float32(0.0))
 
 
@@ -273,6 +274,11 @@ def _directions(x: dict) -> dict:
     return out
 
 
+def _at(i: int) -> int:
+    """The fork's argument number of an input (clr_dir, clr_dir_on sit at 11, 12; the handlers shift by two)."""
+    return i + 2 if i >= 11 else i
+
+
 def _pair_report(real: str) -> dict:
     import cupy as cp
     from woof.ad.regional import precision
@@ -283,11 +289,11 @@ def _pair_report(real: str) -> dict:
     with precision.use(real):
         dtype = precision.W.dtype
         pre = _pre_args(x)
-        grads = {i: cp.zeros(x[i].shape, dtype=dtype) for i in x}
+        grads = {_at(i): cp.zeros(x[i].shape, dtype=dtype) for i in x}
         H.HANDLERS["rrtmgp_sw_2stream_pair"]({}, pre, {o: cp.asarray(v, dtype=dtype) for o, v in w.items()}, grads)
-        grads = {i: cp.asnumpy(g).astype(np.float64) for i, g in grads.items()}
+        grads = {i: cp.asnumpy(grads[_at(i)]).astype(np.float64) for i in x}
         for name, (i, up, dn, half) in _directions(x).items():
-            tl = H.JVP_HANDLERS["rrtmgp_sw_2stream_pair"]({}, pre, {i: cp.asarray(half, dtype=dtype)})
+            tl = H.JVP_HANDLERS["rrtmgp_sw_2stream_pair"]({}, pre, {_at(i): cp.asarray(half, dtype=dtype)})
             tl = {o: cp.asnumpy(tl[o]).astype(np.float64) for o in w}
             xu, xd = dict(x), dict(x)
             xu[i], xd[i] = up, dn
@@ -299,7 +305,8 @@ def _pair_report(real: str) -> dict:
         rng = np.random.default_rng(7)
         dx = {i: rng.standard_normal(a.shape) * (float(np.std(a)) or float(np.max(np.abs(a))) or 1.0)
               for i, a in x.items()}
-        tl = H.JVP_HANDLERS["rrtmgp_sw_2stream_pair"]({}, pre, {i: cp.asarray(v, dtype=dtype) for i, v in dx.items()})
+        tl = H.JVP_HANDLERS["rrtmgp_sw_2stream_pair"]({}, pre, {_at(i): cp.asarray(v, dtype=dtype)
+                                                              for i, v in dx.items()})
         terms_tl = [w[o] * cp.asnumpy(tl[o]).astype(np.float64) for o in w]
         terms_ad = [grads[i] * dx[i] for i in dx]
     return {"rows": rows, "dot": (float(sum(t.sum() for t in terms_tl)), float(sum(t.sum() for t in terms_ad)),

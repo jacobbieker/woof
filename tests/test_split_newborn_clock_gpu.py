@@ -149,7 +149,7 @@ def test_new_seam_buffers_wait_for_the_blocks_they_were_given(monkeypatch, site)
     """
     import cupy as cp
     from tilestream.stage_exchange import StageExchange
-    from tilestream.window_batch import WindowBatch
+    from tilestream.ranks import RankedRun
 
     with monkeypatch.context() as patch:
         whole = _born_nest(patch, split=False)
@@ -178,7 +178,7 @@ def test_new_seam_buffers_wait_for_the_blocks_they_were_given(monkeypatch, site)
 
     with monkeypatch.context() as patch:
         owner, name = ((StageExchange, "_build") if site == "halo between stages"
-                       else (WindowBatch, "__init__"))
+                       else (RankedRun, "read_slab_window"))  # the fork's split nests read slab windows, not WindowBatch
         patch.setattr(owner, name, from_blocks_still_being_written(getattr(owner, name)))
         split = _born_nest(patch, split=True)
     assert given

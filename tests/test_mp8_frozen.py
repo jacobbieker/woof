@@ -1275,8 +1275,12 @@ FROZEN_MODULE_DIGESTS = {
         # MYNN_SFCLAY_ANISO; without it the preprocessed unit is the previous
         # one.  Previously a02979c2, and 013ee74c
         # with the z/L search alone.
-        '0926244dec02f23031eb761d0eff9428b0361f280318d047a04a212f680023c4',
-        '5025653f6b32e12dc76dabefea3a9bec385f3981f3ebbf6c7d8e2ffe82169278'),
+        # RE-PINNED at the 1.2.10 sync: the anisotropic helpers take the
+        # fork's psi_tab (the stability macros read it), so a pbl3d_opt = 1
+        # build compiles; default string unchanged outside MYNN_SFCLAY_ANISO.
+        # Previously 0926244d/5025653f.
+        'd234e8b77d9db2333a43731e278c350042eb109d091f48640b41924e2442e5ca',
+        '6cedc9765f729414ee2c9d7faee095593199149b893e0b5a45ad4d698c6cf331'),
     'nest': (
         # Re-pinned for a combined four-side boundary launch. The original
         # single-side entry point and SINT expression tree remain unchanged.

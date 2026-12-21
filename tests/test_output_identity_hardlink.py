@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -113,6 +114,7 @@ def test_a_same_length_rewrite_that_restores_the_write_time_is_still_refused(tmp
     status = path.stat()
 
     def rewrite():
+        time.sleep(0.05)                          # Linux stamps ctime on a coarse tick; let it move
         with open(path, "r+b") as stream:
             stream.write(b"REWRITE!")             # in the block already read
         os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns))
@@ -174,6 +176,7 @@ def test_after_its_digest_a_published_history_takes_a_link_but_not_a_rewrite(tmp
             _link(final)
         else:
             status = final.stat()
+            time.sleep(0.05)                      # Linux stamps ctime on a coarse tick; let it move
             with open(final, "r+b") as stream:
                 stream.write(b"REWRITE!")
             os.utime(final, ns=(status.st_atime_ns, status.st_mtime_ns))

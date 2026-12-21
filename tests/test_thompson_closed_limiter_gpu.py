@@ -17,7 +17,7 @@ import pytest
 from conftest import requires_gpu
 
 
-def _column_state(mp_physics: int):
+def _column_state(mp_physics: int, wrf_caps: bool = False):
     import cupy as cp
     from woof.config import RunConfig
     from woof.core.diagnostics import update_diagnostics
@@ -25,7 +25,9 @@ def _column_state(mp_physics: int):
     from woof.core.state import init_theta_perturbation
 
     cfg = RunConfig(nx=12, ny=10, nz=30, dx=3000.0, dy=3000.0, ztop=12000.0, dt=20.0,
-                    run_seconds=20.0, time_step_sound=4, moist=True, mp_physics=mp_physics)
+                    run_seconds=20.0, time_step_sound=4, moist=True, mp_physics=mp_physics,
+                    # the fork's default correction closes the rain-snow collection; WRF's caps need it off
+                    thompson_rain_snow_closure=not wrf_caps)
     coord = make_vertical_coord(cfg.nz)
     base = make_base_state(coord, lambda z: 272.5 + 0.004 * np.asarray(z, dtype=float),
                            p_surf=cfg.p_surf, ztop=cfg.ztop)
@@ -72,7 +74,7 @@ def _measure(mp_physics: int) -> None:
     # importing this module ran tests/conftest.py, which names strict numerics for the battery
     os.environ["GPUWM_NUMERICS"] = "fast"
     numerics._mode = None
-    state, cfg = _column_state(mp_physics)
+    state, cfg = _column_state(mp_physics, wrf_caps=os.environ["WOOF_THOMPSON_CLOSED"] == "0")
     created = _created(state, cfg)
     print("CREATED", float(created.max()), float(np.abs(created).max()))
 

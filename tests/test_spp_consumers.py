@@ -296,7 +296,9 @@ def test_spp_specializations_leave_default_compiler_sources_frozen():
             # defined (a fast ArWen door); synchronized with
             # test_mp8_frozen.FROZEN_MODULE_DIGESTS.  Previously a9abd502.
             # With pbl3d_opt's anisotropic branch, compiled in only under MYNN_SFCLAY_ANISO.
-            "mynn_surface": "5025653f6b32e12dc76dabefea3a9bec385f3981f3ebbf6c7d8e2ffe82169278"}
+            # RE-PINNED at the 1.2.10 sync: that branch takes psi_tab;
+            # synchronized with test_mp8_frozen.  Previously 5025653f.
+            "mynn_surface": "6cedc9765f729414ee2c9d7faee095593199149b893e0b5a45ad4d698c6cf331"}
     for name, pin in pins.items():
         baseline = module_source(name)
         assert hashlib.sha256(baseline.encode()).hexdigest() == pin

@@ -45,8 +45,9 @@ ORACLE = REPO / "tests" / "data" / "oracles" / "mynn" / "surface-layer.csv"
 #: perf/mynn-psi-table, which reads the psi tables from a per-module
 #: buffer (same words) and touches no opt-in block; re-pinned at the
 #: upstream 1.2.10 merge, which adds upstream's MYNN_ZOLRI_SOLVE fast-numerics
-#: block (previously c16a77aa).
-PRE_OPT_IN_SHA256 = "4f92cf251b64c82e29e1a17ffb66c8635d4471e847b75764203ebec5da510af9"
+#: block (previously c16a77aa), and again when the anisotropic helpers
+#: took psi_tab (previously 4f92cf25).
+PRE_OPT_IN_SHA256 = "461089db13148f1d42f6ec4fa446911fc99709424e77a4c151af2148f1046af6"
 
 _BLOCK = re.compile(r"#ifdef MYNN_SL_PSIH_ZOLZT\n.*?#endif\n", re.S)
 #: the later FQ10 block is not part of the unit pinned before this key

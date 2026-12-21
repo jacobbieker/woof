@@ -471,7 +471,7 @@ __device__ __forceinline__ void mynn_aniso_slopes(real br, real& sm, real& sh)
 // below zero under the root, above zero over it.
 __device__ __noinline__ real mynn_aniso_residual(
     real zol, real br, real za, real z0, real zt, real gz1oz0, real gz1ozt,
-    real sm, real sh)
+    real sm, real sh, const real* __restrict__ psi_tab)
 {
     const real top = zol * (za + z0) / za, foot = zol * z0 / za;
 #ifdef MYNN_SFCLAY_GSL_WRF39
@@ -489,16 +489,16 @@ __device__ __noinline__ real mynn_aniso_residual(
 // step from MYNN's own z/L: the residual is smooth and changes sign once.
 __device__ __noinline__ real mynn_aniso_zol(
     real br, real za, real z0, real zt, real gz1oz0, real gz1ozt,
-    real sm, real sh, real cap, real guess)
+    real sm, real sh, real cap, real guess, const real* __restrict__ psi_tab)
 {
     real low = 0.0f, flow = -br * gz1oz0 * gz1oz0;
     real high = fminf(fmaxf(1.2f * guess, 1.0e-4f), cap);
-    real fhigh = mynn_aniso_residual(high, br, za, z0, zt, gz1oz0, gz1ozt, sm, sh);
+    real fhigh = mynn_aniso_residual(high, br, za, z0, zt, gz1oz0, gz1ozt, sm, sh, psi_tab);
     for (int grow = 0; grow < 8 && fhigh <= 0.0f; ++grow) {
         if (high >= cap) return cap;
         low = high; flow = fhigh;
         high = fminf(2.0f * high, cap);
-        fhigh = mynn_aniso_residual(high, br, za, z0, zt, gz1oz0, gz1ozt, sm, sh);
+        fhigh = mynn_aniso_residual(high, br, za, z0, zt, gz1oz0, gz1ozt, sm, sh, psi_tab);
     }
     if (fhigh <= 0.0f) return cap;
     real zol = high;
@@ -507,7 +507,7 @@ __device__ __noinline__ real mynn_aniso_zol(
         const real last = zol;
         zol = (low * fhigh - high * flow) / (fhigh - flow);
         if (fabsf(zol - last) <= 1.0e-5f * zol) break;
-        const real f = mynn_aniso_residual(zol, br, za, z0, zt, gz1oz0, gz1ozt, sm, sh);
+        const real f = mynn_aniso_residual(zol, br, za, z0, zt, gz1oz0, gz1ozt, sm, sh, psi_tab);
         // The end kept twice running has its residual halved, so neither end
         // can stand still.
         if (f > 0.0f) {
@@ -708,7 +708,7 @@ void mynn_surface_column(
         if (xland < 1.5f) {
             mynn_aniso_slopes(br, aniso_m, aniso_h);
             zol = mynn_aniso_zol(br, za, z0, zt, gz1oz0, gz1ozt,
-                                 aniso_m, aniso_h, zol_cap, zol);
+                                 aniso_m, aniso_h, zol_cap, zol, psi_tab);
         }
 #endif
         real zolzt = zol * zt / za, zolz0 = zol * z0 / za;

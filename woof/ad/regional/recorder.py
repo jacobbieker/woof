@@ -539,6 +539,7 @@ DIAGNOSTIC_OUTPUTS = {
     "gsd_helicity::gsd_vorticity_fold": (12, (5, 6, 7)),
     "uh_diag::uh_columns": (23, (18, 19)),
     "uh_diag::uh_smooth_max": (5, (2,)),
+    "uh_diag::uh_edge_copies": (7, (0, 1, 2, 3)),
     "output_diagnostics::precipitation_buckets": (11, (5, 6, 7, 8)),
     "output_diagnostics::native_precipitation_buckets": (13, (5, 6, 7, 8)),
     "refl::refl10cm_morrison_column": (20, (16,)),

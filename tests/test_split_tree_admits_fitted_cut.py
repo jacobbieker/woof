@@ -373,8 +373,12 @@ def test_the_box_receipts_are_reproduced_to_the_byte(tree, tmp_path):
     from woof.core.devices_memory import estimate_devices_tree
     given = _as_the_box_ran(replace(tree, devices=replace(tree.devices, shares=(0.44, 0.56))))
     strict2 = estimate_devices_tree(given, split_ids=(4,), forcing_intervals=6, forcing_interval_seconds=3600.0)
-    assert [card["total_bytes"] for card in _d04(strict2)["cards"]] == [75819645812, 93999181744]
-    assert [row["total_bytes"] for row in strict2["grids"][:3]] == [10909439644, 14753396002, 20037328719]
+    # Upstream 1.2.10 recorded [75819645812, 93999181744]; the fork also allocates the Smagorinsky face-flux slots
+    # (smag_fx/fy_1-3, smag_c12, smag_cm), the solar planes and lbc_relax_mu, which add 2.94 / 3.70 GB here.
+    # Upstream's other receipts: grids [10909439644, 14753396002, 20037328719]; even [86156094312, 86129159644],
+    # resident [11124201053, 15241696185, 20833452997], fitted [75366731112, 96918522844], cards [98967373260, 96918522844].
+    assert [card["total_bytes"] for card in _d04(strict2)["cards"]] == [78755086676, 97695089796]
+    assert [row["total_bytes"] for row in strict2["grids"][:3]] == [11066639608, 15110194673, 20618623631]
     # The other two ran fast numerics, which a process fixes once: their prices come from a process of their own.
     path = tmp_path / "les200.toml"
     path.write_text(_TREE)
@@ -385,9 +389,9 @@ def test_the_box_receipts_are_reproduced_to_the_byte(tree, tmp_path):
     done = subprocess.run([sys.executable, "-c", code, str(path)], env=env, capture_output=True, text=True, timeout=300)
     assert done.returncode == 0, done.stderr[-2000:]
     priced = json.loads(done.stdout.strip().splitlines()[-1])
-    assert priced == {"even": [86156094312, 86129159644], "resident": [11124201053, 15241696185, 20833452997],
-                      "shares": [43.0, 57.0], "fitted": [75366731112, 96918522844],
-                      "cards": [98967373260, 96918522844]}
+    assert priced == {"even": [89480283696, 89436319176], "resident": [11281401016, 15598494856, 21414747909],
+                      "shares": [43.0, 57.0], "fitted": [78237380556, 100679222316],
+                      "cards": [102465878920, 100679222316]}
     need = dict(enumerate(priced["even"]))
     assert fit_split_cut(tree.devices, need_bytes=need, free_bytes=AT_BIRTH, grid=(1, 2)).shares == (45.0, 55.0)
     # A price is an upper bound: the three parents held 17.93 GiB live at the birth.
