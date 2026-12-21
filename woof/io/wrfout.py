@@ -64,7 +64,7 @@ from woof.io.history_layout import (
     live_state_history_fields as _live_state_history_fields,
 )
 
-from woof.io.netcdf_serialization import NETCDF4_IO_LOCK
+from woof.io.netcdf_serialization import NETCDF4_IO_LOCK, netcdf4_session
 from woof.io.wrf_input_history_schema import (WRF_INPUT_HISTORY_ROWS,
     WRF_INITIALIZED_HISTORY_ROWS, WRF_GNU_RANDOM_SEED_WORDS)
 
@@ -431,7 +431,10 @@ def quicklook_selection(node, ticks: int):
         return None
     spec = node.clock.spec
     tick_den = int(node.clock.tick_den)
+    # A digital-filter launch moves the history lattice to the filtered
+    # start (DomainClock.dfi_start_ticks); the full lattice moves with it.
     elapsed = Fraction(int(ticks) - int(spec.start_ticks)
+                       - int(getattr(node.clock, "dfi_start_ticks", 0) or 0)
                        - int(spec.history_begin_ticks), tick_den)
     return None if (elapsed / Fraction(str(full))).denominator == 1 else selection
 
@@ -1649,15 +1652,15 @@ class WrfoutWriter:
             fsync_file(self._temp_path)
             from woof.output_identity import PublicationFile
             self._publication_file = PublicationFile(self._temp_path)
-            # The ONE netCDF4 session a Rust-engine tape needs is this
-            # reopen, so it alone takes the process-wide lock -- the
-            # create/write/close above never entered HDF5.  A netCDF4-engine
-            # session run by the async writer already holds the lock for
-            # its whole session, and the lock is not reentrant.
-            native = _validation_reader(self._temp_path)[1]
-            with (nullcontext()
-                  if getattr(self, "_session_locked", False) or native
-                  else NETCDF4_IO_LOCK):
+            # The publish check reopens the tape with netCDF4: one thread in
+            # HDF5 at a time (woof.io.netcdf_serialization).  THE BREAKAGE:
+            # 3.0.15 E4 rc 139 with no message -- the synchronous history
+            # writer on the run's main thread (runtime.write_case_output)
+            # validating here, unlocked, while the member-column store
+            # validated its frame under the lock: SIGSEGV/SIGBUS in 4 of 4
+            # reruns of the SPP checkpoint gate on a home RTX 5090.  A caller
+            # already holding the (re-entrant) lock keeps it.
+            with netcdf4_session():
                 validate_wrfout_file(
                     self._temp_path, inventory=inventory, shapes=shapes,
                     times=times)
@@ -1738,6 +1741,9 @@ class WrfoutWriter:
                 handle=self._publication_file.handle,
                 **({} if streamed is None
                    else {"streamed": streamed, "verify": verify}))
+            # A change-time move from here on (another program's hard link
+            # to the published name) passes only with these hashed bytes.
+            self._publication_file.bind_digest(proof)
             if streamed is not None:
                 self.identity_mode = ("streamed+verified" if verify
                                       else "streamed")
@@ -2390,8 +2396,18 @@ class AsyncDomainWrfoutWriter:
                     self._forget_device_ticket(ticket)
         return released
 
+    #: Seconds from START_DATE to the instant the history lattice counts
+    #: from: 0, or the filtered start of a digital-filter launch (set by
+    #: PerDomainWrfoutWriters from DomainClock.dfi_start_ticks).  Breakage
+    #: this closes: a DFL run's frames (14:05, 14:35, ...) never sat on a
+    #: whole ``[output] full_history_interval_s`` lead from START_DATE, so
+    #: every frame was written with the between-hours subset and the run's
+    #: 3-D state was never written (HRRR 3 km Ohio, 30-minute full frames).
+    lead_origin_seconds = 0.0
+
     def _frame_lead_seconds(self, valid_time, global_attrs=None):
-        """Seconds from the run's START_DATE to ``valid_time``, or None."""
+        """Seconds from the history lattice's origin (START_DATE, or a DFL's
+        filtered start) to ``valid_time``, or None."""
         start = (global_attrs or self.global_attrs or {}).get("START_DATE")
         if start is None or valid_time is None:
             return None
@@ -2404,7 +2420,7 @@ class AsyncDomainWrfoutWriter:
                                           "%Y-%m-%d_%H:%M:%S")
         except (TypeError, ValueError):
             return None
-        return (valid - begin).total_seconds()
+        return (valid - begin).total_seconds() - float(self.lead_origin_seconds)
 
     def _history_plan(self, produced, selection=None, lead_seconds=None) -> tuple[frozenset[str], dict]:
         """(names to write, global attributes recording the selection).
@@ -3557,6 +3573,10 @@ class PerDomainWrfoutWriters:
                                     node.grid)
             self._solar_sites_state_by_grid_id[int(node.cfg.grid_id)] = \
                 node.state
+            dfi_start_ticks = int(getattr(node.clock, "dfi_start_ticks", 0) or 0)
+            if dfi_start_ticks:
+                self._writers[node.cfg.grid_id].lead_origin_seconds = (
+                    dfi_start_ticks / float(node.clock.tick_den))
         from woof.io.level_output import LevelOutputWriters
         self._auxiliary = LevelOutputWriters(self, restored_checkpoint=restored_checkpoint)
         self.last_durable_wrfout = None
@@ -4249,6 +4269,17 @@ class PerDomainWrfoutWriters:
         if static_attrs:
             frame_attrs = {**(writer.global_attrs if frame_attrs is None
                               else frame_attrs), **static_attrs}
+        # A parent whose two-way child has moved: what the moves' feedback
+        # replaced in its precipitation totals, summed per cell, so the maps
+        # draw the rain that fell (woof.core.nest_rain_relocation). RAINNC
+        # itself is written as WRF leaves it; other frames carry nothing new.
+        from woof.core.nest_rain_relocation import carry_attributes, ledger
+        rain_carry = (carry_attributes(node.state, np.shape(
+            self._metadata_by_grid_id[node.cfg.grid_id]["XLAT"])[-2:])
+            if ledger(node.state) else None)
+        if rain_carry is not None:
+            frame_attrs = {**(writer.global_attrs if frame_attrs is None
+                              else frame_attrs), **rain_carry}
         phase = f"history-d{int(node.cfg.grid_id):02d}"
         if streamed is not None:
             # A streamed domain's numbers live in the pinned host store;

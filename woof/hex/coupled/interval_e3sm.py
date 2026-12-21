@@ -187,6 +187,9 @@ class CouplerInterval:
         flux.check()
         if flux.wav_atm_coup != "none":
             raise IntervalRefusal("wav_atm_coup = 'twoway' is not ported in an interval: there is no wave model")
+        if flux.flux_diurnal:
+            raise IntervalRefusal("flux_diurnal = True is not ported in an interval: the interval does not carry the "
+                                  "time of day, the coupling step or the first-call flag the diurnal cycle reads")
         if not isinstance(mapper_i2a, _frac.Mapper):
             raise TypeError("mapper_i2a must be a seq_frac_e3sm.Mapper")
         for name, size in (("n", n), ("n_a", n_a)):

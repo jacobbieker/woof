@@ -39,8 +39,6 @@ def test_D16_source_local_metadata_is_editable(tmp_path):
     package = tmp_path / "woof"
     package.mkdir()
     (package / "__init__.py").write_text("")
-    # The project name is the published distribution's (recast-woof):
-    # pyproject_version binds only a project that publishes this package.
     (tmp_path / "pyproject.toml").write_text('[project]\nname="recast-woof"\nversion="2.8.8"\n')
     info = tmp_path / "recast_woof.egg-info"
     info.mkdir()

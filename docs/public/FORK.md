@@ -101,7 +101,7 @@ specifics here.
 ## Sync notes
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.9 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.10 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -116,7 +116,17 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0 to 1.2.9 syncs:
+Notes on the 1.2.0 to 1.2.10 syncs:
+
+- Upstream 1.2.10 (gpuwm 3.0.18, gpuwm-hex 0.7.13) comes in as shipped,
+  its default-forecast changes included (the MYNN, RUC, HRRR-start, soil
+  and hex changes its changelog lists). Fork deltas kept on top:
+  RTE+RRTMGP and legacy longwave stay held at 256 levels (upstream admits
+  RTE+RRTMGP to the dycore's 1,024; the fork's lift is a follow-up); the
+  closed Thompson limiter forms supersede correction FQ5
+  inside the limiter blocks they replace; the fork's corridor
+  `--experiment-config` sits beside upstream's `--lifecycle-config`; and
+  the domain wizard writes upstream's corridor flags.
 
 - Upstream 1.2.8 and 1.2.9 (patches; engines and forecasts unchanged; only
   WOOF-RDA changes) are taken as shipped: the global ingest reads the GDAS
@@ -2942,15 +2952,22 @@ friends). So far:
 - The coupler's atmosphere-ocean flux, E3SM v3.2.0's
   `seq_flux_atmocn_mct` over `shr_flux_atmOcn`
   (`woof/hex/coupled/flux_atmocn_e3sm.py`, opt-in): `seq_flux_init_mct`'s
-  mask and the E3SMv1 scheme into `xao`, with the implicit stress,
-  gustiness, the cold-air outbreak scaling, the convergence switches and
-  dead models, and E3SM's and MCT's stops. real(r8), word-exact on CUDA
-  and Metal against the routines compiled verbatim on MCT. It calls
-  glibc's atan: exact mode (`FluxOptions.physics_mode='exact'`) needs
-  `WOOF_GLIBC239_LIBM64=1` and is refused by name without it; correct mode
-  (the default) takes the correctly rounded atan (`cr_trig64_g239.cuh`,
-  within 1 ulp of glibc's; 0 differing words on every fixture case). COARE, UA, the diurnal cycle, the two-way
-  wave drag and the water isotopes are refused by name.
+  mask and the E3SMv1 scheme (the default) into `xao`, with the implicit
+  stress, gustiness, the cold-air outbreak scaling, the convergence
+  switches and dead models, and E3SM's and MCT's stops. Also COARE v3.0
+  (scheme 1, implicit stress), UA (scheme 2, explicit stress) and the
+  diurnal cycle (`flux_diurnal`, over scheme 0 or COARE, its warm-layer
+  state in xao). real(r8), word-exact on CUDA and Metal against the
+  routines compiled verbatim on MCT. It calls glibc's atan: exact mode
+  (`FluxOptions.physics_mode='exact'`) needs `WOOF_GLIBC239_LIBM64=1` and
+  is refused by name without it; correct mode (the default) takes the
+  correctly rounded atan (`cr_trig64_g239.cuh`, within 1 ulp of glibc's;
+  0 differing words on 25 of the 26 fixture cases, 6 words by at most 4 ulp
+  in the diurnal COARE cold start).
+  Refused by name: the combinations where E3SM's own result is undefined
+  (COARE with the explicit stress reads an absent array; UA and the
+  diurnal scheme 0 with the implicit stress read an unset `vscl`), the
+  two-way wave drag and the water isotopes.
 - The coupler's ocean albedos, E3SM v3.2.0's `seq_flux_ocnalb_mct`
   (`woof/hex/coupled/ocnalb_e3sm.py`, opt-in): `flux_albav`'s namelist
   albedos and radiative fractions, or the net shortwave from xao's

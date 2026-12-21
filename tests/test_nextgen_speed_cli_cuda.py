@@ -13,8 +13,11 @@ import unittest
 
 import pytest
 
-# The child compiles and launches a CUDA kernel through cupy, imported in a
-# script string the conftest's AST scan cannot see.
+# Opens a CUDA device: the child process compiles and launches a RawKernel and
+# reads its result back.  The cupy import sits inside a script string, which
+# tests/conftest.py's source scan cannot see, so the mark is written here; it
+# went unmarked, ran on CPU legs and failed with cudaErrorNoDevice (3.0.16 run
+# of 15 Dec 2026).
 pytestmark = pytest.mark.gpu
 
 

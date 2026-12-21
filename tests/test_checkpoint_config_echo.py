@@ -167,12 +167,12 @@ MOVED = {
         dict(sf_sfclay_physics=5, bl_pbl_physics=5, mynn_sfclay_psih_zolzt=True),
         # MYNN PBL also binds upstream 1.1.7's default-on correct-mode keys.
         {"mynn_sfclay_psih_zolzt", "mynn_fixes_v61", "mynn_boulac_down_sign",
-         "mynn_sfclay_q2_land_cap"}),
+         "mynn_sfclay_q2_land_cap", "mynn_fill_heat_once"}),
     # Correct-mode FQ10 (on by default): echoed where the MYNN surface layer runs.
     "mynn_sfclay_q2_land_cap": (
         dict(sf_sfclay_physics=5, bl_pbl_physics=5),
         {"mynn_sfclay_q2_land_cap", "mynn_sfclay_psih_zolzt", "mynn_fixes_v61",
-         "mynn_boulac_down_sign"}),
+         "mynn_boulac_down_sign", "mynn_fill_heat_once"}),
     # Noah runs here, so its default-on prognostic sea ice is bound too.
     "noah_smc_floor_booking": (
         dict(sf_surface_physics=2, noah_smc_floor_booking=True),
@@ -282,7 +282,8 @@ MOVED = {
     # sign) is read by the same PBL and is echoed with it.
     "mynn_fixes_v61": (dict(bl_pbl_physics=5, sf_sfclay_physics=5),
                        {"mynn_fixes_v61", "mynn_boulac_down_sign",
-                        "mynn_sfclay_psih_zolzt", "mynn_sfclay_q2_land_cap"}),
+                        "mynn_fill_heat_once", "mynn_sfclay_psih_zolzt",
+                        "mynn_sfclay_q2_land_cap"}),
     # ML1's second key (3.0.3): on by default, echoed only where the BouLac
     # (8) or k-epsilon (17) PBL reads it, which from WRF 4.8.1 is the
     # wrf_471 generation alone (4.8.1 carries the fix itself).
@@ -297,6 +298,21 @@ MOVED = {
     # 'wrf_481', with the prognostic sea ice that land surface binds.
     "ruc_generation": (dict(sf_surface_physics=3),
                        {"ruc_generation", *_SEAICE_BOUND}),
+    # MY2 (3.0.16): on by default, echoed only under a MYNN generation that
+    # reads it.
+    "mynn_column_mass": (dict(bl_pbl_physics=5, sf_sfclay_physics=5,
+                              bl_mynn_version="gsd_41"),
+                         {"mynn_column_mass", "mynn_boulac_down_sign",
+                          "mynn_fill_heat_once", "bl_mynn_version",
+                          # Fork: FQ3/FQ10, on by default under MYNN.
+                          "mynn_sfclay_psih_zolzt", "mynn_sfclay_q2_land_cap"}),
+    # MY3 (3.0.18): on by default, echoed only under a MYNN generation that
+    # reads it (wrf_461 and gsd_41), with the other keys that PBL reads.
+    "mynn_fill_heat_once": (dict(bl_pbl_physics=5, sf_sfclay_physics=5),
+                            {"mynn_fixes_v61", "mynn_boulac_down_sign",
+                             "mynn_fill_heat_once",
+                             # Fork: FQ3/FQ10, on by default under MYNN.
+                             "mynn_sfclay_psih_zolzt", "mynn_sfclay_q2_land_cap"}),
     "cycling": (dict(bl_mynn_version="gsd_41", cycling=True),
                 {"bl_mynn_version", "cycling"}),
     "diff_6th_form": (dict(diff_6th_form="noaa_wrf39", diff_6th_factor2=0.04),
@@ -341,10 +357,17 @@ DEFAULT_OFF = frozenset({
     # 2.9.10: WRF's ghg_input at the engine's fixed gases (0), absent as in
     # a header written before the key (checkpoint_identity).
     "ghg_input",
+    "rain_mix6_off",
+    # Theta relaxed on inflow cells only (experimental): off is absent.
+    "relax_theta_inflow_only",
+    # The isobaric ground floor (experimental), off as in every earlier header.
+    "vinterp_ground_floor",
     # 3.0.2: the boundary hydrometeor envelope at 25 km, the constant every
     # earlier run served with, is absent as in a header written before the
     # key (checkpoint_identity).
     "lbc_hydrometeor_envelope_km",
+    "ruc_snow_closure",
+    "qv_relaxation_mass",
     "umove", "vmove",
     # 2.9.11: the Fitch wind-farm controls with farm physics off
     # (labs/windfarm, woof.wind_table.drop_inert_config).
@@ -471,6 +494,8 @@ DEFAULT_OFF = frozenset({
     # SNICAR incident spectrum, band count and solver, and the Noah-MP wetland
     # option: absent at their defaults (fold/noahmp-clean wetland/spectra/Toon).
     "snicar_solarspec_opt", "snicar_bandnumber_opt", "snicar_solver_opt", "noahmp_wetland",
+    # The experimental physics options, absent while off.
+    "pbl3d_opt", "cloud_shadow_3d", "p3_wet_ice_refl",
     # Noah-MP snow conductivity at option 1 and the snow-layer cold-start
     # profile while Noah-MP is off: absent (woof.checkpoint_identity).
     "opt_tksno", "noahmp_snow_tinit",
@@ -547,6 +572,10 @@ DEFAULT_OFF = frozenset({
     # 3.0.3 ML1's second key (BouLac and k-epsilon PBL length sign): read by
     # those PBLs only, so absent here.
     "pbl_boulac_down_sign",
+    # 3.0.16 MY2 (MYNN column water): read by MYNN only, so absent here.
+    "mynn_column_mass",
+    # 3.0.18 MY3 (MYNN repair fill heat): read by MYNN only, so absent here.
+    "mynn_fill_heat_once",
     # WRF 4.8.1's BouLac/k-epsilon generation (P1, P2), absent unless
     # bl_pbl_physics = 8 or 17 reads it.
     "boulac_generation",
