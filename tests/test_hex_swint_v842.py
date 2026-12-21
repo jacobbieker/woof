@@ -23,6 +23,11 @@ F = np.float32
 SUITE = "convection_permitting"
 
 
+#: What main wrote for this run at 53d059943, before these services.
+OLDER_FARMS_RECEIPT = {"surface_update": "native-cpu", "farms_sw": "hex-cuda", "shcu_deng": "off",
+                       "cu_rad_feedback": "off", "clm_lake": "off"}
+
+
 def _route(physics, *, suite=SUITE):
     from woof.hex.mpasphys.forecast_v842 import native_route
     return native_route(argparse.Namespace(physics_namelist=None, physics_suite=suite, physics=list(physics) or None,
@@ -109,6 +114,19 @@ def test_farms_reaches_the_land_and_sea_ice_slots_alone():
         assert ("seaice" in inside) == ("seaice" in before)
         assert not {"surface_layer", "pbl", "oml", "radiation_sw"} & set(inside)
         assert [op for op in ops if not op.startswith("farms_couple") and op != "farms_uncouple"] == before
+
+
+def test_farms_reaches_the_lake_too():
+    lake = {"config_farms_sw_backend": "hex-cuda", "config_clm_lake_backend": "hex-cuda"}
+    for ops in _driver({**lake, "config_couple_farms_backend": "hex-cuda"})():
+        at = ops.index("clm_lake")
+        assert ops[at - 1:at + 2] == ["farms_couple", "clm_lake", "farms_uncouple"]
+        assert ops.count("farms_couple") == ops.count("farms_uncouple") == 2
+
+
+def test_a_receipt_with_another_service_on_is_the_one_older_checkpoints_hold():
+    """The whole table is listed once any service moves: words written before swint_sw and farms_couple existed."""
+    assert _route(["config_farms_sw_backend=hex-cuda"]).receipt()["service_backends"] == OLDER_FARMS_RECEIPT
 
 
 def _layout(services=""):

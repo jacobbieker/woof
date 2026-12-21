@@ -66,7 +66,8 @@ WOOF-only FARMS coupling. `config_couple_farms_backend='hex-cuda'` (service
 `farms_couple`, default `off`; `--physics couple_farms=.true.`) is WRF's
 `couple_farms = .true.` and needs `farms_sw`. WRF hands its land surface and sea ice
 FARMS's `SWDOWN`; MPAS's Noah and sea ice form theirs as `gsw/(1 - sfc_albedo)`, so
-around those two slots `gsw` is `swdnb*(1 - sfc_albedo)` of FARMS's `swdnb`, and the
+around those two slots, and around the CLM lake service, which reads it the same way,
+`gsw` is `swdnb*(1 - sfc_albedo)` of FARMS's `swdnb`, and the
 radiation call's `gsw` returns after them (WRF leaves GSW alone, which the ocean mixed
 layer and the skin SST read). The schemes' shortwave is FARMS's to the rounding of that
 product and quotient (`woof.hex.mpasphys.swint_v842`).
@@ -81,6 +82,8 @@ rates stay the radiation call's. The seven fit fields (`swddir_ref`, `swdown_ref
 `coszen_ref`, `swint_bx`, `swint_bb`, `swint_gx`, `swint_gg`) are allocated only with the
 service and join the restart stream, as they are restart state in WRF. The kernels are
 the WRF route's (`woof/core/kernels/swint.cu`). It needs `rrtmg_sw` and excludes FARMS.
+With `config_bucket_update` on, `acswdnb` is summed before the service runs, so between
+radiation steps it adds the previous step's `swdnb`.
 
 WOOF-only sun-angle land albedo. `config_alb_sol_backend='hex-cuda'` (service
 `solar_albedo`, default `off`; `--physics alb_sol=1`) is NOAA-EMC/HRRR v4.1.21's
