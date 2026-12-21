@@ -33,7 +33,7 @@ import numpy as np
 
 F = np.float32
 #: Default-off services a receipt names only when they are on (PhysicsConfig.receipt).
-LATE_SERVICES = ("swint_sw", "farms_couple")
+LATE_SERVICES = ("swint_sw", "farms_couple", "solar_albedo")
 #: woof.core.swint field -> the MPAS diag_physics field it overwrites.
 OVERWRITES = (("swdown", "swdnb"), ("swddir", "swddir"), ("swddni", "swddni"), ("swddif", "swddif"), ("gsw", "gsw"))
 #: ``--physics`` spelling of WRF's options -> the services they select here.
