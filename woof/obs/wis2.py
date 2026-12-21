@@ -401,20 +401,28 @@ def land_reports(root, start, end, box, counts: Counter, *, extras: bool = False
         received = _received(group, rows)
         lat, lon = _numbers(group["latitude"], rows), _numbers(group["longitude"], rows)
         more = {name: get(name) for name in LAND_EXTRAS if name in group} if extras else {}
-        for n, row in enumerate(rows):
-            key = (_wmo(sid[keep][n]), when[keep][n])
+        # Whole columns once, then plain values per row: indexing sid[keep] inside the loop copied
+        # the whole column for every report, quadratic in the window.
+        kept_ids, kept_when = sid[keep], when[keep]
+        td_all, rh_all = _moisture(t2, td2, rh2)
+        columns = [(name, values.tolist(), np.isfinite(values).tolist()) for name, values in more.items()]
+        lats, lons, elevs, slps = lat.tolist(), lon.tolist(), elev.tolist(), slp.tolist()
+        spd_ok, wdir_ok = np.where(good_w, spd, np.nan), np.where(good_w, wdir, np.nan)
+        for n, (raw_id, time_n) in enumerate(zip(kept_ids, kept_when)):
+            station = _wmo(raw_id)
+            key = (station, time_n)
             if key in seen:
                 counts[f"{label}_duplicate_of_bufr"] += 1
                 continue
             seen.add(key)
-            td_n, rh_n = _moisture(t2[n:n + 1], td2[n:n + 1], rh2[n:n + 1])
+            one = slice(n, n + 1)
             out.append(Report(
-                family="land", fm=12, station=_wmo(sid[keep][n]), name=str(names[n]) or sid[keep][n],
-                lat=float(lat[n]), lon=float(lon[n]), elev=float(elev[n]), time=when[keep][n], received=received[n],
-                p=[ps[n]], z=[elev[n]], t=[t2[n]], td=td_n, rh=rh_n,
-                spd=[spd[n] if good_w[n] else np.nan], wdir=[wdir[n] if good_w[n] else np.nan],
-                slp=float(slp[n]), group=path,
-                extras={name: float(values[n]) for name, values in more.items() if np.isfinite(values[n])}))
+                family="land", fm=12, station=station, name=str(names[n]) or raw_id,
+                lat=lats[n], lon=lons[n], elev=elevs[n], time=time_n, received=received[n],
+                p=ps[one].copy(), z=elev[one].copy(), t=t2[one].copy(), td=td_all[one].copy(),
+                rh=rh_all[one].copy(), spd=spd_ok[one].copy(), wdir=wdir_ok[one].copy(),
+                slp=slps[n], group=path,
+                extras={name: values[n] for name, values, finite in columns if finite[n]}))
     return out
 
 
