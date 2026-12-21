@@ -15,8 +15,8 @@ the flux through the open edges and nothing is floored unless a folded source wa
 It changes the forecast everywhere an open domain limits a scalar.  Not read by specified, nested or
 periodic domains, by the TKE or chemistry rows, by a species without the final floor (``tr17``, the
 lightning scalars), by an implicit vertical advection stage, or for the vapour under
-``cu_physics = 16`` (its closure reads the tendency this route never forms).  Strict numerics, the
-member-batched executor and the Metal backend refuse it by name.
+``cu_physics = 16`` (its closure reads the tendency this route never forms).  Strict numerics and the
+member-batched executor refuse it by name.
 """
 from __future__ import annotations
 
@@ -48,13 +48,6 @@ def enabled() -> bool:
     from woof import numerics
     if numerics.mode() == "strict":
         raise ValueError(f"{ENV}=1 is refused under strict numerics (--numerics strict / GPUWM_WRF_EXACT=1)")
-    from woof import backend
-    if backend.active() not in ("cuda", "hip", "hip-nvidia"):
-        # kernels/open_pd_fct.cu bounds each cell's payout with directed-rounding binary64 operations
-        # (__dadd_ru/_rd, __dmul_ru/_rd, __ddiv_rd), which the Metal translation has no form for.
-        raise ValueError(f"{ENV}=1 is refused on WOOF_BACKEND={backend.active()}: its limiter's directed-rounding "
-                         "binary64 operations have no Metal translation; unset it (the default open-edge "
-                         "limiter runs) or run on CUDA")
     return True
 
 
