@@ -270,16 +270,21 @@ if [[ -z "${MPAS_V842_SOURCE_ROOT:-}" || -z "${MPAS_OCEAN_ORACLE_BUILD:-}" ]]; t
     echo "no MPAS_V842_SOURCE_ROOT / MPAS_OCEAN_ORACLE_BUILD: the hybrid ocean oracle is not built"
 else
     mpas_src=$(cd "${MPAS_V842_SOURCE_ROOT}" && pwd)
-    mpas_obj=$(cd "${MPAS_OCEAN_ORACLE_BUILD}/r8" && pwd)
     ( cd "${mpas_src}" && grep '  src/core_ocean/shared/mpas_ocn_constants.F$' "${script_dir}/../mpas_ocean_oracle/SOURCES.sha256" \
         | { command -v sha256sum >/dev/null && sha256sum -c --quiet - || shasum -a 256 -c --quiet -; } ) || {
         echo "MPAS's mpas_ocn_constants.F differs from SOURCES.sha256; refusing to build" >&2
         exit 3
     }
-    obj="${build_dir}/hybrid_ocean"
+    # the component at RKIND 8, as E3SM runs, and at RKIND 4 (_r4), where
+    # x2o and o2x are RKIND too, as ocn_import_mct and ocn_export_mct take them
+    for precision in r8 r4; do
+    suffix=""; [[ ${precision} == r4 ]] && suffix=_r4
+    mpas_obj=$(cd "${MPAS_OCEAN_ORACLE_BUILD}/${precision}" && pwd)
+    obj="${build_dir}/hybrid_ocean${suffix}"
     rm -rf "${obj}" && mkdir -p "${obj}/shr" && cd "${obj}"
     hflags=(-c -cpp -O0 -ffp-contract=off -ffree-line-length-none -DNDEBUG -I"${mpas_obj}/eos" -I"${mpas_obj}"
             -I"${e3sm}/share/include" "${mctinc[@]}")
+    [[ ${precision} == r4 ]] && hflags+=(-DSINGLE_PRECISION)
     cp "${build_dir}/merge/mct_mod.F90" mct_mod.F90
     cp "${build_dir}/ocean/ocn_comp_mct_cut.F90" ocn_comp_mct_cut.F90
     "${fc[@]}" "${hflags[@]}" "${e3sm}/share/util/shr_kind_mod.F90"
@@ -314,9 +319,9 @@ else
                "${mpas_obj}"/stubs_unported.o "${mpas_obj}"/stubs.o "${mpas_obj}"/mpas_kind_types.o)
     coupler=(run_hybrid_ocean.o ocn_comp_mct_cut.o mpaso_cpl_indices.o glc_zocnclass_mod.o mct_mod.o ocean_standins.o
              e3sm_standins.o shr_const_mod.o shr_kind_mod.o)
-    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_e3sm" "${coupler[@]}" shr/mpas_ocn_constants.o "${component[@]}" \
+    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_e3sm${suffix}" "${coupler[@]}" shr/mpas_ocn_constants.o "${component[@]}" \
         "${mctlib[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
-    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_mpas" "${coupler[@]}" "${mpas_obj}"/mpas_ocn_constants.o \
+    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_mpas${suffix}" "${coupler[@]}" "${mpas_obj}"/mpas_ocn_constants.o \
         "${component[@]}" "${mctlib[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
     if command -v objdump >/dev/null; then
         objdump -d ocn_comp_mct_cut.o run_hybrid_ocean.o shr/mpas_ocn_constants.o > disassembly.txt
@@ -325,7 +330,8 @@ else
             exit 5
         fi
     fi
-    echo "built ${build_dir}/run_hybrid_ocean_{e3sm,mpas}"
+    done
+    echo "built ${build_dir}/run_hybrid_ocean_{e3sm,mpas}{,_r4}"
 fi
 
 # ---------------------------------------------------------------- the hybrid sea ice (E3SM coupler, MPAS v8.4.2 sea ice)

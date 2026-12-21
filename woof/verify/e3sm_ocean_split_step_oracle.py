@@ -370,13 +370,17 @@ def _btr_dt(dt: float, n_btr: int) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
+def rounded_pools(pools: dict) -> dict:
+    """The pools with every binary64 array and scalar rounded to binary32."""
+    return {pool: {k: v.astype(np.float32) if isinstance(v, np.ndarray) and v.dtype == np.float64
+                   else np.float32(v) if isinstance(v, np.float64) else v for k, v in fields.items()}
+            for pool, fields in pools.items()}
+
+
 def _rounded(case: dict) -> dict:
     """The RKIND 4 case: the r8 case with every real input rounded once to
     binary32 (the driver rounds the options, which the stream carries at r8)."""
-    pools = {pool: {k: v.astype(np.float32) if isinstance(v, np.ndarray) and v.dtype == np.float64
-                    else np.float32(v) if isinstance(v, np.float64) else v for k, v in fields.items()}
-             for pool, fields in case["pools"].items()}
-    return {**case, "precision": "r4", "pools": pools}
+    return {**case, "precision": "r4", "pools": rounded_pools(case["pools"])}
 
 
 def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8") -> dict:
