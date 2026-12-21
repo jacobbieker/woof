@@ -328,3 +328,27 @@ def test_the_metal_receipt_records_the_driver_allocation_not_a_cuda_peak():
     torch = SimpleNamespace(mps=SimpleNamespace(driver_allocated_memory=lambda: 3 * 2**30))
     memory = earth2_runner._assimilation_memory(torch, "mps", None)
     assert memory["mps_driver_gib"] == 3.0 and memory["peak_gpu_gib"] is None
+
+
+def test_healda_inflate_scales_members_about_the_unwritten_control(fake_runtime, tmp_path, monkeypatch):
+    model = sys.modules["earth2studio.models.da"].HealDAv2
+    plain, count = model.__call__, []
+
+    def call(self, *frames):
+        count.append(1)
+        return plain(self, *frames) + float(len(count))  # call k adds k
+    model.__call__ = call
+    ensemble = SimpleNamespace(apply_member=lambda frames, names, spec, member: (frames, {"member": member}))
+    spec = {"members": [2, 1], "inflate": 3.0, "member_plan": None}
+    monkeypatch.setattr(earth2_runner, "_analysis_ensemble", lambda request: (spec, ensemble))
+    written = []
+    monkeypatch.setattr(earth2_runner, "ParallelFrames", lambda *args: SimpleNamespace(
+        add_array=lambda x: None, write=written.append, close=lambda: []))
+    result, _ = _assimilate(_request(tmp_path, members=[2, 1]))
+    assert len(count) == 3 and len(written) == 2  # the control (member 0) ran first, unwritten
+    base = plain(model(), *())
+    control = base.values + 1.0
+    for got, k in zip(written, (2, 3)):
+        assert np.array_equal(got.values[0, :, 0], control + 3.0 * (base.values + k - control))
+    assert [int(x.coords["ensemble"].values[0]) for x in written] == [0, 1]
+    assert [m["member"] for m in result["ensemble"]["members"]] == [2, 1]

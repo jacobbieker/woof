@@ -14,6 +14,10 @@ case can be written as a uvspec input file for the oracle
     albedo <A>
     pseudospherical   earth_radius <km>
     deltam on|off                              default on (disort: f = chi_2N; twostr: f = g^2)
+    twostream_lambert twostr|flux              woof only, twostr only.  twostr (default):
+                                               libRadtran's surface condition I+ = 2 A mu1 I-,
+                                               which reflects 2/sqrt(3) A F; flux: I+ = A I-,
+                                               which reflects A F (energy-conserving)
     disort_intcor moments|off                  woof: TMS only (no IMS)
     zout <km ...|sur|toa>                      levels of the column only
     output_quantity transmittance              default: absolute irradiance
@@ -47,6 +51,7 @@ class Options:
     pseudospherical: bool = False
     earth_radius: float = 6370.0
     deltam: bool | None = None
+    twostream_lambert: str = "twostr"
     disort_intcor: str = "moments"
     zout: tuple = ("sur",)
     output_quantity: str = "irradiance"
@@ -87,6 +92,10 @@ class Options:
             raise ValueError("rte_solver must be disort or twostr")
         if self.rte_solver == "twostr" and self.umu:
             raise ValueError("twostr computes irradiances only (no umu)")
+        if self.twostream_lambert not in ("twostr", "flux"):
+            raise ValueError("twostream_lambert must be twostr (default) or flux")
+        if self.twostream_lambert == "flux" and self.rte_solver != "twostr":
+            raise ValueError("twostream_lambert flux applies to rte_solver twostr only")
         if self.disort_intcor not in ("moments", "off"):
             raise ValueError("disort_intcor must be moments or off (woof implements the TMS correction)")
         if self.output_quantity not in ("irradiance", "transmittance"):
@@ -137,6 +146,8 @@ class Options:
                 kw["pseudospherical"] = True
             elif key == "deltam":
                 kw["deltam"] = args[0] == "on"
+            elif key == "twostream_lambert":
+                kw["twostream_lambert"] = args[0]
             elif key == "disort_intcor":
                 kw["disort_intcor"] = args[0]
             elif key == "zout":
@@ -169,6 +180,8 @@ class Options:
 
     def to_uvspec(self, *, data_path: str, atmosphere_path: str | None = None,
                   extra: tuple = ()) -> str:
+        if self.twostream_lambert != "twostr":
+            raise ValueError("uvspec has no twostream_lambert flux (woof only)")
         lines = [f"data_files_path {data_path}"]
         atm = atmosphere_path or f"{data_path}/atmmod/{_afgl_stem(self.atmosphere_file)}.dat"
         lines.append(f"atmosphere_file {atm}")

@@ -840,6 +840,30 @@ class StochasticPhysics:
                         halos='forced halo words replaced by their owners at the source exchange'))))
 
 
+def perturb_update(stochastic, *, state, rho_edge, normal_velocity, time_seconds, dt, rho_theta, qv, rho_u):
+    """SPPT/SKEB on a one-step physics update (the T1/simplified step), at the x4 placement.
+
+    Args: stochastic StochasticPhysics; state (rho, rho_theta, scalars[qv]) before the update; rho_edge and
+        normal_velocity before it; time_seconds step start; dt; rho_theta, qv, rho_u as (old, new) pairs
+        (rho_theta_m, mixing ratio, rho_u).
+    Needs: the update is the physics increment alone (no dynamics).
+    Returns: (rho_theta, qv, rho_u) new + dt*(perturbed - unperturbed tendency); an unperturbed word is new bit for bit.
+    """
+    import cupy as cp
+    from types import SimpleNamespace
+    (rt0, rt1), (q0, q1), (u0, u1) = rho_theta, qv, rho_u
+    rho = state.rho
+    inv = cp.float32(1.0)/cp.float32(dt)
+    base = ((rt1-rt0)*inv, (rho*(q1-q0)*inv)[None], (u1-u0)*inv)
+    held = SimpleNamespace(rho=cp.zeros_like(rho), rho_theta=base[0].copy(), scalars=base[1].copy(),
+                           rho_u=base[2].copy())
+    stochastic.apply(held, state=state, rho_edge=rho_edge, normal_velocity=normal_velocity,
+                     time_seconds=time_seconds, dt=dt, names=('qv',))
+    d = cp.float32(dt)
+    safe = cp.where(rho > 0, rho, cp.float32(1.0))
+    return (rt1+d*(held.rho_theta-base[0]), q1+d*(held.scalars[0]-base[1][0])/safe, u1+d*(held.rho_u-base[2]))
+
+
 class LtsStochasticPhysics:
     """One GPU spectral process and global budget for all classes of a member.
 

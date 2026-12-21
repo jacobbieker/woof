@@ -1331,8 +1331,10 @@ BASELINE_PINNED: dict[str, str] = {
     # Moved again: the per-problem workspace is interleaved across the
     # launch's threads on CUDA and the host build (rt_w), so a warp's loads
     # coalesce; only addresses change, same words.
+    # Moved again: RT_LAMBERT_FLUX (opt-in two-stream A*F surface); without
+    # the flag every word is unchanged (tests/test_radtran_twostream_lambert.py).
     "radtran_disort":
-        "7f7018c0c2bfd12a547645163a6f2ca5ce96ab8965e67b5e505850def8babd02",
+        "993ccc8c3f017f91a1e310d1e1ea900ee1c9e333d4f6293985e77b086de57bd2",
     # development branch (A158): WRF 4.7.1's implicit-explicit
     # vertical advection, graded word for word against WRF's compiled
     # routines by tests/test_zadvect_implicit.py.  Moved once on the lane:

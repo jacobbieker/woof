@@ -259,16 +259,25 @@ _GUARANTORS: dict[str, tuple[str, str]] = {
 _CONSTRAINTS: dict[str, tuple[str, str]] = {
     "nvidia-cuda-nvrtc": (
         "cupy-cuda13x",
-        "cupy-cuda13x[ctk] installs NVRTC through cuda-toolkit; [gpu-cu13] keeps it below 13.5 because no "
+        "cupy-cuda13x brings NVRTC through cuda-toolkit; [gpu-cu13] keeps it below 13.5 because no "
         "kernel ULP row, frame recording or startup image is recorded for NVRTC 13.5 (2.9.13 GPU gate, "
         "tests/_toolchain_rows.py: no row for NVRTC 13.5 on sm_120).",
     ),
     # (WOOF 1.1.7) [ad]: the toolkit the WOOF-HEX-A derivative examples' recorded plans replay byte for byte
     "cuda-toolkit": (
         "cupy-cuda13x",
-        "cupy-cuda13x[ctk] installs cuda-toolkit; [ad] pins it ==13.4.3 because the examples' recorded plans "
+        "cupy-cuda13x brings cuda-toolkit; [ad] pins it ==13.4.3 because the examples' recorded plans "
         "replay cuBLAS of cuda-toolkit 13.4.3 byte for byte, and the derivative doors refuse another "
         "(woof/hex/data/ad-doors.v1.json).",
+    ),
+    "nvidia-cublas": (
+        "cupy-cuda13x",
+        "cupy's [ctk] extra pinned cuBLAS through cuda-toolkit[cublas], which PyTorch 2.16 (nvidia-cublas 13.4.3) cannot share; "
+        "[gpu-cu13] names it, below 13.9, the cuBLAS of CUDA 13.4.",
+    ),
+    "nvidia-cusolver": (
+        "cupy-cuda13x",
+        "named beside nvidia-cublas for the same reason; below 12.4, the cuSOLVER of CUDA 13.4.",
     ),
     "nvidia-nvjitlink": (
         "cupy-cuda13x",

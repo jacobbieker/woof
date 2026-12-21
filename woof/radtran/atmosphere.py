@@ -59,7 +59,7 @@ class Column:
 
 def _read_table(path):
     rows = []
-    for line in open(path):
+    for line in data.lines(path):
         s = line.split()
         if not s or s[0].startswith("#"):
             continue

@@ -5557,16 +5557,17 @@ extern "C" __global__ void ruc_math_probe(float *x,float *y,float *out,int n) {
 
 
 @lru_cache(maxsize=2)
-def forecast_source(numerics=None):
+def forecast_source(numerics=None, base=None):
     """Convert intercepted depths to soil input rates for default runs.
 
     With a snowpack, the two tiles both use infwater and neither consumes
     the original drip. On bare ground soilmoist already gets that depth.
-    The pinned strict image retains the reference arithmetic.
+    The pinned strict image retains the reference arithmetic.  ``base`` is
+    the source the edits apply to (CUDA_SOURCE, or spp_lsm_source()).
     """
+    source = CUDA_SOURCE if base is None else base
     if (numerics or _hex_numerics.mode()) == "strict":
-        return CUDA_SOURCE
-    source = CUDA_SOURCE
+        return source
     edits = (
         ("infwater = __fadd_rn(infwater, dripliq);",
          "infwater = __fadd_rn(infwater, __fdiv_rn(dripliq, delt));"),
@@ -5585,9 +5586,9 @@ def forecast_source(numerics=None):
     return source
 
 
-def fast_cuda_source():
+def fast_cuda_source(spp_lsm=False):
     """RUC LSM CUDA source with pure-FP32 hardware math & FFMA enabled (GPUWM_FWD_SPEED=1 only)."""
-    src = forecast_source()
+    src = forecast_source(base=spp_lsm_source() if spp_lsm else CUDA_SOURCE)
     src = (
         src.replace("__fadd_rn(", "ruc_fadd(")
         .replace("__fsub_rn(", "ruc_fsub(")
@@ -5602,13 +5603,37 @@ def source_digest():
     return hashlib.sha256((shared_math_source() + CUDA_SOURCE).encode()).hexdigest()
 
 
+#: Correct mode, &spp config_spp_lsm only: WRF V3.9.1 module_sf_ruclsm.F:6358-6365 (woof.core.ruc_spp, the WRF
+#: route's operator), at the end of SOILPROP, which only SOIL and SNOWSOIL call, before SOILMOIST.  RUC 8c9f1a8
+#: copies the pattern into rstochcol and never reads it; exact mode keeps CUDA_SOURCE and that behaviour.  The JIT
+#: build keeps --ftz=false (keep_ftz), so words match ruc_spp.cu, subnormals included; the opt-in GPUWM_FWD_SPEED
+#: build (--ftz=true, ruc_fmul/ruc_fadd, contractable) is not round-to-nearest and flushes subnormals.
+SPP_LSM_OPERATOR_ID = "wrf-v3.9.1-ruc-hydraulic-spp-v1"
+_SPP_LSM_ANCHOR = "    } loop3_exit: ; // L5187\n}\n"
+_SPP_LSM_TEXT = (
+    "    } loop3_exit: ; // L5187\n"
+    "    if ((spp_lsm == 1)) { for (k = 1; k <= nzs; k += 1) {\n"
+    "    fieldcol_sf(k) = __fmul_rn(hydro(k), rstochcol(k));\n"
+    "    hydro(k) = __fmul_rn(hydro(k), __fadd_rn(1.f, rstochcol(k)));\n"
+    "    } }\n}\n")
+
+
+@lru_cache(maxsize=1)
+def spp_lsm_source():
+    """CUDA_SOURCE with WRF V3.9.1's hydraulic SPP operator in land_soilprop (correct mode, spp_lsm on)."""
+    if CUDA_SOURCE.count(_SPP_LSM_ANCHOR) != 1:
+        raise RuntimeError("RUC land_soilprop end not found once; the SPP-LSM operator cannot be placed")
+    return CUDA_SOURCE.replace(_SPP_LSM_ANCHOR, _SPP_LSM_TEXT)
+
+
 @lru_cache(maxsize=None)
-def _module_cached(device, ice_entry_context=False, fast_speed=False, explicit_image=''):
+def _module_cached(device, ice_entry_context=False, fast_speed=False, explicit_image='', spp_lsm=False):
     import cupy as cp
     from cupy.cuda import compiler
     with cp.cuda.Device(device):
         module = cp.cuda.function.Module()
-        if explicit_image:
+        source = spp_lsm_source() if spp_lsm else CUDA_SOURCE
+        if explicit_image and not spp_lsm:
             path = Path(explicit_image)
             metadata = json.loads(path.with_suffix('.json').read_text())
             binary = path.read_bytes()
@@ -5627,7 +5652,7 @@ def _module_cached(device, ice_entry_context=False, fast_speed=False, explicit_i
                 "--std=c++17", "--fmad=true", "--ftz=true",
                 "--prec-div=false", "--prec-sqrt=false",
             ) + (('-DRUC_ICE_ENTRY_CONTEXT',) if ice_entry_context else ())
-            src = fast_cuda_source()
+            src = fast_cuda_source(spp_lsm)
             cdir = Path(os.environ.get('XDG_CACHE_HOME', str(Path.home() / '.cache'))) / 'woof hex' / 'ruc-fast'
             ckey = hashlib.sha256((src + "|" + arch + "|" + nvrtc_ver + "|" + "|".join(opts)).encode("utf-8")).hexdigest()[:24]
             cfile = cdir / f"ruc_fast_{'ice_' if ice_entry_context else ''}{arch}_{ckey}.cubin"
@@ -5653,7 +5678,7 @@ def _module_cached(device, ice_entry_context=False, fast_speed=False, explicit_i
                 except OSError:
                     pass
         else:
-            binary, _ = compiler.compile_using_nvrtc(shared_math_source() + forecast_source(),
+            binary, _ = compiler.compile_using_nvrtc(shared_math_source() + forecast_source(base=source),
                 options=_hex_numerics.options(CUDA_OPTIONS, keep_ftz=True)+(('-DRUC_ICE_ENTRY_CONTEXT',) if ice_entry_context else ()), arch=_compilation_target(device, xp=cp), cache_in_memory=True)
             module.load(binary)
         # The shared saturation table every land and sea-ice launch of this module reads (ruc_tbq_init), filled
@@ -5663,10 +5688,13 @@ def _module_cached(device, ice_entry_context=False, fast_speed=False, explicit_i
         return module
 
 
-def _module(device, ice_entry_context=False):
+def _module(device, ice_entry_context=False, spp_lsm=False):
     from ...turbo_controls import fwd_speed_enabled as _fwd_ruc
     explicit = os.environ.get('MPAS_RUC_ICE_DEVICE_IMAGE' if ice_entry_context else 'MPAS_RUC_DEVICE_IMAGE') or ''
-    return _module_cached(device, ice_entry_context, bool(_fwd_ruc()), explicit)
+    if explicit and spp_lsm:
+        raise ValueError('MPAS_RUC_DEVICE_IMAGE holds the pinned RUC image; &spp config_spp_lsm needs the '
+                         'SPP-LSM source (spp_lsm_source), so unset the image to run it')
+    return _module_cached(device, ice_entry_context, bool(_fwd_ruc()), explicit, bool(spp_lsm))
 
 
 @lru_cache(maxsize=None)
@@ -5826,7 +5854,7 @@ def launch_hip_tiles(kernel, ptrs, tables, workspace, errors, n, *, block, strea
                stream=stream)
 
 
-def _launch_boundary(entry, arguments, tables, *, workspace=None, errors=None, stream=None, present=None, entry_storage=None, trace_entry_calls=False, scalars=None):
+def _launch_boundary(entry, arguments, tables, *, workspace=None, errors=None, stream=None, present=None, entry_storage=None, trace_entry_calls=False, scalars=None, spp_lsm=False):
     """Launch a complete native RUC entry; cells are fastest in every argument.
 
     Arrays have shape (Fortran dim3, dim2, dim1, cell), omitting singleton
@@ -5909,7 +5937,8 @@ def _launch_boundary(entry, arguments, tables, *, workspace=None, errors=None, s
         entry_calls = cp.zeros(n,dtype=cp.int32) if trace_entry_calls else None
         pointers.append(entry_calls.data.ptr if entry_calls is not None else 0)
     ptrs = cp.asarray(pointers,dtype=cp.uint64)
-    module = _module(cp.cuda.Device().id, entry == 'ice_ruc_ice' and (native_entry is not None or trace_entry_calls))
+    module = _module(cp.cuda.Device().id, entry == 'ice_ruc_ice' and (native_entry is not None or trace_entry_calls),
+                     spp_lsm and entry == 'land_ruc_land')
     if tile_stop is not None and not _skip_preflight:
         module.get_function('ruc_land_tile_preflight')((1,), (1,),
             (ptrs,tile_stop,np.int32(n)), stream=stream)
@@ -5923,11 +5952,14 @@ def _launch_boundary(entry, arguments, tables, *, workspace=None, errors=None, s
     return {'workspace':workspace,'pointers':ptrs,'presence':presence,'tile_stop':tile_stop,'errors':errors,
             'arguments':arguments,'tables':tables,'entry_storage':entry_storage,'native_entry':native_entry,'entry_calls':entry_calls}
 
-def launch_boundary(entry, arguments, tables, *, workspace=None, errors=None, stream=None, present=None, entry_storage=None, trace_entry_calls=False, scalars=None):
-    """Allocate and launch on one stream, preserving producer dependencies."""
+def launch_boundary(entry, arguments, tables, *, workspace=None, errors=None, stream=None, present=None, entry_storage=None, trace_entry_calls=False, scalars=None, spp_lsm=False):
+    """Allocate and launch on one stream, preserving producer dependencies.
+
+    ``spp_lsm`` only selects the SPP-LSM module (land entry); the caller sets the spp_lsm word to 1 and fills
+    pattern_spp_lsm."""
     import cupy as cp
     with stream or cp.cuda.get_current_stream():
-        return _launch_boundary(entry,arguments,tables,workspace=workspace,errors=errors,stream=stream,present=present,entry_storage=entry_storage,trace_entry_calls=trace_entry_calls,scalars=scalars)
+        return _launch_boundary(entry,arguments,tables,workspace=workspace,errors=errors,stream=stream,present=present,entry_storage=entry_storage,trace_entry_calls=trace_entry_calls,scalars=scalars,spp_lsm=spp_lsm)
 
 
 # RRFS-MPAS 1d6e370e MPAS-Model-rrfs/src/core_atmosphere/physics/mpas_atmphys_driver_lsm.F:717-847
