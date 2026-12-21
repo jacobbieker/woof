@@ -107,8 +107,8 @@ def bind_native_pools(provider, call):
                         aerosol_qv=prepared["qv_p"][:nl], ht=provider["mesh"]["zgrid"][0])
     # --physics solar_tsi_opt=1 (solar_forcing_v842): TSI(t)/reference at the call; None without the key.
     if getattr(getattr(provider.session, "config", None), "solar_tsi", None) is not None:
-        from .solar_forcing_v842 import variability
-        sounding["solar_factor"] = variability(provider.session).factor(call.time_seconds)
+        from .solar_forcing_v842 import segment_seconds, variability
+        sounding["solar_factor"] = variability(provider.session).factor(segment_seconds(provider.session))
     provider.values.update(nCellsSolve=provider.session.layout.dimensions["nCellsSolve"],
                            rrtmg_sw_engine=engine, radiation_sw_input=sounding)
     return provider
