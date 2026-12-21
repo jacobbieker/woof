@@ -364,12 +364,23 @@ def test_a_band_radiates_with_its_microphysics_cloud_radii(monkeypatch):
     ramp = cp.arange(nest.child.p.size, dtype=cp.float32).reshape(nest.child.p.shape) % 40
     for i, name in enumerate(("effc", "effi", "effs")):
         getattr(nest.child, name)[...] = 10.0 + 5 * i + ramp
-        getattr(nest.parent, name)[...] = 20.0 + 5 * i
+        parent = getattr(nest.parent, name)
+        parent[...] = (20.0 + 5 * i + cp.arange(parent.size, dtype=cp.float32)
+                       .reshape(parent.shape) % 37)
     ext, k = nest.extended.refresh(), nest.k
     for name in ("effc", "effi", "effs"):
         _same(getattr(ext, name)[:k], getattr(nest.child, name), f"{name} below")
         _same(getattr(ext, name)[k:], sint(cp.ascontiguousarray(
             getattr(nest.parent, name)[k:]), nest.regs[""]), f"{name} above")
+    # A parent of another scheme: its radii stay out of the band's column.
+    background = {"effc": 2.49, "effi": 4.99, "effs": 9.99}
+    for name, value in background.items():
+        getattr(nest.extended.state, name)[...] = value
+    monkeypatch.setattr(nest, "pcfg", dataclasses.replace(nest.pcfg, mp_physics=10))
+    ext = nest.extended.refresh()
+    for name, value in background.items():
+        _same(getattr(ext, name)[:k], getattr(nest.child, name), f"{name} below, mixed")
+        assert (cp.asnumpy(getattr(ext, name)[k:]) == np.float32(value)).all(), name
 
 
 @requires_gpu

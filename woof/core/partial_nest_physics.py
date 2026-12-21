@@ -20,8 +20,9 @@ grid with the root's vertical coordinate: its base state is the root's
 (profiles, or SINT-ed 3-D fields over terrain), its column mass the child's
 plus the constant mass above the interface (``mu' `` is shared), and its
 perturbation theta, geopotential, EOS pressure, inverse density, moist
-scalars and cloud effective radii (where the band's microphysics and its
-parent's both hold them) are refreshed at each radiation call.  The
+scalars and the band's cloud effective radii are refreshed at each
+radiation call (the radii above the interface are the parent's when it runs
+the band's microphysics scheme, else the allocation background).  The
 radiation adapter
 (:func:`woof.core.radiation_composition.make_radiation`, built for that
 column with the root's ``p_top``) runs on it through the ordinary
@@ -186,15 +187,19 @@ class ExtendedColumn:
     def _refresh_radii(self, ext, child, src) -> None:
         """The cloud radii the microphysics wrote.  Left at their allocation
         background (2.49/4.99/9.99 um under Thompson) every band cloud would
-        radiate as the smallest particles.  A parent whose scheme holds no
-        radius leaves the levels above at that background."""
+        radiate as the smallest particles.  A parent of another scheme
+        leaves the levels above at that background: the adapter reads the
+        column by the band's scheme, and one scheme's radii can lie outside
+        another's optics bounds (Morrison ice reaches ~525 um, which legacy
+        RRTMG refuses above 140 um on a WSM6 or Thompson column)."""
         from woof.core.rrtmgp import absent_radii_at_background
         cp = _xp()
+        same = int(self.nest.pcfg.mp_physics) == int(self.nest.ccfg.mp_physics)
         for name in _RADII:
             out, below, above = (getattr(s, name, None) for s in (ext, child, src))
             if out is None or below is None:
                 continue
-            if above is None:
+            if above is None or not same:
                 out[:self.k] = below
                 continue
             # A scheme that writes 0 for an absent species must not have that
