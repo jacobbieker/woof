@@ -2028,8 +2028,10 @@ LTS re-admission of a new epoch on an arm-time ladder with the far field's rates
 patch touches (`MpasMesh::derive_patch`), equal word for word to a full derivation in the same numbering;
 `rw_mpas_patch` writes that epoch with its old-id maps; `woof/hex/refine_epoch.py` builds the new epoch's tables on
 the device from the old ones (gather and renumber carried rows, upload touched rows); and the G2 TRiSK identity checks
-plus a test-only shallow-water TRiSK stepper. Nothing generates a patch yet. A run with no `[hex_amr]` table is
-unchanged.
+plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mesh in the grammar
+(`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
+quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
+`dx_max`, and an epoch coarser than `dx_max` is refused. Nothing generates a patch yet. A run with no `[hex_amr]` table is unchanged.
 
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
