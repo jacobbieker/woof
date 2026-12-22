@@ -49,6 +49,7 @@ specifics here.
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
   - [Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request](#noah-mp-follows-wrf-471s-submodule-e5c0859-at-the-users-request)
+  - [Per-cell spacing for cumulus schemes on hex meshes (opt-in)](#per-cell-spacing-for-cumulus-schemes-on-hex-meshes-opt-in)
   - [Blowing-snow sublimation (opt-in, not WRF)](#blowing-snow-sublimation-opt-in-not-wrf)
   - [MPAS-Ocean, MPAS-Seaice and MALI land ice](#mpas-ocean-mpas-seaice-and-mali-land-ice)
   - [Hex atmosphere + MPAS-Ocean (X1, experimental, opt-in)](#hex-atmosphere--mpas-ocean-x1-experimental-opt-in)
@@ -1145,7 +1146,8 @@ dicts).
   `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
-  `woof_e3sm_pp_background` and
+  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
   `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
@@ -1882,8 +1884,12 @@ output word equals WRF v4.6.1's on a new aerosol/eclipse column oracle
 `tests/test_dudhia_sw_wrf461_parity.py`), in the default and strict
 builds. Without the inputs the kernel gives the same words as before.
 SWRAD has no slope term: WRF applies slope radiation in the surface
-driver. The forecast adapter is unchanged. It still runs without
-chemistry, and during an eclipse it scales its outputs by `1-obscur`.
+driver. The forecast adapter passes the eclipse obscuration (`ecobsc`)
+to the kernel as `obscur`, as WRF 4.6.1 does, instead of scaling its
+outputs afterwards: outside an eclipse (`obscur = 0`) the words are the
+same, and during one the heating, SWDOWN and GSW come from the dimmed
+SOLTOP (so a fully obscured sun returns SWRAD's night path). It still
+runs without chemistry. Other schemes are unchanged.
 
 ## Hex (MPAS) model
 
@@ -2083,6 +2089,34 @@ Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
 
+### Hex initial and boundary conditions from AIFS archives (opt-in)
+
+`woof hex intermediate --source aifs-dynamical` (AIFS Single) and
+`--source aifs-ens-dynamical --member N` (AIFS ENS, 0 control, 1-50) write the WPS
+intermediates `woof hex init` and `woof hex lbc` read, for a global or a regional
+run, from dynamical.org's virtual Icechunk archives of ECMWF's open data
+(CC BY 4.0, 0.25 degree, runs every 6 h from 2024-04, 6-hourly steps to 360 h).
+No GRIB is fetched or staged; the store is read anonymously and decoded on read,
+which needs the `gribberish` codec (`pip install 'gribberish>=1.13'`, not a default
+dependency; absent, the door refuses and says so). With no box the whole globe is
+written; `--mesh-grid`, `--from-plan`, `--cull-region` or `--point` crop the
+source grid to the box plus a 3-cell halo. No regridding.
+
+Mapping to the hex state: 13 pressure levels 1000-50 hPa of temperature, height,
+specific humidity (use `--use-spechumd yes`) and wind (10 hPa has no humidity and is
+dropped); 2 m temperature and relative humidity (from the 2 m dew point), 10 m wind,
+surface and sea-level pressure, skin temperature, orography, the land mask (land
+fraction at 0.5), and two soil layers (`--nfgsoillevels 2`). The door prints the
+`init`/`lbc` switches. What the archive lacks: snow depth (written as a bare-ground
+`SNOW` = 0; snow-cover fraction is not converted), sea-ice cover (the init's own
+default), and hydrometeors (a dry-condensate start); soil moisture over water is
+NaN and is filled with the land mean of the window, which the init masks by land.
+The receipt (`intermediate-receipt.json`) and the command's output carry the CC BY
+attribution (ECMWF AIFS data processed by dynamical.org), the licence, the store
+snapshot id, the member, the dropped levels and each fill. AIFS run on demand
+through Earth2Studio stays the `earth2-aifs*` rows; AIFS open-data GRIB stays
+`--source aifs`. A new opt-in source only: no default changes.
+
 ### RRFS-producer init corrections (IN7, IN8)
 
 The hrrrv5 / RRFS init (`woof hex init --physics-suite hrrrv5`, and every
@@ -2217,13 +2251,15 @@ segments and the move itself follow (R2, R3).
 
 ### In-run adaptive mesh refinement on the hex mesh (in progress)
 
-**Known problem (22 Dec 2026, cause not found yet).** The time stepping an adapting run uses grows grid-scale noise where cells of
+**Known problem, with an opt-in fix (22 Dec 2026).** The time stepping an adapting run uses grows grid-scale noise where cells of
 two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
 180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
 reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
-39 K and 46 m/s. The fine class of that mesh was many small patches; graded meshes are not measured yet. To avoid it, run with
-`--forecast-arg=--adaptive-timestep=on`: every cell then takes one step, at up to `dx_max / dx_min` times the cell steps. See
-`components/hex/docs/fullstep-local-timestep.md`.
+39 K and 46 m/s. The fine class of that mesh was many small patches. To avoid it, run with
+`--forecast-arg=--adaptive-timestep=on`: every cell then takes one step, at up to `dx_max / dx_min` times the cell steps. Or take the
+cause away with `WOOF_HEX_LTS_INTERFACE_DAMPING=off`; cause and figures are in
+`components/hex/docs/fullstep-local-timestep.md`. That option has been run with the dynamics alone on fixed meshes; it has not been
+run with full physics, on a moving region or in an `[hex_amr]` run yet.
 
 `[hex_amr]` (`woof/hex/refine_amr.py`) will add, grow and drop refined patches of the hex Voronoi mesh inside one
 run (patch re-optimisation; every generator outside a patch is kept bit for bit). C0, merged: the table and its
@@ -2245,7 +2281,8 @@ at each frame on the mesh that wrote it and keeps one count of firings, held loo
 `woof hex add-nest OUT --watch` starts the nests, and `add-nest OUT --lat --lon` adds one by hand. The nest's boundary
 frames come from every segment, each read with its own grid, on one lat-lon grid at the run's `dx_min_km`. With `[hex_amr]` a
 table can test reflectivity only (`refl`, `storm_object`), its `cadence_s` is a whole number of history frames, and
-the table cannot ride in `--forecast-arg` or the case's `physics_args` (refused by name).
+the table cannot ride in `--forecast-arg` or the case's `physics_args` (refused by name). The looks and the boundary frames were
+checked on a finished run with three meshes; no nest forecast has been run this way from start to finish yet.
 
 `woof hex amr frames RUN --out DIR` writes a run's history frames on one mesh (its first, or that of `--onto FRAME`), so
 ensemble members that refined in different places can be averaged or compared cell by cell. Shared cells keep their words;
@@ -2631,6 +2668,16 @@ This is not a default change: the default
 the glacier energy integrals already use the glacier column's own heat
 capacity, and e5c0859's other edits are dead in WRF or arithmetic-neutral.
 `noahmp_snow_age = "wrf_461"` keeps WRF 4.6.1's daytime-only aging.
+
+### Per-cell spacing for cumulus schemes on hex meshes (opt-in)
+
+`--physics cumulus_cell_dx=true` gives eight cumulus schemes (`cu_physics` 1, 5, 7, 10, 11, 14, 96, 99)
+each cell's own spacing on a graded mesh, where they otherwise read the mesh's one nominal `dx`. Off by
+default, refused in exact mode. A column gives the words of a run whose `dx` is that cell's spacing.
+New SAS (96) needs `nsas_dx_factor=1` with it and Grell-3D (5) `ishallow=1`: without them they read no spacing.
+MPAS v8.4.2 gives Kain-Fritsch each cell's spacing, so on a graded mesh the default (one `dx`) differs from MPAS
+there; the other seven are not in MPAS.
+Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Blowing-snow sublimation (opt-in, not WRF)
 
@@ -3422,14 +3469,15 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. GOTM and columns below the top are refused by name; corrections
+  constants. Columns that start below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
   `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
-  `woof_e3sm_pp_background` and
+  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
   `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
@@ -3544,17 +3592,31 @@ friends). So far:
   fixed boundary layer, the smoothed boundary layer and the non-local flux in
   the tendency or the implicit solve. The background can also depend on latitude
   (`config_cvmix_background_scheme = 'latitude-dependent'`; correction
-  `woof_e3sm_pp_background` with PP shear and any background). The kernels are v8.4.2's, taken under
+  `woof_e3sm_pp_background` with PP shear and any background). Langmuir turbulence can
+  enhance KPP's mixing (`config_cvmix_kpp_langmuir_mixing_opt = 'LWF16'` or `'RWHGK16'`) and entrainment
+  (`config_cvmix_kpp_langmuir_entrainment_opt = 'LWF16'`, `'LF17'` or `'RWHGK16'`), with waves
+  estimated from the 10 m wind (`config_cvmix_kpp_use_theory_wave`) or from a wave model's Stokes drift
+  in 3, 4 or 6 wavenumber partitions (`config_use_active_wave` with `config_cvmix_kpp_use_active_wave`); all
+  off by default. The first takes CORE-MATH's erfc, which gives glibc 2.44's words. The second takes glibc's
+  sin, cos, atan and atan2: exact mode needs `WOOF_GLIBC239_LIBM64=1`, correct mode takes the correctly
+  rounded ones and an atan2 within 2 ulp. Correction `woof_e3sm_langmuir_calm` gives a cell without
+  friction velocity no waves. The kernels are v8.4.2's, taken under
   CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
   E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
   not in this repository. E3SM reads the tracers of KPP's surface fluxes at
   time level 1 as v8.4.2 does; `woof_kpp_surface_flux_time_level`
   (`'current'`) reads the step's own in correct mode.
+  GOTM's turbulence closures (`config_use_gotm`, namelist `config_gotm_namelist_file`) are an add-on in
+  `optional/gotm`, off by default and in no wheel, sdist or container image. They are translated from GOTM,
+  which is under the GNU GPL: with `WOOF_ENABLE_GOTM=1` the combined program is subject to the GPL if you pass
+  it on to others. Without it the option is refused by name. Every closure E3SM's GOTM runs is covered
+  (k-epsilon, Mellor-Yamada, the generic length scale, the algebraic ones), word-exact against E3SM's step in
+  exact mode in 21 cases. Correct mode adds `woof_e3sm_gotm_redi` and `woof_e3sm_gotm_surface`. CVMix
+  beside it and columns of fewer than three levels are refused.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its
-  vorticity reads. The wave-driven
-  (Langmuir) options and
-  `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and time-varying forcing stay
+  vorticity reads.
+  `config_cvmix_kpp_use_enhanced_diff = .false.` is refused by name. Wetting and drying and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
@@ -4483,7 +4545,9 @@ Magnus factor on kelvin instead of Celsius; woof corrects it by default. On a sy
 oracle needs a patch, because WRFDA cannot read lightning per slot.
 WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
 `--fgat-radar-obs` per slot): WRFDA's file, operator and QC for 3D-Var and
-FGAT, ported from WRFDA 4.8.1. In exact mode it matches compiled WRFDA to 1e-12 in the
+FGAT, ported from WRFDA 4.8.1. `--radar-use rv,rhv` adds rain, snow and
+graupel retrieved from reflectivity, `rqv` humidity in cloud, and `--radar-null-echo` removes rain
+the radar does not see. In exact mode it matches compiled WRFDA to 1e-12 in the
 cost on a synthetic case and on WRFDA's own radar tutorial.
 `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
 `be.dat` from woof or WRF history files (NMC 24 h minus 12 h pairs, or
@@ -6004,8 +6068,9 @@ carry none of the following. Each is off until selected:
   with `WOOF_MAC_NATIVE_LIBM=1`. Receipts carry a `metal_cuda_libm` block.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
   (`WOOF_ENABLE_NEMO=1`), **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`)
-  and SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C), under
-  `optional/`.
+  SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C) and **GOTM**
+  (`WOOF_ENABLE_GOTM=1`, GNU GPL: the combined program is subject to the GPL if
+  you pass it on to others), under `optional/`.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

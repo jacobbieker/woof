@@ -1510,7 +1510,9 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                        'plan': plan.receipt(), 'clock': clock,
                                        **({'blocks': bplan.receipt()} if bplan is not None else {})}},
                      default=str), flush=True)
-    print(boundary_warning(rates), file=sys.stderr, flush=True)
+    _warning = boundary_warning(rates)
+    if _warning is not None:
+        print(_warning, file=sys.stderr, flush=True)
     job = out / 'lts-classes'
     job.mkdir(parents=True, exist_ok=False)
     from concurrent.futures import ThreadPoolExecutor

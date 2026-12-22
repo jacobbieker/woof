@@ -700,6 +700,8 @@ DEFAULT_OFF = frozenset({
     'opt_snow_compact',
     # Blowing-snow sublimation (opt-in), dropped at its default 'off'.
     'blowing_snow',
+    # Per-cell cumulus spacing on hex meshes (opt-in), dropped when false.
+    'cumulus_cell_dx',
     # Noah-MP scale-aware ground SCF selector, absent at its default 1.
     'opt_scf',
 })
