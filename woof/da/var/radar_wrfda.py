@@ -414,9 +414,7 @@ def radar_backgrounds(fgs, xbs, first, xb0) -> list:
     the one before it had there: exact mode does the same, by default each
     slot has its own.  Nor does it reset a species a slot's file lacks (a
     ``wrfinput`` as the first slot has no ice, snow or graupel): exact mode
-    keeps the later slot's and takes the scheme from ``first`` (WRFDA reads
-    the namelist's); by default the species is zero there and each file
-    names its own scheme.
+    keeps the later slot's; by default the species is zero there.
     """
     if _exact():
         names, fgs = [n for _, n in _HYDRO], [copy.copy(f) for f in fgs]
@@ -424,7 +422,6 @@ def radar_backgrounds(fgs, xbs, first, xb0) -> list:
         for f in reversed(fgs):
             held.update({n: f.fields[n] for n in names if n in f.fields})
             f.fields = {**f.fields, **held}
-            f.attrs = {**f.attrs, "MP_PHYSICS": first.attrs.get("MP_PHYSICS", 0)}
     out = [radar_background(f, x) for f, x in zip(fgs, xbs)]
     if _exact():
         last = radar_background(first, xb0)
