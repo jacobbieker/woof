@@ -101,7 +101,8 @@ def chemistry_admitted(arguments, execution, moving, physics_map) -> bool:
     cycle (its update of the scalars knows no species rows)."""
     cycles = getattr(arguments, 'jedi_background', False) or getattr(arguments, 'da_analysis', None)
     return not (splits_mesh(execution) or cycles or physics_map is not None
-                or (moving is not None and not getattr(moving, 'fixed_mesh', False)))
+                or (moving is not None and not getattr(moving, 'fixed_mesh', False)
+                    and (execution is not None or moving.control is not None)))
 
 
 def nudging_partitioned(execution, moving) -> bool:
@@ -2701,17 +2702,18 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                OutputDiagnostics(session, dycore, halo=halo))
                 # The diagnostics' elapsed-time clocks (lightning, HAILCAST) run on the physics clock of a continuation.
                 diagnostics.step_offset = physics_step_offset
-            from ..mpasdiag.solar_sites_v842 import runtime_refusal as solar_sites_refusal
+            from ..mpasdiag.solar_sites_v842 import config_sites, runtime_refusal as solar_sites_refusal
             refused = solar_sites_refusal(config, diagnostics=diagnostics, moving=moving, execution=execution)
             if refused is not None:
                 raise ValueError(refused)
-            if resumed and getattr(session, 'solar_sites', None) is not None:
-                session.solar_sites.restore(moving.carrier.get('solar_sites'))
             # The writer binds the stream contract of the session's route row (route_table.stream_contract).
             streams_type = getattr(execution, 'streams_type', None) or PhysicsStreams
             output=output_lifetime.enter_context(streams_type(session,streams,out,final_time=stop,
                 diagnostics=diagnostics,
                 history_from_minutes=getattr(arguments, 'history_from_minutes', 0.0)))
+            if resumed and config_sites(config):
+                # The writer's construction set the window up (SolarSitesModule.setup).
+                session.solar_sites.restore(moving.carrier.get('solar_sites'))
             if not rank_execution and getattr(moving, 'fixed_mesh', False):
                 moving.open_checkpoint_writer()
                 output_lifetime.callback(moving.close_checkpoint_writer)

@@ -19,6 +19,7 @@ def test_chemistry_runs_on_one_card_with_checkpoints():
     assert not chemistry_admitted(plain, RANKS, fixed, None)
     assert not chemistry_admitted(plain, object(), None, None)                              # ranks, rate classes
     assert not chemistry_admitted(plain, ONE, SimpleNamespace(fixed_mesh=False, control=None), None)   # moving
+    assert chemistry_admitted(plain, None, SimpleNamespace(control=None), None)             # one mesh, no controller
     assert not chemistry_admitted(plain, ONE, fixed, object())                              # a remapped resume
     for cycle in (dict(jedi_background=True), dict(da_analysis="a.nc")):
         assert not chemistry_admitted(SimpleNamespace(**cycle), ONE, fixed, None)

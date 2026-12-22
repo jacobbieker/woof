@@ -107,10 +107,15 @@ def extend_registry(root, active: set[str]) -> None:
             ET.SubElement(stream, "var", {"name": name, "packages": HISTORY_PACKAGE})
 
 
+def config_sites(config: Any) -> bool:
+    """Whether the run keeps the site window."""
+    solar = getattr(config, "solar_output", None)
+    return solar is not None and solar.sites is not None
+
+
 def runtime_refusal(config: Any, *, diagnostics: Any, moving: Any, execution: Any) -> str | None:
     """Why this run cannot keep the site window, as a sentence; None when it can (or asks for none)."""
-    solar = getattr(config, "solar_output", None)
-    if solar is None or solar.sites is None:
+    if not config_sites(config):
         return None
     from ..mpasphys.features_v842 import splits_mesh
     lead = "--physics solar_sites on the MPAS suite route"
