@@ -1909,11 +1909,13 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   `tests/test_cu_kfcup_mskf_256_levels_gpu.py` and each family's
   256-level test). KF-CuP's recorded CUDA stop on that case (negative
   accumulated `rainc`, a binary32 rounding in the capped downdraft) is
-  fixed by `kf_capped_downdraft_rain_floor`; EVIDENCE_PLACEHOLDER.
-  A generic-seam microphysics whose coefficient tables are absent (mp38's
+  fixed by `kf_capped_downdraft_rain_floor`: a 5 km, 149-level summer
+  case with it runs its hour on CUDA with KF-CuP called every step and
+  no negative `rainc`. The recorded row keeps the old case's outcome. A
+  generic-seam microphysics whose coefficient tables are absent (mp38's
   `qr_acr_qg_mp38V1.dat`, ISHMAEL's) is staged or refused by name at the
-  forecast door, not inside the first step. The Metal entries, KF-CuP's 128-level
-  refusal among them, predate the WRF
+  forecast door, not inside the first step. The Metal entries, KF-CuP's
+  128-level refusal among them, predate the WRF
   4.8.0 sync: the case runs the default Grell-Freitas
   (`gfl_873b414`), which is refused on Metal, so they refresh after the
   GF Metal port lands.
