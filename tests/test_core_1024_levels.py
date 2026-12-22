@@ -60,6 +60,7 @@ def test_the_level_parallel_solve_is_refused_by_name_where_it_is_left_out(monkey
         nx=8, ny=8, nz=nz, dx=1000.0, dy=1000.0, ztop=20000.0, dt=1.0,
         run_seconds=0.0)
     why = r"WOOF_ACOUSTIC_KPAR=1.*got nz=257.*shared memory"
+    monkeypatch.delenv("WOOF_ACOUSTIC_KPAR", raising=False)
     check(cfg(257))
     monkeypatch.setenv("WOOF_ACOUSTIC_KPAR", "1")
     monkeypatch.setattr("woof.wrf_exact.ENABLED", False)
@@ -83,6 +84,7 @@ def test_the_level_parallel_switch_says_where_the_column_kernel_runs(monkeypatch
     from woof.physics_vertical_contract import acoustic_kpar_notice as notice
 
     monkeypatch.setattr("woof.wrf_exact.ENABLED", False)
+    monkeypatch.delenv("WOOF_ACOUSTIC_KPAR", raising=False)
     assert notice({1: 200}) is None                # the switch is not set
     monkeypatch.setenv("WOOF_ACOUSTIC_KPAR", "1")
     assert notice({1: 192, 2: 60}) is None
@@ -97,6 +99,63 @@ def test_the_level_parallel_switch_says_where_the_column_kernel_runs(monkeypatch
     for nz in (192, 193, 256):
         ac._w_phi_launch(SimpleNamespace(has_msf=True), nz, 8, 8)
     assert taken == ["advance_w_phi_msf_kpar"] + 2 * ["advance_w_phi_msf"]
+
+
+def test_woof_check_prints_the_column_kernel_line(monkeypatch, capsys, tmp_path):
+    from woof.cli import main
+    from woof.core import preflight as pf
+
+    class Stop(Exception):
+        pass
+
+    def stop(*a, **k):
+        raise Stop
+
+    toml = tmp_path / "deep.toml"
+    toml.write_text(
+        "[grid]\nnx = 12\nny = 12\nnz = 200\ndx = 1000.0\ndy = 1000.0\n"
+        "ztop = 20000.0\n[run]\ndt = 1.0\nrun_seconds = 60.0\n",
+        encoding="utf-8")
+    monkeypatch.setattr("woof.wrf_exact.ENABLED", False)
+    monkeypatch.setenv("WOOF_ACOUSTIC_KPAR", "1")
+    # Everything after the line is the memory estimate.
+    monkeypatch.setattr("woof.output_disk.forecast_projection", stop)
+    monkeypatch.setattr(pf, "estimate_experiment", stop)
+    with pytest.raises(Stop):
+        main(["check", str(toml), "--free-gib", "8"])
+    line = capsys.readouterr().err
+    assert line.count("woof check: note: WOOF_ACOUSTIC_KPAR=1") == 1
+    assert "d01 (nz=200)" in line
+
+
+@pytest.mark.parametrize("module, levels", [
+    ("prepared_domain_tree_forecast",
+     "{domain.grid_id: domain.run.nz for domain in exp.domains}"),
+    ("prepared_single_domain_forecast", "{1: cfg.nz}")])
+def test_the_prepared_runners_print_the_column_kernel_line(module, levels):
+    """Read from the source: each runner needs a prepared case and a card."""
+    import ast
+    import importlib.util
+    from pathlib import Path
+
+    tree = ast.parse(Path(importlib.util.find_spec(f"woof.{module}").origin)
+                     .read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and getattr(n.func, "id", "") == "acoustic_kpar_notice"]
+    assert [ast.unparse(c.args[0]) for c in calls] == [levels]
+    assert any(isinstance(n, ast.Call) and getattr(n.func, "id", "") == "print"
+               and "{kpar_line}" in ast.unparse(n) for n in ast.walk(tree))
+
+
+def test_nest_top_keeps_the_included_level_parallel_entry_shallow():
+    """nest_top pulls in acoustic.cu whole.  Its tier is defined after that
+    header, so the header's shared arrays stay at the file's own 129 levels."""
+    from woof.core.kernels import module_source_int_defines
+
+    source = module_source_int_defines("nest_top", (("WPHI_MAX_LEV", 1025),))
+    entry = source.index("advance_w_phi_msf_kpar(")
+    assert source.index("#define WPHI_MAX_LEV 129") < entry
+    assert entry < source.index("#define WPHI_MAX_LEV 1025")
 
 
 def test_the_paired_rrtmgp_solvers_are_priced_above_256_levels():
