@@ -35,6 +35,10 @@ CP_DRY = 1004.5
 U_REF = 5.0
 #: Constant-flow-rate drive relaxation time (s), as phase 1.
 DRIVE_TAU_S = 10.0
+#: Equal latitude bands run_canyon reports apart.
+LATITUDE_ROWS = 5
+#: Relaxation time (s) of the wind along the street.
+AXIAL_TAU_S = 1.0
 RADIUS = 12.0 * H / (2.0 * math.pi)
 #: Phase-1 gates (obstacle_cube.GATES); wide bands.
 CUBE_GATES = {"reattach": (0.8, 2.6), "separate": (0.2, 1.6), "leak": (None, 0.05)}
@@ -159,9 +163,25 @@ def edge_frames(mesh):
     return n, east, north
 
 
-def _case_state(mesh, nz: int, ztop: float):
-    """Flat, hydrostatic, isothermal and at rest (make_synthetic_x1_case on
-    uniform levels)."""
+#: The canyon's neutral potential temperature (K), obstacle_canyon's.
+THETA_NEUTRAL = 300.0
+STRATIFICATIONS = ("isothermal", "neutral")
+
+
+def neutral_profile(z, theta=THETA_NEUTRAL):
+    """``(exner, pressure, density)`` of a dry hydrostatic column of uniform
+    potential temperature over 1000 hPa (MPAS's constants)."""
+    exner = 1.0 - 9.80616 * np.asarray(z, np.float64) / (CP_DRY * theta)
+    pressure = 1.0e5 * exner ** (CP_DRY / 287.0)
+    return exner, pressure, pressure / (287.0 * theta * exner)
+
+
+def _case_state(mesh, nz: int, ztop: float, stratification: str = "isothermal"):
+    """Flat, hydrostatic and at rest on uniform levels: isothermal
+    (make_synthetic_x1_case's 288 K, stably stratified: theta rises 0.98 K
+    per 100 m) or neutral (uniform theta, as phase 1's cases)."""
+    if stratification not in STRATIFICATIONS:
+        raise ValueError(f"stratification {stratification!r} must be one of {STRATIFICATIONS}")
     import woof.hex.driver as hex_driver
     from woof.hex.vertical import build_vertical_grid
 
@@ -175,11 +195,20 @@ def _case_state(mesh, nz: int, ztop: float):
     original = hex_driver.build_vertical_grid
     hex_driver.build_vertical_grid = uniform
     try:
-        return hex_driver.make_synthetic_x1_case(
+        case = hex_driver.make_synthetic_x1_case(
             mesh, n_vert_levels=nz, ztop=ztop, perturbation_amplitude=0.0,
             wind_speed=0.0, n_scalars=1)
     finally:
         hex_driver.build_vertical_grid = original
+    if stratification == "isothermal":
+        return case
+    zgrid = np.asarray(case.vertical_grid.zgrid, np.float64)
+    exner, pressure, density = neutral_profile(0.5 * (zgrid[:-1] + zgrid[1:]))
+    rho = density / np.asarray(case.vertical_grid.zz, np.float64)
+    rho_theta = rho * THETA_NEUTRAL
+    return replace(case, state=replace(case.state, rho=rho, rho_theta=rho_theta),
+                   reference=replace(case.reference, rho_base=rho.copy(), rho_theta_base=rho_theta.copy(),
+                                     pressure_base=pressure, exner_base=exner))
 
 
 def _f32(record):
@@ -197,7 +226,7 @@ def mesh_radius(mesh) -> float:
 
 
 def build(level=4, zoom=1.0, *, nz=40, ztop=5 * H, dt=0.1, sub_steps=8,
-          smagorinsky=True, radius=RADIUS, balanced=True, kernel_cache=None):
+          smagorinsky=True, radius=RADIUS, balanced=True, stratification="isothermal", kernel_cache=None):
     """``(mesh, driver, frames)``: the resident driver with the solid-body
     wind ``U_REF cos(lat)`` everywhere.
 
@@ -207,7 +236,10 @@ def build(level=4, zoom=1.0, *, nz=40, ztop=5 * H, dt=0.1, sub_steps=8,
     feels ``u (u - U_REF) sin(lat)/R`` rather than the whole cyclostrophic
     pressure gradient ``U_REF^2 sin(lat) cos(lat)/R`` (which otherwise drives
     a full-depth meridional circulation off the ground).  Both shrink
-    as 1/R."""
+    as 1/R.
+
+    ``stratification`` is ``"isothermal"`` (stable) or ``"neutral"``
+    (:func:`_case_state`)."""
     from woof.hex.config_v841 import V841DryDycoreConfig
     from woof.hex.cuda_driver import CudaDryDycoreDriver
     from woof.hex.driver import TerrainMetrics
@@ -221,7 +253,7 @@ def build(level=4, zoom=1.0, *, nz=40, ztop=5 * H, dt=0.1, sub_steps=8,
             mesh.arrays[name] = (2.0 * omega * np.sin(np.asarray(mesh.arrays[lat], np.float64))
                                  ).astype(np.asarray(mesh.arrays[name]).dtype)
     nc, mx = mesh.dimensions["nCells"], mesh.dimensions["maxEdges"]
-    case = _case_state(mesh, nz, ztop)
+    case = _case_state(mesh, nz, ztop, stratification)
     normal, east, _ = edge_frames(mesh)
     lat_e = np.asarray(mesh.arrays["latEdge"], np.float64)
     pattern = np.sum(normal * east, 1) * np.cos(lat_e)
@@ -320,6 +352,26 @@ class Drive:
         u += change
         driver.atmosphere.state.rho_u += rho_edge * change
 
+    def enable_axial_hold(self, mesh, frames, *, dt, tau_s=AXIAL_TAU_S):
+        """Relax the wind along the street (northward) to zero over ``tau_s``:
+        phase 1's four identical rows have none.  Left free, the sphere sends air along the street from both
+        sides to the equator, where it rises across the whole street."""
+        cp = self.cp
+        slot, pinv = cell_wind_operator(mesh)
+        _, _, north = edge_frames(mesh)
+        self.axial = dict(slot=cp.asarray(slot), pinv=cp.asarray(pinv[:, 1].astype(np.float32)),
+                          north=cp.asarray(np.sum(frames["normal"] * north, 1).astype(np.float32)),
+                          gain=np.float32(-0.5 * (1.0 - math.exp(-dt / tau_s))))
+
+    def stop_axial(self, driver):
+        cp, a = self.cp, self.axial
+        u = driver.atmosphere.saved.normal_velocity
+        v = cp.einsum("cm,lcm->lc", a["pinv"], u[:, a["slot"]])
+        change = a["gain"] * (v[:, self.c0] + v[:, self.c1]) * a["north"]
+        rho = driver.atmosphere.state.rho
+        u += change
+        driver.atmosphere.state.rho_u += cp.float32(0.5) * (rho[:, self.c0] + rho[:, self.c1]) * change
+
     def amplitude(self, u):
         return float(self.cp.mean(u[self.upper] @ self.weight))
 
@@ -327,6 +379,8 @@ class Drive:
         cp = self.cp
         if getattr(self, "mix_l2", None) is not None:
             self.mix(driver)
+        if getattr(self, "axial", None) is not None:
+            self.stop_axial(driver)
         u = driver.atmosphere.saved.normal_velocity
         delta = np.float32((U_REF - self.amplitude(u)) * self.gain)
         if delta == 0:
@@ -415,6 +469,29 @@ def _crossings(x, u, x_lee, x_wind):
     ahead = (x < x_wind) & (x > x_wind - 2.0 * H) & (u < 0.0)
     separate = x_wind - float(x[ahead].min()) if ahead.any() else np.nan
     return reattach / H, separate / H
+
+
+def vortex(section, z_w, height):
+    """``(x, z, psi, ref)`` of a street section ``(nlev, nbins)`` of the wind
+    across it: the streamfunction's minimum below the roofs (fractions of the
+    street's width and of ``height``), its depth over ``ref height`` and the
+    wind at 2 ``height``.  No air going back anywhere: ``(None, None, None,
+    ref)``.  A vortex centred in the roof layer has reverse flow at every
+    level below it; it counts here, though ``vortices`` is then 0."""
+    z_mass = 0.5 * (z_w[1:] + z_w[:-1])
+    ref = float(section[(z_mass > 1.9 * height) & (z_mass < 2.1 * height)].mean())
+    psi = np.cumsum(section * np.diff(z_w)[:, None], axis=0)[z_mass < height]
+    k, i = np.unravel_index(np.argmin(psi), psi.shape)
+    if not psi[k, i] < 0.0:
+        return None, None, None, ref
+    return (float((i + 0.5) / section.shape[1]), float(z_mass[k] / height),
+            float(-psi[k, i] / (ref * height)), ref)
+
+
+def last_bit(values, seed: int):
+    """``values`` (float32) with a random tenth moved up by one last bit."""
+    pick = np.random.default_rng(seed).random(values.shape) < 0.1
+    return np.where(pick, np.nextafter(values, np.float32(np.inf)), values).astype(values.dtype)
 
 
 def _sample_steps(n_total, n_avg, every=10):
@@ -559,13 +636,31 @@ def _surface_theta_watts(driver, mesh) -> float:
 def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
                sub_steps=8, nz=40, aspect=1.0, radius=RADIUS, balanced=True,
                vertical_mixing=True, lat_extent=88.0, report=None,
-               heat: str | None = None, delta_t: float = 10.0) -> dict:
+               heat: str | None = None, delta_t: float = 10.0,
+               stratification: str = "neutral", hold_axial: bool = True, band_degrees: float = 30.0,
+               seed: int = 0) -> dict:
     """The street canyon; metrics as obstacle_canyon (vortices, floor/roof
     wind, vortex centre) from the equatorial band.  The bars run to |lat| <
     ``lat_extent``; bars that stop at 60 degrees leave the street open at both
     ends and the air takes the way round (a uniform -0.2 U(2H) back-flow, no
     vortex, at 2.7 m and at 1.3 m), so the default runs them almost pole to
     pole, the closed analogue of phase 1's periodic 2-D canyon.
+
+    ``stratification`` is ``"neutral"`` as on the WRF route, or
+    ``"isothermal"`` (theta rises 0.2 K over the roof height).
+    ``hold_axial`` holds the wind along the street at zero
+    (:meth:`Drive.enable_axial_hold`), as in phase 1's four identical rows;
+    without it air enters the street along its axis and rises near the
+    equator, and the unheated street has hardly a vortex.  ``circulation``
+    and ``upflow`` (:func:`woof.verify.cases.obstacle_canyon.street_circulation`)
+    tell the two apart; ``vortex_psi`` does not.
+    The section is the mean of the streets at |lat| < ``band_degrees``.  The
+    flow still varies with latitude, widely once a wall is heated, so one row
+    of cells at the equator is no measure of the case: ``circulation_rows``
+    gives five equal latitude bands and ``circulation_minutes`` each minute.
+    ``seed`` other than 0 moves a tenth of the starting edge momenta by
+    their last bit.
+    ``vortex_psi_minutes`` is the vortex strength in each minute of the run.
 
     ``heat`` (``"leeward"``, ``"windward"`` or ``"walls"``) turns on
     obstacle_heat_opt = 1 with those walls ``delta_t`` K above the air
@@ -580,10 +675,14 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     import time
 
     from woof.hex import obstacles as hex_obstacles
+    from woof.verify.cases.obstacle_canyon import street_circulation
 
     height = aspect * H
     mesh, driver, frames = build(level, zoom, nz=nz, ztop=5 * height, dt=dt, sub_steps=sub_steps,
-                                 radius=radius, balanced=balanced)
+                                 radius=radius, balanced=balanced, stratification=stratification)
+    if seed:
+        momentum = driver.atmosphere.state.rho_u
+        momentum[...] = driver.cp.asarray(last_bit(driver.cp.asnumpy(momentum), seed))
     settings = hex_obstacles.ObstacleSettings()
     if heat is not None:
         # The settings need both temperatures; heat_walls then holds only
@@ -613,6 +712,8 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     drive = Drive(driver, mesh, frames, dt=dt, height=height)
     if vertical_mixing:
         drive.enable_vertical_mixing(mesh, frames, dt=dt)
+    if hold_axial:
+        drive.enable_axial_hold(mesh, frames, dt=dt)
     slot, pinv = cell_wind_operator(mesh)
     a = mesh.arrays
     lat = np.asarray(a["latCell"], np.float64)
@@ -621,7 +722,8 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     period = 2 * H
     xs = np.mod(lon * mesh_radius(mesh), period)
     spacing = float(np.sqrt(np.asarray(a["areaCell"], np.float64).mean()))
-    band = np.flatnonzero(np.abs(y) < 0.75 * spacing)
+    half = max(math.radians(band_degrees) * mesh_radius(mesh), 0.75 * spacing)
+    band = np.flatnonzero(np.abs(y) < half)
     street = band[xs[band] < H]
     z_w = frames["z_w"]
     z_mass = 0.5 * (z_w[1:] + z_w[:-1])
@@ -630,8 +732,19 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     cp = driver.cp
     nbins = 10
     bins = np.minimum((xs[street] / H * nbins).astype(int), nbins - 1)
-    u_bins = np.zeros((nz, nbins))
-    counts = np.bincount(bins, minlength=nbins).astype(float)
+    rows = np.minimum(((y[street] + half) / (2.0 * half) * LATITUDE_ROWS).astype(int), LATITUDE_ROWS - 1)
+    # Cell weights of each (row, bin) mean; a bin no cell of the row falls in is left at zero.
+    share = np.zeros((LATITUDE_ROWS, nbins, street.size))
+    share[rows, bins, np.arange(street.size)] = 1.0
+    share /= np.maximum(share.sum(axis=2, keepdims=True), 1.0)
+    whole = np.zeros((nbins, street.size))
+    whole[bins, np.arange(street.size)] = 1.0
+    whole /= np.maximum(whole.sum(axis=1, keepdims=True), 1.0)
+    # Sums over the averaging window and over the running minute, on the street's cells.
+    u_sum, w_sum = np.zeros((nz, street.size)), np.zeros((nz + 1, street.size))
+    u_minute, w_minute = np.zeros_like(u_sum), np.zeros_like(w_sum)
+    per_minute = max(int(round(60.0 / dt)), 1)
+    psi_minutes, circulation_minutes = [], []
     started = time.perf_counter()
     for step in range(n_total):
         driver.atmosphere = driver.step_device().atmosphere
@@ -647,21 +760,36 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
                 on = cp.asnumpy(driver.obstacles.heat.ts) > 0
                 # Real heat: -pi sf = hc (T_s - T), W m-2 per surface.
                 flux_sum += float((-sf * exner[:, None])[on].mean())
-        if step in sampled:
+        if step in sampled or step % 10 == 0:
             u = cp.asnumpy(driver.atmosphere.saved.normal_velocity).astype(np.float64)
-            east = cell_winds(u, slot, pinv)[:, street, 0]
-            for b in range(nbins):
-                u_bins[:, b] += east[:, bins == b].mean(axis=1) if counts[b] else 0.0
+            east = np.einsum("cm,lcm->lc", pinv[street, 0], u[:, slot[street]])
+            rho = cp.asnumpy(driver.atmosphere.state.rho)[:, street].astype(np.float64)
+            w = cp.asnumpy(driver.atmosphere.state.rho_w)[:, street].astype(np.float64)
+            w[1:-1] /= 0.5 * (rho[1:] + rho[:-1])          # flat ground: zz = 1
+            if step in sampled:
+                u_sum += east
+                w_sum += w
+            if step % 10 == 0:
+                u_minute += east
+                w_minute += w
+        if (step + 1) % per_minute == 0:
+            psi_minutes.append(vortex(u_minute @ whole.T, z_w, height)[2])
+            u_mean, w_mean = u_minute @ whole.T, w_minute @ whole.T
+            circulation_minutes.append(street_circulation(
+                u_mean, w_mean, z_w, height, H, vortex(u_mean, z_w, height)[3])[0])
+            u_minute[:] = 0.0
+            w_minute[:] = 0.0
         if report is not None and step % 1000 == 0:
             report(step, time.perf_counter() - started)
     seconds = time.perf_counter() - started
-    u_bins /= len(sampled)
-    ref = float(u_bins[(z_mass > 1.9 * height) & (z_mass < 2.1 * height)].mean())
+    u_sum /= len(sampled)
+    w_sum /= len(sampled)
+    u_bins, w_bins = u_sum @ whole.T, w_sum @ whole.T
+    vortex_x, vortex_z, vortex_psi, ref = vortex(u_bins, z_w, height)
+    circulation, upflow = street_circulation(u_bins, w_bins, z_w, height, H, ref)
+    circulation_rows = [street_circulation(u_sum @ row.T, w_sum @ row.T, z_w, height, H, ref)[0]
+                        for row in share]
     in_canyon = z_mass < height
-    dz = np.diff(z_w)
-    psi = np.cumsum(u_bins * dz[:, None], axis=0)
-    sub = np.where(in_canyon[:, None], psi, np.inf)
-    kz, ix = np.unravel_index(np.argmin(sub), sub.shape)
     centre_col = nbins // 2
     column = u_bins[in_canyon, centre_col]
     vortices = int(np.count_nonzero(np.diff(np.sign(column)) != 0))
@@ -675,9 +803,10 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
                       canyon_theta_rise=float((theta - theta0)[np.ix_(below, street)].mean()),
                       budget_air_j=air, budget_surface_j=surface,
                       budget_closure=air / surface if surface else float("nan"))
-    return dict(vortex_x=float((ix + 0.5) / nbins) if vortices else None,
-                vortex_z=float(z_mass[kz] / height) if vortices else None,
-                vortex_psi=float(-sub[kz, ix] / (ref * height)) if vortices else None, **heated,
+    return dict(vortex_x=vortex_x, vortex_z=vortex_z, vortex_psi=vortex_psi,
+                circulation=circulation, upflow=upflow, circulation_rows=circulation_rows,
+                circulation_minutes=circulation_minutes, band_degrees=float(band_degrees), hold_axial=bool(hold_axial),
+                vortex_psi_minutes=psi_minutes, stratification=stratification, seed=seed, **heated,
                 floor_u=float(u_bins[0, centre_col] / ref), roof_u=float(u_bins[roof, centre_col] / ref),
                 vortices=vortices,
                 centre_u=(column / ref).tolist(), u_ref=ref, cells=int(lat.size),
