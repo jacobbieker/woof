@@ -39,7 +39,7 @@ With land ice (:mod:`.land_ice`) ``surfacePressure`` carries its weight, its
 melt's inputs follow step 10's attenuation coefficients (at the mid-step call
 too) and ``pressureAdjustedSSH`` loses its draft.
 
-Refused by name: what the E3SM lane's step does not carry yet (frazil, the vertex kinetic energy, APVM,
+Refused by name: what the E3SM lane's step does not carry yet (the vertex kinetic energy, APVM,
 subgrid wetting and drying, spatially variable upwind,
 a pressure gradient other than 'pressure_and_zmid', an equation of state
 other than 'jm').
@@ -57,7 +57,7 @@ from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 
 from woof import quirk_corrections
 
-from . import constants, cvmix, land_ice
+from . import constants, cvmix, frazil, land_ice
 
 #: correction key: the Richardson number of a level no edge reaches
 RI_UNSET_KEY = "woof_e3sm_ri_unset_levels"
@@ -87,7 +87,6 @@ THICK_EDGE_DRAG = {"centered": 1, "harmonic-mean": 2}
 #: options E3SM's ocn_diagnostic_solve acts on that the lane does not carry
 #: yet, with the value it carries
 NOT_CARRIED = {
-    "config_use_frazil_ice_formation": False,
     "config_include_KE_vertex": False,
     "config_apvm_scale_factor": 0.0,
     "config_use_subgrid_wetting_drying": False,
@@ -289,8 +288,8 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
 
     sp, ice = f["seaIcePressure"], land_ice.pressure_on(configs)
     _launch("ocn_diag_surface_pressure_e3sm", nc, (
-        d["surfacePressure"], f["atmosphericPressure"], sp, sp, f["landIcePressure"] if ice else sp, i32(nc), i32(0),
-        i32(ice)))
+        d["surfacePressure"], f["atmosphericPressure"], sp, f["frazilSurfacePressure"] if frazil.on(configs) else sp,
+        f["landIcePressure"] if ice else sp, i32(nc), i32(frazil.on(configs)), i32(ice)))
 
     # the equation of state: every level of nCellsAll cells
     every_level = cp.full(m["maxLevelCell"].shape, nl, dtype=np.int32)

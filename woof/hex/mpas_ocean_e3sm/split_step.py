@@ -49,6 +49,7 @@ E3SM:
   absorption are :mod:`.forcing`;
 * the land-ice fluxes and the subglacial runoff are :mod:`.land_ice`
   (:func:`.land_ice.pre_step` before each step, as :func:`run_case` does);
+* frazil ice is :mod:`.frazil` (:func:`.frazil.pre_step` before that);
 * ``ocn_time_integrator_rk4`` ('RK4') is :mod:`.rk4`.
 
 Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
@@ -81,7 +82,7 @@ from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 
 from . import constants
 from . import diagnostics as e3diag
-from . import cvmix, eddy, land_ice, outside_columns, rk4
+from . import cvmix, eddy, frazil, land_ice, outside_columns, rk4
 from . import forcing as surface
 from . import tendency, tracer_advection, vertical_remap, vmix
 
@@ -477,6 +478,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     surface.check_pools(pools=pools, configs=configs)
     cvmix.check_pools(pools=pools, configs=configs)
     land_ice.check_pools(pools=pools, configs=configs)
+    frazil.check_pools(pools=pools, configs=configs)
     outside_columns.define(pools=pools, configs=configs)
     if integrator(configs) == "RK4":
         rk4.rk4_step(dt=dt, pools=pools, configs=configs, launch=_launch, surface_fields=_surface_fields)
@@ -1115,6 +1117,8 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
                             diagnostics=dev["diagnostics"], forcing=dev["forcing"], vertical_mesh=dev["verticalMesh"],
                             configs=configs)
     # ocn_forward_mode_run before ocn_timestep (the driver's GM_init ran at its init)
+    frazil.pre_step(dt=case["dt"], mesh=dev["mesh"], state=st, tracers=tr, diagnostics=dev["diagnostics"],
+                    forcing=dev["forcing"], configs=configs)
     land_ice.pre_step(dt=case["dt"], mesh=dev["mesh"], state=st, diagnostics=dev["diagnostics"],
                       forcing=dev["forcing"], configs=configs)
     eddy.init(mesh=dev["mesh"], diagnostics=dev["diagnostics"], configs=configs)
