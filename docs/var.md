@@ -1415,13 +1415,17 @@ standard deviations are small (at most 3e-5 kg/kg in the test's); option 3 is th
 - The analysis is `max(q + dq, 0)` for the species the first guess has: `QCLOUD` and `QRAIN` (needed),
   `QICE` with `QSNOW`, and `QGRAUP`. As in WRFDA, negative first-guess values become 0 even without an
   increment.
-- Of the observations `woof var` reads, only a hydrometeor pseudo observation sees these variables
+- In 3D-Var, of the observations `woof var` reads, only a hydrometeor pseudo observation sees these variables
   (WRFDA's others are radar and all-sky radiances, not ported). With any other observations the
   hydrometeors get no increment and the rest of the analysis is option 0's (except with
-  `precondition_cg`, whose weights count the new variables, as WRFDA's do). The option is the base for
-  hydrometeors from an ensemble (`alpha_hydrometeors`), which is not ported yet.
-- 3D-Var, FGAT and the hybrid 3DEnVar take it. The hybrid has dot-product and tier tests but no WRFDA
-  comparison; FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: 4D-Var, 4DEnVar, `multi_inc`, option 1 (total
+  `precondition_cg`, whose weights count the new variables, as WRFDA's do). An ensemble's
+  hydrometeors (below) do reach the analysis with any observations.
+- In 4D-Var (`--4dvar`) they start the window's tangent-linear hydrometeors, as WRFPLUS's `g_moist`, and
+  the adjoint returns their gradient. Conventional observations in later slots then see them through the
+  linear microphysics (evaporation, latent heat, loading). So this needs a window with physics; in an
+  adiabatic one they do nothing, and in slot 1 no observation reads them. The boundary tables
+  (`var4d_lbc`) have no hydrometeors, as in WRFDA, and the outer loops' reruns start from the analysed ones.
+- 3D-Var, FGAT, 4D-Var, their hybrids and 4DEnVar take it. FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: `multi_inc`, option 1 (total
   water), `vert_evalue = 2` with option 3, and a scaling of 0 (WRFDA then skips the
   filter and the standard deviation together).
 
@@ -1436,6 +1440,25 @@ in all 13 fields after the same 29 iterations (a manual run, 2026-12-22).
 Option 2 was compared in the same way, with statistics from ten 6-h WSM6 forecasts (four times each): one
 observation of each species at the level where it has spread, and a negative one with both scalings and
 `max_vert_var8 = 70`. The same limits hold, and the conventional case again has WRFDA's words.
+
+### Hydrometeors from the ensemble (`--alpha-hydrometeors`)
+
+WRFDA's `alpha_hydrometeors` (Python: `HybridConfig(alpha_hydrometeors=True)`; opt-in) gives the hybrid the
+members' cloud water, rain, ice, snow and graupel perturbations. The same `alpha` fields weight them as the
+members' wind, temperature, humidity and surface pressure, so any observation changes the hydrometeors
+through the ensemble's covariances, and a hydrometeor observation changes the other variables. It needs:
+
+- `--cloud-cv-options 2` or `3`. WRFDA stops with option 1; with option 0 it computes the increments and
+  drops them, and woof refuses it. With `--je-factor 1` (no static `B`) the hydrometeors come from the
+  ensemble alone.
+- Members with all five of `QCLOUD`, `QRAIN`, `QICE`, `QSNOW` and `QGRAUP`, or `gen_be_ep2`'s files
+  `qcloud.e001` .. `qgraup.eNNN` (written for `mp_physics` 6 and most later ones).
+
+It works in the hybrid 3DEnVar, the FGAT hybrid and 4DEnVar (each slot its own perturbations). Hybrid 4D-Var
+takes it by the same code at the window's start, with no WRFDA comparison.
+
+Against WRFDA 4.8.1 (`ah3-*` in `tests/test_var_cloud_cv.py`; option 3, ten perturbed WSM6 forecasts as members,
+200 km, `alpha_vertloc_opt = 2`): AH_RESULTS
 
 ## Checked against WRFDA 4.7.1
 
@@ -2409,8 +2432,7 @@ same files and test module). Exact mode, Mac host and pb:
 
 ## Not yet
 
-- Radar and GOES (plan sections 6-11); hydrometeor perturbations in the hybrid
-  (`alpha_hydrometeors`).
+- Radar and GOES (plan sections 6-11).
 - `cv_options` other than 5.
 - FGAT with outer loops or PREPBUFR observations.
 - WRFDA's `A2C`; `cloud_cv_options = 1`; pseudo-observations of `p`, `tpw`, `ztd` and `ref`.

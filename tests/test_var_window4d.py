@@ -558,6 +558,9 @@ def test_hydrometeors_start_the_window_with_cloud_cv_options():
     # WRFPLUS without microphysics has g_qv only
     dry = w4.WindowModel(FakeWindow(5, 4, 3, 4, moist=True), 2, to_device=np.asarray, to_host=np.asarray)
     assert dry.hydro == ()
+    no_mp = _CloudWindow(5, 4, 3, 4, moist=True)
+    no_mp.mp_physics = 0
+    assert w4.WindowModel(no_mp, 2, to_device=np.asarray, to_host=np.asarray).hydro == ()
 
 
 def test_slot_zero_is_wrfda_start_and_qv_persists():

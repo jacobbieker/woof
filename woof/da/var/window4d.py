@@ -480,7 +480,8 @@ class WindowModel:
         #: microphysics, though woof's window then carries qc and qr), and whether :meth:`ad`
         #: returns their adjoint (``cloud_cv_options`` 2 or 3: FourDObsTerm sets it).
         self.hydro = (tuple(k for k in t4.HYDRO_TL_KEYS if k in window.inputs)
-                      if moisture == "advect" and getattr(window, "physics", None) is not None else ())
+                      if moisture == "advect" and getattr(window, "physics", None) is not None
+                      and getattr(window, "mp_physics", 1) else ())
         self.hydro_adjoint = False
         if to_device is None:
             _refuse_metal()

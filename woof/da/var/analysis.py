@@ -639,11 +639,12 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     lightning files carry) to stage 1.
 
     ``be_config`` is the :class:`~woof.da.var.be_dat.BeConfig` of ``da_setup_be_regional``'s
-    namelist settings (default: WRFDA's).  ``cloud_cv_options`` 2 or 3 (opt-in; 3D-Var, FGAT and
-    the hybrid 3DEnVar) adds the hydrometeor control variables: ``xa`` gains ``qcw qrn qci qsn
+    namelist settings (default: WRFDA's).  ``cloud_cv_options`` 2 or 3 (opt-in; 3D-Var, FGAT,
+    4D-Var and their hybrids) adds the hydrometeor control variables: ``xa`` gains ``qcw qrn qci qsn
     qgr`` and the analysis those of :data:`HYDRO_FIELDS` the first guess has
     (:func:`add_hydrometeors`).  Of the observations here only a hydrometeor pseudo observation
-    (:mod:`~woof.da.var.pseudo_wrfda`) sees them, so with others only negative values change (to 0).
+    (:mod:`~woof.da.var.pseudo_wrfda`) sees them, so with others only negative values change (to 0);
+    in 4D-Var the window model does, when its physics carries them.
     """
     if rtm_emulator is not None:
         return _analyse_with_rtm_emulator(dict(locals()))
@@ -947,6 +948,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     analysis holds the ensemble increment with ``var4d.hybrid_increment =
     "add"``, the static one only with ``"wrfda"`` (``da_solve.inc:1030-1033``).
     """
+    cloud = {"cloud_cv_options": b.cloud_cv_options} if getattr(b, "hydro", ()) else {}
     from . import fgat as fm
     from .cost import ReferenceU, VarCost
     from .fourd import FourDObsTerm
@@ -988,7 +990,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
             start, (xb0, grid0) = fg, (xb, grid)
             slots = list(trajectory.slots)
         else:
-            slots = [f if isinstance(f, FirstGuess) else read_first_guess(f, hydrometeors=bool(b.hydro_keys))
+            slots = [f if isinstance(f, FirstGuess) else read_first_guess(f, hydrometeors=bool(cloud))
                      for f in trajectory.slots]
             if len(slots) != nslots:
                 raise ValueError(f"outer loop {it}: the rerun has {len(slots)} slot states, the window {nslots}")
@@ -1037,7 +1039,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
                             **({"lightning": liv} if liv is not None else {}),
                             **({} if lbc_end is None else {"lbc_end": lbc_end}),
                             **({} if rterm is None else {"radiance": rterm}),
-                            cloud_cv_options=b.cloud_cv_options, **jc)
+                            **cloud, **jc)
         xbu = {k: xb0[k] for k in _XBU}
         if ensemble is None:
             cost = VarCost.reference(b, xbu, [term])
@@ -1064,7 +1066,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
             xa_tl = xa if var4d.hybrid_increment == "add" else _hybrid4d_increment(
                 last["cost"].u, xhat[:cv_u], "add")
         wrf = xatowrf(grid0, xb0, xa, check_rh=check_rh, var4d=True)
-        if b.hydro_keys:
+        if cloud:
             wrf.update(add_hydrometeors(start, xa))
         last.update(xa=xa, wrf=wrf, xhat_jl=xhat[cv_u:cv_u + term.control_size] if lbc_end is not None else None)
         if varbc is not None and getattr(term, "radiance", None) is not None and lbc_end is None \
@@ -1355,8 +1357,7 @@ def _var4d_refusals(var4d, tier, first_guesses, *, max_ext_its: int = 1) -> None
       states (the ``c1``..``c4`` coefficients themselves, ``DN``, binary64,
       at least 2 points each way);
     - not options of :func:`analyse` at all, so nothing can ask for them:
-      ``cloud_cv_options`` (always 0 here; the hydrometeor transfers are
-      not ported), and rain observations (``use_rainobs``);
+      rain observations (``use_rainobs``);
     - here: ``var4d.lbc`` without ``var4d.lbc_first_guess`` (or the
       reverse), an unknown ``lbc_end_increment``, and a window model whose
       boundary is not WRFDA's tables (``lbc="wrfda"``); in
