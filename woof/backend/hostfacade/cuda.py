@@ -341,8 +341,8 @@ def _address(x):
 #: hostAlloc's blocks by address: the NumPy buffer that owns the bytes.
 _HOST_BLOCKS: dict = {}
 #: Guards the registry; readers iterate a snapshot taken under it (concurrent ensemble members allocate on their own
-#: threads -- see woof.backend.facade.cuda._HOST_BLOCKS_LOCK).
-_HOST_BLOCKS_LOCK = threading.Lock()
+#: threads, and a finaliser can re-enter -- see woof.backend.facade.cuda._HOST_BLOCKS_LOCK).
+_HOST_BLOCKS_LOCK = threading.RLock()
 
 
 def _host_blocks():
@@ -366,7 +366,7 @@ def _free_host(ptr, block=None):
     with _HOST_BLOCKS_LOCK:
         entry = _HOST_BLOCKS.get(int(ptr))
         if entry is not None and (block is None or entry is block):
-            del _HOST_BLOCKS[int(ptr)]
+            _HOST_BLOCKS.pop(int(ptr), None)     # a finaliser delivered just above may have freed it
 
 
 def _pointer_attributes(ptr):

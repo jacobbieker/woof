@@ -315,7 +315,9 @@ _HOST_BLOCKS: dict = {}
 #: every reader iterates a snapshot taken under it (:func:`_host_blocks`) and never the live dict. THE BREAKAGE: a
 #: Metal 8-member ensemble at ``max_ordinary_members_per_device = 8`` failed a member with "dictionary changed
 #: size during iteration" in the launch path's table read while another member allocated (2026-12-13).
-_HOST_BLOCKS_LOCK = threading.Lock()
+#: Re-entrant: ``_free_host`` runs as a finaliser, which Python can deliver to a thread already inside one of these
+#: sections. With a plain lock that thread waited for itself: a Metal hex forecast hung at step 120 (2026-12-22).
+_HOST_BLOCKS_LOCK = threading.RLock()
 
 
 def _host_blocks():
@@ -348,7 +350,7 @@ def _free_host(ptr, st=None):
     with _HOST_BLOCKS_LOCK:
         entry = _HOST_BLOCKS.get(int(ptr))
         if entry is not None and (st is None or entry[1] is st):
-            del _HOST_BLOCKS[int(ptr)]
+            _HOST_BLOCKS.pop(int(ptr), None)     # a finaliser delivered just above may have freed it
 
 
 def _host_block_at(ptr):
