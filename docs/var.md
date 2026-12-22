@@ -994,7 +994,7 @@ dot-product test with and without `w`, and through `FourDObsTerm` with a TL mode
 WRFDA's radar assimilation (`use_radarobs`; `var/da/da_radar`, the same code in 4.8.1 and 4.7.1), ported from
 WRFDA 4.8.1 in `woof.da.var.radar_wrfda`: Doppler radial velocity (`use_radar_rv`) and rain, snow and graupel
 retrieved from reflectivity (`use_radar_rhv`, `radar_rhv_opt = 1`), and humidity (`use_radar_rqv`), for 3D-Var,
-FGAT, the hybrid 3DEnVar and 4DEnVar.
+FGAT, the hybrid 3DEnVar, 4DEnVar, 4D-Var and hybrid 4D-Var.
 
 ```
 woof var --be be.dat --obs ob.ascii --first-guess fg --out bundle --radar-obs ob.radar [--radar-max-error-rv 5]
@@ -1036,7 +1036,11 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
 - **Ensembles.** The hybrid 3DEnVar and 4DEnVar take radar as they take other observations; in 4DEnVar a slot's radar
   sees that slot's increment. With `--alpha-hydrometeors` the retrieved hydrometeors and the rain in `Vr` also draw on
   the members' hydrometeors.
-- **Refused.** `--4dvar` and `--multi-inc` with radar, one file for FGAT or one per
+- **4D-Var** (`--4dvar`, with `--fgat-radar-obs`). A slot's radar sees the TL model's state at that slot: its winds, its
+  vertical velocity `w` and, with `--cloud-cv-options` 2 or 3, its rain, snow and graupel (`da_transfer_wrftltoxa`). Rain
+  the model does not carry (WSM3's snow and graupel, for one) has no gradient there. RADAR4D_TABLE
+- **Refused.** `--multi-inc` with radar, retrieved hydrometeors or humidity in 4D-Var with several outer loops (WRFDA
+  keeps the first loop's retrieval; radial velocity alone is taken in every loop), one file for FGAT or one per
   slot for 3D-Var, and a slot count other than the observation files'. The reflectivity operators (`use_radar_rf`), the
   background-dependent retrieval (`radar_rhv_opt = 2`) and `cloud_cv_options = 1` are not ported.
 - **The bundle.** The files' names and SHA-256 and the options go into `recipe_sha256`; `notes.var.radar` has the
