@@ -154,6 +154,19 @@ def test_a_configuration_that_asks_for_it_installs_the_option():
     assert getattr(CudaDryDycoreDriver._eddy_sponge_bands_v841, "_hex_eddy_boundary_form", False)
 
 
+def test_an_unpickled_configuration_runs_its_constructor():
+    """A rank that receives the configuration pickled must install the option too."""
+    import pickle
+    from dataclasses import replace
+
+    from woof.hex.config_v841 import V841UpperDampingDryConfig
+
+    config = replace(V841UpperDampingDryConfig(), config_rayleigh_damp_eddy_reference="boundary")
+    function, args = config.__reduce__()
+    assert function.func is V841UpperDampingDryConfig and not args
+    assert pickle.loads(pickle.dumps(config)) == config
+
+
 def test_subcycle_graphs_run_eager_so_the_driving_wind_advances():
     pytest.importorskip("cupy")
     from woof.hex.cuda_subcycle_graphs import SubcycleGraphs
