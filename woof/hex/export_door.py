@@ -652,6 +652,13 @@ def run_follow(args: argparse.Namespace) -> int:
         raise ExportDoorError("--follow needs --follow-frames N, the number of history frames the forecast writes")
     forecast_dir = Path(args.forecast_dir)
     mesh, init = Path(args.mesh), Path(args.init)
+    from . import refine_nests
+
+    # An adapting run (woof hex amr): the frames of every segment, each read with the grid and init that wrote it.
+    adapting = refine_nests.run_record(forecast_dir) is not None
+    if adapting and args.window == "mesh":
+        raise ExportDoorError("--follow --window mesh: the parent changes its mesh as it runs, so its refined core is not "
+                              "one window; give region-latlon:LAT,LON,EW_KM,NS_KM")
     out = Path(args.out) if args.out else forecast_dir / "export"
     scratch_root = Path(args.scratch) if args.scratch else out.parent / (out.name + ".export-scratch")
     render_door.refuse_scratch_inside_out(scratch_root, out)
@@ -680,7 +687,8 @@ def run_follow(args: argparse.Namespace) -> int:
     converted: set[str] = set()
     while exported < args.follow_frames:
         pending, listed = [], set()
-        for p in _history_ready_paths(_history_folder(forecast_dir)):
+        for p in ([path for _, path in refine_nests.closed_frames(forecast_dir)] if adapting
+                  else _history_ready_paths(_history_folder(forecast_dir))):
             if _same_file(p) in converted or _same_file(p) in listed or _before(p, follow_from):
                 continue
             listed.add(_same_file(p))
@@ -689,6 +697,8 @@ def run_follow(args: argparse.Namespace) -> int:
                 continue
             pending.append(p)
         pending = pending[: args.follow_frames - exported]
+        if adapting and pending:
+            (mesh, init), pending = refine_nests.by_mesh(pending)[0]   # the next mesh's frames are the next pass's
         if not pending:
             if time.monotonic() - last_progress > quiet_limit:
                 raise ExportDoorError(
