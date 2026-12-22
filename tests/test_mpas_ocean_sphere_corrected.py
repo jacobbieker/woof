@@ -88,3 +88,15 @@ def test_exact_mode_without_the_opt_in_is_refused_by_name(sphere_init, monkeypat
         _run(sphere_init, "exact", "exact", monkeypatch, opt_in=False)
     assert refusal.value.knob == "config_physics_mode"
     assert "word-exact" in str(refusal.value)
+
+
+def test_the_corrected_sphere_fit_compiles_the_correctly_rounded_asin(monkeypatch):
+    from woof.hex.mpas_ocean import mesh_init_v842 as mi
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    monkeypatch.delenv("WOOF_EXACT_CR", raising=False)
+    sphere = {"mesh:on_a_sphere": True, "config_physics_mode": "correct"}
+    assert mi.trig(sphere, "r8") == "cr_sphere"
+    assert mi.trig({"mesh:on_a_sphere": False, "config_physics_mode": "correct"}, "r8") == "cr"
+    src = mi.module_source("r8", "cr_sphere")
+    assert "MI_CR_SPHERE" in src and "uw_asin" in src and "WOOF_CR_ASIN_FLT64" in src
+    assert "WOOF_CR_ASIN_FLT64" not in mi.module_source("r8", "cr")
