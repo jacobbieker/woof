@@ -171,6 +171,33 @@ def placement(node, streamed=None):
     return geographic, "".join("\t".join(row) + "\n" for row in rows), ij
 
 
+def station_names(cfg):
+    """The names of every station the domain's tslist file lists."""
+    from woof.tslist_bridge import read_stations
+    source = read_stations(cfg.tslist, cfg.max_ts_locs, ideal=cfg.map_proj == 0)[1]
+    return [line.split("\t")[9] for line in source.splitlines()]
+
+
+def warn_absent_from_every_domain(outputs):
+    """One warning for a nest tree, naming the stations that no domain placed.
+
+    ``outputs`` are the run's StationOutput objects. A tree with one domain
+    writing time series already has that domain's own warning.
+    """
+    if len({output.domain for output in outputs}) < 2:
+        return
+    placed = {line.split("\t")[9] for output in outputs
+              for line in output.metadata["plan"].splitlines()}
+    wanted = dict.fromkeys(name for output in outputs for name in output.wanted)
+    absent = [name for name in wanted if name not in placed]
+    if absent:
+        import warnings
+        warnings.warn(
+            f"tslist: no domain of the nest tree wrote a time series for {', '.join(absent)}: "
+            "outside every domain (check the station's latitude and longitude, or i and j)",
+            RuntimeWarning, stacklevel=2)
+
+
 def validate_saved(saved, cfg):
     """Read-only validation before any member of a model restart mutates."""
     from woof.tslist_bridge import validate_files
@@ -223,6 +250,8 @@ class StationOutput:
             directory = saved["directory"]
             ij = np.array([(int(p[1]) - 1, int(p[2]) - 1)
                 for p in (line.split("\t") for line in plan.splitlines())], dtype=np.int32).reshape(-1, 2)
+        # Read now: the end-of-run warning must not depend on the file still being there.
+        self.wanted = station_names(cfg)
         self.unstagger = cfg.tslist_unstagger_winds
         from woof.ensemble.runtime_context import current_capture
         capture = current_capture()
