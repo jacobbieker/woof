@@ -48,6 +48,7 @@ specifics here.
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
   - [Chemistry on the hex mesh](#chemistry-on-the-hex-mesh)
+  - [SFIRE on the hex mesh: a fire patch (in progress, opt-in)](#sfire-on-the-hex-mesh-a-fire-patch-in-progress-opt-in)
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
   - [Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request](#noah-mp-follows-wrf-471s-submodule-e5c0859-at-the-users-request)
@@ -2693,6 +2694,34 @@ Runs with a plan write `FIRE_SUPP_MASK` and `FIRE_SUPP_BREACH_T` to history. Hea
 so the coupled plume responds. No level-set kernel changes. With no plan,
 results are byte-identical; exact mode refuses a plan. Details:
 [docs/fire-suppression.md](../fire-suppression.md).
+
+### SFIRE on the hex mesh: a fire patch (in progress, opt-in)
+
+`woof.hex.fire_patch` puts a regular SFIRE fire grid under a region of hex
+cells and couples it to the resident hex dycore, two-way. The fire is the
+WRF route's SFIRE, called unchanged (`woof.core.sfire.FireState`, and
+`woof.core.sfire_atm` for the fire-wind log law and the heat and water
+release); only the exchange is new. The fire grid lies on the tangent plane
+at the patch centre, in WRF's ideal fire coordinates (metres from the patch's
+south-west corner), so ignition lines are written as for a WRF ideal fire.
+Once per step, from the step-start state, each cell's wind is fitted to its
+edges' normal winds, taken to `fire_wind_height` by WRF's log law and
+interpolated linearly onto the fire grid in the triangles of cell centres;
+the fire advances; each fire cell's heat and water go whole to the Voronoi
+cell holding it (exactly conservative; a fixed-order sum, deterministic);
+and WRF's exponential (or truncated-Gaussian) release turns them into theta
+and qv tendencies, held through every RK stage of the step as WRF holds
+RTHFRTEN and RQVFRTEN. With no patch nothing is imported or launched, and a
+patch with `fire_atm_feedback = 0` leaves every atmosphere word as the run
+without one. Phase 1 is a Python API with an idealised case
+(`woof.verify.cases.hex_fire_patch`: flat ground, constant fuel, CUDA, one
+card, fixed step, no restart). Its oracle is the WRF route on the same fire
+grid (an ARW twin in the same fire-grid wind): the same fire cells burn,
+one-way and coupled (measured on CUDA: identical burnt cells and head after
+two minutes), and the columns receive the fire's power and water to 2e-4. Everything
+phase 1 does not carry (fuel-moisture model, terrain, real fuel, crown fire,
+spotting, suppression, smoke, limited-area meshes, Metal) is refused by name.
+A forecast-door flag with restart, then crown fire, follow.
 
 ## Coupled components (hydrology, ocean, sea ice, land ice)
 
