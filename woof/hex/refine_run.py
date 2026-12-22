@@ -38,6 +38,7 @@ from typing import Any, Mapping
 
 from . import refine_prepare as rp
 from . import refine_schedule as rs
+from .fullstep_lts_admission import BOUNDARY_NOISE
 from .refine_amr import AMR_REFUSE_CELLS, AMR_WARN_CELLS, AmrRefusal, check_epoch, run_refusal
 
 SCHEMA = "gpuwm-hex.amr-run/v1"
@@ -688,6 +689,9 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     out.mkdir(parents=True, exist_ok=True)
     if nests is not None:
         nests.arm(Path(epochs[0]["grid"]))
+    if not _adaptive(options):
+        log(f"amr: {BOUNDARY_NOISE}. --forecast-arg=--adaptive-timestep=on gives every cell one step, up to dx_max / dx_min "
+            "times the cell steps; it takes no --seal-every-hours or --resume yet")
     segments = _Segments(case, casedir, out, end=end, history_minutes=history_minutes, device=device,
                          forecast_args=forecast_args, resident=resident, seal_seconds=seal_seconds,
                          # a live run does not know its finest cell yet: the shortest a dx_min mesh is admitted with
