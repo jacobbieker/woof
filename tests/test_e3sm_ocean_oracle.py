@@ -988,6 +988,15 @@ def test_active_wave_refusals(monkeypatch):
     pools = {**case["pools"], "forcing": {**case["pools"]["forcing"], "significantWaveHeight": None}}
     with pytest.raises(ConfigurationRefusal, match="significantWaveHeight"):
         cvmix.check_pools(pools=pools, configs=correct)
+def test_waves_need_a_boundary_layer_to_start_from():
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    case = _case("e3sm_theory_wave_lwf16_split")
+    cvmix.check_pools(pools=case["pools"], configs=case["config"])
+    depth = np.array(case["pools"]["diagnostics"]["boundaryLayerDepth"])
+    depth[2] = 0.0
+    pools = {**case["pools"], "diagnostics": {**case["pools"]["diagnostics"], "boundaryLayerDepth": depth}}
+    with pytest.raises(ConfigurationRefusal, match="half the top layer on a cold start"):
+        cvmix.check_pools(pools=pools, configs=case["config"])
 
 
 def test_langmuir_options_need_waves():

@@ -250,11 +250,11 @@ def check_pools(*, pools: dict, configs: dict) -> None:
         if missing:
             _refuse("config_use_active_wave", True, "the pools lack " + ", ".join(missing),
                     "the wave model's fields in the pools")
-        partitions, held = int(configs.get("config_n_stokes_drift_wavenumber_partitions", 6)), \
-            pools["forcing"]["stokesDriftZonalWavenumber"].shape
-        if held[-1] != partitions:
-            _refuse("config_n_stokes_drift_wavenumber_partitions", partitions,
-                    f"the pools' stokesDriftZonalWavenumber has shape {held}", "one column per partition")
+        partitions = int(configs.get("config_n_stokes_drift_wavenumber_partitions", 6))
+        for name in STOKES_FIELDS[:2]:
+            if pools["forcing"][name].shape[-1] != partitions:
+                _refuse("config_n_stokes_drift_wavenumber_partitions", partitions,
+                        f"the pools' {name} has shape {pools['forcing'][name].shape}", "one column per partition")
     if kpp_on(configs):
         fields = KPP_FIELDS
         if theory_wave(configs):
@@ -269,6 +269,12 @@ def check_pools(*, pools: dict, configs: dict) -> None:
         if missing:
             knob = "config_use_cvmix_kpp" if kpp_on(configs) else "config_cvmix_use_BLD_smoothing"
             _refuse(knob, True, "the pools lack " + ", ".join(missing), "the option's fields in the pools")
+    if (theory_wave(configs) or active_wave(configs)) and not configs.get("config_use_cvmix_fixed_boundary_layer", False):
+        depth = pools["diagnostics"]["boundaryLayerDepth"][: int(mesh["nCellsArray"][2])]
+        if not bool((depth > 0).all()):
+            _refuse("config_use_cvmix_kpp", True, "the waves act over the last step's boundary layer, "
+                    "and boundaryLayerDepth is not above zero in every computed cell",
+                    "boundaryLayerDepth from a restart, or half the top layer on a cold start as E3SM sets it")
 
 
 def module_source(trig: str = "") -> str:
