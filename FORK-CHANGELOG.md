@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: frazil ice formation (`config_use_frazil_ice_formation`, off by default).
+  Word-exact against E3SM v3.2.0 in exact mode, in all four integrators. Correction
+  `woof_e3sm_frazil_skipped_columns` (on in correct mode): a column the routine skips keeps its
+  accumulated ice, where E3SM brings back the value of two steps before. A caller that steps the lane
+  itself runs `frazil.pre_step` before `land_ice.pre_step`. No default change.
 - Firebrand spotting: the particle compaction and the landing history (area, burn mask, risk,
   likelihood) run on parallel launches instead of one GPU thread, with the serial kernels' words.
 - New correction `wdm7_rain_fall_conserves_water` (correct-mode FQ21, default on; off in exact mode).
