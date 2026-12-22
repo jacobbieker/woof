@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Firebrand spotting: the particle compaction and the landing history (area, burn mask, risk,
+  likelihood) run on parallel launches instead of one GPU thread, with the serial kernels' words.
 - New correction `wdm7_rain_fall_conserves_water` (correct-mode FQ21, default on; off in exact mode).
   WRF 4.8.1's WDM7 (`mp_physics = 26`) caps the rain arriving at a level by what the level above still holds
   after it was emptied, so rain is lost. A level now receives what the level above gave up. Default WDM7
