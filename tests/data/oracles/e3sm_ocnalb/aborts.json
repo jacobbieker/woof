@@ -4,5 +4,6 @@
  "abort_albdif_negative": "(seq_flux_ocnalb_mct) ERROR seq_flux_mct_inparm namelist not initialized",
  "abort_albdir_negative": "(seq_flux_ocnalb_mct) ERROR seq_flux_mct_inparm namelist not initialized",
  "abort_xao_without_anidr": "MCT::m_AttrVect::indexRA_:: FATAL--attribute not found: \"So_anidr\" Traceback:",
- "abort_xao_without_swup": "MCT::m_AttrVect::indexRA_:: FATAL--attribute not found: \"Faox_swup\" Traceback:"
+ "abort_xao_without_swup": "MCT::m_AttrVect::indexRA_:: FATAL--attribute not found: \"Faox_swup\" Traceback:",
+ "orbital_without_ifrad": "MCT::m_AttrVect::indexRA_:: FATAL--attribute not found: \"ifrad\" Traceback:"
 }

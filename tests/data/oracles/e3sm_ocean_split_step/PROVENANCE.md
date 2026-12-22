@@ -23,7 +23,7 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
 - Driver: `run_split_step.F90`. It follows `ocn_forward_mode_init` from the
   point the streams are read (config and constants init, `ocn_meshCreate`,
   every module init, `ocn_time_integration_split_init` with
-  `config_do_restart`), replaces E3SM's advection stencils with the
+  `config_do_restart`, off in the cold-start cases), replaces E3SM's advection stencils with the
   stream's, computes the starting state's diagnostics, takes one step and
   writes every field back. With `mesh` it writes the fields back after
   `ocn_meshCreate` and stops.
@@ -47,6 +47,25 @@ Written by `tools/e3sm_ocean_oracle/build.sh` and `make_fixture.py` on pb
 | `e3sm_ab2_cold_start` | 40 | 8 | plan E4a: the same without `config_do_restart` (the init's barotropic split, the forward-Euler first step with the configured iteration counts) |
 | `e3sm_ab2_upwind_submeso` | 40 | 8 | plan E4a: AB2 on a restart with upwind thickness fluxes, the submesoscale eddies, gam1 0.4, gam2 0.7, one barotropic correction |
 | `e3sm_ab2_cold_filter_upwind` | 40 | 8 | plan E4a: a cold start with `config_filter_btr_mode` (fixed coordinates, as E3SM's init requires), upwind thickness fluxes, two first-iteration baroclinic iterations |
+| `e3sm_split_cold_start` | 40 | 8 | W04: `'split_explicit'` without `config_do_restart` (`ocn_time_integration_split_init`'s barotropic split) |
+| `e3sm_split_cold_filter_upwind` | 40 | 8 | W04: the same with `config_filter_btr_mode` (fixed coordinates) and upwind thickness fluxes |
+| `e3sm_split_ssh2` | 40 | 8 | W04: `config_btr_solve_SSH2`, the barotropic SSH corrector, with the registry's gam3 (1.0) and two velocity corrections |
+| `e3sm_split_ssh2_upwind_gam3` | 40 | 8 | W04: the corrector with upwind thickness fluxes, gam3 0.6, gam2 0.7, one velocity correction |
+| `e3sm_ab2_ssh2_gam3` | 40 | 8 | W04: the corrector under `'split_explicit_ab2'` on a restart, gam3 0.6 |
+| `e3sm_ztilde_split` | 40 | 8 | W04: `config_use_freq_filtered_thickness`, a quarter-day filter |
+| `e3sm_ztilde_split_restore_iter3` | 40 | 8 | W04: with the restoring, min/max thickness, three iterations |
+| `e3sm_ztilde_ab2` | 40 | 8 | W04: with the restoring under `'split_explicit_ab2'`, a restart (one iteration) |
+| `e3sm_ztilde_ab2_cold` | 40 | 8 | W04: the same on a cold start (two iterations, no recomputed thickness) |
+| `e3sm_ztilde_si` | 40 | 8 | W04: the filter under `'split_implicit'` |
+| `e3sm_rk4_defaults` | 40 | 8 | W04: `'RK4'`, `ocn_time_integrator_rk4` |
+| `e3sm_rk4_gm_redi` | 40 | 8 | W04: RK4 with GM and Redi (`equalGM`) |
+| `e3sm_rk4_submeso` | 40 | 8 | W04: RK4 with the submesoscale eddies |
+| `e3sm_rk4_ztilde` | 40 | 8 | W04: RK4 with the frequency-filtered thickness and its restoring |
+| `e3sm_rk4_filter_btr` | 40 | 8 | W04: RK4 with `config_filter_btr_mode`, upwind thickness fluxes, explicit bottom drag |
+| `e3sm_rk4_wetting_factor` | 40 | 8 | W04: RK4 with a drawn `wettingVelocityFactor` (0 to 0.4) |
+| `e3sm_rk4_prescribed` | 40 | 8 | W04: RK4 with prescribed velocity and thickness, no tracer tendency |
+| `e3sm_rk4_no_coriolis` | 40 | 8 | W04: RK4 with `config_disable_vel_coriolis` |
+| `e3sm_split_no_coriolis` | 40 | 8 | W04: `split_explicit` with `config_disable_vel_coriolis` |
 | `e3sm_mesh_stretching` | 40 | 8 | `ocn_meshCreate` alone on that mesh with the derived fields scrambled, `minLevelCell` in 1..`maxLevelCell`, unmatched kites; `uniform_stretching` |
 | `e3sm_mesh_fixed` | 40 | 8 | the same with `config_vert_coord_movement = 'fixed'` |
 | `e3sm_mesh_density` | 40 | 8 | plan S2b: `config_hmix_scaleWithMesh` without the reference width (the mesh-density form), `meshDensity` drawn in [0.02, 1), the dummy cell's 0, `config_maxMeshDensity` -1 (the array's maximum) |
@@ -101,3 +120,29 @@ Regenerated 2026-12-18 (plan S2b, after the E4b leftovers) with the same sources
 mesh-density mesh cases added (densities drawn after the scrambled fields,
 so the other cases' draws are unchanged). Every earlier case's inputs and
 outputs are unchanged.
+
+Extended 2026-12-21 (W04) with the same sources and driver: five cases of
+`split_explicit`'s cold start and the barotropic SSH corrector. They are in a
+file of their own, `oracle-r8-w04.npz`, so later cases do not rewrite the
+earlier 15 MB; `oracle-r8.npz` was regenerated word for word and is unchanged.
+Five cases of the frequency-filtered thickness were added the same day (its
+state and tendencies drawn from a stream of their own, seed + 59); no earlier
+case changed. `config_use_highFreqThick_del2` has no case: E3SM's
+`ocn_high_freq_thickness_hmix_del2_tend` reads four local pointers it never
+associates, and the oracle crashes there as E3SM would.
+Seven RK4 cases were added the same day with a build that also compiles
+`mpas_ocn_time_integration_rk4.F` verbatim (pinned in SOURCES.sha256); no
+earlier case changed.
+`oracle-r8-w03.npz` (2026-12-22, W03) holds five cases of the bulk surface
+forcing and the short-wave absorption, compiled before from the same pinned
+sources but never switched on. The stubs' `MPAS_forcing_init_*` now return
+for the group `shortwave_monthly_observations` (the stream gives its three
+fields), and `mpas_ocn_tracer_short_wave_absorption_variable.F` alone is
+compiled with `-finit-integer=1`: it reads `minLevelCell(iCell)` ahead of its
+cell loop, with `iCell` unset. No earlier case changed.
+`oracle-r4.npz` (2026-12-21) holds 11 of the cases at RKIND 4
+(`run_split_step_r4`, the same sources with `-DSINGLE_PRECISION`; the case
+list is `R4_CASES`). Each real input is the r8 case's rounded once to
+binary32. E3SM does not run its ocean at RKIND 4. The split-implicit step
+does not compile there, so it has no r4 case. The intrinsics are the host
+glibc 2.44's binary32 ones.

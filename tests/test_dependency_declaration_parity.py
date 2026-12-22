@@ -106,6 +106,14 @@ _PROVIDERS: dict[str, tuple[str, ...]] = {
     "rustmatrix": ("rustmatrix",),
     "PIL": ("pillow",),
     "pyarrow": ("pyarrow",),
+    # The WIS2 to Earth2Studio observation frames (woof/obs/wis2_e2s.py and its readers).
+    "pandas": ("pandas",),
+    # The Earth-2 runner's own stack, imported only in WOOF_EARTH2_PYTHON's interpreter -- see
+    # _OPTIONAL_BY_DESIGN.
+    "earth2bufr": ("earth2bufr",),
+    "earth2grid": ("earth2grid",),
+    "healda": ("healda",),
+    "triton": ("triton",),
     "affine": ("affine",),
     "cupy": ("cupy-cuda12x", "cupy-cuda13x", "cupy-rocm-7-0"),
     "cupy_backends": ("cupy-cuda12x", "cupy-cuda13x", "cupy-rocm-7-0"),
@@ -467,6 +475,22 @@ _OPTIONAL_BY_DESIGN: dict[str, str] = {
     ),
     "earth2studio": _EARTH2_INTERPRETER,
     "xarray": _EARTH2_INTERPRETER,
+    "earth2bufr": (
+        "woof/earth2_runner.py, which runs in WOOF_EARTH2_PYTHON, loads it early on one thread "
+        "inside try/except ImportError; a runtime without it is left alone."
+    ),
+    "earth2grid": (
+        "woof/healda_torch.py is loaded by path by the Earth-2 runner in WOOF_EARTH2_PYTHON (no woof "
+        "module imports it) and reads HealDA's own HEALPix grid from that runtime."
+    ),
+    "healda": (
+        "woof/healda_torch.py is loaded by path by the Earth-2 runner in WOOF_EARTH2_PYTHON; it replaces "
+        "HealDA's Triton kernels, so HealDA is present wherever it runs."
+    ),
+    "triton": (
+        "woof/healda_torch.py probes for it inside try/except ImportError in the Earth-2 interpreter: "
+        "its absence is what selects the pure-torch kernels."
+    ),
     "torch_harmonics": (
         "woof/earth2_runner.py imports torch_harmonics inside a try/except "
         "(and the runner itself runs in WOOF_EARTH2_PYTHON): the banded DISCO "
@@ -600,6 +624,13 @@ _EXTRA_GATED: dict[str, tuple[tuple[str, ...], str]] = {
     "mlx": (("gpu-mlx", "all-mlx"), "The Apple-silicon (MLX/Metal) backend, selected only on darwin-arm64 or by WOOF_BACKEND=mlx (woof/backend). Without [gpu-mlx] that backend is unavailable and says so (BackendUnavailable names the extra); CUDA and CPU routes never import it."),
     "clang": (("gpu-mlx", "all-mlx"), "The Apple-silicon (MLX/Metal) backend, selected only on darwin-arm64 or by WOOF_BACKEND=mlx (woof/backend). Without [gpu-mlx] that backend is unavailable and says so (BackendUnavailable names the extra); CUDA and CPU routes never import it."),
     "nanobind": (("gpu-mlx", "all-mlx"), "The Apple-silicon (MLX/Metal) backend, selected only on darwin-arm64 or by WOOF_BACKEND=mlx (woof/backend). Without [gpu-mlx] that backend is unavailable and says so (BackendUnavailable names the extra); CUDA and CPU routes never import it."),
+    "pandas": (
+        ("obs",),
+        "The WIS2 observation frames laid out for Earth2Studio's DA models (woof.obs.wis2_e2s, "
+        "e2s_aida, e2s_da_ensemble; woof.earth2_background's report times), opt-in through "
+        "`woof fetch --earth2-obs`. Every import is inside the function that builds or reads a frame; "
+        "no forecast or preprocessing route reaches one.",
+    ),
     "pyarrow": (
         ("obs",),
         "Reads the Dynamical.org ASOS Parquet archive "

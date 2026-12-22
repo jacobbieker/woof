@@ -67,4 +67,5 @@ def test_the_kernel_pack_recipe_declares_every_mynn_text_set():
     import inspect
     from woof.hex.cuda_backend import aot_build
     assert "combinations(_ids, n)" in inspect.getsource(aot_build)
-    assert set(m.MYNN_TEXT_CORRECTIONS) == {"RP7", "RP8", "RP9"}
+    assert set(m.MYNN_TEXT_CORRECTIONS) == {"OB5", "RP7", "RP8", "RP9"}
+    assert 'set(bl.MYNN_TEXT_CORRECTIONS) - {"OB5"}' in inspect.getsource(aot_build)

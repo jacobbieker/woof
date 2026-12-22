@@ -2,7 +2,7 @@
 # Build the E3SM v3.2.0 MPAS-Ocean forward-step oracle: one split step
 # (ocn_time_integrator_split, ocn_time_integrator_split_ab2 or the
 # split-implicit ocn_time_integrator_si) and ocn_meshCreate alone
-# (run_split_step_r8 INPUT OUTPUT [mesh]).
+# (run_split_step_{r8,r4} INPUT OUTPUT [mesh]).
 #
 #   bash tools/e3sm_ocean_oracle/build.sh E3SM_SOURCE_ROOT BUILD_DIR
 #
@@ -22,7 +22,9 @@
 #   shr_kind_mod and shr_const_mod, and the ocean's forward-mode modules in
 #   the order below are compiled verbatim with E3SM's ocean cpp switches
 #   (MPAS_ESM_SHR_CONST, CORE_OCEAN, EXCLUDE_INIT_MODE; no _MPI, no
-#   MPAS_OPENACC) at RKIND 8 (E3SM's ocean is double precision).
+#   MPAS_OPENACC) at RKIND 8 (E3SM's ocean is double precision), and once
+#   more at RKIND 4 (-DSINGLE_PRECISION, the framework's own switch) without
+#   the split-implicit step, which does not compile there.
 # - The rest of the framework is the v8.4.2 oracle's stubs.F90 (pools,
 #   timekeeping, logging: no arithmetic); stubs_e3sm.F90 adds the stream
 #   manager, forcing and global-sum stand-ins E3SM's routines name (with
@@ -36,6 +38,12 @@
 #   libm is not glibc the oracle links tools/oracle_libm's transcriptions,
 #   as the v8.4.2 oracle does (TOOLCHAIN.txt records which).
 #
+# With PPR_ROOT set to a checkout of https://github.com/dengwirda/PPR at
+# 3c2246463d5de14f492139987bd84978b84e86ea (E3SM's submodule; its licence
+# keeps it out of this repository), the RKIND 8 oracle compiles E3SM's own
+# mpas_ocn_vertical_regrid.F and mpas_ocn_vertical_remap.F on it in place of
+# their stand-in.
+#
 # gfortran, cpp and the C compiler are the mpas-oracle pixi environment's
 # unless GFORTRAN / CPP / CC name others.
 set -euo pipefail
@@ -44,6 +52,7 @@ if [[ $# -ne 2 ]]; then
     exit 2
 fi
 e3sm=$(cd "$1" && pwd)
+ppr=${PPR_ROOT:+$(cd "${PPR_ROOT}" && pwd)}
 mkdir -p "$2"
 build_dir=$(cd "$2" && pwd)
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -57,6 +66,14 @@ if command -v sha256sum >/dev/null; then sha=(sha256sum); else sha=(shasum -a 25
     echo "an E3SM source differs from SOURCES.sha256; refusing to build" >&2
     exit 3
 }
+
+if [[ -n ${ppr} ]]; then
+    found=$( ( export LC_ALL=C; cd "${ppr}/src" && cat *.f90 ) | "${sha[@]}" | cut -d' ' -f1)
+    if [[ ${found} != 2f3bd58fc5a699335fb2454c2686bd8bb54734227b6bda91f7d71c01a7cfced1 ]]; then
+        echo "PPR_ROOT's src/*.f90 are not those of PPR's commit 3c224646; refusing to build" >&2
+        exit 3
+    fi
+fi
 
 framework="${e3sm}/components/mpas-framework/src"
 ocean="${e3sm}/components/mpas-ocean/src"
@@ -105,7 +122,7 @@ units=(
     shared/mpas_ocn_stokes_drift STANDINS shared/mpas_ocn_vmix shared/mpas_ocn_tendency
     shared/mpas_ocn_time_average_coupled shared/mpas_ocn_transport_tests
     mode_forward/mpas_ocn_time_integration_split mode_forward/mpas_ocn_time_integration_split_ab2
-    mode_forward/mpas_ocn_time_integration_si
+    mode_forward/mpas_ocn_time_integration_si mode_forward/mpas_ocn_time_integration_rk4
 )
 # the split-implicit step as E3SM's LAPACK build compiles it (USE_LAPACK;
 # no MAGMA, CUBLAS or GPU-aware MPI), on one thread:
@@ -113,12 +130,16 @@ units=(
 # no such function; the source stays as pinned)
 si_flags=(-DUSE_LAPACK "-Dmpas_threading_get_thread_num()=0")
 
-obj="${build_dir}/r8"
-rm -rf "${obj}" && mkdir -p "${obj}" && cd "${obj}"
 # mpas_ocn_config.F includes ../inc/config_*.inc, as in E3SM's build tree
 rm -rf "${build_dir}/inc" && mkdir -p "${build_dir}/inc" && cp "${reg}"/inc/config_*.inc "${build_dir}/inc/"
+for precision in r8 r4; do
+obj="${build_dir}/${precision}"
+rm -rf "${obj}" && mkdir -p "${obj}" && cd "${obj}"
 flags=(-c -cpp -O0 -ffp-contract=off -ffree-form -ffree-line-length-none
        -DMPAS_ESM_SHR_CONST -DCORE_OCEAN -DEXCLUDE_INIT_MODE -I. -I"${script_dir}")
+[[ ${precision} == r4 ]] && flags+=(-DSINGLE_PRECISION)
+remap=  # PPR's arrays are real(8), so RKIND 4 keeps the stand-in
+[[ -n ${ppr} && ${precision} == r8 ]] && remap=1 && flags+=(-DE3SM_VERTICAL_REMAP)
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_kind_types.F"
 "${fc[@]}" "${flags[@]}" -DMPAS_OCEAN_OPERATORS_VERBATIM -DMPAS_HASH_SORT_VERBATIM "${v842_dir}/stubs.F90"
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_hash.F"
@@ -136,8 +157,20 @@ done
 for unit in "${units[@]}"; do
     if [[ ${unit} == STANDINS ]]; then
         "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_unported.F90"
+        if [[ -n ${remap} ]]; then
+            "${fc[@]}" "${flags[@]}" -I"${ppr}/src" -o ppr_1d.o "${ppr}/src/ppr_1d.f90"
+            "${fc[@]}" "${flags[@]}" "${ocean}/shared/mpas_ocn_vertical_regrid.F"
+            "${fc[@]}" "${flags[@]}" "${ocean}/shared/mpas_ocn_vertical_remap.F"
+        fi
     elif [[ ${unit} == mode_forward/mpas_ocn_time_integration_si ]]; then
+        # its dsqrt calls take RKIND arguments: no compiler accepts it at RKIND 4
+        [[ ${precision} == r4 ]] && continue
         "${fc[@]}" "${flags[@]}" "${si_flags[@]}" "${ocean}/${unit}.F"
+    elif [[ ${unit} == shared/mpas_ocn_tracer_short_wave_absorption_variable ]]; then
+        # it reads minLevelCell(iCell) ahead of its cell loop, iCell not yet
+        # set: local integers start at 1 here, so the surface's fraction is
+        # level minLevelCell(1)'s rather than whatever the stack held
+        "${fc[@]}" "${flags[@]}" -finit-integer=1 "${ocean}/${unit}.F"
     else
         "${fc[@]}" "${flags[@]}" "${ocean}/${unit}.F"
     fi
@@ -170,12 +203,13 @@ bash "${script_dir}/../oracle_libm/build_host_libm.sh" > libm_objects.txt 2> lib
 }
 libm_objects=()
 while read -r object; do libm_objects+=("${object}"); done < libm_objects.txt
-"${fc[@]}" -o "${build_dir}/run_split_step_r8" "${objects[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
+"${fc[@]}" -o "${build_dir}/run_split_step_${precision}" "${objects[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
+done
 {
     echo "gfortran: $("${fc[@]}" --version | head -1)"
     echo "cc: $("${cc[@]}" --version | head -1)"
-    echo "flags: ${flags[*]:1}"
+    echo "flags: ${flags[*]:1} (r8: without -DSINGLE_PRECISION)"
     echo "host: $(uname -srm)"
     cat libm.txt
 } > "${build_dir}/TOOLCHAIN.txt"
-echo "built ${build_dir}/run_split_step_r8"
+echo "built ${build_dir}/run_split_step_{r8,r4}"

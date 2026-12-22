@@ -41,7 +41,7 @@ FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles"
 REGISTRY_DEFAULTS_PATH = (Path(__file__).resolve().parents[1] / "hex" / "mpas_ocean_e3sm" / "data"
                           / "registry-defaults.json")
 CASES_PER_PRECISION = True
-PRECISIONS = ("r8",)
+PRECISIONS = ("r8", "r4")
 REAL, INT, DIM, DIMS, SCRATCH = _stream.REAL, _stream.INT, _stream.DIM, _stream.DIMS, _stream.SCRATCH
 _PY = {"real": float, "integer": int, "logical": bool, "character": str}
 
@@ -89,6 +89,20 @@ AB2_BASE = {"config_time_integrator": "split_explicit_ab2"}
 #: split-implicit step with the Jacobi preconditioner (its default, 'ras',
 #: is the plan E4c cases')
 SI_BASE = {"config_time_integrator": "split_implicit", "config_btr_si_preconditioner": "jacobi"}
+
+#: the RK4 cases' common option (W04)
+RK4_BASE = {"config_time_integrator": "RK4"}
+
+#: the frequency-filtered thickness cases' common options (W04), and its
+#: restoring (E3SM's diffusion, config_use_highFreqThick_del2, reads pointers
+#: it never associates and crashes: refused, so no case)
+ZTILDE_BASE = {"config_use_freq_filtered_thickness": True, "config_thickness_filter_timescale": 0.25}
+ZTILDE_RESTORE = {"config_use_highFreqThick_restore": True, "config_highFreqThick_restore_time": 2.0}
+
+#: the bulk forcing cases' common options (W03): wind stress, thickness
+#: flux, heat and salt fluxes
+BULK_BASE = {"config_use_bulk_wind_stress": True, "config_use_bulk_thickness_flux": True,
+             "config_use_activeTracers_surface_bulk_forcing": True}
 
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
@@ -218,6 +232,70 @@ CASES = (
     ("e3sm_si_block_jacobi_cold", "split_defaults", {
         "config_time_integrator": "split_implicit", "config_btr_si_preconditioner": "block_jacobi",
         "config_do_restart": False, "config_n_ts_iter": 1}),
+    # W04: split_explicit's cold start (ocn_time_integration_split_init's
+    # barotropic split, plain and with the barotropic filter), and the
+    # barotropic SSH corrector (config_btr_solve_SSH2) under split_explicit
+    # (centred and upwind fluxes, a partial gam3) and AB2
+    ("e3sm_split_cold_start", "split_defaults", {"config_do_restart": False}),
+    ("e3sm_split_cold_filter_upwind", "split_defaults", {
+        "config_do_restart": False, "config_filter_btr_mode": True, "config_vert_coord_movement": "fixed",
+        "config_thickness_flux_type": "upwind"}),
+    ("e3sm_split_ssh2", "split_defaults", {"config_btr_solve_SSH2": True}),
+    ("e3sm_split_ssh2_upwind_gam3", "split_defaults", {
+        "config_btr_solve_SSH2": True, "config_thickness_flux_type": "upwind", "config_btr_gam3_velWt2": 0.6,
+        "config_btr_gam2_SSHWt1": 0.7, "config_n_btr_cor_iter": 1}),
+    ("e3sm_ab2_ssh2_gam3", "split_defaults", {
+        **AB2_BASE, "config_btr_solve_SSH2": True, "config_btr_gam3_velWt2": 0.6}),
+    # W04: the frequency-filtered thickness (config_use_freq_filtered_thickness)
+    # in each integrator: plain, with its restoring over three
+    # iterations (two half steps), under AB2 (a restart, one iteration, and a
+    # cold start, two) and split-implicit
+    ("e3sm_ztilde_split", "split_defaults", {**ZTILDE_BASE}),
+    ("e3sm_ztilde_split_restore_iter3", "split_defaults", {
+        **ZTILDE_BASE, **ZTILDE_RESTORE, "config_n_ts_iter": 3, "config_use_min_max_thickness": True}),
+    ("e3sm_ztilde_ab2", "split_defaults", {**AB2_BASE, **ZTILDE_BASE, **ZTILDE_RESTORE}),
+    ("e3sm_ztilde_ab2_cold", "split_defaults", {
+        **AB2_BASE, **ZTILDE_BASE, **ZTILDE_RESTORE, "config_do_restart": False}),
+    ("e3sm_ztilde_si", "split_defaults", {**SI_BASE, **ZTILDE_BASE}),
+    # W04: RK4 (ocn_time_integrator_rk4): the defaults, GM with Redi, the
+    # submesoscale eddies, the filtered thickness, the filtered barotropic mode
+    # with upwind fluxes and explicit drag, a wetting factor, and the
+    # prescribed velocity and thickness with the tracers' tendencies off
+    ("e3sm_rk4_defaults", "split_defaults", {**RK4_BASE}),
+    ("e3sm_rk4_gm_redi", "split_defaults", {
+        **RK4_BASE, **REDI_BASE, "config_use_GM": True, "config_GM_closure": "constant",
+        "config_GM_constant_kappa": 900.0, "config_Redi_closure": "equalGM"}),
+    ("e3sm_rk4_submeso", "split_defaults", {
+        **RK4_BASE, "config_submesoscale_enable": True, "mesh:sphere_radius": EARTH_RADIUS}),
+    ("e3sm_rk4_ztilde", "split_defaults", {**RK4_BASE, **ZTILDE_BASE, **ZTILDE_RESTORE}),
+    ("e3sm_rk4_filter_btr", "split_defaults", {
+        **RK4_BASE, "config_filter_btr_mode": True, "config_vert_coord_movement": "fixed",
+        "config_thickness_flux_type": "upwind", "config_bottom_drag_mode": "explicit",
+        "config_explicit_bottom_drag_coeff": 2.5e-3}),
+    ("e3sm_rk4_wetting_factor", "split_defaults", {**RK4_BASE, "_wetting_factor": 0.4}),
+    ("e3sm_rk4_prescribed", "split_defaults", {
+        **RK4_BASE, "config_prescribe_velocity": True, "config_prescribe_thickness": True,
+        "config_disable_tr_all_tend": True}),
+    # config_disable_vel_coriolis: the planetary vorticity alone
+    ("e3sm_rk4_no_coriolis", "split_defaults", {**RK4_BASE, "config_disable_vel_coriolis": True}),
+    ("e3sm_split_no_coriolis", "split_defaults", {"config_disable_vel_coriolis": True}),
+    # W03: the bulk surface forcing and the short-wave absorption: every flux
+    # with Jerlov's; the wind over the vertices' kites with the eddy-killing
+    # correction, Ohlmann and Siegel's absorption and the energy fixer under
+    # AB2; another water type and buoyancy depth under split_implicit; RK4;
+    # the heat and salt fluxes alone (no thickness flux) with 'ohlmann00'
+    ("e3sm_bulk_jerlov", "split_defaults", {**BULK_BASE, "config_sw_absorption_type": "jerlov"}),
+    ("e3sm_bulk_ab2_eke_ohlmann", "split_defaults", {
+        **AB2_BASE, **BULK_BASE, "config_bulk_wind_stress_interp_isotropic": True,
+        "config_eke_correction_enable": True, "config_sw_absorption_type": "ohlmann00",
+        "config_enable_shortwave_energy_fixer": True}),
+    ("e3sm_bulk_si_jerlov", "split_defaults", {
+        **SI_BASE, **BULK_BASE, "config_sw_absorption_type": "jerlov", "config_jerlov_water_type": 1, "config_surface_buoyancy_depth": 60.0}),
+    ("e3sm_bulk_rk4_eke_jerlov", "split_defaults", {
+        **RK4_BASE, **BULK_BASE, "config_eke_correction_enable": True, "config_sw_absorption_type": "jerlov",
+        "config_jerlov_water_type": 5, "config_enable_shortwave_energy_fixer": True}),
+    ("e3sm_bulk_heat_only", "split_defaults", {
+        "config_use_activeTracers_surface_bulk_forcing": True, "config_sw_absorption_type": "ohlmann00"}),
 )
 
 
@@ -240,6 +318,32 @@ def _physical_inputs(case: dict, config: dict) -> None:
         shape = np.shape(pools["diagnostics"]["normalVelocityTendOld"])
         pools["diagnostics"]["normalVelocityTendOld"] = 2.0e-5 * (ab2.random_sample(shape) - 0.5)
         pools["diagnostics"]["CoriolisTermOld"] = 2.0e-5 * (ab2.random_sample(shape) - 0.5)
+    if package_active("thicknessFilter", config):
+        # the v8.4.2 table's fields, off in its cases: a high-frequency
+        # thickness of decimetres, a low-frequency divergence of a thickness
+        # flux divergence's size; level 2 and the tendencies are written
+        # before they are read (a stream of its own)
+        zt = np.random.RandomState(case["seed"] + 59)
+        shape = np.shape(pools["state"]["layerThickness"])
+        for pool, name, scale in (("state", "highFreqThickness", 0.6), ("state", "highFreqThickness@2", 0.6),
+                                  ("state", "lowFreqDivergence", 4.0e-6), ("state", "lowFreqDivergence@2", 4.0e-6),
+                                  ("tend", "highFreqThickness", 1.0), ("tend", "lowFreqDivergence", 1.0)):
+            pools[pool][name] = scale * (zt.random_sample(shape) - 0.5)
+    if any(config.get(k) for k in BULK_BASE):
+        # the fields the v8.4.2 table lacks, and a salt flux out of some cells
+        # beyond what their top layer holds (a stream of its own)
+        bulk = np.random.RandomState(case["seed"] + 71)
+        f["windSpeed10m"] = 20.0 * bulk.random_sample(n)
+        f["iceFraction"] = np.where(bulk.random_sample(n) < 0.4, bulk.random_sample(n), 0.04 * bulk.random_sample(n))
+        f["icebergHeatFlux"] = -20.0 * bulk.random_sample(n)
+        f["icebergFreshWaterFlux"] = 2.0e-6 * bulk.random_sample(n)
+        f["seaIceSalinityFlux"] = np.array(f["seaIceSalinityFlux"])
+        f["seaIceSalinityFlux"][::7] = -1.0
+    if str(config.get("config_sw_absorption_type")) == "ohlmann00":
+        sw = np.random.RandomState(case["seed"] + 73)
+        pools["swForcing"]["chlorophyllData"] = 0.03 + 3.0 * sw.random_sample(n)
+        pools["swForcing"]["zenithAngle"] = sw.random_sample(n)
+        pools["swForcing"]["clearSkyRadiation"] = 100.0 + 500.0 * sw.random_sample(n)
     if config.get("config_use_variable_drag"):
         lo, hi = (0.02, 0.035) if kind == "mannings" else (1.0e-3, 5.0e-3)
         f["bottomDrag"] = lo + (hi - lo) * rs.random_sample(n)
@@ -303,9 +407,24 @@ def _btr_dt(dt: float, n_btr: int) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
+def rounded_pools(pools: dict) -> dict:
+    """The pools with every binary64 array and scalar rounded to binary32."""
+    return {pool: {k: v.astype(np.float32) if isinstance(v, np.ndarray) and v.dtype == np.float64
+                   else np.float32(v) if isinstance(v, np.float64) else v for k, v in fields.items()}
+            for pool, fields in pools.items()}
+
+
+def _rounded(case: dict) -> dict:
+    """The RKIND 4 case: the r8 case with every real input rounded once to
+    binary32 (the driver rounds the options, which the stream carries at r8)."""
+    return {**case, "precision": "r4", "pools": rounded_pools(case["pools"])}
+
+
 def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8") -> dict:
-    if precision != "r8":
-        raise ValueError("the E3SM ocean oracle is built at RKIND 8 only (E3SM's ocean is double precision)")
+    if precision not in PRECISIONS:
+        raise ValueError(f"precision must be one of {PRECISIONS}")
+    if precision == "r4":
+        return _rounded(make_case(name, v842_name, overrides))
     row = next(r for r in _v842.CASES if r[0] == v842_name)
     if overrides.get("_n_cells"):  # the v8.4.2 case's mesh drawn at another size (same seed)
         row = (row[0], row[1], int(overrides["_n_cells"]), *row[3:])
@@ -330,6 +449,13 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
     _physical_inputs(case, config)
     if overrides.get("_sunk_cell"):
         _sunk_cell(case, float(overrides["_sunk_cell"]))
+    if overrides.get("_wetting_factor"):  # a drawn wettingVelocityFactor (a stream of its own)
+        factor = case["pools"]["diagnostics"]["wettingVelocityFactor"]
+        factor[:] = overrides["_wetting_factor"] * np.random.RandomState(case["seed"] + 67).random_sample(factor.shape)
+    if config["config_vert_advection_method"] == "remap":
+        state = case["pools"]["state"]
+        for level in ("layerThicknessLag", "layerThicknessLag@2"):
+            state[level] = 1.01 * np.asarray(state["layerThickness"])
     if overrides.get("_keep"):  # the fields the fixture keeps (a large case's)
         case["keep"] = tuple(overrides["_keep"])
     # the v8.4.2 case's own options ride along; no E3SM routine reads them
@@ -630,6 +756,12 @@ HALOS = 3
 _HALO_TABLES = {"nCellsArray": (HALOS + 1,), "nEdgesArray": (HALOS + 2,), "nVerticesArray": (HALOS + 2,)}
 FIELDS = (tuple((p, n, k, _HALO_TABLES.get(n, s) if k == DIMS else s) for p, n, k, s in _v842.FIELDS)
           + E3SM_FIELDS + tuple(row[:4] for row in E3SM_PACKAGED))
+#: the remap's second time level, streamed only when it is on (the other cases' bytes stay)
+REMAP_FIELDS = (("state", "layerThicknessLag@2", REAL, ("L", "C1")),)
+
+
+def fields(case: dict) -> tuple:
+    return FIELDS + (REMAP_FIELDS if case["config"].get("config_vert_advection_method") == "remap" else ())
 
 
 def _claim_kites(m: dict, rs: np.random.RandomState) -> None:
@@ -837,12 +969,23 @@ def mesh_create_host(case: dict) -> dict[str, np.ndarray]:
     return {key: np.asarray(pools[key.split("/")[0]][key.split("/")[1]]) for key in MESH_OUTPUTS}
 
 
+#: the cases the RKIND 4 oracle runs: each integrator that compiles at
+#: RKIND 4 and each option family, not every r8 variant
+R4_CASES = (
+    "e3sm_split_defaults", "e3sm_ab2_defaults", "e3sm_rk4_defaults", "e3sm_ab2_upwind_submeso",
+    "e3sm_gm_eden_greatbatch_submeso", "e3sm_gm_redi_rossby", "e3sm_redi_limiter", "e3sm_split_ssh2",
+    "e3sm_split_cold_start", "e3sm_ztilde_split_restore_iter3", "e3sm_rk4_gm_redi",
+)
+
+
 def cases(precision: str = "r8") -> list[dict]:
+    if precision == "r4":
+        return [make_case(*row, precision="r4") for row in CASES if row[0] in R4_CASES]
     return [make_case(*row, precision=precision) for row in CASES]
 
 
 def input_bytes(case: dict) -> bytes:
-    return _stream.input_bytes(FIELDS, case)
+    return _stream.input_bytes(fields(case), case)
 
 
 def input_digest(case: dict) -> str:
@@ -850,14 +993,37 @@ def input_digest(case: dict) -> str:
 
 
 def read_outputs(raw: bytes, case: dict) -> dict[str, np.ndarray]:
-    return _stream.read_outputs(FIELDS, raw, case)
+    return _stream.read_outputs(fields(case), raw, case)
 
 
 word_mismatches = _stream.word_mismatches
 
 
 def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
-    return _tend.load_fixture(precision, FIXTURE_DIR)
+    """The r8 fixture files' cases, or the r4 one's (:func:`fixture_file`)."""
+    out = _tend.load_fixture(precision, FIXTURE_DIR)
+    if precision == "r4":
+        return out
+    for first in (W04_FIRST, W03_FIRST):
+        with np.load(FIXTURE_DIR / fixture_file(first, precision)) as npz:
+            for key in npz.files:
+                name, field = key.split("/", 1)
+                out.setdefault(name, {})[field] = npz[key]
+    return out
+
+
+#: the cases from each of these on are in a file of their own, so adding a
+#: case does not rewrite the 15 MB of the earlier ones
+W04_FIRST, W03_FIRST = "e3sm_split_cold_start", "e3sm_bulk_jerlov"
+
+
+def fixture_file(name: str, precision: str = "r8") -> str:
+    if precision == "r4":
+        return "oracle-r4.npz"
+    names = [row[0] for row in CASES]
+    at = names.index(name) if name in names else -1  # a mesh case: the first file
+    late = "-w03" if at >= names.index(W03_FIRST) else "-w04" if at >= names.index(W04_FIRST) else ""
+    return f"oracle-{precision}{late}.npz"
 
 
 def measure(precision: str = "r8", reference: dict | None = None) -> dict[str, dict[str, int]]:

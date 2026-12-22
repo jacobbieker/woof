@@ -32,11 +32,12 @@ libm (decision D4 of the MPAS-Ocean plan): RKIND 4 calls glibc's sinf, cosf
 and asinf. At RKIND 8 the planar fit calls binary64 ``sin`` and ``cos``: exact
 mode (``config_physics_mode = 'exact'``) takes glibc's words, the opt-in
 transcription (``WOOF_GLIBC239_LIBM64=1``), and is refused without it; correct
-mode calls the correctly rounded ones. The sphere's fit also calls ``asin``,
-which has no correctly rounded transcription here: in correct mode a sphere
-at RKIND 8 without the opt-in calls the correctly rounded sin/cos and the
-platform's device ``asin`` (within rounding of glibc's, not word-exact); exact
-mode needs the opt-in, and with it both modes take glibc's words.
+mode calls the correctly rounded ones. The sphere's fit also calls ``asin``:
+in correct mode a sphere at RKIND 8 without the opt-in calls the correctly
+rounded sin/cos and CORE-MATH's correctly rounded ``asin``
+(``cr_asin_flt64.cuh``; within 1 ulp of glibc's, not word-exact, the same
+words on every backend); exact mode needs the opt-in, and with it both modes
+take glibc's words.
 """
 from __future__ import annotations
 
@@ -74,7 +75,8 @@ def _refuse(knob: str, value, reason: str, declaration: str):
 
 def module_source(precision: str = "r4", trig: str = "cr") -> str:
     """The kernel unit; at RKIND 8 ``trig`` picks glibc's binary64 sin/cos/asin
-    (``'glibc'``, the opt-in transcription) or the correctly rounded sin/cos (``'cr'``)."""
+    (``'glibc'``, the opt-in transcription), the correctly rounded sin/cos (``'cr'``) or those and
+    CORE-MATH's correctly rounded asin (``'cr_sphere'``, corrected mode on a sphere)."""
     if precision not in PRECISIONS:
         raise ValueError(f"precision must be one of {sorted(PRECISIONS)}")
     import woof.core.kernels as kernels
@@ -88,7 +90,7 @@ def module_source(precision: str = "r4", trig: str = "cr") -> str:
         from woof.core import glibc239_gpu
         prelude += "#define MI_TRIG_GLIBC 1\n" + glibc239_gpu.header_text()
     elif trig == "cr_sphere":
-        prelude += "#define MI_CR_SPHERE 1\n"
+        prelude += "#define MI_CR_SPHERE 1\n" + (root / "cr_asin_flt64.cuh").read_text(encoding="utf-8")
     return prelude + math + "\n" + body
 
 
@@ -118,7 +120,7 @@ def _sphere(configs: dict) -> bool:
 
 def trig(configs: dict, precision: str) -> str:
     """The binary64 trig the fit calls ('glibc', 'cr', or 'cr_sphere': the correctly rounded sin/cos and the
-    platform's asin), refusing exact mode's without the opt-in."""
+    correctly rounded asin), refusing exact mode's without the opt-in."""
     if precision != "r8":
         return "cr"
     from woof.hex.mpas_ice import rkind
@@ -129,7 +131,7 @@ def trig(configs: dict, precision: str) -> str:
             return "cr_sphere"
         _refuse(quirk_corrections.MODE_KEY, "exact",
                 rkind.trig_refusal("mpas_initialize_deriv_two calls glibc's double sin, cos and asin"),
-                "config_physics_mode = 'correct' (the platform's asin, within rounding of glibc's), or "
+                "config_physics_mode = 'correct' (the correctly rounded asin, within 1 ulp of glibc's), or "
                 "WOOF_GLIBC239_LIBM64=1 for word-exact parity")
     if quirk_corrections.all_on(configs):
         return "cr"
@@ -146,6 +148,17 @@ def check_mesh(mesh: dict) -> None:
     if me > MAX_EDGES:
         _refuse("maxEdges", me, f"the fits' thread-local systems hold at most {MAX_EDGES} edges on a cell",
                 f"maxEdges <= {MAX_EDGES}")
+
+
+def check_max_level_cell(mesh: dict) -> None:
+    """Refuse a computed cell with ``maxLevelCell < 1``: zMid (``mpas_ocn_diagnostics.F`` ``kmax-1 = 0``) and
+    KPP's surface layer (``kp-1``) index level 0, before the column, so the result is not defined (B197)."""
+    import cupy as cp
+    n = int(mesh["nCellsArray"][-1]) if "nCellsArray" in mesh else int(mesh["nCells"])
+    bad = int(cp.count_nonzero(cp.asarray(mesh["maxLevelCell"])[:n] < 1))
+    if bad:
+        _refuse("maxLevelCell", bad, f"{bad} computed cell(s) have maxLevelCell < 1: zMid and KPP's surface "
+                "layer read level 0, outside the column", "every computed cell with maxLevelCell >= 1")
 
 
 def _dims(m: dict) -> tuple[int, int, int, int]:
@@ -314,6 +327,7 @@ def mesh_fields(*, mesh: dict, vertical_mesh: dict, configs: dict) -> None:
     """Every mesh field ``ocn_forward_mode_init`` derives, in its order (the
     state-independent part of ``ocn_init_routines_block`` included)."""
     check_mesh(mesh)
+    check_max_level_cell(mesh)
     trig(configs, _precision_of(mesh["dcEdge"]))
     vert_coord(mesh=mesh, vertical_mesh=vertical_mesh, configs=configs)
     compute_max_level(mesh=mesh)

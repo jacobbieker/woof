@@ -67,6 +67,7 @@ contains
     character(len=*), intent(in) :: forcingGroupName, startTime, forcingCycleStart, forcingCycleDuration
     type(domain_type) :: domain
     logical, intent(in) :: restart
+    if (trim(forcingGroupName) == 'shortwave_monthly_observations') return  ! the stream holds its fields
     call refuse('MPAS_forcing_init_group')
   end subroutine MPAS_forcing_init_group
 
@@ -77,6 +78,7 @@ contains
     type(MPAS_forcing_group_type), pointer :: forcingGroupHead
     character(len=*), intent(in) :: forcingGroupName, forcingName, forcingStreamID, poolname, fieldname, &
                                     interpolationType, forcingReferenceTimeStr, forcingIntervalStr
+    if (trim(forcingGroupName) == 'shortwave_monthly_observations') return
     call refuse('MPAS_forcing_init_field')
   end subroutine MPAS_forcing_init_field
 
@@ -86,6 +88,7 @@ contains
     character(len=*), intent(in) :: forcingGroupName
     type(MPAS_streamManager_type), intent(inout) :: streamManager
     logical, intent(in) :: restart, forcingInitialStatus
+    if (trim(forcingGroupName) == 'shortwave_monthly_observations') return
     call refuse('MPAS_forcing_init_field_data')
   end subroutine MPAS_forcing_init_field_data
 
@@ -200,6 +203,33 @@ subroutine mpas_dmpar_field_halo_exch(domain, fieldName)
   print *, 'oracle stub: mpas_dmpar_field_halo_exch of ', trim(fieldName), ' outside mpas_dmpar'
   stop 8
 end subroutine mpas_dmpar_field_halo_exch
+
+! RK4's copy of the state pool into the provisional one its init cloned
+! (mpas_pool_routines' public name): every real array of time level 1 (the
+! stub keeps a field's level 2 as NAME@2), subpools recursively
+recursive subroutine mpas_pool_copy_pool(srcPool, destPool, overrideTimeLevels)
+  use mpas_derived_types
+  implicit none
+  type(mpas_pool_type), intent(in) :: srcPool
+  type(mpas_pool_type), intent(inout) :: destPool
+  integer, intent(in) :: overrideTimeLevels
+  integer :: i, j
+  do i = 1, srcPool % n
+    if (index(srcPool % e(i) % name, '@') /= 0) cycle
+    do j = 1, destPool % n
+      if (destPool % e(j) % name == srcPool % e(i) % name) exit
+    end do
+    if (j > destPool % n) then
+      print *, 'oracle stub: mpas_pool_copy_pool: no member ', trim(srcPool % e(i) % name)
+      stop 8
+    end if
+    if (associated(srcPool % e(i) % r1)) destPool % e(j) % r1(:) = srcPool % e(i) % r1(:)
+    if (associated(srcPool % e(i) % r2)) destPool % e(j) % r2(:,:) = srcPool % e(i) % r2(:,:)
+    if (associated(srcPool % e(i) % r3)) destPool % e(j) % r3(:,:,:) = srcPool % e(i) % r3(:,:,:)
+    if (associated(srcPool % e(i) % sub)) &
+      call mpas_pool_copy_pool(srcPool % e(i) % sub, destPool % e(j) % sub, overrideTimeLevels)
+  end do
+end subroutine mpas_pool_copy_pool
 
 ! MPI_Allreduce over one rank (the split-implicit reductions' MPI_SUM of
 ! MPI_REAL8 words, mpif.h here): the rank's own words
