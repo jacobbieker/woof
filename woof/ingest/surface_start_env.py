@@ -30,6 +30,6 @@ def material() -> dict[str, str | None]:
     out = {name: (os.environ.get(name, "").strip().lower() or None) for name in ENV_NAMES}
     # The snow DA's depths change under the store-QC switch.  Named only when set, so the default key is unchanged.
     qc = os.environ.get("WOOF_WIS2_QC", "").strip().lower()
-    if qc:
+    if qc not in ("", "0", "off"):
         out["WOOF_WIS2_QC"] = qc
     return out

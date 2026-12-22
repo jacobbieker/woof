@@ -5163,8 +5163,8 @@ Limitations:
 - `--snow-da` refuses a layered Noah-MP restart (a `--restart-from` wrfrst
   of a Noah-MP run).
 - `WOOF_WIS2_QC=1` (off by default) drops WIS2 values the store's own per-variable
-  quality columns flag (snow DA, `woof grad obs`, the hex station wind and radiosonde
-  referees).
+  quality columns flag (snow DA, `woof obs` snow-depth scoring, `woof grad obs`, the hex
+  station wind and radiosonde referees).
 - The `bkr/obs/wis2.icechunk` snow depth starts 2026-10-06 (current through
   2026-12-21 when checked).
 

@@ -312,13 +312,16 @@ def observe(valid_time: datetime, lat, lon, *, params=None, reader=None):
     box = _bbox(lat, lon, margin)
     if reader is None:
         from woof.obs.snow_ice_verif import read_wis2_snow as reader
+    from woof.obs import wis2_qc
+
+    qc = {"wis2_qc": True} if wis2_qc.enabled() else {}  # outside the try: a mistyped value stops the run
     try:
         wis2 = reader(valid - window, valid + window, box)
     except Exception as error:  # noqa: BLE001 - any store failure leaves the start as it was
         return None, f"{SOURCE}: {type(error).__name__}: {error}"
     obs = nearest_per_station(wis2, valid)
     identity = {"source": SOURCE, "window": [f"{valid - window:%Y-%m-%dT%H:%MZ}", f"{valid + window:%Y-%m-%dT%H:%MZ}"],
-                "bbox_south_north_west_east": [round(v, 3) for v in box], "stations": int(obs["depth"].size)}
+                "bbox_south_north_west_east": [round(v, 3) for v in box], "stations": int(obs["depth"].size), **qc}
     return obs, identity
 
 
@@ -375,10 +378,7 @@ def run(*, lat, lon, elev, land, snow, snowh, valid_time, spacing_m=0.0, chosen_
     swe_b = np.asarray(snow, dtype=np.float64)
     depth_a, increment, receipt = analyse(lat=lat, lon=lon, elev=elev, land=land, depth_b=depth_b, obs=obs,
                                           spacing_m=spacing_m, params=params)
-    from woof.obs import wis2_qc
-
-    receipt = {"choice": "oi", "chosen_by": chosen_by, **identity, **receipt,
-               **({"wis2_qc": True} if wis2_qc.enabled() else {})}
+    receipt = {"choice": "oi", "chosen_by": chosen_by, **identity, **receipt}
     if receipt.get("analysis") != "oi":
         _note(f"{receipt['analysis']}; the start's snow stays")
         return snow, snowh, receipt, None

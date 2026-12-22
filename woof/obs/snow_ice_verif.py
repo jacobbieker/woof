@@ -560,7 +560,8 @@ def score_depth(obs: str, fc, valid, *, quantity="depth", bbox=None, window_h=1.
     out = continuous_scores(truth, model)
     out.update({"schema": "woof.obs.snowice-depth/v1", "obs": obs, "quantity": quantity, "forecast": label,
                 "valid": valid.isoformat(), "units": "m" if quantity == "depth" else "m w.e.",
-                "bbox": list(bbox) if bbox else None})
+                "bbox": list(bbox) if bbox else None,
+                **({"wis2_qc": True} if obs == "wis2" and wis2_qc.enabled() else {})})
     if out["n"]:
         # a depth bias is dominated by deep snow; report the snow-present subset too
         snowy = np.isfinite(truth) & (np.nan_to_num(truth) > 0.0)
