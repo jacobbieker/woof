@@ -2061,7 +2061,9 @@ The `mucape` and `uh25` sources can also be formed without a card:
 `woof.hex.most_unstable_cape` is the convective kernel's CAPE and CIN over
 numpy columns, `nest_look_dycore.updraft_helicity` its 2-5 km helicity, and
 `DycoreLookSources(numpy, ...)` forms both. About 95 % of columns get the
-kernel's words, the rest agree to rounding. Runs on a card are unchanged.
+kernel's words and the rest agree to rounding, except a parcel whose
+saturation step does not settle: it keeps the CAPE summed so far, and one ulp
+of input decides that, in the kernel too. Runs on a card are unchanged.
 
 ### Moving the hex fine region on conditions
 

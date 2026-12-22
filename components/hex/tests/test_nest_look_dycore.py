@@ -100,9 +100,11 @@ def kernel_cape(tmp_path_factory):
 
 
 def _soundings(nl, cells=400):
-    """Columns from stable to strongly unstable, some with an inversion, some with a dry or moist layer aloft."""
+    """Columns from stable to strongly unstable, some with an inversion, a dry layer aloft, a surface above 500 hPa
+    or cold layers above 100 hPa."""
     rng = np.random.default_rng(nl)
     z = np.linspace(0, 1, nl + 1)[None, :] ** 1.5 * 20000.0 + rng.uniform(0, 2500, (cells, 1))
+    z[::10] += 5000.0
     mid = 0.5 * (z[:, 1:] + z[:, :-1])
     height = mid - z[:, :1]
     surface = rng.uniform(268, 308, (cells, 1))
@@ -114,6 +116,7 @@ def _soundings(nl, cells=400):
     es = 611.2 * np.exp(17.67 * (temperature - 273.15) / (temperature - 29.65))
     humidity = np.clip(rng.uniform(0.3, 1.0, (cells, 1)) * np.exp(-height / rng.uniform(2e3, 2e4, (cells, 1))), 0.01, 1)
     qv = 0.622 * humidity * es / (pressure - es)
+    temperature[1::3] -= np.where(pressure[1::3] < 9.5e3, 25.0, 0.0)   # buoyant again above the early stop
     exner = (pressure / 1.0e5) ** (287.0 / 1004.5)
     base = pressure * rng.uniform(0.98, 1.02, pressure.shape)
     out = dict(zgrid=z, theta_m=temperature / exner * (1 + 461.6 / 287.0 * qv), qv=qv, exner=exner,
@@ -155,10 +158,23 @@ def _look(xp, soundings, cells):
 
 
 def test_the_class_forms_cape_from_host_arrays(kernel_cape):
-    soundings = _soundings(40, 6)
-    got = _look(np, soundings, [4, 1])["cape"]
-    np.testing.assert_allclose(got[[1, 4]], kernel_cape(soundings)[0][[1, 4]], rtol=2e-3, atol=1.0)
-    assert not got[[0, 2, 3, 5]].any()
+    soundings = _soundings(40, 60)
+    expected = kernel_cape(soundings)[0]
+    cells = np.argsort(expected)[[-1, -4, -8]]
+    assert (expected[cells] > 200).all()
+    got = _look(np, soundings, cells)["cape"]
+    np.testing.assert_allclose(got[cells], expected[cells], rtol=2e-3, atol=1.0)
+    assert not np.delete(got, cells).any()
+
+
+def test_a_level_without_a_value_is_not_the_parcel(kernel_cape):
+    soundings = _soundings(40, 200)
+    soundings["qv"][:, 3] = np.nan
+    a = {name: array.T for name, array in soundings.items()}
+    got, _ = most_unstable_cape(a["theta_m"], a["qv"], a["exner"], a["pressure_base"] + a["pressure_p"])
+    expected = kernel_cape(soundings)[0]
+    assert 20 < np.isfinite(expected).sum() < 200
+    np.testing.assert_array_equal(np.isfinite(got), np.isfinite(expected))
 
 
 def test_host_arrays_and_the_card_give_the_same_sources():

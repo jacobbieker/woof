@@ -110,7 +110,9 @@ def most_unstable_cape(theta_m: Any, qv: Any, exner: Any, pressure: Any, xp: Any
     thv = t / pi * (_F(1.0) + REPS * q) / (_F(1.0) + q)
 
     low = (p >= _F(5.0e4)) & (p[:1] >= _F(5.0e4))
-    start = xp.argmax(xp.where(low, _theta_e(p, t, td, q, xp), _F(0.0)), axis=0)   # the lowest of equal maxima
+    theta_e = _theta_e(p, t, td, q, xp)
+    # the lowest of equal maxima; a NaN level is never the parcel, as in the kernel's comparison
+    start = xp.argmax(xp.where(low & (theta_e > 0), theta_e, _F(0.0)), axis=0)
     column = xp.arange(columns)
     zero = xp.zeros((columns,), dtype=xp.float32)
     cape, cin, narea, b2 = zero, zero, zero, zero
