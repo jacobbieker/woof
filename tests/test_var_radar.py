@@ -842,7 +842,8 @@ def test_wrfda_analysis(name):
     # 4DEnVar's first loop, whose inputs woof has (tools/wrfda_oracle/run_4denvar.sh)
     out = "wrfvar_output_01" if name == "rd4-4denvar" else "wrfvar_output"
     with netCDF4.Dataset(_oracle(name) / out) as nc:
-        for k in fields:
+        assert {"QRAIN"} <= set(nc.variables)
+        for k in (k for k in fields if k in nc.variables):   # a WSM3 file has no snow and graupel
             want = np.asarray(nc[k][0], dtype=np.float64).T
             got = np.asarray(r.wrf[k])
             gap = np.spacing(np.abs(want).max().astype(np.float32))
