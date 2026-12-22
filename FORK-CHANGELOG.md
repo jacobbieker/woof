@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Metal: `cupy.repeat` by one count runs on the GPU instead of the host; RRTMG's shortwave uses it for the solar
+  flux of the bands. Same words; a 6 h global hex forecast takes the same time.
 - Tests: the binary32 routes of GFS NSST, SAMF and SA-TKE-EDMF (`hr4` and `gfs_v17`) now have reference words,
   kept in `components/hex/tests/binary32_words/` and checked on CUDA cards of the recorded architecture
   (sm_86). No result changes.

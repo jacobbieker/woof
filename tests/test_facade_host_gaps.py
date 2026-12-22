@@ -64,6 +64,23 @@ def test_sparse_csr_products_match_scipy(cp):
         assert np.array_equal(cp.asnumpy(getattr(built, name)), getattr(ref, name))
 
 
+def test_repeat_by_one_count_stays_on_the_device(cp, monkeypatch):
+    """The radiation's band fluxes: a host copy here waited for every kernel queued before it."""
+    rng = np.random.default_rng(5)
+    arrays = [rng.standard_normal((4, 3)).astype(t) for t in (np.float32, np.float64, np.int32, np.complex128)]
+    arrays += [np.array([[True, False], [False, True]]), np.float32(rng.standard_normal((6, 5)))[::2, 1:4]]
+    device = [cp.asarray(a) for a in arrays]
+    with monkeypatch.context() as m:
+        m.setattr(cp.ndarray, "get", lambda *a, **k: pytest.fail("repeat read the array back"))
+        out = [[cp.repeat(d, 14, axis=axis) for axis in (None, 0, 1, -1)] for d in device]
+    for a, per_axis in zip(arrays, out):
+        for axis, got in zip((None, 0, 1, -1), per_axis):
+            want = np.repeat(a, 14, axis=axis)
+            got = cp.asnumpy(got)
+            assert got.dtype == want.dtype and got.shape == want.shape and got.tobytes() == want.tobytes()
+    assert cp.repeat(device[0], 0, axis=0).shape == (0, 3)
+
+
 def test_repeat_takes_device_counts(cp):
     counts = np.array([2, 0, 3], dtype=np.int64)
     out = cp.repeat(cp.arange(3, dtype=cp.int64), cp.asarray(counts))

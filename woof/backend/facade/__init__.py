@@ -155,6 +155,12 @@ def tile(a, reps):
 
 
 def repeat(a, repeats, axis=None):
+    if isinstance(a, ndarray) and a.size and isinstance(repeats, (int, np.integer)) and repeats > 0:
+        import mlx.core as mx
+        from woof.backend.facade import _ops
+        a, axis = (a.ravel(), 0) if axis is None else (a, axis)
+        if -a.ndim <= axis < a.ndim:
+            return _ops._wrap(mx.repeat(a._values(), int(repeats), axis=axis % a.ndim), a.dtype)
     if isinstance(repeats, ndarray):
         repeats = asnumpy(repeats)
     return asarray(np.repeat(asnumpy(a), repeats, axis=axis))
