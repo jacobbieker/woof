@@ -99,6 +99,11 @@ RK4_BASE = {"config_time_integrator": "RK4"}
 ZTILDE_BASE = {"config_use_freq_filtered_thickness": True, "config_thickness_filter_timescale": 0.25}
 ZTILDE_RESTORE = {"config_use_highFreqThick_restore": True, "config_highFreqThick_restore_time": 2.0}
 
+#: the bulk forcing cases' common options (W03): wind stress, thickness
+#: flux, heat and salt fluxes
+BULK_BASE = {"config_use_bulk_wind_stress": True, "config_use_bulk_thickness_flux": True,
+             "config_use_activeTracers_surface_bulk_forcing": True}
+
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
     ("e3sm_split_defaults", "split_defaults", {}),
@@ -274,6 +279,23 @@ CASES = (
     # config_disable_vel_coriolis: the planetary vorticity alone
     ("e3sm_rk4_no_coriolis", "split_defaults", {**RK4_BASE, "config_disable_vel_coriolis": True}),
     ("e3sm_split_no_coriolis", "split_defaults", {"config_disable_vel_coriolis": True}),
+    # W03: the bulk surface forcing and the short-wave absorption: every flux
+    # with Jerlov's; the wind over the vertices' kites with the eddy-killing
+    # correction, Ohlmann and Siegel's absorption and the energy fixer under
+    # AB2; another water type and buoyancy depth under split_implicit; RK4;
+    # the heat and salt fluxes alone (no thickness flux) with 'ohlmann00'
+    ("e3sm_bulk_jerlov", "split_defaults", {**BULK_BASE, "config_sw_absorption_type": "jerlov"}),
+    ("e3sm_bulk_ab2_eke_ohlmann", "split_defaults", {
+        **AB2_BASE, **BULK_BASE, "config_bulk_wind_stress_interp_isotropic": True,
+        "config_eke_correction_enable": True, "config_sw_absorption_type": "ohlmann00",
+        "config_enable_shortwave_energy_fixer": True}),
+    ("e3sm_bulk_si_jerlov", "split_defaults", {
+        **SI_BASE, **BULK_BASE, "config_sw_absorption_type": "jerlov", "config_jerlov_water_type": 1, "config_surface_buoyancy_depth": 60.0}),
+    ("e3sm_bulk_rk4_eke_jerlov", "split_defaults", {
+        **RK4_BASE, **BULK_BASE, "config_eke_correction_enable": True, "config_sw_absorption_type": "jerlov",
+        "config_jerlov_water_type": 5, "config_enable_shortwave_energy_fixer": True}),
+    ("e3sm_bulk_heat_only", "split_defaults", {
+        "config_use_activeTracers_surface_bulk_forcing": True, "config_sw_absorption_type": "ohlmann00"}),
 )
 
 
@@ -307,6 +329,21 @@ def _physical_inputs(case: dict, config: dict) -> None:
                                   ("state", "lowFreqDivergence", 4.0e-6), ("state", "lowFreqDivergence@2", 4.0e-6),
                                   ("tend", "highFreqThickness", 1.0), ("tend", "lowFreqDivergence", 1.0)):
             pools[pool][name] = scale * (zt.random_sample(shape) - 0.5)
+    if any(config.get(k) for k in BULK_BASE):
+        # the fields the v8.4.2 table lacks, and a salt flux out of some cells
+        # beyond what their top layer holds (a stream of its own)
+        bulk = np.random.RandomState(case["seed"] + 71)
+        f["windSpeed10m"] = 20.0 * bulk.random_sample(n)
+        f["iceFraction"] = np.where(bulk.random_sample(n) < 0.4, bulk.random_sample(n), 0.04 * bulk.random_sample(n))
+        f["icebergHeatFlux"] = -20.0 * bulk.random_sample(n)
+        f["icebergFreshWaterFlux"] = 2.0e-6 * bulk.random_sample(n)
+        f["seaIceSalinityFlux"] = np.array(f["seaIceSalinityFlux"])
+        f["seaIceSalinityFlux"][::7] = -1.0
+    if str(config.get("config_sw_absorption_type")) == "ohlmann00":
+        sw = np.random.RandomState(case["seed"] + 73)
+        pools["swForcing"]["chlorophyllData"] = 0.03 + 3.0 * sw.random_sample(n)
+        pools["swForcing"]["zenithAngle"] = sw.random_sample(n)
+        pools["swForcing"]["clearSkyRadiation"] = 100.0 + 500.0 * sw.random_sample(n)
     if config.get("config_use_variable_drag"):
         lo, hi = (0.02, 0.035) if kind == "mannings" else (1.0e-3, 5.0e-3)
         f["bottomDrag"] = lo + (hi - lo) * rs.random_sample(n)
@@ -963,28 +1000,30 @@ word_mismatches = _stream.word_mismatches
 
 
 def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
-    """Both r8 fixture files' cases, or the r4 one's (:func:`fixture_file`)."""
+    """The r8 fixture files' cases, or the r4 one's (:func:`fixture_file`)."""
     out = _tend.load_fixture(precision, FIXTURE_DIR)
     if precision == "r4":
         return out
-    with np.load(FIXTURE_DIR / fixture_file(W04_FIRST, precision)) as npz:
-        for key in npz.files:
-            name, field = key.split("/", 1)
-            out.setdefault(name, {})[field] = npz[key]
+    for first in (W04_FIRST, W03_FIRST):
+        with np.load(FIXTURE_DIR / fixture_file(first, precision)) as npz:
+            for key in npz.files:
+                name, field = key.split("/", 1)
+                out.setdefault(name, {})[field] = npz[key]
     return out
 
 
-#: the cases from this one on are in a file of their own, so adding a case
-#: does not rewrite the 15 MB of the earlier ones
-W04_FIRST = "e3sm_split_cold_start"
+#: the cases from each of these on are in a file of their own, so adding a
+#: case does not rewrite the 15 MB of the earlier ones
+W04_FIRST, W03_FIRST = "e3sm_split_cold_start", "e3sm_bulk_jerlov"
 
 
 def fixture_file(name: str, precision: str = "r8") -> str:
     if precision == "r4":
         return "oracle-r4.npz"
     names = [row[0] for row in CASES]
-    late = name in names and names.index(name) >= names.index(W04_FIRST)
-    return f"oracle-{precision}-w04.npz" if late else f"oracle-{precision}.npz"
+    at = names.index(name) if name in names else -1  # a mesh case: the first file
+    late = "-w03" if at >= names.index(W03_FIRST) else "-w04" if at >= names.index(W04_FIRST) else ""
+    return f"oracle-{precision}{late}.npz"
 
 
 def measure(precision: str = "r8", reference: dict | None = None) -> dict[str, dict[str, int]]:
