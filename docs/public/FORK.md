@@ -4609,8 +4609,8 @@ their raw mean and spread and calibrates each with an untruncated normal
 (the marginal form of the bivariate EMOS of Schuhen et al. 2012).
 `python -m woof.ensemble.calibration archive` builds the training pairs for
 `fit` from finished product trees and the WIS2 archive's station reports.
-`[ensemble] branch_at_hours` on a nest tree that streams or splits a domain is
-refused before the control runs.
+`[ensemble] branch_at_hours` on a domain that streams or splits is refused
+before the control runs.
 `python -m woof.ensemble.calibration apply` also runs it on any finished
 product tree, including hex trees
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).

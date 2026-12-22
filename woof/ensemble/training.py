@@ -9,7 +9,8 @@ matched ``mean``, ``spread`` (ddof 1, as the product stores it) and
 takes. Running it again over more runs adds to the files: a row is one
 (product file, station, valid time), kept once. A file's rows of one domain
 all carry the same height screen (column ``height_limit``, metres, NaN for
-none): a run that would screen them differently is refused, naming the file and
+none): a run that would screen them differently, or add to a file that does
+not record it, is refused, naming the file and
 the domain, before anything is read or written.
 
 Matching, per frame:
@@ -265,11 +266,12 @@ def _columns(rows):
 
 
 def _read_pairs(path):
-    """A file's columns; one written before ``height_limit`` existed reads as unscreened."""
+    """A file's columns. One written without ``height_limit`` cannot say how it was screened."""
     with np.load(path, allow_pickle=False) as data:
-        out = {column: data[column] for column in COLUMNS if column in data.files}
-    out.setdefault("height_limit", np.full(len(out["mean"]), np.nan))
-    return out
+        if "height_limit" not in data.files:
+            raise ValueError(f"{path} was written before the height screen of each pair was recorded, so its "
+                             "pairs cannot be told apart. Next: use a new --out")
+        return {column: data[column] for column in COLUMNS}
 
 
 def _screen_name(limit):

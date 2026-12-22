@@ -11142,6 +11142,11 @@ def run_prepared_forecast(
             raise ValueError("NUDGING_FULL_HORIZONTAL_FFT: nudging needs a resident domain; tile-local FFTs change the requested wavelengths")
         from woof.spectral_nudging.prepared import allocate_held_tendencies, selected
         allocate_held_tendencies(node.state, cfg, selected(exp))
+    # [ensemble] branch_at_hours perturbs arrays on the card: a domain that
+    # steps from host memory (``steppers`` holds only those) is refused here,
+    # which the control reaches before its first step.
+    from woof.ensemble.runtime_context import refuse_branch_on_host_state
+    refuse_branch_on_host_state(steppers)
     with _checkpoint_restore_resources(writers, step_log):
         restart_info = _restore_single_checkpoint(model, restart)
         if restart_info is not None:

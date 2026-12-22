@@ -179,6 +179,11 @@ def test_a_different_height_screen_is_refused_by_name_and_nothing_is_written(tmp
     for arguments in ({}, {"grid_files": {"d01": grid}, "max_height_difference": 700.0}):
         with pytest.raises(ValueError, match="a 100 m height screen"):
             training.build_archive([tmp_path / "run"], screened, store=_store(STATIONS), **arguments)
+    path = screened / "temperature2.npz"
+    with np.load(path) as data:
+        np.savez(path, **{name: data[name] for name in data.files if name != "height_limit"})
+    with pytest.raises(ValueError, match="before the height screen of each pair was recorded"):
+        training.build_archive([tmp_path / "run"], screened, store=_store(STATIONS), grid_files={"d01": grid})
 
 
 def test_a_long_period_read_in_windows_gives_the_pairs_of_one_read(tmp_path):

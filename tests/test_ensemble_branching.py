@@ -419,5 +419,8 @@ def test_a_branched_run_with_host_state_domains_is_refused_before_the_control_ru
         runtime_context.refuse_branch_on_host_state({2})
     finally:
         runtime_context._CAPTURE.reset(token)
-    source = inspect.getsource(tree)
-    assert 0 < source.index("refuse_branch_on_host_state(store_ids)") < source.index("apply_current_member_branch(model")
+    from woof import prepared_single_domain_forecast as single
+    for module, call in ((tree, "refuse_branch_on_host_state(store_ids)"),
+                         (single, "refuse_branch_on_host_state(steppers)")):
+        source = inspect.getsource(module)
+        assert 0 < source.index(call) < source.index("apply_current_member_branch(model")
