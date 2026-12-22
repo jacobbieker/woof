@@ -62,6 +62,20 @@ def test_the_scalar_is_returned_untouched_when_off():
     assert cell.physics_dx(cfg, None, (1, 4)) is cfg.dx
 
 
+def test_the_perturbed_mynn_surface_unit_takes_a_column_spacing():
+    from woof.core.spp_kernel_sources import specialized_source
+    source = specialized_source("mynn_surface", defines=(("PHYSICS_CELL_DX", 1),))
+    for arm in ("dx_column, int itimestep", "real dx, int itimestep"):
+        assert "pattern_spp_pbl)" in source.split(arm, 1)[1][:160], arm
+
+
+def test_the_open_water_pass_on_sea_ice_reads_the_column_spacing():
+    import inspect
+
+    from woof.hex import arwen_seaice
+    assert "cfg.dx" not in inspect.getsource(arwen_seaice)
+
+
 def test_the_switch_without_a_column_spacing_is_refused():
     with pytest.raises(ValueError, match="physics_cell_dx = true needs one spacing per column"):
         cell.physics_dx(_cfg(), None, (1, 4))

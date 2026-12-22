@@ -122,6 +122,33 @@ def _copy(value):
     return value
 
 
+def test_the_perturbed_mynn_surface_layer_reads_each_spacing(monkeypatch):
+    """spp_pbl builds its unit from edited source, so it is launched here on the seam's own inputs."""
+    from woof.core.mynn_sfclay import MYNN_SURFACE_OUTPUTS
+    launch, calls = physics.launch_mynn_surface_layer, []
+
+    def record(inputs, mol, ustm, result, **kwargs):
+        calls.append((_copy(inputs), mol.copy(), ustm.copy(), type(result), kwargs))
+        launch(inputs, mol, ustm, result, **kwargs)
+
+    monkeypatch.setattr(physics, "launch_mynn_surface_layer", record)
+    _surface_run("mynn", SPACING)
+    inputs, mol, ustm, kind, kwargs = calls[-1]
+    pattern = cp.asarray(np.linspace(-0.4, 0.4, NCOL), cp.float32).reshape(mol.shape)
+
+    def run(dx):
+        result = kind(**{name: cp.zeros_like(mol) for name in MYNN_SURFACE_OUTPUTS})
+        launch(_copy(inputs), mol.copy(), ustm.copy(), result,
+               **dict(kwargs, dx=dx, spp_pbl=1, pattern_spp_pbl=pattern))
+        return np.stack([cp.asnumpy(getattr(result, name)).ravel() for name in MYNN_SURFACE_OUTPUTS])
+
+    graded = run(cp.asarray(SPACING).reshape(mol.shape))
+    single = [run(float(spacing)) for spacing in SPACING]
+    for column, alone in enumerate(single):
+        assert graded[:, column].tobytes() == alone[:, column].tobytes(), column
+    assert (graded != single[0]).any(), "the spacing reached nothing"
+
+
 @pytest.mark.parametrize("drag", sorted(DRAGS))
 def test_a_graded_column_is_the_run_at_its_own_spacing(drag, monkeypatch):
     name = DRAGS[drag][1]
