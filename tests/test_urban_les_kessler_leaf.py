@@ -215,33 +215,50 @@ def test_a_full_depth_kessler_leaf_with_obstacles_under_thompson(feedback):
         for name in ("u", "v", "w", "thp", "qv", "qc", "qr"):
             assert bool(cp.isfinite(getattr(node.state, name)).all()), (node.cfg.grid_id, name)
     if not feedback:
+        assert leaf.coupler.feedback_kept == ()
         return
-    # A partial band's start feedback is this coupler's, before the band is
-    # realized: it leaves the parent's ice alone.  A full-depth leaf's own
-    # feedback writes the ice-free child's zero there.
+    # The parent's ice is its own, at the start and at each feedback: Kessler
+    # carries none (microphysics_transition.FEEDBACK_KEPT_SPECIES).
     from woof.core.model import FeedbackScratch
-    from woof.core.partial_nest_run import start_feedback_kept
     root = model.root.state
-    kept = start_feedback_kept(model.root.cfg.run, leaf.cfg.run)
+    kept = leaf.coupler.feedback_kept
     assert kept == ("qi", "qs", "qg", "ni")
-    for name in kept:
-        getattr(root, name)[...] = 1e-4
+    assert receipt["feedback_parent_kept_species"] == list(kept)
     leaf.state.qr[...] = 1e-3
 
-    def start():
+    def feed_back(start):
+        for name in kept:
+            getattr(root, name)[...] = 1e-4
+        before = root.nr.copy(), root.qr.copy()
         leaf.coupler.feedback_prepare(leaf, FeedbackScratch())
-        leaf.coupler.feedback_commit(leaf, start=True)
-        leaf.coupler.feedback_finalize(leaf, start=True)
+        leaf.coupler.feedback_commit(leaf, start=start)
+        leaf.coupler.feedback_finalize(leaf, start=start)
+        return before
 
-    leaf.coupler.feedback_kept = kept
-    before = root.nr.copy()
-    start()
-    for name in kept:
-        assert bool((getattr(root, name) == np.float32(1e-4)).all()), name
-    assert bool((root.nr != before).any())
+    for start in (True, False):
+        root.nr[...] = 0.0
+        root.qr[...] = 0.0
+        nr, qr = feed_back(start)
+        for name in kept:
+            assert bool((getattr(root, name) == np.float32(1e-4)).all()), (name, start)
+        assert bool((root.nr != nr).any()) and bool((root.qr != qr).any())
+    # What the list prevents: the reverse edge's zero over the footprint.
     leaf.coupler.feedback_kept = ()
-    start()
+    feed_back(False)
     assert float(root.qi.min()) == 0.0
+
+
+def test_only_a_kessler_child_of_thompson_leaves_parent_species_alone():
+    from woof.config import RunConfig
+    from woof.core.microphysics_transition import (
+        PORTED_MP_PHYSICS, feedback_kept_species)
+    base = dict(nx=24, ny=24, nz=24, dx=40.0, dy=40.0, ztop=4000.0, dt=0.5,
+                run_seconds=0.0, moist=True)
+    cfg = {mp: RunConfig(**base, mp_physics=mp) for mp in PORTED_MP_PHYSICS}
+    got = {(child, parent): feedback_kept_species(cfg[parent], cfg[child])
+           for child in cfg for parent in cfg}
+    assert {pair: kept for pair, kept in got.items() if kept} == {
+        (1, 8): ("qi", "qs", "qg", "ni")}
 
 
 def test_the_start_feedback_keeps_only_what_a_kessler_band_lacks():
@@ -257,3 +274,26 @@ def test_the_start_feedback_keeps_only_what_a_kessler_band_lacks():
     assert not {"qc", "qr", "nc", "nr"} & set(aerosol)
     for parent, child in ((8, 8), (1, 1), (8, 6)):
         assert start_feedback_kept(cfg[parent], cfg[child]) == ()
+
+
+def test_a_two_way_kessler_band_under_thompson_warns_at_load(tmp_path):
+    """The parent freezes the band's supercooled water and keeps the ice."""
+    from test_experiment import _write
+    from woof.experiment import load_experiment
+    from woof.runplan import collect_warnings
+
+    def said(band, child=1, feedback=1):
+        said_ = []
+        with collect_warnings(said_):
+            load_experiment(_write(
+                tmp_path, experiment=f"restart_interval_s = 0.0\nfeedback = {feedback}",
+                shared="moist = true\nmoist_cq = true",
+                d01="mp_physics = 8", d02=f"mp_physics = {child}\npartial_nest = {{ k_top = 21{band} }}"))
+        return [w for w in said_ if "two-way band runs Kessler" in str(w)]
+
+    assert len(said("")) == 1
+    assert "feedback = 0" in str(said("")[0])
+    assert said("", feedback=0) == []      # the tree is one-way
+    assert said(", feedback = 0") == []
+    assert said(', feedback_fields = ["w"]') == []
+    assert said("", child=8) == []

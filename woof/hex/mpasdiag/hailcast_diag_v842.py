@@ -50,6 +50,7 @@ import numpy as np
 
 from woof.core.hail import EMBRYOS, HAILCAST_KERNELS, HISTORY
 
+from ._registry import add_diag_field
 from .utils import Direction
 
 GROUP = "diagnostics"
@@ -123,19 +124,12 @@ def packages(config: Any) -> set[str]:
 
 def extend_registry(root, active: set[str]) -> None:
     """Add the fields to the ``diag`` struct and the ``diagnostics`` stream of a parsed Registry tree."""
-    import xml.etree.ElementTree as ET
     if PACKAGE not in active:
         return
     struct = root.find("./var_struct[@name='diag']")
     stream = root.find("./streams/stream[@name='diagnostics']")
     for name, row in FIELDS.items():
-        if struct.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(struct, "var", {
-                "name": name, "type": "real", "dimensions": " ".join(row["dimensions"]),
-                "units": row["attrs"]["units"], "description": row["attrs"]["long_name"],
-                "default_value": "0.0", "packages": PACKAGE})
-        if stream is not None and stream.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(stream, "var", {"name": name, "packages": PACKAGE})
+        add_diag_field(struct, stream, name, row, PACKAGE)
 
 
 class HailcastModule:

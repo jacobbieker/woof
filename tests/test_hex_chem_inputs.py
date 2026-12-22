@@ -419,6 +419,9 @@ def test_a_regional_attach_pads_the_garbage_column_and_fills_the_start(monkeypat
         restart_provider_receipt = None
         steps, offset, rows = 0, 0, (1, 2)
         species_row = SimpleNamespace(names=lambda: ("qv",))
+        #: no prescribed rows and no sulfur process (a chem-off state for the solar geometry)
+        table = SimpleNamespace(prescribed=())
+        state = SimpleNamespace()
 
         def __init__(self):
             self.ncells = ncells + 1
@@ -465,3 +468,45 @@ def test_a_partitioned_rank_pool_takes_the_boundary_reader():
     pool._cut_after, pool.pool = True, SimpleNamespace(scalar_names=inner.scalar_names)
     with pytest.raises(ValueError, match="cuts its rows"):
         chem_wrf.install_boundary_reader(runtime, driver, latitude=np.zeros(3), longitude=np.zeros(3))
+
+
+@pytest.mark.parametrize("name", ["gocart_lite", "gocart_simple"])
+def test_a_sulfur_set_runs_with_its_oxidant_source_and_prescribed_rows(name):
+    """GOCART sulfur on hex: the set's oxidant source is enabled with every switch off, as the WRF namelist
+    door enables it, and the three prescribed background oxidant rows ride beside the hex scalars."""
+    block = {"chem_sets": name}
+    assert chem_wrf.chem_sources(name, block) == ("cams-oxidants",)
+    set_name, table, _ = chem_wrf.load_table({"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": block})
+    assert set_name == name and "chem.sulfur" in table.processes
+    assert [row.name for row in table.prescribed] == ["backg_oh", "backg_h2o2", "backg_no3"]
+    assert all(chem_wrf._prescribed_source(table, row).name == "cams-oxidants" for row in table.prescribed)
+    assert not any(row.name.startswith("backg_") for row in chem_wrf.declare(
+        {"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": block}))
+
+
+def test_a_sulfur_set_without_its_oxidant_source_is_refused():
+    block = {"chem_sets": "gocart_lite", "chem_sources": "cams-global"}
+    with pytest.raises(ValueError, match="prescribed rows"):
+        chem_wrf.load_table({"schema": "gpuwm-hex.chemistry/v1", "wrf_chem": block})
+
+
+def test_the_prescribed_fill_writes_only_the_prescribed_rows(monkeypatch):
+    """With chem_in_opt = 0 the start fills the oxidants under a chem_sources naming only their source."""
+    seen = {}
+
+    def fake_fill(state, cfg, **kwargs):
+        seen["sources"], seen["frame"] = cfg.chem_sources, kwargs["frame"]
+        return [{"source": "cams-oxidants", "rows": ["backg_oh", "backg_h2o2", "backg_no3"]}]
+
+    monkeypatch.setattr("woof.chem_source_init.fill_boundary_sources", fake_fill)
+    _name, table, _ = chem_wrf.load_table({"wrf_chem": {"chem_sets": "gocart_lite"}})
+    runtime = SimpleNamespace(table=table, ncells=NCOL, nlev=NZ, state=SimpleNamespace(),
+                              cfg=SimpleNamespace(chem_sources="cams-oxidants"))
+    for row in table.prescribed:
+        setattr(runtime.state, row.state_attr, np.ones((NZ, 1, NCOL), np.float32))
+    monkeypatch.setattr(chem_wrf, "replace", lambda cfg, **kw: SimpleNamespace(**{**vars(cfg), **kw}))
+    receipts = chem_wrf.HexWrfChemistry.fill_prescribed(
+        runtime, latitude=np.zeros(NCOL), longitude=np.zeros(NCOL), pressure=np.ones((NZ, NCOL), np.float32),
+        valid_time=CYCLE)
+    assert seen == {"sources": "cams-oxidants", "frame": "initial"}
+    assert receipts[0]["rows"] == ["backg_oh", "backg_h2o2", "backg_no3"]
