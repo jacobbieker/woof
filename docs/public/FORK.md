@@ -3375,8 +3375,9 @@ and ported to the device.
   atmosphere and ocean cell areas are checked to agree to 1e-6 (the `rtol` of `CopyMapper.check_areas`), so
   cross-component area consistency is at that level, not 1e-12. A book that compared no exchange fields, or not
   every one, fails the gate; so does a zero content with a nonzero error.
-- **Reproducibility.** Corrected-mode sphere runs use each backend's platform asin, so they are not
-  word-reproducible across CUDA, Metal and host. Under the opt-in (`WOOF_GLIBC239_LIBM64=1`) they are.
+- **Reproducibility.** Corrected-mode sphere runs take CORE-MATH's correctly rounded asin
+  (`cr_asin_flt64.cuh`), not each backend's platform asin, so the mesh fit is the same words on CUDA, Metal
+  and host. Under the opt-in (`WOOF_GLIBC239_LIBM64=1`) the run is glibc's words.
 - **Opt-in.** Uncoupled runs are byte-identical to main (all 482
   variables, x1.40962, 1 h).
 - **Snow and runoff (X3-b).** The frozen part of the atmosphere's

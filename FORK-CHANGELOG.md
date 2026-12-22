@@ -60,6 +60,25 @@ releases and is kept as upstream wrote it.
   within 1 ulp in correct mode. CORE-MATH asin (MIT) is in `cr_asin_flt64.cuh`, and the
   stand-ins are `cr_trig64_g239.cuh`. Exact mode is unchanged and still needs the opt-in.
   Runs that already ran are unchanged: these runs were refused before.
+- Default-word changes in correct mode (approved 2026-12-21):
+  - **MPAS-Ocean RKIND 8 on a sphere.** The mesh fit's asin (`mpas_initialize_deriv_two`,
+    corrected mode without `WOOF_GLIBC239_LIBM64`) moves from each backend's platform asin to
+    CORE-MATH's correctly rounded asin (`cr_asin_flt64.cuh`). The mesh fit is now the same
+    words on CUDA, Metal and host, and closer to glibc's.
+    - On the level-3 test sphere after 10 steps (Mac host), 52,830 of 35.7M output words
+      change, with the largest change relative to its field's largest word at 1.5e-12
+      (`derivTwo`).
+    - Against the glibc opt-in's run, the differing words fall from 51,590 to 12,304, and
+      `derivTwo`'s error relative to the field's largest word falls from 1.5e-12 to 6.7e-15.
+    - On the deriv_two oracle's three spheres, `derivTwo`'s error against v8.4.2 falls from
+      8.2e-12 to 3.7e-15 relative (unit sphere).
+  - **Ocean coupling longwave.** `extract_gfs_v17_step_fluxes`,
+    `extract_noahmp_step_fluxes` and the MPAS-physics `extract_mpas_step_fluxes` take `T**4` as `(T*T)*(T*T)`, the same words on every
+    backend; `T ** 4` was each array library's pow. On 268-325 K, the new words differ from
+    the old on 52 % of temperatures on the Mac host (at most 2 ulp) and on 99.4 % on Metal
+    (at most 577 ulp, Metal's pow). On the MPAS-physics path's skin range, 180-340 K, the share is 49.9 % on
+    the host (at most 2 ulp) and 99.4 % on Metal (at most 594 ulp).
+  - No pinned digest or tolerance moved; exact mode and the glibc opt-in are unchanged.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
   measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;
