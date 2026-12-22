@@ -1012,7 +1012,8 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
   `vt = 5.4 (ps/p)^0.4 qr^0.125 rho^0.125` (`qr` in g/kg, none up to 0.01; Sun and Crook 1997). The
   background needs `QRAIN` (a WSM3 file's rain below freezing counts as snow, as WRFDA has it); a file
   without it has no fall speed. A level outside the model column is not used, a value of -999.99
-  marks no echo, and one more than `max_error_rv` errors from the first guess gets `fails_error_max`.
+  marks no echo, and one more than `max_error_rv` errors from the first guess gets `fails_error_max`. With several outer loops
+  (`--max-ext-its`) woof's 3D-Var keeps the first loop's innovations and checks, as for its other observations.
 - **Retrieved hydrometeors** (`--radar-use rhv`). Each reflectivity (at most 65 dBZ) becomes mixing ratios with
   `Z = c (rho q)^1.75`, `c` 3.63e9 for rain, 4.26e11 wet snow, 9.80e8 dry snow, 4.33e10 graupel (Gao and Stensrud
   2012). The first guess's temperature shares `Z` out: all rain from 5 C up, none below -5 C, linear between; the

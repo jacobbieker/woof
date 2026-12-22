@@ -536,7 +536,10 @@ def test_cli_radar_flags(tmp_path):
     assert "null_echo" not in _radar_kwargs(_args(radar_obs=p), fgat=False)[1]
     for kw, fgat, match in ((dict(radar_max_error_rv=3.0, radar_use="rhv"), False, "radar-max-error-rv, --radar-use need"),
                             (dict(radar_obs=p, radar_use="rhv"), False, "needs --cloud-cv-options"),
-                            (dict(radar_obs=p, radar_use="rf"), False, "a comma list of rv, rhv, rqv"),
+                            (dict(radar_obs=p, radar_use="rf"), False, "use_radar_rf"),
+                            (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=3, radar_max_error_rv=2.0), False,
+                             "add rv to --radar-use"),
+                            (dict(radar_obs=p, radar_use="vr"), False, "a comma list of rv, rhv, rqv"),
                             (dict(radar_obs=p, radar_cloud_base="level1"), False, "need --radar-use rqv"),
                             (dict(radar_obs=p, radar_use="rqv", radar_rqv_heights="5"), False, "two heights"),
                             (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=2, radar_rhv_errors="1,x"), False,
