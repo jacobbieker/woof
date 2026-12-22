@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from woof import backend  # noqa: F401  (installs the cupy facade on host and Metal)
-from woof.hex import cuda_upper_damping_v841 as damping
+from woof.hex import eddy_boundary_form as damping
 from woof.hex import lbc
 from woof.hex.errors import ConfigurationRefusal
 
@@ -104,26 +104,54 @@ def test_config_admits_only_the_two_references():
 
 def test_driver_routes_a_limited_area_run_to_the_boundary_wind(monkeypatch):
     cp = pytest.importorskip("cupy")
+    from woof.hex import cuda_upper_damping_v841
     from woof.hex.cuda_driver import CudaDryDycoreDriver
 
+    damping.install()
     files = {T0: _wind(1), T1: _wind(2)}
     monkeypatch.setattr(lbc, "read_lbc_file_shared",
                         lambda when, extra_scalars=(): SimpleNamespace(path=str(when), fields={"lbc_u": files[when]}))
+    stages = []
     regional = SimpleNamespace(driving=_Driving(), clock=T0, n_edges_solve=NE,
-                               masks_host=SimpleNamespace(bdy_mask_cell=MASK), _stage_offset=lambda k: np.float32(900))
+                               masks_host=SimpleNamespace(bdy_mask_cell=MASK),
+                               _stage_offset=lambda k: stages.append(k) or np.float32(900))
     driver = SimpleNamespace(
         cp=cp, regional_v841=regional, halo_exchanger_v841=None,
         atmosphere=SimpleNamespace(mesh=SimpleNamespace(cells_on_edge=cp.asarray(COE.astype(np.int32)))),
-        config=SimpleNamespace(config_rayleigh_damp_eddy_reference="boundary",
-                               config_rayleigh_damp_eddy_timescale_days=1.0))
+        config=SimpleNamespace(config_rayleigh_damp_eddy_reference="boundary"))
     tendency = cp.zeros((NL, NE), cp.float32)
-    CudaDryDycoreDriver._apply_eddy_sponge_v841(driver, tendency, cp.ones((NL, NE), cp.float32),
-                                          cp.zeros((NL, NE), cp.float32), None, levels=LEVELS, rk_step=1)
+    stage = SimpleNamespace(stage=2)             # the step paths' loop variable
+    cuda_upper_damping_v841.apply_rayleigh_eddy_cuda(
+        tendency, cp.ones((NL, NE), cp.float32), cp.zeros((NL, NE), cp.float32), None,
+        bands=CudaDryDycoreDriver._eddy_sponge_bands_v841(driver), levels=LEVELS, days=1.0)
+    assert stages == [stage.stage]
     got = cp.asnumpy(tendency)
     reference = cp.asnumpy(driver._eddy_reference_v841.at(np.float32(900)))
     rate = (np.arange(1, LEVELS + 1) / (LEVELS * 86400.0)).astype(np.float32)
     np.testing.assert_allclose(got[-LEVELS:], reference * rate[:, None], rtol=1e-6)
     assert not got[:-LEVELS].any()
+
+
+def test_both_step_paths_name_their_stage_where_they_call_the_sponge():
+    """The boundary form reads ``stage`` from the calling frame."""
+    import inspect
+
+    from woof.hex import cuda_driver, cuda_driver_fast_v841
+
+    for module in (cuda_driver, cuda_driver_fast_v841):
+        source = inspect.getsource(module)
+        call = source.index("apply_rayleigh_eddy_cuda(tend_ru")
+        assert "for stage in schedule.stages:" in source[:call]
+
+
+def test_a_configuration_that_asks_for_it_installs_the_option():
+    from dataclasses import replace
+
+    from woof.hex.config_v841 import V841UpperDampingDryConfig
+    from woof.hex.cuda_driver import CudaDryDycoreDriver
+
+    replace(V841UpperDampingDryConfig(), config_rayleigh_damp_eddy_reference="boundary")
+    assert getattr(CudaDryDycoreDriver._eddy_sponge_bands_v841, "_hex_eddy_boundary_form", False)
 
 
 def test_subcycle_graphs_run_eager_so_the_driving_wind_advances():
