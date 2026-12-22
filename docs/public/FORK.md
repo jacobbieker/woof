@@ -3140,6 +3140,10 @@ friends). So far:
   correctly rounded atan (`cr_trig64_g239.cuh`, within 1 ulp of glibc's;
   0 differing words on 25 of the 26 fixture cases, 6 words by at most 4 ulp
   in the diurnal COARE cold start).
+  In exact mode the E3SMv1 scheme's MAX and MIN give the operand the
+  gfortran-compiled routine gives on a NaN; in correct mode three calls
+  keep their earlier order. The two differ only where one of those calls
+  meets a NaN.
   Refused by name: the combinations where E3SM's own result is undefined
   (COARE with the explicit stress reads an absent array; UA and the
   diurnal scheme 0 with the implicit stress read an unset `vscl`), the
@@ -4124,7 +4128,9 @@ window's end into the control (`Jl`) and writes `ana02` and the updated
 (`jcdfi_use`, `jcdfi_diag`) is supported. `--var4d-multi-interval` (off by
 default) runs the window over several boundary intervals, with or without
 `var4d_lbc`; WRFDA stops there, so it is checked by adjoint and gradient
-tests, not against WRFDA. Hybrid 4D-Var (an ensemble
+tests, not against WRFDA. `--var4d-adaptive-step` (off by default) takes a
+namelist with an adaptive time step: the first forecast chooses the steps
+and the TL, AD and later loops repeat them, checked the same way. Hybrid 4D-Var (an ensemble
 with `--4dvar`, WRFDA's `ensdim_alpha > 0`) carries the hybrid increment
 at the window's start through the TL model. WRFDA drops the ensemble
 increment from the analysis it writes; woof adds it by default, and

@@ -39,6 +39,8 @@ Everything :func:`model.step_geometry` refuses is refused here, by name.
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from . import model as M
@@ -160,10 +162,16 @@ class Window:
     inputs too, ``later_params`` (:func:`later_table`): :meth:`tl` takes
     their perturbation in ``dx0`` (zero where absent) and :meth:`ad`
     returns their adjoint.  WRFDA has no such window (``init_4dvar``
-    stops when ``run_seconds > interval_seconds``)."""
+    stops when ``run_seconds > interval_seconds``).
+
+    ``configs`` (opt-in): one RunConfig per step, ``cfg`` with that step's
+    ``dt`` and ``time_step_sound`` (:func:`model.step_configs`): the steps
+    an adaptive forecast took.  They are constants of the window: neither
+    :meth:`tl` nor :meth:`ad` differentiates the choice of the step."""
 
     def __init__(self, state, cfg, nsteps: int, *, dtype=np.float64,
-                 checkpoint_every: int = 1, physics: str | None = None, intervals: str = "one"):
+                 checkpoint_every: int = 1, physics: str | None = None, intervals: str = "one",
+                 configs=None):
         if nsteps < 1:
             raise ValueError(f"nsteps must be >= 1, got {nsteps}")
         if checkpoint_every < 1:
@@ -171,7 +179,10 @@ class Window:
         self.nsteps = int(nsteps)
         self.every = int(checkpoint_every)
         self.physics = physics
-        self.geoms = M.step_geometries(state, cfg, self.nsteps, physics=physics, intervals=intervals)
+        self.geoms = M.step_geometries(state, cfg, self.nsteps, physics=physics, intervals=intervals,
+                                        configs=configs)
+        #: each step's length in seconds
+        self.step_seconds = (float(cfg.dt),) * self.nsteps if configs is None else tuple(float(c.dt) for c in configs)
         self.inputs = M.step_inputs(self.geoms[0])
         self.params = M.step_parameters(self.geoms[0])
         #: the boundary interval's length (lbc_from_ends), specified only
@@ -185,10 +196,11 @@ class Window:
             iv = state.lateral_boundaries.interval_at(state.elapsed_seconds)
             self.lbc_seconds = float(iv.end_seconds - iv.start_seconds)
             t0 = float(state.elapsed_seconds - iv.start_seconds)
-            self.lbc_span = (t0, t0 + self.nsteps * float(cfg.dt))
+            self.lbc_span = (t0, t0 + (self.nsteps * float(cfg.dt) if configs is None else math.fsum(self.step_seconds)))
             self.interval_seconds = (self.lbc_seconds,)
             if intervals == "many":
-                self.step_interval = tuple(j for j, _ in M.boundary_schedule(state, cfg, self.nsteps))
+                self.step_interval = tuple(j for j, _ in M.boundary_schedule(
+                    state, cfg, self.nsteps, None if configs is None else self.step_seconds))
                 ivs = list(state.lateral_boundaries.intervals)
                 i0 = next(i for i, x in enumerate(ivs) if x is iv)
                 self.interval_seconds = tuple(float(x.end_seconds - x.start_seconds)
@@ -199,6 +211,13 @@ class Window:
         if nlater:
             for j, tab in enumerate(M.interval_tables(state, cfg, nlater, dtype), 1):
                 self._start.update({later_table(n, j): tab[n] for n in self.params})
+        #: each step's Davies weights where the steps differ (they scale with the step)
+        self._weights = None
+        if configs is not None and self.params:
+            by_dt = {float(c.dt): c for c in configs}
+            by_dt = {dt: M.step_weights(state, c, dtype) for dt, c in by_dt.items()}
+            self._weights = tuple(by_dt[dt] for dt in self.step_seconds)
+            self._start.update(self._weights[0])
         self._scratch = None
         self._mutable = self._written_names()
         missing = set(self.inputs) - set(self._mutable)
@@ -267,6 +286,8 @@ class Window:
 
     def _serve_work(self, k: int) -> None:
         self._work_interval = self._serve(self._work, self._work_interval, self.step_interval[k])
+        if self._weights is not None:
+            self._work.update(self._weights[k])
 
     def _load(self, ck: dict) -> dict:
         """The work dict holding state ``ck`` (STEP_INPUTS)."""
