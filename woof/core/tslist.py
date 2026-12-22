@@ -171,6 +171,30 @@ def placement(node, streamed=None):
     return geographic, "".join("\t".join(row) + "\n" for row in rows), ij
 
 
+def warn_absent_from_every_domain(outputs):
+    """One warning for a nest tree, naming the stations that no domain placed.
+
+    ``outputs`` are the run's StationOutput objects. A tree with one domain
+    writing time series already has that domain's own warning.
+    """
+    if len({output.domain for output in outputs}) < 2:
+        return
+    from woof.tslist_bridge import read_stations
+    placed = {line.split("\t")[9] for output in outputs
+              for line in output.metadata["plan"].splitlines()}
+    wanted = {}
+    for path, maximum, ideal in dict.fromkeys(output.station_list for output in outputs):
+        for line in read_stations(path, maximum, ideal=ideal)[1].splitlines():
+            wanted[line.split("\t")[9]] = None
+    absent = [name for name in wanted if name not in placed]
+    if absent:
+        import warnings
+        warnings.warn(
+            f"tslist: no domain of the nest tree wrote a time series for {', '.join(absent)}: "
+            "outside every domain (check the station's latitude and longitude, or i and j)",
+            RuntimeWarning, stacklevel=2)
+
+
 def validate_saved(saved, cfg):
     """Read-only validation before any member of a model restart mutates."""
     from woof.tslist_bridge import validate_files
@@ -197,6 +221,7 @@ class StationOutput:
         self.state = state
         self.grid = node.grid
         self.domain = cfg.grid_id
+        self.station_list = (cfg.tslist, cfg.max_ts_locs, cfg.map_proj == 0)
         self.closed = False
         self.streamed = streamed
         saved = state._tslist_resume

@@ -5474,6 +5474,8 @@ and no `.TS` or profile file is ever written. The reader now refuses such
 a row, naming the column, and a station a domain does not contain is
 reported (a warning per domain) instead of skipped silently. Stricter than
 WRF on purpose; an aligned file reads exactly as before.
+In a nest tree, a station that no domain placed is also named in one warning
+at the end of the run; it is never an error.
 
 ### How long a run takes (`woof estimate`)
 
