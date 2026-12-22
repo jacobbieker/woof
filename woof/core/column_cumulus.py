@@ -254,7 +254,11 @@ class ColumnCumulus:
 
         clock_dt = float(_model_clock_dt(cfg))
         stepcu = self._stepcu()
-        floats = {"dx": float(cfg.dx), "dt": clock_dt}
+        from woof.core.cumulus_cell_dx import is_column, scheme_dx
+        dx = scheme_dx(cfg, self._driver, (ny, nx))
+        floats = {"dt": clock_dt}
+        if not is_column(dx):
+            floats["dx"] = float(dx)
         for field_name, slot in scheme.config_floats:
             floats[slot] = float(getattr(cfg, field_name))
         sc = cp.empty((ncol, len(SC_FIELDS)), dtype=DTYPE)
@@ -264,6 +268,8 @@ class ColumnCumulus:
         sc[:, SC_FIELDS.index("qfx")] = fields["qfx"].reshape(ncol)
         for slot, value in floats.items():
             sc[:, SC_FIELDS.index(slot)] = DTYPE(value)
+        if is_column(dx):
+            sc[:, SC_FIELDS.index("dx")] = dx.reshape(ncol)
 
         ncloud = int(scheme.ncloud(cfg.mp_physics))
         ints = {"stepcu": stepcu, "ncloud": ncloud}
@@ -767,9 +773,10 @@ class MskfColumnCumulus:
             update_monthly_aerosol(state,cfg,inputs['p'])
         aerosol=getattr(state,'aerocu',None) if cfg.aercu_opt>0 else None
         # RunConfig.kf_capped_downdraft_rain_floor (FQ11).
+        from woof.core.cumulus_cell_dx import scheme_dx
         from woof.core.kf import capped_downdraft_rain_floor_due
         self.module.raise_on_status(getattr(self.module,self.contract['launcher'])(
-            inputs,outputs,dx=cfg.dx,dt=_model_clock_dt(cfg),cudt_minutes=cfg.cudt_minutes,
+            inputs,outputs,dx=scheme_dx(cfg,state.physics,self.w0avg.shape[1:]),dt=_model_clock_dt(cfg),cudt_minutes=cfg.cudt_minutes,
             phase=phase,aercu_opt=cfg.aercu_opt,aercu_fct=cfg.aercu_fct,
             kf_edrates=cfg.kf_edrates,aerocu=aerosol,
             rain_floor=capped_downdraft_rain_floor_due(cfg)))

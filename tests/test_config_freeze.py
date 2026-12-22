@@ -373,6 +373,10 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert groundwater.kw_only and groundwater.default == 30.0
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
+    # Per-cell cumulus spacing on hex meshes (opt-in, not WRF), appended off.
+    assert names.pop() == "cumulus_cell_dx"
+    assert RunConfig.__dataclass_fields__["cumulus_cell_dx"].default is False
+    assert RunConfig.__dataclass_fields__["cumulus_cell_dx"].kw_only
     # WDM7's conserving rain fall (finding FQ21), appended.
     from woof import correct_mode as _cm21
     assert names.pop() == "wdm7_rain_fall_conserves_water"
@@ -1376,6 +1380,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("wdm7_version") == "wrf_481"
     # WRF 4.8.0 chem_prep dry density (C1).
     assert actual.pop("chem_prep_version") == "wrf_480"
+    # Per-cell cumulus spacing on hex meshes (opt-in), off.
+    assert actual.pop("cumulus_cell_dx") is False
     # Blowing-snow sublimation (opt-in), off.
     assert actual.pop("blowing_snow") == "off"
     # The per-second sixth-order filter (FQ20).

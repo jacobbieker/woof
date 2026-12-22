@@ -200,8 +200,11 @@ parent's qi, qs, qg and ni stay its own: Kessler holds no ice, which says
 nothing about the parent's, so a zero is not restricted onto it.  Under the
 footprint the parent's ice therefore meets the child's vapour and
 temperature; an LES leaf whose interface lies below the melting level has
-none there.  A full-depth nest's reverse edge differs here: it writes the
-ice fields it diagnoses from the child.
+none there.  Supercooled water in the band makes this unstable: the parent
+freezes it, keeps the ice, and the next feedback restores the water
+(:func:`woof.core.partial_nest.two_way_kept_ice_note` warns at load).
+A full-depth nest's reverse edge differs here: it writes the ice fields it
+diagnoses from the child.
 
 Scope (refused by name in :func:`woof.core.partial_nest.validate_partial_nest`
 and :func:`refuse_child`): the default arithmetic build; km_opt mixing on

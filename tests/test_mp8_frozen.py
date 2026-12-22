@@ -916,8 +916,12 @@ FROZEN_MODULE_DIGESTS = {
         # pptflx = trppt - tder (tests/test_kf_capped_downdraft_rain_floor.py).
         # The correct-mode default compiles the define, the pin above's
         # program.  Previously d5d3e83e/387f2e0d.
-        'b98a64d1c8c8c414cd7100b63f792e8c2504f2719f243f01b6e42d6fa3d78f60',
-        'a48a1a4b3293cc46af03361d5f9877a829c3ef1b11233fe17d35f2e55f20bd13'),
+        # RE-PINNED 2026-12-22 (cumulus_cell_dx): one spacing per
+        # column under #ifdef CUMULUS_CELL_DX.  Without the define the PTX is
+        # the previous pin's (tools/cuda_rounding_check.py) and the words are
+        # equal (tests/test_cumulus_cell_dx_gpu.py).  Previously b98a64d1/a48a1a4b.
+        'bedefac784e103ddff8f628849c0ebe6b5c26632f0c046f20a8b5f993aaae029',
+        '48ed35c85bf832f62818e9496fd8edfd03fb4ede480c3d903d1d1c0d9fab5dae'),
     'lbc_flow': (
         # 4febd041f supplies resolved WDM6/NSSL inflow concentrations.
         # docs/dev/qnn-specified-inflow.md records 4 CPU + 10 GPU
