@@ -111,7 +111,7 @@ MY1  WRF 4.6.1's MYNN (and every MYNN-EDMF before NCAR/MYNN-EDMF f3c9d9e,
      MY1 as uncorrected; GSD MYNN 4.1 (gsd_41) adds the flux with its sign
      and does not carry it.
 
-FQ1-FQ13 and FQ16-FQ21 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
+FQ1-FQ13 and FQ16-FQ22 are the fork's quirk ledger on the WRF route (woof.quirk_corrections,
 ``woof_quirk_corrections``): corrections of WRF 4.7.1 arithmetic that
 contradicts itself, each with its own key.  Like the findings above they are
 on in correct mode and off in exact mode (and in a strict WRF process).
@@ -228,6 +228,12 @@ FQ21 WRF 4.8.1's WDM7 rain fall caps the mass and number arriving at a level
      its rain in a substep part of it is lost.  The key hands on what the
      level above gave up (``wdm7_rain_fall_conserves_water``).  4.6.1-4.8.0
      conserve.
+FQ22 A two-way Kessler nest (mp_physics = 1) in a Thompson parent has no ice
+     to feed back, and its zero was written over the parent's ice.  WRF has
+     no such pair (module_check_a_mundo.F:786-803 gives every domain the
+     innermost mp_physics).  The key leaves the parent its ice and holds the
+     parent's microphysics on the fed-back columns
+     (``nest_keeps_parent_ice``, woof.core.nest_held).
 
 MY2  MYNN's vertical transport loses or makes column water on three of its
      four generations.  GSD MYNN 4.1 (bl_mynn_version gsd_41, the HRRR
@@ -623,6 +629,15 @@ CORRECTIONS: tuple[Correction, ...] = (
         carriers=(("mp_physics", (26,)),),
     ),
     Correction(
+        finding="FQ22",
+        keys=("nest_keeps_parent_ice",),
+        summary=(
+            "a two-way Kessler nest leaves its Thompson parent's ice alone "
+            "and holds the parent's microphysics on the columns it feeds "
+            "back, where its zero ice was written over the parent's"),
+        carriers=(("mp_physics", (1,)),),
+    ),
+    Correction(
         finding="MY2",
         keys=("mynn_column_mass",),
         summary=(
@@ -753,6 +768,9 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "diff_6th_rate_per_second": ("diff_6th_opt", (1, 2)),
     # FQ21: WDM7, at wrf_481 (KEY_GENERATIONS).
     "wdm7_rain_fall_conserves_water": ("mp_physics", (26,)),
+    # FQ22: a Kessler nest (KEY_READ_WHEN); inert unless its parent is
+    # Thompson and the nest feeds back.
+    "nest_keeps_parent_ice": ("mp_physics", (1,)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.
@@ -884,9 +902,16 @@ def _rhs_ph_x_fourth_read(values: Mapping) -> bool:
     return bool(view.specified or view.nested)
 
 
+def _nest_keeps_parent_ice_read(values: Mapping) -> bool:
+    """FQ22 is read on a moist nest."""
+    view = _FieldView(values)
+    return bool(view.nested) and bool(view.moist)
+
+
 #: Key -> predicate over the selection: a key read only where the predicate
 #: holds, inside its :data:`KEY_SCOPE` scheme.
-KEY_READ_WHEN = {"diff_metrics_seam_slope": _diff_metrics_seam_read,
+KEY_READ_WHEN = {"nest_keeps_parent_ice": _nest_keeps_parent_ice_read,
+                 "diff_metrics_seam_slope": _diff_metrics_seam_read,
                  "pd_adv_west_courant": _pd_west_courant_read,
                  "eps_deng_w_factor": _eps_deng_read,
                  "rhs_ph_specified_x_fourth": _rhs_ph_x_fourth_read}
@@ -930,7 +955,7 @@ SCOPE_SELECTORS: tuple[str, ...] = tuple(dict.fromkeys(
     # the aggregate radiation selection stands for ra_lw_physics = -1
     + ["ra_physics"]
     # FQ12's, FQ13's, FQ16's and FQ17's read predicates (KEY_READ_WHEN)
-    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng"]))
+    + list(_SEAM_FIELDS) + ["multi_perturb", "pert_deng", "moist"]))
 
 
 def launch_values(cfg) -> dict:

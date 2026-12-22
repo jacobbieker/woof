@@ -233,8 +233,14 @@ def _launch_ring_rows(rows, *, direction: int, owner) -> bool:
     return True
 
 
-def _capture_spec_zone_ring(state: DomainState, slices):
-    """Snapshot every ring section the microphysics call could touch.
+from woof.core.nest_held import (
+    ATTR as _HELD_ATTR, BOOKED as _HELD_BOOKED,
+    DIAGNOSED as _HELD_DIAGNOSED)
+
+
+def _capture_spec_zone_ring(state: DomainState, slices, held=()):
+    """Snapshot every ring section the microphysics call could touch, and
+    the ``held`` windows under two-way nests (woof.core.nest_held).
 
     Every scheme here is a per-column kernel (and prep/finish are
     elementwise), so the call has no horizontal coupling: restoring the
@@ -248,8 +254,10 @@ def _capture_spec_zone_ring(state: DomainState, slices):
     fused = []
     deferred = []
 
+    ring = tuple(enumerate(slices))
+
     def snap(arr, key):
-        for index, slc in enumerate(slices):
+        for index, slc in ring + (() if key in _HELD_DIAGNOSED else held):
             part = arr[slc]
             if part.size == 0:
                 continue
@@ -271,6 +279,13 @@ def _capture_spec_zone_ring(state: DomainState, slices):
         if arr is not None:
             snap(arr, slot)
             captured_slots.add(slot)
+    if held:
+        ring = ()
+        for slot in _HELD_BOOKED:
+            arr = state.existing_scratch(slot)
+            if arr is not None:
+                snap(arr, slot)
+                captured_slots.add(slot)
     if not _launch_ring_rows(fused, direction=0, owner=state):
         for buf, part in deferred:
             buf[...] = part
@@ -314,7 +329,8 @@ def _restore_spec_zone_ring(state: DomainState, slices, saved,
 
     for arr, slc, buf in saved:
         put(arr, slc, buf)
-    for slot in _RING_SURFACE_SLOTS + _RING_VOLUME_SLOTS:
+    booked = _HELD_BOOKED if getattr(state, _HELD_ATTR, ()) else ()
+    for slot in _RING_SURFACE_SLOTS + _RING_VOLUME_SLOTS + booked:
         if slot in captured_slots:
             continue
         arr = state.existing_scratch(slot)
@@ -1888,16 +1904,19 @@ def _apply_scheme(state: DomainState, cfg: RunConfig, dt: float, *,
         from woof.core.nssl2_runtime import pin_absent_nssl2_fields
         pin_absent_nssl2_fields(state, resolve_nssl2_mode_for_config(cfg))
     slices = _ring_guard_slices(state, cfg)
+    held = getattr(state, _HELD_ATTR, ())
     # Mass alone from a convection scheme, a start or a boundary gets its
     # number before P3 or ISHMAEL sizes it at the largest particle they hold.
     from woof.core.fed_numbers import number_unnumbered_mass
-    if slices is None:
+    if slices is None and not held:
         seed_cumulus_rain_number(state, cfg, dt)
         number_unnumbered_mass(state, cfg, dt)
         renumber_transported_ice(state, cfg)
         result = _dispatch_with_eps(state, cfg, dt, refl_10cm_due=refl_10cm_due)
     else:
-        saved, captured_slots = _capture_spec_zone_ring(state, slices)
+        ring = () if slices is None else slices
+        saved, captured_slots = _capture_spec_zone_ring(state, ring, held)
+        slices = tuple(ring) + tuple(slc for _, slc in held)
         try:
             # The restore must run on EVERY exit path: a post-mutation
             # raise (e.g. the reflectivity handoff refusing a missing

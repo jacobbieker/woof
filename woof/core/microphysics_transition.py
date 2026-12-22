@@ -1347,7 +1347,10 @@ FEEDBACK_KEPT_SPECIES = {(1, 8): ("qi", "qs", "qg", "ni")}
 
 
 def feedback_kept_species(parent_cfg, child_cfg) -> tuple[str, ...]:
-    """The parent's species the feedback of ``child_cfg`` does not write."""
+    """The parent's species the feedback of ``child_cfg`` does not write
+    (none with ``nest_keeps_parent_ice`` off: exact mode)."""
+    if not getattr(child_cfg, "nest_keeps_parent_ice", False):
+        return ()
     return FEEDBACK_KEPT_SPECIES.get(
         (int(getattr(child_cfg, "mp_physics", 0)),
          int(getattr(parent_cfg, "mp_physics", 0))), ())

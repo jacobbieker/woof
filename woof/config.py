@@ -3196,6 +3196,17 @@ class RunConfig:
     wdm7_rain_fall_conserves_water: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
 
+    # A two-way Kessler nest carries no ice, so its feedback wrote its
+    # Thompson parent's ice as zero inside the nest.  True leaves the parent
+    # its ice and holds the parent's microphysics on the fed-back columns
+    # (woof/core/nest_held.py), or it would freeze the nest's supercooled
+    # water every step, keep it as ice and be handed the water again.  WRF
+    # has no such pair (it gives every domain the innermost mp_physics).
+    # Set on the nest.  Correct-mode finding FQ22: on by default, off in
+    # physics.mode = 'exact', which writes the zero.
+    nest_keeps_parent_ice: bool = _config_field(
+        default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+
 
 def _umbrella_resolved_as_in_toml(init):
     """RunConfig.__init__, wrapped so that a RunConfig built in Python with
@@ -3497,7 +3508,7 @@ CORRECT_MODE_RESTART_BREAK_NOTICE = (
     "thompson_lamc_updated_rc, noah_land_ice_rain_runoff, "
     "noah_snow_series_conductivity, mynn_sfclay_q2_land_cap, "
     "kf_capped_downdraft_rain_floor, "
-    "wdm7_rain_fall_conserves_water); otherwise "
+    "wdm7_rain_fall_conserves_water, nest_keeps_parent_ice); otherwise "
     "restart from t = 0.")
 
 #: The same accuracy for the 2.8.9 WRF-folder default (D8): a fixed-step
@@ -11040,10 +11051,12 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
         raise ConfigurationRefused("diff_6th_rate_per_second must be true or false")
     if type(cfg.wdm7_rain_fall_conserves_water) is not bool:
         raise ConfigurationRefused("wdm7_rain_fall_conserves_water must be true or false")
+    if type(cfg.nest_keeps_parent_ice) is not bool:
+        raise ConfigurationRefused("nest_keeps_parent_ice must be true or false")
     _validate_blowing_snow(cfg)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
-    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ21)
+    # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ22)
     # are on by default and read only where their scheme runs (correct_mode.KEY_SCOPE,
     # KEY_GENERATIONS, KEY_UNREAD: YSU's not with BEP/BEM, MYNN's only at
     # wrf_461), so an unread one is inert, not refused.

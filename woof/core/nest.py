@@ -304,6 +304,9 @@ class NestCoupler:
     #: could diagnose them.  The prepared route replaces it with
     #: woof.core.partial_nest_run.start_feedback_kept for a band's start.
     feedback_kept: tuple[str, ...] = ()
+    #: The parent's microphysics leaves the fed-back columns alone
+    #: (woof.core.nest_held).
+    holds_parent_microphysics: bool = False
 
     def __init__(self, child_node, *, feedback: int = 0,
                  smooth_option: int = 0):
@@ -376,6 +379,7 @@ class NestCoupler:
         self.feedback_kept = (
             feedback_kept_species(parent.run, child.run)
             if self.feedback == 1 else ())
+        self.holds_parent_microphysics = bool(self.feedback_kept)
         self.force_count = 0
         #: H2D bytes the FORCE corridor has pulled through the store seam,
         #: cumulative.  A receipt, not a control: the accurate cost of
@@ -699,6 +703,7 @@ class NestCoupler:
         })
         if self.feedback_kept:
             receipt["feedback_parent_kept_species"] = list(self.feedback_kept)
+            receipt["parent_microphysics_held"] = self.holds_parent_microphysics
         if self.microphysics_transition.mixed:
             init_count = int(getattr(
                 self.child_node.state,
@@ -1400,6 +1405,9 @@ class NestCoupler:
             node.state, fields, clock=node.clock,
             spec_bdy_width=run.spec_bdy_width,
             spec_zone=run.spec_zone, relax_zone=run.relax_zone)
+        if self.holds_parent_microphysics:
+            from woof.core.nest_held import mark_rain
+            mark_rain(self)
         node.clock.mark_force()
         parent_ticks = int(parent.clock.ticks)
         parent_step = int(parent.clock.step_count)
@@ -1912,6 +1920,9 @@ class NestCoupler:
             # follow the same runtime feedback transaction at either theta.
             from woof.core.nest_physics_feedback import feedback_physics
             feedback_done.update(feedback_physics(self, node, skip_names=feedback_done))
+            if self.holds_parent_microphysics:
+                from woof.core.nest_held import deliver_rain
+                deliver_rain(self)
         if after_physics is not None:
             after_physics()
         from woof.core.surface_nests import commit_surface_feedback

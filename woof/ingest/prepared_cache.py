@@ -1292,6 +1292,8 @@ PREPARATION_INERT_RUN_FIELDS = SFIRE_PREPARATION_INERT_RUN_FIELDS | frozenset({
     # WDM7's conserving rain fall (FQ21): step-time microphysics;
     # preparation never reads it.
     "run.wdm7_rain_fall_conserves_water",
+    # The parent's ice under a Kessler nest (FQ22): feedback only.
+    "run.nest_keeps_parent_ice",
     # cycling decides only what the first MYNN call keeps from the loaded
     # start; preparation computes nothing from it.
     "run.cycling",
