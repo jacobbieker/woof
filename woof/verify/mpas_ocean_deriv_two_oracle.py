@@ -82,8 +82,27 @@ def make_case(name, level, zoom, radius, owned, seed, precision="r4") -> dict:
     return case
 
 
-def cases(precision: str = "r4") -> list[dict]:
-    return [make_case(*row, precision=precision) for row in CASES]
+def cases(precision: str = "r4", recorded: bool = True) -> list[dict]:
+    """The cases, with the input words the fixture's Fortran run read (``recorded``).
+
+    :func:`make_case` builds its meshes with the host's sin/cos, so the RKIND 8 words differ by a last bit or so
+    between libms (Apple arm64 against x86 glibc). The stream the driver writes echoes every input it read, so a
+    case takes those words from the fixture and the digests and word comparisons hold on any host.
+    ``recorded=False`` gives this host's own generated words. A fixture that is rebuilt therefore keeps its
+    inputs; delete the ``.npz`` first to record newly generated ones.
+    """
+    made = [make_case(*row, precision=precision) for row in CASES]
+    if recorded and (FIXTURE_DIR / f"oracle-{precision}.npz").is_file():
+        fixture = load_fixture(precision)
+        for case in made:
+            words = fixture.get(case["name"], {})
+            for pool, name, kind, _ in FIELDS:
+                # derivTwo is the routine's output: its input is the seeded noise make_case already set.
+                value = words.get(f"{pool}/{name}")
+                if kind in (REAL, INT) and name != "derivTwo" and value is not None \
+                        and value.shape == case["pools"][pool][name].shape:
+                    case["pools"][pool][name] = value.astype(case["pools"][pool][name].dtype)
+    return made
 
 
 def input_bytes(case: dict) -> bytes:
