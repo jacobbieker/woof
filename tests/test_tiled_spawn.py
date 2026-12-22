@@ -73,7 +73,7 @@ def test_the_store_holds_the_resident_newborns_words(monkeypatch):
     assert differ == []
 
 
-def _physics_experiment():
+def _physics_experiment(parent_mp):
     exp = micro._experiment()
     scheme = dict(ra_lw_physics=1, ra_sw_physics=1, radt=1.0,
                   mp_physics=1, sf_sfclay_physics=1, sf_surface_physics=2,
@@ -81,8 +81,10 @@ def _physics_experiment():
     root, child = (replace(dc, run=replace(dc.run, **scheme, specified=False))
                    for dc in exp.domains)
     # Large enough that a 24-cell tile and its halo fit inside the nest.
-    return replace(exp, domains=(root, replace(
-        child, run=replace(child.run, nx=72, ny=72))))
+    # The nest is Kessler; under Thompson (8) the parent holds its ice.
+    return replace(exp, feedback=1, domains=(
+        replace(root, run=replace(root.run, mp_physics=parent_mp)),
+        replace(child, run=replace(child.run, nx=72, ny=72))))
 
 
 def _statics(ny, nx):
@@ -125,6 +127,7 @@ def _born(exp, *, decision, peak=None):
     import cupy as cp
     from woof import runtime
     from woof.core import streaming
+    from woof.core.nest import NestCoupler
     from woof.core.physics import initialize_physics
     from woof.ingest.nest_init import ChildInitResult
     from woof.ingest.nest_spawn_init import spawn_child_from_parent
@@ -171,11 +174,13 @@ def _born(exp, *, decision, peak=None):
 
     tree = assemble_idealized_tree(
         exp, parent.state, grids=(parent.grid, born.grid),
-        child_initializer=adopt, domain_preparer=nothing)
+        child_initializer=adopt, domain_preparer=nothing,
+        coupler_factory=lambda node: NestCoupler(node, feedback=exp.feedback))
     return tree, preparer
 
 
-def test_a_streamed_newborn_steps_to_the_resident_newborns_words(monkeypatch):
+@pytest.mark.parametrize("parent_mp", [1, 8], ids=["kessler", "thompson-keeps-ice"])
+def test_a_streamed_newborn_steps_to_the_resident_newborns_words(monkeypatch, parent_mp):
     """Real per-window land, radiation and physics preparation, then 6 nest steps."""
     import cupy as cp
     from woof.core import streaming
@@ -188,7 +193,7 @@ def test_a_streamed_newborn_steps_to_the_resident_newborns_words(monkeypatch):
     # parent, and probes a resident method a host store does not carry.
     monkeypatch.setattr(nest_ideal_common, "_preserve_parent_map_policy",
                         lambda *_states: None)
-    exp = _physics_experiment()
+    exp = _physics_experiment(parent_mp)
     exp = replace(exp, run_seconds=120.0, domains=tuple(
         replace(dc, history_interval_s=120.0, run=replace(
             dc.run, run_seconds=120.0, output_interval_s=120.0))
@@ -220,6 +225,7 @@ def test_a_streamed_newborn_steps_to_the_resident_newborns_words(monkeypatch):
     with stepping:
         execute_experiment(tree, steppers={2: stepper}, validate_state=False,
                            pool_trim_per_period=False)
+    assert bool(getattr(tree.root.state, "_mp_held_windows", ())) == (parent_mp == 8)
     print("birth peak", birth.peak, "stepping peak", stepping.peak)
     assert birth.peak <= stepping.peak
     store = stepper.store
