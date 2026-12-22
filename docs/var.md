@@ -1458,7 +1458,10 @@ It works in the hybrid 3DEnVar, the FGAT hybrid and 4DEnVar (each slot its own p
 takes it by the same code at the window's start, with no WRFDA comparison.
 
 Against WRFDA 4.8.1 (`ah3-*` in `tests/test_var_cloud_cv.py`; option 3, ten perturbed WSM6 forecasts as members,
-200 km, `alpha_vertloc_opt = 2`): AH_RESULTS
+200 km, `alpha_vertloc_opt = 2`): a snow observation with
+`je_factor` 2 and 1, a cloud-water one, the conventional observations (34 iterations), and 4DEnVar with seven
+slots (35 iterations). `J_0`, `|g_0|` and the iteration counts agree (1e-12 relative), and of the 13 fields of
+each analysis at most one binary32 word differs from WRFDA's.
 
 ## Checked against WRFDA 4.7.1
 

@@ -20,6 +20,7 @@ case "$NAME" in */*|.*) echo "NAME must be a plain directory name" >&2; exit 2;;
 NE=${NE:-10}; JE=${JE:-2.0}; SCALE=${SCALE:-200.0}
 case "$NE$JE$SCALE" in *[!0-9.]*) echo "NE, JE and SCALE must be numbers" >&2; exit 2;; esac
 W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); S=$W/src/${TREE:-WRFV4.7.1}; D=$W/data; R=$W/run/$NAME
+[ -z "${MEMBERS:-}" ] || MEMBERS=$(cd "$MEMBERS" && pwd); [ -z "${FG:-}" ] || FG=$(realpath "$FG")   # before the cd
 rm -rf "$R"; mkdir -p "$R/members" "$R/ep"; cd "$R"
 n=0
 for f in $(ls ${MEMBERS:-"$W"/genbe/gen_be_fc/*}/wrfout* | sort | head -n "$NE"); do

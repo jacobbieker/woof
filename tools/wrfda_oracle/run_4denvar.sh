@@ -46,6 +46,7 @@ FC=$W/run/$FGAT/fc
 H="2008-02-05_"
 # a relative SEVIRI is the invoking directory's: resolve it before the cd
 if [ -n "${SEVIRI:-}" ]; then SEVIRI=$(cd "$SEVIRI" && pwd) || exit 2; export SEVIRI; fi
+[ -z "${MEMBERS:-}" ] || MEMBERS=$(cd "$MEMBERS" && pwd)
 rm -rf "$R"; mkdir -p "$R"; cd "$R"
 [ -n "${MEMBERS:-}" ] || mapfile -t FCS < <(ls "$W"/genbe/gen_be_fc/*/wrfout_d01_* | sort)
 ensemble() {  # ensemble FIRST DIR: members FIRST .. FIRST+NE-1 (1-based) -> DIR/ ep files

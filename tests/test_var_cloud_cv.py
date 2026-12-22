@@ -245,8 +245,8 @@ def test_ensemble_hydrometeor_files_round_trip(tmp_path):
         hy.Ensemble.from_perturbations(perts)
 
 
-def _envar(tier="reference"):
-    """4DEnVar with two slots, each its own ensemble with hydrometeors."""
+def _envar(tier="reference", hydro=True):
+    """4DEnVar with two slots, each its own ensemble, with hydrometeors (``alpha_hydrometeors``) or without."""
     from woof.da.var import envar4d as e4
     from woof.da.var import hybrid as hy
 
@@ -256,20 +256,22 @@ def _envar(tier="reference"):
     for seed in (4, 5):
         rng = np.random.default_rng(seed)
         eps.append(hy.Ensemble.from_members({k: scale["psfc" if k == "ps" else k] * rng.standard_normal(
-            (3, NX, NY) if k == "ps" else (3, NX, NY, NZ)) for k in hy.FIELDS + HYDRO_KEYS}))
-    config = hy.HybridConfig(je_factor=2.0, alpha_corr_scale=300.0, alpha_vertloc_opt=0, alpha_hydrometeors=True,
-                             use_4denvar=True)
+            (3, NX, NY) if k == "ps" else (3, NX, NY, NZ)) for k in hy.FIELDS + (HYDRO_KEYS if hydro else ())}))
+    config = hy.HybridConfig(je_factor=2.0, alpha_corr_scale=300.0, alpha_vertloc_opt=0,
+                             alpha_hydrometeors=hydro, use_4denvar=True)
     term = e4.SlotObsTerm([_obs(b, xb, nobs=100, seed=s) for s in (3, 7)])
     return e4.envar_cost(b, xb, term, eps, config, tier=tier)
 
 
-def test_4denvar_slots_have_their_own_hydrometeors():
-    cost, rng = _envar(), np.random.default_rng(6)
+@pytest.mark.parametrize("hydro", [True, False])
+def test_4denvar_slots_have_their_own_hydrometeors(hydro):
+    cost, rng = _envar(hydro=hydro), np.random.default_rng(6)
     v, y = rng.standard_normal(cost.cv_size), rng.standard_normal(cost.term.size)
     (hv,) = cost.vtoy(v)
     lhs, rhs = float(hv @ y), float(v @ cost.vtoy_adj([y]))
     assert abs(lhs - rhs) <= 1e-12 * np.linalg.norm(hv) * np.linalg.norm(y)
-    assert np.any(cost.slot_xa(v, 0)["qsn"] != cost.slot_xa(v, 1)["qsn"])
+    assert np.any(cost.slot_xa(v, 0)["qsn"]) and np.any(cost.slot_xa(v, 0)["t"] != cost.slot_xa(v, 1)["t"])
+    assert np.any(cost.slot_xa(v, 0)["qsn"] != cost.slot_xa(v, 1)["qsn"]) == hydro
     r = check_gradient(cost, rng.uniform(-0.5, 0.5, cost.cv_size))
     assert abs(r["best"] - 1.0) <= 1e-6
 
