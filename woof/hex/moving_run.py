@@ -53,6 +53,7 @@ import time
 
 
 from .moving_case import great_circle_km, interior_km, load_case, member_name
+from woof import proc_identity
 
 SCHEMA = 'gpuwm-hex.moving-longrun/v1'
 RUN_STATE_VARIABLES = ('GPUWM_HEX_MOVING_ANALYSIS', 'GPUWM_HEX_MOVING_BACKGROUND', 'WOOF_HEX_MOVING_CHECKPOINT_IN', 'WOOF_HEX_MOVING_CHECKPOINT_OUT',
@@ -314,19 +315,6 @@ def start_child(argv, *, stdout, env=None, cwd=None):
                             start_new_session=(os.name == 'posix'))
 
 
-def _group_has_live_member(pgid: int) -> bool:
-    """Whether process group ``pgid`` holds a process that has not exited (``ps``; state Z is exited)."""
-    try:
-        table = subprocess.run(['ps', '-A', '-o', 'pgid=,stat='], capture_output=True, text=True, check=True).stdout
-    except (OSError, subprocess.CalledProcessError):
-        return True     # no process table to check: the caller's refusal stands
-    for row in table.splitlines():
-        fields = row.split()
-        if len(fields) == 2 and fields[0] == str(pgid) and not fields[1].startswith('Z'):
-            return True
-    return False
-
-
 def stop_process_tree(proc, grace_seconds: float = 60.0):
     """Terminate a child started by start_child and everything it started, by its own PID.
 
@@ -338,18 +326,13 @@ def stop_process_tree(proc, grace_seconds: float = 60.0):
     began = time.monotonic()
     killed = False
     def signal_group(sig):
-        try:
-            if os.name == 'posix':
-                os.killpg(proc.pid, sig)
-            else:  # pragma: no cover - not a POSIX host
+        if os.name == 'posix':
+            proc_identity.signal_group(proc.pid, sig)
+        else:  # pragma: no cover - not a POSIX host
+            try:
                 proc.send_signal(sig)
-        except ProcessLookupError:
-            pass
-        except PermissionError:
-            # macOS answers EPERM for a group whose members have all exited and are not yet reaped, where Linux
-            # succeeds: nothing is left to signal.  With a live member it is a real refusal.
-            if _group_has_live_member(proc.pid):
-                raise
+            except ProcessLookupError:
+                pass
     # Give the coordinator a chance to close its pool and retire scratch.
     # Killing workers while they write a multiprocessing result pipe can
     # strand its reader thread and prevent the coordinator's finally blocks.
@@ -365,8 +348,15 @@ def stop_process_tree(proc, grace_seconds: float = 60.0):
         proc.wait()
     else:
         # A coordinator without a handler exits immediately. Its detached
-        # descendants still belong to this owned group and must not survive.
+        # descendants still belong to this owned group and must not survive:
+        # one that ignores SIGTERM gets what is left of the grace, then SIGKILL.
         signal_group(signal.SIGTERM)
+        while os.name == 'posix' and proc_identity.group_has_live_member(proc.pid):
+            if time.monotonic() - began >= grace_seconds:
+                killed = True
+                signal_group(signal.SIGKILL)
+                break
+            time.sleep(0.1)
     return dict(pid=proc.pid, seconds=round(time.monotonic() - began, 2), killed=killed, rc=proc.returncode,
                 grace_seconds=grace_seconds)
 
