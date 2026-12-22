@@ -639,7 +639,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     lightning files carry) to stage 1.
 
     ``be_config`` is the :class:`~woof.da.var.be_dat.BeConfig` of ``da_setup_be_regional``'s
-    namelist settings (default: WRFDA's).  ``cloud_cv_options = 3`` (opt-in; 3D-Var, FGAT and
+    namelist settings (default: WRFDA's).  ``cloud_cv_options`` 2 or 3 (opt-in; 3D-Var, FGAT and
     the hybrid 3DEnVar) adds the hydrometeor control variables: ``xa`` gains ``qcw qrn qci qsn
     qgr`` and the analysis those of :data:`HYDRO_FIELDS` the first guess has
     (:func:`add_hydrometeors`).  Of the observations here only a hydrometeor pseudo observation
@@ -670,7 +670,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     t0 = time.perf_counter()
     fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(first_guess, hydrometeors=cloud)
     if cloud and not all(n in fg.fields for n in HYDRO_FIELDS[:2]):
-        raise ValueError("cloud_cv_options = 3 needs QCLOUD and QRAIN in the first guess"
+        raise ValueError("cloud_cv_options needs QCLOUD and QRAIN in the first guess"
                          " (read_first_guess(path, hydrometeors=True))")
     xb, grid = wrftoxb(fg, landuse_table=landuse_table)
     if xb_override is not None:
@@ -680,8 +680,10 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
         return _multi_inc_stage1(fg, xb, grid, obs, fgat, omb_dir, window_minutes=window_minutes,
                                  time_window=time_window, landuse_table=landuse_table, timings=timings, t0=t0,
                                  lightning=lightning, lightning_options=lightning_options)
-    b = bd.setup_be_regional(be if not isinstance(be, (str, Path)) else bd.read_be_dat(be),
-                             ix=nx, jy=ny, kz=nz, ds=float(xb["ds"]), config=be_config or bd.BeConfig())
+    config = be_config or bd.BeConfig()
+    b = bd.setup_be_regional(be if not isinstance(be, (str, Path))
+                             else bd.read_be_dat(be, cloud_cv_options=config.cloud_cv_options),
+                             ix=nx, jy=ny, kz=nz, ds=float(xb["ds"]), config=config)
     proj = ow.LambertWRFDA.from_attributes(fg.attrs)
     window = obs_window(fg, window_minutes)
     if time_window is not None:
@@ -1148,7 +1150,7 @@ def _cloud_cv(be_config, obs, *, var4d, hybrid, multi_inc) -> bool:
     pseudo = getattr(obs, "types", {}).get("pseudo")
     if not on:
         if pseudo is not None and pseudo.extra.get("q_from") is not None:   # da_setup_obs_structures.inc:258
-            raise ValueError(f"cloud_cv_options must be 3 for pseudo_var = {pseudo.extra['q_from'][0]}")
+            raise ValueError(f"cloud_cv_options must be 2 or 3 for pseudo_var = {pseudo.extra['q_from'][0]}")
         return False
     if var4d is not None:
         raise NotImplementedError("cloud_cv_options with 4D-Var is not ported")

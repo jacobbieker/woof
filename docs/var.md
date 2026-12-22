@@ -1403,6 +1403,15 @@ scale of one grid length, at every level, with no vertical correlation and no ba
 variables. `--cloud-var-scaling` and `--cloud-len-scaling` are its `var_scaling6`-`10` and
 `len_scaling6`-`10` (one value, or five for qc, qr, qi, qs, qg). The default, 0, changes nothing.
 
+`--cloud-cv-options 2` takes the statistics from `be.dat` instead, which must then hold eigenvector and
+length-scale records for `qcloud`, `qrain`, `qice`, `qsnow` and `qgraup`. They are used as those of `v1`-`v4`
+are: the filter, then the vertical modes, truncated by `max_vert_var6`-`10` (99 %;
+`BeConfig(cloud_max_vert_var=...)`). WRFDA's `gen_be_v3` makes them from forecasts with the ice species, and
+its `combine_be_cv7_ccv2` joins them to cv7 statistics with a `w` record; WRFDA reads such a file only
+with `use_cv_w`, while woof passes over the record. `tools/wrfda_oracle/cloud_be.py` joins them to a cv5 file. Such statistics
+give no weight where the forecasts had no cloud, and are averages over cloudy and clear columns, so their
+standard deviations are small (at most 3e-5 kg/kg in the test's); option 3 is the same everywhere.
+
 - The analysis is `max(q + dq, 0)` for the species the first guess has: `QCLOUD` and `QRAIN` (needed),
   `QICE` with `QSNOW`, and `QGRAUP`. As in WRFDA, negative first-guess values become 0 even without an
   increment.
@@ -1412,8 +1421,8 @@ variables. `--cloud-var-scaling` and `--cloud-len-scaling` are its `var_scaling6
   `precondition_cg`, whose weights count the new variables, as WRFDA's do). The option is the base for
   hydrometeors from an ensemble (`alpha_hydrometeors`), which is not ported yet.
 - 3D-Var, FGAT and the hybrid 3DEnVar take it. The hybrid has dot-product and tier tests but no WRFDA
-  comparison; FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: 4D-Var, 4DEnVar, `multi_inc`, options 1 (total
-  water) and 2 (statistics from `be.dat`), `vert_evalue = 2`, and a scaling of 0 (WRFDA then skips the
+  comparison; FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: 4D-Var, 4DEnVar, `multi_inc`, option 1 (total
+  water), `vert_evalue = 2` with option 3, and a scaling of 0 (WRFDA then skips the
   filter and the standard deviation together).
 
 Against WRFDA 4.8.1 (`tests/test_var_cloud_cv.py`, `WOOF_WRFDA481_CLOUD_DIR`; one pseudo observation of
@@ -1423,6 +1432,10 @@ guess): `J_0`, `|g_0|` and the final `J` agree to 1e-12 relative, and every fiel
 binary32 ulp of its largest value. With the tutorial's conventional observations WRFDA's cost and
 gradient are the same with option 3 as with 0, and woof's analysis with option 3 has WRFDA's binary32 words
 in all 13 fields after the same 29 iterations (a manual run, 2026-12-22).
+
+Option 2 was compared in the same way, with statistics from ten 6-h WSM6 forecasts (four times each): one
+observation of each species at the level where it has spread, and a negative one with both scalings and
+`max_vert_var8 = 70`. The same limits hold, and the conventional case again has WRFDA's words.
 
 ## Checked against WRFDA 4.7.1
 
@@ -2400,7 +2413,7 @@ same files and test module). Exact mode, Mac host and pb:
   (`alpha_hydrometeors`).
 - `cv_options` other than 5.
 - FGAT with outer loops or PREPBUFR observations.
-- WRFDA's `A2C`; `cloud_cv_options` 1 and 2; pseudo-observations of `p`, `tpw`, `ztd` and `ref`.
+- WRFDA's `A2C`; `cloud_cv_options = 1`; pseudo-observations of `p`, `tpw`, `ztd` and `ref`.
 - 4D-Var: the multi-resolution driver's outer loops
   (`multi_inc` with `max_ext_its > 1`), and binomial checkpoint schedules
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`

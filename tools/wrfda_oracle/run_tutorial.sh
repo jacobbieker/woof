@@ -6,15 +6,15 @@
 #   data/         the unpacked WRFDAV3.9-testdata tarball
 # DUMP=1 additionally requires woof_be.bin, woof_xb.bin, woof_u.bin and
 #        woof_iv.bin in the run directory (use with the patched WRFV4.7.1-dump).
-# WRFVAR1 / WRFVAR5 / WRFVAR7 / WRFVAR15 / WRFVAR19 (optional) are comma-terminated namelist lines inserted into
-#        &wrfvar1 / &wrfvar5 / &wrfvar7 / &wrfvar15 / &wrfvar19, e.g. WRFVAR15='num_pseudo=1,pseudo_x=45.3,' WRFVAR19='pseudo_var="t",'
+# WRFVAR1 / WRFVAR5 / WRFVAR7 / WRFVAR13 / WRFVAR15 / WRFVAR19 (optional) are comma-terminated namelist lines inserted into
+#        &wrfvar1 / &wrfvar5 / &wrfvar7 / &wrfvar13 / &wrfvar15 / &wrfvar19, e.g. WRFVAR15='num_pseudo=1,pseudo_x=45.3,' WRFVAR19='pseudo_var="t",'
 #        (the single-observation tests; use TREE=WRFV4.7.1, the undumped build).
 # BE=FILE uses FILE (an existing path inside the container; it is resolved before the run directory is
 #        reset, and must not be inside $W/run/NAME) instead of the tutorial be.dat.  The tutorial namelist is
 #        cv_options=5, so FILE must be a cv5 be.dat (run_gen_be.sh 5), not a cv7 one.
 # FG=FILE uses FILE as the first guess, valid at the analysis time, and MP its mp_physics (default 3, the
 #        tutorial's): the cloud_cv_options lanes' six-species first guess is cloud_fg.py's, with MP=6.
-# usage: [DUMP=1] [BE=FILE] [FG=FILE MP=6] [WRFVAR7=...] [WRFVAR1=...] [WRFVAR5=...] [WRFVAR15=...] [WRFVAR19=...] run_tutorial.sh NAME [extra wrfvar10 settings, e.g. test_transforms=true,]
+# usage: [DUMP=1] [BE=FILE] [FG=FILE MP=6] [WRFVAR7=...] [WRFVAR1=...] [WRFVAR5=...] [WRFVAR13=...] [WRFVAR15=...] [WRFVAR19=...] run_tutorial.sh NAME [extra wrfvar10 settings, e.g. test_transforms=true,]
 set -eux
 NAME=${1:?usage: run_tutorial.sh NAME [extra wrfvar10 settings]}
 EXTRA=${2:-}
@@ -42,7 +42,7 @@ sed "s/^test_transforms=false,/test_transforms=false,${EXTRA}/" "$NL" \
   | sed "s/^start_year=2008,/force_use_old_data=.true.,\nstart_year=2008,/" > namelist.input
 sed -i "s/^mp_physics=3,/mp_physics=${MP},/" namelist.input
 grep -q "^mp_physics=${MP}," namelist.input || { echo "mp_physics=$MP did not reach namelist.input" >&2; exit 2; }
-for g in 1 5 7 15 19; do
+for g in 1 5 7 13 15 19; do
   v=WRFVAR$g; v=${!v:-}
   case "$v" in */*|*\&*|*\\*) echo "WRFVAR$g must not contain / & or \\" >&2; exit 2;; esac
   v=${v// /}
