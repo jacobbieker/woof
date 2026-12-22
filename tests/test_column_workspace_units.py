@@ -36,6 +36,12 @@ def test_only_the_storage_changes_in_the_deep_source(unit):
     # column index or the prelude.
     allowed = re.compile(r"gpuwm_c|GPUWM_C|__shared__ char|^\{$|^\}$|column arrays in|"
                          r"contiguous slot|blockIdx\.x \* blockDim\.x")
+    # Goddard's views are declared one per statement; joined again they are
+    # the shipped line.
+    joined = re.compile(r"\};GArray<\w+,\d> (?=\w+=\{)")
+    added = [line for line in added
+             if joined.sub("},", line) == line
+             or joined.sub("},", line) not in set(before)]
     assert deep.count("=gpuwm_cws_param;") >= 1 and "gpuwm_cws(0ull)" in deep
     assert added and all(allowed.search(line) for line in added), [
         line for line in added if not allowed.search(line)][:3]
@@ -135,3 +141,28 @@ def test_the_deep_wsm6_and_wdm6_tiles_stay_near_two_gib(mp):
     limit = wsm6_tile_limit if mp == 6 else wdm6_tile_limit
     assert limit(256) is None and limit(DEEP) % 32 == 0
     assert 0 < price(_experiment(DEEP, mp)) <= 2 << 30
+
+
+def test_goddards_zeroed_arrays_still_start_from_zero():
+    from woof.core.kernels import module_source_int_defines as source
+
+    deep = source("goddard", cw.unit_defines("goddard", DEEP))
+    assert deep.count("gpuwm_z = 0") == 3 and "sf[4]={0};" in deep
+
+
+def test_the_memory_gate_prices_goddards_workspace():
+    from datetime import datetime
+    from woof.config import RunConfig
+    from woof.core import preflight as pf
+    from woof.experiment import experiment_from_run_config
+
+    def exp(nz):
+        return experiment_from_run_config(RunConfig(
+            nx=8, ny=6, nz=nz, dx=3000.0, dy=3000.0, ztop=20000.0, dt=10.0,
+            run_seconds=10.0, ra_lw_physics=5, ra_sw_physics=5),
+            datetime(2026, 1, 1))
+    assert pf.generated_column_workspace_bytes(exp(256)) == 0
+    assert pf.kernel_local_frame_bytes(exp(256))["goddard"] > 256 * 1500
+    assert pf.generated_column_workspace_bytes(exp(DEEP)) == cw.workspace_bytes(
+        "goddard", DEEP, 48)
+    assert pf.kernel_local_frame_bytes(exp(DEEP))["goddard"] < 65536

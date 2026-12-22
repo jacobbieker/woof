@@ -5311,7 +5311,12 @@ def kernel_local_frame_bytes(
             frames[ACOUSTIC_TIER_FRAME.module] = frame
     for dc in exp.domains:
         selected = domain_kernel_modules(dc, prices_refl=prices_refl)
-        if GODDARD_LEVEL_FRAME.module in selected:
+        if (GODDARD_LEVEL_FRAME.module in selected
+                and _deep.uses_workspace(int(dc.run.nz))):
+            frames[GODDARD_LEVEL_FRAME.module] = max(
+                frames[GODDARD_LEVEL_FRAME.module],
+                _deep.WORKSPACE_FRAME_BYTES["goddard"])
+        elif GODDARD_LEVEL_FRAME.module in selected:
             tier = max(GODDARD_LEVEL_FRAME.shipped_tier, int(dc.run.nz))
             recovered = (GODDARD_RECOVERED_REFERENCE_BYTES
                          + GODDARD_LEVEL_FRAME.bytes_per_level
@@ -5787,7 +5792,7 @@ def generated_column_workspace_bytes(exp: ExperimentConfig) -> int:
 
     Only a domain deeper than 256 levels running the generated Thompson
     column, UDM, RCON, or a unit of ``column_workspace.FRAME_UNITS`` (WSM3,
-    WSM5, WSM7, WDM5, WDM7, the reflectivity units) allocates one
+    WSM5, WSM7, WDM5, WDM7, the reflectivity units, New Goddard) allocates one
     (woof.core.column_workspace): one chunk of columns at a time, sized near
     its 2 GiB budget.  The domains run one at a time, so the widest chunk
     prices it.

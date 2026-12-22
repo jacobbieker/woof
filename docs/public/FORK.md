@@ -1712,6 +1712,8 @@ before, so their output words do not move. Lifted so far:
   reflectivity (256 before). Past 256 levels the column arrays sit in a
   device workspace instead of the thread's frame, a chunk of columns at a
   time near 2 GiB, which preflight prices.
+- New Goddard longwave and shortwave (`ra_lw_physics` and `ra_sw_physics`
+  = 5). Past 256 levels the column arrays sit in the same workspace.
 
 A scheme that is not lifted yet still refuses a deeper column by name in
 `woof check`; [the level table](LES.md) lists each bound. The deep per-thread
