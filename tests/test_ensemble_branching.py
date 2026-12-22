@@ -486,3 +486,13 @@ def test_a_tree_suppresses_frames_some_member_never_filled(tmp_path):
     spool = Spool(frames)
     rows = tree.suppress_control_only_frames(SimpleNamespace(spools={"d01": spool}))
     assert [r["valid_time"] for r in rows] == ["2024-01-01_00:00:10", "2024-01-01_00:00:20"]
+
+
+def test_a_failed_tree_run_releases_every_waiting_group(tmp_path):
+    tree = branching.BranchTree(EnsembleRequest.from_mapping(tree_request()), experiment(restart_interval_s=10),
+                                member_order=(0, 1, 2, 3), root=tmp_path)
+    tree.control_finished(RuntimeError("boom"))
+    for group in tree.groups.values():
+        assert group.ready.is_set() and "boom" in group.failure
+    with pytest.raises(RuntimeError, match="boom"):
+        tree.wait_for_parent(3)
