@@ -88,7 +88,7 @@ def test_bind_mesh_carries_the_flag_to_the_column_check(monkeypatch):
     def after_the_column(path):
         raise Reached
 
-    monkeypatch.setitem(binding.MESH_BINDINGS, "row", _row(149))
+    monkeypatch.setattr(binding, "MESH_BINDINGS", {"row": _row(149)})
     monkeypatch.setattr(binding, "_require_file", lambda role, path, *pins: {"path": str(path)})
     monkeypatch.setattr(binding, "_inspect_grid", lambda path, row: {})
     monkeypatch.setattr(binding, "admit_regional_row", lambda row, observed: {})
