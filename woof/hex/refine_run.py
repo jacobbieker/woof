@@ -667,7 +667,8 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
         nests = NestLook(nest_triggers, out, start=case["start_time"], hours=hours, frame=frame)
     same = dict(schema=SCHEMA, prepared=listed["prepared"], history_minutes=float(history_minutes),
                 forecast_args=list(forecast_args), nest_triggers=None if nests is None else nests.table)
-    record: dict[str, Any] = dict(same, case=case["_path"], hours=float(hours), stops=stops, segments=[])
+    record: dict[str, Any] = dict(same, case=case["_path"], hours=float(hours), stops=stops,
+                                  dx_min_km=case["amr"]["dx_min_km"], segments=[])
     if resume and live:
         raise AmrRefusal("--resume continues a scripted run; one that decides its own adapts cannot be resumed yet")
     if resume:

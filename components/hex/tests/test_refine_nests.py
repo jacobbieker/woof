@@ -61,7 +61,8 @@ class Run:
         self.record()
 
     def record(self, **words):
-        (self.root / "amr-run.json").write_text(json.dumps(dict(segments=self.rows, hours=3.0, history_minutes=30.0, **words)))
+        (self.root / "amr-run.json").write_text(json.dumps(dict(segments=self.rows, hours=3.0, history_minutes=30.0,
+                                                                    dx_min_km=60.0, **words)))
 
     def frame(self, minutes, storm=None):
         stamp = f"2025-05-19_{12 + minutes // 60:02d}.{minutes % 60:02d}.00"
@@ -99,7 +100,7 @@ def test_a_firing_counts_the_looks_of_both_meshes(run):
     run.frame(60, (35.0, -98.0))
     look.poll(), look.poll()
     firing, = nt.read_firings(run.root)
-    assert (firing["nest_start_valid"], firing["look_valid"]) == ("2025-05-19_13:00:00",) * 2
+    assert (firing["nest_start_valid"], firing["look_valid"]) == ("2025-05-19T13:00:00Z",) * 2
     assert abs(firing["lat"] - 35.0) < 0.5 and abs(firing["lon"] + 98.0) < 0.5
     # the firing's own echo starts no second nest; a storm elsewhere does, up to max_firings
     run.frame(90, (35.0, -98.0)), look.poll()
@@ -146,9 +147,10 @@ def test_the_parent_of_a_nest_is_the_whole_run(run):
 
 
 def test_the_follower_reads_each_frame_with_its_own_mesh(run, monkeypatch, tmp_path):
-    read = []
+    read, windows = [], set()
 
-    def convert(convert_exe, *, histories, scratch, mesh, init, **_words):
+    def convert(convert_exe, *, histories, scratch, mesh, init, window, **_words):
+        windows.add(window)
         frames, rows = Path(scratch) / "frames", []
         frames.mkdir(parents=True)
         for history in histories:
@@ -170,5 +172,7 @@ def test_the_follower_reads_each_frame_with_its_own_mesh(run, monkeypatch, tmp_p
     args = argparse.Namespace(window="region-latlon:35.5,-97.5,1300,1300", **words)
     assert export_door.run_export(args) == 0
     assert read == [(12, "g0.nc", "i0.nc"), (13, "g0.nc", "i0.nc"), (14, "g1.nc", "i1.nc")]
+    window, = windows
+    assert window.startswith("latlon:")            # one grid, whatever the mesh: a nest's boundary cannot change grid
     with pytest.raises(export_door.ExportDoorError, match="changes its mesh"):
         export_door.run_export(argparse.Namespace(window="mesh", **words))
