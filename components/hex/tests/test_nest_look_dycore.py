@@ -3,17 +3,21 @@
 THE BREAKAGE (WOOF owner a trial run, 2026-10-29): a 'wmax >= -1000' table was accepted and
 quoted, then refused at arm time on the box: "[hex_nests] field(s) [wmax] read [w], which this physics route
 does not form on the card (it forms [refl10cm])".  Both routes now form w, cape and updraft_helicity_max from
-the dycore.  The CPU tier runs with numpy standing in for CuPy; CAPE (a CUDA kernel) runs on the card tier.
+the dycore.  The CPU tier runs with numpy standing in for CuPy; host CAPE is held against the kernel's own source.
 """
 
 from __future__ import annotations
 
+import ctypes
+import shutil
+import subprocess
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from woof.hex import nest_look_dycore, nest_triggers
+from woof.hex.most_unstable_cape import most_unstable_cape
 
 
 def _mesh():
@@ -67,6 +71,80 @@ def test_w_is_the_resident_array_and_uh_is_mpas_formula():
             zt = min(zgrid[k + 1, c] - zgrid[0, c], 5000.0)
             expected += h * max(0.0, zt - zb)
         assert got["updraft_helicity_max"][c] == pytest.approx(expected, rel=1e-5, abs=1e-6)
+
+
+@pytest.fixture(scope="module")
+def kernel_cape(tmp_path_factory):
+    """``compute_diag``'s own source, compiled for the host: arrays in, (cape, cin) out."""
+    if shutil.which("g++") is None:
+        pytest.skip("no g++ to compile the kernel's source for the host")
+    from mpas_convective_reference import FLAGS, HOST_BRIDGE, HOST_PRELUDE
+    from woof.hex.mpasdiag.convective_v842 import CUDA_SOURCE
+    folder = tmp_path_factory.mktemp("cape")
+    (folder / "port.cpp").write_text(HOST_PRELUDE + CUDA_SOURCE + HOST_BRIDGE)
+    subprocess.run(["g++", *FLAGS.split(), "-fPIC", "-shared", "-std=c++17", "port.cpp", "-o", "port.so"],
+                   cwd=folder, check=True, capture_output=True)
+    run = ctypes.CDLL(str(folder / "port.so")).host_run
+    run.argtypes, run.restype = [ctypes.c_int] * 8 + [ctypes.c_void_p] * 14, None
+
+    def cape(arrays):
+        nc, nl = arrays["theta_m"].shape
+        out = np.zeros((17, nc), np.float32)
+        spare = np.zeros((nc * (nl + 1)), np.float32)
+        args = [arrays["zgrid"], spare, spare, spare, *(arrays[n] for n in (
+            "theta_m", "qv", "exner", "pressure_base", "pressure_p")), spare, spare, spare, spare, out]
+        run(nc, nc, nl, 1, 1, 0, 3, 1, *(a.ctypes.data for a in args))
+        return out[:2]
+
+    return cape
+
+
+def _soundings(nl, cells=400):
+    """Columns from stable to strongly unstable, some with an inversion, some with a dry or moist layer aloft."""
+    rng = np.random.default_rng(nl)
+    z = np.linspace(0, 1, nl + 1)[None, :] ** 1.5 * 20000.0 + rng.uniform(0, 2500, (cells, 1))
+    mid = 0.5 * (z[:, 1:] + z[:, :-1])
+    height = mid - z[:, :1]
+    surface = rng.uniform(268, 308, (cells, 1))
+    lapse = rng.uniform(4.5e-3, 8.5e-3, (cells, 1))
+    cap = rng.uniform(-2, 4, (cells, 1)) * np.exp(-((height - 1500.0) / 400.0) ** 2)
+    temperature = np.maximum(surface - lapse * height, 205.0) + cap
+    layers = np.diff(z, axis=1) / temperature
+    pressure = 101325.0 * np.exp(-z[:, :1] / 8000.0) * np.exp(-9.81 / 287.0 * (np.cumsum(layers, axis=1) - layers / 2))
+    es = 611.2 * np.exp(17.67 * (temperature - 273.15) / (temperature - 29.65))
+    humidity = np.clip(rng.uniform(0.3, 1.0, (cells, 1)) * np.exp(-height / rng.uniform(2e3, 2e4, (cells, 1))), 0.01, 1)
+    qv = 0.622 * humidity * es / (pressure - es)
+    exner = (pressure / 1.0e5) ** (287.0 / 1004.5)
+    base = pressure * rng.uniform(0.98, 1.02, pressure.shape)
+    out = dict(zgrid=z, theta_m=temperature / exner * (1 + 461.6 / 287.0 * qv), qv=qv, exner=exner,
+               pressure_base=base, pressure_p=pressure - base)
+    return {name: np.ascontiguousarray(a, np.float32) for name, a in out.items()}
+
+
+@pytest.mark.parametrize("nl", [26, 55, 90])
+def test_host_cape_is_the_kernels(kernel_cape, nl):
+    a = _soundings(nl, 1000)
+    cape, cin = kernel_cape(a)
+    got = most_unstable_cape(a["theta_m"].T, a["qv"].T, a["exner"].T, (a["pressure_base"] + a["pressure_p"]).T)
+    assert (cape > 1000).sum() > 20 and (cape == 0).sum() > 20 and (cin > 5).sum() > 20
+    assert (got[0] == cape).mean() > 0.9 and (got[1] == cin).mean() > 0.9
+    # a column whose iteration one ulp keeps from settling loses its CAPE in the kernel too: at most 1 in 500 here
+    for ours, kernels in zip(got, (cape, cin)):
+        assert (np.abs(ours - kernels) > np.maximum(1.0, 2e-3 * np.abs(kernels))).sum() <= 2
+
+
+def test_the_class_forms_cape_from_host_arrays(kernel_cape):
+    a = {name: array.T for name, array in _soundings(40, 6).items()}
+    rho = np.full_like(a["theta_m"], 0.9)
+    atmosphere = SimpleNamespace(
+        state=SimpleNamespace(rho=rho, rho_theta=rho * a["theta_m"], scalars=a["qv"][None]),
+        saved=SimpleNamespace(exner=a["exner"], pressure_perturbation=a["pressure_p"]),
+        reference=SimpleNamespace(pressure_base=a["pressure_base"]), vertical=SimpleNamespace(zgrid=a["zgrid"]))
+    sources = nest_look_dycore.DycoreLookSources(np, needed=["cape"], cells=np.array([4, 1]), owned_cells=6, qv_index=0)
+    got = sources.form(SimpleNamespace(atmosphere=atmosphere))["cape"]
+    expected = kernel_cape({name: np.ascontiguousarray(array.T) for name, array in a.items()})[0]
+    np.testing.assert_allclose(got[[1, 4]], expected[[1, 4]], rtol=2e-3, atol=1.0)
+    assert not got[[0, 2, 3, 5]].any()
 
 
 def test_cape_without_water_vapour_is_refused_at_arm():
