@@ -46,7 +46,7 @@ ARW first guess held as one tile:
 FGAT reads ``ob01.radar`` .. ``obNN.radar``, one per slot, each against its own
 first guess, with ``H'`` linearised about it (``iv%radar%model_*``).
 
-Six upstream faults are corrected by default and kept, word for word, in exact
+Seven upstream faults are corrected by default and kept, word for word, in exact
 mode (``GPUWM_WRF_EXACT=1``):
 
 * the surface pressure in ``vt`` is interpolated with the weights of the
@@ -61,6 +61,8 @@ mode (``GPUWM_WRF_EXACT=1``):
   there; by default such a level is not used;
 * at exactly 0 degrees C WRFDA retrieves dry snow from a reflectivity whose
   snow part is all wet, which is zero snow;
+* the 2 m fields, terrain and lowest level under the cloud base are interpolated with
+  the same exchanged corner weights as the surface pressure;
 * in FGAT with a WSM3 first guess a slot keeps the ice and snow of the slot
   set up before it where it is above freezing (:func:`radar_backgrounds`);
 * the retrieved humidity's operator puts kelvin into the Magnus formula's

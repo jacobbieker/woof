@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from tools.cuda_rounding_check import (floating_signatures, inventory,
+from tools.cuda_rounding_check import (floating_signatures, inventory, literal_unit_key,
                                        signature_differences,
                                        capture_compiler_sources, compare_unit,
                                        audit_inventory, inventory_changes,
@@ -946,3 +946,45 @@ def test_the_baseline_names_the_pinned_nvrtc_build():
     """Breakage: a pin moved to another patch release with the recorded signatures left behind."""
     pins = re.findall(r"nvidia-cuda-nvrtc==([\d.]+)", (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     assert pins == [json.loads(BASELINE.read_text(encoding="utf-8"))["nvrtc_build"]]
+
+
+def test_a_literal_unit_is_named_by_what_it_compiles_not_by_its_line(tmp_path):
+    package = tmp_path / "woof"
+    package.mkdir()
+    target = package / "new.py"
+    text = """
+def build():
+    source = 'extern "C" __global__ void f(float *a) { a[0] = a[0]*2.0f; }'
+    return cp.RawModule(code=source, options=("-std=c++17",))
+"""
+
+    def names(body):
+        target.write_text(body, encoding="utf-8")
+        import tools.cuda_rounding_check as check
+        return [literal_unit_key(site["file"], site["sha256"], check._literal_options(site))
+                for site in inventory(tmp_path)["compile_sites"] if site["status"] == "resolved_literal"]
+
+    before = names(text)
+    assert len(before) == 1
+    assert names("\n\n\n" + text) == before
+    assert names(text.replace("*2.0f", "*3.0f")) != before
+    assert names(text.replace("c++17", "c++14")) != before
+    baseline = json.loads(BASELINE.read_text(encoding="utf-8"))
+    named = [name for name in baseline["units"] if name.startswith("literal:")]
+    assert named and all(re.fullmatch(r"literal:.+:[0-9a-f]{16}", name) for name in named)
+
+
+def test_a_partial_update_drops_the_row_of_a_literal_that_changed(monkeypatch):
+    import tools.cuda_rounding_check as check
+
+    site = {"file": "woof/x.py", "status": "resolved_literal", "sha256": "new", "options": [],
+            "constructor": "RawModule"}
+    current = literal_unit_key("woof/x.py", "new", check._literal_options(site))
+    stale = "literal:woof/x.py:0000000000000000"
+    previous = {"schema": 1, "architectures": [120, 100], "inventory": {},
+                "units": {stale: _baseline_row("old", {}), "kept": _baseline_row("k", {})}}
+    monkeypatch.setattr(check, "baseline_manifest", lambda data: {
+        "nvrtc_version": [13, 4], "inventory": {}, "units": {current: _baseline_row("new", {})}})
+    data = {"architectures": [120, 100], "inventory": {"compile_sites": [site]}}
+    updated = updated_baseline(previous, data, native=True, complete=False)
+    assert set(updated["units"]) == {current, "kept"}

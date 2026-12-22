@@ -346,7 +346,7 @@ def test_retrieved_humidity():
 
 
 def test_humidity_operator(monkeypatch):
-    """``H'`` is the derivative of ``q - qs(T)``'s relative humidity form by default; its adjoint transposes."""
+    """``H'`` is ``q' + q dln(qs)/dT T'``, in Celsius by default and on kelvin in exact mode; its adjoint transposes."""
     sites, proj, _ = _case()
     xb = _wet_xb()
     xb.update(psfc=np.full_like(xb["psfc"], 1e5))
@@ -521,6 +521,8 @@ def test_refusals():
     for kw in (dict(var4d=object()), dict(multi_inc=1)):
         with pytest.raises(NotImplementedError, match="not ported"):
             _radar_refusals("ob.radar", None, **dict(ok, **kw))
+    with pytest.raises(NotImplementedError, match="several outer loops"):
+        _radar_refusals("ob.radar", None, options=rw.RadarOptions(use_rqv=True), loops=2, **ok)
     with pytest.raises(ValueError, match="need hydrometeor control variables"):
         _radar_refusals("ob.radar", None, options=rw.RadarOptions(use_rhv=True), cloud=False, **ok)
     with pytest.raises(ValueError, match="takes one radar file"):
@@ -559,7 +561,10 @@ def test_cli_radar_flags(tmp_path):
     assert "null_echo" not in _radar_kwargs(_args(radar_obs=p), fgat=False)[1]
     for kw, fgat, match in ((dict(radar_max_error_rv=3.0, radar_use="rhv"), False, "radar-max-error-rv, --radar-use need"),
                             (dict(radar_obs=p, radar_use="rhv"), False, "needs --cloud-cv-options"),
-                            (dict(radar_obs=p, radar_use="rf"), False, "a comma list of rv, rhv, rqv"),
+                            (dict(radar_obs=p, radar_use="rf"), False, "use_radar_rf"),
+                            (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=3, radar_max_error_rv=2.0), False,
+                             "add rv to --radar-use"),
+                            (dict(radar_obs=p, radar_use="vr"), False, "a comma list of rv, rhv, rqv"),
                             (dict(radar_obs=p, radar_cloud_base="level1"), False, "need --radar-use rqv"),
                             (dict(radar_obs=p, radar_use="rqv", radar_rqv_heights="5"), False, "two heights"),
                             (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=2, radar_rhv_errors="1,x"), False,
