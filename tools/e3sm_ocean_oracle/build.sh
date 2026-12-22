@@ -38,6 +38,12 @@
 #   libm is not glibc the oracle links tools/oracle_libm's transcriptions,
 #   as the v8.4.2 oracle does (TOOLCHAIN.txt records which).
 #
+# With PPR_ROOT set to a checkout of https://github.com/dengwirda/PPR at
+# 3c2246463d5de14f492139987bd84978b84e86ea (E3SM's submodule; its licence
+# keeps it out of this repository), the RKIND 8 oracle compiles E3SM's own
+# mpas_ocn_vertical_regrid.F and mpas_ocn_vertical_remap.F on it in place of
+# their stand-in.
+#
 # gfortran, cpp and the C compiler are the mpas-oracle pixi environment's
 # unless GFORTRAN / CPP / CC name others.
 set -euo pipefail
@@ -46,6 +52,7 @@ if [[ $# -ne 2 ]]; then
     exit 2
 fi
 e3sm=$(cd "$1" && pwd)
+ppr=${PPR_ROOT:+$(cd "${PPR_ROOT}" && pwd)}
 mkdir -p "$2"
 build_dir=$(cd "$2" && pwd)
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -59,6 +66,14 @@ if command -v sha256sum >/dev/null; then sha=(sha256sum); else sha=(shasum -a 25
     echo "an E3SM source differs from SOURCES.sha256; refusing to build" >&2
     exit 3
 }
+
+if [[ -n ${ppr} ]]; then
+    found=$( ( export LC_ALL=C; cd "${ppr}/src" && cat *.f90 ) | "${sha[@]}" | cut -d' ' -f1)
+    if [[ ${found} != 2f3bd58fc5a699335fb2454c2686bd8bb54734227b6bda91f7d71c01a7cfced1 ]]; then
+        echo "PPR_ROOT's src/*.f90 are not those of PPR's commit 3c224646; refusing to build" >&2
+        exit 3
+    fi
+fi
 
 framework="${e3sm}/components/mpas-framework/src"
 ocean="${e3sm}/components/mpas-ocean/src"
@@ -123,6 +138,8 @@ rm -rf "${obj}" && mkdir -p "${obj}" && cd "${obj}"
 flags=(-c -cpp -O0 -ffp-contract=off -ffree-form -ffree-line-length-none
        -DMPAS_ESM_SHR_CONST -DCORE_OCEAN -DEXCLUDE_INIT_MODE -I. -I"${script_dir}")
 [[ ${precision} == r4 ]] && flags+=(-DSINGLE_PRECISION)
+remap=  # PPR's arrays are real(8), so RKIND 4 keeps the stand-in
+[[ -n ${ppr} && ${precision} == r8 ]] && remap=1 && flags+=(-DE3SM_VERTICAL_REMAP)
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_kind_types.F"
 "${fc[@]}" "${flags[@]}" -DMPAS_OCEAN_OPERATORS_VERBATIM -DMPAS_HASH_SORT_VERBATIM "${v842_dir}/stubs.F90"
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_hash.F"
@@ -140,6 +157,11 @@ done
 for unit in "${units[@]}"; do
     if [[ ${unit} == STANDINS ]]; then
         "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_unported.F90"
+        if [[ -n ${remap} ]]; then
+            "${fc[@]}" "${flags[@]}" -I"${ppr}/src" -o ppr_1d.o "${ppr}/src/ppr_1d.f90"
+            "${fc[@]}" "${flags[@]}" "${ocean}/shared/mpas_ocn_vertical_regrid.F"
+            "${fc[@]}" "${flags[@]}" "${ocean}/shared/mpas_ocn_vertical_remap.F"
+        fi
     elif [[ ${unit} == mode_forward/mpas_ocn_time_integration_si ]]; then
         # its dsqrt calls take RKIND arguments: no compiler accepts it at RKIND 4
         [[ ${precision} == r4 ]] && continue
