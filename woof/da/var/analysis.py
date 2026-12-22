@@ -126,7 +126,7 @@ class FirstGuess:
 def read_first_guess(path, *, hydrometeors: bool = False) -> FirstGuess:
     """The fields ``da_transfer_wrftoxb`` reads, first record, ``(i, j, k)`` binary64.
 
-    ``hydrometeors`` also reads those of :data:`HYDRO_FIELDS` the file has."""
+    ``hydrometeors`` also reads those of :data:`HYDRO_FIELDS`, ``T2`` and ``Q2`` the file has."""
     import netCDF4
 
     path = Path(path)
@@ -134,7 +134,7 @@ def read_first_guess(path, *, hydrometeors: bool = False) -> FirstGuess:
     with netCDF4.Dataset(path) as nc:
         nc.set_auto_mask(False)
         attrs = {k: nc.getncattr(k) for k in nc.ncattrs()}
-        for names, rank in ((_FG_3D + (HYDRO_FIELDS if hydrometeors else ()), 3), (_FG_2D, 2), (_FG_1D, 1), (_FG_0D, 0)):
+        for names, rank in ((_FG_3D + (HYDRO_FIELDS if hydrometeors else ()), 3), (_FG_2D + (("T2", "Q2") if hydrometeors else ()), 2), (_FG_1D, 1), (_FG_0D, 0)):
             for n in names:
                 if n not in nc.variables:
                     continue
@@ -1231,9 +1231,12 @@ def _radar_report(div) -> dict:
 
     t = div.types["radar"]
     inside = t.extra["height_qc"] != BELOW_MODEL_SURFACE
-    used = {v: (t.fields[v].qc >= 0) & inside for v in ("rv",) + RHV if v in t.fields}
+    used = {v: (t.fields[v].qc >= 0) & inside for v in ("rv",) + RHV + ("rqv",) if v in t.fields}
     out = {"reports": int(t.nlocal), "ntotal": int(div.ntotal["radar"]), "levels": int(inside.size),
            "outside_column": int((~inside).sum()), **{v: {"used": int(u.sum())} for v, u in used.items()}}
+    if "rqv" in t.fields:
+        dry = used["rqv"] & (t.extra["ob_null"] > 0)
+        out["rqv"].update(moistened=int((used["rqv"] & ~dry).sum()), dried=int(dry.sum()))
     out["rv"].update(fails_error_max=int((t.fields["rv"].qc == FAILS_ERROR_MAX).sum()),
                      with_fall_speed=int((used["rv"] & (t.extra["model_qrn"] * 1000.0 > QRRC)).sum()))
     return out

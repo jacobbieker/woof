@@ -482,6 +482,21 @@ def _togrid(x: float, ib: int, ie: int) -> tuple[int, float, float]:
 
 
 # --------------------------------------------------------------------------- physics
+def dlnqs_dt(t_k, *, wrfda: bool | None = None):
+    """``d ln(qs) / dT`` of the Magnus formula, ``17.67 * 243.5 / (t + 243.5)**2``, at ``t_k`` kelvin.
+
+    The formula's ``t`` is in degrees Celsius.  WRFDA's water-vapour operators (lightning, radar) put
+    kelvin into it, which makes the factor 4 to 5 times too small; woof converts to Celsius, and keeps
+    WRFDA's words with ``wrfda=True`` or, by default, under ``GPUWM_WRF_EXACT=1``.
+    """
+    import os
+
+    if wrfda is None:
+        wrfda = os.environ.get("GPUWM_WRF_EXACT", "") == "1"
+    t = t_k if wrfda else t_k - T_KELVIN
+    return ES_BETA * ES_GAMMA / ((t + ES_GAMMA) * (t + ES_GAMMA))
+
+
 def tp_to_qs(t: float, p: float, libm: str = "correctly-rounded") -> tuple[float, float]:
     """``da_tp_to_qs``: saturation vapour pressure and specific humidity."""
     t_c = t - T_KELVIN
