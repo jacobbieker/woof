@@ -262,3 +262,16 @@ def test_carried_cells_keep_the_words_a_moving_region_takes_from_its_init():
     weights = SimpleNamespace(source_area=np.ones(2), intensive=lambda cells: np.full(3, 5.5))
     MovingRoute._restore_windows(route, session, weights, np.array([1, 0, 0]))
     np.testing.assert_array_equal(session.precipitation_window.snapshot()["sum"], [6.0, 5.5, 5.0])
+
+
+def test_the_state_hash_sees_every_word_name_and_shape():
+    from woof.hex.refine_transfer import STATE_WORDS, state_hash
+
+    words = {name: np.arange(6, dtype=np.float32).reshape(2, 3) + i for i, name in enumerate(STATE_WORDS)}
+    first = state_hash(words)
+    assert first == state_hash({k: np.asfortranarray(v) for k, v in words.items()})   # the words, not their layout
+    for name in STATE_WORDS:
+        changed = dict(words, **{name: words[name].copy()})
+        changed[name][1, 2] = np.nextafter(changed[name][1, 2], np.float32(np.inf))
+        assert state_hash(changed) != first
+    assert state_hash(dict(words, rho=words["rho"].reshape(3, 2))) != first
