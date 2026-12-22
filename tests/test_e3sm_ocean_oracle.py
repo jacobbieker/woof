@@ -55,6 +55,8 @@
 * RK4 (W04, :mod:`woof.hex.mpas_ocean_e3sm.rk4`) is word-exact in exact mode;
 * the land-ice fluxes and the subglacial runoff
   (:mod:`woof.hex.mpas_ocean_e3sm.land_ice`) are word-exact in exact mode;
+* frazil ice (:mod:`woof.hex.mpas_ocean_e3sm.frazil`) is word-exact in exact
+  mode, and conserves water, salt and latent heat;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -1023,6 +1025,112 @@ def test_a_land_ice_option_without_its_fields_is_refused(name, pool, field):
     pools = {**case["pools"], pool: {k: v for k, v in case["pools"][pool].items() if k != field}}
     with pytest.raises(ConfigurationRefusal, match=f"{pool}/{field}"):
         land_ice.check_pools(pools=pools, configs=case["config"])
+
+
+FRAZIL_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_frazil_"))
+
+
+@pytest.mark.parametrize("name", FRAZIL_CASES)
+def test_each_frazil_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+
+
+def _frazil_columns(case):
+    """Which cells the routine looks at, by E3SM's masks and temperatures."""
+    nc, f, c = case["dims"]["nCells"], case["pools"]["forcing"], case["config"]
+    looked = np.ones(nc, bool)
+    if c["config_land_ice_flux_mode"] != "off":
+        ice, floating = f["landIceMask"][:nc] == 1, f["landIceFloatingMask"][:nc] == 1
+        looked = ~ice | (floating & c["config_frazil_under_land_ice"])
+    tr = case["pools"]["tracers"]
+    return looked & (tr["activeTracers"][:nc, 0, int(tr["index_temperature"]) - 1] < 0.0)
+
+
+def test_frazil_cases_exercise_their_options(reference):
+    assert len(FRAZIL_CASES) == 4
+    low = returned = 0
+    for name in FRAZIL_CASES:
+        case, ref = _case(name), reference[name]
+        nc, c = case["dims"]["nCells"], case["config"]
+        looked = _frazil_columns(case)
+        dh, h = ref["forcing/frazilLayerThicknessTendency"][:nc], case["pools"]["state"]["layerThickness"][:nc]
+        assert looked.any() and not looked.all() and not dh[~looked].any(), name
+        assert (dh[looked] < 0).any() and (dh[looked] > 0).any(), name  # some freezes, some melts again
+        limit = c["config_frazil_fractional_thickness_limit"] * c["config_frazil_ice_density"] / case["dt"]
+        share = -dh * ref["diagnostics/density"][:nc] / h / limit  # (the density of the step's end: near enough)
+        assert (abs(share[dh < 0] - 1.0) < 0.05).any() and (share[dh < 0] < 0.9).any(), name  # cut by the limit, not
+        deepest = np.where(dh != 0, np.arange(dh.shape[1]) + 1, 0).max(axis=1)
+        assert (deepest[looked] < case["pools"]["mesh"]["maxLevelCell"][:nc][looked]).any(), name
+        weight = np.array_equal(ref["forcing/frazilSurfacePressure"], case["pools"]["forcing"]["frazilSurfacePressure"])
+        assert weight != c["config_frazil_use_surface_pressure"], name
+        under = ref["forcing/frazilIceFreshwaterFlux"][:nc] != case["pools"]["forcing"]["frazilIceFreshwaterFlux"][:nc]
+        assert under.any() == bool(c["config_frazil_under_land_ice"]), name
+        low += np.count_nonzero(ref["forcing/lowSalinityFrazilIce"][:nc])
+        if c["config_use_frazil_ice_porosity"]:
+            returned += np.count_nonzero((ref["forcing/frazilSalinityTendency"][:nc, 0] > 0) & (dh[:, 0] < 0))
+    assert low and returned
+
+
+@pytest.mark.parametrize("name, porous", (("e3sm_frazil_open_split", False), ("e3sm_frazil_porous_ab2", True)))
+def test_frazil_conserves_water_salt_and_latent_heat(reference, name, porous):
+    """What a column's layers lose is what its accumulated ice gains."""
+    case, ref = _case(name), reference[name]
+    nc, c, dt, st = case["dims"]["nCells"], case["config"], case["dt"], case["pools"]["state"]
+    f, looked = {k: ref[f"forcing/frazil{k}Tendency"][:nc] for k in ("Salinity", "Temperature")}, _frazil_columns(case)
+    mass = (ref["state/accumulatedFrazilIceMass@2"] - st["accumulatedFrazilIceMass"])[:nc]
+    salt = (ref["state/accumulatedFrazilIceSalinity@2"] - st["accumulatedFrazilIceSalinity"])[:nc]
+    assert mass[looked].max() > 0
+    np.testing.assert_allclose((-dt * f["Salinity"].sum(axis=1))[looked], salt[looked], atol=1.0e-13)
+    if porous:  # the ice's salt is the reference salinity's, or short of it by lowSalinityFrazilIce
+        want = mass / c["config_frazil_ice_density"] * c["config_frazil_sea_ice_reference_salinity"]
+        np.testing.assert_allclose((salt + ref["forcing/lowSalinityFrazilIce"][:nc])[looked], want[looked], atol=1.0e-13)
+    # latent heat: columns where nothing melted again (melt brings water at its freezing point as well)
+    dh = ref["forcing/frazilLayerThicknessTendency"][:nc]
+    froze = looked & (dh <= 0).all(axis=1) & (mass > 0)
+    assert froze.any()
+    heat = dt * f["Temperature"].sum(axis=1) * c["config_specific_heat_sea_water"] * 1026.0
+    np.testing.assert_allclose(heat[froze], (mass * c["config_frazil_heat_of_fusion"])[froze], rtol=1.0e-9)
+
+
+def test_a_column_frazil_skips_keeps_its_accumulated_ice(monkeypatch, reference):
+    """Correction woof_e3sm_frazil_skipped_columns: E3SM leaves time level 2."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    name = "e3sm_frazil_land_ice_rk4"
+    case, ref = _case(name), reference[name]
+    nc, st, looked = case["dims"]["nCells"], case["pools"]["state"], _frazil_columns(case)
+    out = split_step.run_case(dict(case, config={**case["config"], "woof_e3sm_frazil_skipped_columns": "carry"}))
+    for field in ("accumulatedFrazilIceMass", "accumulatedFrazilIceSalinity"):
+        assert np.array_equal(ref[f"state/{field}@2"][:nc][~looked], st[f"{field}@2"][:nc][~looked])
+        assert np.array_equal(out[f"state/{field}@2"][:nc][~looked], st[field][:nc][~looked])
+        assert not oo.word_mismatches(out[f"state/{field}@2"][:nc][looked], ref[f"state/{field}@2"][:nc][looked])
+    assert not out["forcing/frazilIceFreshwaterFlux"][:nc][~looked].any()
+    for tendency_ in ("LayerThickness", "Temperature", "Salinity"):
+        assert not oo.word_mismatches(out[f"forcing/frazil{tendency_}Tendency"], ref[f"forcing/frazil{tendency_}Tendency"])
+    correct = split_step.run_case(case, physics_mode="correct")
+    assert np.array_equal(correct["state/accumulatedFrazilIceMass@2"][:nc][~looked],
+                          st["accumulatedFrazilIceMass"][:nc][~looked])
+
+
+@pytest.mark.parametrize("knob, config", (
+    ("woof_e3sm_frazil_skipped_columns", {"woof_e3sm_frazil_skipped_columns": "both"}),
+    ("config_open_ocean_freezing_temperature_coeff_mushy_az1_liq",
+     {"config_open_ocean_freezing_temperature_coeff_mushy_az1_liq": 0.0})))
+def test_frazil_refusals(knob, config):
+    base = _case("e3sm_frazil_open_split")["config"]
+    split_step.check_config(base)
+    with pytest.raises(ConfigurationRefusal, match=knob):
+        split_step.check_config({**base, **config})
+
+
+@pytest.mark.parametrize("pool, field", (("state", "accumulatedFrazilIceMass@2"), ("forcing", "lowSalinityFrazilIce")))
+def test_frazil_without_its_fields_is_refused(pool, field):
+    from woof.hex.mpas_ocean_e3sm import frazil
+    case = _case("e3sm_frazil_open_split")
+    frazil.check_pools(pools=case["pools"], configs=case["config"])
+    pools = {**case["pools"], pool: {k: v for k, v in case["pools"][pool].items() if k != field}}
+    with pytest.raises(ConfigurationRefusal, match=f"{pool}/{field}"):
+        frazil.check_pools(pools=pools, configs=case["config"])
 
 
 RK4_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_rk4_"))

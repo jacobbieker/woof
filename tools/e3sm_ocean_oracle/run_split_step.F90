@@ -239,6 +239,9 @@ program run_split_step
   landIceStep = trim(config_land_ice_flux_mode) /= 'off' .or. trim(config_subglacial_runoff_mode) /= 'off'
   if (landIceStep) then
     call ocn_forcing_build_fraction_absorbed_array(meshPool, statePool, forcingPool, err, 1)
+  end if
+  call ocn_frazil_forcing_build_arrays(domain, meshPool, forcingPool, statePool, err)
+  if (landIceStep) then
     call ocn_surface_land_ice_fluxes_build_arrays(meshPool, forcingPool, pool_named(pools, 'scratch'), statePool, err)
     if (err /= 0) stop 15
     call ocn_surface_land_ice_fluxes_accumulate_fluxes(meshPool, forcingPool, statePool, dt, err)
