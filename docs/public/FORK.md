@@ -2540,6 +2540,9 @@ capacity, and e5c0859's other edits are dead in WRF or arithmetic-neutral.
 `--physics cumulus_cell_dx=true` gives eight cumulus schemes (`cu_physics` 1, 5, 7, 10, 11, 14, 96, 99)
 each cell's own spacing on a graded mesh, where they otherwise read the mesh's one nominal `dx`. Off by
 default, refused in exact mode. A column gives the words of a run whose `dx` is that cell's spacing.
+New SAS (96) needs `nsas_dx_factor=1` with it and Grell-3D (5) `ishallow=1`: without them they read no spacing.
+MPAS v8.4.2 gives Kain-Fritsch each cell's spacing, so on a graded mesh the default (one `dx`) differs from MPAS
+there; the other seven are not in MPAS.
 Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Per-cell spacing for the orographic drag and surface-layer gust on hex meshes (opt-in)

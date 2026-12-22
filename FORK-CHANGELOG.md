@@ -73,8 +73,8 @@ releases and is kept as upstream wrote it.
   reads it. No default change.
 - `cumulus_cell_dx` (hex meshes, off by default): Kain-Fritsch (1, 99), KF-CuP, multi-scale KF, KIAPS SAS,
   New SAS, Grell-3D and CAM deep convection read each cell's own spacing instead of the mesh's one nominal
-  `dx`, as Grell-Freitas and New Tiedtke already do. Refused in exact mode and with schemes it does not
-  serve. No default change.
+  `dx`, as Grell-Freitas and New Tiedtke already do. New SAS needs `nsas_dx_factor = 1` with
+  it and Grell-3D `ishallow = 1`. Refused in exact mode and with schemes it does not serve. No default change.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.
