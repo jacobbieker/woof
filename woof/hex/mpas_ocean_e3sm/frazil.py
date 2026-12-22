@@ -26,7 +26,9 @@ A column that is not looked at (too warm, or masked) keeps time level 2 of its
 accumulated mass and salinity as it was, so after the time levels change
 places it has the ice of two steps before. Correction
 ``woof_e3sm_frazil_skipped_columns`` ('carry', correct mode) gives it the
-current level's and no freshwater flux; 'e3sm' (exact mode) leaves them.
+current level's and no freshwater flux; 'e3sm' (exact mode) leaves them. E3SM
+writes the frazil mass under land ice and that flux under land ice only, so
+'carry' does the same to those two in every open-ocean column.
 """
 from __future__ import annotations
 
@@ -67,7 +69,7 @@ def carry_skipped(configs: dict) -> bool:
 
 def check_config(configs: dict) -> None:
     carry_skipped(configs)
-    if on(configs) and float(configs[_MUSHY]) == 0.0:
+    if on(configs) and configs["config_frazil_in_open_ocean"] and float(configs[_MUSHY]) == 0.0:
         raise ConfigurationRefusal(knob=_MUSHY, value=0.0, reason="E3SM divides by it in the open ocean's freezing "
                                    "point", declaration=f"{_MUSHY} = -18.48 (E3SM's default) or another non-zero value")
 
@@ -113,6 +115,7 @@ def pre_step(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnostics: 
     diagnostics; call it before :func:`.land_ice.pre_step`."""
     if not on(configs):
         return
+    check_pools(pools={"state": state, "forcing": forcing}, configs=configs)
     f, d, i32 = forcing, diagnostics, np.int32
     for name in ("frazilTemperatureTendency", "frazilSalinityTendency", "frazilLayerThicknessTendency",
                  "lowSalinityFrazilIce"):
@@ -125,7 +128,7 @@ def pre_step(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnostics: 
         constants.OCEAN["rho_sw"], dt, configs["config_frazil_ice_porosity"])
     freeze = land_ice.words(
         *(configs[f"config_open_ocean_freezing_temperature_coeff_{x}"] for x in ("0", "S", "p", "pS")),
-        1.0 / float(configs[_MUSHY]),
+        1.0 / (float(configs[_MUSHY]) or 1.0),  # 0 without open-ocean frazil only (check_config): not read
         *(configs[f"config_land_ice_cavity_freezing_temperature_coeff_{x}"] for x in ("0", "S", "p", "pS")), 0.0)
     ice, bottom = land_ice.pressure_on(configs), mesh["maxLevelCell"]
     n, group = int(mesh["nCellsArray"][1]), tracers["activeTracers"]

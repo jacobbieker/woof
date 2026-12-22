@@ -56,7 +56,7 @@
 * the land-ice fluxes and the subglacial runoff
   (:mod:`woof.hex.mpas_ocean_e3sm.land_ice`) are word-exact in exact mode;
 * frazil ice (:mod:`woof.hex.mpas_ocean_e3sm.frazil`) is word-exact in exact
-  mode, and conserves water, salt and latent heat;
+  mode, and conserves salt and latent heat;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -1073,8 +1073,9 @@ def test_frazil_cases_exercise_their_options(reference):
 
 
 @pytest.mark.parametrize("name, porous", (("e3sm_frazil_open_split", False), ("e3sm_frazil_porous_ab2", True)))
-def test_frazil_conserves_water_salt_and_latent_heat(reference, name, porous):
-    """What a column's layers lose is what its accumulated ice gains."""
+def test_e3sms_frazil_conserves_salt_and_latent_heat(reference, name, porous):
+    """The salt and latent heat a column's layers give are its accumulated ice's, in the
+    fixture's words (the port has the same: the word-exact tests)."""
     case, ref = _case(name), reference[name]
     nc, c, dt, st = case["dims"]["nCells"], case["config"], case["dt"], case["pools"]["state"]
     f, looked = {k: ref[f"forcing/frazil{k}Tendency"][:nc] for k in ("Salinity", "Temperature")}, _frazil_columns(case)
@@ -1104,6 +1105,13 @@ def test_a_column_frazil_skips_keeps_its_accumulated_ice(monkeypatch, reference)
         assert np.array_equal(ref[f"state/{field}@2"][:nc][~looked], st[f"{field}@2"][:nc][~looked])
         assert np.array_equal(out[f"state/{field}@2"][:nc][~looked], st[field][:nc][~looked])
         assert not oo.word_mismatches(out[f"state/{field}@2"][:nc][looked], ref[f"state/{field}@2"][:nc][looked])
+    # E3SM writes the mass under land ice under floating ice only: carried in the open ocean too
+    under = looked & (case["pools"]["forcing"]["landIceFloatingMask"][:nc] == 1)
+    field = "accumulatedLandIceFrazilMass"
+    assert under.any() and (looked & ~under).any()
+    assert np.array_equal(ref[f"state/{field}@2"][:nc][~under], st[f"{field}@2"][:nc][~under])
+    assert np.array_equal(out[f"state/{field}@2"][:nc][~under], st[field][:nc][~under])
+    assert not oo.word_mismatches(out[f"state/{field}@2"][:nc][under], ref[f"state/{field}@2"][:nc][under])
     assert not out["forcing/frazilIceFreshwaterFlux"][:nc][~looked].any()
     for tendency_ in ("LayerThickness", "Temperature", "Salinity"):
         assert not oo.word_mismatches(out[f"forcing/frazil{tendency_}Tendency"], ref[f"forcing/frazil{tendency_}Tendency"])
@@ -1121,6 +1129,9 @@ def test_frazil_refusals(knob, config):
     split_step.check_config(base)
     with pytest.raises(ConfigurationRefusal, match=knob):
         split_step.check_config({**base, **config})
+    # the liquidus is the open ocean's alone
+    split_step.check_config({**base, "config_frazil_in_open_ocean": False,
+                             "config_open_ocean_freezing_temperature_coeff_mushy_az1_liq": 0.0})
 
 
 @pytest.mark.parametrize("pool, field", (("state", "accumulatedFrazilIceMass@2"), ("forcing", "lowSalinityFrazilIce")))

@@ -295,7 +295,8 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "woof_e3sm_frazil_skipped_columns", "mpas_ocean", "e3sm", "carry",
         "config_use_frazil_ice_formation (E3SM v3.2.0 ocean)",
         "a column the frazil routine skips keeps its accumulated frazil mass and salinity and has no frazil "
-        "freshwater flux; E3SM leaves time level 2 unwritten, so the values of two steps before come back"),
+        "freshwater flux, and an open-ocean column keeps its under-ice frazil mass; E3SM leaves time level 2 "
+        "unwritten, so the values of two steps before come back"),
     QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",
