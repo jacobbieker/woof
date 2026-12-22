@@ -2003,6 +2003,38 @@ products < 1e-13 (`tests/test_hex_var_fulltl.py`). An obs space's `linear obs op
 is not used, so locations only that operator lacks stay in Jo. QC masks, Huber weights and
 horizontal stencils are still held within an outer loop.
 
+### Hex 4D-Var's window model (H9, opt-in, Python API, CUDA)
+
+`woof.hex.var.window.HexWindowModel` runs hex's v8.4.1 dynamical core and scalar transport in
+binary32 over the time slots, from the background's MPAS fields at the window's start. Its
+`run` gives the slots' states and, about that run, the compiled binary64 tangent linear and
+adjoint of `woof.hex.ad.compiled` with the changes of variables between the analysis variables
+and the core's prognostics: what `HexFourDObsTerm` takes as `model`, `start` and `at_slots`.
+
+Limits: CUDA only; global meshes only; no physics in the window (its slots are not the
+full forecast's); every step's start state stays in host memory. The core runs without
+horizontal mixing, which the forecast has on by default.
+
+The core's monotonic limiter (on by default) makes the humidity response poorly linear. Of the
+change over 1 to 2 h that a humidity increment causes, the tangent linear misses, on x1.2562:
+
+| Humidity increment | Limiter on: humidity, temperature | Limiter off: humidity, temperature |
+|---|---|---|
+| smooth, 5% | 0.36 to 0.49 | below 0.01 |
+| smooth, 0.5% | 0.19 to 0.23 | below 0.07 (binary32 rounding) |
+| grid-scale noise, 5% | 1.5 to 2.4 | 0.01 |
+| grid-scale noise, 0.5% | 0.7 to 1.0 | below 0.04 (binary32 rounding) |
+
+Pressure and wind are missed by 0.02 to 0.03 for smooth increments and 0.16 to 0.28 for noise with
+the limiter on. Temperature increments are predicted to a few percent either way. Humidity
+increments larger than the humidity itself are not predicted. Give the background error a
+humidity variance that falls with height, or turn the limiter off
+(`config_monotonic: false`), which changes the window's forecast.
+
+There is no external oracle: MPAS-JEDI has no tangent-linear MPAS. The gates
+(`tests/test_hex_var_window.py`) are finite differences and dot products of every change of
+variables and of the window itself on x1.2562.
+
 Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
 `tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;
 `WOOF_MPASJEDI_H6_DATA` enables the parity tests, no BUMP needed). The dump
