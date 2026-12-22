@@ -1165,12 +1165,16 @@ diffusivity. With `'keep'` the diffusivity is larger by
 test cases one 120 s step then differs from E3SM's by up to 1.8e-4 C and
 2.7e-5 m/s.
 `woof_e3sm_langmuir_calm`, `'no waves'` in correct mode
-(`config_cvmix_kpp_use_theory_wave` with 'LF17' or 'RWHGK16' entrainment): a
+(`config_cvmix_kpp_use_theory_wave` with 'LF17' or 'RWHGK16' entrainment, or
+`config_cvmix_kpp_use_active_wave`): a
 cell whose friction velocity is zero has no Langmuir turbulence, as E3SM's own
 enhancement factor has it. In E3SM (`'e3sm'`) the Langmuir number is zero
 there, so the bulk Richardson number is not a number and the boundary layer
-reaches the bottom of the column. Only such cells change, and their neighbours
-where the boundary layer is smoothed.
+reaches the bottom of the column; with a wave model's waves the enhancement
+factor there is infinite, and so is the diffusivity with a Langmuir mixing or
+'LWF16' entrainment option on. Only such cells change, and their neighbours
+where the boundary layer is smoothed; with both options 'NONE' only the
+Langmuir number written out does.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the

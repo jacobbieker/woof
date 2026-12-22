@@ -196,6 +196,11 @@ Langmuir routines (`cvmix_kpp_EFactor_model`, `cvmix_kpp_ustokes_SL_model`, the 
 `cvmix_kpp_compute_unresolved_shear` and the enhancement in `cvmix_coeffs_kpp_low`) do the same arithmetic
 at 52aac958 and at the Apache-2.0-licensed fce42219, which only takes the surface buoyancy flux level by level.
 
+`oracle-r8-waves.npz` also holds three cases with a wave model's Stokes drift (`e3sm_active_wave_*`), in
+6, 4 and 3 wavenumber partitions, from inputs of their own (seed + 97). `ocn_stokes_drift_init` allocates that
+many wavenumbers and always writes six, past the end of the array with 3 or 4: E3SM crashed with 3 here.
+make_fixture.py runs those two with room behind each allocation (`pad_malloc.c`), which changes no word.
+
 `oracle-r8-halo.npz` (2026-12-22) holds 13 of the land-ice, frazil and tide cases again, on a block with
 halo cells (`HALO_CASES`): 28 of the 40 cells are owned, with 84 of the 120 edges and 56 of the 80
 vertices, and the rest lie in three halo layers (four of edges and vertices). The driver's halo
