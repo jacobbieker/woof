@@ -9,7 +9,6 @@ preparation needs longer.  So the wall clock never moves an adapt, and a second 
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-import copy
 import json
 import math
 from pathlib import Path
