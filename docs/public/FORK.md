@@ -1635,7 +1635,10 @@ before, so their output words do not move. Lifted so far:
 
 A scheme that is not lifted yet still refuses a deeper column by name in
 `woof check`; [the level table](LES.md) lists each bound. The deep per-thread
-frames are priced by preflight and are large on a large card.
+frames are priced by preflight and are large on a large card. The exception is
+vertical interpolation from a source of 256 levels or more: preflight does not
+know the source's level count, so that frame (up to 8,456 B a thread) is not
+priced.
 
 ### 256-level columns for WSM3, WSM5, WSM7, WDM5 and WDM7
 

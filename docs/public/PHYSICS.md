@@ -3713,9 +3713,9 @@ Three consequences worth stating plainly:
   (`woof.physics_compat`), before anything is paid for. The default
   RTE+RRTMGP route has no fixed layer ceiling since 3.0.8: its solvers
   compile to the run's own layer count and derive the Planck sources in
-  the solver, so its only bound is the kernels' 32-bit indices per
-  chunk (2,683 layers at the default 3,125-column chunk, above anything
-  the 1,024-level acoustic core admits); the preflight records it and the
+  the solver, so it is bounded by the 1,024-level acoustic core and by
+  the kernels' 32-bit indices per chunk (2,683 layers at the default
+  3,125-column chunk); the preflight records it and the
   solver refuses a chunk past it. Only the routes that launch the
   stand-alone Planck-source kernel (`staged_solvers`, a strict
   `GPUWM_WRF_EXACT=1` process) keep its fixed `pfrac[128]`, and the
