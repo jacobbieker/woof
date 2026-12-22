@@ -564,7 +564,7 @@ kernel sum exceeds its wall time); read it only as "no large gain".
 
 Status (2026-12-11): built for an urban LES leaf. Items 1, 2, 4 and 5 below
 are done; 3 stays as designed (damp_opt 3 is dropped on the child, emdiv is
-refused); 6 (restart) is not built.
+refused). Item 6 (restart) was built 2026-12-21.
 
 - **LES mixing on the band** (`woof/core/partial_nest_run.py`, "LES
   mixing"). km_opt 2 (TKE) and 3 (3-D Smagorinsky) with diff_opt 2 and no
@@ -589,7 +589,14 @@ refused); 6 (restart) is not built.
   the band stays finite. TKE (up to 0.65 m2/s2) and w (up to 1.6 m/s) live
   below the building tops. The top zone's w stays under 0.021 m/s and the
   interface's under 0.001 m/s (`tests/test_partial_nest_les.py`).
-- **Not done.** Band restart (item 6); the accuracy questions below (band
+- **Restart.** A band tree writes checkpoints at `restart_interval_s` and
+  resumes with `--restart`. The interface planes, strips and lateral tables
+  need no storage: at a root step boundary the parent's next step and the
+  FORCE after it rebuild them all. A resumed run writes the continuous run's
+  next checkpoint word for word (`tests/test_partial_nest_restart.py`: one
+  band, a chain, one-way with map factors, moist physics with radiation, the
+  urban LES leaf). A WRF restart file (wrfrst) stays refused.
+- **Not done.** The accuracy questions below (band
   against a full-depth 10 m run at the same dt); a d04-sized timing.
 
 The 2026-12-03 design follows unchanged.
@@ -682,7 +689,8 @@ one-way band). It is configured with a `[[domain]] partial_nest` table.
    interface. FQ17 (`rhs_ph_specified_x_fourth`) applies to the band's own
    lateral rows as to any nested domain; check that the band's rhs_ph runs
    the specified branch. Effort: S (a test).
-6. **Restart.** Bands write no checkpoints today (`restart_interval_s = 0` in
+6. **Restart.** (Built 2026-12-21, see Status; the text here is the design.)
+   Bands write no checkpoints today (`restart_interval_s = 0` in
    partial_nest_run). An urban LES needs restart for spin-up reuse and for
    segmenting. Work: add the band's child state, its interface time levels
    (start/end planes of the current parent step) and `stats` to the

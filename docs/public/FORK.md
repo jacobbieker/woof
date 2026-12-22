@@ -3584,7 +3584,8 @@ either), the interface is a lid for the closure's vertical fluxes, and
 resolved buildings (`obstacle_opt`) must stay below the band's top zone.
 A band may run another microphysics scheme than its parent (Kessler in
 an LES leaf) one-way, when the edge maps the band's species name for
-name. Bands write no checkpoints and cannot resume.
+name. A tree with bands writes checkpoints and resumes (`--restart`) word
+for word; it does not start from a WRF restart file (wrfrst).
 
 ### Terrain drag on nests
 
