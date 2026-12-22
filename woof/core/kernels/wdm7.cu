@@ -661,7 +661,7 @@ __device__ unsigned int wdm6_column_impl(
                     qr[k] = fmaxf(qr[k] - mass * dtcld / den[k], 0.0f);
                     nr[k] = fmaxf(nr[k] - number * dtcld, 0.0f);
                 } else {
-#ifdef WDM7_WRF481
+#if defined(WDM7_WRF481) && !defined(WDM7_CONSERVING_RAIN_FALL)
                     // WRF v4.8.1 (wdm7:834-841): each flux is limited by the
                     // mass it moves, the arrival by the level above as that
                     // level now stands (updated earlier in this sweep).
@@ -674,6 +674,10 @@ __device__ unsigned int wdm6_column_impl(
                     qr[k] = fmaxf(qr[k] - dqr + dqr_above, 0.0f);
                     nr[k] = fmaxf(nr[k] - dnr + dnr_above, 0.0f);
 #else
+                    // Also FQ21's corrected fall: 4.8.1 caps the arrival by
+                    // what the level above still holds after emptying, which
+                    // loses rain.  WDM7_POSITIVE_RAIN_TRANSPORT has limited
+                    // the outflow already, so the level below receives it.
                     qr[k] = fmaxf(qr[k] - (mass - above_mass * delz[k+1]
                                / delz[k]) * dtcld / den[k], 0.0f);
                     nr[k] = fmaxf(nr[k] - (number - above_number * delz[k+1]
