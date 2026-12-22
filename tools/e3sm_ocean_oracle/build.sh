@@ -166,6 +166,11 @@ for unit in "${units[@]}"; do
         # its dsqrt calls take RKIND arguments: no compiler accepts it at RKIND 4
         [[ ${precision} == r4 ]] && continue
         "${fc[@]}" "${flags[@]}" "${si_flags[@]}" "${ocean}/${unit}.F"
+    elif [[ ${unit} == shared/mpas_ocn_tracer_short_wave_absorption_variable ]]; then
+        # it reads minLevelCell(iCell) ahead of its cell loop, iCell not yet
+        # set: local integers start at 1 here, so the surface's fraction is
+        # level minLevelCell(1)'s rather than whatever the stack held
+        "${fc[@]}" "${flags[@]}" -finit-integer=1 "${ocean}/${unit}.F"
     else
         "${fc[@]}" "${flags[@]}" "${ocean}/${unit}.F"
     fi

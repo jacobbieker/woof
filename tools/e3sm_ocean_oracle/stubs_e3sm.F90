@@ -67,6 +67,7 @@ contains
     character(len=*), intent(in) :: forcingGroupName, startTime, forcingCycleStart, forcingCycleDuration
     type(domain_type) :: domain
     logical, intent(in) :: restart
+    if (trim(forcingGroupName) == 'shortwave_monthly_observations') return  ! the stream holds its fields
     call refuse('MPAS_forcing_init_group')
   end subroutine MPAS_forcing_init_group
 
@@ -77,6 +78,7 @@ contains
     type(MPAS_forcing_group_type), pointer :: forcingGroupHead
     character(len=*), intent(in) :: forcingGroupName, forcingName, forcingStreamID, poolname, fieldname, &
                                     interpolationType, forcingReferenceTimeStr, forcingIntervalStr
+    if (trim(forcingGroupName) == 'shortwave_monthly_observations') return
     call refuse('MPAS_forcing_init_field')
   end subroutine MPAS_forcing_init_field
 
@@ -86,6 +88,7 @@ contains
     character(len=*), intent(in) :: forcingGroupName
     type(MPAS_streamManager_type), intent(inout) :: streamManager
     logical, intent(in) :: restart, forcingInitialStatus
+    if (trim(forcingGroupName) == 'shortwave_monthly_observations') return
     call refuse('MPAS_forcing_init_field_data')
   end subroutine MPAS_forcing_init_field_data
 

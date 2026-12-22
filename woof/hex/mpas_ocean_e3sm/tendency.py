@@ -36,12 +36,11 @@ from woof.hex.mpas_ocean import forcing_v842, pgrad_hmix_v842, tend_v842
 
 from . import constants
 from . import diagnostics as e3diag
+from . import forcing as surface
 from . import redi
 
 #: tendency options the E3SM lane does not carry yet, with the value it carries
 NOT_CARRIED = {
-    "config_use_bulk_wind_stress": False,
-    "config_use_bulk_thickness_flux": False,
     # its fields come with tidalPotentialForcingPKG only (plan item E5)
     "config_use_topographic_wave_drag": False,
     "config_use_manufactured_solution": False,
@@ -54,8 +53,12 @@ NOT_CARRIED = {
 _V842_ONLY_OFF = ("config_use_mom_del2_tensor", "config_use_mom_del4_tensor", "config_Rayleigh_friction",
                   "config_Rayleigh_bottom_friction", "config_use_explicit_bottom_drag")
 
+#: terms :mod:`.forcing` runs in E3SM's form: off in the shared kernels
+_E3SM_OWN = ("config_use_bulk_wind_stress", "config_use_bulk_thickness_flux")
+
 
 def check_config(configs: dict) -> None:
+    surface.check_config(configs)
     for knob, carried in NOT_CARRIED.items():
         value = configs.get(knob, carried)
         if isinstance(carried, str):
@@ -98,7 +101,7 @@ def _tend_configs(configs: dict) -> dict:
     out = {k: configs[k] for k in (*forcing_v842.DEFAULT_CONFIGS, *forcing_v842.WOOF_OPT_INS,
                                    quirk_corrections.UMBRELLA, quirk_corrections.MODE_KEY) if k in configs}
     out["config_density0"] = constants.OCEAN["rho_sw"]
-    for knob in _V842_ONLY_OFF:
+    for knob in _V842_ONLY_OFF + _E3SM_OWN:
         out[knob] = False
     return out
 
@@ -122,6 +125,8 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
     forcing["surfaceStressMagnitude"][:nc] = 0
     if c["config_disable_vel_all_tend"]:
         return
+    surface.wind_stress(mesh=m, normal_velocity=state["normalVelocity"], diagnostics=diagnostics, forcing=forcing,
+                        configs=configs, launch=launch)
     u = state["normalVelocity"][:ne]
     tracers = state["activeTracers"][:nc]
     # E3SM's ocn_vel_hadv_coriolis_init: the planetary vorticity is off for
@@ -198,30 +203,49 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
                                                      np.int32(nl)))
 
 
-def tend_thick(*, mesh: dict, diagnostics: dict, forcing: dict, tend, configs: dict) -> None:
-    """``ocn_tend_thick`` into ``tend(nVertLevels, nCells+1)`` (rows 1..nCellsAll)."""
+def tend_thick(*, mesh: dict, diagnostics: dict, forcing: dict, tend, configs: dict, launch) -> None:
+    """``ocn_tend_thick`` into ``tend(nVertLevels, nCells+1)`` (rows 1..nCellsAll);
+    ``launch`` is the split step's kernel launcher (the bulk flux)."""
     m = mesh
     nc, ne, nv = int(m["nCells"]), int(m["nEdges"]), int(m["nVertices"])
     sizes = {nc + 1: nc, ne + 1: ne, nv + 1: nv}
     dc = _cut(diagnostics, sizes)
     dc["layerThicknessEdge"] = dc["layerThicknessEdgeFlux"]
-    forcing_v842.tend_thick(mesh=_cut(m, sizes), diagnostics=dc, forcing=_cut(forcing, sizes), tend=tend[:nc],
-                            configs=_tend_configs(configs))
+    mc, fc, c, t = _cut(m, sizes), _cut(forcing, sizes), _tend_configs(configs), tend[:nc]
+    if not (surface.on(configs, "config_use_bulk_thickness_flux")
+            and not configs.get("config_disable_thick_all_tend", False)):
+        forcing_v842.tend_thick(mesh=mc, diagnostics=dc, forcing=fc, tend=t, configs=c)
+        return
+    # the same terms in the same order, with E3SM's bulk flux ahead of them
+    t.fill(0)
+    fc["surfaceThicknessFlux"].fill(0)
+    fc["surfaceThicknessFluxRunoff"].fill(0)
+    surface.thickness_flux(mesh=m, forcing=forcing, configs=configs, launch=launch)
+    merged = forcing_v842._configs(c)
+    tend_v842.thick_hadv_tend(mesh=mc, normal_velocity=dc["normalTransportVelocity"],
+                              layer_thickness_edge=dc["layerThicknessEdge"], tend=t,
+                              config_disable_thick_hadv=merged["config_disable_thick_hadv"])
+    tend_v842.thick_vadv_tend(mesh=mc, vert_ale_transport_top=dc["vertAleTransportTop"], tend=t,
+                              config_disable_thick_vadv=merged["config_disable_thick_vadv"])
+    forcing_v842.thick_surface_flux_tend(
+        mesh=mc, transmission_coefficients=fc["fractionAbsorbed"],
+        transmission_coefficients_runoff=fc["fractionAbsorbedRunoff"],
+        surface_thickness_flux=fc["surfaceThicknessFlux"],
+        surface_thickness_flux_runoff=fc["surfaceThicknessFluxRunoff"], tend=t, configs=c)
 
 
 #: tracer options the E3SM lane's ``ocn_tend_tracer`` does not carry yet,
 #: with the value it carries
 TRACER_NOT_CARRIED = {
+    "config_use_activeTracers": True,
     "config_use_idealAgeTracers": False,
     "config_use_freshwaterTracers": False,
     "config_use_debugTracers": False,
-    "config_use_activeTracers_surface_bulk_forcing": False,
     "config_use_activeTracers_surface_restoring": False,
     "config_use_activeTracers_interior_restoring": False,
     "config_use_activeTracers_exponential_decay": False,
     "config_use_activeTracers_idealAge_forcing": False,
     "config_use_activeTracers_ttd_forcing": False,
-    "config_sw_absorption_type": "none",
     "config_use_cvmix_kpp": False,
     "config_land_ice_flux_mode": "off",
     "config_use_frazil_ice_formation": False,
@@ -242,13 +266,16 @@ def check_tracer_config(configs: dict) -> None:
 
 
 def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracers_tend: dict,
-                tracers_surface_flux: dict, diagnostics: dict, forcing: dict, configs: dict, launch) -> None:
+                tracers_surface_flux: dict, diagnostics: dict, forcing: dict, configs: dict, launch,
+                sw_forcing: dict | None = None) -> None:
     """``ocn_tend_tracer`` for ``activeTracers``: the tendency and the three
     surface fluxes zeroed over ``nCellsAll`` (E3SM zeroes the runoff and the
     removed flux whatever the forcing; v8.4.2 under the bulk forcing only),
     the thickness flux on ``layerThickEdgeFlux``, the advection, the
     horizontal mixing on ``layerThickEdgeMean`` (and Redi, :mod:`.redi`),
-    then the surface and runoff fluxes into the column; ``launch`` is the
+    then the surface and runoff fluxes into the column and the short-wave
+    absorption (:mod:`.forcing`, as the bulk forcing ahead of the advection;
+    ``sw_forcing`` is the shortwave pool 'ohlmann00' reads); ``launch`` is the
     split step's kernel launcher."""
     import cupy as cp
     from woof.hex.mpas_ocean import tend_tracer_v842 as tt842
@@ -276,6 +303,10 @@ def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracer
     flux[:nc] = 0
     runoff[:nc] = 0
     removed[:nc] = 0
+    index = {"index_temperature": int(tracers["index_temperature"])}
+    surface.active_tracers(dt=dt, mesh=m, layer_thickness=layer_thickness, group=group, **index,
+                           index_salinity=int(tracers["index_salinity"]), surface_flux=flux, runoff=runoff,
+                           removed=removed, forcing=f, configs=configs, launch=launch)
     tracer_advection.tracer_advection_tend(
         tracers=group, normal_thickness_flux=thickness_flux, w=d["vertAleTransportTop"],
         layer_thickness=layer_thickness, dt=dt, mesh=m, tend=tend, configs=configs)
@@ -286,6 +317,8 @@ def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracer
                          configs=configs, is_active=True, launch=launch)
     if not configs.get("config_disable_tr_sflux", False):
         n_owned = int(m["nCellsArray"][0])
-        for surface, fraction in ((flux, f["fractionAbsorbed"]), (runoff, f["fractionAbsorbedRunoff"])):
+        for sfc, fraction in ((flux, f["fractionAbsorbed"]), (runoff, f["fractionAbsorbedRunoff"])):
             tt842._launch(precision, "ocn_tt_surface_flux_v842", n_owned, (
-                tend, surface, fraction, m["maxLevelCell"], i32(n_owned), i32(nl), i32(nt)))
+                tend, sfc, fraction, m["maxLevelCell"], i32(n_owned), i32(nl), i32(nt)))
+    surface.short_wave(mesh=m, layer_thickness=layer_thickness, tend=tend, **index, diagnostics=d, forcing=f,
+                       sw_forcing=sw_forcing, configs=configs, launch=launch)

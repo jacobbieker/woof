@@ -7,7 +7,7 @@ BUILD_DIR holds ``run_split_step_r8`` from build.sh.  The split-step cases
 step writes back; the mesh cases (``MESH_CASES``, the driver's ``mesh``
 mode) keep the fields ``ocn_meshCreate`` writes.  Both go into
 ``tests/data/oracles/e3sm_ocean_split_step/oracle-r8.npz`` (the W04 cases
-into ``oracle-r8-w04.npz``) as ``<case>/<field>``, with each case's input
+into ``oracle-r8-w04.npz``, the W03 ones into ``oracle-r8-w03.npz``) as ``<case>/<field>``, with each case's input
 digest in ``inputs.sha256``.  A file whose words would not change is left as
 it is.
 """

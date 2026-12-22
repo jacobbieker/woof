@@ -142,7 +142,8 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, launch, surface_fields) -
         if eddy.gm_on(configs) or eddy.submeso_on(configs):
             transport_velocity(provis["normalVelocity"])
         vert_transport(d["normalTransportVelocity"], weight)
-        tendency.tend_thick(mesh=edge_top, diagnostics=d, forcing=f, tend=h_tend, configs=configs)
+        tendency.tend_thick(mesh=edge_top, diagnostics=d, forcing=f, tend=h_tend, configs=configs,
+                            launch=launch)
         if not on["config_disable_tr_all_tend"]:
             if on["config_filter_btr_mode"]:
                 launch("ocn_rk4_filter_btr_tend_e3sm", ne, (
@@ -150,7 +151,7 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, launch, surface_fields) -
                     m["maxLevelEdgeBot"], i32(ne), i32(nl), i32(filter_from_top(configs))))
             tendency.tend_tracer(dt=dt, mesh=m, layer_thickness=provis["layerThickness"], tracers=provis_tr,
                                  tracers_tend=tt, tracers_surface_flux=tsf, diagnostics=d, forcing=f,
-                                 configs=configs, launch=launch)
+                                 configs=configs, launch=launch, sw_forcing=pools.get("swForcing"))
         if stage < 3:
             # the substep state y_n + a_j k_j, its diagnostics and transport velocity
             launch("ocn_rk4_edges_e3sm", ne * nl, (
