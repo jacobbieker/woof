@@ -409,3 +409,44 @@ def test_suite_route_resume_continues_the_checkpoints_report_book(tmp_path, monk
     seen.clear()
     obs.attach_v842(arguments, resumed=False, **common)
     assert seen == {"restart_seconds": 0.0, "start": datetime(2024, 1, 1)}
+
+
+class _Array:
+    """A device array's host face: what snapshot and restore use."""
+
+    def __init__(self, value):
+        self.value = np.asarray(value, np.float32)
+        self.shape, self.dtype = self.value.shape, self.value.dtype
+
+    def set(self, value):
+        self.value = np.array(value)
+
+
+def _book(fill, *, dt=30.0, identity="a"):
+    book = object.__new__(obs.HexObsNudging)
+    book.cp = SimpleNamespace(asnumpy=lambda a: a.value)
+    book.dt, book.identity = dt, identity
+    for index, name in enumerate(obs.HexObsNudging._CARRIER):
+        setattr(book, name, _Array(np.full(3, fill + index)))
+    return book
+
+
+def test_the_report_book_survives_a_checkpoint_and_refuses_another_step_or_mesh():
+    carried = dict(_book(1.0).snapshot(), dt=30.0)
+    resumed = _book(0.0)
+    resumed.restore(carried)
+    for index, name in enumerate(obs.HexObsNudging._CARRIER):
+        assert getattr(resumed, name).value.tolist() == [1.0 + index] * 3
+    for other in (_book(0.0, dt=60.0), _book(0.0, identity="b")):
+        with pytest.raises(obs.HexObsNudgingRefusal, match="HEX_OBS_NUDGING_RESTART"):
+            other.restore(carried)
+    _book(0.0, dt=60.0).restore(_book(1.0).snapshot())      # the column route's carrier names no step
+
+
+def test_ranks_learn_that_a_checkpoint_was_nudged():
+    """So a resume on ranks that drops --obs-nudging is refused by runtime_v842, not run unforced."""
+    from woof.hex.mpasphys.moving_mpi_v842 import rank_carrier
+
+    carrier = {"physics": {"fields": ()}, "obs_nudging": _book(1.0).snapshot()}
+    assert rank_carrier(carrier)["obs_nudging"] is True
+    assert "obs_nudging" not in rank_carrier({"physics": {"fields": ()}})

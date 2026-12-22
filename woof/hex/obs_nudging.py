@@ -64,8 +64,8 @@ Routes.  The WOOF column route (R1, :func:`attach_v841`) and the MPAS v8.4.2
 suite route (R2, :func:`attach_v842`) run the same forcing at the same seat:
 the held physics tendencies after IAU and analysis nudging.  R2 reads WRF's
 PBL and surface-layer inputs from the suite's ``diag_physics`` words
-(:func:`suite_surface`); it runs on one card from a cold start (its checkpoint
-carries no report book yet, so a resume is refused by name).
+(:func:`suite_surface`); it runs on one card, and its checkpoints carry the
+report book, which a resume continues.
 
 Refused by name (:func:`refusals`): obs_scl_neg_qv_innov (WRF scales the
 surface innovation in place as it walks each grid row, an order the mesh has
@@ -650,6 +650,11 @@ class HexObsNudging:
             raise HexObsNudgingRefusal(
                 "HEX_OBS_NUDGING_RESTART",
                 "the checkpoint's observation-nudging carrier was written for other reports, controls or mesh")
+        if float(carried.get("dt", self.dt)) != self.dt:
+            # Its clock counts steps: obs_ionf and STEPBL would change phase.  Only the suite route's carrier names dt.
+            raise HexObsNudgingRefusal(
+                "HEX_OBS_NUDGING_RESTART",
+                f"the checkpoint's observation nudging ran {carried['dt']:g} s steps and this resume runs {self.dt:g} s")
         for name in self._CARRIER:
             target = getattr(self, name)
             value = np.asarray(carried[name])
@@ -952,9 +957,9 @@ def attach_v842(arguments: Any, *, session, config, mesh, prep_geometry, geometr
                                    "and moving executors have no observation-nudging seat")
     if resumed and carried is None:
         raise HexObsNudgingRefusal("HEX_OBS_NUDGING_RESTART",
-                                   "this restart carries no observation-nudging report book (a native MPAS restart "
-                                   "file never does; a checkpoint does when its run had --obs-nudging); start cold, "
-                                   "or resume a checkpoint written with --obs-nudging")
+                                   "this restart carries no observation-nudging report book (a checkpoint does when "
+                                   "its run had --obs-nudging; a native MPAS restart file alone does not); start "
+                                   "cold, or resume a checkpoint written with --obs-nudging")
     stepbl = suite_stepbl(config, dt)
     _suite_pbl_refusal(config)
     start = datetime.strptime(str(start_time).replace("T", "_"), "%Y-%m-%d_%H:%M:%S")

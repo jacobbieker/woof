@@ -1189,7 +1189,7 @@ class MovingRoute:
         if getattr(dycore, 'obs_nudging', None) is not None:
             # --obs-nudging: WRF's report book (reports, weights, ratios, step clock), which a resume continues.
             # Absent from every other carrier, whose words are unchanged.
-            payload['obs_nudging'] = dycore.obs_nudging.snapshot()
+            payload['obs_nudging'] = dict(dycore.obs_nudging.snapshot(), dt=dycore.obs_nudging.dt)
         nn_seat = getattr(dycore, 'nn_seat', None)
         if nn_seat is not None and nn_seat.identity() is not None:
             # --nn (woof.nn.hex_seat): an applying seat's settings and artefact hashes; a resume checks them

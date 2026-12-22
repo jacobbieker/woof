@@ -4366,8 +4366,9 @@ start, where WRF stops. Correct mode uses the ice call's own regime there
 (correction RP10); exact mode keeps MPAS's value, and takes 4 or 1
 from the PBL height where that is 0.
 Its checkpoints carry the report book too, so
-`--checkpoint-hours` and `--restart-from` continue it; a native MPAS restart file
-never holds one, so a native restart with `--obs-nudging` is refused. A suite without a PBL
+`--checkpoint-hours` and `--restart-from` continue it, with the same time step. A native
+MPAS restart file alone holds no report book, so resuming from one with
+`--obs-nudging` is refused unless the run's own continuation file is beside it. A suite without a PBL
 scheme and a surface layer is refused, and WRF's STEPBL follows the suite's
 PBL cadence (`config_pbl_interval` under correct mode). Adaptive time steps, LTS, partitioned runs and
 `obs_scl_neg_qv_innov` are each refused by name. `woof/hex/obs_nudging.py` documents each adaptation.

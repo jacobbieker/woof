@@ -8217,7 +8217,7 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
              "(or [run]) table of WRF's obs_* keys (obs_nudge_wind/temp/mois, obs_coef_*, obs_rinxy, obs_twindo, "
              "obs_ionf, obs_idynin/obs_dtramp, obs_sfcfact/sfcfacr, obs_nudgez*, max_obs, fdda_start/fdda_end, "
              "...); reports within obs_rinxy km on the sphere (a cell KD-tree), one cell is one WRF column; "
-             "both routes on one card, fixed step (the MPAS suite route from a cold start); off by default "
+             "both routes on one card, fixed step; checkpoints continue it; off by default "
              "(woof.hex.obs_nudging)")
     parser.add_argument(
         "--obs-nudging-input", type=Path, default=None, metavar="OBS_DOMAIN101",
