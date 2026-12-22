@@ -10117,6 +10117,12 @@ MYNN_TEXT_CORRECTIONS = {
         ("tl = mpas_div(mpas_sub(qtke(iz), zdo_sup), mpas_mul(beta, mpas_sub(theta(izz), theta(iz))));",
          "tl = mpas_div(mpas_sub(qtke(iz), zdo_sup), mpas_mul(beta, mpas_sub(theta(iz), theta(izz))));", 1),
     ),
+    # OB5 (W09): ddmf_jpl's qcn is read by condensation_edmf before any write (bl_mynn_subroutines.F90:7585-7589,
+    # call :8000); start it at 0 as the updraft does (:6766).
+    "OB5": (
+        ("float mindownw;\nfloat b;\nfloat qtn;\nfloat thln;\nfloat thvn;\nfloat qcn;\n",
+         "float mindownw;\nfloat b;\nfloat qtn;\nfloat thln;\nfloat thvn;\nfloat qcn = 0.f;\n", 1),
+    ),
     "RP7": (
         ("delp(kts) = mpas_sub(psfc, mpas_div(mpas_add(mpas_mul(p(((kts) + (1))), dz(kts)), "
          "mpas_mul(p(kts), dz(((kts) + (1))))), mpas_add(dz(kts), dz(((kts) + (1))))));",

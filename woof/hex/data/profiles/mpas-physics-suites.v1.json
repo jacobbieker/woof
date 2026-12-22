@@ -2237,6 +2237,7 @@
             "module": "bl_mynn_v842",
             "call": "run_slot",
             "corrections": [
+              "OB5",
               "RP1",
               "RP7",
               "RP8",
