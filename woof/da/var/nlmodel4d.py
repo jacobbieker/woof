@@ -672,7 +672,7 @@ class ForecastModel:
         x0 = None
         if it > 1:
             x0 = {n: win._start[n].copy() for n in win.inputs}
-            hydro = dict(zip(HYDRO_FIELDS, HYDRO_TL_KEYS)) if self.physics else {}   # with cloud_cv_options
+            hydro = dict(zip(HYDRO_FIELDS, HYDRO_TL_KEYS)) if self.physics and win.mp_physics else {}   # cloud_cv_options
             for k, w in {**SLOT_FIELDS, **hydro}.items():
                 if w in x0 and k in base.fields:
                     x0[w][...] = cp.asarray(to_window(base.fields[k]))

@@ -1407,8 +1407,8 @@ variables. `--cloud-var-scaling` and `--cloud-len-scaling` are its `var_scaling6
 length-scale records for `qcloud`, `qrain`, `qice`, `qsnow` and `qgraup`. They are used as those of `v1`-`v4`
 are: the filter, then the vertical modes, truncated by `max_vert_var6`-`10` (99 %;
 `BeConfig(cloud_max_vert_var=...)`). WRFDA's `gen_be_v3` makes them from forecasts with the ice species, and
-its `combine_be_cv7_ccv2` joins them to cv7 statistics with a `w` record, which WRFDA reads only with
-`use_cv_w` and woof passes over. `tools/wrfda_oracle/cloud_be.py` joins them to a cv5 file. Such statistics
+its `combine_be_cv7_ccv2` joins them to cv7 statistics with a `w` record; WRFDA reads such a file only
+with `use_cv_w`, while woof passes over the record. `tools/wrfda_oracle/cloud_be.py` joins them to a cv5 file. Such statistics
 give no weight where the forecasts had no cloud, and are averages over cloudy and clear columns, so their
 standard deviations are small (at most 3e-5 kg/kg in the test's); option 3 is the same everywhere.
 
@@ -1422,8 +1422,8 @@ standard deviations are small (at most 3e-5 kg/kg in the test's); option 3 is th
   hydrometeors (below) do reach the analysis with any observations.
 - In 4D-Var (`--4dvar`) they start the window's tangent-linear hydrometeors, as WRFPLUS's `g_moist`, and
   the adjoint returns their gradient. Conventional observations in later slots then see them through the
-  linear microphysics (evaporation, latent heat, loading). So this needs a window with physics; in an
-  adiabatic one they do nothing, and in slot 1 no observation reads them. The boundary tables
+  linear microphysics (evaporation, latent heat, loading). So this needs a window with microphysics;
+  in others they do nothing, and in slot 1 no observation reads them. The boundary tables
   (`var4d_lbc`) have no hydrometeors, as in WRFDA, and the outer loops' reruns start from the analysed ones.
 - 3D-Var, FGAT, 4D-Var, their hybrids and 4DEnVar take it. FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: `multi_inc`, option 1 (total
   water), `vert_evalue = 2` with option 3, and a scaling of 0 (WRFDA then skips the
