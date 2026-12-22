@@ -2075,6 +2075,9 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         if cell_wind_farm_physics(self._constructor.physics) in ("fitch_wrf", "mav"):
             # WRF's POWER (W per cell), the history field ``power``.
             names = (*names, "power")
+            if str((self._constructor.physics or {}).get("windfarm_induction", "")).strip() == "1":
+                # WRF 4.8.x's THRUST (N per cell), the fitch_wrf induction branch's.
+                names = (*names, "thrust")
         sources: dict[str, tuple[str, ...]] = {}
         if getattr(self, "solar_history", False):
             # --physics solar_history=1 (woof.hex.solar_sites): the direct
