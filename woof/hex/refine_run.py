@@ -30,6 +30,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -340,7 +341,7 @@ class _Segments:
         resuming = carrier is not None and not adapting
         every = self.seal_seconds
         seals = [k * every for k in range(1, int(self.end / every) + 1)] if every else []
-        seals = ",".join(f"{t / 3600.0:.10g}" for t in seals if begin < t < self.end)
+        seals = ",".join(repr(t / 3600.0) for t in seals if begin < t < self.end)
         extra = [*self.forecast_args, *(["--checkpoint-hours", seals] if seals else []),
                  *(["--restart-from", str(carrier)] if resuming else [])]
         # --hours counts from a checkpoint run's first start, and from the segment's otherwise
@@ -402,7 +403,9 @@ class _Script:
 
 
 def _carriers(record: Mapping[str, Any]) -> list[dict[str, Any]]:
-    """The run's states on disk, newest first: each segment's end state and its checkpoints, if sealed whole."""
+    """The run's states on disk, newest first: each segment's end state and its checkpoints, if sealed whole.
+
+    A checkpoint's receipt gains its ``checkpoint`` block last; ``--restart-from`` refuses one without it."""
 
     rows = []
     for segment in record["segments"]:
@@ -411,7 +414,12 @@ def _carriers(record: Mapping[str, Any]) -> list[dict[str, Any]]:
             receipt = path.with_suffix(".pkl.json")
             if not path.is_file() or not receipt.is_file():
                 continue   # a resident hand-off (a receipt only), or a seal that was cut short
-            sealed = json.loads(receipt.read_text())
+            try:
+                sealed = json.loads(receipt.read_text())
+            except (OSError, ValueError):
+                continue
+            if path.name != "boundary.pkl" and "checkpoint" not in sealed:
+                continue
             if sealed.get("bytes") not in (None, path.stat().st_size):
                 continue
             seconds = float(sealed["time_seconds"])
@@ -440,6 +448,22 @@ def _resume_point(record: Mapping[str, Any], segments: int, epochs, stops, end: 
                 source=row["segment"])
 
 
+def _refuse_live_forecast(record: Mapping[str, Any], out: Path) -> None:
+    """A forecast outlives a killed controller: refuse to start a second one on its files."""
+
+    groups = {str(segment.get("process_group")) for segment in record["segments"]}
+    try:
+        table = subprocess.run(["ps", "-A", "-ww", "-o", "pgid=,stat=,command="], capture_output=True, text=True,
+                               check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return
+    for line in table.splitlines():
+        group, state, command = (line.split(None, 2) + ["", "", ""])[:3]
+        if group in groups and not state.startswith("Z") and str(out) in command:
+            raise AmrRefusal(f"process group {group} still runs this run's forecast: stop it (kill -TERM -{group}), "
+                             "then resume")
+
+
 def _rewind(record: dict[str, Any], schedule: Path, at: Mapping[str, Any]) -> None:
     """Forget what the interrupted run did after the carrier: those frames and adapts are made again."""
 
@@ -448,6 +472,12 @@ def _rewind(record: dict[str, Any], schedule: Path, at: Mapping[str, Any]) -> No
             segment["superseded_after_seconds"] = min(at["seconds"], segment.get("superseded_after_seconds", math.inf))
     made = at["epoch"] - at["adapting"]
     rows = schedule.read_text().splitlines() if schedule.is_file() else []
+    for segment in record["segments"]:
+        # a change the forecast made after the controller was killed has its hashes, but no row yet
+        change = segment.get("change")
+        hashes = _epoch_change(Path(segment["path"])) if change and change["adapt_index"] == len(rows) else None
+        if hashes is not None:
+            rows.append(rs.dumps(dict(change, **hashes)))
     if len(rows) < made:
         raise AmrRefusal(f"{schedule} holds {len(rows)} adapts where the state on disk has been through {made}")
     partial = schedule.with_suffix(".partial")
@@ -583,6 +613,7 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     seal_seconds = float(seal_hours) * 3600.0
     if seal_seconds < 0 or abs(seal_seconds / frame - round(seal_seconds / frame)) > 1e-9:
         raise AmrRefusal(f"--seal-every-hours {seal_hours:g} is not a whole number of {history_minutes:g} min history frames")
+    seal_seconds = round(seal_seconds / frame) * frame   # the frame, not the sum of a rounded fraction of an hour
     schedule, listed_run, resumed = out / "amr-schedule.jsonl", out / "amr-run.json", None
     same = dict(schema=SCHEMA, prepared=listed["prepared"], history_minutes=float(history_minutes),
                 forecast_args=list(forecast_args))
@@ -596,6 +627,7 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
         changed = [key for key, value in same.items() if before.get(key) != value]
         if changed:
             raise AmrRefusal(f"--resume continues the run as it was started; {', '.join(changed)} differ from {listed_run}")
+        _refuse_live_forecast(before, out)
         resumed = _resume_point(before, len(list(out.glob("segment-*"))), epochs, stops, end)
         record["segments"] = before["segments"]
         _rewind(record, schedule, resumed)
@@ -624,8 +656,6 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
             begin = launch["begin_seconds"]
             log(f"amr: segment {index} on {launch['epoch']} ({launch['n_cells']} cells), {begin / 3600:g} to "
                 f"{launch['end_seconds'] / 3600:g} h{' in the same process' if proc is not None else ''}")
-            record["segments"].append(row)
-            _write(listed_run, record)   # before it runs: a run whose controller dies still names this segment
             change = None
             if launch["adapting"]:
                 macro, made = _macro_seconds(Path(launch["source"]), float(case["dt_seconds"])), launch["epoch_index"]
@@ -636,6 +666,7 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
                     determinism=os.environ.get("WOOF_DETERMINISM", "default"), physics_mode="correct",
                     woof_commit=str(getattr(woof, "__version__", "unknown")),
                     base_epoch=_base_hash(epochs), config_hash=rs.config_hash(case["amr"])), **plan.decision(launch))
+                row["change"] = change
 
             def look() -> None:
                 # the row is written when the change is made, so a run that dies later in the segment keeps it
@@ -654,6 +685,9 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
             if proc is None:
                 with (seg / "forecast.log").open("w") as stream:
                     proc = start_child(launch["command"], stdout=stream, env=launch["env"], cwd=str(out))
+            row["process_group"] = proc.pid
+            record["segments"].append(row)
+            _write(listed_run, record)   # as it starts: a run whose controller dies still names this segment
             rc, proc = _await(proc, launch, (lambda: plan.following(launch)) if resident else (lambda: None), poll_seconds, look)
             look()   # a change made since the last poll
             until = row["end_seconds"] = launch["end_seconds"]
