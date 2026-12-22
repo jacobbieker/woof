@@ -12,6 +12,9 @@ def configuration(km=4,diff=1,mix=False,boundary=False,moist=False):
                diff_6th_rate_per_second=False)
     declared={f.name for f in fields(RunConfig)}
     if "diff_opt" in declared:knobs.update(diff_opt=diff,mix_full_fields=mix)
+    # The sealed words and checkpoints predate this correct-mode correction of
+    # the periodic seam's top slope (#861).
+    if "diff_metrics_seam_slope" in declared:knobs["diff_metrics_seam_slope"]=False
     return RunConfig(**knobs)
 
 
