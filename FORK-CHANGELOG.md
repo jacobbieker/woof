@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Containers: an image built with `deploy/Dockerfile` no longer carries `optional/`, the opt-ins under
+  other licences (WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP). An image built from a checkout
+  before this has them. No documented container workflow uses them; one that does can mount the folder and
+  set `WOOF_OPTIONAL_ROOT`.
 - MPAS-Ocean, E3SM lane: CVMix's latitude-dependent background
   (`config_cvmix_background_scheme = 'latitude-dependent'`), which was refused. Word-exact against
   E3SM v3.2.0 in exact mode. Correction `woof_e3sm_pp_background` (on in correct mode, this scheme

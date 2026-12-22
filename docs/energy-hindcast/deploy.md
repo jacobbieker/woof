@@ -28,8 +28,11 @@ docker build -f deploy/Dockerfile --build-arg CUDA=13 \
 ```
 
 Run the build from the repository root. `deploy/Dockerfile.dockerignore`
-keeps `.git`, `.pixi` and the cargo `target/` directories out of the build
-context.
+keeps `.git`, `.pixi`, the cargo `target/` directories and `optional/` out of
+the build context. `optional/` holds the opt-ins under other licences
+(WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP), so no image carries
+them. To use one in a container, mount `optional/` from your checkout and set
+`WOOF_OPTIONAL_ROOT` to it along with the opt-in's own switch.
 
 | Stage | What it does |
 |---|---|
