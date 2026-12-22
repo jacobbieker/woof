@@ -303,6 +303,10 @@ def _check_request(request: AifsRequest, surface: Any) -> None:
             _refuse(f"--member {request.member}: --source {archive.name} is deterministic")
     elif request.member is None or not 0 <= int(request.member) < archive.members:
         _refuse(f"--source {archive.name} needs --member N, 0 (control) to {archive.members - 1}")
+    lat, lon = surface.latitude.values, surface.longitude.values
+    if (lat.size, lon.size) != (GRID["ny"], GRID["nx"]) or lat[0] != 90.0 or lat[-1] != -90.0 or lon[0] != -180.0:
+        _refuse(f"the {archive.dataset} grid is {lat.size}x{lon.size} from {lat[0]:g} N, {lon[0]:g} E, not the "
+                f"north-first 721x1440 grid from -180 E this door reads")
     first, last = surface.init_time.values[[0, -1]]
     when = np.datetime64(request.cycle, "ns")
     if not (first <= when <= last) or when not in surface.init_time.values:
