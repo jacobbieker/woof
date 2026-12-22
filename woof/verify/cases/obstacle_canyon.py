@@ -294,6 +294,7 @@ def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
     state = build(cfg)
     if noise:
         kick = np.random.default_rng(seed).uniform(-noise, noise, state.u.shape)
+        kick[..., cfg.nx] = kick[..., 0]          # the same face, a period on
         state.u += cp.asarray(kick.astype(np.float32))
     if heat is not None:
         exner = heat_surfaces(state, heat, delta_t)
@@ -317,6 +318,8 @@ def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
     minute_u, minute_w = np.zeros((cfg.nz, columns)), np.zeros((cfg.nz + 1, columns))
     per_minute = max(int(round(60.0 / cfg.dt)), 1)
     circulation_minutes = []
+    at_2h = cp.asarray((z_mass > 1.9 * _height(cfg)) & (z_mass < 2.1 * _height(cfg)))
+    minute_ref = 0.0
     for step in range(n_total):
         run_steps(state, cfg, n=1)
         _drive(state, upper, cfg)
@@ -338,14 +341,17 @@ def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
             row_w += w[..., :columns]
         if step % 10 == 0:
             face = cp.asnumpy(state.u[..., :columns + 1].mean(axis=1)).astype(np.float64)
+            minute_ref += float(cp.mean(state.u[..., :cfg.nx], axis=(1, 2))[at_2h].mean())
             minute_u += 0.5 * (face[:, 1:] + face[:, :-1])
             minute_w += cp.asnumpy(state.w[..., :columns].mean(axis=1)).astype(np.float64)
         if (step + 1) % per_minute == 0:
             count = len(range(step + 1 - per_minute, step + 1, 10))
             circulation_minutes.append(street_circulation(
-                minute_u / count, minute_w / count, z_w, _height(cfg), W, U_REF)[0])
+                minute_u / count, minute_w / count, z_w, _height(cfg), W,
+                minute_ref / count)[0])
             minute_u[:] = 0.0
             minute_w[:] = 0.0
+            minute_ref = 0.0
     samples = len(sampled)
     metrics = _metrics(u_sum / samples, w_sum / samples, z_mass, z_w, cfg,
                        stability_report(state)["nan"],

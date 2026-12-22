@@ -563,9 +563,9 @@ the leeward wall, down the windward one) over U(2H) H:
 | none | 0.15 | 0.35, 0.29 | 0.15 |
 | leeward (upstream), 10 K | | 0.51 | 0.53 |
 | windward (downstream), 10 K | -0.03 | 0.37, 0.38 | 0.41 |
-| windward (downstream), 40 K | -0.10 | 0.53 | 0.42 (minutes 6 to 10) |
+| windward (downstream), 40 K | -0.10 | 0.53 | 0.43, 0.42 (minutes 6 to 10; there 0.18 unheated and 0.26 at 10 K) |
 
-Where no second value is given there was one run. Heat budgets close to
+A single value is a single run. Heat budgets close to
 0.4% on the WRF route and 1e-6 on the hex one.
 
 **Why the routes differ.** With the windward wall heated both routes first
@@ -573,15 +573,19 @@ lose the vortex: on the hex route it falls from 0.51 to 0.04 in five minutes.
 There the 2-D WRF case stays. The hex street varies along its length, and
 the vortex forms again (0.41 at ten minutes). So does the WRF route's once
 it has 20 rows and a start that is not uniform along the street, with the
-same heat code. The cause is the number of dimensions, not the heat: both
-routes heat the right wall, by the same flux law, and warm the wall's cells
-at like rates in the first step (0.078 and 0.073 K/s, windward).
+same heat code. So the sign follows the number of dimensions, not the route.
+The heat is not the cause: both routes heat the right wall by the same flux
+law and close the budget. In the first step (WRF cells of 2.5 m here) the
+windward wall's air warms by 0.078 K/s on the WRF route and 0.073 on the hex
+one. The hex flux is the lower there, 174 against 233 W per m2 of smooth
+wall, and level with the WRF route's once the flow has developed.
 
 **How far to trust it.** On the 3-D WRF route 10 K at the windward wall
 changes the vortex by about as much as another start does; only 40 K
-strengthens it clearly. The hex route shows more at 10 K because its unheated
-vortex is half as strong as the 3-D WRF route's, for a reason not
-established.
+strengthens it clearly. The hex route shows more at 10 K mainly because its
+unheated vortex is weaker, about half the 3-D WRF route's. That rests on one
+hex run which is itself unsteady (0.10 to 0.53 by minute, 0.04 to 0.26 by
+band of latitude), and its reason is not established.
 
 Measurements show the opposite, a weaker vortex. The Froude number
 Fr = U^2 / (g H dT / T) decides the regime; it is 3.8 here at 10 K and 0.95
@@ -592,8 +596,9 @@ about 1 the vortex moves up and leaves slow air below it. Fellini et al.
 (2020, arXiv:1812.00512) measured about 50% less wind in the canyon with the
 windward wall heated and 37% more with the leeward wall, at Fr of about 0.8.
 Cai (2008, EGU2008-A-04002) finds the windward case slowed in LES. So at
-8 to 10 cells per building height neither route, run in 3-D, reproduces the
-measured weakening, and the 2-D run that does is right for the wrong reason.
+7 to 10 cells per building height neither route, run in 3-D, reproduces the
+measured weakening.
+The 2-D run shows it, but loses it when the flow may vary along the street.
 Do not use either to judge the ventilation of a street with a warm windward
 wall. Finer cells and a longer street have not been tried.
 

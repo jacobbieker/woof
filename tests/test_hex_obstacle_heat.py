@@ -450,6 +450,22 @@ def _run(kind, steps=6):
     return case._state_sha256(driver), driver
 
 
+def test_both_canyons_report_a_heated_street():
+    """A few steps of each benchmark: wiring, budget, and a w of the wind's size (rho_w over rho)."""
+    _cp()
+    from woof.verify.cases import hex_obstacles, obstacle_canyon
+
+    short = dict(minutes=0.1, average_minutes=0.05, heat="windward")
+    hexed = hex_obstacles.run_canyon(level=3, nz=20, **short)
+    wrf = obstacle_canyon.run(rows=6, noise=0.05, **short)
+    assert len(hexed["circulation_rows"]) == hex_obstacles.LATITUDE_ROWS and len(wrf["circulation_rows"]) == 6
+    assert len(set(wrf["circulation_rows"])) > 1
+    for case in (hexed, wrf):
+        assert not case["nan"] and case["canyon_theta_rise"] > 0
+        assert 0 < case["circulation"] < 1.5 and abs(case["upflow"]) < 0.1
+    assert abs(hexed["budget_closure"] - 1) < 1e-4
+
+
 def test_heat_off_or_cold_is_the_momentum_run_and_heat_on_warms_the_air():
     cp = _cp()
     default, _ = _run(None)
