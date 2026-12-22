@@ -2057,6 +2057,11 @@ and on Metal. A cadence that is not a whole number of macro steps is refused
 by name; several cards and moving runs stay refused. Unarmed runs are
 unchanged.
 
+On the MPAS suite route a run on one card with trigger looks may write
+checkpoints (`--checkpoint-hours`). A resume (`--restart-from`) with trigger
+looks is refused by name: the checkpoint does not hold the look's firings,
+sustain counters and cooldown.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
