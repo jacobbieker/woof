@@ -768,9 +768,9 @@ KEY_SCOPE: Mapping[str, tuple[str, tuple[int, ...]]] = {
     "diff_6th_rate_per_second": ("diff_6th_opt", (1, 2)),
     # FQ21: WDM7, at wrf_481 (KEY_GENERATIONS).
     "wdm7_rain_fall_conserves_water": ("mp_physics", (26,)),
-    # FQ22: a Kessler nest (KEY_READ_WHEN); inert unless its parent is
-    # Thompson and the nest feeds back.
-    "nest_keeps_parent_ice": ("mp_physics", (1,)),
+    # FQ22: a Kessler or WSM5 nest (KEY_READ_WHEN); inert unless the nest
+    # feeds back to a parent whose ice it cannot hold.
+    "nest_keeps_parent_ice": ("mp_physics", (1, 4)),
     # MY2: the MYNN PBL, off wrf_461 (KEY_GENERATIONS).
     "mynn_column_mass": ("bl_pbl_physics", (5,)),
     # MY3: the tendency kernel of the wrf_461/gsd_41 MYNN unit.

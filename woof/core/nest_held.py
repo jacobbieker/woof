@@ -1,8 +1,9 @@
 """The parent's microphysics, held under a nest that cannot carry its ice.
 
 A two-way Kessler nest under a Thompson parent feeds back vapour, liquid and
-temperature and leaves the parent its ice
-(:data:`woof.core.microphysics_transition.FEEDBACK_KEPT_SPECIES`).  With the
+temperature and leaves the parent its ice, and a WSM5 nest leaves any parent
+its graupel and hail
+(:func:`woof.core.microphysics_transition.feedback_kept_species`).  With the
 parent's scheme running there too, it froze the nest's supercooled water
 every step and kept the ice, and the next feedback put the water back: water
 without limit.  So the parent's scheme leaves those columns as they were:
@@ -74,6 +75,8 @@ def save_shapes(dc, parent) -> dict[str, tuple[int, ...]]:
     slots.update({f"mp_ring_save_{n}{tag}": (ny * nx,)
                   for n in tuple(row["surface_slots"]) + (BOOKED,)})
     slots[_MARK] = (run.ny, run.nx)
+    if int(run.mp_physics) != 1:        # Kessler has no snow
+        slots["nest_held_snow_mark"] = (run.ny, run.nx)
     return slots
 
 
@@ -130,38 +133,57 @@ def _device(value):
     return cp.asarray(value)
 
 
-def mark_rain(coupler) -> None:
-    """The nest's rain total when its steps of this parent step begin."""
+#: What a nest may accumulate: its slot, the parent's per-step one, the mark.
+_FALL = (("mp_rainnc", "mp_rainncv", _MARK),
+         ("mp_snownc", "mp_snowncv", "nest_held_snow_mark"))
+
+
+def _marked(coupler):
+    """The rows of :data:`_FALL` this nest's scheme writes."""
     state = coupler.child_node.state
-    total = _carrier(state, "mp_rainnc")
-    if total is not None:
-        mark = state.scratch(total.shape, _MARK)
-        mark[...] = _device(total)
+    for slot, step, mark in _FALL:
+        total = _carrier(state, slot)
+        if total is not None:
+            yield total, step, mark
+
+
+def mark_rain(coupler) -> None:
+    """The nest's rain and snow totals when its steps of this parent step begin."""
+    for total, _, mark in _marked(coupler):
+        coupler.child_node.state.scratch(total.shape, mark)[...] = _device(total)
 
 
 def deliver_rain(coupler) -> None:
-    """RAINNCV under the nest: the rain it made since :func:`mark_rain`."""
+    """The parent's per-step amounts under the nest: what the nest made
+    since :func:`mark_rain` (RAINNCV, with the snow in it in SNOWNCV)."""
     import cupy as cp
     from woof.core.nest_interp import copy_fcn
     node = coupler.child_node
     child, parent = node.state, node.parent.state
-    total, target = _carrier(child, "mp_rainnc"), _carrier(parent, "mp_rainncv")
-    if total is None or target is None:
-        return
-    fell = _device(total) - child.scratch(total.shape, _MARK)
-    bucket = float(node.cfg.run.bucket_mm)
-    if bucket > 0:                      # RAINNC rolled over into I_RAINNC
-        fell = cp.where(fell < -0.5 * bucket, fell + cp.float32(bucket), fell)
-    fell = cp.maximum(fell, 0)          # this nest's own nest moved
     slc = window(coupler)[1]
-    whole = cp.zeros(target.shape, cp.float32)
-    copy_fcn(whole, fell, coupler.registrations["m"],
-             spec_zone=node.cfg.run.spec_zone)
-    _put(target, slc, whole[slc])
-    for name in _NCV:                   # Kessler's precipitation is rain
+    bucket = float(node.cfg.run.bucket_mm)
+    fell = {}
+    for total, step, mark in _marked(coupler):
+        target = _carrier(parent, step)
+        if target is None:
+            continue
+        amount = _device(total) - child.scratch(total.shape, mark)
+        if bucket > 0 and step == "mp_rainncv":     # RAINNC rolled over into I_RAINNC
+            amount = cp.where(amount < -0.5 * bucket, amount + cp.float32(bucket), amount)
+        amount = cp.maximum(amount, 0)              # this nest's own nest moved
+        whole = cp.zeros(target.shape, cp.float32)
+        copy_fcn(whole, amount, coupler.registrations["m"],
+                 spec_zone=node.cfg.run.spec_zone)
+        fell[step] = whole[slc]
+    rain, snow = fell.get("mp_rainncv"), fell.get("mp_snowncv")
+    if rain is None:
+        return
+    if snow is not None:
+        fell["mp_sr"] = cp.where(rain > 0, cp.minimum(snow / cp.where(rain > 0, rain, 1), 1), 0)
+    for name in ("mp_rainncv",) + _NCV:
         value = _carrier(parent, name)
         if value is not None:
-            _put(value, slc, None)
+            _put(value, slc, fell.get(name))
 
 
 def start_rain(coupler) -> None:
