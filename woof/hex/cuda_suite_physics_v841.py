@@ -847,6 +847,9 @@ class SealedSuiteConstructorV841:
         from . import correct_mode
 
         correct = correct_mode.sealed_scalars(values)
+        if physics.get("cumulus_cell_dx") and not correct:
+            from woof.core.cumulus_cell_dx import EXACT_REFUSAL
+            raise ValueError(EXACT_REFUSAL)
         if correct:
             # A gap (engine without correct mode) leaves the settings empty;
             # the backend's receipt names it (suite_correct_mode_receipt).
