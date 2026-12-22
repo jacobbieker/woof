@@ -22,7 +22,8 @@ compound_channel, Route_Link's TopWdth, TopWdthCC and nCC giving bankfull
 depths of a few centimetres, so the reaches overflow into the compound
 section; and as "reachda" (also WRF 4.8.1's "reachda481"): the reaches with
 "da"'s lake_option 3 hybrid in the reach branch's reservoir call.  Graded:
-the network, slopes,
+and as "imperv": the run as built with imperv_adj = 1 and an IMPERVFRAC grid
+(the retention depth scaled by 1 - IMPERVFRAC).  Graded: the network, slopes,
 steepest-descent indices, retention depths and lake mask HYDRO_ini built;
 after every cycle the SMOIS, SH2O and SFCHEADRT handed back to WRF and the
 routing state (routing-grid head, water table, QSTRMVOLRT, QINFLOWBASE,
@@ -76,6 +77,8 @@ VARIANTS = {"": ("coupled-steps.csv", "coupled-sha256sums.txt", "coupled-static.
                      "coupled-reach-static.csv"),
             "compound": ("coupled-compound-steps.csv", "coupled-compound-sha256sums.txt",
                          "coupled-reach-static.csv"),
+            "imperv": ("coupled-imperv-steps.csv", "coupled-imperv-sha256sums.txt",
+                       "coupled-imperv-static.csv"),
             "reachda": ("coupled-reachda-steps.csv", "coupled-reachda-sha256sums.txt",
                         "coupled-reach-static.csv"),
             "reachda481": ("coupled-reachda481-steps.csv", "coupled-reachda481-sha256sums.txt",

@@ -2508,7 +2508,7 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   Also ported: the 2-D groundwater model (`GWBASESWCRT = 3`),
   `rt_option = 2`, reservoir `lake_option 3` (on the diffusive wave and on
   Route_Link reaches), Route_Link reaches and their compound channels
-  (`compound_channel`). It is
+  (`compound_channel`), and `IMPERV_ADJ` (impervious retention depth). It is
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.

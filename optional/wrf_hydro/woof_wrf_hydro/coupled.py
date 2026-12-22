@@ -43,7 +43,7 @@ zero-length bucket arrays; none of it is read by the aquifer).  Refused by
 name here or in the namelist mapper: UDMP_OPT = 1 (the NWM user-defined
 mapping, drive_CHANNEL_RSL),
 GWBASESWCRT = 3 with AGGFACTRT > 1 or gwsoilcpl > 0
-without SUBRTSWCRT/OVRTSWCRT, IMPERV_ADJ, restarts (RESTART_FILE,
+without SUBRTSWCRT/OVRTSWCRT, restarts (RESTART_FILE,
 rst_typ = 1), sys_cpl other than 2, rtFlag = 0 (no SUBRTSWCRT, OVRTSWCRT
 or GWBASESWCRT), channel-only modes.
 
@@ -105,9 +105,6 @@ def refusals(cfg, groups):
         raise namelist.UnportedOption(
             "SUBRTSWCRT = OVRTSWCRT = GWBASESWCRT = 0: rtFlag is 0 (config.F90 :933) and "
             "wrf_cpl_HYDRO returns without routing anything")
-    if int(nl.get("imperv_adj", 0)) != 0:
-        raise namelist.UnportedOption("IMPERV_ADJ: the impervious-fraction adjustment of "
-                                      "disaggregateDomain and the retention depth is not ported")
     if str(nl.get("restart_file", "") or "") or int(nl.get("rst_typ", 0)) == 1:
         raise namelist.UnportedOption("RESTART_FILE / rst_typ = 1: restarting WRF-Hydro's "
                                       "routing state is not ported")

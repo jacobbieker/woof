@@ -21,7 +21,8 @@ DZS = (0.1, 0.3, 0.6, 1.0)
 #: the mass grid and AGGFACTRT per variant; GWBASESWCRT = 3 runs on
 #: AGGFACTRT = 1 with JXRT >= IXRT (woof_wrf_hydro.routing_domain, gw2d)
 GRIDS = {"": (NX, NY, 4), "da": (NX, NY, 4), "gw2d": (8, 10, 1), "reach": (NX, NY, 4),
-         "musk": (NX, NY, 4), "compound": (NX, NY, 4), "reachda": (NX, NY, 4)}
+         "musk": (NX, NY, 4), "compound": (NX, NY, 4), "reachda": (NX, NY, 4),
+         "imperv": (NX, NY, 4)}
 
 
 def vegsoil(variant=""):
@@ -66,7 +67,8 @@ def write(out_dir, variant=""):
     (channel_option 2) and Muskingum (1) (wrf_hydro_synthetic.write_route_link);
     ``"compound"``: "reach" with compound_channel and Route_Link's TopWdth,
     TopWdthCC and nCC; ``"reachda"``: "reach" with "da"'s lake_option 3 hybrid
-    on the lake's outlet reach."""
+    on the lake's outlet reach; ``"imperv"``: the run as built with imperv_adj = 1
+    and an IMPERVFRAC grid (wrf_hydro_synthetic.write_impervious)."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
     import wrf_hydro_synthetic as synthetic
 
@@ -84,6 +86,8 @@ def write(out_dir, variant=""):
     if variant in ("reach", "musk", "compound", "reachda"):
         synthetic.write_route_link(out, channel_option=1 if variant == "musk" else 2,
                                    compound=variant == "compound")
+    if variant == "imperv":
+        synthetic.write_impervious(out)
     veg, sol = vegsoil(variant)
     bits = lambda a: np.asarray(a, np.float32).view(np.int32)  # noqa: E731
     lines = [f"{NX} {NY} {NSOIL} {NCYCLES} {HYDRO_DT}"]

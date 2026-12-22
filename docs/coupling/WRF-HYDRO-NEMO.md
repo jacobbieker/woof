@@ -188,8 +188,13 @@ Metal, and refuses what it does not port by name.
    (reservoirs(l)%ptr%run, Qup and Quc, no lateral inflow) once per
    substep, as the diffusive wave's lake loop does; the coupled oracle's
    reachda variant grades it under WRF 4.7.1 and reachda481 under 4.8.1.
+   IMPERV_ADJ > 0 reads Fulldom's IMPERVFRAC (required; negative values
+   become 0) and LandRT_ini scales the retention depth by 1 - IMPERVFRAC
+   before RETDEPRTFAC (module_RT.F90 :1198-1201); disaggregateDomain takes
+   the field but does not use it.  The coupled oracle's imperv variant
+   grades it.
    Refused by name: UDMP_OPT = 1 (the NWM user-defined mapping and
-   drive_CHANNEL_RSL), IMPERV_ADJ, routing restarts and checkpoints, more than one domain, Noah
+   drive_CHANNEL_RSL), routing restarts and checkpoints, more than one domain, Noah
    with urban physics, NextGen (`--hydro`) at the same time.  Two WRF 4.7.1
    facts the coupled run follows: ZSOIL8 is WRF's ZS (the layer centres,
    module_wrf_HYDRO.F90 :94-99), not the namelist's; read_rt_nlst opens
