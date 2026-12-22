@@ -700,7 +700,8 @@ def _native_route(arguments: Any, *, default_mode: str = 'exact'):
             raise ValueError(f"--physics {', '.join(sorted(wrf_shortwave))}: this route's physics table carries no such "
                              "service; run an MPAS v8.4.2 suite or WOOF's column physics")
         overrides = [item for item in overrides if item.partition('=')[0].strip().casefold() not in _swint.KEYS]
-        overrides += [f'{key}={value}' for key, value in _swint.wrf_options(wrf_shortwave).items()]
+        explicit = {k.strip().casefold(): v for k, _, v in (item.partition('=') for item in overrides)}
+        overrides += [f'{key}={value}' for key, value in _swint.wrf_options(wrf_shortwave, explicit).items()]
         for override in overrides:
             key, separator, value = override.partition('=')
             if not separator:

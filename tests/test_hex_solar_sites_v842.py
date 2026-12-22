@@ -275,6 +275,24 @@ def test_a_resumed_window_writes_the_straight_runs_files(tmp_path):
         assert fresh.receipt()["window_from_checkpoint"] is False and fresh.sites.diagnostic.window_steps == 0
 
 
+@pytest.mark.parametrize("service, option, source, extra", [
+    ("swint_sw", 1, "swint fit every step", "DNI"), ("farms_sw", 2, "FARMS every step", "GHI_FARMS")])
+def test_the_sidecar_names_the_every_step_shortwave(tmp_path, service, option, source, extra):
+    import netCDF4
+
+    mesh = _mesh()
+    path = _sites(tmp_path, [(np.degrees(mesh["latCell"][5]), np.degrees(mesh["lonCell"][5]))])
+    owner = _Owner(tmp_path, mesh, frame_every=2, fields=list(WORDS))
+    owner.session.config.service_backends = {service: "hex-cuda"}
+    module = ss.SolarSitesModule(owner, ss.SolarConfig(sites=str(path)))
+    module.setup()
+    owner.pool.update({("diag_physics", n): np.full(NC + 1, hi, np.float32) for n, (_, _, hi) in WORDS.items()})
+    for step in range(3):
+        _step(module, step)
+    with netCDF4.Dataset(next((tmp_path / "mpas").iterdir())) as d:
+        assert d.swint_opt == option and d.irradiance_between_radiation_calls == source and extra in d.variables
+
+
 def test_a_boundary_site_and_a_run_without_frames_are_refused(tmp_path):
     from woof.windfarm.cells import CellPlacementRefused
 

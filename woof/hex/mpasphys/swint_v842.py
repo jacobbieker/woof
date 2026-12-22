@@ -82,23 +82,31 @@ def enabled(config, service: str) -> bool:
     return str(backend) != "off" and config.active("radiation_sw")
 
 
-def wrf_options(given) -> dict[str, str]:
+def wrf_options(given, explicit={}) -> dict[str, str]:
     """WRF's ``swint_opt`` / ``couple_farms`` (KEY -> the text after ``=``) as backend selectors of
-    ``&hex_mpasphys``; ``swint_opt=0`` and ``couple_farms=.false.`` select nothing."""
+    ``&hex_mpasphys``; ``swint_opt=0`` and ``couple_farms=.false.`` select nothing.
+    ``explicit``: the run's other ``--physics`` keys, which must not turn those services off."""
     out = {}
+
+    def select(key, asked):
+        if explicit.get(key, _ON).strip().strip("\"'") != _ON:
+            raise ValueError(f"--physics {asked} turns {key} on and this run sets it to {explicit[key]}: give one of "
+                             "them")
+        out[key] = _ON
+
     if "swint_opt" in given:
         value = str(given["swint_opt"]).strip().strip("\"'")
         if value not in ("0", "1", "2"):
             raise ValueError(f"--physics swint_opt={value}: 0 (held between radiation calls), 1 (interpolated with the "
                              "sun) or 2 (FARMS)")
         if value != "0":
-            out[{"1": "config_swint_backend", "2": "config_farms_sw_backend"}[value]] = _ON
+            select({"1": "config_swint_backend", "2": "config_farms_sw_backend"}[value], f"swint_opt={value}")
     if "couple_farms" in given:
         value = str(given["couple_farms"]).strip().strip("\"'").strip(".").casefold()
         if value not in ("true", "t", "1", "false", "f", "0"):
             raise ValueError(f"--physics couple_farms={given['couple_farms']}: a logical (.true. or .false.)")
         if value in ("true", "t", "1"):
-            out["config_couple_farms_backend"] = _ON
+            select("config_couple_farms_backend", "couple_farms")
     return out
 
 
