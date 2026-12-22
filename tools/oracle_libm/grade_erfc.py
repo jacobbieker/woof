@@ -23,6 +23,7 @@ import argparse
 import ctypes
 import os
 import platform
+import re
 import subprocess
 import sys
 import tempfile
@@ -61,6 +62,7 @@ def build(work: Path) -> ctypes.CDLL:
     u64, ptr = ctypes.c_uint64, ctypes.c_void_p
     lib.erfc_evaluate.argtypes = (u64, u64, ptr, ptr)
     lib.erfc_sweep.argtypes = (u64, u64, ptr, ptr)
+    lib.erfc_words.argtypes = (u64, ptr, ptr, ptr, ptr)
     return lib
 
 
@@ -76,7 +78,20 @@ def cpu(lib, count: int) -> int:
             print(f"  first mismatch: argument {first}")
     print(f"cpu: {count} arguments ({int(total[2])} on the accurate path); mismatches against upstream's C: "
           f"{int(total[0])}, against {libm or 'libm: not a glibc host'}: {int(total[1])}")
-    return int(total[:2].sum())
+    return int(total[:2].sum()) + tabulated(lib)
+
+
+def tabulated(lib) -> int:
+    """The hard cases upstream lists in its tables, which a sweep would not meet."""
+    source = (HERE / "upstream" / "erfc.c").read_text(encoding="utf-8")
+    rows = [row for table in re.findall(r"double exceptions\[\w*\]\[3\] = \{(.*?)\};", source, re.S)
+            for row in re.findall(r"\{\s*(-?0x[^,\s]+)\s*,", table)]
+    x = np.array([float.fromhex(row) for row in rows])
+    ours, upstream, host = np.empty_like(x), np.empty_like(x), np.empty_like(x)
+    lib.erfc_words(x.size, *(a.ctypes.data for a in (x, ours, upstream, host)))
+    bad = int((ours != upstream).sum() + (ours != host).sum())
+    print(f"cpu: {x.size} tabulated hard cases; {bad} mismatches")
+    return bad + (not x.size)
 
 
 def gpu(lib, count: int) -> int:

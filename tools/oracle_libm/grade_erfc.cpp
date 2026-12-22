@@ -25,6 +25,14 @@ void erfc_evaluate(uint64_t start, uint64_t n, double *x, double *y) {
     for (int64_t i = 0; i < (int64_t)n; ++i) y[i] = g64_erfc::cr_erfc(x[i] = erfc_arg(start + (uint64_t)i));
 }
 
+void erfc_words(uint64_t n, const double *x, double *ours, double *upstream, double *host) {
+    for (uint64_t i = 0; i < n; ++i) {
+        ours[i] = g64_erfc::cr_erfc(x[i]);
+        upstream[i] = cr_erfc(x[i]);
+        host[i] = host_erfc ? host_erfc(x[i]) : ours[i];
+    }
+}
+
 static bool differ(double a, double b) {
     return !(a != a && b != b) && g64_erfc::asuint64(a) != g64_erfc::asuint64(b);  // every NaN equals every NaN
 }

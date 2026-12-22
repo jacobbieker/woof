@@ -1,7 +1,8 @@
 // ======================================================================
 // THIRD-PARTY NOTICE. Original CUDA adaptation is distributed under
 // Apache-2.0. The MIT grant below covers the transcribed upstream part.
-// CORE-MATH binary64 erfc (src/binary64/erfc/erfc.c, sha256
+// CORE-MATH binary64 erfc (src/binary64/erfc/erfc.c, revision
+// ea3793cc97ba1cc5afa5daa6bca55743dafa7131, sha256
 // 3892e9f7de1e8c6a28f43133f7f8a6a61a34a090ac2c4d9ea0f455329dcb9431,
 // kept verbatim at tools/oracle_libm/upstream/erfc.c).
 // cr_erfc is CORE-MATH's correctly rounded binary64 erfc, rounding to
