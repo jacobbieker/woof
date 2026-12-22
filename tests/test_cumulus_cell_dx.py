@@ -93,3 +93,20 @@ def test_the_scalar_is_returned_untouched_when_off():
 def test_the_switch_without_a_column_spacing_is_refused():
     with pytest.raises(ValueError, match="only the hex column route"):
         cell.scheme_dx(_cfg(), None, (1, 4))
+
+
+def test_a_lat_lon_domain_refuses_it():
+    from datetime import datetime
+
+    from woof.experiment import build_experiment
+    document = {
+        "experiment": {"name": "lat-lon", "start_time": datetime(2020, 1, 1), "run_seconds": 60.,
+                       "restart_interval_s": 0.},
+        "shared": {"nz": 8, "ztop": 10000., "moist": True, "num_soil_layers": 5, "bl_pbl_physics": 1,
+                   "sf_sfclay_physics": 1, "sf_surface_physics": 1, "cu_physics": 1, "cumulus_cell_dx": True},
+        "domain": [{"grid_id": 1, "parent_id": 0, "nx": 24, "ny": 24, "i_parent_start": 1, "j_parent_start": 1,
+                    "parent_grid_ratio": 1, "parent_time_step_ratio": 1, "dx": 1000., "time_step": 6,
+                    "history_interval_s": 60.}],
+    }
+    with pytest.raises(ValueError, match="cumulus_cell_dx = true is for hex meshes"):
+        build_experiment(document, source="cell dx test")
