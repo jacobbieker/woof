@@ -6251,7 +6251,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "b5c1cc0aa9ae33b8a102477b010e6eb0c9f034cbda5a221a71951be43d78be5d"
+    "sha256": "16c28632c0d9d68f697d385fe490aed38466bf51a8ad885442e8ff9f90d85d79"
    },
    {
     "file": "woof/core/etanew.py",
@@ -6351,7 +6351,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "862a840b929dee9584485d1c5ebf5320bfed0d391b2e77d46a7de15f62efa90b"
+    "sha256": "4eed320d59a1981edcda6e59838d3b5df6cf0d97d62cce1f50104d4849aec86b"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6511,7 +6511,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "a8b7412a3e4490391621a4360a5f584583305c40837592f120f781aea5b50b53"
+    "sha256": "00316c912962cc4e1700521c72e8b7702437de9ec90543499753d0dd4b0435f1"
    },
    {
     "file": "woof/core/refl.py",
@@ -6519,7 +6519,7 @@
    },
    {
     "file": "woof/core/regional_speed.py",
-    "sha256": "a885680b169bcea1d0ebfac18f6a57ae91a5ec37b6da849036ec13cfd4cf05ce"
+    "sha256": "45b654abfbd01db82c17c27700f17f3f933b2b49a4ef9f0f8764529b9a1a2b6e"
    },
    {
     "file": "woof/core/ring_frame.py",
