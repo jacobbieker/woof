@@ -167,8 +167,103 @@ def test_max_error_check():
     np.testing.assert_array_equal(tight.qc[bad], rw.FAILS_ERROR_MAX)
     np.testing.assert_array_equal(tight.inv[bad], 0.0)
     np.testing.assert_array_equal(tight.inv[~bad], free.inv[~bad])
-    off = rw.innovations(obs, xb, options=rw.RadarOptions(use_rv=False)).types["radar"].fields["rv"]
-    assert not off.inv.any()
+    off = rw.innovations(obs, dict(xb, qsn=xb["qrn"], qgr=xb["qrn"]),
+                         options=rw.RadarOptions(use_rv=False, use_rhv=True)).types["radar"].fields["rv"]
+    assert not off.inv.any() and not (off.qc >= 0).any()
+    with pytest.raises(ValueError, match="nothing to assimilate"):
+        rw.RadarOptions(use_rv=False)
+
+
+def _hydro_xb(seed=0):
+    xb = _xb(seed)
+    rng = np.random.default_rng(seed + 50)
+    for k in ("qsn", "qgr"):
+        xb[k] = np.where(xb["t"] < 280.0, 1e-3 * rng.random(xb["t"].shape), 0.0)
+    return xb
+
+
+def test_retrieval_inverts_the_reflectivity():
+    """The retrieved species' reflectivity adds up to the observation's, whatever the temperature."""
+    tc = np.array([12.0, 5.0, 3.0, 0.5, 0.0, -2.0, -5.0, -20.0])
+    rho = np.linspace(1.2, 0.6, tc.size)
+    for dbz in (-15.0, 30.0, 64.0):
+        q = rw.retrieve(np.full(tc.size, dbz), tc, rho)
+        np.testing.assert_allclose(rw.background_dbz(*(np.nan_to_num(v) for v in q), tc, rho), dbz, rtol=1e-12)
+    np.testing.assert_array_equal(np.isnan(q[0]), [False] * 6 + [True] * 2)
+    np.testing.assert_array_equal(np.isnan(q[1]), [True] * 2 + [False] * 6)
+    np.testing.assert_array_equal(np.isnan(q[2]), np.isnan(q[1]))
+    np.testing.assert_array_equal(rw.retrieve(np.array([80.0]), tc[:1], rho[:1])[0],
+                                  rw.retrieve(np.array([65.0]), tc[:1], rho[:1])[0])
+    # exact mode keeps WRFDA's zero snow at exactly 0 degrees C
+    want = [v.copy() for v in q]
+    want[1][4] = 0.0
+    for a, b in zip(rw.retrieve(np.full(tc.size, 64.0), tc, rho, exact=True), want):
+        np.testing.assert_array_equal(a, b)
+
+
+def test_retrieved_innovations(monkeypatch):
+    sites, proj, _ = _case()
+    xb = _hydro_xb()
+    obs = rw.radar_obs(sites, proj, **W)
+
+    def run(**kw):
+        return rw.innovations(obs, xb, options=rw.RadarOptions(use_rhv=True, **kw)).types["radar"]
+
+    t = run()
+    x = t.extra
+    inside = x["height_qc"] != -6
+    dbz = np.concatenate([r.rf for r in sites[0].reports])
+    null = inside & (dbz == -999.99)
+    assert null.sum() == 1
+    zero = np.zeros(1)
+    for v, name in zip(rw.RHV, ("qrn", "qsn", "qgr")):
+        f = t.fields[v]
+        assert (f.qc[null] == rw.NOT_NEEDED).all() and (f.qc[~inside] == MISSING_DATA).all()
+        used = f.qc >= 0
+        assert used.any() and np.all((f.error[used] >= 0.0005) & (f.error[used] <= 0.001))
+        one = rw.RadarOptions(use_rhv=True, rhv_errors=(0.2, 0.1, 0.3))
+        g = rw.innovations(obs, xb, options=one).types["radar"].fields[v]
+        np.testing.assert_array_equal(g.error[used], one.rhv_errors[rw.RHV.index(v)] * 0.001)
+        np.testing.assert_array_equal(g.inv, f.inv)
+    # an echo-free level: WRFDA's -15 dBZ against a first guess with rain, nothing against a dry one
+    n = run(null_echo=True)
+    assert n.extra["bg_rf"][null] > -15.0 and any((n.fields[v].qc[null] >= 0).all() for v in rw.RHV)
+    dry = rw.innovations(obs, dict(xb, qrn=0 * xb["qrn"], qsn=0 * xb["qsn"], qgr=0 * xb["qgr"]),
+                         options=rw.RadarOptions(use_rhv=True, null_echo=True)).types["radar"]
+    assert all((dry.fields[v].qc[null] == rw.NOT_NEEDED).all() for v in rw.RHV + ("rf",))
+    # exact mode retrieves zero from it, as WRFDA does with radar_non_precip_opt = 0
+    monkeypatch.setenv("GPUWM_WRF_EXACT", "1")
+    e = run()
+    kinds = [v for v in rw.RHV if (e.fields[v].qc[null] >= 0).all()]
+    assert kinds
+    for v, name in zip(rw.RHV, ("qrn", "qsn", "qgr")):
+        if v in kinds and name == "qrn":
+            np.testing.assert_allclose(e.fields[v].inv[null], zero - e.extra["model_qrn"][null], rtol=1e-12)
+    for kw, match in ((dict(rhv_errors=(1.0, 2.0)), "three positive"), (dict(use_rhv=False, null_echo=True), "belong")):
+        with pytest.raises(ValueError, match=match):
+            rw.RadarOptions(**dict(dict(use_rhv=True), **kw))
+
+
+def test_retrieved_term_is_linear_and_transposes():
+    sites, proj, _ = _case()
+    xb = _hydro_xb()
+    obs = rw.radar_obs(sites, proj, **W)
+    o = rw.RadarOptions(check_max_iv=False, use_rhv=True)
+    iv = rw.innovations(obs, xb, options=o)
+    with pytest.raises(ValueError, match="need hydrometeor control"):
+        rw.RadarTerm(iv, xb)
+    term = rw.RadarTerm(iv, xb, with_hydro=True)
+    assert term.size == 4 * term.m and [v for v, _ in term.jo_split()[0][1]] == ["rv", "rrn", "rsn", "rgr"]
+    rng = np.random.default_rng(4)
+    x, y = _x(rng, xb["t"].shape, hydro=True, w=False), rng.normal(size=term.size)
+    x.update({k: 1e-4 * rng.normal(size=xb["t"].shape) for k in ("qsn", "qgr")})
+    g = term.ad(y)
+    lhs, rhs = float(np.dot(term.tl(x), y)), sum(float(np.sum(x[k] * g[k])) for k in g)
+    assert lhs == pytest.approx(rhs, rel=1e-12)
+    m = term.m
+    for k, name in enumerate(("qrn", "qsn", "qgr"), start=1):
+        used = term.use[rw.RHV[k - 1]]
+        assert used.any() and not term.tl(x)[k * m:(k + 1) * m][~used].any()
 
 
 def test_levels_are_da_to_zk():
@@ -221,6 +316,31 @@ def test_adjoint_is_the_transpose(hydro, w):
     assert lhs == pytest.approx(rhs, rel=1e-12)
 
 
+def test_exact_mode_keeps_wrfdas_two_faults(monkeypatch):
+    """The fall speed's surface pressure with exchanged corner weights, and its adjoint's 0.001 for 1000."""
+    sites, proj, xb = _case()
+    xb["psac"] = 95000.0 + 300.0 * np.arange(9)[:, None] - 100.0 * np.arange(8)[None, :]
+    obs = rw.radar_obs(sites, proj, **W)
+    o = rw.RadarOptions(check_max_iv=False)
+    out, g = {}, {}
+    for mode in ("0", "1"):
+        monkeypatch.setenv("GPUWM_WRF_EXACT", mode)
+        iv = rw.innovations(obs, xb, options=o)
+        term = rw.RadarTerm(iv, xb, with_hydro=True)
+        out[mode], g[mode] = iv.types["radar"], term.ad(np.ones(term.size))
+    for n, r in enumerate(sites[0].reports):
+        want = 95000.0 + 300.0 * (r.lon - 1.0) - 100.0 * (r.lat - 1.0) + 5000.0
+        a, b = r.lon - int(r.lon), r.lat - int(r.lat)
+        assert out["0"].extra["model_ps"][n] == pytest.approx(want, rel=1e-13)
+        assert out["1"].extra["model_ps"][n] == pytest.approx(want + 400.0 * (b - a), rel=1e-13)
+    inside = out["0"].extra["height_qc"] != -6
+    dry = out["0"].extra["model_qrn"] * 1000.0 <= rw.QRRC
+    np.testing.assert_array_equal(out["0"].fields["rv"].inv[dry], out["1"].fields["rv"].inv[dry])
+    assert np.any(out["0"].fields["rv"].inv[inside] != out["1"].fields["rv"].inv[inside])
+    assert np.any(g["0"]["qrn"]) and np.array_equal(g["0"]["u"], g["1"]["u"])
+    np.testing.assert_allclose(g["1"]["qrn"], 1e-6 * g["0"]["qrn"], rtol=1e-2)
+
+
 def test_tl_is_the_derivative():
     sites, proj, xb = _case()
     obs = rw.radar_obs(sites, proj, **W)
@@ -263,6 +383,8 @@ def test_refusals():
     for kw in (dict(var4d=object()), dict(ensemble=object()), dict(multi_inc=1)):
         with pytest.raises(NotImplementedError, match="not ported"):
             _radar_refusals("ob.radar", None, **dict(ok, **kw))
+    with pytest.raises(ValueError, match="need hydrometeor control variables"):
+        _radar_refusals("ob.radar", None, options=rw.RadarOptions(use_rhv=True), cloud=False, **ok)
     with pytest.raises(ValueError, match="takes one radar file"):
         _radar_refusals(["a", "b"], None, **ok)
     with pytest.raises(ValueError, match="one radar file per slot"):
@@ -270,7 +392,8 @@ def test_refusals():
 
 
 def _args(**kw):
-    a = dict(radar_obs=None, fgat_radar_obs=[], radar_max_error_rv=None, fgat_obs=[], multi_inc=0, var4d=False,
+    a = dict(radar_obs=None, fgat_radar_obs=[], radar_max_error_rv=None, radar_use="rv", radar_null_echo=False,
+             radar_rhv_errors=None, cloud_cv_options=0, fgat_obs=[], multi_inc=0, var4d=False,
              ensemble_member=[], use_4denvar=False)
     return types.SimpleNamespace(**dict(a, **kw))
 
@@ -285,7 +408,17 @@ def test_cli_radar_flags(tmp_path):
     assert kw == {"radar": p, "radar_options": rw.RadarOptions(max_error_rv=3.0)}
     assert recipe["files"][0]["name"] == "ob.radar" and recipe["max_error_rv"] == 3.0
     assert _radar_kwargs(_args(fgat_radar_obs=[p, p], fgat_obs=[p, p]), fgat=True)[0]["radar"] == [p, p]
-    for kw, fgat, match in ((dict(radar_max_error_rv=3.0), False, "needs --radar-obs"),
+    kw, recipe = _radar_kwargs(_args(radar_obs=p, radar_use="rv,rhv", radar_null_echo=True, cloud_cv_options=3,
+                                     radar_rhv_errors="0.2,0.1,0.3"), fgat=False)
+    assert kw["radar_options"] == rw.RadarOptions(use_rhv=True, null_echo=True, rhv_errors=(0.2, 0.1, 0.3))
+    assert recipe["use"] == ["rv", "rhv"] and recipe["null_echo"] is True
+    assert "null_echo" not in _radar_kwargs(_args(radar_obs=p), fgat=False)[1]
+    for kw, fgat, match in ((dict(radar_max_error_rv=3.0, radar_use="rhv"), False, "radar-max-error-rv, --radar-use need"),
+                            (dict(radar_obs=p, radar_use="rhv"), False, "needs --cloud-cv-options"),
+                            (dict(radar_obs=p, radar_use="rf"), False, "a comma list of rv, rhv"),
+                            (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=2, radar_rhv_errors="1,x"), False,
+                             "three numbers"),
+                            (dict(radar_obs=p, radar_null_echo=True), False, "belong"),
                             (dict(radar_obs=p, var4d=True), False, "3D-Var and FGAT"),
                             (dict(radar_obs=p), True, "one --fgat-radar-obs per slot"),
                             (dict(fgat_radar_obs=[p], fgat_obs=[p, p]), True, "1 --fgat-radar-obs for 2"),
@@ -325,7 +458,12 @@ def _cost_lines(lines) -> dict:
 
 #: the run_radar.sh runs: (its SRC's settings) conventional observations too, cloud_cv_options, slots
 RUNS = {"rd1-single": (False, 0, 1), "rd1-only": (False, 0, 1), "rd1-conv": (True, 0, 1),
-        "rd1-only-cv3": (False, 3, 1), "rd1-conv-cv3": (True, 3, 1), "rd1-fgat": (True, 0, 7), "rd1-fanapi": (True, 0, 1)}
+        "rd1-only-cv3": (False, 3, 1), "rd1-conv-cv3": (True, 3, 1), "rd1-fgat": (True, 0, 7), "rd1-fanapi": (True, 0, 1),
+        "rd2-conv": (True, 3, 1), "rd2-null": (False, 3, 1), "rd2-err2": (False, 3, 1), "rd2-fgat": (True, 3, 7)}
+#: the options of the runs that are not radial velocity with WRFDA's defaults
+OPTIONS = {"rd1-fanapi": dict(max_error_rv=50.0), "rd2-conv": dict(use_rhv=True),
+           "rd2-null": dict(use_rhv=True, null_echo=True), "rd2-fgat": dict(use_rhv=True, null_echo=True),
+           "rd2-err2": dict(use_rv=False, use_rhv=True, null_echo=True, rhv_errors=(0.2, 0.1, 0.3))}
 #: WRFDA's radar tutorial (typhoon Fanapi, 2010-09-19, radial velocity of the RCCG radar): cv_options = 7
 FANAPI = {"window": {"time_window_min": "2010-09-19_00:00:00", "time_window_max": "2010-09-19_00:30:00"},
           "be": dict(cv_options=7, **{f"{a}_scaling{n}": v for a, v in (("var", 1.5), ("len", 0.25))
@@ -334,6 +472,13 @@ FANAPI = {"window": {"time_window_min": "2010-09-19_00:00:00", "time_window_max"
 
 @lru_cache(maxsize=None)
 def _analyse(name: str, tier: str = "reference"):
+    """The analysis in exact mode (WRFDA's words)."""
+    with pytest.MonkeyPatch.context() as m:
+        m.setenv("GPUWM_WRF_EXACT", "1")
+        return _analysis(name, tier)
+
+
+def _analysis(name: str, tier: str):
     from woof.da.var.analysis import analyse
     from woof.da.var.be_dat import BeConfig
 
@@ -347,45 +492,59 @@ def _analyse(name: str, tier: str = "reference"):
     else:
         obs = o / "ob.ascii" if conv else WrfdaObs(types={}, ntotal={}, analysis_minutes=0.0)
         kw = {"radar": o / "ob.radar"}
+    kw["radar_options"] = rw.RadarOptions(**OPTIONS.get(name, {}))
     if cloud:
         kw["be_config"] = BeConfig(cloud_cv_options=cloud)
     if name == "rd1-fanapi":
-        kw.update(be_config=BeConfig(**FANAPI["be"]), eps=1e-4, time_window=tuple(FANAPI["window"].values()),
-                  radar_options=rw.RadarOptions(max_error_rv=50.0))
+        kw.update(be_config=BeConfig(**FANAPI["be"]), eps=1e-4, time_window=tuple(FANAPI["window"].values()))
     return analyse(o / "be.dat", obs, o / "fg", write=lines.append, tier=tier, **kw), lines
 
 
 @pytest.mark.parametrize("name", RUNS)
-def test_wrfda_innovations(name):
+def test_wrfda_innovations(name, monkeypatch):
     """O-B, QC flags, errors and the background at the observations against WRFDA's own iv."""
     from woof.da.var import analysis as an
     from woof.da.var.obs_wrfda import LambertWRFDA
     from woof.da.var.oracle import read_dump
 
     o = _oracle(name)
+    monkeypatch.setenv("GPUWM_WRF_EXACT", "1")
     d = read_dump(o / "woof_iv.bin")
-    slots = RUNS[name][2]
+    slots, options = RUNS[name][2], rw.RadarOptions(**OPTIONS.get(name, {}))
     fgs = [an.read_first_guess(p, hydrometeors=True) for p in
            ([o / f"fg{n:02d}" for n in SLOTS] if slots > 1 else [o / "fg"])]
     xbs = [rw.radar_background(f, an.wrftoxb(f)[0]) for f in fgs]
     proj = LambertWRFDA.from_attributes(fgs[0].attrs)
     if slots > 1:
         w = {"time_window_min": "2008-02-05_12:00:00", "time_window_max": "2008-02-05_18:00:00"}
-        iv = rw.innovations_fgat(rw.radar_obs_fgat([o / f"ob{n:02d}.radar" for n in SLOTS], proj, **w), xbs)
+        iv = rw.innovations_fgat(rw.radar_obs_fgat([o / f"ob{n:02d}.radar" for n in SLOTS], proj, **w), xbs, options=options)
         np.testing.assert_array_equal(iv.plocal["radar"], d["radar%plocal"])
     else:
         fan = name == "rd1-fanapi"
         iv = rw.innovations(rw.radar_obs(o / "ob.radar", proj, **(FANAPI["window"] if fan else W)), xbs[0],
-                            options=rw.RadarOptions(max_error_rv=50.0 if fan else 5.0))
+                            options=options)
     t = iv.types["radar"]
     assert t.nlocal == int(d["radar%n"])
     np.testing.assert_array_equal(t.info["levels"], d["radar%levels"])
-    np.testing.assert_array_equal(t.fields["rv"].qc, d["radar%rv%qc"])
-    np.testing.assert_array_equal(t.fields["rv"].error, d["radar%rv%error"])
+    if options.use_rv:
+        np.testing.assert_array_equal(t.fields["rv"].qc, d["radar%rv%qc"])
+        np.testing.assert_array_equal(t.fields["rv"].error, d["radar%rv%error"])
     np.testing.assert_array_equal(t.extra["height_qc"], d["radar%height_qc"])
+    np.testing.assert_allclose(t.extra["model_ps"], d["radar%model_ps"], rtol=1e-14)
     for k in ("model_p", "model_rho", "model_qrn"):
         np.testing.assert_allclose(t.extra[k], d[f"radar%{k}"], rtol=1e-13, atol=1e-30)
-    np.testing.assert_allclose(t.fields["rv"].inv, d["radar%rv%inv"], rtol=0, atol=1e-11)
+    if options.use_rv:
+        np.testing.assert_allclose(t.fields["rv"].inv, d["radar%rv%inv"], rtol=0, atol=1e-11)
+    if not options.use_rhv:
+        return
+    good = t.extra["bg_rf"] != -888888.0
+    np.testing.assert_allclose(t.extra["bg_rf"][good], d["radar%zmm%inv"][good], rtol=1e-13, atol=1e-13)
+    for v in rw.RHV:
+        f, used = t.fields[v], d[f"radar%{v}%qc"] >= 0
+        np.testing.assert_array_equal(f.qc, d[f"radar%{v}%qc"])
+        assert used.any()
+        np.testing.assert_array_equal(f.error[used], d[f"radar%{v}%error"][used])
+        np.testing.assert_allclose(f.inv[used], d[f"radar%{v}%inv"][used], rtol=0, atol=1e-16)
 
 
 @pytest.mark.parametrize("name", RUNS)
@@ -405,7 +564,7 @@ def test_wrfda_analysis(name):
     import netCDF4
 
     r, _ = _analyse(name)
-    fields = ("U", "V", "T", "QVAPOR", "PSFC") + (("QRAIN", "QSNOW") if RUNS[name][1] else ())
+    fields = ("U", "V", "T", "QVAPOR", "PSFC") + (("QRAIN", "QSNOW", "QGRAUP") if RUNS[name][1] else ())
     with netCDF4.Dataset(_oracle(name) / "wrfvar_output") as nc:
         for k in fields:
             want = np.asarray(nc[k][0], dtype=np.float64).T

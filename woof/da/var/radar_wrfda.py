@@ -33,17 +33,28 @@ ARW first guess held as one tile:
   retrieved hydrometeors are observations of ``qrn``, ``qsn`` and ``qgr``
   themselves and need those control variables.
 
-Two upstream faults are corrected by default and kept in exact mode
-(``GPUWM_WRF_EXACT=1``): with ``radar_non_precip_opt = 0`` ("off") WRFDA still
-retrieves from an echo-free level (-999.99), which assimilates zero rain, snow
-and graupel there; and at exactly 0 degrees C it retrieves dry snow from a
-reflectivity whose snow part is all wet, which is zero snow.
-
 FGAT reads ``ob01.radar`` .. ``obNN.radar``, one per slot, each against its own
 first guess, with ``H'`` linearised about it (``iv%radar%model_*``).
 
+Four upstream faults are corrected by default and kept, word for word, in exact
+mode (``GPUWM_WRF_EXACT=1``):
+
+* the surface pressure in ``vt`` is interpolated with the weights of the
+  ``(i+1, j)`` and ``(i, j+1)`` corners exchanged
+  (``da_get_innov_vector_radar.inc:401-403``);
+* the adjoint of ``vt`` converts the rain increment's kg/kg to g/kg with
+  ``0.001`` where the transpose of the forward ``1000`` is ``1000``
+  (``da_radial_velocity_adj.inc:40``), so the gradient's rain part is a million times
+  too small and the minimisation leaves rain out of the radial velocity's fit;
+* with ``radar_non_precip_opt = 0`` ("off") WRFDA still retrieves from an
+  echo-free level (-999.99), which assimilates zero rain, snow and graupel
+  there; by default such a level is not used;
+* at exactly 0 degrees C WRFDA retrieves dry snow from a reflectivity whose
+  snow part is all wet, which is zero snow.
+
 Not ported, refused by name: the reflectivity operators (``use_radar_rf``), the
-background-dependent retrieval (``radar_rhv_opt = 2``) and ``cloud_cv_options = 1``.  WRFDA's arithmetic is binary64; the powers are
+background-dependent retrieval (``radar_rhv_opt = 2``) and
+``cloud_cv_options = 1``.  WRFDA's arithmetic is binary64; the powers are
 correctly rounded (:mod:`woof.core.crmath_vec`), so against a glibc build the
 words may differ by a libm ulp.
 
@@ -61,6 +72,7 @@ from typing import Sequence
 import numpy as np
 
 from . import innov_wrfda as iw
+from .multi_inc import _exact
 from .obs_wrfda import (MISSING, MISSING_DATA, MISSING_R, Field, ObsType, WrfdaObs, _date_minutes, _read_record,
                         _togrid, fortran_format_fields)
 
@@ -388,12 +400,6 @@ def background_dbz(qrn, qsn, qgr, tc, rho) -> np.ndarray:
     return 10.0 * np.log10(np.maximum(zr + zs + zg, 1.0e-20))
 
 
-def _exact() -> bool:
-    import os
-
-    return os.environ.get("GPUWM_WRF_EXACT", "") == "1"
-
-
 def retrieve(dbz, tc, rho, *, exact: bool | None = None):
     """Rain, snow and graupel (kg/kg) from reflectivity, ``radar_rhv_opt = 1``; ``None`` species are NaN.
 
@@ -454,6 +460,17 @@ def _retrieved(t: ObsType, o: RadarOptions, ob_rf, inside, tc, rho, model) -> No
         t.fields[v] = g
 
 
+def _surface(f, geo, exact: bool) -> np.ndarray:
+    """A 2-D field at the reports: bilinear, or with WRFDA's exchanged corner weights."""
+    if not geo.nrep:
+        return np.zeros(0)
+    f = np.asarray(f, dtype=np.float64)
+    if not exact:
+        return iw.interp_lin_2d(f, geo)
+    i, j, dx, dy, dxm, dym = geo.h
+    return dxm * (dym * f[i, j] + dy * f[i + 1, j]) + dx * (dym * f[i, j + 1] + dy * f[i + 1, j + 1])
+
+
 def innovations(obs: WrfdaObs, xb: dict, *, options: RadarOptions | None = None) -> WrfdaObs:
     """``da_get_innov_vector_radar`` (first outer loop) and ``da_check_max_iv_radar``.
 
@@ -486,8 +503,7 @@ def innovations(obs: WrfdaObs, xb: dict, *, options: RadarOptions | None = None)
         return iw.interp_lin_3d(np.asarray(xb[name], dtype=np.float64), geo)
 
     p, rho, qrn = at("p"), at("rho"), at("qrn")
-    ps = iw.interp_lin_2d(np.asarray(xb["psac"], dtype=np.float64), geo) + float(xb["ptop"]) if t.nlocal \
-        else np.zeros(0)
+    ps = _surface(xb["psac"], geo, _exact()) + float(xb["ptop"])
     t.extra.update(model_p=p, model_rho=rho, model_qrn=qrn, model_ps=ps)
     inside = t.extra["height_qc"] != BELOW_MODEL_SURFACE
     f = t.fields["rv"]
@@ -504,6 +520,8 @@ def innovations(obs: WrfdaObs, xb: dict, *, options: RadarOptions | None = None)
         f.inv[use] = ob["rv"][use] - rv / r[use]
         if o.check_max_iv:
             iw._max_error_qc(f, f.qc > FAILS_ERROR_MAX, o.max_error_rv)
+    else:
+        f.qc[f.qc >= 0] = NOT_NEEDED
     if o.use_rhv:
         _retrieved(t, o, ob["rf"], inside, at("t") - 273.15, rho, (qrn, at("qsn"), at("qgr")))
     return iv
@@ -530,11 +548,12 @@ class RadarTerm:
 
     ``iv`` is :func:`innovations`' output (each report's ``H'`` is about its
     own slot's background), ``xb`` gives the grid.  ``y`` is ``rv`` over every
-    report's levels, then the retrieved ``rrn``, ``rsn`` and ``rgr`` when ``iv`` has them; ``mask`` is ``qc >= 0``; :meth:`jo_split` is
+    report's levels, then the retrieved ``rrn``, ``rsn`` and ``rgr`` when
+    ``iv`` has them; ``mask`` is ``qc >= 0``; :meth:`jo_split` is
     ``da_jo_and_grady_radar``'s sum.  ``x`` may carry ``qrn`` (hydrometeor
     control variables) and ``w`` ``(nx, ny, nz+1)`` (4D-Var); without them
-    those increments are zero.  :meth:`ad` returns ``qrn`` (and ``qsn``, ``qgr``) when ``with_hydro``
-    and ``w`` when ``with_w``.
+    those increments are zero.  :meth:`ad` returns ``qrn`` when ``with_hydro``
+    (with ``qsn`` and ``qgr`` when they are observed) and ``w`` when ``with_w``.
     """
 
     kind = "radar"
@@ -566,6 +585,7 @@ class RadarTerm:
         self.c2[n] = _pow(t.extra["model_rho"][n], 0.125)
         self.wet = np.zeros(self.m, dtype=bool)
         self.wet[n] = True
+        self.gkg_adj = 0.001 if _exact() else 1000.0   # g/kg per kg/kg, transposed (WRFDA's is the inverse)
         rows = np.flatnonzero(np.repeat(np.asarray(t.info["proc_domain"], dtype=bool), t.info["levels"]))
         self._groups = [("radar", [(v, k * self.m + rows) for k, v in enumerate(self.fields)])] if t.nlocal else []
 
@@ -609,11 +629,11 @@ class RadarTerm:
             gw[..., 1:] = gw[..., 1:] + 0.5 * wh
             g["w"] = gw
         if self.with_hydro:
-            q = dict.fromkeys(("qrn", "qsn", "qgr"), np.zeros(self.m))
+            q = {"qrn": np.zeros(self.m)}
             for k, v in enumerate(self.fields[1:], start=1):
                 q[_QOF[v]] = np.where(self.use[v], y[k * self.m:(k + 1) * self.m], 0.0)
             vt = -rv * self.z
-            q["qrn"] = np.where(self.wet, (q["qrn"] * 1000.0 + vt * self.c1 * self.c2) * 1000.0, q["qrn"])
+            q["qrn"] = np.where(self.wet, q["qrn"] + vt * self.c1 * self.c2 * self.gkg_adj, q["qrn"])
             for name, a in q.items():
                 g[name] = np.zeros(self.shape)
                 self.interp.ad3(g[name], a)
