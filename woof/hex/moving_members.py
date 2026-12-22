@@ -30,8 +30,10 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable, Sequence
 
@@ -85,6 +87,32 @@ def _cores(env: dict[str, str] | None) -> str:
     return f"CPU, {env.get('RAYON_NUM_THREADS', 'all')} threads"
 
 
+class StageChildren:
+    """Runs the stages of one preparation, so that another thread can stop them (:meth:`close`)."""
+
+    def __init__(self) -> None:
+        self.lock, self.child, self.closed = threading.Lock(), None, False
+
+    def call(self, argv, **words) -> int:
+        with self.lock:
+            if self.closed:
+                raise MovingCaseError("the preparation was stopped")
+            self.child = child = subprocess.Popen(argv, start_new_session=os.name == "posix", **words)
+        return child.wait()
+
+    def close(self) -> None:
+        from .moving_run import stop_process_tree
+
+        with self.lock:
+            self.closed = True
+        if self.child is not None:
+            stop_process_tree(self.child, grace_seconds=5.0)
+
+
+#: How a stage runs its command; a preparation that must be stoppable sets a :class:`StageChildren`'s ``call``.
+STAGE_CALL: ContextVar = ContextVar("stage_call", default=None)
+
+
 def _run_logged(argv: list[str], log: Path, *, env: dict[str, str] | None = None) -> float:
     """Run one stage with its output in ``log``; refuse by name on a non-zero exit."""
 
@@ -102,7 +130,7 @@ def _run_logged(argv: list[str], log: Path, *, env: dict[str, str] | None = None
             "visible_devices": execution_env.get("CUDA_VISIBLE_DEVICES", "inherited"),
         }) as timing:
             with log.open("w") as stream:
-                rc = subprocess.call([str(a) for a in argv], stdout=stream, stderr=subprocess.STDOUT, env=env)
+                rc = (STAGE_CALL.get() or subprocess.call)([str(a) for a in argv], stdout=stream, stderr=subprocess.STDOUT, env=env)
             timing["returncode"] = rc
     finally:
         if stages and stages[0].get("returncode", 0) != 0:

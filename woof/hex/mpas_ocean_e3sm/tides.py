@@ -473,7 +473,7 @@ def subcycle_ssh(ssh, level: str, *, mesh: dict, forcing: dict, configs: dict):
 
     def boundary(now):
         _launch("ocn_tidal_direct_ssh_e3sm", int(nc), (out, now, f["tidalInputMask"], f["tidalBCValue"],
-                                                       m["minLevelCell"], m["maxLevelCell"], nc))
+                                                       m["minLevelCell"], m["maxLevelCell"], nc, np.int32(now is out)))
         return out
 
     def tide(now):
