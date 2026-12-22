@@ -59,6 +59,7 @@ from copy import copy
 import json
 import os
 from pathlib import Path
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -1305,7 +1306,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
     from ..cuda_backend import KernelCache, require_cuda
     from ..cuda_fullstep_lts_active import FullStepLtsActive
     from ..drivers.fullstep_lts_forecast_v841 import _boundary_events, _boundary_rate, _garbage_donor
-    from ..fullstep_lts_admission import admit_mesh_rates, metric_lengths, require_class_clock
+    from ..fullstep_lts_admission import admit_mesh_rates, boundary_warning, metric_lengths, require_class_clock
     from ..fullstep_lts_classes import build_class_plan
     from ..host_parallel import threads as host_threads
     from ..physics_suites import load_table
@@ -1509,6 +1510,7 @@ def run_lts_classes(arguments, config, layout, payload, streams, start, stop, dt
                                        'plan': plan.receipt(), 'clock': clock,
                                        **({'blocks': bplan.receipt()} if bplan is not None else {})}},
                      default=str), flush=True)
+    print(boundary_warning(rates), file=sys.stderr, flush=True)
     job = out / 'lts-classes'
     job.mkdir(parents=True, exist_ok=False)
     from concurrent.futures import ThreadPoolExecutor
