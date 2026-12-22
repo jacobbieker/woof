@@ -213,9 +213,11 @@ def _options(cell_dx: bool) -> tuple:
 
 def _dx_argument(cp, dx, shape2):
     """``(kernel argument, per column?)`` for a launcher's ``dx``: a number, or an (ny, nx) array in metres."""
-    if getattr(dx, "ndim", 0) == 0:
-        return np.float32(dx), False
-    return _f32(cp, dx, shape2, "dx"), True
+    from woof.core.cumulus_cell_dx import dx_argument, is_column
+    if is_column(dx):
+        dx = _f32(cp, dx, shape2, "dx")
+    argument, defines = dx_argument(dx, int(np.prod(shape2)), "PHYSICS_CELL_DX")
+    return argument, bool(defines)
 
 
 def gwdo_options(*, gwdo_version=DEFAULT_GWDO_VERSION,

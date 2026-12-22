@@ -1032,7 +1032,7 @@ def module_source(name: str, *, kernel_dir: Path = _KDIR, fast_libm: bool | None
         from woof.core.thompson_f32 import rewrite_source
         return rewrite_source(module_source("thompson", kernel_dir=kernel_dir))
     if name == "smag2d_wfaces":
-        # GPUWM_SMAG_W_STRESS_CACHE's unit (opt-in): smag2d's whole module
+        # The default w stress's unit: smag2d's whole module
         # source, then the face-deformation W route, so the route reuses
         # smag2d's functions as smag2d compiles them; smag2d is unchanged.
         return (module_source("smag2d", kernel_dir=kernel_dir)
@@ -1795,7 +1795,7 @@ def load_module_int_defines(
         tier = ",".join(f"{key}={value}" for key, value in normalized)
         return _translated_module(name, src, key=f"{name}[{tier}]")
     if (name in _NO_FTZ_MODULES | _PORT_IEEE_DIVISION_MODULES
-            or _strict_noftz_route(name)):
+            or name == "pxsfclay" or _strict_noftz_route(name)):
         tier = ",".join(f"{key}={value}" for key, value in normalized)
         return compile_noftz_module(name, src, f"{MODULE_KEY_ROOT}:{name}[{tier}]")
     if name in _DIFFUSION_MODULES:
@@ -1970,6 +1970,12 @@ def module_source_int_defines(
     """
     if prefix is None:
         prefix = "\n".join(f"#define {key} {value}" for key, value in defines)
+    if name == "pxsfclay":
+        # The unit's constants, as module_source supplies them.
+        from woof.core.pxsfclay import source_constant_prefix
+        prefix = source_constant_prefix(
+            None if Path(kernel_dir).resolve() == _KDIR.resolve()
+            else Path(kernel_dir).resolve().parents[1] / "data" / "pxsfclay") + prefix
     time_reversed_upwind_unit(name, defines)
     vinterp_ground_floor_unit(name, defines)
     if name == "smag2d_wfaces":

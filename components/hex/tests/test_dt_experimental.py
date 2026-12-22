@@ -134,16 +134,14 @@ def test_a_timestep_failing_courant_is_refused_even_in_the_lane():
     assert "Courant" in str(caught.value)
 
 
-@pytest.mark.parametrize(
-    "dt,needle",
-    [(0.35, "radiation_seconds=600"), (0.7, "radiation_seconds=600")],
-)
-def test_a_timestep_failing_divisibility_or_clock_is_refused_even_in_the_lane(dt, needle):
-    with pytest.raises(DtAdmissionError) as caught:
-        dt_admission.experimental_dt_anchor(
-            dt, cumulus_scheme=None, minimum_dc_edge_m=10_000.0
-        )
-    assert needle in str(caught.value)
+@pytest.mark.parametrize("dt,steps", [(0.35, 1714), (0.7, 857)])
+def test_radiation_runs_at_the_nearest_whole_step_in_the_lane(dt, steps, capsys):
+    # 1.2.10: a radiation interval that is not whole steps is rounded as WRF's STEPRA is, and said; not refused.
+    anchor = dt_admission.experimental_dt_anchor(
+        dt, cumulus_scheme=None, minimum_dc_edge_m=10_000.0
+    )
+    assert anchor.experimental
+    assert f"radiation runs every {steps} steps" in capsys.readouterr().out
 
 
 def test_a_clock_that_does_not_close_is_admitted_in_the_lane():
@@ -458,17 +456,10 @@ def test_the_environment_switch_opens_the_lane_and_refuses_ambiguity(tmp_path, m
     assert not request.experimental_dt
 
 
-def test_the_flag_does_not_admit_a_timestep_that_fails_divisibility(tmp_path):
+def test_the_flag_does_not_admit_a_run_of_partial_steps(tmp_path):
     message = _refusal(_namespace(tmp_path, "fine-odd", "--experimental-dt", "--dt", "0.35"))
-    assert "dt=0.35 s" in message
-    assert "not a positive integer multiple" in message
-    # The lane refuses it by the same rung when it is the one asked.
-    with pytest.raises(DtAdmissionError) as caught:
-        dt_admission.experimental_dt_anchor(
-            0.35, cumulus_scheme=None, minimum_dc_edge_m=None,
-            courant_deferred_to="bind_mesh",
-        )
-    assert "radiation_seconds=600" in str(caught.value)
+    assert "whose timestep for this run is 0.35 s" in message
+    assert "A partial step cannot be integrated" in message
 
 
 def test_the_flag_labels_nothing_at_or_above_five_seconds(tmp_path):

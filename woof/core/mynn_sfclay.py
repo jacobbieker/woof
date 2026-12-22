@@ -23,7 +23,7 @@ from woof.core.mynn_surface import (
     _INPUT_NAMES as MYNN_SURFACE_INPUTS,
     mynn_sfclay_variant_form,
 )
-from woof.core.physics_cell_dx import cell_dx_argument, is_column
+from woof.core.cumulus_cell_dx import dx_argument, is_column
 from woof.core.state import DTYPE
 
 
@@ -331,7 +331,7 @@ def launch_mynn_surface_layer(
         if stochastic:defines += (("OCEAN_SPP_SURFACE", 1),)
     n = int(np.prod(shape))
     blocks = (n + _TPB - 1) // _TPB
-    dx_arg, cell_dx = cell_dx_argument(dx, n)
+    dx_arg, cell_dx = dx_argument(dx, n, "PHYSICS_CELL_DX")
     defines += cell_dx
     if stochastic:
         if (not isinstance(pattern_spp_pbl, cp.ndarray)

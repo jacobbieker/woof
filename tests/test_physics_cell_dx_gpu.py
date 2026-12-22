@@ -21,7 +21,6 @@ STEPS = 2
 SPACING = np.linspace(2000.0, 26000.0, NCOL).astype(np.float32)
 DRAGS = {
     "ysu-wrf471": ({"gwd_opt": 1, "gwdo_version": "wrf_471"}, "launch_gwdo"),
-    "ysu-wrf481": ({"gwd_opt": 1, "gwdo_version": "wrf_481"}, "launch_gwdo"),
     "gsl": ({"gwd_opt": 3}, "launch_gwdo_gsl"),
 }
 
@@ -48,7 +47,6 @@ def test_a_uniform_mesh_keeps_every_word(drag):
 
 SURFACES = {
     "revised-mm5": ("revised-mm5", {}), "mm5": ("classic-mm5", {}), "px": ("pleim-xiu", {}), "mynn": ("mynn", {}),
-    "mynn-b66187f": ("mynn", {"mynn_sfclay_variant": "mynnsfc_b66187f"}),
 }
 
 

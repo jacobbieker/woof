@@ -373,7 +373,7 @@ def test_sigterm_stops_the_forecast_too(tmp_path):
         refine_run.reference_spacing = lambda epochs: 50500.0
         refine_run._run(SimpleNamespace(case=root / "case.json", casedir=folder, out=root / "out", hours=3, device=None,
                                         history_every_minutes=60, forecast_arg=[], resident=True, seal_every_hours=0.0,
-                                        resume=False))
+                                        resume=False, nest_triggers=None))
     """)
     proc = subprocess.Popen([sys.executable, "-c", driver])
     ran, deadline = tmp_path / "out" / "segment-000" / "ran.json", time.monotonic() + 60

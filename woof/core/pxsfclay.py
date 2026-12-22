@@ -25,7 +25,7 @@ from typing import Mapping
 
 import numpy as np
 
-from woof.core.physics_cell_dx import cell_dx_argument
+from woof.core.cumulus_cell_dx import dx_argument
 from woof.core.physics_inventory import (PX_SFCLAY_INPUTS, PX_SFCLAY_SEA,
                                           PX_SFCLAY_STATE)
 
@@ -123,7 +123,7 @@ def _checked(arrays, shape):
 def _constant_args(dx, itimestep: int, n: int) -> tuple:
     c = wrf_constants()
     return (c["cp"], c["g"], c["rovcp"], c["r"], c["xlv"],
-            cell_dx_argument(dx, n)[0],
+            dx_argument(dx, n, "PHYSICS_CELL_DX")[0],
             c["svp1"], c["svp2"], c["svp3"], c["svpt0"], c["ep1"], c["ep2"],
             c["karman"], np.int32(itimestep), np.int32(n))
 
@@ -155,7 +155,7 @@ def seaice_arguments(inputs: Mapping, state: Mapping, sea: Mapping, *,
 
 def _column_kernel(name: str, dx, module):
     """The entry for a scalar ``dx``, or for one spacing per column."""
-    defines = cell_dx_argument(dx, getattr(dx, "size", 1))[1]
+    defines = dx_argument(dx, getattr(dx, "size", 1), "PHYSICS_CELL_DX")[1]
     if not defines:
         return _kernel(name, module)
     from woof.core.kernels import get_kernel_int_defines
