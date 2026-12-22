@@ -36,6 +36,38 @@
 // the Massachusetts Institute of Technology warrant
 // or certify this code in any way whatsoever.  This
 // code is provided "as-is" to be used at your own risk.
+//
+// The ported files' own titles, author and dates:
+//   RMAP1D.f90: high-order integral re-mapping operators.
+//     Darren Engwirda, 25-Oct-2021, d [dot] engwirda [at] gmail [dot] com
+//   RCON1D.f90: conservative, polynomial reconstructions.
+//     Darren Engwirda, 07-Sep-2016, d [dot] engwirda [at] gmail [dot] com
+//   PCM.f90: 1d piecewise constant reconstruction .
+//     Darren Engwirda, 08-Sep-2016, d [dot] engwirda [at] gmail [dot] com
+//   PLM.f90: a 1d, slope-limited piecewise linear method.
+//     Darren Engwirda, 25-Oct-2021, d [dot] engwirda [at] gmail [dot] com
+//   PPM.f90: 1d slope-limited, piecewise parabolic recon.
+//     Darren Engwirda, 06-Nov-2021, d [dot] engwirda [at] gmail [dot] com
+//   PQM.f90: a 1d slope-limited, piecewise quartic recon.
+//     Darren Engwirda, 06-Nov-2021, d [dot] engwirda [at] gmail [dot] com
+//   P1E.f90: set edge estimates via degree-1 polynomials.
+//     Darren Engwirda, 25-Oct-2021, d [dot] engwirda [at] gmail [dot] com
+//   P3E.f90: set edge estimates via degree-3 polynomials.
+//     Darren Engwirda, 09-Sep-2016, d [dot] engwirda [at] gmail [dot] com
+//   P5E.f90: set edge estimates via degree-5 polynomials.
+//     Darren Engwirda, 25-Mar-2019, d [dot] engwirda [at] gmail [dot] com
+//   PBC.f90: setup polynomial B.C.'s at domain endpoints.
+//     Darren Engwirda, 09-Sep-2016, d [dot] engwirda [at] gmail [dot] com
+//   BFUN1D.f90: poly. basis-functions for reconstruction.
+//     Darren Engwirda, 07-Sep-2016, d [dot] engwirda [at] gmail [dot] com
+//   OSCL1D.f90: "oscillation-indicators" for WENO interp.
+//     Darren Engwirda, 25-Oct-2021, d [dot] engwirda [at] gmail [dot] com
+//   WENO1D.f90: WENO-style slope-limiting for 1d reconst.
+//     Darren Engwirda, 08-Sep-2016, d [dot] engwirda [at] gmail [dot] com
+//   ROOT1D.f90: find the "roots" of degree-k polynomials.
+//     Darren Engwirda, 25-Mar-2019, d [dot] engwirda [at] gmail [dot] com
+//   INV.f90: block-wise solution of small linear systems.
+//     Darren Engwirda, 25-Jun-2020, d [dot] engwirda [at] gmail [dot] com
 
 typedef double rk;
 #define A(a,b) __dadd_rn((a),(b))

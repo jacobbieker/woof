@@ -66,7 +66,8 @@ def _launch(name: str, n: int, args: tuple) -> None:
 
 def remap(fields, depth_now, depth_new, top, bottom, *, order: int, limiter: str) -> None:
     """Move the cell means of every field, in levels top..bottom (1-based) of
-    each column, from the layers bounded by depth_now to those bounded by
+    each column (none where bottom < top; within 1..levels, which the caller
+    holds), from the layers bounded by depth_now to those bounded by
     depth_new, in place. Fields are contiguous binary64 device arrays
     (columns, levels[, values]), depths (columns, levels + 1) and increasing."""
     import cupy as cp
@@ -77,7 +78,8 @@ def remap(fields, depth_now, depth_new, top, bottom, *, order: int, limiter: str
         nc, nl = field.shape[:2]
         nv = field.shape[2] if field.ndim == 3 else 1
         if (field.dtype != np.float64 or not field.flags.c_contiguous
-                or any(d.shape != (nc, nl + 1) or d.dtype != np.float64 for d in (depth_now, depth_new))
+                or any(d.shape != (nc, nl + 1) or d.dtype != np.float64 or not d.flags.c_contiguous
+                       for d in (depth_now, depth_new))
                 or any(k.shape != (nc,) or k.dtype != np.int32 for k in (top, bottom))):
             raise ValueError("a field, its depths or its level bounds have the wrong shape or type")
         new = cp.empty_like(field)
