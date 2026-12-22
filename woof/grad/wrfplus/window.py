@@ -179,6 +179,7 @@ class Window:
         self.nsteps = int(nsteps)
         self.every = int(checkpoint_every)
         self.physics = physics
+        self.mp_physics = int(cfg.mp_physics)
         self.geoms = M.step_geometries(state, cfg, self.nsteps, physics=physics, intervals=intervals,
                                         configs=configs)
         #: each step's length in seconds

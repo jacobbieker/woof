@@ -22,7 +22,8 @@ once after the starting state's diagnostics (it reads
 :func:`.land_ice.pre_step`. The clock is the caller's: through step n
 ``diagnostics/daysSinceStartOfSim`` holds the days from the run's start to the
 step's start, as ``ocn_timestep`` leaves it after each step. Left at zero, the
-potential's ramp keeps the tide at zero and the boundary's level stands still.
+potential's ramp never rises (the tide stays at zero, or in RK4 at what the
+ramp reaches within one step) and the boundary's level stands still.
 
 The start-up angles (:func:`_orbit`) are correctly rounded, so the same on
 every host; a libm can be one unit in the last place away, so E3SM's own words
