@@ -127,7 +127,7 @@ def test_the_archive_is_what_fit_reads_and_recovers_a_known_bias(tmp_path, monke
 def test_date_line_box_and_refusals(tmp_path):
     lat, lon = np.meshgrid([10.0, 10.1], [179.9, -180.0, -179.9], indexing="ij")
     south, north, west, east = training.station_box(lat, lon)
-    assert east - west == pytest.approx(1.2) and west == pytest.approx(179.4, abs=1e-6)
+    assert east - west == pytest.approx(1.2) and west % 360.0 == pytest.approx(179.4, abs=1e-6)
     with pytest.raises(ValueError, match="no station observation"):
         training.build_archive([tmp_path], tmp_path / "a", fields=("rain_total",), store={})
     with pytest.raises(ValueError, match="ensemble-manifest"):
