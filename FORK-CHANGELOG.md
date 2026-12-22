@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Hydro opt-in: `--wrf-hydro-version wrf_481` (`[wrf_hydro] version`, `WOOF_WRF_HYDRO_VERSION`) follows WRF
+  4.8.1's `hydro/`. On Route_Link reaches with lakes, a reservoir reach now passes its outflow downstream (4.7.1
+  overwrites it with zero), and an empty `diversions_file` is read. The default stays WRF 4.7.1's words.
 - Containers: an image built with `deploy/Dockerfile` no longer carries `optional/`, the opt-ins under
   other licences (WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP). An image built from a checkout
   before this has them. No documented container workflow uses them; one that does can mount the folder

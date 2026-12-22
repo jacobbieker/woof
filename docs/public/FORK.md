@@ -2510,6 +2510,15 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.
+- `--wrf-hydro-version wrf_481` (`[wrf_hydro] version = "wrf_481"`,
+  opt-in) follows WRF 4.8.1's `hydro/` instead. Only one routed word
+  differs from 4.7.1: on Route_Link reaches (`channel_option` 1 or 2) a
+  lake's reservoir reach passes its outflow downstream. WRF 4.7.1 overwrites
+  that outflow with zero, so the lake's water never leaves it. The 4.8.1
+  route also reads an empty `diversions_file`. A named one is refused,
+  because diversions act only under `UDMP_OPT = 1`. The default stays
+  `wrf_471`, word for word. Graded bitwise against WRF 4.8.1's `hydro/`
+  compiled whole (reach routing and the coupled reach variants).
 - Hex's cell-to-grid exchange runs on the GPU by default. The overlap
   weights stay on the device and nothing goes through the host at the LSM
   step. Its words match the host route's on the same machine: it sums in
