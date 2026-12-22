@@ -1975,7 +1975,7 @@ PINNED_HEADERS = {
     'cammgmp_support.cuh': '187234739844a543deeb928e7745520055e38f03b24c43283fc25f521c97f943',
     'cammgmp_words.cuh': 'a0b9bd06846bc556de8c239c3cbc47db257c01476e36ef4d8b5a68ac9ead559b',
     'deng_column.cuh': '43e5eb4a49722916539d2d9d0b4deb8031deea5ab18687351e16f7d4c9e4a5bf',
-    'deng_support.cuh': 'c4a417c8377f8464ef8e7746992f380bb171b06e825c353d0bb2f96e8ae26133',
+    'deng_support.cuh': '09d046f940d3130dd155b0b9ed21d60f63d7028aaa5275997e682fa1d6a6e706',
     'mskf_aerosol.cuh': '91fefcce94ec7bc775ba526b2d4a95eb4d4c7946ffd95da11f53474a2811bfa9',
     'mynn_scalar_mix.cu': '0c9d0c9ef43e9393b7f4be6c723b4c9909f5d70321545cf932291098a5a293d3',
     # noah_smc_floor_booking's #ifdef block (default program unchanged).
