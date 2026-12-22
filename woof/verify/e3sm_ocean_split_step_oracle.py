@@ -111,6 +111,7 @@ ALL_TRACER_FORCINGS = {f"config_use_activeTracers_{ending}": True for ending in 
 #: forcing, on a mesh whose edgesOnCell agree with cellsOnEdge
 CVMIX_KPP = {**BULK_BASE, "config_sw_absorption_type": "jerlov", "config_use_cvmix": True,
              "config_use_cvmix_kpp": True, "_cell_edges": True}
+THEORY_WAVE = {"config_cvmix_kpp_use_theory_wave": True}
 
 #: the land-ice cases' common options: melt under the ice from the ocean, a
 #: tidal friction velocity, a boundary layer several levels deep with its
@@ -461,6 +462,22 @@ CASES = (
     ("e3sm_latitude_background_rk4", "split_defaults", {
         **RK4_BASE, "config_use_cvmix": True, "config_cvmix_background_scheme": "LatDep",
         "config_cvmix_background_diffusion": 3.0e-4, "config_cvmix_background_diffusion_max_latitude": 42.0}),
+    # Langmuir turbulence with the waves of the wind (theory wave): every
+    # mixing and entrainment option, both matchings, land ice, calm cells, a fixed boundary layer
+    ("e3sm_theory_wave_lwf16_split", "split_defaults", {
+        **CVMIX_KPP, **THEORY_WAVE, "config_cvmix_kpp_langmuir_mixing_opt": "LWF16",
+        "config_cvmix_kpp_langmuir_entrainment_opt": "LWF16"}),
+    ("e3sm_theory_wave_lf17_ab2", "split_defaults", {
+        **AB2_BASE, **CVMIX_KPP, **THEORY_WAVE, "config_cvmix_kpp_matching": "MatchBoth",
+        "config_cvmix_kpp_langmuir_mixing_opt": "LWF16", "config_cvmix_kpp_langmuir_entrainment_opt": "LF17",
+        "config_use_cvmix_shear": True}),
+    ("e3sm_theory_wave_rwhgk16_split", "split_defaults", {
+        **CVMIX_KPP, **LAND_ICE_BASE, **THEORY_WAVE, "config_cvmix_kpp_matching": "MatchBoth",
+        "config_cvmix_kpp_langmuir_mixing_opt": "RWHGK16", "config_cvmix_kpp_langmuir_entrainment_opt": "RWHGK16",
+        "config_cvmix_use_BLD_smoothing": False}),
+    ("e3sm_theory_wave_rk4_fixed", "split_defaults", {
+        **RK4_BASE, **CVMIX_KPP, **THEORY_WAVE, "config_use_cvmix_fixed_boundary_layer": True,
+        "config_cvmix_kpp_boundary_layer_depth": 25.0, "config_cvmix_kpp_langmuir_mixing_opt": "RWHGK16"}),
 )
 
 
@@ -658,6 +675,12 @@ def _physical_inputs(case: dict, config: dict) -> None:
     _tracer_forcing_inputs(case, config)
     if config.get("config_use_cvmix"):
         _cvmix_inputs(case)
+    if config.get("config_cvmix_kpp_use_theory_wave"):
+        f["windSpeed10m"][::9] = 0.0
+        if config.get("config_cvmix_kpp_langmuir_entrainment_opt") == "LF17":
+            for name in ("windStressZonal", "windStressMeridional", "iceFraction"):  # no friction velocity
+                f[name] = np.array(f[name])
+                f[name][4::19] = 0.0
     if land_ice_fields(config):
         _land_ice_inputs(case, config)
     if config.get("config_use_frazil_ice_formation"):
@@ -1482,7 +1505,7 @@ def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
     out = _tend.load_fixture(precision, FIXTURE_DIR)
     if precision == "r4":
         return out
-    for first in (W04_FIRST, W03_FIRST, LAND_ICE_FIRST, FRAZIL_FIRST, TIDE_FIRST, LATITUDE_FIRST):
+    for first in (W04_FIRST, W03_FIRST, LAND_ICE_FIRST, FRAZIL_FIRST, TIDE_FIRST, LATITUDE_FIRST, WAVE_FIRST):
         with np.load(FIXTURE_DIR / fixture_file(first, precision)) as npz:
             for key in npz.files:
                 name, field = key.split("/", 1)
@@ -1495,6 +1518,7 @@ def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
 W04_FIRST, W03_FIRST = "e3sm_split_cold_start", "e3sm_bulk_jerlov"
 LAND_ICE_FIRST, FRAZIL_FIRST = "e3sm_landice_jenkins_split", "e3sm_frazil_open_split"
 TIDE_FIRST, LATITUDE_FIRST = "e3sm_tide_potential_lgf_split", "e3sm_latitude_background_split"
+WAVE_FIRST = "e3sm_theory_wave_lwf16_split"
 
 
 def fixture_file(name: str, precision: str = "r8") -> str:
@@ -1502,7 +1526,7 @@ def fixture_file(name: str, precision: str = "r8") -> str:
         return "oracle-r4.npz"
     names = [row[0] for row in CASES]
     at = names.index(name) if name in names else -1  # a mesh case: the first file
-    late = next((suffix for first, suffix in ((LATITUDE_FIRST, "-latitude"), (TIDE_FIRST, "-tides"),
+    late = next((suffix for first, suffix in ((WAVE_FIRST, "-waves"), (LATITUDE_FIRST, "-latitude"), (TIDE_FIRST, "-tides"),
                                               (FRAZIL_FIRST, "-frazil"),
                                               (LAND_ICE_FIRST, "-landice"),
                                               (W03_FIRST, "-w03"), (W04_FIRST, "-w04"))
