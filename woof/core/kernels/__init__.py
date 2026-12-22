@@ -2009,7 +2009,40 @@ def module_source_int_defines(
                   acoustic_deep_text(name, _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines),
                   defines), defines), defines))
     from woof.core.kernel_shape import specialize_source
-    return specialize_source(name, source, tuple(defines))
+    source = specialize_source(name, source, tuple(defines))
+    given = dict(defines)
+    if "GPUWM_COLUMN_WORKSPACE" in given:
+        from woof.core import column_workspace
+        head = _preamble(kernel_dir)
+        if name not in column_workspace.FRAME_UNITS or not source.startswith(head):
+            raise ValueError(f"{name} has no column workspace route")
+        return head + column_workspace.unit_to_workspace(
+            source[len(head):], name,
+            int(given[column_workspace.FRAME_UNITS[name]]))[0]
+    return source
+
+
+#: The deepest acoustic tier whose unit keeps ``advance_w_phi_msf_kpar``.
+#: The entry shares ``WPHI_MAX_LEV x 32`` floats, and from the 385 tier that
+#: is over CUDA's 48 KB, which fails the whole unit.  Asking for it there is
+#: refused by name (woof.physics_vertical_contract.ACOUSTIC_KPAR_LABEL).
+ACOUSTIC_KPAR_MAX_TIER = 257
+_ACOUSTIC_KPAR_GUARD = (
+    "#if !(GPUWM_WRF_EXACT || GPUWM_WRF_EXACT_C_BIGSTEP || "
+    "GPUWM_WRF_EXACT_C_ADVECTION || GPUWM_WRF_EXACT_C_DIFFUSION || "
+    "GPUWM_WRF_EXACT_D_DIAGNOSTICS)\n"
+    "// ---- advance_w_phi_msf, level-parallel")
+
+
+def acoustic_deep_text(name: str, text: str, defines) -> str:
+    """``acoustic`` without its level-parallel entry above
+    :data:`ACOUSTIC_KPAR_MAX_TIER`; every other text unchanged."""
+    if (name != "acoustic"
+            or int(dict(defines).get("WPHI_MAX_LEV", 0)) <= ACOUSTIC_KPAR_MAX_TIER):
+        return text
+    if text.count(_ACOUSTIC_KPAR_GUARD) != 1:
+        raise ValueError("acoustic: the level-parallel entry's guard moved")
+    return text.replace(_ACOUSTIC_KPAR_GUARD, "#if 0\n" + _ACOUSTIC_KPAR_GUARD.split("\n")[1])
 
 
 #: The deepest acoustic tier whose unit keeps ``advance_w_phi_msf_kpar``.
