@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: `'split_explicit'` takes a cold start (`config_do_restart = .false.`), and
+  `config_btr_solve_SSH2` (the barotropic SSH corrector) runs under `'split_explicit'` and
+  `'split_explicit_ab2'`; both were refused. Word-exact against E3SM v3.2.0. No default change.
 - Fix: partial-depth bands (`partial_nest`) with paired RRTMG or RTE+RRTMGP radiation (longwave and
   shortwave 4) stopped at their first radiation call ("declares supplies_surface_clearsky ... but
   returned no SWDOWNC, SWDDIRC"), on `woof go` too: the extended-column wrapper kept the driver's

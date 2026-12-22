@@ -45,6 +45,10 @@
   iterations each; with E3SM's default 'ras' preconditioner (plan E4c,
   Reference LAPACK's packed Cholesky inverse applied by DSPMV) under
   BiCGStab on a restart and 'block_jacobi' on a cold start;
+* split_explicit's cold start (W04: ``ocn_time_integration_split_init``'s
+  barotropic split, plain and with the barotropic filter) and the barotropic
+  SSH corrector (``config_btr_solve_SSH2``, under split_explicit and AB2)
+  are word-exact in exact mode;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -229,15 +233,18 @@ def test_the_step_is_word_exact_in_exact_mode(reference):
     assert not _mismatches(out, ref)
 
 
+# the W04 cases (oo.W04_FIRST on) have their own tests below
+_NAMES = [row[0] for row in oo.CASES]
+_PLAN_NAMES = _NAMES[:_NAMES.index(oo.W04_FIRST)]
 E2C_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_hmix_")]
 E2B_CASES = [row[0] for row in oo.CASES if "_redi_" in row[0]]
 E2A_CASES = [row[0] for row in oo.CASES
              if row[0].startswith(("e3sm_gm_", "e3sm_submeso")) and row[0] not in E2B_CASES]
-E4A_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_ab2_")]
+E4A_CASES = [name for name in _PLAN_NAMES if name.startswith("e3sm_ab2_")]
 E4C_CASES = [row[0] for row in oo.CASES if row[0].startswith(("e3sm_si_ras", "e3sm_si_block_jacobi"))]
 E4B_CASES = [row[0] for row in oo.CASES if row[0].startswith("e3sm_si_") and row[0] not in E4C_CASES]
-E1_CASES = [row[0] for row in oo.CASES[1:]
-            if row[0] not in E2A_CASES + E2B_CASES + E2C_CASES + E4A_CASES + E4B_CASES + E4C_CASES]
+E1_CASES = [name for name in _PLAN_NAMES[1:]
+            if name not in E2A_CASES + E2B_CASES + E2C_CASES + E4A_CASES + E4B_CASES + E4C_CASES]
 
 
 def _case(name: str) -> dict:
@@ -430,7 +437,6 @@ def test_e4a_cases_exercise_their_options(reference):
 def test_e4a_refusals():
     config = oo.cases("r8")[0]["config"]
     for knob, extra in (
-            ("config_do_restart", {"config_time_integrator": "split_explicit", "config_do_restart": False}),
             ("config_vert_coord_movement", {"config_filter_btr_mode": True,
                                             "config_vert_coord_movement": "uniform_stretching"}),
             ("config_transport_tests_flow_id", {"config_transport_tests_flow_id": 1})):
@@ -445,6 +451,84 @@ def test_e4a_refusals():
                               "diagnostics": {}, "forcing": {}, "tend": {}, "tracersTend": {},
                               "tracersSurfaceFlux": {}, "verticalMesh": {}},
                               configs={**config, "config_time_integrator": "split_explicit_ab2"})
+
+
+W04_CASES = ("e3sm_split_cold_start", "e3sm_split_cold_filter_upwind", "e3sm_split_ssh2",
+             "e3sm_split_ssh2_upwind_gam3", "e3sm_ab2_ssh2_gam3")
+
+
+@pytest.mark.parametrize("name", W04_CASES)
+def test_each_w04_case_is_word_exact_in_exact_mode(reference, name):
+    """split_explicit's cold start and the barotropic SSH corrector, every field, word for word."""
+    out = split_step.run_case(_case(name))
+    assert not _mismatches(out, reference[name])
+
+
+def test_w04_cases_exercise_their_options(reference):
+    base, ab2 = reference["e3sm_split_defaults"], reference["e3sm_ab2_defaults"]
+    for name in W04_CASES:
+        other = ab2 if "_ab2_" in name else base
+        for key in ("state/normalVelocity@2", "state/ssh@2", "diagnostics/barotropicThicknessFlux"):
+            assert oo.word_mismatches(reference[name][key], other[key]), (name, key)
+    # the cold start splits the velocity the restart takes as given; the filter then drops the barotropic part
+    cold = np.asarray(reference["e3sm_split_cold_start"]["state/normalBarotropicVelocity"])
+    assert cold.any() and oo.word_mismatches(cold, base["state/normalBarotropicVelocity"])
+    assert not np.asarray(reference["e3sm_split_cold_filter_upwind"]["state/normalBarotropicVelocity"]).any()
+
+
+def test_ssh2_refusals():
+    config = oo.cases("r8")[0]["config"]
+    # the split-implicit step has no SSH corrector (E3SM ignores the option)
+    with pytest.raises(ConfigurationRefusal, match="config_btr_solve_SSH2"):
+        split_step.check_config({**config, "config_time_integrator": "split_implicit",
+                                 "config_btr_solve_SSH2": True})
+    # AB2's corrector on a mesh with halo cells reads sshTemp past what it wrote
+    empty = {name: {} for name in ("state", "tracers", "diagnostics", "forcing", "tend", "tracersTend",
+                                   "tracersSurfaceFlux", "verticalMesh")}
+    with pytest.raises(ConfigurationRefusal, match="config_btr_solve_SSH2"):
+        split_step.split_step(dt=1.0, n_btr_subcycles=1, first_step=True,
+                              pools={"mesh": {"nCells": 5, "nCellsArray": np.array([4, 5, 5, 5])}, **empty},
+                              configs={**config, "config_time_integrator": "split_explicit_ab2",
+                                       "config_btr_solve_SSH2": True})
+
+
+@pytest.mark.parametrize("n_cor, want", [
+    # config_n_btr_cor_iter = 0, subcycle by subcycle: predictor velocity, SSH, corrected SSH, flux.
+    # The edge counter restarts at config_num_halos + 1 after each corrector; the cells' runs down.
+    (0, [(14, 8, 6, 11), (14, 6, 4, 11), (14, 4, 4, 11)]),
+    # two corrector iterations use the three halos up in one subcycle
+    (2, [(14, 8, 11, 8, 4, 5)] * 3),
+])
+def test_ssh2_loop_extents_on_a_mesh_with_halos(monkeypatch, n_cor, want):
+    """The oracle cases have no halo cells, so every extent is the same there.
+    The wanted ones follow mpas_ocn_time_integration_split.F:1088-1144,
+    1236-1403 and 1429-1534 by hand, with 4, 6, 8, 10 cells and 5, 8, 11, 14,
+    17 edges out to each halo."""
+    import cupy as cp
+    seen = []
+    monkeypatch.setattr(split_step, "_launch", lambda name, n, args: seen.append((name, n)))
+    monkeypatch.setattr(split_step, "_transport_velocity", lambda **kw: None)
+    nc, ne = 10, 17
+    mesh = {"nCells": nc, "nEdges": ne, "nVertLevels": 3, "nCellsArray": np.array([4, 6, 8, 10]),
+            "nEdgesArray": np.array([5, 8, 11, 14, 17]), "edgesOnCell": cp.zeros((nc + 1, 6), dtype=np.int32),
+            "edgesOnEdge": cp.zeros((ne + 1, 10), dtype=np.int32)}
+    for name in ("edgeMask", "cellsOnEdge", "nEdgesOnEdge", "weightsOnEdge", "fEdge", "dcEdge", "maxLevelEdgeTop",
+                 "nEdgesOnCell", "edgeSignOnCell", "dvEdge", "areaCell"):
+        mesh[name] = None
+    state = {name + level: cp.zeros((nc if "ssh" in name else ne) + 1)
+             for name in ("ssh", "sshSubcycle", "normalBarotropicVelocity", "normalBarotropicVelocitySubcycle")
+             for level in ("", "@2")}
+    split_step._barotropic_stage(
+        dt=60.0, n_btr_subcycles=3, mesh=mesh, state=state,
+        diagnostics={"barotropicForcing": cp.zeros(ne + 1), "barotropicThicknessFlux": cp.zeros(ne + 1)},
+        tend={"ssh": cp.zeros(nc + 1)}, bcl_thickness=cp.zeros(ne + 1), gravity=9.8,
+        configs={**oo.cases("r8")[0]["config"], "config_num_halos": 3, "config_n_btr_cor_iter": n_cor,
+                 "config_btr_subcycle_loop_factor": 1, "config_btr_solve_SSH2": True})
+    halo = [n for name, n in seen
+            if name in ("ocn_btr_velocity_e3sm", "ocn_btr_ssh_e3sm", "ocn_btr_flux_sum_e3sm")]
+    assert halo == [n for subcycle in want for n in subcycle]
+    # the work arrays the corrector's water column reads are whole, halos included
+    assert {n for name, n in seen if name in ("ocn_btr_wct_edge_e3sm", "ocn_btr_vel_temp_e3sm")} == {ne, nc}
 
 
 def test_ab2_later_steps_are_not_the_cold_start(reference):
@@ -771,6 +855,13 @@ def test_the_gate_sees_a_changed_word(reference):
     ("woof.hex.mpas_ocean_e3sm.split_step", "layerThickEdgeFlux[b + k] = A(M(0.25, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
      "layerThickEdgeFlux[b + k] = A(M(0.2500001, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
      "state/layerThickness@2", "e3sm_ab2_defaults"),
+    # W04: the subcycle's weighted velocity regrouped (the predictor's and the SSH corrector's kernel); the
+    # cold start's mean by a reciprocal
+    ("woof.hex.mpas_ocean_e3sm.split_step", "velTemp[e] = A(M(S(1.0, gam1), btrSubCur[e]), M(gam1, btrSubNew[e]));",
+     "velTemp[e] = A(btrSubCur[e], M(gam1, S(btrSubNew[e], btrSubCur[e])));",
+     "state/normalVelocity@2", "e3sm_split_ssh2_upwind_gam3"),
+    ("woof.hex.mpas_ocean_e3sm.split_step", "const rk v = D(sum, thick);", "const rk v = M(sum, D(1.0, thick));",
+     "state/normalBarotropicVelocity", "e3sm_split_cold_start"),
     # E4b: partition match's sums without Knuth's low word; the Jacobi diagonal's area term regrouped;
     # the inner solve's lagged area term regrouped
     ("woof.hex.mpas_ocean_e3sm.split_step", "const rk t2 = A(A(S(hi, e), S(prod, S(t1, e))), lo);",
@@ -865,7 +956,7 @@ def test_unported_options_are_refused_by_name():
         flips += [(k, "other" if isinstance(v, str) else not v) for k, v in table.items()]
     flips += [("config_time_integrator", "RK4"), ("config_vert_advection_method", "remap"),
               ("config_flux_limiter", "none"), ("config_horiz_tracer_adv_order", 2),
-              ("config_btr_solve_SSH2", True), ("config_use_freq_filtered_thickness", True)]
+              ("config_use_freq_filtered_thickness", True)]
     for knob, value in flips:
         with pytest.raises(ConfigurationRefusal, match=knob):
             split_step.check_config({**case["config"], knob: value})
