@@ -190,7 +190,7 @@ def test_the_length_is_a_number_in_correct_mode(tmp_path, reference, monkeypatch
 
 @pytest.mark.parametrize("name", ["bougeault_andre", gotm.NEGATIVE])
 def test_the_length_stays_a_number_step_after_step(tmp_path, name):
-    """Without the correction both runs are NaN everywhere by the fourth step, the stable columns' too."""
+    """Without the correction NaN spreads through both runs, the stable columns' too from the second step."""
     case = gotm.make_case(name)
     pools = case["pools"]
     for _ in range(4):
