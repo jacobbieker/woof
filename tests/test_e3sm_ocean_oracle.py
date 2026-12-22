@@ -1533,7 +1533,7 @@ def test_ssh2_loop_extents_on_a_mesh_with_halos(monkeypatch, n_cor, want):
     split_step._barotropic_stage(
         dt=60.0, n_btr_subcycles=3, mesh=mesh, state=state,
         diagnostics={"barotropicForcing": cp.zeros(ne + 1), "barotropicThicknessFlux": cp.zeros(ne + 1)},
-        tend={"ssh": cp.zeros(nc + 1)}, bcl_thickness=cp.zeros(ne + 1), gravity=9.8,
+        tend={"ssh": cp.zeros(nc + 1)}, bcl_thickness=cp.zeros(ne + 1), gravity=9.8, tide_forcing={},
         configs={**oo.cases("r8")[0]["config"], "config_num_halos": 3, "config_n_btr_cor_iter": n_cor,
                  "config_btr_subcycle_loop_factor": 1, "config_btr_solve_SSH2": True})
     halo = [n for name, n in seen
