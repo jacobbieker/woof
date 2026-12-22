@@ -1954,8 +1954,8 @@ def _watch(function, name: str, func: str):
     return launch_observer.observed(function, f"{MODULE_KEY_ROOT}:{name}" if name else MODULE_KEY_ROOT, func)
 
 
-# Headers that consume the loader integer tier.
-_HEADERS_NEED_INT_DEFINES = frozenset({'goddard', 'cu_osas', 'km5_geometry', 'flg_column', 'flg', 'flg_gases', 'flg_streams', 'cammgmp', 'lin'})
+# Headers that consume the loader integer tier.  pxsfclay's atan header reads the unit's constants, which its prefix defines.
+_HEADERS_NEED_INT_DEFINES = frozenset({'goddard', 'cu_osas', 'km5_geometry', 'flg_column', 'flg', 'flg_gases', 'flg_streams', 'cammgmp', 'lin', 'pxsfclay'})
 
 def module_source_int_defines(
         name: str, defines: tuple[tuple[str, int], ...],

@@ -4,7 +4,7 @@ WRF v4.7.1 and MPAS v8.4.2 share physics_mmm/bl_gwdo.F90 byte for byte; MPAS
 hands it ``dx_p = config_len_disp / meshDensity**0.25``
 (mpas_atmphys_driver_gwdo.F:533,765).  ``ysu_gwdo_v842`` reproduces the
 pristine Fortran's words (test_ysu_gwdo_v842), so the engine's drag given the
-same spacings, and the same gravity, must give those words too.
+same spacings, gravity and ``atan2f``, must give those words too.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from woof.hex.mpasphys import ysu_gwdo_v842 as port
 
 @pytest.mark.gpu
 @pytest.mark.parametrize("nlev,dt,length", [(8, 600, 3000), (40, 20, 12000), (55, 120, 3000)])
-def test_the_engine_drag_gives_mpas_words_on_a_graded_mesh(nlev, dt, length):
+def test_the_engine_drag_gives_mpas_words_on_a_graded_mesh(nlev, dt, length, monkeypatch, request):
     cp = pytest.importorskip("cupy")
     from woof.core import terrain_drag
 
@@ -25,6 +25,13 @@ def test_the_engine_drag_gives_mpas_words_on_a_graded_mesh(nlev, dt, length):
     dx = np.float32(length) / arrays["meshDensity"] ** np.float32(0.25)
     assert dx.max() / dx.min() > 2
     a = {name: cp.asarray(value) for name, value in arrays.items()}
+    # The port's strict source takes the wind-sector angle from glibc 2.43's atan2f, the engine from
+    # glibc 2.39's (its WRF reference): one ULP, which picks another sector for a wind on a boundary.
+    source = port.kernel_source
+    monkeypatch.setattr(port, "kernel_source",
+                        lambda *args: source(*args).replace("cm_atan2f(ubar, vbar)", port._SECTOR_ATAN2))
+    port._module.cache_clear()
+    request.addfinalizer(port._module.cache_clear)
     # The engine runs WRF's constants; only gravity differs from MPAS's.
     constants = dict(gravity=terrain_drag._G, cp=terrain_drag._CP, rd=terrain_drag._R_D,
                      fv=terrain_drag._EP_1, pi=terrain_drag._PI)
