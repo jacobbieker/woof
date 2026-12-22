@@ -297,6 +297,12 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "an edge with one level gets Redi's along-layer flux once, as every other level and MPAS v8.4.2 do; "
         "E3SM's top-level and bottom-level code both add it there"),
     QuirkCorrection(
+        "woof_e3sm_frazil_skipped_columns", "mpas_ocean", "e3sm", "carry",
+        "config_use_frazil_ice_formation (E3SM v3.2.0 ocean)",
+        "a column the frazil routine skips keeps its accumulated frazil mass and salinity and has no frazil "
+        "freshwater flux, and an open-ocean column keeps its under-ice frazil mass; E3SM leaves time level 2 "
+        "unwritten, so the values of two steps before come back"),
+    QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",
         "RK4's filtered velocity tendency loses its thickness-weighted mean over the whole column; E3SM's sums "
