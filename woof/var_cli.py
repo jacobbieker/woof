@@ -546,6 +546,10 @@ def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
         if given:
             raise ValueError(f"{', '.join(given)} need --lightning-obs or --fgat-lightning-obs")
         return {}, None
+    stage2 = args.multi_inc == 2
+    if stage2 and any(opts.values()):
+        raise ValueError(f"{', '.join(flag for flag, on in opts.items() if on)} with --multi-inc 2: stage 2 takes the "
+                         "reports' use, innovations and errors from stage 1's files; give them to --multi-inc 1")
     if fgat:
         if one is not None:
             raise ValueError("with FGAT/--4dvar give one --fgat-lightning-obs per slot (WRFDA's obNN.lightning), "
@@ -566,6 +570,9 @@ def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
     bad = sorted(set(use) - {"w", "div", "qv"})
     if bad or not use:
         raise ValueError(f"--lightning-use {args.lightning_use!r}: a comma list of w, div, qv")
+    files = [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths]
+    if stage2:
+        return {"lightning": paths if fgat else paths[0]}, {"files": files, "options": "stage 1's (--omb-dir)"}
     from woof.da.var.lightning_wrfda import LightningOptions
 
     kw = {"use_w": "w" in use, "use_div": "div" in use, "use_qv": "qv" in use}
@@ -574,7 +581,7 @@ def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
     if args.lightning_min_rh is not None:
         kw["lightning_min_rh"] = float(args.lightning_min_rh)
     options = LightningOptions(**kw)
-    recipe = {"files": [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths],
+    recipe = {"files": files,
               "use": [v for v in ("w", "div", "qv") if v in use], "min_flashrate": options.min_flashrate,
               "lightning_min_rh": options.lightning_min_rh}
     return {"lightning": paths if fgat else paths[0], "lightning_options": options}, recipe
@@ -757,17 +764,23 @@ def _multi_inc_kwargs(args) -> dict:
         raise ValueError(f"--multi-inc {stage} needs --omb-dir (the gts_omb files' directory)")
     if stage == 2 and not Path(args.omb_dir).is_dir():
         raise ValueError(f"--omb-dir {args.omb_dir} is not a directory (stage 1's gts_omb files)")
+    if stage == 2 and args.lightning_obs is None and not args.fgat_lightning_obs:
+        from woof.da.var.multi_inc import refuse_unread_lightning
+
+        refuse_unread_lightning(args.omb_dir)
     if args.max_ext_its > 1:
         raise ValueError(f"--multi-inc {stage} with --max-ext-its {args.max_ext_its}: one outer loop (WRFDA's "
                          "stage 2 resets max_ext_its to 1); the multi-resolution outer loops are the driver's")
     if args.radiance_scene:
         raise ValueError(f"--multi-inc {stage} with --radiance-scene is not ported")
-    if args.ensemble_member or args.ep_dir:
-        raise ValueError(f"--multi-inc {stage} with the hybrid (--ensemble-member/--ep-dir) is not ported")
-    if args.lightning_obs or args.fgat_lightning_obs:
-        raise ValueError(f"--multi-inc {stage} with lightning (--lightning-obs/--fgat-lightning-obs) is not ported")
-    if args.var4d_lbc:
-        raise ValueError(f"--multi-inc {stage} with --var4d-lbc is not ported (fg02 on each stage's grid)")
+    if stage == 1 and (args.ensemble_member or args.ep_dir):
+        raise ValueError("--multi-inc 1 writes only the innovations: give the hybrid's ensemble "
+                         "(--ensemble-member/--ep-dir, on the thinned grid) to --multi-inc 2")
+    if args.use_4denvar:
+        raise ValueError(f"--multi-inc {stage} with --4denvar is not ported")
+    if stage == 1 and args.var4d_lbc:
+        raise ValueError("--multi-inc 1 writes only the innovations: give --var4d-lbc (fg02 on the thinned grid) "
+                         "to --multi-inc 2")
     return {"multi_inc": stage, "omb_dir": args.omb_dir}
 
 

@@ -77,6 +77,8 @@ def command_obs(args) -> int:
     start = _time(args.start) or first
     end = _time(args.end) or last
     box = obs_stores.box_of(lat, lon, args.margin_deg)
+    from woof.obs import wis2_qc
+
     stores = [s for s in args.stores.split(",") if s]
     obs, counts = obs_stores.read_window(stores, start, end, box)
     for path in args.goes_cwp or ():
@@ -86,7 +88,8 @@ def command_obs(args) -> int:
     obs.save(args.out)
     receipt = {"schema": "woof.grad.obs-window/v1", "start": start.isoformat(), "end": end.isoformat(),
                "box_south_north_west_east": list(box), "stores": counts, "rows": len(obs),
-               "obs_sha256": obs.digest(), "file": str(args.out)}
+               "obs_sha256": obs.digest(), "file": str(args.out),
+               **({"wis2_qc": True} if wis2_qc.enabled() else {})}
     print(json.dumps(receipt, indent=2))
     return 0
 
