@@ -562,9 +562,12 @@ def _require_glibc_host():
 
 
 def _digest(arrays):
+    """sha256 of the words.  A NaN counts as one word whatever its sign or
+    payload: 0/0 (a bed over ``ros_max`` with no wind or slope share) gives a
+    different default NaN on different processors."""
     h = hashlib.sha256()
     for a in arrays:
-        h.update(np.ascontiguousarray(a).tobytes())
+        h.update(np.where(np.isnan(a), np.nan, a).tobytes())
     return h.hexdigest()
 
 
@@ -634,27 +637,27 @@ def _portable_cells(n, seed):
 #: for word (glibc host, RTX A6000, strict numerics).  Every backend owes them.
 GLIBC_WORDS = {
     "head None curing=False":
-        "3aae9b2dd0adeccd6724800ea7d7f24111d061cd7fba9fa9aeb7412bb69b1b62",
+        "28997091eb2f0accfe302dfd80f2ad1a5fae5d1d9dc42528609ccbf8adbfd51e",
     "head None curing=True":
-        "1c20b7d444ebbdb47a6b23673a2625c3d05e31cc5a8020f62b5889404de8cef6",
+        "21a40931925a67258180bba9a2e2cfb10f9d7e9e41feca091e2d86fb22b1341f",
     "head rothermel1972 curing=False":
-        "5bbdefe5b55e4327d34efaa7b2ace69840baefe71d8a8c88f23491d16d0d6db0",
+        "6a3b1886b4e55e62f407aa87becccac35854b3570c4bca73b5a56e0cf5f0cc8f",
     "head rothermel1972 curing=True":
-        "3362a4e1aaaf49e0799f94e1d34e5d727efa12b9a6539d227295de42d65aa83d",
+        "37bd784ec967388fe2aefe18db1fc7cab651cb309e88793baffb4a879e90a01d",
     "head andrews2013 curing=False":
-        "c56a8ee7a5093212eeb30ad1c22aca889585ed7480dd712a5d8c21f3ce54541b",
+        "356ae5e21a59cf09b40b6a7e07637e50258e3d87cb2d31ce503bd27affbcb6d3",
     "head andrews2013 curing=True":
-        "58c1d9f44c8103662c2ade4994a8ac6b848c7745dac8fcaec7eca2b502877ee8",
+        "e348cf3f1b65560f45c55b5a8fceadd0e761ac709ec33368cdfe624d3bb7a922",
     "params":
         "5f60cc730f671377cd81de4beb4bbc898d85126df58c5e8d262a4bff5995df9b",
     "ros advection=0 max=6.0":
         "ef1d7c3435087cd4959652882aed4eddc534ff4207e9ad95b24e085aedb2f9cd",
     "ros advection=0 max=0.05":
-        "56811a8284c71cdd8a5a9a6793a70795ad2425a35ca6c956b4bf2e82ff190a9c",
+        "7ccc5cf1eeff84655e82d1a51f6d19f712272f5b533300f0a073c21a6c985cab",
     "ros advection=1 max=6.0":
         "f3f4f538f77a16214ed6e14863904e28fd25d85f120e87efc425b6bd5ead6ade",
     "ros advection=1 max=0.05":
-        "424eb829c6b0f23696fee4a17dae2c5f5b23e7fb5a673843d4f7376c4db2bfb6",
+        "239f7c21e23e049c08abbadaefaf93503b4cf1eb33aa8e7a9ecac0017aeb61f4",
 }
 
 
