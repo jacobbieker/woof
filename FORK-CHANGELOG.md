@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
+  shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
+  They are the band's own.
+- Partial-depth bands (`partial_nest`) on `woof go`'s prepared domain tree write checkpoints at
+  `restart_interval_s` and resume with `--restart`; they wrote none and refused the resume. The
+  resumed run is the continuous run word for word (`tests/test_partial_nest_restart.py`). A WRF
+  restart file is still refused with a band. Runs without a band are unchanged.
 - MPAS-Ocean, E3SM lane: `config_vert_advection_method = 'remap'` (E3SM's vertical Lagrangian remap)
   runs in the split-explicit, AB2 and split-implicit steps with a separate add-on; without it the
   option is refused, as before. E3SM remaps with PPR, whose licence keeps it out of WOOF: no part
