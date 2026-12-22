@@ -2089,6 +2089,15 @@ tendency, perturbed by the same kernels as the full-physics x4 driver, then
 added back). Off by default: no `dycore.stochastic`, the step is unchanged.
 Forward only; the reverse refuses.
 
+### Strict numerics in the simplified physics and SPPT/SKEB kernels
+
+`WOOF_HEX_NUMERICS=strict` also builds the hex simplified-physics kernels
+(radiation, surface and boundary layer, land, edge-to-cell winds) and
+`stochastic.cu` without FMA contraction or flush-to-zero. They used to ignore
+it and build with NVRTC's defaults. Fast, the default, is unchanged.
+This is for CUDA and Metal: on AMD (HIP) the backend adds `-ftz=true` after the
+caller's options, so subnormals are still flushed there.
+
 ### Hex MPAS CAM radiation tables (rw-mpas decoder) and gfortran capture
 
 `tools/cam_tables` (the bundled `rw_cam_tables` library) now also exports
