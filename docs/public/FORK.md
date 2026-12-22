@@ -2172,6 +2172,9 @@ Himawari and GK-2A only from user-downloaded files, as they need accounts,
 and those readers are unverified against real files). The daily total is
 kept; fires without a qualifying geostationary profile keep the solar
 curve, and `FIRE_DCYCLE` records which each fire used.
+`"geo_frp_seen"` also reads the ABI quality mask, so hours hidden by cloud
+are filled from the solar curve and reported instead of counting as no fire
+(GOES only; the other readers have no mask).
 The station scorer can also score `pm25_mass_concentration` and
 `pm10_mass_concentration` (AirNow or any neutral AQ table) against
 `PM2_5_DRY` / `PM10` at the lowest model level, opt-in through the surface

@@ -34,6 +34,21 @@ The profile is indexed by UTC hour of day (the window is 24 consecutive
 hours, so each hour of day appears once), which carries it across day
 boundaries for any forecast length, as the solar curve is.
 
+``"geo_frp_seen"`` (opt-in) separates "seen, no fire" from "not seen".
+Without it a scanned hour with no detection is zero fire, also when cloud
+hid the cell.  Each FDC scan's Mask sorts the cell's pixels into seen (fire
+classes and processed no-fire), excluded (off the disk, beyond the block-out
+zenith, water and other land cover the algorithm never processes) and not
+seen (cloud, glint or solar block, missing input, no background, errors).
+The fill rule: an hour is unseen when the satellite has no fire in the cell
+and saw less than ``min_seen_fraction`` of its processable pixels (or had no
+scan); it takes the solar curve's value times the ratio of observed FRP to
+the solar curve over the seen hours.  Fewer than ``min_seen_hours`` seen
+hours and the solar curve is kept (code 8).  The filled share of hours and
+the hidden share of pixels are reported.  Sources without a quality mask
+(the account list products) cannot say what they did not see; their scanned
+hours count as seen, and the report says how many cells that is.
+
 Every fire cell records which profile it used (:data:`CODES`, written to
 history as ``FIRE_DCYCLE``).  Sources: GOES-East and GOES-West ABI FDC from
 NOAA's public buckets (no account); MTG FCI (LSA SAF FRP-PIXEL), Himawari AHI
@@ -60,7 +75,9 @@ SOURCES_PATH = Path(__file__).resolve().parent / "data/chem/fire/geo_frp_sources
 
 #: ``fire_diurnal_profile`` values: the default solar curve, or the
 #: geostationary FRP shape where it is available.
-PROFILE_CHOICES = ("solar", "geo_frp")
+PROFILE_CHOICES = ("solar", "geo_frp", "geo_frp_seen")
+#: The choices that read geostationary FRP.
+GEO_CHOICES = ("geo_frp", "geo_frp_seen")
 
 #: FIRE_DCYCLE codes of a fire cell (0: no fire).  10 + i: the geostationary
 #: profile of source i of :data:`SOURCES_PATH` (10 goes-east, 11 goes-west,
@@ -73,6 +90,7 @@ CODES = {
     5: "solar curve: too many hours without a scan",
     6: "solar curve: too few fire detections",
     7: "solar curve: the covering source is refused (account files absent) or failed",
+    8: "solar curve: cloud or another blockage hid the cell in too many hours (geo_frp_seen)",
 }
 GEO_CODE = 10
 
@@ -136,7 +154,13 @@ class SatelliteWindow:
     #: Scans per hour of ``hours`` (a scan that was read, fires or not).
     scan_counts: np.ndarray | None = None
 
+    #: Per hour of ``hours``: ``(cells, seen, unseen)`` pixel counts by shape
+    #: cell (:func:`scan_coverage`), or None where no quality mask was read.
+    coverage: list | None = None
+
     def __post_init__(self):
+        if self.coverage is None:
+            self.coverage = [None] * len(self.hours)
         if self.scan_counts is None:
             self.scan_counts = np.zeros(len(self.hours), dtype=np.int64)
 
@@ -220,6 +244,56 @@ def hourly_cell_frp(window: SatelliteWindow, grid: ShapeGrid):
     return sums, counts, {c: len(v) for c, v in hours_seen.items()}
 
 
+# --------------------------------------------------------------------- what was seen
+def pack_coverage(seen, unseen):
+    """Dense per-cell pixel counts (nlat * nlon) as sorted ``(cells, seen, unseen)``."""
+    cells = np.flatnonzero(seen + unseen)
+    return cells, seen[cells], unseen[cells]
+
+
+def cell_pixels(window: SatelliteWindow, grid: ShapeGrid, cells):
+    """``(seen, unseen)`` pixel counts per hour (24,) summed over ``cells``,
+    or None when the window read no quality mask."""
+    if all(c is None for c in window.coverage):
+        return None
+    wanted = np.asarray([r * grid.nlon + c for r, c in cells], dtype=np.int64)
+    seen, unseen = np.zeros(len(window.hours), np.int64), np.zeros(len(window.hours), np.int64)
+    for h, packed in enumerate(window.coverage):
+        if packed is None or not packed[0].size:
+            continue
+        held, s, u = packed
+        at = np.minimum(np.searchsorted(held, wanted), held.size - 1)
+        found = at[held[at] == wanted]
+        seen[h], unseen[h] = s[found].sum(), u[found].sum()
+    return seen, unseen
+
+
+@lru_cache(maxsize=4)
+def _fixed_grid_cells(x_bytes, y_bytes, origin, height, semi_major, semi_minor, deg):
+    """Shape-cell number (row * nlon + column) of every fixed-grid pixel, -1 off the earth."""
+    from woof.obs.geo_icechunk import fixed_grid_points
+
+    x, y = np.frombuffer(x_bytes), np.frombuffer(y_bytes)
+    grid = ShapeGrid(deg)
+    out = np.full((y.size, x.size), -1, dtype=np.int32)
+    for first in range(0, y.size, 256):
+        gx, gy = np.meshgrid(x, y[first:first + 256])
+        lat, lon = fixed_grid_points(gx, gy, origin, height, semi_major, semi_minor)
+        on = np.isfinite(lat) & np.isfinite(lon)
+        rows, cols = grid.index(lat[on], lon[on])
+        out[first:first + 256][on] = rows * grid.nlon + cols
+    out.setflags(write=False)
+    return out
+
+
+def scan_coverage(mask, cells, spec, size):
+    """Dense ``(seen, unseen)`` pixel counts per shape cell from one FDC Mask."""
+    seen = np.isin(mask, np.asarray(spec["seen_mask_codes"]))
+    unseen = ~seen & ~np.isin(mask, np.asarray(spec["excluded_mask_codes"]))
+    on = cells >= 0
+    return (np.bincount(cells[seen & on], minlength=size), np.bincount(cells[unseen & on], minlength=size))
+
+
 def _fill_cyclic(values, missing):
     """Linear interpolation of ``values`` over ``missing`` on the 24 h circle."""
     n = len(values)
@@ -251,6 +325,32 @@ def _profile(total, detections, hours_with_fire, scan_counts, params):
     return mean_frp / level, 0
 
 
+def _profile_seen(total, detections, hours_with_fire, scan_counts, params, pixels, solar):
+    """``(profile or None, failure code, hours filled)`` under ``geo_frp_seen``:
+    :func:`_profile`'s thresholds, with the unseen hours filled from ``solar``
+    (the solar curve on the window's hours) scaled to the seen ones."""
+    missing = scan_counts == 0
+    if detections < params["min_detections"] or hours_with_fire < params["min_detection_hours"]:
+        return None, 6, 0
+    if missing.sum() > params["max_missing_hours"]:
+        return None, 5, 0
+    hidden = np.zeros_like(missing)
+    if pixels is not None:
+        seen, unseen = pixels
+        hidden = seen < params["min_seen_fraction"] * (seen + unseen)
+        hidden |= seen + unseen == 0
+    filled = missing | (hidden & (total == 0))
+    if (~filled).sum() < params["min_seen_hours"]:
+        return None, 8, int(filled.sum())
+    mean_frp = np.divide(total, scan_counts, out=np.zeros_like(total), where=~missing)
+    solar = np.asarray(solar, dtype=np.float64)
+    mean_frp[filled] = solar[filled] * (mean_frp[~filled].sum() / solar[~filled].sum())
+    level = mean_frp.mean()
+    if not level > 0:
+        return None, 6, int(filled.sum())
+    return mean_frp / level, 0, int(filled.sum())
+
+
 @dataclass
 class Profiles:
     """Profiles per shape cell, and why the others fell back."""
@@ -259,8 +359,11 @@ class Profiles:
     hours: tuple
     #: (row, col) -> (profile (24,) indexed like ``hours``, satellite index)
     chosen: dict = field(default_factory=dict)
-    #: (row, col) -> failure code (3..7)
+    #: (row, col) -> failure code (3..8)
     fallback: dict = field(default_factory=dict)
+    #: ``geo_frp_seen``: (row, col) with a profile -> (hours filled, seen
+    #: pixels, unseen pixels), the pixel counts None without a quality mask.
+    unseen: dict = field(default_factory=dict)
 
     def by_hour_of_day(self, profile):
         """``profile`` re-indexed by UTC hour of day (0..23)."""
@@ -270,15 +373,18 @@ class Profiles:
         return out
 
 
-def build_profiles(windows, cells, *, refused=(), params=None):
+def build_profiles(windows, cells, *, refused=(), params=None, solar=None):
     """Profiles for the shape ``cells`` (an iterable of (row, col)).
 
     ``windows`` maps source name to its :class:`SatelliteWindow` (one per
     loaded source); ``refused`` names sources that would have been used but
-    could not be read, so a cell only they cover says so (code 7)."""
+    could not be read, so a cell only they cover says so (code 7).  ``solar``
+    (longitude -> the solar curve on the window's hours) selects the
+    ``geo_frp_seen`` treatment of unseen hours; None is ``geo_frp``."""
     table = sources_table()
     params = dict({k: table[k] for k in ("shape_cell_deg", "view_zenith_max_deg", "min_detections",
-                                         "min_detection_hours", "max_missing_hours")}, **(params or {}))
+                                         "min_detection_hours", "max_missing_hours",
+                                         "min_seen_fraction", "min_seen_hours")}, **(params or {}))
     grid = ShapeGrid(float(params["shape_cell_deg"]))
     names = source_names()
     hours = next(iter(windows.values())).hours if windows else ()
@@ -306,8 +412,15 @@ def build_profiles(windows, cells, *, refused=(), params=None):
         for _z, name in candidates:
             sums, counts, seen = stats[name]
             scan_counts = windows[name].scan_counts
-            profile, code = _profile(sums.get(cell, np.zeros(len(hours))), counts.get(cell, 0),
-                                     seen.get(cell, 0), scan_counts, params)
+            def shape(total, detections, with_fire, near):
+                if solar is None:
+                    return (*_profile(total, detections, with_fire, scan_counts, params), 0, None)
+                pixels = cell_pixels(windows[name], grid, near)
+                return (*_profile_seen(total, detections, with_fire, scan_counts, params, pixels,
+                                       solar(lon)), pixels)
+
+            profile, code, filled, pixels = shape(sums.get(cell, np.zeros(len(hours))), counts.get(cell, 0),
+                                                  seen.get(cell, 0), [cell])
             if profile is None and code == 6:
                 # Borrow the 3 x 3 neighbourhood (a fire on a cell edge, or
                 # pixels displaced by parallax): its summed FRP and
@@ -316,9 +429,12 @@ def build_profiles(windows, cells, *, refused=(), params=None):
                 total = sum((sums[c] for c in near if c in sums), np.zeros(len(hours)))
                 detections = sum(counts.get(c, 0) for c in near)
                 with_fire = int(np.count_nonzero(total > 0))
-                profile, code = _profile(total, detections, with_fire, scan_counts, params)
+                profile, code, filled, pixels = shape(total, detections, with_fire, near)
             if profile is not None:
                 result.chosen[cell] = (profile, names.index(name))
+                if solar is not None:
+                    result.unseen[cell] = (filled, *((None, None) if pixels is None else
+                                                     (int(pixels[0].sum()), int(pixels[1].sum()))))
                 break
             failure = code if failure is None else min(failure, code)
         else:
@@ -337,7 +453,7 @@ def model_planes(profiles: Profiles | None, latitude, longitude, fire_mask, *, m
     index = np.full(shape, -1, dtype=np.int32)
     code = np.zeros(shape, dtype=np.int32)
     fire = np.asarray(fire_mask, dtype=bool)
-    if mode != "geo_frp" or profiles is None:
+    if mode not in GEO_CHOICES or profiles is None:
         code[fire] = 1
         return index, np.zeros((0, 24), np.float32), code
     rows, cols = profiles.grid.index(np.asarray(latitude)[fire], np.asarray(longitude)[fire])
@@ -376,6 +492,17 @@ def summarize(code) -> dict:
     return out
 
 
+def unseen_report(profiles: Profiles) -> dict:
+    """What ``geo_frp_seen`` did not see, over the shape cells with a geostationary profile."""
+    held = list(profiles.unseen.values())
+    masked = [h for h in held if h[1] is not None]
+    pixels = sum(s + u for _f, s, u in masked)
+    return {"shape_cells": len(held),
+            "hours_filled_fraction": round(sum(h[0] for h in held) / (24 * len(held)), 4) if held else None,
+            "pixels_unseen_fraction": round(sum(u for _f, _s, u in masked) / pixels, 4) if pixels else None,
+            "shape_cells_without_quality_mask": len(held) - len(masked)}
+
+
 # --------------------------------------------------------------------- readers
 def _platform(spec, hour):
     for platform in spec["platforms"]:
@@ -386,8 +513,11 @@ def _platform(spec, hour):
     raise GeoFrpRefused(f"{spec['name']}: no platform serves {hour:%Y-%m-%d %H} UTC")
 
 
-def read_goes_fdc(path, spec=None) -> Scan:
-    """Fire pixels of one ABI-L2-FDC file (Mask in the fire classes, Power > 0)."""
+def read_goes_fdc(path, spec=None, *, coverage=None) -> Scan:
+    """Fire pixels of one ABI-L2-FDC file (Mask in the fire classes, Power > 0).
+
+    ``coverage`` (a ``[seen, unseen]`` pair of dense per-cell counts, or an
+    empty list) has this scan's :func:`scan_coverage` added to it."""
     from woof import netcdf_bridge
     from woof.obs.geo_icechunk import fixed_grid_points
 
@@ -416,6 +546,15 @@ def read_goes_fdc(path, spec=None) -> Scan:
         t = float(np.asarray(ds.variables["t"][:]).reshape(-1)[0])
         when = datetime(2000, 1, 1, 12, tzinfo=timezone.utc) + timedelta(seconds=t)
         sub = float(proj.getncattr("longitude_of_projection_origin"))
+        if coverage is not None:
+            deg = float(sources_table()["shape_cell_deg"])
+            grid = ShapeGrid(deg)
+            cells = _fixed_grid_cells(x.tobytes(), y.tobytes(), sub,
+                                      float(proj.getncattr("perspective_point_height")),
+                                      float(proj.getncattr("semi_major_axis")),
+                                      float(proj.getncattr("semi_minor_axis")), deg)
+            counted = scan_coverage(mask, cells, spec, grid.nlat * grid.nlon)
+            coverage[:] = [a + b for a, b in zip(coverage, counted)] if coverage else list(counted)
     return Scan(when, lat, lon, power[rows, cols], sub)
 
 
@@ -518,20 +657,29 @@ def _list_keys(url, opener=None):
         marker = page[-1]
 
 
-def load_goes_window(spec, hours, *, cache, before=None, fetch_hour=None) -> SatelliteWindow:
+def load_goes_window(spec, hours, *, cache, before=None, fetch_hour=None,
+                     observability=False) -> SatelliteWindow:
     """Fire pixels of a GOES slot over ``hours``, from NOAA's public bucket.
 
     Each hour is reduced once to its fire pixels and kept as a small
     ``<cache>/<source>/<YYYYMMDDHH>.npz`` (the 1 MB full-disk files are not
     kept); an hour not yet ``latency_s`` old at ``before`` is not read, so a
-    hindcast sees only scans a real-time run would have had."""
+    hindcast sees only scans a real-time run would have had.
+
+    ``observability`` also reads each scan's quality mask into the window's
+    ``coverage`` (kept as ``<YYYYMMDDHH>.coverage.npz``)."""
     fetch_hour = fetch_hour or _fetch_goes_hour
     window = SatelliteWindow(spec["name"], float(spec["nominal_sub_longitude"]), tuple(hours))
     subs = []
     for hour in hours:
         if before is not None and hour + timedelta(hours=1, seconds=spec["latency_s"]) > before:
             continue
-        for scan in fetch_hour(spec, hour, Path(cache)):
+        if observability:
+            scans, packed = fetch_hour(spec, hour, Path(cache), observability=True)
+            window.coverage[window.hours.index(hour)] = packed
+        else:
+            scans = fetch_hour(spec, hour, Path(cache))
+        for scan in scans:
             add_scan(window, scan)
             if scan.sub_longitude is not None:
                 subs.append(scan.sub_longitude)
@@ -540,16 +688,22 @@ def load_goes_window(spec, hours, *, cache, before=None, fetch_hour=None) -> Sat
     return window
 
 
-def _fetch_goes_hour(spec, hour, cache):
+def _fetch_goes_hour(spec, hour, cache, *, observability=False):
     from woof.fetch_routes import _download_object
 
     platform = _platform(spec, hour)
     store = cache / spec["name"]
     store.mkdir(parents=True, exist_ok=True)
     path = store / f"{hour:%Y%m%d%H}.npz"
-    if path.is_file():
+    seen_path = store / f"{hour:%Y%m%d%H}.coverage.npz"
+    if path.is_file() and (not observability or seen_path.is_file()):
         with np.load(path) as held:
-            return _scans_from_npz(held)
+            scans = _scans_from_npz(held)
+        if not observability:
+            return scans
+        with np.load(seen_path) as held:
+            return scans, (held["cells"], held["seen"], held["unseen"])
+    dense = [] if observability else None
     base = spec["bucket_url"].format(bucket=platform["bucket"])
     keys = _list_keys(f"{base}?prefix={hour.strftime(spec['prefix_format'])}")
     scans = []
@@ -560,13 +714,20 @@ def _fetch_goes_hour(spec, hour, cache):
             local = Path(scratch) / Path(key).name
             _download_object(base + key, local, magic="")
             try:
-                scans.append(read_goes_fdc(local, spec))
+                scans.append(read_goes_fdc(local, spec, coverage=dense))
             finally:
                 local.unlink(missing_ok=True)
     complete = hour + timedelta(hours=2) < datetime.now(timezone.utc)
     if complete:
         _write_npz(path, scans, platform)
-    return scans
+    if not observability:
+        return scans
+    packed = pack_coverage(*dense) if dense else (np.zeros(0, np.int64),) * 3
+    if complete:
+        staged = seen_path.with_name(seen_path.stem + ".part.npz")
+        np.savez_compressed(staged, cells=packed[0], seen=packed[1], unseen=packed[2])
+        staged.replace(seen_path)
+    return scans, packed
 
 
 def _write_npz(path, scans, platform):
@@ -590,7 +751,8 @@ def _scans_from_npz(held):
     return out
 
 
-def load_windows(hours, *, cache, before=None, names=None, account_root=None, fetch_goes_hour=None):
+def load_windows(hours, *, cache, before=None, names=None, account_root=None, fetch_goes_hour=None,
+                 observability=False):
     """``(windows, refused)``: every source's :class:`SatelliteWindow`, and
     ``{name: reason}`` for those that could not be read (said on stderr)."""
     windows, refused = {}, {}
@@ -599,7 +761,8 @@ def load_windows(hours, *, cache, before=None, names=None, account_root=None, fe
             continue
         try:
             if spec["access"] == "public":
-                window = load_goes_window(spec, hours, cache=cache, before=before, fetch_hour=fetch_goes_hour)
+                window = load_goes_window(spec, hours, cache=cache, before=before, fetch_hour=fetch_goes_hour,
+                                          observability=observability)
                 if not window.scan_counts.any():
                     raise GeoFrpRefused(f"{spec['name']}: no scan posted for {hours[0]:%Y-%m-%d %H}-{hours[-1]:%H} UTC")
             else:
