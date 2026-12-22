@@ -20,7 +20,9 @@ outlet reach's level pool; the two reach variants are also built from WRF
 lake's outflow on downstream; and once (variant "compound") as "reach" with
 compound_channel, Route_Link's TopWdth, TopWdthCC and nCC giving bankfull
 depths of a few centimetres, so the reaches overflow into the compound
-section.  Graded: the network, slopes,
+section; and as "reachda" (also WRF 4.8.1's "reachda481"): the reaches with
+"da"'s lake_option 3 hybrid in the reach branch's reservoir call.  Graded:
+the network, slopes,
 steepest-descent indices, retention depths and lake mask HYDRO_ini built;
 after every cycle the SMOIS, SH2O and SFCHEADRT handed back to WRF and the
 routing state (routing-grid head, water table, QSTRMVOLRT, QINFLOWBASE,
@@ -74,13 +76,19 @@ VARIANTS = {"": ("coupled-steps.csv", "coupled-sha256sums.txt", "coupled-static.
                      "coupled-reach-static.csv"),
             "compound": ("coupled-compound-steps.csv", "coupled-compound-sha256sums.txt",
                          "coupled-reach-static.csv"),
+            "reachda": ("coupled-reachda-steps.csv", "coupled-reachda-sha256sums.txt",
+                        "coupled-reach-static.csv"),
+            "reachda481": ("coupled-reachda481-steps.csv", "coupled-reachda481-sha256sums.txt",
+                           "coupled-reach-static.csv"),
             "reach481": ("coupled-reach481-steps.csv", "coupled-reach481-sha256sums.txt",
                          "coupled-reach-static.csv"),
             "musk481": ("coupled-musk481-steps.csv", "coupled-musk481-sha256sums.txt",
                         "coupled-reach-static.csv")}
 #: the WRF 4.8.1 builds: the synthetic case they share with a 4.7.1 variant
-WRF_481 = {"reach481": "reach", "musk481": "musk"}
-REACHES = ("reach", "musk", "compound", *WRF_481)
+WRF_481 = {"reach481": "reach", "musk481": "musk", "reachda481": "reachda"}
+REACHES = ("reach", "musk", "compound", "reachda", *WRF_481)
+#: the variants whose lake is lake_option 3's hybrid
+DA = ("da", "reachda", "reachda481")
 
 
 def _case(variant):
@@ -199,7 +207,7 @@ def test_coupling_cycles_are_bitwise_against_wrf_hydro(tmp_path_factory, variant
     import cupy as cp
 
     g, c = _coupled(tmp_path_factory, variant)
-    assert (c.reservoir_da is not None) == (variant == "da")
+    assert (c.reservoir_da is not None) == (variant in DA)
     assert (c.gw2d is not None) == (variant == "gw2d")
     want = defaultdict(dict)
     with (FIX / VARIANTS[variant][0]).open(newline="") as fh:

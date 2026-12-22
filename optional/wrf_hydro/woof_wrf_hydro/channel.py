@@ -40,7 +40,8 @@ _TPB = 128
 VERSIONS = ("wrf_471", "wrf_481")
 _MODULE = None
 _ERRORS = {1: "Error in channel coefficients -> Muskingum cunge", 2: "D is 0 in MUSKINGCUNGE",
-           4: "Musk Cunge: failure to converge"}
+           4: "Musk Cunge: failure to converge",
+           64: "lake_option 3: the device ran past the tabulated timeslice reads"}
 
 
 def _k(name):
@@ -50,6 +51,7 @@ def _k(name):
         here = Path(__file__).resolve().parent
         source = ((kernels / "glibc_flt32.cuh").read_text(encoding="utf-8") + "\n"
                   + (here / "levelpool.cu").read_text(encoding="utf-8") + "\n"
+                  + (here / "reservoir_da.cu").read_text(encoding="utf-8") + "\n"
                   + (here / "channel.cu").read_text(encoding="utf-8"))
         _MODULE = raw_module(source, ("--fmad=false", "--ftz=false"))
     return _MODULE.get_function(name)
@@ -59,7 +61,7 @@ class ReachRouting:
     def __init__(self, *, channel_option, ch_lnkrt_sl, lake_mskrt, chanxi, chanyj, node_area,
                  linkid, to_node, nlinksl, typel, musk, musx, so, chanlen, mannn, chsslp,
                  bw, tw, tw_cc, n_cc, channk, lakes=None, lake_lookup=None,
-                 version="wrf_471"):
+                 version="wrf_471", reservoir_da=None):
         import cupy as cp
 
         from .levelpool import LevelPool
@@ -112,6 +114,14 @@ class ReachRouting:
         if (named >= self.lakes.n).any() or len(set(named.tolist())) != len(named):
             raise ValueError("lake_lookup names each level-pool lake at most once")
         self._lake_of = d(np.where(lake_of >= 0, lake_of, -1).astype(np.int32))
+        # lake_option 3: woof_wrf_hydro.reservoir_da.ReservoirDA (one entry per
+        # lake), else every lake a level pool (kind 0)
+        self.da = reservoir_da
+        if reservoir_da is not None and reservoir_da.n != self.lakes.n:
+            raise ValueError("reservoir_da holds one entry per lake")
+        nres = max(self.lakes.n, 1)
+        self._res_none = (cp.zeros(nres * 16, cp.int32), cp.zeros(nres * 16, cp.float32),
+                          cp.zeros(1, cp.float32), cp.zeros(1, cp.float32), cp.zeros(1, cp.int32))
         self._tmp = cp.zeros(self.nlinks, cp.float32)
         self._err = cp.zeros((1,), cp.int32)
 
@@ -125,16 +135,29 @@ class ReachRouting:
             self._cell, self.node_area, np.float32(dt), qlateral, np.int32(self.nlinks)))
         nsteps = int((np.float32(dt) + np.float32(0.5)) / np.float32(dtrt_ch))
         typel = self.props[0]
+        if self.da is None:
+            ri, rf, tab, oq, ol = self._res_none
+            nev = np.int32(0)
+        else:
+            # every reservoir runs once per substep; its clock reaches at most this call's end
+            self.da.ensure_reads(self.da.time + float(dt))
+            ri, rf, tab, oq, ol, nev = (self.da.ri, self.da.rf, self.da.rtab, self.da.obs_q,
+                                        self.da.obs_lb, np.int32(self.da.nev))
         for _ in range(nsteps):
             _k("ch_reach")(g(self.nlinksl), (_TPB,), (
                 np.int32(self.option), self._wrf481, self._ustart, self._ups, qlink1, qlink2, qlateral,
                 *self.props, np.float32(dtrt_ch), self._tmp, velocity, qloss, hlink,
                 self._err, self._lake_of, self.lakes.props, self.lakes.lake_opt,
-                self.lakes.resht, self.lakes.qlakei, self.lakes.qlakeo, np.int32(self.nlinksl)))
+                self.lakes.resht, self.lakes.qlakei, self.lakes.qlakeo, np.int32(self.lakes.n),
+                ri, rf, tab, oq, ol, nev, np.int32(self.nlinksl)))
             _k("ch_commit")(g(self.nlinksl), (_TPB,), (
                 self._wrf481, typel, self._lake_of, self._tmp, qlink1, qlink2,
                 np.int32(self.nlinksl)))
         code = int(self._err.get()[0])
+        if self.da is not None:
+            self.da.time += float(dt)
+        if code & 64:
+            raise RuntimeError("WRF-Hydro channel routing stopped: " + _ERRORS[64])
         if code & 4:
             # WRF prints "Musk Cunge WARNING: Failure to converge" and goes on.
             import warnings
