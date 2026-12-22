@@ -6,10 +6,13 @@ own totals; periods outside the nest remain unobserved, not estimated rain.
 Arrays stay on their owner's backend. The origin is relative to the first
 placement, so ancestor moves use the same physical shift as prognostics.
 """
+from functools import lru_cache
+
 PREFIX = 'nest_accumulation/'
 META = PREFIX + 'origin'
 
 
+@lru_cache(maxsize=4096)
 def is_archive_slot(slot):
     from woof.core.physics_continuation import STRIP_ACCUMULATORS
     return slot == META or slot in {PREFIX + s for s in STRIP_ACCUMULATORS}

@@ -105,8 +105,8 @@ checked with ``cudaPointerGetAttributes`` when a plan is built and
 Allocation
 ----------
 No device or host memory is allocated per call.  A :class:`TilePlan` resolves
-the spec, classifies every field, validates every extent and preallocates the
-single ``cudaMemcpy3DParms`` struct it mutates in place; plans are cached on
+the spec, classifies every field, validates every extent and fills in one
+``cudaMemcpy3DParms`` per block; plans are cached on
 the spec object keyed by a structural signature of the two inventories.  Call
 :func:`make_plan` once and reuse the plan in a hot loop to skip even the
 signature build.
@@ -116,6 +116,7 @@ from __future__ import annotations
 
 import ctypes
 import math
+import weakref
 from typing import Any, Mapping, Sequence
 
 import numpy as np
@@ -210,7 +211,7 @@ def array_pointer(array) -> int:
     """Base device/host pointer of a cupy or numpy array."""
     if is_device_array(array):
         return int(array.data.ptr)
-    return int(np.asarray(array).ctypes.data)
+    return int(np.asarray(array).__array_interface__["data"][0])
 
 
 def is_pinned(array) -> bool:
@@ -228,6 +229,38 @@ def is_pinned(array) -> bool:
     except Exception:
         return False
     return int(attrs.type) == _CUDA_MEMORY_TYPE_HOST
+
+
+#: ``{id(array): (weakref, pointer)}`` of host arrays the driver has reported
+#: page-locked.  See :func:`_known_pinned`.
+_PINNED: dict[int, tuple] = {}
+
+
+def _known_pinned(array) -> bool:
+    """:func:`is_pinned`, asking the driver once per host array OBJECT.
+
+    An entry answers only for the live object it was made from, at the address
+    it had then: a new array is asked about again, also when it took over the
+    ``id`` or the memory of a freed one.  Only a yes is kept.
+    """
+    if is_device_array(array):
+        return False
+    key, pointer = id(array), array_pointer(array)
+    entry = _PINNED.get(key)
+    if entry is not None and entry[0]() is array and entry[1] == pointer:
+        return True
+    if not is_pinned(array):
+        return False
+
+    def drop(ref, key=key):
+        held = _PINNED.get(key)
+        if held is not None and held[0] is ref:
+            _PINNED.pop(key, None)
+    try:
+        _PINNED[key] = (weakref.ref(array, drop), pointer)
+    except TypeError:           # a host type without weak references: ask every time
+        pass
+    return True
 
 
 def _memcpy_kind(src_is_device: bool, dst_is_device: bool) -> int:
@@ -778,17 +811,57 @@ class _FieldCopy:
         self.nbytes = self.w_bytes * self.height * self.depth
 
 
+class CopyTable:
+    """One ``cudaMemcpy3DParms`` per block copy, filled in once.
+
+    ``blocks`` rows are ``(src_pitch, src_xsize, src_ysize, src_x, src_y,
+    dst_pitch, dst_xsize, dst_ysize, dst_x, dst_y, w_bytes, height, depth,
+    kind)``.  The base pointers are NOT kept: the caller hands them to every
+    :meth:`issue`, because carrier arrays move between steps.  The driver
+    reads a struct before ``cudaMemcpy3DAsync`` returns, so writing the next
+    pointers into the table while copies are queued is safe.
+    """
+
+    __slots__ = ("_words", "_addresses")
+
+    def __init__(self, blocks):
+        rows = np.asarray(list(blocks), dtype=np.uint64).reshape(-1, 14)
+        words = np.zeros((len(rows), ctypes.sizeof(_Memcpy3DParms) // 8), dtype=np.uint64)
+        # In 8-byte words: srcPos 1-3, srcPtr 4-7, dstPos 9-11, dstPtr 12-15,
+        # extent 16-18, kind 19 (the offsets asserted above).
+        words[:, [5, 6, 7, 1, 2, 13, 14, 15, 9, 10, 16, 17, 18, 19]] = rows
+        self._words = words
+        base = words.__array_interface__["data"][0]
+        self._addresses = [base + i * words.strides[0] for i in range(len(words))]
+
+    def __len__(self) -> int:
+        return len(self._addresses)
+
+    def issue(self, src_pointers, dst_pointers, stream) -> None:
+        """Queue every block on ``stream``; one base pointer per block a side."""
+        from woof.hip_runtime import memcpy3d_function
+
+        memcpy3d = memcpy3d_function(_runtime())
+        stream_ptr = int(getattr(stream, "ptr", stream))
+        self._words[:, 4] = src_pointers
+        self._words[:, 12] = dst_pointers
+        for address in self._addresses:
+            memcpy3d(address, stream_ptr)
+
+
+def _pointers(arrays, names) -> np.ndarray:
+    return np.array([array_pointer(arrays[name]) for name in names], dtype=np.uint64)
+
+
 class TilePlan:
     """A resolved, reusable gather or scatter for one tile.
 
-    Holds no buffers of its own and allocates nothing when executed: the
-    single ``cudaMemcpy3DParms`` is preallocated here and mutated in place
-    per block (the driver reads the struct before ``cudaMemcpy3DAsync``
-    returns, so reuse across queued copies is safe).
+    Holds no buffers of its own; the copy parameters are filled in once and
+    only the base pointers are written per call (:class:`CopyTable`).
     """
 
     __slots__ = ("direction", "spec", "copies", "field_names",
-                 "_parms", "_parms_addr", "_src_names", "_dst_names",
+                 "_table", "_names", "_name_of_block",
                  "nbytes", "signature")
 
     def __init__(self, direction: str, spec, copies: list[_FieldCopy],
@@ -799,8 +872,13 @@ class TilePlan:
         self.field_names = field_names
         self.signature = signature
         self.nbytes = sum(c.nbytes for c in copies)
-        self._parms = _Memcpy3DParms()
-        self._parms_addr = ctypes.addressof(self._parms)
+        self._names = list(dict.fromkeys(c.name for c in copies))
+        place = {name: i for i, name in enumerate(self._names)}
+        self._name_of_block = np.array([place[c.name] for c in copies], dtype=np.intp)
+        self._table = CopyTable(
+            (c.src_pitch, c.src_xsize, c.src_ysize, c.src_x, c.src_y,
+             c.dst_pitch, c.dst_xsize, c.dst_ysize, c.dst_x, c.dst_y,
+             c.w_bytes, c.height, c.depth, c.memkind) for c in copies)
 
     def __repr__(self) -> str:
         return (f"<TilePlan {self.direction} fields={len(self.field_names)} "
@@ -817,43 +895,17 @@ class TilePlan:
         """
         import cupy as cp
 
-        rt = _runtime()
         if stream is None:
             stream = cp.cuda.get_current_stream()
-        stream_ptr = int(getattr(stream, "ptr", stream))
-
-        parms = self._parms
-        addr = self._parms_addr
-        from woof.hip_runtime import memcpy3d_function
-        memcpy3d = memcpy3d_function(rt)
-        for copy in self.copies:
-            src_arr = src[copy.name]
-            dst_arr = dst[copy.name]
-            parms.srcPtr.ptr = ctypes.c_void_p(array_pointer(src_arr))
-            parms.srcPtr.pitch = copy.src_pitch
-            parms.srcPtr.xsize = copy.src_xsize
-            parms.srcPtr.ysize = copy.src_ysize
-            parms.srcPos.x = copy.src_x
-            parms.srcPos.y = copy.src_y
-            parms.srcPos.z = 0
-            parms.dstPtr.ptr = ctypes.c_void_p(array_pointer(dst_arr))
-            parms.dstPtr.pitch = copy.dst_pitch
-            parms.dstPtr.xsize = copy.dst_xsize
-            parms.dstPtr.ysize = copy.dst_ysize
-            parms.dstPos.x = copy.dst_x
-            parms.dstPos.y = copy.dst_y
-            parms.dstPos.z = 0
-            parms.extent.width = copy.w_bytes
-            parms.extent.height = copy.height
-            parms.extent.depth = copy.depth
-            parms.kind = copy.memkind
-            memcpy3d(addr, stream_ptr)
+        where = self._name_of_block
+        self._table.issue(_pointers(src, self._names)[where],
+                          _pointers(dst, self._names)[where], stream)
 
 
 def _memkind_tag(array) -> str:
     if is_device_array(array):
         return "device"
-    return "pinned" if is_pinned(array) else "pageable"
+    return "pinned" if _known_pinned(array) else "pageable"
 
 
 def _signature(direction: str, src: Mapping[str, Any],
