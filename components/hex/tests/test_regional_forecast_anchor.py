@@ -94,7 +94,7 @@ def test_the_named_forecast_pair_is_masked_digest_identical(receipts):
 SOURCE_DRIFT_SINCE_CAMPAIGN: dict[str, dict[str, str]] = {
     "src/hexcore/cuda_driver.py": {
         "recorded": "cb6477ef2fd02ad551e9b6c8af0724c94fc4d90bdc712fff1378d218662f5d04",
-        "current": "9e475372bfb2d05d5509c5ee81fa2c6c6b5c7577bcecb60f30439a7aa68635c7",
+        "current": "76131f4b90de4ae0fbc899961fd09c6ea7215af205ce32b63431e0aa03573d20",
         "why": (
             "Upstream 1.2.0/1.2.1 sync (2026-12-04): re-derived from the merged "
             "bytes (upstream 1.2.0 host-side edits plus the fork's; 1.2.1 leaves "
