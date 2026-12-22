@@ -4804,6 +4804,16 @@ records the key in the lineage row's branch, and `replay_branch_key` checks
 that a recorded key still replays from its own fields, so any clone can be
 rerun on its own. Nothing in the default numerics changes.
 
+`branch_at_hours` also takes a list with `branch_fanout` (a branch tree,
+`woof.ensemble.branch_tree`): `branch_at_hours = [0.5, 1.0]`, `branch_fanout
+= [3, 2]`, `members = 6`. At each time every member alive spawns K-1
+children from its checkpoint; each child restores its parent's checkpoint,
+takes its seeded surface perturbation there and, like any member, keeps the
+checkpoints of the later times. Members run parents first. Frames up to the
+last branch time that not every member filled are suppressed (the same
+reason as for one time), and the run receipt carries the tree, each time's
+parent checkpoints and the member masses by epoch (w_parent/K inherited).
+
 ### Branched hex ensembles (opt-in)
 
 `woof hex global --members N --branch-at-hours H` runs member 0, the
