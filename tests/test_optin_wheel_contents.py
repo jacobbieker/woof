@@ -251,7 +251,7 @@ def test_a_container_keeps_what_cargo_reads_of_the_glibc_crate():
     manifest = tomllib.loads((REPO_ROOT / crate / "Cargo.toml").read_text(encoding="utf-8"))
     # without the path cargo refuses the manifest itself, and so every build, where src/ is missing
     assert manifest["lib"]["path"] == "src/lib.rs"
-    tasks = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["pixi"]["tasks"]
+    tasks = tomllib.loads(PYPROJECT.read_text(encoding="utf-8"))["tool"]["pixi"]["feature"]["base"]["tasks"]
     assert tasks["build-native-glibc239"]["depends-on"] == ["glibc239-source"]
     assert f"{crate}/src/lib.rs" in tasks["glibc239-source"]
 
