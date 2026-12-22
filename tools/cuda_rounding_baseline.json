@@ -182,14 +182,6 @@
     "status": "resolved_literal"
    },
    {
-    "call_sha256": "16d573d7b75db59218ac8db0f361527ec3376b34a6c899f61b1b0a96fca9f63c",
-    "constructor": "compile_using_nvrtc",
-    "factory": "_gwdo480_module",
-    "factory_sha256": "aa359bfcbb63be641150c887c2320542b0592f44ca61123ce03ad3b9bcfcc4ad",
-    "file": "woof/core/terrain_drag.py",
-    "status": "unresolved"
-   },
-   {
     "call_sha256": "175908b77dd7c0c1031483034b8d51137256243ca43683fbc039af41cc6bcb23",
     "constructor": "compile_using_nvrtc",
     "factory": "_module",
@@ -236,6 +228,14 @@
     "factory_sha256": "2f914048582cb4b8c4a27329272b5da5b6b0a38898e869260467acac2746e655",
     "file": "woof/core/ruc_fused.py",
     "status": "resolved_literal"
+   },
+   {
+    "call_sha256": "1c35f709481cfd2cae2498b8bdaeca0aa591127a0fa66e9cfab836817f7957d6",
+    "constructor": "compile_using_nvrtc",
+    "factory": "_gwdo480_module",
+    "factory_sha256": "40deef93dc5471d2523b175453205ab60ea9072838644218da6da1ea5542fac9",
+    "file": "woof/core/terrain_drag.py",
+    "status": "unresolved"
    },
    {
     "call_sha256": "1d0a9244a83ae1b1e2d4274964d5a7ee61e4ee28891b83aca1dc7330edb22d15",
@@ -1926,6 +1926,14 @@
     "status": "unresolved"
    },
    {
+    "call_sha256": "abe73313b637b13bf6900edb00d2903816d04059b02f1e9a16b048c7e8965d15",
+    "constructor": "compile_using_nvrtc",
+    "factory": "_module",
+    "factory_sha256": "e8d01daef1a80be7fb2a07df43c10dcdde54f25934d5d3c9268f393da0a93a84",
+    "file": "woof/core/terrain_drag.py",
+    "status": "unresolved"
+   },
+   {
     "call_sha256": "ac3aadbc790553048c8685b8fa01d6d509e0c9d17ae06e0fae60e56ca52b6fca",
     "constructor": "compile_using_nvrtc",
     "factory": "compile_module",
@@ -2022,11 +2030,11 @@
     "status": "unresolved"
    },
    {
-    "file": "woof/chem_micm.py",
+    "call_sha256": "b3dd1fde95bb3203877013a89b01ede2620de1525479a471c1d31923a8e44c7b",
     "constructor": "RawKernel",
     "factory": "_kernel",
-    "call_sha256": "b3dd1fde95bb3203877013a89b01ede2620de1525479a471c1d31923a8e44c7b",
     "factory_sha256": "b853131b9d8a9c767115c1c9aeecc77809296885bc3b90cb70ea7eb0899382ba",
+    "file": "woof/chem_micm.py",
     "status": "unresolved"
    },
    {
@@ -2115,14 +2123,6 @@
     "factory": "_phy_prep_mass_kernel",
     "factory_sha256": "c2c1e56638be79ed23302ab778c17908b486f7d74cb0f0594aa2d130f61bbed9",
     "file": "woof/core/physics.py",
-    "status": "unresolved"
-   },
-   {
-    "call_sha256": "bbad951da8ca4707d6603488b96b03bd7d857cdbc811f29eee3617644b4c1c34",
-    "constructor": "compile_using_nvrtc",
-    "factory": "_module",
-    "factory_sha256": "13a0134e54a94255df416f015bda716f69a12c7f2f0475d677d903f540a53d2a",
-    "file": "woof/core/terrain_drag.py",
     "status": "unresolved"
    },
    {
@@ -6691,7 +6691,7 @@
    },
    {
     "file": "woof/core/terrain_drag.py",
-    "sha256": "33e13e6a2f5af1dfb7eb4c39767351e057b8fb90b604316c28cd2658dd84c4a1"
+    "sha256": "0b2ed616afe15bef62a09f181bb808634886a980850353fc8037d15ee7dec050"
    },
    {
     "file": "woof/core/theta_m_physics.py",
