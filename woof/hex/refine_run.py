@@ -299,6 +299,7 @@ def _launches(case, casedir: Path, out: Path, epochs, stops, end: float, history
     at = resumed or dict(epoch=0, segment=0, seconds=0.0, carrier=None, adapting=False, source=None)
     begin, seal, adapting, source_segment = at["seconds"], at["carrier"], at["adapting"], at["source"]
     rows, reference = [], reference_spacing(epochs)
+    adaptive = _adaptive([*(case.get("physics_args") or []), *forecast_args])
     for number, index in enumerate(range(at["epoch"], len(epochs)), at["segment"]):
         epoch = epochs[index]
         until = stops[index] if index < len(stops) else end
@@ -320,11 +321,14 @@ def _launches(case, casedir: Path, out: Path, epochs, stops, end: float, history
         command = segment_command(member, epoch["member"], seg, (end if resuming else end - begin) / 3600.0,
                                   history_minutes, None, init_source=f"{source} analysis; amr {epoch['name']}",
                                   extra=extra, source_id=source,
-                                  lts=not _adaptive([*(case.get("physics_args") or []), *forecast_args]))
+                                  lts=not adaptive)
         env = segment_env(epoch["member"], control, boundary, seal=seal if adapting else None, device=device,
                           operator=epoch.get("operator") if adapting else None,
                           source_grid=epochs[index - 1]["grid"] if adapting else None)
-        env["WOOF_HEX_LTS_REFERENCE_SPACING_M"] = repr(reference)
+        if adaptive:
+            del env["WOOF_HEX_MOVING_SHOCK"]   # a series of tendencies over one fixed step
+        else:
+            env["WOOF_HEX_LTS_REFERENCE_SPACING_M"] = repr(reference)
         # the schedule's epoch hash (of the mesh, not of its file): a released patch returns the base epoch's
         env["WOOF_HEX_MESH_EPOCH"] = epoch["record"]["epoch_after"] if index else epochs[1]["record"]["epoch_before"]
         if resident:
