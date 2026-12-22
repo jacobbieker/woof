@@ -24,7 +24,8 @@ def test_shared_cells_keep_their_words_and_the_rest_take_the_area_mean():
     old = np.array([[1.0, 0.1, 3.0], [5.0, -0.0, 5.0]], np.float32)
     new = _map()(old)
     assert new.dtype == np.float32 and new.shape == (2, 2)
-    assert np.array_equal(new[:, 0], old[:, 1])
+    assert new[:, 0].tobytes() == old[:, 1].tobytes()   # -0.0 too
+    assert _map()(np.zeros((0, 3))).shape == (0, 2) and _map().adjoint(np.zeros((0, 2))).shape == (0, 3)
     assert new[:, 1].tolist() == [2.5, 5.0]
 
 

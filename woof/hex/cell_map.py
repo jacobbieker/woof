@@ -2,7 +2,7 @@
 
 The state crosses a mesh change through :mod:`woof.hex.moving_state`, which balances it.  Anything else that has one
 value per cell crosses through a :class:`CellMap`: the overlap operator of the two meshes with each row scaled to sum
-to 1.  So a cell both meshes share keeps its words, a constant stays that constant, and every other cell gets the
+to 1.  So a cell both meshes share keeps its words, a constant stays that constant (to rounding, in float64), and every other cell gets the
 area mean of what it covers.  The map is a sparse matrix: maps of successive changes multiply, and the transpose is
 the adjoint, for gradients of anything on the later mesh back to values on the earlier one.
 """
@@ -10,6 +10,7 @@ the adjoint, for gradients of anything on the later mesh back to values on the e
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 import tempfile
 from typing import Any
@@ -74,8 +75,16 @@ class CellMap:
         values = self._check(values, self.matrix.shape[1])
         if values.dtype.kind != "f":
             raise TypeError(f"an area mean of {values.dtype} values is none of them; use nearest() for categories")
-        flat = values.reshape(-1, values.shape[-1]).astype(np.float64)
-        return (self.matrix @ flat.T).T.reshape(*values.shape[:-1], -1).astype(values.dtype)
+        out = self._times(self.matrix, values).astype(values.dtype)
+        single = np.flatnonzero(np.diff(self.matrix.indptr) == 1)
+        # copied, not multiplied by 1: that would lose the sign of -0.0
+        out[..., single] = values[..., self.matrix.indices[self.matrix.indptr[single]]]
+        return out
+
+    @staticmethod
+    def _times(matrix: Any, values: np.ndarray) -> np.ndarray:
+        flat = values.reshape(math.prod(values.shape[:-1]), values.shape[-1]).astype(np.float64)
+        return (matrix @ flat.T).T.reshape(*values.shape[:-1], matrix.shape[0])
 
     def nearest(self, values: Any) -> np.ndarray:
         """``values`` (..., old cells) of the old cell each new cell covers most of (categories, flags, ids)."""
@@ -94,8 +103,7 @@ class CellMap:
     def adjoint(self, values: Any) -> np.ndarray:
         """The transpose: sensitivities (..., new cells) to those of the old cells, in float64."""
 
-        values = self._check(values, self.matrix.shape[0]).astype(np.float64)
-        return (self.matrix.T @ values.reshape(-1, values.shape[-1]).T).T.reshape(*values.shape[:-1], -1)
+        return self._times(self.matrix.T, self._check(values, self.matrix.shape[0]))
 
     def then(self, later: "CellMap") -> "CellMap":
         """This map followed by ``later``."""
