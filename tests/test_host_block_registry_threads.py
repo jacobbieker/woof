@@ -141,28 +141,34 @@ def test_a_reader_never_iterates_the_live_registry(monkeypatch, facade):
 
 
 def test_a_reader_survives_the_collector_inside_it(monkeypatch):
-    """Every allocation may start a collection here (threshold 1), and each one frees a block."""
+    """A collection that frees a block, started at each allocation of the read in turn. On Python 3.11
+    ``tuple(items())`` raised "dictionary changed size during iteration" here; from 3.12 a collection waits."""
     import gc
 
     from woof.backend.hostfacade import cuda
 
-    registry = {ptr: object() for ptr in range(1, 400)}
-    monkeypatch.setattr(cuda, "_HOST_BLOCKS", registry)
-
     class Cycle:
-        def __init__(self, ptr):
-            self.ptr, self.me = ptr, self
+        def __init__(self, registry, ptr):
+            self.registry, self.ptr, self.me = registry, ptr, self
 
         def __del__(self):
-            registry.pop(self.ptr, None)
+            self.registry.pop(self.ptr, None)
 
     old = gc.get_threshold()
     try:
-        for ptr in range(1, 390):
-            Cycle(ptr)
-            gc.set_threshold(1)
-            pairs = cuda._host_blocks()
-            gc.set_threshold(*old)
-            assert all(block is not None for _, block in pairs)
+        for size in (5, 20, 400):
+            for allocation in range(1, 60):
+                registry = {ptr: object() for ptr in range(1, size)}
+                monkeypatch.setattr(cuda, "_HOST_BLOCKS", registry)
+                gc.collect()
+                gc.disable()
+                Cycle(registry, 2)
+                gc.set_threshold(gc.get_count()[0] + allocation)
+                gc.enable()
+                pairs = cuda._host_blocks()
+                gc.set_threshold(*old)
+                assert {ptr for ptr, _ in pairs} >= set(range(1, size)) - {2}
+                assert all(block is not None for _, block in pairs)
     finally:
+        gc.enable()
         gc.set_threshold(*old)
