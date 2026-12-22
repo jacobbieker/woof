@@ -110,6 +110,14 @@
     "status": "unresolved"
    },
    {
+    "call_sha256": "0ee05858871aa3fa965326dd81550dfc7c1c11a835f266605ecb6258b053117d",
+    "constructor": "RawKernel",
+    "factory": "_csr_kernel",
+    "factory_sha256": "69befdf98f365a8fddca545e76132c7c0eb11557078fcc7eff1d6b351de6274e",
+    "file": "woof/globe/ocean_dyn/exchange.py",
+    "status": "resolved_literal"
+   },
+   {
     "call_sha256": "0eed436cd45a1c6757166d3266ca05209a8ca77fd5e8d6cc2c40fb72c5a69beb",
     "constructor": "ElementwiseKernel",
     "factory": "_kernel",
@@ -6491,7 +6499,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "f6082e107f73eb0c0ac966f1d1bbd7e87b9bb95d2882da08e8c77745767fd5d1"
+    "sha256": "abcd646cd718d6027b2976e138b9c42aafbe2641a14b852362ce15acf3388e01"
    },
    {
     "file": "woof/core/refl.py",
@@ -6731,7 +6739,7 @@
    },
    {
     "file": "woof/doctor.py",
-    "sha256": "a6b50be7c3d850305c1a314fc214ce49d77c2dc38f476b1c7f2cadb8ba63f066"
+    "sha256": "767e4ac90a4bb795830c0ee55d16b59b46fc4e06edcdfbd56a99d35ffc1d2aa3"
    },
    {
     "file": "woof/ensemble/batch_acoustic_fusion.py",
@@ -6828,6 +6836,10 @@
    {
     "file": "woof/gfs_v17_start.py",
     "sha256": "b6fb1e8c7dbfd2741e5bb21c07a355e4d38d67f9e92502b8371ef2a2637038ce"
+   },
+   {
+    "file": "woof/globe/ocean_dyn/exchange.py",
+    "sha256": "9696a5b38a364fb94051632d836a8c453973114fc522735e03e5cbfd9d6a6de4"
    },
    {
     "file": "woof/grad/wrfplus/acoustic.py",
@@ -6999,7 +7011,7 @@
    },
    {
     "file": "woof/tc/vortex.py",
-    "sha256": "d3832385413121eae44e80b090c6fbe84b80aaec763f11f42bad8226f897e28a"
+    "sha256": "724ffaa3c77754660b373ba8d986b317fe72d5a5267c86b56bf4a2b7bfda7603"
    },
    {
     "file": "woof/tc_accumulator.py",
@@ -8582,6 +8594,10 @@
    {
     "file": "woof/gfs_v17_start.py",
     "sha256": "c614957317542a270cc37fe662543cee1a4829123da3296036b6cb0369052113"
+   },
+   {
+    "file": "woof/globe/ocean_dyn/exchange.py",
+    "sha256": "f5464ce131837f6da5f463ebd40ea97be2e6abaa0445bb42895ddbfc9fd6b0b8"
    },
    {
     "file": "woof/hip_doctor.py",
@@ -31614,6 +31630,51 @@
     ]
    },
    "source_sha256": "c614957317542a270cc37fe662543cee1a4829123da3296036b6cb0369052113"
+  },
+  "literal:woof/globe/ocean_dyn/exchange.py:372": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "025e23bc3bce4bdb5a878cd7ebd094ee991537e0b2142eb578503cc30022dd2c",
+    "sites": {
+     "100": 1
+    }
+   },
+   "native_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-ftz=true",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "f5464ce131837f6da5f463ebd40ea97be2e6abaa0445bb42895ddbfc9fd6b0b8"
   },
   "literal:woof/hip_doctor.py:41": {
    "assessment": "static_diagnostic_only",
