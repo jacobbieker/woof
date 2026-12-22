@@ -1749,7 +1749,7 @@ def test_the_registry_parts_that_moved_since_the_last_release_are_accounted_for(
         "components.microphysics.options.wdm7-mp26",
         "components.microphysics.options.wsm3-mp3",
         "components.microphysics.options.wsm5-mp4",
-        "components.microphysics.options.wsm6",
+        "components.microphysics.options.wsm6-mp6",
         "components.microphysics.options.wsm7-mp24",
         # Grell-Freitas reads cu_diag too (knob_gained_a_reading_scheme).
         "parameters.cu_diag",
