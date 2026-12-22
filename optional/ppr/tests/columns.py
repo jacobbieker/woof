@@ -16,7 +16,8 @@ def cases() -> dict[str, dict]:
     over a factor of 20, nearly even, exactly even (PPR's constant-spacing
     code), with cells of almost no thickness and with none (the singular
     systems); new layers close to the old, far from them and the same; smooth,
-    noisy, stepped, constant and zero (of both signs) data."""
+    noisy, stepped, constant and zero (of both signs) data. Plain arithmetic
+    only, so every host draws the same words."""
     rs = np.random.RandomState(20261221)
     nc = 504
     top, bottom = np.empty(nc, np.int32), np.empty(nc, np.int32)
@@ -53,7 +54,7 @@ def cases() -> dict[str, dict]:
         now[c], new[c] = x[-1], x[-1]
         now[c, t:t + n + 1], new[c, t:t + n + 1] = x, y
         mid = 0.5 * (x[1:] + x[:-1])
-        data[c, t:t + n, 0] = 20.0 * np.exp(-mid / 30.0) + 0.05 * rs.random_sample(n)
+        data[c, t:t + n, 0] = 20.0 / (1.0 + mid / 30.0) + 0.05 * rs.random_sample(n)
         data[c, t:t + n, 1] = [rs.randint(0, 3, n), rs.random_sample(n) - 0.5, np.full(n, 34.7),
                                np.full(n, -0.0), np.cumsum(rs.random_sample(n))][c % 5]
         data[c, t:t + n, 2] = 35.0 + 0.02 * mid ** 2 * (-1) ** c
