@@ -11,10 +11,10 @@ plain form (ad-doors.v1.json record_env).
 
 THE BREAKAGE ITS PLACE PREVENTS: cuda_driver.py is one of the sources the regional kernel-set digest is taken over
 (cuda_backend/regional_admission.py REGIONAL_KERNEL_SOURCES). The switch first lived there (doors commit 089db92aa),
-which moved the digest off MINTED_KERNEL_SET_SHA256, so every admitted limited-area class lapsed and a plain
-regional CUDA forecast was refused ("was minted at kernel set 3be7dc867d7fcd77... re-mint the class";
-tests/test_regional_forecast_anchor.py::test_a_different_cull_of_the_same_region_is_refused, 2026-11-11). Here the
-digested bytes stay as minted: the plain form is installed over the method at import time, and only when asked.
+which moved the digest off MINTED_KERNEL_SET_SHA256, so every admitted limited-area class lapsed: the admission
+check answered a plain regional CUDA configuration with "was minted at kernel set 3be7dc867d7fcd77... re-mint the
+class" (tests/test_regional_forecast_anchor.py::test_a_different_cull_of_the_same_region_is_refused, 2026-11-11).
+Here the digested bytes stay as minted: the plain form is installed over the method at import time, and only when asked.
 """
 
 from __future__ import annotations
