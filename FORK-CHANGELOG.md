@@ -11,6 +11,10 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
+  8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
+  Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
+  2 GiB; words on smaller domains do not change, and wide domains need less device memory.
 - WRF-Chem GOCART sulfur (`chem_sets = "gocart_simple"`, `"gocart_lite"`) runs on the regional route and the
   hex mesh. Both sets were refused before because no row held the three prescribed background oxidants. The
   catalog now carries them (`backg_oh`, `backg_h2o2`, `backg_no3`, mol mol-1, not transported). They are
