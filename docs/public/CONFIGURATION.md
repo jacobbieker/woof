@@ -750,7 +750,8 @@ is WRF's. It is not a WRF namelist key; set it in the TOML.
 `nest_keeps_parent_ice` (default `true` in correct mode, `false` in exact
 mode or with the correction umbrella off; finding FQ22) is set on a two-way
 Kessler nest (`mp_physics = 1`) whose parent runs Thompson
-(`mp_physics = 8`), a pair WRF does not allow. The nest carries no ice. With
+(`mp_physics = 8`), a pair WRF does not allow. It must cover the full depth;
+a partial-depth band ignores the key. The nest carries no ice. With
 `true` its feedback leaves the parent's cloud ice, snow and graupel alone,
 and the parent's microphysics is held on exactly the columns the nest feeds
 back, because the parent would otherwise freeze the nest's supercooled water

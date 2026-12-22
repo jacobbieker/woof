@@ -79,6 +79,18 @@ def test_a_checkpoint_classifies_what_the_hold_adds():
     assert nest_held._MARK.startswith(REBUILT_SCRATCH_PREFIXES)
 
 
+def test_each_tile_buffer_is_priced_with_its_own_save_columns():
+    parent = SimpleNamespace(grid_id=1, run=_run(mp_physics=8, nx=100, ny=100, nz=10))
+    nest = SimpleNamespace(grid_id=2, parent_grid_ratio=3, run=_run(
+        mp_physics=1, nested=True, nest_keeps_parent_ice=True, nx=120, ny=120, nz=10))
+    whole = nest_held.save_shapes(nest, parent)
+    side = 120 // 3 - 2 * nest.run.spec_zone
+    for columns, held in ((400, 400), (10_000, side * side)):
+        tile = nest_held.save_shapes(nest, parent, tile_columns=columns)
+        assert tile["mp_ring_save_qg_nest2"] == (10 * held,)
+        assert tile.keys() == whole.keys() - {nest_held._MARK}
+
+
 # ------------------------------------------------------------------ on a card
 def _tree(monkeypatch, *, steps=4, feedback=1, start=17, restart_s=0.0, n=48, **over):
     from tilestream import test_moving_nest as moving

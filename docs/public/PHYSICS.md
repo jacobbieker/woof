@@ -491,8 +491,8 @@ none, and the parent keeps its own. A full-depth child also holds the
 parent's microphysics on exactly the columns it feeds back
 (`nest_keeps_parent_ice`, on in correct mode). There the surface rain,
 radar reflectivity and latent heating are the child's. The effective radii
-radiation reads are the parent scheme's, from the child's liquid and the
-kept ice.
+radiation reads are those the parent scheme's step diagnoses from the
+child's liquid and the kept ice, before that step is undone.
 
 ## Microphysics (`mp_physics`)
 

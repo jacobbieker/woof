@@ -55,9 +55,11 @@ def window(coupler):
             (jhi + 1 - jlo, ihi + 1 - ilo))
 
 
-def save_shapes(dc, parent) -> dict[str, tuple[int, ...]]:
+def save_shapes(dc, parent, *, tile_columns=None) -> dict[str, tuple[int, ...]]:
     """The slots holding ``dc`` costs: the parent's saved columns and the
-    child's rain mark (priced on the child, whose parent is known there)."""
+    child's rain mark (priced on the child, whose parent is known there).
+    With ``tile_columns`` the most one tile buffer of a streamed ``parent``,
+    that many columns large, holds of its own (:func:`save_buffer`)."""
     from woof.core.microphysics_transition import feedback_kept_species
     from woof.core.physics_inventory import ring_guard_row
     run = dc.run
@@ -68,12 +70,14 @@ def save_shapes(dc, parent) -> dict[str, tuple[int, ...]]:
     ny, nx = run.ny // ratio - 2 * zone, run.nx // ratio - 2 * zone
     if ny <= 0 or nx <= 0:
         return {}
+    columns = ny * nx if tile_columns is None else min(ny * nx, int(tile_columns))
     row, tag = ring_guard_row(int(parent.run.mp_physics)), f"_nest{int(dc.grid_id)}"
     volumes = [n for n in row["state_fields"] if n not in DIAGNOSED] + ["refl_10cm"]
-    slots = {f"mp_ring_save_{n}{tag}": (parent.run.nz * ny * nx,) for n in volumes}
-    slots.update({f"mp_ring_save_{n}{tag}": (ny * nx,)
+    slots = {f"mp_ring_save_{n}{tag}": (parent.run.nz * columns,) for n in volumes}
+    slots.update({f"mp_ring_save_{n}{tag}": (columns,)
                   for n in tuple(row["surface_slots"]) + (BOOKED,)})
-    slots[_MARK] = (run.ny, run.nx)
+    if tile_columns is None:
+        slots[_MARK] = (run.ny, run.nx)
     return slots
 
 
