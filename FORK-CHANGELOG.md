@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Tests: a nested step and a global hex step fail when they make a host transfer that is not on a list with its reason,
+  and on Metal when an operation falls back to NumPy. The guard found one: `cupy.putmask` with one value, which clips
+  negative scalars in each hex step, now runs on the GPU. Same words.
 - Metal: `cupy.repeat` by one count runs on the GPU instead of the host; RRTMG's shortwave uses it for the solar
   flux of the bands. Same words; a 6 h global hex forecast takes the same time.
 - WRF-Hydro opt-in: `--wrf-hydro-version wrf_481` (`[wrf_hydro] version`, `WOOF_WRF_HYDRO_VERSION`) follows WRF

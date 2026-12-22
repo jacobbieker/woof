@@ -103,6 +103,21 @@ def test_repeat_by_one_count_stays_on_the_device(cp, monkeypatch):
     assert cp.repeat(device[0], 0, axis=0).shape == (0, 3)
 
 
+def test_putmask_with_one_value_stays_on_the_device(cp, monkeypatch):
+    """The hex step clips negative scalars with it once a step: the whole block went to the host and back."""
+    rng = np.random.default_rng(6)
+    for dtype, value in ((np.float32, 0), (np.float64, -0.0), (np.int32, 7)):
+        want = (rng.standard_normal((3, 5, 4)) * 9).astype(dtype)
+        want[0, 0] = np.array([-0.0, 1e-40, -1e-40, 3], dtype=np.float64).astype(dtype)
+        got = cp.asarray(want)
+        with monkeypatch.context() as m:
+            m.setattr(cp.ndarray, "get", lambda *a, **k: pytest.fail("putmask read the array back"))
+            mask = got < 0
+            cp.putmask(got, mask, value)
+        np.putmask(want, cp.asnumpy(mask), value)
+        assert cp.asnumpy(got).tobytes() == want.tobytes()
+
+
 def test_repeat_takes_device_counts(cp):
     counts = np.array([2, 0, 3], dtype=np.int64)
     out = cp.repeat(cp.arange(3, dtype=cp.int64), cp.asarray(counts))
