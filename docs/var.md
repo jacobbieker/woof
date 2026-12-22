@@ -1013,7 +1013,8 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
   `vt`. WRFDA's 3D-Var gives `w` an increment for radar only with `cloud_cv_options = 1`, which is not ported. `p`, `ps`
   and `rho` in `vt` are not perturbed, as in WRFDA. In FGAT each slot's `H'` is about its own first guess.
 - **Refused.** `--4dvar`, an ensemble, `--4denvar` and `--multi-inc` with radar, one file for FGAT or one per
-  slot for 3D-Var, and a slot count other than the observation files'. Reflectivity in the file is read, not used.
+  slot for 3D-Var, and a slot count other than the observation files'. Reflectivity in the file is read, not used:
+  WRFDA's reflectivity options and `cloud_cv_options = 1` are not ported.
 - **The bundle.** The files' names and SHA-256 and the option go into `recipe_sha256`; `notes.var.radar` has the
   counts of reports, levels, levels outside the column, and velocities used (and how many of them had a fall speed) and rejected.
 
@@ -1039,7 +1040,10 @@ spacing of each field's largest value.
 **Two WRFDA faults are corrected by default** (exact mode, `GPUWM_WRF_EXACT=1`, keeps them). Both concern the
 rain's fall speed: `da_get_innov_vector_radar` interpolates the surface pressure with two corner weights
 exchanged, and `da_radial_velocity_adj` multiplies the rain gradient by 0.001 where the transpose of its forward
-operator needs 1000, so the minimisation all but ignores rain in the radial velocity's fit. SIZES
+operator needs 1000, so the minimisation all but ignores rain in the radial velocity's fit.
+On the synthetic case (66 of its 1692 velocities have a fall speed) the corrections change the winds by at most
+1.3e-5 m/s without hydrometeor control variables. With `cloud_cv_options = 3` and radar only they change them by at
+most 0.019 m/s (0.0005 m/s RMS, of 0.32), and the largest rain increment goes from 3e-10 to 2.2e-4 kg/kg.
 
 ## Multi-incremental (opt-in, experimental)
 

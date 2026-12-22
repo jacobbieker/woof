@@ -336,11 +336,12 @@ def _device_cost(tier):
 
     sites, proj, xb = _case()
     nx, ny, nz = xb["t"].shape
-    b = bd.setup_be_regional(_synthetic(ni=nx, nj=ny, nk=nz, nb2d=2, cv_options=5), ix=nx, jy=ny, kz=nz, ds=12000.0,
-                             config=bd.BeConfig(cv_options=5, cloud_cv_options=3))
+    be = _synthetic(ni=nx, nj=ny, nk=nz, nb2d=2, cv_options=5)
+    b0, b = (bd.setup_be_regional(be, ix=nx, jy=ny, kz=nz, ds=12000.0,
+                                  config=bd.BeConfig(cv_options=5, cloud_cv_options=n)) for n in (0, 3))
     xbu = uxb(np.random.default_rng(5), nx, ny, nz)
     iv = rw.innovations(rw.radar_obs(sites, proj, **W), xb)
-    terms = [synthetic_obs(b, xbu, nobs=60, seed=41), rw.RadarTerm(iv, xb, with_hydro=True)]
+    terms = [synthetic_obs(b0, xbu, nobs=60, seed=41), rw.RadarTerm(iv, xb, with_hydro=True)]
     return VarCost.reference(b, xbu, terms) if tier == "reference" else VarCost.device(b, xbu, terms, tier)
 
 
