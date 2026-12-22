@@ -915,7 +915,18 @@ regime the surface layer computed in its ice call. The `regime` output field and
 revised MM5 layer and SFDDAGD, given that regime (`tools/ice_regime_wrf481_oracle`), word for word. Stock WRF gives no
 reference for the whole forecast, because it has the defect.
 
-SIZE_PLACEHOLDER
+**Size of the change.** Global 120 km, 20 December, 2 h, `guv_sfc = 3e-4`, analysis winds raised by 2 m/s, lowest level at
+23 m, 1,518 thick-ice cells, surface analysis nudging alone. With the correction against without it, over thick ice:
+
+| Field | rms | largest |
+|---|---|---|
+| Lowest-level zonal wind (m/s) | 0.029 | 0.18 |
+| Lowest-level meridional wind (m/s) | 0.037 | 0.21 |
+| Lowest-level potential temperature (K) | 0.018 | 0.17 |
+
+Elsewhere the lowest-level wind differs by less than 0.005 m/s rms (largest 0.25), carried there by the model's dynamics.
+With the correction skipped, and in exact mode, the run with both kinds of nudging matches the code before it word for
+word. Not run end to end: the MM5 surface layers (checked on columns) and the RRFS suite.
 
 ## What the receipts carry
 
