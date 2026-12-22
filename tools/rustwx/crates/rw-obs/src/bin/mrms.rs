@@ -82,6 +82,20 @@ const DEFAULT_REGION: &str = "CONUS";
 /// The QC'd column-max composite: the standard verification target for
 /// convection-permitting reflectivity.
 const DEFAULT_PRODUCT: &str = "MergedReflectivityQCComposite_00.50";
+/// The 3-D mosaic: one object per altitude (km above sea level).
+const REFLECTIVITY_LEVELS: [&str; 33] = [
+    "MergedReflectivityQC_00.50", "MergedReflectivityQC_00.75", "MergedReflectivityQC_01.00",
+    "MergedReflectivityQC_01.25", "MergedReflectivityQC_01.50", "MergedReflectivityQC_01.75",
+    "MergedReflectivityQC_02.00", "MergedReflectivityQC_02.25", "MergedReflectivityQC_02.50",
+    "MergedReflectivityQC_02.75", "MergedReflectivityQC_03.00", "MergedReflectivityQC_03.50",
+    "MergedReflectivityQC_04.00", "MergedReflectivityQC_04.50", "MergedReflectivityQC_05.00",
+    "MergedReflectivityQC_05.50", "MergedReflectivityQC_06.00", "MergedReflectivityQC_06.50",
+    "MergedReflectivityQC_07.00", "MergedReflectivityQC_07.50", "MergedReflectivityQC_08.00",
+    "MergedReflectivityQC_08.50", "MergedReflectivityQC_09.00", "MergedReflectivityQC_10.00",
+    "MergedReflectivityQC_11.00", "MergedReflectivityQC_12.00", "MergedReflectivityQC_13.00",
+    "MergedReflectivityQC_14.00", "MergedReflectivityQC_15.00", "MergedReflectivityQC_16.00",
+    "MergedReflectivityQC_17.00", "MergedReflectivityQC_18.00", "MergedReflectivityQC_19.00",
+];
 /// The altitude-above-MSL selector this product family is filed under.
 /// Verified against archived bytes from five separate years: every message
 /// carried level type 102 at 500 m, discipline 209 / category 10 / number 0.
@@ -243,6 +257,18 @@ fn decode_specs() -> Vec<ProductDecodeSpec> {
             coverage_ceiling: -0.5, no_echo_ceiling: None, fill: 0.0, accumulation_seconds: Some(3600),
         },
     ];
+    specs.extend(REFLECTIVITY_LEVELS.iter().map(|&product| ProductDecodeSpec {
+        product,
+        selector: None,
+        native_parameter: Some([209, 9, 0]),
+        quantity: "reflectivity",
+        units: UNITS_DBZ,
+        accepted_units: REFLECTIVITY_UNIT_MAPPINGS,
+        coverage_ceiling: NO_COVERAGE_CEILING_DBZ,
+        no_echo_ceiling: Some(NO_ECHO_CEILING_DBZ),
+        fill: MASKED_FILL_DBZ,
+        accumulation_seconds: None,
+    }));
     let known: Vec<&str> = specs.iter().map(|spec| spec.product).collect();
     let extra = table_specs(&known);
     specs.extend(extra);
@@ -1840,6 +1866,18 @@ mod tests {
         let reflectivity = decode_spec(DEFAULT_PRODUCT).unwrap();
         assert_eq!(reflectivity.normalize(-99.0, -35.0), (-35.0, true, true));
         assert_eq!(reflectivity.normalize(-999.0, -35.0), (-35.0, false, false));
+    }
+
+    #[test]
+    fn the_3d_mosaic_has_every_level_at_its_altitude() {
+        let levels: Vec<f64> = REFLECTIVITY_LEVELS.iter()
+            .map(|product| decode_spec(product).unwrap().native_altitude_m()).collect();
+        assert_eq!((levels[0], levels[11], levels[32]), (500.0, 3500.0, 19000.0));
+        assert!(levels.windows(2).all(|pair| pair[1] > pair[0]));
+        let spec = decode_spec("MergedReflectivityQC_02.25").unwrap();
+        assert_eq!(spec.normalize(-999.0, -35.0), (MASKED_FILL_DBZ, false, false));
+        assert_eq!(spec.normalize(-99.0, -35.0), (-35.0, true, true));
+        assert_eq!(spec.normalize(42.5, -35.0), (42.5, true, false));
     }
 
     #[test]
