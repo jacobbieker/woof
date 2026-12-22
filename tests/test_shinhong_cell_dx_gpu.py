@@ -102,7 +102,11 @@ def _seam(physics, dx_column=None):
     construct = {} if dx_column is None else {"dx_column_m": dx_column}
     selection = selections()["pbl.shinhong"]
     assert selection["bl_pbl_physics"] == 11
-    return build(dict(selection, **physics), **construct)
+    # A skin 10 K over the first level: a convective boundary layer, where
+    # the scale-aware partition reads the spacing (a stable one does not).
+    from mpas_column_physics_cases import NCOL
+    warm = {"tsk": np.full(NCOL, 310.0, np.float32)}
+    return build(dict(selection, **physics), extra_surface=warm, **construct)
 
 
 def _graded():
