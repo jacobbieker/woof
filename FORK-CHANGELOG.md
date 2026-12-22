@@ -13,6 +13,12 @@ releases and is kept as upstream wrote it.
   level gets. **Correct mode's numbers change** where Redi runs on a mesh with one-level edges, and
   nowhere else. The lane's tracer advection refuses one-level columns through the first halo, so today
   that needs `config_disable_tr_adv`, or a one-level cell beyond that halo. `'twice'` gives E3SM's words. Exact mode is unchanged.
+- New correction `wdm7_rain_fall_conserves_water` (correct-mode FQ21, default on; off in exact mode).
+  WRF 4.8.1's WDM7 (`mp_physics = 26`) caps the rain arriving at a level by what the level above still holds
+  after it was emptied, so rain is lost. A level now receives what the level above gave up. Default WDM7
+  results change. It matters for heavy rain at long steps: on idealised storm columns the loss is within 0.2% of
+  the rain at 6 and 20 s steps and 10 to 14% in the heaviest column at 60 s
+  (docs/wdm7_oracle_known_deltas.md).
 - `[hex_nests]` look sources from host arrays: `woof.hex.most_unstable_cape` (most-unstable CAPE and CIN
   over numpy columns) and `nest_look_dycore.updraft_helicity`. Held against the CUDA kernel's own source.
   A run on a card launches the same kernel as before.

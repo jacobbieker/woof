@@ -257,13 +257,19 @@ def launch_wdm7(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
                 rainnc, rainncv, snownc, snowncv,
                 graupelnc, graupelncv, hailnc, hailncv, sr, dt: float, *,
                 effc, effi, effs, count_status=None, positive_rain_transport=False,
-                version: str = "wrf_481") -> None:
+                version: str = "wrf_481",
+                conserving_rain_fall: bool = False) -> None:
     """Launch the separate stock WRF WDM7 unit, including its hail category.
 
     ``version`` is ``wdm7_version`` (woof.mp_generations): ``"wrf_481"``
     compiles WRF v4.8.1's mass-limited rain fall and wet-growth density
     switch (``WDM7_WRF481``), ``"wrf_461"`` the WRF v4.6.1-v4.8.0 unit.
+    ``conserving_rain_fall`` is ``RunConfig.wdm7_rain_fall_conserves_water``
+    (finding FQ21), read at ``"wrf_481"``: a level receives the rain the
+    level above gave up (needs ``positive_rain_transport``).
     """
+    if conserving_rain_fall and not positive_rain_transport:
+        raise ValueError("WDM7's conserving rain fall needs positive_rain_transport")
     from woof.mp_generations import generation
     generation("wdm7_version", version)
     _launch(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr, rho, pii,
@@ -271,7 +277,8 @@ def launch_wdm7(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
             graupelnc, graupelncv, hailnc, hailncv, sr, dt, effc=effc,
             effi=effi, effs=effs, hail_opt=0, count_status=count_status,
             positive_rain_transport=positive_rain_transport,
-            wdm7_wrf481=version == "wrf_481")
+            wdm7_wrf481=version == "wrf_481",
+            wdm7_conserving=conserving_rain_fall and version == "wrf_481")
 
 
 def _launch(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
@@ -279,7 +286,8 @@ def _launch(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
             rainnc, rainncv, snownc, snowncv,
             graupelnc, graupelncv, hailnc, hailncv, sr, dt: float, *,
             effc, effi, effs, hail_opt: int, count_status,
-            positive_rain_transport=False, wdm7_wrf481=False) -> None:
+            positive_rain_transport=False, wdm7_wrf481=False,
+            wdm7_conserving=False) -> None:
     hail = qh is not None
     scheme = "WDM7" if hail else "WDM6"
     if hail and (hailnc is None or hailncv is None):
@@ -343,7 +351,8 @@ def _launch(theta, qv, qc, qr, qi, qs, qg, qh, nn, nc, nr,
             "wdm7", "wdm7_column",
             tier + (("WDM_HAIL", 1),)
             + ((("WDM7_POSITIVE_RAIN_TRANSPORT", 1),) if positive_rain_transport else ())
-            + ((("WDM7_WRF481", 1),) if wdm7_wrf481 else ()))
+            + ((("WDM7_WRF481", 1),) if wdm7_wrf481 else ())
+            + ((("WDM7_CONSERVING_RAIN_FALL", 1),) if wdm7_conserving else ()))
         column_workspace.launch_columns(
             kernel, "wdm7", nz, ncol,
             (theta, qv, qc, qi, qr, qs, qg, qh, nn, nc, nr,
@@ -497,6 +506,7 @@ def _apply_family(state: DomainState, cfg: RunConfig, dt: float, *,
     from woof.core.microphysics import save_pre_mp_theta
     save_pre_mp_theta(state)
     if scheme.hail:
+        from woof.quirk_corrections import run_reads
         from woof.mp_generations import selected
         launch_wdm7(
             theta, state.qv, state.qc, state.qr, state.qi, state.qs,
@@ -507,7 +517,8 @@ def _apply_family(state: DomainState, cfg: RunConfig, dt: float, *,
             effc=state.effc, effi=state.effi, effs=state.effs,
             count_status=state.scratch((1,), 'wdm6_count_status', dtype=cp.uint32),
             positive_rain_transport=True,
-            version=selected(cfg, "wdm7_version"))
+            version=selected(cfg, "wdm7_version"),
+            conserving_rain_fall=run_reads(cfg, "wdm7_rain_fall_conserves_water"))
     elif scheme.graupel:
         launch_wdm6(
             theta, state.qv, state.qc, state.qr, state.qi, state.qs, state.qg,
