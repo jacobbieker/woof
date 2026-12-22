@@ -1883,8 +1883,12 @@ output word equals WRF v4.6.1's on a new aerosol/eclipse column oracle
 `tests/test_dudhia_sw_wrf461_parity.py`), in the default and strict
 builds. Without the inputs the kernel gives the same words as before.
 SWRAD has no slope term: WRF applies slope radiation in the surface
-driver. The forecast adapter is unchanged. It still runs without
-chemistry, and during an eclipse it scales its outputs by `1-obscur`.
+driver. The forecast adapter passes the eclipse obscuration (`ecobsc`)
+to the kernel as `obscur`, as WRF 4.6.1 does, instead of scaling its
+outputs afterwards: outside an eclipse (`obscur = 0`) the words are the
+same, and during one the heating, SWDOWN and GSW come from the dimmed
+SOLTOP (so a fully obscured sun returns SWRAD's night path). It still
+runs without chemistry. Other schemes are unchanged.
 
 ## Hex (MPAS) model
 
