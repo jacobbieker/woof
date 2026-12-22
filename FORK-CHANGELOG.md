@@ -13,6 +13,9 @@ releases and is kept as upstream wrote it.
   level gets. **Correct mode's numbers change** where Redi runs on a mesh with one-level edges, and
   nowhere else. The lane's tracer advection refuses one-level columns through the first halo, so today
   that needs `config_disable_tr_adv`, or a one-level cell beyond that halo. `'twice'` gives E3SM's words. Exact mode is unchanged.
+- `[hex_nests]` look sources from host arrays: `woof.hex.most_unstable_cape` (most-unstable CAPE and CIN
+  over numpy columns) and `nest_look_dycore.updraft_helicity`. Held against the CUDA kernel's own source.
+  A run on a card launches the same kernel as before.
 - Hex MPAS suite route: `--physics solar_sites=FILE` and `solar_history=1` (opt-in), as on the
   WOOF column route. The per-site PV sidecar (`solar_d01_<time>.nc`) is the WRF core's window on
   the nearest cells; the solar fields join the default `output` stream. One card, RRTMG
@@ -24,6 +27,10 @@ releases and is kept as upstream wrote it.
   that is not finite, or of 1e30 or more, is refused by name in the water and wherever else the start
   reads it. `'zero'` (opt-in) also zeroes the thickness and wind stress E3SM reads outside the water.
   Exact mode is unchanged.
+- MPAS-Ocean, E3SM lane: a `split_implicit` cold start refuses, in correct mode, a velocity beside the
+  water of one cell that is not finite, or is 1e30 or more, on the outermost halo's edges. Its start-up
+  does not reach those edges, so the value went into the step unseen. With `config_filter_btr_mode` the
+  velocity there is the given `normalBaroclinicVelocity`, which is held to the same. Exact mode is unchanged.
 - Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
   shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
   They are the band's own.

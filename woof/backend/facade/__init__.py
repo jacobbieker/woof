@@ -325,6 +325,24 @@ def matmul(a, b, out=None, **kwargs):
     return _host_matmul(a, b, **kwargs)
 
 
+def _signed_inf(x, out, compare):
+    """``cupy.isposinf``/``isneginf``: an infinity (``isinf``, whose binary64
+    form reads the words) of the asked sign, on the device."""
+    r = UFUNCS["logical_and"](UFUNCS["isinf"](x), UFUNCS[compare](x, 0))
+    if out is None:
+        return r
+    copyto(out, r)
+    return out
+
+
+def isposinf(x, out=None):
+    return _signed_inf(x, out, "greater")
+
+
+def isneginf(x, out=None):
+    return _signed_inf(x, out, "less")
+
+
 def moveaxis(a, source, destination):
     """A view, as CuPy's (a transpose of the same buffer)."""
     return _moveaxis_view(asarray(a), source, destination)
