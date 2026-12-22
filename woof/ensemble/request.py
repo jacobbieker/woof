@@ -103,6 +103,11 @@ class EnsembleRequest:
                 or self.base_seed < 0):
             raise ValueError("ensemble base_seed must be a nonnegative integer")
         thresholds = dict(self.thresholds)
+        # Calibrating a wind component asks for its raw mean and spread (batch_products.COMPONENT_THRESHOLDS).
+        if isinstance(self.calibration, dict) and isinstance(self.calibration.get("fields"), (list, tuple)):
+            for name in ("u10", "v10"):
+                if name in self.calibration["fields"]:
+                    thresholds.setdefault(name, [])
         # The reduction contract validates finite FP32 thresholds and units.
         requests, _ = default_product_requests(PRODUCT_THRESHOLDS, thresholds=thresholds, comparison=self.comparison)
         if isinstance(self.comparison, dict):
