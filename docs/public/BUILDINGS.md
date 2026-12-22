@@ -560,10 +560,10 @@ the leeward wall, down the windward one) over U(2H) H:
 
 | heated wall | WRF route, 2-D (4 identical rows) | WRF route, 3-D (20 rows), one value per start | hex, latitudes within 30° |
 |---|---|---|---|
-| none | 0.15 | 0.35, 0.29 | 0.15 |
+| none | 0.15 | 0.36, 0.30 | 0.15 |
 | leeward (upstream), 10 K | | 0.51 | 0.53 |
-| windward (downstream), 10 K | -0.03 | 0.37, 0.38 | 0.41 |
-| windward (downstream), 40 K | -0.10 | 0.53 | 0.43, 0.42 (minutes 6 to 10; there 0.18 unheated and 0.26 at 10 K) |
+| windward (downstream), 10 K | -0.03 | 0.42, 0.40 | 0.41 |
+| windward (downstream), 40 K | -0.10 | 0.41 | 0.43, 0.42 (minutes 6 to 10; there 0.18 unheated and 0.26 at 10 K) |
 
 A single value is a single run. Heat budgets close to
 0.4% on the WRF route and 1e-6 on the hex one.
@@ -580,10 +580,11 @@ windward wall's air warms by 0.078 K/s on the WRF route and 0.073 on the hex
 one. The hex flux is the lower there, 174 against 233 W per m2 of smooth
 wall, and level with the WRF route's once the flow has developed.
 
-**How far to trust it.** On the 3-D WRF route 10 K at the windward wall
-changes the vortex by about as much as another start does; only 40 K
-strengthens it clearly. The hex route shows more at 10 K mainly because its
-unheated vortex is weaker, about half the 3-D WRF route's. That rests on one
+**How far to trust it.** On the 3-D WRF route a heated windward wall does not
+weaken the vortex; it strengthens it a little, by about as much as two
+unheated starts differ. The 40 K run swings from -0.06 to 0.75 between
+minutes. The hex route shows a larger gain mainly because its unheated vortex
+is weaker, about half the 3-D WRF route's. That rests on one
 hex run which is itself unsteady (0.10 to 0.53 by minute, 0.04 to 0.26 by
 band of latitude), and its reason is not established.
 
