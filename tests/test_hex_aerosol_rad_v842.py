@@ -57,6 +57,8 @@ def test_gridded_fields_need_one_card_and_a_fixed_mesh():
     assert refusal(gridded) is None and refusal(gridded, moving=SimpleNamespace(fixed_mesh=True)) is None
     assert "moving region" in refusal(gridded, moving=SimpleNamespace())
     assert "same-host rank" in refusal(gridded, execution=object())
+    # a checkpointed or resumed run of one card (features_v842.CyclingExecution)
+    assert refusal(gridded, execution=SimpleNamespace(single_card=True), moving=SimpleNamespace(fixed_mesh=True)) is None
     assert refusal(fixed, execution=object(), moving=SimpleNamespace()) is None
     assert refusal(_route([])) is None
 

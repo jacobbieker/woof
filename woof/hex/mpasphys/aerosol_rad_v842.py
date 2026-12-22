@@ -111,7 +111,8 @@ def runtime_refusal(config, *, execution, moving) -> str | None:
     aerosol = getattr(config, "aerosol_radiation", None)
     if aerosol is None or not aerosol.gridded:
         return None
-    where = ("a same-host rank or local-time-stepping run" if execution is not None else
+    where = ("a same-host rank or local-time-stepping run"
+             if execution is not None and not getattr(execution, "single_card", False) else
              "a moving region" if moving is not None and not getattr(moving, "fixed_mesh", False) else None)
     return None if where is None else (f"aer_opt=2's gridded fields are put on one card's fixed mesh before the run "
                                        f"starts; {where} is not served.  Fixed values (aer_*_opt=1) are")
