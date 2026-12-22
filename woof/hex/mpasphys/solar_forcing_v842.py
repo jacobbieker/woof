@@ -39,6 +39,15 @@ class TsiConfig:
         return {"solar_tsi_opt": 1, "solar_tsi_source": self.solar_tsi_source, "solar_tsi_mode": self.solar_tsi_mode}
 
 
+def require_cuda_shortwave(config, name: str) -> None:
+    """Refuse ``name`` when the shortwave slot runs MPAS's own Fortran, which would never read it."""
+    from .driver_v842 import Backend
+    backend = config.backends["radiation_sw"]
+    if backend != Backend.HEX_CUDA:
+        raise ValueError(f"--physics {name} needs radiation_sw on hex-cuda: MPAS's own Fortran RRTMG ({backend}) "
+                         "does not read it")
+
+
 def configure(config, given: Mapping[str, str]):
     """``config`` (a DriverConfig) with the TSI forcing the ``--physics`` keys ask for."""
     if not given:
@@ -60,6 +69,7 @@ def configure(config, given: Mapping[str, str]):
                          "(config_radt_sw_scheme='rrtmg_sw'); this run has "
                          f"radiation_sw={config.selectors.get('radiation_sw')!r} on the "
                          f"{table} table")
+    require_cuda_shortwave(config, "solar_tsi_opt=1")
     if str(config.service_backends.get("farms_sw", "off")) != "off":
         raise ValueError("--physics solar_tsi_opt=1 with FARMS (swint_opt=2): FARMS recomputes the surface shortwave "
                          "every step from its own solar constant, outside the radiation call the TSI factor scales")
@@ -90,6 +100,12 @@ def segment_seconds(session) -> float:
     checkpoint: a continuation's physics clock runs on from the original run's start (physics_clock_offset), while
     the MPAS clock starts at the checkpoint."""
     return float(session.native.clock_state.elapsed)
+
+
+def call_factor(session, call) -> float:
+    """``TSI(t) / reference`` at a shortwave call.  ``call.time_seconds`` is not the time to ask for: see
+    :func:`segment_seconds`."""
+    return variability(session).factor(segment_seconds(session))
 
 
 def scale_shortwave(out: dict[str, Any], factor: float) -> dict[str, Any]:
