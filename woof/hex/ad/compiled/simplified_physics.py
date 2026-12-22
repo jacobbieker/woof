@@ -523,7 +523,7 @@ __device__ __noinline__ void eval_k_profile_f32(
 // NOT inlined, for the same NVRTC 12.9 miscompile as eval_k_profile_f32: inlined into the boundary-layer reverse kernel
 // it gave reverse values of 1e31 where the same code built with -G, or with this line, matches finite differences to
 // 4e-7 in double.
-// Inlined on Metal, whose compiler gets the out-of-line solve wrong: theta came back NaN in every column.
+// Both solves are inlined on Metal, whose compiler gets them wrong out of line: NaN in the boundary layer.
 #ifdef __WOOF_METAL__
 __device__ __forceinline__
 #else
@@ -544,8 +544,12 @@ void thomas_fwd_f32(const int K, const float* a, const float* b, const float* c,
 }
 
 // lam = A^-T ybar for the tridiagonal A = (a sub, b diagonal, c super)
-__device__ __noinline__ void thomas_adj_f32(const int K, const float* a, const float* b, const float* c,
-                                               const float* ybar, float* lam) {
+#ifdef __WOOF_METAL__
+__device__ __forceinline__
+#else
+__device__ __noinline__
+#endif
+void thomas_adj_f32(const int K, const float* a, const float* b, const float* c, const float* ybar, float* lam) {
     float aT[KPBL], cT[KPBL];
     aT[0] = 0.0f;
     for (int k = 1; k < K; ++k) aT[k] = c[k - 1];
