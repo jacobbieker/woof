@@ -54,6 +54,7 @@ import numpy as np
 
 from .edit_spec import (CONTROL, MODEL_KINDS, NOISE, RECEIPT_SCHEMA, SCHEMA_ID, EditRefusal, canonical_sha256,
                         check_spec, edit_with_defaults, forecast_names, noise_runs, schema_text, validate_edit)
+from woof.proc_identity import signal_group
 
 #: The cells a member's balance check is read over are named in this file for every forecast of the set.
 REGIONS_FILE = "balance-regions.npz"
@@ -423,15 +424,15 @@ class Forecast:
                         reason = watch()
                         if reason:
                             self.stopped = reason
-                            os.killpg(process.pid, signal.SIGTERM)
+                            signal_group(process.pid, signal.SIGTERM)
                     time.sleep(2.0)
             finally:
                 if process.poll() is None:
-                    os.killpg(process.pid, signal.SIGTERM)
+                    signal_group(process.pid, signal.SIGTERM)
                     try:
                         process.wait(timeout=30)
                     except subprocess.TimeoutExpired:
-                        os.killpg(process.pid, signal.SIGKILL)
+                        signal_group(process.pid, signal.SIGKILL)
                         process.wait()
         return {"returncode": process.returncode, "wall_seconds": round(time.monotonic() - started, 1),
                 "peak_process_vram_mib": peak or None, "log": str(self.log), "stopped": self.stopped}

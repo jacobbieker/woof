@@ -120,6 +120,12 @@ def test_a_checkpoint_route_on_the_runs_own_mesh_is_not_partitioned():
     assert not nudging_partitioned(None, SimpleNamespace(fixed_mesh=True))      # --checkpoint-hours / resume
     assert nudging_partitioned(None, SimpleNamespace(fixed_mesh=False))         # a moving nest
     assert nudging_partitioned(object(), None)                                  # a rank/rate-class split
+    # the one-card execution every checkpoint route runs under, and its gathering child on ranks
+    from woof.hex.mpasphys.features_v842 import CyclingExecution, MpiCycling
+    one, ranks = (object.__new__(cls) for cls in (CyclingExecution, MpiCycling))
+    assert not nudging_partitioned(one, SimpleNamespace(fixed_mesh=True))
+    assert nudging_partitioned(one, SimpleNamespace(fixed_mesh=False))
+    assert nudging_partitioned(ranks, SimpleNamespace(fixed_mesh=True))
 
 
 def test_nudging_works_on_a_copy_of_the_lent_scalar_sources():
@@ -128,3 +134,12 @@ def test_nudging_works_on_a_copy_of_the_lent_scalar_sources():
     assert not forcing_writes_scalar_sources(SimpleNamespace(stochastic=None, iau=None, nudging=None))
     for name in ("stochastic", "iau", "nudging"):
         assert forcing_writes_scalar_sources(SimpleNamespace(**{name: object()}))
+
+
+def test_a_resume_dates_its_analyses_from_the_original_start():
+    from woof.hex.mpasphys.runtime_v842 import nudging_clock
+
+    layout = SimpleNamespace(configs={"config_start_time": "2026-12-20_01:00:00"})   # on a resume, the checkpoint's
+    route = SimpleNamespace(origin_time="2026-12-20_00:00:00", offset_seconds=3600.0)
+    assert nudging_clock(layout, route, resumed=True, steps=6, dt=600.0) == ("2026-12-20_00:00:00", 7200.0)
+    assert nudging_clock(layout, None, resumed=False, steps=6, dt=600.0) == ("2026-12-20_01:00:00", 3600.0)
