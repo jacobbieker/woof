@@ -1,0 +1,485 @@
+"""SFIRE on the hex mesh: a regular fire grid under a region of cells (opt-in).
+
+The fire itself is the WRF route's SFIRE, called unchanged: :class:`woof.core.sfire.FireState`
+(level set, ignition, fuel, heat and water release, WRF v4.7.1 ``module_fr_fire_*``) and
+:mod:`woof.core.sfire_atm` (WRF's fire-wind log law and the release of the fire's heat and water
+into the air columns).  This module is only the exchange between that fire grid and the cells.
+
+GRID.  ``ny_f x nx_f`` fire cells of ``dx_f x dy_f`` metres on the tangent plane at the patch
+centre (gnomonic: great circles are straight lines on it), x east and y north at the centre.  The
+fire coordinates are WRF's ideal ones: the fire cell ``(i, j)`` (zero-based) has its centre at
+``((i + 0.5) dx_f, (j + 0.5) dy_f)`` from the patch's south-west corner, so ignition lines are
+written in metres exactly as for a WRF ideal fire whose domain starts at the same corner.
+
+WINDS DOWN (once per atmosphere step, from the step-start state).  Each cell's (x, y) wind on
+every level is the least-squares fit to its edges' normal winds; WRF's log law
+(``sfire_atm.log_wind_at_height``: zero at the roughness height, the lowest mass level's wind
+above it) takes it to ``fire_wind_height``; each fire cell then takes the linear (barycentric)
+interpolation in the Delaunay triangle of cell centres that holds it (WRF interpolates its
+mass-point winds bilinearly onto the fire grid).
+
+FLUXES UP.  Each fire cell belongs whole to the Voronoi cell holding its centre (the nearest
+cell centre).  A cell's ground heat and water flux is the fire cells' sum times
+``dx_f dy_f / areaCell`` (WRF's ``sum_2d_cells`` average over the ``sr_x sr_y`` fire cells of an
+atmosphere cell is this sum for a rectangular cell), times ``fire_atm_feedback``.  The total power
+is the fire grid's to rounding.  The sums run in a fixed order: deterministic.
+
+TENDENCIES.  ``sfire_atm.fire_tendency`` on the patch cells as ``ny = 1`` columns, decoupled
+(``mu = 1, c1h = 0, c2h = 1``; ``rho = rho_zz zz``) gives WRF's ``d theta/dt`` and ``d qv/dt``
+(exponential release with ``fire_ext_grnd``, or the truncated Gaussian, ``fire_sfc_flx = 1``).  As
+WRF holds RTHFRTEN/RQVFRTEN through the step, the patch holds coupled sources through every RK
+stage of every dynamics subcycle: ``rho_zz ((1 + Rv/Rd qv) dtheta/dt + theta Rv/Rd dqv/dt)`` on the
+``rho_zz theta_m`` tendency (after the stage's dynamics, mixing and physics, beside the obstacle
+heat) and ``rho_zz dqv/dt`` on the transport's qv tendency.  A run with no qv row (``qv_index
+= -1``) takes the heat only, and the receipt says the water was not applied.
+
+OFF.  ``CudaDryDycoreDriver.fire_patch`` is None: the step tests one attribute; nothing is
+imported, allocated or launched.  Phase 1 is a Python API (and the idealised case
+:mod:`woof.verify.cases.hex_fire_patch`): flat ground, fuel category constant, CUDA, one card, the
+shared v8.4.1+ RK stage loop, fixed step, no restart.  Everything else is refused by name.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import math
+from typing import Any
+
+import numpy as np
+
+#: The WRF &fire keys phase 1 does not carry, with the reason (refused when set away from WRF's default).
+_PHASE1_REFUSALS = {
+    "fmoist_run": "the fuel-moisture model needs the surface fields of a physics run (later phase)",
+    "fmoist_interp": "the fuel-moisture model needs the surface fields of a physics run (later phase)",
+    "fmoist_only": "the fuel-moisture model needs the surface fields of a physics run (later phase)",
+    "fire_is_real_perim": "observed perimeters need the fire static builders on the patch (later phase)",
+    "fire_lsm_zcoupling": "the z-coupled fire wind is a later phase",
+    "fire_suppression": "suppression on a patch is a later phase",
+    "fire_smoke": "fire smoke on hex is a later phase",
+    "fire_static": "fire static bundles on a patch are a later phase",
+    "fire_test_steps": "the fire test-step mode belongs to the WRF route",
+    "fire_print_msg": "the fire print belongs to the WRF route",
+    "fire_print_file": "the fire print belongs to the WRF route",
+    "fs_firebrand_gen_lim": "spotting on a patch is a later phase",
+}
+
+
+@dataclass(frozen=True)
+class FirePatchSettings:
+    """Where the fire grid lies and how fine it is; ``fire`` holds the WRF &fire keys
+    (:class:`woof.sfire_config.FireRunFields` names) for the fire itself."""
+
+    centre_lat_deg: float
+    centre_lon_deg: float
+    nx: int
+    ny: int
+    dx: float
+    dy: float
+    #: Roughness length (m) of the cells under the patch, for the fire-wind log law.
+    z0: float = 0.1
+    fire: dict = field(default_factory=dict)
+
+    def validate(self) -> None:
+        for name in ("centre_lat_deg", "centre_lon_deg", "dx", "dy", "z0"):
+            if not math.isfinite(float(getattr(self, name))):
+                raise ValueError(f"fire patch {name} must be finite")
+        if not -90.0 < self.centre_lat_deg < 90.0:
+            raise ValueError("fire patch centre latitude must lie strictly between the poles")
+        for name in ("nx", "ny"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or int(value) != value or value < 4:
+                raise ValueError(f"fire patch {name} must be an integer of at least 4 fire cells")
+        if min(self.dx, self.dy, self.z0) <= 0:
+            raise ValueError("fire patch dx, dy and z0 must be positive")
+
+    def fire_fields(self):
+        """The WRF &fire configuration (SFIRE on, ``ifire = 2``), checked for phase 1."""
+        from woof.sfire_config import FIRE_CONFIG_FIELDS, FireRunFields
+        unknown = sorted(set(self.fire) - set(FIRE_CONFIG_FIELDS))
+        if unknown:
+            raise ValueError(f"fire patch: unknown &fire keys {unknown}")
+        for key in ("ifire", "sr_x", "sr_y"):
+            if key in self.fire:
+                raise ValueError(f"fire patch: {key} is set by the patch (SFIRE on, its own fire grid), "
+                                 "not by the &fire keys")
+        cfg = FireRunFields(**{**dict(self.fire), "ifire": 2, "sr_x": 1, "sr_y": 1})
+        defaults = FireRunFields()
+        for key, reason in _PHASE1_REFUSALS.items():
+            if getattr(cfg, key) != getattr(defaults, key):
+                raise ValueError(f"fire patch: {key}={getattr(cfg, key)!r} is refused: {reason}")
+        if cfg.fire_fuel_read not in (-1, 0):
+            raise ValueError("fire patch: only a constant fuel category (fire_fuel_read 0) is carried in phase 1")
+        if cfg.fire_fmc_read != 1:
+            raise ValueError("fire patch: phase 1 takes the fuel table's moisture (fire_fmc_read 1)")
+        for i in range(1, 6):
+            if getattr(cfg, f"fire_ignition_start_lon{i}") or getattr(cfg, f"fire_ignition_start_lat{i}"):
+                raise ValueError("fire patch: ignitions are given in the patch's metres "
+                                 "(fire_ignition_start_x/y), not in longitude/latitude, in phase 1")
+        from woof.sfire_config import validate_fuel_subcell_geometry
+        validate_fuel_subcell_geometry(cfg)
+        for key in ("fire_wind_height", "fire_ext_grnd", "fire_ext_crwn", "fire_tg_ub"):
+            value = getattr(cfg, key)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError(f"fire patch: {key} must be finite and positive")
+        if not math.isfinite(cfg.fire_atm_feedback) or cfg.fire_atm_feedback < 0:
+            raise ValueError("fire patch: fire_atm_feedback must be finite and nonnegative")
+        if cfg.fire_sfc_flx not in (0, 1):
+            raise ValueError("fire patch: fire_sfc_flx must be 0 (exponential) or 1 (truncated Gaussian)")
+        return cfg
+
+
+# ---------------------------------------------------------------------------------------------
+# Geometry (host, float64, once)
+
+
+def _unit(v):
+    return v / np.linalg.norm(v, axis=-1, keepdims=True)
+
+
+def _frame(lat_deg, lon_deg):
+    lat, lon = math.radians(lat_deg), math.radians(lon_deg)
+    centre = np.array([math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat)])
+    east = np.array([-math.sin(lon), math.cos(lon), 0.0])
+    north = np.array([-math.sin(lat) * math.cos(lon), -math.sin(lat) * math.sin(lon), math.cos(lat)])
+    return centre, east, north
+
+
+@dataclass(frozen=True)
+class FirePatchGeometry:
+    """The fixed exchange between the fire grid and the cells."""
+
+    shape: tuple          # (ny_f, nx_f) physical fire cells
+    dx: float
+    dy: float
+    radius: float
+    #: Mesh indices of the cells the patch reads or writes (owners first, then wind-only cells).
+    cells: np.ndarray
+    #: How many of ``cells`` own fire cells (receive heat and water).
+    n_owner: int
+    #: (ny_f, nx_f) index into ``cells`` of the Voronoi cell holding each fire cell.
+    owner: np.ndarray
+    #: (ny_f, nx_f, 3) indices into ``cells`` and barycentric weights of each fire cell's triangle.
+    triangle: np.ndarray
+    weight: np.ndarray
+    #: (n_owner, k) flat fire-cell indices owned by each owner cell, padded with ``ny_f * nx_f``.
+    members: np.ndarray
+    #: (n_owner,) dx_f dy_f / areaCell.
+    area_ratio: np.ndarray
+    #: (len(cells), maxEdges) edges and (len(cells), 2, maxEdges) least-squares (x, y) weights.
+    edges: np.ndarray
+    pinv: np.ndarray
+
+    def receipt(self) -> dict:
+        counts = (self.members < self.shape[0] * self.shape[1]).sum(axis=1)
+        return dict(fire_shape=list(self.shape), fire_dx_m=self.dx, fire_dy_m=self.dy,
+                    owner_cells=int(self.n_owner), wind_cells=int(self.cells.size),
+                    fire_cells_per_owner=[int(counts.min()), int(counts.max())])
+
+
+def build_geometry(mesh, settings: FirePatchSettings) -> FirePatchGeometry:
+    """The patch geometry on ``mesh`` (a woof hex mesh with MPAS arrays and ``sphere_radius``)."""
+    settings.validate()
+    a = mesh.arrays
+    radius = float(mesh.attrs["sphere_radius"])
+    xyz = lambda p: np.stack([np.asarray(a["x" + p], np.float64), np.asarray(a["y" + p], np.float64),
+                              np.asarray(a["z" + p], np.float64)], axis=1)
+    cell_xyz = _unit(xyz("Cell"))
+    centre, east, north = _frame(settings.centre_lat_deg, settings.centre_lon_deg)
+    ny, nx, dx, dy = int(settings.ny), int(settings.nx), float(settings.dx), float(settings.dy)
+    width, height = nx * dx, ny * dy
+    if max(width, height) > 0.2 * radius:
+        raise ValueError(f"fire patch {width:g} m x {height:g} m is too large for one tangent plane "
+                         f"on a sphere of radius {radius:g} m (at most 0.2 R a side)")
+    # Fire-cell centres: tangent-plane metres from the patch centre, then onto the sphere.
+    fx = (np.arange(nx) + 0.5) * dx - 0.5 * width
+    fy = (np.arange(ny) + 0.5) * dy - 0.5 * height
+    X, Y = np.meshgrid(fx, fy)
+    P = _unit(centre[None, None] + (X[..., None] * east + Y[..., None] * north) / radius)
+    # Candidate cells: within the patch's half-diagonal plus a few cell spacings of the centre.
+    dc = np.asarray(a["dcEdge"], np.float64)
+    reach = (0.5 * math.hypot(width, height) + 4.0 * float(dc.max())) / radius
+    near = np.flatnonzero(cell_xyz @ centre > math.cos(min(reach, 1.0)))
+    flat = P.reshape(-1, 3)
+    owner_mesh = near[np.argmax(flat @ cell_xyz[near].T, axis=1)]        # nearest generator = Voronoi cell
+    # Gnomonic plane coordinates of the candidate cells.
+    def plane(points):
+        d = points @ centre
+        if np.any(d <= 0.5):
+            raise ValueError("fire patch reaches too far round the sphere for its tangent plane")
+        return np.stack([radius * (points @ east) / d, radius * (points @ north) / d], axis=-1)
+    voc = np.asarray(a["verticesOnCell"], np.int64)
+    neoc = np.asarray(a["nEdgesOnCell"], np.int64)
+    cov = np.asarray(a["cellsOnVertex"], np.int64)
+    n_cells = cell_xyz.shape[0]
+    point = np.stack([X.ravel(), Y.ravel()], axis=1)
+    best_min = np.full(point.shape[0], -np.inf)
+    best_tri = np.zeros((point.shape[0], 3), np.int64)
+    best_w = np.zeros((point.shape[0], 3))
+    for slot in range(voc.shape[1]):
+        used = slot < neoc[owner_mesh]
+        vert = voc[owner_mesh, slot]
+        tri = cov[np.where(used, vert, 0)]
+        ok = used & np.all((tri >= 0) & (tri < n_cells), axis=1)
+        tri = np.where(ok[:, None], tri, 0)
+        q = plane(cell_xyz[tri.reshape(-1)]).reshape(-1, 3, 2)
+        a0, a1, a2 = q[:, 0], q[:, 1], q[:, 2]
+        det = (a1[:, 0] - a0[:, 0]) * (a2[:, 1] - a0[:, 1]) - (a2[:, 0] - a0[:, 0]) * (a1[:, 1] - a0[:, 1])
+        det = np.where(det == 0, np.nan, det)
+        w1 = ((point[:, 0] - a0[:, 0]) * (a2[:, 1] - a0[:, 1]) - (a2[:, 0] - a0[:, 0]) * (point[:, 1] - a0[:, 1])) / det
+        w2 = ((a1[:, 0] - a0[:, 0]) * (point[:, 1] - a0[:, 1]) - (point[:, 0] - a0[:, 0]) * (a1[:, 1] - a0[:, 1])) / det
+        w = np.stack([1.0 - w1 - w2, w1, w2], axis=1)
+        low = np.where(ok, np.nan_to_num(w.min(axis=1), nan=-np.inf), -np.inf)
+        better = low > best_min
+        best_min = np.where(better, low, best_min)
+        best_tri[better], best_w[better] = tri[better], w[better]
+    if np.any(best_min < -1e-9):
+        raise ValueError("fire patch: a fire cell lies in no Delaunay triangle around its Voronoi cell; "
+                         "the mesh is not well centred there")
+    best_w = np.clip(best_w, 0.0, None)
+    best_w /= best_w.sum(axis=1, keepdims=True)
+    owners = np.unique(owner_mesh)
+    extra = np.setdiff1d(np.unique(best_tri), owners)
+    cells = np.concatenate([owners, extra])
+    index = np.full(n_cells, -1, np.int64)
+    index[cells] = np.arange(cells.size)
+    owner = index[owner_mesh].reshape(ny, nx)
+    triangle = index[best_tri].reshape(ny, nx, 3)
+    order = np.argsort(owner.ravel(), kind="stable")
+    counts = np.bincount(owner.ravel(), minlength=owners.size)
+    members = np.full((owners.size, int(counts.max())), ny * nx, np.int64)
+    start = np.concatenate([[0], np.cumsum(counts)[:-1]])
+    for c in range(owners.size):
+        members[c, :counts[c]] = order[start[c]:start[c] + counts[c]]
+    area = np.asarray(a["areaCell"], np.float64)[owners]
+    # Least-squares (x, y) cell winds from the cells' edge normal winds (normal: cellsOnEdge[0] -> [1]).
+    coe = np.asarray(a["cellsOnEdge"], np.int64)
+    eoc = np.asarray(a["edgesOnCell"], np.int64)[cells]
+    used = np.arange(eoc.shape[1])[None] < neoc[cells][:, None]
+    slot = np.where(used, eoc, 0)
+    mid = _unit(xyz("Edge")[slot.reshape(-1)])
+    n = cell_xyz[coe[slot.reshape(-1), 1]] - cell_xyz[coe[slot.reshape(-1), 0]]
+    n -= np.sum(n * mid, 1)[:, None] * mid
+    n = _unit(n).reshape(*slot.shape, 3)
+    A = np.stack([n @ east, n @ north], axis=-1) * used[..., None]
+    pinv = np.linalg.pinv(A)                                            # (cells, 2, maxEdges)
+    return FirePatchGeometry(
+        shape=(ny, nx), dx=dx, dy=dy, radius=radius, cells=cells, n_owner=int(owners.size), owner=owner,
+        triangle=triangle, weight=best_w.reshape(ny, nx, 3), members=members,
+        area_ratio=(dx * dy) / area, edges=slot, pinv=pinv)
+
+
+# ---------------------------------------------------------------------------------------------
+# The coupled patch (CUDA)
+
+
+def refuse_driver(driver) -> None:
+    """Name a driver whose step does not carry the fire patch."""
+    from .cuda_driver import CudaDryDycoreDriver
+
+    if not isinstance(driver, CudaDryDycoreDriver):
+        raise ValueError(f"fire patch: it acts in the resident hex dycore driver; {type(driver).__name__} is not one")
+    if type(driver)._advance_dynamics_subcycle_v841 is not CudaDryDycoreDriver._advance_dynamics_subcycle_v841:
+        raise ValueError(f"fire patch: the {type(driver).__name__} dycore runs its own RK stage loop, which "
+                         "does not carry the fire's heat; run the MPAS-A dycore")
+    if type(driver)._step_device_v841 is not CudaDryDycoreDriver._step_device_v841:
+        raise ValueError(f"fire patch: the {type(driver).__name__} dycore runs its own step, which does not "
+                         "advance the fire")
+    if driver.source_release == "v8.2.3":
+        raise ValueError("fire patch: needs the v8.4.1+ dycore lane")
+    from woof.backend import active
+    if active() != "cuda":
+        raise ValueError(f"fire patch: phase 1 runs on CUDA; the {active()} backend is a later phase")
+    if getattr(driver, "subcycle_graphs", None) is not None:
+        raise RuntimeError("fire patch: attach before the subcycle graphs; a captured graph would replay "
+                           "without the fire's heat")
+    if getattr(driver, "regional_v841", None) is not None:
+        raise ValueError("fire patch: limited-area meshes are a later phase")
+    if getattr(driver, "obstacles", None) is not None:
+        raise ValueError("fire patch: obstacles and a fire patch together are a later phase")
+
+
+class HexFirePatch:
+    """One fire grid coupled to the resident hex dycore (``driver.fire_patch``)."""
+
+    def __init__(self, driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = None,
+                 time_start: float = 0.0):
+        refuse_driver(driver)
+        cp = driver.cp
+        self.cp = cp
+        self.cfg = settings.fire_fields()
+        self.settings = settings
+        self.geometry = g = build_geometry(mesh, settings)
+        nlev = int(driver.nlev)
+        zgrid = np.asarray(cp.asnumpy(driver.atmosphere.vertical.zgrid), np.float64)
+        if zgrid.shape[0] != nlev + 1:
+            raise ValueError(f"fire patch: zgrid {zgrid.shape} is not (nlev + 1, nCells)")
+        ground = zgrid[0, g.cells]
+        if np.ptp(ground) != 0.0:
+            raise ValueError("fire patch: phase 1 needs flat ground under the patch (terrain is a later phase)")
+        from .obstacles import _qv_index
+        self.qv_index = _qv_index(driver) if qv_index is None else int(qv_index)
+        if self.qv_index >= int(driver.atmosphere.state.scalars.shape[0]):
+            raise ValueError(f"fire patch: qv row {self.qv_index} is not in the scalar block")
+        self.nlev = nlev
+        self.dt = float(driver.config.config_dt)
+        if not math.isfinite(self.dt) or self.dt <= 0:
+            raise ValueError("fire patch: the dycore step must be finite and positive")
+        f32 = lambda x: cp.asarray(np.ascontiguousarray(x, np.float32))
+        i32 = lambda x: cp.asarray(np.ascontiguousarray(x, np.int32))
+        self.cells = i32(g.cells)
+        self.owners = i32(g.cells[:g.n_owner])
+        self.edges = i32(g.edges)
+        self.pinv_x = f32(g.pinv[:, 0, :])
+        self.pinv_y = f32(g.pinv[:, 1, :])
+        self.tri = [i32(g.triangle[..., k]) for k in range(3)]
+        self.bary = [f32(g.weight[..., k]) for k in range(3)]
+        self.members = i32(g.members)
+        self.area_ratio = f32(g.area_ratio)
+        z = zgrid[:, g.cells]
+        mass = 0.5 * (z[1:] + z[:-1]) - z[0][None]
+        # The log law reads up to the first mass level above fire_wind_height (and at least two).
+        above = np.flatnonzero(np.all(mass > self.cfg.fire_wind_height, axis=1))
+        self.wind_levels = int(max(2, min(nlev, (above[0] + 1) if above.size else nlev)))
+        self.wind_heights = f32(mass[:self.wind_levels, None, :])
+        self.z0 = f32(np.full((1, g.cells.size), settings.z0))
+        zo = z[:, :g.n_owner]
+        self.z_at_w = f32(zo[:, None, :])
+        self.dz = f32(np.diff(zo, axis=0)[:, None, :])
+        self.terrain = f32(zo[0][None, :])
+        self.mu = cp.ones((1, g.n_owner), cp.float32)
+        self.c1h = cp.zeros(nlev, cp.float32)
+        self.c2h = cp.ones(nlev, cp.float32)
+        self.zz = cp.ascontiguousarray(driver.atmosphere.vertical.zz[:, self.owners])
+        self.state = self._fire_state(time_start)
+        self.held_theta = None
+        self.held_qv = None
+        self.steps = 0
+        self.launches = 0
+        self.power_w = None
+        self._receipt = dict(geometry=g.receipt(), qv_index=self.qv_index, wind_levels=self.wind_levels,
+                             water=("applied to scalar row %d" % self.qv_index if self.qv_index >= 0
+                                    else "not applied: the run carries no qv row"),
+                             fire_atm_feedback=float(self.cfg.fire_atm_feedback), z0_m=float(settings.z0),
+                             centre_lat_deg=float(settings.centre_lat_deg),
+                             centre_lon_deg=float(settings.centre_lon_deg))
+
+    def _fire_state(self, time_start):
+        """``FireState`` as the WRF route's coupler builds it: halo 1, flat, constant fuel."""
+        cp = self.cp
+        from woof.core.sfire import FireState
+        from woof.core.sfire_coupler import _launch as coupler_launch, _pad, fire_options, ignition_lines
+        from woof.core.sfire_phys import FuelTable
+        cfg = self.cfg
+        shape = self.geometry.shape
+        table = FuelTable.from_namelist(cfg.fire_fuel_namelist) if cfg.fire_fuel_namelist else FuelTable()
+        zsf = _pad(cp.zeros(shape, cp.float32), shape)
+        cat = _pad(cp.full(shape, np.float32(cfg.fire_fuel_cat), cp.float32), shape)
+        coupler_launch("sfire_set_nfuel", cat.size, (cat, zsf, np.int32(cat.size), np.int32(0),
+                                                     np.int32(cfg.fire_fuel_cat)))
+        lines, geographic = ignition_lines(cfg)
+        if geographic:
+            raise ValueError("fire patch: geographic ignitions are a later phase")
+        return FireState.from_static(cat, zsf, cp.zeros_like(zsf), cp.zeros_like(zsf),
+                                     np.float32(self.geometry.dx), np.float32(self.geometry.dy), halo=1,
+                                     options=fire_options(cfg), table=table, ignitions=lines,
+                                     time_start=time_start)
+
+    # -- winds down ---------------------------------------------------------------------------
+
+    def fire_winds(self, normal_velocity):
+        """Fire-grid (vx, vy) at fire_wind_height from the edge normal winds, halo included."""
+        cp = self.cp
+        from woof.core import sfire_atm
+        u = normal_velocity[:self.wind_levels][:, self.edges]          # (L, cells, maxEdges)
+        wx = (u * self.pinv_x[None]).sum(axis=2)
+        wy = (u * self.pinv_y[None]).sum(axis=2)
+        out = []
+        for w in (wx, wy):
+            column = sfire_atm.log_wind_at_height(w[:, None, :], self.wind_heights, self.z0,
+                                                  self.cfg.fire_wind_height)[0]
+            f = (self.bary[0] * column[self.tri[0]] + self.bary[1] * column[self.tri[1]]
+                 + self.bary[2] * column[self.tri[2]])
+            out.append(cp.ascontiguousarray(cp.pad(f, 1, mode="edge")))
+        return out
+
+    # -- fluxes up ----------------------------------------------------------------------------
+
+    def cell_fluxes(self, outputs):
+        """Owner-cell (heat, water) fluxes W m-2, feedback applied, and the fire's power (W, device)."""
+        cp = self.cp
+        result = []
+        for name in ("fgrnhfx", "fgrnqfx"):
+            fine = cp.concatenate([outputs[name][1:-1, 1:-1].ravel(), cp.zeros(1, cp.float32)])
+            total = fine[self.members].sum(axis=1)
+            result.append(np.float32(self.cfg.fire_atm_feedback) * (total * self.area_ratio))
+        power = outputs["fgrnhfx"][1:-1, 1:-1].sum(dtype=cp.float64) * (self.geometry.dx * self.geometry.dy)
+        return result[0], result[1], power
+
+    def before_step(self, driver) -> None:
+        """Advance the fire over the coming step and hold its coupled sources for it."""
+        cp = self.cp
+        from woof.core import sfire_atm
+        atm = driver.atmosphere
+        vx, vy = self.fire_winds(atm.saved.normal_velocity)
+        outputs = self.state.advance(np.float32(self.dt), vx, vy)
+        heat, water, self.power_w = self.cell_fluxes(outputs)
+        self.steps += 1
+        if self.cfg.fire_atm_feedback == 0:
+            self.held_theta = self.held_qv = None
+            return
+        rho_zz = atm.state.rho[:, self.owners]
+        rho = (rho_zz * self.zz)[:, None, :]
+        self._last_rho = rho
+        zeros = cp.zeros_like(heat)
+        th, qv = sfire_atm.fire_tendency(
+            heat[None], water[None], zeros[None], zeros[None], terrain=self.terrain, z_at_w=self.z_at_w,
+            dz8w=self.dz, mu=self.mu, c1h=self.c1h, c2h=self.c2h, rho=rho,
+            fire_ext_grnd=self.cfg.fire_ext_grnd, fire_ext_crwn=self.cfg.fire_ext_crwn,
+            crown_height=self.cfg.fire_crwn_hgt, fire_sfc_flx=self.cfg.fire_sfc_flx,
+            fire_heat_peak=self.cfg.fire_heat_peak, fire_tg_ub=self.cfg.fire_tg_ub,
+            domain=(0, int(heat.size) - 1, 0, 0))
+        th, qv = th[:, 0, :], qv[:, 0, :]
+        theta_m = atm.saved.theta_m[:, self.owners]
+        if self.qv_index >= 0:
+            from .cuda_physics_v841 import RV_OVER_RD_F32
+            q = atm.state.scalars[self.qv_index][:, self.owners]
+            moist = np.float32(1.0) + RV_OVER_RD_F32 * q
+            theta = theta_m / moist
+            self.held_theta = cp.ascontiguousarray(rho_zz * (moist * th + theta * RV_OVER_RD_F32 * qv))
+            self.held_qv = cp.ascontiguousarray(rho_zz * qv)
+        else:
+            self.held_theta = cp.ascontiguousarray(rho_zz * th)
+            self.held_qv = None
+        self.last_tendencies = (th, qv)
+
+    # -- dycore hooks -------------------------------------------------------------------------
+
+    def apply_theta(self, tend_rt) -> None:
+        """Add the held fire heat to a stage's coupled ``rho_zz theta_m`` tendency."""
+        if self.held_theta is None:
+            return
+        tend_rt[:, self.owners] += self.held_theta
+        self.launches += 1
+
+    def scalar_source(self, source, scalars):
+        """The transport's coupled scalar tendency with the held fire water on the qv row."""
+        if self.held_qv is None:
+            return source
+        cp = self.cp
+        source = cp.zeros_like(scalars) if source is None else cp.array(source, copy=True)
+        source[self.qv_index][:, self.owners] += self.held_qv
+        return source
+
+    def receipt(self) -> dict:
+        return dict(self._receipt, steps=self.steps)
+
+
+def attach(driver, mesh, settings: FirePatchSettings, *, qv_index: int | None = None,
+           time_start: float = 0.0) -> dict:
+    """Build the patch, set ``driver.fire_patch`` and return its receipt."""
+    patch = HexFirePatch(driver, mesh, settings, qv_index=qv_index, time_start=time_start)
+    driver.fire_patch = patch
+    return patch.receipt()
+
+
+__all__ = ["FirePatchGeometry", "FirePatchSettings", "HexFirePatch", "attach", "build_geometry",
+           "refuse_driver"]

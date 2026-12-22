@@ -3745,6 +3745,11 @@ class CudaDryDycoreDriver:
     #: attached by the forecast door when --obstacle-opt 1 is given; None
     #: leaves every tendency exactly as it was.
     obstacles = None
+    #: woof's opt-in SFIRE fire patch (woof.hex.fire_patch.HexFirePatch): a
+    #: regular fire grid advanced at each step start, its heat held on every
+    #: RK stage's theta tendency and its water on the transport's qv
+    #: tendency; None leaves every tendency exactly as it was.
+    fire_patch = None
 
     def _w_tendency(self, state: DevicePrognosticState, w: Any) -> Any:
         result = self._w_tendency_dynamics(state, w)
@@ -4640,6 +4645,10 @@ class CudaDryDycoreDriver:
                 self.obstacles.apply_heat(
                     tend_rt, current_state, current_diag,
                     self.atmosphere.vertical.zz, dt=final_stage.large_timestep)
+            if self.fire_patch is not None:
+                # woof.hex.fire_patch: the fire's heat (and the theta_m part
+                # of its water), held through the step as WRF's RTHFRTEN.
+                self.fire_patch.apply_theta(tend_rt)
             tend_rw = self._w_tendency(
                 current_state, current_diag.vertical_velocity
             )
@@ -5061,6 +5070,10 @@ class CudaDryDycoreDriver:
                 "a dry v8.4.1 config cannot be relabelled by supplying physics arrays",
                 "V841MpasColumnPhysicsConfig()",
             )
+        if self.fire_patch is not None:
+            # woof.hex.fire_patch: the fire advances over this step from the
+            # step-start winds (WRF's fire_driver, once per step).
+            self.fire_patch.before_step(self)
         cp = self.cp
         validation_flag = cp.zeros((1,), dtype=cp.int32)
         column_flag = self._column_flag_v841(validation_flag)
@@ -5345,6 +5358,9 @@ class CudaDryDycoreDriver:
                 self._scalar_eddy_rho_edge = diagnostics.h_edge
             scalar_source = self._scalar_eddy_source(outer_saved.scalars,
                 None if physics_tendencies is None else physics_tendencies.scalars)
+            if self.fire_patch is not None:
+                # woof.hex.fire_patch: the fire's water on the qv row (RQVFRTEN).
+                scalar_source = self.fire_patch.scalar_source(scalar_source, outer_saved.scalars)
             scalar_stage = cp.array(outer_saved.scalars, copy=True)
             budget = getattr(getattr(physics_post_transport_callback, "__self__", None), "budget", None)
             if budget is not None:
@@ -6012,6 +6028,10 @@ class CudaDryDycoreDriver:
         if self.obstacles is not None:
             raise ConfigurationRefusal(
                 "obstacle_opt", 1, "the pre-v8.4.1 dry RK loop does not carry the obstacle tendency",
+                "the v8.4.1 dycore lane")
+        if self.fire_patch is not None:
+            raise ConfigurationRefusal(
+                "fire_patch", 1, "the pre-v8.4.1 dry RK loop does not carry the fire patch",
                 "the v8.4.1 dycore lane")
         self.mixing_config = (
             _mixing_config(self.config)
