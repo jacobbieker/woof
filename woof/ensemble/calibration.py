@@ -777,7 +777,26 @@ def _main(argv=None):
     fit.add_argument("--field", action="append", required=True, metavar="NAME=PAIRS.npz",
                      help="an npz with arrays mean, spread, observation (any equal shape)")
     fit.add_argument("--out", required=True)
+    archive = sub.add_parser("archive", help="add matched forecast/station pairs from product trees to a training "
+                                             "archive (woof.ensemble.training)")
+    archive.add_argument("roots", nargs="+", metavar="ROOT")
+    archive.add_argument("--out", required=True, help="archive directory: one <field>.npz per field")
+    archive.add_argument("--field", action="append", help="limit to this field (repeatable)")
+    archive.add_argument("--grid", action="append", default=[], metavar="DOMAIN=FILE",
+                         help="the domain's wrfinput/wrfout: height screen, and required for u10/v10")
+    archive.add_argument("--tolerance-minutes", type=float, default=10.0)
+    archive.add_argument("--max-height-difference", type=float, default=100.0, metavar="M")
+    archive.add_argument("--snapshot", help="WIS2 archive snapshot id (default: the current one)")
     args = parser.parse_args(argv)
+    if args.command == "archive":
+        from woof.ensemble import training
+        receipt = training.build_archive(
+            args.roots, args.out, fields=tuple(args.field or training.FIELDS),
+            grid_files=dict(item.partition("=")[::2] for item in args.grid),
+            tolerance_minutes=args.tolerance_minutes, max_height_difference=args.max_height_difference,
+            snapshot=args.snapshot)
+        print(json.dumps(receipt, indent=2, sort_keys=True))
+        return 0
     if args.command == "fit":
         fields, report = {}, {}
         for item in args.field:
