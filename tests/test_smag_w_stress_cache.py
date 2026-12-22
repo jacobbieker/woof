@@ -1,20 +1,24 @@
-"""GPUWM_SMAG_W_STRESS_CACHE (opt-in, experimental): the W face-deformation
-route of the diff_opt=2 horizontal stress divergence.
+"""The W face-deformation route of the diff_opt=2 horizontal stress divergence
+(on by default; GPUWM_SMAG_W_STRESS_CACHE=0 takes the reference kernel).
 
 The breakage this prevents: the opt-in route (smag2d_wfaces.cu
 ``wrf_smag_w_deformation`` + ``wrf_smag_hd_w_faces``) drifting from the
 reference ``wrf_smag_hd_w`` words, reading its borrowed face workspaces
-before writing them, being selected by default or while a launch stream
-is recorded for the adjoint, or its unit no longer being smag2d's module
+before writing them, being selected while a launch stream is recorded for
+the adjoint, or its unit no longer being smag2d's module
 source with the route appended.
 
-Scope: the 16 synthetic cases below are word for word; a real 3 km state under
-default numerics is not (smag2d_wfaces.cu header), so this test does not
-stand for that case.
+The last test runs both routes in child processes under fast and strict numerics:
+conftest pins strict, and production runs fast.
 """
 from __future__ import annotations
 
 from dataclasses import replace
+
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -25,9 +29,9 @@ SWITCH = "GPUWM_SMAG_W_STRESS_CACHE"
 
 
 @pytest.mark.parametrize("value,selected", [
-    (None, False), ("0", False), ("false", False), ("off", False), ("", False),
+    (None, True), ("0", False), ("false", False), ("off", False), ("", False),
     ("1", True)])
-def test_the_switch_is_off_unless_set(monkeypatch, value, selected):
+def test_the_route_is_on_unless_switched_off(monkeypatch, value, selected):
     from woof.core import ad_seams, dycore, launch_observer
 
     # The switch alone decides here: a recorded launch stream (an attached seam handler or launch observer,
@@ -74,7 +78,7 @@ def _launch(dycore, state, cfg, km, initial, monkeypatch, enabled):
     if enabled:
         monkeypatch.setenv(SWITCH, "1")
     else:
-        monkeypatch.delenv(SWITCH, raising=False)
+        monkeypatch.setenv(SWITCH, "0")
     seen = []
     lookup = dycore.get_kernel
 
@@ -125,3 +129,59 @@ def test_the_face_route_writes_the_reference_words(monkeypatch, shape, mode):
     got = cp.asnumpy(candidate).view(np.uint32)
     assert np.count_nonzero(cp.asnumpy(reference) != cp.asnumpy(initial)) > 0
     assert np.count_nonzero(want != got) == 0
+
+
+def _identity(boundary_mode):
+    """Child-process body: both routes on sloped terrain with WRF-like vertical weights."""
+    import cupy as cp
+
+    import test_smag2d_uv_faces as faces
+    from woof.core.dycore import launch_wrf_smag2d_hd, launch_wrf_smag2d_km
+
+    cfg, state, rng = faces._state(boundary_mode)
+    nz, ny, nx = cfg.nz, cfg.ny, cfg.nx
+    km, kh = (state.scratch((nz, ny, nx), slot) for slot in ("smag_km", "smag_kh"))
+    launch_wrf_smag2d_km(state, cfg, km, kh, time_t=False)
+    incoming = cp.asarray(rng.standard_normal(state.w.shape), dtype=cp.float32)
+    words = {}
+    for route in ("0", "1"):
+        os.environ[SWITCH] = route
+        for slot, shape in (("diff6_x", (nz, ny, nx + 1)), ("diff6_y", (nz, ny + 1, nx))):
+            state.scratch(shape, slot)[...] = cp.float32(np.nan)
+        out = incoming.copy()
+        launch_wrf_smag2d_hd(state, cfg, state.w, km, out, stagger="z", time_t=False)
+        words[route] = cp.asnumpy(out).view(np.uint32)
+    assert np.all(np.isfinite(words["1"].view(np.float32)))
+    assert np.count_nonzero(words["0"] != cp.asnumpy(incoming).view(np.uint32)) > 0
+    assert np.array_equal(words["0"], words["1"])
+    print("IDENTICAL")
+
+
+@requires_gpu
+@pytest.mark.parametrize("numerics", ["fast", "strict"])
+@pytest.mark.parametrize("boundary_mode", ["periodic", "specified", "nested"])
+def test_both_routes_write_the_same_words_in_each_numerics_mode(boundary_mode, numerics):
+    if numerics == "fast" and os.environ.get("GPUWM_WRF_EXACT", "0") == "1":
+        pytest.skip("GPUWM_WRF_EXACT=1 is strict numerics")
+    here = Path(__file__).resolve().parent
+    # conftest pins strict at import; the child sets its mode after that import and before the first compile.
+    code = (f"import os, sys; sys.path.insert(0, {str(here)!r}); import test_smag_w_stress_cache as t; "
+            f"os.environ['GPUWM_NUMERICS'] = {numerics!r}; t._identity({boundary_mode!r})")
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600,
+                          cwd=here.parent, env=dict(os.environ))
+    assert done.returncode == 0 and "IDENTICAL" in done.stdout, done.stdout[-2000:] + done.stderr[-4000:]
+
+
+@pytest.mark.parametrize("lateral", [{}, {"specified": True}, {"nested": True}])
+@pytest.mark.parametrize("km_opt", [1, 2, 3, 4])
+def test_the_face_workspaces_are_priced_without_the_sixth_order_filter(km_opt, lateral):
+    """The route adds no memory: its two buffers are the mixing package's own."""
+    from woof.config import RunConfig
+    from woof.core.preflight import scratch_slot_registry
+
+    cfg = RunConfig(nx=16, ny=14, nz=12, dx=1000.0, dy=1000.0, dt=5.0, ztop=9000.0,
+                    run_seconds=0.0, moist=True, diff_opt=2, km_opt=km_opt, khdif=10.0,
+                    kvdif=10.0, diff_6th_opt=0, **lateral)
+    for slots in (scratch_slot_registry(cfg), scratch_slot_registry(cfg, tile_buffer=True)):
+        assert slots["diff6_x"] == (12, 14, 17)
+        assert slots["diff6_y"] == (12, 15, 16)

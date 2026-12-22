@@ -2107,16 +2107,17 @@ def _launch_stream_recorded() -> bool:
 
 
 def _smag_w_stress_cache_selected() -> bool:
-    """``GPUWM_SMAG_W_STRESS_CACHE=1``: experimental, off by default.
+    """The stored-deformation W route, on unless ``GPUWM_SMAG_W_STRESS_CACHE=0``.
 
     Reads the switch at each launch.  While a launch stream is recorded (an
     attached ad_seams handler or launch observer: woof.ad's observer and
     the regional adjoint's reference and session), the reference
     ``wrf_smag_hd_w`` launch is kept, because their handlers know that
-    kernel and not the two face kernels.  Not word for word the reference
-    under default numerics on real data (smag2d_wfaces.cu header).
+    kernel and not the two face kernels.  Both routes write the same words
+    (smag2d_wfaces.cu header).
     """
-    return (_env_flag("GPUWM_SMAG_W_STRESS_CACHE")
+    return (os.environ.get("GPUWM_SMAG_W_STRESS_CACHE", "1").strip().lower()
+            not in ("", "0", "false", "no", "off")
             and _ad_seams.HANDLER is None and _launch_observer.OBSERVER is None)
 
 @_ad_seam('dycore.launch_wrf_smag2d_hd')
@@ -2149,8 +2150,8 @@ def launch_wrf_smag2d_hd(state: DomainState, cfg: RunConfig, f, xk, tend,
     nlev, nys, nxs = f.shape
     grid = ((nxs + _TPB - 1) // _TPB, nys, nlev)
     if stagger == "z" and _smag_w_stress_cache_selected():
-        # Experimental, opt-in: each face's shear deformation once, then the
-        # unchanged stress arithmetic (smag2d_wfaces.cu).  The
+        # Each face's shear deformation once, then the unchanged stress
+        # arithmetic (smag2d_wfaces.cu).  The
         # two face workspaces are dead here: every caller launches W after
         # the u/v stresses have consumed (and, on the default path, copied
         # out of) diff6_x/diff6_y, and each later user writes them first.

@@ -1,6 +1,6 @@
 // smag2d_wfaces: the W horizontal stress divergence with each face's shear
-// deformation computed once. Experimental, opt-in: GPUWM_SMAG_W_STRESS_CACHE=1
-// (gpuwm/core/dycore.py, launch_wrf_smag2d_hd); off by default.
+// deformation computed once (woof/core/dycore.py, launch_wrf_smag2d_hd). On
+// by default; GPUWM_SMAG_W_STRESS_CACHE=0 takes smag2d's wrf_smag_hd_w.
 //
 // The loader composes this unit AFTER smag2d's whole module source
 // (gpuwm/core/kernels/__init__.py, module_source), on smag2d's diffusion
@@ -14,13 +14,13 @@
 // wrf_smag_w_deformation stores the two deformations on the u and v faces
 // once; wrf_smag_hd_w_faces then reads them. The stress products, the
 // four-face averages (in each build's own order) and the divergence are
-// wrf_smag_hd_w's expressions, and the route compiles with --fmad=false. On
-// the 16 synthetic cases of tests/test_smag_w_stress_cache.py the words are
-// wrf_smag_hd_w's, and on a real 3 km state under GPUWM_NUMERICS=strict too;
-// on the same real case under default numerics 1,227,510 of 4,500,000 words
-// of one call differ in the last bits (fold record, 29 Nov 2026), with the
-// tau13 four-face average the only part whose replacement moves them. The
-// cause is not found; the route is experimental for that reason.
+// wrf_smag_hd_w's expressions, and both routes compile with --fmad=false, so
+// a stored word is the word the call returned. The words are wrf_smag_hd_w's
+// in fast and strict numerics (tests/test_smag_w_stress_cache.py) and over
+// two real 3 km forecasts under default numerics, 150 x 120 x 49 for 6 h and
+// 300 x 300 x 49 for 1 h (Dec 2026). A record of 29 Nov 2026 had 1,227,510
+// of 4,500,000 words of one call differ on a 300 x 300 x 49 state; that does
+// not reproduce on this source, and its cause was not found.
 // Like wrf_smag_hd_w, the route exists in the default (diffusion) and strict
 // builds.
 
