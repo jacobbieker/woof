@@ -151,7 +151,7 @@ seam = run_mpas_column_batch(
     only with `nsas_dx_factor = 1` and Grell-3D only in its shallow closure
     (`ishallow = 1`); the switch is refused without them. That closure caps
     its spacing term, so Grell-3D hardly moves: of about 320 shallow columns
-    captured from WRF, one changed between 1 and 29 km. CAM's closure time
+    captured from WRF, at most one changed between 1 and 29 km. CAM's closure time
     is 600 s for every cell under about 46 km. A column's words are
     those of a run with `dx_m` set to its spacing; with every spacing equal to
     `dx_m` the words are those of the switch off.
