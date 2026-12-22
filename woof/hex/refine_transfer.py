@@ -18,6 +18,7 @@ Nothing here is imported unless a caller passes an :class:`EpochCarry`; the movi
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 from typing import Any, Mapping
 import zipfile
 
@@ -168,6 +169,22 @@ class EpochCarry:
         normal = np.array(saved.normal_velocity)
         normal[:, self.edge_target[inner]] = old["normal_velocity"][:, self.edge_source[inner]] * self.edge_sign[inner]
         return DrySavedDiagnostics(normal_velocity=normal, **fields)
+
+
+#: the words one epoch hands the next: the prognostic state and the time-level-one diagnostics
+STATE_WORDS = ("rho", "rho_theta", "rho_u", "rho_w", "scalars", "theta_m", "exner", "density_perturbation",
+               "rho_theta_perturbation", "pressure_perturbation", "normal_velocity", "vertical_velocity")
+
+
+def state_hash(words: Mapping[str, Any]) -> str:
+    """``sha256:`` over :data:`STATE_WORDS`: each array's name, type, shape and bytes in C order."""
+
+    digest = hashlib.sha256()
+    for name in STATE_WORDS:
+        value = np.ascontiguousarray(words[name])
+        digest.update(f"{name}:{value.dtype.str}:{value.shape};".encode())
+        digest.update(memoryview(value).cast("B"))
+    return f"sha256:{digest.hexdigest()}"
 
 
 def budgets(old: Mapping[str, np.ndarray], state: Any, names, source_area, target_area, dzw) -> dict[str, dict]:
