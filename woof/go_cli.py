@@ -4840,26 +4840,26 @@ def memory_gate(plan: dict, *, vram_gib: float | None = None,
     if (phases.peak_envelope_bytes > free and not phases.streamed_forecast
             and len(exp.domains) == 1
             and not getattr(getattr(exp, "devices", None), "enabled", False)):
-        from woof.core.preflight import (MYNN_NARROWED_NOTE,
-                                          mynn_width_adjustable,
-                                          required_mynn_pricing)
-        if mynn_width_adjustable(exp):
-            with required_mynn_pricing(exp):
-                narrow = estimate_phases(
-                    exp, source=source, vram_gib=vram_gib, profile=profile,
-                    machine=machine, forcing_intervals=forcing_intervals,
-                    forcing_interval_seconds=(
-                        forcing_interval if forcing_interval is not None
-                        else DEFAULT_FORCING_INTERVAL_SECONDS),
-                    ingest_forcing_interval_seconds=forcing_interval,
-                    preprocess_backend=("cpu" if preparation_on_cpu_note
-                                        is not None else None),
-                    resident_forcing_intervals=resident_slots)
-            if (not narrow.streamed_forecast
-                    and narrow.peak_envelope_bytes <= free):
-                phases = narrow
-                # One sentence, shared with woof check (door item 3).
-                mynn_note = MYNN_NARROWED_NOTE
+        from woof.core.preflight import (fit_resident_smag_rung,
+                                          resident_narrowed_note)
+
+        def price():
+            return estimate_phases(
+                exp, source=source, vram_gib=vram_gib, profile=profile,
+                machine=machine, forcing_intervals=forcing_intervals,
+                forcing_interval_seconds=(
+                    forcing_interval if forcing_interval is not None
+                    else DEFAULT_FORCING_INTERVAL_SECONDS),
+                ingest_forcing_interval_seconds=forcing_interval,
+                preprocess_backend=("cpu" if preparation_on_cpu_note
+                                    is not None else None),
+                resident_forcing_intervals=resident_slots)
+
+        fit = fit_resident_smag_rung(exp, price, free)
+        if fit is not None:
+            rung, phases = fit
+            # One sentence, shared with woof check (door item 3).
+            mynn_note = resident_narrowed_note(exp, rung) or None
     # The budget the ENVELOPE is compared against, from the wizard's own
     # seam so the two doors cannot disagree about one card.  It is free
     # VRAM minus what this process's envelope does not model -- other

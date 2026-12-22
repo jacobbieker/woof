@@ -362,3 +362,11 @@ def test_suite_route_attach_refuses_partitioned_and_resumed_runs(tmp_path):
                              active=lambda slot: slot != "surface_layer")
     with pytest.raises(obs.HexObsNudgingRefusal, match="HEX_OBS_NUDGING_PBL"):
         obs.attach_v842(arguments, partitioned=False, resumed=False, **{**common, "config": no_pbl})
+
+
+def test_the_suite_regime_over_thick_sea_ice_and_padding_is_wrfs_fallback():
+    """MPAS's surface layers leave a cold start's regime at 0 over sea ice of half a cell or more; WRF stops on 0."""
+    pblh = np.array([500.0, 500.0, 20.0, 500.0, 0.0], np.float32)
+    regime = np.array([2.0, 0.0, 0.0, 4.0], np.float32)          # four suite cells, one padding column
+    got = obs.suite_regime(np, regime, pblh, np.full(5, 50.0, np.float32))
+    assert got.dtype == np.float32 and got.tolist() == [2.0, 4.0, 1.0, 4.0, 1.0]

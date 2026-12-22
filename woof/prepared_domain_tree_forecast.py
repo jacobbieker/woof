@@ -76,6 +76,7 @@ sys.path[:] = [entry for entry in sys.path
                if not _names_this_runners_tree(entry)]
 sys.path.insert(0, str(REPOSITORY_ROOT))
 
+from woof.core.smag_rows import report_entry as _smag_report_entry
 from woof.core.health_ledger import resident_receipt as _health_readback_receipt  # noqa: E402
 from woof.forecast_initialization import TreeInitialization  # noqa: E402
 from woof.explain import layered  # noqa: E402
@@ -6131,6 +6132,7 @@ def run_prepared_tree(
         "schema": REPORT_SCHEMA,
         "status": "PASS",
         "source": inputs.source,
+        **_smag_report_entry(),
         "readiness": "IMPLEMENTED_UNVERIFIED",
         # Which install produced this tree of forecasts.  The
         # runtime_source_identity below hashes the implementation's

@@ -189,10 +189,13 @@ def remap_atmosphere(payload, weights, *, source_mesh, target_prepared, config, 
                                 rho_theta-reference.rho_theta_base, perturbation,
                                 normal, recovered_w)
     if carry is not None:
-        from .refine_transfer import budgets
+        from .refine_transfer import STATE_WORDS, budgets, state_hash
         saved = carry.saved(saved, old, arrays['cellsOnEdge'])
         carry_receipt['budgets'] = budgets(old, state, payload['scalar_names'], weights.source_area,
                                            weights.target_area, vertical.dzw)
+        carry_receipt['state_hash_pre'] = state_hash(old)
+        carry_receipt['state_hash_post'] = state_hash({name: getattr(state if hasattr(state, name) else saved, name)
+                                                       for name in STATE_WORDS})
     saved.validate(rho.shape, rho.dtype, rho_u.shape[1])
     def integrated(item):
         dz=np.asarray(vertical.dzw,dtype=float)
