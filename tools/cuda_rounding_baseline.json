@@ -5765,7 +5765,7 @@
    },
    {
     "file": "woof/da/var/kernels/var_u.cu",
-    "sha256": "5683b674456aab5839117a4142400e34b56c6f6bd8e56d3d546c94ff19ca0267"
+    "sha256": "b239a36c3561346c81dd0fedaaa693502a8d08fbe96bb02e7e58c4c4120227aa"
    },
    {
     "file": "woof/data/gbmpbl/constants.cuh",
