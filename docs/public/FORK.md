@@ -3136,8 +3136,7 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. CVMix, GOTM, the bulk and land-ice forcing,
-  short-wave absorption, tidal
+  constants. CVMix, GOTM, the land-ice forcing, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
@@ -3212,7 +3211,14 @@ friends). So far:
   out the top level; correction `woof_e3sm_filter_btr_tend` (`'column'`) takes
   the whole column's. `config_disable_vel_coriolis` takes out the planetary
   vorticity alone, as E3SM's does (before, it also dropped the momentum
-  advection). Wetting and drying and tidal and time-varying forcing stay
+  advection). The bulk surface forcing (`woof/hex/mpas_ocean_e3sm/forcing.py`:
+  the wind stress with its isotropic interpolation and eddy-killing
+  correction, the thickness flux with the icebergs' water, the heat and salt
+  fluxes) and the short-wave absorption (`'jerlov'`, `'ohlmann00'`, the flux
+  at the column's bottom and the energy fixer) are word-exact under every
+  integrator (`'ohlmann00'` held under the split and AB2 steps); exact mode's wind stress needs the opt-in glibc 2.39 `cos` and
+  `sin`. The caller interpolates the chlorophyll, zenith angle and clear-sky
+  radiation that `'ohlmann00'` reads. Wetting and drying and tidal and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
