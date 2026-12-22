@@ -22,3 +22,10 @@ def test_every_tier_composes():
     for name in census.tier_units():
         source, options = census._tier_unit(name)
         assert "__global__" in source and options, name
+
+
+def test_the_deep_wsm7_and_wdm7_builds_are_the_ones_metal_loads():
+    from tools import metal_translation_census as census
+    deep = [dict(defines) for unit, defines in census.tier_units().values()
+            if unit in ("wsm7", "wdm7") and max(dict(defines).values()) > 256]
+    assert len(deep) == 4 and not any("GPUWM_COLUMN_WORKSPACE" in d for d in deep)
