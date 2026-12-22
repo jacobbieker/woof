@@ -50,7 +50,8 @@ import numpy as np
 from .cuda_fp32 import CUDA_FTZ_HELPERS
 from .cuda_fullstep_lts_active import (
     CELL_FIELDS, EDGE_FIELDS, INTERFACE_FIELDS, INTERFACE_FLUX_MODES, MAX_CLASSES, _KERNEL_NAMES as ACTIVE_KERNELS,
-    _RESET, _SOURCE as ACTIVE_SOURCE, _SPLIT_START_MASK, _WRITE, _ZERO, _Holder, _field)
+    _RESET, _SOURCE as ACTIVE_SOURCE, _SPLIT_START_MASK, _WRITE, _ZERO, _Holder, _field, interface_damping_mode,
+    undamp_interface)
 from .cuda_fullstep_lts_scalars import (
     AMOUNT_NAMES, END, MID, SCALAR_PLANES, START, STAT_NAMES, _FINISH, _KERNEL_NAMES as SCALAR_KERNELS,
     _AMOUNT_SOURCE, _COUNT_SOURCE, _LOW_ORDER, _RESERVE_MARGIN, _UntappedAudit, _ordered_kernel, _scalar_kernel,
@@ -796,6 +797,7 @@ class FullStepLtsMulti:
         clamp_audit: bool = False,
         copy_policy: str = "auto",
         interface_flux: str = "matched",
+        interface_damping: str | None = None,
     ) -> None:
         import cupy as cp
 
@@ -812,6 +814,7 @@ class FullStepLtsMulti:
         # and the validation flag refused the step, on every block layout, while one card with the matched
         # flux ran clean; one card with interface_flux="own" failed the same way (47.10 m/s at 450 s).
         self.interface_flux = interface_flux
+        self.interface_damping = interface_damping_mode(interface_damping)
         self.match_theta = True
         self.plan = plan
         self.n_classes = len(plan.classes)
@@ -886,6 +889,8 @@ class FullStepLtsMulti:
             self._attach_capture(block)
             if self.interface_flux == "matched" and int(block.coarse_edge.size):
                 self._attach_matched_flux(block)
+            if self.interface_damping == "off":
+                undamp_interface(driver, tables.layout, plan.register_edge_global)
             self.blocks.append(block)
         self.class_blocks = [[self.blocks[g] for g in members] for members in bplan.by_class]
         self.ranks = SameHostRanks(self.devices, self.transport_group, cp=cp)
@@ -1823,6 +1828,7 @@ class FullStepLtsMulti:
             "register_pull_bytes": int(self.pull_bytes),
             "scalar_interface": self.scalar_stats() if self.ntr else None,
             "interface_flux": self.interface_flux,
+            "interface_damping": self.interface_damping,
             "interface_flux_impositions": [b.flux_imposed for b in self.blocks],
             "interface_theta_matched": bool(self.match_theta and self.interface_flux == "matched"),
             "interface_theta_impositions": [b.theta_imposed for b in self.blocks],
