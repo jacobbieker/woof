@@ -70,6 +70,27 @@ def test_repeat_takes_device_counts(cp):
     assert np.array_equal(cp.asnumpy(out), np.repeat(np.arange(3), counts))
 
 
+def test_threads_read_lazy_values_together(cp):
+    """nonzero reads its count with ``.item()``, which evaluates: threads
+    doing so at once aborted the process.  Run apart, so a crash fails here."""
+    import subprocess
+    import sys
+    code = """
+import threading
+from woof import backend
+backend.install()
+import cupy as cp
+def work():
+    a = cp.linspace(0.0, 1.0, 200000, dtype=cp.float32)
+    for _ in range(150):
+        assert cp.nonzero(a * 1.5 > 0.5)[0].size
+threads = [threading.Thread(target=work) for _ in range(4)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=600)
+
+
 def test_fft_plans_are_contexts_over_the_host_fft(cp):
     from cupyx.scipy.fft import get_fft_plan
     a = (np.arange(64, dtype=np.float32).reshape(8, 8) % 5).astype(np.complex64)
