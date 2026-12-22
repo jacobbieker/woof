@@ -315,7 +315,10 @@ def start_child(argv, *, stdout, env=None, cwd=None):
 
 def _group_has_live_member(pgid: int) -> bool:
     """Whether process group ``pgid`` holds a process that has not exited (``ps``; state Z is exited)."""
-    table = subprocess.run(['ps', '-A', '-o', 'pgid=,stat='], capture_output=True, text=True, check=True).stdout
+    try:
+        table = subprocess.run(['ps', '-A', '-o', 'pgid=,stat='], capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return True     # no process table to check: the caller's refusal stands
     for row in table.splitlines():
         fields = row.split()
         if len(fields) == 2 and fields[0] == str(pgid) and not fields[1].startswith('Z'):
