@@ -25,7 +25,9 @@ The operators, word for word (binary64, WRFDA's statement order; WRFDA's file:li
 * ``H'`` (``da_transform_xtoy_lightning.inc``): ``w`` is ``xa%w(i,j,k)`` at the south-west point, without
   the innovation's interpolation [44-48]; ``div`` the same stencil on ``xa%u``, ``xa%v`` [50-58]; ``qv`` is
   ``xa%q(i,j,k) + 17.67 * 243.5 / (xb%t + 243.5)**2 * xb%q * xa%t`` [61-67], a Magnus derivative written
-  for degrees Celsius and evaluated with ``xb%t`` in kelvin.  These are WRFDA's and are kept.
+  for degrees Celsius and evaluated with ``xb%t`` in kelvin.  woof converts ``xb%t`` to Celsius
+  (:func:`~woof.da.var.obs_wrfda.dlnqs_dt`: WRFDA's factor is 4 to 5 times too small) and keeps WRFDA's
+  words in exact mode (``GPUWM_WRF_EXACT=1``).
 * ``H'^T`` (``da_transform_xtoy_lightning_adj.inc``, ``da_div_profile_adj.inc``): the scatters, report by
   report.
 
@@ -67,7 +69,7 @@ from typing import Sequence
 import numpy as np
 
 from .obs_wrfda import (MISSING_DATA, MISSING_R, Field, ObsType, WrfdaObs, _libm, _read_record,
-                        fortran_format_fields)
+                        dlnqs_dt, fortran_format_fields)
 
 __all__ = ["LightningOptions", "LightningReport", "LightningFile", "LightningTerm", "read_ob_lightning",
            "write_ob_lightning", "lightning_obs", "lightning_obs_fgat", "innovations", "innovations_fgat",
@@ -514,7 +516,7 @@ class LightningTerm:
         pd = np.repeat(np.asarray(t.info["proc_domain"], dtype=bool), t.info["levels"]) & up
         rows = np.flatnonzero(pd)
         self._groups = [("lightning", [(v, n * self.m + rows) for n, v in enumerate(FIELDS)])] if t.nlocal else []
-        # dTd/dt-style coefficient of the qv operator, per row: 17.67*243.5/(xb%t+243.5)**2.0 * xb%q
+        # the qv operator's temperature coefficient, per row: 17.67*243.5/(t+243.5)**2.0 * xb%q
         self._reports = []
         off = t.offsets
         for n in range(t.nlocal):
@@ -522,8 +524,7 @@ class LightningTerm:
             nl = int(t.info["levels"][n])
             ks = np.arange(nl)
             tb = self.xb_t[i - 1, j - 1, ks]
-            c = 17.67 * 243.5 / ((tb + 243.5) * (tb + 243.5))
-            cq = c * self.xb_q[i - 1, j - 1, ks]
+            cq = dlnqs_dt(tb) * self.xb_q[i - 1, j - 1, ks]
             self._reports.append((i, j, tuple(float(t.info[k][n]) for k in ("dx", "dy", "dxm", "dym")),
                                   slice(int(off[n]), int(off[n]) + nl), ks, cq))
 

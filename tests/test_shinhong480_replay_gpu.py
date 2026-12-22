@@ -94,3 +94,20 @@ def test_every_defined_word_matches_the_pristine_native_objects(replay):
                   port)
     bad = {k for k, v in rep["fields"].items() if v["different"]}
     assert bad <= {"tke", "el"}, bad
+
+
+def test_one_spacing_per_column_matches_the_native_481_objects(replay):
+    # The scheme takes dxmeter per column; a hex mesh hands it one per
+    # cell.  Launched that way (the SHINHONG_CELL_DX unit), every word is
+    # still the 4.8.1 objects'.  That the unit reads each column's own
+    # value when spacings mix in a launch is
+    # tests/test_shinhong_cell_dx_gpu.py's.
+    from tools.shinhong480_oracle.columns import (compare, read_wrf_out,
+                                                  run_port)
+    recs, _ = replay
+    port = run_port(recs, generation="wrf_481", column_dx=True)
+    rep = compare(recs, read_wrf_out(DATA / "corpus.wrf481-out.bin.gz",
+                                     recs), port)
+    assert rep["words"] == 543816
+    assert rep["different"] == 0, {k: v for k, v in rep["fields"].items()
+                                   if v["different"]}

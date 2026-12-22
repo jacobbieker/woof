@@ -245,6 +245,12 @@ def _lightning_dir() -> Path:
 
 @lru_cache(maxsize=None)
 def _lightning_analysis(tier: str = "reference"):
+    with pytest.MonkeyPatch.context() as m:   # WRFDA's words: its Magnus factor on kelvin
+        m.setenv("GPUWM_WRF_EXACT", "1")
+        return _lightning_analysis_exact(tier)
+
+
+def _lightning_analysis_exact(tier):
     from woof.da.var.analysis import analyse
 
     d = _lightning_dir()

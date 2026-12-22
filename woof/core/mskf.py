@@ -250,15 +250,17 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
     place.  Returns the OR of the per-column status bits (0 on success); the
     caller refuses with :data:`MSKF_STATUS_MESSAGES`.  ``rain_floor`` is
     RunConfig.kf_capped_downdraft_rain_floor (FQ11); the default is WRF's
-    arithmetic.
+    arithmetic.  ``dx`` is one number or a float32 device array, one per
+    column (RunConfig.cumulus_cell_dx).
     """
     import cupy as cp
 
     from woof.core.kernels.no_ftz import get_kernel_no_ftz as get_kernel
+    from woof.core.cumulus_cell_dx import dx_argument, is_column
     from woof.core.kf import load_kf_table
 
     nz, ncol = validate_layout(inputs, outputs)
-    for name, value, allow_zero in (("dx", dx, False), ("dt", dt, False),
+    for name, value, allow_zero in (("dx", 1.0 if is_column(dx) else dx, False), ("dt", dt, False),
                                     ("cudt_minutes", cudt_minutes, True)):
         if not np.isfinite(value) or value < 0 or (value == 0 and not allow_zero):
             raise ValueError(f"MSKF {name} must be finite and "
@@ -278,6 +280,8 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
         # aerosol tier (woof.kernel_prewarm warms the same tuple).
         from woof.core.kf import CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
         defines += CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
+    dx_arg, cell_dx = dx_argument(dx, ncol)
+    defines += cell_dx
     defines = defines + mskf_level_defines(inputs["t"].shape[0])
     kernel = get_kernel("mskf", "mskf_column", defines)
     from woof.numerics import is_strict
@@ -304,7 +308,7 @@ def launch_mskf(inputs: dict, outputs: dict, *, dx: float, dt: float,
         kernel((blocks,), (_TPB,), args_in + (aer,) + args_out + (
             ttab, qstab, the0k, alu, DTYPE(table.pressure_top),
             DTYPE(table.pressure_reciprocal), DTYPE(table.thetae_reciprocal),
-            wsf, wsd, wsa, DTYPE(dt), DTYPE(dx), DTYPE(cudt_minutes),
+            wsf, wsd, wsa, DTYPE(dt), dx_arg, DTYPE(cudt_minutes),
             DTYPE(aercu_fct), np.int32(phase.warm_rain),
             np.int32(phase.f_qr), np.int32(phase.f_qi), np.int32(phase.f_qs),
             np.int32(aercu_opt), np.int32(kf_edrates), np.int32(nz),

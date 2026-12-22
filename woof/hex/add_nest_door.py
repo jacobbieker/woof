@@ -78,6 +78,7 @@ import time
 from typing import Any, Sequence
 
 from .card_ledger import CardLedger
+from .refine_nests import closed_frames as adapting_frames, finished as adapting_done, parent_facts, run_record
 from .errors import MpasPortError
 from .export_door import _history_folder, _history_ready_paths, history_valid_time
 
@@ -154,6 +155,9 @@ def parent_run(root: Path) -> dict[str, Any]:
 
     root = Path(root)
     found: dict[str, Any] = {"root": str(root), "facts_from": []}
+    if run_record(root) is not None:
+        # one forecast folder per mesh: the run itself is the parent (woof.hex.refine_nests)
+        return {**found, **parent_facts(root)}
     for folder in _start_record_folders(root):
         record = folder / START_RECORD_NAME
         if not record.is_file():
@@ -189,6 +193,8 @@ def parent_run(root: Path) -> dict[str, Any]:
 
 
 def closed_frames(forecast_dir: Path) -> list[tuple[_dt.datetime, Path]]:
+    if run_record(forecast_dir) is not None:
+        return adapting_frames(forecast_dir)
     folder = _history_folder(Path(forecast_dir))
     rows = []
     for path in _history_ready_paths(folder):
@@ -275,7 +281,7 @@ def nest_estimate_bytes(config: Path) -> int | None:
 def _parent_done(forecast_dir: Path) -> bool:
     from .products_door import FORECAST_RECEIPT
 
-    return (forecast_dir / FORECAST_RECEIPT).is_file() or (forecast_dir / "nest-trigger-receipt.json").is_file()
+    return adapting_done(forecast_dir) or (forecast_dir / FORECAST_RECEIPT).is_file() or (forecast_dir / "nest-trigger-receipt.json").is_file()
 
 
 def place_on_card(ledger: CardLedger, name: str, estimate: int | None, *, forecast_dir: Path,

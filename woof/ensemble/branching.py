@@ -144,6 +144,24 @@ class BranchPlan:
     def is_branched(self, member):
         return member in self.branched
 
+    # -- one interface for the session, shared with BranchTree --------------
+    def controls(self, member):
+        """Whether ``member`` writes a checkpoint other members branch from."""
+        return member == self.control
+
+    def progress_for(self, member, callback):
+        """``member``'s progress callback with this plan's checkpoint keeping or restore hiding."""
+        if member == self.control:
+            return self.control_progress(callback)
+        return self.branched_progress(callback, member)
+
+    def wait_for_parent(self, member, control=None):
+        return self.wait_parent(control)
+
+    def member_finished(self, member, error=None):
+        if member == self.control:
+            self.control_finished(error)
+
     def instant(self):
         return self.valid_time.strftime("%Y-%m-%d_%H_%M_%S")
 
@@ -341,3 +359,136 @@ class _Progress:
         if self.__dict__.get("callback") is None:
             raise AttributeError(name)
         return getattr(self.callback, name)
+
+
+class BranchGroup(BranchPlan):
+    """One parent and the children it spawns at one branch time of a tree: a :class:`BranchPlan` of its own."""
+
+    def __init__(self, *, parent, children, hours, root):
+        self.hours = float(hours)
+        self.seconds = branch_seconds(hours)
+        self.member_order = (parent, *children)
+        self.control, self.branched = parent, tuple(children)
+        self.valid_time = None
+        self.root = Path(root)
+        self.ready = threading.Event()
+        self.failure = None
+        self.parent = None
+        self.applied = {}
+        self.lock = threading.Lock()
+
+
+class BranchTree:
+    """``branch_at_hours = [h1, h2, ...]`` with a fan-out each (:mod:`woof.ensemble.branch_tree`).
+
+    Every (parent, branch time) is a :class:`BranchGroup`: the parent keeps its checkpoint at that time and the
+    children it spawns wait for it, restore it and take their perturbation. A member that is itself a child keeps the
+    checkpoints of the later times. Frames before the last branch time that not every member filled are suppressed.
+    """
+
+    def __init__(self, request, experiment, *, member_order, root):
+        from woof.ensemble import branch_tree
+        self.hours = [float(h) for h in request.branch_at_hours]
+        self.fanout = [int(k) for k in request.branch_fanout]
+        self.seconds_list = [validate_branch_experiment(h, experiment) for h in self.hours]
+        self.member_order = tuple(member_order)
+        self.control = self.member_order[0]
+        self.branched = self.member_order[1:]
+        self.nodes = branch_tree.tree(self.fanout)
+        self.valid_times = [experiment.start_time + timedelta(seconds=s) for s in self.seconds_list]
+        self.root = Path(root) / "branch-parent"
+        self.groups, self.group_of, self.level_of = {}, {}, {}
+        for node in self.nodes[1:]:
+            parent = self.member_order[node.parent]
+            self.level_of[self.member_order[node.index]] = node.level
+        for level in range(1, len(self.hours) + 1):
+            for node in self.nodes:
+                kids = [self.member_order[n.index] for n in self.nodes if n.parent == node.index and n.level == level]
+                if not kids:
+                    continue
+                parent = self.member_order[node.index]
+                group = BranchGroup(parent=parent, children=kids, hours=self.hours[level - 1],
+                                    root=self.root / f"m{parent}-l{level}")
+                group.valid_time = self.valid_times[level - 1]
+                group.root = self.root / f"m{parent}-l{level}"
+                self.groups[(parent, level)] = group
+                for kid in kids:
+                    self.group_of[kid] = group
+        self.suppressed = []
+
+    def is_branched(self, member):
+        return member in self.group_of
+
+    def controls(self, member):
+        return any(parent == member for parent, _ in self.groups)
+
+    def _controlled(self, member):
+        return [g for (parent, _), g in sorted(self.groups.items(), key=lambda i: i[0][1]) if parent == member]
+
+    def progress_for(self, member, callback):
+        wrapped = callback
+        if member in self.group_of:
+            wrapped = self.group_of[member].branched_progress(wrapped, member)
+        for group in self._controlled(member):
+            wrapped = group.control_progress(wrapped)
+        return wrapped
+
+    def wait_for_parent(self, member, control=None):
+        return self.group_of[member].wait_parent(control)
+
+    def member_finished(self, member, error=None):
+        for group in self._controlled(member):
+            group.control_finished(error)
+
+    def restored_callback(self, member, *, perturbation, seed, record, array_module=None):
+        return self.group_of[member].restored_callback(member, perturbation=perturbation, seed=seed, record=record,
+                                                       array_module=array_module)
+
+    def control_finished(self, error=None):
+        """Release every waiting child: the run ends before some parent kept its checkpoint."""
+        for group in self.groups.values():
+            group.control_finished(error)
+
+    def require_applied(self, member):
+        if member in self.group_of:
+            self.group_of[member].require_applied(member)
+
+    def suppress_control_only_frames(self, collector):
+        """Retire pending frames at or before the last branch time that some member never filled."""
+        valid = self.valid_times[-1].strftime("%Y-%m-%d_%H:%M:%S")
+        everyone = set(self.member_order)
+        spools = getattr(collector, "spools", None)
+        if spools is None:
+            inner = getattr(collector, "collector", None) or getattr(collector, "inner", None)
+            spools = getattr(inner, "spools", None)
+        if spools is None:
+            raise RuntimeError("[ensemble] branch_at_hours cannot find the product collector's spools "
+                               "to suppress the frames before the last branch time")
+        suppressed = []
+        for spool in list(spools.values()):
+            with spool._lock:
+                rows = list(spool.frames.items())
+            for key, frame in rows:
+                if frame["status"] == "pending" and str(key) <= valid and set(frame["members_received"]) < everyone:
+                    spool.retire_pending_frame(key, reason=SUPPRESSED_REASON, status="unavailable")
+                    suppressed.append({"domain": getattr(spool, "domain", None), "valid_time": str(key)})
+        self.suppressed = suppressed
+        return suppressed
+
+    def receipt(self):
+        from woof.ensemble import branch_tree
+        epochs = branch_tree.epoch_weights(self.nodes, self.fanout)
+        return {"contract": CONTRACT, "branch_at_hours": self.hours, "branch_fanout": self.fanout,
+                "branch_seconds": self.seconds_list, "control_member_id": self.control, "control_perturbation": None,
+                "branched_member_ids": list(self.branched),
+                "branched_members_applied": sorted(m for g in self.groups.values() for m in g.applied),
+                "tree": [{"member_id": self.member_order[n.index], "parent_member_id":
+                          None if n.parent is None else self.member_order[n.parent], "level": n.level}
+                         for n in self.nodes],
+                "parent_checkpoints": {f"m{parent}-l{level}": group.parent for (parent, level), group in
+                                       sorted(self.groups.items())},
+                "boundary_after_branch": "the control's prepared boundary trajectory (one shared source)",
+                "statistics_before_branch": {"policy": "suppressed", "reason": SUPPRESSED_REASON,
+                                             "frames": list(self.suppressed)},
+                "member_masses_by_epoch": [{str(self.member_order[i]): m for i, m in e.items()} for e in epochs],
+                "cost_model": "C + sum over branched members of C (T-h)/T against N C for the full ensemble"}
