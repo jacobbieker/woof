@@ -11,8 +11,8 @@ releases and is kept as upstream wrote it.
   `config_use_Redi`, an edge whose cells share one level gets the along-layer diffusive flux once.
   E3SM's code for the top level and for the bottom level both add it there, twice the flux any other
   level gets. **Correct mode's numbers change** where Redi runs on a mesh with one-level edges, and
-  nowhere else: today that needs `config_disable_tr_adv`, since the lane's tracer advection refuses
-  one-level columns. `'twice'` gives E3SM's words. Exact mode is unchanged.
+  nowhere else. The lane's tracer advection refuses one-level columns up to the second halo, so today
+  that needs `config_disable_tr_adv`, or a one-level cell in the outermost halo. `'twice'` gives E3SM's words. Exact mode is unchanged.
 - Hex MPAS suite route: `--physics solar_sites=FILE` and `solar_history=1` (opt-in), as on the
   WOOF column route. The per-site PV sidecar (`solar_d01_<time>.nc`) is the WRF core's window on
   the nearest cells; the solar fields join the default `output` stream. One card, RRTMG

@@ -148,7 +148,7 @@ Two cases (`e3sm_outside_zero_split`, `e3sm_outside_zero_rk4`, the same file)
 hold zeros where E3SM's step reads outside the water (below each column, and in
 row nCells+1), for `woof_e3sm_outside_columns = 'zero'`.
 
-One case (`e3sm_redi_one_level_edges`, the same file, 2026-12-22, the CVMix
+One case (`e3sm_one_level_edges_redi`, the same file, 2026-12-22, the CVMix
 build) gives every fifth cell a single level, so Redi's along-layer term runs
 on one-level edges, where E3SM adds it twice; tracer advection is off, since
 the lane refuses one-level columns under the monotone advection.

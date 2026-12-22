@@ -1425,7 +1425,7 @@ def _redi_config(case, **over):
 
 
 def test_a_one_level_edge_gets_redis_along_layer_flux_once():
-    """woof_e3sm_redi_one_level_edges: 'twice' is E3SM's double term 1,
+    """woof_e3sm_one_level_edges_redi: 'twice' is E3SM's double term 1,
     'once' (correct mode) the definition's; only the top level of the cells
     beside a one-level edge moves."""
     case, m, f = _short_edge_case()
@@ -1511,7 +1511,7 @@ def test_a_one_level_edge_agrees_with_the_same_level_of_a_deeper_one():
 def test_exact_mode_keeps_e3sms_double_term_on_one_level_edges(reference):
     """The oracle's own case has one-level edges: exact mode gives E3SM's
     words, which 'once' does not."""
-    case = _case("e3sm_redi_one_level_edges")
+    case = _case("e3sm_one_level_edges_redi")
     _one_level_edges(case, case["pools"]["mesh"])
     want, name = reference[case["name"]], "tracers/activeTracers@2"
     assert not oo.word_mismatches(split_step.run_case(case)[name], want[name])

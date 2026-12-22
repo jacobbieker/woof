@@ -356,7 +356,7 @@ CASES = (
     ("e3sm_outside_zero_split", "split_defaults", {**BULK_BASE, "_zero_outside": True}),
     ("e3sm_outside_zero_rk4", "split_defaults", {**RK4_BASE, "_zero_outside": True}),
     # Redi's along-layer term on edges with one level, which E3SM's top-level and bottom-level code both add
-    ("e3sm_redi_one_level_edges", "split_defaults", {
+    ("e3sm_one_level_edges_redi", "split_defaults", {
         **REDI_BASE, "config_Redi_constant_kappa": 2.0e4, "config_Redi_horizontal_taper": "none",
         "config_Redi_min_layers_diag_terms": 100, "config_disable_tr_adv": True, "_one_level_cells": 5}),
 )
