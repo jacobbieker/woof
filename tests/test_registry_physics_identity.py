@@ -1743,4 +1743,6 @@ def test_the_registry_parts_that_moved_since_the_last_release_are_accounted_for(
         "components.microphysics.options.thompson-graupel-hail-mp38",
         "components.microphysics.options.thompson-mp8",
         "components.microphysics.options.udm-mp27",
+        # Grell-Freitas reads cu_diag too (knob_gained_a_reading_scheme).
+        "parameters.cu_diag",
         "parameters.time_step_sound"]
