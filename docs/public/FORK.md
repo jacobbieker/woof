@@ -3786,10 +3786,12 @@ WOOF-RDA's host-only table builders run on a machine with no CuPy:
   are not promised.
 - `woof_rda.engines.fast.rdab_reference.MultiScaleMpasBReference`, and
   `woof.hex.var.bmatrix.RdaB(..., reference=True)`, apply RdaB's filter and
-  normalisation on NumPy. Their words equal the CuPy kernels' on the card
-  (`tests/test_rda_host_tables.py`), with the kernels' fused multiply-adds and
-  subnormal flushing written out. The reference has no synoptic block, and the
-  words are tied to the compiler's fusing of the current kernel source.
+  normalisation on NumPy, with the kernels' fused multiply-adds and subnormal
+  flushing written out. On an NVIDIA card their words equal the CuPy kernels'
+  for the cases in `tests/test_rda_host_tables_gpu.py` (a level-2 sphere, with
+  and without a boundary rim, 6 levels, shortened filter scales); Metal is not
+  compared. The reference has no synoptic block, and the words are tied to the
+  compiler's fusing of the current kernel source.
 
 Nothing picks these by itself. With CuPy installed, `RdaB` and
 `PointHarmonics` run as before; without it, the device paths refuse.

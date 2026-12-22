@@ -267,8 +267,8 @@ def _valid_indices(cp, values, count):
 
 
 def _host_basis(lat, lon, degree):
-    """The ``harmonics`` kernel of stochastic.cu in NumPy: the same operations in
-    the same order, binary64 carried and binary32 stored."""
+    """The ``harmonics`` kernel of stochastic.cu in NumPy: the same formulas,
+    binary64 carried and binary32 stored."""
     points, modes = int(lat.size), (degree + 1)**2 - 1
     basis = np.empty((points, modes), dtype=np.float32)
     x = np.sin(lat)
@@ -276,7 +276,7 @@ def _host_basis(lat, lon, degree):
     diagonal = np.full(points, 0.28209479177387814347)
     for m in range(degree + 1):
         if m:
-            diagonal = diagonal * (-math.sqrt((2.0*m + 1)/(2.0*m))) * s
+            diagonal = diagonal * (-math.sqrt((2.0*m + 1)/(2.0*m)) * s)
         a, b = 0.0, diagonal
         cs, sn = np.cos(m*lon), np.sin(m*lon)
         for l in range(m, degree + 1):
