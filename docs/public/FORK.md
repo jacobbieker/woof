@@ -1141,7 +1141,9 @@ dicts).
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
-  `woof_e3sm_redi_one_level_edges` and
+  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_tidal_reference_day`,
+  `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
+  `woof_e3sm_pp_background` and
   `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
@@ -3317,12 +3319,13 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. GOTM, tidal
-  forcing and columns below the top are refused by name; corrections
+  constants. GOTM and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
-  `woof_e3sm_redi_one_level_edges` and
+  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_tidal_reference_day`,
+  `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
+  `woof_e3sm_pp_background` and
   `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
@@ -3339,9 +3342,19 @@ friends). So far:
   integrators (`woof/hex/mpas_ocean_e3sm/land_ice.py`). They are off by
   default. The ice shelf is a pressure on full columns: one that takes levels
   away is still refused, as are the scaling by removed ice runoff and the 3-D
-  thermal forcing. The Montgomery
-  and Jacobian pressure gradients and the topographic wave drag (its
-  fields come with the tidal potential package) are refused by name.
+  thermal forcing. Frazil ice (`config_use_frazil_ice_formation`, off by
+  default; `woof/hex/mpas_ocean_e3sm/frazil.py`) is word-exact under all four
+  integrators, in the open ocean and under floating ice, with or without
+  E3SM's porosity. Correction `woof_e3sm_frazil_skipped_columns` is on in
+  correct mode. Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
+  default) are word-exact too: the tidal potential of eight constituents
+  (`config_use_tidal_potential_forcing`) in all four integrators, the tidal
+  boundary (`config_use_tidal_forcing`) as a thickness source or, in
+  'split_explicit' and 'RK4', set directly, and the topographic wave drag
+  (`config_use_topographic_wave_drag`: JSL, ZAE or LGF). Four corrections are on
+  in correct mode (CONFIGURATION.md). The full self-attraction and loading is
+  refused; the scalar form is carried. The Montgomery
+  and Jacobian pressure gradients are refused by name.
   The GM bolus velocity and the submesoscale eddies (plan E2a,
   `woof/hex/mpas_ocean_e3sm/eddy.py`) are word-exact too: the 'constant',
   'N2_dependent', 'Visbeck' and 'EdenGreatbatch' closures, the 'ramp' and
@@ -3423,7 +3436,9 @@ friends). So far:
   shear mixing, convection, and KPP with its three matchings
   ('ParabolicNonLocal' is E3SM's own), the Ekman and Monin-Obukhov limits, a
   fixed boundary layer, the smoothed boundary layer and the non-local flux in
-  the tendency or the implicit solve. The kernels are v8.4.2's, taken under
+  the tendency or the implicit solve. The background can also depend on latitude
+  (`config_cvmix_background_scheme = 'latitude-dependent'`; correction
+  `woof_e3sm_pp_background` beside PP shear). The kernels are v8.4.2's, taken under
   CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
   E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
   not in this repository. E3SM reads the tracers of KPP's surface fluxes at
@@ -3432,8 +3447,8 @@ friends). So far:
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its
   vorticity reads. The wave-driven
-  (Langmuir) options, the latitude-dependent background and
-  `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and tidal and time-varying forcing stay
+  (Langmuir) options and
+  `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
