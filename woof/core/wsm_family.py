@@ -196,8 +196,12 @@ def local_frame_bytes(mp_physics: int, nz: int) -> int:
     r = row(mp_physics)
     tier = level_tier(mp_physics, nz)
     if tier > max(r.level_tiers):
-        from woof.core.column_workspace import WORKSPACE_FRAME_BYTES
-        return WORKSPACE_FRAME_BYTES[r.unit]
+        from woof.core.column_workspace import WORKSPACE_FRAME_BYTES, uses_workspace
+        if uses_workspace(nz, r.unit):
+            return WORKSPACE_FRAME_BYTES[r.unit]
+        # Metal keeps WSM7 in thread memory: the last two tiers' slope.
+        (low, less), (high, more) = sorted(dict(r.local_frame_bytes).items())[-2:]
+        return more + (more - less) * (tier - high) // (high - low)
     return dict(r.local_frame_bytes)[tier]
 
 

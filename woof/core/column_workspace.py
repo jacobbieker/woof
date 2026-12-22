@@ -343,7 +343,7 @@ def chunk_columns(unit: str, nz: int, columns: int) -> int:
 
 def workspace_bytes(unit: str, nz: int, columns: int) -> int:
     """Device bytes the workspace route allocates for one launch, or zero."""
-    if not uses_workspace(nz):
+    if not uses_workspace(nz, unit):
         return 0
     return chunk_columns(unit, nz, columns) * stride_bytes(unit, capacity(nz))
 
@@ -363,10 +363,10 @@ def launch(kernel, unit: str, nz: int, columns: int, args, *, block: int = 32):
 
 def launch_columns(kernel, unit: str, nz: int, columns: int, args, *,
                    block: int = 32):
-    """One launch over ``columns`` columns up to 256 levels, chunks through
-    the workspace above."""
+    """One launch over ``columns`` columns up to 256 levels, in blocks of
+    ``block``; chunks through the workspace above, in the 32s they are cut to."""
     if uses_workspace(nz, unit):
-        launch(kernel, unit, nz, columns, args, block=block)
+        launch(kernel, unit, nz, columns, args)
     else:
         kernel(((int(columns) + block - 1) // block,), (block,), tuple(args))
 

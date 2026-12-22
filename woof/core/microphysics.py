@@ -1070,7 +1070,7 @@ def launch_column_scheme(row: ColumnSchemeRow, theta, species, den, p, pii,
     launch_columns(kernel, row.unit, nz, ncol,
            (theta, *species, den, p, pii, dz, *surface, effc, effi, effs,
             _column_words(row, "init"), DTYPE(dt),
-            np.int32(nz), np.int32(ny), np.int32(nx)))
+            np.int32(nz), np.int32(ny), np.int32(nx)), block=_TPB)
 
 
 def launch_column_refl(row: ColumnSchemeRow, refl_species, t, p, refl) -> None:
@@ -1086,7 +1086,7 @@ def launch_column_refl(row: ColumnSchemeRow, refl_species, t, p, refl) -> None:
     from woof.core.column_workspace import launch_columns
     launch_columns(kernel, row.unit, nz, ncol,
            (*refl_species, t, p, f32, f64, refl,
-            np.int32(nz), np.int32(ny), np.int32(nx)))
+            np.int32(nz), np.int32(ny), np.int32(nx)), block=_TPB)
 
 
 def _apply_column_scheme(state: DomainState, cfg: RunConfig, dt: float,

@@ -135,3 +135,33 @@ def test_the_deep_wsm6_and_wdm6_tiles_stay_near_two_gib(mp):
     limit = wsm6_tile_limit if mp == 6 else wdm6_tile_limit
     assert limit(256) is None and limit(DEEP) % 32 == 0
     assert 0 < price(_experiment(DEEP, mp)) <= 2 << 30
+
+
+def test_metal_prices_thread_memory_for_wsm7_and_wdm7(monkeypatch):
+    from test_deep_columns import _experiment
+    from woof import backend
+    from woof.core import preflight as pf, wsm_family
+
+    deep = wsm_family.local_frame_bytes(24, DEEP)
+    assert deep == cw.WORKSPACE_FRAME_BYTES["wsm7"]
+    monkeypatch.setattr(backend, "active", lambda: "mlx")
+    at = {24: wsm_family.local_frame_bytes(24, 256), 26: pf.WDM7_TIER_FRAME.frame_bytes(256)}
+    for mp, unit in ((24, "wsm7"), (26, "wdm7")):
+        exp = _experiment(DEEP, mp)
+        assert cw.workspace_bytes(unit, DEEP, 10**6) == 0
+        assert 3.9 * at[mp] < pf.kernel_local_frame_bytes(exp)[unit] < 4.1 * at[mp]
+
+
+@pytest.mark.parametrize("nz, columns, block, want", [
+    (50, 200, 64, [(4, 64)]), (256, 200, 64, [(4, 64)]), (50, 200, 32, [(7, 32)]),
+    (1024, 200, 64, [(3, 32), (3, 32), (1, 32)])])
+def test_the_launch_shape(nz, columns, block, want, monkeypatch):
+    """At or below 256 levels the caller's block; above, 32s in chunks of a multiple of 32."""
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(empty=lambda *a, **k: None, uint8=None))
+    monkeypatch.setattr(cw, "chunk_columns", lambda *a: 96)
+    seen = []
+    cw.launch_columns(lambda grid, size, args: seen.append((grid[0], size[0])), "wsm5", nz, columns, (), block=block)
+    assert seen == want
