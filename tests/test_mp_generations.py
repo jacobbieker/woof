@@ -198,9 +198,12 @@ def test_a_wrf_47_namelist_imports_the_previous_generation():
     assert not {"ntu_version", "udm_version", "wdm7_version"} & set(selected)
 
 
-def test_a_forecast_hands_wdm7_the_conserving_rain_fall_key(monkeypatch):
+@pytest.mark.parametrize("exact", (False, True))
+def test_a_forecast_hands_wdm7_the_conserving_rain_fall_key(monkeypatch, exact):
     """The one forecast caller of launch_wdm7 passes the key (FQ21), read at
-    wrf_481 only, together with the outflow limit it relies on."""
+    wrf_481 only, together with the outflow limit it relies on.  The limit is
+    upstream's and stays on in exact mode, by decision
+    (docs/wdm7_oracle_known_deltas.md)."""
     from unittest.mock import MagicMock
 
     from woof.core import wdm6
@@ -212,6 +215,7 @@ def test_a_forecast_hands_wdm7_the_conserving_rain_fall_key(monkeypatch):
         raise Launched({k: kwargs[k] for k in (
             "conserving_rain_fall", "positive_rain_transport", "version")})
 
+    monkeypatch.setattr("woof.wrf_exact.ENABLED", exact)
     monkeypatch.setattr(wdm6, "cp", MagicMock())
     monkeypatch.setattr(wdm6, "column_land_mask", MagicMock())
     monkeypatch.setattr("woof.core.wsm6._wsm6_prepare", lambda *a: (MagicMock(),) * 4)

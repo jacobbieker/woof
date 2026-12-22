@@ -1556,7 +1556,19 @@ Its rain fall also loses rain, and default WDM7 runs correct that:
 default WDM7 results change again. It matters for heavy rain at long
 steps: over 30 minutes on idealised storm columns, native 4.8.1's rain
 was within 0.2% of the corrected build's at 6 and 20 s steps, and 10 to
-14% low in the heaviest column at 60 s. Exact mode keeps WRF's rain fall.
+14% low in the heaviest column at 60 s. Exact mode does not apply it.
+
+Four schemes keep an upstream change to WRF in exact mode, so an exact-mode
+forecast with them can differ from WRF:
+
+- WDM7 (`mp_physics = 26`): each level's rain outflow is limited to the rain
+  it holds (`docs/wdm7_oracle_known_deltas.md` has the measured size).
+- WDM6 (16): its rain fall conserves water where WRF's loses it
+  (`docs/wdm6_oracle_known_deltas.md`, section 5).
+- Morrison (10): negative mass left by a cancelled source does not fall out,
+  the deposition-nucleation vapour is capped, and a non-finite freezing rate
+  is evaluated again in wider arithmetic.
+- Aerosol-aware Morrison (40): negative mass does not fall out.
 The 4.8.1 SFIRE fix P15 needs no engine change. Under
 `fire_upwind_split = 1`, WRF 4.7.1 and 4.8.0 took the x upwind of a
 negative x wind from the y difference (`diffRy`); 4.8.1 uses `diffRx`.

@@ -57,3 +57,28 @@ read at `wdm7_version = "wrf_481"`) gives a level the rain the level above
 gave up. WOOF's forecast launcher already limits that outflow to the rain
 present, so the column closes at the surface too. The wet-growth changes of
 4.8.1 stay. Tests: `tests/test_wsm_wdm_256_levels_gpu.py`.
+
+## The outflow limit stays on in exact mode
+
+Every WDM7 forecast limits a level's rain outflow to the rain it holds
+(`WDM7_POSITIVE_RAIN_TRANSPORT`, upstream since 1.1.6), exact mode included.
+WRF sizes its substeps once and refreshes the fall speeds within them, so its
+outflow can exceed the rain present. The limit is kept in exact mode because
+it is upstream's. An exact-mode forecast can therefore differ from WRF.
+Exact mode on CUDA against native WRF (4.8.1 with its wet-growth guard
+corrected, finding FQ15):
+
+| columns | limit off | limit on, as forecasts run |
+|---|---|---|
+| captured GFS step 283, 1 call at 60 s | state words equal, surface rain equal to 0.001 mm | 16 of 1,078 state words differ, rain by up to 1.4e-9 kg/kg |
+| storm columns, 30 min at 6 and 20 s | state words equal, surface rain equal to 0.001 mm | state equal; surface rain equal to 0.001 mm |
+| storm columns, 30 min at 60 s | state words equal, surface rain equal to 0.001 mm | state equal; surface rain 36.013 mm against WRF's 36.103 mm in the heaviest column |
+
+At `wdm7_version = "wrf_461"` the limit matters far more, because 4.6.1 has
+no cap of its own. On the GFS columns native 4.6.1 reaches 1.11 kg/kg of rain,
+and exact mode with the limit off equals it word for word; with the limit on
+62 of 1,078 state words differ and the peak is 0.0026 kg/kg. On the storm
+columns the limit changes nothing at 6 and 20 s steps; at 60 s it changes 138
+of 2,200 state words by the end, and the surface rain stays equal to 0.001 mm.
+
+`tests/test_mp_generations.py` pins the limit as on in both modes.
