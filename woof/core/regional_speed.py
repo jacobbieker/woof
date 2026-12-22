@@ -30,8 +30,7 @@ Sub-switches (all OFF by default, individually overridable):
   - ``WOOF_REGIONAL_DYCORE_FAST``: enables vetted regional dycore launch/alloc
     optimizations (``WOOF_STAGE_FACE_FLUX``, ``WOOF_ACOUSTIC_GRAPH``, and
     stream-safe ready-event cached unit map factors in ``launch_diff6``).
-    Deliberately leaves ``GPUWM_SMAG_W_STRESS_CACHE`` OFF (real-case W-tendency
-    word divergence).
+    ``GPUWM_SMAG_W_STRESS_CACHE`` is not one of its parts (on by default).
   - ``WOOF_REGIONAL_PHY_PREP_REUSE``: fuses FP32 atmosphere preparation
     destaggering/heights (with 64-bit ``size_t`` indexing) and reuses
     ``state.scratch`` for private ``layer`` workspace while preserving returned
