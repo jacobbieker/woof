@@ -396,3 +396,17 @@ def test_calibrated_maps_render(tmp_path):
         assert maps and all((tmp_path / item).is_file() for item in maps)
         for field in ("temperature2", "wind10", "rain_total"):
             assert any(field in item for item in maps), (method, field)
+
+
+def test_hourly_amounts_are_left_out_of_an_off_hour_view(tmp_path, monkeypatch):
+    raw = write_raw_frame(tmp_path, _members(4))
+    calibration.calibrate_run(tmp_path, {"domain_manifests": [
+        {"domain": "d01", "manifest": "d01/ensemble-manifest.json"}]}, calibration.validate({}),
+        grid_spacing_m={"d01": 3000.0})
+    cal = tmp_path / "d01/ensemble/calibrated" / f"{raw.stem}_calibrated.nc"
+    monkeypatch.setattr(calibration, "HOURLY_MAP_FIELDS", frozenset(["rain_total"]))
+    view = tmp_path / "view.nc"
+    assert calibration.write_map_view(raw, cal, view, method="nmep") == ["rain_total"]
+    off = tmp_path / "off.nc"
+    off.write_bytes(raw.read_bytes().replace(VALID.encode(), VALID.replace(":00:00", ":15:00").encode()))
+    assert calibration.write_map_view(off, cal, tmp_path / "off-view.nc", method="nmep") == []

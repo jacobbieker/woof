@@ -560,6 +560,13 @@ def calibrate_frame(source, target, options, *, grid_spacing_m=None, file_parame
     return row
 
 
+#: Amounts the product renderer draws on whole hours only (ensemble_products.rs is_hourly_winter_amount);
+#: a view holding nothing else off the hour would draw no map, which the renderer call refuses.
+HOURLY_MAP_FIELDS = frozenset(
+    ["snow_depth", "snow_depth_change", "snow_liquid_total", "ice_pellets_total", "rain_liquid_total"]
+    + [f"snow_{kind}_{span}" for kind in ("10to1", "kuchera", "nbm", "model") for span in ("total", "24h")])
+
+
 def write_map_view(source, calibrated, path, *, method):
     """The calibrated planes of one frame under the raw product names, for the product renderer.
 
@@ -574,6 +581,8 @@ def write_map_view(source, calibrated, path, *, method):
         cal.set_auto_mask(False)
         kind = "mean" if method == "gaussian" else method
         fields = [name[:-len(f"_calibrated_{kind}")] for name in cal.variables if name.endswith(f"_calibrated_{kind}")]
+        if str(raw.getncattr("valid_time"))[14:16] not in ("", "00"):
+            fields = [name for name in fields if name not in HOURLY_MAP_FIELDS]
         if not fields:
             return []
         members = int(raw.getncattr("ensemble_members"))
