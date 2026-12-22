@@ -6,9 +6,9 @@ extern "C" __global__ void chemistry_column(
  float *q,double *upper,double *rhs,double *dry,double *settled,double *emitted,int *invalid) {
  int sc=blockIdx.x*blockDim.x+threadIdx.x;if(sc>=ns*nc)return;
  int s=sc/nc,c=sc%nc;if(c>=solved)return;
- int plane=nz*nc;
+ long long plane=(long long)nz*nc;
  for(int k=0;k<nz;++k){
-  int i=k*nc+c,j=s*plane+i;
+  int i=k*nc+c;long long j=s*plane+i;
   double dz=double(z[(k+1)*nc+c])-z[i],r=rho[i],h=kh[i],v=q[j];
   if(!(dz>0&&r>0&&h>=0&&v>=0&&isfinite(dz)&&isfinite(r)&&isfinite(h)&&isfinite(v))){
    atomicExch(invalid,1);return;}
@@ -24,7 +24,7 @@ extern "C" __global__ void chemistry_column(
   upper[j]=u/b;rhs[j]=d/b;
  }
  double next=0;
- for(int k=nz-1;k>=0;--k){int j=s*plane+k*nc+c;
+ for(int k=nz-1;k>=0;--k){long long j=s*plane+k*nc+c;
   double v=rhs[j]-upper[j]*next;
   if(!(v>=0&&isfinite(v))){atomicExch(invalid,1);return;}
   q[j]=float(v);next=v;
@@ -40,6 +40,6 @@ extern "C" __global__ void chemistry_products(
  int s=sc/nc,c=sc%nc;if(c>=solved){column[sc]=surface[sc]=aod[sc]=0;return;}
  double mass=0;
  for(int k=0;k<nz;++k){int i=k*nc+c;
-  mass+=double(q[s*nz*nc+i])*rho[i]*(double(z[(k+1)*nc+c])-z[i]);}
- column[sc]=float(mass);surface[sc]=q[s*nz*nc+c]*rho[c]*1.e9f;aod[sc]=float(mass*ext[s]);
+  mass+=double(q[(long long)s*nz*nc+i])*rho[i]*(double(z[(k+1)*nc+c])-z[i]);}
+ column[sc]=float(mass);surface[sc]=q[(long long)s*nz*nc+c]*rho[c]*1.e9f;aod[sc]=float(mass*ext[s]);
 }

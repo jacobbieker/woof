@@ -2342,7 +2342,11 @@ class TiledRun:
             # reach the window before its scatter.  A captured graph has no
             # place for a per-window forcing, so it steps ordinarily.
             iau = getattr(self, "_iau_sweep_lease", None)
-            execution_graphs = (None if stochastic is not None or iau is not None
+            # Held columns differ by window and follow a moving nest, which a
+            # captured graph cannot.
+            from woof.core.nest_held import bind_tile as bind_held_tile
+            held = getattr(self, "_held_windows", ())
+            execution_graphs = (None if stochastic is not None or iau is not None or held
                                 else graph_steppers)
             if stochastic is not None and graph_steppers is not None:
                 self._ensemble_stochastic_graph_fallback = "ordinary window step preserves the live full-domain stochastic pattern"
@@ -2439,6 +2443,7 @@ class TiledRun:
                         elif "_iau_forcing" in vars(tiles[b]):
                             # a released lease's last window forcing
                             del tiles[b]._iau_forcing
+                        bind_held_tile(tiles[b], held, tspec)
                         if cfg.diag_print:
                             from woof.core.misc_diag_print import bind_window
                             bind_window(tiles[b], tspec, cfg.nx)

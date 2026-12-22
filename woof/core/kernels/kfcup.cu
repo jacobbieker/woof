@@ -2396,12 +2396,12 @@ extern "C" __global__ void kfcup_pack(
     const float* xland, const float* pblh, int cells, int columns) {
     int i=blockIdx.x*blockDim.x+threadIdx.x;
     if (i<cells) {
-        lev[0*cells+i]=u[i]; lev[1*cells+i]=v[i];
-        lev[2*cells+i]=th[i]; lev[3*cells+i]=t[i];
-        lev[4*cells+i]=dz[i]; lev[5*cells+i]=p[i];
-        lev[6*cells+i]=pi[i]; lev[7*cells+i]=rho[i];
-        lev[8*cells+i]=qv[i]; lev[9*cells+i]=z[i];
-        lev[10*cells+i]=zw[i]; lev[11*cells+i]=avg[i];
+        lev[(size_t)0*cells+i]=u[i]; lev[(size_t)1*cells+i]=v[i];
+        lev[(size_t)2*cells+i]=th[i]; lev[(size_t)3*cells+i]=t[i];
+        lev[(size_t)4*cells+i]=dz[i]; lev[(size_t)5*cells+i]=p[i];
+        lev[(size_t)6*cells+i]=pi[i]; lev[(size_t)7*cells+i]=rho[i];
+        lev[(size_t)8*cells+i]=qv[i]; lev[(size_t)9*cells+i]=z[i];
+        lev[(size_t)10*cells+i]=zw[i]; lev[(size_t)11*cells+i]=avg[i];
     }
     if (i<columns) {
         sfc[i]=ht[i]; sfc[columns+i]=hfx[i];

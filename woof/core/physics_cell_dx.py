@@ -1,20 +1,28 @@
 """``physics_cell_dx``: each column's own grid spacing for the column physics that reads one ``cfg.dx``.
 
 A graded hex mesh hands the engine its finest spacing as ``dx``, so every
-coarser cell is treated as a fine one.  With the switch on, the schemes in
-:data:`SERVED` read the per-column spacing the cumulus schemes already have
-(the driver's ``gf_dx_column``, metres).  Their kernels then compile with
+coarser cell is treated as a fine one.  The schemes in :data:`SERVED` can
+read the per-column spacing the cumulus schemes already have instead (the
+driver's ``gf_dx_column``, metres).  Their kernels then compile with
 :data:`CELL_DX_DEFINE`; without it each unit is the program it was.
 
+* unset (the default): the orographic drag reads each cell's spacing wherever
+  the columns differ from ``dx``, in correct and exact mode;
+* ``false``: one spacing for every cell, the rule before 2026-12-22;
+* ``true``: every selected scheme it serves, the surface layers' subgrid gust
+  included.  Refused where there is none.
+
+Only the hex column route has ``gf_dx_column``, so nothing changes on a
+lat-lon grid; on a uniform mesh the drag keeps the one ``dx`` and its unit.
+
 This is what MPAS does: v8.4.2 hands both drags ``dx_p = len_disp /
-meshDensity**0.25`` per cell (mpas_atmphys_driver_gwdo.F:533,765,788), so
-exact mode takes the switch.  WRF hands ``gwdo`` an array, ``dx2d``, but
-fills it with the one DX (module_physics_init.F:5870-5892 at v4.8.1), and
-``gwdo_gsl`` the scalar, which is right on its own uniform grid.  MPAS also
-hands its MM5, revised MM5 and MYNN surface layers each cell's spacing.
-Pleim-Xiu is not in MPAS: there the switch leaves WRF's words in exact mode
-too.  Cumulus has its own switch, ``cumulus_cell_dx``
-(:mod:`woof.core.cumulus_cell_dx`).
+meshDensity**0.25`` per cell (mpas_atmphys_driver_gwdo.F:533,765,788).  WRF
+hands ``gwdo`` an array, ``dx2d``, but fills it with the one DX
+(module_physics_init.F:5870-5892 at v4.8.1), and ``gwdo_gsl`` the scalar,
+which is right on its own uniform grid.  MPAS also hands its MM5, revised
+MM5 and MYNN surface layers each cell's spacing.  Pleim-Xiu is not in MPAS:
+there ``true`` leaves WRF's words in exact mode too.  Cumulus has its own
+switch, ``cumulus_cell_dx`` (:mod:`woof.core.cumulus_cell_dx`).
 """
 from __future__ import annotations
 
@@ -31,24 +39,53 @@ SERVED = {
     ("sf_sfclay_physics", 91): "the MM5 surface layer's subgrid gust",
 }
 
+#: The ``gwd_opt`` values whose drag reads each cell's spacing when the key is unset.
+DRAG_DEFAULT = (1, 3)
+
 
 def cell_dx_refusal(cfg) -> str | None:
-    """Why ``cfg`` cannot run with ``physics_cell_dx`` on, or None."""
-    if type(cfg.physics_cell_dx) is not bool:
-        return "physics_cell_dx must be true or false"
-    if not cfg.physics_cell_dx:
+    """Why ``cfg`` cannot run with its ``physics_cell_dx``, or None."""
+    value = cfg.physics_cell_dx
+    if value is not None and type(value) is not bool:
+        return "physics_cell_dx must be true or false (or left unset)"
+    if not value:
         return None
-    if not any(int(getattr(cfg, key, 0) or 0) == value for key, value in SERVED):
-        served = ", ".join(f"{key} = {value} ({what})"
-                           for (key, value), what in SERVED.items())
+    if not any(int(getattr(cfg, key, 0) or 0) == number for key, number in SERVED):
+        served = ", ".join(f"{key} = {number} ({what})"
+                           for (key, number), what in SERVED.items())
         return ("physics_cell_dx = true, but no selected scheme reads it, so "
                 f"the switch would change nothing. It serves {served}")
     return None
 
 
+def columns_differ(column, dx) -> bool:
+    """Whether any of a host's column spacings is not its nominal ``dx``."""
+    import numpy as np
+    return column is not None and bool((np.asarray(column, np.float32) != np.float32(dx)).any())
+
+
+def drag_spacing(cfg, differ: bool) -> str | None:
+    """``"per cell"`` or ``"one"``: what this run's orographic drag reads; None without a drag."""
+    option = int(getattr(cfg, "gwd_opt", 0) or 0)
+    if ("gwd_opt", option) not in SERVED:
+        return None
+    value = getattr(cfg, "physics_cell_dx", None)
+    wanted = option in DRAG_DEFAULT if value is None else value
+    return "per cell" if wanted and differ else "one"
+
+
 def physics_dx(cfg, driver, shape):
-    """``cfg.dx``, or with the switch on the driver's ``[ny, nx]`` column spacing."""
-    if not getattr(cfg, "physics_cell_dx", False):
+    """``cfg.dx``, or with ``physics_cell_dx = true`` the driver's ``[ny, nx]`` column spacing."""
+    if not getattr(cfg, "physics_cell_dx", None):
         return cfg.dx
+    from woof.core.cumulus_cell_dx import driver_column
+    return driver_column(driver, shape, "physics_cell_dx")
+
+
+def drag_dx(cfg, driver, shape):
+    """The orographic drag's ``dx``: :func:`physics_dx`, or by default the column spacing where it varies."""
+    differ = getattr(driver, "column_dx_differs", False)
+    if getattr(cfg, "physics_cell_dx", None) is not None or drag_spacing(cfg, differ) != "per cell":
+        return physics_dx(cfg, driver, shape)
     from woof.core.cumulus_cell_dx import driver_column
     return driver_column(driver, shape, "physics_cell_dx")

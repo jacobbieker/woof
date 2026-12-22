@@ -38,7 +38,10 @@ LICENCE_SENTENCES = {
     "wrfchem_pnnl": "The MOSAIC source code is intended for research and educational",
     "gsi_lightning": "This version of the GNU Lesser General Public License incorporates the",
     "bump": "Integrated Contribution: means any or all modifications, corrections,",
+    "gotm": "The licenses for most software are designed to take away your freedom to share and change it.",
 }
+#: the GPL's own text ships beside zarr's binary parts, so GOTM is known by its copyright holder
+SIGNS = {**LICENCE_SENTENCES, "gotm": "GOTM-team"}
 MARKER = "WOOF-OPTIN:"
 
 
@@ -103,7 +106,7 @@ def test_no_opt_in_file_or_licence_reaches_the_wheel(wheel, monkeypatch):
             continue
         if any(line.lstrip("/#! ").startswith(MARKER) for line in text.splitlines()[:3]):
             carrying.append(str(f))
-        elif any(s in text for s in LICENCE_SENTENCES.values()):
+        elif any(s in text for s in SIGNS.values()):
             carrying.append(str(f))
     assert not carrying, f"{wheel} would ship opt-in code or licence text: {carrying[:5]}"
 

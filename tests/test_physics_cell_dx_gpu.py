@@ -1,6 +1,7 @@
 """``physics_cell_dx`` on the device: the two orographic drags, through the generic column seam.
 
-* Off against on with every spacing equal to the nominal: identical words.
+* Unset and on against off with every spacing equal to the nominal: identical words.
+* Unset on a graded mesh: the words of on.
 * Graded: the drag's launch is recorded with the seam's own inputs and
   replayed once per spacing with one scalar ``dx``; a column's words must be
   those of the replay at its own spacing.
@@ -26,8 +27,9 @@ DRAGS = {
 
 
 def _seam(drag, on, spacing):
+    """``on``: physics_cell_dx, None to leave it unset."""
     physics = dict(cases.selections(("drag",))["drag.gwdo"], **DRAGS[drag][0],
-                   **({"physics_cell_dx": True} if on else {}))
+                   **({} if on is None else {"physics_cell_dx": on}))
     return cases.build(physics, ncol=NCOL, dx_column_m=spacing)
 
 
@@ -35,14 +37,28 @@ def _seam(drag, on, spacing):
 def test_a_uniform_mesh_keeps_every_word(drag):
     uniform = np.full(NCOL, 12000.0, np.float32)
     off = cases.run(cp, _seam(drag, False, uniform), STEPS, NCOL)
-    on = cases.run(cp, _seam(drag, True, uniform), STEPS, NCOL)
+    for value in (True, None):
+        _same(off, cases.run(cp, _seam(drag, value, uniform), STEPS, NCOL), f"{drag} {value}")
+
+
+@pytest.mark.parametrize("drag", sorted(DRAGS))
+def test_unset_a_graded_mesh_runs_the_per_cell_drag(drag):
+    unset, true, false = (_seam(drag, value, SPACING) for value in (None, True, False))
+    assert [seam.drag_spacing for seam in (unset, true, false)] == ["per cell", "per cell", "one"]
+    unset, true, false = (cases.run(cp, seam, STEPS, NCOL) for seam in (unset, true, false))
+    _same(true, unset, drag)
+    with pytest.raises(AssertionError):
+        _same(false, unset, drag)
+
+
+def _same(off, on, label):
     for step, (a, b) in enumerate(zip(off, on)):
         for group in (None, "scalar_rates", "species", "receipt"):
             left, right = (a, b) if group is None else (a[group], b[group])
             for name, value in left.items():
                 if isinstance(value, np.ndarray):
                     assert value.tobytes() == right[name].tobytes(), (
-                        f"{drag} step {step} {name}")
+                        f"{label} step {step} {name}")
 
 
 SURFACES = {
