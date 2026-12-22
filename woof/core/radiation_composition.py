@@ -30,17 +30,6 @@ def transported_smoke_attr(cfg):
     return rows[0].state_attr
 
 
-def dims_eclipse_natively(adapter):
-    """True when ``adapter`` dims the sun in its kernel, or wraps a Dudhia shortwave leaf that does.
-
-    Only Dudhia is looked through: other wrappers keep their post-hoc handling.
-    """
-    from woof.core.dudhia import DudhiaShortwaveRadiation
-    if getattr(adapter, "native_eclipse", False):
-        return True
-    return isinstance(getattr(adapter, "shortwave_adapter", None), DudhiaShortwaveRadiation)
-
-
 def radiation_adapters(adapter):
     """Yield distinct leaf adapters in execution order."""
     seen = set()
@@ -90,6 +79,15 @@ def retained_ozone_adapter(adapter):
 
 class ComposedRadiation:
     """Keep each spectrum's own heating, flux and restart authority."""
+    @property
+    def native_eclipse(self):
+        """A Dudhia shortwave leaf dims SOLTOP in its kernel, so the driver must not scale again.
+
+        Only Dudhia is looked through: other leaves keep their post-hoc handling.
+        """
+        from woof.core.dudhia import DudhiaShortwaveRadiation
+        return isinstance(self.shortwave_adapter, DudhiaShortwaveRadiation)
+
     @property
     def spectrum_adapters(self):
         return (self.longwave_adapter, self.shortwave_adapter)
