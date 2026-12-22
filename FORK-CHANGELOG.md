@@ -32,6 +32,22 @@ releases and is kept as upstream wrote it.
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
   2 GiB; words on smaller domains do not change, and wide domains need less device memory.
+- Fix: on very large meshes some schemes used memory outside their arrays, because the array position was
+  computed in 32-bit integers. At 55 levels the hex Kain-Fritsch scheme was affected above about 348,000
+  cells and the hex Tiedtke scheme above 667,000 (383,000 and 734,000 at 50 levels; fewer with more levels).
+  RRFS scalar transport, MICM chemistry, chemistry column mixing and Kain-Fritsch CuP had the same fault at
+  sizes that depend on the number of species or need nearly a whole 96 GB card. Do not trust earlier runs
+  that large with these schemes. Words on smaller meshes do not change.
+- Hex monotonic scalar transport refuses a species pass too large for its 32-bit array positions, for example
+  25 species in one pass above about 573,000 cells per GPU at 50 levels. That needs multi-GPU local time
+  stepping or an override of the pass width; the message gives the way round it. The normal route already
+  splits the species and is not affected.
+- Fix: three schemes used memory outside their arrays on very large domains, because the array position was
+  computed in 32-bit integers. Affected above (columns, at 50 / 80 / 256 levels): Deng shallow cumulus
+  (`shcu_physics = 5`) 342,000 / 214,000 / 67,000; NSSL one-moment microphysics (`mp_physics = 19`)
+  1.59 million / 994,000 / 311,000 and (`mp_physics = 21`) 1.95 million / 1.22 million / 381,000; GFDL Eta
+  radiation (`ra_lw_physics = ra_sw_physics = 99`) 1.82 million up to 81 levels, 592,000 above. Do not trust
+  earlier runs that large with these schemes. Words on smaller domains do not change.
 - WRF-Chem GOCART sulfur (`chem_sets = "gocart_simple"`, `"gocart_lite"`) runs on the regional route and the
   hex mesh. Both sets were refused before because no row held the three prescribed background oxidants. The
   catalog now carries them (`backg_oh`, `backg_h2o2`, `backg_no3`, mol mol-1, not transported). They are
