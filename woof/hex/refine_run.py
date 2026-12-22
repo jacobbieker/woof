@@ -163,58 +163,81 @@ def prepared_identity(case: Mapping[str, Any], casedir: Path) -> str:
         files=[rp._sha256(f) if f.is_file() else None for f in files]))
 
 
-def prepare(case: Mapping[str, Any], casedir: Path, *, geog: Path | None = None, threads: int | None = None,
-            tile_workers: int | None = None, log=print) -> list[dict[str, Any]]:
-    """Every epoch of the case: grid, static, init, mesh row and the operator from the epoch before it."""
+def prepare_epoch(case: Mapping[str, Any], casedir: Path, folder: Path, index: int, old: Mapping[str, Any] | None,
+                  live: list[dict[str, Any]], steps=(), *, geog: Path | None = None,
+                  threads: int | None = None, tile_workers: int | None = None, log=print
+                  ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """One epoch's grid, static, init, mesh row and operator from ``old``, in ``folder``; and its live patches.
+
+    ``steps``: the ``{"add": patch}`` / ``{"remove": id}`` changes that turn ``old``'s mesh into this one, made one
+    after another by the generator and crossed by the state in one remap.  None: the base mesh.
+    ``casedir`` holds the staged analysis and the member case.
+    """
 
     from .moving_members import _sha256, _tool_env, prepare_member
 
-    casedir = Path(casedir).expanduser().absolute()
-    casedir.mkdir(parents=True, exist_ok=True)
-    amr = case["amr"]
+    amr, name, began = case["amr"], f"epoch-{index:03d}", time.monotonic()
     env = _tool_env(threads, tile_workers)
-    # A preparation that stops half way must not leave a listing over a mix of old and new epochs.
-    (casedir / "epochs.json").unlink(missing_ok=True)
-    members = casedir / "member-case.json"
-    _write(members, member_case(case))
     request = dict(base=amr["base"], dx_min_km=amr["dx_min_km"], dx_max_km=amr["dx_max_km"],
                    transition_cells=amr["transition_cells"])
+    grid, static = folder / f"{name}.grid.nc", folder / f"{name}.static.nc"
+
+    def geography(epoch, source, out: Path) -> None:
+        rp.epoch_static(epoch, out, dx_min_km=amr["dx_min_km"], old=source, receipt=out.with_name(out.name[:-10] + "-static.json"),
+                        geog=geog, env=env, extra=["--preserve-lake-mask"] if case.get("preserve_lake_mask") else [])
+        _check_static(out, amr)
+        epoch["static"] = out
+
+    if old is None:
+        epoch = rp.base_epoch(amr["base"], folder / name, dx_min_km=amr["dx_min_km"], env=env)
+        geography(epoch, None, static)
+    source = old
+    for k, step in enumerate(steps):
+        last = k == len(steps) - 1
+        epoch = rp.patch_epoch(source, folder / (name if last else f"{name}-step{k}"), before=source.get("replaced"),
+                               env=env, live=live, change=step, **request)
+        live = live + [step["add"]] if "add" in step else [p for p in live if p["id"] != step["remove"]]
+        geography(epoch, source, static if last else folder / f"{name}-step{k}.static.nc")
+        epoch["replaced"] = dict(grid=source["grid"])   # dropping this step's patch returns that mesh word for word
+        if k:
+            epoch["record"] = dict(epoch["record"], epoch_before=source["record"]["epoch_before"])
+        source = epoch
+    # prepare_member keeps an init it finds; the one here may be of another mesh or analysis
+    for stale in (grid, folder / f"{name}.init.nc", folder / f"{name}-init.json"):
+        stale.unlink(missing_ok=True)
+    os.link(epoch["grid"], grid)
+    (folder / f"{name}.spec.json").write_text(json.dumps(amr["base"], indent=2) + "\n")
+    _write(folder / f"{name}-mesh.json", dict(emitted=dict(path=str(grid), sha256=_sha256(grid),
+                                                           n_cells=epoch["n_cells"]), epoch=index))
     lat, lon = member_case(case)["storm"]["initial_center_deg"]
+    epoch["member"] = prepare_member(casedir / "member-case.json", folder, name, lat, lon, casedir=casedir, geog=geog,
+                                     threads=threads, tile_workers=tile_workers, log=log)
+    epoch["init"] = epoch["member"]["init"]
+    if old is not None:
+        epoch["operator"] = folder / f"{name}.operator.npz"
+        epoch["operator_receipt"] = rp.epoch_operator(old, epoch, epoch["operator"], velocity=amr["velocity_remap"])
+    epoch["name"], epoch["prepare_seconds"] = name, round(time.monotonic() - began, 1)
+    log(f"amr: {name} ready, {epoch['n_cells']} cells, {epoch['prepare_seconds']} s")
+    return epoch, live
+
+
+def prepare(case: Mapping[str, Any], casedir: Path, *, geog: Path | None = None, threads: int | None = None,
+            tile_workers: int | None = None, log=print) -> list[dict[str, Any]]:
+    """Every epoch of a scripted case: grid, static, init, mesh row and the operator from the epoch before it.
+
+    Of a case the policy decides, the base epoch: the run prepares the others as it decides them."""
+
+    casedir = Path(casedir).expanduser().absolute()
+    casedir.mkdir(parents=True, exist_ok=True)
+    # A preparation that stops half way must not leave a listing over a mix of old and new epochs.
+    (casedir / "epochs.json").unlink(missing_ok=True)
+    _write(casedir / "member-case.json", member_case(case))
     epochs: list[dict[str, Any]] = []
     live: list[dict[str, Any]] = []
-    for index in range(len(case["schedule"]) + 1):
-        name, began = f"epoch-{index:03d}", time.monotonic()
-        folder = casedir / name
-        if index == 0:
-            epoch = rp.base_epoch(amr["base"], folder, dx_min_km=amr["dx_min_km"], env=env)
-        else:
-            row = case["schedule"][index - 1]
-            change = {"add": row["add"]} if "add" in row else {"remove": row["remove"]}
-            epoch = rp.patch_epoch(epochs[-1], folder, before=epochs[-2] if index > 1 else None, env=env, live=live,
-                                   change=change, **request)
-            live = live + [row["add"]] if "add" in row else [p for p in live if p["id"] != row["remove"]]
-        grid, static = casedir / f"{name}.grid.nc", casedir / f"{name}.static.nc"
-        # prepare_member keeps an init it finds; the one here may be of another mesh or analysis
-        for stale in (grid, casedir / f"{name}.init.nc", casedir / f"{name}-init.json"):
-            stale.unlink(missing_ok=True)
-        os.link(epoch["grid"], grid)
-        (casedir / f"{name}.spec.json").write_text(json.dumps(amr["base"], indent=2) + "\n")
-        _write(casedir / f"{name}-mesh.json", dict(emitted=dict(path=str(grid), sha256=_sha256(grid),
-                                                               n_cells=epoch["n_cells"]), epoch=index))
-        rp.epoch_static(epoch, static, dx_min_km=amr["dx_min_km"], old=epochs[-1] if index else None,
-                        receipt=casedir / f"{name}-static.json", geog=geog, env=env,
-                        extra=["--preserve-lake-mask"] if case.get("preserve_lake_mask") else [])
-        _check_static(static, amr)
-        epoch["static"] = static
-        epoch["member"] = prepare_member(members, casedir, name, lat, lon, geog=geog, threads=threads,
-                                         tile_workers=tile_workers, log=log)
-        epoch["init"] = epoch["member"]["init"]
-        if index:
-            epoch["operator"] = casedir / f"{name}.operator.npz"
-            epoch["operator_receipt"] = rp.epoch_operator(epochs[-1], epoch, epoch["operator"],
-                                                          velocity=amr["velocity_remap"])
-        epoch["name"], epoch["prepare_seconds"] = name, round(time.monotonic() - began, 1)
-        log(f"amr: {name} ready, {epoch['n_cells']} cells, {epoch['prepare_seconds']} s")
+    for index in range(len(case.get("schedule") or []) + 1):
+        steps = [{k: v for k, v in case["schedule"][index - 1].items() if k in ("add", "remove")}] if index else []
+        epoch, live = prepare_epoch(case, casedir, casedir, index, epochs[-1] if index else None, live, steps,
+                                    geog=geog, threads=threads, tile_workers=tile_workers, log=log)
         epochs.append(epoch)
     _write(casedir / "epochs.json", dict(schema=SCHEMA, prepared=prepared_identity(case, casedir), epochs=epochs))
     return epochs
