@@ -41,6 +41,7 @@ specifics here.
   - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
   - [Hex reads outside an allocation: refusals and zeroed scratch (W09)](#hex-reads-outside-an-allocation-refusals-and-zeroed-scratch-w09)
+  - [Binary32 words of the GFS v17 physics kernels (reference fixtures)](#binary32-words-of-the-gfs-v17-physics-kernels-reference-fixtures)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
@@ -1301,6 +1302,24 @@ dicts).
   per-step fraction (finding FQ20). Every correct-mode run off the
   guideline step changes: at 5 s per km a factor of 0.12 filters 0.101
   per step.
+  In the tropics, where the step is shortened to 2.5 s per km, this damps
+  0.42 times as much as WRF would at that same step. One 12 h case (GFS,
+  21 December 2026, 5N 117E, 9 km root and one-way 3 km nest, CUDA)
+  compared the two on the 3 km nest; the ranges are four runs that differ
+  by one bit at the start, and two for WRF's arithmetic:
+
+  | | default | WRF's per-step fraction |
+  |---|---|---|
+  | w variance at 2-6 dx (m2/s2) | 0.00435-0.00438 | 0.00357-0.00358 |
+  | u variance at 2-6 dx (m2/s2) | 0.0573 | 0.0483 |
+  | w noise at the nest edge / inside | 0.42 | 0.40 |
+  | mean rain (mm) | 1.72-1.76 | 1.56-1.58 |
+  | highest w (m/s) | 9.9-14.8 | 10.7-11.4 |
+
+  The default keeps more small-scale energy and rained about 10% more, with
+  no added noise at the nest edge relative to the inside and no instability.
+  No observations were compared, so this does not say which is closer to the
+  truth. Set `diff_6th_rate_per_second = false` for WRF's strength.
 
 ### Observation-driven corrections, each opt-in and off by default
 
@@ -1806,8 +1825,9 @@ arithmetic are in `woof/data/wrf_radiation/flg/PROVENANCE.md`). In the
 forecast column the per-level storage was already a global workspace
 sized by the column, so the local frame does not grow (928 B on sm_86 at
 both tiers); the workspace grows from 30,301 to 77,101 words per column
-at 100 and 256 layers, and admission prices it per domain. Past 256 is
-refused by name. The hex option-matrix row runs on CUDA at 149
+at 100 and 256 layers. Columns are launched in chunks of about 2 GiB of
+workspace, which admission prices; one launch over 8 GiB overflowed the
+kernel's 32-bit offset. Past 256 is refused by name. The hex option-matrix row runs on CUDA at 149
 levels ([the record](../kernel_local_memory_bounds.md)).
 
 ### KF-family capped-downdraft rain floor is a quirk correction
@@ -2395,6 +2415,27 @@ reader, `m_land_yang_2008`, computes `qstar2` and never uses it (`zq = zt`), so 
 Fixtures: `components/hex/tests/w09_fixtures/` (uint32 words), gated by
 `components/hex/tests/test_w09_correct_definitions_v842.py`.
 
+### Binary32 words of the GFS v17 physics kernels (reference fixtures)
+
+The binary32 routes that GFS v17 runs in fast numerics (the default) on hex and on the WRF route had tolerance
+gates only. `components/hex/tests/binary32_words/` now keeps their CUDA words on small inputs, with
+`capture.py` to replay and regenerate them:
+`nsst.npz` holds NSST's two binary32 routes, `woof.ocean.nsst.run_pass(precision="f32")` and the binary32
+pool's `GfsNsstF32` (its pointer-table entry; the direct and box entries that `WOOF_GFS_V17_FAST_FORWARD` or
+`GPUWM_FWD_SPEED` select have no words kept), over 4 steps of the two-pass surface loop on 20 generated points (open ocean, a lake, a
+partly ocean point, land and a calm point) after a 27-hour binary64 spin-up.
+`samf.npz` holds the SAMF chain with `precision="single"` (the SAMFCNV_32BIT deep and shallow kernels) on
+the 128 real columns of `tests/data/samf_ccpp` that the binary64 chain is graded on against the Fortran, with
+progsigma off and on.
+`satmedmf.npz` holds SA-TKE-EDMF's fused entry for `satmedmf_options` `hr4` and `gfs_v17`, each with
+`satmedmf_precision` `double` and `single`, on 64 generated columns (the `hr4` binary32 column compiles with
+`--use_fast_math`, the `gfs_v17` one with CUDA's accurate binary32 libm).
+GSL drag's binary32 words were already kept, as `gsl_drag.npz` in the directory of hex CUDA word fixtures that #1523 added.
+The words are fast-numerics words of one card architecture (recorded in each file), so
+`tests/test_binary32_words.py` checks them on CUDA cards of that architecture and skips them elsewhere.
+Nothing in a forecast changes. The entries still take the one nominal cell spacing they read today (SA-TKE-EDMF's
+`dx_dy` with a per-column map factor; SAMF reads the cell area).
+
 ## Chemistry, smoke and fire
 
 ### Inventory temporal profiles
@@ -2450,6 +2491,19 @@ your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
 [docs/chem-coupled-aerosol-roadmap.md](../chem-coupled-aerosol-roadmap.md).
+GOCART sulfur (`chem_sets = "gocart_simple"` or `"gocart_lite"`: DMS and
+SO2 oxidation to SO4 and MSA, WRF-Chem's GOCART_SIMPLE step, unchanged from
+4.7.1 to 4.8.1) runs on the regional route and the hex mesh. Its three
+background oxidants (WRF's `backg_oh`, `backg_h2o2`, `backg_no3`) are
+prescribed rows filled once at the start, as WRF reads them once into
+wrfinput. They come from the CAMS global forecast's OH, H2O2 and NO3 (the
+`cams-oxidants` source, ADS key, CC-BY-4.0), averaged over the start day's
+eight 3-hourly frames and converted to dry molar mixing ratios. Fetch the
+start day from 00Z: `python -m woof.data_store_fetch fetch --source
+cams-oxidants --area S,W,N,E --start DAY_00Z --end DAY_21Z`. WRF reads
+GEOS-Chem monthly means from `wrfchemi_gocart_bg` instead. A run whose
+`chem_sources` lacks the oxidant source is refused by name. Both sets
+refused every run before; no other set changes.
 AFWA visibility (`afwa_vis_opt`) with chemistry adds the five GOCART dust
 bins' extinction word for word with WRF-Chem; smoke is not in it (as in
 WRF), so chem runs without dust bins are refused. Icechunk stores name
@@ -2491,7 +2545,8 @@ Hex runs select a WRF-Chem species set with
 `chem_opt` and the `&chem` options under their WRF names. The WRF column
 processes run unchanged on hex columns, bitwise per column against the
 regional model: dust, sea salt, dry deposition, vertical mixing, settling,
-ageing, wet deposition and optics. RADM2 and RADM2SORG (`chem_opt = 1, 2`)
+ageing, wet deposition, optics and GOCART sulfur on its prescribed
+background oxidants (also with `chem_in_opt = 0`). RADM2 and RADM2SORG (`chem_opt = 1, 2`)
 run there with their emissions, input chemistry, regional boundary
 values, fire smoke and plume rise, aerosol feedback on radiation and
 Thompson aerosol coupling, also on the MPAS v8.4.2 suite route. An MICM
@@ -3973,12 +4028,20 @@ resolved buildings (`obstacle_opt`) must stay below the band's top zone.
 A band may run another microphysics scheme than its parent (Kessler in
 an LES leaf) one-way, when the edge maps the band's species name for
 name. A Kessler band under a Thompson parent (`mp_physics` 1 under 8) also
-runs two-way (`feedback = 1`): it feeds back vapour, cloud and rain, the
+runs two-way (`feedback = 1`, in `[experiment]` and in the band's own
+table, where it is the default): it feeds back vapour, cloud and rain, the
 parent's rain number is diagnosed from the band's rain, and the parent
-keeps its own ice, snow, graupel and ice number. Use it where the ice
-stays above the band: parent snow that melts below the interface is
-overwritten by the band's rain at the next feedback, and the band's
-radiation does not see the parent's ice cloud above it. A tree with bands
+keeps its own ice, snow, graupel and ice number. **Do not run that pair
+two-way where cloud or rain in the band can be colder than 0 °C.** The
+parent freezes that water every step and keeps the ice, and the band's
+next feedback puts the water back, so water is created: in a supercell
+with the interface at 8.6 km, graupel reached 0.2 kg/kg and the run went
+non-finite after 8 minutes. Loading such a band prints a warning. In deep
+convection set the band's `feedback = 0`, or run the parent's scheme in
+the band. The two-way pair is meant for bands whose ice stays above
+them: parent snow that melts below the interface is overwritten by the band's rain at the
+next feedback, and the band's radiation does not see the parent's ice
+cloud above it. A tree with bands
 writes checkpoints and resumes (`--restart`) word for word; it does not
 start from a WRF restart file (wrfrst).
 
@@ -4414,9 +4477,14 @@ flash rates as `w`, divergence and `qv` pseudo-observations, ported from
 WRFDA 4.8.1. `woof var-lightning-obs` writes WRFDA's file from MTG LI
 flashes or a flash CSV; the flash rate unit is per product (MTG LI and GLM:
 Fierro's 9 km2 per 10 min; `--unit-product wrfda`: WRFDA's 81 km2 per 30 min), and a
-table with no product and no stated unit is refused. On a synthetic case it matches compiled WRFDA
+table with no product and no stated unit is refused. WRFDA evaluates the humidity operator's
+Magnus factor on kelvin instead of Celsius; woof corrects it by default. On a synthetic case exact mode matches compiled WRFDA
 4.8.1 in 3D-Var and FGAT to 1e-14 or better in the cost; for FGAT the
 oracle needs a patch, because WRFDA cannot read lightning per slot.
+WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
+`--fgat-radar-obs` per slot): WRFDA's file, operator and QC for 3D-Var and
+FGAT, ported from WRFDA 4.8.1. In exact mode it matches compiled WRFDA to 1e-12 in the
+cost on a synthetic case and on WRFDA's own radar tutorial.
 `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
 `be.dat` from woof or WRF history files (NMC 24 h minus 12 h pairs, or
 ensemble members minus their mean): WRFDA's gen_be stages for
@@ -4507,6 +4575,8 @@ or horizontal mixing in the window and no external oracle; dot products and fini
 Hex 4D-Var (`woof.hex.var.window`, `woof.hex.var.var4d`, opt-in `cost type: 4dvar`, CUDA, global meshes):
 strong-constraint incremental 4D-Var through the dry dynamical core and its compiled binary64 adjoint. No physics
 or horizontal mixing in the window and no external oracle; dot products, gradient checks and an identical twin are its gates.
+Its adjoint keeps each step's tape on the card up to half of the free memory (at least 4 GiB; `HEX_AD_TAPE_VRAM_GB` sets it)
+and sends the rest to the host and back.
 
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
@@ -4827,6 +4897,16 @@ label collision the index becomes `"{idx}#{c}"`. `branch_lineage(..., key=)`
 records the key in the lineage row's branch, and `replay_branch_key` checks
 that a recorded key still replays from its own fields, so any clone can be
 rerun on its own. Nothing in the default numerics changes.
+
+`branch_at_hours` also takes a list with `branch_fanout` (a branch tree,
+`woof.ensemble.branch_tree`): `branch_at_hours = [0.5, 1.0]`, `branch_fanout
+= [3, 2]`, `members = 6`. At each time every member alive spawns K-1
+children from its checkpoint; each child restores its parent's checkpoint,
+takes its seeded surface perturbation there and, like any member, keeps the
+checkpoints of the later times. Members run parents first. Frames up to the
+last branch time that not every member filled are suppressed (the same
+reason as for one time), and the run receipt carries the tree, each time's
+parent checkpoints and the member masses by epoch (w_parent/K inherited).
 
 ### Branched hex ensembles (opt-in)
 

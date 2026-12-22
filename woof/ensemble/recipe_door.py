@@ -2185,7 +2185,8 @@ def run_recipe_ensemble(args, request, *, observer=None, options=None) -> int:
                         _say(f"member {member.index} reuses member {original_member}'s prepared source; "
                              + ("its seeded surface state is applied at initialization"
                                 if request.branch_at_hours is None else
-                                f"it branches off the control at {request.branch_at_hours:g} h "
+                                f"it branches off the control at "
+                                f"{', '.join(f'{h:g}' for h in (request.branch_at_hours if isinstance(request.branch_at_hours, tuple) else (request.branch_at_hours,)))} h "
                                 "with its seeded surface state applied there")
                              + ("" if not extra else
                                 f", and its start selectors {sorted(extra)} when it starts"))
