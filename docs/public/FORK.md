@@ -4132,7 +4132,8 @@ increment from the analysis it writes; woof adds it by default, and
 writes WRFDA's static-only analysis (with `write_increments` in the
 namelist, also WRFDA's mixed boundary tables for the next loop).
 Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
-full resolution and the minimisation on a thinned grid (docs/var.md).
+full resolution and the minimisation on a thinned grid (docs/var.md),
+with `--var4d-lbc`, the hybrid and lightning too.
 On a dry OSSE, two outer loops lower
 the nonlinear cost and pass the gradient, dot-product and TL-vs-FD
 checks. The window model perturbs the lateral boundary tables as WRFDA
@@ -4247,6 +4248,9 @@ linear operators. No MPAS-JEDI counterpart; finite differences and dot products 
 Hex 4D-Var's window model (`woof.hex.var.window`, opt-in, Python API, CUDA, global meshes): the dry dynamical core
 over the time slots with its compiled binary64 tangent linear and adjoint, for the observation term above. No physics
 or horizontal mixing in the window and no external oracle; dot products and finite differences are its gates.
+Hex 4D-Var (`woof.hex.var.window`, `woof.hex.var.var4d`, opt-in `cost type: 4dvar`, CUDA, global meshes):
+strong-constraint incremental 4D-Var through the dry dynamical core and its compiled binary64 adjoint. No physics
+or horizontal mixing in the window and no external oracle; dot products, gradient checks and an identical twin are its gates.
 
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
@@ -4479,6 +4483,7 @@ fit`); without either, the default is a finite-ensemble inflation
 d = 1 + 1/N. Precipitation gets a neighbourhood probability (NMEP or NEP)
 computed from the paintball member bits. The raw products stay
 byte-identical, and `ensemble-run.json` records the method and parameters.
+`maps = true` (off by default) also draws the calibrated products.
 `python -m woof.ensemble.calibration apply` also runs it on any finished
 product tree, including hex trees
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).

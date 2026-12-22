@@ -71,7 +71,10 @@ class RdaSurface(Operator):
     station_altitude: str = "stationElevation"
     gross_check_sigma: float = 8.0
     geovar_sfc_geomz: str = gvm.SFC_GEOMZ
-    optional_geovars = OPTIONAL
+
+    @property
+    def optional_geovars(self) -> tuple[str, ...]:
+        return OPTIONAL if set(self.op_vars) - {"stationPressure"} else ()   # the pressure factor reads none of them
 
     def __post_init__(self) -> None:
         super().__post_init__()
