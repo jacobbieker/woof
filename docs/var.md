@@ -1066,7 +1066,16 @@ On the synthetic case (66 of its 1692 velocities have a fall speed) the correcti
 1.3e-5 m/s without hydrometeor control variables. With `cloud_cv_options = 3` and radar only they change them by at
 most 0.019 m/s (0.0005 m/s RMS, of 0.32), and the largest rain increment goes from 3e-10 to 2.2e-4 kg/kg.
 
-RHV_TABLE
+With the retrieved hydrometeors (`cloud_cv_options = 3`), in the same way:
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| conventional + `rv,rhv` | 35044.544 | 25293.218 (30) |
+| `rv,rhv`, no conventional, `--radar-null-echo` | 5334.084 | 3309.909 (15) |
+| `rhv` only, no conventional, `--radar-null-echo`, fixed errors (`--radar-rhv-errors`) | 120850.951 | 9254.920 (26) |
+| FGAT, 7 slots, conventional + `rv,rhv`, `--radar-null-echo` | 68720.834 | 46646.483 (32) |
+
+RHV_SIZES
 
 Three more faults are corrected by default and kept in exact mode. With `radar_non_precip_opt = 0`
 ("off") WRFDA still retrieves from echo-free levels, and so assimilates zero rain, snow and graupel there. At
