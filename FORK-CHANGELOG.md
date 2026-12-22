@@ -68,7 +68,7 @@ releases and is kept as upstream wrote it.
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
 - `physics_cell_dx` (hex meshes, off by default): the orographic drag (`gwd_opt` 1 and 3) and the subgrid
-  gust of `sf_sfclay_physics` 1, 5, 7 and 91 read each cell's
+  gust of `sf_sfclay_physics` 1, 5, 7 and 91, and the MYNN boundary layer, read each cell's
   own spacing instead of the mesh's one nominal `dx`, as MPAS passes it. Refused where no selected scheme
   reads it. No default change.
 - `cumulus_cell_dx` (hex meshes, off by default): Kain-Fritsch (1, 99), KF-CuP, multi-scale KF, KIAPS SAS,

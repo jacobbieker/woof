@@ -159,10 +159,14 @@ seam = run_mpas_column_batch(
     window, which come from the time step and not from `dx`, and every
     non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
 - `physics={"physics_cell_dx": True, ...}` (hex forecasts:
-  `--physics physics_cell_dx=true`) makes the orographic drag and the surface-layer gust read
+  `--physics physics_cell_dx=true`) makes the orographic drag, the surface-layer gust and MYNN read
   `dx_column_m`. Off by default. It serves `gwd_opt = 1` (every
-  `gwdo_version`) and `gwd_opt = 3`, and the subgrid gust of the surface
-  layers `sf_sfclay_physics` 1, 5, 7 and 91.
+  `gwdo_version`) and `gwd_opt = 3`, the subgrid gust of the surface
+  layers `sf_sfclay_physics` 1, 5, 7 and 91, and the MYNN boundary layer
+  (`bl_pbl_physics = 5`).
+  - MYNN reads the spacing in its scale-aware weights, its plume widths and
+    count, the 3 to 12 km taper of its mass flux and its TKE decay time.
+    MPAS v8.4.2 passes it each cell's spacing.
   - The gust is 0 up to 5 km and grows with the spacing (0.32 m/s at 10 km,
     0.46 m/s at 20 km). MPAS v8.4.2 passes the MM5, revised MM5 and MYNN
     surface layers each cell's spacing; Pleim-Xiu is not in MPAS.

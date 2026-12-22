@@ -2549,7 +2549,8 @@ cell's own spacing on a graded mesh. Otherwise it reads the mesh's finest spacin
 `gwd_opt = 1` stress, which goes as 1/dx, is then too strong in coarse cells, and the GSL suite's
 large-scale drag and blocking, off at 3 km, stay off everywhere. The drag's terrain statistics are
 already made per cell. The same switch gives the subgrid gust of the MM5, revised MM5, MYNN and Pleim-Xiu
-surface layers each cell's spacing. MPAS v8.4.2 passes both drags and its surface layers each cell's spacing,
+surface layers, and the MYNN boundary layer, each cell's spacing. MPAS v8.4.2 passes all of them but
+Pleim-Xiu (which it lacks) each cell's spacing,
 so exact mode takes the switch.
 Off by default. Details: [mpas-seam.md](../mpas-seam.md).
 

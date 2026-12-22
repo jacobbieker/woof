@@ -22,6 +22,7 @@ CELL_DX_DEFINE = "-DPHYSICS_CELL_DX=1"
 SERVED = {
     ("gwd_opt", 1): "the KIM/YSU orographic drag",
     ("gwd_opt", 3): "the GSL orographic drag",
+    ("bl_pbl_physics", 5): "the MYNN boundary layer and its mass flux",
     ("sf_sfclay_physics", 1): "the revised MM5 surface layer's subgrid gust",
     ("sf_sfclay_physics", 5): "the MYNN surface layer's subgrid gust",
     ("sf_sfclay_physics", 7): "the Pleim-Xiu surface layer's subgrid gust",
