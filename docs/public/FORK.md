@@ -3709,7 +3709,7 @@ interface plus WRF's surface feedback.  The interface must be a
 pure-pressure level (at or above `etac`), above 12 km under a parent with
 deep cumulus, and below a `damp_opt = 3` layer.  The real-data band needs
 a fixed clock (`woof domain ... --clock fixed`). Its child takes
-`emdiv = 0` and either `diff_opt = 1` with `km_opt = 4`, or an LES
+either `diff_opt = 1` with `km_opt = 4`, or an LES
 closure (`diff_opt = 2`, `km_opt` 2 or 3, no PBL scheme) for an urban
 LES leaf: TKE stays the band's own (WRF does not force it on nests
 either), the interface is a lid for the closure's vertical fluxes, and

@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Partial-depth bands (`partial_nest`) run WRF's external-mode filter (`emdiv > 0`), which was
+  refused. The band's column-mass tendency holds its interface flux, so it is the whole column's.
+  Bands with `emdiv = 0` are unchanged.
 - Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
   shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
   They are the band's own.
