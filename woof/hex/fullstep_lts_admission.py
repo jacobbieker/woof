@@ -46,6 +46,11 @@ def interface_damping_mode(value: str | None = None) -> str:
     if value not in INTERFACE_DAMPING_MODES:
         raise ValueError(f"{INTERFACE_DAMPING_ENV} (interface_damping) must be one of {INTERFACE_DAMPING_MODES}, "
                          f"not {value!r}")
+    if value == "off":
+        from .turbo_controls import fused_damp_ru_multi_enabled
+        if fused_damp_ru_multi_enabled():
+            raise ValueError(f"{INTERFACE_DAMPING_ENV}=off does not reach the fused damping kernel of "
+                             "GPUWM_HEX_FUSED_DAMP_RU_MULTI=1: unset one of them")
     return value
 
 

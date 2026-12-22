@@ -43,6 +43,11 @@ def test_the_switch(monkeypatch):
     assert admission.interface_damping_mode(None) == "on"
     monkeypatch.setenv(admission.INTERFACE_DAMPING_ENV, "off")
     assert admission.interface_damping_mode(None) == "off" and admission.interface_damping_mode("on") == "on"
+    monkeypatch.setenv("GPUWM_HEX_FUSED_DAMP_RU_MULTI", "1")              # its kernel damps from the mesh's own mask
+    assert admission.interface_damping_mode("on") == "on"
+    with pytest.raises(ValueError, match="GPUWM_HEX_FUSED_DAMP_RU_MULTI"):
+        admission.interface_damping_mode(None)
+    monkeypatch.delenv("GPUWM_HEX_FUSED_DAMP_RU_MULTI")
     monkeypatch.setenv(admission.INTERFACE_DAMPING_ENV, "0")
     with pytest.raises(ValueError, match="WOOF_HEX_LTS_INTERFACE_DAMPING"):
         admission.interface_damping_mode(None)
