@@ -5197,7 +5197,7 @@
    },
    {
     "file": "woof/core/kernels/sfire_spotting.cu",
-    "sha256": "f5f91fab47dee7962339b199722567494ad647806f3222b8551cace70093dddd"
+    "sha256": "c343b96c4ab8448b6fc28c900e72eff720ee5fe37b5d271f15ec4a04f5892208"
    },
    {
     "file": "woof/core/kernels/sfire_wind.cu",
@@ -6635,7 +6635,7 @@
    },
    {
     "file": "woof/core/sfire_spotting.py",
-    "sha256": "be7549fb8136c663068d3fb3ea148290af5887c37023cae598304f39a243952c"
+    "sha256": "59e759fae7a7d82a40f2e86e6d8fdaa959d31590bb23b67d42f919b7cc73f320"
    },
    {
     "file": "woof/core/sfire_wind.py",
@@ -6807,11 +6807,11 @@
    },
    {
     "file": "woof/ensemble/batch_product_output.py",
-    "sha256": "f86c69e4d4e3edf80d23ea83a2c31911401f567b517e75111aa075d8f5024da9"
+    "sha256": "847dcc62d379f716088d4c32cd56e233545cee3dc2849928f87f0c85f2021012"
    },
    {
     "file": "woof/ensemble/batch_products.py",
-    "sha256": "c5b0a9a19817cffa43f2d994a5cb76b475f3bb53a74aed685a89d83daf667995"
+    "sha256": "b46be43b61d5b4b5b87b063b0adfdfd4271fcf6abb455b65fd42b1841d447bdd"
    },
    {
     "file": "woof/ensemble/batch_ruc.py",
@@ -8718,6 +8718,7 @@
   ]
  },
  "meaning": "Frozen source and target-compiler diagnostics. This is not cross-card numerical certification.",
+ "nvrtc_build": "13.4.92",
  "nvrtc_version": [
   13,
   4
@@ -11520,12 +11521,16 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "0656e2a10861512ec4b48eae2d9278e266a94b4d0edc193057da40ca1375e98d",
+    "sites": {
+     "100": 124
+    }
    },
    "native_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "1936dee837061a845f9fe4c353ef14372070b689fb00cccf8d8ef67e1ebed051",
+    "sites": {
+     "100": 4
+    }
    },
    "native_errors": {},
    "options": {
@@ -25139,9 +25144,9 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "e3c93a558a86ba5d2f72d4d350d55b791cdc48e67898ad91c7cd43d13b588d79",
+    "sha256": "0c7199cb07cdc2a7c4a01c2be584bbcd6492482aa06a7ecd2c3257a458628453",
     "sites": {
-     "100": 213
+     "100": 209
     }
    },
    "native_differences": {
@@ -25169,7 +25174,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "d6c200bde066e5e25903149b8c01b6f3769601c440cc1b10ce298a313a6bb717"
+   "source_sha256": "59341dba39ba67927f7fae4aea17f9f9be05bae3b097da2026d0218792e6b63f"
   },
   "kernels:sfire_wind": {
    "assessment": "static_diagnostic_only",

@@ -167,7 +167,9 @@ fn rebase(args: &[String]) -> Result<(), String> {
         request: format!("{}; restamped to dx_min {km} km", stated("rw_mesh_request")),
         ..epoch_provenance(&grid)?
     };
-    write_grid(&mesh, &out, &provenance, clobber).map(|_| ()).map_err(|e| e.to_string())
+    write_grid(&mesh, &out, &provenance, clobber).map_err(|e| e.to_string())?;
+    println!("epoch {}", rw_mpas::mesh::refine_patch::epoch_hash(&read_mesh(&out.to_string_lossy())?));
+    Ok(())
 }
 
 fn generate(args: &[String]) -> Result<ExitCode, String> {
