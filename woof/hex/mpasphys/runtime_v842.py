@@ -23,6 +23,7 @@ from ..stage_timing import stage as timed_stage
 from ..stop_signal import requested as stop_loop_requested
 from ..stochastic_timing import measure_stochastic_step
 from .driver_v842 import interval_seconds
+from .features_v842 import splits_mesh
 from .native_backend import NativePhysics
 from .pool_v842 import NativePoolHydration
 from .session_v842 import NativePhysicsSession, native_working_directory
@@ -94,15 +95,20 @@ def nudging_clock(layout, moving, *, resumed, steps, dt) -> tuple[str, float]:
     return layout.configs['config_start_time'], span
 
 
+def chemistry_admitted(arguments, execution, moving, physics_map) -> bool:
+    """Whether the run keeps the chemistry rows whole: one card on its own mesh, checkpoints included, and no analysis
+    cycle (its update of the scalars knows no species rows)."""
+    cycles = getattr(arguments, 'jedi_background', False) or getattr(arguments, 'da_analysis', None)
+    return not (splits_mesh(execution) or cycles or physics_map is not None
+                or (moving is not None and moving.control is not None))
+
+
 def nudging_partitioned(execution, moving) -> bool:
     """Whether analysis nudging would run on a partitioned/moving executor (which it refuses).
 
     A checkpoint route on the run's own mesh (``fixed_mesh``: ``--checkpoint-hours``, a resume) is one card on
-    one fixed mesh; only a moving wrapper or an execution split elsewhere is partitioned.  Such a route runs under
-    features_v842.CyclingExecution (``single_card``), which is no split: counting it as one refused every
-    checkpointing run with nudging."""
-    split = execution is not None and not getattr(execution, 'single_card', False)
-    return split or (moving is not None and not getattr(moving, 'fixed_mesh', False))
+    one fixed mesh; only a moving wrapper or an execution split elsewhere is partitioned."""
+    return splits_mesh(execution) or (moving is not None and not getattr(moving, 'fixed_mesh', False))
 
 
 def clm_lake_service_receipt(session):
@@ -2161,7 +2167,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     chemistry=None
     if getattr(arguments,'chemistry_config',None) is not None:
         # The ArWen route's aerosol transport on this route (woof.hex.mpasphys.chemistry_v842).
-        if execution is not None or physics_map is not None or (moving is not None and moving.control is not None):
+        if not chemistry_admitted(arguments, execution, moving, physics_map):
             # THE BREAKAGE THIS PREVENTS: a multi-rank or moving run would remap or partition the Registry
             # scalars but not the appended species rows, so the plume would be cut at the first move or halo.
             raise ValueError('chemistry on the MPAS suite route runs on one card without a moving region: the '
@@ -2234,7 +2240,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     # execution (features_v842.CyclingExecution) build no dycore of their own: the regional dycore opens below on the
     # carried or analysed state at the resume time (fix/hex-lam-da-v842).
     moves = moving is not None and not getattr(moving, 'fixed_mesh', False)
-    rank_execution = execution is not None and not getattr(execution, 'single_card', False)
+    rank_execution = splits_mesh(execution)
     if limited_area and (moves or base_driver_type is not plain_type or (iau_wrapped and rank_execution)):
         # THE BREAKAGE THIS PREVENTS: the moving wrapper remaps onto another member's mesh and a rank execution builds
         # its own dycore class; applied to the regional dycore they would drop its boundary driver.  IAU's
@@ -2830,7 +2836,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                       owned_cells=(layout.dimensions['nCellsSolve'] if 'nCellsSolve' in layout.dimensions
                                                    else mesh.n_cells),
                                       start=start, steps=steps, dt=dt, out=out, cp=dycore.cp,
-                                      ported_framework=ported_framework, multi_rank=execution is not None,
+                                      ported_framework=ported_framework, multi_rank=splits_mesh(execution), resumed=bool(resumed),
                                       # The dycore's scalars slot of qv (zero-based), for a cape test.
                                       qv_index=_qv_slot))
             session.nest_look = nest_look

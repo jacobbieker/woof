@@ -111,8 +111,9 @@ def runtime_refusal(config: Any, *, diagnostics: Any, moving: Any, execution: An
     solar = getattr(config, "solar_output", None)
     if solar is None or solar.sites is None:
         return None
+    from ..mpasphys.features_v842 import splits_mesh
     lead = "--physics solar_sites on the MPAS suite route"
-    if execution is not None and not getattr(execution, "single_card", False):
+    if splits_mesh(execution):
         return f"{lead} with a same-host rank or LTS class: the window samples one card's whole mesh"
     if moving is not None and not getattr(moving, "fixed_mesh", False):
         return f"{lead} with a moving region: the sites are placed on the cells once, at the start"

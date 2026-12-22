@@ -60,6 +60,9 @@ class _Session:
         self.pools["diag_physics", "sfc_albedo"] = albedo
 
 
+TERRAIN = 10.0 * np.arange(NCOL)
+
+
 def _prepared(columns):
     """The MPAS-to-physics preparation's carriers the column runtimes read."""
     t = columns["theta"] * (columns["pressure"] / np.float32(1.0e5)) ** np.float32(287.0 / 1004.0)
@@ -76,7 +79,7 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False):
     mesh = SimpleNamespace(n_cells=NCOL, attrs={},
                            arrays={"areaCell": np.asarray(area, np.float64), "latCell": LAT, "lonCell": LON})
     zw = np.linspace(0.0, 16000.0, NZ + 1)
-    vertical = SimpleNamespace(zw=zw, zgrid=np.repeat(zw[None, :], NCOL, axis=0))
+    vertical = SimpleNamespace(zw=zw, zgrid=np.repeat(zw[:, None], NCOL, axis=1) + TERRAIN)
     chem = suite.SuiteChemistry(path, registry_names=REGISTRY, mesh=mesh, nlev=NZ, grid_path=path,
                                 start_text=CONFIGS["config_start_time"], vertical=vertical,
                                 configs=dict(CONFIGS), dt=DT)
@@ -92,6 +95,9 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False):
     holder = SimpleNamespace(columns=None)
     chem._columns = lambda atmosphere: _prepared(holder.columns)
     chem.bind(dycore=dycore, cache=None, coupling=SimpleNamespace(session=session, names=REGISTRY))
+    if chem.mode == "wrf_chem":
+        # the cells' own terrain, the lowest row of the (nVertLevels + 1, nCells) interfaces
+        np.testing.assert_array_equal(cp.asnumpy(chem.runtime.state.ht).ravel(), TERRAIN)
     return chem, dycore, session, holder
 
 
@@ -112,7 +118,7 @@ def wrf_case(request, tmp_path, monkeypatch):
     # The WOOF route's runtime (chem_wrf.build_column_backend's), on the seam's own config and geometry.
     ref = chem_wrf.HexWrfChemistry("chemistry.json", raw, chem.digest, cfg=seam._cfg, area=area, nlev=NZ,
                                    ncells=NCOL, offset=0, start_time=START, fnm=seam._state.fnm,
-                                   fnp=seam._state.fnp, terrain=seam._state.ht)
+                                   fnp=seam._state.fnp, terrain=TERRAIN)
     original(ref, lat_deg=None, lon_deg=None, fields=base._statics())
     ref.set_geography(np.degrees(LAT), np.degrees(LON))
     ref_scalars = cp.zeros((len(ref.rows), NZ, NCOL), dtype=cp.float32)
@@ -325,7 +331,7 @@ def test_wesely_reads_the_suites_land_use_and_gsw(tmp_path, monkeypatch):
     assert chem.runtime.state.physics.noah_params.lutype == dataset
     ref = chem_wrf.HexWrfChemistry("chemistry.json", raw, chem.digest, cfg=seam._cfg, area=area, nlev=NZ,
                                    ncells=NCOL, offset=0, start_time=START, fnm=seam._state.fnm,
-                                   fnp=seam._state.fnp, terrain=seam._state.ht)
+                                   fnp=seam._state.fnp, terrain=TERRAIN)
     ref.bind_seam(seam)
     ref.set_geography(np.degrees(LAT), np.degrees(LON))
     nreg = len(REGISTRY)
@@ -355,3 +361,18 @@ def test_wesely_reads_the_suites_land_use_and_gsw(tmp_path, monkeypatch):
         got = cp.asnumpy(dycore.atmosphere.state.scalars[nreg:])
         assert got.tobytes() == cp.asnumpy(ref_scalars).tobytes(), step
     assert chem.runtime.ledger()["rows"]["o3"]["deposited_kg"] < 0.0
+
+
+def test_chemistry_runs_on_one_card_with_checkpoints():
+    from woof.hex.mpasphys.features_v842 import CyclingExecution, MpiCycling
+    from woof.hex.mpasphys.runtime_v842 import chemistry_admitted
+    one, ranks = (object.__new__(cls) for cls in (CyclingExecution, MpiCycling))
+    fixed, plain = SimpleNamespace(control=None), SimpleNamespace()
+    assert chemistry_admitted(plain, None, None, None)
+    assert chemistry_admitted(plain, one, fixed, None)                                      # --checkpoint-hours
+    assert not chemistry_admitted(plain, ranks, fixed, None)
+    assert not chemistry_admitted(plain, object(), None, None)                              # ranks, rate classes
+    assert not chemistry_admitted(plain, one, SimpleNamespace(control=object()), None)      # a moving region
+    assert not chemistry_admitted(plain, one, fixed, object())                              # a remapped resume
+    for cycle in (dict(jedi_background=True), dict(da_analysis="a.nc")):
+        assert not chemistry_admitted(SimpleNamespace(**cycle), one, fixed, None)
