@@ -122,7 +122,8 @@ def test_a_storm_is_refined_a_lead_after_the_look_and_released_after_it_is_gone(
     adapts, looks = ([r for r in rows if r["row"] == kind] for kind in ("adapt", "look"))
     assert [(a["t_adapt_s"], a["kind"], a["source_look"], a["state_hash_post"]) for a in adapts] == [
         (2700, "refine", 1, "post"), (6300, "release", 4, "post")]
-    assert adapts[0]["crossing"]["before"]["t_s"] == 900 and adapts[0]["look_cadence_s"] == 900
+    crossings = [[side and side["t_s"] for side in (a["crossing"]["before"], a["crossing"]["after"])] for a in adapts]
+    assert crossings == [[None, 900], [3600, 4500]] and adapts[0]["look_cadence_s"] == 900
     # no look while a change is being prepared, nor one too late to act on
     assert [look["t_s"] for look in looks] == [900, 1800, 3600, 4500, 5400, 7200, 8100, 9000]
     assert [list(step) for steps in prepared for step in steps] == [["add"], ["remove"]]
@@ -136,9 +137,50 @@ def test_a_second_run_decides_the_same(run):
     assert go(storm, "a")[1] == go(storm, "b", resident=False)[1]
 
 
+@pytest.mark.parametrize("seconds", [0.0, 1.0])
+def test_a_refusal_changes_no_look_however_long_it_took(run, monkeypatch, seconds):
+    go, case, root = run
+    monkeypatch.setitem(case["amr"]["policy"], "adapt_lead_s", 1800.0)
+    listing = root / "case" / "epochs.json"
+    listing.write_text(json.dumps(dict(json.loads(listing.read_text()),
+                                       prepared=refine_run.prepared_identity(case, root / "case"))))
+    inner = refine_run.prepare_epoch
+    monkeypatch.setattr(refine_run, "prepare_epoch", lambda *a, **k: (time.sleep(seconds), inner(*a, **k))[1])
+    _, rows, _ = go([900.0 * k for k in range(1, 12)], refuse={0})
+    assert [r["t_s"] for r in rows if r["row"] == "look"][:3] == [900, 1800, 3600]
+
+
+def test_a_run_that_fails_stops_the_mesh_being_built(run, monkeypatch):
+    go, _, root = run
+    from woof.hex import moving_members
+
+    def prepare_epoch(*a, **k):
+        (root / "building").write_text("")
+        moving_members._run_logged([sys.executable, "-c", "import time; time.sleep(60)"], root / "logs" / "mesh.log")
+
+    def broken(self, frame):
+        while not (root / "building").exists():
+            time.sleep(0.01)
+        time.sleep(0.2)
+        raise RuntimeError("no such frame")
+
+    monkeypatch.setattr(refine_run, "prepare_epoch", prepare_epoch)
+    monkeypatch.setattr(refine_live.Live, "_collect", lambda self, launch: self.pending and broken(self, None))
+    began = time.monotonic()
+    with pytest.raises(RuntimeError, match="no such frame"):
+        go([900.0 * k for k in range(1, 12)])
+    assert time.monotonic() - began < 30
+    late = moving_members.StageChildren()
+    late.close()
+    with pytest.raises(moving_members.MovingCaseError, match="stopped"):
+        late.call([sys.executable, "-c", ""])
+
+
 def test_a_patch_the_generator_refuses_leaves_the_run_on_its_mesh(run):
     go, *_ = run
     record, rows, _ = go([900.0 * k for k in range(1, 12)], refuse={0})
+    # refused within the lead, but the frame at 2700 s is the first to be looked at again: no wall clock in the looks
+    assert [r["t_s"] for r in rows if r["row"] == "look"][:3] == [900, 1800, 2700]
     assert [s["epoch"] for s in record["segments"]] == ["epoch-000", "epoch-001"]
     assert [r["why"][:39] for r in record["refused"]] == ["[hex_amr] patch refused (quality_obtuse)"[:39]]
     # 1800 s cooldown from the adapt that was not made at 2700 s

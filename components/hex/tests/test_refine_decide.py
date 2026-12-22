@@ -141,6 +141,93 @@ def test_the_record_holds_both_sides_of_the_crossing_and_the_near_misses():
     json.dumps([change, look], allow_nan=False)
 
 
+def test_a_patch_over_two_storms_chases_neither_and_splits_when_they_part():
+    run, west, east = Run(), (0.0, 0.0, 900.0), (0.0, 8.0, 800.0)
+    kinds = [None if c is None else c["kind"] for c in (run.look(west, east)[0] for _ in range(20))]
+    assert [k for k in kinds if k] == ["refine", "split_merge"]
+    (one,), lon = run.policy.state["patches"], 8.0
+    assert sorted(p["object"]["lon"] for p in one["parts"]) == [pytest.approx(0.0, abs=1e-6), pytest.approx(8.0)]
+    changes = []
+    for _ in range(30):   # the eastern storm leaves at 25 m/s
+        lon += 0.2
+        changes += [run.look(west, (0.0, lon, 800.0))[0]]
+    changes = [c for c in changes if c is not None]
+    assert changes[0]["remove"] == [one["id"]] and changes[0]["add"][0]["size_km"] > one["shape"]["size_km"]
+    split = next(c for c in changes if len(c["add"]) == 2)
+    assert split["kind"] == "split_merge" and [p["size_km"] for p in split["add"]] == [1000.0, 1000.0]
+    assert sorted(len(p["parts"]) for p in run.policy.state["patches"]) == [1, 1]
+    # what is left over the western storm no longer moves
+    assert next(p for p in run.policy.state["patches"] if p["parts"][0]["object"]["lon"] < 1)["shape"]["centre_lon"] == \
+        pytest.approx(0.0, abs=1e-3)
+
+
+def test_a_part_whose_storm_is_gone_is_dropped_when_the_patch_next_moves():
+    run, lon = Run(min_dwell_s=0.0), 10.0
+    for _ in range(4):
+        run.look((0.0, 0.0, 900.0), (0.0, lon, 800.0))
+    assert len(run.policy.state["patches"][0]["parts"]) == 2
+    for _ in range(12):
+        lon += 0.25
+        change, _ = run.look((0.0, lon, 800.0))
+        if change is not None:
+            break
+    assert change["kind"] == "follow_move" and change["add"][0]["size_km"] == 1000.0
+    assert change["add"][0]["centre_lon"] == pytest.approx(lon, abs=0.5)
+
+
+def test_a_change_that_does_not_fit_does_not_hold_up_one_that_does():
+    # over 1500 km a patch costs too much: the first storm's own size asks for one
+    cost = lambda live: 2000 if any(p["size_km"] > 1500 for p in live) else 100
+    run = Run(cells=cost)
+    for _ in range(2):
+        change, look = run.look((0.0, 0.0, 2.0e6), (0.0, 90.0, 800.0))
+    assert change["kind"] == "refine" and change["decision"]["object"]["lon"] == pytest.approx(90.0)
+    # a follow that the generator refused, or that is over the budget, leaves a new storm its patch
+    for refused in (True, False):
+        run, lon = Run(cells=lambda live: 100 * len(live)), 0.0
+        run.look((0.0, lon, 900.0)), run.look((0.0, lon, 900.0))
+        if refused:
+            run.policy.state["cooled"].append(dict(lat=0.0, lon=0.0, radius_km=2000.0, until_s=1e9, refused=True))
+        else:
+            run.policy.table["follow_km"], at = 150.0, run.policy
+            at.cells = lambda live: 2000 if any(1 < p["centre_lon"] < 80 for p in live) else 100
+        changes = []
+        for _ in range(12):
+            lon += 0.25
+            changes.append(run.look((0.0, lon, 900.0), (0.0, 90.0, 800.0))[0])
+        kinds = [c["kind"] for c in changes if c is not None]
+        assert kinds == ["refine"] and run.policy.state["patches"][0]["id"] == "p1"
+
+
+def test_the_crossing_brackets_the_threshold_not_the_look_that_decided():
+    run = Run(sustain_looks=3)
+    run.look((35.0, -98.0, 380.0))
+    for _ in range(3):
+        change, _ = run.look((35.0, -98.0, 900.0))
+    values = [change["crossing"][side]["indicators"][0]["value"] for side in ("before", "after")]
+    assert values == [380.0, 900.0] and change["crossing"]["after"]["look_index"] == 1
+    assert change["decision"]["look_index"] == 3
+    release = [run.look(*((35.0, -98.0, 900.0),) * storm)[0] for storm in (1, 0, 0)][-1]
+    assert [release["crossing"][side]["look_index"] for side in ("before", "after")] == [4, 5]
+    lon, run = -98.0, Run()
+    run.look((35.0, lon, 900.0)), run.look((35.0, lon, 900.0))
+    change = None
+    while change is None:
+        lon += 0.25
+        change, _ = run.look((35.0, lon, 900.0))
+    before, after = (change["crossing"][side]["indicators"][0] for side in ("before", "after"))
+    assert before["rule"] == "follow" and before["value"] <= 150.0 < after["value"]
+
+
+def test_two_patches_that_nearly_touch_are_a_near_miss_of_a_merge():
+    run = Run(near_miss_margin=0.2)
+    for _ in range(6):
+        _, look = run.look((0.0, 0.0, 900.0), (0.0, 12.0, 800.0))
+    (miss,) = [r for r in look["near_miss"] if r["rule"] == "merge"]
+    assert (miss["patch_id"], miss["other_id"], miss["threshold"], miss["held"]) == ("p1", "p2", 1200.0, False)
+    assert -0.2 < miss["margin"] < 0
+
+
 @pytest.mark.parametrize("test, limit", [
     (dict(field="f", op=">=", value=40.0), 24.0), (dict(field="f", op=">=", value=-30.0), -50.0),
     (dict(field="f", op="<=", value=-40.0), -24.0), (dict(field="f", op="<=", value=30.0), 50.0),

@@ -7,9 +7,14 @@ records are :class:`woof.hex.nest_triggers.DeviceEvaluator`'s, one row per ``whe
 * ``everywhere``: the area with nothing masked, whose objects a live patch is matched to;
 * ``inside[id]``: the area of one live patch, which decides whether it is still needed.
 
-Every rule is an indicator I against a threshold T (:func:`woof.hex.nest_triggers.indicator_value`); each look row
-keeps I, T and the margin of every rule that was read, also of those that did not fire, and an adapt keeps the looks
-on both sides of its crossing.
+A patch is a circle over one or more parts, each placed for one object.  An object that leaves its part has that part
+placed again, and the circles are drawn anew over the parts: two that touch become one, one whose parts no longer touch
+becomes two.  So a patch over two storms does not chase either of them.
+
+Every rule is an indicator I against a threshold T (:func:`woof.hex.nest_triggers.indicator_value`; for a follow the
+distance the part is behind, for a merge the distance between two circles).  Each look row keeps I, T and the margin of
+every rule that was read, also of those that did not fire.  A change keeps the last look before its indicator crossed
+and the first one after, which need not be the look that decided it (``sustain_looks``, ``min_dwell_s``).
 """
 
 from __future__ import annotations
@@ -68,6 +73,28 @@ def _along(a: Mapping[str, float], b: Mapping[str, float], share: float) -> tupl
     return nt._latlon(tuple(math.sin((1 - share) * angle) * ends[0] + math.sin(share * angle) * ends[1]))
 
 
+def _union(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
+    """The smallest circle over two patches' circles, at the finer spacing."""
+
+    big, small = (a, b) if a["size_km"] >= b["size_km"] else (b, a)
+    apart = _apart_km(_centre(a), _centre(b))
+    size = max(big["size_km"], apart + 0.5 * (a["size_km"] + b["size_km"]))
+    lat, lon = big["centre_lat"], big["centre_lon"]
+    if size > big["size_km"]:
+        lat, lon = _along(_centre(big), _centre(small), 0.5 * (size - big["size_km"]) / apart)
+    return dict(kind="refine", centre_lat=lat, centre_lon=lon, dx_km=min(a["dx_km"], b["dx_km"]), size_km=size)
+
+
+def _side(sides: dict[str, Any], crossed: bool, look: Mapping[str, Any], *rows) -> None:
+    """Keep the last look before an indicator crossed and the first one after."""
+
+    seen = dict(look, indicators=[dict(r) for r in rows])
+    if not crossed:
+        sides.update(before=seen, after=None)
+    elif sides.get("after") is None:
+        sides["after"] = seen
+
+
 class AmrPolicy:
     """The live patches and their hysteresis.  ``state`` (plain JSON) makes a resumed run decide as the first did.
 
@@ -84,8 +111,8 @@ class AmrPolicy:
             raise AmrRefusal(f"[{TABLE}] the in-run policy needs a patch")
         self.table, self.zone_km, self.cells = table, float(zone_km), cells
         self.state = copy.deepcopy(dict(state)) if state is not None else dict(
-            schema=SCHEMA, looks=0, made=0, patches=[], cooled=[], sustain=[0] * len(table["when"]), track=[],
-            last=None)
+            schema=SCHEMA, looks=0, made=0, patches=[], cooled=[], sustain=[0] * len(table["when"]),
+            crossed=[dict(before=None, after=None) for _ in table["when"]], track=[])
         if self.state["schema"] != SCHEMA:
             raise AmrRefusal(f"policy state is {self.state['schema']!r}, not {SCHEMA!r}")
 
@@ -104,8 +131,8 @@ class AmrPolicy:
                              margin=_margin(value, limit, sign), held=bool(row[0] > 0.5)))
         return rows
 
-    def _release(self, inside, t_s: float, rules: list) -> dict[str, Any] | None:
-        chosen = None
+    def _release(self, inside, look, rules: list) -> list[dict[str, Any]]:
+        out, t_s = [], look["t_s"]
         for patch in self.state["patches"]:
             reads = self._read(inside[patch["id"]], release=True)
             needed = any(r["margin"] >= 0 for r in reads)
@@ -113,10 +140,13 @@ class AmrPolicy:
             why = "needed" if needed else (
                 "waits for more quiet looks" if patch["quiet_looks"] < self.table["release_sustain_looks"] else
                 "min_dwell_s" if t_s - patch["born_s"] < self.table["min_dwell_s"] else "release")
-            rules += [dict(r, rule="release", patch_id=patch["id"], verdict=why) for r in reads]
-            if why == "release" and chosen is None:
-                chosen = dict(kind="release", remove=[patch["id"]], add=[], block=0, patch=patch)
-        return chosen
+            rows = [dict(r, rule="release", patch_id=patch["id"], verdict=why) for r in reads]
+            _side(patch["quiet"], not needed, look, *rows)
+            rules += rows
+            if why == "release":
+                out.append(dict(kind="release", remove=[patch["id"]], circles=[], block=0, object=None,
+                                crossing=patch["quiet"]))
+        return out
 
     def _place(self, target: Mapping[str, float], block: int, t_s: float) -> dict[str, Any]:
         """A patch over the object, half its dwell ahead on the object's track, wide enough for the object."""
@@ -127,24 +157,59 @@ class AmrPolicy:
                                hours=dwell / 3600.0)
         return dict(kind="refine", centre_lat=at["lat"], centre_lon=at["lon"], dx_km=shape["dx_km"], size_km=size)
 
-    def _reach(self, a: Mapping[str, Any], b: Mapping[str, Any]) -> float:
-        return 0.5 * (a["size_km"] + b["size_km"]) + self.zone_km
+    def _part(self, target: Mapping[str, float], block: int, t_s: float, shape=None) -> dict[str, Any]:
+        return dict(block=block, object=dict(target), seen_s=t_s, shape=shape or self._place(target, block, t_s),
+                    behind=dict(before=None, after=None))
 
-    def _follow(self, everywhere, t_s: float) -> dict[str, Any] | None:
-        chosen = None
+    def _cooling(self, target: Mapping[str, float], t_s: float, *, refused: bool = False) -> bool:
+        """Whether ``target`` lies in a released patch still cooling down, or in one the generator ``refused``."""
+
+        return any(_apart_km(target, c) <= c["radius_km"] and t_s < c["until_s"]
+                   for c in self.state["cooled"] if c.get("refused") or not refused)
+
+    def _follow(self, everywhere, look, rules: list, why: list) -> list[dict[str, Any]]:
+        """Match every part to its object; the patches with a part whose object, and so its place, has moved on."""
+
+        out, t_s, table = [], look["t_s"], self.table
         for patch in self.state["patches"]:
-            near = min(everywhere[patch["block"]], key=lambda o: _apart_km(o, patch["object"]), default=None)
-            seconds = t_s - patch["seen_s"]
-            if near is None or _apart_km(near, patch["object"]) * 1000.0 > nt.MATCH_SPEED_MS * seconds:
+            places, behind_by = {}, {}   # of the parts whose object this look saw
+            for k, part in enumerate(patch["parts"]):
+                near = min(everywhere[part["block"]], key=lambda o: _apart_km(o, part["object"]), default=None)
+                if near is None or _apart_km(near, part["object"]) * 1000.0 > nt.MATCH_SPEED_MS * (t_s - part["seen_s"]):
+                    continue
+                part.update(object=near, seen_s=t_s)
+                place = self._place(near, part["block"], t_s)
+                # the object may start behind its patch's centre, so it is not enough that it is far from it
+                behind = min(_apart_km(near, _centre(part["shape"])), _apart_km(_centre(place), _centre(part["shape"])))
+                row = dict(rule="follow", patch_id=patch["id"], block=part["block"], field="behind_km", value=behind,
+                           threshold=table["follow_km"], sign=1, margin=_margin(behind, table["follow_km"], 1),
+                           held=behind > table["follow_km"])
+                rules.append(row)
+                _side(part["behind"], row["held"], dict(look, object=near), row)
+                places[k] = place
+                if row["held"]:
+                    behind_by[k] = behind
+            if not behind_by or not table["follow"]:
                 continue
-            patch.update(object=near, seen_s=t_s)
-            if self.table["follow"] and chosen is None and _apart_km(near, _centre(patch["shape"])) > self.table["follow_km"]:
-                chosen = dict(kind="follow_move", remove=[patch["id"]], add=[self._place(near, patch["block"], t_s)],
-                              block=patch["block"], patch=patch, object=near)
-        return chosen
+            if any(self._cooling(_centre(place), t_s, refused=True) for place in (places[k] for k in behind_by)):
+                why.append("cooldown_s")
+                continue
+            lost, parts = table["release_sustain_looks"] * table["cadence_s"], []
+            for k, part in enumerate(patch["parts"]):
+                if any((part["block"], part["object"]) == (q["block"], q["object"]) for q in parts):
+                    continue   # two objects became one
+                if k in places:   # all of them: storms that move together cost one adapt
+                    parts.append(self._part(part["object"], part["block"], t_s, places[k]))
+                elif t_s - part["seen_s"] < lost:
+                    parts.append(copy.deepcopy(part))
+            first = patch["parts"][max(behind_by, key=behind_by.get)]
+            out.append(dict(kind="follow_move", remove=[patch["id"]], block=first["block"], object=first["object"],
+                            circles=[dict(id=patch["id"], shape=p["shape"], parts=[p]) for p in parts],
+                            crossing=first["behind"]))
+        return out
 
-    def _refine(self, outside, t_s: float) -> tuple[dict[str, Any] | None, list[str]]:
-        table, why = self.table, []
+    def _refine(self, outside, t_s: float, why: list) -> list[dict[str, Any]]:
+        table, out = self.table, []
         for block, count in enumerate(self.state["sustain"]):
             if count < table["sustain_looks"]:
                 continue
@@ -152,33 +217,50 @@ class AmrPolicy:
             if table["priority"] == "nearest" and self.state["patches"]:
                 objects.sort(key=lambda o: min(_apart_km(o, _centre(p["shape"])) for p in self.state["patches"]))
             for target in objects:
-                if any(_apart_km(target, c) <= c["radius_km"] and t_s < c["until_s"] for c in self.state["cooled"]):
+                if self._cooling(target, t_s):
                     why.append("cooldown_s")
                     continue
-                add = self._place(target, block, t_s)
-                return dict(kind="refine", remove=[], add=[add], block=block, patch=None, object=target), why
-        return None, why
+                part = self._part(target, block, t_s)
+                out.append(dict(kind="refine", remove=[], block=block, object=target, crossing=self.state["crossed"][block],
+                                circles=[dict(id=None, shape=part["shape"], parts=[part])]))
+        return out
 
-    def _merge(self, change: dict[str, Any]) -> dict[str, Any]:
-        """Take in every live patch whose zone the new one touches: the smallest circle over both, until none does."""
+    def _touch(self, a: Mapping[str, Any], b: Mapping[str, Any], rules: list) -> bool:
+        reach = 0.5 * (a["shape"]["size_km"] + b["shape"]["size_km"]) + self.zone_km
+        apart = _apart_km(_centre(a["shape"]), _centre(b["shape"]))
+        rules.append(dict(rule="merge", patch_id=a["id"], other_id=b["id"], block=None, field="apart_km", value=apart,
+                          threshold=reach, sign=-1, margin=_margin(apart, reach, -1), held=apart < reach))
+        return apart < reach
 
-        while change["add"]:
-            new = change["add"][0]
-            hit = next((p for p in self.state["patches"] if p["id"] not in change["remove"]
-                        and _apart_km(_centre(p["shape"]), _centre(new)) < self._reach(p["shape"], new)), None)
-            if hit is None:
-                break
-            old, apart = hit["shape"], _apart_km(_centre(hit["shape"]), _centre(new))
-            size = max(old["size_km"], new["size_km"], apart + 0.5 * (old["size_km"] + new["size_km"]))
-            bigger = old if old["size_km"] >= new["size_km"] else new
-            lat, lon = bigger["centre_lat"], bigger["centre_lon"]
-            if size > bigger["size_km"]:
-                other = new if bigger is old else old
-                share = 0.5 * (size - bigger["size_km"]) / apart
-                lat, lon = _along(_centre(bigger), _centre(other), share)
-            change.update(kind="split_merge", remove=[*change["remove"], hit["id"]],
-                          add=[dict(new, centre_lat=lat, centre_lon=lon, size_km=size)])
-        return change
+    def _settle(self, change: dict[str, Any], rules: list) -> dict[str, Any]:
+        """Join the change's circles, and every live patch they touch, until none touches another."""
+
+        circles, remove = list(change["circles"]), list(change["remove"])
+        k = 0
+        while k < len(circles):
+            a = circles[k]
+            live = [dict(id=p["id"], shape=p["shape"], parts=p["parts"]) for p in self.state["patches"]
+                    if p["id"] not in remove]
+            b = next((c for c in [*circles[k + 1:], *live] if self._touch(a, c, rules)), None)
+            if b is None:
+                k += 1
+                continue
+            if any(b is c for c in live):
+                remove.append(b["id"])
+            else:
+                circles = [c for c in circles if c is not b]
+            circles[k] = dict(id=a["id"], shape=_union(a["shape"], b["shape"]), parts=[*a["parts"], *b["parts"]])
+            k = 0   # the wider circle may touch one that was passed
+        kind = change["kind"] if len(remove) == len(change["remove"]) and len(circles) <= 1 else "split_merge"
+        return dict(change, kind=kind, remove=remove, circles=circles)
+
+    def _over_budget(self, change: Mapping[str, Any]) -> str | None:
+        live = [p["shape"] for p in self.state["patches"] if p["id"] not in change["remove"]]
+        live += [c["shape"] for c in change["circles"]]
+        if len(live) > self.table["max_patches"]:
+            return f"max_patches {self.table['max_patches']}"
+        count = int(self.cells(live))
+        return f"max_cells: {count} of {self.table['max_cells']}" if count > self.table["max_cells"] else None
 
     # ------------------------------------------------------------------ a look
 
@@ -186,63 +268,68 @@ class AmrPolicy:
                  ) -> tuple[dict[str, Any] | None, dict[str, Any]]:
         """One look: the change to make (or None) and what the look row says (``candidates``, ``near_miss``, ``policy``).
 
-        A change is ``{kind, remove: [ids], add: [patch], decision, crossing}``: at most one per look, made in one
-        adapt.  A release comes before a follow, and a follow before a new patch; what waits is asked again next look.
+        A change is ``{kind, remove: [ids], add: [patches], decision, crossing}``: at most one per look, made in one
+        adapt.  A release comes before a follow, and a follow before a new patch; the first that fits the budget is
+        made, and what waits is asked again next look.
         """
 
-        table, state, rules = self.table, self.state, []
-        t_s, index = float(t_s), state["looks"]
+        table, state, rules, why = self.table, self.state, [], []
+        t_s = float(t_s)
+        look = dict(look_index=state["looks"], t_s=t_s)
         state["looks"] += 1
-        reads = self._read(outside, release=False)
-        for read in reads:
+        state["cooled"] = [c for c in state["cooled"] if t_s < c["until_s"]]
+        for read in self._read(outside, release=False):
             block = read["block"]
             state["sustain"][block] = state["sustain"][block] + 1 if read["held"] else 0
-            rules.append(dict(read, rule="refine", patch_id=None, sustain=state["sustain"][block]))
+            row = dict(read, rule="refine", patch_id=None, sustain=state["sustain"][block])
+            _side(state["crossed"][block], read["held"], look, row)
+            rules.append(row)
         seen = [_objects(row) for row in everywhere]
-        release = self._release(inside, t_s, rules)
-        follow = self._follow(seen, t_s)
-        change, why = release or follow, []
+        changes = self._release(inside, look, rules)
+        follows = self._follow(seen, look, rules, why)
         if t_s < table["earliest_s"] or (table["latest_s"] is not None and t_s > table["latest_s"]):
-            change, why = release, ["outside earliest..latest"]
-        elif change is None:
-            change, why = self._refine(outside, t_s)
-        if change is not None and change["add"]:
-            change = self._merge(change)
-            live = [p["shape"] for p in state["patches"] if p["id"] not in change["remove"]] + change["add"]
-            count = int(self.cells(live))
-            if len(live) > table["max_patches"]:
-                change, why = None, [*why, f"max_patches {table['max_patches']}"]
-            elif count > table["max_cells"]:
-                change, why = None, [*why, f"max_cells: {count} of {table['max_cells']}"]
+            why = ["outside earliest..latest"]
+        else:
+            changes += follows + self._refine(outside, t_s, why)
+        change = None
+        for wanted in changes:
+            wanted = self._settle(wanted, rules)
+            over = self._over_budget(wanted) if wanted["circles"] else None
+            if over is None:
+                change = wanted
+                break
+            why.append(over)
+        if change is None:
+            for k, a in enumerate(state["patches"]):   # how near two patches are to being one
+                for b in state["patches"][k + 1:]:
+                    self._touch(a, b, rules)
+        else:
+            change = self._commit(change, look)
+            why = []
         state["track"] = (state["track"] + [dict(model_seconds=t_s, objects=seen)])[-nt.TRACK_LOOKS:]
-        look = dict(look_index=index, t_s=t_s, indicators=[dict(r) for r in rules])
-        if change is not None:
-            change = self._commit(change, look, t_s)
-        margin = table["near_miss_margin"]
-        near = [dict(r) for r in rules if abs(r["margin"]) <= margin]
-        state["last"] = look
+        near = [dict(r) for r in rules if abs(r["margin"]) <= table["near_miss_margin"]]
         return change, dict(candidates=rules, near_miss=near, policy=dict(
-            decision="none" if change is None else change["kind"], why=why, live=[p["id"] for p in state["patches"]]))
+            decision="none" if change is None else change["kind"], why=list(dict.fromkeys(why)),
+            live=[p["id"] for p in state["patches"]]))
 
-    def _commit(self, change: dict[str, Any], look: Mapping[str, Any], t_s: float) -> dict[str, Any]:
-        state = self.state
+    def _commit(self, change: dict[str, Any], look: Mapping[str, Any]) -> dict[str, Any]:
+        state, t_s = self.state, look["t_s"]
+        crossing, field = copy.deepcopy(change["crossing"]), self.table["when"][change["block"]][0]["field"]
         gone = [p for p in state["patches"] if p["id"] in change["remove"]]
         state["patches"] = [p for p in state["patches"] if p["id"] not in change["remove"]]
         if change["kind"] == "release":
-            state["cooled"] = [c for c in state["cooled"] if t_s < c["until_s"]] + [
-                dict(_centre(p["shape"]), radius_km=0.5 * p["shape"]["size_km"], until_s=t_s + self.table["cooldown_s"])
-                for p in gone]
+            state["cooled"] += [dict(_centre(p["shape"]), radius_km=0.5 * p["shape"]["size_km"],
+                                     until_s=t_s + self.table["cooldown_s"]) for p in gone]
         added = []
-        for shape in change["add"]:
+        for circle in change["circles"]:
             state["made"] += 1
-            shape = dict(shape, id=f"p{state['made']}")
+            shape = dict(circle["shape"], id=f"p{state['made']}")
             added.append(shape)
-            state["patches"].append(dict(id=shape["id"], shape=shape, block=change["block"], object=change["object"],
-                                         seen_s=t_s, quiet_looks=0,
+            state["patches"].append(dict(id=shape["id"], shape=shape, parts=copy.deepcopy(circle["parts"]), quiet_looks=0,
+                                         quiet=dict(before=None, after=None),
                                          # a patch that moved or grew has been fine since its oldest part was made
                                          born_s=min([p["born_s"] for p in gone], default=t_s)))
+        if added:
             state["sustain"][change["block"]] = 0
-        return dict(kind=change["kind"], remove=list(change["remove"]), add=added,
-                    decision=dict(look_index=look["look_index"], t_s=t_s, block=change["block"],
-                                  field=self.table["when"][change["block"]][0]["field"], object=change.get("object")),
-                    crossing=dict(before=state["last"], after=dict(look)))
+        return dict(kind=change["kind"], remove=change["remove"], add=added, crossing=crossing,
+                    decision=dict(look, block=change["block"], field=field, object=change["object"]))

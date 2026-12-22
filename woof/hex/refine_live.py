@@ -19,6 +19,7 @@ import numpy as np
 
 from . import nest_triggers as nt
 from . import refine_schedule as rs
+from .moving_members import STAGE_CALL, StageChildren
 from .refine_amr import TABLE, AmrRefusal, resolve
 from .refine_decide import AmrPolicy
 from .refine_prepare import PatchRefused
@@ -133,11 +134,13 @@ class Live:
         self.change: dict[str, Any] | None = None    # the change the running segment began with
         self.refused: list[dict[str, Any]] = []
         self.answered, self.closed = -1.0, False
+        self.stages = StageChildren()
         self.pool = ThreadPoolExecutor(1, thread_name_prefix="amr-prepare")
 
     def close(self) -> None:
         self.closed = True   # the forecast is stopped: nothing more is decided
         self.pool.shutdown(wait=False, cancel_futures=True)
+        self.stages.close()
 
     # ------------------------------------------------------------------ the segments
 
@@ -190,6 +193,8 @@ class Live:
     def _answer(self, launch: dict[str, Any], control: Path, t_s: float, frame: str) -> dict[str, Any] | None:
         from .moving_control import RESIDENT_NEXT, RESIDENT_READY
 
+        if self.pending is not None and t_s >= self.pending["t_s"] and self.pending.get("refused"):
+            self._drop_refused()   # not before this frame, however soon the generator refused: the looks stay the same
         if self.pending is not None and t_s >= self.pending["t_s"]:
             if self.next is None or ((control / RESIDENT_READY).is_file() and self.segments.resident
                                      and not (control / RESIDENT_NEXT).is_file()):
@@ -217,6 +222,7 @@ class Live:
     def _prepare(self, steps) -> tuple[dict[str, Any], list[dict[str, Any]], Looks]:
         from .refine_run import prepare_epoch
 
+        STAGE_CALL.set(self.stages.call)   # in this worker thread only
         folder = self.segments.out / "epochs"
         folder.mkdir(exist_ok=True)
         epoch, live = prepare_epoch(self.case, self.casedir, folder, len(self.epochs), self.epochs[-1], self.live, steps,
@@ -224,24 +230,29 @@ class Live:
         return epoch, live, Looks(self.table, epoch["grid"], live)
 
     def _collect(self, launch: Mapping[str, Any]) -> None:
-        """Take a finished preparation; a patch the generator refuses leaves the run as it was before the decision."""
+        """Take a finished preparation."""
 
-        if self.pending is None or self.next is not None or not self.pending["job"].done():
+        if self.pending is None or self.next is not None or self.pending.get("refused") or not self.pending["job"].done():
             return
         try:
             epoch, live, looks = self.pending["job"].result()
         except PatchRefused as error:
-            change, before = self.pending["change"], self.pending["before"]
-            # the live patches as they were; the looks that have been made stay made
-            state = dict(self.policy.state, **{k: before[k] for k in ("patches", "cooled", "sustain")})
-            self.log(f"amr: {change['kind']} not made: {error}")
-            self.refused.append(dict(kind=change["kind"], decision=change["decision"], add=change["add"], why=str(error)))
-            # not the same patch again at the next look
-            state["cooled"] += [dict(lat=p["centre_lat"], lon=p["centre_lon"], radius_km=0.5 * p["size_km"],
-                                     until_s=self.pending["t_s"] + self.table["cooldown_s"]) for p in change["add"]]
-            self.policy.state, self.pending = state, None
+            self.pending["refused"] = str(error)
             return
         self.pending.update(live=live, looks=looks)
         self.epochs.append(epoch)
         self.next = self._segment(launch["index"] + 1, self.pending["t_s"], carrier=launch["boundary"], adapting=True,
                                   source=launch["path"])
+
+    def _drop_refused(self) -> None:
+        """A patch the generator refuses leaves the run as it was before the decision."""
+
+        change, before, why = self.pending["change"], self.pending["before"], self.pending["refused"]
+        # the live patches as they were; the looks that have been made stay made
+        state = dict(self.policy.state, **{k: before[k] for k in ("patches", "cooled", "sustain")})
+        self.log(f"amr: {change['kind']} not made: {why}")
+        self.refused.append(dict(kind=change["kind"], decision=change["decision"], add=change["add"], why=why))
+        # not the same patch again at the next look
+        state["cooled"] += [dict(lat=p["centre_lat"], lon=p["centre_lon"], radius_km=0.5 * p["size_km"], refused=True,
+                                 until_s=self.pending["t_s"] + self.table["cooldown_s"]) for p in change["add"]]
+        self.policy.state, self.pending = state, None
