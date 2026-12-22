@@ -90,6 +90,12 @@ AB2_BASE = {"config_time_integrator": "split_explicit_ab2"}
 #: is the plan E4c cases')
 SI_BASE = {"config_time_integrator": "split_implicit", "config_btr_si_preconditioner": "jacobi"}
 
+#: the frequency-filtered thickness cases' common options (W04), and its
+#: restoring (E3SM's diffusion, config_use_highFreqThick_del2, reads pointers
+#: it never associates and crashes: refused, so no case)
+ZTILDE_BASE = {"config_use_freq_filtered_thickness": True, "config_thickness_filter_timescale": 0.25}
+ZTILDE_RESTORE = {"config_use_highFreqThick_restore": True, "config_highFreqThick_restore_time": 2.0}
+
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
     ("e3sm_split_defaults", "split_defaults", {}),
@@ -232,6 +238,17 @@ CASES = (
         "config_btr_gam2_SSHWt1": 0.7, "config_n_btr_cor_iter": 1}),
     ("e3sm_ab2_ssh2_gam3", "split_defaults", {
         **AB2_BASE, "config_btr_solve_SSH2": True, "config_btr_gam3_velWt2": 0.6}),
+    # W04: the frequency-filtered thickness (config_use_freq_filtered_thickness)
+    # in each integrator: plain, with its restoring over three
+    # iterations (two half steps), under AB2 (a restart, one iteration, and a
+    # cold start, two) and split-implicit
+    ("e3sm_ztilde_split", "split_defaults", {**ZTILDE_BASE}),
+    ("e3sm_ztilde_split_restore_iter3", "split_defaults", {
+        **ZTILDE_BASE, **ZTILDE_RESTORE, "config_n_ts_iter": 3, "config_use_min_max_thickness": True}),
+    ("e3sm_ztilde_ab2", "split_defaults", {**AB2_BASE, **ZTILDE_BASE, **ZTILDE_RESTORE}),
+    ("e3sm_ztilde_ab2_cold", "split_defaults", {
+        **AB2_BASE, **ZTILDE_BASE, **ZTILDE_RESTORE, "config_do_restart": False}),
+    ("e3sm_ztilde_si", "split_defaults", {**SI_BASE, **ZTILDE_BASE}),
 )
 
 
@@ -254,6 +271,17 @@ def _physical_inputs(case: dict, config: dict) -> None:
         shape = np.shape(pools["diagnostics"]["normalVelocityTendOld"])
         pools["diagnostics"]["normalVelocityTendOld"] = 2.0e-5 * (ab2.random_sample(shape) - 0.5)
         pools["diagnostics"]["CoriolisTermOld"] = 2.0e-5 * (ab2.random_sample(shape) - 0.5)
+    if package_active("thicknessFilter", config):
+        # the v8.4.2 table's fields, off in its cases: a high-frequency
+        # thickness of decimetres, a low-frequency divergence of a thickness
+        # flux divergence's size; level 2 and the tendencies are written
+        # before they are read (a stream of its own)
+        zt = np.random.RandomState(case["seed"] + 59)
+        shape = np.shape(pools["state"]["layerThickness"])
+        for pool, name, scale in (("state", "highFreqThickness", 0.6), ("state", "highFreqThickness@2", 0.6),
+                                  ("state", "lowFreqDivergence", 4.0e-6), ("state", "lowFreqDivergence@2", 4.0e-6),
+                                  ("tend", "highFreqThickness", 1.0), ("tend", "lowFreqDivergence", 1.0)):
+            pools[pool][name] = scale * (zt.random_sample(shape) - 0.5)
     if config.get("config_use_variable_drag"):
         lo, hi = (0.02, 0.035) if kind == "mannings" else (1.0e-3, 5.0e-3)
         f["bottomDrag"] = lo + (hi - lo) * rs.random_sample(n)
