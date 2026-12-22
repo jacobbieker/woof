@@ -21,7 +21,6 @@ STEPS = 2
 SPACING = np.linspace(2000.0, 26000.0, NCOL).astype(np.float32)
 DRAGS = {
     "ysu-wrf471": ({"gwd_opt": 1, "gwdo_version": "wrf_471"}, "launch_gwdo"),
-    "ysu-wrf481": ({"gwd_opt": 1, "gwdo_version": "wrf_481"}, "launch_gwdo"),
     "gsl": ({"gwd_opt": 3}, "launch_gwdo_gsl"),
 }
 

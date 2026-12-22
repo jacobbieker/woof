@@ -11,6 +11,10 @@ holds at its step:
 * the physics manager: ``PhysicsManager.dt`` (the alarm look-ahead) and each slot's ``dt`` that is welded to the
   step (no ``config_*_interval``) follow the live step; a slot with an interval keeps it, and its alarm rings on
   model time, which the clock lands on exactly;
+* the convection interval (``config_conv_interval``): its alarm rings on model time and ``n_cu`` is derived from
+  the live step (below), so the scheme runs once per interval, not once per fixed count of steps; the
+  Kain-Fritsch kernel, which also tests ``n_cu`` against the step number, is told to trust the alarm
+  (``PhysicsManager.model_time_convection``);
 * the physics module scalars ``mpas_atmphys_manager`` derives from the step (``dt_dyn``, ``dt_microp``,
   ``n_microp``, the welded ``dt_radt*``/``dt_cu``/``dt_pbl``, ``n_cu``):
   :func:`woof.hex.mpasphys.framework_init_v842.step_scalars`, the operations ``physics_run_init`` uses.
@@ -112,9 +116,6 @@ def runtime_refusal(*, layout: Any, config: Any, library: Any, moving: Any, exec
         return f"{lead} with config_do_restart: a restart carries the fixed step's physics clock"
     if str(configs.get("config_IAU_option", "off")).strip().lower() not in ("off", ""):
         return f"{lead} with config_IAU_option: the IAU weights are one fraction per fixed step"
-    if str(configs.get("config_conv_interval", "none")).strip() != "none":
-        return (f"{lead} with config_conv_interval: n_cu counts the convection period in fixed steps "
-                "(mpas_atmphys_manager); run convection every step (config_conv_interval = 'none')")
     for name, value in attachments.items():
         if value is not None and value is not False:
             return f"{lead} with {name}: it runs on the fixed step"
@@ -194,6 +195,8 @@ class SuiteAdaptiveRun:
         manager = session.driver.manager
         self.manager = manager
         self.welded = welded_slots(manager)
+        # The convection alarm is the only test of whether convection runs this step (see the module docstring).
+        manager.model_time_convection = "convection" in manager.alarms
         # A segment after a mesh change carries the alarms' phase (moving_v842.restore_alarm_phase).
         alarms = [(alarm.period, alarm.next_ring) for alarm in manager.alarms.values()]
         periods = [*alarms, *((period, 0) for period in stream_periods(streams))]
