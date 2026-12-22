@@ -671,7 +671,9 @@ def execute_fullstep_lts(forecast, *, native_execute, policy, host, schedule, ca
         require_same_layouts(layouts, moving_resume["layouts"])
     print(json.dumps({"fullstep_lts": {"rate_assignment": rate_info, "plan": plan.receipt(),
                                        "clock": clock}}), flush=True)
-    print(boundary_warning(rates), file=sys.stderr, flush=True)
+    _warning = boundary_warning(rates)
+    if _warning is not None:
+        print(_warning, file=sys.stderr, flush=True)
 
     from woof.hex.drivers import fullstep_lts_restart_v841 as lts_restart
 
@@ -1635,7 +1637,9 @@ def _execute_multi(forecast, *, policy, host, schedule, cache_root, output_root,
                              f"{moving_resume['partition'].get('devices')}, this run's on {block_devices}")
     print(json.dumps({"fullstep_lts": {"rate_assignment": rate_info, "plan": plan.receipt(),
                                        "blocks": bplan.receipt(), "clock": clock}}), flush=True)
-    print(boundary_warning(rates), file=sys.stderr, flush=True)
+    _warning = boundary_warning(rates)
+    if _warning is not None:
+        print(_warning, file=sys.stderr, flush=True)
     memory = []
     for device in sorted(set(devices)):
         # The per-card floor the same-host admission derived for these cards

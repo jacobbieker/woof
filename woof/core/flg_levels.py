@@ -18,6 +18,17 @@ In the standalone component oracles (``flg``, ``flg_gases``,
 
 from __future__ import annotations
 
+#: Device bytes of column workspace one launch aims at.  The kernel forms a
+#: column's workspace offset in int, so an arena may not pass 2**31 words.
+WORKSPACE_BUDGET_BYTES = 2 << 30
+
+
+def launch_columns(columns: int, words: int) -> int:
+    """Columns per launch (a multiple of 32) at ``words`` workspace floats each."""
+    budget = max(32, WORKSPACE_BUDGET_BYTES // (4 * int(words)) // 32 * 32)
+    return min(budget, (int(columns) + 31) // 32 * 32)
+
+
 #: The ``#ifndef`` default of ``FLG_NVX``: stock WRF's ``nvx``.
 SHIPPED_NVX = 100
 #: The deep tier, the dynamical core's level ceiling.
