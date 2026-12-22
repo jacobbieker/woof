@@ -181,7 +181,7 @@ def test_refusals(tmp_path, case, capsys):
         p.write_text(base.read_text().replace(old, new), encoding="utf-8")
         return p
 
-    refuses(edit("cost type: 3dfgat", "cost type: 4dvar", "a.yaml"), "cost type: '4dvar'")
+    refuses(edit("cost type: 3dfgat", "cost type: 4dpsas", "a.yaml"), "cost type: '4dpsas'")
     refuses(edit("tstep: 2700\n", "", "b.yaml"), "give tstep")
     refuses(edit("tstep: 2700", "tstep: PT50M", "c.yaml"), "not a whole number")
     refuses(edit("tstep: 2700", "tstep: banana", "d.yaml"), "not seconds or an ISO 8601 duration")

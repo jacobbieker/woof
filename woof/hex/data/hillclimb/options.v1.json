@@ -4,8 +4,8 @@
   "allowed": 114,
   "allowed_with_gradient": 18,
   "customer": 64,
-  "in_track": 527,
-  "options": 4117,
+  "in_track": 528,
+  "options": 4119,
   "with_gradient": 24
  },
  "engine": {
@@ -60844,6 +60844,35 @@
    },
    "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
   },
+  "forecast.nudging_surface_analysis": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "surface analysis nudging (grid_sfdda = 1): a file on this mesh with xtime, u10, v10, th2m, q2 (and optionally odis, km), one at the start and one every sgfdda_interval_m; repeat the flag (woof.hex.sfdda)",
+   "gradient": {
+    "available": false
+   },
+   "id": "forecast.nudging_surface_analysis",
+   "in_track": "yes",
+   "kind": "list",
+   "metavar": "SFC",
+   "source": {
+    "dest": "nudging_surface_analysis",
+    "door": "woof hex forecast",
+    "flag": "--nudging-surface-analysis",
+    "flags": [
+     "--nudging-surface-analysis"
+    ],
+    "table": "argparse"
+   },
+   "why": "unreviewed for the bench: a forecast-door flag no rule in woof.hex.hillclimb.options.RULES names yet; not allowed until one classes it"
+  },
   "forecast.numerics": {
    "allowed": true,
    "choices": [
@@ -86867,6 +86896,35 @@
     "flag": "--nudging-analysis",
     "flags": [
      "--nudging-analysis"
+    ],
+    "table": "argparse"
+   },
+   "why": "an option of a door the track does not run"
+  },
+  "pair.nudging_surface_analysis": {
+   "allowed": false,
+   "class": "control",
+   "conflicts": [],
+   "cost": {
+    "basis": "estimated",
+    "effect": "none on the forecast step (not a forecast option, or output only)"
+   },
+   "customer": false,
+   "default": null,
+   "description": "surface analysis nudging (grid_sfdda = 1): a file on this mesh with xtime, u10, v10, th2m, q2 (and optionally odis, km), one at the start and one every sgfdda_interval_m; repeat the flag (woof.hex.sfdda)",
+   "gradient": {
+    "available": false
+   },
+   "id": "pair.nudging_surface_analysis",
+   "in_track": "no",
+   "kind": "list",
+   "metavar": "SFC",
+   "source": {
+    "dest": "nudging_surface_analysis",
+    "door": "woof hex pair",
+    "flag": "--nudging-surface-analysis",
+    "flags": [
+     "--nudging-surface-analysis"
     ],
     "table": "argparse"
    },
@@ -115226,7 +115284,7 @@
  },
  "schema": "gpuwm-hex.hillclimb-options/1",
  "sources": {
-  "argparse": 2304,
+  "argparse": 2306,
   "arwen_namelist": 933,
   "constants": 6,
   "dynamics": 49,

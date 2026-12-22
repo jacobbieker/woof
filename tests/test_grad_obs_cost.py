@@ -470,3 +470,38 @@ def test_a_window_with_no_report_names_the_store_and_its_last_report():
         obs = obs_stores.wis2_aircraft(datetime(2021, 1, 1, tzinfo=timezone.utc),
                                        datetime(2021, 1, 2, tzinfo=timezone.utc), (-90.0, 90.0, -180.0, 180.0), ds=ds)
     assert len(obs) == 0
+
+
+def test_store_quality_flags_are_used_only_when_asked(monkeypatch, capsys):
+    xr = pytest.importorskip("xarray")
+    n = 4
+    columns = {"station_id": np.array(list("abcd")), "station_elevation": [1.0] * n,
+               "latitude": [0.0] * n, "longitude": [0.0] * n,
+               "time": np.array(["2020-01-01T00"] * n, "datetime64[ns]"),
+               "2m_temperature": [280.0, 281.0, 282.0, 283.0], "2m_dewpoint_temperature": [270.0] * n,
+               "temperature_sensor_height": [2.0] * n, "wind_sensor_height": [10.0] * n,
+               "10m_wind_speed": [0.0, 3.0, 4.0, 5.0], "10m_wind_direction": [0.0, 90.0, 0.0, 90.0],
+               "update_sequence_number": [0] * n,
+               # a: internally inconsistent calm (kept), b: implausible temperature, d: implausible speed
+               "2m_temperature_quality": [4, 2, 0, 0], "2m_dewpoint_temperature_quality": [0] * n,
+               "10m_wind_speed_quality": [4, 0, 4, 1], "10m_wind_direction_quality": [0] * n}
+    ds = xr.Dataset({k: ("o", np.asarray(v)) for k, v in columns.items()})
+
+    def read():
+        obs = obs_stores.wis2_land(datetime(2019, 12, 31, 23, tzinfo=timezone.utc),
+                                   datetime(2020, 1, 1, 1, tzinfo=timezone.utc), (-1.0, 1.0, -1.0, 1.0), ds=ds)
+        return {kind: sorted(obs.station[obs.kind == kind].tolist())
+                for kind in ("surface_temperature", "surface_wind_speed", "surface_wind_u")}
+
+    monkeypatch.delenv("WOOF_WIS2_QC", raising=False)
+    assert read() == {"surface_temperature": list("abcd"), "surface_wind_speed": list("abcd"),
+                      "surface_wind_u": list("abd")}
+    assert "wis2 qc" not in capsys.readouterr().err
+    monkeypatch.setenv("WOOF_WIS2_QC", "1")
+    assert read() == {"surface_temperature": list("acd"), "surface_wind_speed": list("ab"),
+                      "surface_wind_u": list("ab")}
+    err = capsys.readouterr().err
+    assert "land 2m_temperature: dropped 1 of 4" in err and "direction 0: dropped 1 of 3" in err
+    monkeypatch.setenv("WOOF_WIS2_QC", "yes")
+    with pytest.raises(ValueError, match="WOOF_WIS2_QC"):
+        read()

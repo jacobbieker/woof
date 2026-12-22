@@ -52,12 +52,13 @@ E3SM:
 Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
 (:mod:`.constants`), ``woof_e3sm_ri_unset_levels`` (:mod:`.diagnostics`),
 ``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`),
-``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`) and
+``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`), ``woof_exponential_decay``
+(:func:`.forcing.tracer_forcings`) and
 ``woof_e3sm_ab2_filtered_thickness`` (AB2's recomputed thickness takes the
 high-frequency thickness, which E3SM leaves out there though the tracer
 tendency's vertical transport had it, so a uniform tracer would not stay
-uniform); exact mode is E3SM's arithmetic word for word. What the lane does not carry (CVMix, GOTM,
-the land-ice forcing, KPP, tidal forcing,
+uniform); exact mode is E3SM's arithmetic word for word. What the lane does not carry (GOTM,
+the land-ice forcing, tidal forcing,
 columns below the top) is refused by name (:func:`check_config`, :func:`tendency.check_mesh`).
 """
 from __future__ import annotations
@@ -78,7 +79,7 @@ from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 
 from . import constants
 from . import diagnostics as e3diag
-from . import eddy, rk4
+from . import cvmix, eddy, outside_columns, rk4
 from . import forcing as surface
 from . import tendency, tracer_advection, vertical_remap, vmix
 
@@ -86,7 +87,6 @@ from . import tendency, tracer_advection, vertical_remap, vmix
 #: refuse; tools/e3sm_ocean_oracle/stubs_unported.F90), with the value the
 #: lane carries
 NOT_COMPILED = {
-    "config_use_cvmix": False,  # CVMix pin 52aac958: not built
     "config_use_gotm": False,
     "config_use_ecosysTracers": False,
     "config_use_DMSTracers": False,
@@ -119,6 +119,7 @@ SI_CHECK_EVERY = 8
 
 def check_config(configs: dict) -> None:
     """Refuse, by name, an E3SM option the lane has no code for."""
+    outside_columns.mode(configs)
     for knob, carried in NOT_COMPILED.items():
         value = configs.get(knob, carried)
         if value != carried:
@@ -257,6 +258,18 @@ def integrator(configs: dict) -> str:
 
 
 def split_init(*, pools: dict, configs: dict, dt: float | None = None) -> None:
+    """The integrator's init (:func:`_integrator_init`), with the values outside
+    the columns set or refused around it (:mod:`.outside_columns`): call
+    it once before the first step, with every integrator."""
+    outside_columns.check_water(pools=pools, configs=configs)
+    outside_columns.define(pools=pools, configs=configs)
+    outside_columns.check_water(pools=pools, configs=configs,
+                                beside=outside_columns.beside_reads(configs, integrator(configs)))
+    _integrator_init(pools=pools, configs=configs, dt=dt)
+    outside_columns.clear_fill(pools=pools, configs=configs)
+
+
+def _integrator_init(*, pools: dict, configs: dict, dt: float | None) -> None:
     """``ocn_time_integration_split_init`` ('split_explicit'),
     ``ocn_time_integration_split_ab2_init`` ('split_explicit_ab2') or
     ``ocn_time_integration_si_init`` ('split_implicit', which needs ``dt``)
@@ -455,7 +468,9 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     d, f, td = pools["diagnostics"], pools["forcing"], pools["tend"]
     tt, tsf, vm = pools["tracersTend"], pools["tracersSurfaceFlux"], pools["verticalMesh"]
     check_config(configs)
-    surface.check_pools(mesh=m, forcing=f, sw_forcing=pools.get("swForcing"), configs=configs)
+    surface.check_pools(pools=pools, configs=configs)
+    cvmix.check_pools(pools=pools, configs=configs)
+    outside_columns.define(pools=pools, configs=configs)
     if integrator(configs) == "RK4":
         rk4.rk4_step(dt=dt, pools=pools, configs=configs, launch=_launch, surface_fields=_surface_fields)
         return
@@ -619,7 +634,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         ck("tendthick")
         tendency.tend_tracer(dt=dt, mesh=m, layer_thickness=st["layerThickness@2"], tracers=tracers_at(2),
                              tracers_tend=tt, tracers_surface_flux=tsf, diagnostics=d, forcing=f, configs=configs,
-                             launch=_launch, sw_forcing=pools.get("swForcing"))
+                             launch=_launch, forcing_pools=pools)
         ck("tendtracer")
         h_cur, h_new = st["layerThickness"], st["layerThickness@2"]
         tr_cur, tr_new = tr["activeTracers"], tr["activeTracers@2"]
@@ -670,7 +685,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     diag(2)
     ck("diagA")
     vmix.vmix_implicit(dt=dt, mesh=m, state=state_at(2), tracers=tracers_at(2), diagnostics=d, forcing=f,
-                       configs=configs, launch=_launch)
+                       configs=configs, launch=_launch, tracers_level1=tr["activeTracers"], tracers_surface_flux=tsf)
     ck("vmix")
     if remap:
         vertical_remap.remap_state(mesh=m, state=st, tracers=tr["activeTracers@2"], vertical_mesh=vm, diagnostics=d,
