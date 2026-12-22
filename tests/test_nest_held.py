@@ -35,21 +35,23 @@ def test_every_started_two_way_child_holds_its_own_columns(bounds):
         _child(2), _child(3), _child(4, started=False), _child(5, holds=False)])
     nest_held.bind(parent, feedback=True)
     held = getattr(parent.state, nest_held.ATTR)
-    assert [label for label, _ in held] == ["nest2", "nest3"]
+    assert [label for label, _, _ in held] == ["nest2", "nest3"]
     assert held[0][1] == (Ellipsis, slice(11, 17), slice(10, 16))
+    assert held[0][2] == (6, 6)
     nest_held.bind(parent, feedback=False)
     assert not hasattr(parent.state, nest_held.ATTR)
 
 
 def test_tiles_take_their_part_of_the_window():
-    held = (("nest2", (Ellipsis, slice(11, 17), slice(10, 16))),)
+    held = (("nest2", (Ellipsis, slice(11, 17), slice(10, 16)), (6, 6)),)
     grid = np.zeros((40, 40), int)
     grid[held[0][1]] = 1
     for cj0 in (-2, 8, 14, 30):
         for ci0 in (-2, 9, 13):
             spec = SimpleNamespace(cj0=cj0, ci0=ci0, cny=12, cnx=10)
             tile = np.zeros((12, 10), int)
-            for _, slc in nest_held.tile_windows(held, spec):
+            for _, slc, extent in nest_held.tile_windows(held, spec):
+                assert extent == (6, 6)
                 tile[slc] = 1
             want = np.array([[grid[j, i] if 0 <= j < 40 and 0 <= i < 40 else 0
                               for i in range(ci0, ci0 + 10)] for j in range(cj0, cj0 + 12)])
@@ -66,14 +68,14 @@ def test_exact_mode_keeps_nothing_and_holds_nothing():
     root = SimpleNamespace(run=parent)
     assert nest_held.save_shapes(dc(off), root) == {}
     slots = nest_held.save_shapes(dc(on), root)
-    assert slots["mp_ring_save_qg_nest2"] == (10, 6, 6)
+    assert slots["mp_ring_save_qg_nest2"] == (10 * 6 * 6,)
     assert slots["nest_held_rain_mark"] == (24, 24)
     assert not any("eff" in slot for slot in slots)
 
 
 def test_a_checkpoint_classifies_what_the_hold_adds():
     from woof.io.restart import REBUILT_SCRATCH_PREFIXES, STATE_REBUILT_ATTRS
-    assert nest_held.ATTR in STATE_REBUILT_ATTRS
+    assert {nest_held.ATTR, "_microphysics_transition_init_count"} <= STATE_REBUILT_ATTRS
     assert nest_held._MARK.startswith(REBUILT_SCRATCH_PREFIXES)
 
 
@@ -118,7 +120,8 @@ def test_the_scheme_leaves_a_held_column_alone_and_the_rest_unchanged(monkeypatc
     names = ("thp", "qv", "qc", "qr", "qi", "qs", "qg", "ni", "nr")
     start = {n: getattr(root, n).copy() for n in names}
     slots = lambda: {s: root.existing_scratch(s).copy() for s in
-                     ("mp_rainnc", "mp_rainncv", "mp_snownc", "mp_graupelnc", "mp_cloudnc")
+                     ("mp_rainnc", "mp_rainncv", "mp_snownc", "mp_graupelnc", "mp_cloudnc",
+                      "mp_cloudncv")
                      if root.existing_scratch(s) is not None}
 
     def call(held):
@@ -143,7 +146,7 @@ def test_the_scheme_leaves_a_held_column_alone_and_the_rest_unchanged(monkeypatc
     for n, value in held.items():
         outside = cp.broadcast_to(~inside, value.shape)
         assert bool((value[outside] == free[n][outside]).all()), n
-        was = start[n] if n in start else 0.0 if n == "h_diabatic" else 2.0
+        was = start[n] if n in start else 0.0 if n in ("h_diabatic", "mp_cloudncv") else 2.0
         if n == "effs":                         # still diagnosed under the nest
             assert bool((value[slc] == free[n][slc]).all())
         elif n in start:
@@ -185,12 +188,13 @@ def test_the_parents_rain_under_the_nest_is_the_nests(monkeypatch):
 
 
 @pytest.mark.gpu
-def test_a_streamed_parent_is_bit_identical(monkeypatch):
+@pytest.mark.parametrize("start", (17, 6))     # inside every tile's halo; cut by the tiles
+def test_a_streamed_parent_is_bit_identical(monkeypatch, start):
     from tilestream.test_moving_nest import carrier_digest, stream_parent
     from woof.core.model import execute_experiment
     seen = []
     for streamed in (False, True):
-        case = _tree(monkeypatch)
+        case = _tree(monkeypatch, start=start)
         steppers = (stream_parent(case.model, case.geo, case.bnd, store="host", tile=24)
                     if streamed else {})
         execute_experiment(case.model, steppers=steppers, validate_state=True,
@@ -202,15 +206,34 @@ def test_a_streamed_parent_is_bit_identical(monkeypatch):
 
 
 @pytest.mark.gpu
-def test_a_moved_nest_holds_its_new_columns(monkeypatch):
+def test_a_moved_nests_rain_is_read_once(monkeypatch):
+    """The parent's surface reads a delivery in its next step: the columns
+    the nest leaves read it at the move, and those it covers read nothing
+    again."""
     case = _tree(monkeypatch)
-    leaf = case.model.node(2)
+    leaf, root = case.model.node(2), case.model.root.state
+    from woof.core import microphysics
+    microphysics.apply(root, case.model.root.cfg.run, 6.0)
+    rain, pending = root.existing_scratch("mp_rainncv"), root.physics._pending_rainbl
+    rain[...], pending[...] = 3.0, 0.0
     before = nest_held.window(leaf.coupler)[1]
-    leaf.cfg = replace(leaf.cfg, i_parent_start=leaf.cfg.i_parent_start + 3)
+    leaf.cfg = replace(leaf.cfg, i_parent_start=leaf.cfg.i_parent_start + 2)
+    leaf.coupler.remember_rain_window()
     leaf.coupler.relocate()
     after = nest_held.window(leaf.coupler)[1]
-    assert after[1] == before[1]
-    assert (after[2].start, after[2].stop) == (before[2].start + 3, before[2].stop + 3)
+    assert (after[2].start, after[2].stop) == (before[2].start + 2, before[2].stop + 2)
+    was, now = np.zeros(rain.shape, bool), np.zeros(rain.shape, bool)
+    was[before], now[after] = True, True
+    np.testing.assert_array_equal(pending.get(), np.where(was & ~now, 3.0, 0.0))
+    np.testing.assert_array_equal(rain.get(), np.where(now & ~was, 0.0, 3.0))
+    # A checkpoint's rebuild is no move: nothing is read or cleared.
+    pending[...] = 0.0
+    leaf.coupler.relocate()
+    assert not bool(pending.any())
+    # A step without the scheme still reads the nest's delivery.
+    nest_held.bind(case.model.root, feedback=True)
+    nest_held.read_skipped(root)
+    np.testing.assert_array_equal(pending.get(), np.where(now & was, 3.0, 0.0))
 
 
 @pytest.mark.gpu

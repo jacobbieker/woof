@@ -15,6 +15,8 @@ releases and is kept as upstream wrote it.
   such pair (it gives every domain the innermost `mp_physics`). Other pairs, one-way nests and
   partial-depth bands are unchanged. To resume an older checkpoint of a tree with a Kessler nest, set
   the key to `false` on that nest.
+- Fix: a nest that runs another `mp_physics` than its parent and starts from the parent's state can write
+  checkpoints. They were refused with "not classified in the restart manifest".
 - Warning: a two-way partial-depth Kessler band under a Thompson parent now warns when the configuration loads. Where
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result

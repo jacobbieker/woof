@@ -16,8 +16,12 @@ without limit.  So the parent's scheme leaves those columns as they were:
   effective radii, which stay the scheme's diagnosis of the fed-back liquid
   and the kept ice;
 * surface rain there is the nest's: RAINNC by WRF's own feedback, and the
-  per-step RAINNCV, which the parent's surface reads at its next step, from
-  :func:`mark_rain` (at FORCE) and :func:`deliver_rain` (at feedback).
+  per-step RAINNCV from :func:`mark_rain` (at FORCE) and
+  :func:`deliver_rain` (at feedback).  The parent's surface, ocean coupling
+  and wet deposition read it in the parent's next step, one step late: the
+  restore leaves it in place there.  :func:`settle_move` and
+  :func:`start_rain` keep each delivery read exactly once when the window
+  moves or first appears.
 
 The kept ice is moved by the parent's winds and neither falls, melts nor
 grows until it leaves the window.  :func:`bind` publishes the windows on the
@@ -29,15 +33,17 @@ from __future__ import annotations
 ATTR = "_mp_held_windows"
 #: Diagnosed by the scheme from what the column holds, so not restored.
 DIAGNOSED = frozenset({"effc", "effi", "effs"})
-#: Accumulators whose writer skips the ring itself, so only a held window
-#: needs them kept (woof.core.thompson_cloud_booking).
-BOOKED = ("mp_cloudnc", "mp_cloudncv")
+#: Settled cloud (woof.core.thompson_cloud_booking), whose writer skips the
+#: ring itself: under a nest the total is kept and the call's amount is zero.
+BOOKED, BOOKED_CALL = "mp_cloudnc", "mp_cloudncv"
 _MARK = "nest_held_rain_mark"
 _NCV = ("mp_snowncv", "mp_graupelncv", "mp_hailncv", "mp_sr")
 
 
 def window(coupler):
-    """``(label, slices)`` of the parent columns ``coupler`` holds, or None."""
+    """``(label, slices, (rows, columns))`` of the parent columns ``coupler``
+    holds, or None.  A tile's part keeps the whole window's extent, which
+    sizes its save buffers."""
     if not getattr(coupler, "holds_parent_microphysics", False):
         return None
     from woof.core.nest_interp import feedback_parent_bounds
@@ -45,7 +51,8 @@ def window(coupler):
     ilo, ihi, jlo, jhi = feedback_parent_bounds(
         coupler.registrations["m"], spec_zone=node.cfg.run.spec_zone)
     return (f"nest{int(node.cfg.grid_id)}",
-            (Ellipsis, slice(jlo, jhi + 1), slice(ilo, ihi + 1)))
+            (Ellipsis, slice(jlo, jhi + 1), slice(ilo, ihi + 1)),
+            (jhi + 1 - jlo, ihi + 1 - ilo))
 
 
 def save_shapes(dc, parent) -> dict[str, tuple[int, ...]]:
@@ -63,11 +70,21 @@ def save_shapes(dc, parent) -> dict[str, tuple[int, ...]]:
         return {}
     row, tag = ring_guard_row(int(parent.run.mp_physics)), f"_nest{int(dc.grid_id)}"
     volumes = [n for n in row["state_fields"] if n not in DIAGNOSED] + ["refl_10cm"]
-    slots = {f"mp_ring_save_{n}{tag}": (parent.run.nz, ny, nx) for n in volumes}
-    slots.update({f"mp_ring_save_{n}{tag}": (ny, nx)
-                  for n in tuple(row["surface_slots"]) + BOOKED})
+    slots = {f"mp_ring_save_{n}{tag}": (parent.run.nz * ny * nx,) for n in volumes}
+    slots.update({f"mp_ring_save_{n}{tag}": (ny * nx,)
+                  for n in tuple(row["surface_slots"]) + (BOOKED,)})
     slots[_MARK] = (run.ny, run.nx)
     return slots
+
+
+def save_buffer(state, key, part, held):
+    """The save buffer for ``part``, this tile's piece of ``held``.  Tiles
+    share buffers and cut the window differently, so the slot has the whole
+    window's size."""
+    label, _, (rows, columns) = held
+    levels = part.size // (part.shape[-2] * part.shape[-1])
+    slot = state.scratch((levels * rows * columns,), f"mp_ring_save_{key}_{label}")
+    return slot[:part.size].reshape(part.shape)
 
 
 def _publish(state, held) -> None:
@@ -93,11 +110,11 @@ def bind_tile(tile, held, spec) -> None:
 def tile_windows(held, spec):
     """``held`` in the indices of one tile's compute window."""
     out = []
-    for label, (_, js, is_) in held:
+    for label, (_, js, is_), extent in held:
         j0, j1 = max(js.start - spec.cj0, 0), min(js.stop - spec.cj0, spec.cny)
         i0, i1 = max(is_.start - spec.ci0, 0), min(is_.stop - spec.ci0, spec.cnx)
         if j1 > j0 and i1 > i0:
-            out.append((label, (Ellipsis, slice(j0, j1), slice(i0, i1))))
+            out.append((label, (Ellipsis, slice(j0, j1), slice(i0, i1)), extent))
     return tuple(out)
 
 
@@ -134,7 +151,8 @@ def deliver_rain(coupler) -> None:
     fell = _device(total) - child.scratch(total.shape, _MARK)
     bucket = float(node.cfg.run.bucket_mm)
     if bucket > 0:                      # RAINNC rolled over into I_RAINNC
-        fell = cp.where(fell < 0, fell + cp.float32(bucket), fell)
+        fell = cp.where(fell < -0.5 * bucket, fell + cp.float32(bucket), fell)
+    fell = cp.maximum(fell, 0)          # this nest's own nest moved
     slc = window(coupler)[1]
     whole = cp.zeros(target.shape, cp.float32)
     copy_fcn(whole, fell, coupler.registrations["m"],
@@ -144,6 +162,63 @@ def deliver_rain(coupler) -> None:
         value = _carrier(parent, name)
         if value is not None:
             _put(value, slc, None)
+
+
+def start_rain(coupler) -> None:
+    """The nest starts: the parent has read its own last RAINNCV here."""
+    slc = window(coupler)[1]
+    for name in ("mp_rainncv",) + _NCV:
+        value = _carrier(coupler.child_node.parent.state, name)
+        if value is not None:
+            _put(value, slc, None)
+
+
+def settle_move(coupler, old) -> None:
+    """The nest moved from ``old`` (:func:`window`).  Columns it leaves hold
+    a delivery the parent has not read, so it is read now; columns it newly
+    covers hold the parent's own last rain, read already, so it is cleared."""
+    import cupy as cp
+    parent = coupler.child_node.parent.state
+    rain = _carrier(parent, "mp_rainncv")
+    if rain is None:
+        return
+    was, now = (cp.zeros(rain.shape, bool) for _ in range(2))
+    was[old[1]] = True
+    now[window(coupler)[1]] = True
+    whole = (Ellipsis, slice(None), slice(None))
+    left = cp.where(was & ~now, _device(rain), cp.float32(0))
+    for target in _surface_rain(parent):
+        _put(target, whole, _device(target) + left)
+    for name in ("mp_rainncv",) + _NCV:
+        value = _carrier(parent, name)
+        if value is not None:
+            _put(value, whole, cp.where(now & ~was, cp.float32(0), _device(value)))
+
+
+def read_skipped(state) -> None:
+    """A step without the scheme (a multirate run): the surface still reads
+    the nest's delivery, which the step then clears."""
+    held = getattr(state, ATTR, ())
+    rain = state.existing_scratch("mp_rainncv") if held else None
+    if rain is not None:
+        for _, slc, _ in held:
+            for target in _surface_rain(state):
+                target[slc] += rain[slc]
+
+
+def _surface_rain(state):
+    """What accumulates RAINNCV for the parent's surface
+    (PhysicsDriver.accept_microphysics)."""
+    owner = getattr(state, "_streamed_domain", None)
+    if owner is not None:
+        found = (owner.store.get("driver/pending_rainbl"),
+                 owner.store.get("fields/surface_rainncv"))
+    elif getattr(state, "physics", None) is None:
+        found = ()
+    else:
+        found = (state.physics._pending_rainbl,
+                 getattr(state.physics, "fields", {}).get("surface_rainncv"))
+    return [value for value in found if value is not None]
 
 
 def _put(target, slc, value) -> None:

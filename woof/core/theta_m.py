@@ -384,7 +384,7 @@ def microphysics_window(state, cfg):
         _finish_theta_m(state, lim, dt)
     from woof.core.microphysics import _ring_guard_slices
     from woof.core.nest_held import ATTR as held_attr
-    held = tuple(slc for _, slc in getattr(state, held_attr, ()))
+    held = tuple(slc for _, slc, _ in getattr(state, held_attr, ()))
     slices = tuple(_ring_guard_slices(state, cfg) or ()) + held
     if slices:
         for slc in slices:

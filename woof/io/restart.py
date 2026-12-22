@@ -506,6 +506,10 @@ STATE_REBUILT_ATTRS = frozenset({
     # The columns this parent's microphysics leaves to its nests: published
     # from the live edges before every step (woof.core.nest_held.bind).
     "_mp_held_windows",
+    # The receipt's count of a mixed-scheme nest's start conversion, set when
+    # the nest is built (woof.ingest.nest_init): no model state.  Without the
+    # row a parent-started mixed-microphysics nest could write no checkpoint.
+    "_microphysics_transition_init_count",
     "_rasm_theta_bound",  # rebuilt view of saved time-t theta
     "_rasm_bound_calls",  # rebuilt pointer and clock bindings
     "_misc_print_window", "_misc_print_origin", "_misc_print_records",
