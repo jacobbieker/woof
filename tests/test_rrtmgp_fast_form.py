@@ -87,10 +87,10 @@ def test_a_column_the_fast_solvers_cannot_compile_is_refused_by_name(monkeypatch
 
 @pytest.mark.gpu
 def test_the_fast_layer_bound_is_the_compilers(monkeypatch):
-    import cupy as cp
+    from woof import backend
     from woof.physics_vertical_contract import MAX_RRTMGP_FAST_LAYERS as top
 
-    if not hasattr(cp.cuda.driver, "funcGetAttribute"):
+    if backend.requested() not in ("cuda", "hip-nvidia"):
         pytest.skip("CUDA's shared-memory limit")
     _clear(monkeypatch)
     build = lambda n: physics_fast.get_kernel(  # noqa: E731
