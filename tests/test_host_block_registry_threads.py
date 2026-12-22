@@ -134,5 +134,35 @@ def test_a_free_survives_a_finaliser_inside_it(monkeypatch, facade, same):
 @pytest.mark.parametrize("facade", ["host", "metal"])
 def test_a_reader_never_iterates_the_live_registry(monkeypatch, facade):
     cuda = _facade(facade)
-    _registry, first, second = _registry_with_a_finaliser_inside(cuda, monkeypatch, lambda a, b: b)
-    assert {ptr for ptr, _ in _in_a_thread(cuda._host_blocks)} == {first, second}
+    registry, first, _second = _registry_with_a_finaliser_inside(cuda, monkeypatch, lambda a, b: b)
+    pairs = _in_a_thread(cuda._host_blocks)
+    assert [ptr for ptr, _ in pairs] == [first] == list(registry), "the block freed meanwhile is left out"
+    assert pairs[0][1] is registry[first]
+
+
+def test_a_reader_survives_the_collector_inside_it(monkeypatch):
+    """Every allocation may start a collection here (threshold 1), and each one frees a block."""
+    import gc
+
+    from woof.backend.hostfacade import cuda
+
+    registry = {ptr: object() for ptr in range(1, 400)}
+    monkeypatch.setattr(cuda, "_HOST_BLOCKS", registry)
+
+    class Cycle:
+        def __init__(self, ptr):
+            self.ptr, self.me = ptr, self
+
+        def __del__(self):
+            registry.pop(self.ptr, None)
+
+    old = gc.get_threshold()
+    try:
+        for ptr in range(1, 390):
+            Cycle(ptr)
+            gc.set_threshold(1)
+            pairs = cuda._host_blocks()
+            gc.set_threshold(*old)
+            assert all(block is not None for _, block in pairs)
+    finally:
+        gc.set_threshold(*old)

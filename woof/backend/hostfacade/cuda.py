@@ -348,8 +348,8 @@ _HOST_BLOCKS_LOCK = threading.RLock()
 def _host_blocks():
     """A snapshot of the registry's ``(address, block)`` pairs, safe to iterate on any thread."""
     with _HOST_BLOCKS_LOCK:
-        blocks = _HOST_BLOCKS.copy()
-    return tuple(blocks.items())
+        found = [(ptr, _HOST_BLOCKS.get(ptr)) for ptr in list(_HOST_BLOCKS)]
+    return tuple(pair for pair in found if pair[1] is not None)
 
 #: cudaMemoryType
 _MEMORY_UNREGISTERED, _MEMORY_HOST, _MEMORY_DEVICE = 0, 1, 2

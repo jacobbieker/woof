@@ -324,8 +324,10 @@ _HOST_BLOCKS_LOCK = threading.RLock()
 def _host_blocks():
     """A snapshot of the registry's ``(address, (host view, storage))`` pairs, safe to iterate on any thread."""
     with _HOST_BLOCKS_LOCK:
-        blocks = _HOST_BLOCKS.copy()     # one step: a finaliser cannot land inside it
-    return tuple(blocks.items())
+        # Listing the integer keys allocates nothing a collection could start in once it is reading. dict.copy() and
+        # tuple(items()) do on Python 3.11, and a finaliser there broke them. A block freed meanwhile is left out.
+        found = [(ptr, _HOST_BLOCKS.get(ptr)) for ptr in list(_HOST_BLOCKS)]
+    return tuple(pair for pair in found if pair[1] is not None)
 
 
 #: cudaMemoryType
