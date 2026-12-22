@@ -80,6 +80,11 @@ def retained_ozone_adapter(adapter):
 class ComposedRadiation:
     """Keep each spectrum's own heating, flux and restart authority."""
     @property
+    def native_eclipse(self):
+        """The shortwave leaf dims inside its own kernel, so no post-hoc scaling."""
+        return bool(getattr(self.shortwave_adapter, "native_eclipse", False))
+
+    @property
     def spectrum_adapters(self):
         return (self.longwave_adapter, self.shortwave_adapter)
 

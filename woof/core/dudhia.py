@@ -6,7 +6,7 @@ It operates on either NumPy or CuPy arrays.  Columns are laid out
 top-to-bottom, while woof's state remains bottom-to-top; the adapter owns
 that single packing boundary and leaves every layer calculation on device.
 
-The production adapter runs the meteorological (non-WRF-Chem), no-eclipse
+The production adapter runs the meteorological (non-WRF-Chem)
 path used by the historical-downscaling configuration.  An eclipse dims the
 top-of-atmosphere flux inside the kernel, as WRF does: the adapter reads the
 obscuration :class:`woof.eclipse_windows.EclipseRadiation` publishes as
