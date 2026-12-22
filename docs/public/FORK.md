@@ -2126,6 +2126,33 @@ config_convection_scheme=cu_ntiedtke` is an opt-in that removes most of it (Gulf
 cloud water and does not meet the coupled wake gate. No default changed. Numbers and caveats: PHYSICS.md, "Hex
 `convection_permitting` on warm-pool oceans".
 
+### Eddy sponge on a limited-area mesh (opt-in)
+
+`config_rayleigh_damp_eddy_reference = "boundary"` (with
+`config_rayleigh_damp_eddy_levels > 0`, one card, WOOF column route) lets the
+Rayleigh eddy sponge run on a limited-area mesh, which holds no zonal mean.
+The default, `"zonal_mean"`, keeps the refusal there and every word of a
+global run. Neither WRF nor MPAS has this term, so there is no oracle; it is
+gated on its properties.
+
+- **Setting it:** `--dynamics config_rayleigh_damp_eddy_levels=N --dynamics
+  config_rayleigh_damp_eddy_reference=boundary`, on a run whose configuration
+  carries the upper-damping block (a vertical spec with a sponge,
+  `--cam-damping-levels`, `--damping-start-m` or `--rayleigh-u`).
+- **Term:** `tend_ru -= rho_edge (u - u_driving) c(k)` on the top levels, the
+  global sponge's ramp `c(k)`, on the solved edges.
+- **Driving wind in time:** the boundary files' `lbc_u`, interpolated as the
+  boundary state is (`end - (end - t) tendency`, float32) between the two
+  files of the current interval, at the time the RK stage's relaxation zone
+  uses.
+- **Interior:** `lbc_u` must cover the interior. Files that hold only the
+  boundary zone (zero, non-finite or fill values inside it) are refused by
+  name; no reference is made up.
+- **Restart:** nothing is carried; the reference is rebuilt from the files and
+  the clock.
+- **Graphs:** the run's dynamics subcycles stay eager (no CUDA subcycle
+  graph replay), since the host forms the driving wind at each stage.
+
 ### Thompson cloud-collection table overrun (OB1)
 
 MPAS and WRF Thompson read the cloud-water collection efficiency by rain and
@@ -4078,7 +4105,10 @@ increments accumulate, as in `da_solve`. WRFDA's `var4d_bin` and
 `time_step` rules are enforced. `var4d_lbc` puts the boundary at the
 window's end into the control (`Jl`) and writes `ana02` and the updated
 `wrfbdy_d01` (`da_update_bc`). WRFDA's digital-filter constraint `Jc`
-(`jcdfi_use`, `jcdfi_diag`) is supported. Hybrid 4D-Var (an ensemble
+(`jcdfi_use`, `jcdfi_diag`) is supported. `--var4d-multi-interval` (off by
+default) runs the window over several boundary intervals, with or without
+`var4d_lbc`; WRFDA stops there, so it is checked by adjoint and gradient
+tests, not against WRFDA. Hybrid 4D-Var (an ensemble
 with `--4dvar`, WRFDA's `ensdim_alpha > 0`) carries the hybrid increment
 at the window's start through the TL model. WRFDA drops the ensemble
 increment from the analysis it writes; woof adds it by default, and

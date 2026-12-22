@@ -809,6 +809,9 @@ def _upper_configuration(name, base):
         eddy=self.config_rayleigh_damp_eddy_levels
         if type(eddy) is not int or eddy<0:
             _refuse("config_rayleigh_damp_eddy_levels",eddy,"the eddy sponge's level count is a nonnegative integer (0 is off)","0, or the number of top levels to damp")
+        reference=self.config_rayleigh_damp_eddy_reference
+        if reference not in ("zonal_mean","boundary"):
+            _refuse("config_rayleigh_damp_eddy_reference",reference,"the eddy sponge relaxes toward the zonal mean or toward the driving boundary wind","'zonal_mean' (global meshes) or 'boundary' (limited-area meshes)")
         eddy_days=self.config_rayleigh_damp_eddy_timescale_days
         if not np.isfinite(eddy_days) or eddy_days<=0:
             _refuse("config_rayleigh_damp_eddy_timescale_days",eddy_days,"the eddy sponge's coefficient divides by a positive timescale","a finite positive timescale")
@@ -817,7 +820,8 @@ def _upper_configuration(name, base):
         ("config_number_rayleigh_damp_u_levels",int,6),
         ("config_rayleigh_damp_u_timescale_days",float,5.0),
         ("config_rayleigh_damp_eddy_levels",int,0),
-        ("config_rayleigh_damp_eddy_timescale_days",float,1.0)],
+        ("config_rayleigh_damp_eddy_timescale_days",float,1.0),
+        ("config_rayleigh_damp_eddy_reference",str,"zonal_mean")],
         bases=(base,),namespace={"__module__":__name__,"validate":validate},frozen=True,slots=True)
 
 
