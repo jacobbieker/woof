@@ -12,7 +12,7 @@ predecessor, Varble et al. (2024, JGR-A, doi:10.1029/2024JD041769): area-equival
 lifetime-maximum 10 dBZ echo-top height as depth, narrow < 12 km and wide > 16 km, sqrt(2 MUCAPE) and 5 km
 RH as predictors, only tracks with a complete life cycle (no split, no merge).  Both papers are
 CC BY-NC-ND: no text or code from them, or from PyFLEXTRKR, is used here.  Everything below is written from
-the definitions in :class:`CellGrowthConfig`, which a differentiable twin (torch-hex TH49a) mirrors.
+the definitions in :class:`CellGrowthConfig`, which a differentiable twin can mirror.
 
 All arrays are on one regular projected grid (ny, nx) with spacing ``dx``, ``dy`` in metres; 3-D arrays are
 (nz, ny, nx) on mass levels, level 0 at the bottom.  Pure numpy plus ``scipy.ndimage.label``; nothing here

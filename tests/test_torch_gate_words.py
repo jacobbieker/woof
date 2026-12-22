@@ -1,4 +1,4 @@
-"""woof/hex's CUDA words that torch-hex gates against (components/hex/tests/torch_gate_words).
+"""woof/hex's reference CUDA words (components/hex/tests/torch_gate_words).
 
 CPU: every fixture is there, small, and says which card, driver and woof commit made it.
 CUDA: capture.py, in a child process with strict numerics, reproduces every word; a kernel

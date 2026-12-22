@@ -202,7 +202,7 @@ def test_refusals():
         mv.remap_state(source, state, target, om, ssh_band_threshold_m=1e-9)
     with pytest.raises(mv.MoveRefusal, match="does not join"):
         mv.remap_state(target, state, target, om)
-    # a non-finite tracer: its content miss (and the fixer's lambda) is NaN (torch-hex H15)
+    # a non-finite tracer: its content miss (and the fixer's lambda) is NaN
     bad = _state(rng, source)
     bad.tracers[0, 0, 0] = np.nan
     with pytest.raises(mv.MoveRefusal, match="not finite"):

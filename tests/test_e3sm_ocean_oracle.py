@@ -354,7 +354,7 @@ def test_gm_in_correct_mode_runs(monkeypatch):
 
 def test_eddy_pools_missing_or_short_are_refused():
     """GM + submeso on a case whose pools were built without the submeso
-    package (torch-hex H14): refused by name, not a null-pointer launch."""
+    package: refused by name, not a null-pointer launch."""
     from woof.hex.mpas_ocean_e3sm import eddy
     case = _case("e3sm_gm_visbeck")
     m, d = case["pools"]["mesh"], case["pools"]["diagnostics"]

@@ -190,7 +190,7 @@ def test_mpas_static_b():
 
 
 def test_b_mode_must_match_the_run_mode(setup):
-    # an exact run with a correct-mode MpasStaticB (the default) mixed modes silently (torch-hex TH40a)
+    # an exact run with a correct-mode MpasStaticB (the default) mixed modes silently
     from woof.hex.var.hybrid import HybridB
     from woof.hex.var.threedvar import HexThreeDVar, ThreeDVarRefusal
 
