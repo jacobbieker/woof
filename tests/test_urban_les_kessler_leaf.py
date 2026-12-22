@@ -215,6 +215,7 @@ def test_a_full_depth_kessler_leaf_with_obstacles_under_thompson(feedback):
         for name in ("u", "v", "w", "thp", "qv", "qc", "qr"):
             assert bool(cp.isfinite(getattr(node.state, name)).all()), (node.cfg.grid_id, name)
     if not feedback:
+        assert leaf.coupler.feedback_kept == ()
         return
     # The parent's ice is its own, at the start and at each feedback: Kessler
     # carries none (microphysics_transition.FEEDBACK_KEPT_SPECIES).

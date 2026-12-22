@@ -300,6 +300,11 @@ class NestCoupler:
     y-staggered horizontal geometry; w/ph use mass horizontal geometry.
     """
 
+    #: Parent species the feedback leaves alone though the reverse edge
+    #: could diagnose them.  The prepared route replaces it with
+    #: woof.core.partial_nest_run.start_feedback_kept for a band's start.
+    feedback_kept: tuple[str, ...] = ()
+
     def __init__(self, child_node, *, feedback: int = 0,
                  smooth_option: int = 0):
         if child_node.parent is None:
@@ -368,9 +373,6 @@ class NestCoupler:
         #: Warn once per coupler, not once per parent step, when a parent
         #: species has nothing to restrict into it.
         self._feedback_drop_warned = False
-        #: Parent species the feedback leaves alone though the reverse edge
-        #: could diagnose them.  A partial band's start feedback keeps more
-        #: (woof.core.partial_nest_run.start_feedback_kept).
         self.feedback_kept = (
             feedback_kept_species(parent.run, child.run)
             if self.feedback == 1 else ())
