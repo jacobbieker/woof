@@ -75,7 +75,10 @@ def test_satmedmf_fixture_has_both_options_and_precisions():
             assert single.dtype == np.float32 and np.isfinite(single).all() and np.abs(single).max() > 0
             assert not np.array_equal(single, double), "the binary32 column must not be the binary64 one"
             assert z[f"{options}/out/single/kpbl"].max() > 1
-            assert (z[f"{options}/out/single/status"] >= 0).all()
+            for precision in ("single", "double"):
+                status = z[f"{options}/out/{precision}/status"]  # high-water mark, non-finite, unit humidity, errors
+                nz, nt = z["in/columns/u"].shape[0], z["in/columns/q"].shape[0]
+                assert 0 < status[0] <= (160 + 10 * nt) * nz + 2048 and not status[1:].any(), (options, precision)
 
 
 @requires_gpu
@@ -91,4 +94,10 @@ def test_words_are_the_captured_words(name):
     if arch != _meta(name)[0]["arch"]:
         pytest.skip(f"the fixture holds {_meta(name)[0]['arch']} fast-numerics words; this card is {arch}")
     done = subprocess.run((sys.executable, str(D / "capture.py"), name), capture_output=True, text=True)
-    assert done.returncode == 0, done.stdout + done.stderr
+    try:
+        from importlib.metadata import version
+        nvrtc = version("nvidia-cuda-nvrtc")
+    except Exception:  # noqa: BLE001 -- system toolkit
+        nvrtc = "unknown"
+    # NVRTC can move fast-numerics words on the same architecture: name both builds when they differ.
+    assert done.returncode == 0, (f"NVRTC {nvrtc}, fixture {_meta(name)[0]['nvrtc']}\n" + done.stdout + done.stderr)

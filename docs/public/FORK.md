@@ -2415,14 +2415,16 @@ The binary32 routes that GFS v17 runs in fast numerics (the default) on hex and 
 gates only. `components/hex/tests/binary32_words/` now keeps their CUDA words on small inputs, with
 `capture.py` to replay and regenerate them:
 `nsst.npz` holds NSST's two binary32 routes, `woof.ocean.nsst.run_pass(precision="f32")` and the binary32
-pool's `GfsNsstF32`, over 4 steps of the two-pass surface loop on 20 generated points (open ocean, a lake, a
+pool's `GfsNsstF32` (its pointer-table entry; the direct and box entries that `WOOF_GFS_V17_FAST_FORWARD` or
+`GPUWM_FWD_SPEED` select have no words kept), over 4 steps of the two-pass surface loop on 20 generated points (open ocean, a lake, a
 partly ocean point, land and a calm point) after a 27-hour binary64 spin-up.
 `samf.npz` holds the SAMF chain with `precision="single"` (the SAMFCNV_32BIT deep and shallow kernels) on
 the 128 real columns of `tests/data/samf_ccpp` that the binary64 chain is graded on against the Fortran, with
 progsigma off and on.
 `satmedmf.npz` holds SA-TKE-EDMF's fused entry for `satmedmf_options` `hr4` and `gfs_v17`, each with
-`satmedmf_precision` `double` and `single`, on 64 generated columns.
-GSL drag's binary32 words were already kept (`gsl_drag.npz`, #1523).
+`satmedmf_precision` `double` and `single`, on 64 generated columns (the `hr4` binary32 column compiles with
+`--use_fast_math`, the `gfs_v17` one with CUDA's accurate binary32 libm).
+GSL drag's binary32 words were already kept, as `gsl_drag.npz` in the directory of hex CUDA word fixtures that #1523 added.
 The words are fast-numerics words of one card architecture (recorded in each file), so
 `tests/test_binary32_words.py` checks them on CUDA cards of that architecture and skips them elsewhere.
 Nothing in a forecast changes. The entries still take the one nominal cell spacing they read today (SA-TKE-EDMF's
