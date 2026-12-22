@@ -1082,7 +1082,13 @@ Three more faults are corrected by default and kept in exact mode. With `radar_n
 exactly 0 C it retrieves dry snow from a reflectivity whose snow part is all wet, which gives zero snow. In FGAT with
 a WSM3 first guess, a slot keeps the ice and snow of the slot set up before it wherever it is above freezing.
 
-RQV_TABLE
+With the retrieved humidity, in the same way:
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| conventional + `rv,rhv,rqv`, `--radar-null-echo` | 35858.942 | 25829.115 (30) |
+| `rqv` only, `--radar-cloud-base level1`, 30 dBZ, 1.5 to 7 km | 694.512 | 463.720 (3) |
+| FGAT, 7 slots, conventional + `rv,rqv`, `--radar-null-echo` | 62769.681 | 42959.707 (32) |
 
 The humidity operator's `dln(qs)/dT` is the Magnus derivative `17.67 * 243.5 / (t + 243.5)^2` with `t` in degrees Celsius.
 WRFDA puts kelvin into it, which makes the temperature's part 4 to 5 times too small. woof uses Celsius by default and WRFDA's
