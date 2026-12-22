@@ -1051,13 +1051,17 @@ spacing of each field's largest value.
 **Two WRFDA faults are corrected by default** (exact mode, `GPUWM_WRF_EXACT=1`, keeps them). Both concern the
 rain's fall speed: `da_get_innov_vector_radar` interpolates the surface pressure with two corner weights
 exchanged, and `da_radial_velocity_adj` multiplies the rain gradient by 0.001 where the transpose of its forward
-operator needs 1000, so the minimisation all but ignores rain in the radial velocity's fit. SIZES
+operator needs 1000, so the minimisation all but ignores rain in the radial velocity's fit.
+On the synthetic case (66 of its 1692 velocities have a fall speed) the corrections change the winds by at most
+1.3e-5 m/s without hydrometeor control variables. With `cloud_cv_options = 3` and radar only they change them by at
+most 0.019 m/s (0.0005 m/s RMS, of 0.32), and the largest rain increment goes from 3e-10 to 2.2e-4 kg/kg.
 
 RHV_TABLE
 
-Two more faults, in the retrieval, are corrected by default and kept in exact mode. With `radar_non_precip_opt = 0`
+Three more faults are corrected by default and kept in exact mode. With `radar_non_precip_opt = 0`
 ("off") WRFDA still retrieves from echo-free levels, and so assimilates zero rain, snow and graupel there. At
-exactly 0 C it retrieves dry snow from a reflectivity whose snow part is all wet, which gives zero snow.
+exactly 0 C it retrieves dry snow from a reflectivity whose snow part is all wet, which gives zero snow. In FGAT with
+a WSM3 first guess, a slot keeps the ice and snow of the slot set up before it wherever it is above freezing.
 
 ## Multi-incremental (opt-in, experimental)
 

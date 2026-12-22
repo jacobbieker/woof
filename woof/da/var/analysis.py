@@ -772,7 +772,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                                  options=radar_options)
         else:
             div = rw.innovations_fgat(rw.radar_obs_fgat(radar, proj, **window),
-                                      [rw.radar_background(f, x) for f, (x, _) in zip(fgat, states)],
+                                      rw.radar_backgrounds(fgat, [x for x, _ in states], fg, xb),
                                       options=radar_options)
         terms.append(rw.RadarTerm(div, xb, with_hydro=cloud))
         dreport = _radar_report(div)
