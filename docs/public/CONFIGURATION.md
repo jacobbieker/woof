@@ -2438,15 +2438,15 @@ other cumulus scheme, with Deng shallow convection, on a lat-lon domain and in e
 cell's own grid spacing, not the mesh's finest one:
 
 - **unset** (the default): the YSU drag (`gwd_opt = 1`), as in MPAS, in correct and exact mode;
-- **`false`**: none. Every cell reads the finest spacing, as every run did before 2026-12-22. Use it to
+- **`false`**: none. Every cell reads the finest spacing, as this path did before 2026-12-22. Use it to
   compare with an older run;
 - **`true`**: every selected scheme that has the option: the YSU drag and the GSL drag (`gwd_opt = 3`).
   Refused where neither is selected.
 
-It acts on graded meshes, in runs on the general column path. A run with this key set takes that path. A uniform
-mesh gives the same words with every value, and a lat-lon domain has one `dx` and refuses the key. A checkpoint
-whose drag read the other spacing is refused by name. The numbers: [FORK.md](FORK.md). What it covers:
-[mpas-seam.md](../mpas-seam.md).
+It acts on graded meshes, in runs on the general column path. A run with this key set takes that path. There a
+uniform mesh gives the same words with every value, and a lat-lon domain has one `dx` and refuses the key. A
+checkpoint whose drag read the other spacing is refused by name. The numbers: [FORK.md](FORK.md). What it
+covers: [mpas-seam.md](../mpas-seam.md).
 
 ## Blowing-snow sublimation (opt-in, not WRF)
 

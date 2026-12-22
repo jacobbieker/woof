@@ -72,13 +72,13 @@ def _backend(now, differ=True):
 OLD, ONE, PER_CELL = {}, {"orographic_drag_spacing": "one"}, {"orographic_drag_spacing": "per cell"}
 
 
-@pytest.mark.parametrize("identity,now,advice", [
-    (OLD, "per cell", "Finish the run with the woof build that wrote it"),
-    (ONE, "per cell", "Set physics_cell_dx = false"), (PER_CELL, "one", "Take physics_cell_dx = false away")])
-def test_a_checkpoint_with_the_other_drag_is_refused_by_name(identity, now, advice):
+@pytest.mark.parametrize("identity,now", [(OLD, "per cell"), (ONE, "per cell"), (PER_CELL, "one")])
+def test_a_checkpoint_with_the_other_drag_is_refused_by_name(identity, now):
     from woof.hex.cuda_suite_physics_v841 import CUDA_SUITE_PHYSICS_V841_SCHEMA as schema
     from woof.hex.moving_physics import restore_remapped_backend
-    match = f"orographic drag read .*{advice}"
+    match = "orographic drag read .*checkpoint was written with .true, false or unset..$"
+    if identity is OLD:
+        match = "orographic drag read .*needs the woof build that wrote it"
     backend = _backend(now)
     with pytest.raises(ValueError, match=match):
         backend.restore_restart_state({"schema": schema, "identity": identity})

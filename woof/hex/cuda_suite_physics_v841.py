@@ -2283,27 +2283,11 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         return getattr(getattr(self, "_seam", None), "drag_spacing", None)
 
     def _check_drag_spacing(self, identity: Any) -> None:
-        """Refuse by name a checkpoint whose orographic drag read another grid spacing than this run's.
-
-        One that does not say was written before 2026-12-22, when every cell's drag read the mesh's finest spacing."""
+        """Refuse by name a checkpoint whose orographic drag followed another spacing rule than this run's."""
+        from woof.core.physics_cell_dx import refuse_other_drag
         now = self._drag_spacing()
-        # Where every column's spacing is the nominal one the two rules give the same words.
-        if now is None or not isinstance(identity, Mapping) or not self._seam._driver.column_dx_differs:
-            return
-        then = identity.get("orographic_drag_spacing", "one")
-        if then == now:
-            return
-        recorded = "orographic_drag_spacing" in identity
-        if then == "per cell":
-            advice = "Take physics_cell_dx = false away to go on with the checkpoint's drag"
-        elif recorded:
-            advice = "Set physics_cell_dx = false to go on with the checkpoint's drag"
-        else:
-            advice = ("Finish the run with the woof build that wrote it, or start it again; "
-                      "physics_cell_dx = false gives a new run the old drag")
-        raise ValueError(
-            f"this checkpoint's orographic drag read {_DRAG_SPACING_WORDS[then]}, and this run's would read "
-            f"{_DRAG_SPACING_WORDS[now]}, so the drag would change in the middle of the forecast. {advice}")
+        if now is not None and isinstance(identity, Mapping):
+            refuse_other_drag(identity, now, self._seam._driver.column_dx_differs)
 
     def _restart_identity(self) -> Mapping[str, Any]:
         # The frozen adapter's identity fields first, then the suite's own.
@@ -2327,11 +2311,6 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         if self._drag_spacing() is not None:
             identity["orographic_drag_spacing"] = self._drag_spacing()
         return identity
-
-
-#: physics_cell_dx's two readings of the drag's grid spacing, in words.
-_DRAG_SPACING_WORDS = {"one": "the mesh's finest grid spacing in every cell",
-                       "per cell": "each cell's own grid spacing"}
 
 
 def build_column_backend(

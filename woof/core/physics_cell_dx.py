@@ -69,6 +69,29 @@ def drag_spacing(cfg) -> str | None:
     return "per cell" if wanted else "one"
 
 
+#: The identity entry of a checkpoint that says which rule its drag followed.
+DRAG_KEY = "orographic_drag_spacing"
+
+_WORDS = {"one": "the mesh's finest grid spacing in every cell", "per cell": "each cell's own grid spacing"}
+
+
+def refuse_other_drag(identity, now: str | None, differ: bool) -> None:
+    """Refuse by name a checkpoint whose drag followed another rule than ``now``.
+
+    Nothing to refuse without a drag, or where every column has the nominal
+    spacing (both rules give the same words).  An identity without
+    :data:`DRAG_KEY` ran one spacing."""
+    then = identity.get(DRAG_KEY, "one")
+    if now is None or not differ or then == now:
+        return
+    older = ("" if DRAG_KEY in identity else " A checkpoint from before 2026-12-22 needs the woof build that wrote "
+             "it, or a new start; physics_cell_dx = false gives a new run its drag.")
+    raise ValueError(
+        f"this checkpoint's orographic drag read {_WORDS[then]}, and this run's would read {_WORDS[now]}, so the "
+        "drag would change in the middle of the forecast. Go on with the physics_cell_dx the checkpoint was "
+        f"written with (true, false or unset).{older}")
+
+
 def physics_dx(cfg, driver, shape):
     """``cfg.dx``, or with ``physics_cell_dx = true`` the driver's ``[ny, nx]`` column spacing."""
     if not getattr(cfg, "physics_cell_dx", None):

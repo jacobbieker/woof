@@ -191,13 +191,14 @@ def _gwdo480_module(device: int, cell_dx: bool = False):
 def _kernel(name: str, cell_dx: bool = False):
     import cupy as cp
 
-    return _module(cp.cuda.Device().id, cell_dx).get_function(name)
+    # The scalar unit is asked for as the prewarm asks for it (woof.kernel_prewarm), or it would load twice.
+    return _module(cp.cuda.Device().id, *((True,) if cell_dx else ())).get_function(name)
 
 
 def _gwdo480_kernel(cell_dx: bool = False):
     import cupy as cp
 
-    return _gwdo480_module(cp.cuda.Device().id, cell_dx).get_function(
+    return _gwdo480_module(cp.cuda.Device().id, *((True,) if cell_dx else ())).get_function(
         "gwdo480_column")
 
 
