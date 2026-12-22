@@ -4531,6 +4531,7 @@ def run_prepared_tree(
         import dataclasses as _dc
 
         from woof.core.model import realize_partial_nests
+        from woof.core.partial_nest import truncated_vertical_coord
         from woof.core.partial_nest_physics import (ExtendedColumn,
                                                     ExtendedColumnRadiation)
         from woof.core.radiation_composition import make_radiation
@@ -4568,7 +4569,9 @@ def run_prepared_tree(
             for name in ("_nest_restart_classification", "_dfi_remember_physics"):
                 if hasattr(node.state, name):
                     setattr(child, name, getattr(node.state, name))
-            initial = _dc.replace(prepared[gid].initial_result, state=child)
+            # The band's own levels: history writes DNW, C1H, ... from here.
+            initial = _dc.replace(prepared[gid].initial_result, state=child,
+                                  coord=truncated_vertical_coord(root_coord, nest.k))
             drivers.pop(gid, None)
             drivers[gid] = initialize_cache_physics(
                 SimpleNamespace(initial_result=initial, met=met, surface=surface),

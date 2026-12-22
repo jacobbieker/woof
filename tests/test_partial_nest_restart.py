@@ -199,6 +199,26 @@ def test_a_band_resumed_at_its_stop_tick_writes_its_receipt(tmp_path):
     assert path.is_file()
 
 
+def test_a_bands_history_carries_its_own_vertical_words():
+    """Each frame's DNW, C1H, ... have the band's levels (the route hands the
+    writers the truncated coordinate; the root's stopped the first frame)."""
+    import inspect
+    from woof import prepared_domain_tree_forecast as route
+    from woof.core.partial_nest import truncated_vertical_coord
+    from woof.io.history_layout import vertical_history_fields
+    from test_partial_nest_d4 import _coord
+    root = _coord()
+    whole = vertical_history_fields(root)
+    band = vertical_history_fields(truncated_vertical_coord(root, 21))
+    for name in ("DNW", "RDNW", "DN", "RDN", "FNM", "FNP", "C1H", "C2H", "C3H", "C4H"):
+        assert whole[name].shape == (30,) and band[name].shape == (21,), name
+    for name in ("C1F", "C2F", "C3F", "C4F"):
+        assert band[name].shape == (22,), name
+    np.testing.assert_array_equal(band["DNW"], whole["DNW"][:21])
+    assert ("coord=truncated_vertical_coord(root_coord, nest.k)"
+            in inspect.getsource(route.run_prepared_tree))
+
+
 def test_the_prepared_tree_writes_and_resumes_band_checkpoints():
     """The route (run_prepared_tree) neither skips a band tree's checkpoint
     nor refuses its --restart; a WRF restart file stays refused by name."""
