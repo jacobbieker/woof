@@ -149,6 +149,7 @@ def test_fixed_nests_present_from_the_start_are_admitted():
     ({"start_time": START + timedelta(seconds=30)}, "d2 starts after the initial time"),
     ({"spawn": object()}, "d2 is spawned during the run"),
     ({"partial_nest": object()}, "d2 is a partial-depth nest"),
+    ({"follow": object()}, "d2 follows a storm"),
 ])
 def test_nests_without_a_branch_rule_are_refused_by_name(child, words):
     with pytest.raises(ValueError, match=words):

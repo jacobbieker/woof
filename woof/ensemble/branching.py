@@ -96,6 +96,8 @@ def _refuse_unbranchable_nests(experiment):
             reasons.append(f"d{grid} starts after the initial time")
         if getattr(domain, "spawn", None) is not None:
             reasons.append(f"d{grid} is spawned during the run")
+        if getattr(domain, "follow", None) is not None:
+            reasons.append(f"d{grid} follows a storm")
         if getattr(domain, "partial_nest", None) is not None:
             reasons.append(f"d{grid} is a partial-depth nest")
     relocation = getattr(experiment, "relocation", None)
