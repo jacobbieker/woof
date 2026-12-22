@@ -640,6 +640,8 @@ class MovingRoute:
     #: The active schemes' declared persistent words (checkpoint_v842.persistent_names), bound by resolve_route:
     #: every carrier holds them, so a same-mesh resume of any carrier continues them.
     persistent: frozenset = frozenset()
+    #: the operator's exact carry once read (``epoch_carry``): (value,)
+    _epoch_carry: tuple | None = None
 
     # ----------------------------------------------------------------- construction
     @classmethod
@@ -719,6 +721,14 @@ class MovingRoute:
             raise ValueError("a moving carrier must lie on a history frame")
 
     # ----------------------------------------------------------------- remapped resume (dycore)
+    def epoch_carry(self):
+        """What an in-run refinement's epoch change leaves alone (woof.hex.refine_transfer.EpochCarry); None for a
+        moving region's operator, whose remap is then the one it always was."""
+        if self._epoch_carry is None:
+            from ..refine_transfer import EpochCarry
+            self._epoch_carry = (EpochCarry.load(self.operator) if self.operator else None,)
+        return self._epoch_carry[0]
+
     def _weights(self, mesh, vertical):
         carrier = self.carrier
         build = lambda: build_weights(source_mesh=carrier["mesh"], source_vertical=carrier["vertical"],
@@ -766,8 +776,10 @@ class MovingRoute:
                                    terrain_metrics=grid.terrain_metrics)
         payload = dict(state=values, vertical=carrier["vertical"], mesh=carrier["mesh"],
                        scalar_names=list(names), time_seconds=float(carrier["time_seconds"]))
+        epoch_carry = self.epoch_carry()
         state, saved, receipt = remap_atmosphere(payload, weights, source_mesh=carrier["mesh"],
-                                                 target_prepared=prepared, config=None)
+                                                 target_prepared=prepared, config=None,
+                                                 **({} if epoch_carry is None else {"carry": epoch_carry}))
         # The CUDA upload takes C-ordered words only (the remap's edge projection is an einsum result).
         state = PrognosticState(*(np.ascontiguousarray(getattr(state, n)) for n in STATE_FIELDS),
                                 time_seconds=float(carrier["time_seconds"]))
@@ -887,6 +899,13 @@ class MovingRoute:
                                                          for key, dims in jobs])):
                 computed[key] = result
             stages['remaining_maps'] = time.perf_counter()-stage_began
+            epoch_carry = self.epoch_carry()
+            if epoch_carry is not None:
+                # A cell the refinement did not touch keeps its physics words too.
+                for key, (finite, mapped, method) in computed.items():
+                    source = physics["pools"][key][..., :len(weights.source_area)]
+                    computed[key] = finite, epoch_carry.cells(np.asarray(mapped, dtype=source.dtype), source), method
+                receipt["exact_carry_cells"] = int(len(epoch_carry.cell_target))
         stage_began = time.perf_counter()
         install = getattr(native, 'restore_mapped_fields', None) if weights is not None else None
         if install is not None:
@@ -921,6 +940,8 @@ class MovingRoute:
                 receipt["fields"] += 1
                 receipt["methods"].setdefault(method, []).append(key)
         stages['pool_writes'] = time.perf_counter()-stage_began
+        if weights is not None and self.epoch_carry() is not None:
+            receipt["exact_carry_other_fields"] = self._carry_other_words(native, layout, weights, rows)
         stage_began = time.perf_counter()
         self._restore_windows(session, weights, donors)
         stages['windows'] = time.perf_counter()-stage_began
@@ -929,6 +950,37 @@ class MovingRoute:
         if self.remap_receipt is not None:
             self.remap_receipt["physics"] = receipt
         return receipt
+
+    def _carry_other_words(self, native, layout, weights, moved) -> int:
+        """An epoch change: the carried cells' surface input and scheme words outside the move set.
+
+        A moving region takes these from the new member's init, as its geography is new.  A cell a refinement did not
+        touch has the same geography, so its evolved SST, ice and scheme memory (RUC's keepfr3d) go on; from the
+        init they would jump back to the start of the run.  Changed cells take the new epoch's init.
+        """
+        from .runtime_v842 import MODIS_LAKE_CLASS
+
+        carry, held = self.epoch_carry(), self.carrier["physics"]["fields"]
+        seen = {(row["pool"], row["name"]) for row in moved}
+        moving, self._restoring_moving = self._restoring_moving, False
+        try:
+            rows = [row for row in self.carried_rows(layout) if (row["pool"], row["name"]) not in seen
+                    and f"{row['pool']}.{row['name']}" in held]
+        finally:
+            self._restoring_moving = moving
+        # On the class and rank routes the changed cells are still the static's: this write goes over the lake fold of
+        # the session (runtime_v842.fold_lake_class), so it folds them itself (MODIS classes: isice 15).
+        modis = int(self.carrier["physics"]["isice"]) == 15
+        for row in rows:
+            for level in range(1, row["nlevels"] + 1):
+                source = self.carrier["physics"]["pools"][_key(row, level)]
+                words = np.array(native.get_field(row["pool"], row["pool_name"], level=level))
+                if modis and row["pool"] == "sfc_input" and row["name"] in ("ivgtyp", "lu_index"):
+                    water = native.get_field("sfc_input", self._pool_name(layout, "sfc_input", "iswater_lu"))
+                    words[words == MODIS_LAKE_CLASS] = int(np.asarray(water).reshape(-1)[0])
+                native.put_field(row["pool"], row["pool_name"], carry.cells(words, source), level=level,
+                                 nlevels=row["nlevels"])
+        return len(rows)
 
     def restore_alarm_phase(self, session, config) -> dict[str, Any] | None:
         """Continue the carried physics alarms' phase on this segment's clock (correct mode).
@@ -969,6 +1021,8 @@ class MovingRoute:
                     cells = np.asarray(value)[..., :len(weights.source_area)]
                     state[key] = (cells[donors] if np.issubdtype(cells.dtype, np.integer)
                                   else weights.intensive(cells).astype(cells.dtype))
+                    if self.epoch_carry() is not None:
+                        state[key] = self.epoch_carry().cells(state[key], cells)
             window.restore(state)
         service = getattr(session, "surface_service", None)
         if service is not None and physics.get("surface_service") is not None:
