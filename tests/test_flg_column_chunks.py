@@ -38,6 +38,9 @@ def test_chunks_give_the_words_of_one_launch(monkeypatch):
     from woof.core.flg import FLGColumn
 
     fields = {k: np.concatenate([v] * 15) for k, v in deck(40).items()}  # 90 columns
+    # Every input differs from column to column, so a chunk given the wrong columns of any of them changes words.
+    scale = np.linspace(0.98, 1.0, 90, dtype=np.float32)
+    fields = {k: v * scale.reshape(-1, *[1] * (v.ndim - 1)) for k, v in fields.items()}
     fields["coszen"] = np.linspace(-0.5, 1.0, 90, dtype=np.float32)
 
     def run():

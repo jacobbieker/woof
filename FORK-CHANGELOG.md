@@ -8,7 +8,7 @@ releases and is kept as upstream wrote it.
 ## Unreleased
 
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
-  8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 71,000 at 100 or 28,000 at 256.
+  8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
   2 GiB; words on smaller domains do not change, and wide domains need less device memory.
 - Fix: Shin-Hong (`bl_pbl_physics = 11`) on hex meshes reads each cell's own grid spacing. Before, every cell of a
