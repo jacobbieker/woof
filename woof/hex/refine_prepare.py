@@ -65,7 +65,9 @@ def base_epoch(spec: Mapping[str, Any], folder: Path, *, dx_min_km: float, grid:
                      "--clobber"], folder / "logs" / "mesh.log", env=env)
     _run_logged([tool("PATCH"), "--rebase", grid, "--dx-min-km", repr(float(dx_min_km)), "--out", folder / "grid.nc",
                  "--clobber"], folder / "logs" / "rebase.log", env=env)
-    return _epoch(folder, None)
+    named = [line.split()[1] for line in (folder / "logs" / "rebase.log").read_text().splitlines()
+             if line.startswith("epoch ")]
+    return dict(_epoch(folder, None), epoch_hash=named[-1] if named else None)
 
 
 def patch_request(*, base: Mapping[str, Any], live: Sequence[Mapping[str, Any]], change: Mapping[str, Any],

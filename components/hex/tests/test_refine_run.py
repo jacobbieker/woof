@@ -203,7 +203,7 @@ def test_a_process_that_exits_right_after_handing_over_ends_the_next_segment(tmp
     (tmp_path / "resident-closed.json").write_text("{}")
     proc = subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"])
     proc.wait()
-    assert refine_run._await(proc, dict(path=str(tmp_path)), None, 0.01, lambda: None) == (0, proc)
+    assert refine_run._await(proc, dict(path=str(tmp_path)), lambda: None, 0.01, lambda: None) == (0, proc)
 
 
 def test_epochs_of_another_case_are_refused_and_new_adapt_times_are_not(prepared, tmp_path):
