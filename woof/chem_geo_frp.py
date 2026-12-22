@@ -555,6 +555,9 @@ def read_goes_fdc(path, spec=None, *, coverage=None) -> Scan:
                                       float(proj.getncattr("semi_minor_axis")), deg)
             counted = scan_coverage(mask, cells, spec, grid.nlat * grid.nlon)
             coverage[:] = [a + b for a, b in zip(coverage, counted)] if coverage else list(counted)
+        # A dataset and its variables reference each other, so the decoded
+        # full-disk arrays would wait for a collection: 450 MB a scan, 144 a day.
+        ds.variables.clear()
     return Scan(when, lat, lon, power[rows, cols], sub)
 
 
