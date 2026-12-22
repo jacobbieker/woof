@@ -37,7 +37,7 @@ from woof.hex.mpas_ocean import forcing_v842, pgrad_hmix_v842, tend_v842
 from . import constants, cvmix
 from . import diagnostics as e3diag
 from . import forcing as surface
-from . import redi
+from . import land_ice, redi
 
 #: tendency options the E3SM lane does not carry yet, with the value it carries
 NOT_CARRIED = {
@@ -59,6 +59,7 @@ _E3SM_OWN = ("config_use_bulk_wind_stress", "config_use_bulk_thickness_flux")
 
 def check_config(configs: dict) -> None:
     surface.check_config(configs)
+    land_ice.check_config(configs)
     for knob, carried in NOT_CARRIED.items():
         value = configs.get(knob, carried)
         if isinstance(carried, str):
@@ -83,7 +84,7 @@ def check_mesh(mesh: dict) -> None:
                     ("minLevelVertexTop", int(mesh["nVertices"]))):
         if int(cp.count_nonzero(mesh[name][:n] != 1)):
             raise ConfigurationRefusal(knob=name, value="> 1", reason="the E3SM lane's tendencies start every "
-                                       "column at the top level (land-ice cavities are not carried yet)",
+                                       "column at the top level (a land-ice cavity is carried as pressure, not as missing levels)",
                                        declaration=f"{name} = 1 everywhere")
 
 
@@ -127,6 +128,7 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
         return
     surface.wind_stress(mesh=m, normal_velocity=state["normalVelocity"], diagnostics=diagnostics, forcing=forcing,
                         configs=configs, launch=launch)
+    land_ice.vel_tend(mesh=m, diagnostics=diagnostics, forcing=forcing, configs=configs)
     u = state["normalVelocity"][:ne]
     tracers = state["activeTracers"][:nc]
     # E3SM's ocn_vel_hadv_coriolis_init: the planetary vorticity is off for
@@ -212,15 +214,20 @@ def tend_thick(*, mesh: dict, diagnostics: dict, forcing: dict, tend, configs: d
     dc = _cut(diagnostics, sizes)
     dc["layerThicknessEdge"] = dc["layerThicknessEdgeFlux"]
     mc, fc, c, t = _cut(m, sizes), _cut(forcing, sizes), _tend_configs(configs), tend[:nc]
-    if not (surface.on(configs, "config_use_bulk_thickness_flux")
-            and not configs.get("config_disable_thick_all_tend", False)):
+    runoff = land_ice.runoff_on(configs)
+    if runoff:
+        forcing["surfaceThicknessFluxSubglacialRunoff"][:nc] = 0
+    if configs.get("config_disable_thick_all_tend", False) or not (
+            surface.on(configs, "config_use_bulk_thickness_flux") or land_ice.fluxes_on(configs) or runoff):
         forcing_v842.tend_thick(mesh=mc, diagnostics=dc, forcing=fc, tend=t, configs=c)
         return
-    # the same terms in the same order, with E3SM's bulk flux ahead of them
+    # the same terms in the same order, with E3SM's own surface fluxes ahead of them
     t.fill(0)
     fc["surfaceThicknessFlux"].fill(0)
     fc["surfaceThicknessFluxRunoff"].fill(0)
     surface.thickness_flux(mesh=m, forcing=forcing, configs=configs, launch=launch)
+    land_ice.runoff_thickness_flux(mesh=m, forcing=forcing, configs=configs)
+    land_ice.thickness_flux(mesh=m, forcing=forcing, configs=configs)
     merged = forcing_v842._configs(c)
     tend_v842.thick_hadv_tend(mesh=mc, normal_velocity=dc["normalTransportVelocity"],
                               layer_thickness_edge=dc["layerThicknessEdge"], tend=t,
@@ -232,6 +239,7 @@ def tend_thick(*, mesh: dict, diagnostics: dict, forcing: dict, tend, configs: d
         transmission_coefficients_runoff=fc["fractionAbsorbedRunoff"],
         surface_thickness_flux=fc["surfaceThicknessFlux"],
         surface_thickness_flux_runoff=fc["surfaceThicknessFluxRunoff"], tend=t, configs=c)
+    land_ice.runoff_thickness_tend(mesh=m, forcing=forcing, tend=tend, configs=configs)
 
 
 #: tracer options the E3SM lane's ``ocn_tend_tracer`` does not carry yet,
@@ -241,10 +249,8 @@ TRACER_NOT_CARRIED = {
     "config_use_idealAgeTracers": False,
     "config_use_freshwaterTracers": False,
     "config_use_debugTracers": False,
-    "config_land_ice_flux_mode": "off",
     "config_use_frazil_ice_formation": False,
     "config_compute_active_tracer_budgets": False,
-    "config_subglacial_runoff_mode": "off",
 }
 
 
@@ -302,9 +308,12 @@ def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracer
     surface.active_tracers(dt=dt, mesh=m, layer_thickness=layer_thickness, group=group, **index,
                            index_salinity=int(tracers["index_salinity"]), surface_flux=flux, runoff=runoff,
                            removed=removed, forcing=f, configs=configs, launch=launch)
+    land_ice.runoff_tracer_flux(mesh=m, forcing=f, tracers_surface_flux=tracers_surface_flux, configs=configs)
     surface.tracer_forcings(mesh=m, layer_thickness=layer_thickness, group=group,
                             index_salinity=int(tracers["index_salinity"]), surface_flux=flux, tend=tend,
                             pools=forcing_pools, configs=configs, launch=launch)
+    # (E3SM adds it right after the surface restoring, the only one of them on the surface flux)
+    land_ice.heat_flux(mesh=m, forcing=f, surface_flux=flux, configs=configs)
     tracer_advection.tracer_advection_tend(
         tracers=group, normal_thickness_flux=thickness_flux, w=d["vertAleTransportTop"],
         layer_thickness=layer_thickness, dt=dt, mesh=m, tend=tend, configs=configs)
@@ -318,6 +327,8 @@ def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracer
         for sfc, fraction in ((flux, f["fractionAbsorbed"]), (runoff, f["fractionAbsorbedRunoff"])):
             tt842._launch(precision, "ocn_tt_surface_flux_v842", n_owned, (
                 tend, sfc, fraction, m["maxLevelCell"], i32(n_owned), i32(nl), i32(nt)))
+        land_ice.runoff_tracer_tend(mesh=m, forcing=f, tracers_surface_flux=tracers_surface_flux, tend=tend,
+                                    configs=configs)
     surface.short_wave(mesh=m, layer_thickness=layer_thickness, tend=tend, **index, diagnostics=d, forcing=f,
                        sw_forcing=forcing_pools.get("swForcing"), configs=configs, launch=launch)
     cvmix.nonlocal_tend(mesh=m, tend=tend, tracers_surface_flux=tracers_surface_flux, diagnostics=d, configs=configs)

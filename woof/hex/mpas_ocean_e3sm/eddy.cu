@@ -48,23 +48,27 @@ extern "C" __global__ void ocn_gm_init_e3sm(
 }
 
 // ocn_eddy_compute_mixed_layer_depth, config_eddyMLD_use_old, cells
-// 1..nCellsAll: the reference density interpolated in pressure (the lane
-// carries no land-ice pressure), the depth where the potential density
+// 1..nCellsAll: the reference density interpolated in pressure (less the
+// land ice's, and the depth then less its draft), the depth where the potential density
 // departs from it by the threshold
 extern "C" __global__ void ocn_eddy_mld_old_e3sm(
     rk *dThreshMLD, int *indMLD, const rk *pressure, const rk *potentialDensity, const rk *zMid,
-    const int *maxLevelCell, int nCells, int nl, rk refPressure, rk threshold)
+    const int *maxLevelCell, int nCells, int nl, rk refPressure, rk threshold,
+    const rk *landIcePressure, const rk *landIceDraftForSsh, int withLandIce)
 {
     const int c = e3_thread();
     if (c >= nCells) return;
     const int b = c * nl, kmax = maxLevelCell[c];
+    const rk ice = withLandIce ? landIcePressure[c] : 0.0, draft = withLandIce ? fabs(landIceDraftForSsh[c]) : 0.0;
     int refIndex = kmax;
     rk den = 0.0;
     for (int k = 1; k <= kmax - 1; ++k) {
-        if (pressure[b + k] > refPressure) {
+        const rk below = withLandIce ? S(pressure[b + k], ice) : pressure[b + k];
+        if (below > refPressure) {
+            const rk above = withLandIce ? S(pressure[b + k - 1], ice) : pressure[b + k - 1];
             const rk c2 = D(S(potentialDensity[b + k], potentialDensity[b + k - 1]),
-                            S(pressure[b + k], pressure[b + k - 1]));
-            const rk c1 = S(potentialDensity[b + k - 1], M(c2, pressure[b + k - 1]));
+                            S(below, above));
+            const rk c1 = S(potentialDensity[b + k - 1], M(c2, above));
             den = A(M(c2, refPressure), c1);
             refIndex = k;
             break;
@@ -79,11 +83,13 @@ extern "C" __global__ void ocn_eddy_mld_old_e3sm(
             rk mld = A(M(c2, threshold), c1);
             mld = e3_max(mld, zMid[b + k]);
             dThreshMLD[c] = fabs(e3_min(mld, zMid[b + k - 1]));
+            if (withLandIce) dThreshMLD[c] = S(dThreshMLD[c], draft);
             indMLD[c] = k + 1;
             return;
         }
     }
     dThreshMLD[c] = fabs(zMid[b + kmax - 1]);
+    if (withLandIce) dThreshMLD[c] = S(dThreshMLD[c], draft);
     indMLD[c] = kmax;
 }
 

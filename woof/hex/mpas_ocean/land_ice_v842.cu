@@ -78,7 +78,11 @@ __device__ __forceinline__ int li_thread() { return blockIdx.x * blockDim.x + th
 // cavity: c[0..4] = coeff_0, coeff_S, coeff_p, coeff_pS, reference_pressure
 __device__ __forceinline__ rk li_offset(rk pressure, const rk *c)
 {
+#ifdef WOOF_E3SM_OCEAN
+    return pressure;  // E3SM v3.2.0 has no reference pressure
+#else
     return li_max(S(pressure, c[4]), C(0.0));
+#endif
 }
 __device__ __forceinline__ rk li_freezing(rk salinity, rk pressure, const rk *c)
 {
