@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from woof.hex import cuda_fullstep_lts_active as active, cuda_fullstep_lts_multi as multi
+from woof.hex import cuda_fullstep_lts_active as active, cuda_fullstep_lts_multi as multi, fullstep_lts_admission as admission
 
 
 class _Horizontal:
@@ -28,6 +28,8 @@ def test_every_local_copy_of_an_interface_edge_goes_undamped_and_no_other():
     assert not driver.horizontal.mesh.spec_zone_mask_edge.any()           # the mesh's own mask is not touched
     assert active.undamp_interface(driver, layout, np.array([40])) == 1   # a new plan replaces the last one's edges
     np.testing.assert_array_equal(driver.horizontal.divergence_damping_3d(np.zeros(6)), [0, 1, 1, 1, 1, 1])
+    assert active.undamp_interface(driver, layout, np.array([50])) == 0   # none here now: the native call is back
+    assert "divergence_damping_3d" not in vars(driver.horizontal)
 
 
 def test_a_class_without_a_shared_edge_keeps_the_native_call():
@@ -37,13 +39,13 @@ def test_a_class_without_a_shared_edge_keeps_the_native_call():
 
 
 def test_the_switch(monkeypatch):
-    monkeypatch.delenv(active.INTERFACE_DAMPING_ENV, raising=False)
-    assert active.interface_damping_mode(None) == "on"
-    monkeypatch.setenv(active.INTERFACE_DAMPING_ENV, "off")
-    assert active.interface_damping_mode(None) == "off" and active.interface_damping_mode("on") == "on"
-    monkeypatch.setenv(active.INTERFACE_DAMPING_ENV, "0")
+    monkeypatch.delenv(admission.INTERFACE_DAMPING_ENV, raising=False)
+    assert admission.interface_damping_mode(None) == "on"
+    monkeypatch.setenv(admission.INTERFACE_DAMPING_ENV, "off")
+    assert admission.interface_damping_mode(None) == "off" and admission.interface_damping_mode("on") == "on"
+    monkeypatch.setenv(admission.INTERFACE_DAMPING_ENV, "0")
     with pytest.raises(ValueError, match="WOOF_HEX_LTS_INTERFACE_DAMPING"):
-        active.interface_damping_mode(None)
+        admission.interface_damping_mode(None)
 
 
 def test_one_card_and_several_cards_take_it_alike():

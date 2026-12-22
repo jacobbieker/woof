@@ -2179,12 +2179,13 @@ segments and the move itself follow (R2, R3).
 
 ### In-run adaptive mesh refinement on the hex mesh (in progress)
 
-**Known problem (22 Dec 2026, cause not found yet).** The time stepping an adapting run uses grows grid-scale noise where cells of
+**Known problem, with an opt-in fix (22 Dec 2026).** The time stepping an adapting run uses grows grid-scale noise where cells of
 two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
 180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
 reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
 39 K and 46 m/s. The fine class of that mesh was many small patches; graded meshes are not measured yet. To avoid it, run with
-`--forecast-arg=--adaptive-timestep=on`: every cell then takes one step, at up to `dx_max / dx_min` times the cell steps. See
+`--forecast-arg=--adaptive-timestep=on`: every cell then takes one step, at up to `dx_max / dx_min` times the cell steps. Or take the
+cause away with `WOOF_HEX_LTS_INTERFACE_DAMPING=off`; cause and figures are in
 `components/hex/docs/fullstep-local-timestep.md`.
 
 `[hex_amr]` (`woof/hex/refine_amr.py`) will add, grow and drop refined patches of the hex Voronoi mesh inside one

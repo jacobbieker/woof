@@ -1,6 +1,6 @@
 # Full-step local time stepping
 
-**Known problem (22 Dec 2026, cause not found yet).** The active mode grows grid-scale noise where cells of
+**Known problem, with an opt-in fix (22 Dec 2026).** The active mode grows grid-scale noise where cells of
 two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
 180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
 reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
@@ -10,6 +10,20 @@ The dynamics alone does it: a dry run without physics on the same mesh, with one
 quieter: 240 and 480 s on the same mesh gave 0.4 to 0.5 K after 6 h, against 0.3 K, so a shorter
 step does not cure it. To avoid it, leave the option off (`--no-fullstep-local-timestep`, the default): every cell then takes the base step. The
 warning a run prints at its start says how many times more cell steps that is on its mesh.
+
+The cause is the acoustic divergence damping on the edges the two steps share. Its strength is set per acoustic
+sub-step, and so is the balance the upper damping of vertical motion holds a column in, so the two steps hold two
+balances. Each time the fine side takes over the coarse cells' state, the damping reads the move between the balances as
+divergence and pushes the wind across the edge the same way. `WOOF_HEX_LTS_INTERFACE_DAMPING=off` takes the damping off those
+edges only (opt-in; every other edge, and a run without this time stepping, keeps the same words).
+
+With it, the dry run above on the round fine region gave (theta noise, K rms, fine side / coarse side of the boundary):
+
+| | 3 h | 6 h | 24 h |
+|---|---|---|---|
+| damping on (default) | 2.02 / 2.71 | 8.56 / 10.5 | @A24 |
+| damping off | 0.45 / 0.44 | @X6 | 0.26 / 0.26 |
+| one step for all cells | 0.38 / 0.37 | 0.33 / 0.32 | @F24 |
 
 The full-step switch is separate from acoustic local time stepping. It defaults
 off. An enabled request defaults to `shadow`: the native fixed integrator still

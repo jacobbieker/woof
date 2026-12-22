@@ -50,12 +50,12 @@ import numpy as np
 from .cuda_fp32 import CUDA_FTZ_HELPERS
 from .cuda_fullstep_lts_active import (
     CELL_FIELDS, EDGE_FIELDS, INTERFACE_FIELDS, INTERFACE_FLUX_MODES, MAX_CLASSES, _KERNEL_NAMES as ACTIVE_KERNELS,
-    _RESET, _SOURCE as ACTIVE_SOURCE, _SPLIT_START_MASK, _WRITE, _ZERO, _Holder, _field, interface_damping_mode,
-    undamp_interface)
+    _RESET, _SOURCE as ACTIVE_SOURCE, _SPLIT_START_MASK, _WRITE, _ZERO, _Holder, _field, undamp_interface)
 from .cuda_fullstep_lts_scalars import (
     AMOUNT_NAMES, END, MID, SCALAR_PLANES, START, STAT_NAMES, _FINISH, _KERNEL_NAMES as SCALAR_KERNELS,
     _AMOUNT_SOURCE, _COUNT_SOURCE, _LOW_ORDER, _RESERVE_MARGIN, _UntappedAudit, _ordered_kernel, _scalar_kernel,
     tap_kernel)
+from .fullstep_lts_admission import interface_damping_mode
 from .fullstep_lts_classes import (
     child_flux_intervals, lts_acoustic_substeps, macro_schedule, plan_macros, plane_weights, planes_per_step, trajectory_plane)
 

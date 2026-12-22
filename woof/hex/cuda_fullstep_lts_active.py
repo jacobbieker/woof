@@ -69,6 +69,7 @@ from typing import Any, Mapping, Sequence
 import numpy as np
 
 from .cuda_fp32 import CUDA_FTZ_HELPERS
+from .fullstep_lts_admission import interface_damping_mode
 from .fullstep_lts_classes import (
     SCRATCH_FLAG, ClassPlan, child_flux_intervals, lts_acoustic_substeps, macro_schedule,
     plan_macros, plane_weights, planes_per_step, trajectory_plane)
@@ -412,24 +413,6 @@ _KERNEL_NAMES = ("lts_fill7", "lts_fill2", "lts_publish7", "lts_publish2", "lts_
                  "lts_copy_columns", "lts_flux_record", "lts_flux_keep", "lts_flux_impose",
                  "lts_theta_impose")
 INTERFACE_FLUX_MODES = ("matched", "own")
-INTERFACE_DAMPING_MODES = ("on", "off")
-INTERFACE_DAMPING_ENV = "WOOF_HEX_LTS_INTERFACE_DAMPING"
-
-
-def interface_damping_mode(value: str | None) -> str:
-    """``on`` (default) or ``off``: the acoustic divergence damping on the edges between two rate classes.
-
-    ``off`` cures the noise of ``fullstep_lts_admission.BOUNDARY_NOISE``.  The damping's strength is set per acoustic
-    sub-step and so is the balance the upper ``w`` damping (``config_xnutr``) holds a column in; two classes hold two
-    balances, and at every reset the finer class's copy of the coarser cells moves from one to the other.  The damping
-    on the shared edge reads that move as divergence and pushes the wind the same way each time.  ``None`` reads
-    ``WOOF_HEX_LTS_INTERFACE_DAMPING``."""
-
-    value = os.environ.get(INTERFACE_DAMPING_ENV, "on") if value is None else value
-    if value not in INTERFACE_DAMPING_MODES:
-        raise ValueError(f"{INTERFACE_DAMPING_ENV} (interface_damping) must be one of {INTERFACE_DAMPING_MODES}, "
-                         f"not {value!r}")
-    return value
 
 
 def undamp_interface(driver: Any, layout: Any, interface_edges: np.ndarray) -> int:
@@ -439,11 +422,12 @@ def undamp_interface(driver: Any, layout: Any, interface_edges: np.ndarray) -> i
     blocks would hold two winds on one edge.  The per-edge mask is the one a limited area's border uses."""
 
     local = np.flatnonzero(np.isin(np.asarray(layout.edge_l2g), interface_edges))
+    horizontal = driver.horizontal
+    vars(horizontal).pop("divergence_damping_3d", None)    # an earlier plan's wrapper
     if local.size:
-        horizontal = driver.horizontal
         mask = horizontal.mesh.spec_zone_mask_edge.copy()
         mask[horizontal.cp.asarray(local)] = 1.0
-        damp = type(horizontal).divergence_damping_3d      # not an earlier plan's wrapper
+        damp = type(horizontal).divergence_damping_3d
 
         def damped_inside(*fields: Any, **keywords: Any) -> Any:
             return damp(horizontal, *fields, **dict(keywords, spec_zone_mask_edge=mask))
