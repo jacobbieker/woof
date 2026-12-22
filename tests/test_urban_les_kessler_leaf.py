@@ -4,7 +4,9 @@ The leaf of an urban LES tree may run Kessler (mp_physics = 1) while its
 parents keep their scheme (Thompson here); the full-depth leaf takes the
 mixed-edge matrix (woof.core.microphysics_transition, MP8 -> MP1 maps qv,
 qc, qr and drops ice and numbers), and a partial-depth band takes the same
-mapping one-way (woof.core.partial_nest_run.mixed_scheme_transition).
+mapping one-way (woof.core.partial_nest_run.mixed_scheme_transition) or, for
+Kessler under Thompson, two-way with the parent's ice kept
+(mixed_scheme_feedback).
 Thompson in the leaf stays the default: nothing changes unless the leaf's
 [[domain]] table sets mp_physics = 1.
 """
@@ -26,13 +28,89 @@ def _skip_strict():
 
 
 @requires_gpu
-def test_a_two_way_mixed_band_is_refused_by_name():
+def test_a_two_way_mixed_band_the_feedback_does_not_carry_is_refused():
+    """MP8 -> MP6 maps every WSM6 species by name, so it runs one-way; its
+    reverse edge is not one the band carries."""
     _skip_strict()
     from woof.core.partial_nest import PartialNestRefused
     from woof.verify.partial_nest_envelope import build_urban_les
     with pytest.raises(PartialNestRefused, match="feedback = 1"):
-        build_urban_les(physics=_MOIST, child_physics=_KESSLER,
+        build_urban_les(physics=_MOIST, child_physics=dict(mp_physics=6),
                         band_overrides=dict(feedback=1))
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_a_two_way_kessler_band_feeds_rain_back_and_keeps_the_parents_ice():
+    """One feedback on planted fields: qv, qc and qr are copy_fcn's words of
+    the child's own; nr is copy_fcn of Thompson's rain number of the child's
+    rain (the reverse edge's closure, recomputed here in NumPy); the
+    parent's ice and everything above the interface are untouched."""
+    _skip_strict()
+    import cupy as cp
+    from woof.core.nest_interp import copy_fcn
+    from woof.verify.partial_nest_envelope import build_urban_les
+    nest, _ = build_urban_les(physics=_MOIST, child_physics=_KESSLER,
+                              band_overrides=dict(feedback=1))
+    p, c, k, reg = nest.parent, nest.child, nest.k, nest.regs[""]
+    rng = np.random.default_rng(7)
+
+    def plant(state, name, scale):
+        field = getattr(state, name)
+        field[...] = cp.asarray(rng.random(field.shape) * scale, dtype=cp.float32)
+
+    for name, scale in (("qv", 8e-3), ("qc", 1e-3), ("qr", 2e-3)):
+        plant(c, name, scale)
+        plant(p, name, scale)
+    c.qr[:, ::3] = 0.0                       # rain-free rows: no rain number
+    for name, scale in (("qi", 1e-4), ("qs", 1e-3), ("qg", 1e-3), ("ni", 1e5), ("nr", 1e4)):
+        plant(p, name, scale)
+    names = ("qv", "qc", "qr", "nr", "qi", "qs", "qg", "ni")
+    before = {n: getattr(p, n).copy() for n in names}
+
+    def restricted(name, source):
+        target = before[name][:k].copy()
+        copy_fcn(target, source, reg, spec_zone=nest.ccfg.spec_zone)
+        return target
+
+    want = {n: restricted(n, getattr(c, n)) for n in ("qv", "qc", "qr")}
+    # thompson_edge_rain_number (kernels/nest_microphysics.cu), in binary32.
+    f = np.float32
+    qr = cp.asnumpy(c.qr)
+    lam = f(3.672) / f(1.0e-3)
+    number = (f(1.0) / f(6.0)) * qr / (f(3.1415926536) * f(1000.0) / f(6.0)) * lam * lam * lam
+    number = np.where(qr <= f(1.0e-12), f(0.0), number).astype(np.float32)
+    want_nr = cp.asnumpy(restricted("nr", cp.asarray(number)))
+    nest.feedback()
+    for name, value in want.items():
+        assert bool(cp.array_equal(getattr(p, name)[:k], value)), name
+    got_nr = cp.asnumpy(p.nr[:k])
+    np.testing.assert_allclose(got_nr, want_nr, rtol=2e-6)
+    assert (got_nr != cp.asnumpy(before["nr"][:k])).any()
+    for name in names:
+        assert bool(cp.array_equal(getattr(p, name)[k:], before[name][k:])), name + " above"
+    for name in ("qi", "qs", "qg", "ni"):
+        assert bool(cp.array_equal(getattr(p, name), before[name])), name
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_a_two_way_kessler_band_under_a_thompson_root_runs():
+    _skip_strict()
+    import cupy as cp
+    from woof.core.partial_nest_run import run
+    from woof.verify.partial_nest_envelope import URBAN_GEOMETRY, build_urban_les
+    nest, _ = build_urban_les(physics=_MOIST, child_physics=_KESSLER,
+                              band_overrides=dict(feedback=1))
+    reverse, diagnosed, kept = nest.mixed_feedback
+    assert reverse.policy_id == "mp-edge-mass-diagnosed-reverse-v1"
+    assert (diagnosed, kept) == (("nr",), ("qi", "qs", "qg", "ni"))
+    run(nest, run_seconds=3.0, time_step=0, time_step_fract=URBAN_GEOMETRY["dt_fract"])
+    assert nest.stats["feedbacks"] == 10
+    for state, names in ((nest.child, ("u", "v", "w", "thp", "qv", "qc", "qr", "tke")),
+                         (nest.parent, ("u", "v", "w", "thp", "qv", "qc", "qr", "nr", "qi"))):
+        for name in names:
+            assert bool(cp.isfinite(getattr(state, name)).all()), name
 
 
 @requires_gpu
@@ -136,3 +214,46 @@ def test_a_full_depth_kessler_leaf_with_obstacles_under_thompson(feedback):
     for node in model.walk_parent_first():
         for name in ("u", "v", "w", "thp", "qv", "qc", "qr"):
             assert bool(cp.isfinite(getattr(node.state, name)).all()), (node.cfg.grid_id, name)
+    if not feedback:
+        return
+    # A partial band's start feedback is this coupler's, before the band is
+    # realized: it leaves the parent's ice alone.  A full-depth leaf's own
+    # feedback writes the ice-free child's zero there.
+    from woof.core.model import FeedbackScratch
+    from woof.core.partial_nest_run import start_feedback_kept
+    root = model.root.state
+    kept = start_feedback_kept(model.root.cfg.run, leaf.cfg.run)
+    assert kept == ("qi", "qs", "qg", "ni")
+    for name in kept:
+        getattr(root, name)[...] = 1e-4
+    leaf.state.qr[...] = 1e-3
+
+    def start():
+        leaf.coupler.feedback_prepare(leaf, FeedbackScratch())
+        leaf.coupler.feedback_commit(leaf, start=True)
+        leaf.coupler.feedback_finalize(leaf, start=True)
+
+    leaf.coupler.feedback_kept = kept
+    before = root.nr.copy()
+    start()
+    for name in kept:
+        assert bool((getattr(root, name) == np.float32(1e-4)).all()), name
+    assert bool((root.nr != before).any())
+    leaf.coupler.feedback_kept = ()
+    start()
+    assert float(root.qi.min()) == 0.0
+
+
+def test_the_start_feedback_keeps_only_what_a_kessler_band_lacks():
+    from woof.config import RunConfig
+    from woof.core.partial_nest_run import start_feedback_kept
+    base = dict(nx=24, ny=24, nz=24, dx=40.0, dy=40.0, ztop=4000.0, dt=0.5,
+                run_seconds=0.0, moist=True)
+    cfg = {mp: RunConfig(**base, mp_physics=mp) for mp in (1, 6, 8, 28)}
+    assert start_feedback_kept(cfg[8], cfg[1]) == ("qi", "qs", "qg", "ni")
+    assert start_feedback_kept(cfg[6], cfg[1]) == ("qi", "qs", "qg")
+    aerosol = start_feedback_kept(cfg[28], cfg[1])
+    assert {"qi", "qs", "qg", "ni", "nwfa", "nifa"} <= set(aerosol)
+    assert not {"qc", "qr", "nc", "nr"} & set(aerosol)
+    for parent, child in ((8, 8), (1, 1), (8, 6)):
+        assert start_feedback_kept(cfg[parent], cfg[child]) == ()

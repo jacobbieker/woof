@@ -385,6 +385,51 @@ def test_a_band_radiates_with_its_microphysics_cloud_radii(monkeypatch):
 
 @requires_gpu
 @pytest.mark.gpu
+def test_the_external_mode_filter_reads_the_bands_column_mass_tendency(monkeypatch):
+    """emdiv on a band: MUDF is the change of the column mass over the last
+    substep, the interface flux in it, and zero on the specified frame; the
+    filter acts on the band's winds."""
+    _skip_strict()
+    import cupy as cp
+    from woof.core.partial_nest_run import ChildTop, run
+    from woof.verify import partial_nest_envelope as E
+    case, inner, seen = E.CASES["gravity_wave"], ChildTop.acoustic_launch, {}
+
+    def recording(self, dtau, coefficients, istage):
+        launch, child = inner(self, dtau, coefficients, istage), self.nest.child
+
+        def substep(*, first):
+            before = child.mu_pp.copy()
+            launch(first=first)
+            seen["mudf"] = cp.asnumpy(child.scratch(child.mup.shape, "acoustic_mudf"))
+            seen["rate"] = cp.asnumpy(child.mu_pp - before) / np.float32(dtau)
+            seen["flux"] = float(cp.abs(self.nest.top.ww_pp + self.nest.top.ww_rf).max())
+            seen["ulp"] = float(np.spacing(np.float32(float(cp.abs(child.mu_pp).max())))) / dtau
+        return substep
+
+    winds = {}
+    for emdiv in (0.0, 0.01):
+        monkeypatch.setitem(E.CASES, "gravity_wave", dataclasses.replace(
+            case, physics=dict(case.physics, emdiv=emdiv)))
+        with monkeypatch.context() as m:
+            if emdiv:
+                m.setattr(ChildTop, "acoustic_launch", recording)
+            nest, _, _ = E.build("gravity_wave")
+            run(nest, run_seconds=72.0, time_step=12)
+        winds[emdiv] = cp.asnumpy(nest.child.u)
+        assert np.isfinite(winds[emdiv]).all()
+    mudf, rate = seen["mudf"], seen["rate"]
+    frame = np.ones(mudf.shape, dtype=bool)
+    frame[1:-1, 1:-1] = False
+    assert (mudf[frame] == 0.0).all()
+    assert seen["flux"] > 0.0 and np.abs(mudf).max() > 0.0
+    np.testing.assert_allclose(mudf[~frame], rate[~frame], rtol=0, atol=2 * seen["ulp"])
+    assert (winds[0.0] != winds[0.01]).any()
+    assert np.abs(winds[0.01] - winds[0.0]).max() < 0.05
+
+
+@requires_gpu
+@pytest.mark.gpu
 def test_a_two_band_chain_stays_at_rest():
     _skip_strict()
     import cupy as cp
