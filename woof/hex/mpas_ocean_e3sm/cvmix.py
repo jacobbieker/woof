@@ -10,8 +10,11 @@ ahead of it, :func:`surface_layer` KPP's part of
 (:mod:`woof.hex.mpas_ocean.cvmix_v842`):
 
 * the background is a scheme, ``config_cvmix_background_scheme``: 'none',
-  'constant' or 'BryanLewis' (a profile in depth, the viscosity
-  ``config_cvmix_prandtl_number`` times the diffusivity);
+  'constant', 'BryanLewis' (a profile in depth, the viscosity
+  ``config_cvmix_prandtl_number`` times the diffusivity) or
+  'latitude-dependent' (the diffusivity falls to zero over about 8 degrees up
+  to ``config_cvmix_background_diffusion_max_latitude``, a signed latitude:
+  everything south of it keeps the background);
 * KPP's surface layer means weigh each level by its thickness, and the bulk
   Richardson number's shear takes both velocity components;
 * the Ekman limit (``config_cvmix_kpp_EkmanOBL``) acts under stable forcing
@@ -27,8 +30,13 @@ E3SM reads the tracers of those surface fluxes at time level 1, as v8.4.2
 does: ``woof_kpp_surface_flux_time_level = 'current'`` (correct mode) reads
 the step's own.
 
-Refused by name: the wave-driven (Langmuir) options, the latitude-dependent
-background, the enhanced diffusivity off (the pinned CVMix's words there are
+E3SM takes the constant background back out of PP's shear mixing, which never
+had it. Beside a background that tapers off that leaves a negative
+diffusivity wherever the shear mixing is weaker than it:
+``woof_e3sm_pp_background = 'keep'`` (correct mode, the latitude-dependent
+scheme only) takes nothing out.
+
+Refused by name: the wave-driven (Langmuir) options, the enhanced diffusivity off (the pinned CVMix's words there are
 not those of the Apache-2.0-licensed CVMix the port is taken under; NOTICE,
 PROVENANCE), and what E3SM itself stops on.
 """
@@ -51,8 +59,9 @@ BACKGROUNDS = {
     **dict.fromkeys(("none", "None", "NONE"), "none"),
     **dict.fromkeys(("constant", "Constant", "CONSTANT"), "constant"),
     **dict.fromkeys(("bryanlewis", "bryanLewis", "BryanLewis", "BRYANLEWIS"), "BryanLewis"),
+    **dict.fromkeys(("latitude-dependent", "latdep", "Latdep", "latdDep", "LatDep", "LATDEP"), "latitude-dependent"),
 }
-LATITUDE_DEPENDENT = ("latitude-dependent", "latdep", "Latdep", "latdDep", "LatDep", "LATDEP")
+PP_KEY = "woof_e3sm_pp_background"
 MATCHINGS = ("SimpleShapes", "MatchBoth", "ParabolicNonLocal")
 #: options whose code the lane does not carry, with the value it carries
 NOT_CARRIED = {
@@ -105,16 +114,16 @@ def check_config(configs: dict) -> None:
     scheme = _text(configs, "config_cvmix_background_scheme", "constant")
     if scheme not in BACKGROUNDS:
         _refuse("config_cvmix_background_scheme", scheme,
-                "the E3SM lane does not carry the latitude-dependent background yet" if scheme in LATITUDE_DEPENDENT
-                else "E3SM stops: not a background scheme",
-                "config_cvmix_background_scheme = 'none' | 'constant' | 'BryanLewis'")
+                "E3SM stops: not a background scheme",
+                "config_cvmix_background_scheme = 'none' | 'constant' | 'BryanLewis' | 'latitude-dependent'")
+    keeps_pp_background(configs)
     shear = _text(configs, "config_cvmix_shear_mixing_scheme", "PP")
     if shear not in cvmix_v842.SHEAR_SCHEMES:
         _refuse("config_cvmix_shear_mixing_scheme", shear, "CVMix stops on a shear scheme other than PP or KPP",
                 "config_cvmix_shear_mixing_scheme = 'PP' | 'KPP'")
     if configs.get("config_use_cvmix_shear", False) and shear == "PP" and BACKGROUNDS[scheme] == "none":
         _refuse("config_cvmix_background_scheme", scheme, "E3SM stops: PP shear mixing needs a background",
-                "config_cvmix_background_scheme = 'constant' | 'BryanLewis' with PP shear mixing")
+                "config_cvmix_background_scheme = 'constant' | 'BryanLewis' | 'latitude-dependent' with PP shear mixing")
     if configs.get("config_use_cvmix_convection", False) and not configs.get(
             "config_cvmix_convective_basedOnBVF", True):
         _refuse("config_cvmix_convective_basedOnBVF", False,
@@ -160,6 +169,9 @@ def check_pools(*, pools: dict, configs: dict) -> None:
     if empty:
         _refuse("config_use_cvmix", True, f"{empty} computed cell(s) have maxLevelCell < 1, where E3SM's mixing "
                 "indexes level 0, outside the column", "every computed cell with maxLevelCell >= 1")
+    if background(configs) == "latitude-dependent" and mesh.get("latCell") is None:
+        _refuse("config_cvmix_background_scheme", "latitude-dependent", "the pools lack mesh/latCell",
+                "latCell in the mesh")
     if kpp_on(configs):
         fields = KPP_FIELDS
     elif configs.get("config_cvmix_use_BLD_smoothing", True):
@@ -176,7 +188,8 @@ def check_pools(*, pools: dict, configs: dict) -> None:
 
 def module_source() -> str:
     own = files("woof.hex.mpas_ocean_e3sm").joinpath("cvmix.cu").read_text(encoding="utf-8")
-    return "#define WOOF_E3SM_OCEAN 1\n" + cvmix_v842.module_source("r8") + "\n" + own
+    tanh = files("woof.core.kernels").joinpath("cr_tanh_flt64.cuh").read_text(encoding="utf-8")
+    return "#define WOOF_E3SM_OCEAN 1\n" + cvmix_v842.module_source("r8") + "\n" + tanh + "\n" + own
 
 
 @lru_cache(maxsize=None)
@@ -243,8 +256,11 @@ def _parameters(configs: dict):
     import cupy as cp
     # Fortran ignores the trailing blanks of a namelist string
     text = {k: v.strip() for k, v in configs.items() if k.startswith("config_cvmix") and isinstance(v, str)}
+    # the kernels read the constant background only to take it out of PP's shear mixing
+    taken_out = dict.fromkeys(("config_cvmix_background_viscosity", "config_cvmix_background_diffusion"), 0.0) \
+        if background(configs) == "latitude-dependent" and keeps_pp_background(configs) else {}
     real_words, int_words = cvmix_v842.parameter_words(
-        {**configs, **text, "config_density0": constants.OCEAN["rho_sw"]})
+        {**configs, **text, "config_density0": constants.OCEAN["rho_sw"], **taken_out})
     own = [constants.framework_constants(configs)["gravity"], *(configs[k] for k in (
         "config_cvmix_prandtl_number", "config_cvmix_BryanLewis_bl1", "config_cvmix_BryanLewis_bl2",
         "config_cvmix_BryanLewis_transitionDepth", "config_cvmix_BryanLewis_transitionWidth"))]
@@ -253,6 +269,14 @@ def _parameters(configs: dict):
              background(configs) == "BryanLewis"]
     return (cp.asarray(np.concatenate([real_words, np.array(own, np.float64)])),
             cp.asarray(np.concatenate([int_words, np.array(flags, np.int32)])))
+
+
+def keeps_pp_background(configs: dict) -> bool:
+    """Whether the correction ``woof_e3sm_pp_background`` is on."""
+    value = str(quirk_corrections.option(configs, PP_KEY)).strip()
+    if value not in ("e3sm", "keep"):
+        _refuse(PP_KEY, value, "not an option", f"{PP_KEY} = 'e3sm' | 'keep'")
+    return value == "keep"
 
 
 def background(configs: dict) -> str:
@@ -275,6 +299,11 @@ def coefs_build(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, co
     if background(configs) == "constant":
         visc[: cells[2]] = real(configs["config_cvmix_background_viscosity"])
         diff[: cells[2]] = real(configs["config_cvmix_background_diffusion"])
+    elif background(configs) == "latitude-dependent":
+        _launch("ocn_cvmix_latitude_background_e3sm", cells[2], (
+            visc, diff, m["latCell"], i32(cells[2]), i32(nl), real(configs["config_cvmix_background_viscosity"]),
+            real(configs["config_cvmix_background_diffusion"]),
+            real(configs["config_cvmix_background_diffusion_max_latitude"]), real(constants.OCEAN["pi"])))
     rp, ip = _parameters(configs)
     n = cells[2]
     work = cp.zeros(max(n, 1) * cvmix_v842._work_arrays() * (nl + 2), dtype=real)

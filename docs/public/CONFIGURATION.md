@@ -890,7 +890,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_redi_one_level_edges = 'once'`,
   `woof_e3sm_frazil_skipped_columns = 'carry'`,
   `woof_e3sm_tidal_reference_day = 'calendar'`, `woof_e3sm_tidal_ssh = 'once'`,
-  `woof_e3sm_tidal_source_tracers = 'carry'`, `woof_e3sm_wave_drag_depth = 'column'` and
+  `woof_e3sm_tidal_source_tracers = 'carry'`, `woof_e3sm_wave_drag_depth = 'column'`,
+  `woof_e3sm_pp_background = 'keep'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
@@ -1126,6 +1127,13 @@ E3SM's has none, so it is fresh and at 0 C.
 (`config_use_topographic_wave_drag`): the drag's cut-off depth, and the 'ZAE'
 scheme, take the water column's depth. E3SM takes the top layer's thickness,
 so with its default cut-off of 500 m a layered ocean has no wave drag at all.
+`woof_e3sm_pp_background`, `'keep'` in correct mode
+(`config_cvmix_background_scheme = 'latitude-dependent'` with PP shear mixing):
+the shear mixing is added as it is. E3SM (`'e3sm'`) first takes the constant
+background out of it, which it never had, so the diffusivity is negative where
+the latitude-dependent background has tapered off and the shear mixing is
+weak. The 'constant' and 'BryanLewis' schemes keep E3SM's subtraction in both
+modes.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the

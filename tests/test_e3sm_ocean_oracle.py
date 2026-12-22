@@ -800,6 +800,56 @@ def test_a_mutated_cvmix_kernel_is_caught(monkeypatch, reference, name, old, new
         cvmix._module_on.cache_clear()
 
 
+LATITUDE_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_latitude_background_"))
+
+
+@pytest.mark.parametrize("name", LATITUDE_CASES)
+def test_the_latitude_dependent_background_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")  # the bulk wind stress's cos and sin
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+
+
+def test_the_latitude_dependent_background_tapers_off(reference):
+    case, ref = _case("e3sm_latitude_background_rk4"), reference["e3sm_latitude_background_rk4"]
+    nc, config, mesh = case["dims"]["nCells"], case["config"], case["pools"]["mesh"]
+    lat = np.degrees(mesh["latCell"][:nc])
+    top, limit = config["config_cvmix_background_diffusion"], config["config_cvmix_background_diffusion_max_latitude"]
+    diff = np.array([ref["diagnostics/vertDiffTopOfCell"][c, 1] for c in range(nc)])
+    deep = mesh["maxLevelCell"][:nc] > 1
+    assert (diff[(lat > limit) & deep] == 0).all() and (lat > limit).any()
+    np.testing.assert_allclose(diff[(lat < limit - 30) & deep], top, rtol=1e-10)  # 1 - tanh(13) is 1e-11
+    taper = (diff > 0.02 * top) & (diff < 0.98 * top)
+    assert taper.any() and (np.abs(lat[taper] - (limit - 4)) < 4).all()
+
+
+@pytest.mark.parametrize("old, new", (("S(maxLatitude, M(2.0, width))", "S(maxLatitude, width)"),
+                                      ("lat < maxLatitude", "true"), ("M(latCell[c], 180.0)", "M(latCell[c], 179.0)")))
+def test_a_mutated_latitude_background_is_caught(monkeypatch, reference, old, new):
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    source, name = cvmix.module_source(), "e3sm_latitude_background_rk4"
+    assert source.count(old) == 1
+    monkeypatch.setattr(cvmix, "module_source", lambda: source.replace(old, new))
+    cvmix._module_on.cache_clear()
+    try:
+        assert _mismatches(split_step.run_case(_case(name)), reference[name])
+    finally:
+        cvmix._module_on.cache_clear()
+
+
+def test_pp_shear_leaves_no_negative_diffusivity_in_correct_mode(monkeypatch, reference):
+    """Correction woof_e3sm_pp_background: E3SM takes out of PP's shear mixing a background it never had."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = _case("e3sm_latitude_background_split")
+    nc, field = case["dims"]["nCells"], "diagnostics/vertDiffTopOfCell"
+    assert reference[case["name"]][field][:nc].min() == -case["config"]["config_cvmix_background_diffusion"]
+    kept = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_pp_background": "keep"}})
+    assert kept[field][:nc].min() == 0.0
+    # the constant scheme's own words stay: only the latitude-dependent one is corrected
+    case = _case("e3sm_cvmix_no_kpp")
+    out = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_pp_background": "keep"}})
+    assert not _mismatches(out, reference[case["name"]])
+
+
 def test_the_non_local_flux_keeps_the_column_total():
     """KPP's explicit non-local flux moves heat and salt down the column and adds none."""
     import cupy as cp
@@ -837,7 +887,7 @@ def test_cvmix_refusals(monkeypatch):
     case = _case("e3sm_cvmix_kpp_split")
     config, pools = case["config"], case["pools"]
     split_step.check_config(config)
-    for knob, value in (("config_cvmix_background_scheme", "latdep"), ("config_cvmix_background_scheme", "other"),
+    for knob, value in (("woof_e3sm_pp_background", "other"), ("config_cvmix_background_scheme", "other"),
                         ("config_cvmix_shear_mixing_scheme", "pp"), ("config_cvmix_convective_basedOnBVF", False),
                         ("config_cvmix_kpp_use_theory_wave", True), ("config_cvmix_kpp_use_active_wave", True),
                         ("config_use_active_wave", True), ("config_cvmix_kpp_langmuir_mixing_opt", "LWF16"),
