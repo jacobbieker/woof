@@ -4359,7 +4359,7 @@ Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs`
 
 | Source | Where | Licence |
 |---|---|---|---|
-| SYNOP `snow_depth`, `present_weather` | `bkr/obs/wis2_land.icechunk` (anonymous) | WMO WIS2 Global Cache data, WMO Resolution 40 "essential" data: free and unrestricted exchange, no licence text in the store. Redistribution terms are not stated by the store. |
+| SYNOP `snow_depth`, `present_weather` | `bkr/obs/wis2.icechunk`, `land/reports` (anonymous) | WMO WIS2 Global Cache data, WMO Resolution 40 "essential" data: free and unrestricted exchange, no licence text in the store. Redistribution terms are not stated by the store. |
 | MRMS `precipitation_flag` | `bkr/mrms/mrms.icechunk` (anonymous) | NOAA NSSL MRMS, US government work (public domain). The store itself carries no licence file. |
 | SNOTEL SWE and depth | NRCS AWDB REST service | USDA/NRCS, US government work (public domain); credit NRCS. |
 | SNODAS | NSIDC G02158 (`noaadata.apps.nsidc.org`) | NOAA NOHRSC, US government work (public domain); NSIDC asks for the citation doi:10.7265/N5TB14TC. SNODAS assimilates SNOTEL, so a SNODAS-against-SNOTEL score is a decode and grid check, not independent skill. |
@@ -5083,7 +5083,8 @@ Limitations:
   `woof hex init --snow-da oi`.
 - `--snow-da` refuses a layered Noah-MP restart (a `--restart-from` wrfrst
   of a Noah-MP run).
-- The `bkr/obs` store's snow depth currently spans 2026-10-06 to 2026-11-09.
+- The `bkr/obs/wis2.icechunk` snow depth starts 2026-10-06 (current through
+  2026-12-21 when checked).
 
 Observed sea ice at the start is **the default on the WRF route** (user decision
 2026-12-17) and opt-in on hex, through one reader

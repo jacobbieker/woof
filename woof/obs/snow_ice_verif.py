@@ -3,7 +3,7 @@
 Observation readers
 -------------------
 * :func:`read_wis2_snow` -- SYNOP ``snow_depth`` (m) and ``present_weather`` (BUFR 020003) from
-  Source Cooperative ``bkr/obs/wis2_land.icechunk`` (anonymous, read-only).  ``woof.obs.wis2`` drops
+  Source Cooperative ``bkr/obs/wis2.icechunk``, group ``land/reports`` (anonymous, read-only).  ``woof.obs.wis2`` drops
   both fields; this reads them straight from the store.  :func:`present_weather_class` maps a code
   to a precipitation-type class.
 * :func:`read_mrms_ptype` -- the MRMS ``precipitation_flag`` (CONUS, 0.01 deg) from
@@ -40,9 +40,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
+import warnings
 
 BUCKET = "us-west-2.opendata.source.coop"
-WIS2_LAND = "bkr/obs/wis2_land.icechunk"
+#: The maintained WIS2 archive and its BUFR land reports.  (``bkr/obs/wis2_land.icechunk``, the
+#: earlier per-family store, holds no snow depth after 2026-11-09.)
+WIS2 = "bkr/obs/wis2.icechunk"
+WIS2_LAND_GROUP = "land/reports"
 MRMS = "bkr/mrms/mrms.icechunk"
 AWDB = "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1"
 OSISAF = "https://thredds.met.no/thredds/fileServer/osisaf/met.no/ice/conc/{t:%Y}/{t:%m}/ice_conc_{hem}_polstere-100_multi_{t:%Y%m%d}1200.nc"
@@ -135,27 +139,59 @@ def _icechunk_store(prefix: str, snapshot: str | None = None):
     return session.store
 
 
+def _wis2_land(snapshot=None):
+    """The land-report group of the WIS2 archive as an xarray dataset (lazy)."""
+    import xarray as xr
+    return xr.open_zarr(_icechunk_store(WIS2, snapshot), group=WIS2_LAND_GROUP, consolidated=False)
+
+
+def _columns_at(ds, names, rows) -> dict:
+    """``rows`` (sorted indices) of the named columns, read chunk by chunk: the store is not in time
+    order, so one window's rows can lie far apart among millions of others."""
+    step = (ds[names[0]].encoding.get("preferred_chunks") or {}).get(ds[names[0]].dims[0]) or 524288
+    out = {n: [] for n in names}
+    for chunk in np.unique(rows // step):
+        here = rows[rows // step == chunk]
+        lo, hi = int(here[0]), int(here[-1]) + 1
+        for n in names:
+            out[n].append(ds[n][lo:hi].values[here - lo])
+    return {n: np.concatenate(v) for n, v in out.items()}
+
+
+def wis2_snow_span(*, snapshot=None):
+    """``(first, last)`` time (datetime64[s]) with a snow depth in the store, or None.  Stations that
+    report a time still to come are not counted."""
+    ds = _wis2_land(snapshot)
+    times = ds["time"].values.astype("datetime64[s]")
+    times = times[np.isfinite(ds["snow_depth"].values)]
+    times = times[times <= np.datetime64(datetime.now(timezone.utc).replace(tzinfo=None), "s")]
+    return (times.min(), times.max()) if times.size else None
+
+
 def read_wis2_snow(start, end, bbox=None, *, snapshot=None) -> dict:
-    """SYNOP snow depth and present weather in ``[start, end]`` from ``bkr/obs/wis2_land.icechunk``.
+    """SYNOP snow depth and present weather in ``[start, end]`` from ``bkr/obs/wis2.icechunk``
+    (``land/reports``).
 
     ``bbox`` is ``(south, north, west, east)``.  Returns equal-length arrays: ``station_id``, ``lat``,
     ``lon``, ``elev``, ``time`` (datetime64[s]), ``snow_depth`` (m, NaN when unreported), ``weather``
     (the raw 020003 code, NaN when unreported) and ``ptype`` (class index, ``UNKNOWN`` if absent).  A
     corrected report (higher ``update_sequence_number``) replaces the original for the station and time.
+    The store's quality flags are not applied.  A window with no report at all is warned about, naming
+    the store and its last date.
     """
-    import xarray as xr
-    ds = xr.open_zarr(_icechunk_store(WIS2_LAND, snapshot), consolidated=False)
+    ds = _wis2_land(snapshot)
     times = ds["time"].values.astype("datetime64[s]")
     t0, t1 = _np_time(start), _np_time(end)
-    # The store is time ordered by partition, not strictly; bound the slab by a scan of the time column.
     hits = np.nonzero((times >= t0) & (times <= t1))[0]
     if hits.size == 0:
+        span = wis2_snow_span(snapshot=snapshot)
+        warnings.warn(f"{WIS2} ({WIS2_LAND_GROUP}) holds no report in {t0}..{t1}; its last snow depth "
+                      f"is at {span[1] if span else 'no time at all'}", stacklevel=2)
         return _empty_wis2()
-    lo, hi = int(hits.min()), int(hits.max()) + 1
     names = ("station_id", "latitude", "longitude", "station_elevation", "time", "snow_depth",
              "present_weather", "update_sequence_number")
-    t = {n: ds[n][lo:hi].values for n in names}
-    keep = (t["time"].astype("datetime64[s]") >= t0) & (t["time"].astype("datetime64[s]") <= t1)
+    t = _columns_at(ds, names, hits)
+    keep = np.ones(hits.size, bool)
     lat = np.asarray(t["latitude"], np.float64)
     lon = np.asarray(t["longitude"], np.float64)
     keep &= np.isfinite(lat) & np.isfinite(lon)
@@ -548,7 +584,7 @@ def score_ptype(fc, valid, *, bbox=None, window_h=1.0, var=None) -> dict:
                          np.rint(nearest_sample(flat, flon, values, rows["lat"], rows["lon"])), UNKNOWN).astype(np.int8)
         label, extra = str(fc), {}
     out = categorical_scores(contingency(rows["ptype"], model))
-    out.update({"schema": "woof.obs.snowice-ptype/v1", "obs": "wis2_land present_weather", "forecast": label,
+    out.update({"schema": "woof.obs.snowice-ptype/v1", "obs": "wis2 land present_weather", "forecast": label,
                 "valid": valid.isoformat(), "reports": int(rows["ptype"].size), **extra})
     return out
 

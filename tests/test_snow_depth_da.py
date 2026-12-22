@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from woof.ingest import snow_depth_da as da
+from woof.obs import snow_ice_verif as verif
 
 VALID = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
 SB2, SO2 = da.PARAMS["sigma_b_m"] ** 2, da.PARAMS["sigma_o_m"] ** 2
@@ -467,3 +468,30 @@ def test_wrf_input_preparation_binds_the_analysis_and_a_restart_reuses_it(tmp_pa
                                           resume=tmp_path / "fresh" / "gpuwmrst_d01")
     with pytest.raises(ValueError):
         wrfinput_forecast.prepare_wrf_run(run, tmp_path / "on" / "input")
+
+
+def _land_fixture():
+    """Made-up reports laid out like ``wis2.icechunk`` ``land/reports``, not in time order."""
+    xr = pytest.importorskip("xarray")
+    nan = np.nan
+    times = np.array(["2030-01-02T00", "2030-01-01T00", "2030-01-02T00", "2030-01-03T00", "2030-01-02T00",
+                      "2099-01-01T00"], "datetime64[ns]")
+    columns = {"station_id": np.array(["a", "a", "a", "b", "c", "z"]), "latitude": [60.0, 60.0, 60.0, 61.0, nan, 62.0],
+               "longitude": [10.0] * 6, "station_elevation": [100.0] * 6, "time": times,
+               "snow_depth": [0.1, 0.5, 0.2, 0.3, 0.4, 9.0], "present_weather": [nan] * 6,
+               "update_sequence_number": [0, 0, 1, 0, 0, 0]}
+    return xr.Dataset({k: ("obs", np.asarray(v)) for k, v in columns.items()})
+
+
+def test_wis2_snow_reader_on_a_local_fixture(monkeypatch):
+    ds = _land_fixture()
+    monkeypatch.setattr(verif, "_wis2_land", lambda snapshot=None: ds)
+    rows = verif.read_wis2_snow(datetime(2030, 1, 1, 21), datetime(2030, 1, 2, 3))
+    assert rows["station_id"].tolist() == ["a"]        # the correction wins; no position, no report
+    assert rows["snow_depth"].tolist() == [0.2]
+    # rows far apart in the store are read chunk by chunk and keep their order
+    ds["station_id"].encoding["preferred_chunks"] = {"obs": 2}
+    got = verif._columns_at(ds, ("station_id", "snow_depth"), np.array([0, 3, 4]))
+    assert got["station_id"].tolist() == ["a", "b", "c"] and got["snow_depth"].tolist() == [0.1, 0.3, 0.4]
+    with pytest.warns(UserWarning, match=r"wis2\.icechunk .*no report.*2030-01-03T00:00:00"):
+        assert not verif.read_wis2_snow(datetime(2031, 1, 1), datetime(2031, 1, 2))["station_id"].size
