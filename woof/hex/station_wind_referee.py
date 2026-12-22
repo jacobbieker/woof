@@ -6,7 +6,8 @@ where the ASOS referee (CONUS only) cannot reach.
 
 Observations, read-only, from the Source Cooperative icechunk store ``bkr/obs/wis2.icechunk``, group
 ``land/reports`` (WMO WIS2 land SYNOP reports, flat: one row per station report, from late October
-2026). The store's quality flags are not applied.
+2026). Its quality flags are applied only with ``WOOF_WIS2_QC=1``
+(:mod:`woof.obs.wis2_qc`).
 
 A report is matched to the frame whose valid time it carries to the minute (SYNOP reports
 are filed on the hour). Only anemometers at 8 to 12 m (or with no stated height, which in
@@ -37,6 +38,8 @@ import warnings
 from datetime import datetime, timezone
 
 import numpy as np
+
+from woof.obs import wis2_qc
 
 from .sonde_profile_referee import (BANDS, BUCKET, band_of, history_frames, nearest_cells, paired_interval,
                                     unit_vectors, usable_cells)
@@ -124,7 +127,8 @@ def reports_from(ds, valid_times):
                       f"{keys.min()}..{keys.max()}; its last is at "
                       f"{past.max().astype('datetime64[s]') if past.size else 'no time at all'}", stacklevel=2)
         return {v: [] for v in valid_times}
-    table = _columns_at(ds, FIELDS, rows)
+    table = _columns_at(ds, FIELDS + wis2_qc.quality_names(("10m_wind_speed",)), rows)
+    wis2_qc.apply(table, ("10m_wind_speed",), "land")
     return select_reports(table, valid_times)
 
 
@@ -217,7 +221,8 @@ def score(history_dir, case, arm, *, reports=None, mask_file=None, terrain_file=
             "reports": {f["valid"].strftime("%Y-%m-%dT%HZ"): len(reports.get(f["valid"], [])) for f in hourly},
             "pairs": len(pairs), "rejected_stations": sorted(rejected),
             "qc": {"sensor_height_m": list(SENSOR_HEIGHT_M), "max_terrain_diff_m": MAX_TERRAIN_DIFF_M,
-                   "initial_departure_m_s": INITIAL_DEPARTURE_M_S},
+                   "initial_departure_m_s": INITIAL_DEPARTURE_M_S,
+                   **({"wis2_qc": True} if wis2_qc.enabled() else {})},
             "table": summarise(pairs)}
 
 

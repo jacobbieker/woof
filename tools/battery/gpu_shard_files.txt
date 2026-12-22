@@ -2668,6 +2668,7 @@ tests/test_radar_tten_cycle_gpu.py
 tests/test_radiation_allocation_bound.py
 tests/test_radtran_kernel_words_gpu.py
 tests/test_radtran_wrf_diagnostic.py
+tests/test_rda_host_tables_gpu.py
 tests/test_relocation_output_refs_gpu.py
 tests/test_resident_health_ledger_gpu.py
 tests/test_ring_frame.py

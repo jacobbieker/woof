@@ -1735,15 +1735,22 @@ class MpasColumnBatchPhysics:
         # The two lazily-born carriers may legitimately exist in the
         # payload but not yet on a fresh seam; every OTHER asymmetry is
         # a coverage error.
-        lazy = {}
+        lazy, unborn = {}, []
         for key in _LAZY_RESTART_KEYS:
             if key in stored and key not in live:
                 lazy[key] = stored.pop(key)
             elif key in live and key not in stored:
-                raise ValueError(
-                    f"restart payload lacks {key!r} but this seam "
-                    "already carries live state for it; restore into a "
-                    "freshly constructed seam")
+                # A payload exported before the first step never had the
+                # carrier born: drop this seam's one below, which leaves it
+                # as a freshly constructed seam has it.  A stepped payload
+                # without it is missing state, and stays refused.
+                if payload["scalars"].get("step_index") != 0:
+                    raise ValueError(
+                        f"restart payload lacks {key!r} but this seam "
+                        "already carries live state for it; restore into a "
+                        "freshly constructed seam")
+                del live[key]
+                unborn.append(key)
         # Correct mode WB1's settled-cloud pair joined aerosol-aware
         # Thompson seams after their payloads existed.  It is output only
         # (no prognostic word reads it), so a payload written before it
@@ -1776,6 +1783,11 @@ class MpasColumnBatchPhysics:
         if "radiation/o33d_grid" in lazy:
             driver.radiation_callable._o33d_grid = np.asarray(
                 lazy["radiation/o33d_grid"])
+        if "cumulus/w0avg" in unborn:
+            adapter = driver.cumulus_callable
+            adapter.w0avg = adapter._history_state = None
+        if "radiation/o33d_grid" in unborn:
+            driver.radiation_callable._o33d_grid = None
         scalars = payload["scalars"]
         self._step_index = int(scalars["step_index"])
         state.elapsed_seconds = float(scalars["elapsed_seconds"])

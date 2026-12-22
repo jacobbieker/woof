@@ -391,11 +391,13 @@ extern "C" __global__ void ocn_diag_attenuation_e3sm(
 // ocn_diagnostic_solve_ssh without land ice: pressureAdjustedSSH over
 // nCellsHalo(1) cells
 extern "C" __global__ void ocn_diag_pressure_adjusted_ssh_e3sm(
-    rk *pressureAdjustedSSH, const rk *ssh, const rk *seaIcePressure, int nCells, rk gravityRhoSw)
+    rk *pressureAdjustedSSH, const rk *ssh, const rk *seaIcePressure, const rk *landIceDraftForSsh, int nCells,
+    int withLandIce, rk gravityRhoSw)
 {
     const int iCell = e3d_thread();
     if (iCell >= nCells) return;
-    pressureAdjustedSSH[iCell] = A(ssh[iCell], D(seaIcePressure[iCell], gravityRhoSw));
+    const rk adjusted = A(ssh[iCell], D(seaIcePressure[iCell], gravityRhoSw));
+    pressureAdjustedSSH[iCell] = withLandIce ? S(adjusted, landIceDraftForSsh[iCell]) : adjusted;
 }
 
 // ... gradSSH over nEdgesHalo(1) edges, masked by edgeMask at minLevelEdgeBot

@@ -47,17 +47,20 @@ E3SM:
   divergence summed to ``maxLevelEdgeTop`` as E3SM's is;
 * the bulk wind stress, thickness, heat and salt fluxes and the short-wave
   absorption are :mod:`.forcing`;
+* the land-ice fluxes and the subglacial runoff are :mod:`.land_ice`
+  (:func:`.land_ice.pre_step` before each step, as :func:`run_case` does);
 * ``ocn_time_integrator_rk4`` ('RK4') is :mod:`.rk4`.
 
 Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
 (:mod:`.constants`), ``woof_e3sm_ri_unset_levels`` (:mod:`.diagnostics`),
 ``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`),
-``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`) and
+``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`), ``woof_exponential_decay``
+(:func:`.forcing.tracer_forcings`) and
 ``woof_e3sm_ab2_filtered_thickness`` (AB2's recomputed thickness takes the
 high-frequency thickness, which E3SM leaves out there though the tracer
 tendency's vertical transport had it, so a uniform tracer would not stay
-uniform); exact mode is E3SM's arithmetic word for word. What the lane does not carry (CVMix, GOTM,
-the land-ice forcing, KPP, tidal forcing,
+uniform); exact mode is E3SM's arithmetic word for word. What the lane does not carry (GOTM,
+tidal forcing,
 columns below the top) is refused by name (:func:`check_config`, :func:`tendency.check_mesh`).
 """
 from __future__ import annotations
@@ -78,7 +81,7 @@ from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 
 from . import constants
 from . import diagnostics as e3diag
-from . import eddy, rk4
+from . import cvmix, eddy, land_ice, outside_columns, rk4
 from . import forcing as surface
 from . import tendency, tracer_advection, vertical_remap, vmix
 
@@ -86,7 +89,6 @@ from . import tendency, tracer_advection, vertical_remap, vmix
 #: refuse; tools/e3sm_ocean_oracle/stubs_unported.F90), with the value the
 #: lane carries
 NOT_COMPILED = {
-    "config_use_cvmix": False,  # CVMix pin 52aac958: not built
     "config_use_gotm": False,
     "config_use_ecosysTracers": False,
     "config_use_DMSTracers": False,
@@ -119,6 +121,7 @@ SI_CHECK_EVERY = 8
 
 def check_config(configs: dict) -> None:
     """Refuse, by name, an E3SM option the lane has no code for."""
+    outside_columns.mode(configs)
     for knob, carried in NOT_COMPILED.items():
         value = configs.get(knob, carried)
         if value != carried:
@@ -257,6 +260,20 @@ def integrator(configs: dict) -> str:
 
 
 def split_init(*, pools: dict, configs: dict, dt: float | None = None) -> None:
+    """The integrator's init (:func:`_integrator_init`), with the values outside
+    the columns set or refused around it (:mod:`.outside_columns`): call
+    it once before the first step, with every integrator."""
+    outside_columns.check_water(pools=pools, configs=configs, given=outside_columns.baroclinic_given(
+        pools["mesh"], configs, integrator(configs)))
+    outside_columns.define(pools=pools, configs=configs)
+    outside_columns.check_water(pools=pools, configs=configs,
+                                beside=outside_columns.beside_reads(configs, integrator(configs)),
+                                cleared=outside_columns.edges_cleared(pools["mesh"], configs, integrator(configs)))
+    _integrator_init(pools=pools, configs=configs, dt=dt)
+    outside_columns.clear_fill(pools=pools, configs=configs)
+
+
+def _integrator_init(*, pools: dict, configs: dict, dt: float | None) -> None:
     """``ocn_time_integration_split_init`` ('split_explicit'),
     ``ocn_time_integration_split_ab2_init`` ('split_explicit_ab2') or
     ``ocn_time_integration_si_init`` ('split_implicit', which needs ``dt``)
@@ -444,6 +461,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     (``normalVelocityTendOld``, ``CoriolisTermOld``), and ends by recomputing
     the thickness from the mean of the new and current thicknesses.
     ``checkpoint(label)``, when given, is called where the dev trace dumps.
+    With land ice or subglacial runoff on, the caller runs
+    :func:`land_ice.pre_step` before each step, ahead of the eddies'.
     With GM or the submesoscale eddies on, the caller runs :func:`eddy.init`
     once and :func:`eddy.pre_step` before each step (as :func:`run_case`
     does): the step reads their bolus and mixed-layer eddy velocities.
@@ -455,7 +474,10 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     d, f, td = pools["diagnostics"], pools["forcing"], pools["tend"]
     tt, tsf, vm = pools["tracersTend"], pools["tracersSurfaceFlux"], pools["verticalMesh"]
     check_config(configs)
-    surface.check_pools(mesh=m, forcing=f, sw_forcing=pools.get("swForcing"), configs=configs)
+    surface.check_pools(pools=pools, configs=configs)
+    cvmix.check_pools(pools=pools, configs=configs)
+    land_ice.check_pools(pools=pools, configs=configs)
+    outside_columns.define(pools=pools, configs=configs)
     if integrator(configs) == "RK4":
         rk4.rk4_step(dt=dt, pools=pools, configs=configs, launch=_launch, surface_fields=_surface_fields)
         return
@@ -619,7 +641,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         ck("tendthick")
         tendency.tend_tracer(dt=dt, mesh=m, layer_thickness=st["layerThickness@2"], tracers=tracers_at(2),
                              tracers_tend=tt, tracers_surface_flux=tsf, diagnostics=d, forcing=f, configs=configs,
-                             launch=_launch, sw_forcing=pools.get("swForcing"))
+                             launch=_launch, forcing_pools=pools)
         ck("tendtracer")
         h_cur, h_new = st["layerThickness"], st["layerThickness@2"]
         tr_cur, tr_new = tr["activeTracers"], tr["activeTracers@2"]
@@ -670,7 +692,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     diag(2)
     ck("diagA")
     vmix.vmix_implicit(dt=dt, mesh=m, state=state_at(2), tracers=tracers_at(2), diagnostics=d, forcing=f,
-                       configs=configs, launch=_launch)
+                       configs=configs, launch=_launch, tracers_level1=tr["activeTracers"], tracers_surface_flux=tsf)
     ck("vmix")
     if remap:
         vertical_remap.remap_state(mesh=m, state=st, tracers=tr["activeTracers@2"], vertical_mesh=vm, diagnostics=d,
@@ -682,6 +704,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         st["layerThickness@2"][:nc] = st["layerThickness"][:nc]
     diag(2)
     ck("diagB")
+    land_ice.effective_density(mesh=m, state=st, forcing=f, configs=configs)
     _surface_fields(mesh=m, state=st, diagnostics=d, forcing=f, configs=configs)
     eddy.reconstruct(mesh=m, diagnostics=d, configs=configs)
     ck("avg")
@@ -723,6 +746,8 @@ def _surface_fields(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict
         np.float64(constants.OCEAN["T0_Kelvin"])))
     _launch("ocn_ss_avg_fw_temperature_flux_e3sm", n_forcing, (
         f["avgTotalFreshWaterTemperatureFlux"], f["totalFreshWaterTemperatureFlux"], i32(n_forcing), i32(n_acc)))
+    land_ice.coupler_means(state=st, diagnostics=d, forcing=f, n_cells=n_forcing, n_accumulated=n_acc,
+                           configs=configs, launch=_launch)
     f["nAccumulatedCoupled"] = n_acc + 1
 
 
@@ -1090,10 +1115,13 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
                             diagnostics=dev["diagnostics"], forcing=dev["forcing"], vertical_mesh=dev["verticalMesh"],
                             configs=configs)
     # ocn_forward_mode_run before ocn_timestep (the driver's GM_init ran at its init)
+    land_ice.pre_step(dt=case["dt"], mesh=dev["mesh"], state=st, diagnostics=dev["diagnostics"],
+                      forcing=dev["forcing"], configs=configs)
     eddy.init(mesh=dev["mesh"], diagnostics=dev["diagnostics"], configs=configs)
     eddy.pre_step(mesh=dev["mesh"], state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh")},
                   diagnostics=dev["diagnostics"], configs=configs,
-                  tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")})
+                  tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")},
+                  forcing=dev["forcing"])
     split_step(dt=case["dt"], n_btr_subcycles=int(configs["nBtrSubcycles"]), pools=dev, configs=configs,
                first_step=True)  # the driver runs the initial step
     return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in oracle.fields(case)

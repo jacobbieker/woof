@@ -32,6 +32,8 @@ import numpy as np
 
 from woof.verify.e3sm_ocean_merge_oracle import word_mismatches  # noqa: F401
 
+from .e3sm_oracle_io import uniform as _uniform
+
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_seaice_coupling"
 
 AEROSOL_X2I = ("Faxa_bcphidry Faxa_bcphodry Faxa_bcphiwet Faxa_ocphidry Faxa_ocphodry Faxa_ocphiwet "
@@ -116,11 +118,6 @@ def _x2i_list(spec) -> list[str]:
 
 def _i2x_list(spec) -> list[str]:
     return [n for n in I2X_BASE if n not in spec["i2x_drop"]] + list(spec["i2x_extra"])
-
-
-def _uniform(rng, low: float, high: float, n) -> np.ndarray:
-    """``rng.random`` scaled with separate numpy operations (no contraction)."""
-    return (rng.random(n) * (high - low)) + low
 
 
 def _sin_cos(t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

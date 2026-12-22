@@ -50,6 +50,7 @@ Everything else is refused by :func:`step_geometry`.
 from __future__ import annotations
 
 import dataclasses
+import math
 from dataclasses import dataclass
 
 import numpy as np
@@ -551,7 +552,7 @@ def _dycore_boundary(cfg, axis: str) -> bool:
 
 
 def step_geometries(state, cfg, nstep: int, *, physics: str | None = None,
-                    intervals: str = "one") -> tuple:
+                    intervals: str = "one", configs=None) -> tuple:
     """Geometries for ``nstep`` chained strict steps from ``state``.  The
     first follows the state (a cold state, without WRF's carried muts,
     diagnoses on rk_step 1); every later step follows a strict step, so it
@@ -559,9 +560,21 @@ def step_geometries(state, cfg, nstep: int, *, physics: str | None = None,
     :func:`step_geometry`.  ``intervals`` (specified only): ``"one"``
     refuses a step the start's boundary interval does not serve,
     ``"many"`` gives each step its own interval's time
-    (:func:`boundary_schedule`)."""
+    (:func:`boundary_schedule`).  ``configs``: each step's own ``cfg``
+    (:func:`step_configs`; its ``dt`` and ``time_step_sound``)."""
     if intervals not in ("one", "many"):
         raise ValueError(f"intervals is 'one' or 'many', got {intervals!r}")
+    if configs is not None:
+        configs = step_configs(cfg, nstep, configs)
+        times = [None] * nstep
+        if cfg.specified:
+            plan = boundary_schedule(state, cfg, nstep, [float(c.dt) for c in configs])
+            if intervals == "one" and plan[-1][0]:
+                raise NotImplementedError("the P3a step TL/AD does not cover: a window reaching another boundary "
+                                          "interval (intervals='one')")
+            times = [t for _, t in plan]
+        return tuple(step_geometry(state, c, step=k, physics=physics, times=times[k], **(
+            {} if k == 0 else dict(reuse_first=True, carried=True))) for k, c in enumerate(configs))
     if cfg.specified:   # each step reads its own boundary time
         times = [None] * nstep
         if intervals == "many":
@@ -601,22 +614,52 @@ def _boundary_times(state, cfg, step: int) -> tuple:
     return t - first.start_seconds, end - first.start_seconds
 
 
-def boundary_schedule(state, cfg, nstep: int) -> list:
+def step_configs(cfg, nstep: int, configs) -> tuple:
+    """``configs`` checked: ``nstep`` RunConfigs that differ from ``cfg``
+    only in what an adaptive clock derives each step
+    (``adaptive_clock.ADAPTIVE_DERIVED_RUN_FIELDS``: the step and its
+    acoustic substep count)."""
+    from woof.core.adaptive_clock import ADAPTIVE_DERIVED_RUN_FIELDS as derived
+    configs = tuple(configs)
+    if len(configs) != nstep:
+        raise ValueError(f"{len(configs)} step configurations for a window of {nstep} steps")
+    for k, c in enumerate(configs):
+        if dataclasses.replace(c, **{n: getattr(cfg, n) for n in derived}) != cfg:
+            raise ValueError(f"step {k}'s configuration differs from the window's in more than {sorted(derived)}")
+        if not float(c.dt) > 0:
+            raise ValueError(f"step {k} is {c.dt} s long")
+    return configs
+
+
+def step_weights(state, cfg, dtype) -> dict:
+    """The Davies weights of a step of ``cfg.dt`` (they hold WRF's
+    ``fcx``/``gcx`` per second scaled by the step), by the step dict's names."""
+    import cupy as cp
+    from woof.ingest import lateral_bc as L
+    fcx, gcx = L._relaxation_context(state, cfg)[2]
+    return {n: cp.ascontiguousarray(cp.asarray(a).astype(dtype, copy=True))
+            for n, a in (("lbc_fcx", fcx), ("lbc_gcx", gcx))}
+
+
+def boundary_schedule(state, cfg, nstep: int, seconds=None) -> list:
     """``(j, (dtbc, dtbc_end))`` of each of ``nstep`` steps after ``state``
     for a window over several boundary intervals: ``j`` counts from the
     interval the window starts in.  WRF reads the next record at the start
     of the step that begins on its time (med_latbound_in, ``dtbc = 0``),
     so a step ending on an interval's end takes spec_bdy_final's values
     from that interval's own tables at its end.  An interval must start
-    and end on a step."""
+    and end on a step.  ``seconds``: each step's length (``cfg.dt``)."""
     bounds = state.lateral_boundaries
-    t0, dt = float(state.elapsed_seconds), float(cfg.dt)
+    t0 = float(state.elapsed_seconds)
+    seconds = [float(cfg.dt)] * nstep if seconds is None else [float(x) for x in seconds]
     ivs = list(bounds.intervals)
     first = next(i for i, iv in enumerate(ivs) if iv is bounds.interval_at(t0))
-    tol = 1e-6 * dt
+    tol = 1e-6 * min(seconds)
     out, j = [], first
-    for k in range(nstep):
-        t = t0 + k * dt
+    starts = ([t0 + k * seconds[0] for k in range(nstep)] if len(set(seconds)) == 1
+              else [t0 + math.fsum(seconds[:k]) for k in range(nstep)])
+    for k, dt in enumerate(seconds):
+        t = starts[k]
         while t > ivs[j].end_seconds - tol:
             if j + 1 >= len(ivs):
                 raise ValueError(f"the window's step {k} starts at {t:g} s, past the last boundary interval "
