@@ -99,6 +99,11 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
             "breakage": "MYNN's saturation mixing ratio has a pole where the vapour pressure reaches the air "
                         "pressure; under the 80-level, 50 km lid (s2s80-v1) the top levels reach it, MYNN goes NaN "
                         "in one column and the dycore refuses the step (x1.40962 120 km, 2026-11-05T00 at step 51)"},
+    # OB5 (W09): ddmf_jpl's qcn reaches condensation_edmf unset (bl_mynn_subroutines.F90:7585-7589); correct
+    # mode starts it at 0 (bl_mynn_v842.MYNN_TEXT_CORRECTIONS).  Only config_mynn_edmf = 1 with config_mynn_edmf_dd = 1 reaches it.
+    "OB5": {"slots": {"pbl": ("bl_mynn",)},
+            "owners": {"pbl": _PBL_MYNN},
+            "breakage": "the downdraft's first condensation call reads an unset cloud water as its first guess"},
     # RP4: refused at resolution, see resolve_namelist (native correct mode refuses it too).
     "RP4": {"slots": {}, "owners": {},
             "breakage": "config_mynn_tkeadvect resets TKE to the never-advected qke_adv every call"},
@@ -674,6 +679,8 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("RP9")
         if int(options.get("config_mynn_mixlength", 2)) == 1:
             active.add("RP8")
+        if int(options.get("config_mynn_edmf", 1)) == 1 and int(options.get("config_mynn_edmf_dd", 0)) == 1:
+            active.add("OB5")  # ddmf_jpl runs only inside bl_mynn_edmf (bl_mynn.F90:878-934)
     if on("seaice") and on("land_surface") and options.get("config_frac_seaice", False):
         active.add("RP3")
     if on("pbl") and selectors["pbl"] == "bl_mynn" and options.get("config_mynn_tkeadvect", False):
