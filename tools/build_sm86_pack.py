@@ -70,7 +70,10 @@ def main():
     args = parser.parse_args()
     if args.hex:
         return build_hex(args)
-    from build_firstrun_pack import unbindable
+    try:
+        from tools.build_firstrun_pack import unbindable
+    except ImportError:  # run as a path: tools/ itself is on sys.path
+        from build_firstrun_pack import unbindable
     from woof import kernel_aot as aot
     from woof.kernel_aot_build import build
     from woof.kernel_pack import read, write

@@ -108,6 +108,22 @@ def model_to_geovars(geom: HexVarGeometry, state: Mapping[str, np.ndarray], name
     return out
 
 
+def neutral_10m_winds(geom: HexVarGeometry, fields: Mapping[str, np.ndarray], roughness) -> dict[str, np.ndarray]:
+    """``u10`` and ``v10`` for a background without them (opt-in; MPAS-JEDI has no such fallback): the lowest
+    level's cell wind times ``log(10 / z0) / log(z1 / z0)``, the neutral profile over ``roughness`` z0 (metres, a
+    number or (nCells,))."""
+
+    if geom.zgrid is None:
+        raise GeoVaLsRefusal("neutral 10 m winds need the geometry's zgrid")
+    z0 = np.broadcast_to(np.asarray(roughness, dtype=np.float64), (geom.n_cells,))
+    z1 = geom.zmid[:, 0] - geom.zgrid[:, 0]
+    if not np.all((z0 > 0.0) & (z0 < np.minimum(z1, 10.0))):
+        raise GeoVaLsRefusal("neutral 10 m winds: the roughness must lie between 0 and both 10 m and the lowest level")
+    f = np.log(10.0 / z0) / np.log(z1 / z0)
+    return {"u10": np.asarray(fields["uReconstructZonal"], dtype=np.float64)[:, 0] * f,
+            "v10": np.asarray(fields["uReconstructMeridional"], dtype=np.float64)[:, 0] * f}
+
+
 def _to_geoval(interp: BarycentricInterpolator, field: np.ndarray) -> np.ndarray:
     v = interp.apply(field)
     return v[:, None] if v.ndim == 1 else v[:, ::-1].copy()
