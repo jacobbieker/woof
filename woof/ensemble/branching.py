@@ -8,6 +8,10 @@ end.  Members share one prepared source, so the boundary trajectory after
 ``h`` is the control's.  The cost is about ``C + (N - 1) C (T - h) / T``
 against ``N C`` for the full ensemble.
 
+In a nest tree every domain is restored from the control's checkpoint set and
+takes the member's perturbation at ``h``. Only nests that are fixed and present
+from the initial time are admitted.
+
 Before ``h`` only the control exists: the collector publishes no ensemble
 statistics for those output times (their frames are retired as
 ``unavailable`` with :data:`SUPPRESSED_REASON`), and the control's own
@@ -70,11 +74,37 @@ def validate_branch_experiment(hours, experiment):
         raise ValueError(f"[ensemble] branch_at_hours = {hours:g} h is not a multiple of "
                          f"restart_interval_s = {interval:g} s, so the control writes no checkpoint at "
                          "the branch time. Next: choose a multiple, or a restart interval that divides it")
-    domains = tuple(getattr(experiment, "domains", ()) or ())
-    if len(domains) > 1:
-        raise ValueError("[ensemble] branch_at_hours supports single-domain ensembles in this version; "
-                         "a nested control's checkpoint would also need every nest's branch rule")
+    _refuse_unbranchable_nests(experiment)
     return seconds
+
+
+def _refuse_unbranchable_nests(experiment):
+    """Nests that are fixed and present from the initial time branch; refuse the rest by name.
+
+    Every such nest is in the control's checkpoint at h and takes the member's
+    perturbation there, as its parent does. A domain that appears later, moves
+    or steps a partial column has no branch rule yet.
+    """
+    domains = tuple(getattr(experiment, "domains", ()) or ())
+    if len(domains) < 2:
+        return
+    reasons = []
+    for domain in domains:
+        grid = getattr(domain, "grid_id", "?")
+        start = getattr(domain, "start_time", None)
+        if start is not None and start != experiment.start_time:
+            reasons.append(f"d{grid} starts after the initial time")
+        if getattr(domain, "spawn", None) is not None:
+            reasons.append(f"d{grid} is spawned during the run")
+        if getattr(domain, "partial_nest", None) is not None:
+            reasons.append(f"d{grid} is a partial-depth nest")
+    relocation = getattr(experiment, "relocation", None)
+    if (relocation is not None and getattr(relocation, "enabled", False)
+            and (getattr(relocation, "follow", None) is not None or getattr(relocation, "moves", None))):
+        reasons.append("[relocation] moves a nest")
+    if reasons:
+        raise ValueError("[ensemble] branch_at_hours branches nests that are fixed and present from the "
+                         "initial time; " + "; ".join(reasons))
 
 
 def branch_descriptor(descriptor, *, hours, control_member_id, parent):

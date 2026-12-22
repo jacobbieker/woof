@@ -6,6 +6,7 @@ the post-restore seam, the receipts and the default being unchanged.
 """
 from contextlib import nullcontext
 from datetime import datetime
+from datetime import timedelta
 import json
 from types import SimpleNamespace
 
@@ -126,11 +127,63 @@ def test_branching_refuses_what_it_cannot_branch(change, words):
     ({"restart_interval_s": 0}, "restart_interval_s is 0"),
     ({"restart_interval_s": 25}, "not a multiple"),
     ({"run_seconds": 30}, "not before the end"),
-    ({"domains": 2}, "single-domain"),
 ])
 def test_branch_time_the_control_cannot_checkpoint_is_refused(kwargs, words):
     with pytest.raises(ValueError, match=words):
         branching.validate_branch_experiment(HALF, experiment(**kwargs))
+
+
+def nested(**child):
+    value = experiment(domains=2)
+    for name, item in child.items():
+        setattr(value.domains[1], name, item)
+    return value
+
+
+def test_fixed_nests_present_from_the_start_are_admitted():
+    assert branching.validate_branch_experiment(HALF, nested()) == 30.0
+    assert branching.validate_branch_experiment(HALF, nested(start_time=START)) == 30.0
+
+
+@pytest.mark.parametrize("child, words", [
+    ({"start_time": START + timedelta(seconds=30)}, "d2 starts after the initial time"),
+    ({"spawn": object()}, "d2 is spawned during the run"),
+    ({"partial_nest": object()}, "d2 is a partial-depth nest"),
+])
+def test_nests_without_a_branch_rule_are_refused_by_name(child, words):
+    with pytest.raises(ValueError, match=words):
+        branching.validate_branch_experiment(HALF, nested(**child))
+
+
+def test_a_moving_nest_is_refused():
+    value = nested()
+    value.relocation = SimpleNamespace(enabled=True, follow=object(), moves=())
+    with pytest.raises(ValueError, match="moves a nest"):
+        branching.validate_branch_experiment(HALF, value)
+    value.relocation = SimpleNamespace(enabled=True, follow=None, moves=())
+    assert branching.validate_branch_experiment(HALF, value) == 30.0
+
+
+def test_every_domain_of_a_restored_tree_is_perturbed_once(tmp_path, kernels):
+    request = EnsembleRequest.from_mapping(branched_request())
+    plan = branching.BranchPlan(request, nested(), member_order=(0, 1, 2), root=tmp_path)
+    plan.parent = {"files": []}
+    nodes = [SimpleNamespace(cfg=SimpleNamespace(grid_id=g), state=SimpleNamespace(elapsed_seconds=30.0))
+             for g in (1, 2)]
+    record = []
+    apply = plan.restored_callback(1, perturbation=SURFACE, seed=74, record=record.append)
+    model = SimpleNamespace(walk_parent_first=lambda: nodes)
+    apply(model=model)
+    apply(model=model)
+    assert [row["domain_id"] for row in record[0]["domains"]] == [1, 2] and len(record) == 1
+    assert [call["seed"] for call in kernels] == [74, 74]
+
+
+def test_the_tree_runner_calls_the_branch_seam_before_the_health_gate():
+    import inspect
+    from woof.prepared_domain_tree_forecast import run_prepared_tree
+    source = inspect.getsource(inspect.unwrap(run_prepared_tree))
+    assert 0 < source.index("apply_current_member_branch(model, restart_info") < source.index("initial_health = {}")
 
 
 def test_control_runs_first_and_branches_restore_its_checkpoint_at_h(tmp_path, identity, kernels):
