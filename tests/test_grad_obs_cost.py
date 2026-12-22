@@ -448,12 +448,11 @@ def test_no_forecast_path_imports_woof_grad():
     assert out.stdout.strip() == ""
 
 
-def test_far_apart_soundings_are_read_as_separate_blocks(monkeypatch):
+def test_far_apart_soundings_are_read_as_separate_blocks():
     xr = pytest.importorskip("xarray")
     ds = xr.Dataset({"pressure": ("l", np.arange(20.0))})
-    monkeypatch.setattr(obs_stores, "LEVEL_GAP", 2)
     first, count = np.array([15, 0, 3]), np.array([2, 3, 2])
-    offset, level = obs_stores._level_blocks(ds, first, count, ("pressure",))
+    offset, level = obs_stores.level_blocks(ds, first, count, ("pressure",), gap=2)
     for n in range(first.size):
         got = level["pressure"][offset[n]:offset[n] + count[n]]
         assert got.tolist() == list(range(first[n], first[n] + count[n]))
