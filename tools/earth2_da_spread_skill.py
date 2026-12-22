@@ -160,9 +160,11 @@ def at_reports(frame, key, rows):
     return values
 
 
-def spread_skill(model, observed, scale=1.0, sigma=None) -> dict:
+def spread_skill(model, observed, scale=1.0, sigma=None, weights=None) -> dict:
     """Spread and ensemble-mean skill of ``model`` (members x reports) against ``observed``; with ``sigma`` (sigma_o
-    per report, in the reports' units) also the spread with the observation error added."""
+    per report, in the reports' units) also the spread with the observation error added. ``weights``: one mass per
+    member; the mean, spread and the (1 + 1/N_eff) factor are then member-weighted (equal masses: the same words)."""
+    from woof.ensemble import weighted_scores as ws
     model = np.asarray(model, dtype=np.float64) * scale
     observed = np.asarray(observed, dtype=np.float64) * scale
     usable = np.isfinite(observed) & np.all(np.isfinite(model), axis=0)
@@ -172,15 +174,16 @@ def spread_skill(model, observed, scale=1.0, sigma=None) -> dict:
     model, observed = model[:, usable], observed[usable]
     if sigma is not None:
         sigma = np.asarray(sigma, dtype=np.float64)[usable] * scale
-    mean = model.mean(axis=0)
+    mean = ws.weighted_mean(model, weights)
     error = observed - mean
     rmse = float(np.sqrt(np.mean(error ** 2)))
-    spread = float(np.sqrt(np.mean(model.var(axis=0, ddof=1))))
+    spread = float(np.sqrt(np.mean(ws.variance(model, weights))))
     control = observed - model[0]
     out = {"n": int(usable.sum()), "members": int(members), "mean_bias": round(float(error.mean()), 4),
            "rmse_mean": round(rmse, 4), "rmse_control": round(float(np.sqrt(np.mean(control ** 2))), 4),
            "spread": round(spread, 4),
-           "spread_adjusted": round(spread * float(np.sqrt((members + 1) / members)), 4),
+           "spread_adjusted": round(spread * (float(np.sqrt((members + 1) / members)) if ws.normalized(weights, members) is None
+                                              else ws.consistency_factor(weights, members)), 4),
            "spread_over_rmse": round(spread / rmse, 4) if rmse else None}
     if sigma is not None and np.isfinite(sigma).any():
         sigma_rms = float(np.sqrt(np.nanmean(sigma ** 2)))  # a report without a pressure has no sigma_o
@@ -218,11 +221,12 @@ def obs_sigma(key, rows, table=None):
     return out
 
 
-def score(frames, sets, gross=None, table=None, obs_error=False) -> dict:
+def score(frames, sets, gross=None, table=None, obs_error=False, weights=None) -> dict:
     """Spread-skill per report set (and per sonde set at 500 hPa) for frames opened as xarray Datasets.
 
     ``gross``: K of the opt-in gross-error check (see the module notes); None scores every report.
-    ``obs_error``: add the OBSPROC sigma_o to the spread (``--obs-error``)."""
+    ``obs_error``: add the OBSPROC sigma_o to the spread (``--obs-error``).
+    ``weights``: one mass per frame (``--weights``); the scores are then member-weighted."""
     result = {}
     for key, rows in sets.items():
         if not len(rows):
@@ -237,11 +241,11 @@ def score(frames, sets, gross=None, table=None, obs_error=False) -> dict:
             observed = np.where(bad, np.nan, observed)
         scale = 1000.0 if key == "sonde_q" else 1.0
         added = sigma if obs_error else None
-        result[key] = spread_skill(model, observed, scale, added)
+        result[key] = spread_skill(model, observed, scale, added, weights)
         if key.startswith("sonde_"):
             mask = rows["level"].to_numpy() == 500
             result[key + "_500"] = spread_skill(model[:, mask], observed[mask], scale,
-                                                None if added is None else added[mask])
+                                                None if added is None else added[mask], weights)
             if bad is not None:
                 result[key + "_500"]["gross_rejected"] = int(bad[mask].sum())
         if bad is not None:
@@ -276,6 +280,9 @@ def main(argv=None) -> int:
                         help="leave out reports with |O - control| > K * OBSPROC sigma_o (WRFDA uses 5); default off")
     parser.add_argument("--obs-error", action="store_true",
                         help="also score the spread with OBSPROC sigma_o added, sqrt(spread^2 + sigma_o^2); default off")
+    parser.add_argument("--weights", default=None, metavar="MEMBER=MASS,...",
+                        help="one probability mass per member: spread and skill are member-weighted (reliability-"
+                             "weighted spread, the 1 + 1/N_eff factor); default equal members")
     args = parser.parse_args(argv)
     frames_by_member = member_frames(args.folder)
     if len(frames_by_member) < 2:
@@ -287,7 +294,13 @@ def main(argv=None) -> int:
     try:
         if args.gross_error is not None and not args.gross_error > 0:
             raise SystemExit("--gross-error K needs K > 0")
-        scores = score(frames, sets, gross=args.gross_error, obs_error=args.obs_error)
+        masses = None
+        if args.weights:
+            given = dict(part.partition("=")[::2] for part in args.weights.split(","))
+            if set(given) != set(map(str, frames_by_member)):
+                raise SystemExit("--weights names one MEMBER=MASS for each member: " + ", ".join(map(str, frames_by_member)))
+            masses = [float(given[str(name)]) for name in frames_by_member]
+        scores = score(frames, sets, gross=args.gross_error, obs_error=args.obs_error, weights=masses)
     finally:
         for frame in frames:
             frame.close()

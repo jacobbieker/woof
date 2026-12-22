@@ -798,3 +798,16 @@ def test_spread_skill_obs_error_is_opt_in_and_adds_obsproc_sigma():
     assert np.isclose(got["spread_total"], np.hypot(got["spread"], sigma), atol=1e-3)
     assert np.isclose(got["spread_total_over_rmse"], got["spread_total"] / got["rmse_mean"], atol=1e-3)
     assert {k: v for k, v in added["sonde_u"].items() if k in plain["sonde_u"]} == plain["sonde_u"]
+
+
+def test_spread_skill_member_weights_are_default_when_given_and_equal_masses_change_nothing():
+    tool = _tool()
+    rng = np.random.default_rng(4)
+    model = rng.normal(size=(5, 300))
+    observed = rng.normal(size=300)
+    base = tool.spread_skill(model, observed)
+    assert tool.spread_skill(model, observed, weights=[3.0] * 5) == base
+    skewed = tool.spread_skill(model, observed, weights=[1, 1, 1, 1, 6.0])
+    assert skewed["rmse_mean"] != base["rmse_mean"] and skewed["spread"] != base["spread"]
+    n_eff = 1 / np.sum((np.array([1, 1, 1, 1, 6.0]) / 10) ** 2)
+    assert skewed["spread_adjusted"] == pytest.approx(skewed["spread"] * np.sqrt(1 + 1 / n_eff), abs=1e-3)
