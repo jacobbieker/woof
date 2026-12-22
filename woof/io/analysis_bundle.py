@@ -989,8 +989,8 @@ def _increment_core(rows, *, precision: str, fields: str) -> tuple[dict[str, np.
                     "exact_background_all": bool(exact) and all(exact.values())}
 
 
-def _patched_copy(template: Path, out: Path, updates: Mapping[str, np.ndarray]) -> None:
-    """``template`` copied to ``out`` with ``updates`` (record 0) rewritten in their stored type."""
+def _patched_copy(template: Path, out: Path, updates: Mapping[str, np.ndarray], *, record: int = 0) -> None:
+    """``template`` copied to ``out`` with ``updates`` (record ``record``) rewritten in their stored type."""
 
     from woof.io.nc_writer_bridge import ClassicPatch
 
@@ -1000,7 +1000,7 @@ def _patched_copy(template: Path, out: Path, updates: Mapping[str, np.ndarray]) 
         for name, values in updates.items():
             variable = variables[name]
             stored = np.ascontiguousarray(values, dtype=variable.dtype)
-            patch.put(name, stored, record=0 if variable.is_record else None)
+            patch.put(name, stored, record=record if variable.is_record else None)
     partial.replace(out)
 
 

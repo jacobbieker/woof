@@ -21,6 +21,14 @@ SCHEMA = "gpuwm-hex.samehost-checkpoint/v1"
 _PATH_FIELDS = ("init_path",)
 
 
+def _configuration(config):
+    """``asdict(config)`` without a later option left at its default, so earlier checkpoints still resume."""
+    values = asdict(config)
+    if values.get("config_rayleigh_damp_eddy_reference") == "zonal_mean":
+        del values["config_rayleigh_damp_eddy_reference"]
+    return values
+
+
 def identity(*, host, grid_sha256, layouts_sha256, part_sha256, with_paths=False):
     """What a rank checkpoint must share with the run that resumes it. ``with_paths`` is the digest before the
     path fields were left out, which :func:`validate` still accepts from a checkpoint written then."""
@@ -34,7 +42,7 @@ def identity(*, host, grid_sha256, layouts_sha256, part_sha256, with_paths=False
         "grid_sha256": grid_sha256, "layouts_sha256": layouts_sha256,
         "part_sha256": part_sha256,
         "configuration_sha256": hashlib.sha256(json.dumps(
-            asdict(host["config"]), sort_keys=True, default=str).encode()).hexdigest(),
+            _configuration(host["config"]), sort_keys=True, default=str).encode()).hexdigest(),
         "scalar_names": list(host["scalar_names"]),
         "physics_backend": host.get("physics_backend"),
         "seam_options": dict(host.get("seam_options", {})),
@@ -50,7 +58,7 @@ def identity_detail(*, host):
     """The plain values behind :func:`identity`'s two digests (the configuration and the constructor receipt), as
     JSON text, kept in the checkpoint so a refused resume names the field that differs (:func:`identity_diff`)."""
     return {
-        "configuration": json.loads(json.dumps(asdict(host["config"]), sort_keys=True, default=str)),
+        "configuration": json.loads(json.dumps(_configuration(host["config"]), sort_keys=True, default=str)),
         "constructor": json.loads(json.dumps(host.get("constructor_receipt", {}), sort_keys=True, default=str)),
     }
 
