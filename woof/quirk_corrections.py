@@ -183,6 +183,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "WDM7's rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by "
         "what that level still holds and loses the rest",
         active=lambda get: int(get("mp_physics") or 0) == 26 and get("wdm7_version") == "wrf_481"),
+    QuirkCorrection(
+        "nest_keeps_parent_ice", "wrf", False, True, "mp_physics = 1 on a nest (nested = true)",
+        "a two-way Kessler nest leaves its Thompson parent's ice alone and holds the parent's microphysics "
+        "on the columns it feeds back, where its zero ice was written over the parent's",
+        active=lambda get: int(get("mp_physics") or 0) == 1 and bool(get("nested")) and bool(get("moist"))),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",

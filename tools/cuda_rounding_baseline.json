@@ -6155,7 +6155,7 @@
    },
    {
     "file": "woof/backend/facade/cuda.py",
-    "sha256": "6eea5c4032c093f55408327d764cd2a2e361de1b402487aeb639e1b44884be1c"
+    "sha256": "9c418fdf0fc3d78b7e531340353a6ce9a6a5d73ec9929b53c0988fe43923340e"
    },
    {
     "file": "woof/backend/host/loader.py",
@@ -6267,7 +6267,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "8a61fcd07d6cd73667389067ef52272f3fb12041c18b15c087dc3b8c79297455"
+    "sha256": "c6a32613d28b32b2a9e465062a1a2c245faea6067e124a8b0b2ebd941ded3db0"
    },
    {
     "file": "woof/core/etanew.py",
@@ -6391,7 +6391,7 @@
    },
    {
     "file": "woof/core/microphysics.py",
-    "sha256": "11128b867bba7ec0622239060fcb011d12c0f7c32dc6e44f59d665ea7dfa2319"
+    "sha256": "f8004634b3af12cb0d5f3170e1977e12dfe9c23b1c531031c4b3801b53bc2529"
    },
    {
     "file": "woof/core/microphysics_aerosol.py",
@@ -6399,7 +6399,7 @@
    },
    {
     "file": "woof/core/microphysics_transition.py",
-    "sha256": "7303a38ba95351695d50f59cd9f88ef9bab25f0f70e36156608ac71ed327c419"
+    "sha256": "8f3ac237e94151d9c1677830801c5d25c90acddcba2215a7d2040d2eb49d1f20"
    },
    {
     "file": "woof/core/moist.py",
@@ -6531,7 +6531,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "2da8fe2ea984ee03e46c74c75b34647355eeb7a55435fe14ed4796e2935cedfa"
+    "sha256": "c05f8e3da5779dbf08fa7c58e5c38f2b4f798b70037ad0fae1460de46932c759"
    },
    {
     "file": "woof/core/refl.py",

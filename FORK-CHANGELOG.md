@@ -10,6 +10,16 @@ releases and is kept as upstream wrote it.
 - MPAS-Ocean, E3SM lane, GOTM add-on: `len_scale_method = 6` no longer gives NaN in correct mode
   (`woof_e3sm_gotm_length`): a parcel's rise that GOTM makes negative ends in the layer where its energy is used up.
   Only those interfaces change; exact mode keeps E3SM's words. No default change (GOTM is opt-in).
+- **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)
+  with `feedback = 1`: the parent keeps its own ice, snow, graupel and ice number under the nest, at
+  the start and at every feedback, and the parent's microphysics is held on the columns the nest feeds
+  back. The ice was set to zero there, though Kessler carries none. New key `nest_keeps_parent_ice`
+  (correct-mode finding FQ22): on in correct mode, off in exact mode, which keeps the zero. WRF has no
+  such pair (it gives every domain the innermost `mp_physics`). Other pairs, one-way nests and
+  partial-depth bands are unchanged. To resume an older checkpoint of a tree with a Kessler nest, set
+  the key to `false` on that nest.
+- Fix: a nest that runs another `mp_physics` than its parent and starts from the parent's state can write
+  checkpoints. They were refused with "not classified in the restart manifest".
 - Fix: the multi-GPU history receiver could wait for itself if one buffer finaliser of a shared frame ran inside
   another (found by reading; no run has been seen to hang). No result changes.
 - MPAS-Ocean, E3SM lane: GOTM's turbulence closures (`config_use_gotm`), an opt-in add-on in `optional/gotm`
@@ -145,6 +155,8 @@ releases and is kept as upstream wrote it.
 - Fix: `woof hex forecast --physics force_read_thompson=true` with `mp_physics = 38` staged a missing
   hail table all the same. It now leaves the hail tables alone and refuses by name, as the key says. A declared
   column-suite row is no longer treated as bounded by the engine's vertical preflight.
+- Fix (Metal): a forecast could hang for good, holding the GPU, when Python freed a page-locked host
+  block while the same thread was freeing another. The registry's lock is re-entrant now. No result change.
 - The KF-CuP capped-downdraft test covers the fast default arithmetic again; since 1.2.10 it ran
   only the strict words, where WRF's bare rain flux is already 0.
 - MPAS-Ocean, E3SM lane: land-ice fluxes (`config_land_ice_flux_mode` 'pressure_only', 'data',
