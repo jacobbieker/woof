@@ -111,6 +111,11 @@ CASES = {
     # resumed leg calls the radiation on its own extended column.
     "moist_radiation": (_chain("moist_bubble"), 72.0, 36.0, 12, (0, 1)),
     "urban_les": (_urban, 6.0, 3.0, 0, (3, 10)),
+    # Kessler under Thompson, two-way (mixed_scheme_feedback).
+    "urban_les_mixed": (lambda directory: _urban(
+        directory, physics=dict(moist=True, moist_cq=True, mp_physics=8),
+        child_physics=dict(mp_physics=1), band_overrides=dict(feedback=1)),
+        6.0, 3.0, 0, (3, 10)),
 }
 
 
