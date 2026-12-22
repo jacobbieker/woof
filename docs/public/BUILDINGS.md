@@ -630,7 +630,7 @@ bars run almost pole to pole (|lat| < 88°): with an open street, bars that
 stop at 60° let the air take the way round, a uniform back-flow of
 -0.2 U(2H). CUDA and Metal agree on the cube to within the spread of a
 turbulent wake (reattachment 2.12 and 2.18 H), not to the bit. The cube cases
-start isothermal; at 5 m/s that matters little over one building height.
+still start isothermal.
 With obstacles off, each reproduces its earlier runs bit for bit.
 
 The test sphere (`graded_sphere_mesh` in the hex tests) ships zero
