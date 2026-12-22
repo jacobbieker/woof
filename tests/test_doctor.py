@@ -1186,6 +1186,8 @@ def test_every_rust_remedy_is_install_aware(monkeypatch, tmp_path):
 # and joined the Windows build with `&&`, which Windows PowerShell 5.1
 # cannot parse.  These assert the structure instead.
 
+_QUOTED_REQUIREMENT = re.compile(r"""(['"])[A-Za-z][\w.\[\]-]*[<>=!~]=?\d[^'"\s]*\1""")
+
 #: Every command a remedy is allowed to start a line with.  A whitelist,
 #: not a heuristic: `install Rust: winget ...` fails it on the first
 #: token, and so does `then EITHER set ...`.
@@ -1386,7 +1388,10 @@ def _assert_remedy_lines_are_commands_or_comments(remedy, *, windows):
         stripped = line.strip()
         if not stripped:
             continue
-        assert "<" not in stripped and ">" not in stripped, (
+        # A quoted pip requirement's version bound ('scikit-image>=0.25.2', 'cucim-cu13<26.12') is not a
+        # <placeholder>: it is typed as printed.
+        unbounded = _QUOTED_REQUIREMENT.sub("", stripped)
+        assert "<" not in unbounded and ">" not in unbounded, (
             f"placeholder in remedy line {index}: {line!r}")
         if stripped.startswith("#"):
             continue

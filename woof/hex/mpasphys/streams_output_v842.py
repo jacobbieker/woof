@@ -231,6 +231,9 @@ class PhysicsStreams(NativePoolStreams):
                 configs=getattr(session, 'output_config_snapshot', None), **pinned)
             # The run's TEMPO when it is not the RRFS pin (tempo_v303.output_attributes); none on a pinned run.
             self.attrs.update(getattr(session, 'output_extra_attributes', None) or {})
+            # An in-run refinement (woof hex amr): the mesh this file is on.
+            if os.environ.get('WOOF_HEX_MESH_EPOCH'):
+                self.attrs['mesh_epoch'] = os.environ['WOOF_HEX_MESH_EPOCH']
             self.field_attrs = input_field_attributes(session.layout, header,
                 field_definition=contract.registry.field_definition)
         # Keep the native ID sequence, seeded by the run instead of the host

@@ -215,8 +215,9 @@ def read_be_dat(path, cv_options: int = 5, cloud_cv_options: int = 0) -> BeDat:
     ``cv_options`` selects the regression records (5: three, 6: nine named,
     7: none), as in WRFDA, where it comes from the namelist, not the file.
     ``cloud_cv_options = 2`` reads the hydrometeors' records after the first
-    four variables'.  ``w``'s, which ``combine_be_cv7_ccv2`` always writes and
-    WRFDA reads with ``use_cv_w`` only, are passed over.
+    four variables'.  ``w``'s, which ``combine_be_cv7_ccv2`` always writes, are
+    passed over (WRFDA reads such a file with ``use_cv_w`` only, and otherwise
+    stops at the record).
     """
     if cv_options not in (5, 6, 7):
         raise BeDatError(f"cv_options should be 5, 6, or 7 (got {cv_options})")

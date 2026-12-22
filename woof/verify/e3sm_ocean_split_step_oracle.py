@@ -107,6 +107,11 @@ BULK_BASE = {"config_use_bulk_wind_stress": True, "config_use_bulk_thickness_flu
 ALL_TRACER_FORCINGS = {f"config_use_activeTracers_{ending}": True for ending in (
     "surface_restoring", "interior_restoring", "exponential_decay", "idealAge_forcing", "ttd_forcing")}
 
+#: the KPP cases' common options (W03): CVMix and KPP on the whole bulk
+#: forcing, on a mesh whose edgesOnCell agree with cellsOnEdge
+CVMIX_KPP = {**BULK_BASE, "config_sw_absorption_type": "jerlov", "config_use_cvmix": True,
+             "config_use_cvmix_kpp": True, "_cell_edges": True}
+
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
     ("e3sm_split_defaults", "split_defaults", {}),
@@ -313,6 +318,43 @@ CASES = (
     ("e3sm_ttd_split", "split_defaults", {"config_use_activeTracers_ttd_forcing": True}),
     ("e3sm_tracer_forcings_si", "split_defaults", {**SI_BASE, **ALL_TRACER_FORCINGS}),
     ("e3sm_tracer_forcings_rk4", "split_defaults", {**RK4_BASE, **ALL_TRACER_FORCINGS}),
+    # W03: CVMix. KPP at its defaults with convection and Large's shear
+    # mixing; 'MatchBoth' under AB2 with Bryan and Lewis's background, both
+    # limits on the boundary layer and the non-local flux in the implicit
+    # solve; 'ParabolicNonLocal' under split_implicit with PP shear and no
+    # smoothing; a fixed boundary layer under RK4; KPP on Wright's equation of
+    # state with Redi beside it, and on the linear one with 'MatchBoth' and
+    # deep attenuation; and CVMix without KPP
+    ("e3sm_cvmix_kpp_split", "split_defaults", {
+        **CVMIX_KPP, "config_use_cvmix_convection": True, "config_use_cvmix_shear": True,
+        "config_cvmix_shear_mixing_scheme": "KPP"}),
+    ("e3sm_cvmix_kpp_ab2_match_both", "split_defaults", {
+        **AB2_BASE, **CVMIX_KPP, "config_cvmix_kpp_matching": "MatchBoth",
+        "config_cvmix_kpp_interpolationOMLType": "cubic", "config_cvmix_background_scheme": "BryanLewis",
+        "config_cvmix_BryanLewis_transitionDepth": 60.0, "config_cvmix_BryanLewis_transitionWidth": 25.0,
+        "config_cvmix_prandtl_number": 10.0, "config_cvmix_kpp_EkmanOBL": True, "config_cvmix_kpp_MonObOBL": True,
+        "config_cvmix_kpp_nonlocal_with_implicit_mix": True, "config_use_cvmix_shear": True}),
+    ("e3sm_cvmix_kpp_si_parabolic", "split_defaults", {
+        **SI_BASE, **CVMIX_KPP, "config_cvmix_kpp_matching": "ParabolicNonLocal",
+        "config_cvmix_kpp_interpolationOMLType": "linear", "config_cvmix_use_BLD_smoothing": False,
+        "config_use_cvmix_shear": True, "config_use_cvmix_convection": True, "config_cvmix_num_ri_smooth_loops": 0}),
+    ("e3sm_cvmix_kpp_rk4_fixed", "split_defaults", {
+        **RK4_BASE, **CVMIX_KPP, "config_use_cvmix_fixed_boundary_layer": True,
+        "config_cvmix_kpp_boundary_layer_depth": 25.0, "config_cvmix_kpp_surface_layer_averaging": 40.0}),
+    ("e3sm_cvmix_kpp_wright_redi", "split_defaults", {
+        **CVMIX_KPP, **REDI_BASE, "config_eos_type": "wright", "config_cvmix_background_scheme": "none",
+        "config_disable_tr_nonlocalflux": True}),
+    ("e3sm_cvmix_kpp_linear", "split_defaults", {
+        **CVMIX_KPP, "config_eos_type": "linear", "config_cvmix_kpp_matching": "MatchBoth",
+        "config_flux_attenuation_coefficient": 30.0, "config_flux_attenuation_coefficient_runoff": 12.0}),
+    # a minimum depth under the ice below every column's last centre: the cut there, ahead of the smoothing
+    ("e3sm_cvmix_kpp_deep_ice", "split_defaults", {
+        **CVMIX_KPP, "configure_cvmix_kpp_minimum_OBL_under_sea_ice": 1.0e4}),
+    ("e3sm_cvmix_no_kpp", "split_defaults", {
+        "config_use_cvmix": True, "config_use_cvmix_shear": True, "config_use_cvmix_convection": True}),
+    # zeros in the values no column owns (:func:`_zero_outside`), in an integrator that starts from a restart
+    ("e3sm_outside_zero_split", "split_defaults", {**BULK_BASE, "_zero_outside": True}),
+    ("e3sm_outside_zero_rk4", "split_defaults", {**RK4_BASE, "_zero_outside": True}),
 )
 
 
@@ -339,6 +381,23 @@ def _tracer_forcing_inputs(case: dict, config: dict) -> None:
         if config.get("config_use_activeTracers_" + ending):
             for (pool, name, *_), value in zip(TRACER_FORCING_FIELDS[ending], values(), strict=True):
                 case["pools"].setdefault(pool, {})[name] = value
+
+
+def _cvmix_inputs(case: dict) -> None:
+    """The previous step's boundary layer and non-local flux at an ocean's
+    size, and sea ice on both sides of KPP's thresholds (a stream of their own)."""
+    rs = np.random.RandomState(case["seed"] + 83)
+    d, f, n = case["pools"]["diagnostics"], case["pools"]["forcing"], case["dims"]["nCells"] + 1
+    for name in ("boundaryLayerDepth", "boundaryLayerDepthSmooth"):
+        d[name] = 5.0 + 55.0 * rs.random_sample(n)
+    flux = np.zeros(np.shape(d["vertNonLocalFlux"]))
+    flux[:, 1:, 0] = rs.random_sample((n, flux.shape[1] - 1))
+    d["vertNonLocalFlux"] = flux
+    case["pools"]["tracersSurfaceFlux"]["nonLocalSurfaceTracerFlux"] = 1.0e-4 * (rs.random_sample((n, 2)) - 0.5)
+    f["iceFraction"] = np.where(rs.random_sample(n) < 0.4, 0.4 * rs.random_sample(n), 0.0)
+    f["significantWaveHeight"] = None
+    case["pools"]["tracersSurfaceFlux"]["activeTracersSurfaceFluxSubglacialRunoff"] = None
+    f["langmuirNumber"] = 0.2 + 0.3 * rs.random_sample(n)
 
 
 def _physical_inputs(case: dict, config: dict) -> None:
@@ -387,6 +446,8 @@ def _physical_inputs(case: dict, config: dict) -> None:
         pools["swForcing"]["zenithAngle"] = sw.random_sample(n)
         pools["swForcing"]["clearSkyRadiation"] = 100.0 + 500.0 * sw.random_sample(n)
     _tracer_forcing_inputs(case, config)
+    if config.get("config_use_cvmix"):
+        _cvmix_inputs(case)
     if config.get("config_use_variable_drag"):
         lo, hi = (0.02, 0.035) if kind == "mannings" else (1.0e-3, 5.0e-3)
         f["bottomDrag"] = lo + (hi - lo) * rs.random_sample(n)
@@ -411,6 +472,21 @@ def _sunk_cell(case: dict, depth: float) -> None:
     bottom = float(m["bottomDepth"][0])
     h[0, lo:hi] *= (bottom - depth) / float(np.sum(h[0, lo:hi]))
     st["ssh"][0] = -depth
+
+
+def _zero_outside(case: dict) -> None:
+    """Zeros where E3SM's step reads outside the water
+    (:mod:`woof.hex.mpas_ocean_e3sm.outside_columns`): below each cell's and
+    each edge's last level, and in row nCells+1."""
+    m, st, f = case["pools"]["mesh"], case["pools"]["state"], case["pools"]["forcing"]
+    level = np.arange(1, case["dims"]["nVertLevels"] + 1)[None, :]
+    for pool, name, last in ((st, "layerThickness", m["maxLevelCell"]), (st, "normalVelocity", m["maxLevelEdgeTop"])):
+        pool[name] = np.where(level > np.asarray(last)[:, None], 0.0, pool[name])
+    for pool, name in ((st, "layerThickness"), (st, "layerThickness@2"), (f, "windStressZonal"),
+                       (f, "windStressMeridional")):
+        if np.ndim(pool.get(name)):
+            pool[name] = np.array(pool[name])
+            pool[name][-1] = 0.0
 
 
 def _consistent_cell_edges(case: dict) -> None:
@@ -499,6 +575,8 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
         state = case["pools"]["state"]
         for level in ("layerThicknessLag", "layerThicknessLag@2"):
             state[level] = 1.01 * np.asarray(state["layerThickness"])
+    if overrides.get("_zero_outside"):
+        _zero_outside(case)
     if overrides.get("_keep"):  # the fields the fixture keeps (a large case's)
         case["keep"] = tuple(overrides["_keep"])
     # the v8.4.2 case's own options ride along; no E3SM routine reads them
@@ -818,11 +896,20 @@ TRACER_FORCING_FIELDS = {
 }
 
 
+#: and, with CVMix only, the Langmuir number and the absent fields its
+#: routines ask the pools for
+CVMIX_FIELDS = (
+    ("forcing", "langmuirNumber", REAL, ("C1",)), ("forcing", "significantWaveHeight", REAL, ("C1",)),
+    ("tracersSurfaceFlux", "activeTracersSurfaceFluxSubglacialRunoff", REAL, ("T", "C1")),
+)
+
+
 def fields(case: dict) -> tuple:
     config = case["config"]
     return (FIELDS + (REMAP_FIELDS if config.get("config_vert_advection_method") == "remap" else ())
             + tuple(row for ending, rows in TRACER_FORCING_FIELDS.items()
-                    if config.get("config_use_activeTracers_" + ending) for row in rows))
+                    if config.get("config_use_activeTracers_" + ending) for row in rows)
+            + (CVMIX_FIELDS if config.get("config_use_cvmix") else ()))
 
 
 def _claim_kites(m: dict, rs: np.random.RandomState) -> None:
