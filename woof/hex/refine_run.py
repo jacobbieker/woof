@@ -28,6 +28,7 @@ import json
 import math
 import os
 from pathlib import Path
+import shutil
 import signal
 import sys
 import threading
@@ -273,7 +274,7 @@ def _launches(case, casedir: Path, out: Path, epochs, stops, end: float, history
     ``resumed``: where an interrupted run goes on (:func:`_resume_point`)."""
 
     from .moving_case import load_case as load_member_case
-    from .moving_control import RESIDENT_ENV, SEAL_ENV
+    from .moving_control import RESIDENT_ENV
     from .moving_run import segment_command
 
     member = load_member_case(casedir / "member-case.json")
@@ -292,16 +293,23 @@ def _launches(case, casedir: Path, out: Path, epochs, stops, end: float, history
         stop = dict(stop_at_seconds=until, reason="epoch change" if until < end else "run end")
         if until < end:
             stop["target"] = epochs[index + 1]["name"]   # a resident process hands its state to this epoch in memory
-        command = segment_command(member, epoch["member"], seg, (end - begin) / 3600.0, history_minutes, None,
-                                  init_source=f"{source} analysis; amr {epoch['name']}", extra=list(forecast_args),
-                                  source_id=source)
-        env = segment_env(epoch["member"], control, boundary, seal=seal, device=device,
+        # Inside an epoch the forecast's own checkpoint: it holds every rate class's words and their interface, which
+        # a segment's end state does not (that one is remapped, and the classes begin again).
+        resuming = seal is not None and not adapting
+        seals = [k * seal_seconds for k in range(1, int(end / seal_seconds) + 1)] if seal_seconds else []
+        seals = ",".join(f"{t / 3600.0:.10g}" for t in seals if begin < t < end)
+        extra = [*forecast_args, *(["--checkpoint-hours", seals] if seals else []),
+                 *(["--restart-from", str(seal)] if resuming else [])]
+        # --hours counts from a checkpoint run's first start, and from the segment's otherwise
+        command = segment_command(member, epoch["member"], seg, (end if resuming else end - begin) / 3600.0,
+                                  history_minutes, None, init_source=f"{source} analysis; amr {epoch['name']}",
+                                  extra=extra, source_id=source)
+        env = segment_env(epoch["member"], control, boundary, seal=seal if adapting else None, device=device,
                           operator=epoch.get("operator") if adapting else None,
                           source_grid=epochs[index - 1]["grid"] if adapting else None)
         env["WOOF_HEX_LTS_REFERENCE_SPACING_M"] = repr(reference)
         # the schedule's epoch hash (of the mesh, not of its file): a released patch returns the base epoch's
         env["WOOF_HEX_MESH_EPOCH"] = epoch["record"]["epoch_after"] if index else epochs[1]["record"]["epoch_before"]
-        env[SEAL_ENV] = str(int(seal_seconds))
         if resident:
             env[RESIDENT_ENV] = "1"
         rows.append(dict(index=number, epoch_index=index, adapting=adapting, source=source_segment, epoch=epoch["name"], n_cells=epoch["n_cells"], path=str(seg),
@@ -311,26 +319,43 @@ def _launches(case, casedir: Path, out: Path, epochs, stops, end: float, history
     return rows
 
 
+def _carriers(record: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The run's states on disk, newest first: each segment's end state and its checkpoints, if sealed whole."""
+
+    rows = []
+    for segment in record["segments"]:
+        folder = Path(segment["path"])
+        for path in (folder / "boundary.pkl", *(folder / "fc").glob("checkpoint.*.pkl")):
+            receipt = path.with_suffix(".pkl.json")
+            if not path.is_file() or not receipt.is_file():
+                continue   # a resident hand-off (a receipt only), or a seal that was cut short
+            sealed = json.loads(receipt.read_text())
+            if sealed.get("bytes") not in (None, path.stat().st_size):
+                continue
+            seconds = float(sealed["time_seconds"])
+            if seconds <= segment.get("superseded_after_seconds", math.inf):
+                rows.append(dict(path=path, seconds=seconds, epoch=segment["epoch"], segment=segment["path"]))
+    return sorted(rows, key=lambda row: (row["seconds"], row["path"].name == "boundary.pkl"), reverse=True)
+
+
 def _resume_point(record: Mapping[str, Any], segments: int, epochs, stops, end: float) -> dict[str, Any]:
     """The newest carrier on disk of an interrupted run, and the epoch the forecast goes on with from it.
 
     ``segments``: how many segment folders the run made."""
 
-    from .moving_recovery import durable_carriers
-
-    held = durable_carriers(dict(segments=[dict(s, member=s["epoch"]) for s in record["segments"]]))
+    held = _carriers(record)
     if not held:
         raise AmrRefusal("no state of this run is on disk: a forecast process holds it in memory unless "
                          "--seal-every-hours (or --no-resident) writes it. Start the run again in a new --out")
-    seconds, epoch = held[0]["time_seconds"], [e["name"] for e in epochs].index(held[0]["member"])
+    row, seconds = held[0], held[0]["seconds"]
+    epoch = [e["name"] for e in epochs].index(row["epoch"])
     if record["stops"][:epoch] != stops[:epoch] or (epoch < len(stops) and stops[epoch] < seconds):
         raise AmrRefusal(f"the run's adapts before {seconds / 3600:g} h are already made: their times cannot change")
     if seconds >= end:
         raise AmrRefusal(f"the run already reached {seconds / 3600:g} h")
     adapting = epoch < len(stops) and stops[epoch] == seconds
-    return dict(epoch=epoch + adapting, segment=segments, seconds=seconds, carrier=Path(held[0]["path"]),
-                adapting=adapting, source=str(next(s["path"] for s in record["segments"]
-                                                   if Path(s["path"]) in Path(held[0]["path"]).parents)))
+    return dict(epoch=epoch + adapting, segment=segments, seconds=seconds, carrier=row["path"], adapting=adapting,
+                source=row["segment"])
 
 
 def _rewind(record: dict[str, Any], schedule: Path, at: Mapping[str, Any]) -> None:
@@ -349,15 +374,14 @@ def _rewind(record: dict[str, Any], schedule: Path, at: Mapping[str, Any]) -> No
 
 
 def _prune_seals(record: Mapping[str, Any]) -> None:
-    """Keep the two newest carriers of the run; delete older recovery seals (never a segment's ``boundary.pkl``)."""
+    """Keep the two newest states of the run; delete older checkpoints (never a segment's ``boundary.pkl``)."""
 
-    from .moving_recovery import durable_carriers
-
-    for row in durable_carriers(dict(segments=[dict(s, member=s["epoch"]) for s in record["segments"]]))[2:]:
-        path = Path(row["path"])
-        if path.name.startswith("seal-"):
+    for row in _carriers(record)[2:]:
+        path = row["path"]
+        if path.name.startswith("checkpoint."):
+            path.with_suffix(".pkl.json").unlink()   # first: without it the rest is no longer a state
             path.unlink()
-            path.with_suffix(".pkl.json").unlink()
+            shutil.rmtree(path.with_name(path.name + ".lts"), ignore_errors=True)
 
 
 def _open(launch: Mapping[str, Any]) -> None:
@@ -517,6 +541,8 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
                 if hashes is not None:
                     rs.append(schedule, dict(change, **hashes))
                     change = None
+                if seal_seconds:
+                    _prune_seals(record)
 
             started = time.monotonic()
             if not seg.exists():
