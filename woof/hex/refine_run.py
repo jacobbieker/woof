@@ -38,7 +38,7 @@ from typing import Any, Mapping
 
 from . import refine_prepare as rp
 from . import refine_schedule as rs
-from .fullstep_lts_admission import BOUNDARY_NOISE
+from .fullstep_lts_admission import BOUNDARY_NOISE, interface_damping_mode
 from .refine_amr import AMR_REFUSE_CELLS, AMR_WARN_CELLS, AmrRefusal, check_epoch, run_refusal
 
 SCHEMA = "gpuwm-hex.amr-run/v1"
@@ -689,7 +689,7 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     out.mkdir(parents=True, exist_ok=True)
     if nests is not None:
         nests.arm(Path(epochs[0]["grid"]))
-    if not _adaptive(options):
+    if not _adaptive(options) and interface_damping_mode() == "on":
         log(f"amr: {BOUNDARY_NOISE}. --forecast-arg=--adaptive-timestep=on gives every cell one step, up to dx_max / dx_min "
             "times the cell steps; it takes no --seal-every-hours or --resume yet")
     segments = _Segments(case, casedir, out, end=end, history_minutes=history_minutes, device=device,
@@ -807,11 +807,24 @@ def _run(a: argparse.Namespace) -> int:
     return 0
 
 
+def _frames(a: argparse.Namespace) -> int:
+    from .refine_frames import common_frames
+
+    common_frames(a.run, a.out, onto=a.onto)
+    return 0
+
+
 def add_amr_parser(commands) -> None:
     parser = commands.add_parser(
         "amr", help="a scripted in-run refinement: patches added and dropped at named times (experimental)",
         description=__doc__.split("\n\n")[1])
     sub = parser.add_subparsers(dest="amr_command", required=True)
+    p = sub.add_parser("frames", help="a run's history frames on one mesh, to compare members that adapted on their own")
+    p.add_argument("run", type=Path, help="the --out of `woof hex amr run`")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--onto", type=Path, default=None, metavar="FRAME",
+                   help="a history frame on the mesh to use (default: the run's first mesh)")
+    p.set_defaults(handler=_frames)
     for name, handler, text in (("stage", _stage, "the case's initial-condition source -> one WPS intermediate"),
                                 ("prepare", _prepare, "every epoch's grid, static, init and operator"),
                                 ("run", _run, "integrate the epochs in order, one forecast segment each")):
