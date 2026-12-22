@@ -8,6 +8,7 @@ reader or writer to raise.
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import threading
 
@@ -65,51 +66,73 @@ def test_metal_facade_registry_survives_concurrent_members():
     assert set(cuda._HOST_BLOCKS) == before
 
 
-def _free_with_a_finaliser_inside(cuda, monkeypatch, same):
-    """Free one block while the registry's own ``get`` delivers another free, as Python delivers a finaliser."""
-    first, second = cuda._host_alloc(64), cuda._host_alloc(64)
-    inner = first if same else second
+def _registry_with_a_finaliser_inside(cuda, monkeypatch, frees):
+    """Two blocks in a registry that delivers ``_free_host(frees(first, second))`` in the middle of its first
+    ``get`` or iteration, as Python delivers a finaliser. Returns ``(registry, first, second)``."""
 
     class Registry(dict):
-        delivered = False
+        inner = None
+
+        def deliver(self):
+            if self.inner is not None:
+                ptr, self.inner = self.inner, None
+                cuda._free_host(ptr)
 
         def get(self, key, default=None):
             entry = super().get(key, default)
-            if not self.delivered:
-                self.delivered = True
-                cuda._free_host(inner)
+            self.deliver()
             return entry
 
-    registry = Registry(cuda._HOST_BLOCKS)
+        def items(self):
+            for pair in super().items():
+                self.deliver()
+                yield pair
+
+    registry = Registry()
     monkeypatch.setattr(cuda, "_HOST_BLOCKS", registry)
     # its own lock of the same kind: a thread this test catches waiting leaves it held
     monkeypatch.setattr(cuda, "_HOST_BLOCKS_LOCK", type(cuda._HOST_BLOCKS_LOCK)())
-    errors = []
+    first, second = cuda._host_alloc(64), cuda._host_alloc(64)
+    registry.inner = frees(first, second)
+    return registry, first, second
 
-    def free():
+
+def _in_a_thread(call):
+    """``call()`` on a thread of its own, so a deadlock fails the test instead of hanging it."""
+    done, errors = [], []
+
+    def run():
         try:
-            cuda._free_host(first)
+            done.append(call())
         except BaseException as error:  # noqa: BLE001 - reported below
             errors.append(error)
 
-    thread = threading.Thread(target=free, daemon=True)
+    thread = threading.Thread(target=run, daemon=True)
     thread.start()
     thread.join(timeout=5)
     assert not thread.is_alive(), "the finaliser waited for the lock its own thread holds"
     assert not errors, errors
-    assert first not in registry and (second in registry) == same
+    return done[0]
 
 
+def _facade(name):
+    if name == "metal" and importlib.util.find_spec("mlx") is None:
+        pytest.skip("the Metal facade needs MLX")
+    return importlib.import_module({"host": "woof.backend.hostfacade.cuda", "metal": "woof.backend.facade.cuda"}[name])
+
+
+@pytest.mark.parametrize("facade", ["host", "metal"])
 @pytest.mark.parametrize("same", [False, True])
-def test_host_facade_free_survives_a_finaliser_inside_it(monkeypatch, same):
-    from woof.backend.hostfacade import cuda
+def test_a_free_survives_a_finaliser_inside_it(monkeypatch, facade, same):
+    cuda = _facade(facade)
+    registry, first, second = _registry_with_a_finaliser_inside(
+        cuda, monkeypatch, lambda a, b: a if same else b)
+    _in_a_thread(lambda: cuda._free_host(first))
+    assert set(registry) == ({second} if same else set())
 
-    _free_with_a_finaliser_inside(cuda, monkeypatch, same)
 
-
-@pytest.mark.skipif(importlib.util.find_spec("mlx") is None, reason="the Metal facade needs MLX")
-@pytest.mark.parametrize("same", [False, True])
-def test_metal_facade_free_survives_a_finaliser_inside_it(monkeypatch, same):
-    from woof.backend.facade import cuda
-
-    _free_with_a_finaliser_inside(cuda, monkeypatch, same)
+@pytest.mark.parametrize("facade", ["host", "metal"])
+def test_a_reader_never_iterates_the_live_registry(monkeypatch, facade):
+    cuda = _facade(facade)
+    _registry, first, second = _registry_with_a_finaliser_inside(cuda, monkeypatch, lambda a, b: b)
+    assert {ptr for ptr, _ in _in_a_thread(cuda._host_blocks)} == {first, second}

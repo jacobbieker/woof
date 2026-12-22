@@ -341,14 +341,15 @@ def _address(x):
 #: hostAlloc's blocks by address: the NumPy buffer that owns the bytes.
 _HOST_BLOCKS: dict = {}
 #: Guards the registry; readers iterate a snapshot taken under it (concurrent ensemble members allocate on their own
-#: threads, and a finaliser can re-enter -- see woof.backend.facade.cuda._HOST_BLOCKS_LOCK).
+#: threads; re-entrant as the Metal facade's is -- see woof.backend.facade.cuda._HOST_BLOCKS_LOCK).
 _HOST_BLOCKS_LOCK = threading.RLock()
 
 
 def _host_blocks():
     """A snapshot of the registry's ``(address, block)`` pairs, safe to iterate on any thread."""
     with _HOST_BLOCKS_LOCK:
-        return tuple(_HOST_BLOCKS.items())
+        blocks = _HOST_BLOCKS.copy()
+    return tuple(blocks.items())
 
 #: cudaMemoryType
 _MEMORY_UNREGISTERED, _MEMORY_HOST, _MEMORY_DEVICE = 0, 1, 2
@@ -366,7 +367,7 @@ def _free_host(ptr, block=None):
     with _HOST_BLOCKS_LOCK:
         entry = _HOST_BLOCKS.get(int(ptr))
         if entry is not None and (block is None or entry is block):
-            _HOST_BLOCKS.pop(int(ptr), None)     # a finaliser delivered just above may have freed it
+            _HOST_BLOCKS.pop(int(ptr), None)     # as the Metal facade, where a finaliser can land just above
 
 
 def _pointer_attributes(ptr):

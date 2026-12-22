@@ -316,14 +316,16 @@ _HOST_BLOCKS: dict = {}
 #: Metal 8-member ensemble at ``max_ordinary_members_per_device = 8`` failed a member with "dictionary changed
 #: size during iteration" in the launch path's table read while another member allocated (2026-12-13).
 #: Re-entrant: ``_free_host`` runs as a finaliser, which Python can deliver to a thread already inside one of these
-#: sections. With a plain lock that thread waited for itself: a Metal hex forecast hung at step 120 (2026-12-22).
+#: sections. With a plain lock that thread waited for itself: a Metal hex forecast hung while finishing (2026-12-22).
+#: So no section may iterate the live dict.
 _HOST_BLOCKS_LOCK = threading.RLock()
 
 
 def _host_blocks():
     """A snapshot of the registry's ``(address, (host view, storage))`` pairs, safe to iterate on any thread."""
     with _HOST_BLOCKS_LOCK:
-        return tuple(_HOST_BLOCKS.items())
+        blocks = _HOST_BLOCKS.copy()     # one step: a finaliser cannot land inside it
+    return tuple(blocks.items())
 
 
 #: cudaMemoryType
