@@ -3811,7 +3811,8 @@ That makes the 10 m leaf 1.3x faster on CUDA and 1.6x on Metal, inside
 the noise floor for a dry or nearly dry case; the parent's ice and
 numbers are dropped at the edge. Thompson in the leaf stays the default.
 A full-depth leaf takes the mixed-edge matrix, two-way or one-way; a
-partial-depth band takes the same mapping, one-way only.
+partial-depth band takes the same mapping one-way, or two-way for Kessler
+under Thompson (below).
 
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 
@@ -3838,15 +3839,22 @@ interface plus WRF's surface feedback.  The interface must be a
 pure-pressure level (at or above `etac`), above 12 km under a parent with
 deep cumulus, and below a `damp_opt = 3` layer.  The real-data band needs
 a fixed clock (`woof domain ... --clock fixed`). Its child takes
-`emdiv = 0` and either `diff_opt = 1` with `km_opt = 4`, or an LES
+either `diff_opt = 1` with `km_opt = 4`, or an LES
 closure (`diff_opt = 2`, `km_opt` 2 or 3, no PBL scheme) for an urban
 LES leaf: TKE stays the band's own (WRF does not force it on nests
 either), the interface is a lid for the closure's vertical fluxes, and
 resolved buildings (`obstacle_opt`) must stay below the band's top zone.
 A band may run another microphysics scheme than its parent (Kessler in
 an LES leaf) one-way, when the edge maps the band's species name for
-name. A tree with bands writes checkpoints and resumes (`--restart`) word
-for word; it does not start from a WRF restart file (wrfrst).
+name. A Kessler band under a Thompson parent (`mp_physics` 1 under 8) also
+runs two-way (`feedback = 1`): it feeds back vapour, cloud and rain, the
+parent's rain number is diagnosed from the band's rain, and the parent
+keeps its own ice, snow, graupel and ice number. Use it where the ice
+stays above the band: parent snow that melts below the interface is
+overwritten by the band's rain at the next feedback, and the band's
+radiation does not see the parent's ice cloud above it. A tree with bands
+writes checkpoints and resumes (`--restart`) word for word; it does not
+start from a WRF restart file (wrfrst).
 
 ### Terrain drag on nests
 
