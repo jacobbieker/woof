@@ -208,3 +208,19 @@ def test_the_induction_refusals():
     with pytest.raises(ValueError, match="0 or 1"):
         launch_fitch(z, z, zw, o["layout"], z.copy(), z.copy(),
                      cell_area=area, induction=2)
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_induction_unit_compiles_within_the_priced_frame():
+    import cupy as cp
+
+    from woof.core import windfarm_fitch as wf
+    from woof.core.preflight import CHAINED_TRANSLATION_UNIT_FRAMES
+
+    module = wf._induction_module(cp.cuda.Device().id)
+    frame = int(cp.cuda.driver.funcGetAttribute(
+        cp.cuda.driver.CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES,
+        module.get_function("fitch_induction_cells").ptr))
+    priced = CHAINED_TRANSLATION_UNIT_FRAMES["windfarm_fitch_cells_480_composed"]
+    assert frame <= priced.max_local_size_bytes
