@@ -945,6 +945,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
     analysis holds the ensemble increment with ``var4d.hybrid_increment =
     "add"``, the static one only with ``"wrfda"`` (``da_solve.inc:1030-1033``).
     """
+    cloud = {"cloud_cv_options": b.cloud_cv_options} if getattr(b, "hydro", ()) else {}
     from . import fgat as fm
     from .cost import ReferenceU, VarCost
     from .fourd import FourDObsTerm
@@ -986,7 +987,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
             start, (xb0, grid0) = fg, (xb, grid)
             slots = list(trajectory.slots)
         else:
-            slots = [f if isinstance(f, FirstGuess) else read_first_guess(f, hydrometeors=bool(b.hydro_keys))
+            slots = [f if isinstance(f, FirstGuess) else read_first_guess(f, hydrometeors=bool(cloud))
                      for f in trajectory.slots]
             if len(slots) != nslots:
                 raise ValueError(f"outer loop {it}: the rerun has {len(slots)} slot states, the window {nslots}")
@@ -1035,7 +1036,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
                             **({"lightning": liv} if liv is not None else {}),
                             **({} if lbc_end is None else {"lbc_end": lbc_end}),
                             **({} if rterm is None else {"radiance": rterm}),
-                            cloud_cv_options=b.cloud_cv_options, **jc)
+                            **cloud, **jc)
         xbu = {k: xb0[k] for k in _XBU}
         if ensemble is None:
             cost = VarCost.reference(b, xbu, [term])
@@ -1062,7 +1063,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
             xa_tl = xa if var4d.hybrid_increment == "add" else _hybrid4d_increment(
                 last["cost"].u, xhat[:cv_u], "add")
         wrf = xatowrf(grid0, xb0, xa, check_rh=check_rh, var4d=True)
-        if b.hydro_keys:
+        if cloud:
             wrf.update(add_hydrometeors(start, xa))
         last.update(xa=xa, wrf=wrf, xhat_jl=xhat[cv_u:cv_u + term.control_size] if lbc_end is not None else None)
         if varbc is not None and getattr(term, "radiance", None) is not None and lbc_end is None \
