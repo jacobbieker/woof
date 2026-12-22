@@ -1301,6 +1301,24 @@ dicts).
   per-step fraction (finding FQ20). Every correct-mode run off the
   guideline step changes: at 5 s per km a factor of 0.12 filters 0.101
   per step.
+  In the tropics, where the step is shortened to 2.5 s per km, this damps
+  0.42 times as much as WRF would at that same step. One 12 h case (GFS,
+  21 December 2026, 5N 117E, 9 km root and one-way 3 km nest, CUDA)
+  compared the two on the 3 km nest; the ranges are four runs that differ
+  by one bit at the start, and two for WRF's arithmetic:
+
+  | | default | WRF's per-step fraction |
+  |---|---|---|
+  | w variance at 2-6 dx (m2/s2) | 0.00435-0.00438 | 0.00357-0.00358 |
+  | u variance at 2-6 dx (m2/s2) | 0.0573 | 0.0483 |
+  | w noise at the nest edge / inside | 0.42 | 0.40 |
+  | mean rain (mm) | 1.72-1.76 | 1.56-1.58 |
+  | highest w (m/s) | 9.9-14.8 | 10.7-11.4 |
+
+  The default keeps more small-scale energy and rained about 10% more, with
+  no added noise at the nest edge relative to the inside and no instability.
+  No observations were compared, so this does not say which is closer to the
+  truth. Set `diff_6th_rate_per_second = false` for WRF's strength.
 
 ### Observation-driven corrections, each opt-in and off by default
 
@@ -1652,6 +1670,18 @@ Metal (0 of 543,816 words on the 1,161-column corpus of
 4.8.1 drops the 1/Exner factor on the condensate terms of the
 liquid-ice potential temperature. That term is read only under
 `shinhong_scu_mixing` (off by default) and is reproduced as written.
+On hex meshes (`woof hex forecast --physics bl_pbl_physics=11`), the
+4.8 generations read each cell's own grid spacing, the
+`len_disp / meshDensity**0.25` that Grell-Freitas and New Tiedtke read.
+The scheme takes its spacing per column (`dxmeter`); WRF's driver gives
+every column the one `dx`. Before this, every cell of a variable-resolution
+mesh was mixed as if it had the finest spacing. This applies in both
+physics modes. Through the per-column kernel, the corpus gives the native
+4.8.1 objects' words (0 of 543,816 differ). With the six grid spacings mixed
+in every launch, each column keeps the words of a launch at its own spacing.
+On a uniform mesh nothing changes. `shinhong_version =
+"wrf_461"` takes one `dx, dy`, so it is refused on a variable-resolution
+mesh. The WRF route is unchanged.
 The 4.8.1 NTU change (mp_physics 56) is in. 4.8.1 replaces the scheme's
 own gamma routines with Fortran's `LOG_GAMMA` and `GAMMA` intrinsics and
 computes the radar reflectivity and effective radii inside the scheme.
@@ -2210,6 +2240,13 @@ at each frame on the mesh that wrote it and keeps one count of firings, held loo
 frames come from every segment, each read with its own grid, on one lat-lon grid at the run's `dx_min_km`. With `[hex_amr]` a
 table can test reflectivity only (`refl`, `storm_object`), its `cadence_s` is a whole number of history frames, and
 the table cannot ride in `--forecast-arg` or the case's `physics_args` (refused by name).
+
+`woof hex amr frames RUN --out DIR` writes a run's history frames on one mesh (its first, or that of `--onto FRAME`), so
+ensemble members that refined in different places can be averaged or compared cell by cell. Shared cells keep their words;
+elsewhere the atmosphere takes the area mean, winds are mapped as vectors, and soil, snow and categories come from the cell covered
+most. Vorticity is left out on another mesh, and runs with rain buckets are refused. The frames are for comparison, not for
+restarting a forecast.
+
 
 ### SPPT/SKEB on the simplified (T1) physics step (opt-in)
 
@@ -4820,6 +4857,12 @@ history holds those hours, as on the WRF route), and the run writes
 key, increment and lineage row (`gpuwm-member-provenance.v2`
 `branch_lineage` with the branch key), the frame weights before and after H
 and the cost fraction.
+
+`woof hex regional --members N --branch-at-hours H` does the same for a
+region: only the control (the start row itself) is prepared; N-1 more rows
+share its start and boundaries, are registered in `ensemble.json` as `b001`,
+`b002`, ... and restore its checkpoint. A source with members and `--lagged`
+are refused; a lost member is not retried alone (it needs the control).
 
 Branch trees: `--branch-at-hours 3,6 --branch-fanout 3,2 --members 6`
 branches again at each later hour. At each time every member alive spawns
