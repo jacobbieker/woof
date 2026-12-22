@@ -240,7 +240,14 @@ def test_street_circulation_counts_the_vortex_and_not_an_axial_inflow():
     assert rising == 0.0 and up == pytest.approx(0.1)
 
 
-def test_the_2d_street_loses_the_wind_along_it_and_keeps_the_wind_across_it():
+def test_the_wrf_canyon_is_four_rows_unless_asked():
+    from woof.verify.cases import obstacle_canyon as case
+
+    assert case.default_config().ny == 4
+    assert case.default_config(rows=20).ny == 20
+
+
+def test_the_held_street_loses_the_wind_along_it_and_keeps_the_wind_across_it():
     from woof.verify.cases import hex_obstacles as case
 
     mesh = case.sphere_mesh(4, 1.0)
@@ -252,7 +259,7 @@ def test_the_2d_street_loses_the_wind_along_it_and_keeps_the_wind_across_it():
     across, along = np.sum(normal * east, 1), np.sum(normal * north, 1)
     drive = object.__new__(case.Drive)
     drive.cp, drive.c0, drive.c1 = np, coe[:, 0], coe[:, 1]
-    drive.enable_two_dimensional(mesh, dict(normal=normal, east=east), dt=0.1)
+    drive.enable_axial_hold(mesh, dict(normal=normal, east=east), dt=0.1)
     keep = np.exp(-0.1 / case.AXIAL_TAU_S)
     rho = np.random.default_rng(1).uniform(0.5, 1.5, (1, nc)).astype(np.float32)
     rho_edge = 0.5 * (rho[:, drive.c0] + rho[:, drive.c1])

@@ -448,7 +448,13 @@ canyon warms, that gives the measured flux. A heated leeward wall drives its buo
 up the vortex's rising branch and strengthens it. A heated windward wall
 opposes the sinking branch and weakens it, and the near-floor flow turns
 forward. Kim and Baik (1999, 2001) and Sini, Anquetin and Mestayer (1996)
-report the same.
+report the same, also in 2-D.
+
+This run is strictly 2-D: its four rows along the street start identical and
+stay so. It is also still changing at 10 minutes. In 3-D
+(`run(heat=..., rows=20, noise=0.05, minutes=30, average_minutes=20)`: 40 m
+of street, a random start of 0.05 m/s) a heated windward wall no longer
+weakens the vortex; the table under the hex dycore below has the numbers.
 
 ### On the hex (MPAS) dycore
 
@@ -548,55 +554,59 @@ the momentum-only run, in fast, strict and wrf_exact numerics. A solid
 column gets one facade per neighbour per layer and one roof.
 
 The hex canyon (`woof.verify.cases.hex_obstacles.run_canyon(heat=...)`,
-H/W = 1, 2.7 m cells, 10 minutes, neutral, one wall held 10 K above the air
-at its cell) against the WRF route's. Mean and standard deviation over runs
-whose starting winds differ by one last bit in a tenth of the values:
+H/W = 1, 2.7 m cells, neutral) against the WRF route's, minutes 10 to 30.
+Strength is the circulation, the wind's line integral around the street (up
+the leeward wall, down the windward one) over U(2H) H:
 
-| heated wall | circulation, hex | circulation, WRF route | upflow / U, hex | wall flux (W m-2), hex; WRF | warming (K), hex; WRF | heat budget |
-|---|---|---|---|---|---|---|
-| none | 0.228 | 0.209 | 0.003 | | | |
-| leeward (upstream) | 0.242 | 0.299 | 0.002 | 60; 58 | 1.20; 0.69 | 1.000 |
-| windward (downstream) | 0.064 | 0.067 +- 0.017 | 0.014 | 66; 59 | 1.19; 0.94 | 1.000 |
+| heated wall | WRF route, 2-D (4 identical rows) | WRF route, 3-D (20 rows), one value per start | hex, latitudes within 30° |
+|---|---|---|---|
+| none | 0.15 | 0.35, 0.29 | 0.15 |
+| leeward (upstream), 10 K | | 0.51 | 0.53 |
+| windward (downstream), 10 K | -0.03 | 0.37, 0.38 | 0.41 |
+| windward (downstream), 40 K | -0.10 | 0.53 | 0.42 (minutes 6 to 10) |
 
-(Three runs each, the hex leeward row two; spreads not shown are below
-0.0005.)
+Where no second value is given there was one run. Heat budgets close to
+0.4% on the WRF route and 1e-6 on the hex one.
 
-Circulation is the wind's line integral around the street, up the leeward
-wall and down the windward one, over U(2H) H. It is the vortex's strength.
-Upflow is the mean vertical wind just below the roofs, 0 for a 2-D street.
+**Why the routes differ.** With the windward wall heated both routes first
+lose the vortex: on the hex route it falls from 0.51 to 0.04 in five minutes.
+There the 2-D WRF case stays. The hex street varies along its length, and
+the vortex forms again (0.41 at ten minutes). So does the WRF route's once
+it has 20 rows and a start that is not uniform along the street, with the
+same heat code. The cause is the number of dimensions, not the heat: both
+routes heat the right wall, by the same flux law, and warm the wall's cells
+at like rates in the first step (0.078 and 0.073 K/s, windward).
 
-Both routes agree with each other and with the measurements: a heated
-leeward wall strengthens the vortex and a heated windward wall weakens it.
-What decides how much is the Froude number Fr = U^2 / (g H dT / T), here
-3.8 for 10 K. In the wind tunnel of Kovar-Panskus et al. (2002,
+**How far to trust it.** On the 3-D WRF route 10 K at the windward wall
+changes the vortex by about as much as another start does; only 40 K
+strengthens it clearly. The hex route shows more at 10 K because its unheated
+vortex is half as strong as the 3-D WRF route's, for a reason not
+established.
+
+Measurements show the opposite, a weaker vortex. The Froude number
+Fr = U^2 / (g H dT / T) decides the regime; it is 3.8 here at 10 K and 0.95
+at 40 K. In the wind tunnel of Kovar-Panskus et al. (2002,
 doi:10.1023/A:1021345131117; H/W = 1, windward wall heated, Fr 0.27 to 2.03)
-the reverse flow near the floor falls by up to 50% as Fr falls, and at
-Fr of about 1 the vortex moves up and leaves slow air below it. Fellini et
-al. (2020, arXiv:1812.00512) measured about 50% less wind in the canyon with
-the windward wall heated and 37% more with the leeward wall, at Fr of about
-0.8. Cai (2008, EGU2008-A-04002) finds the same two regimes in LES. None of
-the three has a heated windward wall strengthening the vortex.
+the reverse flow near the floor falls by up to 50% as Fr falls, and at Fr of
+about 1 the vortex moves up and leaves slow air below it. Fellini et al.
+(2020, arXiv:1812.00512) measured about 50% less wind in the canyon with the
+windward wall heated and 37% more with the leeward wall, at Fr of about 0.8.
+Cai (2008, EGU2008-A-04002) finds the windward case slowed in LES. So at
+8 to 10 cells per building height neither route, run in 3-D, reproduces the
+measured weakening, and the 2-D run that does is right for the wrong reason.
+Do not use either to judge the ventilation of a street with a warm windward
+wall. Finer cells and a longer street have not been tried.
 
-**Correction.** Earlier versions of this page said that heating the
-windward wall strengthens the hex vortex (0.082 against 0.045 unheated) with
-the cause unknown. The model was not at fault. The heat went into the right
-faces, by the same flux law and with a closed budget. The *unheated* hex
-canyon was wrong, for two reasons that belong to the benchmark:
-
-- The hex canyon runs on a small sphere, and its street was open along its
-  axis. Air flowed along it from both sides to the equator, where it rose
-  across the whole street (0.08 to 0.11 U at the roofs; the WRF route's
-  four periodic rows hold it at 0). There was hardly a vortex there: a
-  circulation of 0.07 against the WRF route's 0.20. Either heated wall
-  restored part of one. The strength was read from the cross wind alone,
-  which counts this inflow as vortex. `two_dimensional=True`, now the
-  default, relaxes the wind along the street to zero over 1 s.
-- It started isothermal (theta rising 1 K per 100 m) where the WRF case is
-  neutral. That halves the unheated hex vortex again, and hardly changes
-  the WRF one. `stratification="neutral"` is now the default.
-
-`run_canyon(stratification="isothermal", two_dimensional=False)` repeats the
-old case word for word.
+**Changes to the hex case.** Earlier versions of this page gave 0.082 for the
+heated windward wall against 0.045 unheated, from a street open along its
+axis and an isothermal start. Air flowed in along that street and rose near
+the equator (0.08 to 0.11 U at the roofs), and the strength was read from the
+cross wind alone, which counts this inflow as vortex. `run_canyon` now starts
+neutral, as the WRF case does, relaxes the wind along the street to zero over
+1 s (`hold_axial`) and averages over |lat| < 30°. One row of cells at the
+equator is not enough: heated, five bands of latitude range from 0.31 to 0.62.
+`run_canyon(stratification="isothermal", hold_axial=False)` steps the old
+case word for word.
 
 The hex mesh's walls are zigzags, so the facades of a straight wall have
 about 1.3 times its area (1.26 to 1.34 on the test meshes) and give off that
@@ -621,11 +631,11 @@ log law.
 | | wind inside the cube / U(2H) | 0.003 | 0.003 | 0 |
 | cube, variable mesh (2.1 m at the cube, coarser away) | reattachment / H, separation / H | 1.79, 0.33 | | |
 | canyon H/W = 1, 2.7 m cells | recirculation cells up the canyon | 1 | | 1 |
-| | vortex centre x/W, z/H | 0.65, 0.56 | | about 0.5 and 0.5 to 0.6; WRF route 0.55, 0.45 |
-| | floor wind / U(2H), roof wind / U(2H) | -0.08, +0.09 | | WRF route -0.09, +0.20 |
+| | vortex centre x/W, z/H | 0.55, 0.44 | | about 0.5 and 0.5 to 0.6; WRF route 0.55, 0.45 |
+| | floor wind / U(2H), roof wind / U(2H) | -0.06, +0.08 | | WRF route -0.09, +0.20 |
 
-The canyon is neutral and its street is held two-dimensional (see the
-correction above); Metal ran only the earlier, open and isothermal case. The
+The canyon is neutral with no wind along its street (see the changes
+above), averaged over |lat| < 30° in minutes 6 to 10; Metal ran only the earlier, open and isothermal case. The
 bars run almost pole to pole (|lat| < 88°): with an open street, bars that
 stop at 60° let the air take the way round, a uniform back-flow of
 -0.2 U(2H). CUDA and Metal agree on the cube to within the spread of a

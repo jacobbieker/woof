@@ -37,7 +37,7 @@ U_REF = 5.0
 DRIVE_TAU_S = 10.0
 #: Equal latitude bands run_canyon reports apart.
 LATITUDE_ROWS = 5
-#: Relaxation time (s) of the wind along a 2-D street.
+#: Relaxation time (s) of the wind along the street.
 AXIAL_TAU_S = 1.0
 RADIUS = 12.0 * H / (2.0 * math.pi)
 #: Phase-1 gates (obstacle_cube.GATES); wide bands.
@@ -352,10 +352,9 @@ class Drive:
         u += change
         driver.atmosphere.state.rho_u += rho_edge * change
 
-    def enable_two_dimensional(self, mesh, frames, *, dt, tau_s=AXIAL_TAU_S):
+    def enable_axial_hold(self, mesh, frames, *, dt, tau_s=AXIAL_TAU_S):
         """Relax the wind along the street (northward) to zero over ``tau_s``:
-        each latitude is then a 2-D street, as phase 1's four periodic rows
-        are.  Left free, the sphere sends air along the street from both
+        phase 1's four identical rows have none.  Left free, the sphere sends air along the street from both
         sides to the equator, where it rises across the whole street."""
         cp = self.cp
         slot, pinv = cell_wind_operator(mesh)
@@ -638,7 +637,7 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
                sub_steps=8, nz=40, aspect=1.0, radius=RADIUS, balanced=True,
                vertical_mixing=True, lat_extent=88.0, report=None,
                heat: str | None = None, delta_t: float = 10.0,
-               stratification: str = "neutral", two_dimensional: bool = True, band_degrees: float = 30.0,
+               stratification: str = "neutral", hold_axial: bool = True, band_degrees: float = 30.0,
                seed: int = 0) -> dict:
     """The street canyon; metrics as obstacle_canyon (vortices, floor/roof
     wind, vortex centre) from the equatorial band.  The bars run to |lat| <
@@ -649,20 +648,18 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
 
     ``stratification`` is ``"neutral"`` as on the WRF route, or
     ``"isothermal"`` (theta rises 0.2 K over the roof height).
-    ``two_dimensional`` holds the wind along the street at zero
-    (:meth:`Drive.enable_two_dimensional`), as phase 1's four periodic rows
-    do; without it air enters the street along its axis and rises at the
+    ``hold_axial`` holds the wind along the street at zero
+    (:meth:`Drive.enable_axial_hold`), as in phase 1's four identical rows;
+    without it air enters the street along its axis and rises near the
     equator, and the unheated street has hardly a vortex.  ``circulation``
     and ``upflow`` (:func:`woof.verify.cases.obstacle_canyon.street_circulation`)
     tell the two apart; ``vortex_psi`` does not.
-    The section is the mean of the streets at |lat| < ``band_degrees``.  With
-    the wind along the street held at zero every latitude is a street of its
-    own, and heated ones differ widely, so one row of cells at the equator is
-    no measure of the case: ``circulation_rows`` gives five equal latitude
-    bands apart (their spread is the sampling error; ``seed`` alone moves the
-    result far less) and ``circulation_minutes`` each minute.
+    The section is the mean of the streets at |lat| < ``band_degrees``.  The
+    flow still varies with latitude, widely once a wall is heated, so one row
+    of cells at the equator is no measure of the case: ``circulation_rows``
+    gives five equal latitude bands and ``circulation_minutes`` each minute.
     ``seed`` other than 0 moves a tenth of the starting edge momenta by
-    their last bit: the spread over seeds is the run-to-run spread.
+    their last bit.
     ``vortex_psi_minutes`` is the vortex strength in each minute of the run.
 
     ``heat`` (``"leeward"``, ``"windward"`` or ``"walls"``) turns on
@@ -715,8 +712,8 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     drive = Drive(driver, mesh, frames, dt=dt, height=height)
     if vertical_mixing:
         drive.enable_vertical_mixing(mesh, frames, dt=dt)
-    if two_dimensional:
-        drive.enable_two_dimensional(mesh, frames, dt=dt)
+    if hold_axial:
+        drive.enable_axial_hold(mesh, frames, dt=dt)
     slot, pinv = cell_wind_operator(mesh)
     a = mesh.arrays
     lat = np.asarray(a["latCell"], np.float64)
@@ -808,7 +805,7 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
                       budget_closure=air / surface if surface else float("nan"))
     return dict(vortex_x=vortex_x, vortex_z=vortex_z, vortex_psi=vortex_psi,
                 circulation=circulation, upflow=upflow, circulation_rows=circulation_rows,
-                circulation_minutes=circulation_minutes, band_degrees=float(band_degrees), two_dimensional=bool(two_dimensional),
+                circulation_minutes=circulation_minutes, band_degrees=float(band_degrees), hold_axial=bool(hold_axial),
                 vortex_psi_minutes=psi_minutes, stratification=stratification, seed=seed, **heated,
                 floor_u=float(u_bins[0, centre_col] / ref), roof_u=float(u_bins[roof, centre_col] / ref),
                 vortices=vortices,

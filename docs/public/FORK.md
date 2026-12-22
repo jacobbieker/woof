@@ -3922,7 +3922,8 @@ on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
 forecast --obstacle-opt 1`, product
 from `woof buildings --hex-mesh`, global or limited-area), with the heat
 too (`--obstacle-heat-opt 1`: a hex canyon wall heated 10 K gives about
-60 W/m2, a closed budget and the same vortex response as the WRF route; the suite route refuses a native-file
+60 W/m2 and a closed budget; its vortex answers as the WRF route's does in
+3-D; the suite route refuses a native-file
 restart, the fast dycore, a moving region, `--samehost-devices` and
 `--hosts`), on the Voronoi
 edges and w faces: a cube on a test sphere at 15 cells per H reattaches

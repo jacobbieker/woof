@@ -103,14 +103,14 @@ HEAT_SURFACES = {"leeward": (0,), "windward": (1,), "walls": (0, 1),
 
 
 def default_config(*, minutes: float = 10.0, aspect: float = 1.0,
-                   heat: str | None = None) -> RunConfig:
+                   heat: str | None = None, rows: int = 4) -> RunConfig:
     nx = int(round((W + B) / DX))
     height = aspect * W
     heated = {} if heat is None else dict(
         obstacle_heat_opt=1, obstacle_wall_temperature=300.0,
         obstacle_roof_temperature=300.0)
     return RunConfig(
-        nx=nx, ny=4, nz=int(round(5 * height / DX)), dx=DX, dy=DX,
+        nx=nx, ny=rows, nz=int(round(5 * height / DX)), dx=DX, dy=DX,
         ztop=5 * height, dt=0.1,
         run_seconds=minutes * 60.0, km_opt=3, mix_isotropic=1, c_s=0.18,
         bl_pbl_physics=0, sf_sfclay_physics=0, moist=False, mp_physics=0,
@@ -276,15 +276,25 @@ def _surface_theta_watts(cells, cfg) -> float:
 
 def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
         aspect: float = 1.0, heat: str | None = None,
-        delta_t: float = 10.0) -> dict:
+        delta_t: float = 10.0, rows: int = 4, noise: float = 0.0,
+        seed: int = 0) -> dict:
+    """One canyon run.  Four rows from a start uniform in y stay identical
+    for the whole run: the case is strictly 2-D.  ``rows`` (each DX along
+    the street) with ``noise`` (m/s, uniform random in the starting u, from
+    ``seed``) makes it 3-D, which changes the answer once a wall is heated.
+    ``circulation_minutes`` is each minute's circulation and
+    ``circulation_rows`` each row's over the averaging window."""
     import cupy as cp
 
     from woof.core import constants as c
     from woof.core.dycore import run_steps, stability_report
     from woof.core.obstacles import layer_heights
 
-    cfg = default_config(minutes=minutes, aspect=aspect, heat=heat)
+    cfg = default_config(minutes=minutes, aspect=aspect, heat=heat, rows=rows)
     state = build(cfg)
+    if noise:
+        kick = np.random.default_rng(seed).uniform(-noise, noise, state.u.shape)
+        state.u += cp.asarray(kick.astype(np.float32))
     if heat is not None:
         exner = heat_surfaces(state, heat, delta_t)
         cells = state._obstacle_heat
@@ -301,6 +311,12 @@ def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
     u_sum = np.zeros((cfg.nz, cfg.nx + 1))
     u_sq = np.zeros((cfg.nz, cfg.nx))
     w_sum = np.zeros((cfg.nz + 1, cfg.nx))
+    columns = int(np.count_nonzero((np.arange(cfg.nx) + 0.5) * cfg.dx < W))
+    row_u = np.zeros((cfg.nz, cfg.ny, columns))
+    row_w = np.zeros((cfg.nz + 1, cfg.ny, columns))
+    minute_u, minute_w = np.zeros((cfg.nz, columns)), np.zeros((cfg.nz + 1, columns))
+    per_minute = max(int(round(60.0 / cfg.dt)), 1)
+    circulation_minutes = []
     for step in range(n_total):
         run_steps(state, cfg, n=1)
         _drive(state, upper, cfg)
@@ -316,11 +332,29 @@ def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
             u_sum += u.mean(axis=1)
             um = 0.5 * (u[..., :cfg.nx] + u[..., 1:])
             u_sq += (um * um).mean(axis=1)
-            w_sum += cp.asnumpy(state.w).astype(np.float64).mean(axis=1)
+            w = cp.asnumpy(state.w).astype(np.float64)
+            w_sum += w.mean(axis=1)
+            row_u += um[..., :columns]
+            row_w += w[..., :columns]
+        if step % 10 == 0:
+            face = cp.asnumpy(state.u[..., :columns + 1].mean(axis=1)).astype(np.float64)
+            minute_u += 0.5 * (face[:, 1:] + face[:, :-1])
+            minute_w += cp.asnumpy(state.w[..., :columns].mean(axis=1)).astype(np.float64)
+        if (step + 1) % per_minute == 0:
+            count = len(range(step + 1 - per_minute, step + 1, 10))
+            circulation_minutes.append(street_circulation(
+                minute_u / count, minute_w / count, z_w, _height(cfg), W, U_REF)[0])
+            minute_u[:] = 0.0
+            minute_w[:] = 0.0
     samples = len(sampled)
     metrics = _metrics(u_sum / samples, w_sum / samples, z_mass, z_w, cfg,
                        stability_report(state)["nan"],
                        u_sq=u_sq / samples)
+    metrics["circulation_minutes"] = circulation_minutes
+    metrics["circulation_rows"] = [
+        street_circulation(row_u[:, j] / samples, row_w[:, j] / samples, z_w,
+                           _height(cfg), W, metrics["u_ref"])[0]
+        for j in range(cfg.ny)]
     metrics["obstacles"] = getattr(state, "_obstacles_receipt", None)
     if heat is not None:
         air = c.CP * (_theta_content(state, cfg) - content0)
