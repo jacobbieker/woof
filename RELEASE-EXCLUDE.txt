@@ -575,6 +575,8 @@ optional/wrfchem_pnnl/**
 optional/gsi_lightning/**
 # SABER's BUMP NICAS and vertical-balance readers, CeCILL-C (opt-in only).
 optional/bump/**
+# The PPR add-on (branch addon/ppr) is never in this tree; a copy placed here stays out of every build.
+optional/ppr/**
 
 # Private observation workflow instrumentation has no public runtime caller.
 

@@ -304,6 +304,7 @@ contains
   end subroutine ocn_vel_self_attraction_loading_init
 end module ocn_vel_self_attraction_loading
 
+#ifndef E3SM_VERTICAL_REMAP
 module ocn_vertical_remap
   ! mpas_ocn_vertical_remap.F: PPR (config_vert_advection_method 'remap', plan E3)
   use mpas_kind_types
@@ -326,3 +327,22 @@ contains
     call refuse_unported('ocn_vertical_remap_init')
   end subroutine ocn_vertical_remap_init
 end module ocn_vertical_remap
+#endif
+
+module ocn_time_varying_forcing
+  ! mpas_ocn_time_varying_forcing.F: forcing read from streams; RK4 asks for it at every stage
+  use mpas_derived_types
+  use ocn_config
+  use e3sm_unported
+  implicit none
+  private
+  public :: ocn_time_varying_forcing_get
+contains
+  subroutine ocn_time_varying_forcing_get(streamManager, domain, simulationClock)
+    type (MPAS_streamManager_type), intent(inout) :: streamManager
+    type (domain_type) :: domain
+    type (MPAS_clock_type) :: simulationClock
+    if (config_use_time_varying_atmospheric_forcing .or. config_use_time_varying_land_ice_forcing) &
+      call refuse_unported('ocn_time_varying_forcing_get')
+  end subroutine ocn_time_varying_forcing_get
+end module ocn_time_varying_forcing
