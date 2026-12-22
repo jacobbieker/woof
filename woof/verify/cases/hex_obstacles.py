@@ -35,6 +35,8 @@ CP_DRY = 1004.5
 U_REF = 5.0
 #: Constant-flow-rate drive relaxation time (s), as phase 1.
 DRIVE_TAU_S = 10.0
+#: Relaxation time (s) of the wind along a 2-D street.
+AXIAL_TAU_S = 1.0
 RADIUS = 12.0 * H / (2.0 * math.pi)
 #: Phase-1 gates (obstacle_cube.GATES); wide bands.
 CUBE_GATES = {"reattach": (0.8, 2.6), "separate": (0.2, 1.6), "leak": (None, 0.05)}
@@ -348,39 +350,26 @@ class Drive:
         u += change
         driver.atmosphere.state.rho_u += rho_edge * change
 
-    def enable_planar(self, mesh, frames, *, dt):
-        """Take off the acceleration the small sphere gives air that does not
-        turn with the solid body: with ``build``'s balanced rotation
-        ``dv/dt = u (U cos(lat) - u) tan(lat)/R`` and ``du/dt = -v (U cos(lat)
-        - u) tan(lat)/R``.  On R = 38 m it drives the reverse flow in a street
-        towards the equator (about 0.07 m/s2 per unit sin(lat) at -0.5 m/s),
-        where it rises across the whole street: a circulation no straight
-        street has.  Once per step, faded out between 65 and 75 degrees."""
+    def enable_two_dimensional(self, mesh, frames, *, dt, tau_s=AXIAL_TAU_S):
+        """Relax the wind along the street (northward) to zero over ``tau_s``:
+        each latitude is then a 2-D street, as phase 1's four periodic rows
+        are.  Left free, the sphere sends air along the street from both
+        sides to the equator, where it rises across the whole street."""
         cp = self.cp
-        a = mesh.arrays
         slot, pinv = cell_wind_operator(mesh)
-        lat = np.asarray(a["latCell"], np.float64)
-        fade = np.clip((75.0 - np.abs(np.degrees(lat))) / 10.0, 0.0, 1.0)
         _, _, north = edge_frames(mesh)
-        f32 = lambda v: cp.asarray(np.ascontiguousarray(v, np.float32))
-        self.planar = dict(
-            slot=cp.asarray(slot), pinv=f32(pinv), solid=f32(U_REF * np.cos(lat)),
-            rate=f32(np.tan(lat) * fade * dt / mesh_radius(mesh)),
-            east=f32(np.sum(frames["normal"] * frames["east"], 1)),
-            north=f32(np.sum(frames["normal"] * north, 1)))
+        self.axial = dict(slot=cp.asarray(slot), pinv=cp.asarray(pinv[:, 1].astype(np.float32)),
+                          north=cp.asarray(np.sum(frames["normal"] * north, 1).astype(np.float32)),
+                          gain=np.float32(-0.5 * (1.0 - math.exp(-dt / tau_s))))
 
-    def flatten(self, driver):
-        cp, p = self.cp, self.planar
+    def stop_axial(self, driver):
+        cp, a = self.cp, self.axial
         u = driver.atmosphere.saved.normal_velocity
-        wind = cp.einsum("cjm,lcm->lcj", p["pinv"], u[:, p["slot"]])
-        lag = (p["solid"] - wind[..., 0]) * p["rate"]
-        east, north = wind[..., 1] * lag, -wind[..., 0] * lag
-        half = cp.float32(0.5)
-        change = half * ((east[:, self.c0] + east[:, self.c1]) * p["east"]
-                         + (north[:, self.c0] + north[:, self.c1]) * p["north"])
+        v = cp.einsum("cm,lcm->lc", a["pinv"], u[:, a["slot"]])
+        change = a["gain"] * (v[:, self.c0] + v[:, self.c1]) * a["north"]
         rho = driver.atmosphere.state.rho
         u += change
-        driver.atmosphere.state.rho_u += half * (rho[:, self.c0] + rho[:, self.c1]) * change
+        driver.atmosphere.state.rho_u += cp.float32(0.5) * (rho[:, self.c0] + rho[:, self.c1]) * change
 
     def amplitude(self, u):
         return float(self.cp.mean(u[self.upper] @ self.weight))
@@ -389,8 +378,8 @@ class Drive:
         cp = self.cp
         if getattr(self, "mix_l2", None) is not None:
             self.mix(driver)
-        if getattr(self, "planar", None) is not None:
-            self.flatten(driver)
+        if getattr(self, "axial", None) is not None:
+            self.stop_axial(driver)
         u = driver.atmosphere.saved.normal_velocity
         delta = np.float32((U_REF - self.amplitude(u)) * self.gain)
         if delta == 0:
@@ -647,7 +636,7 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
                sub_steps=8, nz=40, aspect=1.0, radius=RADIUS, balanced=True,
                vertical_mixing=True, lat_extent=88.0, report=None,
                heat: str | None = None, delta_t: float = 10.0,
-               stratification: str = "neutral", planar: bool = True,
+               stratification: str = "neutral", two_dimensional: bool = True,
                seed: int = 0) -> dict:
     """The street canyon; metrics as obstacle_canyon (vortices, floor/roof
     wind, vortex centre) from the equatorial band.  The bars run to |lat| <
@@ -714,8 +703,8 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     drive = Drive(driver, mesh, frames, dt=dt, height=height)
     if vertical_mixing:
         drive.enable_vertical_mixing(mesh, frames, dt=dt)
-    if planar:
-        drive.enable_planar(mesh, frames, dt=dt)
+    if two_dimensional:
+        drive.enable_two_dimensional(mesh, frames, dt=dt)
     slot, pinv = cell_wind_operator(mesh)
     a = mesh.arrays
     lat = np.asarray(a["latCell"], np.float64)
@@ -793,7 +782,7 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
                       budget_air_j=air, budget_surface_j=surface,
                       budget_closure=air / surface if surface else float("nan"))
     return dict(vortex_x=vortex_x, vortex_z=vortex_z, vortex_psi=vortex_psi,
-                circulation=circulation, upflow=upflow, planar=bool(planar),
+                circulation=circulation, upflow=upflow, two_dimensional=bool(two_dimensional),
                 vortex_psi_minutes=psi_minutes, stratification=stratification, seed=seed, **heated,
                 floor_u=float(u_bins[0, centre_col] / ref), roof_u=float(u_bins[roof, centre_col] / ref),
                 vortices=vortices,

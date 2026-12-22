@@ -240,38 +240,27 @@ def test_street_circulation_counts_the_vortex_and_not_an_axial_inflow():
     assert rising == 0.0 and up == pytest.approx(0.1)
 
 
-def test_planar_takes_off_the_spheres_acceleration_of_slowed_air():
-    """``Drive.flatten`` returns the wind minus dt times the Coriolis and curvature acceleration: none on the
-    solid body, u (U cos - u) tan / R northward taken off for air going round at another speed."""
+def test_the_2d_street_loses_the_wind_along_it_and_keeps_the_wind_across_it():
     from woof.verify.cases import hex_obstacles as case
 
     mesh = case.sphere_mesh(4, 1.0)
     normal, east, north = case.edge_frames(mesh)
     a = mesh.arrays
-    lat = np.asarray(a["latEdge"], np.float64)
     coe = np.asarray(a["cellsOnEdge"], np.int64)
-    ne, nc = lat.size, int(np.asarray(a["areaCell"]).size)
+    nc = int(np.asarray(a["areaCell"]).size)
+    band = np.abs(np.degrees(np.asarray(a["latEdge"], np.float64))) < 45
+    across, along = np.sum(normal * east, 1), np.sum(normal * north, 1)
     drive = object.__new__(case.Drive)
-    drive.cp = np
-    drive.c0, drive.c1 = coe[:, 0], coe[:, 1]
-    drive.enable_planar(mesh, dict(normal=normal, east=east), dt=0.1)
-    along = np.sum(normal * east, 1)
-    radius = case.mesh_radius(mesh)
-    for speed, solid in ((case.U_REF, True), (-0.5, False)):
-        u = (speed * along * (np.cos(lat) if solid else 1.0))[None].astype(np.float32)
-        before = u.copy()
+    drive.cp, drive.c0, drive.c1 = np, coe[:, 0], coe[:, 1]
+    drive.enable_two_dimensional(mesh, dict(normal=normal, east=east), dt=0.1)
+    keep = np.exp(-0.1 / case.AXIAL_TAU_S)
+    for start, end in ((across, across), (along, keep * along)):
+        u = start[None].astype(np.float32)
         state = SimpleNamespace(rho=np.ones((1, nc), np.float32), rho_u=u.copy())
-        drive.flatten(SimpleNamespace(atmosphere=SimpleNamespace(
+        drive.stop_axial(SimpleNamespace(atmosphere=SimpleNamespace(
             saved=SimpleNamespace(normal_velocity=u), state=state)))
-        change = (u - before)[0]
+        np.testing.assert_allclose(u[0][band], end[band], atol=2e-3)
         np.testing.assert_allclose(state.rho_u, u, atol=1e-6)
-        if solid:
-            assert np.abs(change).max() < 2e-3
-        else:
-            band = np.abs(np.degrees(lat)) < 45
-            want = -0.1 * speed * (case.U_REF * np.cos(lat) - speed) * np.tan(lat) / radius \
-                * np.sum(normal * north, 1)
-            np.testing.assert_allclose(change[band], want[band], atol=0.05 * np.abs(want[band]).max())
 
 
 def test_the_qv_row_follows_moist_physics_on_a_dycore_only_config():
