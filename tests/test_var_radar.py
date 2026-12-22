@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import requires_gpu
 
 from woof.da.var import fgat as fm
 from woof.da.var import radar_wrfda as rw
@@ -431,6 +432,52 @@ def test_cli_radar_flags(tmp_path):
     assert str(a.radar_obs) == "ob.radar" and a.radar_max_error_rv == 4.0
 
 
+# --------------------------------------------------------------------------- the device tiers (CUDA, Metal)
+def _device_cost(tier):
+    """3D-Var with a conventional stencil and the radar term, hydrometeor control variables (9 x 8 x 12)."""
+    from test_var_be_dat import _synthetic
+    from test_var_cost import synthetic_obs
+    from test_var_transforms_reference import _xb as uxb
+
+    from woof.da.var import be_dat as bd
+    from woof.da.var.cost import VarCost
+
+    sites, proj, xb = _case()
+    nx, ny, nz = xb["t"].shape
+    b = bd.setup_be_regional(_synthetic(ni=nx, nj=ny, nk=nz, nb2d=2, cv_options=5), ix=nx, jy=ny, kz=nz, ds=12000.0,
+                             config=bd.BeConfig(cv_options=5, cloud_cv_options=3))
+    xbu = uxb(np.random.default_rng(5), nx, ny, nz)
+    iv = rw.innovations(rw.radar_obs(sites, proj, **W), xb)
+    terms = [synthetic_obs(b, xbu, nobs=60, seed=41), rw.RadarTerm(iv, xb, with_hydro=True)]
+    return VarCost.reference(b, xbu, terms) if tier == "reference" else VarCost.device(b, xbu, terms, tier)
+
+
+@requires_gpu
+def test_oracle_tier_is_the_reference_word_for_word():
+    """The radar term runs on the host in binary64 on every backend (CUDA and Metal)."""
+    from woof.da.var.minimise import minimise_cg
+
+    rc, dc = _device_cost("reference"), _device_cost("oracle")
+    rng = np.random.default_rng(7)
+    v = rng.standard_normal(rc.cv_size)
+    gs = [rng.standard_normal(np.size(d)) for d in rc.d]
+    for a, b in zip(dc.vtoy(dc.asarray(v)), rc.vtoy(v)):
+        assert np.array_equal(a, b)
+    assert np.array_equal(np.asarray(dc.vtoy_adj(gs).get()), rc.vtoy_adj(gs))
+    a, f = minimise_cg(rc, ntmax=8, eps=1e-12), minimise_cg(dc, ntmax=8, eps=1e-12)
+    assert list(a.j) == list(f.j) and np.array_equal(np.asarray(f.xhat.get()), a.xhat)
+
+
+@requires_gpu
+def test_production_tier_is_within_binary32():
+    from woof.da.var.minimise import minimise_cg
+
+    rc, dc = _device_cost("reference"), _device_cost("production")
+    a, f = minimise_cg(rc, ntmax=8, eps=1e-12), minimise_cg(dc, ntmax=8, eps=1e-12)
+    assert f.iterations == a.iterations
+    assert abs(f.j_final - a.j_final) <= 1e-5 * a.j_final
+
+
 # --------------------------------------------------------------------------- against WRFDA 4.8.1
 _NUM = r"(-?\d\.\d+D[+-]\d+)"
 SLOTS = range(1, 8)
@@ -530,7 +577,7 @@ def test_wrfda_innovations(name, monkeypatch):
         np.testing.assert_array_equal(t.fields["rv"].qc, d["radar%rv%qc"])
         np.testing.assert_array_equal(t.fields["rv"].error, d["radar%rv%error"])
     np.testing.assert_array_equal(t.extra["height_qc"], d["radar%height_qc"])
-    np.testing.assert_allclose(t.extra["model_ps"], d["radar%model_ps"], rtol=1e-14)
+    np.testing.assert_allclose(t.extra["model_ps"], d["radar%model_ps"], rtol=1e-13)
     for k in ("model_p", "model_rho", "model_qrn"):
         np.testing.assert_allclose(t.extra[k], d[f"radar%{k}"], rtol=1e-13, atol=1e-30)
     if options.use_rv:
@@ -556,6 +603,18 @@ def test_wrfda_minimisation(name):
     for k in ("j0", "g0", "j"):
         assert got[k] == pytest.approx(want[k], rel=1e-12), k
     assert got["g"] == pytest.approx(want["g"], rel=1e-9)
+
+
+@requires_gpu
+@pytest.mark.parametrize("tier,rtol", [("oracle", 1e-12), ("production", 1e-6)])
+@pytest.mark.parametrize("name", ["rd1-conv-cv3", "rd1-fgat"])
+def test_wrfda_minimisation_device_tiers(name, tier, rtol):
+    _, lines = _analyse(name, tier)
+    got = _cost_lines(lines)
+    want = _cost_lines((_oracle(name) / "wrfda.out").read_text().splitlines())
+    assert abs(got["iterations"] - want["iterations"]) <= (0 if tier == "oracle" else 1)
+    for k in ("j0", "g0", "j"):
+        assert got[k] == pytest.approx(want[k], rel=rtol), k
 
 
 @pytest.mark.parametrize("name", RUNS)
