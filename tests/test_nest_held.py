@@ -104,13 +104,13 @@ def test_each_tile_buffer_is_priced_with_its_own_save_columns():
 
 
 # ------------------------------------------------------------------ on a card
-def _tree(monkeypatch, *, steps=4, feedback=1, start=17, restart_s=0.0, n=48, mp=1, **over):
+def _tree(monkeypatch, *, steps=4, feedback=1, start=17, restart_s=0.0, n=48, mp=1, root_mp=8, **over):
     from tilestream import test_moving_nest as moving
     from tilestream import test_nest_executor as executor
     monkeypatch.setattr(executor, "I_PARENT_START", start)
     monkeypatch.setattr(executor, "J_PARENT_START", start)
     monkeypatch.setattr(executor, "PARENT_DT", 6.)
-    pcfg = moving.parent_cfg(nx=n, ny=n, dt=6., run_seconds=6. * steps, mp_physics=8, **over)
+    pcfg = moving.parent_cfg(nx=n, ny=n, dt=6., run_seconds=6. * steps, mp_physics=root_mp, **over)
     ccfg = replace(moving.child_cfg(pcfg, nx=24, ny=24), mp_physics=mp, nest_keeps_parent_ice=True)
     bnd = moving.domain_boundaries(pcfg, seconds=21600.)
     state, geo = moving.build_parent(pcfg, boundaries=bnd)
@@ -131,8 +131,9 @@ def _supercool(state):
     state.qr[...] = 1e-3
     for name, value in (("qi", 1e-5), ("qs", 3e-4), ("qg", 8e-4)):
         getattr(state, name)[...] = value
-    state.ni[...] = 1e4
-    state.nr[...] = 1e4
+    for name in ("ni", "nr"):
+        if getattr(state, name, None) is not None:
+            getattr(state, name)[...] = 1e4
 
 
 @pytest.mark.gpu
@@ -178,6 +179,32 @@ def test_the_scheme_leaves_a_held_column_alone_and_the_rest_unchanged(monkeypatc
             assert not bool((free[n][slc] == was[slc]).all()), n
         else:
             assert bool((value[slc] == was).all()), n
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("root_mp", (6, 9, 10, 16))
+def test_a_wsm5_nest_holds_other_graupel_parents(monkeypatch, root_mp):
+    from woof.core import microphysics
+    from woof.core.microphysics_transition import feedback_kept_species
+    from woof.core.model import execute_experiment
+    case = _tree(monkeypatch, steps=2, mp=4, root_mp=root_mp)
+    root, leaf = case.model.root, case.model.node(2)
+    kept = feedback_kept_species(root.cfg.run, leaf.cfg.run)
+    assert "qg" in kept and leaf.coupler.holds_parent_microphysics
+    assert float(root.state.qg.min()) > 0           # through the start feedback
+    nest_held.bind(root, feedback=True)
+    names = [n for n in ("thp", "qv", "qc", "qr", "qi", "qs") + kept
+             if getattr(root.state, n, None) is not None]
+    was = {n: getattr(root.state, n).copy() for n in names}
+    microphysics.apply(root.state, root.cfg.run, 6.0)
+    slc = nest_held.window(leaf.coupler)[1]
+    for n in names:
+        now = getattr(root.state, n)
+        assert bool((now[slc] == was[n][slc]).all()), n
+    assert not bool((root.state.qr == was["qr"]).all())
+    execute_experiment(case.model, experiment=case.exp, pool_trim_per_period=False)
+    assert float(root.state.qg[slc].max()) > 0
+    assert all(bool((getattr(root.state, n) < float("inf")).all()) for n in names)
 
 
 @pytest.mark.gpu
