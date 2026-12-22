@@ -147,8 +147,16 @@ def _up_and_down(nn, h, tke, i):
     return up, down
 
 
-def test_the_length_is_a_number_in_correct_mode(tmp_path, reference):
+def test_the_length_is_a_number_in_correct_mode(tmp_path, reference, monkeypatch):
     """woof_e3sm_gotm_length: E3SM's is the root of a negative number at a few interfaces, and spreads."""
+    import cupy as cp
+    woof_gotm = optin.load("gotm")
+    build, given = woof_gotm.coefs_build, {}
+
+    def coefs_build(**kw):
+        given["h"], given["nn"] = (cp.asnumpy(x).copy() for x in (kw["layer_thickness"],
+                                                                 kw["diagnostics"]["BruntVaisalaFreqTop"]))
+        build(**kw)
     from woof.verify.measure_common import word_mismatches
     name, key = gotm.NEGATIVE, "state/gotmLengthTopOfCell@2"
     case, ref = gotm.make_case(name), reference[name]
@@ -157,6 +165,7 @@ def test_the_length_is_a_number_in_correct_mode(tmp_path, reference):
         bad = np.isnan(ref[field])
         assert np.array_equal(bad, np.isnan(exact[field])), field
         assert not word_mismatches(np.where(bad, 0.0, exact[field]), np.where(bad, 0.0, ref[field])), field
+    monkeypatch.setattr(woof_gotm, "coefs_build", coefs_build)
     out = gotm.run_woof(case, tmp_path, woof_e3sm_gotm_length="layer")
     cells = case["dims"]["nCells"]
     assert not any(np.isnan(out[field][:-1]).any() for field in gotm.KEEP)
@@ -171,8 +180,8 @@ def test_the_length_is_a_number_in_correct_mode(tmp_path, reference):
     assert all(k == lowest[c] and out[key][c, k] == 0.0 for c, k in zip(*np.nonzero(changed), strict=True))
     for c, k in zip(*np.nonzero(bad), strict=True):
         n = int(lowest[c]) + 1
-        h = np.append(0.0, out["state/layerThickness@2"][c, :n][::-1])
-        nn = np.append(0.0, out["diagnostics/BruntVaisalaFreqTop"][c, :n][::-1])
+        h = np.append(0.0, given["h"][c, :n][::-1])
+        nn = np.append(0.0, given["nn"][c, :n][::-1])
         tke = out["state/gotmTKETopOfCell@2"][c, k]
         up, down = _up_and_down(nn, h, tke, n - k)
         limit = np.sqrt(2.0 * 0.27**2 * tke / nn[n - k]) if nn[n - k] > 0.0 else np.inf
