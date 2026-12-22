@@ -37,6 +37,7 @@ from woof.da.var.minimise import DRPCGResult, minimise_drpcg
 
 from . import varchange as vc
 from .bmatrix import HexB, Packer
+from .fulltl import check_linearisation
 from .geometry import HexVarGeometry
 from .obs import HexObsTerm, ObsSpaceConfig
 from .psichi import uv_cell_to_edges
@@ -172,13 +173,15 @@ class HexThreeDVar:
     UFO/varchange mode (``exact`` for MPAS-JEDI word parity, ``correct`` by default).  An obs
     space's ``filters`` run at every nonlinear evaluation (outer loop k is UFO's iteration k, the
     final evaluation iteration ``len(ninner)``) on QC flags and errors kept over the loops; without
-    filters every observation with a value, an error and an H(x) enters Jo.
+    filters every observation with a value, an error and an H(x) enters Jo.  ``linearisation`` is
+    ``"ufo"`` (UFO's linear operators, MPAS-JEDI's) or ``"full"`` (opt-in, :mod:`.fulltl`).
     """
 
     def __init__(self, geom: HexVarGeometry, background: Mapping[str, np.ndarray], B: HexB,
                  spaces: Sequence[ObsSpaceConfig], *, mode: str = "correct",
-                 variables: Sequence[str] = vc.ANALYSIS_VARIABLES) -> None:
+                 variables: Sequence[str] = vc.ANALYSIS_VARIABLES, linearisation: str = "ufo") -> None:
         self.geom = geom
+        self.linearisation = check_linearisation(linearisation)
         self.xb = state_from_background(background) if "theta" in background else dict(background)
         self.B = B
         self.spaces = list(spaces)
@@ -199,7 +202,8 @@ class HexThreeDVar:
     def _obs(self, state: Mapping[str, np.ndarray], iteration: int = 0) -> tuple[HexObsTerm, np.ndarray, np.ndarray]:
         # the obs spaces' QC states persist over the outer loops, as ``oops::Observer``'s do
         term = HexObsTerm(self.geom, self._about(state, iteration), self.spaces, mode=self.mode,
-                          analysis_variables=self.variables, qc=self._qc, iteration=iteration)
+                          analysis_variables=self.variables, qc=self._qc, iteration=iteration,
+                          linearisation=self.linearisation)
         self._qc = term.qc_states
         invvar = np.where(term.mask, 1.0 / (term.err * term.err), 0.0)
         ydep = np.where(term.mask, -term.d, 0.0)  # H(x) - y
