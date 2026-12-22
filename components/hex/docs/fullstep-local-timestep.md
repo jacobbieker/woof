@@ -4,7 +4,7 @@
 two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
 180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
 reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
-39 K and 46 m/s. The fine class of that mesh was many small patches; graded meshes are not measured yet.
+39 K and 46 m/s. The fine class of that mesh was many small patches.
 The dynamics alone does it: a dry run without physics on the same mesh, with one round fine region, reached 2.0 to
 2.7 K after 3 h and 8.6 to 10.5 K after 6 h (0.4 K with one step), still growing. Steps near what the cells need are much
 quieter: 240 and 480 s on the same mesh gave 0.4 to 0.5 K after 6 h, against 0.3 K, so a shorter
@@ -24,6 +24,18 @@ With it, the dry run above on the round fine region gave (theta noise, K rms, fi
 | damping on (default) | 2.02 / 2.71 | 8.56 / 10.5 | 19.2 / 18.9 |
 | damping off | 0.45 / 0.44 | 0.38 / 0.36 | 0.26 / 0.26 |
 | one step for all cells | 0.38 / 0.37 | 0.33 / 0.32 | 0.25 / 0.25 |
+
+On a mesh graded from 120 to 30 km with steps of 90, 180 and 360 s (5236, 7569 and 37,238 cells), dry:
+
+| | 90 / 180 s boundary | 180 / 360 s boundary |
+|---|---|---|
+| damping on (default), 12 h | 1.06 / 1.27 | 0.28 / 0.34 |
+| one step for all cells, 12 h | 0.17 / 0.19 | 0.29 / 0.30 |
+| damping off, 24 h | 0.18 / 0.17 | 0.23 / 0.22 |
+
+What the damping is there for did not come back at those edges: after 24 h on the 120 km mesh, grid-scale divergence and
+vertical wind there were within 3 % of the run with one step at levels 1 to 40 and 9 to 14 % higher at levels 40 to 55, and dry
+mass drifted by 5e-11 (9e-11 with one step). These are runs of the dynamics alone.
 
 The full-step switch is separate from acoustic local time stepping. It defaults
 off. An enabled request defaults to `shadow`: the native fixed integrator still
