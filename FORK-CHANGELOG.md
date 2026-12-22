@@ -18,6 +18,9 @@ releases and is kept as upstream wrote it.
   that is not finite, or of 1e30 or more, is refused by name in the water and wherever else the start
   reads it. `'zero'` (opt-in) also zeroes the thickness and wind stress E3SM reads outside the water.
   Exact mode is unchanged.
+- MPAS-Ocean, E3SM lane: a `split_implicit` cold start refuses, in correct mode, a velocity beside the
+  water of one cell that is not finite, or is 1e30 or more, on the outermost halo's edges. Its start-up
+  does not reach those edges, so the value went into the step unseen. Exact mode is unchanged.
 - Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
   shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
   They are the band's own.

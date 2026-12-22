@@ -264,7 +264,8 @@ def split_init(*, pools: dict, configs: dict, dt: float | None = None) -> None:
     outside_columns.check_water(pools=pools, configs=configs)
     outside_columns.define(pools=pools, configs=configs)
     outside_columns.check_water(pools=pools, configs=configs,
-                                beside=outside_columns.beside_reads(configs, integrator(configs)))
+                                beside=outside_columns.beside_reads(configs, integrator(configs)),
+                                cleared=outside_columns.edges_cleared(pools["mesh"], configs, integrator(configs)))
     _integrator_init(pools=pools, configs=configs, dt=dt)
     outside_columns.clear_fill(pools=pools, configs=configs)
 

@@ -30,7 +30,8 @@ Correction ``woof_e3sm_outside_columns``:
 Correct mode refuses by name what it does not clear: a velocity that is not
 finite, or of 1e30 or more, at a level where both the edge's cells have water;
 one beside the water of a single cell where the start reads it, which a split
-or split-implicit restart and 'RK4' do. 'zero', an AB2 restart's init and a
+or split-implicit restart and 'RK4' do, or leaves it, which a split-implicit
+cold start does on the outermost halo's edges. 'zero', an AB2 restart's init and a
 cold start's set it to zero unread, but for the first level (minLevelEdgeBot)
 of an edge whose cells share no wet level, which a cold start takes as the barotropic velocity
 (without ``config_filter_btr_mode``); a NaN below both, where a vertex reads it (E3SM's fill is not a NaN);
@@ -104,9 +105,24 @@ def beside_reads(configs: dict, integrator: str) -> str:
     return "none" if configs.get("config_filter_btr_mode", False) else "first"
 
 
-def check_water(*, pools: dict, configs: dict, beside: str | None = None) -> None:
+def edges_cleared(mesh: dict, configs: dict, integrator: str) -> int:
+    """How many edges the start clears beside the water, where it clears any:
+    every edge, but 'split_implicit''s cold start stops at
+    nEdgesHalo(config_num_halos) and leaves the outermost halo's edges
+    (``config_filter_btr_mode`` then sets every edge's velocity)."""
+    n = int(mesh["nEdges"])
+    if integrator != "split_implicit" or configs.get("config_do_restart", False) \
+            or configs.get("config_filter_btr_mode", False):
+        return n
+    halos = mesh["nEdgesArray"]
+    return min(n, int(halos[min(int(configs["config_num_halos"]), len(halos) - 1)]))
+
+
+def check_water(*, pools: dict, configs: dict, beside: str | None = None, cleared: int | None = None) -> None:
     """Before the integrator's init, in correct mode: refuse a velocity in the
-    water that is none, or one ``beside`` (:func:`beside_reads`) the water."""
+    water that is none, or one ``beside`` (:func:`beside_reads`) the water;
+    past the first ``cleared`` edges (:func:`edges_cleared`), at every level
+    beside it."""
     if not quirk_corrections.all_on(configs) or "normalVelocity" not in pools["state"]:
         return  # (without a velocity the init refuses the mesh or stops)
     mesh, n = pools["mesh"], int(pools["mesh"]["nEdges"])
@@ -117,7 +133,10 @@ def check_water(*, pools: dict, configs: dict, beside: str | None = None) -> Non
         read = _below(u, mesh["maxLevelEdgeTop"]) & ~_below(u, mesh["maxLevelEdgeBot"])
         if beside == "first":
             first = mesh["minLevelEdgeBot"]
-            read &= _below(u, first - 1) & ~_below(u, first)
+            at_first = _below(u, first - 1) & ~_below(u, first)
+            if cleared is not None:
+                at_first[cleared:] = True
+            read &= at_first
         _refuse(read & _unusable(u), "edge(s)",
                 "a velocity beside the water of one of the edge's cells is not finite or is 1e30 or more",
                 f"a velocity of zero there, as E3SM's start-up sets, or {KEY} = 'zero'")

@@ -1964,6 +1964,33 @@ def test_a_velocity_beside_the_water_that_the_init_clears_unread_runs(name, wher
     assert not _mismatches(*runs)
 
 
+@pytest.mark.parametrize("value", (-1.0e34, np.inf, np.nan))
+@pytest.mark.parametrize("name, edge, kept", (
+    ("e3sm_si_partition_match", 100, True), ("e3sm_si_block_jacobi_cold", 100, True),
+    ("e3sm_si_partition_match", 99, False), ("e3sm_si_none_cold_filter", 100, False),
+    ("e3sm_split_cold_start", 100, False)))
+def test_the_outermost_halo_edges_of_a_split_implicit_cold_start(name, edge, kept, value):
+    """ocn_time_integration_si_init clears nEdgesHalo(config_num_halos) edges
+    (100 of the 120 here): a value beside the water past them is refused, not
+    carried on; one the start clears runs."""
+    from woof.verify import mpas_ocean_stream as stream
+    case = _case(name)
+    pools = stream.on_device(oo.fields(case), case)
+    mesh = pools["mesh"]
+    mesh["nEdgesArray"], mesh["nCellsArray"] = np.array([60, 80, 90, 100, 120]), np.array([40, 40, 40, 40])
+    top, bottom = (int(mesh[f"maxLevelEdge{end}"][edge]) for end in ("Top", "Bot"))
+    assert 1 <= top < bottom
+    pools["state"]["normalVelocity"][edge, top] = value  # the first level beside the water, not the top one
+    configs = {**case["config"], "config_physics_mode": "correct"}
+    if kept:
+        with pytest.raises(ConfigurationRefusal, match="beside the water"):
+            split_step.split_init(pools=pools, configs=configs, dt=case["dt"])
+        assert not float(pools["state"]["normalVelocity"][edge, top]) == 0.0  # as given: not cleared in passing
+        return
+    split_step.split_init(pools=pools, configs=configs, dt=case["dt"])
+    assert float(pools["state"]["normalVelocity"][edge, top]) == 0.0
+
+
 @pytest.mark.parametrize("name", ("e3sm_split_defaults", "e3sm_rk4_defaults"))
 def test_an_unread_fill_ran_before_and_keeps_its_words(name):
     case = _case(name)
