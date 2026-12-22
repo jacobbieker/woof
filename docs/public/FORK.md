@@ -1128,8 +1128,8 @@ dicts).
   `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
-  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second` and
-  `wdm7_rain_fall_conserves_water` (WRF route);
+  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
+  `wdm7_rain_fall_conserves_water` and `nest_keeps_parent_ice` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1293,6 +1293,11 @@ dicts).
   water at 64 levels and 0.5% at 256 in three 60 s calls, where 4.6.1
   loses none. The option hands on what the level above gave up; off
   (exact mode) it is WRF's arithmetic (finding FQ21).
+- `nest_keeps_parent_ice` (a two-way Kessler nest under a Thompson parent,
+  WRF route). WRF has no such pair. The option leaves the parent its ice
+  and holds the parent's microphysics on the columns the nest feeds back;
+  off (exact mode) the nest's zero ice is written over the parent's
+  (finding FQ22).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -4057,7 +4062,29 @@ the noise floor for a dry or nearly dry case; the parent's ice and
 numbers are dropped at the edge. Thompson in the leaf stays the default.
 A full-depth leaf takes the mixed-edge matrix, two-way or one-way; a
 partial-depth band takes the same mapping one-way, or two-way for Kessler
-under Thompson (below).
+under Thompson (below). Two-way under Thompson (`mp_physics` 1 under 8), at
+either depth, the parent keeps its own ice, snow, graupel and ice number.
+
+Under a full-depth nest the parent's microphysics is also held on the
+columns the nest feeds back (`nest_keeps_parent_ice`, on in correct mode).
+Otherwise the parent freezes the nest's supercooled water, keeps the ice and
+is handed the water again: a supercell went non-finite in 90 steps. Rain on
+the parent under the nest is the nest's, equal to its mean over each parent
+cell. The kept ice moves with the wind but does not fall, melt or grow until
+it leaves the nest, so the nest suits storms less well than Thompson does.
+
+| two-way nest under a Thompson supercell, 2 h | water error, share of the rain | total rain | ice at the end |
+|---|---|---|---|
+| Kessler, parent's ice kept and microphysics held | +4.6% | 1.09e11 kg | 2.00e10 kg |
+| Kessler, parent's ice zeroed (exact mode, and before) | -2.0% | 1.02e11 kg | 1.86e10 kg |
+| Thompson | -0.3% | 0.97e11 kg | 2.41e10 kg |
+| Kessler in nest and parent, for comparison | +2.8% | 0.99e11 kg | none |
+
+Kessler alone, without a nest, gave +3.1% in the same storm, so most of the
+first row's error is Kessler's own. A second storm (straight wind shear, 90 min) gave +10% against -0.8% with
+Thompson in the nest; an ice cloud without rain closed to 3e-6 of its water
+in 90 min. Use Thompson in a nest that must close the water budget of a deep
+storm.
 
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 
