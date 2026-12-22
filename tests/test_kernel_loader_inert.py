@@ -606,7 +606,7 @@ def test_non_aerosol_module_source_is_byte_identical(name):
     assembled = kernel_loader.module_source(name)
     expected = _pre_hook_source(name)
     if name == "smag2d_wfaces":
-        # The one composed unit (GPUWM_SMAG_W_STRESS_CACHE, opt-in): smag2d's
+        # The one composed unit (the w stress faces): smag2d's
         # own module source, then its unit's text, byte for byte.
         expected = kernel_loader.module_source("smag2d") + _unit_file_text(name)
     assert assembled == expected, (

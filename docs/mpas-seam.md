@@ -132,8 +132,37 @@ seam = run_mpas_column_batch(
   feeds `len_disp / meshDensity**0.25` per cell
   (mpas_atmphys_driver_convection.F:718); WRF's GFDRV itself takes
   dx(i,j), so this is the WRF interface, not an extension. Omitting it
-  keeps the scalar `dx_m` for every column. GF is the only consumer;
-  the scalar `dx_m` still feeds everything else.
+  keeps the scalar `dx_m` for every column. GF, New Tiedtke and the
+  4.8 Shin-Hong generations (`bl_pbl_physics = 11`, `shinhong_version`
+  `"wrf_481"` or `"wrf_480"`) read it; their schemes take the spacing per
+  column (bl_shinhong.F90 `dxmeter(its:ite)`). The scalar `dx_m` still
+  feeds everything else. Shin-Hong `"wrf_461"` takes one `dx, dy` and is
+  refused when the per-column spacings differ.
+- `physics={"cumulus_cell_dx": True, ...}` (hex forecasts:
+  `--physics cumulus_cell_dx=true`) makes the cumulus schemes that read one
+  nominal `dx_m` read `dx_column_m` too. Off by default. It serves
+  `cu_physics` 1 (Kain-Fritsch), 5 (Grell-3D), 7 (CAM Zhang-McFarlane),
+  10 (KF-CuP), 11 (multi-scale KF), 14 (KIAPS SAS), 96 (New SAS) and
+  99 (previous Kain-Fritsch).
+  - Everything those schemes derive from the spacing is computed in the
+    column, so it follows the cell: cell area and mass, the convective time
+    scale `dx / wind`, the 25 km trigger scaling, MSKF's scale factor, KSAS's
+    sigma and CAM's closure time and gust speed. New SAS reads the spacing
+    only with `nsas_dx_factor = 1` and Grell-3D only in its shallow closure
+    (`ishallow = 1`); the switch is refused without them. That closure caps
+    its spacing term, so Grell-3D hardly moves: of about 320 shallow columns
+    captured from WRF, at most one changed between 1 and 29 km. CAM's closure time
+    is 600 s for every cell under about 46 km. A column's words are
+    those of a run with `dx_m` set to its spacing; with every spacing equal to
+    `dx_m` the words are those of the switch off.
+  - Refused by name: a scheme that reads no spacing (2, 6, 93, 94, 95) or
+    already reads the cell's (3, 16), Deng shallow convection beside it
+    (`shcu_physics = 5`, which keeps the nominal value), a seam without
+    `dx_column_m`, a lat-lon domain, and exact mode (WRF hands these schemes
+    one DX).
+  - Not covered: the call interval (`cudt`, STEPCU) and KF's running-mean
+    window, which come from the time step and not from `dx`, and every
+    other non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
 - `z_interface_nominal_m` is the 1-D nominal vertical mesh. It supplies
   the WRF `fnm/fnp` interface-interpolation weights the legacy RRTMG
   temperature prep consumes.

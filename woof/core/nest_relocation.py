@@ -1887,6 +1887,9 @@ def relocate_child(child_node, *, i_parent_start: int, j_parent_start: int,
             # tables are still valid -- but its parent's state OBJECT was
             # replaced above, so the coupler edge has to be re-seated.
             node.state._nest_restart_classification = "REBUILT"
+            if not restoring_checkpoint:
+                from woof.core.nest_held import ride_along
+                ride_along(node.coupler, int(delta_i), int(delta_j))
             descendant_receipts.append({
                 "grid_id": int(node.cfg.grid_id),
                 "parent_id": int(node.cfg.parent_id),

@@ -4140,17 +4140,12 @@ class CudaDryDycoreDriver:
         carries no host reduction of the per-band sums (each rank would damp toward its own part's mean).
         """
         bands = getattr(self, "_eddy_bands_v841", None)
-        if self.regional_v841 is None and getattr(self.config, "config_rayleigh_damp_eddy_reference",
-                                                  "zonal_mean") == "boundary":
-            raise ConfigurationRefusal("config_rayleigh_damp_eddy_reference", "boundary",
-                "a global mesh has no driving boundary wind", "config_rayleigh_damp_eddy_reference='zonal_mean'")
         if bands is not None:
             return bands
         if self.regional_v841 is not None:
             raise ConfigurationRefusal("config_rayleigh_damp_eddy_levels", self.config.config_rayleigh_damp_eddy_levels,
                 "the eddy sponge relaxes toward the zonal mean, which a limited-area mesh does not hold",
-                "config_rayleigh_damp_eddy_levels=0 on a regional run, or "
-                "config_rayleigh_damp_eddy_reference='boundary' (relax toward the driving boundary wind)")
+                "config_rayleigh_damp_eddy_levels=0 on a regional run")
         reducer, owned = None, None
         if self.halo_exchanger_v841 is not None:
             reducer = getattr(self.halo_exchanger_v841, "allreduce_band_sums", None)
@@ -4163,30 +4158,6 @@ class CudaDryDycoreDriver:
         from .cuda_upper_damping_v841 import EddyZonalBands
         self._eddy_bands_v841 = EddyZonalBands(self.atmosphere.mesh, cp=self.cp, owned_edges=owned, reducer=reducer)
         return self._eddy_bands_v841
-
-    def _apply_eddy_sponge_v841(self, tend_ru, h_edge, normal, tangential, *, levels, rk_step) -> None:
-        """One stage's eddy sponge: toward the zonal mean (global), or, opt-in on a limited-area mesh, toward the
-        driving boundary wind (woof.hex.cuda_upper_damping_v841.BoundaryEddyReference)."""
-        days = float(self.config.config_rayleigh_damp_eddy_timescale_days)
-        regional = self.regional_v841
-        if regional is None or getattr(self.config, "config_rayleigh_damp_eddy_reference",
-                                       "zonal_mean") != "boundary":
-            from .cuda_upper_damping_v841 import apply_rayleigh_eddy_cuda
-            apply_rayleigh_eddy_cuda(tend_ru, h_edge, normal, tangential, bands=self._eddy_sponge_bands_v841(),
-                                     levels=levels, days=days)
-            return
-        from .cuda_upper_damping_v841 import BoundaryEddyReference, apply_rayleigh_boundary_cuda
-        reference = getattr(self, "_eddy_reference_v841", None)
-        if reference is None:
-            if self.halo_exchanger_v841 is not None:
-                raise ConfigurationRefusal("config_rayleigh_damp_eddy_reference", "boundary",
-                    "the boundary reference of the eddy sponge is read on one card", "one card")
-            mesh = self.atmosphere.mesh
-            reference = self._eddy_reference_v841 = BoundaryEddyReference(
-                regional, cells_on_edge=self.cp.asnumpy(self.cp.asarray(mesh.cells_on_edge)), bdy_mask_cell=regional.masks_host.bdy_mask_cell,
-                levels=levels, cp=self.cp)
-        apply_rayleigh_boundary_cuda(tend_ru, h_edge, normal, reference.at(regional._stage_offset(rk_step)),
-                                     levels=levels, days=days, solved=regional.n_edges_solve)
 
     def _rank_owned_extents_v841(self) -> tuple[int, int] | None:
         """``(owned cells, owned edges)`` on a rank of a split mesh; None on one card and on LTS classes."""
@@ -4562,8 +4533,10 @@ class CudaDryDycoreDriver:
                     cache=self.cache)
             eddy_levels=int(getattr(self.config,"config_rayleigh_damp_eddy_levels",0) or 0)
             if eddy_levels>0:
-                self._apply_eddy_sponge_v841(tend_ru,diagnostics.h_edge,current_diag.normal_velocity,
-                    diagnostics.tangential_velocity,levels=eddy_levels,rk_step=stage.stage)
+                from .cuda_upper_damping_v841 import apply_rayleigh_eddy_cuda
+                apply_rayleigh_eddy_cuda(tend_ru,diagnostics.h_edge,current_diag.normal_velocity,
+                    diagnostics.tangential_velocity,bands=self._eddy_sponge_bands_v841(),levels=eddy_levels,
+                    days=float(self.config.config_rayleigh_damp_eddy_timescale_days))
             if short_lifetimes:
                 # The stage's solve diagnostics are last read by the momentum
                 # tendency and the Rayleigh damping just above (h_edge,

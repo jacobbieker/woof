@@ -570,7 +570,18 @@ def test_default_authority_and_fingerprint_base_golden(name, authority, fingerpr
                             urban_water_balance="wrf_471",
                             # 2.9.7: correct-mode HN1 (F22), read under the
                             # default Thompson; the golden predates it.
-                            hydrometeor_handover_numbers=False))
+                            hydrometeor_handover_numbers=False,
+                            # This fork's later default moves, each a
+                            # correct-mode correction or the WRF 4.8.1 re-pin.
+                            # The golden holds with all of them off.
+                            mu_relax_generation="wrf_471",
+                            diff_6th_rate_per_second=False,
+                            noah_land_ice_rain_runoff=False,
+                            noah_smc_floor_booking=False,
+                            noah_snow_series_conductivity=False,
+                            pd_adv_west_courant=False,
+                            rhs_ph_specified_x_fourth=False,
+                            ysu_surface_heat_exner=False))
         for domain in exp.domains))
     historical = replace(old_sun, domains=tuple(replace(
         domain, run=replace(domain.run, terrain_clock="measured"))
