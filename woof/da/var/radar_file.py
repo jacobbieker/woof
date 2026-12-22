@@ -102,12 +102,22 @@ def _mean_dbz(blocks, block, dbz, echo, clear, fraction, size, min_dbz):
 
 
 def grid_sites(source, grid, date: str, *, cells: int = 3, edge: int = 1, min_fraction: float = 0.5,
-               min_dbz: float = 0.0, velocity: bool = True, reflectivity: bool = True) -> list:
+               min_dbz: float = 0.0, velocity: bool = True, reflectivity: bool = True,
+               max_minutes: float = 10.0) -> list:
     """The radars of a radar grid file (path or document) made on ``grid``
-    (:class:`~woof.obs.target_grid.TargetGrid`, the first guess's; another grid is refused)."""
+    (:class:`~woof.obs.target_grid.TargetGrid`, the first guess's; another grid is refused).
+
+    A volume that starts more than ``max_minutes`` from ``date`` is refused."""
     from woof.da.obs_radar import read_document
+    from woof.obs.lightning import _utc64
 
     doc = read_document(source, expected_grid=grid)
+    at = np.datetime64(date.replace("_", "T"))
+    for info in doc["radars"]:
+        minutes = float((_utc64(info["valid_time"]) - at) / np.timedelta64(1, "s")) / 60.0
+        if abs(minutes) > max_minutes:
+            raise ValueError(f"radar {info['id']}'s volume of {info['valid_time']} is {abs(minutes):.0f} minutes from "
+                             f"{date} (at most {max_minutes:g})")
     var = doc["variables"]
     blocks = _Blocks(grid, cells, edge)
     z = 0.5 * (grid.z_w[:-1] + grid.z_w[1:])
@@ -143,9 +153,10 @@ def grid_sites(source, grid, date: str, *, cells: int = 3, edge: int = 1, min_fr
 
 
 def _reflectivity_only(name, grid, date, reports) -> RadarSite:
-    # no velocity: the position only has to be on the map
+    # no velocity: the position only has to be on the map; WRFDA's level1 cloud base counts from the elevation
     j, i = grid.ny // 2, grid.nx // 2
-    return RadarSite(name=name, lat=float(grid.lat[j, i]), lon=float(grid.lon[j, i]), elv=0.0, date=date,
+    return RadarSite(name=name, lat=float(grid.lat[j, i]), lon=float(grid.lon[j, i]),
+                     elv=round(float(np.mean(grid.terrain_m)), 1), date=date,
                      reports=reports)
 
 

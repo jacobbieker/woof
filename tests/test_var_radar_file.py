@@ -57,6 +57,8 @@ def test_grid_file_blocks_are_plain_means(tmp_path):
             assert (rep.rf == rf.MISSING).all() and (rep.rv_qc == 0).all()
     with pytest.raises(ValueError):
         rf.grid_sites(path, _shifted(grid), DATE)
+    with pytest.raises(ValueError, match="minutes from"):
+        rf.grid_sites(path, grid, "2026-08-01_12:30:00")
 
 
 def _shifted(grid):

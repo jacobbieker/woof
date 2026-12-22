@@ -5169,7 +5169,7 @@ Takes no options of its own.
 
 | option | what it does |
 |---|---|
-| `--cells` | block size, model columns a side (default 3) |
+| `--cells` | block size, model columns a side (default 3; an odd size puts the report at its centre) |
 | `--edge` | leave out this many columns at the edges (default 1) |
 | `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
 | `--first-guess` | the WRF first guess of the analysis (the grid) |

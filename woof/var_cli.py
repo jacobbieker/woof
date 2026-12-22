@@ -843,7 +843,7 @@ def _register_radar_obs(subparsers) -> None:
     p.add_argument("--mrms", type=Path, default=None, metavar="CACHE",
                    help="take reflectivity from MRMS, fetched into this directory (33 objects), not from --radar-grid")
     p.add_argument("--mrms-offline", action="store_true", help="read --mrms's directory only")
-    p.add_argument("--cells", type=positive_int, default=3, help="block size, model columns a side (default 3)")
+    p.add_argument("--cells", type=positive_int, default=3, help="block size, model columns a side (default 3; an odd size puts the report at its centre)")
     p.add_argument("--edge", type=int, default=1, help="leave out this many columns at the edges (default 1)")
     p.add_argument("--min-fraction", type=positive_float, default=0.5,
                    help="the part of a block's cells a level needs (default 0.5)")
