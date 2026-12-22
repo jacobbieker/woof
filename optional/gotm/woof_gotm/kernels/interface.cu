@@ -1,4 +1,6 @@
 // WOOF-OPTIN: gotm
+// Copyright by the GOTM-team under the GNU Public License - www.gnu.org (gotm_init_model: the end of
+// turbulence.F90's init_turbulence, by Karsten Bolding, Hans Burchard, Manuel Ruiz Villarreal, Lars Umlauf; 2026)
 // E3SM v3.2.0 mpas_ocn_vmix_gotm.F (its BSD licence) around the translated GOTM routines (GPL); the whole unit is
 // under the GPL. One thread runs one column, cells first .. first + cols - 1; the mesh and field layouts are
 // woof/hex/mpas_ocean_e3sm's: a(nVertLevels[P1], nCells+1) is a[iCell*nl(+1) + k-1], level 1 at the surface.

@@ -3468,7 +3468,7 @@ friends). So far:
   which is under the GNU GPL: with `WOOF_ENABLE_GOTM=1` the combined program is subject to the GPL if you pass
   it on to others. Without it the option is refused by name. Every closure E3SM's GOTM runs is covered
   (k-epsilon, Mellor-Yamada, the generic length scale, the algebraic ones), word-exact against E3SM's step in
-  exact mode over 21 namelists. Correct mode adds `woof_e3sm_gotm_redi` and `woof_e3sm_gotm_surface`. CVMix
+  exact mode in 21 cases. Correct mode adds `woof_e3sm_gotm_redi` and `woof_e3sm_gotm_surface`. CVMix
   beside it and columns of fewer than three levels are refused.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its

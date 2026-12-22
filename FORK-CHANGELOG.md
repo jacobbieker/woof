@@ -10,7 +10,7 @@ releases and is kept as upstream wrote it.
 - MPAS-Ocean, E3SM lane: GOTM's turbulence closures (`config_use_gotm`), an opt-in add-on in `optional/gotm`
   (`WOOF_ENABLE_GOTM=1`). It is under the GNU GPL: the combined program is subject to the GPL if you pass it on
   to others. It is in no wheel, sdist or container image; without it the option is refused by name. Word-exact
-  against E3SM v3.2.0 in exact mode over 21 namelists. Corrections `woof_e3sm_gotm_redi` (GOTM no longer wipes
+  against E3SM v3.2.0 in exact mode in 21 cases. Corrections `woof_e3sm_gotm_redi` (GOTM no longer wipes
   Redi's vertical term) and `woof_e3sm_gotm_surface` are on in correct mode. No default change.
 - MPAS-Ocean, E3SM lane: Langmuir turbulence from a wave model's Stokes drift, opt-in (`config_use_active_wave`,
   `config_cvmix_kpp_use_active_wave`, `config_n_stokes_drift_wavenumber_partitions` 3, 4 or 6). Word-exact against

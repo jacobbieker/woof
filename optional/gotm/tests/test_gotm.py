@@ -165,7 +165,9 @@ def test_refusals_by_name(tmp_path):
                           ("scnd_coeff", {"scnd": {**keps["scnd"], "scnd_coeff": 8}})):
         with pytest.raises(ConfigurationRefusal, match=match):
             split_step.check_config(config(gotm._with(keps, **groups)))
-    for text in ("&turbulence\n/\n", gotm.namelist(keps).replace("&bc\n", "&bc\n  unknown = 1,\n")):
+    whole = gotm.namelist(keps)
+    for text in ("&turbulence\n/\n", *(whole.replace("&bc\n", f"&bc\n  {entry}\n") for entry in (
+            "unknown = 1,", "ubc_type 2", "ubc_type(1) = 2,", "ubc_type = 1_4,", "ubc_type = 1 2,"))):
         with pytest.raises(ConfigurationRefusal, match="config_gotm_namelist_file"):
             split_step.check_config(config(text=text))
 

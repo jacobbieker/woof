@@ -13,17 +13,19 @@ source. Running it yourself, and what you do with its output, is not restricted.
 The kernels are translated from GOTM, the General Ocean Turbulence Model, as E3SM v3.2.0 carries it:
 E3SM-Project/GOTMcode, commit `cbdc189c27335be253bc0b9f2bde359a3586c9bf`.
 
-* 39 of the 40 files E3SM compiles say "Copyright by the GOTM-team under the GNU Public License - www.gnu.org".
-  They state no version. GOTM's `COPYING` is the GPL version 2, June 1991; `LICENSE` here is that file, unchanged
-  (sha256 `dcc100d4161cc0b7177545ab6e47216f84857cda3843847c792a25289852dcaa`). Its section 9 says which versions a
-  recipient may take when a program names none.
-* `src/util/field_manager.F90` has no licence line. It is not ported, and not compiled into the oracle.
+* Every file ported here, and every one compiled into the oracle, says "Copyright by the GOTM-team under the GNU
+  Public License - www.gnu.org". None states a version. GOTM's `COPYING` is the GPL version 2, June 1991; `LICENSE`
+  here is that file, unchanged (sha256 `dcc100d4161cc0b7177545ab6e47216f84857cda3843847c792a25289852dcaa`). Its
+  section 9 says which versions a recipient may take when a program names none.
+* Of the 42 files that GOTM's `src/CMakeLists.txt` lists for its `util` and `turbulence` libraries, 41 have that line.
+  `src/util/field_manager.F90` has no licence line. It is not ported, and not compiled into the oracle.
 
 Each translated file keeps its original's copyright line and authors, and says that it was changed and when.
 The files here are distributed under the same terms, without any warranty (sections 11 and 12).
 
 `woof_gotm/kernels/interface.cu` and `woof_gotm/mixing.py` also follow E3SM v3.2.0's
-`components/mpas-ocean/src/shared/mpas_ocn_vmix_gotm.F`, under E3SM's own BSD-style licence.
+`components/mpas-ocean/src/shared/mpas_ocn_vmix_gotm.F`, under E3SM's own BSD-style licence
+(`licenses/LICENSE-E3SM-BSD-3-Clause.txt`).
 
 ## Files
 
@@ -32,7 +34,7 @@ The files here are distributed under the same terms, without any warranty (secti
 | `kernels/tridiagonal.cuh` | `src/util/tridiagonal.F90` (`09209eb9`) |
 | `kernels/diff_face.cuh` | `src/util/diff_face.F90` (`55fd569f`) |
 | `kernels/fk_craig.cuh` | `src/turbulence/fk_craig.F90` (`419067e0`) |
-| `kernels/turbulence.cuh`, `scalars.py`, `namelist.py` | `src/turbulence/turbulence.F90` (`2ba2e4ed`) |
+| `kernels/turbulence.cuh`, `kernels/interface.cu` (`gotm_init_model`), `scalars.py`, `namelist.py` | `src/turbulence/turbulence.F90` (`2ba2e4ed`) |
 | `kernels/production.cuh` | `src/turbulence/production.F90` (`778a4fc0`) |
 | `kernels/alpha_mnb.cuh` | `src/turbulence/alpha_mnb.F90` (`838d45e6`) |
 | `kernels/cmue_c.cuh` | `src/turbulence/cmue_c.F90` (`24f3b9bc`) |

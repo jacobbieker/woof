@@ -48,11 +48,14 @@ def read(text: str) -> dict:
     for group, known in GROUPS.items():
         if group not in found:
             raise ValueError(f"group &{group} is missing (GOTM reads all of {', '.join(GROUPS)})")
-        for name, raw in re.findall(r"(\w+)\s*=\s*([^=]*?)\s*,?\s*(?=\w+\s*=|\Z)", found[group]):
+        entry = r"(\w+)\s*=\s*([^\s,=]+)[\s,]*"
+        if re.sub(entry, "", found[group]).strip():
+            raise ValueError(f"&{group} has text that is not name = value: {re.sub(entry, '', found[group]).strip()}")
+        for name, raw in re.findall(entry, found[group]):
             name = name.lower()
             if name not in known:
                 raise ValueError(f"&{group} has no {name}")
-            values[name] = _value(name, raw.strip().rstrip(",").strip(), known[name])
+            values[name] = _value(name, raw, known[name])
     return values
 
 
@@ -62,6 +65,8 @@ def _value(name, raw, default):
             raise ValueError(f"{name} = {raw} is not a logical")
         return raw.lstrip(".")[0].lower() == "t"
     try:
+        if "_" in raw:  # Python's digit separator
+            raise ValueError
         return int(raw) if isinstance(default, int) else float(raw.lower().replace("d", "e"))
     except ValueError:
         raise ValueError(f"{name} = {raw} is not {'an integer' if isinstance(default, int) else 'a real'}") from None
