@@ -11,6 +11,23 @@ releases and is kept as upstream wrote it.
   with the sun on every step, on the WRF route's kernels), `swint_opt=2` (FARMS) and
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
+- Tests: the binary32 routes of GFS NSST, SAMF and SA-TKE-EDMF (`hr4` and `gfs_v17`) now have reference words,
+  kept in `components/hex/tests/binary32_words/` and checked on CUDA cards of the recorded architecture
+  (sm_86). No result changes.
+- Warning: a two-way partial-depth Kessler band under a Thompson parent now warns when the configuration loads. Where
+  cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
+  non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
+  changes.
+- Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
+  8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
+  Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
+  2 GiB; words on smaller domains do not change, and wide domains need less device memory.
+- WRF-Chem GOCART sulfur (`chem_sets = "gocart_simple"`, `"gocart_lite"`) runs on the regional route and the
+  hex mesh. Both sets were refused before because no row held the three prescribed background oxidants. The
+  catalog now carries them (`backg_oh`, `backg_h2o2`, `backg_no3`, mol mol-1, not transported). They are
+  filled once at the start from `cams-oxidants`, the start day's daily mean as dry molar mixing ratios, and
+  kept in restarts. The oxidation step is WRF-Chem 4.8.1's (`module_gocart_chem.F` did not change from 4.7.1).
+  Hex adds the cell centres to szangle and the column's cloud ice to the cloud fraction. No other set changes.
 - Fix: Shin-Hong (`bl_pbl_physics = 11`) on hex meshes reads each cell's own grid spacing. Before, every cell of a
   variable-resolution mesh was mixed as if it had the finest spacing. The 4.8 generations' scheme takes its spacing per
   column, so each column keeps the native WRF 4.8.1 words at its own spacing, in exact mode too. Uniform meshes and the
@@ -87,6 +104,10 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- `cumulus_cell_dx` (hex meshes, off by default): Kain-Fritsch (1, 99), KF-CuP, multi-scale KF, KIAPS SAS,
+  New SAS, Grell-3D and CAM deep convection read each cell's own spacing instead of the mesh's one nominal
+  `dx`, as Grell-Freitas and New Tiedtke already do. New SAS needs `nsas_dx_factor = 1` with
+  it and Grell-3D `ishallow = 1`. Refused in exact mode and with schemes it does not serve. No default change.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.
@@ -1685,6 +1706,8 @@ releases and is kept as upstream wrote it.
 - The Smagorinsky w stress (`diff_opt = 2`) reads face deformations stored once
   (`smag2d_wfaces`, upstream's opt-in route) by default: the words are the per-point
   `wrf_smag_hd_w`'s and no memory is added. `GPUWM_SMAG_W_STRESS_CACHE=0` takes that kernel.
+- Hex 4D-Var's adjoint sizes each step's tape from free card memory (half of it, at least the old fixed
+  4 GiB; `HEX_AD_TAPE_VRAM_GB` sets it), so large meshes no longer copy it to the host and back. Same words.
 - New key `inventory_temporal_profiles` (default `"edgar"`): annual
   anthropogenic inventories (EDGAR v8.1) are scaled by month, day of week
   and local hour with EDGAR's published sector temporal profiles (Crippa et

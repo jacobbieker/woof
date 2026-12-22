@@ -2390,6 +2390,15 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
   2026-12-21 when checked). Starts outside that range find no observation, and the warning names the
   store's last date.
 
+## Per-cell spacing for cumulus schemes on hex meshes (opt-in, not WRF)
+
+`cumulus_cell_dx = true` (`woof hex forecast --physics cumulus_cell_dx=true`) gives the cumulus schemes that
+read one nominal `dx` each cell's own spacing, the one Grell-Freitas and New Tiedtke already read. The default
+`false` changes no word. It serves `cu_physics` 1, 5 (with
+`ishallow = 1`), 7, 10, 11, 14, 96 (with `nsas_dx_factor = 1`) and 99, and is refused by name with any
+other cumulus scheme, with Deng shallow convection, on a lat-lon domain and in exact mode. What it covers:
+[mpas-seam.md](../mpas-seam.md).
+
 ## Blowing-snow sublimation (opt-in, not WRF)
 
 `blowing_snow = "dery-yau"` (`[run]` or `[[domain]]`; hex: `--physics blowing_snow=dery-yau`) sublimates
