@@ -254,13 +254,15 @@ def test_the_2d_street_loses_the_wind_along_it_and_keeps_the_wind_across_it():
     drive.cp, drive.c0, drive.c1 = np, coe[:, 0], coe[:, 1]
     drive.enable_two_dimensional(mesh, dict(normal=normal, east=east), dt=0.1)
     keep = np.exp(-0.1 / case.AXIAL_TAU_S)
+    rho = np.random.default_rng(1).uniform(0.5, 1.5, (1, nc)).astype(np.float32)
+    rho_edge = 0.5 * (rho[:, drive.c0] + rho[:, drive.c1])
     for start, end in ((across, across), (along, keep * along)):
         u = start[None].astype(np.float32)
-        state = SimpleNamespace(rho=np.ones((1, nc), np.float32), rho_u=u.copy())
+        state = SimpleNamespace(rho=rho, rho_u=rho_edge * u)
         drive.stop_axial(SimpleNamespace(atmosphere=SimpleNamespace(
             saved=SimpleNamespace(normal_velocity=u), state=state)))
         np.testing.assert_allclose(u[0][band], end[band], atol=2e-3)
-        np.testing.assert_allclose(state.rho_u, u, atol=1e-6)
+        np.testing.assert_allclose(state.rho_u, rho_edge * u, atol=1e-6)
 
 
 def test_the_qv_row_follows_moist_physics_on_a_dycore_only_config():

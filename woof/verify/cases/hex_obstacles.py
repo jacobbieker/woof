@@ -35,6 +35,8 @@ CP_DRY = 1004.5
 U_REF = 5.0
 #: Constant-flow-rate drive relaxation time (s), as phase 1.
 DRIVE_TAU_S = 10.0
+#: Equal latitude bands run_canyon reports apart.
+LATITUDE_ROWS = 5
 #: Relaxation time (s) of the wind along a 2-D street.
 AXIAL_TAU_S = 1.0
 RADIUS = 12.0 * H / (2.0 * math.pi)
@@ -636,7 +638,7 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
                sub_steps=8, nz=40, aspect=1.0, radius=RADIUS, balanced=True,
                vertical_mixing=True, lat_extent=88.0, report=None,
                heat: str | None = None, delta_t: float = 10.0,
-               stratification: str = "neutral", two_dimensional: bool = True,
+               stratification: str = "neutral", two_dimensional: bool = True, band_degrees: float = 30.0,
                seed: int = 0) -> dict:
     """The street canyon; metrics as obstacle_canyon (vortices, floor/roof
     wind, vortex centre) from the equatorial band.  The bars run to |lat| <
@@ -653,6 +655,12 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     equator, and the unheated street has hardly a vortex.  ``circulation``
     and ``upflow`` (:func:`woof.verify.cases.obstacle_canyon.street_circulation`)
     tell the two apart; ``vortex_psi`` does not.
+    The section is the mean of the streets at |lat| < ``band_degrees``.  With
+    the wind along the street held at zero every latitude is a street of its
+    own, and heated ones differ widely, so one row of cells at the equator is
+    no measure of the case: ``circulation_rows`` gives five equal latitude
+    bands apart (their spread is the sampling error; ``seed`` alone moves the
+    result far less) and ``circulation_minutes`` each minute.
     ``seed`` other than 0 moves a tenth of the starting edge momenta by
     their last bit: the spread over seeds is the run-to-run spread.
     ``vortex_psi_minutes`` is the vortex strength in each minute of the run.
@@ -717,7 +725,8 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     period = 2 * H
     xs = np.mod(lon * mesh_radius(mesh), period)
     spacing = float(np.sqrt(np.asarray(a["areaCell"], np.float64).mean()))
-    band = np.flatnonzero(np.abs(y) < 0.75 * spacing)
+    half = max(math.radians(band_degrees) * mesh_radius(mesh), 0.75 * spacing)
+    band = np.flatnonzero(np.abs(y) < half)
     street = band[xs[band] < H]
     z_w = frames["z_w"]
     z_mass = 0.5 * (z_w[1:] + z_w[:-1])
@@ -726,12 +735,19 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     cp = driver.cp
     nbins = 10
     bins = np.minimum((xs[street] / H * nbins).astype(int), nbins - 1)
-    u_bins = np.zeros((nz, nbins))
-    w_bins = np.zeros((nz + 1, nbins))
-    minute = np.zeros((nz, nbins))
+    rows = np.minimum(((y[street] + half) / (2.0 * half) * LATITUDE_ROWS).astype(int), LATITUDE_ROWS - 1)
+    # Cell weights of each (row, bin) mean; a bin no cell of the row falls in is left at zero.
+    share = np.zeros((LATITUDE_ROWS, nbins, street.size))
+    share[rows, bins, np.arange(street.size)] = 1.0
+    share /= np.maximum(share.sum(axis=2, keepdims=True), 1.0)
+    whole = np.zeros((nbins, street.size))
+    whole[bins, np.arange(street.size)] = 1.0
+    whole /= np.maximum(whole.sum(axis=1, keepdims=True), 1.0)
+    # Sums over the averaging window and over the running minute, on the street's cells.
+    u_sum, w_sum = np.zeros((nz, street.size)), np.zeros((nz + 1, street.size))
+    u_minute, w_minute = np.zeros_like(u_sum), np.zeros_like(w_sum)
     per_minute = max(int(round(60.0 / dt)), 1)
-    psi_minutes = []
-    counts = np.bincount(bins, minlength=nbins).astype(float)
+    psi_minutes, circulation_minutes = [], []
     started = time.perf_counter()
     for step in range(n_total):
         driver.atmosphere = driver.step_device().atmosphere
@@ -749,28 +765,33 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
                 flux_sum += float((-sf * exner[:, None])[on].mean())
         if step in sampled or step % 10 == 0:
             u = cp.asnumpy(driver.atmosphere.saved.normal_velocity).astype(np.float64)
-            east = cell_winds(u, slot, pinv)[:, street, 0]
-            section = np.stack([east[:, bins == b].mean(axis=1) if counts[b] else np.zeros(nz)
-                                for b in range(nbins)], axis=1)
+            east = np.einsum("cm,lcm->lc", pinv[street, 0], u[:, slot[street]])
+            rho = cp.asnumpy(driver.atmosphere.state.rho)[:, street].astype(np.float64)
+            w = cp.asnumpy(driver.atmosphere.state.rho_w)[:, street].astype(np.float64)
+            w[1:-1] /= 0.5 * (rho[1:] + rho[:-1])          # flat ground: zz = 1
             if step in sampled:
-                u_bins += section
-                rho = cp.asnumpy(driver.atmosphere.state.rho)[:, street].astype(np.float64)
-                w = cp.asnumpy(driver.atmosphere.state.rho_w)[:, street].astype(np.float64)
-                w[1:-1] /= 0.5 * (rho[1:] + rho[:-1])          # flat ground: zz = 1
-                w_bins += np.stack([w[:, bins == b].mean(axis=1) if counts[b] else np.zeros(nz + 1)
-                                    for b in range(nbins)], axis=1)
+                u_sum += east
+                w_sum += w
             if step % 10 == 0:
-                minute += section
+                u_minute += east
+                w_minute += w
         if (step + 1) % per_minute == 0:
-            psi_minutes.append(vortex(minute, z_w, height)[2])
-            minute[:] = 0.0
+            psi_minutes.append(vortex(u_minute @ whole.T, z_w, height)[2])
+            u_mean, w_mean = u_minute @ whole.T, w_minute @ whole.T
+            circulation_minutes.append(street_circulation(
+                u_mean, w_mean, z_w, height, H, vortex(u_mean, z_w, height)[3])[0])
+            u_minute[:] = 0.0
+            w_minute[:] = 0.0
         if report is not None and step % 1000 == 0:
             report(step, time.perf_counter() - started)
     seconds = time.perf_counter() - started
-    u_bins /= len(sampled)
-    w_bins /= len(sampled)
+    u_sum /= len(sampled)
+    w_sum /= len(sampled)
+    u_bins, w_bins = u_sum @ whole.T, w_sum @ whole.T
     vortex_x, vortex_z, vortex_psi, ref = vortex(u_bins, z_w, height)
     circulation, upflow = street_circulation(u_bins, w_bins, z_w, height, H, ref)
+    circulation_rows = [street_circulation(u_sum @ row.T, w_sum @ row.T, z_w, height, H, ref)[0]
+                        for row in share]
     in_canyon = z_mass < height
     centre_col = nbins // 2
     column = u_bins[in_canyon, centre_col]
@@ -786,7 +807,8 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
                       budget_air_j=air, budget_surface_j=surface,
                       budget_closure=air / surface if surface else float("nan"))
     return dict(vortex_x=vortex_x, vortex_z=vortex_z, vortex_psi=vortex_psi,
-                circulation=circulation, upflow=upflow, two_dimensional=bool(two_dimensional),
+                circulation=circulation, upflow=upflow, circulation_rows=circulation_rows,
+                circulation_minutes=circulation_minutes, band_degrees=float(band_degrees), two_dimensional=bool(two_dimensional),
                 vortex_psi_minutes=psi_minutes, stratification=stratification, seed=seed, **heated,
                 floor_u=float(u_bins[0, centre_col] / ref), roof_u=float(u_bins[roof, centre_col] / ref),
                 vortices=vortices,
