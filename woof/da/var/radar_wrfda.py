@@ -526,7 +526,8 @@ def _humidity(t: ObsType, o: RadarOptions, ob_rf, inside, tc, rho, model, qv, qs
     if o.use_rhv and o.null_echo:   # WRFDA leaves the level before its humidity where the background is dry too
         f.qc[null & (bg <= -15.0)] = MISSING_DATA
     dry = null & (bg >= 20.0) & (z > lcl) if o.null_echo else np.zeros_like(null)
-    ice = qs * np.exp((2.837e6 - 2.501e6) / 461.5 * (1.0 / 273.15 - 1.0 / (tc + 273.15)))
+    tk = np.where(inside, tc, 0.0) + 273.15   # nothing is interpolated outside the column
+    ice = qs * np.exp((2.837e6 - 2.501e6) / 461.5 * (1.0 / 273.15 - 1.0 / tk))
     part = np.clip((tc + 5.0) / 10.0, 0.0, 1.0)
     want = part * 0.01 * o.null_echo_rh[0] * qs + (1.0 - part) * 0.01 * o.null_echo_rh[1] * ice
     f.inv[dry] = np.minimum(0.0, want[dry] - qv[dry])
