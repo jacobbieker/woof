@@ -43,7 +43,7 @@ ENABLE, DIRECTORY = "WOOF_ENABLE_PPR", "WOOF_PPR_DIR"
 INTERFACE = 1
 DIGEST = "c4a804c21a991f8415300586d7bcd60bddf28bca45a9dd963304275d8de3d311"
 SOURCE = ("the optional/ppr directory of https://github.com/jacobbieker/woof, branch addon/ppr, commit "
-          "076c3ff465b182af6ee3a68f0e1e9d04fc7c4d1d")
+          "9294b8da606b7b66ec5cd3a9b4f7ad93a6f190a8")
 TERMS = ("PPR's licence: free for private, research and institutional use, no compensation may be received through "
          "use of the software, and distribution as part of a commercial system only by direct arrangement with its "
          "author")
