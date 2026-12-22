@@ -772,14 +772,14 @@ class WrfFitchFarm:
             turbine_sha256, curves_sha256 = windfarm_input_digests(self.turbine_file)
         except OSError:
             turbine_sha256 = curves_sha256 = "missing"
-        implementation = ("WRF v4.8.1 module_wind_fitch.F windfarm_induction = 1 "
+        implementation = ("WRF v4.8.1 module_wind_fitch.F (= 4.8.0's) windfarm_induction = 1 "
                           "(woof.core.windfarm_fitch, fitch_induction_cells)"
                           if self.farm.induction else
                           "WRF v4.7.1 module_wind_fitch.F word for word "
                           "(woof.core.windfarm_fitch)")
+        induction = dict(windfarm_induction=1) if self.farm.induction else {}
         return dict(schema="gpuwm-wind-receipt.v1", scheme=self.scheme,
-                    implementation=implementation,
-                    windfarm_induction=int(self.farm.induction),
+                    implementation=implementation, **induction,
                     turbine_file=self.turbine_file,
                     turbine_count=int(np.asarray(layout.count).sum()),
                     tke_factor=float(self.farm.tke_factor),

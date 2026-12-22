@@ -1626,7 +1626,7 @@ BASELINE_PINNED: dict[str, str] = {
     # word for word against the WRF route's fitch_induction_480 (area =
     # dx*dx; tests/test_windfarm_fitch_cells_480.py).  Compiled after
     # windfarm_fitch.cu by woof/core/windfarm_fitch.py (_induction_module).
-    "windfarm_fitch_cells_480": "5abf0e69c48ef5db959809f7f0478593bcfcbcf9f7afe71d68563f4651b9fb54",
+    "windfarm_fitch_cells_480": "84c0545ff7b86b54c90411727697696cee7980fbfe9d69c46d020a7a83d5339a",
     # Fitch wind-farm drag and turbine TKE inside the GPU MYNN step (labs/windfarm 73cb37dd11, 2.9.11; opt-in
     # --wind-farms / WRF windfarm_opt = 1): its translation unit is pinned in the commit that ships it.
     "wind_farm": "693cd368feb1beffdc8805017806b13fe95a9558fb3a43e2e3a657dd89100412",

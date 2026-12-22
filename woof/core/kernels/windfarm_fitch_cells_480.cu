@@ -30,9 +30,10 @@
 //
 // Deviations from WRF, each where WRF reads an undefined value or forms a
 // NaN; elsewhere every statement is WRF's, in WRF's order:
-//   * fitch_column's three (hub below the first mass level, hub above the
-//     top one, the clipped layer offsets); below the first mass level both
-//     levels about the hub are the first, above the top both are the top;
+//   * fitch_column's (windfarm_fitch.cu): a hub below the first mass level
+//     or above the top one, and the clipped layer offsets; for the
+//     direction, below the first mass level both levels about the hub are
+//     the first, above the top both are the top;
 //   * uh = vh = 0 (atan(0/0)): angle = 0.
 //
 // Squares are products (gfortran folds **2.), cubes glibc's powf (REAL**3.),

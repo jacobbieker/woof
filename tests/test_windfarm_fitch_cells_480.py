@@ -10,7 +10,7 @@ Held here:
   THRUST, column by column at the column's own dx (exact mode, where that
   kernel is WRF's words).  WRF 4.8.1's module_wind_fitch.F is byte-identical
   to 4.8.0's.
-* induction=0 is the existing kernel, word for word; the induction branch
+* induction=0 is the default call, word for word; the induction branch
   only raises the hub speed, and its effect vanishes as the cell grows.
 * the refusals.
 """
@@ -168,7 +168,9 @@ def test_induction_raises_the_hub_speed_and_vanishes_in_a_large_cell():
 
 @requires_gpu
 @pytest.mark.gpu
-def test_induction_zero_is_the_existing_kernel_word_for_word():
+def test_induction_zero_is_the_default_call_word_for_word():
+    # The v4.7.1 kernel itself is held by its source pin
+    # (tests/test_kernel_source_freeze_per_module.py) and its own oracle tests.
     import cupy as cp
     from woof.core.windfarm_fitch import launch_fitch
 
