@@ -3069,3 +3069,18 @@ def test_uninitialised_scratch_reaches_no_result(monkeypatch):
         monkeypatch.undo()
         monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
         assert not _mismatches(words[0], words[1]), name
+
+
+def test_gotm_is_refused_by_name_without_its_add_on(monkeypatch):
+    """config_use_gotm needs optional/gotm (GNU GPL) and its switch; nothing loads it otherwise."""
+    import subprocess
+    monkeypatch.delenv("WOOF_ENABLE_GOTM", raising=False)
+    config = oo.cases("r8")[0]["config"]
+    split_step.check_config(config)
+    with pytest.raises(ConfigurationRefusal, match="config_use_gotm.*WOOF_ENABLE_GOTM"):
+        split_step.check_config({**config, "config_use_gotm": True})
+    with pytest.raises(ConfigurationRefusal, match="woof_e3sm_gotm_redi"):
+        split_step.check_config({**config, "woof_e3sm_gotm_redi": "other"})
+    probe = ("import sys; import woof.hex.mpas_ocean_e3sm.split_step; "
+             "sys.exit(any('gotm' in name for name in sys.modules))")
+    assert subprocess.run([sys.executable, "-c", probe], check=False).returncode == 0
