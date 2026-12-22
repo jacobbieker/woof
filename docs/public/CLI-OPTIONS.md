@@ -5060,6 +5060,9 @@ Takes no options of its own.
 | `--be-vertloc` | WRFDA be.vertloc.dat (--alpha-vertloc-opt 1) |
 | `--boundary` | the first guess's lateral boundary file (wrfbdy_d01, as WRFDA's 4D-Var reads it: real.exe's or woof's own WRF export); needed by the forecast, and rewritten into --var4d-lbc-out with --var4d-lbc |
 | `--check-rh {0,1}` | WRFDA check_rh in the analysis transfer (0 or 1; default 0) |
+| `--cloud-cv-options {0,3}` | WRFDA cloud_cv_options: 3 adds cloud water, rain, ice, snow and graupel to the control variables, with WRFDA's fixed statistics (0.001 kg/kg, one grid length); default 0 |
+| `--cloud-len-scaling S[,S,S,S,S]` | with --cloud-cv-options 3: WRFDA len_scaling6-10, one value or five (qc,qr,qi,qs,qg) |
+| `--cloud-var-scaling S[,S,S,S,S]` | with --cloud-cv-options 3: WRFDA var_scaling6-10, one value or five (qc,qr,qi,qs,qg) |
 | `--dfi-cutoff-seconds` | WRF dfi_cutoff_seconds, Jc's filter cut-off period (default 3600) |
 | `--dfi-nfilter {0,1,2,3,4,5,6,7}` | WRF dfi_nfilter, Jc's filter: 0 uniform, 1 Lanczos, 2 Hamming, 3 Blackman, 4 Kaiser, 5 Potter, 6 Dolph window, 7 Dolph (default); 8 (rhofil) is refused |
 | `--ensdim-alpha` | members to read from --ep-dir (WRFDA ensdim_alpha) |

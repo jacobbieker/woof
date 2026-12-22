@@ -49,6 +49,7 @@ from pathlib import Path
 import numpy as np
 
 from woof.da.var import reference as ref
+from woof.da.var.transforms import XA_KEYS
 
 __all__ = [
     "AlphaB",
@@ -144,7 +145,9 @@ def drop_static(b):
     jy, kz = b.jy, b.kz
     zero = tuple(BeSub(s.name, 0, np.zeros((jy, 0)), np.zeros((jy, kz, 0)), np.zeros(0), np.zeros(0),
                        np.zeros((kz, 0)), np.zeros(0)) for s in b.v)
-    return dataclasses.replace(b, v=zero)
+    hydro = tuple(BeSub(s.name, 0, np.zeros((jy, 0)), np.zeros((jy, kz, 0)), np.zeros(0), np.zeros(0),
+                        np.zeros((kz, 0)), np.zeros(0)) for s in b.hydro)
+    return dataclasses.replace(b, v=zero, hydro=hydro)
 
 
 # ------------------------------------------------------------ vertical localisation
@@ -582,7 +585,7 @@ def flow_xa_adj(xa: dict, ep: Ensemble) -> np.ndarray:
 
 
 class _HybridLayout:
-    """The control vector: the static blocks v1..v5, then alpha (nx, ny, mz, ne) in Fortran order."""
+    """The control vector: the static blocks v1..v5 (then v6..v10 with ``cloud_cv_options``), then alpha (nx, ny, mz, ne) in Fortran order."""
 
     def _layout(self, b, alpha: AlphaB, ep: "Ensemble", nx: int, ny: int, nz: int, jb_factor: float):
         if ep.shape != (nx, ny, nz) or ep.ne != alpha.ne:
@@ -598,7 +601,9 @@ class _HybridLayout:
         self.alpha = alpha
         self.jb_factor = float(jb_factor)
         self.b = b if jb_factor > 0.0 else drop_static(b)
-        self.static_mz = tuple(int(s.mz) for s in self.b.v[:5])
+        self.static_mz = tuple(int(s.mz) for s in tuple(self.b.v[:5]) + self.b.hydro)   # v1..v5, v6..v10
+        self.hydro_keys = tuple(self.b.hydro_keys)
+        self.xa_keys = XA_KEYS + self.hydro_keys
         self.cv_mz = self.static_mz + (alpha.mz, alpha.ne)  # WRFDA's be%cv_mz
         self.cv_size_jb = nx * ny * sum(self.static_mz)
         self.cv_size_je = nx * ny * alpha.mz * alpha.ne
@@ -643,7 +648,7 @@ class HybridReferenceU(_HybridLayout):
         if jb > 0:
             xa = ref.transform_u(cv[:jb], self.b, self.xb, with_xtoxa=False)["xa"]
         else:
-            xa = {k: np.zeros((nx, ny, nz)) for k in ("u", "v", "t", "q")}
+            xa = {k: np.zeros((nx, ny, nz)) for k in ("u", "v", "t", "q") + self.hydro_keys}
             xa["psfc"] = np.zeros((nx, ny))
         a = self.alpha
         vv = self._alpha_vv(cv[jb:])
@@ -763,7 +768,7 @@ class HybridDeviceU(_HybridLayout):
         if jb > 0:
             xa = self.static.apply(cv[:jb], with_xtoxa=False)["xa"]
         else:
-            xa = {k: self.static._zeros(nx, ny, nz) for k in ("u", "v", "t", "q")}
+            xa = {k: self.static._zeros(nx, ny, nz) for k in ("u", "v", "t", "q") + self.hydro_keys}
             xa["psfc"] = self.static._zeros(nx, ny)
         a = self.alpha
         mzn = a.mz * a.ne
@@ -781,7 +786,7 @@ class HybridDeviceU(_HybridLayout):
         ``ep`` is one slot's :meth:`device_ep` (the constructor's by
         default); ``static`` is not changed (4DEnVar's ``xa_static``).
         """
-        xa = {k: static[k].copy() for k in ("u", "v", "t", "q", "psfc")}
+        xa = {k: static[k].copy() for k in ("u", "v", "t", "q", "psfc") + self.hydro_keys}
         self._launch("var_flow_xa", self.nx * self.ny * self.nz, vp, *(self.ep if ep is None else ep), xa["u"],
                      xa["v"], xa["t"], xa["q"], xa["psfc"], *self._i(self.nx, self.ny, self.nz, self.alpha.ne))
         self.static._xtoxa(xa)
@@ -796,10 +801,8 @@ class HybridDeviceU(_HybridLayout):
         """``U^T``; ``ep`` as :meth:`combine`'s (one slot's ``da_transform_vpatox_adj``)."""
         import cupy as cp
 
-        from woof.da.var.transforms import XA_KEYS
-
         nx, ny, nz = self.nx, self.ny, self.nz
-        a = {k: cp.array(xa[k], dtype=self.dtype, copy=True, order="C") for k in XA_KEYS}
+        a = {k: cp.array(xa[k], dtype=self.dtype, copy=True, order="C") for k in self.xa_keys}
         a["psfc"] = cp.ascontiguousarray(a["psfc"].reshape(nx, ny))
         self.static._xtoxa_adj(a)
         al = self.alpha

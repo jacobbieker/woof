@@ -1153,7 +1153,13 @@ on all three Runge-Kutta stages, but its TL/AD still linearise 4.7.1's, which is
 go from 0.99724, 0.99780 and 0.99725 to 0.99933, 0.99929 and 0.99935, and the final J's
 difference is 6.5e-4. The relaxation zone covers most of the 30x20 grid, so the gap shows
 there; the single-resolution L1 gate reaches 0.99931. The gate runs both: the mass-field bound
-is 0.995 for woof's own TL and 0.999 for WRFPLUS's. The default keeps the consistent TL.
+is 0.995 for woof's own TL and 0.999 for WRFPLUS's.
+
+**The lateral `MU` relaxation: woof keeps its own, consistent TL** (decided 2026-12-22). woof's
+tangent-linear and adjoint models are the derivative of the forward model they run about; WRFPLUS
+4.8.1's are not, and woof does not copy them. The cost is a correlation of 0.997 with WRFDA 4.8.1 for
+the increments of `MU`, `PH` and `PSFC` on this lane, where WRFPLUS's TL gives 0.9993. WRFPLUS's form
+exists only in the test that measures this.
 
 The speed-up on a case-sized grid (`tests/_var4d_mi_speed.py`, a synthetic
 periodic ridge, 256 levels, one 540 s bin, 3 slots, P3a's window on pb's
@@ -1385,6 +1391,35 @@ with value and error 1, `q` with 0.001 and 0.0005):
 - all eight WRF fields of the analysis are `wrfvar_output`'s float32 words to at most 0.5 ulp of the field's
   largest value, on both tiers (the limit is 1 ulp of the field's maximum); where WRFDA's increment is
   non-zero ours is non-zero with correlation at least 0.9999.
+
+The hydrometeors (`qcw`, `qrn`, `qci`, `qsn`, `qgr`, kg/kg) need the control variables below.
+
+## Hydrometeor control variables (opt-in)
+
+`woof var --cloud-cv-options 3` (Python: `analyse(..., be_config=BeConfig(cloud_cv_options=3))`) is
+WRFDA's `cloud_cv_options = 3`: cloud water, rain, ice, snow and graupel join the control variables
+(`v6`-`v10`). WRFDA fixes their statistics in the code: a standard deviation of 0.001 kg/kg and a length
+scale of one grid length, at every level, with no vertical correlation and no balance with the other
+variables. `--cloud-var-scaling` and `--cloud-len-scaling` are its `var_scaling6`-`10` and
+`len_scaling6`-`10` (one value, or five for qc, qr, qi, qs, qg). The default, 0, changes nothing.
+
+- The analysis is `max(q + dq, 0)` for the species the first guess has: `QCLOUD` and `QRAIN` (needed),
+  `QICE` with `QSNOW`, and `QGRAUP`. As in WRFDA, negative first-guess values become 0 even without an
+  increment.
+- Of the observations `woof var` reads, only a hydrometeor pseudo observation sees these variables
+  (WRFDA's others are radar and all-sky radiances, not ported). With any other observations the
+  hydrometeors get no increment and the rest of the analysis is option 0's. The option is the base for
+  hydrometeors from an ensemble (`alpha_hydrometeors`), which is not ported yet.
+- 3D-Var, FGAT and the hybrid 3DEnVar take it. Refused: 4D-Var, 4DEnVar, `multi_inc`, options 1 (total
+  water) and 2 (statistics from `be.dat`), `vert_evalue = 2`, and a scaling of 0 (WRFDA then skips the
+  filter and the standard deviation together).
+
+Against WRFDA 4.8.1 (`tests/test_var_cloud_cv.py`, `WOOF_WRFDA481_CLOUD_DIR`; one pseudo observation of
+each species, 0.001 with error 0.0005, on the tutorial's first guess given the hydrometeors of a WSM6
+forecast; a negative one with `var_scaling8 = 4`, `len_scaling8 = 2.5`; and one on the tutorial's own first
+guess): `J_0`, `|g_0|` and the final `J` agree to 1e-12 relative, and every field of the analysis to one
+binary32 ulp of its largest value. With the tutorial's conventional observations WRFDA's own cost and
+gradient are the same with option 3 as with 0.
 
 ## Checked against WRFDA 4.7.1
 
@@ -2362,7 +2397,7 @@ same files and test module). Exact mode, Mac host and pb:
   (`alpha_hydrometeors`).
 - `cv_options` other than 5.
 - FGAT with outer loops or PREPBUFR observations.
-- WRFDA's `A2C` and cloud control variables; pseudo-observations other than `u`, `v`, `t`, `q`.
+- WRFDA's `A2C`; `cloud_cv_options` 1 and 2; pseudo-observations of `p`, `tpw`, `ztd` and `ref`.
 - 4D-Var: the multi-resolution driver's outer loops
   (`multi_inc` with `max_ext_its > 1`), and binomial checkpoint schedules
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
