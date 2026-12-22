@@ -58,6 +58,37 @@ def test_sparse_csr_products_match_scipy(cp):
     assert np.allclose(cp.asnumpy(built @ cp.asarray(x)), ref @ x)
     triplet = csr_matrix((cp.asarray(ref.data), cp.asarray(ref.indices), cp.asarray(ref.indptr)), shape=ref.shape)
     assert np.allclose(cp.asnumpy(triplet.dot(cp.asarray(x[:, 0]))), ref @ x[:, 0])
+    # the compressed parts, which the moving ocean's remap walks
+    for name in ("data", "indices", "indptr"):
+        assert isinstance(getattr(built, name), cp.ndarray)
+        assert np.array_equal(cp.asnumpy(getattr(built, name)), getattr(ref, name))
+
+
+def test_repeat_takes_device_counts(cp):
+    counts = np.array([2, 0, 3], dtype=np.int64)
+    out = cp.repeat(cp.arange(3, dtype=cp.int64), cp.asarray(counts))
+    assert np.array_equal(cp.asnumpy(out), np.repeat(np.arange(3), counts))
+
+
+def test_threads_read_lazy_values_together(cp):
+    """nonzero reads its count with ``.item()``, which evaluates: threads
+    doing so at once aborted the process.  Run apart, so a crash fails here."""
+    import subprocess
+    import sys
+    code = """
+import threading
+from woof import backend
+backend.install()
+import cupy as cp
+def work():
+    a = cp.linspace(0.0, 1.0, 200000, dtype=cp.float32)
+    for _ in range(150):
+        assert cp.nonzero(a * 1.5 > 0.5)[0].size
+threads = [threading.Thread(target=work) for _ in range(4)]
+[t.start() for t in threads]
+[t.join() for t in threads]
+"""
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=600)
 
 
 def test_fft_plans_are_contexts_over_the_host_fft(cp):
