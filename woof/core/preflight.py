@@ -16136,6 +16136,11 @@ def _check_main(args) -> int:
     prepared = _prepared_check_inputs(args)
     exp = (prepared.experiment if prepared is not None
            else _load_experiment_any(args.config))
+    from woof.physics_vertical_contract import acoustic_kpar_notice
+    kpar_line = acoustic_kpar_notice(
+        {dc.grid_id: dc.run.nz for dc in exp.domains})
+    if kpar_line is not None:
+        print(f"woof check: note: {kpar_line}", file=sys.stderr)
     urban_columns = (None if prepared is None or args.alloc
                      else prepared.urban_columns)
     from woof.output_disk import forecast_projection

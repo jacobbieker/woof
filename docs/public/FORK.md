@@ -735,8 +735,8 @@ goes 90.3 -> 104.6 ms by default, and 90.8 ms with the opt-in switch.
 x 8 lanes per block; 1.7-2.2x the column kernel's speed per launch on an
 A6000): opt-in, because on CUDA its words are the column kernel's generic
 build's, not the shape-specialized build's that runs by default. Past 192
-levels the column kernel runs instead, and past 256 the switch is refused by
-name: the kernel would need more shared memory than CUDA allows. The
+levels the column kernel runs instead, which `woof check` and the run log say,
+and past 256 the switch is refused by name: the kernel would need more shared memory than CUDA allows. The
 column w''-phi'' solve itself takes its forward sweep in the forcing loop
 and its back substitution, damper, phi'' update and p''/alpha''
 diagnosis in one top-down pass (byte-identical in fast and strict

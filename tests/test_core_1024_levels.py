@@ -76,6 +76,29 @@ def test_the_level_parallel_solve_is_refused_by_name_where_it_is_left_out(monkey
     check(cfg(257))
 
 
+def test_the_level_parallel_switch_says_where_the_column_kernel_runs(monkeypatch):
+    from types import SimpleNamespace
+
+    from woof.core import acoustic as ac
+    from woof.physics_vertical_contract import acoustic_kpar_notice as notice
+
+    monkeypatch.setattr("woof.wrf_exact.ENABLED", False)
+    assert notice({1: 200}) is None                # the switch is not set
+    monkeypatch.setenv("WOOF_ACOUSTIC_KPAR", "1")
+    assert notice({1: 192, 2: 60}) is None
+    line = notice({1: 192, 2: 193, 3: 256})
+    assert "WOOF_ACOUSTIC_KPAR=1" in line and "column kernel" in line
+    assert "d02 (nz=193), d03 (nz=256)" in line and "d01" not in line
+    # The line and the launcher agree on the depth.
+    taken = []
+    monkeypatch.setattr(ac, "WRF_EXACT", False)
+    monkeypatch.setattr(ac, "ACOUSTIC_KPAR_ENABLED", True)
+    monkeypatch.setattr(ac, "_w_phi_kernel", lambda name, *a: taken.append(name))
+    for nz in (192, 193, 256):
+        ac._w_phi_launch(SimpleNamespace(has_msf=True), nz, 8, 8)
+    assert taken == ["advance_w_phi_msf_kpar"] + 2 * ["advance_w_phi_msf"]
+
+
 def test_the_paired_rrtmgp_solvers_are_priced_above_256_levels():
     from woof.core import preflight as pf
 

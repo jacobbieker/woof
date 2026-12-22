@@ -335,6 +335,27 @@ def acoustic_kpar_requested() -> bool:
     from woof.wrf_exact import ENABLED
     return os.environ.get("WOOF_ACOUSTIC_KPAR", "0") != "0" and not ENABLED
 
+
+#: Deepest column the level-parallel solve runs: its shared rows at the
+#: next acoustic tier (257 levels x 32 floats) are over 32 KB.
+ACOUSTIC_KPAR_RUNS_TO_LEVELS = 192
+
+
+def acoustic_kpar_notice(levels) -> str | None:
+    """The line for domains (``{grid_id: nz}``) that ask for the
+    level-parallel solve and run the column solve, or None."""
+    if not acoustic_kpar_requested():
+        return None
+    low, high = ACOUSTIC_KPAR_RUNS_TO_LEVELS, ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS[1]
+    deep = [f"d{int(g):02d} (nz={int(nz)})" for g, nz in sorted(levels.items())
+            if low < int(nz) <= high]
+    if not deep:
+        return None
+    return (f"{ACOUSTIC_KPAR_LABEL} is set, but {', '.join(deep)} uses the "
+            f"column kernel: past {low} levels the level-parallel kernel's "
+            "shared rows (32,896 bytes) are over the 32 KB of threadgroup "
+            "memory it is kept within on every device")
+
 RRTMGP_TOA_PRESSURE_PA = 1.005183574463
 WRF_LW_UPPER_DELTA_P_PA = 400.0
 #: RTE+RRTMGP's ceiling is on MODEL levels, not on radiation layers.  No
