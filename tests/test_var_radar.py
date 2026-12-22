@@ -173,6 +173,21 @@ def test_max_error_check():
     assert not off.inv.any() and not (off.qc >= 0).any()
     with pytest.raises(ValueError, match="nothing to assimilate"):
         rw.RadarOptions(use_rv=False)
+    # levels outside the model column are not in the term's statistics
+    t = rw.innovations(obs, xb)
+    outside = t.types["radar"].extra["height_qc"] == -6
+    assert outside.any() and not rw.RadarTerm(t, xb).mask[outside].any()
+
+
+def test_reader_takes_trimmed_level_lines(tmp_path):
+    sites, _, _ = _case()
+    p = rw.write_ob_radar(tmp_path / "ob.radar", sites)
+    lines = p.read_text().splitlines()
+    k = next(i for i, s in enumerate(lines) if s.startswith("FM-128")) + 1
+    lines[k] = lines[k][:43]
+    p.write_text("\n".join(lines) + "\n")
+    r = rw.read_ob_radar(p)[0].reports[0]
+    assert r.rv[0] == 1.0 and r.rf[0] == 0.0 and r.rf_qc[0] == 0
 
 
 def _hydro_xb(seed=0):

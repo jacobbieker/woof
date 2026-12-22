@@ -1191,6 +1191,9 @@ class MovingRoute:
             # --nn (woof.nn.hex_seat): an applying seat's settings and artefact hashes; a resume checks them
             # (hex_seat.check_carried).  Absent from every other carrier, whose words are unchanged.
             payload['nn'] = nn_seat.identity()
+        if getattr(session, 'solar_sites', None) is not None:
+            # --physics solar_sites: the open window and the panels' snow.  Absent from every other carrier.
+            payload['solar_sites'] = session.solar_sites.restart_state()
         if getattr(dycore, 'obstacles', None) is not None:
             # --obstacle-opt (woof.hex.obstacles): the settings and the product's sha256; a resume checks them
             # (check_restart_identity).  Absent from every other carrier, whose words are unchanged.
