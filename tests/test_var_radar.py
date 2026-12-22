@@ -346,7 +346,7 @@ def test_retrieved_humidity():
 
 
 def test_humidity_operator(monkeypatch):
-    """``H'`` is the derivative of ``q - qs(T)``'s relative humidity form by default; its adjoint transposes."""
+    """``H'`` is ``q' + q dln(qs)/dT T'``, in Celsius by default and on kelvin in exact mode; its adjoint transposes."""
     sites, proj, _ = _case()
     xb = _wet_xb()
     xb.update(psfc=np.full_like(xb["psfc"], 1e5))
@@ -560,12 +560,13 @@ def test_4dvar_slots(cloud):
 def test_refusals():
     from woof.da.var.analysis import _radar_refusals
 
-    ok = dict(multi_inc=0)
+    ok = dict(var4d=None, multi_inc=0)
     _radar_refusals("ob.radar", None, **ok)
     _radar_refusals([_site([])], None, **ok)
     _radar_refusals(["a", "b"], ["f1", "f2"], **ok)
     _radar_refusals(["a", "b"], ["f1", "f2"], options=rw.RadarOptions(), loops=2, **ok)
-    for kw in (dict(multi_inc=1), dict(loops=2, options=rw.RadarOptions(use_rqv=True))):
+    for kw in (dict(multi_inc=1), dict(loops=2, options=rw.RadarOptions(use_rqv=True)),
+               dict(loops=2, var4d=object(), options=rw.RadarOptions(use_rhv=True))):
         with pytest.raises(NotImplementedError, match="not ported"):
             _radar_refusals(["a", "b"], ["f1", "f2"], **dict(ok, **kw))
     with pytest.raises(ValueError, match="need hydrometeor control variables"):
@@ -606,7 +607,10 @@ def test_cli_radar_flags(tmp_path):
     assert "null_echo" not in _radar_kwargs(_args(radar_obs=p), fgat=False)[1]
     for kw, fgat, match in ((dict(radar_max_error_rv=3.0, radar_use="rhv"), False, "radar-max-error-rv, --radar-use need"),
                             (dict(radar_obs=p, radar_use="rhv"), False, "needs --cloud-cv-options"),
-                            (dict(radar_obs=p, radar_use="rf"), False, "a comma list of rv, rhv, rqv"),
+                            (dict(radar_obs=p, radar_use="rf"), False, "use_radar_rf"),
+                            (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=3, radar_max_error_rv=2.0), False,
+                             "add rv to --radar-use"),
+                            (dict(radar_obs=p, radar_use="vr"), False, "a comma list of rv, rhv, rqv"),
                             (dict(radar_obs=p, radar_cloud_base="level1"), False, "need --radar-use rqv"),
                             (dict(radar_obs=p, radar_use="rqv", radar_rqv_heights="5"), False, "two heights"),
                             (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=2, radar_rhv_errors="1,x"), False,

@@ -938,7 +938,23 @@ def test_l0_tutorial_against_wrfda(tmp_path, oracle, generation):
     woof's full-physics forecast of the lane and P3a's binary64 window
     (``physics="wrfplus"``) linearised about it, both following ``generation``.
     Tolerance-level like L1, and looser: the slots are woof's physics, not WRF's (L0_* below)."""
-    d = _lane_dir("L0", oracle)
+    _l0_gate(_lane_dir("L0", oracle), tmp_path, oracle, generation)
+
+
+@pytest.mark.parametrize("lane", ["L0HYB", "L0RADAR", "L0HYBRADAR"])
+def test_l0_with_ensemble_hydrometeors_and_radar_against_wrfda(tmp_path, lane):
+    """L0 with ``cloud_cv_options = 3`` and, by lane (``WOOF_WRFDA481_4DVAR_<lane>_DIR``), the hybrid with
+    ``alpha_hydrometeors`` (``run_4dvar.sh`` with ``ENS=10``), radar (``run_radar.sh`` on the plain lane: radial
+    velocity, retrieved hydrometeors and humidity) or both.  The bounds are the plain lane's."""
+    out = _l0_gate(_lane_dir(lane, "4.8.1"), tmp_path, "4.8.1", "wrf_481")
+    assert out["cloud_cv_options"] == 3
+    if "HYB" in lane:
+        assert out["hybrid"] == {"ne": 10, "alpha_hydrometeors": True}
+    if "RADAR" in lane:
+        assert all(out["radar"][k]["used"] > 0 for k in ("rv", "rrn", "rqv"))
+
+
+def _l0_gate(d, tmp_path, oracle, generation) -> dict:
     env = dict(os.environ, WOOF_BACKEND="cuda", PYTHONPATH=str(ROOT), WOOF_VAR4D_GENERATION=generation, **STRICT)
     done = subprocess.run([sys.executable, str(ROOT / "tests" / "_var4d_l0.py"), str(d), str(tmp_path)],
                           capture_output=True, text=True, env=env, timeout=7200)
@@ -961,6 +977,7 @@ def test_l0_tutorial_against_wrfda(tmp_path, oracle, generation):
         for k in ("QCLOUD", "QRAIN"):
             assert fields[k]["corr"] > L0_HYDRO_CORR, (k, fields[k])
             assert abs(fields[k]["rms_ratio"] - 1.0) < L0_HYDRO_RMS, (k, fields[k])
+    return out
 
 
 #: L0 tolerances (woof's physics forecast against WRF's, then the two TL/ADs), measured on
