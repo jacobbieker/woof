@@ -1652,6 +1652,18 @@ Metal (0 of 543,816 words on the 1,161-column corpus of
 4.8.1 drops the 1/Exner factor on the condensate terms of the
 liquid-ice potential temperature. That term is read only under
 `shinhong_scu_mixing` (off by default) and is reproduced as written.
+On hex meshes (`woof hex forecast --physics bl_pbl_physics=11`), the
+4.8 generations read each cell's own grid spacing, the
+`len_disp / meshDensity**0.25` that Grell-Freitas and New Tiedtke read.
+The scheme takes its spacing per column (`dxmeter`); WRF's driver gives
+every column the one `dx`. Before this, every cell of a variable-resolution
+mesh was mixed as if it had the finest spacing. This applies in both
+physics modes. Through the per-column kernel, the corpus gives the native
+4.8.1 objects' words (0 of 543,816 differ). With the six grid spacings mixed
+in every launch, each column keeps the words of a launch at its own spacing.
+On a uniform mesh nothing changes. `shinhong_version =
+"wrf_461"` takes one `dx, dy`, so it is refused on a variable-resolution
+mesh. The WRF route is unchanged.
 The 4.8.1 NTU change (mp_physics 56) is in. 4.8.1 replaces the scheme's
 own gamma routines with Fortran's `LOG_GAMMA` and `GAMMA` intrinsics and
 computes the radar reflectivity and effective radii inside the scheme.
