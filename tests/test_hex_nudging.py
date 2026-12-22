@@ -120,6 +120,12 @@ def test_a_checkpoint_route_on_the_runs_own_mesh_is_not_partitioned():
     assert not nudging_partitioned(None, SimpleNamespace(fixed_mesh=True))      # --checkpoint-hours / resume
     assert nudging_partitioned(None, SimpleNamespace(fixed_mesh=False))         # a moving nest
     assert nudging_partitioned(object(), None)                                  # a rank/rate-class split
+    # the one-card execution every checkpoint route runs under, and its gathering child on ranks
+    from woof.hex.mpasphys.features_v842 import CyclingExecution, MpiCycling
+    one, ranks = (object.__new__(cls) for cls in (CyclingExecution, MpiCycling))
+    assert not nudging_partitioned(one, SimpleNamespace(fixed_mesh=True))
+    assert nudging_partitioned(one, SimpleNamespace(fixed_mesh=False))
+    assert nudging_partitioned(ranks, SimpleNamespace(fixed_mesh=True))
 
 
 def test_nudging_works_on_a_copy_of_the_lent_scalar_sources():

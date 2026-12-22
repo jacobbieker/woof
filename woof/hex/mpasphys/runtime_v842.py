@@ -88,8 +88,11 @@ def nudging_partitioned(execution, moving) -> bool:
     """Whether analysis nudging would run on a partitioned/moving executor (which it refuses).
 
     A checkpoint route on the run's own mesh (``fixed_mesh``: ``--checkpoint-hours``, a resume) is one card on
-    one fixed mesh; only a moving wrapper or an execution split elsewhere is partitioned."""
-    return execution is not None or (moving is not None and not getattr(moving, 'fixed_mesh', False))
+    one fixed mesh; only a moving wrapper or an execution split elsewhere is partitioned.  Such a route runs under
+    features_v842.CyclingExecution (``single_card``), which is no split: counting it as one refused every
+    checkpointing run with nudging."""
+    split = execution is not None and not getattr(execution, 'single_card', False)
+    return split or (moving is not None and not getattr(moving, 'fixed_mesh', False))
 
 
 def clm_lake_service_receipt(session):
