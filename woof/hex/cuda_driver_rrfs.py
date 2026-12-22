@@ -1287,8 +1287,11 @@ class CudaRRFSDycoreDriver(CudaDryDycoreDriver):
                 from .moisture_forcing_v841 import transport_rates
 
                 gf_rate_arrays = transport_rates(
-                    self, outer=outer_saved, transported=scalar_stage, source=rrfs_scalar_source, theta_m=carried.theta_m,
-                    modified_theta_rate=final_modified_theta_dynamics_rate, dt=outer_dt)
+                    self, outer=outer_saved, transported=scalar_stage, theta_m=carried.theta_m,
+                    # The regional limited stage applies the physics source without the mixing added above.
+                    source=(rrfs_scalar_source if self.regional_v841 is None or physics_tendencies is None
+                            else physics_tendencies.scalars),
+                    modified_theta_rate=final_modified_theta_dynamics_rate, dt=outer_dt, flag=column_flag)
         if physics_post_transport_callback is not None:
             # Fork atm_srk3:1597–1687: transported scalars and dynamics heating
             # enter the provider's rate conversion, clamp, and microphysics, then

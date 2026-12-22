@@ -5495,7 +5495,7 @@ class CudaDryDycoreDriver:
 
                 gf_rate_arrays = transport_rates(
                     self, outer=outer_saved, transported=scalar_stage, source=scalar_source, theta_m=carried.theta_m,
-                    modified_theta_rate=final_modified_theta_dynamics_rate, dt=outer_dt)
+                    modified_theta_rate=final_modified_theta_dynamics_rate, dt=outer_dt, flag=column_flag)
         if physics_post_transport_callback is not None:
             # Native unclamped transport handoff, dry-theta recovery, clamp,
             # microphysics and returned diagnostics; time_integration.F:2770-2816.
