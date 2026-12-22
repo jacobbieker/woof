@@ -2758,6 +2758,7 @@ tests/test_wrfsolar_eps_wrf471_oracle.py
 tests/test_wrfsolar_eps_wrf481_oracle.py
 tests/test_wsm6_workspace.py
 tests/test_wsm_wdm_256_levels_gpu.py
+tests/test_wsm_wdm_1024_levels_gpu.py
 tests/test_x1_review_host.py
 tests/test_ysu_surface_heat_exner.py
 tests/test_ysu_tile_width.py
