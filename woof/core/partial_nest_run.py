@@ -187,9 +187,21 @@ leaf, accuracy-neutral in a nearly dry case, docs/dev/URBAN-LES-SPEED.md)
 when the edge is one-way and maps every child species from the parent's
 species of the same name (:func:`mixed_scheme_transition`): Kessler takes
 qv, qc and qr and the parent's ice and numbers are dropped, the matrix
-edge's own mapping.  Two-way mixed bands are refused by name (the reverse
-edge's diagnosis is a full-depth nest's); so are pairs whose edge diagnoses
-or converts a species.
+edge's own mapping.  Pairs whose edge diagnoses or converts a species are
+refused by name.
+
+With feedback = 1 only a Kessler band under a Thompson parent (MP1 -> MP8)
+is carried (:func:`mixed_scheme_feedback`).  The child's qv, qc and qr are
+restricted as they are, and the parent's rain number is the reverse edge's
+diagnosis from the child's rain on the child's grid
+(:func:`woof.core.microphysics_transition.launch_microphysics_edge_field`,
+the launch a full-depth nest's feedback takes), restricted after it.  The
+parent's qi, qs, qg and ni stay its own: Kessler holds no ice, which says
+nothing about the parent's, so a zero is not restricted onto it.  Under the
+footprint the parent's ice therefore meets the child's vapour and
+temperature; an LES leaf whose interface lies below the melting level has
+none there.  A full-depth nest's reverse edge differs here: it writes the
+ice fields it diagnoses from the child.
 
 Scope (refused by name in :func:`woof.core.partial_nest.validate_partial_nest`
 and :func:`refuse_child`): the default arithmetic build; km_opt mixing on
@@ -338,10 +350,9 @@ def mixed_scheme_transition(pcfg: RunConfig, ccfg: RunConfig,
     (:func:`woof.core.microphysics_transition.resolve_microphysics_transition`)
     only when every species the edge maps is a shared mass species of the
     same name and the edge diagnoses nothing: the target then holds no
-    number or volume moment the band would have to diagnose.  Feedback is
-    refused by name: restricting the child's species onto a parent of
-    another scheme needs the reverse edge's diagnosis (its rain number, for
-    one), which a full-depth nest carries and a band does not.
+    number or volume moment the band would have to diagnose.  With feedback
+    the reverse edge must be one the band carries
+    (:func:`mixed_scheme_feedback`).
     """
     mp_p, mp_c = int(getattr(pcfg, "mp_physics", 0)), int(getattr(ccfg, "mp_physics", 0))
     if mp_p == mp_c or not species:
@@ -362,13 +373,55 @@ def mixed_scheme_transition(pcfg: RunConfig, ccfg: RunConfig,
             f"{unmapped} name for name from the parent's own species (it "
             "diagnoses or converts them), which the band's frame and interface "
             "do not; use a full-depth nest for this pair")
-    if int(band.feedback):
+    if int(band.feedback) and (mp_c, mp_p) not in _MIXED_FEEDBACK:
         raise PartialNestRefused(
             f"MP{mp_p} -> MP{mp_c} on a partial band with feedback = 1: "
             "restricting the child's species onto a parent of another scheme "
-            "needs the reverse edge's diagnosis, which a band does not carry. "
+            "needs the reverse edge's diagnosis, which a band carries for a "
+            "Kessler child (mp_physics = 1) under a Thompson parent "
+            "(mp_physics = 8) only. "
             "Set the band's feedback = 0 (one-way), or nest the leaf full-depth")
     return contract
+
+
+#: Two-way mixed bands, (child, parent) mp_physics: the parent's moments
+#: the reverse edge diagnoses from the child, and the parent's species the
+#: child says nothing about, which stay the parent's own.
+_MIXED_FEEDBACK = {(1, 8): (("nr",), ("qi", "qs", "qg", "ni"))}
+
+
+def mixed_scheme_feedback(pcfg: RunConfig, ccfg: RunConfig,
+                          band: PartialNestBand, transition):
+    """``(reverse contract, diagnosed, kept)`` of a two-way mixed band, or
+    ``None`` (one scheme, or one-way).  ``diagnosed`` and ``kept`` with the
+    child's own species are the parent's whole moist inventory (checked)."""
+    if transition is None or not int(band.feedback):
+        return None
+    from woof.core.microphysics_transition import (
+        resolve_reverse_microphysics_transition)
+    diagnosed, kept = _MIXED_FEEDBACK[int(ccfg.mp_physics), int(pcfg.mp_physics)]
+    have = set(moist_species(ccfg)) | set(diagnosed) | set(kept)
+    # qke_adv is the PBL's scalar, not a hydrometeor: a band never feeds it
+    # back, whatever its microphysics.
+    parent = set(moist_species(pcfg)) - {"qke_adv"}
+    if parent != have:
+        raise PartialNestRefused(
+            f"MP{int(pcfg.mp_physics)} parent of a two-way mixed band carries "
+            f"{sorted(parent ^ have)} outside the band's "
+            "feedback inventory")
+    return (resolve_reverse_microphysics_transition(pcfg, ccfg), diagnosed, kept)
+
+
+def start_feedback_kept(pcfg: RunConfig, ccfg: RunConfig) -> tuple[str, ...]:
+    """The parent's species a Kessler band leaves alone in the nest-start
+    feedback, which runs full depth before the band is realized: all the
+    child does not hold but rain and cloud number, which follow its qr, qc.
+    The full-depth reverse edge would write them as the zero of an ice-free
+    child, over the whole column."""
+    if int(ccfg.mp_physics) != 1 or int(pcfg.mp_physics) == 1:
+        return ()
+    held = set(moist_species(ccfg)) | {"nr", "nc"}
+    return tuple(q for q in moist_species(pcfg) if q not in held)
 
 
 def refuse_child(cfg: RunConfig, state: DomainState) -> None:
@@ -470,6 +523,8 @@ class PartialNest:
         #: The mixed microphysics edge (module docstring, "A different
         #: scheme in the band"), or None when parent and child share one.
         self.transition = mixed_scheme_transition(pcfg, ccfg, band, self.species)
+        #: Its feedback half: (reverse contract, diagnosed, kept), or None.
+        self.mixed_feedback = mixed_scheme_feedback(pcfg, ccfg, band, self.transition)
         from woof.core.nest_interp import bdy_width, register_nest
         self.regs = {
             s: register_nest(nri=r, nrj=r, i_parent_start=band.i_parent_start,
@@ -829,8 +884,12 @@ class PartialNest:
                 smoother(mu, reg_m, smooth_option=sm,
                          scratch=p.scratch(mu.shape, "partial_nest_smooth"))
             p.mup[...] = mu[0]
+        diagnosed = ()
         if "t" in kinds:
             kinds = kinds + self.species
+            if self.mixed_feedback is not None:
+                diagnosed = self.mixed_feedback[1]
+                kinds = kinds + diagnosed
         for kind in kinds:
             if kind == "mu":
                 continue
@@ -844,6 +903,14 @@ class PartialNest:
                 src = c.scratch(c.thp.shape, "partial_nest_theta")
                 src[...] = c.thp + (c.thb if c.thb.ndim == 3 else c.thb[:, None, None])
                 src -= _WRF_T0
+            elif kind in diagnosed:
+                # The parent's moment from the child's species, on the
+                # child's grid (nest.py _mapped_child_field).
+                from woof.core.microphysics_transition import (
+                    launch_microphysics_edge_field)
+                src = c.scratch(c.qv.shape, "partial_nest_mapped")
+                launch_microphysics_edge_field(self.mixed_feedback[0], c, kind,
+                                               out=src, coupled=False)
             else:
                 src = cp.ascontiguousarray(getattr(c, name)[:k])
             copy_fcn(lower, src, reg, spec_zone=spec)
@@ -1181,7 +1248,12 @@ class PartialNestCoupler:
             "effective_policy": (
                 "partial-nest-band:every-moist-species"
                 if self.nest.transition is None
-                else "partial-nest-band:one-way:" + str(self.nest.transition.policy_id)),
+                else "partial-nest-band:" + ("two-way:" if self.nest.mixed_feedback else "one-way:")
+                + str(self.nest.transition.policy_id)),
+            **({} if self.nest.mixed_feedback is None else {
+                "feedback_policy": str(self.nest.mixed_feedback[0].policy_id),
+                "feedback_diagnosed_species": list(self.nest.mixed_feedback[1]),
+                "feedback_parent_kept_species": list(self.nest.mixed_feedback[2])}),
             "species": list(self.nest.species),
             "observation_scope": "current_process_since_build_or_restore",
             "process_start_parent_ticks": start,

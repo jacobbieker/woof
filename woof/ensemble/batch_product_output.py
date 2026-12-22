@@ -19,6 +19,7 @@ from woof.ensemble.batch_products import (FieldProducts, prepare_product_frame,
                                            write_product_frame, product_memory_plan,
                                            without_neighbourhood,
                                            PRODUCT_CONTRACT, default_product_requests,
+                                           COMPONENT_THRESHOLDS,
                                            DEFAULT_THRESHOLDS, PRODUCT_THRESHOLDS, ThresholdCondition,
                                            PreparedCompoundField, compound_memory_plan)
 from woof.ensemble.physical_fields import sha256_of_file as _sha
@@ -1009,7 +1010,7 @@ class NativeDiagnosticSpool:
         main_products = tuple(kind for kind in render_products if kind != "percentile")
         # (The lambda's own render_products is the kinds of one drawing.)
         draw = lambda render_products: rustwx.run_ensemble_product_renderer(self.renderer, render_source or path,
-            out_dir=self.root / "maps", fields=tuple(r.field for r in requests),
+            out_dir=self.root / "maps", fields=tuple(r.field for r in requests if r.field not in COMPONENT_THRESHOLDS),
             domain=self.domain, products=render_products, source_label=self.source_label)
         maps, transcript = draw(main_products) if main_products else ([], "")
         if "percentile" in render_products and any(f"{r.field}:percentile" in outputs for r in requests):
@@ -2269,6 +2270,8 @@ class HeadlineDiagnosticCollector:
                 diagnosed["visibility"] = get("visibility")
         if has_wind:
             diagnosed["wind10"] = get("wind10")
+            # Supplied to the reducer only when asked (batch_products.COMPONENT_THRESHOLDS).
+            diagnosed.update(u10=resident["U10"], v10=resident["V10"])
         if "T2" in resident:
             diagnosed["temperature2"] = resident["T2"]
             diagnosed["temperature2_below_freezing"] = resident["T2"]
