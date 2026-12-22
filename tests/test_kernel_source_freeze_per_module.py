@@ -410,8 +410,10 @@ BASELINE_PINNED: dict[str, str] = {
     # 47 original/corrected native controls, 96 complete frames, and
     # mapped-host/streamed/disk twins on both GPUs. Eight-composition
     # census and exact receipts accompany the source in the SFIRE tools.
-    # re-pinned after #1418 (parallel firebrand insert, the serial insert's words).
-    "sfire_spotting": "c343b96c4ab8448b6fc28c900e72eff720ee5fe37b5d271f15ec4a04f5892208",
+    # re-pinned after #1418 (parallel firebrand insert, the serial insert's words),
+    # then for the parallel compaction and landing history: new entry points only,
+    # held to the serial kernels' words by test_sfire_spotting_compact_history_parallel.
+    "sfire_spotting": "f5f91fab47dee7962339b199722567494ad647806f3222b8551cace70093dddd",
     # Compiled original ideal initialization controls on both GPUs, with
     # separately retained native geometry and table-boundary defects.
     "sfire_ideal": "fb453b222c1915be8bce43f491a5ab634c11ccad6e688644bce27f8711251adc",
@@ -1019,9 +1021,12 @@ BASELINE_PINNED: dict[str, str] = {
     # Dudhia shortwave (ra_sw_physics = 1, development branch): every
     # RTHRATEN, GSW and SWDOWN word equals WRF v4.6.1's on the packaged
     # column oracle (tests/test_dudhia_sw_wrf461_parity.py), strict and
-    # default arithmetic.
+    # default arithmetic.  RE-PINNED 2026-12-22: SWRAD's optional WRF-Chem
+    # aerosol (pm2_5_dry/pm2_5_water) and eclipse obscur inputs, graded on
+    # the aerosol/eclipse column oracle (build_terms.sh); without them the
+    # kernel evaluates the same operations as before.
     "dudhia_sw":
-        "00108722243f47127adbe0e1ee97ecebbf6a15972ff59338e6b52dd08dc2596a",
+        "efad5437f4f250aeb3dd418293a65763c1b9f95bd540eda8c191d07ae7bf3839",
     # RE-PINNED 2026-09-20 after three commits moved the file and none
     # re-pinned it (red on every box since 2026-09-13; proof/node-reds-276):
     #   * 07d1ef7e3 (2026-09-12) fix(physics): publish current WDM6
@@ -1622,6 +1627,11 @@ BASELINE_PINNED: dict[str, str] = {
     # (tests/test_windfarm_fitch_cells.py).  Compiled after windfarm_fitch.cu
     # by woof/core/windfarm_fitch.py's direct NVRTC loader (_cells_module).
     "windfarm_fitch_cells": "74d904b04eae739706c93519d0f96abad8d26d74951e327076595639d8144876",
+    # WRF v4.8.x's windfarm_induction = 1 branch on columns of unequal area,
+    # word for word against the WRF route's fitch_induction_480 (area =
+    # dx*dx; tests/test_windfarm_fitch_cells_480.py).  Compiled after
+    # windfarm_fitch.cu by woof/core/windfarm_fitch.py (_induction_module).
+    "windfarm_fitch_cells_480": "84c0545ff7b86b54c90411727697696cee7980fbfe9d69c46d020a7a83d5339a",
     # Fitch wind-farm drag and turbine TKE inside the GPU MYNN step (labs/windfarm 73cb37dd11, 2.9.11; opt-in
     # --wind-farms / WRF windfarm_opt = 1): its translation unit is pinned in the commit that ships it.
     "wind_farm": "693cd368feb1beffdc8805017806b13fe95a9558fb3a43e2e3a657dd89100412",

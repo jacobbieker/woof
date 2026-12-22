@@ -208,14 +208,11 @@ class SpottingState:
                 all_status,delta,*map(np.int32,(o.fs_array_maxsize,self.coarse_shape[1],self.coarse_shape[0],o.fs_firebrand_max_life_dt)),
                 np.float32(o.fs_firebrand_land_hgt)))
             _launch("sfire_spotting_add_counts",delta.size,(self.data["fs_count_landed_all"],self.data["fs_count_landed_hist"],delta,np.int32(delta.size)))
-            _launch("sfire_spotting_compact",1,(self.coordinates,self.properties,self.identifiers,self.control,np.int32(o.fs_array_maxsize)))
+            compact_particles(self.coordinates,self.properties,self.identifiers,self.control,work=all_status)
         if history_alarm and step>1:
             self.count_reset=True
-            _launch("sfire_spotting_history",1,(*[fine[key] for key in ("fire_area","fgip","fmc_g","nfuel_cat")],
-                *[self.data[key] for key in ("fs_fire_area","fs_fuel_spotting_risk","fs_count_landed_hist",
-                   "fs_landing_mask","fs_frac_landed","fs_spotting_lkhd")],
-                *map(np.int32,(self.coarse_shape[1],self.coarse_shape[0],self.sr_x,self.sr_y,o.fuel_crosswalk,
-                    *[fine[key].strides[0]//4 for key in ("fire_area","fgip","fmc_g","nfuel_cat")]))))
+            landing_history(fine,self.data,coarse_shape=self.coarse_shape,sr_x=self.sr_x,sr_y=self.sr_y,
+                fuel_crosswalk=o.fuel_crosswalk)
         self.step_count=step
 
     def advance_atmosphere(self,state,cfg,fire,*,dt=None,history_alarm=False):
@@ -414,6 +411,48 @@ def generate_particles(coordinates, prop, ident, release, release_prop, control,
 
 def _insert_refused(flags):
     raise ValueError("firebrand insertion requires contiguous active particles and valid positive release positions")
+
+
+def compact_particles(coordinates,prop,ident,control,*,work):
+    """Pack live particles to the front in place and zero the rest.
+
+    ``sfire_spotting_compact``'s words in parallel kernels (that one-thread
+    kernel is their reference). ``work`` is a scratch int32 per slot.
+    """
+    import cupy as cp
+    capacity=ident.shape[1]
+    chunks=cp.empty((capacity+SELECT_CHUNK-1)//SELECT_CHUNK,cp.int32)
+    real=cp.empty((8,capacity),cp.float32)
+    integer=cp.empty((3,capacity),cp.int32)
+    n=np.int32(capacity)
+    _launch("sfire_spotting_compact_count",chunks.size,(ident,work,chunks,n))
+    _launch("sfire_spotting_compact_scan",1,(chunks,control,np.int32(chunks.size)))
+    _launch("sfire_spotting_compact_gather",capacity,(coordinates,prop,ident,work,chunks,real,integer,n))
+    _launch("sfire_spotting_compact_write",capacity,(coordinates,prop,ident,real,integer,control,n))
+
+
+def landing_history(fine,data,*,coarse_shape,sr_x,sr_y,fuel_crosswalk):
+    """Landing mask, fuel risk and spotting likelihood at a history alarm.
+
+    ``sfire_spotting_history``'s words in parallel kernels (that one-thread
+    kernel is their reference).
+    """
+    import cupy as cp
+    ny,nx=coarse_shape
+    area,risk,hist,mask,fraction,likelihood=(data[key] for key in ("fs_fire_area","fs_fuel_spotting_risk",
+        "fs_count_landed_hist","fs_landing_mask","fs_frac_landed","fs_spotting_lkhd"))
+    stride={key:np.int32(fine[key].strides[0]//4) for key in ("fire_area","fgip","fmc_g","nfuel_cat")}
+    status=cp.zeros(4,cp.int32)
+    n=area.size
+    shape=(np.int32(nx),np.int32(ny))
+    refine=(np.int32(sr_x),np.int32(sr_y))
+    _launch("sfire_spotting_history_area",n,(fine["fire_area"],area,hist,fraction,likelihood,status,
+        *shape,*refine,stride["fire_area"]))
+    _launch("sfire_spotting_history_mask",n,(area,hist,mask,status,*shape))
+    _launch("sfire_spotting_history_risk",n,(fine["fgip"],fine["fmc_g"],fine["nfuel_cat"],risk,hist,mask,status,
+        *shape,*refine,np.int32(fuel_crosswalk),stride["fgip"],stride["fmc_g"],stride["nfuel_cat"]))
+    _launch("sfire_spotting_history_likelihood",n,(risk,hist,mask,fraction,likelihood,status,*shape))
+    _launch("sfire_spotting_history_scale",n,(mask,likelihood,status,*shape))
 
 
 def approximate_order(values, order):

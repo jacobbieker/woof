@@ -61,3 +61,35 @@ The same module compiled with WRF's stock GNU physics flags
 (`-O2 -ftree-vectorize -funroll-loops`) imports the same scalar functions and
 no libmvec symbol, contains no FMA instruction, and its outputs are
 byte-identical to the -O0 reference on both the fixture and the stress set.
+
+## WRF-Chem aerosol and eclipse obscuration (dudhia-terms*)
+
+Written by `tools/dudhia_sw_wrf461_oracle/build_terms.sh` on pb
+(2026-12-22), inside the `wrf-oracle:u2404` image: GNU Fortran 13.3.0
+(Ubuntu 13.3.0-6ubuntu2~24.04.1), glibc 2.39, the same pinned WRF v4.6.1
+tree and the same -O0 `module_ra_sw_O0.o` object as the base oracle (that
+build.sh run regenerated `dudhia-inputs.bin` sha256 `ba3e4c1e...` and
+`dudhia-wrf-O0.bin` byte-equal to the committed fixture).
+
+- Driver `run_swrad_terms.F90`: run_swrad.F90 with `pm2_5_dry` and
+  `pm2_5_water` PRESENT (SWRAD's WRF-Chem path, aerosol scattering in XSCA),
+  `pm2_5_dry_ec` present and zero (SWRAD never reads it) and `obscur` read
+  per column (SOLTOP = SOLCON*(1-obscur)). XABSA is 0 in SWPARA whatever
+  the inputs, so DABSA stays 0. SWRAD calls SWPARA without slope arguments
+  (slope radiation is the surface driver's), so the oracle has no slope term.
+- Inputs `make_terms.py` (seed 20261222) on the base oracle's 82 columns and
+  four cases: column index mod 4 is 0 aerosol only, 1 eclipse only, 2 both,
+  3 neither. Aerosol in 33 columns, surface pm2_5_dry up to 5,888 ug m-3
+  (TRANS0 < 1 reached), decaying with height; 34 negative words in one
+  column (WRF does not clamp pm2_5). Obscuration in 35 columns: 0.25, 0.5,
+  0.9, uniform draws, the float32 just below 1, and exactly 1 (SOLTOP = 0,
+  the eclipse return) in 6 day columns.
+- With every term word +0, the driver's outputs are byte-identical to
+  `dudhia-wrf-O0.bin` (build_terms.sh checks this).
+- Against the base oracle the terms move 8,557 of 16,400 RTHRATEN words and
+  157 of 328 GSW and SWDOWN words; columns with neither term keep every word.
+
+| file | sha256 | content |
+|---|---|---|
+| `dudhia-terms.npz` | `98cf2e955046a61846caf738f1ff95254468031bd8efdb854d950094bc1492ff` | pm2_5_dry, pm2_5_water (nz, ncol) and obscur (ncol), byte-equal to `dudhia-terms.bin` (sha256 `84b0ce9e...`) |
+| `dudhia-terms-wrf461.npz` | `7fef4a808d1496f70fec8eeef45b09619c39cf3560d6fa5b59a92f88a603cff8` | RTHRATEN, GSW, SWDOWN for each case, byte-equal to `dudhia-terms-wrf-O0.bin` (sha256 `15a05fce...`) |

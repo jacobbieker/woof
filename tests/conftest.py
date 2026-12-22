@@ -1045,6 +1045,15 @@ _DOOR_WRITTEN_ENVIRONMENT = ("RUSTWX_SCALES", "WOOF_HOSTS")
 
 
 @pytest.fixture(autouse=True)
+def _full_smag_rung():
+    """An admission pins the Smagorinsky rung for the process; drop it."""
+    yield
+    module = sys.modules.get("woof.core.smag_rows")
+    if module is not None:
+        module.pin_smag_rung(None)
+
+
+@pytest.fixture(autouse=True)
 def _door_written_environment_restored():
     """Restore what a door wrote into os.environ once the test ends.
 

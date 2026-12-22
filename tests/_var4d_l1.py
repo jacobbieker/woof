@@ -128,9 +128,9 @@ def jc_lines(lines) -> list:
 def increment_agreement(fg: FirstGuess, got: dict, path: Path) -> dict:
     """woof's analysis increment ``got - fg`` against WRFDA's ``path - fg``, per field:
     the max relative difference (over WRFDA's max), the rms ratio and the correlation."""
-    ref = read_first_guess(path)
+    ref = read_first_guess(path, hydrometeors="QCLOUD" in got)
     out = {}
-    for k in ("U", "V", "T", "QVAPOR", "MU", "PH", "PSFC"):
+    for k in ("U", "V", "T", "QVAPOR", "MU", "PH", "PSFC", "QCLOUD", "QRAIN"):
         if k not in ref.fields or k not in got:
             continue
         dr = np.asarray(ref.fields[k], dtype=np.float64) - fg.fields[k]
@@ -153,11 +153,13 @@ def dot_check(model, rng) -> dict:
     scale = {"u_2": 0.5, "v_2": 0.5, "w_2": 0.01, "t_2": 0.5, "mu_2": 50.0, "ph_2": 0.0, "p": 20.0, "qv": 1e-4}
     names = {"u_2": "u", "v_2": "v", "w_2": "w", "t_2": "thp", "mu_2": "mup", "ph_2": "php", "p": "p_pert",
              "qv": "qv"}
+    hydro = model.hydro if model.hydro_adjoint else ()   # cloud_cv_options 2 or 3
 
     def rnd(s):
         return {k: s[k] * rng.standard_normal(tuple(win._start[w].shape)[::-1]) for k, w in names.items()}
 
     g0 = rnd(scale)
+    g0.update({k: 1e-4 * rng.standard_normal(g0["qv"].shape) for k in hydro})
     fs = [rnd({k: 1.0 for k in scale}) for _ in range(NSLOTS)]
     ge = None
     if model.var4d_lbc:   # the end's TL state (WRFDA's g_ph = 0 there)
@@ -169,15 +171,20 @@ def dot_check(model, rng) -> dict:
         assert ka == kb, (ka, kb)
         return sum(float(np.sum(a[k] * b[k])) for k in ka)
 
+    if hydro:   # without them, to see that they reach the slots
+        plain = model.tl({k: v for k, v in g0.items() if k not in hydro}, NSLOTS)
+        reach = {k: float(np.max(np.abs(gs[-1][k] - plain[-1][k]))) for k in ("t_2", "qv")}
     lhs = sum(dot(g, f) for g, f in zip(gs, fs))
     a0 = model.ad(fs)
     # the end's adjoint has no ph_2: WRFDA's g_ph is zero there (ge's is zero too)
     rhs = dot(g0, a0) + (dot({k: v for k, v in ge.items() if k != "ph_2"}, a0["end"]) if ge is not None else 0.0)
+    rhs += sum(float(np.sum(g0[k] * a0[k])) for k in hydro)
     fixed = w4.WindowModel(win, SPS, lbc="fixed")
     gf = fixed.tl(g0, NSLOTS)
     moved = {k: float(np.max(np.abs(gs[-1][k] - gf[-1][k]))) / (float(np.max(np.abs(gs[-1][k]))) or 1.0)
              for k in ("u_2", "t_2", "mu_2")}
-    return {"lhs": lhs, "rhs": rhs, "rel": abs(lhs - rhs) / abs(lhs), "lbc_moves_slot7": moved}
+    return {"lhs": lhs, "rhs": rhs, "rel": abs(lhs - rhs) / abs(lhs), "lbc_moves_slot7": moved,
+            **({"hydro_moves_slot7": reach} if hydro else {})}
 
 
 def boundary_agreement(original: Path, ours: Path, theirs: Path) -> dict:

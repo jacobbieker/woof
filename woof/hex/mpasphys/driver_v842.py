@@ -117,6 +117,14 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     "RP6": {"slots": {"land_surface": ("sf_noahmp",)},
             "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
             "breakage": "config_pbl_interval integrates the surface and PBL schemes interval/dt times too long"},
+    # RP10 (ice_regime.py): the MPAS and WRF MM5 surface layers put back the regime from before their ice call.
+    # It changes what nudging reads, not a slot, so it is no slot's to declare.
+    "RP10": {"slots": {}, "owners": {},
+             "hex_route": {"route": "nudging", "slot": "surface_layer", "lives": "hexcore.mpasphys.ice_regime",
+                           "owner": "hex nudging (woof.hex.mpasphys.ice_regime)",
+                           "what": "nudging reads the regime of the surface layer's ice call over thick sea ice"},
+             "breakage": "where ice covers at least half a cell, nudging reads the regime from before the ice call: 0 "
+                         "from a cold start, or the last open-water regime of a cell that froze"},
     # Findings that act OUTSIDE the MPAS suite route: the ArWen column route's engine corrections and the
     # IAU and boundary doors' findings.  One finding table for every route.  "slots" and "owners" stay empty
     # because no MPAS physics slot implements them, so the suite

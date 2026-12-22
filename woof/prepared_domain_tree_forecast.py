@@ -76,6 +76,7 @@ sys.path[:] = [entry for entry in sys.path
                if not _names_this_runners_tree(entry)]
 sys.path.insert(0, str(REPOSITORY_ROOT))
 
+from woof.core.smag_rows import report_entry as _smag_report_entry
 from woof.core.health_ledger import resident_receipt as _health_readback_receipt  # noqa: E402
 from woof.forecast_initialization import TreeInitialization  # noqa: E402
 from woof.explain import layered  # noqa: E402
@@ -5084,6 +5085,10 @@ def run_prepared_tree(
                 # restored parent before its first resumed step.
                 from woof.core.model import FeedbackScratch
 
+                if domain.partial_nest is not None:
+                    from woof.core.partial_nest_run import start_feedback_kept
+                    node.coupler.feedback_kept = start_feedback_kept(
+                        parent.cfg.run, node.cfg.run)
                 initial = FeedbackScratch()
                 node.coupler.feedback_prepare(node, initial)
                 node.coupler.feedback_commit(node, start=True)
@@ -5432,6 +5437,10 @@ def run_prepared_tree(
     if restored_callback is not None:
         restored_callback(model=model, nodes=nodes, start_time=exp.start_time,
                           run_seconds=float(exp.run_seconds), restart=restart)
+    # [ensemble] branch_at_hours only: a branched member perturbs every
+    # restored domain of the control's checkpoint here, before the health gate.
+    from woof.ensemble.runtime_context import apply_current_member_branch
+    apply_current_member_branch(model, restart_info, start_time=exp.start_time)
     if model.root.cfg.run.dfi_opt and restart is None and not getattr(initialization,"warm_start_clocks",None):
         from woof.core.dfi_initialization import initialize_tree
         initialize_tree(model,start_time=exp.start_time,output_directory=outdir)
@@ -6131,6 +6140,7 @@ def run_prepared_tree(
         "schema": REPORT_SCHEMA,
         "status": "PASS",
         "source": inputs.source,
+        **_smag_report_entry(),
         "readiness": "IMPLEMENTED_UNVERIFIED",
         # Which install produced this tree of forecasts.  The
         # runtime_source_identity below hashes the implementation's

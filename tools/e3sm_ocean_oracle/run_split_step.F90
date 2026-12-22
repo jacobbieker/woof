@@ -35,7 +35,8 @@
 ! the driver computes the starting state's diagnostics
 ! (ocn_diagnostic_solve at time level 1, as that routine does), then, as
 ! ocn_forward_mode_run does ahead of each ocn_timestep
-! (mpas_ocn_forward_mode.F:729-744), the eddy fields (the mixed layer depth,
+! (mpas_ocn_forward_mode.F:713-744), the land-ice fluxes and the absorbed
+! fractions (land ice or subglacial runoff only) and the eddy fields (the mixed layer depth,
 ! the buoyancy gradient with GM or the submesoscale eddies, the submesoscale
 ! eddies' velocity, the GM bolus velocity and the Redi slopes), and takes the
 ! step.  ocn_tracer_advection_init computes E3SM's advection stencils and
@@ -58,6 +59,7 @@ program run_split_step
   use ocn_surface_land_ice_fluxes
   use ocn_frazil_forcing
   use ocn_tidal_forcing
+  use ocn_vel_forcing_topographic_wave_drag
   use ocn_vel_tidal_potential
   use ocn_thick_hadv
   use ocn_thick_vadv
@@ -106,6 +108,7 @@ program run_split_step
   type(domain_type), pointer :: domain
   type(MPAS_pool_type), pointer :: meshPool, ecosysFrazilForcing, statePool, forcingPool
   real(kind=RKIND) :: dt
+  logical :: landIceStep
   integer :: err, ierr
   integer, dimension(:), pointer :: nAdvIn
   integer, dimension(:,:), pointer :: advCellsIn, maskIn
@@ -144,6 +147,8 @@ program run_split_step
   ierr = 0
   call ocn_config_init(domain % configs)
   call ocn_constants_init(domain % configs, domain % packages)
+  ! the framework sets the calendar before the clock; the tides' reference time reads it
+  if (config_use_tidal_potential_forcing) call mpas_timekeeping_init(config_calendar_type)
   call mpas_set_clock(domain % clock, trim(config_start_time), trim(config_dt))
   call ocn_meshCreate(domain)
   if (trim(mode) == 'mesh') then
@@ -229,9 +234,28 @@ program run_split_step
   ! ocn_init_routines_block computes them before the first step
   call ocn_diagnostic_solve(dt, pool_named(pools, 'state'), pool_named(pools, 'forcing'), meshPool, &
        pool_named(pools, 'verticalMesh'), pool_named(pools, 'scratch'), pool_named(pools, 'tracers'))
+  ! ocn_forward_mode_init runs the forcing's init after those diagnostics (mpas_ocn_forward_mode.F:320,
+  ! 436): the wave drag's coefficients read layerThickEdgeMean
+  if (config_use_topographic_wave_drag) then
+    call ocn_vel_forcing_topographic_wave_drag_init(err)
+    if (err /= 0) stop 16
+  end if
   ! the eddy fields ocn_forward_mode_run computes before the step
   statePool => pool_named(pools, 'state')
   forcingPool => pool_named(pools, 'forcing')
+  ! the forcing arrays it builds ahead of them (mpas_ocn_forward_mode.F:713-726), with land ice
+  ! or subglacial runoff only: without, the absorbed fractions are the stream's
+  landIceStep = trim(config_land_ice_flux_mode) /= 'off' .or. trim(config_subglacial_runoff_mode) /= 'off'
+  if (landIceStep) then
+    call ocn_forcing_build_fraction_absorbed_array(meshPool, statePool, forcingPool, err, 1)
+  end if
+  call ocn_frazil_forcing_build_arrays(domain, meshPool, forcingPool, statePool, err)
+  if (landIceStep) then
+    call ocn_surface_land_ice_fluxes_build_arrays(meshPool, forcingPool, pool_named(pools, 'scratch'), statePool, err)
+    if (err /= 0) stop 15
+    call ocn_surface_land_ice_fluxes_accumulate_fluxes(meshPool, forcingPool, statePool, dt, err)
+  end if
+  call ocn_tidal_forcing_build_array(domain, meshPool, forcingPool, statePool, err)
   call ocn_eddy_compute_mixed_layer_depth(statePool, forcingPool)
   if (config_use_GM .or. config_submesoscale_enable) call ocn_eddy_compute_buoyancy_gradient()
   if (config_submesoscale_enable) call ocn_submesoscale_compute_velocity()
