@@ -51,7 +51,8 @@ class IceRegime:
 
     def merge(self, regime: Any) -> Any:
         """``regime`` (the output field) with the ice call's value in those cells; a new array."""
-        out = regime.reshape(-1).astype(self.xp.float32)        # astype copies: the output field is not written
+        # The session's field may be a host array.  astype copies: the output field is not written.
+        out = self.xp.asarray(regime).reshape(-1).astype(self.xp.float32)
         if self.value is not None:
             kept = self.value[:out.size]
             out[:kept.size] = self.xp.where(kept > 0, kept, out[:kept.size])
