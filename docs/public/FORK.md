@@ -38,6 +38,7 @@ specifics here.
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
   - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
+  - [Moisture advection for the column suites' cumulus schemes (default change)](#moisture-advection-for-the-column-suites-cumulus-schemes-default-change)
   - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
   - [Hex reads outside an allocation: refusals and zeroed scratch (W09)](#hex-reads-outside-an-allocation-refusals-and-zeroed-scratch-w09)
@@ -1128,8 +1129,8 @@ dicts).
   `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
-  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second` and
-  `wdm7_rain_fall_conserves_water` (WRF route);
+  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
+  `wdm7_rain_fall_conserves_water` and `nest_keeps_parent_ice` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1293,6 +1294,11 @@ dicts).
   water at 64 levels and 0.5% at 256 in three 60 s calls, where 4.6.1
   loses none. The option hands on what the level above gave up; off
   (exact mode) it is WRF's arithmetic (finding FQ21).
+- `nest_keeps_parent_ice` (a two-way Kessler nest under a Thompson parent,
+  WRF route). WRF has no such pair. The option leaves the parent its ice
+  and holds the parent's microphysics on the columns the nest feeds back;
+  off (exact mode) the nest's zero ice is written over the parent's
+  (finding FQ22).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -2348,6 +2354,26 @@ config_convection_scheme=cu_ntiedtke` is an opt-in that removes most of it (Gulf
 65 g/m2) but weakens the storm (999 against 995 hPa at 120 km; 989 against 985 at 60 km), under-makes trade-cumulus
 cloud water and does not meet the coupled wake gate. No default changed. Numbers and caveats: PHYSICS.md, "Hex
 `convection_permitting` on warm-pool oceans".
+
+### Moisture advection for the column suites' cumulus schemes (default change)
+
+With `--physics-suite arwen_mpas_column` the moisture-advection rate handed to the cumulus schemes was zero under
+the default `config_monotonic`. `cu_physics` 3, 5, 6, 16 and 93 now read MPAS v8.4.2's `(qv_new - qv_old)/dt`, in
+correct and exact mode. The suite can pick Grell-Freitas (3) by itself, so a run that names no scheme can change.
+MPAS-suite runs, the default, already formed the rate.
+
+Convective rain after 1 h (CUDA, 3,531 cells at 5 km, 149 levels, limited area, one case), in mm:
+
+| `cu_physics` | interior mean | edge-ring mean | largest edge cell |
+|---|---|---|---|
+| 3 Grell-Freitas | 0.154 -> 0.176 | 0.325 -> 0.165 | 5.5 -> 2.2 |
+| 5 Grell-3D | 0.236 -> 0.245 | 4.03 -> 0.27 | 230.5 -> 3.7 |
+| 6 Tiedtke | 0.00001 -> 0.044 | 0.00004 -> 0.00003 | 0.02 -> 0.02 |
+| 16 New Tiedtke | 0.0051 -> 0.0053 | 0.0185 -> 0.0081 | 1.65 -> 0.34 |
+| 93 Grell-Devenyi | 0.278 -> 0.296 | 0.386 -> 0.290 | 3.5 -> 3.2 |
+
+With `cu_physics = 0` every word of the history files is the same as before (33,787,023 compared). These runs were not compared with
+observations.
 
 ### Eddy sponge on a limited-area mesh (opt-in)
 
@@ -4050,7 +4076,29 @@ the noise floor for a dry or nearly dry case; the parent's ice and
 numbers are dropped at the edge. Thompson in the leaf stays the default.
 A full-depth leaf takes the mixed-edge matrix, two-way or one-way; a
 partial-depth band takes the same mapping one-way, or two-way for Kessler
-under Thompson (below).
+under Thompson (below). Two-way under Thompson (`mp_physics` 1 under 8), at
+either depth, the parent keeps its own ice, snow, graupel and ice number.
+
+Under a full-depth nest the parent's microphysics is also held on the
+columns the nest feeds back (`nest_keeps_parent_ice`, on in correct mode).
+Otherwise the parent freezes the nest's supercooled water, keeps the ice and
+is handed the water again: a supercell went non-finite in 90 steps. Rain on
+the parent under the nest is the nest's, equal to its mean over each parent
+cell. The kept ice moves with the wind but does not fall, melt or grow until
+it leaves the nest, so the nest suits storms less well than Thompson does.
+
+| two-way nest under a Thompson supercell, 2 h | water error, share of the rain | total rain | ice at the end |
+|---|---|---|---|
+| Kessler, parent's ice kept and microphysics held | +4.6% | 1.09e11 kg | 2.00e10 kg |
+| Kessler, parent's ice zeroed (exact mode, and before) | -2.0% | 1.02e11 kg | 1.86e10 kg |
+| Thompson | -0.3% | 0.97e11 kg | 2.41e10 kg |
+| Kessler in nest and parent, for comparison | +2.8% | 0.99e11 kg | none |
+
+Kessler alone, without a nest, gave +3.1% in the same storm, so most of the
+first row's error is Kessler's own. A second storm (straight wind shear, 90 min) gave +10% against -0.8% with
+Thompson in the nest; an ice cloud without rain closed to 3e-6 of its water
+in 90 min. Use Thompson in a nest that must close the water budget of a deep
+storm.
 
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 

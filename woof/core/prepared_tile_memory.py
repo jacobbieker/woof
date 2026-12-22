@@ -359,7 +359,10 @@ class PreparedTileMemory:
             n_lbc_intervals=self.forcing_intervals,
             p_top=exp.vertical.p_top, column_chunk=exp.column_chunk,
             cam_ozone=self.cam_ozone, follower_slots=self.follower_slots,
-            tile_buffer=tile_buffer)
+            tile_buffer=tile_buffer,
+            held_children=tuple(
+                child for child in exp.domains
+                if tile_buffer and child.parent_id == dc.grid_id))
 
     def fixed_terms(self):
         if "fixed" not in self._cache:

@@ -433,6 +433,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
+    nest_keeps_parent_ice
     woof_quirk_corrections  mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt
     obstacle_file  obstacle_solid_fraction  obstacle_relax_factor
     obstacle_drag_coefficient  obstacle_wall_z0  obstacle_heat_opt
@@ -746,6 +747,19 @@ the loss is below 0.2% of the rain at 6 to 20 s steps and reaches 10 to
 14% in the heaviest column at 60 s. Off, and in exact mode, the rain fall
 is WRF's. It is not a WRF namelist key; set it in the TOML.
 
+`nest_keeps_parent_ice` (default `true` in correct mode, `false` in exact
+mode or with the correction umbrella off; finding FQ22) is set on a two-way
+Kessler nest (`mp_physics = 1`) whose parent runs Thompson
+(`mp_physics = 8`), a pair WRF does not allow. It must cover the full depth;
+a partial-depth band ignores the key. The nest carries no ice. With
+`true` its feedback leaves the parent's cloud ice, snow and graupel alone,
+and the parent's microphysics is held on exactly the columns the nest feeds
+back, because the parent would otherwise freeze the nest's supercooled water
+every step, keep the ice and be given the water again. Rain at the ground
+there is the nest's. The kept ice moves with the parent's wind but does not
+fall, melt or grow until it leaves the nest. Off, the nest writes zero ice
+into the parent. It is not a WRF namelist key; set it in the TOML.
+
 `rhs_ph_specified_x_fourth` (default `true` in correct mode, `false` in exact mode or with the correction umbrella off; finding FQ17) is a correction
 to WRF's `rhs_ph` geopotential advection (`h_sca_adv_order = 5` or `6`) on
 a specified or nested domain, per domain on the same terms. WRF starts the
@@ -868,8 +882,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   specified or nested), `afwa_ptype_cloud_top_intent = true`
   (`afwa_ptype_opt = 1`), `rrtm_lw_cold_cloud_ice = true`
   (`ra_lw_physics = 1`), `diff_6th_rate_per_second = true`
-  (`diff_6th_opt = 1` or `2`) and `wdm7_rain_fall_conserves_water = true`
-  (`mp_physics = 26`, `wdm7_version = "wrf_481"`).
+  (`diff_6th_opt = 1` or `2`), `wdm7_rain_fall_conserves_water = true`
+  (`mp_physics = 26`, `wdm7_version = "wrf_481"`) and
+  `nest_keeps_parent_ice = true` (`mp_physics = 1` on a nest).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned
@@ -1541,6 +1556,7 @@ configuration has no `[physics]` table; `physics.mode` is not an engine key.
 | `afwa_ptype_cloud_top_intent` | AFWA precipitation type (`afwa_ptype_opt = 1`) | FQ18 | the cloud top is the first level from the top above 80% RH (re-taken only after a level at or below 70% ends the layer), not WRF's `.and./.eqv.` reading that re-takes it at every level that is not a saturated continuation |
 | `rrtm_lw_cold_cloud_ice` | RRTM longwave (`ra_lw_physics = 1`) under WSM3 or Eta Ferrier | FQ19 | cloud below 273.15 K is radiated as ice, not dropped (WRF overwrites the re-phased ice with the zero dummy `QI3D`) |
 | `wdm7_rain_fall_conserves_water` | WDM7 (`mp_physics = 26`, `wdm7_version = "wrf_481"`) | FQ21 | the rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by what that level still holds and loses the rest |
+| `nest_keeps_parent_ice` | two-way Kessler nest (`mp_physics = 1`, `nested = true`) under Thompson (`mp_physics = 8`) | FQ22 | the nest leaves the parent its ice, and the parent's microphysics is held on the columns the nest feeds back; off, the nest's zero ice is written over the parent's |
 | `diff_6th_rate_per_second` | sixth-order filter (`diff_6th_opt = 1, 2`) | FQ20 | the filter factor is the fraction removed per step at WRF's step guideline (6 s per km) and is composed over the run's `dt`, so the damping per second does not depend on `dt` (WRF's per-step fraction damps as `1/dt`) |
 
 A checkpoint resumes only under the arithmetic it was written with; a
