@@ -49,7 +49,7 @@ from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ice import rkind
 
-from . import constants, redi
+from . import constants, land_ice, redi
 
 MLD_REFERENCE_KEY = "woof_e3sm_eddy_mld_reference"
 MLD_REFERENCE_VALUES = ("carry", "column")
@@ -181,8 +181,11 @@ def init(*, mesh: dict, diagnostics: dict, configs: dict) -> None:
         real(configs["config_GM_horizontal_ramp_max"])))
 
 
-def mixed_layer_depth(*, mesh: dict, layer_thickness, diagnostics: dict, configs: dict) -> None:
-    """``ocn_eddy_compute_mixed_layer_depth`` on cells 1..nCellsAll."""
+def mixed_layer_depth(*, mesh: dict, layer_thickness, diagnostics: dict, configs: dict,
+                      forcing: dict | None = None) -> None:
+    """``ocn_eddy_compute_mixed_layer_depth`` on cells 1..nCellsAll. Under
+    land ice (``forcing``'s ``landIcePressure``) ``config_eddyMLD_use_old``
+    takes the ice's pressure and draft out."""
     import cupy as cp
 
     from .split_step import _launch
@@ -191,9 +194,14 @@ def mixed_layer_depth(*, mesh: dict, layer_thickness, diagnostics: dict, configs
     nc, nl = _counts(m, "nCellsArray")[-1], int(m["nVertLevels"])
     threshold = real(configs["config_eddyMLD_dens_threshold"])
     if configs.get("config_eddyMLD_use_old", True):
+        ice = land_ice.pressure_on(configs)
+        if ice and forcing is None:
+            raise TypeError("eddy.pre_step: the mixed layer under land ice needs forcing (landIcePressure)")
         _launch("ocn_eddy_mld_old_e3sm", nc, (
             d["dThreshMLD"], d["indMLD"], d["pressure"], d["potentialDensity"], d["zMid"], m["maxLevelCell"],
-            i32(nc), i32(nl), real(configs["config_eddyMLD_reference_pressure"]), threshold))
+            i32(nc), i32(nl), real(configs["config_eddyMLD_reference_pressure"]), threshold,
+            forcing["landIcePressure"] if ice else d["dThreshMLD"], d["landIceDraftForSsh"] if ice else d["dThreshMLD"],
+            i32(ice)))
         return
     found = cp.zeros(nc, dtype=np.int32)
     level = cp.zeros(nc, dtype=np.int32)
@@ -310,14 +318,16 @@ def bolus_velocity(*, mesh: dict, state: dict, diagnostics: dict, configs: dict,
         c["config_GMRedi_Rossby_ramp_min"], c["config_GMRedi_Rossby_ramp_max"], c["config_Redi_constant_kappa"]))
 
 
-def pre_step(*, mesh: dict, state: dict, diagnostics: dict, configs: dict, tracers: dict | None = None) -> None:
+def pre_step(*, mesh: dict, state: dict, diagnostics: dict, configs: dict, tracers: dict | None = None,
+             forcing: dict | None = None) -> None:
     """What ``ocn_forward_mode_run`` computes before ``ocn_timestep``
     (time level 1's ``layerThickness``, ``normalVelocity`` and ``ssh`` in
     ``state``, its ``activeTracers`` and their indices in ``tracers``; the
-    diagnostics of that state)."""
+    diagnostics of that state; ``forcing`` with land ice only)."""
     check_config(configs)
     check_pools(mesh=mesh, diagnostics=diagnostics, configs=configs)
-    mixed_layer_depth(mesh=mesh, layer_thickness=state["layerThickness"], diagnostics=diagnostics, configs=configs)
+    mixed_layer_depth(mesh=mesh, layer_thickness=state["layerThickness"], diagnostics=diagnostics, configs=configs,
+                      forcing=forcing)
     if gm_on(configs) or submeso_on(configs):
         buoyancy_gradient(mesh=mesh, diagnostics=diagnostics)
     if submeso_on(configs):

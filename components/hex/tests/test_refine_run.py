@@ -92,10 +92,10 @@ def prepared(tmp_path, monkeypatch):
     script = tmp_path / "forecast.py"
     script.write_text(FORECAST)
 
-    def go(mode, case=case, hours=3, **words):
+    def go(mode, case=case, hours=3, out=tmp_path / "out", **words):
         monkeypatch.setattr(moving_run, "segment_command", lambda *a, init_source, extra, **k: [
             sys.executable, "-u", str(script), mode, init_source.rsplit(" ", 1)[1], *extra])
-        return refine_run.run(case, folder, tmp_path / "out", hours=hours, poll_seconds=0.02, log=lambda line: None,
+        return refine_run.run(case, folder, out, hours=hours, poll_seconds=0.02, log=lambda line: None,
                               **words)
 
     return go, tmp_path / "out"
@@ -269,7 +269,7 @@ def test_a_process_that_exits_right_after_handing_over_ends_the_next_segment(tmp
     (tmp_path / "resident-closed.json").write_text("{}")
     proc = subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"])
     proc.wait()
-    assert refine_run._await(proc, dict(path=str(tmp_path)), None, 0.01, lambda: None) == (0, proc)
+    assert refine_run._await(proc, dict(path=str(tmp_path)), lambda: None, 0.01, lambda: None) == (0, proc)
 
 
 def test_epochs_of_another_case_are_refused_and_new_adapt_times_are_not(prepared, tmp_path):
@@ -294,10 +294,23 @@ def test_the_identity_follows_the_vertical_spec_the_preparation_reads_from_any_f
     assert refine_run.prepared_identity(case, folder) != first
 
 
+@pytest.mark.parametrize("args, mode", [
+    ([], "correct"), (["--physics-mode", "exact"], "exact"), (["--physics-mode=exact"], "exact"),
+    (["--physics-mo", "exact"], "exact"), (["--physics-mode-other", "exact"], "correct"),
+    (["--physics-mode=exact", "--physics-mode", "correct"], "correct")])
+def test_the_schedule_names_the_physics_mode_the_epochs_ran_in(prepared, tmp_path, monkeypatch, args, mode):
+    go, out = prepared
+    go("plain", forecast_args=args)
+    listed = json.loads((tmp_path / "case" / "epochs.json").read_text())["prepared"]
+    monkeypatch.setattr(refine_run, "prepared_identity", lambda *a: listed)   # the arguments are part of it
+    go("plain", case=dict(_case(tmp_path), physics_args=args), out=tmp_path / "again")
+    for folder in (out, tmp_path / "again"):
+        adapts = [json.loads(line) for line in (folder / "amr-schedule.jsonl").read_text().splitlines()]
+        assert [a["physics_mode"] for a in adapts] == [mode, mode]
+
+
 @pytest.mark.parametrize("words, why", [
-    (dict(forecast_args=["--physics-mode", "exact"]), "physics-mode exact"),
-    (dict(forecast_args=["--physics-mode=exact"]), "physics-mode exact"),
-    (dict(forecast_args=["--physics-mode", "correct", "--physics-mode", "exact"]), "physics-mode exact"),
+    (dict(forecast_args=["--local-timestep"]), "config_local_timestep"),
     (dict(history_minutes=0), "must be positive"), (dict(history_minutes=45), "history frame")])
 def test_run_options_that_cannot_ride_an_epoch_change_are_refused(prepared, words, why):
     go, out = prepared
@@ -314,12 +327,12 @@ def test_a_second_preparation_rebuilds_the_init_and_a_broken_one_leaves_no_listi
         grid.write_text("g")
         return dict(grid=grid, n_cells=1, record=None, folder=tmp_path)
 
-    def member(path, casedir, name, *a, **k):
-        assert not (casedir / f"{name}.init.nc").exists() and not (casedir / f"{name}-init.json").exists()
-        (casedir / f"{name}.init.nc").write_text("i")
-        (casedir / f"{name}-init.json").write_text("{}")
+    def member(path, folder, name, *a, **k):
+        assert not (folder / f"{name}.init.nc").exists() and not (folder / f"{name}-init.json").exists()
+        (folder / f"{name}.init.nc").write_text("i")
+        (folder / f"{name}-init.json").write_text("{}")
         built.append(name)
-        return dict(init=str(casedir / f"{name}.init.nc"))
+        return dict(init=str(folder / f"{name}.init.nc"))
 
     monkeypatch.setattr(refine_prepare, "base_epoch", epoch)
     monkeypatch.setattr(refine_prepare, "patch_epoch", epoch)
