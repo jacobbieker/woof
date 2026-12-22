@@ -714,6 +714,28 @@ The Smagorinsky scalar rows (theta, moisture, chem, TKE) take their
 horizontal flux and divergence launches four rows at a time with the face
 and cell metrics formed once (`wrf_smag_flux_s_multi`/`wrf_smag_hd_s_multi`,
 byte-identical; `WOOF_SMAG_MULTI=0` restores one launch pair per row).
+A one-card resident forecast that does not fit its card at four rows, even
+at the narrowest MYNN width, takes three, two or one, and if one row does
+not fit either, stops storing the u and v stress coefficients
+(`smag_cm`/`smag_c12`). Each rung frees about 0.71 GiB at 1797x1057x50, the
+words are the same, and preflight, `woof go`, `woof check` and the run door
+choose the rung through one function; the run prints it. Forecasts that fit
+keep four rows and the stored coefficients, and `WOOF_SMAG_UV_FACES`, set
+either way, wins.
+Cost per pass, measured on an RTX A6000 at 600x420x50: nine scalar rows
+take 19.1 ms at four rows, 19.3 at three, 24.1 at two and 34.1 at one; the
+u and v stresses take 6.8 ms with stored coefficients and 26.2 without.
+Scaled to 1797x1057x50 against a 1.70 s step (an estimate, not measured on
+a 96 GB card) that is about 2% of a step at two rows, 7% at one and 15% at
+one row without the coefficients. A nest tree, several cards and the
+prepared-tree doors (met_em, WRF input) do not go down the ladder.
+The prices are estimates from the itemized arrays, not measurements at this
+size, and their error at 96 GB is unknown: full HRRR is admitted 0.05 to
+0.10 GiB under 94.47 GiB free. A forecast that does not fit at any rung is
+refused before anything is allocated, naming `[tiles] mode = 'auto'`. If an
+admitted run still runs out of card memory, `WOOF_SMAG_UV_FACES=0` frees the
+stored coefficients (0.71 GiB at 1797x1057x50, stresses 6.8 ms to 26.2 ms a
+pass in the measurement above).
 Their vertical diffusion takes up to eight rows per launch with the
 K and density averages and rdz formed once (`wrf_smag_vd_s_multi`,
 byte-identical; `WOOF_SMAG_VD_MULTI=0` restores one launch per row).
@@ -1914,11 +1936,15 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   tolerances, since each admits 256 levels (compile-time tiers or
   runtime-sized workspaces; words at the old level counts unchanged,
   `tests/test_cu_kfcup_mskf_256_levels_gpu.py` and each family's
-  256-level test). KF-CuP now passes admission there too but its CUDA
-  row stops with negative accumulated `rainc` (a binary32 rounding in
-  the capped downdraft, not the level count); the row records that
-  failure until the fix lands. The Metal entries, KF-CuP's 128-level
-  refusal among them, predate the WRF
+  256-level test). KF-CuP's recorded CUDA stop on that case (negative
+  accumulated `rainc`, a binary32 rounding in the capped downdraft) is
+  fixed by `kf_capped_downdraft_rain_floor`: a 5 km, 149-level summer
+  case with it runs its hour on CUDA with KF-CuP called every step and
+  no negative `rainc`. The recorded row keeps the old case's outcome. A
+  generic-seam microphysics that reads coefficient tables (mp38's hail and
+  mp28 sets, ISHMAEL's, and the families `woof.tables` lists) has them staged
+  or is refused by name at the forecast door, not inside the first step. The Metal entries, KF-CuP's
+  128-level refusal among them, predate the WRF
   4.8.0 sync: the case runs the default Grell-Freitas
   (`gfl_873b414`), which is refused on Metal, so they refresh after the
   GF Metal port lands.
@@ -4581,7 +4607,12 @@ fit`); without either, the default is a finite-ensemble inflation
 d = 1 + 1/N. Precipitation gets a neighbourhood probability (NMEP or NEP)
 computed from the paintball member bits. The raw products stay
 byte-identical, and `ensemble-run.json` records the method and parameters.
-`maps = true` (off by default) also draws the calibrated products.
+`maps = true` (off by default) also draws the calibrated products, quantile
+maps included. `u10` and `v10` may be added to `fields`: the run then writes
+their raw mean and spread and calibrates each with an untruncated normal
+(the marginal form of the bivariate EMOS of Schuhen et al. 2012).
+`python -m woof.ensemble.calibration archive` builds the training pairs for
+`fit` from finished product trees and the WIS2 archive's station reports.
 `python -m woof.ensemble.calibration apply` also runs it on any finished
 product tree, including hex trees
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).
@@ -4650,8 +4681,9 @@ start. The other members restore its checkpoint at hour h, apply their
 seeded surface perturbation there and run to the end, so they cost
 (T-h)/T of a full member. Before h there is no spread, and ensemble
 statistics for those hours are suppressed. After h the ensemble is
-under-dispersive while the perturbations grow. Single-domain,
-shared-source surface-state ensembles only
+under-dispersive while the perturbations grow. Shared-source
+surface-state ensembles only, on one domain or on a tree of nests that are
+fixed and present from the initial time
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 
 ### ML ensemble members (opt-in)
