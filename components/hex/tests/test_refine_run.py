@@ -269,7 +269,7 @@ def test_a_process_that_exits_right_after_handing_over_ends_the_next_segment(tmp
     (tmp_path / "resident-closed.json").write_text("{}")
     proc = subprocess.Popen([sys.executable, "-c", "raise SystemExit(3)"])
     proc.wait()
-    assert refine_run._await(proc, dict(path=str(tmp_path)), None, 0.01, lambda: None) == (0, proc)
+    assert refine_run._await(proc, dict(path=str(tmp_path)), lambda: None, 0.01, lambda: None) == (0, proc)
 
 
 def test_epochs_of_another_case_are_refused_and_new_adapt_times_are_not(prepared, tmp_path):
@@ -327,12 +327,12 @@ def test_a_second_preparation_rebuilds_the_init_and_a_broken_one_leaves_no_listi
         grid.write_text("g")
         return dict(grid=grid, n_cells=1, record=None, folder=tmp_path)
 
-    def member(path, casedir, name, *a, **k):
-        assert not (casedir / f"{name}.init.nc").exists() and not (casedir / f"{name}-init.json").exists()
-        (casedir / f"{name}.init.nc").write_text("i")
-        (casedir / f"{name}-init.json").write_text("{}")
+    def member(path, folder, name, *a, **k):
+        assert not (folder / f"{name}.init.nc").exists() and not (folder / f"{name}-init.json").exists()
+        (folder / f"{name}.init.nc").write_text("i")
+        (folder / f"{name}-init.json").write_text("{}")
         built.append(name)
-        return dict(init=str(casedir / f"{name}.init.nc"))
+        return dict(init=str(folder / f"{name}.init.nc"))
 
     monkeypatch.setattr(refine_prepare, "base_epoch", epoch)
     monkeypatch.setattr(refine_prepare, "patch_epoch", epoch)
