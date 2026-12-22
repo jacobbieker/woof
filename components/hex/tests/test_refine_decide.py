@@ -276,6 +276,30 @@ def test_each_storm_has_to_last_and_gets_its_own_crossing():
     assert change["decision"]["object"]["lon"] == pytest.approx(90.0)
     assert [change["crossing"][side]["look_index"] for side in ("before", "after")] == [4, 5]
     assert change["crossing"]["after"]["object"]["lon"] == pytest.approx(90.0)
+    before, after = (change["crossing"][side]["indicators"][0] for side in ("before", "after"))
+    assert (before["value"], before["held"], before["block_value"]) == (None, False, 2.0e6)
+    assert (after["value"], after["margin"]) == (pytest.approx(800.0), pytest.approx(1.0))
+
+
+def test_a_change_taken_back_leaves_the_look_that_decided_it():
+    run, a, b = Run(max_patches=4), (0.0, 0.0, 900.0), (0.0, 90.0, 800.0)
+    run.look(a)
+    assert run.look(a, b)[0]["add"][0]["id"] == "p1"
+    run.policy.undo()
+    assert run.policy.state["patches"] == [] and run.policy.state["looks"] == 2
+    run.policy.state["cooled"].append(dict(lat=0.0, lon=0.0, radius_km=500.0, until_s=1e9, refused=True))
+    change, _ = run.look(a, b)
+    assert change["add"][0]["id"] == "p2" and change["decision"]["object"]["lon"] == pytest.approx(90.0)
+    assert [change["crossing"][side]["look_index"] for side in ("before", "after")] == [0, 1]
+
+
+def test_a_storm_past_the_looks_list_is_a_whole_one():
+    case = Field()
+    many = [(42.0 + 3 * (k // 4), -118.0 + 10.0 * (k % 4), 170, 170, 0.0) for k in range(8)]
+    case.run(40, *many, (23.0, -90.0, 110, 110, 0.0))
+    parts = [q for p in case.policy.state["patches"] for q in p["parts"]]
+    (small,) = [q for q in parts if q["shape"]["centre_lat"] < 30]
+    assert small["anchor"] is None and small["object"]["lat"] == pytest.approx(23.0, abs=0.2)
 
 
 def test_the_crossing_brackets_the_threshold_not_the_look_that_decided():

@@ -129,7 +129,7 @@ class Live:
             live, base_km, self.case["amr"]["transition_cells"]))
         self.live: list[dict[str, Any]] = []
         self.looks = Looks(self.table, epochs[0]["grid"], [])
-        self.pending: dict[str, Any] | None = None   # the change being prepared: what, when, the state before it
+        self.pending: dict[str, Any] | None = None   # the change being prepared: what, when
         self.next: dict[str, Any] | None = None      # the segment that begins with it, once prepared
         self.change: dict[str, Any] | None = None    # the change the running segment began with
         self.refused: list[dict[str, Any]] = []
@@ -208,7 +208,7 @@ class Live:
         return dict(stop=False)
 
     def _look(self, t_s: float, frame: str) -> None:
-        before, index = copy.deepcopy(self.policy.state), self.policy.state["looks"]
+        index = self.policy.state["looks"]
         change, words = self.policy.consider(**self.looks.read(frame), t_s=t_s)
         rs.append(self.schedule, rs.look_row(look_index=index, t_s=t_s, near_miss_margin=self.table["near_miss_margin"],
                                              **words))
@@ -217,7 +217,7 @@ class Live:
         steps = [dict(remove=name) for name in change["remove"]] + [dict(add=patch) for patch in change["add"]]
         at = t_s + self.table["adapt_lead_s"]
         self.log(f"amr: {change['kind']} decided at {t_s / 3600:g} h, made at {at / 3600:g} h")
-        self.pending = dict(t_s=at, change=change, before=before, job=self.pool.submit(self._prepare, steps))
+        self.pending = dict(t_s=at, change=change, job=self.pool.submit(self._prepare, steps))
 
     def _prepare(self, steps) -> tuple[dict[str, Any], list[dict[str, Any]], Looks]:
         from .refine_run import prepare_epoch
@@ -247,9 +247,9 @@ class Live:
     def _drop_refused(self) -> None:
         """A patch the generator refuses leaves the run as it was before the decision."""
 
-        change, before, why = self.pending["change"], self.pending["before"], self.pending["refused"]
-        # the live patches as they were; the looks that have been made stay made
-        state = dict(self.policy.state, **{k: before[k] for k in ("patches", "cooled", "waiting")})
+        change, why = self.pending["change"], self.pending["refused"]
+        self.policy.undo()
+        state = self.policy.state
         self.log(f"amr: {change['kind']} not made: {why}")
         self.refused.append(dict(kind=change["kind"], decision=change["decision"], add=change["add"], why=why))
         # not the same change again at the next looks, so that another gets its turn
@@ -258,4 +258,4 @@ class Live:
             state["patches"] = [dict(p, kept_until_s=until) if p["id"] in change["remove"] else p for p in state["patches"]]
         state["cooled"] += [dict(lat=p["centre_lat"], lon=p["centre_lon"], radius_km=0.5 * p["size_km"], refused=True,
                                  until_s=until) for p in change["add"]]
-        self.policy.state, self.pending = state, None
+        self.pending = None

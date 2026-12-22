@@ -182,6 +182,18 @@ class AmrPolicy:
     def _same(self, a: Mapping[str, float], b: Mapping[str, float], unseen_s: float) -> bool:
         return _apart_km(a, b) * 1000.0 <= nt.MATCH_SPEED_MS * min(unseen_s, self.lost_s)
 
+    def _crossing(self, target: Mapping[str, float], read: Mapping[str, Any], look) -> dict[str, Any]:
+        """The looks on both sides of ``target``'s first.  The indicator is the storm's own where the test measures one
+        storm (``object_km2``); at the look before, a storm under the threshold has no value if another was over it."""
+
+        before, after = self.state["last"][read["block"]], dict(read)
+        if "object_km2" in self.table["when"][read["block"]][0]:
+            after.update(value=target["km2"], margin=_margin(target["km2"], read["threshold"], read["sign"]))
+        if before is not None and before["indicators"][0]["held"]:
+            row = before["indicators"][0]
+            before = dict(before, indicators=[dict(row, value=None, margin=None, held=False, block_value=row["value"])])
+        return dict(before=before, after=dict(look, object=target, indicators=[after]))
+
     def _wait(self, outside, reads, look) -> None:
         """Count the looks each uncovered object has lasted, with the looks on both sides of its first."""
 
@@ -192,8 +204,7 @@ class AmrPolicy:
                 was = min((w for w in old if self._same(target, w["object"], t_s - w["seen_s"])),
                           key=lambda w: _apart_km(target, w["object"]), default=None)
                 if was is None:
-                    was = dict(looks=0, crossing=dict(before=state["last"][block],
-                                                      after=dict(look, object=target, indicators=[dict(read)])))
+                    was = dict(looks=0, crossing=self._crossing(target, read, look))
                 else:
                     old = [w for w in old if w is not was]
                 new.append(dict(was, object=target, seen_s=t_s, looks=was["looks"] + 1))
@@ -264,6 +275,8 @@ class AmrPolicy:
         partly = [o for o in everywhere if not any(same(o, q) for q in outside)]
         if any(same(o, target) for o in everywhere):
             return None
+        if len(everywhere) == nt.OBJECT_SLOTS and target["km2"] <= min(o["km2"] for o in everywhere):
+            return None   # the look lists only the biggest storms: this may be a whole one that it left out
         return min((o for o in partly if o["km2"] >= target["km2"]), key=lambda o: _apart_km(o, target), default=None)
 
     def _refine(self, everywhere, t_s: float, why: list) -> list[dict[str, Any]]:
@@ -359,14 +372,20 @@ class AmrPolicy:
             for k, a in enumerate(state["patches"]):   # how near two patches are to being one
                 for b in state["patches"][k + 1:]:
                     self._touch(a, b, rules)
-        else:
+        state["track"] = (state["track"] + [dict(model_seconds=t_s, objects=seen)])[-nt.TRACK_LOOKS:]
+        if change is not None:
+            self.looked = copy.deepcopy(state)
             change = self._commit(change, look)
             why = []
-        state["track"] = (state["track"] + [dict(model_seconds=t_s, objects=seen)])[-nt.TRACK_LOOKS:]
         near = [dict(r) for r in rules if abs(r["margin"]) <= table["near_miss_margin"]]
         return change, dict(candidates=rules, near_miss=near, policy=dict(
             decision="none" if change is None else change["kind"], why=list(dict.fromkeys(why)),
             live=[p["id"] for p in state["patches"]]))
+
+    def undo(self) -> None:
+        """Take back the last change, not the look that decided it."""
+
+        self.state = dict(self.looked, made=self.state["made"])   # an id is given once
 
     def _commit(self, change: dict[str, Any], look: Mapping[str, Any]) -> dict[str, Any]:
         state, t_s = self.state, look["t_s"]
