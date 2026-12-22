@@ -69,7 +69,7 @@ import numpy as np
 import pytest
 
 from woof.hex.errors import ConfigurationRefusal
-from woof.hex.mpas_ocean_e3sm import constants, split_step
+from woof.hex.mpas_ocean_e3sm import constants, redi, split_step
 from woof.verify import e3sm_ocean_split_step_oracle as oo
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -815,6 +815,178 @@ def test_redi_refuses_an_inconsistent_mesh(monkeypatch):
     mesh["edgesOnCell"][0, 1] = mesh["edgesOnCell"][0, 0]
     with pytest.raises(ConfigurationRefusal, match="config_use_Redi"):
         redi.check_mesh(mesh, good["config"])
+
+
+def _short_edge_case():
+    """The Redi case's mesh with one-level columns beside deep ones and one
+    ocean edge without a level, and the fields ocn_tracer_hmix_Redi_tend reads."""
+    case = _case("e3sm_redi_constant_ramp")
+    rs = np.random.RandomState(4101)
+    m = {k: np.array(v, copy=True) if isinstance(v, np.ndarray) else v for k, v in case["pools"]["mesh"].items()}
+    nc, ne, nl = case["dims"]["nCells"], case["dims"]["nEdges"], case["dims"]["nVertLevels"]
+    ml = np.where(np.arange(nc + 1) % 4 == 0, 1, nl - np.arange(nc + 1) % 3).astype(np.int32)
+    ml[nc] = 0
+    m["maxLevelCell"] = ml
+    c1, c2 = (m["cellsOnEdge"][:, s] - 1 for s in (0, 1))
+    m["maxLevelEdgeTop"] = np.minimum(ml[c1], ml[c2]).astype(np.int32)
+    m["minLevelEdgeBot"] = np.ones(ne + 1, np.int32)
+    ocean = np.flatnonzero((c1[:ne] < nc) & (c2[:ne] < nc) & (m["maxLevelEdgeTop"][:ne] > 1))
+    m["maxLevelEdgeTop"][ocean[0]] = 0
+    k = np.arange(nl)
+    h = rs.uniform(5.0, 15.0, (nc + 1, nl))
+    fields = {"layerThickness": h, "zMid": -np.cumsum(h, axis=1) + 0.5 * h,
+              "group": rs.uniform(10.0, 20.0, (nc + 1, nl, 2))}
+    for v in fields.values():
+        v[k[None, :] >= ml[:, None]] = np.nan  # nothing outside a column may be read
+    dry = k[None, :] >= m["maxLevelEdgeTop"][:, None]
+    fields["layerThicknessEdgeMean"] = np.where(dry, np.nan, rs.uniform(5.0, 15.0, (ne + 1, nl)))
+    fields["RediKappa"] = rs.uniform(100.0, 400.0, ne + 1)
+    for name in ("slopeTriadUp", "slopeTriadDown", "limiterUp", "limiterDown"):
+        lo, hi = (-1.0e-3, 1.0e-3) if "slope" in name else (0.0, 1.0)
+        fields[name] = np.where(dry[:, None, :], np.nan, rs.uniform(lo, hi, (ne + 1, 2, nl)))
+    return case, m, fields
+
+
+def _redi_host(m, f, min_layers, dims):
+    """ocn_tracer_hmix_Redi_tend with only the triads inside both columns
+    (no quasi-monotone limiter, nothing below its floor), plain numpy."""
+    nc, ne, nl = dims["nCells"], dims["nEdges"], dims["nVertLevels"]
+    q, z, h = f["group"], f["zMid"], f["layerThicknessEdgeMean"]
+    ml, top = m["maxLevelCell"], m["maxLevelEdgeTop"]
+    nt = q.shape[2]
+    edge2 = np.zeros((ne + 1, nl, nt))
+    for e in range(ne):
+        cells = m["cellsOnEdge"][e] - 1
+        for k in range(top[e]):
+            for s, c in enumerate(cells):
+                if k > 0:
+                    edge2[e, k] += f["slopeTriadUp"][e, s, k] * (q[c, k - 1] - q[c, k]) / (z[c, k - 1] - z[c, k])
+                if k + 1 < ml[c]:
+                    edge2[e, k] += (f["slopeTriadDown"][e, s, k] * (q[c, k] - q[c, k + 1])
+                                    / (z[c, k] - z[c, k + 1]))
+            edge2[e, k] *= -0.25 * m["dvEdge"][e] * f["RediKappa"][e] * h[e, k]
+        if top[e] == 1 and min(ml[cells]) < min_layers:
+            edge2[e, 0] = 0.0  # one cell would apply it, the other not
+    out = np.zeros((nc, nl, nt))
+    for c in range(nc):
+        area, flux3, kappa = m["areaCell"][c], np.zeros((nl + 1, nt)), 0.0
+        diag = ml[c] >= min_layers
+        for i in range(m["nEdgesOnCell"][c]):
+            e = m["edgesOnCell"][c, i] - 1
+            kappa += 0.25 * f["RediKappa"][e] * m["dvEdge"][e] * m["dcEdge"][e] / area
+            if m["cellsOnCell"][c, i] == nc + 1:
+                continue
+            c1, c2 = m["cellsOnEdge"][e] - 1
+            self_ = 0 if c1 == c else 1
+            for k in range(top[e]):
+                lim = 0.25 * sum(f[n][e, s, k] for n in ("limiterUp", "limiterDown") for s in (0, 1))
+                grad = q[c2, k] - q[c1, k]
+                term1 = lim * m["edgeSignOnCell"][c, i] * h[e, k] * grad * m["dvEdge"][e] / m["dcEdge"][e] \
+                    * f["RediKappa"][e] / area
+                out[c, k] -= term1 * (2.0 if top[e] == 1 else 1.0)  # E3SM's two blocks
+                if diag:
+                    out[c, k] += m["edgeSignOnCell"][c, i] * edge2[e, k] / area
+                    if k > 0:
+                        flux3[k] += 0.125 * m["dvEdge"][e] * (
+                            f["slopeTriadDown"][e, self_, k - 1] * (q[c2, k - 1] - q[c1, k - 1])
+                            + f["slopeTriadUp"][e, self_, k] * grad)
+        if diag:
+            out[c, :ml[c]] += kappa * (flux3[:ml[c]] - np.where(np.arange(1, ml[c] + 1)[:, None] < ml[c],
+                                                                flux3[1:ml[c] + 1], 0.0)) / area
+    return out
+
+
+def _redi_tend(case, m, f, configs, dt=1.0):
+    import cupy as cp
+    nc, nl = case["dims"]["nCells"], case["dims"]["nVertLevels"]
+    mesh = {k: cp.asarray(v) if isinstance(v, np.ndarray) and v.ndim and not k.endswith("Array") else v
+            for k, v in m.items()}
+    tend = cp.zeros((nc + 1, nl, f["group"].shape[2]))
+    d = {k: cp.asarray(v) for k, v in f.items()}
+    redi.tracer_tend(dt=dt, mesh=mesh, layer_thickness=d["layerThickness"], group=d["group"], tend=tend,
+                     diagnostics=d, configs=configs, is_active=False, launch=split_step._launch)
+    return cp.asnumpy(tend)
+
+
+def test_redis_short_edges_keep_to_their_columns():
+    """woof_e3sm_redi_short_edges = 'column': with NaN in every word outside
+    the columns, one-level edges and an edge without a level give the
+    definition's tendency; exact mode refuses the mesh."""
+    case, m, f = _short_edge_case()
+    base = {**case["config"], "config_Redi_min_layers_diag_terms": 3,
+            "config_Redi_use_quasi_monotone_limiter": False, "config_Redi_limit_term1": True}
+    exact = {**base, "config_physics_mode": "exact"}
+    correct = {**base, "config_physics_mode": "correct"}
+    with pytest.raises(ConfigurationRefusal, match="woof_e3sm_redi_short_edges"):
+        redi.check_mesh(m, exact)
+    redi.check_mesh(m, correct)
+    out, ref = _redi_tend(case, m, f, correct), _redi_host(m, f, 3, case["dims"])
+    nc = case["dims"]["nCells"]
+    wet = np.arange(out.shape[1])[None, :] < m["maxLevelCell"][:nc, None]
+    assert np.isfinite(out[:nc][wet]).all()
+    np.testing.assert_allclose(out[:nc][wet], ref[wet], rtol=1e-11, atol=1e-13 * np.abs(ref[wet]).max())
+    assert not out[:nc][~wet].any()
+    # the quasi-monotone limiter reads no word outside a column either: the
+    # words there move nothing (its min and max would drop a NaN)
+    limited = [_redi_tend(case, m, {k: np.where(np.isnan(v), fill, v) for k, v in f.items()},
+                          {**correct, "config_Redi_use_quasi_monotone_limiter": True}, dt=1.0e6)
+               for fill in (1.0e30, -1.0e30)]
+    assert not oo.word_mismatches(limited[0][:nc][wet], limited[1][:nc][wet])
+    assert np.abs(limited[0][:nc][wet]).max() < 1.0
+    assert oo.word_mismatches(limited[0][:nc][wet], out[:nc][wet])
+
+
+def test_redis_short_edges_conserve_the_tracer():
+    """What one cell gains another loses, one-level edges at deep columns
+    included, on a mesh whose neighbours and signs follow its edges (the
+    drawn ones do not)."""
+    case, m, f = _short_edge_case()
+    nc = case["dims"]["nCells"]
+    lists = [set(m["edgesOnCell"][c, :m["nEdgesOnCell"][c]].tolist()) for c in range(nc)]
+    mixed = 0
+    for c in range(nc):
+        for i in range(m["nEdgesOnCell"][c]):
+            edge = m["edgesOnCell"][c, i]
+            c1, c2 = m["cellsOnEdge"][edge - 1] - 1
+            other = c2 if c1 == c else c1
+            both = other < nc and other != c and edge in lists[other]
+            m["cellsOnCell"][c, i] = other + 1 if both else nc + 1
+            m["edgeSignOnCell"][c, i] = -1 if c1 == c else 1
+            mixed += both and m["maxLevelEdgeTop"][edge - 1] == 1 and m["maxLevelCell"][c] >= 3
+    assert mixed > 10
+    config = {**case["config"], "config_physics_mode": "correct", "config_Redi_min_layers_diag_terms": 3,
+              "config_Redi_use_quasi_monotone_limiter": False}
+    amount = _redi_tend(case, m, f, config)[:nc] * m["areaCell"][:nc, None, None]
+    assert (np.abs(amount.sum(axis=(0, 1))) < 1.0e-12 * np.abs(amount).sum(axis=(0, 1))).all()
+
+
+def test_exact_mode_refuses_a_one_level_edge_at_a_deep_column():
+    case, m, _ = _short_edge_case()
+    config = {**case["config"], "config_physics_mode": "exact"}
+    c1, c2 = (m["cellsOnEdge"][:, s] - 1 for s in (0, 1))
+    m["maxLevelEdgeTop"] = np.minimum(m["maxLevelCell"][c1], m["maxLevelCell"][c2]).astype(np.int32)  # no empty edge
+    with pytest.raises(ConfigurationRefusal, match="woof_e3sm_redi_short_edges"):
+        redi.check_mesh(m, {**config, "config_Redi_min_layers_diag_terms": 3})
+    redi.check_mesh(m, {**config, "config_Redi_min_layers_diag_terms": 100})  # no diagonal terms, no such read
+
+
+def test_redi_on_a_one_level_mesh():
+    """One level: no triad at all, whatever the diagonal terms' minimum."""
+    case, m, f = _short_edge_case()
+    nc, ne = case["dims"]["nCells"], case["dims"]["nEdges"]
+    one = {**case, "dims": {**case["dims"], "nVertLevels": 1}}
+    m = {**m, "nVertLevels": 1, "maxLevelCell": np.minimum(m["maxLevelCell"], 1),
+         "maxLevelEdgeTop": np.minimum(m["maxLevelEdgeTop"], 1)}
+    f = {k: v[..., :1].copy() if v.shape[0] == ne + 1 and v.ndim > 1 else v[:, :1].copy() if v.ndim > 1 else v
+         for k, v in f.items()}
+    configs = {**case["config"], "config_Redi_min_layers_diag_terms": 1, "config_physics_mode": "correct",
+               "config_Redi_use_quasi_monotone_limiter": False, "config_Redi_limit_term1": True}
+    with pytest.raises(ConfigurationRefusal, match="config_use_Redi"):
+        redi.check_mesh(m, {**configs, "config_physics_mode": "exact"})
+    redi.check_mesh(m, configs)
+    ref = _redi_host(m, f, 1, one["dims"])
+    np.testing.assert_allclose(_redi_tend(one, m, f, configs)[:nc], ref, rtol=1e-11,
+                               atol=1e-13 * np.abs(ref).max())
 
 
 def test_redi_in_exact_mode_needs_the_glibc_opt_in(monkeypatch):
