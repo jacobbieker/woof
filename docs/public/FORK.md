@@ -3065,8 +3065,12 @@ friends). So far:
   (scheme 1, implicit stress), UA (scheme 2, explicit stress) and the
   diurnal cycle (`flux_diurnal`, over scheme 0 or COARE, its warm-layer
   state in xao). real(r8), word-exact on CUDA and Metal against the
-  routines compiled verbatim on MCT. It calls glibc's atan, so it runs
-  only with `WOOF_GLIBC239_LIBM64=1` and is refused by name without it.
+  routines compiled verbatim on MCT. It calls glibc's atan: exact mode
+  (`FluxOptions.physics_mode='exact'`) needs `WOOF_GLIBC239_LIBM64=1` and
+  is refused by name without it; correct mode (the default) takes the
+  correctly rounded atan (`cr_trig64_g239.cuh`, within 1 ulp of glibc's;
+  0 differing words on 25 of the 26 fixture cases, 6 words by at most 4 ulp
+  in the diurnal COARE cold start).
   Refused by name: the combinations where E3SM's own result is undefined
   (COARE with the explicit stress reads an absent array; UA and the
   diurnal scheme 0 with the implicit stress read an unset `vscl`), the
@@ -3074,9 +3078,14 @@ friends). So far:
 - The coupler's ocean albedos, E3SM v3.2.0's `seq_flux_ocnalb_mct`
   (`woof/hex/coupled/ocnalb_e3sm.py`, opt-in): `flux_albav`'s namelist
   albedos and radiative fractions, or the net shortwave from xao's
-  albedos, with E3SM's and MCT's stops. real(r8), word-exact on CUDA and
-  Metal against the routine compiled verbatim on MCT. The orbital albedo
-  is refused by name.
+  albedos, or the orbital albedo (`shr_orb_decl`, `shr_orb_cosz` and the
+  `cosz**1.7` albedos; the orbit and the domain's coordinates passed per
+  call), with E3SM's and MCT's stops. real(r8), word-exact on CUDA and
+  Metal against the routine and `shr_orb_mod` compiled verbatim on MCT.
+  The orbital branch calls glibc's sin, cos and asin: exact mode needs
+  `WOOF_GLIBC239_LIBM64=1` and is refused by name without it; correct mode
+  (the default) takes the correctly rounded ones (6 xao words of the
+  orbital fixture cases differ, each by 1 ulp).
 - The coupler's ocean-input accumulation, E3SM v3.2.0's `prep_ocn_accum`
   and `prep_ocn_accum_avg` over MCT's `mct_avect_accum`/`mct_aVect_avg`
   (`woof/hex/coupled/ocn_accum_e3sm.py`, opt-in): the merged x2o summed
@@ -3090,8 +3099,11 @@ friends). So far:
   ocean's alarm; the o2x and a2x maps and the sea-ice merge on the sea
   ice's; then the fractions), with the components' exports scripted.
   real(r8), word-exact on CUDA and Metal against E3SM's own routines cut
-  verbatim, linked and driven in that order on MCT. Like the flux it needs
-  `WOOF_GLIBC239_LIBM64=1`; the wave couplings are refused by name.
+  verbatim, linked and driven in that order on MCT. Like the flux, exact
+  mode needs `WOOF_GLIBC239_LIBM64=1` and correct mode takes the correctly
+  rounded atan (0 differing words on every fixture); the wave couplings
+  are refused by name, as is the orbital albedo inside the interval (its
+  orbit and coordinates are not passed through yet).
   Per-step inputs (`nextsw_cday`, `flux_epbalfact`, the runoff, land-ice
   and wave exports) go through `set_inputs`. A `seq_frac_set` stop
   comes through the chain.
