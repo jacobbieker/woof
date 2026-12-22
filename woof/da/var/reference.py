@@ -442,16 +442,58 @@ def vv_to_cv(vv, cv_mz):
     return np.concatenate(parts) if parts else np.zeros(0)
 
 
+def hydro_u(cv, b, grid_box_area) -> dict:
+    """``v6``-``v10`` to ``xa``'s hydrometeors.
+
+    ``cloud_cv_options = 3``: ``da_transform_through_rf`` with ``scaling``
+    (times ``val`` after the filter), then copies (``da_vertical_transform``,
+    ``da_transform_vptox``).  2: the filter, then the EOFs, as ``v1``-``v4``.
+    A block without modes (``jb_factor <= 0``) gives zeros.
+    """
+    nx, ny = np.shape(grid_box_area)
+    out, off = {}, 0
+    for key, s in zip(b.hydro_keys, b.hydro):
+        size = nx * ny * s.mz
+        if not s.mz:
+            out[key] = np.zeros((nx, ny, b.kz))
+            continue
+        vv = np.asarray(cv[off: off + size], dtype=np.float64).reshape((nx, ny, s.mz), order="F")
+        vv = transform_through_rf(vv, s.rf_alpha, grid_box_area, b.rf_passes)
+        out[key] = vvtovp(s.evec, s.val, vv, b.kz) if b.cloud_cv_options == 2 else vv * s.val[None, :, :]
+        off += size
+    return out
+
+
+def hydro_u_adj(xa, b, grid_box_area) -> np.ndarray:
+    """:func:`hydro_u`'s adjoint: the control vector's ``v6``-``v10``."""
+    parts = []
+    for key, s in zip(b.hydro_keys, b.hydro):
+        if s.mz:
+            vp = np.asarray(xa[key], dtype=np.float64)
+            vv = vvtovp_adj(s.evec, s.val, vp, s.mz) if b.cloud_cv_options == 2 else vp * s.val[None, :, :]
+            parts.append(transform_through_rf_adj(vv, s.rf_alpha, grid_box_area, b.rf_passes).reshape(-1, order="F"))
+    return np.concatenate(parts) if parts else np.zeros(0)
+
+
 def transform_u(cv, b, xb, with_xtoxa: bool = True):
     """``U v``: vtovv (RF), vertical EOFs, vptox, xtoxa.  Returns dict of stages.
 
     ``b`` is a :class:`woof.da.var.be_dat.RegionalB`; ``xb`` holds
     grid_box_area, coefx, coefy, qs, q, psac, dnw, rho, p, t, c1h, c2h.
     ``with_xtoxa=False`` stops after ``da_transform_vtox`` (xa u, v, t, q, psfc),
-    where the hybrid adds the ensemble increment.
+    where the hybrid adds the ensemble increment.  With hydrometeor control
+    variables (``b.hydro``) ``xa`` also has :attr:`RegionalB.hydro_keys`.
     """
     nx, ny = xb["grid_box_area"].shape
     nz = b.kz
+    hydro = {}
+    if b.hydro:
+        n5 = nx * ny * sum(b.cv_mz)
+        want = n5 + nx * ny * sum(b.hydro_mz)
+        if len(cv) != want:
+            raise ValueError(f"cv has {len(cv)} values; v1..v10 have {want}")
+        hydro = hydro_u(cv[n5:], b, xb["grid_box_area"])
+        cv = cv[:n5]
     rf_passes = b.rf_passes  # the passes setup_be_regional normalised rf_alpha and val for
     vv = cv_to_vv(cv, nx, ny, b.cv_mz)
     for n, s in enumerate(b.v, start=1):
@@ -464,6 +506,7 @@ def transform_u(cv, b, xb, with_xtoxa: bool = True):
     vp_bal, xa = vptox(vp, b.reg, b.cv_options, xb["coefx"], xb["coefy"], xb["qs"])
     if with_xtoxa:
         xa = xtoxa(xa, xb, xb["c1h"], xb["c2h"])
+    xa.update(hydro)
     return {"vv": vv, "vp": vp, "vp_bal": vp_bal, "xa": xa}
 
 
@@ -487,4 +530,7 @@ def transform_u_adj(xa, b, xb, with_xtoxa: bool = True):
     for n, s in enumerate(b.v, start=1):
         if s.mz > 0:
             vv[f"v{n}"] = transform_through_rf_adj(vv[f"v{n}"], s.rf_alpha, xb["grid_box_area"], rf_passes)
-    return {"xa": xa1, "vp": vp, "vv_eof": vv_eof, "vv": vv, "cv": vv_to_cv(vv, b.cv_mz)}
+    cv = vv_to_cv(vv, b.cv_mz)
+    if b.hydro:
+        cv = np.concatenate([cv, hydro_u_adj(xa1, b, xb["grid_box_area"])])
+    return {"xa": xa1, "vp": vp, "vv_eof": vv_eof, "vv": vv, "cv": cv}
