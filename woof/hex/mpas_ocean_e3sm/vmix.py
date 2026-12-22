@@ -39,6 +39,8 @@ BOTTOM_INTERFACE_KEY = "woof_e3sm_vmix_bottom_interface"
 
 #: correction key: whether Redi's k33 term survives GOTM
 GOTM_REDI_KEY = "woof_e3sm_gotm_redi"
+#: correction key: the coefficients GOTM leaves at the surface itself
+GOTM_SURFACE_KEY = "woof_e3sm_gotm_surface"
 
 #: vertical-mixing options the E3SM lane does not carry yet, with the value it carries
 NOT_CARRIED: dict = {}
@@ -104,13 +106,22 @@ def gotm(configs: dict):
                                    "config_use_gotm = .false.") from None
 
 
+def _corrected(configs: dict, key: str, e3sm: str, corrected: str) -> bool:
+    value = str(quirk_corrections.option(configs, key)).strip()
+    if value not in (e3sm, corrected):
+        raise ConfigurationRefusal(knob=key, value=value, reason="not an option",
+                                   declaration=f"{key} = '{e3sm}' | '{corrected}'")
+    return value == corrected
+
+
 def gotm_keeps_redi(configs: dict) -> bool:
     """``woof_e3sm_gotm_redi``: 'lost' (E3SM) or 'keep'."""
-    value = str(quirk_corrections.option(configs, GOTM_REDI_KEY)).strip()
-    if value not in ("lost", "keep"):
-        raise ConfigurationRefusal(knob=GOTM_REDI_KEY, value=value, reason="not an option",
-                                   declaration=f"{GOTM_REDI_KEY} = 'lost' | 'keep'")
-    return value == "keep"
+    return _corrected(configs, GOTM_REDI_KEY, "lost", "keep")
+
+
+def gotm_clears_surface(configs: dict) -> bool:
+    """``woof_e3sm_gotm_surface``: 'module' (E3SM) or 'zero'."""
+    return _corrected(configs, GOTM_SURFACE_KEY, "module", "zero")
 
 
 def gotm_cold_start(*, mesh: dict, state: dict, configs: dict) -> None:
@@ -123,6 +134,7 @@ def gotm_cold_start(*, mesh: dict, state: dict, configs: dict) -> None:
 def check_config(configs: dict) -> None:
     bottom_interface(configs)
     gotm_keeps_redi(configs)
+    gotm_clears_surface(configs)
     closure = gotm(configs)
     if closure is not None:
         closure.check_config(configs)
@@ -182,7 +194,7 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
 
     def gotm_coefs() -> None:
         closure.coefs_build(mesh=m, state=state_pool, velocity=u, layer_thickness=h, diagnostics=d, configs=configs,
-                            dt=dt)
+                            dt=dt, clear_surface=gotm_clears_surface(configs))
 
     if cvmix.kpp_on(configs) or closure is not None:
         cvmix.mixing_inputs(mesh=m, layer_thickness=h, tracers=tracers, tracers_level1=tracers_level1,

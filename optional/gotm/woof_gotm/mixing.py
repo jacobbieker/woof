@@ -6,8 +6,8 @@
 3 (a second-order model). The turbulence (``STATE``) is part of the state: :func:`cold_start` sets it, a step reads
 time level 1 and writes ``@2``. ``config_dt`` is the closure's time step.
 
-Two faults of E3SM's are corrected in correct mode (``woof.quirk_corrections``): ``woof_e3sm_gotm_surface``, here, and
-``woof_e3sm_gotm_redi``, in ``woof.hex.mpas_ocean_e3sm.vmix``.
+Two faults of E3SM's are corrected in correct mode (``woof.hex.mpas_ocean_e3sm.vmix``): ``woof_e3sm_gotm_surface`` and
+``woof_e3sm_gotm_redi``.
 
 Refused by name: a namelist GOTM stops at (a missing group, an unknown name, a method it has not coded, constants with
 no solution), another vertical mixing scheme beside it, and columns of fewer than three levels, where GOTM reads
@@ -21,14 +21,12 @@ from pathlib import Path
 
 import numpy as np
 
-from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean.tend_v842 import launch_options
 
 from .namelist import read
 from .scalars import FIELDS, SCALARS
 
-SURFACE_KEY = "woof_e3sm_gotm_surface"
 #: E3SM's state fields, in the kernels' order, with the scalar or value a cold start gives them
 STATE = {"gotmVertViscTopOfCell": 1.0e-6, "gotmVertDiffTopOfCell": 1.0e-6, "gotmTKETopOfCell": "k_min",
          "gotmDissTopOfCell": "eps_min", "gotmLengthTopOfCell": "l_min", "gotmKbTopOfCell": "kb_min",
@@ -84,14 +82,6 @@ def _launch(name: str, n: int, args: tuple) -> None:
             ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
 
 
-def surface(configs: dict) -> str:
-    """``woof_e3sm_gotm_surface``: 'module' or 'zero'."""
-    value = str(quirk_corrections.option(configs, SURFACE_KEY)).strip()
-    if value not in ("module", "zero"):
-        _refuse(SURFACE_KEY, value, "not an option", f"{SURFACE_KEY} = 'module' | 'zero'")
-    return value
-
-
 def scalars(configs: dict) -> dict:
     """The namelist's values, checked as init_turbulence and do_turbulence would stop."""
     knob = "config_gotm_namelist_file"
@@ -143,7 +133,6 @@ def model(configs: dict):
 
 
 def check_config(configs: dict) -> None:
-    surface(configs)
     for knob in OTHER_MIXING:
         if configs.get(knob, False):
             _refuse(knob, True, "GOTM replaces the other vertical mixing schemes, whose coefficients it zeroes; E3SM "
@@ -176,9 +165,10 @@ def cold_start(*, mesh: dict, state: dict, configs: dict) -> None:
 
 
 def coefs_build(*, mesh: dict, state: dict, velocity, layer_thickness, diagnostics: dict, configs: dict,
-                dt: float) -> None:
+                dt: float, clear_surface: bool) -> None:
     """``ocn_vmix_coefs_gotm_build`` in place on ``vertViscTopOfCell``, ``vertDiffTopOfCell`` and the state's time
-    level 2 of :data:`STATE`; ``velocity`` and ``layer_thickness`` are the time level the mixing acts on."""
+    level 2 of :data:`STATE`; ``velocity`` and ``layer_thickness`` are the time level the mixing acts on, and
+    ``clear_surface`` is ``woof_e3sm_gotm_surface``'s 'zero'."""
     import cupy as cp
     m, d = mesh, diagnostics
     check_config(configs)
@@ -190,7 +180,7 @@ def coefs_build(*, mesh: dict, state: dict, velocity, layer_thickness, diagnosti
     visc[: cells[-1]] = 0
     diff[: cells[-1]] = 0
     new, cur = [state[f"{name}@2"] for name in STATE], [state[name] for name in STATE]
-    module = surface(configs) == "module" and values["turb_method"] == 3
+    module = not clear_surface and values["turb_method"] == 3
     if module and state.get(CARRY) is None:
         state[CARRY] = cp.zeros((nl + 1, 2), dtype=real)
     work = cp.empty(min(BATCH, max(cells[2], 1)) * FIELDS * (nl + 1), dtype=real)
