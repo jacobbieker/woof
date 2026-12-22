@@ -70,6 +70,8 @@ BELOW_MODEL_SURFACE = -6
 #: ``qrrc``: no fall speed at or below this rain mixing ratio (g/kg).
 QRRC = 0.01
 _REPORT = fortran_format_fields("(A12,3X,A19,2X,2(F12.3,2X),F8.1,2X,I6)")
+#: an observation that is not assimilated (WRFDA's -5)
+NOT_NEEDED = -5
 #: xb's hydrometeors and the first guess's names for them.
 _HYDRO = (("qcw", "QCLOUD"), ("qrn", "QRAIN"), ("qci", "QICE"), ("qsn", "QSNOW"), ("qgr", "QGRAUP"))
 
@@ -121,6 +123,11 @@ class RadarSite:
 
 
 # --------------------------------------------------------------------------- the file
+def _int(s: str) -> int:
+    """An integer field, blank or trimmed off reads 0 (Fortran)."""
+    return int(s) if s.strip() else 0
+
+
 def _num(s: str) -> float:
     s = s.replace(" ", "")
     return float(s.replace("D", "E").replace("d", "E")) if s else 0.0
@@ -165,7 +172,7 @@ def read_ob_radar(path) -> list:
         h = nxt()
         site = RadarSite(name=h[7:19].strip(), lon=_num(h[19:27]), lat=_num(h[29:37]), elv=_num(h[39:47]),
                          date=h[49:68])
-        numobs = int(h[68:74])
+        numobs = _int(h[68:74])
         nxt()
         nxt()
         for _ in range(numobs):
@@ -173,8 +180,8 @@ def read_ob_radar(path) -> list:
             rows = []
             for _ in range(nlev):
                 s = nxt()   # (3X, F12.1, 2(F12.3,I4,F12.3,2X))
-                rows.append((_num(s[3:15]), _num(s[15:27]), int(s[27:31]), _num(s[31:43]),
-                             _num(s[45:57]), int(s[57:61]), _num(s[61:73])))
+                rows.append((_num(s[3:15]), _num(s[15:27]), _int(s[27:31]), _num(s[31:43]),
+                             _num(s[45:57]), _int(s[57:61]), _num(s[61:73])))
             a = np.array(rows, dtype=np.float64).reshape(-1, 7)
             site.reports.append(RadarReport(
                 date=date, lat=lat, lon=lon, elv=elv, platform=plat, height=a[:, 0].copy(),
@@ -418,6 +425,8 @@ def innovations(obs: WrfdaObs, xb: dict, *, options: RadarOptions | None = None)
         f.inv[use] = ob["rv"][use] - rv / r[use]
         if o.check_max_iv:
             iw._max_error_qc(f, f.qc > FAILS_ERROR_MAX, o.max_error_rv)
+    else:
+        f.qc[f.qc >= 0] = NOT_NEEDED
     return iv
 
 
@@ -439,7 +448,7 @@ class RadarTerm:
 
     ``iv`` is :func:`innovations`' output (each report's ``H'`` is about its
     own slot's background), ``xb`` gives the grid.  ``y`` is ``rv`` over every
-    report's levels; ``mask`` is ``qc >= 0``; :meth:`jo_split` is
+    report's levels; ``mask`` is ``qc >= 0`` inside the model column; :meth:`jo_split` is
     ``da_jo_and_grady_radar``'s sum.  ``x`` may carry ``qrn`` (hydrometeor
     control variables) and ``w`` ``(nx, ny, nz+1)`` (4D-Var); without them
     those increments are zero.  :meth:`ad` returns ``qrn`` when ``with_hydro``
@@ -461,9 +470,9 @@ class RadarTerm:
         rep, self.x, self.y, self.z, self.r = _beam(t, float(xb["ds"]))
         self.d = np.concatenate([t.fields[v].inv for v in self.fields]).astype(np.float64)
         self.err = np.concatenate([t.fields[v].error for v in self.fields]).astype(np.float64)
-        self.mask = np.concatenate([t.fields[v].qc >= 0 for v in self.fields])
         inside = t.extra["height_qc"] != BELOW_MODEL_SURFACE
         self.use = {v: inside & (t.fields[v].qc >= 0) for v in self.fields}
+        self.mask = np.concatenate([self.use[v] for v in self.fields])
         # vt' = c1 qrn' c2 (qrn' in g/kg)
         qg = t.extra["model_qrn"] * 1000.0
         self.c1, self.c2 = np.zeros(self.m), np.zeros(self.m)
