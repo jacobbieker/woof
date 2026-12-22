@@ -79,7 +79,8 @@ class FakeWindow:
     width 2, coupled-field shapes) that add into ``thp``'s first column
     each step, and the constants :func:`window4d.lbc_tl` reads."""
 
-    def __init__(self, nx, ny, nz, nsteps, dtype=np.float64, every=1, halo=False, moist=False, lbc=False):
+    def __init__(self, nx, ny, nz, nsteps, dtype=np.float64, every=1, halo=False, moist=False, lbc=False,
+                 intervals=None):
         mass, two = (nz, ny, nx), (ny, nx)
         shapes = {"u": (nz, ny, nx + 1), "v": (nz, ny + 1, nx), "w": (nz + 1, ny, nx), "php": (nz + 1, ny, nx),
                   "thp": mass, "p": mass, "al": mass, "alt": mass, "p_pert": mass, "mup": two, "muts": two,
@@ -108,6 +109,14 @@ class FakeWindow:
                     params += [f"lbc_{f}_{side}", f"lbc_{f}_{side}_t"]
             self.params = tuple(params)
             self.lbc_seconds = 600.0
+        # ``intervals``: (each step's interval, the intervals' lengths), Window(intervals="many")
+        self.step_interval = (0,) * nsteps
+        self.later_params = ()
+        if intervals is not None:
+            self.step_interval, self.interval_seconds = intervals
+            self.lbc_seconds = self.interval_seconds[0]
+            self.later_params = tuple(f"{n}@{j}" for j in range(1, len(self.interval_seconds)) for n in self.params)
+            self._start.update({n: self._start[n.split("@")[0]] + 1.0 for n in self.later_params})
         self.nsteps = nsteps
         self.every = every
         self._checkpoints = None
@@ -158,16 +167,21 @@ class FakeWindow:
         a["p_pert"] = a["p_pert"] + 0.3 * a["p"]
         return {n: v + 0.1 * np.roll(v, -1, axis=-1) for n, v in a.items()}
 
-    def _push(self, dx, tables):
+    def _served(self, k):
+        """Step ``k``'s names of ``params``."""
+        m = self.step_interval[k]
+        return [n if m == 0 else f"{n}@{m}" for n in self.params]
+
+    def _push(self, dx, tables, k):
         """The tables' share of a step: table ``j`` adds ``0.01 (j + 1) sum``
         into thp's first column."""
-        for j, n in enumerate(self.params):
+        for j, n in enumerate(self._served(k)):
             if n in tables:
                 dx["thp"][..., 0] += 0.01 * (j + 1) * float(np.sum(tables[n]))
 
     def tl(self, dx0, save_at=(), *, partial=False, accumulate=None):
-        assert partial and set(dx0) <= set(self._names) | set(self.params)
-        for n in set(dx0) & set(self.params):
+        assert partial and set(dx0) <= set(self._names) | set(self.params + self.later_params)
+        for n in set(dx0) & set(self.params + self.later_params):
             assert dx0[n].shape == self._start[n].shape, n
         self.last_dx0 = dx0
         dx = {n: np.array(dx0[n]) if n in dx0 else np.zeros_like(self._start[n]) for n in self._names}
@@ -179,7 +193,7 @@ class FakeWindow:
             acc = {n: coef[0] * dx[n] for n in names}
         for k in range(self.nsteps):
             dx = self._step(dx)
-            self._push(dx, dx0)
+            self._push(dx, dx0, k)
             if acc is not None:
                 for n in acc:
                     acc[n] = acc[n] + coef[k + 1] * dx[n]
@@ -203,10 +217,10 @@ class FakeWindow:
             assert all(f[n].shape == self._start[n].shape for n in self._names)
         ax = {n: np.array(v) for n, v in forcing.get(self.nsteps, {}).items()} or \
             {n: np.zeros_like(self._start[n]) for n in self._names}
-        at = {n: np.zeros_like(self._start[n]) for n in self.params}
+        at = {n: np.zeros_like(self._start[n]) for n in self.params + self.later_params}
         for k in reversed(range(self.nsteps)):
             s = float(np.sum(ax["thp"][..., 0]))
-            for j, n in enumerate(self.params):
+            for j, n in enumerate(self._served(k)):
                 at[n] += 0.01 * (j + 1) * s
             ax = self._step_ad(ax)
             if k in forcing:
@@ -437,6 +451,45 @@ def test_fake_window_var4d_lbc_dot_product(moist):
         model.set_lbc_end(end)
     win.lbc_span = (0.0, 600.0)
     model.set_lbc_end(end)
+
+
+def test_var4d_lbc_over_several_intervals_dot_product():
+    """A window over three boundary intervals (woof's own; WRFDA stops): the
+    start fills the first interval's tables and decays to zero at its end, the
+    end's share is the last interval's tendencies over that interval's length,
+    the middle one's stay; start and end together are a transpose, and the
+    span check takes the intervals' total."""
+    nx, ny, nz = 5, 4, 3
+    win = FakeWindow(nx, ny, nz, 4, halo=True, moist=True, lbc=True, intervals=((0, 0, 1, 2), (600.0, 300.0, 200.0)))
+    model = w4.WindowModel(win, 2, to_device=np.asarray, to_host=np.asarray)
+    rng = np.random.default_rng(26)
+    end = {"U": 1.0 + rng.random((nx + 1, ny, nz)), "V": rng.random((nx, ny + 1, nz)),
+           "T": rng.random((nx, ny, nz)), "PH": rng.random((nx, ny, nz + 1)), "MU": 30.0 * rng.random((nx, ny)),
+           "QVAPOR": 1e-2 * rng.random((nx, ny, nz))}
+    win.lbc_span = (0.0, 600.0)
+    with pytest.raises(ValueError, match="the window to be that interval"):
+        model.set_lbc_end(end)
+    win.lbc_span = (0.0, 1100.0)
+    model.set_lbc_end(end)
+    g0, ge = _tl_state(rng, nx, ny, nz), _tl_state(rng, nx, ny, nz)
+    plain, inc = model.boundary_increment(g0), model.boundary_increment(g0, ge)
+    assert set(inc) - set(plain) == {n + "@2" for n in win.params if n.endswith("_t")}
+    for n, v in plain.items():
+        np.testing.assert_array_equal(inc[n], v)
+        if n.endswith("_t"):   # value + 600 s of tendency is zero: the next record is unperturbed
+            np.testing.assert_allclose(plain[n[:-2]] + 600.0 * v, 0.0, atol=1e-12 * np.abs(plain[n[:-2]]).max())
+    ref = w4.lbc_end_tl(dict(model._lbc_state(ge), php=np.zeros((nz + 1, ny, nx))), model._lbc_end,
+                        model._lbc_args()[1], model._lbc_fields, 2, 200.0)
+    for n, v in ref.items():
+        np.testing.assert_array_equal(inc[n + "@2"], v)
+    fs = [_tl_state(rng, nx, ny, nz) for _ in range(3)]
+    gs, a = model.tl(g0, 3, g_end=ge), model.ad(fs)
+    lhs = sum(_dot(g, f) for g, f in zip(gs, fs))
+    rhs = _dot(g0, a) + sum(float(np.sum(ge[k] * v)) for k, v in a["end"].items())
+    assert abs(lhs) > 1.0 and lhs == pytest.approx(rhs, rel=1e-12)
+    before = win._start["lbc_u_west_t@2"].copy()
+    model.add_boundary_increment(inc)
+    np.testing.assert_array_equal(win._start["lbc_u_west_t@2"], before + inc["lbc_u_west_t@2"])
 
 
 def test_lbc_refusals():
