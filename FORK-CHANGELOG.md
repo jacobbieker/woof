@@ -7,7 +7,7 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- Fix (Metal): WSM5 at 129 to 256 levels and WDM7 at 81 to 128 levels stopped when the run started, because
+- Fix (Metal): WSM5 at 129 to 256 levels and WDM7 at 65 to 128 levels stopped when the run started, because
   Metal's compiler crashed on them. They now compile with their larger functions out of line.
 - New correction `wdm7_rain_fall_conserves_water` (correct-mode FQ21, default on; off in exact mode).
   WRF 4.8.1's WDM7 (`mp_physics = 26`) caps the rain arriving at a level by what the level above still holds

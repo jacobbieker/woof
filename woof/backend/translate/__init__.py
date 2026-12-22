@@ -3614,7 +3614,7 @@ class _Rewriter:
     #: words) the three tiers agree word for word on the same columns.
     #: WSM7, WDM5 and WDM7's per-thread level arrays at their 256 tier
     #: (28.7-39 KB frames) crash the service the same way fully inlined, and
-    #: so do WSM5's 256 tier (22.6 KB) and WDM7's 128 tier; the shallower
+    #: so do WSM5's 256 tier (22.6 KB) and WDM7's 80 and 128 tiers; the shallower
     #: tiers build fully inlined as before.  QNSE's EDMF
     #: mfshconv_column at its QNSE_KMAX 256 tier (a 30.7 KB frame) does too.
     #: The policy is per unit, so qnsepbl_column at 256 is built out of line
@@ -3624,7 +3624,7 @@ class _Rewriter:
                                     ("wsm5_column", "WSM5_KMAX", 256): "size",
                                     ("wsm7_column", "WSM7_KMAX", 256): "size",
                                     ("wdm5_column", "WDM5_KMAX", 256): "size",
-                                    ("wdm7_column", "WDM6_KMAX", 128): "size",
+                                    ("wdm7_column", "WDM6_KMAX", 80): "size",
                                     ("mfshconv_column", "QNSE_KMAX", 256): "size"}
 
     def _unit_inline_policy(self) -> str:
