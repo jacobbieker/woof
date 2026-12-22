@@ -79,6 +79,18 @@ def test_a_checkpoint_classifies_what_the_hold_adds():
     assert nest_held._MARK.startswith(REBUILT_SCRATCH_PREFIXES)
 
 
+def test_a_wsm5_nest_keeps_what_it_lacks():
+    from woof.core.microphysics_transition import PORTED_MP_PHYSICS, feedback_kept_species
+    child = _run(mp_physics=4, nested=True, nest_keeps_parent_ice=True)
+    kept = {mp: feedback_kept_species(_run(mp_physics=mp), child) for mp in PORTED_MP_PHYSICS}
+    assert kept[8] == kept[6] == kept[28] == ("qg",)
+    assert kept[4] == kept[1] == kept[13] == kept[50] == ()
+    assert set(kept[10]) == {"qg", "ng"} and set(kept[9]) == {"qg", "qh", "ng", "nh"}
+    assert set(kept[18]) == {"qg", "qh", "qng", "qnh", "qvolg", "qvolh"}
+    for mp, names in kept.items():
+        assert not {"qi", "qs", "qr"} & set(names), mp
+
+
 # ------------------------------------------------------------------ on a card
 def _tree(monkeypatch, *, steps=4, feedback=1, start=17, restart_s=0.0, n=48, **over):
     from tilestream import test_moving_nest as moving

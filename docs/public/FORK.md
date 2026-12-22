@@ -1291,7 +1291,8 @@ dicts).
   loses none. The option hands on what the level above gave up; off
   (exact mode) it is WRF's arithmetic (finding FQ21).
 - `nest_keeps_parent_ice` (a two-way Kessler nest under a Thompson parent,
-  WRF route). WRF has no such pair. The option leaves the parent its ice
+  or a WSM5 nest under a parent with graupel or hail, WRF route). WRF has no
+  such pair. The option leaves the parent the ice the nest cannot carry
   and holds the parent's microphysics on the columns the nest feeds back;
   off (exact mode) the nest's zero ice is written over the parent's
   (finding FQ22).
@@ -3992,6 +3993,12 @@ A second storm (straight wind shear, 90 min) gave +10% against -0.8% with
 Thompson in the nest; an ice cloud without rain closed to 3e-6 of its water
 in 90 min. Use Thompson in a nest that must close the water budget of a deep
 storm.
+
+A two-way WSM5 nest (`mp_physics = 4`) has the same rule for the graupel and
+hail of its parent. In the supercell, 1 h, with Thompson as the parent: held,
+the water error was +3.3% of the rain; with the graupel zeroed, -1.3%; with
+the graupel kept and the parent's microphysics still running, non-finite
+after 130 steps with graupel at 0.32 kg/kg.
 
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 

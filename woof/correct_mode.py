@@ -229,9 +229,10 @@ FQ21 WRF 4.8.1's WDM7 rain fall caps the mass and number arriving at a level
      level above gave up (``wdm7_rain_fall_conserves_water``).  4.6.1-4.8.0
      conserve.
 FQ22 A two-way Kessler nest (mp_physics = 1) in a Thompson parent has no ice
-     to feed back, and its zero was written over the parent's ice.  WRF has
-     no such pair (module_check_a_mundo.F:786-803 gives every domain the
-     innermost mp_physics).  The key leaves the parent its ice and holds the
+     to feed back, and a WSM5 nest (mp_physics = 4) no graupel or hail, and
+     their zero was written over the parent's.  WRF has no such pair
+     (module_check_a_mundo.F:786-803 gives every domain the innermost
+     mp_physics).  The key leaves the parent what the nest lacks and holds the
      parent's microphysics on the fed-back columns
      (``nest_keeps_parent_ice``, woof.core.nest_held).
 
@@ -632,10 +633,11 @@ CORRECTIONS: tuple[Correction, ...] = (
         finding="FQ22",
         keys=("nest_keeps_parent_ice",),
         summary=(
-            "a two-way Kessler nest leaves its Thompson parent's ice alone "
-            "and holds the parent's microphysics on the columns it feeds "
-            "back, where its zero ice was written over the parent's"),
-        carriers=(("mp_physics", (1,)),),
+            "a two-way Kessler nest leaves its Thompson parent's ice alone, "
+            "and a WSM5 nest its parent's graupel and hail, with the "
+            "parent's microphysics held on the columns it feeds back, where "
+            "the zero of a species it lacks was written over the parent's"),
+        carriers=(("mp_physics", (1, 4)),),
     ),
     Correction(
         finding="MY2",
