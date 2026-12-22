@@ -2135,6 +2135,10 @@ The default, `"zonal_mean"`, keeps the refusal there and every word of a
 global run. Neither WRF nor MPAS has this term, so there is no oracle; it is
 gated on its properties.
 
+- **Setting it:** `--dynamics config_rayleigh_damp_eddy_levels=N --dynamics
+  config_rayleigh_damp_eddy_reference=boundary`, on a run whose configuration
+  carries the upper-damping block (a vertical spec with a sponge,
+  `--cam-damping-levels`, `--damping-start-m` or `--rayleigh-u`).
 - **Term:** `tend_ru -= rho_edge (u - u_driving) c(k)` on the top levels, the
   global sponge's ramp `c(k)`, on the solved edges.
 - **Driving wind in time:** the boundary files' `lbc_u`, interpolated as the
