@@ -2824,22 +2824,22 @@ def test_an_unread_fill_ran_before_and_keeps_its_words(name):
         assert not oo.word_mismatches(cleared[key], value), key
 
 
-#: what frazil and the tides write, which no exchange of E3SM's refills before
-#: it is compared (the barotropic SSH's own two follow the state's halo)
-HALO_OWN = ("forcing/frazil", "forcing/tidal", "state/accumulatedFrazil")
+#: what frazil and the tides write, but for sshSubcycleCurWithTides and
+#: sshSubcycleNewWithTides, which follow the barotropic SSH's halo
+HALO_OWN = ("forcing/frazil", "forcing/lowSalinityFrazilIce", "forcing/tidal", "state/accumulatedFrazil",
+            "state/accumulatedLandIceFrazil")
 
 
 @pytest.mark.parametrize("name", oo.HALO_CASES)
 def test_the_options_on_a_block_with_halo_cells(monkeypatch, name):
-    """Every row the block owns has E3SM's words, and so has every halo row of
-    the options' own fields; no row E3SM computes is left as it was given.
-    (E3SM's exchanges, which would refill the state's halo rows, are absent on
-    both sides.)"""
+    """In the fields the fixture keeps: every row the block owns has E3SM's
+    words, and so has every halo row of what frazil and the tides write. In the
+    others' halo rows, which E3SM's exchanges (absent on both sides) would
+    refill, a word E3SM changes is changed here too, not compared."""
     monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
     case = oo.halo_case(name)
     with np.load(oo.FIXTURE_DIR / oo.HALO_FILE) as npz:
         ref = {k.split("/", 1)[1]: npz[k] for k in npz.files if k.startswith(f"{case['name']}/")}
-    assert set(ref) and set(ref) <= set(case["keep"])
     m = case["pools"]["mesh"]
     assert int(m["nCellsArray"][0]) < case["dims"]["nCells"]
     for table, to in (("cellsOnEdge", "Cells"), ("edgesOnCell", "Edges"), ("verticesOnCell", "Vertices"),
@@ -2847,6 +2847,7 @@ def test_the_options_on_a_block_with_halo_cells(monkeypatch, name):
         links = oo.owned_rows(case, np.asarray(m[table]))
         assert not ((links > int(m[f"n{to}Array"][0])) & (links <= case["dims"][f"n{to}"])).any(), table
     out = split_step.run_case(case)
+    assert set(ref) == set(case["keep"]) & set(out)
     for key, want in ref.items():
         got = out[key]
         assert not oo.word_mismatches(oo.owned_rows(case, got), oo.owned_rows(case, want)), key
