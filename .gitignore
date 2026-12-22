@@ -145,3 +145,6 @@ tools/*/target
 /tools/dfi-runtime/target/
 
 tools/aerosol_grid/target/
+
+# the PPR add-on is kept on its own branch (addon/ppr), never here
+/optional/ppr/

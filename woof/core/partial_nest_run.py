@@ -145,6 +145,21 @@ into :func:`woof.core.model.execute_experiment` through its ``steppers``
 mapping and the node coupler protocol (:class:`PartialNestCoupler`,
 :func:`woof.core.model.partial_nest_steppers`).
 
+Restart
+-------
+A tree checkpoint (woof.io.restart.write_tree_restart) is taken at a root
+step boundary, after every feedback of the step.  Each band writes its own
+member: the truncated child's state, physics carriers and held radiation,
+as any domain does.  The interface has nothing of its own to store there.
+The start planes ``a`` are snapshotted from the parent before its next step,
+the end planes ``b``, the top strip and the lateral tables are built by the
+FORCE after it, the held increments by the child's first stage, and the
+extended radiation column by each radiation call.  A resumed tree is rebuilt
+from the same prepared analysis (truncation, base-state residual and
+extended column included) before its members are restored, and its run is
+word for word the continuous one's.  ``stats`` and the interface budget's
+running maximum describe the current process, as NestCoupler's counters do.
+
 LES mixing (an urban LES leaf)
 -----------------------------
 km_opt 2 (1.5-order TKE) and 3 (3-D Smagorinsky) with diff_opt 2 and no PBL
@@ -527,6 +542,15 @@ class PartialNest:
     def max_abs_mass_residual(self) -> float:
         """The largest |interface budget residual| seen (one device read)."""
         return float(self._max_adj[0])
+
+    def invalidate_forcing(self) -> None:
+        """Forget the current parent step's forcing (a restore moved the
+        clocks): the child steps again only after the next FORCE."""
+        self.parent_clock = None
+        self.frac_now = None
+        resident = getattr(self.child, "_lateral_boundary_device", None)
+        if resident is not None:
+            resident.valid = False
 
     # ------------------------------------------------------------------
     # shapes and coupled fields
@@ -1099,7 +1123,7 @@ class PartialNestCoupler:
     (``force``, the three-phase feedback, ``valid``) over one
     :class:`PartialNest` (:func:`woof.core.model.partial_nest_steppers`)."""
 
-    def __init__(self, nest: PartialNest, surface=None):
+    def __init__(self, nest: PartialNest, surface=None, *, node):
         self.nest = nest
         #: The node's full-depth :class:`woof.core.nest.NestCoupler` on a real
         #: tree, whose surface, soil and carried-physics feedback (WRF
@@ -1109,7 +1133,9 @@ class PartialNestCoupler:
         #: idealized tree (no land surface).
         self.surface = surface
         self.valid = False
-        self.child_node = None
+        #: The band's node, as NestCoupler holds its own: a run resumed at
+        #: its stop tick writes its receipt without a FORCE.
+        self.child_node = node
         self.force_count = 0
         self.first_parent_ticks = self.last_parent_ticks = None
         self.first_parent_step = self.last_parent_step = None
@@ -1117,7 +1143,6 @@ class PartialNestCoupler:
     def force(self, node) -> None:
         self.nest.force(node.clock, node.parent.clock)
         node.clock.mark_force()
-        self.child_node = node
         ticks, step = int(node.parent.clock.ticks), int(node.parent.clock.step_count)
         if self.first_parent_ticks is None:
             self.first_parent_ticks, self.first_parent_step = ticks, step
@@ -1135,8 +1160,6 @@ class PartialNestCoupler:
         (:func:`mixed_scheme_transition`)."""
         from types import MappingProxyType
         node = self.child_node
-        if node is None:
-            raise RuntimeError("a partial band's receipt before its first FORCE")
         parent = node.parent
         parent_ticks = int(parent.clock.ticks)
         interval = int(parent.clock.step_ticks)
@@ -1177,6 +1200,27 @@ class PartialNestCoupler:
                     and self.force_count
                     == self.last_parent_step - self.first_parent_step + 1)),
         })
+
+    def invalidate(self) -> None:
+        """Classify the band's forcing INVALID on restore (NestCoupler's
+        contract).  A tree checkpoint is taken at a root step boundary, where
+        every interface plane, strip and lateral table has served its last
+        child step: the parent's next step snapshots the start planes and
+        the FORCE after it builds the rest, so none is stored
+        (module docstring, "Restart")."""
+        self.valid = False
+        self.nest.invalidate_forcing()
+        if self.surface is not None:
+            self.surface.invalidate()
+
+    def reset_restart_observation(self) -> None:
+        """Begin a new forcing observation after a restore: the counters
+        describe the current process (transition_receipt's scope)."""
+        self.force_count = 0
+        self.first_parent_ticks = self.last_parent_ticks = None
+        self.first_parent_step = self.last_parent_step = None
+        if self.surface is not None:
+            self.surface.reset_restart_observation()
 
     def feedback_prepare(self, node, out) -> None:
         return None

@@ -432,7 +432,8 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
     mode = _hex_numerics.mode() if numerics is None else _hex_numerics.normalise(numerics)
     # Every subset of the correct-mode text corrections (RP7 and RP9 always in correct mode; RP8 with mixlength 1;
     # each can be skipped by config_physics_correct_skip), so no correct-mode run compiles MYNN at its first call.
-    _ids = sorted(bl.MYNN_TEXT_CORRECTIONS)
+    # OB5 (W09) needs config_mynn_edmf_dd = 1, off in every preset: its images compile at their first call.
+    _ids = sorted(set(bl.MYNN_TEXT_CORRECTIONS) - {"OB5"})
     for corrections in (frozenset(c) for n in range(len(_ids) + 1) for c in combinations(_ids, n)):
         numerical = correct_source(bl.MYNN_MODULE_CUDA, bl.MYNN_TEXT_CORRECTIONS,
                                    corrections, "bl_mynn hex-cuda")
@@ -537,7 +538,7 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
                                    "cache_in_memory": True,
                                    "route": "direct-nvrtc", "filename": "kim_gwdo_2026.cu"}),
                          "physics_family": "kim_gwdo"})
-        for corrections in ((), ("WB3",), ("WB1", "WB3")):
+        for corrections in ((), ("WB3",), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3")):
             source = thompson.cuda_source(device_math_source=resources.thompson_maths(resources._vendored_maths()),
                                           max_levels=levels, corrections=corrections, workspace=True, numerics=numerics)
             rows.append({**recipe({"source": source,
@@ -558,7 +559,7 @@ def physics_inventory(numerics=None, *, mynn_math_source=None):
         # THE BREAKAGE THIS ENDS: absent here, every pack missed the default's microphysics
         # (direct lookup module_missing at 55 and 59 levels, both numerics, every arch, while mp_thompson
         # hit), so a fresh box compiled the whole Thompson column on one core at the first microphysics step.
-        for corrections in ((), ("WB1", "WB3")):
+        for corrections in ((), ("WB1", "WB3"), ("OB1",), ("OB1", "WB1", "WB3")):
             source = thompson_aero.cuda_source(device_math_source=resources.thompson_maths(resources._vendored_maths()),
                                                max_levels=levels, corrections=corrections, workspace=True, numerics=numerics)
             rows.append({**recipe({"source": source,

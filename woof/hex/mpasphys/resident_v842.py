@@ -48,12 +48,12 @@ RESIDENT_SCHEMES = dict(
     oml=('oml1d',),
 )
 
-#: CAM radiation (cam_rad_v842) is a transcription qualified only by standalone column witnesses: its tables
-#: and module words are read from the native library (NativeCAMWords), its Rust table decoder
-#: (rw_mpas_cam_tables_*) is not in the engine, and no whole forecast has run on it with or without the library.
-_CAM_GAP = ('its port has run only standalone column witnesses: the CAM tables and module words come from the '
-            'native library (camradinit/aer_optics_initialize/aerosol_init/oznini are not on the ported '
-            'framework, and the rw-mpas CAM table decoder is not built), and no whole forecast has run on it')
+#: CAM radiation (cam_rad_v842) is a transcription qualified only by standalone column witnesses: its raw tables
+#: come from the rw-mpas decoder (rw_mpas_cam_tables_*, cam_tables_v842; gfortran-identical) or the native
+#: library (NativeCAMWords), but initialization is not on the ported framework and no whole forecast has run on it.
+_CAM_GAP = ('its port has run only standalone column witnesses: camradinit/aer_optics_initialize/aerosol_init/'
+            'oznini are not on the ported framework (the rw-mpas CAM table decoder supplies raw tables to '
+            'cam_rad_v842.initialize only), and no whole forecast has run on it')
 
 #: What still stops a slot choice on the ported framework, by name (gate law).
 _NOT_RESIDENT = dict(
