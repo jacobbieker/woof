@@ -91,7 +91,8 @@ render = ["wrf-rust>=0.2.39,<0.3"]
 geog = ["rasterio>=1.3", "pyproj>=3.6"]
 # pyarrow: the Dynamical.org ASOS Parquet reader (woof.obs.dynamical_asos),
 # which scores forecasts against surface reports outside the IEM front door.
-obs = ["pyarrow>=15"]
+# pandas: the WIS2 observation frames woof.obs.wis2_e2s lays out for Earth2Studio's DA models.
+obs = ["pyarrow>=15", "pandas>=2.2"]
 dealias = []
 # ruff==0.13.3: the lint job (tests/test_no_undefined_names.py) is held to one ruff release so new rules cannot redden it.
 dev = ["pytest>=8.0", "pytest-xdist>=3.5", "pyyaml>=6.0", "setuptools>=77", "ruff==0.13.3"]

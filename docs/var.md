@@ -1176,11 +1176,31 @@ worst of them alone. Run b passes every gate on the pooled held-out set but
 misses the water-vapour K gate on the WRF family alone (6.0 %). Run c passes
 every per-column gate but misses the 3D-Var humidity gate at 60 km (11.1 %);
 it passes at 15 km. The humidity increment is the hardest gate for both.
-In the emulated analysis, 40 of the 10,924 radiances used at 60 km take the
-other side of the clear-sky QC (WRFDA's), and the minimisation took 30
-iterations instead of 29. These discrete changes are a likely source of the
-q difference, which per-column Tb and K accuracy alone does not bound; this
-has not been isolated. On the GR-V3 scene itself, the 1 % spot check
+The two runs share the training data, seed (0), batch 1024, learning rate
+1e-3 and Tb weight 40; they differ in width, depth and epochs. No artefact is
+committed or selected by default: `--rtm-emulator` takes the path you give it.
+
+In the original 60 km comparison the emulated analysis used fewer radiances
+than CRTM's 10,924 (10,909 in run b, 10,884 in run c, through the clear-sky
+QC), and run c needed 30 CG iterations instead of 29. Both were tested on
+2026-12-22 (gate and threshold unchanged, criterion fixed before the runs):
+q as % of the increment, with CRTM and emulator run at the same stop setting.
+
+| arm | b 60 km | c 60 km | b 15 km | c 15 km |
+|---|---|---|---|---|
+| QC free, CG natural stop (the original gate) | 9.7 | **11.1** | 9.0 | 9.2 |
+| QC free, CG fixed at N | 9.7 | **11.3** | 9.0 | 9.2 |
+| QC frozen to CRTM's, natural stop | 9.0 | **10.4** | 9.0 | 9.1 |
+| QC frozen, fixed N (deciding arm) | 9.0 | **10.6** | 9.0 | 9.1 |
+| QC frozen, fixed N + 1 | 9.1 | **10.5** | 9.0 | 9.1 |
+
+"Frozen" replaces the emulator run's QC flags and errors with the CRTM run's
+(at 60 km that overrides 19 flags in run b and 46 in run c).
+N is CRTM's own iteration count: 29 at 60 km, 50 at 15 km. **At 15 km CG stops
+at the 50-iteration cap in every natural-stop run, so those analyses are capped, not
+converged.** u, v, t and psfc pass in every arm. Run b passes; run c still
+fails the 60 km humidity gate with both suspected causes removed, so neither
+the QC flips nor the extra iteration explains it. On the GR-V3 scene itself, the 1 % spot check
 measured Tb RMSE 0.03-0.07 K and K errors of 1-2 % for run c (0.04-0.09 K
 and 1.5-3 % for run b). Autodiff K (the derivative of the Tb network) was
 5-20 times worse than the directly predicted K on every set (for example,
@@ -1454,6 +1474,10 @@ OOPS 1.13.0 / UFO / IODA 2.12.0 that MPAS-JEDI 4.0.1 builds with (plan item H2a)
 - `geovals`: MPAS-JEDI's `Model2GeoVars` (identity fields, virtual temperature,
   mid-level and surface heights, the 10 m wind reduction factor) and its linear
   form, then the interpolation; GeoVaLs are top-down as in UFO.
+  The factor needs the background's `u10` and `v10`; without them it is refused, or
+  `10 m winds: {roughness: znt}` (or metres) in the configuration makes them from the
+  lowest level's wind on a neutral profile (opt-in, not MPAS-JEDI's, so not in exact mode;
+  the receipt names the files it was made for).
 - `ioda.read_obs_space`: an IODA ObsGroup file and the window `(begin, end]`.
 - `ufo`: `VertInterp` (linear/log-linear, optional scaling field), `GnssroRefNCEP`,
   `SfcCorrected` (UKMO, nonlinear only, as in UFO) and `Identity`, built from their
@@ -1464,8 +1488,10 @@ OOPS 1.13.0 / UFO / IODA 2.12.0 that MPAS-JEDI 4.0.1 builds with (plan item H2a)
 
 Exact mode reproduces UFO, with three differences from correct mode (the default).
 UFO's linear `VertInterp` reads its GeoVaL scaling field one element early
-(`vals(0,:)`), so exact mode refuses that combination; correct mode uses the
-location's own factor. `SfcCorrected` rounds to binary32 where UFO's C++ does in
+(`vals(0,:)`): exact mode scales each location by the one before it and the first by
+the word before the array (glibc's block size, zero as a real), correct mode by its
+own factor. MPAS-JEDI minimising with scaled winds (`dump_h2e.sh`,
+`tests/test_hex_var_h2e.py`) gives the same quadratic costs to 2e-15. `SfcCorrected` rounds to binary32 where UFO's C++ does in
 exact mode only. Exact mode also takes `log`, `exp`, `sin` and `pow` from the C
 library, and a profile's log from glibc's libmvec (UFO's `-O3` build vectorises
 that loop); without libmvec (macOS) a log-pressure `VertInterp` is a few ULP off.

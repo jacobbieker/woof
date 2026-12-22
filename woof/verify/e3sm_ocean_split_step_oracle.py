@@ -218,6 +218,20 @@ CASES = (
     ("e3sm_si_block_jacobi_cold", "split_defaults", {
         "config_time_integrator": "split_implicit", "config_btr_si_preconditioner": "block_jacobi",
         "config_do_restart": False, "config_n_ts_iter": 1}),
+    # W04: split_explicit's cold start (ocn_time_integration_split_init's
+    # barotropic split, plain and with the barotropic filter), and the
+    # barotropic SSH corrector (config_btr_solve_SSH2) under split_explicit
+    # (centred and upwind fluxes, a partial gam3) and AB2
+    ("e3sm_split_cold_start", "split_defaults", {"config_do_restart": False}),
+    ("e3sm_split_cold_filter_upwind", "split_defaults", {
+        "config_do_restart": False, "config_filter_btr_mode": True, "config_vert_coord_movement": "fixed",
+        "config_thickness_flux_type": "upwind"}),
+    ("e3sm_split_ssh2", "split_defaults", {"config_btr_solve_SSH2": True}),
+    ("e3sm_split_ssh2_upwind_gam3", "split_defaults", {
+        "config_btr_solve_SSH2": True, "config_thickness_flux_type": "upwind", "config_btr_gam3_velWt2": 0.6,
+        "config_btr_gam2_SSHWt1": 0.7, "config_n_btr_cor_iter": 1}),
+    ("e3sm_ab2_ssh2_gam3", "split_defaults", {
+        **AB2_BASE, "config_btr_solve_SSH2": True, "config_btr_gam3_velWt2": 0.6}),
 )
 
 
@@ -857,7 +871,24 @@ word_mismatches = _stream.word_mismatches
 
 
 def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
-    return _tend.load_fixture(precision, FIXTURE_DIR)
+    """Both fixture files' cases (:func:`fixture_file`)."""
+    out = _tend.load_fixture(precision, FIXTURE_DIR)
+    with np.load(FIXTURE_DIR / fixture_file(W04_FIRST, precision)) as npz:
+        for key in npz.files:
+            name, field = key.split("/", 1)
+            out.setdefault(name, {})[field] = npz[key]
+    return out
+
+
+#: the cases from this one on are in a file of their own, so adding a case
+#: does not rewrite the 15 MB of the earlier ones
+W04_FIRST = "e3sm_split_cold_start"
+
+
+def fixture_file(name: str, precision: str = "r8") -> str:
+    names = [row[0] for row in CASES]
+    late = name in names and names.index(name) >= names.index(W04_FIRST)
+    return f"oracle-{precision}-w04.npz" if late else f"oracle-{precision}.npz"
 
 
 def measure(precision: str = "r8", reference: dict | None = None) -> dict[str, dict[str, int]]:
