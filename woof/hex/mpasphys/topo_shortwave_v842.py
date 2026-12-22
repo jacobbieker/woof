@@ -174,8 +174,13 @@ class TopoShortwaveService:
         cells = int(np.asarray(_mesh_value(self.mesh, "latCell")).size)
         if cells != nc:
             raise ValueError(f"slope_rad=1: the mesh has {cells} cells and this card owns {nc}; the slope fit and "
-                             "shadow march read one card's whole mesh")
+                             "shadow march read one card's whole mesh (limited-area meshes are not carried yet)")
         mesh_pool, constants = provider["mesh"], provider["constants"]
+        # The fit reads the host mesh and the pool's terrain: both must hold the cells in one order.
+        host_lat = np.asarray(_mesh_value(self.mesh, "latCell"), dtype=np.float32).reshape(-1)
+        if not np.array_equal(host_lat, cp.asnumpy(self._own(cp, mesh_pool["latCell"], nc))):
+            raise ValueError("slope_rad=1: the run's mesh and the physics pools hold the cells in different "
+                             "orders (or meshes); the slope fit would pair each cell with another's terrain")
         degrad = F(constants["degrad"])
         height = self._own(cp, mesh_pool["zgrid"][0], nc)
         from woof.hex.slope_statics import mesh_slope_aspect
