@@ -698,8 +698,8 @@ def _radar_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
     options = RadarOptions(use_rv="rv" in use, use_rhv="rhv" in use, null_echo=args.radar_null_echo, **kw)
     if options.use_rhv and not args.cloud_cv_options:
         raise ValueError("--radar-use rhv needs --cloud-cv-options 2 or 3 (the hydrometeors' control variables)")
-    recipe = {"files": [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths], "use": [u for u in ("rv", "rhv") if u in use],
-              "max_error_rv": options.max_error_rv}
+    recipe = {"files": [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths],
+              "use": [u for u in ("rv", "rhv") if u in use], "max_error_rv": options.max_error_rv}
     if options.use_rhv:
         recipe.update(null_echo=options.null_echo, rhv_errors=options.rhv_errors)
     return {"radar": paths if fgat else paths[0], "radar_options": options}, recipe
