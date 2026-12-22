@@ -7,6 +7,52 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Containers: an image built with `deploy/Dockerfile` no longer carries `optional/`, the opt-ins under
+  other licences (WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP). An image built from a checkout
+  before this has them. No documented container workflow uses them; one that does can mount the folder
+  at `/opt/woof/optional`. The libm and `powf` opt-ins under `tools/` are still copied.
+- `GPUWM_RRTMG_FAST=1` (or `WOOF_FWD_SPEED_ALL=1`) with RTE+RRTMGP is refused by name on CUDA above 191
+  radiation layers, cap layers included: its fused shortwave kernel needs more shared memory than CUDA allows, so the
+  solvers never compiled there. The default solvers are not affected.
+- The WRF route's core path runs to 1,024 model levels (was 256): acoustic solve, RRTMGP, legacy RRTMG
+  longwave, IEVA, partial nests, vertical interpolation. CUDA runs above 256 levels start again: the opt-in
+  level-parallel w/phi kernel (`WOOF_ACOUSTIC_KPAR=1`) broke `acoustic.cu`'s compile there and is now left
+  out, and refused by name, above 256 levels.
+- Fix: on the MPAS suite route, one-card runs with `--checkpoint-hours` or `--restart-from` were refused as
+  if split across cards when they used analysis nudging, WRF or MICM chemistry, `--nn`, `solar_sites` or
+  `[hex_nests]` trigger looks. They run now. A resume with trigger looks is still refused, by its own
+  reason: the checkpoint holds no firings. So is a resume with WRF or MICM chemistry and another timestep.
+  A resumed run dates its nudging analyses from the original start, and `solar_sites` carries its open
+  window and the snow on the panels.
+- Fix: WRF chemistry on the MPAS suite route (`chem_opt`) stopped at the start of every forecast: it read
+  the terrain from the wrong axis of the vertical grid.
+- MPAS-Ocean, E3SM lane: CVMix's latitude-dependent background
+  (`config_cvmix_background_scheme = 'latitude-dependent'`), which was refused. Word-exact against
+  E3SM v3.2.0 in exact mode. Correction `woof_e3sm_pp_background` (on in correct mode, this scheme
+  only): PP shear mixing no longer loses a background it never had, which left negative
+  diffusivities and no background viscosity. No default change.
+- Fix (Metal): WSM5 at 129 to 256 levels and WDM7 at 65 to 128 levels stopped when the run started, because
+  Metal's compiler crashed on them. They now compile with their larger functions out of line.
+- MPAS-Ocean, E3SM lane: tidal potential, tidal boundary and topographic wave drag
+  (`config_use_tidal_potential_forcing`, `config_use_tidal_forcing`,
+  `config_use_topographic_wave_drag`; all off by default). Word-exact against E3SM v3.2.0 in exact
+  mode. Corrections on in correct mode: `woof_e3sm_tidal_reference_day`, `woof_e3sm_tidal_ssh`,
+  `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`. A caller that steps the lane itself
+  runs `tides.wave_drag_init` after the first diagnostics and `tides.pre_step` before each step, and
+  advances `diagnostics/daysSinceStartOfSim` after each step. No default change.
+- MPAS-Ocean, E3SM lane: frazil ice formation (`config_use_frazil_ice_formation`, off by default).
+  Word-exact against E3SM v3.2.0 in exact mode, in all four integrators. Correction
+  `woof_e3sm_frazil_skipped_columns` (on in correct mode): a column the routine skips keeps its
+  accumulated ice, where E3SM brings back the value of two steps before. A caller that steps the lane
+  itself runs `frazil.pre_step` before `land_ice.pre_step`. No default change.
+- Firebrand spotting: the particle compaction and the landing history (area, burn mask, risk,
+  likelihood) run on parallel launches instead of one GPU thread, with the serial kernels' words.
+- New correction `wdm7_rain_fall_conserves_water` (correct-mode FQ21, default on; off in exact mode).
+  WRF 4.8.1's WDM7 (`mp_physics = 26`) caps the rain arriving at a level by what the level above still holds
+  after it was emptied, so rain is lost. A level now receives what the level above gave up. Default WDM7
+  results change. It matters for heavy rain at long steps: on idealised storm columns the loss is within 0.2% of
+  the rain at 6 and 20 s steps and 10 to 14% in the heaviest column at 60 s
+  (docs/wdm7_oracle_known_deltas.md).
 - Partial-depth bands (`partial_nest`) run WRF's external-mode filter (`emdiv > 0`), which was
   refused. The band's column-mass tendency holds its interface flux, so it is the whole column's.
   Bands with `emdiv = 0` are unchanged.
@@ -17,6 +63,10 @@ releases and is kept as upstream wrote it.
   the ice-free child's zero over the parent's whole column, for a one-way Kessler band under
   `[experiment] feedback = 1` as well. Every other two-way mixed band is still refused by name. No
   default change.
+- Fix: since 1.2.10 `woof hex forecast` refused every microphysics but WSM6, P3 and aerosol-aware
+  Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
+  `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
+  is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.
