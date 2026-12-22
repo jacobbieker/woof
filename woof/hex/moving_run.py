@@ -351,7 +351,9 @@ def stop_process_tree(proc, grace_seconds: float = 60.0):
         # descendants still belong to this owned group and must not survive:
         # one that ignores SIGTERM gets what is left of the grace, then SIGKILL.
         signal_group(signal.SIGTERM)
-        while os.name == 'posix' and proc_identity.group_has_live_member(proc.pid):
+        # signal 0 first: an empty group ends the wait even where there is no ps.
+        while (os.name == 'posix' and proc_identity.signal_group(proc.pid, 0)
+               and proc_identity.group_has_live_member(proc.pid)):
             if time.monotonic() - began >= grace_seconds:
                 killed = True
                 signal_group(signal.SIGKILL)
