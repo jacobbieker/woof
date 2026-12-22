@@ -305,6 +305,7 @@ def test_copies_of_the_same_columns_agree(scheme, nz):
 
 
 @pytest.mark.gpu
+@pytest.mark.timeout(3 * 3600)  # each process compiles for about 15 minutes
 def test_copies_agree_in_every_process_on_metal():
     """Every unit the workspace route has, beside a case known to fail.
 
