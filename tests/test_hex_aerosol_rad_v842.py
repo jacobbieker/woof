@@ -71,23 +71,24 @@ def test_a_resumed_run_reads_the_straight_runs_records(monkeypatch):
     from woof.hex import aerosol_inputs
     asked = []
 
-    def stage(cfg, start, *, mesh, run_seconds):
+    def stage(cfg, start, *, mesh, run_seconds, cells):
         asked.append((start, run_seconds))
         offsets = np.array(aerosol_inputs.run_offsets(cfg, run_seconds))
         return np.stack([np.full((1, 4), k, F) for k in range(offsets.size)]), offsets
     monkeypatch.setattr(aerosol_inputs, "stage_user_aerosol", stage)
+    monkeypatch.setattr(aerosol_inputs, "file_cells", lambda grid, mesh: None)
     config = _route(GRID)
     origin = datetime(2026, 6, 21)
     # the straight run, and one resumed 90 minutes in
     for start, begun in (("2026-06-21_00:00:00", 0.0), ("2026-06-21_01:30:00", 5400.0)):
         session = _session(config, start)
-        receipt = ar.attach(session, mesh=None, origin=origin, run_seconds=4 * 3600.0)
+        receipt = ar.attach(session, mesh=None, grid=None, origin=origin, run_seconds=4 * 3600.0)
         assert asked[-1] == (origin, 4 * 3600.0) and receipt["offsets_seconds"] == [0.0, 3600.0, 7200.0, 10800.0]
         for model, record in ((5400.0, 1), (7199.0, 1), (7200.0, 2), (12000.0, 3)):
             session.native.clock_state.elapsed = model - begun      # the MPAS clock starts at the checkpoint
             got = ar._user_inputs(session, config.aerosol_radiation.wrf(), 4)
             assert (got["AOD5502D"] == record).all(), (start, model)
-    assert ar.attach(_session(_route(["aer_opt=2"])), mesh=None, origin=origin, run_seconds=1.0) is None
+    assert ar.attach(_session(_route(["aer_opt=2"])), mesh=None, grid=None, origin=origin, run_seconds=1.0) is None
 
 
 NC, NZ = 24, 30

@@ -103,6 +103,28 @@ def grid_corners(path):
             np.degrees(np.arctan2(corner[..., 1], corner[..., 0])))
 
 
+def file_cells(path, mesh):
+    """The cells of ``mesh`` from the coordinates its grid file stores.  The MPAS suite route rounds the mesh's arrays
+    to binary32, which moves a 120 km cell's corners enough to change its area by 1e-5; the overlaps are taken on
+    the file's own polygons.  A file that is not this mesh's, cell for cell, is refused."""
+    from types import SimpleNamespace
+
+    from netCDF4 import Dataset
+
+    from .hydro_remap import mesh_cells
+    from .netcdf_lock import NETCDF
+    names = ("latCell", "lonCell", "latVertex", "lonVertex", "nEdgesOnCell", "verticesOnCell", "areaCell")
+    with NETCDF, Dataset(path) as nc:
+        nc.set_auto_mask(False)
+        arrays = {name: np.asarray(nc[name][:]) for name in names}
+    arrays["verticesOnCell"] = arrays["verticesOnCell"].astype(np.int64) - 1
+    for name in ("latCell", "lonCell", "latVertex", "lonVertex", "nEdgesOnCell"):
+        held = np.asarray(mesh.arrays[name])
+        if held.shape != arrays[name].shape or not np.array_equal(arrays[name].astype(held.dtype), held):
+            raise ValueError(f"{path}: {name} is not the running mesh's, so its cells cannot stage the aerosol")
+    return mesh_cells(SimpleNamespace(arrays=arrays, n_cells=arrays["latCell"].size, attrs={}))
+
+
 def stage_user_aerosol(cfg, start_time, *, mesh, run_seconds: float, cells=None):
     """``(frames, offsets)``: the run's auxinput15 records on the mesh cells.
 

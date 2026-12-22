@@ -166,3 +166,31 @@ def test_a_global_grid_covers_the_sphere(tmp_path):
     cut = ai.grid_corners(write(tmp_path / "cut.nc", lats[4:12], lons[5:20]))
     for whole, part in zip(globe, cut):
         np.testing.assert_array_equal(whole[5:12, 6:20], part[1:-1, 1:-1])
+
+
+def test_the_cells_come_from_the_files_own_coordinates(tmp_path):
+    """The suite route's mesh arrays are rounded to binary32, whose polygons no longer have the file's areas."""
+    netCDF4 = pytest.importorskip("netCDF4")
+    from woof.hex.hydro_remap import mesh_cells
+    made = _mesh_cells()
+    xyz = made.vertices.reshape(-1, 3)
+    angles = lambda v: (np.arcsin(v[:, 2]), np.arctan2(v[:, 1], v[:, 0]))
+    n, (lat, lon), (lat_v, lon_v) = len(made.counts), angles(made.centers), angles(xyz)
+    whole = dict(latCell=lat, lonCell=lon, latVertex=lat_v, lonVertex=lon_v, areaCell=made.area,
+                 nEdgesOnCell=made.counts.astype("i4"), verticesOnCell=np.arange(4 * n, dtype="i4").reshape(n, 4) + 1)
+    path = tmp_path / "grid.nc"
+    with netCDF4.Dataset(path, "w") as ds:
+        for name, size in (("nCells", n), ("nVertices", 4 * n), ("maxEdges", 4)):
+            ds.createDimension(name, size)
+        for name, value in whole.items():
+            dims = ("nVertices",) if name.endswith("Vertex") else ("nCells", "maxEdges")[:value.ndim]
+            ds.createVariable(name, value.dtype, dims)[:] = value
+    running = SimpleNamespace(n_cells=n, attrs={}, arrays={
+        **{name: value.astype("f4") if value.dtype == np.float64 else value for name, value in whole.items()},
+        "verticesOnCell": whole["verticesOnCell"] - 1})
+    with pytest.raises(ValueError, match="beyond FP32 rounding"):
+        mesh_cells(running)
+    np.testing.assert_allclose(ai.file_cells(path, running).area, made.area, rtol=1e-12)
+    running.arrays["latCell"] = running.arrays["latCell"][::-1]
+    with pytest.raises(ValueError, match="latCell is not the running mesh's"):
+        ai.file_cells(path, running)

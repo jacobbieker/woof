@@ -117,19 +117,20 @@ def runtime_refusal(config, *, execution, moving) -> str | None:
                                        f"starts; {where} is not served.  Fixed values (aer_*_opt=1) are")
 
 
-def attach(session, *, mesh, origin: datetime, run_seconds: float) -> dict[str, Any] | None:
+def attach(session, *, mesh, grid, origin: datetime, run_seconds: float) -> dict[str, Any] | None:
     """Stage the auxinput15 records of a run that began at ``origin`` and ends ``run_seconds`` later on the cells.
 
-    ``origin`` is the straight run's start, a resumed run's included: WRF cuts the record time from it.
+    ``grid`` is the mesh's file: its double-precision cells take the overlaps.  ``origin`` is the straight run's start, a resumed run's included: WRF cuts the record time from it.
     """
     aerosol = getattr(session.config, "aerosol_radiation", None)
     if aerosol is None or not aerosol.gridded:
         return None
     from woof.core.aer_opt2 import UserAerosolFrames, required_fields
 
-    from ..aerosol_inputs import stage_user_aerosol
+    from ..aerosol_inputs import file_cells, stage_user_aerosol
     cfg = aerosol.wrf()
-    frames, offsets = stage_user_aerosol(cfg, origin, mesh=mesh, run_seconds=run_seconds)
+    frames, offsets = stage_user_aerosol(cfg, origin, mesh=mesh, run_seconds=run_seconds,
+                                         cells=file_cells(grid, mesh))
     session.user_aerosol = (UserAerosolFrames(offsets, frames, required_fields(cfg)), origin)
     return dict(aerosol.receipt(), origin=origin.isoformat(), offsets_seconds=offsets.tolist(),
                 means={name: [float(f[j].mean()) for f in frames] for j, name in enumerate(required_fields(cfg))})
