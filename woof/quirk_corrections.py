@@ -297,6 +297,38 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "an edge with one level gets Redi's along-layer flux once, as every other level and MPAS v8.4.2 do; "
         "E3SM's top-level and bottom-level code both add it there"),
     QuirkCorrection(
+        "woof_e3sm_frazil_skipped_columns", "mpas_ocean", "e3sm", "carry",
+        "config_use_frazil_ice_formation (E3SM v3.2.0 ocean)",
+        "a column the frazil routine skips keeps its accumulated frazil mass and salinity and has no frazil "
+        "freshwater flux, and an open-ocean column keeps its under-ice frazil mass; E3SM leaves time level 2 "
+        "unwritten, so the values of two steps before come back"),
+    QuirkCorrection(
+        "woof_e3sm_tidal_reference_day", "mpas_ocean", "e3sm", "calendar",
+        "config_use_tidal_potential_forcing (E3SM v3.2.0 ocean)",
+        "the tides' phases are the reference time's; E3SM adds one to a day of the year that starts at 1 already, "
+        "so its Moon and Sun are a day ahead (M2's phase 24.4 degrees, 50 minutes)"),
+    QuirkCorrection(
+        "woof_e3sm_tidal_ssh", "mpas_ocean", "e3sm", "once",
+        "config_use_tidal_potential_forcing with 'split_implicit', or with a 'direct' tidal boundary "
+        "(E3SM v3.2.0 ocean)",
+        "the tide acts once, as a gradient; E3SM's split-implicit step takes it out of the sea surface height "
+        "itself, one and a half times in the second iteration, and out of the water column"),
+    QuirkCorrection(
+        "woof_e3sm_tidal_source_tracers", "mpas_ocean", "e3sm", "carry",
+        "config_tidal_forcing_type = 'thickness_source' (E3SM v3.2.0 ocean)",
+        "the tidal boundary's water comes and goes with its layer's tracers; E3SM's has none, so it freshens and "
+        "cools the boundary on the rise and salts it on the fall"),
+    QuirkCorrection(
+        "woof_e3sm_wave_drag_depth", "mpas_ocean", "e3sm", "column",
+        "config_use_topographic_wave_drag with more than one layer (E3SM v3.2.0 ocean)",
+        "the wave drag's cut-off and 'ZAE' take the water column's depth; E3SM takes the top layer's thickness, "
+        "which turns the drag off everywhere in a layered ocean"),
+    QuirkCorrection(
+        "woof_e3sm_pp_background", "mpas_ocean", "e3sm", "keep",
+        "PP shear mixing with the latitude-dependent CVMix background (E3SM v3.2.0 ocean)",
+        "nothing is taken out of the shear mixing; E3SM takes out a constant background it never had, which leaves "
+        "a negative diffusivity where the latitude-dependent one tapers off, and no background viscosity"),
+    QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",
         "RK4's filtered velocity tendency loses its thickness-weighted mean over the whole column; E3SM's sums "
