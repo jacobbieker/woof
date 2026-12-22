@@ -753,8 +753,10 @@ class WrfFitchFarm:
 
         du, dv = _pbl_momentum_targets(rates, "wind_farm_scheme = fitch_wrf")
         dt = float(cfg.dt) if cfg is not None else self.dt
+        # THRUST only with the induction branch: the v4.7.1 call is unchanged.
+        extra = {} if self.thrust is None else {"thrust": self.thrust}
         self.farm.apply(atmosphere, du, dv, qke=fields["qke"], power=self.power,
-                        dx=self.dx, dt=dt, thrust=self.thrust)
+                        dx=self.dx, dt=dt, **extra)
 
     def history_fields(self):
         """WRF's POWER (Registry.EM_COMMON:413, package fitchscheme), and
