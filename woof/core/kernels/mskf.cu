@@ -752,7 +752,13 @@ void mskf_column(
         float plutop, float rdpr, float rdthk,
         float* __restrict__ wsf, double* __restrict__ wsd,
         double* __restrict__ wsa,
-        float dt, float dx, float cudt, float aercu_fct,
+        float dt,
+#ifdef CUMULUS_CELL_DX
+        const float* __restrict__ dx_column,
+#else
+        float dx,
+#endif
+        float cudt, float aercu_fct,
         int warm_rain, int f_qr, int f_qi, int f_qs, int aercu_opt,
         int kf_edrates, int nz, int ncol, int col0, int span
 #if defined(GPUWM_MSKF_FAST) && !defined(GPUWM_MSKF_NO_AEROSOL)
@@ -772,6 +778,12 @@ void mskf_column(
                     efcs, efis, efss, udr_kf, ddr_kf, uer_kf, der_kf, raincv,
                     pratec, nca, cutop, cubot, ainc_frac, timec_kf, cu_act,
                     status};
+#ifdef CUMULUS_CELL_DX
+    // Read before the column-range returns below, so the index is bounded.
+    const long long dx_at = (long long)col0 + blockIdx.x * blockDim.x
+        + threadIdx.x;
+    const float dx = dx_column[dx_at < ncol ? dx_at : ncol - 1];
+#endif
     const MsCfg cfg{dt, dx, cudt, aercu_fct, warm_rain, f_qr, f_qi, f_qs,
                     aercu_opt, kf_edrates};
     int local_col = blockIdx.x * blockDim.x + threadIdx.x;

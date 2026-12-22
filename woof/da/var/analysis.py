@@ -126,7 +126,7 @@ class FirstGuess:
 def read_first_guess(path, *, hydrometeors: bool = False) -> FirstGuess:
     """The fields ``da_transfer_wrftoxb`` reads, first record, ``(i, j, k)`` binary64.
 
-    ``hydrometeors`` also reads those of :data:`HYDRO_FIELDS` the file has."""
+    ``hydrometeors`` also reads those of :data:`HYDRO_FIELDS`, ``T2`` and ``Q2`` the file has."""
     import netCDF4
 
     path = Path(path)
@@ -134,7 +134,7 @@ def read_first_guess(path, *, hydrometeors: bool = False) -> FirstGuess:
     with netCDF4.Dataset(path) as nc:
         nc.set_auto_mask(False)
         attrs = {k: nc.getncattr(k) for k in nc.ncattrs()}
-        for names, rank in ((_FG_3D + (HYDRO_FIELDS if hydrometeors else ()), 3), (_FG_2D, 2), (_FG_1D, 1), (_FG_0D, 0)):
+        for names, rank in ((_FG_3D + (HYDRO_FIELDS if hydrometeors else ()), 3), (_FG_2D + (("T2", "Q2") if hydrometeors else ()), 2), (_FG_1D, 1), (_FG_0D, 0)):
             for n in names:
                 if n not in nc.variables:
                     continue
@@ -676,7 +676,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
         _lightning_refusals(lightning, fgat)
     if radar is not None:
         _radar_refusals(radar, fgat, var4d=var4d, ensemble=ensemble, multi_inc=multi_inc, options=radar_options,
-                        cloud=cloud)
+                        cloud=cloud, loops=max_ext_its)
     timings = {}
     t0 = time.perf_counter()
     fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(
@@ -1215,12 +1215,15 @@ def _lightning_refusals(lightning, fgat) -> None:
         raise ValueError(f"FGAT/4D-Var needs one lightning file per slot (ob01.lightning ..), {len(fgat)} here")
 
 
-def _radar_refusals(radar, fgat, *, var4d, ensemble, multi_inc, options=None, cloud=True) -> None:
+def _radar_refusals(radar, fgat, *, var4d, ensemble, multi_inc, options=None, cloud=True, loops=1) -> None:
     """One radar file for 3D-Var, one per slot with ``fgat`` (WRFDA's ``ob.radar`` / ``obNN.radar``)."""
     for on, what in ((var4d is not None, "4D-Var"), (ensemble is not None, "an ensemble"),
                      (multi_inc, "multi_inc")):
         if on:
             raise NotImplementedError(f"radar observations with {what} are not ported (3D-Var and FGAT are)")
+    if loops > 1 and options is not None and options.use_rqv:
+        raise NotImplementedError("humidity retrieved from radar with several outer loops is not ported: WRFDA "
+                                  "recomputes which levels it observes in each loop")
     if options is not None and options.use_rhv and not cloud:
         raise ValueError("hydrometeors retrieved from radar (use_rhv) need hydrometeor control variables: "
                          "cloud_cv_options 2 or 3 (WRFDA runs without them and changes nothing)")
@@ -1236,9 +1239,12 @@ def _radar_report(div) -> dict:
 
     t = div.types["radar"]
     inside = t.extra["height_qc"] != BELOW_MODEL_SURFACE
-    used = {v: (t.fields[v].qc >= 0) & inside for v in ("rv",) + RHV if v in t.fields}
+    used = {v: (t.fields[v].qc >= 0) & inside for v in ("rv",) + RHV + ("rqv",) if v in t.fields}
     out = {"reports": int(t.nlocal), "ntotal": int(div.ntotal["radar"]), "levels": int(inside.size),
            "outside_column": int((~inside).sum()), **{v: {"used": int(u.sum())} for v, u in used.items()}}
+    if "rqv" in t.fields:
+        dry = used["rqv"] & (t.extra["ob_null"] > 0)
+        out["rqv"].update(moistened=int((used["rqv"] & ~dry).sum()), dried=int(dry.sum()))
     out["rv"].update(fails_error_max=int((t.fields["rv"].qc == FAILS_ERROR_MAX).sum()),
                      with_fall_speed=int((used["rv"] & (t.extra["model_qrn"] * 1000.0 > QRRC)).sum()))
     return out

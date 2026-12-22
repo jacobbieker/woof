@@ -102,7 +102,8 @@ class CAMDeepConvection:
         inputs=stable_inputs(owner,'cu7/input/',inputs)
         epoch=float(getattr(state,'domain_start_offset',0.) or 0.)
         step=int(np.floor((float(state.elapsed_seconds)-epoch)/cfg.dt+.5))+1
-        out=camzm_step(inputs,dt=cfg.dt,dx=cfg.dx,cudt=cfg.cudt_minutes,
+        from woof.core.cumulus_cell_dx import scheme_dx
+        out=camzm_step(inputs,dt=cfg.dt,dx=scheme_dx(cfg,self._driver,(ny,nx)),cudt=cfg.cudt_minutes,
             itimestep=step,bl_pbl_physics=cfg.bl_pbl_physics,
             sf_sfclay_physics=cfg.sf_sfclay_physics,
             diagnostics=True,workspace=owner)

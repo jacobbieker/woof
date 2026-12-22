@@ -998,12 +998,14 @@ dot-product test with and without `w`, and through `FourDObsTerm` with a TL mode
 
 WRFDA's radar assimilation (`use_radarobs`; `var/da/da_radar`, the same code in 4.8.1 and 4.7.1), ported from
 WRFDA 4.8.1 in `woof.da.var.radar_wrfda`: Doppler radial velocity (`use_radar_rv`) and rain, snow and graupel
-retrieved from reflectivity (`use_radar_rhv`, `radar_rhv_opt = 1`) for 3D-Var and FGAT.
+retrieved from reflectivity (`use_radar_rhv`, `radar_rhv_opt = 1`), and humidity (`use_radar_rqv`), for 3D-Var
+and FGAT.
 
 ```
 woof var --be be.dat --obs ob.ascii --first-guess fg --out bundle --radar-obs ob.radar [--radar-max-error-rv 5]
 woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01.radar ...   # one per slot
     [--radar-use rv,rhv --cloud-cv-options 3] [--radar-null-echo] [--radar-rhv-errors 0.15,0.15,0.15]
+    [--radar-use rqv] [--radar-cloud-base surface|level1] [--radar-saturated-dbz 25] [--radar-rqv-heights LO,HI]
 ```
 
 - **The file.** WRFDA's `ob.radar` (`obNN.radar` per slot): radars with their positions, each with
@@ -1024,6 +1026,14 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
   reflectivity's, held between 0.5 and 1 g/kg, or from `--radar-rhv-errors`. No max-error check applies.
   They observe the hydrometeor control variables directly, so `--cloud-cv-options` 2 or 3 is needed (without
   it WRFDA reads them and changes nothing; woof refuses).
+- **Retrieved humidity** (`--radar-use rqv`). An echo of 25 dBZ or more (`--radar-saturated-dbz`) above the cloud base
+  means cloud: it observes the first guess's saturation humidity, 85 % of it below 40 dBZ and 95 % below 50 dBZ,
+  with an error of 20 % (at least 1 g/kg), and only where the first guess is drier. The cloud base is
+  `125 (T - Td)` m above the ground from the first guess's 2 m fields, at least 500 m, and at most 3000 m above sea level
+  (`cloudbase_calc_opt = 1`), or from its lowest level, at least the domain's mean, above the antenna (`level1`,
+  option 2). `H'` is `q' + q dln(qs)/dT T'` about the analysis-time first guess. With `--radar-null-echo` an echo-free
+  level above the cloud base where the first guess has 20 dBZ or more observes 95 % over water and 85 % over
+  ice, only where the first guess is moister. The thresholds and percentages are `RadarOptions`' in Python.
 - **Echo-free levels** (-999.99 dBZ). With `--radar-null-echo` (`radar_non_precip_opt = 1`) they count as -15 dBZ
   where the first guess has more than that, which removes rain the radar does not see. Without it they are not used.
 - **The increment.** `H'` sees `u` and `v`. With `--cloud-cv-options` 2 or 3 it also sees the rain increment through
@@ -1033,7 +1043,7 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
   slot for 3D-Var, and a slot count other than the observation files'. The reflectivity operators (`use_radar_rf`), the
   background-dependent retrieval (`radar_rhv_opt = 2`) and `cloud_cv_options = 1` are not ported.
 - **The bundle.** The files' names and SHA-256 and the options go into `recipe_sha256`; `notes.var.radar` has the
-  counts of reports, levels, levels outside the column, velocities used (and how many of them had a fall speed) and rejected, and hydrometeors used.
+  counts of reports, levels, levels outside the column, velocities used (and how many of them had a fall speed) and rejected, and hydrometeors and humidities used.
 
 Checked against compiled WRFDA 4.8.1 (`tests/test_var_radar.py`, `WOOF_WRFDA481_RADAR_DIR`;
 `tools/wrfda_oracle/run_radar.sh`). The synthetic case (`tests/_var_radar_case.py`) puts four radars on the
@@ -1079,6 +1089,21 @@ Three more faults are corrected by default and kept in exact mode. With `radar_n
 ("off") WRFDA still retrieves from echo-free levels, and so assimilates zero rain, snow and graupel there. At
 exactly 0 C it retrieves dry snow from a reflectivity whose snow part is all wet, which gives zero snow. In FGAT with
 a WSM3 first guess, a slot keeps the ice and snow of the slot set up before it wherever it is above freezing.
+
+With the retrieved humidity, in the same way:
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| conventional + `rv,rhv,rqv`, `--radar-null-echo` | 35858.942 | 25829.115 (30) |
+| `rqv` only, `--radar-cloud-base level1`, 30 dBZ, 1.5 to 7 km | 694.512 | 463.720 (3) |
+| FGAT, 7 slots, conventional + `rv,rqv`, `--radar-null-echo` | 62769.681 | 42959.707 (32) |
+
+The humidity operator's `dln(qs)/dT` is the Magnus derivative `17.67 * 243.5 / (t + 243.5)^2` with `t` in degrees Celsius.
+WRFDA puts kelvin into it, which makes the temperature's part 4 to 5 times too small. woof uses Celsius by default and WRFDA's
+words in exact mode. The cloud base's surface fields (2 m temperature and humidity, terrain) have the surface pressure's
+exchanged corner weights in WRFDA; those are corrected and kept in the same way. With the corrections (the humidity operator's temperature term and the cloud base's corner weights) the synthetic case's analyses
+  move by at most 0.14 m/s, 0.30 K and 0.15 g/kg with conventional data, 0.13 m/s, 0.40 K and 0.40 g/kg in FGAT, and
+  0.69 m/s, 0.56 K and 0.10 g/kg with radar alone, where the temperature and wind increments are about four times WRFDA's.
 
 ## Multi-incremental (opt-in, experimental)
 
