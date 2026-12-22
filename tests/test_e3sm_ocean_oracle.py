@@ -52,6 +52,7 @@
 * the frequency-filtered thickness (W04) is word-exact in exact mode under
   split_explicit, AB2 and split-implicit, with its restoring; its diffusion
   (E3SM crashes) is refused;
+* RK4 (W04, :mod:`woof.hex.mpas_ocean_e3sm.rk4`) is word-exact in exact mode;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -477,6 +478,71 @@ def test_w04_cases_exercise_their_options(reference):
     cold = np.asarray(reference["e3sm_split_cold_start"]["state/normalBarotropicVelocity"])
     assert cold.any() and oo.word_mismatches(cold, base["state/normalBarotropicVelocity"])
     assert not np.asarray(reference["e3sm_split_cold_filter_upwind"]["state/normalBarotropicVelocity"]).any()
+
+
+RK4_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_rk4_"))
+
+
+@pytest.mark.parametrize("name", RK4_CASES)
+def test_each_rk4_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    """``ocn_time_integrator_rk4``, every field, word for word (GM with the
+    opt-in glibc 2.39 cos)."""
+    if name == "e3sm_rk4_gm_redi":
+        monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    out = split_step.run_case(_case(name))
+    assert not _mismatches(out, reference[name])
+
+
+def test_rk4_cases_exercise_their_options(reference):
+    base = reference["e3sm_rk4_defaults"]
+    assert len(RK4_CASES) == 8
+    for name in RK4_CASES[1:]:
+        for key in ("state/normalVelocity@2", "state/layerThickness@2"):
+            assert oo.word_mismatches(reference[name][key], base[key]), (name, key)
+    for key in ("state/normalVelocity@2", "tracers/activeTracers@2"):
+        assert oo.word_mismatches(base[key], reference["e3sm_split_defaults"][key]), key
+    held = reference["e3sm_rk4_prescribed"]
+    n = _case("e3sm_rk4_prescribed")["dims"]["nCells"]
+    assert not oo.word_mismatches(held["tracers/activeTracers@2"][:n], held["tracers/activeTracers"][:n])
+
+
+def test_rk4s_filtered_tendency_has_no_mean_in_correct_mode(reference):
+    """woof_e3sm_filter_btr_tend = 'column': after the filter the tendency's
+    thickness-weighted sum over every edge's column is rounding, which E3SM's
+    ('e3sm') is not; without the filter the key moves nothing."""
+    import cupy as cp
+    case = _case("e3sm_rk4_filter_btr")
+    m, rs = case["pools"]["mesh"], np.random.RandomState(5)
+    ne, nl = case["dims"]["nEdges"], case["dims"]["nVertLevels"]
+    h, tend = rs.uniform(5.0, 50.0, (ne + 1, nl)), rs.uniform(-1.0e-5, 1.0e-5, (ne + 1, nl))
+    level = [cp.asarray(m[n]) for n in ("minLevelEdgeBot", "maxLevelEdgeTop", "maxLevelEdgeBot")]
+    wet = np.arange(nl)[None, :] < m["maxLevelEdgeTop"][:ne, None]
+    left = []
+    for from_top in (1, 0):
+        t = cp.asarray(tend)
+        split_step._launch("ocn_rk4_filter_btr_tend_e3sm", ne, (
+            t, cp.asarray(h), *level, np.int32(ne), np.int32(nl), np.int32(from_top)))
+        out = cp.asnumpy(t)
+        assert (out[:ne][~wet] == tend[:ne][~wet]).all()
+        left.append(np.abs((np.where(wet, h[:ne] * out[:ne], 0.0)).sum(axis=1)).max())
+    assert left[0] < 1.0e-18 and left[1] > 1.0e-7
+    # and the step hands the key to the filter
+    out = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_filter_btr_tend": "column"}})
+    assert _mismatches(out, reference["e3sm_rk4_filter_btr"])
+    plain = _case("e3sm_rk4_defaults")
+    out = split_step.run_case({**plain, "config": {**plain["config"], "woof_e3sm_filter_btr_tend": "column"}})
+    assert not _mismatches(out, reference["e3sm_rk4_defaults"])
+
+
+def test_disabling_coriolis_leaves_the_momentum_advection(reference):
+    """config_disable_vel_coriolis takes the planetary vorticity out of RK4's
+    tendency and nothing out of the split step's, which has none in it
+    (v8.4.2 drops the relative vorticity and the kinetic energy too)."""
+    name = "e3sm_split_no_coriolis"
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+    held = reference["e3sm_split_defaults"]
+    assert not _mismatches(reference[name], held)
+    assert _mismatches(reference["e3sm_rk4_no_coriolis"], reference["e3sm_rk4_defaults"])
 
 
 ZTILDE_CASES = ("e3sm_ztilde_split", "e3sm_ztilde_split_restore_iter3", "e3sm_ztilde_ab2",
@@ -1110,6 +1176,11 @@ def test_the_gate_sees_a_changed_word(reference):
     ("woof.hex.mpas_ocean_e3sm.split_step", "layerThickEdgeFlux[b + k] = A(M(0.25, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
      "layerThickEdgeFlux[b + k] = A(M(0.2500001, A(hNew[c1 * nl + k], hNew[c2 * nl + k])),",
      "state/layerThickness@2", "e3sm_ab2_defaults"),
+    # W04: RK4's masked update regrouped
+    ("woof.hex.mpas_ocean_e3sm.split_step",
+     "out[j] = M(M((rk)edgeMask[j], A(u[j], M(w, tend[j]))), S(1.0, wettingVelocityFactor[j]));",
+     "const rk v = M((rk)edgeMask[j], A(u[j], M(w, tend[j]))); out[j] = S(v, M(v, wettingVelocityFactor[j]));",
+     "state/normalVelocity@2", "e3sm_rk4_wetting_factor"),
     # W04: the subcycle's weighted velocity regrouped (the predictor's and the SSH corrector's kernel); the
     # cold start's mean by a reciprocal
     ("woof.hex.mpas_ocean_e3sm.split_step", "velTemp[e] = A(M(S(1.0, gam1), btrSubCur[e]), M(gam1, btrSubNew[e]));",
@@ -1209,7 +1280,7 @@ def test_unported_options_are_refused_by_name():
     for table in (tendency.NOT_CARRIED, tendency.TRACER_NOT_CARRIED, vmix.NOT_CARRIED,
                   split_step.AVERAGE_NOT_CARRIED):
         flips += [(k, "other" if isinstance(v, str) else not v) for k, v in table.items()]
-    flips += [("config_time_integrator", "RK4"), ("config_vert_advection_method", "remap"),
+    flips += [("config_time_integrator", "LTS"), ("woof_e3sm_filter_btr_tend", "other"), ("config_vert_advection_method", "remap"),
               ("config_flux_limiter", "none"), ("config_horiz_tracer_adv_order", 2),
               ("woof_e3sm_ab2_filtered_thickness", "other"), ("config_use_highFreqThick_del2", True)]
     for knob, value in flips:

@@ -95,6 +95,7 @@ program run_split_step
   use ocn_time_integration_split
   use ocn_time_integration_split_ab2
   use ocn_time_integration_si
+  use ocn_time_integration_rk4
   use oracle_stream
   implicit none
   type(oracle_pools) :: pools
@@ -155,6 +156,8 @@ program run_split_step
     call ocn_time_integration_split_ab2_init(domain)
   else if (trim(config_time_integrator) == 'split_implicit') then
     call ocn_time_integration_si_init(domain, dt)
+  else if (trim(config_time_integrator) == 'RK4') then
+    call ocn_time_integration_rk4_init(domain)
   else
     call ocn_time_integration_split_init(domain)
   end if
@@ -228,6 +231,8 @@ program run_split_step
     call ocn_time_integrator_split_ab2(domain, dt)
   else if (trim(config_time_integrator) == 'split_implicit') then
     call ocn_time_integrator_si(domain, dt)
+  else if (trim(config_time_integrator) == 'RK4') then
+    call ocn_time_integrator_rk4(domain, dt)
   else
     call ocn_time_integrator_split(domain, dt)
   end if
