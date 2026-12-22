@@ -49,6 +49,7 @@ specifics here.
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
   - [Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request](#noah-mp-follows-wrf-471s-submodule-e5c0859-at-the-users-request)
+  - [Per-cell spacing for cumulus schemes on hex meshes (opt-in)](#per-cell-spacing-for-cumulus-schemes-on-hex-meshes-opt-in)
   - [Blowing-snow sublimation (opt-in, not WRF)](#blowing-snow-sublimation-opt-in-not-wrf)
   - [MPAS-Ocean, MPAS-Seaice and MALI land ice](#mpas-ocean-mpas-seaice-and-mali-land-ice)
   - [Hex atmosphere + MPAS-Ocean (X1, experimental, opt-in)](#hex-atmosphere--mpas-ocean-x1-experimental-opt-in)
@@ -2629,6 +2630,16 @@ This is not a default change: the default
 the glacier energy integrals already use the glacier column's own heat
 capacity, and e5c0859's other edits are dead in WRF or arithmetic-neutral.
 `noahmp_snow_age = "wrf_461"` keeps WRF 4.6.1's daytime-only aging.
+
+### Per-cell spacing for cumulus schemes on hex meshes (opt-in)
+
+`--physics cumulus_cell_dx=true` gives eight cumulus schemes (`cu_physics` 1, 5, 7, 10, 11, 14, 96, 99)
+each cell's own spacing on a graded mesh, where they otherwise read the mesh's one nominal `dx`. Off by
+default, refused in exact mode. A column gives the words of a run whose `dx` is that cell's spacing.
+New SAS (96) needs `nsas_dx_factor=1` with it and Grell-3D (5) `ishallow=1`: without them they read no spacing.
+MPAS v8.4.2 gives Kain-Fritsch each cell's spacing, so on a graded mesh the default (one `dx`) differs from MPAS
+there; the other seven are not in MPAS.
+Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Blowing-snow sublimation (opt-in, not WRF)
 
