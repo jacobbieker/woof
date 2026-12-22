@@ -503,6 +503,13 @@ STRICT_LAZY_STATE_ATTRS = frozenset({"p_perturbation"})
 from woof.core.fast_sbm_contract import BIN_SPECIES as _FSBM_BIN_SPECIES
 
 STATE_REBUILT_ATTRS = frozenset({
+    # The columns this parent's microphysics leaves to its nests: published
+    # from the live edges before every step (woof.core.nest_held.bind).
+    "_mp_held_windows",
+    # The receipt's count of a mixed-scheme nest's start conversion, set when
+    # the nest is built (woof.ingest.nest_init): no model state.  Without the
+    # row a parent-started mixed-microphysics nest could write no checkpoint.
+    "_microphysics_transition_init_count",
     "_rasm_theta_bound",  # rebuilt view of saved time-t theta
     "_rasm_bound_calls",  # rebuilt pointer and clock bindings
     "_misc_print_window", "_misc_print_origin", "_misc_print_records",
@@ -1395,7 +1402,9 @@ REBUILT_SCRATCH_PREFIXES = (
     # Spec-zone ring-guard snapshots live only between the capture and
     # restore inside ONE microphysics.apply call (core/microphysics.py);
     # their contents are dead at any restart boundary.
-    "mp_ring_save_",
+    # nest_held_rain_mark lives from a nest's FORCE to its feedback, inside
+    # one parent step (core/nest_held.py).
+    "mp_ring_save_", "nest_held_rain_mark",
     # The km_opt=2 TKE budget's own slots (woof/core/tke_budget.py).  The
     # per-term 3-D fields and the mu totals are rewritten inside every step
     # before anything reads them.  The slab accumulator and its step counter
@@ -3796,6 +3805,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # earlier header ran.
     if values.get("wdm7_rain_fall_conserves_water", False) is False:
         values.pop("wdm7_rain_fall_conserves_water", None)
+    # The ice a Kessler nest leaves its parent (FQ22): absent while off,
+    # which every earlier header ran.
+    if values.get("nest_keeps_parent_ice", False) is False:
+        values.pop("nest_keeps_parent_ice", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -6250,6 +6263,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'rrtm_lw_cold_cloud_ice': False,
     'diff_6th_rate_per_second': False,
     'wdm7_rain_fall_conserves_water': False,
+    'nest_keeps_parent_ice': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7088,6 +7102,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "rrtm_lw_cold_cloud_ice": False,
                           "diff_6th_rate_per_second": False,
                           "wdm7_rain_fall_conserves_water": False,
+                          "nest_keeps_parent_ice": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,
