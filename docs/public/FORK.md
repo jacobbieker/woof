@@ -1914,11 +1914,15 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   tolerances, since each admits 256 levels (compile-time tiers or
   runtime-sized workspaces; words at the old level counts unchanged,
   `tests/test_cu_kfcup_mskf_256_levels_gpu.py` and each family's
-  256-level test). KF-CuP now passes admission there too but its CUDA
-  row stops with negative accumulated `rainc` (a binary32 rounding in
-  the capped downdraft, not the level count); the row records that
-  failure until the fix lands. The Metal entries, KF-CuP's 128-level
-  refusal among them, predate the WRF
+  256-level test). KF-CuP's recorded CUDA stop on that case (negative
+  accumulated `rainc`, a binary32 rounding in the capped downdraft) is
+  fixed by `kf_capped_downdraft_rain_floor`: a 5 km, 149-level summer
+  case with it runs its hour on CUDA with KF-CuP called every step and
+  no negative `rainc`. The recorded row keeps the old case's outcome. A
+  generic-seam microphysics that reads coefficient tables (mp38's hail and
+  mp28 sets, ISHMAEL's, and the families `woof.tables` lists) has them staged
+  or is refused by name at the forecast door, not inside the first step. The Metal entries, KF-CuP's
+  128-level refusal among them, predate the WRF
   4.8.0 sync: the case runs the default Grell-Freitas
   (`gfl_873b414`), which is refused on Metal, so they refresh after the
   GF Metal port lands.

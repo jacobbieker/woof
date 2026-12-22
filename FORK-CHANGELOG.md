@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
+  and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
+  its first step. The door now stages them or refuses by name before the card is taken.
+- The KF-CuP capped-downdraft test covers the fast default arithmetic again; since 1.2.10 it ran
+  only the strict words, where WRF's bare rain flux is already 0.
 - MPAS-Ocean, E3SM lane: land-ice fluxes (`config_land_ice_flux_mode` 'pressure_only', 'data',
   'standalone', 'coupled') and subglacial runoff (`config_subglacial_runoff_mode = 'data'`), both off
   by default. Word-exact against E3SM v3.2.0 in exact mode, in all four integrators. v8.4.2's
