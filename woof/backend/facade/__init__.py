@@ -669,7 +669,7 @@ class _HostSparse:
         self._m = getattr(sp, self._kind)(down(arg), shape=shape, dtype=dtype, copy=copy)
 
     shape = property(lambda self: self._m.shape)
-    dtype = property(lambda self: self._m.dtype)
+    dtype = property(lambda self: self.__dict__.get("_parts", {}).get("data", self._m).dtype)
     nnz = property(lambda self: self._host_matrix().nnz)
     # CuPy's compressed parts are the matrix's own device arrays.  Each is
     # made from the host words on first use and kept, and ``_host_matrix``
