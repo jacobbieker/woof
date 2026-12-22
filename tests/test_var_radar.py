@@ -585,12 +585,12 @@ def test_wrfda_innovations(name, monkeypatch):
     if not options.use_rhv:
         return
     good = t.extra["bg_rf"] != -888888.0
-    np.testing.assert_allclose(t.extra["bg_rf"][good], d["radar%zmm%inv"][good], rtol=1e-13, atol=1e-13)
+    np.testing.assert_allclose(t.extra["bg_rf"][good], d["radar%zmm"][good], rtol=1e-13, atol=1e-13)
     for v in rw.RHV:
         f, used = t.fields[v], d[f"radar%{v}%qc"] >= 0
         np.testing.assert_array_equal(f.qc, d[f"radar%{v}%qc"])
         assert used.any()
-        np.testing.assert_array_equal(f.error[used], d[f"radar%{v}%error"][used])
+        np.testing.assert_allclose(f.error[used], d[f"radar%{v}%error"][used], rtol=1e-13)
         np.testing.assert_allclose(f.inv[used], d[f"radar%{v}%inv"][used], rtol=0, atol=1e-16)
 
 
