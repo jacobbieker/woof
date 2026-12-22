@@ -166,7 +166,8 @@ def test_grell_3d_shallow_columns_read_their_own_spacing():
 
     from woof.core import g3
 
-    spacings = np.linspace(1000.0, 29000.0, 8).astype(np.float32)
+    # -aa3 / (xkshal * dx/25) is capped at 0.1, so a wide range is needed to move the mass flux.
+    spacings = np.geomspace(1.0e3, 1.0e7, 8).astype(np.float32)
     moved = 0
     for path in sorted((Path(__file__).parent / "data" / "oracles" / "g3").glob("g3-*.npz")):
         with np.load(path) as z:
