@@ -1388,13 +1388,13 @@ def main(argv=None) -> int:
             if current_nvrtc is None:
                 parser.error("--update-baseline needs an installed NVRTC; without one every unit "
                              "fails to compile and would replace its recorded row")
-            if _nvrtc_build() is None:
-                parser.error("--update-baseline cannot read this NVRTC's build from its PTX")
             recorded = json.loads(args.update_baseline.read_text(encoding="utf-8"))["architectures"]
             requested = args.arch or list(DEFAULT_ARCHITECTURES)
             if recorded != requested:
                 parser.error(f"--update-baseline must run the recorded target sequence {recorded}; "
                              f"pass --arch for exactly those, not {requested}")
+            if _nvrtc_build() is None:
+                parser.error("--update-baseline cannot read this NVRTC's build from its PTX")
         data = {"inventory": public_inventory(source_inventory), "units": [],
                 "architectures": args.arch or list(DEFAULT_ARCHITECTURES),
                 "nvrtc_version": current_nvrtc, "nvrtc_build": _nvrtc_build(),
