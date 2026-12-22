@@ -60,6 +60,9 @@ class _Session:
         self.pools["diag_physics", "sfc_albedo"] = albedo
 
 
+TERRAIN = 10.0 * np.arange(NCOL)
+
+
 def _prepared(columns):
     """The MPAS-to-physics preparation's carriers the column runtimes read."""
     t = columns["theta"] * (columns["pressure"] / np.float32(1.0e5)) ** np.float32(287.0 / 1004.0)
@@ -77,7 +80,7 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False, registry=REGISTRY,
     mesh = SimpleNamespace(n_cells=NCOL, attrs={},
                            arrays={"areaCell": np.asarray(area, np.float64), "latCell": LAT, "lonCell": LON})
     zw = np.linspace(0.0, 16000.0, NZ + 1)
-    vertical = SimpleNamespace(zw=zw, zgrid=np.repeat(zw[None, :], NCOL, axis=0))
+    vertical = SimpleNamespace(zw=zw, zgrid=np.repeat(zw[:, None], NCOL, axis=1) + TERRAIN)
     chem = suite.SuiteChemistry(path, registry_names=registry, mesh=mesh, nlev=NZ, grid_path=path,
                                 start_text=CONFIGS["config_start_time"], vertical=vertical,
                                 configs=dict(configs), dt=DT)
@@ -93,6 +96,9 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False, registry=REGISTRY,
     holder = SimpleNamespace(columns=columns)
     chem._columns = lambda atmosphere: _prepared(holder.columns)
     chem.bind(dycore=dycore, cache=None, coupling=SimpleNamespace(session=session, names=registry))
+    if chem.mode == "wrf_chem":
+        # the cells' own terrain, the lowest row of the (nVertLevels + 1, nCells) interfaces
+        np.testing.assert_array_equal(cp.asnumpy(chem.runtime._state.ht).ravel(), TERRAIN)
     return chem, dycore, session, holder
 
 
@@ -113,7 +119,7 @@ def wrf_case(request, tmp_path, monkeypatch):
     # The WOOF route's runtime (chem_wrf.build_column_backend's), on the seam's own config and geometry.
     ref = chem_wrf.HexWrfChemistry("chemistry.json", raw, chem.digest, cfg=seam._cfg, area=area, nlev=NZ,
                                    ncells=NCOL, offset=0, start_time=START, fnm=seam._state.fnm,
-                                   fnp=seam._state.fnp, terrain=seam._state.ht)
+                                   fnp=seam._state.fnp, terrain=TERRAIN)
     original(ref, lat_deg=None, lon_deg=None, fields=base._statics())
     ref.set_geography(np.degrees(LAT), np.degrees(LON))
     ref_scalars = cp.zeros((len(ref.rows), NZ, NCOL), dtype=cp.float32)
@@ -376,7 +382,7 @@ def test_wesely_reads_the_suites_land_use_and_gsw(tmp_path, monkeypatch):
     assert chem.runtime.state.physics.noah_params.lutype == dataset
     ref = chem_wrf.HexWrfChemistry("chemistry.json", raw, chem.digest, cfg=seam._cfg, area=area, nlev=NZ,
                                    ncells=NCOL, offset=0, start_time=START, fnm=seam._state.fnm,
-                                   fnp=seam._state.fnp, terrain=seam._state.ht)
+                                   fnp=seam._state.fnp, terrain=TERRAIN)
     ref.bind_seam(seam)
     ref.set_geography(np.degrees(LAT), np.degrees(LON))
     nreg = len(REGISTRY)
