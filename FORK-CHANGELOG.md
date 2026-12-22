@@ -7,6 +7,16 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)
+  with `feedback = 1`: the parent keeps its own ice, snow, graupel and ice number under the nest, at
+  the start and at every feedback, and the parent's microphysics is held on the columns the nest feeds
+  back. The ice was set to zero there, though Kessler carries none. New key `nest_keeps_parent_ice`
+  (correct-mode finding FQ22): on in correct mode, off in exact mode, which keeps the zero. WRF has no
+  such pair (it gives every domain the innermost `mp_physics`). Other pairs, one-way nests and
+  partial-depth bands are unchanged. To resume an older checkpoint of a tree with a Kessler nest, set
+  the key to `false` on that nest.
+- Fix: a nest that runs another `mp_physics` than its parent and starts from the parent's state can write
+  checkpoints. They were refused with "not classified in the restart manifest".
 - Fix: the multi-GPU history receiver could wait for itself if one buffer finaliser of a shared frame ran inside
   another (found by reading; no run has been seen to hang). No result changes.
 - MPAS-Ocean, E3SM lane: GOTM's turbulence closures (`config_use_gotm`), an opt-in add-on in `optional/gotm`
