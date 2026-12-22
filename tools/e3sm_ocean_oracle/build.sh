@@ -30,7 +30,7 @@
 #   manager, forcing and global-sum stand-ins E3SM's routines name (with
 #   the split-implicit step's one-rank reproducible sum and MPI_Allreduce,
 #   mpif.h here; the LAPACK its 'ras' preconditioner calls is lapack/), and
-#   stubs_unported.F90 the modules not compiled (CVMix, GOTM, the BGC tracer
+#   stubs_unported.F90 the modules not compiled (CVMix without CVMIX_SOURCE, GOTM, the BGC tracer
 #   groups, self-attraction and loading, vertical remapping), each refusing
 #   when its option is on.
 # - gfortran -O0 -ffp-contract=off; the objects must contain no FMA
@@ -44,6 +44,11 @@
 # mpas_ocn_vertical_regrid.F and mpas_ocn_vertical_remap.F on it in place of
 # their stand-in.
 #
+# With CVMIX_SOURCE set to the src/shared of https://github.com/CVMix/CVMix-src
+# at 52aac958e05cdb2471dc73f9ef7fb4e816c550f2 (E3SM's submodule;
+# CVMIX_SOURCES.sha256), the RKIND 8 oracle compiles it and E3SM's own
+# mpas_ocn_vmix_cvmix.F in place of their stand-in.
+#
 # gfortran, cpp and the C compiler are the mpas-oracle pixi environment's
 # unless GFORTRAN / CPP / CC name others.
 set -euo pipefail
@@ -53,6 +58,7 @@ if [[ $# -ne 2 ]]; then
 fi
 e3sm=$(cd "$1" && pwd)
 ppr=${PPR_ROOT:+$(cd "${PPR_ROOT}" && pwd)}
+cvmix=${CVMIX_SOURCE:+$(cd "${CVMIX_SOURCE}" && pwd)}
 mkdir -p "$2"
 build_dir=$(cd "$2" && pwd)
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -73,6 +79,13 @@ if [[ -n ${ppr} ]]; then
         echo "PPR_ROOT's src/*.f90 are not those of PPR's commit 3c224646; refusing to build" >&2
         exit 3
     fi
+fi
+
+if [[ -n ${cvmix} ]]; then
+    ( cd "${cvmix}" && grep -v '^#' "${script_dir}/CVMIX_SOURCES.sha256" | "${sha[@]}" -c --quiet - ) || {
+        echo "a CVMix source differs from CVMIX_SOURCES.sha256; refusing to build" >&2
+        exit 3
+    }
 fi
 
 framework="${e3sm}/components/mpas-framework/src"
@@ -140,6 +153,8 @@ flags=(-c -cpp -O0 -ffp-contract=off -ffree-form -ffree-line-length-none
 [[ ${precision} == r4 ]] && flags+=(-DSINGLE_PRECISION)
 remap=  # PPR's arrays are real(8), so RKIND 4 keeps the stand-in
 [[ -n ${ppr} && ${precision} == r8 ]] && remap=1 && flags+=(-DE3SM_VERTICAL_REMAP)
+mixing=  # CVMix's reals are real(8), as PPR's
+[[ -n ${cvmix} && ${precision} == r8 ]] && mixing=1 && flags+=(-DE3SM_CVMIX)
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_kind_types.F"
 "${fc[@]}" "${flags[@]}" -DMPAS_OCEAN_OPERATORS_VERBATIM -DMPAS_HASH_SORT_VERBATIM "${v842_dir}/stubs.F90"
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_hash.F"
@@ -157,6 +172,12 @@ done
 for unit in "${units[@]}"; do
     if [[ ${unit} == STANDINS ]]; then
         "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_unported.F90"
+        if [[ -n ${mixing} ]]; then
+            for source in kinds_and_types utils math put_get background convection shear tidal ddiff kpp; do
+                "${fc[@]}" "${flags[@]}" "${cvmix}/cvmix_${source}.F90"
+            done
+            "${fc[@]}" "${flags[@]}" "${ocean}/shared/mpas_ocn_vmix_cvmix.F"
+        fi
         if [[ -n ${remap} ]]; then
             "${fc[@]}" "${flags[@]}" -I"${ppr}/src" -o ppr_1d.o "${ppr}/src/ppr_1d.f90"
             "${fc[@]}" "${flags[@]}" "${ocean}/shared/mpas_ocn_vertical_regrid.F"

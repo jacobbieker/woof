@@ -906,7 +906,8 @@ likewise. In correct mode, or under `"all"`, these are on:
 finding FQ14) is `'current'` in correct mode: KPP's non-local surface fluxes
 read the active tracers at the current time level. v8.4.2's
 `ocn_compute_KPP_input_fields` reads time level 1 whatever the current level
-is (`'level1'`, exact mode). `config_use_cvmix_kpp` with `config_use_cvmix`
+is (`'level1'`, exact mode); the E3SM lane reads the key in the same way.
+`config_use_cvmix_kpp` with `config_use_cvmix`
 off is refused by name: v8.4.2 silently ignores KPP there.
 
 The MPAS-Ocean tracer packages (`config_use_<group>_*`, for the active and

@@ -703,6 +703,162 @@ def test_a_tracer_forcing_without_its_fields_is_refused():
                 forcing.check_pools(pools={**case["pools"], subpool: short}, configs=case["config"])
 
 
+CVMIX_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_cvmix_"))
+
+
+@pytest.mark.parametrize("name", CVMIX_CASES)
+def test_each_cvmix_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    """CVMix's background, shear mixing, convection and KPP, every field, in every integrator."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")  # the bulk wind stress's cos and sin
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+
+
+def test_cvmix_cases_exercise_their_options(reference):
+    assert len(CVMIX_CASES) == 8
+    for name in CVMIX_CASES:
+        case, ref = _case(name), reference[name]
+        nc, bottom = case["dims"]["nCells"], case["pools"]["mesh"]["maxLevelCell"]
+        assert ref["diagnostics/vertDiffTopOfCell"][:nc].max() > 0, name
+        if name == "e3sm_cvmix_no_kpp":
+            continue
+        forcing = ref["diagnostics/surfaceBuoyancyForcing"][:nc]
+        assert forcing.min() < 0 < forcing.max(), name
+        index = np.floor(ref["diagnostics/indexBoundaryLayerDepth"][:nc])
+        assert index.min() == 1 and (index == bottom[:nc]).any(), name
+        flux = ref["diagnostics/vertNonLocalFlux"][:nc, :, 0].any(axis=1)  # none if stable, or one layer deep
+        assert flux.any() and not flux[(forcing > 0) | (index == 1)].any(), name
+    # the limits under stable forcing: the Ekman depth and the Monin-Obukhov length both act somewhere
+    case, key = _case("e3sm_cvmix_kpp_ab2_match_both"), "diagnostics/boundaryLayerDepth"
+    for knob in ("config_cvmix_kpp_EkmanOBL", "config_cvmix_kpp_MonObOBL"):
+        out = split_step.run_case({**case, "config": {**case["config"], knob: False}})
+        assert oo.word_mismatches(out[key], reference[case["name"]][key]), knob
+
+
+def test_cvmix_pools_are_checked_on_entry():
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    case = _case("e3sm_cvmix_kpp_split")
+    pools, config = case["pools"], case["config"]
+    mesh, d = pools["mesh"], pools["diagnostics"]
+    cvmix.check_pools(pools=pools, configs=config)
+    empty = np.array(mesh["maxLevelCell"])
+    empty[0] = 0
+    for bad, match in (({"nCellsArray": mesh["nCellsArray"][:2]}, "second halo"),
+                       ({"maxLevelCell": empty}, "maxLevelCell < 1")):
+        with pytest.raises(ConfigurationRefusal, match=match):
+            cvmix.check_pools(pools={**pools, "mesh": {**mesh, **bad}}, configs=config)
+    short = {**pools, "diagnostics": {k: v for k, v in d.items() if k != "boundaryLayerDepthSmooth"}}
+    off = {**config, "config_use_cvmix_kpp": False, "config_cvmix_use_BLD_smoothing": False}
+    cvmix.check_pools(pools=short, configs=off)
+    for configs, match in ((config, "config_use_cvmix_kpp"),
+                           ({**off, "config_cvmix_use_BLD_smoothing": True}, "config_cvmix_use_BLD_smoothing")):
+        with pytest.raises(ConfigurationRefusal, match=match):
+            cvmix.check_pools(pools=short, configs=configs)
+
+
+def test_padded_cvmix_strings_are_the_same_options(monkeypatch, reference):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    for name in ("e3sm_cvmix_kpp_ab2_match_both", "e3sm_cvmix_kpp_linear"):
+        case = _case(name)
+        padded = {k: v + "  " if k.startswith("config_cvmix") and isinstance(v, str) else v
+                  for k, v in case["config"].items()}
+        assert padded != case["config"]
+        assert not _mismatches(split_step.run_case({**case, "config": padded}), reference[name])
+
+
+def test_the_implicit_non_local_flux_is_kpps_alone(monkeypatch, reference):
+    """The knob without KPP reads neither the flux nor its surface part."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = _case("e3sm_split_defaults")
+    knob = {"config_cvmix_kpp_nonlocal_with_implicit_mix": True}
+    assert not _mismatches(split_step.run_case({**case, "config": {**case["config"], **knob}}),
+                           reference["e3sm_split_defaults"])
+
+
+@pytest.mark.parametrize("name, old, new", (
+    ("e3sm_cvmix_kpp_ab2_match_both", "if (above < 0.0) above = 0.0;", ""),
+    ("e3sm_cvmix_kpp_ab2_match_both", "bforce > 0.0)", "true)"),
+    ("e3sm_cvmix_kpp_ab2_match_both", "M(copysign(1.0, x), A(", "M(1.0, A("),
+    ("e3sm_cvmix_kpp_si_parabolic", "nlshape[5] = {0.0, 1.0,", "nlshape[5] = {0.0, 0.0,"),
+    ("e3sm_cvmix_kpp_split", "(int)ceil(indexBoundaryLayerDepth", "(int)(indexBoundaryLayerDepth"),
+    ("e3sm_cvmix_kpp_split", "A(M(du, du), M(dv, dv))", "M(du, du)"),
+    ("e3sm_cvmix_kpp_deep_ice", "if (bld > fabs(zt[mlc])) bld = fabs(zt[mlc]);", ""),
+    ("e3sm_cvmix_kpp_linear", "surfaceThicknessFluxRunoff[c]", "surfaceThicknessFlux[c]")))
+def test_a_mutated_cvmix_kernel_is_caught(monkeypatch, reference, name, old, new):
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    source = cvmix.module_source()
+    assert source.count(old) == 1
+    monkeypatch.setattr(cvmix, "module_source", lambda: source.replace(old, new))
+    cvmix._module_on.cache_clear()
+    try:
+        assert _mismatches(split_step.run_case(_case(name)), reference[name])
+    finally:
+        cvmix._module_on.cache_clear()
+
+
+def test_the_non_local_flux_keeps_the_column_total():
+    """KPP's explicit non-local flux moves heat and salt down the column and adds none."""
+    import cupy as cp
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    case = _case("e3sm_cvmix_kpp_split")
+    pools, (nc, nl) = case["pools"], (case["dims"]["nCells"], case["dims"]["nVertLevels"])
+    tend = cp.zeros((nc + 1, nl, 2))
+    cvmix.nonlocal_tend(
+        mesh={**pools["mesh"], "maxLevelCell": cp.asarray(pools["mesh"]["maxLevelCell"])}, tend=tend,
+        tracers_surface_flux={"nonLocalSurfaceTracerFlux": cp.asarray(
+            pools["tracersSurfaceFlux"]["nonLocalSurfaceTracerFlux"])},
+        diagnostics={"vertNonLocalFlux": cp.asarray(pools["diagnostics"]["vertNonLocalFlux"])}, configs=case["config"])
+    out = cp.asnumpy(tend)[:nc]
+    assert np.abs(out).max() > 1.0e-6
+    np.testing.assert_allclose(out.sum(axis=1), 0.0, atol=1.0e-18)
+
+
+def test_kpp_reads_the_steps_own_tracers_in_correct_mode(reference):
+    """woof_kpp_surface_flux_time_level: E3SM's surface fluxes take time level 1's tracers."""
+    from woof.hex.mpas_ocean import tend_tracer_v842
+    case = _case("e3sm_cvmix_kpp_split")
+    correct = {**case["config"], "config_physics_mode": "correct"}
+    assert tend_tracer_v842.kpp_surface_flux_current_level(correct)
+    key, ref = "tracersSurfaceFlux/nonLocalSurfaceTracerFlux", reference[case["name"]]
+    out = split_step.run_case({**case, "config": {**case["config"], "woof_kpp_surface_flux_time_level": "current"}})
+    nc = case["dims"]["nCells"]
+    assert oo.word_mismatches(out[key], ref[key])
+    difference = np.abs(out[key] - ref[key])[:nc]
+    assert difference.max() < 0.01 * np.abs(ref[key][:nc]).max()
+
+
+def test_cvmix_refusals(monkeypatch):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    case = _case("e3sm_cvmix_kpp_split")
+    config, pools = case["config"], case["pools"]
+    split_step.check_config(config)
+    for knob, value in (("config_cvmix_background_scheme", "latdep"), ("config_cvmix_background_scheme", "other"),
+                        ("config_cvmix_shear_mixing_scheme", "pp"), ("config_cvmix_convective_basedOnBVF", False),
+                        ("config_cvmix_kpp_use_theory_wave", True), ("config_cvmix_kpp_use_active_wave", True),
+                        ("config_use_active_wave", True), ("config_cvmix_kpp_langmuir_mixing_opt", "LWF16"),
+                        ("config_cvmix_kpp_langmuir_entrainment_opt", "LF17"),
+                        ("config_cvmix_kpp_use_enhanced_diff", False), ("config_cvmix_kpp_matching", "MatchGradient"),
+                        ("config_cvmix_kpp_interpolationOMLType", "LMD94"),
+                        ("config_cvmix_kpp_surface_layer_extent", 0.0), ("woof_kpp_surface_flux_time_level", "2")):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            split_step.check_config({**config, knob: value})
+    with pytest.raises(ConfigurationRefusal, match="config_use_cvmix_kpp"):
+        split_step.check_config({**config, "config_use_cvmix": False})
+    with pytest.raises(ConfigurationRefusal, match="needs a background"):
+        split_step.check_config({**config, "config_cvmix_shear_mixing_scheme": "PP",
+                                 "config_cvmix_background_scheme": "none"})
+    # E3SM only initialises these two: exact mode runs on, correct mode says so
+    for knob in ("config_use_cvmix_tidal_mixing", "config_use_cvmix_double_diffusion"):
+        split_step.check_config({**config, "config_physics_mode": "exact", knob: True})
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            split_step.check_config({**config, "config_physics_mode": "correct", knob: True})
+    cvmix.check_pools(pools=pools, configs=config)
+    for pool, names in cvmix.KPP_FIELDS.items():
+        with pytest.raises(ConfigurationRefusal, match=names[0]):
+            cvmix.check_pools(pools={**pools, pool: {**pools[pool], names[0]: None}}, configs=config)
+
+
 RK4_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_rk4_"))
 
 
