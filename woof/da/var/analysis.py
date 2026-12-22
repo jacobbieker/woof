@@ -642,8 +642,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
 
     Radar (opt-in; WRFDA ``use_radarobs``, :mod:`woof.da.var.radar_wrfda`): ``radar`` is WRFDA's
     ``ob.radar`` (a path or a list of ``RadarSite``) for 3D-Var, or one per slot (``obNN.radar``) with
-    ``fgat``; ``radar_options`` a :class:`~woof.da.var.radar_wrfda.RadarOptions`.  Radial velocity
-    only; its reports are filtered by the assimilation window.
+    ``fgat``; ``radar_options`` a :class:`~woof.da.var.radar_wrfda.RadarOptions`: radial
+    velocity, retrieved hydrometeors and humidity.  An ensemble or 4DEnVar takes them too.  The reports are filtered by the assimilation window.
 
     ``be_config`` is the :class:`~woof.da.var.be_dat.BeConfig` of ``da_setup_be_regional``'s
     namelist settings (default: WRFDA's).  ``cloud_cv_options`` 2 or 3 (opt-in; 3D-Var, FGAT,
@@ -675,8 +675,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     if lightning is not None:
         _lightning_refusals(lightning, fgat)
     if radar is not None:
-        _radar_refusals(radar, fgat, var4d=var4d, ensemble=ensemble, multi_inc=multi_inc, options=radar_options,
-                        cloud=cloud)
+        _radar_refusals(radar, fgat, var4d=var4d, multi_inc=multi_inc, options=radar_options, cloud=cloud)
     timings = {}
     t0 = time.perf_counter()
     fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(
@@ -736,12 +735,14 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
 
                 rterm, rreport = _radiance_term_slots(rad, radiances, fgat, states, proj, window, crtm,
                                                       radiance_qc, varbc)
+            div = None if radar is None else _radar_innovations(radar, fgat, states, fg, xb, proj, window,
+                                                                radar_options)
             return _analyse_4denvar(b, fg, xb, grid, iv, ensemble, hybrid, vertloc, window, len(fgat), tier=tier,
                                     ntmax=ntmax, eps=eps, max_ext_its=max_ext_its, check_rh=check_rh, write=write,
                                     timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
                                     precondition_cg=precondition_cg,
                                     report_fit=bool(radiances) if report_fit is None else bool(report_fit),
-                                    lightning=liv, radiance=rterm, radiance_report=rreport, varbc=varbc)
+                                    lightning=liv, radar=div, radiance=rterm, radiance_report=rreport, varbc=varbc)
     if multi_inc == 2:   # da_get_innov_vector.inc:185-187
         from . import multi_inc as mi
 
@@ -767,13 +768,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     if radar is not None:
         from . import radar_wrfda as rw
 
-        if fgat is None:
-            div = rw.innovations(rw.radar_obs(radar, proj, **window), rw.radar_background(fg, xb),
-                                 options=radar_options)
-        else:
-            div = rw.innovations_fgat(rw.radar_obs_fgat(radar, proj, **window),
-                                      rw.radar_backgrounds(fgat, [x for x, _ in states], fg, xb),
-                                      options=radar_options)
+        div = _radar_innovations(radar, fgat, states, fg, xb, proj, window, radar_options)
         terms.append(rw.RadarTerm(div, xb, with_hydro=cloud))
         dreport = _radar_report(div)
     rterm = rreport = None
@@ -838,7 +833,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
 
 
 def _analyse_4denvar(b, fg, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots, *, ntmax, eps, max_ext_its,
-                     check_rh, write, timings, t0, report_fit=False, tier="reference", lightning=None,
+                     check_rh, write, timings, t0, report_fit=False, tier="reference", lightning=None, radar=None,
                      radiance=None, radiance_report=None, varbc=None, **cg_kw) -> VarResult:
     """:func:`analyse`'s 4DEnVar (:mod:`woof.da.var.envar4d`), after FGAT's innovations.
 
@@ -858,7 +853,7 @@ def _analyse_4denvar(b, fg, xb, grid, iv, ensembles, hybrid, vertloc, window, ns
     ifgat_ana = fm.time_slots(nslots, window["time_window_min"], window["analysis_date"],
                               window["time_window_max"])[1]
     cost = e4.envar_cost(b, xb, iv, ensembles, hybrid, vertloc=vertloc, tier=tier, lightning=lightning,
-                         radiance=radiance)
+                         radar=radar, radiance=radiance)
     timings["setup_s"] = time.perf_counter() - t0
     t1 = time.perf_counter()
     d0 = [np.array(d, dtype=np.float64) for d in cost.d]
@@ -885,7 +880,7 @@ def _analyse_4denvar(b, fg, xb, grid, iv, ensembles, hybrid, vertloc, window, ns
     return VarResult(log="".join(r.log for r in results), cg=results, cvt=cvt, xa=xa, wrf=wrf, xb=xb, grid=grid,
                      nobs=sum(int(np.sum(getattr(t, "parts", [t])[0].mask)) for t in cost.term.terms),
                      timings=timings, fit=fit, lightning=_lightning_report(lightning) if lightning is not None else None,
-                     radiance=radiance_report)
+                     radar=_radar_report(radar) if radar is not None else None, radiance=radiance_report)
 
 
 def _hybrid4d_increment(u, cv, how: str) -> dict:
@@ -1210,12 +1205,12 @@ def _lightning_refusals(lightning, fgat) -> None:
         raise ValueError(f"FGAT/4D-Var needs one lightning file per slot (ob01.lightning ..), {len(fgat)} here")
 
 
-def _radar_refusals(radar, fgat, *, var4d, ensemble, multi_inc, options=None, cloud=True) -> None:
+def _radar_refusals(radar, fgat, *, var4d, multi_inc, options=None, cloud=True) -> None:
     """One radar file for 3D-Var, one per slot with ``fgat`` (WRFDA's ``ob.radar`` / ``obNN.radar``)."""
-    for on, what in ((var4d is not None, "4D-Var"), (ensemble is not None, "an ensemble"),
-                     (multi_inc, "multi_inc")):
+    for on, what in ((var4d is not None, "4D-Var"), (multi_inc, "multi_inc")):
         if on:
-            raise NotImplementedError(f"radar observations with {what} are not ported (3D-Var and FGAT are)")
+            raise NotImplementedError(f"radar observations with {what} are not ported (3D-Var, FGAT, the hybrid "
+                                      "3DEnVar and 4DEnVar are)")
     if options is not None and options.use_rhv and not cloud:
         raise ValueError("hydrometeors retrieved from radar (use_rhv) need hydrometeor control variables: "
                          "cloud_cv_options 2 or 3 (WRFDA runs without them and changes nothing)")
@@ -1224,6 +1219,16 @@ def _radar_refusals(radar, fgat, *, var4d, ensemble, multi_inc, options=None, cl
         raise ValueError("3D-Var takes one radar file (WRFDA's ob.radar); one per slot is FGAT's")
     if fgat is not None and (not many or len(radar) != len(fgat)):
         raise ValueError(f"FGAT needs one radar file per slot (ob01.radar ..), {len(fgat)} here")
+
+
+def _radar_innovations(radar, fgat, states, fg, xb, proj, window, options):
+    """3D-Var's radar innovations, or FGAT's slot by slot (``states``: each slot's ``(xb, grid)``)."""
+    from . import radar_wrfda as rw
+
+    if fgat is None:
+        return rw.innovations(rw.radar_obs(radar, proj, **window), rw.radar_background(fg, xb), options=options)
+    return rw.innovations_fgat(rw.radar_obs_fgat(radar, proj, **window),
+                               rw.radar_backgrounds(fgat, [x for x, _ in states], fg, xb), options=options)
 
 
 def _radar_report(div) -> dict:
