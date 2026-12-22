@@ -242,6 +242,23 @@ def test_the_tape_on_the_card_gives_the_spilled_tapes_words(window, monkeypatch)
     monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", "0")
     host = run.ad(seed)
     assert all(np.array_equal(card[k], host[k]) for k in card)
+    # the card runs out under the large budget: the step is taken again with the smallest one
+    import cupy as cp
+    from woof.hex.ad.compiled import engine, tape
+
+    monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", "9")
+    real, budgets = engine.run_dycore_uncheckpointed_adjoint, []
+
+    def short(*args, max_vram_bytes, **kw):
+        budgets.append(max_vram_bytes)
+        if max_vram_bytes > tape.LEAST_TAPE_BYTES:
+            raise cp.cuda.memory.OutOfMemoryError(1, 1)
+        return real(*args, max_vram_bytes=max_vram_bytes, **kw)
+
+    monkeypatch.setattr(engine, "run_dycore_uncheckpointed_adjoint", short)
+    again = run.ad(seed)
+    assert budgets[0] == 9 * 1024**3 and set(budgets[1:]) == {tape.LEAST_TAPE_BYTES}
+    assert all(np.array_equal(card[k], again[k]) for k in card)
 
 
 def test_the_tape_budget_follows_free_memory(monkeypatch):

@@ -424,18 +424,31 @@ class WindowTrajectory:
         per = m.steps_per_slot
         a = {k: np.zeros(self.steps[0][k].shape) for k in PROGNOSTIC}
         live = [k for k, f in enumerate(forcings) if f]
-        from ..ad.compiled.tape import tape_budget_from_free
+        from ..ad.compiled.tape import LEAST_TAPE_BYTES, tape_budget_from_free
         budget = tape_budget_from_free()   # past it a step's snapshots go to the host and back
+
+        def back(s, a, budget):
+            first = s == 1
+            return e.run_dycore_uncheckpointed_adjoint(
+                m.dycore, m._cache, self.steps[s - 1], 1, a, registry=None, use_fast_gather=True,
+                rebuild_saved_on_entry=first, return_saved_grads=not first, precision="f64", max_vram_bytes=budget)
+
         for s in range(live[-1] * per if live else 0, -1, -1):
             if s % per == 0 and forcings[s // per]:
                 for k in PROGNOSTIC:
                     a[k] = a[k] + np.asarray(forcings[s // per][k], dtype=np.float64)
             if s:   # back over the step that made state s
-                first = s == 1
-                a, info = e.run_dycore_uncheckpointed_adjoint(
-                    m.dycore, m._cache, self.steps[s - 1], 1, a, registry=None, use_fast_gather=True,
-                    rebuild_saved_on_entry=first, return_saved_grads=not first, precision="f64",
-                    max_vram_bytes=budget)
+                done = None
+                try:
+                    done = back(s, a, budget)
+                except (MemoryError, RuntimeError) as error:   # the reverse wraps the pool's error
+                    if budget <= LEAST_TAPE_BYTES or "OutOfMemoryError" not in repr(error):
+                        raise
+                if done is None:   # outside the handler, so the failed attempt's arrays are gone
+                    e.cp.get_default_memory_pool().free_all_blocks()
+                    budget = LEAST_TAPE_BYTES
+                    done = back(s, a, budget)
+                a, info = done
                 self._handled(info["unhandled_kernels"])
                 if info["n_nan"]:
                     raise FourDRefusal(f"the adjoint of step {s} is not finite")

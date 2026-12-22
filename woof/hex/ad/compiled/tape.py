@@ -174,7 +174,11 @@ def _release_pinned(buf, *, event=None, dev_id: int | None = None) -> None:
             _PINNED_POOL.append((eff_dev, event, full))
 
 
-def tape_budget_from_free(least: int = 4 * 1024**3) -> int:
+#: the 4D-Var window's smallest tape budget, and what it falls back to when the card runs out
+LEAST_TAPE_BYTES = 4 * 1024**3
+
+
+def tape_budget_from_free(least: int = LEAST_TAPE_BYTES) -> int:
     """Bytes of card memory a step's tape may take: ``HEX_AD_TAPE_VRAM_GB`` when set, else half of what is free,
     and never below ``least``.  Free counts the pool's unused blocks and respects the pool's limit."""
     if os.environ.get("HEX_AD_TAPE_VRAM_GB", "").strip():
