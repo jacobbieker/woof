@@ -38,6 +38,8 @@ specifics here.
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
   - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
+  - [Digital filter initialisation on hex (opt-in, DFL first)](#digital-filter-initialisation-on-hex-opt-in-dfl-first)
+  - [Moisture advection for the column suites' cumulus schemes (default change)](#moisture-advection-for-the-column-suites-cumulus-schemes-default-change)
   - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
   - [Hex reads outside an allocation: refusals and zeroed scratch (W09)](#hex-reads-outside-an-allocation-refusals-and-zeroed-scratch-w09)
@@ -46,6 +48,7 @@ specifics here.
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
   - [Chemistry on the hex mesh](#chemistry-on-the-hex-mesh)
+  - [SFIRE on the hex mesh: a fire patch (in progress, opt-in)](#sfire-on-the-hex-mesh-a-fire-patch-in-progress-opt-in)
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
   - [Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request](#noah-mp-follows-wrf-471s-submodule-e5c0859-at-the-users-request)
@@ -2354,6 +2357,26 @@ config_convection_scheme=cu_ntiedtke` is an opt-in that removes most of it (Gulf
 cloud water and does not meet the coupled wake gate. No default changed. Numbers and caveats: PHYSICS.md, "Hex
 `convection_permitting` on warm-pool oceans".
 
+### Moisture advection for the column suites' cumulus schemes (default change)
+
+With `--physics-suite arwen_mpas_column` the moisture-advection rate handed to the cumulus schemes was zero under
+the default `config_monotonic`. `cu_physics` 3, 5, 6, 16 and 93 now read MPAS v8.4.2's `(qv_new - qv_old)/dt`, in
+correct and exact mode. The suite can pick Grell-Freitas (3) by itself, so a run that names no scheme can change.
+MPAS-suite runs, the default, already formed the rate.
+
+Convective rain after 1 h (CUDA, 3,531 cells at 5 km, 149 levels, limited area, one case), in mm:
+
+| `cu_physics` | interior mean | edge-ring mean | largest edge cell |
+|---|---|---|---|
+| 3 Grell-Freitas | 0.154 -> 0.176 | 0.325 -> 0.165 | 5.5 -> 2.2 |
+| 5 Grell-3D | 0.236 -> 0.245 | 4.03 -> 0.27 | 230.5 -> 3.7 |
+| 6 Tiedtke | 0.00001 -> 0.044 | 0.00004 -> 0.00003 | 0.02 -> 0.02 |
+| 16 New Tiedtke | 0.0051 -> 0.0053 | 0.0185 -> 0.0081 | 1.65 -> 0.34 |
+| 93 Grell-Devenyi | 0.278 -> 0.296 | 0.386 -> 0.290 | 3.5 -> 3.2 |
+
+With `cu_physics = 0` every word of the history files is the same as before (33,787,023 compared). These runs were not compared with
+observations.
+
 ### Eddy sponge on a limited-area mesh (opt-in)
 
 `config_rayleigh_damp_eddy_reference = "boundary"` (with
@@ -2380,6 +2403,44 @@ gated on its properties.
   the clock.
 - **Graphs:** the run's dynamics subcycles stay eager (no CUDA subcycle
   graph replay), since the host forms the driving wind at each stage.
+
+### Digital filter initialisation on hex (opt-in, DFL first)
+
+MPAS-A has no digital filter initialisation (DFI); hex now runs WRF's
+(`share/dfi.F`, byte-identical in WRF 4.6.1, 4.7.1 and 4.8.1), off by
+default. Phase 1 is DFL (`dfi_opt = 1`, digital filter launch) on the MPAS
+suite route, the hex default, on one CUDA card at a fixed step from a fresh
+start (`woof/hex/dfi.py`):
+
+- **Setting it:** `woof hex forecast --dfi-opt 1 [--dfi-nfilter N]
+  [--dfi-cutoff-seconds S] [--dfi-fwdstop-seconds S]`; WRF's defaults
+  (filter 7, Dolph; 3600 s cutoff; a 3600 s window). WRF's limits on the
+  controls apply (`woof.dfi_control`), and the window midpoint must be a
+  whole number of steps.
+- **What runs:** a filter leg integrates forward over the window, summing
+  hex's prognostic state (rho_zz, rho_zz theta_m, rho_zz u, rho_zz w and every
+  scalar, the scalars floored at zero as WRF floors moisture) after every
+  step, step 0 included, with WRF's coefficients. It seals the route's own
+  checkpoint at the window midpoint and writes the filtered state, with the
+  saved diagnostics rebuilt from it on the card, to
+  `dfi-filter/dfi-filtered.pkl`. The forecast then resumes from that
+  checkpoint with the filtered state in place of the carried one; as in WRF,
+  it starts at the window midpoint. `dfi-initialization.json` records the
+  options, the pass, the coefficients' sha256 and the checkpoint the state was
+  filtered for (the forecast refuses any other).
+- **Shared with the WRF route, not copied:** the coefficients and the pass
+  schedule come from the Rust DFI runtime (`tools/dfi-runtime`), which is
+  word-checked against compiled WRF `dfi.F` for every `dfi_nfilter`; the sums
+  and the normalisation run in the WRF route's `dfi.cu` row kernels.
+- **Differences from WRF:** WRF filters its own variables (u, v, w, theta,
+  geopotential, mu, moisture); hex filters its prognostics. WRF resets snow,
+  canopy water, skin and soil fields to the analysis after the filter; here
+  they, and the physics, chemistry, stochastic and coupled-component state,
+  continue from the unfiltered integration at the midpoint.
+- **Refused by name (later phases):** `dfi_opt` 2 and 3 (DDFI and TDFI need a
+  backward integration), `dfi_savehydmeteors = 1`, the WOOF column route,
+  Metal and host backends, the adaptive step, LTS, same-host ranks, moving
+  regions, IAU, and a run that is itself a restart or a DA insert.
 
 ### Thompson cloud-collection table overrun (OB1)
 
@@ -2451,6 +2512,13 @@ ahead-of-time pack (no preset sets `edmf_dd`). The RRFS MYNN-SFC `qstar` read is
 reader, `m_land_yang_2008`, computes `qstar2` and never uses it (`zq = zt`), so no output word depends on it.
 Fixtures: `components/hex/tests/w09_fixtures/` (uint32 words), gated by
 `components/hex/tests/test_w09_correct_definitions_v842.py`.
+
+GFS surface group coupling switches. `GfsSurfaceSettings` (`woof/core/gfs_surface.py`) carries `cplflx`, `cplice`
+and `use_oceanuv`, all off (GFS v17 runs uncoupled), and the binary64 surface group passes them to
+`GFS_surface_composites_pre`, `sfc_diff`, `sfc_ocean` and `sfc_diag` where those launches used to hard-code 0.
+Defaults are unchanged. Only the surface-group kernels read them: the `gfs_v17` suite host builds its settings
+with all three off (the binary32 group refuses them on), because NSST, the PBL and `GFS_surface_generic_post` do not read them yet, and the NSST
+state and its `xlon`/`sinlat` inputs stay in `woof.ocean.nsst`, not in the surface buffer.
 
 ### Binary32 words of the GFS v17 physics kernels (reference fixtures)
 
@@ -2627,6 +2695,34 @@ so the coupled plume responds. No level-set kernel changes. With no plan,
 results are byte-identical; exact mode refuses a plan. Details:
 [docs/fire-suppression.md](../fire-suppression.md).
 
+### SFIRE on the hex mesh: a fire patch (in progress, opt-in)
+
+`woof.hex.fire_patch` puts a regular SFIRE fire grid under a region of hex
+cells and couples it to the resident hex dycore, two-way. The fire is the
+WRF route's SFIRE, called unchanged (`woof.core.sfire.FireState`, and
+`woof.core.sfire_atm` for the fire-wind log law and the heat and water
+release); only the exchange is new. The fire grid lies on the tangent plane
+at the patch centre, in WRF's ideal fire coordinates (metres from the patch's
+south-west corner), so ignition lines are written as for a WRF ideal fire.
+Once per step, from the step-start state, each cell's wind is fitted to its
+edges' normal winds, taken to `fire_wind_height` by WRF's log law and
+interpolated linearly onto the fire grid in the triangles of cell centres;
+the fire advances; each fire cell's heat and water go whole to the Voronoi
+cell holding it (exactly conservative; a fixed-order sum, deterministic);
+and WRF's exponential (or truncated-Gaussian) release turns them into theta
+and qv tendencies, held through every RK stage of the step as WRF holds
+RTHFRTEN and RQVFRTEN. With no patch nothing is imported or launched, and a
+patch with `fire_atm_feedback = 0` leaves every atmosphere word as the run
+without one. Phase 1 is a Python API with an idealised case
+(`woof.verify.cases.hex_fire_patch`: flat ground, constant fuel, CUDA, one
+card, fixed step, no restart). Its oracle is the WRF route on the same fire
+grid (an ARW twin in the same fire-grid wind): the same fire cells burn,
+one-way and coupled (measured on CUDA: identical burnt cells and head after
+two minutes), and the columns receive the fire's power and water to 2e-4. Everything
+phase 1 does not carry (fuel-moisture model, terrain, real fuel, crown fire,
+spotting, suppression, smoke, limited-area meshes, Metal) is refused by name.
+A forecast-door flag with restart, then crown fire, follow.
+
 ## Coupled components (hydrology, ocean, sea ice, land ice)
 
 ### WRF-Hydro and NEMO coupling, as explicit opt-ins
@@ -2645,6 +2741,15 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.
+- `--wrf-hydro-version wrf_481` (`[wrf_hydro] version = "wrf_481"`,
+  opt-in) follows WRF 4.8.1's `hydro/` instead. Only one routed word
+  differs from 4.7.1: on Route_Link reaches (`channel_option` 1 or 2) a
+  lake's reservoir reach passes its outflow downstream. WRF 4.7.1 overwrites
+  that outflow with zero, so the lake's water never leaves it. The 4.8.1
+  route also reads an empty `diversions_file`. A named one is refused,
+  because diversions act only under `UDMP_OPT = 1`. The default stays
+  `wrf_471`, word for word. Graded bitwise against WRF 4.8.1's `hydro/`
+  compiled whole (reach routing and the coupled reach variants).
 - Hex's cell-to-grid exchange runs on the GPU by default. The overlap
   weights stay on the device and nothing goes through the host at the LSM
   step. Its words match the host route's on the same machine: it sums in
