@@ -1751,6 +1751,8 @@ def test_the_registry_parts_that_moved_since_the_last_release_are_accounted_for(
         "components.microphysics.options.wsm5-mp4",
         "components.microphysics.options.wsm6-mp6",
         "components.microphysics.options.wsm7-mp24",
-        # Grell-Freitas reads cu_diag too (knob_gained_a_reading_scheme).
+        # Grell-Freitas reads cu_diag, and the averaging window under it
+        # (knob_gained_a_reading_scheme).
+        "parameters.convtrans_avglen_m",
         "parameters.cu_diag",
         "parameters.time_step_sound"]

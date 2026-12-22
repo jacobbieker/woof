@@ -145,6 +145,10 @@ def test_arm_without_a_table_is_none_and_multi_rank_is_refused(monkeypatch, tmp_
     with pytest.raises(nest_triggers.NestTriggerRefusal, match="one card"):
         look_mod.arm(args, None, mesh=None, owned_cells=1, start="2025-05-19_12:00:00", steps=1, dt=90.0,
                      out=tmp_path, cp=np, ported_framework=True, multi_rank=True)
+    # a resumed run: the checkpoint holds no firings
+    with pytest.raises(nest_triggers.NestTriggerRefusal, match="cannot resume from a checkpoint"):
+        look_mod.arm(args, None, mesh=None, owned_cells=1, start="2025-05-19_12:00:00", steps=1, dt=90.0,
+                     out=tmp_path, cp=np, ported_framework=True, multi_rank=False, resumed=True)
 
 
 def test_start_record_is_one_writer_for_both_routes(tmp_path):

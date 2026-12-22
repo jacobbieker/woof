@@ -150,7 +150,7 @@ class NestLook:
 
 def arm(arguments: Any, config: Any, *, mesh: Any, owned_cells: int, start: str, steps: int, dt: float,
         out: Any, cp: Any, ported_framework: bool, multi_rank: bool,
-        qv_index: int | None = None) -> NestLook | None:
+        resumed: bool = False, qv_index: int | None = None) -> NestLook | None:
     """The armed look for this run, or None when it names no ``[hex_nests]`` table."""
 
     import os
@@ -166,6 +166,11 @@ def arm(arguments: Any, config: Any, *, mesh: Any, owned_cells: int, start: str,
         raise nest_triggers.NestTriggerRefusal(
             f"[{nest_triggers.TABLE}] trigger looks run on one card on the MPAS-physics route: this run splits "
             "the mesh across cards, so no rank holds the whole trigger area. Run the triggered parent on one card")
+    if resumed:
+        raise nest_triggers.NestTriggerRefusal(
+            f"[{nest_triggers.TABLE}] trigger looks cannot resume from a checkpoint on the MPAS-physics route: its "
+            "checkpoint does not carry the look's firings, sustain counters and cooldown, so a nest already fired "
+            "could fire again. Run the triggered parent from its start (it may write checkpoints)")
     trigger = nest_triggers.arm_loop(
         table_path, run_dir=Path(out), start_text=str(start), start_step=0, dt_s=float(dt),
         parent_seconds=float(steps) * float(dt), mesh=mesh, owned_cells=int(owned_cells),
