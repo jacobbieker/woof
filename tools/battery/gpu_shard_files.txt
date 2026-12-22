@@ -258,8 +258,9 @@ tests/test_openbc.py
 tests/test_diff6.py
 tests/test_diff6_boundary_face.py
 tests/test_smag2d.py
-# 3.0.8, experimental GPUWM_SMAG_W_STRESS_CACHE: the W face-deformation route
-# writes wrf_smag_hd_w's words on 16 shape and boundary cases.
+# The W face-deformation route (default; GPUWM_SMAG_W_STRESS_CACHE)
+# writes wrf_smag_hd_w's words on 16 shape and boundary cases, and again
+# in a fast and a strict child process.
 tests/test_smag_w_stress_cache.py
 tests/test_smag3d.py
 tests/test_terrain_dynamics.py
@@ -2757,6 +2758,7 @@ tests/test_wrfsolar_eps_wrf471_oracle.py
 tests/test_wrfsolar_eps_wrf481_oracle.py
 tests/test_wsm6_workspace.py
 tests/test_wsm_wdm_256_levels_gpu.py
+tests/test_wsm_wdm_1024_levels_gpu.py
 tests/test_x1_review_host.py
 tests/test_ysu_surface_heat_exner.py
 tests/test_ysu_tile_width.py
@@ -2820,3 +2822,4 @@ tests/test_ntiedtke_post_run_parity.py
 tests/test_ntiedtke_prep_parity.py
 tests/test_ntiedtke_uscale_parity.py
 tests/test_ntiedtke_workspace.py
+tests/test_flg_column_chunks.py

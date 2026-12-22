@@ -132,91 +132,111 @@ def composed_units() -> list[str]:
     return out
 
 
-#: Level macros a unit declares that size nothing a deeper column changes.
+#: Level macros a kernel declares that :func:`tier_units` leaves out, and why.
 UNTIERED_LEVEL_MACROS = {
     "KF_KMAX": "the frames are sized by the run-time nz (woof/core/kf.py)",
     "MYJ_KMAX": "one build serves every admitted depth",
-    "SBU_KMAX": "one build serves every admitted depth",
     "DENG_KMAX": "one build serves every admitted depth",
-    "WSM6_KMAX": "one build; the column arrays are in a device workspace",
+    "CAM_LEVELS": "CAM radiation is refused by name on Metal (woof/core/cam3.py)",
     "RUC_NZS": "soil levels, not atmosphere levels",
-    "MAXLAY": "the GFS v17 radiation, compiled at the run's own depth",
 }
 
 
 def tier_units() -> dict[str, tuple]:
-    """``{name: (unit, defines)}`` for every level-tiered unit at every depth
-    its loader compiles.  A unit compiled at exactly ``nz`` is taken at a few
-    depths up to its cap, or up to 1024 when it has none."""
+    """``{name: (unit, defines)}``: every level-tiered unit at every depth its
+    loader compiles, with the integer defines a default (correct-mode) run
+    adds.  A unit compiled at exactly ``nz`` is taken at a few depths up to
+    its cap, or up to 1024 when it has none."""
     from woof.core import column_workspace, ieva_constants, morrison_aero, ntu, sase_limits
     from woof.core import wdm6_constants as wdm, wsm_family, wsm3_constants as wsm3, wsm6_constants as wsm
+    from woof.core.boulac import BOULAC_DOWN_SIGN_DEFINE
+    from woof.core.flg_levels import nvx_defines
+    from woof.core.kf import CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
     from woof.ingest import vert
     exact = (64, 128, 256, 512, 1024)
-    wdm7 = wdm.WDM6_KERNEL_LEVEL_TIERS
+    hail = (("WDM_HAIL", 1), ("WDM7_POSITIVE_RAIN_TRANSPORT", 1), ("WDM7_WRF481", 1),
+            ("WDM7_CONSERVING_RAIN_FALL", 1))
+    surface = {name: ((f"{name.upper()}_PLM_SURFACE", 1),) for name in ("wsm3", "wsm5", "wsm6", "wsm7", "wdm6")}
+    mskf = (("GPUWM_MSKF_NO_AEROSOL", 1),) + CAPPED_DOWNDRAFT_RAIN_FLOOR_DEFINES
     rows = [
         ("acoustic", "WPHI_MAX_LEV", (129, 193, 257, 385, 513, 769, 1025), ()),
         ("ieva", "IEVA_KMAX", ieva_constants.IEVA_LEVEL_TIERS, ()),
-        ("wsm3", "WSM3_KMAX", wsm3.WSM3_KERNEL_LEVEL_TIERS, ()),
-        ("wsm5", "WSM5_KMAX", wsm.WSM5_KERNEL_LEVEL_TIERS, ()),
-        ("wsm7", "WSM7_KMAX", wsm_family.row(24).level_tiers, ()),
+        ("wsm3", "WSM3_KMAX", wsm3.WSM3_KERNEL_LEVEL_TIERS, surface["wsm3"]),
+        ("wsm5", "WSM5_KMAX", wsm.WSM5_KERNEL_LEVEL_TIERS, surface["wsm5"]),
+        ("wsm6", "WSM6_KMAX", (256, 1024), surface["wsm6"]),
+        ("wsm7", "WSM7_KMAX", wsm_family.row(24).level_tiers, surface["wsm7"]),
         ("wdm5", "WDM5_KMAX", wdm.WDM5_KERNEL_LEVEL_TIERS, ()),
-        ("wdm7", "WDM6_KMAX", wdm7, (("WDM_HAIL", 1),)),
-        ("wdm7", "WDM6_KMAX", wdm7, (("WDM_HAIL", 1), ("WDM7_POSITIVE_RAIN_TRANSPORT", 1), ("WDM7_WRF481", 1),
-                                     ("WDM7_CONSERVING_RAIN_FALL", 1))),
+        ("wdm6", "WDM6_KMAX", (256, 1024), surface["wdm6"]),
+        ("wdm7", "WDM6_KMAX", wdm.WDM6_KERNEL_LEVEL_TIERS, (("WDM_HAIL", 1),)),
+        ("wdm7", "WDM6_KMAX", wdm.WDM6_KERNEL_LEVEL_TIERS, hail),
         ("refl", "REFL_KMAX", exact[:3], ()),
-        ("wdm6_refl", "REFL_KMAX", (64, 128, 256), ()),
-        ("wdm7_refl", "REFL_KMAX", (64, 128, 256), ()),
+        ("wdm6_refl", "REFL_KMAX", exact[:3], ()),
+        ("wdm7_refl", "REFL_KMAX", (256,), ()),
+        ("gsfcgce_refl", "REFL_KMAX", exact, ()),
+        ("thompson", "THOMPSON_KMAX_GENERIC", (256, 512, 1024), ()),
+        ("thompson_aerosol_sed", "THOMPSON_AA_KMAX_GENERIC", (256, 512, 1024), ()),
         ("lin", "LIN_KMAX", (128, 256, 512), ()),
         ("lin_refl", "REFL_KMAX", (64, 256, 512), ()),
-        ("morrison_aero", "MA_KMAX", morrison_aero.KMAX_TIERS, (("MA_T0_MILLIKELVIN", 273150),)),
+        ("morrison_aero", "MA_KMAX", morrison_aero.KMAX_TIERS, (("MA_T0_MILLIKELVIN", 300000),)),
+        ("morrison_aero", "MA_KMAX", morrison_aero.KMAX_TIERS,
+         (("MA_T0_MILLIKELVIN", 300000), ("MA_POSITIVE_SEDIMENTATION", 1))),
         ("morrison_aero_refl", "REFL_KMAX", (64, 256), ()),
         ("ntu", "NTU_KMAX", ntu.KMAX_TIERS, ()),
-        ("boulac", "BOULAC_KMAX", (128, 256), ()),
+        ("sbu_ylin", "SBU_KMAX", (64, 128, 256), ()),
+        ("boulac", "BOULAC_KMAX", (128, 256), tuple(BOULAC_DOWN_SIGN_DEFINE)),
         ("qnsepbl", "QNSE_KMAX", (128, 256), ()),
         ("sase", "SASE_KMAX", sase_limits.KMAX_TIERS, (("SASE_TPB", sase_limits.THREADS_PER_BLOCK),)),
         ("ysu", "YSU_KMAX", (256, 512, 1024), ()),
+        ("ysu_480", "YSU_KMAX", (256, 512, 1024), ()),
         ("eeps", "EEPS_NZ", exact, ()),
-        ("mskf", "MSKF_KMAX", (160, 256, 512, 1024), ()),
-        ("gf", "GF_KMAX", (40,) + exact, ()),
+        ("mskf", "MSKF_KMAX", (160, 256, 512, 1024), mskf),
+        ("gf", "GF_KMAX", (40,) + exact, (("GF_DEEP_EVAP_BOOKING", 1),)),
         ("gsfcsw", "GSFC_KMAX", (128, 256), ()),
         ("gsfcgce4ice_aux", "G4_AUX_KMAX", exact, ()),
         ("goddard", "GDD_MAX_LEVELS", (32, 64, 128, 256), ()),
-        ("cam3_emissivity", "CAM_LEVELS", (64, 128, 256),
-         (("CAM_LONGWAVE_MODE", 1), ("CAM_SHORTWAVE_MODE", 1))),
         ("rrtmgp_rte", "RRTMGP_MAX_LAYERS", exact, ()),
         ("rrtmg_lw", "RLW_MAXLAY", exact[1:], ()),
+        ("gfs_rrtmgp", "MAXLAY", (64, 128, 256), ()),
         ("chem_vertmx", "CHEM_NZ", (64, 128, 256), ()),
         ("vert_interp", vert._WRF_VI_DEFINE, vert.WRF_VERT_INTERP_LEVEL_TIERS, ()),
+        ("tempo_v3.2.5", "TEMPO_NZ_MAX", (64, 128, 256), (("TEMPO_GEN", 325),)),
     ]
-    out = {}
-    for unit, macro, depths, extra in rows:
-        for depth in depths:
-            defines = ((macro, int(depth)),) + tuple(extra)
-            out[f"tier:{unit}[" + ",".join(f"{k}={v}" for k, v in defines) + "]"] = (unit, defines)
-    deep = [(unit, nz) for unit in column_workspace.UNITS for nz in exact]
-    deep += [(unit, nz) for unit in column_workspace.FRAME_UNITS for nz in exact[3:]]
-    for unit, nz in deep:
-        defines = column_workspace.unit_defines(unit, nz)
-        if unit == "wdm7":
-            defines += (("WDM_HAIL", 1),)
-        out[f"tier:{unit}[" + ",".join(f"{k}={v}" for k, v in defines) + "]"] = (unit, defines)
-    return out
+    units = [(unit, ((macro, int(depth)),) + tuple(extra)) for unit, macro, depths, extra in rows for depth in depths]
+    units += [("flg_column", (("FLG_NV1", nz + 1),) + tuple(nvx_defines(nz))) for nz in (64, 100, 128, 256)]
+    units += [(unit, column_workspace.unit_defines(unit, nz)) for unit in column_workspace.UNITS for nz in exact]
+    units += [(unit, column_workspace.unit_defines(unit, nz) + (hail if unit == "wdm7" else surface.get(unit, ())))
+              for unit in column_workspace.FRAME_UNITS for nz in exact[3:]]
+    return {f"tier:{unit}[" + ",".join(f"{k}={v}" for k, v in defines) + "]": (unit, defines)
+            for unit, defines in units}
 
 
 def _tier_unit(name: str):
     """(source, options) of a :func:`tier_units` row, as its loader composes it."""
     unit, defines = tier_units()[name]
     from woof.core import kernels
-    if unit in ("morrison_aero", "morrison_aero_refl"):
+    values = dict(defines)
+    if unit in ("morrison_aero", "morrison_aero_refl", "mskf"):
         from woof.core.kernels.no_ftz import module_recipe_no_ftz
         return module_recipe_no_ftz(unit, defines)
     if unit == "ntu":
         from woof.core import ntu
-        return ntu.module_source(dict(defines)["NTU_KMAX"]), kernels.module_options("ntu")
+        return ntu.module_source(values["NTU_KMAX"]), ntu.compile_options()
+    if unit == "udm":
+        from woof.core import udm
+        return udm.module_source(values["UDM_COLUMN_KMAX"]), kernels.module_options("udm")
     if unit == "rrtmg_lw":
         from woof.core import rrtmg_lw
-        return rrtmg_lw._float_math(rrtmg_lw._gpu_source(dict(defines)["RLW_MAXLAY"])), ("-std=c++17", "--ftz=false")
-    return kernels.module_source_int_defines(unit, defines), kernels.module_options(unit)
+        return rrtmg_lw._float_math(rrtmg_lw._gpu_source(values["RLW_MAXLAY"])), ("-std=c++17", "--ftz=false")
+    if unit == "gfs_rrtmgp":
+        source, options = _loader_unit(unit)
+        return source, tuple(f"-DMAXLAY={values['MAXLAY']}" if o.startswith("-DMAXLAY") else o for o in options)
+    if unit.startswith("tempo_"):
+        from woof.core import tempo_fast, tempo_runtime
+        directory = tempo_runtime.kernel_dir(unit.removeprefix("tempo_"))
+        return tempo_fast.kernel_source(directory), (
+            "-std=c++17", f"-I{Path(directory).resolve()}", *(f"-D{k}={v}" for k, v in defines), "--fmad=false")
+    options = (kernels.UNFLUSHED_OPTIONS if unit in ("wsm5", "wsm7") else kernels.module_options(unit))
+    return kernels.module_source_int_defines(unit, defines), options
 
 
 def hex_inventory() -> list[dict]:
@@ -313,7 +333,8 @@ def census_one(name: str, retain: bool, translate_only: bool = False) -> dict:
         cls = "source_error" if "does not parse" in text or "preprocessing failed" in text else "refused"
         return {"unit": name, "class": cls, "message": text[:600], "key": _normalise(text.splitlines()[-1] if cls == "refused" else text.splitlines()[1] if len(text.splitlines()) > 1 else text)}
     except CompileError as exc:
-        lines = [l for l in str(exc).splitlines() if "error:" in l]
+        # no "error:" line: the compiler service died (XPC_ERROR_CONNECTION_INTERRUPTED)
+        lines = [l for l in str(exc).splitlines() if "error:" in l] or str(exc).splitlines()[1:]
         first = lines[0] if lines else str(exc)
         return {"unit": name, "class": "metal_error", "message": "\n".join(lines[:6])[:800],
                 "key": _normalise(first)}

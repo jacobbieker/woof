@@ -977,6 +977,7 @@ def test_the_wsm5_and_wdm7_tiers_that_crash_metals_compiler_are_out_of_line(unit
 
 def test_a_shared_pointer_array_points_to_device_memory():
     """The column workspace's base pointer sits in __shared__ memory and points into a device buffer."""
+    from woof.backend.translate import translate
     msl = translate("""
 __shared__ char* base[1];
 __device__ char* at(int i) { return base[0] + i; }

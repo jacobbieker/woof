@@ -1288,7 +1288,7 @@ TIGHTEN: dict[str, dict] = {
     "maxens3": {"type": "integer", "default": 16, "component_id": "cumulus", "read_when": {"cu_physics": 5}, "inactive_value_policy": "require-default"},
     "ensdim": {"type": "integer", "default": 144, "component_id": "cumulus", "read_when": {"cu_physics": 5}, "inactive_value_policy": "require-default"},
     "cu_diag": {"type": "integer", "default": 0, "enum": [0, 1], "component_id": "cumulus", "read_when_any": [{"cu_physics": 3}, {"cu_physics": 5}, {"cu_physics": 93}], "inactive_value_policy": "require-default"},
-    "convtrans_avglen_m": {"type": "number", "default": 30.0, "component_id": "cumulus", "read_when_any": [{"cu_physics": 5}, {"cu_physics": 93}, {"cu_physics": 3, "cu_rad_feedback": True}], "inactive_value_policy": "require-default"},
+    "convtrans_avglen_m": {"type": "number", "default": 30.0, "component_id": "cumulus", "read_when_any": [{"cu_physics": 5}, {"cu_physics": 93}, {"cu_physics": 3, "cu_rad_feedback": True}, {"cu_physics": 3, "cu_diag": 1}], "inactive_value_policy": "require-default"},
 }
 
 WRF_TYPE = {"integer": "integer", "real": "number",

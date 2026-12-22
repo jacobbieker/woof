@@ -15,7 +15,9 @@ The composed sources, the bounds, the registry and the memory gate are
 """
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 import sys
 
 import numpy as np
@@ -67,12 +69,25 @@ def _rows(monkeypatch):
 
 # --- 1. words -------------------------------------------------------------
 
+def _moved(a, b):
+    """``name: words that differ (levels, columns, largest difference)``."""
+    out = []
+    for name in a:
+        x, y = np.ascontiguousarray(a[name]), np.ascontiguousarray(b[name])
+        moved = np.argwhere(x.view(f"u{x.itemsize}") != y.view(f"u{y.itemsize}"))
+        if len(moved):
+            gap = np.nanmax(np.abs(x.astype(np.float64) - y.astype(np.float64)))
+            out.append(f"{name}: {len(moved)} (levels {sorted(set(moved[:, 0].tolist()))[:4]}, "
+                       f"columns {sorted(set(moved[:, -1].tolist()))[:4]}, {gap:.3g})")
+    return out
+
+
 def _in_frame(monkeypatch):
     """The same launchers with the arrays left in the thread's frame."""
     from woof.core import wsm_family
     # WSM7's modules are cached by tier: compile this arm's own.
     monkeypatch.setattr(wsm_family, "_module", wsm_family._module.__wrapped__)
-    monkeypatch.setattr(cw, "uses_workspace", lambda nz: False)
+    monkeypatch.setattr(cw, "uses_workspace", lambda nz, unit="": False)
     monkeypatch.setattr(cw, "unit_defines", lambda unit, nz: (
         (cw.FRAME_UNITS[unit], cw.capacity(nz)),))
 
@@ -94,13 +109,32 @@ def test_the_workspace_gives_the_frame_words(scheme, monkeypatch):
 def test_chunks_of_columns_give_the_words_of_one_launch(scheme, monkeypatch):
     monkeypatch.setattr(base, "NCOL", 80)
     monkeypatch.setattr(base._fields, "__defaults__", (80,))
-    whole = base._words(base._run(scheme, 300, steps=1)[0])
+    whole = base._run(scheme, 300, steps=1)[0]
     monkeypatch.setattr(cw, "WORKSPACE_BUDGET_BYTES", 1)
     from woof.core import wdm6, wsm6
     monkeypatch.setattr(wsm6, "wsm6_tile_limit", lambda nz: 32)
     monkeypatch.setattr(wdm6, "wdm6_tile_limit", lambda nz: 32)
-    parts = base._words(base._run(scheme, 300, steps=1)[0])
-    assert [n for n in whole if whole[n] != parts[n]] == []
+    parts = base._run(scheme, 300, steps=1)[0]
+    assert _moved(whole, parts) == []
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("scheme", ALL)
+@pytest.mark.parametrize("byte", (0x00, 0xFF))
+def test_the_words_do_not_depend_on_what_the_workspace_held(scheme, byte, monkeypatch):
+    """The arrays start as whatever the memory held: a value read before it is
+    written shows as a word that moves with the fill (0xFF is a NaN)."""
+    import cupy as cp
+    plain = base._run(scheme, 300, steps=1)[0]
+    empty = cp.empty
+
+    def filled(shape, dtype=float, *args, **kwargs):
+        out = empty(shape, dtype, *args, **kwargs)
+        out.reshape(-1).view(cp.uint8)[...] = byte
+        return out
+    monkeypatch.setattr(cp, "empty", filled)
+    held = base._run(scheme, 300, steps=1)[0]
+    assert _moved(plain, held) == []
 
 
 def _refl(kind, nz):
@@ -195,3 +229,115 @@ def test_the_priced_frames_are_what_the_driver_reports():
             if n > cw.WORKSPACE_FRAME_BYTES[u]}
     print(seen)
     assert not over
+
+
+# --- 3. the same column gives the same words wherever it runs -------------
+
+GROUP, COPIES = 32, 512
+#: On Metal WSM7 and WDM7 through the workspace gave whole threadgroups other
+#: words, in none of 20 launches of one process and 19 of 20 of the next: more
+#: launches in one process do not make up for few processes.  One bad run gave
+#: 12 of 10,240 copies; this takes 5,120 in each of six processes.
+PROCESSES, LAUNCHES = 6, 10
+REFL = ("wsm5", "wsm6", "wsm7", "wdm5", "wdm6", "wdm7", "thompson")
+#: WSM7 forced through the workspace: the known fault, run in every process.
+CONTROL = "control:wsm7:300"
+CASES = ([f"{kind}:{name}:{nz}" for nz in (300, 1000)
+          for kind, names in (("column", ALL), ("refl", REFL)) for name in names]
+         + ["column:udm:300"])
+
+
+def _udm(nz):
+    import cupy as cp
+    import test_deep_columns_gpu as deep
+
+    fields = {name: cp.concatenate([value] * COPIES, axis=-2)
+              for name, value in deep._udm_fields(nz).items()}
+    return {name: value.reshape(value.shape[:-2] + (COPIES, -1))
+            for name, value in deep._udm_run(fields).items()}
+
+
+def _odd_copies(kind, name, nz, launches):
+    """``{launch: {field: copies that differ from the first launch's first}}``."""
+    source, first, odd = base._fields, None, {}
+
+    def tiled(nz, ncol=None, *, seed=3):
+        return {k: np.concatenate([np.asarray(v)] * COPIES, axis=-1) if np.ndim(v) else v
+                for k, v in source(nz, GROUP, seed=seed).items()}
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setitem(base._CALL, "wsm6", _call_wsm6)
+        m.setitem(base._CALL, "wdm6", _call_wdm6)
+        for six in ("wsm6", "wdm6"):
+            m.setitem(base._CARRIES, six, SIX)
+        m.setattr(base, "NCOL", GROUP * COPIES)
+        m.setattr(base, "_fields", tiled)
+        if kind == "control":
+            from woof.core import wsm_family
+            m.setattr(cw, "METAL_THREAD_MEMORY", frozenset())
+            m.setattr(wsm_family, "_module", wsm_family._module.__wrapped__)
+        for launch in range(launches):
+            if name == "udm":
+                out = _udm(nz)
+            else:
+                out = ({"refl": _refl(name, nz)} if kind == "refl"
+                       else base._run(name, nz, steps=1)[0])
+                assert kind == "refl" or (out["s_rainnc"] > 0).any()
+                out = {n: np.ascontiguousarray(v) for n, v in out.items()}
+                out = {n: v.view(f"u{v.itemsize}").reshape(-1, COPIES, GROUP)
+                       for n, v in out.items()}
+            if first is None:
+                first = {n: v[..., :1, :].copy() for n, v in out.items()}
+            for n, v in out.items():
+                axes = tuple(a for a in range(v.ndim) if a != v.ndim - 2)
+                moved = np.flatnonzero((v != first[n]).any(axis=axes))
+                if moved.size:
+                    odd.setdefault(launch, {})[n] = moved.tolist()
+    return odd
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("nz", [60, 120, 250, 300, 1000])
+@pytest.mark.parametrize("scheme", ALL)
+def test_copies_of_the_same_columns_agree(scheme, nz):
+    """Every threadgroup runs the same 32 columns and gives the same words."""
+    assert _odd_copies("column", scheme, nz, 3) == {}
+
+
+@pytest.mark.gpu
+def test_copies_agree_in_every_process_on_metal():
+    """Every unit the workspace route has, beside a case known to fail.
+
+    Skipped, not passed, when the known case never failed: the processes
+    then met no conditions that show the fault.
+    """
+    from woof.backend import active
+
+    if active() != "mlx":
+        pytest.skip("the fault is Metal's")
+    odd, control = {}, 0
+    for process in range(PROCESSES):
+        run = subprocess.run(
+            [sys.executable, os.path.abspath(__file__), CONTROL, *CASES],
+            cwd=_ROOT, capture_output=True, text=True,
+            env={**os.environ, "PYTHONPATH": os.pathsep.join(
+                [_ROOT, os.environ.get("PYTHONPATH", "")])})
+        assert run.returncode == 0, run.stderr[-3000:]
+        seen = json.loads(run.stdout.splitlines()[-1])
+        assert sorted(seen) == sorted([CONTROL, *CASES])
+        control += bool(seen.pop(CONTROL))
+        odd.update({f"{case} (process {process})": bad for case, bad in seen.items() if bad})
+    print(f"the known case failed in {control} of {PROCESSES} processes")
+    assert odd == {}
+    if not control:
+        pytest.skip(f"the known case agreed in all {PROCESSES} processes: nothing graded")
+
+
+if __name__ == "__main__":
+    import woof  # noqa: F401  (installs the backend)
+
+    found = {}
+    for case in sys.argv[1:]:
+        kind, name, nz = case.split(":")
+        found[case] = _odd_copies(kind, name, int(nz), LAUNCHES)
+    print(json.dumps(found))

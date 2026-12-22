@@ -233,7 +233,7 @@ def _module(unit: str, kmax_define: str, tier: int, device: int,
         key = key + ":fast_f32"
     from woof.core import column_workspace
     defines = (column_workspace.unit_defines(unit, tier)
-               if column_workspace.uses_workspace(tier) else
+               if column_workspace.uses_workspace(tier, unit) else
                ((kmax_define, int(tier)),)) + (
         ((extra_define, 1),) if extra_define else ()) + (
         (("WSM6_FAST_F32", 1),) if fast_f32 else ())
