@@ -681,9 +681,8 @@ def _radar_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
         if given:
             raise ValueError(f"{', '.join(given)} need --radar-obs or --fgat-radar-obs")
         return {}, None
-    if args.var4d or args.multi_inc:
-        raise ValueError("radar observations are ported for 3D-Var, FGAT, the hybrid 3DEnVar and 4DEnVar, not "
-                         "--4dvar or --multi-inc")
+    if args.multi_inc:
+        raise ValueError("radar observations with --multi-inc are not ported")
     if fgat:
         if one is not None:
             raise ValueError("with FGAT give one --fgat-radar-obs per slot (WRFDA's obNN.radar), not --radar-obs")

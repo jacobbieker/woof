@@ -675,7 +675,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     if lightning is not None:
         _lightning_refusals(lightning, fgat)
     if radar is not None:
-        _radar_refusals(radar, fgat, var4d=var4d, multi_inc=multi_inc, options=radar_options, cloud=cloud)
+        _radar_refusals(radar, fgat, multi_inc=multi_inc, options=radar_options, cloud=cloud,
+                        loops=max_ext_its if var4d is not None else 1)
     timings = {}
     t0 = time.perf_counter()
     fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(
@@ -709,6 +710,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                               precondition_cg=precondition_cg,
                               report_fit=bool(radiances) if report_fit is None else bool(report_fit),
                               lightning=lightning, lightning_options=lightning_options,
+                              radar=radar, radar_options=radar_options,
                               radiances=radiances, crtm=crtm, radiance_qc=radiance_qc, varbc=varbc,
                               omb_dir=omb_dir if multi_inc == 2 else None)
     states = None
@@ -935,7 +937,7 @@ def _analyse_with_rtm_emulator(kw: dict) -> VarResult:
 
 def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_its, ntmax, eps, check_rh,
                    landuse_table, write, timings, t0, report_fit=False, lightning=None, lightning_options=None,
-                   omb_dir=None, radiances=None, crtm=None, radiance_qc=None, varbc=None, ensemble=None,
+                   radar=None, radar_options=None, omb_dir=None, radiances=None, crtm=None, radiance_qc=None, varbc=None, ensemble=None,
                    hybrid=None, vertloc=None, **cg_kw) -> VarResult:
     """:func:`analyse`'s 4D-Var: :func:`woof.da.var.outer4d.outer_loops` with
     WRFDA's pieces (after :func:`_fgat_refusals`).
@@ -1010,9 +1012,11 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
         if it == 1:
             start, (xb0, grid0) = fg, (xb, grid)
             slots = list(trajectory.slots)
+            if radar is not None:   # each slot's background rain is in its fall speed
+                slots = [f if isinstance(f, FirstGuess) else read_first_guess(f, hydrometeors=True) for f in slots]
         else:
-            slots = [f if isinstance(f, FirstGuess) else read_first_guess(f, hydrometeors=bool(cloud))
-                     for f in trajectory.slots]
+            slots = [f if isinstance(f, FirstGuess) else read_first_guess(
+                f, hydrometeors=bool(cloud) or radar is not None) for f in trajectory.slots]
             if len(slots) != nslots:
                 raise ValueError(f"outer loop {it}: the rerun has {len(slots)} slot states, the window {nslots}")
             try:
@@ -1021,6 +1025,10 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
             except ValueError as exc:
                 raise ValueError(f"outer loop {it}: the rerun's slots: {exc}") from None
             start = slots[0]
+        if radar is not None:
+            rain = ["QRAIN" in s.fields for s in slots]
+            if last.setdefault("rain", rain) != rain:
+                raise ValueError(f"outer loop {it}: radar needs the rerun's QRAIN, which the slots before it had")
         states = _slot_states(slots, xb, proj, landuse_table=landuse_table,
                               what="FGAT slot" if it == 1 else f"outer loop {it}: slot")
         if it > 1:
@@ -1039,6 +1047,10 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
                 liv = _stage1_lightning(liv, omb_dir, xb)
         if liv is not None:
             last["lightning"] = _lightning_report(liv)
+        div = None
+        if radar is not None:
+            div = _radar_innovations(radar, slots, states, start, xb0, proj, window, radar_options)
+            last["radar"] = _radar_report(div)
         if it > 1 and var4d.base_rtol is not None and callable(getattr(var4d.model, "check_base", None)):
             var4d.model.check_base(states, rtol=var4d.base_rtol)
         jc = {} if jc_coef is None else {"jcdfi": var4d.jcdfi, "jc_coef": jc_coef}
@@ -1058,6 +1070,7 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
                                                         or [None] * len(rterm.batches))]
         term = FourDObsTerm(iv, states, (xb0, grid0), model=var4d.model, press=var4d.press, ph=var4d.ph,
                             **({"lightning": liv} if liv is not None else {}),
+                            **({} if div is None else {"radar": div}),
                             **({} if lbc_end is None else {"lbc_end": lbc_end}),
                             **({} if rterm is None else {"radiance": rterm}),
                             **cloud, **jc)
@@ -1172,7 +1185,8 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
             cvt = cvt[:cv_u]   # U's part (VarBC's block is in the coefficients now)
     return VarResult(log=log, cg=results, cvt=cvt, xa=last["xa"], wrf=last["wrf"],
                      xb=xb0, grid=grid0, nobs=int(term.mask[:getattr(term, "nconv", term.mask.size)].sum()),
-                     timings=timings, fit=fit, radiance=rreport, lightning=last.get("lightning"), lbc=lbc)
+                     timings=timings, fit=fit, radiance=rreport, lightning=last.get("lightning"), radar=last.get("radar"),
+                     lbc=lbc)
 
 
 def _cloud_cv(be_config, obs, *, var4d, hybrid, multi_inc) -> bool:
@@ -1205,12 +1219,13 @@ def _lightning_refusals(lightning, fgat) -> None:
         raise ValueError(f"FGAT/4D-Var needs one lightning file per slot (ob01.lightning ..), {len(fgat)} here")
 
 
-def _radar_refusals(radar, fgat, *, var4d, multi_inc, options=None, cloud=True) -> None:
+def _radar_refusals(radar, fgat, *, multi_inc, options=None, cloud=True, loops=1) -> None:
     """One radar file for 3D-Var, one per slot with ``fgat`` (WRFDA's ``ob.radar`` / ``obNN.radar``)."""
-    for on, what in ((var4d is not None, "4D-Var"), (multi_inc, "multi_inc")):
-        if on:
-            raise NotImplementedError(f"radar observations with {what} are not ported (3D-Var, FGAT, the hybrid "
-                                      "3DEnVar and 4DEnVar are)")
+    if multi_inc:
+        raise NotImplementedError("radar observations with multi_inc are not ported")
+    if loops > 1 and options is not None and (options.use_rhv or options.use_rqv):
+        raise NotImplementedError("retrieved hydrometeors and humidity with several 4D-Var outer loops are not ported "
+                                  "(WRFDA keeps the first loop's retrieval); use radial velocity only, or one loop")
     if options is not None and options.use_rhv and not cloud:
         raise ValueError("hydrometeors retrieved from radar (use_rhv) need hydrometeor control variables: "
                          "cloud_cv_options 2 or 3 (WRFDA runs without them and changes nothing)")
