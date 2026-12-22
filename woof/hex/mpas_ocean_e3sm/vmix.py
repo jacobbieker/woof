@@ -5,8 +5,11 @@
   the bottom interface's row keeps what the pool held (v8.4.2 zeroes it;
   so does correction ``woof_e3sm_vmix_bottom_interface = 'zero'``).
   E3SM has no constant, tanh or Richardson mixing; CVMix (:mod:`.cvmix`)
-  and GOTM (refused) build the rest, and Redi adds its k33 term (:mod:`.redi`;
-  GM alone adds nothing here).
+  and GOTM build the rest, and Redi adds its k33 term (:mod:`.redi`;
+  GM alone adds nothing here). E3SM builds GOTM's last, which wipes Redi's
+  term: correction ``woof_e3sm_gotm_redi`` ('keep') builds it first.
+* GOTM (``config_use_gotm``) is under the GNU GPL, an add-on outside every
+  package: ``WOOF_ENABLE_GOTM=1`` in a source checkout (``optional/gotm``).
 * the velocity solve (``ocn_vel_vmix_tend_implicit`` and its forms) runs on
   ``layerThickEdgeMean`` with the bottom drag on ``layerThickEdgeDrag``
   (``split_step.cu``); v8.4.2's forms its own centred edge thickness and
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from woof import quirk_corrections
+from woof import optin, quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean import vmix_v842
 
@@ -33,6 +36,9 @@ from . import cvmix, land_ice, redi
 
 #: correction key: the coefficients' bottom interface (level nVertLevels+1)
 BOTTOM_INTERFACE_KEY = "woof_e3sm_vmix_bottom_interface"
+
+#: correction key: whether Redi's k33 term survives GOTM
+GOTM_REDI_KEY = "woof_e3sm_gotm_redi"
 
 #: vertical-mixing options the E3SM lane does not carry yet, with the value it carries
 NOT_CARRIED: dict = {}
@@ -86,8 +92,40 @@ def bottom_interface(configs: dict) -> str:
     return value
 
 
+def gotm(configs: dict):
+    """The GOTM add-on, or None without ``config_use_gotm``."""
+    if not configs.get("config_use_gotm", False):
+        return None
+    try:
+        return optin.load("gotm")
+    except optin.OptInUnavailable as error:
+        raise ConfigurationRefusal(knob="config_use_gotm", value=True, reason=str(error),
+                                   declaration="WOOF_ENABLE_GOTM=1 with optional/gotm present (its README.md), or "
+                                   "config_use_gotm = .false.") from None
+
+
+def gotm_keeps_redi(configs: dict) -> bool:
+    """``woof_e3sm_gotm_redi``: 'lost' (E3SM) or 'keep'."""
+    value = str(quirk_corrections.option(configs, GOTM_REDI_KEY)).strip()
+    if value not in ("lost", "keep"):
+        raise ConfigurationRefusal(knob=GOTM_REDI_KEY, value=value, reason="not an option",
+                                   declaration=f"{GOTM_REDI_KEY} = 'lost' | 'keep'")
+    return value == "keep"
+
+
+def gotm_cold_start(*, mesh: dict, state: dict, configs: dict) -> None:
+    """GOTM's starting turbulence, for a run that is no restart (``ocn_vmix_gotm_init``)."""
+    closure = gotm(configs)
+    if closure is not None and not configs.get("config_do_restart", False):
+        closure.cold_start(mesh=mesh, state=state, configs=configs)
+
+
 def check_config(configs: dict) -> None:
     bottom_interface(configs)
+    gotm_keeps_redi(configs)
+    closure = gotm(configs)
+    if closure is not None:
+        closure.check_config(configs)
     drag_type(configs)
     cvmix.check_config(configs)
     for knob, carried in NOT_CARRIED.items():
@@ -119,13 +157,14 @@ def check_forcing(forcing: dict, configs: dict) -> None:
 
 
 def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnostics: dict, forcing: dict,
-                  configs: dict, launch, tracers_level1, tracers_surface_flux: dict) -> None:
+                  configs: dict, launch, tracers_level1, tracers_surface_flux: dict, state_pool: dict) -> None:
     """``ocn_vmix_implicit`` in place on ``state["normalVelocity"]``, the
     tracers and the two coefficient arrays (and the vegetation's Manning n
     and mask in ``forcing``); ``state`` holds the time level's
     ``normalVelocity``, ``layerThickness`` and ``ssh``; ``launch`` is the
     split step's kernel launcher; KPP reads time level 1's ``activeTracers``
-    (``tracers_level1``) and the tracers' surface fluxes."""
+    (``tracers_level1``) and the tracers' surface fluxes, GOTM its turbulence
+    in ``state_pool`` (time level 1, writing ``@2``)."""
     from . import constants
     import cupy as cp
     check_config(configs)
@@ -139,14 +178,25 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
     top = nl + 1 if bottom_interface(configs) == "zero" else nl
     visc[: edges[1], :top] = 0
     diff[: cells[1], :top] = 0
-    if cvmix.kpp_on(configs):
+    closure = gotm(configs)
+
+    def gotm_coefs() -> None:
+        closure.coefs_build(mesh=m, state=state_pool, velocity=u, layer_thickness=h, diagnostics=d, configs=configs,
+                            dt=dt)
+
+    if cvmix.kpp_on(configs) or closure is not None:
         cvmix.mixing_inputs(mesh=m, layer_thickness=h, tracers=tracers, tracers_level1=tracers_level1,
                             tracers_surface_flux=tracers_surface_flux, diagnostics=d, forcing=forcing, configs=configs)
     if cvmix.on(configs):
         cvmix.coefs_build(mesh=m, state=state, diagnostics=d, forcing=forcing, configs=configs)
+    keep_redi = gotm_keeps_redi(configs)
+    if closure is not None and keep_redi:
+        gotm_coefs()
     if redi.on(configs):
         redi.vmix_coefs(mesh=m, diagnostics=d, launch=launch)
-    if cvmix.on(configs):
+    if closure is not None and not keep_redi:
+        gotm_coefs()
+    if cvmix.on(configs) or closure is not None:
         cvmix.visc_to_edges(mesh=m, diagnostics=d)
     rdt = real(dt)
     vel_on = not (configs.get("config_disable_vel_vmix", False) or configs.get("config_disable_vel_all_tend", False))

@@ -906,7 +906,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_frazil_melt_heat = 'close'`,
   `woof_e3sm_tidal_reference_day = 'calendar'`, `woof_e3sm_tidal_ssh = 'once'`,
   `woof_e3sm_tidal_source_tracers = 'carry'`, `woof_e3sm_wave_drag_depth = 'column'`,
-  `woof_e3sm_pp_background = 'keep'`, `woof_e3sm_langmuir_calm = 'no waves'` and
+  `woof_e3sm_pp_background = 'keep'`, `woof_e3sm_langmuir_calm = 'no waves'`,
+  `woof_e3sm_gotm_redi = 'keep'`, `woof_e3sm_gotm_surface = 'zero'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
@@ -1175,6 +1176,17 @@ factor there is infinite, and so is the diffusivity with a Langmuir mixing or
 'LWF16' entrainment option on. Only such cells change, and their neighbours
 where the boundary layer is smoothed; with both options 'NONE' only the
 Langmuir number written out does.
+`woof_e3sm_gotm_redi`, `'keep'` in correct mode (`config_use_gotm` with
+`config_use_Redi`): Redi's implicit vertical term is added to GOTM's
+diffusivity. E3SM (`'lost'`) adds it first, and GOTM then starts from zero, so
+Redi's vertical flux is missing.
+`woof_e3sm_gotm_surface`, `'zero'` in correct mode (`config_use_gotm` with
+`turb_method = 3`): the mixing coefficients at the surface itself are zero.
+E3SM (`'module'`) writes those of another column, the last deeper one GOTM ran.
+No solve reads them; only the output changes.
+`config_use_gotm` needs the add-on `optional/gotm` and `WOOF_ENABLE_GOTM=1`.
+It is under the GNU GPL: the combined program is subject to the GPL if you pass
+it on to others.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the

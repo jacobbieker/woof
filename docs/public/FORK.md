@@ -1144,7 +1144,8 @@ dicts).
   `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
-  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm` and
+  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
   `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
@@ -3325,14 +3326,15 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. GOTM and columns below the top are refused by name; corrections
+  constants. Columns that start below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
   `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
-  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm` and
+  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
   `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
@@ -3461,6 +3463,13 @@ friends). So far:
   not in this repository. E3SM reads the tracers of KPP's surface fluxes at
   time level 1 as v8.4.2 does; `woof_kpp_surface_flux_time_level`
   (`'current'`) reads the step's own in correct mode.
+  GOTM's turbulence closures (`config_use_gotm`, namelist `config_gotm_namelist_file`) are an add-on in
+  `optional/gotm`, off by default and in no wheel, sdist or container image. They are translated from GOTM,
+  which is under the GNU GPL: with `WOOF_ENABLE_GOTM=1` the combined program is subject to the GPL if you pass
+  it on to others. Without it the option is refused by name. Every closure E3SM's GOTM runs is covered
+  (k-epsilon, Mellor-Yamada, the generic length scale, the algebraic ones), word-exact against E3SM's step in
+  exact mode over 21 namelists. Correct mode adds `woof_e3sm_gotm_redi` and `woof_e3sm_gotm_surface`. CVMix
+  beside it and columns of fewer than three levels are refused.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its
   vorticity reads.
@@ -5819,8 +5828,9 @@ carry none of the following. Each is off until selected:
   with `WOOF_MAC_NATIVE_LIBM=1`. Receipts carry a `metal_cuda_libm` block.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
   (`WOOF_ENABLE_NEMO=1`), **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`)
-  and SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C), under
-  `optional/`.
+  SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C) and **GOTM**
+  (`WOOF_ENABLE_GOTM=1`, GNU GPL: the combined program is subject to the GPL if
+  you pass it on to others), under `optional/`.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

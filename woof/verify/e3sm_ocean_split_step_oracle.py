@@ -872,6 +872,8 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
         _consistent_cell_edges(case, owned)
     if overrides.get("_one_level_cells"):
         _one_level_cells(case, int(overrides["_one_level_cells"]))
+    if overrides.get("_min_levels"):
+        _deepen(case, int(overrides["_min_levels"]))
     _e3sm_mesh(case, config, owned)
     _physical_inputs(case, config)
     if overrides.get("_sunk_cell"):
@@ -1299,6 +1301,15 @@ def _claim_kites(m: dict, rs: np.random.RandomState, owned: int | None = None) -
             owner[v, j] = c + 1
             cov[v, j] = c + 1
             claimed[c].add(v)
+
+
+def _deepen(case: dict, levels: int) -> None:
+    """Give every column ``levels`` or more, its bed lowered by what that adds."""
+    m, h = case["pools"]["mesh"], case["pools"]["state"]["layerThickness"]
+    m["maxLevelCell"], m["bottomDepth"] = np.array(m["maxLevelCell"]), np.array(m["bottomDepth"])
+    for cell in np.flatnonzero(m["maxLevelCell"][: case["dims"]["nCells"]] < levels):
+        m["bottomDepth"][cell] += h[cell, int(m["maxLevelCell"][cell]):levels].sum()
+        m["maxLevelCell"][cell] = levels
 
 
 def _e3sm_mesh(case: dict, config: dict, owned: int | None = None) -> None:
