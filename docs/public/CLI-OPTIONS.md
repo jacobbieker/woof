@@ -5119,6 +5119,7 @@ Takes no options of its own.
 | `--var4d-lbc-end {total,last,wrfda}` | var4d_lbc's ana02: fg02 plus every loop's end increment (default), the last loop's, or none (fg02 itself, the ana02 WRFDA 4.7.1/4.8.1 writes) |
 | `--var4d-lbc-first-guess` | var4d_lbc's first guess at the window's end (WRFDA's fg02) |
 | `--var4d-lbc-out` | var4d_lbc: directory (must not exist) for wrfvar_output, ana02 (the end-of-window analysis) and, with --boundary, the updated wrfbdy_d01 (WRFDA's da_update_bc: the first record's tendency runs to ana02) |
+| `--var4d-multi-interval` | allow a window past the boundary file's first interval (woof's own: WRFDA stops there) |
 | `--var4d-ph {zero,hydrostatic}` | the TL start's g_ph: zero as WRFDA (default) or the opt-in hydrostatic g_ph |
 | `--var4d-press {wrfda,dnw}` | da_transfer_xatowrftl's g_p integration: WRFDA's (default, word-exact) or the opt-in dnw correction |
 | `--varbc-in` | WRFDA VARBC.in; default: a cold start for every sensor |

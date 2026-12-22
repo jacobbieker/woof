@@ -36,6 +36,8 @@ import datetime as _dt
 import math
 from typing import Any, Dict, Mapping, Optional, Tuple
 
+from woof.hex import numerics  # at import: strict is named before anything here compiles
+
 #: the boundary-layer solve covers the lowest KPBL levels (about 3.2 km above ground on the 59-level hrrrv5 mesh)
 KPBL = 28
 #: largest column the radiation kernel holds in registers and local memory
@@ -1142,12 +1144,19 @@ _MODULES: Dict[Tuple[str, int, str], Any] = {}
 
 
 def module(name: str, precision: str = "f32"):
-    """The compiled module of one scheme on the current card (compiled once a card and precision)."""
+    """The compiled module of one scheme on the current card (compiled once a card and precision).
+    ``WOOF_HEX_NUMERICS=strict`` builds it without FMA contraction or flush-to-zero."""
     import cupy as cp
     sources = {"radiation": RADIATION_SOURCE, "surface-bl": SURFACE_BL_SOURCE, "land": LAND_SOURCE}
     key = (name, int(cp.cuda.Device().id), precision)
     if key not in _MODULES:
-        _MODULES[key] = cp.RawModule(code=source_for(sources[name], precision), options=("--std=c++14",), backend="nvrtc")
+        source = source_for(sources[name], precision)
+        if numerics.is_strict():
+            _MODULES[key] = numerics.strict_module(
+                source, module_key=f"woof.hex.ad.compiled.simplified_physics:{name}:{precision}",
+                filename=f"simplified_{name}.cu", options=("--std=c++14",))
+        else:
+            _MODULES[key] = cp.RawModule(code=source, options=("--std=c++14",), backend="nvrtc")
     return _MODULES[key]
 
 
