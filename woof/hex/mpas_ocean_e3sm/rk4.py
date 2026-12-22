@@ -151,7 +151,7 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, launch, surface_fields) -
                     m["maxLevelEdgeBot"], i32(ne), i32(nl), i32(filter_from_top(configs))))
             tendency.tend_tracer(dt=dt, mesh=m, layer_thickness=provis["layerThickness"], tracers=provis_tr,
                                  tracers_tend=tt, tracers_surface_flux=tsf, diagnostics=d, forcing=f,
-                                 configs=configs, launch=launch, sw_forcing=pools.get("swForcing"))
+                                 configs=configs, launch=launch, forcing_pools=pools)
         if stage < 3:
             # the substep state y_n + a_j k_j, its diagnostics and transport velocity
             launch("ocn_rk4_edges_e3sm", ne * nl, (
@@ -183,7 +183,7 @@ def rk4_step(*, dt: float, pools: dict, configs: dict, launch, surface_fields) -
     v842("ocn_rk4_cleanup_cells_v842", nc * nl, (tr_new, h_new, m["maxLevelCell"], i32(nc), i32(nl), i32(nt)))
     diag(new, new_tr)
     vmix.vmix_implicit(dt=dt, mesh=m, state=new, tracers=new_tr, diagnostics=d, forcing=f, configs=configs,
-                       launch=launch)
+                       launch=launch, tracers_level1=tr_cur, tracers_surface_flux=tsf)
     if on["config_prescribe_velocity"]:
         u_new[:ne] = u_cur[:ne]
     if on["config_disable_tr_all_tend"]:

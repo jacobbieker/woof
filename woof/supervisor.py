@@ -3492,10 +3492,12 @@ def _success_receipts(outdir: Path, summary) -> dict[str, Any]:
     # same reason (an ERA5 run's supervised capsule dropped them).
     hydro = getattr(summary, "hydro_receipts", None)
     devices = getattr(summary, "devices_receipt", None)
+    nn = getattr(summary, "nn_column_seat", None)
     return {"run_progress": {"path": str((outdir / HEARTBEAT_NAME).resolve())},
             **(dict(floors) if floors else {}),
             **(dict(hydro) if hydro else {}),
-            **({"devices": devices} if devices else {})}
+            **({"devices": devices} if devices else {}),
+            **({"nn_column_seat": nn} if nn is not None else {})}
 
 
 def _worker_main(args: argparse.Namespace) -> int:

@@ -26,6 +26,9 @@
 # SEVIRI=dir (da step) adds the 4D.6.A2 gate's synthetic SEVIRI radiances
 # (seviri_setup.sh; TREE then a build with the radiance dump).
 # Layout under $W (default /d/scratch/wrfda) as run_tutorial.sh.
+# MP (default 3, the tutorial's WSM3) is the forecast's mp_physics: MP=6 gives the first guess of the
+# cloud_cv_options lanes its ice species (cloud_fg.py).  WRFINPUT replaces the testdata's initial state
+# (a perturbed member of the hydrometeor ensemble).
 # usage: run_fgat.sh fc NAME   then   run_fgat.sh da NAME
 set -eux
 STEP=${1:?usage: run_fgat.sh fc|da NAME}
@@ -34,6 +37,8 @@ case "$NAME" in */*|.*) echo "NAME must be a plain directory name" >&2; exit 2;;
 HERE=$(cd "$(dirname "$0")" && pwd)   # before any cd: the helpers sit beside this script
 W=${W:-/d/scratch/wrfda}; W=$(cd "$W" && pwd); D=$W/data; R=$W/run/$NAME; export W
 VER=${VER:-4.8.1}
+MP=${MP:-3}
+case "$MP" in *[!0-9]*) echo "MP must be a number" >&2; exit 2;; esac
 case "$VER" in 4.7.1|4.8.1) ;; *) echo "VER must be 4.7.1 or 4.8.1" >&2; exit 2;; esac
 WRF=${WRF:-/d/fortran/src/WRF-$VER}
 export HOME=/tmp OMPI_MCA_plm=isolated OMPI_MCA_btl_vader_single_copy_mechanism=none \
@@ -46,8 +51,9 @@ fc)
     case $b in namelist.input|*.exe|wrfinput_d01|wrfbdy_d01) ;; *) ln -sf "$f" "$b";; esac
   done
   cp "$WRF/main/wrf.exe" .
-  cp "$D/rc/2008020512/wrfinput_d01" "$D/rc/2008020512/wrfbdy_d01" .
-  cat > namelist.input <<'EOF'
+  cp "${WRFINPUT:-$D/rc/2008020512/wrfinput_d01}" wrfinput_d01
+  cp "$D/rc/2008020512/wrfbdy_d01" .
+  sed "s/MPHYS/$MP/" > namelist.input <<'EOF'
 &time_control
  run_days = 0, run_hours = 6, run_minutes = 0, run_seconds = 0,
  start_year = 2008, start_month = 02, start_day = 05, start_hour = 12, start_minute = 00, start_second = 00,
@@ -73,7 +79,7 @@ fc)
  interp_type = 1, t_extrap_type = 1,
 /
 &physics
- mp_physics = 3, ra_lw_physics = 1, ra_sw_physics = 1, radt = 30,
+ mp_physics = MPHYS, ra_lw_physics = 1, ra_sw_physics = 1, radt = 30,
  sf_sfclay_physics = 1, sf_surface_physics = 1, bl_pbl_physics = 1, bldt = 0,
  cu_physics = 1, cudt = 5, num_soil_layers = 5, mp_zero_out = 2, co2tf = 0,
  isfflx = 1, ifsnow = 0, icloud = 1,

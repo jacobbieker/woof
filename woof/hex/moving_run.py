@@ -57,7 +57,8 @@ from .moving_case import great_circle_km, interior_km, load_case, member_name
 SCHEMA = 'gpuwm-hex.moving-longrun/v1'
 RUN_STATE_VARIABLES = ('GPUWM_HEX_MOVING_ANALYSIS', 'GPUWM_HEX_MOVING_BACKGROUND', 'WOOF_HEX_MOVING_CHECKPOINT_IN', 'WOOF_HEX_MOVING_CHECKPOINT_OUT',
                        'WOOF_HEX_MOVING_CHECKPOINT_WAIT', 'WOOF_HEX_MOVING_CONTROL', 'WOOF_HEX_MOVING_OPERATOR',
-                       'WOOF_HEX_MOVING_SOURCE_GRID', 'WOOF_HEX_MOVING_ZONE', 'WOOF_HEX_MOVING_SHOCK_ZONE')
+                       'WOOF_HEX_MOVING_SOURCE_GRID', 'WOOF_HEX_MOVING_ZONE', 'WOOF_HEX_MOVING_SHOCK_ZONE',
+                       'WOOF_HEX_LTS_REFERENCE_SPACING_M', 'WOOF_HEX_MESH_EPOCH')
 
 
 from .moving_control import (RESIDENT_CLOSED, RESIDENT_ENV, RESIDENT_NEXT, RESIDENT_READY,
@@ -313,6 +314,19 @@ def start_child(argv, *, stdout, env=None, cwd=None):
                             start_new_session=(os.name == 'posix'))
 
 
+def _group_has_live_member(pgid: int) -> bool:
+    """Whether process group ``pgid`` holds a process that has not exited (``ps``; state Z is exited)."""
+    try:
+        table = subprocess.run(['ps', '-A', '-o', 'pgid=,stat='], capture_output=True, text=True, check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return True     # no process table to check: the caller's refusal stands
+    for row in table.splitlines():
+        fields = row.split()
+        if len(fields) == 2 and fields[0] == str(pgid) and not fields[1].startswith('Z'):
+            return True
+    return False
+
+
 def stop_process_tree(proc, grace_seconds: float = 60.0):
     """Terminate a child started by start_child and everything it started, by its own PID.
 
@@ -331,6 +345,11 @@ def stop_process_tree(proc, grace_seconds: float = 60.0):
                 proc.send_signal(sig)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            # macOS answers EPERM for a group whose members have all exited and are not yet reaped, where Linux
+            # succeeds: nothing is left to signal.  With a live member it is a real refusal.
+            if _group_has_live_member(proc.pid):
+                raise
     # Give the coordinator a chance to close its pool and retire scratch.
     # Killing workers while they write a multiprocessing result pipe can
     # strand its reader thread and prevent the coordinator's finally blocks.

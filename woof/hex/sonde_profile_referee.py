@@ -10,7 +10,7 @@ Observations, read-only, from the Source Cooperative icechunk stores (anonymous 
 * ``igra16``: ``bkr/obs/igra_v2_16_levels.icechunk``, IGRA v2 interpolated to the sixteen
   mandatory levels (station x time x level; the store ends mid-2025);
 * ``wis2``: ``bkr/obs/wis2.icechunk``, group ``upper_air/soundings``: WMO WIS2 BUFR soundings,
-  ragged (from late October 2026). The store's quality flags are not applied.
+  ragged (from late October 2026). Its quality flags are applied only with ``WOOF_WIS2_QC=1`` (:mod:`woof.obs.wis2_qc`).
 
 A sounding is matched to the frame whose valid time is its nominal synoptic hour (IGRA's
 time axis is nominal; a WIS2 launch within ``LAUNCH_WINDOW`` before the hour counts as that
@@ -46,6 +46,8 @@ import warnings
 from datetime import datetime, timedelta, timezone
 
 import numpy as np
+
+from woof.obs import wis2_qc
 
 LEVELS_HPA = (1000, 925, 850, 700, 500, 400, 300, 250, 200, 150, 100, 70, 50, 30, 20, 10)
 RD_OVER_CP = 287.0 / 1004.5
@@ -291,7 +293,9 @@ def soundings_wis2(valid_times):
                           f"its last launch is at {past.max().astype('datetime64[s]') if past.size else 'no time at all'}",
                           stacklevel=2)
         else:
-            offset, level = level_blocks(ds, first[rows], count[rows], ("pressure", "temperature"))
+            names = ("pressure", "temperature")
+            offset, level = level_blocks(ds, first[rows], count[rows], names + wis2_qc.quality_names(names))
+            wis2_qc.apply(level, names, "soundings")
             sid = ds["station_id"].values[rows]
             lat = np.asarray(ds["latitude"].values[rows], dtype=np.float64)
             lon = np.asarray(ds["longitude"].values[rows], dtype=np.float64)
@@ -406,7 +410,8 @@ def score(history_dir, source, case, arm, *, pairs_out=None, soundings=None, mas
             "frames": [os.path.basename(f["path"]) for f in synoptic],
             "soundings": {f["valid"].strftime("%Y-%m-%dT%HZ"): len(soundings.get(f["valid"], [])) for f in synoptic},
             "pairs": len(pairs), "rejected_stations": sorted(rejected),
-            "qc": {"initial_median_departure_k": INITIAL_MEDIAN_DEPARTURE_K, "min_levels": INITIAL_MIN_LEVELS},
+            "qc": {"initial_median_departure_k": INITIAL_MEDIAN_DEPARTURE_K, "min_levels": INITIAL_MIN_LEVELS,
+                   **({"wis2_qc": True} if source == "wis2" and wis2_qc.enabled() else {})},
             "table": summarise(pairs)}
 
 

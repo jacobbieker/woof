@@ -4,8 +4,8 @@
   (edges 1..nEdgesHalo(1)) and ``vertDiffTopOfCell`` (cells 1..nCellsHalo(1)):
   the bottom interface's row keeps what the pool held (v8.4.2 zeroes it;
   so does correction ``woof_e3sm_vmix_bottom_interface = 'zero'``).
-  E3SM has no constant, tanh or Richardson mixing; CVMix and GOTM build the
-  rest (the lane refuses them), and Redi adds its k33 term (:mod:`.redi`;
+  E3SM has no constant, tanh or Richardson mixing; CVMix (:mod:`.cvmix`)
+  and GOTM (refused) build the rest, and Redi adds its k33 term (:mod:`.redi`;
   GM alone adds nothing here).
 * the velocity solve (``ocn_vel_vmix_tend_implicit`` and its forms) runs on
   ``layerThickEdgeMean`` with the bottom drag on ``layerThickEdgeDrag``
@@ -30,7 +30,7 @@ from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean import vmix_v842
 
-from . import redi
+from . import cvmix, redi
 
 #: correction key: the coefficients' bottom interface (level nVertLevels+1)
 BOTTOM_INTERFACE_KEY = "woof_e3sm_vmix_bottom_interface"
@@ -90,6 +90,7 @@ def bottom_interface(configs: dict) -> str:
 def check_config(configs: dict) -> None:
     bottom_interface(configs)
     drag_type(configs)
+    cvmix.check_config(configs)
     for knob, carried in NOT_CARRIED.items():
         value = configs.get(knob, carried)
         if isinstance(carried, str):
@@ -119,12 +120,13 @@ def check_forcing(forcing: dict, configs: dict) -> None:
 
 
 def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnostics: dict, forcing: dict,
-                  configs: dict, launch) -> None:
+                  configs: dict, launch, tracers_level1, tracers_surface_flux: dict) -> None:
     """``ocn_vmix_implicit`` in place on ``state["normalVelocity"]``, the
     tracers and the two coefficient arrays (and the vegetation's Manning n
     and mask in ``forcing``); ``state`` holds the time level's
     ``normalVelocity``, ``layerThickness`` and ``ssh``; ``launch`` is the
-    split step's kernel launcher."""
+    split step's kernel launcher; KPP reads time level 1's ``activeTracers``
+    (``tracers_level1``) and the tracers' surface fluxes."""
     from . import constants
     import cupy as cp
     check_config(configs)
@@ -138,8 +140,15 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
     top = nl + 1 if bottom_interface(configs) == "zero" else nl
     visc[: edges[1], :top] = 0
     diff[: cells[1], :top] = 0
+    if cvmix.kpp_on(configs):
+        cvmix.mixing_inputs(mesh=m, layer_thickness=h, tracers=tracers, tracers_level1=tracers_level1,
+                            tracers_surface_flux=tracers_surface_flux, diagnostics=d, forcing=forcing, configs=configs)
+    if cvmix.on(configs):
+        cvmix.coefs_build(mesh=m, state=state, diagnostics=d, forcing=forcing, configs=configs)
     if redi.on(configs):
         redi.vmix_coefs(mesh=m, diagnostics=d, launch=launch)
+    if cvmix.on(configs):
+        cvmix.visc_to_edges(mesh=m, diagnostics=d)
     rdt = real(dt)
     vel_on = not (configs.get("config_disable_vel_vmix", False) or configs.get("config_disable_vel_all_tend", False))
     tr_on = not (configs.get("config_disable_tr_vmix", False) or configs.get("config_disable_tr_all_tend", False))
@@ -177,6 +186,10 @@ def vmix_implicit(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnost
         group = tracers["activeTracers"]
         nt = int(group.shape[2])
         work = cp.zeros((cells[0], (4 + 2 * nt) * nl), dtype=real)
+        # KPP's non-local flux in the right-hand side
+        implicit_kpp = cvmix.kpp_on(configs) and bool(configs.get("config_cvmix_kpp_nonlocal_with_implicit_mix", False))
+        nonlocal_flux, surface_flux = (d["vertNonLocalFlux"], tracers_surface_flux["nonLocalSurfaceTracerFlux"]) \
+            if implicit_kpp else (group, group)
         vmix_v842._launch("r8", "ocn_vmix_tracer_implicit_v842", cells[0], (
-            group, work, h, diff, m["maxLevelCell"], i32(cells[0]), i32(nl), i32(nt), rdt, group, i32(0), group,
-            i32(0)))
+            group, work, h, diff, m["maxLevelCell"], i32(cells[0]), i32(nl), i32(nt), rdt, nonlocal_flux,
+            i32(nonlocal_flux.shape[-1] if implicit_kpp else 0), surface_flux, i32(implicit_kpp)))
