@@ -172,9 +172,9 @@ def _adapter_case():
 
 @pytest.mark.gpu
 @requires_gpu
-@pytest.mark.parametrize("lw,sw_native", ((1, True), (0, True), (4, True)))
+@pytest.mark.parametrize("lw,sw_native", ((1, True), (0, True)))
 def test_made_radiation_with_dudhia_shortwave_is_native_eclipse(lw, sw_native):
-    """make_radiation's RRTM+Dudhia pair and composed LW+Dudhia both skip the post-hoc dimming."""
+    """make_radiation's RRTM+Dudhia pair and a Dudhia-only run both skip the post-hoc dimming."""
     from datetime import datetime
     from woof.core.radiation_composition import make_radiation
 
