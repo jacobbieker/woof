@@ -28,6 +28,17 @@ ARW first guess held as one tile:
 FGAT reads ``ob01.radar`` .. ``obNN.radar``, one per slot, each against its own
 first guess, with ``H'`` linearised about it (``iv%radar%model_*``).
 
+Two upstream faults are corrected by default and kept, word for word, in exact
+mode (``GPUWM_WRF_EXACT=1``):
+
+* the surface pressure in ``vt`` is interpolated with the weights of the
+  ``(i+1, j)`` and ``(i, j+1)`` corners exchanged
+  (``da_get_innov_vector_radar.inc:401-403``);
+* the adjoint of ``vt`` converts the rain increment's kg/kg to g/kg with
+  ``0.001`` where the transpose of the forward ``1000`` is ``1000``
+  (``da_radial_velocity_adj.inc:40``), so the gradient's rain part is a million times
+  too small and the minimisation leaves rain out of the radial velocity's fit.
+
 Not ported, refused by name: the reflectivity operators (``use_radar_rf``) and
 ``cloud_cv_options = 1``.  WRFDA's arithmetic is binary64; the powers are
 correctly rounded (:mod:`woof.core.crmath_vec`), so against a glibc build the
@@ -47,6 +58,7 @@ from typing import Sequence
 import numpy as np
 
 from . import innov_wrfda as iw
+from .multi_inc import _exact
 from .obs_wrfda import (MISSING, MISSING_DATA, MISSING_R, Field, ObsType, WrfdaObs, _date_minutes, _read_record,
                         _togrid, fortran_format_fields)
 
@@ -346,6 +358,17 @@ def _beam(t: ObsType, ds: float):
     return rep, x, y, z, np.sqrt(x * x + y * y + z * z)
 
 
+def _surface(f, geo, exact: bool) -> np.ndarray:
+    """A 2-D field at the reports: bilinear, or with WRFDA's exchanged corner weights."""
+    if not geo.nrep:
+        return np.zeros(0)
+    f = np.asarray(f, dtype=np.float64)
+    if not exact:
+        return iw.interp_lin_2d(f, geo)
+    i, j, dx, dy, dxm, dym = geo.h
+    return dxm * (dym * f[i, j] + dy * f[i + 1, j]) + dx * (dym * f[i, j + 1] + dy * f[i + 1, j + 1])
+
+
 def innovations(obs: WrfdaObs, xb: dict, *, options: RadarOptions | None = None) -> WrfdaObs:
     """``da_get_innov_vector_radar`` (first outer loop) and ``da_check_max_iv_radar``.
 
@@ -378,8 +401,7 @@ def innovations(obs: WrfdaObs, xb: dict, *, options: RadarOptions | None = None)
         return iw.interp_lin_3d(np.asarray(xb[name], dtype=np.float64), geo)
 
     p, rho, qrn = at("p"), at("rho"), at("qrn")
-    ps = iw.interp_lin_2d(np.asarray(xb["psac"], dtype=np.float64), geo) + float(xb["ptop"]) if t.nlocal \
-        else np.zeros(0)
+    ps = _surface(xb["psac"], geo, _exact()) + float(xb["ptop"])
     t.extra.update(model_p=p, model_rho=rho, model_qrn=qrn, model_ps=ps)
     inside = t.extra["height_qc"] != BELOW_MODEL_SURFACE
     f = t.fields["rv"]
@@ -451,6 +473,7 @@ class RadarTerm:
         self.c2[n] = _pow(t.extra["model_rho"][n], 0.125)
         self.wet = np.zeros(self.m, dtype=bool)
         self.wet[n] = True
+        self.gkg_adj = 0.001 if _exact() else 1000.0   # g/kg per kg/kg, transposed (WRFDA's is the inverse)
         rows = np.flatnonzero(np.repeat(np.asarray(t.info["proc_domain"], dtype=bool), t.info["levels"]))
         self._groups = [("radar", [(v, k * self.m + rows) for k, v in enumerate(self.fields)])] if t.nlocal else []
 
@@ -493,7 +516,7 @@ class RadarTerm:
         if self.with_hydro:
             g["qrn"] = np.zeros(self.shape)
             vt = -rv * self.z
-            self.interp.ad3(g["qrn"], np.where(self.wet, vt * self.c1 * self.c2 * 1000.0, 0.0))
+            self.interp.ad3(g["qrn"], np.where(self.wet, vt * self.c1 * self.c2 * self.gkg_adj, 0.0))
         self.interp.ad3(g["v"], rv * self.y)
         self.interp.ad3(g["u"], rv * self.x)
         return g

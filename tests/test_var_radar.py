@@ -221,6 +221,31 @@ def test_adjoint_is_the_transpose(hydro, w):
     assert lhs == pytest.approx(rhs, rel=1e-12)
 
 
+def test_exact_mode_keeps_wrfdas_two_faults(monkeypatch):
+    """The fall speed's surface pressure with exchanged corner weights, and its adjoint's 0.001 for 1000."""
+    sites, proj, xb = _case()
+    xb["psac"] = 95000.0 + 300.0 * np.arange(9)[:, None] - 100.0 * np.arange(8)[None, :]
+    obs = rw.radar_obs(sites, proj, **W)
+    o = rw.RadarOptions(check_max_iv=False)
+    out, g = {}, {}
+    for mode in ("0", "1"):
+        monkeypatch.setenv("GPUWM_WRF_EXACT", mode)
+        iv = rw.innovations(obs, xb, options=o)
+        term = rw.RadarTerm(iv, xb, with_hydro=True)
+        out[mode], g[mode] = iv.types["radar"], term.ad(np.ones(term.size))
+    for n, r in enumerate(sites[0].reports):
+        want = 95000.0 + 300.0 * (r.lon - 1.0) - 100.0 * (r.lat - 1.0) + 5000.0
+        a, b = r.lon - int(r.lon), r.lat - int(r.lat)
+        assert out["0"].extra["model_ps"][n] == pytest.approx(want, rel=1e-13)
+        assert out["1"].extra["model_ps"][n] == pytest.approx(want + 400.0 * (b - a), rel=1e-13)
+    inside = out["0"].extra["height_qc"] != -6
+    dry = out["0"].extra["model_qrn"] * 1000.0 <= rw.QRRC
+    np.testing.assert_array_equal(out["0"].fields["rv"].inv[dry], out["1"].fields["rv"].inv[dry])
+    assert np.any(out["0"].fields["rv"].inv[inside] != out["1"].fields["rv"].inv[inside])
+    assert np.any(g["0"]["qrn"]) and np.array_equal(g["0"]["u"], g["1"]["u"])
+    np.testing.assert_allclose(g["1"]["qrn"], 1e-6 * g["0"]["qrn"], rtol=1e-2)
+
+
 def test_tl_is_the_derivative():
     sites, proj, xb = _case()
     obs = rw.radar_obs(sites, proj, **W)
@@ -334,6 +359,13 @@ FANAPI = {"window": {"time_window_min": "2010-09-19_00:00:00", "time_window_max"
 
 @lru_cache(maxsize=None)
 def _analyse(name: str, tier: str = "reference"):
+    """The analysis in exact mode (WRFDA's words)."""
+    with pytest.MonkeyPatch.context() as m:
+        m.setenv("GPUWM_WRF_EXACT", "1")
+        return _analysis(name, tier)
+
+
+def _analysis(name: str, tier: str):
     from woof.da.var.analysis import analyse
     from woof.da.var.be_dat import BeConfig
 
@@ -356,13 +388,14 @@ def _analyse(name: str, tier: str = "reference"):
 
 
 @pytest.mark.parametrize("name", RUNS)
-def test_wrfda_innovations(name):
+def test_wrfda_innovations(name, monkeypatch):
     """O-B, QC flags, errors and the background at the observations against WRFDA's own iv."""
     from woof.da.var import analysis as an
     from woof.da.var.obs_wrfda import LambertWRFDA
     from woof.da.var.oracle import read_dump
 
     o = _oracle(name)
+    monkeypatch.setenv("GPUWM_WRF_EXACT", "1")
     d = read_dump(o / "woof_iv.bin")
     slots = RUNS[name][2]
     fgs = [an.read_first_guess(p, hydrometeors=True) for p in
@@ -383,6 +416,7 @@ def test_wrfda_innovations(name):
     np.testing.assert_array_equal(t.fields["rv"].qc, d["radar%rv%qc"])
     np.testing.assert_array_equal(t.fields["rv"].error, d["radar%rv%error"])
     np.testing.assert_array_equal(t.extra["height_qc"], d["radar%height_qc"])
+    np.testing.assert_allclose(t.extra["model_ps"], d["radar%model_ps"], rtol=1e-14)
     for k in ("model_p", "model_rho", "model_qrn"):
         np.testing.assert_allclose(t.extra[k], d[f"radar%{k}"], rtol=1e-13, atol=1e-30)
     np.testing.assert_allclose(t.fields["rv"].inv, d["radar%rv%inv"], rtol=0, atol=1e-11)
