@@ -257,3 +257,26 @@ def test_the_window_is_the_derivative_of_its_forecast(window):
             errors.append(float(np.linalg.norm(fd - tl[v]) / np.linalg.norm(fd)))
         print("difference", v, errors)
         assert errors[-1] < 0.02, (v, errors)
+
+
+def test_the_humidity_response_without_the_limiter(window):
+    """The monotonic limiter's branches hide the humidity's tangent linear from grid-scale steps (docs/var.md);
+    without it, 5% noise in the humidity is predicted in every variable, the change over the window on its own."""
+
+    geom, on, fields, state, _ = window
+    root = Path(DATA)
+    model = W.HexWindowModel(geom, root / "x1.2562.invariant.nc", root / "mpasout.2018-04-14_21.00.00.nc", on.slots, dt=on.dt,
+                             config={"config_monotonic": False, "config_positive_definite": False})
+    run = model.run(fields, state)
+    rng = np.random.default_rng(3)
+    dx = {vc.SH: 0.05 * np.maximum(state[vc.SH], 0.0) * rng.uniform(-1.0, 1.0, state[vc.SH].shape)}
+    lin = [t.tl(g) for t, g in zip(run.at_slots, run.tl(run.start.tl(dx), run.nslots))]
+    up, down = (model.run({**fields, **analysis_fields(s)}, s).states
+                for s in (add_increment_state(geom, state, {vc.SH: h * dx[vc.SH]}) for h in (1.0, -1.0)))
+    last = run.nslots - 1
+    for v in (vc.SH, vc.T, vc.P, vc.UZ):
+        fd = [(up[k][v] - down[k][v]) / 2 for k in (0, last)]
+        change = fd[1] - fd[0]
+        error = float(np.linalg.norm(change - (lin[last][v] - lin[0][v])) / np.linalg.norm(change))
+        print("humidity", v, error)
+        assert error < 0.02, (v, error)

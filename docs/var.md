@@ -1989,12 +1989,21 @@ Limits: CUDA only; global meshes only; no physics in the window (its slots are n
 full forecast's); every step's start state stays in host memory. The core runs without
 horizontal mixing, which the forecast has on by default.
 
-The humidity response is linear only for increments well below the humidity itself: `add_incr`
-clips at zero and the core's monotonic limiter switches branches. On x1.2562 the tangent linear
-is off by 0.2 to 0.4 (relative) for the temperature response to a smooth 5% humidity increment
-and 0.1 to 0.2 at 0.5%; humidity and wind are within 2%. Under 5% grid-scale noise the
-temperature response is off by 0.9, and increments larger than the humidity are not predicted.
-Give the background error a humidity variance that falls with height.
+The core's monotonic limiter (on by default) makes the humidity response poorly linear. Of the
+change over 1 to 2 h that a humidity increment causes, the tangent linear misses, on x1.2562:
+
+| Humidity increment | Limiter on: humidity, temperature | Limiter off: humidity, temperature |
+|---|---|---|
+| smooth, 5% | 0.36 to 0.49 | below 0.01 |
+| smooth, 0.5% | 0.19 to 0.23 | below 0.07 (binary32 rounding) |
+| grid-scale noise, 5% | 1.5 to 2.4 | 0.01 |
+| grid-scale noise, 0.5% | 0.7 to 1.0 | below 0.04 (binary32 rounding) |
+
+Pressure and wind are missed by 0.02 to 0.03 for smooth increments and 0.16 to 0.28 for noise with
+the limiter on. Temperature increments are predicted to a few percent either way. Humidity
+increments larger than the humidity itself are not predicted. Give the background error a
+humidity variance that falls with height, or turn the limiter off
+(`config_monotonic: false`), which changes the window's forecast.
 
 There is no external oracle: MPAS-JEDI has no tangent-linear MPAS. The gates
 (`tests/test_hex_var_window.py`) are finite differences and dot products of every change of
