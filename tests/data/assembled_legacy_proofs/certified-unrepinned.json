@@ -3,9 +3,9 @@
  "modules": {
   "smag2d": {
    "pin": "7dec200c373ce4a01684df3dca4d3797b511bba4c50c0c71465f979a2fb380a2",
-   "current": "31b03d4dae7e29b0aa327c2b7d016f18d8eb5a47e0449f2896bfcb2d5efb5d0e",
-   "staled_by": "aff34e2de4c5b4fd469bacff38a499bc35ddcd39",
-   "reason": "smag multi-row scalar launches (aff34e2de), then the stored deformation hats (1e80206be) and the GPUWM_SMAG_STORED_HAT module (bf9c3c5da) moved the composed smag2d source; no Blackwell card is available to replay the sealed words at it"
+   "current": "5d1a1e57828f23f3f1f2d9bc16c57e892746f9c48aed5f54df4fbd7b01a5ac83",
+   "staled_by": "f681cf7c376afc5a4536d090c02cb867ee43fa34",
+   "reason": "smag multi-row scalar launches (aff34e2de), then the stored deformation hats (1e80206be) and the GPUWM_SMAG_STORED_HAT module (bf9c3c5da) moved the composed smag2d source; no Blackwell card is available to replay the sealed words at it. Then the cold top seam slope correction (f681cf7c3) moved it to this hash. The user approved this record on 2026-12-22. A6000 evidence: tests/data/wrf471_diff_opt1/km2-donor-reverted-a6000.json (sha256 0d07b3169c2fa56519afa6a090c7ad8b9b5a51b8a69dbbc05fc97b4ac0698cdf), the km2 donor-reverted case in strict numerics, whose archive (sha256 6369403303188248585adbcbf63fc7c69f95ea509e26c5108469e4177a691a43) equals the sealed Blackwell control archive: identical words in all 216 fields. No Blackwell replay was done. Covers this source hash only"
   }
  }
 }

@@ -1,0 +1,1549 @@
+{
+  "mode": "km2",
+  "device": "NVIDIA RTX A6000",
+  "cases": [
+    {
+      "name": "deform_0",
+      "family": "deform",
+      "fields": {
+        "d11": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d22": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d12": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_0_0_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_0_0_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_0_1_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_0_1_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "deform_1",
+      "family": "deform",
+      "fields": {
+        "d11": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d22": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d12": {
+          "words": 648,
+          "different": 54,
+          "max_ulp": 1981827072,
+          "max_abs": 0.005005626240745187
+        }
+      }
+    },
+    {
+      "name": "k2_1_0_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_1_0_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_1_1_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_1_1_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "deform_2",
+      "family": "deform",
+      "fields": {
+        "d11": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d22": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d12": {
+          "words": 648,
+          "different": 72,
+          "max_ulp": 1983660068,
+          "max_abs": 0.005539766978472471
+        }
+      }
+    },
+    {
+      "name": "k2_2_0_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_2_0_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_2_1_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_2_1_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "deform_3",
+      "family": "deform",
+      "fields": {
+        "d11": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d22": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d12": {
+          "words": 648,
+          "different": 120,
+          "max_ulp": 1990017661,
+          "max_abs": 0.006351726362481713
+        }
+      }
+    },
+    {
+      "name": "k2_3_0_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_3_0_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_3_1_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_3_1_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "deform_4",
+      "family": "deform",
+      "fields": {
+        "d11": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d22": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d12": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_4_0_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_4_0_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_4_1_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_4_1_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "deform_5",
+      "family": "deform",
+      "fields": {
+        "d11": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d22": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d12": {
+          "words": 648,
+          "different": 54,
+          "max_ulp": 1973395378,
+          "max_abs": 0.004611499723978341
+        }
+      }
+    },
+    {
+      "name": "k2_5_0_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_5_0_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_5_1_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_5_1_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "deform_6",
+      "family": "deform",
+      "fields": {
+        "d11": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d22": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d12": {
+          "words": 648,
+          "different": 72,
+          "max_ulp": 1988883070,
+          "max_abs": 0.006041675340384245
+        }
+      }
+    },
+    {
+      "name": "k2_6_0_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_6_0_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_6_1_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_6_1_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "deform_7",
+      "family": "deform",
+      "fields": {
+        "d11": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d22": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "d12": {
+          "words": 648,
+          "different": 120,
+          "max_ulp": 1988124186,
+          "max_abs": 0.005864983890205622
+        }
+      }
+    },
+    {
+      "name": "k2_7_0_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_7_0_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_7_1_0",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    },
+    {
+      "name": "k2_7_1_1",
+      "family": "km2",
+      "fields": {
+        "km": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kh": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "kmv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "khv": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "tke": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        },
+        "bn2": {
+          "words": 648,
+          "different": 0,
+          "max_ulp": 0,
+          "max_abs": 0.0
+        }
+      }
+    }
+  ],
+  "archive_sha256": "6369403303188248585adbcbf63fc7c69f95ea509e26c5108469e4177a691a43",
+  "native_archive_sha256": "461e735c1105391e5b9f095e0a1d188d80d36624b6d18ba38b685b1355c09788",
+  "module_source_sha256": {
+    "smag2d": "8718d2b12c90e989a5ad8e2d87350e89bc91e867051905023fc628a74589109b",
+    "diff_opt1": "4222b0b8087ca974b9b65b316a09336eb0fb26c049cb63e3c6eb77225bd09fb8"
+  },
+  "diagnostic": "Only the wrf_defor12 evaluation-point donor mapping from 83fde6032 is removed"
+}
