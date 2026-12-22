@@ -34,6 +34,48 @@ def test_the_partial_nest_solve_takes_the_acoustic_ladder(monkeypatch):
                     ("tier", base + ((("WPHI_MAX_LEV", 1025),),))]
 
 
+def test_only_the_deep_acoustic_tiers_leave_out_the_level_parallel_entry():
+    from woof.core import acoustic as ac
+    from woof.core.kernels import module_source
+
+    disk = module_source("acoustic")
+    for tier in ac.WPHI_LEVEL_TIERS[1:]:
+        define = f"#define WPHI_MAX_LEV {tier}\n"
+        source = ac.wphi_kernel_source(tier - 1)
+        assert source.count(define) == 1
+        same = source.replace(define, "", 1) == disk
+        assert same == (tier <= 257), tier
+        assert ("#if 0\n// ---- advance_w_phi_msf, level-parallel" in source) != same
+
+
+def test_the_level_parallel_solve_is_refused_by_name_where_it_is_left_out(monkeypatch):
+    from types import SimpleNamespace
+
+    from woof.config import RunConfig
+    from woof.core import acoustic as ac
+    from woof.physics_compat import validate_resolved_physics_vertical_levels as check
+    from woof.physics_vertical_contract import PhysicsVerticalPreflightError
+
+    cfg = lambda nz: RunConfig(  # noqa: E731
+        nx=8, ny=8, nz=nz, dx=1000.0, dy=1000.0, ztop=20000.0, dt=1.0,
+        run_seconds=0.0)
+    why = r"WOOF_ACOUSTIC_KPAR=1.*got nz=257.*shared memory"
+    check(cfg(257))
+    monkeypatch.setenv("WOOF_ACOUSTIC_KPAR", "1")
+    monkeypatch.setattr("woof.wrf_exact.ENABLED", False)
+    check(cfg(256))
+    with pytest.raises(PhysicsVerticalPreflightError, match=why):
+        check(cfg(257))
+    # The launcher says the same if the check was bypassed.
+    monkeypatch.setattr(ac, "WRF_EXACT", False)
+    monkeypatch.setattr(ac, "ACOUSTIC_KPAR_ENABLED", True)
+    with pytest.raises(PhysicsVerticalPreflightError, match=why):
+        ac._w_phi_launch(SimpleNamespace(has_msf=True), 257, 8, 8)
+    # Exact mode never launches it, so it has nothing to refuse.
+    monkeypatch.setattr("woof.wrf_exact.ENABLED", True)
+    check(cfg(257))
+
+
 def test_the_paired_rrtmgp_solvers_are_priced_above_256_levels():
     from woof.core import preflight as pf
 

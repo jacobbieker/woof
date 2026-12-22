@@ -317,6 +317,23 @@ GD_VERTICAL_LEVEL_BOUNDS = (6, None)
 #: Bound to the launcher's ladder by
 #: ``tests/test_acoustic_nz_tiers.py::test_the_contract_bound_is_the_launcher_bound``.
 ACOUSTIC_VERTICAL_LEVEL_BOUNDS = (1, 1024)
+#: The opt-in level-parallel w''-phi'' solve (``WOOF_ACOUSTIC_KPAR=1``).  Its
+#: entry shares ``WPHI_MAX_LEV x 32`` floats, so the deeper acoustic tiers
+#: compile without it (woof.core.kernels.acoustic_deep_text).
+ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS = (1, 256)
+ACOUSTIC_KPAR_LABEL = "WOOF_ACOUSTIC_KPAR=1 (advance_w_phi_msf_kpar)"
+ACOUSTIC_KPAR_BREAKAGE = (
+    "its block shares 128 bytes a level, which past 256 levels is over the "
+    "48 KB (49,152 bytes) of shared memory CUDA allows a kernel.  Unset "
+    "WOOF_ACOUSTIC_KPAR to use the column solve.")
+
+
+def acoustic_kpar_requested() -> bool:
+    """Whether this process asks for the level-parallel solve; exact mode
+    never launches it."""
+    import os
+    from woof.wrf_exact import ENABLED
+    return os.environ.get("WOOF_ACOUSTIC_KPAR", "0") != "0" and not ENABLED
 
 RRTMGP_TOA_PRESSURE_PA = 1.005183574463
 WRF_LW_UPPER_DELTA_P_PA = 400.0

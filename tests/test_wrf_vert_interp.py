@@ -278,7 +278,7 @@ def test_wrf_vert_interp_gpu_matches_float64_authority():
 # Column depth: the kernel's compiled tiers and the CPU bridge above them
 # ---------------------------------------------------------------------------
 
-def _deep_columns(nsource, seed, *, ny=6, nx=9, ntarget=49):
+def _deep_columns(nsource, seed, *, ny=6, nx=9, ntarget=49, jitter=0.001):
     """Synthetic bottom-up isobaric columns ``nsource`` levels deep.
 
     The same construction as the authority test above, at any depth: some
@@ -291,7 +291,7 @@ def _deep_columns(nsource, seed, *, ny=6, nx=9, ntarget=49):
     rng = np.random.default_rng(seed)
     base = np.geomspace(100000.0, 1000.0, nsource)
     source = base[:, None, None] * (
-        1.0 + rng.normal(0.0, 0.001, (nsource, ny, nx)))
+        1.0 + rng.normal(0.0, jitter, (nsource, ny, nx)))
     source = np.sort(source, axis=0)[::-1]
     values = (300.0 - 60.0 * np.log(100000.0 / source)
               + rng.normal(0.0, 1.5, source.shape))
@@ -463,7 +463,9 @@ def test_a_column_deeper_than_the_top_tier_runs_on_the_cpu_bridge():
         bridge = CpuPreprocessBackend()
     except (FileNotFoundError, OSError) as exc:
         pytest.skip(f"native CPU bridge is not built: {exc}")
-    source, values, psfc, sfc_values, target = _deep_columns(1100, 300)
+    # The jitter keeps the 300-level column's share of a layer.
+    source, values, psfc, sfc_values, target = _deep_columns(
+        1100, 300, jitter=0.001 * 300 / 1100)
     backend = resolve_preprocess_backend("cuda")
     plan = backend.prepare_wrf_vertical(
         cp.asarray(source, cp.float32), cp.asarray(psfc, cp.float32),

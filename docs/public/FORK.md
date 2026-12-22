@@ -734,7 +734,9 @@ goes 90.3 -> 104.6 ms by default, and 90.8 ms with the opt-in switch.
 `WOOF_ACOUSTIC_KPAR=1` takes a level-parallel w''-phi'' solve (32 columns
 x 8 lanes per block; 1.7-2.2x the column kernel's speed per launch on an
 A6000): opt-in, because on CUDA its words are the column kernel's generic
-build's, not the shape-specialized build's that runs by default. The
+build's, not the shape-specialized build's that runs by default. Past 192
+levels the column kernel runs instead, and past 256 the switch is refused by
+name: the kernel would need more shared memory than CUDA allows. The
 column w''-phi'' solve itself takes its forward sweep in the forcing loop
 and its back substitution, damper, phi'' update and p''/alpha''
 diagnosis in one top-down pass (byte-identical in fast and strict
@@ -1631,6 +1633,9 @@ before, so their output words do not move. Lifted so far:
 - A partial-depth nest's implicit solve, 128 before.
 - Vertical interpolation from a source of up to 1,024 levels on the GPU;
   above 255 source levels it ran on the CPU bridge before.
+- The acoustic solve on CUDA. It was declared to 1,024 levels, but past 256
+  its file did not compile: the opt-in `WOOF_ACOUSTIC_KPAR` kernel in it needs
+  more shared memory than CUDA allows. Those depths now compile without it.
 - Eta ladders in `woof domain` and in a nest's own `eta_levels`.
 
 A scheme that is not lifted yet still refuses a deeper column by name in

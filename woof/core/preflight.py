@@ -5703,11 +5703,12 @@ def wdm6_column_workspace_bytes(
 #: Local frames of the three generated column units on the workspace route
 #: (deeper than 256 levels), where only their fixed-size scratch stays on
 #: the stack.  Driver readings, RTX 5070 Ti, sm_120, NVRTC 13.4.92, 17 Dec
-#: 2026, read back by tests/test_deep_columns_gpu.py.
+#: 2026, read back by tests/test_deep_columns_gpu.py.  ``rcon`` is the RTX
+#: A6000's reading (sm_86, 22 Dec 2026); sm_120 reads 128 B.
 GENERATED_WORKSPACE_FRAMES = {
     "thompson_column": 64,
     "udm": 344,
-    "rcon": 128,
+    "rcon": 144,
 }
 
 
