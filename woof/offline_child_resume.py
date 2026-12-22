@@ -232,7 +232,8 @@ def admit_child_checkpoint(path: Path, cfg, *, steps: int, requested: str,
         if not isinstance(header.get("config"), dict):
             raise RestartMismatchError(
                 f"restart file {path} header carries no configuration echo")
-        _require_config_match(header["config"], cfg, path)
+        _require_config_match(header["config"], cfg, path,
+                              producer_version=(header.get("producer") or {}).get("version"))
     except (RestartMismatchError, RestartManifestError) as error:
         raise OfflineChildContractError(
             f"{RESTART_FLAG} {path} does not belong to this child: {error}"
