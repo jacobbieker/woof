@@ -31,10 +31,11 @@ does: ``woof_kpp_surface_flux_time_level = 'current'`` (correct mode) reads
 the step's own.
 
 E3SM takes the constant background back out of PP's shear mixing, which never
-had it. Beside a background that tapers off that leaves a negative
-diffusivity wherever the shear mixing is weaker than it (and takes the
-viscosity's background away everywhere): ``woof_e3sm_pp_background = 'keep'`` (correct mode, the latitude-dependent
-scheme only) takes nothing out.
+had it. So 'constant' loses its background wherever PP acts, and 'BryanLewis'
+and 'latitude-dependent' can be left with a negative diffusivity:
+``woof_e3sm_pp_background = 'keep'`` (correct mode) takes nothing out. The
+diffusivity is then a sum of terms that are not negative, if 'BryanLewis'
+itself is not (``bl1 >= bl2/2``, as by default).
 
 Refused by name: the wave-driven (Langmuir) options, the enhanced diffusivity
 off (the pinned CVMix's words there are not those of the Apache-2.0-licensed
@@ -259,7 +260,7 @@ def _parameters(configs: dict):
     text = {k: v.strip() for k, v in configs.items() if k.startswith("config_cvmix") and isinstance(v, str)}
     # the kernels read the constant background only to take it out of PP's shear mixing
     taken_out = dict.fromkeys(("config_cvmix_background_viscosity", "config_cvmix_background_diffusion"), 0.0) \
-        if background(configs) == "latitude-dependent" and keeps_pp_background(configs) else {}
+        if keeps_pp_background(configs) else {}
     real_words, int_words = cvmix_v842.parameter_words(
         {**configs, **text, "config_density0": constants.OCEAN["rho_sw"], **taken_out})
     own = [constants.framework_constants(configs)["gravity"], *(configs[k] for k in (
