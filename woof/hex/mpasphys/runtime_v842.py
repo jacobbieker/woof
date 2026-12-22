@@ -2164,6 +2164,14 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         state,saved,physics_map=moving.resume_dycore(mesh=mesh,grid=grid,reference=reference,state=state,
                                                      saved=saved,names=names,
                                                      target_grid=getattr(arguments,'grid',None) or arguments.init)
+    dfi_insert=getattr(arguments,'_hex_dfi_insert',None)
+    dfi_filter=getattr(arguments,'_hex_dfi_filter',None)
+    if dfi_insert is not None:
+        # The DFL forecast leg (woof.hex.dfi): the filtered state at the window midpoint replaces the carrier's.
+        if not resumed or physics_map is not None or splits_mesh(execution):
+            raise ValueError('the filtered DFI state goes into a one-card same-mesh resume only')
+        state,saved=dfi_insert.apply(state,saved,carrier_path=getattr(moving,'carrier_path',None),
+                                     carrier=getattr(moving,'carrier',None),names=names)
     if execution is not None:
         state,saved=execution.couple_input(state,saved,mesh,grid,reference)
     chemistry=None
@@ -2909,6 +2917,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             # A SIGTERM stops a one-process run at its next step boundary (woof.hex.stop_signal), after the step's
             # frame and receipt; its output closes as on any exit. LTS classes stop at their coordinator's macro
             # boundary (lts_v842.run_lts_classes), and ranks keep the stop they had.
+            # The DFL filter leg (woof.hex.dfi): WRF's weights over every committed state, step 0 included.
+            if dfi_filter is not None:
+                dfi_filter.bind(dt=dt, steps=steps, cp=dycore.cp, adaptive=adaptive, execution=execution)
             from ..stop_signal import stepping as _stop_stepping
             stop_loop = _stop_stepping('mpas') if execution is None else None
             if stop_loop is not None:
@@ -3045,6 +3056,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                         records.append_calls(calls_path, step=step, calls=session.driver.calls)
                     else:
                         records.append(calls_path, json.dumps(dict(step=step,calls=session.driver.calls))+'\n')
+                if dfi_filter is not None:
+                    dfi_filter.sample(step, dycore.atmosphere)
                 if balance is not None:
                     # Step 0 is the initial state; then every step, as the ArWen route samples its macro steps.
                     balance.sample(balance.view, float(step)*float(dt), dycore.cp)
@@ -3172,6 +3185,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                               names=names,layout=layout,dt=dt if adaptive is None else float(adaptive.row))
                 receipt.update(moving.receipt())
             output.close()
+            if dfi_filter is not None:
+                # After every frame and the midpoint seal: the filtered state never reaches this leg's output.
+                dfi_filter.finish(dycore, mesh=mesh, scalar_names=names)
+                receipt['dfi_filter'] = dfi_filter.receipt()
+            if dfi_insert is not None:
+                receipt['dfi_insert'] = dfi_insert.receipt()
             if getattr(session, 'ocean_pwp', None) is not None:
                 receipt['ocean_pwp'] = session.ocean_pwp.receipt()
             if getattr(session, 'ocean_coupled', None) is not None:

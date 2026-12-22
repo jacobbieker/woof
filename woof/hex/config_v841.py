@@ -815,6 +815,16 @@ def _upper_configuration(name, base):
         eddy_days=self.config_rayleigh_damp_eddy_timescale_days
         if not np.isfinite(eddy_days) or eddy_days<=0:
             _refuse("config_rayleigh_damp_eddy_timescale_days",eddy_days,"the eddy sponge's coefficient divides by a positive timescale","a finite positive timescale")
+    def __post_init__(self):
+        if self.config_rayleigh_damp_eddy_reference=="boundary":
+            # Installed only when asked: the option lives outside the regional kernel set (eddy_boundary_form.py).
+            from .eddy_boundary_form import install
+            install()
+    def __reduce__(self):
+        # A frozen slots dataclass is unpickled without its constructor, which installs the option above.
+        from dataclasses import fields
+        from functools import partial
+        return partial(type(self),**{f.name:getattr(self,f.name) for f in fields(self) if f.init}),()
     return make_dataclass(name,[
         ("config_number_cam_damping_levels",int,4),
         ("config_number_rayleigh_damp_u_levels",int,6),
@@ -822,7 +832,7 @@ def _upper_configuration(name, base):
         ("config_rayleigh_damp_eddy_levels",int,0),
         ("config_rayleigh_damp_eddy_timescale_days",float,1.0),
         ("config_rayleigh_damp_eddy_reference",str,"zonal_mean")],
-        bases=(base,),namespace={"__module__":__name__,"validate":validate},frozen=True,slots=True)
+        bases=(base,),namespace={"__module__":__name__,"validate":validate,"__post_init__":__post_init__,"__reduce__":__reduce__},frozen=True,slots=True)
 
 
 V841UpperDampingDryConfig=_upper_configuration("V841UpperDampingDryConfig",V841DryDycoreConfig)
