@@ -14,6 +14,50 @@ releases and is kept as upstream wrote it.
   with the sun on every step, on the WRF route's kernels), `swint_opt=2` (FARMS) and
   `couple_farms=.true.` (FARMS's shortwave for Noah and the sea ice). Opt-in; needs the RRTMG
   shortwave. No default change.
+- Tests: the binary32 routes of GFS NSST, SAMF and SA-TKE-EDMF (`hr4` and `gfs_v17`) now have reference words,
+  kept in `components/hex/tests/binary32_words/` and checked on CUDA cards of the recorded architecture
+  (sm_86). No result changes.
+- Warning: a two-way partial-depth Kessler band under a Thompson parent now warns when the configuration loads. Where
+  cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
+  non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
+  changes.
+- Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
+  8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
+  Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
+  2 GiB; words on smaller domains do not change, and wide domains need less device memory.
+- WRF-Chem GOCART sulfur (`chem_sets = "gocart_simple"`, `"gocart_lite"`) runs on the regional route and the
+  hex mesh. Both sets were refused before because no row held the three prescribed background oxidants. The
+  catalog now carries them (`backg_oh`, `backg_h2o2`, `backg_no3`, mol mol-1, not transported). They are
+  filled once at the start from `cams-oxidants`, the start day's daily mean as dry molar mixing ratios, and
+  kept in restarts. The oxidation step is WRF-Chem 4.8.1's (`module_gocart_chem.F` did not change from 4.7.1).
+  Hex adds the cell centres to szangle and the column's cloud ice to the cloud fraction. No other set changes.
+- Fix: Shin-Hong (`bl_pbl_physics = 11`) on hex meshes reads each cell's own grid spacing. Before, every cell of a
+  variable-resolution mesh was mixed as if it had the finest spacing. The 4.8 generations' scheme takes its spacing per
+  column, so each column keeps the native WRF 4.8.1 words at its own spacing, in exact mode too. Uniform meshes and the
+  WRF route are unchanged. `shinhong_version = "wrf_461"` (one `dx, dy`) is refused on a variable-resolution mesh.
+- Metal speed: the hex physics' `expf` (MYNN, Thompson and TEMPO) takes the binary32 shortcut again instead of
+  software binary64. It had stopped when `glibc_flt32.cuh`'s `expf` was changed and the hex copies kept the
+  older form. Same words.
+- MPAS-Ocean, E3SM lane: correction `woof_e3sm_frazil_melt_heat` (on in correct mode). Frazil that melts
+  again in its column takes back the latent heat it gave and no more; E3SM also adds its water's freezing
+  point, which cools the ocean by heat nothing receives. Correct-mode results with
+  `config_use_frazil_ice_formation` change where frazil melts, by up to 0.002 C in one layer in a 120 s
+  step of the test cases. Exact mode keeps E3SM's words.
+- MPAS-Ocean, E3SM lane: `woof_e3sm_pp_background` now acts with the 'constant' and 'BryanLewis' CVMix
+  backgrounds too, not only the latitude-dependent one. PP shear mixing no longer cancels the
+  background. Correct-mode results with `config_use_cvmix_shear` and 'PP' change: the diffusivity by up
+  to 1e-5 m2/s and the viscosity by up to 1e-4 at the default settings. Exact mode keeps E3SM's words.
+- Containers: an image built with `deploy/Dockerfile` no longer carries `optional/`, the opt-ins under
+  other licences (WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP). An image built from a checkout
+  before this has them. No documented container workflow uses them; one that does can mount the folder
+  at `/opt/woof/optional`. The libm and `powf` opt-ins under `tools/` are still copied.
+- `GPUWM_RRTMG_FAST=1` (or `WOOF_FWD_SPEED_ALL=1`) with RTE+RRTMGP is refused by name on CUDA above 191
+  radiation layers, cap layers included: its fused shortwave kernel needs more shared memory than CUDA allows, so the
+  solvers never compiled there. The default solvers are not affected.
+- The WRF route's core path runs to 1,024 model levels (was 256): acoustic solve, RRTMGP, legacy RRTMG
+  longwave, IEVA, partial nests, vertical interpolation. CUDA runs above 256 levels start again: the opt-in
+  level-parallel w/phi kernel (`WOOF_ACOUSTIC_KPAR=1`) broke `acoustic.cu`'s compile there and is now left
+  out, and refused by name, above 256 levels.
 - Fix: on the MPAS suite route, one-card runs with `--checkpoint-hours` or `--restart-from` were refused as
   if split across cards when they used analysis nudging, WRF or MICM chemistry, `--nn`, `solar_sites` or
   `[hex_nests]` trigger looks. They run now. A resume with trigger looks is still refused, by its own
@@ -24,8 +68,8 @@ releases and is kept as upstream wrote it.
   the terrain from the wrong axis of the vertical grid.
 - MPAS-Ocean, E3SM lane: CVMix's latitude-dependent background
   (`config_cvmix_background_scheme = 'latitude-dependent'`), which was refused. Word-exact against
-  E3SM v3.2.0 in exact mode. Correction `woof_e3sm_pp_background` (on in correct mode, this scheme
-  only): PP shear mixing no longer loses a background it never had, which left negative
+  E3SM v3.2.0 in exact mode. Correction `woof_e3sm_pp_background` (on in correct mode; the entry
+  above extends it to the other backgrounds): PP shear mixing no longer loses a background it never had, which left negative
   diffusivities and no background viscosity. No default change.
 - Fix (Metal): WSM5 at 129 to 256 levels and WDM7 at 65 to 128 levels stopped when the run started, because
   Metal's compiler crashed on them. They now compile with their larger functions out of line.
@@ -63,9 +107,16 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- `cumulus_cell_dx` (hex meshes, off by default): Kain-Fritsch (1, 99), KF-CuP, multi-scale KF, KIAPS SAS,
+  New SAS, Grell-3D and CAM deep convection read each cell's own spacing instead of the mesh's one nominal
+  `dx`, as Grell-Freitas and New Tiedtke already do. New SAS needs `nsas_dx_factor = 1` with
+  it and Grell-3D `ishallow = 1`. Refused in exact mode and with schemes it does not serve. No default change.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.
+- Fix: `woof hex forecast --physics force_read_thompson=true` with `mp_physics = 38` staged a missing
+  hail table all the same. It now leaves the hail tables alone and refuses by name, as the key says. A declared
+  column-suite row is no longer treated as bounded by the engine's vertical preflight.
 - The KF-CuP capped-downdraft test covers the fast default arithmetic again; since 1.2.10 it ran
   only the strict words, where WRF's bare rain flux is already 0.
 - MPAS-Ocean, E3SM lane: land-ice fluxes (`config_land_ice_flux_mode` 'pressure_only', 'data',
@@ -1655,6 +1706,11 @@ releases and is kept as upstream wrote it.
   formed once per point; word-identical to the per-row `wrf_smag_vd_s` in
   fast and strict numerics (`WOOF_SMAG_VD_MULTI=0` restores one launch per
   row).
+- The Smagorinsky w stress (`diff_opt = 2`) reads face deformations stored once
+  (`smag2d_wfaces`, upstream's opt-in route) by default: the words are the per-point
+  `wrf_smag_hd_w`'s and no memory is added. `GPUWM_SMAG_W_STRESS_CACHE=0` takes that kernel.
+- Hex 4D-Var's adjoint sizes each step's tape from free card memory (half of it, at least the old fixed
+  4 GiB; `HEX_AD_TAPE_VRAM_GB` sets it), so large meshes no longer copy it to the host and back. Same words.
 - New key `inventory_temporal_profiles` (default `"edgar"`): annual
   anthropogenic inventories (EDGAR v8.1) are scaled by month, day of week
   and local hour with EDGAR's published sector temporal profiles (Crippa et

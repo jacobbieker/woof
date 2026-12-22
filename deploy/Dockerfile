@@ -3,8 +3,8 @@
 # Slurm (`woof energy deploy render` writes those deployments).
 #
 # Build from the repository root (the context is the checkout; the
-# Dockerfile-specific ignore file beside this one keeps .git, .pixi and
-# cargo target directories out of it):
+# Dockerfile-specific ignore file beside this one keeps .git, .pixi,
+# cargo target directories and the optional/ opt-ins out of it):
 #
 #   docker build -f deploy/Dockerfile -t woof-energy:1.0.3-cu12 .
 #   docker build -f deploy/Dockerfile --build-arg CUDA=13 \

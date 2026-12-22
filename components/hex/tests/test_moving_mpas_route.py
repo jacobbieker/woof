@@ -201,3 +201,13 @@ def test_mpas_route_never_silently_ignores_moving_analysis(name):
     with pytest.raises(ValueError, match='analysis insertion') as error:
         mv.MovingRoute.from_environ(SimpleNamespace(), {name:'request.json'})
     assert str(error.value).startswith(MOVING_ROUTE_REFUSAL)
+
+
+def test_the_start_warning_follows_the_time_stepping_the_run_gets(monkeypatch):
+    from woof.hex import moving_members, moving_run
+
+    monkeypatch.setattr(moving_members, "case_physics_suite", lambda case: case)
+    assert "--cards 2" in moving_run.boundary_warning("mesoscale_reference", 1)
+    assert moving_run.boundary_warning("mesoscale_reference", 2) is None
+    assert "no option" in moving_run.boundary_warning(None, 1)
+    assert "no option" in moving_run.boundary_warning(None, 2)

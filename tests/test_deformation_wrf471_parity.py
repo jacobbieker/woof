@@ -11,6 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
+from unittest.mock import patch
 import numpy as np
 import pytest
 from conftest import requires_gpu
@@ -31,8 +32,14 @@ def _case_names():
 
 @lru_cache(maxsize=None)
 def _measure(name):
-    from deformation_compare import measure_fixture
-    return measure_fixture(DATA/name)
+    import deformation_compare
+    from woof.config import RunConfig
+    # The fixtures' WRF metrics fill the periodic seam's slope at the top w
+    # level, so both modes are measured with it (exact mode keeps WRF's cold
+    # zero there since #861).
+    with patch.object(deformation_compare,"RunConfig",
+                      lambda **knobs: RunConfig(**knobs,diff_metrics_seam_slope=True)):
+        return deformation_compare.measure_fixture(DATA/name)
 
 
 def _baseline(name, measured):

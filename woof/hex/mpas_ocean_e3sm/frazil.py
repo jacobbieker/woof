@@ -14,8 +14,8 @@ each step, ahead of the land-ice fluxes: v8.4.2's column loop
 * ``config_use_frazil_ice_porosity`` keeps part of the layer's salt in the
   ice; what is beyond the reference salinity goes back to the top level, and
   what is short of it is ``lowSalinityFrazilIce``;
-* melted frazil brings its water in at the freezing point (the water frazil
-  takes out carries no such term, in E3SM and here);
+* melted frazil brings its water in at the freezing point (corrected below:
+  with no heat, as water at 0 C);
 * ``frazilIceFreshwaterFlux``, which :mod:`.land_ice` adds to
   ``landIceFreshwaterFluxTotal`` under floating ice.
 
@@ -29,6 +29,20 @@ places it has the ice of two steps before. Correction
 current level's and no freshwater flux; 'e3sm' (exact mode) leaves them. E3SM
 writes the frazil mass under land ice and that flux under land ice only, so
 'carry' does the same to those two in every open-ocean column.
+
+The heat budget. Per unit area, a mass M of frazil has the enthalpy -L M
+(L ``config_frazil_heat_of_fusion``) against liquid water at 0 C. Forming it
+gives the ocean + L M, and the coupler hands the sea ice - L M (``Fioo_q``),
+from which the sea ice sets the mass it keeps: ocean and ice close, with no
+term for the heat of the water that changes places, as in E3SM's own
+conservation check. Frazil that melts again on its way up takes L M back, but
+E3SM adds its water at the freezing point Tf as well: rho cp Tf (below zero) a
+metre, which nothing gave. Correction ``woof_e3sm_frazil_melt_heat`` ('close',
+correct mode) leaves that term out, so melted frazil carries no heat of its
+own (as water at 0 C) and the layer it melts in ends slightly above Tf; a term
+at formation instead would count the ice that is handed on twice. The budgets are in
+``config_specific_heat_sea_water`` (3985 by default, where the coupler's
+cp_sw is 3996: set it to that for a coupled budget that closes).
 """
 from __future__ import annotations
 
@@ -45,6 +59,7 @@ from woof.hex.mpas_ocean.tend_v842 import launch_options
 from . import constants, land_ice
 
 SKIPPED_KEY = "woof_e3sm_frazil_skipped_columns"
+MELT_KEY = "woof_e3sm_frazil_melt_heat"
 _BLOCK = 128
 _MUSHY = "config_open_ocean_freezing_temperature_coeff_mushy_az1_liq"
 _FIELDS = {
@@ -58,17 +73,27 @@ def on(configs: dict) -> bool:
     return bool(configs.get("config_use_frazil_ice_formation", False))
 
 
+def _corrected(configs: dict, key: str, name: str) -> bool:
+    value = str(quirk_corrections.option(configs, key)).strip()
+    if value not in ("e3sm", name):
+        raise ConfigurationRefusal(knob=key, value=value, reason="not an option",
+                                   declaration=f"{key} = 'e3sm' | {name!r}")
+    return value == name
+
+
 def carry_skipped(configs: dict) -> bool:
     """Correction ``woof_e3sm_frazil_skipped_columns``."""
-    value = str(quirk_corrections.option(configs, SKIPPED_KEY)).strip()
-    if value not in ("e3sm", "carry"):
-        raise ConfigurationRefusal(knob=SKIPPED_KEY, value=value, reason="not an option",
-                                   declaration=f"{SKIPPED_KEY} = 'e3sm' | 'carry'")
-    return value == "carry"
+    return _corrected(configs, SKIPPED_KEY, "carry")
+
+
+def close_melt_heat(configs: dict) -> bool:
+    """Correction ``woof_e3sm_frazil_melt_heat``."""
+    return _corrected(configs, MELT_KEY, "close")
 
 
 def check_config(configs: dict) -> None:
     carry_skipped(configs)
+    close_melt_heat(configs)
     if on(configs) and configs["config_frazil_in_open_ocean"] and float(configs[_MUSHY]) == 0.0:
         raise ConfigurationRefusal(knob=_MUSHY, value=0.0, reason="E3SM divides by it in the open ocean's freezing "
                                    "point", declaration=f"{_MUSHY} = -18.48 (E3SM's default) or another non-zero value")
@@ -141,7 +166,8 @@ def pre_step(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnostics: 
         f["landIceFloatingMask"] if ice else bottom, bottom, params, freeze, i32(n), i32(mesh["nVertLevels"]),
         i32(group.shape[2]), i32(tracers["index_temperature"]), i32(tracers["index_salinity"]),
         i32(bool(configs["config_frazil_in_open_ocean"])), i32(bool(configs["config_frazil_under_land_ice"])),
-        i32(ice), i32(bool(configs["config_use_frazil_ice_porosity"])), i32(carry_skipped(configs))))
+        i32(ice), i32(bool(configs["config_use_frazil_ice_porosity"])), i32(carry_skipped(configs)),
+        i32(close_melt_heat(configs))))
     if configs["config_frazil_use_surface_pressure"]:
         _launch("ocn_frazil_surface_pressure_e3sm", n, (
             f["frazilSurfacePressure"], state["accumulatedFrazilIceMass@2"], i32(n),

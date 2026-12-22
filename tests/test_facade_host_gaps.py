@@ -58,6 +58,16 @@ def test_sparse_csr_products_match_scipy(cp):
     assert np.allclose(cp.asnumpy(built @ cp.asarray(x)), ref @ x)
     triplet = csr_matrix((cp.asarray(ref.data), cp.asarray(ref.indices), cp.asarray(ref.indptr)), shape=ref.shape)
     assert np.allclose(cp.asnumpy(triplet.dot(cp.asarray(x[:, 0]))), ref @ x[:, 0])
+    # the compressed parts, which the moving ocean's remap walks
+    for name in ("data", "indices", "indptr"):
+        assert isinstance(getattr(built, name), cp.ndarray)
+        assert np.array_equal(cp.asnumpy(getattr(built, name)), getattr(ref, name))
+
+
+def test_repeat_takes_device_counts(cp):
+    counts = np.array([2, 0, 3], dtype=np.int64)
+    out = cp.repeat(cp.arange(3, dtype=cp.int64), cp.asarray(counts))
+    assert np.array_equal(cp.asnumpy(out), np.repeat(np.arange(3), counts))
 
 
 def test_threads_read_lazy_values_together(cp):
