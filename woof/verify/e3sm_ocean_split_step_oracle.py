@@ -540,9 +540,9 @@ def _active_wave_inputs(case: dict, config: dict) -> None:
     rs = np.random.RandomState(case["seed"] + 97)
     f, n = case["pools"]["forcing"], case["dims"]["nCells"] + 1
     partitions = config.get("config_n_stokes_drift_wavenumber_partitions", 6)
-    angle, speed = 2 * np.pi * rs.random_sample((n, 1)), 0.1 * rs.random_sample((n, partitions))
-    turn = angle + 0.5 * rs.random_sample((n, partitions))
-    f["stokesDriftZonalWavenumber"], f["stokesDriftMeridionalWavenumber"] = speed * np.cos(turn), speed * np.sin(turn)
+    for name in ("stokesDriftZonalWavenumber", "stokesDriftMeridionalWavenumber"):  # no libm: any host draws these
+        toward = 2.0 * rs.random_sample((n, 1)) - 1.0
+        f[name] = 0.1 * rs.random_sample((n, partitions)) * (toward + 0.2 * rs.random_sample((n, partitions)))
     f["significantWaveHeight"] = np.where(rs.random_sample(n) < 0.2, 0.0, 20.0 * rs.random_sample(n) ** 2)
     f["stokesDriftZonalWavenumber"][::11] = f["stokesDriftMeridionalWavenumber"][::11] = 0.0
 
