@@ -98,7 +98,7 @@ def _load(named: str):
     reason = unavailable_reason()
     if reason is not None:
         raise _refusal(reason, f"{KNOB} = 'flux-form'")
-    package = Path(named).resolve() / "woof_ppr"
+    package = (Path(named) / "woof_ppr").resolve()
     held = sys.modules.get("woof_ppr")
     if held is None:
         # by its path, so nothing else in the directory becomes importable
@@ -112,7 +112,7 @@ def _load(named: str):
             del sys.modules["woof_ppr"]
             raise
     if Path(held.__file__).resolve().parent != package:
-        raise _refusal(f"woof_ppr was already imported from {held.__file__}, not {package.parent}",
+        raise _refusal(f"woof_ppr was already imported from {held.__file__}, not {package}",
                        f"one {DIRECTORY} per process")
     if held.INTERFACE != INTERFACE:
         raise _refusal(f"the PPR add-on has interface {held.INTERFACE}, not {INTERFACE}", f"the add-on from {SOURCE}")
