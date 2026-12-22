@@ -893,6 +893,8 @@ def suite_surface(session, config, nc: int, *, dz1, stepbl: int = 1):
     """
     import cupy as cp
 
+    from .mpasphys.ice_regime import nudging_regime
+
     _suite_pbl_refusal(config)
     lowest_layer = cp.ascontiguousarray(dz1)
 
@@ -901,7 +903,7 @@ def suite_surface(session, config, nc: int, *, dz1, stepbl: int = 1):
 
     def read():
         pblh = field("hpbl", cp.float32)
-        regime = cp.asarray(session.field("diag_physics", "regime")).reshape(-1).astype(cp.float32)
+        regime = cp.asarray(nudging_regime(session)).reshape(-1).astype(cp.float32)
         return {"pblh": pblh, "kpbl": field("kpbl", cp.int32), "sfclay": 1, "stepbl": int(stepbl),
                 "regime": suite_regime(cp, regime, pblh, lowest_layer), "u10": field("u10", cp.float32),
                 "v10": field("v10", cp.float32), "th2": field("th2m", cp.float32)}

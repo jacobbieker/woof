@@ -957,6 +957,10 @@ def test_l0_tutorial_against_wrfda(tmp_path, oracle, generation):
         assert fields[k]["corr"] > L0_INC_CORR, (k, fields[k])
         assert abs(fields[k]["rms_ratio"] - 1.0) < L0_INC_RMS, (k, fields[k])
     assert fields["QVAPOR"]["corr"] > L0_QV_CORR, fields["QVAPOR"]
+    if out["cloud_cv_options"]:   # a lane made with NL_SET=wrfvar7.cloud_cv_options=3
+        for k in ("QCLOUD", "QRAIN"):
+            assert fields[k]["corr"] > L0_HYDRO_CORR, (k, fields[k])
+            assert abs(fields[k]["rms_ratio"] - 1.0) < L0_HYDRO_RMS, (k, fields[k])
 
 
 #: L0 tolerances (woof's physics forecast against WRF's, then the two TL/ADs), measured on
@@ -976,6 +980,9 @@ L0_ITER_SLACK = 10
 L0_INC_CORR = 0.985
 L0_INC_RMS = 0.05
 L0_QV_CORR = 0.9
+#: With cloud_cv_options = 3 against 4.8.1 (2026-12-22): correlation 0.990, rms 3.2% low; the other bounds hold as they are.
+L0_HYDRO_CORR = 0.98
+L0_HYDRO_RMS = 0.07
 
 
 def test_multi_inc_against_wrfda(tmp_path):

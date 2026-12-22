@@ -6807,11 +6807,11 @@
    },
    {
     "file": "woof/ensemble/batch_product_output.py",
-    "sha256": "847dcc62d379f716088d4c32cd56e233545cee3dc2849928f87f0c85f2021012"
+    "sha256": "f86c69e4d4e3edf80d23ea83a2c31911401f567b517e75111aa075d8f5024da9"
    },
    {
     "file": "woof/ensemble/batch_products.py",
-    "sha256": "b46be43b61d5b4b5b87b063b0adfdfd4271fcf6abb455b65fd42b1841d447bdd"
+    "sha256": "c5b0a9a19817cffa43f2d994a5cb76b475f3bb53a74aed685a89d83daf667995"
    },
    {
     "file": "woof/ensemble/batch_ruc.py",
@@ -8718,6 +8718,7 @@
   ]
  },
  "meaning": "Frozen source and target-compiler diagnostics. This is not cross-card numerical certification.",
+ "nvrtc_build": "13.4.92",
  "nvrtc_version": [
   13,
   4
@@ -31140,7 +31141,7 @@
    },
    "source_sha256": "8ae48bd3a8a5086f2213b864918c5ca3dbaba2589f690007fd389eda32dc6c65"
   },
-  "literal:woof/ensemble/batch_product_output.py:103": {
+  "literal:woof/ensemble/batch_product_output.py:104": {
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
@@ -31187,7 +31188,7 @@
    },
    "source_sha256": "d7c5d91bfbd90c9bb1a4963c3498a5cdcf56ee1bf3c633cc9e7f584a830a2031"
   },
-  "literal:woof/ensemble/batch_product_output.py:1588": {
+  "literal:woof/ensemble/batch_product_output.py:1589": {
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
@@ -31234,7 +31235,7 @@
    },
    "source_sha256": "a0b10b1c539c685d17092e62d3d7b25c7785dfc98234ac2d87e9b8a9bac372e7"
   },
-  "literal:woof/ensemble/batch_products.py:1013": {
+  "literal:woof/ensemble/batch_products.py:1027": {
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
@@ -31281,7 +31282,7 @@
    },
    "source_sha256": "6fb01ff6e3953730f47ed0f4cd9f04216e4a5beb75a64471bd0ac8c898198f4e"
   },
-  "literal:woof/ensemble/batch_products.py:1142": {
+  "literal:woof/ensemble/batch_products.py:1156": {
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
@@ -31328,7 +31329,7 @@
    },
    "source_sha256": "1c0e694b12d86a13c5dc750eaefa7d9d00da7946ebf256c4930f6309c4ce99df"
   },
-  "literal:woof/ensemble/batch_products.py:1338": {
+  "literal:woof/ensemble/batch_products.py:1352": {
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
@@ -31375,7 +31376,7 @@
    },
    "source_sha256": "9f4889e9a442ea3c13fd7cca68f53754710679463b40fafe03cda1c49006c86e"
   },
-  "literal:woof/ensemble/batch_products.py:285": {
+  "literal:woof/ensemble/batch_products.py:299": {
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
@@ -31422,7 +31423,7 @@
    },
    "source_sha256": "9c978f3894d1c8b119348f975e01c1b7ed3aefd445c852087fcf1048a44cb713"
   },
-  "literal:woof/ensemble/batch_products.py:710": {
+  "literal:woof/ensemble/batch_products.py:724": {
    "assessment": "static_diagnostic_only",
    "coverage": "compiled",
    "dataflow_differences": {
