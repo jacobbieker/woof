@@ -2190,6 +2190,14 @@
     "status": "unresolved"
    },
    {
+    "call_sha256": "c4c1489af32770e4163b886ca0354c8a93c21c615814f4b59db895114890efb0",
+    "constructor": "compile_using_nvrtc",
+    "factory": "_induction_module",
+    "factory_sha256": "b3c11e7fb847a890302b6b33723f5ca7b9797d6b945b07acdd6edc71821c518a",
+    "file": "woof/core/windfarm_fitch.py",
+    "status": "unresolved"
+   },
+   {
     "call_sha256": "c52e1709acf8330250138c5f631682b24b697fe9cae6d752931e66982e2a5c5f",
     "constructor": "compile_using_nvrtc",
     "factory": "_compile_module_no_ftz",
@@ -5700,6 +5708,10 @@
     "sha256": "74d904b04eae739706c93519d0f96abad8d26d74951e327076595639d8144876"
    },
    {
+    "file": "woof/core/kernels/windfarm_fitch_cells_480.cu",
+    "sha256": "84c0545ff7b86b54c90411727697696cee7980fbfe9d69c46d020a7a83d5339a"
+   },
+   {
     "file": "woof/core/kernels/wrf471_log10f.cuh",
     "sha256": "3002e8e4f3d30f16e34193bb048c3dec8e97df9d7c0be452cc8a1251c6be9f90"
    },
@@ -6115,7 +6127,7 @@
    },
    {
     "file": "woof/backend/facade/__init__.py",
-    "sha256": "76cfa038e4add87ab8a7c551a398336c328da161f3386c14197651b0cec36508"
+    "sha256": "1ba896596cf1fa17a8c8d675269bfa6d950e87f17e318c212f703ca7a6988eca"
    },
    {
     "file": "woof/backend/facade/_elementwise.py",
@@ -6139,7 +6151,7 @@
    },
    {
     "file": "woof/backend/facade/cuda.py",
-    "sha256": "2d8cbdbedb79c0ed635e51e7bfea12220453b1035dc71b06451c380cda063234"
+    "sha256": "6eea5c4032c093f55408327d764cd2a2e361de1b402487aeb639e1b44884be1c"
    },
    {
     "file": "woof/backend/host/loader.py",
@@ -6251,7 +6263,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "b5c1cc0aa9ae33b8a102477b010e6eb0c9f034cbda5a221a71951be43d78be5d"
+    "sha256": "83986ed719f7ff025f40bf71e6515a5e568c1e20d279a321aee531d503dce3da"
    },
    {
     "file": "woof/core/etanew.py",
@@ -6347,7 +6359,7 @@
    },
    {
     "file": "woof/core/kernel_frame_recordings.py",
-    "sha256": "8abb008bcdf19f882334e38f5df005d7abe82b23672de3c312a649d87b7205c4"
+    "sha256": "ecdae770976289c96c0b02a79fa814143453302144fdbd3e9342623a2c8a1fa6"
    },
    {
     "file": "woof/core/kernels/__init__.py",
@@ -6511,7 +6523,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "a8b7412a3e4490391621a4360a5f584583305c40837592f120f781aea5b50b53"
+    "sha256": "5198bb577aaf3917fdd963188e18065ff7fd15ad67a89898ad584613ea3c5d4a"
    },
    {
     "file": "woof/core/refl.py",
@@ -6715,7 +6727,7 @@
    },
    {
     "file": "woof/core/windfarm_fitch.py",
-    "sha256": "c51bdc14f6f3219458390c7968e6a501e1a84aec448ac4b81eab049ca83181e1"
+    "sha256": "ff5dd256c9a16c6674d7c55b88a75fe7de758383a6a0d8e0b38b3e72ce49cdca"
    },
    {
     "file": "woof/core/windfarm_power_diag.py",
@@ -6795,11 +6807,11 @@
    },
    {
     "file": "woof/ensemble/batch_product_output.py",
-    "sha256": "847dcc62d379f716088d4c32cd56e233545cee3dc2849928f87f0c85f2021012"
+    "sha256": "f86c69e4d4e3edf80d23ea83a2c31911401f567b517e75111aa075d8f5024da9"
    },
    {
     "file": "woof/ensemble/batch_products.py",
-    "sha256": "b46be43b61d5b4b5b87b063b0adfdfd4271fcf6abb455b65fd42b1841d447bdd"
+    "sha256": "c5b0a9a19817cffa43f2d994a5cb76b475f3bb53a74aed685a89d83daf667995"
    },
    {
     "file": "woof/ensemble/batch_ruc.py",
@@ -11490,6 +11502,51 @@
     ]
    },
    "source_sha256": "abaadcce8cd219184a6e7f2c3acbe0e1e705448e919d6be1ff09a75e51892054"
+  },
+  "composed:windfarm_fitch_cells_480": {
+   "assessment": "static_diagnostic_only",
+   "coverage": "compiled",
+   "dataflow_differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "differences": {
+    "sha256": "e9365ece5241b1d968e31cd86566a49a709e267b49b9f44cc88ce5eafa2aea1a",
+    "sites": {
+     "100": 0
+    }
+   },
+   "errors": {},
+   "native_dataflow_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_differences": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "sites": {}
+   },
+   "native_errors": {},
+   "options": {
+    "100": [
+     "-std=c++17",
+     "-fmad=false",
+     "--ftz=false",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_100"
+    ],
+    "120": [
+     "-std=c++17",
+     "-fmad=false",
+     "--ftz=false",
+     "--device-as-default-execution-space",
+     "-lineinfo",
+     "-arch=compute_120"
+    ]
+   },
+   "source_sha256": "e636a8d2a3f2d3287f26a253b5fd2c170cdfd45ab9ff0db3df2e5f2e71b5f412"
   },
   "direct:rrtmg_legacy_adapter": {
    "assessment": "static_diagnostic_only",
