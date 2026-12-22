@@ -2089,22 +2089,25 @@ or skin fields (the core does not forecast them), `mode: exact`, ensemble covari
 **J and the monotonic limiter.** The limiter (on by default, as in the forecast) does not answer to
 grid-scale humidity increments as its tangent linear does (above), so later outer loops can gain
 less than predicted, or raise J. An identical twin on x1.2562, two outer loops of 15 iterations,
-uncorrelated B, change of J in loop 2 (J is about 2,200; g^T B g / 2 bounds how far J ends above
+uncorrelated B, humidity observed unless said, change of J in loop 2 (J is about 2,200; g^T B g / 2 bounds how far J ends above
 its minimum):
 
 | Humidity background error | Limiter | Predicted | Actual | g^T B g |
 |---|---|---|---|---|
 | a tenth of the humidity | on | -2.50 | +3.41 | 308 |
 | a tenth of the humidity | off | -0.957 | -0.943 | 0.04 |
+| uniform 1e-3 | on | -22.95 | -10.88 | |
+| uniform 1e-3 | off | -4.93 | -4.06 | |
 | uniform 1e-3, not observed | on | -11.24 | +0.21 | 17 |
 | uniform 1e-3, not observed | off | -2.02 | -0.85 | 3.0 |
 | none | on | -0.580 | -0.572 | 0.02 |
 
-The uniform error is hundreds of times the humidity aloft; there increments that `add_incr` clips at
-zero (some 900 cells) also cost part of the gain without the limiter. In the first two rows the
-analysis is closer to the truth than the background and than 4DFGAT's in temperature, wind and
-humidity. `config: {config_monotonic: false}` lets the outer loops converge, at the price of a
-window forecast without the limiter.
+The uniform error is hundreds of times the humidity aloft, and there part of the gain is lost without
+the limiter too, probably to the increments `add_incr` clips at zero (some 900 cells). In the first
+two rows the analysis is closer to the truth than the background and than 4DFGAT's in temperature,
+wind and humidity. With a humidity error scaled to the humidity,
+`config: {config_monotonic: false}` lets the outer loops converge, at the price of a window
+forecast without the limiter.
 
 There is no external oracle. MPAS-JEDI has no tangent-linear MPAS, and WRFDA's 4D-Var is
 another model's. The gates (`tests/test_hex_var_window.py`, `tests/test_hex_var_4dvar.py`)

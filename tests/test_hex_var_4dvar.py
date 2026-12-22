@@ -349,7 +349,8 @@ def test_it_recovers_an_identical_twin(twin):
     here is the analysis, and the minimum in the next test."""
 
     _, _, r = _recovers(twin)
-    assert r.final.j < r.loops[0].evaluation.j
+    first, second = r.loops[0].evaluation.j, r.loops[1].evaluation.j
+    assert r.final.j - second < 0.01 * (first - second)   # the second loop keeps the first one's gain
 
 
 def test_without_the_limiter_it_stops_at_the_minimum(unlimited):
