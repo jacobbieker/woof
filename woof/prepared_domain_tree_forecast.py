@@ -4426,6 +4426,17 @@ def run_prepared_tree(
             raise ValueError(
                 f"[tiles] cannot restore an already-born streamed nest ({named}); "
                 "resume before its birth or run that nest resident")
+    followed = sorted(
+        int(dc.grid_id) for dc in exp.domains if dc.grid_id in tiled_spawn_ids
+        and (dc.follow is not None or (
+            exp.relocation.enabled and dc.grid_id == exp.relocation.grid_id
+            and (exp.relocation.follow is not None or exp.relocation.moves))))
+    if followed:
+        named = ", ".join(f"d{gid:02d}" for gid in followed)
+        raise ValueError(
+            f"[tiles] cannot move a nest that is born streamed ({named}): its "
+            "birth holds no reconstruction reservation; run that nest "
+            "resident or remove its follow")
     resident_domains = tuple(dc for dc in exp.domains if dc.grid_id not in store_ids)
     started = time.perf_counter()
     # The estimator and core.model allocate shared arenas only for a tree.
@@ -5253,6 +5264,12 @@ def run_prepared_tree(
             decision = cold_decisions.get(gid)
             if decision is not None and decision.stream:
                 from woof.ingest.tiled_spawn import materialize_tiled_spawn
+                retired = early_steppers.pop(gid, None)
+                if retired is not None:
+                    # A re-arm: the retired nest's tiles and store go first.
+                    if not retired.tiled_run.closed:
+                        retired.tiled_run.close()
+                    streaming.release_outgoing_store(retired)
                 return materialize_tiled_spawn(
                     child_dc, parent_node, static_fields=kwargs["static_fields"],
                     preparer=kwargs["on_child_built"], blend_width=kwargs["blend_width"],

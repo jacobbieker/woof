@@ -12,6 +12,7 @@ import time
 import numpy as np
 
 from woof.core import streaming
+from woof.core.adaptive_clock import maximum_map_factor
 from woof.core.streamed_state import CanonicalStoreState
 from woof.ensemble.state_sha import live_state_sha256
 from woof.ingest.nest_init import _child_grid, parent_only_init, seed_rk_time_t_copies
@@ -40,6 +41,16 @@ def materialize_tiled_spawn(child_dc, parent_node, *, static_fields, preparer,
     cfg = child_dc.run
     gid = int(child_dc.grid_id)
     grid = _child_grid(child_dc, parent_node)
+    # The tiling was planned at the dormant placement's map factors.
+    if cfg.use_adaptive_time_step:
+        factor = maximum_map_factor(geography={
+            "msfu": grid.mapfac_u().astype(np.float32),
+            "msfv": grid.mapfac_v().astype(np.float32)})
+        need = streaming._halo_for(cfg, SimpleNamespace(acoustic_map_factor=factor))
+        if need > decision.halo:
+            raise SpawnInitRefusal(
+                f"d{gid:02d} spawn needs tile halo {need}, above the planned halo "
+                f"{decision.halo}; set [tiles] halo = {need} or run that nest resident")
     specs = streaming.tile_specs(cfg, decision)
     fields = static_fields["static_fields"]
     parent_sha = live_state_sha256(parent_node.state)

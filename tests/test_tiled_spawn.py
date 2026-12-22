@@ -20,7 +20,7 @@ def _gpu_parent(exp):
     for name, value in vars(host.state).items():
         if isinstance(value, np.ndarray):
             setattr(state, name, cp.asarray(value) if value.ndim else value)
-        elif isinstance(value, (bool, int, float, str, np.generic)):
+        elif name != "_host_setup_state" and isinstance(value, (bool, int, float, str, np.generic)):
             setattr(state, name, value)
     return ParentInitView(cfg=exp.root, grid=host.grid, state=state)
 
@@ -75,10 +75,11 @@ def test_the_store_holds_the_resident_newborns_words(monkeypatch):
 
 def _physics_experiment():
     exp = micro._experiment()
-    scheme = dict(mp_physics=1, sf_sfclay_physics=1, sf_surface_physics=2,
+    scheme = dict(ra_lw_physics=1, ra_sw_physics=1, radt=1.0,
+                  mp_physics=1, sf_sfclay_physics=1, sf_surface_physics=2,
                   bl_pbl_physics=1, num_soil_layers=4)
     return replace(exp, domains=tuple(
-        replace(dc, run=replace(dc.run, **scheme)) for dc in exp.domains))
+        replace(dc, run=replace(dc.run, **scheme, specified=False)) for dc in exp.domains))
 
 
 def _statics(ny, nx):
@@ -136,7 +137,9 @@ def _born(exp, *, decision, peak=None):
                        soil_temperature=np.full((4, prun.ny, prun.nx), 290.0, np.float32),
                        soil_moisture=np.full((4, prun.ny, prun.nx), 0.25, np.float32),
                        liquid_moisture=np.full((4, prun.ny, prun.nx), 0.25, np.float32),
-                       glw=300.0)
+                       radiation_start_time=exp.start_time,
+                       radiation_latitude=parent.grid.latlon_mass()[0],
+                       radiation_longitude=parent.grid.latlon_mass()[1])
     root_only = replace(exp, domains=(root_dc,))
     nothing = lambda *_args, **_kwargs: None
     pre = assemble_idealized_tree(root_only, parent.state,
@@ -170,7 +173,7 @@ def _born(exp, *, decision, peak=None):
 
 
 def test_a_streamed_newborn_steps_to_the_resident_newborns_words():
-    """Real per-window land and physics preparation, then 6 nest steps."""
+    """Real per-window land, radiation and physics preparation, then 6 nest steps."""
     import cupy as cp
     from woof.core import streaming
     from woof.core.model import execute_experiment
@@ -214,3 +217,19 @@ def test_a_streamed_newborn_steps_to_the_resident_newborns_words():
             if cp.asnumpy(store[n]).tobytes() != v.tobytes()] == []
     assert [n for n, v in take(tree.root.state).items()
             if cp.asnumpy(v).tobytes() != parent_want[n].tobytes()] == []
+
+
+def test_a_newborn_needing_a_wider_halo_than_planned_is_refused(monkeypatch):
+    from woof.core import streaming
+    from woof.ingest.nest_spawn_init import SpawnInitRefusal
+    from woof.ingest.tiled_spawn import materialize_tiled_spawn
+
+    exp = micro._experiment()
+    child_dc = replace(exp.domains[1], run=replace(
+        exp.domains[1].run, use_adaptive_time_step=True))
+    monkeypatch.setattr(streaming, "_halo_for", lambda cfg, options=None: 9)
+    with pytest.raises(SpawnInitRefusal, match="needs tile halo 9"):
+        materialize_tiled_spawn(
+            child_dc, _gpu_parent(exp), static_fields={}, preparer=None,
+            blend_width=5, trigger_receipt=None, vertical=exp.vertical,
+            decision=SimpleNamespace(halo=6))
