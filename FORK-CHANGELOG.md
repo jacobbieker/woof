@@ -9,6 +9,8 @@ releases and is kept as upstream wrote it.
 
 - WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics run to 1,024 model levels on the WRF route (was
   256), with their reflectivity. Words at or below 256 levels do not change.
+- Fix (Metal): WSM5 at 129 to 256 levels and WDM7 at 65 to 128 levels stopped when the run started, because
+  Metal's compiler crashed on them. They now compile with their larger functions out of line.
 - New correction `wdm7_rain_fall_conserves_water` (correct-mode FQ21, default on; off in exact mode).
   WRF 4.8.1's WDM7 (`mp_physics = 26`) caps the rain arriving at a level by what the level above still holds
   after it was emptied, so rain is lost. A level now receives what the level above gave up. Default WDM7
