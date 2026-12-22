@@ -1899,7 +1899,10 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 - surface analysis nudging (`grid_sfdda = 1`, `--nudging-surface-analysis`)
   on the MPAS v8.4.2 suite route (opt-in, one card): WRF's SFDDAGD kernels
   on the cells, from files on the mesh carrying `u10`, `v10`, `th2m`, `q2`
-  and optionally `odis`; FASDAS (`grid_sfdda = 2`) is refused;
+  and optionally `odis`; FASDAS (`grid_sfdda = 2`) is refused. Over thick
+  sea ice correct mode goes beyond WRF (RP10,
+  [declared-divergences.md](../../components/hex/docs/declared-divergences.md)
+  section 6);
 - `aer_opt = 1, 2`, `w_damping`, grid and spectral analysis nudging, and
   WRF observation nudging (`obs_nudge_opt = 1`, `--obs-nudging`), with
   WRF's weights and great-circle radii found through a cell KD-tree.
