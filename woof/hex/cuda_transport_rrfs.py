@@ -44,7 +44,7 @@ extern "C" __global__ void gsl_scalar_laplacian_rrfs(
   {
    float avg=mpas_mul(mpas_mul(mpas_mul(0.5f,mpas_add(km[k*nc+c0],km[k*nc+c1])),pr_scale),rho[k*ne+e]);
    for(int s=0;s<ns;++s){
-    int q=Q(s,k,c,nl,nc);
+    long long q=Q(s,k,c,nl,nc);
     float flux=mpas_mul(edge_sign,mpas_sub(old[Q(s,k,c1,nl,nc)],old[Q(s,k,c0,nl,nc)]));
     tend[q]=mpas_add(tend[q],mpas_mul(flux,avg));
     lap[q]=mpas_add(lap[q],flux);
@@ -72,7 +72,7 @@ extern "C" __global__ void gsl_scalar_filter4_rrfs(
    // next edge. Reconstruct that value, not the current thread's level.
    area=mpas_mul(mpas_mul(filter4,inv_area[c]),rho[(nl-1)*ne+e]);
    for(int s=0;s<ns;++s){
-    int q=Q(s,k,c,nl,nc);
+    long long q=Q(s,k,c,nl,nc);
     tend[q]=mpas_sub(tend[q],mpas_mul(mpas_mul(edge_sign,rho[k*ne+e]),
        mpas_sub(lap[Q(s,k,c1,nl,nc)],lap[Q(s,k,c0,nl,nc)])));
    }
@@ -131,7 +131,7 @@ extern "C" __global__ void scalar_finish_rrfs(int ns,int nl,int nc,int ne,int me
  float old_weight=mpas_sub(1.0f,weight);
  {int k=(int)(id/nc);float density=mpas_add(mpas_mul(old_weight,rho0[k*nc+c]),mpas_mul(weight,rho1[k*nc+c]));
   target[k*nc+c]=density;
-  for(int t=0;t<ns;++t){int q=Q(t,k,c,nl,nc);out[q]=stage[q];
+  for(int t=0;t<ns;++t){long long q=Q(t,k,c,nl,nc);out[q]=stage[q];
    if(c>=solved || mask[c]>5)continue;
    float tend=0.0f;
    for(int j=0;j<counts[c];++j){int e=edges[j*nc+c];
