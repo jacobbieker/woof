@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Hex MPAS suite route: WRF's `slope_rad`, `topo_shading` and `shadlen`, opt-in as `--physics slope_rad=1`
+  (`topo_shading=1`, `shadlen=METRES`). The land surface, sea ice and CLM lake read the shortwave on each
+  cell's slope, and with `topo_shading=1` only the diffuse part where terrain hides the sun. It uses the
+  WOOF column route's mesh slope fit and shadow march. MPAS v8.4.2 has no such option, so the receipt marks
+  them as WRF options. Off by default; no default result changes.
 - Fix (Metal): writing into a sparse matrix's `data`, `indices` or `indptr` changes the matrix, as in CuPy.
   The write was lost without an error.
 - **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)

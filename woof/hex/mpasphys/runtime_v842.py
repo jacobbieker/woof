@@ -2094,6 +2094,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
         lake_refusal = _clm_lake.refusal(arguments, config, layout, moving=moving, execution=execution)
         if lake_refusal is not None:
             raise ValueError(lake_refusal)
+    from . import topo_shortwave_v842 as _topo
+    # WRF's slope_rad (topo_shortwave_v842): its held radiation-call state has no carrier yet; refused by name.
+    topo_refusal = _topo.refusal(arguments, config, layout, moving=moving, execution=execution)
+    if topo_refusal is not None:
+        raise ValueError(topo_refusal)
     signature=inspect.signature(CudaDryDycoreDriver._step_device_v841).parameters
     missing={'physics_post_transport_callback','physics_mass_loading_count'}-set(signature)
     if config.moist_physics and missing:
@@ -2419,6 +2424,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 surface_record_reader=surface_record_reader,
                 **({'prehydrated': prehydrated} if prehydrated is not None else {}), **pool_options)
         session.output_config_snapshot=output_config_snapshot
+        if getattr(session,'topo_shortwave',None) is not None:
+            session.topo_shortwave.bind_mesh(mesh)
         if getattr(config,'wrfsolar_eps',None) is not None:
             # WOOF's &wrfsolar_eps (wrfsolar_eps_v842): the STOCHPERT.TBL fields on the mesh's harmonics
             # (a regional mesh's boundary zone carries none, as SPPT/SKEB).

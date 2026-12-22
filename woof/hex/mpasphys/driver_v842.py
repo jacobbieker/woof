@@ -33,6 +33,7 @@ from ..mpasdiag import reduction_diag_v842 as _reduce
 from . import wrfsolar_eps_v842 as _eps
 from . import spp_v842 as _spp
 from . import clm_lake_v842 as _clm_lake
+from . import topo_shortwave_v842 as _topo
 
 SCHEMA = "mpas-port.physics-driver-v842/v1"
 _RELEASED_TENDENCIES = object()
@@ -480,6 +481,9 @@ class DriverConfig:
     #: path, accept_licence); None, nothing named, is lakeini from the skin temperature.  Engine extension;
     #: never written into the native Registry.
     lake_state: Mapping[str, Any] | None = None
+    #: WRF's slope_rad / topo_shading / shadlen (topo_shortwave_v842.configure), or None (off, the default).
+    #: Engine extension; never written into the native Registry.
+    topo_shortwave: Mapping[str, Any] | None = None
 
     def cpu_warning(self) -> str | None:
         """The loud start-up lines naming each active slot that runs on the CPU, or None when none does."""
@@ -594,6 +598,9 @@ class DriverConfig:
         if self.lake_state:
             # Only runs that name a source carry it: every other receipt is word for word what it was.
             result["lake_state"] = dict(self.lake_state)
+        if self.topo_shortwave:
+            # Only runs with slope_rad on carry it: every other receipt is word for word what it was.
+            result["topo_shortwave"] = _topo.receipt(self)
         if self.closure:
             # Only runs with a closure on carry it: an off receipt is word for word what it was before the options.
             result["closure"] = dict(self.closure)
@@ -1509,6 +1516,8 @@ class NativeDriverHooks:
                 operations.update(("shcu_deng", "shcu_deng_tend"))
             if clm_lake_enabled(config):
                 operations.update(("clm_lake_init", "clm_lake"))
+            if _topo.enabled(config):
+                operations.update(_topo.OPERATIONS)
         if config.active("ngw") and not config.native_embedded("ngw"):
             operations.add("snapshot_gwdo_tendencies")
         return tuple(sorted(op for op in operations if op not in self.external
@@ -1702,6 +1711,11 @@ class PhysicsDriver:
         for slot in ("radiation_sw", "radiation_lw"):
             if c.active(slot):
                 glue("deallocate_" + slot)
+        # WOOF-only: WRF's slope_rad (topo_shortwave_v842): the shortwave call's sun, diffuse fraction and shadow,
+        # held for the surface, before an every-step shortwave service rewrites the surface flux.
+        topo = _topo.enabled(c)
+        if topo and flags.radiation_sw:
+            glue("topo_sw_radiation")
         # WOOF-only: WRF-Solar FARMS (services.farms_sw, woof.hex.mpasphys.farms_v842) on EVERY step,
         # radiation steps included, after the radiation slots, as WRF's radiation driver runs it after
         # ENDIF Radiation_step under swint_opt = 2.  Off (the default) calls nothing.
@@ -1723,6 +1737,8 @@ class PhysicsDriver:
         if c.active("land_surface") and due:
             if window:
                 glue("open_surface_precipitation_window")
+            if topo:
+                glue("topo_sw_adjust")
             if c.selectors["land_surface"] == "sf_noah":
                 glue("allocate_lsm")
             run("land_surface")
@@ -1732,6 +1748,8 @@ class PhysicsDriver:
                 glue("allocate_seaice")
                 run("seaice")
                 glue("deallocate_seaice")
+            if topo:
+                glue("topo_sw_restore")
             if window:
                 glue("close_surface_precipitation_window")
             glue("atmphys_sfc_diagnostics")
@@ -1741,7 +1759,12 @@ class PhysicsDriver:
         # sea ice and surface diagnostics and before the PBL, on the lake cells, on the land surface's steps, as
         # WRF's surface driver runs Lake after its LSM blocks (module_surface_driver.F:4394-4426).
         if clm_lake_enabled(c) and c.active("land_surface") and due:
+            # slope_rad: WRF's Lake reads the slope flux too (it runs before the restore, module_surface_driver.F).
+            if topo:
+                glue("topo_sw_adjust")
             glue("clm_lake")
+            if topo:
+                glue("topo_sw_restore")
         if c.active("pbl") and c.active("surface_layer") and due:
             glue("allocate_pbl")
             run("pbl")
