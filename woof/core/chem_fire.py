@@ -274,7 +274,8 @@ def trailing_planes(ctx, frames, source, field, frp_field, valid):
                 "key": key, "hours": hours,
                 "mass": (mass_sum / seen).astype(cp.float32),
                 "frp": (frp_sum / seen).astype(cp.float32)}
-        cache.update(_diurnal_shapes(ctx, frames, cache))
+        fire = ((getattr(source, "variables", None) or {}).get(field) or {}).get("fire") or {}
+        cache.update(_diurnal_shapes(ctx, frames, cache, fire.get("diurnal_peak_local_solar_hour")))
     hour = valid.astimezone(timezone.utc).replace(minute=0, second=0, microsecond=0)
     fire = ((getattr(source, "variables", None) or {}).get(field) or {}).get("fire") or {}
     factor = diurnal_factor(cp, ctx.met("xlong"), hour + timedelta(minutes=30),
@@ -288,12 +289,13 @@ def trailing_planes(ctx, frames, source, field, frp_field, valid):
     return cache["mass"] * factor, cache["frp"] * factor, hour
 
 
-def _diurnal_shapes(ctx, frames, cache):
+def _diurnal_shapes(ctx, frames, cache, local_solar_peak_hour=None):
     """The trailing window's per-fire diurnal profiles (device index plane
     and table) and FIRE_DCYCLE codes, under ``fire_diurnal_profile``:
     ``solar`` (default) leaves every fire on :func:`diurnal_factor`;
     ``geo_frp`` shapes each fire by the geostationary FRP of the same 24 h
-    (:mod:`woof.chem_geo_frp`), falling back to the solar curve per fire."""
+    (:mod:`woof.chem_geo_frp`), falling back to the solar curve per fire;
+    ``geo_frp_seen`` also fills the hours cloud or another blockage hid."""
     import sys
 
     import cupy as cp
@@ -303,22 +305,31 @@ def _diurnal_shapes(ctx, frames, cache):
     mode = getattr(getattr(ctx, "cfg", None), "fire_diurnal_profile", "solar")
     fire = cp.asnumpy(cache["mass"]) > 0
     profiles, refused = None, {}
-    if mode == "geo_frp" and cache["hours"] and fire.any():
+    if mode in geo.GEO_CHOICES and cache["hours"] and fire.any():
         from woof.chem_emission_frames import source_cache_dir
         hours = geo.window_hours(cache["hours"][-1])
+        seen_mode = {"observability": True} if mode == "geo_frp_seen" else {}
         windows, refused = geo.load_windows(hours, cache=source_cache_dir("geo-frp"),
-                                            before=frames.reference_time)
+                                            before=frames.reference_time, **seen_mode)
         lat = cp.asnumpy(cp.asarray(ctx.met("xlat")))
         lon = cp.asnumpy(cp.asarray(ctx.met("xlong")))
         grid = geo.ShapeGrid(float(geo.sources_table()["shape_cell_deg"]))
         rows, cols = grid.index(lat[fire], lon[fire])
-        profiles = geo.build_profiles(windows, set(zip(rows.tolist(), cols.tolist())), refused=tuple(refused))
+        solar = None
+        if mode == "geo_frp_seen":
+            def solar(longitude):
+                return np.array([diurnal_factor(np, np.float64(longitude), h + timedelta(minutes=30),
+                                                local_solar_peak_hour) for h in hours], np.float64)
+        profiles = geo.build_profiles(windows, set(zip(rows.tolist(), cols.tolist())), refused=tuple(refused),
+                                      solar=solar)
     else:
         lat = lon = np.zeros(fire.shape)
     index, table, code = geo.model_planes(profiles, lat, lon, fire, mode=mode)
     summary = geo.summarize(code)
-    if mode == "geo_frp":
+    if mode in geo.GEO_CHOICES:
         print(f"fire diurnal profile: {summary}", file=sys.stderr, flush=True)
+    if mode == "geo_frp_seen" and profiles is not None:
+        print(f"fire diurnal profile, unseen: {geo.unseen_report(profiles)}", file=sys.stderr, flush=True)
     return {"dcycle_index": cp.asarray(index), "dcycle_table": cp.asarray(table),
             "dcycle_code": cp.asarray(code), "dcycle_summary": summary,
             "dcycle_refused": refused}
