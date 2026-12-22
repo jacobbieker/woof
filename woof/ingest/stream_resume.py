@@ -24,6 +24,7 @@ import tomllib
 import uuid
 
 from woof.ingest import boundary_stream as stream
+from woof.proc_identity import signal_group
 
 PREFIX_SCHEMA = "gpuwm-forcing-continuation-v1"
 SOURCE_SCHEMA = "gpuwm-forcing-continuation-source-v1"
@@ -553,14 +554,14 @@ def continue_prefix(prepared_root, producer_root, *, producer_argv=None,
         if process is not None and process.poll() is None:
             if os.name != "nt":
                 import signal
-                os.killpg(process.pid, signal.SIGTERM)
+                signal_group(process.pid, signal.SIGTERM)
             else:
                 process.terminate()
             try:
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 if os.name != "nt":
-                    os.killpg(process.pid, signal.SIGKILL)
+                    signal_group(process.pid, signal.SIGKILL)
                 else:
                     process.kill()
                 process.wait(timeout=10)

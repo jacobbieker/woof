@@ -295,13 +295,13 @@ class SuiteChemistry:
             from woof.core.mpas_column_batch import _interface_weights
             vertical = self.vertical
             # The column physics' nominal interfaces and terrain, as the WOOF route's constructor takes them
-            # (run_cuda_v841_forecast: vertical.zw, zgrid[:, 0]).
+            # (run_cuda_v841_forecast: vertical.zw, the lowest interface); ``zgrid`` is (nVertLevels + 1, nCells).
             zw = np.asarray(vertical.zw)
             fnm, fnp = _interface_weights(zw)
             cfg = suite_column_config(ncells=self.ncells, nlev=self.nlev, dt=self.dt,
                                       dx_m=float(self.configs['config_len_disp']), ztop=float(zw[-1]),
                                       configs=self.configs)
-            terrain = np.ascontiguousarray(np.asarray(vertical.zgrid)[:self.ncells, 0], dtype=np.float32)
+            terrain = np.ascontiguousarray(np.asarray(vertical.zgrid)[0, :self.ncells], dtype=np.float32)
             runtime = chem_wrf.HexWrfChemistry(self.path, self.raw, self.digest, cfg=cfg, area=self.area,
                                                nlev=self.nlev, ncells=self.ncells, offset=self.n_registry,
                                                start_time=start, fnm=fnm, fnp=fnp, terrain=terrain)
