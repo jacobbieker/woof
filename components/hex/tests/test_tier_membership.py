@@ -298,6 +298,9 @@ DUAL_TIER_ALLOWED: dict[str, str] = {
     "tests/test_mpas_wrfsolar_eps_v842.py":
         "tier 1 takes the &wrfsolar_eps group, refusals and door; tier 3 "
         "takes the pattern cadence, restore and scheme seats on the device",
+    "tests/test_mpas_madwrf_v842.py":
+        "tier 1 takes the &madwrf group, refusals, admission and the appended rows; tier 3 "
+        "takes the WRF route's nudge kernel on the rows on the device",
     "tests/test_aerosol_workspace.py":
         "tier 1 takes the tiled launch's full-field, bounded-workspace plan; tier 3 takes the aerosol "
         "workspace tiles bitwise on the device",

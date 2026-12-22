@@ -1995,6 +1995,20 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   `--w-damping` and `--inflow-perturbation` run on both the WOOF column
   route and the MPAS v8.4.2 suite route (R2), where the depth is the
   suite's `hpbl`;
+- WRF-Solar MAD-WRF's hydrometeor tracers (`madwrf_opt = 2`) on the MPAS
+  v8.4.2 suite route (R2, one card, global mesh, CUDA; opt-in `&madwrf
+  config_madwrf_opt = 2` with `config_tracer_pblmix = 0`, or `--physics
+  config_madwrf_opt=2 --physics config_tracer_pblmix=0`). `tr_qc`, `tr_qi`
+  and `tr_qs` are rows after the Registry scalars that ride MPAS's scalar
+  transport. They start as the forecast's qc/qi/qs, which come from the first
+  guess when it carries them. While the run is younger than
+  `config_madwrf_dt_nudge` minutes, the WRF route's `Cloud_tracer_nudge`
+  kernel relaxes qc/qi/qs toward them before each microphysics call. Each
+  history frame carries the tracers. Refused by name: `madwrf_opt = 1`
+  (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's cloud
+  observations), WRF's default `tracer_pblmix = 1` (the post-PBL tracer
+  mixing is not run on the appended rows), Kessler or no microphysics, and
+  limited-area, multi-card, checkpointed, chemistry, LES and non-CUDA runs;
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
   only where MPAS-A runs the same operator (`diff_opt=0` with
