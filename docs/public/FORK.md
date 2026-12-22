@@ -2142,6 +2142,11 @@ and on Metal. A cadence that is not a whole number of macro steps is refused
 by name; several cards and moving runs stay refused. Unarmed runs are
 unchanged.
 
+On the MPAS suite route a run on one card with trigger looks may write
+checkpoints (`--checkpoint-hours`). A resume (`--restart-from`) with trigger
+looks is refused by name: the checkpoint does not hold the look's firings,
+sustain counters and cooldown.
+
 The `mucape` and `uh25` sources can also be formed without a card:
 `woof.hex.most_unstable_cape` is the convective kernel's CAPE and CIN over
 numpy columns, `nest_look_dycore.updraft_helicity` its 2-5 km helicity, and
@@ -5441,7 +5446,7 @@ on the generic column seam, bitwise the WRF route's on the same inputs.
 history. An MPAS v8.4.2 suite (`--physics-suite convection_permitting`, RRTMG
 shortwave, one card, a mesh that does not move) takes the same two keys and
 writes the same sidecar from its own surface words; its shortwave is held
-between radiation calls, and `solar_history=1` adds `swdnb`, `swddir`,
+between radiation calls, its checkpoints carry the open window, and `solar_history=1` adds `swdnb`, `swddir`,
 `swddni`, `swddif`, `coszr` and `swdnbc` to the `output` stream. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
