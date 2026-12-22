@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Grade WOOF's Dudhia shortwave against the WRF v4.6.1 column oracle.
 
-    python compare_gpu.py BUILD_DIR [--layout columns|adapter|both]
-                          [--write-fixture DIR] [--json OUT]
+    python compare_gpu.py BUILD_DIR [--layout columns|levels|adapter|both]
+                          [--terms] [--write-fixture DIR] [--json OUT]
 
 BUILD_DIR is build.sh's output directory.  Every output word (theta
 tendency RTHRATEN, GSW and the driver's SWDOWN) is compared bitwise against
 the -O0 reference of record, and one JSON document is printed.  Set
 GPUWM_WRF_EXACT=1 for the strict build; leave it unset for default
 arithmetic.  ``--write-fixture`` also writes the two ``.npz`` files the
-pytest gate reads (tests/data/oracles/dudhia_sw/).
+pytest gate reads (tests/data/oracles/dudhia_sw/).  ``--terms`` grades the
+aerosol/eclipse run (build_terms.sh: dudhia-terms.bin against
+dudhia-terms-wrf-O0.bin) on the column layouts, and writes its two files.
 """
 from __future__ import annotations
 
@@ -31,12 +33,16 @@ from woof.verify import dudhia_sw_oracle as do  # noqa: E402
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("build_dir", type=Path)
-    ap.add_argument("--reference", default="dudhia-wrf-O0.bin")
+    ap.add_argument("--reference", default=None)
     ap.add_argument("--layout", default="both",
-                    choices=("columns", "adapter", "both"))
+                    choices=("columns", "levels", "adapter", "both"))
+    ap.add_argument("--terms", action="store_true")
     ap.add_argument("--write-fixture", type=Path)
     ap.add_argument("--json", type=Path)
     args = ap.parse_args()
+    if args.reference is None:
+        args.reference = ("dudhia-terms-wrf-O0.bin" if args.terms
+                          else "dudhia-wrf-O0.bin")
 
     inputs = do.read_inputs_bin(args.build_dir / "dudhia-inputs.bin")
     with np.load(args.build_dir / "dudhia-inputs.npz") as f:
@@ -49,11 +55,26 @@ def main() -> int:
     ncase = inputs["solcon"].size
     wrf = do.read_outputs_bin(args.build_dir / args.reference, nz, ncol,
                               ncase)
+    terms = None
+    if args.terms:
+        terms = do.read_terms_bin(args.build_dir / "dudhia-terms.bin", nz,
+                                  ncol)
+        with np.load(args.build_dir / "dudhia-terms.npz") as f:
+            for k in do.TERM_FIELDS:
+                if f[k].tobytes() != terms[k].tobytes():
+                    raise SystemExit(f"npz and bin terms disagree on {k}")
     if args.write_fixture:
         args.write_fixture.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(args.write_fixture / "dudhia-inputs.npz",
-                            **inputs)
-        np.savez_compressed(args.write_fixture / "dudhia-wrf461.npz", **wrf)
+        if terms is None:
+            np.savez_compressed(args.write_fixture / "dudhia-inputs.npz",
+                                **inputs)
+            np.savez_compressed(args.write_fixture / "dudhia-wrf461.npz",
+                                **wrf)
+        else:
+            np.savez_compressed(args.write_fixture / "dudhia-terms.npz",
+                                **terms)
+            np.savez_compressed(args.write_fixture / "dudhia-terms-wrf461.npz",
+                                **wrf)
 
     import cupy as cp
     dev = cp.cuda.runtime.getDeviceProperties(cp.cuda.Device().id)
@@ -69,10 +90,11 @@ def main() -> int:
                       inputs["icloud"])],
         "regimes": sorted(set(map(str, inputs["regime"]))),
     }
-    layouts = (("columns", "adapter") if args.layout == "both"
-               else (args.layout,))
+    both = ("columns", "levels") if terms is not None else ("columns", "adapter")
+    layouts = both if args.layout == "both" else (args.layout,)
+    report["terms"] = terms is not None
     for layout in layouts:
-        got = do.run_gpu(inputs, layout=layout)
+        got = do.run_gpu(inputs, layout=layout, terms=terms)
         report[layout] = do.compare(got, wrf, inputs["regime"])
     text = json.dumps(report, indent=2)
     print(text)

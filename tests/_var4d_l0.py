@@ -10,7 +10,8 @@ WRFDA's ``minimize_cg`` lines, the analysis increment against WRFDA's
 
 ``LANE_DIR`` is ``tools/wrfda_oracle/run_4dvar.sh l0``'s run directory (``max_ext_its``
 1, the tutorial's): ``namelist.input``, ``fg``, ``wrfbdy_d01``, ``be.dat``,
-``ob01.ascii`` .. ``ob07.ascii``, ``wrfda.out`` and ``wrfvar_output``.
+``ob01.ascii`` .. ``ob07.ascii``, ``wrfda.out`` and ``wrfvar_output``.  Its
+``cloud_cv_options`` (0, or 2 or 3 with ``NL_SET=wrfvar7.cloud_cv_options=3``) is woof's too.
 
 The slots (``fg01`` .. ``fg07``) are woof's forecast every ``var4d_bin / time_step`` =
 10 steps on the first guess's other fields, as L1's are the window's own run; the
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -37,7 +39,8 @@ from tests._var4d_l1 import (NSLOTS, SPS, TIME_STEP, VAR4D_BIN, WINDOW, cg_lines
                              dot_check, increment_agreement, slot_states)
 from woof.da.var import fourd as f4  # noqa: E402
 from woof.da.var import window4d as w4  # noqa: E402
-from woof.da.var.analysis import WRF_FIELDS, analyse, read_first_guess  # noqa: E402
+from woof.da.var.analysis import HYDRO_FIELDS, WRF_FIELDS, analyse, read_first_guess  # noqa: E402
+from woof.da.var.be_dat import BeConfig  # noqa: E402
 
 
 def main(lane: Path, work: Path) -> dict:
@@ -46,7 +49,9 @@ def main(lane: Path, work: Path) -> dict:
     win = c.window
     model = w4.WindowModel(win, SPS, lbc=os.environ.get("WOOF_L0_LBC", "wrfda"))
     assert model.moisture == "advect"
-    fg = read_first_guess(lane / "fg")
+    m = re.search(r"cloud_cv_options\s*=\s*(\d)", (lane / "namelist.input").read_text())
+    cloud = int(m.group(1)) if m else 0
+    fg = read_first_guess(lane / "fg", hydrometeors=bool(cloud))
     slots = slot_states(fg, {k: c.states[k] for k in range(0, win.nsteps + 1, SPS)})
 
     def nl_model(it, state):
@@ -55,12 +60,14 @@ def main(lane: Path, work: Path) -> dict:
     lines = []
     r = analyse(lane / "be.dat", [lane / f"ob{n:02d}.ascii" for n in range(1, NSLOTS + 1)], fg, fgat=slots,
                 time_window=WINDOW, ntmax=[50], eps=0.01, max_ext_its=1, check_rh=0,
+                be_config=BeConfig(cloud_cv_options=cloud),
                 var4d=f4.Var4D(model=model, nl_model=nl_model, var4d_bin=VAR4D_BIN, time_step=TIME_STEP),
                 write=lines.append)
     log = (lane / "wrfda.out").read_text(errors="replace").splitlines()
     out = {"woof_cg": cg_lines(lines), "wrfda_cg": cg_lines(log),
+           "cloud_cv_options": cloud,
            "woof_iterations": [x.iterations for x in r.cg], "nobs": r.nobs}
-    final = {k: r.wrf[k] for k in WRF_FIELDS if k in r.wrf}
+    final = {k: r.wrf[k] for k in WRF_FIELDS + HYDRO_FIELDS if k in r.wrf}
     out["increments"] = {"final": increment_agreement(fg, final, lane / "wrfvar_output")}
     out["dot"] = dot_check(model, np.random.default_rng(7))
     cp.get_default_memory_pool().free_all_blocks()
