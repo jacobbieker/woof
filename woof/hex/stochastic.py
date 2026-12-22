@@ -266,15 +266,59 @@ def _valid_indices(cp, values, count):
     return cp.ascontiguousarray(cp.where((indices < 0) | (indices >= count), -1, indices).astype(cp.int32))
 
 
+def _host_basis(lat, lon, degree):
+    """The ``harmonics`` kernel of stochastic.cu in NumPy: the same formulas,
+    binary64 carried and binary32 stored."""
+    points, modes = int(lat.size), (degree + 1)**2 - 1
+    basis = np.empty((points, modes), dtype=np.float32)
+    x = np.sin(lat)
+    s = np.sqrt(np.fmax(0.0, 1 - x*x))
+    diagonal = np.full(points, 0.28209479177387814347)
+    for m in range(degree + 1):
+        if m:
+            diagonal = diagonal * (-math.sqrt((2.0*m + 1)/(2.0*m)) * s)
+        a, b = 0.0, diagonal
+        cs, sn = np.cos(m*lon), np.sin(m*lon)
+        for l in range(m, degree + 1):
+            if l == m:
+                p = diagonal
+            elif l == m + 1:
+                p = math.sqrt(2.0*m + 3)*x*b
+            else:
+                p = (math.sqrt((4.0*l*l - 1)/(1.0*l*l - m*m))*x*b
+                     - math.sqrt(((2.0*l + 1)*((l - 1.0)*(l - 1) - m*m))
+                                 / ((2.0*l - 3)*(1.0*l*l - m*m)))*a)
+            if l:
+                center = l*l + l - 1
+                if m == 0:
+                    basis[:, center] = p
+                else:
+                    basis[:, center + m] = 1.4142135623730951*p*cs
+                    basis[:, center - m] = 1.4142135623730951*p*sn
+            a, b = b, p
+    return basis
+
+
 class PointHarmonics:
     """Harmonic synthesis at a set of points on the sphere (cells, then any vertices).
 
     Holds the point coordinates and the three-term recurrence tables up to
     ``degree``; no (points x modes) basis is stored. Also the resource for
     pattern statistics at arbitrary points (verification tools and tests).
+
+    ``xp=numpy`` keeps the tables and ``basis`` on the host, without CuPy
+    (``synthesize`` stays a device kernel and refuses). The default is CuPy and
+    never falls back.
     """
-    def __init__(self, lat, lon, degree, radius=EARTH_RADIUS_M):
-        import cupy as cp
+    def __init__(self, lat, lon, degree, radius=EARTH_RADIUS_M, *, xp=None):
+        if xp is None:
+            try:
+                import cupy as xp
+            except ImportError as exc:
+                raise ImportError('PointHarmonics needs CuPy; pass xp=numpy '
+                                  'for the host tables and basis') from exc
+        cp = xp
+        self.xp = xp
         if type(degree) is not int or not 1 <= degree <= 512:
             raise ValueError('harmonic degree must be 1..512')
         self.degree = degree
@@ -302,8 +346,10 @@ class PointHarmonics:
     @property
     def basis(self):
         """Stored (points x modes) basis at full degree, for verification only."""
-        import cupy as cp
-        if self._basis is None:
+        cp = self.xp
+        if self._basis is None and cp is np:
+            self._basis = _host_basis(self.lat, self.lon, self.degree)
+        elif self._basis is None:
             points = int(self.lat.size)
             self._basis = cp.empty((points, self.modes), dtype=cp.float32)
             count = points * (self.degree + 1)
@@ -313,6 +359,8 @@ class PointHarmonics:
 
     def synthesize(self, coefficients, out, degree, points, channels):
         """out[:points, :channels] = sum over modes of Y(point) * coefficients."""
+        if self.xp is np:
+            raise ValueError('pattern synthesis is a device kernel; xp=numpy holds tables and basis only')
         if degree > self.degree or points > self.lat.size:
             raise ValueError('pattern degree or points exceed this harmonic resource')
         _kernel('harmonic_sum')(((points+127)//128,), (128,),

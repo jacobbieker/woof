@@ -25,6 +25,8 @@ import numpy as np
 
 from woof.verify.e3sm_ocean_merge_oracle import word_mismatches  # noqa: F401
 
+from .e3sm_oracle_io import load_cases
+
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_ocn_accum"
 
 X2O_FIELDS = ("So_duu10n", "Sa_pslv", "Foxx_taux", "Foxx_tauy", "Foxx_swnet", "Foxx_lat", "Foxx_sen",
@@ -112,15 +114,7 @@ def read_outputs(raw: bytes, case: dict) -> dict[str, np.ndarray]:
 
 
 def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
-    import json
-    with np.load(FIXTURE_DIR / "oracle-r8.npz") as z:
-        arrays = {k: z[k] for k in z.files}
-    outputs: dict[str, dict[str, np.ndarray]] = {}
-    for key, value in arrays.items():
-        case, _, name = key.partition("/")
-        outputs.setdefault(case, {})[name] = value
-    aborts = json.loads((FIXTURE_DIR / "aborts.json").read_text(encoding="utf-8"))
-    return outputs, aborts
+    return load_cases(FIXTURE_DIR)
 
 
 def run_gpu(case: dict) -> dict[str, np.ndarray]:

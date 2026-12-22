@@ -212,7 +212,7 @@ class DeviceObsTerm:
 
         st = self.st
         ny, nz = self.ny, self.nz
-        x = {k: cp.ascontiguousarray(v) for k, v in x.items()}
+        x = {k: cp.ascontiguousarray(v) for k, v in self.flat.tl_fields(x).items()}
         y = cp.zeros(self.size, dtype=cp.float64)
         ref = None
         host = {}
@@ -333,4 +333,4 @@ class DeviceObsTerm:
                 self._go("var_obs_to_real", a.size, a, r, np.int64(a.size))
                 a = r
             res[k] = a.reshape((nx, ny) if k == "psfc" else (nx, ny, nz))
-        return res
+        return self.flat.ad_fields(res)

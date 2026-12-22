@@ -9,6 +9,9 @@ four fields have ``qc = missing_data`` and do not enter ``Jo``. The operator
 increment at that point. No other observation is used (WRFDA switches every
 other type off); the first guess is unchanged by it.
 
+The hydrometeors ``qcw qrn qci qsn qgr`` (kg/kg) use ``q``'s slot with the
+hydrometeor's increment in place of ``q``'s, and need ``cloud_cv_options = 3``.
+
 :func:`pseudo_obs` returns a :class:`~woof.da.var.obs_wrfda.WrfdaObs` that
 :func:`woof.da.var.analysis.analyse` accepts in place of an ``ob.ascii``.
 
@@ -23,19 +26,20 @@ import math
 
 import numpy as np
 
+from .be_dat import HYDRO_KEYS
 from .obs_wrfda import MISSING_DATA, MISSING_R, Field, ObsType, WrfdaObs
 
 __all__ = ["pseudo_obs", "PSEUDO_FIELDS", "PSEUDO_VARS"]
 
 #: ``iv%pseudo(n)%``'s fields, in ``da_jo_and_grady_pseudo``'s order.
 PSEUDO_FIELDS = ("u", "v", "t", "p", "q")
-#: ``pseudo_var`` values this port runs and tests (WRFDA also has ``p``, the hydrometeors, ``tpw``, ``ztd``, ``ref``).
-PSEUDO_VARS = ("u", "v", "t", "q")
+#: ``pseudo_var`` values this port runs and tests (WRFDA also has ``p``, ``tpw``, ``ztd``, ``ref``).
+PSEUDO_VARS = ("u", "v", "t", "q") + HYDRO_KEYS
 
 
 def pseudo_obs(var: str, x: float, y: float, z: float, val: float = 1.0, err: float = 1.0, *,
                lat: float = 0.0, lon: float = 0.0, analysis_minutes: float = 0.0) -> WrfdaObs:
-    """One pseudo observation of ``var`` (``u``, ``v``, ``t``, ``p`` or ``q``).
+    """One pseudo observation of ``var`` (:data:`PSEUDO_VARS`).
 
     ``x``, ``y`` are WRFDA's 1-based fractional mass-point indices, ``z`` its
     fractional model level (1 is the lowest). ``int(x)``/``int(y)`` and the
@@ -62,9 +66,13 @@ def pseudo_obs(var: str, x: float, y: float, z: float, val: float = 1.0, err: fl
     # da_setup_pseudo_obs: every field starts as inv = error = missing_r, qc = missing_data; only the selected
     # variable gets (pseudo_val, 0, pseudo_err).  The others never enter Jo (qc < 0) but H' still interpolates them.
     fields = {}
+    slot = "q" if var in HYDRO_KEYS else var
     for v in PSEUDO_FIELDS:
-        sel = v == var
+        sel = v == slot
         fields[v] = Field(np.array([val if sel else MISSING_R]), np.array([0 if sel else MISSING_DATA], dtype=np.int64),
                           np.array([err if sel else MISSING_R]))
-    t = ObsType("pseudo", info, {}, fields, {"zk": np.array([z])})
+    extra = {"zk": np.array([z])}
+    if var in HYDRO_KEYS:
+        extra["q_from"] = np.array([var])
+    t = ObsType("pseudo", info, {}, fields, extra)
     return WrfdaObs({"pseudo": t}, {"pseudo": 1}, analysis_minutes)

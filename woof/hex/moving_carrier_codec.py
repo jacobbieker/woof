@@ -27,6 +27,7 @@ def dump(payload, stream):
     from collections import deque
     buffers = []
     encoded = pickle.dumps(payload, protocol=5, buffer_callback=buffers.append)
+    import numpy as np
     stream.write(MAGIC + U64.pack(len(encoded)) + U64.pack(len(buffers)))
     stream.write(encoded)
     workers = threads()
@@ -44,8 +45,9 @@ def dump(payload, stream):
             raw_bytes += len(view)
             drain(0)  # every block of the previous buffer is written before this buffer's length
             stream.write(U64.pack(len(view)))
+            flat = np.frombuffer(view, dtype=np.uint8)  # each block its own export, dropped on a pool thread
             for start in range(0, len(view), BLOCK):
-                inflight.append(pool.submit(_compress, view[start:start + BLOCK]))
+                inflight.append(pool.submit(_compress, flat[start:start + BLOCK]))
                 drain(2 * workers)
         drain(0)
     return dict(codec="protocol5-zlib-blocks-v1", buffers=len(buffers),
@@ -100,9 +102,10 @@ def load(stream, *, before_unpickle=None):
             inflight = deque()
             for _ in range(count):
                 buffer = np.empty(_size(stream), dtype=np.uint8)
-                view = memoryview(buffer)
-                for start in range(0, len(view), BLOCK):
-                    inflight.append(pool.submit(_inflate, (_read(stream, _size(stream)), view[start:start + BLOCK])))
+                for start in range(0, len(buffer), BLOCK):
+                    # A view per block, shared with no other: the pool threads drop them.
+                    target = memoryview(buffer[start:start + BLOCK])
+                    inflight.append(pool.submit(_inflate, (_read(stream, _size(stream)), target)))
                     while len(inflight) > 2 * workers:
                         inflight.popleft().result()
                 buffers.append(buffer)
