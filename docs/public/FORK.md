@@ -1107,8 +1107,8 @@ dicts).
   `woof_land_ice_hj99_advdiff`, `woof_global_stats_land_ice_area`, `woof_layer_volume_max`,
   `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback`,
   `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
-  `woof_time_series_stats_duration_truncation` and
-  `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
+  `woof_time_series_stats_duration_truncation`,
+  `woof_time_series_stats_reset_xtime_end` and `woof_e3sm_outside_columns` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
@@ -3209,7 +3209,7 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. CVMix, GOTM, the land-ice forcing, tidal
+  constants. GOTM, the land-ice forcing, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
@@ -3289,9 +3289,32 @@ friends). So far:
   correction, the thickness flux with the icebergs' water, the heat and salt
   fluxes) and the short-wave absorption (`'jerlov'`, `'ohlmann00'`, the flux
   at the column's bottom and the energy fixer) are word-exact under every
-  integrator (`'ohlmann00'` held under the split and AB2 steps); exact mode's wind stress needs the opt-in glibc 2.39 `cos` and
-  `sin`. The caller interpolates the chlorophyll, zenith angle and clear-sky
-  radiation that `'ohlmann00'` reads. Wetting and drying and tidal and time-varying forcing stay
+  integrator (`'ohlmann00'` held under the split and AB2 steps); exact mode's
+  wind stress needs the opt-in glibc 2.39 `cos` and `sin`. The caller interpolates the chlorophyll, zenith angle and clear-sky
+  radiation that `'ohlmann00'` reads. The active tracers' own forcings are
+  word-exact too: surface restoring (with the monthly salinity restoring at a
+  constant piston velocity, whose clipped difference from the climatology is
+  the caller's), interior restoring, exponential decay, ideal age and
+  transit-time distribution. E3SM decays a tracer at `exp(-rate)` a second,
+  as v8.4.2 does; correction `woof_exponential_decay` (`'rate'`) takes the
+  rate itself in correct mode. The passive tracer groups stay
+  refused. CVMix and KPP (`woof/hex/mpas_ocean_e3sm/cvmix.py`,
+  `config_use_cvmix`, `config_use_cvmix_kpp`) are word-exact under every
+  integrator: the 'none', 'constant' and 'BryanLewis' backgrounds, PP and KPP
+  shear mixing, convection, and KPP with its three matchings
+  ('ParabolicNonLocal' is E3SM's own), the Ekman and Monin-Obukhov limits, a
+  fixed boundary layer, the smoothed boundary layer and the non-local flux in
+  the tendency or the implicit solve. The kernels are v8.4.2's, taken under
+  CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
+  E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
+  not in this repository. E3SM reads the tracers of KPP's surface fluxes at
+  time level 1 as v8.4.2 does; `woof_kpp_surface_flux_time_level`
+  (`'current'`) reads the step's own in correct mode.
+  Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
+  clears the velocity fill E3SM's start-up leaves below the sea bed and its
+  vorticity reads. The wave-driven
+  (Langmuir) options, the latitude-dependent background and
+  `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and tidal and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
