@@ -23,7 +23,7 @@ __device__ void ispralength(COLUMN_ARGS, int nlev, rk depth)
     rk c2_i = 0.0;
     rk c3_i = 0.0;
     rk l_min = 0.0;
-    l_min = D(M(cde, glibc_pow(k_min, 1.5)), eps_min);
+    l_min = D(M(cde, gotm_pow(k_min, 1.5)), eps_min);
     kml = 9.999999747378752e-06;
     c2_i = 0.06499999761581421;
     hms = 0.0;

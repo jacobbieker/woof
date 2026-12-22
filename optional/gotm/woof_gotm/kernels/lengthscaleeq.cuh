@@ -35,7 +35,7 @@ __device__ void lengthscaleeq(COLUMN_ARGS, int nlev, rk dt, rk depth, rk u_taus,
     rk cnpar = 1.0;
     rk l_min = 0.0;
     int i = 0;
-    l_min = D(M(cde, glibc_pow(k_min, 1.5)), eps_min);
+    l_min = D(M(cde, gotm_pow(k_min, 1.5)), eps_min);
     for (i = 1; i <= nlev - 1; ++i) {
         V(F_LOCAL + 0, i) = M(M(2.0, V(F_TKEO, i)), V(F_L, i));
         V(F_LOCAL + 1, i) = SQRT(M(M(M(8.0, V(F_TKE, i)), V(F_TKE, i)), V(F_TKE, i)));

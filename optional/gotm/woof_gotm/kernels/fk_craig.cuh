@@ -7,6 +7,6 @@
 __device__ rk fk_craig(COLUMN_ARGS, rk u_tau, rk eta)
 {
     rk result = 0.0;
-    result = M(eta, glibc_pow(u_tau, 3.0));
+    result = M(eta, gotm_pow(u_tau, 3.0));
     return result;
 }

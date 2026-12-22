@@ -43,7 +43,7 @@ __device__ void genericeq(COLUMN_ARGS, int nlev, rk dt, rk u_taus, rk u_taub, rk
     exp2 = A(1.5, D(gen_m, gen_n));
     exp3 = -D(1.0, gen_n);
     for (i = 0; i <= nlev; ++i) {
-        V(F_LOCAL + 0, i) = M(M(glibc_pow(cm0, gen_p), glibc_pow(V(F_TKEO, i), gen_m)), glibc_pow(V(F_L, i), gen_n));
+        V(F_LOCAL + 0, i) = M(M(gotm_pow(cm0, gen_p), gotm_pow(V(F_TKEO, i), gen_m)), gotm_pow(V(F_L, i), gen_n));
     }
     for (i = 1; i <= nlev - 1; ++i) {
         V(F_LOCAL + 1, i) = D(V(F_NUM, i), sig_psi);
@@ -84,7 +84,7 @@ __device__ void genericeq(COLUMN_ARGS, int nlev, rk dt, rk u_taus, rk u_taub, rk
     V(F_LOCAL + 0, nlev) = psi_bc(COLUMN, GOTM_DIRICHLET, ubc_type, z0s, V(F_TKE, nlev), z0s, u_taus);
     V(F_LOCAL + 0, 0) = psi_bc(COLUMN, GOTM_DIRICHLET, lbc_type, z0b, V(F_TKE, 0), z0b, u_taub);
     for (i = 0; i <= nlev; ++i) {
-        V(F_EPS, i) = M(M(glibc_pow(cm0, exp1), glibc_pow(V(F_TKE, i), exp2)), glibc_pow(V(F_LOCAL + 0, i), exp3));
+        V(F_EPS, i) = M(M(gotm_pow(cm0, exp1), gotm_pow(V(F_TKE, i), exp2)), gotm_pow(V(F_LOCAL + 0, i), exp3));
         V(F_EPS, i) = gotm_max(eps_min, V(F_EPS, i));
         V(F_L, i) = D(M(cde, SQRT(M(M(V(F_TKE, i), V(F_TKE, i)), V(F_TKE, i)))), V(F_EPS, i));
     }

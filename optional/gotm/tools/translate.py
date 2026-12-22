@@ -195,7 +195,7 @@ class Expression:
             return Value(f"gotm_square({a.real()})" if b.const == 2 else f"gotm_powi({a.real()}, {b.const})", "r8")
         if a.const is not None and b.const is not None:
             return constant(np.float32(float(a.const) ** float(b.const)), "r4")
-        return Value(f"glibc_pow({a.real()}, {b.real()})", "r8")
+        return Value(f"gotm_pow({a.real()}, {b.real()})", "r8")
 
     @staticmethod
     def combine(a, op, b):

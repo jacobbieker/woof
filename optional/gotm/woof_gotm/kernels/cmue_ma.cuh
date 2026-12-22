@@ -14,7 +14,7 @@ __device__ void cmue_ma(COLUMN_ARGS, int nlev)
     for (i = 1; i <= nlev - 1; ++i) {
         ri = D(V(F_AN, i), A(V(F_AS, i), 9.99999993922529e-09));
         if (ri >= 1.000000013351432e-10) {
-            prandtl = D(M(prandtl0_fix, glibc_pow(A(1.0, M(3.3299999237060547, ri)), 1.5)), SQRT(A(1.0, M(10.0, ri))));
+            prandtl = D(M(prandtl0_fix, gotm_pow(A(1.0, M(3.3299999237060547, ri)), 1.5)), SQRT(A(1.0, M(10.0, ri))));
         } else {
             prandtl = prandtl0_fix;
         }

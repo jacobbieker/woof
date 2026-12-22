@@ -240,16 +240,16 @@ __device__ void generate_model(COLUMN_ARGS)
     cpsi1 = gen_m;
     sig_kpsi = D(M(1.5, gotm_square(M(gen_alpha, gen_l))), M(rcm, gotm_square(cm0)));
     sig_k = sig_kpsi;
-    rad = A(M(M(M(M(M(M(8.0, glibc_pow(gen_alpha, 2.0)), glibc_pow(gen_l, 2.0)), glibc_pow(A(2.0, gen_d), 2.0)), S(M(rcm, glibc_pow(kappa, 2.0)), glibc_pow(gen_l, 2.0))), gen_m), A(1.0, M(2.0, gen_m))), glibc_pow(A(-M(M(M(M(4.0, gen_d), rcm), glibc_pow(kappa, 2.0)), gen_m), M(M(M(gen_alpha, glibc_pow(gen_l, 2.0)), A(2.0, gen_d)), A(1.0, M(4.0, gen_m)))), 2.0));
+    rad = A(M(M(M(M(M(M(8.0, gotm_pow(gen_alpha, 2.0)), gotm_pow(gen_l, 2.0)), gotm_pow(A(2.0, gen_d), 2.0)), S(M(rcm, gotm_pow(kappa, 2.0)), gotm_pow(gen_l, 2.0))), gen_m), A(1.0, M(2.0, gen_m))), gotm_pow(A(-M(M(M(M(4.0, gen_d), rcm), gotm_pow(kappa, 2.0)), gen_m), M(M(M(gen_alpha, gotm_pow(gen_l, 2.0)), A(2.0, gen_d)), A(1.0, M(4.0, gen_m)))), 2.0));
     if (rad > 0.0) {
-        gen_n = -M(D(1.0, M(M(4.0, A(2.0, gen_d)), S(M(rcm, glibc_pow(kappa, 2.0)), glibc_pow(gen_l, 2.0)))), A(S(M(M(M(M(4.0, gen_d), rcm), glibc_pow(kappa, 2.0)), gen_m), M(M(M(gen_alpha, glibc_pow(gen_l, 2.0)), A(2.0, gen_d)), A(1.0, M(4.0, gen_m)))), SQRT(rad)));
+        gen_n = -M(D(1.0, M(M(4.0, A(2.0, gen_d)), S(M(rcm, gotm_pow(kappa, 2.0)), gotm_pow(gen_l, 2.0)))), A(S(M(M(M(M(4.0, gen_d), rcm), gotm_pow(kappa, 2.0)), gen_m), M(M(M(gen_alpha, gotm_pow(gen_l, 2.0)), A(2.0, gen_d)), A(1.0, M(4.0, gen_m)))), SQRT(rad)));
     } else {
         { g[G_STATUS] = 1.0; return; }
     }
     if (gen_n > 0.0) {
         { g[G_STATUS] = 1.0; return; }
     }
-    sig_psi = D(M(M(M(2.0, glibc_pow(kappa, 2.0)), gen_d), gen_n), M(gotm_square(cm0), A(gen_d, 2.0)));
+    sig_psi = D(M(M(M(2.0, gotm_pow(kappa, 2.0)), gen_d), gen_n), M(gotm_square(cm0), A(gen_d, 2.0)));
     if (sig_psi < 0.0) {
         { g[G_STATUS] = 1.0; return; }
     }
@@ -313,19 +313,19 @@ __device__ void analyse_model(COLUMN_ARGS)
     case GOTM_PARABOLA: {
         if (compute_kappa) kappa = 0.4000000059604645;
         gen_l = kappa;
-        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, glibc_pow(cm0, 2.0)), rcm), sig_k), glibc_pow(gen_l, 2.0)));
+        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, gotm_pow(cm0, 2.0)), rcm), sig_k), gotm_pow(gen_l, 2.0)));
         break;
     }
     case GOTM_TRIANGLE: {
         if (compute_kappa) kappa = 0.4000000059604645;
         gen_l = kappa;
-        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, glibc_pow(cm0, 2.0)), rcm), sig_k), glibc_pow(gen_l, 2.0)));
+        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, gotm_pow(cm0, 2.0)), rcm), sig_k), gotm_pow(gen_l, 2.0)));
         break;
     }
     case GOTM_XING: {
         if (compute_kappa) kappa = 0.4000000059604645;
         gen_l = kappa;
-        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, glibc_pow(cm0, 2.0)), rcm), sig_k), glibc_pow(gen_l, 2.0)));
+        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, gotm_pow(cm0, 2.0)), rcm), sig_k), gotm_pow(gen_l, 2.0)));
         break;
     }
     case GOTM_ROBERTOUELLET: {
@@ -335,19 +335,19 @@ __device__ void analyse_model(COLUMN_ARGS)
     case GOTM_BLACKADAR: {
         if (compute_kappa) kappa = 0.4000000059604645;
         gen_l = kappa;
-        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, glibc_pow(cm0, 2.0)), rcm), sig_k), glibc_pow(gen_l, 2.0)));
+        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, gotm_pow(cm0, 2.0)), rcm), sig_k), gotm_pow(gen_l, 2.0)));
         break;
     }
     case GOTM_BOUGEAULTANDRE: {
         if (compute_kappa) kappa = 0.4000000059604645;
         gen_l = kappa;
-        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, glibc_pow(cm0, 2.0)), rcm), sig_k), glibc_pow(gen_l, 2.0)));
+        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, gotm_pow(cm0, 2.0)), rcm), sig_k), gotm_pow(gen_l, 2.0)));
         break;
     }
     case GOTM_ISPRA_LENGTH: {
         if (compute_kappa) kappa = 0.4000000059604645;
         gen_l = kappa;
-        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, glibc_pow(cm0, 2.0)), rcm), sig_k), glibc_pow(gen_l, 2.0)));
+        gen_alpha = -SQRT(D(M(M(M(0.6666666865348816, gotm_pow(cm0, 2.0)), rcm), sig_k), gotm_pow(gen_l, 2.0)));
         break;
     }
     case GOTM_DISS_EQ: {
@@ -382,7 +382,7 @@ __device__ void analyse_model(COLUMN_ARGS)
         break;
     }
     case GOTM_GENERIC_EQ: {
-        rad = D(M(sig_psi, S(cpsi2, cpsi1)), glibc_pow(gen_n, 2.0));
+        rad = D(M(sig_psi, S(cpsi2, cpsi1)), gotm_pow(gen_n, 2.0));
         if (rad > 0.0) {
             kappa = M(cm0, SQRT(rad));
         } else {
@@ -391,7 +391,7 @@ __device__ void analyse_model(COLUMN_ARGS)
         sig_k = sig_kpsi;
         gen_d = -D(M(2.0, gen_n), S(A(M(2.0, gen_m), gen_n), M(2.0, cpsi2)));
         gen_alpha = -D(M(M(4.0, gen_n), SQRT(sig_k)), S(M(A(1.0, M(4.0, gen_m)), SQRT(sig_k)), SQRT(A(sig_k, M(M(24.0, sig_psi), cpsi2)))));
-        gen_l = M(M(cm0, SQRT(rcm)), SQRT(D(S(A(M(A(A(1.0, M(4.0, gen_m)), M(8.0, gotm_square(gen_m))), sig_k), M(M(12.0, sig_psi), cpsi2)), M(A(1.0, M(4.0, gen_m)), SQRT(M(sig_k, A(sig_k, M(M(24.0, sig_psi), cpsi2)))))), M(12.0, glibc_pow(gen_n, 2.0)))));
+        gen_l = M(M(cm0, SQRT(rcm)), SQRT(D(S(A(M(A(A(1.0, M(4.0, gen_m)), M(8.0, gotm_square(gen_m))), sig_k), M(M(12.0, sig_psi), cpsi2)), M(A(1.0, M(4.0, gen_m)), SQRT(M(sig_k, A(sig_k, M(M(24.0, sig_psi), cpsi2)))))), M(12.0, gotm_pow(gen_n, 2.0)))));
         if (compute_c3) {
             cpsi3minus = compute_cpsi3(COLUMN, cpsi1, cpsi2, ri_st);
         } else {
@@ -412,8 +412,8 @@ __device__ void analyse_model(COLUMN_ARGS)
             e2 = S(A(M(M(gotm_square(kappa), b1), sl), e1), 1.0);
         }
         gen_d = (-1.0);
-        gen_alpha = D(A(M(M(M(5.0, kappa), SQRT(b1)), sl), SQRT(A(M(M(12.0, e2), S(M(2.0, sl), sq)), M(M(M(b1, glibc_pow(kappa, 2.0)), sl), A(sl, M(12.0, sq)))))), M(M(M(3.0, kappa), SQRT(b1)), S(sq, M(2.0, sl))));
-        gen_l = M(kappa, SQRT(D(S(A(M(M(6.0, e2), S(M(2.0, sl), sq)), M(M(M(b1, glibc_pow(kappa, 2.0)), sl), A(M(13.0, sl), M(6.0, sq)))), M(M(M(M(5.0, SQRT(b1)), kappa), sl), SQRT(A(M(M(12.0, e2), S(M(2.0, sl), sq)), M(M(M(b1, glibc_pow(kappa, 2.0)), sl), A(sl, M(12.0, sq))))))), M(M(6.0, sq), glibc_pow(S(e2, M(M(b1, glibc_pow(kappa, 2.0)), sl)), 2.0)))));
+        gen_alpha = D(A(M(M(M(5.0, kappa), SQRT(b1)), sl), SQRT(A(M(M(12.0, e2), S(M(2.0, sl), sq)), M(M(M(b1, gotm_pow(kappa, 2.0)), sl), A(sl, M(12.0, sq)))))), M(M(M(3.0, kappa), SQRT(b1)), S(sq, M(2.0, sl))));
+        gen_l = M(kappa, SQRT(D(S(A(M(M(6.0, e2), S(M(2.0, sl), sq)), M(M(M(b1, gotm_pow(kappa, 2.0)), sl), A(M(13.0, sl), M(6.0, sq)))), M(M(M(M(5.0, SQRT(b1)), kappa), sl), SQRT(A(M(M(12.0, e2), S(M(2.0, sl), sq)), M(M(M(b1, gotm_pow(kappa, 2.0)), sl), A(sl, M(12.0, sq))))))), M(M(6.0, sq), gotm_pow(S(e2, M(M(b1, gotm_pow(kappa, 2.0)), sl)), 2.0)))));
         if (compute_c3) {
             e3 = compute_cpsi3(COLUMN, e1, one, ri_st);
         } else {
@@ -679,7 +679,7 @@ __device__ void compute_cm0(COLUMN_ARGS, int turb_method, int stab_method, int s
         a1 = S(0.6666666865348816, D(cc2, 2.0));
         a3 = S(1.0, D(cc4, 2.0));
         n = D(cc1, 2.0);
-        cm0 = glibc_pow(D(A(S(glibc_pow(a2, 2.0), M(3.0, glibc_pow(a3, 2.0))), M(M(3.0, a1), n)), M(3.0, glibc_pow(n, 2.0))), 0.25);
+        cm0 = gotm_pow(D(A(S(gotm_pow(a2, 2.0), M(3.0, gotm_pow(a3, 2.0))), M(M(3.0, a1), n)), M(3.0, gotm_pow(n, 2.0))), 0.25);
         cmsf = D(D(a1, n), gotm_powi(cm0, 3));
     }
     g[G_CM0] = cm0;
@@ -704,7 +704,7 @@ __device__ rk k_bc(COLUMN_ARGS, int bc, int type, rk zi, rk z0, rk u_tau)
     }
     case GOTM_LOGARITHMIC: {
         if (bc == GOTM_DIRICHLET) {
-            result = D(glibc_pow(u_tau, 2.0), glibc_pow(cm0, 2.0));
+            result = D(gotm_pow(u_tau, 2.0), gotm_pow(cm0, 2.0));
         } else {
             result = 0.0;
         }
@@ -712,11 +712,11 @@ __device__ rk k_bc(COLUMN_ARGS, int bc, int type, rk zi, rk z0, rk u_tau)
     }
     case GOTM_INJECTION: {
         f_k = fk_craig(COLUMN, u_tau, cw);
-        k = D(glibc_pow(-D(M(sig_k, f_k), M(M(cmsf, gen_alpha), gen_l)), 0.6666666865348816), glibc_pow(z0, gen_alpha));
+        k = D(gotm_pow(-D(M(sig_k, f_k), M(M(cmsf, gen_alpha), gen_l)), 0.6666666865348816), gotm_pow(z0, gen_alpha));
         if (bc == GOTM_DIRICHLET) {
-            result = M(k, glibc_pow(A(zi, z0), gen_alpha));
+            result = M(k, gotm_pow(A(zi, z0), gen_alpha));
         } else {
-            result = -M(M(M(M(D(cmsf, sig_k), glibc_pow(k, 1.5)), gen_alpha), gen_l), glibc_pow(A(zi, z0), M(1.5, gen_alpha)));
+            result = -M(M(M(M(D(cmsf, sig_k), gotm_pow(k, 1.5)), gen_alpha), gen_l), gotm_pow(A(zi, z0), M(1.5, gen_alpha)));
         }
         break;
     }
@@ -744,7 +744,7 @@ __device__ rk q2over2_bc(COLUMN_ARGS, int bc, int type, rk zi, rk z0, rk u_tau)
     }
     case GOTM_LOGARITHMIC: {
         if (bc == GOTM_DIRICHLET) {
-            result = D(M(glibc_pow(u_tau, 2.0), glibc_pow(b1, 0.6666666865348816)), 2.0);
+            result = D(M(gotm_pow(u_tau, 2.0), gotm_pow(b1, 0.6666666865348816)), 2.0);
         } else {
             result = 0.0;
         }
@@ -752,11 +752,11 @@ __device__ rk q2over2_bc(COLUMN_ARGS, int bc, int type, rk zi, rk z0, rk u_tau)
     }
     case GOTM_INJECTION: {
         f_k = fk_craig(COLUMN, u_tau, cw);
-        k = D(glibc_pow(-D(f_k, M(M(M(1.4142135381698608, sq), gen_alpha), gen_l)), 0.6666666865348816), glibc_pow(z0, gen_alpha));
+        k = D(gotm_pow(-D(f_k, M(M(M(1.4142135381698608, sq), gen_alpha), gen_l)), 0.6666666865348816), gotm_pow(z0, gen_alpha));
         if (bc == GOTM_DIRICHLET) {
-            result = M(k, glibc_pow(A(zi, z0), gen_alpha));
+            result = M(k, gotm_pow(A(zi, z0), gen_alpha));
         } else {
-            result = -M(M(M(M(M(1.4142135381698608, sq), glibc_pow(k, 1.5)), gen_alpha), gen_l), glibc_pow(A(zi, z0), M(1.5, gen_alpha)));
+            result = -M(M(M(M(M(1.4142135381698608, sq), gotm_pow(k, 1.5)), gen_alpha), gen_l), gotm_pow(A(zi, z0), M(1.5, gen_alpha)));
         }
         break;
     }
@@ -789,19 +789,19 @@ __device__ rk epsilon_bc(COLUMN_ARGS, int bc, int type, rk zi, rk ki, rk z0, rk 
     }
     case GOTM_LOGARITHMIC: {
         if (bc == GOTM_DIRICHLET) {
-            result = D(M(cde, glibc_pow(ki, 1.5)), M(kappa, A(zi, z0)));
+            result = D(M(cde, gotm_pow(ki, 1.5)), M(kappa, A(zi, z0)));
         } else {
-            result = D(M(glibc_pow(cm0, 4.0), glibc_pow(ki, 2.0)), M(sig_e, A(zi, z0)));
+            result = D(M(gotm_pow(cm0, 4.0), gotm_pow(ki, 2.0)), M(sig_e, A(zi, z0)));
         }
         break;
     }
     case GOTM_INJECTION: {
         f_k = fk_craig(COLUMN, u_tau, cw);
-        k = D(glibc_pow(-D(M(sig_k, f_k), M(M(cmsf, gen_alpha), gen_l)), 0.6666666865348816), glibc_pow(z0, gen_alpha));
+        k = D(gotm_pow(-D(M(sig_k, f_k), M(M(cmsf, gen_alpha), gen_l)), 0.6666666865348816), gotm_pow(z0, gen_alpha));
         if (bc == GOTM_DIRICHLET) {
-            result = M(D(M(cde, glibc_pow(k, 1.5)), gen_l), glibc_pow(A(zi, z0), S(M(1.5, gen_alpha), 1.0)));
+            result = M(D(M(cde, gotm_pow(k, 1.5)), gen_l), gotm_pow(A(zi, z0), S(M(1.5, gen_alpha), 1.0)));
         } else {
-            result = -M(M(M(D(M(cmsf, cde), sig_e0), glibc_pow(k, 2.0)), S(M(1.5, gen_alpha), 1.0)), glibc_pow(A(zi, z0), S(M(2.0, gen_alpha), 1.0)));
+            result = -M(M(M(D(M(cmsf, cde), sig_e0), gotm_pow(k, 2.0)), S(M(1.5, gen_alpha), 1.0)), gotm_pow(A(zi, z0), S(M(2.0, gen_alpha), 1.0)));
         }
         break;
     }
@@ -835,19 +835,19 @@ __device__ rk psi_bc(COLUMN_ARGS, int bc, int type, rk zi, rk ki, rk z0, rk u_ta
     }
     case GOTM_LOGARITHMIC: {
         if (bc == GOTM_DIRICHLET) {
-            result = M(M(M(glibc_pow(cm0, gen_p), glibc_pow(kappa, gen_n)), glibc_pow(ki, gen_m)), glibc_pow(A(zi, z0), gen_n));
+            result = M(M(M(gotm_pow(cm0, gen_p), gotm_pow(kappa, gen_n)), gotm_pow(ki, gen_m)), gotm_pow(A(zi, z0), gen_n));
         } else {
-            result = -M(M(D(M(M(gen_n, glibc_pow(cm0, A(gen_p, 1.0))), glibc_pow(kappa, A(gen_n, 1.0))), sig_psi), glibc_pow(ki, A(gen_m, 0.5))), glibc_pow(A(zi, z0), gen_n));
+            result = -M(M(D(M(M(gen_n, gotm_pow(cm0, A(gen_p, 1.0))), gotm_pow(kappa, A(gen_n, 1.0))), sig_psi), gotm_pow(ki, A(gen_m, 0.5))), gotm_pow(A(zi, z0), gen_n));
         }
         break;
     }
     case GOTM_INJECTION: {
         f_k = fk_craig(COLUMN, u_tau, cw);
-        k = D(glibc_pow(-D(M(sig_k, f_k), M(M(cmsf, gen_alpha), gen_l)), 0.6666666865348816), glibc_pow(z0, gen_alpha));
+        k = D(gotm_pow(-D(M(sig_k, f_k), M(M(cmsf, gen_alpha), gen_l)), 0.6666666865348816), gotm_pow(z0, gen_alpha));
         if (bc == GOTM_DIRICHLET) {
-            result = M(M(M(glibc_pow(cm0, gen_p), glibc_pow(k, gen_m)), glibc_pow(gen_l, gen_n)), glibc_pow(A(zi, z0), A(M(gen_m, gen_alpha), gen_n)));
+            result = M(M(M(gotm_pow(cm0, gen_p), gotm_pow(k, gen_m)), gotm_pow(gen_l, gen_n)), gotm_pow(A(zi, z0), A(M(gen_m, gen_alpha), gen_n)));
         } else {
-            result = -M(M(M(D(M(M(A(M(gen_m, gen_alpha), gen_n), cmsf), glibc_pow(cm0, gen_p)), sig_psi), glibc_pow(k, A(gen_m, 0.5))), glibc_pow(gen_l, A(gen_n, 1.0))), glibc_pow(A(zi, z0), A(M(A(gen_m, 0.5), gen_alpha), gen_n)));
+            result = -M(M(M(D(M(M(A(M(gen_m, gen_alpha), gen_n), cmsf), gotm_pow(cm0, gen_p)), sig_psi), gotm_pow(k, A(gen_m, 0.5))), gotm_pow(gen_l, A(gen_n, 1.0))), gotm_pow(A(zi, z0), A(M(A(gen_m, 0.5), gen_alpha), gen_n)));
         }
         break;
     }
@@ -878,17 +878,17 @@ __device__ rk q2l_bc(COLUMN_ARGS, int bc, int type, rk zi, rk ki, rk z0, rk u_ta
         if (bc == GOTM_DIRICHLET) {
             result = M(M(M(2.0, kappa), ki), A(zi, z0));
         } else {
-            result = -M(M(M(M(2.8284270763397217, sl), glibc_pow(kappa, 2.0)), glibc_pow(ki, 1.5)), A(zi, z0));
+            result = -M(M(M(M(2.8284270763397217, sl), gotm_pow(kappa, 2.0)), gotm_pow(ki, 1.5)), A(zi, z0));
         }
         break;
     }
     case GOTM_INJECTION: {
         f_k = fk_craig(COLUMN, u_tau, cw);
-        k = D(glibc_pow(-D(f_k, M(M(M(1.4142135381698608, sq), gen_alpha), gen_l)), 0.6666666865348816), glibc_pow(z0, gen_alpha));
+        k = D(gotm_pow(-D(f_k, M(M(M(1.4142135381698608, sq), gen_alpha), gen_l)), 0.6666666865348816), gotm_pow(z0, gen_alpha));
         if (bc == GOTM_DIRICHLET) {
-            result = M(M(M(2.0, k), gen_l), glibc_pow(A(zi, z0), A(gen_alpha, 1.0)));
+            result = M(M(M(2.0, k), gen_l), gotm_pow(A(zi, z0), A(gen_alpha, 1.0)));
         } else {
-            result = -M(M(M(M(M(2.8284270763397217, sl), A(gen_alpha, 1.0)), glibc_pow(k, 1.5)), glibc_pow(gen_l, 2.0)), glibc_pow(A(zi, z0), A(M(1.5, gen_alpha), 1.0)));
+            result = -M(M(M(M(M(2.8284270763397217, sl), A(gen_alpha, 1.0)), gotm_pow(k, 1.5)), gotm_pow(gen_l, 2.0)), gotm_pow(A(zi, z0), A(M(1.5, gen_alpha), 1.0)));
         }
         break;
     }

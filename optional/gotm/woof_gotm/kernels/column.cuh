@@ -14,6 +14,8 @@ enum {
     F_TKE, F_EPS, F_L, F_KB, F_EPSB, F_NUM, F_NUH, F_TKEO, F_P, F_B, F_PB, F_CMUE1, F_CMUE2, F_AS, F_AN, F_AT, F_XRF,
     F_NN, F_SS, F_H, F_AU, F_BU, F_CU, F_DU, F_RU, F_QU, F_LOCAL
 };
+// glibc's pow, out of line: the closures call it at 170 places
+__device__ __noinline__ rk gotm_pow(rk a, rk b) { return glibc_pow(a, b); }
 // MIN/MAX as gfortran compiles them (minsd, maxsd): the second argument if either is not a number
 __device__ __forceinline__ rk gotm_min(rk a, rk b) { return a < b ? a : b; }
 __device__ __forceinline__ rk gotm_max(rk a, rk b) { return a > b ? a : b; }

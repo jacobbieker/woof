@@ -77,7 +77,7 @@ def test_columns_run_in_any_batch(tmp_path, reference, monkeypatch):
 @pytest.mark.parametrize(("name", "old", "new"), [
     ("keps_canuto_a", "V(F_EPS, i) = gotm_max(V(F_EPS, i), epslim);", ";"),
     ("mellor_yamada", "gotm_max(k_min, V(F_TKE, i))", "V(F_TKE, i)"),
-    ("keps_quasi_waves", "glibc_pow(", "0.5 * glibc_pow("),
+    ("keps_quasi_waves", "return glibc_pow(", "return 0.5 * glibc_pow("),
 ])
 def test_a_changed_kernel_is_seen(tmp_path, reference, monkeypatch, name, old, new):
     from woof_gotm import mixing

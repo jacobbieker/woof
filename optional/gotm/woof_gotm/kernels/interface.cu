@@ -13,10 +13,10 @@ extern "C" __global__ void gotm_init_model(rk *g, rk *w)
     const int turb_method = (int)g[G_TURB_METHOD];
     if (turb_method == GOTM_SECOND_ORDER) init_scnd(COLUMN, (int)g[G_SCND_COEFF]);
     compute_cm0(COLUMN, turb_method, (int)g[G_STAB_METHOD], (int)g[G_SCND_METHOD]);
-    g[G_CDE] = glibc_pow(g[G_CM0], 3.0);
+    g[G_CDE] = gotm_pow(g[G_CM0], 3.0);
     g[G_RCM] = D(g[G_CM0], g[G_CMSF]);
     g[G_B1] = D(2.8284270763397217, g[G_CDE]);  // 2.**1.5 in default real
-    g[G_L_MIN] = D(M(g[G_CDE], glibc_pow(g[G_K_MIN], 1.5)), g[G_EPS_MIN]);
+    g[G_L_MIN] = D(M(g[G_CDE], gotm_pow(g[G_K_MIN], 1.5)), g[G_EPS_MIN]);
     if ((int)g[G_LEN_SCALE_METHOD] == GOTM_GENERIC_EQ && g[G_COMPUTE_PARAM] != 0.0) generate_model(COLUMN);
     else analyse_model(COLUMN);
 }
