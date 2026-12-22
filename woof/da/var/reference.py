@@ -443,10 +443,11 @@ def vv_to_cv(vv, cv_mz):
 
 
 def hydro_u(cv, b, grid_box_area) -> dict:
-    """``v6``-``v10`` to ``xa``'s hydrometeors for ``cloud_cv_options = 3``.
+    """``v6``-``v10`` to ``xa``'s hydrometeors.
 
-    ``da_transform_through_rf`` with ``scaling`` (times ``val`` after the
-    filter), then copies (``da_vertical_transform``, ``da_transform_vptox``).
+    ``cloud_cv_options = 3``: ``da_transform_through_rf`` with ``scaling``
+    (times ``val`` after the filter), then copies (``da_vertical_transform``,
+    ``da_transform_vptox``).  2: the filter, then the EOFs, as ``v1``-``v4``.
     A block without modes (``jb_factor <= 0``) gives zeros.
     """
     nx, ny = np.shape(grid_box_area)
@@ -457,16 +458,20 @@ def hydro_u(cv, b, grid_box_area) -> dict:
             out[key] = np.zeros((nx, ny, b.kz))
             continue
         vv = np.asarray(cv[off: off + size], dtype=np.float64).reshape((nx, ny, s.mz), order="F")
-        out[key] = transform_through_rf(vv, s.rf_alpha, grid_box_area, b.rf_passes) * s.val[None, :, :]
+        vv = transform_through_rf(vv, s.rf_alpha, grid_box_area, b.rf_passes)
+        out[key] = vvtovp(s.evec, s.val, vv, b.kz) if b.cloud_cv_options == 2 else vv * s.val[None, :, :]
         off += size
     return out
 
 
 def hydro_u_adj(xa, b, grid_box_area) -> np.ndarray:
     """:func:`hydro_u`'s adjoint: the control vector's ``v6``-``v10``."""
-    parts = [transform_through_rf_adj(np.asarray(xa[key], dtype=np.float64) * s.val[None, :, :], s.rf_alpha,
-                                      grid_box_area, b.rf_passes).reshape(-1, order="F")
-             for key, s in zip(b.hydro_keys, b.hydro) if s.mz]
+    parts = []
+    for key, s in zip(b.hydro_keys, b.hydro):
+        if s.mz:
+            vp = np.asarray(xa[key], dtype=np.float64)
+            vv = vvtovp_adj(s.evec, s.val, vp, s.mz) if b.cloud_cv_options == 2 else vp * s.val[None, :, :]
+            parts.append(transform_through_rf_adj(vv, s.rf_alpha, grid_box_area, b.rf_passes).reshape(-1, order="F"))
     return np.concatenate(parts) if parts else np.zeros(0)
 
 

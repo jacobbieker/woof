@@ -121,13 +121,14 @@ def register_cli(subparsers):
                    help="turn off WRFDA's orthonorm_gradient (on by default, as in the tutorial)")
     p.add_argument("--check-rh", type=int, choices=(0, 1), default=0,
                    help="WRFDA check_rh in the analysis transfer (0 or 1; default 0)")
-    p.add_argument("--cloud-cv-options", type=int, choices=(0, 3), default=0,
-                   help="WRFDA cloud_cv_options: 3 adds cloud water, rain, ice, snow and graupel to the control "
-                        "variables, with WRFDA's fixed statistics (0.001 kg/kg, one grid length); default 0")
+    p.add_argument("--cloud-cv-options", type=int, choices=(0, 2, 3), default=0,
+                   help="WRFDA cloud_cv_options: 2 and 3 add cloud water, rain, ice, snow and graupel to the control "
+                        "variables, 2 with be.dat's statistics for them, 3 with WRFDA's fixed ones (0.001 kg/kg, "
+                        "one grid length); default 0")
     p.add_argument("--cloud-var-scaling", type=_five_scalings, default=None, metavar="S[,S,S,S,S]",
-                   help="with --cloud-cv-options 3: WRFDA var_scaling6-10, one value or five (qc,qr,qi,qs,qg)")
+                   help="with --cloud-cv-options: WRFDA var_scaling6-10, one value or five (qc,qr,qi,qs,qg)")
     p.add_argument("--cloud-len-scaling", type=_five_scalings, default=None, metavar="S[,S,S,S,S]",
-                   help="with --cloud-cv-options 3: WRFDA len_scaling6-10, one value or five (qc,qr,qi,qs,qg)")
+                   help="with --cloud-cv-options: WRFDA len_scaling6-10, one value or five (qc,qr,qi,qs,qg)")
     p.add_argument("--window-minutes", type=positive_float, default=60.0,
                    help="observation window half-width around the first guess's time (default 60; WRFDA's "
                         "time_window_min/max)")
@@ -491,7 +492,7 @@ def _cloud_kwargs(args) -> tuple[dict, dict | None]:
     if not args.cloud_cv_options:
         for flag, v in (("--cloud-var-scaling", args.cloud_var_scaling), ("--cloud-len-scaling", args.cloud_len_scaling)):
             if v is not None:
-                raise ValueError(f"{flag} needs --cloud-cv-options 3")
+                raise ValueError(f"{flag} needs --cloud-cv-options 2 or 3")
         return {}, None
     for flag, on in (("--4dvar", args.var4d), ("--4denvar", args.use_4denvar), ("--multi-inc", args.multi_inc)):
         if on:

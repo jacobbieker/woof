@@ -53,7 +53,7 @@ def test_cloud_flags(tmp_path, capsys):
                   ("--cloud-cv-options", "3", "--4denvar"), ("--cloud-cv-options", "3", "--multi-inc", "2")):
         with pytest.raises(ValueError, match="--cloud"):
             kwargs(*flags)
-    for flags in (("--cloud-cv-options", "2"), ("--cloud-len-scaling", "1,2"), ("--cloud-len-scaling", "0")):
+    for flags in (("--cloud-cv-options", "1"), ("--cloud-len-scaling", "1,2"), ("--cloud-len-scaling", "0")):
         with pytest.raises(SystemExit):
             kwargs(*flags)
         assert "--cloud" in capsys.readouterr().err

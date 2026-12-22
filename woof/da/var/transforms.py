@@ -158,7 +158,7 @@ class DeviceU:
             for s in subs:
                 if s.mz > 0:
                     out.append({"mz": int(s.mz), "val": dev(s.val), "alpha": dev(np.asarray(s.rf_alpha)[: s.mz])})
-                    if out is self.v:
+                    if out is self.v or b.cloud_cv_options == 2:   # option 3 has no vertical modes
                         out[-1]["evec"] = dev(s.evec)
                 else:
                     out.append({"mz": 0})
@@ -217,15 +217,33 @@ class DeviceU:
                 off += size
             fields.append(f)
         self._rf_all(fields, False, self.h)
-        return {k: f * s["val"][None, :, :] if s["mz"] else f for k, f, s in zip(self.hydro_keys, fields, self.h)}
+        out = {}
+        for k, f, s in zip(self.hydro_keys, fields, self.h):
+            if s["mz"] and "evec" in s:
+                e, vp = s["evec"], self._zeros(nx, ny, self.nz)
+                self._launch("var_vvtovp", vp.size, e, s["val"], f, vp,
+                             *self._i(nx, ny, self.nz, s["mz"], e.shape[1], e.shape[2], s["val"].shape[1]))
+                f = vp
+            elif s["mz"]:
+                f = f * s["val"][None, :, :]
+            out[k] = f
+        return out
 
     def _hydro_adj(self, xa: dict) -> list:
         """:func:`woof.da.var.reference.hydro_u_adj` on the device: one block per control variable with modes."""
         import cupy as cp
 
         nx, ny = self.nx, self.ny
-        fields = [cp.ascontiguousarray(xa[k] * s["val"][None, :, :]) if s["mz"] else None
-                  for k, s in zip(self.hydro_keys, self.h)]
+        fields = []
+        for k, s in zip(self.hydro_keys, self.h):
+            f = None
+            if s["mz"] and "evec" in s:
+                e, f = s["evec"], self._zeros(nx, ny, s["mz"])
+                self._launch("var_vvtovp_adj", f.size, e, s["val"], xa[k], f,
+                             *self._i(nx, ny, self.nz, s["mz"], e.shape[1], e.shape[2], s["val"].shape[1]))
+            elif s["mz"]:
+                f = cp.ascontiguousarray(xa[k] * s["val"][None, :, :])
+            fields.append(f)
         self._rf_all(fields, True, self.h)
         parts = []
         for f, s in zip(fields, self.h):

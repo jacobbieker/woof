@@ -1,4 +1,4 @@
-"""WRFDA's hydrometeor control variables, ``cloud_cv_options = 3`` (``woof/da/var``).
+"""WRFDA's hydrometeor control variables, ``cloud_cv_options`` 2 and 3 (``woof/da/var``).
 
 Synthetic: the control vector's layout, the dot-product test of ``U`` and of the hybrid's ``U``, the
 gradient's Taylor test with observations of all five hydrometeors, the device tiers against the reference,
@@ -7,13 +7,15 @@ gradient's Taylor test with observations of all five hydrometeors, the device ti
 Against WRFDA 4.8.1 (``WOOF_WRFDA481_CLOUD_DIR``, the oracle's run directory with ``cv3-*/`` from
 ``tools/wrfda_oracle/run_tutorial.sh``, see ``docs/dev/WRFDA-3DVAR-PLAN.md``): one pseudo observation of each
 hydrometeor on a first guess with all five, a negative one with ``var_scaling8`` and ``len_scaling8``, and one
-on the tutorial's own first guess (QCLOUD and QRAIN only).  ``J_0``, ``|g_0|`` and the final ``J`` to 1e-12
+on the tutorial's own first guess (QCLOUD and QRAIN only); with option 2 (``cv2-*/``) the same on a
+``be.dat`` with hydrometeor records.  ``J_0``, ``|g_0|`` and the final ``J`` to 1e-12
 relative (binary32: 1e-6), every field of the analysis to one binary32 ulp of the largest first-guess or
 analysed value.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import re
 from pathlib import Path
@@ -37,8 +39,23 @@ CONFIG = BeConfig(cloud_cv_options=3, cloud_var_scaling=(1.0, 2.0, 0.5, 1.0, 3.0
                   cloud_len_scaling=(1.0, 2.0, 1.5, 4.0, 1.0))
 
 
-def _b(config=CONFIG):
+CONFIG2 = dataclasses.replace(CONFIG, cloud_cv_options=2, cloud_max_vert_var=(99.0, 60.0, 99.0, 90.0, 99.0))
+both_options = pytest.mark.parametrize("config", [CONFIG, CONFIG2], ids=["option3", "option2"])
+
+
+def _be(cloud=True):
     be = _synthetic(ni=NX, nj=NY, nk=NZ, nb2d=2, cv_options=5)
+    if not cloud:
+        return be
+    other = [_synthetic(ni=NX, nj=NY, nk=NZ, nb2d=2, cv_options=5, seed=s) for s in (11, 12)]
+    eigen = [dataclasses.replace(e, name=n, eval_glo=1e-7 * e.eval_glo, eval_loc=1e-7 * e.eval_loc)
+             for n, e in zip(bd._HYDRO_NAMES, other[0].eigen + other[1].eigen)]
+    return dataclasses.replace(be, hydro=tuple(eigen), rf_lengthscale_hydro=(
+        other[0].rf_lengthscale + other[1].rf_lengthscale)[:5])
+
+
+def _b(config=CONFIG):
+    be = _be(config.cloud_cv_options == 2)
     return bd.setup_be_regional(be, ix=NX, jy=NY, kz=NZ, ds=60000.0, config=config)
 
 
@@ -95,8 +112,9 @@ def test_option_off_leaves_u_alone():
         np.testing.assert_array_equal(a[k], c[k])
 
 
-def test_u_adjoint():
-    b, xb = _b(), _background()
+@both_options
+def test_u_adjoint(config):
+    b, xb = _b(config), _background()
     rng = np.random.default_rng(5)
     u = VarCost.reference(b, xb, []).u
     v = rng.standard_normal(u.cv_size)
@@ -105,16 +123,17 @@ def test_u_adjoint():
     lhs, rhs = _dot(xa, x), float(v @ u.adjoint(x)["cv"])
     assert abs(lhs - rhs) <= 1e-13 * np.sqrt(_dot(xa, xa) * _dot(x, x))
     # each hydrometeor reaches its own block only
-    n5, n = NX * NY * sum(b.cv_mz), NX * NY * NZ
+    start = NX * NY * np.cumsum((sum(b.cv_mz),) + tuple(b.hydro_mz))
     for i, k in enumerate(HYDRO_KEYS):
         g = u.adjoint({j: x[j] if j == k else np.zeros(_shape(j)) for j in KEYS})["cv"]
-        assert np.any(g[n5 + i * n: n5 + (i + 1) * n])
-        g[n5 + i * n: n5 + (i + 1) * n] = 0.0
+        assert np.any(g[start[i]: start[i + 1]])
+        g[start[i]: start[i + 1]] = 0.0
         assert not np.any(g)
 
 
-def test_gradient_and_preconditioner():
-    b, xb = _b(), _background()
+@both_options
+def test_gradient_and_preconditioner(config):
+    b, xb = _b(config), _background()
     cost = VarCost.reference(b, xb, _obs(b, xb))
     r = check_gradient(cost, np.random.default_rng(8).uniform(-0.5, 0.5, cost.cv_size))
     assert abs(r["best"] - 1.0) <= 1e-6
@@ -122,10 +141,10 @@ def test_gradient_and_preconditioner():
     assert len(cost.u.precon_blocks) == 10
 
 
-def _hybrid(je_factor, tier="reference"):
+def _hybrid(je_factor, tier="reference", b=None):
     from woof.da.var import hybrid as hy
 
-    b, xb = _b(), dict(_background(), ds=60000.0)
+    b, xb = b or _b(), dict(_background(), ds=60000.0)
     rng = np.random.default_rng(4)
     scale = {k: float(f"{np.std(v):.3g}") for k, v in _increment(b, xb).items()}
     ep = hy.Ensemble.from_members({k: scale["psfc" if k == "ps" else k]
@@ -155,11 +174,12 @@ def test_hybrid_u_adjoint(je_factor):
 
 
 @requires_gpu
+@both_options
 @pytest.mark.parametrize("hybrid", [False, True])
-def test_oracle_tier_is_the_reference_word_for_word(hybrid):
-    b, xb = _b(), _background()
+def test_oracle_tier_is_the_reference_word_for_word(hybrid, config):
+    b, xb = _b(config), _background()
     if hybrid:
-        r, d = _hybrid(2.0), _hybrid(2.0, "oracle")
+        r, d = _hybrid(2.0, b=b), _hybrid(2.0, "oracle", b=b)
     else:
         r, d = VarCost.reference(b, xb, _obs(b, xb)), VarCost.device(b, xb, _obs(b, xb))
     v = np.random.default_rng(9).standard_normal(r.cv_size)
@@ -169,13 +189,36 @@ def test_oracle_tier_is_the_reference_word_for_word(hybrid):
 
 
 @requires_gpu
-def test_production_tier_is_close():
-    b, xb = _b(), _background()
+@both_options
+def test_production_tier_is_close(config):
+    b, xb = _b(config), _background()
     r, d = VarCost.reference(b, xb, _obs(b, xb)), VarCost.device(b, xb, _obs(b, xb), "production")
     v = np.random.default_rng(9).standard_normal(r.cv_size)
     (jr, gr), (jd, gd) = r.value_and_gradient(v), d.value_and_gradient(d.asarray(v))
     assert abs(jd.total - jr.total) <= 1e-5 * jr.total
     assert np.linalg.norm(gd.get() - gr) <= 1e-5 * np.linalg.norm(gr)
+
+
+def test_option_2_reads_its_records_and_truncates(tmp_path):
+    be = _be()
+    bd.write_be_dat(tmp_path / "be.dat", be)
+    with pytest.raises(bd.BeDatError):   # as WRFDA: the namelist, not the file, says what is there
+        bd.read_be_dat(tmp_path / "be.dat")
+    got = bd.read_be_dat(tmp_path / "be.dat", cloud_cv_options=2)
+    for a, b in zip(got.hydro + got.eigen, be.hydro + be.eigen, strict=True):
+        assert a.name == b.name
+        for f in ("evec_glo", "eval_glo", "evec_loc", "eval_loc"):
+            np.testing.assert_array_equal(getattr(a, f), getattr(b, f))
+    np.testing.assert_array_equal(got.rf_lengthscale_hydro, be.rf_lengthscale_hydro)
+    bd.write_be_dat(tmp_path / "plain.dat", _be(False))
+    with pytest.raises(bd.BeDatError, match="needs eigenvectors"):
+        bd.read_be_dat(tmp_path / "plain.dat", cloud_cv_options=2)
+    b = _b(CONFIG2)
+    assert 0 < b.hydro_mz[1] < NZ and b.hydro_mz[2] == NZ
+    e = be.hydro[2]   # vert_evalue = 1: the domain's eigenvalues
+    s = b.hydro[2]
+    factor = ref.calculate_rf_factors(be.rf_lengthscale_hydro[2] * 1.5, b.rf_passes)[1]
+    np.testing.assert_allclose(s.val[0], np.sqrt(e.eval_glo) * 0.5 * factor, rtol=1e-12)
 
 
 def test_analysis_update_goes_by_the_species_the_first_guess_has():
@@ -197,9 +240,10 @@ def test_refusals():
     from woof.da.var.analysis import analyse
     from woof.da.var.pseudo_wrfda import pseudo_obs
 
-    for bad in (1, 2):
-        with pytest.raises(NotImplementedError, match="cloud_cv_options"):
-            _b(BeConfig(cloud_cv_options=bad))
+    with pytest.raises(NotImplementedError, match="cloud_cv_options"):
+        _b(BeConfig(cloud_cv_options=1))
+    with pytest.raises(ValueError, match="needs a be.dat"):
+        bd.setup_be_regional(_be(False), ix=NX, jy=NY, kz=NZ, ds=60000.0, config=CONFIG2)
     with pytest.raises(ValueError, match="vert_evalue"):
         _b(BeConfig(cloud_cv_options=3, vert_evalue=2))
     for bad in (dict(cloud_len_scaling=(0.0,) * 5), dict(cloud_var_scaling=(1.0,) * 4)):
