@@ -38,6 +38,8 @@ from typing import Any, Callable, Iterator, Mapping, Sequence
 import cupy as cp
 import numpy as np
 
+from woof.hex.moisture_forcing_v841 import RATE_KERNELS
+
 PROG_KEYS = ("rho", "rho_theta", "rho_u", "rho_w", "scalars")
 TEMPO_SCALARS = ("qv", "qc", "qr", "qi", "qs", "qg", "ni", "nr")
 
@@ -588,8 +590,9 @@ class RegionalMoistCompiledModel:
             if self.dycore_kernels != "stock":
                 self.metrics["hoisted_hits"] += int(eng.hoisted_hits)
         # the two launches of the shared physics prep that only validate (an integer flag) or fill a sounding the
-        # TEMPO twin does not read
-        missing = sorted(set(eng.unhandled_kernels) - {"validate_prep_v841_f32", "prep_noahmp_sounding_v841_f32"})
+        # TEMPO twin does not read, and the rates for WOOF's cumulus schemes, which this physics does not run
+        missing = sorted(set(eng.unhandled_kernels) - RATE_KERNELS
+                         - {"validate_prep_v841_f32", "prep_noahmp_sounding_v841_f32"})
         if missing:
             for nm in missing:
                 if nm not in self.metrics["kernels_without_rule"]:

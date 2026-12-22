@@ -3395,7 +3395,7 @@ tests/test_wrfout_identity_overlap.py
 # signature key; the three card cases run in the GPU shard.
 tests/test_acoustic_graph.py
 
-# GPUWM_SMAG_W_STRESS_CACHE (opt-in, experimental): the switch and its
+# GPUWM_SMAG_W_STRESS_CACHE (on by default): the switch and its
 # recorder guard on the CPU; the 16 word-identity cases run in the GPU shard.
 tests/test_smag_w_stress_cache.py
 
@@ -5144,3 +5144,5 @@ tests/test_hex_renderer_map_work.py
 # 1.2.10: `woof go` on a machine with no geography (prevents a first forecast stopping until a second command is run by
 # hand, and a check or a dry run that downloads).
 tests/test_go_fetches_its_geography.py
+tests/test_hex_offsets_64bit.py
+tests/test_column_offsets_64bit.py

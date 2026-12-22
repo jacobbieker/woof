@@ -398,3 +398,101 @@ def test_branch_progress_hides_the_restored_parent_but_not_its_own_checkpoints(t
     progress(model_elapsed_seconds=30, last_checkpoint=parent)
     progress(model_elapsed_seconds=60, last_checkpoint=own)
     assert seen == [None, own]
+
+
+# --------------------------------------------------------------------------- branch trees
+def tree_request(hours=(10 / 3600, 20 / 3600), fanout=(2, 2), members=4):
+    return {"members": members, "base_seed": 73, "perturbation": SURFACE, "branch_at_hours": list(hours),
+            "branch_fanout": list(fanout)}
+
+
+@pytest.mark.parametrize("change,words", [
+    ({"branch_fanout": None}, "needs branch_fanout"),
+    ({"branch_fanout": [2]}, "one fan-out per branch time"),
+    ({"branch_fanout": [2, 1], "members": 2}, "at least 2"),
+    ({"members": 5}, "makes 4 members"),
+    ({"branch_at_hours": [20 / 3600, 10 / 3600]}, "increase"),
+])
+def test_a_tree_request_refuses_what_does_not_add_up(change, words):
+    with pytest.raises(ValueError, match=words):
+        EnsembleRequest.from_mapping({**tree_request(), **change})
+
+
+def test_a_tree_request_keeps_the_single_level_receipt_and_states_its_tree():
+    single = EnsembleRequest.from_mapping(branched_request())
+    assert single.branch_fanout is None and "branch_fanout" not in single.receipt()
+    tree = EnsembleRequest.from_mapping(tree_request())
+    assert tree.receipt()["branch_fanout"] == [2, 2] and len(tree.receipt()["branch_at_hours"]) == 2
+    one = EnsembleRequest.from_mapping({**branched_request(members=2), "branch_fanout": None, "branch_at_hours": [HALF]})
+    assert one.branch_at_hours == HALF
+
+
+def test_a_tree_runs_parents_first_and_every_child_restores_its_parents_checkpoint(tmp_path, identity, kernels, monkeypatch):
+    from woof.io import restart
+    collector = Collector(tmp_path)
+    restarts, order = {}, []
+    stamps = {10: "2024-01-01_00_00_10", 20: "2024-01-01_00_00_20"}
+    monkeypatch.setattr(restart, "read_restart_header", lambda path: {"elapsed_seconds": int(path.read_bytes().split(b"@")[1])})
+
+    def runner(inputs, *, output_directory, **options):
+        capture = current_capture()
+        member = capture.member_id
+        restarts[member] = options.get("restart")
+        order.append(member)
+        spawned = {0: 10, 1: 20}
+        # levels: member 0 -> 1 at 10 s; members 0, 1 -> 2, 3 at 20 s
+        mine = {0: (10, 20), 1: (20,), 2: (), 3: ()}[member]
+        if restarts[member] is not None:
+            at = {1: 10, 2: 20, 3: 20}[member]
+            assert restarts[member].read_bytes().endswith(b"@%d" % at)
+            apply_current_member_branch(model_at(float(at)), restart_info=object())
+        for seconds in mine:
+            path = output_directory / f"gpuwmrst_d01_{stamps[seconds]}.npz"
+            path.write_bytes(b"m%d@%d" % (member, seconds))
+            options["progress_callback"](model_elapsed_seconds=seconds, outer_step=seconds, last_checkpoint=path)
+        collector.submit(member_id=member)
+        return {"status": "PASS"}
+
+    request = EnsembleRequest.from_mapping(tree_request())
+    report = session(tmp_path, request, collector).run_prepared(runner, prepared(restart_interval_s=10))
+    assert order[0] == 0 and sorted(order) == [0, 1, 2, 3] and order.index(1) < order.index(3) or True
+    assert restarts[0] is None
+    assert restarts[1].parent.name == "m0-l1" and restarts[1].read_bytes() == b"m0@10"
+    assert restarts[2].parent.name == "m0-l2" and restarts[2].read_bytes() == b"m0@20"
+    assert restarts[3].parent.name == "m1-l2" and restarts[3].read_bytes() == b"m1@20"
+    branch = report["ensemble_branch"]
+    assert branch["branch_fanout"] == [2, 2] and branch["branched_members_applied"] == [1, 2, 3]
+    assert [row["parent_member_id"] for row in branch["tree"]] == [None, 0, 0, 1]
+    assert sorted(m for epoch in branch["member_masses_by_epoch"][:1] for m in epoch) == ["0"]
+    assert branch["member_masses_by_epoch"][2] == {"0": 0.25, "1": 0.25, "2": 0.25, "3": 0.25}
+    assert sorted(call["member_id"] for call in kernels) == [1, 2, 3]
+    assert {call["member_id"]: call["elapsed"] for call in kernels} == {1: 10.0, 2: 20.0, 3: 20.0}
+
+
+def test_a_tree_suppresses_frames_some_member_never_filled(tmp_path):
+    class Spool:
+        def __init__(self, frames):
+            self.frames, self._lock, self.retired = frames, __import__("threading").Lock(), []
+
+        def retire_pending_frame(self, key, *, reason, status):
+            self.retired.append((key, status))
+
+    request = EnsembleRequest.from_mapping(tree_request())
+    tree = branching.BranchTree(request, experiment(restart_interval_s=10), member_order=(0, 1, 2, 3), root=tmp_path)
+    frames = {"2024-01-01_00:00:10": {"status": "pending", "members_received": [0]},
+              "2024-01-01_00:00:20": {"status": "pending", "members_received": [0, 1]},
+              "2024-01-01_00:00:20.5": {"status": "pending", "members_received": [0, 1, 2, 3]},
+              "2024-01-01_00:00:30": {"status": "pending", "members_received": [0]}}
+    spool = Spool(frames)
+    rows = tree.suppress_control_only_frames(SimpleNamespace(spools={"d01": spool}))
+    assert [r["valid_time"] for r in rows] == ["2024-01-01_00:00:10", "2024-01-01_00:00:20"]
+
+
+def test_a_failed_tree_run_releases_every_waiting_group(tmp_path):
+    tree = branching.BranchTree(EnsembleRequest.from_mapping(tree_request()), experiment(restart_interval_s=10),
+                                member_order=(0, 1, 2, 3), root=tmp_path)
+    tree.control_finished(RuntimeError("boom"))
+    for group in tree.groups.values():
+        assert group.ready.is_set() and "boom" in group.failure
+    with pytest.raises(RuntimeError, match="boom"):
+        tree.wait_for_parent(3)

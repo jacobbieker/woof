@@ -51,7 +51,7 @@ template<class T> struct FArray {
 struct Arena {
     float *p; int used, stride;
     template<class T> KFDEV FArray<T> alloc(int lo, int hi) {
-        T *v = reinterpret_cast<T*>(p+used*stride); used += hi-lo+1;
+        T *v = reinterpret_cast<T*>(p+(long long)used*stride); used += hi-lo+1;
         return {v,lo,1,1,stride,0,0};
     }
 };
@@ -2734,6 +2734,16 @@ def bind_native_pools(provider, call):
                 "kain_fritsch": {"params": params, "flags": flags, "tables": tables}}
 
 
+def model_time_step(n_cu):
+    """The step number that makes the kernel's ``ktau % n_cu == 0`` run test pass, for a call the alarm chose.
+
+    The flags kernel hands the scheme ``ktau = step + 1`` (1 on the first step), and the scheme runs when ``ktau`` is
+    a multiple of ``n_cu``.  On a varying step that counts steps, not the convection interval, so the manager's
+    alarm (model time) is the test and this makes the scheme's own pass.
+    """
+    return max(int(n_cu) - 1, 0)
+
+
 def launch(call):
     """f4 SlotCall callback; mpas_atmphys_driver_convection.F:464-473,516-559.
 
@@ -2745,6 +2755,7 @@ def launch(call):
     driver declares but does not initialize it (F:435,542); no value is invented.
     """
     import cupy as cp
+    from .driver_v842 import MODEL_TIME_CONVECTION
     pools = call.pools
     config = pools["kain_fritsch"]
     params, flags = config["params"], config["flags"]
@@ -2757,7 +2768,9 @@ def launch(call):
     active = cp.empty(nc, cp.uint8)
     if nc:
         _function("kf_driver_flags_kernel")(((nc + 63) // 64,), (64,),
-            (np.float32(pools["dt_dyn"]), np.float32(call.dt), np.int32(call.itimestep),
+            (np.float32(pools["dt_dyn"]), np.float32(call.dt),
+             np.int32(model_time_step(pools["n_cu"]) if call.options.get(MODEL_TIME_CONVECTION)
+                      else call.itimestep),
              np.int32(pools["n_cu"]), params, flags, active, np.int32(nc)))
         from .driver_v842 import slot_corrections
         run_packed(fields, state, surface, active, params, flags, tables=config.get("tables"),
