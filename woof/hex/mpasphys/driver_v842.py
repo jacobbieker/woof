@@ -194,6 +194,16 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                                                                 "(mp_thompson_aerosols)",
                                         "mp_kessler": "hex Kessler microphysics port (mp_kessler)"}},
             "breakage": "precipitable water divides the dry density by (1+qv) a second time (0.6 % low, up to 1.3 %)"},
+    # OB1 (W09, hex-only): module_mp_thompson.F:1994, 2183 read t_Efrw/t_Efsw(idx, int(mvd_c*1e6)) with no upper clamp,
+    # past the 100-wide table once the droplet mean volume diameter reaches 101 um (prognostic nc, mp_thompson_aerosols).
+    # Correct mode clamps it at the table edge; exact mode keeps the read and refuses when one is counted.
+    "OB1": {"slots": {"microphysics": ("mp_thompson", "mp_thompson_aerosols")},
+            "owners": {"microphysics": {"mp_thompson": "hex Thompson microphysics port (mp_thompson)",
+                                        "mp_thompson_aerosols": "hex aerosol-aware Thompson microphysics port "
+                                                                "(mp_thompson_aerosols)"}},
+            "breakage": "the collection efficiency of cloud water by rain and snow reads past its 100x100 table when "
+                        "the droplet mean volume diameter reaches 101 um, so prr_rcw, pnc_rcw, prs_scw and pnc_scw "
+                        "take whatever follows the table in memory"},
 })
 #: The reason every slot gap carries, and what the run does instead.
 GAP_REASON = "slot does not implement it"
@@ -667,6 +677,7 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("WB3")
         if selectors["microphysics"] in ("mp_thompson", "mp_thompson_aerosols"):
             active.add("WB1")
+            active.add("OB1")
     if on("microphysics") and selectors["microphysics"] == "mp_wsm6":
         active.add("WB5")
     return frozenset(active - skip)

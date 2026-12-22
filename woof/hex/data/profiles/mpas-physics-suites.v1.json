@@ -2123,6 +2123,7 @@
             "module": "thompson_aero_v842",
             "call": "run_slot",
             "corrections": [
+              "OB1",
               "WB1",
               "WB3"
             ],
@@ -2142,6 +2143,7 @@
             "module": "thompson_v842",
             "call": "run_slot",
             "corrections": [
+              "OB1",
               "WB1",
               "WB3"
             ],
