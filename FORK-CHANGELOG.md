@@ -18,6 +18,13 @@ releases and is kept as upstream wrote it.
   `restart_interval_s` and resume with `--restart`; they wrote none and refused the resume. The
   resumed run is the continuous run word for word (`tests/test_partial_nest_restart.py`). A WRF
   restart file is still refused with a band. Runs without a band are unchanged.
+- MPAS-Ocean, E3SM lane: CVMix (`config_use_cvmix`) and KPP (`config_use_cvmix_kpp`) run in every
+  integrator, word-exact against E3SM v3.2.0 in exact mode; they were refused. Carried: the 'none',
+  'constant' and 'BryanLewis' backgrounds, PP and KPP shear mixing, convection, KPP's three matchings
+  with the Ekman and Monin-Obukhov limits, a fixed boundary layer, and the non-local flux in the
+  tendency or the implicit solve. The wave-driven (Langmuir) options, the latitude-dependent
+  background and the enhanced diffusivity off are refused by name. The lane does not turn CVMix on
+  by itself. No default change.
 - MPAS-Ocean, E3SM lane: the active tracers' surface restoring (constant or monthly salinity),
   interior restoring, exponential decay, ideal age and transit-time distribution run in every
   integrator, word-exact against E3SM v3.2.0 in exact mode; they were refused. Correct mode decays at
