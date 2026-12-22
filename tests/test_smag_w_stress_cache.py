@@ -170,3 +170,18 @@ def test_both_routes_write_the_same_words_in_each_numerics_mode(boundary_mode, n
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=600,
                           cwd=here.parent, env=dict(os.environ))
     assert done.returncode == 0 and "IDENTICAL" in done.stdout, done.stdout[-2000:] + done.stderr[-4000:]
+
+
+@pytest.mark.parametrize("lateral", [{}, {"specified": True}, {"nested": True}])
+@pytest.mark.parametrize("km_opt", [1, 2, 3, 4])
+def test_the_face_workspaces_are_priced_without_the_sixth_order_filter(km_opt, lateral):
+    """The route adds no memory: its two buffers are the mixing package's own."""
+    from woof.config import RunConfig
+    from woof.core.preflight import scratch_slot_registry
+
+    cfg = RunConfig(nx=16, ny=14, nz=12, dx=1000.0, dy=1000.0, dt=5.0, ztop=9000.0,
+                    run_seconds=0.0, moist=True, diff_opt=2, km_opt=km_opt, khdif=10.0,
+                    kvdif=10.0, diff_6th_opt=0, **lateral)
+    for slots in (scratch_slot_registry(cfg), scratch_slot_registry(cfg, tile_buffer=True)):
+        assert slots["diff6_x"] == (12, 14, 17)
+        assert slots["diff6_y"] == (12, 15, 16)
