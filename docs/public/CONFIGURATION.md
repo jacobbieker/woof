@@ -433,6 +433,7 @@ and no others (`woof/experiment.py`'s `_DOMAIN_RUN_OVERRIDES`):
     diff_metrics_seam_slope  mynn_sfclay_q2_land_cap  pd_adv_west_courant
     eps_deng_w_factor  rhs_ph_specified_x_fourth  afwa_ptype_cloud_top_intent
     rrtm_lw_cold_cloud_ice  diff_6th_rate_per_second  wdm7_rain_fall_conserves_water
+    nest_keeps_parent_ice
     woof_quirk_corrections  mynn_sfclay_psih_zolzt  urban_param_file  obstacle_opt
     obstacle_file  obstacle_solid_fraction  obstacle_relax_factor
     obstacle_drag_coefficient  obstacle_wall_z0  obstacle_heat_opt
@@ -880,8 +881,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   specified or nested), `afwa_ptype_cloud_top_intent = true`
   (`afwa_ptype_opt = 1`), `rrtm_lw_cold_cloud_ice = true`
   (`ra_lw_physics = 1`), `diff_6th_rate_per_second = true`
-  (`diff_6th_opt = 1` or `2`) and `wdm7_rain_fall_conserves_water = true`
-  (`mp_physics = 26`, `wdm7_version = "wrf_481"`).
+  (`diff_6th_opt = 1` or `2`), `wdm7_rain_fall_conserves_water = true`
+  (`mp_physics = 26`, `wdm7_version = "wrf_481"`) and
+  `nest_keeps_parent_ice = true` (`mp_physics = 1` on a nest).
 - Hex regional route: `--undriven-species-boundary wrf-flow-dependent`
   (a regional run, `--lbc-dir`, on the WOOF-physics one-card drivers; it
   stays off on local time stepping, partial nest and the partitioned

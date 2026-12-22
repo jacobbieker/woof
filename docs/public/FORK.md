@@ -1126,8 +1126,8 @@ dicts).
   `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
-  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second` and
-  `wdm7_rain_fall_conserves_water` (WRF route);
+  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
+  `wdm7_rain_fall_conserves_water` and `nest_keeps_parent_ice` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1290,6 +1290,11 @@ dicts).
   water at 64 levels and 0.5% at 256 in three 60 s calls, where 4.6.1
   loses none. The option hands on what the level above gave up; off
   (exact mode) it is WRF's arithmetic (finding FQ21).
+- `nest_keeps_parent_ice` (a two-way Kessler nest under a Thompson parent,
+  WRF route). WRF has no such pair. The option leaves the parent its ice
+  and holds the parent's microphysics on the columns the nest feeds back;
+  off (exact mode) the nest's zero ice is written over the parent's
+  (finding FQ22).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
