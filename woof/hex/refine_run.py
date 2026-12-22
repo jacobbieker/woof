@@ -257,7 +257,8 @@ def prepare(case: Mapping[str, Any], casedir: Path, *, geog: Path | None = None,
         epoch, live = prepare_epoch(case, casedir, casedir, index, epochs[-1] if index else None, live, steps,
                                     geog=geog, threads=threads, tile_workers=tile_workers, log=log)
         epochs.append(epoch)
-    _write(casedir / "epochs.json", dict(schema=SCHEMA, prepared=prepared_identity(case, casedir), epochs=epochs))
+    _write(casedir / "epochs.json", dict(schema=SCHEMA, prepared=prepared_identity(case, casedir), epochs=epochs,
+                                         tools=dict(geog=geog, threads=threads, tile_workers=tile_workers)))
     return epochs
 
 
@@ -371,11 +372,13 @@ class _Script:
     def first(self):
         return self.rows[0]
 
-    def after(self, launch):
-        """The segment that follows ``launch``; None if the run ends with it (or it is not known yet)."""
+    def following(self, launch):
+        """The segment that follows ``launch``; None if the run ends with it or, in a live run, none is known yet."""
 
         place = self.rows.index(launch) + 1
         return self.rows[place] if place < len(self.rows) else None
+
+    advance = following   # called once ``launch`` has ended
 
     def poll(self, launch) -> None:
         """Called at every poll of the running segment."""
@@ -441,9 +444,13 @@ def _prune_seals(record: Mapping[str, Any]) -> None:
 def _open(launch: Mapping[str, Any]) -> None:
     """Make a segment's folder and leave its stop request there."""
 
+    from .moving_control import AWAIT_NAME
+
     control = Path(launch["path"]) / "control"
     control.mkdir(parents=True)
     _write(control / "stop-request.json", launch["stop"])
+    if "hold" in launch:
+        _write(control / AWAIT_NAME, launch["hold"])
 
 
 def _name_next(running: Mapping[str, Any], following: Mapping[str, Any]) -> None:
@@ -555,6 +562,8 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     same = dict(schema=SCHEMA, prepared=listed["prepared"], history_minutes=float(history_minutes),
                 forecast_args=list(forecast_args))
     record: dict[str, Any] = dict(same, case=case["_path"], hours=float(hours), stops=stops, segments=[])
+    if resume and live:
+        raise AmrRefusal("--resume continues a scripted run; one that decides its own adapts cannot be resumed yet")
     if resume:
         if not listed_run.is_file():
             raise AmrRefusal(f"{listed_run} does not exist: there is no run to resume")
@@ -577,7 +586,8 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     if live:
         from .refine_live import Live
 
-        plan = Live(segments, epochs, casedir=casedir, frame=frame, schedule=schedule, log=log)
+        plan = Live(segments, epochs, casedir=casedir, frame=frame, schedule=schedule, tools=listed.get("tools") or {},
+                    log=log)
     else:
         plan = _Script(segments, epochs, stops, resumed)
     proc, launch = None, plan.first()
@@ -617,7 +627,7 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
             if proc is None:
                 with (seg / "forecast.log").open("w") as stream:
                     proc = start_child(launch["command"], stdout=stream, env=launch["env"], cwd=str(out))
-            rc, proc = _await(proc, launch, (lambda: plan.after(launch)) if resident else (lambda: None), poll_seconds, look)
+            rc, proc = _await(proc, launch, (lambda: plan.following(launch)) if resident else (lambda: None), poll_seconds, look)
             look()   # a change made since the last poll
             until = row["end_seconds"] = launch["end_seconds"]
             row.update(rc=rc, wall_seconds=round(time.monotonic() - started, 1))
@@ -635,12 +645,14 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
             reached = float(json.loads(boundary.with_suffix(".pkl.json").read_text())["time_seconds"])
             if not math.isclose(reached, until, abs_tol=1e-6):
                 raise AmrRefusal(f"segment {index} stopped at {reached:g} s, not at {until:g} s")
-            launch = plan.after(launch)
+            launch = plan.advance(launch)
     finally:
         plan.close()
         if proc is not None and proc.poll() is None:
             stop_process_tree(proc)
     record["finished"] = True
+    if live:
+        record["refused"] = plan.refused
     _write(listed_run, record)
     return record
 
