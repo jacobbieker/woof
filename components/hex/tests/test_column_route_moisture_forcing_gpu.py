@@ -7,8 +7,10 @@ import numpy as np
 import pytest
 
 cp = pytest.importorskip("cupy")
+from woof import backend  # noqa: E402
+
 try:
-    _CARDS = cp.cuda.runtime.getDeviceCount()
+    _CARDS = 0 if backend.active() == "host" else cp.cuda.runtime.getDeviceCount()
 except Exception:   # no driver or no visible card: these checks need one
     _CARDS = 0
 if not _CARDS:
