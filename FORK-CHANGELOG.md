@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: partial-depth bands (`partial_nest`) with paired RRTMG or RTE+RRTMGP radiation (longwave and
+  shortwave 4) stopped at their first radiation call ("declares supplies_surface_clearsky ... but
+  returned no SWDOWNC, SWDDIRC"), on `woof go` too: the extended-column wrapper kept the driver's
+  request for the surface fluxes instead of passing it to the adapter it wraps. The band's column now
+  also carries the microphysics' cloud radii (`effc`/`effi`/`effs`); it held their allocation
+  background, so bands whose radiation did run (RRTMG in one spectrum, another scheme in the other)
+  change where that scheme reads the radii. Runs without a band are unchanged.
 - `woof cell-growth` (opt-in verification): tracks convective cells in WRF output and in the `bkr` radar
   composites, regresses lifetime-maximum depth on width plus near-cloud MUCAPE, 5 km RH and 0-6 km shear
   (after Feng et al. 2026), and scores a run against radar on the width-depth slope and the narrow-cell RH
