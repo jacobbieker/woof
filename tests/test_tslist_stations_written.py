@@ -147,16 +147,18 @@ def test_a_misaligned_southern_latitude_is_refused(tmp_path):
 
 
 def test_a_station_in_no_domain_of_the_tree_is_warned_once(tmp_path):
-    from woof.core.tslist import warn_absent_from_every_domain
+    from woof.core.tslist import station_names, warn_absent_from_every_domain
     from woof.tslist_bridge import read_stations
-    station_list = (_station_file(tmp_path / "tslist"), 5, False)
-    rows = read_stations(station_list[0], 5)[1].splitlines()
+    station_file = _station_file(tmp_path / "tslist")
+    rows = read_stations(station_file, 5)[1].splitlines()
+    wanted = station_names(SimpleNamespace(tslist=station_file, max_ts_locs=5, map_proj=1))
+    (tmp_path / "tslist").unlink()  # the warning reads nothing back
     names = {row.split("\t")[9]: row for row in rows}
     assert len(names) == 3
     aaa, bbb, ccc = rows
 
     def output(domain, *placed):
-        return SimpleNamespace(domain=domain, station_list=station_list,
+        return SimpleNamespace(domain=domain, wanted=wanted,
                                metadata={"plan": "".join(row + "\n" for row in placed)})
 
     with pytest.warns(RuntimeWarning, match="no domain of the nest tree") as caught:

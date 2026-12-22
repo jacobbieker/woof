@@ -171,6 +171,13 @@ def placement(node, streamed=None):
     return geographic, "".join("\t".join(row) + "\n" for row in rows), ij
 
 
+def station_names(cfg):
+    """The names of every station the domain's tslist file lists."""
+    from woof.tslist_bridge import read_stations
+    source = read_stations(cfg.tslist, cfg.max_ts_locs, ideal=cfg.map_proj == 0)[1]
+    return [line.split("\t")[9] for line in source.splitlines()]
+
+
 def warn_absent_from_every_domain(outputs):
     """One warning for a nest tree, naming the stations that no domain placed.
 
@@ -179,13 +186,9 @@ def warn_absent_from_every_domain(outputs):
     """
     if len({output.domain for output in outputs}) < 2:
         return
-    from woof.tslist_bridge import read_stations
     placed = {line.split("\t")[9] for output in outputs
               for line in output.metadata["plan"].splitlines()}
-    wanted = {}
-    for path, maximum, ideal in dict.fromkeys(output.station_list for output in outputs):
-        for line in read_stations(path, maximum, ideal=ideal)[1].splitlines():
-            wanted[line.split("\t")[9]] = None
+    wanted = dict.fromkeys(name for output in outputs for name in output.wanted)
     absent = [name for name in wanted if name not in placed]
     if absent:
         import warnings
@@ -221,7 +224,6 @@ class StationOutput:
         self.state = state
         self.grid = node.grid
         self.domain = cfg.grid_id
-        self.station_list = (cfg.tslist, cfg.max_ts_locs, cfg.map_proj == 0)
         self.closed = False
         self.streamed = streamed
         saved = state._tslist_resume
@@ -248,6 +250,8 @@ class StationOutput:
             directory = saved["directory"]
             ij = np.array([(int(p[1]) - 1, int(p[2]) - 1)
                 for p in (line.split("\t") for line in plan.splitlines())], dtype=np.int32).reshape(-1, 2)
+        # Read now: the end-of-run warning must not depend on the file still being there.
+        self.wanted = station_names(cfg)
         self.unstagger = cfg.tslist_unstagger_winds
         from woof.ensemble.runtime_context import current_capture
         capture = current_capture()
