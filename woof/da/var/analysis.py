@@ -639,7 +639,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     lightning files carry) to stage 1.
 
     ``be_config`` is the :class:`~woof.da.var.be_dat.BeConfig` of ``da_setup_be_regional``'s
-    namelist settings (default: WRFDA's).  ``cloud_cv_options = 3`` (opt-in; 3D-Var, FGAT and
+    namelist settings (default: WRFDA's).  ``cloud_cv_options`` 2 or 3 (opt-in; 3D-Var, FGAT and
     the hybrid 3DEnVar) adds the hydrometeor control variables: ``xa`` gains ``qcw qrn qci qsn
     qgr`` and the analysis those of :data:`HYDRO_FIELDS` the first guess has
     (:func:`add_hydrometeors`).  Of the observations here only a hydrometeor pseudo observation
