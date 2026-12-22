@@ -2910,6 +2910,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                     # The live step for every reader below, and the loop's end at the clock's last step.
                     dt = adaptive.dt
                     steps = adaptive.bound(step)
+                # What a mesh change's hooks see: the nominal steps under an adaptive clock, and nothing between them.
+                hooks, hook = moving, dict(step=step, steps=steps, dt=dt)
+                if adaptive is not None and moving is not None:
+                    hook = dict(step=adaptive.hook_step(step), steps=adaptive.steps_nominal, dt=float(adaptive.row))
+                    hooks = None if hook['step'] is None else moving
                 if step and nest_look is not None:
                     nest_look.begin(step)
                 if step:
@@ -2951,7 +2956,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             # inside the half, the pool grew to the half's peak and CuPy freed and retried.
                             # Keyed by the physics call's itimestep (tempo_v303.radii_due), the continued one on a resume.
                             session.pool_readers_after_step = (step+physics_step_offset, physics_pool_readers_due(
-                                output, step=step, steps=steps, dt=dt, moving=moving, execution=execution))
+                                output, step=step, steps=steps, dt=dt, moving=moving if adaptive is None else None,
+                                execution=execution) or adaptive is not None and moving_columns_due(hooks, **hook))
                             session.begin_step(step+physics_step_offset,physics_seconds_offset+(step-1)*dt
                                                if adaptive is None else adaptive.start_seconds(step))
                             commit_outer_scalar_groups(session, dycore.atmosphere, dycore.cp)
@@ -3035,9 +3041,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                     # Step 0 is the initial state; then every step, as the ArWen route samples its macro steps.
                     balance.sample(balance.view, float(step)*float(dt), dycore.cp)
                     receipt['balance_series']=dict(path=str(balance.path),rows=len(balance.rows))
-                moving_pools = moving_publication_due(moving, step=step, steps=steps, dt=dt)
-                moving_columns = moving_pools or moving_columns_due(moving, step=step, steps=steps, dt=dt)
-                moving_host_pools = moving_pools and moving_host_pools_due(moving, step=step, steps=steps, dt=dt)
+                moving_pools = moving_publication_due(hooks, **hook)
+                moving_columns = moving_pools or moving_columns_due(hooks, **hook)
+                moving_host_pools = moving_pools and moving_host_pools_due(hooks, **hook)
                 publish = native_publication_required(native, streams, step=step, steps=steps,
                     moving=moving if moving_columns else None, lazy=lazy_publication,output=output,
                     when=output.current_time(step=step,dt=dt))
@@ -3112,18 +3118,19 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 if resident:
                     receipt['resident_physics']['transfers'] = dict(session.device_pools.transfers)
                 stop=False
-                if moving is not None:
-                    stop=moving.after_step(step,steps=steps,dt=dt,columns=columns,session=session,dycore=dycore,
+                if hooks is not None:
+                    stop=moving.after_step(hook['step'],steps=hook['steps'],dt=hook['dt'],columns=columns,session=session,dycore=dycore,
                                            mesh=mesh,vertical=grid.vertical_grid,names=names,layout=layout,out=out)
                     receipt.update(moving.receipt())
                 receipt['step_records'] = records.summary()
                 records.receipt(receipt_path, receipt, force=stop or step <= 1)
                 if stop:
                     # The controller asked to stop at this frame: the carrier below seals this instant.
-                    stopped_at=step
+                    stopped_at=hook['step']
                     break
                 if stop_loop is not None and stop_loop_requested():
-                    seconds = float(getattr(moving, 'offset_seconds', 0.0) or 0.0) + step * dt
+                    seconds = float(getattr(moving, 'offset_seconds', 0.0) or 0.0) + (
+                        step * dt if adaptive is None else adaptive.seconds_at(step))
                     receipt.update(completed=False, stopped=dict(
                         signal='SIGTERM', at_step=int(step), model_seconds=seconds, carrier=None,
                         reason='stopped at a step boundary by a signal (woof.hex.stop_signal); no carrier sealed'))
@@ -3154,7 +3161,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 receipt['nest_triggers']=nest_look.finish(out)
             if moving is not None:
                 moving.finish(step=stopped_at,session=session,dycore=dycore,mesh=mesh,vertical=grid.vertical_grid,
-                              names=names,layout=layout,dt=dt)
+                              names=names,layout=layout,dt=dt if adaptive is None else float(adaptive.row))
                 receipt.update(moving.receipt())
             output.close()
             if getattr(session, 'ocean_pwp', None) is not None:
