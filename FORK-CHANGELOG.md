@@ -9,6 +9,13 @@ releases and is kept as upstream wrote it.
 
 - Fix (Metal): WSM5 at 129 to 256 levels and WDM7 at 65 to 128 levels stopped when the run started, because
   Metal's compiler crashed on them. They now compile with their larger functions out of line.
+- MPAS-Ocean, E3SM lane: frazil ice formation (`config_use_frazil_ice_formation`, off by default).
+  Word-exact against E3SM v3.2.0 in exact mode, in all four integrators. Correction
+  `woof_e3sm_frazil_skipped_columns` (on in correct mode): a column the routine skips keeps its
+  accumulated ice, where E3SM brings back the value of two steps before. A caller that steps the lane
+  itself runs `frazil.pre_step` before `land_ice.pre_step`. No default change.
+- Firebrand spotting: the particle compaction and the landing history (area, burn mask, risk,
+  likelihood) run on parallel launches instead of one GPU thread, with the serial kernels' words.
 - New correction `wdm7_rain_fall_conserves_water` (correct-mode FQ21, default on; off in exact mode).
   WRF 4.8.1's WDM7 (`mp_physics = 26`) caps the rain arriving at a level by what the level above still holds
   after it was emptied, so rain is lost. A level now receives what the level above gave up. Default WDM7
@@ -25,6 +32,10 @@ releases and is kept as upstream wrote it.
   the ice-free child's zero over the parent's whole column, for a one-way Kessler band under
   `[experiment] feedback = 1` as well. Every other two-way mixed band is still refused by name. No
   default change.
+- Fix: since 1.2.10 `woof hex forecast` refused every microphysics but WSM6, P3 and aerosol-aware
+  Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
+  `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
+  is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.

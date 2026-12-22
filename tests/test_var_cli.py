@@ -50,7 +50,7 @@ def test_cloud_flags(tmp_path, capsys):
     kw, recipe = kwargs("--cloud-cv-options", "3", "--cloud-var-scaling", "2", "--cloud-len-scaling", "1,2,3,4,5")
     assert kw["be_config"].cloud_var_scaling == (2.0,) * 5 and recipe["len_scaling"] == [1.0, 2.0, 3.0, 4.0, 5.0]
     for flags in (("--cloud-var-scaling", "2"),
-                  ("--cloud-cv-options", "3", "--4denvar"), ("--cloud-cv-options", "3", "--multi-inc", "2")):
+                  ("--alpha-hydrometeors",), ("--cloud-cv-options", "3", "--multi-inc", "2")):
         with pytest.raises(ValueError, match="--cloud"):
             kwargs(*flags)
     for flags in (("--cloud-cv-options", "1"), ("--cloud-len-scaling", "1,2"), ("--cloud-len-scaling", "0")):
