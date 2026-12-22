@@ -17,11 +17,18 @@ _ROOT = Path(woof.__file__).resolve().parent.as_posix() + "/"
 _READS = ("get", "item", "tolist", "__float__", "__int__", "__bool__", "__index__")
 
 
+_BACKEND = _ROOT + "backend/facade/"
+
+
+def _path(frame) -> str:
+    return Path(frame.f_code.co_filename).as_posix()
+
+
 def _site() -> str:
     frame = sys._getframe(2)
     while frame is not None:
-        name = Path(frame.f_code.co_filename).as_posix()
-        if name.startswith(_ROOT) and not name.startswith(_ROOT + "backend/facade/"):
+        name = _path(frame)
+        if name.startswith(_ROOT) and not name.startswith(_BACKEND):
             return f"{name[len(_ROOT):]}:{frame.f_code.co_name}"
         frame = frame.f_back
     return "outside woof"
@@ -31,7 +38,8 @@ def _site() -> str:
 def count_transfers():
     """Yield a Counter of ``(direction, site)``: "read" waits for the device, "upload" copies host data to it.
 
-    Pinned carrier copies of a streamed store go through their own asynchronous path and are not counted.
+    A streamed store's carrier copies are not counted: they are raw asynchronous copies, which a facade
+    backend makes through its own array calls.
     """
     counts, inside, undo = Counter(), threading.local(), []
 
@@ -39,7 +47,7 @@ def count_transfers():
         original = getattr(owner, name)
 
         def counted(*args, **kwargs):
-            if getattr(inside, "on", False):
+            if getattr(inside, "on", False) or _path(sys._getframe(1)).startswith(_BACKEND):
                 return original(*args, **kwargs)
             if is_transfer(args):
                 counts[direction, _site()] += 1
