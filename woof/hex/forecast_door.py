@@ -7078,7 +7078,9 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                 init=Path(arguments.init) if getattr(arguments, "init", None) else None,
                 start=(getattr(arguments, "start_time", None) if _moving() else None), case=None)
             try:
-                rc = run_native_physics(arguments, native_config, native_text)
+                # --dfi-opt 1: a filter leg, then the forecast from its filtered midpoint (woof.hex.dfi).
+                from .dfi import run_dfl
+                rc = run_dfl(arguments, native_config, native_text, run_native_physics)
                 if _preflight and rc == 0:
                     print(f"START read by the MPAS route's preflight ({getattr(arguments, 'init', None)})", flush=True)
                     if _card_problems:
@@ -7105,6 +7107,12 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                 write_lts_choice_receipt(arguments)
     except (ValueError, OSError, RuntimeError) as error:
         raise _refuse(str(error)) from error
+    if any(getattr(arguments, key, None) for key in (
+            "dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_fwdstop_seconds", "dfi_savehydmeteors")):
+        # THE BREAKAGE THIS PREVENTS: this route never reads the filter flags, so the run would start from the
+        # unfiltered analysis under a request that asked for the filter.
+        raise _refuse("--dfi-opt (digital filter initialisation) runs on the MPAS suite route (the hex default "
+                      "physics) only; drop --dfi-opt or run the MPAS suite")
     started = time.monotonic()
     request = resolve_request(arguments)
     from .fullstep_lts_admission import forecast_moving_route, moving_route_refusal
@@ -8162,6 +8170,25 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
         "--checkpoint-hours", default=None, metavar="H[,H...]",
         help="forecast hours (between frames is experimental) at which to write a restart "
              "checkpoint; the driver resolves them")
+    parser.add_argument(
+        "--dfi-opt", type=int, choices=(0, 1, 2, 3), default=None, metavar="N",
+        help="digital filter initialisation, WRF's dfi_opt (woof.hex.dfi; off by default): 1 runs DFL on the MPAS "
+             "suite route (one card, CUDA, fixed step, fresh start): a forward filter leg over "
+             "--dfi-fwdstop-seconds with WRF's filter coefficients, then the forecast from the filtered state at "
+             "the window midpoint.  2 (DDFI) and 3 (TDFI) are refused by name")
+    parser.add_argument(
+        "--dfi-nfilter", type=int, default=None, metavar="N",
+        help="WRF's dfi_nfilter, the filter window 0-8 (default 7, Dolph); with --dfi-opt")
+    parser.add_argument(
+        "--dfi-cutoff-seconds", type=int, default=None, metavar="S",
+        help="WRF's dfi_cutoff_seconds, the filter's cutoff period (default 3600); with --dfi-opt")
+    parser.add_argument(
+        "--dfi-fwdstop-seconds", type=int, default=None, metavar="S",
+        help="the DFL window length after the analysis, WRF's dfi_fwdstop (default 3600); the forecast starts "
+             "at half of it; with --dfi-opt")
+    parser.add_argument(
+        "--dfi-savehydmeteors", type=int, choices=(0, 1), default=None, metavar="N",
+        help="WRF's dfi_savehydmeteors; 0 (default) filters every scalar, 1 is refused by name on hex")
     parser.add_argument(
         "--restart-from", type=Path, default=None, metavar="PKL",
         help="resume from a checkpoint this run wrote; --start-time/--hours "
