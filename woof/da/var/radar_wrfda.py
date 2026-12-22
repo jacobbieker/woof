@@ -46,7 +46,7 @@ ARW first guess held as one tile:
 FGAT reads ``ob01.radar`` .. ``obNN.radar``, one per slot, each against its own
 first guess, with ``H'`` linearised about it (``iv%radar%model_*``).
 
-Five upstream faults are corrected by default and kept, word for word, in exact
+Six upstream faults are corrected by default and kept, word for word, in exact
 mode (``GPUWM_WRF_EXACT=1``):
 
 * the surface pressure in ``vt`` is interpolated with the weights of the
@@ -61,6 +61,8 @@ mode (``GPUWM_WRF_EXACT=1``):
   there; by default such a level is not used;
 * at exactly 0 degrees C WRFDA retrieves dry snow from a reflectivity whose
   snow part is all wet, which is zero snow;
+* in FGAT with a WSM3 first guess a slot keeps the ice and snow of the slot
+  set up before it where it is above freezing (:func:`radar_backgrounds`);
 * the retrieved humidity's operator puts kelvin into the Magnus formula's
   Celsius derivative (``da_transform_xtoy_radar.inc``), 4 to 5 times too small
   (:func:`~woof.da.var.obs_wrfda.dlnqs_dt`).
@@ -392,6 +394,28 @@ def radar_background(fg, xb: dict) -> dict:
         for ice, water in (("qci", "qcw"), ("qsn", "qrn")):
             out[ice] = np.where(cold, out[water], out[ice])
             out[water] = np.where(cold, 0.0, out[water])
+    return out
+
+
+def radar_backgrounds(fgs, xbs, first, xb0) -> list:
+    """:func:`radar_background` for each FGAT slot (``fgs``, their ``xbs``).
+
+    WRFDA sets up the analysis-time first guess (``first``, ``xb0``), then the
+    slots from the last to the first in one ``xb``.  For a WSM3 file it never
+    resets ice and snow where a slot is above freezing, so a slot keeps what
+    the one before it had there: exact mode does the same, by default each
+    slot has its own.
+    """
+    out = [radar_background(f, x) for f, x in zip(fgs, xbs)]
+    if _exact():
+        last = radar_background(first, xb0)
+        for f, b in zip(reversed(fgs), reversed(out)):
+            if int(f.attrs.get("MP_PHYSICS", 0)) == 3:
+                warm = np.asarray(b["t"]) > 273.15
+                for k, name in (("qci", "QICE"), ("qsn", "QSNOW")):
+                    if name not in f.fields:
+                        b[k] = np.where(warm, last[k], b[k])
+            last = b
     return out
 
 
