@@ -4483,7 +4483,10 @@ fit`); without either, the default is a finite-ensemble inflation
 d = 1 + 1/N. Precipitation gets a neighbourhood probability (NMEP or NEP)
 computed from the paintball member bits. The raw products stay
 byte-identical, and `ensemble-run.json` records the method and parameters.
-`maps = true` (off by default) also draws the calibrated products.
+`maps = true` (off by default) also draws the calibrated products, quantile
+maps included. `u10` and `v10` may be added to `fields`: the run then writes
+their raw mean and spread and calibrates each with an untruncated normal
+(the componentwise EMOS of Schuhen et al. 2012 and Pinson 2012).
 `python -m woof.ensemble.calibration apply` also runs it on any finished
 product tree, including hex trees
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).

@@ -30,6 +30,17 @@ Two methods, both chosen to make a small ensemble's products usable:
   probabilities at the raw product's own thresholds and comparison, and
   predictive quantiles.
 
+  The 10 m wind components ``u10`` and ``v10`` are Gaussian fields too, not
+  default ones: name them in ``fields`` and the run makes their raw mean and
+  spread. They are signed, so the normal is not truncated. Each is calibrated
+  on its own, N(a + b*mean, c + d*spread**2): the marginals of the bivariate
+  EMOS of Schuhen, Thorarinsdottir and Gneiting (2012, Mon. Wea. Rev. 140,
+  3204-3219), the componentwise bias and spread correction of Pinson (2012,
+  Q. J. R. Meteorol. Soc. 138, 1273-1284). The correlation between the two
+  components is not modelled, so these are not a distribution of speed or
+  direction (``wind10`` is). Both are along the grid's axes, as in wrfout;
+  training observations must be turned to the same axes.
+
 * Neighbourhood fields (default the precipitation fields ``qpf_1h``,
   ``qpf_3h``, ``qpf_6h``, ``rain_total``): the neighbourhood maximum
   ensemble probability, NMEP (Schwartz and Sobash 2017, Mon. Wea. Rev. 145,
@@ -49,8 +60,9 @@ A point where the raw product is missing (any member non-finite) stays NaN.
 ``maps = true`` (off by default) also draws each calibrated frame with the
 ensemble product renderer, under ``<domain>/ensemble/calibrated/maps``: mean,
 spread and probability maps of the Gaussian fields and neighbourhood
-probability maps, each with "calibrated" in its source line. Quantiles are not
-drawn. U10 and V10 are not calibrated: the raw products carry 10 m speed only.
+probability maps, each with "calibrated" in its source line, and one map per
+quantile (drawn as the ensemble percentile maps are, ``ens_pct<NN>_<field>``)
+when the renderer draws percentiles. ``u10`` and ``v10`` are not drawn.
 
 The method, the parameters actually applied to every field and frame, the
 radius in km and in grid lengths, the input and output SHA256 and the wall
@@ -574,13 +586,15 @@ def write_map_view(source, calibrated, path, *, method):
     The view is a working file: the maps made from it say "calibrated" in their source line.
     """
     import netCDF4
-    from woof.ensemble.batch_products import PRODUCT_CONTRACT
+    from woof.ensemble.batch_products import COMPONENT_THRESHOLDS, PRODUCT_CONTRACT
     from woof.io.classic_product import ClassicProduct
     with netCDF4.Dataset(source) as raw, netCDF4.Dataset(calibrated) as cal:
         raw.set_auto_mask(False)
         cal.set_auto_mask(False)
         kind = "mean" if method == "gaussian" else method
         fields = [name[:-len(f"_calibrated_{kind}")] for name in cal.variables if name.endswith(f"_calibrated_{kind}")]
+        # no signed wind scale in the renderer
+        fields = [name for name in fields if name not in COMPONENT_THRESHOLDS]
         if str(raw.getncattr("valid_time"))[14:16] not in ("", "00"):
             fields = [name for name in fields if name not in HOURLY_MAP_FIELDS]
         if not fields:
@@ -613,6 +627,12 @@ def write_map_view(source, calibrated, path, *, method):
                     units, values = mean.units, mean[:]
                     finite = np.isfinite(values)
                     put(f"{field}_spread", "float32", plane, cal.variables[f"{field}_calibrated_spread"][:], units=units)
+                    levels = np.round(np.asarray(cal.variables[f"{field}_quantile_levels"][:], np.float64) * 100.0, 4)
+                    level_dimension = f"{field}_percentile_level"
+                    writer.createDimension(level_dimension, len(levels))
+                    put(f"{field}_percentiles", "float32", (level_dimension,), levels)
+                    put(f"{field}_percentile", "float32", (level_dimension,) + plane,
+                        cal.variables[f"{field}_calibrated_quantile"][:], units=units)
                     if thresholds is not None:
                         probability = cal.variables[f"{field}_calibrated_probability"]
                 else:
@@ -647,7 +667,8 @@ def draw_maps(source, calibrated, out, *, domain, options):
     method = options["neighbourhood"]
     near = f"calibrated: {method.upper()} within {options['neighbourhood_km']:g} km"
     written = []
-    for kind, products, label in (("gaussian", ("mean", "spread", "prob"), "calibrated: NGR"),
+    quantiles = () if rustwx.ensemble_percentile_unavailable(None) else ("percentile",)
+    for kind, products, label in (("gaussian", ("mean", "spread", "prob") + quantiles, "calibrated: NGR"),
                                   (method, ("nmep",) if method == "nmep" else ("prob",), near)):
         view = Path(calibrated).with_name(f"{Path(calibrated).stem}_{kind}.view.nc")
         try:
