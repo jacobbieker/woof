@@ -90,7 +90,6 @@ NOT_CARRIED = {
     "config_use_cvmix_kpp": False,
     "config_use_subgrid_wetting_drying": False,
     "config_use_spatially_variable_upwind": False,
-    "config_vert_advection_method": "flux-form",
     "config_subglacial_runoff_mode": "off",
 }
 
@@ -181,7 +180,6 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
     step's mid-step call: the Richardson number, the attenuation coefficients
     and the SSH gradient are left."""
     import cupy as cp
-    del dt  # read only by APVM and the remap velocity, both refused
     check_config(configs)
     const = constants.framework_constants(configs)
     gravity = np.float64(const["gravity"])
@@ -230,6 +228,10 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
     from . import eddy
     from .split_step import _launch as step_launch
     eddy.vertical_velocities(mesh=m, diagnostics=d, configs=configs, launch=step_launch)
+    from . import vertical_remap
+    if vertical_remap.on(configs):
+        vertical_remap.vertical_velocity(dt=dt, mesh=m, thickness=h, thickness_lag=state["layerThicknessLag"],
+                                         diagnostics=d, launch=step_launch)
 
     # the normalized vorticities (the vertex arrays are local: nVerticesAll)
     nrv_vertex = cp.zeros((nv, nl), dtype=real)

@@ -261,3 +261,14 @@ def test_column_runtime_loads_only_the_requested_soname(monkeypatch, tmp_path):
         patch.setattr(importlib, "import_module", unrelated)
         with pytest.raises(ImportError, match="other library"):
             ml_runtime._column_blas()
+
+
+@pytest.mark.parametrize("arch", ["ColumnNet", "PhysConvNetV2"])
+def test_the_pytorch_networks_are_refused_by_name_on_metal(arch, monkeypatch):
+    import json
+    from woof import backend
+    monkeypatch.setattr(backend, "active", lambda: "mlx")
+    with pytest.raises(ValueError, match=f"ml.architecture={arch} is refused on WOOF_BACKEND=mlx"):
+        ml_runtime.Correction(json.dumps({"architecture": arch}))
+    monkeypatch.setattr(ml_runtime, "_column_blas", lambda: None)
+    assert ml_runtime.Correction(json.dumps({"architecture": ml.COLUMN})).column is None

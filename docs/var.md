@@ -1176,11 +1176,31 @@ worst of them alone. Run b passes every gate on the pooled held-out set but
 misses the water-vapour K gate on the WRF family alone (6.0 %). Run c passes
 every per-column gate but misses the 3D-Var humidity gate at 60 km (11.1 %);
 it passes at 15 km. The humidity increment is the hardest gate for both.
-In the emulated analysis, 40 of the 10,924 radiances used at 60 km take the
-other side of the clear-sky QC (WRFDA's), and the minimisation took 30
-iterations instead of 29. These discrete changes are a likely source of the
-q difference, which per-column Tb and K accuracy alone does not bound; this
-has not been isolated. On the GR-V3 scene itself, the 1 % spot check
+The two runs share the training data, seed (0), batch 1024, learning rate
+1e-3 and Tb weight 40; they differ in width, depth and epochs. No artefact is
+committed or selected by default: `--rtm-emulator` takes the path you give it.
+
+In the original 60 km comparison the emulated analysis used fewer radiances
+than CRTM's 10,924 (10,909 in run b, 10,884 in run c, through the clear-sky
+QC), and run c needed 30 CG iterations instead of 29. Both were tested on
+2026-12-22 (gate and threshold unchanged, criterion fixed before the runs):
+q as % of the increment, with CRTM and emulator run at the same stop setting.
+
+| arm | b 60 km | c 60 km | b 15 km | c 15 km |
+|---|---|---|---|---|
+| QC free, CG natural stop (the original gate) | 9.7 | **11.1** | 9.0 | 9.2 |
+| QC free, CG fixed at N | 9.7 | **11.3** | 9.0 | 9.2 |
+| QC frozen to CRTM's, natural stop | 9.0 | **10.4** | 9.0 | 9.1 |
+| QC frozen, fixed N (deciding arm) | 9.0 | **10.6** | 9.0 | 9.1 |
+| QC frozen, fixed N + 1 | 9.1 | **10.5** | 9.0 | 9.1 |
+
+"Frozen" replaces the emulator run's QC flags and errors with the CRTM run's
+(at 60 km that overrides 19 flags in run b and 46 in run c).
+N is CRTM's own iteration count: 29 at 60 km, 50 at 15 km. **At 15 km CG stops
+at the 50-iteration cap in every natural-stop run, so those analyses are capped, not
+converged.** u, v, t and psfc pass in every arm. Run b passes; run c still
+fails the 60 km humidity gate with both suspected causes removed, so neither
+the QC flips nor the extra iteration explains it. On the GR-V3 scene itself, the 1 % spot check
 measured Tb RMSE 0.03-0.07 K and K errors of 1-2 % for run c (0.04-0.09 K
 and 1.5-3 % for run b). Autodiff K (the derivative of the Tb network) was
 5-20 times worse than the directly predicted K on every set (for example,
@@ -1454,6 +1474,10 @@ OOPS 1.13.0 / UFO / IODA 2.12.0 that MPAS-JEDI 4.0.1 builds with (plan item H2a)
 - `geovals`: MPAS-JEDI's `Model2GeoVars` (identity fields, virtual temperature,
   mid-level and surface heights, the 10 m wind reduction factor) and its linear
   form, then the interpolation; GeoVaLs are top-down as in UFO.
+  The factor needs the background's `u10` and `v10`; without them it is refused, or
+  `10 m winds: {roughness: znt}` (or metres) in the configuration makes them from the
+  lowest level's wind on a neutral profile (opt-in, not MPAS-JEDI's, so not in exact mode;
+  the receipt names the files it was made for).
 - `ioda.read_obs_space`: an IODA ObsGroup file and the window `(begin, end]`.
 - `ufo`: `VertInterp` (linear/log-linear, optional scaling field), `GnssroRefNCEP`,
   `SfcCorrected` (UKMO, nonlinear only, as in UFO) and `Identity`, built from their
@@ -1464,8 +1488,10 @@ OOPS 1.13.0 / UFO / IODA 2.12.0 that MPAS-JEDI 4.0.1 builds with (plan item H2a)
 
 Exact mode reproduces UFO, with three differences from correct mode (the default).
 UFO's linear `VertInterp` reads its GeoVaL scaling field one element early
-(`vals(0,:)`), so exact mode refuses that combination; correct mode uses the
-location's own factor. `SfcCorrected` rounds to binary32 where UFO's C++ does in
+(`vals(0,:)`): exact mode scales each location by the one before it and the first by
+the word before the array (glibc's block size, zero as a real), correct mode by its
+own factor. MPAS-JEDI minimising with scaled winds (`dump_h2e.sh`,
+`tests/test_hex_var_h2e.py`) gives the same quadratic costs to 2e-15. `SfcCorrected` rounds to binary32 where UFO's C++ does in
 exact mode only. Exact mode also takes `log`, `exp`, `sin` and `pow` from the C
 library, and a profile's log from glibc's libmvec (UFO's `-O3` build vectorises
 that loop); without libmvec (macOS) a log-pressure `VertInterp` is a few ULP off.
@@ -1962,6 +1988,52 @@ ctests' observations, UFO filters and MPASstatic B the CLI is the Python API wor
 for word (`tests/test_hex_var_h6b.py`). The ctest arithmetic parity stays with the
 dumped trajectories above: the oracle's `State::write` files differ from them
 (Radiosonde Jo to 2%, GNSS-RO and surface more), so they gate the wiring only.
+
+`linearisation: full` (opt-in; `ufo` is the default, and MPAS-JEDI's) minimises with
+the derivative of each observation's nonlinear H(x) about its own slot's state
+(`woof.hex.var.fulltl`), for 3D-Var, FGAT and 4DEnVar. UFO's linear operators hold
+some things fixed: `VertInterp`'s weights and 10 m wind factor, `GnssroRefNCEP`'s
+extrapolation temperature, the pressure increment `add_incr` makes, and in 3D-FGAT's
+first outer loop (later loops are 3D-Var at the midpoint) every observation's slot state; `SfcCorrected` has no UFO linear operator. The full
+form keeps them. It covers `VertInterp`, `Identity`, `GnssroRefNCEP` and
+`SfcCorrected`, and refuses `RdaSurface` and `mode: exact`. The receipt gains
+`linearisation`. It has no MPAS-JEDI counterpart: its gates are central differences of
+the nonlinear operator (relative difference < 1e-6, second-order convergence) and dot
+products < 1e-13 (`tests/test_hex_var_fulltl.py`). An obs space's `linear obs operator`
+is not used, so locations only that operator lacks stay in Jo. QC masks, Huber weights and
+horizontal stencils are still held within an outer loop.
+
+### Hex 4D-Var's window model (H9, opt-in, Python API, CUDA)
+
+`woof.hex.var.window.HexWindowModel` runs hex's v8.4.1 dynamical core and scalar transport in
+binary32 over the time slots, from the background's MPAS fields at the window's start. Its
+`run` gives the slots' states and, about that run, the compiled binary64 tangent linear and
+adjoint of `woof.hex.ad.compiled` with the changes of variables between the analysis variables
+and the core's prognostics: what `HexFourDObsTerm` takes as `model`, `start` and `at_slots`.
+
+Limits: CUDA only; global meshes only; no physics in the window (its slots are not the
+full forecast's); every step's start state stays in host memory. The core runs without
+horizontal mixing, which the forecast has on by default.
+
+The core's monotonic limiter (on by default) makes the humidity response poorly linear. Of the
+change over 1 to 2 h that a humidity increment causes, the tangent linear misses, on x1.2562:
+
+| Humidity increment | Limiter on: humidity, temperature | Limiter off: humidity, temperature |
+|---|---|---|
+| smooth, 5% | 0.36 to 0.49 | below 0.01 |
+| smooth, 0.5% | 0.19 to 0.23 | below 0.07 (binary32 rounding) |
+| grid-scale noise, 5% | 1.5 to 2.4 | 0.01 |
+| grid-scale noise, 0.5% | 0.7 to 1.0 | below 0.04 (binary32 rounding) |
+
+Pressure and wind are missed by 0.02 to 0.03 for smooth increments and 0.16 to 0.28 for noise with
+the limiter on. Temperature increments are predicted to a few percent either way. Humidity
+increments larger than the humidity itself are not predicted. Give the background error a
+humidity variance that falls with height, or turn the limiter off
+(`config_monotonic: false`), which changes the window's forecast.
+
+There is no external oracle: MPAS-JEDI has no tangent-linear MPAS. The gates
+(`tests/test_hex_var_window.py`) are finite differences and dot products of every change of
+variables and of the window itself on x1.2562.
 
 Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
 `tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;

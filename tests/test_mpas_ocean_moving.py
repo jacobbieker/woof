@@ -202,6 +202,11 @@ def test_refusals():
         mv.remap_state(source, state, target, om, ssh_band_threshold_m=1e-9)
     with pytest.raises(mv.MoveRefusal, match="does not join"):
         mv.remap_state(target, state, target, om)
+    # a non-finite tracer: its content miss (and the fixer's lambda) is NaN (torch-hex H15)
+    bad = _state(rng, source)
+    bad.tracers[0, 0, 0] = np.nan
+    with pytest.raises(mv.MoveRefusal, match="not finite"):
+        mv.remap_state(source, bad, target, om, ssh_band_threshold_m=None)
     # a target column reached by no wet donor at its top level
     dry = mv.Columns(area=source.area, bottom_depth=source.bottom_depth, max_level=np.zeros(source.n, np.int32),
                      resting=source.resting)

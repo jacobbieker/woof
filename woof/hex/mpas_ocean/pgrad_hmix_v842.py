@@ -79,6 +79,19 @@ DEL4_TENSOR_VISCOSITY_KEY = "woof_del4_tensor_viscosity"
 DEL4_TENSOR_VISCOSITY_VALUES = ("v842", "corrected")
 
 
+#: test-only: fill the del4 scratch with this word instead of 0 (B209 poison proof)
+_POISON_SCRATCH = None
+
+
+def _scratch(shape, dtype):
+    """Zeroed del4 scratch: rows beyond the halo extents and the nCells+1 row are never written."""
+    import cupy as cp
+    a = cp.zeros(shape, dtype)
+    if _POISON_SCRATCH is not None:
+        a.fill(_POISON_SCRATCH)
+    return a
+
+
 def module_source(precision: str = "r4") -> str:
     if precision not in PRECISIONS:
         raise ValueError(f"precision must be one of {sorted(PRECISIONS)}")
@@ -309,9 +322,9 @@ def vel_hmix_tend(*, mesh: dict, divergence, relative_vorticity, viscosity, tend
         _check("edgeSignOnVertex", mesh["edgeSignOnVertex"], cp.int32, (n_vertices, vertex_degree))
         _check("areaCell", mesh["areaCell"], dtype, (n_cells,))
         _check("areaTriangle", mesh["areaTriangle"], dtype, (n_vertices,))
-        delsq_u = cp.empty((n_edges, n_levels), dtype)
-        delsq_vorticity = cp.empty((n_vertices, n_levels), dtype)
-        delsq_divergence = cp.empty((n_cells, n_levels), dtype)
+        delsq_u = _scratch((n_edges, n_levels), dtype)
+        delsq_vorticity = _scratch((n_vertices, n_levels), dtype)
+        delsq_divergence = _scratch((n_cells, n_levels), dtype)
         n_edges_loop = loop_extent("edges", 3, n_edges)
         _function(precision, "ocn_vel_hmix_del4_delsq_u_v842")(_grid(n_edges_loop), (_BLOCK,), (
             delsq_u, divergence, relative_vorticity, *common, mesh["dcEdge"], mesh["dvEdge"],

@@ -5755,12 +5755,13 @@ fn processing_profile_suffix(options: &WrfProcessOptions) -> String {
         hash = profile_hash_update(hash, since.replace(':', "_").as_bytes());
     }
     // The default method changed from the in-house heuristic to `hydrometeor`, so every store
-    // carries the "ptype-default-v2" salt (a store imported under the old default is not reused),
-    // and only a non-default method adds its resolved name to the key.
+    // carries the "ptype-default-v2" salt (a store imported under the old default is not reused).
+    // A named method adds its resolved name to the key, the default's name too: with none named,
+    // a frame that carries the run's own categorical type is typed by that (push_precip_type),
+    // so `hydrometeor` named and nothing named are different fields there.
     hash = profile_hash_update(hash, b"ptype-default-v2\0");
     if let Some(method) = normalized.ptype_method.as_deref()
         .and_then(|m| rustwx_calc::ptype_upp::PtypeMethod::parse(m).ok())
-        .filter(|m| *m != rustwx_calc::ptype_upp::DEFAULT_METHOD)
     {
         hash = profile_hash_update(hash, b"ptype-method\0");
         hash = profile_hash_update(hash, method.name().as_bytes());
@@ -6054,8 +6055,9 @@ mod tests {
     #[test]
     fn ptype_default_and_heuristic_have_distinct_store_keys() {
         let key = |m: Option<&str>| processing_profile_suffix(&WrfProcessOptions { ptype_method: m.map(str::to_string), ..Default::default() });
-        assert_eq!(key(None), key(Some("hydrometeor")));
-        assert_eq!(key(None), key(Some("hrrr")));
+        // a named method, the default's too, is not the unnamed route (the run's own type where the frame has it)
+        assert_ne!(key(None), key(Some("hydrometeor")));
+        assert_eq!(key(Some("hydrometeor")), key(Some("hrrr")));
         assert_ne!(key(None), key(Some("heuristic")));
         assert_ne!(key(None), key(Some("bourgouin")));
     }

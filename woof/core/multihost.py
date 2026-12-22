@@ -867,15 +867,31 @@ class JoinedHost(Session):
         return out
 
 
+def refuse_off_cuda(what: str = "[devices] hosts") -> None:
+    """Refuse a multi-host run on a backend without NCCL, before any other host starts.
+
+    The hosts meet through NCCL and CUDA peer copies; the Metal (``mlx``) and host facades have one device and
+    neither.  Without this the first host started every other host over ssh and only then refused, at the device
+    count (:func:`woof.core.devices.validate_device_count`)."""
+    from woof import backend
+    active = backend.active()
+    if active not in ("cuda", "hip", "hip-nvidia"):
+        raise MultiHostError(
+            f"{what} (multi-host, EXPERIMENTAL) needs the CUDA backend: the hosts exchange halos through NCCL, "
+            f"and this process runs WOOF_BACKEND={active}, which has neither NCCL nor peer copies. "
+            "Drop the hosts to run on this machine, or run on CUDA hosts")
+
+
 def begin(options, *, runner_argv, outdir, module="woof.prepared_single_domain_forecast"):
     """Start (first host) or join (other hosts) the run ``options.hosts`` names.
 
     Returns the session, or None when ``options`` names no hosts.  Idempotent
-    in one process."""
+    in one process.  Refused off CUDA (:func:`refuse_off_cuda`)."""
     global _SESSION
     hosts = getattr(options, "hosts", None)
     if not hosts:
         return None
+    refuse_off_cuda()
     if _SESSION is not None:
         return _SESSION
     timeout = float(os.environ.get(ENV_TIMEOUT, "3600"))

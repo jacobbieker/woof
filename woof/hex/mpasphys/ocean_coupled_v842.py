@@ -76,6 +76,12 @@ def _vector(pools, pool: str, name: str, n: int, *, required: bool = True):
     return field[:n]
 
 
+def _fourth(t):
+    """t**4 as (t*t)*(t*t), as :func:`woof.hex.ocean_coupled._fourth`: the same words on every backend."""
+    t2 = t * t
+    return t2 * t2
+
+
 def extract_mpas_step_fluxes(
     sfc: dict,
     dp: dict,
@@ -125,8 +131,8 @@ def extract_mpas_step_fluxes(
     emiss = flat(dp["sfc_emiss"]) if dp.get("sfc_emiss") is not None else xp.full_like(glw, WATER_EMISSIVITY)
     tsk = xp.maximum(flat(sfc["skintemp"]), 180.0)
     sst = xp.maximum(flat(sfc["sst"]), 268.0)
-    lw_open = emiss * (glw - SIGMA * (tsk ** 4))
-    lw_lead = WATER_EMISSIVITY * (glw - SIGMA * (sst ** 4))
+    lw_open = emiss * (glw - SIGMA * _fourth(tsk))
+    lw_lead = WATER_EMISSIVITY * (glw - SIGMA * _fourth(sst))
     lw_net = xp.where(iced, lw_lead, lw_open)
     hfx = flat(dp["hfx"])
     lh = flat(dp["lh"])

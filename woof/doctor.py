@@ -1831,8 +1831,6 @@ _IMPORT_NAME = {
     "wrf-rust": "wrf",
     # (1.1.6) hex global's mesh decoder, which recast-woof declares (gpuwm-hex declares it for the same door)
     "rapidgzip": "rapidgzip",
-    # (WOOF 1.2.3) hex's ERA5 climatology rows decode their chunks with it (woof/hex/gfs_v17_rows/era5.py)
-    "numcodecs": "numcodecs",
     "pyshp": "shapefile",
     "scipy": "scipy",
     "rasterio": "rasterio",
