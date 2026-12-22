@@ -117,12 +117,14 @@ def file_cells(path, mesh):
     with NETCDF, Dataset(path) as nc:
         nc.set_auto_mask(False)
         arrays = {name: np.asarray(nc[name][:]) for name in names}
+        radius = float(getattr(nc, "sphere_radius", 1.0))
     arrays["verticesOnCell"] = arrays["verticesOnCell"].astype(np.int64) - 1
     for name in ("latCell", "lonCell", "latVertex", "lonVertex", "nEdgesOnCell"):
         held = np.asarray(mesh.arrays[name])
         if held.shape != arrays[name].shape or not np.array_equal(arrays[name].astype(held.dtype), held):
             raise ValueError(f"{path}: {name} is not the running mesh's, so its cells cannot stage the aerosol")
-    return mesh_cells(SimpleNamespace(arrays=arrays, n_cells=arrays["latCell"].size, attrs={}))
+    return mesh_cells(SimpleNamespace(arrays=arrays, n_cells=arrays["latCell"].size,
+                                      attrs={"sphere_radius_m": radius} if radius > 1.0 else {}))
 
 
 def stage_user_aerosol(cfg, start_time, *, mesh, run_seconds: float, cells=None):
