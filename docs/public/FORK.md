@@ -1822,6 +1822,16 @@ match WRF 4.6.1's Fortran bit for bit
 all-sky/clear-sky kernel folds one more surface row, the clear direct
 beam; every other output keeps its words.
 
+The opt-in fast form of RTE+RRTMGP (`GPUWM_RRTMG_FAST=1`, or
+`WOOF_FWD_SPEED_ALL=1`) runs up to 191 radiation layers, cap layers
+included. A deeper column needs more shared memory than CUDA allows, so its
+solvers never compiled there; `woof check` now refuses it by name. AMD cards
+(limit not measured) and the host backend (no limit) are not refused, nor is
+Metal, which builds each kernel alone: there the fused shortwave kernel stops
+at 127 layers and the fused longwave one between 128 and 191, and a run that
+needs one past that stops with Metal's own message. The default solvers are
+not affected.
+
 ### Dudhia shortwave: aerosol and eclipse inputs
 
 The Dudhia shortwave column routines (`ra_sw_physics = 1`;

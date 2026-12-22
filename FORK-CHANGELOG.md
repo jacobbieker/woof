@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- `GPUWM_RRTMG_FAST=1` (or `WOOF_FWD_SPEED_ALL=1`) with RTE+RRTMGP is refused by name on CUDA above 191
+  radiation layers, cap layers included: its fused shortwave kernel needs more shared memory than CUDA allows, so the
+  solvers never compiled there. The default solvers are not affected.
+- The WRF route's core path runs to 1,024 model levels (was 256): acoustic solve, RRTMGP, legacy RRTMG
+  longwave, IEVA, partial nests, vertical interpolation. CUDA runs above 256 levels start again: the opt-in
+  level-parallel w/phi kernel (`WOOF_ACOUSTIC_KPAR=1`) broke `acoustic.cu`'s compile there and is now left
+  out, and refused by name, above 256 levels.
 - Fix: on the MPAS suite route, one-card runs with `--checkpoint-hours` or `--restart-from` were refused as
   if split across cards when they used analysis nudging, WRF or MICM chemistry, `--nn`, `solar_sites` or
   `[hex_nests]` trigger looks. They run now. A resume with trigger looks is still refused, by its own
