@@ -444,6 +444,11 @@ class BranchTree:
         return self.group_of[member].restored_callback(member, perturbation=perturbation, seed=seed, record=record,
                                                        array_module=array_module)
 
+    def control_finished(self, error=None):
+        """Release every waiting child: the run ends before some parent kept its checkpoint."""
+        for group in self.groups.values():
+            group.control_finished(error)
+
     def require_applied(self, member):
         if member in self.group_of:
             self.group_of[member].require_applied(member)
