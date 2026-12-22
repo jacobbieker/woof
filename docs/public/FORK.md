@@ -4486,7 +4486,7 @@ byte-identical, and `ensemble-run.json` records the method and parameters.
 `maps = true` (off by default) also draws the calibrated products, quantile
 maps included. `u10` and `v10` may be added to `fields`: the run then writes
 their raw mean and spread and calibrates each with an untruncated normal
-(the componentwise EMOS of Schuhen et al. 2012 and Pinson 2012).
+(the marginal form of the bivariate EMOS of Schuhen et al. 2012).
 `python -m woof.ensemble.calibration archive` builds the training pairs for
 `fit` from finished product trees and the WIS2 archive's station reports.
 `python -m woof.ensemble.calibration apply` also runs it on any finished
