@@ -446,3 +446,27 @@ def test_no_forecast_path_imports_woof_grad():
             "print(','.join(bad))\n")
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == ""
+
+
+def test_far_apart_soundings_are_read_as_separate_blocks():
+    xr = pytest.importorskip("xarray")
+    ds = xr.Dataset({"pressure": ("l", np.arange(20.0))})
+    first, count = np.array([15, 0, 3]), np.array([2, 3, 2])
+    offset, level = obs_stores.level_blocks(ds, first, count, ("pressure",), gap=2)
+    for n in range(first.size):
+        got = level["pressure"][offset[n]:offset[n] + count[n]]
+        assert got.tolist() == list(range(first[n], first[n] + count[n]))
+    assert level["pressure"].size == 7  # levels 0..4 and 15..16
+
+
+def test_a_window_with_no_report_names_the_store_and_its_last_report():
+    xr = pytest.importorskip("xarray")
+    times = np.array(["2020-01-01T00", "2020-01-03T00", "2099-01-01T00"], "datetime64[ns]")
+    ds = xr.Dataset({"time": ("o", times), "latitude": ("o", np.zeros(3)), "longitude": ("o", np.zeros(3)),
+                     **{name: ("o", np.zeros(3)) for name in (
+                         "report_id", "flight_level", "temperature", "wind_speed", "wind_direction",
+                         "aircraft_identifier")}})
+    with pytest.warns(UserWarning, match=r"wis2\.icechunk \(aircraft\).*last is at 2020-01-03T00:00:00"):
+        obs = obs_stores.wis2_aircraft(datetime(2021, 1, 1, tzinfo=timezone.utc),
+                                       datetime(2021, 1, 2, tzinfo=timezone.utc), (-90.0, 90.0, -180.0, 180.0), ds=ds)
+    assert len(obs) == 0
