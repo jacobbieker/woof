@@ -1197,7 +1197,7 @@ q as % of the increment, with CRTM and emulator run at the same stop setting.
 "Frozen" replaces the emulator run's QC flags and errors with the CRTM run's
 (at 60 km that overrides 19 flags in run b and 46 in run c).
 N is CRTM's own iteration count: 29 at 60 km, 50 at 15 km. **At 15 km CG stops
-at the 50-iteration cap in every run, so those analyses are capped, not
+at the 50-iteration cap in every natural-stop run, so those analyses are capped, not
 converged.** u, v, t and psfc pass in every arm. Run b passes; run c still
 fails the 60 km humidity gate with both suspected causes removed, so neither
 the QC flips nor the extra iteration explains it. On the GR-V3 scene itself, the 1 % spot check
