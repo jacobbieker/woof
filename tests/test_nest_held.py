@@ -92,14 +92,14 @@ def test_a_wsm5_nest_keeps_what_it_lacks():
 
 
 # ------------------------------------------------------------------ on a card
-def _tree(monkeypatch, *, steps=4, feedback=1, start=17, restart_s=0.0, n=48, **over):
+def _tree(monkeypatch, *, steps=4, feedback=1, start=17, restart_s=0.0, n=48, mp=1, **over):
     from tilestream import test_moving_nest as moving
     from tilestream import test_nest_executor as executor
     monkeypatch.setattr(executor, "I_PARENT_START", start)
     monkeypatch.setattr(executor, "J_PARENT_START", start)
     monkeypatch.setattr(executor, "PARENT_DT", 6.)
     pcfg = moving.parent_cfg(nx=n, ny=n, dt=6., run_seconds=6. * steps, mp_physics=8, **over)
-    ccfg = replace(moving.child_cfg(pcfg, nx=24, ny=24), mp_physics=1, nest_keeps_parent_ice=True)
+    ccfg = replace(moving.child_cfg(pcfg, nx=24, ny=24), mp_physics=mp, nest_keeps_parent_ice=True)
     bnd = moving.domain_boundaries(pcfg, seconds=21600.)
     state, geo = moving.build_parent(pcfg, boundaries=bnd)
     _supercool(state)
@@ -169,14 +169,17 @@ def test_the_scheme_leaves_a_held_column_alone_and_the_rest_unchanged(monkeypatc
 
 
 @pytest.mark.gpu
-def test_the_parents_rain_under_the_nest_is_the_nests(monkeypatch):
+@pytest.mark.parametrize("mp", (1, 4))
+def test_the_parents_rain_under_the_nest_is_the_nests(monkeypatch, mp):
     import cupy as cp
     from woof.core.model import execute_experiment
     from woof.core.nest_interp import copy_fcn
-    case = _tree(monkeypatch)
+    case = _tree(monkeypatch, mp=mp)
     leaf, root = case.model.node(2), case.model.root.state
     leaf.state.qr[...] = 2e-3
-    totals = []
+    if mp == 4:
+        leaf.state.qs[...] = 2e-3
+    totals, snow = [], []
     finalize = leaf.coupler.feedback_finalize
 
     def after(node, **kwargs):
@@ -187,12 +190,17 @@ def test_the_parents_rain_under_the_nest_is_the_nests(monkeypatch):
                  leaf.coupler.registrations["m"], spec_zone=leaf.cfg.run.spec_zone)
         assert bool((root.existing_scratch("mp_rainnc")[slc] == mean[slc]).all())
         totals.append((mean[slc].get(), root.existing_scratch("mp_rainncv")[slc].get()))
-        for name in ("mp_snowncv", "mp_graupelncv", "mp_sr"):
-            assert not bool(root.existing_scratch(name)[slc].any()), name
+        part = {name: root.existing_scratch(name)[slc]
+                for name in ("mp_snowncv", "mp_graupelncv", "mp_sr")}
+        assert not bool(part["mp_graupelncv"].any())
+        assert 0 <= float(part["mp_sr"].min()) and float(part["mp_sr"].max()) <= 1
+        snow.append(float(part["mp_snowncv"].max()))
+        assert bool((part["mp_snowncv"] <= root.existing_scratch("mp_rainncv")[slc] * 1.0001).all())
 
     leaf.coupler.feedback_finalize = after
     execute_experiment(case.model, experiment=case.exp, pool_trim_per_period=False)
     assert len(totals) == 4 and totals[-1][0].max() > 0
+    assert (max(snow) > 0) == (mp == 4)         # Kessler has none
     previous = np.zeros_like(totals[0][0])
     for total, step in totals:                  # the per-step rain sums to the total
         np.testing.assert_allclose(step, total - previous, atol=2e-6 + 1e-6 * total.max())
@@ -249,9 +257,10 @@ def test_a_moved_nests_rain_is_read_once(monkeypatch):
 
 
 @pytest.mark.gpu
-def test_exact_modes_key_writes_the_nests_zero_ice(monkeypatch):
+@pytest.mark.parametrize("mp", (1, 4))
+def test_exact_modes_key_writes_the_nests_zero_ice(monkeypatch, mp):
     from woof.core.nest import NestCoupler
-    case = _tree(monkeypatch)
+    case = _tree(monkeypatch, mp=mp)
     leaf, root = case.model.node(2), case.model.root.state
     leaf.cfg = replace(leaf.cfg, run=replace(leaf.cfg.run, nest_keeps_parent_ice=False))
     leaf.coupler = NestCoupler(leaf, feedback=1)
@@ -265,12 +274,13 @@ def test_exact_modes_key_writes_the_nests_zero_ice(monkeypatch):
 
 
 @pytest.mark.gpu
-def test_a_resumed_tree_is_the_continuous_one(monkeypatch, tmp_path):
+@pytest.mark.parametrize("mp", (1, 4))
+def test_a_resumed_tree_is_the_continuous_one(monkeypatch, tmp_path, mp):
     from test_partial_nest_restart import _members
     from test_partial_nest_restart import _run as run
     from woof.io.restart import restore_tree_restart
-    whole = run(_tree(monkeypatch, restart_s=12.0).model, tmp_path / "whole")
-    model = _tree(monkeypatch, restart_s=12.0).model
+    whole = run(_tree(monkeypatch, restart_s=12.0, mp=mp).model, tmp_path / "whole")
+    model = _tree(monkeypatch, restart_s=12.0, mp=mp).model
     restore_tree_restart(whole[12.0], model)
     resumed = run(model, tmp_path / "resumed")
     want, got = _members(whole[24.0]), _members(resumed[24.0])
