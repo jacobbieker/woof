@@ -20,7 +20,31 @@ releases and is kept as upstream wrote it.
   (`config_cvmix_kpp_use_theory_wave`, `config_cvmix_kpp_langmuir_mixing_opt`,
   `config_cvmix_kpp_langmuir_entrainment_opt`). Word-exact against E3SM v3.2.0 in exact mode. Correction
   `woof_e3sm_langmuir_calm` (on in correct mode): a cell without friction velocity has no waves; E3SM's
-  boundary layer there fell to the bottom of the column. No default change.
+  boundary layer there fell to the bottom of the column. Waves from a wave model stay refused. No default change.
+- Tests: the binary32 routes of GFS NSST, SAMF and SA-TKE-EDMF (`hr4` and `gfs_v17`) now have reference words,
+  kept in `components/hex/tests/binary32_words/` and checked on CUDA cards of the recorded architecture
+  (sm_86). No result changes.
+- Warning: a two-way partial-depth Kessler band under a Thompson parent now warns when the configuration loads. Where
+  cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
+  non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
+  changes.
+- Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
+  8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
+  Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
+  2 GiB; words on smaller domains do not change, and wide domains need less device memory.
+- WRF-Chem GOCART sulfur (`chem_sets = "gocart_simple"`, `"gocart_lite"`) runs on the regional route and the
+  hex mesh. Both sets were refused before because no row held the three prescribed background oxidants. The
+  catalog now carries them (`backg_oh`, `backg_h2o2`, `backg_no3`, mol mol-1, not transported). They are
+  filled once at the start from `cams-oxidants`, the start day's daily mean as dry molar mixing ratios, and
+  kept in restarts. The oxidation step is WRF-Chem 4.8.1's (`module_gocart_chem.F` did not change from 4.7.1).
+  Hex adds the cell centres to szangle and the column's cloud ice to the cloud fraction. No other set changes.
+- Fix: Shin-Hong (`bl_pbl_physics = 11`) on hex meshes reads each cell's own grid spacing. Before, every cell of a
+  variable-resolution mesh was mixed as if it had the finest spacing. The 4.8 generations' scheme takes its spacing per
+  column, so each column keeps the native WRF 4.8.1 words at its own spacing, in exact mode too. Uniform meshes and the
+  WRF route are unchanged. `shinhong_version = "wrf_461"` (one `dx, dy`) is refused on a variable-resolution mesh.
+- Metal speed: the hex physics' `expf` (MYNN, Thompson and TEMPO) takes the binary32 shortcut again instead of
+  software binary64. It had stopped when `glibc_flt32.cuh`'s `expf` was changed and the hex copies kept the
+  older form. Same words.
 - MPAS-Ocean, E3SM lane: correction `woof_e3sm_frazil_melt_heat` (on in correct mode). Frazil that melts
   again in its column takes back the latent heat it gave and no more; E3SM also adds its water's freezing
   point, which cools the ocean by heat nothing receives. Correct-mode results with
