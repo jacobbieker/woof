@@ -2483,6 +2483,15 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             session.iau_window = coupling.iau
             receipt['iau']=coupling.iau.receipt()
             print(json.dumps({'iau':receipt['iau']}),flush=True)
+        from . import ice_regime
+        if ice_regime.wanted(config, surface_analyses=bool(getattr(arguments, 'nudging_surface_analysis', None)),
+                             observations=getattr(arguments, 'obs_nudging', None) is not None):
+            # Correction RP10: the surface layer's ice call leaves its regime here for nudging.
+            import cupy
+            session.ice_regime = ice_regime.IceRegime(
+                cupy, moving.carrier.get('nudging_ice_regime') if resumed else None)
+            receipt['correct_mode_nudging'] = ice_regime.FINDING
+            print(json.dumps({'correct_mode_nudging': ice_regime.FINDING}), flush=True)
         if getattr(arguments, 'nudging', None) is not None:
             from ..nudging import attach_v842
             coupling.nudging = attach_v842(
@@ -2491,7 +2500,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 run_seconds=float(steps) * float(dt), start_time=layout.configs['config_start_time'],
                 restarted=bool(resumed), partitioned=nudging_partitioned(execution, moving),
                 pbl_height=lambda: session.field('diag_physics', 'hpbl'),
-                surface_state=lambda: (session.field('diag_physics', 'znt'), session.field('diag_physics', 'regime')))
+                surface_state=lambda: (session.field('diag_physics', 'znt'), ice_regime.nudging_regime(session)))
             receipt['nudging'] = coupling.nudging.receipt()
             print(json.dumps({'nudging': receipt['nudging']}, default=str), flush=True)
         if getattr(arguments, 'obs_nudging', None) is not None:
