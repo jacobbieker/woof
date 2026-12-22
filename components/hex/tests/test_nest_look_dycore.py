@@ -133,18 +133,46 @@ def test_host_cape_is_the_kernels(kernel_cape, nl):
         assert (np.abs(ours - kernels) > np.maximum(1.0, 2e-3 * np.abs(kernels))).sum() <= 2
 
 
-def test_the_class_forms_cape_from_host_arrays(kernel_cape):
-    a = {name: array.T for name, array in _soundings(40, 6).items()}
-    rho = np.full_like(a["theta_m"], 0.9)
+def _look(xp, soundings, cells):
+    """The class's CAPE and helicity sources over ``cells``, from arrays of ``xp``, back on the host."""
+    a = {name: xp.asarray(array.T) for name, array in soundings.items()}
+    nl, n = a["theta_m"].shape
+    rng = np.random.default_rng(3)
+    rho = xp.full_like(a["theta_m"], 0.9)
     atmosphere = SimpleNamespace(
-        state=SimpleNamespace(rho=rho, rho_theta=rho * a["theta_m"], scalars=a["qv"][None]),
-        saved=SimpleNamespace(exner=a["exner"], pressure_perturbation=a["pressure_p"]),
+        state=SimpleNamespace(rho=rho, rho_theta=rho * a["theta_m"], rho_u=None, scalars=a["qv"][None]),
+        saved=SimpleNamespace(exner=a["exner"], pressure_perturbation=a["pressure_p"], normal_velocity=None,
+                              vertical_velocity=xp.asarray(rng.normal(0, 5, (nl + 1, n)).astype(np.float32))),
         reference=SimpleNamespace(pressure_base=a["pressure_base"]), vertical=SimpleNamespace(zgrid=a["zgrid"]))
-    sources = nest_look_dycore.DycoreLookSources(np, needed=["cape"], cells=np.array([4, 1]), owned_cells=6, qv_index=0)
-    got = sources.form(SimpleNamespace(atmosphere=atmosphere))["cape"]
-    expected = kernel_cape({name: np.ascontiguousarray(array.T) for name, array in a.items()})[0]
-    np.testing.assert_allclose(got[[1, 4]], expected[[1, 4]], rtol=2e-3, atol=1.0)
+    vorticity = xp.asarray(rng.normal(0, 0.01, (nl, 3)).astype(np.float32))
+    horizontal = SimpleNamespace(solve_vorticity=lambda rho, rho_u, normal_velocity=None: vorticity)
+    sources = nest_look_dycore.DycoreLookSources(xp, needed=["cape"], cells=np.asarray(cells), owned_cells=n, qv_index=0)
+    # the two-cell mesh's vertices and weights, repeated over the columns
+    vertex, weight = nest_look_dycore.helicity_weights(_mesh(), np.asarray(cells) % 2, owned_cells=2)
+    sources.needed, sources._helicity = ("cape", "updraft_helicity_max"), (xp.asarray(vertex), xp.asarray(weight))
+    formed = sources.form(SimpleNamespace(atmosphere=atmosphere, horizontal=horizontal))
+    return {name: getattr(array, "get", lambda: array)() for name, array in formed.items()}
+
+
+def test_the_class_forms_cape_from_host_arrays(kernel_cape):
+    soundings = _soundings(40, 6)
+    got = _look(np, soundings, [4, 1])["cape"]
+    np.testing.assert_allclose(got[[1, 4]], kernel_cape(soundings)[0][[1, 4]], rtol=2e-3, atol=1.0)
     assert not got[[0, 2, 3, 5]].any()
+
+
+def test_host_arrays_and_the_card_give_the_same_sources():
+    cp = pytest.importorskip("cupy")
+    try:
+        cp.cuda.Device().compute_capability
+    except Exception:
+        pytest.skip("no CUDA device")
+    soundings, cells = _soundings(55, 1000), np.arange(0, 1000, 2)
+    host, card = _look(np, soundings, cells), _look(cp, soundings, cells)
+    np.testing.assert_allclose(host["updraft_helicity_max"], card["updraft_helicity_max"], rtol=1e-5, atol=1e-4)
+    assert (card["cape"] > 1000).sum() > 20
+    apart = np.abs(host["cape"] - card["cape"])
+    assert (apart > np.maximum(1.0, 2e-3 * card["cape"])).sum() <= 1
 
 
 def test_cape_without_water_vapour_is_refused_at_arm():

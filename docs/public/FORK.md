@@ -2057,6 +2057,12 @@ and on Metal. A cadence that is not a whole number of macro steps is refused
 by name; several cards and moving runs stay refused. Unarmed runs are
 unchanged.
 
+The `mucape` and `uh25` sources can also be formed without a card:
+`woof.hex.most_unstable_cape` is the convective kernel's CAPE and CIN over
+numpy columns, `nest_look_dycore.updraft_helicity` its 2-5 km helicity, and
+`DycoreLookSources(numpy, ...)` forms both. About 95 % of columns get the
+kernel's words, the rest agree to rounding. Runs on a card are unchanged.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
