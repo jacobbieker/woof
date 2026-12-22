@@ -58,11 +58,21 @@ def test_wrf_options_select_the_services():
     (["couple_farms=.true."], "needs FARMS"),
     (["swint_opt=1", "couple_farms=.true."], "choose one"),
     (["swint_opt=1", "config_farms_sw_backend=hex-cuda"], "choose one"),
+    (["swint_opt=2", "config_farms_sw_backend=off"], "give one of them"),
+    (["config_couple_farms_backend=off", "swint_opt=2", "couple_farms=T"], "give one of them"),
     (["swint_opt=1", "config_radt_sw_scheme=off"], "RRTMG shortwave"),
 ])
 def test_what_wrf_does_not_run_is_refused_by_name(physics, message):
     with pytest.raises(ValueError, match=message):
         _route(physics)
+
+
+def test_a_checkpoint_carries_the_cloud_fraction_farms_reads():
+    """FARMS reads the last radiation call's cldfrac every step, and the Registry restart stream lacks it."""
+    from woof.hex.mpasphys.checkpoint_v842 import persistent_names
+    cloud = ("diag_physics", "cldfrac")
+    assert cloud in persistent_names(_route(["swint_opt=2"]))
+    assert cloud not in persistent_names(_route([])) and cloud not in persistent_names(_route(["swint_opt=1"]))
 
 
 def _driver(services):
