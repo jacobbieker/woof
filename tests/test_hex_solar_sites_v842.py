@@ -90,6 +90,9 @@ def test_run_modes_the_window_cannot_follow_are_refused():
     assert refusal(window, moving=SimpleNamespace(fixed_mesh=True)) is None       # a checkpoint route moves nothing
     assert "moving region" in refusal(window, moving=SimpleNamespace())
     assert "same-host rank" in refusal(window, execution=object())
+    # a checkpointed or resumed run of one card (features_v842.CyclingExecution)
+    assert refusal(window, execution=SimpleNamespace(single_card=True),
+                   moving=SimpleNamespace(fixed_mesh=True)) is None
     assert "output diagnostics" in refusal(window, diagnostics=None)
     history = SimpleNamespace(solar_output=ss.SolarConfig(history=True))
     assert refusal(history, execution=object(), diagnostics=None) is None          # plain Registry fields
