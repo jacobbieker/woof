@@ -75,6 +75,27 @@ def test_exact_mode_refuses_it(monkeypatch):
     assert "exact mode" in cell.cell_dx_refusal(cfg)
 
 
+@pytest.mark.parametrize("mode", ["exact", None])
+def test_the_hex_suite_refuses_it_in_an_exact_run(mode):
+    """Hex exact runs set no correction key, so only the run's own mode tells."""
+    from datetime import datetime, timezone
+
+    from woof.hex.cuda_suite_physics_v841 import SealedSuiteConstructorV841
+
+    def seal(mode):
+        values = {"n_levels": 40, "n_columns": 4, "dt": 60.0, "radiation_seconds": 600.0, "surface_pbl_seconds": 60.0,
+                  "start_time": datetime(2026, 1, 1, tzinfo=timezone.utc), "cumulus_scheme": None, "gf_ishallow": 0,
+                  "wsm6_hail_opt": 0, "physics": {"cumulus_cell_dx": True}, "cumulus_seconds": None}
+        return SealedSuiteConstructorV841._from_generic_mapping(values | ({"physics_mode": mode} if mode else {}))
+
+    with pytest.raises(ValueError, match="refused in exact mode"):
+        seal(mode)
+    # Correct mode gets past it, to the plan's own verdict on this selection.
+    with pytest.raises(Exception) as caught:
+        seal("correct")
+    assert "refused in exact mode" not in str(caught.value) and "cumulus_cell_dx" in str(caught.value)
+
+
 def test_no_scheme_reads_the_nominal_dx_past_the_switch():
     """A cumulus adapter's ``cfg.dx`` read must go through ``scheme_dx``."""
     for name in ("kf", "column_cumulus", "sas", "g3", "cam5_runtime"):
