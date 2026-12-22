@@ -154,6 +154,16 @@ def _pread_into(fd: int, chunk, offset: int, mismatch: str) -> None:
         filled += got
 
 
+def _own_view(array, start: int, stop: int) -> memoryview:
+    """``array[start:stop]`` as a memoryview that shares its export with no other view.
+
+    THE BREAKAGE THIS PREVENTS: the slices of one memoryview share a count that free-threaded Python (3.14t)
+    updates without a lock, so threads that slice or drop them together release the view under each other
+    ("operation forbidden on released memoryview object", a sound checkpoint refused).
+    """
+    return memoryview(array[start:stop])
+
+
 def _read_parallel(path: Path, size: int, block_bytes: int, mismatch: str, on_block):
     """The file's ``size`` bytes, each ``block_bytes`` block read by its own pool task (``os.preadv``).
 
@@ -165,12 +175,11 @@ def _read_parallel(path: Path, size: int, block_bytes: int, mismatch: str, on_bl
     import numpy as np
     from concurrent.futures import ThreadPoolExecutor
     data = np.empty(size, dtype=np.uint8)
-    view = memoryview(data)
     starts = list(range(0, size, block_bytes))
     fd = os.open(path, os.O_RDONLY)
     try:
         def one(start):
-            chunk = view[start:start + block_bytes]
+            chunk = _own_view(data, start, start + block_bytes)
             _pread_into(fd, chunk, start, mismatch)
             return on_block(start, chunk)
 
@@ -325,11 +334,11 @@ def _read_verified_blocks(path: Path, size: int, block_bytes: int, expected: lis
             raise ValueError(mismatch)
         return data
     data = np.empty(size, dtype=np.uint8)
-    view = memoryview(data)
+    view = memoryview(data)          # this thread's only; each digest task takes its own
     workers = max(1, min(8, (os.cpu_count() or 1) - 1, len(expected)))
 
     def digest(start: int) -> str:
-        return hashlib.sha256(view[start:start + block_bytes]).hexdigest()
+        return hashlib.sha256(_own_view(data, start, start + block_bytes)).hexdigest()
 
     with path.open("rb", buffering=0) as stream, ThreadPoolExecutor(max_workers=workers) as pool:
         pending = []
