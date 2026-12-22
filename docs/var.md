@@ -926,7 +926,7 @@ interpolates `xb%w` bilinearly, takes the divergence from `da_div_profile`'s 2x2
 the same stencil on `xa`, and `qv` adds `17.67 * 243.5 / (t_b + 243.5)^2 q_b t'`. That Magnus factor is written
 for degrees Celsius, but WRFDA evaluates it on kelvin, which makes it 4 to 5 times too small. woof converts `t_b` to
 Celsius by default and keeps WRFDA's words in exact mode (`GPUWM_WRF_EXACT=1`). On the synthetic case (12 flash
-reports per slot) with the conventional data the correction changes the 3D-Var analysis by at most 0.15 K, 0.11 g/kg and 0.05 m/s
+reports) with the conventional data the correction changes the 3D-Var analysis by at most 0.15 K, 0.11 g/kg and 0.05 m/s
 (RMS 0.006 K, 0.002 g/kg and 0.005 m/s, about 1 % of the increments' RMS), FGAT's by 0.17 K, 0.16 g/kg and 0.04 m/s. With lightning
 as the only observation it matters more: at most 0.22 K, 0.06 g/kg and 0.18 m/s, against increments of at most 0.13 K, 5 g/kg and
 0.27 m/s. In 3D-Var and FGAT `xa%w` is zero (no
