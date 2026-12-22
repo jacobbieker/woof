@@ -38,6 +38,7 @@ from typing import Any, Mapping
 
 from . import refine_prepare as rp
 from . import refine_schedule as rs
+from .fullstep_lts_admission import BOUNDARY_NOISE
 from .refine_amr import AMR_REFUSE_CELLS, AMR_WARN_CELLS, AmrRefusal, check_epoch, run_refusal
 
 SCHEMA = "gpuwm-hex.amr-run/v1"
@@ -642,6 +643,7 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     elif schedule.exists() or (out / "segment-000").exists():
         raise AmrRefusal(f"{out} already holds a run; give each run its own --out, or continue it with --resume")
     out.mkdir(parents=True, exist_ok=True)
+    log(f"amr: {BOUNDARY_NOISE}")
     segments = _Segments(case, casedir, out, end=end, history_minutes=history_minutes, device=device,
                          forecast_args=forecast_args, resident=resident, seal_seconds=seal_seconds,
                          # a live run does not know its finest cell yet: the shortest a dx_min mesh is admitted with

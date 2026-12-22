@@ -2533,6 +2533,9 @@ def summarize_folder(run) -> dict:
 
 
 def run_controller(a) -> int:
+    from .fullstep_lts_admission import BOUNDARY_NOISE
+    print(f"woof hex moving: {BOUNDARY_NOISE}. A moving region has no option for one step for all cells",
+          file=sys.stderr, flush=True)
     controller = Controller(a)
     try:
         controller.run()
