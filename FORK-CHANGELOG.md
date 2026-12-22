@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Chem GOCART sulfur (`chem_sets = "gocart_simple"`, `"gocart_lite"`) runs on the regional route and the
+  hex mesh. Both sets were refused before because no row held the three prescribed background oxidants. The
+  catalog now carries them (`backg_oh`, `backg_h2o2`, `backg_no3`, mol mol-1, not transported). They are
+  filled once at the start from `cams-oxidants`, the start day's daily mean as dry molar mixing ratios, and
+  kept in restarts. The oxidation step is WRF-Chem 4.8.1's (`module_gocart_chem.F` did not change from 4.7.1).
+  Hex adds the cell centres to szangle and the column's cloud ice to the cloud fraction. No other set changes.
 - Fix: Shin-Hong (`bl_pbl_physics = 11`) on hex meshes reads each cell's own grid spacing. Before, every cell of a
   variable-resolution mesh was mixed as if it had the finest spacing. The 4.8 generations' scheme takes its spacing per
   column, so each column keeps the native WRF 4.8.1 words at its own spacing, in exact mode too. Uniform meshes and the
