@@ -114,8 +114,8 @@ def load(path: str, *, ids: np.ndarray, lat: np.ndarray, lon: np.ndarray, levels
                 raise ValueError(f"{ENV}: {path} is on a different mesh (latCell/lonCell differ from this run's "
                                  f"cells by more than {LAT_LON_TOLERANCE} rad); the state is not interpolated")
         nca = nca_file[rows]
-        if not np.all(np.isfinite(nca)):
-            raise ValueError(f"{ENV}: nca has non-finite words")
+        if not np.all(np.isfinite(nca)) or np.any(np.abs(nca) > 1e30):
+            raise ValueError(f"{ENV}: nca has non-finite or fill-value words")
 
         def take(name, per_level):
             v = d.variables[name]
@@ -128,8 +128,8 @@ def load(path: str, *, ids: np.ndarray, lat: np.ndarray, lon: np.ndarray, levels
                 if a.ndim != 1:
                     raise ValueError(f"{ENV}: {name} is {a.shape}; it needs (nCells,)")
                 a = a[rows]
-            if not np.all(np.isfinite(a)):
-                raise ValueError(f"{ENV}: {name} has non-finite words")
+            if not np.all(np.isfinite(a)) or np.any(np.abs(a) > 1e30):
+                raise ValueError(f"{ENV}: {name} has non-finite or fill-value words")
             return a.astype(f)
 
         carried_tend = [t for t in tendency_names if t in d.variables]

@@ -309,6 +309,9 @@ class FrameworkInitializationRRFS(FrameworkInitialization):
         self.initialize_landuse_rrfs(julday)
         if c['config_convection_scheme'].strip() != 'off':
             self.initialize_convection()
+        else:
+            from .. import kf_start_state
+            kf_start_state.apply(self)  # WOOF_HEX_KF_STATE set with convection off refuses; no-op unset
         if c['config_microp_scheme'].strip() != 'off':
             self.initialize_microphysics()
         # init_pbl: only bl_mynn has an initializer (driver_pbl.F:1286-1313); bl_mynnedmf reads module
