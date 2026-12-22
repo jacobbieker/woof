@@ -1407,8 +1407,8 @@ variables. `--cloud-var-scaling` and `--cloud-len-scaling` are its `var_scaling6
 length-scale records for `qcloud`, `qrain`, `qice`, `qsnow` and `qgraup`. They are used as those of `v1`-`v4`
 are: the filter, then the vertical modes, truncated by `max_vert_var6`-`10` (99 %;
 `BeConfig(cloud_max_vert_var=...)`). WRFDA's `gen_be_v3` makes them from forecasts with the ice species, and
-its `combine_be_cv7_ccv2` joins them to cv7 statistics with a `w` record, which WRFDA reads only with
-`use_cv_w` and woof passes over. `tools/wrfda_oracle/cloud_be.py` joins them to a cv5 file. Such statistics
+its `combine_be_cv7_ccv2` joins them to cv7 statistics with a `w` record; WRFDA reads such a file only
+with `use_cv_w`, while woof passes over the record. `tools/wrfda_oracle/cloud_be.py` joins them to a cv5 file. Such statistics
 give no weight where the forecasts had no cloud, and are averages over cloudy and clear columns, so their
 standard deviations are small (at most 3e-5 kg/kg in the test's); option 3 is the same everywhere.
 
