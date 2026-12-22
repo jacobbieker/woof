@@ -5145,3 +5145,4 @@ tests/test_hex_renderer_map_work.py
 # hand, and a check or a dry run that downloads).
 tests/test_go_fetches_its_geography.py
 tests/test_hex_offsets_64bit.py
+tests/test_column_offsets_64bit.py
