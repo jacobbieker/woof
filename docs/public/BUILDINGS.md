@@ -599,7 +599,7 @@ about 1 the vortex moves up and leaves slow air below it. Fellini et al.
 windward wall heated and 37% more with the leeward wall, at Fr of about 0.8.
 Cai (2008, EGU2008-A-04002) finds the windward case slowed in LES. So at
 7 to 10 cells per building height neither route, run in 3-D, reproduces the
-measured weakening.
+measured weakening, and the cause is unknown.
 The 2-D run shows it, but loses it when the flow may vary along the street.
 Do not use either to judge the ventilation of a street with a warm windward
 wall. Finer cells and a longer street have not been tried.
