@@ -185,3 +185,33 @@ def test_goddard_takes_the_workspace_sooner_on_metal(monkeypatch):
     assert cw.unit_defines("goddard", 200) == (("GDD_MAX_LEVELS", 256), (cw.WORKSPACE_DEFINE, 1))
     assert cw.workspace_bytes("goddard", 200, 64) == 64 * cw.stride_bytes("goddard", 256)
     assert not cw.uses_workspace(1024, "wsm7") and not cw.uses_workspace(200, "wsm5")
+
+
+def test_metal_prices_thread_memory_for_wsm7_and_wdm7(monkeypatch):
+    from test_deep_columns import _experiment
+    from woof import backend
+    from woof.core import preflight as pf, wsm_family
+
+    deep = wsm_family.local_frame_bytes(24, DEEP)
+    assert deep == cw.WORKSPACE_FRAME_BYTES["wsm7"]
+    monkeypatch.setattr(backend, "active", lambda: "mlx")
+    at = {24: wsm_family.local_frame_bytes(24, 256), 26: pf.WDM7_TIER_FRAME.frame_bytes(256)}
+    for mp, unit in ((24, "wsm7"), (26, "wdm7")):
+        exp = _experiment(DEEP, mp)
+        assert cw.workspace_bytes(unit, DEEP, 10**6) == 0
+        assert 3.9 * at[mp] < pf.kernel_local_frame_bytes(exp)[unit] < 4.1 * at[mp]
+
+
+@pytest.mark.parametrize("nz, columns, block, want", [
+    (50, 200, 64, [(4, 64)]), (256, 200, 64, [(4, 64)]), (50, 200, 32, [(7, 32)]),
+    (1024, 200, 64, [(3, 32), (3, 32), (1, 32)])])
+def test_the_launch_shape(nz, columns, block, want, monkeypatch):
+    """At or below 256 levels the caller's block; above, 32s in chunks of a multiple of 32."""
+    import sys
+    from types import SimpleNamespace
+
+    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(empty=lambda *a, **k: None, uint8=None))
+    monkeypatch.setattr(cw, "chunk_columns", lambda *a: 96)
+    seen = []
+    cw.launch_columns(lambda grid, size, args: seen.append((grid[0], size[0])), "wsm5", nz, columns, (), block=block)
+    assert seen == want

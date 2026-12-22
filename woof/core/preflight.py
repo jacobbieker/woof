@@ -5266,7 +5266,7 @@ def kernel_local_frame_bytes(
             if specialized is None:
                 continue
             frame = (_deep.WORKSPACE_FRAME_BYTES[module]
-                     if module in _deep.FRAME_UNITS and _deep.uses_workspace(levels)
+                     if module in _deep.FRAME_UNITS and _deep.uses_workspace(levels, module)
                      else specialized.frame_bytes(levels))
             if frame > frames.get(module, -1):
                 frames[module] = frame
@@ -5352,7 +5352,7 @@ def kernel_local_frame_bytes(
             if spec.module not in modules:
                 continue
             frame = (_deep.WORKSPACE_FRAME_BYTES[spec.module]
-                     if _deep.uses_workspace(int(dc.run.nz))
+                     if _deep.uses_workspace(int(dc.run.nz), spec.module)
                      else spec.frame_bytes(level_tier(int(dc.run.nz))))
             if frame > frames.get(spec.module, -1):
                 frames[spec.module] = frame
