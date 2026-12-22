@@ -2055,6 +2055,33 @@ tendency, perturbed by the same kernels as the full-physics x4 driver, then
 added back). Off by default: no `dycore.stochastic`, the step is unchanged.
 Forward only; the reverse refuses.
 
+### Hex MPAS CAM radiation tables (rw-mpas decoder) and gfortran capture
+
+`tools/cam_tables` (the bundled `rw_cam_tables` library) now also exports
+the `rw_mpas_cam_tables_*` C ABI (version 1) that `cam_rad_v842.RustTables`
+reads. It returns the raw words MPAS-A v8.4.2 `mpas_atmphys_camrad_init.F`
+reads from `CAM_ABS_DATA.DBL`, `CAM_AEROPT_DATA.DBL` and `OZONE_*.TBL`
+(35 arrays, 2,620,166 words, MPAS bounds and kinds; `pin` stays in hPa).
+The tables are checked against their SHA-256 pins and may carry their MPAS
+or WRF `run/` names (the bytes are the same). `woof.hex.mpasphys.cam_tables_v842`
+finds the library (`WOOF_CAM_TABLES_LIB`, else the build or the bundle),
+fetches the tables, and `open_tables()` returns the owner whose
+`.upload(device)` feeds `cam_rad_v842.initialize()`.
+`components/hex/tests/cam_rad_oracle/capture.py` builds the gfortran
+MPAS v8.4.2 CAM witness capture (`run_columns.F90` plus the `witness.py`
+adapter, MPAS sources unmodified and SHA-pinned). It writes
+`cam-state.bin`, `cam-before.bin`/`cam-after.bin`, `raw-tables.bin` and
+`init-constants.bin`. Against it, the decoded words differ in 0 of
+2,620,166 words, and the 19 module arrays differ in 0 of 2,572,899 words
+(`tests/test_cam_rad_v842_tables.py`, which also gates `initialize()` on
+CUDA against the native module state). CAM radiation is still opt-in and
+refused by the resident gate: its initialization is not on the ported
+framework, and no whole forecast has run on it. No default changed.
+Licence: the CAM sources and tables are under the WRF public-domain
+notice (MPAS `physics_wrf/LICENSE`, `woof/data/cam3/README.md`). They are
+fetched, never redistributed. The decoder is Apache-2.0 with no new
+dependencies.
+
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
 The default hex `convection_permitting` suite's Grell-Freitas cumulus is a known regional bias over warm-pool
@@ -3983,6 +4010,10 @@ Hex 4D-Var's observation term (`woof.hex.var.fourd`, opt-in, Python API) takes H
 at every time slot through a pluggable tangent-linear model. With the identity model
 it is the 4DFGAT term above; MPAS-JEDI has no tangent-linear MPAS, so any other model
 is gated by dot products only.
+Hex var's exact mode runs UFO's linear `VertInterp` with a GeoVaL scaling field (scaled 10 m winds), its early
+read of the factor included, to MPAS-JEDI's costs; `10 m winds: {roughness: ...}` (opt-in) gives a background
+without `u10`/`v10` neutral ones.
+
 Hex var's full linear form (`woof.hex.var.fulltl`, opt-in `linearisation: full`): the minimisation uses
 the derivative of the nonlinear H(add_incr(x, dx)) about each observation's own slot, not UFO's held
 linear operators. No MPAS-JEDI counterpart; finite differences and dot products are its gates.
