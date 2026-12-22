@@ -247,6 +247,11 @@ MOVED = {
     "wdm7_rain_fall_conserves_water": (
         dict(mp_physics=26, moist=True),
         {"wdm7_rain_fall_conserves_water", "wdm7_version"}),
+    # Correct-mode FQ22 (on by default): echoed on a Kessler nest.
+    "nest_keeps_parent_ice": (
+        dict(mp_physics=1, moist=True, nested=True),
+        {"nest_keeps_parent_ice", "nest_accumulation_archive",
+         "mu_relax_generation", "pd_adv_west_courant"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -687,6 +692,8 @@ DEFAULT_OFF = frozenset({
     "diff_6th_rate_per_second",
     # WDM7's conserving rain fall (FQ21), absent unless mp_physics = 26.
     "wdm7_rain_fall_conserves_water",
+    # The ice a Kessler nest leaves its parent (FQ22), absent off a nest.
+    "nest_keeps_parent_ice",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",

@@ -1154,7 +1154,7 @@ BASELINE_PINNED: dict[str, str] = {
     # RE-PINNED at the 1.1.0 upstream merge: TD_KMAX 256 (the fork's level ceiling) on upstream's SPP-pattern source.
     # Previously 5da35b59.
     # RE-PINNED at the 1.1.6 upstream merge: the fork's 256-level source on upstream 1.1.6's edits.
-    # PHYSICS_CELL_DX (physics_cell_dx, opt-in): dx may be one value per column.
+    # PHYSICS_CELL_DX (physics_cell_dx): dx may be one value per column.
     # Without the define the GPU instructions are the previous ones (sm_100, sm_120).
     "terrain_drag":
         'e7131af80b39eeede8eb74718463021c98996d61898a8ab6f9587b880a1d1d24',
@@ -1183,7 +1183,7 @@ BASELINE_PINNED: dict[str, str] = {
     # gwdo_version = "wrf_481" (bit 1 of if_nonhyd) adds WRF v4.8.1's
     # statements (no omax <= 50 m drag-off test, the half-width Froude
     # number, the -1 clip); 0 differing words against native 4.8.1 and 4.8.0.
-    # PHYSICS_CELL_DX (physics_cell_dx, opt-in): dx may be one value per column.
+    # PHYSICS_CELL_DX (physics_cell_dx): dx may be one value per column.
     # Without the define the GPU instructions are the previous ones (sm_100, sm_120).
     "terrain_drag_gwdo480":
         'cc7211bff5777c6f68c2c6c7378ff71a7c04dd30ccab6b9b6ed53d2403be1b80',
@@ -1979,7 +1979,7 @@ PINNED_HEADERS = {
     'cammgmp_support.cuh': '187234739844a543deeb928e7745520055e38f03b24c43283fc25f521c97f943',
     'cammgmp_words.cuh': 'a0b9bd06846bc556de8c239c3cbc47db257c01476e36ef4d8b5a68ac9ead559b',
     'deng_column.cuh': '43e5eb4a49722916539d2d9d0b4deb8031deea5ab18687351e16f7d4c9e4a5bf',
-    'deng_support.cuh': 'c4a417c8377f8464ef8e7746992f380bb171b06e825c353d0bb2f96e8ae26133',
+    'deng_support.cuh': '09d046f940d3130dd155b0b9ed21d60f63d7028aaa5275997e682fa1d6a6e706',
     'mskf_aerosol.cuh': '91fefcce94ec7bc775ba526b2d4a95eb4d4c7946ffd95da11f53474a2811bfa9',
     'mynn_scalar_mix.cu': '0c9d0c9ef43e9393b7f4be6c723b4c9909f5d70321545cf932291098a5a293d3',
     # noah_smc_floor_booking's #ifdef block (default program unchanged).
@@ -2042,6 +2042,10 @@ COMPOSED_HEADERS = {
     # (not by the kernel loader); proven equal to the oracle host's glibc tanh
     # by tools/oracle_libm/grade_tanh.py.
     "cr_tanh_flt64.cuh": "769c8b6d0f0aef936bb6d2d933f4ba804990b6f47405310b53030bc0da68cbcb",
+    # CORE-MATH's correctly rounded binary64 erfc (glibc 2.44's words),
+    # prepended by woof.hex.mpas_ocean_e3sm.cvmix (not by the kernel loader);
+    # graded by tools/oracle_libm/grade_erfc.py.
+    "cr_erfc_flt64.cuh": "5b91521cb8f27d33f6c63cb115a381632e671750c7c522afa605db427f3cb3b1",
     # CORE-MATH's correctly rounded binary64 cos (glibc_flt64.cuh's, guarded)
     # and asin, and the g239:: stand-ins over them and f64cr, prepended by woof.core.glibc239_gpu.cr_header_text
     # (not by the kernel loader); graded in tests/test_cr_trig64.py.

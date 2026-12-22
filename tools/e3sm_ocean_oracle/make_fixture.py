@@ -15,6 +15,7 @@ it is.
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import tempfile
 from pathlib import Path
@@ -28,7 +29,12 @@ def run_case(binary: Path, case: dict, *mode: str) -> dict[str, np.ndarray]:
     with tempfile.TemporaryDirectory() as tmp:
         src, dst = Path(tmp) / "in.bin", Path(tmp) / "out.bin"
         src.write_bytes(oo.input_bytes(case))
-        subprocess.run([str(binary), str(src), str(dst), *mode], check=True)
+        env = dict(os.environ)
+        if case["config"].get("config_n_stokes_drift_wavenumber_partitions", 6) < 6:
+            subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-O1", "-o", f"{tmp}/pad.so",
+                            str(Path(__file__).with_name("pad_malloc.c"))], check=True)
+            env["LD_PRELOAD"] = f"{tmp}/pad.so"
+        subprocess.run([str(binary), str(src), str(dst), *mode], check=True, env=env)
         return oo.read_outputs(dst.read_bytes(), case)
 
 

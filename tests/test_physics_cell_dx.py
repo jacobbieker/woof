@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import types
 
 import pytest
 
@@ -21,11 +22,58 @@ def _cfg(**changes):
     return dataclasses.replace(suite.column_physics_plan(_physics()).config, **changes)
 
 
-def test_the_switch_is_off_by_default_and_absent_from_the_identity():
+def test_the_key_is_unset_by_default_and_then_absent_from_the_identity():
     field = config.RunConfig.__dataclass_fields__["physics_cell_dx"]
-    assert field.default is False and field.kw_only
+    assert field.default is None and field.kw_only
     from woof.checkpoint_identity import CAMPAIGN_IMPLICIT_RUN_KEYS
-    assert CAMPAIGN_IMPLICIT_RUN_KEYS["physics_cell_dx"] is False
+    assert CAMPAIGN_IMPLICIT_RUN_KEYS["physics_cell_dx"] is None
+
+
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("gwd_opt", [1, 3])
+def test_unset_the_drag_reads_each_cell_only_where_cells_differ(gwd_opt, strict, monkeypatch):
+    from woof import correct_mode
+    unset, false, true = (_cfg(gwd_opt=gwd_opt, physics_cell_dx=value) for value in (None, False, True))
+    no_drag = _cfg(gwd_opt=0, physics_cell_dx=None)
+    monkeypatch.setattr(correct_mode, "STRICT", strict)
+    assert cell.cell_dx_refusal(unset) is None
+    assert [cell.drag_spacing(cfg, True) for cfg in (unset, false, true)] == ["per cell", "one", "per cell"]
+    assert [cell.drag_spacing(cfg, False) for cfg in (unset, false, true)] == ["one"] * 3
+    assert cell.drag_spacing(no_drag, True) is None
+
+
+def test_unset_only_the_drag_moves():
+    # Any other scheme asks physics_dx, which gives the one dx unless the key is true.
+    cfg = _cfg(physics_cell_dx=None)
+    graded = types.SimpleNamespace(column_dx_differs=True, gf_dx_column=object())
+    assert cell.physics_dx(cfg, graded, (1, 4)) is cfg.dx
+
+
+def test_the_wrf_route_and_a_uniform_mesh_keep_the_one_dx():
+    # The WRF route's driver has no column spacing; a uniform mesh's columns all equal dx.
+    import numpy as np
+    cfg = _cfg(physics_cell_dx=None)
+    uniform = np.full(4, cfg.dx, np.float32)
+    assert not cell.columns_differ(uniform, cfg.dx) and not cell.columns_differ(None, cfg.dx)
+    assert cell.columns_differ(np.append(uniform, 2 * cfg.dx), cfg.dx)
+    for driver in (None, types.SimpleNamespace(gf_dx_column=None, column_dx_differs=False),
+                   types.SimpleNamespace(gf_dx_column=uniform, column_dx_differs=False)):
+        assert cell.drag_dx(cfg, driver, (1, 4)) is cfg.dx
+
+
+@pytest.mark.parametrize("identity,now,words", [
+    ({}, "per cell", "false"), ({"orographic_drag_spacing": "one"}, "per cell", "false"),
+    ({"orographic_drag_spacing": "per cell"}, "one", "true"),
+    ({}, "one", None), ({"orographic_drag_spacing": "per cell"}, "per cell", None), ({}, None, None)])
+def test_a_checkpoint_with_the_other_drag_is_refused_by_name(identity, now, words):
+    from woof.hex.cuda_suite_physics_v841 import PersistentSuiteCudaPhysicsBackendV841 as Backend
+    backend = object.__new__(Backend)
+    backend._seam = types.SimpleNamespace(drag_spacing=now)
+    if words is None:
+        return backend._check_drag_spacing(identity)
+    with pytest.raises(ValueError, match=f"orographic drag read .*physics_cell_dx = {words} keeps") as refused:
+        backend._check_drag_spacing(identity)
+    assert ("written before" in str(refused.value)) == (not identity)
 
 
 @pytest.mark.parametrize("gwd_opt", [1, 3])
@@ -60,9 +108,10 @@ def test_the_switch_without_a_column_spacing_is_refused():
         cell.physics_dx(_cfg(), None, (1, 4))
 
 
-@pytest.mark.parametrize("switch,scheme", [
-    ("physics_cell_dx", {"gwd_opt": 1}), ("cumulus_cell_dx", {"cu_physics": 1})])
-def test_a_lat_lon_domain_refuses_both_switches(switch, scheme):
+@pytest.mark.parametrize("switch,scheme,value", [
+    ("physics_cell_dx", {"gwd_opt": 1}, True), ("physics_cell_dx", {"gwd_opt": 1}, False),
+    ("cumulus_cell_dx", {"cu_physics": 1}, True)])
+def test_a_lat_lon_domain_refuses_both_switches(switch, scheme, value):
     from datetime import datetime
 
     from woof.experiment import build_experiment
@@ -70,10 +119,10 @@ def test_a_lat_lon_domain_refuses_both_switches(switch, scheme):
         "experiment": {"name": "lat-lon", "start_time": datetime(2020, 1, 1), "run_seconds": 60.,
                        "restart_interval_s": 0.},
         "shared": {"nz": 8, "ztop": 10000., "moist": True, "num_soil_layers": 5,
-                   "bl_pbl_physics": 1, "sf_sfclay_physics": 1, "sf_surface_physics": 1, **scheme, switch: True},
+                   "bl_pbl_physics": 1, "sf_sfclay_physics": 1, "sf_surface_physics": 1, **scheme, switch: value},
         "domain": [{"grid_id": 1, "parent_id": 0, "nx": 24, "ny": 24, "i_parent_start": 1, "j_parent_start": 1,
                     "parent_grid_ratio": 1, "parent_time_step_ratio": 1, "dx": 1000., "time_step": 6,
                     "history_interval_s": 60.}],
     }
-    with pytest.raises(ValueError, match=f"{switch} = true is for hex meshes"):
+    with pytest.raises(ValueError, match=f"{switch} = {str(value).lower()} is for hex meshes"):
         build_experiment(document, source="cell dx test")

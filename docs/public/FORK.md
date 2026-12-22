@@ -1128,8 +1128,8 @@ dicts).
   `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
-  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second` and
-  `wdm7_rain_fall_conserves_water` (WRF route);
+  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
+  `wdm7_rain_fall_conserves_water` and `nest_keeps_parent_ice` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1146,7 +1146,8 @@ dicts).
   `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
-  `woof_e3sm_pp_background` and
+  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
   `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
@@ -1292,6 +1293,11 @@ dicts).
   water at 64 levels and 0.5% at 256 in three 60 s calls, where 4.6.1
   loses none. The option hands on what the level above gave up; off
   (exact mode) it is WRF's arithmetic (finding FQ21).
+- `nest_keeps_parent_ice` (a two-way Kessler nest under a Thompson parent,
+  WRF route). WRF has no such pair. The option leaves the parent its ice
+  and holds the parent's microphysics on the columns the nest feeds back;
+  off (exact mode) the nest's zero ice is written over the parent's
+  (finding FQ22).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -1878,8 +1884,12 @@ output word equals WRF v4.6.1's on a new aerosol/eclipse column oracle
 `tests/test_dudhia_sw_wrf461_parity.py`), in the default and strict
 builds. Without the inputs the kernel gives the same words as before.
 SWRAD has no slope term: WRF applies slope radiation in the surface
-driver. The forecast adapter is unchanged. It still runs without
-chemistry, and during an eclipse it scales its outputs by `1-obscur`.
+driver. The forecast adapter passes the eclipse obscuration (`ecobsc`)
+to the kernel as `obscur`, as WRF 4.6.1 does, instead of scaling its
+outputs afterwards: outside an eclipse (`obscur = 0`) the words are the
+same, and during one the heating, SWDOWN and GSW come from the dimmed
+SOLTOP (so a fully obscured sun returns SWRAD's night path). It still
+runs without chemistry. Other schemes are unchanged.
 
 ## Hex (MPAS) model
 
@@ -2078,6 +2088,34 @@ routes refuse it with `--nudging`.
 Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
+
+### Hex initial and boundary conditions from AIFS archives (opt-in)
+
+`woof hex intermediate --source aifs-dynamical` (AIFS Single) and
+`--source aifs-ens-dynamical --member N` (AIFS ENS, 0 control, 1-50) write the WPS
+intermediates `woof hex init` and `woof hex lbc` read, for a global or a regional
+run, from dynamical.org's virtual Icechunk archives of ECMWF's open data
+(CC BY 4.0, 0.25 degree, runs every 6 h from 2024-04, 6-hourly steps to 360 h).
+No GRIB is fetched or staged; the store is read anonymously and decoded on read,
+which needs the `gribberish` codec (`pip install 'gribberish>=1.13'`, not a default
+dependency; absent, the door refuses and says so). With no box the whole globe is
+written; `--mesh-grid`, `--from-plan`, `--cull-region` or `--point` crop the
+source grid to the box plus a 3-cell halo. No regridding.
+
+Mapping to the hex state: 13 pressure levels 1000-50 hPa of temperature, height,
+specific humidity (use `--use-spechumd yes`) and wind (10 hPa has no humidity and is
+dropped); 2 m temperature and relative humidity (from the 2 m dew point), 10 m wind,
+surface and sea-level pressure, skin temperature, orography, the land mask (land
+fraction at 0.5), and two soil layers (`--nfgsoillevels 2`). The door prints the
+`init`/`lbc` switches. What the archive lacks: snow depth (written as a bare-ground
+`SNOW` = 0; snow-cover fraction is not converted), sea-ice cover (the init's own
+default), and hydrometeors (a dry-condensate start); soil moisture over water is
+NaN and is filled with the land mean of the window, which the init masks by land.
+The receipt (`intermediate-receipt.json`) and the command's output carry the CC BY
+attribution (ECMWF AIFS data processed by dynamical.org), the licence, the store
+snapshot id, the member, the dropped levels and each fill. AIFS run on demand
+through Earth2Studio stays the `earth2-aifs*` rows; AIFS open-data GRIB stays
+`--source aifs`. A new opt-in source only: no default changes.
 
 ### RRFS-producer init corrections (IN7, IN8)
 
@@ -2641,14 +2679,36 @@ MPAS v8.4.2 gives Kain-Fritsch each cell's spacing, so on a graded mesh the defa
 there; the other seven are not in MPAS.
 Details: [mpas-seam.md](../mpas-seam.md).
 
-### Per-cell spacing for the orographic drag on hex meshes (opt-in)
+### Per-cell spacing for the orographic drag on hex meshes (on by default, changes results)
 
-`--physics physics_cell_dx=true` gives the orographic drag of the column seam (`gwd_opt` 1 and 3) each
-cell's own spacing on a graded mesh. Otherwise it reads the mesh's finest spacing in every cell: the
-`gwd_opt = 1` stress, which goes as 1/dx, is then too strong in coarse cells, and the GSL suite's
-large-scale drag and blocking, off at 3 km, stay off everywhere. The drag's terrain statistics are
-already made per cell. MPAS v8.4.2 passes both drags each cell's spacing, so exact mode takes the switch.
-Off by default. Details: [mpas-seam.md](../mpas-seam.md).
+On a graded mesh the column seam's orographic drag (`gwd_opt` 1 and 3) reads each cell's own spacing, as
+MPAS v8.4.2's does. Before, it read the mesh's finest spacing in every cell. The `gwd_opt = 1` stress goes
+as 1/dx, so it was too strong in coarse cells; the GSL suite's large-scale drag and blocking, off at 3 km,
+stayed off everywhere on a mesh with 3 km cells. `physics_cell_dx = false` gives the old drag.
+
+| run | drag's spacing |
+|---|---|
+| default MPAS suites | each cell's, before and now |
+| plain `--physics-suite arwen_mpas_column` | each cell's, before and now (MPAS's own drag) |
+| the same with any `--physics` option: the general column path, graded mesh | was the finest; now each cell's |
+| general column path, uniform mesh | same words as before |
+| WRF route | one `dx`, same words as before |
+
+Correct and exact mode do the same. A checkpoint whose drag read the other spacing is refused by name.
+
+One case, 12 h over the Colorado Rockies, cells of 3.3-21.8 km, 3,258 mountain cells, `gwd_opt = 1`, CUDA;
+MPAS is the port of MPAS's own drag:
+
+| cell size | first-call stress, N/m²: MPAS / one spacing / each cell's | wind in the lowest 500 m, hours 6-12, m/s: same order |
+|---|---|---|
+| under 3.5 km | 3.23 / 3.92 / 3.24 | 4.11 / 3.72 / 4.09 |
+| 3.5-5 km | 4.36 / 6.07 / 4.36 | 4.40 / 3.82 / 4.38 |
+| 5-8 km | 3.42 / 6.46 / 3.43 | 4.80 / 3.90 / 4.77 |
+| 8-12 km | 2.19 / 7.16 / 2.19 | 5.69 / 4.07 / 5.66 |
+| 12-16 km | 1.44 / 6.48 / 1.44 | 6.16 / 3.77 / 6.19 |
+
+The case was compared with MPAS's drag, not with observations. @GSL@
+Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Blowing-snow sublimation (opt-in, not WRF)
 
@@ -3440,14 +3500,15 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. GOTM and columns below the top are refused by name; corrections
+  constants. Columns that start below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
   `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
-  `woof_e3sm_pp_background` and
+  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
   `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
@@ -3562,17 +3623,31 @@ friends). So far:
   fixed boundary layer, the smoothed boundary layer and the non-local flux in
   the tendency or the implicit solve. The background can also depend on latitude
   (`config_cvmix_background_scheme = 'latitude-dependent'`; correction
-  `woof_e3sm_pp_background` with PP shear and any background). The kernels are v8.4.2's, taken under
+  `woof_e3sm_pp_background` with PP shear and any background). Langmuir turbulence can
+  enhance KPP's mixing (`config_cvmix_kpp_langmuir_mixing_opt = 'LWF16'` or `'RWHGK16'`) and entrainment
+  (`config_cvmix_kpp_langmuir_entrainment_opt = 'LWF16'`, `'LF17'` or `'RWHGK16'`), with waves
+  estimated from the 10 m wind (`config_cvmix_kpp_use_theory_wave`) or from a wave model's Stokes drift
+  in 3, 4 or 6 wavenumber partitions (`config_use_active_wave` with `config_cvmix_kpp_use_active_wave`); all
+  off by default. The first takes CORE-MATH's erfc, which gives glibc 2.44's words. The second takes glibc's
+  sin, cos, atan and atan2: exact mode needs `WOOF_GLIBC239_LIBM64=1`, correct mode takes the correctly
+  rounded ones and an atan2 within 2 ulp. Correction `woof_e3sm_langmuir_calm` gives a cell without
+  friction velocity no waves. The kernels are v8.4.2's, taken under
   CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
   E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
   not in this repository. E3SM reads the tracers of KPP's surface fluxes at
   time level 1 as v8.4.2 does; `woof_kpp_surface_flux_time_level`
   (`'current'`) reads the step's own in correct mode.
+  GOTM's turbulence closures (`config_use_gotm`, namelist `config_gotm_namelist_file`) are an add-on in
+  `optional/gotm`, off by default and in no wheel, sdist or container image. They are translated from GOTM,
+  which is under the GNU GPL: with `WOOF_ENABLE_GOTM=1` the combined program is subject to the GPL if you pass
+  it on to others. Without it the option is refused by name. Every closure E3SM's GOTM runs is covered
+  (k-epsilon, Mellor-Yamada, the generic length scale, the algebraic ones), word-exact against E3SM's step in
+  exact mode in 21 cases. Correct mode adds `woof_e3sm_gotm_redi` and `woof_e3sm_gotm_surface`. CVMix
+  beside it and columns of fewer than three levels are refused.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its
-  vorticity reads. The wave-driven
-  (Langmuir) options and
-  `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and time-varying forcing stay
+  vorticity reads.
+  `config_cvmix_kpp_use_enhanced_diff = .false.` is refused by name. Wetting and drying and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
@@ -4011,7 +4086,29 @@ the noise floor for a dry or nearly dry case; the parent's ice and
 numbers are dropped at the edge. Thompson in the leaf stays the default.
 A full-depth leaf takes the mixed-edge matrix, two-way or one-way; a
 partial-depth band takes the same mapping one-way, or two-way for Kessler
-under Thompson (below).
+under Thompson (below). Two-way under Thompson (`mp_physics` 1 under 8), at
+either depth, the parent keeps its own ice, snow, graupel and ice number.
+
+Under a full-depth nest the parent's microphysics is also held on the
+columns the nest feeds back (`nest_keeps_parent_ice`, on in correct mode).
+Otherwise the parent freezes the nest's supercooled water, keeps the ice and
+is handed the water again: a supercell went non-finite in 90 steps. Rain on
+the parent under the nest is the nest's, equal to its mean over each parent
+cell. The kept ice moves with the wind but does not fall, melt or grow until
+it leaves the nest, so the nest suits storms less well than Thompson does.
+
+| two-way nest under a Thompson supercell, 2 h | water error, share of the rain | total rain | ice at the end |
+|---|---|---|---|
+| Kessler, parent's ice kept and microphysics held | +4.6% | 1.09e11 kg | 2.00e10 kg |
+| Kessler, parent's ice zeroed (exact mode, and before) | -2.0% | 1.02e11 kg | 1.86e10 kg |
+| Thompson | -0.3% | 0.97e11 kg | 2.41e10 kg |
+| Kessler in nest and parent, for comparison | +2.8% | 0.99e11 kg | none |
+
+Kessler alone, without a nest, gave +3.1% in the same storm, so most of the
+first row's error is Kessler's own. A second storm (straight wind shear, 90 min) gave +10% against -0.8% with
+Thompson in the nest; an ice cloud without rain closed to 3e-6 of its water
+in 90 min. Use Thompson in a nest that must close the water budget of a deep
+storm.
 
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 
@@ -6024,8 +6121,9 @@ carry none of the following. Each is off until selected:
   with `WOOF_MAC_NATIVE_LIBM=1`. Receipts carry a `metal_cuda_libm` block.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
   (`WOOF_ENABLE_NEMO=1`), **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`)
-  and SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C), under
-  `optional/`.
+  SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C) and **GOTM**
+  (`WOOF_ENABLE_GOTM=1`, GNU GPL: the combined program is subject to the GPL if
+  you pass it on to others), under `optional/`.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

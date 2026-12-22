@@ -1988,6 +1988,8 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         receipt["engine_drag"] = {
             "scheme": self._constructor.selection["drag_scheme"],
             "where": "engine PBL slot, added to RUBLTEN/RVBLTEN before the raw rates",
+            # "per cell" or "one": the grid spacing the drag read (physics_cell_dx).
+            **({} if self._drag_spacing() is None else {"spacing": self._drag_spacing()}),
         }
         self._last_receipt = receipt
         return raw
@@ -2264,6 +2266,7 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
     def restore_restart_state(self, payload: Mapping[str, Any]) -> None:
         if not isinstance(payload, Mapping) or payload.get("schema") != CUDA_SUITE_PHYSICS_V841_SCHEMA:
             raise ValueError("backend restart schema is not the column suite's")
+        self._check_drag_spacing(payload.get("identity"))
         frozen = dict(payload)
         frozen["schema"] = "mpas-port.cuda-woof-physics-v841/v3"
         spp_state = frozen.pop("spp", None)
@@ -2274,6 +2277,27 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
         super().restore_restart_state(frozen)
         if spp is not None:
             spp.restore(spp_state)
+
+    def _drag_spacing(self) -> str | None:
+        """What the engine's orographic drag reads as ``dx``: "per cell", "one", or None without a drag."""
+        return getattr(self._seam, "drag_spacing", None)
+
+    def _check_drag_spacing(self, identity: Any) -> None:
+        """Refuse by name a checkpoint whose orographic drag read another grid spacing than this run's.
+
+        One that does not say was written before 2026-12-22, when every cell's drag read the mesh's finest spacing."""
+        now = self._drag_spacing()
+        if now is None or not isinstance(identity, Mapping):
+            return
+        then = identity.get("orographic_drag_spacing", "one")
+        if then == now:
+            return
+        said = "" if "orographic_drag_spacing" in identity else " (it was written before that was recorded)"
+        raise ValueError(
+            f"this checkpoint's orographic drag read {_DRAG_SPACING_WORDS[then]}{said}, and this run's would read "
+            f"{_DRAG_SPACING_WORDS[now]}, so the drag would change in the middle of the forecast. "
+            f"physics_cell_dx = {'false' if then == 'one' else 'true'} keeps the checkpoint's drag where this build "
+            "can read the checkpoint; otherwise finish the run with the woof build that wrote it, or start it again")
 
     def _restart_identity(self) -> Mapping[str, Any]:
         # The frozen adapter's identity fields first, then the suite's own.
@@ -2294,7 +2318,14 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             "engine_version": self._engine.version,
             "constructor_identity_sha256": self._constructor.identity_sha256,
         })
+        if self._drag_spacing() is not None:
+            identity["orographic_drag_spacing"] = self._drag_spacing()
         return identity
+
+
+#: physics_cell_dx's two readings of the drag's grid spacing, in words.
+_DRAG_SPACING_WORDS = {"one": "the mesh's finest grid spacing in every cell",
+                       "per cell": "each cell's own grid spacing"}
 
 
 def build_column_backend(
