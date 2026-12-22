@@ -1008,7 +1008,8 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
   `vt = 5.4 (ps/p)^0.4 qr^0.125 rho^0.125` (`qr` in g/kg, none up to 0.01; Sun and Crook 1997). The
   background needs `QRAIN` (a WSM3 file's rain below freezing counts as snow, as WRFDA has it); a file
   without it has no fall speed. A level outside the model column is not used, a value of -999.99
-  marks no echo, and one more than `max_error_rv` errors from the first guess gets `fails_error_max`.
+  marks no echo, and one more than `max_error_rv` errors from the first guess gets `fails_error_max`. With several outer loops
+  (`--max-ext-its`) woof's 3D-Var keeps the first loop's innovations and checks, as for its other observations.
 - **The increment.** `H'` sees `u` and `v`. With `--cloud-cv-options` 2 or 3 it also sees the rain increment through
   `vt`. WRFDA's 3D-Var gives `w` an increment for radar only with `cloud_cv_options = 1`, which is not ported. `p`, `ps`
   and `rho` in `vt` are not perturbed, as in WRFDA. In FGAT each slot's `H'` is about its own first guess.

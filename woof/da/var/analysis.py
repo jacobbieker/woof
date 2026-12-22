@@ -686,7 +686,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     if radar is not None:
         for f in (first_guess, *(fgat or ())):   # a file without rain has no fall speed; this one may have been cut
             if isinstance(f, FirstGuess) and "QRAIN" not in f.fields:
-                raise ValueError("radar needs the first guess's rain: read_first_guess(path, hydrometeors=True)")
+                raise ValueError("radar needs the first guess's rain: read_first_guess(path, hydrometeors=True), "
+                                 "or the path itself for a file without QRAIN")
     xb, grid = wrftoxb(fg, landuse_table=landuse_table)
     if xb_override is not None:
         xb = dict(xb, **xb_override)
