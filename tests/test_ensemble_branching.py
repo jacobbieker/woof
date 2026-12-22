@@ -398,3 +398,26 @@ def test_branch_progress_hides_the_restored_parent_but_not_its_own_checkpoints(t
     progress(model_elapsed_seconds=30, last_checkpoint=parent)
     progress(model_elapsed_seconds=60, last_checkpoint=own)
     assert seen == [None, own]
+
+
+def test_a_branched_run_with_host_state_domains_is_refused_before_the_control_runs():
+    """The control takes its members' road, so the runner refuses there, before any step."""
+    import inspect
+    from woof import prepared_domain_tree_forecast as tree
+    from woof.ensemble import runtime_context
+    capture = runtime_context.MemberOutputCapture(None, 0, branch_run=True)
+    token = runtime_context._CAPTURE.set(capture)
+    try:
+        runtime_context.refuse_branch_on_host_state(set())
+        with pytest.raises(ValueError, match=r"streamed or split domain \(d02\)"):
+            runtime_context.refuse_branch_on_host_state({2})
+    finally:
+        runtime_context._CAPTURE.reset(token)
+    # an ordinary run keeps streaming
+    token = runtime_context._CAPTURE.set(runtime_context.MemberOutputCapture(None, 0))
+    try:
+        runtime_context.refuse_branch_on_host_state({2})
+    finally:
+        runtime_context._CAPTURE.reset(token)
+    source = inspect.getsource(tree)
+    assert 0 < source.index("refuse_branch_on_host_state(store_ids)") < source.index("apply_current_member_branch(model")
