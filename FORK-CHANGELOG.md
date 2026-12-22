@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Tests: the binary32 routes of GFS NSST, SAMF and SA-TKE-EDMF (`hr4` and `gfs_v17`) now have reference words,
+  kept in `components/hex/tests/binary32_words/` and checked on CUDA cards of the recorded architecture
+  (sm_86). No result changes.
+- Warning: a two-way partial-depth Kessler band under a Thompson parent now warns when the configuration loads. Where
+  cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
+  non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
+  changes.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
