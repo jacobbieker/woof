@@ -2046,7 +2046,7 @@ the device from the old ones (gather and renumber carried rows, upload touched r
 plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mesh in the grammar
 (`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
 quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
-`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes torch-hex needs for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. Nothing calls the generator during a run yet (C4/C5). A run with no `[hex_amr]` table is unchanged.
+`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes torch-hex needs for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. Nothing calls the generator during a run yet (C4/C5). A run with no `[hex_amr]` table is unchanged.
 
 ### SPPT/SKEB on the simplified (T1) physics step (opt-in)
 
@@ -2057,6 +2057,33 @@ increment (`woof.hex.stochastic.perturb_update`: the increment is the held
 tendency, perturbed by the same kernels as the full-physics x4 driver, then
 added back). Off by default: no `dycore.stochastic`, the step is unchanged.
 Forward only; the reverse refuses.
+
+### Hex MPAS CAM radiation tables (rw-mpas decoder) and gfortran capture
+
+`tools/cam_tables` (the bundled `rw_cam_tables` library) now also exports
+the `rw_mpas_cam_tables_*` C ABI (version 1) that `cam_rad_v842.RustTables`
+reads. It returns the raw words MPAS-A v8.4.2 `mpas_atmphys_camrad_init.F`
+reads from `CAM_ABS_DATA.DBL`, `CAM_AEROPT_DATA.DBL` and `OZONE_*.TBL`
+(35 arrays, 2,620,166 words, MPAS bounds and kinds; `pin` stays in hPa).
+The tables are checked against their SHA-256 pins and may carry their MPAS
+or WRF `run/` names (the bytes are the same). `woof.hex.mpasphys.cam_tables_v842`
+finds the library (`WOOF_CAM_TABLES_LIB`, else the build or the bundle),
+fetches the tables, and `open_tables()` returns the owner whose
+`.upload(device)` feeds `cam_rad_v842.initialize()`.
+`components/hex/tests/cam_rad_oracle/capture.py` builds the gfortran
+MPAS v8.4.2 CAM witness capture (`run_columns.F90` plus the `witness.py`
+adapter, MPAS sources unmodified and SHA-pinned). It writes
+`cam-state.bin`, `cam-before.bin`/`cam-after.bin`, `raw-tables.bin` and
+`init-constants.bin`. Against it, the decoded words differ in 0 of
+2,620,166 words, and the 19 module arrays differ in 0 of 2,572,899 words
+(`tests/test_cam_rad_v842_tables.py`, which also gates `initialize()` on
+CUDA against the native module state). CAM radiation is still opt-in and
+refused by the resident gate: its initialization is not on the ported
+framework, and no whole forecast has run on it. No default changed.
+Licence: the CAM sources and tables are under the WRF public-domain
+notice (MPAS `physics_wrf/LICENSE`, `woof/data/cam3/README.md`). They are
+fetched, never redistributed. The decoder is Apache-2.0 with no new
+dependencies.
 
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
@@ -3986,6 +4013,10 @@ Hex 4D-Var's observation term (`woof.hex.var.fourd`, opt-in, Python API) takes H
 at every time slot through a pluggable tangent-linear model. With the identity model
 it is the 4DFGAT term above; MPAS-JEDI has no tangent-linear MPAS, so any other model
 is gated by dot products only.
+Hex var's exact mode runs UFO's linear `VertInterp` with a GeoVaL scaling field (scaled 10 m winds), its early
+read of the factor included, to MPAS-JEDI's costs; `10 m winds: {roughness: ...}` (opt-in) gives a background
+without `u10`/`v10` neutral ones.
+
 Hex var's full linear form (`woof.hex.var.fulltl`, opt-in `linearisation: full`): the minimisation uses
 the derivative of the nonlinear H(add_incr(x, dx)) about each observation's own slot, not UFO's held
 linear operators. No MPAS-JEDI counterpart; finite differences and dot products are its gates.
