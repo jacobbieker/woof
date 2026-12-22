@@ -131,7 +131,13 @@ extern "C" __global__ void sas_ksas_column(
     // workspace [SAS_KSAS_SLOTS][nz + 1][ncw]
     float* __restrict__ ws,
     // scalars
-    float dt, float dx, int stepcu, int ncloud, int f_qc, int f_qi,
+    float dt,
+#ifdef CUMULUS_CELL_DX
+    const float* __restrict__ dx_column,
+#else
+    float dx,
+#endif
+    int stepcu, int ncloud, int f_qc, int f_qi,
     int nz, int col0, int ncw, int ncs,
     // WRF physical constants as the driver passes them
     float cp, float cliq, float cpv, float g, float xlv, float r_d, float r_v,
@@ -229,6 +235,9 @@ extern "C" __global__ void sas_ksas_column(
     }
 
     // ------------------------------------------------------------- nsas2d
+#ifdef CUMULUS_CELL_DX
+    const float dx = dx_column[col];
+#endif
     const float delx = dx;
     const float slimsk = xland[col];
     const float hpbl_i = hpbl[col];

@@ -63,7 +63,8 @@ PREP_STAGES = ("intermediate", "init", "lbc")
 STAGES = ("mesh", *PREP_STAGES, "recentre", "forecast", "products", "ensemble-products")
 #: Options that shape the ensemble and are never handed to a member's own door.
 ENSEMBLE_DESTS = frozenset({"members", "lagged", "members_per_card", "cards_per_member", "init_jobs", "stochastic",
-                            "stochastic_seed", "sppt", "skeb", "prepare_ahead"})
+                            "stochastic_seed", "sppt", "skeb", "prepare_ahead", "branch_at_hours", "branch_fanout",
+                            "branch_perturbation", "branch_amplitude", "branch_length_km", "branch_inflation"})
 #: Options the ensemble sets per member, or that would name one member's folder for all of them.
 MEMBER_DESTS = frozenset({"work_dir", "source", "member", "lead_hours", "cycle", "boundary_source", "boundary_cycle",
                           "boundary_member", "stage", "skip", "no_products", "source_cache", "recenter_on", "recenter_humidity",
@@ -100,7 +101,7 @@ def ensemble_requested(args: argparse.Namespace) -> bool:
                 getattr(args, "members_per_card", "auto") not in (None, "auto"),
                 getattr(args, "cards_per_member", "auto") not in (None, "auto"),
                 getattr(args, "init_jobs", "auto") not in (None, "auto"),
-                getattr(args, "stochastic", None) is not None,
+                getattr(args, "stochastic", None) is not None, getattr(args, "branch_at_hours", None) is not None,
                 getattr(args, "stochastic_seed", 53) != 53,
                 getattr(args, "sppt", None) is not None, getattr(args, "skeb", None) is not None,
                 bool(getattr(args, "prepare_ahead", False))))
@@ -264,11 +265,28 @@ def member_requests(args: argparse.Namespace, run: Path) -> tuple[dict[str, Any]
     row_name = args.source or load_row(args.row, args.table)[0]["init_source"]
     try:
         table, start_row = resolve_regional_source(row_name)
+        if getattr(args, "branch_at_hours", None) is not None:
+            # --branch-at-hours: one prepared start, the control; the other members are made from its checkpoint
+            from .branch_ensemble import BranchRefusal, parse_count
+            try:
+                parse_count(spec)
+                if getattr(args, "prepare_ahead", False):
+                    raise BranchRefusal("--prepare-ahead starts member forecasts before the control's checkpoint "
+                                        "exists; leave it out of a branched ensemble")
+                if start_row.get("members") or args.lagged is not None:
+                    raise BranchRefusal("--branch-at-hours branches members off one control's state; a source with "
+                                        "members and --lagged give each member its own start")
+            except BranchRefusal as error:
+                raise RegionalEnsembleRefusal(str(error)) from None
         if issued.minute and not (start_row.get("generation") or {}).get("analysis"):
             raise RegionalEnsembleRefusal(f"--cycle {args.cycle}: a regional ensemble starts at a minute only from an "
                                           "Earth-2 analysis row (earth2-aida, earth2-healda-v2); "
                                           f"{start_row['id']} starts on whole hours")
-        refs = parse_member_spec(spec, start_row, table)
+        if getattr(args, "branch_at_hours", None) is not None:
+            from .member_spec import MemberRef
+            refs = [MemberRef(row=start_row["id"], number=None, tag=start_row["id"])]     # the control: the start itself
+        else:
+            refs = parse_member_spec(spec, start_row, table)
         lags = parse_lags(args.lagged) if args.lagged is not None else [0]
         refs = with_lags(refs, lags)
     except (InitSourceRefusal, RegionalRefusal) as error:
@@ -641,6 +659,12 @@ class Record:
             self.data["members"].append(row)
             if same:
                 kept.add(row["key"])
+        if getattr(args, "branch_at_hours", None) is not None:
+            # The branched members exist only once the forecast stage made them; a later invocation (products,
+            # ensemble-products) reopens the record with them.
+            keys = {m["key"] for m in self.data["members"]}
+            self.data["members"] += [m for m in prior.get("members") or [] if re.fullmatch(r"b\d{3}", str(m.get("key")))
+                                     and m["key"] not in keys]
         # A member lost at any stage stays lost across the door's invocations (a run made stage by stage is one
         # ensemble); the stage that lost it tries it again (:meth:`retry`).  THE BREAKAGE THIS PREVENTS (real case,
         # ArWen route, 2026-12-07): six members whose forecasts failed were dropped from ``missing`` when the
@@ -1158,6 +1182,8 @@ def _stage_forecast(args, planned, record: Record, status, env, live: bool = Fal
         for roster, member in zip(members, ready):
             roster.update(_look_words(args, planned, record, member, grid))
     ensemble_args = _ensemble_args(args)
+    if getattr(args, "branch_at_hours", None) is not None:
+        members = _branch_members(args, value, record, members)
     _member_stochastic(args, members, members)
     validate_member_bindings(members, RegionalEnsembleRefusal)
     group_env = _group_env(env, rows_file)
@@ -1173,6 +1199,30 @@ def _stage_forecast(args, planned, record: Record, status, env, live: bool = Fal
         raise RegionalEnsembleRefusal(str(error)) from None
     return _record_forecasts(value, members, ensemble_args, status, group_env, record, result, prefix, rows_file,
                              levels, started, live=live)
+
+
+def _branch_members(args, value, record: Record, members) -> list[dict[str, Any]]:
+    """``--branch-at-hours``: the one prepared member is the control; N-1 more rows share its start and boundaries
+    (their forecasts restore its checkpoint, woof.hex.branch_ensemble), each registered in the record."""
+    import copy as _copy
+    from .branch_ensemble import BranchRefusal, parse_count, validate
+
+    try:
+        count = parse_count(args.members)
+        value["branch"] = validate(args, run_hours=members[0]["hours"], count=count)
+    except BranchRefusal as error:
+        raise RegionalEnsembleRefusal(str(error)) from None
+    control = record.member(members[0]["run_id"])
+    cloned = [members[0]]
+    for index in range(1, count):
+        key = f"b{index:03d}"
+        row = _copy.deepcopy(control)
+        row.update(key=key, outcome="missing", forecast=None, group=None, card=None, products=None, live_frames=None,
+                   stages={}, stochastic=None, work_dir=str(Path(control["work_dir"]).parent / key))
+        if not any(m["key"] == key for m in record.data["members"]):
+            record.data["members"].append(row)
+        cloned.append({**_copy.deepcopy(members[0]), "run_id": key, "member": None})
+    return cloned
 
 
 def prepare_ahead(args, stages: Sequence[str]) -> bool:
@@ -1391,7 +1441,7 @@ def _record_forecasts(value, members, ensemble_args, status, group_env, record: 
     try:
         failed = [m for m in members if m.get("forecast_returncode") != 0]
         retry = None
-        if failed:
+        if failed and value.get("branch") is None:     # a branched member cannot rerun alone: it needs the control's
             reasons = {m["run_id"]: _forecast_reason(m) for m in failed}
             for m in failed:
                 for key in ("forecast_returncode", "forecast_error", "group", "card", "forecast", "live_frames",

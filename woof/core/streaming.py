@@ -2371,6 +2371,11 @@ class StreamedDomain:
             from woof.da.iau import attach_iau_sweep_lease
             attach_iau_sweep_lease(self._run, state)
 
+        # Columns the parent's microphysics leaves to a nest: each compute
+        # window takes its own part (woof.core.nest_held).
+        from woof.core.nest_held import ATTR as held_attr
+        self._run._held_windows = getattr(state, held_attr, ())
+
         if int(getattr(cfg, 'ifire', 0)) == 2 and int(getattr(cfg, 'fire_test_steps', 0)) > 0:
             from woof.sfire_debug import run_streamed_test_steps
             run_streamed_test_steps(self, state, cfg)

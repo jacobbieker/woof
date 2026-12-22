@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 import zipfile
+from woof.proc_identity import signal_group
 
 GIB = 1024**3
 SCHEMA = "gpuwm-da.member-leg-result.v1"
@@ -529,14 +530,14 @@ def _stop(process):
     if process.poll() is not None:
         return
     if os.name == "posix":
-        os.killpg(process.pid, signal.SIGTERM)
+        signal_group(process.pid, signal.SIGTERM)
     else:
         process.terminate()
     try:
         process.wait(timeout=5)
     except subprocess.TimeoutExpired:
         if os.name == "posix":
-            os.killpg(process.pid, signal.SIGKILL)
+            signal_group(process.pid, signal.SIGKILL)
         else:
             process.kill()
         process.wait(timeout=5)

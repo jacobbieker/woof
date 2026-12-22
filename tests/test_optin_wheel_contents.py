@@ -1,4 +1,7 @@
-"""Opt-in code (``optional/``, :mod:`woof.optin`) is in neither wheel.
+"""Opt-in code (``optional/``, :mod:`woof.optin`) is in neither wheel, nor the sdist, nor a container.
+
+This holds the ``optional/`` folder to that. The libm and powf opt-ins under
+``tools/`` stay in the checkout and so in an image built from it.
 
 The fork allows code under licences the default distributions cannot carry
 only as explicit opt-ins (the glibc 2.39 libm transcription, #145, set the
@@ -16,6 +19,7 @@ file is under ``optional/``, none carries an opt-in marker line
 
 from __future__ import annotations
 
+import fnmatch
 import glob
 import sys
 import tomllib
@@ -34,7 +38,10 @@ LICENCE_SENTENCES = {
     "wrfchem_pnnl": "The MOSAIC source code is intended for research and educational",
     "gsi_lightning": "This version of the GNU Lesser General Public License incorporates the",
     "bump": "Integrated Contribution: means any or all modifications, corrections,",
+    "gotm": "The licenses for most software are designed to take away your freedom to share and change it.",
 }
+#: the GPL's own text ships beside zarr's binary parts, so GOTM is known by its copyright holder
+SIGNS = {**LICENCE_SENTENCES, "gotm": "GOTM-team"}
 MARKER = "WOOF-OPTIN:"
 
 
@@ -99,9 +106,55 @@ def test_no_opt_in_file_or_licence_reaches_the_wheel(wheel, monkeypatch):
             continue
         if any(line.lstrip("/#! ").startswith(MARKER) for line in text.splitlines()[:3]):
             carrying.append(str(f))
-        elif any(s in text for s in LICENCE_SENTENCES.values()):
+        elif any(s in text for s in SIGNS.values()):
             carrying.append(str(f))
     assert not carrying, f"{wheel} would ship opt-in code or licence text: {carrying[:5]}"
+
+
+def test_no_opt_in_file_reaches_the_sdist(monkeypatch):
+    _require_source_tree()
+    from test_sdist_carries_no_tests import _sdist_files
+
+    listed = _sdist_files(monkeypatch)
+    assert "woof/optin.py" in listed  # the measurement reaches the package
+    assert not sorted(name for name in listed if name.startswith("optional/"))
+
+
+def _kept_out(path: str, patterns: list[str]) -> bool:
+    """Docker's rule: patterns are anchored at the context's root, a match takes everything below it, and the
+    last pattern that matches (``!`` keeps) decides."""
+    out = False
+    parts = path.split("/")
+    for pattern in patterns:  # only the forms the rule below reads as Docker does
+        assert not pattern.lstrip("!").startswith("./") and "**" not in pattern.lstrip("!").removeprefix("**/")
+        assert not (pattern.lstrip("!").startswith("**/") and "/" in pattern.lstrip("!")[3:]), pattern
+    for pattern in patterns:
+        keep, pattern = pattern.startswith("!"), pattern.lstrip("!").strip("/")
+        above = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]
+        if pattern.startswith("**/"):
+            hit = any(fnmatch.fnmatchcase(part, pattern[3:]) for part in parts)
+        else:
+            hit = any(a.count("/") == pattern.count("/") and fnmatch.fnmatchcase(a, pattern) for a in above)
+        if hit:
+            out = not keep
+    return out
+
+
+def test_no_opt_in_file_reaches_a_container():
+    """deploy/Dockerfile copies its whole context, so its ignore file is what keeps the opt-ins out."""
+    _require_source_tree()
+    from woof.optin import OPT_INS
+
+    deploy = REPO_ROOT / "deploy"
+    assert "\nCOPY . " in (deploy / "Dockerfile").read_text(encoding="utf-8")
+    lines = (deploy / "Dockerfile.dockerignore").read_text(encoding="utf-8").splitlines()
+    patterns = [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    folders = {p.name for p in OPTIONAL.iterdir() if p.is_dir()}
+    assert set(OPT_INS) <= folders
+    carried = sorted(str(f.relative_to(REPO_ROOT)) for f in OPTIONAL.rglob("*")
+                     if f.is_file() and not _kept_out(f.relative_to(REPO_ROOT).as_posix(), patterns))
+    assert not carried, f"an image would carry opt-in files: {carried[:5]}"
+    assert not _kept_out("woof/optin.py", patterns) and not _kept_out("deploy/entrypoint.sh", patterns)
 
 
 def test_every_opt_in_is_marked_and_carries_its_licence():
