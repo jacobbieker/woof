@@ -884,7 +884,7 @@ def test_native_hrrr_experiment_threads_admitted_explicit_vertical_grid(nz):
     # the four-level geometry control remains independent of the MYNN
     # route default's five-level minimum. At p_top = 12_345 Pa each 4/4 arm builds
     # 31 cap layers above the model top, so the deepest case is
-    # 80 + 31 = 111 radiation layers, inside both engines' 256 model levels
+    # 80 + 31 = 111 radiation layers, inside both engines' 1,024 model levels
     # (MAX_LEGACY_LONGWAVE_MODEL_LEVELS and MAX_RRTMGP_MODEL_LEVELS,
     # woof/physics_vertical_contract.py).  The deep case used to swap
     # to a shallower-bounded suite to dodge a 64-layer shortwave cap
@@ -925,28 +925,26 @@ def test_the_legacy_arm_bounds_its_longwave_column_by_model_depth():
     """The legacy LW engine compiles its per-thread column (RLW_MAXLAY) for
     the run's layer count, so it no longer refuses at 128 radiation layers:
     98 + 31 = 129 and 128 + 31 = 159 build, and its own refusal is the
-    dycore's nz <= 256 (the 31 cap layers ride on top).  At 129 levels this
-    suite's YSU PBL refuses first; that is YSU's bound, not radiation's."""
+    dycore's nz <= 1024 (the 31 cap layers ride on top)."""
     from woof.physics_compat import PhysicsVerticalPreflightError
 
     profile = THOMPSON_LEGACY_RRTMG_PROFILE_ID
     assert _deep_column_experiment(98, profile).root.run.nz == 98
     assert _deep_column_experiment(128, profile).root.run.nz == 128
     with pytest.raises(PhysicsVerticalPreflightError) as caught:
-        _deep_column_experiment(257, profile)
+        _deep_column_experiment(1025, profile)
     assert "legacy RRTMG longwave requires" in str(caught.value)
-    assert "(nz <= 256)" in str(caught.value)
+    assert "(nz <= 1024)" in str(caught.value)
 
 
 @pytest.mark.parametrize(
     ("profile", "inside", "outside", "refusal"),
     (
-     # 256 + 31 = 287 radiation layers, 159 past the old 128-layer cap,
-     # and 256 is also this suite's YSU PBL ceiling.  The model-level
+     # 1,024 + 31 = 1,055 radiation layers.  The model-level
      # refusal needs no p_top, so the first (RunConfig, p_top-free) pass
      # of the preflight already says it.
-     (THOMPSON_RTE_RRTMGP_PROFILE_ID, 256, 257,
-      "RTE+RRTMGP longwave requires model levels nz <= 256"),
+     (THOMPSON_RTE_RRTMGP_PROFILE_ID, 1024, 1025,
+      "RTE+RRTMGP longwave requires model levels nz <= 1024"),
     ))
 def test_either_radiation_arm_bounds_a_longwave_column_by_number(
         profile, inside, outside, refusal):
@@ -955,8 +953,8 @@ def test_either_radiation_arm_bounds_a_longwave_column_by_number(
     They differ in the radiation engine and nothing else, and each engine
     states its own bound.  The legacy 4/4 longwave has its own test above
     (its RLW_MAXLAY became a per-run tier, so it too bounds model levels at
-    256).  The modern one bounds
-    MODEL levels at 256 and builds its cap on top at any p_top: no RRTMGP
+    1,024).  The modern one bounds
+    MODEL levels at 1,024 and builds its cap on top at any p_top: no RRTMGP
     kernel holds a fixed per-layer array since the Planck-source kernel's
     ``pfrac[128]`` became a one-layer window.  A column is deeper than the
     ladder because a cap is built above the model top, 31 layers at this

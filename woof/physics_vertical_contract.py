@@ -317,6 +317,44 @@ GD_VERTICAL_LEVEL_BOUNDS = (6, None)
 #: Bound to the launcher's ladder by
 #: ``tests/test_acoustic_nz_tiers.py::test_the_contract_bound_is_the_launcher_bound``.
 ACOUSTIC_VERTICAL_LEVEL_BOUNDS = (1, 1024)
+#: The opt-in level-parallel w''-phi'' solve (``WOOF_ACOUSTIC_KPAR=1``).  Its
+#: entry shares ``WPHI_MAX_LEV x 32`` floats, so the deeper acoustic tiers
+#: compile without it (woof.core.kernels.acoustic_deep_text).
+ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS = (1, 256)
+ACOUSTIC_KPAR_LABEL = "WOOF_ACOUSTIC_KPAR=1 (advance_w_phi_msf_kpar)"
+ACOUSTIC_KPAR_BREAKAGE = (
+    "its block shares 128 bytes a level, which past 256 levels is over the "
+    "48 KB (49,152 bytes) of shared memory CUDA allows a kernel.  Unset "
+    "WOOF_ACOUSTIC_KPAR to use the column solve.")
+
+
+def acoustic_kpar_requested() -> bool:
+    """Whether this process asks for the level-parallel solve; exact mode
+    never launches it."""
+    import os
+    from woof.wrf_exact import ENABLED
+    return os.environ.get("WOOF_ACOUSTIC_KPAR", "0") != "0" and not ENABLED
+
+
+#: Deepest column the level-parallel solve runs: its shared rows at the
+#: next acoustic tier (257 levels x 32 floats) are over 32 KB.
+ACOUSTIC_KPAR_RUNS_TO_LEVELS = 192
+
+
+def acoustic_kpar_notice(levels) -> str | None:
+    """The line for domains (``{grid_id: nz}``) that ask for the
+    level-parallel solve and run the column solve, or None."""
+    if not acoustic_kpar_requested():
+        return None
+    low, high = ACOUSTIC_KPAR_RUNS_TO_LEVELS, ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS[1]
+    deep = [f"d{int(g):02d} (nz={int(nz)})" for g, nz in sorted(levels.items())
+            if low < int(nz) <= high]
+    if not deep:
+        return None
+    return (f"{ACOUSTIC_KPAR_LABEL} is set, but {', '.join(deep)} uses the "
+            f"column kernel: past {low} levels the level-parallel kernel's "
+            "shared rows (32,896 bytes) are over the 32 KB of threadgroup "
+            "memory it is kept within on every device")
 
 RRTMGP_TOA_PRESSURE_PA = 1.005183574463
 WRF_LW_UPPER_DELTA_P_PA = 400.0
@@ -327,12 +365,12 @@ WRF_LW_UPPER_DELTA_P_PA = 400.0
 #: the old 128-layer cap, until 2026-10).  The radiation column is
 #: therefore ``nz`` plus WRF's above-model layers
 #: (:func:`rrtmgp_above_model_layer_counts`) at ANY model top -- up to
-#: 256 + nint(p_top / 400 Pa) longwave and 256 + 1 shortwave -- and the
+#: 1,024 + nint(p_top / 400 Pa) longwave and 1,024 + 1 shortwave -- and the
 #: bound that remains is the depth the solvers are validated and priced
 #: at, which is the dynamical core's own (``ACOUSTIC_VERTICAL_LEVEL_BOUNDS``).
 #: The local frame that grows with the column is priced per layer
 #: (``woof.core.preflight.RRTMGP_RTE_LAYER_FRAME``).
-MAX_RRTMGP_MODEL_LEVELS = 256
+MAX_RRTMGP_MODEL_LEVELS = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
 #: Legacy RRTMG longwave (ra_lw_physics = 4, ra_rrtmg_variant =
 #: "rrtmg_legacy") is bounded by the MODEL depth, not by a layer count.
 #: The engine's one per-thread column (``rlw_rtrn_march``'s
@@ -341,13 +379,10 @@ MAX_RRTMGP_MODEL_LEVELS = 256
 #: it holds whatever WRF builds; the ceiling is the dynamical core's own
 #: ``nz`` bound, and the radiation column may then carry WRF's 4 hPa
 #: buffer layers above the model top on top of it -- up to
-#: :func:`max_legacy_longwave_layers` ``(p_top)`` = 256 + nint(p_top/400 Pa)
+#: :func:`max_legacy_longwave_layers` ``(p_top)`` = 1,024 + nint(p_top/400 Pa)
 #: layers.  (Until 2026-10 this was a flat 128-layer
 #: ``MAX_LEGACY_LONGWAVE_LAYERS``, the then-fixed ``RLW_MAXLAY``.)
-#: Held at 256 at the 1.2.10 sync: upstream's 3.0.18 lift took the acoustic
-#: bound this followed to 1,024, and no legacy longwave column above 256 has
-#: been run or priced here (the 1,024-level follow-up lifts it).
-MAX_LEGACY_LONGWAVE_MODEL_LEVELS = 256
+MAX_LEGACY_LONGWAVE_MODEL_LEVELS = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
 #: ``RLW_MAXLAY`` as ``kernels/rrtmg_lw_chain.cu`` declares it by default:
 #: every run of at most this many LW layers compiles the unchanged source.
 LEGACY_LONGWAVE_SHIPPED_LAYER_TIER = 128

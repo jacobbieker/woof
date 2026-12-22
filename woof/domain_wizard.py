@@ -1285,9 +1285,11 @@ VERTICAL_COLUMN_FLAGS = (("p_top_pa", "--p-top-pa"),
                          ("eta_levels", "--eta-levels"),
                          *VERTICAL_GENERATOR_FLAGS,
                          *VERTICAL_BAND_FLAGS)
-#: The dynamical core's level bound (``ACOUSTIC_VERTICAL_LEVEL_BOUNDS``,
-#: the 256-level ceiling every physics row also sits at).
-_MAX_COLUMN_NZ = 256
+#: The dynamical core's level bound.  A physics scheme with a lower bound of
+#: its own is refused by the resolved vertical preflight.
+from woof.physics_vertical_contract import (  # noqa: E402
+    ACOUSTIC_VERTICAL_LEVEL_BOUNDS as _CORE_LEVEL_BOUNDS)
+_MAX_COLUMN_NZ = _CORE_LEVEL_BOUNDS[1]
 
 
 #: ``--eta-levels``' argparse type (comma list or file), shared with
@@ -1300,7 +1302,7 @@ def validate_eta_ladder(levels, *, what: str = "eta_levels"
     """Refuse any full-level ladder that is not 1 -> 0 strictly decreasing.
 
     Pinned: first level exactly 1.0, last exactly 0.0, every step strictly
-    decreasing, every value finite, 4 <= nz <= 256 (the vertical stencil
+    decreasing, every value finite, 4 <= nz <= 1024 (the vertical stencil
     width and the dynamical core's ceiling).  Returns the ladder as floats.
     """
 
@@ -1312,8 +1314,8 @@ def validate_eta_ladder(levels, *, what: str = "eta_levels"
             "(nz >= 4, the vertical stencil width) are needed")
     if nz > _MAX_COLUMN_NZ:
         raise VerticalColumnRefused(
-            f"{what} has nz={nz} mass levels; the dynamical core and every "
-            f"physics row stop at nz <= {_MAX_COLUMN_NZ}")
+            f"{what} has nz={nz} mass levels; the dynamical core "
+            f"stops at nz <= {_MAX_COLUMN_NZ}")
     bad = [index for index, level in enumerate(ladder)
            if not math.isfinite(level)]
     if bad:
@@ -1397,7 +1399,7 @@ def resolve_vertical_column(*, source: str | None, nz: int | None = None,
     * ``eta_band`` (``HeightBand`` list) or ``eta_bias_heights`` given:
       the height-band-biased generator
       (:func:`woof.vertical_bands.band_biased_column`) builds ``nz + 1``
-      levels (``nz`` default 256, the core's ceiling) to this ``p_top`` from
+      levels (``nz`` default 256, at most the core's 1,024) to this ``p_top`` from
       ``dzbot`` (default 10 m), ``eta_max_stretch`` (default 1.08), ``max_dz``
       and the bands/bias heights (metres MSL unless a band says agl), in the
       ``eta_reference`` atmosphere over ground at ``eta_surface_m`` m MSL.

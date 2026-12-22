@@ -81,10 +81,9 @@ from woof.explain import layered
 REFERENCE_ATMOSPHERES = ("standard", "wrf-base")
 DEFAULT_REFERENCE = "standard"
 
-#: Generator defaults.  ``nz`` is the dynamical core's ceiling
-#: (``woof.physics_vertical_contract.ACOUSTIC_VERTICAL_LEVEL_BOUNDS``):
-#: a column built to put levels where they matter has no reason to stop
-#: short of it.
+#: Generator defaults.  ``nz`` may be raised to the dynamical core's ceiling
+#: (``woof.physics_vertical_contract.ACOUSTIC_VERTICAL_LEVEL_BOUNDS``, 1,024);
+#: the default is 256, what a deep column at these spacings needs.
 DEFAULT_NZ = 256
 DEFAULT_DZBOT_M = 10.0
 DEFAULT_MAX_STRETCH = 1.08
@@ -687,9 +686,11 @@ def band_biased_column(*, nz: int = DEFAULT_NZ,
 
     bands = tuple(bands)
     _check_reference(reference, base_temp)
-    if isinstance(nz, bool) or int(nz) != nz or not 4 <= int(nz) <= 256:
+    from woof.physics_vertical_contract import ACOUSTIC_VERTICAL_LEVEL_BOUNDS
+    deepest = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
+    if isinstance(nz, bool) or int(nz) != nz or not 4 <= int(nz) <= deepest:
         raise BandColumnRefused(
-            f"nz must be a whole number in 4..256 (the vertical stencil "
+            f"nz must be a whole number in 4..{deepest} (the vertical stencil "
             f"width and the dynamical core's ceiling); got {nz!r}")
     nz = int(nz)
     for name, value in (("dzbot", dzbot), ("bias_bandwidth_m",

@@ -2006,9 +2006,33 @@ def module_source_int_defines(
     source = (_preamble(kernel_dir)
               + _extra_header_text(name, kernel_dir, fast_libm=use_fast_libm)
               + prefix + "\n" + vinterp_ground_floor_text(name, time_reversed_upwind(name, lift_in_file_limits(
-                  _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines), defines), defines))
+                  acoustic_deep_text(name, _unit_text(name, kernel_dir, fast_libm=use_fast_libm), defines),
+                  defines), defines), defines))
     from woof.core.kernel_shape import specialize_source
     return specialize_source(name, source, tuple(defines))
+
+
+#: The deepest acoustic tier whose unit keeps ``advance_w_phi_msf_kpar``.
+#: The entry shares ``WPHI_MAX_LEV x 32`` floats, and from the 385 tier that
+#: is over CUDA's 48 KB, which fails the whole unit.  Asking for it there is
+#: refused by name (woof.physics_vertical_contract.ACOUSTIC_KPAR_LABEL).
+ACOUSTIC_KPAR_MAX_TIER = 257
+_ACOUSTIC_KPAR_GUARD = (
+    "#if !(GPUWM_WRF_EXACT || GPUWM_WRF_EXACT_C_BIGSTEP || "
+    "GPUWM_WRF_EXACT_C_ADVECTION || GPUWM_WRF_EXACT_C_DIFFUSION || "
+    "GPUWM_WRF_EXACT_D_DIAGNOSTICS)\n"
+    "// ---- advance_w_phi_msf, level-parallel")
+
+
+def acoustic_deep_text(name: str, text: str, defines) -> str:
+    """``acoustic`` without its level-parallel entry above
+    :data:`ACOUSTIC_KPAR_MAX_TIER`; every other text unchanged."""
+    if (name != "acoustic"
+            or int(dict(defines).get("WPHI_MAX_LEV", 0)) <= ACOUSTIC_KPAR_MAX_TIER):
+        return text
+    if text.count(_ACOUSTIC_KPAR_GUARD) != 1:
+        raise ValueError("acoustic: the level-parallel entry's guard moved")
+    return text.replace(_ACOUSTIC_KPAR_GUARD, "#if 0\n" + _ACOUSTIC_KPAR_GUARD.split("\n")[1])
 
 
 #: The integer tier of a backward integration (dt < 0).  WRF module_advect_em.F

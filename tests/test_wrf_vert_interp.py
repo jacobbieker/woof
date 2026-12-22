@@ -278,7 +278,7 @@ def test_wrf_vert_interp_gpu_matches_float64_authority():
 # Column depth: the kernel's compiled tiers and the CPU bridge above them
 # ---------------------------------------------------------------------------
 
-def _deep_columns(nsource, seed, *, ny=6, nx=9, ntarget=49):
+def _deep_columns(nsource, seed, *, ny=6, nx=9, ntarget=49, jitter=0.001):
     """Synthetic bottom-up isobaric columns ``nsource`` levels deep.
 
     The same construction as the authority test above, at any depth: some
@@ -291,7 +291,7 @@ def _deep_columns(nsource, seed, *, ny=6, nx=9, ntarget=49):
     rng = np.random.default_rng(seed)
     base = np.geomspace(100000.0, 1000.0, nsource)
     source = base[:, None, None] * (
-        1.0 + rng.normal(0.0, 0.001, (nsource, ny, nx)))
+        1.0 + rng.normal(0.0, jitter, (nsource, ny, nx)))
     source = np.sort(source, axis=0)[::-1]
     values = (300.0 - 60.0 * np.log(100000.0 / source)
               + rng.normal(0.0, 1.5, source.shape))
@@ -313,9 +313,9 @@ def test_each_column_depth_names_its_engine_and_why():
     from woof.ingest.vert import (WRF_VERT_INTERP_LEVEL_TIERS,
                                    wrf_vertical_route)
 
-    assert WRF_VERT_INTERP_LEVEL_TIERS == (64, 160, 256)
+    assert WRF_VERT_INTERP_LEVEL_TIERS == (64, 160, 256, 512, 1025)
     expected = {37: 64, 63: 64, 64: 160, 137: 160, 159: 160, 160: 256,
-                255: 256}
+                255: 256, 256: 512, 300: 512, 511: 512, 512: 1025, 1024: 1025}
     for source_levels, tier in expected.items():
         route = wrf_vertical_route(source_levels)
         assert route["backend"] == "cuda"
@@ -323,12 +323,12 @@ def test_each_column_depth_names_its_engine_and_why():
         assert route["column_levels"] == source_levels + 1
         assert route["kernel_level_tier"] == tier
         assert f"fits the CUDA kernel's {tier}-level tier" in route["reason"]
-    for source_levels in (256, 300):
+    for source_levels in (1025, 1200):
         route = wrf_vertical_route(source_levels)
         assert route["backend"] == "cpu"
         assert route["kernel_level_tier"] is None
         assert route["column_levels"] == source_levels + 1
-        assert "top tier of 256 levels" in route["reason"]
+        assert "top tier of 1025 levels" in route["reason"]
         assert "CPU bridge" in route["reason"]
 
 
@@ -390,7 +390,8 @@ def test_the_column_tier_is_an_allocation_size_and_moves_no_bit():
         _wrf_vert_interp_gpu_prepared,
     )
 
-    for nsource, seed, own_tier in ((40, 40, 64), (137, 1370, 160)):
+    for nsource, seed, own_tier in ((40, 40, 64), (137, 1370, 160),
+                                     (255, 2550, 256)):
         source, values, psfc, sfc_values, target = _deep_columns(
             nsource, seed)
         plan = _prepare_wrf_vert_interp_geometry(
@@ -416,8 +417,36 @@ def test_the_column_tier_is_an_allocation_size_and_moves_no_bit():
 
 @requires_gpu
 @pytest.mark.gpu
+@pytest.mark.parametrize("nsource", [255, 256, 300, 1024])
+def test_the_deep_tiers_give_the_cpu_bridges_words(nsource):
+    """Sources of 256 to 1,024 levels ran on the bridge before the tiers."""
+    import cupy as cp
+    from woof.ingest.cpu_backend import CpuPreprocessBackend
+    from woof.ingest.vert import wrf_vert_interp_gpu
+
+    try:
+        bridge = CpuPreprocessBackend()
+    except (FileNotFoundError, OSError) as exc:
+        pytest.skip(f"native CPU bridge is not built: {exc}")
+    source, values, psfc, sfc_values, target = _deep_columns(nsource, 77)
+    for extrap in ("constant", "temperature"):
+        for logp in (True, False):
+            got = wrf_vert_interp_gpu(
+                cp.asarray(values, cp.float32),
+                cp.asarray(sfc_values, cp.float32),
+                cp.asarray(source, cp.float32), cp.asarray(psfc, cp.float32),
+                cp.asarray(target, cp.float32),
+                interp_in_logp=logp, extrap=extrap)
+            np.testing.assert_array_equal(
+                cp.asnumpy(got), bridge.wrf_vertical_interpolate(
+                    values, sfc_values, source, psfc, target,
+                    interp_in_logp=logp, extrap=extrap))
+
+
+@requires_gpu
+@pytest.mark.gpu
 def test_a_column_deeper_than_the_top_tier_runs_on_the_cpu_bridge():
-    """300 levels: the CUDA backend hands the plan to the CPU bridge.
+    """1,100 levels: the CUDA backend hands the plan to the CPU bridge.
 
     The answer comes back on the device like any other plan's, equal to
     the bridge's own output, and the receipt says which engine ran it,
@@ -434,7 +463,9 @@ def test_a_column_deeper_than_the_top_tier_runs_on_the_cpu_bridge():
         bridge = CpuPreprocessBackend()
     except (FileNotFoundError, OSError) as exc:
         pytest.skip(f"native CPU bridge is not built: {exc}")
-    source, values, psfc, sfc_values, target = _deep_columns(300, 300)
+    # The jitter keeps the 300-level column's share of a layer.
+    source, values, psfc, sfc_values, target = _deep_columns(
+        1100, 300, jitter=0.001 * 300 / 1100)
     backend = resolve_preprocess_backend("cuda")
     plan = backend.prepare_wrf_vertical(
         cp.asarray(source, cp.float32), cp.asarray(psfc, cp.float32),
@@ -466,10 +497,10 @@ def test_a_column_deeper_than_the_top_tier_runs_on_the_cpu_bridge():
     [route] = backend.receipt()["vertical_interpolation"]
     assert route["backend"] == "cpu"
     assert route["kernel_level_tier"] is None
-    assert (route["source_levels"], route["column_levels"]) == (300, 301)
+    assert (route["source_levels"], route["column_levels"]) == (1100, 1101)
     assert route["reason"] == (
-        "the 301-level column (300 source levels plus the surface) is "
-        "deeper than the CUDA kernel's top tier of 256 levels, so the "
+        "the 1101-level column (1100 source levels plus the surface) is "
+        "deeper than the CUDA kernel's top tier of 1025 levels, so the "
         "parallel CPU bridge ran this vertical interpolation")
     assert route["cpu_bridge"] == {
         "name": bridge.path.name,
