@@ -192,6 +192,10 @@ class HeightConservativeMap:
         self.domain_reconciliation=domain_reconciliation
         self.domain_support_depth_m=float(domain_support_depth_m)
         self.last_domain_reconciliation=None
+        #: target columns the global reconciliation leaves alone (an in-run refinement's carried cells,
+        #: woof.hex.refine_transfer.EpochCarry); None spreads it over every column
+        self.held_columns=None
+        self.held_donors=None   # their source columns, in the order of the mask's true cells
         self.execution_timings=[]
         self.below_ground=None
         self.source_zgrid=np.asarray(source_zgrid,dtype=np.float64)
@@ -473,6 +477,9 @@ class HeightConservativeMap:
             raw=self.totals(result,source=False)[0]
             if self.domain_reconciliation=='local':
                 return self._reconcile_local_columns(values,result,target_cumulative[-1],before,raw,receipt)
+            if self.held_columns is not None:
+                receipt['domain']=self._reconcile_free_columns(values,result,before,raw,positive)
+                return result
             if positive:
                 if raw<=0 and before!=0:raise ValueError('positive absolute-height integral is not positive')
                 factor=1. if before==raw==0 else before/raw
@@ -487,6 +494,44 @@ class HeightConservativeMap:
                 relative_to_source_abs_integral=float((before-raw)/self.totals(abs(values),source=True)[0])
                     if np.any(values) else 0.)
         return result
+
+    def _reconcile_free_columns(self, values, result, before, raw, positive):
+        """Close the terrain-domain budget in the columns not held; ``result`` is changed in place.
+
+        THE BREAKAGE THIS PREVENTS (the ``amr`` jolt fixtures, 2026-12-22): the uniform factor also scales the
+        columns an epoch change carries word for word.  Their old words then went back over it, which lost their
+        share of the remainder (dry mass off by 7e-7 on 100 m hills, 4e-5 at a 2,700 m plateau) and left the zone
+        about 3 Pa off its surroundings (steep jolt 3.5).
+        """
+        free=~self.held_columns
+        column=self.target_dzw@result[:,free]
+        inside=float(column@self.target_area[free])
+        wanted=before-(raw-inside)
+        if positive:
+            # Both totals are sums over every column, so a product the held columns hold (nearly) alone, as rain far
+            # from the patch, leaves a remainder of round-off that the changed columns must not be scaled by.
+            roundoff=abs(before-raw)<=1e-11*abs(before)
+            if wanted<0 and not roundoff:
+                raise ValueError('the held columns hold more of a positive product than its source')
+            if roundoff and not 0.5*inside<=wanted<=2*inside:
+                correction=dict(policy='remainder within round-off, left as it is',factor=1.)
+            elif wanted>2*inside:
+                # nearly all of it was in air the new terrain replaces: back into the layer above the ground
+                density=(wanted-inside)/(self.target_area[free].sum()*self.target_dzw[0])
+                result[0,free]+=density
+                correction=dict(policy='remainder added to the lowest layer of the changed columns',density=float(density))
+            else:
+                factor=1. if inside==0 else wanted/inside
+                result[:,free]*=factor
+                correction=dict(policy='positive-product rescaling of the changed columns',factor=float(factor))
+        else:
+            offset=(before-raw)/(self.target_area[free].sum()*self.target_dzw.sum()) if free.any() else 0.
+            result[:,free]+=offset
+            correction=dict(policy='signed computational-density correction of the changed columns',offset=float(offset))
+        return dict(correction,columns=int(free.sum()),source_total=float(before),
+                    absolute_height_total_before_reconciliation=float(raw),redistributed_total=float(before-raw),
+                    relative_to_source_abs_integral=float((before-raw)/self.totals(abs(values),source=True)[0])
+                        if np.any(values) else 0.)
 
     def extend_below_ground(self, theta, exner, loading=None):
         """Give the donors' lowest-layer thermodynamics for the sub-ground extension.
