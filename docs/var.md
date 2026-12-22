@@ -1012,7 +1012,8 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
   `vt = 5.4 (ps/p)^0.4 qr^0.125 rho^0.125` (`qr` in g/kg, none up to 0.01; Sun and Crook 1997). The
   background needs `QRAIN` (a WSM3 file's rain below freezing counts as snow, as WRFDA has it); a file
   without it has no fall speed. A level outside the model column is not used, a value of -999.99
-  marks no echo, and one more than `max_error_rv` errors from the first guess gets `fails_error_max`.
+  marks no echo, and one more than `max_error_rv` errors from the first guess gets `fails_error_max`. With several outer loops
+  (`--max-ext-its`) woof's 3D-Var keeps the first loop's innovations and checks, as for its other observations.
 - **Retrieved hydrometeors** (`--radar-use rhv`). Each reflectivity (at most 65 dBZ) becomes mixing ratios with
   `Z = c (rho q)^1.75`, `c` 3.63e9 for rain, 4.26e11 wet snow, 9.80e8 dry snow, 4.33e10 graupel (Gao and Stensrud
   2012). The first guess's temperature shares `Z` out: all rain from 5 C up, none below -5 C, linear between; the
@@ -1039,8 +1040,8 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
 - **4D-Var** (`--4dvar`, with `--fgat-radar-obs`). A slot's radar sees the TL model's state at that slot: its winds, its
   vertical velocity `w` and, with `--cloud-cv-options` 2 or 3, its rain, snow and graupel (`da_transfer_wrftltoxa`). Rain
   the model does not carry (WSM3's snow and graupel, for one) has no gradient there. RADAR4D_TABLE
-- **Refused.** `--multi-inc` with radar, retrieved hydrometeors or humidity in 4D-Var with several outer loops (WRFDA
-  keeps the first loop's retrieval; radial velocity alone is taken in every loop), one file for FGAT or one per
+- **Refused.** `--multi-inc` with radar, retrieved humidity with several outer loops, retrieved hydrometeors in 4D-Var
+  with several outer loops (radial velocity is taken in every loop), one file for FGAT or one per
   slot for 3D-Var, and a slot count other than the observation files'. The reflectivity operators (`use_radar_rf`), the
   background-dependent retrieval (`radar_rhv_opt = 2`) and `cloud_cv_options = 1` are not ported.
 - **The bundle.** The files' names and SHA-256 and the options go into `recipe_sha256`; `notes.var.radar` has the
@@ -1099,7 +1100,8 @@ With the retrieved humidity, in the same way:
 
 The humidity operator's `dln(qs)/dT` is the Magnus derivative `17.67 * 243.5 / (t + 243.5)^2` with `t` in degrees Celsius.
 WRFDA puts kelvin into it, which makes the temperature's part 4 to 5 times too small. woof uses Celsius by default and WRFDA's
-words in exact mode. RQV_SIZES
+words in exact mode. The cloud base's surface fields (2 m temperature and humidity, terrain) have the surface pressure's
+exchanged corner weights in WRFDA; those are corrected and kept in the same way. RQV_SIZES
 
 ## Multi-incremental (opt-in, experimental)
 
