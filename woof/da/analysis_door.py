@@ -144,6 +144,16 @@ def add_analysis_arguments(parser, *, worker: bool = False) -> None:
         parser.add_argument("--analysis-plan", type=Path, default=None, help=argparse.SUPPRESS)
 
 
+def add_snow_da_argument(parser) -> None:
+    """``--snow-da``: the WRF-input door's opt-in snow analysis (woof/ingest/snow_depth_da.py)."""
+
+    parser.add_argument(
+        "--snow-da", choices=("off", "oi"), default=None,
+        help="WRF inputs: 'oi' analyses WIS2 SYNOP snow depth onto the input's snow before the forecast "
+             "(2-D optimal interpolation, Brasnett 1999; not WRF), a cycled leg's surface step; "
+             "default off")
+
+
 def request_from_args(args) -> dict[str, Any] | None:
     """The door's request from parsed arguments, or None when no door flag was given."""
 

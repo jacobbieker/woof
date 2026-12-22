@@ -329,7 +329,10 @@ def balance_start_currents(stepper, run_options: dict) -> dict | None:
 
 def _exchange_module():
     try:
+        import woof.globe.ocean_dyn as _od
         from woof.globe.ocean_dyn import exchange
+        if not getattr(_od, "COMPLETE", True):
+            raise ImportError("only the exchange subset (no dynamic ocean) is present")
     except ImportError as error:
         raise CoupledOceanRefusal(
             f"--ocean-mode coupled steps gpuwm-global's dynamic ocean, which is not installed ({error}); "

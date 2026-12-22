@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+import woof  # noqa: F401  -- installs the backend's cupy (the Metal facade) before the import below
 pytest.importorskip("cupy")
 from woof_rda.engines.fast.nl4dvar_solver_gpu import solve_nl4dvar_window
 from woof_rda.engines.fourdvar.lbfgs_solver import run_preconditioned_lbfgs_window

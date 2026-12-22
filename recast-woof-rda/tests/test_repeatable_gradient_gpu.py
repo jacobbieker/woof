@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+import woof  # noqa: F401  -- installs the backend's cupy (the Metal facade) before the import below
 cp = pytest.importorskip("cupy")
 
 

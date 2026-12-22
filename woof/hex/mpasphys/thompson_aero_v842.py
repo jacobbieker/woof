@@ -525,7 +525,8 @@ def launch_driver(fields: Mapping[str, Any], surface: Mapping[str, Any],
         raise ValueError("positive finite dt required by MPAS reciprocal timestep")
     field_names = (*core.FIELD_ARGUMENTS,*AEROSOL_FIELDS)
     workspace = core.workspace_enabled() if workspace is None else workspace
-    module = _aero_module(cp.cuda.Device().id,device_math_source,nz,workspace,_hex_numerics.mode(),tuple(corrections))
+    corrections = tuple(corrections)
+    module = _aero_module(cp.cuda.Device().id,device_math_source,nz,workspace,_hex_numerics.mode(),corrections)
     scalars = (np.int32(nz),np.int32(nc),dt_in,np.int32(has_reqc),np.int32(has_reqi),np.int32(has_reqs))
     table_args = tuple(tables[n] for n in core.TABLE_ARGUMENTS)
     if workspace:
@@ -536,6 +537,7 @@ def launch_driver(fields: Mapping[str, Any], surface: Mapping[str, Any],
         args = (tuple(work[n] for n in field_names) + tuple(surface[n] for n in surface_names)
                 + scalars + table_args)
         core._launch_columns("mpas_thompson_step",module,args,nz,nc,True,layout=workspace_layout())
+        core.check_efr_overrun(module,corrections)
         for n in field_names:
             if work[n] is not fields[n]:
                 fields[n][...] = work[n]
@@ -555,6 +557,7 @@ def launch_driver(fields: Mapping[str, Any], surface: Mapping[str, Any],
         kernel(((last-first+31)//32,),(32,),args)
         for name in field_names:
             fields[name][:,first:last] = batch_fields[name]
+    core.check_efr_overrun(module,corrections)
 
 
 def microphysics_substeps(dt_dyn: float) -> tuple[int, Any]:
@@ -704,7 +707,7 @@ def _run_bound_slot(call: Any) -> None:
         compare = shadow_driver(launch_driver, fields, p, maths, corrections)
         launch_driver(fields, p["surface"], p["tables"], dt=p["dt_microp"],
                       device_math_source=maths,
-                      **({"corrections": corrections} if "WB1" in corrections else {}),
+                      corrections=corrections if "WB1" in corrections else tuple(k for k in corrections if k == "OB1"),
                       **{n:p[n] for n in ("has_reqc", "has_reqi", "has_reqs")})
         if compare is not None:
             compare()

@@ -90,11 +90,15 @@ program run_split_step
   use ocn_gm
   use ocn_eddy_parameterization_helpers
   use ocn_vertical_advection
+  use ocn_vertical_remap
   use ocn_stokes_drift
   use ocn_manufactured_solution
   use ocn_time_integration_split
   use ocn_time_integration_split_ab2
-  use ocn_time_integration_si
+#ifndef SINGLE_PRECISION
+  use ocn_time_integration_si  ! its dsqrt calls do not compile at RKIND 4
+#endif
+  use ocn_time_integration_rk4
   use oracle_stream
   implicit none
   type(oracle_pools) :: pools
@@ -154,7 +158,13 @@ program run_split_step
   if (trim(config_time_integrator) == 'split_explicit_ab2') then
     call ocn_time_integration_split_ab2_init(domain)
   else if (trim(config_time_integrator) == 'split_implicit') then
+#ifdef SINGLE_PRECISION
+    stop 'E3SM has no split-implicit step at RKIND 4: mpas_ocn_time_integration_si.F does not compile'
+#else
     call ocn_time_integration_si_init(domain, dt)
+#endif
+  else if (trim(config_time_integrator) == 'RK4') then
+    call ocn_time_integration_rk4_init(domain)
   else
     call ocn_time_integration_split_init(domain)
   end if
@@ -189,6 +199,9 @@ program run_split_step
   call ocn_vmix_init(domain, err); ierr = ior(ierr, err)
   call ocn_tendency_init(err); ierr = ior(ierr, err)
   call ocn_vertical_advection_init(err); ierr = ior(ierr, err)
+  if (trim(config_vert_advection_method) == 'remap') then
+    call ocn_vertical_remap_init(err); ierr = ior(ierr, err)
+  end if
   call ocn_stokes_drift_init(err); ierr = ior(ierr, err)
   call ocn_manufactured_solution_init(domain, err); ierr = ior(ierr, err)
   if (ierr /= 0) then
@@ -227,7 +240,11 @@ program run_split_step
   if (trim(config_time_integrator) == 'split_explicit_ab2') then
     call ocn_time_integrator_split_ab2(domain, dt)
   else if (trim(config_time_integrator) == 'split_implicit') then
+#ifndef SINGLE_PRECISION
     call ocn_time_integrator_si(domain, dt)
+#endif
+  else if (trim(config_time_integrator) == 'RK4') then
+    call ocn_time_integrator_rk4(domain, dt)
   else
     call ocn_time_integrator_split(domain, dt)
   end if
