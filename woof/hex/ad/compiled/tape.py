@@ -174,6 +174,18 @@ def _release_pinned(buf, *, event=None, dev_id: int | None = None) -> None:
             _PINNED_POOL.append((eff_dev, event, full))
 
 
+def tape_budget_from_free(least: int = 4 * 1024**3) -> int:
+    """Bytes of card memory a step's tape may take: ``HEX_AD_TAPE_VRAM_GB`` when set, else half of what is free,
+    and never below ``least``.  Free counts the pool's unused blocks and respects the pool's limit."""
+    if os.environ.get("HEX_AD_TAPE_VRAM_GB", "").strip():
+        return _effective_vram_budget(None)
+    pool = cp.get_default_memory_pool()
+    free = int(cp.cuda.runtime.memGetInfo()[0]) + int(pool.free_bytes())
+    if pool.get_limit():
+        free = min(free, int(pool.get_limit()) - int(pool.used_bytes()))
+    return max(int(least), free // 2)
+
+
 def _effective_vram_budget(max_vram_bytes: int | None) -> int:
     import math
     # Always honor explicit caller budgets (including 0 or 2 GiB); only auto-size when omitted (None).

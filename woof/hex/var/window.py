@@ -424,6 +424,8 @@ class WindowTrajectory:
         per = m.steps_per_slot
         a = {k: np.zeros(self.steps[0][k].shape) for k in PROGNOSTIC}
         live = [k for k, f in enumerate(forcings) if f]
+        from ..ad.compiled.tape import tape_budget_from_free
+        budget = tape_budget_from_free()   # past it a step's snapshots go to the host and back
         for s in range(live[-1] * per if live else 0, -1, -1):
             if s % per == 0 and forcings[s // per]:
                 for k in PROGNOSTIC:
@@ -432,7 +434,8 @@ class WindowTrajectory:
                 first = s == 1
                 a, info = e.run_dycore_uncheckpointed_adjoint(
                     m.dycore, m._cache, self.steps[s - 1], 1, a, registry=None, use_fast_gather=True,
-                    rebuild_saved_on_entry=first, return_saved_grads=not first, precision="f64")
+                    rebuild_saved_on_entry=first, return_saved_grads=not first, precision="f64",
+                    max_vram_bytes=budget)
                 self._handled(info["unhandled_kernels"])
                 if info["n_nan"]:
                     raise FourDRefusal(f"the adjoint of step {s} is not finite")

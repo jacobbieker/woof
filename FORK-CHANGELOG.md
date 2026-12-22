@@ -1662,6 +1662,8 @@ releases and is kept as upstream wrote it.
 - The Smagorinsky w stress (`diff_opt = 2`) reads face deformations stored once
   (`smag2d_wfaces`, upstream's opt-in route) by default: the words are the per-point
   `wrf_smag_hd_w`'s and no memory is added. `GPUWM_SMAG_W_STRESS_CACHE=0` takes that kernel.
+- Hex 4D-Var's adjoint sizes each step's tape from free card memory (half of it, at least the old fixed
+  4 GiB; `HEX_AD_TAPE_VRAM_GB` sets it), so large meshes no longer copy it to the host and back. Same words.
 - New key `inventory_temporal_profiles` (default `"edgar"`): annual
   anthropogenic inventories (EDGAR v8.1) are scaled by month, day of week
   and local hour with EDGAR's published sector temporal profiles (Crippa et

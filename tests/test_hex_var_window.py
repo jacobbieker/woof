@@ -234,6 +234,36 @@ def test_the_window_is_adjoint(window):
     assert not any(v.any() for v in zero.values())
 
 
+def test_the_tape_on_the_card_gives_the_spilled_tapes_words(window, monkeypatch):
+    geom, _model, _f, _s, run = window
+    rng = np.random.default_rng(6)
+    seed = [{k: rng.standard_normal(v.shape) for k, v in run.steps[0].items() if k in W.PROGNOSTIC}] * run.nslots
+    card = run.ad(seed)
+    monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", "0")
+    host = run.ad(seed)
+    assert all(np.array_equal(card[k], host[k]) for k in card)
+
+
+def test_the_tape_budget_follows_free_memory(monkeypatch):
+    """Half of what is free (the pool's unused blocks count, its limit binds), or the caller's limit."""
+    tape = pytest.importorskip("woof.hex.ad.compiled.tape")
+    from types import SimpleNamespace as NS
+
+    gib = 1024**3
+    pool = NS(free_bytes=lambda: 2 * gib, used_bytes=lambda: 6 * gib, get_limit=lambda: 0)
+    fake = NS(get_default_memory_pool=lambda: pool,
+              cuda=NS(runtime=NS(memGetInfo=lambda: (30 * gib, 48 * gib))))
+    monkeypatch.setattr(tape, "cp", fake)
+    monkeypatch.delenv("HEX_AD_TAPE_VRAM_GB", raising=False)
+    assert tape.tape_budget_from_free() == 16 * gib
+    pool.get_limit = lambda: 26 * gib
+    assert tape.tape_budget_from_free() == 10 * gib
+    pool.get_limit = lambda: 8 * gib
+    assert tape.tape_budget_from_free() == 4 * gib   # never below the old fixed budget
+    monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", "1.5")
+    assert tape.tape_budget_from_free() == int(1.5 * gib)
+
+
 def test_the_window_is_the_derivative_of_its_forecast(window):
     """Differences of the binary32 forward, for a smooth increment: the error falls with the step until
     binary32 rounding stops it."""
