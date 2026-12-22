@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Containers: an image built with `deploy/Dockerfile` no longer carries `optional/`, the opt-ins under
+  other licences (WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP). An image built from a checkout
+  before this has them. No documented container workflow uses them; one that does can mount the folder
+  at `/opt/woof/optional`. The libm and `powf` opt-ins under `tools/` are still copied.
 - `GPUWM_RRTMG_FAST=1` (or `WOOF_FWD_SPEED_ALL=1`) with RTE+RRTMGP is refused by name on CUDA above 191
   radiation layers, cap layers included: its fused shortwave kernel needs more shared memory than CUDA allows, so the
   solvers never compiled there. The default solvers are not affected.
@@ -1655,6 +1659,9 @@ releases and is kept as upstream wrote it.
   formed once per point; word-identical to the per-row `wrf_smag_vd_s` in
   fast and strict numerics (`WOOF_SMAG_VD_MULTI=0` restores one launch per
   row).
+- The Smagorinsky w stress (`diff_opt = 2`) reads face deformations stored once
+  (`smag2d_wfaces`, upstream's opt-in route) by default: the words are the per-point
+  `wrf_smag_hd_w`'s and no memory is added. `GPUWM_SMAG_W_STRESS_CACHE=0` takes that kernel.
 - New key `inventory_temporal_profiles` (default `"edgar"`): annual
   anthropogenic inventories (EDGAR v8.1) are scaled by month, day of week
   and local hour with EDGAR's published sector temporal profiles (Crippa et
