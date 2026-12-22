@@ -36,6 +36,7 @@ specifics here.
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
   - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
+  - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
@@ -2096,6 +2097,25 @@ config_convection_scheme=cu_ntiedtke` is an opt-in that removes most of it (Gulf
 65 g/m2) but weakens the storm (999 against 995 hPa at 120 km; 989 against 985 at 60 km), under-makes trade-cumulus
 cloud water and does not meet the coupled wake gate. No default changed. Numbers and caveats: PHYSICS.md, "Hex
 `convection_permitting` on warm-pool oceans".
+
+### Thompson cloud-collection table overrun (OB1)
+
+MPAS and WRF Thompson read the cloud-water collection efficiency by rain and
+snow as `t_Efrw(idx, int(mvd_c*1e6))` and `t_Efsw(...)`
+(`module_mp_thompson.F:1994`, `:2183`). The second index has no upper clamp, so
+once the droplet mean volume diameter reaches 101 um the read leaves the
+100-wide table and `prr_rcw`, `pnc_rcw`, `prs_scw` and `pnc_scw` take the
+memory after it. Fixed `nt_c` (1e8 to 3e8 per m3, `mp_thompson`) cannot get
+there; prognostic `nc` (`mp_thompson_aerosols`) can, in thin low-number cloud.
+In correct mode (the default) hex clamps the index at 100, the table edge, as
+`idx` is already clamped (finding OB1, `--physics-correct-skip OB1` turns it
+off). In exact mode the upstream read is kept and the kernel counts each
+overrun; the step then stops with a message naming OB1, through the deferred
+device check (no extra host sync). Both Thompson slots declare OB1, so exact
+words are unchanged wherever the read stays in the table. Index words are held
+in `components/hex/tests/mpas_ob1_v842/fixtures/ob1_efrw_words.json`.
+The WRF route's Thompson (`woof/core`) is a separate port and is not changed
+here.
 
 ## Chemistry, smoke and fire
 
