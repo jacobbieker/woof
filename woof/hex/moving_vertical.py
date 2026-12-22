@@ -513,6 +513,8 @@ class HeightConservativeMap:
             roundoff=abs(before-raw)<=1e-11*abs(before)
             if wanted<0 and not roundoff:
                 raise ValueError('the held columns hold more of a positive product than its source')
+            if not free.any() and not roundoff:
+                raise ValueError('no column changed, yet the terrain change left a remainder to close')
             if roundoff and not 0.5*inside<=wanted<=2*inside:
                 correction=dict(policy='remainder within round-off, left as it is',factor=1.)
             elif wanted>2*inside:

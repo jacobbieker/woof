@@ -101,6 +101,7 @@ def test_epochs_of_another_case_are_refused_and_new_adapt_times_are_not(prepared
 @pytest.mark.parametrize("words, why", [
     (dict(forecast_args=["--physics-mode", "exact"]), "physics-mode exact"),
     (dict(forecast_args=["--physics-mode=exact"]), "physics-mode exact"),
+    (dict(forecast_args=["--physics-mode", "correct", "--physics-mode", "exact"]), "physics-mode exact"),
     (dict(history_minutes=0), "must be positive"), (dict(history_minutes=45), "history frame")])
 def test_run_options_that_cannot_ride_an_epoch_change_are_refused(prepared, words, why):
     go, out = prepared
@@ -150,6 +151,7 @@ def test_sigterm_stops_the_forecast_too(tmp_path):
     driver = textwrap.dedent(f"""
         import json, sys
         from pathlib import Path
+        from types import SimpleNamespace
         from woof.hex import moving_case, moving_run, refine_run
         root = Path({str(tmp_path)!r})
         case, folder = refine_run.load_case(root / "case.json"), root / "case"
@@ -158,8 +160,8 @@ def test_sigterm_stops_the_forecast_too(tmp_path):
         (folder / "epochs.json").write_text(json.dumps(dict(prepared=refine_run.prepared_identity(case, folder), epochs=epochs)))
         moving_case.load_case = lambda path: {{}}
         moving_run.segment_command = lambda *a, **k: [sys.executable, str(root / "forecast.py"), "hang", "epoch-000"]
-        refine_run._stop_on_sigterm()
-        refine_run.run(case, folder, root / "out", hours=3)
+        refine_run._run(SimpleNamespace(case=root / "case.json", casedir=folder, out=root / "out", hours=3, device=None,
+                                        history_every_minutes=60, forecast_arg=[]))
     """)
     proc = subprocess.Popen([sys.executable, "-c", driver])
     ran, deadline = tmp_path / "out" / "segment-000" / "ran.json", time.monotonic() + 60

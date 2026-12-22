@@ -84,8 +84,10 @@ def _refuse_arguments(args, label: str) -> None:
     from .nest_triggers import names_nest_triggers
 
     args = [str(a) for a in args]
-    mode = next((args[i + 1] for i, a in enumerate(args[:-1]) if a == "--physics-mode"),
-                next((a.split("=", 1)[1] for a in args if a.startswith("--physics-mode=")), None))
+    mode = None   # the last one given counts, in either form
+    for flag, following in zip(args, [*args[1:], None]):
+        if flag.split("=", 1)[0] == "--physics-mode":
+            mode = flag.split("=", 1)[1] if "=" in flag else following
     why = run_refusal(physics_mode=mode, local_timestep=any(a.split("=", 1)[0] == "--local-timestep" for a in args),
                       adaptive_dt=any("adaptive" in a and a.startswith("--") for a in args),
                       nests_armed=names_nest_triggers(args))
@@ -146,9 +148,14 @@ def _write(path: Path, value: Any) -> None:
 def prepared_identity(case: Mapping[str, Any], casedir: Path) -> str:
     """sha256 of what the prepared epochs depend on: the case but for the adapt times, its vertical spec and stage."""
 
+    from .moving_case import MovingCaseError, resolve_vertical_spec
     from .moving_members import STAGE_FILE
 
-    files = [Path(member_case(case)["vertical_spec"]), Path(casedir) / STAGE_FILE]
+    try:
+        vertical = Path(resolve_vertical_spec(member_case(case)))   # the file the preparation reads, a packaged one too
+    except MovingCaseError:
+        vertical = Path(case["vertical_spec"])
+    files = [vertical, Path(casedir) / STAGE_FILE]
     return rs.config_hash(dict(
         case={k: v for k, v in case.items() if k != "schedule" and not k.startswith("_")},
         schedule=[{k: v for k, v in row.items() if k != "hours"} for row in case["schedule"]],
@@ -253,8 +260,12 @@ def _stop_on_sigterm() -> None:
     """SIGTERM ends the run through its ``finally``, which stops the forecast (its own session, so no signal of the
     terminal or a scheduler reaches it)."""
 
+    def stop(number, frame):
+        signal.signal(number, signal.SIG_IGN)   # a second one must not cut the forecast's own stop short
+        sys.exit(128 + number)
+
     if threading.current_thread() is threading.main_thread():
-        signal.signal(signal.SIGTERM, lambda number, frame: sys.exit(128 + number))
+        signal.signal(signal.SIGTERM, stop)
 
 
 def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, history_minutes: float = 60.0,

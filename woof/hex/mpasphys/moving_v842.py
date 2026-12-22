@@ -950,6 +950,8 @@ class MovingRoute:
         touch has the same geography, so its evolved SST, ice and scheme memory (RUC's keepfr3d) go on; from the
         init they would jump back to the start of the run.  Changed cells take the new epoch's init.
         """
+        from .runtime_v842 import MODIS_LAKE_CLASS
+
         carry, held = self.epoch_carry(), self.carrier["physics"]["fields"]
         seen = {(row["pool"], row["name"]) for row in moved}
         moving, self._restoring_moving = self._restoring_moving, False
@@ -958,10 +960,16 @@ class MovingRoute:
                     and f"{row['pool']}.{row['name']}" in held]
         finally:
             self._restoring_moving = moving
+        # On the class and rank routes the changed cells are still the static's: this write goes over the lake fold of
+        # the session (runtime_v842.fold_lake_class), so it folds them itself (MODIS classes: isice 15).
+        modis = int(self.carrier["physics"]["isice"]) == 15
         for row in rows:
             for level in range(1, row["nlevels"] + 1):
                 source = self.carrier["physics"]["pools"][_key(row, level)]
                 words = np.array(native.get_field(row["pool"], row["pool_name"], level=level))
+                if modis and row["pool"] == "sfc_input" and row["name"] in ("ivgtyp", "lu_index"):
+                    water = native.get_field("sfc_input", self._pool_name(layout, "sfc_input", "iswater_lu"))
+                    words[words == MODIS_LAKE_CLASS] = int(np.asarray(water).reshape(-1)[0])
                 native.put_field(row["pool"], row["pool_name"], carry.cells(words, source), level=level,
                                  nlevels=row["nlevels"])
         return len(rows)

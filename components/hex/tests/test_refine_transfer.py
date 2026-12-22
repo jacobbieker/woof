@@ -80,6 +80,7 @@ def test_the_case_resolves_and_drives_the_member_preparation(tmp_path):
     ({"amr": {"base": {"background_km": 120}, "dx_min_km": 60, "velocity_remap": "edge"}}, "velocity_remap"),
     ({"physics_args": ["--physics-mode", "exact"]}, "physics-mode exact"),
     ({"physics_args": ["--physics-mode=exact"]}, "physics-mode exact"),
+    ({"physics_args": ["--local-timestep"]}, "acoustic LTS"),
 ])
 def test_a_case_that_cannot_run_is_refused_by_name(tmp_path, changes, why):
     with pytest.raises(AmrRefusal, match=why):
@@ -218,25 +219,38 @@ def test_a_product_the_terrain_cut_off_goes_into_the_lowest_changed_layer():
 
 
 def test_carried_cells_keep_the_words_a_moving_region_takes_from_its_init():
+    """Through the pools the class and rank routes hand over, where the static's MODIS lakes are not folded yet."""
     from types import SimpleNamespace
 
+    from woof.hex.mpasphys.moving_mpi_v842 import PoolWords, WindowWords
     from woof.hex.mpasphys.moving_v842 import MovingRoute, _key
 
-    def row(pool, name, level=1):
-        return dict(pool=pool, name=name, pool_name=name, nlevels=level)
+    def row(pool, name, kind="real", shape=(4,), pool_name=None):
+        return dict(pool=pool, name=name, pool_name=pool_name or name, nlevels=1, kind=kind, shape=shape)
 
-    moved, sst, keep = row("diag", "rain"), row("sfc_input", "sst"), row("diag", "keepfr3d")
-    absent = row("diag", "newer")
-    words = {"sst": np.full(3, -1.0), "keepfr3d": np.full((2, 3), -1.0)}
-    native = SimpleNamespace(get_field=lambda pool, name, level: words[name],
-                             put_field=lambda pool, name, value, level, nlevels: words.__setitem__(name, value))
+    moved, absent = row("diag", "rain"), row("diag", "newer")
+    sst, veg = row("sfc_input", "sst"), row("sfc_input", "ivgtyp", "integer")
+    keep, water = row("diag", "keepfr3d", shape=(2, 4)), row("sfc_input", "iswater_lu", "integer", (1,), "iswater")
+    static = dict(sst=np.full(4, -1.0), ivgtyp=np.array([21, 21, 5, 0]), keepfr3d=np.full((2, 4), -1.0),
+                  iswater_lu=np.array([17]))
+    layout = SimpleNamespace(fields=[moved, absent, sst, veg, keep, water])
+    native = PoolWords(layout, SimpleNamespace(field_buffer=lambda pool, name: static[name]))
+    # new cells 0 and 2 were old cells 1 and 0; cell 1 is new and a lake; the last word is padding
     route = SimpleNamespace(
         epoch_carry=lambda: EpochCarry(np.array([0, 2]), np.array([1, 0]), *[np.array([], int)] * 2, np.array([])),
-        carrier=dict(physics=dict(fields={"diag.rain", "sfc_input.sst", "diag.keepfr3d"}, pools={
-            _key(sst, 1): np.array([10.0, 20.0]), _key(keep, 1): np.array([[1.0, 2.0], [3.0, 4.0]])})),
-        _restoring_moving=True)
-    route.carried_rows = lambda layout: [moved] if route._restoring_moving else [moved, sst, keep, absent]
-    assert MovingRoute._carry_other_words(route, native, None, None, [moved]) == 2
-    np.testing.assert_array_equal(words["sst"], [20.0, -1.0, 10.0])
-    np.testing.assert_array_equal(words["keepfr3d"], [[2.0, -1.0, 1.0], [4.0, -1.0, 3.0]])
-    assert route._restoring_moving
+        carrier=dict(physics=dict(isice=15, fields={"diag.rain", "sfc_input.sst", "sfc_input.ivgtyp", "diag.keepfr3d"},
+                                  window=dict(sum=np.array([5.0, 6.0])), surface_service=None, pools={
+            _key(sst, 1): np.array([10.0, 20.0]), _key(veg, 1): np.array([5, 17]),
+            _key(keep, 1): np.array([[1.0, 2.0], [3.0, 4.0]])})),
+        _restoring_moving=True, _pool_name=MovingRoute._pool_name)
+    route.carried_rows = lambda layout: [moved] if route._restoring_moving else [moved, sst, veg, keep, absent]
+    assert MovingRoute._carry_other_words(route, native, layout, None, [moved]) == 3 and route._restoring_moving
+    words = {key[1]: value for key, value in native.written_words().items()}
+    np.testing.assert_array_equal(words["sst"], [20.0, -1.0, 10.0, -1.0])
+    np.testing.assert_array_equal(words["ivgtyp"], [17, 17, 5, 0])
+    np.testing.assert_array_equal(words["keepfr3d"], [[2.0, -1.0, 1.0, -1.0], [4.0, -1.0, 3.0, -1.0]])
+
+    session = SimpleNamespace(precipitation_window=WindowWords())
+    weights = SimpleNamespace(source_area=np.ones(2), intensive=lambda cells: np.full(3, 5.5))
+    MovingRoute._restore_windows(route, session, weights, np.array([1, 0, 0]))
+    np.testing.assert_array_equal(session.precipitation_window.snapshot()["sum"], [6.0, 5.5, 5.0])
