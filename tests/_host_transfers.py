@@ -4,10 +4,15 @@ from __future__ import annotations
 
 from collections import Counter
 from contextlib import contextmanager
+from pathlib import Path
 import sys
 import threading
 
 import cupy as cp
+
+import woof
+
+_ROOT = Path(woof.__file__).resolve().parent.as_posix() + "/"
 
 _READS = ("get", "item", "tolist", "__float__", "__int__", "__bool__", "__index__")
 
@@ -15,9 +20,9 @@ _READS = ("get", "item", "tolist", "__float__", "__int__", "__bool__", "__index_
 def _site() -> str:
     frame = sys._getframe(2)
     while frame is not None:
-        name = frame.f_code.co_filename.replace("\\", "/")
-        if "/woof/" in name and "/tests/" not in name and "/backend/facade/" not in name:
-            return f"{name.rsplit('/woof/', 1)[1]}:{frame.f_code.co_name}"
+        name = Path(frame.f_code.co_filename).as_posix()
+        if name.startswith(_ROOT) and not name.startswith(_ROOT + "backend/facade/"):
+            return f"{name[len(_ROOT):]}:{frame.f_code.co_name}"
         frame = frame.f_back
     return "outside woof"
 
