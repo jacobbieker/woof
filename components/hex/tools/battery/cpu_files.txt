@@ -2304,3 +2304,4 @@ tests/test_refine_transfer.py
 tests/test_fullstep_lts_readmission.py
 tests/test_fullstep_lts_interface_damping.py
 tests/test_mpas_lts_physics_step.py
+tests/test_suite_acoustic_lts.py
