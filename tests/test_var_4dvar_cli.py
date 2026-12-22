@@ -110,6 +110,7 @@ def test_var4d_kwargs_jcdfi(tmp_path):
 @pytest.mark.parametrize("extra, match", [
     (("--4dvar", "--tl", "identity", "--var4d-lbc"), "--var4d-lbc needs --var4d-lbc-first-guess"),
     (("--var4d-lbc",), "--var4d-lbc need --4dvar"),
+    (("--var4d-multi-interval",), "--var4d-multi-interval need --4dvar"),
     (("--4dvar", "--tl", "identity", "--var4d-lbc-end", "wrfda"), "--var4d-lbc-end need --var4d-lbc"),
     (("--jcdfi-use",), "--jcdfi-use need --4dvar"),
     (("--4dvar", "--jcdfi-penalty", "1000"), "--jcdfi-penalty need --jcdfi-use or --jcdfi-diag"),
@@ -258,11 +259,13 @@ def test_forecast_plan_and_its_refusals(tmp_path, capsys, monkeypatch):
     assert not (tmp_path / "out").exists()
 
 
-def test_door_hands_the_forecast_to_analyse(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("multi", (False, True))
+def test_door_hands_the_forecast_to_analyse(tmp_path, capsys, monkeypatch, multi):
     """The door's wiring (fakes for the forecast and the analysis): the forecast's slots are
     ``fgat``, its window model ``var4d.model``, its rerun ``var4d.nl_model`` with outer
     loops; the analysis is written as WRFDA's wrfvar_output and the bundle's notes carry
-    each loop's J; the temporary work directory is removed."""
+    each loop's J; the temporary work directory is removed.  ``--var4d-multi-interval``
+    reaches the forecast model, the recipe and ``--var4d-lbc-out``'s boundary."""
     import types
 
     from woof import backend
@@ -296,10 +299,12 @@ def test_door_hands_the_forecast_to_analyse(tmp_path, capsys, monkeypatch):
         seen.update(kw, obs=obs_)
         cg = [CGResult(it=i, xhat=None, j=[10.0 / i, 5.0 / i], g=[2.0, 1.0], iterations=1, j_final=5.0 / i,
                        g_final=1.0, lines=[f" minimize_cg {i:4d}"]) for i in (1, 2)]
-        return types.SimpleNamespace(cg=cg, wrf={"T": 1}, nobs=3, timings={"minimise_s": 0.0}, radiance=None)
+        return types.SimpleNamespace(cg=cg, wrf={"T": 1}, nobs=3, timings={"minimise_s": 0.0}, radiance=None,
+                                     lbc={"wrf": {}})
 
     written = {}
     monkeypatch.setattr(N, "ForecastModel", FakeModel)
+    monkeypatch.setattr(A, "write_var4d_lbc", lambda *a, **kw: written.update(lbc=kw) or {})
     monkeypatch.setattr(A, "analyse", fake_analyse)
     monkeypatch.setattr(A, "write_analysis_file", lambda fg, wrf, out: written.setdefault("wrfvar", Path(out)))
 
@@ -310,8 +315,12 @@ def test_door_hands_the_forecast_to_analyse(tmp_path, capsys, monkeypatch):
 
     monkeypatch.setattr(A, "write_bundle", fake_bundle)
     argv = _forecast_argv(tmp_path, obs, "--var4d-bin", "3600", "--max-ext-its", "2", "--ntmax", "50,75",
-                          "--wrfvar-output", str(tmp_path / "wrfvar_output"), first=fgs[0])
+                          "--wrfvar-output", str(tmp_path / "wrfvar_output"), "--var4d-lbc",
+                          "--var4d-lbc-first-guess", str(fgs[6]), "--var4d-lbc-out", str(tmp_path / "lbc"),
+                          *(("--var4d-multi-interval",) if multi else ()), first=fgs[0])
     assert main(argv) == 0, capsys.readouterr().err
+    assert made["multi_interval"] is multi and written["lbc"]["end_record"] == ("any" if multi else "first")
+    assert written["recipe"]["var4d"].get("multi_interval", False) is multi
     assert seen["fgat"] == ["s%d" % n for n in range(7)] and seen["max_ext_its"] == 2
     assert seen["ntmax"] == [50, 75]
     v = seen["var4d"]

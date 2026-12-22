@@ -493,12 +493,14 @@ and no `jb_factor`.
     (`analysis_boundary.rebase_first_record(..., end=)`).
 - **Refused.**
   - `ana02` not valid at the end of the first boundary interval
-    (`da_update_bc` divides by the interval).
+    (`da_update_bc` divides by the interval), unless the window runs over
+    several (`--var4d-multi-interval` below).
   - `fg02` not at the window's end.
   - A window that is not the boundary's first interval (it must start at
     the interval's start and end at its end): the end's share is divided
     by the interval, and `da_update_bc` writes it as the first record's
-    tendency.
+    tendency. With `--var4d-multi-interval` it must start at the first
+    interval's start and end at a later interval's end.
   - A TL model without `set_lbc_end`. The identity model has no boundary,
     so there the end only adds `Jl`.
   - `lbc` other than `"wrfda"`.
@@ -649,7 +651,8 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   with WRFPLUS's simplified physics in place of the namelist's (as
   `da_tl_model.inc` swaps them), linearised about every step of that
   forecast (`Window.forward(trajectory=...)`). The window covers the
-  boundary file's first interval; a window running past it is refused.
+  boundary file's first interval; a window running past it is refused, as
+  WRFDA refuses it, unless `--var4d-multi-interval` is given (below).
   `--tl identity` is WRFPLUS's `enable_identity`.
 - **Outer loops** (`--max-ext-its N`; `--ntmax` takes one count per loop,
   `50,75`) rerun the forecast in each loop after the first. The rerun starts
@@ -706,6 +709,25 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   `wrfvar_output`, `ana02` and, given `--boundary`, the updated
   `wrfbdy_d01`. Each outer loop's forecast rerun carries the end's share
   of the boundary increment.
+- **`--var4d-multi-interval`** (`ForecastModel(multi_interval=True)`, off by
+  default) lets the window run over several boundary intervals. This is
+  woof's own and has no WRFDA oracle: WRFDA stops there (`init_4dvar`,
+  `da_4dvar_io.inc:16-22`: "In 4D-Var assimilation window, lateral boundary
+  update is not allowed"). It is checked by dot products, by the TL against
+  the forward's differences, and against one interval cut in two.
+  - Each TL and AD step runs on the tables of the interval it starts in, as
+    WRF reads the next record at that step. Every interval must be a whole
+    number of steps.
+  - With `var4d_lbc` off, the start's perturbation fills the first interval's
+    tables and decays to zero at its end; the later records are not perturbed.
+    So the analysis depends on the first record's length: the same boundary
+    cut in two gives another analysis, by the edge's perturbation only (on a
+    30x20 lane the TL from an interior start agrees to 3e-8).
+  - With `--var4d-lbc`, the window must end at an interval's end. The end's
+    share goes into the last interval's tendencies, and `da_update_bc`'s rule
+    is applied to that record: it keeps its value and its tendency runs to
+    `ana02`. The first record is rebased as for any analysis. From Python,
+    pass `end_record="any"` to `write_var4d_lbc`.
 - **Gate.** tests/test_var_4dvar_cli.py runs the CLI as a child process
   against compiled WRFDA 4.7.1 on pb (docs/dev/WRFDA-4DVAR-PLAN.md,
   "4D.6.A4"). The L1 lane passes at one and two loops, and at one loop
@@ -2269,8 +2291,7 @@ same files and test module). Exact mode, Mac host and pb:
 - FGAT with outer loops or PREPBUFR observations.
 - WRFDA's `A2C` and cloud control variables; pseudo-observations other than `u`, `v`, `t`, `q`.
 - 4D-Var: the multi-resolution driver's outer loops
-  (`multi_inc` with `max_ext_its > 1`), windows longer than one
-  boundary interval, and binomial checkpoint schedules
+  (`multi_inc` with `max_ext_its > 1`), and binomial checkpoint schedules
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.

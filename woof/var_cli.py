@@ -244,6 +244,8 @@ def register_cli(subparsers):
                         "dnw correction")
     v.add_argument("--var4d-ph", choices=("zero", "hydrostatic"), default="zero",
                    help="the TL start's g_ph: zero as WRFDA (default) or the opt-in hydrostatic g_ph")
+    v.add_argument("--var4d-multi-interval", action="store_true",
+                   help="allow a window past the boundary file's first interval (woof's own: WRFDA stops there)")
     v.add_argument("--var4d-lbc", action="store_true",
                    help="WRFDA var4d_lbc: the boundary at the window's end in the control (needs "
                         "--var4d-lbc-first-guess and --var4d-lbc-out)")
@@ -441,7 +443,8 @@ def main(args) -> int:
     if getattr(result, "lbc", None) is not None:
         from woof.da.var.analysis import write_var4d_lbc
 
-        paths = write_var4d_lbc(result, args.first_guess, args.var4d_lbc_out, wrfbdy=args.boundary)
+        paths = write_var4d_lbc(result, args.first_guess, args.var4d_lbc_out, wrfbdy=args.boundary,
+                                end_record="any" if args.var4d_multi_interval else "first")
         summary["var4d_lbc"] = {k: str(v) for k, v in paths.items() if k != "receipt"}
     print(f"var: {result.nobs} observations, {sum(r.iterations for r in result.cg)} iterations, "
           f"minimise {result.timings['minimise_s']:.1f} s; bundle {args.out}")
@@ -678,6 +681,7 @@ _VAR4D_FLAGS = (("--var4d-bin", "var4d_bin", None), ("--time-step", "time_step",
                 ("--boundary", "boundary", None),
                 ("--namelist", "namelist", None), ("--scheme", "scheme", []), ("--work", "work", None),
                 ("--wrfvar-output", "wrfvar_output", None),
+                ("--var4d-multi-interval", "var4d_multi_interval", False),
                 ("--var4d-lbc", "var4d_lbc", False), ("--var4d-lbc-first-guess", "var4d_lbc_first_guess", None),
                 ("--var4d-lbc-out", "var4d_lbc_out", None), ("--var4d-lbc-end", "var4d_lbc_end", "total"),
                 ("--var4d-hybrid-increment", "var4d_hybrid_increment", "add"),
@@ -913,6 +917,8 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     recipe = {"time_window": [tmin[:19], tmax[:19]], "var4d_bin": bins["var4d_bin"], "time_step": time_step,
               "num_fgat_time": bins["num_fgat_time"], "model": args.tl, "press": args.var4d_press,
               "ph": args.var4d_ph}
+    if args.var4d_multi_interval:
+        recipe["multi_interval"] = True
     if forecast:
         recipe.update(trajectory=trajectory, nonlinear_model=args.nl_model,
                       boundary={"name": Path(args.boundary).name, "sha256": _sha256(args.boundary)},
@@ -956,7 +962,8 @@ def _var4d_forecast(args, plan: dict, kw: dict, work: Path, write) -> None:
     model = ForecastModel(args.first_guess, args.boundary, Path(args.namelist).read_text(), work,
                           nslots=len(args.fgat_obs), steps_per_slot=plan["steps_per_slot"],
                           time_step=var4d.time_step, window=args.tl == "window", nonlinear=args.nl_model,
-                          scheme_selectors=plan["schemes"], write=write)
+                          scheme_selectors=plan["schemes"], write=write,
+                          multi_interval=args.var4d_multi_interval)
     if args.tl == "window" or plan["trajectory"] == "forecast":
         first = model.first()
         if plan["trajectory"] == "forecast":

@@ -746,9 +746,9 @@ observation type of 3D-Var, FGAT and 4D-Var; docs/var.md, "Lightning", has the m
   (`validate_km_opt`), so `--nl-model window` makes the window's own
   binary64 run the nonlinear model, as the L1 harness
   (tests/_var4d_l1_case.py) does.
-- **Not ported here.** A window longer than one boundary interval, and an
-  adaptive time step (both refused). Each is a forecast feature, not a DA
-  one.
+- **Not ported here.** An adaptive time step (refused). A window longer than
+  one boundary interval is refused unless `--var4d-multi-interval` is given
+  (2026-12-21, woof's own; docs/var.md).
 - **Slots for the other 4D items.** `_var4d_kwargs` in `woof/var_cli.py`
   still refuses `--var4d-lbc`, `--jcdfi-use`, `--multi-inc`, the radiances
   and the hybrid by name. Each one's flag goes in `_VAR4D_FLAGS` and its
