@@ -720,6 +720,7 @@ def admit_resident_road(exp, decision=None, *, machine=None, estimate=None,
 
     free = int(machine.vram_bytes)
     narrowed = None
+    remedy = {}
     if estimate is None:
         from woof.core.smag_rows import pin_smag_rung
         pin_smag_rung(None)  # an earlier forecast's rung is not this one's
@@ -730,16 +731,28 @@ def admit_resident_road(exp, decision=None, *, machine=None, estimate=None,
             fit = preflight.fit_resident_smag_rung(exp, price, free)
             if fit is not None:
                 narrowed, estimate = fit
+            else:
+                from woof.core.resident_admission import RESIDENT_REMEDY
+                remedy = {"remedy": RESIDENT_REMEDY + " (the lowest "
+                          "Smagorinsky memory rung was tried and does not "
+                          "fit either)"}
     record = admit(what, resident_forecast_terms(estimate),
                    free_bytes=free,
                    stage="while building the domain state or attaching its "
-                         "physics", envelope=True)
+                         "physics", envelope=True, **remedy)
     if narrowed is not None:
         from woof.core.smag_rows import pin_smag_rung, rung_text, smag_rung
         if narrowed != smag_rung():
             print(f"{what}: {rung_text(narrowed)}, so the forecast fits the "
                   f"card's {free / 2**30:.2f} GiB free; this changes speed, "
                   "never bytes", flush=True)
+            if narrowed[1]:
+                run = exp.root.run
+                saved = 8 * int(run.nx) * int(run.ny) * int(run.nz)
+                print(f"{what}: the price is an estimate; if the run still "
+                      "runs out of card memory, set WOOF_SMAG_UV_FACES=0 "
+                      f"(frees {saved / 2**30:.2f} GiB, slower u/v stresses) "
+                      "or use [tiles] mode = 'auto'", flush=True)
             record = dict(record, smag_rows_per_launch=narrowed[0],
                           smag_uv_faces_stored=narrowed[1])
             pin_smag_rung(narrowed)

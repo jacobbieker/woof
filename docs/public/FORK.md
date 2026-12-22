@@ -729,6 +729,13 @@ Scaled to 1797x1057x50 against a 1.70 s step (an estimate, not measured on
 a 96 GB card) that is about 2% of a step at two rows, 7% at one and 15% at
 one row without the coefficients. A nest tree, several cards and the
 prepared-tree doors (met_em, WRF input) do not go down the ladder.
+The prices are estimates from the itemized arrays, not measurements at this
+size, and their error at 96 GB is unknown: full HRRR is admitted 0.05 to
+0.10 GiB under 94.47 GiB free. A forecast that does not fit at any rung is
+refused before anything is allocated, naming `[tiles] mode = 'auto'`. If an
+admitted run still runs out of card memory, `WOOF_SMAG_UV_FACES=0` frees the
+stored coefficients (0.71 GiB at 1797x1057x50, stresses 6.8 ms to 26.2 ms a
+pass in the measurement above).
 Their vertical diffusion takes up to eight rows per launch with the
 K and density averages and rdz formed once (`wrf_smag_vd_s_multi`,
 byte-identical; `WOOF_SMAG_VD_MULTI=0` restores one launch per row).
