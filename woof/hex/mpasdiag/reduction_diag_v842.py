@@ -62,6 +62,7 @@ from woof.core import clwrf as _clwrf
 from woof.core import rasm as _rasm
 from woof.core.native_surface_diagnostics import MEANS, SURFACE
 
+from ._registry import add_diag_field
 from .utils import Direction
 
 GROUP = "diagnostics"
@@ -204,13 +205,7 @@ def extend_registry(root, active: set[str]) -> None:
         package = row["gates"][0]
         if package not in active:
             continue
-        if struct.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(struct, "var", {
-                "name": name, "type": "real", "dimensions": " ".join(row["dimensions"]),
-                "units": row["attrs"]["units"], "description": row["attrs"]["long_name"],
-                "default_value": "0.0", "packages": package})
-        if stream is not None and stream.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(stream, "var", {"name": name, "packages": package})
+        add_diag_field(struct, stream, name, row, package)
     if ENERGY_PACKAGE in active and stream is not None and stream.find("./var[@name='gsw']") is None:
         ET.SubElement(stream, "var", {"name": "gsw", "packages": ENERGY_PACKAGE})
 
