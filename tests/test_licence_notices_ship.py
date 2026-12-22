@@ -362,6 +362,9 @@ NOTICE_CARRIERS: tuple[str, ...] = (
     # CORE-MATH's correctly rounded binary64 tanh (MIT), MALI's RKIND 8 tanh
     # (root NOTICE, "FP64 libm transcriptions").
     "woof/core/kernels/cr_tanh_flt64.cuh",
+    # CORE-MATH's correctly rounded binary64 asin (MIT), the corrected-mode
+    # stand-in for glibc's (root NOTICE, "FP64 libm transcriptions").
+    "woof/core/kernels/cr_asin_flt64.cuh", "woof/core/kernels/cr_cos_flt64.cuh",
     "woof/core/rrtmgp.py",
     "woof/core/ruc.py",
     "woof/core/thompson_aerosol_contract.py",
@@ -473,6 +476,8 @@ _NOT_FDLIBM = {
     "wrf471_log10f.cuh": ("wrf471_log10f", "wrf471_log10f_special"),
     # CORE-MATH's binary64 tanh (MIT notice inline), not FDLIBM's: no expm1.
     "cr_tanh_flt64.cuh": ("as_tanh_database", "as_tanh_zero", "cr_tanh"),
+    # g239:: names forwarding to woof's wcr_atan (f64cr.cuh), not FDLIBM.
+    "cr_trig64_g239.cuh": ("g239_atan",),
 
     # GFDL wrappers call portable_libm64 plm_log, gfk_log10 or glibc_atanf;
     # the copied reductions remain in those separately noticed headers.

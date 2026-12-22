@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
+  shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
+  They are the band's own.
+- Partial-depth bands (`partial_nest`) on `woof go`'s prepared domain tree write checkpoints at
+  `restart_interval_s` and resume with `--restart`; they wrote none and refused the resume. The
+  resumed run is the continuous run word for word (`tests/test_partial_nest_restart.py`). A WRF
+  restart file is still refused with a band. Runs without a band are unchanged.
 - MPAS-Ocean, E3SM lane: `config_vert_advection_method = 'remap'` (E3SM's vertical Lagrangian remap)
   runs in the split-explicit, AB2 and split-implicit steps with a separate add-on; without it the
   option is refused, as before. E3SM remaps with PPR, whose licence keeps it out of WOOF: no part
@@ -45,6 +52,33 @@ releases and is kept as upstream wrote it.
   level, with one-level edges at columns that carry the diagonal terms, and with one level in all
   (correction `woof_e3sm_redi_short_edges`); both modes refused them. Exact mode still does, since E3SM reads outside the column there. Meshes that ran
   before give the same words.
+- Corrected-mode correctly rounded trig where only glibc's existed: E3SM's coupler flux
+  (`psimhu`'s atan) and coupler interval now run in correct mode (the default) without
+  `WOOF_GLIBC239_LIBM64` (0 differing words on every fixture case but the flux's diurnal COARE
+  cold start: 6 words, at most 4 ulp). E3SM's orbital ocean
+  albedo (`shr_orb_decl`/`shr_orb_cosz`) is ported: word-exact in exact mode with the opt-in,
+  within 1 ulp in correct mode. CORE-MATH asin (MIT) is in `cr_asin_flt64.cuh`, and the
+  stand-ins are `cr_trig64_g239.cuh`. Exact mode is unchanged and still needs the opt-in.
+  Runs that already ran are unchanged: these runs were refused before.
+- Default-word changes in correct mode (approved 2026-12-21):
+  - **MPAS-Ocean RKIND 8 on a sphere.** The mesh fit's asin (`mpas_initialize_deriv_two`,
+    corrected mode without `WOOF_GLIBC239_LIBM64`) moves from each backend's platform asin to
+    CORE-MATH's correctly rounded asin (`cr_asin_flt64.cuh`). The mesh fit is now the same
+    words on CUDA, Metal and host, and closer to glibc's.
+    - On the level-3 test sphere after 10 steps (Mac host), 52,830 of 35.7M output words
+      change, with the largest change relative to its field's largest word at 1.5e-12
+      (`derivTwo`).
+    - Against the glibc opt-in's run, the differing words fall from 51,590 to 12,304, and
+      `derivTwo`'s error relative to the field's largest word falls from 1.5e-12 to 6.7e-15.
+    - On the deriv_two oracle's three spheres, `derivTwo`'s error against v8.4.2 falls from
+      8.2e-12 to 3.7e-15 relative (unit sphere).
+  - **Ocean coupling longwave.** `extract_gfs_v17_step_fluxes`,
+    `extract_noahmp_step_fluxes` and the MPAS-physics `extract_mpas_step_fluxes` take `T**4` as `(T*T)*(T*T)`, the same words on every
+    backend; `T ** 4` was each array library's pow. On 268-325 K, the new words differ from
+    the old on 52 % of temperatures on the Mac host (at most 2 ulp) and on 99.4 % on Metal
+    (at most 577 ulp, Metal's pow). On the MPAS-physics path's skin range, 180-340 K, the share is 49.9 % on
+    the host (at most 2 ulp) and 99.4 % on Metal (at most 594 ulp).
+  - No pinned digest or tolerance moved; exact mode and the glibc opt-in are unchanged.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
   measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;

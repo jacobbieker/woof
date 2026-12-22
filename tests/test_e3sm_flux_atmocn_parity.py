@@ -12,9 +12,10 @@ PROVENANCE.md). When ``GFORTRAN`` (or gfortran on PATH),
 ``WOOF_E3SM_V320_SOURCE`` and ``WOOF_MCT_SOURCE`` are set, the fixture
 itself is rebuilt and compared.
 
-``psimhu`` calls glibc's binary64 ``atan`` (LGPL): the port runs only with
-the opt-in transcription (``WOOF_GLIBC239_LIBM64=1``, the ``glibc239``
-fixture here) and is refused by name without it.
+``psimhu`` calls glibc's binary64 ``atan`` (LGPL): the port is word-exact
+with the opt-in transcription (``WOOF_GLIBC239_LIBM64=1``, the ``glibc239``
+fixture here); without it corrected mode takes the correctly rounded atan
+(within 1 ulp per call; measured here) and exact mode is refused by name.
 
 THE BREAKAGES THESE PREVENT
 ---------------------------
@@ -27,8 +28,9 @@ THE BREAKAGES THESE PREVENT
    iteration, the minimum wind, dead models, the mask and emask on both
    sides of their bounds, calm, stable, unstable and neutral points, and
    every stop (E3SM's and MCT's).
-4. The default path running LGPL code: without the opt-in the port refuses
-   by name and the source holds no kernel.
+4. The default path running LGPL code: without the opt-in exact mode
+   refuses by name, the mask's source holds no flux kernel and corrected
+   mode's holds no glibc text; corrected mode's words are pinned.
 5. A gate that cannot fail: mutated kernels, constants and switches must
    mismatch or change the outcome.
 6. The default changed: nothing in woof/ calls this.
@@ -179,14 +181,45 @@ def test_without_the_opt_in_no_lgpl_code_is_compiled(monkeypatch):
     src = fxe.module_source()
     assert "g239_atan(" not in src.split("#ifdef WOOF_GLIBC239_TRIG64")[0]
     assert "#define WOOF_GLIBC239_TRIG64" not in src
+    assert fxe.trig_route(fxe.FluxOptions()) == "cr"
+    cr = fxe.module_source("cr")
+    assert "#define WOOF_TRIG64_CR 1" in cr and "return wcr_atan(x);" in cr
+    assert "SINCOSTAB" not in cr and "branred" not in cr
 
 
 @requires_gpu
-def test_the_default_refuses_by_name(monkeypatch):
+def test_exact_mode_refuses_without_the_opt_in(monkeypatch):
     monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
     fxe._module_on.cache_clear()
-    with pytest.raises(fxe.FluxRefusal, match="atan.*WOOF_GLIBC239_LIBM64=1"):
-        fx.run_gpu(_case("explicit_default"))
+    with pytest.raises(fxe.FluxRefusal, match="exact mode.*atan.*WOOF_GLIBC239_LIBM64=1"):
+        fx.run_gpu(_case("explicit_default"), physics_mode="exact")
+    with pytest.raises(ValueError, match="physics_mode"):
+        fxe.FluxOptions(physics_mode="strict").check()
+
+
+#: corrected mode without the opt-in (woof's correctly rounded atan): per case, xao words that differ from
+#: E3SM's glibc words and the largest ulp distance. Measured on the Mac host and Metal, 2026-12-21: the
+#: fixture's atan arguments land where glibc's atan is correctly rounded (it is not on ~0.02 % of
+#: arguments in [-50, 50], always by 1 ulp), except in the diurnal COARE cold start: 6 words, at most
+#: 4 ulp (measured on the Mac host).
+CORRECTED_ULPS = {name: (0, 0.0) for name in (
+    "explicit_default", "implicit_stress", "gustiness", "coldair_outbreak", "implicit_gust_coldair",
+    "converges_early", "dead_models", "dead_implicit_gust", "high_minwind", "one_iteration", "coare_implicit",
+    "coare_implicit_coldair_gust", "coare_dead_implicit", "ua_explicit", "ua_coldair_gust", "ua_dead",
+    "diurnal_cold_start", "diurnal_restart", "diurnal_restart_coldair", "diurnal_daily",
+    "diurnal_not_prognostic", "diurnal_converges", "diurnal_one_iteration", "diurnal_dead",
+    "diurnal_coare_implicit", "diurnal_coare_cold_start")}
+CORRECTED_ULPS["diurnal_coare_cold_start"] = (6, 4.0)
+
+
+@requires_gpu
+def test_corrected_mode_takes_the_correctly_rounded_atan(monkeypatch):
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    fxe._module_on.cache_clear()
+    try:
+        assert fx.measure_ulps("correct") == CORRECTED_ULPS
+    finally:
+        fxe._module_on.cache_clear()
 
 
 @requires_gpu
@@ -331,7 +364,8 @@ def test_waves_isotopes_and_bad_arrays_are_refused(glibc239, monkeypatch):
     import cupy as cp
     case = _case("explicit_default")
     real = fx.options_for
-    monkeypatch.setattr(fx, "options_for", lambda c: fxe.FluxOptions(**{**real(c).__dict__, "wav_atm_coup": "twoway"}))
+    monkeypatch.setattr(fx, "options_for", lambda c, *m: fxe.FluxOptions(**{**real(c, *m).__dict__,
+                                                                              "wav_atm_coup": "twoway"}))
     with pytest.raises(fxe.FluxRefusal, match="wave"):
         fx.run_gpu(case)
     monkeypatch.setattr(fx, "options_for", real)
@@ -428,8 +462,8 @@ def _caught(case_name):
 ])
 def test_a_mutated_kernel_is_caught(glibc239, monkeypatch, original, mutated, case):
     real = fxe.module_source
-    assert real().count(original) == 1, original
-    monkeypatch.setattr(fxe, "module_source", lambda: real().replace(original, mutated))
+    assert real("glibc239").count(original) == 1, original
+    monkeypatch.setattr(fxe, "module_source", lambda trig=None: real(trig).replace(original, mutated))
     fxe._module_on.cache_clear()
     try:
         assert _caught(case)

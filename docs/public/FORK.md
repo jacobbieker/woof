@@ -37,6 +37,9 @@ specifics here.
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
   - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
+  - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
+  - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
+  - [Hex reads outside an allocation: refusals and zeroed scratch (W09)](#hex-reads-outside-an-allocation-refusals-and-zeroed-scratch-w09)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
@@ -2123,6 +2126,77 @@ config_convection_scheme=cu_ntiedtke` is an opt-in that removes most of it (Gulf
 cloud water and does not meet the coupled wake gate. No default changed. Numbers and caveats: PHYSICS.md, "Hex
 `convection_permitting` on warm-pool oceans".
 
+### Thompson cloud-collection table overrun (OB1)
+
+MPAS and WRF Thompson read the cloud-water collection efficiency by rain and
+snow as `t_Efrw(idx, int(mvd_c*1e6))` and `t_Efsw(...)`
+(`module_mp_thompson.F:1994`, `:2183`). The second index has no upper clamp, so
+once the droplet mean volume diameter reaches 101 um the read leaves the
+100-wide table and `prr_rcw`, `pnc_rcw`, `prs_scw` and `pnc_scw` take the
+memory after it. Fixed `nt_c` (1e8 to 3e8 per m3, `mp_thompson`) cannot get
+there; prognostic `nc` (`mp_thompson_aerosols`) can, in thin low-number cloud.
+In correct mode (the default) hex clamps the index at 100, the table edge, as
+`idx` is already clamped (finding OB1, `--physics-correct-skip OB1` turns it
+off). In exact mode the upstream read is kept and the kernel counts each
+overrun; the step then stops with a message naming OB1, through the deferred
+device check (no extra host sync). Both Thompson slots declare OB1, so exact
+words are unchanged wherever the read stays in the table. Index words are held
+in `components/hex/tests/mpas_ob1_v842/fixtures/ob1_efrw_words.json`.
+The WRF route's Thompson (`woof/core`) is a separate port and is not changed
+here.
+
+### Kain-Fritsch lookup-table overrun (OB2)
+
+`TPMIX2` and `TPMIX2DD` index the flat KF lookup buffer (TTAB, QSTAB, THE0K,
+ALU; 110423 words) with `IPTB` and `ITHTB` unbounded
+(`module_cu_kfeta.F:2404-2431`, `:2691-2713`). WRF prints a diagnostic when
+`IPTB >= 220` or `<= 1`, or `ITHTB >= 250` or `<= 1`, and reads on: past
+column 250 it reads the next TTAB column, past row 220 another table, and
+far enough it leaves the buffer. In correct mode (the default, finding OB2,
+`--physics-correct-skip OB2` turns it off) hex clamps `IPTB` to 1..219 and
+`ITHTB` to 1..249, so every read stays in its own table. In exact mode the
+upstream reads stay word for word, including those that land in the wrong
+table; the kernel counts a read that leaves the buffer and the step then
+stops with a message naming OB2, through the deferred device check. On the
+oracle's 11776-column deck 1252 columns have an index outside the clamp range
+and 415 of them change words in correct mode (63811 words); none leaves the
+buffer, so exact mode does not refuse there. The WRF route's KF
+(`woof/core/kernels/kf.cu`) is a separate port that clamps the flat table
+offset; it is not changed. Words:
+`components/hex/tests/mpas_ob2_v842/fixtures/ob2_kf_words.npz`.
+
+### Hex reads outside an allocation: refusals and zeroed scratch (W09)
+
+Where the pinned MPAS source reads outside an array, or a word nothing wrote, hex no longer carries the read
+("native-defect parity"). Exact mode keeps the upstream read and refuses where it leaves the allocation; correct
+mode (the default) refuses the truly undefined cases, zeroes scratch that a poison test shows is never consumed
+(`WOOF_SCRATCH_POISON=ff` and `=00` give the same words), and defines a value elsewhere (findings OB1-OB5).
+This change has no default word changes. It refuses, with `ConfigurationRefusal` or `UndefinedReadRefusal`:
+`aer_opt` outside 0-3 (`module_ra_rrtmg_sw.F:9331-9335`); a YSU column whose top is below 500 m (`get_pblh`
+walks past `kte`, `bl_ysu.F90:1625,1655,1673`); GF shallow closure above 9 (`xff_shal` has 9 words,
+`module_cu_gf.mpas.F:5008-5010`); a NaN potential evaporation in Noah (neither `ETP` branch runs, `ETA` stays
+unset, `module_sf_noahlsm.F:2004`); a sf_mynn or MYNN-SFC v6.0 psi lookup at a negative table index
+(`sf_mynn.F90:2135-2228`; MYNN-SFC v6.1.0 guards its six unstable lookups itself). It zeroes YSU
+`tke_ysu(kte)` (`bl_ysu.F90:1279`), MYNN `ql` in `mym_condensation`, `bp(kte)` in `mym_predict` and the
+`kts-1` downdraft reads of the DDMF sum (`bl_mynn_subroutines.F90:6233-6240`). Poison runs: the 24-column YSU
+oracle deck and the RP7 MYNN column (DDMF and TKE budget on) give the same words with either byte and on main.
+Tests: `components/hex/tests/test_w09_oob_refusals_v842.py`.
+
+Correct mode defines three more such reads; exact mode refuses each. OB3: with a 3-D `aod5503d` and
+`aer_angexp_opt` 1 or 2 the RRTMG-SW aerosol optics leave `aod550spc3d` unset
+(`module_ra_rrtmg_sw_aerosols.F:278-286`); correct mode spreads each layer's 550 nm depth over the bands
+with the 2-D path's rate (`ConfigurationRefusal` without it). OB4: a one-level ozone climatology read at
+exactly that level's pressure leaves the table (`module_ra_rrtmg_vinterp.F:148-170`); correct mode takes
+the level's ozone, exact mode raises `UndefinedReadRefusal`, and an empty table is refused in both. OB5:
+MYNN's downdraft passes an unset `qcn` to its first condensation call (`bl_mynn_subroutines.F90:7585-7589`,
+only with `config_mynn_edmf = 1` and `config_mynn_edmf_dd = 1`); correct mode starts it at 0. No MPAS input reaches OB3 or OB4 (the driver
+passes `aer_angexp_opt` 3 and the 59-level ozone table), so they are keywords on `aerosol_optics` and
+`rrtmg_swrad` and not in the suite ledger; OB5 is ledger row `OB5` and its images are left out of the
+ahead-of-time pack (no preset sets `edmf_dd`). The RRFS MYNN-SFC `qstar` read is not corrected: the only
+reader, `m_land_yang_2008`, computes `qstar2` and never uses it (`zq = zt`), so no output word depends on it.
+Fixtures for torch-hex: `components/hex/tests/w09_fixtures/` (uint32 words), gated by
+`components/hex/tests/test_w09_correct_definitions_v842.py`.
+
 ## Chemistry, smoke and fire
 
 ### Inventory temporal profiles
@@ -3017,8 +3091,12 @@ friends). So far:
   (scheme 1, implicit stress), UA (scheme 2, explicit stress) and the
   diurnal cycle (`flux_diurnal`, over scheme 0 or COARE, its warm-layer
   state in xao). real(r8), word-exact on CUDA and Metal against the
-  routines compiled verbatim on MCT. It calls glibc's atan, so it runs
-  only with `WOOF_GLIBC239_LIBM64=1` and is refused by name without it.
+  routines compiled verbatim on MCT. It calls glibc's atan: exact mode
+  (`FluxOptions.physics_mode='exact'`) needs `WOOF_GLIBC239_LIBM64=1` and
+  is refused by name without it; correct mode (the default) takes the
+  correctly rounded atan (`cr_trig64_g239.cuh`, within 1 ulp of glibc's;
+  0 differing words on 25 of the 26 fixture cases, 6 words by at most 4 ulp
+  in the diurnal COARE cold start).
   Refused by name: the combinations where E3SM's own result is undefined
   (COARE with the explicit stress reads an absent array; UA and the
   diurnal scheme 0 with the implicit stress read an unset `vscl`), the
@@ -3026,9 +3104,14 @@ friends). So far:
 - The coupler's ocean albedos, E3SM v3.2.0's `seq_flux_ocnalb_mct`
   (`woof/hex/coupled/ocnalb_e3sm.py`, opt-in): `flux_albav`'s namelist
   albedos and radiative fractions, or the net shortwave from xao's
-  albedos, with E3SM's and MCT's stops. real(r8), word-exact on CUDA and
-  Metal against the routine compiled verbatim on MCT. The orbital albedo
-  is refused by name.
+  albedos, or the orbital albedo (`shr_orb_decl`, `shr_orb_cosz` and the
+  `cosz**1.7` albedos; the orbit and the domain's coordinates passed per
+  call), with E3SM's and MCT's stops. real(r8), word-exact on CUDA and
+  Metal against the routine and `shr_orb_mod` compiled verbatim on MCT.
+  The orbital branch calls glibc's sin, cos and asin: exact mode needs
+  `WOOF_GLIBC239_LIBM64=1` and is refused by name without it; correct mode
+  (the default) takes the correctly rounded ones (6 xao words of the
+  orbital fixture cases differ, each by 1 ulp).
 - The coupler's ocean-input accumulation, E3SM v3.2.0's `prep_ocn_accum`
   and `prep_ocn_accum_avg` over MCT's `mct_avect_accum`/`mct_aVect_avg`
   (`woof/hex/coupled/ocn_accum_e3sm.py`, opt-in): the merged x2o summed
@@ -3042,8 +3125,11 @@ friends). So far:
   ocean's alarm; the o2x and a2x maps and the sea-ice merge on the sea
   ice's; then the fractions), with the components' exports scripted.
   real(r8), word-exact on CUDA and Metal against E3SM's own routines cut
-  verbatim, linked and driven in that order on MCT. Like the flux it needs
-  `WOOF_GLIBC239_LIBM64=1`; the wave couplings are refused by name.
+  verbatim, linked and driven in that order on MCT. Like the flux, exact
+  mode needs `WOOF_GLIBC239_LIBM64=1` and correct mode takes the correctly
+  rounded atan (0 differing words on every fixture); the wave couplings
+  are refused by name, as is the orbital albedo inside the interval (its
+  orbit and coordinates are not passed through yet).
   Per-step inputs (`nextsw_cday`, `flux_epbalfact`, the runoff, land-ice
   and wave exports) go through `set_inputs`. A `seq_frac_set` stop
   comes through the chain.
@@ -3221,6 +3307,19 @@ friends). So far:
   (`landIceDraft` is a diagnostic only). Calving momentum is refused by
   name.
 
+- MPAS-Ocean out-of-bounds reads (W09, no default word changes): a computed
+  cell with `maxLevelCell < 1` is refused at mesh set-up in both modes,
+  naming the cell count (zMid and KPP's surface layer index level 0, before
+  the column; none of the oracle decks or presets has one). The del4
+  scratch (`delsq_u`, `delsq_vorticity`, `delsq_divergence`) is zeroed, not
+  left uninitialised: NaN-filled or zero-filled, every del4 oracle case
+  gives the same words (a regression test holds it). The dry-edge 0/0 of
+  the split step's baroclinic forcing and the barotropic transport
+  (`layerThicknessEdge` summing to 0) stays as v8.4.2 writes it: no edge on
+  any oracle deck sums to 0 (1,086 launches checked, 0 zero-thickness
+  edges; a land edge's level 0 always enters the sum and is wet), so there
+  is no corrected-mode definition.
+
 Limits: Albany's higher-order solvers are refused by name. The sea-ice
 remap computes its init geometry (frames, moments, MPAS's RBF
 coefficients) itself, and refuses halo exchanges and periodic planar
@@ -3302,8 +3401,9 @@ and ported to the device.
   atmosphere and ocean cell areas are checked to agree to 1e-6 (the `rtol` of `CopyMapper.check_areas`), so
   cross-component area consistency is at that level, not 1e-12. A book that compared no exchange fields, or not
   every one, fails the gate; so does a zero content with a nonzero error.
-- **Reproducibility.** Corrected-mode sphere runs use each backend's platform asin, so they are not
-  word-reproducible across CUDA, Metal and host. Under the opt-in (`WOOF_GLIBC239_LIBM64=1`) they are.
+- **Reproducibility.** Corrected-mode sphere runs take CORE-MATH's correctly rounded asin
+  (`cr_asin_flt64.cuh`), not each backend's platform asin, so the mesh fit is the same words on CUDA, Metal
+  and host. Under the opt-in (`WOOF_GLIBC239_LIBM64=1`) the run is glibc's words.
 - **Opt-in.** Uncoupled runs are byte-identical to main (all 482
   variables, x1.40962, 1 h).
 - **Snow and runoff (X3-b).** The frozen part of the atmosphere's
@@ -3610,7 +3710,8 @@ either), the interface is a lid for the closure's vertical fluxes, and
 resolved buildings (`obstacle_opt`) must stay below the band's top zone.
 A band may run another microphysics scheme than its parent (Kessler in
 an LES leaf) one-way, when the edge maps the band's species name for
-name. Bands write no checkpoints and cannot resume.
+name. A tree with bands writes checkpoints and resumes (`--restart`) word
+for word; it does not start from a WRF restart file (wrfrst).
 
 ### Terrain drag on nests
 

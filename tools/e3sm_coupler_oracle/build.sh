@@ -70,15 +70,20 @@ if [[ $# -eq 4 ]]; then
     check "${icepack}" icepack
 fi
 
+# Apple clang (macOS) refuses mpi-serial's implicit declarations unless told they are warnings
+cflags="-O0 -std=gnu89"
+if "${cc}" --version 2>&1 | grep -q 'Apple clang'; then
+    cflags+=" -Wno-error=implicit-function-declaration -Wno-error=int-conversion"
+fi
 # MCT, out of tree: a copy of the pinned sources, configured and built here;
 # rebuilt whenever the compilers, the flags or the sources' digests change
 stamp="FC=${fc[*]} $("${fc[@]}" --version | head -1) CC=${cc} $("${cc}" --version | head -1)"
-stamp+=" FCFLAGS=-O0 -ffp-contract=off CFLAGS=-O0 -std=gnu89 $(grep '  mct/' "${script_dir}/SOURCES.sha256" | cksum)"
+stamp+=" FCFLAGS=-O0 -ffp-contract=off CFLAGS=${cflags} $(grep '  mct/' "${script_dir}/SOURCES.sha256" | cksum)"
 if [[ ! -f "${build_dir}/mct/mct/libmct.a" || "$(cat "${build_dir}/mct.stamp" 2>/dev/null)" != "${stamp}" ]]; then
     rm -rf "${build_dir}/mct" "${build_dir}/mct.stamp" && cp -R "${mct}" "${build_dir}/mct"
     ( cd "${build_dir}/mct" && rm -f Makefile.conf config.h config.status config.log \
         && ./configure --enable-mpiserial FC="${fc[*]}" CC="${cc}" FCFLAGS="-O0 -ffp-contract=off" \
-               CFLAGS="-O0 -std=gnu89" > configure.log 2>&1 \
+               CFLAGS="${cflags}" > configure.log 2>&1 \
         && make > make.log 2>&1 ) || { echo "MCT did not build; see ${build_dir}/mct/*.log" >&2; exit 4; }
     printf '%s' "${stamp}" > "${build_dir}/mct.stamp"
 fi
@@ -565,8 +570,8 @@ echo "built ${build_dir}/run_seq_frac"
 # only those of the three routines cut, 24, 28 and 30) plus harness setters
 # for the private seq_flux_atmocn_minwind and seq_flux_mct_albdif/albdir
 # (seq_flux_readnl_mct reads them from the namelist).
-# Compiled verbatim: shr_kind_mod, shr_const_mod, water_isotopes and
-# shr_flux_mod.  mct_mod is written as for the fractions, with its
+# Compiled verbatim: shr_kind_mod, shr_const_mod, shr_orb_mod,
+# water_isotopes and shr_flux_mod.  mct_mod is written as for the fractions, with its
 # `use shr_const_mod` (seq_flux_mct takes SHR_CONST_PI through it).
 # flux_standins_base.F90 and flux_standins.F90 hold the rest (no
 # arithmetic).
@@ -611,6 +616,7 @@ fflags=(-c -cpp -O0 -ffp-contract=off -ffree-line-length-none "${mctinc[@]}")
 "${fc[@]}" "${fflags[@]}" "${e3sm}/share/util/shr_kind_mod.F90"
 "${fc[@]}" "${fflags[@]}" "${e3sm}/share/util/shr_const_mod.F90"
 "${fc[@]}" "${fflags[@]}" "${script_dir}/flux_standins_base.F90"
+"${fc[@]}" "${fflags[@]}" "${e3sm}/share/util/shr_orb_mod.F90"
 "${fc[@]}" "${fflags[@]}" "${e3sm}/share/util/water_isotopes.F90"
 "${fc[@]}" "${fflags[@]}" "${e3sm}/share/util/shr_flux_mod.F90"
 "${fc[@]}" "${fflags[@]}" mct_mod.F90
@@ -618,14 +624,45 @@ fflags=(-c -cpp -O0 -ffp-contract=off -ffree-line-length-none "${mctinc[@]}")
 "${fc[@]}" "${fflags[@]}" seq_flux_cut.F90
 "${fc[@]}" "${fflags[@]}" "${script_dir}/run_flux_atmocn.F90"
 "${fc[@]}" "${fflags[@]}" "${script_dir}/run_flux_ocnalb.F90"
-"${fc[@]}" -o "${build_dir}/run_flux_atmocn" $(ls ./*.o | grep -v run_flux_ocnalb.o) "${mctlib[@]}"
-"${fc[@]}" -o "${build_dir}/run_flux_ocnalb" $(ls ./*.o | grep -v run_flux_atmocn.o) "${mctlib[@]}"
+"${fc[@]}" "${fflags[@]}" "${script_dir}/probe_glibc_trig.F90"
+# The orbital albedo's sin, cos, asin and pow (shr_orb_decl, shr_orb_cosz, cosz**1.7) are glibc's words.
+# On a glibc host gfortran's calls reach glibc itself; elsewhere (Apple's libm differs on ~4% of
+# arguments) glibc_trig_host.cpp, the repository's transcriptions compiled for the host, is linked
+# into run_flux_ocnalb and takes the calls' place.
+trig_objects=()
+if getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+    echo "libm: host glibc ($(getconf GNU_LIBC_VERSION))" > libm.txt
+else
+    read -r -a cxx <<< "${CXX:-c++}"
+    "${cxx[@]}" -w -c -O0 -ffp-contract=off -std=c++17 -fno-exceptions -fno-rtti -I"${script_dir}/../../woof/backend/host" \
+        -I"${script_dir}/../../woof/core/kernels" -I"${script_dir}/../glibc239_libm_gpu" \
+        "${script_dir}/glibc_trig_host.cpp" -o glibc_trig_host.o
+    trig_objects=(glibc_trig_host.o)
+    echo "libm: tools/e3sm_coupler_oracle/glibc_trig_host.cpp (glibc 2.39 transcriptions; host libm is not glibc)" > libm.txt
+fi
+"${fc[@]}" -o "${build_dir}/run_flux_atmocn" $(ls ./*.o | grep -v 'run_flux_ocnalb.o\|probe_glibc_trig.o\|glibc_trig_host.o') "${mctlib[@]}"
+"${fc[@]}" -o "${build_dir}/run_flux_ocnalb" $(ls ./*.o | grep -v 'run_flux_atmocn.o\|probe_glibc_trig.o\|glibc_trig_host.o') \
+    "${mctlib[@]}" ${trig_objects[@]+"${trig_objects[@]}"}
+"${fc[@]}" -o "${build_dir}/probe_glibc_trig" probe_glibc_trig.o ${trig_objects[@]+"${trig_objects[@]}"}
+# the calls reached glibc's words (arguments where Apple's libm differs)
+{
+    "${build_dir}/probe_glibc_trig" sin -2.2040142060146204
+    "${build_dir}/probe_glibc_trig" cos -0.85980855263532252
+    "${build_dir}/probe_glibc_trig" asin -0.92312369864367438
+    "${build_dir}/probe_glibc_trig" pow 0.3 1.7
+} > probe.txt
+if ! cmp -s probe.txt "${script_dir}/glibc_trig_probe.expected"; then
+    echo "gfortran's sin, cos, asin or pow did not return glibc's words (${obj}/probe.txt)" >&2
+    exit 6
+fi
 if command -v objdump >/dev/null; then
     objdump -d seq_flux_cut.o shr_flux_mod.o > disassembly.txt
     if grep -iE '\s(v?fn?m(add|sub)[0-9a-z]*|fn?m(add|sub))\s' disassembly.txt > fma.txt; then
         echo "an object contains an FMA instruction (${obj}/fma.txt)" >&2
         exit 5
     fi
+fi
+if command -v objdump >/dev/null && objdump --version 2>&1 | grep -q 'GNU objdump'; then
     # the functions shr_flux_atmOcn calls (its relocations): of libm exactly
     # exp, log, atan and pow (x**0.5), and libgcc's __powidf2 (x**4)
     objdump -dr --no-show-raw-insn --disassemble=__shr_flux_mod_MOD_shr_flux_atmocn shr_flux_mod.o \
@@ -649,11 +686,14 @@ if command -v objdump >/dev/null; then
         fi
     done
 fi
-# the cut's only libm call is seq_flux_ocnalb_mct's cosz**1.7 (pow), on the
-# orbital branch the oracle does not run
-nm -u seq_flux_cut.o > undefined.txt
-if grep -E '\b(exp|log|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf)[fl]?\b|\bpow[fl]\b' undefined.txt; then
-    echo "the cut calls libm beyond seq_flux_ocnalb_mct's pow" >&2
+# the cut's only libm call is seq_flux_ocnalb_mct's cosz**1.7 (pow); shr_orb_mod's (compiled verbatim, all
+# its routines) are trig: the albedo reaches shr_orb_decl's and shr_orb_cosz's sin, cos and asin
+# (floor, when it is a call, is exact)
+nm -u seq_flux_cut.o shr_orb_mod.o > undefined.txt
+if [[ "$(sed 's/^ *\(U \)\{0,1\}_\{0,1\}//; s/@.*//' undefined.txt | grep -xE '(exp|log|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf|pow)[fl]?' \
+         | sort -u | tr '\n' ' ')" != 'acos asin atan cos pow sin tan ' ]] \
+   || nm -u seq_flux_cut.o | sed 's/^ *\(U \)\{0,1\}_\{0,1\}//; s/@.*//' | grep -xE '(exp|log|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf)[fl]?'; then
+    echo "the cut's libm calls changed (${obj}/undefined.txt)" >&2
     exit 6
 fi
 echo "built ${build_dir}/run_flux_atmocn"

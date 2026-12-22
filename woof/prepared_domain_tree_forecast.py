@@ -4536,13 +4536,15 @@ def run_prepared_tree(
         import dataclasses as _dc
 
         from woof.core.model import realize_partial_nests
+        from woof.core.partial_nest import truncated_vertical_coord
         from woof.core.partial_nest_physics import (ExtendedColumn,
                                                     ExtendedColumnRadiation)
         from woof.core.radiation_composition import make_radiation
-        if restart is not None or getattr(initialization, "warm_start_clocks", None):
+        if getattr(initialization, "warm_start_clocks", None):
             raise ValueError(
-                "a partial_nest tree starts from its prepared analysis; resuming "
-                "one from a checkpoint or a WRF restart is not carried")
+                "a partial_nest tree starts from its prepared analysis or from "
+                "its own woof checkpoint; a WRF restart holds full-depth nests "
+                "and is not carried")
         for gid in partial_sources:
             parent_id = int(nodes[gid].cfg.parent_id)
             if parent_id in early_steppers:
@@ -4572,7 +4574,9 @@ def run_prepared_tree(
             for name in ("_nest_restart_classification", "_dfi_remember_physics"):
                 if hasattr(node.state, name):
                     setattr(child, name, getattr(node.state, name))
-            initial = _dc.replace(prepared[gid].initial_result, state=child)
+            # The band's own levels: history writes DNW, C1H, ... from here.
+            initial = _dc.replace(prepared[gid].initial_result, state=child,
+                                  coord=truncated_vertical_coord(root_coord, nest.k))
             drivers.pop(gid, None)
             drivers[gid] = initialize_cache_physics(
                 SimpleNamespace(initial_result=initial, met=met, surface=surface),
@@ -5206,11 +5210,9 @@ def run_prepared_tree(
         # two-way feedback above ran full depth on the restored child, as
         # WRF's med_nest_initial does; below the interface the band's own
         # feedback then carries it.
+        # Before a --restart below restores the members, so a resumed band
+        # is the same truncation of the same analysis its checkpoint's was.
         _realize_prepared_partial_nests(model)
-        if model.root.clock.spec.restart_ticks:
-            print("prepared tree: partial_nest -- no checkpoints are written "
-                  "(restart_interval_s is set): a partial-depth tree starts from "
-                  "its prepared analysis and does not resume", flush=True)
 
     # The corridor lift: with a verified statics corridor on hand this
     # route wires the SAME RelocationRunner the case-data route does --
@@ -5559,10 +5561,6 @@ def run_prepared_tree(
                                 tick_den=model.schedule.clock.tick_den))
 
     def restart_handler(tree, ticks):
-        if getattr(model, "_partial_nests", None):
-            # A partial-depth tree does not resume (_realize_prepared_partial_nests
-            # refuses it), so it writes no checkpoint to resume from.
-            return
         if (checkpoint_selection is not None
                 and not checkpoint_selection.keeps(ticks)
                 and not checkpoint_schedule.restart_requested()):
