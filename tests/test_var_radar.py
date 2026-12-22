@@ -510,17 +510,64 @@ def test_4denvar_slots_read_their_own_increment():
         np.testing.assert_array_equal(term.tl_slot(n, xs[n]), want)
 
 
+def _var4d_case(options):
+    """tests/test_var_fourd.py's three slots with radar reports in the first and last."""
+    import test_var_fourd as tf
+
+    iv, slots, start = tf._case()
+    xbs = []
+    for n, (xb, _) in enumerate(slots):
+        rng = np.random.default_rng(60 + n)
+        shape = xb["t"].shape
+        xbs.append(dict(xb, ds=3000.0, w=np.zeros(shape[:2] + (shape[2] + 1,)), **{k: 1e-3 * rng.uniform(0.5, 1.0, shape) for k in ("qrn", "qsn", "qgr")}))
+    h = np.asarray(xbs[0]["h"])
+    z = [float(np.max(h[..., 1])) + 5.0, 0.5 * float(np.max(h[..., 1]) + np.min(h[..., -2]))]
+    reps = [_report(2.3, 2.6, z, [3.0, 4.0], rf=[45.0, 55.0]), _report(3.7, 2.2, z, [-5.0, 2.0], rf=[52.0, 30.0])]
+    nx, ny, _ = start[0]["t"].shape
+    files = [[_site(reps)]] + [[_site([])]] * (len(slots) - 2) + [[_site(reps[:1])]]
+    div = rw.innovations_fgat(rw.radar_obs_fgat(files, _Proj(nx, ny), **W), xbs, options=options)
+    return iv, slots, start, div, [(x, g) for x, (_, g) in zip(xbs, slots)]
+
+
+@pytest.mark.parametrize("cloud", [0, 3])
+def test_4dvar_slots(cloud):
+    """4D-Var: slot ``n``'s radar reads the TL model's ``w`` and hydrometeors at slot ``n``, about its own state;
+    the term is its own transpose, and without radar no slot carries hydrometeors."""
+    from woof.da.var import fourd as f4
+
+    o = rw.RadarOptions(check_max_iv=False, use_rhv=cloud > 0)
+    iv, slots, start, div, _ = _var4d_case(o)
+    assert (div.types["radar"].fields["rv"].qc >= 0).sum() == 6
+    term = f4.FourDObsTerm(iv, slots, start, radar=div, cloud_cv_options=cloud)
+    plain = f4.FourDObsTerm(iv, slots, start, cloud_cv_options=cloud)
+    assert term.size == plain.size + div.types["radar"].info["levels"].sum() * (4 if cloud else 1)
+    assert plain.slot_cloud == 0 and term.slot_cloud == cloud
+    rng = np.random.default_rng(9)
+    x = _x(rng, start[0]["t"].shape, hydro=bool(cloud), w=False)
+    if cloud:
+        x.update({k: 1e-4 * rng.normal(size=start[0]["t"].shape) for k in ("qcw", "qrn", "qci", "qsn", "qgr")})
+    y = rng.normal(size=term.size)
+    g = term.ad(y)
+    lhs, rhs = float(np.dot(term.tl(x), y)), sum(float(np.sum(x[k] * g[k])) for k in g)
+    assert lhs == pytest.approx(rhs, rel=1e-11)
+    if cloud:
+        assert np.any(g["qrn"]) and np.any(g["qsn"]) and np.any(g["qgr"]) and not np.any(g["qci"])
+    with pytest.raises(ValueError, match="radar slots"):
+        f4.FourDObsTerm(iv, slots, start, radar=fm.slot(div, 0))
+
+
 # --------------------------------------------------------------------------- the drivers
 def test_refusals():
     from woof.da.var.analysis import _radar_refusals
 
-    ok = dict(var4d=None, multi_inc=0)
+    ok = dict(multi_inc=0)
     _radar_refusals("ob.radar", None, **ok)
     _radar_refusals([_site([])], None, **ok)
     _radar_refusals(["a", "b"], ["f1", "f2"], **ok)
-    for kw in (dict(var4d=object()), dict(multi_inc=1)):
+    _radar_refusals(["a", "b"], ["f1", "f2"], options=rw.RadarOptions(), loops=2, **ok)
+    for kw in (dict(multi_inc=1), dict(loops=2, options=rw.RadarOptions(use_rqv=True))):
         with pytest.raises(NotImplementedError, match="not ported"):
-            _radar_refusals("ob.radar", None, **dict(ok, **kw))
+            _radar_refusals(["a", "b"], ["f1", "f2"], **dict(ok, **kw))
     with pytest.raises(ValueError, match="need hydrometeor control variables"):
         _radar_refusals("ob.radar", None, options=rw.RadarOptions(use_rhv=True), cloud=False, **ok)
     with pytest.raises(ValueError, match="takes one radar file"):
@@ -565,7 +612,7 @@ def test_cli_radar_flags(tmp_path):
                             (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=2, radar_rhv_errors="1,x"), False,
                              "three numbers"),
                             (dict(radar_obs=p, radar_null_echo=True), False, "belong"),
-                            (dict(radar_obs=p, var4d=True), False, "3D-Var and FGAT"),
+                            (dict(radar_obs=p, multi_inc=1), False, "not ported"),
                             (dict(radar_obs=p), True, "one --fgat-radar-obs per slot"),
                             (dict(fgat_radar_obs=[p], fgat_obs=[p, p]), True, "1 --fgat-radar-obs for 2"),
                             (dict(fgat_radar_obs=[p]), False, "needs FGAT"),
