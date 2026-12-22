@@ -172,6 +172,17 @@ it:
 | identical | `cvmix_kpp_compute_nu_at_OBL_depth_LMD94`, `cvmix_kpp_compute_enhanced_diff`, `cvmix_kpp_compute_kOBL_depth`, the 'ParabolicNonLocal' shapes in `cvmix_coeffs_kpp_low` |
 | differ, same result on E3SM's path | `cvmix_kpp_compute_OBL_depth_low` (the Ekman limit included: both cap under stable forcing off the equator), `cvmix_kpp_compute_bulk_Richardson`, `cvmix_kpp_compute_unresolved_shear` (no Langmuir entrainment), the turbulent scales, `cvmix_init_kpp`, `cvmix_math_evaluate_cubic` (its derivative, unused with `lnoDGat1`), `cvmix_coeffs_shear_low` (`PP_kappa_b`, 0 here), the convection |
 | not ported | `cvmix_coeffs_kpp_low` with `config_cvmix_kpp_use_enhanced_diff = .false.`, where E3SM's commit leaves the interface under the boundary layer at zero and `fce42219` keeps the interior value: refused by name |
+
+`oracle-r8-landice.npz` (2026-12-22) holds ten cases of the land-ice fluxes and the subglacial
+runoff, from sources already pinned and compiled. With either on, the driver now calls
+`ocn_forcing_build_fraction_absorbed_array`, `ocn_surface_land_ice_fluxes_build_arrays` and
+`ocn_surface_land_ice_fluxes_accumulate_fluxes` before the step, as `ocn_forward_mode_run` does.
+Their inputs come from a stream of their own (seed + 89): ice over about half the cells, a fifth
+of it grounded, and in the melt cases water on both sides of its freezing point. In exact mode the
+ISOMIP case only freezes: E3SM evaluates its freezing point at the boundary layer's temperature,
+not its salinity. The kinetic energy in row nCells+1, which a boundary edge's top drag reads, is
+0 in these cases, as MPAS allocates it. No earlier case changed.
+
 `oracle-r4.npz` (2026-12-21) holds 11 of the cases at RKIND 4
 (`run_split_step_r4`, the same sources with `-DSINGLE_PRECISION`; the case
 list is `R4_CASES`). Each real input is the r8 case's rounded once to

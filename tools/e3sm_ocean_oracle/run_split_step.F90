@@ -35,7 +35,8 @@
 ! the driver computes the starting state's diagnostics
 ! (ocn_diagnostic_solve at time level 1, as that routine does), then, as
 ! ocn_forward_mode_run does ahead of each ocn_timestep
-! (mpas_ocn_forward_mode.F:729-744), the eddy fields (the mixed layer depth,
+! (mpas_ocn_forward_mode.F:713-744), the land-ice fluxes and the absorbed
+! fractions (land ice or subglacial runoff only) and the eddy fields (the mixed layer depth,
 ! the buoyancy gradient with GM or the submesoscale eddies, the submesoscale
 ! eddies' velocity, the GM bolus velocity and the Redi slopes), and takes the
 ! step.  ocn_tracer_advection_init computes E3SM's advection stencils and
@@ -106,6 +107,7 @@ program run_split_step
   type(domain_type), pointer :: domain
   type(MPAS_pool_type), pointer :: meshPool, ecosysFrazilForcing, statePool, forcingPool
   real(kind=RKIND) :: dt
+  logical :: landIceStep
   integer :: err, ierr
   integer, dimension(:), pointer :: nAdvIn
   integer, dimension(:,:), pointer :: advCellsIn, maskIn
@@ -232,6 +234,15 @@ program run_split_step
   ! the eddy fields ocn_forward_mode_run computes before the step
   statePool => pool_named(pools, 'state')
   forcingPool => pool_named(pools, 'forcing')
+  ! the forcing arrays it builds ahead of them (mpas_ocn_forward_mode.F:713-726), with land ice
+  ! or subglacial runoff only: without, the absorbed fractions are the stream's
+  landIceStep = trim(config_land_ice_flux_mode) /= 'off' .or. trim(config_subglacial_runoff_mode) /= 'off'
+  if (landIceStep) then
+    call ocn_forcing_build_fraction_absorbed_array(meshPool, statePool, forcingPool, err, 1)
+    call ocn_surface_land_ice_fluxes_build_arrays(meshPool, forcingPool, pool_named(pools, 'scratch'), statePool, err)
+    if (err /= 0) stop 15
+    call ocn_surface_land_ice_fluxes_accumulate_fluxes(meshPool, forcingPool, statePool, dt, err)
+  end if
   call ocn_eddy_compute_mixed_layer_depth(statePool, forcingPool)
   if (config_use_GM .or. config_submesoscale_enable) call ocn_eddy_compute_buoyancy_gradient()
   if (config_submesoscale_enable) call ocn_submesoscale_compute_velocity()

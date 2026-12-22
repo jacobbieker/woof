@@ -1945,7 +1945,8 @@ def launch_wrf_smag3d_km(state: DomainState, cfg: RunConfig,
 #: Scalar rows per multi-row Smagorinsky launch: diff6_x/y plus
 #: SMAG_MULTI_ROWS - 1 preflight-registered face pairs (smag_fx_n/smag_fy_n)
 #: hold a chunk's H1/H2 fluxes.  Bounded by kernels/smag2d.cu
-#: SMAG_MULTI_MAX_ROWS.
+#: SMAG_MULTI_MAX_ROWS.  A forecast that does not fit its card at this
+#: count runs at fewer (woof.core.smag_rows).
 SMAG_MULTI_ROWS = 4
 #: ``WOOF_SMAG_MULTI=0`` keeps one flux and one divergence launch per
 #: scalar row (A/B and byte-identity checks).
@@ -2018,7 +2019,7 @@ def _smag_vd_s_multi_rows(rows, khv, nz, ny, nx) -> bool:
 def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
                                *, time_t: bool) -> None:
     """ADD WRF's metric-aware scalar-flux horizontal tendency of several
-    mass-point rows with SMAG_MULTI_ROWS rows per launch pair
+    mass-point rows with smag_rows.smag_multi_rows() rows per launch pair
     (kernels/smag2d.cu wrf_smag_flux_s_multi / wrf_smag_hd_s_multi): the
     words :func:`launch_wrf_smag2d_hd` writes for each row with
     ``stagger=""``.  ``rows`` are ``(field, kh, tend, full_theta)``."""
@@ -2029,7 +2030,9 @@ def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
             *smag_boundary_flags(cfg)]
     pairs = [(state.scratch((nz, ny, nx + 1), "diff6_x"),
               state.scratch((nz, ny + 1, nx), "diff6_y"))]
-    for extra in range(1, SMAG_MULTI_ROWS):
+    from woof.core.smag_rows import smag_multi_rows
+    per_launch = smag_multi_rows()
+    for extra in range(1, per_launch):
         pairs.append((state.scratch((nz, ny, nx + 1), f"smag_fx_{extra}"),
                       state.scratch((nz, ny + 1, nx), f"smag_fy_{extra}")))
     flux_kernel = _wrf_smag_scalar_kernel("wrf_smag_flux_s_multi", nz, ny, nx)
@@ -2037,8 +2040,8 @@ def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
     flux_grid = ((nx + 1 + _TPB - 1) // _TPB, ny + 1, nz)
     grid = ((nx + _TPB - 1) // _TPB, ny, nz)
     xk = rows[0][1]
-    for start in range(0, len(rows), SMAG_MULTI_ROWS):
-        chunk = rows[start:start + SMAG_MULTI_ROWS]
+    for start in range(0, len(rows), per_launch):
+        chunk = rows[start:start + per_launch]
         table = np.zeros((8, 4), dtype=np.uint64)
         for r, (f, _xk, _tend, full_theta) in enumerate(chunk):
             fx, fy = pairs[r]
@@ -2058,9 +2061,13 @@ def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
 
 #: ``WOOF_SMAG_UV_FACES=0`` keeps wrf_smag_hd_u / wrf_smag_hd_v evaluating
 #: every stress at every point that reads it (A/B and byte-identity checks).
+#: A forecast that does not fit its card even at one scalar row does not
+#: store the coefficients either (woof.core.smag_rows).
 def _smag_uv_faces_enabled() -> bool:
-    return (os.environ.get("WOOF_SMAG_UV_FACES", "1") != "0"
-            and not _launch_stream_recorded())
+    from woof.core.smag_rows import smag_uv_faces_stored
+    value = os.environ.get("WOOF_SMAG_UV_FACES")
+    stored = smag_uv_faces_stored() if value is None else value != "0"
+    return stored and not _launch_stream_recorded()
 
 
 def launch_wrf_smag_uv_faces(state: DomainState, cfg: RunConfig, xk, *,

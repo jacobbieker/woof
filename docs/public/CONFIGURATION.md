@@ -979,6 +979,17 @@ meshScalingDel4` (m^4/s) into the viscosity (m^2/s) at every level of every
 edge, land levels included (`'v842'`, exact mode). No tendency reads
 `viscosity`; only the field written out differs.
 
+The E3SM ocean lane's land-ice fluxes read `woof_land_ice_hj_transfer_velocity`
+and `woof_land_ice_isomip_freezing_salinity` too, since E3SM v3.2.0 carries both
+lines. In exact mode E3SM's ISOMIP freezing point is near 0 °C at any salinity.
+E3SM can run the heat conduction option, so `woof_land_ice_hj99_advdiff` does
+not apply there. With that option the lane reads one word a step back from the
+GPU, to stop where E3SM stops. Correct mode refuses subglacial runoff without
+`config_use_bulk_thickness_flux`, and its prescribed temperature or salinity
+without the active tracers' bulk forcing, where E3SM ignores them. In both modes
+KPP sees the runoff as E3SM's does: its thickness flux times the salinity it
+meets, not the runoff's own temperature and salinity.
+
 The land-ice fluxes (`config_land_ice_flux_formulation = 'HollandJenkins'`,
 `config_land_ice_flux_useHollandJenkinsAdvDiff`) carry two.
 `woof_land_ice_hj_transfer_velocity` is `'friction_velocity'` in correct
