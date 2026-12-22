@@ -10,10 +10,12 @@ describe the RTE+RRTMGP arm, which is the one the probes were taken on.
 
 The prepared factory executes RRTMGPRadiation without chunk_workspace.
 Its finalized optics and Planck arrays therefore cannot be priced from the
-fused shared-workspace inventory.  Every buffer below pays its own complete
-LW+SW allocation set: CuPy keeps separate free arenas for separate compute
-streams.  This deliberately forgoes both phase aliasing and cross-buffer
-pool reuse.  The column-bounded loader and its retained last slab are also
+fused shared-workspace inventory.  Every buffer below is itemized with its own
+complete LW+SW allocation set, and phase aliasing is forgone.  CuPy keeps one
+free arena per stream: the ``[tiles]`` route steps all its buffers on one
+stream, so they hold the step, radiation and column arrays once between them
+(:meth:`PreparedTileMemory.shared_bytes`); ranks step on a stream each and pay
+them each.  The column-bounded loader and its retained last slab are also
 inside the envelope.  No physics implementation or user setting is changed.
 
 THE MODEL PRICES THE ROUTE, NOT ONE CONFIGURATION.  Every term below is
@@ -649,13 +651,35 @@ class PreparedTileMemory:
                        if k != "radiation_named_storage_bytes")
         return sum(terms.values())
 
+    @property
+    def one_compute_stream(self) -> bool:
+        """True when every buffer steps on one stream, so CuPy's pool hands one
+        buffer's freed step and radiation arrays to the next.  That is the
+        ``[tiles]`` route's ring mode (``tilestream.driver``); ranks step on a
+        stream each.
+        """
+        return getattr(self.options, "write_mode", None) == "ring"
+
+    def shared_bytes(self, window_cells, shape=None):
+        """The part of :meth:`buffer_bytes` the buffers hold once between them."""
+        if not self.one_compute_stream:
+            return 0
+        return (self.buffer_bytes(window_cells, shape)
+                - self.buffer_terms(window_cells, shape)["resident_bytes"])
+
+    def buffers_bytes(self, window_cells, nbuffers, shape=None):
+        """All the buffers: each one's own arrays, and the shared ones once."""
+        shared = self.shared_bytes(window_cells, shape)
+        return (int(nbuffers) * (self.buffer_bytes(window_cells, shape) - shared)
+                + shared)
+
     def vram_bytes(self, window_cells, nbuffers, shape=None):
         from woof.core import preflight as pf
         fixed = self.fixed_terms()
         tables = fixed["k_tables_bytes"] + fixed["physics_tables_bytes"]
         if self.snapshot_road:
             stepping = (math.ceil(SNAPSHOT_ROAD_SAFETY * (
-                        int(nbuffers) * self.buffer_bytes(window_cells, shape)
+                        self.buffers_bytes(window_cells, nbuffers, shape)
                         + tables))
                     + self._beside_buffers_bytes()
                     + fixed["cuda_context_bytes"] + fixed["unmodelled_bytes"]
@@ -663,7 +687,7 @@ class PreparedTileMemory:
             if self.snapshot_released:
                 return max(stepping, self.build_bytes())
             return stepping
-        pool = (int(nbuffers) * self.buffer_bytes(window_cells, shape)
+        pool = (self.buffers_bytes(window_cells, nbuffers, shape)
                 + fixed["template_resident_bytes"] + tables)
         pool = max(pool, fixed["loader_pool_peak_bytes"] + tables)
         return (math.ceil(self.pool_headroom * pool)
@@ -688,6 +712,10 @@ class PreparedTileMemory:
         buffer = self.buffer_terms(window_cells, shape)
         per_buffer = self.buffer_bytes(window_cells, shape)
         nbuffers = int(nbuffers)
+        shared = self.shared_bytes(window_cells, shape)
+        buffers = self.buffers_bytes(window_cells, nbuffers, shape)
+        spelled = (f"{nbuffers} x {(per_buffer - shared) / GIB:.3f} GiB"
+                   + (f" + {shared / GIB:.3f} GiB shared" if shared else ""))
         if self.snapshot_road:
             return {
                 "domain": f"{int(run.nx)}x{int(run.ny)}x{int(run.nz)}",
@@ -707,8 +735,9 @@ class PreparedTileMemory:
                 "buffer/step_transient_bytes": buffer["step_transient_bytes"],
                 "buffer/column_workspace_bytes": buffer["column_workspace_bytes"],
                 "buffer/total_bytes": per_buffer,
-                "buffers": f"{nbuffers} x {per_buffer / GIB:.3f} GiB",
-                "buffers_bytes": nbuffers * per_buffer,
+                "buffer/shared_bytes": shared,
+                "buffers": spelled,
+                "buffers_bytes": buffers,
                 "fixed/k_tables_bytes": fixed["k_tables_bytes"],
                 "fixed/physics_tables_bytes": fixed["physics_tables_bytes"],
                 "safety": f"x {SNAPSHOT_ROAD_SAFETY:.2f} on buffers and tables",
@@ -718,7 +747,6 @@ class PreparedTileMemory:
                 "radiation_transient_bytes": 0,
                 "vram_bytes": int(self.vram_bytes(window_cells, nbuffers, shape)),
             }
-        buffers = nbuffers * per_buffer
         tables = fixed["k_tables_bytes"] + fixed["physics_tables_bytes"]
         pool = buffers + fixed["template_resident_bytes"] + tables
         loader_peak = fixed["loader_pool_peak_bytes"] + tables
@@ -745,7 +773,8 @@ class PreparedTileMemory:
             "buffer/column_workspace_bytes": buffer["column_workspace_bytes"],
             "buffer/total_bytes": per_buffer,
             "buffer/per_column_bytes": per_buffer // columns,
-            "buffers": f"{nbuffers} x {per_buffer / GIB:.3f} GiB",
+            "buffer/shared_bytes": shared,
+            "buffers": spelled,
             "buffers_bytes": buffers,
             "fixed/template_resident_bytes": fixed["template_resident_bytes"],
             "fixed/k_tables_bytes": fixed["k_tables_bytes"],

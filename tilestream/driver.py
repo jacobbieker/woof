@@ -2010,6 +2010,14 @@ class TiledRun:
                 # to run and be caught by the digest.  A forecast is always
                 # ring_margin="exact", so a forecast always gets the check.
                 _overlap.assert_schedule_covers_hazards(sched, ring.plan)
+            if chained and chain_compute is not False:
+                # ONE COMPUTE QUEUE.  Tiles step one after another, while the
+                # copy streams fill the next buffer and empty the last.  CuPy
+                # keeps free memory per stream, so on one stream the buffers
+                # reuse each other's step and radiation arrays; on two, every
+                # buffer keeps its own (woof.core.prepared_tile_memory prices
+                # this).
+                streams = streams[:1] * nbuffers
             copy_in = [cp.cuda.Stream(non_blocking=True)
                        for _ in range(nbuffers)]
             copy_out = [cp.cuda.Stream(non_blocking=True)

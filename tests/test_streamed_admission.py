@@ -173,7 +173,9 @@ def _total_from_terms(env, *, radiation_storage=True):
     per_buffer = int(terms["buffer/total_bytes"])
     if not radiation_storage:
         per_buffer -= int(terms["buffer/radiation_named_storage_bytes"])
-    pool = (int(env.nbuffers) * per_buffer
+    shared = per_buffer - int(sum(terms[f"buffer/{name}_bytes"] for name in (
+        "state", "physics", "scratch", "lbc", "diagnostic")))
+    pool = (int(env.nbuffers) * (per_buffer - shared) + shared
             + int(terms["fixed/template_resident_bytes"])
             + int(terms["fixed/k_tables_bytes"]))
     pool = max(pool, int(terms["fixed/loader_pool_peak_bytes"])
@@ -916,7 +918,11 @@ def test_the_streamed_envelope_carries_the_radiation_peak_inside_its_buffers(
                   "column_workspace")
     assert terms["buffer/total_bytes"] == sum(
         int(terms[f"buffer/{name}_bytes"]) for name in categories)
-    assert terms["buffers_bytes"] == env.nbuffers * terms["buffer/total_bytes"]
+    # The step, radiation and column arrays are held once: one compute stream.
+    shared = terms["buffer/shared_bytes"]
+    assert shared == sum(int(terms[f"buffer/{name}_bytes"]) for name in categories[5:])
+    assert terms["buffers_bytes"] == (
+        env.nbuffers * (terms["buffer/total_bytes"] - shared) + shared)
     assert env.vram_bytes == terms["vram_bytes"] == _total_from_terms(env)
     assert _total_from_terms(env, radiation_storage=False) < env.vram_bytes
 

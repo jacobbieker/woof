@@ -1466,7 +1466,10 @@ class Plan:
                 f"   ({g(self.footprint.buffer_bytes(self.window_cells, (self.window_nx, self.window_ny)))}"
                 + (f" each above a {g(self.footprint.process_fixed_bytes)}"
                    " per-process fixed cost)" if prepared is None else
-                   " of named pool storage each; separate compute streams)"),
+                   " of named pool storage each"
+                   + (f", {g(prepared.shared_bytes(self.window_cells, (self.window_nx, self.window_ny)))}"
+                      " of it held once for all)" if prepared.one_compute_stream else
+                      "; separate compute streams)")),
                 f"  write mode    {self.write_mode}"
                 f"   (arena {self.arena_bytes / max(self.store_bytes, 1):.1%}"
                 f" of the store)",
