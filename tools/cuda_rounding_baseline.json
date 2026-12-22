@@ -5661,7 +5661,7 @@
    },
    {
     "file": "woof/core/kernels/wdm7.cu",
-    "sha256": "8ef823502e570b923454abeffca86d88eb425a8bc299e689cea14ece66179bd1"
+    "sha256": "25c7acf873ecbcb2c02272339ec35099fecc48adafc06b655c27348b87af92aa"
    },
    {
     "file": "woof/core/kernels/wdm7_refl.cu",
