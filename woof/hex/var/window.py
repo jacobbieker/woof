@@ -442,7 +442,8 @@ class WindowTrajectory:
                 try:
                     done = back(s, a, budget)
                 except (MemoryError, RuntimeError) as error:   # the reverse wraps the pool's error
-                    if budget <= LEAST_TAPE_BYTES or "OutOfMemoryError" not in repr(error):
+                    if budget <= LEAST_TAPE_BYTES or not any(
+                            name in repr(error) for name in ("OutOfMemoryError", "cudaErrorMemoryAllocation")):
                         raise
                 if done is None:   # outside the handler, so the failed attempt's arrays are gone
                     e.cp.get_default_memory_pool().free_all_blocks()

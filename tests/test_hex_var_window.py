@@ -239,25 +239,35 @@ def test_the_tape_on_the_card_gives_the_spilled_tapes_words(window, monkeypatch)
     rng = np.random.default_rng(6)
     seed = [{k: rng.standard_normal(v.shape) for k, v in run.steps[0].items() if k in W.PROGNOSTIC}] * run.nslots
     card = run.ad(seed)
-    monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", "0")
-    host = run.ad(seed)
-    assert all(np.array_equal(card[k], host[k]) for k in card)
-    # the card runs out under the large budget: the step is taken again with the smallest one
-    import cupy as cp
     from woof.hex.ad.compiled import engine, tape
 
+    real, calls = engine.run_dycore_uncheckpointed_adjoint, []
+
+    def watched(*args, max_vram_bytes, **kw):
+        calls.append([max_vram_bytes, None])
+        grads, info = real(*args, max_vram_bytes=max_vram_bytes, **kw)
+        calls[-1][1] = info
+        return grads, info
+
+    monkeypatch.setattr(engine, "run_dycore_uncheckpointed_adjoint", watched)
+    monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", "0")
+    host = run.ad(seed)
+    assert all(b == 0 and i["tape_peak_vram_bytes"] == 0 < i["tape_peak_host_bytes"] for b, i in calls)
+    assert all(np.array_equal(card[k], host[k]) for k in card)
+    # the card runs out in the middle of a reverse: that step is taken again with the smallest tape
+    calls.clear()
     monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", "9")
-    real, budgets = engine.run_dycore_uncheckpointed_adjoint, []
+    restore, seen = tape.StepTape.restore_snapshot, []
 
-    def short(*args, max_vram_bytes, **kw):
-        budgets.append(max_vram_bytes)
-        if max_vram_bytes > tape.LEAST_TAPE_BYTES:
-            raise cp.cuda.memory.OutOfMemoryError(1, 1)
-        return real(*args, max_vram_bytes=max_vram_bytes, **kw)
+    def short(self, *args, **kw):
+        seen.append(self.max_vram_bytes)
+        if self.max_vram_bytes > tape.LEAST_TAPE_BYTES and len(seen) == 5:
+            raise RuntimeError("Reverse callback failed: OutOfMemoryError('test')")
+        return restore(self, *args, **kw)
 
-    monkeypatch.setattr(engine, "run_dycore_uncheckpointed_adjoint", short)
+    monkeypatch.setattr(tape.StepTape, "restore_snapshot", short)
     again = run.ad(seed)
-    assert budgets[0] == 9 * 1024**3 and set(budgets[1:]) == {tape.LEAST_TAPE_BYTES}
+    assert calls[0] == [9 * 1024**3, None] and {b for b, _ in calls[1:]} == {tape.LEAST_TAPE_BYTES}
     assert all(np.array_equal(card[k], again[k]) for k in card)
 
 
@@ -279,6 +289,10 @@ def test_the_tape_budget_follows_free_memory(monkeypatch):
     assert tape.tape_budget_from_free() == 4 * gib   # never below the old fixed budget
     monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", "1.5")
     assert tape.tape_budget_from_free() == int(1.5 * gib)
+    for wrong in ("8GB", "-1", "inf", "nan"):
+        monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", wrong)
+        with pytest.raises(ValueError, match="HEX_AD_TAPE_VRAM_GB"):
+            tape.tape_budget_from_free()
 
 
 def test_the_window_is_the_derivative_of_its_forecast(window):

@@ -181,8 +181,15 @@ LEAST_TAPE_BYTES = 4 * 1024**3
 def tape_budget_from_free(least: int = LEAST_TAPE_BYTES) -> int:
     """Bytes of card memory a step's tape may take: ``HEX_AD_TAPE_VRAM_GB`` when set, else half of what is free,
     and never below ``least``.  Free counts the pool's unused blocks and respects the pool's limit."""
-    if os.environ.get("HEX_AD_TAPE_VRAM_GB", "").strip():
-        return _effective_vram_budget(None)
+    asked = os.environ.get("HEX_AD_TAPE_VRAM_GB", "").strip()
+    if asked:
+        try:
+            nbytes = int(float(asked) * 1024**3)
+        except (ValueError, OverflowError):
+            nbytes = -1
+        if nbytes < 0:
+            raise ValueError(f"HEX_AD_TAPE_VRAM_GB={asked!r}: expected a number of GiB, 0 or more")
+        return nbytes
     pool = cp.get_default_memory_pool()
     free = int(cp.cuda.runtime.memGetInfo()[0]) + int(pool.free_bytes())
     if pool.get_limit():
