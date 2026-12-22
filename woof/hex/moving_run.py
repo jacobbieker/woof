@@ -2527,11 +2527,11 @@ def summarize_folder(run) -> dict:
 
 def boundary_warning(case, cards) -> str | None:
     """What a run on time-step classes is told at its start; None for an MPAS suite on several cards, which steps every
-    cell alike (mpasphys.features_v842.run_native_dynamics)."""
-    from .fullstep_lts_admission import BOUNDARY_NOISE
+    cell alike (mpasphys.features_v842.run_native_dynamics), and with the noise's cause taken out."""
+    from .fullstep_lts_admission import BOUNDARY_NOISE, interface_damping_mode
     from .moving_members import case_physics_suite
     suite = case_physics_suite(case) is not None
-    if suite and int(cards or 1) > 1:
+    if (suite and int(cards or 1) > 1) or interface_damping_mode() == "off":
         return None
     way = ("--cards 2 or more gives every cell one step; on one card that step took 2.4 times as long on a "
            "storm-following mesh" if suite else "The WOOF physics has no option for one step for all cells")

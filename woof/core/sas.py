@@ -439,9 +439,10 @@ def ksas_workspace_bytes(variant: SasVariant, nz: int, ncol: int) -> int:
     return variant.workspace_slots * (nz + 1) * tile * 4
 
 
-def _module():
-    from woof.core.kernels import load_module
-    return load_module("sas")
+def _module(defines=()):
+    from woof.core.kernels import load_module, load_module_int_defines
+    return (load_module_int_defines("sas", defines) if defines
+            else load_module("sas"))
 
 
 def launch_column(variant: SasVariant, *, inputs, znu, dt, dx, stepcu,
@@ -455,7 +456,8 @@ def launch_column(variant: SasVariant, *, inputs, znu, dt, dx, stepcu,
     ``(ncol,)``, all C-contiguous.  Returns the output dict (the six
     tendencies ``(nz, ncol)`` and ``raincv pratec hbot htop`` ``(ncol,)``).
     ``function`` substitutes another compiled entry point (the planted-bit
-    test uses it); ``workspace`` reuses a caller's buffer.
+    test uses it); ``workspace`` reuses a caller's buffer.  ``dx`` is one
+    number or a float32 device array, one per column.
     """
     import cupy as cp
 
@@ -482,7 +484,9 @@ def launch_column(variant: SasVariant, *, inputs, znu, dt, dx, stepcu,
     need = variant.workspace_slots * (nz + 1) * tile
     if workspace is None or workspace.size < need:
         workspace = cp.empty(need, dtype=DTYPE)
-    fn = function or _module().get_function(variant.kernel)
+    from woof.core.cumulus_cell_dx import dx_argument
+    dx_arg, defines = dx_argument(dx, ncol)
+    fn = function or _module(defines).get_function(variant.kernel)
     consts = tuple(np.float32(constants[name]) for name in CONSTANT_ORDER)
     for col0 in range(0, ncol, tile):
         ncw = min(tile, ncol - col0)
@@ -495,7 +499,7 @@ def launch_column(variant: SasVariant, *, inputs, znu, dt, dx, stepcu,
             outputs["rqicuten"], outputs["rucuten"], outputs["rvcuten"],
             outputs["raincv"], outputs["pratec"], outputs["hbot"],
             outputs["htop"], workspace,
-            np.float32(dt), np.float32(dx), np.int32(stepcu),
+            np.float32(dt), dx_arg, np.int32(stepcu),
             np.int32(ksas_ncloud(int(mp_physics))), np.int32(bool(f_qc)),
             np.int32(bool(f_qi)), np.int32(nz), np.int32(col0),
             np.int32(ncw), np.int32(ncol)) + consts)
@@ -581,9 +585,10 @@ class SasCumulus:
         if self._workspace is None or self._workspace.size < need:
             self._workspace = None
             self._workspace = cp.empty(need, dtype=DTYPE)
+        from woof.core.cumulus_cell_dx import scheme_dx
         out = launch_column(
             variant, inputs=inputs, znu=znu, dt=_model_clock_dt(cfg),
-            dx=float(cfg.dx), stepcu=stepcu, mp_physics=int(cfg.mp_physics),
+            dx=scheme_dx(cfg, self._driver, (ny, nx)), stepcu=stepcu, mp_physics=int(cfg.mp_physics),
             f_qc=has_qc, f_qi=has_qi, workspace=self._workspace)
 
         def grid(a):

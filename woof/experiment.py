@@ -5434,6 +5434,12 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         # RunConfig (p5t1 review F1): same checks, same messages as
         # load_config.
         run = validate_run_config(RunConfig(**kw))
+        if run.cumulus_cell_dx:
+            from woof.config import ConfigurationRefused
+            raise ConfigurationRefused(
+                "cumulus_cell_dx = true is for hex meshes, whose cells differ "
+                "in size (woof hex forecast --physics cumulus_cell_dx=true); a "
+                "lat-lon domain has one dx. Leave it false.")
         bounds = {}
         for bound_key in ("starting_time_step", "max_time_step", "min_time_step"):
             num = getattr(run, bound_key, None)
@@ -5550,6 +5556,13 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         note = mixed_edge_entry_note(contract)
         if note is not None:
             warn(f"domain grid_id = {dc.grid_id}: {note}")
+        if dc.partial_nest is not None and feedback:
+            from woof.core.partial_nest import two_way_kept_ice_note
+            note = two_way_kept_ice_note(
+                dc.partial_nest, by_id[dc.parent_id].run, dc.run)
+            if note is not None:
+                warn_once(f"two-way-kept-ice-{dc.grid_id}",
+                          f"domain grid_id = {dc.grid_id}: {note[0]}", why=note[1])
 
     # km_opt=2 on a nest child, under any parent.
     #

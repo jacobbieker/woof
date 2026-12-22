@@ -996,6 +996,9 @@ def restart_identity_payload(exp) -> dict:
         # Blowing-snow sublimation (opt-in): "off" is every earlier fingerprint.
         if run.get("blowing_snow", "off") == "off":
             run.pop("blowing_snow", None)
+        # Per-cell cumulus spacing (opt-in): false is every earlier fingerprint.
+        if run.get("cumulus_cell_dx", False) is False:
+            run.pop("cumulus_cell_dx", None)
         # The solar generation: wrf_461 is what every earlier fingerprint
         # ran, so it is omitted; the WRF 4.8 default is bound by name.
         if run.get("solar_generation", "wrf_461") == "wrf_461":
