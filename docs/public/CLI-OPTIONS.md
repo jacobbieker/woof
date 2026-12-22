@@ -5105,7 +5105,10 @@ Takes no options of its own.
 | `--out` | analysis bundle directory to write (must not exist); required except with --multi-inc 1 |
 | `--ph {analysis,balance}` | bundle PH: WRFDA's hydrostatic PH (analysis, default) or rebuilt by the bundle (balance) |
 | `--radar-max-error-rv` | WRFDA max_error_rv: a radial velocity further than this many errors from the first guess is rejected (default 5) |
-| `--radar-obs` | WRFDA's ob.radar (radial velocity super-observations, use_radar_rv); 3D-Var |
+| `--radar-null-echo` | echo-free levels (-999.99 dBZ) pull a first guess above -15 dBZ down to it (WRFDA radar_non_precip_opt = 1); without it they are not used |
+| `--radar-obs` | WRFDA's ob.radar (radial velocity and reflectivity super-observations); 3D-Var |
+| `--radar-rhv-errors RAIN,SNOW,GRAUPEL` | errors of the retrieved mixing ratios, g/kg (WRFDA radar_rhv_err_opt = 2, its defaults 0.15,0.15,0.15); default: from the reflectivity's error, 0.5 to 1 g/kg |
+| `--radar-use` | what to assimilate, a comma list: rv radial velocity (default), rhv rain, snow and graupel retrieved from reflectivity (WRFDA use_radar_rhv; needs --cloud-cv-options 2 or 3) |
 | `--radiance-bands` | imager bands in nm (default: the three WV bands and the 11.2 um window) |
 | `--radiance-scene` | a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); repeat for several (3D-Var; with FGAT or --4dvar use --fgat-radiance-scene) |
 | `--rtm-emulator` | opt-in: a CRTM emulator artefact (woof.rtm.emulator; tools/crtm_emulator.py trains one) for CRTM's forward model and K-matrix; out-of-range columns fall back to CRTM. Not WRFDA: refused under GPUWM_WRF_EXACT=1 |
