@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- A Kessler partial-depth band under a Thompson parent (`mp_physics` 1 under 8) runs with
+  `feedback = 1`, which was refused: qv, qc and qr are restricted, the parent's rain number is the
+  reverse microphysics edge's diagnosis from the band's rain, and the parent's qi, qs, qg and ni
+  stay its own, in the nest-start feedback too: that one runs before the band is truncated and wrote
+  the ice-free child's zero over the parent's whole column, for a one-way Kessler band under
+  `[experiment] feedback = 1` as well. Every other two-way mixed band is still refused by name. No
+  default change.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.
