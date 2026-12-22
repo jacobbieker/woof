@@ -57,6 +57,8 @@
   (:mod:`woof.hex.mpas_ocean_e3sm.land_ice`) are word-exact in exact mode;
 * frazil ice (:mod:`woof.hex.mpas_ocean_e3sm.frazil`) is word-exact in exact
   mode, and conserves salt and latent heat;
+* the land-ice, frazil and tide options on a block with halo cells
+  (``HALO_CASES``): every owned row word-exact in exact mode;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -98,7 +100,7 @@ def _digests() -> dict[str, str]:
 
 def test_fixture_inputs_are_the_cases(mesh_cases):
     digests = _digests()
-    cases = oo.cases("r8") + mesh_cases + oo.cases("r4")
+    cases = oo.cases("r8") + mesh_cases + oo.cases("r4") + [oo.halo_case(name) for name in oo.HALO_CASES]
     assert sorted(digests) == sorted(f"{case['name']}/{case['precision']}" for case in cases)
     for case in cases:
         assert oo.input_digest(case) == digests[f"{case['name']}/{case['precision']}"], case["name"]
@@ -856,10 +858,26 @@ def test_pp_shear_leaves_no_negative_diffusivity_in_correct_mode(monkeypatch, re
     for name, knob in ((field, "config_cvmix_background_diffusion"),
                        ("diagnostics/vertViscTopOfCell", "config_cvmix_background_viscosity")):
         np.testing.assert_allclose((kept[name] - ref[name])[at], config[knob], rtol=1e-10, err_msg=name)
-    # the constant scheme's own words stay: only the latitude-dependent one is corrected
-    case = _case("e3sm_cvmix_no_kpp")
-    out = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_pp_background": "keep"}})
-    assert not _mismatches(out, reference[case["name"]])
+
+
+@pytest.mark.parametrize("scheme", ("constant", "BryanLewis", "latitude-dependent"))
+def test_no_background_goes_negative_under_weak_pp_shear_in_correct_mode(scheme):
+    """A background of 1e-4 m2/s, larger than Bryan and Lewis's least, over next to no shear mixing."""
+    case, field = _case("e3sm_cvmix_no_kpp"), "diagnostics/vertDiffTopOfCell"
+    config = {**case["config"], "config_cvmix_background_scheme": scheme, "config_cvmix_background_diffusion": 1.0e-4,
+              "config_cvmix_shear_PP_nu_zero": 1.0e-9, "config_use_cvmix_convection": False}
+    nc, bottom = case["dims"]["nCells"], case["pools"]["mesh"]["maxLevelCell"]
+    inside = np.arange(case["dims"]["nVertLevels"] + 1)[None] < bottom[:nc, None]
+    inside[:, 0] = False  # no flux through the surface
+    e3sm, correct = (split_step.run_case({**case, "config": config}, physics_mode=mode)[field][:nc][inside]
+                     for mode in ("exact", "correct"))
+    assert correct.min() >= 0.0
+    if scheme == "constant":  # gone in E3SM, kept here
+        assert np.abs(e3sm).max() < 1.1e-9 and correct.min() >= 1.0e-4
+    else:
+        assert e3sm.min() < -1.0e-5
+    if scheme == "BryanLewis":
+        assert correct.min() > 8.0e-5 - 1.05e-4 / 2
 
 
 def test_the_non_local_flux_keeps_the_column_total():
@@ -2719,6 +2737,58 @@ def test_an_unread_fill_ran_before_and_keeps_its_words(name):
         if value.shape == changed.shape:  # the levels no vertex reads aside
             value, cleared[key] = np.where(changed, 0.0, value), np.where(changed, 0.0, cleared[key])
         assert not oo.word_mismatches(cleared[key], value), key
+
+
+#: what frazil and the tides write, but for sshSubcycleCurWithTides and
+#: sshSubcycleNewWithTides, which follow the barotropic SSH's halo
+HALO_OWN = ("forcing/frazil", "forcing/lowSalinityFrazilIce", "forcing/tidal", "state/accumulatedFrazil",
+            "state/accumulatedLandIceFrazil")
+
+
+@pytest.mark.parametrize("name", oo.HALO_CASES)
+def test_the_options_on_a_block_with_halo_cells(monkeypatch, name):
+    """In the fields the fixture keeps: every row the block owns has E3SM's
+    words, and so has every halo row of what frazil and the tides write. In the
+    others' halo rows, which E3SM's exchanges (absent on both sides) would
+    refill, a word E3SM changes is changed here too, not compared."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = oo.halo_case(name)
+    with np.load(oo.FIXTURE_DIR / oo.HALO_FILE) as npz:
+        ref = {k.split("/", 1)[1]: npz[k] for k in npz.files if k.startswith(f"{case['name']}/")}
+    m = case["pools"]["mesh"]
+    assert int(m["nCellsArray"][0]) < case["dims"]["nCells"]
+    for table, to in (("cellsOnEdge", "Cells"), ("edgesOnCell", "Edges"), ("verticesOnCell", "Vertices"),
+                      ("cellsOnVertex", "Cells"), ("edgesOnEdge", "Edges")):  # an owned row reads no halo row
+        links = oo.owned_rows(case, np.asarray(m[table]))
+        assert not ((links > int(m[f"n{to}Array"][0])) & (links <= case["dims"][f"n{to}"])).any(), table
+    out = split_step.run_case(case)
+    assert set(ref) == set(case["keep"]) & set(out)
+    for key, want in ref.items():
+        got = out[key]
+        assert not oo.word_mismatches(oo.owned_rows(case, got), oo.owned_rows(case, want)), key
+        if key.startswith(HALO_OWN):
+            assert not oo.word_mismatches(got, want), key
+        pool, field = key.split("/", 1)
+        given = np.asarray(case["pools"].get(pool, {}).get(field, np.nan))
+        if given.shape == want.shape:
+            assert not ((got == given) & (want != given)).any(), key
+
+
+@pytest.mark.parametrize("name", [n for n in oo.HALO_CASES if not n.endswith("_si")])
+def test_halo_cells_move_no_owned_word_in_correct_mode(monkeypatch, name):
+    """(The split-implicit solver's sums are over the owned cells, so its iterates are those of another problem.)"""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = oo.halo_case(name)
+    mesh = dict(case["pools"]["mesh"])
+    for kind in ("Cells", "Edges", "Vertices"):
+        mesh[f"n{kind}Array"] = np.full_like(mesh[f"n{kind}Array"], case["dims"][f"n{kind}"])
+        mesh[f"n{kind}Solve"] = case["dims"][f"n{kind}"]
+    whole = {**case, "pools": {**case["pools"], "mesh": mesh}}
+    halo, one = (split_step.run_case(c, physics_mode="correct") for c in (case, whole))
+    kept = [key for key in case["keep"] if key in halo]
+    assert "state/layerThickness@2" in kept
+    for key in kept:
+        assert not oo.word_mismatches(oo.owned_rows(case, halo[key]), oo.owned_rows(case, one[key])), key
 
 
 def test_uninitialised_scratch_reaches_no_result(monkeypatch):
