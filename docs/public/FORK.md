@@ -3428,7 +3428,7 @@ friends). So far:
   fixed boundary layer, the smoothed boundary layer and the non-local flux in
   the tendency or the implicit solve. The background can also depend on latitude
   (`config_cvmix_background_scheme = 'latitude-dependent'`; correction
-  `woof_e3sm_pp_background` beside PP shear). The kernels are v8.4.2's, taken under
+  `woof_e3sm_pp_background` with PP shear and any background). The kernels are v8.4.2's, taken under
   CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
   E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
   not in this repository. E3SM reads the tracers of KPP's surface fluxes at
