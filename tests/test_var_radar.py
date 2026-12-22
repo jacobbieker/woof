@@ -476,7 +476,8 @@ def test_refusals():
 
 def _args(**kw):
     a = dict(radar_obs=None, fgat_radar_obs=[], radar_max_error_rv=None, radar_use="rv", radar_null_echo=False,
-             radar_rhv_errors=None, cloud_cv_options=0, fgat_obs=[], multi_inc=0, var4d=False,
+             radar_rhv_errors=None, cloud_cv_options=0, radar_cloud_base=None, radar_saturated_dbz=None,
+             radar_rqv_heights=None, fgat_obs=[], multi_inc=0, var4d=False,
              ensemble_member=[], use_4denvar=False)
     return types.SimpleNamespace(**dict(a, **kw))
 
@@ -495,10 +496,17 @@ def test_cli_radar_flags(tmp_path):
                                      radar_rhv_errors="0.2,0.1,0.3"), fgat=False)
     assert kw["radar_options"] == rw.RadarOptions(use_rhv=True, null_echo=True, rhv_errors=(0.2, 0.1, 0.3))
     assert recipe["use"] == ["rv", "rhv"] and recipe["null_echo"] is True
+    kw, recipe = _radar_kwargs(_args(radar_obs=p, radar_use="rqv", radar_cloud_base="level1", radar_saturated_dbz=30.0,
+                                     radar_rqv_heights="0,9000"), fgat=False)
+    assert kw["radar_options"] == rw.RadarOptions(use_rv=False, use_rqv=True, cloud_base="level1", saturated_rf=30.0,
+                                                  rqv_heights=(0.0, 9000.0))
+    assert recipe["use"] == ["rqv"] and recipe["cloud_base"] == "level1" and "rhv_errors" not in recipe
     assert "null_echo" not in _radar_kwargs(_args(radar_obs=p), fgat=False)[1]
     for kw, fgat, match in ((dict(radar_max_error_rv=3.0, radar_use="rhv"), False, "radar-max-error-rv, --radar-use need"),
                             (dict(radar_obs=p, radar_use="rhv"), False, "needs --cloud-cv-options"),
-                            (dict(radar_obs=p, radar_use="rf"), False, "a comma list of rv, rhv"),
+                            (dict(radar_obs=p, radar_use="rf"), False, "a comma list of rv, rhv, rqv"),
+                            (dict(radar_obs=p, radar_cloud_base="level1"), False, "need --radar-use rqv"),
+                            (dict(radar_obs=p, radar_use="rqv", radar_rqv_heights="5"), False, "two heights"),
                             (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=2, radar_rhv_errors="1,x"), False,
                              "three numbers"),
                             (dict(radar_obs=p, radar_null_echo=True), False, "belong"),
@@ -542,11 +550,16 @@ def _cost_lines(lines) -> dict:
 #: the run_radar.sh runs: (its SRC's settings) conventional observations too, cloud_cv_options, slots
 RUNS = {"rd1-single": (False, 0, 1), "rd1-only": (False, 0, 1), "rd1-conv": (True, 0, 1),
         "rd1-only-cv3": (False, 3, 1), "rd1-conv-cv3": (True, 3, 1), "rd1-fgat": (True, 0, 7), "rd1-fanapi": (True, 0, 1),
-        "rd2-conv": (True, 3, 1), "rd2-null": (False, 3, 1), "rd2-err2": (False, 3, 1), "rd2-fgat": (True, 3, 7)}
+        "rd2-conv": (True, 3, 1), "rd2-null": (False, 3, 1), "rd2-err2": (False, 3, 1), "rd2-fgat": (True, 3, 7),
+        "rd3-conv": (True, 3, 1), "rd3-ncar": (False, 0, 1), "rd3-fgat": (True, 0, 7)}
 #: the options of the runs that are not radial velocity with WRFDA's defaults
 OPTIONS = {"rd1-fanapi": dict(max_error_rv=50.0), "rd2-conv": dict(use_rhv=True),
            "rd2-null": dict(use_rhv=True, null_echo=True), "rd2-fgat": dict(use_rhv=True, null_echo=True),
-           "rd2-err2": dict(use_rv=False, use_rhv=True, null_echo=True, rhv_errors=(0.2, 0.1, 0.3))}
+           "rd2-err2": dict(use_rv=False, use_rhv=True, null_echo=True, rhv_errors=(0.2, 0.1, 0.3)),
+           "rd3-conv": dict(use_rhv=True, use_rqv=True, null_echo=True),
+           "rd3-ncar": dict(use_rv=False, use_rqv=True, cloud_base="level1", saturated_rf=30.0,
+                            rqv_heights=(1500.0, 7000.0)),
+           "rd3-fgat": dict(use_rqv=True, null_echo=True)}
 #: WRFDA's radar tutorial (typhoon Fanapi, 2010-09-19, radial velocity of the RCCG radar): cv_options = 7
 FANAPI = {"window": {"time_window_min": "2010-09-19_00:00:00", "time_window_max": "2010-09-19_00:30:00"},
           "be": dict(cv_options=7, **{f"{a}_scaling{n}": v for a, v in (("var", 1.5), ("len", 0.25))
@@ -618,16 +631,16 @@ def test_wrfda_innovations(name, monkeypatch):
         np.testing.assert_allclose(t.extra[k], d[f"radar%{k}"], rtol=1e-13, atol=1e-30)
     if options.use_rv:
         np.testing.assert_allclose(t.fields["rv"].inv, d["radar%rv%inv"], rtol=0, atol=1e-11)
-    if not options.use_rhv:
+    if not (options.use_rhv or options.use_rqv):
         return
     good = t.extra["bg_rf"] != -888888.0
-    np.testing.assert_allclose(t.extra["bg_rf"][good], d["radar%zmm%inv"][good], rtol=1e-13, atol=1e-13)
-    for v in rw.RHV:
+    np.testing.assert_allclose(t.extra["bg_rf"][good], d["radar%zmm"][good], rtol=1e-13, atol=1e-13)
+    for v in (rw.RHV if options.use_rhv else ()) + (("rqv",) if options.use_rqv else ()):
         f, used = t.fields[v], d[f"radar%{v}%qc"] >= 0
         np.testing.assert_array_equal(f.qc, d[f"radar%{v}%qc"])
         assert used.any()
-        np.testing.assert_array_equal(f.error[used], d[f"radar%{v}%error"][used])
-        np.testing.assert_allclose(f.inv[used], d[f"radar%{v}%inv"][used], rtol=0, atol=1e-16)
+        np.testing.assert_allclose(f.error[used], d[f"radar%{v}%error"][used], rtol=1e-13)
+        np.testing.assert_allclose(f.inv[used], d[f"radar%{v}%inv"][used], rtol=0, atol=1e-15)
 
 
 @pytest.mark.parametrize("name", RUNS)

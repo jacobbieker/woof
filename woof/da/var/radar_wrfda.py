@@ -147,7 +147,8 @@ class RadarOptions:
             raise ValueError(f"cloud_base {self.cloud_base!r}: 'surface' or 'level1'")
         if not self.rqv_thresholds[0] <= self.rqv_thresholds[1] or min(self.rqv_rh + self.null_echo_rh) <= 0:
             raise ValueError("rqv_thresholds must ascend and the humidities be positive")
-        if self.rqv_heights is not None and not 0 <= self.rqv_heights[0] <= self.rqv_heights[1]:
+        if self.rqv_heights is not None and not (len(self.rqv_heights) == 2
+                                                 and 0 <= self.rqv_heights[0] <= self.rqv_heights[1]):
             raise ValueError(f"rqv_heights {self.rqv_heights!r}: two heights, 0 <= lowest <= highest (m)")
         if self.rhv_errors is not None and (len(self.rhv_errors) != 3 or min(self.rhv_errors) <= 0):
             raise ValueError(f"rhv_errors {self.rhv_errors!r}: three positive errors (rain, snow, graupel; g/kg)")

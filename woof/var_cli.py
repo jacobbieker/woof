@@ -315,10 +315,20 @@ def register_cli(subparsers):
                          "rejected (default 5)")
     rd.add_argument("--radar-use", default="rv",
                     help="what to assimilate, a comma list: rv radial velocity (default), rhv rain, snow and graupel "
-                         "retrieved from reflectivity (WRFDA use_radar_rhv; needs --cloud-cv-options 2 or 3)")
+                         "retrieved from reflectivity (WRFDA use_radar_rhv; needs --cloud-cv-options 2 or 3), rqv "
+                         "humidity where an echo above the cloud base means cloud (WRFDA use_radar_rqv)")
+    rd.add_argument("--radar-cloud-base", choices=("surface", "level1"), default=None,
+                    help="with rqv: the cloud base from the first guess's 2 m temperature and humidity (default; WRFDA "
+                         "cloudbase_calc_opt = 1) or from its lowest level (2)")
+    rd.add_argument("--radar-saturated-dbz", type=float, default=None,
+                    help="with rqv: the least reflectivity that means cloud (WRFDA radar_saturated_rf, default 25)")
+    rd.add_argument("--radar-rqv-heights", default=None, metavar="LOWEST,HIGHEST",
+                    help="with rqv: only echoes between these heights, m above sea level (WRFDA radar_rqv_h_lbound, "
+                         "radar_rqv_h_ubound; default all)")
     rd.add_argument("--radar-null-echo", action="store_true",
-                    help="echo-free levels (-999.99 dBZ) pull a first guess above -15 dBZ down to it (WRFDA "
-                         "radar_non_precip_opt = 1); without it they are not used")
+                    help="echo-free levels (-999.99 dBZ) pull a first guess above -15 dBZ down to it (rhv) and dry one of "
+                         "20 dBZ or more above the cloud base (rqv) (WRFDA radar_non_precip_opt = 1); without it "
+                         "they are not used")
     rd.add_argument("--radar-rhv-errors", default=None, metavar="RAIN,SNOW,GRAUPEL",
                     help="errors of the retrieved mixing ratios, g/kg (WRFDA radar_rhv_err_opt = 2, its defaults "
                          "0.15,0.15,0.15); default: from the reflectivity's error, 0.5 to 1 g/kg")
@@ -664,7 +674,10 @@ def _radar_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
     if one is None and not slots:
         given = [f for f, on in (("--radar-max-error-rv", args.radar_max_error_rv is not None),
                                  ("--radar-use", args.radar_use != "rv"), ("--radar-null-echo", args.radar_null_echo),
-                                 ("--radar-rhv-errors", args.radar_rhv_errors is not None)) if on]
+                                 ("--radar-rhv-errors", args.radar_rhv_errors is not None),
+                                 ("--radar-cloud-base", args.radar_cloud_base is not None),
+                                 ("--radar-saturated-dbz", args.radar_saturated_dbz is not None),
+                                 ("--radar-rqv-heights", args.radar_rqv_heights is not None)) if on]
         if given:
             raise ValueError(f"{', '.join(given)} need --radar-obs or --fgat-radar-obs")
         return {}, None
@@ -687,21 +700,36 @@ def _radar_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
     from woof.da.var.radar_wrfda import RadarOptions
 
     use = [u.strip() for u in str(args.radar_use).split(",") if u.strip()]
-    if not use or set(use) - {"rv", "rhv"}:
-        raise ValueError(f"--radar-use {args.radar_use!r}: a comma list of rv, rhv")
+    if not use or set(use) - {"rv", "rhv", "rqv"}:
+        raise ValueError(f"--radar-use {args.radar_use!r}: a comma list of rv, rhv, rqv")
     kw = {} if args.radar_max_error_rv is None else {"max_error_rv": float(args.radar_max_error_rv)}
     if args.radar_rhv_errors is not None:
         try:
             kw["rhv_errors"] = tuple(float(v) for v in str(args.radar_rhv_errors).split(","))
         except ValueError:
             raise ValueError(f"--radar-rhv-errors {args.radar_rhv_errors!r}: three numbers, g/kg") from None
-    options = RadarOptions(use_rv="rv" in use, use_rhv="rhv" in use, null_echo=args.radar_null_echo, **kw)
+    rqv = {"cloud_base": args.radar_cloud_base, "saturated_rf": args.radar_saturated_dbz}
+    if args.radar_rqv_heights is not None:
+        try:
+            rqv["rqv_heights"] = tuple(float(v) for v in str(args.radar_rqv_heights).split(","))
+        except ValueError:
+            raise ValueError(f"--radar-rqv-heights {args.radar_rqv_heights!r}: two heights, m") from None
+    rqv = {k: v for k, v in rqv.items() if v is not None}
+    if rqv and "rqv" not in use:
+        raise ValueError("--radar-cloud-base, --radar-saturated-dbz and --radar-rqv-heights need --radar-use rqv")
+    kw.update(rqv)
+    options = RadarOptions(use_rv="rv" in use, use_rhv="rhv" in use, use_rqv="rqv" in use, null_echo=args.radar_null_echo, **kw)
     if options.use_rhv and not args.cloud_cv_options:
         raise ValueError("--radar-use rhv needs --cloud-cv-options 2 or 3 (the hydrometeors' control variables)")
     recipe = {"files": [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths],
-              "use": [u for u in ("rv", "rhv") if u in use], "max_error_rv": options.max_error_rv}
+              "use": [u for u in ("rv", "rhv", "rqv") if u in use], "max_error_rv": options.max_error_rv}
+    if options.use_rhv or options.use_rqv:
+        recipe["null_echo"] = options.null_echo
     if options.use_rhv:
-        recipe.update(null_echo=options.null_echo, rhv_errors=options.rhv_errors)
+        recipe["rhv_errors"] = options.rhv_errors
+    if options.use_rqv:
+        recipe.update({k: getattr(options, k) for k in ("cloud_base", "saturated_rf", "rqv_thresholds", "rqv_rh",
+                                                        "rqv_heights", "null_echo_rh")})
     return {"radar": paths if fgat else paths[0], "radar_options": options}, recipe
 
 
