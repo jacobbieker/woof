@@ -56,7 +56,8 @@
 * the land-ice fluxes and the subglacial runoff
   (:mod:`woof.hex.mpas_ocean_e3sm.land_ice`) are word-exact in exact mode;
 * frazil ice (:mod:`woof.hex.mpas_ocean_e3sm.frazil`) is word-exact in exact
-  mode, and conserves salt and latent heat;
+  mode, and conserves salt and latent heat (the heat of melted ice by correction
+  ``woof_e3sm_frazil_melt_heat``);
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -1198,7 +1199,91 @@ def test_a_column_frazil_skips_keeps_its_accumulated_ice(monkeypatch, reference)
                           st["accumulatedFrazilIceMass"][:nc][~looked])
 
 
+def _linked_both_ways(case):
+    """The case with every edge one of its cells does not list closed (no flow, no exchange), so that what
+    leaves one cell enters another."""
+    m, d, pools = dict(case["pools"]["mesh"]), case["dims"], dict(case["pools"])
+    nc, on = d["nCells"], np.asarray(m["cellsOnEdge"])
+    lists = [set(np.asarray(m["edgesOnCell"])[c, :int(m["nEdgesOnCell"][c])]) for c in range(nc)]
+    shut = [e for e in range(d["nEdges"])
+            if on[e, 0] == on[e, 1] or any(c <= nc and e + 1 not in lists[c - 1] for c in on[e])]
+    assert 0 < len(shut) < d["nEdges"] // 4
+    pools["mesh"] = m
+    for pool, names in (("mesh", ("maxLevelEdgeTop", "maxLevelEdgeBot", "edgeMask")),
+                        ("state", ("normalVelocity", "normalBarotropicVelocity", "normalBaroclinicVelocity")),
+                        ("diagnostics", ("normalVelocityTendOld", "CoriolisTermOld"))):
+        pools[pool] = dict(pools[pool])
+        for name in names:
+            if np.ndim(pools[pool].get(name, 0)):
+                pools[pool][name] = np.array(pools[pool][name])
+                pools[pool][name][shut] = 0
+    return {**case, "pools": pools}
+
+
+@pytest.mark.parametrize("name", ("e3sm_frazil_open_split", "e3sm_frazil_porous_ab2", "e3sm_frazil_land_ice_rk4"))
+def test_ocean_and_frazil_keep_their_heat_and_salt_through_a_step(name):
+    """Correction woof_e3sm_frazil_melt_heat: over ice that forms, rises and melts and a whole step's transport
+    and mixing, the ocean gains the latent heat, and loses the salt, of the ice it hands on. E3SM's melt adds its
+    water's freezing point, which cools the ocean by some 0.4 % of that heat."""
+    _, v842_name, overrides = next(row for row in oo.CASES if row[0] == name)
+    case = _linked_both_ways(oo.make_case(name, v842_name, {**overrides, "_cell_edges": True}))
+    m, nc, c, st = case["pools"]["mesh"], case["dims"]["nCells"], case["config"], case["pools"]["state"]
+    area, cp_rho = m["areaCell"][:nc], c["config_specific_heat_sea_water"] * 1026.0
+    wet = np.arange(case["dims"]["nVertLevels"]) < m["maxLevelCell"][:nc, None]
+
+    def step(**config):
+        out = split_step.run_case({**case, "config": {**c, **config}}, physics_mode="correct")
+        held = (area[:, None] * out["state/layerThickness@2"][:nc])[..., None] * out["tracers/activeTracers@2"][:nc]
+        return out, held[wet].sum(axis=0) * (cp_rho, 1.0)
+
+    _, without = step(config_use_frazil_ice_formation=False)
+    for form in ("e3sm", "close"):
+        out, held = step(woof_e3sm_frazil_melt_heat=form)
+        dh = out["forcing/frazilLayerThicknessTendency"][:nc]
+        assert ((dh < 0).any(axis=1) & (dh > 0).any(axis=1)).any()  # forms and melts in one column
+        ice = {x: (area * (out[f"state/accumulatedFrazilIce{x}@2"] - st[f"accumulatedFrazilIce{x}"])[:nc]).sum()
+               for x in ("Mass", "Salinity")}
+        latent = c["config_frazil_heat_of_fusion"] * ice["Mass"]
+        heat, salt = held - without
+        assert abs(salt + ice["Salinity"]) < 1.0e-9 * ice["Salinity"]
+        if form == "close":
+            assert abs(heat - latent) < 1.0e-11 * latent
+        else:
+            assert -6.0e-3 * latent < heat - latent < -2.0e-3 * latent
+
+
+@pytest.mark.parametrize("name", FRAZIL_CASES)
+def test_the_melt_heat_moves_only_layers_where_frazil_melts(monkeypatch, reference, name):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case, ref = _case(name), reference[name]
+    nc, key = case["dims"]["nCells"], "forcing/frazilTemperatureTendency"
+    out = split_step.run_case(dict(case, config={**case["config"], "woof_e3sm_frazil_melt_heat": "close"}))
+    melts = ref["forcing/frazilLayerThicknessTendency"] > 0
+    assert melts.any() and np.array_equal(out[key] != ref[key], melts)
+    assert (out[key][melts] > ref[key][melts]).all()  # E3SM's extra term cools
+    for field in ("LayerThickness", "Salinity"):
+        assert not oo.word_mismatches(out[f"forcing/frazil{field}Tendency"], ref[f"forcing/frazil{field}Tendency"])
+    # each column's heat is its ice's latent heat
+    mass = (ref["state/accumulatedFrazilIceMass@2"] - case["pools"]["state"]["accumulatedFrazilIceMass"])[:nc]
+    heat = case["dt"] * out[key][:nc].sum(axis=1) * case["config"]["config_specific_heat_sea_water"] * 1026.0
+    looked = _frazil_columns(case)
+    latent = mass * case["config"]["config_frazil_heat_of_fusion"]
+    np.testing.assert_allclose(heat[looked], latent[looked], rtol=1.0e-9, atol=1.0e-9 * latent[looked].max())
+
+
+def test_the_melt_heat_does_nothing_without_ice():
+    """Water too warm to freeze: the same words with either form."""
+    case = _case("e3sm_frazil_open_split")
+    pools = {**case["pools"], "tracers": dict(case["pools"]["tracers"])}
+    pools["tracers"]["activeTracers"] = np.array(pools["tracers"]["activeTracers"])
+    pools["tracers"]["activeTracers"][..., int(pools["tracers"]["index_temperature"]) - 1] += 5.0
+    runs = [split_step.run_case({**case, "pools": pools, "config": {**case["config"], "woof_e3sm_frazil_melt_heat": v}},
+                                physics_mode="correct") for v in ("e3sm", "close")]
+    assert not runs[0]["forcing/frazilLayerThicknessTendency"].any() and not _mismatches(*runs)
+
+
 @pytest.mark.parametrize("knob, config", (
+    ("woof_e3sm_frazil_melt_heat", {"woof_e3sm_frazil_melt_heat": "both"}),
     ("woof_e3sm_frazil_skipped_columns", {"woof_e3sm_frazil_skipped_columns": "both"}),
     ("config_open_ocean_freezing_temperature_coeff_mushy_az1_liq",
      {"config_open_ocean_freezing_temperature_coeff_mushy_az1_liq": 0.0})))

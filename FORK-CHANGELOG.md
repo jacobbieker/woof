@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: correction `woof_e3sm_frazil_melt_heat` (on in correct mode). Frazil that melts
+  again in its column takes back the latent heat it gave and no more; E3SM also adds its water's freezing
+  point, which cools the ocean by heat nothing receives. Correct-mode results with
+  `config_use_frazil_ice_formation` change where frazil melts, by up to 0.002 C in one layer in a 120 s
+  step of the test cases. Exact mode keeps E3SM's words.
 - MPAS-Ocean, E3SM lane: `woof_e3sm_pp_background` now acts with the 'constant' and 'BryanLewis' CVMix
   backgrounds too, not only the latitude-dependent one. PP shear mixing no longer cancels the
   background. Correct-mode results with `config_use_cvmix_shear` and 'PP' change: the diffusivity by up

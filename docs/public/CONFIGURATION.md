@@ -903,6 +903,7 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_redi_short_edges = 'column'`,
   `woof_e3sm_redi_one_level_edges = 'once'`,
   `woof_e3sm_frazil_skipped_columns = 'carry'`,
+  `woof_e3sm_frazil_melt_heat = 'close'`,
   `woof_e3sm_tidal_reference_day = 'calendar'`, `woof_e3sm_tidal_ssh = 'once'`,
   `woof_e3sm_tidal_source_tracers = 'carry'`, `woof_e3sm_wave_drag_depth = 'column'`,
   `woof_e3sm_pp_background = 'keep'` and
@@ -1122,6 +1123,15 @@ mass and has no such flux either. E3SM (`'e3sm'`) does not write the new time le
 there, so the ice of two steps before comes back, and a coupler could be given
 it twice. MPAS v8.4.2's own frazil skips columns the same way; this correction
 does not reach it.
+`woof_e3sm_frazil_melt_heat`, `'close'` in correct mode
+(`config_use_frazil_ice_formation`): frazil that rises and melts again in its
+column takes back the latent heat its formation gave, and no more. E3SM
+(`'e3sm'`) also adds the melted water at its freezing point (about -1.9 C),
+though no term took that heat out when the ice formed, so the ocean cools by
+heat nothing receives: 0.3 to 0.5 % of the latent heat of the ice formed in the
+test cases, and up to 0.002 C in one layer in a 120 s step. The heat a coupler
+hands the sea ice is the latent heat alone, in E3SM too, so nothing else closes
+it. MPAS v8.4.2 has no such term.
 `woof_e3sm_tidal_reference_day`, `'calendar'` in correct mode
 (`config_use_tidal_potential_forcing`): the tides' phases are those of
 `config_tidal_potential_reference_time`. E3SM (`'e3sm'`) adds one to a day of

@@ -1141,7 +1141,8 @@ dicts).
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
-  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_tidal_reference_day`,
+  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
+  `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
   `woof_e3sm_pp_background` and
   `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
@@ -3313,7 +3314,8 @@ friends). So far:
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
-  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_tidal_reference_day`,
+  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
+  `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
   `woof_e3sm_pp_background` and
   `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
@@ -3335,8 +3337,9 @@ friends). So far:
   thermal forcing. Frazil ice (`config_use_frazil_ice_formation`, off by
   default; `woof/hex/mpas_ocean_e3sm/frazil.py`) is word-exact under all four
   integrators, in the open ocean and under floating ice, with or without
-  E3SM's porosity. Correction `woof_e3sm_frazil_skipped_columns` is on in
-  correct mode. Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
+  E3SM's porosity. Corrections `woof_e3sm_frazil_skipped_columns` and
+  `woof_e3sm_frazil_melt_heat` are on in correct mode; with the second, ocean
+  and frazil together keep their heat. Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
   default) are word-exact too: the tidal potential of eight constituents
   (`config_use_tidal_potential_forcing`) in all four integrators, the tidal
   boundary (`config_use_tidal_forcing`) as a thickness source or, in
