@@ -2193,6 +2193,9 @@
           "cu_kain_fritsch": {
             "module": "kain_fritsch_v842",
             "call": "launch",
+            "corrections": [
+              "OB2"
+            ],
             "bind": "bind_native_pools",
             "resources": {
               "module": "kain_fritsch_v842",
