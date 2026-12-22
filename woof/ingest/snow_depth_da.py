@@ -375,7 +375,10 @@ def run(*, lat, lon, elev, land, snow, snowh, valid_time, spacing_m=0.0, chosen_
     swe_b = np.asarray(snow, dtype=np.float64)
     depth_a, increment, receipt = analyse(lat=lat, lon=lon, elev=elev, land=land, depth_b=depth_b, obs=obs,
                                           spacing_m=spacing_m, params=params)
-    receipt = {"choice": "oi", "chosen_by": chosen_by, **identity, **receipt}
+    from woof.obs import wis2_qc
+
+    receipt = {"choice": "oi", "chosen_by": chosen_by, **identity, **receipt,
+               **({"wis2_qc": True} if wis2_qc.enabled() else {})}
     if receipt.get("analysis") != "oi":
         _note(f"{receipt['analysis']}; the start's snow stays")
         return snow, snowh, receipt, None
