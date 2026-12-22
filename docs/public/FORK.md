@@ -1925,7 +1925,8 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   WRF observation nudging (`obs_nudge_opt = 1`, `--obs-nudging`), with
   WRF's weights and great-circle radii found through a cell KD-tree.
   Observation nudging runs on both the WOOF column route and the MPAS
-  v8.4.2 suite route (R2, one card, cold start), which reads WRF's PBL
+  v8.4.2 suite route (R2, one card; hex checkpoints resume it, native MPAS
+  restart files do not), which reads WRF's PBL
   and surface-layer inputs from the suite's own fields;
 - stochastic physics: SPP (`spp_conv`, `spp_pbl`, `spp_lsm`) on the WOOF
   column route, and `spp_pbl` on the MPAS v8.4.2 suite route (R2, opt-in

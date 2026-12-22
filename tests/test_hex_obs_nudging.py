@@ -279,7 +279,7 @@ def test_admission_prices_observation_nudging_storage(tmp_path):
 # the MPAS v8.4.2 suite route (R2)
 # ----------------------------------------------------------------------------
 
-def test_suite_route_door_admits_one_card_cold_starts_and_refuses_the_rest(tmp_path, monkeypatch):
+def test_suite_route_door_admits_one_card_runs_and_refuses_the_rest(tmp_path, monkeypatch):
     from argparse import Namespace
 
     from woof.hex.forecast_door import suite_route_obs_nudging_refusal as refusal
@@ -297,10 +297,12 @@ def test_suite_route_door_admits_one_card_cold_starts_and_refuses_the_rest(tmp_p
     bad.write_text(TOML + "obs_rinxyy = 3.0\n")
     assert "HEX_OBS_NUDGING_KEYS" in refusal(Namespace(obs_nudging=str(bad)), environ={})
     for extra, word in (({"samehost_devices": "0,1"}, "--samehost-devices"), ({"hosts": "a,b"}, "--hosts"),
-                        ({"local_timestep": True}, "local time step"), ({"checkpoint_hours": 1.0}, "checkpoint"),
-                        ({"restart_from": str(tmp_path / "c.pkl")}, "checkpoint")):
+                        ({"local_timestep": True}, "local time step")):
         message = refusal(Namespace(obs_nudging=str(config), **extra), environ={})
         assert message.startswith("HEX_OBS_NUDGING_ROUTE") and word in message
+    # checkpoints carry the report book, so writing and resuming them is admitted
+    for extra in ({"checkpoint_hours": 1.0}, {"restart_from": str(tmp_path / "c.pkl")}):
+        assert refusal(Namespace(obs_nudging=str(config), obs_nudging_input=str(reports), **extra), environ={}) is None
     arguments = Namespace(obs_nudging=str(config), obs_nudging_input=str(reports))
     assert refusal(arguments, environ={}) is None
     assert arguments.obs_nudging == config.resolve() and arguments.obs_nudging_input == reports.resolve()
@@ -370,3 +372,40 @@ def test_the_suite_regime_over_thick_sea_ice_and_padding_is_wrfs_fallback():
     regime = np.array([2.0, 0.0, 0.0, 4.0], np.float32)          # four suite cells, one padding column
     got = obs.suite_regime(np, regime, pblh, np.full(5, 50.0, np.float32))
     assert got.dtype == np.float32 and got.tolist() == [2.0, 4.0, 1.0, 4.0, 1.0]
+
+
+def test_suite_route_resume_continues_the_checkpoints_report_book(tmp_path, monkeypatch):
+    """The reports are read from the original start, the clock starts at the checkpoint and the carrier is restored."""
+    from argparse import Namespace
+    from datetime import datetime
+
+    seen = {}
+
+    class Forcing:
+        nc, dz1 = 5, None
+
+        def __init__(self, cfg, **kwargs):
+            seen["restart_seconds"] = kwargs["restart_seconds"]
+
+        def restore(self, carried):
+            seen["carried"] = carried
+
+    def read(cfg, *, original_start, dt):
+        seen["start"] = original_start
+        return {}
+
+    monkeypatch.setattr(obs, "HexObsNudging", Forcing)
+    monkeypatch.setattr(obs, "read_observations", read)
+    monkeypatch.setattr(obs, "suite_surface", lambda *a, **k: None)
+    config = SimpleNamespace(execution_options={"config_pbl_interval": "none"}, correct=lambda finding: False,
+                             active=lambda slot: True)
+    arguments = Namespace(obs_nudging=str(_toml(tmp_path)), obs_nudging_input=None)
+    common = dict(session=None, config=config, mesh=None, prep_geometry=None, geometry_mesh=None, zgrid=None,
+                  names=("qv",), dt=30.0, cache=None, start_time="2024-01-01_00:00:00", partitioned=False,
+                  physics_geometry=object())
+    book = {"schema": obs.SCHEMA}
+    obs.attach_v842(arguments, resumed=True, carried=book, restart_seconds=3600.0, **common)
+    assert seen == {"restart_seconds": 3600.0, "carried": book, "start": datetime(2024, 1, 1)}
+    seen.clear()
+    obs.attach_v842(arguments, resumed=False, **common)
+    assert seen == {"restart_seconds": 0.0, "start": datetime(2024, 1, 1)}

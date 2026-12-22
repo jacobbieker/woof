@@ -2528,14 +2528,24 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 surface_state=lambda: (session.field('diag_physics', 'znt'), ice_regime.nudging_regime(session)))
             receipt['nudging'] = coupling.nudging.receipt()
             print(json.dumps({'nudging': receipt['nudging']}, default=str), flush=True)
+        obs_nudging_carried = moving.carrier.get('obs_nudging') if resumed else None
+        if getattr(arguments, 'obs_nudging', None) is None and obs_nudging_carried is not None:
+            # As on the WOOF column route: a resume without the forcing would run under the checkpoint's name.
+            from ..obs_nudging import HexObsNudgingRefusal
+            raise HexObsNudgingRefusal('HEX_OBS_NUDGING_RESTART', 'the checkpoint carries observation nudging; pass '
+                                       '--obs-nudging with the config it was written with')
         if getattr(arguments, 'obs_nudging', None) is not None:
             from ..obs_nudging import attach_v842 as attach_obs_nudging
             coupling.obs_nudging = attach_obs_nudging(
                 arguments, session=session, config=config, mesh=mesh, prep_geometry=geometry,
                 geometry_mesh=geometry_mesh, zgrid=grid.vertical_grid.zgrid, names=names, dt=dt, cache=dycore.cache,
-                start_time=layout.configs['config_start_time'], partitioned=nudging_partitioned(execution, moving),
+                # The reports' clock runs from the original start; config_start_time is the checkpoint's on a resume.
+                start_time=moving.origin_time if resumed else layout.configs['config_start_time'],
+                partitioned=nudging_partitioned(execution, moving),
                 resumed=bool(resumed) or bool(layout.configs.get('config_do_restart', False)),
-                physics_geometry=getattr(coupling.nudging, 'physics_geometry', None))
+                physics_geometry=getattr(coupling.nudging, 'physics_geometry', None),
+                carried=obs_nudging_carried, restart_seconds=float(moving.offset_seconds) if resumed else 0.0)
+            dycore.obs_nudging = coupling.obs_nudging   # the checkpoint's carrier reads it (moving_v842.carrier_payload)
             receipt['obs_nudging'] = coupling.obs_nudging.receipt()
             print(json.dumps({'obs_nudging': receipt['obs_nudging']}, default=str), flush=True)
         # --w-damping and --inflow-perturbation (the door resolved them: forecast_door._resolve_w_damping /

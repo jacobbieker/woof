@@ -931,11 +931,14 @@ def suite_stepbl(config, dt: float) -> int:
 
 def attach_v842(arguments: Any, *, session, config, mesh, prep_geometry, geometry_mesh, zgrid, names, dt: float,
                 cache: Any, start_time: str, partitioned: bool, resumed: bool,
-                physics_geometry=None) -> HexObsNudging:
+                physics_geometry=None, carried: Mapping[str, Any] | None = None,
+                restart_seconds: float = 0.0) -> HexObsNudging:
     """The MPAS v8.4.2 suite route (R2): the forcing at its IAU seat, after analysis nudging (runtime_v842).
 
     ``resumed`` is any warm start: a hex checkpoint, a correct-mode native restart continuation, or a native
-    restart file (config_do_restart).  ``physics_geometry`` is analysis nudging's, when it runs too.
+    restart file (config_do_restart).  It needs ``carried``, the checkpoint's report book, with
+    ``restart_seconds`` since the original run's start and ``start_time`` that original start: the reports' times
+    and WRF's obs_ionf clock are relative to it.  ``physics_geometry`` is analysis nudging's, when it runs too.
     """
     from .cuda_physics_v841 import CudaPhysicsGeometryV841
 
@@ -947,11 +950,11 @@ def attach_v842(arguments: Any, *, session, config, mesh, prep_geometry, geometr
         raise HexObsNudgingRefusal("HEX_OBS_NUDGING_PARTITIONED",
                                    "observation nudging runs on one card on a fixed mesh; the partitioned, rate-class "
                                    "and moving executors have no observation-nudging seat")
-    if resumed:
+    if resumed and carried is None:
         raise HexObsNudgingRefusal("HEX_OBS_NUDGING_RESTART",
-                                   "neither the suite route's checkpoint nor a native MPAS restart carries an "
-                                   "observation-nudging report book; start the run cold, or run it on the WOOF "
-                                   "column route, whose checkpoint carries it")
+                                   "this restart carries no observation-nudging report book (a native MPAS restart "
+                                   "file never does; a checkpoint does when its run had --obs-nudging); start cold, "
+                                   "or resume a checkpoint written with --obs-nudging")
     stepbl = suite_stepbl(config, dt)
     _suite_pbl_refusal(config)
     start = datetime.strptime(str(start_time).replace("T", "_"), "%Y-%m-%d_%H:%M:%S")
@@ -959,7 +962,9 @@ def attach_v842(arguments: Any, *, session, config, mesh, prep_geometry, geometr
     forcing = HexObsNudging(
         cfg, observations=rows, mesh=mesh, prep_geometry=prep_geometry,
         physics_geometry=physics_geometry or CudaPhysicsGeometryV841.from_host(geometry_mesh), zgrid=zgrid,
-        scalar_names=names, dt=dt, kernel_cache=cache, surface=lambda: None)
+        scalar_names=names, dt=dt, kernel_cache=cache, surface=lambda: None, restart_seconds=restart_seconds)
     forcing.surface = suite_surface(session, config, forcing.nc, dz1=forcing.dz1,
                                     stepbl=stepbl)
+    if carried is not None:
+        forcing.restore(carried)
     return forcing
