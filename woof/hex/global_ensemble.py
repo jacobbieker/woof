@@ -1014,7 +1014,7 @@ def run_forecasts(value: Mapping[str, Any], members: "list[dict[str, Any]] | que
         # --branch-at-hours: the control, then every other member from its checkpoint (woof.hex.branch_ensemble).
         from .branch_ensemble import run_branched
         assign_stochastic(members, ensemble or members, args)
-        return run_branched(value, members, args, status, env, mesh_kind=mesh_kind, live=live)
+        return run_branched(value, members, args, status, env, mesh_kind=mesh_kind, live=live, whole=ensemble)
     feed = members if isinstance(members, queue.Queue) else None
     if feed is not None:
         if closed is None or ensemble is None:

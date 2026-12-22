@@ -125,6 +125,11 @@ def validate(args, *, run_hours, count) -> dict:
     seconds = round(hours * 3600.0, 6)
     if seconds != int(seconds):
         raise BranchRefusal(f"--branch-at-hours {hours:g} is not a whole number of seconds")
+    if getattr(args, "prepare_ahead", False):
+        raise BranchRefusal("--prepare-ahead starts member forecasts before the others are prepared; a branched "
+                            "ensemble runs its control first and takes no member queue. Leave it out")
+    if str(getattr(args, "cards_per_member", "auto")) not in ("auto", "1"):
+        raise BranchRefusal("--branch-at-hours runs each member on one card; --cards-per-member must be 1 or auto")
     kind = args.branch_perturbation
     given = {"--branch-amplitude": args.branch_amplitude is not None,
              "--branch-inflation": args.branch_inflation != 1.0,
@@ -301,9 +306,13 @@ def refuse_route(argv):
     for flag in ("--fullstep-local-timestep", "--local-timestep", "--hosts"):
         if flag in argv:
             raise BranchRefusal(f"--branch-at-hours restores a one-card, one-step checkpoint; {flag} is not admitted")
+    for token in argv:
+        if str(token).startswith(("--checkpoint-hours=", "--restart-from=")):
+            raise BranchRefusal(f"--branch-at-hours sets the checkpoint and restart words itself; {token} would "
+                                "repeat them. Pass --forecast-arg values in the two-token form without them")
 
 
-def run_branched(value, members, args, status, env, *, mesh_kind="global", live=False):
+def run_branched(value, members, args, status, env, *, mesh_kind="global", live=False, whole=None):
     """The forecast stage of a branched ensemble; the shape :func:`woof.hex.global_ensemble.run_forecasts` returns.
 
     ``members`` are rows with ``init``, ``start_time``, ``hours`` and ``stochastic`` (member 0 is the control). Every
@@ -312,6 +321,9 @@ def run_branched(value, members, args, status, env, *, mesh_kind="global", live=
     from . import global_ensemble as ge
     work = Path(value["paths"]["work"])
     settings = value["branch"]
+    if whole is not None and len(members) != len(whole):
+        raise ge.EnsembleDoorError("a branched ensemble needs every member's start (they share one); "
+                                   + ", ".join(m["run_id"] for m in whole if m not in members) + " has none")
     control = members[0]
     rows = child_rows(settings, members)
     devices = ge.forecast_devices(args.devices)

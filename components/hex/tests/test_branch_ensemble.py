@@ -61,6 +61,7 @@ def test_plan_shares_one_start_and_records_the_settings(tmp_path):
     (dict(members=3, branch_at_hours=6, lagged="0,6"), "own start"),
     (dict(members=3, branch_at_hours=6, branch_inflation=2), "random-field"),
     (dict(members=3, branch_at_hours=6, branch_perturbation="random-field", branch_amplitude="wind=1"), "VAR"),
+    (dict(members=3, branch_at_hours=6, cards_per_member=2), "one card"),
     (dict(members=3, branch_at_hours=6, stochastic='{"sppt":false,"skeb":false}'), "repeated source input"),
 ])
 def test_refusals(tmp_path, extra, match):
@@ -205,3 +206,26 @@ def test_branch_stochastic_restores_under_new_keys_only():
 def test_default_stochastic_words_are_unchanged():
     assert json.loads(StochasticConfig(sppt=True).state_json()).keys() == {
         k for k in json.loads(StochasticConfig(sppt=True).json()) if k not in ("restart_required", "branch")}
+
+
+def test_prepare_ahead_is_refused(tmp_path):
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command")
+    global_door.add_global_parser(commands)
+    args = parser.parse_args(["global", "--row", "global-120km", "--cycle", "2026-10-16T00", "--work-dir", str(tmp_path),
+                              "--source", "era5", "--hours", "12", "--physics-row", "mpas", "--members", "3",
+                              "--branch-at-hours", "6", "--prepare-ahead"])
+    with pytest.raises((branch_ensemble.BranchRefusal, global_door.GlobalDoorError), match="prepare-ahead"):
+        global_door.plan(args)
+
+
+def test_a_member_without_its_start_stops_the_branch(tmp_path, monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    value, args = _plan(tmp_path, members=3, branch_at_hours=6, devices="0")
+    with pytest.raises(global_ensemble.EnsembleDoorError, match="needs every member's start"):
+        global_ensemble.run_forecasts(value, value["members"][1:], args, _Status(), {}, ensemble=value["members"])
+
+
+def test_a_doubled_checkpoint_word_is_refused():
+    with pytest.raises(branch_ensemble.BranchRefusal, match="repeat"):
+        branch_ensemble.refuse_route(["forecast", "--physics-suite", "convection_permitting", "--checkpoint-hours=3"])
