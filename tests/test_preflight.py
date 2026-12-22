@@ -8268,22 +8268,23 @@ def test_shinhong_workspace_pricing_tracks_the_tile_and_levels():
     assert pf.shinhong_column_workspace_bytes(exp, profile=profile) == 0
 
 
-def test_the_rrtmgp_workspace_admits_256_model_levels_at_any_top():
+def test_the_rrtmgp_workspace_admits_1024_model_levels_at_any_top():
     """The workspace pricer bounds MODEL levels, as the engine does.
 
     It used to refuse any column past 128 radiation layers ("the 128-layer
     CUDA solver limit") after the engine itself had stopped holding a fixed
     per-layer array, so a 256-level RTE+RRTMGP configuration could not even
-    be sized.  The above-model layers ride on top of the 256.
+    be sized.  The above-model layers ride on top of the 1,024.
     """
     from woof.physics_vertical_contract import MAX_RRTMGP_MODEL_LEVELS
 
-    assert MAX_RRTMGP_MODEL_LEVELS == 256
+    assert MAX_RRTMGP_MODEL_LEVELS == 1024
     for p_top in (100.0, 5000.0, 0.0):
-        phases = pf.rrtmgp_workspace_phases(256, 64, p_top=p_top)
-        assert phases, p_top
-    with pytest.raises(ValueError, match="nz <= 256, got nz=257"):
-        pf.rrtmgp_workspace_phases(257, 64, p_top=100.0)
+        for nz in (256, 1024):
+            phases = pf.rrtmgp_workspace_phases(nz, 64, p_top=p_top)
+            assert phases, (nz, p_top)
+    with pytest.raises(ValueError, match="nz <= 1024, got nz=1025"):
+        pf.rrtmgp_workspace_phases(1025, 64, p_top=100.0)
 
 
 # Release census replacements (reviewed against the merged sources).

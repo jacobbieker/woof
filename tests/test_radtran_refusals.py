@@ -1,4 +1,4 @@
-"""woof.radtran refusals and host paths found by torch-hex (PLAN 13.6 H6, H8, H10, H11)."""
+"""woof.radtran refusals and host paths."""
 
 from __future__ import annotations
 

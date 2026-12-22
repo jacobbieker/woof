@@ -21,6 +21,7 @@ specifics here.
 - [WRF physics and the WRF reference](#wrf-physics-and-the-wrf-reference)
   - [Further WRF physics](#further-wrf-physics)
   - [WRF 4.8.1 as the reference (in progress)](#wrf-481-as-the-reference-in-progress)
+  - [1,024-level columns on the WRF route](#1024-level-columns-on-the-wrf-route)
   - [256-level columns for WSM3, WSM5, WSM7, WDM5 and WDM7](#256-level-columns-for-wsm3-wsm5-wsm7-wdm5-and-wdm7)
   - [256-level columns for the GSFC shortwave scheme](#256-level-columns-for-the-gsfc-shortwave-scheme)
   - [256-level columns for GFDL Eta radiation](#256-level-columns-for-gfdl-eta-radiation)
@@ -125,9 +126,7 @@ Notes on the 1.2.0 to 1.2.10 syncs:
 - Upstream 1.2.10 (gpuwm 3.0.18, gpuwm-hex 0.7.13) comes in as shipped,
   its default-forecast changes included (the MYNN, RUC, HRRR-start, soil
   and hex changes its changelog lists). Fork deltas kept on top:
-  RTE+RRTMGP and legacy longwave stay held at 256 levels (upstream admits
-  RTE+RRTMGP to the dycore's 1,024; the fork's lift is a follow-up); the
-  closed Thompson limiter forms supersede correction FQ5
+  the closed Thompson limiter forms supersede correction FQ5
   inside the limiter blocks they replace; the fork's corridor
   `--experiment-config` sits beside upstream's `--lifecycle-config`; and
   the domain wizard writes upstream's corridor flags.
@@ -738,7 +737,9 @@ goes 90.3 -> 104.6 ms by default, and 90.8 ms with the opt-in switch.
 `WOOF_ACOUSTIC_KPAR=1` takes a level-parallel w''-phi'' solve (32 columns
 x 8 lanes per block; 1.7-2.2x the column kernel's speed per launch on an
 A6000): opt-in, because on CUDA its words are the column kernel's generic
-build's, not the shape-specialized build's that runs by default. The
+build's, not the shape-specialized build's that runs by default. Past 192
+levels the column kernel runs instead, which `woof check` and the run log say,
+and past 256 the switch is refused by name: the kernel would need more shared memory than CUDA allows. The
 column w''-phi'' solve itself takes its forward sweep in the forcing loop
 and its back substitution, damper, phi'' update and p''/alpha''
 diagnosis in one top-down pass (byte-identical in fast and strict
@@ -1627,6 +1628,31 @@ recursive clone; WRFDA's `var/` has no code change. WRFPLUS 4.8.1's
 nonlinear model picks up the `advance_mu_t` change, but its
 tangent-linear and adjoint code does not.
 
+### 1,024-level columns on the WRF route
+
+The acoustic solve, Thompson, UDM and RCON reach 1,024 levels upstream. The
+fork is lifting the rest of the WRF route to the same depth, one scheme
+family at a time. Depths that ran before compile the source they compiled
+before, so their output words do not move. Lifted so far:
+- RTE+RRTMGP longwave and shortwave, and legacy RRTMG longwave (256 before;
+  WRF's cap layers above the model top ride on top of the 1,024). Legacy
+  RRTMG shortwave has no fixed bound.
+- The implicit vertical advection solve (`zadvect_implicit`), 256 before.
+- A partial-depth nest's implicit solve, 128 before.
+- Vertical interpolation from a source of up to 1,024 levels on the GPU;
+  above 255 source levels it ran on the CPU bridge before.
+- The acoustic solve on CUDA. It was declared to 1,024 levels, but past 256
+  its file did not compile: the opt-in `WOOF_ACOUSTIC_KPAR` kernel in it needs
+  more shared memory than CUDA allows. Those depths now compile without it.
+- Eta ladders in `woof domain` and in a nest's own `eta_levels`.
+
+A scheme that is not lifted yet still refuses a deeper column by name in
+`woof check`; [the level table](LES.md) lists each bound. The deep per-thread
+frames are priced by preflight and are large on a large card. The exception is
+vertical interpolation from a source of 256 levels or more: preflight does not
+know the source's level count, so that frame (up to 8,456 B a thread) is not
+priced.
+
 ### 256-level columns for WSM3, WSM5, WSM7, WDM5 and WDM7
 
 These five
@@ -2051,7 +2077,7 @@ the device from the old ones (gather and renumber carried rows, upload touched r
 plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mesh in the grammar
 (`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
 quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
-`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes torch-hex needs for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. Nothing calls the generator during a run yet (C4/C5). A run with no `[hex_amr]` table is unchanged.
+`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes needed for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. Nothing calls the generator during a run yet (C4/C5). A run with no `[hex_amr]` table is unchanged.
 
 ### SPPT/SKEB on the simplified (T1) physics step (opt-in)
 
@@ -2168,7 +2194,7 @@ passes `aer_angexp_opt` 3 and the 59-level ozone table), so they are keywords on
 `rrtmg_swrad` and not in the suite ledger; OB5 is ledger row `OB5` and its images are left out of the
 ahead-of-time pack (no preset sets `edmf_dd`). The RRFS MYNN-SFC `qstar` read is not corrected: the only
 reader, `m_land_yang_2008`, computes `qstar2` and never uses it (`zq = zt`), so no output word depends on it.
-Fixtures for torch-hex: `components/hex/tests/w09_fixtures/` (uint32 words), gated by
+Fixtures: `components/hex/tests/w09_fixtures/` (uint32 words), gated by
 `components/hex/tests/test_w09_correct_definitions_v842.py`.
 
 ## Chemistry, smoke and fire
@@ -3136,8 +3162,7 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. CVMix, GOTM, the bulk and land-ice forcing,
-  short-wave absorption, tidal
+  constants. CVMix, GOTM, the land-ice forcing, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
@@ -3212,7 +3237,14 @@ friends). So far:
   out the top level; correction `woof_e3sm_filter_btr_tend` (`'column'`) takes
   the whole column's. `config_disable_vel_coriolis` takes out the planetary
   vorticity alone, as E3SM's does (before, it also dropped the momentum
-  advection). Wetting and drying and tidal and time-varying forcing stay
+  advection). The bulk surface forcing (`woof/hex/mpas_ocean_e3sm/forcing.py`:
+  the wind stress with its isotropic interpolation and eddy-killing
+  correction, the thickness flux with the icebergs' water, the heat and salt
+  fluxes) and the short-wave absorption (`'jerlov'`, `'ohlmann00'`, the flux
+  at the column's bottom and the energy fixer) are word-exact under every
+  integrator (`'ohlmann00'` held under the split and AB2 steps); exact mode's wind stress needs the opt-in glibc 2.39 `cos` and
+  `sin`. The caller interpolates the chlorophyll, zenith angle and clear-sky
+  radiation that `'ohlmann00'` reads. Wetting and drying and tidal and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries

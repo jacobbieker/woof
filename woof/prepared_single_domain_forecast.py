@@ -10358,6 +10358,10 @@ def run_prepared_forecast(
     correct_mode_line = uncorrected_notice({1: cfg})
     if correct_mode_line is not None:
         print(f"prepared forecast: {correct_mode_line}", flush=True)
+    from woof.physics_vertical_contract import acoustic_kpar_notice
+    kpar_line = acoustic_kpar_notice({1: cfg.nz})
+    if kpar_line is not None:
+        print(f"prepared forecast: {kpar_line}", flush=True)
     # The per-step log opens HERE, before the restore, so its first line
     # is the run announcing itself rather than the run's third minute.
     step_log = (progress_options or ProgressOptions()).open(

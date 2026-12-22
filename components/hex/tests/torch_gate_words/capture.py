@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Words of woof/hex's own CUDA kernels on small synthetic columns, for torch-hex to gate against.
+"""Words of woof/hex's own CUDA kernels on small synthetic columns, kept as reference fixtures.
 
     python capture.py [NAME ...]            # recompute and compare with the committed NAME.npz
     python capture.py --write [NAME ...]    # regenerate (CUDA; record a clean woof commit)
@@ -332,7 +332,7 @@ def gsl_drag(nc: int = 8, nl: int = 55):
     return out, meta
 
 
-# -------------------------------------------------------------------------------- nudging seats, kernel by kernel (B122)
+# -------------------------------------------------------------------------------- nudging seats, kernel by kernel
 def _recorded(kernels, out):
     """``kernels`` wrapped so every launch stores its arguments and the arrays it changed, in launch order."""
     import cupy as cp

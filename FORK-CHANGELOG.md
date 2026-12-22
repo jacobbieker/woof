@@ -14,6 +14,12 @@ releases and is kept as upstream wrote it.
   `restart_interval_s` and resume with `--restart`; they wrote none and refused the resume. The
   resumed run is the continuous run word for word (`tests/test_partial_nest_restart.py`). A WRF
   restart file is still refused with a band. Runs without a band are unchanged.
+- MPAS-Ocean, E3SM lane: the bulk surface forcing (`config_use_bulk_wind_stress` with its isotropic
+  interpolation and eddy-killing correction, `config_use_bulk_thickness_flux`,
+  `config_use_activeTracers_surface_bulk_forcing`) and the short-wave absorption (`'jerlov'`,
+  `'ohlmann00'`, the energy fixer) run in every integrator, word-exact against E3SM v3.2.0 in exact
+  mode; they were refused. `config_use_activeTracers = .false.` is refused by name; it was accepted
+  and the tracers ran anyway. No default change.
 - MPAS-Ocean, E3SM lane: `config_vert_advection_method = 'remap'` (E3SM's vertical Lagrangian remap)
   runs in the split-explicit, AB2 and split-implicit steps with a separate add-on; without it the
   option is refused, as before. E3SM remaps with PPR, whose licence keeps it out of WOOF: no part

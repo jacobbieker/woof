@@ -354,7 +354,7 @@ def test_gm_in_correct_mode_runs(monkeypatch):
 
 def test_eddy_pools_missing_or_short_are_refused():
     """GM + submeso on a case whose pools were built without the submeso
-    package (torch-hex H14): refused by name, not a null-pointer launch."""
+    package: refused by name, not a null-pointer launch."""
     from woof.hex.mpas_ocean_e3sm import eddy
     case = _case("e3sm_gm_visbeck")
     m, d = case["pools"]["mesh"], case["pools"]["diagnostics"]
@@ -511,6 +511,115 @@ def test_w04_cases_exercise_their_options(reference):
     cold = np.asarray(reference["e3sm_split_cold_start"]["state/normalBarotropicVelocity"])
     assert cold.any() and oo.word_mismatches(cold, base["state/normalBarotropicVelocity"])
     assert not np.asarray(reference["e3sm_split_cold_filter_upwind"]["state/normalBarotropicVelocity"]).any()
+
+
+BULK_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_bulk_"))
+
+
+@pytest.mark.parametrize("name", BULK_CASES)
+def test_each_bulk_forcing_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    """The bulk surface forcing and the short-wave absorption, every field,
+    word for word (the wind stress with the opt-in glibc 2.39 cos and sin)."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+
+
+def test_bulk_forcing_cases_exercise_their_options(reference):
+    bases = dict(zip(BULK_CASES, ("e3sm_split_defaults", "e3sm_ab2_defaults", "e3sm_si_jacobi_sbicg",
+                                  "e3sm_rk4_defaults", "e3sm_split_defaults"), strict=True))
+    for name, base in bases.items():
+        case, ref = _case(name), reference[name]
+        nc, config = case["dims"]["nCells"], case["config"]
+        assert oo.word_mismatches(ref["tracers/activeTracers@2"], reference[base]["tracers/activeTracers@2"])
+        surface = ref["tracersSurfaceFlux/activeTracersSurfaceFlux"][:nc]
+        removed = ref["tracersSurfaceFlux/activeTracersSurfaceFluxRemoved"][:nc]
+        assert (surface != 0).all(), name
+        salt = int(case["pools"]["tracers"]["index_salinity"]) - 1
+        # the limiter acts on some of the cells whose sea ice takes salt, and on no other
+        limited = np.flatnonzero(removed[:, salt])
+        assert 0 < len(limited) < len(removed[::7]) and not (limited % 7).any(), name
+        assert not np.delete(removed, salt, axis=1).any(), name
+        for field, knob in (("surfaceStress", "config_use_bulk_wind_stress"),
+                            ("surfaceThicknessFlux", "config_use_bulk_thickness_flux"),
+                            ("surfaceThicknessFluxRunoff", "config_use_bulk_thickness_flux")):
+            assert np.asarray(ref[f"forcing/{field}"][:nc]).any() == config[knob], (name, field)
+        if config["config_eke_correction_enable"]:
+            eke = ref["forcing/ekeCorrection"][: case["dims"]["nEdges"]]
+            assert 0 < np.count_nonzero(eke) < len(eke), name  # none where there is ice
+    # the shortwave reaches the bottom of some columns
+    assert reference["e3sm_bulk_jerlov"]["diagnostics/bottomLayerShortwaveTemperatureFlux"][:-1].max() > 0
+
+
+@pytest.mark.parametrize("name", ("e3sm_bulk_jerlov", "e3sm_bulk_ab2_eke_ohlmann"))
+def test_the_energy_fixer_leaves_the_whole_penetrating_flux_in_the_column(name):
+    """The absorbed short wave summed over a column, plus the flux at its
+    bottom, is the penetrating flux; the fixer puts the second in the first."""
+    import cupy as cp
+    from woof.hex.mpas_ocean_e3sm import forcing
+    from woof.verify import mpas_ocean_stream as stream
+    case = _case(name)
+    dev = stream.on_device(oo.fields(case), case)
+    nc, nl = case["dims"]["nCells"], case["dims"]["nVertLevels"]
+    flux = np.random.RandomState(3).uniform(1.0e-6, 5.0e-5, nc + 1)
+    dev["forcing"]["penetrativeTemperatureFlux"] = cp.asarray(flux)
+    total = {}
+    for fixer in (False, True):
+        tend = cp.zeros((nc + 1, nl, 2))
+        forcing.short_wave(mesh=dev["mesh"], layer_thickness=dev["state"]["layerThickness"], tend=tend,
+                           index_temperature=1, diagnostics=dev["diagnostics"], forcing=dev["forcing"],
+                           sw_forcing=dev["swForcing"], launch=split_step._launch,
+                           configs={**case["config"], "config_enable_shortwave_energy_fixer": fixer})
+        assert not cp.asnumpy(tend[..., 1]).any()
+        total[fixer] = cp.asnumpy(tend[..., 0]).sum(axis=1)[:nc]
+    bottom = cp.asnumpy(dev["diagnostics"]["bottomLayerShortwaveTemperatureFlux"])[:nc]
+    assert bottom.max() > 1.0e-9
+    np.testing.assert_allclose(total[False] + bottom, flux[:nc], rtol=1.0e-13)
+    np.testing.assert_allclose(total[True], flux[:nc], rtol=1.0e-13)
+
+
+def test_the_bulk_wind_stress_in_correct_mode(monkeypatch, reference):
+    """Exact mode needs glibc's cos and sin; correct mode takes the correctly rounded ones, a last place apart."""
+    from woof.hex.mpas_ice import rkind
+    case = _case("e3sm_bulk_jerlov")
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    out = split_step.run_case(case, physics_mode="correct")
+    np.testing.assert_allclose(out["forcing/surfaceStress"][:-1],
+                               reference["e3sm_bulk_jerlov"]["forcing/surfaceStress"][:-1], rtol=1.0e-10, atol=1.0e-16)
+    monkeypatch.setattr(rkind, "trig64", lambda: False)
+    with pytest.raises(ConfigurationRefusal, match="WOOF_GLIBC239_LIBM64=1"):
+        split_step.check_config({**case["config"], "config_physics_mode": "exact"})
+
+
+def test_bulk_forcing_refusals(monkeypatch):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    from woof.hex.mpas_ocean_e3sm import forcing
+    case = _case("e3sm_bulk_ab2_eke_ohlmann")
+    config, pools = case["config"], case["pools"]
+    for knob, value in (("config_sw_absorption_type", "other"), ("config_jerlov_water_type", 6)):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            split_step.check_config({**config, "config_sw_absorption_type": "jerlov", knob: value})
+    with pytest.raises(ConfigurationRefusal, match="bulk forcing"):
+        split_step.check_config({**config, "config_use_activeTracers_surface_bulk_forcing": False})
+    mesh = pools["mesh"]
+    forcing.check_pools(mesh=mesh, forcing=pools["forcing"], sw_forcing=pools["swForcing"], configs=config)
+    with pytest.raises(ConfigurationRefusal, match="third halo"):
+        forcing.check_pools(mesh={**mesh, "nEdgesArray": mesh["nEdgesArray"][:3]}, forcing=pools["forcing"],
+                            sw_forcing=pools["swForcing"], configs=config)
+    for pool, name in (("forcing", "windStressZonal"), ("forcing", "windSpeed10m"),
+                       ("forcing", "icebergFreshWaterFlux"), ("forcing", "icebergHeatFlux"),
+                       ("swForcing", "zenithAngle")):
+        short = {p: {k: v for k, v in pools[p].items() if (p, k) != (pool, name)} for p in ("forcing", "swForcing")}
+        with pytest.raises(ConfigurationRefusal, match=name):
+            forcing.check_pools(mesh=mesh, forcing=short["forcing"], sw_forcing=short["swForcing"], configs=config)
+    # the step refuses on entry, its state untouched
+    from woof.verify import mpas_ocean_stream as stream
+    import cupy as cp
+    dev = stream.on_device(oo.fields(case), case)
+    dev["forcing"]["windStressZonal"] = None
+    with pytest.raises(ConfigurationRefusal, match="windStressZonal"):
+        split_step.split_step(dt=case["dt"], n_btr_subcycles=int(config["nBtrSubcycles"]), pools=dev, configs=config)
+    for name in ("normalVelocity@2", "layerThickness@2"):
+        assert not oo.word_mismatches(cp.asnumpy(dev["state"][name]), np.asarray(pools["state"][name]))
 
 
 RK4_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_rk4_"))
@@ -1256,6 +1365,11 @@ def test_the_gate_sees_a_changed_word(reference):
      "for (int k = 1; k <= I - 1; ++k) temp2 = A(temp2, M(ap[kk + k - 1], in[k - 1]));",
      "for (int k = I - 1; k >= 1; --k) temp2 = A(temp2, M(ap[kk + k - 1], in[k - 1]));",
      "state/sshSubcycle@2", "e3sm_si_ras_sbicg"),
+    # W03: the fresh water's sum with the icebergs last; the kites' mean by a reciprocal
+    ("woof.hex.mpas_ocean_e3sm.split_step", "icebergFreshWaterFlux[c]), iceRunoffFlux[c]);",
+     "iceRunoffFlux[c]), icebergFreshWaterFlux[c]);", "forcing/surfaceThicknessFlux", "e3sm_bulk_jerlov"),
+    ("woof.hex.mpas_ocean_e3sm.split_step", "zonal = D(zonal, areaSum);", "zonal = M(zonal, D(1.0, areaSum));",
+     "forcing/surfaceStress", "e3sm_bulk_ab2_eke_ohlmann"),
     # E2b: Redi's term-2 gradient as slope*(dT/dZ) rather than Fortran's (slope*dT)/dZ
     ("woof.hex.mpas_ocean_e3sm.split_step",
      "D(M(sl, S(E3_T(k1, cell, t), E3_T(k2, cell, t))), S(E3_Z(k1, cell), E3_Z(k2, cell)))",
@@ -1269,7 +1383,7 @@ def test_a_mutated_lane_is_caught(monkeypatch, reference, module, original, muta
     source = real("r8") if module.endswith("eos_v842") else real()
     assert source.count(original) == 1
     monkeypatch.setattr(mod, "module_source", lambda *a: real(*a).replace(original, mutated))
-    if name in E2B_CASES:
+    if name in E2B_CASES + list(BULK_CASES):
         monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
     mod._module_on.cache_clear()
     try:

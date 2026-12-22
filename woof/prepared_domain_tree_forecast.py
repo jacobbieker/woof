@@ -4274,6 +4274,11 @@ def run_prepared_tree(
         {domain.grid_id: domain.run for domain in exp.domains})
     if correct_mode_line is not None:
         print(f"prepared tree: {correct_mode_line}", flush=True)
+    from woof.physics_vertical_contract import acoustic_kpar_notice
+    kpar_line = acoustic_kpar_notice(
+        {domain.grid_id: domain.run.nz for domain in exp.domains})
+    if kpar_line is not None:
+        print(f"prepared tree: {kpar_line}", flush=True)
     estimate = estimate_experiment(
         exp, forcing_interval_seconds=inputs.boundary_interval_seconds,
         forcing_intervals=retained_intervals, lateral_boundaries=external_boundaries,
