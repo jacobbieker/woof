@@ -28,7 +28,9 @@ Liu and Leung 2008, LES at H/W = 2, 3 and 5; Sini, Anquetin and Mestayer
   (below the roof);
 * ``nan``: whether anything went non-finite;
 * ``vortex_psi``: the in-canyon streamfunction minimum, over u_ref H (the
-  primary vortex's strength).
+  primary vortex's strength);
+* ``circulation``, ``upflow``: :func:`street_circulation`, the vortex's
+  strength where the street is not strictly 2-D, and how far it is from that.
 
 ``heat`` (``"leeward"``, ``"windward"``, ``"walls"`` or ``"all"``) turns on
 the obstacle heat exchange (obstacle_heat_opt = 1) with the named surfaces
@@ -101,14 +103,14 @@ HEAT_SURFACES = {"leeward": (0,), "windward": (1,), "walls": (0, 1),
 
 
 def default_config(*, minutes: float = 10.0, aspect: float = 1.0,
-                   heat: str | None = None) -> RunConfig:
+                   heat: str | None = None, rows: int = 4) -> RunConfig:
     nx = int(round((W + B) / DX))
     height = aspect * W
     heated = {} if heat is None else dict(
         obstacle_heat_opt=1, obstacle_wall_temperature=300.0,
         obstacle_roof_temperature=300.0)
     return RunConfig(
-        nx=nx, ny=4, nz=int(round(5 * height / DX)), dx=DX, dy=DX,
+        nx=nx, ny=rows, nz=int(round(5 * height / DX)), dx=DX, dy=DX,
         ztop=5 * height, dt=0.1,
         run_seconds=minutes * 60.0, km_opt=3, mix_isotropic=1, c_s=0.18,
         bl_pbl_physics=0, sf_sfclay_physics=0, moist=False, mp_physics=0,
@@ -153,6 +155,27 @@ def _drive(state, upper, cfg) -> None:
     state.u += (U_REF - mean) * cp.float32(gain)
 
 
+def street_circulation(u, w, z_w, height, width, ref):
+    """``(circulation, upflow)`` of a street section: ``u`` ``(nlev, n)`` on
+    the layers and ``w`` ``(nlev + 1, n)`` on the levels, ``n`` equal columns
+    from the leeward wall (x = 0) to the windward one.
+
+    ``circulation`` is the line integral of the wind around the loop through
+    the first and last columns and the lowest and highest layers below the
+    roofs, over ``ref height``: positive for the skimming-flow vortex, up the
+    leeward wall and down the windward one.  Unlike the streamfunction of
+    ``u`` alone it does not take a street the air also enters along its axis
+    for a vortex; ``upflow`` is that part, the mean vertical wind at the
+    highest level below the roofs over ``ref`` (0 for a 2-D street)."""
+    z_mass = 0.5 * (z_w[1:] + z_w[:-1])
+    top = int(np.count_nonzero(z_mass < height)) - 1
+    across = width * (u.shape[1] - 1) / u.shape[1]
+    up = 0.5 * (w[:-1] + w[1:])[:top + 1]
+    loop = (u[top].mean() - u[0].mean()) * across \
+        + (up[:, 0].mean() - up[:, -1].mean()) * (z_mass[top] - z_mass[0])
+    return float(loop / (ref * height)), float(w[top].mean() / ref)
+
+
 def _metrics(u, w, z_mass, z_w, cfg, nan, *, u_sq=None) -> dict:
     nx = cfg.nx
     H = _height(cfg)
@@ -177,9 +200,12 @@ def _metrics(u, w, z_mass, z_w, cfg, nan, *, u_sq=None) -> dict:
     leak = float(np.sqrt(np.mean((um * um if u_sq is None
                                   else u_sq)[solid]))) / ref
     column = um[in_canyon, centre_col]
+    circulation, upflow = street_circulation(um[:, street], w[:, street],
+                                             z_w, H, W, ref)
     vortices = int(np.count_nonzero(np.diff(np.sign(column)) != 0))
     return dict(vortex_x=float(x[ix] / W), vortex_z=float(zc[kz] / H),
                 vortex_psi=float(-sub[kz, ix] / (ref * H)),
+                circulation=circulation, upflow=upflow,
                 floor_u=floor_u, roof_u=roof_u, leak=leak, u_ref=ref,
                 vortices=vortices, centre_u=(column / ref).tolist(),
                 nan=bool(nan))
@@ -250,15 +276,26 @@ def _surface_theta_watts(cells, cfg) -> float:
 
 def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
         aspect: float = 1.0, heat: str | None = None,
-        delta_t: float = 10.0) -> dict:
+        delta_t: float = 10.0, rows: int = 4, noise: float = 0.0,
+        seed: int = 0) -> dict:
+    """One canyon run.  Four rows from a start uniform in y stay identical
+    for the whole run: the case is strictly 2-D.  ``rows`` (each DX along
+    the street) with ``noise`` (m/s, uniform random in the starting u, from
+    ``seed``) makes it 3-D, which changes the answer once a wall is heated.
+    ``circulation_minutes`` is each minute's circulation and
+    ``circulation_rows`` each row's over the averaging window."""
     import cupy as cp
 
     from woof.core import constants as c
     from woof.core.dycore import run_steps, stability_report
     from woof.core.obstacles import layer_heights
 
-    cfg = default_config(minutes=minutes, aspect=aspect, heat=heat)
+    cfg = default_config(minutes=minutes, aspect=aspect, heat=heat, rows=rows)
     state = build(cfg)
+    if noise:
+        kick = np.random.default_rng(seed).uniform(-noise, noise, state.u.shape)
+        kick[..., cfg.nx] = kick[..., 0]          # the same face, a period on
+        state.u += cp.asarray(kick.astype(np.float32))
     if heat is not None:
         exner = heat_surfaces(state, heat, delta_t)
         cells = state._obstacle_heat
@@ -275,6 +312,14 @@ def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
     u_sum = np.zeros((cfg.nz, cfg.nx + 1))
     u_sq = np.zeros((cfg.nz, cfg.nx))
     w_sum = np.zeros((cfg.nz + 1, cfg.nx))
+    columns = int(np.count_nonzero((np.arange(cfg.nx) + 0.5) * cfg.dx < W))
+    row_u = np.zeros((cfg.nz, cfg.ny, columns))
+    row_w = np.zeros((cfg.nz + 1, cfg.ny, columns))
+    minute_u, minute_w = np.zeros((cfg.nz, columns)), np.zeros((cfg.nz + 1, columns))
+    per_minute = max(int(round(60.0 / cfg.dt)), 1)
+    circulation_minutes = []
+    at_2h = cp.asarray((z_mass > 1.9 * _height(cfg)) & (z_mass < 2.1 * _height(cfg)))
+    minute_ref = 0.0
     for step in range(n_total):
         run_steps(state, cfg, n=1)
         _drive(state, upper, cfg)
@@ -290,11 +335,32 @@ def run(outdir=None, *, minutes: float = 10.0, average_minutes: float = 4.0,
             u_sum += u.mean(axis=1)
             um = 0.5 * (u[..., :cfg.nx] + u[..., 1:])
             u_sq += (um * um).mean(axis=1)
-            w_sum += cp.asnumpy(state.w).astype(np.float64).mean(axis=1)
+            w = cp.asnumpy(state.w).astype(np.float64)
+            w_sum += w.mean(axis=1)
+            row_u += um[..., :columns]
+            row_w += w[..., :columns]
+        if step % 10 == 0:
+            face = cp.asnumpy(state.u[..., :columns + 1].mean(axis=1)).astype(np.float64)
+            minute_ref += float(cp.mean(state.u[..., :cfg.nx], axis=(1, 2))[at_2h].mean())
+            minute_u += 0.5 * (face[:, 1:] + face[:, :-1])
+            minute_w += cp.asnumpy(state.w[..., :columns].mean(axis=1)).astype(np.float64)
+        if (step + 1) % per_minute == 0:
+            count = len(range(step + 1 - per_minute, step + 1, 10))
+            circulation_minutes.append(street_circulation(
+                minute_u / count, minute_w / count, z_w, _height(cfg), W,
+                minute_ref / count)[0])
+            minute_u[:] = 0.0
+            minute_w[:] = 0.0
+            minute_ref = 0.0
     samples = len(sampled)
     metrics = _metrics(u_sum / samples, w_sum / samples, z_mass, z_w, cfg,
                        stability_report(state)["nan"],
                        u_sq=u_sq / samples)
+    metrics["circulation_minutes"] = circulation_minutes
+    metrics["circulation_rows"] = [
+        street_circulation(row_u[:, j] / samples, row_w[:, j] / samples, z_w,
+                           _height(cfg), W, metrics["u_ref"])[0]
+        for j in range(cfg.ny)]
     metrics["obstacles"] = getattr(state, "_obstacles_receipt", None)
     if heat is not None:
         air = c.CP * (_theta_content(state, cfg) - content0)
