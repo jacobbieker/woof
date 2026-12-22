@@ -142,7 +142,7 @@ def test_g3_specific_controls_name_the_only_runtime_consumer():
         for selector in (0, 1, 3, 16):
             assert not registry_knob_is_read(name, {"cu_physics": selector}, registry)
     # GD always carries convective transport diagnostics. GF reads the
-    # averaging clock only when its radiation feedback is requested.
+    # averaging clock when cu_diag or its radiation feedback asks for it.
     for name in ("cu_diag", "convtrans_avglen_m"):
         for selector in (5, 93):
             assert registry_knob_is_read(name, {"cu_physics": selector}, registry)
@@ -150,6 +150,8 @@ def test_g3_specific_controls_name_the_only_runtime_consumer():
             assert not registry_knob_is_read(name, {"cu_physics": selector}, registry)
     assert registry_knob_is_read("convtrans_avglen_m",
                                  {"cu_physics": 3, "cu_rad_feedback": True}, registry)
+    assert registry_knob_is_read("convtrans_avglen_m",
+                                 {"cu_physics": 3, "cu_diag": 1}, registry)
 
 
 def test_inactive_g3_controls_do_not_change_existing_cumulus_requirements():
