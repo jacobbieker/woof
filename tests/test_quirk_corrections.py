@@ -34,7 +34,8 @@ ROOT = Path(__file__).resolve().parents[1]
 MPAS_PORTS = ("mpas_ocean", "mpas_ocean_e3sm", "mpas_ice", "mpas_seaice")
 #: woof_* keys in the MPAS ports that are not corrections themselves
 NOT_CORRECTIONS = {"woof_v842_corrections", qc.UMBRELLA,
-                   "woof_budget_capture"}  # a capture dict (tend_tracer_v842.BUDGET_CAPTURE), no numerics
+                   "woof_budget_capture",  # a capture dict (tend_tracer_v842.BUDGET_CAPTURE), no numerics
+                   "woof_ppr"}  # the remap add-on's package directory name, not a key
 
 
 # --- the ledger ---------------------------------------------------------
