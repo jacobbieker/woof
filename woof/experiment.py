@@ -5435,6 +5435,7 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         # load_config.
         run = validate_run_config(RunConfig(**kw))
         if run.cumulus_cell_dx:
+            from woof.config import ConfigurationRefused
             raise ConfigurationRefused(
                 "cumulus_cell_dx = true is for hex meshes, whose cells differ "
                 "in size (woof hex forecast --physics cumulus_cell_dx=true); a "
