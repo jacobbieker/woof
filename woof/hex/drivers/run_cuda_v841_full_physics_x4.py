@@ -5202,6 +5202,8 @@ def _construct_device_stack(
         print(json.dumps({"spp": spp_receipt}), flush=True)
     from woof.hex.cuda_held_suarez import attach as attach_held_suarez
     attach_held_suarez(backend, driver)
+    # Read by moisture_forcing_v841.boundary_columns: exact mode keeps native MPAS in the boundary zone.
+    driver.physics_mode_v841 = str(host["constructor_values"].get("physics_mode", "exact"))
     api = require_staged_backend_api(backend)
     if backend_restart is not None:
         backend.restore_restart_state(backend_restart)

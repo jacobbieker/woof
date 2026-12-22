@@ -19,11 +19,14 @@ def boundary_columns(driver: Any) -> Any | None:
     """Columns whose rates carry the lateral-boundary relaxation and reset, or None where they are kept.
 
     The MPAS suites' rule and switch (LB1, mpasphys/runtime_v842.py boundary_forcing_columns): read as convergence,
-    that forcing rained a ring round the region.  Exact mode keeps native MPAS, which reads it.
+    that forcing rained a ring round the region.  Exact mode (``--physics-mode exact`` or ``GPUWM_WRF_EXACT=1``) and
+    ``WOOF_HEX_MPAS_LB1=0`` keep native MPAS, which reads it.
     """
     from woof import wrf_exact
+    from woof.correct_mode import exact_run
 
-    if driver.regional_v841 is None or wrf_exact.ENABLED or os.environ.get("WOOF_HEX_MPAS_LB1", "1") == "0":
+    exact = wrf_exact.ENABLED or exact_run() or getattr(driver, "physics_mode_v841", None) == "exact"
+    if driver.regional_v841 is None or exact or os.environ.get("WOOF_HEX_MPAS_LB1", "1") == "0":
         return None
     return driver.regional_v841.bdy_mask_cell > 0
 

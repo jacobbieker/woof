@@ -18,6 +18,7 @@ def _default_mode(monkeypatch):
 
     monkeypatch.setattr(wrf_exact, "ENABLED", False)
     monkeypatch.delenv("WOOF_HEX_MPAS_LB1", raising=False)
+    monkeypatch.delenv("WOOF_PHYSICS_EXACT", raising=False)
 
 
 def _case(monotonic=True, regional=False):
@@ -68,10 +69,8 @@ def test_the_rates_are_mpas_words(with_source):
     dry, want = _expected(host, with_source)
     assert np.abs(want).max() > 0
     np.testing.assert_array_equal(vapour, want)
-    if numerics.is_strict():
-        np.testing.assert_array_equal(heating, dry)
-    else:  # fast numerics contracts the products
-        np.testing.assert_allclose(heating, dry, rtol=0, atol=1e-6 * np.abs(host["theta_m"] / 30 * 0.05).max())
+    assert numerics.is_strict()  # the hex conftest's mode
+    np.testing.assert_array_equal(heating, dry)
     for name, value in a.items():  # nothing the step carries is touched
         np.testing.assert_array_equal(cp.asnumpy(value), host[name])
 
@@ -86,14 +85,22 @@ def test_the_binary64_forward_has_the_same_formula():
         np.testing.assert_allclose(cp.asnumpy(value), want, rtol=1e-12)
 
 
-def test_the_boundary_zone_forces_no_convection(monkeypatch):
-    """Rings relaxed to the lateral boundary give zero in correct mode; exact mode keeps MPAS's words."""
+@pytest.mark.parametrize("switch", ["wrf_exact", "run", "driver", "lb1"])
+def test_the_boundary_zone_forces_no_convection(monkeypatch, switch):
+    """Rings relaxed to the lateral boundary give zero in correct mode; every exact spelling keeps MPAS's words."""
     from woof import wrf_exact
 
     _host, a, driver = _case(regional=True)
     zone = cp.asnumpy(driver.regional_v841.bdy_mask_cell) > 0
     masked = [cp.asnumpy(v) for v in _call(a, driver, a["source"])]
-    monkeypatch.setattr(wrf_exact, "ENABLED", True)
+    if switch == "wrf_exact":
+        monkeypatch.setattr(wrf_exact, "ENABLED", True)
+    elif switch == "run":
+        monkeypatch.setenv("WOOF_PHYSICS_EXACT", "1")
+    elif switch == "driver":
+        driver.physics_mode_v841 = "exact"
+    else:
+        monkeypatch.setenv("WOOF_HEX_MPAS_LB1", "0")
     native = [cp.asnumpy(v) for v in _call(a, driver, a["source"])]
     for value, full in zip(masked, native):
         assert not value[:, zone].any() and full[:, zone].any()
