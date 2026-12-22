@@ -48,7 +48,7 @@ mpas_convective_diagnostics.F:595-1037, source=2, adiabat=1), over all columns a
 card runs the kernel; this is for a caller without one.  ``log``, ``exp`` and ``pow`` are correctly rounded where the
 kernel's are within an ulp, so about 95 % of columns get the kernel's words and the rest agree to rounding.  The
 exception is native's own: a parcel whose saturation step does not settle in 100 iterations keeps the CAPE summed so
-far, and one ulp of input decides whether it settles (0.3 to 0.5 % of the test's columns, kernel against kernel).
+far, and one ulp of input decides whether it settles (about 0.6 % of the test's columns, kernel against kernel).
 """
 
 from __future__ import annotations

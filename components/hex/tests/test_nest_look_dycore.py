@@ -9,6 +9,7 @@ the dycore.  The CPU tier runs with numpy standing in for CuPy; host CAPE is hel
 from __future__ import annotations
 
 import ctypes
+import re
 import shutil
 import subprocess
 from types import SimpleNamespace
@@ -75,13 +76,14 @@ def test_w_is_the_resident_array_and_uh_is_mpas_formula():
 
 @pytest.fixture(scope="module")
 def kernel_cape(tmp_path_factory):
-    """``compute_diag``'s own source, compiled for the host: arrays in, (cape, cin) out."""
+    """``compute_diag``'s own source with its own log, exp and pow, compiled for the host: arrays in, (cape, cin) out."""
     if shutil.which("g++") is None:
         pytest.skip("no g++ to compile the kernel's source for the host")
-    from mpas_convective_reference import FLAGS, HOST_BRIDGE, HOST_PRELUDE
-    from woof.hex.mpasdiag.convective_v842 import CUDA_SOURCE
+    from mpas_convective_reference import DEVICE_HOST_INTRINSICS, FLAGS, HOST_BRIDGE, HOST_PRELUDE
+    from woof.hex.mpasdiag.convective_v842 import device_source
     folder = tmp_path_factory.mktemp("cape")
-    (folder / "port.cpp").write_text(HOST_PRELUDE + CUDA_SOURCE + HOST_BRIDGE)
+    (folder / "port.cpp").write_text(re.sub(r"inline float gfk_.*?\n", "", HOST_PRELUDE) + DEVICE_HOST_INTRINSICS
+                                       + device_source() + HOST_BRIDGE)
     subprocess.run(["g++", *FLAGS.split(), "-fPIC", "-shared", "-std=c++17", "port.cpp", "-o", "port.so"],
                    cwd=folder, check=True, capture_output=True)
     run = ctypes.CDLL(str(folder / "port.so")).host_run
