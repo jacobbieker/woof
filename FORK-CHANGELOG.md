@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Tests: the binary32 routes of GFS NSST, SAMF and SA-TKE-EDMF (`hr4` and `gfs_v17`) now have reference words,
+  kept in `components/hex/tests/binary32_words/` and checked on CUDA cards of the recorded architecture
+  (sm_86). No result changes.
 - Warning: a two-way partial-depth Kessler band under a Thompson parent now warns when the configuration loads. Where
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
@@ -106,6 +109,10 @@ releases and is kept as upstream wrote it.
   1 h on a 5 km regional mesh the mean convective rain (interior; edge rings) goes from 0.154 to 0.176 mm and
   0.325 to 0.165 mm with 3, and with Grell-3D (5) from 0.236 to 0.245 and 4.03 to 0.27: that scheme rained up
   to 230 mm in the outermost ring before. docs/public/FORK.md has all five schemes.
+- `cumulus_cell_dx` (hex meshes, off by default): Kain-Fritsch (1, 99), KF-CuP, multi-scale KF, KIAPS SAS,
+  New SAS, Grell-3D and CAM deep convection read each cell's own spacing instead of the mesh's one nominal
+  `dx`, as Grell-Freitas and New Tiedtke already do. New SAS needs `nsas_dx_factor = 1` with
+  it and Grell-3D `ishallow = 1`. Refused in exact mode and with schemes it does not serve. No default change.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.
