@@ -42,6 +42,8 @@ def test_the_keys_select_the_aerosol():
     (["aer_opt=one"], "an integer"),
     (["aer_opt=1", "swint_opt=2"], "FARMS takes no"),
     (["aer_opt=1", "config_radt_sw_scheme=off"], "RRTMG shortwave"),
+    (["aer_opt=1", "config_radt_sw_backend=native-cpu"], "needs radiation_sw on hex-cuda"),
+    (["aer_opt=2", "config_radt_sw_backend=native-cpu"], "needs radiation_sw on hex-cuda"),
     (["aer_opt=1", "config_microp_scheme=mp_thompson_aerosols"], "hands its own aerosol"),
 ])
 def test_what_the_route_cannot_serve_is_refused(physics, message):
