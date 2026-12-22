@@ -13,6 +13,10 @@ releases and is kept as upstream wrote it.
   RRFS scalar transport, MICM chemistry, chemistry column mixing and Kain-Fritsch CuP had the same fault at
   sizes that depend on the number of species or need nearly a whole 96 GB card. Do not trust earlier runs
   that large with these schemes. Words on smaller meshes do not change.
+- Hex monotonic scalar transport refuses a species pass too large for its 32-bit array positions, for example
+  25 species in one pass above about 573,000 cells per GPU at 50 levels. That needs multi-GPU local time
+  stepping or an override of the pass width; the message gives the way round it. The normal route already
+  splits the species and is not affected.
 - Fix: three schemes used memory outside their arrays on very large domains, because the array position was
   computed in 32-bit integers. Affected above (columns, at 50 / 80 / 256 levels): Deng shallow cumulus
   (`shcu_physics = 5`) 342,000 / 214,000 / 67,000; NSSL one-moment microphysics (`mp_physics = 19`)

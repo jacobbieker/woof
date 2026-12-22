@@ -38,3 +38,29 @@ def test_the_int_product_wrapped_at_the_documented_mesh(words_per_level, extra, 
     """Kain-Fritsch and Tiedtke arenas at 55 levels."""
     words = words_per_level * nz + extra
     assert words * (cells - 2_000) < 2**31 <= words * (cells + 2_000)
+
+
+def test_a_species_pass_past_the_int_limit_is_refused_by_name(monkeypatch):
+    """The monotonic transport still indexes in int, so the pass width is bounded."""
+    from types import SimpleNamespace
+
+    from woof.hex import cuda_transport_v841 as transport
+
+    mesh = dict(nlev=50, ncells=600_000, nedges=1_800_000)
+    all_in_one = transport.limiter_species_per_pass(25, SimpleNamespace(fct_scale_parts=1), **mesh)
+    assert all_in_one == 25
+    with pytest.raises(ValueError, match=r"at most 23 species per pass.*more GPUs"):
+        transport.refuse_wide_pass(all_in_one, **mesh)
+    transport.refuse_wide_pass(23, **mesh)
+    with pytest.raises(ValueError, match="32-bit limit"):
+        transport.refuse_wide_pass(24, **mesh)
+    # One GPU's own pass width stays inside the limit on the same mesh.
+    monkeypatch.delenv("WOOF_HEX_LIMITER_SPECIES_PER_PASS", raising=False)
+    transport.refuse_wide_pass(transport.limiter_species_per_pass(25, **mesh), **mesh)
+
+
+def test_both_transport_routes_check_the_pass_width():
+    text = (WOOF / "hex/cuda_transport_v841.py").read_text()
+    plans = text.split("passes, copies = _species_work(cp, old,")
+    assert len(plans) == 3
+    assert all(part.rstrip().endswith("refuse_wide_pass(per_pass, nlev, ncells, nedges)") for part in plans[:2])

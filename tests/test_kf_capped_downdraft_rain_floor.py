@@ -54,7 +54,7 @@ UNITS = {
     "kf.cu": ("pptflx = trppt - tder;", "pptflx = fmaxf(pptflx, 0.0f);",
               "cec65b1c6d537c0960b910283e49623b2ff1fce12c7776ccad38d6787b168093"),
     "kfcup.cu": ("PPTFLX = TRPPT - TDER;", "PPTFLX = fmaxf(TRPPT - TDER, 0.0f);",
-                 "b27454c301ed4f87351db9bd5256c801fedd0ba99c35f7fb3f16daea621e9c89"),
+                 "5371fe0d61cecc270fd720969647067ad46f0e10d23b8325fc2ab6726c05442a"),
     "mskf.cu": ("PPTFLX = TRPPT - TDER;", "PPTFLX = fmaxf(TRPPT - TDER, 0.0f);",
                 "152862f854fe9c9841e4de0ed9f1096020940d9e165b6136974b6cb162b5bb83"),
 }
