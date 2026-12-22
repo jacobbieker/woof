@@ -5819,7 +5819,10 @@ def generated_column_workspace_bytes(exp: ExperimentConfig) -> int:
             # 38 at wrf_461 launch their own unit's (refl.compute_refl_10cm).
             units.discard("refl")
         for unit in units:
-            worst = max(worst, cw.workspace_bytes(unit, nz, int(dc.run.nx) * int(dc.run.ny)))
+            columns = int(dc.run.nx) * int(dc.run.ny)
+            if unit == "goddard":  # launched one radiation chunk at a time
+                columns = min(columns, int(exp.column_chunk))
+            worst = max(worst, cw.workspace_bytes(unit, nz, columns))
     return int(worst)
 
 

@@ -16,8 +16,8 @@ import pytest
 from woof.core import column_workspace as cw
 
 
-def _radiate(nz, *, columns=2):
-    """One ColumnTableRadiation call on a clear summer-midday column."""
+def _radiate(nz, *, columns=2, cloud=False):
+    """One ColumnTableRadiation call on a summer-midday column, clear or cloudy."""
     from types import SimpleNamespace
     import cupy as cp
     from woof.core.radiation_composition import ColumnTableRadiation
@@ -46,6 +46,9 @@ def _radiate(nz, *, columns=2):
         z_interface=grid(np.concatenate([[0.0], np.cumsum(dz)])))
     state = SimpleNamespace(qv=grid(0.012 * (p / 1e5) ** 3), fnm=half, fnp=half,
                             elapsed_seconds=0.0)
+    if cloud:  # a liquid layer whose water differs from column to column
+        layer = grid(np.where((p < 9e4) & (p > 7e4), 3e-4, 0.0))
+        state.qc = layer * cp.linspace(0.0, 1.0, 2 * columns, dtype=cp.float32).reshape(shape)
     cfg = SimpleNamespace(mp_physics=1, icloud=1, cu_physics=0, radt=10.0,
                           radt_minutes=10.0, bl_pbl_physics=0, icloud_bl=0,
                           use_mp_re=0, shcu_physics=0, dt=15.0)
@@ -59,12 +62,17 @@ def _radiate(nz, *, columns=2):
 @pytest.mark.gpu
 @pytest.mark.parametrize("nz", [24, 40])
 def test_the_workspace_gives_the_frame_words(nz, monkeypatch):
-    frame = _radiate(nz)
-    assert frame["swdown"].min() > 100.0
+    frame = _radiate(nz, columns=40, cloud=True)
+    # The cloud reaches the solver: thicker water, less sun at the ground.
+    assert frame["swdown"].min() < 0.8 * frame["swdown"].max()
     monkeypatch.setattr(cw, "FRAME_CAPACITIES", (8,))
     assert cw.uses_workspace(nz)
-    deep = _radiate(nz)
+    deep = _radiate(nz, columns=40, cloud=True)
     assert [n for n in frame if frame[n].tobytes() != deep[n].tobytes()] == []
+    # 80 columns in chunks of 32 through one small workspace.
+    monkeypatch.setattr(cw, "WORKSPACE_BUDGET_BYTES", 1)
+    parts = _radiate(nz, columns=40, cloud=True)
+    assert [n for n in frame if frame[n].tobytes() != parts[n].tobytes()] == []
 
 
 @pytest.mark.gpu

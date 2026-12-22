@@ -166,3 +166,9 @@ def test_the_memory_gate_prices_goddards_workspace():
     assert pf.generated_column_workspace_bytes(exp(DEEP)) == cw.workspace_bytes(
         "goddard", DEEP, 48)
     assert pf.kernel_local_frame_bytes(exp(DEEP))["goddard"] < 65536
+    # One radiation chunk is resident, however wide the domain.
+    from dataclasses import replace
+    wide = exp(DEEP)
+    wide = replace(wide, column_chunk=8)
+    assert pf.generated_column_workspace_bytes(wide) == cw.workspace_bytes(
+        "goddard", DEEP, 8)
