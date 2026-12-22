@@ -2768,7 +2768,9 @@ def launch(call):
     active = cp.empty(nc, cp.uint8)
     if nc:
         _function("kf_driver_flags_kernel")(((nc + 63) // 64,), (64,),
-            (np.float32(pools["dt_dyn"]), np.float32(call.dt), np.int32(call.itimestep),
+            (np.float32(pools["dt_dyn"]), np.float32(call.dt),
+             np.int32(model_time_step(pools["n_cu"]) if call.options.get(MODEL_TIME_CONVECTION)
+                      else call.itimestep),
              np.int32(pools["n_cu"]), params, flags, active, np.int32(nc)))
         from .driver_v842 import slot_corrections
         run_packed(fields, state, surface, active, params, flags, tables=config.get("tables"),

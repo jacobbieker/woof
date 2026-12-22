@@ -300,3 +300,28 @@ def test_kain_fritsch_step_test_passes_on_an_alarm_call():
         step = model_time_step(n_cu)
         ktau = 1 if step == 1 else step + 1    # kf_driver_flags_kernel
         assert ktau == 1 or ktau % n_cu == 0
+
+
+def test_kain_fritsch_launch_hands_the_kernel_a_step_that_follows_the_alarm(monkeypatch):
+    import sys
+    from types import MappingProxyType
+
+    from woof.hex.mpasphys import kain_fritsch_v842 as kf
+    from woof.hex.mpasphys.driver_v842 import MODEL_TIME_CONVECTION
+
+    seen = []
+    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(empty=lambda n, dtype: np.zeros(n, np.uint8),
+                                                             uint8=np.uint8))
+    monkeypatch.setattr(kf, "_device_buffer", lambda *args: None)
+    monkeypatch.setattr(kf, "convection_from_MPAS", lambda *args: (np.zeros((1, 1, 2)), None, None, None))
+    monkeypatch.setattr(kf, "convection_to_MPAS", lambda *args: None)
+    monkeypatch.setattr(kf, "run_packed", lambda *args, **kwargs: None)
+    monkeypatch.setattr(kf, "_function", lambda name: lambda grid, block, args: seen.append(int(args[2])))
+    import woof.hex.mpasphys.driver_v842 as driver
+    monkeypatch.setattr(driver, "slot_corrections", lambda *args: ())
+    pools = {"kain_fritsch": {"params": 0, "flags": 0}, "prepared": 0, "mesh": 0, "diag_physics": 0,
+             "tend_physics": 0, "len_disp": 0, "dt_dyn": 18.0, "n_cu": 7}
+    for options, expect in (({}, 123), ({MODEL_TIME_CONVECTION: True}, 6)):
+        call = SimpleNamespace(pools=pools, dt=240.0, itimestep=123, options=MappingProxyType(options))
+        kf.launch(call)
+        assert seen[-1] == expect
