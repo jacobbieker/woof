@@ -72,6 +72,10 @@ releases and is kept as upstream wrote it.
   93 now read the real rate, and the dry-theta rate its matching correction. Both are zero in a region's
   boundary zone, except in exact mode or with `WOOF_HEX_MPAS_LB1=0`. A restart from an older build reads the
   old rates for its first step. The MPAS suites, which a run with no physics named takes, already did this.
+  A plain `--physics-suite arwen_mpas_column` run can pick Grell-Freitas (3) by itself, so it changes too. After
+  1 h on a 5 km regional mesh the mean convective rain (interior; edge rings) goes from 0.154 to 0.176 mm and
+  0.325 to 0.165 mm with 3, and with Grell-3D (5) from 0.236 to 0.245 and 4.03 to 0.27: that scheme rained up
+  to 230 mm in the outermost ring before. docs/public/FORK.md has all five schemes.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.
