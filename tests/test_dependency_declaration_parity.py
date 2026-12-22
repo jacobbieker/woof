@@ -93,6 +93,9 @@ _FIRST_PARTY = frozenset({"woof", "tools", "tilestream",
 _PROVIDERS: dict[str, tuple[str, ...]] = {
     # The folded hex model's own third-party imports (woof/hex); each is gated below.
     "boto3": ("boto3",),
+    # (1.2.10) gpuwm-hex 0.7.12: both optional, see _OPTIONAL_BY_DESIGN
+    "transformers": ("transformers",),
+    "zarr": ("zarr",),
     # (WOOF 1.1.6) nvidia.nccl, the optional NCCL wheel woof/hex/nccl_runtime.py looks in -- see _OPTIONAL_BY_DESIGN.
     "nvidia": ("nvidia-nccl-cu12", "nvidia-nccl-cu13"),
     "cfgrib": ("cfgrib",),
@@ -103,6 +106,14 @@ _PROVIDERS: dict[str, tuple[str, ...]] = {
     "rustmatrix": ("rustmatrix",),
     "PIL": ("pillow",),
     "pyarrow": ("pyarrow",),
+    # The WIS2 to Earth2Studio observation frames (woof/obs/wis2_e2s.py and its readers).
+    "pandas": ("pandas",),
+    # The Earth-2 runner's own stack, imported only in WOOF_EARTH2_PYTHON's interpreter -- see
+    # _OPTIONAL_BY_DESIGN.
+    "earth2bufr": ("earth2bufr",),
+    "earth2grid": ("earth2grid",),
+    "healda": ("healda",),
+    "triton": ("triton",),
     "affine": ("affine",),
     "cupy": ("cupy-cuda12x", "cupy-cuda13x", "cupy-rocm-7-0"),
     "cupy_backends": ("cupy-cuda12x", "cupy-cuda13x", "cupy-rocm-7-0"),
@@ -201,14 +212,18 @@ _PROVIDERS: dict[str, tuple[str, ...]] = {
     # The storage formats and queue backends 1.1.5 added beside netCDF:
     # each import is lazy and refuses by name -- see _OPTIONAL_BY_DESIGN.
     "icechunk": ("icechunk",),
-    "zarr": ("zarr",),
-    "numcodecs": ("numcodecs",),
     "google": ("google-cloud-storage",),
     "osmium": ("osmium",),
     # The opt-in WIS2 live feed (woof obs wis2 live): MQTT, and the archive's
     # own decoders -- see _OPTIONAL_BY_DESIGN.
     "paho": ("paho-mqtt",),
     "planetary_datasets": ("planetary-datasets",),
+    # A soil-grids s3:// copy (woof/static/highres_fetch.py) and NCCL for [devices] hosts
+    # (woof/core/multihost.py) are the boto3 and nvidia rows above -- see _OPTIONAL_BY_DESIGN.
+    # NO distribution provides this: `compression` is the standard library
+    # from Python 3.14 (compression.zstd), absent before it -- see
+    # _OPTIONAL_BY_DESIGN.
+    "compression": (),
 }
 
 #: Modules this project deliberately never declares, because a *declared*
@@ -252,16 +267,25 @@ _GUARANTORS: dict[str, tuple[str, str]] = {
 _CONSTRAINTS: dict[str, tuple[str, str]] = {
     "nvidia-cuda-nvrtc": (
         "cupy-cuda13x",
-        "cupy-cuda13x[ctk] installs NVRTC through cuda-toolkit; [gpu-cu13] keeps it below 13.5 because no "
+        "cupy-cuda13x brings NVRTC through cuda-toolkit; [gpu-cu13] keeps it below 13.5 because no "
         "kernel ULP row, frame recording or startup image is recorded for NVRTC 13.5 (2.9.13 GPU gate, "
         "tests/_toolchain_rows.py: no row for NVRTC 13.5 on sm_120).",
     ),
     # (WOOF 1.1.7) [ad]: the toolkit the WOOF-HEX-A derivative examples' recorded plans replay byte for byte
     "cuda-toolkit": (
         "cupy-cuda13x",
-        "cupy-cuda13x[ctk] installs cuda-toolkit; [ad] pins it ==13.4.3 because the examples' recorded plans "
+        "cupy-cuda13x brings cuda-toolkit; [ad] pins it ==13.4.3 because the examples' recorded plans "
         "replay cuBLAS of cuda-toolkit 13.4.3 byte for byte, and the derivative doors refuse another "
         "(woof/hex/data/ad-doors.v1.json).",
+    ),
+    "nvidia-cublas": (
+        "cupy-cuda13x",
+        "cupy's [ctk] extra pinned cuBLAS through cuda-toolkit[cublas], which PyTorch 2.16 (nvidia-cublas 13.4.3) cannot share; "
+        "[gpu-cu13] names it, below 13.9, the cuBLAS of CUDA 13.4.",
+    ),
+    "nvidia-cusolver": (
+        "cupy-cuda13x",
+        "named beside nvidia-cublas for the same reason; below 12.4, the cuSOLVER of CUDA 13.4.",
     ),
     "nvidia-nvjitlink": (
         "cupy-cuda13x",
@@ -389,14 +413,32 @@ _OPTIONAL_BY_DESIGN: dict[str, str] = {
         "tools/record_metal_pins.py (seaice_crossing), as for the small-step modules: it re-measures the ice "
         "step's words on tests/test_seaice_class_crossing.py's recorded columns before writing the pin."
     ),
+    "transformers": (
+        "(1.2.10) gpuwm-hex 0.7.12's woof/hex/torch_bridge/huggingface.py registers the hex model with Transformers "
+        "when a user calls it, and the runnable example woof/hex/examples/differentiable/hybrid.py imports it inside "
+        "its WeatherNext 2 branch; no door imports either, and components/hex/docs/differentiable/WEATHER.md names "
+        "the install."
+    ),
+    "compression": (
+        "woof/parent_strip.py imports compression.zstd, the standard library from Python 3.14, inside a "
+        "try/ImportError: on 3.14 a parent strip is written zstd, before it the built-in deflate codec is "
+        "used, and reading a zstd strip without it refuses by naming Python 3.14. No distribution supplies "
+        "it, so there is nothing to declare; on 3.14 the scan counts it as the standard library."
+    ),
+    "boto3": (
+        "woof/static/highres_fetch.py imports it only when the soil-grids copy variable names an s3:// "
+        "copy, to read it with this machine's own AWS credentials, and says so by name when it is absent; "
+        "the public sources are read over HTTPS and a bare run never imports it. "
+        "woof/hex/analysis_bundle.py tries boto3 inside a try/except for an s3:// analysis bundle and "
+        "falls back to the HTTPS route without it; no default door needs it."
+    ),
     "nvidia": (
+        "woof/core/multihost.py looks for libnccl.so.2 in the nvidia.nccl wheel only for [devices] hosts "
+        "(experimental, 3.0.15), after WOOF_NCCL_LIBRARY; NCCL is loaded at run time and not shipped "
+        "(docs/public/MULTIGPU.md names both wheels), and a one-machine run never imports it. "
         "(WOOF 1.1.6) woof/hex/nccl_runtime.py tries nvidia.nccl inside a try/except to find libnccl.so.2 "
         "from an installed nvidia-nccl wheel, then the system library; a single-card run never loads "
         "NCCL, and a multi-card run without either is refused by name."
-    ),
-    "boto3": (
-        "woof/hex/analysis_bundle.py tries boto3 inside a try/except for an s3:// analysis bundle and "
-        "falls back to the HTTPS route without it; no default door needs it."
     ),
     "cfgrib": (
         "woof/hex/initialization.py imports cfgrib only for an explicitly selected engine='cfgrib' GRIB "
@@ -433,6 +475,22 @@ _OPTIONAL_BY_DESIGN: dict[str, str] = {
     ),
     "earth2studio": _EARTH2_INTERPRETER,
     "xarray": _EARTH2_INTERPRETER,
+    "earth2bufr": (
+        "woof/earth2_runner.py, which runs in WOOF_EARTH2_PYTHON, loads it early on one thread "
+        "inside try/except ImportError; a runtime without it is left alone."
+    ),
+    "earth2grid": (
+        "woof/healda_torch.py is loaded by path by the Earth-2 runner in WOOF_EARTH2_PYTHON (no woof "
+        "module imports it) and reads HealDA's own HEALPix grid from that runtime."
+    ),
+    "healda": (
+        "woof/healda_torch.py is loaded by path by the Earth-2 runner in WOOF_EARTH2_PYTHON; it replaces "
+        "HealDA's Triton kernels, so HealDA is present wherever it runs."
+    ),
+    "triton": (
+        "woof/healda_torch.py probes for it inside try/except ImportError in the Earth-2 interpreter: "
+        "its absence is what selects the pure-torch kernels."
+    ),
     "torch_harmonics": (
         "woof/earth2_runner.py imports torch_harmonics inside a try/except "
         "(and the runner itself runs in WOOF_EARTH2_PYTHON): the banded DISCO "
@@ -519,6 +577,8 @@ _OPTIONAL_BY_DESIGN: dict[str, str] = {
         "other source never reach it."
     ),
     "zarr": (
+        "(1.2.10) gpuwm-hex 0.7.12's woof/hex/hillclimb/fast_data.py imports it inside the reader of the fast "
+        "training trajectories, an opt-in hillclimb tool; no forecast, render or data door reads them. "
         "woof/energy/extract.py --format zarr/icechunk, "
         "woof/energy/icechunk_store.py and woof/ukv_source.py's --source ukv "
         "archive import zarr lazily, beside icechunk, and refuse by name "
@@ -564,6 +624,13 @@ _EXTRA_GATED: dict[str, tuple[tuple[str, ...], str]] = {
     "mlx": (("gpu-mlx", "all-mlx"), "The Apple-silicon (MLX/Metal) backend, selected only on darwin-arm64 or by WOOF_BACKEND=mlx (woof/backend). Without [gpu-mlx] that backend is unavailable and says so (BackendUnavailable names the extra); CUDA and CPU routes never import it."),
     "clang": (("gpu-mlx", "all-mlx"), "The Apple-silicon (MLX/Metal) backend, selected only on darwin-arm64 or by WOOF_BACKEND=mlx (woof/backend). Without [gpu-mlx] that backend is unavailable and says so (BackendUnavailable names the extra); CUDA and CPU routes never import it."),
     "nanobind": (("gpu-mlx", "all-mlx"), "The Apple-silicon (MLX/Metal) backend, selected only on darwin-arm64 or by WOOF_BACKEND=mlx (woof/backend). Without [gpu-mlx] that backend is unavailable and says so (BackendUnavailable names the extra); CUDA and CPU routes never import it."),
+    "pandas": (
+        ("obs",),
+        "The WIS2 observation frames laid out for Earth2Studio's DA models (woof.obs.wis2_e2s, "
+        "e2s_aida, e2s_da_ensemble; woof.earth2_background's report times), opt-in through "
+        "`woof fetch --earth2-obs`. Every import is inside the function that builds or reads a frame; "
+        "no forecast or preprocessing route reaches one.",
+    ),
     "pyarrow": (
         ("obs",),
         "Reads the Dynamical.org ASOS Parquet archive "

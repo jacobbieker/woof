@@ -1,7 +1,7 @@
 //! Compare `rustwx_calc::ptype` Ramer and Bourgouin with the UPP Fortran on
 //! random soundings.  Run through `tests/upp_gate/run.sh` (needs gfortran and
 //! network); ignored otherwise.
-use rustwx_calc::ptype::{bourgouin, ramer, Column};
+use rustwx_calc::ptype_upp::{bourgouin, ramer, Column};
 use std::fmt::Write as _;
 
 struct Lcg(u64);
@@ -99,5 +99,5 @@ fn ptype_matches_upp_fortran() {
 }
 
 fn bourgouin_with_draws(c: &Column, r1: f64, r2: f64) -> u8 {
-    rustwx_calc::ptype::bourgouin_draws(c, r1, r2)
+    rustwx_calc::ptype_upp::bourgouin_draws(c, r1, r2)
 }

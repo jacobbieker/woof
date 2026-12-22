@@ -16,7 +16,7 @@ def row(name='earth2-fcn3'):
 def test_bindings_cover_every_declared_channel_and_complete_pressure_column():
     table = src.load_table()
     generated = [r for r in table['sources'] if r.get('generation')]
-    assert len(generated) == 36
+    assert len(generated) == 41
     for r in generated:
         g = r['generation']
         assert [b['channel'] for b in g['bindings']] == g['channels']
@@ -37,8 +37,10 @@ def test_default_licences_and_research_opt_in_are_enforced_before_generation():
     # CC BY 4.0 and the NVIDIA Open Model License run by default with their attribution (user decision 2026-12-15,
     # B9): the AIFS, Atlas, GenCast-mini and WeatherNext 2 rows (DeepMind's graphcast README: materials other than
     # code under CC BY 4.0).  NC/ND and unresolved grants stay refused.
+    wn2 = {'earth2-weathernext2', 'earth2-weathernext2-model2', 'earth2-weathernext2-model3',
+           'earth2-weathernext2-model4', 'earth2-weathernext2-mini'}
     attributed = {'earth2-aifs', 'earth2-aifs2', 'earth2-aifs-ens', 'earth2-aifs2-ens', 'earth2-atlas',
-                  'earth2-atlas-si', 'earth2-gencast-mini', 'earth2-weathernext2', 'earth2-weathernext2-mini'}
+                  'earth2-atlas-si', 'earth2-gencast-mini', *wn2}
     assert {r['id'] for r in defaults} == {'earth2-fcn3', 'earth2-sfno', 'earth2-aurora', *attributed, 'earth2-healda-v2', 'earth2-aida'}
     for r in defaults:
         assert src.resolve_source(table, r['id']) is r
@@ -47,6 +49,12 @@ def test_default_licences_and_research_opt_in_are_enforced_before_generation():
             assert r['license']['weights']['name'] in ('CC BY 4.0', 'NVIDIA Open Model License')
             assert r['license']['attribution'].startswith(('AIFS', 'Atlas', 'GenCast', 'WeatherNext'))
             assert r['status'] == 'runnable'
+        # CC BY 4.0 rides on its credit: a default row under it ships the attribution every start receipt carries.
+        if 'CC BY' in r['license']['weights']['name'] and r['id'] in wn2:
+            assert 'CC BY 4.0' in r['attribution'] and 'Google DeepMind' in r['attribution'], r['id']
+    # The research rows under the same licence keep their opt-in (default_enabled false).
+    with pytest.raises(src.InitSourceRefusal, match="--accept-licence 'CC BY 4.0'"):
+        src.resolve_source(table, 'earth2-weathernext-cyclones')
     # an opt-in held in the door's licence scope (woof hex regional --accept-licence) reaches rows resolved deep in
     # its plan
     from woof.earth2_licensing import licence_scope
@@ -98,7 +106,10 @@ def test_global_and_s2s_front_doors_accept_the_same_model_row(tmp_path):
 
 def test_rust_export_counts_drive_init_not_nominal_model_levels(monkeypatch, tmp_path):
     args = build_parser().parse_args(['init-source','--source','earth2-fcn3','--cycle','2024-10-08T06',
-                                     '--out-dir',str(tmp_path),'--grid','g','--static','s','--vertical-spec','v'])
+                                     '--out-dir',str(tmp_path),'--grid',str(tmp_path/'g'),'--static',str(tmp_path/'s'),
+                                     '--vertical-spec','tc55-v1.json'])
+    for name in 'gs':
+        (tmp_path/name).write_bytes(b'mesh')
     monkeypatch.setattr(src,'generation_preflight',lambda *a: None)
     monkeypatch.setattr(src,'generate',lambda *a: {'runner':{'files':[]}})
     monkeypatch.setattr(src,'decode_generated',lambda *a: {'met':'actual.met','export':{'nfglevels':14,'nfgsoillevels':4}})

@@ -11,6 +11,7 @@ import subprocess
 import numpy as np
 import pytest
 
+import woof  # noqa: F401  -- installs the backend's cupy (the Metal facade) before the import below
 pytest.importorskip("cupy")
 
 from woof_rda.engines.fourdvar import inner_loop_model as I, pbl_sfclay_lsm_rad_ad as P  # noqa: E402

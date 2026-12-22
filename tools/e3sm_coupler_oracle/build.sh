@@ -270,16 +270,21 @@ if [[ -z "${MPAS_V842_SOURCE_ROOT:-}" || -z "${MPAS_OCEAN_ORACLE_BUILD:-}" ]]; t
     echo "no MPAS_V842_SOURCE_ROOT / MPAS_OCEAN_ORACLE_BUILD: the hybrid ocean oracle is not built"
 else
     mpas_src=$(cd "${MPAS_V842_SOURCE_ROOT}" && pwd)
-    mpas_obj=$(cd "${MPAS_OCEAN_ORACLE_BUILD}/r8" && pwd)
     ( cd "${mpas_src}" && grep '  src/core_ocean/shared/mpas_ocn_constants.F$' "${script_dir}/../mpas_ocean_oracle/SOURCES.sha256" \
         | { command -v sha256sum >/dev/null && sha256sum -c --quiet - || shasum -a 256 -c --quiet -; } ) || {
         echo "MPAS's mpas_ocn_constants.F differs from SOURCES.sha256; refusing to build" >&2
         exit 3
     }
-    obj="${build_dir}/hybrid_ocean"
+    # the component at RKIND 8, as E3SM runs, and at RKIND 4 (_r4), where
+    # x2o and o2x are RKIND too, as ocn_import_mct and ocn_export_mct take them
+    for precision in r8 r4; do
+    suffix=""; [[ ${precision} == r4 ]] && suffix=_r4
+    mpas_obj=$(cd "${MPAS_OCEAN_ORACLE_BUILD}/${precision}" && pwd)
+    obj="${build_dir}/hybrid_ocean${suffix}"
     rm -rf "${obj}" && mkdir -p "${obj}/shr" && cd "${obj}"
     hflags=(-c -cpp -O0 -ffp-contract=off -ffree-line-length-none -DNDEBUG -I"${mpas_obj}/eos" -I"${mpas_obj}"
             -I"${e3sm}/share/include" "${mctinc[@]}")
+    [[ ${precision} == r4 ]] && hflags+=(-DSINGLE_PRECISION)
     cp "${build_dir}/merge/mct_mod.F90" mct_mod.F90
     cp "${build_dir}/ocean/ocn_comp_mct_cut.F90" ocn_comp_mct_cut.F90
     "${fc[@]}" "${hflags[@]}" "${e3sm}/share/util/shr_kind_mod.F90"
@@ -314,9 +319,9 @@ else
                "${mpas_obj}"/stubs_unported.o "${mpas_obj}"/stubs.o "${mpas_obj}"/mpas_kind_types.o)
     coupler=(run_hybrid_ocean.o ocn_comp_mct_cut.o mpaso_cpl_indices.o glc_zocnclass_mod.o mct_mod.o ocean_standins.o
              e3sm_standins.o shr_const_mod.o shr_kind_mod.o)
-    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_e3sm" "${coupler[@]}" shr/mpas_ocn_constants.o "${component[@]}" \
+    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_e3sm${suffix}" "${coupler[@]}" shr/mpas_ocn_constants.o "${component[@]}" \
         "${mctlib[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
-    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_mpas" "${coupler[@]}" "${mpas_obj}"/mpas_ocn_constants.o \
+    "${fc[@]}" -o "${build_dir}/run_hybrid_ocean_mpas${suffix}" "${coupler[@]}" "${mpas_obj}"/mpas_ocn_constants.o \
         "${component[@]}" "${mctlib[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
     if command -v objdump >/dev/null; then
         objdump -d ocn_comp_mct_cut.o run_hybrid_ocean.o shr/mpas_ocn_constants.o > disassembly.txt
@@ -325,7 +330,8 @@ else
             exit 5
         fi
     fi
-    echo "built ${build_dir}/run_hybrid_ocean_{e3sm,mpas}"
+    done
+    echo "built ${build_dir}/run_hybrid_ocean_{e3sm,mpas}{,_r4}"
 fi
 
 # ---------------------------------------------------------------- the hybrid sea ice (E3SM coupler, MPAS v8.4.2 sea ice)
@@ -629,6 +635,19 @@ if command -v objdump >/dev/null; then
         echo "shr_flux_atmOcn's maths calls changed (${obj}/atmocn_calls.txt)" >&2
         exit 6
     fi
+    # the other schemes' (COARE, UA, the diurnal cycle) and their functions'
+    for want in "shr_flux_atmocn_ua:__powidf2 log pow " "shr_flux_atmocn_diurnal:__powidf2 atan exp log pow " \
+                "psi_ua:atan log pow " "qsat_ua:exp " "rough_ua:exp pow " "cuberoot:pow " \
+                "cor30a:__powidf2 exp log pow " "psiuo:atan exp log pow " "psit_30:atan exp log pow "; do
+        fn=${want%%:*}
+        objdump -dr --no-show-raw-insn --disassemble=__shr_flux_mod_MOD_${fn} shr_flux_mod.o \
+            | grep -oE 'R_X86_64_PLT32\s+\S+' | awk '{print $2}' | sed 's/-0x4$//' | sort -u > "${fn}_calls.txt"
+        if [[ "$(grep -xE '(exp|log|pow|sqrt|sin|cos|tan|atan|atan2|asin|acos|cbrt|erf|tanh|log10|__powidf2)[fl]?' \
+                 "${fn}_calls.txt" | tr '\n' ' ')" != "${want#*:}" ]]; then
+            echo "${fn}'s maths calls changed (${obj}/${fn}_calls.txt)" >&2
+            exit 6
+        fi
+    done
 fi
 # the cut's only libm call is seq_flux_ocnalb_mct's cosz**1.7 (pow), on the
 # orbital branch the oracle does not run

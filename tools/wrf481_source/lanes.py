@@ -639,9 +639,8 @@ EXTRA_CITED = {
 }
 
 #: Lanes held whatever the routine comparison says.
-_NOAHMP_HOLD = ("runs the Noah-MP submodule (phys/noahmp: 848f54ad at "
-                "4.6.1, e5c08598 at 4.7.1, 5da0b241 at 4.8.0, e7b26ca4 at "
-                "4.8.1), which the ledger never opens (Noah-MP v5 licence; "
+_NOAHMP_HOLD = ("runs the Noah-MP submodule (phys/noahmp: 848f54ad at 4.6.1, e5c08598 at "
+                "4.7.1, 5da0b241 at 4.8.0, e7b26ca4 at 4.8.1), which the ledger never opens (Noah-MP v5, UCAR licence; "
                 "manifest.EXCLUDED), so nothing shows its words carry")
 
 FORCED_HOLD = {
