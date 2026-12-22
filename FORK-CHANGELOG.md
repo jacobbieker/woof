@@ -9,8 +9,8 @@ releases and is kept as upstream wrote it.
 
 - WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics run to 1,024 model levels on the WRF route (was
   256), with their reflectivity. Words at or below 256 levels do not change.
-- Fix (Metal): the generated (WRF 4.4) Thompson column, UDM and RCON did not compile above 256 levels. They now run to
-  1,024 levels.
+- Fix (Metal): the generated (WRF 4.4) Thompson column and UDM did not compile above 256 levels. They now run
+  to 1,024 levels.
 - MPAS-Ocean, E3SM lane: CVMix's latitude-dependent background
   (`config_cvmix_background_scheme = 'latitude-dependent'`), which was refused. Word-exact against
   E3SM v3.2.0 in exact mode. Correction `woof_e3sm_pp_background` (on in correct mode, this scheme
