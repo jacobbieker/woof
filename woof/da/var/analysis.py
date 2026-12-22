@@ -675,7 +675,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     if lightning is not None:
         _lightning_refusals(lightning, fgat)
     if radar is not None:
-        _radar_refusals(radar, fgat, var4d=var4d, ensemble=ensemble, multi_inc=multi_inc)
+        _radar_refusals(radar, fgat, var4d=var4d, ensemble=ensemble, multi_inc=multi_inc, options=radar_options,
+                        cloud=cloud)
     timings = {}
     t0 = time.perf_counter()
     fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(
@@ -776,7 +777,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                                  options=radar_options)
         else:
             div = rw.innovations_fgat(rw.radar_obs_fgat(radar, proj, **window),
-                                      [rw.radar_background(f, x) for f, (x, _) in zip(fgat, states)],
+                                      rw.radar_backgrounds(fgat, [x for x, _ in states], fg, xb),
                                       options=radar_options)
         terms.append(rw.RadarTerm(div, xb, with_hydro=cloud))
         dreport = _radar_report(div)
@@ -1214,12 +1215,15 @@ def _lightning_refusals(lightning, fgat) -> None:
         raise ValueError(f"FGAT/4D-Var needs one lightning file per slot (ob01.lightning ..), {len(fgat)} here")
 
 
-def _radar_refusals(radar, fgat, *, var4d, ensemble, multi_inc) -> None:
+def _radar_refusals(radar, fgat, *, var4d, ensemble, multi_inc, options=None, cloud=True) -> None:
     """One radar file for 3D-Var, one per slot with ``fgat`` (WRFDA's ``ob.radar`` / ``obNN.radar``)."""
     for on, what in ((var4d is not None, "4D-Var"), (ensemble is not None, "an ensemble"),
                      (multi_inc, "multi_inc")):
         if on:
             raise NotImplementedError(f"radar observations with {what} are not ported (3D-Var and FGAT are)")
+    if options is not None and options.use_rhv and not cloud:
+        raise ValueError("hydrometeors retrieved from radar (use_rhv) need hydrometeor control variables: "
+                         "cloud_cv_options 2 or 3 (WRFDA runs without them and changes nothing)")
     many = isinstance(radar, (list, tuple)) and bool(radar) and not hasattr(radar[0], "reports")
     if fgat is None and many:
         raise ValueError("3D-Var takes one radar file (WRFDA's ob.radar); one per slot is FGAT's")
@@ -1228,15 +1232,16 @@ def _radar_refusals(radar, fgat, *, var4d, ensemble, multi_inc) -> None:
 
 
 def _radar_report(div) -> dict:
-    from .radar_wrfda import BELOW_MODEL_SURFACE, FAILS_ERROR_MAX, QRRC
+    from .radar_wrfda import BELOW_MODEL_SURFACE, FAILS_ERROR_MAX, QRRC, RHV
 
     t = div.types["radar"]
-    qc = t.fields["rv"].qc
     inside = t.extra["height_qc"] != BELOW_MODEL_SURFACE
-    return {"reports": int(t.nlocal), "ntotal": int(div.ntotal["radar"]), "levels": int(qc.size),
-            "outside_column": int((~inside).sum()),
-            "rv": {"used": int(((qc >= 0) & inside).sum()), "fails_error_max": int((qc == FAILS_ERROR_MAX).sum()),
-                   "with_fall_speed": int(((qc >= 0) & inside & (t.extra["model_qrn"] * 1000.0 > QRRC)).sum())}}
+    used = {v: (t.fields[v].qc >= 0) & inside for v in ("rv",) + RHV if v in t.fields}
+    out = {"reports": int(t.nlocal), "ntotal": int(div.ntotal["radar"]), "levels": int(inside.size),
+           "outside_column": int((~inside).sum()), **{v: {"used": int(u.sum())} for v, u in used.items()}}
+    out["rv"].update(fails_error_max=int((t.fields["rv"].qc == FAILS_ERROR_MAX).sum()),
+                     with_fall_speed=int((used["rv"] & (t.extra["model_qrn"] * 1000.0 > QRRC)).sum()))
+    return out
 
 
 def _stage1_lightning(liv, omb_dir, xb):
