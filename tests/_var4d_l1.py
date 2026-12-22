@@ -86,6 +86,9 @@ def slot_states(base: FirstGuess, states: dict, surface_pressure: bool = False) 
         fields = dict(base.fields)
         for k, w in SLOT.items():
             fields[k] = w4.from_window(cp.asnumpy(st[w]))
+        for k, w in (("QCLOUD", "qc"), ("QRAIN", "qr")):   # read by radar's H' alone
+            if k in fields and w in st:
+                fields[k] = w4.from_window(cp.asnumpy(st[w]))
         if surface_pressure:
             # The window carries no PSFC; a slot on base's PSFC keeps 12Z's surface pressure under a
             # moved column, and the radiances' columns (interfaces from p to PSFC) then fail woof's
@@ -130,7 +133,7 @@ def increment_agreement(fg: FirstGuess, got: dict, path: Path) -> dict:
     the max relative difference (over WRFDA's max), the rms ratio and the correlation."""
     ref = read_first_guess(path, hydrometeors="QCLOUD" in got)
     out = {}
-    for k in ("U", "V", "T", "QVAPOR", "MU", "PH", "PSFC", "QCLOUD", "QRAIN"):
+    for k in ("U", "V", "T", "QVAPOR", "MU", "PH", "PSFC", "QCLOUD", "QRAIN", "QICE", "QSNOW", "QGRAUP"):
         if k not in ref.fields or k not in got:
             continue
         dr = np.asarray(ref.fields[k], dtype=np.float64) - fg.fields[k]
@@ -228,10 +231,11 @@ def hybrid_inputs(lane: Path, fg: FirstGuess):
     if ne <= 0:
         return {}
     shape = tuple(np.asarray(fg.fields["T"]).shape)
-    ens = hy.Ensemble.from_perturbations(hy.read_ep(lane / "ep", ne, shape=shape))
+    hydro = (key("alpha_hydrometeors", str) or "").lower().strip(".")[:1] == "t"
+    ens = hy.Ensemble.from_perturbations(hy.read_ep(lane / "ep", ne, shape=shape, hydrometeors=hydro))
     found = {"je_factor": key("je_factor", float), "alpha_corr_scale": key("alpha_corr_scale", float),
              "alpha_vertloc_opt": key("alpha_vertloc_opt", int)}
-    cfg = hy.HybridConfig(**{k: v for k, v in found.items() if v is not None})   # absent: WRFDA's defaults
+    cfg = hy.HybridConfig(alpha_hydrometeors=hydro, **{k: v for k, v in found.items() if v is not None})   # absent: WRFDA's defaults
     return {"ensemble": ens, "hybrid": cfg, "vertloc": hy.read_vertloc(lane / "be.vertloc.dat")}
 
 

@@ -536,7 +536,7 @@ def test_4dvar_slots(cloud):
     from woof.da.var import fourd as f4
 
     o = rw.RadarOptions(check_max_iv=False, use_rhv=cloud > 0)
-    iv, slots, start, div, _ = _var4d_case(o)
+    iv, _, start, div, slots = _var4d_case(o)
     assert (div.types["radar"].fields["rv"].qc >= 0).sum() == 6
     term = f4.FourDObsTerm(iv, slots, start, radar=div, cloud_cv_options=cloud)
     plain = f4.FourDObsTerm(iv, slots, start, cloud_cv_options=cloud)
