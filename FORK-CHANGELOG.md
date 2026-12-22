@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: `woof_e3sm_pp_background` now acts with the 'constant' and 'BryanLewis' CVMix
+  backgrounds too, not only the latitude-dependent one. PP shear mixing no longer cancels the
+  background. Correct-mode results with `config_use_cvmix_shear` and 'PP' change: the diffusivity by up
+  to 1e-5 m2/s and the viscosity by up to 1e-4 at the default settings. Exact mode keeps E3SM's words.
 - Containers: an image built with `deploy/Dockerfile` no longer carries `optional/`, the opt-ins under
   other licences (WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP). An image built from a checkout
   before this has them. No documented container workflow uses them; one that does can mount the folder
@@ -28,8 +32,8 @@ releases and is kept as upstream wrote it.
   the terrain from the wrong axis of the vertical grid.
 - MPAS-Ocean, E3SM lane: CVMix's latitude-dependent background
   (`config_cvmix_background_scheme = 'latitude-dependent'`), which was refused. Word-exact against
-  E3SM v3.2.0 in exact mode. Correction `woof_e3sm_pp_background` (on in correct mode, this scheme
-  only): PP shear mixing no longer loses a background it never had, which left negative
+  E3SM v3.2.0 in exact mode. Correction `woof_e3sm_pp_background` (on in correct mode; the entry
+  above extends it to the other backgrounds): PP shear mixing no longer loses a background it never had, which left negative
   diffusivities and no background viscosity. No default change.
 - Fix (Metal): WSM5 at 129 to 256 levels and WDM7 at 65 to 128 levels stopped when the run started, because
   Metal's compiler crashed on them. They now compile with their larger functions out of line.

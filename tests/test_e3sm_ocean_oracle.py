@@ -858,10 +858,26 @@ def test_pp_shear_leaves_no_negative_diffusivity_in_correct_mode(monkeypatch, re
     for name, knob in ((field, "config_cvmix_background_diffusion"),
                        ("diagnostics/vertViscTopOfCell", "config_cvmix_background_viscosity")):
         np.testing.assert_allclose((kept[name] - ref[name])[at], config[knob], rtol=1e-10, err_msg=name)
-    # the constant scheme's own words stay: only the latitude-dependent one is corrected
-    case = _case("e3sm_cvmix_no_kpp")
-    out = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_pp_background": "keep"}})
-    assert not _mismatches(out, reference[case["name"]])
+
+
+@pytest.mark.parametrize("scheme", ("constant", "BryanLewis", "latitude-dependent"))
+def test_no_background_goes_negative_under_weak_pp_shear_in_correct_mode(scheme):
+    """A background of 1e-4 m2/s, larger than Bryan and Lewis's least, over next to no shear mixing."""
+    case, field = _case("e3sm_cvmix_no_kpp"), "diagnostics/vertDiffTopOfCell"
+    config = {**case["config"], "config_cvmix_background_scheme": scheme, "config_cvmix_background_diffusion": 1.0e-4,
+              "config_cvmix_shear_PP_nu_zero": 1.0e-9, "config_use_cvmix_convection": False}
+    nc, bottom = case["dims"]["nCells"], case["pools"]["mesh"]["maxLevelCell"]
+    inside = np.arange(case["dims"]["nVertLevels"] + 1)[None] < bottom[:nc, None]
+    inside[:, 0] = False  # no flux through the surface
+    e3sm, correct = (split_step.run_case({**case, "config": config}, physics_mode=mode)[field][:nc][inside]
+                     for mode in ("exact", "correct"))
+    assert correct.min() >= 0.0
+    if scheme == "constant":  # gone in E3SM, kept here
+        assert np.abs(e3sm).max() < 1.1e-9 and correct.min() >= 1.0e-4
+    else:
+        assert e3sm.min() < -1.0e-5
+    if scheme == "BryanLewis":
+        assert correct.min() > 8.0e-5 - 1.05e-4 / 2
 
 
 def test_the_non_local_flux_keeps_the_column_total():
