@@ -39,6 +39,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
+from ._registry import add_diag_field
 from .utils import Direction
 
 ION_PACKAGE, STORM_PACKAGE, AURORA_PACKAGE = "spacewx_ionosphere", "spacewx_storm", "spacewx_aurora"
@@ -143,20 +144,13 @@ def packages(config: Any) -> set[str]:
 
 def extend_registry(root, active: set[str]) -> None:
     """Add the active packages' fields to the ``diag`` struct and the ``diagnostics`` stream of a parsed Registry."""
-    import xml.etree.ElementTree as ET
     struct = root.find("./var_struct[@name='diag']")
     stream = root.find("./streams/stream[@name='diagnostics']")
     for name, row in FIELDS.items():
         package = row["gates"][0]
         if package not in active:
             continue
-        if struct.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(struct, "var", {
-                "name": name, "type": "real", "dimensions": " ".join(row["dimensions"]),
-                "units": row["attrs"]["units"], "description": row["attrs"]["long_name"],
-                "default_value": "0.0", "packages": package})
-        if stream is not None and stream.find(f"./var[@name='{name}']") is None:
-            ET.SubElement(stream, "var", {"name": name, "packages": package})
+        add_diag_field(struct, stream, name, row, package)
 
 
 def holders(spacewx: SpacewxConfig, *, latitude_deg, longitude_deg, start_time, run_seconds) -> tuple:

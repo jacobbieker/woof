@@ -1,7 +1,8 @@
 # Build context exclusions for deploy/Dockerfile (BuildKit reads
 # <Dockerfile>.dockerignore beside the Dockerfile).  Vendored crates keep
 # their own src/target directories, so only the crates' build outputs are
-# excluded, never **/target.
+# excluded, never **/target.  optional/ holds the opt-ins whose licences the
+# default distributions cannot carry (woof/optin.py): no image gets them.
 .git
 .pixi
 .claude
@@ -12,3 +13,4 @@ tools/*/target
 build
 dist
 out
+optional

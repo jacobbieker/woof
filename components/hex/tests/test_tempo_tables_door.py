@@ -178,3 +178,19 @@ def test_other_generic_microphysics_ask_their_own_table_check(monkeypatch):
 
     monkeypatch.setattr("woof.core.ishmael.require_tables", missing)
     assert "ishmael table absent" in forecast_door.microphysics_table_problem(_generic_row(monkeypatch, 55))
+
+
+def test_force_read_thompson_stages_nothing_and_refuses_a_missing_table(monkeypatch, tmp_path):
+    """THE BREAKAGE: the door staged mp38's table for a run whose force_read_thompson says to read only."""
+    from woof import thompson_density_tables as hail
+
+    def staged(*_a, **_k):
+        raise AssertionError("force_read_thompson = true must not stage a table")
+
+    monkeypatch.setenv("WOOF_THOMPSON_HAIL_TABLE_ROOT", str(tmp_path))
+    monkeypatch.setattr(hail, "ensure_thompson_hail_tables", staged)
+    monkeypatch.setattr("woof.tables.ensure", lambda *_a: None)
+    monkeypatch.setattr("woof.hex.cuda_suite_physics_v841.row_physics",
+                        lambda name: {"mp_physics": 38, "force_read_thompson": True})
+    problem = forecast_door.microphysics_table_problem(_generic_row(monkeypatch, 38))
+    assert "force_read_thompson is true" in problem and "qr_acr_qg_mp38V1.dat" in problem
