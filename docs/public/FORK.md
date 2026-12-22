@@ -4371,6 +4371,12 @@ Fierro's 9 km2 per 10 min; `--unit-product wrfda`: WRFDA's 81 km2 per 30 min), a
 table with no product and no stated unit is refused. On a synthetic case it matches compiled WRFDA
 4.8.1 in 3D-Var and FGAT to 1e-14 or better in the cost; for FGAT the
 oracle needs a patch, because WRFDA cannot read lightning per slot.
+WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
+`--fgat-radar-obs` per slot): WRFDA's file, operator and QC for 3D-Var,
+FGAT, the hybrid 3DEnVar and 4DEnVar, ported from WRFDA 4.8.1. `--radar-use rv,rhv` adds rain, snow and
+graupel retrieved from reflectivity, `rqv` humidity in cloud, and `--radar-null-echo` removes rain
+the radar does not see. In exact mode it matches compiled WRFDA to 1e-12 in the
+cost on a synthetic case and on WRFDA's own radar tutorial.
 `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
 `be.dat` from woof or WRF history files (NMC 24 h minus 12 h pairs, or
 ensemble members minus their mean): WRFDA's gen_be stages for
