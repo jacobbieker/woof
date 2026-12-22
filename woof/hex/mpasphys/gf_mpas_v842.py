@@ -24642,8 +24642,13 @@ def launch_columns(levels, surface, kpbl, *, control, constants, lanes=False, or
         raise ValueError("GF control must contain itimestep, deep closure, shallow closure, ishallow")
     # MPAS module_cu_gf.mpas.F:2871-2888,5008-5010. Preserve native
     # selector dispatch, including nonpositive deep ensemble selection.
-    # Do not reject a selector because its native access lacks a bound
-    # check: native-defect parity measurements, not a refusal, govern it.
+    # W09: cup_gf_sh's ichoice > 0 reads xff_shal(ichoice) of a 9-word array
+    # (module_cu_gf.mpas.F:5008-5010); above 9 the read leaves it. Refused.
+    if c[3] == 1 and c[2] > 9:
+        from woof.hex.errors import ConfigurationRefusal
+        raise ConfigurationRefusal(knob="config_gfconv_closure_shallow", value=int(c[2]),
+                                   reason="cup_gf_sh reads xff_shal past its 9 closures",
+                                   declaration="config_gfconv_closure_shallow <= 9 (MPAS Registry: 8)")
     k = np.asarray(constants, dtype=np.float32)
     if k.shape != (4,):
         raise ValueError("GF constants must contain xlv, cp, g, r_v")

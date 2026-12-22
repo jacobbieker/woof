@@ -57,6 +57,18 @@ def defer(flag: Any, message: str | Callable[[int], str], *, reduce: str = "max"
     checks.defer(flag, message, reduce=reduce, error=error)
 
 
+def device_global(module: Any, name: str, dtype: Any, size: int = 1) -> Any:
+    """Device view of a module global: get_global (RawModule, Metal) or get_global_var (a loaded cupy Module)."""
+    import cupy as cp
+    get = getattr(module, "get_global", None)
+    if get is not None:
+        return cp.ndarray((size,), dtype, memptr=get(name))
+    address = module.get_global_var(name)
+    address = address[0] if isinstance(address, tuple) else address
+    memory = cp.cuda.UnownedMemory(int(getattr(address, "ptr", address)), size * cp.dtype(dtype).itemsize, module)
+    return cp.ndarray((size,), dtype, memptr=cp.cuda.MemoryPointer(memory, 0))
+
+
 def _array_module(flag: Any) -> Any:
     """The flag's own array module: CuPy for a device word, NumPy for a host one.
 

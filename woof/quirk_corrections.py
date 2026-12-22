@@ -278,6 +278,20 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "a column shallower than config_eddyMLD_reference_depth takes no reference level and density (its mixed "
         "layer is the whole column), instead of the previous column's that E3SM's fixed-depth mixed layer depth "
         "carries over"),
+    QuirkCorrection(
+        "woof_e3sm_ab2_filtered_thickness", "mpas_ocean", "e3sm", "filtered",
+        "config_use_freq_filtered_thickness with 'split_explicit_ab2' (E3SM v3.2.0 ocean)",
+        "split_explicit_ab2's recomputed thickness takes the high-frequency thickness, as the vertical transport "
+        "of the tracer tendency did; E3SM leaves it out there, so the tracers are divided by another thickness"),
+    QuirkCorrection(
+        "woof_e3sm_redi_short_edges", "mpas_ocean", "refuse", "column", "config_use_Redi (E3SM v3.2.0 ocean)",
+        "an edge whose cells share one level or none carries only the Redi triads inside the two columns; E3SM "
+        "reads level 0 or below the bottom there, which exact mode refuses"),
+    QuirkCorrection(
+        "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
+        "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",
+        "RK4's filtered velocity tendency loses its thickness-weighted mean over the whole column; E3SM's sums "
+        "leave out the top level and start at the bottom one, which they then count twice"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",

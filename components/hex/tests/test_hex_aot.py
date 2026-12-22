@@ -234,8 +234,9 @@ def test_direct_physics_inventory_covers_both_surface_variants_and_numerics():
         assert families.count("rrfs_sf_mynnsfc") == 4
         assert families.count("rrfs_ruc_lsm") == 2 and families.count("regional_lbc") == 1
         # MYNN: exact text and every correct-mode text set (RP7, RP8 and RP9; RP7 and RP9 are the MPAS-route default).
+        # OB5 (config_mynn_edmf_dd = 1, in no preset) compiles at its first call.
         from woof.hex.mpasphys.bl_mynn_v842 import MYNN_TEXT_CORRECTIONS
-        assert families.count("bl_mynn") == 2 ** len(MYNN_TEXT_CORRECTIONS) >= 2
+        assert families.count("bl_mynn") == 2 ** len(set(MYNN_TEXT_CORRECTIONS) - {"OB5"}) >= 2
         assert all(families.count(name) == 1 for name in
                    ("rrfs_sfclay_mm5", "noah_seaice", "rrfs_noah_seaice", "rrfs_wsm6_relhum"))
         assert all(families.count(name) == 2 for name in ("wsm6_workspace", "rrfs_wsm6_radar", "thompson"))
