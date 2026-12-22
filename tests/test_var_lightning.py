@@ -261,9 +261,12 @@ def test_term_adjoint_is_the_transpose(with_w):
     assert lhs == pytest.approx(rhs, rel=1e-13)
 
 
-def test_tl_is_wrfdas():
-    """``w`` at the south-west point (no interpolation), ``qv`` with the Magnus factor on kelvin
-    (da_transform_xtoy_lightning.inc:44-67); zero ``w`` without ``xa%w`` (3D-Var)."""
+@pytest.mark.parametrize("exact", [False, True])
+def test_tl_is_wrfdas(exact, monkeypatch):
+    """``w`` at the south-west point (no interpolation), ``qv`` with the Magnus factor
+    (da_transform_xtoy_lightning.inc:44-67): in Celsius, and on kelvin as WRFDA has it in exact mode; zero
+    ``w`` without ``xa%w`` (3D-Var)."""
+    monkeypatch.setenv("GPUWM_WRF_EXACT", "1" if exact else "0")
     obs, xb = _obs()
     term = lw.LightningTerm(lw.innovations(obs, xb), xb)
     t = term.t
@@ -278,11 +281,24 @@ def test_tl_is_wrfdas():
     used = t.fields["w"].qc[sl] != MISSING_DATA
     np.testing.assert_array_equal(y[:m][sl][used], x["w"][i, j, :nl][used])
     used = t.fields["qv"].qc[sl] != MISSING_DATA
-    tb, qb = xb["t"][i, j, :nl], xb["q"][i, j, :nl]
+    tb, qb = xb["t"][i, j, :nl] - (0.0 if exact else 273.15), xb["q"][i, j, :nl]
     want = x["q"][i, j, :nl] + 17.67 * 243.5 / ((tb + 243.5) * (tb + 243.5)) * qb * x["t"][i, j, :nl]
     np.testing.assert_allclose(y[2 * m:][sl][used], want[used], rtol=1e-15)
     del x["w"]
     assert not np.any(term.tl(x)[:m])
+
+
+def test_magnus_factor_is_the_derivative(monkeypatch):
+    """``dlnqs_dt`` in Celsius is ``d ln(es)/dT`` of WRFDA's own ``es``; its kelvin form is 4 to 5 times less."""
+    from woof.da.var.obs_wrfda import dlnqs_dt, tp_to_qs
+
+    monkeypatch.delenv("GPUWM_WRF_EXACT", raising=False)
+    for t in (235.0, 273.15, 303.0):
+        lo, hi = (tp_to_qs(t + e, 9.0e4)[0] for e in (-1e-3, 1e-3))
+        assert dlnqs_dt(t) == pytest.approx(np.log(hi / lo) / 2e-3, rel=1e-7)
+        assert 3.5 < dlnqs_dt(t) / dlnqs_dt(t, wrfda=True) < 5.5
+    monkeypatch.setenv("GPUWM_WRF_EXACT", "1")
+    assert dlnqs_dt(280.0) == dlnqs_dt(280.0, wrfda=True) == 17.67 * 243.5 / ((280.0 + 243.5) * (280.0 + 243.5))
 
 
 def test_jo_runs_from_level_two():
@@ -598,6 +614,13 @@ def _omb_lightning(path: Path) -> list:
 
 @lru_cache(maxsize=None)
 def _run(name: str):
+    """The analysis with WRFDA's words (exact mode: its Magnus factor on kelvin)."""
+    with pytest.MonkeyPatch.context() as m:
+        m.setenv("GPUWM_WRF_EXACT", "1")
+        return _analysis(name)
+
+
+def _analysis(name: str):
     from woof.da.var.analysis import analyse
     from woof.da.var.obs_wrfda import WrfdaObs
 

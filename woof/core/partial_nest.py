@@ -350,6 +350,24 @@ def validate_partial_nest(band, parent_cfg, parent_coord: VerticalCoord, *,
     return band
 
 
+def two_way_kept_ice_note(band, parent_cfg, child_cfg):
+    """``(sentence, why)`` for a two-way Kessler band under Thompson, else
+    ``None``.  The parent keeps its ice under such a band
+    (partial_nest_run, "A different scheme in the band")."""
+    if (int(child_cfg.mp_physics), int(parent_cfg.mp_physics)) != (1, 8) \
+            or not int(band.feedback) or "t" not in tuple(band.feedback_fields):
+        return None
+    return (
+        "this two-way band runs Kessler (mp_physics = 1) under a Thompson "
+        "parent (mp_physics = 8). Do not use it where cloud or rain in the "
+        "band can be colder than 0 C: the parent freezes that water every "
+        "step and the band puts it back, so water is created and the parent "
+        "can blow up. In deep convection set the band's feedback = 0, or run "
+        "the parent's scheme in the band.",
+        "the parent keeps its own ice, snow and graupel under the band while "
+        "the band's feedback overwrites its liquid water and temperature.")
+
+
 def child_damp_opt(parent_cfg) -> int:
     """The damp_opt a band's child runs: 0 under a damp_opt=3 parent (whose
     layer :func:`validate_partial_nest` placed above the interface, so the

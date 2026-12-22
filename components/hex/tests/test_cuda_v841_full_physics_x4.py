@@ -170,7 +170,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         # of the two digest gates is an admission-time refusal, not a test.
         # Measured inert by AST; the rationale lives beside the runner's pin.
         "src/hexcore/config_v841.py": (
-            "9acea81aad7b642d3cf0707bf9835996c2a6cd3da445d5d4c12aa46201c2577a"
+            "b6d036cad5d5fc2a492884d61bc170b14f6a5fa451be07625dafba38757d08f7"
         ),
         # New pin (the convection rule by spacing): the frozen config admits
         # config_convection_scheme from this module and the timestep registry

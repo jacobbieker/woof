@@ -807,11 +807,24 @@ def _run(a: argparse.Namespace) -> int:
     return 0
 
 
+def _frames(a: argparse.Namespace) -> int:
+    from .refine_frames import common_frames
+
+    common_frames(a.run, a.out, onto=a.onto)
+    return 0
+
+
 def add_amr_parser(commands) -> None:
     parser = commands.add_parser(
         "amr", help="a scripted in-run refinement: patches added and dropped at named times (experimental)",
         description=__doc__.split("\n\n")[1])
     sub = parser.add_subparsers(dest="amr_command", required=True)
+    p = sub.add_parser("frames", help="a run's history frames on one mesh, to compare members that adapted on their own")
+    p.add_argument("run", type=Path, help="the --out of `woof hex amr run`")
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--onto", type=Path, default=None, metavar="FRAME",
+                   help="a history frame on the mesh to use (default: the run's first mesh)")
+    p.set_defaults(handler=_frames)
     for name, handler, text in (("stage", _stage, "the case's initial-condition source -> one WPS intermediate"),
                                 ("prepare", _prepare, "every epoch's grid, static, init and operator"),
                                 ("run", _run, "integrate the epochs in order, one forecast segment each")):

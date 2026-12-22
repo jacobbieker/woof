@@ -28,7 +28,9 @@ __device__ __forceinline__ rk fz_freezing_e3sm(rk salinity, rk pressure, const r
 //     maximum_freezing_temperature, rho_sw, dt, ice_porosity;
 // freeze = the open ocean's five coefficients, then the land-ice cavity's.
 // carry: a skipped column keeps its accumulated ice and has no flux (E3SM
-// leaves time level 2 and the flux as they were).
+// leaves time level 2 and the flux as they were). closeHeat: melted frazil
+// gives back what forming it took, latent heat alone (E3SM adds the melted
+// water's freezing point, which no term took out).
 extern "C" __global__ void ocn_frazil_build_arrays_e3sm(
     rk *frazilLayerThicknessTendency, rk *frazilTemperatureTendency, rk *frazilSalinityTendency,
     rk *lowSalinityFrazilIce, rk *frazilIceFreshwaterFlux, rk *accumulatedFrazilIceMassNew,
@@ -37,7 +39,7 @@ extern "C" __global__ void ocn_frazil_build_arrays_e3sm(
     const rk *ssh, const rk *activeTracers, const rk *zMid, const rk *density, const rk *pressure,
     const int *landIceMask, const int *landIceFloatingMask, const int *maxLevelCell, const rk *p, const rk *freeze,
     int nCells, int nl, int nTracers, int indexT, int indexS, int inOpenOcean, int underLandIceOn, int withLandIce,
-    int usePorosity, int carry)
+    int usePorosity, int carry, int closeHeat)
 {
     const int iCell = fz_thread();
     if (iCell >= nCells) return;
@@ -106,7 +108,7 @@ extern "C" __global__ void ocn_frazil_build_arrays_e3sm(
             frazilLayerThicknessTendency[at] = D(D(M(melted, iceDensity), density[at]), dt);
             frazilSalinityTendency[at] = D(meltedSalt, dt);
             const rk latent = -D(D(M(M(melted, heatOfFusion), iceDensity), cpRho), dt);
-            frazilTemperatureTendency[at] = A(latent, D(M(melted, freezing), dt));
+            frazilTemperatureTendency[at] = closeHeat ? latent : A(latent, D(M(melted, freezing), dt));
             sumSalt = fz_max(0.0, S(sumSalt, meltedSalt));
             sumThickness = fz_max(0.0, S(sumThickness, melted));
         }

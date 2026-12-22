@@ -324,10 +324,15 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "the wave drag's cut-off and 'ZAE' take the water column's depth; E3SM takes the top layer's thickness, "
         "which turns the drag off everywhere in a layered ocean"),
     QuirkCorrection(
+        "woof_e3sm_frazil_melt_heat", "mpas_ocean", "e3sm", "close",
+        "config_use_frazil_ice_formation (E3SM v3.2.0 ocean)",
+        "frazil that melts again in its column gives back the latent heat it took and no more; E3SM adds its water's "
+        "freezing point, which no term took out when it formed"),
+    QuirkCorrection(
         "woof_e3sm_pp_background", "mpas_ocean", "e3sm", "keep",
-        "PP shear mixing with the latitude-dependent CVMix background (E3SM v3.2.0 ocean)",
-        "nothing is taken out of the shear mixing; E3SM takes out a constant background it never had, which leaves "
-        "a negative diffusivity where the latitude-dependent one tapers off, and no background viscosity"),
+        "PP shear mixing with CVMix (E3SM v3.2.0 ocean)",
+        "nothing is taken out of the shear mixing; E3SM takes out a constant background it never had, which cancels "
+        "the 'constant' one and can leave a negative diffusivity beside the others"),
     QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",
