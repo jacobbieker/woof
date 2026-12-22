@@ -345,6 +345,49 @@ Visible options use the help text the tool itself prints.  A door's positional a
 | `--json` | return safe credential status as JSON |
 | `--save` | read endpoint and key as JSON from stdin and save privately |
 
+## `woof cell-growth`
+
+| option | what it does |
+|---|---|
+| `--explain` | print the full reasoning, alternate routes and per-item evidence behind this command's output, instead of the default one-line-per-item summary |
+
+## `woof cell-growth model`
+
+| argument | what it does |
+|---|---|
+| `WRFOUT [WRFOUT ...]` | WRF history files, in time order |
+
+| option | what it does |
+|---|---|
+| `--cell-dbz` | _(the parser declares no help text for this option)_ |
+| `--connectivity {4,8}` | _(the parser declares no help text for this option)_ |
+| `--depth {cloud,eth}` | model depth: 10 dBZ echo top (default) or cloud top minus MU LCL |
+| `--echo-top-dbz` | _(the parser declares no help text for this option)_ |
+| `--narrow-km` | _(the parser declares no help text for this option)_ |
+| `--out JSON` | _(the parser declares no help text for this option)_ |
+| `--wide-km` | _(the parser declares no help text for this option)_ |
+| `--width {cell,updraft}` | width predictor: cloud-base updraft (default) or reflectivity-cell diameter |
+
+## `woof cell-growth score`
+
+| argument | what it does |
+|---|---|
+| `WRFOUT [WRFOUT ...]` | WRF history files, in time order |
+
+| option | what it does |
+|---|---|
+| `--cell-dbz` | _(the parser declares no help text for this option)_ |
+| `--connectivity {4,8}` | _(the parser declares no help text for this option)_ |
+| `--depth {cloud,eth}` | model depth: 10 dBZ echo top (default) or cloud top minus MU LCL |
+| `--echo-top-dbz` | _(the parser declares no help text for this option)_ |
+| `--narrow-km` | _(the parser declares no help text for this option)_ |
+| `--out JSON` | _(the parser declares no help text for this option)_ |
+| `--radar {mrms,norway,opera}` | source.coop bkr composite store |
+| `--radar-eth NPZ` | radar echo tops on the model grid: eth (time, y, x), m ASL |
+| `--radar-npz NPZ` | radar already on the model grid: zc (time, y, x) dBZ, optional eth (m ASL) |
+| `--tolerance-s` | radar scan to model time match (s) |
+| `--wide-km` | _(the parser declares no help text for this option)_ |
+
 ## `woof cells`
 
 | option | what it does |
