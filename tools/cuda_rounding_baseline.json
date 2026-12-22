@@ -3696,6 +3696,10 @@
     "sha256": "d71269258d557b36a29866c2d19e167c5cbc99adf51d06053fee5939f5ef7ae5"
    },
    {
+    "file": "woof/core/kernels/cr_erfc_flt64.cuh",
+    "sha256": "fa8578f6a3e3dc3ee70e5a97800300c728a0302c71237dadf61ec15cd9c950bd"
+   },
+   {
     "file": "woof/core/kernels/cr_tanh_flt64.cuh",
     "sha256": "769c8b6d0f0aef936bb6d2d933f4ba804990b6f47405310b53030bc0da68cbcb"
    },

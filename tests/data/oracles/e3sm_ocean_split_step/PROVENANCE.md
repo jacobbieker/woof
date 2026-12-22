@@ -188,6 +188,11 @@ sources already pinned and compiled. Its cells lie between 79 S and 77 N, some o
 case's taper. In the PP shear case E3SM's diffusivity goes down to minus the background. No earlier
 case changed.
 
+`oracle-r8-waves.npz` (2026-12-22) also holds three cases with a wave model's Stokes drift (`e3sm_active_wave_*`), in
+6, 4 and 3 wavenumber partitions, from inputs of their own (seed + 97). `ocn_stokes_drift_init` allocates that
+many wavenumbers and always writes six, past the end of the array with 3 or 4: E3SM crashed with 3 here.
+make_fixture.py runs those two with room behind each allocation (`pad_malloc.c`), which changes no word.
+
 `oracle-r8-waves.npz` (2026-12-22) holds four cases of Langmuir turbulence with the theory wave, from
 sources already pinned and compiled: every mixing and entrainment option, two matchings, land ice, and
 a fixed boundary layer. Every ninth cell has no wind. In the 'LF17' case two cells have no friction

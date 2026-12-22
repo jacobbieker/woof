@@ -7,11 +7,15 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: Langmuir turbulence from a wave model's Stokes drift, opt-in (`config_use_active_wave`,
+  `config_cvmix_kpp_use_active_wave`, `config_n_stokes_drift_wavenumber_partitions` 3, 4 or 6). Word-exact against
+  E3SM v3.2.0 in exact mode, which needs `WOOF_GLIBC239_LIBM64=1`. `woof_e3sm_langmuir_calm` covers it: E3SM's
+  mixing is infinite where there is no friction velocity. The opt-in glibc 2.39 transcription gains atan2.
 - MPAS-Ocean, E3SM lane: Langmuir turbulence in KPP, opt-in, with waves estimated from the 10 m wind
   (`config_cvmix_kpp_use_theory_wave`, `config_cvmix_kpp_langmuir_mixing_opt`,
   `config_cvmix_kpp_langmuir_entrainment_opt`). Word-exact against E3SM v3.2.0 in exact mode. Correction
   `woof_e3sm_langmuir_calm` (on in correct mode): a cell without friction velocity has no waves; E3SM's
-  boundary layer there fell to the bottom of the column. Waves from a wave model stay refused. No default change.
+  boundary layer there fell to the bottom of the column. No default change.
 - MPAS-Ocean, E3SM lane: correction `woof_e3sm_frazil_melt_heat` (on in correct mode). Frazil that melts
   again in its column takes back the latent heat it gave and no more; E3SM also adds its water's freezing
   point, which cools the ocean by heat nothing receives. Correct-mode results with

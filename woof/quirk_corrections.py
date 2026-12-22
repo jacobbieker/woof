@@ -335,9 +335,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "the 'constant' one and can leave a negative diffusivity beside the others"),
     QuirkCorrection(
         "woof_e3sm_langmuir_calm", "mpas_ocean", "e3sm", "no waves",
-        "config_cvmix_kpp_use_theory_wave with 'LF17' or 'RWHGK16' entrainment (E3SM v3.2.0 ocean)",
+        "config_cvmix_kpp_use_theory_wave with 'LF17' or 'RWHGK16' entrainment, or config_cvmix_kpp_use_active_wave "
+        "(E3SM v3.2.0 ocean)",
         "a cell without friction velocity has no Langmuir turbulence; E3SM's Langmuir number is zero there, the "
-        "unresolved shear not a number, and the boundary layer reaches the column's foot"),
+        "unresolved shear not a number and a wave model's enhancement infinite"),
     QuirkCorrection(
         "woof_e3sm_filter_btr_tend", "mpas_ocean", "e3sm", "column",
         "config_filter_btr_mode with 'RK4' (E3SM v3.2.0 ocean)",

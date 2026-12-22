@@ -839,12 +839,13 @@ def test_a_mutated_latitude_background_is_caught(monkeypatch, reference, old, ne
         cvmix._module_on.cache_clear()
 
 
-WAVE_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_theory_wave_"))
+THEORY_WAVE_CASES, ACTIVE_WAVE_CASES = (tuple(row[0] for row in oo.CASES if row[0].startswith(f"e3sm_{waves}_wave_"))
+                                        for waves in ("theory", "active"))
 
 
-@pytest.mark.parametrize("name", WAVE_CASES)
+@pytest.mark.parametrize("name", THEORY_WAVE_CASES + ACTIVE_WAVE_CASES)
 def test_langmuir_turbulence_is_word_exact_in_exact_mode(monkeypatch, reference, name):
-    """The theory wave with each mixing and entrainment option, every field, word for word."""
+    """The theory wave and a wave model's with each mixing and entrainment option, every field, word for word."""
     monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
     out, ref = split_step.run_case(_case(name)), dict(reference[name])
     if name == "e3sm_theory_wave_lf17_ab2":  # the calm cells' NaNs: a NaN's payload is the processor's
@@ -858,10 +859,10 @@ def test_langmuir_turbulence_is_word_exact_in_exact_mode(monkeypatch, reference,
 def test_the_wave_cases_exercise_their_options(monkeypatch, reference):
     """Each option moves the step, and the cells cover waves, no wind, ice and land ice."""
     monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
-    assert len(WAVE_CASES) == 4
+    assert len(THEORY_WAVE_CASES) == 4
     knobs = ("config_cvmix_kpp_langmuir_mixing_opt", "config_cvmix_kpp_langmuir_entrainment_opt")
     seen = {knob: set() for knob in knobs}
-    for name in WAVE_CASES:
+    for name in THEORY_WAVE_CASES:
         case, ref = _case(name), reference[name]
         for knob in knobs:
             value = case["config"].get(knob, "NONE")
@@ -881,7 +882,7 @@ def test_the_wave_cases_exercise_their_options(monkeypatch, reference):
 
 
 @pytest.mark.parametrize("old, new, name", (
-    ("stage == 2) {", "stage == 3) {", "e3sm_theory_wave_lwf16_split"),
+    ("if (stage == 1) return depth;", "return depth;", "e3sm_theory_wave_lwf16_split"),
     ("M(CV_LA4, M(x, x))", "0.0", "e3sm_theory_wave_lwf16_split"),
     ("0x1.2f684cp-3", "0x1.2f684bda12f68p-3", "e3sm_theory_wave_rwhgk16_split"),
     ("glibc_pow(langmuirNumber[iCell], -2.0)", "0.0", "e3sm_theory_wave_lf17_ab2")))
@@ -913,6 +914,80 @@ def test_a_calm_cell_has_no_waves_in_correct_mode(monkeypatch, reference):
     np.testing.assert_array_equal(out[name][:-1][~calm], ref[name][:-1][~calm])
     depth = "diagnostics/boundaryLayerDepth"
     assert (out[depth][:-1][calm] < ref[depth][:-1][calm] - 5).all()
+
+
+@pytest.mark.parametrize("old, new, name", (
+    ("cv_powi(M(5.4, number), -4)", "0.0", "e3sm_active_wave_lwf16_split"),
+    ("M(4.0, cv_max(significantWaveHeight[c], 1e-10))", "4e-10", "e3sm_active_wave_4_land_ice"),
+    ("g239::g239_cos(S(theta, alpha))", "g239::g239_cos(theta)", "e3sm_active_wave_3_rk4")))
+def test_a_mutated_active_wave_is_caught(monkeypatch, reference, old, new, name):
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    plain, waves = cvmix.module_source(), cvmix.module_source("glibc239")
+    assert waves.count(old) == 1
+    monkeypatch.setattr(cvmix, "module_source", lambda trig="": waves.replace(old, new) if trig else plain)
+    cvmix._module_on.cache_clear()
+    try:
+        assert _mismatches(split_step.run_case(_case(name)), reference[name])
+    finally:
+        cvmix._module_on.cache_clear()
+
+
+def test_the_active_wave_cases_cover_their_formulas(reference):
+    """3, 4 and 6 partitions; waves across and against the wind, higher than the boundary layer allows, and none."""
+    partitions = {_case(name)["config"].get("config_n_stokes_drift_wavenumber_partitions", 6) for name in ACTIVE_WAVE_CASES}
+    assert partitions == {3, 4, 6}
+    case, ref = _case("e3sm_active_wave_lwf16_split"), reference["e3sm_active_wave_lwf16_split"]
+    f, nc = case["pools"]["forcing"], case["dims"]["nCells"]
+    zonal, meridional = f["stokesDriftZonalWavenumber"][:nc], f["stokesDriftMeridionalWavenumber"][:nc]
+    wind = zonal.sum(1) * f["windStressZonal"][:nc] + meridional.sum(1) * f["windStressMeridional"][:nc]
+    assert (wind < 0).any() and (wind > 0).any() and (zonal == 0).all(axis=1).any()
+    shallow = ref["diagnostics/boundaryLayerDepth"][:nc] < 4 * f["significantWaveHeight"][:nc]
+    assert shallow.any() and not shallow.all()
+    np.testing.assert_allclose(ref["forcing/stokesDriftSurfaceZonal"][:nc], zonal.sum(1), atol=1e-15)
+
+
+def test_an_active_wave_over_a_calm_cell(monkeypatch):
+    """Without friction velocity E3SM's enhancement is infinite; correction woof_e3sm_langmuir_calm has none.
+    The correct-mode functions (no LGPL code) stay within rounding of glibc's."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case, field = _case("e3sm_active_wave_lwf16_split"), "diagnostics/vertDiffTopOfCell"
+    forcing = {k: np.array(v) if k in ("windStressZonal", "windStressMeridional", "iceFraction") else v
+               for k, v in case["pools"]["forcing"].items()}
+    for name in ("windStressZonal", "windStressMeridional", "iceFraction"):
+        forcing[name][4] = 0.0
+    case = {**case, "pools": {**case["pools"], "forcing": forcing}}
+    nc = case["dims"]["nCells"]
+    assert np.isinf(split_step.run_case(case)[field][:nc]).any()
+    fixed = {**case, "config": {**case["config"], "woof_e3sm_langmuir_calm": "no waves"}}
+    out = split_step.run_case(fixed)
+    assert np.isfinite(out[field][:nc]).all() and np.isfinite(out["tracers/activeTracers@2"][:nc]).all()
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    monkeypatch.setattr(cvmix, "trig_kind", lambda configs: "cr")
+    near = split_step.run_case(fixed)
+    np.testing.assert_allclose(near[field][:nc], out[field][:nc], rtol=1e-9, atol=1e-15)
+    np.testing.assert_allclose(near["forcing/langmuirNumber"][:nc], out["forcing/langmuirNumber"][:nc], rtol=1e-13)
+
+
+def test_active_wave_refusals(monkeypatch):
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    case = _case("e3sm_active_wave_lwf16_split")
+    config = case["config"]
+    with pytest.raises(ConfigurationRefusal, match="WOOF_GLIBC239_LIBM64"):
+        cvmix.check_config({**config, "config_physics_mode": "exact"})
+    correct = {**config, "config_physics_mode": "correct"}
+    cvmix.check_config(correct)
+    assert cvmix.trig_kind(correct) == "cr" and "LGPL-2.1-or-later" not in cvmix.module_source("cr")
+    with pytest.raises(ConfigurationRefusal, match="E3SM stops without config_use_active_wave"):
+        cvmix.check_config({**correct, "config_use_active_wave": False})
+    with pytest.raises(ConfigurationRefusal, match="not a number of partitions"):
+        cvmix.check_config({**correct, "config_n_stokes_drift_wavenumber_partitions": 5})
+    with pytest.raises(ConfigurationRefusal, match="one column per partition"):
+        cvmix.check_pools(pools=case["pools"], configs={**correct, "config_n_stokes_drift_wavenumber_partitions": 4})
+    pools = {**case["pools"], "forcing": {**case["pools"]["forcing"], "significantWaveHeight": None}}
+    with pytest.raises(ConfigurationRefusal, match="significantWaveHeight"):
+        cvmix.check_pools(pools=pools, configs=correct)
 
 
 def test_langmuir_options_need_waves():
@@ -1012,7 +1087,7 @@ def test_cvmix_refusals(monkeypatch):
     for knob, value in (("woof_e3sm_pp_background", "other"), ("config_cvmix_background_scheme", "other"),
                         ("config_cvmix_shear_mixing_scheme", "pp"), ("config_cvmix_convective_basedOnBVF", False),
                         ("woof_e3sm_langmuir_calm", "other"), ("config_cvmix_kpp_use_active_wave", True),
-                        ("config_use_active_wave", True), ("config_cvmix_kpp_langmuir_mixing_opt", "LWF16"),
+                        ("config_cvmix_kpp_langmuir_mixing_opt", "LWF16"),
                         ("config_cvmix_kpp_langmuir_entrainment_opt", "LF17"),
                         ("config_cvmix_kpp_use_enhanced_diff", False), ("config_cvmix_kpp_matching", "MatchGradient"),
                         ("config_cvmix_kpp_interpolationOMLType", "LMD94"),
