@@ -1035,6 +1035,10 @@ def updated_baseline(previous: dict, data: dict, *, native: bool, complete: bool
         raise ValueError("a partial update keeps rows recorded with NVRTC "
                          f"{'.'.join(map(str, recorded))} and cannot add rows compiled with "
                          f"{'.'.join(map(str, current))}; use the recorded compiler or rerun every unit")
+    old_build, build = previous.get("nvrtc_build"), data.get("nvrtc_build")
+    if not complete and old_build and old_build != build:
+        raise ValueError(f"a partial update keeps rows recorded with NVRTC build {old_build} and cannot add rows "
+                         f"compiled with {build}; use the recorded build or rerun every unit")
     manifest = baseline_manifest(data)
     units = {} if complete else dict(previous["units"])
     if complete:
@@ -1054,7 +1058,7 @@ def updated_baseline(previous: dict, data: dict, *, native: bool, complete: bool
         units[key] = record
     return dict(previous, inventory=manifest["inventory"], units=dict(sorted(units.items())),
                 nvrtc_version=current or recorded,
-                nvrtc_build=data.get("nvrtc_build") or previous.get("nvrtc_build"))
+                nvrtc_build=build)
 
 
 def inventory_changes(current: dict, baseline: dict) -> list[str]:
@@ -1384,6 +1388,8 @@ def main(argv=None) -> int:
             if current_nvrtc is None:
                 parser.error("--update-baseline needs an installed NVRTC; without one every unit "
                              "fails to compile and would replace its recorded row")
+            if _nvrtc_build() is None:
+                parser.error("--update-baseline cannot read this NVRTC's build from its PTX")
             recorded = json.loads(args.update_baseline.read_text(encoding="utf-8"))["architectures"]
             requested = args.arch or list(DEFAULT_ARCHITECTURES)
             if recorded != requested:
@@ -1406,7 +1412,7 @@ def main(argv=None) -> int:
                 previous_nvrtc is None
                 or current_nvrtc is None
                 or list(previous_nvrtc) == list(current_nvrtc)
-            )
+            ) and previous.get("nvrtc_build") in (None, data["nvrtc_build"])
             if nvrtc_matches:
                 for row in previous["units"]:
                     if row["errors"] or row["native_errors"]:
