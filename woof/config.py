@@ -3213,7 +3213,7 @@ class RunConfig:
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
     #: Hex meshes: which column physics reads each cell's own spacing instead
     #: of the mesh's one nominal ``dx`` (woof.core.physics_cell_dx).  Unset:
-    #: the YSU drag (gwd_opt = 1), as MPAS does, in correct and exact mode.  False:
+    #: the orographic drag, as MPAS does, in correct and exact mode.  False:
     #: none, the rule before 2026-12-22.  True: every scheme it serves.  A
     #: lat-lon grid has one dx and takes neither value.  Appended last,
     #: keyword-only, absent from every identity when unset.

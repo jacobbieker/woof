@@ -6,10 +6,10 @@ read the per-column spacing the cumulus schemes already have instead (the
 driver's ``gf_dx_column``, metres).  Their kernels then compile with
 :data:`CELL_DX_DEFINE`; without it each unit is the program it was.
 
-* unset (the default): the YSU drag (``gwd_opt = 1``) reads each cell's spacing
-  wherever the columns differ from ``dx``, in correct and exact mode;
+* unset (the default): the orographic drag reads each cell's spacing wherever
+  the columns differ from ``dx``, in correct and exact mode;
 * ``false``: one spacing for every cell, the rule before 2026-12-22;
-* ``true``: every selected scheme it serves, the GSL drag included.  Refused where there is none.
+* ``true``: every selected scheme it serves.  Refused where there is none.
 
 Only the hex column route has ``gf_dx_column``, so nothing changes on a
 lat-lon grid; on a uniform mesh the drag keeps the one ``dx`` and its unit.
@@ -33,7 +33,7 @@ SERVED = {
 }
 
 #: The ``gwd_opt`` values whose drag reads each cell's spacing when the key is unset.
-DRAG_DEFAULT = (1,)
+DRAG_DEFAULT = (1, 3)
 
 
 def cell_dx_refusal(cfg) -> str | None:
