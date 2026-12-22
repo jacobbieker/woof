@@ -67,6 +67,14 @@ if command -v sha256sum >/dev/null; then sha=(sha256sum); else sha=(shasum -a 25
     exit 3
 }
 
+if [[ -n ${ppr} ]]; then
+    found=$( ( export LC_ALL=C; cd "${ppr}/src" && cat *.f90 ) | "${sha[@]}" | cut -d' ' -f1)
+    if [[ ${found} != 2f3bd58fc5a699335fb2454c2686bd8bb54734227b6bda91f7d71c01a7cfced1 ]]; then
+        echo "PPR_ROOT's src/*.f90 are not those of PPR's commit 3c224646; refusing to build" >&2
+        exit 3
+    fi
+fi
+
 framework="${e3sm}/components/mpas-framework/src"
 ocean="${e3sm}/components/mpas-ocean/src"
 

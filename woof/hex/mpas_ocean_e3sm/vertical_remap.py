@@ -20,11 +20,14 @@ order, limiter)``: for each column c, the cell means of every field in levels
 ``top[c]..bottom[c]`` (1-based) moved in place from the layers bounded by
 ``depth_now[c]`` to those bounded by ``depth_new[c]``. Fields are binary64
 device arrays (columns, levels[, values]) and the depths (columns, levels+1).
+
+The state also holds ``layerThicknessLag`` at both time levels (E3SM's
+verticalRemapPKG), which a driver shifts with the other fields.
 """
 from __future__ import annotations
 
 import hashlib
-import importlib
+import importlib.util
 import os
 import sys
 from functools import lru_cache
@@ -38,8 +41,9 @@ KNOB = "config_vert_advection_method"
 ENABLE, DIRECTORY = "WOOF_ENABLE_PPR", "WOOF_PPR_DIR"
 #: the add-on this version is tested with: its interface and the digest of its code
 INTERFACE = 1
-DIGEST = "db0bcc515420e6d3a5540c30336bb801de9828bc2ef7dfda23296efaa05e359b"
-SOURCE = "branch addon/ppr of https://github.com/jacobbieker/woof (its optional/ppr directory)"
+DIGEST = "c4a804c21a991f8415300586d7bcd60bddf28bca45a9dd963304275d8de3d311"
+SOURCE = ("the optional/ppr directory of https://github.com/jacobbieker/woof, branch addon/ppr, commit "
+          "076c3ff465b182af6ee3a68f0e1e9d04fc7c4d1d")
 TERMS = ("PPR's licence: free for private, research and institutional use, no compensation may be received through "
          "use of the software, and distribution as part of a commercial system only by direct arrangement with its "
          "author")
@@ -78,25 +82,41 @@ def unavailable_reason() -> str | None:
 
 
 def addon():
-    """The add-on's package, or a refusal naming the option."""
-    reason = unavailable_reason()
-    if reason is not None:
-        raise ConfigurationRefusal(knob=KNOB, value="remap", reason=reason, declaration=f"{KNOB} = 'flux-form'")
-    return _load(str(Path(os.environ[DIRECTORY]).resolve()))
+    """The add-on's package, or a refusal naming the option. The directory is
+    read and checked once per process."""
+    if os.environ.get(ENABLE) == "1" and os.environ.get(DIRECTORY):
+        return _load(os.environ[DIRECTORY])
+    raise _refusal(unavailable_reason(), f"{KNOB} = 'flux-form'")
+
+
+def _refusal(reason: str, declaration: str) -> ConfigurationRefusal:
+    return ConfigurationRefusal(knob=KNOB, value="remap", reason=reason, declaration=declaration)
 
 
 @lru_cache(maxsize=None)
-def _load(root: str):
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    module = importlib.import_module("woof_ppr")
-    if Path(module.__file__).resolve().parent != Path(root) / "woof_ppr":
-        raise ConfigurationRefusal(knob=KNOB, value="remap", reason=f"woof_ppr was already imported from "
-                                   f"{module.__file__}, not {root}", declaration=f"one {DIRECTORY} per process")
-    if module.INTERFACE != INTERFACE:
-        raise ConfigurationRefusal(knob=KNOB, value="remap", reason=f"the PPR add-on has interface "
-                                   f"{module.INTERFACE}, not {INTERFACE}", declaration=f"the add-on from {SOURCE}")
-    return module
+def _load(named: str):
+    reason = unavailable_reason()
+    if reason is not None:
+        raise _refusal(reason, f"{KNOB} = 'flux-form'")
+    package = Path(named).resolve() / "woof_ppr"
+    held = sys.modules.get("woof_ppr")
+    if held is None:
+        # by its path, so nothing else in the directory becomes importable
+        spec = importlib.util.spec_from_file_location("woof_ppr", package / "__init__.py",
+                                                      submodule_search_locations=[str(package)])
+        held = importlib.util.module_from_spec(spec)
+        sys.modules["woof_ppr"] = held
+        try:
+            spec.loader.exec_module(held)
+        except BaseException:
+            del sys.modules["woof_ppr"]
+            raise
+    if Path(held.__file__).resolve().parent != package:
+        raise _refusal(f"woof_ppr was already imported from {held.__file__}, not {package.parent}",
+                       f"one {DIRECTORY} per process")
+    if held.INTERFACE != INTERFACE:
+        raise _refusal(f"the PPR add-on has interface {held.INTERFACE}, not {INTERFACE}", f"the add-on from {SOURCE}")
+    return held
 
 
 def check_config(configs: dict) -> None:
@@ -135,6 +155,7 @@ def remap_state(*, mesh: dict, state: dict, tracers, vertical_mesh: dict, diagno
     """``ocn_remap_vert_state`` on time level 2, after ``layerThicknessLag@2``
     has taken the Lagrangian thickness (the caller's stage)."""
     import cupy as cp
+    remap = addon().remap  # before anything moves
     m, st, i32 = mesh, state, np.int32
     nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
     st["layerThicknessLag@2"][...] = st["layerThickness@2"]
@@ -148,7 +169,6 @@ def remap_state(*, mesh: dict, state: dict, tracers, vertical_mesh: dict, diagno
         m["minLevelEdgeBot"], m["maxLevelEdgeTop"], m["maxLevelCell"], i32(ne), i32(nc), i32(nl)))
     how = {"order": int(configs.get("config_vert_remap_order", 3)),
            "limiter": str(configs.get("config_remap_limiter", "monotonic")).strip()}
-    remap = addon().remap
     remap([st["normalVelocity@2"][:ne]], e_now, e_new, m["minLevelEdgeBot"][:ne], m["maxLevelEdgeTop"][:ne], **how)
     remap([tracers[:nc]], c_now, c_new, m["minLevelCell"][:nc], m["maxLevelCell"][:nc], **how)
 

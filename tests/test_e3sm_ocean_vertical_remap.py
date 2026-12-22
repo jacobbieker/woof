@@ -76,11 +76,18 @@ def test_the_door_checks_the_directory_the_digest_and_the_interface(add_on, tmp_
     with pytest.raises(ConfigurationRefusal, match="holds no woof_ppr package"):
         vertical_remap.addon()
     root = add_on()
-    vertical_remap.addon()
     code = root / "woof_ppr" / "__init__.py"
-    code.write_text(code.read_text() + "# another word\n")
+    held = code.read_text()
+    code.write_text(held + "# another word\n")
     with pytest.raises(ConfigurationRefusal, match="not the one this version is tested with"):
         vertical_remap.addon()
+    code.write_text(held)
+    before = list(sys.path)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("WOOF_PPR_DIR", "addon")  # checked once: a later chdir does not lose it
+    module = vertical_remap.addon()
+    monkeypatch.chdir(root)
+    assert vertical_remap.addon() is module and sys.path == before
     add_on(name="second")
     with pytest.raises(ConfigurationRefusal, match="already imported from"):
         vertical_remap.addon()
@@ -151,7 +158,8 @@ def test_no_part_of_the_library_is_in_the_repository_or_a_distribution():
     assert files
     assert [f for f in files if f.startswith("optional/ppr/") or "ppr_1d" in f or "woof_ppr" in f] == []
     for f in files:
-        if f.startswith(("woof/hex/mpas_ocean", "tools/e3sm", "tools/mpas_ocean")) and not f.endswith(".npz"):
+        if f.startswith(("optional/", "woof/", "tools/e3sm", "tools/mpas")) and f.endswith(
+                (".py", ".cu", ".cuh", ".F90", ".f90", ".F", ".cpp", ".rs")):
             text = (ROOT / f).read_text(encoding="utf-8", errors="ignore").lower()
             assert not any(routine in text for routine in ("rmap1d", "imap1d", "pqmfn", "ppmfn", "wenoi")), f
 

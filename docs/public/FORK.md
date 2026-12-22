@@ -3138,7 +3138,7 @@ friends). So far:
   author, so no part of it is in WOOF. To use it, read those terms, get the
   `optional/ppr` directory of this fork's branch `addon/ppr`, and set
   `WOOF_ENABLE_PPR=1` and `WOOF_PPR_DIR` to that directory. WOOF loads only
-  the version whose digest it is tested with. With the add-on, orders 1, 2, 3
+  the version whose digest it is tested with, and names its commit. With the add-on, orders 1, 2, 3
   and 5 and the three limiters run in the split-explicit, AB2 and
   split-implicit steps. RK4, a remap interval above 1 and the
   frequency-filtered thickness are refused by name with it.
