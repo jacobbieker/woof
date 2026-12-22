@@ -71,3 +71,23 @@ def test_both_transport_routes_size_their_pass_first():
     text = (WOOF / "hex/cuda_transport_v841.py").read_text()
     for name in ("transport_edge_values_hoist_v841", "transport_edge_values_mono_hoist_v841"):
         assert re.search(rf'levels_per_thread\(\s*"{name}", ntracers \* nedges, nlev,', text), name
+
+
+def _narrowed(text):
+    """Names declared as a 32-bit integer and set from the 64-bit ``Q`` position."""
+    return re.findall(r"(?<!long )\b(?:unsigned|int)\s+(\w+)\s*=\s*\(?[^;]*\bQ\(", text)
+
+
+@pytest.mark.parametrize("name, kernels", [
+    ("hex/cuda_transport_rrfs.py", ("gsl_scalar_laplacian_rrfs", "gsl_scalar_filter4_rrfs", "scalar_finish_rrfs")),
+    ("hex/cuda_monotonic_rrfs.py", ("mono_source_rrfs",))])
+def test_the_rrfs_positions_are_stored_in_64_bits(name, kernels):
+    """A 64-bit ``Q`` kept in an int wraps again: each of the four kernels holds it in a long long."""
+    text = (WOOF / name).read_text()
+    assert _narrowed(text) == []
+    for kernel in kernels:
+        start = text.index(f"void {kernel}(")
+        end = text.find('extern "C"', start)
+        body = text[start:end if end > 0 else len(text)]
+        assert body.count("long long q=Q(") == 1, kernel
+        assert _narrowed(body.replace("long long q=Q(", "int q=Q(")) == ["q"], kernel
