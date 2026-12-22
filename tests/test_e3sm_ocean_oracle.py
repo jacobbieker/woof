@@ -915,6 +915,17 @@ def test_a_calm_cell_has_no_waves_in_correct_mode(monkeypatch, reference):
     assert (out[depth][:-1][calm] < ref[depth][:-1][calm] - 5).all()
 
 
+def test_waves_need_a_boundary_layer_to_start_from():
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    case = _case("e3sm_theory_wave_lwf16_split")
+    cvmix.check_pools(pools=case["pools"], configs=case["config"])
+    depth = np.array(case["pools"]["diagnostics"]["boundaryLayerDepth"])
+    depth[2] = 0.0
+    pools = {**case["pools"], "diagnostics": {**case["pools"]["diagnostics"], "boundaryLayerDepth": depth}}
+    with pytest.raises(ConfigurationRefusal, match="half the top layer on a cold start"):
+        cvmix.check_pools(pools=pools, configs=case["config"])
+
+
 def test_langmuir_options_need_waves():
     config = {**_case("e3sm_cvmix_kpp_split")["config"], "config_physics_mode": "exact"}
     for knob, value in (("config_cvmix_kpp_langmuir_mixing_opt", "LWF16"),

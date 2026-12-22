@@ -228,6 +228,12 @@ def check_pools(*, pools: dict, configs: dict) -> None:
         if missing:
             knob = "config_use_cvmix_kpp" if kpp_on(configs) else "config_cvmix_use_BLD_smoothing"
             _refuse(knob, True, "the pools lack " + ", ".join(missing), "the option's fields in the pools")
+    if theory_wave(configs) and not configs.get("config_use_cvmix_fixed_boundary_layer", False):
+        depth = pools["diagnostics"]["boundaryLayerDepth"][: int(mesh["nCellsArray"][2])]
+        if not bool((depth > 0).all()):
+            _refuse("config_cvmix_kpp_use_theory_wave", True, "the waves act over the last step's boundary layer, "
+                    "and boundaryLayerDepth is not above zero in every computed cell",
+                    "boundaryLayerDepth from a restart, or half the top layer on a cold start as E3SM sets it")
 
 
 def module_source() -> str:
