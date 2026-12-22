@@ -304,6 +304,7 @@ contains
   end subroutine ocn_vel_self_attraction_loading_init
 end module ocn_vel_self_attraction_loading
 
+#ifndef E3SM_VERTICAL_REMAP
 module ocn_vertical_remap
   ! mpas_ocn_vertical_remap.F: PPR (config_vert_advection_method 'remap', plan E3)
   use mpas_kind_types
@@ -326,6 +327,7 @@ contains
     call refuse_unported('ocn_vertical_remap_init')
   end subroutine ocn_vertical_remap_init
 end module ocn_vertical_remap
+#endif
 
 module ocn_time_varying_forcing
   ! mpas_ocn_time_varying_forcing.F: forcing read from streams; RK4 asks for it at every stage

@@ -77,7 +77,7 @@ from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 from . import constants
 from . import diagnostics as e3diag
 from . import eddy, rk4
-from . import tendency, tracer_advection, vmix
+from . import tendency, tracer_advection, vertical_remap, vmix
 
 #: E3SM options whose code the oracle does not compile (stand-ins that
 #: refuse; tools/e3sm_ocean_oracle/stubs_unported.F90), with the value the
@@ -159,11 +159,7 @@ def check_config(configs: dict) -> None:
         raise ConfigurationRefusal(knob="config_transport_tests_flow_id", value=flow_id,
                                    reason="ocn_transport_test_velocity is not ported",
                                    declaration="config_transport_tests_flow_id = 0")
-    method = str(configs.get("config_vert_advection_method", "flux-form")).strip()
-    if method != "flux-form":
-        raise ConfigurationRefusal(knob="config_vert_advection_method", value=method,
-                                   reason="vertical remapping (PPR) is plan item E3",
-                                   declaration="config_vert_advection_method = 'flux-form'")
+    vertical_remap.check_config(configs)
     ab2_filter(configs)
     knob = "config_use_highFreqThick_del2"
     if fft.active(configs) and configs.get(knob, False):
@@ -205,14 +201,14 @@ def ab2_filter(configs: dict) -> bool:
 
 
 def module_source() -> str:
-    """``split_step.cu``, ``eddy.cu``, ``redi.cu`` and ``rk4.cu`` after glibc's binary64 exp/log/pow (Arm optimized-routines,
-    the algorithms glibc carries, MIT) and the cos/sin of 'constant_forced' and GM's ``betaEdge``: the
+    """``split_step.cu``, ``eddy.cu``, ``redi.cu``, ``rk4.cu`` and ``vertical_remap.cu`` after glibc's
+    binary64 exp/log/pow (Arm optimized-routines, the algorithms glibc carries, MIT) and the cos/sin of 'constant_forced' and GM's ``betaEdge``: the
     opt-in glibc 2.39 ones (exact mode) or the correctly rounded ones."""
     import woof.core.kernels as kernels
     root = Path(kernels.__file__).parent
     package = files("woof.hex.mpas_ocean_e3sm")
     body = "\n".join(package.joinpath(name).read_text(encoding="utf-8")
-                     for name in ("split_step.cu", "eddy.cu", "redi.cu", "rk4.cu"))
+                     for name in ("split_step.cu", "eddy.cu", "redi.cu", "rk4.cu", "vertical_remap.cu"))
     math = (root / "glibc_flt64.cuh").read_text(encoding="utf-8") + "\n"
     math += rkind.r8_trig_prelude() if rkind.trig64() else (root / "f64cr.cuh").read_text(encoding="utf-8") + "\n"
     return math + body
@@ -487,7 +483,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         return pool[name] if level == 1 else pool[f"{name}@2"]
 
     def state_at(level: int) -> dict:
-        return {name: lv(st, name, level) for name in ("layerThickness", "normalVelocity", "ssh")}
+        names = ("layerThickness", "normalVelocity", "ssh", *(("layerThicknessLag",) if remap else ()))
+        return {name: lv(st, name, level) for name in names}
 
     def tracers_at(level: int) -> dict:
         return {"activeTracers": lv(tr, "activeTracers", level), "index_temperature": tr["index_temperature"],
@@ -497,13 +494,17 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         e3diag.diagnostic_solve(dt=dt, mesh=m, state=state_at(level), tracers=tracers_at(level), diagnostics=d,
                                 forcing=f, vertical_mesh=vm, configs=configs, full=full)
 
+    remap = vertical_remap.on(configs)
     zt = fft.active(configs)
     if zt:
         fft.check_pools(pools)
         fft_mesh = {**m, "maxLevelEdgeBot": m["maxLevelEdgeTop"]}  # E3SM's edge loop ends at maxLevelEdgeTop
 
     def vert_transport(normal_velocity, filtered: bool = True) -> None:
-        # ocn_vert_transport_velocity_top on the current thickness and SSH
+        # ocn_vert_transport_velocity_top on the current thickness and SSH; none on Lagrangian layers
+        if remap:
+            d["vertAleTransportTop"][...] = 0
+            return
         vert_transport_v842.vert_transport_velocity_top(
             mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
             layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=normal_velocity,
@@ -664,6 +665,10 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     vmix.vmix_implicit(dt=dt, mesh=m, state=state_at(2), tracers=tracers_at(2), diagnostics=d, forcing=f,
                        configs=configs, launch=_launch)
     ck("vmix")
+    if remap:
+        vertical_remap.remap_state(mesh=m, state=st, tracers=tr["activeTracers@2"], vertical_mesh=vm, diagnostics=d,
+                                   configs=configs, launch=_launch)
+        ck("remap")
     if configs.get("config_prescribe_velocity", False):
         st["normalVelocity@2"][:ne] = st["normalVelocity"][:ne]
     if configs.get("config_prescribe_thickness", False):
@@ -1068,12 +1073,12 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
 
     configs = {**case["config"], "config_physics_mode": physics_mode}
     check_config(configs)
-    dev = stream.on_device(oracle.FIELDS, case)
+    dev = stream.on_device(oracle.fields(case), case)
     tendency.check_mesh(dev["mesh"])
     split_init(pools=dev, configs=configs, dt=case["dt"])  # the driver's ocn_time_integration_*_init
     st, tr = dev["state"], dev["tracers"]
     e3diag.diagnostic_solve(dt=case["dt"], mesh=dev["mesh"],
-                            state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh")},
+                            state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh", "layerThicknessLag")},
                             tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")},
                             diagnostics=dev["diagnostics"], forcing=dev["forcing"], vertical_mesh=dev["verticalMesh"],
                             configs=configs)
@@ -1084,5 +1089,5 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
                   tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")})
     split_step(dt=case["dt"], n_btr_subcycles=int(configs["nBtrSubcycles"]), pools=dev, configs=configs,
                first_step=True)  # the driver runs the initial step
-    return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in oracle.FIELDS
+    return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in oracle.fields(case)
             if kind in (stream.REAL, stream.INT) and dev[pool][name] is not None}

@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: `config_vert_advection_method = 'remap'` (E3SM's vertical Lagrangian remap)
+  runs in the split-explicit, AB2 and split-implicit steps with a separate add-on; without it the
+  option is refused, as before. E3SM remaps with PPR, whose licence keeps it out of WOOF: no part
+  of it is in the repository or the wheels. No default change.
 - E3SM ocean oracles at RKIND 4: E3SM v3.2.0's split, AB2 and RK4 steps (11 cases) and the MPAS
   v8.4.2 ocean under E3SM's coupler (5 cases), compiled with `-DSINGLE_PRECISION`. Fixtures and
   tools only; no model code changes. E3SM's split-implicit step does not compile at RKIND 4.

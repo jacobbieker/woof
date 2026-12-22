@@ -415,6 +415,10 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
     if overrides.get("_wetting_factor"):  # a drawn wettingVelocityFactor (a stream of its own)
         factor = case["pools"]["diagnostics"]["wettingVelocityFactor"]
         factor[:] = overrides["_wetting_factor"] * np.random.RandomState(case["seed"] + 67).random_sample(factor.shape)
+    if config["config_vert_advection_method"] == "remap":
+        state = case["pools"]["state"]
+        for level in ("layerThicknessLag", "layerThicknessLag@2"):
+            state[level] = 1.01 * np.asarray(state["layerThickness"])
     if overrides.get("_keep"):  # the fields the fixture keeps (a large case's)
         case["keep"] = tuple(overrides["_keep"])
     # the v8.4.2 case's own options ride along; no E3SM routine reads them
@@ -715,6 +719,12 @@ HALOS = 3
 _HALO_TABLES = {"nCellsArray": (HALOS + 1,), "nEdgesArray": (HALOS + 2,), "nVerticesArray": (HALOS + 2,)}
 FIELDS = (tuple((p, n, k, _HALO_TABLES.get(n, s) if k == DIMS else s) for p, n, k, s in _v842.FIELDS)
           + E3SM_FIELDS + tuple(row[:4] for row in E3SM_PACKAGED))
+#: the remap's second time level, streamed only when it is on (the other cases' bytes stay)
+REMAP_FIELDS = (("state", "layerThicknessLag@2", REAL, ("L", "C1")),)
+
+
+def fields(case: dict) -> tuple:
+    return FIELDS + (REMAP_FIELDS if case["config"].get("config_vert_advection_method") == "remap" else ())
 
 
 def _claim_kites(m: dict, rs: np.random.RandomState) -> None:
@@ -938,7 +948,7 @@ def cases(precision: str = "r8") -> list[dict]:
 
 
 def input_bytes(case: dict) -> bytes:
-    return _stream.input_bytes(FIELDS, case)
+    return _stream.input_bytes(fields(case), case)
 
 
 def input_digest(case: dict) -> str:
@@ -946,7 +956,7 @@ def input_digest(case: dict) -> str:
 
 
 def read_outputs(raw: bytes, case: dict) -> dict[str, np.ndarray]:
-    return _stream.read_outputs(FIELDS, raw, case)
+    return _stream.read_outputs(fields(case), raw, case)
 
 
 word_mismatches = _stream.word_mismatches
