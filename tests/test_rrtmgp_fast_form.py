@@ -52,6 +52,7 @@ def test_a_column_the_fast_solvers_cannot_compile_is_refused_by_name(monkeypatch
         run_seconds=0.0, moist=True,
         **(ra or dict(ra_lw_physics=4, ra_sw_physics=4)))
     _clear(monkeypatch)
+    monkeypatch.setenv("WOOF_BACKEND", "cuda")
     check(cfg(256), p_top=5000.0)                  # the ordinary solvers
     monkeypatch.setenv(switch, "1")
     check(cfg(top), p_top=5000.0)
@@ -69,11 +70,12 @@ def test_a_column_the_fast_solvers_cannot_compile_is_refused_by_name(monkeypatch
     check(cfg(MAX_RRTMGP_FAST_LAYERS - 1, **sw), p_top=5000.0)
     with pytest.raises(PhysicsVerticalPreflightError, match=f"{switch}=1.*shortwave"):
         check(cfg(MAX_RRTMGP_FAST_LAYERS, **sw), p_top=5000.0)
-    # The bound is CUDA's: an AMD device is not held to it, HIP on an NVIDIA
-    # card is.
+    # The bound is CUDA's: an AMD device and the host backend are not held to
+    # it, HIP on an NVIDIA card is.
     with monkeypatch.context() as m:
-        m.setenv("WOOF_BACKEND", "rocm")
-        check(cfg(top + 1), p_top=5000.0)
+        for free in ("rocm", "host"):
+            m.setenv("WOOF_BACKEND", free)
+            check(cfg(top + 1), p_top=5000.0)
         m.setenv("WOOF_BACKEND", "hip-nvidia")
         with pytest.raises(PhysicsVerticalPreflightError):
             check(cfg(top + 1), p_top=5000.0)

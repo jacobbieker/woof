@@ -408,10 +408,11 @@ MAX_RRTMGP_FAST_LAYERS = 191
 
 
 def rrtmgp_fast_layers_fit(layers: int) -> bool:
-    """Whether the fast form can compile at ``layers``.  An AMD device has its
-    own, larger shared memory, unmeasured here, so nothing is refused there."""
+    """Whether the fast form can compile at ``layers``.  The bound is an NVIDIA
+    card's: the host backend builds past it, and an AMD device has its own,
+    larger shared memory, so neither is held to it."""
     from woof import hip_backend
-    return int(layers) <= MAX_RRTMGP_FAST_LAYERS or hip_backend.requested() == "hip"
+    return int(layers) <= MAX_RRTMGP_FAST_LAYERS or hip_backend.requested() in ("hip", "host")
 
 
 def rrtmgp_fast_requested() -> str | None:
