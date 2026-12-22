@@ -1,0 +1,503 @@
+"""WRFDA's radar assimilation (``use_radarobs``): the ``ob.radar`` file and Doppler radial velocity (EXPERIMENTAL).
+
+A port of WRFDA 4.8.1's ``da_radar`` (the same code in 4.7.1) for a regional
+ARW first guess held as one tile:
+
+* :func:`read_ob_radar` / :func:`write_ob_radar`: the ``ob.radar`` text file
+  (``da_read_obs_radar.inc``): radars, each with its position and a list of
+  super-observations; a report is a column of levels with height, radial
+  velocity and reflectivity, each with a QC flag and an error;
+* :func:`radar_obs`: the reports inside the time window and the domain
+  (``time_slots(0) <= t < time_slots(num)``), located as every WRFDA
+  observation is; an error of 0 or missing becomes 1.0;
+* :func:`innovations`: heights to model levels (``da_to_zk`` on the
+  interpolated ``xb%h``; outside the column the level is not used),
+  ``da_radial_velocity`` (Sun and Crook 1997)::
+
+      Vr = (u x + v y + (w - vt) z) / r
+      vt = 5.4 (ps/p)**0.4 qr**0.125 rho**0.125      (qr in g/kg, 0 up to 0.01)
+
+  with ``x``, ``y`` the grid distance times ``ds`` and ``z`` the height above
+  the radar, and ``da_check_max_iv_radar`` (``max_error_rv`` errors);
+* :class:`RadarTerm`: ``da_transform_xtoy_radar`` and its adjoint.  ``p``,
+  ``rho`` and ``ps`` are not perturbed; the rain increment enters ``vt`` only
+  with hydrometeor control variables (``cloud_cv_options`` 2 or 3) and the
+  vertical velocity only where the caller's increment has one (4D-Var): WRFDA's
+  3D-Var gives ``w`` an increment with ``cloud_cv_options = 1`` alone.
+
+FGAT reads ``ob01.radar`` .. ``obNN.radar``, one per slot, each against its own
+first guess, with ``H'`` linearised about it (``iv%radar%model_*``).
+
+Not ported, refused by name: the reflectivity operators (``use_radar_rf``) and
+``cloud_cv_options = 1``.  WRFDA's arithmetic is binary64; the powers are
+correctly rounded (:mod:`woof.core.crmath_vec`), so against a glibc build the
+words may differ by a libm ulp.
+
+Derived from WRFDA 4.8.1 (``var/da/da_radar``, ``da_obs_io``, ``da_setup_structures``),
+public domain; see ``licenses/LICENSE-WRF-public-domain.txt``.
+"""
+
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Sequence
+
+import numpy as np
+
+from . import innov_wrfda as iw
+from .obs_wrfda import (MISSING, MISSING_DATA, MISSING_R, Field, ObsType, WrfdaObs, _date_minutes, _read_record,
+                        _togrid, fortran_format_fields)
+
+__all__ = ["RadarOptions", "RadarSite", "RadarReport", "RadarTerm", "read_ob_radar", "write_ob_radar", "radar_obs",
+           "radar_obs_fgat", "innovations", "innovations_fgat", "radar_background", "FAILS_ERROR_MAX"]
+
+FAILS_ERROR_MAX = -3
+BELOW_MODEL_SURFACE = -6
+#: ``qrrc``: no fall speed at or below this rain mixing ratio (g/kg).
+QRRC = 0.01
+_REPORT = fortran_format_fields("(A12,3X,A19,2X,2(F12.3,2X),F8.1,2X,I6)")
+#: xb's hydrometeors and the first guess's names for them.
+_HYDRO = (("qcw", "QCLOUD"), ("qrn", "QRAIN"), ("qci", "QICE"), ("qsn", "QSNOW"), ("qgr", "QGRAUP"))
+
+
+@dataclass(frozen=True)
+class RadarOptions:
+    """WRFDA's radar namelist entries (``Registry/registry.var``), its defaults."""
+
+    use_rv: bool = True
+    check_max_iv: bool = True
+    max_error_rv: float = 5.0
+    #: the value that marks an echo-free observation (``radar_non_precip_rf``)
+    non_precip_rf: float = -999.99
+
+
+@dataclass
+class RadarReport:
+    """One super-observation column: ``height`` (m above sea level), ``rv`` (m/s, positive away from the
+    radar) and ``rf`` (dBZ), each ``(value, qc, error)`` arrays over the levels; missing is -888888."""
+
+    date: str
+    lat: float
+    lon: float
+    height: np.ndarray
+    rv: np.ndarray
+    rv_qc: np.ndarray
+    rv_error: np.ndarray
+    rf: np.ndarray
+    rf_qc: np.ndarray
+    rf_error: np.ndarray
+    elv: float = 0.0
+    platform: str = "FM-128 RADAR"
+
+    @property
+    def levels(self) -> int:
+        return len(self.height)
+
+
+@dataclass
+class RadarSite:
+    """One radar: its name and position (``elv`` the antenna's height, m) and its reports."""
+
+    name: str
+    lat: float
+    lon: float
+    elv: float
+    date: str
+    reports: list = field(default_factory=list)
+
+
+# --------------------------------------------------------------------------- the file
+def _num(s: str) -> float:
+    s = s.replace(" ", "")
+    return float(s.replace("D", "E").replace("d", "E")) if s else 0.0
+
+
+def _f(x: float, w: int, d: int) -> str:
+    s = f"{x:{w}.{d}f}"
+    if len(s) > w:
+        raise ValueError(f"{x!r} does not fit F{w}.{d}")
+    return s
+
+
+def _i(n: int, w: int) -> str:
+    s = f"{int(n):{w}d}"
+    if len(s) > w:
+        raise ValueError(f"{n!r} does not fit I{w}")
+    return s
+
+
+def read_ob_radar(path) -> list:
+    """The radars of an ``ob.radar`` file, values as written (``da_read_obs_radar.inc:63-215``)."""
+    lines = Path(path).read_text(encoding="latin-1").splitlines()
+    pos = 0
+
+    def nxt() -> str:
+        nonlocal pos
+        if pos >= len(lines):
+            raise ValueError(f"{path}: ends early")
+        pos += 1
+        return lines[pos - 1]
+
+    head = nxt()
+    try:
+        total = int(head[14:17])
+    except ValueError:
+        raise ValueError(f"{path}: no radar count in columns 15-17 of line 1 ({head!r})") from None
+    if total:
+        nxt()
+    sites = []
+    for _ in range(total):
+        nxt()
+        h = nxt()
+        site = RadarSite(name=h[7:19].strip(), lon=_num(h[19:27]), lat=_num(h[29:37]), elv=_num(h[39:47]),
+                         date=h[49:68])
+        numobs = int(h[68:74])
+        nxt()
+        nxt()
+        for _ in range(numobs):
+            plat, date, lat, lon, elv, nlev = _read_record(nxt(), _REPORT)
+            rows = []
+            for _ in range(nlev):
+                s = nxt()   # (3X, F12.1, 2(F12.3,I4,F12.3,2X))
+                rows.append((_num(s[3:15]), _num(s[15:27]), int(s[27:31]), _num(s[31:43]),
+                             _num(s[45:57]), int(s[57:61]), _num(s[61:73])))
+            a = np.array(rows, dtype=np.float64).reshape(-1, 7)
+            site.reports.append(RadarReport(
+                date=date, lat=lat, lon=lon, elv=elv, platform=plat, height=a[:, 0].copy(),
+                rv=a[:, 1].copy(), rv_qc=a[:, 2].astype(np.int64), rv_error=a[:, 3].copy(),
+                rf=a[:, 4].copy(), rf_qc=a[:, 5].astype(np.int64), rf_error=a[:, 6].copy()))
+        sites.append(site)
+    return sites
+
+
+def write_ob_radar(path, sites: Sequence[RadarSite]) -> Path:
+    """Write :func:`read_ob_radar`'s file (WRFDA's ``ob.radar`` layout).  Missing values are -888888."""
+    if len(sites) > 999:
+        raise ValueError(f"{len(sites)} radars: the file holds 999")
+    out = [f"TOTAL NUMBER ={len(sites):3d}", "#-----------------#"]
+    for s in sites:
+        if len(s.date) != 19:
+            raise ValueError(f"date {s.date!r}: expected CCYY-MM-DD_HH:MM:SS")
+        most = max((r.levels for r in s.reports), default=0)
+        out += ["", f"RADAR  {s.name[:12]:<12}{_f(s.lon, 8, 3)}  {_f(s.lat, 8, 3)}  {_f(s.elv, 8, 1)}  {s.date}"
+                    f"{_i(len(s.reports), 6)}{_i(most, 6)}", "#" + "-" * 57 + "#", ""]
+        for r in s.reports:
+            if len(r.date) != 19:
+                raise ValueError(f"date {r.date!r}: expected CCYY-MM-DD_HH:MM:SS")
+            out.append(f"{r.platform[:12]:<12}   {r.date}  {_f(r.lat, 12, 3)}  {_f(r.lon, 12, 3)}  "
+                       f"{_f(r.elv, 8, 1)}  {_i(r.levels, 6)}")
+            for k in range(r.levels):
+                out.append(f"   {_f(r.height[k], 12, 1)}"
+                           f"{_f(r.rv[k], 12, 3)}{_i(r.rv_qc[k], 4)}{_f(r.rv_error[k], 12, 3)}  "
+                           f"{_f(r.rf[k], 12, 3)}{_i(r.rf_qc[k], 4)}{_f(r.rf_error[k], 12, 3)}")
+    path = Path(path)
+    path.write_text("\n".join(out) + "\n")
+    return path
+
+
+# --------------------------------------------------------------------------- the reader (da_read_obs_radar)
+def _field(value, qc, error) -> Field:
+    err = np.where((error == 0.0) | (np.abs(error - MISSING_R) < 1.0), 1.0, error)
+    return Field(value.copy(), np.where(value == MISSING_R, MISSING_DATA, qc).astype(np.int64), err)
+
+
+def radar_obs(source, proj, *, time_window_min: str, time_window_max: str, analysis_date: str | None = None,
+              ntotal0: int = 0) -> WrfdaObs:
+    """``da_read_obs_radar``: the reports inside the window ``[min, max)`` and the domain.
+
+    ``source`` is a path or a list of :class:`RadarSite`; ``proj`` the first
+    guess's :class:`~woof.da.var.obs_wrfda.LambertWRFDA`.  Returns a
+    :class:`~woof.da.var.obs_wrfda.WrfdaObs` with one type, ``radar``:
+    ``rv`` and ``rf`` hold the observed values, ``extra`` each report's
+    radar position on the grid (``stn_x``, ``stn_y``) and antenna height
+    (``stn_elv``).  ``analysis_date`` is accepted, unused (WRFDA's window
+    is the whole assimilation window for every slot's file).
+    """
+    sites = read_ob_radar(source) if isinstance(source, (str, Path)) else list(source)
+    t0, t1 = _date_minutes(time_window_min), _date_minutes(time_window_max)
+    ide, jde = proj.ide, proj.jde
+    info = {k: [] for k in ("name", "platform", "id", "date", "lat", "lon", "elv", "x", "y", "i", "j", "dx", "dy",
+                            "dxm", "dym", "proc_domain", "obs_global_index", "levels")}
+    stn = {k: [] for k in ("stn_x", "stn_y", "stn_elv")}
+    kept = []
+    ntotal = int(ntotal0)
+    for s in sites:
+        sx, sy = proj.llxy(s.lat, s.lon)
+        reps, lats, lons = [], [], []
+        for r in s.reports:
+            if not t0 <= _date_minutes(r.date) < t1:
+                continue
+            lon = -180.0 if r.lon == 180.0 else r.lon
+            if abs(r.lat) > 89.9999:
+                lon = 0.0
+            reps.append(r)
+            lats.append(r.lat)
+            lons.append(lon)
+        if not reps:
+            continue
+        if hasattr(proj, "llxy_array"):
+            xs, ys = (a.tolist() for a in proj.llxy_array(lats, lons))
+        else:
+            xs, ys = zip(*(proj.llxy(a, b) for a, b in zip(lats, lons)))
+        for r, lon, x, y in zip(reps, lons, xs, ys):
+            i, dx, dxm = _togrid(x, -1, ide + 2)
+            j, dy, dym = _togrid(y, -1, jde + 2)
+            if int(x) < 1 or int(x) > ide or int(y) < 1 or int(y) > jde:
+                continue   # outside_all
+            if r.levels < 1 or r.platform[3:6] != "128":
+                continue
+            ntotal += 1
+            if i < 1 or i >= ide or j < 1 or j >= jde:
+                continue   # outside
+            for k, v in (("name", s.name), ("platform", r.platform), ("id", s.name[:5]), ("date", r.date),
+                         ("lat", r.lat), ("lon", lon), ("elv", r.elv), ("x", x), ("y", y), ("i", i), ("j", j),
+                         ("dx", dx), ("dy", dy), ("dxm", dxm), ("dym", dym), ("proc_domain", True),
+                         ("obs_global_index", ntotal), ("levels", r.levels)):
+                info[k].append(v)
+            for k, v in (("stn_x", sx), ("stn_y", sy), ("stn_elv", s.elv)):
+                stn[k].append(v)
+            kept.append(r)
+    inf = {}
+    for k, v in info.items():
+        kind = ("U1" if not v else str) if k in ("name", "platform", "id", "date") else (
+            np.int64 if k in ("i", "j", "obs_global_index", "levels") else bool if k == "proc_domain" else np.float64)
+        inf[k] = np.asarray(v, dtype=kind)
+
+    def cat(name, dtype=np.float64):
+        return np.concatenate([np.asarray(getattr(r, name), dtype=dtype) for r in kept]) if kept \
+            else np.zeros(0, dtype=dtype)
+
+    fields = {v: _field(cat(v), cat(v + "_qc", np.int64), cat(v + "_error")) for v in ("rv", "rf")}
+    t = ObsType("radar", inf, {"height": cat("height")}, fields,
+                {k: np.asarray(v, dtype=np.float64) for k, v in stn.items()})
+    return WrfdaObs(types={"radar": t}, ntotal={"radar": ntotal}, analysis_minutes=0.0)
+
+
+def radar_obs_fgat(sources: Sequence, proj, **window) -> WrfdaObs:
+    """``ob01.radar`` .. ``obNN.radar``, one per slot, each filtered by the whole window, joined in slot order."""
+    from . import fgat as fm
+
+    if len(sources) < 2:
+        raise ValueError("FGAT needs at least two radar files (ob01.radar, ob02.radar, ...)")
+    parts, ntotal = [], 0
+    for s in sources:
+        parts.append(radar_obs(s, proj, ntotal0=ntotal, **window))
+        ntotal = parts[-1].ntotal["radar"]
+    return fm.concat(parts)
+
+
+# --------------------------------------------------------------------------- the background
+def radar_background(fg, xb: dict) -> dict:
+    """``xb`` with the hydrometeors ``da_transfer_wrftoxb`` adds (``qcw qrn qci qsn qgr``, floored at 0).
+
+    Species the first guess lacks are zero, as WRFDA's ``xb`` is; a
+    WSM3 first guess (``MP_PHYSICS = 3``) holds ice and snow in its cloud
+    and rain at and below 273.15 K.
+    """
+    f = fg.fields
+    out = dict(xb)
+    shape = np.shape(xb["t"])
+    for key, name in _HYDRO:
+        out[key] = np.maximum(np.asarray(f[name], dtype=np.float64), 0.0) if name in f else np.zeros(shape)
+    if int(fg.attrs.get("MP_PHYSICS", 0)) == 3:
+        cold = np.asarray(xb["t"]) <= 273.15
+        for ice, water in (("qci", "qcw"), ("qsn", "qrn")):
+            out[ice] = np.where(cold, out[water], out[ice])
+            out[water] = np.where(cold, 0.0, out[water])
+    return out
+
+
+# --------------------------------------------------------------------------- innovations
+def _levels(height: np.ndarray, rep: np.ndarray, vh: np.ndarray, chunk: int = 20000) -> np.ndarray:
+    """``da_to_zk`` of every height in its report's column ``vh[rep]`` (:func:`innov_wrfda.to_zk`'s words)."""
+    zk = np.full(height.size, MISSING_R)
+    nz = vh.shape[1]
+    for a in range(0, height.size, chunk):
+        h = height[a:a + chunk, None]
+        v = vh[rep[a:a + chunk]]
+        hit = (h >= v[:, :-1]) & (h <= v[:, 1:])
+        ok = hit.any(axis=1) & ~((h[:, 0] < v[:, 0]) | (h[:, 0] > v[:, nz - 1]))
+        k = np.argmax(hit, axis=1)
+        n = np.flatnonzero(ok)
+        lo, hi = v[n, k[n]], v[n, k[n] + 1]
+        zk[a + n] = (k[n] + 1).astype(np.float64) + (lo - h[n, 0]) / (lo - hi)
+    return zk
+
+
+def _pow(x, y: float) -> np.ndarray:
+    from woof.core import crmath_vec as cv
+
+    x = np.asarray(x, dtype=np.float64)
+    return cv.pow_(x, y) if x.size else x.copy()
+
+
+def _wh(w) -> np.ndarray:
+    return 0.5 * (w[..., :-1] + w[..., 1:])
+
+
+def _beam(t: ObsType, ds: float):
+    """``xr``, ``yr``, ``zr`` and ``r`` of every level."""
+    rep = np.repeat(np.arange(t.nlocal), t.info["levels"])
+    x = (ds * (t.info["x"] - t.extra["stn_x"]))[rep]
+    y = (ds * (t.info["y"] - t.extra["stn_y"]))[rep]
+    z = t.coords["height"] - t.extra["stn_elv"][rep]
+    return rep, x, y, z, np.sqrt(x * x + y * y + z * z)
+
+
+def innovations(obs: WrfdaObs, xb: dict, *, options: RadarOptions | None = None) -> WrfdaObs:
+    """``da_get_innov_vector_radar`` (first outer loop) and ``da_check_max_iv_radar``.
+
+    ``obs`` is :func:`radar_obs`'s output, ``xb`` the slot's background
+    (:func:`radar_background`).  Returns a copy whose ``rv`` holds
+    ``(O-B, qc, error)``, with the background at the observations
+    (``model_*``), the level positions and ``height_qc`` in ``extra``.
+    """
+    o = options or RadarOptions()
+    iv = copy.deepcopy(obs)
+    t = iv.types["radar"]
+    ob = {v: t.fields[v].inv.copy() for v in ("rv", "rf")}
+    for v in ("rv", "rf"):   # da_fill_obs_structures_radar: a value flagged missing is not copied
+        ob[v][~(t.fields[v].qc - MISSING_DATA > 1)] = 0.0
+        t.fields[v].inv[:] = 0.0
+    nz = np.shape(xb["t"])[2]
+    rep, x, y, z, r = _beam(t, float(xb["ds"]))
+    n = rep.size
+    if n:
+        vh = iw._hcol(np.asarray(xb["h"], dtype=np.float64), *iw._w(t.info))
+        zk = _levels(t.coords["height"], rep, vh)
+    else:
+        zk = np.zeros(0)
+    t.extra["zk"] = zk
+    t.extra["height_qc"] = np.where(zk < 1.0, BELOW_MODEL_SURFACE, MISSING).astype(np.int64)
+    geo = iw.Geometry.of(t, nz)
+    t.extra["geometry"] = geo
+
+    def at(name):
+        return iw.interp_lin_3d(np.asarray(xb[name], dtype=np.float64), geo)
+
+    p, rho, qrn = at("p"), at("rho"), at("qrn")
+    ps = iw.interp_lin_2d(np.asarray(xb["psac"], dtype=np.float64), geo) + float(xb["ptop"]) if t.nlocal \
+        else np.zeros(0)
+    t.extra.update(model_p=p, model_rho=rho, model_qrn=qrn, model_ps=ps)
+    inside = t.extra["height_qc"] != BELOW_MODEL_SURFACE
+    f = t.fields["rv"]
+    if o.use_rv:
+        f.qc[inside & (np.abs(ob["rv"] - o.non_precip_rf) < 0.1)] = MISSING_DATA
+        use = np.flatnonzero(inside & (f.qc >= 0) & (np.abs(ob["rv"] - MISSING_R) > 1.0))
+        vt = np.zeros(use.size)
+        qg = qrn[use] * 1000.0
+        wet = np.flatnonzero(qg > QRRC)
+        m = use[wet]
+        vt[wet] = 5.4 * _pow(ps[rep[m]] / p[m], 0.4) * _pow(qg[wet], 0.125) * _pow(rho[m], 0.125)
+        w = iw.interp_lin_3d(_wh(np.asarray(xb["w"], dtype=np.float64)), geo)
+        rv = at("u")[use] * x[use] + at("v")[use] * y[use] + (w[use] - vt) * z[use]
+        f.inv[use] = ob["rv"][use] - rv / r[use]
+        if o.check_max_iv:
+            iw._max_error_qc(f, f.qc > FAILS_ERROR_MAX, o.max_error_rv)
+    return iv
+
+
+def innovations_fgat(obs: WrfdaObs, xbs: Sequence[dict], **kw) -> WrfdaObs:
+    """Each slot's reports against its own background, joined in slot order (``plocal`` kept)."""
+    from . import fgat as fm
+
+    nt = len(obs.plocal["radar"]) - 1
+    if len(xbs) != nt:
+        raise ValueError(f"{nt} radar slots but {len(xbs)} first guesses")
+    out = fm.concat([innovations(fm.slot(obs, n), xbs[n], **kw) for n in range(nt)], kte=np.shape(xbs[0]["t"])[2])
+    out.ntotal = dict(obs.ntotal)
+    return out
+
+
+# --------------------------------------------------------------------------- H' and H'^T
+class RadarTerm:
+    """``da_transform_xtoy_radar`` and its adjoint as a :class:`~woof.da.var.cost.ObsTerm`.
+
+    ``iv`` is :func:`innovations`' output (each report's ``H'`` is about its
+    own slot's background), ``xb`` gives the grid.  ``y`` is ``rv`` over every
+    report's levels; ``mask`` is ``qc >= 0``; :meth:`jo_split` is
+    ``da_jo_and_grady_radar``'s sum.  ``x`` may carry ``qrn`` (hydrometeor
+    control variables) and ``w`` ``(nx, ny, nz+1)`` (4D-Var); without them
+    those increments are zero.  :meth:`ad` returns ``qrn`` when ``with_hydro``
+    and ``w`` when ``with_w``.
+    """
+
+    kind = "radar"
+
+    def __init__(self, iv: WrfdaObs, xb: dict, *, with_hydro: bool = False, with_w: bool = False):
+        from .obsop_wrfda import _Interp
+
+        t = iv.types["radar"]
+        self.t = t
+        self.with_hydro, self.with_w = bool(with_hydro), bool(with_w)
+        self.shape = tuple(int(n) for n in np.shape(xb["t"]))
+        self.fields = ("rv",)
+        self.m = len(t.fields["rv"])
+        self.interp = _Interp(t.extra["geometry"], self.shape[2])
+        rep, self.x, self.y, self.z, self.r = _beam(t, float(xb["ds"]))
+        self.d = np.concatenate([t.fields[v].inv for v in self.fields]).astype(np.float64)
+        self.err = np.concatenate([t.fields[v].error for v in self.fields]).astype(np.float64)
+        self.mask = np.concatenate([t.fields[v].qc >= 0 for v in self.fields])
+        inside = t.extra["height_qc"] != BELOW_MODEL_SURFACE
+        self.use = {v: inside & (t.fields[v].qc >= 0) for v in self.fields}
+        # vt' = c1 qrn' c2 (qrn' in g/kg)
+        qg = t.extra["model_qrn"] * 1000.0
+        self.c1, self.c2 = np.zeros(self.m), np.zeros(self.m)
+        n = np.flatnonzero(self.use["rv"] & (qg > QRRC))
+        alpha = _pow(t.extra["model_ps"][rep[n]] / t.extra["model_p"][n], 0.4)
+        self.c1[n] = 0.675 * alpha * _pow(qg[n], -0.875)
+        self.c2[n] = _pow(t.extra["model_rho"][n], 0.125)
+        self.wet = np.zeros(self.m, dtype=bool)
+        self.wet[n] = True
+        rows = np.flatnonzero(np.repeat(np.asarray(t.info["proc_domain"], dtype=bool), t.info["levels"]))
+        self._groups = [("radar", [(v, k * self.m + rows) for k, v in enumerate(self.fields)])] if t.nlocal else []
+
+    @property
+    def size(self) -> int:
+        return self.d.size
+
+    def jo_split(self):
+        return self._groups
+
+    def tl(self, x: dict):
+        def at(a):
+            return self.interp.tl3(np.asarray(_host(a), dtype=np.float64))
+
+        w = at(_wh(np.asarray(_host(x["w"]), dtype=np.float64))) if "w" in x else np.zeros(self.m)
+        vt = np.zeros(self.m)
+        if "qrn" in x:
+            vt = self.c1 * (at(x["qrn"]) * 1000.0) * self.c2
+        ok = self.use["rv"]
+        y = np.zeros(self.m)
+        rv = at(x["u"]) * self.x + at(x["v"]) * self.y + (w - vt) * self.z
+        y[ok] = rv[ok] / self.r[ok]
+        return y
+
+    def ad(self, y) -> dict:
+        y = np.asarray(_host(y), dtype=np.float64)
+        ok = self.use["rv"]
+        rv = np.zeros(self.m)
+        rv[ok] = y[:self.m][ok] / self.r[ok]
+        nx, ny, nz = self.shape
+        g = {k: np.zeros(self.shape) for k in ("u", "v", "t", "q", "p", "rho")}
+        g["psfc"] = np.zeros((nx, ny))
+        if self.with_w:
+            wh = np.zeros(self.shape)
+            self.interp.ad3(wh, rv * self.z)
+            gw = np.zeros((nx, ny, nz + 1))
+            gw[..., :-1] = 0.5 * wh
+            gw[..., 1:] = gw[..., 1:] + 0.5 * wh
+            g["w"] = gw
+        if self.with_hydro:
+            g["qrn"] = np.zeros(self.shape)
+            vt = -rv * self.z
+            self.interp.ad3(g["qrn"], np.where(self.wet, vt * self.c1 * self.c2 * 1000.0, 0.0))
+        self.interp.ad3(g["v"], rv * self.y)
+        self.interp.ad3(g["u"], rv * self.x)
+        return g
+
+
+def _host(a):
+    return a.get() if hasattr(a, "get") else np.asarray(a)

@@ -989,6 +989,41 @@ at most 1.3e-4 of the RMS (PSFC) with the conventional observations, correlation
 lightning alone moves PSFC by 0.4 Pa RMS, at the file's binary32 spacing. `H'` and its adjoint pass the
 dot-product test with and without `w`, and through `FourDObsTerm` with a TL model that makes `w`.
 
+## Radar (opt-in, experimental)
+
+WRFDA's radar assimilation (`use_radarobs`; `var/da/da_radar`, the same code in 4.8.1 and 4.7.1), ported from
+WRFDA 4.8.1 in `woof.da.var.radar_wrfda`: Doppler radial velocity (`use_radar_rv`) for 3D-Var and FGAT.
+
+```
+woof var --be be.dat --obs ob.ascii --first-guess fg --out bundle --radar-obs ob.radar [--radar-max-error-rv 5]
+woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01.radar ...   # one per slot
+```
+
+- **The file.** WRFDA's `ob.radar` (`obNN.radar` per slot): radars with their positions, each with
+  super-observation columns of height, radial velocity and reflectivity (value, QC flag, error). An error of
+  0 or missing is read as 1.0, as in WRFDA. Reports outside `[time_window_min, time_window_max)` or the
+  domain are dropped. Nothing is thinned. Python: `radar_wrfda.read_ob_radar`, `write_ob_radar`.
+- **The operator.** `Vr = (u x + v y + (w - vt) z) / r` with `x`, `y` the grid distance from the radar times
+  `ds`, `z` the height above the antenna, and the rain's fall speed
+  `vt = 5.4 (ps/p)^0.4 qr^0.125 rho^0.125` (`qr` in g/kg, none up to 0.01; Sun and Crook 1997). The
+  background needs `QRAIN` (a WSM3 file's rain below freezing counts as snow, as WRFDA has it); a file
+  without it has no fall speed. A level outside the model column is not used, a value of -999.99
+  marks no echo, and one more than `max_error_rv` errors from the first guess gets `fails_error_max`.
+- **The increment.** `H'` sees `u` and `v`. With `--cloud-cv-options` 2 or 3 it also sees the rain increment through
+  `vt`. WRFDA's 3D-Var gives `w` an increment for radar only with `cloud_cv_options = 1`, which is not ported. `p`, `ps`
+  and `rho` in `vt` are not perturbed, as in WRFDA. In FGAT each slot's `H'` is about its own first guess.
+- **Refused.** `--4dvar`, an ensemble, `--4denvar` and `--multi-inc` with radar, one file for FGAT or one per
+  slot for 3D-Var, and a slot count other than the observation files'. Reflectivity in the file is read, not used.
+- **The bundle.** The files' names and SHA-256 and the option go into `recipe_sha256`; `notes.var.radar` has the
+  counts of reports, levels, levels outside the column, and velocities used (and how many of them had a fall speed) and rejected.
+
+Checked against compiled WRFDA 4.8.1 (`tests/test_var_radar.py`, `WOOF_WRFDA481_RADAR_DIR`;
+`tools/wrfda_oracle/run_radar.sh`). The synthetic case (`tests/_var_radar_case.py`) puts four radars on the
+tutorial's first guess, with missing, echo-free, out-of-column and rejected values; the last row is WRFDA's own
+radar tutorial (typhoon Fanapi, 2010-09-19, 42 radial velocities of one radar, `cv_options = 7`):
+
+RADAR_TABLE
+
 ## Multi-incremental (opt-in, experimental)
 
 WRFDA's `multi_inc` (MRI-4DVar, `var/mri4dvar/README.MRI-4DVar`): the
