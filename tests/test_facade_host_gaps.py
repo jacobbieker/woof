@@ -79,6 +79,8 @@ def test_writes_to_sparse_parts_change_the_matrix(cp):
     assert cp.asnumpy(a @ x).tolist() == [410.0, 60.0]
     assert cp.asnumpy(a.toarray()).tolist() == a.get().toarray().tolist() == [[10.0, 0.0, 4.0], [0.0, 6.0, 0.0]]
     assert cp.asnumpy(a.T @ cp.asarray(np.array([1.0, 1.0]))).tolist() == [10.0, 6.0, 4.0]
+    a.data *= 2.0
+    assert cp.asnumpy(a @ x).tolist() == [820.0, 120.0] and a.nnz == 3
     assert all(np.array_equal(w, k) for w, k in zip(words, kept))      # the caller's arrays stay as they were
 
 

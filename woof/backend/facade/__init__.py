@@ -670,13 +670,13 @@ class _HostSparse:
 
     shape = property(lambda self: self._m.shape)
     dtype = property(lambda self: self._m.dtype)
-    nnz = property(lambda self: self._m.nnz)
+    nnz = property(lambda self: self._host_matrix().nnz)
     # CuPy's compressed parts are the matrix's own device arrays.  Each is
     # made from the host words on first use and kept, and ``_host_matrix``
     # takes its words back, so ``A.data[:] = ...`` changes the matrix.
-    data = property(lambda self: self._part("data"))
-    indices = property(lambda self: self._part("indices"))
-    indptr = property(lambda self: self._part("indptr"))
+    data = property(lambda self: self._part("data"), lambda self, value: self._set_part("data", value))
+    indices = property(lambda self: self._part("indices"), lambda self, value: self._set_part("indices", value))
+    indptr = property(lambda self: self._part("indptr"), lambda self, value: self._set_part("indptr", value))
 
     def _part(self, name):
         parts = self.__dict__.setdefault("_parts", {})
@@ -684,10 +684,13 @@ class _HostSparse:
             parts[name] = asarray(getattr(self._m, name))
         return parts[name]
 
+    def _set_part(self, name, value):
+        self.__dict__.setdefault("_parts", {})[name] = asarray(value)
+
     def _host_matrix(self):
         """The SciPy matrix, with the words of the parts handed out (new
         arrays: SciPy may share the ones the caller built it from)."""
-        for name, part in self.__dict__.get("_parts", {}).items():
+        for name, part in list(self.__dict__.get("_parts", {}).items()):
             setattr(self._m, name, asnumpy(part))
             if name != "data":      # SciPy's cached index order
                 for flag in ("_has_sorted_indices", "_has_canonical_format"):
