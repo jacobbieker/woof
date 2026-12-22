@@ -196,3 +196,35 @@ def test_a_wrf_47_namelist_imports_the_previous_generation():
     assert selected["wdm7_version"] == "wrf_461"
     selected = wrf_release_generations("4.8.1")
     assert not {"ntu_version", "udm_version", "wdm7_version"} & set(selected)
+
+
+def test_a_forecast_hands_wdm7_the_conserving_rain_fall_key(monkeypatch):
+    """The one forecast caller of launch_wdm7 passes the key (FQ21), read at
+    wrf_481 only, together with the outflow limit it relies on."""
+    from unittest.mock import MagicMock
+
+    from woof.core import wdm6
+
+    class Launched(Exception):
+        pass
+
+    def launch(*args, **kwargs):
+        raise Launched({k: kwargs[k] for k in (
+            "conserving_rain_fall", "positive_rain_transport", "version")})
+
+    monkeypatch.setattr(wdm6, "cp", MagicMock())
+    monkeypatch.setattr(wdm6, "column_land_mask", MagicMock())
+    monkeypatch.setattr("woof.core.wsm6._wsm6_prepare", lambda *a: (MagicMock(),) * 4)
+    monkeypatch.setattr("woof.core.microphysics.save_pre_mp_theta", lambda state: None)
+    monkeypatch.setattr(wdm6, "launch_wdm7", launch)
+    state = MagicMock()
+    state.p.shape = (8, 2, 2)
+    for key, version, on in ((True, "wrf_481", True), (False, "wrf_481", False),
+                             (True, "wrf_461", False)):
+        cfg = RunConfig(nx=8, ny=8, nz=8, dx=1000.0, dy=1000.0, ztop=20000.0, dt=1.0,
+                        run_seconds=0.0, mp_physics=26, moist=True, wdm7_version=version,
+                        wdm7_rain_fall_conserves_water=key)
+        with pytest.raises(Launched) as told:
+            wdm6._apply_family(state, cfg, 1.0)
+        assert told.value.args[0] == {"conserving_rain_fall": on,
+                                      "positive_rain_transport": True, "version": version}

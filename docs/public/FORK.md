@@ -1098,7 +1098,8 @@ dicts).
   `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
-  `rrtm_lw_cold_cloud_ice` and `diff_6th_rate_per_second` (WRF route);
+  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second` and
+  `wdm7_rain_fall_conserves_water` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1250,6 +1251,13 @@ dicts).
   shortwave does; off (exact mode) it is WRF's arithmetic (finding FQ19).
   Before this, woof radiated that cold cloud as liquid in both
   radiation schemes; Dudhia's shortwave now re-phases it as WRF does.
+- `wdm7_rain_fall_conserves_water` (WDM7, `mp_physics = 26` with
+  `wdm7_version = "wrf_481"`, WRF route). WRF 4.8.1 caps the rain arriving
+  at a level by what the level above still holds after that level was
+  emptied, and loses the rest: native 4.8.1 loses 0.2% of the column's
+  water at 64 levels and 0.5% at 256 in three 60 s calls, where 4.6.1
+  loses none. The option hands on what the level above gave up; off
+  (exact mode) it is WRF's arithmetic (finding FQ21).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -1543,6 +1551,12 @@ set, so its output can change from one run to the next (finding FQ15).
 WOOF computes each point's own terms. It is word-exact against native
 4.8.1 with that one guard removed, except for one reflectivity word that
 is NaN in WRF and -35 dBZ in WOOF; 4.6.1 has the same reflectivity word.
+Its rain fall also loses rain, and default WDM7 runs correct that:
+`wdm7_rain_fall_conserves_water` (finding FQ21) is on in correct mode, so
+default WDM7 results change again. It matters for heavy rain at long
+steps: over 30 minutes on idealised storm columns, native 4.8.1's rain
+was within 0.2% of the corrected build's at 6 and 20 s steps, and 10 to
+14% low in the heaviest column at 60 s. Exact mode keeps WRF's rain fall.
 The 4.8.1 SFIRE fix P15 needs no engine change. Under
 `fire_upwind_split = 1`, WRF 4.7.1 and 4.8.0 took the x upwind of a
 negative x wind from the y difference (`diffRy`); 4.8.1 uses `diffRx`.

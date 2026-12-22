@@ -34,3 +34,26 @@ are unchanged. State, IO and same-scheme nest paths carry CCN, cloud and rain
 numbers, plus hail mass and hail surface accumulation.
 Cross-scheme number and hail transitions remain refused pending qualification.
 Native WRF reflectivity has no hail term; the port retains this behavior.
+
+## WRF 4.8.1's rain fall loses water (finding FQ21)
+
+`module_mp_wdm7.F:834-841` in WRF 4.8.1 caps the rain arriving at a level by
+what the level above still holds, after that level has given up its own
+outflow. A level that drains more than half its rain in a substep therefore
+hands on less than it lost. WDM6 carries the same cap
+(`docs/wdm6_oracle_known_deltas.md`, section 5). WRF 4.6.1's WDM7 has no cap
+and instead creates water where the fall speed outruns the substep count.
+
+Native WRF, column water plus surface precipitation against the start:
+
+| columns | 4.6.1 | 4.8.1 | 4.8.1, cap corrected |
+|---|---|---|---|
+| the deep-column test at 64 levels, 3 calls at 60 s | closes | up to -0.18% | closes |
+| the same at 256 levels | closes | up to -0.50% | closes |
+| captured GFS step 283, 1 call at 60 s | +93 to +98% | -0.22 to -0.24% | closes |
+
+`wdm7_rain_fall_conserves_water` (on in correct mode, off in exact mode,
+read at `wdm7_version = "wrf_481"`) gives a level the rain the level above
+gave up. WOOF's forecast launcher already limits that outflow to the rain
+present, so the column closes at the surface too. The wet-growth changes of
+4.8.1 stay. Tests: `tests/test_wsm_wdm_256_levels_gpu.py`.

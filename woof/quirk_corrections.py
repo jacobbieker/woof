@@ -25,7 +25,7 @@ The rules, the same on every route:
   coupling, the MPAS-Seaice ``ice_velocity_at_cell`` without the
   velocity solver's pools) it stays off; the WRF route's run receipt
   lists such a finding as uncorrected (woof.correct_mode.uncorrected).
-* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ20
+* On the WRF route the RunConfig keys are correct-mode findings FQ1-FQ13 and FQ16-FQ21
   of woof.correct_mode: their defaults are ``CORRECT_KEYS_DEFAULT``,
   exact mode authors them off with every other correct-mode key, and the
   checkpoint echo binds one only where it is on and read.
@@ -178,6 +178,11 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "the sixth-order filter's factor is composed over WRF's step guideline (6 s per km), holding its "
         "damping per second fixed, where WRF's per-step fraction damps as 1/dt",
         active=lambda get: int(get("diff_6th_opt") or 0) in (1, 2)),
+    QuirkCorrection(
+        "wdm7_rain_fall_conserves_water", "wrf", False, True, "mp_physics = 26 with wdm7_version = \"wrf_481\"",
+        "WDM7's rain fall hands each level the rain the level above gave up, where WRF 4.8.1 caps it by "
+        "what that level still holds and loses the rest",
+        active=lambda get: int(get("mp_physics") or 0) == 26 and get("wdm7_version") == "wrf_481"),
     # hex (MPAS) regional route
     QuirkCorrection(
         "undriven_species_boundary", "hex", "free", "wrf-flow-dependent", "regional mesh (--lbc-dir)",
