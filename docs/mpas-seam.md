@@ -199,9 +199,10 @@ be the same:
     mode; exact mode (`--physics-mode exact` or `GPUWM_WRF_EXACT=1`) and
     `WOOF_HEX_MPAS_LB1=0` keep native MPAS, which reads the boundary
     relaxation there. MPAS computes the pair for
-    Grell-Freitas and New Tiedtke only. The seam's Grell-3D (5) and Tiedtke
-    (6) are WRF's schemes, and WRF gives them the real rate, so here they
-    read it too, in exact mode as well: their reference is WRF.
+    Grell-Freitas and New Tiedtke only. The seam's Grell-3D (5), Tiedtke
+    (6) and Grell-Devenyi (93) are WRF's schemes, and WRF gives them the
+    real rate, so here they read it too, in exact mode as well: their
+    reference is WRF.
   - ARW: the dycore's own export. It captures pure theta and qv
     advection at RK stage 1 of every step into
     `state.rthften`/`state.rqvften`, which the driver binds at

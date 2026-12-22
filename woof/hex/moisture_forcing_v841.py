@@ -5,7 +5,7 @@ MPAS v8.4.2 mpas_atm_time_integration.F:2767-2796: under config_monotonic the va
 the rate is advection alone; without config_monotonic it is zero.  The dry-theta rate subtracts the same vapour rate.
 
 THE BREAKAGE THIS ENDS: the column route wrote zero for the vapour rate whatever config_monotonic said (it is on by
-default), so Grell-Freitas, New Tiedtke, Grell-3D and Tiedtke never saw the large-scale moisture convergence.
+default), so Grell-Freitas, New Tiedtke, Grell-3D, Tiedtke and Grell-Devenyi never saw the large-scale moisture convergence.
 """
 from __future__ import annotations
 
@@ -13,6 +13,11 @@ import os
 from typing import Any
 
 import numpy as np
+
+#: The kernels this launches in the column route's step.  No physics with an adjoint reads the two rates, so the
+#: compiled reverses need no rule for them.  The MPAS suites' step launches the same kernels to clamp the scalars,
+#: which does carry a derivative: exempt them per model, never in general.
+RATE_KERNELS = frozenset({"mpas_transport_source_baseline_v842_f32", "mpas_transport_handoff_v842_f32"})
 
 
 def boundary_columns(driver: Any) -> Any | None:
