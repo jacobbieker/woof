@@ -21,9 +21,9 @@ With it, the dry run above on the round fine region gave (theta noise, K rms, fi
 
 | | 3 h | 6 h | 24 h |
 |---|---|---|---|
-| damping on (default) | 2.02 / 2.71 | 8.56 / 10.5 | @A24 |
-| damping off | 0.45 / 0.44 | @X6 | 0.26 / 0.26 |
-| one step for all cells | 0.38 / 0.37 | 0.33 / 0.32 | @F24 |
+| damping on (default) | 2.02 / 2.71 | 8.56 / 10.5 | 19.2 / 18.9 |
+| damping off | 0.45 / 0.44 | 0.38 / 0.36 | 0.26 / 0.26 |
+| one step for all cells | 0.38 / 0.37 | 0.33 / 0.32 | 0.25 / 0.25 |
 
 The full-step switch is separate from acoustic local time stepping. It defaults
 off. An enabled request defaults to `shadow`: the native fixed integrator still
