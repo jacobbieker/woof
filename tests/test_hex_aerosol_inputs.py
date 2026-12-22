@@ -171,7 +171,7 @@ def test_a_global_grid_covers_the_sphere(tmp_path):
 def test_the_cells_come_from_the_files_own_coordinates(tmp_path):
     """The suite route's mesh arrays are rounded to binary32, whose polygons no longer have the file's areas."""
     netCDF4 = pytest.importorskip("netCDF4")
-    from woof.hex.hydro_remap import mesh_cells
+    from woof.hex.hydro_remap import DEFAULT_RADIUS_M, mesh_cells
     made = _mesh_cells()
     xyz = made.vertices.reshape(-1, 3)
     angles = lambda v: (np.arcsin(v[:, 2]), np.arctan2(v[:, 1], v[:, 0]))
@@ -191,6 +191,10 @@ def test_the_cells_come_from_the_files_own_coordinates(tmp_path):
     with pytest.raises(ValueError, match="beyond FP32 rounding"):
         mesh_cells(running)
     np.testing.assert_allclose(ai.file_cells(path, running).area, made.area, rtol=1e-12)
+    with netCDF4.Dataset(path, "a") as ds:      # areas on the file's own sphere
+        ds.sphere_radius = 6371220.0
+        ds["areaCell"][:] = whole["areaCell"] * (6371220.0 / DEFAULT_RADIUS_M) ** 2
+    assert ai.file_cells(path, running).radius_m == 6371220.0
     running.arrays["latCell"] = running.arrays["latCell"][::-1]
     with pytest.raises(ValueError, match="latCell is not the running mesh's"):
         ai.file_cells(path, running)
