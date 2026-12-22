@@ -57,7 +57,9 @@ def column_spacing_refusal(cfg, dx_column, dx_m) -> str | None:
 
     if int(getattr(cfg, "bl_pbl_physics", 0) or 0) != 11 or dx_column is None:
         return None
-    generation = getattr(cfg, "shinhong_version", SHINHONG_DEFAULT_GENERATION)
+    # A configuration without the field runs 4.6.1 (physics.py's own
+    # reading), so it is refused as 4.6.1 too.
+    generation = getattr(cfg, "shinhong_version", "wrf_461")
     if generation in PER_COLUMN_DX_GENERATIONS:
         return None
     column = np.asarray(dx_column, dtype=np.float32)
