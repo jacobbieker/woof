@@ -4613,7 +4613,12 @@ fit`); without either, the default is a finite-ensemble inflation
 d = 1 + 1/N. Precipitation gets a neighbourhood probability (NMEP or NEP)
 computed from the paintball member bits. The raw products stay
 byte-identical, and `ensemble-run.json` records the method and parameters.
-`maps = true` (off by default) also draws the calibrated products.
+`maps = true` (off by default) also draws the calibrated products, quantile
+maps included. `u10` and `v10` may be added to `fields`: the run then writes
+their raw mean and spread and calibrates each with an untruncated normal
+(the marginal form of the bivariate EMOS of Schuhen et al. 2012).
+`python -m woof.ensemble.calibration archive` builds the training pairs for
+`fit` from finished product trees and the WIS2 archive's station reports.
 `python -m woof.ensemble.calibration apply` also runs it on any finished
 product tree, including hex trees
 ([docs/public/ENSEMBLE.md](ENSEMBLE.md#calibrated-products-opt-in)).
@@ -4682,8 +4687,9 @@ start. The other members restore its checkpoint at hour h, apply their
 seeded surface perturbation there and run to the end, so they cost
 (T-h)/T of a full member. Before h there is no spread, and ensemble
 statistics for those hours are suppressed. After h the ensemble is
-under-dispersive while the perturbations grow. Single-domain,
-shared-source surface-state ensembles only
+under-dispersive while the perturbations grow. Shared-source
+surface-state ensembles only, on one domain or on a tree of nests that are
+fixed and present from the initial time
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 
 ### ML ensemble members (opt-in)
