@@ -9,6 +9,9 @@
   "min_detection_hours": 3,
   "max_missing_hours": 3,
   "thresholds_provenance": "A shape cell replaces the solar curve only when the chosen satellite saw at least min_detections fire pixels (summed over its scans) in at least min_detection_hours distinct UTC hours of the 24 h window: one or two detections are as often a cloud-edge or sun-glint false alarm, or a fire seen once through a cloud gap, as a diurnal cycle. Hours with no scan of that satellite (outages) are filled by linear interpolation from the neighbouring hours on the 24 h circle; more than max_missing_hours of them and the solar curve is kept (code 5).",
+  "min_seen_fraction": 0.5,
+  "min_seen_hours": 6,
+  "unseen_provenance": "fire_diurnal_profile = 'geo_frp_seen' only. An hour without a detection counts as unseen when less than min_seen_fraction of the cell's processable pixels were seen; with fewer than min_seen_hours seen hours of the 24 the solar curve is kept. Both are woof choices, not from a paper.",
   "sources": [
     {
       "name": "goes-east",
@@ -24,8 +27,10 @@
       ],
       "nominal_sub_longitude": -75.2,
       "latency_s": 1800,
+      "seen_mask_codes": [10, 11, 12, 13, 14, 15, 30, 31, 32, 33, 34, 35, 100],
+      "excluded_mask_codes": [-99, 40, 50, 150, 151, 152, 153],
       "fire_mask_codes": [10, 11, 12, 13, 14, 30, 31, 32, 33, 34],
-      "fire_mask_provenance": "FDC Mask flag_values (checked on OR_ABI-L2-FDCF-M6_G18_s20250082000208, 2025-01-08): 10 good, 11 saturated, 12 cloud contaminated, 13 high, 14 medium probability fire, 30-34 their temporally filtered forms. The low-probability classes (15, 35) are left out as the classes most prone to false alarms. Power (MW, float32, _FillValue -9) is the pixel FRP.",
+      "fire_mask_provenance": "FDC Mask flag_values (checked on OR_ABI-L2-FDCF-M6_G18_s20250082000208, 2025-01-08): 10 good, 11 saturated, 12 cloud contaminated, 13 high, 14 medium probability fire, 30-34 their temporally filtered forms. The low-probability classes (15, 35) are left out as the classes most prone to false alarms. For geo_frp_seen (flag_meanings of a GOES-19 file, 2026-12-06 20 UTC): seen is every fire class and 100 (processed, no fire); excluded is fill, 40 off earth, 50 view-zenith block-out and 150-153 land cover never processed; every other class is not seen (60 solar zenith or glint block, 120-127 missing input, 170 no background, 180-188 errors, 200-245 cloud). Power (MW, float32, _FillValue -9) is the pixel FRP.",
       "licence": "Public domain (NOAA Open Data Dissemination, s3://noaa-goes16, noaa-goes19); no account.",
       "mirror": "Not in the Source Cooperative bkr/geo mirror (checked 2026-12-11: virtualized/goes{16,17,18,19}_l2 hold ACHA/ACM/ACTP/ADP/AOD/... but no FDC store), so NOAA's public bucket is read directly."
     },
@@ -43,8 +48,10 @@
       ],
       "nominal_sub_longitude": -137.2,
       "latency_s": 1800,
+      "seen_mask_codes": [10, 11, 12, 13, 14, 15, 30, 31, 32, 33, 34, 35, 100],
+      "excluded_mask_codes": [-99, 40, 50, 150, 151, 152, 153],
       "fire_mask_codes": [10, 11, 12, 13, 14, 30, 31, 32, 33, 34],
-      "fire_mask_provenance": "As goes-east.",
+      "fire_mask_provenance": "As goes-east (the seen and excluded classes too).",
       "licence": "Public domain (NOAA Open Data Dissemination, s3://noaa-goes17, noaa-goes18); no account.",
       "mirror": "As goes-east."
     },

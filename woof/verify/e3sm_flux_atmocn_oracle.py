@@ -30,6 +30,8 @@ import numpy as np
 
 from woof.verify.e3sm_ocean_merge_oracle import word_mismatches  # noqa: F401
 
+from .e3sm_oracle_io import load_cases, uniform as _uniform
+
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_flux_atmocn"
 
 DOM_COORDS = ("lat", "lon", "hgt")
@@ -51,13 +53,14 @@ DENS_BETWEEN = 9.999999999e-13
 
 
 def _spec(name, *, seed, n=96, dead=False, implicit=False, gust=False, coldair=False, maxit=-1, tol=0.0,
-          minwind=0.5, scheme=0, diurnal=False, aborts=False, n_a2x=None, drop=(), cycle=None, dense=False):
+          minwind=0.5, scheme=0, diurnal=False, aborts=False, n_a2x=None, drop=(), cycle=None, dense=False,
+          nan=None):
     """``cycle``: the diurnal cycle's call, ``(tod, dt, read_restart, ocn_prognostic)``,
     with its state in xao and longitudes over the day (``diurnal`` without it: E3SM's
     first call at tod 0, dt 1800, inputs as the other cases'). ``dense``: point 51's
     density 1.2, and point 41 (calm, its tbot 30 K over its potential temperature)
     moving 0.5 m/s over the ocean with tbot 1 K under it: COARE's u* is NaN at both, and a
-    NaN's bits are the machine's."""
+    NaN's bits are the machine's. ``nan``: an a2x or o2x field NaN at point 10."""
     spec = dict(name=name, seed=seed, n=n, dead=dead, implicit=implicit, gust=gust, coldair=coldair, maxit=maxit,
                 tol=tol, minwind=minwind, scheme=scheme, diurnal=diurnal or cycle is not None, aborts=aborts,
                 n_a2x=n if n_a2x is None else n_a2x, drop=tuple(drop))
@@ -65,6 +68,8 @@ def _spec(name, *, seed, n=96, dead=False, implicit=False, gust=False, coldair=F
         spec["cycle"] = tuple(int(v) for v in cycle)
     if dense:
         spec["dense"] = True
+    if nan:
+        spec["nan"] = nan
     return spec
 
 
@@ -110,11 +115,20 @@ SPECS = (
     _spec("abort_diurnal_coare_nan", seed=38, scheme=1, implicit=True, aborts=True, cycle=(30000, 1800, 1, 1)),
     _spec("abort_diurnal_tolerance_one", seed=39, tol=1.0, aborts=True, cycle=(0, 1800, 1, 1)),
     _spec("abort_diurnal_scheme_3", seed=40, scheme=3, aborts=True, cycle=(0, 1800, 1, 1)),
+    # scheme 0's MAX and MIN on a NaN, where the compiled Fortran gives another operand than the port's
+    # earlier order (exact mode only): MAX(minwind, vmag) keeps vmag (a NaN minimum wind: finite words; a
+    # NaN wind: E3SM stops), MIN(abs(hol), 10.0) gives 10.0 (a NaN humidity or height) and
+    # MAX(1.0 + ..., 1.e-3) gives 1.e-3 (a NaN height)
+    _spec("tie_nan_minwind", seed=41, minwind=float("nan")),
+    _spec("tie_nan_minwind_implicit_gust", seed=42, minwind=float("nan"), implicit=True, gust=True, tol=0.01),
+    _spec("abort_tie_nan_wind", seed=43, nan="Sa_u", aborts=True),
+    _spec("tie_nan_humidity", seed=44, nan="Sa_shum"),
+    _spec("tie_nan_height", seed=45, nan="Sa_z"),
+    _spec("tie_nan_sst", seed=46, nan="So_t"),
 )
-
-
-def _uniform(rng, low: float, high: float, n) -> np.ndarray:
-    return (rng.random(n) * (high - low)) + low
+#: the cases that tell the two MAX/MIN orders apart: exact mode's words alone
+TIE_CASES = ("tie_nan_minwind", "tie_nan_minwind_implicit_gust", "abort_tie_nan_wind", "tie_nan_humidity",
+             "tie_nan_height", "tie_nan_sst")
 
 
 def _fields(spec, key, base):
@@ -187,6 +201,8 @@ def _build(spec) -> dict:
         a["Sa_dens"][51] = 1.2
         a["Sa_u"][41] = a["Sa_u"][41] + 0.5
         a["Sa_tbot"][41] = a["Sa_ptem"][41] - 1.0
+    if spec.get("nan"):
+        (a if spec["nan"] in a else o)[spec["nan"]][10] = np.nan
     a2x_fields = _fields(spec, "a2x", A2X_FIELDS)
     xao_fields = _fields(spec, "xao", XAO_FIELDS)
     a2x = np.column_stack([a[f] for f in a2x_fields])
@@ -276,15 +292,7 @@ def abort_line(stderr: str) -> str:
 
 
 def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
-    import json
-    with np.load(FIXTURE_DIR / "oracle-r8.npz") as z:
-        arrays = {k: z[k] for k in z.files}
-    outputs: dict[str, dict[str, np.ndarray]] = {}
-    for key, value in arrays.items():
-        case, _, name = key.partition("/")
-        outputs.setdefault(case, {})[name] = value
-    aborts = json.loads((FIXTURE_DIR / "aborts.json").read_text(encoding="utf-8"))
-    return outputs, aborts
+    return load_cases(FIXTURE_DIR)
 
 
 def options_for(case: dict, physics_mode: str = "correct"):
@@ -323,14 +331,26 @@ def run_gpu(case: dict, physics_mode: str = "correct") -> dict[str, np.ndarray]:
     return {"xao": cp.asnumpy(dev["xao"])}
 
 
-def measure() -> dict[str, dict[str, int]]:
-    """case -> xao -> words that differ from the oracle."""
+def _one_nan(words):
+    """``words`` with every NaN as the quiet NaN 0x7ff8000000000000."""
+    words = np.asarray(words)
+    return np.where(np.isnan(words), np.nan, words) if words.dtype.kind == "f" else words
+
+
+def measure(physics_mode: str = "exact") -> dict[str, dict[str, int]]:
+    """case -> xao -> words that differ from the oracle. Outside exact mode the
+    cases that tell the MAX rules apart (:data:`TIE_CASES`) are left out."""
     outputs, _ = load_fixture()
     report = {}
     for case in cases():
-        if case["aborts"]:
+        if case["aborts"] or (physics_mode != "exact" and case["name"] in TIE_CASES):
             continue
-        got, want = run_gpu(case), outputs[case["name"]]
+        got, want = run_gpu(case, physics_mode), outputs[case["name"]]
+        if case["name"] == "tie_nan_sst":
+            # The NaN here is one the arithmetic makes, and its sign is the
+            # hardware's: gfortran on x86 wrote 0xfff8..., CUDA 0x7ff8... .
+            got = {k: _one_nan(got[k]) for k in want}
+            want = {k: _one_nan(v) for k, v in want.items()}
         report[case["name"]] = {k: word_mismatches(got[k], want[k]) for k in want}
     return report
 
@@ -341,4 +361,5 @@ def measure_ulps(physics_mode: str = "correct") -> dict[str, tuple[int, float]]:
     from woof.verify.trig64_ulp import summary
     outputs, _ = load_fixture()
     return {case["name"]: summary(run_gpu(case, physics_mode)["xao"], outputs[case["name"]]["xao"])
-            for case in cases() if not case["aborts"]}
+            for case in cases()
+            if not case["aborts"] and (physics_mode == "exact" or case["name"] not in TIE_CASES)}

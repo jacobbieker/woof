@@ -22,8 +22,10 @@ contains
   end subroutine refuse_unported
 end module e3sm_unported
 
+#ifndef E3SM_CVMIX
 module ocn_vmix_cvmix
-  ! mpas_ocn_vmix_cvmix.F: CVMix (E3SM pins CVMix-src 52aac958)
+  ! mpas_ocn_vmix_cvmix.F: CVMix (E3SM pins CVMix-src 52aac958; compiled with
+  ! CVMIX_SOURCE at RKIND 8)
   use mpas_kind_types
   use mpas_derived_types
   use mpas_pool_routines
@@ -53,6 +55,7 @@ contains
     call refuse_unported('ocn_vmix_cvmix_init (config_use_cvmix)')
   end subroutine ocn_vmix_cvmix_init
 end module ocn_vmix_cvmix
+#endif
 
 module ocn_vmix_gotm
   ! mpas_ocn_vmix_gotm.F: GOTM (E3SM's GOTMcode submodule)

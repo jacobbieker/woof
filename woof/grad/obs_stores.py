@@ -6,7 +6,7 @@ Source Cooperative icechunk stores
 (``us-west-2.opendata.source.coop``, prefix ``bkr/obs``).  The three WIS2
 sets are groups of ``bkr/obs/wis2.icechunk``, the maintained archive (the
 earlier per-family stores stop in November 2026).  The store's quality flags
-are not applied.  A window with no report at all is warned about, naming the
+are applied only with :mod:`woof.obs.wis2_qc` on (``WOOF_WIS2_QC=1``).  A window with no report at all is warned about, naming the
 store and its last report.  Nothing is
 cached inside the tree; ``woof grad obs`` writes the window's set to a file
 the caller names, outside the repository.
@@ -49,10 +49,14 @@ import numpy as np
 from woof.grad.obs_cost import ObsCostError, ObsSet, _utc
 # The radiosonde referee's levels and temperature bounds, shared so the cost and the scorecard
 # select the same levels (tests/test_grad_obs_cost.py holds mandatory_levels to its rule).
-from woof.hex.sonde_profile_referee import LEVELS_HPA as MANDATORY_HPA, T_BOUNDS
+from woof.hex.sonde_profile_referee import LEVELS_HPA as MANDATORY_HPA, T_BOUNDS, level_blocks
 from woof.hex.metoffice_intermediate import wind_components
+from woof.obs import wis2_qc
 
 BUCKET = "us-west-2.opendata.source.coop"
+LAND_QC = ("2m_temperature", "2m_dewpoint_temperature", "10m_wind_speed", "10m_wind_direction")
+SONDE_QC = ("temperature", "wind_speed", "wind_direction", "pressure")
+AIRCRAFT_QC = ("temperature", "wind_speed", "wind_direction", "flight_level")
 #: name -> (store prefix, group within it or None)
 STORES = {
     "wis2_land": ("bkr/obs/wis2.icechunk", "land/reports"),
@@ -60,8 +64,6 @@ STORES = {
     "wis2_aircraft": ("bkr/obs/wis2.icechunk", "aircraft"),
     "metop_sg_ro": ("bkr/obs/metop_sg_ro.icechunk", None),
 }
-# Level rows this far apart are read as separate blocks.
-LEVEL_GAP = 1_000_000
 SPEED_BOUNDS = (0.0, 120.0)
 T2_SENSOR_M = (1.0, 3.0)
 WIND_SENSOR_M = (8.0, 12.0)
@@ -147,7 +149,8 @@ def wis2_land(start, end, box, *, ds=None) -> ObsSet:
     names = ("station_id", "station_elevation", "2m_temperature", "2m_dewpoint_temperature",
              "temperature_sensor_height", "10m_wind_speed", "10m_wind_direction", "wind_sensor_height",
              "update_sequence_number")
-    cols = _rows(ds, index, names)
+    cols = _rows(ds, index, names + wis2_qc.quality_names(LAND_QC))
+    wis2_qc.apply(cols, LAND_QC, "land")
     cols.update(time=time[index], lat=lat[index], lon=lon[index], row=index)
     return land_rows(cols)
 
@@ -177,6 +180,11 @@ def land_rows(cols) -> ObsSet:
     good_td = t_ok & np.isfinite(td) & (td >= T_BOUNDS[0]) & (td <= T_BOUNDS[1]) & ~(td > t2 + 0.05)
     good_s = w_ok & np.isfinite(spd) & (spd >= SPEED_BOUNDS[0]) & (spd <= SPEED_BOUNDS[1])
     good_uv = good_s & np.isfinite(wdir) & (wdir >= 0) & (wdir <= 360) & ~((spd > 0) & (wdir == 0))
+    if wis2_qc.enabled():
+        # Wind with no direction (speed above zero, direction 0) gives no components, so no speed either.
+        no_direction = good_s & (spd > 0) & (wdir == 0)
+        wis2_qc.log("land wind speed with direction 0", int(no_direction.sum()), int(good_s.sum()))
+        good_s &= ~no_direction
     u, v = wind_components(spd, wdir)
     parts = []
     for kind, sel, value in (("surface_temperature", good_t, t2), ("surface_dewpoint", good_td, td),
@@ -221,28 +229,6 @@ def mandatory_levels(pressure_pa, values: dict) -> dict:
     return out
 
 
-def _level_blocks(ds, first, count, names):
-    """The level columns of soundings ``first``/``count`` (ragged rows): ``(offset, columns)`` with
-    sounding ``n`` at ``columns[name][offset[n]:offset[n] + count[n]]``.  Soundings far apart in the
-    store are read as separate blocks, so a late arrival does not pull everything between."""
-    offset = np.zeros(first.size, np.int64)
-    out = {name: [] for name in names}
-    order = np.argsort(first, kind="stable")
-    held, i = 0, 0
-    while i < order.size:
-        lo = int(first[order[i]])
-        hi = lo + int(count[order[i]])
-        j = i + 1
-        while j < order.size and int(first[order[j]]) - hi <= LEVEL_GAP:
-            hi = max(hi, int(first[order[j]] + count[order[j]]))
-            j += 1
-        offset[order[i:j]] = held + first[order[i:j]] - lo
-        for name in names:
-            out[name].append(np.asarray(ds[name][lo:hi].values, float))
-        held, i = held + hi - lo, j
-    return offset, {name: np.concatenate(blocks) for name, blocks in out.items()}
-
-
 def wis2_upper_air(start, end, box, *, ds=None) -> ObsSet:
     ds = open_store("wis2_upper_air") if ds is None else ds
     lo, hi = _window(start, end)
@@ -258,7 +244,8 @@ def wis2_upper_air(start, end, box, *, ds=None) -> ObsSet:
     count = np.asarray(ds["level_count"].values)[rows]
     names = ("pressure", "temperature", "wind_speed", "wind_direction", "time_since_launch",
              "latitude_displacement", "longitude_displacement")
-    offset, level = _level_blocks(ds, first, count, names)
+    offset, level = level_blocks(ds, first, count, names + wis2_qc.quality_names(SONDE_QC))
+    wis2_qc.apply(level, SONDE_QC, "soundings")
     sid = _ids(np.asarray(ds["station_id"].values)[rows], "wis2", rows)
     elev = np.asarray(ds["station_elevation"].values, float)[rows]
     kept = []  # (name, launch, n, r, profile); bulletins of one launch keep the one with more levels
@@ -313,7 +300,8 @@ def wis2_aircraft(start, end, box, *, ds=None) -> ObsSet:
     lon = np.asarray(ds["longitude"].values, float)
     index = np.nonzero((time >= lo) & (time <= hi) & _in_box(lat, lon, box))[0]
     cols = _rows(ds, index, ("report_id", "flight_level", "temperature", "wind_speed", "wind_direction",
-                             "aircraft_identifier"))
+                             "aircraft_identifier") + wis2_qc.quality_names(AIRCRAFT_QC))
+    wis2_qc.apply(cols, AIRCRAFT_QC, "aircraft")
     rid = _ids(cols["report_id"], "wis2-aircraft", index)  # a missing id is its own report
     _, first = np.unique(rid, return_index=True)
     keep = np.sort(first)

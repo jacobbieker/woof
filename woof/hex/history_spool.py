@@ -18,6 +18,7 @@ from .host_parallel import threads
 
 
 def dump_payload(payload, path: Path) -> dict:
+    import numpy as np
     buffers = []
     encoded = pickle.dumps(payload, protocol=5, buffer_callback=buffers.append)
     spans, work = [], []
@@ -26,8 +27,11 @@ def dump_payload(payload, path: Path) -> dict:
         view = buffer.raw()
         total = (total + 63) // 64 * 64
         spans.append((total, len(view)))
+        # A view of its own per piece: slices of one memoryview share a count that free-threaded Python updates
+        # without a lock, and the writer threads would release it under each other.
+        flat = np.frombuffer(view, dtype=np.uint8)
         for start in range(0, len(view), 16 * 1024 * 1024):
-            work.append((total + start, view[start:start + 16 * 1024 * 1024]))
+            work.append((total + start, memoryview(flat[start:start + 16 * 1024 * 1024])))
         total += len(view)
     workers = min(4, threads(), max(1, len(work)))
     positioned_write = getattr(os, "pwrite", None)

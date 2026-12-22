@@ -36,6 +36,14 @@ keeps the low-resolution O-B; woof's default compares the first five
 characters of both (``match="id5"``), and ``match="wrfda"`` (or
 ``GPUWM_WRF_EXACT=1``) is WRFDA's.  :func:`bilin`'s ``missing`` likewise.
 
+WRFDA has no working lightning file: ``da_write_iv_for_multi_inc.inc:904-917``
+heads it ``radar`` and writes the integer QC flag with an ``E`` edit
+descriptor (a run-time error in gfortran), while the reader stops unless
+the head is ``lightning``.  :func:`write_iv` writes what
+``da_search_obs.inc:743-768`` reads (head ``lightning``, ``2I8,2E22.13``,
+``3(E22.13,I8,3E22.13)`` per level), in exact mode too: there is nothing to
+replay.  A lightning record has no id, so reports pair by position alone.
+
 The tools are file to file (netCDF), as WRFDA's are; each is the Fortran
 program's arithmetic in binary64 (the ``-fdefault-real-8`` build) with its
 stores rounded to the file's type.  Run them as
@@ -58,7 +66,7 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["OMB_TYPES", "write_iv", "read_iv", "omb_paths", "thin", "bilin", "bdy", "BILIN_VARS",
+__all__ = ["OMB_TYPES", "write_iv", "read_iv", "omb_paths", "drop_stale", "refuse_unread_lightning", "thin", "bilin", "bdy", "BILIN_VARS",
            "stage2_time_step", "thinned_shape"]
 
 #: The types :func:`write_iv` writes and :func:`read_iv` reads, with each
@@ -81,7 +89,10 @@ OMB_TYPES = {
     "qscat": (False, ("h",), ("u", "v")),
     "profiler": (True, ("p",), ("u", "v")),
     "gpsref": (True, ("h",), ("ref",)),
+    "lightning": (True, (), ("w", "div", "qv")),
 }
+#: Types whose record line has no station id (da_search_obs matches the position alone).
+_NO_ID = ("lightning",)
 #: da_search_obs's position tolerance (degrees).
 MIN_ERR = 1.0e-6
 #: WRFDA's ``missing_r``: ``sens`` and ``imp``, which nothing sets before the files are written.
@@ -201,6 +212,8 @@ def write_iv(iv, directory) -> list:
                 sid = str(t.info["id"][r])[:5].ljust(5)
                 lat, lon = float(t.info["lat"][r]), float(t.info["lon"][r])
                 nlev = int(t.info["levels"][r])
+                if name in _NO_ID:
+                    sid = ""
                 if multi:
                     lines.append(f"{r + 1:8d}{nlev:8d}{sid}{_e22_13(lat)}{_e22_13(lon)}")
                     levels = range(int(off[r]), int(off[r + 1]))
@@ -218,6 +231,24 @@ def write_iv(iv, directory) -> list:
     return written
 
 
+def drop_stale(directory, written) -> list:
+    """Remove the innovation files in ``directory`` that this stage 1 did not write (an earlier run's types or
+    slots), which stage 2 would read; only the names :func:`write_iv` uses.  Returns the paths removed."""
+    keep = {Path(p).name for p in written}
+    stale = [p for name in OMB_TYPES for p in sorted(Path(directory).glob(f"gts_omb.[0-9][0-9][0-9].{name}"))
+             if p.name not in keep]
+    for p in stale:
+        p.unlink()
+    return stale
+
+
+def refuse_unread_lightning(directory) -> None:
+    """Stage 2 without lightning on stage 1's files with it: the reports would be dropped in silence."""
+    if any(Path(directory).glob("gts_omb.[0-9][0-9][0-9].lightning")):
+        raise ValueError(f"multi_inc = 2: {directory} holds stage 1's lightning innovations; give stage 2 the "
+                         "lightning files too")
+
+
 def _records(path: Path, name: str, multi: bool) -> list:
     text = path.read_text().splitlines()
     if not text:
@@ -230,7 +261,9 @@ def _records(path: Path, name: str, multi: bool) -> list:
     for _ in range(num):
         line = text[pos]
         pos += 1
-        if multi:
+        if name in _NO_ID:
+            nlev, sid, c = int(line[8:16]), "", 16
+        elif multi:
             nlev, sid, c = int(line[8:16]), line[16:21], 21
         else:
             nlev, sid, c = 1, line[8:13], 13
@@ -288,7 +321,7 @@ def read_iv(iv, directory, *, found=None, match: str | None = None) -> object:
             taken: dict = {}
             off = t.offsets
             for r in range(r0, r1):
-                rid = str(t.info["id"][r]).rstrip()
+                rid = "" if name in _NO_ID else str(t.info["id"][r]).rstrip()
                 if match == "id5":
                     rid = rid[:5].rstrip()
                 lat, lon = float(t.info["lat"][r]), float(t.info["lon"][r])

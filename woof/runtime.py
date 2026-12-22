@@ -223,6 +223,9 @@ class RealCaseRunSummary:
     #: success capsule for the reason ``moisture_floor_receipts`` is.
     hydro_receipts: Mapping[str, object] | None = None
     devices_receipt: Mapping[str, object] | None = None
+    #: What the ``--nn`` column seat did, as its close reported it (counts
+    #: included); None without ``--nn``.
+    nn_column_seat: Mapping[str, object] | None = None
 
 
 @dataclass(frozen=True)
@@ -263,6 +266,9 @@ class ExperimentRunSummary:
     ensemble_manifest: Path | None = None
     ensemble_manifest_sha256: str | None = None
     devices_receipt: Mapping[str, object] | None = None
+    #: What the ``--nn`` column seat did, as its close reported it (counts
+    #: included); None without ``--nn``.
+    nn_column_seat: Mapping[str, object] | None = None
 
 
 #: Environment switch that turns the trajectory-digest instrumentation off.
@@ -441,6 +447,12 @@ def _emit_front_door_capsule(outdir, *, emission_site: str, exp,
     return capsule, floors
 
 
+def _nn_receipts(receipt) -> dict[str, object]:
+    """The ``--nn`` seat's entry in a capsule's or report's receipts; empty
+    without ``--nn``."""
+    return {} if receipt is None else {"nn_column_seat": receipt}
+
+
 def _hydro_run_receipts(hydro_receipt) -> dict[str, object]:
     """The hydro decision, cost and products this route's receipts state.
 
@@ -503,6 +515,7 @@ def _write_runtime_report(outdir: Path, exp: ExperimentConfig, summary, *,
         **(dict(summary.hydro_receipts) if summary.hydro_receipts else {}),
         **({"devices": summary.devices_receipt}
            if getattr(summary, "devices_receipt", None) else {}),
+        **_nn_receipts(getattr(summary, "nn_column_seat", None)),
         # The ocean each domain ran, in words, every run (door item 6).
         "ocean": domains_ocean_receipt(domain.run for domain in exp.domains),
     }
@@ -6054,8 +6067,7 @@ def integrate_prepared_case(
         lat, lon = prepared.grid.latlon_mass()
         rainc_lat = float(lat[j, i])
         rainc_lon = float(lon[j, i])
-    if nn_seat is not None:
-        nn_seat.close()
+    nn_receipt = nn_seat.close() if nn_seat is not None else None
     if health_validations_unarmed:
         import warnings
 
@@ -6065,6 +6077,7 @@ def integrate_prepared_case(
             "nan / w_max / CFL gate ran on the store as normal.",
             RuntimeWarning, stacklevel=2)
     return RealCaseRunSummary(
+        nn_column_seat=nn_receipt,
         trajectory_digest=trajectory_digest,
         frame_records=tuple(_frame_records(
             outputs, completed_records=completed_records,
@@ -6856,8 +6869,10 @@ def _run_experiment(exp: ExperimentConfig, data: CaseDataConfig, outdir, *,
             trajectory_digest=summary.trajectory_digest, io_mode="history",
             frame_records=frame_records,
             prepared_cases={int(dc.grid_id): prepared},
-            receipts=({**hydro_receipts, "devices": devices_receipt}
-                      if devices_receipt is not None else hydro_receipts))
+            receipts={**hydro_receipts,
+                      **({"devices": devices_receipt}
+                         if devices_receipt is not None else {}),
+                      **_nn_receipts(getattr(summary, "nn_column_seat", None))})
         return dataclass_replace(
             summary, frame_records=tuple(frame_records),
             moisture_floor_receipts=floor_receipts or None,
@@ -7348,8 +7363,10 @@ def _run_built_experiment(exp, data, outdir, model, *, restart=None,
                   "history_writes": getattr(
                       model, "_history_writes_receipt", None),
                   **({"devices": devices_receipt} if devices_receipt is not None else {}),
-                  **hydro_run_receipts})
+                  **hydro_run_receipts,
+                  **_nn_receipts(getattr(model, "_nn_column_receipt", None))})
     return ExperimentRunSummary(
+        nn_column_seat=getattr(model, "_nn_column_receipt", None),
         wrfout_paths=paths,
         completed_seconds=model.root.clock.elapsed_seconds,
         nan_free=nan_free,

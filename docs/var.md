@@ -493,12 +493,14 @@ and no `jb_factor`.
     (`analysis_boundary.rebase_first_record(..., end=)`).
 - **Refused.**
   - `ana02` not valid at the end of the first boundary interval
-    (`da_update_bc` divides by the interval).
+    (`da_update_bc` divides by the interval), unless the window runs over
+    several (`--var4d-multi-interval` below).
   - `fg02` not at the window's end.
   - A window that is not the boundary's first interval (it must start at
     the interval's start and end at its end): the end's share is divided
     by the interval, and `da_update_bc` writes it as the first record's
-    tendency.
+    tendency. With `--var4d-multi-interval` it must start at the first
+    interval's start and end at a later interval's end.
   - A TL model without `set_lbc_end`. The identity model has no boundary,
     so there the end only adds `Jl`.
   - `lbc` other than `"wrfda"`.
@@ -649,7 +651,8 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
   with WRFPLUS's simplified physics in place of the namelist's (as
   `da_tl_model.inc` swaps them), linearised about every step of that
   forecast (`Window.forward(trajectory=...)`). The window covers the
-  boundary file's first interval; a window running past it is refused.
+  boundary file's first interval; a window running past it is refused, as
+  WRFDA refuses it, unless `--var4d-multi-interval` is given (below).
   `--tl identity` is WRFPLUS's `enable_identity`.
 - **Outer loops** (`--max-ext-its N`; `--ntmax` takes one count per loop,
   `50,75`) rerun the forecast in each loop after the first. The rerun starts
@@ -699,13 +702,47 @@ woof var --4dvar --be be.dat --first-guess fg --boundary wrfbdy_d01 \
 - **Defaults.** The window runs from `--first-guess`'s time to
   `--time-window-max`, or to the last slot at `--var4d-bin` spacing.
   `--time-step` defaults to the first guess's `DT` and must equal the
-  namelist's `time_step`; an adaptive time step is refused.
+  namelist's `time_step`; an adaptive time step is refused, unless
+  `--var4d-adaptive-step` is given (below).
 - **`--var4d-lbc`** adds the boundary at the window's end (above):
   `--var4d-lbc-first-guess fg02` (at the window's end), `--var4d-lbc-out DIR`
   (must not exist) and `--var4d-lbc-end total|last|wrfda`. `DIR` receives
   `wrfvar_output`, `ana02` and, given `--boundary`, the updated
   `wrfbdy_d01`. Each outer loop's forecast rerun carries the end's share
   of the boundary increment.
+- **`--var4d-adaptive-step`** (`ForecastModel(adaptive_step=True)`, off by
+  default) takes a namelist with `use_adaptive_time_step = .true.`. This is
+  woof's own and has no WRFDA oracle: WRFPLUS's TL and AD models each call
+  `adapt_timestep` themselves (`solve_em_tl.F:283`, `solve_em_ad.F:320`),
+  the AD on a clock running backwards, so neither repeats the nonlinear
+  run's steps. It is checked by dot products, by the TL against the
+  forward's differences, and, with equal steps, against the fixed clock.
+  - Loop 1's forecast chooses each step from the CFL it measures, as
+    `woof run` does, and lands on every slot (`--var4d-bin`).
+  - Later loops' forecasts, the TL and the AD repeat those steps, with each
+    step's acoustic substep count and Davies weights. The choice of the step
+    is not differentiated.
+  - It needs `--nl-model forecast`. The digital filter (`--jcdfi-use`,
+    `--jcdfi-diag`) is refused: WRF's weights are for equal steps.
+- **`--var4d-multi-interval`** (`ForecastModel(multi_interval=True)`, off by
+  default) lets the window run over several boundary intervals. This is
+  woof's own and has no WRFDA oracle: WRFDA stops there (`init_4dvar`,
+  `da_4dvar_io.inc:16-22`: "In 4D-Var assimilation window, lateral boundary
+  update is not allowed"). It is checked by dot products, by the TL against
+  the forward's differences, and against one interval cut in two.
+  - Each TL and AD step runs on the tables of the interval it starts in, as
+    WRF reads the next record at that step. Every interval must be a whole
+    number of steps.
+  - With `var4d_lbc` off, the start's perturbation fills the first interval's
+    tables and decays to zero at its end; the later records are not perturbed.
+    So the analysis depends on the first record's length: the same boundary
+    cut in two gives another analysis, by the edge's perturbation only (on a
+    30x20 lane the TL from an interior start agrees to 3e-8).
+  - With `--var4d-lbc`, the window must end at an interval's end. The end's
+    share goes into the last interval's tendencies, and `da_update_bc`'s rule
+    is applied to that record: it keeps its value and its tendency runs to
+    `ana02`. The first record is rebased as for any analysis. From Python,
+    pass `end_record="any"` to `write_var4d_lbc`.
 - **Gate.** tests/test_var_4dvar_cli.py runs the CLI as a child process
   against compiled WRFDA 4.7.1 on pb (docs/dev/WRFDA-4DVAR-PLAN.md,
   "4D.6.A4"). The L1 lane passes at one and two loops, and at one loop
@@ -1002,9 +1039,8 @@ low-resolution time step.
 On the CLI, `--4dvar` runs woof's forecast of the window (see "On the
 CLI" above) at each stage's resolution. Stage 2's namelist is the thinned
 grid's (`e_we`, `e_sn`, `dx`, `dy` and `time_step`, as WRFDA's driver
-writes it). The gate below drives the Python door. The CLI with
-`--multi-inc` is covered by its refusal and unit tests, not yet by a run
-against WRFDA.
+writes it). `test_cli_multi_inc_against_wrfda` runs the CLI's stages in
+sequence against WRFDA's (below).
 
 - **The grid.** Thinning by an odd `f` needs `(e_we - 1) mod f = 0` and
   `(e_sn - 1) mod f = 0` (staggered points). Mass points are taken from the
@@ -1035,15 +1071,34 @@ against WRFDA.
   - `--max-ext-its` above 1 with either stage. WRFDA's stage 2 resets it to
     1, and the multi-resolution outer loops are the driver's.
   - Radiances (WRFDA writes them to their own per-sensor files).
-  - The hybrid, and `xb_override`.
-  - Lightning (WRFDA writes its pseudo-observations to `gts_omb.NNN.lightning`; not ported).
-  - `var4d_lbc` (`--var4d-lbc`): the driver regrids `fg02` to each stage's grid; not ported.
-  - Observation types the files do not cover (radar, rain, lightning, ...).
+  - `xb_override`, and 4DEnVar.
+  - The hybrid's ensemble and `--var4d-lbc` with stage 1, which uses no `B`.
+  - Observation types the files do not cover (radar, rain, ...).
   - A missing file for a type that has reports in a slot.
   - A grid the thinning rule refuses.
   - `--be`/`--out` with stage 1; `--omb-dir` without a stage.
+- **With the other options.**
+  - `--var4d-lbc` goes to stage 2, with `fg02` thinned as the first guess is
+    (`thin -i fg02`), as WRFDA's driver runs it.
+  - The hybrid (`--ep-dir`/`--ensemble-member`) goes to stage 2, with the
+    ensemble on the thinned grid.
+  - Lightning (`--lightning-obs`, `--fgat-lightning-obs`) goes to both stages,
+    in `gts_omb.NNN.lightning`. WRFDA has no working lane to compare with:
+    `da_write_iv_for_multi_inc.inc:904-917` heads the file `radar` and writes
+    the integer QC flag with an `E` edit descriptor (a run-time error in
+    gfortran), and `da_read_iv_for_multi_inc.inc:838` stops unless the head is
+    `lightning`. woof writes the layout `da_search_obs.inc:743-768` reads.
+    The records have no id, so reports pair by position. Stage 2 takes the
+    reports' use, innovations and errors from the files, so
+    `--lightning-use`, `--min-flashrate` and `--lightning-min-rh` go to
+    stage 1 and are refused at stage 2. A report that uses its divergence
+    within two points of the thinned grid's east or north edge is refused
+    there, as on any grid. Stage 2 without lightning refuses an `--omb-dir`
+    that holds lightning files.
+  - Stage 1 removes the `gts_omb.NNN.<type>` files of an earlier run that it
+    did not write itself.
 - **Not ported.** The driver itself (it is a csh script; the CLI steps
-  above replace it); `var4d_lbc`'s `fg02` regridding; `use_inverse_squarerootb`
+  above replace it); `use_inverse_squarerootb`
   / `use_interpolate_cvt` (the stage-to-stage control-vector carry,
   `da_vp_bilin`/`da_vp_split`).
 
@@ -1090,10 +1145,21 @@ The 4.7.1 and 4.8.1 lanes differ through WRFPLUS's nonlinear model
 iterations each); the file tools agree word for word with both.
 On the 4.8.1 lane (woof's window at `wrf_481`), the mass fields' increments
 agree less well than on 4.7.1 (correlation 0.9972 against 0.9993), while J0,
-the final J and the winds, temperature and moisture are as close. The cause
-is not yet found. The 4.8.1 single-resolution L1 gate (360 s steps, 60 km) reaches
-0.99931, so the gap shows on the thinned grid (900 s, 180 km); the gate's mass-field bound is
-0.995 for `wrf_481`.
+the final J and the winds, temperature and moisture are as close. The
+cause is WRFPLUS 4.8.1's TL and AD. Its nonlinear model adds the held lateral `MU` relaxation
+on all three Runge-Kutta stages, but its TL/AD still linearise 4.7.1's, which is folded into
+`mu_tend` on the first stage only, so they are not the derivative of its own forward. woof's
+`wrf_481` window is. With WRFPLUS's TL in stage 2 (2026-12-21, the same lane), MU, PH and PSFC
+go from 0.99724, 0.99780 and 0.99725 to 0.99933, 0.99929 and 0.99935, and the final J's
+difference is 6.5e-4. The relaxation zone covers most of the 30x20 grid, so the gap shows
+there; the single-resolution L1 gate reaches 0.99931. The gate runs both: the mass-field bound
+is 0.995 for woof's own TL and 0.999 for WRFPLUS's.
+
+**The lateral `MU` relaxation: woof keeps its own, consistent TL** (decided 2026-12-22). woof's
+tangent-linear and adjoint models are the derivative of the forward model they run about; WRFPLUS
+4.8.1's are not, and woof does not copy them. The cost is a correlation of 0.997 with WRFDA 4.8.1 for
+the increments of `MU`, `PH` and `PSFC` on this lane, where WRFPLUS's TL gives 0.9993. WRFPLUS's form
+exists only in the test that measures this.
 
 The speed-up on a case-sized grid (`tests/_var4d_mi_speed.py`, a synthetic
 periodic ridge, 256 levels, one 540 s bin, 3 slots, P3a's window on pb's
@@ -1325,6 +1391,51 @@ with value and error 1, `q` with 0.001 and 0.0005):
 - all eight WRF fields of the analysis are `wrfvar_output`'s float32 words to at most 0.5 ulp of the field's
   largest value, on both tiers (the limit is 1 ulp of the field's maximum); where WRFDA's increment is
   non-zero ours is non-zero with correlation at least 0.9999.
+
+The hydrometeors (`qcw`, `qrn`, `qci`, `qsn`, `qgr`, kg/kg) need the control variables below.
+
+## Hydrometeor control variables (opt-in)
+
+`woof var --cloud-cv-options 3` (Python: `analyse(..., be_config=BeConfig(cloud_cv_options=3))`) is
+WRFDA's `cloud_cv_options = 3`: cloud water, rain, ice, snow and graupel join the control variables
+(`v6`-`v10`). WRFDA fixes their statistics in the code: a standard deviation of 0.001 kg/kg and a length
+scale of one grid length, at every level, with no vertical correlation and no balance with the other
+variables. `--cloud-var-scaling` and `--cloud-len-scaling` are its `var_scaling6`-`10` and
+`len_scaling6`-`10` (one value, or five for qc, qr, qi, qs, qg). The default, 0, changes nothing.
+
+`--cloud-cv-options 2` takes the statistics from `be.dat` instead, which must then hold eigenvector and
+length-scale records for `qcloud`, `qrain`, `qice`, `qsnow` and `qgraup`. They are used as those of `v1`-`v4`
+are: the filter, then the vertical modes, truncated by `max_vert_var6`-`10` (99 %;
+`BeConfig(cloud_max_vert_var=...)`). WRFDA's `gen_be_v3` makes them from forecasts with the ice species, and
+its `combine_be_cv7_ccv2` joins them to cv7 statistics with a `w` record; WRFDA reads such a file only
+with `use_cv_w`, while woof passes over the record. `tools/wrfda_oracle/cloud_be.py` joins them to a cv5 file. Such statistics
+give no weight where the forecasts had no cloud, and are averages over cloudy and clear columns, so their
+standard deviations are small (at most 3e-5 kg/kg in the test's); option 3 is the same everywhere.
+
+- The analysis is `max(q + dq, 0)` for the species the first guess has: `QCLOUD` and `QRAIN` (needed),
+  `QICE` with `QSNOW`, and `QGRAUP`. As in WRFDA, negative first-guess values become 0 even without an
+  increment.
+- Of the observations `woof var` reads, only a hydrometeor pseudo observation sees these variables
+  (WRFDA's others are radar and all-sky radiances, not ported). With any other observations the
+  hydrometeors get no increment and the rest of the analysis is option 0's (except with
+  `precondition_cg`, whose weights count the new variables, as WRFDA's do). The option is the base for
+  hydrometeors from an ensemble (`alpha_hydrometeors`), which is not ported yet.
+- 3D-Var, FGAT and the hybrid 3DEnVar take it. The hybrid has dot-product and tier tests but no WRFDA
+  comparison; FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: 4D-Var, 4DEnVar, `multi_inc`, option 1 (total
+  water), `vert_evalue = 2` with option 3, and a scaling of 0 (WRFDA then skips the
+  filter and the standard deviation together).
+
+Against WRFDA 4.8.1 (`tests/test_var_cloud_cv.py`, `WOOF_WRFDA481_CLOUD_DIR`; one pseudo observation of
+each species, 0.001 with error 0.0005, on the tutorial's first guess given the hydrometeors of a WSM6
+forecast; a negative one with `var_scaling8 = 4`, `len_scaling8 = 2.5`; and one on the tutorial's own first
+guess): `J_0`, `|g_0|` and the final `J` agree to 1e-12 relative, and every field of the analysis to one
+binary32 ulp of its largest value. With the tutorial's conventional observations WRFDA's cost and
+gradient are the same with option 3 as with 0, and woof's analysis with option 3 has WRFDA's binary32 words
+in all 13 fields after the same 29 iterations (a manual run, 2026-12-22).
+
+Option 2 was compared in the same way, with statistics from ten 6-h WSM6 forecasts (four times each): one
+observation of each species at the level where it has spread, and a negative one with both scalings and
+`max_vert_var8 = 70`. The same limits hold, and the conventional case again has WRFDA's words.
 
 ## Checked against WRFDA 4.7.1
 
@@ -2035,6 +2146,64 @@ There is no external oracle: MPAS-JEDI has no tangent-linear MPAS. The gates
 (`tests/test_hex_var_window.py`) are finite differences and dot products of every change of
 variables and of the window itself on x1.2562.
 
+### Hex 4D-Var (H9, opt-in, CUDA)
+
+`woof.hex.var.var4d.HexVar4D` is strong-constraint incremental 4D-Var: the control is the
+analysis increment at the window's start, and each observation is compared with the
+forecast at its own slot. `woof.hex.var.window.HexWindowModel` is the forecast: hex's
+v8.4.1 dynamical core and scalar transport in binary32, with the compiled binary64
+tangent linear and adjoint of `woof.hex.ad.compiled` about each outer loop's own run.
+
+```yaml
+cost type: 4dvar
+background: mpasout.window-start.nc     # with w
+tstep: 3600                             # slot spacing
+window model: {dt: 600}                 # seconds, dividing tstep; config: {...} overrides the core's settings
+linearisation: full                     # recommended: the inner loops then use the cost's own derivative
+```
+
+The analysis and increments are valid at the window's start. The receipt gains
+`window_model` (its `dt_s` and settings), and for each outer loop `j_change` beside
+`predicted_j_change`, the inner loop's own prediction; both are printed as the loop ends, and a
+loop that raises J gives the warning `OuterLoopRaisedJ`. The covariance is any 3D kind (static,
+NICAS, RDA).
+
+Limits: CUDA only; global meshes only; no physics in the window (its slots are not the
+full forecast's); no digital filter or model-error term; every step's start state stays in
+host memory. The core runs without horizontal mixing, which the forecast has on by default.
+Refused: a background whose `xtime` is not the window's start, operators that read 2 m, 10 m
+or skin fields (the core does not forecast them), `mode: exact`, ensemble covariances (use
+`4denvar`) and `slot backgrounds`.
+
+**J and the monotonic limiter.** The limiter (on by default, as in the forecast) does not answer to
+grid-scale humidity increments as its tangent linear does (above), so later outer loops can gain
+less than predicted, or raise J. An identical twin on x1.2562, two outer loops of 15 iterations,
+uncorrelated B, humidity observed unless said, change of J in loop 2 (J is about 2,200; g^T B g / 2 bounds how far J ends above
+its minimum):
+
+| Humidity background error | Limiter | Predicted | Actual | g^T B g |
+|---|---|---|---|---|
+| a tenth of the humidity | on | -2.50 | +3.41 | 308 |
+| a tenth of the humidity | off | -0.957 | -0.943 | 0.04 |
+| uniform 1e-3 | on | -22.95 | -10.88 | |
+| uniform 1e-3 | off | -4.93 | -4.06 | |
+| uniform 1e-3, not observed | on | -11.24 | +0.21 | 17 |
+| uniform 1e-3, not observed | off | -2.02 | -0.85 | 3.0 |
+| none | on | -0.580 | -0.572 | 0.02 |
+
+The uniform error is hundreds of times the humidity aloft, and there part of the gain is lost without
+the limiter too, probably to the increments `add_incr` clips at zero (some 900 cells). In the first
+two rows the analysis is closer to the truth than the background and than 4DFGAT's in temperature,
+wind and humidity. With a humidity error scaled to the humidity,
+`config: {config_monotonic: false}` lets the outer loops converge, at the price of a window
+forecast without the limiter.
+
+There is no external oracle. MPAS-JEDI has no tangent-linear MPAS, and WRFDA's 4D-Var is
+another model's. The gates (`tests/test_hex_var_window.py`, `tests/test_hex_var_4dvar.py`)
+are finite differences and dot products of every change of variables and of the window, the
+gradient of the driver's own cost, equality with 4DFGAT for a window that stands still, and
+an identical twin that must beat the background and 4DFGAT.
+
 Gates (x1.2562, MPAS-JEDI's `3dfgat` and `4dfgat` ctests with `MPASstatic` B,
 `tools/mpasjedi_oracle/dump_h6.sh`, `tests/test_hex_var_h6.py`;
 `WOOF_MPASJEDI_H6_DATA` enables the parity tests, no BUMP needed). The dump
@@ -2244,10 +2413,9 @@ same files and test module). Exact mode, Mac host and pb:
   (`alpha_hydrometeors`).
 - `cv_options` other than 5.
 - FGAT with outer loops or PREPBUFR observations.
-- WRFDA's `A2C` and cloud control variables; pseudo-observations other than `u`, `v`, `t`, `q`.
+- WRFDA's `A2C`; `cloud_cv_options = 1`; pseudo-observations of `p`, `tpw`, `ztd` and `ref`.
 - 4D-Var: the multi-resolution driver's outer loops
-  (`multi_inc` with `max_ext_its > 1`), windows longer than one
-  boundary interval, and binomial checkpoint schedules
+  (`multi_inc` with `max_ext_its > 1`), and binomial checkpoint schedules
   for long windows. The window's checkpoint policy is `WindowModel(checkpoint=)`
   (docs/dev/WRFDA-4DVAR-PLAN.md section 6).
 - Nested domains.

@@ -18,8 +18,16 @@ and eigenvectors (global or per-latitude by ``vert_evalue``), and the
 recursive-filter alphas and variance rescaling of
 ``da_rescale_background_errors``.  Every array equals WRFDA's word for word
 (gate O1, ``tests/test_var_be_dat.py``).  ``interpolate_stats``,
-``cloud_cv_options >= 2``, ``use_cv_w`` and WRF-Chem control variables are
-refused by name.
+``use_cv_w`` and WRF-Chem control variables are refused by name.
+
+``cloud_cv_options = 3`` (opt-in) adds the hydrometeor control variables
+``v6``-``v10`` (:data:`HYDRO_KEYS`) in :attr:`RegionalB.hydro` with WRFDA's
+hard-coded statistics: variance 1e-6, a length scale of one grid length, no
+vertical correlation and no balance with ``v1``-``v5``.  Option 2 takes them
+from ``be.dat``: five more eigenvector and length-scale records (``qcloud``,
+``qrain``, ``qice``, ``qsnow``, ``qgraup``), which WRFDA's ``gen_be_v3`` and
+``combine_be_cv7_ccv2`` write, truncated and scaled like ``v1``-``v4``.
+Option 1 (total water) is refused.
 
 Derived from WRFDA 4.7.1 (``var/da/da_setup_structures``), public domain;
 see ``licenses/LICENSE-WRF-public-domain.txt``.
@@ -40,6 +48,7 @@ __all__ = [
     "BeEigen",
     "BeSub",
     "BeConfig",
+    "HYDRO_KEYS",
     "RegionalB",
     "read_be_dat",
     "setup_be_regional",
@@ -49,6 +58,11 @@ __all__ = [
 # Accepted names per control variable, as da_setup_be_regional's select cases.
 _CV3D_NAMES = (("psi", "u"), ("chi_u", "v"), ("t_u", "t"), ("rh_u", "rh"))
 _CV5_NAMES = ("ps_u", "ps")
+#: ``xa%``'s hydrometeor increments, in the order of ``v6``-``v10``.
+HYDRO_KEYS = ("qcw", "qrn", "qci", "qsn", "qgr")
+_HYDRO_NAMES = ("qcloud", "qrain", "qice", "qsnow", "qgraup")
+#: ``da_setup_be_regional``'s hard-coded ``be6..10_eval_glo`` for ``cloud_cv_options = 3``.
+_HYDRO_VARIANCE = 1.0e-6
 # cv_options = 6's nine regression records, by name, in WRFDA's select order.
 _CV6_REGRESSIONS = {
     "regcoeff_psi_chi": "psi_chi",
@@ -191,13 +205,19 @@ class BeDat:
     endian: str
     real_size: int
     sha256: str
+    hydro: tuple = ()  # BeEigen x 5 (qcloud .. qgraup), read with cloud_cv_options = 2
+    rf_lengthscale_hydro: tuple = ()  # 5 arrays (nk,)
 
 
-def read_be_dat(path, cv_options: int = 5) -> BeDat:
+def read_be_dat(path, cv_options: int = 5, cloud_cv_options: int = 0) -> BeDat:
     """Read a WRFDA ``be.dat`` as ``da_setup_be_regional`` does.
 
     ``cv_options`` selects the regression records (5: three, 6: nine named,
     7: none), as in WRFDA, where it comes from the namelist, not the file.
+    ``cloud_cv_options = 2`` reads the hydrometeors' records after the first
+    four variables'.  ``w``'s, which ``combine_be_cv7_ccv2`` always writes, are
+    passed over (WRFDA reads such a file with ``use_cv_w`` only, and otherwise
+    stops at the record).
     """
     if cv_options not in (5, 6, 7):
         raise BeDatError(f"cv_options should be 5, 6, or 7 (got {cv_options})")
@@ -266,7 +286,18 @@ def read_be_dat(path, cv_options: int = 5) -> BeDat:
         eig[idx] = BeEigen(nm, evec_glo, eval_glo, evec_loc, eval_loc)
     if any(e is None for e in eig):
         raise BeDatError("be.dat: a control variable's eigenvectors appear twice")
+    hydro: dict = {}
     nm = rec.name()
+    while cloud_cv_options == 2 and nm in _HYDRO_NAMES + ("w",):
+        if nm in hydro:
+            raise BeDatError(f"be.dat: {nm}'s eigenvectors appear twice")
+        rec.ints(2)
+        hydro[nm] = BeEigen(nm, rec.reals((nk, nk), rsize), rec.reals((nk,), rsize),
+                            rec.reals((nk_alloc, nk_alloc, nb_alloc), rsize), rec.reals((nk_alloc, nb_alloc), rsize))
+        nm = rec.name()
+    if cloud_cv_options == 2 and not set(_HYDRO_NAMES) <= set(hydro):
+        raise BeDatError(f"be.dat: cloud_cv_options = 2 needs eigenvectors for {list(_HYDRO_NAMES)}, "
+                         f"the file has {sorted(hydro) or 'none'}")
     nk_2d, nb2d = (int(v) for v in rec.ints(2))
     evec5 = rec.reals((1, 1), rsize)
     eval5 = rec.reals((1,), rsize)
@@ -286,7 +317,13 @@ def read_be_dat(path, cv_options: int = 5) -> BeDat:
         rfls[idx] = rec.reals((nk,), rsize)
     if any(r is None for r in rfls):
         raise BeDatError("be.dat: a control variable's lengthscales appear twice")
+    hydro_rf: dict = {}
     nm = rec.name()
+    while nm in hydro and nm not in hydro_rf:
+        hydro_rf[nm] = rec.reals((nk,), rsize)
+        nm = rec.name()
+    if set(hydro_rf) != set(hydro):
+        raise BeDatError(f"be.dat: lengthscales for {sorted(hydro_rf)}, eigenvectors for {sorted(hydro)}")
     if nm not in _CV5_NAMES:
         raise BeDatError(f"be.dat: lengthscales for variable {nm!r}; expected ps_u or ps")
     rfls_ps = rec.reals((1,), rsize)
@@ -317,6 +354,8 @@ def read_be_dat(path, cv_options: int = 5) -> BeDat:
         endian=rec.endian,
         real_size=rsize,
         sha256=hashlib.sha256(data).hexdigest(),
+        hydro=tuple(hydro[n] for n in _HYDRO_NAMES) if hydro else (),
+        rf_lengthscale_hydro=tuple(hydro_rf[n] for n in _HYDRO_NAMES) if hydro else (),
     )
 
 
@@ -363,14 +402,14 @@ def write_be_dat(path, be: BeDat, *, endian: str = ">", real_size: int = 8) -> s
         for nm, key in _CV6_REGRESSIONS.items():
             name(nm, 80)
             reals(be.regcoeff[key])
-    for e in list(be.eigen) + [be.eigen_ps]:
+    for e in list(be.eigen) + list(be.hydro) + [be.eigen_ps]:
         name(e.name)
         ints([e.eval_loc.shape[0], e.eval_loc.shape[-1]])
         reals(e.evec_glo)
         reals(e.eval_glo)
         reals(e.evec_loc)
         reals(e.eval_loc)
-    for e, r in zip(be.eigen, be.rf_lengthscale):
+    for e, r in zip(be.eigen + be.hydro, be.rf_lengthscale + be.rf_lengthscale_hydro):
         name(e.name)
         reals(r)
     name(be.eigen_ps.name)
@@ -416,6 +455,11 @@ class BeConfig:
     interpolate_stats: bool = False
     use_rf: bool = True
     cloud_cv_options: int = 0
+    #: ``var_scaling6``-``10`` and ``len_scaling6``-``10`` (qc, qr, qi, qs, qg), read with ``cloud_cv_options >= 2``.
+    cloud_var_scaling: tuple = (1.0,) * 5
+    cloud_len_scaling: tuple = (1.0,) * 5
+    #: ``max_vert_var6``-``10``, read with ``cloud_cv_options = 2``.
+    cloud_max_vert_var: tuple = (99.0,) * 5
     use_cv_w: bool = False
     jb_factor: float = 1.0
 
@@ -446,10 +490,22 @@ class RegionalB:
     cv_options: int = 5
     rf_passes: int = 6  # the passes rf_alpha and the variance scale were normalised for
     be_sha256: str = ""
+    cloud_cv_options: int = 0
+    hydro: tuple = ()  # BeSub x 5 (v6..v10) with cloud_cv_options 2 or 3, else empty
 
     @property
     def cv_mz(self) -> tuple:
         return tuple(s.mz for s in self.v)
+
+    @property
+    def hydro_mz(self) -> tuple:
+        """``v6``-``v10``'s modes, which follow ``v1``-``v5`` in the control vector."""
+        return tuple(s.mz for s in self.hydro)
+
+    @property
+    def hydro_keys(self) -> tuple:
+        """The hydrometeor increments ``U`` makes (:data:`HYDRO_KEYS`, or none)."""
+        return HYDRO_KEYS if self.hydro else ()
 
 
 def _vertical_truncation(max_vert_var: float, eigenval: np.ndarray, mz0: int) -> int:
@@ -518,6 +574,34 @@ def _rescale(be_sub: BeSub, var_scaling: float, len_scaling: float, ds: float,
     return BeSub(be_sub.name, mz, val, be_sub.evec, rf_alpha, be_sub.val_g, be_sub.evec_g, s)
 
 
+def _setup_hydro(c: BeConfig, be: BeDat, b2: np.ndarray, jy: int, kz: int, ds: float) -> tuple:
+    """``v6``-``v10``.  ``cloud_cv_options = 2``: ``be.dat``'s modes, as ``v1``-``v4``; ``3``: every
+    level its own mode with WRFDA's constants, no eigenvectors."""
+    if c.cloud_cv_options == 2 and not be.hydro:
+        raise ValueError("cloud_cv_options = 2 needs a be.dat read with cloud_cv_options = 2")
+    if c.cloud_cv_options == 3 and c.vert_evalue != 1:   # WRFDA sets be6..10_eval_glo only and would read be6..10_eval_loc unset
+        raise ValueError("cloud_cv_options = 3 needs vert_evalue = 1: its hydrometeor statistics are global")
+    out = []
+    for key, scales in (("cloud_var_scaling", c.cloud_var_scaling), ("cloud_len_scaling", c.cloud_len_scaling)):
+        # len_scaling = 0 makes WRFDA skip the filter and the standard deviation with it
+        if len(scales) != 5 or not all(np.isfinite(s) and s > 0.0 for s in scales):
+            raise ValueError(f"{key} needs five positive values (qc, qr, qi, qs, qg), got {scales!r}")
+    if len(c.cloud_max_vert_var) != 5:
+        raise ValueError(f"cloud_max_vert_var needs five values (qc, qr, qi, qs, qg), got {c.cloud_max_vert_var!r}")
+    for n, (name, vs, ls) in enumerate(zip(_HYDRO_NAMES, c.cloud_var_scaling, c.cloud_len_scaling)):
+        if c.cloud_cv_options == 2:
+            e = be.hydro[n]
+            sub = _allocate_be_sub(jy, kz, e.eval_glo, e.evec_glo, e.eval_loc[:, b2].T,
+                                   np.moveaxis(e.evec_loc[:, :, b2], 2, 0), name,
+                                   _vertical_truncation(c.cloud_max_vert_var[n], e.eval_glo, 1), c.vert_evalue)
+            out.append(_rescale(sub, float(vs), float(ls), ds, be.rf_lengthscale_hydro[n] * ds, c.rf_passes))
+            continue
+        sub = BeSub(name, kz, np.full((jy, kz), np.sqrt(_HYDRO_VARIANCE)), np.zeros((jy, kz, 0)), np.ones(kz),
+                    np.full(kz, _HYDRO_VARIANCE), np.zeros((kz, 0)), np.zeros(kz))
+        out.append(_rescale(sub, float(vs), float(ls), ds, np.ones(kz) * ds, c.rf_passes))
+    return tuple(out)
+
+
 def setup_be_regional(be: BeDat, *, ix: int, jy: int, kz: int, ds: float,
                       config: BeConfig = BeConfig()) -> RegionalB:
     """``da_setup_be_regional`` (regional, ``interpolate_stats = .false.``).
@@ -528,7 +612,7 @@ def setup_be_regional(be: BeDat, *, ix: int, jy: int, kz: int, ds: float,
     c = config
     for key, bad in (
         ("interpolate_stats", c.interpolate_stats),
-        ("cloud_cv_options >= 2", c.cloud_cv_options >= 2),
+        (f"cloud_cv_options = {c.cloud_cv_options}", c.cloud_cv_options not in (0, 2, 3)),
         ("use_cv_w", c.use_cv_w),
         ("use_rf = .false. (wavelet B)", not c.use_rf),
         ("vert_corr = 1", c.vert_corr != 2),
@@ -597,5 +681,5 @@ def setup_be_regional(be: BeDat, *, ix: int, jy: int, kz: int, ds: float,
         s = rfls[i] * ds  # be*_rf_lengthscale(1:kz) * xb%ds
         out.append(_rescale(subs[i], vs[i], ls[i], ds, s, c.rf_passes))
     return RegionalB(v=tuple(out), reg=reg, ix=ix, jy=jy, kz=kz, cv_options=c.cv_options,
-                     rf_passes=c.rf_passes,
-                     be_sha256=be.sha256)
+                     rf_passes=c.rf_passes, be_sha256=be.sha256, cloud_cv_options=c.cloud_cv_options,
+                     hydro=_setup_hydro(c, be, b2, jy, kz, ds) if c.cloud_cv_options else ())

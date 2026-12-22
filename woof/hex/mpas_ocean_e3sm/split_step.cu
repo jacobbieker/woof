@@ -502,7 +502,8 @@ extern "C" __global__ void ocn_vmix_vel_implicit_e3sm(
     const int *maxLevelEdgeTop, int nEdges, int nl, rk dt, int dragType, rk bottomDragCoef, rk topDragCoef,
     const rk *bottomDrag, const rk *vegetationManning, const rk *ssh, const rk *bottomDepth, const rk *zMid,
     int thickDragHarmonic, int useVegetation, rk gravity, rk rayleighCoef, rk rayleighBottomCoef,
-    rk rayleighDepthVariable, rk cdMin, rk cdMax, rk zDragMax, rk roughness)
+    rk rayleighDepthVariable, rk cdMin, rk cdMax, rk zDragMax, rk roughness, const rk *landIceFraction,
+    int withLandIce)
 {
     const int iEdge = blockIdx.x * blockDim.x + threadIdx.x;
     if (iEdge >= nEdges) return;
@@ -586,15 +587,16 @@ extern "C" __global__ void ocn_vmix_vel_implicit_e3sm(
             const rk nEdge = M(0.5, A(n[cell1], n[cell2]));
             cd = M(M(gravity, M(nEdge, nEdge)), glibc_pow(column, -1.0 / 3.0));
         }
+        const rk iceEdge = withLandIce ? M(0.5, A(landIceFraction[cell1], landIceFraction[cell2])) : 0.0;
         if (N == Ns) {
-            // 1 + dt*(topCoef*0 + Cd)*sqrt(..)/hDrag ('constant'); dt*Cd otherwise, the same words
-            u[N] = D(u[N], A(1.0, D(M(M(dt, A(M(topDragCoef, 0.0), cd)), ke), hD[N])));
+            // 1 + dt*(topCoef*iceEdge + Cd)*sqrt(..)/hDrag ('constant'); dt*Cd otherwise, the same words
+            u[N] = D(u[N], A(1.0, D(M(M(dt, A(M(topDragCoef, iceEdge), cd)), ke), hD[N])));
             return;
         }
         Cc[Ns] = D(D(M(M(-2.0, dt), visc[Ns + 1]), A(hM[Ns], hM[Ns + 1])), hM[Ns]);
-        // + dt*topCoef*landIceEdgeFraction*sqrt(KE at Nsurf)/hMean ('constant'; the fraction is 0)
+        // + dt*topCoef*landIceEdgeFraction*sqrt(KE at Nsurf)/hMean ('constant'; the coefficient is 0 for the others)
         const rk keS = __dsqrt_rn(A(kineticEnergyCell[cell1 * nl + Ns], kineticEnergyCell[cell2 * nl + Ns]));
-        bT[Ns] = A(S(1.0, Cc[Ns]), D(M(M(M(dt, topDragCoef), 0.0), keS), hM[Ns]));
+        bT[Ns] = A(S(1.0, Cc[Ns]), D(M(M(M(dt, topDragCoef), iceEdge), keS), hM[Ns]));
         rT[Ns] = u[Ns];
         for (int k = Ns + 1; k <= N - 1; ++k) {
             const rk Ak = D(D(M(M(-2.0, dt), visc[k]), A(hM[k - 1], hM[k])), hM[k]);
