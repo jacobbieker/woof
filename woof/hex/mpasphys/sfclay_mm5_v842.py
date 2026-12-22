@@ -1487,7 +1487,8 @@ def run_surface_layer(atmosphere: Mapping, diag_physics: Mapping,
                       sfc_input: Mapping, mesh_density, constants, *,
                       scheme: str, config_len_disp,
                       config_frac_seaice: bool, xice_threshold,
-                      sea_exchange: Mapping | None = None, corrections=(), tofd=None) -> None:
+                      sea_exchange: Mapping | None = None, corrections=(), tofd=None,
+                      ice_regime=None) -> None:
     """MPAS mpas_atmphys_driver_sfclayer.F:839-1088 MM5 driver branches.
 
     Driver switches are the source's fixed values ISFFLX=1, ISFTCFLX=0,
@@ -1501,6 +1502,8 @@ def run_surface_layer(atmosphere: Mapping, diag_physics: Mapping,
         xice_threshold=xice_threshold, corrections=corrections)
     launch_columns(main, constants, scheme=scheme, tofd=tofd)
     if config_frac_seaice:
+        if ice_regime is not None:      # correction RP10 (ice_regime.py): nudging's copy only
+            ice_regime.keep(main[FIELDS.index('regime')], sfc_input['xice'], xice_threshold)
         launch_columns(sea, constants, scheme=scheme, tofd=tofd)
         # MPAS mpas_atmphys_driver_sfclayer.F:260-310 retains these arrays;
         # mpas_atmphys_driver_seaice.F:390-399 consumes the open-water results.
@@ -1654,6 +1657,7 @@ def bind_native_pools(provider, call):
     MPAS_to_physics has prepared the atmospheric globals. Slice their first
     model level and leave all conversion/blending to run_surface_layer.
     """
+    from .ice_regime import holder
     cp = provider.cp
     aliases = {'g': 'gravity', 'rovcp': 'rcp', 'r': 'R_d',
                'ep1': 'ep_1', 'ep2': 'ep_2', 'p1000mb': 'P0'}
@@ -1671,7 +1675,8 @@ def bind_native_pools(provider, call):
                 xice_threshold=provider['scalar_state']['xice_threshold'],
                 sea_exchange=({name: provider.prepared(name + '_sea')
                                for name in SEA_EXCHANGE}
-                              if call.options['config_frac_seaice'] else None))
+                              if call.options['config_frac_seaice'] else None),
+                ice_regime=holder(provider))
 
 
 def run_slot(call):

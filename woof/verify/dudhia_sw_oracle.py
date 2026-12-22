@@ -15,6 +15,7 @@ import numpy as np
 INPUT_FIELDS = ("t", "p", "qv", "qc", "qr", "qi", "qs", "qg", "dz8w", "pii",
                 "rho")
 OUTPUT_FIELDS = ("rthraten", "gsw", "swdown")
+TERM_FIELDS = ("pm2_5_dry", "pm2_5_water", "obscur")
 
 
 def read_inputs_bin(path: Path) -> dict:
@@ -39,6 +40,18 @@ def read_inputs_bin(path: Path) -> dict:
     if off != len(raw):
         raise ValueError(f"{path}: {len(raw) - off} trailing bytes")
     return out
+
+
+def read_terms_bin(path: Path, nz: int, ncol: int) -> dict:
+    """make_terms.py's aerosol (nz, ncol) and obscuration (ncol) words."""
+    raw = np.fromfile(path, "<f4")
+    if raw.size != 2 * nz * ncol + ncol:
+        raise ValueError(f"{path}: {raw.size} words, expected "
+                         f"{2 * nz * ncol + ncol}")
+    n = nz * ncol
+    return {"pm2_5_dry": raw[:n].reshape(nz, ncol).astype(np.float32),
+            "pm2_5_water": raw[n:2 * n].reshape(nz, ncol).astype(np.float32),
+            "obscur": raw[2 * n:].astype(np.float32)}
 
 
 def read_outputs_bin(path: Path, nz: int, ncol: int, ncase: int) -> dict:
@@ -69,11 +82,15 @@ def ulp_distance(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return np.abs(ia - ib)
 
 
-def run_gpu(inputs: dict, *, layout: str = "columns") -> dict:
+def run_gpu(inputs: dict, *, layout: str = "columns",
+            terms: dict | None = None) -> dict:
     """WOOF's Dudhia on every case; outputs in the oracle's own layout.
 
     ``columns``: :func:`woof.core.dudhia.dudhia_shortwave_columns` on
-    top-down ``(ncol, nz)`` columns.  ``adapter``: the production
+    top-down ``(ncol, nz)`` columns.  ``levels``:
+    :func:`woof.core.dudhia.dudhia_shortwave_levels` on bottom-up
+    ``(nz, 1, ncol)`` fields.  ``terms`` (make_terms.py's aerosol and
+    obscuration) go to either; the adapter takes none.  ``adapter``: the production
     :class:`woof.core.dudhia.DudhiaShortwaveRadiation` on woof's own
     bottom-up ``(nz, 1, ncol)`` state, with its packing, Exner division and
     result assembly; only the solar geometry is replaced by the oracle's
@@ -91,16 +108,35 @@ def run_gpu(inputs: dict, *, layout: str = "columns") -> dict:
                   icloud=int(inputs["icloud"][c]))
         solcon = float(inputs["solcon"][c])
         if layout == "columns":
-            dev = [cp.asarray(np.ascontiguousarray(inputs[n][::-1].T))
-                   for n in fields]
-            exner = cp.asarray(np.ascontiguousarray(inputs["pii"][::-1].T))
+            def top_down(a):
+                return cp.asarray(np.ascontiguousarray(a[::-1].T))
+            dev = [top_down(inputs[n]) for n in fields]
+            exner = top_down(inputs["pii"])
+            extra = {} if terms is None else dict(
+                pm2_5_dry=top_down(terms["pm2_5_dry"]),
+                pm2_5_water=top_down(terms["pm2_5_water"]),
+                obscur=cp.asarray(terms["obscur"]))
             heat, sw, g = dudhia.dudhia_shortwave_columns(
                 *dev, cp.asarray(inputs["coszen"]),
                 cp.asarray(inputs["albedo"]), exner=exner, solcon=solcon,
-                **kw)
+                **kw, **extra)
             heat = cp.asnumpy(heat)[:, ::-1].T
             sw, g = cp.asnumpy(sw), cp.asnumpy(g)
+        elif layout == "levels":
+            def grid(a):
+                return cp.asarray(np.ascontiguousarray(a).reshape(nz, 1, ncol))
+            extra = {} if terms is None else dict(
+                pm2_5_dry=grid(terms["pm2_5_dry"]),
+                pm2_5_water=grid(terms["pm2_5_water"]),
+                obscur=cp.asarray(terms["obscur"].reshape(1, ncol)))
+            heat, sw, g = dudhia.dudhia_shortwave_levels(
+                *[grid(inputs[n]) for n in fields],
+                cp.asarray(inputs["coszen"]), cp.asarray(inputs["albedo"]),
+                solcon=solcon, exner=grid(inputs["pii"]), **kw, **extra)
+            heat, sw, g = cp.asnumpy(heat), cp.asnumpy(sw), cp.asnumpy(g)
         elif layout == "adapter":
+            if terms is not None:
+                raise ValueError("the adapter layout takes no aerosol or obscuration")
             heat, sw, g = _run_adapter(inputs, solcon=solcon, **kw)
         else:
             raise ValueError(f"unknown layout {layout!r}")
@@ -196,8 +232,22 @@ def load_fixture(fixture_dir: Path = FIXTURE_DIR) -> tuple[dict, dict]:
     return inputs, wrf
 
 
-def measure(*, layout: str = "columns",
+def load_terms_fixture(fixture_dir: Path = FIXTURE_DIR) -> tuple[dict, dict]:
+    """The aerosol/eclipse oracle on the same columns: (terms, WRF outputs)."""
+    with np.load(fixture_dir / "dudhia-terms.npz") as f:
+        terms = {k: f[k] for k in f.files}
+    with np.load(fixture_dir / "dudhia-terms-wrf461.npz") as f:
+        wrf = {k: f[k] for k in f.files}
+    return terms, wrf
+
+
+def measure(*, layout: str = "columns", terms: bool = False,
             fixture_dir: Path = FIXTURE_DIR) -> dict:
-    """Grade WOOF against the committed fixture; one row per output field."""
+    """Grade WOOF against the committed fixture; one row per output field.
+    ``terms`` grades the aerosol/eclipse oracle instead of the base one."""
     inputs, wrf = load_fixture(fixture_dir)
-    return compare(run_gpu(inputs, layout=layout), wrf, inputs["regime"])
+    extra = None
+    if terms:
+        extra, wrf = load_terms_fixture(fixture_dir)
+    return compare(run_gpu(inputs, layout=layout, terms=extra), wrf,
+                   inputs["regime"])

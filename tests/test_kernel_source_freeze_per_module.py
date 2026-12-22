@@ -1019,9 +1019,12 @@ BASELINE_PINNED: dict[str, str] = {
     # Dudhia shortwave (ra_sw_physics = 1, development branch): every
     # RTHRATEN, GSW and SWDOWN word equals WRF v4.6.1's on the packaged
     # column oracle (tests/test_dudhia_sw_wrf461_parity.py), strict and
-    # default arithmetic.
+    # default arithmetic.  RE-PINNED 2026-12-22: SWRAD's optional WRF-Chem
+    # aerosol (pm2_5_dry/pm2_5_water) and eclipse obscur inputs, graded on
+    # the aerosol/eclipse column oracle (build_terms.sh); without them the
+    # kernel evaluates the same operations as before.
     "dudhia_sw":
-        "00108722243f47127adbe0e1ee97ecebbf6a15972ff59338e6b52dd08dc2596a",
+        "efad5437f4f250aeb3dd418293a65763c1b9f95bd540eda8c191d07ae7bf3839",
     # RE-PINNED 2026-09-20 after three commits moved the file and none
     # re-pinned it (red on every box since 2026-09-13; proof/node-reds-276):
     #   * 07d1ef7e3 (2026-09-12) fix(physics): publish current WDM6
