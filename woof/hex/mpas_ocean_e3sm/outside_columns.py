@@ -13,7 +13,7 @@ word inside it):
   goes down to its deepest cell. ``ocn_init_routines_block`` fills that part
   with -1.0e34, which the AB2 step's init and a split cold start clear again.
   The others keep it (a 'split_explicit' or 'split_implicit' restart, 'RK4'
-  always), and give NaN (the split-implicit solver stops) where the sea bed has an edge with a deeper cell
+  always, a 'split_implicit' cold start on the outermost halo's edges), and give NaN (the split-implicit solver stops) where the sea bed has an edge with a deeper cell
   across one of its vertices.
 
 Correction ``woof_e3sm_outside_columns``:
@@ -30,8 +30,10 @@ Correction ``woof_e3sm_outside_columns``:
 Correct mode refuses by name what it does not clear: a velocity that is not
 finite, or of 1e30 or more, at a level where both the edge's cells have water;
 one beside the water of a single cell where the start reads it, which a split
-or split-implicit restart and 'RK4' do. 'zero', an AB2 restart's init and a
-cold start's set it to zero unread, but for the first level (minLevelEdgeBot)
+or split-implicit restart and 'RK4' do, or leaves it, which a split-implicit
+cold start does on the outermost halo's edges (with ``config_filter_btr_mode`` those take
+``normalBaroclinicVelocity`` as given, checked in its place). 'zero', an AB2 restart's init and a
+cold start's elsewhere set it to zero unread, but for the first level (minLevelEdgeBot)
 of an edge whose cells share no wet level, which a cold start takes as the barotropic velocity
 (without ``config_filter_btr_mode``); a NaN below both, where a vertex reads it (E3SM's fill is not a NaN);
 and the fill itself there when 'given' is set.
@@ -83,10 +85,10 @@ def define(*, pools: dict, configs: dict) -> None:
             field[n_cells] = 0.0
 
 
-def _refuse(where, rows: str, reason: str, declaration: str) -> None:
+def _refuse(where, rows: str, reason: str, declaration: str, knob: str = "normalVelocity") -> None:
     count = int(where.any(axis=1).sum())
     if count:
-        raise ConfigurationRefusal(knob="normalVelocity", value=f"{count} {rows}", reason=reason,
+        raise ConfigurationRefusal(knob=knob, value=f"{count} {rows}", reason=reason,
                                    declaration=declaration)
 
 
@@ -104,12 +106,47 @@ def beside_reads(configs: dict, integrator: str) -> str:
     return "none" if configs.get("config_filter_btr_mode", False) else "first"
 
 
-def check_water(*, pools: dict, configs: dict, beside: str | None = None) -> None:
+def _split_edges(mesh: dict, configs: dict, integrator: str) -> int:
+    """How many edges a cold start splits: every edge, but 'split_implicit'
+    stops at nEdgesHalo(config_num_halos), short of the outermost halo's."""
+    n = int(mesh["nEdges"])
+    if integrator != "split_implicit" or configs.get("config_do_restart", False):
+        return n
+    halos = mesh["nEdgesArray"]
+    return min(n, int(halos[min(int(configs["config_num_halos"]), len(halos) - 1)]))
+
+
+def edges_cleared(mesh: dict, configs: dict, integrator: str) -> int:
+    """How many edges the start clears beside the water, where it clears any
+    (``config_filter_btr_mode`` replaces every edge's velocity)."""
+    return int(mesh["nEdges"]) if configs.get("config_filter_btr_mode", False) \
+        else _split_edges(mesh, configs, integrator)
+
+
+def baroclinic_given(mesh: dict, configs: dict, integrator: str) -> int:
+    """The edges past which ``config_filter_btr_mode`` puts the given
+    ``normalBaroclinicVelocity`` into the velocity."""
+    return _split_edges(mesh, configs, integrator) if configs.get("config_filter_btr_mode", False) \
+        else int(mesh["nEdges"])
+
+
+def check_water(*, pools: dict, configs: dict, beside: str | None = None, cleared: int | None = None,
+                given: int | None = None) -> None:
     """Before the integrator's init, in correct mode: refuse a velocity in the
-    water that is none, or one ``beside`` (:func:`beside_reads`) the water."""
+    water that is none, or one ``beside`` (:func:`beside_reads`) the water;
+    past the first ``cleared`` edges (:func:`edges_cleared`), at every level
+    beside it. Past the first ``given`` edges (:func:`baroclinic_given`) the
+    baroclinic velocity is held to the same."""
     if not quirk_corrections.all_on(configs) or "normalVelocity" not in pools["state"]:
         return  # (without a velocity the init refuses the mesh or stops)
     mesh, n = pools["mesh"], int(pools["mesh"]["nEdges"])
+    if beside is None and given is not None and given < n:
+        baroclinic = pools["state"]["normalBaroclinicVelocity"][:n]
+        read = ~_below(baroclinic, mesh["maxLevelEdgeBot"]) & _unusable(baroclinic)
+        read[:given] = False
+        _refuse(read, "edge(s)", "with config_filter_btr_mode the start takes normalBaroclinicVelocity as the "
+                "velocity of the outermost halo's edges, and one is not finite or is 1e30 or more",
+                "a finite normalBaroclinicVelocity there", knob="normalBaroclinicVelocity")
     u = pools["state"]["normalVelocity"][:n]
     if beside == "none":
         return
@@ -117,10 +154,13 @@ def check_water(*, pools: dict, configs: dict, beside: str | None = None) -> Non
         read = _below(u, mesh["maxLevelEdgeTop"]) & ~_below(u, mesh["maxLevelEdgeBot"])
         if beside == "first":
             first = mesh["minLevelEdgeBot"]
-            read &= _below(u, first - 1) & ~_below(u, first)
+            at_first = _below(u, first - 1) & ~_below(u, first)
+            if cleared is not None:
+                at_first[cleared:] = True
+            read &= at_first
         _refuse(read & _unusable(u), "edge(s)",
                 "a velocity beside the water of one of the edge's cells is not finite or is 1e30 or more",
-                f"a velocity of zero there, as E3SM's start-up sets, or {KEY} = 'zero'")
+                f"a velocity of zero there, or {KEY} = 'zero'")
     else:
         _refuse(~_below(u, mesh["maxLevelEdgeTop"]) & _unusable(u), "edge(s)",
                 "a velocity in the water is not finite or is 1e30 or more", "a finite velocity at every wet level")

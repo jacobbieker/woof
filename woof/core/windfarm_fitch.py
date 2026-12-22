@@ -80,6 +80,11 @@ _SOURCES = ("glibc_flt32.cuh", "glibc_trig_flt32.cuh", "windfarm_fitch.cu")
 #: the WRF-grid module above keeps its bytes.
 CELLS_MODULE_KEY = "woof.core.windfarm_fitch:windfarm_fitch_cells"
 _CELLS_SOURCES = _SOURCES + ("windfarm_fitch_cells.cu",)
+#: WRF v4.8.x's ``windfarm_induction = 1`` branch on columns of unequal area
+#: (``fitch_induction_cells``): its own module, so neither module above
+#: changes a byte.
+INDUCTION_MODULE_KEY = "woof.core.windfarm_fitch:windfarm_fitch_cells_480"
+_INDUCTION_SOURCES = _SOURCES + ("windfarm_fitch_cells_480.cu",)
 _BLOCK = 128
 #: A null device pointer for the kernel's optional arrays.
 _NULL = np.uintp(0)
@@ -299,6 +304,37 @@ def _module(device: int):
     return module
 
 
+def induction_module_source() -> str:
+    """The exact source of the induction module (``fitch_induction_cells``):
+    :func:`module_source` with ``windfarm_fitch_cells_480.cu`` appended."""
+    from woof.core.kernels import _preamble
+
+    root = Path(__file__).parent / "kernels"
+    return _preamble() + "".join(
+        (root / name).read_text(encoding="utf-8")
+        for name in _INDUCTION_SOURCES)
+
+
+@lru_cache(maxsize=None)
+def _induction_module(device: int):
+    """The induction module, compiled exactly as :func:`_module` is."""
+    import cupy as cp
+    from woof import nvrtc_ptx_cache as compiler
+
+    from woof.certify.kernel_manifest import record_module
+    from woof.kernel_compile_notice import observe_module_compile
+
+    source = induction_module_source()
+    with cp.cuda.Device(device), observe_module_compile(INDUCTION_MODULE_KEY):
+        ptx, _ = compiler.compile_using_nvrtc(
+            source, MODULE_OPTIONS, None, "windfarm_fitch_cells_480.cu")
+        module = cp.cuda.function.Module()
+        module.load(ptx.encode() if isinstance(ptx, str) else ptx)
+    record_module(INDUCTION_MODULE_KEY, source=source, options=MODULE_OPTIONS,
+                  module=None)
+    return module
+
+
 @lru_cache(maxsize=None)
 def _cells_module(device: int):
     """The unequal-area module, compiled exactly as :func:`_module` is."""
@@ -347,6 +383,23 @@ def cell_wfdensity(cell_area):
     return xp.float32(1.0) / area
 
 
+def cell_length(cell_area):
+    """The side of each column's square, ``sqrt(float32(area))``: WRF's
+    ``dx`` in the induction branch's cell length along the wind.  An area
+    that is ``float32(dx) * float32(dx)`` gives ``dx`` back exactly."""
+    xp = np
+    try:
+        import cupy as cp
+        if isinstance(cell_area, cp.ndarray):
+            xp = cp
+    except ImportError:  # pragma: no cover - CPU-only installs
+        pass
+    area = xp.ascontiguousarray(xp.asarray(cell_area).astype(xp.float32))
+    if not bool(xp.all(xp.isfinite(area))) or not bool(xp.all(area > 0)):
+        raise ValueError("cell areas must be finite and positive")
+    return xp.sqrt(area)
+
+
 def _f32(xp, array, shape, name):
     out = xp.ascontiguousarray(xp.asarray(array, dtype=xp.float32))
     if out.shape != tuple(shape):
@@ -369,7 +422,7 @@ def launch_fitch(u, v, z_interface, layout: FitchLayout, du, dv, *,
                  dt: float | None = None,
                  tke_factor: float = WINDFARM_TKE_FACTOR, rho=None,
                  power=None, diagnostics=None, cell_area=None,
-                 wfdensity=None):
+                 wfdensity=None, induction: int = 0, dx_cell=None):
     """Add the wind-farm drag to ``du``/``dv`` in place; return the power.
 
     ``u``, ``v`` are mass-point winds (nz, ny, nx), m s-1, as the PBL
@@ -395,9 +448,20 @@ def launch_fitch(u, v, z_interface, layout: FitchLayout, du, dv, *,
     is ``fitch_column`` with each column's area in WRF's ``dx*dx``: the drag
     is divided by the cell volume area*dz.  Without either, the launch is
     the WRF-grid kernel, unchanged.
+
+    ``induction=1`` (columns of unequal area only): WRF v4.8.x's
+    ``windfarm_induction = 1`` branch (``fitch_induction_cells``,
+    ``kernels/windfarm_fitch_cells_480.cu``), the hub speed corrected back to
+    free stream before the coefficients are read.  Its cell length is
+    ``dx_cell`` (each column's :func:`cell_length`, a device array; formed
+    from ``cell_area`` when not given).  ``diagnostics`` then receives
+    ``thrust``, WRF 4.8.x's THRUST (N per cell, 0.5*1.23*V**2*A*Ct over the
+    cell's turbines); ``rho`` and ``overlap`` belong to ``induction=0``.
     """
     import cupy as cp
 
+    if induction not in (0, 1) or type(induction) is not int:
+        raise ValueError("induction is 0 or 1, as WRF's windfarm_induction")
     for name, array in (("du", du), ("dv", dv), ("qke", qke),
                         ("power", power)):
         if array is not None and not isinstance(array, cp.ndarray):
@@ -425,7 +489,18 @@ def launch_fitch(u, v, z_interface, layout: FitchLayout, du, dv, *,
     else:
         _target(power, (ny, nx), "power")
     thrust = overlap = None
-    if diagnostics is not None:
+    if induction:
+        if cell_area is None and wfdensity is None:
+            raise ValueError("induction=1 runs on columns of unequal area: "
+                             "give cell_area (or wfdensity and dx_cell)")
+        if rho is not None:
+            raise ValueError("induction=1 writes WRF 4.8.x's THRUST, which "
+                             "reads no rho")
+        if diagnostics is not None:
+            thrust = cp.empty((ny, nx), dtype=cp.float32)
+    elif dx_cell is not None:
+        raise ValueError("dx_cell is read only by induction=1")
+    if diagnostics is not None and not induction:
         overlap = cp.empty((nz, ny, nx), dtype=cp.float32)
         if rho is not None:
             rho = _f32(cp, rho, (nz, ny, nx), "rho")
@@ -447,6 +522,33 @@ def launch_fitch(u, v, z_interface, layout: FitchLayout, du, dv, *,
             raise ValueError(
                 f"wfdensity must be a contiguous float32 device array of "
                 f"{n} columns")
+        if induction:
+            if dx_cell is None:
+                if cell_area is None:
+                    raise ValueError("induction=1 with wfdensity needs "
+                                     "dx_cell (each column's cell_length)")
+                dx_cell = cp.asarray(cell_length(cell_area))
+            if (not isinstance(dx_cell, cp.ndarray)
+                    or dx_cell.dtype != cp.float32 or dx_cell.size != n
+                    or not dx_cell.flags.c_contiguous):
+                raise ValueError(
+                    f"dx_cell must be a contiguous float32 device array of "
+                    f"{n} columns")
+            _induction_module(cp.cuda.Device().id).get_function(
+                "fitch_induction_cells")(
+                ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,),
+                (u, v, z_w, lay["cell_offsets"], lay["count"], lay["curve"],
+                 lay["hub_height_m"], lay["rotor_diameter_m"],
+                 lay["speeds_ms"], lay["thrust_coefficient"],
+                 lay["power_kw"], lay["nval"], lay["standing_thrust"],
+                 du, dv, qke if qke is not None else _NULL, power,
+                 thrust if thrust is not None else _NULL,
+                 wfdensity, dx_cell, np.float32(0.0 if dt is None else dt),
+                 np.float32(tke_factor), np.int32(nz), np.int32(n),
+                 np.int32(maxvals)))
+            if diagnostics is not None:
+                diagnostics["thrust"] = thrust
+            return power
         _cells_module(cp.cuda.Device().id).get_function("fitch_column_cells")(
             ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,),
             (u, v, z_w, rho if thrust is not None else _NULL,
