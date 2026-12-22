@@ -147,6 +147,7 @@ def run_gpu(case: dict) -> list[np.ndarray]:
 
 
 def load_fixture() -> tuple[dict[str, list[np.ndarray]], dict]:
+    """The oracle's x2i per case and call, and the aborts (case -> MCT's stderr line)."""
     return load_calls(FIXTURE_DIR)
 
 
