@@ -408,11 +408,14 @@ MAX_RRTMGP_FAST_LAYERS = 191
 
 
 def rrtmgp_fast_layers_fit(layers: int) -> bool:
-    """Whether the fast form can compile at ``layers``.  The bound is an NVIDIA
-    card's: the host backend builds past it, and an AMD device has its own,
-    larger shared memory, so neither is held to it."""
-    from woof import hip_backend
-    return int(layers) <= MAX_RRTMGP_FAST_LAYERS or hip_backend.requested() in ("hip", "host")
+    """Whether the fast form's file can compile at ``layers``.  The bound is
+    CUDA's, where one kernel over it fails the whole file.  Metal builds each
+    kernel alone, the host backend has no bound, and an AMD device's is larger
+    and unmeasured, so none of those is held to it.  ``cpu`` is: it only
+    checks a run meant for a card."""
+    from woof import backend
+    return (int(layers) <= MAX_RRTMGP_FAST_LAYERS
+            or backend.requested() not in ("cuda", "hip-nvidia", "cpu"))
 
 
 def rrtmgp_fast_requested() -> str | None:

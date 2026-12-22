@@ -70,15 +70,16 @@ def test_a_column_the_fast_solvers_cannot_compile_is_refused_by_name(monkeypatch
     check(cfg(MAX_RRTMGP_FAST_LAYERS - 1, **sw), p_top=5000.0)
     with pytest.raises(PhysicsVerticalPreflightError, match=f"{switch}=1.*shortwave"):
         check(cfg(MAX_RRTMGP_FAST_LAYERS, **sw), p_top=5000.0)
-    # The bound is CUDA's: an AMD device and the host backend are not held to
-    # it, HIP on an NVIDIA card is.
+    # The bound is CUDA's: an AMD device, Metal and the host backend are not
+    # held to it, HIP on an NVIDIA card is.
     with monkeypatch.context() as m:
-        for free in ("rocm", "host"):
+        for free in ("rocm", "mlx", "host"):
             m.setenv("WOOF_BACKEND", free)
             check(cfg(top + 1), p_top=5000.0)
-        m.setenv("WOOF_BACKEND", "hip-nvidia")
-        with pytest.raises(PhysicsVerticalPreflightError):
-            check(cfg(top + 1), p_top=5000.0)
+        for held in ("hip-nvidia", "cpu"):
+            m.setenv("WOOF_BACKEND", held)
+            with pytest.raises(PhysicsVerticalPreflightError):
+                check(cfg(top + 1), p_top=5000.0)
     # Off by name wins over the umbrella switch.
     monkeypatch.setenv("GPUWM_RRTMG_FAST", "0")
     check(cfg(256), p_top=5000.0)
