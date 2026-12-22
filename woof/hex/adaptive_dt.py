@@ -444,7 +444,9 @@ class HexAdaptiveClock:
             min_dt=options.min_dt, max_dt=options.max_dt, precision=PRECISION)
         self.end = Fraction(end)
         self.frames = sorted({Fraction(value) for value in frames if 0 <= Fraction(value) <= self.end})
-        self.periods = tuple(sorted({Fraction(value) for value in periods if Fraction(value) > 0}))
+        # a period, or (period, the first time it is due after 0): an alarm carried over from an earlier segment
+        pairs = (value if isinstance(value, tuple) else (value, 0) for value in periods)
+        self.periods = tuple(sorted({(Fraction(p), Fraction(first) % Fraction(p)) for p, first in pairs if p > 0}))
         self.elapsed = Fraction(start)
         self.step = 0
         #: The CFL pair the last committed step measured, ``None`` before the first.
@@ -466,8 +468,8 @@ class HexAdaptiveClock:
             if frame > self.elapsed:
                 best = min(best, frame)
                 break
-        for period in self.periods:
-            due = (self.elapsed // period + 1) * period
+        for period, first in self.periods:
+            due = ((self.elapsed - first) // period + 1) * period + first
             best = min(best, due)
         return best
 

@@ -586,7 +586,8 @@ def _host(array) -> np.ndarray:
 
 def refuse_unsupported(*, execution=None, moving=None, physics_map=None) -> None:
     """The runs the seat cannot attach to, refused by name."""
-    if execution is not None:
+    from woof.hex.mpasphys.features_v842 import splits_mesh
+    if splits_mesh(execution):
         raise NotImplementedError(
             "--nn on a same-host partition or an LTS execution: the hex seat runs on one card's whole mesh "
             "(one process, one step clock); run it on one card without --fullstep-local-timestep")

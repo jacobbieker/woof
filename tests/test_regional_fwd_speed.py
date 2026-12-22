@@ -283,12 +283,12 @@ def test_physics_imports_lru_cache_and_uses_size_t_indexing():
 
 def test_smag_w_stress_cache_and_rrtmgp_mcica_stay_untouched():
     dycore_src = (REPO / "woof/core/dycore.py").read_text(encoding="utf-8")
-    start = dycore_src.index("def _smag_w_stress_cache_selected(")
+    start = dycore_src.index("def smag_w_faces_requested(")
     end = dycore_src.index("def launch_wrf_smag2d_hd(", start)
     body = dycore_src[start:end]
     assert "regional_speed" not in body
     assert "GPUWM_FWD_SPEED" not in body
-    assert "GPUWM_SMAG_W_STRESS_CACHE" in body
+    assert 'os.environ.get("GPUWM_SMAG_W_STRESS_CACHE", "1")' in body
 
     rrtmgp_src = (REPO / "woof/core/rrtmgp.py").read_text(encoding="utf-8")
     assert "regional_speed" not in rrtmgp_src
