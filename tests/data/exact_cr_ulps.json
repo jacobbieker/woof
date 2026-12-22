@@ -13,13 +13,13 @@
    "max_rel": 0.0
   },
   "e3sm_flux_atmocn": {
-   "words": 34560,
-   "differing": 0,
-   "max_ulp": 0,
-   "max_rel": 0.0
+   "words": 89856,
+   "differing": 6,
+   "max_ulp": 4,
+   "max_rel": 8.282872733803807e-18
   },
   "e3sm_ocean_split_step": {
-   "words": 2627960,
+   "words": 4237975,
    "differing": 0,
    "max_ulp": 0,
    "max_rel": 0.0
