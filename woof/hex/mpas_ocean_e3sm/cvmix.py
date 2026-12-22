@@ -1,0 +1,327 @@
+"""E3SM v3.2.0 MPAS-Ocean: CVMix's vertical mixing and KPP (RKIND 8).
+
+:func:`coefs_build` is ``ocn_vmix_coefs_cvmix_build`` (E3SM's own
+``mpas_ocn_vmix_cvmix.F`` and the CVMix commit its submodule names,
+52aac958), :func:`mixing_inputs` ``ocn_compute_mixing_input_fields``
+ahead of it, :func:`surface_layer` KPP's part of
+``ocn_diagnostic_solve_surfaceLayer``. The kernels are v8.4.2's
+(``../mpas_ocean/cvmix_v842.cu``) compiled with ``WOOF_E3SM_OCEAN``, and
+``cvmix.cu``. Where E3SM differs from v8.4.2
+(:mod:`woof.hex.mpas_ocean.cvmix_v842`):
+
+* the background is a scheme, ``config_cvmix_background_scheme``: 'none',
+  'constant' or 'BryanLewis' (a profile in depth, the viscosity
+  ``config_cvmix_prandtl_number`` times the diffusivity);
+* KPP's surface layer means weigh each level by its thickness, and the bulk
+  Richardson number's shear takes both velocity components;
+* the Ekman limit (``config_cvmix_kpp_EkmanOBL``) acts under stable forcing
+  off the equator only;
+* the background is not added back inside the boundary layer, and 'MatchBoth'
+  interpolates the interior mixing as Large et al. (1994) do;
+  'ParabolicNonLocal' gives the non-local flux a parabola that starts at one;
+* convection starts below the interface under the boundary layer;
+* KPP's non-local surface fluxes take the runoff's salt and leave out its
+  heat, and the friction velocity comes from ``surfaceStressMagnitude``.
+
+E3SM reads the tracers of those surface fluxes at time level 1, as v8.4.2
+does: ``woof_kpp_surface_flux_time_level = 'current'`` (correct mode) reads
+the step's own.
+
+Refused by name: the wave-driven (Langmuir) options, the latitude-dependent
+background, the enhanced diffusivity off (the pinned CVMix's words there are
+not those of the Apache-2.0-licensed CVMix the port is taken under; NOTICE,
+PROVENANCE), and what E3SM itself stops on.
+"""
+from __future__ import annotations
+
+from functools import lru_cache
+from importlib.resources import files
+
+import numpy as np
+
+from woof import quirk_corrections
+from woof.hex.errors import ConfigurationRefusal
+from woof.hex.mpas_ocean import cvmix_v842, tend_tracer_v842
+from woof.hex.mpas_ocean.tend_v842 import launch_options
+
+from . import constants, land_ice
+
+#: config_cvmix_background_scheme, as ocn_vmix_cvmix_init's cases
+BACKGROUNDS = {
+    **dict.fromkeys(("none", "None", "NONE"), "none"),
+    **dict.fromkeys(("constant", "Constant", "CONSTANT"), "constant"),
+    **dict.fromkeys(("bryanlewis", "bryanLewis", "BryanLewis", "BRYANLEWIS"), "BryanLewis"),
+}
+LATITUDE_DEPENDENT = ("latitude-dependent", "latdep", "Latdep", "latdDep", "LatDep", "LATDEP")
+MATCHINGS = ("SimpleShapes", "MatchBoth", "ParabolicNonLocal")
+#: options whose code the lane does not carry, with the value it carries
+NOT_CARRIED = {
+    "config_cvmix_kpp_use_theory_wave": False,
+    "config_cvmix_kpp_use_active_wave": False,
+    "config_use_active_wave": False,
+    "config_cvmix_kpp_langmuir_mixing_opt": "NONE",
+    "config_cvmix_kpp_langmuir_entrainment_opt": "NONE",
+}
+#: KPP's own fields: what it reads, and what it leaves in the diagnostics
+KPP_FIELDS = {
+    "mesh": ("fCell",),
+    "forcing": ("iceFraction", "penetrativeTemperatureFlux", "surfaceThicknessFluxRunoff"),
+    "tracersSurfaceFlux": ("nonLocalSurfaceTracerFlux",),
+    "diagnostics": ("boundaryLayerDepth", "boundaryLayerDepthSmooth", "indexBoundaryLayerDepth",
+                    "bulkRichardsonNumber", "bulkRichardsonNumberBuoy", "bulkRichardsonNumberShear",
+                    "surfaceBuoyancyForcing", "surfaceFrictionVelocity", "penetrativeTemperatureFluxOBL",
+                    "tracersSurfaceLayerValue", "indexSurfaceLayerDepth"),
+}
+_BLOCK = 128
+
+
+def on(configs: dict) -> bool:
+    return bool(configs.get("config_use_cvmix", False))
+
+
+def kpp_on(configs: dict) -> bool:
+    return bool(configs.get("config_use_cvmix_kpp", False))
+
+
+def _text(configs: dict, knob: str, default: str) -> str:
+    return str(configs.get(knob, default)).strip()
+
+
+def _refuse(knob: str, value, reason: str, declaration: str) -> None:
+    raise ConfigurationRefusal(knob=knob, value=value, reason=reason, declaration=declaration)
+
+
+def check_config(configs: dict) -> None:
+    """Refuse, by name, the CVMix options the lane does not carry or E3SM stops on."""
+    if kpp_on(configs) and not on(configs):
+        _refuse("config_use_cvmix_kpp", True, "E3SM never builds KPP's coefficients with config_use_cvmix off, "
+                "though its tracer tendency still applies the non-local flux", "config_use_cvmix = .true. with KPP")
+    if not on(configs):
+        return
+    for knob, what in cvmix_v842.NO_OP_OPTIONS.items():
+        if configs.get(knob, False) and quirk_corrections.all_on(configs):
+            _refuse(knob, True, f"E3SM only initialises {what}: turning it on changes nothing "
+                    "(config_physics_mode = 'exact' keeps that)", f"{knob} = .false.")
+    scheme = _text(configs, "config_cvmix_background_scheme", "constant")
+    if scheme not in BACKGROUNDS:
+        _refuse("config_cvmix_background_scheme", scheme,
+                "the E3SM lane does not carry the latitude-dependent background yet" if scheme in LATITUDE_DEPENDENT
+                else "E3SM stops: not a background scheme",
+                "config_cvmix_background_scheme = 'none' | 'constant' | 'BryanLewis'")
+    shear = _text(configs, "config_cvmix_shear_mixing_scheme", "PP")
+    if shear not in cvmix_v842.SHEAR_SCHEMES:
+        _refuse("config_cvmix_shear_mixing_scheme", shear, "CVMix stops on a shear scheme other than PP or KPP",
+                "config_cvmix_shear_mixing_scheme = 'PP' | 'KPP'")
+    if configs.get("config_use_cvmix_shear", False) and shear == "PP" and BACKGROUNDS[scheme] == "none":
+        _refuse("config_cvmix_background_scheme", scheme, "E3SM stops: PP shear mixing needs a background",
+                "config_cvmix_background_scheme = 'constant' | 'BryanLewis' with PP shear mixing")
+    if configs.get("config_use_cvmix_convection", False) and not configs.get(
+            "config_cvmix_convective_basedOnBVF", True):
+        _refuse("config_cvmix_convective_basedOnBVF", False,
+                "E3SM stops on convection not based on the Brunt-Vaisala frequency",
+                "config_cvmix_convective_basedOnBVF = .true.")
+    for knob, carried in NOT_CARRIED.items():
+        value = configs.get(knob, carried)
+        if (str(value).strip() if isinstance(carried, str) else value) != carried:
+            _refuse(knob, value, "the E3SM lane does not carry the wave-driven mixing yet", f"{knob} = {carried!r}")
+    if not kpp_on(configs):
+        return
+    if not configs.get("config_cvmix_kpp_use_enhanced_diff", True):
+        _refuse("config_cvmix_kpp_use_enhanced_diff", False,
+                "E3SM's CVMix leaves the interface below the boundary layer at zero when the enhancement is off; the "
+                "Apache-2.0-licensed CVMix this port is taken under keeps the interior value there",
+                "config_cvmix_kpp_use_enhanced_diff = .true.")
+    matching = _text(configs, "config_cvmix_kpp_matching", "SimpleShapes")
+    if matching not in MATCHINGS:
+        _refuse("config_cvmix_kpp_matching", matching, "E3SM stops: not a matching",
+                "config_cvmix_kpp_matching = " + " | ".join(repr(k) for k in MATCHINGS))
+    interp = _text(configs, "config_cvmix_kpp_interpolationOMLType", "quadratic")
+    if interp not in cvmix_v842.INTERPOLATIONS:
+        _refuse("config_cvmix_kpp_interpolationOMLType", interp, "CVMix stops on an interpolation it does not know",
+                "config_cvmix_kpp_interpolationOMLType = 'linear' | 'quadratic' | 'cubic'")
+    extent = float(configs.get("config_cvmix_kpp_surface_layer_extent", 0.1))
+    if not 0.0 < extent <= 1.0:
+        _refuse("config_cvmix_kpp_surface_layer_extent", extent,
+                "CVMix stops outside [0, 1] and divides by it in the unresolved shear at 0",
+                "0 < config_cvmix_kpp_surface_layer_extent <= 1")
+    tend_tracer_v842.kpp_surface_flux_current_level(configs)
+
+
+def check_pools(*, pools: dict, configs: dict) -> None:
+    """Refuse, before the step writes anything, what CVMix would index outside the pools' arrays, and
+    KPP and the boundary-layer smoothing without the fields they read."""
+    if not on(configs):
+        return
+    mesh = pools["mesh"]
+    if len(mesh["nCellsArray"]) < 3:
+        _refuse("config_use_cvmix", True, "E3SM's coefficients run to the cells of the second halo",
+                "a mesh with its halo tables")
+    empty = int((mesh["maxLevelCell"][: int(mesh["nCellsArray"][2])] < 1).sum())
+    if empty:
+        _refuse("config_use_cvmix", True, f"{empty} computed cell(s) have maxLevelCell < 1, where E3SM's mixing "
+                "indexes level 0, outside the column", "every computed cell with maxLevelCell >= 1")
+    if kpp_on(configs):
+        fields = KPP_FIELDS
+    elif configs.get("config_cvmix_use_BLD_smoothing", True):
+        fields = {"diagnostics": ("boundaryLayerDepth", "boundaryLayerDepthSmooth")}
+    else:
+        return
+    for pool, names in fields.items():
+        held = pools.get(pool) or {}
+        missing = [f"{pool}/{name}" for name in names if held.get(name) is None]
+        if missing:
+            knob = "config_use_cvmix_kpp" if kpp_on(configs) else "config_cvmix_use_BLD_smoothing"
+            _refuse(knob, True, "the pools lack " + ", ".join(missing), "the option's fields in the pools")
+
+
+def module_source() -> str:
+    own = files("woof.hex.mpas_ocean_e3sm").joinpath("cvmix.cu").read_text(encoding="utf-8")
+    return "#define WOOF_E3SM_OCEAN 1\n" + cvmix_v842.module_source("r8") + "\n" + own
+
+
+@lru_cache(maxsize=None)
+def _module_on(device: int, options: tuple[str, ...]):
+    import cupy as cp
+    from woof.nvrtc_ptx_cache import compile_using_nvrtc
+
+    image, _ = compile_using_nvrtc(module_source(), options, None, "ocn_cvmix_e3sm.cu")
+    with cp.cuda.Device(device):
+        module = cp.cuda.function.Module()
+        module.load(image.encode() if isinstance(image, str) else image)
+    return module
+
+
+def _launch(name: str, n: int, args: tuple) -> None:
+    import cupy as cp
+    if n > 0:
+        _module_on(cp.cuda.Device().id, launch_options()).get_function(name)(
+            ((n + _BLOCK - 1) // _BLOCK,), (_BLOCK,), args)
+
+
+def surface_layer(*, mesh: dict, layer_thickness, normal_velocity, active_tracers, diagnostics: dict,
+                  configs: dict) -> None:
+    """KPP's surface-layer means: the tracers and the layer's index (owned
+    cells) and the normal velocity (owned edges)."""
+    m, d = mesh, diagnostics
+    i32, depth = np.int32, np.float64(configs["config_cvmix_kpp_surface_layer_averaging"])
+    nl, n_cells, n_edges = int(m["nVertLevels"]), int(m["nCellsArray"][0]), int(m["nEdgesArray"][0])
+    _launch("ocn_kpp_surface_tracers_e3sm", n_cells, (
+        d["tracersSurfaceLayerValue"], d["indexSurfaceLayerDepth"], active_tracers, layer_thickness,
+        m["maxLevelCell"], i32(n_cells), i32(nl), i32(active_tracers.shape[2]), depth))
+    _launch("ocn_kpp_surface_velocity_e3sm", n_edges, (
+        d["normalVelocitySurfaceLayer"], normal_velocity, d["layerThicknessEdgeFlux"], m["maxLevelEdgeTop"],
+        i32(n_edges), i32(nl), depth))
+
+
+def mixing_inputs(*, mesh: dict, layer_thickness, tracers: dict, tracers_level1, tracers_surface_flux: dict,
+                  diagnostics: dict, forcing: dict, configs: dict) -> None:
+    """``ocn_compute_mixing_input_fields``: ``nonLocalSurfaceTracerFlux``,
+    ``surfaceBuoyancyForcing`` and ``surfaceFrictionVelocity`` over
+    ``nCellsHalo(2)``. ``tracers`` is the step's time level, ``tracers_level1``
+    time level 1's ``activeTracers``."""
+    from .diagnostics import surface_expansion
+    m, d, f, flux = mesh, diagnostics, forcing, tracers_surface_flux
+    i32, real = np.int32, np.float64
+    n = int(m["nCellsArray"][2])
+    alpha, beta = surface_expansion(mesh=m, diagnostics=d, tracers=tracers, configs=configs)
+    group = tracers["activeTracers"] if tend_tracer_v842.kpp_surface_flux_current_level(configs) else tracers_level1
+    _launch("ocn_mixing_inputs_e3sm", n, (
+        flux["nonLocalSurfaceTracerFlux"], d["surfaceBuoyancyForcing"], d["surfaceFrictionVelocity"],
+        flux["activeTracersSurfaceFlux"], f["penetrativeTemperatureFlux"], d["penetrativeTemperatureFluxOBL"],
+        f["surfaceThicknessFlux"], f["surfaceThicknessFluxRunoff"], group, layer_thickness, alpha, beta,
+        f["surfaceStressMagnitude"], i32(n), i32(m["nVertLevels"]), i32(group.shape[2]),
+        i32(flux["index_temperatureSurfaceFlux"]), i32(flux["index_salinitySurfaceFlux"]),
+        real(configs["config_flux_attenuation_coefficient"]),
+        real(configs["config_flux_attenuation_coefficient_runoff"]),
+        real(constants.framework_constants(configs)["gravity"]), real(constants.OCEAN["rho_sw"]),
+        f["surfaceThicknessFluxSubglacialRunoff"] if land_ice.runoff_on(configs) else f["surfaceThicknessFluxRunoff"],
+        m["maxLevelCell"], i32(land_ice.runoff_on(configs)), i32(land_ice.kpp_location(configs)),
+        real(configs.get("config_flux_attenuation_coefficient_subglacial_runoff", 0.001))))
+
+
+def _parameters(configs: dict):
+    import cupy as cp
+    # Fortran ignores the trailing blanks of a namelist string
+    text = {k: v.strip() for k, v in configs.items() if k.startswith("config_cvmix") and isinstance(v, str)}
+    real_words, int_words = cvmix_v842.parameter_words(
+        {**configs, **text, "config_density0": constants.OCEAN["rho_sw"]})
+    own = [constants.framework_constants(configs)["gravity"], *(configs[k] for k in (
+        "config_cvmix_prandtl_number", "config_cvmix_BryanLewis_bl1", "config_cvmix_BryanLewis_bl2",
+        "config_cvmix_BryanLewis_transitionDepth", "config_cvmix_BryanLewis_transitionWidth"))]
+    flags = [bool(configs.get("config_cvmix_kpp_EkmanOBL", False)),
+             _text(configs, "config_cvmix_kpp_matching", "SimpleShapes") == "ParabolicNonLocal",
+             background(configs) == "BryanLewis"]
+    return (cp.asarray(np.concatenate([real_words, np.array(own, np.float64)])),
+            cp.asarray(np.concatenate([int_words, np.array(flags, np.int32)])))
+
+
+def background(configs: dict) -> str:
+    return BACKGROUNDS[_text(configs, "config_cvmix_background_scheme", "constant")]
+
+
+def coefs_build(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, configs: dict) -> None:
+    """``ocn_vmix_coefs_cvmix_build`` for one block, in place on the
+    diagnostics' ``vertViscTopOfCell``, ``vertDiffTopOfCell``,
+    ``vertNonLocalFlux`` and, with KPP, the boundary-layer depth, its index
+    and the bulk Richardson numbers."""
+    import cupy as cp
+    m, d = mesh, diagnostics
+    i32, real = np.int32, np.float64
+    h, nl, me = state["layerThickness"], int(m["nVertLevels"]), int(m["edgesOnCell"].shape[1])
+    cells = [int(x) for x in m["nCellsArray"]]
+    visc, diff, nonlocal_flux = d["vertViscTopOfCell"], d["vertDiffTopOfCell"], d["vertNonLocalFlux"]
+    for field in (visc, diff, nonlocal_flux):
+        field[: cells[-1]] = 0
+    if background(configs) == "constant":
+        visc[: cells[2]] = real(configs["config_cvmix_background_viscosity"])
+        diff[: cells[2]] = real(configs["config_cvmix_background_diffusion"])
+    rp, ip = _parameters(configs)
+    n = cells[2]
+    work = cp.zeros(max(n, 1) * cvmix_v842._work_arrays() * (nl + 2), dtype=real)
+    bld = d["boundaryLayerDepth"]
+    if kpp_on(configs):
+        iwork = cp.zeros(max(n, 1) * (nl + 2), dtype=i32)
+        _launch("ocn_cvmix_kpp_stage1_v842", n, (
+            d["bulkRichardsonNumber"], d["bulkRichardsonNumberBuoy"], d["bulkRichardsonNumberShear"], bld, work, iwork,
+            h, state["normalVelocity"], d["potentialDensity"], d["BruntVaisalaFreqTop"], d["surfaceFrictionVelocity"],
+            d["surfaceBuoyancyForcing"], forcing["iceFraction"], m["areaCell"], m["dcEdge"], m["dvEdge"],
+            m["nEdgesOnCell"], m["edgesOnCell"], m["maxLevelCell"], i32(n), i32(nl), i32(me), rp, ip,
+            d["tangentialVelocity"], d["layerThicknessEdgeMean"], m["maxLevelEdgeTop"], m["fCell"]))
+        langmuir, ice = forcing.get("langmuirNumber"), forcing["iceFraction"][:n]
+        if langmuir is not None and not configs.get("config_use_cvmix_fixed_boundary_layer", False):
+            # nothing reads it without the wave options: E3SM's "no waves" value under the sea and land ice
+            open_water = ice < 0.05
+            if land_ice.pressure_on(configs):
+                open_water &= forcing["landIceMask"][:n] == 0
+            langmuir[:n] = cp.where(open_water, langmuir[:n], 1.0e10)
+    if configs.get("config_cvmix_use_BLD_smoothing", True):
+        smooth = d["boundaryLayerDepthSmooth"]
+        # E3SM's smoothing cuts the loops after it to nCellsArray(2), as v8.4.2's
+        n = cells[1]
+        _launch("ocn_cvmix_bld_smooth_v842", n, (
+            smooth, bld, m["nEdgesOnCell"], m["cellsOnCell"], m["cellMask"], m["areaCell"], i32(n), i32(nl), i32(me)))
+        bld[:n] = smooth[:n]
+    _launch("ocn_cvmix_stage2_v842", n, (
+        visc, diff, nonlocal_flux, bld, d["indexBoundaryLayerDepth"], work, h, d["RiTopOfCell"],
+        d["BruntVaisalaFreqTop"], d["surfaceFrictionVelocity"], d["surfaceBuoyancyForcing"], m["maxLevelCell"], i32(n),
+        i32(nl), i32(nonlocal_flux.shape[-1]), i32(int(d.get("index_vertNonLocalFluxTemp", 1)) - 1), rp, ip))
+
+
+def visc_to_edges(*, mesh: dict, diagnostics: dict) -> None:
+    """``ocn_vmix_implicit``'s average of the viscosity onto the owned edges."""
+    n, nl = int(mesh["nEdgesArray"][0]), int(mesh["nVertLevels"])
+    _launch("ocn_cvmix_visc_edge_e3sm", n * nl, (
+        diagnostics["vertViscTopOfEdge"], diagnostics["vertViscTopOfCell"], mesh["cellsOnEdge"],
+        mesh["maxLevelEdgeTop"], np.int32(n), np.int32(nl)))
+
+
+def nonlocal_tend(*, mesh: dict, tend, tracers_surface_flux: dict, diagnostics: dict, configs: dict) -> None:
+    """``ocn_tracer_nonlocalflux_tend`` onto the active tracers' tendency (the implicit solve carries
+    the flux with ``config_cvmix_kpp_nonlocal_with_implicit_mix``)."""
+    if not kpp_on(configs) or configs.get("config_cvmix_kpp_nonlocal_with_implicit_mix", False) \
+            or configs.get("config_disable_tr_nonlocalflux", False):
+        return
+    i32, flux, n = np.int32, diagnostics["vertNonLocalFlux"], int(mesh["nCellsArray"][0])
+    tend_tracer_v842._launch("r8", "ocn_tt_nonlocal_flux_v842", n, (
+        tend, flux, tracers_surface_flux["nonLocalSurfaceTracerFlux"], mesh["maxLevelCell"], i32(n),
+        i32(mesh["nVertLevels"]), i32(tend.shape[2]), i32(flux.shape[-1])))

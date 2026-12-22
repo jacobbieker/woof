@@ -25,7 +25,8 @@
 9. Brunt-Vaisala frequency and the gradient Richardson number;
 10. ``tracersSurfaceValue`` and ``normalVelocitySurfaceLayer`` at the
     minimum levels, the attenuation coefficients, ``pressureAdjustedSSH``
-    (with ``rho_sw`` = SHR_CONST_RHOSW) and ``gradSSH``.
+    (with ``rho_sw`` = SHR_CONST_RHOSW) and ``gradSSH``; with KPP its
+    surface-layer means (:func:`.cvmix.surface_layer`).
 
 Every loop is bounded by the element's minimum and maximum levels, as E3SM
 bounds it. The equation of state is v8.4.2's kernel
@@ -34,9 +35,12 @@ without the expansion coefficients divides by ``bulkMod - p`` where the one
 with them (and v8.4.2) multiplies by its inverse (``density_quotient``). ``gravity`` is ``mpas_constants``' word under
 ``woof_e3sm_framework_constants`` (:mod:`.constants`).
 
-Refused by name: what the E3SM lane's step does not carry yet (land-ice
-pressure, frazil, the vertex kinetic energy, APVM,
-KPP's surface layer, subgrid wetting and drying, spatially variable upwind,
+With land ice (:mod:`.land_ice`) ``surfacePressure`` carries its weight, its
+melt's inputs follow step 10's attenuation coefficients (at the mid-step call
+too) and ``pressureAdjustedSSH`` loses its draft.
+
+Refused by name: what the E3SM lane's step does not carry yet (frazil, the vertex kinetic energy, APVM,
+subgrid wetting and drying, spatially variable upwind,
 a pressure gradient other than 'pressure_and_zmid', an equation of state
 other than 'jm').
 """
@@ -53,7 +57,7 @@ from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 
 from woof import quirk_corrections
 
-from . import constants
+from . import constants, cvmix, land_ice
 
 #: correction key: the Richardson number of a level no edge reaches
 RI_UNSET_KEY = "woof_e3sm_ri_unset_levels"
@@ -83,14 +87,11 @@ THICK_EDGE_DRAG = {"centered": 1, "harmonic-mean": 2}
 #: options E3SM's ocn_diagnostic_solve acts on that the lane does not carry
 #: yet, with the value it carries
 NOT_CARRIED = {
-    "config_land_ice_flux_mode": "off",
     "config_use_frazil_ice_formation": False,
     "config_include_KE_vertex": False,
     "config_apvm_scale_factor": 0.0,
-    "config_use_cvmix_kpp": False,
     "config_use_subgrid_wetting_drying": False,
     "config_use_spatially_variable_upwind": False,
-    "config_subglacial_runoff_mode": "off",
 }
 
 
@@ -173,6 +174,46 @@ def _extent(mesh: dict, name: str, i: int, total: int) -> int:
     return int(arr[i])
 
 
+def _own_eos(*, density, alpha, beta, group, z_mid, deepest, n_cells: int, tracers: dict, displaced: int,
+             relative: int, coeffs: int, configs: dict) -> None:
+    """E3SM's 'linear' or 'wright' equation of state on every level of ``group``."""
+    i32, real = np.int32, np.float64
+    nl, nt = (int(x) for x in group.shape[1:])
+    idx = (i32(tracers["index_temperature"]), i32(tracers["index_salinity"]))
+    if eos_type(configs) == "linear":
+        _launch("ocn_diag_eos_linear_e3sm", n_cells * nl, (
+            density, alpha, beta, group, i32(n_cells), i32(nl), i32(nt), *idx, i32(coeffs),
+            *(real(configs[f"config_eos_linear_{n}"]) for n in ("densityref", "alpha", "beta", "Tref", "Sref"))))
+    else:
+        _launch("ocn_diag_eos_wright_e3sm", n_cells * nl, (
+            density, alpha, beta, group, z_mid, deepest, i32(n_cells), i32(nl), i32(nt), *idx, i32(displaced),
+            i32(relative), i32(coeffs), real(constants.OCEAN["rho_sw"]),
+            real(constants.framework_constants(configs)["gravity"]), real(configs["config_eos_wright_ref_pressure"])))
+
+
+def surface_expansion(*, mesh: dict, diagnostics: dict, tracers: dict, configs: dict) -> tuple:
+    """The top layer's expansion and contraction coefficients at
+    ``tracersSurfaceValue`` (the equation of state's 'surfaceDisplaced'
+    type; KPP reads its first level only), one word a cell."""
+    import cupy as cp
+    surface = cp.ascontiguousarray(diagnostics["tracersSurfaceValue"])[:, None, :]
+    shape = surface.shape[:2]
+    density, alpha, beta = (cp.zeros(shape, dtype=np.float64) for _ in range(3))
+    one = cp.ones(shape[0], dtype=np.int32)
+    if eos_type(configs) == "jm":
+        eos_v842.equation_of_state_density(
+            mesh={"maxLevelCell": one, "refBottomDepth": mesh["refBottomDepth"][:1]}, active_tracers=surface,
+            tracers_surface_value=surface[:, 0], index_temperature=int(tracers["index_temperature"]),
+            index_salinity=int(tracers["index_salinity"]), density=density, k_displaced=0,
+            displacement_type="relative", configs={**configs, "config_eos_type": "jm"},
+            thermal_expansion_coeff=alpha, saline_contraction_coeff=beta)
+    else:
+        _own_eos(density=density, alpha=alpha, beta=beta, group=surface,
+                 z_mid=cp.ascontiguousarray(diagnostics["zMid"][:, :1]), deepest=one, n_cells=shape[0],
+                 tracers=tracers, displaced=0, relative=1, coeffs=1, configs=configs)
+    return alpha[:, 0], beta[:, 0]
+
+
 def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagnostics: dict, forcing: dict,
                      vertical_mesh: dict, configs: dict, full: bool = True) -> None:
     """E3SM's ``ocn_diagnostic_solve`` for one block, in place on
@@ -246,9 +287,10 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
         d["normalizedRelativeVorticityCell"], nrv_vertex, *vertex_to_cell, i32(cells_h1), i32(nl), i32(me),
         i32(vd)))
 
-    sp = f["seaIcePressure"]
+    sp, ice = f["seaIcePressure"], land_ice.pressure_on(configs)
     _launch("ocn_diag_surface_pressure_e3sm", nc, (
-        d["surfacePressure"], f["atmosphericPressure"], sp, sp, sp, i32(nc), i32(0), i32(0)))
+        d["surfacePressure"], f["atmosphericPressure"], sp, sp, f["landIcePressure"] if ice else sp, i32(nc), i32(0),
+        i32(ice)))
 
     # the equation of state: every level of nCellsAll cells
     every_level = cp.full(m["maxLevelCell"].shape, nl, dtype=np.int32)
@@ -267,22 +309,12 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
         eos_v842.equation_of_state_density(density=d["displacedDensity"], k_displaced=1,
                                            displacement_type="relative", density_quotient=True, **eos_args)
     else:
-        nt_eos = int(act.shape[2])
-        idx = (i32(tracers["index_temperature"]), i32(tracers["index_salinity"]))
         for out, k_disp, relative, coeffs in ((d["density"], 0, 1, 1), (d["potentialDensity"], 1, 0, 0),
                                               (d["displacedDensity"], 1, 1, 0)):
             alpha = d["inSituThermalExpansionCoeff"] if coeffs else out
             beta = d["inSituSalineContractionCoeff"] if coeffs else out
-            if kind == "linear":
-                _launch("ocn_diag_eos_linear_e3sm", nc * nl, (
-                    out, alpha, beta, act, i32(nc), i32(nl), i32(nt_eos), *idx, i32(coeffs),
-                    *(real(configs[f"config_eos_linear_{n}"]) for n in ("densityref", "alpha", "beta", "Tref",
-                                                                         "Sref"))))
-            else:
-                _launch("ocn_diag_eos_wright_e3sm", nc * nl, (
-                    out, alpha, beta, act, d["zMid"], m["maxLevelCell"], i32(nc), i32(nl), i32(nt_eos), *idx,
-                    i32(k_disp), i32(relative), i32(coeffs), rho_sw, gravity,
-                    real(configs["config_eos_wright_ref_pressure"])))
+            _own_eos(density=out, alpha=alpha, beta=beta, group=act, z_mid=d["zMid"], deepest=m["maxLevelCell"],
+                     n_cells=nc, tracers=tracers, displaced=k_disp, relative=relative, coeffs=coeffs, configs=configs)
 
     _launch("ocn_diag_pressure_e3sm", nc, (
         d["pressure"], d["surfacePressure"], d["density"], h, m["minLevelCell"], m["maxLevelCell"], i32(nc), i32(nl),
@@ -302,14 +334,22 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
         d["tracersSurfaceValue"], act, m["minLevelCell"], i32(nc), i32(nl), i32(nt)))
     _launch("ocn_diag_surface_velocity_e3sm", ne, (
         d["normalVelocitySurfaceLayer"], u, m["minLevelEdgeBot"], i32(ne), i32(nl)))
+    ice_state = dict(mesh=m, state=state, tracers=tracers, diagnostics=d, forcing=f, configs=configs)
     if not full:
+        land_ice.input_fields(**ice_state)
         return
     _launch("ocn_diag_attenuation_e3sm", cells_h1, (
         d["surfaceFluxAttenuationCoefficient"], d["surfaceFluxAttenuationCoefficientRunoff"], i32(cells_h1),
         real(configs["config_flux_attenuation_coefficient"]),
         real(configs["config_flux_attenuation_coefficient_runoff"])))
+    if configs.get("config_use_cvmix_kpp", False):
+        cvmix.surface_layer(mesh=m, layer_thickness=h, normal_velocity=u, active_tracers=act, diagnostics=d,
+                            configs=configs)
+    land_ice.attenuation(mesh=m, diagnostics=d, configs=configs)
+    land_ice.input_fields(**ice_state)
     _launch("ocn_diag_pressure_adjusted_ssh_e3sm", cells_h1, (
-        d["pressureAdjustedSSH"], state["ssh"], sp, i32(cells_h1), real(gravity * rho_sw)))
+        d["pressureAdjustedSSH"], state["ssh"], sp, d["landIceDraftForSsh"] if ice else sp, i32(cells_h1), i32(ice),
+        real(gravity * rho_sw)))
     _launch("ocn_diag_grad_ssh_e3sm", edges_h1, (
         d["gradSSH"], d["pressureAdjustedSSH"], m["dcEdge"], m["cellsOnEdge"], m["edgeMask"], m["minLevelEdgeBot"],
         i32(edges_h1), i32(nl)))

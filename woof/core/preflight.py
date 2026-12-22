@@ -3925,6 +3925,8 @@ UNMEASURED_KERNEL_MODULES = frozenset({
     # woof/core/windfarm_fitch.py _cells_module) is compiled after
     # windfarm_fitch.cu, whose helpers it calls; NVRTC refuses it alone.
     "windfarm_fitch_cells",
+    # Its WRF v4.8.x induction branch (_induction_module), the same way.
+    "windfarm_fitch_cells_480",
     })
 
 #: Priced units whose committed ``.cu`` compiles only through its own
@@ -4206,6 +4208,14 @@ CHAINED_TRANSLATION_UNIT_FRAMES: dict[str, ChainedTranslationUnitFrame] = {
         module="windfarm_fitch_cells_composed",
         max_local_size_bytes=0,
         covers=frozenset({"windfarm_fitch_cells"})),
+    # The fitch_wrf induction branch (windfarm_induction = 1): glibc_flt32.cuh
+    # + glibc_trig_flt32.cuh + windfarm_fitch.cu + windfarm_fitch_cells_480.cu
+    # through woof/core/windfarm_fitch.py's _induction_module.
+    # fitch_induction_cells keeps no per-level array.
+    "windfarm_fitch_cells_480_composed": ChainedTranslationUnitFrame(
+        module="windfarm_fitch_cells_480_composed",
+        max_local_size_bytes=0,
+        covers=frozenset({"windfarm_fitch_cells_480"})),
     # Direct no-FTZ units compose their math and radar headers. The column
     # was measured at zero local bytes on sm_120, NVRTC 12.9.86. The radar
     # ceiling includes the shared radar exports and is checked by the oracle.
