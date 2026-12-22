@@ -1066,7 +1066,9 @@ With the retrieved hydrometeors (`cloud_cv_options = 3`), in the same way:
 | `rhv` only, no conventional, `--radar-null-echo`, fixed errors (`--radar-rhv-errors`) | 120850.951 | 9254.920 (26) |
 | FGAT, 7 slots, conventional + `rv,rhv`, `--radar-null-echo` | 68720.834 | 46646.483 (32) |
 
-RHV_SIZES
+On the synthetic case with conventional data, `rv,rhv` and no `--radar-null-echo`, the corrections change rain by at most
+2.1 g/kg and snow and graupel by at most 1.2 g/kg (RMS 0.03 g/kg, of 0.13), and
+the winds by at most 0.012 m/s. In the FGAT run they change rain by at most 0.17 g/kg and the winds by 0.003 m/s.
 
 Three more faults are corrected by default and kept in exact mode. With `radar_non_precip_opt = 0`
 ("off") WRFDA still retrieves from echo-free levels, and so assimilates zero rain, snow and graupel there. At
