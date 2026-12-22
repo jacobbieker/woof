@@ -1,5 +1,8 @@
 """Opt-in code (``optional/``, :mod:`woof.optin`) is in neither wheel, nor the sdist, nor a container.
 
+This holds the ``optional/`` folder to that. The libm and powf opt-ins under
+``tools/`` stay in the checkout and so in an image built from it.
+
 The fork allows code under licences the default distributions cannot carry
 only as explicit opt-ins (the glibc 2.39 libm transcription, #145, set the
 pattern): the source sits under ``optional/<name>`` outside every package,
@@ -119,6 +122,9 @@ def _kept_out(path: str, patterns: list[str]) -> bool:
     last pattern that matches (``!`` keeps) decides."""
     out = False
     parts = path.split("/")
+    for pattern in patterns:  # only the forms the rule below reads as Docker does
+        assert not pattern.lstrip("!").startswith("./") and "**" not in pattern.lstrip("!").removeprefix("**/")
+        assert not (pattern.lstrip("!").startswith("**/") and "/" in pattern.lstrip("!")[3:]), pattern
     for pattern in patterns:
         keep, pattern = pattern.startswith("!"), pattern.lstrip("!").strip("/")
         above = ["/".join(parts[:i]) for i in range(1, len(parts) + 1)]

@@ -31,8 +31,9 @@ Run the build from the repository root. `deploy/Dockerfile.dockerignore`
 keeps `.git`, `.pixi`, the cargo `target/` directories and `optional/` out of
 the build context. `optional/` holds the opt-ins under other licences
 (WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP), so no image carries
-them. To use one in a container, mount `optional/` from your checkout and set
-`WOOF_OPTIONAL_ROOT` to it along with the opt-in's own switch.
+them. To use one in a container, mount `optional/` from your checkout at
+`/opt/woof/optional` and set the opt-in's own switch. The opt-ins under `tools/`
+(the glibc 2.39 libm and the CUDA `powf`) are still copied with the checkout.
 
 | Stage | What it does |
 |---|---|
