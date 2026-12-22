@@ -337,6 +337,7 @@ def test_the_comparison_is_not_vacuous(run):
         names = [row.name for row in run.runtime.rows]
         so2, sulf = lifted[names.index("so2")], lifted[names.index("sulf")]
         assert sulf.max() > 0.0, "no SO2 was oxidized to sulfate"
+        assert run.runtime.state.qi is not None, "the column's cloud ice never reached the sulfur step"
         assert so2[:-1].max() < SO2_PPMV, "SO2 was never consumed"
         tcosz = [v for k, v in last["arrays"].items() if k.endswith("sulfur_tcosz")][0][0]
         assert (tcosz > 0).all()
