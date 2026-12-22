@@ -246,6 +246,9 @@ def register_cli(subparsers):
                    help="the TL start's g_ph: zero as WRFDA (default) or the opt-in hydrostatic g_ph")
     v.add_argument("--var4d-multi-interval", action="store_true",
                    help="allow a window past the boundary file's first interval (woof's own: WRFDA stops there)")
+    v.add_argument("--var4d-adaptive-step", action="store_true",
+                   help="allow the namelist's use_adaptive_time_step: loop 1's forecast chooses the steps, and the "
+                        "later loops, the TL and the AD repeat them (woof's own: WRFDA has no reference for it)")
     v.add_argument("--var4d-lbc", action="store_true",
                    help="WRFDA var4d_lbc: the boundary at the window's end in the control (needs "
                         "--var4d-lbc-first-guess and --var4d-lbc-out)")
@@ -675,6 +678,7 @@ _VAR4D_FLAGS = (("--var4d-bin", "var4d_bin", None), ("--time-step", "time_step",
                 ("--namelist", "namelist", None), ("--scheme", "scheme", []), ("--work", "work", None),
                 ("--wrfvar-output", "wrfvar_output", None),
                 ("--var4d-multi-interval", "var4d_multi_interval", False),
+                ("--var4d-adaptive-step", "var4d_adaptive_step", False),
                 ("--var4d-lbc", "var4d_lbc", False), ("--var4d-lbc-first-guess", "var4d_lbc_first_guess", None),
                 ("--var4d-lbc-out", "var4d_lbc_out", None), ("--var4d-lbc-end", "var4d_lbc_end", "total"),
                 ("--var4d-hybrid-increment", "var4d_hybrid_increment", "add"),
@@ -843,6 +847,13 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     if args.nl_model == "window" and args.tl != "window":
         raise ValueError("--nl-model window runs the TL window's own base: it needs --tl window")
     forecast = args.tl == "window" or trajectory == "forecast" or args.max_ext_its > 1
+    if args.var4d_adaptive_step:
+        if args.tl != "window" and trajectory != "forecast":
+            raise ValueError("--var4d-adaptive-step: loop 1 runs no forecast to choose the steps (--tl identity "
+                             "with --fgat-first-guess)")
+        if jcdfi is not None:
+            raise ValueError("--var4d-adaptive-step with --jcdfi-use or --jcdfi-diag: WRF's digital-filter weights "
+                             "are for equal steps")
     plan = None
     if forecast:
         need = [f for f, v in (("--boundary", args.boundary), ("--namelist", args.namelist)) if v is None]
@@ -912,6 +923,8 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
                       namelist={"name": Path(args.namelist).name, "sha256": _sha256(args.namelist)})
         if plan["schemes"]:
             recipe["schemes"] = plan["schemes"]
+        if args.var4d_adaptive_step:
+            recipe["adaptive_step"] = True
         if args.tl == "window":
             from woof import wrf_exact
             from woof.grad.wrfplus import _fused
@@ -950,7 +963,7 @@ def _var4d_forecast(args, plan: dict, kw: dict, work: Path, write) -> None:
                           nslots=len(args.fgat_obs), steps_per_slot=plan["steps_per_slot"],
                           time_step=var4d.time_step, window=args.tl == "window", nonlinear=args.nl_model,
                           scheme_selectors=plan["schemes"], write=write,
-                          multi_interval=args.var4d_multi_interval)
+                          multi_interval=args.var4d_multi_interval, adaptive_step=args.var4d_adaptive_step)
     if args.tl == "window" or plan["trajectory"] == "forecast":
         first = model.first()
         if plan["trajectory"] == "forecast":

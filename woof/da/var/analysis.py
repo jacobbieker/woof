@@ -1203,7 +1203,16 @@ def _fgat_refusals(obs, fgat, first_guess, *, window_minutes, time_window, max_e
                                  f"the window's end {window['time_window_max'][:19]}")
         bins = check_var4d_bins(window["time_window_min"], window["time_window_max"], len(fgat),
                                 var4d_bin=var4d.var4d_bin, time_step=var4d.time_step)
-        sps = getattr(var4d.model, "sps", None)
+        uneven = getattr(var4d.model, "slot_steps", None) is not None   # the model's own steps (adaptive)
+        if uneven and var4d.jcdfi is not None and var4d.jcdfi.active:
+            raise NotImplementedError("4D-Var: var4d.jcdfi with an adaptive time step: WRF's digital-filter "
+                                      "weights (dfcoef) are for equal steps")
+        if uneven:
+            at = var4d.model.slot_seconds
+            if any(abs(t - n * bins["var4d_bin"]) > 1e-3 for n, t in enumerate(at)):
+                raise ValueError(f"4D-Var: the window model's slots are at {list(at)} s, not every var4d_bin = "
+                                 f"{bins['var4d_bin']} s")
+        sps = None if uneven else getattr(var4d.model, "sps", None)
         if sps is not None and bins["steps_per_bin"] is not None and sps != bins["steps_per_bin"]:
             raise ValueError(f"4D-Var: the window model reads a slot every {sps} steps, but var4d_bin / time_step "
                              f"= {bins['var4d_bin']} / {var4d.time_step} = {bins['steps_per_bin']}")
