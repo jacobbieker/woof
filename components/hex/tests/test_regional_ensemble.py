@@ -874,3 +874,38 @@ def test_the_global_door_s_member_looks_keep_their_words_and_a_member_may_name_i
                     threading.Semaphore(1))
     assert looks["m001"]["case"] == "q-2026120700"
     assert looks["m001"]["extra"] == ["--brand", "WOOF Hex · Region 3 km", "--region", "r"]
+
+
+def test_branch_words_on_the_regional_door_plan_one_control(tmp_path):
+    args, _ = _args(*CASE, "--source", "rrfs", "--work-dir", str(tmp_path), "--members", "4", "--branch-at-hours", "2")
+    assert re_.ensemble_requested(args)
+    _start, requests = re_.member_requests(args, tmp_path)
+    assert [r["key"] for r in requests] == ["rrfs"]
+    for words, match in ((("--members", "1-3", "--branch-at-hours", "2"), "count of at least 2"),
+                         (("--members", "3", "--branch-at-hours", "2", "--lagged", "0,6"), "own start")):
+        args, _ = _args(*CASE, "--source", "rrfs", "--work-dir", str(tmp_path), *words)
+        with pytest.raises(re_.RegionalEnsembleRefusal, match=match):
+            re_.member_requests(args, tmp_path)
+    args, _ = _args(*CASE, "--source", "rrfs-ens", "--work-dir", str(tmp_path), "--members", "3", "--branch-at-hours", "2")
+    with pytest.raises(re_.RegionalEnsembleRefusal, match="own start"):
+        re_.member_requests(args, tmp_path)
+
+
+def test_branch_members_share_the_controls_start_and_are_registered(tmp_path):
+    record, planned = _record(tmp_path)
+    args, _ = _args(*CASE, "--source", "rrfs", "--work-dir", str(tmp_path), "--members", "3", "--branch-at-hours", "2")
+    control = {"run_id": "m001", "member": None, "init": "/x/init.nc", "lbc_dir": "/x/lbc", "init_source": "s",
+               "start_time": "2026-12-07_00:00:00", "hours": 6.0, "history_from_minutes": 0,
+               "provenance": {"source": "rrfs", "source_cycle": "2026-12-07T00", "source_member": None,
+                              "lead_hours": 0, "lag_hours": 0, "valid_time": "2026-12-07_00:00:00"}}
+    value = {}
+    members = re_._branch_members(args, value, record, [control])
+    assert [m["run_id"] for m in members] == ["m001", "b001", "b002"]
+    assert all(m["init"] == "/x/init.nc" and m["lbc_dir"] == "/x/lbc" for m in members)
+    assert value["branch"]["fanout"] == [3] and value["branch"]["seconds"] == [7200.0]
+    assert {"b001", "b002"} <= {m["key"] for m in record.data["members"]}
+    assert record.member("b001")["work_dir"] == str(tmp_path / "RUN" / "members" / "b001")
+    assert record.member("b001")["outcome"] == "missing"
+    args, _ = _args(*CASE, "--source", "rrfs", "--work-dir", str(tmp_path), "--members", "3", "--branch-at-hours", "6")
+    with pytest.raises(re_.RegionalEnsembleRefusal, match="not before the end"):
+        re_._branch_members(args, {}, record, [control])

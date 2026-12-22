@@ -4816,6 +4816,12 @@ key, increment and lineage row (`gpuwm-member-provenance.v2`
 `branch_lineage` with the branch key), the frame weights before and after H
 and the cost fraction.
 
+`woof hex regional --members N --branch-at-hours H` does the same for a
+region: only the control (the start row itself) is prepared; N-1 more rows
+share its start and boundaries, are registered in `ensemble.json` as `b001`,
+`b002`, ... and restore its checkpoint. A source with members and `--lagged`
+are refused; a lost member is not retried alone (it needs the control).
+
 Branch trees: `--branch-at-hours 3,6 --branch-fanout 3,2 --members 6`
 branches again at each later hour. At each time every member alive spawns
 K-1 children (K descendants each, itself included), each carrying 1/K of its
