@@ -157,9 +157,12 @@ def test_an_absent_hail_table_is_refused_at_the_door(monkeypatch, tmp_path):
 
     monkeypatch.setenv("WOOF_THOMPSON_HAIL_TABLE_ROOT", str(tmp_path))
     monkeypatch.setattr(hail, "ensure_thompson_hail_tables", fail)
+    asked = []
+    monkeypatch.setattr("woof.tables.ensure", asked.append)
     problem = forecast_door.microphysics_table_problem(_generic_row(monkeypatch, 38))
     assert "generic_row runs mp_physics=38" in problem and "qr_acr_qg_mp38V1.dat" in problem
     assert "no gfortran" in problem and "fetch-tables" in problem
+    assert asked == [["thompson28"]]  # the classic and aerosol caches the same call reads
     (tmp_path / "qr_acr_qg_mp38V1.dat").write_bytes(b"")
     assert forecast_door.microphysics_table_problem(_generic_row(monkeypatch, 38)) is None
 

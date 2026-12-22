@@ -3487,9 +3487,12 @@ def microphysics_table_problem(backend_row) -> str | None:
         number = int(scheme.split("=", 1)[1])
         try:
             if number == 38:
+                from woof import tables
                 from woof.physics_compat import thompson_hail_table_root
                 from woof.thompson_density_tables import stage_hail_table_for_run
 
+                # The aerosol half of the call reads the classic root too (the mp28 set), beside the hail root.
+                tables.ensure(["thompson28"])
                 stage_hail_table_for_run(thompson_hail_table_root())
             elif number == 55:
                 from woof.core.ishmael import require_tables
