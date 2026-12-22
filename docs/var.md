@@ -1442,6 +1442,21 @@ Option 2 was compared in the same way, with statistics from ten 6-h WSM6 forecas
 observation of each species at the level where it has spread, and a negative one with both scalings and
 `max_vert_var8 = 70`. The same limits hold, and the conventional case again has WRFDA's words.
 
+4D-Var was compared on lane L0 (above) with option 3 (`NL_SET=wrfvar7.cloud_cv_options=3`,
+`tests/_var4d_l0.py`, 2026-12-22). As there, the slots are woof's own forecast, so this is agreement to a
+tolerance, and it is as close as the same lane's with option 0:
+
+| | woof / WRFDA (relative) |
+|---|---|
+| `J0` | 57236.80 / 57214.72 (3.9e-4) |
+| `|grad J0|` | 1788.01 / 1646.65 (8.6e-2) |
+| final `J` | 35834.05 / 35845.54 (3.2e-4) |
+| iterations | 40 / 34 |
+| increment correlation | U 0.9991, V 0.9993, T 0.9986, MU 0.9971, PH 0.9973, QVAPOR 0.956, QCLOUD 0.990, QRAIN 0.990 |
+| increment rms ratio | within 1.1%; QCLOUD and QRAIN 3.2% |
+
+Option 2 in 4D-Var has not been compared with WRFDA.
+
 ## Checked against WRFDA 4.7.1
 
 The reference is a serial GNU WRFDA 4.7.1 on the WRFDA tutorial case:
