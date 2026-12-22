@@ -82,6 +82,51 @@ def test_the_adapter_keeps_the_column_route_when_a_merge_applies(merge):
 @pytest.mark.gpu
 @requires_gpu
 def test_dudhia_adapter_in_place_equals_column_route_word_for_word(monkeypatch):
+    adapter, atmosphere, fields, state, cfg, dudhia = _adapter_case()
+    import cupy as cp
+    assert dudhia.in_place_applies(cfg, atmosphere, icloud=adapter.icloud)
+    out_ip = adapter(atmosphere=atmosphere, fields=fields, state=state, cfg=cfg)
+    monkeypatch.setattr(dudhia, "in_place_applies", lambda *a, **k: False)
+    out_col = adapter(atmosphere=atmosphere, fields=fields, state=state, cfg=cfg)
+    for attr in ("rthratensw", "swdown", "gsw"):
+        a = cp.asnumpy(getattr(out_ip, attr))
+        b = cp.asnumpy(getattr(out_col, attr))
+        assert np.isfinite(a).all() and float(np.abs(a).max()) > 0.0, attr
+        assert a.tobytes() == b.tobytes(), attr
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_dudhia_adapter_dims_inside_the_kernel_on_both_routes(monkeypatch):
+    """ecobsc reaches the kernel as obscur: zero is the no-eclipse words, 1 is night."""
+    import cupy as cp
+    adapter, atmosphere, fields, state, cfg, dudhia = _adapter_case()
+    assert adapter.native_eclipse
+    ny, nx = fields["albedo"].shape
+
+    def run(obscur, in_place):
+        f = dict(fields)
+        if obscur is not None:
+            f["ecobsc"] = cp.full((ny, nx), obscur, dtype=cp.float32)
+        monkeypatch.setattr(dudhia, "in_place_applies", (lambda *a, **k: True) if in_place
+                            else (lambda *a, **k: False))
+        out = adapter(atmosphere=atmosphere, fields=f, state=state, cfg=cfg)
+        return [cp.asnumpy(getattr(out, a)) for a in ("rthratensw", "swdown", "gsw")]
+
+    for in_place in (True, False):
+        base = run(None, in_place)
+        assert base[1].max() > 0.0
+        for a, b in zip(base, run(0.0, in_place)):
+            assert a.tobytes() == b.tobytes()
+        half = run(0.5, in_place)
+        assert 0.0 < half[1].max() < base[1].max()
+        for a in run(1.0, in_place):
+            assert not a.any()
+    for a, b in zip(run(0.5, True), run(0.5, False)):
+        assert a.tobytes() == b.tobytes()
+
+
+def _adapter_case():
     from datetime import datetime
     from pathlib import Path
     import cupy as cp
@@ -122,12 +167,4 @@ def test_dudhia_adapter_in_place_equals_column_route_word_for_word(monkeypatch):
         start_time=datetime(2024, 5, 21, 18, 0, 0),
         latitude_deg=lat, longitude_deg=lon,
     )
-    assert dudhia.in_place_applies(cfg, atmosphere, icloud=adapter.icloud)
-    out_ip = adapter(atmosphere=atmosphere, fields=fields, state=state, cfg=cfg)
-    monkeypatch.setattr(dudhia, "in_place_applies", lambda *a, **k: False)
-    out_col = adapter(atmosphere=atmosphere, fields=fields, state=state, cfg=cfg)
-    for attr in ("rthratensw", "swdown", "gsw"):
-        a = cp.asnumpy(getattr(out_ip, attr))
-        b = cp.asnumpy(getattr(out_col, attr))
-        assert np.isfinite(a).all() and float(np.abs(a).max()) > 0.0, attr
-        assert a.tobytes() == b.tobytes(), attr
+    return adapter, atmosphere, fields, state, cfg, dudhia

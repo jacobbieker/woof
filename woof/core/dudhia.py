@@ -7,8 +7,10 @@ top-to-bottom, while woof's state remains bottom-to-top; the adapter owns
 that single packing boundary and leaves every layer calculation on device.
 
 The production adapter runs the meteorological (non-WRF-Chem), no-eclipse
-path used by the historical-downscaling configuration; an eclipse there is
-applied by :class:`woof.eclipse_windows.EclipseRadiation` to its outputs.
+path used by the historical-downscaling configuration.  An eclipse dims the
+top-of-atmosphere flux inside the kernel, as WRF does: the adapter reads the
+obscuration :class:`woof.eclipse_windows.EclipseRadiation` publishes as
+``ecobsc`` and passes it as ``obscur`` (zero obscuration is word-identical).
 The column routines also take SWRAD's WRF-Chem aerosol (``pm2_5_dry``,
 ``pm2_5_water``) and eclipse obscuration (``obscur``) inputs.  SWRAD passes
 no slope arguments to SWPARA (slope radiation is the surface driver's).
@@ -438,6 +440,7 @@ class DudhiaShortwaveRadiation:
     #: ``supplies_surface_direct`` and a Dudhia run publishes no SWDDNI or
     #: SWDDIF rather than a statistical split presented as model output.
     publishes_coszen = True
+    native_eclipse = True  # SOLTOP = SOLCON*(1-obscur) inside the kernel.
 
     start_time: datetime
     latitude_deg: object
@@ -473,6 +476,11 @@ class DudhiaShortwaveRadiation:
     def _state_field(state, name, fallback):
         value = getattr(state, name, None)
         return fallback if value is None else value
+
+    @staticmethod
+    def _obscuration(fields):
+        """The eclipse obscuration the driver publishes, or None outside an eclipse run."""
+        return fields["ecobsc"] if "ecobsc" in fields else None
 
     def _solar_geometry(self, state, cfg):
         from woof.core.physics import _physics_period_seconds
@@ -511,7 +519,8 @@ class DudhiaShortwaveRadiation:
         heating, swdown, gsw = dudhia_shortwave_levels(
             temperature, atmosphere["pressure"], atmosphere["qv"], qc, qr, qi, qs, qg,
             atmosphere["dz"], mu, fields["albedo"], solcon=solcon,
-            exner=atmosphere["exner"], icloud=self.icloud, swrad_scat=self.swrad_scat)
+            exner=atmosphere["exner"], icloud=self.icloud, swrad_scat=self.swrad_scat,
+            obscur=self._obscuration(fields))
         mu32 = cp.ascontiguousarray(cp.asarray(mu, dtype=cp.float32).reshape(ny, nx))
         self.update_count += 1
         return RadiationResult(
@@ -614,7 +623,8 @@ class DudhiaShortwaveRadiation:
             self._top_down(qg), self._top_down(atmosphere["dz"]),
             mu.reshape(-1), cp.asarray(fields["albedo"]).reshape(-1),
             solcon=solcon, exner=self._top_down(atmosphere["exner"]),
-            icloud=self.icloud, swrad_scat=self.swrad_scat)
+            icloud=self.icloud, swrad_scat=self.swrad_scat,
+            obscur=self._obscuration(fields))
         heating = cp.ascontiguousarray(
             heating_top[:, ::-1].reshape(ny, nx, nz).transpose(2, 0, 1))
         result = RadiationResult(
