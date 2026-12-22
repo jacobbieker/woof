@@ -256,6 +256,7 @@ DEFAULT_TOLERANT_IDENTITY_FIELDS = frozenset({
     "run.wtddt",  # groundwater runtime cadence at 30.0 minutes
     "run.photdt",  # chem photolysis cadence at 0.0 (every step), forecast-time only
     "run.opt_snow_compact",  # WRF fixed snow-compaction C_bd at 1
+    "run.cumulus_cell_dx",  # opt-in per-cell cumulus spacing, step-time only, when false
     "run.blowing_snow",  # opt-in blowing-snow sublimation, step-time only, at 'off'
     # Snow optics reads these on radiation steps, not during preparation.
     "run.snicar_snowshape_opt",  # existing shape default at 3

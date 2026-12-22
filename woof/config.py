@@ -3195,6 +3195,12 @@ class RunConfig:
     # finding FQ21: on by default, off in physics.mode = 'exact'.
     wdm7_rain_fall_conserves_water: bool = _config_field(
         default=_correct_mode.CORRECT_KEYS_DEFAULT, kw_only=True)
+    #: Hex meshes: the cumulus schemes that read one nominal ``dx`` read each
+    #: cell's own spacing instead, the vector Grell-Freitas and New Tiedtke
+    #: already read (woof.core.cumulus_cell_dx).  Not WRF; refused in exact
+    #: mode, on a lat-lon grid and with a scheme it does not serve.  Appended
+    #: last, keyword-only, absent from the restart identity when false.
+    cumulus_cell_dx: bool = _config_field(default=False, kw_only=True)
 
     # A two-way Kessler nest carries no ice, so its feedback wrote its
     # Thompson parent's ice as zero inside the nest; a WSM5 nest did the same
@@ -11055,6 +11061,10 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     if type(cfg.nest_keeps_parent_ice) is not bool:
         raise ConfigurationRefused("nest_keeps_parent_ice must be true or false")
     _validate_blowing_snow(cfg)
+    from woof.core.cumulus_cell_dx import cell_dx_refusal
+    why = cell_dx_refusal(cfg)
+    if why is not None:
+        raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
     # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ22)
