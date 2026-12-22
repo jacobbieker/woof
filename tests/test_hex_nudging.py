@@ -134,3 +134,12 @@ def test_nudging_works_on_a_copy_of_the_lent_scalar_sources():
     assert not forcing_writes_scalar_sources(SimpleNamespace(stochastic=None, iau=None, nudging=None))
     for name in ("stochastic", "iau", "nudging"):
         assert forcing_writes_scalar_sources(SimpleNamespace(**{name: object()}))
+
+
+def test_a_resume_dates_its_analyses_from_the_original_start():
+    from woof.hex.mpasphys.runtime_v842 import nudging_clock
+
+    layout = SimpleNamespace(configs={"config_start_time": "2026-12-20_01:00:00"})   # on a resume, the checkpoint's
+    route = SimpleNamespace(origin_time="2026-12-20_00:00:00", offset_seconds=3600.0)
+    assert nudging_clock(layout, route, resumed=True, steps=6, dt=600.0) == ("2026-12-20_00:00:00", 7200.0)
+    assert nudging_clock(layout, None, resumed=False, steps=6, dt=600.0) == ("2026-12-20_01:00:00", 3600.0)

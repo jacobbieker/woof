@@ -84,6 +84,16 @@ def forcing_writes_scalar_sources(coupling) -> bool:
             or bool(getattr(getattr(coupling, 'nn_seat', None), 'applies', False)))
 
 
+def nudging_clock(layout, moving, *, resumed, steps, dt) -> tuple[str, float]:
+    """(start time, run seconds) of analysis nudging's clock: the original run's, which the model's time_seconds
+    counts from on a resume too.  config_start_time is then the checkpoint's: analyses dated from it would be read
+    one checkpoint offset late, and gfdda_end_h would end that much late."""
+    span = float(steps) * float(dt)
+    if resumed:
+        return str(moving.origin_time), float(moving.offset_seconds) + span
+    return layout.configs['config_start_time'], span
+
+
 def nudging_partitioned(execution, moving) -> bool:
     """Whether analysis nudging would run on a partitioned/moving executor (which it refuses).
 
@@ -2488,10 +2498,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             print(json.dumps({'iau':receipt['iau']}),flush=True)
         if getattr(arguments, 'nudging', None) is not None:
             from ..nudging import attach_v842
+            nudging_start, nudging_seconds = nudging_clock(layout, moving, resumed=resumed, steps=steps, dt=dt)
             coupling.nudging = attach_v842(
                 arguments, mesh=mesh, geometry_mesh=geometry_mesh, prep_geometry=geometry,
                 zgrid=grid.vertical_grid.zgrid, names=names, dt=dt, cache=dycore.cache,
-                run_seconds=float(steps) * float(dt), start_time=layout.configs['config_start_time'],
+                run_seconds=nudging_seconds, start_time=nudging_start,
                 restarted=bool(resumed), partitioned=nudging_partitioned(execution, moving),
                 pbl_height=lambda: session.field('diag_physics', 'hpbl'),
                 surface_state=lambda: (session.field('diag_physics', 'znt'), session.field('diag_physics', 'regime')))
