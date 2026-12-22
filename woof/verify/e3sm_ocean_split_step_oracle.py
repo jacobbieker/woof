@@ -41,7 +41,7 @@ FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles"
 REGISTRY_DEFAULTS_PATH = (Path(__file__).resolve().parents[1] / "hex" / "mpas_ocean_e3sm" / "data"
                           / "registry-defaults.json")
 CASES_PER_PRECISION = True
-PRECISIONS = ("r8",)
+PRECISIONS = ("r8", "r4")
 REAL, INT, DIM, DIMS, SCRATCH = _stream.REAL, _stream.INT, _stream.DIM, _stream.DIMS, _stream.SCRATCH
 _PY = {"real": float, "integer": int, "logical": bool, "character": str}
 
@@ -370,9 +370,24 @@ def _btr_dt(dt: float, n_btr: int) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
+def rounded_pools(pools: dict) -> dict:
+    """The pools with every binary64 array and scalar rounded to binary32."""
+    return {pool: {k: v.astype(np.float32) if isinstance(v, np.ndarray) and v.dtype == np.float64
+                   else np.float32(v) if isinstance(v, np.float64) else v for k, v in fields.items()}
+            for pool, fields in pools.items()}
+
+
+def _rounded(case: dict) -> dict:
+    """The RKIND 4 case: the r8 case with every real input rounded once to
+    binary32 (the driver rounds the options, which the stream carries at r8)."""
+    return {**case, "precision": "r4", "pools": rounded_pools(case["pools"])}
+
+
 def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8") -> dict:
-    if precision != "r8":
-        raise ValueError("the E3SM ocean oracle is built at RKIND 8 only (E3SM's ocean is double precision)")
+    if precision not in PRECISIONS:
+        raise ValueError(f"precision must be one of {PRECISIONS}")
+    if precision == "r4":
+        return _rounded(make_case(name, v842_name, overrides))
     row = next(r for r in _v842.CASES if r[0] == v842_name)
     if overrides.get("_n_cells"):  # the v8.4.2 case's mesh drawn at another size (same seed)
         row = (row[0], row[1], int(overrides["_n_cells"]), *row[3:])
@@ -907,7 +922,18 @@ def mesh_create_host(case: dict) -> dict[str, np.ndarray]:
     return {key: np.asarray(pools[key.split("/")[0]][key.split("/")[1]]) for key in MESH_OUTPUTS}
 
 
+#: the cases the RKIND 4 oracle runs: each integrator that compiles at
+#: RKIND 4 and each option family, not every r8 variant
+R4_CASES = (
+    "e3sm_split_defaults", "e3sm_ab2_defaults", "e3sm_rk4_defaults", "e3sm_ab2_upwind_submeso",
+    "e3sm_gm_eden_greatbatch_submeso", "e3sm_gm_redi_rossby", "e3sm_redi_limiter", "e3sm_split_ssh2",
+    "e3sm_split_cold_start", "e3sm_ztilde_split_restore_iter3", "e3sm_rk4_gm_redi",
+)
+
+
 def cases(precision: str = "r8") -> list[dict]:
+    if precision == "r4":
+        return [make_case(*row, precision="r4") for row in CASES if row[0] in R4_CASES]
     return [make_case(*row, precision=precision) for row in CASES]
 
 
@@ -927,8 +953,10 @@ word_mismatches = _stream.word_mismatches
 
 
 def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
-    """Both fixture files' cases (:func:`fixture_file`)."""
+    """Both r8 fixture files' cases, or the r4 one's (:func:`fixture_file`)."""
     out = _tend.load_fixture(precision, FIXTURE_DIR)
+    if precision == "r4":
+        return out
     with np.load(FIXTURE_DIR / fixture_file(W04_FIRST, precision)) as npz:
         for key in npz.files:
             name, field = key.split("/", 1)
@@ -942,6 +970,8 @@ W04_FIRST = "e3sm_split_cold_start"
 
 
 def fixture_file(name: str, precision: str = "r8") -> str:
+    if precision == "r4":
+        return "oracle-r4.npz"
     names = [row[0] for row in CASES]
     late = name in names and names.index(name) >= names.index(W04_FIRST)
     return f"oracle-{precision}-w04.npz" if late else f"oracle-{precision}.npz"

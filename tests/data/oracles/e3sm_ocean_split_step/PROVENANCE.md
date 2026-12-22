@@ -133,3 +133,9 @@ associates, and the oracle crashes there as E3SM would.
 Seven RK4 cases were added the same day with a build that also compiles
 `mpas_ocn_time_integration_rk4.F` verbatim (pinned in SOURCES.sha256); no
 earlier case changed.
+`oracle-r4.npz` (2026-12-21) holds 11 of the cases at RKIND 4
+(`run_split_step_r4`, the same sources with `-DSINGLE_PRECISION`; the case
+list is `R4_CASES`). Each real input is the r8 case's rounded once to
+binary32. E3SM does not run its ocean at RKIND 4. The split-implicit step
+does not compile there, so it has no r4 case. The intrinsics are the host
+glibc 2.44's binary32 ones.

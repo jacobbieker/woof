@@ -94,10 +94,43 @@ def _digests() -> dict[str, str]:
 
 def test_fixture_inputs_are_the_cases(mesh_cases):
     digests = _digests()
-    cases = oo.cases("r8") + mesh_cases
-    assert sorted(digests) == sorted(f"{case['name']}/r8" for case in cases)
+    cases = oo.cases("r8") + mesh_cases + oo.cases("r4")
+    assert sorted(digests) == sorted(f"{case['name']}/{case['precision']}" for case in cases)
     for case in cases:
-        assert oo.input_digest(case) == digests[f"{case['name']}/r8"], case["name"]
+        assert oo.input_digest(case) == digests[f"{case['name']}/{case['precision']}"], case["name"]
+
+
+#: state fields of the RKIND 4 oracle against the RKIND 8 one: absolute
+#: bounds, about four times the largest difference measured over the cases
+#: (1e-5 m/s, 4e-5 m and 5e-5 m)
+R4_BOUNDS = {"state/normalVelocity@2": 4.0e-5, "state/layerThickness@2": 2.0e-4, "state/ssh@2": 2.0e-4}
+#: a flux-corrected or Redi limiter that switches on a rounding moves a
+#: tracer in a few cells by more (0.052 at most, e3sm_split_ssh2)
+R4_TRACER = {"median": 1.0e-5, "max": 0.2}
+
+
+def test_the_r4_oracle_is_e3sm_at_single_precision(reference):
+    """The RKIND 4 words (E3SM's own modules built with -DSINGLE_PRECISION)
+    are binary32, finite, not the r8 words rounded, and within single
+    precision's reach of them."""
+    r4 = oo.load_fixture("r4")
+    assert sorted(r4) == sorted(oo.R4_CASES)
+    assert not any("split_implicit" in str(case["config"]["config_time_integrator"]) for case in oo.cases("r4"))
+    for case in oo.cases("r4"):
+        name, m = case["name"], case["pools"]["mesh"]
+        out, ref = r4[name], reference[name]
+        assert sorted(out) == sorted(ref), name
+        for key, value in out.items():
+            assert value.dtype == (np.float32 if ref[key].dtype == np.float64 else ref[key].dtype), (name, key)
+        for key, bound in R4_BOUNDS.items():
+            a, b = out[key][:-1], ref[key][:-1]
+            held = np.abs(b) < 1.0e30
+            assert np.isfinite(a).all() and np.abs(a[held] - b[held]).max() < bound, (name, key)
+            assert oo.word_mismatches(out[key], ref[key].astype(np.float32)), (name, key)
+        nc, nl = case["dims"]["nCells"], case["dims"]["nVertLevels"]
+        wet = np.arange(nl)[None, :] < m["maxLevelCell"][:nc, None]
+        diff = np.abs(out["tracers/activeTracers@2"][:nc][wet] - ref["tracers/activeTracers@2"][:nc][wet])
+        assert np.median(diff) < R4_TRACER["median"] and diff.max() < R4_TRACER["max"], name
 
 
 def test_the_fixture_holds_each_case(reference, mesh_cases):

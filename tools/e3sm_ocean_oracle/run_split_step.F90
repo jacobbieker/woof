@@ -94,7 +94,9 @@ program run_split_step
   use ocn_manufactured_solution
   use ocn_time_integration_split
   use ocn_time_integration_split_ab2
-  use ocn_time_integration_si
+#ifndef SINGLE_PRECISION
+  use ocn_time_integration_si  ! its dsqrt calls do not compile at RKIND 4
+#endif
   use ocn_time_integration_rk4
   use oracle_stream
   implicit none
@@ -155,7 +157,11 @@ program run_split_step
   if (trim(config_time_integrator) == 'split_explicit_ab2') then
     call ocn_time_integration_split_ab2_init(domain)
   else if (trim(config_time_integrator) == 'split_implicit') then
+#ifdef SINGLE_PRECISION
+    stop 'E3SM has no split-implicit step at RKIND 4: mpas_ocn_time_integration_si.F does not compile'
+#else
     call ocn_time_integration_si_init(domain, dt)
+#endif
   else if (trim(config_time_integrator) == 'RK4') then
     call ocn_time_integration_rk4_init(domain)
   else
@@ -230,7 +236,9 @@ program run_split_step
   if (trim(config_time_integrator) == 'split_explicit_ab2') then
     call ocn_time_integrator_split_ab2(domain, dt)
   else if (trim(config_time_integrator) == 'split_implicit') then
+#ifndef SINGLE_PRECISION
     call ocn_time_integrator_si(domain, dt)
+#endif
   else if (trim(config_time_integrator) == 'RK4') then
     call ocn_time_integrator_rk4(domain, dt)
   else
