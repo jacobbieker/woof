@@ -2174,6 +2174,15 @@ because a condition holds, in the `[hex_nests]` grammar (area, `when` blocks of 
 by name in `--physics-mode exact`. R1 of the plan: the table and the decision only (CPU tests); the look in moving
 segments and the move itself follow (R2, R3).
 
+### Acoustic local time stepping on the MPAS suite route
+
+`--local-timestep` (opt-in, off by default) now runs with `--physics-suite` on the MPAS suite route, where it was
+refused: coarse columns take fewer, longer acoustic sub-steps while the physics and the transport keep the one time
+step. Its rate classes need RK3 with six acoustic sub-steps and no flux limiter, so the flag selects those three
+settings unless the run names others; a schedule the classes cannot run on is refused. Refused by name with
+`--fullstep-local-timestep`, `--adaptive-timestep`, several cards or hosts, moving regions, nudging, a named native
+MPAS library, other physics tables and `GPUWM_FWD_SPEED`.
+
 ### In-run adaptive mesh refinement on the hex mesh (in progress)
 
 `[hex_amr]` (`woof/hex/refine_amr.py`) will add, grow and drop refined patches of the hex Voronoi mesh inside one
