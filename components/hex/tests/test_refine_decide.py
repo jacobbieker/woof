@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from woof.hex import nest_triggers as nt
-from woof.hex import refine_amr
+from woof.hex import refine_amr, refine_live
 from woof.hex.refine_amr import AmrRefusal
 from woof.hex.refine_decide import AmrPolicy, release_threshold
 
@@ -68,10 +68,11 @@ def test_a_storm_gets_a_patch_once_it_has_lasted_and_loses_it_once_it_is_gone():
     change, look = run.look()
     assert (change["kind"], change["remove"], change["add"]) == ("release", ["p1"], [])
     # cooling down: the same place is refused, another is not
+    both = (35.0, -98.0, 900.0), (-20.0, 40.0, 500.0)
     run.look((35.0, -98.0, 900.0))
-    change, look = run.look((35.0, -98.0, 900.0))
+    change, look = run.look(*both)   # the second storm has not lasted yet
     assert change is None and look["policy"]["why"] == ["cooldown_s"]
-    assert run.look((35.0, -98.0, 900.0), (-20.0, 40.0, 500.0))[0]["add"][0]["centre_lat"] == pytest.approx(-20, abs=1e-3)
+    assert run.look(*both)[0]["add"][0]["centre_lat"] == pytest.approx(-20, abs=1e-3)
 
 
 def test_a_new_patch_outlives_a_quiet_spell_shorter_than_its_dwell():
@@ -197,6 +198,84 @@ def test_a_change_that_does_not_fit_does_not_hold_up_one_that_does():
             changes.append(run.look((0.0, lon, 900.0), (0.0, 90.0, 800.0))[0])
         kinds = [c["kind"] for c in changes if c is not None]
         assert kinds == ["refine"] and run.policy.state["patches"][0]["id"] == "p1"
+
+
+class Field:
+    """The policy on a real look at a 0.25 degree map, each change live one look after it was decided."""
+
+    def __init__(self, **changes):
+        self.lat, self.lon = (x.ravel() for x in np.meshgrid(np.arange(20, 50, 0.25), np.arange(-120, -70, 0.25),
+                                                             indexing="ij"))
+        a, b = np.radians(self.lat), np.radians(self.lon)
+        ids = np.arange(a.size).reshape(120, 200)
+        near = -np.ones((a.size, 4), int)
+        near[ids[1:], 0], near[ids[:-1], 1] = ids[:-1], ids[1:]
+        near[ids[:, 1:], 2], near[ids[:, :-1], 3] = ids[:, :-1], ids[:, 1:]
+        self.geometry = nt.AreaGeometry(cells=np.arange(a.size), area_km2=(0.25 * 111.2) ** 2 * np.cos(a), neighbours=near,
+                                        xyz=np.stack([np.cos(a) * np.cos(b), np.cos(a) * np.sin(b), np.sin(a)], 1))
+        self.table = table(patch=dict(dx_km=3.0, size_km=600.0), max_cells=10 ** 9, **changes)
+        self.policy = AmrPolicy(self.table, zone_km=120.0, cells=len)
+        self.look = refine_live.PatchEvaluator(self.table, self.geometry, nt.load_field_table())
+        self.k = 0
+
+    def run(self, looks, *storms):
+        """``storms``: (lat, lon, east-west km, north-south km, m/s east)."""
+
+        kinds = []
+        for _ in range(looks):
+            self.k += 1
+            if kinds and kinds[-1]:
+                kinds.append(None)   # the adapt's own frame
+                continue
+            t_s, values = 900.0 * self.k, np.zeros(self.lat.size)
+            for lat, lon, wide, tall, speed in storms:
+                x = (self.lon - lon) * 111.2 * math.cos(math.radians(lat)) - speed * t_s / 1000.0
+                values[(2 * x / wide) ** 2 + (2 * 111.2 * (self.lat - lat) / tall) ** 2 <= 1] = 50.0
+            arrays = {source: values[None] for source in self.look.needed_sources()}
+            live = [p["shape"] for p in self.policy.state["patches"]]
+            marks = refine_live.footprints(live)
+            everywhere = self.look._record(arrays)
+            inside = {}
+            for shape, mark in zip(live, marks):
+                within = np.where(self.look.covered([mark]), values, 0.0)
+                inside[shape["id"]] = self.look._record({source: within[None] for source in arrays})
+            change, self.row = self.policy.consider(outside=self.look._record(arrays, marks), everywhere=everywhere,
+                                                    inside=inside, t_s=t_s)
+            kinds.append(change and change["kind"])
+        self.values = values
+        return [k for k in kinds if k]
+
+    def bare(self):
+        return self.values[~self.look.covered(refine_live.footprints([p["shape"] for p in self.policy.state["patches"]]))]
+
+
+@pytest.mark.parametrize("wide", [800, 1200, 1500, 2000])
+def test_a_line_longer_than_its_patch_is_covered_once_and_then_left_alone(wide):
+    case = Field()
+    first = case.run(40, (35.0, -95.0, wide, 60, 0.0))
+    assert first[0] == "refine" and len(first) <= 6 and case.bare().max() == 0.0
+    assert case.run(80, (35.0, -95.0, wide, 60, 0.0)) == []
+
+
+def test_a_long_line_that_moves_takes_all_of_its_patch_along():
+    case, line = Field(), (35.0, -105.0, 800, 60, 10.0)
+    case.run(20, line)
+    size = max(p["shape"]["size_km"] for p in case.policy.state["patches"])
+    kinds = case.run(60, line)   # 540 km on
+    assert 1 <= len(kinds) <= 5 and set(kinds) <= {"follow_move", "split_merge"} and case.bare().max() == 0.0
+    assert max(p["shape"]["size_km"] for p in case.policy.state["patches"]) <= 1.2 * size
+
+
+def test_each_storm_has_to_last_and_gets_its_own_crossing():
+    run = Run(sustain_looks=3, cells=lambda live: 2000 if any(p["size_km"] > 1500 for p in live) else 100)
+    big, new = (0.0, 0.0, 2.0e6), (0.0, 90.0, 800.0)   # the big one's patch never fits
+    for _ in range(5):
+        assert run.look(big)[0] is None
+    assert run.look(big, new)[0] is None and run.look(big, new)[0] is None
+    change, _ = run.look(big, new)
+    assert change["decision"]["object"]["lon"] == pytest.approx(90.0)
+    assert [change["crossing"][side]["look_index"] for side in ("before", "after")] == [4, 5]
+    assert change["crossing"]["after"]["object"]["lon"] == pytest.approx(90.0)
 
 
 def test_the_crossing_brackets_the_threshold_not_the_look_that_decided():

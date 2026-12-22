@@ -63,12 +63,23 @@ def _centre(patch: Mapping[str, Any]) -> dict[str, float]:
     return dict(lat=float(patch["centre_lat"]), lon=float(patch["centre_lon"]))
 
 
+def _vector(p: Mapping[str, float]) -> np.ndarray:
+    lat, lon = math.radians(p["lat"]), math.radians(p["lon"])
+    return np.array([math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat)])
+
+
+def _moved(point: Mapping[str, float], a: Mapping[str, float], b: Mapping[str, float]) -> tuple[float, float]:
+    """``point`` turned with the sphere as ``a`` goes to ``b`` along their great circle."""
+
+    p, u, v = _vector(point), _vector(a), _vector(b)
+    axis, cosine = np.cross(u, v), float(u @ v)
+    return nt._latlon(tuple(p * cosine + np.cross(axis, p) + axis * (axis @ p) / (1.0 + cosine)))
+
+
 def _along(a: Mapping[str, float], b: Mapping[str, float], share: float) -> tuple[float, float]:
     """The point ``share`` of the way from ``a`` to ``b`` on their great circle (two patches lie a continent apart)."""
 
-    ends = [np.array([math.cos(math.radians(p["lat"])) * math.cos(math.radians(p["lon"])),
-                      math.cos(math.radians(p["lat"])) * math.sin(math.radians(p["lon"])),
-                      math.sin(math.radians(p["lat"]))]) for p in (a, b)]
+    ends = [_vector(p) for p in (a, b)]
     angle = math.atan2(float(np.linalg.norm(np.cross(*ends))), float(ends[0] @ ends[1]))
     return nt._latlon(tuple(math.sin((1 - share) * angle) * ends[0] + math.sin(share * angle) * ends[1]))
 
@@ -111,8 +122,11 @@ class AmrPolicy:
             raise AmrRefusal(f"[{TABLE}] the in-run policy needs a patch")
         self.table, self.zone_km, self.cells = table, float(zone_km), cells
         self.state = copy.deepcopy(dict(state)) if state is not None else dict(
-            schema=SCHEMA, looks=0, made=0, patches=[], cooled=[], sustain=[0] * len(table["when"]),
-            crossed=[dict(before=None, after=None) for _ in table["when"]], track=[])
+            schema=SCHEMA, looks=0, made=0, patches=[], cooled=[], waiting=[[] for _ in table["when"]],
+            last=[None] * len(table["when"]), track=[])
+        # how long an object unseen can have gone on moving and still be matched: looks stop while an adapt is due
+        self.lost_s = table["release_sustain_looks"] * table["cadence_s"] \
+            + table.get("adapt_lead_s", table["cadence_s"])
         if self.state["schema"] != SCHEMA:
             raise AmrRefusal(f"policy state is {self.state['schema']!r}, not {SCHEMA!r}")
 
@@ -139,7 +153,8 @@ class AmrPolicy:
             patch["quiet_looks"] = 0 if needed else patch["quiet_looks"] + 1
             why = "needed" if needed else (
                 "waits for more quiet looks" if patch["quiet_looks"] < self.table["release_sustain_looks"] else
-                "min_dwell_s" if t_s - patch["born_s"] < self.table["min_dwell_s"] else "release")
+                "min_dwell_s" if t_s - patch["born_s"] < self.table["min_dwell_s"] else
+                "cooldown_s" if t_s < patch.get("kept_until_s", t_s) else "release")   # the generator refused it
             rows = [dict(r, rule="release", patch_id=patch["id"], verdict=why) for r in reads]
             _side(patch["quiet"], not needed, look, *rows)
             rules += rows
@@ -157,9 +172,33 @@ class AmrPolicy:
                                hours=dwell / 3600.0)
         return dict(kind="refine", centre_lat=at["lat"], centre_lon=at["lon"], dx_km=shape["dx_km"], size_km=size)
 
-    def _part(self, target: Mapping[str, float], block: int, t_s: float, shape=None) -> dict[str, Any]:
-        return dict(block=block, object=dict(target), seen_s=t_s, shape=shape or self._place(target, block, t_s),
-                    behind=dict(before=None, after=None))
+    def _part(self, target: Mapping[str, float], block: int, t_s: float, shape=None, *, rest_of=None) -> dict[str, Any]:
+        """``rest_of``: the storm that ``target`` is only the uncovered end of.  The part then goes where that storm
+        goes: the end itself is not in the looks once it is covered."""
+
+        return dict(block=block, object=dict(rest_of or target), seen_s=t_s, shape=shape or self._place(target, block, t_s),
+                    anchor=None if rest_of is None else dict(rest_of), behind=dict(before=None, after=None))
+
+    def _same(self, a: Mapping[str, float], b: Mapping[str, float], unseen_s: float) -> bool:
+        return _apart_km(a, b) * 1000.0 <= nt.MATCH_SPEED_MS * min(unseen_s, self.lost_s)
+
+    def _wait(self, outside, reads, look) -> None:
+        """Count the looks each uncovered object has lasted, with the looks on both sides of its first."""
+
+        state, t_s = self.state, look["t_s"]
+        for read in reads:
+            block, old, new = read["block"], state["waiting"][read["block"]], []
+            for target in _objects(outside[block]) if read["held"] else []:
+                was = min((w for w in old if self._same(target, w["object"], t_s - w["seen_s"])),
+                          key=lambda w: _apart_km(target, w["object"]), default=None)
+                if was is None:
+                    was = dict(looks=0, crossing=dict(before=state["last"][block],
+                                                      after=dict(look, object=target, indicators=[dict(read)])))
+                else:
+                    old = [w for w in old if w is not was]
+                new.append(dict(was, object=target, seen_s=t_s, looks=was["looks"] + 1))
+            state["waiting"][block] = new
+            state["last"][block] = dict(look, indicators=[dict(read)])
 
     def _cooling(self, target: Mapping[str, float], t_s: float, *, refused: bool = False) -> bool:
         """Whether ``target`` lies in a released patch still cooling down, or in one the generator ``refused``."""
@@ -175,12 +214,17 @@ class AmrPolicy:
             places, behind_by = {}, {}   # of the parts whose object this look saw
             for k, part in enumerate(patch["parts"]):
                 near = min(everywhere[part["block"]], key=lambda o: _apart_km(o, part["object"]), default=None)
-                if near is None or _apart_km(near, part["object"]) * 1000.0 > nt.MATCH_SPEED_MS * (t_s - part["seen_s"]):
+                if near is None or not self._same(near, part["object"], t_s - part["seen_s"]):
                     continue
                 part.update(object=near, seen_s=t_s)
-                place = self._place(near, part["block"], t_s)
-                # the object may start behind its patch's centre, so it is not enough that it is far from it
-                behind = min(_apart_km(near, _centre(part["shape"])), _apart_km(_centre(place), _centre(part["shape"])))
+                if part["anchor"] is None:
+                    place = self._place(near, part["block"], t_s)
+                    # the object may start behind its patch's centre, so it is not enough that it is far from it
+                    behind = min(_apart_km(near, _centre(part["shape"])),
+                                 _apart_km(_centre(place), _centre(part["shape"])))
+                else:
+                    lat, lon = _moved(_centre(part["shape"]), part["anchor"], near)
+                    place, behind = dict(part["shape"], centre_lat=lat, centre_lon=lon), _apart_km(near, part["anchor"])
                 row = dict(rule="follow", patch_id=patch["id"], block=part["block"], field="behind_km", value=behind,
                            threshold=table["follow_km"], sign=1, margin=_margin(behind, table["follow_km"], 1),
                            held=behind > table["follow_km"])
@@ -194,13 +238,15 @@ class AmrPolicy:
             if any(self._cooling(_centre(place), t_s, refused=True) for place in (places[k] for k in behind_by)):
                 why.append("cooldown_s")
                 continue
-            lost, parts = table["release_sustain_looks"] * table["cadence_s"], []
+            parts = []
             for k, part in enumerate(patch["parts"]):
-                if any((part["block"], part["object"]) == (q["block"], q["object"]) for q in parts):
+                if part["anchor"] is None and any(q["anchor"] is None and (part["block"], part["object"]) ==
+                                                  (q["block"], q["object"]) for q in parts):
                     continue   # two objects became one
                 if k in places:   # all of them: storms that move together cost one adapt
-                    parts.append(self._part(part["object"], part["block"], t_s, places[k]))
-                elif t_s - part["seen_s"] < lost:
+                    parts.append(self._part(part["object"], part["block"], t_s, places[k],
+                                            rest_of=part["anchor"] and part["object"]))
+                elif t_s - part["seen_s"] < self.lost_s:
                     parts.append(copy.deepcopy(part))
             first = patch["parts"][max(behind_by, key=behind_by.get)]
             out.append(dict(kind="follow_move", remove=[patch["id"]], block=first["block"], object=first["object"],
@@ -208,20 +254,32 @@ class AmrPolicy:
                             crossing=first["behind"]))
         return out
 
-    def _refine(self, outside, t_s: float, why: list) -> list[dict[str, Any]]:
+    @staticmethod
+    def _storm(target: Mapping[str, float], everywhere, outside) -> dict[str, float] | None:
+        """The storm that ``target``, an uncovered object, is only a piece of; None when it is a whole one."""
+
+        def same(a, b):
+            return abs(a["km2"] - b["km2"]) <= 1e-6 * b["km2"] and _apart_km(a, b) < 1.0
+
+        partly = [o for o in everywhere if not any(same(o, q) for q in outside)]
+        if any(same(o, target) for o in everywhere):
+            return None
+        return min((o for o in partly if o["km2"] >= target["km2"]), key=lambda o: _apart_km(o, target), default=None)
+
+    def _refine(self, everywhere, t_s: float, why: list) -> list[dict[str, Any]]:
         table, out = self.table, []
-        for block, count in enumerate(self.state["sustain"]):
-            if count < table["sustain_looks"]:
-                continue
-            objects = _objects(outside[block])
+        for block, waiting in enumerate(self.state["waiting"]):
+            uncovered = [w["object"] for w in waiting]
+            crossing = {id(w["object"]): w["crossing"] for w in waiting}
+            objects = [w["object"] for w in waiting if w["looks"] >= table["sustain_looks"]]
             if table["priority"] == "nearest" and self.state["patches"]:
                 objects.sort(key=lambda o: min(_apart_km(o, _centre(p["shape"])) for p in self.state["patches"]))
             for target in objects:
                 if self._cooling(target, t_s):
                     why.append("cooldown_s")
                     continue
-                part = self._part(target, block, t_s)
-                out.append(dict(kind="refine", remove=[], block=block, object=target, crossing=self.state["crossed"][block],
+                part = self._part(target, block, t_s, rest_of=self._storm(target, everywhere[block], uncovered))
+                out.append(dict(kind="refine", remove=[], block=block, object=target, crossing=crossing[id(target)],
                                 circles=[dict(id=None, shape=part["shape"], parts=[part])]))
         return out
 
@@ -278,19 +336,17 @@ class AmrPolicy:
         look = dict(look_index=state["looks"], t_s=t_s)
         state["looks"] += 1
         state["cooled"] = [c for c in state["cooled"] if t_s < c["until_s"]]
-        for read in self._read(outside, release=False):
-            block = read["block"]
-            state["sustain"][block] = state["sustain"][block] + 1 if read["held"] else 0
-            row = dict(read, rule="refine", patch_id=None, sustain=state["sustain"][block])
-            _side(state["crossed"][block], read["held"], look, row)
-            rules.append(row)
+        reads = self._read(outside, release=False)
+        self._wait(outside, reads, look)
+        rules += [dict(r, rule="refine", patch_id=None,
+                       sustain=max((w["looks"] for w in state["waiting"][r["block"]]), default=0)) for r in reads]
         seen = [_objects(row) for row in everywhere]
         changes = self._release(inside, look, rules)
         follows = self._follow(seen, look, rules, why)
         if t_s < table["earliest_s"] or (table["latest_s"] is not None and t_s > table["latest_s"]):
             why = ["outside earliest..latest"]
         else:
-            changes += follows + self._refine(outside, t_s, why)
+            changes += follows + self._refine(seen, t_s, why)
         change = None
         for wanted in changes:
             wanted = self._settle(wanted, rules)
@@ -330,6 +386,7 @@ class AmrPolicy:
                                          # a patch that moved or grew has been fine since its oldest part was made
                                          born_s=min([p["born_s"] for p in gone], default=t_s)))
         if added:
-            state["sustain"][change["block"]] = 0
+            state["waiting"][change["block"]] = [w for w in state["waiting"][change["block"]]
+                                                 if w["object"] != change["object"]]
         return dict(kind=change["kind"], remove=change["remove"], add=added, crossing=crossing,
                     decision=dict(look, block=change["block"], field=field, object=change["object"]))

@@ -249,10 +249,13 @@ class Live:
 
         change, before, why = self.pending["change"], self.pending["before"], self.pending["refused"]
         # the live patches as they were; the looks that have been made stay made
-        state = dict(self.policy.state, **{k: before[k] for k in ("patches", "cooled", "sustain")})
+        state = dict(self.policy.state, **{k: before[k] for k in ("patches", "cooled", "waiting")})
         self.log(f"amr: {change['kind']} not made: {why}")
         self.refused.append(dict(kind=change["kind"], decision=change["decision"], add=change["add"], why=why))
-        # not the same patch again at the next look
+        # not the same change again at the next looks, so that another gets its turn
+        until = self.pending["t_s"] + max(self.table["cooldown_s"], self.table["min_dwell_s"], 2 * self.table["cadence_s"])
+        if change["kind"] == "release":
+            state["patches"] = [dict(p, kept_until_s=until) if p["id"] in change["remove"] else p for p in state["patches"]]
         state["cooled"] += [dict(lat=p["centre_lat"], lon=p["centre_lon"], radius_km=0.5 * p["size_km"], refused=True,
-                                 until_s=self.pending["t_s"] + self.table["cooldown_s"]) for p in change["add"]]
+                                 until_s=until) for p in change["add"]]
         self.policy.state, self.pending = state, None

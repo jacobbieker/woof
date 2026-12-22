@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -147,11 +148,19 @@ def epoch_operator(old: Mapping[str, Any], new: Mapping[str, Any], out: Path, *,
     With both epochs' ``init`` a column whose terrain smoothing changed is remapped, not carried.
     """
 
-    from .moving_members import build_carry_operator
+    from .moving_members import STAGE_CALL, build_carry_operator
     from .moving_zone import ZoneMap
     from .refine_transfer import EpochCarry
 
     out = Path(out)
+    if STAGE_CALL.get() is not None:   # in a process of its own, so that a run that ends can stop it
+        ends = [{k: str(e[k]) for k in ("grid", "init") if e.get(k)} for e in (old, new)]
+        receipt = out.with_name(f"{out.stem}.json")
+        _run_logged([sys.executable, "-c", "import json, sys; from woof.hex.refine_prepare import epoch_operator as f; "
+                     "old, new, out, velocity, receipt = json.loads(sys.argv[1]); "
+                     "open(receipt, 'w').write(json.dumps(f(old, new, out, velocity=velocity)))",
+                     json.dumps([*ends, str(out), velocity, str(receipt)])], out.parent / "logs" / f"{out.stem}.log")
+        return json.loads(receipt.read_text())
     partial = out.with_name(f"{out.stem}.building.npz")
     receipt = dict(build_carry_operator(old["grid"], new["grid"], partial), out=str(out))
     zone = ZoneMap.build(old["grid"], new["grid"], source_init=old.get("init"), target_init=new.get("init"))

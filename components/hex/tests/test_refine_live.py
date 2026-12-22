@@ -176,6 +176,17 @@ def test_a_run_that_fails_stops_the_mesh_being_built(run, monkeypatch):
         late.call([sys.executable, "-c", ""])
 
 
+def test_a_refused_release_waits_out_a_cooldown(run):
+    go, *_ = run
+    record, rows, _ = go([900.0, 1800.0, 2700.0, 3600.0], hours=4, refuse={1})
+    assert [r["kind"] for r in record["refused"]] == ["release"]
+    # quiet at 5400, refused at 6300, asked again at 8100 and made at 9000
+    assert [(s["epoch"], s["begin_seconds"]) for s in record["segments"]] == [
+        ("epoch-000", 0), ("epoch-001", 2700), ("epoch-002", 9000)]
+    waited = [r["policy"]["decision"] for r in rows if r["row"] == "look" and 6300 <= r["t_s"] <= 8100]
+    assert waited == ["none", "none", "release"]
+
+
 def test_a_patch_the_generator_refuses_leaves_the_run_on_its_mesh(run):
     go, *_ = run
     record, rows, _ = go([900.0 * k for k in range(1, 12)], refuse={0})
