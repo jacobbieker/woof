@@ -601,16 +601,35 @@ class WindFarm:
     #: the device; :func:`woof.core.windfarm_fitch.cell_wfdensity`), or
     #: ``None`` on a WRF grid, whose cells are all ``dx*dx``.
     wfdensity: object | None = None
+    #: WRF v4.8.x's ``windfarm_induction`` (1: the axial induction branch,
+    #: unstructured meshes only; 0: WRF v4.7.1's drag, the default).
+    induction: int = 0
+    #: With ``induction``, each column's cell length ``sqrt(area)``
+    #: (:func:`woof.core.windfarm_fitch.cell_length`, on the device).
+    dx_cell: object | None = None
 
     def apply(self, atmosphere: Mapping[str, object], du, dv, *, qke, power,
-              dx: float, dt: float) -> None:
+              dx: float, dt: float, thrust=None) -> None:
         """``dragforce``: add the rotors' drag to ``du``/``dv`` and their
         TKE to ``qke`` in place, and write ``power`` (W per cell).
 
         On an unstructured mesh ``dx`` is not read: each column's own area
-        takes WRF's ``dx*dx`` (``fitch_column_cells``)."""
+        takes WRF's ``dx*dx`` (``fitch_column_cells``).  With
+        ``induction`` the kernel is ``fitch_induction_cells`` and ``thrust``
+        (when given) receives WRF 4.8.x's THRUST, N per cell."""
         from woof.core.windfarm_fitch import launch_fitch
 
+        if self.induction:
+            diagnostics = {} if thrust is not None else None
+            launch_fitch(atmosphere["u"], atmosphere["v"],
+                         atmosphere["z_interface"], self.layout, du, dv,
+                         wfdensity=self.wfdensity, dx_cell=self.dx_cell,
+                         induction=1, qke=qke, dt=dt,
+                         tke_factor=self.tke_factor, power=power,
+                         diagnostics=diagnostics)
+            if thrust is not None:
+                thrust[...] = diagnostics["thrust"].reshape(thrust.shape)
+            return
         if self.wfdensity is not None:
             launch_fitch(atmosphere["u"], atmosphere["v"],
                          atmosphere["z_interface"], self.layout, du, dv,
@@ -639,6 +658,21 @@ def turbine_file_of(cfg) -> str:
     return str(get("wind_farm_table", "") or get("wind_farms", "") or "")
 
 
+def wrf_fitch_induction(cfg) -> int:
+    """``windfarm_induction`` for ``fitch_wrf`` (0 or 1).
+
+    -1, the key's default, is this scheme's pin, WRF v4.7.1, which has no
+    such key: 0.  1 selects WRF v4.8.x's axial induction branch
+    (module_wind_fitch.F, identical in 4.8.0 and 4.8.1)."""
+    get = cfg.get if isinstance(cfg, Mapping) else (
+        lambda key, default=None: getattr(cfg, key, default))
+    value = get("windfarm_induction", -1)
+    if type(value) is not int or value not in (-1, 0, 1):
+        raise ValueError("windfarm_induction must be 0 or 1, as native WRF "
+                         "defines (-1: the scheme's default, 0)")
+    return max(value, 0)
+
+
 def build_windfarm(cfg, *, shape, grid=None) -> WindFarm:
     """The domain's :class:`WindFarm`, its layout uploaded once.
 
@@ -658,14 +692,24 @@ def build_windfarm(cfg, *, shape, grid=None) -> WindFarm:
             f"{path} or its tables changed while the layout was read; "
             "build again from settled files")
     _BUILT[str(path)] = after
+    induction = wrf_fitch_induction(cfg)
+    cells = grid is not None and _is_cells(grid)
+    if induction and not cells:
+        raise WindFarmRefused(
+            "windfarm_induction = 1 with fitch_wrf runs on an unstructured "
+            "mesh's columns only; on a WRF grid WRF v4.8.x's induction branch "
+            'is wind_farm_scheme = "fitch" (windfarm_fitch_version = wrf_480, '
+            "native WRF turbine files)")
     layout.device_arrays()
-    wfdensity = None
-    if grid is not None and _is_cells(grid):
+    wfdensity = dx_cell = None
+    if cells:
         import cupy as cp
-        from woof.core.windfarm_fitch import cell_wfdensity
+        from woof.core.windfarm_fitch import cell_length, cell_wfdensity
         wfdensity = cp.asarray(cell_wfdensity(grid.area_m2))
+        if induction:
+            dx_cell = cp.asarray(cell_length(grid.area_m2))
     return WindFarm(layout=layout, tke_factor=float(cfg.windfarm_tke_factor),
-                    wfdensity=wfdensity)
+                    wfdensity=wfdensity, induction=induction, dx_cell=dx_cell)
 
 
 # --------------------------------------------------------------------------
@@ -690,9 +734,11 @@ class WrfFitchFarm:
 
     scheme = "fitch_wrf"
 
-    def __init__(self, farm, power, cfg, *, turbine_file):
+    def __init__(self, farm, power, cfg, *, turbine_file, thrust=None):
         self.farm = farm
         self.power = power
+        #: WRF 4.8.x's THRUST plane (windfarm_induction = 1), else None.
+        self.thrust = thrust
         self.dx = float(cfg.dx)
         self.dt = float(cfg.dt)
         self.turbine_file = str(turbine_file)
@@ -707,11 +753,16 @@ class WrfFitchFarm:
 
         du, dv = _pbl_momentum_targets(rates, "wind_farm_scheme = fitch_wrf")
         dt = float(cfg.dt) if cfg is not None else self.dt
+        # THRUST only with the induction branch: the v4.7.1 call is unchanged.
+        extra = {} if self.thrust is None else {"thrust": self.thrust}
         self.farm.apply(atmosphere, du, dv, qke=fields["qke"], power=self.power,
-                        dx=self.dx, dt=dt)
+                        dx=self.dx, dt=dt, **extra)
 
     def history_fields(self):
-        """WRF's POWER (Registry.EM_COMMON:413, package fitchscheme)."""
+        """WRF's POWER (Registry.EM_COMMON:413, package fitchscheme), and
+        with windfarm_induction = 1 WRF 4.8.x's THRUST."""
+        if self.thrust is not None:
+            return {"POWER": self.power, "THRUST": self.thrust}
         return {"POWER": self.power}
 
     def write_replay(self, path):
@@ -723,9 +774,14 @@ class WrfFitchFarm:
             turbine_sha256, curves_sha256 = windfarm_input_digests(self.turbine_file)
         except OSError:
             turbine_sha256 = curves_sha256 = "missing"
+        implementation = ("WRF v4.8.1 module_wind_fitch.F (= 4.8.0's) windfarm_induction = 1 "
+                          "(woof.core.windfarm_fitch, fitch_induction_cells)"
+                          if self.farm.induction else
+                          "WRF v4.7.1 module_wind_fitch.F word for word "
+                          "(woof.core.windfarm_fitch)")
+        induction = dict(windfarm_induction=1) if self.farm.induction else {}
         return dict(schema="gpuwm-wind-receipt.v1", scheme=self.scheme,
-                    implementation="WRF v4.7.1 module_wind_fitch.F word for word "
-                                   "(woof.core.windfarm_fitch)",
+                    implementation=implementation, **induction,
                     turbine_file=self.turbine_file,
                     turbine_count=int(np.asarray(layout.count).sum()),
                     tke_factor=float(self.farm.tke_factor),
@@ -782,9 +838,14 @@ def attach_wrf_fitch(state, cfg, fields, grid):
     except WindFarmRefused as error:
         raise ValueError(f"{where}: {error}") from error
     fields["power"] = cp.zeros(shape, dtype=DTYPE)
-    wrapped = WrfFitchFarm(farm, fields["power"], cfg, turbine_file=turbine_file)
+    thrust = None
+    if farm.induction:
+        fields["thrust"] = thrust = cp.zeros(shape, dtype=DTYPE)
+    wrapped = WrfFitchFarm(farm, fields["power"], cfg, turbine_file=turbine_file,
+                           thrust=thrust)
+    pin = "WRF v4.8.1 (windfarm_induction = 1)" if farm.induction else "WRF v4.7.1"
     detection = dict(requested="fitch_wrf", enabled=True,
-                     reason="WRF v4.7.1 Fitch turbines placed on this domain",
+                     reason=f"{pin} Fitch turbines placed on this domain",
                      turbine_count=int(np.asarray(farm.layout.count).sum()))
     return wrapped, detection
 
@@ -821,8 +882,14 @@ def windfarm_array_shapes(cfg) -> dict[str, tuple[int, ...]]:
             curves = len({t.curve for t in found}) or 1
     except Exception:  # noqa: BLE001 - priced at the bound instead
         pass
+    thrust = {}
+    try:
+        if wrf_fitch_induction(cfg):
+            thrust = {"fields/thrust": (ny, nx)}
+    except ValueError:
+        pass    # refused where the farm is built
     return {
-        "fields/power": (ny, nx),
+        "fields/power": (ny, nx), **thrust,
         "windfarm/cell_offsets": (ny * nx + 1,),
         "windfarm/groups": (5, max(int(turbines), 1)),
         "windfarm/curves": (curves, 3 * MAXVALS2 + 2),
@@ -835,6 +902,7 @@ __all__ = [
     "WrfTurbineTable", "bind_windfarm_identity", "build_windfarm",
     "fitch_layout_for_file", "fitch_layout_from_layout", "read_wrf_table",
     "turbine_file_kind", "turbine_file_of", "windfarm_array_shapes",
-    "windfarm_input_digests", "wrf_fitch_layout", "wrf_fitch_selected",
+    "windfarm_input_digests", "wrf_fitch_induction", "wrf_fitch_layout",
+    "wrf_fitch_selected",
     "wrf_table_paths",
 ]

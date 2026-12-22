@@ -32,9 +32,10 @@ share one level (or none) they read outside the column: correction
 inside the two columns (on a one-level edge only when both columns have the
 diagonal terms, so that what one cell gains the other loses), and exact mode
 refuses the mesh when it has an edge without a level, or a one-level edge at
-a column with diagonal terms. E3SM adds term 1
-twice on a one-level edge (its top and bottom blocks both run); both modes
-keep that.
+a column with diagonal terms. On a one-level edge the tendency's top-level
+and bottom-level blocks work on the same level and both add term 1, twice
+the flux any other level gets: correction ``woof_e3sm_redi_one_level_edges``
+('once', correct mode) adds it once, as v8.4.2 does.
 """
 from __future__ import annotations
 
@@ -46,6 +47,7 @@ from woof.hex.errors import ConfigurationRefusal
 REDI_CLOSURES = ("constant", "equalGM", "data")
 REDI_TAPERS = ("none", "ramp", "RossbyRadius")
 SHORT_EDGES_KEY = "woof_e3sm_redi_short_edges"
+ONE_LEVEL_KEY = "woof_e3sm_redi_one_level_edges"
 
 
 def _text(configs: dict, knob: str, default: str) -> str:
@@ -68,11 +70,23 @@ def short_edges(configs: dict) -> bool:
     return value == "column"
 
 
+def one_level_once(configs: dict) -> bool:
+    """Correction ``woof_e3sm_redi_one_level_edges``: whether an edge with one
+    level gets the along-layer flux (term 1) once ('once', correct mode) or
+    twice, as E3SM adds it ('twice', exact mode)."""
+    value = str(quirk_corrections.option(configs, ONE_LEVEL_KEY)).strip()
+    if value not in ("twice", "once"):
+        raise ConfigurationRefusal(knob=ONE_LEVEL_KEY, value=value, reason="not an option",
+                                   declaration=f"{ONE_LEVEL_KEY} = 'twice' | 'once'")
+    return value == "once"
+
+
 def check_config(configs: dict) -> None:
     """Refuse, by name, a Redi option ``ocn_tracer_hmix_Redi_init`` stops on."""
     if not on(configs):
         return
     short_edges(configs)
+    one_level_once(configs)
     closure = _text(configs, "config_Redi_closure", "constant")
     if closure not in REDI_CLOSURES:
         raise ConfigurationRefusal(knob="config_Redi_closure", value=closure, reason="not an E3SM v3.2.0 Redi closure",
@@ -217,7 +231,7 @@ def tracer_tend(*, dt: float, mesh: dict, layer_thickness, group, tend, diagnost
         min_layers, i32(bool(configs.get("config_Redi_use_quasi_monotone_limiter", True))),
         real(configs["config_Redi_quasi_monotone_safety_factor"]),
         real(1.0 if configs.get("config_Redi_limit_term1", True) else 0.0), i32(is_active), real(dt),
-        i32(short_edges(configs))))
+        i32(short_edges(configs)), i32(one_level_once(configs))))
     launch("ocn_redi_tend_e3sm", cells, (
         tend, kappa_cell, term1, term3_top, term2_edge, flux_scale, m["areaCell"], *geometry, m["edgeSignOnCell"],
         *levels, i32(cells), i32(nc + 1), i32(nl), i32(nt), i32(me), min_layers))
