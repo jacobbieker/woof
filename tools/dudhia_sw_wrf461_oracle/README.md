@@ -12,6 +12,9 @@ byte-unmodified WRF v4.6.1 `phys/module_ra_sw.F`.
 | `compare_gpu.py` | runs WOOF (column API and production adapter) and grades every word |
 | `sweep_libm.py` | exhaustive check of the kernel's two libm calls on every float32 in [1, +inf] |
 | `coverage.py` | which SWPARA branches the columns reach (descriptive only) |
+| `make_terms.py` | WRF-Chem aerosol (`pm2_5_dry`, `pm2_5_water`) and eclipse `obscur` words for the same columns |
+| `run_swrad_terms.F90` | run_swrad.F90 with the aerosol present and `obscur` per column |
+| `build_terms.sh` | after build.sh: compiles and runs the terms driver against the same -O0 object, and checks that zero terms reproduce the base oracle |
 
 ## Rerun (box W1 layout)
 
@@ -45,3 +48,11 @@ Graded: SWRAD/SWPARA on the meteorological path (every species flag set, no
 WRF-Chem aerosol, no eclipse, no slope radiation) and the driver's SWDOWN.
 Not graded here: the solar geometry (COSZEN, SOLCON), which the radiation
 driver computes for every shortwave scheme; the oracle supplies those words.
+
+The aerosol/eclipse extension runs after build.sh in the same BUILD_DIR:
+
+```
+bash tools/dudhia_sw_wrf461_oracle/build_terms.sh WRF-4.6.1 BUILD_DIR
+python tools/dudhia_sw_wrf461_oracle/compare_gpu.py BUILD_DIR --terms \
+    [--write-fixture tests/data/oracles/dudhia_sw]
+```

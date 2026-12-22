@@ -136,11 +136,12 @@ def _water_substance(state):
     dz = cp.asarray(z8w[1:] - z8w[:-1], dtype=cp.float64)
     rho = cp.asarray(1.0 / state.alt, dtype=cp.float64)
     total = sum(cp.asarray(getattr(state, name), dtype=cp.float64)
-                for name in ("qv", "qc", "qr", "qi", "qs", "qg"))
+                for name in ("qv", "qc", "qr", "qi", "qs", "qg", "qh")
+                if getattr(state, name, None) is not None)
     return cp.asnumpy((total * rho * dz).sum(axis=0))
 
 
-def _warm_rain_column(seconds):
+def _warm_rain_column(seconds, **run):
     """Retained activating input: 40 layers over 2km, a 1g/kg rain slab."""
     import cupy as cp
     from woof.core.grid import make_base_state, make_vertical_coord
@@ -148,9 +149,10 @@ def _warm_rain_column(seconds):
     from woof.verify.cases import moist_bubble
 
     cfg = replace(moist_bubble.default_config(), nx=6, ny=4, nz=40,
-                  ztop=2000., dt=seconds, run_seconds=120., mp_physics=16,
+                  ztop=2000., dt=seconds, run_seconds=120.,
                   moist_cq=True, time_step_sound=4, km_opt=1,
-                  khdif=0., kvdif=0., diff_6th_opt=0, damp_opt=0)
+                  khdif=0., kvdif=0., diff_6th_opt=0, damp_opt=0,
+                  **{"mp_physics": 16, **run})
     coord = make_vertical_coord(cfg.nz)
     base = make_base_state(coord, lambda z: np.full_like(z, 300.),
                            p_surf=cfg.p_surf, ztop=cfg.ztop)

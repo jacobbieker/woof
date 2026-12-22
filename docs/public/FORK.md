@@ -28,6 +28,7 @@ specifics here.
   - [256-level columns for Fu-Liou-Gu radiation](#256-level-columns-for-fu-liou-gu-radiation)
   - [KF-family capped-downdraft rain floor is a quirk correction](#kf-family-capped-downdraft-rain-floor-is-a-quirk-correction)
   - [Clear-sky surface shortwave in history](#clear-sky-surface-shortwave-in-history)
+  - [Dudhia shortwave: aerosol and eclipse inputs](#dudhia-shortwave-aerosol-and-eclipse-inputs)
 - [Hex (MPAS) model](#hex-mpas-model)
   - [Hex (MPAS) parity with WRF's options](#hex-mpas-parity-with-wrfs-options)
   - [RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)](#ruc-hydraulic-spp-on-the-rrfs-route-spp-config_spp_lsm-correct-mode)
@@ -1001,6 +1002,11 @@ Inserting the new firebrands into the particle arrays
 is parallel too: a count, a check, a write and a consume kernel give the
 serial insert's particles, identifiers and counters word for word; a
 refused insert still raises at the insert.
+Compacting the particle arrays and folding the landings into the history
+fields (area, burn mask, risk, likelihood) also ran on one GPU thread;
+they now run on parallel launches with the serial kernels' words. A
+138 x 138 x 60 fire case with firebrands steps in 22.6 to 24.4 ms instead
+of 31.2 to 32.4 ms on an A6000 (four interleaved pairs, same output words).
 `woof.radtran`'s two-stream solver can opt in to an energy-conserving
 Lambert surface (`twostream_lambert flux`). By default it keeps libRadtran
 twostr's surface condition, which reflects 2/sqrt(3)*A*F; the opt-in reflects
@@ -1120,7 +1126,8 @@ dicts).
   `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
-  `rrtm_lw_cold_cloud_ice` and `diff_6th_rate_per_second` (WRF route);
+  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second` and
+  `wdm7_rain_fall_conserves_water` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1134,7 +1141,9 @@ dicts).
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
-  `woof_e3sm_redi_one_level_edges` and
+  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_tidal_reference_day`,
+  `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
+  `woof_e3sm_pp_background` and
   `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
@@ -1273,6 +1282,13 @@ dicts).
   shortwave does; off (exact mode) it is WRF's arithmetic (finding FQ19).
   Before this, woof radiated that cold cloud as liquid in both
   radiation schemes; Dudhia's shortwave now re-phases it as WRF does.
+- `wdm7_rain_fall_conserves_water` (WDM7, `mp_physics = 26` with
+  `wdm7_version = "wrf_481"`, WRF route). WRF 4.8.1 caps the rain arriving
+  at a level by what the level above still holds after that level was
+  emptied, and loses the rest: native 4.8.1 loses 0.2% of the column's
+  water at 64 levels and 0.5% at 256 in three 60 s calls, where 4.6.1
+  loses none. The option hands on what the level above gave up; off
+  (exact mode) it is WRF's arithmetic (finding FQ21).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -1572,6 +1588,24 @@ set, so its output can change from one run to the next (finding FQ15).
 WOOF computes each point's own terms. It is word-exact against native
 4.8.1 with that one guard removed, except for one reflectivity word that
 is NaN in WRF and -35 dBZ in WOOF; 4.6.1 has the same reflectivity word.
+Its rain fall also loses rain, and default WDM7 runs correct that:
+`wdm7_rain_fall_conserves_water` (finding FQ21) is on in correct mode, so
+default WDM7 results change again. It matters for heavy rain at long
+steps: over 30 minutes on idealised storm columns, native 4.8.1's rain
+was within 0.2% of the corrected build's at 6 and 20 s steps, and 10 to
+14% low in the heaviest column at 60 s. Exact mode does not apply it.
+
+Four schemes keep an upstream change to WRF in exact mode, so an exact-mode
+forecast with them can differ from WRF:
+
+- WDM7 (`mp_physics = 26`): each level's rain outflow is limited to the rain
+  it holds (`docs/wdm7_oracle_known_deltas.md` has the measured size).
+- WDM6 (16): its rain fall conserves water where WRF's loses it
+  (`docs/wdm6_oracle_known_deltas.md`, section 5).
+- Morrison (10): negative mass left by a cancelled source does not fall out,
+  the deposition-nucleation vapour is capped, and a non-finite freezing rate
+  is evaluated again in wider arithmetic.
+- Aerosol-aware Morrison (40): negative mass does not fall out.
 The 4.8.1 SFIRE fix P15 needs no engine change. Under
 `fire_upwind_split = 1`, WRF 4.7.1 and 4.8.0 took the x upwind of a
 negative x wind from the y difference (`diffRy`); 4.8.1 uses `diffRx`.
@@ -1788,6 +1822,21 @@ match WRF 4.6.1's Fortran bit for bit
 all-sky/clear-sky kernel folds one more surface row, the clear direct
 beam; every other output keeps its words.
 
+### Dudhia shortwave: aerosol and eclipse inputs
+
+The Dudhia shortwave column routines (`ra_sw_physics = 1`;
+`dudhia_shortwave_columns`, `dudhia_shortwave_levels`) take SWRAD's
+two optional inputs. `pm2_5_dry` and `pm2_5_water` (WRF-Chem aerosol)
+add to the clear-air scattering, and a per-column `obscur` dims the
+top-of-atmosphere flux to `SOLCON*(1-obscur)` (solar eclipse). Every
+output word equals WRF v4.6.1's on a new aerosol/eclipse column oracle
+(`tools/dudhia_sw_wrf461_oracle/build_terms.sh`,
+`tests/test_dudhia_sw_wrf461_parity.py`), in the default and strict
+builds. Without the inputs the kernel gives the same words as before.
+SWRAD has no slope term: WRF applies slope radiation in the surface
+driver. The forecast adapter is unchanged. It still runs without
+chemistry, and during an eclipse it scales its outputs by `1-obscur`.
+
 ## Hex (MPAS) model
 
 ### Hex (MPAS) parity with WRF's options
@@ -1868,7 +1917,10 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
 - surface analysis nudging (`grid_sfdda = 1`, `--nudging-surface-analysis`)
   on the MPAS v8.4.2 suite route (opt-in, one card): WRF's SFDDAGD kernels
   on the cells, from files on the mesh carrying `u10`, `v10`, `th2m`, `q2`
-  and optionally `odis`; FASDAS (`grid_sfdda = 2`) is refused;
+  and optionally `odis`; FASDAS (`grid_sfdda = 2`) is refused. Over thick
+  sea ice correct mode goes beyond WRF (RP10,
+  [declared-divergences.md](../../components/hex/docs/declared-divergences.md)
+  section 6);
 - `aer_opt = 1, 2`, `w_damping`, grid and spectral analysis nudging, and
   WRF observation nudging (`obs_nudge_opt = 1`, `--obs-nudging`), with
   WRF's weights and great-circle radii found through a cell KD-tree.
@@ -3257,12 +3309,13 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. GOTM, tidal
-  forcing and columns below the top are refused by name; corrections
+  constants. GOTM and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
-  `woof_e3sm_redi_one_level_edges` and
+  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_tidal_reference_day`,
+  `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
+  `woof_e3sm_pp_background` and
   `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
@@ -3279,9 +3332,19 @@ friends). So far:
   integrators (`woof/hex/mpas_ocean_e3sm/land_ice.py`). They are off by
   default. The ice shelf is a pressure on full columns: one that takes levels
   away is still refused, as are the scaling by removed ice runoff and the 3-D
-  thermal forcing. The Montgomery
-  and Jacobian pressure gradients and the topographic wave drag (its
-  fields come with the tidal potential package) are refused by name.
+  thermal forcing. Frazil ice (`config_use_frazil_ice_formation`, off by
+  default; `woof/hex/mpas_ocean_e3sm/frazil.py`) is word-exact under all four
+  integrators, in the open ocean and under floating ice, with or without
+  E3SM's porosity. Correction `woof_e3sm_frazil_skipped_columns` is on in
+  correct mode. Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
+  default) are word-exact too: the tidal potential of eight constituents
+  (`config_use_tidal_potential_forcing`) in all four integrators, the tidal
+  boundary (`config_use_tidal_forcing`) as a thickness source or, in
+  'split_explicit' and 'RK4', set directly, and the topographic wave drag
+  (`config_use_topographic_wave_drag`: JSL, ZAE or LGF). Four corrections are on
+  in correct mode (CONFIGURATION.md). The full self-attraction and loading is
+  refused; the scalar form is carried. The Montgomery
+  and Jacobian pressure gradients are refused by name.
   The GM bolus velocity and the submesoscale eddies (plan E2a,
   `woof/hex/mpas_ocean_e3sm/eddy.py`) are word-exact too: the 'constant',
   'N2_dependent', 'Visbeck' and 'EdenGreatbatch' closures, the 'ramp' and
@@ -3363,7 +3426,9 @@ friends). So far:
   shear mixing, convection, and KPP with its three matchings
   ('ParabolicNonLocal' is E3SM's own), the Ekman and Monin-Obukhov limits, a
   fixed boundary layer, the smoothed boundary layer and the non-local flux in
-  the tendency or the implicit solve. The kernels are v8.4.2's, taken under
+  the tendency or the implicit solve. The background can also depend on latitude
+  (`config_cvmix_background_scheme = 'latitude-dependent'`; correction
+  `woof_e3sm_pp_background` beside PP shear). The kernels are v8.4.2's, taken under
   CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
   E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
   not in this repository. E3SM reads the tracers of KPP's surface fluxes at
@@ -3372,8 +3437,8 @@ friends). So far:
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its
   vorticity reads. The wave-driven
-  (Langmuir) options, the latitude-dependent background and
-  `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and tidal and time-varying forcing stay
+  (Langmuir) options and
+  `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
@@ -4256,9 +4321,11 @@ writes WRFDA's static-only analysis (with `write_increments` in the
 namelist, also WRFDA's mixed boundary tables for the next loop).
 `--cloud-cv-options 2|3` (opt-in) adds WRFDA's hydrometeor control variables
 (cloud water, rain, ice, snow, graupel; 2: statistics from `be.dat`, 3: fixed)
-to 3D-Var, FGAT and the hybrid 3DEnVar;
+to 3D-Var, FGAT, 4D-Var (through the window's tangent-linear physics) and their hybrids;
 its pseudo-observation tests match WRFDA 4.8.1's cost and gradient to 1e-12.
-No real observation type sees them yet.
+No real observation operator reads them yet.
+`--alpha-hydrometeors` (opt-in, with the option above) adds the ensemble members' hydrometeors to the hybrid
+3DEnVar and 4DEnVar, so any observation can change them; the analyses match WRFDA 4.8.1's.
 Multi-incremental 4D-Var (`--multi-inc 1|2`) runs the innovations at
 full resolution and the minimisation on a thinned grid (docs/var.md),
 with `--var4d-lbc`, the hybrid and lightning too.

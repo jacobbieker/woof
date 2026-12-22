@@ -21,6 +21,7 @@ WRFDA 4.8.1 with ``ensdim_alpha > 0``, ``num_fgat_time > 1``,
   ``da_transform_xtoxa_adj``, ``da_transform_vpatox_adj`` with that slot's
   ``ep``, ``da_transform_vtox_adj`` (static and alpha) into a zeroed
   ``cv_local``, and ``cv = cv + cv_local``, slots last to first;
+* with ``alpha_hydrometeors`` each slot's ``xa_ens`` has the hydrometeors too;
 * the analysis (``da_solve.inc`` 1004-1029) is the static increment plus
   the ensemble increment of the analysis time's slot (``ifgat_ana``,
   ``da_get_time_slots``), then ``da_transform_xtoxa``.
@@ -52,7 +53,7 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from .cost import XA_KEYS, VarCost
+from .cost import VarCost
 
 __all__ = ["FourDEnVarCost", "SlotObsTerm", "check_ensembles", "envar_cost"]
 
@@ -211,8 +212,6 @@ class FourDEnVarCost(VarCost):
 
     def __init__(self, u, ensembles: Sequence, term: SlotObsTerm, *, jb_factor: float, je_factor: float,
                  reference_u=None):
-        from .hybrid import Ensemble
-
         check_ensembles(ensembles, term.nslots, (u.nx, u.ny, u.nz))
         tier = getattr(u, "precision", "reference")
         if tier != "reference":
@@ -222,8 +221,7 @@ class FourDEnVarCost(VarCost):
         self.reference_u = u if tier == "reference" else reference_u
         super().__init__(u, [term], tier=tier, jb_factor=jb_factor, je_factor=je_factor)
         self.term = term
-        self.host_ensembles = [Ensemble(*(np.asarray(_host(a), dtype=np.float64) for a in e.arrays()))
-                               for e in ensembles]
+        self.host_ensembles = [e.mapped(lambda a: np.asarray(_host(a), dtype=np.float64)) for e in ensembles]
         self.ensembles = (self.host_ensembles if tier == "reference"
                           else [u.device_ep(e) for e in self.host_ensembles])
 
@@ -270,7 +268,7 @@ class FourDEnVarCost(VarCost):
                 r = self._fields(rad[n])
                 for k in rad[n]:
                     self.ops.add_into(xa[k].reshape(-1), r[k].reshape(-1))
-            cv = cv + self.u.adjoint({k: xa[k] for k in XA_KEYS}, ep=self.ensembles[n])["cv"]
+            cv = cv + self.u.adjoint({k: xa[k] for k in self.xa_keys}, ep=self.ensembles[n])["cv"]
         if self.cv_size == self.cv_u:
             return cv
         vgrad = np.zeros(self.cv_size - self.cv_u) if vgrad is None else vgrad
@@ -301,6 +299,7 @@ def envar_cost(b, xb: dict, obs, ensembles: Sequence, config, *, vertloc=None,
     else:
         term = SlotObsTerm.from_fgat(obs, xb, lightning=lightning, radiance=radiance)
     nx, ny = (int(n) for n in np.shape(xb["grid_box_area"]))
+    ensembles = [config.ensemble(e) for e in ensembles]
     ne = check_ensembles(ensembles, term.nslots, (nx, ny, int(b.kz)))
     jb_factor = hy.jb_factor_for(ne, config.je_factor)
     alpha = hy.setup_alpha(ne, jy=ny, kz=int(b.kz), ds=float(xb["ds"]), config=config, rf_passes=b.rf_passes,

@@ -373,6 +373,11 @@ def test_new_fields_are_reviewed_defaults_appended_last():
     assert groundwater.kw_only and groundwater.default == 30.0
     assert names.index("wtddt")==names.index("opt_tdrn")+1
     names.remove("wtddt")
+    # WDM7's conserving rain fall (finding FQ21), appended.
+    from woof import correct_mode as _cm21
+    assert names.pop() == "wdm7_rain_fall_conserves_water"
+    assert RunConfig.__dataclass_fields__["wdm7_rain_fall_conserves_water"].default is _cm21.CORRECT_KEYS_DEFAULT
+    assert RunConfig.__dataclass_fields__["wdm7_rain_fall_conserves_water"].kw_only
     assert names.pop() == "vinterp_ground_floor"
     assert RunConfig.__dataclass_fields__["vinterp_ground_floor"].default is False
     assert RunConfig.__dataclass_fields__["vinterp_ground_floor"].kw_only
@@ -1241,6 +1246,8 @@ def _check_frozen_defaults(actual):
     assert actual.pop("rain_mix6_off") is False
     assert actual.pop("relax_theta_inflow_only") is False
     assert actual.pop("vinterp_ground_floor") is False
+    # WDM7's conserving rain fall (FQ21).
+    assert actual.pop("wdm7_rain_fall_conserves_water") is __import__("woof.correct_mode", fromlist=["x"]).CORRECT_KEYS_DEFAULT
     assert actual.pop("aercu_opt") == 0
     # Derived marker (2582c065c99): whether h_sca_adv_order was left unset.
     actual.pop("_legacy_h_sca")
