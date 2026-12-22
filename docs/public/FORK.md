@@ -3236,6 +3236,19 @@ friends). So far:
   (`landIceDraft` is a diagnostic only). Calving momentum is refused by
   name.
 
+- MPAS-Ocean out-of-bounds reads (W09, no default word changes): a computed
+  cell with `maxLevelCell < 1` is refused at mesh set-up in both modes,
+  naming the cell count (zMid and KPP's surface layer index level 0, before
+  the column; none of the oracle decks or presets has one). The del4
+  scratch (`delsq_u`, `delsq_vorticity`, `delsq_divergence`) is zeroed, not
+  left uninitialised: NaN-filled or zero-filled, every del4 oracle case
+  gives the same words (a regression test holds it). The dry-edge 0/0 of
+  the split step's baroclinic forcing and the barotropic transport
+  (`layerThicknessEdge` summing to 0) stays as v8.4.2 writes it: no edge on
+  any oracle deck sums to 0 (1,086 launches checked, 0 zero-thickness
+  edges; a land edge's level 0 always enters the sum and is wet), so there
+  is no corrected-mode definition.
+
 Limits: Albany's higher-order solvers are refused by name. The sea-ice
 remap computes its init geometry (frames, moments, MPAS's RBF
 coefficients) itself, and refuses halo exchanges and periodic planar

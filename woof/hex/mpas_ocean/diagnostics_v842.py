@@ -38,6 +38,9 @@ v8.4.2's own behaviours kept as written:
   never computed; MPAS keeps ``normalVelocity``, their factor, 0 there, and
   the port computes them as 0.
 
+Refused: a computed cell with ``maxLevelCell < 1``. zMid and KPP's surface layer index level 0, before the
+column (``mesh_init_v842.check_max_level_cell``, at mesh set-up, in both modes).
+
 Corrected by default (QUIRKS.md): v8.4.2's ``normalVelocitySurfaceLayer``
 copy runs over ``nCellsArray`` edges (``nEdges`` is set from ``nCellsArray``
 above it) unless APVM ran, so the edges past the cell count keep earlier

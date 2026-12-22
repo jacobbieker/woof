@@ -148,6 +148,17 @@ def check_mesh(mesh: dict) -> None:
                 f"maxEdges <= {MAX_EDGES}")
 
 
+def check_max_level_cell(mesh: dict) -> None:
+    """Refuse a computed cell with ``maxLevelCell < 1``: zMid (``mpas_ocn_diagnostics.F`` ``kmax-1 = 0``) and
+    KPP's surface layer (``kp-1``) index level 0, before the column, so the result is not defined (B197)."""
+    import cupy as cp
+    n = int(mesh["nCellsArray"][-1]) if "nCellsArray" in mesh else int(mesh["nCells"])
+    bad = int(cp.count_nonzero(cp.asarray(mesh["maxLevelCell"])[:n] < 1))
+    if bad:
+        _refuse("maxLevelCell", bad, f"{bad} computed cell(s) have maxLevelCell < 1: zMid and KPP's surface "
+                "layer read level 0, outside the column", "every computed cell with maxLevelCell >= 1")
+
+
 def _dims(m: dict) -> tuple[int, int, int, int]:
     return int(m["nCells"]), int(m["nEdges"]), int(m["nVertices"]), int(m["nVertLevels"])
 
@@ -314,6 +325,7 @@ def mesh_fields(*, mesh: dict, vertical_mesh: dict, configs: dict) -> None:
     """Every mesh field ``ocn_forward_mode_init`` derives, in its order (the
     state-independent part of ``ocn_init_routines_block`` included)."""
     check_mesh(mesh)
+    check_max_level_cell(mesh)
     trig(configs, _precision_of(mesh["dcEdge"]))
     vert_coord(mesh=mesh, vertical_mesh=vertical_mesh, configs=configs)
     compute_max_level(mesh=mesh)
