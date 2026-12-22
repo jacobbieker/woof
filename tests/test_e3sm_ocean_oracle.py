@@ -1745,3 +1745,262 @@ def test_registry_defaults_regenerate(tmp_path):
     subprocess.run([sys.executable, str(TOOLS / "registry_defaults.py"), str(processed), str(out)], check=True)
     assert out.read_bytes() == (ROOT / "woof" / "hex" / "mpas_ocean_e3sm" / "data"
                                 / "registry-defaults.json").read_bytes()
+
+
+# --- the values no column owns (outside_columns) --------------------------------
+
+OUTSIDE = ("e3sm_outside_zero_split", "e3sm_outside_zero_rk4")
+
+
+def _filled(name: str) -> dict:
+    """The zero case with E3SM's velocity fill and drawn values put back outside the water."""
+    case = _case(name)
+    m, state, forcing = (case["pools"][p] for p in ("mesh", "state", "forcing"))
+    level, rs = np.arange(1, case["dims"]["nVertLevels"] + 1)[None, :], np.random.RandomState(11)
+    h, u = np.array(state["layerThickness"]), np.array(state["normalVelocity"])
+    h[level > np.asarray(m["maxLevelCell"])[:, None]] = 57.0
+    u[level > np.asarray(m["maxLevelEdgeBot"])[:, None]] = -1.0e34
+    state.update(layerThickness=h, normalVelocity=u)
+    for pool, field in ((state, "layerThickness"), (state, "layerThickness@2"), (forcing, "windStressZonal"),
+                        (forcing, "windStressMeridional")):
+        pool[field] = np.array(pool[field])
+        pool[field][-1] = 1.0 + rs.random_sample(np.shape(pool[field][-1]))
+    return case
+
+
+@pytest.mark.parametrize("name", OUTSIDE)
+def test_zero_outside_the_columns_takes_the_fill_out_of_the_step(monkeypatch, reference, name):
+    """'zero' on inputs that hold E3SM's fill gives E3SM's own words for zeros there; 'given', as E3SM, does not."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = _filled(name)
+    assert np.isnan(split_step.run_case(case)["state/normalVelocity@2"][:-1]).any()
+    config = {**case["config"], "woof_e3sm_outside_columns": "zero"}
+    assert not _mismatches(split_step.run_case({**case, "config": config}), reference[name])
+
+
+def _with_velocity(case: dict, where, value) -> dict:
+    """``case`` with ``value`` for the velocity where ``where(level, top, bottom)`` holds (real edges)."""
+    m, state = case["pools"]["mesh"], case["pools"]["state"]
+    level = np.arange(1, case["dims"]["nVertLevels"] + 1)[None, :]
+    top, bottom = (np.asarray(m[n])[:, None] for n in ("maxLevelEdgeTop", "maxLevelEdgeBot"))
+    mask = np.broadcast_to(where(level, top, bottom), np.shape(state["normalVelocity"])).copy()
+    mask[-1] = False
+    out = {**case, "pools": {**case["pools"], "state": {
+        **state, "normalVelocity": np.where(mask, value, state["normalVelocity"])}}}
+    return out
+
+
+def _below_both(level, top, bottom):
+    return level > bottom
+
+
+def _keyed(case: dict, value) -> dict:
+    return {**case, "config": {**case["config"], "woof_e3sm_outside_columns": value}}
+
+
+FILL_FATE = ("e3sm_split_defaults", "e3sm_rk4_defaults", "e3sm_si_jacobi_sbicg")
+
+
+@pytest.mark.parametrize("name", FILL_FATE)
+def test_the_velocity_fill_spoils_e3sms_step_and_correct_mode_clears_it(monkeypatch, name):
+    """Exact mode gives E3SM's NaN (the split-implicit solver stops); correct
+    mode gives the words of the same start with zeros there, warns and
+    records the count; 'given' in correct mode refuses."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    zeros, filled = (_with_velocity(_case(name), _below_both, v) for v in (0.0, -1.0e34))
+    owned = np.arange(1, zeros["dims"]["nVertLevels"] + 1)[None] <= np.asarray(
+        zeros["pools"]["mesh"]["maxLevelEdgeTop"])[:, None]
+    try:
+        assert np.isnan(split_step.run_case(filled)["state/normalVelocity@2"][:-1][owned[:-1]]).any()
+    except RuntimeError as error:
+        assert "exceed E3SM's maximum" in str(error)
+    with pytest.warns(UserWarning, match="fill value"):
+        out = split_step.run_case(filled, physics_mode="correct")
+    assert np.isfinite(out["state/normalVelocity@2"][:-1][owned[:-1]]).all()
+    assert not _mismatches(out, split_step.run_case(zeros, physics_mode="correct"))
+    with pytest.raises(ConfigurationRefusal, match="fill value"):
+        split_step.run_case(_keyed(filled, "given"), physics_mode="correct")
+    with pytest.warns(UserWarning, match="fill value"):  # the key alone, in exact mode
+        assert not _mismatches(split_step.run_case(_keyed(filled, "fill")), split_step.run_case(zeros))
+
+
+@pytest.mark.parametrize("name", [row[0] for row in oo.CASES])
+def test_the_fill_correction_changes_no_accepted_start(monkeypatch, name):
+    """Every case in correct mode: 'given' and the default give the same words
+    as drawn, and again with the fill wherever 'given' accepts it; the starts
+    'given' refuses run as if zeros were there."""
+    import warnings
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = _case(name)
+    if case["config"].get("config_use_cvmix_tidal_mixing"):
+        pytest.skip("refused in correct mode")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        assert not _mismatches(split_step.run_case(case, physics_mode="correct"),
+                               split_step.run_case(_keyed(case, "given"), physics_mode="correct"))
+        filled = _with_velocity(case, _below_both, -1.0e34)
+        try:
+            given = split_step.run_case(_keyed(filled, "given"), physics_mode="correct")
+        except ConfigurationRefusal as refusal:
+            assert "fill value" in str(refusal)
+            assert case["config"]["config_do_restart"] or case["config"]["config_time_integrator"] == "RK4"
+            assert "ab2" not in case["config"]["config_time_integrator"]
+            warnings.simplefilter("ignore", UserWarning)  # a refused start: now the words of zeros there
+            assert not _mismatches(split_step.run_case(filled, physics_mode="correct"), split_step.run_case(
+                _with_velocity(case, _below_both, 0.0), physics_mode="correct"))
+            return
+        assert not _mismatches(split_step.run_case(filled, physics_mode="correct"), given)
+
+
+def test_a_cold_start_reads_the_first_level_of_an_edge_without_shared_water():
+    """At minLevelEdgeBot, whatever that is (3 on the first edge)."""
+    import cupy as cp
+    from woof.hex.mpas_ocean_e3sm import outside_columns
+    configs = {"config_physics_mode": "correct", "config_do_restart": False}
+    beside = outside_columns.beside_reads(configs, "split_explicit")
+    for level, refused in ((1, False), (3, True), (4, False)):
+        u = cp.zeros((3, 5))
+        u[0, level - 1] = np.nan
+        pools = {"state": {"normalVelocity": u}, "mesh": {
+            "nEdges": 2, "minLevelEdgeBot": cp.asarray([3, 1, 0]), "maxLevelEdgeTop": cp.asarray([0, 3, 0]),
+            "maxLevelEdgeBot": cp.asarray([4, 3, 0])}}
+        if refused:
+            with pytest.raises(ConfigurationRefusal, match="beside the water"):
+                outside_columns.check_water(pools=pools, configs=configs, beside=beside)
+        else:
+            outside_columns.check_water(pools=pools, configs=configs, beside=beside)
+
+
+def _start(value, *, vertex_bottom=(4, 3, 0), configs=None):
+    """clear_fill on two edges of three levels, ``value`` on both below the bed (levels 4 and 5)."""
+    import cupy as cp
+    from woof.hex.mpas_ocean_e3sm import outside_columns
+    u = cp.full((3, 5), 0.25)
+    u[:2, 3:] = value
+    pools = {"state": {"normalVelocity": u}, "mesh": {
+        "nEdges": 2, "maxLevelEdgeTop": cp.asarray([2, 3, 0]), "maxLevelEdgeBot": cp.asarray([3, 3, 0]),
+        "nVertices": 2,
+        "maxLevelVertexBot": cp.asarray(vertex_bottom), "edgesOnVertex": cp.asarray([[1, 2, 3], [1, 2, 3], [3, 3, 3]]),
+        "nCells": 1, "nEdgesOnCell": cp.asarray([2, 0]), "edgesOnCell": cp.asarray([[1, 2], [3, 3]]),
+        "maxLevelCell": cp.asarray([3, 0]), "nEdgesOnEdge": cp.asarray([1, 1, 0]),
+        "edgesOnEdge": cp.asarray([[2, 0], [1, 0], [3, 3]])}}
+    configs = {"config_physics_mode": "correct", **(configs or {})}
+    for beside in (None, "all"):
+        outside_columns.check_water(pools=pools, configs=configs, beside=beside)
+    outside_columns.clear_fill(pools=pools, configs=configs)
+    return pools
+
+
+@pytest.mark.parametrize("value", (-1.0e34, 1.0e30, -np.inf))
+def test_only_the_fill_is_cleared_and_counted(value):
+    import cupy as cp
+    with pytest.warns(UserWarning, match="4 velocity fill value"):
+        pools = _start(value)
+    u = cp.asnumpy(pools["state"]["normalVelocity"])
+    assert (u[:2, 3:] == 0.0).all() and (u[:2, :3] == 0.25).all() and (u[2] == 0.25).all()
+    assert pools["_outside_columns"] == {"cleared_values": 4, "cleared_edges": 2}
+
+
+def test_what_is_not_the_fill_stays():
+    import cupy as cp
+    pools = _start(9.9e29)  # below the threshold: as given
+    assert (cp.asnumpy(pools["state"]["normalVelocity"])[:2, 3:] == 9.9e29).all()
+    assert pools["_outside_columns"]["cleared_values"] == 0
+    # a NaN below the bed is no fill: refused where a vertex reads it, left where none does
+    with pytest.raises(ConfigurationRefusal, match="NaN below both"):
+        _start(np.nan)
+    pools = _start(np.nan, vertex_bottom=(3, 3, 0))
+    assert np.isnan(cp.asnumpy(pools["state"]["normalVelocity"])[:2, 3:]).all()
+    # 'given' refuses the fill where it is read, and accepts it where it is not
+    given = {"woof_e3sm_outside_columns": "given"}
+    with pytest.raises(ConfigurationRefusal, match="fill value"):
+        _start(-1.0e34, configs=given)
+    _start(-1.0e34, vertex_bottom=(3, 3, 0), configs=given)
+    with pytest.raises(ConfigurationRefusal, match="woof_e3sm_outside_columns"):
+        split_step.check_config({**_case("e3sm_split_defaults")["config"], "woof_e3sm_outside_columns": "nan"})
+
+
+@pytest.mark.parametrize("value", (-1.0e34, 1.0e30, np.inf, np.nan))
+@pytest.mark.parametrize("name", ("e3sm_split_defaults", "e3sm_ab2_defaults", "e3sm_rk4_defaults",
+                                  "e3sm_split_cold_start"))
+def test_a_velocity_in_the_water_that_is_none_is_refused(name, value):
+    """Under every value of the key: it is never cleared."""
+    case = _with_velocity(_case(name), lambda level, top, bottom: level == top, value)
+    for key in ("fill", "zero", "given"):
+        with pytest.raises(ConfigurationRefusal, match="in the water"):
+            split_step.run_case(_keyed(case, key), physics_mode="correct")
+
+
+def _beside(level, top, bottom):
+    return (level > top) & (level <= bottom)
+
+
+def _beside_read(level, top, bottom):
+    return (level == 1) & (top < 1) & (bottom >= 1)
+
+
+COLD_FILTERED = ("e3sm_ab2_cold_filter_upwind", "e3sm_si_none_cold_filter", "e3sm_split_cold_filter_upwind")
+COLD = ("e3sm_split_cold_start", "e3sm_ab2_cold_start", "e3sm_si_partition_match")
+
+
+@pytest.mark.parametrize("name, where", [(n, _beside) for n in FILL_FATE] + [(n, _beside_read) for n in COLD])
+def test_a_velocity_beside_the_water_is_refused_where_the_start_reads_it(name, where):
+    """The step was spoilt by it (exact mode still is); 'zero' runs with the words of zeros."""
+    bad, zeros = (_with_velocity(_case(name), where, v) for v in (np.nan, 0.0))
+    with pytest.raises(ConfigurationRefusal, match="beside the water"):
+        split_step.run_case(bad, physics_mode="correct")
+    try:
+        assert np.isnan(split_step.run_case(_keyed(bad, "fill"))["state/ssh@2"][:-1]).any()  # it is no fill either
+    except RuntimeError as error:
+        assert "exceed E3SM's maximum" in str(error)
+    assert not _mismatches(*(split_step.run_case(_keyed(c, "zero"), physics_mode="correct") for c in (bad, zeros)))
+
+
+@pytest.mark.parametrize("name, where", [("e3sm_ab2_defaults", _beside)] + [(n, _beside) for n in COLD_FILTERED] + [
+    (n, lambda level, top, bottom: _beside(level, top, bottom) & ~_beside_read(level, top, bottom)) for n in COLD])
+def test_a_velocity_beside_the_water_that_the_init_clears_unread_runs(name, where):
+    """Accepted as before, with the words of zeros there."""
+    runs = [split_step.run_case(_with_velocity(_case(name), where, v), physics_mode="correct") for v in (np.nan, 0.0)]
+    assert not _mismatches(*runs)
+
+
+@pytest.mark.parametrize("name", ("e3sm_split_defaults", "e3sm_rk4_defaults"))
+def test_an_unread_fill_ran_before_and_keeps_its_words(name):
+    case = _case(name)
+    m = case["pools"]["mesh"]
+    read_to = np.zeros((np.shape(m["maxLevelEdgeBot"])[0] + 1, 1), int)
+    for table, last in (("edgesOnVertex", "maxLevelVertexBot"), ("edgesOnCell", "maxLevelCell"),
+                        ("edgesOnEdge", "maxLevelEdgeTop")):
+        for row, edges in enumerate(np.asarray(m[table])[:-1]):
+            read_to[edges, 0] = np.maximum(read_to[edges, 0], m[last][row])
+    read_to = read_to[1:]
+    filled = _with_velocity(case, lambda level, top, last: level > np.maximum(last, read_to), -1.0e34)
+    changed = np.asarray(filled["pools"]["state"]["normalVelocity"]) == -1.0e34
+    assert changed.any()
+    given = split_step.run_case(_keyed(filled, "given"), physics_mode="correct")
+    with pytest.warns(UserWarning, match="fill value"):
+        cleared = split_step.run_case(filled, physics_mode="correct")
+    for key, value in given.items():
+        if value.shape == changed.shape:  # the levels no vertex reads aside
+            value, cleared[key] = np.where(changed, 0.0, value), np.where(changed, 0.0, cleared[key])
+        assert not oo.word_mismatches(cleared[key], value), key
+
+
+def test_uninitialised_scratch_reaches_no_result(monkeypatch):
+    """The step's work arrays drawn as zeros or as a large number: the same words."""
+    import cupy as cp
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+
+    def filled(value):
+        def empty(shape, dtype=float, **_):
+            return cp.full(shape, value if np.dtype(dtype).kind == "f" else 0, dtype=dtype)
+        return empty
+    for name in ("e3sm_split_defaults", "e3sm_ab2_defaults", "e3sm_rk4_gm_redi", "e3sm_hmix_refwidth_del4",
+                 "e3sm_cvmix_kpp_split"):
+        words = []
+        for value in (0.0, 1.7e3):
+            monkeypatch.setattr(cp, "empty", filled(value))
+            words.append(split_step.run_case(_case(name)))
+        monkeypatch.undo()
+        monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+        assert not _mismatches(words[0], words[1]), name

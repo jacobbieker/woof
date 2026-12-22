@@ -1107,8 +1107,8 @@ dicts).
   `woof_land_ice_hj99_advdiff`, `woof_global_stats_land_ice_area`, `woof_layer_volume_max`,
   `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback`,
   `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
-  `woof_time_series_stats_duration_truncation` and
-  `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
+  `woof_time_series_stats_duration_truncation`,
+  `woof_time_series_stats_reset_xtime_end` and `woof_e3sm_outside_columns` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
@@ -3309,7 +3309,10 @@ friends). So far:
   E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
   not in this repository. E3SM reads the tracers of KPP's surface fluxes at
   time level 1 as v8.4.2 does; `woof_kpp_surface_flux_time_level`
-  (`'current'`) reads the step's own in correct mode. The wave-driven
+  (`'current'`) reads the step's own in correct mode.
+  Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
+  clears the velocity fill E3SM's start-up leaves below the sea bed and its
+  vorticity reads. The wave-driven
   (Langmuir) options, the latitude-dependent background and
   `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and tidal and time-varying forcing stay
   refused, as do the local time stepping integrators.

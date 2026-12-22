@@ -352,6 +352,9 @@ CASES = (
         **CVMIX_KPP, "configure_cvmix_kpp_minimum_OBL_under_sea_ice": 1.0e4}),
     ("e3sm_cvmix_no_kpp", "split_defaults", {
         "config_use_cvmix": True, "config_use_cvmix_shear": True, "config_use_cvmix_convection": True}),
+    # zeros in the values no column owns (:func:`_zero_outside`), in an integrator that starts from a restart
+    ("e3sm_outside_zero_split", "split_defaults", {**BULK_BASE, "_zero_outside": True}),
+    ("e3sm_outside_zero_rk4", "split_defaults", {**RK4_BASE, "_zero_outside": True}),
 )
 
 
@@ -471,6 +474,21 @@ def _sunk_cell(case: dict, depth: float) -> None:
     st["ssh"][0] = -depth
 
 
+def _zero_outside(case: dict) -> None:
+    """Zeros where E3SM's step reads outside the water
+    (:mod:`woof.hex.mpas_ocean_e3sm.outside_columns`): below each cell's and
+    each edge's last level, and in row nCells+1."""
+    m, st, f = case["pools"]["mesh"], case["pools"]["state"], case["pools"]["forcing"]
+    level = np.arange(1, case["dims"]["nVertLevels"] + 1)[None, :]
+    for pool, name, last in ((st, "layerThickness", m["maxLevelCell"]), (st, "normalVelocity", m["maxLevelEdgeTop"])):
+        pool[name] = np.where(level > np.asarray(last)[:, None], 0.0, pool[name])
+    for pool, name in ((st, "layerThickness"), (st, "layerThickness@2"), (f, "windStressZonal"),
+                       (f, "windStressMeridional")):
+        if np.ndim(pool.get(name)):
+            pool[name] = np.array(pool[name])
+            pool[name][-1] = 0.0
+
+
 def _consistent_cell_edges(case: dict) -> None:
     """Each cell's edges are the edges it is on (cellsOnEdge's order, at
     most maxEdges), its neighbours the edges' other cells (the missing cell
@@ -557,6 +575,8 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
         state = case["pools"]["state"]
         for level in ("layerThicknessLag", "layerThicknessLag@2"):
             state[level] = 1.01 * np.asarray(state["layerThickness"])
+    if overrides.get("_zero_outside"):
+        _zero_outside(case)
     if overrides.get("_keep"):  # the fields the fixture keeps (a large case's)
         case["keep"] = tuple(overrides["_keep"])
     # the v8.4.2 case's own options ride along; no E3SM routine reads them

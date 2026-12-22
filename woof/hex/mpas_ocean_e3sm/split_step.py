@@ -79,7 +79,7 @@ from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 
 from . import constants
 from . import diagnostics as e3diag
-from . import cvmix, eddy, rk4
+from . import cvmix, eddy, outside_columns, rk4
 from . import forcing as surface
 from . import tendency, tracer_advection, vertical_remap, vmix
 
@@ -119,6 +119,7 @@ SI_CHECK_EVERY = 8
 
 def check_config(configs: dict) -> None:
     """Refuse, by name, an E3SM option the lane has no code for."""
+    outside_columns.mode(configs)
     for knob, carried in NOT_COMPILED.items():
         value = configs.get(knob, carried)
         if value != carried:
@@ -257,6 +258,18 @@ def integrator(configs: dict) -> str:
 
 
 def split_init(*, pools: dict, configs: dict, dt: float | None = None) -> None:
+    """The integrator's init (:func:`_integrator_init`), with the values outside
+    the columns set or refused around it (:mod:`.outside_columns`): call
+    it once before the first step, with every integrator."""
+    outside_columns.check_water(pools=pools, configs=configs)
+    outside_columns.define(pools=pools, configs=configs)
+    outside_columns.check_water(pools=pools, configs=configs,
+                                beside=outside_columns.beside_reads(configs, integrator(configs)))
+    _integrator_init(pools=pools, configs=configs, dt=dt)
+    outside_columns.clear_fill(pools=pools, configs=configs)
+
+
+def _integrator_init(*, pools: dict, configs: dict, dt: float | None) -> None:
     """``ocn_time_integration_split_init`` ('split_explicit'),
     ``ocn_time_integration_split_ab2_init`` ('split_explicit_ab2') or
     ``ocn_time_integration_si_init`` ('split_implicit', which needs ``dt``)
@@ -457,6 +470,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     check_config(configs)
     surface.check_pools(pools=pools, configs=configs)
     cvmix.check_pools(pools=pools, configs=configs)
+    outside_columns.define(pools=pools, configs=configs)
     if integrator(configs) == "RK4":
         rk4.rk4_step(dt=dt, pools=pools, configs=configs, launch=_launch, surface_fields=_surface_fields)
         return

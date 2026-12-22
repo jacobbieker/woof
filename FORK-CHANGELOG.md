@@ -11,6 +11,13 @@ releases and is kept as upstream wrote it.
   WOOF column route. The per-site PV sidecar (`solar_d01_<time>.nc`) is the WRF core's window on
   the nearest cells; the solar fields join the default `output` stream. One card, RRTMG
   shortwave, fixed mesh; other run modes are refused by name. No default change.
+- MPAS-Ocean, E3SM lane, correction `woof_e3sm_outside_columns` (on in correct mode): the -1e34 E3SM's
+  start-up writes into the velocity below the sea bed is set to zero before the first step, with a warning
+  that counts it. E3SM reads it, and a `split_explicit`, `split_implicit` or `RK4` start over a stepped
+  bed gives NaN. Every start that ran before without NaN gives the same words in the water. A velocity
+  that is not finite, or of 1e30 or more, is refused by name in the water and wherever else the start
+  reads it. `'zero'` (opt-in) also zeroes the thickness and wind stress E3SM reads outside the water.
+  Exact mode is unchanged.
 - Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
   shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
   They are the band's own.
