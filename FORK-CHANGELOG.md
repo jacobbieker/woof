@@ -71,7 +71,7 @@ releases and is kept as upstream wrote it.
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.
 - Fix: `woof hex forecast --physics force_read_thompson=true` with `mp_physics = 38` staged a missing
-  table all the same. It now stages nothing and refuses by name, as the key says. A declared
+  hail table all the same. It now leaves the hail tables alone and refuses by name, as the key says. A declared
   column-suite row is no longer treated as bounded by the engine's vertical preflight.
 - The KF-CuP capped-downdraft test covers the fast default arithmetic again; since 1.2.10 it ran
   only the strict words, where WRF's bare rain flux is already 0.

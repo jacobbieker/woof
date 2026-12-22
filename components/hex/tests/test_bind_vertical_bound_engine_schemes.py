@@ -141,3 +141,21 @@ def test_only_a_generic_seam_row_leaves_an_unlisted_scheme_to_the_engine():
     assert seam.row_physics(generic.backend_row)["mp_physics"] == 38
     assert seam.row_physics("mynn_ruc_gsl_column") == {}
     assert seam.row_physics("no such row") == {}
+
+
+def test_the_driver_hands_the_level_check_that_rule():
+    """The expression prepare_forecast_host passes, evaluated for each kind of row."""
+    import ast
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from woof.hex import cuda_suite_physics_v841 as seam
+
+    tree = ast.parse((Path(seam.__file__).parent / "drivers" / "run_cuda_v841_forecast.py").read_text())
+    prepare = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "prepare_forecast_host")
+    passed, = (k.value for n in ast.walk(prepare) if isinstance(n, ast.Call)
+               for k in n.keywords if k.arg == "engine_validated")
+    code = compile(ast.Expression(passed), "driver", "eval")
+    generic = _resolve("arwen_mpas_column", "thompson-graupel-hail-mp38").backend_row
+    for adapter, row, expected in ((seam, generic, True), (seam, "mynn_ruc_gsl_column", False), (None, generic, False)):
+        assert eval(code, {"suite_adapter": adapter, "backend_row": SimpleNamespace(name=row)}) is expected
