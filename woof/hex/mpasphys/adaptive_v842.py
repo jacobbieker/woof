@@ -77,7 +77,8 @@ def door_refusal(arguments: Any, config: Any, *, library: bool) -> str | None:
         if value not in (None, False, "", ()):
             return (f"{lead} with --{name.replace('_', '-')}: a suite-route checkpoint carries the fixed step's "
                     "physics clock, not the adaptive clock's state")
-    if any(key.startswith("WOOF_HEX_MOVING") and value for key, value in os.environ.items()):
+    if not os.environ.get("WOOF_HEX_MESH_EPOCH") and any(
+            key.startswith("WOOF_HEX_MOVING") and value for key, value in os.environ.items()):
         return f"{lead} with a moving region (WOOF_HEX_MOVING_*): the move hooks run on a fixed step count"
     from .. import turbo_controls
 
@@ -101,13 +102,13 @@ def runtime_refusal(*, layout: Any, config: Any, library: Any, moving: Any, exec
     lead = "--adaptive-timestep on the MPAS suite route"
     if library is not None:
         return f"{lead} with a native MPAS library: the native framework clock takes one fixed step"
-    if moving is not None:
+    if moving is not None and not epoch_segment(moving):
         return (f"{lead} with a moving region or a checkpoint route: their hooks and carriers hold the fixed "
                 "step's clock")
     if execution is not None:
         return f"{lead} with a rank or cycling execution: its ranks and analyses share one fixed step"
     configs = layout.configs
-    if configs.get("config_do_restart"):
+    if configs.get("config_do_restart") and moving is None:
         return f"{lead} with config_do_restart: a restart carries the fixed step's physics clock"
     if str(configs.get("config_IAU_option", "off")).strip().lower() not in ("off", ""):
         return f"{lead} with config_IAU_option: the IAU weights are one fraction per fixed step"
@@ -118,6 +119,20 @@ def runtime_refusal(*, layout: Any, config: Any, library: Any, moving: Any, exec
         if value is not None and value is not False:
             return f"{lead} with {name}: it runs on the fixed step"
     return None
+
+
+def epoch_segment(moving: Any) -> bool:
+    """Whether ``moving`` is one segment of a run that changes its mesh (``woof hex amr``) and nothing more.
+
+    Its hooks act at frames, the stop and the start only, which are whole numbers of the nominal step, so they are
+    given those (:meth:`SuiteAdaptiveRun.hook_step`).  The clock starts over at its starting step on every mesh: the
+    Courant numbers of the old mesh say nothing about finer cells.  A checkpoint resumes inside a mesh and would have
+    to carry the clock.
+    """
+
+    from .moving_v842 import MovingRoute
+
+    return type(moving) is MovingRoute and not moving.shock
 
 
 def diagnostics_refusal(diagnostics: Any) -> str | None:
@@ -168,7 +183,7 @@ class SuiteAdaptiveRun:
     """The suite route's step loop on the adaptive clock: step numbers, the live step, rebinding, measuring."""
 
     def __init__(self, options: Any, *, dycore: Any, session: Any, native: Any, mesh: Any, vertical: Any,
-                 layout: Any, streams: Any, end: Fraction):
+                 layout: Any, streams: Any, end: Fraction, moving: Any = None):
         from .. import adaptive_dt
 
         self.options = options
@@ -179,8 +194,13 @@ class SuiteAdaptiveRun:
         manager = session.driver.manager
         self.manager = manager
         self.welded = welded_slots(manager)
-        periods = [alarm.period for alarm in manager.alarms.values()] + stream_periods(streams)
-        for period in periods:
+        # A segment after a mesh change carries the alarms' phase (moving_v842.restore_alarm_phase).
+        alarms = [(alarm.period, alarm.next_ring) for alarm in manager.alarms.values()]
+        periods = [*alarms, *((period, 0) for period in stream_periods(streams))]
+        if moving is not None and moving.control is not None:
+            frame = Fraction(str(moving.frame_seconds))
+            periods.append((frame, -Fraction(str(moving.offset_seconds))))
+        for period in (value for pair in periods for value in pair):
             if period * adaptive_dt.PRECISION != int(period * adaptive_dt.PRECISION):
                 raise ValueError(f"--adaptive-timestep: the period {period} s is not a whole number of "
                                  f"1/{adaptive_dt.PRECISION} s, so the adaptive clock cannot land on it")
@@ -197,6 +217,7 @@ class SuiteAdaptiveRun:
         self.exact_time: dict[int, Fraction] = {0: Fraction(0)}
         self.dt = float(options.starting_dt)
         self.row = Fraction(options.row_dt)
+        self.steps_nominal = int(Fraction(end) / self.row)
 
     def request_step(self, step: int) -> int:
         """The native request's step at the end of ``step`` (its frames are sealed against ``steps`` of ``dt``)."""
@@ -206,6 +227,12 @@ class SuiteAdaptiveRun:
             raise ValueError(f"adaptive step {step} ends at {self.exact_time[int(step)]} s, not a whole number of "
                              f"the request's {self.row} s steps, so its frame has no native request step")
         return int(count)
+
+    def hook_step(self, step: int) -> int | None:
+        """The nominal step a mesh change's hooks see at the end of ``step``; None between two of them."""
+
+        count = Fraction(self.plan.end if step not in self.exact_time else self.exact_time[step]) / self.row
+        return int(count) if count.denominator == 1 else None
 
     def bind_output(self, output: Any) -> None:
         """Seal each history frame against the native request's step at its time (streams_output_v842)."""
@@ -293,7 +320,8 @@ class SuiteAdaptiveRun:
     def receipt(self) -> dict[str, Any]:
         return {**self.options.receipt(), "route": "MPAS v8.4.2 suite (R2)", "summary": self.clock.summary(),
                 "cfl": self.probe.receipt(), "welded_slots": sorted(self.welded),
-                "deadline_periods": [str(period) for period in self.clock.periods]}
+                "deadline_periods": [str(period) if not first else f"{period} from {first}"
+                                     for period, first in self.clock.periods]}
 
 
 def attach(arguments: Any, *, config: Any, layout: Any, dycore: Any, session: Any, native: Any, mesh: Any,
@@ -315,7 +343,7 @@ def attach(arguments: Any, *, config: Any, layout: Any, dycore: Any, session: An
                       configs.get("config_time_integration_order", 2))), center_latitude=_center_latitude(mesh))
     row = Fraction(str(float(dt)))
     run = SuiteAdaptiveRun(options, dycore=dycore, session=session, native=native, mesh=mesh, vertical=vertical,
-                           layout=layout, streams=streams, end=int(steps) * row)
+                           layout=layout, streams=streams, end=int(steps) * row, moving=moving)
     if output is not None:
         run.bind_output(output)
     return run

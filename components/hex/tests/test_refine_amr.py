@@ -34,7 +34,6 @@ def test_defaults_and_derived_lengths():
 @pytest.mark.parametrize("kwargs, words", [
     ({"local_timestep": True}, "config_local_timestep"),
     ({"mpi_hosts": 2}, "MPI"),
-    ({"adaptive_dt": True}, "adaptive_dt"),
     ({"nests_armed": True}, "[hex_nests]"),
 ])
 def test_run_level_refusals_by_name(kwargs, words):
@@ -145,8 +144,8 @@ def test_load_table_file(tmp_path):
     path.write_text('[hex_amr]\ndx_min_km = 3.0\nmax_cells = 1000\npatch = { dx_km = 4.0, size_km = 900 }\n'
                     '[[hex_amr.when]]\nall = [ { field = "refl", op = ">=", value = 40, object_km2 = 400 } ]\n')
     assert ra.load_table_file(path)["patch"] == {"dx_km": 4.0, "size_km": 900.0}
-    with pytest.raises(ra.AmrRefusal, match="adaptive_dt"):
-        ra.load_table_file(path, adaptive_dt=True)
+    with pytest.raises(ra.AmrRefusal, match="MPI"):
+        ra.load_table_file(path, mpi_hosts=2)
 
 
 QUIET_WHEN = [{"all": [{"field": "refl", "op": "<", "value": 10}]}]

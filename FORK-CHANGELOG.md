@@ -10,6 +10,17 @@ releases and is kept as upstream wrote it.
 - The Smagorinsky w stress (`diff_opt = 2`) reads face deformations stored once
   (`smag2d_wfaces`, upstream's opt-in route) by default: the words are the per-point
   `wrf_smag_hd_w`'s and no memory is added. `GPUWM_SMAG_W_STRESS_CACHE=0` takes that kernel.
+- Containers: an image built with `deploy/Dockerfile` no longer carries `optional/`, the opt-ins under
+  other licences (WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP). An image built from a checkout
+  before this has them. No documented container workflow uses them; one that does can mount the folder
+  at `/opt/woof/optional`. The libm and `powf` opt-ins under `tools/` are still copied.
+- `GPUWM_RRTMG_FAST=1` (or `WOOF_FWD_SPEED_ALL=1`) with RTE+RRTMGP is refused by name on CUDA above 191
+  radiation layers, cap layers included: its fused shortwave kernel needs more shared memory than CUDA allows, so the
+  solvers never compiled there. The default solvers are not affected.
+- The WRF route's core path runs to 1,024 model levels (was 256): acoustic solve, RRTMGP, legacy RRTMG
+  longwave, IEVA, partial nests, vertical interpolation. CUDA runs above 256 levels start again: the opt-in
+  level-parallel w/phi kernel (`WOOF_ACOUSTIC_KPAR=1`) broke `acoustic.cu`'s compile there and is now left
+  out, and refused by name, above 256 levels.
 - Fix: on the MPAS suite route, one-card runs with `--checkpoint-hours` or `--restart-from` were refused as
   if split across cards when they used analysis nudging, WRF or MICM chemistry, `--nn`, `solar_sites` or
   `[hex_nests]` trigger looks. They run now. A resume with trigger looks is still refused, by its own
