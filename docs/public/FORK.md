@@ -541,10 +541,10 @@ Notes on the 1.2.0 to 1.2.10 syncs:
   frame-ring launch, the MYNN arena layout, the ICON-EU/D2 DWD v1 rows, the
   ACSPO lake-temperature sources, the island-column RUC soil fix and the
   Rainier snow ceiling.
-- The fork's default-on `smag2d_w_faces` w-stress route is gone; upstream's
-  opt-in `smag2d_wfaces` (`GPUWM_SMAG_W_STRESS_CACHE=1`) replaces it. The
-  default w stress is the per-point `wrf_smag_hd_w` (about 1.16x slower
-  step on the 10 m urban LES suite; the opt-in route recovers it).
+- The fork's own `smag2d_w_faces` w-stress route is gone; upstream's
+  `smag2d_wfaces` replaces it. Upstream leaves it opt-in; the fork runs it
+  by default (`GPUWM_SMAG_W_STRESS_CACHE=0` restores the per-point
+  `wrf_smag_hd_w`), with the same words.
 - Fork behaviour upstream lacks stays on top of upstream's code: 256-level
   RTE+RRTMGP and legacy-LW radiation, the KF capped-downdraft rain floor
   as correction FQ11, the source.coop archive rung of the `icon-global`
@@ -750,13 +750,13 @@ an M3 Max (`WOOF_SMAG_UV_FACES=0` restores the per-point kernels).
 (`smag2d_tke_faces`, the `wrf_tke_rhs` statements on the stored words,
 byte-identical in fast and strict numerics) where each mass point
 re-evaluated up to six of them (`WOOF_TKE_FACES=0` restores the
-per-point kernel). The w stress divergence runs the per-point
-`wrf_smag_hd_w` by default; upstream's opt-in face route
-(`GPUWM_SMAG_W_STRESS_CACHE=1`, `smag2d_wfaces`) stores each face's
-deformation once. The fork's own default-on face route
-(`smag2d_w_faces`) was dropped in the 1.2.0 sync in favour of
-upstream's: on the 10 m urban LES suite (152x160x124, A6000) the step
-goes 90.3 -> 104.6 ms by default, and 90.8 ms with the opt-in switch.
+per-point kernel). The w stress divergence runs upstream's face route
+(`smag2d_wfaces`: each face's deformation stored once, where the per-point
+`wrf_smag_hd_w` re-evaluated it up to twelve times) by default. The words
+are the per-point kernel's in fast and strict numerics and over two real
+3 km forecasts (`GPUWM_SMAG_W_STRESS_CACHE=0` restores that kernel). On the
+10 m urban LES suite (152x160x124, A6000) the step is 104.6 ms with the
+per-point kernel and 90.8 ms with the faces.
 `WOOF_ACOUSTIC_KPAR=1` takes a level-parallel w''-phi'' solve (32 columns
 x 8 lanes per block; 1.7-2.2x the column kernel's speed per launch on an
 A6000): opt-in, because on CUDA its words are the column kernel's generic
