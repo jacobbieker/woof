@@ -234,6 +234,67 @@ def test_the_window_is_adjoint(window):
     assert not any(v.any() for v in zero.values())
 
 
+def test_the_tape_on_the_card_gives_the_spilled_tapes_words(window, monkeypatch):
+    geom, _model, _f, _s, run = window
+    rng = np.random.default_rng(6)
+    seed = [{k: rng.standard_normal(v.shape) for k, v in run.steps[0].items() if k in W.PROGNOSTIC}] * run.nslots
+    card = run.ad(seed)
+    from woof.hex.ad.compiled import engine, tape
+
+    real, calls = engine.run_dycore_uncheckpointed_adjoint, []
+
+    def watched(*args, max_vram_bytes, **kw):
+        calls.append([max_vram_bytes, None])
+        grads, info = real(*args, max_vram_bytes=max_vram_bytes, **kw)
+        calls[-1][1] = info
+        return grads, info
+
+    monkeypatch.setattr(engine, "run_dycore_uncheckpointed_adjoint", watched)
+    monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", "0")
+    host = run.ad(seed)
+    assert all(b == 0 and i["tape_peak_vram_bytes"] == 0 < i["tape_peak_host_bytes"] for b, i in calls)
+    assert all(np.array_equal(card[k], host[k]) for k in card)
+    # the card runs out in the middle of a reverse: that step is taken again with the smallest tape
+    calls.clear()
+    monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", "9")
+    restore, seen = tape.StepTape.restore_snapshot, []
+
+    def short(self, *args, **kw):
+        seen.append(self.max_vram_bytes)
+        if self.max_vram_bytes > tape.LEAST_TAPE_BYTES and len(seen) == 5:
+            raise RuntimeError("Reverse callback failed: OutOfMemoryError('test')")
+        return restore(self, *args, **kw)
+
+    monkeypatch.setattr(tape.StepTape, "restore_snapshot", short)
+    again = run.ad(seed)
+    assert calls[0] == [9 * 1024**3, None] and {b for b, _ in calls[1:]} == {tape.LEAST_TAPE_BYTES}
+    assert all(np.array_equal(card[k], again[k]) for k in card)
+
+
+def test_the_tape_budget_follows_free_memory(monkeypatch):
+    """Half of what is free (the pool's unused blocks count, its limit binds), or the caller's limit."""
+    tape = pytest.importorskip("woof.hex.ad.compiled.tape")
+    from types import SimpleNamespace as NS
+
+    gib = 1024**3
+    pool = NS(free_bytes=lambda: 2 * gib, used_bytes=lambda: 6 * gib, get_limit=lambda: 0)
+    fake = NS(get_default_memory_pool=lambda: pool,
+              cuda=NS(runtime=NS(memGetInfo=lambda: (30 * gib, 48 * gib))))
+    monkeypatch.setattr(tape, "cp", fake)
+    monkeypatch.delenv("HEX_AD_TAPE_VRAM_GB", raising=False)
+    assert tape.tape_budget_from_free() == 16 * gib
+    pool.get_limit = lambda: 26 * gib
+    assert tape.tape_budget_from_free() == 10 * gib
+    pool.get_limit = lambda: 8 * gib
+    assert tape.tape_budget_from_free() == 4 * gib   # never below the old fixed budget
+    monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", "1.5")
+    assert tape.tape_budget_from_free() == int(1.5 * gib)
+    for wrong in ("8GB", "-1", "inf", "nan"):
+        monkeypatch.setenv("HEX_AD_TAPE_VRAM_GB", wrong)
+        with pytest.raises(ValueError, match="HEX_AD_TAPE_VRAM_GB"):
+            tape.tape_budget_from_free()
+
+
 def test_the_window_is_the_derivative_of_its_forecast(window):
     """Differences of the binary32 forward, for a smooth increment: the error falls with the step until
     binary32 rounding stops it."""

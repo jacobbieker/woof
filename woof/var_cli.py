@@ -305,6 +305,14 @@ def register_cli(subparsers):
                     help="WRFDA min_flashrate: reports below it make no w/div (default 2)")
     lt.add_argument("--lightning-min-rh", type=positive_float, default=None,
                     help="WRFDA lightning_min_rh, percent (default 85)")
+    rd = p.add_argument_group("radar (opt-in, experimental; WRFDA use_radarobs)")
+    rd.add_argument("--radar-obs", type=Path, default=None,
+                    help="WRFDA's ob.radar (radial velocity super-observations, use_radar_rv); 3D-Var")
+    rd.add_argument("--fgat-radar-obs", type=Path, action="append", default=[],
+                    help="one time slot's radar file (ob01.radar, ob02.radar, ...), in slot order, one per --fgat-obs")
+    rd.add_argument("--radar-max-error-rv", type=positive_float, default=None,
+                    help="WRFDA max_error_rv: a radial velocity further than this many errors from the first guess is "
+                         "rejected (default 5)")
     m = p.add_argument_group("multi-incremental (opt-in; WRFDA multi_inc)")
     m.add_argument("--multi-inc", type=int, choices=(0, 1, 2), default=0,
                    help="WRFDA multi_inc: 0 one resolution (default); 1 stage 1, write the innovations "
@@ -365,6 +373,7 @@ def main(args) -> int:
                                             slot_times=(var4d_kw.get("_forecast") or {}).get("slot_times"))
         hyb_kw, hyb_recipe = _hybrid_kwargs(args, slots=fgat_kw.get("fgat"))
         lt_kw, lt_recipe = _lightning_kwargs(args, fgat=bool(fgat_kw))
+        rd_kw, rd_recipe = _radar_kwargs(args, fgat=bool(fgat_kw))
     except ValueError as exc:
         print(f"var: {exc}", file=sys.stderr)
         return 2
@@ -378,6 +387,7 @@ def main(args) -> int:
     rad_kw.update(fgat_kw)
     rad_kw.update(var4d_kw)
     rad_kw.update(lt_kw)
+    rad_kw.update(rd_kw)
     rad_kw.update(mi_kw)
     rad_kw.update(cloud_kw)
     obs = args.fgat_obs if fgat_kw else args.obs
@@ -430,6 +440,9 @@ def main(args) -> int:
     if lt_recipe:
         recipe["lightning"] = lt_recipe
         notes["var"]["lightning"] = result.lightning
+    if rd_recipe:
+        recipe["radar"] = rd_recipe
+        notes["var"]["radar"] = result.radar
     if args.multi_inc:
         recipe["multi_inc"] = notes["var"]["multi_inc"] = {
             "stage": args.multi_inc, "omb": [{"name": f.name, "sha256": _sha256(f)}
@@ -633,6 +646,39 @@ def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
               "use": [v for v in ("w", "div", "qv") if v in use], "min_flashrate": options.min_flashrate,
               "lightning_min_rh": options.lightning_min_rh}
     return {"lightning": paths if fgat else paths[0], "lightning_options": options}, recipe
+
+
+def _radar_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
+    """``analyse``'s ``radar``/``radar_options`` from the radar flags, and the recipe entry.
+    ``({}, None)`` without radar; refusals are ValueErrors."""
+    one, slots = args.radar_obs, list(args.fgat_radar_obs)
+    if one is None and not slots:
+        if args.radar_max_error_rv is not None:
+            raise ValueError("--radar-max-error-rv needs --radar-obs or --fgat-radar-obs")
+        return {}, None
+    if args.var4d or args.multi_inc or args.ensemble_member or args.use_4denvar:
+        raise ValueError("radar observations are ported for 3D-Var and FGAT, not --4dvar, --multi-inc or an ensemble")
+    if fgat:
+        if one is not None:
+            raise ValueError("with FGAT give one --fgat-radar-obs per slot (WRFDA's obNN.radar), not --radar-obs")
+        if len(slots) != len(args.fgat_obs):
+            raise ValueError(f"{len(slots)} --fgat-radar-obs for {len(args.fgat_obs)} slots: give one per "
+                             "--fgat-obs (an empty slot is a file with TOTAL NUMBER = 0)")
+        paths = slots
+    else:
+        if slots:
+            raise ValueError("--fgat-radar-obs needs FGAT (--fgat-obs/--fgat-first-guess); 3D-Var takes --radar-obs")
+        paths = [one]
+    for path in paths:
+        if not Path(path).is_file():
+            raise ValueError(f"radar file {path} is not a file")
+    from woof.da.var.radar_wrfda import RadarOptions
+
+    kw = {} if args.radar_max_error_rv is None else {"max_error_rv": float(args.radar_max_error_rv)}
+    options = RadarOptions(**kw)
+    recipe = {"files": [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths], "use": ["rv"],
+              "max_error_rv": options.max_error_rv}
+    return {"radar": paths if fgat else paths[0], "radar_options": options}, recipe
 
 
 def _register_lightning_obs(subparsers) -> None:

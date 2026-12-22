@@ -5557,6 +5557,13 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         note = mixed_edge_entry_note(contract)
         if note is not None:
             warn(f"domain grid_id = {dc.grid_id}: {note}")
+        if dc.partial_nest is not None and feedback:
+            from woof.core.partial_nest import two_way_kept_ice_note
+            note = two_way_kept_ice_note(
+                dc.partial_nest, by_id[dc.parent_id].run, dc.run)
+            if note is not None:
+                warn_once(f"two-way-kept-ice-{dc.grid_id}",
+                          f"domain grid_id = {dc.grid_id}: {note[0]}", why=note[1])
 
     # km_opt=2 on a nest child, under any parent.
     #
