@@ -2393,11 +2393,11 @@ read one nominal `dx` each cell's own spacing, the one Grell-Freitas and New Tie
 other cumulus scheme, with Deng shallow convection, on a lat-lon domain and in exact mode. What it covers:
 [mpas-seam.md](../mpas-seam.md).
 
-## Per-cell spacing for the orographic drag and surface-layer gust on hex meshes (opt-in)
+## Per-cell spacing for the orographic drag, surface-layer gust and MYNN on hex meshes (opt-in)
 
 `physics_cell_dx = true` (`woof hex forecast --physics physics_cell_dx=true`) gives the orographic drag
 (`gwd_opt` 1 and 3) and the subgrid gust of `sf_sfclay_physics` 1, 5, 7 and 91 and the MYNN boundary layer (`bl_pbl_physics = 5`) each cell's own spacing. The default `false` changes no word. Refused by name with none
-of them selected and on a lat-lon domain. Exact mode takes it: MPAS passes both drags and its surface layers each cell's spacing. What it covers: [mpas-seam.md](../mpas-seam.md).
+of them selected and on a lat-lon domain. Exact mode takes it: MPAS passes both drags, its surface layers and MYNN each cell's spacing. What it covers: [mpas-seam.md](../mpas-seam.md).
 
 ## Blowing-snow sublimation (opt-in, not WRF)
 

@@ -2616,7 +2616,7 @@ MPAS v8.4.2 gives Kain-Fritsch each cell's spacing, so on a graded mesh the defa
 there; the other seven are not in MPAS.
 Details: [mpas-seam.md](../mpas-seam.md).
 
-### Per-cell spacing for the orographic drag and surface-layer gust on hex meshes (opt-in)
+### Per-cell spacing for the orographic drag, surface-layer gust and MYNN on hex meshes (opt-in)
 
 `--physics physics_cell_dx=true` gives the orographic drag of the column seam (`gwd_opt` 1 and 3) each
 cell's own spacing on a graded mesh. Otherwise it reads the mesh's finest spacing in every cell: the
