@@ -152,13 +152,17 @@ RESTRICTED = {
     "GPL, LGPL or CeCILL identifier": re.compile(
         r"SPDX-License-Identifier:(?![^\n]* OR )[^\n]*(?:GPL|CECILL)|THIRD-PARTY NOTICE: A?L?GPL", re.I),
     "GPL or LGPL grant": re.compile(
-        r"terms\W+of\W+(?:version\W+\S+\W+of\W+)?the\W+GNU\W+(?:\w+\W+)?General\W+Public\W+Licen", re.I),
-    "transcription of NVIDIA's code": re.compile(r"transcription\W+of\W+NVIDIA's\W+code", re.I),
+        r"(?:terms\W+of\W+(?:version\W+\S+\W+of\W+)?the\W+GNU\W+(?:\w+\W+)?General|"
+        r"Copyright[^\n]*under\W+the\W+GNU(?:\W+General)?)\W+Public\W+Licen", re.I),
+    "GPL, LGPL or CeCILL manifest": re.compile(r"^license\s*=\s*\"(?![^\n]* OR )[^\n]*(?:GPL|CECILL)", re.I | re.M),
+    "transcription of NVIDIA's code": re.compile(
+        r"(?:transcription\W+of\W+NVIDIA's\W+code|(?:transcribed|derived)\W+from\W+NVIDIA(?:'s)?\W+(?:libdevice|PTX))",
+        re.I),
     "disassembly of glibc": re.compile(r"lib[cm]\.so\S*:\s+file\s+format"),
     "opt-in marker": re.compile(r"\A(?:[^\n]*\n){0,2}[/#! ]*WOOF-OPTIN:"),
 }
 #: one of these is in every text a sign matches (a plain search first: the tree has 50,000 files)
-WORDS = (b"gpl", b"cecill", b"general", b"nvidia", b"file format", b"woof-optin")
+WORDS = (b"gpl", b"cecill", b"gnu", b"nvidia", b"file format", b"woof-optin")
 
 
 def _restricted(patterns: list[str]) -> dict[str, str]:
@@ -202,6 +206,7 @@ def test_no_opt_in_file_reaches_a_container():
 
 #: files that quote such terms without being under them
 QUOTING = {
+    "tools/rustwx/crates/glibc239-libm/Cargo.toml",  # WOOF's own manifest of the sources left out
     "tests/test_optin_wheel_contents.py", "tests/test_glibc239_gpu_trig.py",
     "tools/nextgen_forcing/ZSTD-NOTICES/r-efi-6.0.0-AUTHORS",  # three licences offered, MIT taken
     "tools/nextgen_hydrofabric/notices/netcdf-system-COPYRIGHT",  # a system library's own notice
@@ -222,6 +227,9 @@ def test_no_file_under_a_restricted_licence_reaches_a_container():
     "// under the terms of the GNU\n//   Lesser General Public License as published\n",
     "// PROVENANCE.  This is a transcription\n// of NVIDIA's code: the PTX\n",
     "\n/lib/libm.so.6:     file format elf64-x86-64\n",
+    "! Copyright by the GOTM-team under the GNU Public License - www.gnu.org\n",
+    "[package]\nlicense = \"GPL-3.0-only\"\n",
+    "// derived from NVIDIA libdevice PTX\n",
     "# title\n# WOOF-OPTIN: new\n"])
 def test_a_new_restricted_source_is_caught(text, tmp_path, monkeypatch):
     (tmp_path / "tools" / "new").mkdir(parents=True)
