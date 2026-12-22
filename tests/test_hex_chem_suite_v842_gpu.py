@@ -72,7 +72,7 @@ def _prepared(columns):
                            qr_p=columns["qr"], u_p=columns["u"], v_p=columns["v"], w_p=columns["w"])
 
 
-def _suite(tmp_path, raw, area, *, restart=None, water=False, columns=None):
+def _suite(tmp_path, raw, area, *, restart=None, water=False, columns=None, mminlu=None):
     """A SuiteChemistry on a stand-in mesh, dycore and coupling; the preparation is the step's columns."""
     path = tmp_path / "chemistry.json"
     path.write_text(json.dumps(raw))
@@ -91,6 +91,9 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False, columns=None):
     chem.extend_state(host)
     dycore = SimpleNamespace(atmosphere=SimpleNamespace(state=SimpleNamespace(scalars=cp.asarray(host.scalars))))
     session = _Session()
+    if mminlu is not None:
+        # sfc_input.mminlu, which the suite hands Wesely deposition as the run's land-use dataset
+        session.native = SimpleNamespace(get_text_field=lambda pool, name: mminlu)
     session.pools["sfc_input", "xland"] = cp.asarray(np.where(base.WATER & water, 2.0, 1.0), dtype=cp.float32)
     # ``columns``: the start's preparation, which attach reads when it fills prescribed rows
     holder = SimpleNamespace(columns=columns)
@@ -125,8 +128,10 @@ def wrf_case(request, tmp_path, monkeypatch):
               ("theta", "qv", "qc", "qr", "qi", "qs", "qg", "pressure", "rho_dry", "z_interface")}
     area = np.full(NCOL, 2.25e8)
     raw = base._raw(case)
-    chem, dycore, session, holder = _suite(tmp_path, raw, area, water=base.CASES[case][1],
-                                           columns=base._columns(inputs, state2))
+    wesely = "drydep.wesely" in chem_wrf.load_table(raw)[1].processes
+    chem, dycore, session, holder = _suite(
+        tmp_path, raw, area, water=base.CASES[case][1], columns=base._columns(inputs, state2),
+        mminlu=seam._driver.noahmp_params.dataset_identifier if wesely else None)
     # The WOOF route's runtime (chem_wrf.build_column_backend's), on the seam's own config and geometry.
     ref = chem_wrf.HexWrfChemistry("chemistry.json", raw, chem.digest, cfg=seam._cfg, area=area, nlev=NZ,
                                    ncells=NCOL, offset=0, start_time=START, fnm=seam._state.fnm,
@@ -134,6 +139,8 @@ def wrf_case(request, tmp_path, monkeypatch):
     original(ref, lat_deg=None, lon_deg=None, fields=base._statics())
     ref.set_geography(np.degrees(LAT), np.degrees(LON))
     chem_wrf.attach_solar_geometry(ref, lat_deg=np.degrees(LAT), lon_deg=np.degrees(LON))
+    if wesely:
+        base._bind_wesely(ref, seam)
     ref_scalars = cp.zeros((len(ref.rows), NZ, NCOL), dtype=cp.float32)
     # GOCART-lite: the same oxidants and seeded SO2 on both routes (the suite's oxidants came through attach).
     base._seed_sulfur(ref, ref_scalars)

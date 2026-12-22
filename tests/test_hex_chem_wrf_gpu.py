@@ -150,6 +150,15 @@ def _hex_runtime(seam, raw, area):
     return runtime
 
 
+def _bind_wesely(runtime, seam):
+    """A set with Wesely gas deposition (GOCART-lite's SO2) takes the seam's land-use tables and gsw, as the
+    hex route's bind_seam hands them (tests/test_hex_chem_wesely_gpu.py); True when it did."""
+    if "drydep.wesely" not in runtime.table.processes:
+        return False
+    runtime.bind_seam(seam)
+    return True
+
+
 def _oxidant(name):
     """(NZ, 1, NCOL) float32: the surface value, decaying with a 4-level e-fold, varied across columns."""
     k = np.arange(NZ, dtype=np.float64)[:, None]
@@ -258,6 +267,8 @@ def run(request):
     scalars = cp.zeros((len(runtime.rows), NZ, NCOL), dtype=cp.float32)
     wcfg = replace(runtime.cfg, ny=NY, nx=NX)
     wrf = _wrf_state(seam, wcfg)
+    if _bind_wesely(runtime, seam):
+        wrf.physics.noahmp_params = seam._driver.noahmp_params
     _seed_sulfur(runtime, scalars, wrf)
     if case == "smoke":
         runtime.state.chem.emission_frames = _Frames(lambda v: np.asarray(v, np.float64).reshape(1, NCOL))
@@ -407,12 +418,14 @@ def test_restart_continues_bit_identically(case):
     area = np.full(NCOL, 2.25e8)
     seam, inputs, state2 = fresh()
     straight = _hex_runtime(seam, _raw(case), area)
+    _bind_wesely(straight, seam)
     scalars = cp.zeros((len(straight.rows), NZ, NCOL), dtype=cp.float32)
     _seed_sulfur(straight, scalars)
     drive(straight, scalars, seam, inputs, state2, 1, 4)
 
     seam2, inputs2, state22 = fresh()
     first = _hex_runtime(seam2, _raw(case), area)
+    _bind_wesely(first, seam2)
     scalars2 = cp.zeros_like(scalars)
     _seed_sulfur(first, scalars2)
     drive(first, scalars2, seam2, inputs2, state22, 1, 2)
@@ -420,6 +433,7 @@ def test_restart_continues_bit_identically(case):
     payload["arrays"] = {k: np.asarray(v, dtype=getattr(first.state, k).dtype)
                          for k, v in payload["arrays"].items()}
     resumed = _hex_runtime(seam2, _raw(case), area)
+    _bind_wesely(resumed, seam2)
     resumed.restore_payload(payload)
     drive(resumed, scalars2, seam2, inputs2, state22, 3, 4)
     assert cp.asnumpy(scalars2).tobytes() == cp.asnumpy(scalars).tobytes()
