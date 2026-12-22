@@ -23,6 +23,9 @@ opt-in          environment variable        licence
 ``bump``        ``WOOF_ENABLE_BUMP=1``      CeCILL-C (file-level copyleft;
                                             SABER's BUMP NICAS and vertical
                                             balance readers)
+``gotm``        ``WOOF_ENABLE_GOTM=1``      GNU GPL v2 text, no version stated
+                                            (copyleft for the whole program:
+                                            GOTM's turbulence closures)
 ==============  ==========================  ==================================
 
 ``WOOF_OPTIONAL_ROOT`` points at another ``optional/`` directory (an install
@@ -57,6 +60,9 @@ OPT_INS = {
     "bump": ("WOOF_ENABLE_BUMP", "woof_bump",
              "the CeCILL-C licence of SABER's BUMP sources (a file-level copyleft), "
              "which the default build and the wheels do not carry"),
+    "gotm": ("WOOF_ENABLE_GOTM", "woof_gotm",
+             "the GNU General Public License (GOTM), under which a program that "
+             "loads it may be passed on to others only as GPL software as a whole"),
 }
 
 
