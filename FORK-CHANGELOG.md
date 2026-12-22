@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- WRF-Hydro opt-in: `--wrf-hydro-version wrf_481` (`[wrf_hydro] version`, `WOOF_WRF_HYDRO_VERSION`) follows WRF
+  4.8.1's `hydro/`. On Route_Link reaches with lakes, a reservoir reach now passes its outflow downstream (4.7.1
+  overwrites it with zero), and an empty `diversions_file` is read. The default stays WRF 4.7.1's words.
 - Licences: the MIT notice of Fraunhofer IWES, for WRF's wind-farm induction and thrust lines, now ships with the
   wheels (`licenses/LICENSE-FraunhoferIWES-MIT.txt`, named in NOTICE). It was only in the source tree before.
 - Fix (Metal): writing into a sparse matrix's `data`, `indices` or `indptr` changes the matrix, as in CuPy.
