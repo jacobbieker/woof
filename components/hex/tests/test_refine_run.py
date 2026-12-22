@@ -44,6 +44,7 @@ while True:
         path = seg / "fc" / f"checkpoint.t{int(due[-1]):08d}.pkl"; path.write_bytes(b"x")
         (seg / "fc" / (path.name + ".lts")).mkdir()
         Path(str(path) + ".json").write_text(json.dumps(dict(time_seconds=due[-1])))
+    if mode == "change-then-hang" and epoch == "epoch-001": time.sleep(120)
     if mode.endswith("die-later") and epoch == "epoch-001": sys.exit(1)
     spec, following = None, control / "resident-next.json"
     if env.get("WOOF_HEX_MOVING_RESIDENT") == "1" and mode.startswith("resident"):
@@ -199,6 +200,23 @@ def test_resume_refuses_new_times_for_adapts_already_made(prepared):
     case["schedule"][0]["hours"] = 0.5
     with pytest.raises(AmrRefusal, match="times cannot change"):
         go("plain", case=case, history_minutes=30, seal_hours=0.5, resume=True)
+
+
+def test_a_change_made_after_the_last_poll_keeps_its_row(prepared, monkeypatch):
+    go, out = prepared
+    await_segment = refine_run._await
+
+    def interrupted(proc, running, following, poll_seconds, look):
+        if running["epoch"] != "epoch-001":
+            return await_segment(proc, running, following, poll_seconds, look)
+        while not (out / "segment-001" / "control" / "progress.jsonl").is_file():
+            time.sleep(0.01)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(refine_run, "_await", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        go("change-then-hang")
+    assert len((out / "amr-schedule.jsonl").read_text().splitlines()) == 1
 
 
 def test_a_process_that_exits_right_after_handing_over_ends_the_next_segment(tmp_path):

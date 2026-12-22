@@ -132,10 +132,11 @@ class Live:
         self.next: dict[str, Any] | None = None      # the segment that begins with it, once prepared
         self.change: dict[str, Any] | None = None    # the change the running segment began with
         self.refused: list[dict[str, Any]] = []
-        self.answered = -1.0
+        self.answered, self.closed = -1.0, False
         self.pool = ThreadPoolExecutor(1, thread_name_prefix="amr-prepare")
 
     def close(self) -> None:
+        self.closed = True   # the forecast is stopped: nothing more is decided
         self.pool.shutdown(wait=False, cancel_futures=True)
 
     # ------------------------------------------------------------------ the segments
@@ -171,6 +172,8 @@ class Live:
         from .moving_control import PROGRESS_NAME
         from .refine_run import _write
 
+        if self.closed:
+            return
         self._collect(launch)
         control = Path(launch["path"]) / "control"
         progress = control / PROGRESS_NAME
