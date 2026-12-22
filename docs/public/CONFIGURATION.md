@@ -887,7 +887,8 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_eddy_mld_reference = 'column'`,
   `woof_e3sm_ab2_filtered_thickness = 'filtered'`,
   `woof_e3sm_redi_short_edges = 'column'`,
-  `woof_e3sm_redi_one_level_edges = 'once'` and
+  `woof_e3sm_redi_one_level_edges = 'once'`,
+  `woof_e3sm_frazil_skipped_columns = 'carry'` and
   `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
