@@ -104,6 +104,25 @@ def test_the_memory_gate_prices_the_workspace_and_not_the_deep_frame(mp, unit):
     assert pf.generated_column_workspace_bytes(_experiment(256, mp)) == 0
 
 
+def test_thompson_reflectivity_is_priced_only_where_it_launches():
+    from dataclasses import replace
+
+    from test_deep_columns import _experiment
+    from woof.core import preflight as pf
+
+    def held(mp, version="wrf_461", history_s=3600.0, run_s=7200.0):
+        exp = _experiment(300, mp)
+        domains = tuple(replace(dc, history_interval_s=history_s, run=replace(
+            dc.run, thompson_version=version)) for dc in exp.domains)
+        return pf.generated_column_workspace_bytes(
+            replace(exp, domains=domains, run_seconds=run_s))
+
+    assert held(8) > 0
+    assert held(8, run_s=60.0) == 0                 # no history frame comes due
+    assert held(28) == held(38) == 0                # their own unit's kernel
+    assert held(28, "wrf_39_noaa") > 0
+
+
 @pytest.mark.parametrize("mp", [6, 16])
 def test_the_deep_wsm6_and_wdm6_tiles_stay_near_two_gib(mp):
     from test_deep_columns import _experiment

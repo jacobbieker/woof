@@ -5795,6 +5795,7 @@ def generated_column_workspace_bytes(exp: ExperimentConfig) -> int:
     from woof.core import column_workspace as cw
     from woof.thompson_generations import CLASSIC_GENERATIONS
     worst = 0
+    prices_refl = refl_diagnostic_reachable(exp)
     for dc in exp.domains:
         nz = int(dc.run.nz)
         if not cw.uses_workspace(nz):
@@ -5806,10 +5807,11 @@ def generated_column_workspace_bytes(exp: ExperimentConfig) -> int:
                 "thompson_column" if generation is not None and generation.backend == "column"
                 else None)
         units = set() if unit is None else {unit}
-        launched = domain_kernel_modules(dc, prices_refl=True)
-        units |= launched & cw.FRAME_UNITS.keys()
-        if mp not in (8, 28, 38):
-            # Only Thompson launches a column kernel of refl.cu.
+        units |= domain_kernel_modules(dc, prices_refl=prices_refl) & cw.FRAME_UNITS.keys()
+        if not (mp == 8 or mp in (28, 38) and getattr(
+                dc.run, "thompson_version", "wrf_461") != "wrf_461"):
+            # Only Thompson launches a column kernel of refl.cu, and mp 28 and
+            # 38 at wrf_461 launch their own unit's (refl.compute_refl_10cm).
             units.discard("refl")
         for unit in units:
             worst = max(worst, cw.workspace_bytes(unit, nz, int(dc.run.nx) * int(dc.run.ny)))
