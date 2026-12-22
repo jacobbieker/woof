@@ -35,7 +35,7 @@ TILED = {
 
 
 def _count(stepper, state, cfg, clock):
-    """Transfers of steps 4 and 5, both inside the second boundary interval."""
+    """Transfers of step 5, inside the second boundary interval."""
     join._drive(stepper, state, cfg, clock, case.INTERVAL_STEPS + 1)
     with count_transfers() as counts:
         join._drive(stepper, state, cfg, clock, 1)
@@ -71,7 +71,26 @@ def test_a_streamed_step_uploads_each_tiles_forcing_once(rung):
         stepper = streaming.make_stepper(state, cfg, options,
                                          build=streaming.standalone_domain_builder(grid_id=int(cfg.grid_id)))
     assert streaming.is_streaming(stepper)
-    _check(_count(stepper, state, cfg, clock), TILED, times=case.NTILES)
+    counts = _count(stepper, state, cfg, clock)
+    _check(counts, TILED, times=case.NTILES)
+    assert counts["upload", "ingest/lateral_bc.py:_upload_packed"] > 0, "the recorder saw no forcing upload"
+
+
+@pytest.mark.parametrize("limit", [0, 1 << 20])
+def test_packed_forcing_follows_the_interval(limit):
+    """Kept blocks and, past the memory limit, blocks packed on each reload give the same words."""
+    import numpy as np
+    from woof.ingest.lateral_bc import PackedIntervals
+    tables = PackedIntervals(limit_bytes=limit)
+    slot = cp.empty(10, dtype=cp.float32)
+    for position in (0, 0, 1, 0):
+        for tile in (0, 1):
+            base = 100.0 * position + 10.0 * tile
+            arrays = [np.full((2, 3), base), np.array([-0.0, base, np.nan, 0.1])]
+            tables.upload(tile, position, arrays, slot)
+            want = np.concatenate([a.ravel() for a in arrays]).astype(np.float32)
+            assert cp.asnumpy(slot).tobytes() == want.tobytes()
+    assert tables.nbytes == (80 if limit else 0)
 
 
 def test_a_new_transfer_is_named():

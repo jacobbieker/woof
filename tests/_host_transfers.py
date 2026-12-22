@@ -38,6 +38,8 @@ def _site() -> str:
 def count_transfers():
     """Yield a Counter of ``(direction, site)``: "read" waits for the device, "upload" copies host data to it.
 
+    Only the array calls patched below are seen: not event or stream waits, ``asanyarray`` or raw pointer copies.
+
     A streamed store's carrier copies are not counted: they are raw asynchronous copies, which a facade
     backend makes through its own array calls.
     """
