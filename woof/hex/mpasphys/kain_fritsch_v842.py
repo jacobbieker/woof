@@ -2734,6 +2734,16 @@ def bind_native_pools(provider, call):
                 "kain_fritsch": {"params": params, "flags": flags, "tables": tables}}
 
 
+def model_time_step(n_cu):
+    """The step number that makes the kernel's ``ktau % n_cu == 0`` run test pass, for a call the alarm chose.
+
+    The flags kernel hands the scheme ``ktau = step + 1`` (1 on the first step), and the scheme runs when ``ktau`` is
+    a multiple of ``n_cu``.  On a varying step that counts steps, not the convection interval, so the manager's
+    alarm (model time) is the test and this makes the scheme's own pass.
+    """
+    return max(int(n_cu) - 1, 0)
+
+
 def launch(call):
     """f4 SlotCall callback; mpas_atmphys_driver_convection.F:464-473,516-559.
 
@@ -2745,6 +2755,7 @@ def launch(call):
     driver declares but does not initialize it (F:435,542); no value is invented.
     """
     import cupy as cp
+    from .driver_v842 import MODEL_TIME_CONVECTION
     pools = call.pools
     config = pools["kain_fritsch"]
     params, flags = config["params"], config["flags"]
