@@ -2372,7 +2372,8 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
 
 `cumulus_cell_dx = true` (`woof hex forecast --physics cumulus_cell_dx=true`) gives the cumulus schemes that
 read one nominal `dx` each cell's own spacing, the one Grell-Freitas and New Tiedtke already read. The default
-`false` changes no word. It serves `cu_physics` 1, 5, 7, 10, 11, 14, 96 and 99, and is refused by name with any
+`false` changes no word. It serves `cu_physics` 1, 5 (with
+`ishallow = 1`), 7, 10, 11, 14, 96 (with `nsas_dx_factor = 1`) and 99, and is refused by name with any
 other cumulus scheme, with Deng shallow convection, on a lat-lon domain and in exact mode. What it covers:
 [mpas-seam.md](../mpas-seam.md).
 

@@ -9,7 +9,10 @@ parameter into ``dx_column``, so everything the scheme derives from the
 spacing inside the column (closure time scale, trigger scaling, cell area)
 is that column's own.  Off, each unit is the program it was.
 
-Not WRF: WRF's cumulus driver hands these schemes one DX.
+WRF's cumulus driver hands these schemes one DX.  MPAS v8.4.2 has only
+Kain-Fritsch (1) of them and gives it each cell's spacing and area
+(mpas_atmphys_driver_convection.F:527); here the area is the spacing squared,
+WRF's DXSQ, so the words are not MPAS's either and exact mode refuses it.
 """
 from __future__ import annotations
 
@@ -69,8 +72,9 @@ def cell_dx_refusal(cfg) -> str | None:
     from woof import correct_mode
     if (correct_mode.STRICT or correct_mode.resolution_of(cfg).mode
             == correct_mode.PHYSICS_MODE_EXACT):
-        return ("cumulus_cell_dx = true is not WRF (its cumulus driver hands "
-                "the scheme one DX) and is refused in exact mode "
+        return ("cumulus_cell_dx = true gives neither WRF's words (its "
+                "cumulus driver hands the scheme one DX) nor MPAS's (its "
+                "Kain-Fritsch also reads each cell's area) and is refused in exact mode "
                 "(physics.mode = 'exact' or GPUWM_WRF_EXACT=1)")
     return None
 

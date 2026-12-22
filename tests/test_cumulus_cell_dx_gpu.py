@@ -156,7 +156,53 @@ def test_a_graded_column_is_the_run_at_its_own_spacing(cu, monkeypatch):
         nominal = replay(before, 12000.0)
         moved |= any(nominal[path].tobytes() != graded[path].tobytes()
                      for path in nominal if not path.endswith("/dx"))
-    assert moved, f"cu {cu}: the spacing reached nothing in this case"
+    # Grell-3D reads the spacing in its shallow closure only, which these deep columns never enter: next test.
+    assert moved or cu == 5, f"cu {cu}: the spacing reached nothing in this case"
+
+
+def test_grell_3d_shallow_columns_read_their_own_spacing():
+    """WRF's captured Grell-3D domains: each column of a graded one is that column of the run at its spacing."""
+    from pathlib import Path
+
+    from woof.core import g3
+
+    spacings = np.linspace(1000.0, 29000.0, 8).astype(np.float32)
+    moved = 0
+    for path in sorted((Path(__file__).parent / "data" / "oracles" / "g3").glob("g3-*.npz")):
+        with np.load(path) as z:
+            fx = {key: z[key] for key in z.files}
+        if int(fx["in_ishallow"]) != 1:
+            continue
+
+        def level(name):
+            return np.ascontiguousarray(np.transpose(fx[f"in_{name}"], (1, 0, 2))).astype(np.float32)
+
+        shape = fx["in_ht"].shape
+
+        def run(dx):
+            step = g3.run_g3(
+                lev_in=cp.asarray(np.stack([level(k) for k in g3.LEV_IN])), w=cp.asarray(level("w")),
+                sfc_in=cp.asarray(np.stack([fx["in_p8w"][:, 0, :], fx["in_ht"], fx["in_xland"],
+                                            fx["in_gsw"]]).astype(np.float32)),
+                kpbl=cp.asarray(fx["in_kpbl"]),
+                apr=cp.asarray(np.stack([fx[f"in_{k}_in"] for k in g3.APR]).astype(np.float32)),
+                dt=float(fx["in_dt"]), dx=dx, ishallow=1, avedx=int(fx["in_avedx"]),
+                ichoice=int(fx["in_ichoice"]), fqi=int(fx["in_fqi"]),
+                **{k: int(fx[f"in_{k}"]) for k in ("maxiens", "maxens", "maxens2", "maxens3", "ensdim")
+                   if f"in_{k}" in fx})
+            # Before the neighbour spread, so every word belongs to one column.
+            return {name: cp.asnumpy(getattr(step, name)) for name in ("lev", "sfc", "isfc", "apr")}
+
+        which = np.arange(shape[0] * shape[1]).reshape(shape) % spacings.size
+        graded = run(cp.asarray(spacings[which]))
+        single = [run(float(dx)) for dx in spacings]
+        for index, alone in enumerate(single):
+            for name, value in alone.items():
+                assert graded[name][..., which == index].tobytes() == value[..., which == index].tobytes(), (
+                    path.name, name, float(spacings[index]))
+        shallow = g3.SFC_OUT.index("xmb_shallow")
+        moved += int((graded["sfc"][shallow] != single[0]["sfc"][shallow]).sum())
+    assert moved > 20, "the spacing moved no shallow mass flux"
 
 
 def test_a_seam_without_a_column_spacing_refuses_at_construction():
