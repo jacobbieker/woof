@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: three schemes used memory outside their arrays on very large domains, because the array position was
+  computed in 32-bit integers. Affected above (columns, at 50 / 80 / 256 levels): Deng shallow cumulus
+  (`shcu_physics = 5`) 342,000 / 214,000 / 67,000; NSSL one-moment microphysics (`mp_physics = 19`)
+  1.59 million / 994,000 / 311,000 and (`mp_physics = 21`) 1.95 million / 1.22 million / 381,000; GFDL Eta
+  radiation (`ra_lw_physics = ra_sw_physics = 99`) 1.82 million up to 81 levels, 592,000 above. Do not trust
+  earlier runs that large with these schemes. Words on smaller domains do not change.
 - Containers: an image built with `deploy/Dockerfile` no longer carries `optional/`, the opt-ins under
   other licences (WRF-Hydro, NEMO, WRF-Chem PNNL, GSI lightning, BUMP). An image built from a checkout
   before this has them. No documented container workflow uses them; one that does can mount the folder
