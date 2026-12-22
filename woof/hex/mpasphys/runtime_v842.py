@@ -2483,6 +2483,21 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             session.iau_window = coupling.iau
             receipt['iau']=coupling.iau.receipt()
             print(json.dumps({'iau':receipt['iau']}),flush=True)
+        if getattr(config, 'aerosol_radiation', None) is not None:
+            from . import aerosol_rad_v842 as aerosol_radiation
+            refused = aerosol_radiation.runtime_refusal(config, execution=execution, moving=moving)
+            if refused is not None:
+                raise ValueError(refused)
+            # A resumed run's records keep the straight run's phase: its origin, not the checkpoint's time.
+            begins = datetime.strptime(layout.configs['config_start_time'], '%Y-%m-%d_%H:%M:%S')
+            origin = (datetime.strptime(moving.origin_time, '%Y-%m-%d_%H:%M:%S')
+                      if getattr(moving, 'origin_time', None) else begins)
+            staged = aerosol_radiation.attach(session, mesh=mesh, origin=origin,
+                grid=getattr(arguments, 'grid', None) or arguments.init,
+                run_seconds=(begins - origin).total_seconds() + float(steps) * float(dt))
+            if staged is not None:
+                receipt['aerosol_inputs'] = staged
+                print(json.dumps({'aerosol_inputs': staged}), flush=True)
         if getattr(arguments, 'nudging', None) is not None:
             from ..nudging import attach_v842
             coupling.nudging = attach_v842(
@@ -2676,6 +2691,10 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                OutputDiagnostics(session, dycore, halo=halo))
                 # The diagnostics' elapsed-time clocks (lightning, HAILCAST) run on the physics clock of a continuation.
                 diagnostics.step_offset = physics_step_offset
+            from ..mpasdiag.solar_sites_v842 import runtime_refusal as solar_sites_refusal
+            refused = solar_sites_refusal(config, diagnostics=diagnostics, moving=moving, execution=execution)
+            if refused is not None:
+                raise ValueError(refused)
             # The writer binds the stream contract of the session's route row (route_table.stream_contract).
             streams_type = getattr(execution, 'streams_type', None) or PhysicsStreams
             output=output_lifetime.enter_context(streams_type(session,streams,out,final_time=stop,

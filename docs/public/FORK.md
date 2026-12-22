@@ -2293,7 +2293,9 @@ regional model: dust, sea salt, dry deposition, vertical mixing, settling,
 ageing, wet deposition and optics. RADM2 and RADM2SORG (`chem_opt = 1, 2`)
 run there with their emissions, input chemistry, regional boundary
 values, fire smoke and plume rise, aerosol feedback on radiation and
-Thompson aerosol coupling, also on the MPAS v8.4.2 suite route. An MICM
+Thompson aerosol coupling, also on the MPAS v8.4.2 suite route, except
+the radiation feedback and regional boundary values. The coupling needs
+`mp_thompson_aerosols` there. An MICM
 gas-phase option (NCAR MUSICA's Rosenbrock solver) is word-exact to its
 oracle; its photolysis is the `j_max` form by default, or a port of NCAR
 TUV-x v0.17.0 under `"photolysis": "tuvx"` (input files are fetched,
@@ -5183,7 +5185,17 @@ On hex, `--physics solar_sites=FILE` writes the same sidecar from the
 mesh's cells, and `--physics swint_opt=1` runs WRF's every-step shortwave
 on the generic column seam, bitwise the WRF route's on the same inputs.
 `--physics solar_history=1` adds `swddir`, `coszr` and `swdownc` to the
-history. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
+history. An MPAS v8.4.2 suite (`--physics-suite convection_permitting`, RRTMG
+shortwave, one card, a mesh that does not move) takes the same two keys and
+writes the same sidecar from its own surface words; its shortwave is held
+between radiation calls, and `solar_history=1` adds `swdnb`, `swddir`,
+`swddni`, `swddif`, `coszr` and `swdnbc` to the `output` stream.
+The suite also takes WRF's `--physics swint_opt=1` (the same swint kernels
+at MPAS's zenith cosine, `gsw` included, so Noah follows the sun),
+`swint_opt=2` (its FARMS service) and `couple_farms=.true.` (FARMS's
+shortwave for Noah and the sea ice), the `solar_tsi_opt` keys, and HRRR's
+`alb_sol=1`, where `sfc_albedo` becomes the sun-angle albedo. `aer_opt=1`
+and `2` give its RRTMG shortwave the WRF route's Tegen or user aerosol. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 
 ### Precipitation-type algorithms and the Cobb snow ratio

@@ -53,6 +53,16 @@ def _one_record(value, name, path):
     return value
 
 
+def _wraps(lat, xyz):
+    """Whether the grid is latitude rows whose last column is one spacing from the first: a whole globe, or a band
+    round it.  Its two edges are one meridian; extrapolated separately they leave a sliver no cell covers."""
+    if min(lat.shape) < 3 or np.ptp(lat, axis=1).max() > 1e-4:
+        return False
+    middle = xyz[lat.shape[0] // 2]
+    step = np.linalg.norm(middle[1] - middle[0])
+    return bool(abs(np.linalg.norm(middle[0] - middle[-1]) - step) < 0.01 * step)
+
+
 def grid_corners(path):
     """``(lat_c, lon_c)`` (ny+1, nx+1) degrees of the WRF grid in ``path``."""
     from netCDF4 import Dataset
@@ -79,10 +89,40 @@ def grid_corners(path):
     padded[-1, 1:-1] = 2 * xyz[-1] - xyz[-2]
     padded[:, 0] = 2 * padded[:, 1] - padded[:, 2]
     padded[:, -1] = 2 * padded[:, -2] - padded[:, -3]
+    wraps = _wraps(lat, xyz)
+    if wraps:
+        padded[:, 0], padded[:, -1] = padded[:, -2].copy(), padded[:, 1].copy()
     corner = (padded[:-1, :-1] + padded[:-1, 1:] + padded[1:, :-1] + padded[1:, 1:]) / 4.0
+    if wraps:
+        # A row within one spacing of a pole ends at it: the extrapolated edge would leave a cap uncovered.
+        for edge, row, step in ((0, lat[0, 0], lat[0, 0] - lat[1, 0]), (-1, lat[-1, 0], lat[-1, 0] - lat[-2, 0])):
+            if step * row > 0 and abs(row) + abs(step) > 90.0:
+                corner[edge] = (0.0, 0.0, np.copysign(1.0, row))
     corner /= np.linalg.norm(corner, axis=-1, keepdims=True)
     return (np.degrees(np.arcsin(np.clip(corner[..., 2], -1, 1))),
             np.degrees(np.arctan2(corner[..., 1], corner[..., 0])))
+
+
+def file_cells(path, mesh):
+    """The cells of ``mesh`` from the coordinates its grid file stores.  The MPAS suite route rounds the mesh's arrays
+    to binary32, which moves a 120 km cell's corners enough to change its area by 1e-5; the overlaps are taken on
+    the file's own polygons.  A file that is not this mesh's, cell for cell, is refused."""
+    from types import SimpleNamespace
+
+    from netCDF4 import Dataset
+
+    from .hydro_remap import mesh_cells
+    from .netcdf_lock import NETCDF
+    names = ("latCell", "lonCell", "latVertex", "lonVertex", "nEdgesOnCell", "verticesOnCell", "areaCell")
+    with NETCDF, Dataset(path) as nc:
+        nc.set_auto_mask(False)
+        arrays = {name: np.asarray(nc[name][:]) for name in names}
+    arrays["verticesOnCell"] = arrays["verticesOnCell"].astype(np.int64) - 1
+    for name in ("latCell", "lonCell", "latVertex", "lonVertex", "nEdgesOnCell"):
+        held = np.asarray(mesh.arrays[name])
+        if held.shape != arrays[name].shape or not np.array_equal(arrays[name].astype(held.dtype), held):
+            raise ValueError(f"{path}: {name} is not the running mesh's, so its cells cannot stage the aerosol")
+    return mesh_cells(SimpleNamespace(arrays=arrays, n_cells=arrays["latCell"].size, attrs={}))
 
 
 def stage_user_aerosol(cfg, start_time, *, mesh, run_seconds: float, cells=None):
