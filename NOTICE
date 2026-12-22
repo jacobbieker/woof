@@ -56,6 +56,15 @@ to the pinned v4.6.1 module used by tools/boulac_wrf461_oracle. The WRF
 public-domain notice below and licenses/LICENSE-WRF-public-domain.txt
 apply. tools/boulac_wrf471_oracle/PIN.json records the source and licence.
 
+woof/core/kernels/wind_mav.cu, wind_fitch_480.cu and
+windfarm_fitch_cells_480.cu transcribe WRF's wind-farm drag. WRF's axial
+induction and thrust lines in them are Copyright (c) 2022 FraunhoferIWES,
+under the MIT licence that WRF v4.8.0 carries as
+doc/licenses/fraunhofer_license.txt; it is reproduced in
+licenses/LICENSE-FraunhoferIWES-MIT.txt. The rest is under the WRF
+public-domain notice below. tools/wind_mav_wrf471_oracle/native-pin.json
+records the sources.
+
 woof/core/kernels/tiedtke.cu and tiedtke_routines.cuh implement the original
 cumulus scheme from WRF v4.6.1 phys/module_cu_tiedtke.F. The WRF public-domain
 notice below and licenses/LICENSE-WRF-public-domain.txt apply to those
