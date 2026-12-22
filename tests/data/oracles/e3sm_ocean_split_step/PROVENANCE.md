@@ -133,6 +133,13 @@ associates, and the oracle crashes there as E3SM would.
 Seven RK4 cases were added the same day with a build that also compiles
 `mpas_ocn_time_integration_rk4.F` verbatim (pinned in SOURCES.sha256); no
 earlier case changed.
+`oracle-r8-w03.npz` (2026-12-22, W03) holds four cases of the bulk surface
+forcing and the short-wave absorption, compiled before from the same pinned
+sources but never switched on. The stubs' `MPAS_forcing_init_*` now return
+for the group `shortwave_monthly_observations` (the stream gives its three
+fields), and `mpas_ocn_tracer_short_wave_absorption_variable.F` alone is
+compiled with `-finit-integer=1`: it reads `minLevelCell(iCell)` ahead of its
+cell loop, with `iCell` unset. No earlier case changed.
 `oracle-r4.npz` (2026-12-21) holds 11 of the cases at RKIND 4
 (`run_split_step_r4`, the same sources with `-DSINGLE_PRECISION`; the case
 list is `R4_CASES`). Each real input is the r8 case's rounded once to

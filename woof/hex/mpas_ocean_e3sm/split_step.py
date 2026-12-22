@@ -45,6 +45,8 @@ E3SM:
   z-tilde) runs in every integrator on v8.4.2's kernels
   (:mod:`woof.hex.mpas_ocean.freq_filtered_thickness_v842`), its
   divergence summed to ``maxLevelEdgeTop`` as E3SM's is;
+* the bulk wind stress, thickness, heat and salt fluxes and the short-wave
+  absorption are :mod:`.forcing`;
 * ``ocn_time_integrator_rk4`` ('RK4') is :mod:`.rk4`.
 
 Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
@@ -55,7 +57,7 @@ Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
 high-frequency thickness, which E3SM leaves out there though the tracer
 tendency's vertical transport had it, so a uniform tracer would not stay
 uniform); exact mode is E3SM's arithmetic word for word. What the lane does not carry (CVMix, GOTM,
-the bulk and land-ice forcing, short-wave absorption, KPP, tidal forcing,
+the land-ice forcing, KPP, tidal forcing,
 columns below the top) is refused by name (:func:`check_config`, :func:`tendency.check_mesh`).
 """
 from __future__ import annotations
@@ -77,6 +79,7 @@ from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 from . import constants
 from . import diagnostics as e3diag
 from . import eddy, rk4
+from . import forcing as surface
 from . import tendency, tracer_advection, vertical_remap, vmix
 
 #: E3SM options whose code the oracle does not compile (stand-ins that
@@ -201,14 +204,15 @@ def ab2_filter(configs: dict) -> bool:
 
 
 def module_source() -> str:
-    """``split_step.cu``, ``eddy.cu``, ``redi.cu``, ``rk4.cu`` and ``vertical_remap.cu`` after glibc's
+    """``split_step.cu``, ``eddy.cu``, ``redi.cu``, ``rk4.cu``, ``vertical_remap.cu`` and ``forcing.cu`` after glibc's
     binary64 exp/log/pow (Arm optimized-routines, the algorithms glibc carries, MIT) and the cos/sin of 'constant_forced' and GM's ``betaEdge``: the
     opt-in glibc 2.39 ones (exact mode) or the correctly rounded ones."""
     import woof.core.kernels as kernels
     root = Path(kernels.__file__).parent
     package = files("woof.hex.mpas_ocean_e3sm")
     body = "\n".join(package.joinpath(name).read_text(encoding="utf-8")
-                     for name in ("split_step.cu", "eddy.cu", "redi.cu", "rk4.cu", "vertical_remap.cu"))
+                     for name in ("split_step.cu", "eddy.cu", "redi.cu", "rk4.cu", "vertical_remap.cu",
+                                  "forcing.cu"))
     math = (root / "glibc_flt64.cuh").read_text(encoding="utf-8") + "\n"
     math += rkind.r8_trig_prelude() if rkind.trig64() else (root / "f64cr.cuh").read_text(encoding="utf-8") + "\n"
     return math + body
@@ -451,6 +455,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     d, f, td = pools["diagnostics"], pools["forcing"], pools["tend"]
     tt, tsf, vm = pools["tracersTend"], pools["tracersSurfaceFlux"], pools["verticalMesh"]
     check_config(configs)
+    surface.check_pools(forcing=f, sw_forcing=pools.get("swForcing"), configs=configs)
     if integrator(configs) == "RK4":
         rk4.rk4_step(dt=dt, pools=pools, configs=configs, launch=_launch, surface_fields=_surface_fields)
         return
@@ -609,11 +614,12 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         ck("stage2")
         # stage 3
         vert_transport(d["normalTransportVelocity"])
-        tendency.tend_thick(mesh=m, diagnostics=d, forcing=f, tend=td["layerThickness"], configs=configs)
+        tendency.tend_thick(mesh=m, diagnostics=d, forcing=f, tend=td["layerThickness"], configs=configs,
+                            launch=_launch)
         ck("tendthick")
         tendency.tend_tracer(dt=dt, mesh=m, layer_thickness=st["layerThickness@2"], tracers=tracers_at(2),
                              tracers_tend=tt, tracers_surface_flux=tsf, diagnostics=d, forcing=f, configs=configs,
-                             launch=_launch)
+                             launch=_launch, sw_forcing=pools.get("swForcing"))
         ck("tendtracer")
         h_cur, h_new = st["layerThickness"], st["layerThickness@2"]
         tr_cur, tr_new = tr["activeTracers"], tr["activeTracers@2"]
@@ -645,7 +651,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
                     d["zMid"], d["zTop"], h_new, h_cur, m["bottomDepth"], m["minLevelCell"], m["maxLevelCell"],
                     i32(nc), i32(nl)))
                 vert_transport(d["normalTransportVelocity"], filtered=ab2_filter(configs))
-                tendency.tend_thick(mesh=m, diagnostics=d, forcing=f, tend=td["layerThickness"], configs=configs)
+                tendency.tend_thick(mesh=m, diagnostics=d, forcing=f, tend=td["layerThickness"], configs=configs,
+                                    launch=_launch)
                 _launch("ocn_ss_final_thickness_e3sm", nc, (
                     h_new, h_cur, td["layerThickness"], m["minLevelCell"], m["maxLevelCell"], i32(nc), i32(nl), rdt))
                 ck("ab2thick")
