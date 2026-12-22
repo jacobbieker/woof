@@ -102,7 +102,22 @@ nothing under it.
 ```toml
 # fire_diurnal_profile = "solar"    # the default: the fixed local-solar curve
 # fire_diurnal_profile = "geo_frp"  # each fire's own hourly shape, seen from geostationary orbit
+# fire_diurnal_profile = "geo_frp_seen"  # the same, without reading cloud as "no fire"
 ```
+
+Under `"geo_frp"` an hour with scans but no fire pixel is zero fire, also
+when cloud hid the fire. `"geo_frp_seen"` reads each ABI scan's Mask and
+separates "seen, no fire" (stays zero) from "not seen": cloud, glint or solar
+block, missing input, no background or a retrieval error. An hour without a
+detection in which less than half of the cell's processable pixels were seen
+(or which had no scan) takes the solar curve's value times the ratio of
+observed fire power to the solar curve over the other hours. With fewer than
+6 seen hours of 24 the fire keeps the solar curve (`FIRE_DCYCLE` 8). The run
+prints the share of hours filled and of pixels not seen. MTG, Himawari and
+GK-2A list products carry no quality mask, so their scanned hours count as
+seen and the printed count says how many cells that is. The first use
+downloads each hour's full-disk files again if only the fire pixels were
+cached.
 
 Under `"geo_frp"` the trailing-24 h timing keeps each fire's daily total
 (GBBEPx's daily mean, or an hourly source's trailing mean) but spreads it

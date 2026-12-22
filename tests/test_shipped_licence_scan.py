@@ -312,6 +312,11 @@ _EXPLAINED.update({
         frozenset({"cc-nc-nd-id"}),
         "the space-weather index reader skips the CC BY-NC sunspot-number "
         "column by design"),
+    "woof/verify/cell_growth.py": (
+        frozenset({"cc-nc-nd-id"}),
+        "cites two CC BY-NC-ND papers for their published definitions "
+        "(thresholds, variable choice) and says no text or code from them "
+        "or from PyFLEXTRKR is used; written from CellGrowthConfig"),
 })
 
 

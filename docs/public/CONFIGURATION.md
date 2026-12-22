@@ -2262,6 +2262,8 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
   `--restart` resumes the same start without reading observations; a `--restart` of a run that was not
   started with `--snow-da oi` refuses it. If no report is found, a warning names why (including a store
   that ends before the start) and the input's snow is kept.
+- **Store quality flags.** `WOOF_WIS2_QC=1` (off by default) drops depths the store flags as outside the
+  physical or plausible range; the count goes to stderr.
 - **Limitation.** The store's snow depth starts 2026-10-06 and runs as far as its last partition (through
   2026-12-21 when checked). Starts outside that range find no observation, and the warning names the
   store's last date.

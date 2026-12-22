@@ -108,8 +108,10 @@ class Case:
     interval_seconds: float
 
 
-def build_window(case_dir: Path, nsteps: int = 60, *, checkpoint_every: int = 1) -> Case:
-    """The lane's window from :func:`prepare_case`'s directory (binary64, every step kept)."""
+def build_window(case_dir: Path, nsteps: int = 60, *, checkpoint_every: int = 1,
+                 generation: str = GENERATION) -> Case:
+    """The lane's window from :func:`prepare_case`'s directory (binary64, every step kept).
+    ``generation``: the window's mu_relax and diffusion generation (:data:`GENERATION`)."""
     import cupy as cp
 
     from woof.config import soil_layer_count
@@ -134,9 +136,26 @@ def build_window(case_dir: Path, nsteps: int = 60, *, checkpoint_every: int = 1)
     state.qr[...] = 0
     # diff_opt 0 and mp_physics 0, which the importer cannot express: module docstring
     wcfg = dataclasses.replace(cfg, mp_physics=0, diff_opt=0, km_opt=1, khdif=0.0, kvdif=0.0,
-                                mu_relax_generation=GENERATION, diffusion_generation=GENERATION)
+                                mu_relax_generation=generation, diffusion_generation=generation)
     win = W.Window(state, wcfg, nsteps, dtype=np.float64, checkpoint_every=checkpoint_every)
     iv = bounds.intervals[0]
     cp.get_default_memory_pool().free_all_blocks()
     return Case(state=state, cfg=wcfg, bounds=bounds, window=win,
                 interval_seconds=float(iv.end_seconds - iv.start_seconds))
+
+
+def wrfplus_tl_window(case_dir: Path, win):
+    """WRFPLUS 4.8.1's TL/AD window over ``win``'s trajectory (every step kept).
+
+    WRFPLUS 4.8.1's nonlinear model holds the lateral MU relaxation over the three RK
+    stages (``MU_RELAX_TEND``), but its g_/a_ routines are 4.7.1's: ``g_relax_bdy_dry``
+    writes into ``g_mu_tend`` on stage 1 and ``g_advance_mu_t`` has no held term.  So its
+    TL is the 4.7.1 step's about the 4.8.1 trajectory: a ``wrf_471`` window on ``win``'s
+    states.  woof's own window linearises the step its forward runs."""
+    if win.every != 1:
+        raise ValueError("wrfplus_tl_window needs every step's state (checkpoint_every=1)")
+    end = win.forward(win._checkpoints[0])
+    states = [win._checkpoints[k] for k in range(win.nsteps)] + [end]
+    tl = build_window(case_dir, win.nsteps, generation="wrf_471").window
+    tl.forward(trajectory=states)
+    return tl

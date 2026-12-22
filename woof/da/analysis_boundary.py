@@ -39,6 +39,11 @@ window's end too, and WRFDA's ``da_update_bc`` (``var4d_lbc = .true.``) then tak
 record's tendency from that end instead: ``BT' = (B'_end - B') / dt``, ``B'_end`` the coupling of
 the end-of-window analysis (``ana02``), which must be valid at the end of the first interval.
 Every later record is the original's, as WRFDA leaves it.
+
+``end_record="any"`` (opt-in, woof's: WRFDA has no 4D-Var window past one boundary interval)
+takes an end at the end of a later interval ``n``: the first record is rebased as for any
+analysis, and record ``n``'s tendency runs from its own value to the end's coupling,
+``BT_n' = (B'_end - B_n) / dt_n``.
 """
 from __future__ import annotations
 
@@ -135,6 +140,20 @@ def first_interval_seconds(dataset) -> float:
     return float((datetime.strptime(text, _TIME_FORMAT) - times[0]).total_seconds())
 
 
+def _record_seconds(dataset) -> list[float]:
+    """Every record's interval length; the last from its ``nextbdytime``."""
+
+    times = _times(dataset)
+    spans = [float((b - a).total_seconds()) for a, b in zip(times, times[1:])]
+    if _NEXT_TIME in dataset.variables:
+        variable = dataset.variables[_NEXT_TIME]
+        variable.set_auto_mask(False)
+        rows = np.asarray(variable[...])
+        text = b"".join(bytes(c) for c in (rows if rows.ndim == 1 else rows[-1])).decode("ascii", "replace")
+        spans.append(float((datetime.strptime(text.strip("\x00 "), _TIME_FORMAT) - times[-1]).total_seconds()))
+    return spans
+
+
 def _coupled_head(dataset, keys: dict[str, str], what: str) -> tuple[dict, bool]:
     """``wrf_initial_boundary_head`` of a wrfinput-form ``dataset`` for the boundary's ``keys``."""
 
@@ -157,13 +176,17 @@ def _coupled_head(dataset, keys: dict[str, str], what: str) -> tuple[dict, bool]
 
 
 def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path, *,
-                        end: str | Path | None = None) -> dict[str, Any]:
+                        end: str | Path | None = None, end_record: str = "first") -> dict[str, Any]:
     """``wrfbdy`` with its first record rebased onto ``start`` (a wrfinput-form file at the
     boundary's first time), written to ``out``.  Returns the receipt.
 
     ``end``: 4D-Var ``var4d_lbc``'s end-of-window analysis (WRFDA's ``ana02``), valid at the end
     of the first interval; the first record's tendency then runs to its coupling (module
-    docstring) rather than to the boundary's own end."""
+    docstring) rather than to the boundary's own end.  ``end_record="any"``: ``end`` may be the
+    end of a later interval, whose record's tendency then runs to it."""
+
+    if end_record not in ("first", "any"):
+        raise ValueError(f"end_record is 'first' or 'any', not {end_record!r}")
 
     from woof import netcdf_bridge
     from woof.io.analysis_bundle import _patched_copy, require_classic
@@ -198,7 +221,8 @@ def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path, 
         raise BoundaryUpdateRefused(f"the first boundary interval is {duration} s long")
     lead = duration - offset
     head, moist_theta = _coupled_head(first, keys, start.name)
-    head_end = None
+    head_end = later_end = None
+    later = 0
     if end is not None:
         end = Path(end)
         last = netcdf_bridge.open_dataset(end)
@@ -206,7 +230,14 @@ def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path, 
             raise BoundaryUpdateRefused("var4d_lbc's end-of-window analysis rebases a boundary whose first "
                                         "record is at the start; this start is inside the first interval")
         end_offset = float((_times(last)[0] - bdy_times[0]).total_seconds())
-        if end_offset != duration:
+        if end_record == "any" and end_offset > duration:
+            ends = np.cumsum(_record_seconds(bdy))
+            hit = np.flatnonzero(ends == end_offset)
+            if not hit.size:
+                raise BoundaryUpdateRefused(f"the end-of-window analysis is valid {end_offset:g} s after the "
+                                            "boundary's first record, which is no interval's end")
+            later = int(hit[0])
+        elif end_offset != duration:
             raise BoundaryUpdateRefused(
                 f"the end-of-window analysis is valid {_times(last)[0]:%Y-%m-%d_%H:%M:%S}, {end_offset:g} s after "
                 f"the boundary's first record, whose interval is {duration:g} s; WRFDA's da_update_bc runs the "
@@ -216,6 +247,8 @@ def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path, 
                 raise BoundaryUpdateRefused(f"the end-of-window analysis says {name} {last.getncattr(name)} and "
                                             f"the start {first.getncattr(name)}; they are not one run's files")
         head_end, _ = _coupled_head(last, keys, end.name)
+        if later:
+            head_end, later_end = None, head_end
     tables = [f"{base}_B{suffix}" for base in keys for suffix in SIDES]
     tables += [f"{base}_BT{suffix}" for base in keys for suffix in SIDES]
     # unmasked BEFORE the batch: _first switches each variable to set_auto_mask(False), which drops a cache
@@ -255,6 +288,11 @@ def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path, 
         receipt.update(end=str(end), rule=("var4d_lbc: first record = coupling of the start, BT' = (B'_end - B')/dt "
                                            "with B'_end the coupling of the end-of-window analysis (WRFDA "
                                            "da_update_bc, var4d_lbc = .true.); every later record the original's"))
+    if later:
+        receipt.update(end_record=later, rule=(
+            "var4d_lbc past the first interval: first record = coupling of the start, its end the boundary's own; "
+            f"record {later}'s BT' = (B'_end - B)/dt with B'_end the coupling of the end-of-window analysis; "
+            "every other record the original's (no WRFDA counterpart)"))
     if offset:
         stamp = np.frombuffer(f"{start_times[0]:%Y-%m-%d_%H:%M:%S}".encode("ascii"), dtype="S1")
         for name in ("Times", "md___thisbdytimee_x_t_d_o_m_a_i_n_m_e_t_a_data_"):
@@ -269,7 +307,27 @@ def rebase_first_record(wrfbdy: str | Path, start: str | Path, out: str | Path, 
                                    "offset_seconds": offset, "lead_interval_seconds": lead},
             max_abs_first_record_change_note=("against the original record carried to the start by its own "
                                               "tendency (B + BT*(t - t0))"))
-    _patched_copy(wrfbdy, out, updates)
+    tend = {}
+    if later:
+        seconds = _record_seconds(bdy)[later]
+        for base, key in keys.items():
+            for suffix, side in SIDES.items():
+                value = np.asarray(bdy.variables[f"{base}_B{suffix}"][...])[later].astype(np.float64)
+                at_end = np.asarray(_side_to_wrf(_boundary_strip(later_end[key], side, width), key, side),
+                                    dtype=np.float32).astype(np.float64)
+                if at_end.shape != value.shape:
+                    raise BoundaryUpdateRefused(f"{base} {side}: the end's strip is {at_end.shape}, the boundary "
+                                                f"table {value.shape}; the end is not on the boundary's grid")
+                tend[f"{base}_BT{suffix}"] = ((at_end - value) / seconds).astype(np.float32)
+    if later:   # both records are written before ``out`` appears
+        first = Path(out).with_name(f"{Path(out).name}.first")
+        try:
+            _patched_copy(wrfbdy, first, updates)
+            _patched_copy(first, out, tend, record=later)
+        finally:
+            first.unlink(missing_ok=True)
+    else:
+        _patched_copy(wrfbdy, out, updates)
     return receipt
 
 

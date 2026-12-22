@@ -244,6 +244,8 @@ def register_cli(subparsers):
                         "dnw correction")
     v.add_argument("--var4d-ph", choices=("zero", "hydrostatic"), default="zero",
                    help="the TL start's g_ph: zero as WRFDA (default) or the opt-in hydrostatic g_ph")
+    v.add_argument("--var4d-multi-interval", action="store_true",
+                   help="allow a window past the boundary file's first interval (woof's own: WRFDA stops there)")
     v.add_argument("--var4d-lbc", action="store_true",
                    help="WRFDA var4d_lbc: the boundary at the window's end in the control (needs "
                         "--var4d-lbc-first-guess and --var4d-lbc-out)")
@@ -441,7 +443,8 @@ def main(args) -> int:
     if getattr(result, "lbc", None) is not None:
         from woof.da.var.analysis import write_var4d_lbc
 
-        paths = write_var4d_lbc(result, args.first_guess, args.var4d_lbc_out, wrfbdy=args.boundary)
+        paths = write_var4d_lbc(result, args.first_guess, args.var4d_lbc_out, wrfbdy=args.boundary,
+                                end_record="any" if args.var4d_multi_interval else "first")
         summary["var4d_lbc"] = {k: str(v) for k, v in paths.items() if k != "receipt"}
     print(f"var: {result.nobs} observations, {sum(r.iterations for r in result.cg)} iterations, "
           f"minimise {result.timings['minimise_s']:.1f} s; bundle {args.out}")
@@ -543,6 +546,10 @@ def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
         if given:
             raise ValueError(f"{', '.join(given)} need --lightning-obs or --fgat-lightning-obs")
         return {}, None
+    stage2 = args.multi_inc == 2
+    if stage2 and any(opts.values()):
+        raise ValueError(f"{', '.join(flag for flag, on in opts.items() if on)} with --multi-inc 2: stage 2 takes the "
+                         "reports' use, innovations and errors from stage 1's files; give them to --multi-inc 1")
     if fgat:
         if one is not None:
             raise ValueError("with FGAT/--4dvar give one --fgat-lightning-obs per slot (WRFDA's obNN.lightning), "
@@ -563,6 +570,9 @@ def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
     bad = sorted(set(use) - {"w", "div", "qv"})
     if bad or not use:
         raise ValueError(f"--lightning-use {args.lightning_use!r}: a comma list of w, div, qv")
+    files = [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths]
+    if stage2:
+        return {"lightning": paths if fgat else paths[0]}, {"files": files, "options": "stage 1's (--omb-dir)"}
     from woof.da.var.lightning_wrfda import LightningOptions
 
     kw = {"use_w": "w" in use, "use_div": "div" in use, "use_qv": "qv" in use}
@@ -571,7 +581,7 @@ def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
     if args.lightning_min_rh is not None:
         kw["lightning_min_rh"] = float(args.lightning_min_rh)
     options = LightningOptions(**kw)
-    recipe = {"files": [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths],
+    recipe = {"files": files,
               "use": [v for v in ("w", "div", "qv") if v in use], "min_flashrate": options.min_flashrate,
               "lightning_min_rh": options.lightning_min_rh}
     return {"lightning": paths if fgat else paths[0], "lightning_options": options}, recipe
@@ -671,6 +681,7 @@ _VAR4D_FLAGS = (("--var4d-bin", "var4d_bin", None), ("--time-step", "time_step",
                 ("--boundary", "boundary", None),
                 ("--namelist", "namelist", None), ("--scheme", "scheme", []), ("--work", "work", None),
                 ("--wrfvar-output", "wrfvar_output", None),
+                ("--var4d-multi-interval", "var4d_multi_interval", False),
                 ("--var4d-lbc", "var4d_lbc", False), ("--var4d-lbc-first-guess", "var4d_lbc_first_guess", None),
                 ("--var4d-lbc-out", "var4d_lbc_out", None), ("--var4d-lbc-end", "var4d_lbc_end", "total"),
                 ("--var4d-hybrid-increment", "var4d_hybrid_increment", "add"),
@@ -753,17 +764,23 @@ def _multi_inc_kwargs(args) -> dict:
         raise ValueError(f"--multi-inc {stage} needs --omb-dir (the gts_omb files' directory)")
     if stage == 2 and not Path(args.omb_dir).is_dir():
         raise ValueError(f"--omb-dir {args.omb_dir} is not a directory (stage 1's gts_omb files)")
+    if stage == 2 and args.lightning_obs is None and not args.fgat_lightning_obs:
+        from woof.da.var.multi_inc import refuse_unread_lightning
+
+        refuse_unread_lightning(args.omb_dir)
     if args.max_ext_its > 1:
         raise ValueError(f"--multi-inc {stage} with --max-ext-its {args.max_ext_its}: one outer loop (WRFDA's "
                          "stage 2 resets max_ext_its to 1); the multi-resolution outer loops are the driver's")
     if args.radiance_scene:
         raise ValueError(f"--multi-inc {stage} with --radiance-scene is not ported")
-    if args.ensemble_member or args.ep_dir:
-        raise ValueError(f"--multi-inc {stage} with the hybrid (--ensemble-member/--ep-dir) is not ported")
-    if args.lightning_obs or args.fgat_lightning_obs:
-        raise ValueError(f"--multi-inc {stage} with lightning (--lightning-obs/--fgat-lightning-obs) is not ported")
-    if args.var4d_lbc:
-        raise ValueError(f"--multi-inc {stage} with --var4d-lbc is not ported (fg02 on each stage's grid)")
+    if stage == 1 and (args.ensemble_member or args.ep_dir):
+        raise ValueError("--multi-inc 1 writes only the innovations: give the hybrid's ensemble "
+                         "(--ensemble-member/--ep-dir, on the thinned grid) to --multi-inc 2")
+    if args.use_4denvar:
+        raise ValueError(f"--multi-inc {stage} with --4denvar is not ported")
+    if stage == 1 and args.var4d_lbc:
+        raise ValueError("--multi-inc 1 writes only the innovations: give --var4d-lbc (fg02 on the thinned grid) "
+                         "to --multi-inc 2")
     return {"multi_inc": stage, "omb_dir": args.omb_dir}
 
 
@@ -900,6 +917,8 @@ def _var4d_kwargs(args) -> tuple[dict, dict | None]:
     recipe = {"time_window": [tmin[:19], tmax[:19]], "var4d_bin": bins["var4d_bin"], "time_step": time_step,
               "num_fgat_time": bins["num_fgat_time"], "model": args.tl, "press": args.var4d_press,
               "ph": args.var4d_ph}
+    if args.var4d_multi_interval:
+        recipe["multi_interval"] = True
     if forecast:
         recipe.update(trajectory=trajectory, nonlinear_model=args.nl_model,
                       boundary={"name": Path(args.boundary).name, "sha256": _sha256(args.boundary)},
@@ -943,7 +962,8 @@ def _var4d_forecast(args, plan: dict, kw: dict, work: Path, write) -> None:
     model = ForecastModel(args.first_guess, args.boundary, Path(args.namelist).read_text(), work,
                           nslots=len(args.fgat_obs), steps_per_slot=plan["steps_per_slot"],
                           time_step=var4d.time_step, window=args.tl == "window", nonlinear=args.nl_model,
-                          scheme_selectors=plan["schemes"], write=write)
+                          scheme_selectors=plan["schemes"], write=write,
+                          multi_interval=args.var4d_multi_interval)
     if args.tl == "window" or plan["trajectory"] == "forecast":
         first = model.first()
         if plan["trajectory"] == "forecast":

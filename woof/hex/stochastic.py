@@ -40,6 +40,8 @@ import weakref
 
 import numpy as np
 
+from . import numerics  # at import: strict is named before this module compiles anything
+
 RESOURCE_LOCK = threading.Lock()
 MESH_RESOURCES = weakref.WeakValueDictionary()
 SCHEMA = 'gpuwm-hex.stochastic/v3'
@@ -234,6 +236,9 @@ def member_number(identity):
 def _module(device):
     import cupy as cp
     source = Path(__file__).with_name('stochastic.cu').read_text()
+    if numerics.is_strict():
+        return numerics.strict_module(source, module_key='woof.hex.stochastic', filename='stochastic.cu',
+                                      options=('--std=c++17',))
     return cp.RawModule(code=source, options=('--std=c++17',))
 
 

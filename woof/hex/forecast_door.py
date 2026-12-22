@@ -1263,6 +1263,8 @@ class ForecastRequest:
     #: and its analyses on this mesh.  None (the default) is off.
     nudging: Path | None = None
     nudging_analyses: tuple[Path, ...] = ()
+    #: Surface analyses on this mesh for grid_sfdda = 1 (woof.hex.sfdda), MPAS suite route.
+    nudging_surface_analyses: tuple[Path, ...] = ()
     #: WRF observation nudging (woof.hex.obs_nudging): the &fdda / [fdda] configuration and its
     #: OBS_DOMAIN file (None: the config's obs_inputfile).  None (the default) is off.
     obs_nudging: Path | None = None
@@ -2909,17 +2911,19 @@ def resolve_request(
                           "and needs --iau-analysis; an MPAS increment file alone runs --iau-route native")
     nudging = getattr(arguments, "nudging", None)
     nudging_analyses = tuple(getattr(arguments, "nudging_analysis", None) or ())
-    if (nudging is None) != (not nudging_analyses):
+    nudging_surface_analyses = tuple(getattr(arguments, "nudging_surface_analysis", None) or ())
+    if (nudging is None) != (not (nudging_analyses or nudging_surface_analyses)):
         raise _refuse("--nudging and --nudging-analysis go together: a nudging configuration reads its "
                       "analyses, and an analysis without a configuration would never be read")
     if nudging is not None:
-        for value in (nudging, *nudging_analyses):
+        for value in (nudging, *nudging_analyses, *nudging_surface_analyses):
             if not Path(value).expanduser().is_file():
                 raise _refuse(f"nudging input {value} does not exist")
         if fullstep_enabled or local_timestep:
             raise _refuse("HEX_NUDGING_LTS: nudging runs on fixed-step hex runs; drop the local time step")
         nudging = Path(nudging).expanduser().resolve()
         nudging_analyses = tuple(Path(value).expanduser().resolve() for value in nudging_analyses)
+        nudging_surface_analyses = tuple(Path(value).expanduser().resolve() for value in nudging_surface_analyses)
     obs_nudging = getattr(arguments, "obs_nudging", None)
     obs_nudging_input = getattr(arguments, "obs_nudging_input", None)
     from .obs_nudging import door_problems as obs_door_problems
@@ -3045,6 +3049,7 @@ def resolve_request(
         iau_route=iau_route,
         nudging=nudging,
         nudging_analyses=nudging_analyses,
+        nudging_surface_analyses=nudging_surface_analyses,
         obs_nudging=obs_nudging,
         obs_nudging_input=obs_nudging_input,
         analysis_bundle=getattr(arguments, "analysis_receipt", None),
@@ -4308,6 +4313,8 @@ def build_driver_argv(request: ForecastRequest) -> list[str]:
         argv += ["--nudging", str(request.nudging)]
         for path in request.nudging_analyses:
             argv += ["--nudging-analysis", str(path)]
+        for path in request.nudging_surface_analyses:
+            argv += ["--nudging-surface-analysis", str(path)]
     if request.obs_nudging is not None:
         argv += ["--obs-nudging", str(request.obs_nudging)]
         if request.obs_nudging_input is not None:
@@ -6849,8 +6856,12 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
             raise ValueError("--nn runs on the MPAS suite route (the hex default physics) only; the WOOF-physics "
                              "route (--physics-suite arwen_*, --physics ...) has no NN seat. A column model there "
                              "is a woof.hex.rows physics backend (docs/nn-physics.md)")
+        if native_config is None and getattr(arguments, "nudging_surface_analysis", None):
+            raise ValueError("HEX_NUDGING_SFDDA_ROUTE: surface analysis nudging (--nudging-surface-analysis) "
+                             "runs on the MPAS suite route; this is the WOOF-physics route")
         if native_config is not None and (getattr(arguments, "nudging", None) is None) != (
-                not getattr(arguments, "nudging_analysis", None)):
+                not (getattr(arguments, "nudging_analysis", None)
+                     or getattr(arguments, "nudging_surface_analysis", None))):
             raise ValueError("--nudging and --nudging-analysis go together: a nudging configuration reads its "
                              "analyses, and an analysis without a configuration would never be read")
         if native_config is not None:
@@ -8158,6 +8169,11 @@ def add_forecast_arguments(parser: argparse.ArgumentParser) -> None:
         "--nudging-analysis", type=Path, action="append", default=None, metavar="INIT",
         help="an analysis on this mesh (hex init format, e.g. from the hex analysis remap), one at the "
              "start and one every gfdda_interval_m; repeat the flag")
+    parser.add_argument(
+        "--nudging-surface-analysis", type=Path, action="append", default=None, metavar="SFC",
+        help="surface analysis nudging (grid_sfdda = 1): a file on this mesh with xtime, u10, v10, th2m, q2 "
+             "(and optionally odis, km), one at the start and one every sgfdda_interval_m; repeat the flag "
+             "(woof.hex.sfdda)")
     parser.add_argument(
         "--obs-nudging", type=Path, default=None, metavar="CONFIG",
         help="WRF observation nudging (obs_nudge_opt = 1): a WRF namelist.input &fdda group or a TOML [fdda] "
