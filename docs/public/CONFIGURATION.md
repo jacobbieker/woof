@@ -751,7 +751,8 @@ is WRF's. It is not a WRF namelist key; set it in the TOML.
 mode or with the correction umbrella off; finding FQ22) is set on a two-way
 Kessler nest (`mp_physics = 1`) whose parent runs Thompson
 (`mp_physics = 8`), or on a two-way WSM5 nest (`mp_physics = 4`) whose parent
-carries graupel or hail. WRF allows neither pair. A Kessler nest carries no
+carries graupel or hail. WRF allows neither pair. The nest
+must cover the full depth; a partial-depth band ignores the key. A Kessler nest carries no
 ice, and a WSM5 nest no graupel, so there "ice" below means graupel and hail. With
 `true` its feedback leaves the parent's cloud ice, snow and graupel alone,
 and the parent's microphysics is held on exactly the columns the nest feeds

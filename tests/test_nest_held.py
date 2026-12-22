@@ -91,6 +91,18 @@ def test_a_wsm5_nest_keeps_what_it_lacks():
         assert not {"qi", "qs", "qr"} & set(names), mp
 
 
+def test_each_tile_buffer_is_priced_with_its_own_save_columns():
+    parent = SimpleNamespace(grid_id=1, run=_run(mp_physics=8, nx=100, ny=100, nz=10))
+    nest = SimpleNamespace(grid_id=2, parent_grid_ratio=3, run=_run(
+        mp_physics=1, nested=True, nest_keeps_parent_ice=True, nx=120, ny=120, nz=10))
+    whole = nest_held.save_shapes(nest, parent)
+    side = 120 // 3 - 2 * nest.run.spec_zone
+    for columns, held in ((400, 400), (10_000, side * side)):
+        tile = nest_held.save_shapes(nest, parent, tile_columns=columns)
+        assert tile["mp_ring_save_qg_nest2"] == (10 * held,)
+        assert tile.keys() == whole.keys() - {nest_held._MARK}
+
+
 # ------------------------------------------------------------------ on a card
 def _tree(monkeypatch, *, steps=4, feedback=1, start=17, restart_s=0.0, n=48, mp=1, **over):
     from tilestream import test_moving_nest as moving
@@ -250,10 +262,28 @@ def test_a_moved_nests_rain_is_read_once(monkeypatch):
     pending[...] = 0.0
     leaf.coupler.relocate()
     assert not bool(pending.any())
+    # The parent moves under the nest: its rain moved with the ground, the
+    # nest's window did not.
+    def ground(shift):
+        mask = np.zeros(rain.shape, bool)
+        mask[after[1], slice(after[2].start - shift, after[2].stop - shift)] = True
+        return mask
+    rain[...] = 3.0
+    nest_held.ride_along(leaf.coupler, 2, 0)
+    leaf.coupler.relocate()
+    old = ground(2)
+    np.testing.assert_array_equal(pending.get(), np.where(old & ~now, 3.0, 0.0))
+    np.testing.assert_array_equal(rain.get(), np.where(now & ~old, 0.0, 3.0))
+    # A nest that ends hands over its last delivery.
+    rain[...], pending[...] = 3.0, 0.0
+    nest_held.retire(leaf.coupler)
+    np.testing.assert_array_equal(pending.get(), np.where(now, 3.0, 0.0))
+    np.testing.assert_array_equal(rain.get(), np.where(now, 0.0, 3.0))
+    rain[...], pending[...] = 3.0, 0.0
     # A step without the scheme still reads the nest's delivery.
     nest_held.bind(case.model.root, feedback=True)
     nest_held.read_skipped(root)
-    np.testing.assert_array_equal(pending.get(), np.where(now & was, 3.0, 0.0))
+    np.testing.assert_array_equal(pending.get(), np.where(now, 3.0, 0.0))
 
 
 @pytest.mark.gpu
