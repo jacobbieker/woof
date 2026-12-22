@@ -1287,7 +1287,7 @@ TIGHTEN: dict[str, dict] = {
     "maxens2": {"type": "integer", "default": 3, "component_id": "cumulus", "read_when": {"cu_physics": 5}, "inactive_value_policy": "require-default"},
     "maxens3": {"type": "integer", "default": 16, "component_id": "cumulus", "read_when": {"cu_physics": 5}, "inactive_value_policy": "require-default"},
     "ensdim": {"type": "integer", "default": 144, "component_id": "cumulus", "read_when": {"cu_physics": 5}, "inactive_value_policy": "require-default"},
-    "cu_diag": {"type": "integer", "default": 0, "enum": [0, 1], "component_id": "cumulus", "read_when_any": [{"cu_physics": 5}, {"cu_physics": 93}], "inactive_value_policy": "require-default"},
+    "cu_diag": {"type": "integer", "default": 0, "enum": [0, 1], "component_id": "cumulus", "read_when_any": [{"cu_physics": 3}, {"cu_physics": 5}, {"cu_physics": 93}], "inactive_value_policy": "require-default"},
     "convtrans_avglen_m": {"type": "number", "default": 30.0, "component_id": "cumulus", "read_when_any": [{"cu_physics": 5}, {"cu_physics": 93}, {"cu_physics": 3, "cu_rad_feedback": True}], "inactive_value_policy": "require-default"},
 }
 
@@ -7663,7 +7663,11 @@ def _rrtmg_k(registry):
              'reason':'RRTMG-K radiates the resolved cloud only; the Deng shallow-cumulus cloud merge (shcu_physics=5) is not ported for it.',
              'remedy_label':'Set shcu_physics=0.','remedy_settings':{'shcu_physics':0}},
             {'settings':{'mp_physics':[11,95]},
-             'reason':'RRTMG-K: this microphysics supplies radiation clouds through a path rad_rrtmg_driver is not ported for.'}]},
+             'reason':'RRTMG-K: this microphysics supplies radiation clouds through a path rad_rrtmg_driver is not ported for.',
+             'remedy_label':'Select another microphysics scheme, or another ra_lw_physics/ra_sw_physics pair.'},
+            {'settings':{'mp_physics':_rrtmgk_snowless_microphysics(registry)},
+             'reason':'RRTMG-K runs rad_rrtmg_driver snow-carrying cloud optics (iceflag 5), which this microphysics does not supply: it has no packaged Registry package carrying QS.',
+             'remedy_label':'Select a microphysics scheme that carries QS, or another ra_lw_physics/ra_sw_physics pair.'}]},
         warnings=['Native WRF executes both spectra through LW-14 (rad_rrtmg_driver) and its SW-14 case only adds the shortwave heating; only the 14/14 pair runs.',
                   'Explicit selection only; never a default. The port runs microphysics carrying snow (rad_rrtmg_driver iceflag 5), aer_opt=0, icloud=1 and no subgrid or convective cloud merge; rrtmg_spectral_output is refused.',
                   'ghg_input=1 goes beyond WRF (its rad_rrtmg_driver never reads it): the port then takes CO2, N2O, CH4, CFC-11 and CFC-12 from the CAMtr table at every call, as legacy RRTMG does; ghg_input=0 keeps the driver fixed gases.'],
@@ -7674,6 +7678,26 @@ def _rrtmg_k(registry):
             'outputs':['RTHRATENLW','RTHRATENSW','SWDOWN','GLW','GSW','OLR','COSZEN','CLDFRA','LWUPT','LWUPTC','LWDNT','LWDNTC','LWUPB','LWUPBC','LWDNB','LWDNBC','SWUPT','SWUPTC','SWDNT','SWDNTC','SWUPB','SWUPBC','SWDNB','SWDNBC'],
             'licence':'WRF public domain statement, README.md at v4.7.1'}})
     registry['components']['radiation']['options']['wrf-rrtmg-k']=row
+
+def _rrtmgk_snowless_microphysics(registry):
+    """The mp_physics values woof.config.validate_rrtmgk_config refuses for want
+    of a packaged QS, asked of the same Registry inventory so the plan door and
+    the run door cannot disagree (11 and 95 carry their own reason)."""
+    from woof.wrf_physics_inventory import stock_wrf_physics_inventory
+
+    refused = []
+    for option in registry['components']['microphysics']['options'].values():
+        mp = option.get('selectors', {}).get('mp_physics')
+        if not isinstance(mp, int) or mp in (11, 95):
+            continue
+        try:
+            fields = stock_wrf_physics_inventory(mp).wrfinput_fields
+        except ValueError:
+            fields = ()
+        if 'qs' not in {field.registry_name for field in fields}:
+            refused.append(mp)
+    return sorted(refused)
+
 
 def _retimed_radiation_costs(registry):
     """Real forecast costs; these additional native solvers stay opt-in."""
@@ -8411,10 +8435,10 @@ def build(registry: dict) -> dict:
     }
     for key, reason in reasons.items():
         admission[key]["reason"] = reason
-    # The plan door reads the same sentence as the run door.
+    # The plan door reads the same sentences as the run door: a bare source
+    # citation names neither what breaks nor the way out.
     registry["components"]["land_surface"]["options"]["ssib"]["constraints"][
-        "admitted_setting_values_reasons"]["fractional_seaice"] = (
-            reasons["fractional_seaice"])
+        "admitted_setting_values_reasons"].update(reasons)
 
     _urban_component(registry)
     _surface_coupling_warnings(registry)
@@ -10681,6 +10705,17 @@ def build(registry: dict) -> dict:
                 "MYNN's QKE inside the PBL driver (bl_pbl_physics=5); another "
                 "PBL scheme carries no QKE, so the rotors would extract "
                 "momentum while their turbulence went nowhere"),
+            "remedy_label": "Set wind_farm_scheme=off.",
+            "remedy_settings": {"wind_farm_scheme": "off"},
+        })
+        rules.append({
+            "settings": {"wind_farm_scheme": ["fitch_legacy"],
+                         "windturbines_spec": ["none"]},
+            "reason": (
+                "fitch_legacy reads its turbines from windturbines_spec; "
+                "with \"none\" the wind farm the run names has no turbine "
+                "and would act on nothing; name ideal or a native windspec "
+                "file in windturbines_spec"),
             "remedy_label": "Set wind_farm_scheme=off.",
             "remedy_settings": {"wind_farm_scheme": "off"},
         })

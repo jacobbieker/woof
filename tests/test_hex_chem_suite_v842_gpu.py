@@ -98,7 +98,7 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False, registry=REGISTRY,
     chem.bind(dycore=dycore, cache=None, coupling=SimpleNamespace(session=session, names=registry))
     if chem.mode == "wrf_chem":
         # the cells' own terrain, the lowest row of the (nVertLevels + 1, nCells) interfaces
-        np.testing.assert_array_equal(cp.asnumpy(chem.runtime._state.ht).ravel(), TERRAIN)
+        np.testing.assert_array_equal(cp.asnumpy(chem.runtime.state.ht).ravel(), TERRAIN)
     return chem, dycore, session, holder
 
 

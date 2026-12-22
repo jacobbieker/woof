@@ -25,13 +25,21 @@
 //! returns that epoch. DIR gets `grid.nc`, the six maps above, `lineage.json`
 //! (the record), `band_cells.i32`, `area_cells.i32` and `band_values.f64`.
 //! A refused patch writes `refusal.json` ({code, message}) and exits 3.
+//!
+//! REBASE (hex AMR C4): a run's epoch 0 from an ordinary generated grid.
+//!
+//! usage: rw_mpas_patch --rebase GRID.nc --dx-min-km X --out GRID0.nc [--clobber]
+//!
+//! The same mesh with `nominalMinDc` = X and `meshDensity` = (X / h)^4, the
+//! normalisation every epoch of the run shares, so a carried cell and a patch's
+//! cells mean their spacing by the same number. X may not exceed the grid's own.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use rw_mpas::mesh::derive::MpasMesh;
-use rw_mpas::mesh::emit::write_grid;
-use rw_mpas::mesh::geom::V3;
+use rw_mpas::mesh::emit::{nominal_min_dc_from_m, write_grid};
+use rw_mpas::mesh::geom::{EARTH_RADIUS_M, V3};
 use rw_mpas::mesh::hull::delaunay_rings;
 use rw_mpas::mesh::Provenance;
 
@@ -43,7 +51,8 @@ fn main() -> ExitCode {
             ExitCode::from(2)
         });
     }
-    match run() {
+    let run = if args.iter().any(|a| a == "--rebase") { rebase(&args) } else { run() };
+    match run {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("rw_mpas_patch: {e}");
@@ -123,6 +132,44 @@ fn read_mesh(path: &str) -> Result<MpasMesh, String> {
 fn epoch_provenance(old: &str) -> Result<Provenance, String> {
     let rep = rw_mpas::staticfile::coordframe::for_static_from_grid(Path::new(old)).map_err(|e| e.to_string())?;
     Ok(Provenance { static_coordinates: rep.is_binary64().then_some(rep), ..Provenance::default() })
+}
+
+fn rebase(args: &[String]) -> Result<(), String> {
+    let (mut grid, mut dx_min_km, mut out, mut clobber) = (None, None, None, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |n: &str| it.next().cloned().ok_or(format!("{n} needs a value"));
+        match a.as_str() {
+            "--rebase" => grid = Some(value(a)?),
+            "--dx-min-km" => dx_min_km = Some(value(a)?),
+            "--out" => out = Some(PathBuf::from(value(a)?)),
+            "--clobber" => clobber = true,
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    let (grid, out) = (grid.ok_or("--rebase needs a grid")?, out.ok_or("--out is required")?);
+    let text = dx_min_km.ok_or("--dx-min-km is required")?;
+    let km: f64 = text.parse().ok().filter(|v: &f64| v.is_finite() && *v > 0.0)
+        .ok_or(format!("--dx-min-km must be a positive number, got {text}"))?;
+    let nominal = nominal_min_dc_from_m(km * 1000.0);
+    let mut mesh = read_mesh(&grid)?;
+    if !(mesh.nominal_min_dc > 0.0) || nominal > mesh.nominal_min_dc * (1.0 + 1e-9) {
+        return Err(format!("{grid} is stamped {:.6} km, finer than dx_min {km} km: dx_min is the finest spacing of the \
+                            whole run", mesh.nominal_min_dc * EARTH_RADIUS_M / 1000.0));
+    }
+    let scale = (nominal / mesh.nominal_min_dc).powi(4);
+    mesh.mesh_density.iter_mut().for_each(|d| *d *= scale);
+    mesh.nominal_min_dc = nominal;
+    let file = netcrust::File::open(&grid).map_err(|e| format!("{grid}: {e}"))?;
+    let stated = |n: &str| file.attribute(n).and_then(|a| a.as_string().map(str::to_string)).unwrap_or_default();
+    let provenance = Provenance {
+        spec_json: stated("rw_mesh_spec_json"),
+        request: format!("{}; restamped to dx_min {km} km", stated("rw_mesh_request")),
+        ..epoch_provenance(&grid)?
+    };
+    write_grid(&mesh, &out, &provenance, clobber).map_err(|e| e.to_string())?;
+    println!("epoch {}", rw_mpas::mesh::refine_patch::epoch_hash(&read_mesh(&out.to_string_lossy())?));
+    Ok(())
 }
 
 fn generate(args: &[String]) -> Result<ExitCode, String> {

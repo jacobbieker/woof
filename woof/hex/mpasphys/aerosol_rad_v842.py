@@ -111,8 +111,9 @@ def runtime_refusal(config, *, execution, moving) -> str | None:
     aerosol = getattr(config, "aerosol_radiation", None)
     if aerosol is None or not aerosol.gridded:
         return None
+    from .features_v842 import splits_mesh
     where = ("a same-host rank or local-time-stepping run"
-             if execution is not None and not getattr(execution, "single_card", False) else
+             if splits_mesh(execution) else
              "a moving region" if moving is not None and not getattr(moving, "fixed_mesh", False) else None)
     return None if where is None else (f"aer_opt=2's gridded fields are put on one card's fixed mesh before the run "
                                        f"starts; {where} is not served.  Fixed values (aer_*_opt=1) are")
@@ -121,7 +122,8 @@ def runtime_refusal(config, *, execution, moving) -> str | None:
 def attach(session, *, mesh, grid, origin: datetime, run_seconds: float) -> dict[str, Any] | None:
     """Stage the auxinput15 records of a run that began at ``origin`` and ends ``run_seconds`` later on the cells.
 
-    ``grid`` is the mesh's file: its double-precision cells take the overlaps.  ``origin`` is the straight run's start, a resumed run's included: WRF cuts the record time from it.
+    ``grid`` is the mesh's file: its double-precision cells take the overlaps.  ``origin`` is the straight run's start,
+    a resumed run's included: WRF cuts the record time from it.
     """
     aerosol = getattr(session.config, "aerosol_radiation", None)
     if aerosol is None or not aerosol.gridded:

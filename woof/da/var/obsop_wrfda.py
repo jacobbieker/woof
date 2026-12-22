@@ -514,6 +514,11 @@ class FlatObsTerm:
     def __init__(self, iv, xb: dict, *, xtoxa=None, libm: str = "correctly-rounded"):
         self.term = ObsTerm(iv, xb, xtoxa=xtoxa, libm=libm)
         st = self.term.stencil
+        #: WRFDA's pseudo observation of a hydrometeor: the increment its ``q`` slot reads (else None)
+        q_from = iv.types["pseudo"].extra.get("q_from") if "pseudo" in st.types else None
+        self.q_from = None if q_from is None else str(q_from[0])
+        if self.q_from is not None and list(st.types) != ["pseudo"]:
+            raise ValueError("a pseudo observation is the only observation of its analysis")
         self.slots = []  # (type, field, start, stop)
         off = 0
         for n in st.types:
@@ -544,7 +549,7 @@ class FlatObsTerm:
         return self._groups
 
     def tl(self, x: dict):
-        y = self.term.tl({k: np.asarray(_host(v), dtype=np.float64) for k, v in x.items()})
+        y = self.term.tl({k: np.asarray(_host(v), dtype=np.float64) for k, v in self.tl_fields(x).items()})
         out = np.zeros(self.size, dtype=np.float64)
         for n, v, a, b in self.slots:
             out[a:b] = y[n][v]
@@ -555,4 +560,20 @@ class FlatObsTerm:
         yy: dict = {}
         for n, v, a, b in self.slots:
             yy.setdefault(n, {})[v] = y[a:b]
-        return self.term.ad(yy)
+        return self.ad_fields(self.term.ad(yy))
+
+    def tl_fields(self, x: dict) -> dict:
+        """``x`` as the operators read it: a hydrometeor pseudo observation's increment in ``q``'s place."""
+        if self.q_from is None:
+            return x
+        if self.q_from not in x:
+            raise ValueError(f"pseudo_var {self.q_from!r} needs hydrometeor control variables (cloud_cv_options = 3)")
+        return dict(x, q=x[self.q_from])
+
+    def ad_fields(self, g: dict) -> dict:
+        """:meth:`tl_fields`'s adjoint: ``q``'s adjoint goes to the hydrometeor, and ``q`` gets none."""
+        if self.q_from is None:
+            return g
+        g = dict(g)
+        g[self.q_from] = g.pop("q")
+        return g   # a missing key is a zero field

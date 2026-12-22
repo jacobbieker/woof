@@ -1463,7 +1463,7 @@ def driver(mesh: Mapping, diagnostics: Mapping, surface: Mapping, profiles: Mapp
            constants: Mapping, *, itimestep, config_do_restart=False, len_disp,
            xice_threshold, config_frac_seaice=False, isfflx=1, isftcflx=0,
            iz0tlnd=0, spp_pbl=0, pattern_spp=None, sea_state=None,
-           corrections=frozenset(), ocean_z0=None):
+           corrections=frozenset(), ocean_z0=None, ice_regime=None):
     """MPAS MYNN driver slice, mpas_atmphys_driver_sfclayer.F:839-1088.
 
     The MPAS call site passes no pattern_spp_pbl, so stochastic perturbations
@@ -1485,6 +1485,8 @@ def driver(mesh: Mapping, diagnostics: Mapping, surface: Mapping, profiles: Mapp
     preprocess(packed,profiles,itimestep=initflag,spp_pbl=spp_pbl,pattern_spp=pattern_spp)
     run_packed(packed,scalar_values,ocean_z0=ocean_z0,**options)
     if config_frac_seaice:
+        if ice_regime is not None:      # correction RP10 (ice_regime.py): nudging's copy only
+            ice_regime.keep(packed[FIELDS.index('regime')],surface['xice'],xice_threshold)
         preprocess(sea,profiles,itimestep=initflag,spp_pbl=spp_pbl,pattern_spp=pattern_spp)
         run_packed(sea,scalar_values,ocean_z0=ocean_z0,**options)
         # MPAS sfclayer.F:245-314 retains these arrays across deallocation;
@@ -1586,6 +1588,7 @@ def launch_slot(call):
     # Native parameters at sfclayer.F:30-32; the driver passes no stochastic
     # pattern to this wrapper, so sf_mynn_pre.F:142-156 leaves it inactive.
     from ..wave_surface import feedback
+    from .ice_regime import holder
     # WOOF-only SPP (spp_v842, &spp config_spp_pbl): WRF's surface driver hands MYNN-SL spp_pbl and
     # pattern_spp_pbl's lowest level (module_sf_mynn.F:223-388); native MPAS passes neither.
     spp = getattr(getattr(pools, 'session', None), 'spp', None)
@@ -1596,7 +1599,8 @@ def launch_slot(call):
                   config_frac_seaice=fraction, isfflx=1, isftcflx=0,
                   iz0tlnd=0, spp_pbl=0 if spp is None else 1, pattern_spp=pattern,
                   sea_state=pools['prepared'],
-                  corrections=getattr(call, 'corrections', frozenset()), ocean_z0=feedback(pools))
+                  corrections=getattr(call, 'corrections', frozenset()), ocean_z0=feedback(pools),
+                  ice_regime=holder(pools))
     _discard_native_profile_inputs(pools)
     return result
 

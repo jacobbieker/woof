@@ -663,6 +663,38 @@ extern "C" __global__ void sfire_spotting_compact(float *coordinates,float *prop
     }
     control[1]=active;
 }
+// sfire_spotting_compact's words in parallel: survivors keep their order, the
+// slots past them are zeroed. rank: each survivor's index within its chunk.
+extern "C" __global__ void sfire_spotting_compact_count(const int *ident,int *rank,int *chunks,int capacity) {
+    int t=blockDim.x*blockIdx.x+threadIdx.x,q0=t*SFIRE_SELECT_CHUNK;if(q0>=capacity)return;
+    int q1=min(capacity,q0+SFIRE_SELECT_CHUNK),c=0;
+    for(int q=q0;q<q1;++q)if(ident[q]>0){rank[q]=c;++c;}
+    chunks[t]=c;
+}
+extern "C" __global__ void sfire_spotting_compact_scan(int *chunks,int *control,int nchunks) {
+    if(blockIdx.x||threadIdx.x)return;
+    int active=0;
+    for(int t=0;t<nchunks;++t){int c=chunks[t];chunks[t]=active;active+=c;}
+    control[1]=active;
+}
+extern "C" __global__ void sfire_spotting_compact_gather(const float *coordinates,const float *prop,const int *ident,
+ const int *rank,const int *chunks,float *real,int *integer,int capacity) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x;if(q>=capacity||ident[q]<=0)return;
+    int p=chunks[q/SFIRE_SELECT_CHUNK]+rank[q];
+    for(int k=0;k<3;++k){real[k*capacity+p]=coordinates[k*capacity+q];integer[k*capacity+p]=ident[k*capacity+q];}
+    for(int k=0;k<5;++k)real[(k+3)*capacity+p]=prop[k*capacity+q];
+}
+extern "C" __global__ void sfire_spotting_compact_write(float *coordinates,float *prop,int *ident,const float *real,
+ const int *integer,const int *control,int capacity) {
+    int q=blockDim.x*blockIdx.x+threadIdx.x;if(q>=capacity)return;
+    if(q<control[1]) {
+        for(int k=0;k<3;++k){coordinates[k*capacity+q]=real[k*capacity+q];ident[k*capacity+q]=integer[k*capacity+q];}
+        for(int k=0;k<5;++k)prop[k*capacity+q]=real[(k+3)*capacity+q];
+    } else {
+        for(int k=0;k<3;++k){coordinates[k*capacity+q]=0.0f;ident[k*capacity+q]=0;}
+        for(int k=0;k<5;++k)prop[k*capacity+q]=0.0f;
+    }
+}
 extern "C" __global__ void sfire_spotting_add_counts(float *all,float *hist,const float *delta,int n) {
     int q=blockDim.x*blockIdx.x+threadIdx.x;if(q<n){all[q]=all[q]+delta[q];hist[q]=hist[q]+delta[q];}
 }
@@ -703,6 +735,58 @@ extern "C" __global__ void sfire_spotting_history(const float *fine_area,const f
         likelihood[p]=fraction[p]*risk[p];maximum=fmaxf(maximum,likelihood[p]);
     }
     for(int j=0;j<ay;++j)for(int i=0;i<ax;++i){int p=(j+4)*aw+i+4;if(mask[p])likelihood[p]=maximum>0.0f?__fdiv_rn(likelihood[p],maximum):0.0f;}
+}
+// sfire_spotting_history's words in parallel. The fine sums stay serial inside a
+// coarse cell. s = {any landed, any kept, landed total, bits of the largest
+// positive likelihood}: integer or/add/max, so no result depends on thread order.
+__device__ bool sfire_history_cell(int q,int aw,int ax,int ay,int &i,int &j) {
+    i=q%aw-4;j=q/aw-4;return i>=0&&i<ax&&j>=0&&j<ay;
+}
+extern "C" __global__ void sfire_spotting_history_area(const float *fine_area,float *area,const float *hist,
+ float *fraction,float *likelihood,int *s,int ax,int ay,int rx,int ry,int area_stride) {
+    int p=blockDim.x*blockIdx.x+threadIdx.x,aw=ax+8,i,j;if(p>=aw*(ay+8))return;
+    fraction[p]=likelihood[p]=0.0f;
+    if(!sfire_history_cell(p,aw,ax,ay,i,j))return;
+    float sum=0.0f;
+    for(int y=0;y<ry;++y)for(int x=0;x<rx;++x)sum=sum+fine_area[(j*ry+y)*area_stride+i*rx+x];
+    area[p]=sum;
+    if(hist[p]>0.0f)atomicOr(s,1);
+}
+extern "C" __global__ void sfire_spotting_history_mask(const float *area,float *hist,int *mask,int *s,int ax,int ay) {
+    int p=blockDim.x*blockIdx.x+threadIdx.x,aw=ax+8,i,j;
+    if(p>=aw*(ay+8)||!s[0]||!sfire_history_cell(p,aw,ax,ay,i,j))return;
+    bool keep=hist[p]>0.0f&&area[p]==0.0f;
+    mask[p]=keep?1:0;if(!keep)hist[p]=0.0f;else atomicOr(s+1,1);
+}
+extern "C" __global__ void sfire_spotting_history_risk(const float *fgi,const float *fmc,const float *cat,
+ float *risk,const float *hist,const int *mask,int *s,int ax,int ay,int rx,int ry,int crosswalk,
+ int fgi_stride,int fmc_stride,int cat_stride) {
+    int p=blockDim.x*blockIdx.x+threadIdx.x,aw=ax+8,i,j;if(p>=aw*(ay+8)||!s[1])return;
+    float sum=0.0f;
+    if(sfire_history_cell(p,aw,ax,ay,i,j)) {
+        for(int y=0;y<ry;++y)for(int x=0;x<rx;++x) {
+            int fy=j*ry+y,fi=i*rx+x,c=sfire_brand_fuel((int)cat[fy*cat_stride+fi],crosswalk);
+            float value=c==14?0.0f:1.0f-fminf(1.0f,__fdiv_rn(fmc[fy*fmc_stride+fi],fgi[fy*fgi_stride+fi]));
+            sum=sum+value;
+        }
+        if(mask[p])atomicAdd(s+2,(int)hist[p]);
+    }
+    risk[p]=sum;
+}
+extern "C" __global__ void sfire_spotting_history_likelihood(const float *risk,const float *hist,const int *mask,
+ float *fraction,float *likelihood,int *s,int ax,int ay) {
+    int p=blockDim.x*blockIdx.x+threadIdx.x,aw=ax+8,i,j;
+    if(p>=aw*(ay+8)||!s[1]||!sfire_history_cell(p,aw,ax,ay,i,j)||!mask[p])return;
+    fraction[p]=__fdiv_rn(float((int)hist[p]),float(s[2]));
+    float value=fraction[p]*risk[p];likelihood[p]=value;
+    // the serial fold starts at 0 and fmaxf drops NaN: positive floats order as their bits
+    if(value>0.0f)atomicMax(s+3,__float_as_int(value));
+}
+extern "C" __global__ void sfire_spotting_history_scale(const int *mask,float *likelihood,const int *s,int ax,int ay) {
+    int p=blockDim.x*blockIdx.x+threadIdx.x,aw=ax+8,i,j;
+    if(p>=aw*(ay+8)||!s[1]||!sfire_history_cell(p,aw,ax,ay,i,j)||!mask[p])return;
+    float maximum=__int_as_float(s[3]);
+    likelihood[p]=maximum>0.0f?__fdiv_rn(likelihood[p],maximum):0.0f;
 }
 __device__ int sfire_brand_neighbor(float x,float y,int xl,int xh,int yl,int yh) {
     int i=(int)floorf(x),j=(int)floorf(y);
