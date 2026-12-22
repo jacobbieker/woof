@@ -42,7 +42,9 @@ class EnsembleRequest:
     comparison: dict | str | None = None
     #: Opt-in branching (woof.ensemble.branching): member 0 runs from t0 and
     #: the other members start from its checkpoint at this hour.
-    branch_at_hours: float | None = None
+    branch_at_hours: float | tuple | None = None
+    #: A branch tree: one fan-out per branch time (woof.ensemble.branch_tree); members is their product.
+    branch_fanout: tuple | None = None
     #: Opt-in adaptive member count (woof.ensemble.adaptive); None plans and runs every member.
     adaptive: dict | None = None
     #: Opt-in calibrated products (woof.ensemble.calibration); None writes the raw products only.
@@ -226,7 +228,27 @@ class EnsembleRequest:
 
     def _validate_branch(self):
         from woof.ensemble.branching import BRANCH_PERTURBATIONS, validate_branch_hours
-        object.__setattr__(self, "branch_at_hours", validate_branch_hours(self.branch_at_hours))
+        hours = self.branch_at_hours
+        if isinstance(hours, (list, tuple)):
+            from woof.ensemble import branch_tree
+            hours = tuple(validate_branch_hours(h) for h in hours)
+            fanout = (self.members,) if self.branch_fanout is None and len(hours) == 1 else self.branch_fanout
+            if not isinstance(fanout, (list, tuple)) or not fanout:
+                raise ValueError("[ensemble] branch_at_hours with several times needs branch_fanout, one fan-out each")
+            try:
+                fanout = tuple(int(k) for k in fanout)
+                branch_tree.validate(list(hours), list(fanout), float("inf"))
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"[ensemble] branch_fanout: {error}") from None
+            if branch_tree.members(fanout) != self.members:
+                raise ValueError(f"[ensemble] branch_fanout {list(fanout)} makes {branch_tree.members(fanout)} members "
+                                 f"and members is {self.members}")
+            object.__setattr__(self, "branch_at_hours", hours if len(hours) > 1 else hours[0])
+            object.__setattr__(self, "branch_fanout", fanout if len(hours) > 1 else None)
+        else:
+            object.__setattr__(self, "branch_at_hours", validate_branch_hours(hours))
+            if self.branch_fanout is not None:
+                raise ValueError("[ensemble] branch_fanout goes with a list of branch_at_hours")
         if self.members < 2:
             raise ValueError("[ensemble] branch_at_hours needs at least two members: a control and a branch")
         kind = self.perturbation.get("kind") if isinstance(self.perturbation, dict) else None
@@ -312,6 +334,8 @@ class EnsembleRequest:
                 # Stated only when branching is selected, so every other
                 # request keeps the receipt earlier manifests recorded.
                 **({} if self.branch_at_hours is None else {"branch_at_hours": self.branch_at_hours}),
+                **({} if self.branch_fanout is None or len(self.branch_fanout) < 2 else {
+                    "branch_at_hours": list(self.branch_at_hours), "branch_fanout": list(self.branch_fanout)}),
                 **({} if self.adaptive is None else {"adaptive": {key: (dict(value) if isinstance(value, dict) else value)
                     for key, value in self.adaptive.items()}}),
                 **({} if self.calibration is None else {"calibration": _plain_copy(self.calibration)}),
