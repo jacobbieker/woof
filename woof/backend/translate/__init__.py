@@ -3613,16 +3613,18 @@ class _Rewriter:
     #: the tier gate covers every tier.  Out of line (size or none: the same
     #: words) the three tiers agree word for word on the same columns.
     #: WSM7, WDM5 and WDM7's per-thread level arrays at their 256 tier
-    #: (28.7-39 KB frames) crash the service the same way fully inlined;
-    #: the 64/80/128 tiers build fully inlined as before.  QNSE's EDMF
+    #: (28.7-39 KB frames) crash the service the same way fully inlined, and
+    #: so do WSM5's 256 tier (22.6 KB) and WDM7's 80 and 128 tiers; the shallower
+    #: tiers build fully inlined as before.  QNSE's EDMF
     #: mfshconv_column at its QNSE_KMAX 256 tier (a 30.7 KB frame) does too.
     #: The policy is per unit, so qnsepbl_column at 256 is built out of line
     #: as well; both kernels' words at 256 match CUDA's under GPUWM_WRF_EXACT
     #: (#823), and the QNSE 128 tier builds fully inlined as before.
     INLINE_POLICY_BY_KERNEL_TIER = {("thompson_column_step", "THOMPSON_COLUMN_KMAX", 64): "size",
+                                    ("wsm5_column", "WSM5_KMAX", 256): "size",
                                     ("wsm7_column", "WSM7_KMAX", 256): "size",
                                     ("wdm5_column", "WDM5_KMAX", 256): "size",
-                                    ("wdm7_column", "WDM6_KMAX", 256): "size",
+                                    ("wdm7_column", "WDM6_KMAX", 80): "size",
                                     ("mfshconv_column", "QNSE_KMAX", 256): "size"}
 
     def _unit_inline_policy(self) -> str:
@@ -6389,6 +6391,12 @@ _GFK_SHORTCUTS = (("gfk_log", "float x", "x"), ("gfk_exp", "float x", "x"),
 
 #: the reference: glibc_flt32.cuh, whose definitions gfk_fast.h reproduces
 GFK_REFERENCE = KERNEL_INCLUDE_DIRS[0] / "glibc_flt32.cuh"
+#: The copy the hex physics' pinned maths headers were generated from.  Its
+#: gfk_exp rounds the reduction's product by itself where glibc_flt32.cuh
+#: fuses it; the two words differ on 2 of the 2^32 inputs, and the shortcut
+#: defers on both.  ``tools/metal_gfk_fast_grade.py --family hex`` grades
+#: every input on the GPU.
+HEX_GFK_REFERENCE = KERNEL_INCLUDE_DIRS[0].parents[1] / "hex" / "data" / "mpasphys-maths" / "glibc_flt32.cuh"
 
 #: mynn_libm.cuh's copies of the same three glibc 2.39 routines (MYNN's
 #: surface layer and PBL): the same tables and polynomials, with the
@@ -6402,9 +6410,10 @@ _MYNN_SHORTCUTS = (("mynn_glibc_logf", "real x", "x"), ("mynn_glibc_expf", "real
                    ("mynn_glibc_powf", "real x, real y", "x, y"))
 MYNN_REFERENCE = KERNEL_INCLUDE_DIRS[0] / "mynn_libm.cuh"
 #: every rerouted routine: (name, parameters, arguments, gfk_fast.h
-#: shortcut, reference header)
-_ROUTES = tuple((name, params, args, name, GFK_REFERENCE) for name, params, args in _GFK_SHORTCUTS) \
-    + tuple((name, params, args, gfk, MYNN_REFERENCE)
+#: shortcut, reference headers: a unit's definitions match one of them)
+_ROUTES = tuple((name, params, args, name, (GFK_REFERENCE, HEX_GFK_REFERENCE))
+                for name, params, args in _GFK_SHORTCUTS) \
+    + tuple((name, params, args, gfk, (MYNN_REFERENCE,))
             for (name, params, args), (gfk, _, _) in zip(_MYNN_SHORTCUTS, _GFK_SHORTCUTS))
 _REAL_TYPE = re.compile(r"\btypedef\s+(\w+)\s+real\s*;|\busing\s+real\s*=\s*(\w+)\s*;")
 
@@ -6462,11 +6471,13 @@ def _gfk_definitions(text: str, names=None) -> dict[str, list[tuple[int, str]]]:
 
 @lru_cache(maxsize=1)
 def _gfk_reference() -> dict:
-    """For each rerouted routine, the definitions its word depends on in its
-    reference header: the routine and every function or table it reaches."""
-    closures = {}
-    for reference in dict.fromkeys(route[4] for route in _ROUTES):
-        closures.update(_reference_closures(reference))
+    """For each rerouted routine, the definitions its word depends on in each
+    of its reference headers: the routine and every function or table it
+    reaches."""
+    closures: dict = {}
+    for reference in dict.fromkeys(path for route in _ROUTES for path in route[4]):
+        for name, closure in _reference_closures(reference).items():
+            closures.setdefault(name, []).append(closure)
     return closures
 
 
@@ -6474,8 +6485,8 @@ def _reference_closures(reference: Path) -> dict:
     text = preprocess(reference.read_text())
     every = {name: found[0][1] for name, found in _gfk_definitions(text).items()}
     closures = {}
-    for name, _, _, _, path in _ROUTES:
-        if path != reference:
+    for name, _, _, _, paths in _ROUTES:
+        if reference not in paths:
             continue
         pending, seen = [name], {}
         while pending:
@@ -6496,8 +6507,8 @@ def gfk_fast(text: str, enabled: bool | None = None) -> str:
     and preceded by a ``<name>`` that returns gfk_fast.h's binary32 word, or
     calls ``<name>_soft`` where the shortcut defers.  The shortcut returns
     the binary64 routine's word whenever it answers (gfk_fast.h), so the
-    unit's words do not change.  Only a definition identical to
-    glibc_flt32.cuh's, together with every function and table it reaches,
+    unit's words do not change.  Only a definition identical to one of the
+    reference headers', together with every function and table it reaches,
     is rerouted, and only when exactly one definition carries the routine's
     signature; anything else, or ``enabled`` False (by default
     ``WOOF_METAL_GFK_FAST=0``), is left as it was."""
@@ -6526,13 +6537,14 @@ def gfk_fast(text: str, enabled: bool | None = None) -> str:
             continue
         # every definition of the routine and of what it reaches (in any
         # namespace or scope) is glibc's, and the one rewritten is among them
-        reference = _gfk_reference()[name]
+        references = _gfk_reference()[name]
         if definitions is None:
             definitions = _gfk_definitions(
-                text, {ident for closure in _gfk_reference().values() for ident in closure})
-        if any(not definitions.get(ident)
-               or any(d != reference[ident] for _, d in definitions[ident])
-               for ident in reference) \
+                text, {ident for closures in _gfk_reference().values() for closure in closures
+                       for ident in closure})
+        if not any(all(definitions.get(ident) and all(d == body for _, d in definitions[ident])
+                       for ident, body in reference.items())
+                   for reference in references) \
                 or found[0].start() not in {start for start, _ in definitions[name]}:
             continue
         matches.append((found[0], name, params, args, shortcut, kind))

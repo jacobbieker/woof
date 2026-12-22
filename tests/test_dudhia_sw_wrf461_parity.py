@@ -150,3 +150,102 @@ def test_float64_coszen_is_rounded_to_wrf_real_first():
     for x, y in zip(a, b):
         assert x.dtype == cp.float32
         assert cp.asnumpy(x).tobytes() == cp.asnumpy(y).tobytes()
+
+
+# -- WRF-Chem aerosol and eclipse obscuration ---------------------------------
+#
+# dudhia-terms*.npz: the same columns and cases through SWRAD with
+# pm2_5_dry / pm2_5_water PRESENT and a per-column obscur
+# (tools/dudhia_sw_wrf461_oracle/build_terms.sh, same -O0 reference object).
+# With every term word +0 that run is byte-identical to the base oracle
+# (build_terms.sh refuses otherwise).
+
+
+def test_terms_fixture_is_the_documented_oracle():
+    inputs, base = do.load_fixture()
+    terms, wrf = do.load_terms_fixture()
+    nz, ncol = inputs["t"].shape
+    assert terms["pm2_5_dry"].shape == terms["pm2_5_water"].shape == (nz, ncol)
+    assert terms["obscur"].shape == (ncol,)
+    group = np.arange(ncol) % 4
+    aer = (terms["pm2_5_dry"] != 0).any(axis=0)
+    ecl = terms["obscur"] != 0
+    assert not aer[(group == 1) | (group == 3)].any()
+    assert not ecl[(group == 0) | (group == 3)].any()
+    assert aer.sum() >= 30 and ecl.sum() >= 15
+    assert np.any(terms["pm2_5_dry"] < 0) and np.any(terms["pm2_5_water"] < 0)
+    assert np.any(terms["obscur"] == 1) and np.any(
+        terms["obscur"] == np.nextafter(np.float32(1), np.float32(0)))
+    # Full obscuration is SWPARA's SOLTOP <= 1e-9 return: zeros.
+    full = terms["obscur"] == 1
+    assert not np.any(wrf["rthraten"][:, :, full])
+    assert not np.any(wrf["gsw"][:, full])
+    # Columns with neither term keep the base oracle's words; every other
+    # day column moves.
+    night = inputs["coszen"] <= np.float32(1.0e-9)
+    plain = (group == 3)
+    for name in do.OUTPUT_FIELDS:
+        assert wrf[name][..., plain].tobytes() == base[name][..., plain].tobytes()
+    moved = ((wrf["gsw"] != base["gsw"]).any(axis=0)
+             | (wrf["rthraten"] != base["rthraten"]).any(axis=(0, 1)))
+    assert moved[(aer | ecl) & ~night & ~full].all()
+
+
+def test_host_mirror_tracks_the_terms_oracle():
+    from woof.core.dudhia import dudhia_shortwave_columns
+    inputs, _ = do.load_fixture()
+    terms, wrf = do.load_terms_fixture()
+    names = ("t", "p", "qv", "qc", "qr", "qi", "qs", "qg", "dz8w")
+    cols = [np.ascontiguousarray(inputs[n][::-1].T) for n in names]
+    exner = np.ascontiguousarray(inputs["pii"][::-1].T)
+    extra = dict(pm2_5_dry=np.ascontiguousarray(terms["pm2_5_dry"][::-1].T),
+                 pm2_5_water=np.ascontiguousarray(terms["pm2_5_water"][::-1].T),
+                 obscur=terms["obscur"])
+    for c in range(inputs["solcon"].size):
+        heat, swdown, gsw = dudhia_shortwave_columns(
+            *cols, inputs["coszen"], inputs["albedo"], exner=exner,
+            solcon=float(inputs["solcon"][c]),
+            swrad_scat=float(inputs["swrad_scat"][c]),
+            icloud=int(inputs["icloud"][c]), **extra)
+        np.testing.assert_allclose(heat[:, ::-1].T, wrf["rthraten"][c],
+                                   rtol=HOST_RTOL, atol=HOST_ATOL_HEAT)
+        np.testing.assert_allclose(gsw, wrf["gsw"][c], rtol=HOST_RTOL,
+                                   atol=HOST_ATOL_FLUX)
+        np.testing.assert_allclose(swdown, wrf["swdown"][c], rtol=HOST_RTOL,
+                                   atol=HOST_ATOL_FLUX)
+
+
+def test_terms_are_supplied_together_and_shaped():
+    from woof.core.dudhia import dudhia_shortwave_columns
+    inputs, _ = do.load_fixture()
+    names = ("t", "p", "qv", "qc", "qr", "qi", "qs", "qg", "dz8w")
+    cols = [np.ascontiguousarray(inputs[n][::-1].T) for n in names]
+    kw = dict(solcon=1367.0)
+    with pytest.raises(ValueError, match="together"):
+        dudhia_shortwave_columns(*cols, inputs["coszen"], inputs["albedo"],
+                                 pm2_5_dry=np.zeros_like(cols[0]), **kw)
+    with pytest.raises(ValueError, match="layer shape"):
+        dudhia_shortwave_columns(*cols, inputs["coszen"], inputs["albedo"],
+                                 pm2_5_dry=np.zeros_like(cols[0][:, 1:]),
+                                 pm2_5_water=np.zeros_like(cols[0][:, 1:]),
+                                 **kw)
+    with pytest.raises(ValueError, match="one value per column"):
+        dudhia_shortwave_columns(*cols, inputs["coszen"], inputs["albedo"],
+                                 obscur=np.zeros(3, np.float32), **kw)
+
+
+@pytest.mark.gpu
+@requires_gpu
+@pytest.mark.parametrize("layout", ("columns", "levels"))
+def test_device_dudhia_terms_are_bitwise_wrf(layout):
+    table = do.measure(layout=layout, terms=True)
+    assert {k: v for k, v in table.items() if v["not_bit_identical"]} == {}, \
+        table
+
+
+@pytest.mark.gpu
+@requires_gpu
+def test_levels_layout_without_terms_is_bitwise_wrf():
+    table = do.measure(layout="levels")
+    assert {k: v for k, v in table.items() if v["not_bit_identical"]} == {}, \
+        table

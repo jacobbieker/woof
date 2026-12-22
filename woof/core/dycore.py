@@ -1945,7 +1945,8 @@ def launch_wrf_smag3d_km(state: DomainState, cfg: RunConfig,
 #: Scalar rows per multi-row Smagorinsky launch: diff6_x/y plus
 #: SMAG_MULTI_ROWS - 1 preflight-registered face pairs (smag_fx_n/smag_fy_n)
 #: hold a chunk's H1/H2 fluxes.  Bounded by kernels/smag2d.cu
-#: SMAG_MULTI_MAX_ROWS.
+#: SMAG_MULTI_MAX_ROWS.  A forecast that does not fit its card at this
+#: count runs at fewer (woof.core.smag_rows).
 SMAG_MULTI_ROWS = 4
 #: ``WOOF_SMAG_MULTI=0`` keeps one flux and one divergence launch per
 #: scalar row (A/B and byte-identity checks).
@@ -2018,7 +2019,7 @@ def _smag_vd_s_multi_rows(rows, khv, nz, ny, nx) -> bool:
 def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
                                *, time_t: bool) -> None:
     """ADD WRF's metric-aware scalar-flux horizontal tendency of several
-    mass-point rows with SMAG_MULTI_ROWS rows per launch pair
+    mass-point rows with smag_rows.smag_multi_rows() rows per launch pair
     (kernels/smag2d.cu wrf_smag_flux_s_multi / wrf_smag_hd_s_multi): the
     words :func:`launch_wrf_smag2d_hd` writes for each row with
     ``stagger=""``.  ``rows`` are ``(field, kh, tend, full_theta)``."""
@@ -2029,7 +2030,9 @@ def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
             *smag_boundary_flags(cfg)]
     pairs = [(state.scratch((nz, ny, nx + 1), "diff6_x"),
               state.scratch((nz, ny + 1, nx), "diff6_y"))]
-    for extra in range(1, SMAG_MULTI_ROWS):
+    from woof.core.smag_rows import smag_multi_rows
+    per_launch = smag_multi_rows()
+    for extra in range(1, per_launch):
         pairs.append((state.scratch((nz, ny, nx + 1), f"smag_fx_{extra}"),
                       state.scratch((nz, ny + 1, nx), f"smag_fy_{extra}")))
     flux_kernel = _wrf_smag_scalar_kernel("wrf_smag_flux_s_multi", nz, ny, nx)
@@ -2037,8 +2040,8 @@ def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
     flux_grid = ((nx + 1 + _TPB - 1) // _TPB, ny + 1, nz)
     grid = ((nx + _TPB - 1) // _TPB, ny, nz)
     xk = rows[0][1]
-    for start in range(0, len(rows), SMAG_MULTI_ROWS):
-        chunk = rows[start:start + SMAG_MULTI_ROWS]
+    for start in range(0, len(rows), per_launch):
+        chunk = rows[start:start + per_launch]
         table = np.zeros((8, 4), dtype=np.uint64)
         for r, (f, _xk, _tend, full_theta) in enumerate(chunk):
             fx, fy = pairs[r]
@@ -2058,9 +2061,13 @@ def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
 
 #: ``WOOF_SMAG_UV_FACES=0`` keeps wrf_smag_hd_u / wrf_smag_hd_v evaluating
 #: every stress at every point that reads it (A/B and byte-identity checks).
+#: A forecast that does not fit its card even at one scalar row does not
+#: store the coefficients either (woof.core.smag_rows).
 def _smag_uv_faces_enabled() -> bool:
-    return (os.environ.get("WOOF_SMAG_UV_FACES", "1") != "0"
-            and not _launch_stream_recorded())
+    from woof.core.smag_rows import smag_uv_faces_stored
+    value = os.environ.get("WOOF_SMAG_UV_FACES")
+    stored = smag_uv_faces_stored() if value is None else value != "0"
+    return stored and not _launch_stream_recorded()
 
 
 def launch_wrf_smag_uv_faces(state: DomainState, cfg: RunConfig, xk, *,
@@ -2106,17 +2113,23 @@ def _launch_stream_recorded() -> bool:
     return _ad_seams.HANDLER is not None or _launch_observer.OBSERVER is not None
 
 
+def smag_w_faces_requested() -> bool:
+    """``GPUWM_SMAG_W_STRESS_CACHE`` (default on)."""
+    return (os.environ.get("GPUWM_SMAG_W_STRESS_CACHE", "1").strip().lower()
+            not in ("", "0", "false", "no", "off"))
+
+
 def _smag_w_stress_cache_selected() -> bool:
-    """``GPUWM_SMAG_W_STRESS_CACHE=1``: experimental, off by default.
+    """The stored-deformation W route, on unless ``GPUWM_SMAG_W_STRESS_CACHE=0``.
 
     Reads the switch at each launch.  While a launch stream is recorded (an
     attached ad_seams handler or launch observer: woof.ad's observer and
     the regional adjoint's reference and session), the reference
     ``wrf_smag_hd_w`` launch is kept, because their handlers know that
-    kernel and not the two face kernels.  Not word for word the reference
-    under default numerics on real data (smag2d_wfaces.cu header).
+    kernel and not the two face kernels.  Both routes write the same words
+    (smag2d_wfaces.cu header).
     """
-    return (_env_flag("GPUWM_SMAG_W_STRESS_CACHE")
+    return (smag_w_faces_requested()
             and _ad_seams.HANDLER is None and _launch_observer.OBSERVER is None)
 
 @_ad_seam('dycore.launch_wrf_smag2d_hd')
@@ -2149,8 +2162,8 @@ def launch_wrf_smag2d_hd(state: DomainState, cfg: RunConfig, f, xk, tend,
     nlev, nys, nxs = f.shape
     grid = ((nxs + _TPB - 1) // _TPB, nys, nlev)
     if stagger == "z" and _smag_w_stress_cache_selected():
-        # Experimental, opt-in: each face's shear deformation once, then the
-        # unchanged stress arithmetic (smag2d_wfaces.cu).  The
+        # Each face's shear deformation once, then the unchanged stress
+        # arithmetic (smag2d_wfaces.cu).  The
         # two face workspaces are dead here: every caller launches W after
         # the u/v stresses have consumed (and, on the default path, copied
         # out of) diff6_x/diff6_y, and each later user writes them first.
@@ -2191,7 +2204,7 @@ def launch_wrf_smag2d_hd(state: DomainState, cfg: RunConfig, f, xk, tend,
         payload = ([xk, d11, d12, tend] if stagger == "x"
                    else [xk, d22, d12, tend])
     else:
-        # W takes wrf_smag_hd_w in every mode.  449e3d697 made
+        # W without its stored faces takes wrf_smag_hd_w.  449e3d697 made
         # DIFFUSION_ENABLED true whenever WRF_EXACT is off, so the former
         # wrf_smag_w_stress/wrf_smag_hd_w_stress route could no longer run
         # and is retired.

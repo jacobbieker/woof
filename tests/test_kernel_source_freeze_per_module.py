@@ -410,8 +410,10 @@ BASELINE_PINNED: dict[str, str] = {
     # 47 original/corrected native controls, 96 complete frames, and
     # mapped-host/streamed/disk twins on both GPUs. Eight-composition
     # census and exact receipts accompany the source in the SFIRE tools.
-    # re-pinned after #1418 (parallel firebrand insert, the serial insert's words).
-    "sfire_spotting": "c343b96c4ab8448b6fc28c900e72eff720ee5fe37b5d271f15ec4a04f5892208",
+    # re-pinned after #1418 (parallel firebrand insert, the serial insert's words),
+    # then for the parallel compaction and landing history: new entry points only,
+    # held to the serial kernels' words by test_sfire_spotting_compact_history_parallel.
+    "sfire_spotting": "f5f91fab47dee7962339b199722567494ad647806f3222b8551cace70093dddd",
     # Compiled original ideal initialization controls on both GPUs, with
     # separately retained native geometry and table-boundary defects.
     "sfire_ideal": "fb453b222c1915be8bce43f491a5ab634c11ccad6e688644bce27f8711251adc",
@@ -770,8 +772,13 @@ BASELINE_PINNED: dict[str, str] = {
     # (WRF 4.8.1, shinhong_version = "wrf_481" under the SH8_WRF481 bit):
     # 0 of 543,816 words different from the native 4.8.1 strict objects on
     # the same corpus, and still 0 from the 4.8.0 ones under wrf_480.
+    # RE-PINNED by the per-column spacing (SHINHONG_CELL_DX, hex meshes):
+    # without the define the preprocessed unit is the same text; with it,
+    # 0 of 543,816 words different from the native 4.8.1 objects (the
+    # corpus pairs each spacing with its own time step, so its launches do
+    # not mix spacings; tests/test_shinhong_cell_dx_gpu.py mixes them).
     "shinhong_480":
-        '0111b4c96c917ceb0b0e5f80a9bc78876f51039e90e9b2d56dba2cd08baa4d69',
+        'c163dd1dccf9903f96774b073a3ca29c682737e677f5f8e025069e3ed3bcd57f',
     # c1563f187 fix(release-scan): the gate reads by content, and sees an escaped path
     # RE-PINNED 2026-09-24 by the WRF v4.6.1 real-column repairs.  What
     # moved is WRF's own rule in each case, cited to module_mp_thompson.F
@@ -1019,9 +1026,12 @@ BASELINE_PINNED: dict[str, str] = {
     # Dudhia shortwave (ra_sw_physics = 1, development branch): every
     # RTHRATEN, GSW and SWDOWN word equals WRF v4.6.1's on the packaged
     # column oracle (tests/test_dudhia_sw_wrf461_parity.py), strict and
-    # default arithmetic.
+    # default arithmetic.  RE-PINNED 2026-12-22: SWRAD's optional WRF-Chem
+    # aerosol (pm2_5_dry/pm2_5_water) and eclipse obscur inputs, graded on
+    # the aerosol/eclipse column oracle (build_terms.sh); without them the
+    # kernel evaluates the same operations as before.
     "dudhia_sw":
-        "00108722243f47127adbe0e1ee97ecebbf6a15972ff59338e6b52dd08dc2596a",
+        "efad5437f4f250aeb3dd418293a65763c1b9f95bd540eda8c191d07ae7bf3839",
     # RE-PINNED 2026-09-20 after three commits moved the file and none
     # re-pinned it (red on every box since 2026-09-13; proof/node-reds-276):
     #   * 07d1ef7e3 (2026-09-12) fix(physics): publish current WDM6

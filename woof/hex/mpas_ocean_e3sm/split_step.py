@@ -47,6 +47,12 @@ E3SM:
   divergence summed to ``maxLevelEdgeTop`` as E3SM's is;
 * the bulk wind stress, thickness, heat and salt fluxes and the short-wave
   absorption are :mod:`.forcing`;
+* the land-ice fluxes and the subglacial runoff are :mod:`.land_ice`
+  (:func:`.land_ice.pre_step` before each step, as :func:`run_case` does);
+* frazil ice is :mod:`.frazil` (:func:`.frazil.pre_step` before that);
+* the tides and the topographic wave drag are :mod:`.tides`
+  (:func:`.tides.wave_drag_init` once after the starting state's
+  diagnostics, :func:`.tides.pre_step` after the land ice's);
 * ``ocn_time_integrator_rk4`` ('RK4') is :mod:`.rk4`.
 
 Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
@@ -57,9 +63,8 @@ Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
 ``woof_e3sm_ab2_filtered_thickness`` (AB2's recomputed thickness takes the
 high-frequency thickness, which E3SM leaves out there though the tracer
 tendency's vertical transport had it, so a uniform tracer would not stay
-uniform); exact mode is E3SM's arithmetic word for word. What the lane does not carry (GOTM,
-the land-ice forcing, tidal forcing,
-columns below the top) is refused by name (:func:`check_config`, :func:`tendency.check_mesh`).
+uniform); exact mode is E3SM's arithmetic word for word. What the lane does not carry (GOTM, the full
+self-attraction and loading, columns below the top) is refused by name (:func:`check_config`, :func:`tendency.check_mesh`).
 """
 from __future__ import annotations
 
@@ -79,7 +84,7 @@ from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 
 from . import constants
 from . import diagnostics as e3diag
-from . import cvmix, eddy, outside_columns, rk4
+from . import cvmix, eddy, frazil, land_ice, outside_columns, rk4, tides
 from . import forcing as surface
 from . import tendency, tracer_advection, vertical_remap, vmix
 
@@ -268,6 +273,7 @@ def split_init(*, pools: dict, configs: dict, dt: float | None = None) -> None:
                                 beside=outside_columns.beside_reads(configs, integrator(configs)),
                                 cleared=outside_columns.edges_cleared(pools["mesh"], configs, integrator(configs)))
     _integrator_init(pools=pools, configs=configs, dt=dt)
+    tides.init(pools=pools, configs=configs)
     outside_columns.clear_fill(pools=pools, configs=configs)
 
 
@@ -459,6 +465,10 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     (``normalVelocityTendOld``, ``CoriolisTermOld``), and ends by recomputing
     the thickness from the mean of the new and current thicknesses.
     ``checkpoint(label)``, when given, is called where the dev trace dumps.
+    With land ice or subglacial runoff on, the caller runs
+    :func:`land_ice.pre_step` before each step, ahead of the eddies'.
+    With tides on, it runs :func:`tides.pre_step` too, and holds the days from
+    the run's start to the step's in ``diagnostics/daysSinceStartOfSim``.
     With GM or the submesoscale eddies on, the caller runs :func:`eddy.init`
     once and :func:`eddy.pre_step` before each step (as :func:`run_case`
     does): the step reads their bolus and mixed-layer eddy velocities.
@@ -472,6 +482,9 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     check_config(configs)
     surface.check_pools(pools=pools, configs=configs)
     cvmix.check_pools(pools=pools, configs=configs)
+    land_ice.check_pools(pools=pools, configs=configs)
+    frazil.check_pools(pools=pools, configs=configs)
+    tides.check_ready(pools=pools, configs=configs)
     outside_columns.define(pools=pools, configs=configs)
     if integrator(configs) == "RK4":
         rk4.rk4_step(dt=dt, pools=pools, configs=configs, launch=_launch, surface_fields=_surface_fields)
@@ -622,12 +635,13 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         # stage 2: the barotropic velocity
         if si:
             _si_barotropic_stage(step=step, mesh=m, state=st, diagnostics=d, configs=configs,
-                                 bottom_depth_edge=bcl_thickness, gravity=gravity, si=pools["_si"])
+                                 bottom_depth_edge=bcl_thickness, gravity=gravity, si=pools["_si"], tide_forcing=f)
             _transport_velocity(mesh=m, state=st, diagnostics=d, configs=configs,
                                 n_edges=_halo(m["nEdgesArray"], n_halos - 1), upwind=False)
         else:
             _barotropic_stage(dt=dt, n_btr_subcycles=n_btr_subcycles, mesh=m, state=st, diagnostics=d, tend=td,
-                              configs=configs, bcl_thickness=bcl_thickness, gravity=gravity, ab2=ab2)
+                              configs=configs, bcl_thickness=bcl_thickness, gravity=gravity, ab2=ab2,
+                              tide_forcing=f)
         ck("stage2")
         # stage 3
         vert_transport(d["normalTransportVelocity"])
@@ -697,8 +711,11 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         st["normalVelocity@2"][:ne] = st["normalVelocity"][:ne]
     if configs.get("config_prescribe_thickness", False):
         st["layerThickness@2"][:nc] = st["layerThickness"][:nc]
+    tides.direct_thickness(mesh=m, vertical_mesh=vm, forcing=f, layer_thickness=st["layerThickness@2"],
+                           configs=configs)
     diag(2)
     ck("diagB")
+    land_ice.effective_density(mesh=m, state=st, forcing=f, configs=configs)
     _surface_fields(mesh=m, state=st, diagnostics=d, forcing=f, configs=configs)
     eddy.reconstruct(mesh=m, diagnostics=d, configs=configs)
     ck("avg")
@@ -740,6 +757,8 @@ def _surface_fields(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict
         np.float64(constants.OCEAN["T0_Kelvin"])))
     _launch("ocn_ss_avg_fw_temperature_flux_e3sm", n_forcing, (
         f["avgTotalFreshWaterTemperatureFlux"], f["totalFreshWaterTemperatureFlux"], i32(n_forcing), i32(n_acc)))
+    land_ice.coupler_means(state=st, diagnostics=d, forcing=f, n_cells=n_forcing, n_accumulated=n_acc,
+                           configs=configs, launch=_launch)
     f["nAccumulatedCoupled"] = n_acc + 1
 
 
@@ -767,7 +786,7 @@ def _transport_velocity(*, mesh: dict, state: dict, diagnostics: dict, configs: 
 
 
 def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dict, diagnostics: dict, tend: dict,
-                      configs: dict, bcl_thickness, gravity, ab2: bool = False) -> None:
+                      configs: dict, bcl_thickness, gravity, tide_forcing: dict, ab2: bool = False) -> None:
     """Stage 2 of E3SM's ``ocn_time_integrator_split`` ('split_explicit') or
     ``ocn_time_integrator_split_ab2`` (``ab2``), in place. AB2's water column
     on an edge is its bottom depth (``bcl_thickness``) plus the subcycle's
@@ -821,6 +840,9 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
             m["edgesOnEdge"], m["weightsOnEdge"], m["fEdge"], m["dcEdge"], i32(n_edges), i32(nl), i32(me2), rdt,
             i32(n_btr_subcycles), gravity, i32(weighted), gam2))
 
+    def with_tides(ssh, level: str):
+        return tides.subcycle_ssh(ssh, level, mesh=m, forcing=tide_forcing, configs=configs)
+
     def water_column(ssh) -> None:
         _launch("ocn_btr_wct_edge_e3sm", ne, (wct, vel_temp, ssh, bcl_thickness, m["cellsOnEdge"],
                                               m["maxLevelEdgeTop"], i32(ne), i32(flux_type)))
@@ -848,7 +870,8 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
             cell_counter = nh - decrement
             edge_counter = nh + 1 - decrement
         if gam1 > real(1.0e-12):
-            velocity(u_sub[new], u_sub[old], u_sub[old], ssh_sub[old], ssh_sub[old], 0, edges_at(edge_counter))
+            tidal = with_tides(ssh_sub[old], "Cur")
+            velocity(u_sub[new], u_sub[old], u_sub[old], tidal, tidal, 0, edges_at(edge_counter))
         edge_counter -= 1
         n_cells, n_edges = cells_at(cell_counter), edges_at(edge_counter)
         _launch("ocn_btr_vel_temp_e3sm", ne, (vel_temp, u_sub[old], u_sub[new], gam1, i32(ne)))
@@ -862,7 +885,8 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
         for _ in range(n_cor):
             n_copy = _halo(edges, min(edge_counter, nh)) + 1
             vel_temp[:n_copy] = u_sub[new][:n_copy]
-            velocity(u_sub[new], u_sub[old], vel_temp, ssh_sub[old], ssh_sub[new], 1, edges_at(edge_counter))
+            velocity(u_sub[new], u_sub[old], vel_temp, with_tides(ssh_sub[old], "Cur"), with_tides(ssh_sub[new], "New"),
+                     1, edges_at(edge_counter))
             edge_counter -= 1
             cell_counter -= 1
         if ssh2:
@@ -887,7 +911,7 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
 
 
 def _si_barotropic_stage(*, step: int, mesh: dict, state: dict, diagnostics: dict, configs: dict,
-                         bottom_depth_edge, gravity, si: dict) -> None:
+                         bottom_depth_edge, gravity, si: dict, tide_forcing: dict) -> None:
     """Stage 2 of E3SM's ``ocn_time_integrator_si`` (iteration ``step``), in
     place: per large iteration (from the second iteration on, the subcycle's
     SSH half-way back to the current and the barotropic velocity the
@@ -913,6 +937,8 @@ def _si_barotropic_stage(*, step: int, mesh: dict, state: dict, diagnostics: dic
     forcing, cor, flux = d["barotropicForcing"], d["barotropicCoriolisTerm"], d["barotropicThicknessFlux"]
     ssh_cur, ssh_new = st["ssh"], st["ssh@2"]
     sub_cur, sub_new = st["sshSubcycle"], st["sshSubcycle@2"]
+    if step > 1 and tides.si_shifts(configs):  # the pointer the first iteration left (tides.si_shift)
+        sub_new = tide_forcing["sshSubcycleCurWithTides"]
     btr_cur, btr_new = st["normalBarotropicVelocity"], st["normalBarotropicVelocity@2"]
     bsub_cur, bsub_new = st["normalBarotropicVelocitySubcycle"], st["normalBarotropicVelocitySubcycle@2"]
     bde = bottom_depth_edge
@@ -1049,6 +1075,10 @@ def _si_barotropic_stage(*, step: int, mesh: dict, state: dict, diagnostics: dic
             _launch("ocn_si_halve_ssh_e3sm", nc, (sub_new, sub_cur, ssh_cur, i32(nc)))
             btr_cur[:ne] = bsub_cur[:ne]
         coriolis(btr_cur, btr_cur, ne, 0)
+        # the tidal potential: E3SM's shifted SSH, or its gradient in the forcing
+        sub_new = tides.si_shift(sub_cur=sub_cur, sub_new=sub_new, mesh=m, forcing=tide_forcing, configs=configs)
+        forcing = tides.si_forcing(d["barotropicForcing"], ssh=sub_cur, mesh=m, forcing=tide_forcing, configs=configs,
+                                   gravity=gravity)
         # stages 2.2 and 2.3: the outer solve on the subcycle's current SSH
         residual(sub_cur, 0)
         start(sub_cur)
@@ -1106,11 +1136,18 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
                             tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")},
                             diagnostics=dev["diagnostics"], forcing=dev["forcing"], vertical_mesh=dev["verticalMesh"],
                             configs=configs)
+    tides.wave_drag_init(pools=dev, configs=configs)
     # ocn_forward_mode_run before ocn_timestep (the driver's GM_init ran at its init)
+    frazil.pre_step(dt=case["dt"], mesh=dev["mesh"], state=st, tracers=tr, diagnostics=dev["diagnostics"],
+                    forcing=dev["forcing"], configs=configs)
+    land_ice.pre_step(dt=case["dt"], mesh=dev["mesh"], state=st, diagnostics=dev["diagnostics"],
+                      forcing=dev["forcing"], configs=configs)
+    tides.pre_step(mesh=dev["mesh"], state=st, diagnostics=dev["diagnostics"], forcing=dev["forcing"], configs=configs)
     eddy.init(mesh=dev["mesh"], diagnostics=dev["diagnostics"], configs=configs)
     eddy.pre_step(mesh=dev["mesh"], state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh")},
                   diagnostics=dev["diagnostics"], configs=configs,
-                  tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")})
+                  tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")},
+                  forcing=dev["forcing"])
     split_step(dt=case["dt"], n_btr_subcycles=int(configs["nBtrSubcycles"]), pools=dev, configs=configs,
                first_step=True)  # the driver runs the initial step
     return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in oracle.fields(case)

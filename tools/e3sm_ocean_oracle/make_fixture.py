@@ -7,7 +7,8 @@ BUILD_DIR holds ``run_split_step_r8`` from build.sh.  The split-step cases
 step writes back; the mesh cases (``MESH_CASES``, the driver's ``mesh``
 mode) keep the fields ``ocn_meshCreate`` writes.  Both go into
 ``tests/data/oracles/e3sm_ocean_split_step/oracle-r8.npz`` (the W04 cases
-into ``oracle-r8-w04.npz``, the W03 ones into ``oracle-r8-w03.npz``) as ``<case>/<field>``, with each case's input
+into ``oracle-r8-w04.npz``, the W03 ones into ``oracle-r8-w03.npz``, the later ones as
+:func:`fixture_file` names them, the halo ones into ``oracle-r8-halo.npz``) as ``<case>/<field>``, with each case's input
 digest in ``inputs.sha256``.  A file whose words would not change is left as
 it is.
 """
@@ -64,6 +65,12 @@ def main() -> int:
         arrays = outputs.setdefault(oo.fixture_file(case["name"]), {})
         for field in oo.MESH_OUTPUTS:
             arrays[f"{case['name']}/{field}"] = out[field]
+        digests.append(f"{oo.input_digest(case)}  {case['name']}/r8")
+    for name in oo.HALO_CASES:
+        case = oo.halo_case(name)
+        for field, value in run_case(binary, case).items():
+            if field in case["keep"]:
+                outputs.setdefault(oo.HALO_FILE, {})[f"{case['name']}/{field}"] = value
         digests.append(f"{oo.input_digest(case)}  {case['name']}/r8")
     for name, arrays in outputs.items():
         write(args.out / name, arrays)

@@ -116,6 +116,14 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
     "RP6": {"slots": {"land_surface": ("sf_noahmp",)},
             "owners": {"land_surface": "hex Noah-MP land-surface port (sf_noahmp)"},
             "breakage": "config_pbl_interval integrates the surface and PBL schemes interval/dt times too long"},
+    # RP10 (ice_regime.py): the MPAS and WRF MM5 surface layers put back the regime from before their ice call.
+    # It changes what nudging reads, not a slot, so it is no slot's to declare.
+    "RP10": {"slots": {}, "owners": {},
+             "hex_route": {"route": "nudging", "slot": "surface_layer", "lives": "hexcore.mpasphys.ice_regime",
+                           "owner": "hex nudging (woof.hex.mpasphys.ice_regime)",
+                           "what": "nudging reads the regime of the surface layer's ice call over thick sea ice"},
+             "breakage": "where ice covers at least half a cell, nudging reads the regime from before the ice call: 0 "
+                         "from a cold start, or the last open-water regime of a cell that froze"},
     # Findings that act OUTSIDE the MPAS suite route: the ArWen column route's engine corrections and the
     # IAU and boundary doors' findings.  One finding table for every route.  "slots" and "owners" stay empty
     # because no MPAS physics slot implements them, so the suite
@@ -1073,6 +1081,10 @@ class Alarm:
             self.next_ring += ((target - self.next_ring) // self.period + 1) * self.period
 
 
+#: The slot option that tells a convection scheme its call is chosen on model time (PhysicsManager.model_time_convection).
+MODEL_TIME_CONVECTION = "woof_convection_model_time"
+
+
 @dataclass(frozen=True)
 class StepFlags:
     radiation_lw: bool = False
@@ -1100,6 +1112,11 @@ class PhysicsManager:
         self.alarms: dict[str, Alarm] = {}
         self.scheme_dt: dict[str, Fraction] = {}
         self.last_time: Fraction | None = None
+        #: True when the step varies (the adaptive step, adaptive_v842): the convection alarm, which rings on model
+        #: time, alone decides which steps run convection, and ``n_cu`` is derived from the live step each step.  A
+        #: scheme that also tests ``n_cu`` against the step number (Kain-Fritsch) is told so through the slot's
+        #: ``woof_convection_model_time`` option.  False on the fixed step, whose step count and alarm agree.
+        self.model_time_convection = False
         o = config.execution_options
         streams = dict(streams or {})
         for slot, key in (("radiation_lw", "config_radtlw_interval"),
@@ -1594,6 +1611,8 @@ class PhysicsDriver:
         if slot in ("radiation_sw", "radiation_lw") and c.spectral_output != "none":
             # The slot's own copy only: the WOOF option is not a Registry config (configure()).
             options[_spectral.OPTION] = c.spectral_output
+        if slot == "convection" and getattr(self.manager, "model_time_convection", False):
+            options[MODEL_TIME_CONVECTION] = True
         service = next((name for name, row in load_table()["mpasphys_v842"].get("services", {}).items()
                         if slot is None and operation in row["operations"]), None)
         glue_backend = c.service_backends.get(service, Backend.NATIVE_CPU)

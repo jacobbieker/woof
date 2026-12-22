@@ -35,8 +35,11 @@ without the expansion coefficients divides by ``bulkMod - p`` where the one
 with them (and v8.4.2) multiplies by its inverse (``density_quotient``). ``gravity`` is ``mpas_constants``' word under
 ``woof_e3sm_framework_constants`` (:mod:`.constants`).
 
-Refused by name: what the E3SM lane's step does not carry yet (land-ice
-pressure, frazil, the vertex kinetic energy, APVM,
+With land ice (:mod:`.land_ice`) ``surfacePressure`` carries its weight, its
+melt's inputs follow step 10's attenuation coefficients (at the mid-step call
+too) and ``pressureAdjustedSSH`` loses its draft.
+
+Refused by name: what the E3SM lane's step does not carry yet (the vertex kinetic energy, APVM,
 subgrid wetting and drying, spatially variable upwind,
 a pressure gradient other than 'pressure_and_zmid', an equation of state
 other than 'jm').
@@ -54,7 +57,7 @@ from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 
 from woof import quirk_corrections
 
-from . import constants, cvmix
+from . import constants, cvmix, frazil, land_ice
 
 #: correction key: the Richardson number of a level no edge reaches
 RI_UNSET_KEY = "woof_e3sm_ri_unset_levels"
@@ -84,13 +87,10 @@ THICK_EDGE_DRAG = {"centered": 1, "harmonic-mean": 2}
 #: options E3SM's ocn_diagnostic_solve acts on that the lane does not carry
 #: yet, with the value it carries
 NOT_CARRIED = {
-    "config_land_ice_flux_mode": "off",
-    "config_use_frazil_ice_formation": False,
     "config_include_KE_vertex": False,
     "config_apvm_scale_factor": 0.0,
     "config_use_subgrid_wetting_drying": False,
     "config_use_spatially_variable_upwind": False,
-    "config_subglacial_runoff_mode": "off",
 }
 
 
@@ -286,9 +286,10 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
         d["normalizedRelativeVorticityCell"], nrv_vertex, *vertex_to_cell, i32(cells_h1), i32(nl), i32(me),
         i32(vd)))
 
-    sp = f["seaIcePressure"]
+    sp, ice = f["seaIcePressure"], land_ice.pressure_on(configs)
     _launch("ocn_diag_surface_pressure_e3sm", nc, (
-        d["surfacePressure"], f["atmosphericPressure"], sp, sp, sp, i32(nc), i32(0), i32(0)))
+        d["surfacePressure"], f["atmosphericPressure"], sp, f["frazilSurfacePressure"] if frazil.on(configs) else sp,
+        f["landIcePressure"] if ice else sp, i32(nc), i32(frazil.on(configs)), i32(ice)))
 
     # the equation of state: every level of nCellsAll cells
     every_level = cp.full(m["maxLevelCell"].shape, nl, dtype=np.int32)
@@ -332,7 +333,9 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
         d["tracersSurfaceValue"], act, m["minLevelCell"], i32(nc), i32(nl), i32(nt)))
     _launch("ocn_diag_surface_velocity_e3sm", ne, (
         d["normalVelocitySurfaceLayer"], u, m["minLevelEdgeBot"], i32(ne), i32(nl)))
+    ice_state = dict(mesh=m, state=state, tracers=tracers, diagnostics=d, forcing=f, configs=configs)
     if not full:
+        land_ice.input_fields(**ice_state)
         return
     _launch("ocn_diag_attenuation_e3sm", cells_h1, (
         d["surfaceFluxAttenuationCoefficient"], d["surfaceFluxAttenuationCoefficientRunoff"], i32(cells_h1),
@@ -341,8 +344,11 @@ def diagnostic_solve(*, dt: float, mesh: dict, state: dict, tracers: dict, diagn
     if configs.get("config_use_cvmix_kpp", False):
         cvmix.surface_layer(mesh=m, layer_thickness=h, normal_velocity=u, active_tracers=act, diagnostics=d,
                             configs=configs)
+    land_ice.attenuation(mesh=m, diagnostics=d, configs=configs)
+    land_ice.input_fields(**ice_state)
     _launch("ocn_diag_pressure_adjusted_ssh_e3sm", cells_h1, (
-        d["pressureAdjustedSSH"], state["ssh"], sp, i32(cells_h1), real(gravity * rho_sw)))
+        d["pressureAdjustedSSH"], state["ssh"], sp, d["landIceDraftForSsh"] if ice else sp, i32(cells_h1), i32(ice),
+        real(gravity * rho_sw)))
     _launch("ocn_diag_grad_ssh_e3sm", edges_h1, (
         d["gradSSH"], d["pressureAdjustedSSH"], m["dcEdge"], m["cellsOnEdge"], m["edgeMask"], m["minLevelEdgeBot"],
         i32(edges_h1), i32(nl)))

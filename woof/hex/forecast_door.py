@@ -1902,6 +1902,16 @@ def _physics_microphysics(physics: Any) -> Any:
     return (selectors or {}).get("config_microp_scheme")
 
 
+def _engine_judges_levels(physics: Any) -> bool:
+    """True when the generic column seam runs a resolved physics (``ResolvedPhysics`` or its receipt): sealing it runs
+    WOOF's vertical preflight on every selected scheme at the run's own level count.  The frozen and column-suite
+    seams do not always run it."""
+
+    if isinstance(physics, Mapping):
+        return physics.get("engine_physics") is not None
+    return getattr(physics, "engine_physics", None) is not None
+
+
 def resolve_door_physics(
     arguments: argparse.Namespace, mesh: str, nominal_dx_m: float | None = None,
     coarsest_dx_m: float | None = None,
@@ -3442,8 +3452,15 @@ def microphysics_init_problem(backend_row, init) -> str | None:
             "climatology) or supply an init that carries nwfa and nifa")
 
 
+def _row_option(backend_row, key: str) -> bool:
+    """A WOOF key the generic column seam's row was resolved with; False for a row that carries none."""
+
+    from .cuda_suite_physics_v841 import row_physics
+    return bool(row_physics(backend_row.name).get(key, False))
+
+
 def microphysics_table_problem(backend_row) -> str | None:
-    """The Thompson coefficient tables a Thompson row reads, or a problem.
+    """The coefficient tables the selected microphysics reads, or a problem.
 
     THE BREAKAGE THIS PREVENTS, MEASURED (2026-10-07, conus12km): aerosol-aware Thompson reads freezeH2O.dat
     (243 MiB) and qr_acr_qg_V4.dat (71 MiB), which no recast-woof-data wheel
@@ -3478,6 +3495,36 @@ def microphysics_table_problem(backend_row) -> str | None:
                     f"they could not be verified or acquired: {error}. Stage them offline with "
                     "python -c \"from woof.tempo_assets import ensure_tempo_tables; "
                     "ensure_tempo_tables(source_dir='DIR')\"")
+        return None
+    if str(scheme).startswith("mp_physics="):
+        # A scheme the generic column seam runs.  THE BREAKAGE THIS PREVENTS: mp_physics = 38 without its
+        # qr_acr_qg_mp38V1.dat passed the door and stopped inside the first step as an aborted composite step.
+        # Each check is the scheme's own loader's, asked before the card is held; mp38 stages its table here, as
+        # the WRF route's doors do, instead of from inside that step.
+        number = int(scheme.split("=", 1)[1])
+        try:
+            if number == 38:
+                from woof import tables
+                from woof.physics_compat import thompson_hail_table_root
+                from woof.thompson_density_tables import prepare_thompson_hail_tables, stage_hail_table_for_run
+
+                # The aerosol half of the call reads the classic root too (the mp28 set), beside the hail root.
+                tables.ensure(["thompson28"])
+                root = stage_hail_table_for_run(
+                    thompson_hail_table_root(), force_read=_row_option(backend_row, "force_read_thompson"))
+                if _row_option(backend_row, "force_read_thompson"):
+                    # Read-only: nothing was staged, and a missing table refuses here, not in the first step.
+                    prepare_thompson_hail_tables(str(root), force_read=True)
+            elif number == 55:
+                from woof.core.ishmael import require_tables
+
+                require_tables()
+            else:
+                from woof import tables
+
+                tables.ensure({"mp_physics": number})
+        except (OSError, ValueError, RuntimeError) as error:
+            return f"--physics-backend {backend_row.name} runs {scheme}: {error}"
         return None
     if scheme != "thompson_aero":
         return None
@@ -5175,6 +5222,10 @@ def _bind(binding, driver, request: ForecastRequest) -> dict[str, Any]:
             # Pleim-Xiu's, the slab's) holds the init to that count; every
             # other run binds exactly as it always has.
             **_selection_soil_levels(request, driver),
+            # THE BREAKAGE THIS PREVENTS (1.2.10 to 22 Dec 2026): the bind refused every generic-seam microphysics
+            # hex keeps no row for ("has no vertical-bound row for the hex column"), though the engine bounds it.
+            **({"engine_validated": True}
+               if _engine_judges_levels(getattr(request, "physics_resolution", None)) else {}),
             pbl=request.pbl,
             les_model=request.les_model,
             allow_pbl_off_gray_zone=request.allow_pbl_off_gray_zone,

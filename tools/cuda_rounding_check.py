@@ -452,14 +452,11 @@ def source_units(root: Path, *, captures: Path | None = None) -> tuple[list[Unit
     for record in source_inventory["compile_sites"]:
         if record["status"] != "resolved_literal":
             continue
-        options = tuple(record["options"])
-        # The literal RawModule and RawKernel route adds FTZ at runtime.
-        if record["constructor"] in ("RawModule", "RawKernel"):
-            options += ("-ftz=true", "--device-as-default-execution-space")
+        options = _literal_options(record)
         identity = (record["source"], options)
         if identity in seen:
             continue
-        key = f"literal:{record['file']}:{record['line']}"
+        key = literal_unit_key(record["file"], record["sha256"], options)
         stock.append(Unit(key, record["source"], options,
                           [(1, record["file"], record["line"])]))
         seen.add(identity)
@@ -963,6 +960,24 @@ def compare_unit(unit: Unit, arches: Iterable[int] = DEFAULT_ARCHITECTURES,
                        else "same_signatures")}
 
 
+def _literal_options(record: dict) -> tuple[str, ...]:
+    """A literal site's compile options; the RawModule and RawKernel route adds FTZ at runtime."""
+    options = tuple(record["options"])
+    if record["constructor"] in ("RawModule", "RawKernel"):
+        options += ("-ftz=true", "--device-as-default-execution-space")
+    return options
+
+
+def literal_unit_key(file: str, source_sha256: str, options) -> str:
+    """A literal unit's name: its file and what is compiled, not the line it sits on.
+
+    Moving the kernel keeps the key; any change to its text or options gives a
+    new one, which the recorded baseline does not hold.
+    """
+    digest = hashlib.sha256(json.dumps([source_sha256, list(options)]).encode()).hexdigest()
+    return f"literal:{file}:{digest[:16]}"
+
+
 def audit_inventory(data: dict) -> dict:
     """Source-bound regression inventory, excluding unstable line numbers.
 
@@ -1008,6 +1023,9 @@ def baseline_manifest(data: dict) -> dict:
             "architectures": data["architectures"],
             # The signatures are this compiler's: another NVRTC schedules and contracts differently.
             "nvrtc_version": data.get("nvrtc_version"),
+            # The exact build ("13.4.92"): nvrtc_version's major and minor alone left a 20-row difference
+            # ambiguous between a source change and a compiler patch release.
+            "nvrtc_build": data.get("nvrtc_build"),
             "inventory": audit_inventory(data["inventory"]),
             "units": {row["unit"]: audit_record(row) for row in data["units"]}}
 
@@ -1032,8 +1050,16 @@ def updated_baseline(previous: dict, data: dict, *, native: bool, complete: bool
         raise ValueError("a partial update keeps rows recorded with NVRTC "
                          f"{'.'.join(map(str, recorded))} and cannot add rows compiled with "
                          f"{'.'.join(map(str, current))}; use the recorded compiler or rerun every unit")
+    old_build, build = previous.get("nvrtc_build"), data.get("nvrtc_build")
+    if not complete and old_build and old_build != build:
+        raise ValueError(f"a partial update keeps rows recorded with NVRTC build {old_build} and cannot add rows "
+                         f"compiled with {build}; use the recorded build or rerun every unit")
     manifest = baseline_manifest(data)
     units = {} if complete else dict(previous["units"])
+    # A changed literal has a new name, so a partial update drops the old one's row.
+    literals = {literal_unit_key(row["file"], row["sha256"], _literal_options(row))
+                for row in data.get("inventory", {}).get("compile_sites", []) if row.get("status") == "resolved_literal"}
+    units = {key: row for key, row in units.items() if not key.startswith("literal:") or key in literals}
     if complete:
         units.update({key: row for key, row in previous["units"].items() if key.startswith("captured:")})
     for key, record in manifest["units"].items():
@@ -1050,7 +1076,8 @@ def updated_baseline(previous: dict, data: dict, *, native: bool, complete: bool
                                   else "compile_failed")
         units[key] = record
     return dict(previous, inventory=manifest["inventory"], units=dict(sorted(units.items())),
-                nvrtc_version=current or recorded)
+                nvrtc_version=current or recorded,
+                nvrtc_build=build)
 
 
 def inventory_changes(current: dict, baseline: dict) -> list[str]:
@@ -1068,6 +1095,19 @@ def public_inventory(data: dict) -> dict:
     return {key: ([{k: v for k, v in row.items() if k != "source"} for row in value]
                   if isinstance(value, list) else value)
             for key, value in data.items()}
+
+
+def _nvrtc_build() -> str | None:
+    """The installed NVRTC's full release ("13.4.92"), as it writes it into the PTX of an empty program."""
+    try:
+        from cupy.cuda import nvrtc
+        program = nvrtc.createProgram("", "build.cu", (), ())
+        nvrtc.compileProgram(program, [])
+        ptx = nvrtc.getPTX(program)
+    except Exception:
+        return None
+    found = re.search(rb"Cuda compilation tools, release [\d.]+, V([\d.]+)", ptx)
+    return found.group(1).decode() if found else None
 
 
 def _nvrtc_version() -> list[int] | None:
@@ -1337,7 +1377,7 @@ def main(argv=None) -> int:
             raise RuntimeError("hide CUDA devices before querying the CPU compiler")
         try:
             from cupy.cuda import nvrtc
-            print(json.dumps({"version": list(nvrtc.getVersion()),
+            print(json.dumps({"version": list(nvrtc.getVersion()), "build": _nvrtc_build(),
                               "supported_architectures": list(nvrtc.getSupportedArchs())}))
         except Exception as exc:
             print(json.dumps({"unavailable": str(exc)}))
@@ -1372,9 +1412,11 @@ def main(argv=None) -> int:
             if recorded != requested:
                 parser.error(f"--update-baseline must run the recorded target sequence {recorded}; "
                              f"pass --arch for exactly those, not {requested}")
+            if _nvrtc_build() is None:
+                parser.error("--update-baseline cannot read this NVRTC's build from its PTX")
         data = {"inventory": public_inventory(source_inventory), "units": [],
                 "architectures": args.arch or list(DEFAULT_ARCHITECTURES),
-                "nvrtc_version": current_nvrtc,
+                "nvrtc_version": current_nvrtc, "nvrtc_build": _nvrtc_build(),
                 "interpretation": "Compiler signatures are diagnostics; equal signatures do not prove word identity."}
         options = {"keep_ptx": args.keep_ptx, "nvrtc_library": args.nvrtc_library,
                    "nvdisasm": args.nvdisasm, "native_only": args.native_only,
@@ -1389,7 +1431,7 @@ def main(argv=None) -> int:
                 previous_nvrtc is None
                 or current_nvrtc is None
                 or list(previous_nvrtc) == list(current_nvrtc)
-            )
+            ) and previous.get("nvrtc_build") in (None, data["nvrtc_build"])
             if nvrtc_matches:
                 for row in previous["units"]:
                     if row["errors"] or row["native_errors"]:

@@ -82,8 +82,14 @@ EXPERIMENTAL_THRESHOLDS = {
     "snow_depth_change": ("mm", (25.4, 152.4, 304.8)),
 }
 
-#: Every field a request may name: the default set and the experimental winter types.
-PRODUCT_THRESHOLDS = {**DEFAULT_THRESHOLDS, **EXPERIMENTAL_THRESHOLDS}
+#: The 10 m wind components (opt-in): made only when a request names them in its ``thresholds`` (an empty list takes
+#: mean, spread, min and max alone) or ``[ensemble.calibration]`` names them in ``fields``. They are the model's U10
+#: and V10 as wrfout writes them, along the grid's x and y axes (COSALPHA/SINALPHA turn them to east and north). No
+#: map is drawn of them: the renderer has no signed wind scale.
+COMPONENT_THRESHOLDS = {"u10": ("m s-1", ()), "v10": ("m s-1", ())}
+
+#: Every field a request may name: the default set, the experimental winter types and the wind components.
+PRODUCT_THRESHOLDS = {**DEFAULT_THRESHOLDS, **EXPERIMENTAL_THRESHOLDS, **COMPONENT_THRESHOLDS}
 
 #: Heavy-rain amounts (experimental, opt-in: `woof ensemble-products --members LIST.json --heavy-rain`) beside the default
 #: table's: 2 in within an hour, 2 to 12 in since the start, 1 to 8 in over 24 h and 1 to 12 in over 48 h, the amounts
@@ -148,6 +154,10 @@ def with_percentiles(requests, levels=PERCENTILE_LEVELS):
     return with_percentile_products(requests, levels=levels)
 
 
+def _contoured(field, thresholds):
+    return field not in COMPONENT_THRESHOLDS or bool(len(tuple(thresholds)))
+
+
 def default_product_requests(available_fields, *, thresholds=None, comparison=None, postage_stamp=True,
                              experimental=False, percentile=False):
     """Resolve the headline threshold table without changing diagnostic units.
@@ -178,10 +188,14 @@ def default_product_requests(available_fields, *, thresholds=None, comparison=No
     if any(value not in ("ge", "gt", "le", "lt") for value in comparisons.values()):
         raise ValueError("ensemble comparison values must be ge, gt, le or lt")
     table = {field: row for field, row in PRODUCT_THRESHOLDS.items()
-             if field in DEFAULT_THRESHOLDS or experimental or field in overrides}
+             if field in DEFAULT_THRESHOLDS or field in overrides
+             or (experimental and field in EXPERIMENTAL_THRESHOLDS)}
     requests = tuple(FieldProducts(field, units, tuple(overrides.get(field, values)),
                                    comparison=comparisons.get(field, DEFAULT_COMPARISONS.get(field, "ge")),
-                                   paintball=True, spaghetti=True, postage_stamp=postage_stamp)
+                                   # a component asked without thresholds has no contour or member page
+                                   paintball=_contoured(field, overrides.get(field, values)),
+                                   spaghetti=_contoured(field, overrides.get(field, values)),
+                                   postage_stamp=postage_stamp and field not in COMPONENT_THRESHOLDS)
                      for field, (units, values) in table.items()
                      if field in available)
     if percentile:
