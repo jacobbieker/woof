@@ -17,7 +17,7 @@ selected by `v_sca_adv_order` for scalars, theta, TKE and w and by
 operational HRRR runs 5). Transported-scalar horizontal stencils are fixed at
 5th order, so the importer accepts only the Registry default
 `h_sca_adv_order = 5`; the configurable `h_sca_adv_order` (legacy default 2) feeds
-the geopotential equation only [docs/public/CONFIGURATION.md:764]. Moist transport
+the geopotential equation only [docs/public/CONFIGURATION.md:1372]. Moist transport
 runs WRF option 1 (positive-definite limiter) with `scalar_adv_opt` required to
 match [docs/public/CONFIGURATION.md:1376, 1983]. At vertical order 5 its
 low-order eta flux takes the operational fork's semi-Lagrangian sum of the
