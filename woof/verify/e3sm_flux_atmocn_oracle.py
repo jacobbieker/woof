@@ -342,6 +342,12 @@ def run_gpu(case: dict, physics_mode: str = "correct") -> dict[str, np.ndarray]:
     return {"xao": cp.asnumpy(dev["xao"])}
 
 
+def _one_nan(words):
+    """``words`` with every NaN as the quiet NaN 0x7ff8000000000000."""
+    words = np.asarray(words)
+    return np.where(np.isnan(words), np.nan, words) if words.dtype.kind == "f" else words
+
+
 def measure(physics_mode: str = "exact") -> dict[str, dict[str, int]]:
     """case -> xao -> words that differ from the oracle. Outside exact mode the
     cases that tell the MAX rules apart (:data:`TIE_CASES`) are left out."""
@@ -351,5 +357,10 @@ def measure(physics_mode: str = "exact") -> dict[str, dict[str, int]]:
         if case["aborts"] or (physics_mode != "exact" and case["name"] in TIE_CASES):
             continue
         got, want = run_gpu(case, physics_mode), outputs[case["name"]]
+        if case["name"] == "tie_nan_sst":
+            # The NaN here is one the arithmetic makes, and its sign is the
+            # hardware's: gfortran on x86 wrote 0xfff8..., CUDA 0x7ff8... .
+            got = {k: _one_nan(got[k]) for k in want}
+            want = {k: _one_nan(v) for k, v in want.items()}
         report[case["name"]] = {k: word_mismatches(got[k], want[k]) for k in want}
     return report

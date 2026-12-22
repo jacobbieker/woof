@@ -63,7 +63,9 @@ QUIRKS (E3SM v3.2.0, seq_flux_mct.F90 / shr_flux_mod.F90)
   the non-constant one where an argument is a constant (measured; COARE's
   zoq = MIN(1.15e-4, NaN) is NaN, so a density of 1e-12 gives NaN u* and
   the diurnal cycle stops). The ``tie_`` cases' few NaN words are the
-  quiet NaN put in (0x7ff8000000000000), carried through.
+  quiet NaN put in, carried through, except in ``tie_nan_sst``: there the
+  arithmetic makes a NaN, whose sign is the hardware's (x86 0xfff8..., CUDA
+  0x7ff8...), so that case alone is compared with every NaN as one word.
 - The diurnal cycle leaves the outputs at emask-dropped points as its
   module arrays hold them: 0 on the first call (the fixture), then what the
   last call wrote into xao (kept).
