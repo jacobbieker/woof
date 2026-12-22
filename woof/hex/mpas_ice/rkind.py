@@ -49,8 +49,8 @@ def r8_prelude() -> str:
 
 def trig64(corrected: bool = False) -> str | None:
     """The binary64 sin/cos/atan/asin a glibc-gated unit compiles (truthy when it may run):
-    ``'glibc239'`` (``WOOF_GLIBC239_LIBM64=1``), ``'cr'`` (``corrected``: a corrected-mode route with no
-    correctly rounded path of its own), else None
+    ``'glibc239'`` (``WOOF_GLIBC239_LIBM64=1``), ``'cr'`` (exact-cr, ``WOOF_EXACT_CR=1``, or ``corrected``
+    for a corrected-mode route with no correctly rounded path of its own), else None
     (:func:`woof.core.glibc239_gpu.route`)."""
     from woof.core import glibc239_gpu
     return glibc239_gpu.route(corrected)
