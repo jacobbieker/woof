@@ -19,9 +19,10 @@ def _words(rows):
     return np.array([[int(w, 16) for w in row] for row in rows], np.uint32).view(np.float32)
 
 
-def _config(mode="correct", skip=(), ice=True, layer="sf_mynn"):
+def _config(mode="correct", skip=(), ice=True, layer="sf_mynn", backend="hex-cuda"):
     return SimpleNamespace(mode=mode, correct_skip=frozenset(skip), options={"config_frac_seaice": ice},
-                           selectors={"surface_layer": layer}, active=lambda slot: layer != "off")
+                           selectors={"surface_layer": layer}, backends={"surface_layer": backend},
+                           active=lambda slot: layer != "off")
 
 
 def test_only_correct_mode_nudging_over_fractional_ice_wants_it():
@@ -31,7 +32,7 @@ def test_only_correct_mode_nudging_over_fractional_ice_wants_it():
     assert ir.wanted(_config(), surface_analyses=False, observations=True)
     assert not ir.wanted(_config(), surface_analyses=False, observations=False)
     for other in (_config(mode="exact"), _config(skip=("RP10",)), _config(ice=False), _config(layer="off"),
-                  _config(layer="sf_mynnsfclay")):
+                  _config(layer="sf_mynnsfclay"), _config(backend="native-cpu")):
         assert not ir.wanted(other, **use)
 
 
@@ -136,3 +137,19 @@ def test_cuda_thin_ice_and_open_water_keep_the_output_field():
         thin = xice < 0.5
         np.testing.assert_array_equal(merged[thin], regime[thin])
         assert not regime[~thin].any() and (merged[~thin] >= 1).all()
+
+
+def test_cuda_observation_nudging_reads_it_too():
+    cp = pytest.importorskip("cupy")
+    from woof.hex import obs_nudging as obs
+
+    n = 4
+    words = {name: np.zeros(n, np.float32) for name in ("u10", "v10", "th2m", "regime")}
+    words.update(hpbl=np.full(n, 300., np.float32), kpbl=np.ones(n, np.int32))
+    words["regime"][0] = 2.0
+    session = SimpleNamespace(field=lambda pool, name: words[name], ice_regime=None)
+    read = obs.suite_surface(session, SimpleNamespace(active=lambda slot: True), n, dz1=cp.full(n, 60., cp.float32))
+    assert cp.asnumpy(read()["regime"]).tolist() == [2., 4., 4., 4.]      # exact mode: the PBL-height fallback
+    session.ice_regime = ir.IceRegime(cp)
+    session.ice_regime.keep(cp.asarray(np.float32([3, 1, 2, 4])), cp.asarray(np.float32([0, .6, 1, .1])), 0.02)
+    assert cp.asnumpy(read()["regime"]).tolist() == [2., 1., 2., 4.]      # correct mode: cells 1 and 2 are thick ice

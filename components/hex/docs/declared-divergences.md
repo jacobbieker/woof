@@ -886,6 +886,37 @@ shows the background it starts from. Exact mode writes native's zero.
 
 ---
 
+## 6. Nudging reads the ice call's regime over thick sea ice (RP10, 2026-12-22)
+
+This corrects a WRF and MPAS defect, so here correct mode goes beyond both.
+
+**The defect.** With fractional sea ice the surface layer runs once over the ice and once over open water. Where ice
+covers at least half the cell, these layers then put back the regime saved before the ice call:
+
+- MPAS v8.4.2, every surface layer: `mpas_atmphys_driver_sfclayer.F` lines 506 (save) and 731 (restore).
+- WRF 4.8.1, old and revised MM5: `phys/module_surface_driver.F` lines 6197 and 6365, 6632 and 6796.
+
+A cold start begins the regime at 0 and nothing sets it there. A cell that freezes during the run keeps the regime
+from before the ice reached half. WRF's Pleim-Xiu layer keeps the ice call's value instead (line 7097, "Just take the
+land values").
+
+**What it does to nudging.** Surface analysis nudging scales the 10 m wind analysis to the lowest level only in regime 4
+(`module_fdda_psufddagd.F`, from line 963), so with 0 it leaves that out. Observation nudging stops WRF
+(`module_fddaobs_driver.F` line 542).
+
+**The correction.** In correct mode, surface analysis nudging and observation nudging on the MPAS suite route read the
+regime the surface layer computed in its ice call. The `regime` output field and exact mode are unchanged, and
+`--physics-correct-skip RP10` turns it off. The run record names it under `correct_mode_nudging`.
+
+**WRF with MYNN is a different case, not covered here.** WRF 4.8.1 passes no regime to its MYNN layer (calls from line
+2431), so it stays 0 in every cell, with or without ice. MPAS's MYNN does set it, and hex follows MPAS.
+
+**Check.** `tests/test_hex_ice_regime.py` compares the ice call's regime and the wind tendencies with WRF 4.8.1's own
+revised MM5 layer and SFDDAGD, given that regime (`tools/ice_regime_wrf481_oracle`), word for word. Stock WRF gives no
+reference for the whole forecast, because it has the defect.
+
+SIZE_PLACEHOLDER
+
 ## What the receipts carry
 
 Every full-physics run receipt and every history file carries:

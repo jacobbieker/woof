@@ -5,7 +5,8 @@ covers at least half the cell, MPAS-A v8.4.2 (mpas_atmphys_driver_sfclayer.F:506
 MM5 layers (phys/module_surface_driver.F:6197,6365 and 6632,6796) then put back the regime saved BEFORE the ice call.
 A cold start begins it at 0 and nothing sets it there; a cell that freezes during the run keeps its last open-water
 regime.  WRF's nudging reads that value: surface analysis nudging leaves out the free-convection wind correction
-(module_fdda_psufddagd.F:969), and observation nudging stops the model (STOP 6).  WRF's Pleim-Xiu layer keeps the ice
+(module_fdda_psufddagd.F:969), and observation nudging stops the model
+(module_fddaobs_driver.F:542, "compute_VIH STOP").  WRF's Pleim-Xiu layer keeps the ice
 call's value ("Just take the land values", module_surface_driver.F:7097).
 
 THE CORRECTION.  Nudging reads the regime the surface layer computed in its ice call.  This goes beyond WRF and MPAS,
@@ -21,10 +22,12 @@ LAYERS = ("sf_mynn", "sf_monin_obukhov", "sf_monin_obukhov_rev")
 
 
 def wanted(config: Any, *, surface_analyses: bool, observations: bool) -> bool:
-    """True when this run's nudging reads a regime that the correction changes."""
+    """True when this run's nudging reads a regime that the correction changes.  A native-cpu surface layer runs MPAS's
+    own driver, which has nowhere to leave its ice call's regime."""
     return ((surface_analyses or observations) and getattr(config, "mode", "exact") == "correct"
             and FINDING not in config.correct_skip and bool(config.options.get("config_frac_seaice", False))
-            and config.active("surface_layer") and config.selectors["surface_layer"] in LAYERS)
+            and config.active("surface_layer") and str(config.backends["surface_layer"]) == "hex-cuda"
+            and config.selectors["surface_layer"] in LAYERS)
 
 
 def holder(pools: Any) -> "IceRegime | None":
