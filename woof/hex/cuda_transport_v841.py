@@ -1850,7 +1850,6 @@ def advance_scalars_cuda_v841(
         ntracers, nlev=nlev, ncells=ncells, nedges=nedges,
         available_bytes=_workspace_available(cp),
     )
-    refuse_wide_pass(per_pass, nlev, ncells, nedges)
     passes, copies = _species_work(cp, old, stage, source, per_pass, halo_exchange)
     from . import cuda_edge_hoist
     for first, last in passes:
@@ -2011,7 +2010,6 @@ def advance_scalars_monotonic_cuda_v841(
         ntracers, halo_exchange, nlev=nlev, ncells=ncells, nedges=nedges,
         available_bytes=_workspace_available(cp),
     )
-    refuse_wide_pass(per_pass, nlev, ncells, nedges)
     passes, copies = _species_work(cp, old, stage, source, per_pass, halo_exchange)
     parts = len(passes)
     # An exchanger whose interface tables act inside the limiter (the one-card
@@ -2121,24 +2119,6 @@ def limiter_species_per_pass(
     if per_pass <= 0:
         return ntracers
     return min(per_pass, ntracers)
-
-
-def refuse_wide_pass(per_pass: int, nlev: int, ncells: int, nedges: int) -> None:
-    """Refuse a species pass whose arrays pass 2**31 elements.
-
-    These kernels form (species, level, edge) positions in int, which would
-    wrap and reach outside the arrays.
-    """
-    per_pass = int(per_pass)
-    elements = per_pass * max(int(nlev) * int(nedges), (int(nlev) + 1) * int(ncells))
-    if elements >= 2**31:
-        most = max(1, per_pass * (2**31 - 1) // elements)
-        raise ValueError(
-            f"hex monotonic scalar transport: {per_pass} species in one pass on {ncells} cells, "
-            f"{nedges} edges and {nlev} levels is {elements} array elements, past the kernels' "
-            f"32-bit limit of 2147483647. Carry at most {most} species per pass "
-            f"(WOOF_HEX_LIMITER_SPECIES_PER_PASS={most} on one GPU), or use more GPUs so that "
-            "each holds fewer cells (multi-GPU local time stepping always runs all species in one pass)")
 
 
 

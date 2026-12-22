@@ -44,23 +44,30 @@ def test_a_species_pass_past_the_int_limit_is_refused_by_name(monkeypatch):
     """The monotonic transport still indexes in int, so the pass width is bounded."""
     from types import SimpleNamespace
 
+    from woof.hex import cuda_edge_hoist as hoist
     from woof.hex import cuda_transport_v841 as transport
 
+    monkeypatch.setenv("WOOF_HEX_HOIST_LPT", "8")  # no card: nothing is timed
+    monkeypatch.delenv("WOOF_HEX_LIMITER_SPECIES_PER_PASS", raising=False)
     mesh = dict(nlev=50, ncells=600_000, nedges=1_800_000)
+
+    def size_a_pass(species, name="transport_edge_values_mono_hoist_v841"):
+        return hoist.levels_per_thread(name, species * mesh["nedges"], mesh["nlev"], None, None)
+
     all_in_one = transport.limiter_species_per_pass(25, SimpleNamespace(fct_scale_parts=1), **mesh)
     assert all_in_one == 25
-    with pytest.raises(ValueError, match=r"at most 23 species per pass.*more GPUs"):
-        transport.refuse_wide_pass(all_in_one, **mesh)
-    transport.refuse_wide_pass(23, **mesh)
+    for name in ("transport_edge_values_mono_hoist_v841", "transport_edge_values_hoist_v841"):
+        with pytest.raises(ValueError, match=r"32-bit limit.*more GPUs"):
+            size_a_pass(all_in_one, name)
     with pytest.raises(ValueError, match="32-bit limit"):
-        transport.refuse_wide_pass(24, **mesh)
+        size_a_pass(24)
+    assert size_a_pass(23) == 8
     # One GPU's own pass width stays inside the limit on the same mesh.
-    monkeypatch.delenv("WOOF_HEX_LIMITER_SPECIES_PER_PASS", raising=False)
-    transport.refuse_wide_pass(transport.limiter_species_per_pass(25, **mesh), **mesh)
+    assert size_a_pass(transport.limiter_species_per_pass(25, **mesh)) == 8
 
 
-def test_both_transport_routes_check_the_pass_width():
+def test_both_transport_routes_size_their_pass_first():
+    """Each route's first launch over the species goes through levels_per_thread."""
     text = (WOOF / "hex/cuda_transport_v841.py").read_text()
-    plans = text.split("passes, copies = _species_work(cp, old,")
-    assert len(plans) == 3
-    assert all(part.rstrip().endswith("refuse_wide_pass(per_pass, nlev, ncells, nedges)") for part in plans[:2])
+    for name in ("transport_edge_values_hoist_v841", "transport_edge_values_mono_hoist_v841"):
+        assert re.search(rf'levels_per_thread\(\s*"{name}", ntracers \* nedges, nlev,', text), name
