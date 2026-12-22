@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix (Metal): writing into a sparse matrix's `data`, `indices` or `indptr` changes the matrix, as in CuPy.
+  The write was lost without an error.
 - **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)
   with `feedback = 1`: the parent keeps its own ice, snow, graupel and ice number under the nest, at
   the start and at every feedback, and the parent's microphysics is held on the columns the nest feeds
@@ -148,6 +150,15 @@ releases and is kept as upstream wrote it.
   drag's first-call stress was 4.5 times MPAS's in 12-16 km cells and the wind in the lowest 500 m there 39%
   slower; both now match. New key `physics_cell_dx`: unset is this, `false` the old drag. A checkpoint with the
   other drag is refused by name. MPAS suites, uniform meshes and the WRF route keep their words.
+- Fix (changes results): the hex column suites handed cumulus schemes a zero moisture-advection rate under
+  the default `config_monotonic`, where MPAS v8.4.2 forms `(qv_new - qv_old)/dt`. `cu_physics` 3, 5, 6, 16 and
+  93 now read the real rate, and the dry-theta rate its matching correction. Both are zero in a region's
+  boundary zone, except in exact mode or with `WOOF_HEX_MPAS_LB1=0`. A restart from an older build reads the
+  old rates for its first step. The MPAS suites, which a run with no physics named takes, already did this.
+  A plain `--physics-suite arwen_mpas_column` run can pick Grell-Freitas (3) by itself, so it changes too. After
+  1 h on a 5 km regional mesh the mean convective rain (interior; edge rings) goes from 0.154 to 0.176 mm and
+  0.325 to 0.165 mm with 3, and with Grell-3D (5) from 0.236 to 0.245 and 4.03 to 0.27: that scheme rained up
+  to 230 mm in the outermost ring before. docs/public/FORK.md has all five schemes.
 - `cumulus_cell_dx` (hex meshes, off by default): Kain-Fritsch (1, 99), KF-CuP, multi-scale KF, KIAPS SAS,
   New SAS, Grell-3D and CAM deep convection read each cell's own spacing instead of the mesh's one nominal
   `dx`, as Grell-Freitas and New Tiedtke already do. New SAS needs `nsas_dx_factor = 1` with
