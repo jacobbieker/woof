@@ -563,8 +563,8 @@ kernel sum exceeds its wall time); read it only as "no large gain".
 ## Design: a partial-depth LES nest (lever 2)
 
 Status (2026-12-11): built for an urban LES leaf. Items 1, 2, 4 and 5 below
-are done; 3 stays as designed (damp_opt 3 is dropped on the child, emdiv is
-refused). Item 6 (restart) was built 2026-12-21.
+are done; 3 stays as designed (damp_opt 3 is dropped on the child, emdiv
+runs). Item 6 (restart) was built 2026-12-21.
 
 - **LES mixing on the band** (`woof/core/partial_nest_run.py`, "LES
   mixing"). km_opt 2 (TKE) and 3 (3-D Smagorinsky) with diff_opt 2 and no
@@ -673,13 +673,12 @@ one-way band). It is configured with a `[[domain]] partial_nest` table.
    it pulls pressure-coordinate levels close to the ground, so check the
    d03 terrain first. Effort: S (configuration plus a refusal message that
    names the etac needed).
-3. **damp_opt 3 and emdiv.** Both are refused on the child. The child has no
-   model top, and its top relaxation zone replaces the damping layer: drop
-   damp_opt 3 on the child (child_damp_opt does this already) and leave the
-   parent's layer above the interface. emdiv (the external-mode filter) needs
-   a column-mass form for a column with a flux top, or it stays off on the
-   child (smdiv is the filter that matters here; see "The interior limit at
-   dt 0.125 s"). Effort: S to M.
+3. **damp_opt 3 and emdiv.** damp_opt 3 is refused on the child: it has no
+   model top, and its top relaxation zone replaces the damping layer
+   (child_damp_opt drops it), with the parent's layer left above the
+   interface. emdiv (the external-mode filter) runs: the band's column-mass
+   tendency includes its interface flux and the mass above is constant, so
+   it is the whole column's tendency and WRF's filter applies as written.
 4. **Obstacles.** Buildings are below the interface by construction (the
    tallest block in the suite is 300 m). `obstacles.attach` builds faces from
    the child's own grid, so it should work unchanged on a band. Add a refusal
@@ -765,7 +764,8 @@ not worth its accuracy campaign; use the cheaper scheme instead.
      suite). `0` for a fully dry case should be cheaper still, but was not
      measured. Built (2026-12-11): set it on the leaf's `[[domain]]` table
      only; the parents keep Thompson. A full-depth leaf takes the MP8 -> MP1
-     edge two-way or one-way; a partial-depth band takes it one-way
+     edge two-way or one-way; a partial-depth band takes it one-way, or
+     two-way with the parent's ice kept (2026-12-21)
      (`tests/test_urban_les_kessler_leaf.py`).
 4. Give LES leaves a partial-depth nest (lever 2, about 1.4x more) only after
    the etac question is settled on the target terrain.

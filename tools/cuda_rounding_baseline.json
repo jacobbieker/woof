@@ -5257,7 +5257,7 @@
    },
    {
     "file": "woof/core/kernels/smag2d_wfaces.cu",
-    "sha256": "e8bed7da643dd6f858a0da2e416c132ac1c955853cdfa737061169ee3a2a3e4b"
+    "sha256": "0b2e88e8ccff6941a963ad07e3ddb5870877ede92cfff5a4ff871b29b0fef3f3"
    },
    {
     "file": "woof/core/kernels/smag_deform_fast.cu",
@@ -6263,7 +6263,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "8a61fcd07d6cd73667389067ef52272f3fb12041c18b15c087dc3b8c79297455"
+    "sha256": "83986ed719f7ff025f40bf71e6515a5e568c1e20d279a321aee531d503dce3da"
    },
    {
     "file": "woof/core/etanew.py",
@@ -6363,7 +6363,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "4eed320d59a1981edcda6e59838d3b5df6cf0d97d62cce1f50104d4849aec86b"
+    "sha256": "862a840b929dee9584485d1c5ebf5320bfed0d391b2e77d46a7de15f62efa90b"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6523,7 +6523,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "2da8fe2ea984ee03e46c74c75b34647355eeb7a55435fe14ed4796e2935cedfa"
+    "sha256": "5198bb577aaf3917fdd963188e18065ff7fd15ad67a89898ad584613ea3c5d4a"
    },
    {
     "file": "woof/core/refl.py",
@@ -6531,7 +6531,7 @@
    },
    {
     "file": "woof/core/regional_speed.py",
-    "sha256": "45b654abfbd01db82c17c27700f17f3f933b2b49a4ef9f0f8764529b9a1a2b6e"
+    "sha256": "a885680b169bcea1d0ebfac18f6a57ae91a5ec37b6da849036ec13cfd4cf05ce"
    },
    {
     "file": "woof/core/ring_frame.py",
@@ -8718,6 +8718,7 @@
   ]
  },
  "meaning": "Frozen source and target-compiler diagnostics. This is not cross-card numerical certification.",
+ "nvrtc_build": "13.4.92",
  "nvrtc_version": [
   13,
   4
@@ -11520,12 +11521,16 @@
    },
    "errors": {},
    "native_dataflow_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "0656e2a10861512ec4b48eae2d9278e266a94b4d0edc193057da40ca1375e98d",
+    "sites": {
+     "100": 124
+    }
    },
    "native_differences": {
-    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-    "sites": {}
+    "sha256": "1936dee837061a845f9fe4c353ef14372070b689fb00cccf8d8ef67e1ebed051",
+    "sites": {
+     "100": 4
+    }
    },
    "native_errors": {},
    "options": {
@@ -25891,7 +25896,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "437a31f729a1a47a9a34a5af94182186f39dec11268064471a10dd62cf8766fb"
+   "source_sha256": "c495d09324eef1b00fde36ee71e6b2bbbe25f124d883fa1bb753b767461d6a4d"
   },
   "kernels:sms3dtke": {
    "assessment": "static_diagnostic_only",
