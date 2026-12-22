@@ -926,6 +926,8 @@ class RankedRun(multigpu.MultiGPUDomain):
             if stochastic is not None:
                 stochastic.bind_window(tile, self.sub_cfgs[rank], self.specs[rank], rank,
                                        stream=self.compute_streams[rank])
+            from woof.core.nest_held import bind_tile as bind_held_tile
+            bind_held_tile(tile, getattr(self, "_held_windows", ()), self.specs[rank])
             dycore.set_wrf_cfl_tile_window(self.cfg.grid_id, self.specs[rank])
             function = dycore.step if step_function is None else step_function
             if self._stage is None:
