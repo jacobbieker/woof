@@ -51,7 +51,8 @@ def test_plan_shares_one_start_and_records_the_settings(tmp_path):
     assert [m["run_id"] for m in value["members"]] == ["mem000", "mem001", "mem002", "mem003"]
     assert len({m["init"] for m in value["members"]}) == 1
     branch = value["branch"]
-    assert (branch["hours"], branch["seconds"], branch["kind"], branch["members"]) == (6.0, 21600.0, "reseed", 4)
+    assert (branch["hours"], branch["seconds"], branch["fanout"], branch["kind"], branch["members"]) == (
+        [6.0], [21600.0], [4], "reseed", 4)
 
 
 @pytest.mark.parametrize("extra,match", [
@@ -114,21 +115,23 @@ def test_control_checkpoints_and_children_restore_it(tmp_path, monkeypatch):
     for argv, env in children:
         assert argv[argv.index("--restart-from") + 1] == checkpoint
         assert argv[argv.index("--hours") + 1] == control[0][control[0].index("--hours") + 1]
+        assert "--checkpoint-hours" not in argv
         spec = json.loads(env[branch_ensemble.ENV])
         assert spec["kind"] == "reseed" and spec["increment"] is None
         stochastic = json.loads(argv[argv.index("--stochastic") + 1])
         assert stochastic["branch"] is True and stochastic["seed"] == spec["key"]["seed"]
         replay_branch_key(spec["key"])
     summary = json.loads((tmp_path / "branch-ensemble.json").read_text())
-    assert summary["parent_checkpoint"]["sha256"] == branch_ensemble.file_sha256(checkpoint)
+    assert summary["parent_checkpoints"]["0:1"]["sha256"] == branch_ensemble.file_sha256(checkpoint)
     assert [c["member"] for c in summary["children"]] == [1, 2]
     for child in summary["children"]:
         validate_record(child["lineage"])
         assert child["lineage"]["branch"]["key"] == child["key"]
         assert child["lineage"]["seed"] == child["key"]["seed"]
-    before = summary["statistics_before_branch"]
-    assert before["policy"] == "suppressed" and [w["member_id"] for w in before["weights"]["member_weights"]] == [0]
-    assert len(summary["statistics_after_branch"]["weights"]["member_weights"]) == 3
+    before, after = summary["statistics_before_branch"], summary["epochs"]
+    assert before["policy"] == "suppressed" and before["until_hours"] == 6.0
+    assert after[0]["suppressed"] and [w["member_id"] for w in after[0]["weights"]["member_weights"]] == [0]
+    assert len(after[1]["weights"]["member_weights"]) == 3
     assert summary["cost_fraction"] == pytest.approx((1 + 2 * 0.5) / 3)
     assert "0.6" in summary["dispersion_warning"]
 
@@ -196,7 +199,9 @@ def test_branch_stochastic_restores_under_new_keys_only():
     control = StochasticConfig(sppt=True, skeb=True, member=0, seed=53, sppt_scales=((0.5, 5e5, 2e4, 9),))
     child = StochasticConfig(sppt=True, skeb=True, member=3, seed=77, sppt_scales=((0.5, 5e5, 2e4, 12),), branch=True)
     saved = control.state_json()
-    assert not control.restores(child.state_json()) and "branch" not in saved
+    with pytest.raises(ValueError, match="branched child"):
+        control.restores(child.state_json())
+    assert "branch" not in saved
     assert child.restores(saved) and child.restores(child.state_json())
     other = StochasticConfig(sppt=True, skeb=True, amplitude=0.7, branch=True, sppt_scales=((0.5, 5e5, 2e4, 12),))
     assert not other.restores(saved)
@@ -294,3 +299,88 @@ def test_gpu_increment_is_proportional_zero_is_a_no_op_and_stays_in_the_column()
     assert bool(cp.array_equal(base.state.rho_theta[:, cells], before["rho_theta"][:, cells]))
     assert bool(cp.array_equal(base.state.scalars[1], before["scalars"][1]))
     assert float(base.state.scalars[0].min()) >= 0.0
+
+
+def test_a_tree_runs_in_waves_and_every_child_restores_its_parents_checkpoint(tmp_path, monkeypatch):
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    value, args = _plan(tmp_path, members=6, branch_at_hours="3,6", branch_fanout="3,2", devices="0", hours=12)
+    assert value["branch"]["fanout"] == [3, 2] and value["branch"]["hours"] == [3.0, 6.0]
+    seen = []
+
+    def command(argv, log, env):
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("ok")
+        out = Path(argv[argv.index("--out") + 1])
+        out.mkdir(parents=True, exist_ok=True)
+        if "--checkpoint-hours" in argv:
+            for hour in argv[argv.index("--checkpoint-hours") + 1].split(","):
+                (out / f"checkpoint.f{int(float(hour)):03d}.pkl").write_bytes(f"{out.name} {hour}".encode())
+        seen.append((out.name, argv, env))
+        return 0
+
+    monkeypatch.setattr(global_ensemble, "_cli", command)
+    result = global_ensemble.run_forecasts(value, value["members"], args, _Status(), {})
+    assert result["failed"] == []
+    names = [name for name, _, _ in seen]
+    assert names[0] == "mem000" and sorted(names[1:3]) == ["mem001", "mem002"] and sorted(names[3:]) == [
+        "mem003", "mem004", "mem005"]
+    by = {name: (argv, env) for name, argv, env in seen}
+    assert by["mem000"][0][by["mem000"][0].index("--checkpoint-hours") + 1] == "3,6"
+    for child in ("mem001", "mem002"):
+        argv = by[child][0]
+        assert argv[argv.index("--checkpoint-hours") + 1] == "6"
+        assert Path(argv[argv.index("--restart-from") + 1]).name == "checkpoint.f003.pkl"
+        assert Path(argv[argv.index("--restart-from") + 1]).parent.name == "mem000"
+    expected_parent = {"mem003": "mem000", "mem004": "mem001", "mem005": "mem002"}
+    for child, parent in expected_parent.items():
+        argv = by[child][0]
+        assert "--checkpoint-hours" not in argv
+        restart = Path(argv[argv.index("--restart-from") + 1])
+        assert restart.name == "checkpoint.f006.pkl" and restart.parent.name == parent
+        assert json.loads(by[child][1][branch_ensemble.ENV])["at_hours"] == 6.0
+    summary = json.loads((tmp_path / "branch-ensemble.json").read_text())
+    rows = {c["member"]: c for c in summary["children"]}
+    assert [rows[i]["parent"] for i in range(1, 6)] == [0, 0, 0, 1, 2]
+    # a child names its parent's lineage inside its own, and its key hashes that parent's label
+    assert rows[4]["lineage"]["parent"]["label"] == rows[1]["lineage"]["label"]
+    assert len({c["key"]["seed"] for c in rows.values()}) == 5
+    masses = [{w["member_id"]: w["weight"] for w in e["weights"]["member_weights"]} for e in summary["epochs"]]
+    assert masses[0] == {0: 1.0} and set(masses[1]) == {0, 1, 2} and len(masses[2]) == 6
+    assert summary["cost_fraction"] == pytest.approx((1 + 2 * (9 / 12) + 3 * (6 / 12)) / 6)
+
+
+def test_tree_weights_are_inherited_and_sum_to_one():
+    from woof.ensemble import branch_tree
+    nodes = branch_tree.tree([3, 2, 2])
+    assert len(nodes) == branch_tree.members([3, 2, 2]) == 12
+    for epoch in branch_tree.epoch_weights(nodes, [3, 2, 2]):
+        assert sum(epoch.values()) == pytest.approx(1.0)
+    first, second = branch_tree.epoch_weights(nodes, [3, 2, 2])[1:3]
+    assert first[1] == first[0] == pytest.approx(1 / 3) and second[3] == pytest.approx(first[0] / 2)
+    assert branch_tree.frame_weights(nodes, [3, 2, 2], [3, 6, 9], 2) == {0: 1.0}
+    assert len(branch_tree.frame_weights(nodes, [3, 2, 2], [3, 6, 9], 6)) == 6
+    assert [len(w) for w in branch_tree.waves(nodes)] == [1, 2, 3, 6]
+
+
+@pytest.mark.parametrize("hours,fanout,members,match", [
+    ("3,6", None, 6, "fan-out each"),
+    ("3,6", "3", 3, "one fan-out per branch time"),
+    ("6,3", "2,2", 4, "increase"),
+    ("3,6", "3,2", 5, "makes 6 members"),
+    ("3,6", "3,1", 3, "at least 2"),
+    ("3,12", "2,2", 4, "not before the end"),
+])
+def test_tree_refusals(tmp_path, hours, fanout, members, match):
+    extra = dict(members=members, branch_at_hours=hours)
+    if fanout is not None:
+        extra["branch_fanout"] = fanout
+    with pytest.raises((branch_ensemble.BranchRefusal, global_door.GlobalDoorError), match=match):
+        _plan(tmp_path, **extra)
+
+
+def test_a_branch_childs_checkpoint_is_refused_by_an_ordinary_run_by_name():
+    child = StochasticConfig(sppt=True, member=2, seed=9, branch=True)
+    ordinary = StochasticConfig(sppt=True, member=2, seed=9)
+    with pytest.raises(ValueError, match="written by a branched child"):
+        ordinary.restores(child.state_json())
+    assert child.restores(child.state_json()) and ordinary.restores(ordinary.state_json())
