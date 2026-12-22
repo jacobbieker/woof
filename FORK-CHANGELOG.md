@@ -9,7 +9,7 @@ releases and is kept as upstream wrote it.
 
 - MPAS-Ocean, E3SM lane, GOTM add-on: `len_scale_method = 6` no longer gives NaN in correct mode
   (`woof_e3sm_gotm_length`): a parcel's rise that GOTM makes negative ends in the layer where its energy is used up.
-  Only those interfaces change; exact mode keeps E3SM's words. No default change (GOTM is opt-in).
+  Only interfaces with a zero or negative rise change; exact mode keeps E3SM's words. No default change (GOTM is opt-in).
 - **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)
   with `feedback = 1`: the parent keeps its own ice, snow, graupel and ice number under the nest, at
   the start and at every feedback, and the parent's microphysics is held on the columns the nest feeds

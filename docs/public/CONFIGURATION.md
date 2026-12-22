@@ -1205,7 +1205,9 @@ No solve reads them; only the output changes.
 its energy is used up inside a layer, and never negative. E3SM (`'negative'`)
 leaves out that layer's own thickness, so where it is thicker than the ones the
 parcel crossed before it the distance can be negative and the length not a
-number, which then spreads through the column. Only such interfaces change; a
+number, which then spreads through the column. (At the lowest interface, where
+the length is zero in every other column, E3SM's is then very large; correct
+mode gives zero.) Only interfaces where that distance is zero or negative change; a
 grid whose layers never thicken towards the surface has none.
 `config_use_gotm` needs the add-on `optional/gotm` and `WOOF_ENABLE_GOTM=1`.
 It is under the GNU GPL: the combined program is subject to the GPL if you pass
