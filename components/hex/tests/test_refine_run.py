@@ -296,6 +296,7 @@ def test_the_identity_follows_the_vertical_spec_the_preparation_reads_from_any_f
 
 @pytest.mark.parametrize("args, mode", [
     ([], "correct"), (["--physics-mode", "exact"], "exact"), (["--physics-mode=exact"], "exact"),
+    (["--physics-mo", "exact"], "exact"), (["--physics-mode-other", "exact"], "correct"),
     (["--physics-mode=exact", "--physics-mode", "correct"], "correct")])
 def test_the_schedule_names_the_physics_mode_the_epochs_ran_in(prepared, tmp_path, monkeypatch, args, mode):
     go, out = prepared

@@ -58,9 +58,10 @@ and return to the base when conditions do.  ``patch`` is optional when ``quiet``
     [[hex_amr.quiet.when]]    # every test is a "field stays below": op "<" or "<="
     all = [ { field = "refl", op = "<", value = 10 } ]
 
-EXACT MODE (``--physics-mode exact``) runs each epoch as MPAS v8.4.2 would run that mesh.  MPAS never changes its mesh,
-so the remap between two epochs has no MPAS words to meet; the epoch after it starts as an MPAS restart does, with every
-recurring physics alarm rung again.
+EXACT MODE (``--physics-mode exact``) runs MPAS's exact physics on each epoch.  The dynamics still step every cell at
+its own rate, which MPAS does not, so an epoch's words are not those of an MPAS run.  MPAS never changes its
+mesh, so the remap between two epochs has no MPAS words to meet; the epoch after it starts as an MPAS restart does, with
+every recurring physics alarm rung again.
 
 REFUSED BY NAME (user decision D4, 2026-12-20), before any preparation:
 

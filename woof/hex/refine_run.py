@@ -94,11 +94,12 @@ def _refuse_arguments(args, label: str) -> None:
 
 
 def _physics_mode(args) -> str:
-    """The mode the forecast options name: the last ``--physics-mode`` in either form, else the door's default."""
+    """The mode the forecast options name: the last ``--physics-mode`` (argparse takes a shortened one), else the
+    door's default."""
 
     args, mode = [str(a) for a in args], "correct"
     for flag, following in zip(args, [*args[1:], None]):
-        if flag.split("=", 1)[0] == "--physics-mode":
+        if flag.startswith("--physics-m") and "--physics-mode".startswith(flag.split("=", 1)[0]):
             mode = flag.split("=", 1)[1] if "=" in flag else following
     return mode
 
