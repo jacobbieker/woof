@@ -8706,6 +8706,7 @@
   ]
  },
  "meaning": "Frozen source and target-compiler diagnostics. This is not cross-card numerical certification.",
+ "nvrtc_build": "13.4.92",
  "nvrtc_version": [
   13,
   4

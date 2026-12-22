@@ -1006,6 +1006,9 @@ def baseline_manifest(data: dict) -> dict:
             "architectures": data["architectures"],
             # The signatures are this compiler's: another NVRTC schedules and contracts differently.
             "nvrtc_version": data.get("nvrtc_version"),
+            # The exact build ("13.4.92"): nvrtc_version's major and minor alone left a 20-row difference
+            # ambiguous between a source change and a compiler patch release.
+            "nvrtc_build": data.get("nvrtc_build"),
             "inventory": audit_inventory(data["inventory"]),
             "units": {row["unit"]: audit_record(row) for row in data["units"]}}
 
@@ -1048,7 +1051,8 @@ def updated_baseline(previous: dict, data: dict, *, native: bool, complete: bool
                                   else "compile_failed")
         units[key] = record
     return dict(previous, inventory=manifest["inventory"], units=dict(sorted(units.items())),
-                nvrtc_version=current or recorded)
+                nvrtc_version=current or recorded,
+                nvrtc_build=data.get("nvrtc_build") or previous.get("nvrtc_build"))
 
 
 def inventory_changes(current: dict, baseline: dict) -> list[str]:
@@ -1066,6 +1070,19 @@ def public_inventory(data: dict) -> dict:
     return {key: ([{k: v for k, v in row.items() if k != "source"} for row in value]
                   if isinstance(value, list) else value)
             for key, value in data.items()}
+
+
+def _nvrtc_build() -> str | None:
+    """The installed NVRTC's full release ("13.4.92"), as it writes it into the PTX of an empty program."""
+    try:
+        from cupy.cuda import nvrtc
+        program = nvrtc.createProgram("", "build.cu", (), ())
+        nvrtc.compileProgram(program, [])
+        ptx = nvrtc.getPTX(program)
+    except Exception:
+        return None
+    found = re.search(rb"Cuda compilation tools, release [\d.]+, V([\d.]+)", ptx)
+    return found.group(1).decode() if found else None
 
 
 def _nvrtc_version() -> list[int] | None:
@@ -1335,7 +1352,7 @@ def main(argv=None) -> int:
             raise RuntimeError("hide CUDA devices before querying the CPU compiler")
         try:
             from cupy.cuda import nvrtc
-            print(json.dumps({"version": list(nvrtc.getVersion()),
+            print(json.dumps({"version": list(nvrtc.getVersion()), "build": _nvrtc_build(),
                               "supported_architectures": list(nvrtc.getSupportedArchs())}))
         except Exception as exc:
             print(json.dumps({"unavailable": str(exc)}))
@@ -1372,7 +1389,7 @@ def main(argv=None) -> int:
                              f"pass --arch for exactly those, not {requested}")
         data = {"inventory": public_inventory(source_inventory), "units": [],
                 "architectures": args.arch or list(DEFAULT_ARCHITECTURES),
-                "nvrtc_version": current_nvrtc,
+                "nvrtc_version": current_nvrtc, "nvrtc_build": _nvrtc_build(),
                 "interpretation": "Compiler signatures are diagnostics; equal signatures do not prove word identity."}
         options = {"keep_ptx": args.keep_ptx, "nvrtc_library": args.nvrtc_library,
                    "nvdisasm": args.nvdisasm, "native_only": args.native_only,

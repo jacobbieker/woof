@@ -3,6 +3,7 @@ from pathlib import Path
 import hashlib
 import os
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -657,6 +658,11 @@ def compiled_rounding_audit(tmp_path_factory):
         pytest.fail(f"the rounding baseline was recorded under NVRTC {recorded}; this environment has "
                     f"{information['version']}. Install the pinned nvidia-cuda-nvrtc, or refresh the baseline "
                     "with --update-baseline and move the pyproject pin with it.")
+    build = baseline.get("nvrtc_build")
+    if build is not None and information.get("build") != build:
+        pytest.fail(f"the rounding baseline was recorded under NVRTC {build}; this environment has "
+                    f"{information.get('build')}. Install the pinned nvidia-cuda-nvrtc, or refresh the baseline "
+                    "with --update-baseline and move the pyproject pin with it.")
     library = find_nvrtc_library()
     native_tool = find_nvdisasm()
     if native_tool and not library:
@@ -925,3 +931,9 @@ def test_update_baseline_refuses_before_sweeping_on_a_target_or_compiler_mismatc
     assert ("needs an installed NVRTC" in process.stderr
             or "must run the recorded target sequence" in process.stderr)
     assert copy.read_text(encoding="utf-8") == BASELINE.read_text(encoding="utf-8")
+
+
+def test_the_baseline_names_the_pinned_nvrtc_build():
+    """Breakage: a pin moved to another patch release with the recorded signatures left behind."""
+    pins = re.findall(r"nvidia-cuda-nvrtc==([\d.]+)", (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    assert pins == [json.loads(BASELINE.read_text(encoding="utf-8"))["nvrtc_build"]]
