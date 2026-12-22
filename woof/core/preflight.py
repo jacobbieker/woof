@@ -3722,7 +3722,7 @@ UNMEASURED_KERNEL_MODULES = frozenset({
     # LAP unit is appended to snow_papers.cu (snow_papers._lap_module); read
     # through it at 1,360 B, snow_lap_albedo.
     "mynnsfc_b66187f", "snow_lap",
-    # smag2d_wfaces (3.0.8 opt-in) is composed after smag2d by kernels.module_source,
+    # smag2d_wfaces is composed after smag2d by kernels.module_source,
     # so the generic loader compiles the launched image; it left this set on
     # 2026-12-12 with its 0 B row.
     # New Goddard (golden/ports-rad) sat here while its standalone compile

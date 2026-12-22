@@ -5229,7 +5229,7 @@
    },
    {
     "file": "woof/core/kernels/smag2d_wfaces.cu",
-    "sha256": "0b2e88e8ccff6941a963ad07e3ddb5870877ede92cfff5a4ff871b29b0fef3f3"
+    "sha256": "e8bed7da643dd6f858a0da2e416c132ac1c955853cdfa737061169ee3a2a3e4b"
    },
    {
     "file": "woof/core/kernels/smag_deform_fast.cu",
@@ -25806,7 +25806,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "c495d09324eef1b00fde36ee71e6b2bbbe25f124d883fa1bb753b767461d6a4d"
+   "source_sha256": "437a31f729a1a47a9a34a5af94182186f39dec11268064471a10dd62cf8766fb"
   },
   "kernels:sms3dtke": {
    "assessment": "static_diagnostic_only",

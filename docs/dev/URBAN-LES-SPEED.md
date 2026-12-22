@@ -79,9 +79,9 @@ fork's default-on `smag2d_w_faces` route. The sync dropped it in favour of
 upstream's opt-in `smag2d_wfaces` (`GPUWM_SMAG_W_STRESS_CACHE=1`), so the
 default w stress is the per-point `wrf_smag_hd_w` again. Same suite and card,
 one run each: fork route 90.3 ms/step, default after the sync 104.6 ms/step
-(about 1.16x slower), upstream's opt-in route 90.8 ms/step. Upstream's route
-is not word for word the reference under default numerics on real data
-(smag2d_wfaces.cu header), which is why it is opt-in.
+(about 1.16x slower), upstream's opt-in route 90.8 ms/step. Since
+2026-12-22 upstream's route is the default: its words are the per-point
+kernel's (smag2d_wfaces.cu header).
 
 The parent domains, measured the same way:
 
