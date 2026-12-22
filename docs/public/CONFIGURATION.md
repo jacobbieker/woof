@@ -927,8 +927,11 @@ before every step; E3SM reads those too, so it changes a run whose input holds
 anything else there. In correct mode a velocity that is not finite, or
 of 1e30 or more, is refused by name, never cleared, where both cells of the
 edge have water. Where only one has, it is refused where the start reads it:
-in a `split_explicit` or `split_implicit` restart and in `RK4`. `'zero'`, an
-AB2 restart and a cold start set it to zero unread, except that a cold start
+in a `split_explicit` or `split_implicit` restart and in `RK4`, and on the
+outermost halo's edges, which a `split_implicit` cold start does not clear
+(with `config_filter_btr_mode` it takes `normalBaroclinicVelocity` there, which
+is checked instead). `'zero'`, an AB2 restart and any other cold start's edges
+set it to zero unread, except that a cold start
 without `config_filter_btr_mode` reads, and refuses, the first level of an edge
 whose cells share no wet level. A NaN below both cells is refused where the
 step reads it.
