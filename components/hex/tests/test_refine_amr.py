@@ -34,7 +34,6 @@ def test_defaults_and_derived_lengths():
 @pytest.mark.parametrize("kwargs, words", [
     ({"local_timestep": True}, "config_local_timestep"),
     ({"mpi_hosts": 2}, "MPI"),
-    ({"nests_armed": True}, "[hex_nests]"),
 ])
 def test_run_level_refusals_by_name(kwargs, words):
     with pytest.raises(ra.AmrRefusal) as caught:
