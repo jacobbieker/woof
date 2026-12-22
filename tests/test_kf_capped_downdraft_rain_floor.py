@@ -130,9 +130,40 @@ def test_it_is_inert_where_the_kf_family_does_not_run(cu):
     assert capped_downdraft_rain_floor_due(_run(cu_physics=cu, **{KEY: True})) is False
 
 
+#: The one parameter line of each unit that CUMULUS_CELL_DX splits, as it was before.
+SPLIT_LINES = {
+    "kf.cu": ("        float dx,\n        float dt, float cudt,\n", "        float dx, float dt, float cudt,\n"),
+    "kfcup.cu": ("    float dt,\n    float dx,\n    int ntst,", "    float dt, float dx, int ntst,"),
+    "mskf.cu": ("        float dt,\n        float dx,\n        float cudt,", "        float dt, float dx, float cudt,"),
+}
+
+
+def _without_cell_dx(text, unit):
+    """The unit as it compiles with cumulus_cell_dx off, in the layout it had before that key."""
+    kept, stack = [], []  # one entry per open conditional: None for another macro, else whether this arm is off's
+    for line in text.splitlines(keepends=True):
+        words = line.split()
+        if words and words[0].startswith("#if"):
+            mine = words[1:] == ["CUMULUS_CELL_DX"]
+            stack.append(words[0] == "#ifndef" if mine else None)
+            if mine:
+                continue
+        elif words and words[0] == "#else" and stack[-1] is not None:
+            stack[-1] = not stack[-1]
+            continue
+        elif words and words[0] == "#endif" and stack.pop() is not None:
+            continue
+        if False not in stack:
+            kept.append(line)
+    text = "".join(kept)
+    split, joined = SPLIT_LINES[unit]
+    assert text.count(split) == 1, unit
+    return text.replace(split, joined)
+
+
 @pytest.mark.parametrize("unit", sorted(UNITS))
 def test_without_the_define_every_unit_is_wrfs_subtraction(unit):
-    text = (KERNELS / unit).read_text(encoding="utf-8")
+    text = _without_cell_dx((KERNELS / unit).read_text(encoding="utf-8"), unit)
     bare, floor, digest = UNITS[unit]
     bodies, stripped = _split_blocks(text)
     assert len(bodies) == 1, unit

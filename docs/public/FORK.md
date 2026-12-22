@@ -49,6 +49,7 @@ specifics here.
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
   - [Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request](#noah-mp-follows-wrf-471s-submodule-e5c0859-at-the-users-request)
+  - [Per-cell spacing for cumulus schemes on hex meshes (opt-in)](#per-cell-spacing-for-cumulus-schemes-on-hex-meshes-opt-in)
   - [Blowing-snow sublimation (opt-in, not WRF)](#blowing-snow-sublimation-opt-in-not-wrf)
   - [MPAS-Ocean, MPAS-Seaice and MALI land ice](#mpas-ocean-mpas-seaice-and-mali-land-ice)
   - [Hex atmosphere + MPAS-Ocean (X1, experimental, opt-in)](#hex-atmosphere--mpas-ocean-x1-experimental-opt-in)
@@ -1877,8 +1878,12 @@ output word equals WRF v4.6.1's on a new aerosol/eclipse column oracle
 `tests/test_dudhia_sw_wrf461_parity.py`), in the default and strict
 builds. Without the inputs the kernel gives the same words as before.
 SWRAD has no slope term: WRF applies slope radiation in the surface
-driver. The forecast adapter is unchanged. It still runs without
-chemistry, and during an eclipse it scales its outputs by `1-obscur`.
+driver. The forecast adapter passes the eclipse obscuration (`ecobsc`)
+to the kernel as `obscur`, as WRF 4.6.1 does, instead of scaling its
+outputs afterwards: outside an eclipse (`obscur = 0`) the words are the
+same, and during one the heating, SWDOWN and GSW come from the dimmed
+SOLTOP (so a fully obscured sun returns SWRAD's night path). It still
+runs without chemistry. Other schemes are unchanged.
 
 ## Hex (MPAS) model
 
@@ -2212,13 +2217,15 @@ segments and the move itself follow (R2, R3).
 
 ### In-run adaptive mesh refinement on the hex mesh (in progress)
 
-**Known problem (22 Dec 2026, cause not found yet).** The time stepping an adapting run uses grows grid-scale noise where cells of
+**Known problem, with an opt-in fix (22 Dec 2026).** The time stepping an adapting run uses grows grid-scale noise where cells of
 two time steps meet, near the model top. It was seen on a 120 km global mesh with 55 levels and steps of 90 and
 180 s: over the top five levels, cell-to-cell noise in theta on the rings of cells at the boundary
 reached 0.94 K rms after 1 h (0.73 K with one step for all cells) and 3.7 K after 3 h (0.4 K), with single values up to
-39 K and 46 m/s. The fine class of that mesh was many small patches; graded meshes are not measured yet. To avoid it, run with
-`--forecast-arg=--adaptive-timestep=on`: every cell then takes one step, at up to `dx_max / dx_min` times the cell steps. See
-`components/hex/docs/fullstep-local-timestep.md`.
+39 K and 46 m/s. The fine class of that mesh was many small patches. To avoid it, run with
+`--forecast-arg=--adaptive-timestep=on`: every cell then takes one step, at up to `dx_max / dx_min` times the cell steps. Or take the
+cause away with `WOOF_HEX_LTS_INTERFACE_DAMPING=off`; cause and figures are in
+`components/hex/docs/fullstep-local-timestep.md`. That option has been run with the dynamics alone on fixed meshes; it has not been
+run with full physics, on a moving region or in an `[hex_amr]` run yet.
 
 `[hex_amr]` (`woof/hex/refine_amr.py`) will add, grow and drop refined patches of the hex Voronoi mesh inside one
 run (patch re-optimisation; every generator outside a patch is kept bit for bit). C0, merged: the table and its
@@ -2240,7 +2247,8 @@ at each frame on the mesh that wrote it and keeps one count of firings, held loo
 `woof hex add-nest OUT --watch` starts the nests, and `add-nest OUT --lat --lon` adds one by hand. The nest's boundary
 frames come from every segment, each read with its own grid, on one lat-lon grid at the run's `dx_min_km`. With `[hex_amr]` a
 table can test reflectivity only (`refl`, `storm_object`), its `cadence_s` is a whole number of history frames, and
-the table cannot ride in `--forecast-arg` or the case's `physics_args` (refused by name).
+the table cannot ride in `--forecast-arg` or the case's `physics_args` (refused by name). The looks and the boundary frames were
+checked on a finished run with three meshes; no nest forecast has been run this way from start to finish yet.
 
 `woof hex amr frames RUN --out DIR` writes a run's history frames on one mesh (its first, or that of `--onto FRAME`), so
 ensemble members that refined in different places can be averaged or compared cell by cell. Shared cells keep their words;
@@ -2626,6 +2634,16 @@ This is not a default change: the default
 the glacier energy integrals already use the glacier column's own heat
 capacity, and e5c0859's other edits are dead in WRF or arithmetic-neutral.
 `noahmp_snow_age = "wrf_461"` keeps WRF 4.6.1's daytime-only aging.
+
+### Per-cell spacing for cumulus schemes on hex meshes (opt-in)
+
+`--physics cumulus_cell_dx=true` gives eight cumulus schemes (`cu_physics` 1, 5, 7, 10, 11, 14, 96, 99)
+each cell's own spacing on a graded mesh, where they otherwise read the mesh's one nominal `dx`. Off by
+default, refused in exact mode. A column gives the words of a run whose `dx` is that cell's spacing.
+New SAS (96) needs `nsas_dx_factor=1` with it and Grell-3D (5) `ishallow=1`: without them they read no spacing.
+MPAS v8.4.2 gives Kain-Fritsch each cell's spacing, so on a graded mesh the default (one `dx`) differs from MPAS
+there; the other seven are not in MPAS.
+Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Blowing-snow sublimation (opt-in, not WRF)
 
@@ -4478,7 +4496,9 @@ Magnus factor on kelvin instead of Celsius; woof corrects it by default. On a sy
 oracle needs a patch, because WRFDA cannot read lightning per slot.
 WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
 `--fgat-radar-obs` per slot): WRFDA's file, operator and QC for 3D-Var and
-FGAT, ported from WRFDA 4.8.1. In exact mode it matches compiled WRFDA to 1e-12 in the
+FGAT, ported from WRFDA 4.8.1. `--radar-use rv,rhv` adds rain, snow and
+graupel retrieved from reflectivity, `rqv` humidity in cloud, and `--radar-null-echo` removes rain
+the radar does not see. In exact mode it matches compiled WRFDA to 1e-12 in the
 cost on a synthetic case and on WRFDA's own radar tutorial.
 `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
 `be.dat` from woof or WRF history files (NMC 24 h minus 12 h pairs, or

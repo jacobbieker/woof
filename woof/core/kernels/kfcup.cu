@@ -2356,7 +2356,13 @@ extern "C" __global__ void kfcup_column(
     const float* __restrict__ ttab, const float* __restrict__ qstab,
     const float* __restrict__ the0k, const float* __restrict__ alu,
     float plutop, float rdpr, float rdthk,
-    float dt, float dx, int ntst, int numbins, float thbinsize, float rbinsize,
+    float dt,
+#ifdef CUMULUS_CELL_DX
+    const float* __restrict__ dx_column,
+#else
+    float dx,
+#endif
+    int ntst, int numbins, float thbinsize, float rbinsize,
     float mindeepfreq, float minshallowfreq, int flags,
     float* __restrict__ ws_all, int* __restrict__ status_out,
     int nz, int ncol, int col0)
@@ -2364,6 +2370,9 @@ extern "C" __global__ void kfcup_column(
     const int lt = blockIdx.x * blockDim.x + threadIdx.x;
     const int col = col0 + lt;
     if (col >= ncol) return;
+#ifdef CUMULUS_CELL_DX
+    const float dx = dx_column[col];
+#endif
     KcTable tb{ttab, qstab, the0k, alu, plutop, rdpr, rdthk};
     kc_column(col, lt, lev_in, sca_in, kpbl_in, held, iheld, lev_out, tb, dt, dx, ntst,
               numbins, thbinsize, rbinsize, mindeepfreq, minshallowfreq, flags, ws_all,
