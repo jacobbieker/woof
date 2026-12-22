@@ -5428,6 +5428,7 @@ class PhysicsDriver:
                 atmosphere["u"], atmosphere["v"], atmosphere["theta"],
                 dz_col=atmosphere["dz"])
             kpbl = pbl_top_from_height(atmosphere["dz"], pblh)
+        from woof.core.physics_cell_dx import physics_dx
         # module_pbl_driver.F hands gwdo_gsl spp_pbl and pattern_spp_pbl;
         # the scheme perturbs its variances by the pattern's lowest level.
         rstoch = None
@@ -5436,7 +5437,7 @@ class PhysicsDriver:
         drag.apply_gwd(
             atmosphere, targets[0], targets[1], sina=self.state.sina,
             cosa=self.state.cosa, xland=f["xland"], br=f["br"],
-            pblh=pblh, kpbl=kpbl, dx=float(cfg.dx),
+            pblh=pblh, kpbl=kpbl, dx=physics_dx(cfg, self, pblh.shape),
             dt=float(self.bldt_seconds), rstoch=rstoch)
 
     def _run_myj_pbl(self, atmosphere: Mapping[str, cp.ndarray],

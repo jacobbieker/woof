@@ -3201,6 +3201,12 @@ class RunConfig:
     #: mode, on a lat-lon grid and with a scheme it does not serve.  Appended
     #: last, keyword-only, absent from the restart identity when false.
     cumulus_cell_dx: bool = _config_field(default=False, kw_only=True)
+    #: Hex meshes: the orographic drag reads each cell's own spacing instead
+    #: of the mesh's one nominal ``dx``, as MPAS passes it
+    #: (woof.core.physics_cell_dx).  Refused on a lat-lon grid and where
+    #: nothing reads it.
+    #: Appended last, keyword-only, absent from the restart identity when false.
+    physics_cell_dx: bool = _config_field(default=False, kw_only=True)
 
 
 def _umbrella_resolved_as_in_toml(init):
@@ -11047,10 +11053,11 @@ def validate_run_config(cfg: RunConfig, *, native_fire_ideal: bool = False) -> R
     if type(cfg.wdm7_rain_fall_conserves_water) is not bool:
         raise ConfigurationRefused("wdm7_rain_fall_conserves_water must be true or false")
     _validate_blowing_snow(cfg)
-    from woof.core.cumulus_cell_dx import cell_dx_refusal
-    why = cell_dx_refusal(cfg)
-    if why is not None:
-        raise ConfigurationRefused(why)
+    from woof.core import cumulus_cell_dx, physics_cell_dx
+    for switch in (cumulus_cell_dx, physics_cell_dx):
+        why = switch.cell_dx_refusal(cfg)
+        if why is not None:
+            raise ConfigurationRefused(why)
     from woof.quirk_corrections import check_run_config
     check_run_config(cfg)
     # The quirk-ledger keys (correct-mode findings FQ1-FQ13, FQ16-FQ21)

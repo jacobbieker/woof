@@ -2542,6 +2542,15 @@ each cell's own spacing on a graded mesh, where they otherwise read the mesh's o
 default, refused in exact mode. A column gives the words of a run whose `dx` is that cell's spacing.
 Details: [mpas-seam.md](../mpas-seam.md).
 
+### Per-cell spacing for the orographic drag on hex meshes (opt-in)
+
+`--physics physics_cell_dx=true` gives the orographic drag of the column seam (`gwd_opt` 1 and 3) each
+cell's own spacing on a graded mesh. Otherwise it reads the mesh's finest spacing in every cell: the
+`gwd_opt = 1` stress, which goes as 1/dx, is then too strong in coarse cells, and the GSL suite's
+large-scale drag and blocking, off at 3 km, stay off everywhere. The drag's terrain statistics are
+already made per cell. MPAS v8.4.2 passes both drags each cell's spacing, so exact mode takes the switch.
+Off by default. Details: [mpas-seam.md](../mpas-seam.md).
+
 ### Blowing-snow sublimation (opt-in, not WRF)
 
 `blowing_snow = "dery-yau"` adds the Dery and Yau (2001, 2002) column

@@ -72,6 +72,8 @@ CAMPAIGN_IMPLICIT_RUN_KEYS = {
     "blowing_snow": "off",
     # Per-cell cumulus spacing on hex meshes (opt-in): off in every earlier run.
     "cumulus_cell_dx": False,
+    # Per-cell spacing for the orographic drag on hex meshes (opt-in): likewise.
+    "physics_cell_dx": False,
     # The lateral-boundary hydrometeor envelope (fix/door-10): 25 km is the
     # constant every earlier run served with, so it is absent there; any
     # other value (0 serves the linear table) binds.

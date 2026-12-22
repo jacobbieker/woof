@@ -999,6 +999,9 @@ def restart_identity_payload(exp) -> dict:
         # Per-cell cumulus spacing (opt-in): false is every earlier fingerprint.
         if run.get("cumulus_cell_dx", False) is False:
             run.pop("cumulus_cell_dx", None)
+        # Per-cell spacing for the other column physics (opt-in), likewise.
+        if run.get("physics_cell_dx", False) is False:
+            run.pop("physics_cell_dx", None)
         # The solar generation: wrf_461 is what every earlier fingerprint
         # ran, so it is omitted; the WRF 4.8 default is bound by name.
         if run.get("solar_generation", "wrf_461") == "wrf_461":

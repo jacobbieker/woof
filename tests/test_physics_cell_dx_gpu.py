@@ -1,0 +1,86 @@
+"""``physics_cell_dx`` on the device: the two orographic drags, through the generic column seam.
+
+* Off against on with every spacing equal to the nominal: identical words.
+* Graded: the drag's launch is recorded with the seam's own inputs and
+  replayed once per spacing with one scalar ``dx``; a column's words must be
+  those of the replay at its own spacing.
+"""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+cp = pytest.importorskip("cupy")
+
+import mpas_column_physics_cases as cases  # noqa: E402
+from woof.core import terrain_drag  # noqa: E402
+
+NCOL = 13
+STEPS = 2
+#: 2 to 26 km: below, inside and above GSL's 1-12 and 3-13 km tapers.
+SPACING = np.linspace(2000.0, 26000.0, NCOL).astype(np.float32)
+DRAGS = {
+    "ysu-wrf471": ({"gwd_opt": 1, "gwdo_version": "wrf_471"}, "launch_gwdo"),
+    "ysu-wrf481": ({"gwd_opt": 1, "gwdo_version": "wrf_481"}, "launch_gwdo"),
+    "gsl": ({"gwd_opt": 3}, "launch_gwdo_gsl"),
+}
+
+
+def _seam(drag, on, spacing):
+    physics = dict(cases.selections(("drag",))["drag.gwdo"], **DRAGS[drag][0],
+                   **({"physics_cell_dx": True} if on else {}))
+    return cases.build(physics, ncol=NCOL, dx_column_m=spacing)
+
+
+@pytest.mark.parametrize("drag", sorted(DRAGS))
+def test_a_uniform_mesh_keeps_every_word(drag):
+    uniform = np.full(NCOL, 12000.0, np.float32)
+    off = cases.run(cp, _seam(drag, False, uniform), STEPS, NCOL)
+    on = cases.run(cp, _seam(drag, True, uniform), STEPS, NCOL)
+    for step, (a, b) in enumerate(zip(off, on)):
+        for group in (None, "scalar_rates", "species", "receipt"):
+            left, right = (a, b) if group is None else (a[group], b[group])
+            for name, value in left.items():
+                if isinstance(value, np.ndarray):
+                    assert value.tobytes() == right[name].tobytes(), (
+                        f"{drag} step {step} {name}")
+
+
+def _copy(value):
+    if isinstance(value, cp.ndarray):
+        return value.copy()
+    if isinstance(value, dict):
+        return {key: _copy(item) for key, item in value.items()}
+    if isinstance(value, (tuple, list)):
+        return type(value)(_copy(item) for item in value)
+    return value
+
+
+@pytest.mark.parametrize("drag", sorted(DRAGS))
+def test_a_graded_column_is_the_run_at_its_own_spacing(drag, monkeypatch):
+    name = DRAGS[drag][1]
+    launch, calls = getattr(terrain_drag, name), []
+
+    def record(atmosphere, du, dv, **kwargs):
+        before = _copy(atmosphere), du.copy(), dv.copy(), _copy(kwargs)
+        launch(atmosphere, du, dv, **kwargs)
+        calls.append((before, cp.asnumpy(du), cp.asnumpy(dv)))
+
+    monkeypatch.setattr(terrain_drag, name, record)
+    cases.run(cp, _seam(drag, True, SPACING), STEPS, NCOL)
+    assert calls
+    dragged = spread = 0
+    for (atmosphere, du0, dv0, kwargs), du, dv in calls:
+        np.testing.assert_array_equal(cp.asnumpy(kwargs["dx"]).ravel(), SPACING)
+        dragged += int((du != cp.asnumpy(du0)).any(axis=0).sum())
+        nominal = None
+        for column, spacing in enumerate(SPACING):
+            u, v = du0.copy(), dv0.copy()
+            launch(_copy(atmosphere), u, v, **dict(_copy(kwargs), dx=float(spacing)))
+            u, v = cp.asnumpy(u), cp.asnumpy(v)
+            assert u[..., column].tobytes() == du[..., column].tobytes()
+            assert v[..., column].tobytes() == dv[..., column].tobytes()
+            nominal = u if nominal is None else nominal
+        spread += int((du != nominal).any(axis=0).sum())
+    assert dragged, "no column was dragged, so nothing was compared"
+    assert spread, "the spacing reached nothing"

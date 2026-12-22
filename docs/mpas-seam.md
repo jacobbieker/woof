@@ -158,6 +158,21 @@ seam = run_mpas_column_batch(
   - Not covered: the call interval (`cudt`, STEPCU) and KF's running-mean
     window, which come from the time step and not from `dx`, and every
     non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
+- `physics={"physics_cell_dx": True, ...}` (hex forecasts:
+  `--physics physics_cell_dx=true`) makes the orographic drag read
+  `dx_column_m`. Off by default. It serves `gwd_opt = 1` (every
+  `gwdo_version`) and `gwd_opt = 3`.
+  - `gwd_opt = 1`: the wave stress, its saturation limit and the flow
+    blocking all go as 1/dx, so the profile keeps its shape and the stress
+    scales with the cell. `gwd_opt = 3` (GSL) also tapers its large-scale
+    drag and blocking off between 13 and 3 km, and its small-scale and
+    turbulent form drag between 12 and 1 km.
+  - The terrain statistics both drags read are made per cell already, in a
+    box of the cell's own spacing; the switch changes none of them.
+  - MPAS v8.4.2 passes both drags `len_disp / meshDensity**0.25`, which is
+    what `dx_column_m` holds, so exact mode takes the switch.
+  - Refused by name where no selected scheme reads it, without
+    `dx_column_m` and on a lat-lon domain.
 - `z_interface_nominal_m` is the 1-D nominal vertical mesh. It supplies
   the WRF `fnm/fnp` interface-interpolation weights the legacy RRTMG
   temperature prep consumes.

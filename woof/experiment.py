@@ -5434,11 +5434,13 @@ def build_experiment(raw: dict, source: str) -> ExperimentConfig:
         # RunConfig (p5t1 review F1): same checks, same messages as
         # load_config.
         run = validate_run_config(RunConfig(**kw))
-        if run.cumulus_cell_dx:
-            raise ConfigurationRefused(
-                "cumulus_cell_dx = true is for hex meshes, whose cells differ "
-                "in size (woof hex forecast --physics cumulus_cell_dx=true); a "
-                "lat-lon domain has one dx. Leave it false.")
+        for switch in ("cumulus_cell_dx", "physics_cell_dx"):
+            if getattr(run, switch):
+                from woof.config import ConfigurationRefused
+                raise ConfigurationRefused(
+                    f"{switch} = true is for hex meshes, whose cells differ "
+                    f"in size (woof hex forecast --physics {switch}=true); a "
+                    "lat-lon domain has one dx. Leave it false.")
         bounds = {}
         for bound_key in ("starting_time_step", "max_time_step", "min_time_step"):
             num = getattr(run, bound_key, None)
