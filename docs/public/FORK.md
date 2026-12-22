@@ -722,6 +722,13 @@ words are the same, and preflight, `woof go`, `woof check` and the run door
 choose the rung through one function; the run prints it. Forecasts that fit
 keep four rows and the stored coefficients, and `WOOF_SMAG_UV_FACES`, set
 either way, wins.
+Cost per pass, measured on an RTX A6000 at 600x420x50: nine scalar rows
+take 19.1 ms at four rows, 19.3 at three, 24.1 at two and 34.1 at one; the
+u and v stresses take 6.8 ms with stored coefficients and 26.2 without.
+Scaled to 1797x1057x50 against a 1.70 s step (an estimate, not measured on
+a 96 GB card) that is about 2% of a step at two rows, 7% at one and 15% at
+one row without the coefficients. A nest tree, several cards and the
+prepared-tree doors (met_em, WRF input) do not go down the ladder.
 Their vertical diffusion takes up to eight rows per launch with the
 K and density averages and rdz formed once (`wrf_smag_vd_s_multi`,
 byte-identical; `WOOF_SMAG_VD_MULTI=0` restores one launch per row).
