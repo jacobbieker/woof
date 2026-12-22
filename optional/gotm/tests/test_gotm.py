@@ -188,6 +188,19 @@ def test_the_length_is_a_number_in_correct_mode(tmp_path, reference, monkeypatch
         assert out[key][c, k] == pytest.approx(min(np.sqrt(up * down), limit), rel=1e-6)
 
 
+@pytest.mark.parametrize("name", ["bougeault_andre", gotm.NEGATIVE])
+def test_the_length_stays_a_number_step_after_step(tmp_path, name):
+    """Without the correction both runs are NaN everywhere by the fourth step, the stable columns' too."""
+    case = gotm.make_case(name)
+    pools = case["pools"]
+    for _ in range(4):
+        out = gotm.run_woof(case, tmp_path, woof_e3sm_gotm_length="layer")
+        assert not any(np.isnan(out[field][:-1]).any() for field in gotm.KEEP)
+        for field in (*gotm.STATE, "normalVelocity", "layerThickness"):
+            pools["state"][field] = out[f"state/{field}@2"].copy()
+        pools["tracers"]["activeTracers"] = out["tracers/activeTracers@2"].copy()
+
+
 def test_the_length_correction_leaves_sound_columns_alone(tmp_path, reference):
     name = "bougeault_andre"
     assert not _different(gotm.run_woof(gotm.make_case(name), tmp_path, woof_e3sm_gotm_length="layer"), reference[name])
