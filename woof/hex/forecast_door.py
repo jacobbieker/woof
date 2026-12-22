@@ -5656,7 +5656,8 @@ def run_forecast(arguments: argparse.Namespace) -> int:
         with wave_environment(arguments), wrf_hydro_scope(getattr(arguments, "wrf_hydro", None),
                                                           getattr(arguments, "wrf_hydro_output", None),
                                                           gpu_exchange=getattr(arguments, "wrf_hydro_gpu_exchange",
-                                                                               None)), \
+                                                                               None),
+                                                          version=getattr(arguments, "wrf_hydro_version", None)), \
                 nn_scope, command_scope(arguments, engine="woof hex") as scope:
             result = training_smooth.run(arguments, _run_forecast_with_outputs)
             rc = scope.finish(result) if scope else result
