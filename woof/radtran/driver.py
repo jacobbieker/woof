@@ -62,8 +62,9 @@ class ParametricAerosol:
             raise ValueError("parametric aerosol tau550 must be >= 0")
         if np.any(out["ssa"] < 0.0) or np.any(out["ssa"] > 1.0):
             raise ValueError("parametric aerosol ssa must be in [0, 1]")
-        if np.any(np.abs(out["g"]) >= 1.0):
-            raise ValueError("parametric aerosol g must be in (-1, 1)")
+        # nearer +-1 the Henyey-Greenstein denominator rounds to zero in the forward or backward direction
+        if np.any(np.abs(out["g"]) > 0.999):
+            raise ValueError("parametric aerosol g must be in [-0.999, 0.999]")
         return ParametricAerosol(**out)
 
 

@@ -489,7 +489,8 @@ def provenance() -> dict:
         nvrtc = str(cp.cuda.runtime.runtimeGetVersion())
     return dict(card=card, driver=driver, nvrtc=nvrtc, woof_commit=git("rev-parse", "HEAD"),
                 woof_main=git("merge-base", "HEAD", "refs/remotes/origin/main"),
-                woof_dirty=bool(git("status", "--porcelain", "--untracked-files=no", "--", "woof", "tools")),
+                woof_dirty=bool(git("status", "--porcelain", "--untracked-files=no", "--", "woof", "tools",
+                                str(Path(__file__).resolve()))),
                 numerics="strict")
 
 

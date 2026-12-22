@@ -27,7 +27,7 @@ def test_angstrom_law_and_broadcast():
     assert np.all(driver.parametric_optics(pa, 550.0)[0] == 0.2)
 
 
-@pytest.mark.parametrize("field,value", [("tau550", -0.1), ("tau550", np.nan), ("ssa", 1.5), ("g", 1.0),
+@pytest.mark.parametrize("field,value", [("tau550", -0.1), ("tau550", np.nan), ("ssa", 1.5), ("g", 1.0), ("g", -0.9999),
                                          ("angstrom", np.inf)])
 def test_refusals_by_name(field, value):
     kw = dict(tau550=0.1, angstrom=1.0, ssa=0.9, g=0.6)
