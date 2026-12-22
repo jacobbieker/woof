@@ -467,6 +467,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     ``checkpoint(label)``, when given, is called where the dev trace dumps.
     With land ice or subglacial runoff on, the caller runs
     :func:`land_ice.pre_step` before each step, ahead of the eddies'.
+    With tides on, it runs :func:`tides.pre_step` too, and holds the days from
+    the run's start to the step's in ``diagnostics/daysSinceStartOfSim``.
     With GM or the submesoscale eddies on, the caller runs :func:`eddy.init`
     once and :func:`eddy.pre_step` before each step (as :func:`run_case`
     does): the step reads their bolus and mixed-layer eddy velocities.

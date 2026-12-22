@@ -12,8 +12,8 @@ releases and is kept as upstream wrote it.
   `config_use_topographic_wave_drag`; all off by default). Word-exact against E3SM v3.2.0 in exact
   mode. Corrections on in correct mode: `woof_e3sm_tidal_reference_day`, `woof_e3sm_tidal_ssh`,
   `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`. A caller that steps the lane itself
-  runs `tides.wave_drag_init` after the first diagnostics and `tides.pre_step` before each step. No
-  default change.
+  runs `tides.wave_drag_init` after the first diagnostics and `tides.pre_step` before each step, and
+  advances `diagnostics/daysSinceStartOfSim` after each step. No default change.
 - MPAS-Ocean, E3SM lane: frazil ice formation (`config_use_frazil_ice_formation`, off by default).
   Word-exact against E3SM v3.2.0 in exact mode, in all four integrators. Correction
   `woof_e3sm_frazil_skipped_columns` (on in correct mode): a column the routine skips keeps its

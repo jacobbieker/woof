@@ -19,7 +19,14 @@
 :func:`init` runs once with the integrator's init, :func:`wave_drag_init`
 once after the starting state's diagnostics (it reads
 ``layerThickEdgeMean``), :func:`pre_step` before each step, after
-:func:`.land_ice.pre_step`.
+:func:`.land_ice.pre_step`. The clock is the caller's: through step n
+``diagnostics/daysSinceStartOfSim`` holds the days from the run's start to the
+step's start, as ``ocn_timestep`` leaves it after each step. Left at zero, the
+potential's ramp keeps the tide at zero and the boundary's level stands still.
+
+The start-up angles (:func:`_orbit`) are correctly rounded, so the same on
+every host; a libm can be one unit in the last place away, so E3SM's own words
+at another reference time than the oracle's can differ by that.
 
 Corrections (correct mode; the first value is E3SM's, in exact mode):
 
@@ -42,7 +49,6 @@ Corrections (correct mode; the first value is E3SM's, in exact mode):
 """
 from __future__ import annotations
 
-from datetime import date
 from decimal import Decimal, localcontext
 from functools import lru_cache
 from importlib.resources import files
@@ -57,6 +63,8 @@ from woof.hex.mpas_ocean.tend_v842 import launch_options
 
 from . import constants, land_ice
 
+#: E3SM's two calendars, and v8.4.2's name for the second
+CALENDARS = ("gregorian", "noleap", "gregorian_noleap")
 DAY_KEY, SSH_KEY = "woof_e3sm_tidal_reference_day", "woof_e3sm_tidal_ssh"
 TRACER_KEY, DEPTH_KEY = "woof_e3sm_tidal_source_tracers", "woof_e3sm_wave_drag_depth"
 _CORRECTED = {DAY_KEY: "calendar", SSH_KEY: "once", TRACER_KEY: "carry", DEPTH_KEY: "column"}
@@ -255,13 +263,17 @@ def _adjust_angle(x: float) -> float:
 
 def reference_day(configs: dict) -> tuple[int, int, int]:
     """Year, day of the year (from 1) and hour of ``config_tidal_potential_reference_time``."""
-    text = _text(configs, "config_tidal_potential_reference_time")
+    text, calendar = (_text(configs, k) for k in ("config_tidal_potential_reference_time", "config_calendar_type"))
+    if calendar not in CALENDARS:
+        raise ConfigurationRefusal(knob="config_calendar_type", value=calendar,
+                                   reason="E3SM stops: not a calendar", declaration="'gregorian' | 'noleap'")
     try:
         year, month, day, hour = int(text[:4]), int(text[5:7]), int(text[8:10]), int(text[11:13] or 0)
-        noleap = _text(configs, "config_calendar_type") == "gregorian_noleap"
-        # a common year for a calendar without leap days
-        base = 2001 if noleap else year
-        return year, (date(base, month, day) - date(base, 1, 1)).days + 1, hour
+        leap = calendar == "gregorian" and year % 4 == 0 and (year % 100 != 0 or year % 400 == 0)
+        months = (31, 29 if leap else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
+        if not (1 <= month <= 12 and 1 <= day <= months[month - 1] and 0 <= hour <= 24):
+            raise ValueError(f"no such date in the {calendar!r} calendar")
+        return year, sum(months[:month - 1]) + day, hour
     except ValueError as error:
         raise ConfigurationRefusal(knob="config_tidal_potential_reference_time", value=text, reason=str(error),
                                    declaration="'YYYY-MM-DD_HH:MM:SS'") from None

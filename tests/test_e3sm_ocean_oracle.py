@@ -1212,9 +1212,17 @@ def test_the_tides_reference_day_is_the_calendars(day, sun, moon):
     exact, right = (tides.constituent_factors({**config, tides.DAY_KEY: v}) for v in ("e3sm", "calendar"))
     m2 = np.degrees(exact["NodalPhase"][0] - right["NodalPhase"][0]) % 360.0
     assert abs(m2 - (360.0 - 24.38)) < 0.05  # 2(h - s)'s change in a day
-    noleap = tides.reference_day({**config, "config_calendar_type": "gregorian_noleap",
-                                  "config_tidal_potential_reference_time": "2012-03-01_00:00:00"})
-    assert noleap[1] == 60
+    # E3SM's calendars are 'gregorian' and 'noleap' (its default); v8.4.2 names the second 'gregorian_noleap'
+    for calendar, day_of_year in (("gregorian", 303), ("noleap", 302), ("gregorian_noleap", 302)):
+        assert tides.reference_day({**config, "config_calendar_type": calendar,
+                                    "config_tidal_potential_reference_time": "2012-10-29_07:00:00"}) == (
+            2012, day_of_year, 7)
+    assert tides.reference_day({**config, "config_tidal_potential_reference_time": "0000-03-01_00:00:00"})[:2] == (0, 61)
+    for knob, value in (("config_calendar_type", "360day"),
+                        ("config_tidal_potential_reference_time", "2011-02-29_00:00:00"),
+                        ("config_tidal_potential_reference_time", "2011-13-01_00:00:00")):
+        with pytest.raises(ConfigurationRefusal, match=knob):
+            tides.reference_day({**config, knob: value})
 
 
 def test_the_split_implicit_step_takes_the_tide_once(monkeypatch):
@@ -1346,9 +1354,17 @@ def test_tides_without_their_libm_fields_or_init_are_refused(monkeypatch):
 @pytest.mark.parametrize("name", TIDE_CASES)
 def test_the_tides_run_in_correct_mode_without_the_opt_in(monkeypatch, name):
     monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
-    out = split_step.run_case(_case(name), physics_mode="correct")
+    case = _case(name)
+    out = split_step.run_case(case, physics_mode="correct")
     for field in ("state/normalVelocity@2", "state/layerThickness@2", "tracers/activeTracers@2"):
         assert np.isfinite(out[field]).all(), field
+    still = {knob: False for knob in ("config_use_tidal_potential_forcing", "config_use_tidal_forcing",
+                                      "config_use_topographic_wave_drag") if case["config"].get(knob)}
+    assert still
+    for knob in still:  # each of the case's options moves the water
+        off = split_step.run_case({**case, "config": {**case["config"], knob: False}}, physics_mode="correct")
+        assert max(np.abs(out[f] - off[f]).max() for f in ("state/normalVelocity@2", "state/layerThickness@2")) \
+            > 1.0e-9, knob
 
 
 RK4_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_rk4_"))
