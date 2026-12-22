@@ -413,9 +413,20 @@ def rrtmgp_fast_layers_fit(layers: int) -> bool:
     kernel alone, the host backend has no bound, and an AMD device's is larger
     and unmeasured, so none of those is held to it.  ``cpu`` is: it only
     checks a run meant for a card."""
+    return int(layers) <= MAX_RRTMGP_FAST_LAYERS or not _cuda_compiles_kernels()
+
+
+def _cuda_compiles_kernels() -> bool:
+    """Whether a run here compiles for CUDA, without installing a backend.
+
+    Once a facade is installed ``import cupy`` finds it, so with the variable
+    unset the installed backend answers, not ``requested``."""
+    import os
+
     from woof import backend
-    return (int(layers) <= MAX_RRTMGP_FAST_LAYERS
-            or backend.requested() not in ("cuda", "hip-nvidia", "cpu"))
+    named = os.environ.get(backend.ENV, "").strip()
+    name = backend.requested() if named else backend._active or backend.requested()
+    return name in ("cuda", "hip-nvidia", "cpu")
 
 
 def rrtmgp_fast_requested() -> str | None:

@@ -80,6 +80,11 @@ def test_a_column_the_fast_solvers_cannot_compile_is_refused_by_name(monkeypatch
             m.setenv("WOOF_BACKEND", held)
             with pytest.raises(PhysicsVerticalPreflightError):
                 check(cfg(top + 1), p_top=5000.0)
+        # A Mac names no backend: the installed one answers.
+        from woof import backend
+        m.delenv("WOOF_BACKEND")
+        m.setattr(backend, "_active", "mlx")
+        check(cfg(top + 1), p_top=5000.0)
     # Off by name wins over the umbrella switch.
     monkeypatch.setenv("GPUWM_RRTMG_FAST", "0")
     check(cfg(256), p_top=5000.0)
@@ -87,10 +92,10 @@ def test_a_column_the_fast_solvers_cannot_compile_is_refused_by_name(monkeypatch
 
 @pytest.mark.gpu
 def test_the_fast_layer_bound_is_the_compilers(monkeypatch):
-    from woof import backend
-    from woof.physics_vertical_contract import MAX_RRTMGP_FAST_LAYERS as top
+    from woof.physics_vertical_contract import (
+        MAX_RRTMGP_FAST_LAYERS as top, _cuda_compiles_kernels)
 
-    if backend.requested() not in ("cuda", "hip-nvidia"):
+    if not _cuda_compiles_kernels():
         pytest.skip("CUDA's shared-memory limit")
     _clear(monkeypatch)
     build = lambda n: physics_fast.get_kernel(  # noqa: E731
