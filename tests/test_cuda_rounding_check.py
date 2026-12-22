@@ -638,7 +638,10 @@ def compiled_rounding_audit(tmp_path_factory):
     # controls, the default referee glibc. tests/conftest.py names strict for
     # the battery, which would audit (and fail on) the strict compositions.
     environment["GPUWM_NUMERICS"] = "fast"
-    for variable in ("GPUWM_WRF_EXACT", "GPUWM_WRF_GLIBC", "WOOF_FMAD_OFF"):
+    # conftest marks the test process as inside a WOOF door (WOOF_FAST_DEFAULTS), which patches some sources in
+    # memory; the baseline is of the sources as shipped, what the tool compiles when run by hand.
+    for variable in ("GPUWM_WRF_EXACT", "GPUWM_WRF_GLIBC", "WOOF_FMAD_OFF", "WOOF_FAST_DEFAULTS",
+                     "GPUWM_FAST_DEFAULTS"):  # both spellings: woof copies either onto the other
         environment.pop(variable, None)
     probe = subprocess.run([sys.executable, "-m", "tools.cuda_rounding_check", "--compiler-info"],
                            cwd=ROOT, env=environment, capture_output=True, text=True, timeout=600)

@@ -245,7 +245,7 @@ def _togrid(x: float, ib: int, ie: int):
 
 
 def lightning_obs(source, proj, xb: dict, *, options: LightningOptions | None = None,
-                  libm: str = "correctly-rounded") -> WrfdaObs:
+                  libm: str = "correctly-rounded", edge: str = "refuse") -> WrfdaObs:
     """``da_read_obs_lightning``: the reports inside the domain with their pseudo-observations.
 
     ``source`` is a path or a :class:`LightningFile`; ``proj`` the first guess's
@@ -253,8 +253,11 @@ def lightning_obs(source, proj, xb: dict, *, options: LightningOptions | None = 
     (the analysis-time first guess, also in FGAT and 4D-Var): ``t``, ``q``, ``qs`` and ``terr``.  Returns a
     :class:`~woof.da.var.obs_wrfda.WrfdaObs` with one type, ``lightning`` (fields ``w``, ``div``, ``qv``
     holding the observed values; coordinate ``height``, the file's).  No time window applies (WRFDA reads
-    every report).
+    every report).  A report whose divergence stencil leaves the domain is refused; ``edge="missing"`` reads
+    it without its divergence (``multi_inc = 2``, which then calls :func:`check_edges`).
     """
+    if edge not in ("refuse", "missing"):
+        raise ValueError(f"edge must be 'refuse' or 'missing', not {edge!r}")
     o = options or LightningOptions()
     lm = _libm(libm)
     f = source if isinstance(source, LightningFile) else read_ob_lightning(source)
@@ -290,15 +293,15 @@ def lightning_obs(source, proj, xb: dict, *, options: LightningOptions | None = 
         zlcl = min(3000.0, zlcl)
         use_div = o.use_div and rate >= o.min_flashrate
         if use_div and (i + 2 > nx or j + 2 > ny):
-            raise ValueError(f"lightning report at {r.lat}, {r.lon} (i={i}, j={j}): its divergence stencil "
-                             f"leaves the {nx}x{ny} domain (WRFDA reads its halo there); drop reports within two "
-                             "points of the east and north edges")
+            if edge == "refuse":
+                raise ValueError(_edge_message(r.lat, r.lon, i, j, nx, ny))
+            use_div = False
         for k in range(nlev):
             if rate >= o.min_flashrate and k > 0:
                 w = wmax * coff[k]
                 fw = (w, 0, max(1.0, 0.20 * abs(w)))
                 d = -wmax * (coff[k] - coff[k - 1]) / (height[k] - height[k - 1])
-                fd = (d, 0, max(0.0001, 0.20 * abs(d)))
+                fd = (d, 0 if use_div else MISSING_DATA, max(0.0001, 0.20 * abs(d)))
             else:
                 fw = fd = (MISSING_R, MISSING_DATA, MISSING_R)
             if rate >= 10.0 and r.rh_indicator > -1 and zlcl <= height[k] <= 15000:
@@ -333,6 +336,22 @@ def lightning_obs(source, proj, xb: dict, *, options: LightningOptions | None = 
             for v, (a, b, c) in fields.items()}
     t = ObsType("lightning", inf, {"height": np.asarray(coords["height"], dtype=np.float64)}, flds)
     return WrfdaObs(types={"lightning": t}, ntotal={"lightning": ntotal}, analysis_minutes=0.0)
+
+
+def _edge_message(lat, lon, i, j, nx, ny) -> str:
+    return (f"lightning report at {lat}, {lon} (i={i}, j={j}): its divergence stencil leaves the {nx}x{ny} domain "
+            "(WRFDA reads its halo there); drop reports within two points of the east and north edges")
+
+
+def check_edges(obs: WrfdaObs, xb: dict) -> None:
+    """Refuse a report that uses a divergence whose stencil leaves the domain (``multi_inc = 2``: the use is
+    stage 1's, known once its files are read)."""
+    nx, ny = np.asarray(xb["t"]).shape[:2]
+    t = obs.types["lightning"]
+    for r in range(t.nlocal):
+        i, j = int(t.info["i"][r]), int(t.info["j"][r])
+        if (i + 2 > nx or j + 2 > ny) and (t.fields["div"].qc[t.offsets[r]:t.offsets[r + 1]] >= 0).any():
+            raise ValueError(_edge_message(float(t.info["lat"][r]), float(t.info["lon"][r]), i, j, nx, ny))
 
 
 def lightning_obs_fgat(sources: Sequence, proj, xb: dict, **kw) -> WrfdaObs:

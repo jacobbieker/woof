@@ -49,8 +49,11 @@ the L1 gate, here for every caller of this door.  Only those two; every
 other refusal of the door stands.
 
 The window covers one boundary interval: a window past the boundary
-file's first interval is refused (the window's TL tables are that
-interval's, as WRFDA's TL perturbs only the current interval's).
+file's first interval is refused, as WRFDA refuses it (``init_4dvar``, "In
+4D-Var assimilation window, lateral boundary update is not allowed").
+``multi_interval=True`` (opt-in, woof's own) runs it over as many intervals
+as it needs, each step on its interval's tables
+(:mod:`woof.da.var.window4d`, "Several boundary intervals").
 
 Derived from WRFDA 4.8.1 (``var/da/da_4dvar/da_nl_model.inc``,
 ``var/da/da_main/da_solve.inc``), public domain; see
@@ -189,15 +192,38 @@ def _stamp(times: str, seconds: float) -> str:
     return t.strftime("%Y-%m-%d_%H:%M:%S")
 
 
-def _first_interval(bounds):
-    return dataclasses.replace(bounds, intervals=bounds.intervals[:1])
+def _window_intervals(bounds, seconds: float) -> int:
+    """How many of ``bounds``' intervals a window of ``seconds`` from the first's start runs over."""
+    first = bounds.intervals[0]
+    t0 = float(first.start_seconds)
+    if float(first.end_seconds) - t0 >= seconds - 1e-6:
+        return 1   # a streamed series is not read past its first interval
+    return max(1, sum(1 for iv in bounds.intervals if float(iv.start_seconds) - t0 < seconds - 1e-6))
 
 
 def add_tables(bounds, tables: dict):
     """``bounds`` (``LateralBoundaries``) with ``tables`` (the window's
     names, ``lbc_<field>_<side>`` and ``..._t``, host arrays) added to its
     first interval's values and tendencies: the tables the next loop's
-    nonlinear run reads (da_transfer_xatowrf.inc:665-727)."""
+    nonlinear run reads (da_transfer_xatowrf.inc:665-727).  Names ending
+    ``@<j>`` (a window over several intervals) go to interval ``j``."""
+    later: dict = {}
+    for n in [n for n in tables if "@" in n]:
+        name, j = n.rsplit("@", 1)
+        later.setdefault(int(j), {})[name] = tables[n]
+    if later:
+        ivs = list(_add_tables(bounds, {n: v for n, v in tables.items() if "@" not in n}).intervals)
+        for j, tab in sorted(later.items()):
+            if j >= len(ivs):
+                raise ValueError(f"boundary increments for interval {j}; the forecast has {len(ivs)}")
+            one = _add_tables(dataclasses.replace(bounds, intervals=(ivs[j],)), tab)
+            ivs[j] = one.intervals[0]
+        return dataclasses.replace(bounds, intervals=tuple(ivs))
+    return _add_tables(bounds, tables)
+
+
+def _add_tables(bounds, tables: dict):
+    """:func:`add_tables` on the first interval."""
     from woof.ingest.lateral_bc import BoundaryInterval, FieldBoundary, SideBoundary
 
     if not tables:
@@ -344,12 +370,14 @@ class ForecastModel:
     simplified set; WRFDA's adiabatic lane, whose ``diff_opt 0`` woof's
     forecast refuses, runs it).  ``scheme_selectors``: the wrfinput door's
     generation selectors (``mu_relax_generation`` ...).  ``write``:
-    progress lines.
+    progress lines.  ``multi_interval``: allow a window past the boundary
+    file's first interval (module docstring).
     """
 
     def __init__(self, first_guess, boundary, namelist_text: str, work, *, nslots: int, steps_per_slot: int,
                  time_step: int, window: bool = True, nonlinear: str = "forecast",
-                 scheme_selectors: dict | None = None, write: Callable[[str], None] | None = None):
+                 scheme_selectors: dict | None = None, write: Callable[[str], None] | None = None,
+                 multi_interval: bool = False):
         if nslots < 2 or steps_per_slot < 1:
             raise ValueError(f"nslots {nslots} and steps_per_slot {steps_per_slot}: the window needs at least two "
                              "slots and one step per slot")
@@ -366,6 +394,7 @@ class ForecastModel:
         self.with_window = bool(window)
         self.nonlinear = nonlinear
         self.selectors = dict(scheme_selectors or {})
+        self.multi_interval = bool(multi_interval)
         self.write = write or (lambda line: None)
         self.overrides = lane_overrides(namelist_text)
         if nonlinear == "forecast" and self.overrides["diff_opt0"]:
@@ -398,12 +427,23 @@ class ForecastModel:
                              "(WRFDA's time_step drives the nonlinear, TL and AD models alike)")
         if bool(getattr(cfg, "use_adaptive_time_step", False)):
             raise ValueError("4D-Var: use_adaptive_time_step; WRFDA's 4D-Var models step at the fixed time_step")
-        iv = inputs.boundaries.intervals[0]
-        if float(iv.end_seconds - iv.start_seconds) < self.nsteps * self.time_step - 1e-6:
-            raise NotImplementedError(
-                f"4D-Var: the window ({self.nsteps * self.time_step} s) runs past the boundary file's first "
-                f"interval ({iv.end_seconds - iv.start_seconds:g} s); the window's TL tables are one interval's")
+        self._check_intervals(inputs.boundaries)
         return inputs, cfg
+
+    def _check_intervals(self, boundaries) -> None:
+        """Refuse a window past the first boundary interval (past the last, with ``multi_interval``)."""
+        iv = boundaries.intervals[0]
+        seconds = self.nsteps * self.time_step
+        if float(iv.end_seconds - iv.start_seconds) < seconds - 1e-6:
+            if not self.multi_interval:
+                raise NotImplementedError(
+                    f"4D-Var: the window ({seconds} s) runs past the boundary file's first interval "
+                    f"({iv.end_seconds - iv.start_seconds:g} s), which WRFDA refuses (init_4dvar); woof's own "
+                    "window over several intervals is opt-in (multi_interval=True, --var4d-multi-interval)")
+            last = boundaries.intervals[-1]
+            if float(last.end_seconds - iv.start_seconds) < seconds - 1e-6:
+                raise ValueError(f"4D-Var: the window ({seconds} s) runs past the boundary file's last interval "
+                                 f"(its end, {last.end_seconds - iv.start_seconds:g} s)")
 
     def _build_window(self, inputs, cfg, state) -> None:
         """The binary64 window on the start state and the first interval's
@@ -421,14 +461,16 @@ class ForecastModel:
         if not int(cfg.mp_physics) and getattr(wstate, "qc", None) is not None:
             wstate.qc[...] = 0
             wstate.qr[...] = 0
-        attach_lateral_boundaries(wstate, _first_interval(inputs.boundaries))
+        n = _window_intervals(inputs.boundaries, self.nsteps * self.time_step)
+        attach_lateral_boundaries(wstate, dataclasses.replace(inputs.boundaries,
+                                                              intervals=inputs.boundaries.intervals[:n]))
         if self.physics is not None:
             xl = _xland(state)
             if xl is None:
                 raise RuntimeError("the forecast's physics driver has no xland field")
             wstate.physics = types.SimpleNamespace(fields={"xland": cp.asarray(xl).copy()})
         self.window = W.Window(wstate, cfg, self.nsteps, dtype=np.float64, physics=self.physics,
-                               checkpoint_every=1)
+                               checkpoint_every=1, intervals="one" if n == 1 else "many")
 
     def run(self, it: int, start) -> Trajectory:
         """Loop ``it``'s nonlinear run from ``start`` (loop 1: the first
