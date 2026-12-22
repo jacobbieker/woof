@@ -3452,6 +3452,13 @@ def microphysics_init_problem(backend_row, init) -> str | None:
             "climatology) or supply an init that carries nwfa and nifa")
 
 
+def _row_option(backend_row, key: str) -> bool:
+    """A WOOF key the generic column seam's row was resolved with; False for a row that carries none."""
+
+    from .cuda_suite_physics_v841 import row_physics
+    return bool(row_physics(backend_row.name).get(key, False))
+
+
 def microphysics_table_problem(backend_row) -> str | None:
     """The coefficient tables the selected microphysics reads, or a problem.
 
@@ -3499,11 +3506,15 @@ def microphysics_table_problem(backend_row) -> str | None:
             if number == 38:
                 from woof import tables
                 from woof.physics_compat import thompson_hail_table_root
-                from woof.thompson_density_tables import stage_hail_table_for_run
+                from woof.thompson_density_tables import prepare_thompson_hail_tables, stage_hail_table_for_run
 
                 # The aerosol half of the call reads the classic root too (the mp28 set), beside the hail root.
                 tables.ensure(["thompson28"])
-                stage_hail_table_for_run(thompson_hail_table_root())
+                root = stage_hail_table_for_run(
+                    thompson_hail_table_root(), force_read=_row_option(backend_row, "force_read_thompson"))
+                if _row_option(backend_row, "force_read_thompson"):
+                    # Read-only: nothing was staged, and a missing table refuses here, not in the first step.
+                    prepare_thompson_hail_tables(str(root), force_read=True)
             elif number == 55:
                 from woof.core.ishmael import require_tables
 

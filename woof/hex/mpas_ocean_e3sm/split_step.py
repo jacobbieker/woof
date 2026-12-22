@@ -63,7 +63,7 @@ Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
 ``woof_e3sm_ab2_filtered_thickness`` (AB2's recomputed thickness takes the
 high-frequency thickness, which E3SM leaves out there though the tracer
 tendency's vertical transport had it, so a uniform tracer would not stay
-uniform); exact mode is E3SM's arithmetic word for word. What the lane does not carry (GOTM, the full
+uniform); exact mode is E3SM's arithmetic word for word. What the lane does not carry (the full
 self-attraction and loading, columns below the top) is refused by name (:func:`check_config`, :func:`tendency.check_mesh`).
 """
 from __future__ import annotations
@@ -92,7 +92,6 @@ from . import tendency, tracer_advection, vertical_remap, vmix
 #: refuse; tools/e3sm_ocean_oracle/stubs_unported.F90), with the value the
 #: lane carries
 NOT_COMPILED = {
-    "config_use_gotm": False,
     "config_use_ecosysTracers": False,
     "config_use_DMSTracers": False,
     "config_use_MacroMoleculesTracers": False,
@@ -701,7 +700,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     diag(2)
     ck("diagA")
     vmix.vmix_implicit(dt=dt, mesh=m, state=state_at(2), tracers=tracers_at(2), diagnostics=d, forcing=f,
-                       configs=configs, launch=_launch, tracers_level1=tr["activeTracers"], tracers_surface_flux=tsf)
+                       configs=configs, launch=_launch, tracers_level1=tr["activeTracers"], tracers_surface_flux=tsf,
+                       state_pool=st)
     ck("vmix")
     if remap:
         vertical_remap.remap_state(mesh=m, state=st, tracers=tr["activeTracers@2"], vertical_mesh=vm, diagnostics=d,
@@ -1137,6 +1137,7 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
                             diagnostics=dev["diagnostics"], forcing=dev["forcing"], vertical_mesh=dev["verticalMesh"],
                             configs=configs)
     tides.wave_drag_init(pools=dev, configs=configs)
+    vmix.gotm_cold_start(mesh=dev["mesh"], state=st, configs=configs)
     # ocn_forward_mode_run before ocn_timestep (the driver's GM_init ran at its init)
     frazil.pre_step(dt=case["dt"], mesh=dev["mesh"], state=st, tracers=tr, diagnostics=dev["diagnostics"],
                     forcing=dev["forcing"], configs=configs)

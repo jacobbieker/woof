@@ -300,6 +300,17 @@ def soil_levels_for(row_name: str) -> int:
     return int(_suite_for_row(row_name)["n_soil_levels"])
 
 
+def row_physics(row_name: str) -> Mapping[str, Any]:
+    """The WOOF keys a generic-seam row was resolved with; empty for every other row.
+
+    Only a row carrying them is judged by WOOF's own vertical preflight when its seam is sealed."""
+
+    for suite in _all_profiles().values():
+        if suite["backend_row"] == row_name:
+            return suite.get("physics") or {}
+    return {}
+
+
 def microphysics_for(row_name: str) -> str:
     """The species row name the row's seam carries (an engine row such as
     ``mp_wsm6@6`` when the selection transports more than the declared row,
@@ -836,6 +847,9 @@ class SealedSuiteConstructorV841:
         from . import correct_mode
 
         correct = correct_mode.sealed_scalars(values)
+        if physics.get("cumulus_cell_dx") and not correct:
+            from woof.core.cumulus_cell_dx import EXACT_REFUSAL
+            raise ValueError(EXACT_REFUSAL)
         if correct:
             # A gap (engine without correct mode) leaves the settings empty;
             # the backend's receipt names it (suite_correct_mode_receipt).

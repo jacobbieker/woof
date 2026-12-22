@@ -2356,7 +2356,13 @@ extern "C" __global__ void kfcup_column(
     const float* __restrict__ ttab, const float* __restrict__ qstab,
     const float* __restrict__ the0k, const float* __restrict__ alu,
     float plutop, float rdpr, float rdthk,
-    float dt, float dx, int ntst, int numbins, float thbinsize, float rbinsize,
+    float dt,
+#ifdef CUMULUS_CELL_DX
+    const float* __restrict__ dx_column,
+#else
+    float dx,
+#endif
+    int ntst, int numbins, float thbinsize, float rbinsize,
     float mindeepfreq, float minshallowfreq, int flags,
     float* __restrict__ ws_all, int* __restrict__ status_out,
     int nz, int ncol, int col0)
@@ -2364,6 +2370,9 @@ extern "C" __global__ void kfcup_column(
     const int lt = blockIdx.x * blockDim.x + threadIdx.x;
     const int col = col0 + lt;
     if (col >= ncol) return;
+#ifdef CUMULUS_CELL_DX
+    const float dx = dx_column[col];
+#endif
     KcTable tb{ttab, qstab, the0k, alu, plutop, rdpr, rdthk};
     kc_column(col, lt, lev_in, sca_in, kpbl_in, held, iheld, lev_out, tb, dt, dx, ntst,
               numbins, thbinsize, rbinsize, mindeepfreq, minshallowfreq, flags, ws_all,
@@ -2387,12 +2396,12 @@ extern "C" __global__ void kfcup_pack(
     const float* xland, const float* pblh, int cells, int columns) {
     int i=blockIdx.x*blockDim.x+threadIdx.x;
     if (i<cells) {
-        lev[0*cells+i]=u[i]; lev[1*cells+i]=v[i];
-        lev[2*cells+i]=th[i]; lev[3*cells+i]=t[i];
-        lev[4*cells+i]=dz[i]; lev[5*cells+i]=p[i];
-        lev[6*cells+i]=pi[i]; lev[7*cells+i]=rho[i];
-        lev[8*cells+i]=qv[i]; lev[9*cells+i]=z[i];
-        lev[10*cells+i]=zw[i]; lev[11*cells+i]=avg[i];
+        lev[(size_t)0*cells+i]=u[i]; lev[(size_t)1*cells+i]=v[i];
+        lev[(size_t)2*cells+i]=th[i]; lev[(size_t)3*cells+i]=t[i];
+        lev[(size_t)4*cells+i]=dz[i]; lev[(size_t)5*cells+i]=p[i];
+        lev[(size_t)6*cells+i]=pi[i]; lev[(size_t)7*cells+i]=rho[i];
+        lev[(size_t)8*cells+i]=qv[i]; lev[(size_t)9*cells+i]=z[i];
+        lev[(size_t)10*cells+i]=zw[i]; lev[(size_t)11*cells+i]=avg[i];
     }
     if (i<columns) {
         sfc[i]=ht[i]; sfc[columns+i]=hfx[i];

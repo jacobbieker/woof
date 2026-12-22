@@ -2113,17 +2113,23 @@ def _launch_stream_recorded() -> bool:
     return _ad_seams.HANDLER is not None or _launch_observer.OBSERVER is not None
 
 
+def smag_w_faces_requested() -> bool:
+    """``GPUWM_SMAG_W_STRESS_CACHE`` (default on)."""
+    return (os.environ.get("GPUWM_SMAG_W_STRESS_CACHE", "1").strip().lower()
+            not in ("", "0", "false", "no", "off"))
+
+
 def _smag_w_stress_cache_selected() -> bool:
-    """``GPUWM_SMAG_W_STRESS_CACHE=1``: experimental, off by default.
+    """The stored-deformation W route, on unless ``GPUWM_SMAG_W_STRESS_CACHE=0``.
 
     Reads the switch at each launch.  While a launch stream is recorded (an
     attached ad_seams handler or launch observer: woof.ad's observer and
     the regional adjoint's reference and session), the reference
     ``wrf_smag_hd_w`` launch is kept, because their handlers know that
-    kernel and not the two face kernels.  Not word for word the reference
-    under default numerics on real data (smag2d_wfaces.cu header).
+    kernel and not the two face kernels.  Both routes write the same words
+    (smag2d_wfaces.cu header).
     """
-    return (_env_flag("GPUWM_SMAG_W_STRESS_CACHE")
+    return (smag_w_faces_requested()
             and _ad_seams.HANDLER is None and _launch_observer.OBSERVER is None)
 
 @_ad_seam('dycore.launch_wrf_smag2d_hd')
@@ -2156,8 +2162,8 @@ def launch_wrf_smag2d_hd(state: DomainState, cfg: RunConfig, f, xk, tend,
     nlev, nys, nxs = f.shape
     grid = ((nxs + _TPB - 1) // _TPB, nys, nlev)
     if stagger == "z" and _smag_w_stress_cache_selected():
-        # Experimental, opt-in: each face's shear deformation once, then the
-        # unchanged stress arithmetic (smag2d_wfaces.cu).  The
+        # Each face's shear deformation once, then the unchanged stress
+        # arithmetic (smag2d_wfaces.cu).  The
         # two face workspaces are dead here: every caller launches W after
         # the u/v stresses have consumed (and, on the default path, copied
         # out of) diff6_x/diff6_y, and each later user writes them first.
@@ -2198,7 +2204,7 @@ def launch_wrf_smag2d_hd(state: DomainState, cfg: RunConfig, f, xk, tend,
         payload = ([xk, d11, d12, tend] if stagger == "x"
                    else [xk, d22, d12, tend])
     else:
-        # W takes wrf_smag_hd_w in every mode.  449e3d697 made
+        # W without its stored faces takes wrf_smag_hd_w.  449e3d697 made
         # DIFFUSION_ENABLED true whenever WRF_EXACT is off, so the former
         # wrf_smag_w_stress/wrf_smag_hd_w_stress route could no longer run
         # and is retired.
@@ -6553,6 +6559,8 @@ def _step_epilogue(state: DomainState, cfg: RunConfig,
                     update_diagnostics(state, cfg.hypsometric_opt)
                 _micro_obj = getattr(getattr(state, "physics", None), "microphysics", None)
                 if _micro_obj is not None:
+                    from woof.core.nest_held import read_skipped
+                    read_skipped(state)
                     for _inc in ("rainncv", "snowncv", "graupelncv", "hailncv"):
                         _arr = getattr(_micro_obj, _inc, None)
                         if _arr is not None:

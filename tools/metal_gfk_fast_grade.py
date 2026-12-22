@@ -17,7 +17,9 @@ deferrals.  Run under ``pixi run -e mlx`` on a Mac.
 
 ``--family mynn`` runs the same probes on mynn_libm.cuh's copies of the
 three routines (mynn_glibc_logf/expf/powf, binary64 products fused), which
-woof.backend.translate.gfk_fast routes through the same shortcuts.
+woof.backend.translate.gfk_fast routes through the same shortcuts;
+``--family hex`` runs them on the copy the hex physics' maths headers carry,
+whose expf rounds its reduction's product by itself.
 
 Exit status 1 on any mismatch.  tests/test_metal_gfk_fast.py runs a
 strided subset of the same probes.
@@ -35,6 +37,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HEADER = ROOT / "woof" / "core" / "kernels" / "glibc_flt32.cuh"
 #: --family: the header (and its prefix) and each probed routine's name
 FAMILIES = {"gfk": ("", HEADER, {}),
+            "hex": ("", ROOT / "woof" / "hex" / "data" / "mpasphys-maths" / "glibc_flt32.cuh", {}),
             "mynn": ("typedef float real;\n", ROOT / "woof" / "core" / "kernels" / "mynn_libm.cuh",
                      {"gfk_log": "mynn_glibc_logf", "gfk_exp": "mynn_glibc_expf",
                       "gfk_pow": "mynn_glibc_powf"})}
