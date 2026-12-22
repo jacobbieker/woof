@@ -2139,7 +2139,7 @@ is refused by name (give it `tiles = { mode = "off" }` or `start_from =
 A nest born by a `spawn` trigger whose plan streams it was refused at birth. It is now built one tile window at a
 time from the live parent into host stores, with the same words as a resident birth and as resident steps after
 it. A restart from a checkpoint in which such a nest already exists is refused by name: resume before its birth, or
-run that nest resident. So are such a nest with a follow source and an adaptive-step birth that needs a wider tile halo
+run that nest resident. So are such a nest that moves (or sits under a moving nest) and an adaptive-step birth that needs a wider tile halo
 than planned. Land and physics state are prepared per window by the same code the split (multi-card)
 birth uses. Checked on CUDA on a synthetic two-domain case (Kessler, Noah, YSU, RRTM/Dudhia); not yet run on a real case or on Metal.
 

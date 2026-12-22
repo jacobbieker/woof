@@ -4426,11 +4426,9 @@ def run_prepared_tree(
             raise ValueError(
                 f"[tiles] cannot restore an already-born streamed nest ({named}); "
                 "resume before its birth or run that nest resident")
-    followed = sorted(
-        int(dc.grid_id) for dc in exp.domains if dc.grid_id in tiled_spawn_ids
-        and (dc.follow is not None or (
-            exp.relocation.enabled and dc.grid_id == exp.relocation.grid_id
-            and (exp.relocation.follow is not None or exp.relocation.moves))))
+    from woof.static.corridor import relocating_subtree_grid_ids
+    # A mover, or any nest under one: each move rebuilds its ground too.
+    followed = sorted(tiled_spawn_ids.intersection(relocating_subtree_grid_ids(exp)))
     if followed:
         named = ", ".join(f"d{gid:02d}" for gid in followed)
         raise ValueError(
