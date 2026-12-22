@@ -283,6 +283,10 @@ CORRECTIONS: tuple[QuirkCorrection, ...] = (
         "config_use_freq_filtered_thickness with 'split_explicit_ab2' (E3SM v3.2.0 ocean)",
         "split_explicit_ab2's recomputed thickness takes the high-frequency thickness, as the vertical transport "
         "of the tracer tendency did; E3SM leaves it out there, so the tracers are divided by another thickness"),
+    QuirkCorrection(
+        "woof_e3sm_redi_short_edges", "mpas_ocean", "refuse", "column", "config_use_Redi (E3SM v3.2.0 ocean)",
+        "an edge whose cells share one level or none carries only the Redi triads inside the two columns; E3SM "
+        "reads level 0 or below the bottom there, which exact mode refuses"),
     # MALI v8.4.2
     QuirkCorrection(
         "woof_sgh_init_mask", "mali", "v842", "corrected", "config_SGH",
