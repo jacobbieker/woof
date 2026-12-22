@@ -407,6 +407,13 @@ RRTMGP_DEFAULT_CHUNK_INDEX_BOUND_LAYERS = 2683
 MAX_RRTMGP_FAST_LAYERS = 191
 
 
+def rrtmgp_fast_layers_fit(layers: int) -> bool:
+    """Whether the fast form can compile at ``layers``.  An AMD device has its
+    own, larger shared memory, unmeasured here, so nothing is refused there."""
+    from woof import hip_backend
+    return int(layers) <= MAX_RRTMGP_FAST_LAYERS or hip_backend.requested() == "hip"
+
+
 def rrtmgp_fast_requested() -> str | None:
     """The variable that asks for the RTE+RRTMGP fast form, or None."""
     from woof.core import regional_speed
