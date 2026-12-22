@@ -5,6 +5,7 @@ from woof.core.ad_seams import seam as _ad_seam
 
 import bisect
 import os
+import threading
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -850,6 +851,88 @@ def _resident_interval(state, interval: BoundaryInterval
     return resident.intervals[index]
 
 
+_SIDE_NAMES = ("west", "east", "south", "north")
+
+
+def _is_inert(array) -> bool:
+    """Whether ``array`` is one +0 seen through zero strides (:func:`inert_boundary_table`)."""
+    return not any(array.strides) and array.flat[0] == 0 and not np.signbit(array.flat[0])
+
+
+def _pack_float32(arrays, size, out=None):
+    """The tables end to end as float32, in the packed device slot's order."""
+    out = np.empty(size, dtype=np.float32) if out is None else out
+    offset = 0
+    for array in arrays:
+        out[offset:offset + array.size].reshape(array.shape)[...] = array
+        offset += array.size
+    if offset != size:
+        raise RuntimeError("streaming lateral interval size changed")
+    return out
+
+
+def _upload_packed(xp, block, packed) -> None:
+    """One copy of ``block`` into ``packed``, in the current stream's order.
+
+    CUDA stages pageable memory before the call returns, so ``block`` may be
+    dropped at once.  A pinned block must outlive the copy.
+    """
+    if xp is np or getattr(xp, "__woof_facade__", False) or not hasattr(xp, "cuda"):
+        packed[...] = xp.asarray(block)
+    else:
+        packed.set(block, stream=xp.cuda.get_current_stream())
+
+
+class PackedIntervals:
+    """Tiles' packed float32 forcing, kept on the host between their steps.
+
+    A buffer that changes tiles refills its device slot on every tile step,
+    though the forcing changes only with the interval.  Each tile keeps one
+    pinned block, for the interval it last read.  ``limit_bytes`` bounds the
+    total: past it a tile packs again on every reload, so host memory does
+    not grow with the tile count.
+    """
+
+    def __init__(self, limit_bytes: int = 256 * 1024 ** 2):
+        self.limit_bytes = int(limit_bytes)
+        self.nbytes = 0
+        self._blocks: dict[int, list] = {}  # tile -> [position, block, event]
+        self._lock = threading.Lock()
+
+    def upload(self, tile, position, arrays, packed) -> None:
+        if isinstance(packed, np.ndarray):
+            packed[...] = _pack_float32(arrays, packed.size)
+            return
+        import cupy as cp
+        with self._lock:
+            entry = self._blocks.get(tile)
+            if entry is None:
+                if self.nbytes + packed.nbytes <= self.limit_bytes:
+                    entry = [None, _staging_block(cp, packed.size), None]
+                    self._blocks[tile] = entry
+                    self.nbytes += packed.nbytes
+        if entry is None:
+            _upload_packed(cp, _pack_float32(arrays, packed.size), packed)
+            return
+        if entry[0] != position:
+            if entry[2] is not None:
+                entry[2].synchronize()  # the last copy still reads the block
+            entry[0] = None
+            _pack_float32(arrays, packed.size, entry[1])
+            entry[0] = position
+        _upload_packed(cp, entry[1], packed)
+        if not getattr(cp, "__woof_facade__", False):
+            entry[2] = cp.cuda.get_current_stream().record()
+
+
+def _staging_block(cp, size):
+    """A float32 host block: pinned on CUDA, plain on a facade backend."""
+    if getattr(cp, "__woof_facade__", False):
+        return np.empty(size, dtype=np.float32)
+    memory = cp.cuda.alloc_pinned_memory(size * 4)
+    return np.frombuffer(memory, dtype=np.float32, count=size)
+
+
 def _reload_streaming_external_interval(
         state, interval: BoundaryInterval) -> None:
     """Overwrite the one external-LBC device slot from immutable host data."""
@@ -864,9 +947,9 @@ def _reload_streaming_external_interval(
     else:
         import cupy as cp
         xp = cp
-    for name, host_field in interval.fields.items():
-        device_field = device_interval.fields[name]
-        for side_name in ("west", "east", "south", "north"):
+    for name, device_field in device_interval.fields.items():
+        host_field = interval.fields[name]
+        for side_name in _SIDE_NAMES:
             host_side = getattr(host_field, side_name)
             device_side = getattr(device_field, side_name)
             if (host_side.value.shape != device_side.value.shape or
@@ -874,16 +957,22 @@ def _reload_streaming_external_interval(
                 raise RuntimeError(
                     f"streaming lateral interval layout changed for "
                     f"{name}/{side_name}")
-            device_side.value[...] = xp.asarray(
-                host_side.value, dtype=xp.float32)
-            device_side.tendency[...] = xp.asarray(
-                host_side.tendency, dtype=xp.float32)
             if (host_side.time_law is None) != (device_side.time_law is None):
                 raise RuntimeError("streaming lateral time-law inventory changed")
-            if host_side.time_law is not None:
-                for coefficient in ("quadratic", "denominator_rate"):
-                    getattr(device_side.time_law, coefficient)[...] = xp.asarray(
-                        getattr(host_side.time_law, coefficient), dtype=xp.float32)
+    packed = resident.packed_forcing
+    arrays = [array for name in device_interval.fields
+              for side_name in _SIDE_NAMES
+              for _, array in getattr(interval.fields[name],
+                                      side_name).array_items()]
+    if all(_is_inert(array) for array in arrays):
+        packed[...] = 0.0
+    else:
+        held = getattr(interval, "packed_host", None)
+        if held is not None:
+            tables, tile, position = held
+            tables.upload(tile, position, arrays, packed)
+        else:
+            _upload_packed(xp, _pack_float32(arrays, packed.size), packed)
     resident.active_host_interval_id = id(interval)
     resident.external_reload_count += 1
     analysis_seam = getattr(state, "_spectral_nudging_interval", None)
