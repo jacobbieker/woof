@@ -1039,7 +1039,8 @@ woof var ... --fgat-obs ob01.ascii --fgat-first-guess fg01 --fgat-radar-obs ob01
   the members' hydrometeors.
 - **4D-Var** (`--4dvar`, with `--fgat-radar-obs`). A slot's radar sees the TL model's state at that slot: its winds, its
   vertical velocity `w` and, with `--cloud-cv-options` 2 or 3, its rain, snow and graupel (`da_transfer_wrftltoxa`). Rain
-  the model does not carry (WSM3's snow and graupel, for one) has no gradient there. RADAR4D_TABLE
+  the model does not carry (WSM3's snow and graupel, for one) has no gradient there. On woof's own forecast trajectory the slots carry the
+  forecast's hydrometeors and 2 m fields. RADAR4D_TABLE
 - **Refused.** `--multi-inc` with radar, retrieved humidity with several outer loops, retrieved hydrometeors in 4D-Var
   with several outer loops (radial velocity is taken in every loop), one file for FGAT or one per
   slot for 3D-Var, and a slot count other than the observation files'. The reflectivity operators (`use_radar_rf`), the

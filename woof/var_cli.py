@@ -1124,7 +1124,8 @@ def _var4d_forecast(args, plan: dict, kw: dict, work: Path, write) -> None:
                           nslots=len(args.fgat_obs), steps_per_slot=plan["steps_per_slot"],
                           time_step=var4d.time_step, window=args.tl == "window", nonlinear=args.nl_model,
                           scheme_selectors=plan["schemes"], write=write,
-                          multi_interval=args.var4d_multi_interval, adaptive_step=args.var4d_adaptive_step)
+                          multi_interval=args.var4d_multi_interval, adaptive_step=args.var4d_adaptive_step,
+                          hydrometeors=bool(args.fgat_radar_obs))
     if args.tl == "window" or plan["trajectory"] == "forecast":
         first = model.first()
         if plan["trajectory"] == "forecast":

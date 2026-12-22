@@ -530,8 +530,9 @@ class FourDObsTerm:
         if radar is not None:   # WRFDA's radar (obNN.radar): each slot's H' about its own xb, xa%w live
             from .radar_wrfda import RadarTerm
 
-            if len(radar.plocal["radar"]) - 1 != self.nslots:
-                raise ValueError(f"{self.nslots} slots but {len(radar.plocal['radar']) - 1} radar slots")
+            n = 1 if radar.plocal is None else len(radar.plocal["radar"]) - 1
+            if n != self.nslots:
+                raise ValueError(f"{self.nslots} slots but {n} radar slots")
             self.terms = [_SlotTerm([*getattr(t, "parts", [t]),
                                      RadarTerm(fm.slot(radar, n), self.slots[n][0], with_w=True,
                                                with_hydro=bool(cloud_cv_options))])

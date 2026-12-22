@@ -172,6 +172,23 @@ def test_slot_first_guess_is_stamped_and_transposed():
     assert "QCLOUD" not in N._slot_firstguess(base, arrays, 3, 3 * 3600).fields
 
 
+def test_radar_slots_carry_the_models_own_rain():
+    """Radar's slots: the start's own hydrometeors at slot 1, then the model's; none anywhere without rain."""
+    from woof.da.var.analysis import FirstGuess
+
+    shape = (4, 3, 2)
+    base = FirstGuess(path="fg", fields={"QRAIN": np.ones(shape), "QICE": np.ones(shape), "T2": np.ones(shape[:2])},
+                      attrs={}, times="2008-02-05_12:00:00")
+    state = types.SimpleNamespace(qc=np.zeros(shape[::-1]), qr=np.arange(24.0, dtype=np.float32).reshape(shape[::-1]),
+                                  physics=types.SimpleNamespace(fields={"t2": np.full(shape[1::-1], 280.0)}))
+    arrays = {**{w: np.zeros(1) for w in N.SLOT_FIELDS.values()}, **N._slot_hydro(state)}
+    first, later = (N._slot_firstguess(base, arrays, n, n * 3600, hydrometeors=True).fields for n in (0, 2))
+    assert first["QRAIN"] is base.fields["QRAIN"] and first["T2"] is base.fields["T2"]
+    assert later["QRAIN"][1, 2, 1] == state.qr[1, 2, 1] and later["T2"][0, 0] == 280.0 and "QICE" not in later
+    dry = {k: v for k, v in arrays.items() if k != "qr"}
+    assert not any("QRAIN" in N._slot_firstguess(base, dry, n, 0, hydrometeors=True).fields for n in (0, 2))
+
+
 @pytest.mark.parametrize("mp_physics", [6, 0])
 def test_window_rerun_starts_from_the_analysed_hydrometeors(monkeypatch, mp_physics):
     """Loop 2 puts the analysed cloud water in the window's start when the window has microphysics, and
