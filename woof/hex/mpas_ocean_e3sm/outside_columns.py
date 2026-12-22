@@ -13,7 +13,7 @@ word inside it):
   goes down to its deepest cell. ``ocn_init_routines_block`` fills that part
   with -1.0e34, which the AB2 step's init and a split cold start clear again.
   The others keep it (a 'split_explicit' or 'split_implicit' restart, 'RK4'
-  always), and give NaN (the split-implicit solver stops) where the sea bed has an edge with a deeper cell
+  always, a 'split_implicit' cold start on the outermost halo's edges), and give NaN (the split-implicit solver stops) where the sea bed has an edge with a deeper cell
   across one of its vertices.
 
 Correction ``woof_e3sm_outside_columns``:
@@ -85,10 +85,10 @@ def define(*, pools: dict, configs: dict) -> None:
             field[n_cells] = 0.0
 
 
-def _refuse(where, rows: str, reason: str, declaration: str) -> None:
+def _refuse(where, rows: str, reason: str, declaration: str, knob: str = "normalVelocity") -> None:
     count = int(where.any(axis=1).sum())
     if count:
-        raise ConfigurationRefusal(knob="normalVelocity", value=f"{count} {rows}", reason=reason,
+        raise ConfigurationRefusal(knob=knob, value=f"{count} {rows}", reason=reason,
                                    declaration=declaration)
 
 
@@ -146,7 +146,7 @@ def check_water(*, pools: dict, configs: dict, beside: str | None = None, cleare
         read[:given] = False
         _refuse(read, "edge(s)", "with config_filter_btr_mode the start takes normalBaroclinicVelocity as the "
                 "velocity of the outermost halo's edges, and one is not finite or is 1e30 or more",
-                "a finite normalBaroclinicVelocity there")
+                "a finite normalBaroclinicVelocity there", knob="normalBaroclinicVelocity")
     u = pools["state"]["normalVelocity"][:n]
     if beside == "none":
         return

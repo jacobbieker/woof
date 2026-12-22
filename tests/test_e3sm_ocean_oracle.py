@@ -2006,8 +2006,9 @@ def test_a_filtered_split_implicit_cold_start_checks_the_baroclinic_velocity_it_
     pools["state"]["normalBaroclinicVelocity"][edge, level] = np.nan
     configs = {**case["config"], "config_physics_mode": "correct"}
     if refused:
-        with pytest.raises(ConfigurationRefusal, match="normalBaroclinicVelocity"):
+        with pytest.raises(ConfigurationRefusal, match="normalBaroclinicVelocity") as error:
             split_step.split_init(pools=pools, configs=configs, dt=case["dt"])
+        assert error.value.knob == "normalBaroclinicVelocity"
         return
     split_step.split_init(pools=pools, configs=configs, dt=case["dt"])
     assert np.isfinite(float(pools["state"]["normalVelocity"][edge, level]))
