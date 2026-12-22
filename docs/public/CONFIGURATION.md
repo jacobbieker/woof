@@ -1079,9 +1079,9 @@ diagonal terms, and a one-level mesh.
 (`config_use_Redi`): an edge with one level gets the along-layer flux
 (term 1) once. E3SM's top-level and bottom-level code both add it there
 (`'twice'`), which doubles the diffusivity on those edges alone. The lane's
-tracer advection refuses one-level columns up to the second halo, so today only
-runs with `config_disable_tr_adv`, or with a one-level cell in the outermost
-halo, have such edges.
+tracer advection refuses one-level columns through the first halo, so today only
+runs with `config_disable_tr_adv`, or with a one-level cell beyond that halo,
+have such edges.
 `woof_e3sm_filter_btr_tend`, `'column'` in correct mode
 (`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
 thickness-weighted mean over the whole column. E3SM's sums start at the
