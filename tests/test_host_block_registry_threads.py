@@ -155,6 +155,7 @@ def test_a_reader_survives_the_collector_inside_it(monkeypatch):
             self.registry.pop(self.ptr, None)
 
     old = gc.get_threshold()
+    gc.freeze()     # collect only what this test makes
     try:
         for size in (5, 20, 400):
             for allocation in range(1, 60):
@@ -172,3 +173,4 @@ def test_a_reader_survives_the_collector_inside_it(monkeypatch):
     finally:
         gc.enable()
         gc.set_threshold(*old)
+        gc.unfreeze()
