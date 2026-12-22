@@ -54,6 +54,13 @@ def test_what_the_forcing_cannot_serve_is_refused(physics, message):
         _route(physics)
 
 
+def test_mpas_own_shortwave_is_refused(tmp_path):
+    native = "config_radt_sw_backend=native-cpu"
+    assert str(_route([native]).backends["radiation_sw"]) == "native-cpu"
+    with pytest.raises(ValueError, match="needs radiation_sw on hex-cuda"):
+        _route(["solar_tsi_opt=1", f"solar_tsi_source={_csv(tmp_path)}", native])
+
+
 def _session(path, stop, mode="absolute"):
     stamp = lambda text: SimpleNamespace(stamp=lambda: text)
     clock = SimpleNamespace(start_time=stamp("2026-06-21_00:00:00"), stop_time=stamp(stop))
@@ -85,8 +92,9 @@ def test_a_resumed_run_takes_the_straight_runs_irradiance(tmp_path):
         for _ in range(steps):
             clock.advance()
         session = SimpleNamespace(config=_session(path, stop).config, native=SimpleNamespace(clock_state=clock))
-        assert sf.segment_seconds(session) == steps * 600.0
-        return sf.variability(session).factor(sf.segment_seconds(session))
+        since_original_start = (datetime.strptime(start, "%Y-%m-%d_%H:%M:%S") - datetime(2026, 6, 21)).total_seconds()
+        call = SimpleNamespace(time_seconds=since_original_start + steps * 600.0)
+        return sf.call_factor(session, call)
 
     assert at("2026-06-21_00:00:00", 144 + 6) == at("2026-06-22_00:00:00", 6) != at("2026-06-21_00:00:00", 6)
 
