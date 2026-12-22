@@ -543,6 +543,7 @@ _DOORS: tuple[tuple[tuple[str, ...], Callable[[argparse._SubParsersAction], None
     (("lbc-wait",), _door(".lbc_stream", "add_lbc_wait_parser")),
     (("forecast",), _door(".forecast_door", "add_forecast_parser")),
     (("moving",), _door(".moving_door", "add_moving_parser")),
+    (("amr",), _door(".refine_run", "add_amr_parser")),
     (("score",), _door(".observation_scorecard", "add_score_parser")),
     (("moving-ensemble", "ensemble"), _door(".ensemble", "add_ensemble_parser")),
     (("ensemble-prepare",), _door(".ensemble_prepare", "add_ensemble_prepare_parser")),

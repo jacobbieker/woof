@@ -13,6 +13,10 @@ The per-point arithmetic is woof's WRF FDDA code, compiled from its own files:
   coefficient (guv, gt, gq), the fgdt/fgdtzero cadence with its held tendency
   and the gfdda_end_h / if_ramping / dtramp_min end ramp.
 
+Surface analysis nudging (grid_sfdda = 1) adds WRF's SFDDAGD tendencies
+from surface analyses on the mesh (:mod:`woof.hex.sfdda`), with or without
+upper-air coefficients, on the MPAS suite route.
+
 What hex adds is the mesh: the fields live at the cell centres (u and v are the
 zonal and meridional winds of the dycore's own reconstruction,
 ``reconstruct_winds_v841_f32``), and the horizontal filter of spectral nudging
@@ -33,8 +37,8 @@ Off is the default and touches nothing: no module is imported, no buffer is
 allocated, and the step's held-forcing slot is unchanged.
 
 Refused by name (:func:`refusals`): geopotential nudging (gph: MPAS's height
-coordinate has no prognostic geopotential), surface analysis nudging
-(grid_sfdda), the woof "regional" downscaling convention, a domain other than
+coordinate has no prognostic geopotential), FASDAS (grid_sfdda = 2), surface
+analysis nudging without surface analyses, the woof "regional" downscaling convention, a domain other than
 the root, a spectral truncation finer than the basis this mesh supports, and
 analyses that do not cover the nudging window.
 """
@@ -121,7 +125,7 @@ def _toml_domains(row: Mapping[str, Any]) -> tuple[int, ...]:
     return tuple(sorted({1, *extra}))
 
 
-def refusals(config, *, limited_area: bool) -> list[HexNudgingRefusal]:
+def refusals(config, *, limited_area: bool, surface: bool = False) -> list[HexNudgingRefusal]:
     """Every named reason this configuration cannot run on a hex mesh."""
     found: list[HexNudgingRefusal] = []
     if config.convention != "wrf":
@@ -129,20 +133,30 @@ def refusals(config, *, limited_area: bool) -> list[HexNudgingRefusal]:
             "HEX_NUDGING_CONVENTION",
             "hex runs WRF FDDA (grid_fdda 1/2, convention='wrf'); woof's 'regional' downscaling "
             "convention filters physical temperature on WRF eta levels with a height ramp, and has no mesh form"))
-    if config.grid_sfdda:
+    if config.grid_sfdda == 2:
+        found.append(HexNudgingRefusal(
+            "HEX_NUDGING_FASDAS",
+            "FASDAS (grid_sfdda = 2) needs Noah's evaporation and soil coupling, which hex does not carry; "
+            "use grid_sfdda = 1"))
+    if config.grid_sfdda and not surface:
         found.append(HexNudgingRefusal(
             "HEX_NUDGING_SFDDA",
-            "surface analysis nudging (grid_sfdda) reads WRF auxinput9 surface analyses and the "
-            "SFDDAGD surface layer; hex stages neither"))
+            "surface analysis nudging (grid_sfdda) reads surface analyses on the run's mesh "
+            "(--nudging-surface-analysis, MPAS suite route); none were given"))
+    if surface and not config.grid_sfdda:
+        found.append(HexNudgingRefusal(
+            "HEX_NUDGING_SFDDA_OFF", "surface analyses were given but grid_sfdda = 0 would never read them"))
     if config.mode == "spectral" and (config.gph or 0) > 0:
         found.append(HexNudgingRefusal(
             "HEX_NUDGING_GPH",
             "geopotential nudging (gph) needs a prognostic geopotential; MPAS's height coordinate "
             "has none (zgrid is fixed), so set gph = 0"))
-    if all(config.coefficient(name) == 0 for name in FIELDS):
+    upper = any(config.coefficient(name) != 0 for name in FIELDS)
+    surface_only = bool(config.grid_sfdda) and max(config.guv_sfc, config.gt_sfc, config.gq_sfc) > 0
+    if not upper and not surface_only:
         found.append(HexNudgingRefusal(
             "HEX_NUDGING_NO_FIELD", "every nudging coefficient (guv, gt, gq) is zero"))
-    if config.gfdda_interval_m is None or not config.gfdda_interval_m > 0:
+    if upper and (config.gfdda_interval_m is None or not config.gfdda_interval_m > 0):
         found.append(HexNudgingRefusal(
             "HEX_NUDGING_INTERVAL", "gfdda_interval_m must be positive: it spaces the analyses"))
     if config.mode == "spectral" and limited_area and config.cutoff_x == 0 and config.cutoff_y == 0:
@@ -497,13 +511,14 @@ class HexNudging:
 
     def __init__(self, config, *, frames: Sequence[AnalysisFrame], mesh, prep_geometry,
                  physics_geometry, zgrid, scalar_names: Sequence[str], dt: float,
-                 kernel_cache, run_seconds: float, pbl_height=None):
+                 kernel_cache, run_seconds: float, pbl_height=None, surface_frames=(), surface_state=None):
         import cupy as cp
 
-        problems = refusals(config, limited_area=_limited(mesh))
+        problems = refusals(config, limited_area=_limited(mesh), surface=bool(surface_frames))
         if problems:
             raise problems[0]
-        check_frames(config, frames, run_seconds=run_seconds, dt=dt)
+        if any(config.coefficient(name) > 0 for name in FIELDS):
+            check_frames(config, frames, run_seconds=run_seconds, dt=dt)
         self.config, self.frames, self.mesh = config, list(frames), mesh
         self.cp = cp
         self.dt = float(dt)
@@ -538,7 +553,7 @@ class HexNudging:
             raise HexNudgingRefusal(
                 "HEX_NUDGING_PBL_HEIGHT",
                 "if_no_pbl_nudging_* needs the PBL height, and this route publishes none")
-        self.interval = float(config.gfdda_interval_m) * 60.0
+        self.interval = float(config.gfdda_interval_m or 0.0) * 60.0
         self.cadence = int(config.cadence_steps(self.dt))
         self.end = -1.0 if config.gfdda_end_h is None else float(config.gfdda_end_h) * 3600.0
         self.ramp = float(config.dtramp_min) * 60.0 if config.if_ramping else 0.0
@@ -563,6 +578,18 @@ class HexNudging:
         self._pair: tuple[int, dict[str, Any], dict[str, Any]] | None = None
         self.calls = self.forced_steps = 0
         self.first_time = self.last_time = None
+        self.surface = None
+        self.surface_state = surface_state
+        if surface_frames:
+            from .sfdda import HexSurfaceNudging
+
+            if surface_state is None or pbl_height is None:
+                raise HexNudgingRefusal(
+                    "HEX_NUDGING_SFDDA_ROUTE",
+                    "surface analysis nudging needs the suite's surface layer and PBL height; this route "
+                    "publishes neither")
+            self.surface = HexSurfaceNudging(config, frames=surface_frames, mesh=mesh, zgrid=z, dt=self.dt,
+                                             run_seconds=run_seconds, mask=self.mask)
 
     def _work_names(self) -> tuple[str, ...]:
         names = []
@@ -662,7 +689,9 @@ class HexNudging:
 
     # -- the step --------------------------------------------------------------
     def tendencies(self, *, time_seconds: float, theta_m, scalars, normal_velocity, pblh=None):
-        """This step's nudging tendencies on the cell columns (None when the window is over)."""
+        """This step's upper-air nudging tendencies on the cell columns (None: window over, or no field)."""
+        if not self.active:
+            return None
         cp = self.cp
         cfg = self.config
         elapsed = float(time_seconds)
@@ -749,12 +778,35 @@ class HexNudging:
             pblh = self.pbl_height()
         tend = self.tendencies(time_seconds=start, theta_m=theta_m, scalars=state.scalars,
                                normal_velocity=normal_velocity, pblh=pblh)
+        if self.surface is not None:
+            atmosphere = driver.atmosphere
+            tend = self.add_surface(
+                tend, time_seconds=start, theta_m=theta_m, qv=state.scalars[self.index_qv],
+                normal_velocity=normal_velocity,
+                pressure=atmosphere.reference.pressure_base + atmosphere.saved.pressure_perturbation, pblh=pblh)
         if tend is None:
             return
         cache = self.cache if driver is None else driver.cache
         self.couple(tend, held=held, rho_zz=state.rho, theta_m=theta_m, scalars=state.scalars,
                     rho_edge=rho_edge, cache=cache)
         self.forced_steps += 1
+
+    def add_surface(self, upper, *, time_seconds: float, theta_m, qv, normal_velocity, pressure, pblh):
+        """SFDDAGD's tendencies added to the upper-air ones (``upper`` may be None)."""
+        cp = self.cp
+        theta = cp.empty((self.nz, self.nc), dtype=cp.float32)
+        _theta_kernel()(theta_m, qv, theta)
+        wind = self._reconstruct(normal_velocity)
+        znt, regime = self.surface_state()
+        rates = self.surface.tendencies(
+            time_seconds=time_seconds, theta=theta, qv=qv, u=wind["u"], v=wind["v"], pressure=pressure,
+            pblh=pblh.reshape(-1), znt=znt.reshape(-1), regime=regime.reshape(-1))
+        out = dict(upper or {})
+        for row, name in enumerate(FIELDS):
+            padded = cp.zeros((self.nz, self.nc), dtype=cp.float32)
+            padded[:, :self.surface.n] = rates[row]
+            out[name] = out[name] + padded if name in out else padded
+        return out
 
     def couple(self, tend: Mapping[str, Any], *, held, rho_zz, theta_m, scalars, rho_edge, cache):
         """The MPAS IAU kernels with unit weight: d(rho theta_m), d(rho qv) and d(rho_edge u)."""
@@ -811,6 +863,7 @@ class HexNudging:
             "calls": self.calls, "forced_steps": self.forced_steps,
             "first_time_seconds": self.first_time, "last_time_seconds": self.last_time,
             "analysis_interval_error": int(self.error.get()[0]),
+            **({} if self.surface is None else {"surface": self.surface.receipt()}),
         }
 
 
@@ -840,6 +893,9 @@ def attach_v841(request: Mapping[str, Any], *, stack: Mapping[str, Any], host: M
             "HEX_NUDGING_RESTART_CADENCE",
             "a restart cannot rebuild the tendency fgdt holds between calculations; run with fgdt = 0 "
             "(every step) or start cold")
+    if request.get("surface_analyses"):
+        raise HexNudgingRefusal("HEX_NUDGING_SFDDA_ROUTE",
+                                "surface analysis nudging runs on the MPAS suite route; this is the WOOF column route")
     driver = stack["driver"]
     prepared = host["prepared"]
     if bool(getattr(driver.config, "config_local_timestep", False)):
@@ -854,7 +910,7 @@ def attach_v841(request: Mapping[str, Any], *, stack: Mapping[str, Any], host: M
 
 def attach_v842(arguments: Any, *, mesh, geometry_mesh, prep_geometry, zgrid, names: Sequence[str], dt: float,
                 cache: Any, run_seconds: float, start_time: str, restarted: bool, partitioned: bool,
-                pbl_height) -> HexNudging:
+                pbl_height, surface_state=None) -> HexNudging:
     """The MPAS v8.4.2 suite route (R2): the forcing at its IAU seat (runtime_v842 stage sources)."""
     from .cuda_physics_v841 import CudaPhysicsGeometryV841
 
@@ -871,7 +927,13 @@ def attach_v842(arguments: Any, *, mesh, geometry_mesh, prep_geometry, zgrid, na
             "a restart cannot rebuild the tendency fgdt holds between calculations; run with fgdt = 0 "
             "(every step) or start cold")
     frames = analysis_frames(getattr(arguments, "nudging_analysis", None) or (), start_time=str(start_time))
+    surface = getattr(arguments, "nudging_surface_analysis", None) or ()
+    if surface:
+        from .sfdda import surface_frames
+
+        surface = surface_frames(surface, start_time=str(start_time))
     return HexNudging(
         config, frames=frames, mesh=mesh, prep_geometry=prep_geometry,
         physics_geometry=CudaPhysicsGeometryV841.from_host(geometry_mesh), zgrid=zgrid, scalar_names=names,
-        dt=dt, kernel_cache=cache, run_seconds=run_seconds, pbl_height=pbl_height)
+        dt=dt, kernel_cache=cache, run_seconds=run_seconds, pbl_height=pbl_height, surface_frames=surface,
+        surface_state=surface_state)

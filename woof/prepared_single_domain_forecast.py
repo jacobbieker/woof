@@ -12089,6 +12089,9 @@ def run_prepared_forecast(
         # step receipts are incomplete refuses a clean capsule here.
         receipts={"report": {"path": str((outdir / "report.json").resolve())},
                   **_seam_capsule_receipts(model),
+                  **({"nn_column_seat": model._nn_column_receipt}
+                     if getattr(model, "_nn_column_receipt", None) is not None
+                     else {}),
                   "pool_trim": getattr(model, "_pool_trim_policy", None),
                   "health_check": getattr(
                       model, "_health_check_policy", None),

@@ -28,6 +28,7 @@ from ..mpasdiag import acc_diag_v842 as _acc
 from ..mpasdiag import afwa_diag_v842 as _afwa
 from ..mpasdiag import lightning_diag_v842 as _lightning
 from ..mpasdiag import hailcast_diag_v842 as _hailcast
+from ..mpasdiag import solar_sites_v842 as _solar_sites
 from ..mpasdiag import spacewx_diag_v842 as _spacewx
 from ..mpasdiag import reduction_diag_v842 as _reduce
 
@@ -157,6 +158,8 @@ def active_packages(config: DriverConfig, configs: Mapping[str, Any]) -> set[str
     packages.update(_hailcast.packages(config))
     # WRF's --physics spacewx_* history keys (mpasdiag.spacewx_diag_v842).
     packages.update(_spacewx.packages(config))
+    # --physics solar_history (mpasdiag.solar_sites_v842).
+    packages.update(_solar_sites.packages(config))
     # WOOF's &diagnostics CLWRF / RASM / surface_energy_diag options (mpasdiag.reduction_diag_v842).
     packages.update(_reduce.packages(config))
     return packages
@@ -210,6 +213,7 @@ class RegistryLayout:
         _lightning.extend_registry(self.root, _lightning.packages(config))
         _hailcast.extend_registry(self.root, _hailcast.packages(config))
         _spacewx.extend_registry(self.root, _spacewx.packages(config))
+        _solar_sites.extend_registry(self.root, _solar_sites.packages(config))
         _reduce.extend_registry(self.root, _reduce.packages(config))
         # MPAS-Model PR #1409 (elvmax, config_gwdo_factor/_nonhyd) only when the run selects bl_kim_gwdo.
         from .kim_gwdo_2026 import prepare_registry as _kim_registry

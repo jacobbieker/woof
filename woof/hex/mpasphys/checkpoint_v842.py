@@ -255,7 +255,8 @@ class CheckpointRoute(MovingRoute):
                 if isinstance(config, dict):
                     # spacewx_diagnostics: output-only rows (mpasdiag.spacewx_diag_v842), which a resume may switch
                     # on or off as on the WRF route (woof.checkpoint_identity CONFIG_DIAGNOSTIC_FIELDS).
-                    for key in ('corrections', 'correct_skip', 'correct_mode', 'spacewx_diagnostics'):
+                    # solar_output: the per-site PV window and solar history fields (mpasdiag.solar_sites_v842), readers.
+                    for key in ('corrections', 'correct_skip', 'correct_mode', 'spacewx_diagnostics', 'solar_output'):
                         config.pop(key, None)
                 return value
             carried = self.restart_metadata.get('physics')
