@@ -4782,6 +4782,20 @@ records the key in the lineage row's branch, and `replay_branch_key` checks
 that a recorded key still replays from its own fields, so any clone can be
 rerun on its own. Nothing in the default numerics changes.
 
+### Member-weighted ensemble scores
+
+`woof.ensemble.weighted_scores` scores an ensemble with unequal member
+masses: CRPS (plain, and fair with the pair term divided by 1 - sum w^2),
+the randomized PIT u = sum_{x<y} w + V sum_{x=y} w, the
+reliability-weighted spread sum w (x - m)^2 / (1 - sum w^2) and the
+spread-skill factor sqrt(1 + 1/N_eff). The hex
+`components/hex/tools/ensemble_spread_skill.py` and
+`tools/earth2_da_spread_skill.py` take `--weights NAME=MASS,...`: given
+masses are used by default (no second switch), and the hex tool then also
+reports a PIT histogram per field and region. No weights, or equal masses,
+run the unweighted arithmetic, so those words are unchanged. The Rust
+`woof verify-ensemble` scorer is unweighted.
+
 ### ML ensemble members (opt-in)
 
 Members of Earth-2 ML global ensembles (FCN3, AIFS-ENS and the other
