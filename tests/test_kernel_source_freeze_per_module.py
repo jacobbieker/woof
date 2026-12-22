@@ -2038,6 +2038,10 @@ COMPOSED_HEADERS = {
     # (not by the kernel loader); proven equal to the oracle host's glibc tanh
     # by tools/oracle_libm/grade_tanh.py.
     "cr_tanh_flt64.cuh": "769c8b6d0f0aef936bb6d2d933f4ba804990b6f47405310b53030bc0da68cbcb",
+    # CORE-MATH's correctly rounded binary64 erfc (glibc 2.44's words),
+    # prepended by woof.hex.mpas_ocean_e3sm.cvmix (not by the kernel loader);
+    # graded by tools/oracle_libm/grade_erfc.py.
+    "cr_erfc_flt64.cuh": "5b91521cb8f27d33f6c63cb115a381632e671750c7c522afa605db427f3cb3b1",
     # CORE-MATH's correctly rounded binary64 cos (glibc_flt64.cuh's, guarded)
     # and asin, and the g239:: stand-ins over them and f64cr, prepended by woof.core.glibc239_gpu.cr_header_text
     # (not by the kernel loader); graded in tests/test_cr_trig64.py.

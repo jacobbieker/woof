@@ -188,6 +188,14 @@ sources already pinned and compiled. Its cells lie between 79 S and 77 N, some o
 case's taper. In the PP shear case E3SM's diffusivity goes down to minus the background. No earlier
 case changed.
 
+`oracle-r8-waves.npz` (2026-12-22) holds four cases of Langmuir turbulence with the theory wave, from
+sources already pinned and compiled: every mixing and entrainment option, two matchings, land ice, and
+a fixed boundary layer. Every ninth cell has no wind. In the 'LF17' case two cells have no friction
+velocity, and E3SM's bulk Richardson numbers there are not numbers. No earlier case changed. CVMix's
+Langmuir routines (`cvmix_kpp_EFactor_model`, `cvmix_kpp_ustokes_SL_model`, the three entrainment forms of
+`cvmix_kpp_compute_unresolved_shear` and the enhancement in `cvmix_coeffs_kpp_low`) do the same arithmetic
+at 52aac958 and at the Apache-2.0-licensed fce42219, which only takes the surface buoyancy flux level by level.
+
 `oracle-r8-halo.npz` (2026-12-22) holds 13 of the land-ice, frazil and tide cases again, on a block with
 halo cells (`HALO_CASES`): 28 of the 40 cells are owned, with 84 of the 120 edges and 56 of the 80
 vertices, and the rest lie in three halo layers (four of edges and vertices). The driver's halo

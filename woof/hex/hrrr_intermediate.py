@@ -1808,10 +1808,11 @@ def _intermediate_sources() -> tuple[str, ...]:
     NetCDF rows :mod:`woof.hex.metoffice_intermediate` reads itself."""
 
     from .met_intermediate_door import GLOBAL_SOURCES, ICON_SOURCES
+    from .aifs_dynamical_intermediate import AIFS_DYNAMICAL_SOURCES
     from .metoffice_intermediate import METOFFICE_SOURCES
 
     return tuple(dict.fromkeys((*SOURCE_ROWS, *GLOBAL_SOURCES, *ICON_SOURCES,
-                                *METOFFICE_SOURCES)))
+                                *METOFFICE_SOURCES, *AIFS_DYNAMICAL_SOURCES)))
 
 
 INTERMEDIATE_SOURCES = _intermediate_sources()
@@ -2132,6 +2133,10 @@ def run_intermediate(arguments: argparse.Namespace) -> int:
     from .metoffice_intermediate import METOFFICE_SOURCES, run_metoffice_intermediate
 
     key = str(arguments.source).strip().lower()
+    from .aifs_dynamical_intermediate import AIFS_DYNAMICAL_SOURCES, run_aifs_dynamical_intermediate
+
+    if key in AIFS_DYNAMICAL_SOURCES:
+        return run_aifs_dynamical_intermediate(arguments)
     if key in ICON_SOURCES:
         return run_icon_intermediate(arguments)
     if key in GLOBAL_SOURCES and _takes_the_mapped_road(key, arguments):

@@ -23,6 +23,11 @@ releases and is kept as upstream wrote it.
   1.59 million / 994,000 / 311,000 and (`mp_physics = 21`) 1.95 million / 1.22 million / 381,000; GFDL Eta
   radiation (`ra_lw_physics = ra_sw_physics = 99`) 1.82 million up to 81 levels, 592,000 above. Do not trust
   earlier runs that large with these schemes. Words on smaller domains do not change.
+- MPAS-Ocean, E3SM lane: Langmuir turbulence in KPP, opt-in, with waves estimated from the 10 m wind
+  (`config_cvmix_kpp_use_theory_wave`, `config_cvmix_kpp_langmuir_mixing_opt`,
+  `config_cvmix_kpp_langmuir_entrainment_opt`). Word-exact against E3SM v3.2.0 in exact mode. Correction
+  `woof_e3sm_langmuir_calm` (on in correct mode): a cell without friction velocity has no waves; E3SM's
+  boundary layer there fell to the bottom of the column. Waves from a wave model stay refused. No default change.
 - Tests: the binary32 routes of GFS NSST, SAMF and SA-TKE-EDMF (`hr4` and `gfs_v17`) now have reference words,
   kept in `components/hex/tests/binary32_words/` and checked on CUDA cards of the recorded architecture
   (sm_86). No result changes.

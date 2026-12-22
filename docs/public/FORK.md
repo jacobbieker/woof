@@ -1146,7 +1146,7 @@ dicts).
   `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
-  `woof_e3sm_pp_background` and
+  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm` and
   `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
@@ -2082,6 +2082,34 @@ routes refuse it with `--nudging`.
 Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
+
+### Hex initial and boundary conditions from AIFS archives (opt-in)
+
+`woof hex intermediate --source aifs-dynamical` (AIFS Single) and
+`--source aifs-ens-dynamical --member N` (AIFS ENS, 0 control, 1-50) write the WPS
+intermediates `woof hex init` and `woof hex lbc` read, for a global or a regional
+run, from dynamical.org's virtual Icechunk archives of ECMWF's open data
+(CC BY 4.0, 0.25 degree, runs every 6 h from 2024-04, 6-hourly steps to 360 h).
+No GRIB is fetched or staged; the store is read anonymously and decoded on read,
+which needs the `gribberish` codec (`pip install 'gribberish>=1.13'`, not a default
+dependency; absent, the door refuses and says so). With no box the whole globe is
+written; `--mesh-grid`, `--from-plan`, `--cull-region` or `--point` crop the
+source grid to the box plus a 3-cell halo. No regridding.
+
+Mapping to the hex state: 13 pressure levels 1000-50 hPa of temperature, height,
+specific humidity (use `--use-spechumd yes`) and wind (10 hPa has no humidity and is
+dropped); 2 m temperature and relative humidity (from the 2 m dew point), 10 m wind,
+surface and sea-level pressure, skin temperature, orography, the land mask (land
+fraction at 0.5), and two soil layers (`--nfgsoillevels 2`). The door prints the
+`init`/`lbc` switches. What the archive lacks: snow depth (written as a bare-ground
+`SNOW` = 0; snow-cover fraction is not converted), sea-ice cover (the init's own
+default), and hydrometeors (a dry-condensate start); soil moisture over water is
+NaN and is filled with the land mean of the window, which the init masks by land.
+The receipt (`intermediate-receipt.json`) and the command's output carry the CC BY
+attribution (ECMWF AIFS data processed by dynamical.org), the licence, the store
+snapshot id, the member, the dropped levels and each fill. AIFS run on demand
+through Earth2Studio stays the `earth2-aifs*` rows; AIFS open-data GRIB stays
+`--source aifs`. A new opt-in source only: no default changes.
 
 ### RRFS-producer init corrections (IN7, IN8)
 
@@ -3442,7 +3470,7 @@ friends). So far:
   `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
-  `woof_e3sm_pp_background` and
+  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm` and
   `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
@@ -3557,7 +3585,12 @@ friends). So far:
   fixed boundary layer, the smoothed boundary layer and the non-local flux in
   the tendency or the implicit solve. The background can also depend on latitude
   (`config_cvmix_background_scheme = 'latitude-dependent'`; correction
-  `woof_e3sm_pp_background` with PP shear and any background). The kernels are v8.4.2's, taken under
+  `woof_e3sm_pp_background` with PP shear and any background). Langmuir turbulence can
+  enhance KPP's mixing (`config_cvmix_kpp_langmuir_mixing_opt = 'LWF16'` or `'RWHGK16'`) and entrainment
+  (`config_cvmix_kpp_langmuir_entrainment_opt = 'LWF16'`, `'LF17'` or `'RWHGK16'`), with waves
+  estimated from the 10 m wind (`config_cvmix_kpp_use_theory_wave`); all off by default. Its erfc is
+  CORE-MATH's, which gives glibc 2.44's words. Correction `woof_e3sm_langmuir_calm` gives a cell without
+  friction velocity no waves. The kernels are v8.4.2's, taken under
   CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
   E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
   not in this repository. E3SM reads the tracers of KPP's surface fluxes at
@@ -3565,8 +3598,7 @@ friends). So far:
   (`'current'`) reads the step's own in correct mode.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its
-  vorticity reads. The wave-driven
-  (Langmuir) options and
+  vorticity reads. Waves from a wave model (`config_cvmix_kpp_use_active_wave`) and
   `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,

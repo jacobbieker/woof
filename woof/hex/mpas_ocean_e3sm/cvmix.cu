@@ -16,6 +16,10 @@
 // and mpas_ocn_vmix_cvmix.F (the latitude-dependent background). tanh is
 // cr_tanh (cr_tanh_flt64.cuh, glibc 2.44's words).
 //
+// and cvmix_kpp.F90 (cvmix_kpp_EFactor_model, cvmix_kpp_ustokes_SL_model),
+// CVMix's, under the terms cvmix_v842.cu names. erfc is cr_erfc
+// (cr_erfc_flt64.cuh, glibc 2.44's words).
+//
 // The rules and the layout are cvmix_v842.cu's. Columns start at the top level.
 
 // ocn_vmix_coefs_cvmix_build's 'latitude-dependent' background, cells
@@ -36,6 +40,69 @@ extern "C" __global__ void ocn_cvmix_latitude_background_e3sm(
         vertViscTopOfCell[(size_t)c * (nl + 1) + k] = viscosity;
         vertDiffTopOfCell[(size_t)c * (nl + 1) + k] = diff;
     }
+}
+
+// CVMix's folded constants: 2 pi 1.075, pi/8 0.667, 1/1.5**2, 1/5.4**4
+#define CV_TWOPI_U19 0x1.b0487c762e3adp+2
+#define CV_PI8_LOSS 0x1.0c37740a7545ap-2
+#define CV_LA2 0x1.c71c71c71c71cp-2
+#define CV_LA4 0x1.344b3abf701e7p-10
+
+// cvmix_kpp_ustokes_SL_model: the Stokes drift of a wind sea in equilibrium
+// with the wind u10, averaged over the surface layer (a fifth) of a boundary
+// layer hbl deep (Li et al. 2017, Breivik et al. 2016)
+__device__ rk cv_stokes_surface_layer(rk u10, rk hbl, rk gravity)
+{
+    if (!(u10 > 0.0)) return 0.0;
+    const rk twoPi = 0x1.921fb54442d18p+2;
+    const rk us = M(0.0162, u10), hm0 = M(0.0246, M(u10, u10));
+    const rk fp = D(M(0.877, gravity), M(CV_TWOPI_U19, u10)), fm = M(1.296, fp);
+    const rk transport = M(M(CV_PI8_LOSS, fm), M(hm0, hm0));
+    const rk kphil = D(M(0.176, us), transport), kstar = M(kphil, 2.56);
+    const rk z0 = M(0.2, fabs(hbl)), z0i = D(1.0, z0);
+    const rk phil = M(M(2.0, kphil), z0), star = M(M(2.0, kstar), z0);
+    const rk r1 = M(S(M(D(0.151, kphil), z0i), 0.84), S(1.0, glibc_exp(-phil)));
+    const rk r2 = -M(M(A(0.84, M(D(0.0591, kphil), z0i)), SQRT(M(M(twoPi, kphil), z0))),
+                     g64_erfc::cr_erfc(SQRT(phil)));
+    const rk r3 = M(A(M(D(0.0632, kstar), z0i), 0.125), S(1.0, glibc_exp(-star)));
+    const rk r4 = M(M(A(0.125, M(D(0.0946, kstar), z0i)), SQRT(M(M(twoPi, kstar), z0))),
+                    g64_erfc::cr_erfc(SQRT(star)));
+    return M(us, A(A(A(A(0.715, r1), r2), r3), r4));
+}
+
+// the 'theory wave' Langmuir number (stage 1) and the enhancement factor
+// (Li et al. 2016) of cells 1..nCells, on the boundary layer the stage
+// starts from: the last step's (stage 1) or this step's, limited to the
+// column as stage 2 limits it. None under land ice or 5 % sea ice.
+// calmHasNoWaves: a cell without friction velocity has none either.
+extern "C" __global__ void ocn_cvmix_theory_wave_e3sm(
+    rk *langmuirNumber, rk *langmuirFactor, const rk *boundaryLayerDepth, const rk *windSpeed10m,
+    const rk *surfaceFrictionVelocity, const rk *iceFraction, const int *landIceMask, const rk *layerThickness,
+    const int *maxLevelCell, int nCells, int nl, int hasLandIce, int stage, int calmHasNoWaves, rk gravity)
+{
+    const int c = cv_thread();
+    if (c >= nCells) return;
+    const rk u10 = windSpeed10m[c], ustar = surfaceFrictionVelocity[c];
+    const bool open = (!hasLandIce || landIceMask[c] == 0) && iceFraction[c] < 0.05;
+    rk factor = 1.0, number = 1.0e10;
+    if (open && !(calmHasNoWaves && ustar == 0.0)) {
+        rk hbl = boundaryLayerDepth[c];
+        if (stage == 2) {
+            const rk *h = layerThickness + (size_t)c * nl;
+            const int mlc = maxLevelCell[c];
+            rk zw = 0.0;
+            for (int k = 0; k < mlc - 1; ++k) zw = S(zw, h[k]);
+            hbl = cv_min(cv_max(hbl, D(h[0], 2.0)), fabs(S(zw, D(h[mlc - 1], 2.0))));
+        }
+        const rk stokes = cv_stokes_surface_layer(u10, hbl, gravity);
+        number = SQRT(D(ustar, A(stokes, 1.0e-15)));
+        if (u10 > 0.0 && ustar > 0.0) {
+            const rk x = D(stokes, ustar);  // the Langmuir number to the power -2
+            factor = SQRT(A(A(1.0, M(CV_LA2, x)), M(CV_LA4, M(x, x))));
+        }
+    }
+    langmuirFactor[c] = factor;
+    if (stage == 1) langmuirNumber[c] = number;
 }
 
 // the share of the subglacial runoff the top layer takes: location 1 'top',
