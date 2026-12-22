@@ -2126,6 +2126,33 @@ config_convection_scheme=cu_ntiedtke` is an opt-in that removes most of it (Gulf
 cloud water and does not meet the coupled wake gate. No default changed. Numbers and caveats: PHYSICS.md, "Hex
 `convection_permitting` on warm-pool oceans".
 
+### Eddy sponge on a limited-area mesh (opt-in)
+
+`config_rayleigh_damp_eddy_reference = "boundary"` (with
+`config_rayleigh_damp_eddy_levels > 0`, one card, WOOF column route) lets the
+Rayleigh eddy sponge run on a limited-area mesh, which holds no zonal mean.
+The default, `"zonal_mean"`, keeps the refusal there and every word of a
+global run. Neither WRF nor MPAS has this term, so there is no oracle; it is
+gated on its properties.
+
+- **Setting it:** `--dynamics config_rayleigh_damp_eddy_levels=N --dynamics
+  config_rayleigh_damp_eddy_reference=boundary`, on a run whose configuration
+  carries the upper-damping block (a vertical spec with a sponge,
+  `--cam-damping-levels`, `--damping-start-m` or `--rayleigh-u`).
+- **Term:** `tend_ru -= rho_edge (u - u_driving) c(k)` on the top levels, the
+  global sponge's ramp `c(k)`, on the solved edges.
+- **Driving wind in time:** the boundary files' `lbc_u`, interpolated as the
+  boundary state is (`end - (end - t) tendency`, float32) between the two
+  files of the current interval, at the time the RK stage's relaxation zone
+  uses.
+- **Interior:** `lbc_u` must cover the interior. Files that hold only the
+  boundary zone (zero, non-finite or fill values inside it) are refused by
+  name; no reference is made up.
+- **Restart:** nothing is carried; the reference is rebuilt from the files and
+  the clock.
+- **Graphs:** the run's dynamics subcycles stay eager (no CUDA subcycle
+  graph replay), since the host forms the driving wind at each stage.
+
 ### Thompson cloud-collection table overrun (OB1)
 
 MPAS and WRF Thompson read the cloud-water collection efficiency by rain and
