@@ -204,8 +204,11 @@ def tier_units() -> dict[str, tuple]:
     units = [(unit, ((macro, int(depth)),) + tuple(extra)) for unit, macro, depths, extra in rows for depth in depths]
     units += [("flg_column", (("FLG_NV1", nz + 1),) + tuple(nvx_defines(nz))) for nz in (64, 100, 128, 256)]
     units += [(unit, column_workspace.unit_defines(unit, nz)) for unit in column_workspace.UNITS for nz in exact]
-    units += [(unit, column_workspace.unit_defines(unit, nz) + (hail if unit == "wdm7" else surface.get(unit, ())))
-              for unit in column_workspace.FRAME_UNITS for nz in exact[3:]]
+    for unit, macro in column_workspace.FRAME_UNITS.items():
+        for nz in exact[3:]:  # Metal keeps two of them in thread memory
+            deep = (((macro, nz),) if unit in column_workspace.METAL_THREAD_MEMORY
+                    else column_workspace.unit_defines(unit, nz))
+            units.append((unit, deep + (hail if unit == "wdm7" else surface.get(unit, ()))))
     return {f"tier:{unit}[" + ",".join(f"{k}={v}" for k, v in defines) + "]": (unit, defines)
             for unit, defines in units}
 
