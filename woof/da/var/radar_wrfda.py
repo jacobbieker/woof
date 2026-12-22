@@ -693,7 +693,8 @@ class RadarTerm:
         if set(RHV) & set(self.fields) and not self.with_hydro:
             raise ValueError("retrieved hydrometeors need hydrometeor control variables (cloud_cv_options 2 or 3)")
         self.m = len(t.fields["rv"])
-        self.interp = _Interp(t.extra["geometry"], self.shape[2])
+        # one slot of FGAT's (fgat.slot) comes without the geometry
+        self.interp = _Interp(t.extra.get("geometry") or iw.Geometry.of(t, self.shape[2]), self.shape[2])
         rep, self.x, self.y, self.z, self.r = _beam(t, float(xb["ds"]))
         self.d = np.concatenate([t.fields[v].inv for v in self.fields]).astype(np.float64)
         self.err = np.concatenate([t.fields[v].error for v in self.fields]).astype(np.float64)
