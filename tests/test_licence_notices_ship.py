@@ -473,6 +473,7 @@ _NOT_FDLIBM = {
     "hailcast_libm.cuh": ("hailcast_glibc_log10",),  # one-line wrapper over the gfk_log10 libm entry
     "wind_mav.cu": ("mav_atan2", "mav_atan_series"),  # local 36-term series, CUDA fast arm
     "wind_fitch_480.cu": ("f480_atan_series",),  # the same local 36-term series, CUDA fast arm
+    "windfarm_fitch_cells_480.cu": ("wfi_atan_series",),  # the same local 36-term series
     # These two full headers retain CORE-MATH's MIT notice, independently
     # of the noticed Sun reductions in the FDLIBM carriers above.
     "noahmp_log10_profile.cuh": ("noahmp_native_log10", "noahmp_native_log10_special"),
@@ -546,6 +547,20 @@ _NOT_FDLIBM = {
     # transcription's LOG10 kind shim, CUDA's log10f/log10 called directly.
     "hailcast_support.cuh": ("lake_log10",),
 }
+
+
+def test_the_fraunhofer_notice_ships_with_the_kernels_it_covers() -> None:
+    """WRF's induction lines are MIT: their notice must go wherever the kernels go, and tools/ does not ship."""
+    carrying = sorted(p.name for p in KERNELS.glob("*.c*") if "Fraunhofer" in p.read_text(encoding="utf-8"))
+    assert len(carrying) >= 3
+    notice = _read(NOTICE)
+    assert [name for name in carrying if name not in notice] == []
+    shipped = ROOT / "licenses" / "LICENSE-FraunhoferIWES-MIT.txt"
+    assert shipped.name in notice
+    oracle = ROOT / "tools" / "wind_mav_wrf471_oracle"
+    pin = {s["path"]: s["sha256"] for s in json.loads(_read(oracle / "native-pin.json"))["sources"]}
+    assert hashlib.sha256(shipped.read_bytes()).hexdigest() == pin["doc/licenses/fraunhofer_license.txt"]
+
 
 _FDLIBM_DEF = re.compile(
     r"__device__[^;{]{0,160}?\b(\w*(?:atan|tanh|log10|expm1|log1p)\w*)\s*\(")

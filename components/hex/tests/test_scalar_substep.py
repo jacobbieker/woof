@@ -268,7 +268,7 @@ def test_the_pinned_driver_file_is_the_audited_file():
     # merge; sha below is that file with upstream 1.2.10's scratch-buffer and w-damping changes merged in), so the
     # upstream hash is not its hash; the shadow only prints a one-line note for an unaudited driver (see
     # installed_driver_refusal), it does not refuse.
-    FORK_DRIVER_SHA256 = "9e475372bfb2d05d5509c5ee81fa2c6c6b5c7577bcecb60f30439a7aa68635c7"
+    FORK_DRIVER_SHA256 = "76131f4b90de4ae0fbc899961fd09c6ea7215af205ce32b63431e0aa03573d20"
     assert hashlib.sha256(path.read_bytes()).hexdigest() in (NATIVE_DRIVER_SHA256, FORK_DRIVER_SHA256)
 
 
