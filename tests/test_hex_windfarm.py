@@ -286,7 +286,7 @@ def test_the_edge_projection_conserves_the_farm_momentum_on_a_regular_mesh():
 # the seam (GPU)
 
 
-def _seam(tmp_path, *, farm: bool, ncol=8):
+def _seam(tmp_path, *, farm: bool, ncol=8, induction=None):
     from tests import mpas_column_physics_cases as cases
     from woof.core import mpas_column_suite as suite
 
@@ -299,6 +299,8 @@ def _seam(tmp_path, *, farm: bool, ncol=8):
         path = _write(tmp_path / "farm.csv", rows)
         physics.update(wind_farm_scheme="fitch_wrf", wind_farms=str(path),
                        windfarm_tke_factor=0.25)
+        if induction is not None:
+            physics.update(windfarm_induction=induction)
     plan = suite.column_physics_plan(
         physics, n_levels=cases.NZ, dt=cases.DT, radiation_seconds=120.0,
         surface_pbl_seconds=cases.DT)
@@ -367,6 +369,45 @@ def test_the_seam_adds_exactly_the_cells_kernel_into_mynn_rates(tmp_path):
     p = cp.asnumpy(on._driver.fields["power"]).reshape(-1)
     assert p[2] > 0 and p[4] > p[2] * 1.5 and p[[0, 1, 3]].sum() == 0
     assert bool(cp.any(on._driver.fields["qke"] != qke_before))
+
+
+@requires_gpu
+@pytest.mark.gpu
+def test_the_seam_runs_wrf_48x_induction_when_asked(tmp_path):
+    """windfarm_induction = 1: the seam adds exactly the induction kernel's
+    drag and keeps WRF 4.8.x's THRUST beside POWER; 0 is the v4.7.1 run."""
+    import cupy as cp
+    from woof.core.windfarm_fitch import launch_fitch
+
+    off, _ = _seam(tmp_path, farm=False)
+    zero, _ = _seam(tmp_path, farm=True, induction=0)
+    on, area = _seam(tmp_path, farm=True, induction=1)
+    assert "thrust" not in zero._driver.fields
+    r_off, fields = _phase1(off)
+    r_zero, _ = _phase1(zero)
+    r_on, _ = _phase1(on)
+    nz, ncol = r_off.du.shape
+    du = r_off.du.reshape(nz, 1, ncol).copy()
+    dv = r_off.dv.reshape(nz, 1, ncol).copy()
+    qke = off._driver.fields["qke"].copy()
+    diagnostics = {}
+    power = launch_fitch(
+        fields["u"].reshape(nz, 1, ncol), fields["v"].reshape(nz, 1, ncol),
+        fields["z_interface"].reshape(nz + 1, 1, ncol),
+        on._driver.wind_farm.farm.layout, du, dv,
+        cell_area=cp.asarray(area), induction=1, qke=qke, dt=60.0,
+        tke_factor=0.25, diagnostics=diagnostics)
+    for got, want in ((r_on.du, du), (r_on.dv, dv),
+                      (on._driver.fields["qke"], qke),
+                      (on._driver.fields["power"], power),
+                      (on._driver.fields["thrust"], diagnostics["thrust"])):
+        assert np.array_equal(cp.asnumpy(got).reshape(-1).view(np.uint32),
+                              cp.asnumpy(want).reshape(-1).view(np.uint32))
+    p_on = cp.asnumpy(on._driver.fields["power"]).reshape(-1)
+    p_zero = cp.asnumpy(zero._driver.fields["power"]).reshape(-1)
+    assert (p_on >= p_zero).all() and (p_on > p_zero).any()
+    assert on._driver.wind_farm.receipt()["windfarm_induction"] == 1
+    assert "THRUST" in on._driver.wind_farm.history_fields()
 
 
 @requires_gpu

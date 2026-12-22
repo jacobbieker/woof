@@ -719,23 +719,46 @@ def admit_resident_road(exp, decision=None, *, machine=None, estimate=None,
         return priced
 
     free = int(machine.vram_bytes)
-    narrowed = False
+    narrowed = None
+    remedy = {}
     if estimate is None:
+        from woof.core.smag_rows import pin_smag_rung
+        pin_smag_rung(None)  # an earlier forecast's rung is not this one's
         estimate = price()
-        if (estimate.peak_envelope_bytes > free
-                and preflight.mynn_width_adjustable(exp)):
-            from woof.core.mynn_pbl_scratch import (
-                MYNN_PBL_COLUMN_CHUNK_MINIMUM)
-            narrow = price(MYNN_PBL_COLUMN_CHUNK_MINIMUM)
-            if narrow.peak_envelope_bytes <= free:
-                estimate, narrowed = narrow, True
+        # One domain on one card, as `woof go` and `woof check` narrow.
+        if (estimate.peak_envelope_bytes > free and len(exp.domains) == 1
+                and not getattr(getattr(exp, "devices", None), "enabled", False)):
+            fit = preflight.fit_resident_smag_rung(exp, price, free)
+            if fit is not None:
+                narrowed, estimate = fit
+            else:
+                from woof.core.resident_admission import RESIDENT_REMEDY
+                remedy = {"remedy": RESIDENT_REMEDY + " (the lowest "
+                          "Smagorinsky memory rung was tried and does not "
+                          "fit either)"}
     record = admit(what, resident_forecast_terms(estimate),
                    free_bytes=free,
                    stage="while building the domain state or attaching its "
-                         "physics", envelope=True)
-    if narrowed:
-        record = dict(record, mynn_column_chunk=fit_resident_mynn_width(
-            exp, price, free_bytes=free, what=what))
+                         "physics", envelope=True, **remedy)
+    if narrowed is not None:
+        from woof.core.smag_rows import pin_smag_rung, rung_text, smag_rung
+        if narrowed != smag_rung():
+            print(f"{what}: {rung_text(narrowed)}, so the forecast fits the "
+                  f"card's {free / 2**30:.2f} GiB free; this changes speed, "
+                  "never bytes", flush=True)
+            if narrowed[1]:
+                run = exp.root.run
+                saved = 8 * int(run.nx) * int(run.ny) * int(run.nz)
+                print(f"{what}: the price is an estimate; if the run still "
+                      "runs out of card memory, set WOOF_SMAG_UV_FACES=0 "
+                      f"(frees {saved / 2**30:.2f} GiB, slower u/v stresses) "
+                      "or use [tiles] mode = 'auto'", flush=True)
+            record = dict(record, smag_rows_per_launch=narrowed[0],
+                          smag_uv_faces_stored=narrowed[1])
+            pin_smag_rung(narrowed)
+        if preflight.mynn_width_adjustable(exp):
+            record = dict(record, mynn_column_chunk=fit_resident_mynn_width(
+                exp, price, free_bytes=free, what=what))
     # The room this priced plan leaves on the card is what the history
     # writers' device snapshots may draw on (woof.io.history_staging).
     from woof.io.history_staging import record_priced_plan

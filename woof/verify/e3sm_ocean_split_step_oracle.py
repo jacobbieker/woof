@@ -112,6 +112,16 @@ ALL_TRACER_FORCINGS = {f"config_use_activeTracers_{ending}": True for ending in 
 CVMIX_KPP = {**BULK_BASE, "config_sw_absorption_type": "jerlov", "config_use_cvmix": True,
              "config_use_cvmix_kpp": True, "_cell_edges": True}
 
+#: the land-ice cases' common options: melt under the ice from the ocean, a
+#: tidal friction velocity, a boundary layer several levels deep with its
+#: neighbours' share
+LAND_ICE_BASE = {
+    "config_land_ice_flux_mode": "standalone", "config_land_ice_flux_boundaryLayerThickness": 30.0,
+    "config_land_ice_flux_boundaryLayerNeighborWeight": 0.3, "config_land_ice_flux_tidal_Jourdain_A0": 0.66,
+    "config_land_ice_flux_tidal_Jourdain_alpha": 0.777}
+#: and the subglacial runoff's: an attenuation length the layers resolve
+RUNOFF_BASE = {"config_subglacial_runoff_mode": "data", "config_flux_attenuation_coefficient_subglacial_runoff": 40.0}
+
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
     ("e3sm_split_defaults", "split_defaults", {}),
@@ -355,6 +365,38 @@ CASES = (
     # zeros in the values no column owns (:func:`_zero_outside`), in an integrator that starts from a restart
     ("e3sm_outside_zero_split", "split_defaults", {**BULK_BASE, "_zero_outside": True}),
     ("e3sm_outside_zero_rk4", "split_defaults", {**RK4_BASE, "_zero_outside": True}),
+    # Redi's along-layer term on edges with one level, which E3SM's top-level and bottom-level code both add
+    ("e3sm_one_level_edges_redi", "split_defaults", {
+        **REDI_BASE, "config_Redi_constant_kappa": 2.0e4, "config_Redi_horizontal_taper": "none",
+        "config_Redi_min_layers_diag_terms": 100, "config_disable_tr_adv": True, "_one_level_cells": 5}),
+    # land ice: each flux mode, melt formulation and draft over the four
+    # integrators, then the subglacial runoff at each location with KPP
+    ("e3sm_landice_jenkins_split", "split_defaults", {**LAND_ICE_BASE}),
+    ("e3sm_landice_isomip_rk4", "split_defaults", {
+        **RK4_BASE, **BULK_BASE, **LAND_ICE_BASE, "config_land_ice_flux_formulation": "ISOMIP",
+        "config_land_ice_draft_mode": "data", "config_use_implicit_top_drag": True}),
+    ("e3sm_landice_advdiff_ab2", "split_defaults", {
+        **AB2_BASE, **LAND_ICE_BASE, "config_land_ice_flux_formulation": "HollandJenkins",
+        "config_land_ice_flux_useHollandJenkinsAdvDiff": True, "config_land_ice_flux_tidal_Jourdain_alpha": 1.0}),
+    ("e3sm_landice_coupled_si", "split_defaults", {
+        **SI_BASE, **BULK_BASE, **LAND_ICE_BASE, "config_land_ice_flux_mode": "coupled",
+        "config_land_ice_flux_boundaryLayerNeighborWeight": 0.0, "config_land_ice_flux_attenuation_coefficient": 25.0}),
+    ("e3sm_landice_data_split", "split_defaults", {
+        **BULK_BASE, **LAND_ICE_BASE, "config_land_ice_flux_mode": "data", "config_use_implicit_top_drag": True}),
+    ("e3sm_landice_pressure_ab2", "split_defaults", {
+        **AB2_BASE, "config_land_ice_flux_mode": "pressure_only", "config_use_implicit_top_drag": True,
+        "config_land_ice_rho_ocean": 1020.0}),
+    ("e3sm_runoff_bottom_kpp_split", "split_defaults", {
+        **CVMIX_KPP, **RUNOFF_BASE, "config_land_ice_flux_mode": "pressure_only"}),
+    ("e3sm_runoff_top_kpp_rk4", "split_defaults", {
+        **RK4_BASE, **CVMIX_KPP, **RUNOFF_BASE, "config_sgr_flux_vertical_location": "top",
+        "config_use_sgr_opt_temp_prescribed": True, "config_sgr_temperature_prescribed": 0.7,
+        "config_use_sgr_opt_salt_prescribed": True, "config_sgr_salinity_prescribed": 1.3}),
+    ("e3sm_runoff_uniform_kpp_ab2", "split_defaults", {
+        **AB2_BASE, **CVMIX_KPP, **RUNOFF_BASE, **LAND_ICE_BASE, "config_sgr_flux_vertical_location": "uniform"}),
+    ("e3sm_runoff_unmixed_kpp_si", "split_defaults", {
+        **SI_BASE, **CVMIX_KPP, **RUNOFF_BASE, **LAND_ICE_BASE, "config_land_ice_flux_mode": "data",
+        "config_use_sgr_opt_kpp": False}),
 )
 
 
@@ -396,8 +438,72 @@ def _cvmix_inputs(case: dict) -> None:
     case["pools"]["tracersSurfaceFlux"]["nonLocalSurfaceTracerFlux"] = 1.0e-4 * (rs.random_sample((n, 2)) - 0.5)
     f["iceFraction"] = np.where(rs.random_sample(n) < 0.4, 0.4 * rs.random_sample(n), 0.0)
     f["significantWaveHeight"] = None
-    case["pools"]["tracersSurfaceFlux"]["activeTracersSurfaceFluxSubglacialRunoff"] = None
+    case["pools"]["tracersSurfaceFlux"].setdefault("activeTracersSurfaceFluxSubglacialRunoff", None)
     f["langmuirNumber"] = 0.2 + 0.3 * rs.random_sample(n)
+
+
+def _land_ice_inputs(case: dict, config: dict) -> None:
+    """Land ice over about half the cells (some of it grounded: the floating
+    mask is off there), the flux modes' own fields, and the subglacial runoff
+    out of a few cells (a stream of its own)."""
+    rs = np.random.RandomState(case["seed"] + 89)
+    pools, n = case["pools"], case["dims"]["nCells"] + 1
+    f = pools["forcing"]
+    mode = str(config.get("config_land_ice_flux_mode", "off")).strip()
+
+    def between(lo, hi, shape=n):
+        return lo + (hi - lo) * rs.random_sample(shape)
+
+    covered = rs.random_sample(n) < 0.5
+    floating = covered & (rs.random_sample(n) < 0.8)
+    fraction = np.where(covered, between(0.3, 1.0), 0.0)
+    values = {
+        ("forcing", "landIceFraction"): fraction,
+        ("forcing", "landIceMask"): covered.astype(np.int32),
+        ("forcing", "landIceFloatingMask"): floating.astype(np.int32),
+        ("forcing", "landIceFloatingFraction"): np.where(floating, fraction * between(0.5, 1.0), 0.0),
+        ("forcing", "landIcePressure"): np.where(covered, between(1.0e5, 3.0e6), 0.0),
+        ("forcing", "landIceDraft"): np.where(covered, -between(10.0, 300.0), 0.0),
+        ("forcing", "landIceSurfaceTemperature"): between(-25.0, -2.0),
+        ("forcing", "landIceFreshwaterFlux"): between(-1.0e-4, 1.0e-3),
+        ("forcing", "landIceHeatFlux"): between(-300.0, 30.0),
+        ("forcing", "dataLandIceFreshwaterFlux"): np.where(floating, between(-1.0e-4, 1.0e-3), 0.0),
+        ("forcing", "dataLandIceHeatFlux"): np.where(floating, between(-300.0, 30.0), 0.0),
+        ("forcing", "avgEffectiveDensityInLandIce"): between(900.0, 1030.0),
+        ("forcing", "subglacialRunoffFlux"): np.where(rs.random_sample(n) < 0.4, between(0.0, 5.0e-2), 0.0),
+        ("diagnostics", "velocityTidalRMS"): between(0.0, 0.2),
+        ("state", "accumulatedLandIceMass"): between(0.0, 1.0e3),
+        ("state", "accumulatedLandIceHeat"): between(-1.0e8, 1.0e8),
+        ("state", "effectiveDensityInLandIce"): between(900.0, 1030.0),
+    }
+    for (pool, name), value in values.items():
+        if case_field_on(name, config):
+            pools[pool][name] = value
+    if mode != "off":
+        pools["diagnostics"].update({name: at for name, at in _LAND_ICE_INDICES if "Interface" not in name})
+        f.update({name: at for name, at in _LAND_ICE_INDICES if "Interface" in name})
+        pools["diagnostics"]["kineticEnergyCell"] = np.array(pools["diagnostics"]["kineticEnergyCell"])
+        pools["diagnostics"]["kineticEnergyCell"][-1] = 0.0  # row nCells+1, which the drag of a boundary edge reads
+    if mode in ("standalone", "coupled"):  # a cavity's water, on both sides of its freezing point
+        tracers = pools["tracers"]
+        group = tracers["activeTracers"] = np.array(tracers["activeTracers"])
+        group[:, :, int(tracers["index_temperature"]) - 1] = between(-3.5, 0.5)[:, None]
+    for pool, name, kind, shape in land_ice_fields(config):
+        if name in ("landIceBoundaryLayerTracers", "landIceTracerTransferVelocities") and mode not in (
+                "standalone", "coupled"):
+            pools[pool][name] = None
+        elif kind == REAL and pools[pool].get(name) is None:
+            base = name.split("@")[0]
+            pools[pool][name] = (np.array(pools[pool][base]) if base != name and base in pools[pool]
+                                 else between(-1.0, 1.0, _stream.shape(case, shape)))
+
+
+def case_field_on(name: str, config: dict) -> bool:
+    """Whether a land-ice or runoff field is allocated (the v8.4.2 table's land-ice pressure fields too)."""
+    for row in E3SM_PACKAGED:
+        if row[1] == name:
+            return package_active(row[4], config)
+    return package_active("landIcePressurePKG", config)
 
 
 def _physical_inputs(case: dict, config: dict) -> None:
@@ -448,6 +554,8 @@ def _physical_inputs(case: dict, config: dict) -> None:
     _tracer_forcing_inputs(case, config)
     if config.get("config_use_cvmix"):
         _cvmix_inputs(case)
+    if land_ice_fields(config):
+        _land_ice_inputs(case, config)
     if config.get("config_use_variable_drag"):
         lo, hi = (0.02, 0.035) if kind == "mannings" else (1.0e-3, 5.0e-3)
         f["bottomDrag"] = lo + (hi - lo) * rs.random_sample(n)
@@ -472,6 +580,22 @@ def _sunk_cell(case: dict, depth: float) -> None:
     bottom = float(m["bottomDepth"][0])
     h[0, lo:hi] *= (bottom - depth) / float(np.sum(h[0, lo:hi]))
     st["ssh"][0] = -depth
+
+
+def _one_level_cells(case: dict, every: int) -> None:
+    """Every ``every``-th cell keeps only its top level, before
+    :func:`_e3sm_mesh` rederives the edges' and vertices' levels."""
+    m, st = case["pools"]["mesh"], case["pools"]["state"]
+    nc = case["dims"]["nCells"]
+    m["maxLevelCell"] = np.array(m["maxLevelCell"])
+    m["maxLevelCell"][:nc:every] = 1
+    last = np.asarray(m["maxLevelCell"])
+    m["bottomDepth"] = np.array(m["bottomDepth"])
+    m["bottomDepth"][:nc:every] = st["layerThickness"][:nc:every, 0]
+    top = np.min(last[np.asarray(m["cellsOnEdge"]) - 1], axis=1)
+    dry = np.arange(1, case["dims"]["nVertLevels"] + 1)[None, :] > top[:, None]
+    for name in ("normalVelocity", "normalVelocity@2", "normalBaroclinicVelocity", "normalBaroclinicVelocity@2"):
+        st[name] = np.where(dry, 0.0, st[name])
 
 
 def _zero_outside(case: dict) -> None:
@@ -564,6 +688,8 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
     config.update({k: v for k, v in overrides.items() if not k.startswith("_")})
     if overrides.get("_cell_edges"):
         _consistent_cell_edges(case)
+    if overrides.get("_one_level_cells"):
+        _one_level_cells(case, int(overrides["_one_level_cells"]))
     _e3sm_mesh(case, config)
     _physical_inputs(case, config)
     if overrides.get("_sunk_cell"):
@@ -903,13 +1029,41 @@ CVMIX_FIELDS = (
     ("tracersSurfaceFlux", "activeTracersSurfaceFluxSubglacialRunoff", REAL, ("T", "C1")),
 )
 
+_LAND_ICE_INDICES = (("index_landIceBoundaryLayerTemperature", 1), ("index_landIceBoundaryLayerSalinity", 2),
+                     ("index_landIceHeatTransferVelocity", 1), ("index_landIceSaltTransferVelocity", 2),
+                     ("index_landIceInterfaceTemperature", 1), ("index_landIceInterfaceSalinity", 2))
+
+
+def land_ice_fields(config: dict) -> tuple:
+    """What the land-ice and runoff cases stream beside :data:`FIELDS`: the
+    second time levels, the var_arrays and their indices."""
+    mode = str(config.get("config_land_ice_flux_mode", "off")).strip()
+    rows = []
+    if mode != "off":
+        rows += [("forcing" if "Interface" in name else "diagnostics", name, DIM, ()) for name, _ in _LAND_ICE_INDICES]
+        # absent (not drawn) without landIceFluxesPKG, but asked for
+        rows += [("diagnostics", "landIceBoundaryLayerTracers", REAL, (2, "C1")),
+                 ("diagnostics", "landIceTracerTransferVelocities", REAL, (2, "C1"))]
+    if mode in ("standalone", "coupled"):
+        rows.append(("forcing", "landIceInterfaceTracers", REAL, (2, "C1")))
+    if mode in ("standalone", "coupled", "data"):
+        rows += [("state", f"accumulatedLandIce{x}@2", REAL, ("C1",)) for x in ("Mass", "Heat")]
+    if mode == "coupled":
+        rows += [("state", "effectiveDensityInLandIce@2", REAL, ("C1",)),
+                 ("forcing", "avgLandIceBoundaryLayerTracers", REAL, (2, "C1")),
+                 ("forcing", "avgLandIceTracerTransferVelocities", REAL, (2, "C1"))]
+    if str(config.get("config_subglacial_runoff_mode", "off")).strip() == "data":
+        rows.append(("tracersSurfaceFlux", "activeTracersSurfaceFluxSubglacialRunoff", REAL, ("T", "C1")))
+    return tuple(rows)
+
 
 def fields(case: dict) -> tuple:
     config = case["config"]
     return (FIELDS + (REMAP_FIELDS if config.get("config_vert_advection_method") == "remap" else ())
             + tuple(row for ending, rows in TRACER_FORCING_FIELDS.items()
                     if config.get("config_use_activeTracers_" + ending) for row in rows)
-            + (CVMIX_FIELDS if config.get("config_use_cvmix") else ()))
+            + (tuple(row for row in CVMIX_FIELDS if row[1] not in {r[1] for r in land_ice_fields(config)})
+               if config.get("config_use_cvmix") else ()) + land_ice_fields(config))
 
 
 def _claim_kites(m: dict, rs: np.random.RandomState) -> None:
@@ -1152,7 +1306,7 @@ def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
     out = _tend.load_fixture(precision, FIXTURE_DIR)
     if precision == "r4":
         return out
-    for first in (W04_FIRST, W03_FIRST):
+    for first in (W04_FIRST, W03_FIRST, LAND_ICE_FIRST):
         with np.load(FIXTURE_DIR / fixture_file(first, precision)) as npz:
             for key in npz.files:
                 name, field = key.split("/", 1)
@@ -1163,6 +1317,7 @@ def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
 #: the cases from each of these on are in a file of their own, so adding a
 #: case does not rewrite the 15 MB of the earlier ones
 W04_FIRST, W03_FIRST = "e3sm_split_cold_start", "e3sm_bulk_jerlov"
+LAND_ICE_FIRST = "e3sm_landice_jenkins_split"
 
 
 def fixture_file(name: str, precision: str = "r8") -> str:
@@ -1170,7 +1325,8 @@ def fixture_file(name: str, precision: str = "r8") -> str:
         return "oracle-r4.npz"
     names = [row[0] for row in CASES]
     at = names.index(name) if name in names else -1  # a mesh case: the first file
-    late = "-w03" if at >= names.index(W03_FIRST) else "-w04" if at >= names.index(W04_FIRST) else ""
+    late = next((suffix for first, suffix in ((LAND_ICE_FIRST, "-landice"), (W03_FIRST, "-w03"), (W04_FIRST, "-w04"))
+                 if at >= names.index(first)), "")
     return f"oracle-{precision}{late}.npz"
 
 
