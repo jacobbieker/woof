@@ -7,6 +7,12 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: land-ice fluxes (`config_land_ice_flux_mode` 'pressure_only', 'data',
+  'standalone', 'coupled') and subglacial runoff (`config_subglacial_runoff_mode = 'data'`), both off
+  by default. Word-exact against E3SM v3.2.0 in exact mode, in all four integrators. v8.4.2's
+  corrections of the Holland and Jenkins transfer velocity and the ISOMIP freezing point apply in
+  correct mode. A caller that steps the lane itself runs `land_ice.pre_step` before each step and
+  passes `forcing` to `eddy.pre_step`. No default change.
 - Hex MPAS suite route: `--physics solar_sites=FILE` and `solar_history=1` (opt-in), as on the
   WOOF column route. The per-site PV sidecar (`solar_d01_<time>.nc`) is the WRF core's window on
   the nearest cells; the solar fields join the default `output` stream. One card, RRTMG

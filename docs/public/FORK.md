@@ -3209,7 +3209,7 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. GOTM, the land-ice forcing, tidal
+  constants. GOTM, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
@@ -3222,7 +3222,15 @@ friends). So far:
   correctly rounded otherwise), the 'constant_and_rayleigh', 'loglaw',
   'spatially-variable' and 'mannings' implicit bottom drags (with the
   vegetation's roughness), the explicit bottom drag, and the implicit top
-  drag (land ice only, so it leaves the step alone here). The Montgomery
+  drag (under land ice). The land-ice fluxes (`config_land_ice_flux_mode`
+  'pressure_only', 'data', 'standalone' and 'coupled'; the ISOMIP, Jenkins and
+  HollandJenkins melt, with or without heat conduction into the ice) and the
+  subglacial runoff (`config_subglacial_runoff_mode = 'data'`, at the top, the
+  bottom or uniformly, and in KPP's salt flux) are word-exact under all four
+  integrators (`woof/hex/mpas_ocean_e3sm/land_ice.py`). They are off by
+  default. The ice shelf is a pressure on full columns: one that takes levels
+  away is still refused, as are the scaling by removed ice runoff and the 3-D
+  thermal forcing. The Montgomery
   and Jacobian pressure gradients and the topographic wave drag (its
   fields come with the tidal potential package) are refused by name.
   The GM bolus velocity and the submesoscale eddies (plan E2a,

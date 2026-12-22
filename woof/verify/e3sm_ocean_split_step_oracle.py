@@ -363,6 +363,8 @@ CASES = (
     ("e3sm_cvmix_no_kpp", "split_defaults", {
         "config_use_cvmix": True, "config_use_cvmix_shear": True, "config_use_cvmix_convection": True}),
     # zeros in the values no column owns (:func:`_zero_outside`), in an integrator that starts from a restart
+    ("e3sm_outside_zero_split", "split_defaults", {**BULK_BASE, "_zero_outside": True}),
+    ("e3sm_outside_zero_rk4", "split_defaults", {**RK4_BASE, "_zero_outside": True}),
     # land ice: each flux mode, melt formulation and draft over the four
     # integrators, then the subglacial runoff at each location with KPP
     ("e3sm_landice_jenkins_split", "split_defaults", {**LAND_ICE_BASE}),
@@ -391,8 +393,6 @@ CASES = (
     ("e3sm_runoff_unmixed_kpp_si", "split_defaults", {
         **SI_BASE, **CVMIX_KPP, **RUNOFF_BASE, **LAND_ICE_BASE, "config_land_ice_flux_mode": "data",
         "config_use_sgr_opt_kpp": False}),
-    ("e3sm_outside_zero_split", "split_defaults", {**BULK_BASE, "_zero_outside": True}),
-    ("e3sm_outside_zero_rk4", "split_defaults", {**RK4_BASE, "_zero_outside": True}),
 )
 
 
@@ -480,6 +480,10 @@ def _land_ice_inputs(case: dict, config: dict) -> None:
         f.update({name: at for name, at in _LAND_ICE_INDICES if "Interface" in name})
         pools["diagnostics"]["kineticEnergyCell"] = np.array(pools["diagnostics"]["kineticEnergyCell"])
         pools["diagnostics"]["kineticEnergyCell"][-1] = 0.0  # row nCells+1, which the drag of a boundary edge reads
+    if mode in ("standalone", "coupled"):  # a cavity's water, on both sides of its freezing point
+        tracers = pools["tracers"]
+        group = tracers["activeTracers"] = np.array(tracers["activeTracers"])
+        group[:, :, int(tracers["index_temperature"]) - 1] = between(-3.5, 0.5)[:, None]
     for pool, name, kind, shape in land_ice_fields(config):
         if name in ("landIceBoundaryLayerTracers", "landIceTracerTransferVelocities") and mode not in (
                 "standalone", "coupled"):
@@ -1280,7 +1284,7 @@ def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
     out = _tend.load_fixture(precision, FIXTURE_DIR)
     if precision == "r4":
         return out
-    for first in (W04_FIRST, W03_FIRST):
+    for first in (W04_FIRST, W03_FIRST, LAND_ICE_FIRST):
         with np.load(FIXTURE_DIR / fixture_file(first, precision)) as npz:
             for key in npz.files:
                 name, field = key.split("/", 1)
@@ -1291,6 +1295,7 @@ def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
 #: the cases from each of these on are in a file of their own, so adding a
 #: case does not rewrite the 15 MB of the earlier ones
 W04_FIRST, W03_FIRST = "e3sm_split_cold_start", "e3sm_bulk_jerlov"
+LAND_ICE_FIRST = "e3sm_landice_jenkins_split"
 
 
 def fixture_file(name: str, precision: str = "r8") -> str:
@@ -1298,7 +1303,8 @@ def fixture_file(name: str, precision: str = "r8") -> str:
         return "oracle-r4.npz"
     names = [row[0] for row in CASES]
     at = names.index(name) if name in names else -1  # a mesh case: the first file
-    late = "-w03" if at >= names.index(W03_FIRST) else "-w04" if at >= names.index(W04_FIRST) else ""
+    late = next((suffix for first, suffix in ((LAND_ICE_FIRST, "-landice"), (W03_FIRST, "-w03"), (W04_FIRST, "-w04"))
+                 if at >= names.index(first)), "")
     return f"oracle-{precision}{late}.npz"
 
 

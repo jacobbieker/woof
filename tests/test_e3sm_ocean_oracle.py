@@ -16,7 +16,7 @@
   'linear' and 'wright', 'ssh_gradient' and 'constant_forced', the Rayleigh,
   log-law, spatially-variable and Manning (with vegetation) implicit bottom
   drags, the explicit bottom drag) are word-exact in exact mode case by
-  case; the implicit top drag (land ice only) leaves the step's words alone;
+  case; the implicit top drag leaves the step's words alone without land ice;
 * the GM bolus velocity's closures and tapers, the submesoscale eddies and
   the mixed layer depth (plan E2a, :mod:`woof.hex.mpas_ocean_e3sm.eddy`) are
   word-exact in exact mode case by case (GM with the opt-in glibc 2.39 cos);
@@ -53,6 +53,8 @@
   split_explicit, AB2 and split-implicit, with its restoring; its diffusion
   (E3SM crashes) is refused;
 * RK4 (W04, :mod:`woof.hex.mpas_ocean_e3sm.rk4`) is word-exact in exact mode;
+* the land-ice fluxes and the subglacial runoff
+  (:mod:`woof.hex.mpas_ocean_e3sm.land_ice`) are word-exact in exact mode;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -857,6 +859,157 @@ def test_cvmix_refusals(monkeypatch):
     for pool, names in cvmix.KPP_FIELDS.items():
         with pytest.raises(ConfigurationRefusal, match=names[0]):
             cvmix.check_pools(pools={**pools, pool: {**pools[pool], names[0]: None}}, configs=config)
+
+
+LAND_ICE_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith(("e3sm_landice_", "e3sm_runoff_")))
+
+
+@pytest.mark.parametrize("name", LAND_ICE_CASES)
+def test_each_land_ice_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    """Land-ice fluxes and subglacial runoff, every field, word for word."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+
+
+def test_land_ice_cases_exercise_their_options(reference):
+    assert len(LAND_ICE_CASES) == 10
+    for name in LAND_ICE_CASES:
+        case, ref = _case(name), reference[name]
+        nc, config, f = case["dims"]["nCells"], case["config"], case["pools"]["forcing"]
+        mode, runoff = config["config_land_ice_flux_mode"], config["config_subglacial_runoff_mode"] == "data"
+        if mode != "off":
+            covered, floating = f["landIceMask"][:nc] == 1, f["landIceFloatingMask"][:nc] == 1
+            assert 0 < np.count_nonzero(covered & ~floating) and 0 < np.count_nonzero(~covered), name
+            draft = ref["diagnostics/landIceDraftForSsh"][:nc]
+            assert (draft[covered] < 0).all() and not draft[~covered].any(), name
+            given = config["config_land_ice_draft_mode"] == "data"
+            assert np.array_equal(draft, f["landIceDraft"][:nc]) == given, name
+        if mode in ("standalone", "data"):
+            flux = ref["forcing/landIceFreshwaterFlux"][:nc][floating]
+            if name == "e3sm_landice_isomip_rk4":  # E3SM's freezing point there, at S = T, is near 0 C: all freezes
+                assert flux.max() < 0
+            else:
+                assert flux.max() > 0 > flux.min(), name  # some of it melts, some freezes
+        if runoff:
+            fraction = ref["forcing/fractionAbsorbedSubglacialRunoff"][:nc]
+            at = config["config_sgr_flux_vertical_location"]
+            deep = np.flatnonzero(case["pools"]["mesh"]["maxLevelCell"][:nc] > 2)
+            last = case["pools"]["mesh"]["maxLevelCell"][deep] - 1
+            assert ref["forcing/surfaceThicknessFluxSubglacialRunoff"][:nc].any(), name
+            if at == "uniform":
+                h = np.asarray(case["pools"]["state"]["layerThickness"])
+                np.testing.assert_allclose(fraction[deep, 0] * h[deep, last], fraction[deep, last] * h[deep, 0],
+                                           rtol=1.0e-12)
+            else:
+                assert (fraction[deep, 0 if at == "top" else last] > 0).all(), name
+
+
+def _land_ice_run(name, **config):
+    case = _case(name)
+    return case, split_step.run_case(dict(case, config={**case["config"], **config}))
+
+
+@pytest.mark.parametrize("name, config, moved", (
+    ("e3sm_landice_jenkins_split", {"config_land_ice_flux_tidal_Jourdain_A0": 0.0}, "forcing/landIceHeatFlux"),
+    ("e3sm_landice_jenkins_split", {"config_land_ice_flux_boundaryLayerNeighborWeight": 0.0}, "forcing/landIceHeatFlux"),
+    ("e3sm_landice_advdiff_ab2", {"config_land_ice_flux_useHollandJenkinsAdvDiff": False}, "forcing/landIceHeatFlux"),
+    ("e3sm_landice_isomip_rk4", {"config_use_implicit_top_drag": False}, "state/normalVelocity@2"),
+    ("e3sm_landice_coupled_si", {"config_land_ice_flux_mode": "off"}, "state/normalVelocity@2"),
+    ("e3sm_landice_data_split", {"config_land_ice_flux_mode": "off"}, "tracers/activeTracers@2"),
+    ("e3sm_landice_pressure_ab2", {"config_use_implicit_top_drag": False}, "state/normalVelocity@2"),
+    ("e3sm_landice_pressure_ab2", {"config_land_ice_flux_mode": "off"}, "diagnostics/dThreshMLD"),
+    ("e3sm_runoff_unmixed_kpp_si", {"config_use_sgr_opt_kpp": True},
+     "tracersSurfaceFlux/nonLocalSurfaceTracerFlux")))
+def test_each_land_ice_option_moves_its_field(monkeypatch, reference, name, config, moved):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    _, out = _land_ice_run(name, **config)
+    assert oo.word_mismatches(out[moved], reference[name][moved])
+
+
+@pytest.mark.parametrize("where", ("top", "uniform", "bottom"))
+def test_the_subglacial_runoff_puts_its_whole_flux_in_the_column(where):
+    """Thickness and tracers: a column's tendency sums to the flux, whatever the fractions leave."""
+    from woof.hex.mpas_ocean_e3sm import land_ice
+    from woof.verify import mpas_ocean_stream as stream
+    import cupy as cp
+    case = _case("e3sm_runoff_top_kpp_rk4")
+    dev = stream.on_device(oo.fields(case), case)
+    mesh, f, flux = dev["mesh"], dev["forcing"], dev["tracersSurfaceFlux"]
+    configs = {**case["config"], "config_sgr_flux_vertical_location": where, "config_physics_mode": "correct"}
+    land_ice.attenuation(mesh=mesh, diagnostics=dev["diagnostics"], configs=configs)
+    land_ice.pre_step(dt=case["dt"], mesh=mesh, state=dev["state"], diagnostics=dev["diagnostics"], forcing=f,
+                      configs=configs)
+    land_ice.runoff_thickness_flux(mesh=mesh, forcing=f, configs=configs)
+    land_ice.runoff_tracer_flux(mesh=mesh, forcing=f, tracers_surface_flux=flux, configs=configs)
+    h, tr = cp.zeros_like(dev["state"]["layerThickness"]), cp.zeros_like(dev["tracers"]["activeTracers"])
+    land_ice.runoff_thickness_tend(mesh=mesh, forcing=f, tend=h, configs=configs)
+    land_ice.runoff_tracer_tend(mesh=mesh, forcing=f, tracers_surface_flux=flux, tend=tr, configs=configs)
+    n = int(mesh["nCellsArray"][0])
+    want_h = cp.asnumpy(f["surfaceThicknessFluxSubglacialRunoff"])[:n]
+    want_t = cp.asnumpy(flux["activeTracersSurfaceFluxSubglacialRunoff"])[:n]
+    assert want_h.any() and want_t.any(axis=0).all()
+    np.testing.assert_allclose(cp.asnumpy(h)[:n].sum(axis=1), want_h, rtol=1.0e-13)
+    np.testing.assert_allclose(cp.asnumpy(tr)[:n].sum(axis=1), want_t, rtol=1.0e-13)
+    below = np.arange(h.shape[1])[None, :] >= cp.asnumpy(mesh["maxLevelCell"])[:n, None]
+    assert not cp.asnumpy(h)[:n][below].any()
+
+
+def test_v842s_land_ice_corrections_apply_to_e3sm(monkeypatch):
+    """In correct mode the ISOMIP freezing point takes the boundary layer's
+    salinity and the Holland and Jenkins transfer velocity its friction
+    velocity: E3SM carries both of v8.4.2's lines."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = _case("e3sm_landice_isomip_rk4")
+    f, c = case["pools"]["forcing"], case["config"]
+    out = split_step.run_case(case, physics_mode="correct")
+    floating = f["landIceFloatingMask"][:-1] == 1
+    p, layer = f["landIcePressure"][:-1][floating], out["diagnostics/landIceBoundaryLayerTracers"]
+    face = out["forcing/landIceInterfaceTracers"][:-1][floating, 0]
+    c0, cs, cp_, cps = (c[f"config_land_ice_cavity_freezing_temperature_coeff_{n}"] for n in ("0", "S", "p", "pS"))
+    # the ocean's salinity here is 30 and more, its temperature never: only the first is this cold
+    assert (face < c0 + cs * 25.0 + cp_ * p + cps * p * 25.0).all() and np.isfinite(layer).all()
+    exact = split_step.run_case(case)["forcing/landIceInterfaceTracers"][:-1][floating, 0]
+    assert (exact > face).all()
+    case = _case("e3sm_landice_advdiff_ab2")
+    out = split_step.run_case(case, physics_mode="correct")
+    nc = case["dims"]["nCells"]
+    tv, u = out["diagnostics/landIceTracerTransferVelocities"][:nc], out["diagnostics/landIceFrictionVelocity"][:nc]
+    # u*/(Gamma_turb + Gamma_mole): below 12.5*Pr**(2/3) - 6 = 65.9 without the turbulent part
+    assert ((tv[:, 0] > 0) & (tv[:, 0] < u / 60.0) & (tv[:, 1] < tv[:, 0])).all()
+
+
+@pytest.mark.parametrize("knob, config", (
+    ("config_land_ice_flux_mode", {"config_land_ice_flux_mode": "Standalone"}),
+    ("config_land_ice_draft_mode", {"config_land_ice_draft_mode": "measured"}),
+    ("config_land_ice_flux_formulation", {"config_land_ice_flux_formulation": "Beckmann"}),
+    ("config_scale_dismf_by_removed_ice_runoff", {"config_scale_dismf_by_removed_ice_runoff": True}),
+    ("config_subglacial_runoff_mode", {"config_subglacial_runoff_mode": "coupled"}),
+    ("config_sgr_flux_vertical_location", {"config_sgr_flux_vertical_location": "middle"}),
+    ("config_subglacial_runoff_mode", {"config_use_bulk_thickness_flux": False}),
+    ("config_use_sgr_opt_temp_prescribed", {"config_land_ice_flux_mode": "off"})))
+def test_land_ice_refusals(monkeypatch, knob, config):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    base = {**_case("e3sm_runoff_uniform_kpp_ab2")["config"], "config_physics_mode": "correct"}
+    split_step.check_config(base)
+    with pytest.raises(ConfigurationRefusal, match=knob):
+        split_step.check_config({**base, **config})
+
+
+@pytest.mark.parametrize("name, pool, field", (
+    ("e3sm_landice_pressure_ab2", "forcing", "landIcePressure"),
+    ("e3sm_landice_isomip_rk4", "forcing", "landIceDraft"),
+    ("e3sm_landice_jenkins_split", "diagnostics", "velocityTidalRMS"),
+    ("e3sm_landice_advdiff_ab2", "forcing", "landIceSurfaceTemperature"),
+    ("e3sm_landice_data_split", "forcing", "dataLandIceHeatFlux"),
+    ("e3sm_landice_coupled_si", "state", "effectiveDensityInLandIce@2"),
+    ("e3sm_runoff_top_kpp_rk4", "forcing", "subglacialRunoffFlux")))
+def test_a_land_ice_option_without_its_fields_is_refused(name, pool, field):
+    from woof.hex.mpas_ocean_e3sm import land_ice
+    case = _case(name)
+    land_ice.check_pools(pools=case["pools"], configs=case["config"])
+    pools = {**case["pools"], pool: {k: v for k, v in case["pools"][pool].items() if k != field}}
+    with pytest.raises(ConfigurationRefusal, match=f"{pool}/{field}"):
+        land_ice.check_pools(pools=pools, configs=case["config"])
 
 
 RK4_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_rk4_"))

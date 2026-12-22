@@ -1,6 +1,5 @@
 // E3SM v3.2.0 MPAS-Ocean: what its land-ice fluxes and subglacial runoff need
-// beside ../mpas_ocean/land_ice_v842.cu, which is prepended with
-// WOOF_E3SM_OCEAN (RKIND 8).
+// beside ../mpas_ocean/land_ice_v842.cu, which is prepended (RKIND 8).
 //
 // A modified derivative of E3SM v3.2.0 (E3SM-Project/E3SM,
 // 648b167b7f95267a159a9fdee25faf604c2bfc4f), transcribed from

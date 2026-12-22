@@ -190,7 +190,7 @@ def advdiff_on(configs: dict) -> bool:
 
 def module_source() -> str:
     own = files("woof.hex.mpas_ocean_e3sm").joinpath("land_ice.cu").read_text(encoding="utf-8")
-    return "#define WOOF_E3SM_OCEAN 1\n" + land_ice_v842.module_source("r8") + "\n" + own
+    return land_ice_v842.module_source("r8") + "\n" + own
 
 
 @lru_cache(maxsize=None)
@@ -225,7 +225,7 @@ def _words(*values) -> object:
 
 
 def _cavity(configs: dict):
-    # the reference pressure is v8.4.2's: unread here
+    # E3SM has no reference pressure: v8.4.2's formula with 0
     return _words(*(configs[f"config_land_ice_cavity_freezing_temperature_coeff_{n}"] for n in ("0", "S", "p", "pS")),
                   0.0)
 
