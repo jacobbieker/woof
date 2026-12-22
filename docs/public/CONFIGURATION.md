@@ -1333,10 +1333,27 @@ and are never handed to the engine:
 | `solar_sites` | off | a PV-system CSV path | the `[output] solar_sites` window and its `solar_d01_<time>.nc` sidecar on the mesh's cells (see [OUTPUT-VARIABLES.md](OUTPUT-VARIABLES.md#solar-site-pv-power-non-wrf)) |
 | `solar_history` | 0 | 0, 1 | 1 adds `swddir`, `coszr` and `swdownc` to every history frame |
 
-Both need the generic seam. With no engine setting in the selection they
-are refused by name, and the refusal names `swint_opt` as the remedy. The
-MPAS suite route (`--physics-backend mpasphys`), same-host multi-card runs
-and local time stepping refuse them too. The `woof hex regional` rows
+On WOOF's physics both need the generic seam. With no engine setting in
+the selection they are refused by name, and the refusal names `swint_opt`
+as the remedy. Same-host multi-card runs and local time stepping refuse
+them too.
+
+An MPAS v8.4.2 suite (`--physics-suite convection_permitting`) takes the
+same two keys with the RRTMG shortwave. The window samples `swdnb`,
+`swddni`, `swddif`, `t2m`, `u10`, `v10`, `sfc_albedo`, `snownc` and
+`swdnbc` after every step; the irradiance is the last radiation call's.
+`solar_history = 1` adds `swdnb`, `swddir`, `swddni`, `swddif`, `coszr`
+and `swdnbc` to the default `output` stream; a streams file of your own
+names them itself. `solar_sites` is refused by name with same-host cards, local time stepping and a moving region.
+
+The suite also takes `swint_opt` and `couple_farms` with the RRTMG
+shortwave, off by default. `swint_opt = 1` moves the surface shortwave
+with the sun on every step, Noah's `gsw` included. `swint_opt = 2` is
+FARMS, which only writes `swdnb`, `swddir`, `swddni` and `swddif` unless
+`couple_farms = .true.` hands its shortwave to the land surface and sea
+ice too. `solar_tsi_opt = 1` (with `solar_tsi_source` and
+`solar_tsi_mode`) scales the shortwave by the measured solar irradiance,
+and `alb_sol = 1` gives snow-free land HRRR's sun-angle albedo. The `woof hex regional` rows
 `solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
 variable-resolution cut centred on the point:
 - Thompson microphysics;
