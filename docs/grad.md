@@ -66,7 +66,10 @@ value, interpolated in height, as refractivity uses).
 ## Observations
 
 `woof grad obs` reads the observations for a forecast's window and domain
-from the public bkr/obs Icechunk stores on source.coop. It writes them to
+from the public bkr/obs Icechunk stores on source.coop. The three `wis2_*`
+sets are read from `bkr/obs/wis2.icechunk` (`land/reports`,
+`upper_air/soundings`, `aircraft`); its quality flags are not applied, and a
+window with no report warns with the store's last one. It writes them to
 one `.npz` file of plain arrays. Keep that file outside the repository.
 
 | store | rows |

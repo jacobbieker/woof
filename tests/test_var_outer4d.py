@@ -1019,6 +1019,9 @@ def test_multi_inc_against_wrfda(tmp_path):
         for k, r in out[stage]["increment"].items():
             assert r["corr"] > (mass if k in ("MU", "PH", "PSFC") else MI_INC_CORR), (stage, k, r)
             assert abs(r["rms_ratio"] - 1.0) < MI_INC_RMS, (stage, k, r)
+    if out["generation"] == "wrf_481":   # with WRFPLUS 4.8.1's own TL the mass fields meet 4.7.1's bound
+        for k, r in out["stage2_wrfplus_tl"]["increment"].items():
+            assert r["corr"] > MI_INC_CORR and abs(r["rms_ratio"] - 1.0) < MI_INC_RMS, (k, r)
 
 
 #: multi_inc tolerances, from the pb run against WRFDA 4.7.1 (2026-12-08, docs/var.md):
@@ -1030,7 +1033,9 @@ def test_multi_inc_against_wrfda(tmp_path):
 #: (wrf_481, the same day): QC >= 0.99920, slot 1 within 1.1e-11, later slots up to 5% (1.2%
 #: with more than 10 reports); J0 5.4e-4, |grad J0| 1.9e-2, final J 7.1e-4, 27 lines against
 #: 28; U, V, T, QVAPOR correlate to >= 0.99923, the mass fields (MU, PH, PSFC) to 0.99722 (rms
-#: within 1.43%): the 4.8.1 lane's mass-field gap on the thinned grid, recorded, not explained.
+#: within 1.43%).  That gap is WRFPLUS 4.8.1's TL/AD, which keep 4.7.1's lateral MU relaxation
+#: about the 4.8.1 forward: with that TL (stage2_wrfplus_tl) MU, PH and PSFC reach 0.99933,
+#: 0.99929 and 0.99935 (2026-12-21), 4.7.1's level.
 MI_QC_AGREE = 0.999
 MI_SLOT1_ATOL = 1e-9
 MI_OMB_REL = 0.1
