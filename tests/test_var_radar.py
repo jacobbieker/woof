@@ -659,7 +659,8 @@ def test_wrfda_analysis(name):
     r, _ = _analyse(name)
     fields = ("U", "V", "T", "QVAPOR", "PSFC") + (("QRAIN", "QSNOW", "QGRAUP") if RUNS[name][1] else ())
     with netCDF4.Dataset(_oracle(name) / "wrfvar_output") as nc:
-        for k in fields:
+        assert {"QRAIN"} <= set(nc.variables)
+        for k in (k for k in fields if k in nc.variables):   # a WSM3 file has no snow and graupel
             want = np.asarray(nc[k][0], dtype=np.float64).T
             got = np.asarray(r.wrf[k])
             gap = np.spacing(np.abs(want).max().astype(np.float32))
