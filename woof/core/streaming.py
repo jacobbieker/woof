@@ -721,8 +721,12 @@ def admit_resident_road(exp, decision=None, *, machine=None, estimate=None,
     free = int(machine.vram_bytes)
     narrowed = None
     if estimate is None:
+        from woof.core.smag_rows import pin_smag_rung
+        pin_smag_rung(None)  # an earlier forecast's rung is not this one's
         estimate = price()
-        if estimate.peak_envelope_bytes > free:
+        # One domain on one card, as `woof go` and `woof check` narrow.
+        if (estimate.peak_envelope_bytes > free and len(exp.domains) == 1
+                and not getattr(getattr(exp, "devices", None), "enabled", False)):
             fit = preflight.fit_resident_smag_rung(exp, price, free)
             if fit is not None:
                 narrowed, estimate = fit
