@@ -191,6 +191,9 @@ def register_cli(subparsers):
     h.add_argument("--max-vert-var-alpha", type=positive_float, default=None,
                    help="percent of the localisation's variance kept (WRFDA max_vert_var_alpha; default 99)")
     h.add_argument("--alpha-std-dev", type=positive_float, default=None, help="WRFDA alpha_std_dev (default 1)")
+    h.add_argument("--alpha-hydrometeors", action="store_true",
+                   help="WRFDA alpha_hydrometeors: the ensemble's cloud water, rain, ice, snow and graupel "
+                        "perturbations too (needs --cloud-cv-options 2 or 3 and members or ep files with all five)")
     h.add_argument("--4denvar", dest="use_4denvar", action="store_true",
                    help="4DEnVar (WRFDA use_4denvar): with the FGAT slots, one ensemble per slot: --fgat-ep-dir "
                         "per slot, or --ensemble-member files read at each slot's first guess time")
@@ -302,6 +305,14 @@ def register_cli(subparsers):
                     help="WRFDA min_flashrate: reports below it make no w/div (default 2)")
     lt.add_argument("--lightning-min-rh", type=positive_float, default=None,
                     help="WRFDA lightning_min_rh, percent (default 85)")
+    rd = p.add_argument_group("radar (opt-in, experimental; WRFDA use_radarobs)")
+    rd.add_argument("--radar-obs", type=Path, default=None,
+                    help="WRFDA's ob.radar (radial velocity super-observations, use_radar_rv); 3D-Var")
+    rd.add_argument("--fgat-radar-obs", type=Path, action="append", default=[],
+                    help="one time slot's radar file (ob01.radar, ob02.radar, ...), in slot order, one per --fgat-obs")
+    rd.add_argument("--radar-max-error-rv", type=positive_float, default=None,
+                    help="WRFDA max_error_rv: a radial velocity further than this many errors from the first guess is "
+                         "rejected (default 5)")
     m = p.add_argument_group("multi-incremental (opt-in; WRFDA multi_inc)")
     m.add_argument("--multi-inc", type=int, choices=(0, 1, 2), default=0,
                    help="WRFDA multi_inc: 0 one resolution (default); 1 stage 1, write the innovations "
@@ -362,6 +373,7 @@ def main(args) -> int:
                                             slot_times=(var4d_kw.get("_forecast") or {}).get("slot_times"))
         hyb_kw, hyb_recipe = _hybrid_kwargs(args, slots=fgat_kw.get("fgat"))
         lt_kw, lt_recipe = _lightning_kwargs(args, fgat=bool(fgat_kw))
+        rd_kw, rd_recipe = _radar_kwargs(args, fgat=bool(fgat_kw))
     except ValueError as exc:
         print(f"var: {exc}", file=sys.stderr)
         return 2
@@ -375,6 +387,7 @@ def main(args) -> int:
     rad_kw.update(fgat_kw)
     rad_kw.update(var4d_kw)
     rad_kw.update(lt_kw)
+    rad_kw.update(rd_kw)
     rad_kw.update(mi_kw)
     rad_kw.update(cloud_kw)
     obs = args.fgat_obs if fgat_kw else args.obs
@@ -427,6 +440,9 @@ def main(args) -> int:
     if lt_recipe:
         recipe["lightning"] = lt_recipe
         notes["var"]["lightning"] = result.lightning
+    if rd_recipe:
+        recipe["radar"] = rd_recipe
+        notes["var"]["radar"] = result.radar
     if args.multi_inc:
         recipe["multi_inc"] = notes["var"]["multi_inc"] = {
             "stage": args.multi_inc, "omb": [{"name": f.name, "sha256": _sha256(f)}
@@ -490,13 +506,14 @@ def _five_scalings(text: str) -> tuple:
 def _cloud_kwargs(args) -> tuple[dict, dict | None]:
     """``analyse``'s ``be_config`` from the --cloud flags, and the recipe entry (``({}, None)`` without)."""
     if not args.cloud_cv_options:
+        if args.alpha_hydrometeors:
+            raise ValueError("--alpha-hydrometeors needs --cloud-cv-options 2 or 3")
         for flag, v in (("--cloud-var-scaling", args.cloud_var_scaling), ("--cloud-len-scaling", args.cloud_len_scaling)):
             if v is not None:
                 raise ValueError(f"{flag} needs --cloud-cv-options 2 or 3")
         return {}, None
-    for flag, on in (("--4dvar", args.var4d), ("--4denvar", args.use_4denvar), ("--multi-inc", args.multi_inc)):
-        if on:
-            raise ValueError(f"--cloud-cv-options {args.cloud_cv_options} with {flag} is not ported")
+    if args.multi_inc:
+        raise ValueError(f"--cloud-cv-options {args.cloud_cv_options} with --multi-inc is not ported")
     from woof.da.var.be_dat import BeConfig
 
     one = (1.0,) * 5
@@ -629,6 +646,39 @@ def _lightning_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
               "use": [v for v in ("w", "div", "qv") if v in use], "min_flashrate": options.min_flashrate,
               "lightning_min_rh": options.lightning_min_rh}
     return {"lightning": paths if fgat else paths[0], "lightning_options": options}, recipe
+
+
+def _radar_kwargs(args, *, fgat: bool) -> tuple[dict, dict | None]:
+    """``analyse``'s ``radar``/``radar_options`` from the radar flags, and the recipe entry.
+    ``({}, None)`` without radar; refusals are ValueErrors."""
+    one, slots = args.radar_obs, list(args.fgat_radar_obs)
+    if one is None and not slots:
+        if args.radar_max_error_rv is not None:
+            raise ValueError("--radar-max-error-rv needs --radar-obs or --fgat-radar-obs")
+        return {}, None
+    if args.var4d or args.multi_inc or args.ensemble_member or args.use_4denvar:
+        raise ValueError("radar observations are ported for 3D-Var and FGAT, not --4dvar, --multi-inc or an ensemble")
+    if fgat:
+        if one is not None:
+            raise ValueError("with FGAT give one --fgat-radar-obs per slot (WRFDA's obNN.radar), not --radar-obs")
+        if len(slots) != len(args.fgat_obs):
+            raise ValueError(f"{len(slots)} --fgat-radar-obs for {len(args.fgat_obs)} slots: give one per "
+                             "--fgat-obs (an empty slot is a file with TOTAL NUMBER = 0)")
+        paths = slots
+    else:
+        if slots:
+            raise ValueError("--fgat-radar-obs needs FGAT (--fgat-obs/--fgat-first-guess); 3D-Var takes --radar-obs")
+        paths = [one]
+    for path in paths:
+        if not Path(path).is_file():
+            raise ValueError(f"radar file {path} is not a file")
+    from woof.da.var.radar_wrfda import RadarOptions
+
+    kw = {} if args.radar_max_error_rv is None else {"max_error_rv": float(args.radar_max_error_rv)}
+    options = RadarOptions(**kw)
+    recipe = {"files": [{"name": Path(p).name, "sha256": _sha256(p)} for p in paths], "use": ["rv"],
+              "max_error_rv": options.max_error_rv}
+    return {"radar": paths if fgat else paths[0], "radar_options": options}, recipe
 
 
 def _register_lightning_obs(subparsers) -> None:
@@ -1107,6 +1157,8 @@ def _hybrid_kwargs(args, slots=None) -> tuple[dict, dict | None]:
         given = [flag for flag, key in _ALPHA_FLAGS if getattr(args, key) is not None]
         if four:
             given.insert(0, "--4denvar")
+        if args.alpha_hydrometeors:
+            given.append("--alpha-hydrometeors")
         if given:
             raise ValueError(f"{', '.join(given)} need an ensemble (--ensemble-member, --ep-dir or --fgat-ep-dir)")
         return {}, None
@@ -1125,13 +1177,14 @@ def _hybrid_kwargs(args, slots=None) -> tuple[dict, dict | None]:
 
     fg_times = hy.wrf_times(args.first_guess)
     fg_shape = _mass_shape(args.first_guess)
-    recipe = {}
+    cloud = bool(args.alpha_hydrometeors)
+    recipe = {"alpha_hydrometeors": True} if cloud else {}
     if members:
         for m in members:
             if not Path(m).is_file():
                 raise ValueError(f"--ensemble-member {m} is not a file")
         if four:
-            perts = [_slot_members(hy, members, hy.wrf_times(f)[0], n) for n, f in enumerate(slots, start=1)]
+            perts = [_slot_members(hy, members, hy.wrf_times(f)[0], n, cloud) for n, f in enumerate(slots, start=1)]
             recipe["members"] = [[Path(m).name for m, _ in p[1]] for p in perts]
             recipe["member_times"] = [hy.wrf_times(f)[0] for f in slots]
             perts = [p[0] for p in perts]
@@ -1143,7 +1196,7 @@ def _hybrid_kwargs(args, slots=None) -> tuple[dict, dict | None]:
                     raise ValueError(f"--ensemble-member {m} has no record at the first guess's time {fg_times[0]} "
                                      f"(its times: {', '.join(times)})")
                 indices.append(times.index(fg_times[0]))
-            perts = hy.ep_from_wrf(members, time_index=indices)
+            perts = hy.ep_from_wrf(members, time_index=indices, hydrometeors=cloud)
             recipe["members"] = [Path(m).name for m in members]
             recipe["member_time"] = fg_times[0]
     else:
@@ -1153,8 +1206,9 @@ def _hybrid_kwargs(args, slots=None) -> tuple[dict, dict | None]:
         ep_format = 1 if args.ep_format is None else args.ep_format
         dirs = slot_dirs or [ep_dir]
         for d in dirs:
-            hy.ep_paths(d, args.ensdim_alpha, ep_format)
-        perts = [hy.read_ep(d, args.ensdim_alpha, ep_format=ep_format, shape=fg_shape) for d in dirs]
+            hy.ep_paths(d, args.ensdim_alpha, ep_format, hydrometeors=cloud)
+        perts = [hy.read_ep(d, args.ensdim_alpha, ep_format=ep_format, shape=fg_shape,
+                            hydrometeors=cloud) for d in dirs]
         recipe["ep_dirs" if slot_dirs else "ep_dir"] = [Path(d).name for d in dirs] if slot_dirs else Path(ep_dir).name
         recipe["ep_format"] = ep_format
         if not slot_dirs:
@@ -1164,7 +1218,7 @@ def _hybrid_kwargs(args, slots=None) -> tuple[dict, dict | None]:
             raise ValueError(f"the ensemble is on {p['t'].shape[1:]}, the first guess on {fg_shape}")
     cfg_kw = {k: getattr(args, k) for k in ("alpha_corr_scale", "alpha_std_dev", "alpha_vertloc_opt",
                                              "max_vert_var_alpha") if getattr(args, k) is not None}
-    cfg = hy.HybridConfig(je_factor=args.je_factor, use_4denvar=four, **cfg_kw)
+    cfg = hy.HybridConfig(je_factor=args.je_factor, use_4denvar=four, alpha_hydrometeors=cloud, **cfg_kw)
     cfg.check()
     vertloc = None
     if cfg.alpha_vertloc_opt == 1:
@@ -1189,7 +1243,7 @@ def _hybrid_kwargs(args, slots=None) -> tuple[dict, dict | None]:
     return {"ensemble": ensemble, "hybrid": cfg, "vertloc": vertloc}, recipe
 
 
-def _slot_members(hy, members, when: str, slot: int):
+def _slot_members(hy, members, when: str, slot: int, hydrometeors: bool = False):
     """4DEnVar's slot ``slot`` from ``--ensemble-member``: every member file with a
     record at ``when`` (the slot's first guess time), in the order given, and
     gen_be_ep2's perturbations of those records; ``(perts, [(file, record)])``."""
@@ -1201,7 +1255,8 @@ def _slot_members(hy, members, when: str, slot: int):
     if len(chosen) < 2:
         raise ValueError(f"--4denvar: slot {slot} ({when}) has {len(chosen)} --ensemble-member record(s) at its "
                          "time; each slot needs every member at its time (at least 2)")
-    return hy.ep_from_wrf([m for m, _ in chosen], time_index=[i for _, i in chosen]), chosen
+    return hy.ep_from_wrf([m for m, _ in chosen], time_index=[i for _, i in chosen],
+                          hydrometeors=hydrometeors), chosen
 
 
 def _mass_shape(path) -> tuple:

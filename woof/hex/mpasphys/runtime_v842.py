@@ -23,6 +23,7 @@ from ..stage_timing import stage as timed_stage
 from ..stop_signal import requested as stop_loop_requested
 from ..stochastic_timing import measure_stochastic_step
 from .driver_v842 import interval_seconds
+from .features_v842 import splits_mesh
 from .native_backend import NativePhysics
 from .pool_v842 import NativePoolHydration
 from .session_v842 import NativePhysicsSession, native_working_directory
@@ -84,12 +85,32 @@ def forcing_writes_scalar_sources(coupling) -> bool:
             or bool(getattr(getattr(coupling, 'nn_seat', None), 'applies', False)))
 
 
+def nudging_clock(layout, moving, *, resumed, steps, dt) -> tuple[str, float]:
+    """(start time, run seconds) of analysis nudging's clock: the original run's, which the model's time_seconds
+    counts from on a resume too.  config_start_time is then the checkpoint's: analyses dated from it would be read
+    one checkpoint offset late, and gfdda_end_h would end that much late."""
+    span = float(steps) * float(dt)
+    if resumed:
+        route = getattr(moving, 'route', moving)     # a rank's wrapper holds the checkpoint route
+        return str(route.origin_time), float(route.offset_seconds) + span
+    return layout.configs['config_start_time'], span
+
+
+def chemistry_admitted(arguments, execution, moving, physics_map) -> bool:
+    """Whether the run keeps the chemistry rows whole: one card on its own mesh, checkpoints included, and no analysis
+    cycle (its update of the scalars knows no species rows)."""
+    cycles = getattr(arguments, 'jedi_background', False) or getattr(arguments, 'da_analysis', None)
+    return not (splits_mesh(execution) or cycles or physics_map is not None
+                or (moving is not None and not getattr(moving, 'fixed_mesh', False)
+                    and (execution is not None or moving.control is not None)))
+
+
 def nudging_partitioned(execution, moving) -> bool:
     """Whether analysis nudging would run on a partitioned/moving executor (which it refuses).
 
     A checkpoint route on the run's own mesh (``fixed_mesh``: ``--checkpoint-hours``, a resume) is one card on
     one fixed mesh; only a moving wrapper or an execution split elsewhere is partitioned."""
-    return execution is not None or (moving is not None and not getattr(moving, 'fixed_mesh', False))
+    return splits_mesh(execution) or (moving is not None and not getattr(moving, 'fixed_mesh', False))
 
 
 def clm_lake_service_receipt(session):
@@ -2148,7 +2169,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     chemistry=None
     if getattr(arguments,'chemistry_config',None) is not None:
         # The ArWen route's aerosol transport on this route (woof.hex.mpasphys.chemistry_v842).
-        if execution is not None or physics_map is not None or (moving is not None and moving.control is not None):
+        if not chemistry_admitted(arguments, execution, moving, physics_map):
             # THE BREAKAGE THIS PREVENTS: a multi-rank or moving run would remap or partition the Registry
             # scalars but not the appended species rows, so the plume would be cut at the first move or halo.
             raise ValueError('chemistry on the MPAS suite route runs on one card without a moving region: the '
@@ -2166,6 +2187,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                  start_text=layout.configs['config_start_time'],
                                  vertical=grid.vertical_grid,configs=layout.configs,dt=dt)
         if resumed:
+            if chemistry.mode is not None and getattr(moving, 'restart_dt_change', None):
+                raise ValueError('chemistry on the MPAS suite route cannot change the timestep on a resume: its clock '
+                                 f'counts steps ({moving.restart_dt_change})')
             chemistry.restart=moving.carrier.get('chemistry')
             if chemistry.restart is None:
                 raise ValueError('this checkpoint carries no chemistry; a chemistry run restarts from its own checkpoint')
@@ -2221,7 +2245,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
     # execution (features_v842.CyclingExecution) build no dycore of their own: the regional dycore opens below on the
     # carried or analysed state at the resume time (fix/hex-lam-da-v842).
     moves = moving is not None and not getattr(moving, 'fixed_mesh', False)
-    rank_execution = execution is not None and not getattr(execution, 'single_card', False)
+    rank_execution = splits_mesh(execution)
     if limited_area and (moves or base_driver_type is not plain_type or (iau_wrapped and rank_execution)):
         # THE BREAKAGE THIS PREVENTS: the moving wrapper remaps onto another member's mesh and a rank execution builds
         # its own dycore class; applied to the regional dycore they would drop its boundary driver.  IAU's
@@ -2470,6 +2494,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             receipt['stochastic'] = coupling.stochastic.receipt()
         elif stochastic_restart is not None:
             raise ValueError('checkpoint stochastic physics must remain enabled on resume')
+        from ..branch_ensemble import apply_child, child_from_environ
+        branch_child = child_from_environ()
+        if branch_child is not None:
+            if not resumed:
+                raise ValueError('a branched child restores its control\'s checkpoint (--restart-from)')
+            receipt['branch_child'] = apply_child(branch_child, dycore.atmosphere, mesh, names)
 
         if str(layout.configs.get('config_IAU_option','off')).strip()!='off':
             carried_window = None
@@ -2483,15 +2513,25 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             session.iau_window = coupling.iau
             receipt['iau']=coupling.iau.receipt()
             print(json.dumps({'iau':receipt['iau']}),flush=True)
+        from . import ice_regime
+        if ice_regime.wanted(config, surface_analyses=bool(getattr(arguments, 'nudging_surface_analysis', None)),
+                             observations=getattr(arguments, 'obs_nudging', None) is not None):
+            # Correction RP10: the surface layer's ice call leaves its regime here for nudging.
+            import cupy
+            session.ice_regime = ice_regime.IceRegime(
+                cupy, moving.carrier.get('nudging_ice_regime') if resumed else None)
+            receipt['correct_mode_nudging'] = ice_regime.FINDING
+            print(json.dumps({'correct_mode_nudging': ice_regime.FINDING}), flush=True)
         if getattr(arguments, 'nudging', None) is not None:
             from ..nudging import attach_v842
+            nudging_start, nudging_seconds = nudging_clock(layout, moving, resumed=resumed, steps=steps, dt=dt)
             coupling.nudging = attach_v842(
                 arguments, mesh=mesh, geometry_mesh=geometry_mesh, prep_geometry=geometry,
                 zgrid=grid.vertical_grid.zgrid, names=names, dt=dt, cache=dycore.cache,
-                run_seconds=float(steps) * float(dt), start_time=layout.configs['config_start_time'],
+                run_seconds=nudging_seconds, start_time=nudging_start,
                 restarted=bool(resumed), partitioned=nudging_partitioned(execution, moving),
                 pbl_height=lambda: session.field('diag_physics', 'hpbl'),
-                surface_state=lambda: (session.field('diag_physics', 'znt'), session.field('diag_physics', 'regime')))
+                surface_state=lambda: (session.field('diag_physics', 'znt'), ice_regime.nudging_regime(session)))
             receipt['nudging'] = coupling.nudging.receipt()
             print(json.dumps({'nudging': receipt['nudging']}, default=str), flush=True)
         if getattr(arguments, 'obs_nudging', None) is not None:
@@ -2677,7 +2717,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                OutputDiagnostics(session, dycore, halo=halo))
                 # The diagnostics' elapsed-time clocks (lightning, HAILCAST) run on the physics clock of a continuation.
                 diagnostics.step_offset = physics_step_offset
-            from ..mpasdiag.solar_sites_v842 import runtime_refusal as solar_sites_refusal
+            from ..mpasdiag.solar_sites_v842 import config_sites, runtime_refusal as solar_sites_refusal
             refused = solar_sites_refusal(config, diagnostics=diagnostics, moving=moving, execution=execution)
             if refused is not None:
                 raise ValueError(refused)
@@ -2686,6 +2726,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             output=output_lifetime.enter_context(streams_type(session,streams,out,final_time=stop,
                 diagnostics=diagnostics,
                 history_from_minutes=getattr(arguments, 'history_from_minutes', 0.0)))
+            if resumed and config_sites(config):
+                # The writer's construction set the window up (SolarSitesModule.setup).
+                session.solar_sites.restore(moving.carrier.get('solar_sites'))
             if not rank_execution and getattr(moving, 'fixed_mesh', False):
                 moving.open_checkpoint_writer()
                 output_lifetime.callback(moving.close_checkpoint_writer)
@@ -2816,7 +2859,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                                       owned_cells=(layout.dimensions['nCellsSolve'] if 'nCellsSolve' in layout.dimensions
                                                    else mesh.n_cells),
                                       start=start, steps=steps, dt=dt, out=out, cp=dycore.cp,
-                                      ported_framework=ported_framework, multi_rank=execution is not None,
+                                      ported_framework=ported_framework, multi_rank=splits_mesh(execution), resumed=bool(resumed),
                                       # The dycore's scalars slot of qv (zero-based), for a cape test.
                                       qv_index=_qv_slot))
             session.nest_look = nest_look
@@ -2867,6 +2910,11 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                     # The live step for every reader below, and the loop's end at the clock's last step.
                     dt = adaptive.dt
                     steps = adaptive.bound(step)
+                # What a mesh change's hooks see: the nominal steps under an adaptive clock, and nothing between them.
+                hooks, hook = moving, dict(step=step, steps=steps, dt=dt)
+                if adaptive is not None and moving is not None:
+                    hook = dict(step=adaptive.hook_step(step), steps=adaptive.steps_nominal, dt=float(adaptive.row))
+                    hooks = None if hook['step'] is None else moving
                 if step and nest_look is not None:
                     nest_look.begin(step)
                 if step:
@@ -2908,7 +2956,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                             # inside the half, the pool grew to the half's peak and CuPy freed and retried.
                             # Keyed by the physics call's itimestep (tempo_v303.radii_due), the continued one on a resume.
                             session.pool_readers_after_step = (step+physics_step_offset, physics_pool_readers_due(
-                                output, step=step, steps=steps, dt=dt, moving=moving, execution=execution))
+                                output, step=step, steps=steps, dt=dt, moving=moving if adaptive is None else None,
+                                execution=execution) or adaptive is not None and moving_columns_due(hooks, **hook))
                             session.begin_step(step+physics_step_offset,physics_seconds_offset+(step-1)*dt
                                                if adaptive is None else adaptive.start_seconds(step))
                             commit_outer_scalar_groups(session, dycore.atmosphere, dycore.cp)
@@ -2992,9 +3041,9 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                     # Step 0 is the initial state; then every step, as the ArWen route samples its macro steps.
                     balance.sample(balance.view, float(step)*float(dt), dycore.cp)
                     receipt['balance_series']=dict(path=str(balance.path),rows=len(balance.rows))
-                moving_pools = moving_publication_due(moving, step=step, steps=steps, dt=dt)
-                moving_columns = moving_pools or moving_columns_due(moving, step=step, steps=steps, dt=dt)
-                moving_host_pools = moving_pools and moving_host_pools_due(moving, step=step, steps=steps, dt=dt)
+                moving_pools = moving_publication_due(hooks, **hook)
+                moving_columns = moving_pools or moving_columns_due(hooks, **hook)
+                moving_host_pools = moving_pools and moving_host_pools_due(hooks, **hook)
                 publish = native_publication_required(native, streams, step=step, steps=steps,
                     moving=moving if moving_columns else None, lazy=lazy_publication,output=output,
                     when=output.current_time(step=step,dt=dt))
@@ -3069,18 +3118,19 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 if resident:
                     receipt['resident_physics']['transfers'] = dict(session.device_pools.transfers)
                 stop=False
-                if moving is not None:
-                    stop=moving.after_step(step,steps=steps,dt=dt,columns=columns,session=session,dycore=dycore,
+                if hooks is not None:
+                    stop=moving.after_step(hook['step'],steps=hook['steps'],dt=hook['dt'],columns=columns,session=session,dycore=dycore,
                                            mesh=mesh,vertical=grid.vertical_grid,names=names,layout=layout,out=out)
                     receipt.update(moving.receipt())
                 receipt['step_records'] = records.summary()
                 records.receipt(receipt_path, receipt, force=stop or step <= 1)
                 if stop:
                     # The controller asked to stop at this frame: the carrier below seals this instant.
-                    stopped_at=step
+                    stopped_at=hook['step']
                     break
                 if stop_loop is not None and stop_loop_requested():
-                    seconds = float(getattr(moving, 'offset_seconds', 0.0) or 0.0) + step * dt
+                    seconds = float(getattr(moving, 'offset_seconds', 0.0) or 0.0) + (
+                        step * dt if adaptive is None else adaptive.seconds_at(step))
                     receipt.update(completed=False, stopped=dict(
                         signal='SIGTERM', at_step=int(step), model_seconds=seconds, carrier=None,
                         reason='stopped at a step boundary by a signal (woof.hex.stop_signal); no carrier sealed'))
@@ -3111,7 +3161,7 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 receipt['nest_triggers']=nest_look.finish(out)
             if moving is not None:
                 moving.finish(step=stopped_at,session=session,dycore=dycore,mesh=mesh,vertical=grid.vertical_grid,
-                              names=names,layout=layout,dt=dt)
+                              names=names,layout=layout,dt=dt if adaptive is None else float(adaptive.row))
                 receipt.update(moving.receipt())
             output.close()
             if getattr(session, 'ocean_pwp', None) is not None:

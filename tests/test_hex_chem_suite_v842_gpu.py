@@ -60,6 +60,9 @@ class _Session:
         self.pools["diag_physics", "sfc_albedo"] = albedo
 
 
+TERRAIN = 10.0 * np.arange(NCOL)
+
+
 def _prepared(columns):
     """The MPAS-to-physics preparation's carriers the column runtimes read."""
     t = columns["theta"] * (columns["pressure"] / np.float32(1.0e5)) ** np.float32(287.0 / 1004.0)
@@ -69,14 +72,14 @@ def _prepared(columns):
                            qr_p=columns["qr"], u_p=columns["u"], v_p=columns["v"], w_p=columns["w"])
 
 
-def _suite(tmp_path, raw, area, *, restart=None, water=False):
+def _suite(tmp_path, raw, area, *, restart=None, water=False, columns=None, mminlu=None):
     """A SuiteChemistry on a stand-in mesh, dycore and coupling; the preparation is the step's columns."""
     path = tmp_path / "chemistry.json"
     path.write_text(json.dumps(raw))
     mesh = SimpleNamespace(n_cells=NCOL, attrs={},
                            arrays={"areaCell": np.asarray(area, np.float64), "latCell": LAT, "lonCell": LON})
     zw = np.linspace(0.0, 16000.0, NZ + 1)
-    vertical = SimpleNamespace(zw=zw, zgrid=np.repeat(zw[None, :], NCOL, axis=0))
+    vertical = SimpleNamespace(zw=zw, zgrid=np.repeat(zw[:, None], NCOL, axis=1) + TERRAIN)
     chem = suite.SuiteChemistry(path, registry_names=REGISTRY, mesh=mesh, nlev=NZ, grid_path=path,
                                 start_text=CONFIGS["config_start_time"], vertical=vertical,
                                 configs=dict(CONFIGS), dt=DT)
@@ -88,10 +91,17 @@ def _suite(tmp_path, raw, area, *, restart=None, water=False):
     chem.extend_state(host)
     dycore = SimpleNamespace(atmosphere=SimpleNamespace(state=SimpleNamespace(scalars=cp.asarray(host.scalars))))
     session = _Session()
+    if mminlu is not None:
+        # sfc_input.mminlu, which the suite hands Wesely deposition as the run's land-use dataset
+        session.native = SimpleNamespace(get_text_field=lambda pool, name: mminlu)
     session.pools["sfc_input", "xland"] = cp.asarray(np.where(base.WATER & water, 2.0, 1.0), dtype=cp.float32)
-    holder = SimpleNamespace(columns=None)
+    # ``columns``: the start's preparation, which attach reads when it fills prescribed rows
+    holder = SimpleNamespace(columns=columns)
     chem._columns = lambda atmosphere: _prepared(holder.columns)
     chem.bind(dycore=dycore, cache=None, coupling=SimpleNamespace(session=session, names=REGISTRY))
+    if chem.mode == "wrf_chem":
+        # the cells' own terrain, the lowest row of the (nVertLevels + 1, nCells) interfaces
+        np.testing.assert_array_equal(cp.asnumpy(chem.runtime.state.ht).ravel(), TERRAIN)
     return chem, dycore, session, holder
 
 
@@ -102,20 +112,44 @@ def wrf_case(request, tmp_path, monkeypatch):
     original = chem_wrf.attach_statics
     monkeypatch.setattr(chem_wrf, "attach_statics",
                         lambda runtime, **kw: original(runtime, lat_deg=None, lon_deg=None, fields=base._statics()))
+    def oxidant_fill(state, cfg, **kw):
+        # The start's prescribed background oxidants (chem_wrf.fill_prescribed under chem_in_opt = 0): the
+        # synthetic daily means the WOOF-route reference is seeded with, in place of a CAMS cache.
+        assert cfg.chem_sources == "cams-oxidants" and kw["frame"] == "initial"
+        names = [row.name for row in state.chem.table.prescribed]
+        for name in names:
+            getattr(state, state.chem.table.row(name).state_attr)[...] = cp.asarray(base._oxidant(name))
+        return [{"source": "cams-oxidants", "rows": names}]
+
+    monkeypatch.setattr("woof.chem_source_init.fill_boundary_sources", oxidant_fill)
     seam = base._seam(base.CASES[case][1])
     inputs = base._profile()
     state2 = {n: inputs[n].copy() for n in
               ("theta", "qv", "qc", "qr", "qi", "qs", "qg", "pressure", "rho_dry", "z_interface")}
     area = np.full(NCOL, 2.25e8)
     raw = base._raw(case)
-    chem, dycore, session, holder = _suite(tmp_path, raw, area, water=base.CASES[case][1])
+    wesely = "drydep.wesely" in chem_wrf.load_table(raw)[1].processes
+    chem, dycore, session, holder = _suite(
+        tmp_path, raw, area, water=base.CASES[case][1], columns=base._columns(inputs, state2),
+        mminlu=seam._driver.noahmp_params.dataset_identifier if wesely else None)
     # The WOOF route's runtime (chem_wrf.build_column_backend's), on the seam's own config and geometry.
     ref = chem_wrf.HexWrfChemistry("chemistry.json", raw, chem.digest, cfg=seam._cfg, area=area, nlev=NZ,
                                    ncells=NCOL, offset=0, start_time=START, fnm=seam._state.fnm,
-                                   fnp=seam._state.fnp, terrain=seam._state.ht)
+                                   fnp=seam._state.fnp, terrain=TERRAIN)
     original(ref, lat_deg=None, lon_deg=None, fields=base._statics())
     ref.set_geography(np.degrees(LAT), np.degrees(LON))
+    chem_wrf.attach_solar_geometry(ref, lat_deg=np.degrees(LAT), lon_deg=np.degrees(LON))
+    if wesely:
+        base._bind_wesely(ref, seam)
     ref_scalars = cp.zeros((len(ref.rows), NZ, NCOL), dtype=cp.float32)
+    # GOCART-lite: the same oxidants and seeded SO2 on both routes (the suite's oxidants came through attach).
+    base._seed_sulfur(ref, ref_scalars)
+    if ref.table.prescribed:
+        so2 = [row.name for row in ref.rows].index("so2")
+        dycore.atmosphere.state.scalars[len(REGISTRY) + so2] = ref_scalars[so2]
+        for row in ref.table.prescribed:
+            got = cp.asnumpy(getattr(chem.runtime.state, row.state_attr))
+            assert got.tobytes() == base._oxidant(row.name).tobytes(), row.name
     registry = dycore.atmosphere.state.scalars[:len(REGISTRY)].copy()
     albedo = cp.asarray(np.linspace(0.08, 0.3, NCOL), dtype=cp.float32)
     rng = np.random.default_rng(13)
@@ -325,7 +359,7 @@ def test_wesely_reads_the_suites_land_use_and_gsw(tmp_path, monkeypatch):
     assert chem.runtime.state.physics.noah_params.lutype == dataset
     ref = chem_wrf.HexWrfChemistry("chemistry.json", raw, chem.digest, cfg=seam._cfg, area=area, nlev=NZ,
                                    ncells=NCOL, offset=0, start_time=START, fnm=seam._state.fnm,
-                                   fnp=seam._state.fnp, terrain=seam._state.ht)
+                                   fnp=seam._state.fnp, terrain=TERRAIN)
     ref.bind_seam(seam)
     ref.set_geography(np.degrees(LAT), np.degrees(LON))
     nreg = len(REGISTRY)

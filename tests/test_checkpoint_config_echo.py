@@ -243,6 +243,10 @@ MOVED = {
     "diff_6th_rate_per_second": (
         dict(diff_6th_opt=2),
         {"diff_6th_rate_per_second"}),
+    # Correct-mode FQ21 (on by default): echoed under WDM7 at wrf_481.
+    "wdm7_rain_fall_conserves_water": (
+        dict(mp_physics=26, moist=True),
+        {"wdm7_rain_fall_conserves_water", "wdm7_version"}),
     # WRF 4.8.1 R1: echoed at 'wrf_481' where a lateral relaxation runs.
     "mu_relax_generation": (
         dict(specified=True),
@@ -681,6 +685,8 @@ DEFAULT_OFF = frozenset({
     # The per-second sixth-order filter (FQ20), absent unless
     # diff_6th_opt = 1 or 2.
     "diff_6th_rate_per_second",
+    # WDM7's conserving rain fall (FQ21), absent unless mp_physics = 26.
+    "wdm7_rain_fall_conserves_water",
     "rrtmg_spectral_output", "radtran_wavelengths",
     "radtran_interval_s", "radtran_umu", "radtran_phi",
     "radtran_mol_abs_param", "radtran_solver", "radtran_streams",

@@ -70,18 +70,24 @@ def patch_cells(live, base_km: float, transition_cells: int) -> int:
     return int(round(added))
 
 
+def grid_cells(grid: str | Path) -> dict[str, Any]:
+    """The cells of a grid file, as :func:`woof.hex.nest_triggers.area_geometry` takes them: neighbours counted from 0."""
+
+    from netCDF4 import Dataset
+
+    from .netcdf_lock import NETCDF
+
+    with NETCDF, Dataset(grid) as ds:
+        ds.set_auto_mask(False)
+        return dict(lat_rad=ds["latCell"][:], lon_rad=ds["lonCell"][:], area_cell=ds["areaCell"][:],
+                    cells_on_cell=ds["cellsOnCell"][:] - 1, n_edges_on_cell=ds["nEdgesOnCell"][:])
+
+
 class Looks:
     """The three records of a look (:mod:`woof.hex.refine_decide`), from the frame files of one mesh."""
 
     def __init__(self, table: Mapping[str, Any], grid: str | Path, live) -> None:
-        from netCDF4 import Dataset
-
-        from .netcdf_lock import NETCDF
-
-        with NETCDF, Dataset(grid) as ds:
-            ds.set_auto_mask(False)
-            mesh = dict(lat_rad=ds["latCell"][:], lon_rad=ds["lonCell"][:], area_cell=ds["areaCell"][:],
-                        cells_on_cell=ds["cellsOnCell"][:], n_edges_on_cell=ds["nEdgesOnCell"][:])
+        mesh = grid_cells(grid)
         fields = nt.load_field_table()
 
         def over(area):

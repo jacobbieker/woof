@@ -3792,6 +3792,10 @@ def _drop_default_off_run_keys(values: dict) -> None:
     # every earlier header ran.
     if values.get("diff_6th_rate_per_second", False) is False:
         values.pop("diff_6th_rate_per_second", None)
+    # WDM7's conserving rain fall (FQ21): absent while off, which every
+    # earlier header ran.
+    if values.get("wdm7_rain_fall_conserves_water", False) is False:
+        values.pop("wdm7_rain_fall_conserves_water", None)
     # The opt-in resolved obstacles (woof.core.obstacles): every key at its
     # default is what every earlier header ran, so each is echoed only when
     # it differs; obstacle_opt = 1 always echoes with its file.
@@ -6245,6 +6249,7 @@ _RESTART_ABSENT_RUN_DEFAULTS = {
     'afwa_ptype_cloud_top_intent': False,
     'rrtm_lw_cold_cloud_ice': False,
     'diff_6th_rate_per_second': False,
+    'wdm7_rain_fall_conserves_water': False,
     'obstacle_opt': 0,
     'obstacle_file': '',
     'obstacle_solid_fraction': 0.5,
@@ -7050,6 +7055,7 @@ ECHO_ABSENT_RUN_VALUES = {"nest_accumulation_archive": False,
                           "afwa_ptype_cloud_top_intent": False,
                           "rrtm_lw_cold_cloud_ice": False,
                           "diff_6th_rate_per_second": False,
+                          "wdm7_rain_fall_conserves_water": False,
                           "obstacle_opt": 0, "obstacle_file": "",
                           "obstacle_solid_fraction": 0.5,
                           "obstacle_relax_factor": 10.0,

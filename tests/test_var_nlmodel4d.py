@@ -167,6 +167,41 @@ def test_slot_first_guess_is_stamped_and_transposed():
     assert s.fields["T"].dtype == np.float64 and s.fields["T"][1, 2, 1] == arrays["thp"][1, 2, 1]
     assert s.fields["MU"][3, 2] == arrays["mup"][2, 3] and s.fields["HGT"] is base.fields["HGT"]
     assert "U" not in s.fields   # only the first guess's own fields
+    base.fields["QCLOUD"] = np.ones((nx, ny, nz))   # cloud_cv_options: the start's hydrometeors are slot 1's alone
+    assert N._slot_firstguess(base, arrays, 0, 0).fields["QCLOUD"] is base.fields["QCLOUD"]
+    assert "QCLOUD" not in N._slot_firstguess(base, arrays, 3, 3 * 3600).fields
+
+
+@pytest.mark.parametrize("mp_physics", [6, 0])
+def test_window_rerun_starts_from_the_analysed_hydrometeors(monkeypatch, mp_physics):
+    """Loop 2 puts the analysed cloud water in the window's start when the window has microphysics, and
+    leaves the start's own where it has none."""
+    import sys
+
+    from woof.da.var.analysis import FirstGuess
+    from woof.da.var.window4d import to_window
+
+    nz, ny, nx = 2, 3, 4
+    q = np.random.default_rng(1).random((nx, ny, nz))
+    base = FirstGuess(path="fg", fields={"QCLOUD": q}, attrs={}, times="2008-02-05_12:00:00")
+    shape = to_window(q).shape
+    start = {"qc": np.zeros(shape), "mup": np.zeros(shape[1:]), "muts": np.zeros(shape[1:]),
+             "mub2d": np.ones(shape[1:])}
+    seen = {}
+
+    class Stop(Exception):
+        pass
+
+    def forward(x0):
+        seen.update(x0)
+        raise Stop
+    window = types.SimpleNamespace(_start=start, inputs=("qc", "mup", "muts"), mp_physics=mp_physics, forward=forward)
+    me = types.SimpleNamespace(window=window, write=lambda text: None, nsteps=1, time_step=360, physics="wrfplus")
+    monkeypatch.setitem(sys.modules, "cupy", np)
+    with pytest.raises(Stop):
+        N.ForecastModel._window_run(me, 2, base)
+    np.testing.assert_array_equal(seen["qc"], to_window(q) if mp_physics else 0.0)
+    assert not start["qc"].any()
 
 
 def test_forecast_model_refusals(tmp_path):

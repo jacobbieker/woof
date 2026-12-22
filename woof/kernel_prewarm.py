@@ -58,11 +58,19 @@ import time
 
 #: The units the direct, uncached NVRTC route compiles for the WRF
 #: dycore, in the order the first step asks for them.
-DIFFUSION_ROUTE_MODULES = ("smag2d", "diff_opt1", "diff6")
+DIFFUSION_ROUTE_MODULES = ("smag2d", "smag2d_wfaces", "diff_opt1", "diff6")
 
 #: ``WOOF_KERNEL_PREWARM=0`` turns the background compile off (step 1
 #: then compiles, as before).  Default on.
 ENV = "WOOF_KERNEL_PREWARM"
+
+
+def _stores_w_faces(run) -> bool:
+    """Whether ``run``'s w stress launches smag2d_wfaces (dycore.launch_wrf_smag2d_hd)."""
+    if int(getattr(run, "diff_opt", 0) or 0) != 2:
+        return False
+    from woof.core.dycore import smag_w_faces_requested
+    return smag_w_faces_requested()
 
 
 def modules_for(experiment) -> tuple[str, ...]:
@@ -77,6 +85,8 @@ def modules_for(experiment) -> tuple[str, ...]:
     if any(int(getattr(run, "diff_opt", 0) or 0) >= 1
            or int(getattr(run, "km_opt", 0) or 0) != 0 for run in runs):
         wanted.append("smag2d")
+    if any(_stores_w_faces(run) for run in runs):
+        wanted.append("smag2d_wfaces")
     if any(int(getattr(run, "diff_opt", 0) or 0) == 1 for run in runs):
         wanted.append("diff_opt1")
     if any(int(getattr(run, "diff_6th_opt", 0) or 0) != 0 for run in runs):
@@ -197,6 +207,9 @@ def static_modules(experiment) -> tuple[str, ...]:
     modules.update({"rk_bookkeeping", "held_heating", "surface_w", "real_init", "real_init_math"})
     if "diff6" in modules:
         modules.add("diff6_seam")
+    if any(_stores_w_faces(getattr(dc, "run", None))
+           for dc in getattr(experiment, "domains", ())):
+        modules.add("smag2d_wfaces")
     if "rrtmgp_rte" in modules:
         modules.update({"rrtmgp_validation", "rrtmg_legacy_solar"})
     if any(getattr(getattr(dc, "run", None), "nwp_diagnostics", 0)

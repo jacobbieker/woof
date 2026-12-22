@@ -13,7 +13,30 @@
 // terms in licenses/LICENSE-MPAS-BSD-3-Clause.txt. This is not the version
 // available from LANS and UCAR.
 //
+// and mpas_ocn_vmix_cvmix.F (the latitude-dependent background). tanh is
+// cr_tanh (cr_tanh_flt64.cuh, glibc 2.44's words).
+//
 // The rules and the layout are cvmix_v842.cu's. Columns start at the top level.
+
+// ocn_vmix_coefs_cvmix_build's 'latitude-dependent' background, cells
+// 1..nCellsArray(3), every interface: the diffusivity tapers to zero over a
+// few degrees up to maxLatitude (signed) and is zero beyond; the viscosity
+// does not depend on latitude
+extern "C" __global__ void ocn_cvmix_latitude_background_e3sm(
+    rk *vertViscTopOfCell, rk *vertDiffTopOfCell, const rk *latCell, int nCells, int nl, rk viscosity, rk diffusion,
+    rk maxLatitude, rk pi)
+{
+    const int c = cv_thread();
+    if (c >= nCells) return;
+    const rk width = 2.0, lat = D(M(latCell[c], 180.0), pi);
+    rk diff = 0.0;
+    if (lat < maxLatitude)
+        diff = M(M(0.5, A(1.0, g64_tanh::cr_tanh(D(S(S(maxLatitude, M(2.0, width)), lat), width)))), diffusion);
+    for (int k = 0; k <= nl; ++k) {
+        vertViscTopOfCell[(size_t)c * (nl + 1) + k] = viscosity;
+        vertDiffTopOfCell[(size_t)c * (nl + 1) + k] = diff;
+    }
+}
 
 // the share of the subglacial runoff the top layer takes: location 1 'top',
 // 2 'uniform', 3 'bottom', 0 none (config_use_sgr_opt_kpp off)
