@@ -2464,6 +2464,19 @@ your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
 [docs/chem-coupled-aerosol-roadmap.md](../chem-coupled-aerosol-roadmap.md).
+GOCART sulfur (`chem_sets = "gocart_simple"` or `"gocart_lite"`: DMS and
+SO2 oxidation to SO4 and MSA, WRF-Chem's GOCART_SIMPLE step, unchanged from
+4.7.1 to 4.8.1) runs on the regional route and the hex mesh. Its three
+background oxidants (WRF's `backg_oh`, `backg_h2o2`, `backg_no3`) are
+prescribed rows filled once at the start, as WRF reads them once into
+wrfinput. They come from the CAMS global forecast's OH, H2O2 and NO3 (the
+`cams-oxidants` source, ADS key, CC-BY-4.0), averaged over the start day's
+eight 3-hourly frames and converted to dry molar mixing ratios. Fetch the
+start day from 00Z: `python -m woof.data_store_fetch fetch --source
+cams-oxidants --area S,W,N,E --start DAY_00Z --end DAY_21Z`. WRF reads
+GEOS-Chem monthly means from `wrfchemi_gocart_bg` instead. A run whose
+`chem_sources` lacks the oxidant source is refused by name. Both sets
+refused every run before; no other set changes.
 AFWA visibility (`afwa_vis_opt`) with chemistry adds the five GOCART dust
 bins' extinction word for word with WRF-Chem; smoke is not in it (as in
 WRF), so chem runs without dust bins are refused. Icechunk stores name
@@ -2505,7 +2518,8 @@ Hex runs select a WRF-Chem species set with
 `chem_opt` and the `&chem` options under their WRF names. The WRF column
 processes run unchanged on hex columns, bitwise per column against the
 regional model: dust, sea salt, dry deposition, vertical mixing, settling,
-ageing, wet deposition and optics. RADM2 and RADM2SORG (`chem_opt = 1, 2`)
+ageing, wet deposition, optics and GOCART sulfur on its prescribed
+background oxidants (also with `chem_in_opt = 0`). RADM2 and RADM2SORG (`chem_opt = 1, 2`)
 run there with their emissions, input chemistry, regional boundary
 values, fire smoke and plume rise, aerosol feedback on radiation and
 Thompson aerosol coupling, also on the MPAS v8.4.2 suite route. An MICM
@@ -4431,6 +4445,10 @@ Fierro's 9 km2 per 10 min; `--unit-product wrfda`: WRFDA's 81 km2 per 30 min), a
 table with no product and no stated unit is refused. On a synthetic case it matches compiled WRFDA
 4.8.1 in 3D-Var and FGAT to 1e-14 or better in the cost; for FGAT the
 oracle needs a patch, because WRFDA cannot read lightning per slot.
+WRFDA's radar radial velocity (experimental; `woof var --radar-obs ob.radar`, or
+`--fgat-radar-obs` per slot): WRFDA's file, operator and QC for 3D-Var and
+FGAT, ported from WRFDA 4.8.1. In exact mode it matches compiled WRFDA to 1e-12 in the
+cost on a synthetic case and on WRFDA's own radar tutorial.
 `woof.da.var.gen_be` (experimental, Python API, host binary64) makes a
 `be.dat` from woof or WRF history files (NMC 24 h minus 12 h pairs, or
 ensemble members minus their mean): WRFDA's gen_be stages for
@@ -4521,6 +4539,8 @@ or horizontal mixing in the window and no external oracle; dot products and fini
 Hex 4D-Var (`woof.hex.var.window`, `woof.hex.var.var4d`, opt-in `cost type: 4dvar`, CUDA, global meshes):
 strong-constraint incremental 4D-Var through the dry dynamical core and its compiled binary64 adjoint. No physics
 or horizontal mixing in the window and no external oracle; dot products, gradient checks and an identical twin are its gates.
+Its adjoint keeps each step's tape on the card up to half of the free memory (at least 4 GiB; `HEX_AD_TAPE_VRAM_GB` sets it)
+and sends the rest to the host and back.
 
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
