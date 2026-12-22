@@ -28,12 +28,15 @@ THE BREAKAGES THESE PREVENT
    iteration, the minimum wind, dead models, the mask and emask on both
    sides of their bounds, calm, stable, unstable and neutral points, and
    every stop (E3SM's and MCT's).
-4. The default path running LGPL code: without the opt-in exact mode
+4. Exact mode giving another operand than the compiled Fortran's MAX or
+   MIN, or the other modes' words moving with it: the cases ``TIE_CASES`` grade
+   the first, the earlier cases in both modes the second.
+5. The default path running LGPL code: without the opt-in exact mode
    refuses by name, the mask's source holds no flux kernel and corrected
    mode's holds no glibc text; corrected mode's words are pinned.
-5. A gate that cannot fail: mutated kernels, constants and switches must
+6. A gate that cannot fail: mutated kernels, constants and switches must
    mismatch or change the outcome.
-6. The default changed: nothing in woof/ calls this.
+7. The default changed: nothing in woof/ calls this.
 
 QUIRKS (E3SM v3.2.0, seq_flux_mct.F90 / shr_flux_mod.F90)
 ---------------------------------------------------------
@@ -52,11 +55,19 @@ QUIRKS (E3SM v3.2.0, seq_flux_mct.F90 / shr_flux_mod.F90)
   oracle (refused). UA with the implicit stress, and the diurnal cycle's
   scheme 0 with it, multiply by vscl, set only for a cold-air point
   (refused).
-- gfortran 16 -O0's MIN/MAX give the second argument on a tie or NaN, and
+- Which operand gfortran 16 -O0's MAX/MIN give on a NaN depends on the
+  call (x86 maxsd/minsd give their source operand). In the E3SMv1 scheme
+  MAX(seq_flux_atmocn_minwind, vmag) gives vmag, MIN(abs(hol), 10.0) gives
+  10.0 and MAX(1.0 + ..., 1.e-3) gives 1.e-3; the port takes those in exact
+  mode alone (``FluxOptions.physics_mode``) and keeps its earlier order
+  otherwise. Every other call of the scheme agrees in both modes.
+- In the other schemes, gfortran 16 -O0's MIN/MAX give the second argument on a tie or NaN, and
   the non-constant one where an argument is a constant (measured; COARE's
   zoq = MIN(1.15e-4, NaN) is NaN, so a density of 1e-12 gives NaN u* and
-  the diurnal cycle stops). The NaN cases are aborts only: NaN bits differ
-  between machines.
+  the diurnal cycle stops). The ``tie_`` cases' few NaN words are the
+  quiet NaN put in, carried through, except in ``tie_nan_sst``: there the
+  arithmetic makes a NaN, whose sign is the hardware's (x86 0xfff8..., CUDA
+  0x7ff8...), so that case alone is compared with every NaN as one word.
 - The diurnal cycle leaves the outputs at emask-dropped points as its
   module arrays hold them: 0 on the first call (the fixture), then what the
   last call wrote into xao (kept).
@@ -254,9 +265,40 @@ def test_the_options_are_typed():
 @requires_gpu
 @pytest.mark.usefixtures("glibc239")
 def test_gpu_matches_the_e3sm_oracle_word_for_word():
-    report = fx.measure()
-    bad = {case: {k: v for k, v in fields.items() if v} for case, fields in report.items()}
-    assert not any(bad.values()), bad
+    ran = {c["name"] for c in fx.cases() if not c["aborts"]}
+    for mode, names in (("exact", ran), ("correct", ran - set(fx.TIE_CASES))):
+        report = fx.measure(mode)
+        assert set(report) == names, mode
+        bad = {case: {k: v for k, v in fields.items() if v} for case, fields in report.items()}
+        assert not any(bad.values()), (mode, bad)
+
+
+@requires_gpu
+@pytest.mark.usefixtures("glibc239")
+@pytest.mark.parametrize("name", fx.TIE_CASES)
+def test_outside_exact_mode_the_earlier_order_is_kept(name):
+    """A NaN minimum wind is kept (no point iterates), a NaN wind is replaced
+    by the minimum wind (the call runs on), and a NaN humidity or height
+    leaves no friction velocity: none of them E3SM's."""
+    case = _case(name)
+    if case["aborts"]:
+        assert not isinstance(_outcome(case, "correct"), str)
+    elif "minwind" in name:
+        with pytest.raises(fxe.FluxAbort, match="No iterations performed"):
+            fx.run_gpu(case, "correct")
+    else:
+        ustar = _col(case, "So_ustar")
+        got = fx.run_gpu(case, "correct")["xao"]
+        assert np.isnan(got[10, ustar])
+        if name == "tie_nan_height":  # the first height MAX's order alone moves this one
+            assert np.isnan(got[10, _col(case, "So_duu10n")])
+        assert np.isfinite(fx.load_fixture()[0][name]["xao"][10, ustar])
+
+
+def test_the_physics_mode_is_checked():
+    assert fxe.FluxOptions().physics_mode == "correct"
+    with pytest.raises(ValueError, match="physics_mode"):
+        fxe.FluxOptions(physics_mode="strict").check()
 
 
 @requires_gpu
@@ -283,9 +325,10 @@ def test_the_port_stops_where_e3sm_does(glibc239):
     for case in fx.cases():
         if not case["aborts"]:
             continue
-        with pytest.raises((fxe.FluxAbort, fxe.CouplingAbort)) as stopped:
-            fx.run_gpu(case)
-        assert _same_stop(str(stopped.value), aborts[case["name"]]), (case["name"], str(stopped.value))
+        for mode in ("exact",) if case["name"] in fx.TIE_CASES else ("exact", "correct"):
+            with pytest.raises((fxe.FluxAbort, fxe.CouplingAbort)) as stopped:
+                fx.run_gpu(case, mode)
+            assert _same_stop(str(stopped.value), aborts[case["name"]]), (case["name"], mode, str(stopped.value))
     # a stop leaves xao and the mask as they were
     case = _case("abort_no_iteration")
     dev = {k: cp.asarray(case[k]) for k in ("dom", "fractions", "a2x", "o2x", "xao")}
@@ -392,16 +435,16 @@ def test_waves_isotopes_and_bad_arrays_are_refused(glibc239, monkeypatch):
         fx.run_gpu(case)
 
 
-def _outcome(case):
+def _outcome(case, mode="correct"):
     try:
-        return fx.run_gpu(case)
+        return fx.run_gpu(case, mode)
     except (fxe.FluxAbort, fxe.CouplingAbort) as stop:
         return str(stop)
 
 
 def _caught(case_name):
     outputs, aborts = fx.load_fixture()
-    got = _outcome(_case(case_name))
+    got = _outcome(_case(case_name), "exact" if case_name in fx.TIE_CASES else "correct")
     if case_name in aborts:
         return not isinstance(got, str)
     if isinstance(got, str):
@@ -422,7 +465,7 @@ def _caught(case_name):
     ("M(2.0, g239::g239_atan(xd))), 1.571)", "M(2.0, g239::g239_atan(xd))), 1.5707963267948966)",
      "explicit_default"),
     # |z/L| clamped at 20
-    ("min_first(fabs(hol), 10.0)", "min_first(fabs(hol), 20.0)", "explicit_default"),
+    ("min_first(ahol, 10.0)", "min_first(ahol, 20.0)", "explicit_default"),
     # one iteration more
     ("&& iter < c.max_iter)", "&& iter <= c.max_iter)", "converges_early"),
     # the stress's damping
@@ -438,7 +481,14 @@ def _caught(case_name):
     # u10withgusts from u10
     ("x[kx[X_U10G]] = sqrt(w[W_DUU10N]);", "x[kx[X_U10G]] = w[W_U10RES];", "gustiness"),
     # the minimum wind not applied
-    ("return max_first(minwind, v);", "return v;", "high_minwind"),
+    (": max_first(minwind, v);", ": v;", "high_minwind"),
+    # exact mode's order of MAX(minwind, vmag), MIN(abs(hol), 10.0) and both MAX(..., 1.e-3) undone
+    ("max_first(v, minwind) :", "max_first(minwind, v) :", "tie_nan_minwind"),
+    ("max_first(v, minwind) :", "max_first(minwind, v) :", "tie_nan_minwind_implicit_gust"),
+    ("max_first(v, minwind) :", "max_first(minwind, v) :", "abort_tie_nan_wind"),
+    ("min_first(10.0, ahol) :", "min_first(ahol, 10.0) :", "tie_nan_humidity"),
+    ("max_first(1.e-3, den) :", "max_first(den, 1.e-3) :", "tie_nan_height"),
+    ("max_first(1.e-3, den10) :", "max_first(den10, 1.e-3) :", "tie_nan_height"),
     # gfortran's MIN keeping its first argument on a NaN (COARE's zoq): the NaN u* runs on
     ("return __longlong_as_double(a < b ? __double_as_longlong(a) : __double_as_longlong(b));",
      "return __longlong_as_double(b < a ? __double_as_longlong(b) : __double_as_longlong(a));",

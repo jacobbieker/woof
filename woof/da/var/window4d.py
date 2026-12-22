@@ -29,6 +29,13 @@ window (its adjoint sums the slots' forcings): not WRFDA's moist TL, meant
 for the dry OSSE (L2).  Each option is refused on the other kind of
 window.
 
+**Several boundary intervals** (a window built with ``intervals="many"``,
+opt-in; WRFDA stops, ``init_4dvar``).  WRFDA's rule for one interval carries
+over: the start's perturbation fills the first interval's tables and decays to
+zero at its end, where the next record begins, unperturbed; under ``var4d_lbc``
+the end's perturbation grows from zero over the last interval, in its
+tendencies.  On one interval this is WRFDA's.
+
 **Two trajectories.**  The window is linearised about ITS OWN base (its
 start state run forward by :meth:`Window.forward`), but each slot's ``H'``
 and ``wrftltoxa`` are linearised about THAT SLOT'S first guess ``xb``
@@ -111,6 +118,7 @@ transpose to about 1e-6, and the minimiser needs 1e-12.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 
 import numpy as np
@@ -388,6 +396,14 @@ def _default_to_host(a) -> np.ndarray:
     return a.get() if hasattr(a, "get") else np.asarray(a)
 
 
+def _slot_steps(steps: Sequence, nsteps: int) -> tuple:
+    """``slot_steps`` checked: from state 0 to state ``nsteps``, ascending."""
+    out = tuple(int(k) for k in steps)
+    if len(out) < 2 or out[0] != 0 or out[-1] != nsteps or any(b <= a for a, b in zip(out, out[1:])):
+        raise ValueError(f"slot_steps {list(steps)}: the slots' states must ascend from 0 to the window's {nsteps}")
+    return out
+
+
 class WindowModel:
     """WRFDA's TL and AD model over ``window`` (a forwarded
     :class:`~woof.grad.wrfplus.window.Window`), one slot every
@@ -428,6 +444,11 @@ class WindowModel:
     ``"slot"``, an int, or ``None`` for the window's own
     ``checkpoint_every``; the module docstring).
 
+    ``slot_steps`` (with ``steps_per_slot=None``): the state each slot is
+    at, for a window whose steps differ in length (an adaptive forecast's,
+    ``Window(configs=...)``); ``sps`` is then their greatest common
+    divisor, what ``checkpoint="slot"`` keeps.
+
     :meth:`relinearise` moves the base to a new nonlinear run (an outer
     loop's :class:`~woof.da.var.outer4d.Trajectory`, through
     ``Window.forward(trajectory=...)``, or the window's own rerun from
@@ -435,9 +456,10 @@ class WindowModel:
     when ``to_device`` is the default.
     """
 
-    def __init__(self, window, steps_per_slot: int, *, moisture: str | None = None, to_device=None, to_host=None,
+    def __init__(self, window, steps_per_slot: int | None, *, moisture: str | None = None, to_device=None, to_host=None,
                  base: Sequence | None = None, base_rtol: float = 1e-5, base_end: dict | None = None,
-                 halo_start: str = "wrfplus", lbc: str | None = None, checkpoint=None):
+                 halo_start: str = "wrfplus", lbc: str | None = None, checkpoint=None,
+                 slot_steps: Sequence | None = None):
         moist = "qv" in tuple(getattr(window, "inputs", None) or ())
         if moisture is None:
             moisture = "advect" if moist else "persist"
@@ -452,9 +474,17 @@ class WindowModel:
         self.moisture = moisture
         if to_device is None:
             _refuse_metal()
-        if steps_per_slot < 1:
-            raise ValueError(f"steps_per_slot must be >= 1, not {steps_per_slot}")
         self.window = window
+        self.slot_steps = None if slot_steps is None else _slot_steps(slot_steps, window.nsteps)
+        if self.slot_steps is not None:
+            if steps_per_slot is not None:
+                raise ValueError("slot_steps gives every slot's state; pass steps_per_slot=None with it")
+            #: each slot's time (s) from the window's start
+            self.slot_seconds = tuple(math.fsum(window.step_seconds[:k]) for k in self.slot_steps)
+            # the largest interval with a checkpoint at every slot state
+            steps_per_slot = math.gcd(*self.slot_steps)
+        elif steps_per_slot is None or steps_per_slot < 1:
+            raise ValueError(f"steps_per_slot must be >= 1, not {steps_per_slot}")
         self.sps = int(steps_per_slot)
         self.dtype = np.dtype(str(window._start["u"].dtype))
         if self.dtype != np.float64:
@@ -649,10 +679,11 @@ class WindowModel:
         if self.lbc != "wrfda":
             raise ValueError(f"var4d_lbc perturbs the boundary tables at the window's end; lbc={self.lbc!r} "
                              "does not perturb them (it needs lbc='wrfda' on a specified window)")
-        span, seconds = getattr(self.window, "lbc_span", None), getattr(self.window, "lbc_seconds", None)
+        span, seconds = getattr(self.window, "lbc_span", None), sum(self._intervals())
         if span is not None and (abs(span[0]) > 1e-6 or abs(span[1] - seconds) > 1e-6):
             # da_transfer_xatowrftl_lbc divides the end's share by the interval and da_update_bc writes
             # it as the first record's tendency: the window must be the boundary's first interval
+            # (or, on a window over several, end with its last)
             raise ValueError(f"var4d_lbc: the window runs {span[0]:g}-{span[1]:g} s into a {seconds:g} s boundary "
                              "interval; the end control needs the window to be that interval (start at its "
                              "start, end at its end)")
@@ -671,6 +702,17 @@ class WindowModel:
             end[w] = a
         self._lbc_end = end
 
+    def _intervals(self) -> tuple:
+        """The length of each boundary interval the window runs over (one unless
+        the window was built with ``intervals="many"``)."""
+        return tuple(getattr(self.window, "interval_seconds", None) or (float(self.window.lbc_seconds),))
+
+    def _end_tables(self) -> tuple:
+        """``(suffix, seconds)`` of the tendency tables the end's increment goes
+        into: the window's last interval's (the only one, WRFDA's)."""
+        spans = self._intervals()
+        return ("" if len(spans) == 1 else f"@{len(spans) - 1}"), float(spans[-1])
+
     @property
     def var4d_lbc(self) -> bool:
         """Whether the end of the window's boundary is in the control (:meth:`set_lbc_end`)."""
@@ -688,8 +730,9 @@ class WindowModel:
         ``da_transfer_xatowrf.inc:665-727`` adds to the tables after a
         loop, for ``g0`` the loop's own increment.  Under ``var4d_lbc``,
         ``g_end`` (the end's TL state from the loop's own control) adds
-        :func:`lbc_end_tl` to the tendencies.  Empty unless
-        ``lbc == "wrfda"``."""
+        :func:`lbc_end_tl` to the tendencies (of the last interval,
+        ``Window.later_params``' names, where the window runs over several).
+        Empty unless ``lbc == "wrfda"``."""
         if self.lbc != "wrfda":
             if g_end is not None:
                 raise ValueError("g_end: the window's tables are not perturbed (lbc is not 'wrfda')")
@@ -702,9 +745,10 @@ class WindowModel:
             ge = self._lbc_state(g_end)
             if "phi" in self._lbc_fields:   # WRFDA's g_ph at the end is zero
                 ge["php"] = np.zeros(self._lbc_end["php"].shape)
+            suffix, seconds = self._end_tables()
             end = lbc_end_tl(ge, self._lbc_end, consts, self._lbc_fields, width, seconds)
             for n, v in end.items():
-                out[n] = out[n] + v
+                out[n + suffix] = out[n] + v if not suffix else v
         return out
 
     def add_boundary_increment(self, tables: dict) -> None:
@@ -741,6 +785,10 @@ class WindowModel:
         if nslots < 2:
             raise ValueError(f"{nslots} slot(s): 4D-Var over a window needs at least 2 slots "
                              "(the start and the end); one slot is 3D-Var")
+        if self.slot_steps is not None:
+            if nslots != len(self.slot_steps):
+                raise ValueError(f"{nslots} slots; the window's slot_steps name {len(self.slot_steps)}")
+            return list(self.slot_steps)
         if self.window.nsteps != self.sps * (nslots - 1):
             raise ValueError(f"{nslots} slots {self.sps} steps apart need a window of "
                              f"{self.sps * (nslots - 1)} steps; it has {self.window.nsteps}")
@@ -835,6 +883,9 @@ class WindowModel:
                 out[names[w]] = out[names[w]] + from_window(v)
             if self._lbc_end is not None:   # var4d_lbc: the end's adjoint (g_end's keys; ph's is dropped:
                 # WRFDA's g_ph at the end is zero, da_transfer_xatowrftl_adj_lbc zeroes a_ph_2)
+                suffix, seconds = self._end_tables()
+                if suffix:
+                    at = {n: np.asarray(self._host(a[n + suffix]), dtype=np.float64) for n in self.window.params}
                 end = lbc_end_ad(at, self._lbc_end, consts, self._lbc_fields, width, seconds)
                 out["end"] = {names[w]: from_window(v) for w, v in end.items() if w != "php"}
         if qv is not None:

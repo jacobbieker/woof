@@ -6019,6 +6019,7 @@ def test_legacy_rrtmg_variant_prices_the_lw_chain_local_frame():
         "terrain_drag", "windfarm_fitch",
         "rrtmg_lw_chain_coalesced", "rrtmg_lw_zbatched", "noah_mosaic",
         "thompson_fork", "gbmpbl", "acm2pbl", "nest_vertical", "windfarm_fitch_cells",
+        "windfarm_fitch_cells_480",
         "rrtmgk_prep", "rrtmgk_lw", "rrtmgk_sw"}
     assert covered <= pf.UNMEASURED_KERNEL_MODULES
     assert not modules & pf.UNMEASURED_KERNEL_MODULES

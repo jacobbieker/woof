@@ -3,7 +3,8 @@
 Written by `tools/e3sm_coupler_oracle/build.sh` and
 `tools/e3sm_coupler_oracle/make_fixture.py --oracle flux` on pb (Linux 6.12
 x86_64, glibc 2.44), 2026-11-20; COARE, UA and the diurnal cycle's cases
-added 2026-12-21 (the 18 earlier cases' inputs and outputs byte-unchanged).
+added 2026-12-21 (the 18 earlier cases' inputs and outputs byte-unchanged);
+the `tie_` cases added the same day (below).
 
 - E3SM source: github.com/E3SM-Project/E3SM tag v3.2.0, commit
   `648b167b7f95267a159a9fdee25faf604c2bfc4f`, byte-unmodified:
@@ -90,12 +91,20 @@ the 0.99 * wind0 cap (60, 61), no gust (62).
 | `abort_diurnal_coare_nan` | scheme 1, density 1e-12 | NaN u*: "No iterations performed" (line 1930) |
 | `abort_diurnal_tolerance_one` | tol 1 | the same |
 | `abort_diurnal_scheme_3` | scheme 3, diurnal | the diurnal cycle's scheme check |
+| `tie_nan_minwind`, `tie_nan_minwind_implicit_gust` | minwind NaN; with implicit, gust, tol 0.01 | `max(seq_flux_atmocn_minwind, vmag)` gives vmag: finite words |
+| `abort_tie_nan_wind` | point 10's eastward wind NaN | the same MAX keeps the NaN: "No iterations performed" (line 476) |
+| `tie_nan_humidity` | point 10's `Sa_shum` NaN | `min(abs(hol), 10.0)` gives 10.0: finite friction velocity |
+| `tie_nan_height` | point 10's `Sa_z` NaN | that MIN, and `max(1.0 + ..., 1.e-3)` gives 1.e-3 |
+| `tie_nan_sst` | point 10's `So_t` NaN | that MIN with a NaN from the ocean: finite friction velocity; the NaN words keep their signs (`Faox_lwup`'s is negated) |
 
 The diurnal cases put points 70-75 just inside the local-time windows
 (midnight, 1:30 pm, 1:30 am, the day's end) and give 76 a negative local
 second and 77-78 no sunlight. The `dense` cases (COARE) raise point 51's
 density to 1.2 and keep point 41 from a NaN: E3SM's NaN bits are the
-machine's, so NaNs appear only in aborts.
+machine's, so E3SM's own NaNs appear only in aborts (the `tie_` cases
+carry the quiet NaN put in, except `tie_nan_sst`, where the arithmetic
+makes a NaN and its sign is the hardware's; that case is compared with every
+NaN as one word).
 
 Not in the fixture (refused by the port): COARE with the explicit stress
 segfaults in E3SM (cor30a reads `wsresp(n)` of an unallocated array passed
@@ -106,9 +115,29 @@ cold-air point.
 `aborts.json` keeps each stop's line, the stand-in's `shr_sys_abort: `
 prefix left out.
 
+### The `tie_` cases
+
+Added 2026-12-21 on aero (Intel i7-10870H, x86_64, Linux): GNU Fortran
+(conda-forge gcc 16.2.0-7) 16.2.0, `-O0 -ffp-contract=off`, the same sources
+and build.sh. The same build rewrote the 37 earlier cases' inputs, outputs
+and stops byte-unchanged. They grade exact mode alone.
+
+Which operand MAX and MIN give on a NaN is not one rule at `-O0`: x86
+`maxsd`/`minsd` give their source operand, and the compiler picks it per
+call. Read from `shr_flux_atmocn`'s disassembly: `max(minwind, vmag)` gives
+vmag; `min(abs(hol), 10.0)` gives 10.0; `max(1.0 + ..., 1.e-3)` gives
+1.e-3; `max(sqrt(...), 0.01)`, `min(1.0 + ..., maxscl)` and
+`max(sqrt(...), 1.0)` give the non-constant operand; `max(1.0, sqrt(...))`
+gives 1.0. Another machine's compiler (arm64) may choose otherwise.
+
+No input of scheme 0 found reaches a +0/-0 tie: every literal bound is
+nonzero, and `max(minwind, vmag)` sees a vmag of zero only if the stress
+response leaves exactly none of the wind. So no case holds a signed-zero tie.
+
 ## Grading
 
 `tests/test_e3sm_flux_atmocn_parity.py` runs `woof.hex.coupled.flux_atmocn_e3sm`
 with the opt-in glibc 2.39 atan (`WOOF_GLIBC239_LIBM64=1`): every word of
 xao must be bit-identical, each E3SM stop the same line and each MCT stop
-the same missing attribute.
+the same missing attribute. Every case runs in exact mode; all but the
+`tie_` cases also run outside it.

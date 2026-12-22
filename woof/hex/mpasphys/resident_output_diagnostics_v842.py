@@ -16,6 +16,7 @@ from ..mpasdiag import acc_diag_v842 as _acc
 from ..mpasdiag import afwa_diag_v842 as _afwa
 from ..mpasdiag import lightning_diag_v842 as _lightning
 from ..mpasdiag import hailcast_diag_v842 as _hailcast
+from ..mpasdiag import solar_sites_v842 as _solar_sites
 from ..mpasdiag import spacewx_diag_v842 as _spacewx
 from ..mpasdiag import reduction_diag_v842 as _reduce
 
@@ -89,6 +90,8 @@ class ResidentOutputDiagnostics:
     nwp = None
     #: WRF's per-step station time series (mpasdiag.tslist_v842); built by bind() only with config_tslist.
     tslist = None
+    #: The per-site PV window (mpasdiag.solar_sites_v842); built by bind() only with --physics solar_sites.
+    solar_sites = None
     #: WRF's p_lev / z_lev diagnostics (mpasdiag.plevel_diag_v842); built by bind() only with config_p_lev_diags / config_z_lev_diags.
     plevel = None
     #: WRF's prec_acc_dt windows / acc_phy_tend accumulators (mpasdiag.acc_diag_v842); built by bind() only with
@@ -304,6 +307,11 @@ class ResidentOutputDiagnostics:
             self.tslist = _tslist.TslistModule(self, stations)
             self.tslist.setup()
             self.accumulates = True
+        solar = getattr(self.session.config, 'solar_output', None)
+        if solar is not None and solar.sites is not None:
+            self.solar_sites = _solar_sites.SolarSitesModule(self, solar)
+            self.solar_sites.setup()
+            self.accumulates = True
         if {_acc.PREC_PACKAGE, _acc.TEND_PACKAGE} & packages:
             self.accdiag = _acc.AccumulatorModule(self, self.session.config.acc_diagnostics)
             self.produced = self.produced | frozenset(_acc.NAMES)
@@ -391,6 +399,8 @@ class ResidentOutputDiagnostics:
             self.reduction.update()
         if self.tslist is not None:
             self.tslist.update()
+        if self.solar_sites is not None:
+            self.solar_sites.update()
 
     def views(self):
         """The writer's streams as MPAS stream views at ``self.when`` (a tuple).
@@ -456,6 +466,8 @@ class ResidentOutputDiagnostics:
         self.when = when
         if self.tslist is not None:
             self.tslist.begin(step, when)
+        if self.solar_sites is not None:
+            self.solar_sites.begin(step, when)
         if self.accdiag is not None:
             self.accdiag.begin(step, when)
         if self.afwa is not None:
@@ -502,6 +514,8 @@ class ResidentOutputDiagnostics:
         self.when = when
         if self.tslist is not None:
             self.tslist.begin(step, when)
+        if self.solar_sites is not None:
+            self.solar_sites.begin(step, when)
         if self.accdiag is not None:
             self.accdiag.begin(step, when)
         if self.afwa is not None:
@@ -563,6 +577,8 @@ class ResidentOutputDiagnostics:
             self.reduction.compute()
         if self.plevel is not None:
             self.plevel.compute()
+        if self.solar_sites is not None:
+            self.solar_sites.compute()
         self.updates += 1
         self.last_step = step
 
@@ -635,7 +651,8 @@ class ResidentOutputDiagnostics:
         self.buffers.clear()
 
     def receipt(self):
-        return dict(updates=self.updates, last_step=self.last_step,
+        extra = {} if self.solar_sites is None else {'solar_sites': self.solar_sites.receipt()}
+        return dict(extra, updates=self.updates, last_step=self.last_step,
                     deferred_updates=self.deferred_updates,
                     produced=sorted(self.produced),
                     device_buffer_bytes=sum(value.nbytes for value in self.buffers.values()),

@@ -3203,6 +3203,17 @@ this distribution. The test oracle (tools/mpas_ocean_oracle/build.sh)
 downloads and compiles v0.84-beta at build time, checks it against
 tools/mpas_ocean_oracle/CVMIX_SOURCES.sha256, and commits none of it.
 
+The same file, compiled with WOOF_E3SM_OCEAN for woof/hex/mpas_ocean_e3sm/
+cvmix.py, adds what E3SM v3.2.0's mpas_ocn_vmix_cvmix.F reaches besides: the
+'LMD94' interpolation, the 'ParabolicNonLocal' shapes and the Ekman limit of
+cvmix_kpp.F90, taken from the same Apache-licensed commit. E3SM builds
+CVMix-src 52aac958e05cdb2471dc73f9ef7fb4e816c550f2; the comparison is in
+tests/data/oracles/e3sm_ocean_split_step/PROVENANCE.md, and the one behaviour
+that differs (the enhanced diffusivity turned off) is refused by name. The
+E3SM oracle (tools/e3sm_ocean_oracle/build.sh) compiles that commit from a
+copy the builder supplies, checks it against its CVMIX_SOURCES.sha256, and
+commits none of it.
+
 
 ==========================================================================
 22. MPAS-JEDI 4.0.1 (UCAR / JCSDA) -- Apache-2.0

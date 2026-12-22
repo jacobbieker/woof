@@ -5060,6 +5060,9 @@ Takes no options of its own.
 | `--be-vertloc` | WRFDA be.vertloc.dat (--alpha-vertloc-opt 1) |
 | `--boundary` | the first guess's lateral boundary file (wrfbdy_d01, as WRFDA's 4D-Var reads it: real.exe's or woof's own WRF export); needed by the forecast, and rewritten into --var4d-lbc-out with --var4d-lbc |
 | `--check-rh {0,1}` | WRFDA check_rh in the analysis transfer (0 or 1; default 0) |
+| `--cloud-cv-options {0,2,3}` | WRFDA cloud_cv_options: 2 and 3 add cloud water, rain, ice, snow and graupel to the control variables, 2 with be.dat's statistics for them, 3 with WRFDA's fixed ones (0.001 kg/kg, one grid length); default 0 |
+| `--cloud-len-scaling S[,S,S,S,S]` | with --cloud-cv-options: WRFDA len_scaling6-10, one value or five (qc,qr,qi,qs,qg) |
+| `--cloud-var-scaling S[,S,S,S,S]` | with --cloud-cv-options: WRFDA var_scaling6-10, one value or five (qc,qr,qi,qs,qg) |
 | `--dfi-cutoff-seconds` | WRF dfi_cutoff_seconds, Jc's filter cut-off period (default 3600) |
 | `--dfi-nfilter {0,1,2,3,4,5,6,7}` | WRF dfi_nfilter, Jc's filter: 0 uniform, 1 Lanczos, 2 Hamming, 3 Blackman, 4 Kaiser, 5 Potter, 6 Dolph window, 7 Dolph (default); 8 (rhofil) is refused |
 | `--ensdim-alpha` | members to read from --ep-dir (WRFDA ensdim_alpha) |
@@ -5113,12 +5116,14 @@ Takes no options of its own.
 | `--time-window-min` | WRFDA time_window_min, YYYY-MM-DD_hh:mm:ss (default: --first-guess's time); 4D-Var's analysis is at the window's start |
 | `--tl {window,identity}` | the TL/AD model: P3a's binary64 window with WRFPLUS's simplified physics, linearised about the forecast (window, default: WRFDA's); or WRFPLUS's enable_identity (identity, FGAT-like). On Metal the run with the forecast reruns in a host-backend child process (CPU binary64) |
 | `--trajectory {forecast,fgat}` | loop 1's slot first guesses: woof's forecast (default without --fgat-first-guess) or the --fgat-first-guess files (default with them); later loops always rerun the forecast |
+| `--var4d-adaptive-step` | allow the namelist's use_adaptive_time_step: loop 1's forecast chooses the steps, and the later loops, the TL and the AD repeat them (woof's own: WRFDA has no reference for it) |
 | `--var4d-bin` | WRFDA var4d_bin in seconds (default: the window over the slots); must divide the window and be divisible by the time step |
 | `--var4d-hybrid-increment {add,wrfda}` | hybrid 4D-Var (--4dvar with --ensemble-member/--ep-dir): the analysis is the background plus the static and the ensemble increment (add, default: a correction), or plus the static increment only (wrfda: what WRFDA 4.7.1/4.8.1 write, da_solve.inc:1030-1033; the word-exact parity setting) |
 | `--var4d-lbc` | WRFDA var4d_lbc: the boundary at the window's end in the control (needs --var4d-lbc-first-guess and --var4d-lbc-out) |
 | `--var4d-lbc-end {total,last,wrfda}` | var4d_lbc's ana02: fg02 plus every loop's end increment (default), the last loop's, or none (fg02 itself, the ana02 WRFDA 4.7.1/4.8.1 writes) |
 | `--var4d-lbc-first-guess` | var4d_lbc's first guess at the window's end (WRFDA's fg02) |
 | `--var4d-lbc-out` | var4d_lbc: directory (must not exist) for wrfvar_output, ana02 (the end-of-window analysis) and, with --boundary, the updated wrfbdy_d01 (WRFDA's da_update_bc: the first record's tendency runs to ana02) |
+| `--var4d-multi-interval` | allow a window past the boundary file's first interval (woof's own: WRFDA stops there) |
 | `--var4d-ph {zero,hydrostatic}` | the TL start's g_ph: zero as WRFDA (default) or the opt-in hydrostatic g_ph |
 | `--var4d-press {wrfda,dnw}` | da_transfer_xatowrftl's g_p integration: WRFDA's (default, word-exact) or the opt-in dnw correction |
 | `--varbc-in` | WRFDA VARBC.in; default: a cold start for every sensor |
