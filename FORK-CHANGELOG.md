@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Container images (`deploy/Dockerfile`) no longer carry the opt-in glibc 2.39 libm (LGPL) or the transcriptions of
+  NVIDIA's `powf` and binary64 libm. In an image, `WOOF_GLIBC239_LIBM64=1`, `WOOF_STRICT_POWF=cuda` and
+  `pixi run build-native-glibc239` are refused by name; mount the sources from a checkout to use the first two.
+  Wheels never had them. No default changes.
 - Fix: the multi-GPU history receiver could wait for itself if one buffer finaliser of a shared frame ran inside
   another (found by reading; no run has been seen to hang). No result changes.
 - MPAS-Ocean, E3SM lane: GOTM's turbulence closures (`config_use_gotm`), an opt-in add-on in `optional/gotm`
