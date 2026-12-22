@@ -67,6 +67,19 @@ def _rows(monkeypatch):
 
 # --- 1. words -------------------------------------------------------------
 
+def _moved(a, b):
+    """``name: words that differ (levels, columns, largest difference)``."""
+    out = []
+    for name in a:
+        x, y = np.ascontiguousarray(a[name]), np.ascontiguousarray(b[name])
+        moved = np.argwhere(x.view(f"u{x.itemsize}") != y.view(f"u{y.itemsize}"))
+        if len(moved):
+            gap = np.nanmax(np.abs(x.astype(np.float64) - y.astype(np.float64)))
+            out.append(f"{name}: {len(moved)} (levels {sorted(set(moved[:, 0].tolist()))[:4]}, "
+                       f"columns {sorted(set(moved[:, -1].tolist()))[:4]}, {gap:.3g})")
+    return out
+
+
 def _in_frame(monkeypatch):
     """The same launchers with the arrays left in the thread's frame."""
     from woof.core import wsm_family
@@ -94,13 +107,32 @@ def test_the_workspace_gives_the_frame_words(scheme, monkeypatch):
 def test_chunks_of_columns_give_the_words_of_one_launch(scheme, monkeypatch):
     monkeypatch.setattr(base, "NCOL", 80)
     monkeypatch.setattr(base._fields, "__defaults__", (80,))
-    whole = base._words(base._run(scheme, 300, steps=1)[0])
+    whole = base._run(scheme, 300, steps=1)[0]
     monkeypatch.setattr(cw, "WORKSPACE_BUDGET_BYTES", 1)
     from woof.core import wdm6, wsm6
     monkeypatch.setattr(wsm6, "wsm6_tile_limit", lambda nz: 32)
     monkeypatch.setattr(wdm6, "wdm6_tile_limit", lambda nz: 32)
-    parts = base._words(base._run(scheme, 300, steps=1)[0])
-    assert [n for n in whole if whole[n] != parts[n]] == []
+    parts = base._run(scheme, 300, steps=1)[0]
+    assert _moved(whole, parts) == []
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("scheme", ALL)
+@pytest.mark.parametrize("byte", (0x00, 0xFF))
+def test_the_words_do_not_depend_on_what_the_workspace_held(scheme, byte, monkeypatch):
+    """The arrays start as whatever the memory held: a value read before it is
+    written shows as a word that moves with the fill (0xFF is a NaN)."""
+    import cupy as cp
+    plain = base._run(scheme, 300, steps=1)[0]
+    empty = cp.empty
+
+    def filled(shape, dtype=float, *args, **kwargs):
+        out = empty(shape, dtype, *args, **kwargs)
+        out.reshape(-1).view(cp.uint8)[...] = byte
+        return out
+    monkeypatch.setattr(cp, "empty", filled)
+    held = base._run(scheme, 300, steps=1)[0]
+    assert _moved(plain, held) == []
 
 
 def _refl(kind, nz):
