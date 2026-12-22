@@ -398,7 +398,8 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
     if not np.isfinite(dt) or dt <= 0.0:
         raise ValueError(f"Shin-Hong requires a positive finite dt, got {dt}")
     if is_column(dx):
-        if dx.shape != (ny, nx):
+        if (not isinstance(dx, cp.ndarray) or dx.shape != (ny, nx)
+                or dx.dtype != DTYPE or not dx.flags.c_contiguous):
             raise ValueError("a per-column dx must be a C-contiguous float32 "
                              f"CuPy array with shape {(ny, nx)}")
     elif not np.isfinite(dx) or dx <= 0.0:
