@@ -2036,7 +2036,7 @@ COMPOSED_HEADERS = {
     # CORE-MATH's correctly rounded binary64 erfc (glibc 2.44's words),
     # prepended by woof.hex.mpas_ocean_e3sm.cvmix (not by the kernel loader);
     # graded by tools/oracle_libm/grade_erfc.py.
-    "cr_erfc_flt64.cuh": "27da8f52eaf6a61edfec1cab3d88886713b46186b1460bda18183bdfb3fc251f",
+    "cr_erfc_flt64.cuh": "5b91521cb8f27d33f6c63cb115a381632e671750c7c522afa605db427f3cb3b1",
     # CORE-MATH's correctly rounded binary64 cos (glibc_flt64.cuh's, guarded)
     # and asin, and the g239:: stand-ins over them and f64cr, prepended by woof.core.glibc239_gpu.cr_header_text
     # (not by the kernel loader); graded in tests/test_cr_trig64.py.

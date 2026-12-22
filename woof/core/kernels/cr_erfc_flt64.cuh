@@ -704,7 +704,8 @@ __device__ __forceinline__ void exp_1(double *hi, double *lo, double xh, double 
 __device__ __noinline__ void exp_accurate(double *h, double *l, int *e, double xh, double xl)
 {
     double th, tl, yh, yl;
-    int k = (int)round_even(__dmul_rn(xh, 0x1.71547652b82fep+0));
+    const double nearest = round_even(__dmul_rn(xh, 0x1.71547652b82fep+0));
+    int k = (int)nearest;
     yh = __fma_rn(-(double)k, 0x1.62e42fefa39efp-1, xh);
     two_sum(&th, &tl, __dmul_rn(-(double)k, 0x1.abc9e3b398p-56), xl);
     fast_two_sum(&yh, &yl, yh, th);
