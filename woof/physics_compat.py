@@ -2483,6 +2483,15 @@ def validate_resolved_physics_vertical_levels(
         bounded(f"Terrain drag gwd_opt={gwd_opt}",
                 TERRAIN_DRAG_VERTICAL_LEVEL_BOUNDS)
 
+    from woof.physics_vertical_contract import (
+        ACOUSTIC_KPAR_BREAKAGE, ACOUSTIC_KPAR_LABEL,
+        ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS, acoustic_kpar_requested)
+    if acoustic_kpar_requested():
+        refused = len(violations)
+        bounded(ACOUSTIC_KPAR_LABEL, ACOUSTIC_KPAR_VERTICAL_LEVEL_BOUNDS)
+        if len(violations) > refused:
+            violations[-1] += f": {ACOUSTIC_KPAR_BREAKAGE}"
+
     from types import SimpleNamespace
     from woof.config import radiation_scheme_ids
     radiation_settings = (SimpleNamespace(**settings) if isinstance(settings, Mapping) else settings)
@@ -2495,7 +2504,7 @@ def validate_resolved_physics_vertical_levels(
         if rrtmg_variant(settings) == RRTMG_VARIANT_LEGACY:
             lw_layers, sw_layers = legacy_radiation_layer_counts(nz, top_pressure)
             # The LW maximum is the model-depth ceiling plus THIS run's cap
-            # layers, so exceeding it is exactly nz > 256 at any p_top.
+            # layers, so exceeding it is exactly nz past that ceiling at any p_top.
             for index, kind, total, maximum in (
                     (0, "longwave", lw_layers,
                      max_legacy_longwave_layers(top_pressure)),

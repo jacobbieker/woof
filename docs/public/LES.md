@@ -371,8 +371,8 @@ These are limits of the current build, not opinions about LES.
 
   | component | the bound | max `nz` |
   |---|---|---|
-  | legacy RRTMG longwave | `nz <= 256`, plus the cap layers | 256 |
-  | RTE+RRTMGP, longwave and shortwave | `nz <= 256`, plus the cap layers | 256 |
+  | legacy RRTMG longwave | `nz <= 1024`, plus the cap layers | 1,024 |
+  | RTE+RRTMGP, longwave and shortwave | `nz <= 1024`, plus the cap layers | 1,024 |
   | WSM6 / WDM6 microphysics | `nz <= 256` (column workspace) | 256 |
   | Kessler / Morrison / NSSL-2 / Milbrandt-Yau | `nz <= 256` | 256 |
   | Thompson / Thompson-aerosol, UDM, RCON | `nz <= 1024` | 1,024 |
@@ -385,8 +385,9 @@ These are limits of the current build, not opinions about LES.
   per-thread column compile their depth from the run or keep the column in a
   global workspace, and every per-thread frame that grows with `nz` is charged
   per level in the device sizing; frame rows re-measured on sm_86 only). The
-  1,024 rows are upstream 3.0.18's experimental lift. Legacy longwave and RTE+RRTMGP
-  stay at 256 here until a column above it has been run and priced.
+  1,024 rows for Thompson, UDM, RCON and the acoustic solve are upstream
+  3.0.18's; the fork lifts both longwave rows, RTE+RRTMGP shortwave and the
+  implicit vertical advection (`zadvect_implicit`) to the same depth.
 
   §2 prices what the vertical grid costs: at 128 the resolved fraction is
   0.921, and the nested child's shared 49-level grid gives up 4.8 points

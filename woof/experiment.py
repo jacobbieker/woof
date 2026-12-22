@@ -3516,10 +3516,12 @@ def _domain_ladder(dom: dict, grid_id, source: str, *, is_root: bool,
             f"eta_levels on [[domain]] grid_id={grid_id} of {source}: "
             f"{err}") from None
     nz = len(ladder) - 1
-    if not 4 <= nz <= 256:
+    from woof.physics_vertical_contract import ACOUSTIC_VERTICAL_LEVEL_BOUNDS
+    deepest = ACOUSTIC_VERTICAL_LEVEL_BOUNDS[1]
+    if not 4 <= nz <= deepest:
         raise ValueError(
             f"eta_levels on [[domain]] grid_id={grid_id} of {source} has "
-            f"nz = {nz} mass levels; the dynamical core takes 4..256")
+            f"nz = {nz} mass levels; the dynamical core takes 4..{deepest}")
     if "nz" in dom and int(dom["nz"]) != nz:
         raise ValueError(
             f"[[domain]] grid_id={grid_id} of {source}: nz = {dom['nz']} "

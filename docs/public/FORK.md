@@ -21,6 +21,7 @@ specifics here.
 - [WRF physics and the WRF reference](#wrf-physics-and-the-wrf-reference)
   - [Further WRF physics](#further-wrf-physics)
   - [WRF 4.8.1 as the reference (in progress)](#wrf-481-as-the-reference-in-progress)
+  - [1,024-level columns on the WRF route](#1024-level-columns-on-the-wrf-route)
   - [256-level columns for WSM3, WSM5, WSM7, WDM5 and WDM7](#256-level-columns-for-wsm3-wsm5-wsm7-wdm5-and-wdm7)
   - [256-level columns for the GSFC shortwave scheme](#256-level-columns-for-the-gsfc-shortwave-scheme)
   - [256-level columns for GFDL Eta radiation](#256-level-columns-for-gfdl-eta-radiation)
@@ -125,9 +126,7 @@ Notes on the 1.2.0 to 1.2.10 syncs:
 - Upstream 1.2.10 (gpuwm 3.0.18, gpuwm-hex 0.7.13) comes in as shipped,
   its default-forecast changes included (the MYNN, RUC, HRRR-start, soil
   and hex changes its changelog lists). Fork deltas kept on top:
-  RTE+RRTMGP and legacy longwave stay held at 256 levels (upstream admits
-  RTE+RRTMGP to the dycore's 1,024; the fork's lift is a follow-up); the
-  closed Thompson limiter forms supersede correction FQ5
+  the closed Thompson limiter forms supersede correction FQ5
   inside the limiter blocks they replace; the fork's corridor
   `--experiment-config` sits beside upstream's `--lifecycle-config`; and
   the domain wizard writes upstream's corridor flags.
@@ -738,7 +737,9 @@ goes 90.3 -> 104.6 ms by default, and 90.8 ms with the opt-in switch.
 `WOOF_ACOUSTIC_KPAR=1` takes a level-parallel w''-phi'' solve (32 columns
 x 8 lanes per block; 1.7-2.2x the column kernel's speed per launch on an
 A6000): opt-in, because on CUDA its words are the column kernel's generic
-build's, not the shape-specialized build's that runs by default. The
+build's, not the shape-specialized build's that runs by default. Past 192
+levels the column kernel runs instead, which `woof check` and the run log say,
+and past 256 the switch is refused by name: the kernel would need more shared memory than CUDA allows. The
 column w''-phi'' solve itself takes its forward sweep in the forcing loop
 and its back substitution, damper, phi'' update and p''/alpha''
 diagnosis in one top-down pass (byte-identical in fast and strict
@@ -1626,6 +1627,31 @@ and FGAT re-pin to WRFDA 4.8.1 + WRFPLUS 4.8.1, built from the v4.8.1
 recursive clone; WRFDA's `var/` has no code change. WRFPLUS 4.8.1's
 nonlinear model picks up the `advance_mu_t` change, but its
 tangent-linear and adjoint code does not.
+
+### 1,024-level columns on the WRF route
+
+The acoustic solve, Thompson, UDM and RCON reach 1,024 levels upstream. The
+fork is lifting the rest of the WRF route to the same depth, one scheme
+family at a time. Depths that ran before compile the source they compiled
+before, so their output words do not move. Lifted so far:
+- RTE+RRTMGP longwave and shortwave, and legacy RRTMG longwave (256 before;
+  WRF's cap layers above the model top ride on top of the 1,024). Legacy
+  RRTMG shortwave has no fixed bound.
+- The implicit vertical advection solve (`zadvect_implicit`), 256 before.
+- A partial-depth nest's implicit solve, 128 before.
+- Vertical interpolation from a source of up to 1,024 levels on the GPU;
+  above 255 source levels it ran on the CPU bridge before.
+- The acoustic solve on CUDA. It was declared to 1,024 levels, but past 256
+  its file did not compile: the opt-in `WOOF_ACOUSTIC_KPAR` kernel in it needs
+  more shared memory than CUDA allows. Those depths now compile without it.
+- Eta ladders in `woof domain` and in a nest's own `eta_levels`.
+
+A scheme that is not lifted yet still refuses a deeper column by name in
+`woof check`; [the level table](LES.md) lists each bound. The deep per-thread
+frames are priced by preflight and are large on a large card. The exception is
+vertical interpolation from a source of 256 levels or more: preflight does not
+know the source's level count, so that frame (up to 8,456 B a thread) is not
+priced.
 
 ### 256-level columns for WSM3, WSM5, WSM7, WDM5 and WDM7
 

@@ -3551,7 +3551,8 @@ GODDARD_LEVEL_FRAME = TieredKernelFrame("goddard", "GDD_MAX_LEVELS", 32, 1544)
 GODDARD_RECOVERED_REFERENCE_BYTES = 50112
 
 #: ``ieva.cu``'s ``IEVA_KMAX`` sizes two FP64 columns per thread, 16 B per
-#: level: 1,040 / 2,064 / 4,112 B at the 65 / 129 / 257 tiers
+#: level: 1,040 / 2,064 / 4,112 / 8,208 / 16,400 B at the 65 / 129 / 257 /
+#: 513 / 1,025 tiers
 #: (:data:`woof.core.ieva_constants.IEVA_LEVEL_TIERS`), read exactly so.
 IEVA_TIER_FRAME = TieredKernelFrame("ieva", "IEVA_KMAX", 65, 16)
 
@@ -3613,6 +3614,17 @@ RRTMGP_RTE_SW_TIER_FRAME = TieredKernelFrame(
     "rrtmgp_rte", "RRTMGP_MAX_LAYERS", 128, 28, alignment_bytes=16)
 #: ``rrtmgp_lw_noscat``'s two ``float[RRTMGP_MAX_LAYERS]`` columns.
 RRTMGP_RTE_LW_BYTES_PER_LAYER = 8
+#: The default mode solves all-sky and clear-sky in one pass
+#: (``rrtmgp_sw_2stream_pair``, ``rrtmgp_lw_noscat_pair``), whose column
+#: arrays are wider: 52 and 17 B a layer (PTX depot of the default unit at
+#: 128, 257 and 1,025 layers, NVRTC compute_86, 2026-12-21).  Priced above
+#: 256 model levels only.  At 256 or fewer the price is still the unpaired
+#: solver's, short of the pair by up to 6,176 B a thread, because raising it
+#: would refuse runs that are admitted today.
+RRTMGP_RTE_PAIR_LEVELS = 256
+RRTMGP_RTE_SW_PAIR_BYTES_PER_LAYER = 52
+RRTMGP_RTE_LW_PAIR_BYTES_PER_LAYER = 17
+RRTMGP_RTE_PAIR_FIXED_BYTES = 48
 
 
 def rrtmgp_rte_frame_bytes(nz: int, p_top: float, *, longwave: bool = True,
@@ -3635,7 +3647,16 @@ def rrtmgp_rte_frame_bytes(nz: int, p_top: float, *, longwave: bool = True,
             max(spec.shipped_tier, nz + sw_upper)))
     if longwave:
         frame = max(frame, RRTMGP_RTE_LW_BYTES_PER_LAYER * (nz + lw_upper))
+    if nz > RRTMGP_RTE_PAIR_LEVELS:
+        if shortwave:
+            frame = max(frame, RRTMGP_RTE_PAIR_FIXED_BYTES
+                        + RRTMGP_RTE_SW_PAIR_BYTES_PER_LAYER * (nz + sw_upper))
+        if longwave:
+            frame = max(frame, RRTMGP_RTE_PAIR_FIXED_BYTES
+                        + RRTMGP_RTE_LW_PAIR_BYTES_PER_LAYER * (nz + lw_upper))
+        frame = -(-frame // 16) * 16
     return frame
+
 
 LIN_TIER_FRAME = TieredKernelFrame("lin", "LIN_KMAX", 128, 60)
 # The linear frame is evaluated at the launcher's 128/256/512 tiers.
@@ -5682,11 +5703,12 @@ def wdm6_column_workspace_bytes(
 #: Local frames of the three generated column units on the workspace route
 #: (deeper than 256 levels), where only their fixed-size scratch stays on
 #: the stack.  Driver readings, RTX 5070 Ti, sm_120, NVRTC 13.4.92, 17 Dec
-#: 2026, read back by tests/test_deep_columns_gpu.py.
+#: 2026, read back by tests/test_deep_columns_gpu.py.  ``rcon`` is the RTX
+#: A6000's reading (sm_86, 22 Dec 2026); sm_120 reads 128 B.
 GENERATED_WORKSPACE_FRAMES = {
     "thompson_column": 64,
     "udm": 344,
-    "rcon": 128,
+    "rcon": 144,
 }
 
 
@@ -16114,6 +16136,11 @@ def _check_main(args) -> int:
     prepared = _prepared_check_inputs(args)
     exp = (prepared.experiment if prepared is not None
            else _load_experiment_any(args.config))
+    from woof.physics_vertical_contract import acoustic_kpar_notice
+    kpar_line = acoustic_kpar_notice(
+        {dc.grid_id: dc.run.nz for dc in exp.domains})
+    if kpar_line is not None:
+        print(f"woof check: note: {kpar_line}", file=sys.stderr)
     urban_columns = (None if prepared is None or args.alloc
                      else prepared.urban_columns)
     from woof.output_disk import forecast_projection
