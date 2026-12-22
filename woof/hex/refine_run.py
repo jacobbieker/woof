@@ -513,7 +513,7 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     out.mkdir(parents=True, exist_ok=True)
     launches = _launches(case, casedir, out, epochs, stops, end, history_minutes, device=device,
                          forecast_args=forecast_args, resident=resident, seal_seconds=seal_seconds, resumed=resumed)
-    proc = None
+    proc, look = None, lambda: None
     try:
         for place, launch in enumerate(launches):
             index, seg, boundary = launch["index"], Path(launch["path"]), launch["boundary"]
@@ -571,6 +571,7 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     finally:
         if proc is not None and proc.poll() is None:
             stop_process_tree(proc)
+            look()   # a change the forecast made after the last poll keeps its row
     record["finished"] = True
     _write(listed_run, record)
     return record
