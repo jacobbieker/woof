@@ -730,7 +730,7 @@ class MpasColumnSuitePhysics(MpasColumnBatchPhysics):
                 dx_column.reshape(1, ncol))
         from woof.core.physics_cell_dx import columns_differ, drag_spacing
         self._driver.column_dx_differs = columns_differ(dx_column, cfg.dx)
-        self.drag_spacing = drag_spacing(cfg, self._driver.column_dx_differs)
+        self.drag_spacing = drag_spacing(cfg)
         if active_column is not None:
             self._driver.gf_active_column = cp.asarray(
                 active_column.reshape(1, ncol))
@@ -1898,7 +1898,7 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
                 dx_column.reshape(1, ncol))
         from woof.core.physics_cell_dx import columns_differ, drag_spacing
         self._driver.column_dx_differs = columns_differ(dx_column, cfg.dx)
-        self.drag_spacing = drag_spacing(cfg, self._driver.column_dx_differs)
+        self.drag_spacing = drag_spacing(cfg)
         if active_column is not None:
             self._driver.gf_active_column = cp.asarray(
                 active_column.reshape(1, ncol))

@@ -57,14 +57,16 @@ def columns_differ(column, dx) -> bool:
     return column is not None and bool((np.asarray(column, np.float32) != np.float32(dx)).any())
 
 
-def drag_spacing(cfg, differ: bool) -> str | None:
-    """``"per cell"`` or ``"one"``: what this run's orographic drag reads; None without a drag."""
+def drag_spacing(cfg) -> str | None:
+    """``"per cell"`` or ``"one"``: the rule this run's orographic drag follows; None without a drag.
+
+    The rule and not its effect, so every rank and time-step class of a run names the same one."""
     option = int(getattr(cfg, "gwd_opt", 0) or 0)
     if ("gwd_opt", option) not in SERVED:
         return None
     value = getattr(cfg, "physics_cell_dx", None)
     wanted = option in DRAG_DEFAULT if value is None else value
-    return "per cell" if wanted and differ else "one"
+    return "per cell" if wanted else "one"
 
 
 def physics_dx(cfg, driver, shape):
@@ -77,8 +79,8 @@ def physics_dx(cfg, driver, shape):
 
 def drag_dx(cfg, driver, shape):
     """The orographic drag's ``dx``: :func:`physics_dx`, or by default the column spacing where it varies."""
-    differ = getattr(driver, "column_dx_differs", False)
-    if getattr(cfg, "physics_cell_dx", None) is not None or drag_spacing(cfg, differ) != "per cell":
+    if (getattr(cfg, "physics_cell_dx", None) is not None or drag_spacing(cfg) != "per cell"
+            or not getattr(driver, "column_dx_differs", False)):
         return physics_dx(cfg, driver, shape)
     from woof.core.cumulus_cell_dx import driver_column
     return driver_column(driver, shape, "physics_cell_dx")

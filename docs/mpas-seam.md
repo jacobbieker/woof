@@ -181,8 +181,9 @@ seam = run_mpas_column_batch(
     what `dx_column_m` holds, so both physics modes read it.
   - `True` is refused by name where no selected scheme reads it and without
     `dx_column_m`; a lat-lon domain refuses both values.
-  - The seam's `drag_spacing` says which the drag reads ("per cell" or
-    "one"). A restart state carries it, and another value is refused by name.
+  - The seam's `drag_spacing` says which rule the drag follows ("per cell"
+    or "one"). A restart state carries it; on a graded mesh another value is
+    refused by name.
 - `z_interface_nominal_m` is the 1-D nominal vertical mesh. It supplies
   the WRF `fnm/fnp` interface-interpolation weights the legacy RRTMG
   temperature prep consumes.

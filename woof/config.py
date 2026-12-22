@@ -7012,8 +7012,21 @@ def load_config(path: str | Path, *, accept_epssm_auto: bool = False,
     apply_chem_set_defaults(merged)
     from woof.quirk_corrections import apply_run_corrections
     merged = apply_run_corrections(merged)
-    return validate_run_config(RunConfig(**merged),
-                               native_fire_ideal=native_fire_ideal)
+    run = validate_run_config(RunConfig(**merged),
+                              native_fire_ideal=native_fire_ideal)
+    refuse_hex_only_spacing(run)
+    return run
+
+
+def refuse_hex_only_spacing(run) -> None:
+    """Refuse on a lat-lon domain, which has one dx, the keys that choose a hex mesh's per-cell spacing."""
+    for switch, leave in (("cumulus_cell_dx", False), ("physics_cell_dx", None)):
+        if getattr(run, switch) is not leave:
+            value = str(getattr(run, switch)).lower()
+            raise ConfigurationRefused(
+                f"{switch} = {value} is for hex meshes, whose cells differ "
+                f"in size (woof hex forecast --physics {switch}={value}); a "
+                f"lat-lon domain has one dx. Leave it {'unset' if leave is None else 'false'}.")
 
 
 #: RunConfig's chem name lists: comma-separated strings on RunConfig, and

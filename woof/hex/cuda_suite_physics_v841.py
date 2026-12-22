@@ -2279,25 +2279,31 @@ class PersistentSuiteCudaPhysicsBackendV841(PersistentTwoPhaseCudaPhysicsBackend
             spp.restore(spp_state)
 
     def _drag_spacing(self) -> str | None:
-        """What the engine's orographic drag reads as ``dx``: "per cell", "one", or None without a drag."""
-        return getattr(self._seam, "drag_spacing", None)
+        """The engine's orographic drag's rule for ``dx``: "per cell", "one", or None without a drag."""
+        return getattr(getattr(self, "_seam", None), "drag_spacing", None)
 
     def _check_drag_spacing(self, identity: Any) -> None:
         """Refuse by name a checkpoint whose orographic drag read another grid spacing than this run's.
 
         One that does not say was written before 2026-12-22, when every cell's drag read the mesh's finest spacing."""
         now = self._drag_spacing()
-        if now is None or not isinstance(identity, Mapping):
+        # Where every column's spacing is the nominal one the two rules give the same words.
+        if now is None or not isinstance(identity, Mapping) or not self._seam._driver.column_dx_differs:
             return
         then = identity.get("orographic_drag_spacing", "one")
         if then == now:
             return
-        said = "" if "orographic_drag_spacing" in identity else " (it was written before that was recorded)"
+        recorded = "orographic_drag_spacing" in identity
+        if then == "per cell":
+            advice = "Take physics_cell_dx = false away to go on with the checkpoint's drag"
+        elif recorded:
+            advice = "Set physics_cell_dx = false to go on with the checkpoint's drag"
+        else:
+            advice = ("Finish the run with the woof build that wrote it, or start it again; "
+                      "physics_cell_dx = false gives a new run the old drag")
         raise ValueError(
-            f"this checkpoint's orographic drag read {_DRAG_SPACING_WORDS[then]}{said}, and this run's would read "
-            f"{_DRAG_SPACING_WORDS[now]}, so the drag would change in the middle of the forecast. "
-            f"physics_cell_dx = {'false' if then == 'one' else 'true'} keeps the checkpoint's drag where this build "
-            "can read the checkpoint; otherwise finish the run with the woof build that wrote it, or start it again")
+            f"this checkpoint's orographic drag read {_DRAG_SPACING_WORDS[then]}, and this run's would read "
+            f"{_DRAG_SPACING_WORDS[now]}, so the drag would change in the middle of the forecast. {advice}")
 
     def _restart_identity(self) -> Mapping[str, Any]:
         # The frozen adapter's identity fields first, then the suite's own.

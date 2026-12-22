@@ -2709,10 +2709,11 @@ stayed off everywhere on a mesh with 3 km cells. `physics_cell_dx = false` gives
 
 | run | drag's spacing |
 |---|---|
-| default MPAS suites | each cell's, before and now |
+| MPAS suites (`mesoscale_reference`, `convection_permitting`, `hrrrv5`) | each cell's, before and now |
 | plain `--physics-suite arwen_mpas_column` | each cell's, before and now (MPAS's own drag) |
-| the same with any `--physics` option: the general column path, graded mesh | was the finest; now each cell's |
-| general column path, uniform mesh | same words as before |
+| the same with any `--physics` option (the general column path), graded mesh | was the finest; now each cell's |
+| `rrfs_v2_dev`, `rrfs_v2_tempo_candidate`, `tempo_edmf` (GSL drag), graded mesh | was the finest; now each cell's |
+| all of these on a uniform mesh | same words as before |
 | WRF route | one `dx`, same words as before |
 
 Correct and exact mode do the same. A checkpoint whose drag read the other spacing is refused by name.

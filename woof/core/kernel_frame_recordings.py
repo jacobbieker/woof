@@ -2381,7 +2381,7 @@ CHAINED_UNITS_WITHOUT_A_PER_PLATFORM_ROW = MappingProxyType({
 # PHYSICS_CELL_DX (2026-12-22) reads dx from a per-column array and adds no
 # per-thread array; undefined, the source is the one read above.
 TERRAIN_DRAG_COMPOSED_SOURCE_SHA256 = (
-    'f604267fd3f3e0442a749b0740cb1ef09dbae31e72f87f0f62de39ac51b3d889')
+    '17bb0d2681c4f9f3f1657e7deaf34810be95706d73eac5564e51dd0fce9970e6')
 
 TERRAIN_DRAG_COMPOSED_OPTIONS = ("-std=c++17", "-fmad=false", "--ftz=false")
 TERRAIN_DRAG_COMPOSED_FRAME_READINGS = MappingProxyType({

@@ -31,15 +31,14 @@ def test_the_key_is_unset_by_default_and_then_absent_from_the_identity():
 
 @pytest.mark.parametrize("strict", [False, True])
 @pytest.mark.parametrize("gwd_opt", [1, 3])
-def test_unset_the_drag_reads_each_cell_only_where_cells_differ(gwd_opt, strict, monkeypatch):
+def test_unset_the_drag_follows_the_per_cell_rule(gwd_opt, strict, monkeypatch):
     from woof import correct_mode
     unset, false, true = (_cfg(gwd_opt=gwd_opt, physics_cell_dx=value) for value in (None, False, True))
     no_drag = _cfg(gwd_opt=0, physics_cell_dx=None)
     monkeypatch.setattr(correct_mode, "STRICT", strict)
     assert cell.cell_dx_refusal(unset) is None
-    assert [cell.drag_spacing(cfg, True) for cfg in (unset, false, true)] == ["per cell", "one", "per cell"]
-    assert [cell.drag_spacing(cfg, False) for cfg in (unset, false, true)] == ["one"] * 3
-    assert cell.drag_spacing(no_drag, True) is None
+    assert [cell.drag_spacing(cfg) for cfg in (unset, false, true)] == ["per cell", "one", "per cell"]
+    assert cell.drag_spacing(no_drag) is None
 
 
 def test_unset_only_the_drag_moves():
@@ -61,19 +60,57 @@ def test_the_wrf_route_and_a_uniform_mesh_keep_the_one_dx():
         assert cell.drag_dx(cfg, driver, (1, 4)) is cfg.dx
 
 
-@pytest.mark.parametrize("identity,now,words", [
-    ({}, "per cell", "false"), ({"orographic_drag_spacing": "one"}, "per cell", "false"),
-    ({"orographic_drag_spacing": "per cell"}, "one", "true"),
-    ({}, "one", None), ({"orographic_drag_spacing": "per cell"}, "per cell", None), ({}, None, None)])
-def test_a_checkpoint_with_the_other_drag_is_refused_by_name(identity, now, words):
+def _backend(now, differ=True):
     from woof.hex.cuda_suite_physics_v841 import PersistentSuiteCudaPhysicsBackendV841 as Backend
     backend = object.__new__(Backend)
-    backend._seam = types.SimpleNamespace(drag_spacing=now)
-    if words is None:
-        return backend._check_drag_spacing(identity)
-    with pytest.raises(ValueError, match=f"orographic drag read .*physics_cell_dx = {words} keeps") as refused:
-        backend._check_drag_spacing(identity)
-    assert ("written before" in str(refused.value)) == (not identity)
+    backend._seam = types.SimpleNamespace(
+        drag_spacing=now, _driver=types.SimpleNamespace(column_dx_differs=differ))
+    return backend
+
+
+OLD, ONE, PER_CELL = {}, {"orographic_drag_spacing": "one"}, {"orographic_drag_spacing": "per cell"}
+
+
+@pytest.mark.parametrize("identity,now,advice", [
+    (OLD, "per cell", "Finish the run with the woof build that wrote it"),
+    (ONE, "per cell", "Set physics_cell_dx = false"), (PER_CELL, "one", "Take physics_cell_dx = false away")])
+def test_a_checkpoint_with_the_other_drag_is_refused_by_name(identity, now, advice):
+    from woof.hex.cuda_suite_physics_v841 import CUDA_SUITE_PHYSICS_V841_SCHEMA as schema
+    from woof.hex.moving_physics import restore_remapped_backend
+    match = f"orographic drag read .*{advice}"
+    backend = _backend(now)
+    with pytest.raises(ValueError, match=match):
+        backend.restore_restart_state({"schema": schema, "identity": identity})
+    backend.restart_state = lambda: {"identity": {"orographic_drag_spacing": now}}
+    payload = {"backends": [{"identity": identity}]}
+    with pytest.raises(ValueError, match=match):
+        restore_remapped_backend(backend, payload, None, None, base_dt=1., rate=1,
+                                 mapped_cache={"ice_complete_payload": payload})
+
+
+@pytest.mark.parametrize("identity,now,differ", [
+    (OLD, "one", True), (PER_CELL, "per cell", True), (OLD, None, True), (OLD, "per cell", False)])
+def test_a_checkpoint_with_the_same_drag_is_not_refused(identity, now, differ):
+    _backend(now, differ)._check_drag_spacing(identity)
+
+
+@pytest.mark.parametrize("now", ["per cell", "one", None])
+def test_the_checkpoint_names_the_drags_rule(now, monkeypatch):
+    backend = _backend(now)
+    monkeypatch.setattr(type(backend).__mro__[1], "_restart_identity", lambda self: {})
+    backend._profile = {"id": "p"}
+    backend._constructor = types.SimpleNamespace(selection={}, identity_sha256="")
+    backend._engine = types.SimpleNamespace(manifest={}, version="")
+    assert backend._restart_identity().get("orographic_drag_spacing") == now
+
+
+@pytest.mark.parametrize("line", ["physics_cell_dx = true", "physics_cell_dx = false"])
+def test_the_one_domain_loader_refuses_the_key(line, tmp_path):
+    path = tmp_path / "run.toml"
+    path.write_text(f"[run]\nnx = 24\nny = 24\nnz = 8\ndx = 1000.0\ndy = 1000.0\nztop = 10000.0\ndt = 6.0\nrun_seconds = 60.0\nnum_soil_layers = 5\ngwd_opt = 1\n"
+                    f"bl_pbl_physics = 1\nsf_sfclay_physics = 1\nsf_surface_physics = 1\n{line}\n")
+    with pytest.raises(ValueError, match=f"{line} is for hex meshes"):
+        config.load_config(path)
 
 
 @pytest.mark.parametrize("gwd_opt", [1, 3])

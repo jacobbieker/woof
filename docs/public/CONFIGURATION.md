@@ -2442,7 +2442,8 @@ cell's own grid spacing, not the mesh's finest one:
   compare with an older run;
 - **`true`**: every selected scheme that has the option, today the same drag. Refused where none is selected.
 
-It acts on graded meshes in runs on the general column path. A uniform mesh gives the same words with every
+It acts on graded meshes, in runs on the general column path and in the suites `rrfs_v2_dev`,
+`rrfs_v2_tempo_candidate` and `tempo_edmf`. A run with this key set takes the general column path. A uniform mesh gives the same words with every
 value, and a lat-lon domain has one `dx` and refuses the key. A checkpoint whose drag read the other spacing is
 refused by name. The numbers: [FORK.md](FORK.md). What it covers: [mpas-seam.md](../mpas-seam.md).
 
