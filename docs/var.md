@@ -1069,14 +1069,29 @@ On the synthetic case (66 of its 1692 velocities have a fall speed) the correcti
 1.3e-5 m/s without hydrometeor control variables. With `cloud_cv_options = 3` and radar only they change them by at
 most 0.019 m/s (0.0005 m/s RMS, of 0.32), and the largest rain increment goes from 3e-10 to 2.2e-4 kg/kg.
 
-RHV_TABLE
+With the retrieved hydrometeors (`cloud_cv_options = 3`), in the same way:
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| conventional + `rv,rhv` | 35044.544 | 25293.218 (30) |
+| `rv,rhv`, no conventional, `--radar-null-echo` | 5334.084 | 3309.909 (15) |
+| `rhv` only, no conventional, `--radar-null-echo`, fixed errors (`--radar-rhv-errors`) | 120850.951 | 9254.920 (26) |
+| FGAT, 7 slots, conventional + `rv,rhv`, `--radar-null-echo` | 68720.834 | 46646.483 (32) |
+
+RHV_SIZES
 
 Three more faults are corrected by default and kept in exact mode. With `radar_non_precip_opt = 0`
 ("off") WRFDA still retrieves from echo-free levels, and so assimilates zero rain, snow and graupel there. At
 exactly 0 C it retrieves dry snow from a reflectivity whose snow part is all wet, which gives zero snow. In FGAT with
 a WSM3 first guess, a slot keeps the ice and snow of the slot set up before it wherever it is above freezing.
 
-RQV_TABLE
+With the retrieved humidity, in the same way:
+
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| conventional + `rv,rhv,rqv`, `--radar-null-echo` | 35858.942 | 25829.115 (30) |
+| `rqv` only, `--radar-cloud-base level1`, 30 dBZ, 1.5 to 7 km | 694.512 | 463.720 (3) |
+| FGAT, 7 slots, conventional + `rv,rqv`, `--radar-null-echo` | 62769.681 | 42959.707 (32) |
 
 The humidity operator's `dln(qs)/dT` is the Magnus derivative `17.67 * 243.5 / (t + 243.5)^2` with `t` in degrees Celsius.
 WRFDA puts kelvin into it, which makes the temperature's part 4 to 5 times too small. woof uses Celsius by default and WRFDA's
