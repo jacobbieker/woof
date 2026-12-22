@@ -58,6 +58,8 @@
 * frazil ice (:mod:`woof.hex.mpas_ocean_e3sm.frazil`) is word-exact in exact
   mode, and conserves salt and latent heat (the heat of melted ice by correction
   ``woof_e3sm_frazil_melt_heat``);
+* the land-ice, frazil and tide options on a block with halo cells
+  (``HALO_CASES``): every owned row word-exact in exact mode;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -99,7 +101,7 @@ def _digests() -> dict[str, str]:
 
 def test_fixture_inputs_are_the_cases(mesh_cases):
     digests = _digests()
-    cases = oo.cases("r8") + mesh_cases + oo.cases("r4")
+    cases = oo.cases("r8") + mesh_cases + oo.cases("r4") + [oo.halo_case(name) for name in oo.HALO_CASES]
     assert sorted(digests) == sorted(f"{case['name']}/{case['precision']}" for case in cases)
     for case in cases:
         assert oo.input_digest(case) == digests[f"{case['name']}/{case['precision']}"], case["name"]
@@ -2820,6 +2822,57 @@ def test_an_unread_fill_ran_before_and_keeps_its_words(name):
         if value.shape == changed.shape:  # the levels no vertex reads aside
             value, cleared[key] = np.where(changed, 0.0, value), np.where(changed, 0.0, cleared[key])
         assert not oo.word_mismatches(cleared[key], value), key
+
+
+#: what frazil and the tides write, which no exchange of E3SM's refills before
+#: it is compared (the barotropic SSH's own two follow the state's halo)
+HALO_OWN = ("forcing/frazil", "forcing/tidal", "state/accumulatedFrazil")
+
+
+@pytest.mark.parametrize("name", oo.HALO_CASES)
+def test_the_options_on_a_block_with_halo_cells(monkeypatch, name):
+    """Every row the block owns has E3SM's words, and so has every halo row of
+    the options' own fields; no row E3SM computes is left as it was given.
+    (E3SM's exchanges, which would refill the state's halo rows, are absent on
+    both sides.)"""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = oo.halo_case(name)
+    with np.load(oo.FIXTURE_DIR / oo.HALO_FILE) as npz:
+        ref = {k.split("/", 1)[1]: npz[k] for k in npz.files if k.startswith(f"{case['name']}/")}
+    assert set(ref) and set(ref) <= set(case["keep"])
+    m = case["pools"]["mesh"]
+    assert int(m["nCellsArray"][0]) < case["dims"]["nCells"]
+    for table, to in (("cellsOnEdge", "Cells"), ("edgesOnCell", "Edges"), ("verticesOnCell", "Vertices"),
+                      ("cellsOnVertex", "Cells"), ("edgesOnEdge", "Edges")):  # an owned row reads no halo row
+        links = oo.owned_rows(case, np.asarray(m[table]))
+        assert not ((links > int(m[f"n{to}Array"][0])) & (links <= case["dims"][f"n{to}"])).any(), table
+    out = split_step.run_case(case)
+    for key, want in ref.items():
+        got = out[key]
+        assert not oo.word_mismatches(oo.owned_rows(case, got), oo.owned_rows(case, want)), key
+        if key.startswith(HALO_OWN):
+            assert not oo.word_mismatches(got, want), key
+        pool, field = key.split("/", 1)
+        given = np.asarray(case["pools"].get(pool, {}).get(field, np.nan))
+        if given.shape == want.shape:
+            assert not ((got == given) & (want != given)).any(), key
+
+
+@pytest.mark.parametrize("name", [n for n in oo.HALO_CASES if not n.endswith("_si")])
+def test_halo_cells_move_no_owned_word_in_correct_mode(monkeypatch, name):
+    """(The split-implicit solver's sums are over the owned cells, so its iterates are those of another problem.)"""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = oo.halo_case(name)
+    mesh = dict(case["pools"]["mesh"])
+    for kind in ("Cells", "Edges", "Vertices"):
+        mesh[f"n{kind}Array"] = np.full_like(mesh[f"n{kind}Array"], case["dims"][f"n{kind}"])
+        mesh[f"n{kind}Solve"] = case["dims"][f"n{kind}"]
+    whole = {**case, "pools": {**case["pools"], "mesh": mesh}}
+    halo, one = (split_step.run_case(c, physics_mode="correct") for c in (case, whole))
+    kept = [key for key in case["keep"] if key in halo]
+    assert "state/layerThickness@2" in kept
+    for key in kept:
+        assert not oo.word_mismatches(oo.owned_rows(case, halo[key]), oo.owned_rows(case, one[key])), key
 
 
 def test_uninitialised_scratch_reaches_no_result(monkeypatch):
