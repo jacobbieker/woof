@@ -27,7 +27,7 @@ limits, is `recast-woof-rda/README.md` in this repository (the PyPI page of reca
 
 `woof rda run --engine 4dvar --area global` analyses any global MPAS mesh from its grid and an init-form state at
 the window's start. With the fork's bundle flags it reads and writes the hex analysis bundle
-(`woof/hex/analysis_bundle.py`, `docs/analysis-bundle.md`):
+(`woof/hex/analysis_bundle.py`, `components/hex/docs/analysis-bundle.md`):
 
 ```bash
 woof rda run --engine 4dvar --area global --bundle-in HEX_BUNDLE --bundle-out RDA_BUNDLE \
