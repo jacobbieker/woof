@@ -241,11 +241,6 @@ TRACER_NOT_CARRIED = {
     "config_use_idealAgeTracers": False,
     "config_use_freshwaterTracers": False,
     "config_use_debugTracers": False,
-    "config_use_activeTracers_surface_restoring": False,
-    "config_use_activeTracers_interior_restoring": False,
-    "config_use_activeTracers_exponential_decay": False,
-    "config_use_activeTracers_idealAge_forcing": False,
-    "config_use_activeTracers_ttd_forcing": False,
     "config_use_cvmix_kpp": False,
     "config_land_ice_flux_mode": "off",
     "config_use_frazil_ice_formation": False,
@@ -267,16 +262,17 @@ def check_tracer_config(configs: dict) -> None:
 
 def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracers_tend: dict,
                 tracers_surface_flux: dict, diagnostics: dict, forcing: dict, configs: dict, launch,
-                sw_forcing: dict | None = None) -> None:
+                forcing_pools: dict) -> None:
     """``ocn_tend_tracer`` for ``activeTracers``: the tendency and the three
     surface fluxes zeroed over ``nCellsAll`` (E3SM zeroes the runoff and the
     removed flux whatever the forcing; v8.4.2 under the bulk forcing only),
     the thickness flux on ``layerThickEdgeFlux``, the advection, the
     horizontal mixing on ``layerThickEdgeMean`` (and Redi, :mod:`.redi`),
     then the surface and runoff fluxes into the column and the short-wave
-    absorption (:mod:`.forcing`, as the bulk forcing ahead of the advection;
-    ``sw_forcing`` is the shortwave pool 'ohlmann00' reads); ``launch`` is the
-    split step's kernel launcher."""
+    absorption (:mod:`.forcing`, as the bulk forcing, the restoring, the decay
+    and the ages ahead of the advection; ``forcing_pools`` holds the shortwave
+    pool and the tracers' forcing subpools); ``launch`` is the split step's
+    kernel launcher."""
     import cupy as cp
     from woof.hex.mpas_ocean import tend_tracer_v842 as tt842
     from woof.hex.mpas_ocean import tracer_hmix_v842
@@ -307,6 +303,9 @@ def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracer
     surface.active_tracers(dt=dt, mesh=m, layer_thickness=layer_thickness, group=group, **index,
                            index_salinity=int(tracers["index_salinity"]), surface_flux=flux, runoff=runoff,
                            removed=removed, forcing=f, configs=configs, launch=launch)
+    surface.tracer_forcings(mesh=m, layer_thickness=layer_thickness, group=group,
+                            index_salinity=int(tracers["index_salinity"]), surface_flux=flux, tend=tend,
+                            pools=forcing_pools, configs=configs, launch=launch)
     tracer_advection.tracer_advection_tend(
         tracers=group, normal_thickness_flux=thickness_flux, w=d["vertAleTransportTop"],
         layer_thickness=layer_thickness, dt=dt, mesh=m, tend=tend, configs=configs)
@@ -321,4 +320,4 @@ def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracer
             tt842._launch(precision, "ocn_tt_surface_flux_v842", n_owned, (
                 tend, sfc, fraction, m["maxLevelCell"], i32(n_owned), i32(nl), i32(nt)))
     surface.short_wave(mesh=m, layer_thickness=layer_thickness, tend=tend, **index, diagnostics=d, forcing=f,
-                       sw_forcing=sw_forcing, configs=configs, launch=launch)
+                       sw_forcing=forcing_pools.get("swForcing"), configs=configs, launch=launch)

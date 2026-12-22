@@ -139,7 +139,10 @@ sources but never switched on. The stubs' `MPAS_forcing_init_*` now return
 for the group `shortwave_monthly_observations` (the stream gives its three
 fields), and `mpas_ocn_tracer_short_wave_absorption_variable.F` alone is
 compiled with `-finit-integer=1`: it reads `minLevelCell(iCell)` ahead of its
-cell loop, with `iCell` unset. No earlier case changed.
+cell loop, with `iCell` unset. Seven more cases hold the active tracers'
+surface and interior restoring, exponential decay, ideal age and
+transit-time distribution (their forcing subpools are in those cases'
+streams only). No earlier case changed.
 `oracle-r4.npz` (2026-12-21) holds 11 of the cases at RKIND 4
 (`run_split_step_r4`, the same sources with `-DSINGLE_PRECISION`; the case
 list is `R4_CASES`). Each real input is the r8 case's rounded once to

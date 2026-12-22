@@ -18,6 +18,10 @@ releases and is kept as upstream wrote it.
   `restart_interval_s` and resume with `--restart`; they wrote none and refused the resume. The
   resumed run is the continuous run word for word (`tests/test_partial_nest_restart.py`). A WRF
   restart file is still refused with a band. Runs without a band are unchanged.
+- MPAS-Ocean, E3SM lane: the active tracers' surface restoring (constant or monthly salinity),
+  interior restoring, exponential decay, ideal age and transit-time distribution run in every
+  integrator, word-exact against E3SM v3.2.0 in exact mode; they were refused. Correct mode decays at
+  the given rate (`woof_exponential_decay`, as the v8.4.2 port). No default change.
 - MPAS-Ocean, E3SM lane: the bulk surface forcing (`config_use_bulk_wind_stress` with its isotropic
   interpolation and eddy-killing correction, `config_use_bulk_thickness_flux`,
   `config_use_activeTracers_surface_bulk_forcing`) and the short-wave absorption (`'jerlov'`,
