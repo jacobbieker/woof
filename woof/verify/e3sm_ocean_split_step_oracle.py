@@ -135,7 +135,7 @@ FRAZIL_BASE = {"config_use_frazil_ice_formation": True, "config_frazil_under_lan
 TIDE_BASE = {"config_use_tidal_potential_forcing": True, "config_tidal_potential_ramp": 10.0,
              "config_tidal_potential_reference_time": "2012-10-29_07:00:00"}
 #: and the topographic wave drag's: a cut-off among the top level's thicknesses
-WAVE_DRAG_BASE = {"config_use_topographic_wave_drag": True, "config_topographic_wave_drag_cutoff_depth": 12.0,
+WAVE_DRAG_BASE = {"config_use_topographic_wave_drag": True, "config_topographic_wave_drag_cutoff_depth": 50.0,
                   "config_topographic_wave_drag_cutoff_width": 10.0}
 
 #: (name, v8.4.2 case it steps, E3SM config overrides)

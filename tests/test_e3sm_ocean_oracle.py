@@ -1144,6 +1144,213 @@ def test_frazil_without_its_fields_is_refused(pool, field):
         frazil.check_pools(pools=pools, configs=case["config"])
 
 
+TIDE_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_tide_"))
+
+
+@pytest.mark.parametrize("name", TIDE_CASES)
+def test_each_tide_case_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert not _mismatches(split_step.run_case(_case(name)), reference[name])
+
+
+def _tide_run(name, **config):
+    case = _case(name)
+    return split_step.run_case(dict(case, config={**case["config"], **config}))
+
+
+def test_tide_cases_exercise_their_options(reference):
+    assert len(TIDE_CASES) == 6
+    for name in TIDE_CASES:
+        case, ref = _case(name), reference[name]
+        c, nc, ne = case["config"], case["dims"]["nCells"], case["dims"]["nEdges"]
+        if c["config_use_tidal_potential_forcing"]:
+            assert abs(ref["forcing/tidalPotentialEta"][:nc]).max() > 0.02, name  # metres
+        if c["config_use_topographic_wave_drag"]:
+            drag, wet = ref["diagnostics/topographicWaveDrag"][:ne], case["pools"]["mesh"]["maxLevelEdgeTop"][:ne] > 0
+            top = ref["diagnostics/layerThicknessEdgeMean"][:ne, 0]
+            assert (drag[wet] > 0).any() and not drag[~wet].any() and np.isfinite(drag).all(), name
+            assert (top[wet] < 45.0).any() and (top[wet] > 55.0).any(), name  # both sides of the cut-off
+        if c["config_use_tidal_forcing"]:
+            mask, bc = case["pools"]["forcing"]["tidalInputMask"][:nc], ref["forcing/tidalBCValue"][:nc]
+            assert (mask == 1).any() and ((mask > 0) & (mask < 1)).any() and (mask == 0).any(), name
+            assert bc.any() and (bc == bc[0]).all(), name
+            source = ref["forcing/tidalLayerThicknessTendency"][:nc]
+            if c["config_tidal_forcing_type"] == "direct":
+                assert not source.any(), name
+                np.testing.assert_allclose(ref["state/ssh@2"][:nc][mask == 1], bc[0], atol=1.0e-9)
+            else:
+                assert source[mask > 0].any() and not source[mask == 0].any(), name
+
+
+@pytest.mark.parametrize("name, config, moved", (
+    *(("e3sm_tide_potential_lgf_split", {f"config_use_tidal_potential_forcing_{x}": False}, "forcing/tidalPotentialEta")
+      for x in ("M2", "S2", "N2", "K2", "K1", "O1", "Q1", "P1")),
+    ("e3sm_tide_potential_lgf_split", {"config_tidal_potential_ramp": 5.0}, "forcing/tidalPotentialEta"),
+    *((name, {"config_self_attraction_and_loading_beta": 0.0}, "state/normalVelocity@2") for name in (
+        "e3sm_tide_potential_lgf_split", "e3sm_tide_source_jsl_ab2", "e3sm_tide_source_si",
+        "e3sm_tide_direct_potential_lgf_rk4")),
+    ("e3sm_tide_potential_lgf_split", {"config_disable_vel_topographic_wave_drag": True}, "state/normalVelocity@2"),
+    ("e3sm_tide_direct_potential_zae_split", {"config_topographic_wave_drag_coeff": 0.1}, "state/normalVelocity@2"),
+    ("e3sm_tide_source_jsl_ab2", {"config_topographic_wave_drag_cutoff_width": 5.0}, "state/normalVelocity@2"),
+    ("e3sm_tide_source_jsl_ab2", {"config_use_tidal_forcing": False}, "state/layerThickness@2"),
+    ("e3sm_tide_direct_linear_split", {"config_use_tidal_forcing": False}, "state/normalBarotropicVelocity@2")))
+def test_each_tide_option_moves_its_field(monkeypatch, reference, name, config, moved):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert oo.word_mismatches(_tide_run(name, **config)[moved], reference[name][moved])
+
+
+@pytest.mark.parametrize("day, sun, moon", (  # mean longitudes (Meeus, Astronomical Algorithms, ch. 25 and 47)
+    ("2000-01-01_00:00:00", 279.974, 211.728), ("2000-01-01_12:00:00", 280.466, 218.316)))
+def test_the_tides_reference_day_is_the_calendars(day, sun, moon):
+    """Correction woof_e3sm_tidal_reference_day: E3SM's Moon is a day ahead."""
+    from woof.hex.mpas_ocean_e3sm import tides
+    config = {**_case(TIDE_CASES[0])["config"], "config_tidal_potential_reference_time": day,
+              "config_calendar_type": "gregorian"}
+    year, doy, hour = tides.reference_day(config)
+    at = tides._orbit(year, doy, hour)
+    assert (year, doy) == (2000, 1) and abs(at["h"] - sun) < 0.03 and abs(at["s"] - moon) < 0.03
+    exact, right = (tides.constituent_factors({**config, tides.DAY_KEY: v}) for v in ("e3sm", "calendar"))
+    m2 = np.degrees(exact["NodalPhase"][0] - right["NodalPhase"][0]) % 360.0
+    assert abs(m2 - (360.0 - 24.38)) < 0.05  # 2(h - s)'s change in a day
+    noleap = tides.reference_day({**config, "config_calendar_type": "gregorian_noleap",
+                                  "config_tidal_potential_reference_time": "2012-03-01_00:00:00"})
+    assert noleap[1] == 60
+
+
+def test_the_split_implicit_step_takes_the_tide_once(monkeypatch):
+    """Correction woof_e3sm_tidal_ssh: the barotropic velocity's response to
+    the tide's force over a step is split_explicit's; E3SM's is larger."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+
+    def response(name, **config):
+        case = _case(name)
+        c = {"config_use_tidal_forcing": False, "config_tidal_potential_ramp": 0.01, **config}
+        on, off = _tide_run(name, **c), _tide_run(name, **c, config_use_tidal_potential_forcing=False)
+        m, ne = case["pools"]["mesh"], case["dims"]["nEdges"]
+        pull = on["forcing/tidalPotentialEta"] + 0.09 * case["pools"]["state"]["ssh"]
+        c1, c2 = m["cellsOnEdge"][:ne].T - 1
+        force = 9.80616 * case["dt"] * (pull[c2] - pull[c1]) / m["dcEdge"][:ne] * m["edgeMask"][:ne, 0]
+        moved = (on["state/normalBarotropicVelocity@2"] - off["state/normalBarotropicVelocity@2"])[:ne]
+        return (moved @ force) / (force @ force)
+
+    si = {"config_n_btr_si_large_iter": 1}
+    explicit = response("e3sm_tide_potential_lgf_split")
+    assert abs(response("e3sm_tide_source_si", woof_e3sm_tidal_ssh="once", **si) - explicit) < 0.03
+    assert response("e3sm_tide_source_si", **si) - explicit > 0.15
+
+
+def test_a_direct_boundary_beside_the_potential_is_set_once(monkeypatch):
+    """Correction woof_e3sm_tidal_ssh in split_explicit: the boundary's level, then the tide out of it."""
+    from woof.hex.mpas_ocean_e3sm import tides
+    from woof.verify import mpas_ocean_stream as stream
+    import cupy as cp
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = _case("e3sm_tide_direct_potential_zae_split")
+    dev = stream.on_device(oo.fields(case), case)
+    f, nc, given = case["pools"]["forcing"], case["dims"]["nCells"], np.asarray(case["pools"]["state"]["ssh"])
+    wet, mask = case["pools"]["mesh"]["maxLevelCell"][:nc] > 0, f["tidalInputMask"][:nc]
+    level = given + f["tidalInputMask"] * (f["tidalBCValue"] - given)
+    shifted = given - f["tidalPotentialEta"] - 0.09 * given
+    for value, want, where in (("once", level - f["tidalPotentialEta"] - 0.09 * level, wet),
+                               ("e3sm", f["tidalBCValue"], wet & (mask == 1)), ("e3sm", shifted, wet & (mask == 0))):
+        out = cp.asnumpy(tides.subcycle_ssh(dev["state"]["ssh"], "Cur", mesh=dev["mesh"], forcing=dev["forcing"],
+                                            configs={**case["config"], "woof_e3sm_tidal_ssh": value}))
+        assert where.any()
+        np.testing.assert_allclose(out[:nc][where], want[:nc][where], atol=1.0e-12)
+
+
+def test_the_tidal_sources_water_has_its_layers_tracers(monkeypatch):
+    """Correction woof_e3sm_tidal_source_tracers: a uniform ocean's change at
+    the boundary is the rest of the ocean's; E3SM's water has no tracers."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    salt = {}
+    case = _case("e3sm_tide_source_jsl_ab2")
+    tr, nc = case["pools"]["tracers"], case["dims"]["nCells"]
+    given = np.zeros_like(tr["activeTracers"])
+    given[..., 0], given[..., 1] = 10.0, 35.0
+    pools = {**case["pools"], "tracers": {**tr, "activeTracers": given}}
+    for value in ("e3sm", "carry", None):
+        config = {**case["config"], "woof_e3sm_tidal_source_tracers": value or "e3sm",
+                  "config_use_tidal_forcing": value is not None, "config_use_tidal_forcing_tau": 600.0}
+        out = split_step.run_case(dict(case, config=config, pools=pools))
+        salt[value] = (out["tracers/activeTracers@2"][:nc, 0, 1], out["state/layerThickness@2"][:nc, 0])
+    rises = case["pools"]["forcing"]["tidalInputMask"][:nc] == 1
+    without, h0 = salt[None]
+    moved = {v: abs(salt[v][0] - without)[rises].max() for v in ("e3sm", "carry")}
+    assert abs(salt["carry"][1] - h0)[rises].max() > 0.01  # metres of water came or went
+    assert moved["e3sm"] > 20.0 * moved["carry"], moved
+
+
+@pytest.mark.parametrize("scheme", ("JSL", "ZAE", "LGF"))
+def test_the_wave_drag_takes_the_columns_depth(monkeypatch, scheme):
+    """Correction woof_e3sm_wave_drag_depth: a cut-off between the top level's thickness and the column's."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    name, config = "e3sm_tide_potential_lgf_split", {"config_topographic_wave_drag_scheme": scheme}
+    case = _case(name)
+    m, d, ne = case["pools"]["mesh"], case["pools"]["diagnostics"], case["dims"]["nEdges"]
+    out = {v: _tide_run(name, **config, config_topographic_wave_drag_cutoff_width=1.0e-3, woof_e3sm_wave_drag_depth=v,
+                        config_topographic_wave_drag_cutoff_depth=100.0) for v in ("e3sm", "column")}
+    top = m["maxLevelEdgeTop"][:ne]
+    drag = {v: x["diagnostics/topographicWaveDrag"][:ne] for v, x in out.items()}
+    # the thickness the step starts from: the two cells' mean, as layerThickEdgeMean is
+    h = case["pools"]["state"]["layerThickness"][m["cellsOnEdge"][:ne] - 1].mean(axis=1)
+    depth = np.where(np.arange(h.shape[1])[None, :] < top[:, None], h, 0.0).sum(axis=1)
+    deep = (top > 0) & (depth > 100.0)
+    assert deep.any() and ((top > 0) & ~deep).any() and h[top > 0, 0].max() < 100.0
+    assert not drag["e3sm"].any() and (drag["column"][deep] > 0).all() and not drag["column"][~deep].any()
+    if scheme == "ZAE":
+        decay = np.exp(-depth[deep] / 1300.0)
+        nbar = 5.24e-3 * 1300.0 * (1.0 - decay) / depth[deep]
+        want = (case["config"]["config_topographic_wave_drag_coeff"] * 50.0 * d["bed_slope_edges"][:ne][deep]**2 * nbar
+                * 5.24e-3 * decay / (8 * 1.405189e-4 * np.pi**2))
+        np.testing.assert_allclose(drag["column"][deep], want, rtol=1.0e-9)
+
+
+@pytest.mark.parametrize("knob, name, config", (
+    ("woof_e3sm_tidal_ssh", "e3sm_tide_source_si", {"woof_e3sm_tidal_ssh": "twice"}),
+    ("config_tidal_forcing_type", "e3sm_tide_source_si", {"config_tidal_forcing_type": "direct"}),
+    ("config_tidal_forcing_type", "e3sm_tide_source_jsl_ab2", {"config_tidal_forcing_type": "direct"}),
+    ("config_tidal_forcing_type", "e3sm_tide_direct_linear_split", {"config_tidal_forcing_type": "off"}),
+    ("config_tidal_forcing_model", "e3sm_tide_direct_linear_split", {"config_tidal_forcing_model": "cubic"}),
+    ("config_use_tidal_forcing_tau", "e3sm_tide_source_si", {"config_use_tidal_forcing_tau": 0.0}),
+    ("config_topographic_wave_drag_scheme", "e3sm_tide_source_jsl_ab2", {"config_topographic_wave_drag_scheme": "X"}),
+    ("config_use_self_attraction_loading", "e3sm_tide_source_si", {"config_use_self_attraction_loading": True})))
+def test_tide_refusals(monkeypatch, knob, name, config):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    base = _case(name)["config"]
+    split_step.check_config(base)
+    with pytest.raises(ConfigurationRefusal, match=knob):
+        split_step.check_config({**base, **config})
+
+
+def test_tides_without_their_libm_fields_or_init_are_refused(monkeypatch):
+    from woof.hex.mpas_ocean_e3sm import tides
+    case = _case("e3sm_tide_source_si")
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    with pytest.raises(ConfigurationRefusal, match="config_use_tidal_potential_forcing"):
+        split_step.check_config({**case["config"], "config_physics_mode": "exact"})
+    split_step.check_config({**case["config"], "config_physics_mode": "correct"})
+    # no cos or sin in these
+    split_step.check_config({**_case("e3sm_tide_direct_linear_split")["config"], "config_physics_mode": "exact"})
+    for name in ("tidalInputMask", "tidalPotentialEta"):
+        pools = {**case["pools"], "forcing": {k: v for k, v in case["pools"]["forcing"].items() if k != name}}
+        with pytest.raises(ConfigurationRefusal, match=f"forcing/{name}"):
+            tides.check_pools(pools=pools, configs=case["config"])
+    with pytest.raises(TypeError, match="split_init"):
+        tides.check_ready(pools=case["pools"], configs=case["config"])
+    lgf = _case("e3sm_tide_potential_lgf_split")
+    with pytest.raises(TypeError, match="wave_drag_init"):
+        tides.check_ready(pools={**lgf["pools"], "_tides": {"constituents": 8}}, configs=lgf["config"])
+
+
+@pytest.mark.parametrize("name", TIDE_CASES)
+def test_the_tides_run_in_correct_mode_without_the_opt_in(monkeypatch, name):
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    out = split_step.run_case(_case(name), physics_mode="correct")
+    for field in ("state/normalVelocity@2", "state/layerThickness@2", "tracers/activeTracers@2"):
+        assert np.isfinite(out[field]).all(), field
+
+
 RK4_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_rk4_"))
 
 
@@ -1893,8 +2100,7 @@ def test_e1_options_refused_by_name():
     config = oo.cases("r8")[0]["config"]
     for knob, value in (("config_eos_type", "teos10"), ("config_pressure_gradient_type", "MontgomeryPotential"),
                         ("config_pressure_gradient_type", "Jacobian_from_TS"),
-                        ("config_implicit_bottom_drag_type", "quadratic"), ("config_bottom_drag_mode", "both"),
-                        ("config_use_topographic_wave_drag", True)):
+                        ("config_implicit_bottom_drag_type", "quadratic"), ("config_bottom_drag_mode", "both")):
         with pytest.raises(ConfigurationRefusal, match=knob):
             split_step.check_config({**config, knob: value})
     # the top drag needs the constant implicit bottom drag; bottomDrag needs its package
