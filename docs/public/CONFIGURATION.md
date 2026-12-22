@@ -870,6 +870,7 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_rayleigh_bottom_friction = 'corrected'`, `woof_redi_k33 =
   'kappa'`, `woof_kpp_surface_flux_time_level = 'current'`,
   `woof_exponential_decay = 'rate'`, `woof_ideal_age_mask = 'surface'`,
+  `woof_e3sm_outside_columns = 'fill'` (the E3SM ocean lane),
   `woof_del4_tensor_viscosity = 'corrected'`,
   `woof_land_ice_hj_transfer_velocity = 'friction_velocity'`,
   `woof_land_ice_hj99_advdiff = 'run'`,
@@ -909,6 +910,28 @@ read the active tracers at the current time level. v8.4.2's
 is (`'level1'`, exact mode); the E3SM lane reads the key in the same way.
 `config_use_cvmix_kpp` with `config_use_cvmix`
 off is refused by name: v8.4.2 silently ignores KPP there.
+
+`woof_e3sm_outside_columns` (E3SM ocean lane) is `'fill'` in correct mode.
+E3SM's start-up fills the velocity below both cells of an edge with -1e34, and
+its vorticity reads that where the sea bed steps down. A `split_explicit` or
+`split_implicit` restart, and any `RK4` run, then gives NaN velocities (or the
+solver stops); the AB2 step and a split cold start clear the fill themselves.
+`'fill'` sets values of 1e30 or more in magnitude (infinities too) below both
+cells to zero once, after the integrator's init, warns with their number and
+records it in `pools["_outside_columns"]`. A start that ran before without NaN
+gives the same words in the water. `'given'` (exact mode) reads the pools as E3SM does,
+NaN included. `'zero'` (never a default, and without a count) sets the
+velocity below an edge's shallower cell, the thickness below each cell's bottom
+level, and the thickness and wind stress in row nCells+1, to zero
+before every step; E3SM reads those too, so it changes a run whose input holds
+anything else there. In correct mode a velocity that is not finite, or
+of 1e30 or more, is refused by name, never cleared, where both cells of the
+edge have water. Where only one has, it is refused where the start reads it:
+in a `split_explicit` or `split_implicit` restart and in `RK4`. `'zero'`, an
+AB2 restart and a cold start set it to zero unread, except that a cold start
+without `config_filter_btr_mode` reads, and refuses, the first level of an edge
+whose cells share no wet level. A NaN below both cells is refused where the
+step reads it.
 
 The MPAS-Ocean tracer packages (`config_use_<group>_*`, for the active and
 debug tracers) carry two: `woof_exponential_decay` is `'rate'` in correct

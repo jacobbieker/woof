@@ -144,6 +144,10 @@ surface and interior restoring, exponential decay, ideal age and
 transit-time distribution (their forcing subpools are in those cases'
 streams only). No earlier case changed.
 
+Two cases (`e3sm_outside_zero_split`, `e3sm_outside_zero_rk4`, the same file)
+hold zeros where E3SM's step reads outside the water (below each column, and in
+row nCells+1), for `woof_e3sm_outside_columns = 'zero'`.
+
 Eight cases of CVMix and KPP (`e3sm_cvmix_*`, the same file, 2026-12-22) come
 from a build with `CVMIX_SOURCE`: E3SM's `mpas_ocn_vmix_cvmix.F` (pinned in
 SOURCES.sha256) and the ten modules of CVMix-src
