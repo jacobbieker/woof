@@ -128,6 +128,11 @@ fn saturation_water(t: f64) -> f64 {
 }
 
 fn verified_bytes(root: &Path, name: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    verified_file(&root.join(name), name)
+}
+
+/// `path`'s bytes, refused unless they are the pinned WRF table `name`.
+fn verified_file(path: &Path, name: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     use sha2::{Digest, Sha256};
     let metadata: serde_json::Value =
         serde_json::from_str(include_str!("../../../woof/data/cam3/table-assets.json"))?;
@@ -137,7 +142,7 @@ fn verified_bytes(root: &Path, name: &str) -> Result<Vec<u8>, Box<dyn std::error
         .iter()
         .find(|x| x["filename"] == name)
         .ok_or("unknown CAM asset")?;
-    let bytes = fs::read(root.join(name))?;
+    let bytes = fs::read(path)?;
     if bytes.len() as u64 != pin["size_bytes"].as_u64().unwrap() {
         return Err(format!("{name}: size differs from pinned WRF table").into());
     }
@@ -226,5 +231,6 @@ mod tests {
 }
 
 mod gases;
+mod mpas;
 mod runtime;
 pub use runtime::*;

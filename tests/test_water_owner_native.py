@@ -301,16 +301,13 @@ def test_preprocess_workers_two_reach_the_water_entries(monkeypatch):
 
 
 def test_no_worker_count_takes_the_automatic_one(monkeypatch):
-    # An explicit count is clamped to the host's CPU/memory budget
-    # (preparation_workers.effective_workers), so a 4-CPU runner turns 5
-    # into 4.  Pin an 8-CPU budget so the explicit count is the one taken.
+    # The count follows the CPUs this process may run on, and a host may change
+    # those between two calls.
     from woof.ingest import preparation_workers
-    monkeypatch.setattr(preparation_workers, "cpu_budget", lambda: {
-        "affinity_cpus": 8, "cgroup_cpus": None, "available_cpus": 8})
-    monkeypatch.setattr(preparation_workers, "memory_worker_limit", lambda: None)
-    monkeypatch.delenv(preparation_workers.PREPARATION_THREADS_ENV, raising=False)
+    monkeypatch.setattr(preparation_workers, "effective_workers",
+                        lambda requested=None: 7 if requested is None else int(requested))
     monkeypatch.setattr(cpu_backend, "_AUTOMATIC_WORKERS", {})
-    assert automatic_workers() == 8
+    assert automatic_workers() == 7
     assert CpuPreprocessBackend._water_workers(None) == automatic_workers()
     assert host_step_workers(None) == automatic_workers()
     assert host_step_workers("cpu") == automatic_workers()

@@ -18,7 +18,8 @@ the same functions)::
     dx_min_km      = 3.0      # finest spacing any patch may reach; fixed for the run (ladder, dt, len_disp)
     max_cells      = 600000   # device capacity in cells; arrays are allocated for this at arm time
     max_patches    = 4        # live patches at once
-    transition_cells = 46     # cells per factor of 2 in a patch's ramp (the mesh-sizing roughness bound)
+    transition_cells = 32     # cells per factor of 2 in a patch's ramp (the AMR warn bound; refused below 24)
+    near_miss_margin = 0.1    # look rows flag a candidate within this fraction of its threshold (schedule near_miss)
     card           = "rtx-a6000"   # optional: refuse at arm if max_cells does not fit the card (+15 % for the adapt)
     budget_mib     = 46000    # optional: the card budget to size against (default: the card's addressable memory)
     velocity_remap = "cell"   # "cell" (the moving runs' remap) or "psichi" (vorticity/divergence carried)
@@ -99,8 +100,9 @@ switches by finding id); this was read for the dycore and transport files, not r
 
 ``transition_cells``: the design note's first guess was 8 cells per factor of 2 (about 9 %/cell), but the mesh
 door refuses any requested ramp steeper than ``refuse_above_percent_per_cell`` in ``mesh-sizing.json`` (3.06 %/cell,
-twice the published x4.163842 ramp).  A patch is a mesh request like any other, so the default is the WARN bound
-(1.53 %/cell: 46 cells per doubling) and the floor is the REFUSE bound (23 cells per doubling).
+twice the published x4.163842 ramp).  AMR measured its own bounds (hex-amr-design
+16.1): the default is 32 cells per doubling (2.19 %/cell) and the floor is 24 (2.93 %/cell), provisional until the C4
+jolt run.  The mesh door's 1.53/3.06 %/cell stay for non-AMR mesh requests.
 """
 
 from __future__ import annotations
@@ -122,7 +124,7 @@ KEYS = frozenset({
     "dx_min_km", "max_cells", "max_patches", "transition_cells", "card", "budget_mib", "velocity_remap",
     "remap_order", "release_fraction", "release_sustain_looks", "min_dwell_s", "cooldown_s", "margin_km", "follow",
     "follow_km", "priority", "cadence_s", "sustain_looks", "earliest", "latest", "patch", "area", "when",
-    "dx_max_km", "quiet",
+    "dx_max_km", "quiet", "near_miss_margin",
 })
 PATCH_KEYS = frozenset({"dx_km", "size_km"})
 QUIET_KEYS = frozenset({"dx_km", "min_size_km", "sustain_looks", "release_fraction", "release_sustain_looks",
@@ -161,6 +163,7 @@ DEFAULTS = {
     "latest": None,
     "dx_max_km": None,
     "quiet": None,
+    "near_miss_margin": 0.1,
 }
 EXACT_MODE = "exact"
 #: The old and the new epoch are both resident during an adapt: the +15 % measured for moves (54 -> ~62 GB).
@@ -206,14 +209,13 @@ def doubling_cells(percent_per_cell: float) -> int:
     return int(math.ceil(math.log(2.0) / math.log1p(float(percent_per_cell) / 100.0)))
 
 
-def _ramp_bounds(sizing: Any | None) -> tuple[int, int]:
-    if sizing is None:
-        from woof.mpas_mesh import load_sizing
+#: AMR's own ramp bounds, cells per doubling (hex-amr-design 16.1: 2.19 and 2.93 %/cell); the mesh door keeps its own.
+AMR_WARN_CELLS = 32
+AMR_REFUSE_CELLS = 24
 
-        sizing = load_sizing()
-    smooth = sizing.smoothness
-    return (doubling_cells(smooth.warn_above_percent_per_cell),
-            doubling_cells(smooth.refuse_above_percent_per_cell))
+
+def _ramp_bounds(sizing: Any | None = None) -> tuple[int, int]:
+    return AMR_WARN_CELLS, AMR_REFUSE_CELLS
 
 
 def resolve(raw: Mapping[str, Any], *, start: datetime | None = None, physics_mode: str | None = None,
@@ -309,8 +311,13 @@ def _resolve(raw: Mapping[str, Any], *, start: datetime | None, physics_mode: st
     if isinstance(value, bool) or not isinstance(value, int) or value < floor:
         raise AmrRefusal(
             f"[{TABLE}] transition_cells must be a whole number >= {floor} (cells per factor of 2 in spacing), got "
-            f"{value!r}: a steeper ramp is past the mesh door's roughness bound (mesh-sizing.json "
-            f"refuse_above_percent_per_cell), and a patch is a mesh request like any other")
+            f"{value!r}: a steeper ramp is past the AMR roughness bound "
+            f"(hex-amr-design 16.1)")
+
+    margin = out["near_miss_margin"]
+    if isinstance(margin, bool) or not isinstance(margin, (int, float)) or not 0.0 <= float(margin) < 1.0:
+        raise AmrRefusal(f"[{TABLE}] near_miss_margin must be a number in [0, 1), got {margin!r}")
+    out["near_miss_margin"] = float(margin)
 
     if out["velocity_remap"] not in VELOCITY_REMAPS:
         raise AmrRefusal(f"[{TABLE}] velocity_remap must be one of {list(VELOCITY_REMAPS)}, "

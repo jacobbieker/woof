@@ -184,6 +184,9 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                                   "(wsm6_conservative_surface)"},
             "breakage": "WSM6 books the below-ground part of the falling cell at the flat mean while the remap "
                         "moves it with a sloped profile, so column plus surface water is not conserved"},
+    "WB1": {"slots": {"microphysics": ("mp_thompson", "mp_thompson_aerosols")},
+            "owners": {"microphysics": "hex Thompson cloud sedimentation"},
+            "breakage": "cloud droplets fall through the lowest face without a separate surface record"},
     "WB3": {"slots": {"microphysics": None},
             "owners": {"microphysics": {"mp_wsm6": _MP_WSM6,
                                         "mp_thompson": "hex Thompson microphysics port (mp_thompson)",
@@ -191,6 +194,24 @@ CORRECTIONS_V842: Mapping[str, Mapping[str, Any]] = MappingProxyType({
                                                                 "(mp_thompson_aerosols)",
                                         "mp_kessler": "hex Kessler microphysics port (mp_kessler)"}},
             "breakage": "precipitable water divides the dry density by (1+qv) a second time (0.6 % low, up to 1.3 %)"},
+    # OB1 (W09, hex-only): module_mp_thompson.F:1994, 2183 read t_Efrw/t_Efsw(idx, int(mvd_c*1e6)) with no upper clamp,
+    # past the 100-wide table once the droplet mean volume diameter reaches 101 um (prognostic nc, mp_thompson_aerosols).
+    # Correct mode clamps it at the table edge; exact mode keeps the read and refuses when one is counted.
+    "OB1": {"slots": {"microphysics": ("mp_thompson", "mp_thompson_aerosols")},
+            "owners": {"microphysics": {"mp_thompson": "hex Thompson microphysics port (mp_thompson)",
+                                        "mp_thompson_aerosols": "hex aerosol-aware Thompson microphysics port "
+                                                                "(mp_thompson_aerosols)"}},
+            "breakage": "the collection efficiency of cloud water by rain and snow reads past its 100x100 table when "
+                        "the droplet mean volume diameter reaches 101 um, so prr_rcw, pnc_rcw, prs_scw and pnc_scw "
+                        "take whatever follows the table in memory"},
+    # OB2 (W09, hex-only): KF TPMIX2/TPMIX2DD (module_cu_kfeta.F:2404-2431, 2691-2713) index the flat TTAB/QSTAB/THE0K
+    # lookup with IPTB/ITHTB unbounded; WRF prints a diagnostic and reads on.  Correct mode clamps IPTB to 1..219 and
+    # ITHTB to 1..249; exact mode keeps the read and refuses once one leaves the 110423-word buffer.
+    "OB2": {"slots": {"convection": ("cu_kain_fritsch",)},
+            "owners": {"convection": "hex Kain-Fritsch convection port (cu_kain_fritsch)"},
+            "breakage": "KF's saturation lookup reads the wrong table, or memory past the table buffer, where the "
+                        "lifting-condensation pressure or the equivalent potential temperature leaves the table range "
+                        "(about 12 % of one 11776-column test deck)"},
 })
 #: The reason every slot gap carries, and what the run does instead.
 GAP_REASON = "slot does not implement it"
@@ -662,6 +683,11 @@ def _active_corrections(selectors: Mapping[str, str], options: Mapping[str, Any]
         active.add("RP6")
     if on("microphysics"):
         active.add("WB3")
+        if selectors["microphysics"] in ("mp_thompson", "mp_thompson_aerosols"):
+            active.add("WB1")
+            active.add("OB1")
+    if on("convection") and selectors["convection"] == "cu_kain_fritsch":
+        active.add("OB2")
     if on("microphysics") and selectors["microphysics"] == "mp_wsm6":
         active.add("WB5")
     return frozenset(active - skip)

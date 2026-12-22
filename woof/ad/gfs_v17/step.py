@@ -115,10 +115,7 @@ def _pins_stat_signature() -> tuple | None:
                     sig_parts.append((item, _hash_path(hex_root / item[8:])))
             elif item.startswith("py:"):
                 mod_name, qual = item[3:].split(":", 1)
-                # (WOOF) PINS.json names the engine's modules (pins.engine_spelling); import WOOF's.
-                if mod_name == "gpuwm" or mod_name.startswith("gpuwm."):
-                    mod_name = "woof" + mod_name[len("gpuwm"):]
-                obj = _importlib.import_module(mod_name)
+                obj = _importlib.import_module(P.installed_module(mod_name))      # (WOOF) the pins name the engine's
                 for part in qual.split("."):
                     obj = getattr(obj, part)
                 sig_parts.append((item, _obj_sig(obj)))
@@ -160,7 +157,7 @@ from woof.core import gfs_group as G
 from woof.core import gfs_v17_bind as B
 
 from . import pins as P
-from .pool import OWN, DerivPool, forward_record, pool_shapes, snapshot
+from .pool import OWN, DerivPool, pool_shapes, record_slot
 from .stabilize import HIGH_CANCELLATION_F64_FIELDS, AdStabilizationPolicy
 
 
@@ -452,23 +449,18 @@ class GfsV17StepTwin:
         try:
             for slot, it in self.schedule:
                 twin = self.twins[slot]
-                if twin is None:
-                    snap = None
-                elif fast:
+                if twin is not None and fast:
                     outs = twin.outputs_for(f) if hasattr(twin, "outputs_for") else getattr(twin, "outputs", ())
                     ins = twin.inputs_for(f) if hasattr(twin, "inputs_for") else getattr(twin, "inputs", ())
-                    snap = None if (len(outs) == 0 and len(ins) == 0) else snapshot(f, twin.reads)
-                else:
-                    snap = snapshot(f, twin.reads)
+                    if len(outs) == 0 and len(ins) == 0:
+                        twin = None
+                self._layout(f)
+                ctx.iteration = it
+                snap = record_slot(self.bindings[slot], twin, state, ctx)
+                self._bump(slot, "forward")
                 if snap is not None:
                     snap["__iteration__"] = it
                     self._bump(slot, "recorded")
-                self._layout(f)
-                ctx.iteration = it
-                self.bindings[slot](state, ctx)
-                self._bump(slot, "forward")
-                if snap is not None:
-                    snap.update(forward_record(twin, self.bindings[slot]))
                 recs.append((slot, it, snap))
             self._layout(f)
         finally:

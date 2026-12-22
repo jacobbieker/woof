@@ -34,7 +34,10 @@ specifics here.
   - [Late nests from a streamed parent](#late-nests-from-a-streamed-parent)
   - [Conditional nests (`[hex_nests]`): runs the look does not reach are refused](#conditional-nests-hex_nests-runs-the-look-does-not-reach-are-refused)
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
+  - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
+  - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
+  - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
@@ -64,6 +67,7 @@ specifics here.
   - [Irradiance verification against NREL NSRDB](#irradiance-verification-against-nrel-nsrdb)
   - [Satellite precipitation verification: CMORPH CDR](#satellite-precipitation-verification-cmorph-cdr)
   - [Snow and ice verification harness](#snow-and-ice-verification-harness)
+  - [Convective cell growth: width, depth and environment (opt-in)](#convective-cell-growth-width-depth-and-environment-opt-in)
 - [Ensembles and machine learning](#ensembles-and-machine-learning)
   - [Adaptive ensemble member count (opt-in)](#adaptive-ensemble-member-count-opt-in)
   - [Branched surface-state ensembles (opt-in)](#branched-surface-state-ensembles-opt-in)
@@ -100,7 +104,7 @@ specifics here.
 ## Sync notes
 
 Everything above describes Recast WOOF, and is kept as upstream wrote it.
-This section is the fork's own. The fork carries upstream WOOF 1.2.9 and adds
+This section is the fork's own. The fork carries upstream WOOF 1.2.10 and adds
 the work below on top of it. It does not change upstream's defaults: each new
 option is off until selected, and a configuration that selects none of them
 runs as upstream's does. The section is grouped by area, and where
@@ -115,7 +119,17 @@ and sea ice, coupled hydrology over a NextGen hydrofabric, HRRR-Smoke and
 aerosol transport, and its own wiring of `use_theta_m`, FARMS, MAD-WRF and
 Deng shallow cumulus. Where both existed, upstream's keys are the ones to use.
 
-Notes on the 1.2.0 to 1.2.9 syncs:
+Notes on the 1.2.0 to 1.2.10 syncs:
+
+- Upstream 1.2.10 (gpuwm 3.0.18, gpuwm-hex 0.7.13) comes in as shipped,
+  its default-forecast changes included (the MYNN, RUC, HRRR-start, soil
+  and hex changes its changelog lists). Fork deltas kept on top:
+  RTE+RRTMGP and legacy longwave stay held at 256 levels (upstream admits
+  RTE+RRTMGP to the dycore's 1,024; the fork's lift is a follow-up); the
+  closed Thompson limiter forms supersede correction FQ5
+  inside the limiter blocks they replace; the fork's corridor
+  `--experiment-config` sits beside upstream's `--lifecycle-config`; and
+  the domain wizard writes upstream's corridor flags.
 
 - Upstream 1.2.8 and 1.2.9 (patches; engines and forecasts unchanged; only
   WOOF-RDA changes) are taken as shipped: the global ingest reads the GDAS
@@ -968,6 +982,9 @@ Lambert surface (`twostream_lambert flux`). By default it keeps libRadtran
 twostr's surface condition, which reflects 2/sqrt(3)*A*F; the opt-in reflects
 A*F. The solver's conservative-scattering accuracy limit (`RT_DITHER`) is
 documented in docs/dev/radtran.md.
+`woof.radtran.driver.compute` also takes an opt-in `parametric` aerosol
+(`ParametricAerosol`: per-layer optical depth at 550 nm, Angstrom exponent,
+single-scattering albedo, Henyey-Greenstein asymmetry). Default None.
 The `woof.radtran` spectral diagnostic (`radtran_*`) is cheaper, keeping
 the same words. `radtran_disort.cu` compiles in about 6 minutes in
 0.55 GB, against over an hour in over 17 GB before: its helpers are kept
@@ -1091,7 +1108,9 @@ dicts).
   `woof_time_series_stats_duration_truncation` and
   `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
-  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+  `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
+  `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
+  `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
   `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -2031,7 +2050,44 @@ the device from the old ones (gather and renumber carried rows, upload touched r
 plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mesh in the grammar
 (`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
 quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
-`dx_max`, and an epoch coarser than `dx_max` is refused. Nothing generates a patch yet. A run with no `[hex_amr]` table is unchanged.
+`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes torch-hex needs for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. Nothing calls the generator during a run yet (C4/C5). A run with no `[hex_amr]` table is unchanged.
+
+### SPPT/SKEB on the simplified (T1) physics step (opt-in)
+
+`SimplifiedPhysicsRegionalModel(..., stochastic=<StochasticConfig json>)`
+(`--inner-physics simplified`) builds a `StochasticPhysics` on
+`dycore.stochastic` and applies SPPT/SKEB to each step's simplified-physics
+increment (`woof.hex.stochastic.perturb_update`: the increment is the held
+tendency, perturbed by the same kernels as the full-physics x4 driver, then
+added back). Off by default: no `dycore.stochastic`, the step is unchanged.
+Forward only; the reverse refuses.
+
+### Hex MPAS CAM radiation tables (rw-mpas decoder) and gfortran capture
+
+`tools/cam_tables` (the bundled `rw_cam_tables` library) now also exports
+the `rw_mpas_cam_tables_*` C ABI (version 1) that `cam_rad_v842.RustTables`
+reads. It returns the raw words MPAS-A v8.4.2 `mpas_atmphys_camrad_init.F`
+reads from `CAM_ABS_DATA.DBL`, `CAM_AEROPT_DATA.DBL` and `OZONE_*.TBL`
+(35 arrays, 2,620,166 words, MPAS bounds and kinds; `pin` stays in hPa).
+The tables are checked against their SHA-256 pins and may carry their MPAS
+or WRF `run/` names (the bytes are the same). `woof.hex.mpasphys.cam_tables_v842`
+finds the library (`WOOF_CAM_TABLES_LIB`, else the build or the bundle),
+fetches the tables, and `open_tables()` returns the owner whose
+`.upload(device)` feeds `cam_rad_v842.initialize()`.
+`components/hex/tests/cam_rad_oracle/capture.py` builds the gfortran
+MPAS v8.4.2 CAM witness capture (`run_columns.F90` plus the `witness.py`
+adapter, MPAS sources unmodified and SHA-pinned). It writes
+`cam-state.bin`, `cam-before.bin`/`cam-after.bin`, `raw-tables.bin` and
+`init-constants.bin`. Against it, the decoded words differ in 0 of
+2,620,166 words, and the 19 module arrays differ in 0 of 2,572,899 words
+(`tests/test_cam_rad_v842_tables.py`, which also gates `initialize()` on
+CUDA against the native module state). CAM radiation is still opt-in and
+refused by the resident gate: its initialization is not on the ported
+framework, and no whole forecast has run on it. No default changed.
+Licence: the CAM sources and tables are under the WRF public-domain
+notice (MPAS `physics_wrf/LICENSE`, `woof/data/cam3/README.md`). They are
+fetched, never redistributed. The decoder is Apache-2.0 with no new
+dependencies.
 
 ### Hex warm-pool cumulus bias and the New Tiedtke opt-in
 
@@ -2042,6 +2098,45 @@ config_convection_scheme=cu_ntiedtke` is an opt-in that removes most of it (Gulf
 65 g/m2) but weakens the storm (999 against 995 hPa at 120 km; 989 against 985 at 60 km), under-makes trade-cumulus
 cloud water and does not meet the coupled wake gate. No default changed. Numbers and caveats: PHYSICS.md, "Hex
 `convection_permitting` on warm-pool oceans".
+
+### Thompson cloud-collection table overrun (OB1)
+
+MPAS and WRF Thompson read the cloud-water collection efficiency by rain and
+snow as `t_Efrw(idx, int(mvd_c*1e6))` and `t_Efsw(...)`
+(`module_mp_thompson.F:1994`, `:2183`). The second index has no upper clamp, so
+once the droplet mean volume diameter reaches 101 um the read leaves the
+100-wide table and `prr_rcw`, `pnc_rcw`, `prs_scw` and `pnc_scw` take the
+memory after it. Fixed `nt_c` (1e8 to 3e8 per m3, `mp_thompson`) cannot get
+there; prognostic `nc` (`mp_thompson_aerosols`) can, in thin low-number cloud.
+In correct mode (the default) hex clamps the index at 100, the table edge, as
+`idx` is already clamped (finding OB1, `--physics-correct-skip OB1` turns it
+off). In exact mode the upstream read is kept and the kernel counts each
+overrun; the step then stops with a message naming OB1, through the deferred
+device check (no extra host sync). Both Thompson slots declare OB1, so exact
+words are unchanged wherever the read stays in the table. Index words are held
+in `components/hex/tests/mpas_ob1_v842/fixtures/ob1_efrw_words.json`.
+The WRF route's Thompson (`woof/core`) is a separate port and is not changed
+here.
+
+### Kain-Fritsch lookup-table overrun (OB2)
+
+`TPMIX2` and `TPMIX2DD` index the flat KF lookup buffer (TTAB, QSTAB, THE0K,
+ALU; 110423 words) with `IPTB` and `ITHTB` unbounded
+(`module_cu_kfeta.F:2404-2431`, `:2691-2713`). WRF prints a diagnostic when
+`IPTB >= 220` or `<= 1`, or `ITHTB >= 250` or `<= 1`, and reads on: past
+column 250 it reads the next TTAB column, past row 220 another table, and
+far enough it leaves the buffer. In correct mode (the default, finding OB2,
+`--physics-correct-skip OB2` turns it off) hex clamps `IPTB` to 1..219 and
+`ITHTB` to 1..249, so every read stays in its own table. In exact mode the
+upstream reads stay word for word, including those that land in the wrong
+table; the kernel counts a read that leaves the buffer and the step then
+stops with a message naming OB2, through the deferred device check. On the
+oracle's 11776-column deck 1252 columns have an index outside the clamp range
+and 415 of them change words in correct mode (63811 words); none leaves the
+buffer, so exact mode does not refuse there. The WRF route's KF
+(`woof/core/kernels/kf.cu`) is a separate port that clamps the flat table
+offset; it is not changed. Words:
+`components/hex/tests/mpas_ob2_v842/fixtures/ob2_kf_words.npz`.
 
 ## Chemistry, smoke and fire
 
@@ -2470,6 +2565,12 @@ friends). So far:
   (`tools/mpas_ocean_native/make_isomip_ocean0.py`) where a native build
   is (`WOOF_MPAS_OCEAN_NATIVE`); otherwise it skips
   (`tests/test_mpas_ocean_isomip_ocean0.py`);
+- MPAS-Ocean oracle fixtures, test-only (no model change): a split-explicit
+  step with edges that have no levels (both cells outside the mesh) and
+  `mpas_initialize_deriv_two` on spherical meshes, both generated by v8.4.2's
+  own routines (`tools/mpas_ocean_oracle`, `--piece split_step_dry` and
+  `--piece deriv_two`). Hex matches the step word for word; its sphere
+  `deriv_two` agrees to rounding, not word for word (measured on Metal).
 - MPAS-Ocean mesh geography for straits and variable resolution
   (`woof.hex.mpas_ocean.geography`, plan S1; woof-original, no upstream
   oracle, no model numerics touched). Density builders for `woof mesh
@@ -2925,13 +3026,18 @@ friends). So far:
 - The coupler's atmosphere-ocean flux, E3SM v3.2.0's
   `seq_flux_atmocn_mct` over `shr_flux_atmOcn`
   (`woof/hex/coupled/flux_atmocn_e3sm.py`, opt-in): `seq_flux_init_mct`'s
-  mask and the E3SMv1 scheme into `xao`, with the implicit stress,
-  gustiness, the cold-air outbreak scaling, the convergence switches and
-  dead models, and E3SM's and MCT's stops. real(r8), word-exact on CUDA
-  and Metal against the routines compiled verbatim on MCT. It calls
-  glibc's atan, so it runs only with `WOOF_GLIBC239_LIBM64=1` and is
-  refused by name without it. COARE, UA, the diurnal cycle, the two-way
-  wave drag and the water isotopes are refused by name.
+  mask and the E3SMv1 scheme (the default) into `xao`, with the implicit
+  stress, gustiness, the cold-air outbreak scaling, the convergence
+  switches and dead models, and E3SM's and MCT's stops. Also COARE v3.0
+  (scheme 1, implicit stress), UA (scheme 2, explicit stress) and the
+  diurnal cycle (`flux_diurnal`, over scheme 0 or COARE, its warm-layer
+  state in xao). real(r8), word-exact on CUDA and Metal against the
+  routines compiled verbatim on MCT. It calls glibc's atan, so it runs
+  only with `WOOF_GLIBC239_LIBM64=1` and is refused by name without it.
+  Refused by name: the combinations where E3SM's own result is undefined
+  (COARE with the explicit stress reads an absent array; UA and the
+  diurnal scheme 0 with the implicit stress read an unset `vscl`), the
+  two-way wave drag and the water isotopes.
 - The coupler's ocean albedos, E3SM v3.2.0's `seq_flux_ocnalb_mct`
   (`woof/hex/coupled/ocnalb_e3sm.py`, opt-in): `flux_albav`'s namelist
   albedos and radiative fractions, or the net shortwave from xao's
@@ -2989,8 +3095,9 @@ friends). So far:
   short-wave absorption, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
-  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference`
-  are on in correct mode. E3SM's
+  `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
+  `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
+  `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
   state, the 'ssh_gradient' and 'constant_forced' pressure gradients
@@ -3017,9 +3124,12 @@ friends). So far:
   tapers, k33 (or `config_disable_redi_k33`), the three horizontal terms
   of `ocn_tracer_hmix_Redi_tend` with the quasi-monotone limiter and its
   count, and k33's vertical diffusivity. E3SM's per-cell loops need a mesh
-  whose `edgesOnCell` agree with `cellsOnEdge` and whose `cellsOnCell`
-  across a land edge are the missing cell; a mesh that breaks that is
-  refused by name (`config_use_Redi`). Bryan-Lewis needs CVMix and stays
+  whose `edgesOnCell` agree with `cellsOnEdge`; a mesh that breaks that is
+  refused by name (`config_use_Redi`). Across an edge without a
+  level, or a one-level edge at a column with diagonal terms, those loops
+  read outside the column: exact mode refuses the mesh (and one-level
+  meshes), and correction `woof_e3sm_redi_short_edges` (`'column'`) keeps
+  only the triads inside the two columns and conserves the tracer. Bryan-Lewis needs CVMix and stays
   refused. The del2, Leith and del4 momentum mixing and the del2 and del4
   tracer mixing (plan E2c) are word-exact too, unscaled or scaled by the
   reference cell width (`config_hmix_scaleWithMesh` with
@@ -3037,6 +3147,45 @@ friends). So far:
   subcycle's SSH, and the thickness recomputed from the mean of the new and
   current thicknesses; on a cold start, the init's barotropic split
   (`config_filter_btr_mode` included) and the forward-Euler first step.
+  `'split_explicit'` takes the same cold start (its own init's barotropic
+  split). `config_btr_solve_SSH2`, the barotropic SSH corrector, is carried
+  under both and word-exact. It is refused by name under `'split_implicit'`,
+  which has no such corrector, and under AB2 on a mesh with halo cells,
+  where E3SM reads its work array past what it wrote. The
+  frequency-filtered thickness (z-tilde,
+  `config_use_freq_filtered_thickness`, with its restoring) is carried in
+  all three integrators on v8.4.2's kernels and word-exact. Its diffusion
+  (`config_use_highFreqThick_del2`) is refused by name: E3SM's routine reads
+  pointers it never associates and crashes.
+  AB2 recomputes its thickness without the high-frequency thickness that
+  the tracers' vertical transport had; correction
+  `woof_e3sm_ab2_filtered_thickness` (`'filtered'`) keeps it.
+  `'RK4'` (`woof/hex/mpas_ocean_e3sm/rk4.py`, `ocn_time_integrator_rk4`) is
+  word-exact too, with GM and Redi, the submesoscale eddies, the filtered
+  thickness, a wetting factor, the prescribed velocity and thickness, and
+  `config_filter_btr_mode`. E3SM takes that filter's mean from sums that leave
+  out the top level; correction `woof_e3sm_filter_btr_tend` (`'column'`) takes
+  the whole column's. `config_disable_vel_coriolis` takes out the planetary
+  vorticity alone, as E3SM's does (before, it also dropped the momentum
+  advection). Wetting and drying and tidal and time-varying forcing stay
+  refused, as do the local time stepping integrators.
+  Vertical remapping (`config_vert_advection_method = 'remap'`,
+  `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
+  E3SM's z-star grids, the interface depths and the vertical velocity they
+  give; the column remap itself is PPR (Darren Engwirda,
+  <https://github.com/dengwirda/PPR>). PPR is free for private, research and
+  institutional use, but no compensation may be received through its use, and
+  it may be distributed in a commercial system only by arrangement with its
+  author, so no part of it is in WOOF. To use it, read those terms, get the
+  `optional/ppr` directory of this fork's branch `addon/ppr`, and set
+  `WOOF_ENABLE_PPR=1` and `WOOF_PPR_DIR` to that directory. WOOF loads only
+  the version whose digest it is tested with, and names its commit. With the add-on, orders 1, 2, 3
+  and 5 and the three limiters run in the split-explicit, AB2 and
+  split-implicit steps. RK4, a remap interval above 1 and the
+  frequency-filtered thickness are refused by name with it.
+  The oracle also runs at RKIND 4 (`oracle-r4.npz`: 11 cases of this lane and
+  the five of the hybrid ocean), a reference for single-precision ports; the
+  lane itself is binary64 only.
   `'split_implicit'` (plan E4b, `ocn_time_integrator_si` and its init and
   preconditioner) is word-exact too: stage 1's baroclinic iterations with
   the bottom depth on edges, then per large iteration the outer and inner
@@ -3362,6 +3511,14 @@ and ported to the device.
   HYCOM GOFS 3.1 is from the HYCOM consortium, who ask for credit. Both
   are downloaded to a cache outside the repository and never committed.
 
+### Tripolar ocean exchange as `woof.globe.ocean_dyn` (exchange subset)
+
+`woof/globe/ocean_dyn/` carries gpuwm-global 0.5.3's (Apache-2.0) `grid`, `tripolar`, `exchange` and `eos`, so the
+conservative atmosphere to Murray-grid weights, the 3-D tangent-vector rotation (`to_ocean_vector`), `route_runoff`
+and `coupling_books` import from the wheel with numpy and scipy only, no engine and no GPU stack. The dynamic ocean
+(`model`, `driver`, `init`, sea ice) stays in gpuwm-global; `COMPLETE = False` makes the coupled door refuse by name.
+Oracle words: `components/hex/tests/globe_exchange_oracle/exchange_words.npz` (regenerate with `capture.py`). No default numerics change.
+
 ## Terrain, buildings and LES
 
 ### Terrain: GEM-15 (experimental)
@@ -3481,7 +3638,8 @@ either), the interface is a lid for the closure's vertical fluxes, and
 resolved buildings (`obstacle_opt`) must stay below the band's top zone.
 A band may run another microphysics scheme than its parent (Kessler in
 an LES leaf) one-way, when the edge maps the band's species name for
-name. Bands write no checkpoints and cannot resume.
+name. A tree with bands writes checkpoints and resumes (`--restart`) word
+for word; it does not start from a WRF restart file (wrfrst).
 
 ### Terrain drag on nests
 
@@ -3951,6 +4109,21 @@ matches MPAS-JEDI's `4denvar_bumploc` ctest's J to 2e-15 and its increments to
 (opt-in: `covariance: {kind: ensemble|rda ensemble|hybrid|rda hybrid}`, and
 `cost type: 4denvar` with `subwindow`); on the four H7 lanes the CLI equals the
 Python API word for word. Without those keys nothing changes.
+Hex 4D-Var's observation term (`woof.hex.var.fourd`, opt-in, Python API) takes H'
+at every time slot through a pluggable tangent-linear model. With the identity model
+it is the 4DFGAT term above; MPAS-JEDI has no tangent-linear MPAS, so any other model
+is gated by dot products only.
+Hex var's exact mode runs UFO's linear `VertInterp` with a GeoVaL scaling field (scaled 10 m winds), its early
+read of the factor included, to MPAS-JEDI's costs; `10 m winds: {roughness: ...}` (opt-in) gives a background
+without `u10`/`v10` neutral ones.
+
+Hex var's full linear form (`woof.hex.var.fulltl`, opt-in `linearisation: full`): the minimisation uses
+the derivative of the nonlinear H(add_incr(x, dx)) about each observation's own slot, not UFO's held
+linear operators. No MPAS-JEDI counterpart; finite differences and dot products are its gates.
+Hex 4D-Var's window model (`woof.hex.var.window`, opt-in, Python API, CUDA, global meshes): the dry dynamical core
+over the time slots with its compiled binary64 tangent linear and adjoint, for the observation term above. No physics
+or horizontal mixing in the window and no external oracle; dot products and finite differences are its gates.
+
 Hex hybrid B (`woof.hex.var.hybrid`, opt-in, Python API) weights a static and
 an ensemble B (OOPS `HybridCovariance`; static duplicated in time for
 4DEnVar), matching MPAS-JEDI's `3dhybrid` and `4dhybrid` ctests' J to 2e-15
@@ -4145,6 +4318,14 @@ Sources and licences. Nothing is uploaded or mirrored; sources outside `bkr/obs`
 | SNOTEL SWE and depth | NRCS AWDB REST service | USDA/NRCS, US government work (public domain); credit NRCS. |
 | SNODAS | NSIDC G02158 (`noaadata.apps.nsidc.org`) | NOAA NOHRSC, US government work (public domain); NSIDC asks for the citation doi:10.7265/N5TB14TC. SNODAS assimilates SNOTEL, so a SNODAS-against-SNOTEL score is a decode and grid check, not independent skill. |
 | OSI SAF sea-ice concentration OSI-401 | `thredds.met.no` (MET Norway/EUMETSAT) | File metadata says "Free", "Copyright 2026 EUMETSAT". The OSI SAF policy allows free use with attribution (acknowledge "EUMETSAT OSI SAF"); a formal redistribution grant is not stated in the file, so this harness does not redistribute it. |
+
+### Convective cell growth: width, depth and environment (opt-in)
+
+`woof cell-growth {model,score}` (`woof/verify/cell_growth.py`, readers in `cell_growth_io.py`) tracks convective cells in WRF history files and in a radar composite, and regresses each complete track's lifetime-maximum depth on its width plus the near-cloud environment at initiation, after Feng et al. (2026, JGR-A, doi:10.1029/2026JD046369) and Varble et al. (2024, doi:10.1029/2024JD041769). `score` fits the same regression to radar cells on the model grid and reports, model against radar, the width-depth slope (all cells) and the mid-level RH slope of narrow cells, with difference, ratio and z. It reads and scores only; nothing in a forecast changes.
+
+- Cells: 4-connected composite reflectivity >= 30 dBZ, >= 2 pixels. Width: area-equivalent diameter of the cell, or (model) of the w >= 1 m/s points at the most-unstable parcel's LCL height inside the cell. Depth: 10 dBZ echo-top height (or, model, cloud top minus LCL). Environment: the mean profile over clear points 5-20 km beyond the cell's equivalent radius from its centroid; MUCAPE (as sqrt(2 CAPE)), RH at 5 km ASL, 0-6 km bulk wind difference. Narrow < 12 km, wide > 16 km. Tracks that split off, merge, touch the edge or run past either end of the series are excluded. Every threshold is a field of `CellGrowthConfig`.
+- Radar: `--radar {mrms,opera,norway}` reads `bkr/mrms/mrms.icechunk` (rain rate, Z = 200 R^1.6), `bkr/precipradar/opera_dbz.icechunk` or `norway_radar.icechunk` anonymously and averages in linear Z onto the model grid; `--radar-npz` takes a composite already on the grid. Radar environment comes from the run itself.
+- Limitation: the `bkr` stores hold 2-D composites only, with no volume or echo-top product, so radar depth needs `--radar-eth` (echo tops on the model grid); without it the scores refuse. The ESSOAr preprint and the paper's full text were not retrievable: the definitions follow the abstract and Varble et al. (2024). Both papers are CC BY-NC-ND; no text or code from them, or from PyFLEXTRKR, is used.
 
 ## Ensembles and machine learning
 
@@ -4754,6 +4935,11 @@ with `woof fetch --member 0,1,...` and at least one of:
 - `--da-inflate ALPHA` (opt-in, with one of the above): member k past 0
   becomes `x0 + ALPHA (x_k - x0)` about the control.
 
+The same pieces are importable without the Earth2Studio runtime as
+`woof.ml_da_members` (`plan`, `member_observations`,
+`aida_background_member`, `inflate`; numpy and pandas only, opt-in, same
+seed gives the same members).
+
 `--da-obs-deny TYPES` drops observation types from every member, and
 from a single analysis. Seeds are `SeedSequence(--seed).spawn(N)`, with
 the default derived from the row and cycle. Member 0 is the unperturbed
@@ -4837,15 +5023,20 @@ interpolation of WIS2 SYNOP snow depth (`woof/ingest/snow_depth_da.py`). It
 follows Brasnett (1999) with ECMWF's operational parameters (de Rosnay et al.
 2014) and is written from the papers. It runs last among the snow passes:
 `WOOF_SNOW_DA=oi` on the WRF route, `woof hex init --snow-da oi`
-(`WOOF_HEX_SNOW_DA`) on hex, and `woof obs snowda apply FILE` on a wrfinput
-or an MPAS init/restart, as a cycled run's surface step between cycles. Both
-variables are in the prepared-start identity. The solve is exact and
+(`WOOF_HEX_SNOW_DA`) on hex, `woof run --wrfinput DIR --snow-da oi` for a
+cycled WRF leg, and `woof obs snowda apply FILE` on a wrfinput or an MPAS
+init/restart between cycles. Both variables are in the prepared-start
+identity, and `--snow-da` is bound into the run's import receipt and
+checkpoint identity. The solve is exact and
 deterministic, a host step at preparation, so CUDA and Metal hosts get the
 same words. It is off by default.
 Limitations:
 - No WRF oracle exists for it.
 - SNOTEL is kept for verification only.
-- The cycle doors do not call the file step for you yet.
+- `woof hex cycle` does not run it for you: give it a parent init made with
+  `woof hex init --snow-da oi`.
+- `--snow-da` refuses a layered Noah-MP restart (a `--restart-from` wrfrst
+  of a Noah-MP run).
 - The `bkr/obs` store's snow depth currently spans 2026-10-06 to 2026-11-09.
 
 Observed sea ice at the start is **the default on the WRF route** (user decision
