@@ -419,6 +419,9 @@ def test_a_regional_attach_pads_the_garbage_column_and_fills_the_start(monkeypat
         restart_provider_receipt = None
         steps, offset, rows = 0, 0, (1, 2)
         species_row = SimpleNamespace(names=lambda: ("qv",))
+        #: no prescribed rows and no sulfur process (a chem-off state for the solar geometry)
+        table = SimpleNamespace(prescribed=())
+        state = SimpleNamespace()
 
         def __init__(self):
             self.ncells = ncells + 1
