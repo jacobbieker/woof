@@ -2494,6 +2494,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
             receipt['stochastic'] = coupling.stochastic.receipt()
         elif stochastic_restart is not None:
             raise ValueError('checkpoint stochastic physics must remain enabled on resume')
+        from ..branch_ensemble import apply_child, child_from_environ
+        branch_child = child_from_environ()
+        if branch_child is not None:
+            if not resumed:
+                raise ValueError('a branched child restores its control\'s checkpoint (--restart-from)')
+            receipt['branch_child'] = apply_child(branch_child, dycore.atmosphere, mesh, names)
 
         if str(layout.configs.get('config_IAU_option','off')).strip()!='off':
             carried_window = None
