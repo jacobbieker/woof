@@ -4124,7 +4124,9 @@ window's end into the control (`Jl`) and writes `ana02` and the updated
 (`jcdfi_use`, `jcdfi_diag`) is supported. `--var4d-multi-interval` (off by
 default) runs the window over several boundary intervals, with or without
 `var4d_lbc`; WRFDA stops there, so it is checked by adjoint and gradient
-tests, not against WRFDA. Hybrid 4D-Var (an ensemble
+tests, not against WRFDA. `--var4d-adaptive-step` (off by default) takes a
+namelist with an adaptive time step: the first forecast chooses the steps
+and the TL, AD and later loops repeat them, checked the same way. Hybrid 4D-Var (an ensemble
 with `--4dvar`, WRFDA's `ensdim_alpha > 0`) carries the hybrid increment
 at the window's start through the TL model. WRFDA drops the ensemble
 increment from the analysis it writes; woof adds it by default, and
