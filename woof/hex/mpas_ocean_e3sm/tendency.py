@@ -37,15 +37,11 @@ from woof.hex.mpas_ocean import forcing_v842, frazil_v842, pgrad_hmix_v842, tend
 from . import constants, cvmix
 from . import diagnostics as e3diag
 from . import forcing as surface
-from . import frazil, land_ice, redi
+from . import frazil, land_ice, redi, tides
 
 #: tendency options the E3SM lane does not carry yet, with the value it carries
 NOT_CARRIED = {
-    # its fields come with tidalPotentialForcingPKG only (plan item E5)
-    "config_use_topographic_wave_drag": False,
     "config_use_manufactured_solution": False,
-    "config_use_tidal_forcing": False,
-    "config_use_tidal_potential_forcing": False,
     "config_disable_vel_hadv": False,
 }
 #: v8.4.2 options E3SM v3.2.0 does not have (its terms are not in E3SM's
@@ -61,6 +57,7 @@ def check_config(configs: dict) -> None:
     surface.check_config(configs)
     land_ice.check_config(configs)
     frazil.check_config(configs)
+    tides.check_config(configs)
     for knob, carried in NOT_CARRIED.items():
         value = configs.get(knob, carried)
         if isinstance(carried, str):
@@ -178,6 +175,8 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
                 tend, m["angleEdge"], m["edgeMask"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(edges_owned),
                 i32(nl), real(gravity), real(configs["config_zonal_ssh_grad"]),
                 real(configs["config_meridional_ssh_grad"])))
+    tides.vel_potential_tend(mesh=m, ssh=state["ssh"], diagnostics=diagnostics, forcing=forcing, tend=tend,
+                             configs=configs)
     # E3SM's momentum mixing writes no viscosity diagnostic, and its Leith
     # scales by meshScalingDel2 (v8.4.2: meshScaling)
     scratch_viscosity = cp.zeros((ne, nl), dtype=t.dtype)
@@ -202,6 +201,8 @@ def tend_vel(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, tend,
             tend, state["normalVelocity"], diagnostics["kineticEnergyCell"], diagnostics["layerThicknessEdgeDrag"],
             m["cellsOnEdge"], m["maxLevelEdgeTop"], i32(edges_owned), i32(nl),
             real(configs["config_explicit_bottom_drag_coeff"])))
+    tides.wave_drag_tend(mesh=m, normal_velocity=state["normalVelocity"], diagnostics=diagnostics, tend=tend,
+                         configs=configs)
     launch("ocn_ss_wetting_factor_e3sm", ne * nl, (tend, diagnostics["wettingVelocityFactor"], np.int32(ne),
                                                      np.int32(nl)))
 
@@ -220,7 +221,7 @@ def tend_thick(*, mesh: dict, diagnostics: dict, forcing: dict, tend, configs: d
         forcing["surfaceThicknessFluxSubglacialRunoff"][:nc] = 0
     if configs.get("config_disable_thick_all_tend", False) or not (
             surface.on(configs, "config_use_bulk_thickness_flux") or land_ice.fluxes_on(configs) or runoff
-            or frazil.on(configs)):
+            or frazil.on(configs) or tides.source_on(configs)):
         # no land-ice term is left here, and v8.4.2 refuses E3SM's 'data' mode
         forcing_v842.tend_thick(mesh=mc, diagnostics=dc, forcing=fc, tend=t,
                                 configs={**c, "config_land_ice_flux_mode": "off"})
@@ -245,6 +246,7 @@ def tend_thick(*, mesh: dict, diagnostics: dict, forcing: dict, tend, configs: d
         surface_thickness_flux_runoff=fc["surfaceThicknessFluxRunoff"], tend=t, configs=c)
     land_ice.runoff_thickness_tend(mesh=m, forcing=forcing, tend=tend, configs=configs)
     frazil_v842.layer_thickness_tend(mesh=m, forcing=forcing, tend=tend, configs=configs)
+    tides.thickness_tend(mesh=m, forcing=forcing, tend=tend, configs=configs)
 
 
 #: tracer options the E3SM lane's ``ocn_tend_tracer`` does not carry yet,
@@ -338,3 +340,4 @@ def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracer
     cvmix.nonlocal_tend(mesh=m, tend=tend, tracers_surface_flux=tracers_surface_flux, diagnostics=d, configs=configs)
     frazil_v842.active_tracers_tend(mesh=m, forcing=f, tend=tend, **index,
                                     index_salinity=int(tracers["index_salinity"]), configs=configs)
+    tides.tracer_tend(mesh=m, forcing=f, tracers=group, tend=tend, configs=configs)
