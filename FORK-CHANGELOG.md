@@ -152,6 +152,8 @@ releases and is kept as upstream wrote it.
 - Fix: `woof hex forecast --physics force_read_thompson=true` with `mp_physics = 38` staged a missing
   hail table all the same. It now leaves the hail tables alone and refuses by name, as the key says. A declared
   column-suite row is no longer treated as bounded by the engine's vertical preflight.
+- Fix (Metal): a forecast could hang for good, holding the GPU, when Python freed a page-locked host
+  block while the same thread was freeing another. The registry's lock is re-entrant now. No result change.
 - The KF-CuP capped-downdraft test covers the fast default arithmetic again; since 1.2.10 it ran
   only the strict words, where WRF's bare rain flux is already 0.
 - MPAS-Ocean, E3SM lane: land-ice fluxes (`config_land_ice_flux_mode` 'pressure_only', 'data',
