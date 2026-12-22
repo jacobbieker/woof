@@ -5113,12 +5113,14 @@ Takes no options of its own.
 | `--time-window-min` | WRFDA time_window_min, YYYY-MM-DD_hh:mm:ss (default: --first-guess's time); 4D-Var's analysis is at the window's start |
 | `--tl {window,identity}` | the TL/AD model: P3a's binary64 window with WRFPLUS's simplified physics, linearised about the forecast (window, default: WRFDA's); or WRFPLUS's enable_identity (identity, FGAT-like). On Metal the run with the forecast reruns in a host-backend child process (CPU binary64) |
 | `--trajectory {forecast,fgat}` | loop 1's slot first guesses: woof's forecast (default without --fgat-first-guess) or the --fgat-first-guess files (default with them); later loops always rerun the forecast |
+| `--var4d-adaptive-step` | allow the namelist's use_adaptive_time_step: loop 1's forecast chooses the steps, and the later loops, the TL and the AD repeat them (woof's own: WRFDA has no reference for it) |
 | `--var4d-bin` | WRFDA var4d_bin in seconds (default: the window over the slots); must divide the window and be divisible by the time step |
 | `--var4d-hybrid-increment {add,wrfda}` | hybrid 4D-Var (--4dvar with --ensemble-member/--ep-dir): the analysis is the background plus the static and the ensemble increment (add, default: a correction), or plus the static increment only (wrfda: what WRFDA 4.7.1/4.8.1 write, da_solve.inc:1030-1033; the word-exact parity setting) |
 | `--var4d-lbc` | WRFDA var4d_lbc: the boundary at the window's end in the control (needs --var4d-lbc-first-guess and --var4d-lbc-out) |
 | `--var4d-lbc-end {total,last,wrfda}` | var4d_lbc's ana02: fg02 plus every loop's end increment (default), the last loop's, or none (fg02 itself, the ana02 WRFDA 4.7.1/4.8.1 writes) |
 | `--var4d-lbc-first-guess` | var4d_lbc's first guess at the window's end (WRFDA's fg02) |
 | `--var4d-lbc-out` | var4d_lbc: directory (must not exist) for wrfvar_output, ana02 (the end-of-window analysis) and, with --boundary, the updated wrfbdy_d01 (WRFDA's da_update_bc: the first record's tendency runs to ana02) |
+| `--var4d-multi-interval` | allow a window past the boundary file's first interval (woof's own: WRFDA stops there) |
 | `--var4d-ph {zero,hydrostatic}` | the TL start's g_ph: zero as WRFDA (default) or the opt-in hydrostatic g_ph |
 | `--var4d-press {wrfda,dnw}` | da_transfer_xatowrftl's g_p integration: WRFDA's (default, word-exact) or the opt-in dnw correction |
 | `--varbc-in` | WRFDA VARBC.in; default: a cold start for every sensor |

@@ -239,6 +239,87 @@ def test_goes_hour_npz_round_trip(tmp_path):
     assert [s.time for s in back] == [s.time for s in scans]
 
 
+def _covered(window, cells, hidden_hours, *, seen_pixels=100):
+    """Give ``window`` a quality mask: ``cells`` fully seen except in ``hidden_hours``."""
+    grid = geo.ShapeGrid(0.25)
+    numbers = np.sort(np.array([r * grid.nlon + c for r, c in cells], np.int64))
+    for h in range(24):
+        seen = np.full(numbers.size, 0 if h in hidden_hours else seen_pixels, np.int64)
+        window.coverage[h] = (numbers, seen, seen_pixels - seen)
+    return window
+
+
+def _solar(_longitude):
+    return 1.0 + np.cos(2 * np.pi * (np.arange(24) - 22) / 24)
+
+
+def test_unseen_hours_take_the_scaled_solar_curve_and_seen_quiet_hours_stay_zero():
+    fire = (34.2, -118.1, _peaked(21))
+    cell = _cell(34.2, -118.1)
+    hidden = (2, 3, 4, 23)
+    window = _covered(_window("goes-west", -137.2, [fire]), [cell], hidden)
+    plain = geo.build_profiles({"goes-west": window}, [cell]).chosen[cell][0]
+    assert all(plain[h] == 0 for h in hidden)          # today's words: cloud reads as no fire
+    profiles = geo.build_profiles({"goes-west": window}, [cell], solar=_solar)
+    profile = profiles.chosen[cell][0]
+    assert profile.mean() == pytest.approx(1.0, abs=1e-15)
+    solar = _solar(0)
+    seen = [h for h in range(24) if h not in hidden]
+    ratio = _peaked(21)[seen].sum() / solar[seen].sum()
+    expected = _peaked(21).astype(float)
+    expected[list(hidden)] = solar[list(hidden)] * ratio
+    assert profile == pytest.approx(expected / expected.mean())
+    assert profile[0] == 0 and profile[10] == 0        # seen, no fire
+    assert profile[23] > 0                             # not seen
+    assert profiles.unseen[cell] == (4, 2000, 400)
+    assert geo.unseen_report(profiles) == {
+        "shape_cells": 1, "hours_filled_fraction": round(4 / 24, 4),
+        "pixels_unseen_fraction": round(400 / 2400, 4), "shape_cells_without_quality_mask": 0}
+
+
+def test_an_hour_with_a_detection_is_kept_and_a_hidden_day_keeps_the_solar_curve():
+    fire = (34.2, -118.1, _peaked(21))
+    cell = _cell(34.2, -118.1)
+    window = _covered(_window("goes-west", -137.2, [fire]), [cell], (21,))
+    profile = geo.build_profiles({"goes-west": window}, [cell], solar=_solar).chosen[cell][0]
+    assert profile[21] == pytest.approx(200.0 / _peaked(21).mean())
+    window = _covered(_window("goes-west", -137.2, [fire]), [cell], tuple(range(19)))
+    profiles = geo.build_profiles({"goes-west": window}, [cell], solar=_solar)
+    assert profiles.fallback == {cell: 8} and not profiles.chosen
+
+
+def test_without_a_quality_mask_scanned_hours_count_as_seen():
+    fire = (34.2, -118.1, _peaked(21))
+    cell = _cell(34.2, -118.1)
+    windows = {"goes-west": _window("goes-west", -137.2, [fire])}
+    profiles = geo.build_profiles(windows, [cell], solar=_solar)
+    assert profiles.chosen[cell][0] == pytest.approx(geo.build_profiles(windows, [cell]).chosen[cell][0])
+    assert geo.unseen_report(profiles)["shape_cells_without_quality_mask"] == 1
+
+
+def test_mask_classes_sort_into_seen_unseen_and_excluded():
+    spec = geo._source("goes-east")
+    #                 fire low clear | cloud glint missing no-background | off-earth LZA water fill
+    mask = np.array([10, 15, 100, 200, 60, 127, 170, 40, 50, 151, -99, 100])
+    cells = np.array([0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, -1])
+    seen, unseen = geo.scan_coverage(mask, cells, spec, 3)
+    assert seen.tolist() == [2, 1, 0] and unseen.tolist() == [2, 2, 0]
+    packed = geo.pack_coverage(seen, unseen)
+    assert [a.tolist() for a in packed] == [[0, 1], [2, 1], [2, 2]]
+
+
+def test_observability_reaches_the_window(tmp_path):
+    spec = geo._source("goes-west")
+    asked = []
+
+    def fetch(spec, hour, cache, *, observability=False):
+        asked.append(observability)
+        scan = geo.Scan(hour + timedelta(minutes=5), np.zeros(0), np.zeros(0), np.zeros(0), -137.0)
+        return [scan], (np.array([7]), np.array([3]), np.array([1]))
+    window = geo.load_goes_window(spec, HOURS, cache=tmp_path, fetch_hour=fetch, observability=True)
+    assert all(asked) and window.coverage[5][2].tolist() == [1]
+
+
 def _smoke_cfg(**overrides):
     from woof.config import RunConfig
     values = dict(nx=12, ny=10, nz=6, dx=3000.0, dy=3000.0, ztop=12000.0,
@@ -278,7 +359,8 @@ def test_identity_binds_the_choice():
         restart._require_config_match(stored, cfg, "geo-changed")
 
 
-def test_trailing_planes_take_the_geo_shape_for_mass_and_plume_frp(monkeypatch):
+@pytest.mark.parametrize("mode", ["geo_frp", "geo_frp_seen"])
+def test_trailing_planes_take_the_geo_shape_for_mass_and_plume_frp(monkeypatch, mode):
     """The fire step's hourly planes: a fire with a geostationary profile is
     its daily mean times that profile (mass and plume FRP alike, so the day
     sums to the daily total); a fire beyond the disks keeps the solar curve;
@@ -310,7 +392,7 @@ def test_trailing_planes_take_the_geo_shape_for_mass_and_plume_frp(monkeypatch):
     frames = SimpleNamespace(reference_time=start, available_hours=lambda s, f: frozenset(day), at=at)
     met = {"xlat": cp.asarray(lat), "xlong": cp.asarray(lon)}
     ctx = SimpleNamespace(state=SimpleNamespace(chem=SimpleNamespace()), met=met.__getitem__,
-                          cfg=SimpleNamespace(fire_diurnal_profile="geo_frp"))
+                          cfg=SimpleNamespace(fire_diurnal_profile=mode))
     source = SimpleNamespace(name="gbbepx", time={"latency_s": 100800.0, "cadence_s": 86400},
                              grid={"listing": {}}, variables={"PM25": {"fire": {"diurnal_peak_local_solar_hour": 14.8333}}})
     total = np.zeros(3)

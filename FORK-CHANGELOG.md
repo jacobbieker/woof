@@ -14,6 +14,10 @@ releases and is kept as upstream wrote it.
   the ice-free child's zero over the parent's whole column, for a one-way Kessler band under
   `[experiment] feedback = 1` as well. Every other two-way mixed band is still refused by name. No
   default change.
+- Hex MPAS suite route: `--physics solar_sites=FILE` and `solar_history=1` (opt-in), as on the
+  WOOF column route. The per-site PV sidecar (`solar_d01_<time>.nc`) is the WRF core's window on
+  the nearest cells; the solar fields join the default `output` stream. One card, RRTMG
+  shortwave, fixed mesh; other run modes are refused by name. No default change.
 - Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
   shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
   They are the band's own.

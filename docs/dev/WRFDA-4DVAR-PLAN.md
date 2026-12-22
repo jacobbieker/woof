@@ -746,9 +746,9 @@ observation type of 3D-Var, FGAT and 4D-Var; docs/var.md, "Lightning", has the m
   (`validate_km_opt`), so `--nl-model window` makes the window's own
   binary64 run the nonlinear model, as the L1 harness
   (tests/_var4d_l1_case.py) does.
-- **Not ported here.** A window longer than one boundary interval, and an
-  adaptive time step (both refused). Each is a forecast feature, not a DA
-  one.
+- **woof's own, opt-in (2026-12-21; docs/var.md).** A window longer than one
+  boundary interval (`--var4d-multi-interval`) and an adaptive time step
+  (`--var4d-adaptive-step`); both are refused without the flag.
 - **Slots for the other 4D items.** `_var4d_kwargs` in `woof/var_cli.py`
   still refuses `--var4d-lbc`, `--jcdfi-use`, `--multi-inc`, the radiances
   and the hybrid by name. Each one's flag goes in `_VAR4D_FLAGS` and its
@@ -904,11 +904,12 @@ WRFDA's `multi_inc` (MRI-4DVar). `var/da` and `var/mri4dvar` are the same in
   (`tests/_var4d_mi.py`); numbers in docs/var.md.
   4.7.1: J0 5.2e-4, final J 6.6e-4, increments >= 0.99928. 4.8.1 (`wrf_481`):
   J0 5.4e-4, final J 7.1e-4, winds/T/QVAPOR >= 0.99923 but MU/PH/PSFC 0.99722;
-  the 4.8.1 mass-field gap on the thinned grid is open (bound 0.995 there).
+  explained 2026-12-21: WRFPLUS 4.8.1's TL/AD keep 4.7.1's relaxation, and with that TL the mass
+  fields reach 0.99929 or better (docs/var.md).
 - **Refused**: `max_ext_its > 1` (the multi-resolution outer loops are the
-  csh driver's), radiances (per-sensor files), lightning (WRFDA's
-  `gts_omb.NNN.lightning`), `var4d_lbc`, the hybrid and `xb_override`, unported observation types. **Not ported**: the driver,
-  `var4d_lbc`'s `fg02` regridding, `use_inverse_squarerootb` /
+  csh driver's), radiances (per-sensor files), 4DEnVar, `xb_override`, unported observation types.
+  Lifted since: lightning (WRFDA's own file does not work, docs/var.md), `var4d_lbc` and the hybrid
+  (stage 2). **Not ported**: the driver, `use_inverse_squarerootb` /
   `use_interpolate_cvt` (`da_vp_bilin`, `da_vp_split`). `da_bdy` ignores
   `hybrid_opt`; 4D-Var refuses `hybrid_opt > 0` anyway.
 - **Case domains**: 98x98 and 102x102 cannot be thinned (97 and 101 are

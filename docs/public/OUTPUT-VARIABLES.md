@@ -646,6 +646,12 @@ RRTMG and RTE+RRTMGP compute, WRF's `SWDOWNC`). It is off by default
 because it adds output bytes. Same-host multi-card runs and local time
 stepping are refused by name.
 
+An MPAS v8.4.2 suite (`--physics-suite convection_permitting`, RRTMG
+shortwave) writes the same sidecar from its own surface words, sampled at
+the end of every step. `--physics solar_history=1` adds the MPAS fields
+`swdnb`, `swddir`, `swddni`, `swddif`, `coszr` and `swdnbc` to its default
+`output` stream. A window open at a checkpoint starts afresh on a resume.
+
 ## Wind maxima and gusts
 
 With `nwp_diagnostics = 1` (`&time_control`, or the RunConfig key of the

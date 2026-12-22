@@ -461,7 +461,7 @@ def test_fit_keeps_fourd_lightning_apart():
 # --------------------------------------------------------------------------- the CLI
 def _args(**kw):
     a = dict(lightning_obs=None, fgat_lightning_obs=[], lightning_use="w,div,qv", min_flashrate=None,
-             lightning_min_rh=None, fgat_obs=[])
+             lightning_min_rh=None, fgat_obs=[], multi_inc=0)
     a.update(kw)
     return types.SimpleNamespace(**a)
 

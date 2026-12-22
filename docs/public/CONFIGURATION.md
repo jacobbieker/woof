@@ -1333,10 +1333,19 @@ and are never handed to the engine:
 | `solar_sites` | off | a PV-system CSV path | the `[output] solar_sites` window and its `solar_d01_<time>.nc` sidecar on the mesh's cells (see [OUTPUT-VARIABLES.md](OUTPUT-VARIABLES.md#solar-site-pv-power-non-wrf)) |
 | `solar_history` | 0 | 0, 1 | 1 adds `swddir`, `coszr` and `swdownc` to every history frame |
 
-Both need the generic seam. With no engine setting in the selection they
-are refused by name, and the refusal names `swint_opt` as the remedy. The
-MPAS suite route (`--physics-backend mpasphys`), same-host multi-card runs
-and local time stepping refuse them too. The `woof hex regional` rows
+On WOOF's physics both need the generic seam. With no engine setting in
+the selection they are refused by name, and the refusal names `swint_opt`
+as the remedy. Same-host multi-card runs and local time stepping refuse
+them too.
+
+An MPAS v8.4.2 suite (`--physics-suite convection_permitting`) takes the
+same two keys with the RRTMG shortwave. The window samples `swdnb`,
+`swddni`, `swddif`, `t2m`, `u10`, `v10`, `sfc_albedo`, `snownc` and
+`swdnbc` after every step; the irradiance is the last radiation call's.
+`solar_history = 1` adds `swdnb`, `swddir`, `swddni`, `swddif`, `coszr`
+and `swdnbc` to the default `output` stream; a streams file of your own
+names them itself. `solar_sites` is refused by
+name with same-host cards, local time stepping and a moving region. The `woof hex regional` rows
 `solarfarm-1km` and `solarfarm-3km` carry WRF-Solar's physics on a
 variable-resolution cut centred on the point:
 - Thompson microphysics;
@@ -2253,6 +2262,8 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
   `--restart` resumes the same start without reading observations; a `--restart` of a run that was not
   started with `--snow-da oi` refuses it. If no report is found, a warning names why (including a store
   that ends before the start) and the input's snow is kept.
+- **Store quality flags.** `WOOF_WIS2_QC=1` (off by default) drops depths the store flags as outside the
+  physical or plausible range; the count goes to stderr.
 - **Limitation.** The store's snow depth starts 2026-10-06 and runs as far as its last partition (through
   2026-12-21 when checked). Starts outside that range find no observation, and the warning names the
   store's last date.

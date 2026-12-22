@@ -110,6 +110,8 @@ def test_var4d_kwargs_jcdfi(tmp_path):
 @pytest.mark.parametrize("extra, match", [
     (("--4dvar", "--tl", "identity", "--var4d-lbc"), "--var4d-lbc needs --var4d-lbc-first-guess"),
     (("--var4d-lbc",), "--var4d-lbc need --4dvar"),
+    (("--var4d-multi-interval",), "--var4d-multi-interval need --4dvar"),
+    (("--var4d-adaptive-step",), "--var4d-adaptive-step need --4dvar"),
     (("--4dvar", "--tl", "identity", "--var4d-lbc-end", "wrfda"), "--var4d-lbc-end need --var4d-lbc"),
     (("--jcdfi-use",), "--jcdfi-use need --4dvar"),
     (("--4dvar", "--jcdfi-penalty", "1000"), "--jcdfi-penalty need --jcdfi-use or --jcdfi-diag"),
@@ -119,8 +121,7 @@ def test_var4d_kwargs_jcdfi(tmp_path):
     (("--4dvar", "--omb-dir", "omb"), "--omb-dir needs --multi-inc 1 or 2"),
     (("--4dvar", "--multi-inc", "2", "--omb-dir", "/nonexistent-omb"), "is not a directory"),
     (("--4dvar", "--multi-inc", "1", "--omb-dir", "omb"), "drop --be"),
-    (("--4dvar", "--multi-inc", "2", "--omb-dir", ".", "--fgat-lightning-obs", "ob01.lightning"),
-     "with lightning"),
+    (("--4dvar", "--multi-inc", "2", "--omb-dir", ".", "--4denvar"), "--multi-inc 2 with --4denvar"),
     (("--var4d-bin", "3600"), "--var4d-bin need --4dvar"),
     (("--time-step", "60", "--var4d-ph", "hydrostatic"), "--time-step, --var4d-ph need --4dvar"),
     (("--4dvar", "--var4d-bin", "5000"), "4DVAR assimilation window must be evenly divisible by var4d_bin"),
@@ -136,6 +137,8 @@ def test_var4d_kwargs_jcdfi(tmp_path):
     (("--wrfvar-output", "x.nc"), "--wrfvar-output need --4dvar"),
     (("--4dvar", "--tl", "identity", "--scheme", "mu_relax_generation=wrf_471"), "this run has no forecast"),
     (("--4dvar", "--tier", "oracle"), "use --tier reference"),
+    (("--4dvar", "--tl", "identity", "--var4d-adaptive-step"), "loop 1 runs no forecast to choose the steps"),
+    (("--4dvar", "--var4d-adaptive-step", "--jcdfi-use"), "weights are for equal steps"),
 ])
 def test_door_refuses_by_name_before_reading_fields(tmp_path, capsys, extra, match):
     obs, fgs = _files(tmp_path)
@@ -259,11 +262,13 @@ def test_forecast_plan_and_its_refusals(tmp_path, capsys, monkeypatch):
     assert not (tmp_path / "out").exists()
 
 
-def test_door_hands_the_forecast_to_analyse(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize("multi", (False, True))
+def test_door_hands_the_forecast_to_analyse(tmp_path, capsys, monkeypatch, multi):
     """The door's wiring (fakes for the forecast and the analysis): the forecast's slots are
     ``fgat``, its window model ``var4d.model``, its rerun ``var4d.nl_model`` with outer
     loops; the analysis is written as WRFDA's wrfvar_output and the bundle's notes carry
-    each loop's J; the temporary work directory is removed."""
+    each loop's J; the temporary work directory is removed.  ``--var4d-multi-interval``
+    reaches the forecast model, the recipe and ``--var4d-lbc-out``'s boundary."""
     import types
 
     from woof import backend
@@ -297,10 +302,12 @@ def test_door_hands_the_forecast_to_analyse(tmp_path, capsys, monkeypatch):
         seen.update(kw, obs=obs_)
         cg = [CGResult(it=i, xhat=None, j=[10.0 / i, 5.0 / i], g=[2.0, 1.0], iterations=1, j_final=5.0 / i,
                        g_final=1.0, lines=[f" minimize_cg {i:4d}"]) for i in (1, 2)]
-        return types.SimpleNamespace(cg=cg, wrf={"T": 1}, nobs=3, timings={"minimise_s": 0.0}, radiance=None)
+        return types.SimpleNamespace(cg=cg, wrf={"T": 1}, nobs=3, timings={"minimise_s": 0.0}, radiance=None,
+                                     lbc={"wrf": {}})
 
     written = {}
     monkeypatch.setattr(N, "ForecastModel", FakeModel)
+    monkeypatch.setattr(A, "write_var4d_lbc", lambda *a, **kw: written.update(lbc=kw) or {})
     monkeypatch.setattr(A, "analyse", fake_analyse)
     monkeypatch.setattr(A, "write_analysis_file", lambda fg, wrf, out: written.setdefault("wrfvar", Path(out)))
 
@@ -311,8 +318,12 @@ def test_door_hands_the_forecast_to_analyse(tmp_path, capsys, monkeypatch):
 
     monkeypatch.setattr(A, "write_bundle", fake_bundle)
     argv = _forecast_argv(tmp_path, obs, "--var4d-bin", "3600", "--max-ext-its", "2", "--ntmax", "50,75",
-                          "--wrfvar-output", str(tmp_path / "wrfvar_output"), first=fgs[0])
+                          "--wrfvar-output", str(tmp_path / "wrfvar_output"), "--var4d-lbc",
+                          "--var4d-lbc-first-guess", str(fgs[6]), "--var4d-lbc-out", str(tmp_path / "lbc"),
+                          *(("--var4d-multi-interval",) if multi else ()), first=fgs[0])
     assert main(argv) == 0, capsys.readouterr().err
+    assert made["multi_interval"] is multi and written["lbc"]["end_record"] == ("any" if multi else "first")
+    assert written["recipe"]["var4d"].get("multi_interval", False) is multi
     assert seen["fgat"] == ["s%d" % n for n in range(7)] and seen["max_ext_its"] == 2
     assert seen["ntmax"] == [50, 75]
     v = seen["var4d"]
@@ -421,6 +432,83 @@ def _cli_lane(lane: Path, tmp_path: Path, loops: int, *extra) -> dict:
     print(f"{lane.name} increment vs WRFDA: " + ", ".join(
         f"{k} corr {v['corr']:.4f} rms {v['rms_ratio']:.3f}" for k, v in res["final"].items() if "corr" in v))
     return res
+
+
+@pytest.mark.parametrize("kind", ["", "lbc", "ens"])
+def test_cli_multi_inc_against_wrfda(tmp_path, kind):
+    """``woof var --4dvar --multi-inc 1`` then ``2`` and ``multi_inc bilin`` against WRFDA's
+    three stages (``tools/wrfda_oracle/run_multi_inc.sh NAME``, ``WOOF_WRFDA_MULTI_INC_RUN`` =
+    ``$W/run/NAME``), to test_var_outer4d.test_multi_inc_against_wrfda's tolerances: here stage 2
+    reads woof's own stage-1 files, not WRFDA's.  ``lbc`` / ``ens``: stage 2 with ``var4d_lbc`` /
+    the hybrid (``NAME-s2lbc``, ``NAME-s2ens``, the same script)."""
+    import re
+    import subprocess
+    import sys
+
+    import test_var_outer4d as T
+    from tests._var4d_l1 import cg_lines, increment_agreement
+    from woof.da.var.analysis import read_first_guess
+
+    d = os.environ.get("WOOF_WRFDA_MULTI_INC_RUN")
+    if not d:
+        pytest.skip("WOOF_WRFDA_MULTI_INC_RUN is not set")
+    if os.environ.get("WOOF_TEST_VAR4D_BACKEND") not in ("cuda", "host", "mlx"):
+        pytest.skip("the CLI's multi_inc gate runs on CUDA, the host or Metal (WOOF_TEST_VAR4D_BACKEND)")
+    prep, s1, s2 = (Path(f"{d}-{x}") for x in ("prep", "s1", f"s2{kind}"))
+    if not s2.is_dir():
+        pytest.skip(f"no {s2.name} lane (run_multi_inc.sh STAGE2)")
+    gen = os.environ.get("WOOF_VAR4D_GENERATION", "wrf_471")
+    root = Path(__file__).resolve().parents[1]
+    env = dict(os.environ, WOOF_BACKEND=os.environ["WOOF_TEST_VAR4D_BACKEND"], PYTHONPATH=str(root), **STRICT)
+
+    def run(*argv):
+        done = subprocess.run([sys.executable, "-m", *argv], capture_output=True, text=True, env=env, timeout=6 * 3600)
+        assert done.returncode == 0, done.stderr[-4000:]
+
+    def door(stage, lane, *extra):
+        obs = [a for n in range(1, 8) for a in ("--fgat-obs", str(lane / f"ob{n:02d}.ascii"))]
+        run("woof", "var", "--4dvar", "--multi-inc", str(stage), "--omb-dir", str(tmp_path / "omb"),
+            "--first-guess", str(lane / "fg"), "--boundary", str(lane / "wrfbdy_d01"), "--namelist",
+            str(lane / "namelist.input"), "--var4d-bin", "3600", "--time-step",   # the crop keeps the parent's DT
+            re.search(r"\btime_step\s*=\s*(\d+)", (lane / "namelist.input").read_text(), re.I).group(1),
+            "--nl-model", "window", "--work",
+            str(tmp_path / f"work{stage}"), *_generation(gen), *obs, *extra)
+
+    door(1, s1)
+    assert sorted(p.name for p in (tmp_path / "omb").iterdir()) == sorted(p.name for p in s1.glob("gts_omb.*"))
+    extra = []
+    if kind == "lbc":
+        extra = ["--var4d-lbc", "--var4d-lbc-first-guess", str(s2 / "fg02"), "--var4d-lbc-out", str(tmp_path / "lbc")]
+    elif kind == "ens":
+        nml = (s2 / "namelist.input").read_text()
+        value = {k: re.search(rf"\b{k}\s*=\s*([\d.]+)", nml, re.I).group(1)
+                 for k in ("ensdim_alpha", "je_factor", "alpha_corr_scale", "alpha_vertloc_opt")}
+        extra = ["--ep-dir", str(s2 / "ep"), "--ensdim-alpha", value["ensdim_alpha"], "--je-factor",
+                 value["je_factor"], "--alpha-corr-scale", value["alpha_corr_scale"], "--alpha-vertloc-opt",
+                 value["alpha_vertloc_opt"], "--var4d-hybrid-increment", "wrfda"]
+    an = tmp_path / "an_lores"
+    door(2, s2, "--be", str(s2 / "be.dat"), "--out", str(tmp_path / "bundle"), "--ntmax", "50", "--check-rh", "0",
+         "--log", str(tmp_path / "cg.log"), "--wrfvar-output", str(an), *extra)
+    w = cg_lines((tmp_path / "cg.log").read_text().splitlines())
+    f = cg_lines((s2 / "wrfda.out").read_text(errors="replace").splitlines())
+    fg = read_first_guess(s2 / "fg")
+    incs = {"stage2": increment_agreement(fg, read_first_guess(an).fields, s2 / "wrfvar_output")}
+    if not kind:
+        run("woof.da.var.multi_inc", "bilin", "-fg_lores", str(s2 / "fg"), "-an_lores", str(an), "-fg_hires",
+            str(prep / "fg_hires"), "-ns", "3", "-o", str(tmp_path / "an_hires"))
+        incs["stage3"] = increment_agreement(read_first_guess(prep / "fg_hires"),
+                                             read_first_guess(tmp_path / "an_hires").fields,
+                                             prep / "wrfvar_output_hires")
+    print(f"multi_inc {kind or 'plain'} {gen}: J0 {w[0][2]:.2f}/{f[0][2]:.2f} |g0| {w[0][3]:.2f}/{f[0][3]:.2f} "
+          f"J {w[-1][2]:.2f}/{f[-1][2]:.2f} lines {len(w)}/{len(f)} " + json.dumps(incs))
+    assert w[0][2] == pytest.approx(f[0][2], rel=T.MI_J0_RTOL)
+    assert w[0][3] == pytest.approx(f[0][3], rel=T.MI_G0_RTOL)
+    assert w[-1][2] == pytest.approx(f[-1][2], rel=T.MI_JF_RTOL)
+    assert abs(len(w) - len(f)) <= T.MI_ITER_SLACK
+    for stage, inc in incs.items():
+        for k, r in inc.items():
+            bound = T.MI_MASS_CORR[gen] if k in ("MU", "PH", "PSFC") else T.MI_INC_CORR
+            assert r["corr"] > bound and abs(r["rms_ratio"] - 1.0) < T.MI_INC_RMS, (stage, k, r)
 
 
 def _check_cg(res: dict, loops: int, j0, g0, jf, slack) -> None:
