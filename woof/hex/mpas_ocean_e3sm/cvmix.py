@@ -44,7 +44,7 @@ from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean import cvmix_v842, tend_tracer_v842
 from woof.hex.mpas_ocean.tend_v842 import launch_options
 
-from . import constants
+from . import constants, land_ice
 
 #: config_cvmix_background_scheme, as ocn_vmix_cvmix_init's cases
 BACKGROUNDS = {
@@ -233,7 +233,10 @@ def mixing_inputs(*, mesh: dict, layer_thickness, tracers: dict, tracers_level1,
         i32(flux["index_temperatureSurfaceFlux"]), i32(flux["index_salinitySurfaceFlux"]),
         real(configs["config_flux_attenuation_coefficient"]),
         real(configs["config_flux_attenuation_coefficient_runoff"]),
-        real(constants.framework_constants(configs)["gravity"]), real(constants.OCEAN["rho_sw"])))
+        real(constants.framework_constants(configs)["gravity"]), real(constants.OCEAN["rho_sw"]),
+        f["surfaceThicknessFluxSubglacialRunoff"] if land_ice.runoff_on(configs) else f["surfaceThicknessFluxRunoff"],
+        m["maxLevelCell"], i32(land_ice.runoff_on(configs)), i32(land_ice.kpp_location(configs)),
+        real(configs.get("config_flux_attenuation_coefficient_subglacial_runoff", 0.001))))
 
 
 def _parameters(configs: dict):
@@ -286,8 +289,11 @@ def coefs_build(*, mesh: dict, state: dict, diagnostics: dict, forcing: dict, co
             d["tangentialVelocity"], d["layerThicknessEdgeMean"], m["maxLevelEdgeTop"], m["fCell"]))
         langmuir, ice = forcing.get("langmuirNumber"), forcing["iceFraction"][:n]
         if langmuir is not None and not configs.get("config_use_cvmix_fixed_boundary_layer", False):
-            # nothing reads it without the wave options: E3SM's "no waves" value under the ice
-            langmuir[:n] = cp.where(ice < 0.05, langmuir[:n], 1.0e10)
+            # nothing reads it without the wave options: E3SM's "no waves" value under the sea and land ice
+            open_water = ice < 0.05
+            if land_ice.pressure_on(configs):
+                open_water &= forcing["landIceMask"][:n] == 0
+            langmuir[:n] = cp.where(open_water, langmuir[:n], 1.0e10)
     if configs.get("config_cvmix_use_BLD_smoothing", True):
         smooth = d["boundaryLayerDepthSmooth"]
         # E3SM's smoothing cuts the loops after it to nCellsArray(2), as v8.4.2's
