@@ -9,9 +9,12 @@ releases and is kept as upstream wrote it.
 
 - **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)
   with `feedback = 1`: the parent keeps its own ice, snow, graupel and ice number under the nest, at
-  the start and at every feedback. It was set to zero there, though Kessler carries no ice. WRF has
-  no such pair (it gives every domain the innermost `mp_physics`). Other pairs, one-way nests and
-  partial-depth bands are unchanged.
+  the start and at every feedback, and the parent's microphysics is held on the columns the nest feeds
+  back. The ice was set to zero there, though Kessler carries none. New key `nest_keeps_parent_ice`
+  (correct-mode finding FQ22): on in correct mode, off in exact mode, which keeps the zero. WRF has no
+  such pair (it gives every domain the innermost `mp_physics`). Other pairs, one-way nests and
+  partial-depth bands are unchanged. To resume an older checkpoint of a tree with a Kessler nest, set
+  the key to `false` on that nest.
 - Warning: a two-way partial-depth Kessler band under a Thompson parent now warns when the configuration loads. Where
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result

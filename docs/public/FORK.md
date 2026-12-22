@@ -3974,6 +3974,25 @@ partial-depth band takes the same mapping one-way, or two-way for Kessler
 under Thompson (below). Two-way under Thompson (`mp_physics` 1 under 8), at
 either depth, the parent keeps its own ice, snow, graupel and ice number.
 
+Under a full-depth nest the parent's microphysics is also held on the
+columns the nest feeds back (`nest_keeps_parent_ice`, on in correct mode).
+Otherwise the parent freezes the nest's supercooled water, keeps the ice and
+is handed the water again: a supercell went non-finite in 90 steps. Rain on
+the parent under the nest is the nest's, equal to its mean over each parent
+cell. The kept ice moves with the wind but does not fall, melt or grow until
+it leaves the nest, so the nest suits storms less well than Thompson does.
+
+| two-way nest under a Thompson supercell, 2 h | water error, share of the rain | total rain | ice at the end |
+|---|---|---|---|
+| Kessler, parent's ice kept and microphysics held | +4.6% | 1.08e11 kg | 2.05e10 kg |
+| Kessler, parent's ice zeroed (exact mode, and before) | -2.0% | 1.01e11 kg | 1.92e10 kg |
+| Thompson | -0.3% | 0.96e11 kg | 2.46e10 kg |
+
+A second storm (straight wind shear, 90 min) gave +10% against -0.8% with
+Thompson in the nest; an ice cloud without rain closed to 3e-6 of its water
+in 90 min. Use Thompson in a nest that must close the water budget of a deep
+storm.
+
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 
 This is `obstacle_opt = 1` plus chem moved out of solid cells at every

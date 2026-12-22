@@ -487,7 +487,12 @@ feedback modes. Native WRF itself sets all microphysics selectors to the
 innermost domain's value; mixed-scheme closure is a WOOF-ArWen extension.
 A two-way Kessler child under a Thompson parent (`mp_physics` 1 under 8)
 does not write the parent's ice, snow, graupel or ice number: Kessler carries
-none, and the parent keeps its own.
+none, and the parent keeps its own. A full-depth child also holds the
+parent's microphysics on exactly the columns it feeds back
+(`nest_keeps_parent_ice`, on in correct mode). There the surface rain,
+radar reflectivity and latent heating are the child's. The effective radii
+radiation reads are the parent scheme's, from the child's liquid and the
+kept ice.
 
 ## Microphysics (`mp_physics`)
 
