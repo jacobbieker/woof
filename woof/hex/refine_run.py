@@ -2,9 +2,9 @@
 
 The run is a chain of forecast segments, one per mesh epoch.  At an adapt time the running segment stops at a history
 frame and seals its state (:mod:`woof.hex.moving_control`, the moving run's own stop), and the next segment resumes on
-the next epoch through the exact-carry remap (:mod:`woof.hex.refine_transfer`).  Nothing decides here: the case names
-its adapts and their times, so a run is a replay of its own schedule, and every epoch can be prepared before the first
-step.  Deciding from the run's own fields is a later phase.
+the next epoch through the exact-carry remap (:mod:`woof.hex.refine_transfer`).  A case with a
+``schedule`` names its adapts and their times, so every epoch is prepared before the first step.  A case with
+``amr.when`` and ``amr.patch`` instead decides them from the run's own looks (:mod:`woof.hex.refine_live`).
 
 The case (JSON)::
 
