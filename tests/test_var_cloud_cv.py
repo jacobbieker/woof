@@ -265,13 +265,18 @@ CASES = {"qcw": ("qcw", 1e-3, {}), "qrn": ("qrn", 1e-3, {}), "qci": ("qci", 1e-3
          "qgr": ("qgr", 1e-3, {}), "qcw-mp3": ("qcw", 1e-3, {}),
          "qci-neg": ("qci", -1e-3, dict(cloud_var_scaling=(1.0, 1.0, 4.0, 1.0, 1.0),
                                         cloud_len_scaling=(1.0, 1.0, 2.5, 1.0, 1.0)))}
+#: option 2's: each where the ensemble's statistics have spread (the level is the last number)
+CASES2 = {"qcw": ("qcw", 5e-5, {}, 5.3), "qrn": ("qrn", 5e-5, {}, 7.3), "qci": ("qci", 5e-5, {}, 16.3),
+          "qsn": ("qsn", 5e-5, {}, 13.3), "qgr": ("qgr", 5e-5, {}, 13.3),
+          "qci-neg": ("qci", -5e-5, dict(CASES["qci-neg"][2], cloud_max_vert_var=(99.0, 99.0, 70.0, 99.0, 99.0)),
+                      16.3)}
 
 
-def _case(name) -> Path:
+def _case(name, option) -> Path:
     d = os.environ.get("WOOF_WRFDA481_CLOUD_DIR")
-    if not d or not (Path(d) / f"cv3-pseudo-{name}" / "wrfvar_output").is_file():
+    if not d or not (Path(d) / f"cv{option}-pseudo-{name}" / "wrfvar_output").is_file():
         pytest.skip("WOOF_WRFDA481_CLOUD_DIR is not set, or lacks the case")
-    return Path(d) / f"cv3-pseudo-{name}"
+    return Path(d) / f"cv{option}-pseudo-{name}"
 
 
 def _log(path: Path) -> dict:
@@ -290,15 +295,15 @@ def _fields(path: Path) -> dict:
         return {n: np.asarray(nc.variables[n][0]).T.astype(np.float64) for n in FIELDS if n in nc.variables}
 
 
-def _check(name, tier, rtol):
+def _check(name, option, tier, rtol):
     from woof.da.var.analysis import analyse
     from woof.da.var.pseudo_wrfda import pseudo_obs
 
-    d = _case(name)
-    var, val, scaling = CASES[name]
+    d = _case(name, option)
+    var, val, settings, z, err = (*CASES[name], 15.3, 5e-4) if option == 3 else (*CASES2[name], 2e-5)
     o = _log(d / "wrfda.out")
-    r = analyse(d / "be.dat", pseudo_obs(var, 40.4, 30.6, 15.3, val, 5e-4), d / "fg", tier=tier,
-                be_config=BeConfig(cloud_cv_options=3, **scaling))
+    r = analyse(d / "be.dat", pseudo_obs(var, 40.4, 30.6, z, val, err), d / "fg", tier=tier,
+                be_config=BeConfig(cloud_cv_options=option, **settings))
     c = r.cg[-1]
     assert c.iterations == o["iterations"]
     for got, want in ((c.j[0], o["j0"]), (c.g[0], o["g0"]), (c.j_final, o["j_final"])):
@@ -315,17 +320,18 @@ def _check(name, tier, rtol):
             assert corr >= 0.999999, (n, corr)
     want = dict(zip(HYDRO_KEYS, FIELDS[8:]))[var]
     assert changed == [want]
-    print(f"{name} ({tier}): J0 {c.j[0]:.15e} |g0| {c.g[0]:.15e} J {c.j_final:.15e}; {want} max|d| "
+    print(f"option {option} {name} ({tier}): J0 {c.j[0]:.15e} |g0| {c.g[0]:.15e} J {c.j_final:.15e}; {want} max|d| "
           f"{np.max(np.abs(r.wrf[want] - theirs[want])):.2e} of {np.max(np.abs(theirs[want])):.2e}")
 
 
-@pytest.mark.parametrize("name", sorted(CASES))
-def test_pseudo_reference_tier_against_wrfda(name):
-    _check(name, "reference", 1e-12)
+@pytest.mark.parametrize("option, name", [(3, n) for n in sorted(CASES)] + [(2, n) for n in sorted(CASES2)])
+def test_pseudo_reference_tier_against_wrfda(option, name):
+    _check(name, option, "reference", 1e-12)
 
 
 @requires_gpu
+@pytest.mark.parametrize("option", [3, 2])
 @pytest.mark.parametrize("tier,rtol", [("oracle", 1e-12), ("production", 1e-6)])
-def test_pseudo_device_tiers_against_wrfda(tier, rtol):
+def test_pseudo_device_tiers_against_wrfda(tier, rtol, option):
     for name in ("qci-neg", "qrn"):
-        _check(name, tier, rtol)
+        _check(name, option, tier, rtol)
