@@ -1154,8 +1154,10 @@ BASELINE_PINNED: dict[str, str] = {
     # RE-PINNED at the 1.1.0 upstream merge: TD_KMAX 256 (the fork's level ceiling) on upstream's SPP-pattern source.
     # Previously 5da35b59.
     # RE-PINNED at the 1.1.6 upstream merge: the fork's 256-level source on upstream 1.1.6's edits.
+    # PHYSICS_CELL_DX (physics_cell_dx, opt-in): dx may be one value per column.
+    # Without the define the GPU instructions are the previous ones (sm_100, sm_120).
     "terrain_drag":
-        'ca3fd7768ff2a02ba1da2629f32ca0ac866af0a4566abdb571f36e6e026bc560',
+        'e7131af80b39eeede8eb74718463021c98996d61898a8ab6f9587b880a1d1d24',
     # feat/windfarm-fitch-kernel: the Fitch et al. (2012) wind-farm drag
     # from WRF v4.7.1 phys/module_wind_fitch.F (windfarm_opt = 1), word for
     # word against WRF's own Fortran and the binary32 CPU mirror
@@ -1181,8 +1183,10 @@ BASELINE_PINNED: dict[str, str] = {
     # gwdo_version = "wrf_481" (bit 1 of if_nonhyd) adds WRF v4.8.1's
     # statements (no omax <= 50 m drag-off test, the half-width Froude
     # number, the -1 clip); 0 differing words against native 4.8.1 and 4.8.0.
+    # PHYSICS_CELL_DX (physics_cell_dx, opt-in): dx may be one value per column.
+    # Without the define the GPU instructions are the previous ones (sm_100, sm_120).
     "terrain_drag_gwdo480":
-        'f93e667c526a492f4d30539131508501b798547c6b38faa23d6397ee75d7c2aa',
+        'cc7211bff5777c6f68c2c6c7378ff71a7c04dd30ccab6b9b6ed53d2403be1b80',
 
     # ebcf4edd2 development branch: the BEP column (sf_urban_physics=2)
     # (tests/test_urban_bep_wrf471_parity.py)
