@@ -3984,9 +3984,9 @@ it leaves the nest, so the nest suits storms less well than Thompson does.
 
 | two-way nest under a Thompson supercell, 2 h | water error, share of the rain | total rain | ice at the end |
 |---|---|---|---|
-| Kessler, parent's ice kept and microphysics held | +4.6% | 1.08e11 kg | 2.05e10 kg |
-| Kessler, parent's ice zeroed (exact mode, and before) | -2.0% | 1.01e11 kg | 1.92e10 kg |
-| Thompson | -0.3% | 0.96e11 kg | 2.46e10 kg |
+| Kessler, parent's ice kept and microphysics held | +4.6% | 1.09e11 kg | 2.00e10 kg |
+| Kessler, parent's ice zeroed (exact mode, and before) | -2.0% | 1.02e11 kg | 1.86e10 kg |
+| Thompson | -0.3% | 0.97e11 kg | 2.41e10 kg |
 
 A second storm (straight wind shear, 90 min) gave +10% against -0.8% with
 Thompson in the nest; an ice cloud without rain closed to 3e-6 of its water
