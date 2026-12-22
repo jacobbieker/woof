@@ -56,7 +56,10 @@
 * the land-ice fluxes and the subglacial runoff
   (:mod:`woof.hex.mpas_ocean_e3sm.land_ice`) are word-exact in exact mode;
 * frazil ice (:mod:`woof.hex.mpas_ocean_e3sm.frazil`) is word-exact in exact
-  mode, and conserves salt and latent heat;
+  mode, and conserves salt and latent heat (the heat of melted ice by correction
+  ``woof_e3sm_frazil_melt_heat``);
+* the land-ice, frazil and tide options on a block with halo cells
+  (``HALO_CASES``): every owned row word-exact in exact mode;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -98,7 +101,7 @@ def _digests() -> dict[str, str]:
 
 def test_fixture_inputs_are_the_cases(mesh_cases):
     digests = _digests()
-    cases = oo.cases("r8") + mesh_cases + oo.cases("r4")
+    cases = oo.cases("r8") + mesh_cases + oo.cases("r4") + [oo.halo_case(name) for name in oo.HALO_CASES]
     assert sorted(digests) == sorted(f"{case['name']}/{case['precision']}" for case in cases)
     for case in cases:
         assert oo.input_digest(case) == digests[f"{case['name']}/{case['precision']}"], case["name"]
@@ -836,6 +839,181 @@ def test_a_mutated_latitude_background_is_caught(monkeypatch, reference, old, ne
         cvmix._module_on.cache_clear()
 
 
+THEORY_WAVE_CASES, ACTIVE_WAVE_CASES = (tuple(row[0] for row in oo.CASES if row[0].startswith(f"e3sm_{waves}_wave_"))
+                                        for waves in ("theory", "active"))
+
+
+@pytest.mark.parametrize("name", THEORY_WAVE_CASES + ACTIVE_WAVE_CASES)
+def test_langmuir_turbulence_is_word_exact_in_exact_mode(monkeypatch, reference, name):
+    """The theory wave and a wave model's with each mixing and entrainment option, every field, word for word."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    out, ref = split_step.run_case(_case(name)), dict(reference[name])
+    if name == "e3sm_theory_wave_lf17_ab2":  # the calm cells' NaNs: a NaN's payload is the processor's
+        ri = "diagnostics/bulkRichardsonNumber"
+        got, want = out[ri], ref.pop(ri)
+        np.testing.assert_array_equal(np.isnan(got), np.isnan(want))
+        assert not oo.word_mismatches(np.where(np.isnan(got), 0.0, got), np.where(np.isnan(want), 0.0, want))
+    assert not _mismatches(out, ref)
+
+
+def test_the_wave_cases_exercise_their_options(monkeypatch, reference):
+    """Each option moves the step, and the cells cover waves, no wind, ice and land ice."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert len(THEORY_WAVE_CASES) == 4
+    knobs = ("config_cvmix_kpp_langmuir_mixing_opt", "config_cvmix_kpp_langmuir_entrainment_opt")
+    seen = {knob: set() for knob in knobs}
+    for name in THEORY_WAVE_CASES:
+        case, ref = _case(name), reference[name]
+        for knob in knobs:
+            value = case["config"].get(knob, "NONE")
+            seen[knob].add(value)
+            if value != "NONE":
+                off = split_step.run_case({**case, "config": {**case["config"], knob: "NONE"}})
+                assert (off["diagnostics/vertDiffTopOfCell"] != ref["diagnostics/vertDiffTopOfCell"]).sum() > 5, knob
+        if not case["config"].get("config_use_cvmix_fixed_boundary_layer"):
+            number, ice = ref["forcing/langmuirNumber"][:-1], case["pools"]["forcing"]["iceFraction"][:-1]
+            assert (number[ice >= 0.05] == 1e10).all() and (ice >= 0.05).any()
+            assert ((number > 0.05) & (number < 2)).any() and ((number > 1e5) & (number < 1e9)).any()
+    assert seen[knobs[0]] == {"LWF16", "RWHGK16"} and seen[knobs[1]] == {"NONE", "LWF16", "LF17", "RWHGK16"}
+    shelf = _case("e3sm_theory_wave_rwhgk16_split")["pools"]["forcing"]
+    covered = (shelf["landIceMask"][:-1] == 1) & (shelf["iceFraction"][:-1] < 0.05)
+    assert covered.any()
+    assert (reference["e3sm_theory_wave_rwhgk16_split"]["forcing/langmuirNumber"][:-1][covered] == 1e10).all()
+
+
+@pytest.mark.parametrize("old, new, name", (
+    ("if (stage == 1) return depth;", "return depth;", "e3sm_theory_wave_lwf16_split"),
+    ("M(CV_LA4, M(x, x))", "0.0", "e3sm_theory_wave_lwf16_split"),
+    ("0x1.2f684cp-3", "0x1.2f684bda12f68p-3", "e3sm_theory_wave_rwhgk16_split"),
+    ("glibc_pow(langmuirNumber[iCell], -2.0)", "0.0", "e3sm_theory_wave_lf17_ab2")))
+def test_a_mutated_theory_wave_is_caught(monkeypatch, reference, old, new, name):
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    source = cvmix.module_source()
+    assert source.count(old) == 1
+    monkeypatch.setattr(cvmix, "module_source", lambda: source.replace(old, new))
+    cvmix._module_on.cache_clear()
+    try:
+        assert _mismatches(split_step.run_case(_case(name)), reference[name])
+    finally:
+        cvmix._module_on.cache_clear()
+
+
+def test_a_calm_cell_has_no_waves_in_correct_mode(monkeypatch, reference):
+    """Correction woof_e3sm_langmuir_calm: E3SM's Richardson numbers are not numbers without friction velocity."""
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    assert cvmix.calm_has_no_waves({"config_physics_mode": "correct"})
+    assert not cvmix.calm_has_no_waves({"config_physics_mode": "exact"})
+    name, number = "diagnostics/bulkRichardsonNumber", "forcing/langmuirNumber"
+    case, ref = _case("e3sm_theory_wave_lf17_ab2"), reference["e3sm_theory_wave_lf17_ab2"]
+    calm = ref["diagnostics/surfaceFrictionVelocity"][:-1] == 0
+    assert np.isnan(ref[name][:-1][calm]).any(axis=1).all() and calm.sum() == 2
+    out = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_langmuir_calm": "no waves"}})
+    assert np.isfinite(out[name][:-1]).all() and (out[number][:-1][calm] == 1e10).all()
+    np.testing.assert_array_equal(out[name][:-1][~calm], ref[name][:-1][~calm])
+    depth = "diagnostics/boundaryLayerDepth"
+    assert (out[depth][:-1][calm] < ref[depth][:-1][calm] - 5).all()
+
+
+@pytest.mark.parametrize("old, new, name", (
+    ("cv_powi(M(5.4, number), -4)", "0.0", "e3sm_active_wave_lwf16_split"),
+    ("M(4.0, cv_max(significantWaveHeight[c], 1e-10))", "4e-10", "e3sm_active_wave_4_land_ice"),
+    ("g239::g239_cos(S(theta, alpha))", "g239::g239_cos(theta)", "e3sm_active_wave_3_rk4")))
+def test_a_mutated_active_wave_is_caught(monkeypatch, reference, old, new, name):
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    plain, waves = cvmix.module_source(), cvmix.module_source("glibc239")
+    assert waves.count(old) == 1
+    monkeypatch.setattr(cvmix, "module_source", lambda trig="": waves.replace(old, new) if trig else plain)
+    cvmix._module_on.cache_clear()
+    try:
+        assert _mismatches(split_step.run_case(_case(name)), reference[name])
+    finally:
+        cvmix._module_on.cache_clear()
+
+
+def test_the_active_wave_cases_cover_their_formulas(reference):
+    """3, 4 and 6 partitions; waves across and against the wind, higher than the boundary layer allows, and none."""
+    partitions = {_case(name)["config"].get("config_n_stokes_drift_wavenumber_partitions", 6) for name in ACTIVE_WAVE_CASES}
+    assert partitions == {3, 4, 6}
+    case, ref = _case("e3sm_active_wave_lwf16_split"), reference["e3sm_active_wave_lwf16_split"]
+    f, nc = case["pools"]["forcing"], case["dims"]["nCells"]
+    zonal, meridional = f["stokesDriftZonalWavenumber"][:nc], f["stokesDriftMeridionalWavenumber"][:nc]
+    wind = zonal.sum(1) * f["windStressZonal"][:nc] + meridional.sum(1) * f["windStressMeridional"][:nc]
+    assert (wind < 0).any() and (wind > 0).any() and (zonal == 0).all(axis=1).any()
+    shallow = ref["diagnostics/boundaryLayerDepth"][:nc] < 4 * f["significantWaveHeight"][:nc]
+    assert shallow.any() and not shallow.all()
+    np.testing.assert_allclose(ref["forcing/stokesDriftSurfaceZonal"][:nc], zonal.sum(1), atol=1e-15)
+
+
+def test_an_active_wave_over_a_calm_cell(monkeypatch):
+    """Without friction velocity E3SM's enhancement is infinite; correction woof_e3sm_langmuir_calm has none.
+    The correct-mode functions (no LGPL code) stay within rounding of glibc's."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case, field = _case("e3sm_active_wave_lwf16_split"), "diagnostics/vertDiffTopOfCell"
+    forcing = {k: np.array(v) if k in ("windStressZonal", "windStressMeridional", "iceFraction") else v
+               for k, v in case["pools"]["forcing"].items()}
+    for name in ("windStressZonal", "windStressMeridional", "iceFraction"):
+        forcing[name][4] = 0.0
+    case = {**case, "pools": {**case["pools"], "forcing": forcing}}
+    nc = case["dims"]["nCells"]
+    assert np.isinf(split_step.run_case(case)[field][:nc]).any()
+    fixed = {**case, "config": {**case["config"], "woof_e3sm_langmuir_calm": "no waves"}}
+    out = split_step.run_case(fixed)
+    assert np.isfinite(out[field][:nc]).all() and np.isfinite(out["tracers/activeTracers@2"][:nc]).all()
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    monkeypatch.setattr(cvmix, "trig_kind", lambda configs: "cr")
+    near = split_step.run_case(fixed)
+    np.testing.assert_allclose(near[field][:nc], out[field][:nc], rtol=1e-9, atol=1e-15)
+    np.testing.assert_allclose(near["forcing/langmuirNumber"][:nc], out["forcing/langmuirNumber"][:nc], rtol=1e-13)
+
+
+def test_active_wave_refusals(monkeypatch):
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    monkeypatch.delenv("WOOF_GLIBC239_LIBM64", raising=False)
+    case = _case("e3sm_active_wave_lwf16_split")
+    config = case["config"]
+    with pytest.raises(ConfigurationRefusal, match="WOOF_GLIBC239_LIBM64"):
+        cvmix.check_config({**config, "config_physics_mode": "exact"})
+    correct = {**config, "config_physics_mode": "correct"}
+    cvmix.check_config(correct)
+    assert cvmix.trig_kind(correct) == "cr" and "LGPL-2.1-or-later" not in cvmix.module_source("cr")
+    with pytest.raises(ConfigurationRefusal, match="E3SM stops without config_use_active_wave"):
+        cvmix.check_config({**correct, "config_use_active_wave": False})
+    with pytest.raises(ConfigurationRefusal, match="not a number of partitions"):
+        cvmix.check_config({**correct, "config_n_stokes_drift_wavenumber_partitions": 5})
+    with pytest.raises(ConfigurationRefusal, match="one column per partition"):
+        cvmix.check_pools(pools=case["pools"], configs={**correct, "config_n_stokes_drift_wavenumber_partitions": 4})
+    pools = {**case["pools"], "forcing": {**case["pools"]["forcing"], "significantWaveHeight": None}}
+    with pytest.raises(ConfigurationRefusal, match="significantWaveHeight"):
+        cvmix.check_pools(pools=pools, configs=correct)
+def test_waves_need_a_boundary_layer_to_start_from():
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    case = _case("e3sm_theory_wave_lwf16_split")
+    cvmix.check_pools(pools=case["pools"], configs=case["config"])
+    depth = np.array(case["pools"]["diagnostics"]["boundaryLayerDepth"])
+    depth[2] = 0.0
+    pools = {**case["pools"], "diagnostics": {**case["pools"]["diagnostics"], "boundaryLayerDepth": depth}}
+    with pytest.raises(ConfigurationRefusal, match="half the top layer on a cold start"):
+        cvmix.check_pools(pools=pools, configs=case["config"])
+
+
+def test_langmuir_options_need_waves():
+    config = {**_case("e3sm_cvmix_kpp_split")["config"], "config_physics_mode": "exact"}
+    for knob, value in (("config_cvmix_kpp_langmuir_mixing_opt", "LWF16"),
+                        ("config_cvmix_kpp_langmuir_entrainment_opt", "LF17")):
+        with pytest.raises(ConfigurationRefusal, match="undefined without waves"):
+            split_step.check_config({**config, knob: value})
+        with pytest.raises(ConfigurationRefusal, match="not an option"):
+            split_step.check_config({**config, "config_cvmix_kpp_use_theory_wave": True, knob: "other"})
+    from woof.hex.mpas_ocean_e3sm import cvmix
+    case = _case("e3sm_theory_wave_lwf16_split")
+    pools = {**case["pools"], "forcing": {**case["pools"]["forcing"], "windSpeed10m": None}}
+    with pytest.raises(ConfigurationRefusal, match="windSpeed10m"):
+        cvmix.check_pools(pools=pools, configs=case["config"])
+
+
 def test_pp_shear_leaves_no_negative_diffusivity_in_correct_mode(monkeypatch, reference):
     """Correction woof_e3sm_pp_background: E3SM takes out of PP's shear mixing a background it never had."""
     monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
@@ -856,10 +1034,26 @@ def test_pp_shear_leaves_no_negative_diffusivity_in_correct_mode(monkeypatch, re
     for name, knob in ((field, "config_cvmix_background_diffusion"),
                        ("diagnostics/vertViscTopOfCell", "config_cvmix_background_viscosity")):
         np.testing.assert_allclose((kept[name] - ref[name])[at], config[knob], rtol=1e-10, err_msg=name)
-    # the constant scheme's own words stay: only the latitude-dependent one is corrected
-    case = _case("e3sm_cvmix_no_kpp")
-    out = split_step.run_case({**case, "config": {**case["config"], "woof_e3sm_pp_background": "keep"}})
-    assert not _mismatches(out, reference[case["name"]])
+
+
+@pytest.mark.parametrize("scheme", ("constant", "BryanLewis", "latitude-dependent"))
+def test_no_background_goes_negative_under_weak_pp_shear_in_correct_mode(scheme):
+    """A background of 1e-4 m2/s, larger than Bryan and Lewis's least, over next to no shear mixing."""
+    case, field = _case("e3sm_cvmix_no_kpp"), "diagnostics/vertDiffTopOfCell"
+    config = {**case["config"], "config_cvmix_background_scheme": scheme, "config_cvmix_background_diffusion": 1.0e-4,
+              "config_cvmix_shear_PP_nu_zero": 1.0e-9, "config_use_cvmix_convection": False}
+    nc, bottom = case["dims"]["nCells"], case["pools"]["mesh"]["maxLevelCell"]
+    inside = np.arange(case["dims"]["nVertLevels"] + 1)[None] < bottom[:nc, None]
+    inside[:, 0] = False  # no flux through the surface
+    e3sm, correct = (split_step.run_case({**case, "config": config}, physics_mode=mode)[field][:nc][inside]
+                     for mode in ("exact", "correct"))
+    assert correct.min() >= 0.0
+    if scheme == "constant":  # gone in E3SM, kept here
+        assert np.abs(e3sm).max() < 1.1e-9 and correct.min() >= 1.0e-4
+    else:
+        assert e3sm.min() < -1.0e-5
+    if scheme == "BryanLewis":
+        assert correct.min() > 8.0e-5 - 1.05e-4 / 2
 
 
 def test_the_non_local_flux_keeps_the_column_total():
@@ -901,8 +1095,8 @@ def test_cvmix_refusals(monkeypatch):
     split_step.check_config(config)
     for knob, value in (("woof_e3sm_pp_background", "other"), ("config_cvmix_background_scheme", "other"),
                         ("config_cvmix_shear_mixing_scheme", "pp"), ("config_cvmix_convective_basedOnBVF", False),
-                        ("config_cvmix_kpp_use_theory_wave", True), ("config_cvmix_kpp_use_active_wave", True),
-                        ("config_use_active_wave", True), ("config_cvmix_kpp_langmuir_mixing_opt", "LWF16"),
+                        ("woof_e3sm_langmuir_calm", "other"), ("config_cvmix_kpp_use_active_wave", True),
+                        ("config_cvmix_kpp_langmuir_mixing_opt", "LWF16"),
                         ("config_cvmix_kpp_langmuir_entrainment_opt", "LF17"),
                         ("config_cvmix_kpp_use_enhanced_diff", False), ("config_cvmix_kpp_matching", "MatchGradient"),
                         ("config_cvmix_kpp_interpolationOMLType", "LMD94"),
@@ -1182,7 +1376,91 @@ def test_a_column_frazil_skips_keeps_its_accumulated_ice(monkeypatch, reference)
                           st["accumulatedFrazilIceMass"][:nc][~looked])
 
 
+def _linked_both_ways(case):
+    """The case with every edge one of its cells does not list closed (no flow, no exchange), so that what
+    leaves one cell enters another."""
+    m, d, pools = dict(case["pools"]["mesh"]), case["dims"], dict(case["pools"])
+    nc, on = d["nCells"], np.asarray(m["cellsOnEdge"])
+    lists = [set(np.asarray(m["edgesOnCell"])[c, :int(m["nEdgesOnCell"][c])]) for c in range(nc)]
+    shut = [e for e in range(d["nEdges"])
+            if on[e, 0] == on[e, 1] or any(c <= nc and e + 1 not in lists[c - 1] for c in on[e])]
+    assert 0 < len(shut) < d["nEdges"] // 4
+    pools["mesh"] = m
+    for pool, names in (("mesh", ("maxLevelEdgeTop", "maxLevelEdgeBot", "edgeMask")),
+                        ("state", ("normalVelocity", "normalBarotropicVelocity", "normalBaroclinicVelocity")),
+                        ("diagnostics", ("normalVelocityTendOld", "CoriolisTermOld"))):
+        pools[pool] = dict(pools[pool])
+        for name in names:
+            if np.ndim(pools[pool].get(name, 0)):
+                pools[pool][name] = np.array(pools[pool][name])
+                pools[pool][name][shut] = 0
+    return {**case, "pools": pools}
+
+
+@pytest.mark.parametrize("name", ("e3sm_frazil_open_split", "e3sm_frazil_porous_ab2", "e3sm_frazil_land_ice_rk4"))
+def test_ocean_and_frazil_keep_their_heat_and_salt_through_a_step(name):
+    """Correction woof_e3sm_frazil_melt_heat: over ice that forms, rises and melts and a whole step's transport
+    and mixing, the ocean gains the latent heat, and loses the salt, of the ice it hands on. E3SM's melt adds its
+    water's freezing point, which cools the ocean by some 0.4 % of that heat."""
+    _, v842_name, overrides = next(row for row in oo.CASES if row[0] == name)
+    case = _linked_both_ways(oo.make_case(name, v842_name, {**overrides, "_cell_edges": True}))
+    m, nc, c, st = case["pools"]["mesh"], case["dims"]["nCells"], case["config"], case["pools"]["state"]
+    area, cp_rho = m["areaCell"][:nc], c["config_specific_heat_sea_water"] * 1026.0
+    wet = np.arange(case["dims"]["nVertLevels"]) < m["maxLevelCell"][:nc, None]
+
+    def step(**config):
+        out = split_step.run_case({**case, "config": {**c, **config}}, physics_mode="correct")
+        held = (area[:, None] * out["state/layerThickness@2"][:nc])[..., None] * out["tracers/activeTracers@2"][:nc]
+        return out, held[wet].sum(axis=0) * (cp_rho, 1.0)
+
+    _, without = step(config_use_frazil_ice_formation=False)
+    for form in ("e3sm", "close"):
+        out, held = step(woof_e3sm_frazil_melt_heat=form)
+        dh = out["forcing/frazilLayerThicknessTendency"][:nc]
+        assert ((dh < 0).any(axis=1) & (dh > 0).any(axis=1)).any()  # forms and melts in one column
+        ice = {x: (area * (out[f"state/accumulatedFrazilIce{x}@2"] - st[f"accumulatedFrazilIce{x}"])[:nc]).sum()
+               for x in ("Mass", "Salinity")}
+        latent = c["config_frazil_heat_of_fusion"] * ice["Mass"]
+        heat, salt = held - without
+        assert abs(salt + ice["Salinity"]) < 1.0e-9 * ice["Salinity"]
+        if form == "close":
+            assert abs(heat - latent) < 1.0e-11 * latent
+        else:
+            assert -6.0e-3 * latent < heat - latent < -2.0e-3 * latent
+
+
+@pytest.mark.parametrize("name", FRAZIL_CASES)
+def test_the_melt_heat_moves_only_layers_where_frazil_melts(monkeypatch, reference, name):
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case, ref = _case(name), reference[name]
+    nc, key = case["dims"]["nCells"], "forcing/frazilTemperatureTendency"
+    out = split_step.run_case(dict(case, config={**case["config"], "woof_e3sm_frazil_melt_heat": "close"}))
+    melts = ref["forcing/frazilLayerThicknessTendency"] > 0
+    assert melts.any() and np.array_equal(out[key] != ref[key], melts)
+    assert (out[key][melts] > ref[key][melts]).all()  # E3SM's extra term cools
+    for field in ("LayerThickness", "Salinity"):
+        assert not oo.word_mismatches(out[f"forcing/frazil{field}Tendency"], ref[f"forcing/frazil{field}Tendency"])
+    # each column's heat is its ice's latent heat
+    mass = (ref["state/accumulatedFrazilIceMass@2"] - case["pools"]["state"]["accumulatedFrazilIceMass"])[:nc]
+    heat = case["dt"] * out[key][:nc].sum(axis=1) * case["config"]["config_specific_heat_sea_water"] * 1026.0
+    looked = _frazil_columns(case)
+    latent = mass * case["config"]["config_frazil_heat_of_fusion"]
+    np.testing.assert_allclose(heat[looked], latent[looked], rtol=1.0e-9, atol=1.0e-9 * latent[looked].max())
+
+
+def test_the_melt_heat_does_nothing_without_ice():
+    """Water too warm to freeze: the same words with either form."""
+    case = _case("e3sm_frazil_open_split")
+    pools = {**case["pools"], "tracers": dict(case["pools"]["tracers"])}
+    pools["tracers"]["activeTracers"] = np.array(pools["tracers"]["activeTracers"])
+    pools["tracers"]["activeTracers"][..., int(pools["tracers"]["index_temperature"]) - 1] += 5.0
+    runs = [split_step.run_case({**case, "pools": pools, "config": {**case["config"], "woof_e3sm_frazil_melt_heat": v}},
+                                physics_mode="correct") for v in ("e3sm", "close")]
+    assert not runs[0]["forcing/frazilLayerThicknessTendency"].any() and not _mismatches(*runs)
+
+
 @pytest.mark.parametrize("knob, config", (
+    ("woof_e3sm_frazil_melt_heat", {"woof_e3sm_frazil_melt_heat": "both"}),
     ("woof_e3sm_frazil_skipped_columns", {"woof_e3sm_frazil_skipped_columns": "both"}),
     ("config_open_ocean_freezing_temperature_coeff_mushy_az1_liq",
      {"config_open_ocean_freezing_temperature_coeff_mushy_az1_liq": 0.0})))
@@ -2721,6 +2999,58 @@ def test_an_unread_fill_ran_before_and_keeps_its_words(name):
         assert not oo.word_mismatches(cleared[key], value), key
 
 
+#: what frazil and the tides write, but for sshSubcycleCurWithTides and
+#: sshSubcycleNewWithTides, which follow the barotropic SSH's halo
+HALO_OWN = ("forcing/frazil", "forcing/lowSalinityFrazilIce", "forcing/tidal", "state/accumulatedFrazil",
+            "state/accumulatedLandIceFrazil")
+
+
+@pytest.mark.parametrize("name", oo.HALO_CASES)
+def test_the_options_on_a_block_with_halo_cells(monkeypatch, name):
+    """In the fields the fixture keeps: every row the block owns has E3SM's
+    words, and so has every halo row of what frazil and the tides write. In the
+    others' halo rows, which E3SM's exchanges (absent on both sides) would
+    refill, a word E3SM changes is changed here too, not compared."""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = oo.halo_case(name)
+    with np.load(oo.FIXTURE_DIR / oo.HALO_FILE) as npz:
+        ref = {k.split("/", 1)[1]: npz[k] for k in npz.files if k.startswith(f"{case['name']}/")}
+    m = case["pools"]["mesh"]
+    assert int(m["nCellsArray"][0]) < case["dims"]["nCells"]
+    for table, to in (("cellsOnEdge", "Cells"), ("edgesOnCell", "Edges"), ("verticesOnCell", "Vertices"),
+                      ("cellsOnVertex", "Cells"), ("edgesOnEdge", "Edges")):  # an owned row reads no halo row
+        links = oo.owned_rows(case, np.asarray(m[table]))
+        assert not ((links > int(m[f"n{to}Array"][0])) & (links <= case["dims"][f"n{to}"])).any(), table
+    out = split_step.run_case(case)
+    assert set(ref) == set(case["keep"]) & set(out)
+    for key, want in ref.items():
+        got = out[key]
+        assert not oo.word_mismatches(oo.owned_rows(case, got), oo.owned_rows(case, want)), key
+        if key.startswith(HALO_OWN):
+            assert not oo.word_mismatches(got, want), key
+        pool, field = key.split("/", 1)
+        given = np.asarray(case["pools"].get(pool, {}).get(field, np.nan))
+        if given.shape == want.shape:
+            assert not ((got == given) & (want != given)).any(), key
+
+
+@pytest.mark.parametrize("name", [n for n in oo.HALO_CASES if not n.endswith("_si")])
+def test_halo_cells_move_no_owned_word_in_correct_mode(monkeypatch, name):
+    """(The split-implicit solver's sums are over the owned cells, so its iterates are those of another problem.)"""
+    monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
+    case = oo.halo_case(name)
+    mesh = dict(case["pools"]["mesh"])
+    for kind in ("Cells", "Edges", "Vertices"):
+        mesh[f"n{kind}Array"] = np.full_like(mesh[f"n{kind}Array"], case["dims"][f"n{kind}"])
+        mesh[f"n{kind}Solve"] = case["dims"][f"n{kind}"]
+    whole = {**case, "pools": {**case["pools"], "mesh": mesh}}
+    halo, one = (split_step.run_case(c, physics_mode="correct") for c in (case, whole))
+    kept = [key for key in case["keep"] if key in halo]
+    assert "state/layerThickness@2" in kept
+    for key in kept:
+        assert not oo.word_mismatches(oo.owned_rows(case, halo[key]), oo.owned_rows(case, one[key])), key
+
+
 def test_uninitialised_scratch_reaches_no_result(monkeypatch):
     """The step's work arrays drawn as zeros or as a large number: the same words."""
     import cupy as cp
@@ -2739,3 +3069,18 @@ def test_uninitialised_scratch_reaches_no_result(monkeypatch):
         monkeypatch.undo()
         monkeypatch.setenv("WOOF_GLIBC239_LIBM64", "1")
         assert not _mismatches(words[0], words[1]), name
+
+
+def test_gotm_is_refused_by_name_without_its_add_on(monkeypatch):
+    """config_use_gotm needs optional/gotm (GNU GPL) and its switch; nothing loads it otherwise."""
+    import subprocess
+    monkeypatch.delenv("WOOF_ENABLE_GOTM", raising=False)
+    config = oo.cases("r8")[0]["config"]
+    split_step.check_config(config)
+    with pytest.raises(ConfigurationRefusal, match="config_use_gotm.*WOOF_ENABLE_GOTM"):
+        split_step.check_config({**config, "config_use_gotm": True})
+    with pytest.raises(ConfigurationRefusal, match="woof_e3sm_gotm_redi"):
+        split_step.check_config({**config, "woof_e3sm_gotm_redi": "other"})
+    probe = ("import sys; import woof.hex.mpas_ocean_e3sm.split_step; "
+             "sys.exit(any('gotm' in name for name in sys.modules))")
+    assert subprocess.run([sys.executable, "-c", probe], check=False).returncode == 0

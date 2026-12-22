@@ -505,7 +505,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # Re-frozen 2026-12-15 (any positive dynamics split count runs; receipts name the selected schemes): this proof
     # runs the count of three, so its subcycle and its fields are unmoved. No card run of this proof.
     "src/hexcore/cuda_driver.py": (
-        "9e475372bfb2d05d5509c5ee81fa2c6c6b5c7577bcecb60f30439a7aa68635c7"
+        "76131f4b90de4ae0fbc899961fd09c6ea7215af205ce32b63431e0aa03573d20"
     ),
     # THE BREAKAGE THIS PREVENTS: cuda_driver.py now executes host
     # preparation through woof.hex.prep_cache.  Unpinned, an edit to the key
@@ -614,7 +614,7 @@ EXECUTION_SOURCE_PINS: dict[str, str | None] = {
     # x4 proof passes mpas_defaults.X4_RECORDED_SCHEDULE explicitly, so the
     # recorded configuration is unchanged.
     "src/hexcore/config_v841.py": (
-        "9acea81aad7b642d3cf0707bf9835996c2a6cd3da445d5d4c12aa46201c2577a"
+        "b6d036cad5d5fc2a492884d61bc170b14f6a5fa451be07625dafba38757d08f7"
     ),
     # Order-2 admission depends on both the keyed certificate selector and
     # its table. Moving either without this pin would change the admitted
@@ -5202,6 +5202,8 @@ def _construct_device_stack(
         print(json.dumps({"spp": spp_receipt}), flush=True)
     from woof.hex.cuda_held_suarez import attach as attach_held_suarez
     attach_held_suarez(backend, driver)
+    # Read by moisture_forcing_v841.boundary_columns: exact mode keeps native MPAS in the boundary zone.
+    driver.physics_mode_v841 = str(host["constructor_values"].get("physics_mode", "exact"))
     api = require_staged_backend_api(backend)
     if backend_restart is not None:
         backend.restore_restart_state(backend_restart)

@@ -258,8 +258,9 @@ tests/test_openbc.py
 tests/test_diff6.py
 tests/test_diff6_boundary_face.py
 tests/test_smag2d.py
-# 3.0.8, experimental GPUWM_SMAG_W_STRESS_CACHE: the W face-deformation route
-# writes wrf_smag_hd_w's words on 16 shape and boundary cases.
+# The W face-deformation route (default; GPUWM_SMAG_W_STRESS_CACHE)
+# writes wrf_smag_hd_w's words on 16 shape and boundary cases, and again
+# in a fast and a strict child process.
 tests/test_smag_w_stress_cache.py
 tests/test_smag3d.py
 tests/test_terrain_dynamics.py
@@ -1926,6 +1927,7 @@ tests/test_p3_three_moment_state_gpu.py
 tests/test_tiled_hail_size_gpu.py
 tests/test_tiled_first_step_gpu.py
 tests/test_tiled_two_boundary_intervals_gpu.py
+tests/test_step_host_transfers_gpu.py
 # 1.2.10: a whole domain's RTE-RRTMGP longwave is a tile's, word for word
 # (--tiles on was not the whole run through 1.2.9), and the host store a plan
 # claims covers every array each suite's store holds (P3 with RUC and MYJ with
@@ -2355,6 +2357,7 @@ tests/test_cupy_import_paths.py
 tests/test_lake_new_snow_layer_gpu.py
 # 3.0.18: Thompson fallout and generated units deeper than 256 levels, on the card (audit rows 25 and 26).
 tests/test_deep_columns_gpu.py
+tests/test_core_1024_levels_gpu.py
 # 3.0.18: solar diagnostics on a Kessler state take zero ice and snow (prevents AttributeError on state.qi in the
 # first physics call of mp_physics = 1 with solar_diagnostics = 1; a user report).
 # 3.0.18: a kernel a test built in fast numerics is not handed to the next strict test (prevents a strict comparison
@@ -2443,6 +2446,7 @@ tests/test_fire_ros_wrf471_parity.py
 tests/test_fire_rothermel.py
 tests/test_fixed_order_gemm.py
 tests/test_flg_256_levels.py
+tests/test_flg_column_chunks.py
 tests/test_fractional_mm5_wrapper.py
 tests/test_gf_deep_evaporation_booking_gpu.py
 tests/test_gfdleta_256_levels.py

@@ -122,9 +122,11 @@ class StochasticConfig:
     surface_profile: tuple = ()
     # Palmer et al. (2009): no perturbed humidity tendency may supersaturate.
     moist_guard: bool = True
+    # A branched child restores its parent's pattern state under its own member and seed keys.
+    branch: bool = False
 
     def __post_init__(self):
-        for name in ('sppt', 'skeb', 'logit', 'surface_limit', 'restart_required', 'moist_guard'):
+        for name in ('sppt', 'skeb', 'logit', 'surface_limit', 'restart_required', 'moist_guard', 'branch'):
             if type(getattr(self, name)) is not bool:
                 raise ValueError(f'{name} must be logical')
         for name in ('member', 'seed'):
@@ -193,7 +195,29 @@ class StochasticConfig:
     def state_json(self):
         controls = asdict(self)
         controls.pop('restart_required')
+        controls.pop('branch')
+        if self.branch:
+            controls = _keyless(controls)
         return json.dumps(controls, sort_keys=True, separators=(',', ':'))
+
+    def restores(self, saved):
+        """Whether a snapshot's ``config`` text restores into this configuration.
+
+        A branched child ignores the member and seed keys only: every other setting must match."""
+        if self.branch:
+            saved = json.dumps(_keyless(json.loads(saved)), sort_keys=True, separators=(',', ':'))
+        elif 'member' not in json.loads(saved):
+            raise ValueError('this checkpoint was written by a branched child (its stochastic keys are not in it): '
+                             'it restores only into a branch child, not into an ordinary run. Next: restore the '
+                             'control\'s checkpoint, or branch again with --branch-at-hours')
+        return saved == self.state_json()
+
+
+def _keyless(controls):
+    """``controls`` without the member and seed keys (the process seeds of the SPPT scales included)."""
+    controls = {key: value for key, value in controls.items() if key not in ('member', 'seed')}
+    controls['sppt_scales'] = [list(scale[:3]) for scale in controls.get('sppt_scales', ())]
+    return controls
 
 
 def member_options(member, *, seed=53, source_members=1, ensemble_size=1, **options):
@@ -538,7 +562,7 @@ class SphericalPattern:
 
     def restore(self, value):
         import cupy as cp
-        if value['schema'] != SCHEMA or value['config'] != self.config.state_json():
+        if value['schema'] != SCHEMA or not self.config.restores(value['config']):
             raise ValueError('stochastic checkpoint configuration differs')
         clock, draw = value['time'], value['draw']
         if (type(draw) is not int or not 0 <= draw < 2**64
@@ -604,7 +628,7 @@ class ForcingPatterns:
                     scales=[process.snapshot(device=device) for _, process in self.scales])
 
     def restore(self, value):
-        if value['schema'] != SCHEMA or value['config'] != self.config.state_json():
+        if value['schema'] != SCHEMA or not self.config.restores(value['config']):
             raise ValueError('stochastic checkpoint configuration differs')
         if len(value['scales']) != len(self.scales):
             raise ValueError('stochastic checkpoint scale count differs')
@@ -1061,7 +1085,7 @@ class LtsStochasticPhysics:
 
     def restore(self, value):
         import cupy as cp
-        if value['schema'] != self.schema or value['config'] != self.config.state_json():
+        if value['schema'] != self.schema or not self.config.restores(value['config']):
             raise ValueError('LTS stochastic checkpoint configuration differs')
         if self.macro is not None:
             raise ValueError('cannot restore a stochastic process inside an active macro')

@@ -53,8 +53,7 @@ Before the step the driver calls what `ocn_forward_mode_run` does before
 the submesoscale velocity and the GM bolus velocity
 (`mpas_ocn_eddy_parameterization_helpers.F`, `mpas_ocn_gm.F`).
 
-Not compiled (plan follow-ups): CVMix (E3SM pins 52aac958), GOTM, the BGC
-tracer groups, self-attraction and loading, vertical remapping (E3), the
+Not compiled (plan follow-ups): the BGC tracer groups, self-attraction and loading, vertical remapping (E3), the
 tapered vertical coordinate (the mesh port refuses it), and `ocn_init_routines_block`'s cold-start preparation (the
 cases restart: the stream gives the state, and the advection coefficients
 replace E3SM's `computeDerivTwo` ones).
