@@ -313,6 +313,16 @@ def start_child(argv, *, stdout, env=None, cwd=None):
                             start_new_session=(os.name == 'posix'))
 
 
+def _group_has_live_member(pgid: int) -> bool:
+    """Whether process group ``pgid`` holds a process that has not exited (``ps``; state Z is exited)."""
+    table = subprocess.run(['ps', '-A', '-o', 'pgid=,stat='], capture_output=True, text=True, check=True).stdout
+    for row in table.splitlines():
+        fields = row.split()
+        if len(fields) == 2 and fields[0] == str(pgid) and not fields[1].startswith('Z'):
+            return True
+    return False
+
+
 def stop_process_tree(proc, grace_seconds: float = 60.0):
     """Terminate a child started by start_child and everything it started, by its own PID.
 
@@ -331,6 +341,11 @@ def stop_process_tree(proc, grace_seconds: float = 60.0):
                 proc.send_signal(sig)
         except ProcessLookupError:
             pass
+        except PermissionError:
+            # macOS answers EPERM for a group whose members have all exited and are not yet reaped, where Linux
+            # succeeds: nothing is left to signal.  With a live member it is a real refusal.
+            if _group_has_live_member(proc.pid):
+                raise
     # Give the coordinator a chance to close its pool and retire scratch.
     # Killing workers while they write a multiprocessing result pipe can
     # strand its reader thread and prevent the coordinator's finally blocks.
