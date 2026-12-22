@@ -130,3 +130,14 @@ def test_the_engine_refuses_a_column_past_its_scheme_when_the_seam_is_sealed():
     column_physics_plan(physics, n_levels=149, **cadences)
     with pytest.raises(ValueError, match="Kessler microphysics requires nz <= 256"):
         column_physics_plan(physics, n_levels=257, **cadences)
+
+
+def test_only_a_generic_seam_row_leaves_an_unlisted_scheme_to_the_engine():
+    """The driver's own level check reads the same rule as the bind: a declared column-suite row carries no WOOF keys,
+    so a scheme hex has no row for is refused for it instead of passed on to a preflight that need not run."""
+    from woof.hex import cuda_suite_physics_v841 as seam
+
+    generic = _resolve("arwen_mpas_column", "thompson-graupel-hail-mp38")
+    assert seam.row_physics(generic.backend_row)["mp_physics"] == 38
+    assert seam.row_physics("mynn_ruc_gsl_column") == {}
+    assert seam.row_physics("no such row") == {}
