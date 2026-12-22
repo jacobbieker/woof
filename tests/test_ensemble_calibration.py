@@ -368,8 +368,9 @@ def test_maps_are_opt_in_and_drawn_from_the_calibrated_planes(tmp_path, monkeypa
     calibration.calibrate_run(tmp_path, run, calibration.validate({}), grid_spacing_m={"d01": 3000.0})
     assert not calls
     calibration.calibrate_run(tmp_path, run, calibration.validate({"maps": True}), grid_spacing_m={"d01": 3000.0})
-    (fields, products, label, planes, contract), (near, nmep_products, near_label, nmep_planes, _) = calls
-    assert fields == ["temperature2", "wind10"] and products == ("mean", "spread", "prob", "percentile")
+    (fields, products, label, planes, contract), quantile_call, (near, nmep_products, near_label, nmep_planes, _) = calls
+    assert quantile_call[:3] == (fields, ("percentile",), label)
+    assert fields == ["temperature2", "wind10"] and products == ("mean", "spread", "prob")
     assert near == ["rain_total"] and nmep_products == ("nmep",) and "NMEP within 40 km" in near_label
     assert "calibrated" in label and contract == "gpuwm-resident-ensemble-products.v1"
     out = tmp_path / "d01/ensemble/calibrated"

@@ -33,11 +33,11 @@ Two methods, both chosen to make a small ensemble's products usable:
   The 10 m wind components ``u10`` and ``v10`` are Gaussian fields too, not
   default ones: name them in ``fields`` and the run makes their raw mean and
   spread. They are signed, so the normal is not truncated. Each is calibrated
-  on its own, N(a + b*mean, c + d*spread**2): the marginals of the bivariate
-  EMOS of Schuhen, Thorarinsdottir and Gneiting (2012, Mon. Wea. Rev. 140,
-  3204-3219), the componentwise bias and spread correction of Pinson (2012,
-  Q. J. R. Meteorol. Soc. 138, 1273-1284). The correlation between the two
-  components is not modelled, so these are not a distribution of speed or
+  on its own, N(a + b*mean, c + d*spread**2): the form of the marginals of the
+  bivariate EMOS of Schuhen, Thorarinsdottir and Gneiting (2012, Mon. Wea.
+  Rev. 140, 3204-3219), fitted here by minimum CRPS where that paper uses
+  maximum likelihood. The correlation between the two components is not
+  modelled, so these are not a distribution of speed or
   direction (``wind10`` is). Both are along the grid's axes, as in wrfout;
   training observations must be turned to the same axes.
 
@@ -80,6 +80,7 @@ import hashlib
 import json
 import math
 import time
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -667,8 +668,8 @@ def draw_maps(source, calibrated, out, *, domain, options):
     method = options["neighbourhood"]
     near = f"calibrated: {method.upper()} within {options['neighbourhood_km']:g} km"
     written = []
-    quantiles = () if rustwx.ensemble_percentile_unavailable(None) else ("percentile",)
-    for kind, products, label in (("gaussian", ("mean", "spread", "prob") + quantiles, "calibrated: NGR"),
+    quantiles = not rustwx.ensemble_percentile_unavailable(None)
+    for kind, products, label in (("gaussian", ("mean", "spread", "prob"), "calibrated: NGR"),
                                   (method, ("nmep",) if method == "nmep" else ("prob",), near)):
         view = Path(calibrated).with_name(f"{Path(calibrated).stem}_{kind}.view.nc")
         try:
@@ -678,6 +679,16 @@ def draw_maps(source, calibrated, out, *, domain, options):
                     None, view, out_dir=out, domain=domain, fields=fields, products=products,
                     source_label=f"{rustwx.product_source_label()} | {label}")
                 written += [Path(item) for item in maps]
+                if quantiles and kind == "gaussian":
+                    # A second drawing, so a failure here costs the quantile maps only.
+                    try:
+                        maps, _ = rustwx.run_ensemble_product_renderer(
+                            None, view, out_dir=out, domain=domain, fields=fields, products=("percentile",),
+                            source_label=f"{rustwx.product_source_label()} | {label}")
+                        written += [Path(item) for item in maps]
+                    except Exception as error:  # noqa: BLE001 - the run and its other maps are kept
+                        warnings.warn(f"calibrated quantile maps failed: {type(error).__name__}: {error}",
+                                      RuntimeWarning, stacklevel=2)
         finally:
             view.unlink(missing_ok=True)
     return written
