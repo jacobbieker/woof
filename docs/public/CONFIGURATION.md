@@ -916,6 +916,9 @@ mode, the decay tendency `-h * tracer * rate`; v8.4.2's
 s^-1 (`'v842'`, exact mode). `woof_ideal_age_mask` is `'surface'`: the
 ideal-age mask resets the top layer only, as the Registry describes it;
 v8.4.2 multiplies the mask into every level of the column (`'v842'`).
+The E3SM lane reads `woof_exponential_decay` for its active tracers in the
+same way. It has no use for `woof_ideal_age_mask`: E3SM's own code already
+resets the top layer only.
 The `woof hex ocean run` door admits the active tracers' surface and
 interior restoring and their surface bulk forcing
 (`config_use_activeTracers_surface_bulk_forcing`: the evaporation, sea-ice

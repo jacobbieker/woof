@@ -20,6 +20,15 @@
   'ohlmann00' reads the shortwave pool's ``chlorophyllData``, ``zenithAngle``
   and ``clearSkyRadiation``; interpolating their monthly stream
   (``ocn_get_shortWaveData``) is the caller's.
+* the active tracers' surface and interior restoring, exponential decay,
+  ideal age and transit-time distribution (:func:`tracer_forcings`): v8.4.2's
+  kernels but the ideal age, which in E3SM ages every level and multiplies
+  the top level's ageing by the mask (v8.4.2 multiplies the tracers by it).
+  Under ``config_use_surface_salinity_monthly_restoring`` the salinity's
+  restoring value is the clipped climatology-less-surface difference;
+  filling it (``ocn_get_surfaceSalinityData``) is the caller's. The decay
+  takes ``exp(-rate)`` as its rate in E3SM too: ``woof_exponential_decay``
+  (``'rate'`` in correct mode) is v8.4.2's correction.
 
 E3SM's 'ohlmann00' sets the surface's fraction of 1 through a cell index it
 has not set yet (``weights(minLevelCell(iCell))`` ahead of the cell loop).
@@ -48,6 +57,16 @@ TRACER_OUTPUTS = ("penetrativeTemperatureFlux", "rainTemperatureFlux", "evapTemp
 TRACER_FIELDS = ("latentHeatFlux", "sensibleHeatFlux", "longWaveHeatFluxUp", "longWaveHeatFluxDown",
                  "seaIceHeatFlux", "icebergHeatFlux", "rainFlux", "snowFlux", "shortWaveHeatFlux", "evaporationFlux",
                  "seaIceSalinityFlux", "iceRunoffFlux", "riverRunoffFlux")
+
+#: the active tracers' own forcings: the option's ending, MPAS's forcing
+#: subpool and the fields it reads there
+TRACER_FORCINGS = {
+    "surface_restoring": ("tracersSurfaceRestoringFields", ("PistonVelocity", "SurfaceRestoringValue")),
+    "interior_restoring": ("tracersInteriorRestoringFields", ("InteriorRestoringRate", "InteriorRestoringValue")),
+    "exponential_decay": ("tracersExponentialDecayFields", ("ExponentialDecayRate",)),
+    "idealAge_forcing": ("tracersIdealAgeFields", ("IdealAgeMask",)),
+    "ttd_forcing": ("tracersTTDFields", ("TTDMask",)),
+}
 
 
 def on(configs: dict, knob: str) -> bool:
@@ -91,8 +110,15 @@ def _fields(pool: dict, names: tuple, knob: str) -> list:
     return [pool[name] for name in names]
 
 
-def check_pools(*, mesh: dict, forcing: dict, sw_forcing: dict | None, configs: dict) -> None:
+def check_pools(*, pools: dict, configs: dict) -> None:
     """Refuse, before the step writes anything, an option whose fields the pools lack."""
+    mesh, forcing, sw_forcing = pools["mesh"], pools["forcing"], pools.get("swForcing")
+    for ending, (subpool, names) in TRACER_FORCINGS.items():
+        knob = "config_use_activeTracers_" + ending
+        if on(configs, knob):
+            _fields(pools.get(subpool) or {}, tuple("activeTracers" + n for n in names), knob)
+    if on(configs, "config_use_activeTracers_exponential_decay"):
+        tend_tracer_v842.exponential_decay_rate(configs)  # refuses a value it does not know
     if on(configs, "config_use_bulk_wind_stress") and len(mesh["nEdgesArray"]) < 4:
         raise ConfigurationRefusal(knob="config_use_bulk_wind_stress", value=True,
                                    reason="E3SM's wind stress runs to the edges of the third halo",
@@ -157,6 +183,41 @@ def active_tracers(*, dt: float, mesh: dict, layer_thickness, group, index_tempe
         i32(group.shape[2]), i32(index_temperature), i32(index_salinity),
         i32(on(configs, "config_use_bulk_thickness_flux")), real(dt), real(constants.OCEAN["hflux_factor"]),
         real(1.0), real(constants.OCEAN["latent_heat_fusion_mks"]), real(constants.OCEAN["rho_sw"])))
+
+
+def tracer_forcings(*, mesh: dict, layer_thickness, group, index_salinity: int, surface_flux, tend, pools: dict,
+                    configs: dict, launch) -> None:
+    """The active tracers' surface and interior restoring, exponential decay,
+    ideal age and transit-time distribution, in ``ocn_tend_tracer``'s order.
+    ``pools`` holds MPAS's five forcing subpools (:data:`TRACER_FORCINGS`)."""
+    m = mesh
+    i32, real = np.int32, np.float64
+    n, nl, nt = int(m["nCells"]), int(m["nVertLevels"]), int(group.shape[2])
+    sizes, deepest = (i32(n), i32(nl), i32(nt)), m["maxLevelCell"]
+    calls = {
+        "surface_restoring": lambda speed, value: ("ocn_tt_surface_restoring_v842", (
+            surface_flux, group, speed, value, *sizes,
+            i32(index_salinity if on(configs, "config_use_surface_salinity_monthly_restoring") else 0),
+            real(configs.get("config_salinity_restoring_constant_piston_velocity",
+                             tend_tracer_v842.SALINITY_RESTORING_PISTON_VELOCITY)))),
+        "interior_restoring": lambda rate, value: ("ocn_tt_interior_restoring_v842", (
+            tend, group, rate, value, layer_thickness, deepest, *sizes)),
+        "exponential_decay": lambda rate: ("ocn_tt_exponential_decay_v842", (
+            tend, group, rate, layer_thickness, deepest, *sizes,
+            i32(tend_tracer_v842.exponential_decay_rate(configs)))),
+        "idealAge_forcing": lambda mask: ("ocn_ideal_age_e3sm", (
+            tend, mask, layer_thickness, m["minLevelCell"], deepest, *sizes)),
+        "ttd_forcing": lambda mask: ("ocn_tt_ttd_v842", (group, mask, *sizes)),
+    }
+    for ending, (subpool, names) in TRACER_FORCINGS.items():
+        knob = "config_use_activeTracers_" + ending
+        if not on(configs, knob):
+            continue
+        name, args = calls[ending](*_fields(pools.get(subpool) or {}, tuple("activeTracers" + x for x in names), knob))
+        if name.endswith("_e3sm"):
+            launch(name, n, args)
+        else:
+            tend_tracer_v842._launch("r8", name, n, args)
 
 
 def short_wave(*, mesh: dict, layer_thickness, tend, index_temperature: int, diagnostics: dict, forcing: dict,
