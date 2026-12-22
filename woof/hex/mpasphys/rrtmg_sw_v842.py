@@ -20,6 +20,7 @@ def _ranks_on_card(cp):
     from woof.hex.device_share import ranks_on_device
     return ranks_on_device(cp=cp)
 from woof.hex import numerics as _hex_numerics
+from woof.hex.errors import ConfigurationRefusal
 
 import numpy as np
 from woof.core import mcica_seed as _mcica_seed
@@ -867,13 +868,10 @@ class MPASShortwave(CudaSW):
                 raise ValueError("module_ra_rrtmg_sw.F:9457-9462 requires six-type ecaer input")
             aerosol = self.ecmwf_aerosols(ecaer)
         elif aer_opt not in (0, 2, 3):
-            # MPAS module_ra_rrtmg_sw.F:9331-9335,9434-9487 leaves iaer
-            # and potentially these optical slabs unset; the strict native
-            # unsupported-selector fixture continues all 32 calls. Preserve
-            # continuation and indeterminate optics, never a fixed substitute
-            # or an assertion of numerical identity for those native words.
-            aerosol = tuple(cp.empty((ncol, 14, nlay), dtype=cp.float32)
-                            for _ in range(3))
+            # module_ra_rrtmg_sw.F:9331-9335,9434-9487 leaves iaer and the optics unset (W09 site 1).
+            raise ConfigurationRefusal(knob="aer_opt", value=aer_opt,
+                                       reason="module_ra_rrtmg_sw.F:9331-9335 leaves the aerosol optics undefined",
+                                       declaration="aer_opt = 0, 1, 2 or 3")
         elif aer_opt in (2, 3) and aerosol is None:
             raise ValueError("module_ra_rrtmg_sw.F:9473-9481 requires prescribed aerosol optics")
         if icld == 0:
