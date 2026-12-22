@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Licences: the MIT notice of Fraunhofer IWES, for WRF's wind-farm induction and thrust lines, now ships with the
+  wheels (`licenses/LICENSE-FraunhoferIWES-MIT.txt`, named in NOTICE). It was only in the source tree before.
 - Fix (Metal): writing into a sparse matrix's `data`, `indices` or `indptr` changes the matrix, as in CuPy.
   The write was lost without an error.
 - **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)
@@ -1754,6 +1756,9 @@ releases and is kept as upstream wrote it.
   formed once per point; word-identical to the per-row `wrf_smag_vd_s` in
   fast and strict numerics (`WOOF_SMAG_VD_MULTI=0` restores one launch per
   row).
+- Streamed (`[tiles]`) forecasts copy a tile's lateral boundary tables to the card in one piece per
+  step, from a host block packed once per forcing interval, instead of about 48 copies a tile. The words are
+  unchanged. `tests/test_step_host_transfers_gpu.py` lists the host transfers a step may make.
 - The Smagorinsky w stress (`diff_opt = 2`) reads face deformations stored once
   (`smag2d_wfaces`, upstream's opt-in route) by default: the words are the per-point
   `wrf_smag_hd_w`'s and no memory is added. `GPUWM_SMAG_W_STRESS_CACHE=0` takes that kernel.
