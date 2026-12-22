@@ -669,6 +669,11 @@ class _HostSparse:
     shape = property(lambda self: self._m.shape)
     dtype = property(lambda self: self._m.dtype)
     nnz = property(lambda self: self._m.nnz)
+    # CuPy's compressed parts are device arrays; a caller that walks the
+    # matrix in its own kernels gets copies of the host words.
+    data = property(lambda self: asarray(self._m.data))
+    indices = property(lambda self: asarray(self._m.indices))
+    indptr = property(lambda self: asarray(self._m.indptr))
 
     def dot(self, other):
         if isinstance(other, _HostSparse):

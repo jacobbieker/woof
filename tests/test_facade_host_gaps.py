@@ -58,6 +58,10 @@ def test_sparse_csr_products_match_scipy(cp):
     assert np.allclose(cp.asnumpy(built @ cp.asarray(x)), ref @ x)
     triplet = csr_matrix((cp.asarray(ref.data), cp.asarray(ref.indices), cp.asarray(ref.indptr)), shape=ref.shape)
     assert np.allclose(cp.asnumpy(triplet.dot(cp.asarray(x[:, 0]))), ref @ x[:, 0])
+    # the compressed parts, which the moving ocean's remap walks
+    for name in ("data", "indices", "indptr"):
+        assert isinstance(getattr(built, name), cp.ndarray)
+        assert np.array_equal(cp.asnumpy(getattr(built, name)), getattr(ref, name))
 
 
 def test_fft_plans_are_contexts_over_the_host_fft(cp):
