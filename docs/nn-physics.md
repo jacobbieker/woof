@@ -735,6 +735,10 @@ The receipt (`nn_column_seat`) records:
 
 The checkpoint and the hex carrier bind the same identity.
 
+On the WRF route the receipt as the seat's close reports it (its counts at the end of the
+run; after a restart `calls` covers the resumed process only) is `nn_column_seat` in the run capsule's
+`receipts` and in `report.json`.
+
 ### Training data for a stand-in: the radiation call tap
 
 `mode = "tap"` with `tap_target = "call"` records the radiation call itself at the substitute seats, on both

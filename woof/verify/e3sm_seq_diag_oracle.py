@@ -33,13 +33,14 @@ The cases reach:
 from __future__ import annotations
 
 import hashlib
-import json
 import struct
 import subprocess
 import tempfile
 from pathlib import Path
 
 import numpy as np
+
+from .e3sm_oracle_io import load_cases
 
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_seq_diag"
 #: make_fixture.py writes this fixture compressed (its tables are mostly zeros)
@@ -321,14 +322,7 @@ def run_binary(build_dir: Path, case: dict):
 
 
 def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
-    with np.load(FIXTURE_DIR / "oracle-r8.npz") as z:
-        arrays = {k: z[k] for k in z.files}
-    outputs: dict[str, dict[str, np.ndarray]] = {}
-    for key, value in arrays.items():
-        case, _, name = key.partition("/")
-        outputs.setdefault(case, {})[name] = value
-    aborts = json.loads((FIXTURE_DIR / "aborts.json").read_text(encoding="utf-8"))
-    return outputs, aborts
+    return load_cases(FIXTURE_DIR)
 
 
 def _vec_args(case, words, grid):

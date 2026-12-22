@@ -12,7 +12,12 @@ Two schemes reach hex, both through upstream's switch:
   MpasColumnPhysics`, whose phase one is the very ``PhysicsDriver.compute``
   the WRF-like core steps): ``woof hex forecast --physics-suite rrfs_v2_dev
   --physics wind_farm_scheme=fitch_wrf --physics wind_farms=farm.csv``
-  (and ``windfarm_tke_factor``).  They are RunConfig fields, so
+  (and ``windfarm_tke_factor``).  ``--physics windfarm_induction=1`` runs
+  WRF v4.8.x's axial induction branch instead (module_wind_fitch.F,
+  byte-identical in 4.8.0 and 4.8.1; Vollmer et al. 2024): each hub speed
+  corrected back to free stream before the curves are read, and WRF
+  4.8.x's THRUST written beside POWER.  Off (0, the default) keeps WRF
+  v4.7.1's words.  They are RunConfig fields, so
   :mod:`woof.hex.physics_suites` hands them to the generic seam and the
   engine's own ``validate_run_config`` judges them (MYNN is required, by
   name: ``bl_pbl_physics = 5``).  What is hex's own:
@@ -29,7 +34,11 @@ Two schemes reach hex, both through upstream's switch:
   - THE DRAG.  WRF divides the rotor thrust by the cell volume
     ``dx*dx*dz``; on hex each column's own ``areaCell`` takes ``dx*dx``
     (``fitch_column_cells``, :func:`woof.core.windfarm_fitch.launch_fitch`
-    with ``wfdensity``).  It runs in the PBL slot right after MYNN, adding
+    with ``wfdensity``).  The induction branch's cell length along the wind
+    takes WRF's square cell of side ``dx`` as the square of the column's
+    area, side ``sqrt(areaCell)``, against the zonal/meridional wind
+    (``fitch_induction_cells``); a column of area ``dx*dx`` gets WRF
+    4.8.x's words.  It runs in the PBL slot right after MYNN, adding
     into the slot's A-grid ``du``/``dv`` and MYNN's ``qke`` exactly as on
     the WRF-like core; hex then projects the cell-centre momentum rate onto
     the edges as it projects every PBL rate (``project_edges_v841_f32``,
@@ -62,7 +71,8 @@ import numpy as np
 #: The wind-farm keys an MPAS suite route has no Registry row for: WRF's
 #: &physics names and WOOF's RunConfig switch (fitch_wrf's carrier).
 WINDFARM_KEYS = ("windfarm_opt", "windfarm_ij", "windfarm_tke_factor",
-                 "wind_farm_scheme", "wind_farms", "wind_farm_table")
+                 "wind_farm_scheme", "wind_farms", "wind_farm_table",
+                 "windfarm_induction")
 
 
 def mpas_route_refusal(keys) -> str | None:

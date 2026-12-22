@@ -10,10 +10,41 @@ releases and is kept as upstream wrote it.
 - Partial-depth bands (`partial_nest`) run WRF's external-mode filter (`emdiv > 0`), which was
   refused. The band's column-mass tendency holds its interface flux, so it is the whole column's.
   Bands with `emdiv = 0` are unchanged.
+- Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
+  and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
+  its first step. The door now stages them or refuses by name before the card is taken.
+- The KF-CuP capped-downdraft test covers the fast default arithmetic again; since 1.2.10 it ran
+  only the strict words, where WRF's bare rain flux is already 0.
+- MPAS-Ocean, E3SM lane: land-ice fluxes (`config_land_ice_flux_mode` 'pressure_only', 'data',
+  'standalone', 'coupled') and subglacial runoff (`config_subglacial_runoff_mode = 'data'`), both off
+  by default. Word-exact against E3SM v3.2.0 in exact mode, in all four integrators. v8.4.2's
+  corrections of the Holland and Jenkins transfer velocity and the ISOMIP freezing point apply in
+  correct mode. A caller that steps the lane itself runs `land_ice.pre_step` before each step and
+  passes `forcing` to `eddy.pre_step`. No default change.
+- MPAS-Ocean, E3SM lane, correction `woof_e3sm_redi_one_level_edges` (on in correct mode): with
+  `config_use_Redi`, an edge whose cells share one level gets the along-layer diffusive flux once.
+  E3SM's code for the top level and for the bottom level both add it there, twice the flux any other
+  level gets. **Correct mode's numbers change** where Redi runs on a mesh with one-level edges, and
+  nowhere else. The lane's tracer advection refuses one-level columns through the first halo, so today
+  that needs `config_disable_tr_adv`, or a one-level cell beyond that halo. `'twice'` gives E3SM's words. Exact mode is unchanged.
+- `[hex_nests]` look sources from host arrays: `woof.hex.most_unstable_cape` (most-unstable CAPE and CIN
+  over numpy columns) and `nest_look_dycore.updraft_helicity`. Held against the CUDA kernel's own source.
+  A run on a card launches the same kernel as before.
 - Hex MPAS suite route: `--physics solar_sites=FILE` and `solar_history=1` (opt-in), as on the
   WOOF column route. The per-site PV sidecar (`solar_d01_<time>.nc`) is the WRF core's window on
   the nearest cells; the solar fields join the default `output` stream. One card, RRTMG
   shortwave, fixed mesh; other run modes are refused by name. No default change.
+- MPAS-Ocean, E3SM lane, correction `woof_e3sm_outside_columns` (on in correct mode): the -1e34 E3SM's
+  start-up writes into the velocity below the sea bed is set to zero before the first step, with a warning
+  that counts it. E3SM reads it, and a `split_explicit`, `split_implicit` or `RK4` start over a stepped
+  bed gives NaN. Every start that ran before without NaN gives the same words in the water. A velocity
+  that is not finite, or of 1e30 or more, is refused by name in the water and wherever else the start
+  reads it. `'zero'` (opt-in) also zeroes the thickness and wind stress E3SM reads outside the water.
+  Exact mode is unchanged.
+- MPAS-Ocean, E3SM lane: a `split_implicit` cold start refuses, in correct mode, a velocity beside the
+  water of one cell that is not finite, or is 1e30 or more, on the outermost halo's edges. Its start-up
+  does not reach those edges, so the value went into the step unseen. With `config_filter_btr_mode` the
+  velocity there is the given `normalBaroclinicVelocity`, which is held to the same. Exact mode is unchanged.
 - Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
   shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
   They are the band's own.
@@ -21,6 +52,17 @@ releases and is kept as upstream wrote it.
   `restart_interval_s` and resume with `--restart`; they wrote none and refused the resume. The
   resumed run is the continuous run word for word (`tests/test_partial_nest_restart.py`). A WRF
   restart file is still refused with a band. Runs without a band are unchanged.
+- MPAS-Ocean, E3SM lane: CVMix (`config_use_cvmix`) and KPP (`config_use_cvmix_kpp`) run in every
+  integrator, word-exact against E3SM v3.2.0 in exact mode; they were refused. Carried: the 'none',
+  'constant' and 'BryanLewis' backgrounds, PP and KPP shear mixing, convection, KPP's three matchings
+  with the Ekman and Monin-Obukhov limits, a fixed boundary layer, and the non-local flux in the
+  tendency or the implicit solve. The wave-driven (Langmuir) options, the latitude-dependent
+  background and the enhanced diffusivity off are refused by name. The lane does not turn CVMix on
+  by itself. No default change.
+- MPAS-Ocean, E3SM lane: the active tracers' surface restoring (constant or monthly salinity),
+  interior restoring, exponential decay, ideal age and transit-time distribution run in every
+  integrator, word-exact against E3SM v3.2.0 in exact mode; they were refused. Correct mode decays at
+  the given rate (`woof_exponential_decay`, as the v8.4.2 port). No default change.
 - MPAS-Ocean, E3SM lane: the bulk surface forcing (`config_use_bulk_wind_stress` with its isotropic
   interpolation and eddy-killing correction, `config_use_bulk_thickness_flux`,
   `config_use_activeTracers_surface_bulk_forcing`) and the short-wave absorption (`'jerlov'`,
