@@ -11,8 +11,12 @@ flows.  A reservoir reach (TYPEL = 1) whose ``lake_lookup`` names a lake
 routes it through the reservoir (``lakes``, a
 :class:`~woof_wrf_hydro.levelpool.LevelPool`: level pool or pass-through) with
 its upstream inflow and no lateral inflow, recording RESHT, QLAKEI and QLAKEO,
-and then, as in WRF 4.7.1, takes the zero routed flow every reservoir reach
-holds; a TYPEL = 2 reach keeps its flow (the commit skips it).
+and then, as in WRF 4.7.1 (``version = "wrf_471"``, the default), takes the
+zero routed flow every reservoir reach holds, so the lake's outflow never
+reaches the next reach; a TYPEL = 2 reach keeps its flow (the commit skips
+it).  WRF 4.8.1 (``version = "wrf_481"``, opt-in) commits every reach but
+TYPEL = 1, so a reservoir reach passes its outflow downstream and a TYPEL = 2
+reach takes its routed flow (module_channel_routing.F90 :879 in 4.8.1).
 channel_option 3 (the diffusive wave on nodes) is
 :mod:`woof_wrf_hydro.diffusive`.
 
@@ -32,6 +36,8 @@ import numpy as np
 from ._compile import raw_module
 
 _TPB = 128
+#: the WRF-Hydro trees the reach commit follows (WRF 4.7.1's is the default)
+VERSIONS = ("wrf_471", "wrf_481")
 _MODULE = None
 _ERRORS = {1: "Error in channel coefficients -> Muskingum cunge", 2: "D is 0 in MUSKINGCUNGE",
            4: "Musk Cunge: failure to converge"}
@@ -52,7 +58,8 @@ def _k(name):
 class ReachRouting:
     def __init__(self, *, channel_option, ch_lnkrt_sl, lake_mskrt, chanxi, chanyj, node_area,
                  linkid, to_node, nlinksl, typel, musk, musx, so, chanlen, mannn, chsslp,
-                 bw, tw, tw_cc, n_cc, channk, lakes=None, lake_lookup=None):
+                 bw, tw, tw_cc, n_cc, channk, lakes=None, lake_lookup=None,
+                 version="wrf_471"):
         import cupy as cp
 
         from .levelpool import LevelPool
@@ -62,7 +69,12 @@ class ReachRouting:
                                       "not reach routing: use DiffusiveWaveRouting")
         if channel_option not in (1, 2):
             raise ValueError("WRF-Hydro channel_option is 1, 2 or 3")
+        if version not in VERSIONS:
+            raise ValueError(f"version = {version!r}: the reach commit follows WRF "
+                             f"{' or '.join(VERSIONS)}")
         self.option = int(channel_option)
+        self.version = version
+        self._wrf481 = np.int32(version == "wrf_481")
         nnodes, self.nlinksl = len(chanxi), int(nlinksl)
         self.nlinks = max(nnodes, self.nlinksl)
         jxrt, ixrt = ch_lnkrt_sl.shape
@@ -115,12 +127,13 @@ class ReachRouting:
         typel = self.props[0]
         for _ in range(nsteps):
             _k("ch_reach")(g(self.nlinksl), (_TPB,), (
-                np.int32(self.option), self._ustart, self._ups, qlink1, qlink2, qlateral,
+                np.int32(self.option), self._wrf481, self._ustart, self._ups, qlink1, qlink2, qlateral,
                 *self.props, np.float32(dtrt_ch), self._tmp, velocity, qloss, hlink,
                 self._err, self._lake_of, self.lakes.props, self.lakes.lake_opt,
                 self.lakes.resht, self.lakes.qlakei, self.lakes.qlakeo, np.int32(self.nlinksl)))
             _k("ch_commit")(g(self.nlinksl), (_TPB,), (
-                typel, self._tmp, qlink1, qlink2, np.int32(self.nlinksl)))
+                self._wrf481, typel, self._lake_of, self._tmp, qlink1, qlink2,
+                np.int32(self.nlinksl)))
         code = int(self._err.get()[0])
         if code & 4:
             # WRF prints "Musk Cunge WARNING: Failure to converge" and goes on.

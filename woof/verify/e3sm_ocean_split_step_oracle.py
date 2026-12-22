@@ -111,6 +111,8 @@ ALL_TRACER_FORCINGS = {f"config_use_activeTracers_{ending}": True for ending in 
 #: forcing, on a mesh whose edgesOnCell agree with cellsOnEdge
 CVMIX_KPP = {**BULK_BASE, "config_sw_absorption_type": "jerlov", "config_use_cvmix": True,
              "config_use_cvmix_kpp": True, "_cell_edges": True}
+THEORY_WAVE = {"config_cvmix_kpp_use_theory_wave": True}
+ACTIVE_WAVE = {"config_use_active_wave": True, "config_cvmix_kpp_use_active_wave": True}
 
 #: the land-ice cases' common options: melt under the ice from the ocean, a
 #: tidal friction velocity, a boundary layer several levels deep with its
@@ -461,6 +463,32 @@ CASES = (
     ("e3sm_latitude_background_rk4", "split_defaults", {
         **RK4_BASE, "config_use_cvmix": True, "config_cvmix_background_scheme": "LatDep",
         "config_cvmix_background_diffusion": 3.0e-4, "config_cvmix_background_diffusion_max_latitude": 42.0}),
+    # Langmuir turbulence with the waves of the wind (theory wave): every
+    # mixing and entrainment option, both matchings, land ice, calm cells, a fixed boundary layer
+    ("e3sm_theory_wave_lwf16_split", "split_defaults", {
+        **CVMIX_KPP, **THEORY_WAVE, "config_cvmix_kpp_langmuir_mixing_opt": "LWF16",
+        "config_cvmix_kpp_langmuir_entrainment_opt": "LWF16"}),
+    ("e3sm_theory_wave_lf17_ab2", "split_defaults", {
+        **AB2_BASE, **CVMIX_KPP, **THEORY_WAVE, "config_cvmix_kpp_matching": "MatchBoth",
+        "config_cvmix_kpp_langmuir_mixing_opt": "LWF16", "config_cvmix_kpp_langmuir_entrainment_opt": "LF17",
+        "config_use_cvmix_shear": True}),
+    ("e3sm_theory_wave_rwhgk16_split", "split_defaults", {
+        **CVMIX_KPP, **LAND_ICE_BASE, **THEORY_WAVE, "config_cvmix_kpp_matching": "MatchBoth",
+        "config_cvmix_kpp_langmuir_mixing_opt": "RWHGK16", "config_cvmix_kpp_langmuir_entrainment_opt": "RWHGK16",
+        "config_cvmix_use_BLD_smoothing": False}),
+    ("e3sm_theory_wave_rk4_fixed", "split_defaults", {
+        **RK4_BASE, **CVMIX_KPP, **THEORY_WAVE, "config_use_cvmix_fixed_boundary_layer": True,
+        "config_cvmix_kpp_boundary_layer_depth": 25.0, "config_cvmix_kpp_langmuir_mixing_opt": "RWHGK16"}),
+    # and with a wave model's Stokes drift, in 6, 4 and 3 wavenumber partitions
+    ("e3sm_active_wave_lwf16_split", "split_defaults", {
+        **CVMIX_KPP, **ACTIVE_WAVE, "config_cvmix_kpp_langmuir_mixing_opt": "LWF16",
+        "config_cvmix_kpp_langmuir_entrainment_opt": "LWF16"}),
+    ("e3sm_active_wave_4_land_ice", "split_defaults", {
+        **CVMIX_KPP, **LAND_ICE_BASE, **ACTIVE_WAVE, "config_n_stokes_drift_wavenumber_partitions": 4,
+        "config_cvmix_kpp_langmuir_mixing_opt": "RWHGK16", "config_cvmix_kpp_langmuir_entrainment_opt": "RWHGK16"}),
+    ("e3sm_active_wave_3_rk4", "split_defaults", {
+        **RK4_BASE, **CVMIX_KPP, **ACTIVE_WAVE, "config_n_stokes_drift_wavenumber_partitions": 3,
+        "config_cvmix_kpp_langmuir_mixing_opt": "LWF16", "config_cvmix_kpp_langmuir_entrainment_opt": "LF17"}),
 )
 
 
@@ -504,6 +532,19 @@ def _cvmix_inputs(case: dict) -> None:
     f["significantWaveHeight"] = None
     case["pools"]["tracersSurfaceFlux"].setdefault("activeTracersSurfaceFluxSubglacialRunoff", None)
     f["langmuirNumber"] = 0.2 + 0.3 * rs.random_sample(n)
+
+
+def _active_wave_inputs(case: dict, config: dict) -> None:
+    """A wave model's Stokes drift, about 0.1 m/s at the surface in any direction, and wave heights from
+    calm to above the boundary layer's depth over 4 (a stream of its own)."""
+    rs = np.random.RandomState(case["seed"] + 97)
+    f, n = case["pools"]["forcing"], case["dims"]["nCells"] + 1
+    partitions = config.get("config_n_stokes_drift_wavenumber_partitions", 6)
+    for name in ("stokesDriftZonalWavenumber", "stokesDriftMeridionalWavenumber"):  # no libm: any host draws these
+        toward = 2.0 * rs.random_sample((n, 1)) - 1.0
+        f[name] = 0.1 * rs.random_sample((n, partitions)) * (toward + 0.2 * rs.random_sample((n, partitions)))
+    f["significantWaveHeight"] = np.where(rs.random_sample(n) < 0.2, 0.0, 20.0 * rs.random_sample(n) ** 2)
+    f["stokesDriftZonalWavenumber"][::11] = f["stokesDriftMeridionalWavenumber"][::11] = 0.0
 
 
 def _land_ice_inputs(case: dict, config: dict) -> None:
@@ -658,6 +699,14 @@ def _physical_inputs(case: dict, config: dict) -> None:
     _tracer_forcing_inputs(case, config)
     if config.get("config_use_cvmix"):
         _cvmix_inputs(case)
+    if config.get("config_cvmix_kpp_use_theory_wave"):
+        f["windSpeed10m"][::9] = 0.0
+        if config.get("config_cvmix_kpp_langmuir_entrainment_opt") == "LF17":
+            for name in ("windStressZonal", "windStressMeridional", "iceFraction"):  # no friction velocity
+                f[name] = np.array(f[name])
+                f[name][4::19] = 0.0
+    if config.get("config_use_active_wave"):
+        _active_wave_inputs(case, config)
     if land_ice_fields(config):
         _land_ice_inputs(case, config)
     if config.get("config_use_frazil_ice_formation"):
@@ -823,6 +872,8 @@ def make_case(name: str, v842_name: str, overrides: dict, precision: str = "r8")
         _consistent_cell_edges(case, owned)
     if overrides.get("_one_level_cells"):
         _one_level_cells(case, int(overrides["_one_level_cells"]))
+    if overrides.get("_min_levels"):
+        _deepen(case, int(overrides["_min_levels"]))
     _e3sm_mesh(case, config, owned)
     _physical_inputs(case, config)
     if overrides.get("_sunk_cell"):
@@ -1198,8 +1249,12 @@ FRAZIL_FIELDS = tuple(("state", f"accumulated{x}@2", REAL, ("C1",)) for x in (
 
 
 def fields(case: dict) -> tuple:
-    config = case["config"]
-    return (FIELDS + (REMAP_FIELDS if config.get("config_vert_advection_method") == "remap" else ())
+    config, own = case["config"], FIELDS
+    if config.get("config_use_active_wave"):
+        partitions = config.get("config_n_stokes_drift_wavenumber_partitions", 6)
+        own = tuple((pool, name, kind, (partitions, "C1") if name.endswith("alWavenumber") else shape)
+                    for pool, name, kind, shape in FIELDS)
+    return (own + (REMAP_FIELDS if config.get("config_vert_advection_method") == "remap" else ())
             + tuple(row for ending, rows in TRACER_FORCING_FIELDS.items()
                     if config.get("config_use_activeTracers_" + ending) for row in rows)
             + (tuple(row for row in CVMIX_FIELDS if row[1] not in {r[1] for r in land_ice_fields(config)})
@@ -1246,6 +1301,15 @@ def _claim_kites(m: dict, rs: np.random.RandomState, owned: int | None = None) -
             owner[v, j] = c + 1
             cov[v, j] = c + 1
             claimed[c].add(v)
+
+
+def _deepen(case: dict, levels: int) -> None:
+    """Give every column ``levels`` or more, its bed lowered by what that adds."""
+    m, h = case["pools"]["mesh"], case["pools"]["state"]["layerThickness"]
+    m["maxLevelCell"], m["bottomDepth"] = np.array(m["maxLevelCell"]), np.array(m["bottomDepth"])
+    for cell in np.flatnonzero(m["maxLevelCell"][: case["dims"]["nCells"]] < levels):
+        m["bottomDepth"][cell] += h[cell, int(m["maxLevelCell"][cell]):levels].sum()
+        m["maxLevelCell"][cell] = levels
 
 
 def _e3sm_mesh(case: dict, config: dict, owned: int | None = None) -> None:
@@ -1482,7 +1546,7 @@ def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
     out = _tend.load_fixture(precision, FIXTURE_DIR)
     if precision == "r4":
         return out
-    for first in (W04_FIRST, W03_FIRST, LAND_ICE_FIRST, FRAZIL_FIRST, TIDE_FIRST, LATITUDE_FIRST):
+    for first in (W04_FIRST, W03_FIRST, LAND_ICE_FIRST, FRAZIL_FIRST, TIDE_FIRST, LATITUDE_FIRST, WAVE_FIRST):
         with np.load(FIXTURE_DIR / fixture_file(first, precision)) as npz:
             for key in npz.files:
                 name, field = key.split("/", 1)
@@ -1495,6 +1559,7 @@ def load_fixture(precision: str = "r8") -> dict[str, dict[str, np.ndarray]]:
 W04_FIRST, W03_FIRST = "e3sm_split_cold_start", "e3sm_bulk_jerlov"
 LAND_ICE_FIRST, FRAZIL_FIRST = "e3sm_landice_jenkins_split", "e3sm_frazil_open_split"
 TIDE_FIRST, LATITUDE_FIRST = "e3sm_tide_potential_lgf_split", "e3sm_latitude_background_split"
+WAVE_FIRST = "e3sm_theory_wave_lwf16_split"
 
 
 def fixture_file(name: str, precision: str = "r8") -> str:
@@ -1502,7 +1567,7 @@ def fixture_file(name: str, precision: str = "r8") -> str:
         return "oracle-r4.npz"
     names = [row[0] for row in CASES]
     at = names.index(name) if name in names else -1  # a mesh case: the first file
-    late = next((suffix for first, suffix in ((LATITUDE_FIRST, "-latitude"), (TIDE_FIRST, "-tides"),
+    late = next((suffix for first, suffix in ((WAVE_FIRST, "-waves"), (LATITUDE_FIRST, "-latitude"), (TIDE_FIRST, "-tides"),
                                               (FRAZIL_FIRST, "-frazil"),
                                               (LAND_ICE_FIRST, "-landice"),
                                               (W03_FIRST, "-w03"), (W04_FIRST, "-w04"))

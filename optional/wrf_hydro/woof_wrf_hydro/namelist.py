@@ -10,6 +10,13 @@ is refused by name with the reason; a key WRF-Hydro does not read is refused
 as unknown.  File names and output switches are recorded for the caller and
 not acted on here.  A ``&NUDGING_nlist`` group (streamflow nudging) is
 refused: nudging is not ported.
+
+``version`` names the WRF-Hydro tree the run follows: ``"wrf_471"`` (WRF
+4.7.1's hydro/, the default) or ``"wrf_481"`` (WRF 4.8.1's, opt-in).  The
+4.8.1 read_rt_nlst also reads ``diversions_file`` (config.F90 :633 there),
+which is accepted empty under ``"wrf_481"``; a named file is refused, since
+diversions act only in drive_CHANNEL_RSL (UDMP_OPT = 1), which is not
+ported.  Under ``"wrf_471"`` the key is unknown, as it is to WRF 4.7.1.
 """
 
 from __future__ import annotations
@@ -29,6 +36,13 @@ GW_RESTART RSTRT_SWC TERADJ_SOLAR sys_cpl order_to_write rst_typ rst_bi_in rst_b
 gwsoilcpl CHRTOUT_DOMAIN CHANOBS_DOMAIN CHRTOUT_GRID LSMOUT_DOMAIN RTOUT_DOMAIN output_gw
 outlake frxst_pts_out udmap_file UDMP_OPT GWBUCKPARM_file bucket_loss io_config_outputs
 io_form_outputs hydrotbl_f t0OutputFlag output_channelBucket_influx imperv_adj""".split())
+
+#: Keys WRF 4.8.1's HYDRO_nlist adds (config.F90 :633 in 4.8.1).
+HYDRO_NLIST_KEYS_481 = frozenset({"diversions_file"})
+
+#: The WRF-Hydro trees a hydro.namelist is read as (woof.wrf_hydro_route's
+#: ``version``): WRF 4.7.1's hydro/ (the default) and WRF 4.8.1's.
+VERSIONS = ("wrf_471", "wrf_481")
 
 #: reservoir_nlist (config.F90 :640-644), read only when lake_option = 3.
 RESERVOIR_NLIST_KEYS = frozenset(k.lower() for k in """
@@ -84,6 +98,7 @@ class HydroConfig:
     gw_ih_shift: float = 0.0  # GWBASESWCRT = 3: readGW2d's shift of the initial head (m)
     io: dict = field(default_factory=dict)
     reservoir: dict = field(default_factory=dict)   # lake_option 3's reservoir_nlist, when on
+    version: str = "wrf_471"  # the WRF-Hydro tree followed: "wrf_471" or "wrf_481"
 
 
 def _value(text: str):
@@ -133,17 +148,27 @@ def parse(text: str) -> dict[str, dict]:
     return groups
 
 
-def map_hydro_nlist(groups: dict[str, dict]) -> HydroConfig:
+def map_hydro_nlist(groups: dict[str, dict], version: str = "wrf_471") -> HydroConfig:
     """Map a parsed hydro.namelist; raise UnportedOption naming the first
     option that selects something not ported."""
+    if version not in VERSIONS:
+        raise ValueError(f"version = {version!r}: must be one of {VERSIONS}")
     if "nudging_nlist" in groups:
         raise UnportedOption("&NUDGING_nlist: streamflow nudging is not ported")
     if "hydro_nlist" not in groups:
         raise ValueError("hydro.namelist has no &HYDRO_nlist group")
     nl = {**DEFAULTS, **groups["hydro_nlist"]}
-    unknown = sorted(set(groups["hydro_nlist"]) - HYDRO_NLIST_KEYS)
+    known = HYDRO_NLIST_KEYS | (HYDRO_NLIST_KEYS_481 if version == "wrf_481" else frozenset())
+    unknown = sorted(set(groups["hydro_nlist"]) - known)
     if unknown:
-        raise ValueError(f"keys WRF-Hydro's HYDRO_nlist does not read: {unknown}")
+        hint = ("; diversions_file is read from WRF 4.8.1 on (select version wrf_481)"
+                if "diversions_file" in unknown else "")
+        raise ValueError(f"keys WRF-Hydro's HYDRO_nlist does not read: {unknown}{hint}")
+    if str(nl.get("diversions_file", "") or "").strip():
+        raise UnportedOption(
+            f"diversions_file = {nl['diversions_file']!r}: WRF 4.8.1 applies diversions only in "
+            "drive_CHANNEL_RSL (UDMP_OPT = 1, the NWM user-defined mapping), which is not "
+            "ported; leave it empty")
     lake_option = int(nl["lake_option"])
     if lake_option == 3:                              # :711-714, then :762-769
         reservoir = groups.get("reservoir_nlist")
@@ -210,13 +235,14 @@ def map_hydro_nlist(groups: dict[str, dict]) -> HydroConfig:
         gw_chan_cond_sw=int(nl.get("gwchancondsw", 0)),
         gw_chan_cond_const_in=float(nl.get("gwchancondconstin", 0.0)),
         gw_chan_cond_const_out=float(nl.get("gwchancondconstout", 0.0)),
-        gw_ih_shift=float(nl.get("gwihshift", 0.0)),
+        gw_ih_shift=float(nl.get("gwihshift", 0.0)), version=version,
         io={k: v for k, v in groups["hydro_nlist"].items() if k in IO_KEYS
             and not (lake_option == 0 and k in ("route_lake_f", "outlake"))},
         reservoir=reservoir)
 
 
-def read(path) -> HydroConfig:
+def read(path, version: str = "wrf_471") -> HydroConfig:
     from pathlib import Path
 
-    return map_hydro_nlist(parse(Path(path).read_text(encoding="utf-8", errors="replace")))
+    return map_hydro_nlist(parse(Path(path).read_text(encoding="utf-8", errors="replace")),
+                           version=version)
