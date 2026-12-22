@@ -48,15 +48,17 @@ def main() -> int:
     parser.add_argument("--out", type=Path, default=oo.FIXTURE_DIR)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    binary = args.build_dir / "run_split_step_r8"
     outputs: dict[str, dict[str, np.ndarray]] = {}
     digests = []
-    for case in oo.cases("r8"):
-        arrays = outputs.setdefault(oo.fixture_file(case["name"]), {})
-        for field, value in run_case(binary, case).items():
-            if field in case.get("keep", (field,)):
-                arrays[f"{case['name']}/{field}"] = value
-        digests.append(f"{oo.input_digest(case)}  {case['name']}/r8")
+    for precision in oo.PRECISIONS:
+        binary = args.build_dir / f"run_split_step_{precision}"
+        for case in oo.cases(precision):
+            arrays = outputs.setdefault(oo.fixture_file(case["name"], precision), {})
+            for field, value in run_case(binary, case).items():
+                if field in case.get("keep", (field,)):
+                    arrays[f"{case['name']}/{field}"] = value
+            digests.append(f"{oo.input_digest(case)}  {case['name']}/{precision}")
+    binary = args.build_dir / "run_split_step_r8"
     for case in oo.mesh_cases("r8"):
         out = run_case(binary, case, "mesh")
         arrays = outputs.setdefault(oo.fixture_file(case["name"]), {})

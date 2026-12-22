@@ -7,6 +7,21 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- MPAS-Ocean, E3SM lane: `config_vert_advection_method = 'remap'` (E3SM's vertical Lagrangian remap)
+  runs in the split-explicit, AB2 and split-implicit steps with a separate add-on; without it the
+  option is refused, as before. E3SM remaps with PPR, whose licence keeps it out of WOOF: no part
+  of it is in the repository or the wheels. No default change.
+- E3SM ocean oracles at RKIND 4: E3SM v3.2.0's split, AB2 and RK4 steps (11 cases) and the MPAS
+  v8.4.2 ocean under E3SM's coupler (5 cases), compiled with `-DSINGLE_PRECISION`. Fixtures and
+  tools only; no model code changes. E3SM's split-implicit step does not compile at RKIND 4.
+- MPAS-Ocean, E3SM lane: `config_time_integrator = 'RK4'` (`ocn_time_integrator_rk4`) runs,
+  word-exact against E3SM v3.2.0 in exact mode; it was refused. Correction
+  `woof_e3sm_filter_btr_tend` (on in correct mode, reached only with `config_filter_btr_mode`
+  under RK4) takes the filtered tendency's mean over the whole column. No default change.
+- MPAS-Ocean, E3SM lane: `config_disable_vel_coriolis` now takes out only the planetary vorticity, as
+  in E3SM; it also dropped the momentum advection and the kinetic-energy gradient. Words change only
+  where it is on. `config_use_wetting_drying` and the time-varying atmospheric and land-ice forcings
+  are refused by name; they were accepted and did nothing.
 - MPAS-Ocean, E3SM lane: `'split_explicit'` takes a cold start (`config_do_restart = .false.`), and
   `config_btr_solve_SSH2` (the barotropic SSH corrector) runs under `'split_explicit'` and
   `'split_explicit_ab2'`; both were refused. Word-exact against E3SM v3.2.0. No default change.

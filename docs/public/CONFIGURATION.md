@@ -884,8 +884,9 @@ likewise. In correct mode, or under `"all"`, these are on:
   `woof_e3sm_framework_constants = 'r8'`, `woof_e3sm_ri_unset_levels =
   'fill'`, `woof_e3sm_vmix_bottom_interface = 'zero'`,
   `woof_e3sm_eddy_mld_reference = 'column'`,
-  `woof_e3sm_ab2_filtered_thickness = 'filtered'` and
-  `woof_e3sm_redi_short_edges = 'column'`.
+  `woof_e3sm_ab2_filtered_thickness = 'filtered'`,
+  `woof_e3sm_redi_short_edges = 'column'` and
+  `woof_e3sm_filter_btr_tend = 'column'`.
 - MALI: `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed` and `woof_analysis_empty` at `'corrected'`,
   and `woof_statistics_extrema = 'ice'`.
@@ -1012,7 +1013,7 @@ stream, a port restart and the Daily, Monthly and Climatology instances are
 refused.
 
 The E3SM v3.2.0 ocean lane (`woof.hex.mpas_ocean_e3sm`, the
-split-explicit step) carries six corrections. `woof_e3sm_framework_constants`,
+split-explicit step) carries seven corrections. `woof_e3sm_framework_constants`,
 `'r8'` in correct mode: the framework constants `gravity`, `pii`, `omega`
 and `rv` take their literals at double precision. E3SM's `mpas_constants.F`
 writes them without a kind suffix, so gfortran reads binary32 words and
@@ -1048,6 +1049,11 @@ Redi tendency reads level 0 or below the bottom there, so exact mode refuses
 diagonal terms, and a one-level mesh.
 Both modes keep E3SM's double count of the along-layer term on a one-level
 edge.
+`woof_e3sm_filter_btr_tend`, `'column'` in correct mode
+(`config_filter_btr_mode` with `'RK4'`): the velocity tendency loses its
+thickness-weighted mean over the whole column. E3SM's sums start at the
+bottom level and go on from the second (`'e3sm'`), so the top level is left
+out, the bottom one counts twice and a barotropic part remains.
 
 An MPAS-Seaice correction named to a stage that does not run its routine
 (`total_chlorophyll` to the shortwave, a basis correction to an init that
@@ -2220,6 +2226,7 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
 |---|---|---|
 | WRF route | `WOOF_SNOW_DA=oi` | in `preprocess_land_surface_soil`, after the IMS cover, SNODAS and sea-ice passes |
 | Hex | `woof hex init --snow-da oi` or `WOOF_HEX_SNOW_DA=oi` | in the init door, after `--snow-cover` and `--snow-analysis` |
+| A cycled WRF leg | `woof run --wrfinput DIR --snow-da oi` | on the state the door reads, before land use and the land state are initialised |
 | A cycled run, or a WOOF-RDA surface step | `woof obs snowda apply FILE [--valid T] [--out receipt.json]` | in place on a wrfinput, wrfvar_output, or MPAS init/restart/analysis file |
 
 - **Observations.** SYNOP snow depth is read in place from `bkr/obs/wis2_land.icechunk`: per station, the
@@ -2237,6 +2244,15 @@ is byte-identical. WRF/WRFDA has no equivalent, so no oracle gates it.
 - **Receipt.** The land receipt (`snow_da`) or the hex init receipt (`observed_snow.snow_da`) records the
   window, each QC count, the increments and the parameter digest. If the store cannot be read, or holds no
   report in the window, the start is left unchanged and the receipt says why.
+- **The WRF cycle door.** `--snow-da oi` is off by default; then the run reads nothing extra and its words
+  are unchanged. It works with a plain `--wrfinput` run (real.exe or a WRFDA `wrfvar_output`), with
+  `--analysis` (on the start or the IAU background) and with `--restart-from WRFRST`. It refuses an input
+  holding a layered Noah-MP snow state. `WOOF_SNOW_DA` does not reach this door (it says so). The
+  `wrf-import.json` receipt (`snow_da`, per domain) records the window, QC counts, increments and digests,
+  and is part of the checkpoint identity. The analysed planes are kept in `OUTDIR/input/snow-da.npz`, so
+  `--restart` resumes the same start without reading observations; a `--restart` of a run that was not
+  started with `--snow-da oi` refuses it. If no report is found, a warning names why (including a store
+  that ends before the start) and the input's snow is kept.
 - **Limitation.** The store's snow depth runs only as far as its last partition: as of 2026-12-17 it has
   reports from 2026-10-06 to 2026-11-09. Starts outside that range find no observation.
 
