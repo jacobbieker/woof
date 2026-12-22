@@ -3570,6 +3570,8 @@ def add_regional_parser(commands: argparse._SubParsersAction) -> None:
                         help="leave a stage out; repeat to leave out several")
     from .global_ensemble import add_ensemble_arguments
     add_ensemble_arguments(parser)  # --members SPEC, --lagged, ...: the global door's words, a regional ensemble here
+    from .branch_ensemble import add_branch_arguments
+    add_branch_arguments(parser)  # --branch-at-hours H --members N: branched off one control (woof.hex.branch_ensemble)
     from .recentre import add_recentre_arguments
     add_recentre_arguments(parser)  # --recenter-on A: an ensemble recentred on a supplied analysis (woof.hex.recentre)
     parser.set_defaults(handler=run_regional)
