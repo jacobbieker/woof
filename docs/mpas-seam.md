@@ -132,9 +132,12 @@ seam = run_mpas_column_batch(
   feeds `len_disp / meshDensity**0.25` per cell
   (mpas_atmphys_driver_convection.F:718); WRF's GFDRV itself takes
   dx(i,j), so this is the WRF interface, not an extension. Omitting it
-  keeps the scalar `dx_m` for every column. GF and New Tiedtke
-  (`cu_physics = 3`, `16`) always read it; the scalar `dx_m` feeds
-  everything else.
+  keeps the scalar `dx_m` for every column. GF, New Tiedtke and the
+  4.8 Shin-Hong generations (`bl_pbl_physics = 11`, `shinhong_version`
+  `"wrf_481"` or `"wrf_480"`) read it; their schemes take the spacing per
+  column (bl_shinhong.F90 `dxmeter(its:ite)`). The scalar `dx_m` still
+  feeds everything else. Shin-Hong `"wrf_461"` takes one `dx, dy` and is
+  refused when the per-column spacings differ.
 - `physics={"cumulus_cell_dx": True, ...}` (hex forecasts:
   `--physics cumulus_cell_dx=true`) makes the cumulus schemes that read one
   nominal `dx_m` read `dx_column_m` too. Off by default. It serves
@@ -157,7 +160,7 @@ seam = run_mpas_column_batch(
     one DX).
   - Not covered: the call interval (`cudt`, STEPCU) and KF's running-mean
     window, which come from the time step and not from `dx`, and every
-    non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
+    other non-cumulus reader of `dx_m` (surface layer, PBL, mixing).
 - `z_interface_nominal_m` is the 1-D nominal vertical mesh. It supplies
   the WRF `fnm/fnp` interface-interpolation weights the legacy RRTMG
   temperature prep consumes.

@@ -101,8 +101,13 @@ def is_column(dx) -> bool:
     return getattr(dx, "ndim", 0) > 0
 
 
-def dx_argument(dx, columns: int):
-    """``(kernel argument, defines)`` for a launcher's ``dx``."""
+def dx_argument(dx, columns: int, define: str = "CUMULUS_CELL_DX"):
+    """``(kernel argument, defines)`` for a launcher's ``dx``.
+
+    ``define`` names the integer define that compiles the unit with one ``dx``
+    per column; Shin-Hong's is SHINHONG_CELL_DX.  A number adds no define, so
+    the unit is the program it always was.
+    """
     import numpy as np
 
     if not is_column(dx):
@@ -111,4 +116,4 @@ def dx_argument(dx, columns: int):
             or not dx.flags.c_contiguous):
         raise ValueError(f"a per-column dx must be {columns} contiguous "
                          f"float32 values, got {dx.dtype} {dx.shape}")
-    return dx, CELL_DX_DEFINES
+    return dx, ((define, 1),)

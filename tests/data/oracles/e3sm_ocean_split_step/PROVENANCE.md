@@ -188,6 +188,13 @@ sources already pinned and compiled. Its cells lie between 79 S and 77 N, some o
 case's taper. In the PP shear case E3SM's diffusivity goes down to minus the background. No earlier
 case changed.
 
+`oracle-r8-halo.npz` (2026-12-22) holds 13 of the land-ice, frazil and tide cases again, on a block with
+halo cells (`HALO_CASES`): 28 of the 40 cells are owned, with 84 of the 120 edges and 56 of the 80
+vertices, and the rest lie in three halo layers (four of edges and vertices). The driver's halo
+exchanges do nothing, so the owned part is linked to itself alone: its words are E3SM's, and a halo
+row's show how far each loop runs. Only the state, the forcing and the land-ice diagnostics are kept.
+Same sources and driver; no earlier case changed.
+
 `oracle-r8-tides.npz` (2026-12-22) holds six cases of the tidal potential, the tidal boundary and the
 topographic wave drag, from sources already pinned and compiled. The driver now sets the calendar when
 the potential is on, repeats `ocn_vel_forcing_topographic_wave_drag_init` after the starting

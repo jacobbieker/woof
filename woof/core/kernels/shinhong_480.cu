@@ -23,7 +23,11 @@
 //   * optional kinetic-energy dissipation heating
 //     (shinhong_ke_dissipation, default .false.) (:1529-1543);
 //   * the scale-aware length is dx2d (= dx, module_physics_init.F
-//     compute_2d_dx_area), not sqrt(dx*dy);
+//     compute_2d_dx_area), not sqrt(dx*dy).  The scheme takes it per
+//     column (dxmeter(its:ite), :222); compiled with SHINHONG_CELL_DX the
+//     kernel reads it per column too (dx_column[col], one value per cell
+//     on a hex mesh), otherwise one dx for every column as WRF's driver
+//     fills it;
 //   * the surface drag splits by the bulk Richardson number,
 //     ad(1) = 1 + tau0*hvalue + ctopo*tau0*(1-hvalue) (:1424-1428), and the
 //     sea-surface current enters the first-level wind (:1430-1431);
@@ -50,6 +54,15 @@
 #define SH8_NONLOCAL 1
 #define SH8_SCU 2
 #define SH8_DISSIP 4
+#ifdef SHINHONG_CELL_DX
+#define SH8_DX_PARAM const real *__restrict__ dx_column
+#define SH8_DX_ARG dx_column
+#define SH8_DXMETER(col) (dx_column[(col)])
+#else
+#define SH8_DX_PARAM real dx
+#define SH8_DX_ARG dx
+#define SH8_DXMETER(col) (dx)
+#endif
 // shinhong_version = "wrf_481": WRF v4.8.1 bl_shinhong.F90 (MMM physics
 // 20261118, sha256 see woof/core/shinhong_generations.py).  4.8.1 revises
 // the stratocumulus-top search and its velocity scales (S.-Y. Hong,
@@ -159,7 +172,7 @@ void shinhong480_column_body(
         real *dqi, real *exch_h, real *exch_m, real *tke_out, real *el,
         real *hpbl_out, int *kpbl_out, real *wstar_out,
         real *delta_out, real *u10_out, real *v10_out,
-        real dt, real dx, int flags,
+        real dt, SH8_DX_PARAM, int flags,
         int nz, int ny, int nx, real *ws, int wskp, int col0,
         const real *ctopo, const real *ctopo2) {
     int col = col0 + blockDim.x * blockIdx.x + threadIdx.x;
@@ -264,7 +277,7 @@ void shinhong480_column_body(
     real rhox = psfcv / (RD * SH_TX(1) * tvcon);
     real govrth = G / SH_THX(1);
 #define SH8_RHOX2(k) (SH_P2DX(k) / (RD * SH_TX(k) * (1.0f + ep1 * SH_QVX(k))))
-    const real dxy = dx;                         // :392-396 dxy = dxmeter
+    const real dxy = SH8_DXMETER(col);           // :392-396 dxy = dxmeter
 
     zq[1] = 0.0f;                                // :411-420
     for (int k = 1; k <= kte; ++k)
@@ -1119,13 +1132,13 @@ void shinhong480_column_body(
     const real *voce, real *du, real *dv, real *dtheta, real *dqv, \
     real *dqc, real *dqi, real *exch_h, real *exch_m, real *tke_out, \
     real *el, real *hpbl_out, int *kpbl_out, real *wstar_out, \
-    real *delta_out, real *u10_out, real *v10_out, real dt, real dx, \
+    real *delta_out, real *u10_out, real *v10_out, real dt, SH8_DX_PARAM, \
     int flags, int nz, int ny, int nx, real *ws, int wskp, int col0
 #define SH8_ARGS u, v, theta, qv, qc, qi, p, p_interface, exner, dz, tke, \
     rthraten, psfc, znt, ust, hfx, qfx, wspd, br, psim, psih, xland, u10, \
     v10, corf, uoce, voce, du, dv, dtheta, dqv, dqc, dqi, exch_h, exch_m, \
     tke_out, el, hpbl_out, kpbl_out, wstar_out, delta_out, u10_out, \
-    v10_out, dt, dx, flags, nz, ny, nx, ws, wskp, col0
+    v10_out, dt, SH8_DX_ARG, flags, nz, ny, nx, ws, wskp, col0
 
 // topo_wind = 0: ctopo = ctopo2 = 1, WRF's arrays when the option is off.
 extern "C" __global__

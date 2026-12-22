@@ -1610,6 +1610,10 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
         if cfg.cumulus_cell_dx and dx_column is None:
             raise ValueError("cumulus_cell_dx = true needs dx_column_m, one "
                              "spacing per column")
+        from woof.core.shinhong_generations import column_spacing_refusal
+        why = column_spacing_refusal(cfg, dx_column, dx)
+        if why is not None:
+            raise ValueError(why)
         from woof.core.gf import cumulus_active_column as _cu_active
         active_column = _cu_active(cumulus_active_column, ncol, ("gf" if int(cfg.cu_physics or 0) == 3 else f"cu_physics={int(cfg.cu_physics or 0)}"))
         area = None
