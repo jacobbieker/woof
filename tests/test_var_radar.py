@@ -570,7 +570,7 @@ def test_cli_radar_flags(tmp_path):
                             (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=2, radar_rhv_errors="1,x"), False,
                              "three numbers"),
                             (dict(radar_obs=p, radar_null_echo=True), False, "belong"),
-                            (dict(radar_obs=p, var4d=True), False, "3D-Var and FGAT"),
+                            (dict(radar_obs=p, var4d=True), False, "3DEnVar and 4DEnVar"),
                             (dict(radar_obs=p), True, "one --fgat-radar-obs per slot"),
                             (dict(fgat_radar_obs=[p], fgat_obs=[p, p]), True, "1 --fgat-radar-obs for 2"),
                             (dict(fgat_radar_obs=[p]), False, "needs FGAT"),
