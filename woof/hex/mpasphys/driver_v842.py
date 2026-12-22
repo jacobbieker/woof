@@ -1096,6 +1096,10 @@ class Alarm:
             self.next_ring += ((target - self.next_ring) // self.period + 1) * self.period
 
 
+#: The slot option that tells a convection scheme its call is chosen on model time (PhysicsManager.model_time_convection).
+MODEL_TIME_CONVECTION = "woof_convection_model_time"
+
+
 @dataclass(frozen=True)
 class StepFlags:
     radiation_lw: bool = False
@@ -1123,6 +1127,11 @@ class PhysicsManager:
         self.alarms: dict[str, Alarm] = {}
         self.scheme_dt: dict[str, Fraction] = {}
         self.last_time: Fraction | None = None
+        #: True when the step varies (the adaptive step, adaptive_v842): the convection alarm, which rings on model
+        #: time, alone decides which steps run convection, and ``n_cu`` is derived from the live step each step.  A
+        #: scheme that also tests ``n_cu`` against the step number (Kain-Fritsch) is told so through the slot's
+        #: ``woof_convection_model_time`` option.  False on the fixed step, whose step count and alarm agree.
+        self.model_time_convection = False
         o = config.execution_options
         streams = dict(streams or {})
         for slot, key in (("radiation_lw", "config_radtlw_interval"),
@@ -1623,6 +1632,8 @@ class PhysicsDriver:
         if slot in ("radiation_sw", "radiation_lw") and c.spectral_output != "none":
             # The slot's own copy only: the WOOF option is not a Registry config (configure()).
             options[_spectral.OPTION] = c.spectral_output
+        if slot == "convection" and getattr(self.manager, "model_time_convection", False):
+            options[MODEL_TIME_CONVECTION] = True
         service = next((name for name, row in load_table()["mpasphys_v842"].get("services", {}).items()
                         if slot is None and operation in row["operations"]), None)
         glue_backend = c.service_backends.get(service, Backend.NATIVE_CPU)

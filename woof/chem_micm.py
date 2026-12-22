@@ -563,8 +563,8 @@ extern "C" __global__ void {name}(
   if (cell >= ncell) return;
   double Y[NS], Ynew[NS], F0[NS], K0[NS], K1[NS], K2[NS], Yerr[NS];
   double J[NNZ], L[NL], U[NU], rc[NR];
-  for (int i = 0; i < NS; ++i) Y[i] = conc[cell * NS + i];
-  rate_constants(temperature[cell], pressure[cell], air_density[cell], params + cell * {np}, rc);
+  for (int i = 0; i < NS; ++i) Y[i] = conc[(long long)cell * NS + i];
+  rate_constants(temperature[cell], pressure[cell], air_density[cell], params + (long long)cell * {np}, rc);
   const double h_min = MUL({dhmin}, time_step);
   const double h_max = time_step;
   const double h_start = MUL({dhstart}, time_step);
@@ -640,7 +640,7 @@ extern "C" __global__ void {name}(
   }}
   if (state == 0) state = 2;
   // solver.hpp PostSolveClamp: std::max(y, 0.0) on every variable.
-  for (int i = 0; i < NS; ++i) conc[cell * NS + i] = Y[i] < 0.0 ? 0.0 : Y[i];
+  for (int i = 0; i < NS; ++i) conc[(long long)cell * NS + i] = Y[i] < 0.0 ? 0.0 : Y[i];
   status[cell] = state;
   steps[cell] = nsteps;
 }}

@@ -373,7 +373,7 @@ def test_sigterm_stops_the_forecast_too(tmp_path):
         refine_run.reference_spacing = lambda epochs: 50500.0
         refine_run._run(SimpleNamespace(case=root / "case.json", casedir=folder, out=root / "out", hours=3, device=None,
                                         history_every_minutes=60, forecast_arg=[], resident=True, seal_every_hours=0.0,
-                                        resume=False))
+                                        resume=False, nest_triggers=None))
     """)
     proc = subprocess.Popen([sys.executable, "-c", driver])
     ran, deadline = tmp_path / "out" / "segment-000" / "ran.json", time.monotonic() + 60
@@ -421,3 +421,38 @@ def test_the_next_epoch_s_classes_are_predicted_on_the_run_s_ladder(tmp_path, mo
     mesh = NS(arrays={}, variable_dimensions={})
     assert predict(NS(fullstep_lts_mode="active"), layout, None, (mesh, NS(vertical_grid=None), None, None, None, None, None)) is None
     assert seen["reference_spacing_m"] == 50500.0
+
+
+def test_an_adaptive_step_replaces_the_time_step_classes(prepared, monkeypatch):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match="adaptive clock"):
+        go("plain", forecast_args=["--adaptive-timestep=on"], seal_hours=1)
+    monkeypatch.undo()   # the real command
+    member = dict(mesh="m", grid="g", static="s", init="i", dt_seconds=90.0)
+    monkeypatch.setattr("woof.hex.moving_case.resolve_physics", lambda case, extra, source=None: list(extra))
+    words = [moving_run.segment_command({"start_time": "t"}, member, out, 1.0, 30.0, init_source="x",
+                                        extra=["--adaptive-timestep", "on"], lts=lts) for lts in (True, False)]
+    words = [[str(w) for w in argv] for argv in words]
+    assert [argv[argv.index("--dt") + 1] for argv in words] == ["90.0", "row"]
+    assert ["--fullstep-local-timestep" in argv for argv in words] == [True, False]
+
+
+@pytest.mark.parametrize("args, adaptive", [
+    ([], False), (["--adaptive-timestep", "on"], True), (["--adaptive-timestep=tropical"], True),
+    (["--adaptive-timestep=on", "--adaptive-timestep", "off"], False), (["--adaptive-target-cfl", "1"], False)])
+def test_the_adaptive_step_is_read_from_the_forecast_options(args, adaptive):
+    assert refine_run._adaptive(args) is adaptive
+
+
+def test_an_adaptive_run_needs_one_nominal_step(tmp_path):
+    case, namelist = dict(dt_seconds=90), tmp_path / "namelist.atmosphere"
+    refine_run._check_adaptive(case, [], 1800.0)
+    with pytest.raises(AmrRefusal, match="whole number"):
+        refine_run._check_adaptive(case, [], 600.0)
+    for step in (90.0, 120.0):
+        namelist.write_text(f"&nhyd_model\n config_dt = {step}\n/\n")
+        if step == 90.0:
+            refine_run._check_adaptive(case, ["--physics-namelist", str(namelist)], 1800.0)
+        else:
+            with pytest.raises(AmrRefusal, match="two steps"):
+                refine_run._check_adaptive(case, [f"--physics-namelist={namelist}"], 1800.0)

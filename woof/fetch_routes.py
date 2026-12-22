@@ -217,6 +217,8 @@ PATH_TOKENS = frozenset({
 #: The tokens that name an object by its valid time.
 VALID_TIME_TOKENS = frozenset(token for token in PATH_TOKENS
                               if token.startswith("V"))
+#: The tokens that name an object by its run.
+RUN_TIME_TOKENS = frozenset({"YYYY", "MM", "DD", "HH", "YYYYMMDD", "YYYYMMDDHH", "YYYYMMDDHHMMSS", "RUN_MO"})
 
 _TOKEN_RE = re.compile(r"\{([A-Za-z_]+)\}")
 
@@ -1520,9 +1522,15 @@ def publication_era(route: Route, cycle: datetime) -> PublicationEra | None:
 
 
 def _named_by_valid_time(row: FileRow) -> bool:
-    """Whether a file row's object is named by its VALID time, not its cycle."""
+    """Whether a file row's object is named by its VALID time, not its cycle.
 
-    return any("{" + token + "}" in row.path for token in VALID_TIME_TOKENS)
+    A path that also carries a run token (the Met Office's ``{RUN_MO}``) belongs
+    to its run and keeps the run's layout: its eras are keyed by cycle hour, so
+    a lead at 03 UTC would match none.
+    """
+
+    return (any("{" + token + "}" in row.path for token in VALID_TIME_TOKENS)
+            and not any("{" + token + "}" in row.path for token in RUN_TIME_TOKENS))
 
 
 def _row_at_valid_time(route: Route, row: FileRow, valid: datetime) -> FileRow:

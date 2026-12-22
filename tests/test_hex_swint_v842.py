@@ -162,6 +162,30 @@ def test_the_fit_is_restart_state_only_with_the_service():
     assert field_definition("swint_gg")["gates"] == [sw.PACKAGE]
 
 
+def test_a_move_carries_the_cloud_fraction_and_leaves_the_ground_to_the_new_mesh():
+    """The radiation alarm keeps its phase over a remapped move, so FARMS reads the carried cldfrac before the next
+    radiation call; without it the moved run's surface sees a clear sky."""
+    from woof.hex.mpasphys.checkpoint_v842 import persistent_names
+    from woof.hex.mpasphys.moving_v842 import MovingRoute, carried_rows
+    layout, cloud = _layout(), ("diag_physics", "cldfrac")
+    names = lambda rows: {(row["pool"], row["name"]) for row in rows}
+    move_set = names(carried_rows(layout))
+    assert cloud not in move_set
+
+    def rows(persistent, held, moving):
+        route = object.__new__(MovingRoute)
+        route.persistent, route._restoring, route._restoring_moving = persistent, True, moving
+        route.carrier = {"physics": {"fields": held}}
+        return names(route.carried_rows(layout))
+
+    farms = persistent_names(_route(["swint_opt=2"])) | {("sfc_input", "sst")}
+    held = {"diag_physics.cldfrac", "sfc_input.sst"}
+    assert rows(farms, held, True) == move_set | {cloud}
+    assert rows(farms, {"sfc_input.sst"}, True) == move_set          # a carrier sealed before it was carried
+    assert rows(persistent_names(_route([])), held, True) == move_set
+    assert {cloud, ("sfc_input", "sst")} <= rows(farms, held, False)
+
+
 # ---------------------------------------------------------------------------
 # the device words
 # ---------------------------------------------------------------------------

@@ -772,8 +772,13 @@ BASELINE_PINNED: dict[str, str] = {
     # (WRF 4.8.1, shinhong_version = "wrf_481" under the SH8_WRF481 bit):
     # 0 of 543,816 words different from the native 4.8.1 strict objects on
     # the same corpus, and still 0 from the 4.8.0 ones under wrf_480.
+    # RE-PINNED by the per-column spacing (SHINHONG_CELL_DX, hex meshes):
+    # without the define the preprocessed unit is the same text; with it,
+    # 0 of 543,816 words different from the native 4.8.1 objects (the
+    # corpus pairs each spacing with its own time step, so its launches do
+    # not mix spacings; tests/test_shinhong_cell_dx_gpu.py mixes them).
     "shinhong_480":
-        '0111b4c96c917ceb0b0e5f80a9bc78876f51039e90e9b2d56dba2cd08baa4d69',
+        'c163dd1dccf9903f96774b073a3ca29c682737e677f5f8e025069e3ed3bcd57f',
     # c1563f187 fix(release-scan): the gate reads by content, and sees an escaped path
     # RE-PINNED 2026-09-24 by the WRF v4.6.1 real-column repairs.  What
     # moved is WRF's own rule in each case, cited to module_mp_thompson.F
@@ -1970,7 +1975,7 @@ PINNED_HEADERS = {
     'cammgmp_support.cuh': '187234739844a543deeb928e7745520055e38f03b24c43283fc25f521c97f943',
     'cammgmp_words.cuh': 'a0b9bd06846bc556de8c239c3cbc47db257c01476e36ef4d8b5a68ac9ead559b',
     'deng_column.cuh': '43e5eb4a49722916539d2d9d0b4deb8031deea5ab18687351e16f7d4c9e4a5bf',
-    'deng_support.cuh': 'c4a417c8377f8464ef8e7746992f380bb171b06e825c353d0bb2f96e8ae26133',
+    'deng_support.cuh': '09d046f940d3130dd155b0b9ed21d60f63d7028aaa5275997e682fa1d6a6e706',
     'mskf_aerosol.cuh': '91fefcce94ec7bc775ba526b2d4a95eb4d4c7946ffd95da11f53474a2811bfa9',
     'mynn_scalar_mix.cu': '0c9d0c9ef43e9393b7f4be6c723b4c9909f5d70321545cf932291098a5a293d3',
     # noah_smc_floor_booking's #ifdef block (default program unchanged).
@@ -2033,6 +2038,10 @@ COMPOSED_HEADERS = {
     # (not by the kernel loader); proven equal to the oracle host's glibc tanh
     # by tools/oracle_libm/grade_tanh.py.
     "cr_tanh_flt64.cuh": "769c8b6d0f0aef936bb6d2d933f4ba804990b6f47405310b53030bc0da68cbcb",
+    # CORE-MATH's correctly rounded binary64 erfc (glibc 2.44's words),
+    # prepended by woof.hex.mpas_ocean_e3sm.cvmix (not by the kernel loader);
+    # graded by tools/oracle_libm/grade_erfc.py.
+    "cr_erfc_flt64.cuh": "5b91521cb8f27d33f6c63cb115a381632e671750c7c522afa605db427f3cb3b1",
     # CORE-MATH's correctly rounded binary64 cos (glibc_flt64.cuh's, guarded)
     # and asin, and the g239:: stand-ins over them and f64cr, prepended by woof.core.glibc239_gpu.cr_header_text
     # (not by the kernel loader); graded in tests/test_cr_trig64.py.
