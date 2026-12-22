@@ -2750,19 +2750,20 @@ Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Per-cell spacing for the orographic drag on hex meshes (on by default, changes results)
 
-On a graded mesh the column seam's orographic drag (`gwd_opt` 1 and 3) reads each cell's own spacing, as
-MPAS v8.4.2's does. Before, it read the mesh's finest spacing in every cell. The `gwd_opt = 1` stress goes
-as 1/dx, so it was too strong in coarse cells; the GSL suite's large-scale drag and blocking, off at 3 km,
-stayed off everywhere on a mesh with 3 km cells. `physics_cell_dx = false` gives the old drag.
+On a graded mesh the column seam's YSU drag (`gwd_opt = 1`) reads each cell's own spacing, as MPAS v8.4.2's
+does. Before, it read the mesh's finest spacing in every cell, and its stress, which goes as 1/dx, was too
+strong in coarse cells. `physics_cell_dx = false` gives the old drag.
 
-| run | drag's spacing |
+| run | YSU drag's spacing |
 |---|---|
 | MPAS suites (`mesoscale_reference`, `convection_permitting`, `hrrrv5`) | each cell's, before and now |
 | plain `--physics-suite arwen_mpas_column` | each cell's, before and now (MPAS's own drag) |
 | the same with any `--physics` option (the general column path), graded mesh | was the finest; now each cell's |
-| `rrfs_v2_dev`, `rrfs_v2_tempo_candidate`, `tempo_edmf` (GSL drag), graded mesh | was the finest; now each cell's |
-| all of these on a uniform mesh | same words as before |
+| the same on a uniform mesh | same words as before |
 | WRF route | one `dx`, same words as before |
+
+The GSL drag (`gwd_opt = 3`) still reads the finest spacing unless `physics_cell_dx = true`. Its large-scale
+drag and blocking, off at 3 km, are then off everywhere on a mesh with 3 km cells.
 
 Correct and exact mode do the same. A checkpoint whose drag read the other spacing is refused by name.
 
@@ -2777,7 +2778,7 @@ MPAS is the port of MPAS's own drag:
 | 8-12 km | 2.19 / 7.16 / 2.19 | 5.69 / 4.07 / 5.66 |
 | 12-16 km | 1.44 / 6.48 / 1.44 | 6.16 / 3.77 / 6.19 |
 
-The case was compared with MPAS's drag, not with observations. @GSL@
+The case was compared with MPAS's drag, not with observations.
 Details: [mpas-seam.md](../mpas-seam.md).
 
 ### Blowing-snow sublimation (opt-in, not WRF)

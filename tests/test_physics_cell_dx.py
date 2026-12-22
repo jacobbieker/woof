@@ -37,7 +37,8 @@ def test_unset_the_drag_follows_the_per_cell_rule(gwd_opt, strict, monkeypatch):
     no_drag = _cfg(gwd_opt=0, physics_cell_dx=None)
     monkeypatch.setattr(correct_mode, "STRICT", strict)
     assert cell.cell_dx_refusal(unset) is None
-    assert [cell.drag_spacing(cfg) for cfg in (unset, false, true)] == ["per cell", "one", "per cell"]
+    assert [cell.drag_spacing(cfg) for cfg in (unset, false, true)] == [
+        "per cell" if gwd_opt == 1 else "one", "one", "per cell"]
     assert cell.drag_spacing(no_drag) is None
 
 
