@@ -23,8 +23,8 @@ which is right on its own uniform grid.  Cumulus has its own switch,
 """
 from __future__ import annotations
 
-#: The compiler option the per-column units add.
-CELL_DX_DEFINE = "-DPHYSICS_CELL_DX=1"
+#: The line the drag's per-column units start with; their compiler options stay the same.
+CELL_DX_DEFINE = "#define PHYSICS_CELL_DX 1\n"
 
 #: ``(config key, value): what reads the spacing there``.
 SERVED = {

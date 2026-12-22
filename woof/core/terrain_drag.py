@@ -156,14 +156,13 @@ def _module(device: int, cell_dx: bool = False):
     from woof.certify.kernel_manifest import record_module
     from woof.kernel_compile_notice import observe_module_compile
 
-    source = module_source()
-    options = _options(cell_dx)
+    source = _unit(module_source(), cell_dx)
     with cp.cuda.Device(device), observe_module_compile(MODULE_KEY):
         ptx, _ = compiler.compile_using_nvrtc(
-            source, options, None, "terrain_drag.cu")
+            source, MODULE_OPTIONS, None, "terrain_drag.cu")
         module = cp.cuda.function.Module()
         module.load(ptx.encode() if isinstance(ptx, str) else ptx)
-    record_module(MODULE_KEY, source=source, options=options,
+    record_module(MODULE_KEY, source=source, options=MODULE_OPTIONS,
                   module=None)
     return module
 
@@ -178,14 +177,13 @@ def _gwdo480_module(device: int, cell_dx: bool = False):
     from woof.certify.kernel_manifest import record_module
     from woof.kernel_compile_notice import observe_module_compile
 
-    source = gwdo480_module_source()
-    options = _options(cell_dx)
+    source = _unit(gwdo480_module_source(), cell_dx)
     with cp.cuda.Device(device), observe_module_compile(GWDO480_MODULE_KEY):
         ptx, _ = compiler.compile_using_nvrtc(
-            source, options, None, "terrain_drag_gwdo480.cu")
+            source, MODULE_OPTIONS, None, "terrain_drag_gwdo480.cu")
         module = cp.cuda.function.Module()
         module.load(ptx.encode() if isinstance(ptx, str) else ptx)
-    record_module(GWDO480_MODULE_KEY, source=source, options=options,
+    record_module(GWDO480_MODULE_KEY, source=source, options=MODULE_OPTIONS,
                   module=None)
     return module
 
@@ -203,12 +201,10 @@ def _gwdo480_kernel(cell_dx: bool = False):
         "gwdo480_column")
 
 
-def _options(cell_dx: bool) -> tuple:
-    """The unit's compiler options, with the per-column ``dx`` parameter or the scalar one."""
-    if not cell_dx:
-        return MODULE_OPTIONS
+def _unit(source: str, cell_dx: bool) -> str:
+    """``source`` with the per-column ``dx`` parameter, or as it is with the scalar one."""
     from woof.core.physics_cell_dx import CELL_DX_DEFINE
-    return (*MODULE_OPTIONS, CELL_DX_DEFINE)
+    return CELL_DX_DEFINE + source if cell_dx else source
 
 
 def _dx_argument(cp, dx, shape2):
