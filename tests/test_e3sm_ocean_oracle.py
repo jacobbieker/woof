@@ -1425,7 +1425,7 @@ def _redi_config(case, **over):
 
 
 def test_a_one_level_edge_gets_redis_along_layer_flux_once():
-    """woof_e3sm_one_level_edges_redi: 'twice' is E3SM's double term 1,
+    """woof_e3sm_redi_one_level_edges: 'twice' is E3SM's double term 1,
     'once' (correct mode) the definition's; only the top level of the cells
     beside a one-level edge moves."""
     case, m, f = _short_edge_case()
