@@ -356,9 +356,11 @@ ROUTES_AFTER_280 = ("ecmwf-ens", "hrrr-native", "rap-native", "rrfs-ens",
                     "gefs-reforecast-land", "ncep-r1-seaice",
                     # REFS on the Alaska, Hawaii and Puerto Rico domains.
                     "rrfs-ens-ak", "rrfs-ens-hi", "rrfs-ens-pr",
-                    # Routes upstream 1.2.x added (hrrr-ak, rrfs-public, the
-                    # NCEP North American analyses); none shipped a cadences list.
-                    "hrrr-ak", "nam", "nam218", "narr", "rrfs-public")
+                    # 3.0.11: the retired NAM (forecasts and analyses), NARR,
+                    # HRRR Alaska and the public RRFS v1 retrospectives.
+                    "nam", "nam218", "narr", "hrrr-ak", "rrfs-public",
+                    # 3.0.16: RAP on its own 13 km rotated grid.
+                    "rap13", "rap-native-na")
 
 #: The per-route cadences lists 2.8.0 shipped, kept only to show that a
 #: window which names no cadence resolves exactly as it did then.

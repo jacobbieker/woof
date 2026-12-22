@@ -9,6 +9,7 @@ import re
 
 import pytest
 
+import woof  # noqa: F401  -- installs the backend's cupy (the Metal facade) before the import below
 pytest.importorskip("cupy")
 pytest.importorskip("woof.ad.gfs_v17.analytical.tempo325_ad_fast")
 

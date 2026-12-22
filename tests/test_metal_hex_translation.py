@@ -436,6 +436,23 @@ def test_the_rrfs_route_prepares_mpas_to_physics_uncontracted(cp, fast, monkeypa
     assert not loader.contracts(hex_numerics.FAST_KERNEL_BASE, bound)
 
 
+def test_the_once_per_cell_wind_reconstruction_is_uncontracted_as_the_preparation_is(cp, fast, monkeypatch):
+    """cuda_winds_cell_v841 replaces the preparation's per-level wind kernel (WOOF_HEX_WINDS_CELL_CHECK, on by
+    default) and must write its words.  Its --fmad=false is HIP-only, so on Metal it contracted while the
+    preparation it stands in for did not."""
+    from woof.backend.metal import loader
+    from woof.hex import metal_lane
+    from woof.hex import numerics as hex_numerics
+    from woof.hex.cuda_winds_cell_v841 import _CUDA_SOURCE
+    from woof.hex.mpasphys.math_v842 import bind_common_carrier_math
+    monkeypatch.delenv("WOOF_HEX_METAL", raising=False)     # the default on mlx
+    assert metal_lane.install()
+    assert not loader.contracts(hex_numerics.FAST_KERNEL_BASE, _CUDA_SOURCE)
+    bound = bind_common_carrier_math(_CUDA_SOURCE)
+    loader.uncontracted_derivative(_CUDA_SOURCE, bound)     # as MpasPhysicsKernelCache does
+    assert not loader.contracts(hex_numerics.FAST_KERNEL_BASE, bound)
+
+
 _WSM6_SHAPES = r'''
 namespace detail {
 template <class A> struct is_arithmetic { static constexpr bool value = false; };

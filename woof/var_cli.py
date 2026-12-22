@@ -985,7 +985,9 @@ def _dt_attribute(path) -> int:
     """The WRF file's ``DT`` global attribute (its time step, seconds), refused unless whole and positive."""
     import netCDF4
 
-    with netCDF4.Dataset(Path(path)) as nc:
+    from woof.io.netcdf_serialization import netcdf4_session
+
+    with netcdf4_session(), netCDF4.Dataset(Path(path)) as nc:
         dt = nc.getncattr("DT") if "DT" in nc.ncattrs() else None
     if dt is None:
         raise ValueError(f"--4dvar: {Path(path).name} has no DT attribute; give --time-step (WRFDA's time_step)")
@@ -1132,7 +1134,9 @@ def _mass_shape(path) -> tuple:
     """A WRF file's mass-point ``(west_east, south_north, bottom_top)``."""
     import netCDF4
 
-    with netCDF4.Dataset(Path(path)) as nc:
+    from woof.io.netcdf_serialization import netcdf4_session
+
+    with netcdf4_session(), netCDF4.Dataset(Path(path)) as nc:
         return tuple(len(nc.dimensions[d]) for d in ("west_east", "south_north", "bottom_top"))
 
 

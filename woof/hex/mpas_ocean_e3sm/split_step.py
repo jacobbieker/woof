@@ -40,13 +40,21 @@ E3SM:
   before the step as ``ocn_forward_mode_run`` does) join the transport
   velocity, and the step ends with ``ocn_reconstruct_eddy_vectors``;
   Redi's slopes and k33 come from the same pre-step, its tracer tendency
-  and vertical diffusivity (:mod:`.redi`) from the step.
+  and vertical diffusivity (:mod:`.redi`) from the step;
+* the frequency-filtered thickness (``config_use_freq_filtered_thickness``,
+  z-tilde) runs in every integrator on v8.4.2's kernels
+  (:mod:`woof.hex.mpas_ocean.freq_filtered_thickness_v842`), its
+  divergence summed to ``maxLevelEdgeTop`` as E3SM's is;
+* ``ocn_time_integrator_rk4`` ('RK4') is :mod:`.rk4`.
 
 Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
 (:mod:`.constants`), ``woof_e3sm_ri_unset_levels`` (:mod:`.diagnostics`),
-``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`) and
-``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`); exact mode is E3SM's
-arithmetic word for word. What the lane does not carry (CVMix, GOTM,
+``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`),
+``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`) and
+``woof_e3sm_ab2_filtered_thickness`` (AB2's recomputed thickness takes the
+high-frequency thickness, which E3SM leaves out there though the tracer
+tendency's vertical transport had it, so a uniform tracer would not stay
+uniform); exact mode is E3SM's arithmetic word for word. What the lane does not carry (CVMix, GOTM,
 the bulk and land-ice forcing, short-wave absorption, KPP, tidal forcing,
 columns below the top) is refused by name (:func:`check_config`, :func:`tendency.check_mesh`).
 """
@@ -61,14 +69,15 @@ import numpy as np
 from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ice import rkind
+from woof.hex.mpas_ocean import freq_filtered_thickness_v842 as fft
 from woof.hex.mpas_ocean import vert_transport_v842
 from woof.hex.mpas_ocean import split_step_v842 as v842
 from woof.hex.mpas_ocean.tend_v842 import COMPILE_OPTIONS, launch_options
 
 from . import constants
 from . import diagnostics as e3diag
-from . import eddy
-from . import tendency, tracer_advection, vmix
+from . import eddy, rk4
+from . import tendency, tracer_advection, vertical_remap, vmix
 
 #: E3SM options whose code the oracle does not compile (stand-ins that
 #: refuse; tools/e3sm_ocean_oracle/stubs_unported.F90), with the value the
@@ -81,9 +90,12 @@ NOT_COMPILED = {
     "config_use_MacroMoleculesTracers": False,
     "config_use_CFCTracers": False,
     "config_use_self_attraction_loading": False,
+    "config_use_wetting_drying": False,  # RK4's drying limiter and check
+    "config_use_time_varying_atmospheric_forcing": False,
+    "config_use_time_varying_land_ice_forcing": False,
 }
 #: integrators the lane is built for
-INTEGRATORS = ("split_explicit", "split_explicit_ab2", "split_implicit")
+INTEGRATORS = ("split_explicit", "split_explicit_ab2", "split_implicit", "RK4")
 #: config_btr_si_preconditioner values E3SM takes
 SI_PRECONDITIONERS = ("ras", "block_jacobi", "jacobi", "none")
 #: ocn_time_integrator_si_preconditioner's switch from 'ras'/'block_jacobi'
@@ -93,6 +105,7 @@ SI_RAS_CELL_LIMIT = 1200
 #: the SIvec_* work vectors E3SM keeps (diagnostics, semiImplicitTimePKG)
 SI_VECTORS = ("ph0", "ph1", "q0", "qh0", "r0", "r00", "r1", "rh0", "rh1", "s0", "s1", "sh0", "sh1", "t0", "t1",
               "v0", "w0", "w1", "wh0", "wh1", "y0", "z0", "z1", "zh0", "zh1")
+AB2_FILTER_KEY = "woof_e3sm_ab2_filtered_thickness"
 MODULE_OPTIONS = COMPILE_OPTIONS
 _BLOCK = 128
 #: the parallel reductions' block size and most first-pass blocks (split_step.cu's SI_TPB)
@@ -112,7 +125,8 @@ def check_config(configs: dict) -> None:
     integrator = str(configs.get("config_time_integrator", "split_explicit_ab2")).strip()
     if integrator not in INTEGRATORS:
         raise ConfigurationRefusal(knob="config_time_integrator", value=integrator,
-                                   reason="the E3SM lane carries E3SM's split steps only",
+                                   reason="the E3SM lane carries E3SM's split steps and RK4 (not local time "
+                                   "stepping)",
                                    declaration="config_time_integrator = " + " | ".join(repr(k) for k in INTEGRATORS))
     if integrator == "split_implicit":
         pre = str(configs.get("config_btr_si_preconditioner", "ras")).strip()
@@ -129,11 +143,10 @@ def check_config(configs: dict) -> None:
                                        reason="no large iteration: E3SM divides the time step by zero and skips "
                                        "the barotropic solve",
                                        declaration="config_n_btr_si_large_iter >= 1")
-    if integrator == "split_explicit" and not configs.get("config_do_restart", False):
-        raise ConfigurationRefusal(knob="config_do_restart", value=configs.get("config_do_restart", False),
-                                   reason="ocn_time_integration_split_init's cold-start barotropic split is not "
-                                   "ported for 'split_explicit' (it is for 'split_explicit_ab2')",
-                                   declaration="config_do_restart = .true.")
+    if integrator in ("split_implicit", "RK4") and configs.get("config_btr_solve_SSH2", False):
+        raise ConfigurationRefusal(knob="config_btr_solve_SSH2", value=configs["config_btr_solve_SSH2"],
+                                   reason=f"E3SM's {integrator!r} step has no subcycled SSH corrector: it ignores this",
+                                   declaration="config_btr_solve_SSH2 = .false.")
     if configs.get("config_filter_btr_mode", False):
         movement = str(configs.get("config_vert_coord_movement", "uniform_stretching")).strip()
         if movement != "fixed":  # E3SM's ocn_mesh stops here
@@ -146,16 +159,15 @@ def check_config(configs: dict) -> None:
         raise ConfigurationRefusal(knob="config_transport_tests_flow_id", value=flow_id,
                                    reason="ocn_transport_test_velocity is not ported",
                                    declaration="config_transport_tests_flow_id = 0")
-    method = str(configs.get("config_vert_advection_method", "flux-form")).strip()
-    if method != "flux-form":
-        raise ConfigurationRefusal(knob="config_vert_advection_method", value=method,
-                                   reason="vertical remapping (PPR) is plan item E3",
-                                   declaration="config_vert_advection_method = 'flux-form'")
-    for knob in ("config_btr_solve_SSH2", "config_use_freq_filtered_thickness"):
-        if configs.get(knob, False):
-            raise ConfigurationRefusal(knob=knob, value=configs[knob],
-                                       reason="the E3SM lane's barotropic stage does not carry this option yet",
-                                       declaration=f"{knob} = .false.")
+    vertical_remap.check_config(configs)
+    ab2_filter(configs)
+    knob = "config_use_highFreqThick_del2"
+    if fft.active(configs) and configs.get(knob, False):
+        raise ConfigurationRefusal(knob=knob, value=True,
+                                   reason="E3SM crashes: ocn_high_freq_thickness_hmix_del2_tend reads areaCell, "
+                                   "dvEdge, dcEdge and meshScalingDel2 through local pointers it never associates",
+                                   declaration=f"{knob} = .false.")
+    rk4.filter_from_top(configs)
     v842.refuse_sphere_exact(configs, "r8")  # exact mode's sphere needs the glibc opt-in
     if e3diag.pressure_gradient_type(configs) == "constant_forced" and not rkind.trig64() \
             and not quirk_corrections.all_on(configs):
@@ -177,15 +189,26 @@ def check_config(configs: dict) -> None:
                                        "this option yet", declaration=f"{knob} = {carried!r}")
 
 
+def ab2_filter(configs: dict) -> bool:
+    """Correction ``woof_e3sm_ab2_filtered_thickness``: whether AB2's
+    recomputed thickness keeps the high-frequency thickness ('filtered',
+    correct mode) or drops it ('e3sm', exact mode)."""
+    value = str(quirk_corrections.option(configs, AB2_FILTER_KEY)).strip()
+    if value not in ("e3sm", "filtered"):
+        raise ConfigurationRefusal(knob=AB2_FILTER_KEY, value=value, reason="not an option",
+                                   declaration=f"{AB2_FILTER_KEY} = 'e3sm' | 'filtered'")
+    return value == "filtered"
+
+
 def module_source() -> str:
-    """``split_step.cu``, ``eddy.cu`` and ``redi.cu`` after glibc's binary64 exp/log/pow (Arm optimized-routines,
-    the algorithms glibc carries, MIT) and the cos/sin of 'constant_forced' and GM's ``betaEdge``: the
+    """``split_step.cu``, ``eddy.cu``, ``redi.cu``, ``rk4.cu`` and ``vertical_remap.cu`` after glibc's
+    binary64 exp/log/pow (Arm optimized-routines, the algorithms glibc carries, MIT) and the cos/sin of 'constant_forced' and GM's ``betaEdge``: the
     opt-in glibc 2.39 ones (exact mode) or the correctly rounded ones."""
     import woof.core.kernels as kernels
     root = Path(kernels.__file__).parent
     package = files("woof.hex.mpas_ocean_e3sm")
     body = "\n".join(package.joinpath(name).read_text(encoding="utf-8")
-                     for name in ("split_step.cu", "eddy.cu", "redi.cu"))
+                     for name in ("split_step.cu", "eddy.cu", "redi.cu", "rk4.cu", "vertical_remap.cu"))
     math = (root / "glibc_flt64.cuh").read_text(encoding="utf-8") + "\n"
     math += rkind.r8_trig_prelude() if rkind.trig64() else (root / "f64cr.cuh").read_text(encoding="utf-8") + "\n"
     return math + body
@@ -230,18 +253,19 @@ def integrator(configs: dict) -> str:
 
 
 def split_init(*, pools: dict, configs: dict, dt: float | None = None) -> None:
-    """``ocn_time_integration_split_ab2_init`` ('split_explicit_ab2') or
+    """``ocn_time_integration_split_init`` ('split_explicit'),
+    ``ocn_time_integration_split_ab2_init`` ('split_explicit_ab2') or
     ``ocn_time_integration_si_init`` ('split_implicit', which needs ``dt``)
-    for one block, in place (``ocn_time_integration_split_init`` changes
-    nothing on a restart, the only start the lane takes for
-    'split_explicit'). Without ``config_do_restart`` the velocity is split
+    for one block, in place. 'split_explicit' changes nothing on a restart. Without ``config_do_restart`` the velocity is split
     into its barotropic and baroclinic parts (``config_filter_btr_mode`` first
     resets the top layers' thickness and then drops the barotropic part); AB2
     with it zeroes the velocity above ``minLevelEdgeBot`` and below
     ``maxLevelEdgeTop``. The split-implicit init then forms its solver's
     constants and preconditioner (:func:`_si_init`)."""
     kind = integrator(configs)
-    if kind == "split_explicit":
+    if kind == "RK4":  # ocn_time_integration_rk4_init: the provisional state's pool, nothing else
+        return
+    if kind == "split_explicit" and configs.get("config_do_restart", False):
         return
     m, st = pools["mesh"], pools["state"]
     i32 = np.int32
@@ -261,11 +285,21 @@ def split_init(*, pools: dict, configs: dict, dt: float | None = None) -> None:
                         n_edges=_halo(m["nEdgesArray"], nh))
         _si_init(dt=dt, pools=pools, configs=configs)
         return
+    _refuse_ab2_ssh2_halos(m, configs)  # before the pools change
     if configs.get("config_do_restart", False):
         _launch("ocn_ab2_init_restart_e3sm", ne * nl, (
             st["normalVelocity"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(ne), i32(nl)))
         return
     _cold_split(pools=pools, configs=configs, n_cells=nc, n_edges=ne)
+
+
+def _refuse_ab2_ssh2_halos(mesh: dict, configs: dict) -> None:
+    if configs.get("config_btr_solve_SSH2", False) and integrator(configs) == "split_explicit_ab2" \
+            and _halo(mesh["nCellsArray"], 0) < int(mesh["nCells"]):
+        raise ConfigurationRefusal(knob="config_btr_solve_SSH2", value=True,
+                                   reason="on a mesh with halo cells ocn_time_integrator_split_ab2's SSH corrector "
+                                   "reads its work array sshTemp past the cells it wrote",
+                                   declaration="config_btr_solve_SSH2 = .false., or a mesh without halo cells")
 
 
 def _cold_split(*, pools: dict, configs: dict, n_cells: int, n_edges: int) -> None:
@@ -408,13 +442,18 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     ``checkpoint(label)``, when given, is called where the dev trace dumps.
     With GM or the submesoscale eddies on, the caller runs :func:`eddy.init`
     once and :func:`eddy.pre_step` before each step (as :func:`run_case`
-    does): the step reads their bolus and mixed-layer eddy velocities."""
+    does): the step reads their bolus and mixed-layer eddy velocities.
+    'RK4' is :func:`.rk4.rk4_step`, which has no subcycles
+    (``n_btr_subcycles``, ``first_step`` and ``checkpoint`` are not read)."""
     import cupy as cp
     ck = checkpoint or (lambda label: None)
     m, st, tr = pools["mesh"], pools["state"], pools["tracers"]
     d, f, td = pools["diagnostics"], pools["forcing"], pools["tend"]
     tt, tsf, vm = pools["tracersTend"], pools["tracersSurfaceFlux"], pools["verticalMesh"]
     check_config(configs)
+    if integrator(configs) == "RK4":
+        rk4.rk4_step(dt=dt, pools=pools, configs=configs, launch=_launch, surface_fields=_surface_fields)
+        return
     if integrator(configs) == "split_explicit_ab2" and first_step is None:
         raise TypeError("split_step: 'split_explicit_ab2' needs first_step (is this the run's first step?)")
     si = integrator(configs) == "split_implicit"
@@ -423,6 +462,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     if si and float(dt) != pools["_si"]["dt"]:
         raise ValueError(f"split_step: dt {dt} is not the {pools['_si']['dt']} the split-implicit init formed its "
                          "solver for (dt_si, the preconditioner)")
+    _refuse_ab2_ssh2_halos(m, configs)
+    eddy.check_pools(mesh=m, diagnostics=d, configs=configs)
     i32, real = np.int32, np.float64
     nc, ne, nl = int(m["nCells"]), int(m["nEdges"]), int(m["nVertLevels"])
     me2 = int(m["edgesOnEdge"].shape[1])
@@ -442,7 +483,8 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
         return pool[name] if level == 1 else pool[f"{name}@2"]
 
     def state_at(level: int) -> dict:
-        return {name: lv(st, name, level) for name in ("layerThickness", "normalVelocity", "ssh")}
+        names = ("layerThickness", "normalVelocity", "ssh", *(("layerThicknessLag",) if remap else ()))
+        return {name: lv(st, name, level) for name in names}
 
     def tracers_at(level: int) -> dict:
         return {"activeTracers": lv(tr, "activeTracers", level), "index_temperature": tr["index_temperature"],
@@ -451,6 +493,25 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     def diag(level: int, full: bool = True) -> None:
         e3diag.diagnostic_solve(dt=dt, mesh=m, state=state_at(level), tracers=tracers_at(level), diagnostics=d,
                                 forcing=f, vertical_mesh=vm, configs=configs, full=full)
+
+    remap = vertical_remap.on(configs)
+    zt = fft.active(configs)
+    if zt:
+        fft.check_pools(pools)
+        fft_mesh = {**m, "maxLevelEdgeBot": m["maxLevelEdgeTop"]}  # E3SM's edge loop ends at maxLevelEdgeTop
+
+    def vert_transport(normal_velocity, filtered: bool = True) -> None:
+        # ocn_vert_transport_velocity_top on the current thickness and SSH; none on Lagrangian layers
+        if remap:
+            d["vertAleTransportTop"][...] = 0
+            return
+        vert_transport_v842.vert_transport_velocity_top(
+            mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
+            layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=normal_velocity,
+            old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"],
+            configs=configs if filtered else {**configs, "config_use_freq_filtered_thickness": False,
+                                                     "package:thicknessFilterActive": False},
+            new_high_freq_thickness=st["highFreqThickness@2"] if zt and filtered else None)
 
     ab2 = integrator(configs) == "split_explicit_ab2"
     cold = ab2 and first_step and not configs.get("config_do_restart", False)
@@ -464,6 +525,9 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     _launch("ocn_ss_prep_cells_e3sm", nc, (
         st["ssh@2"], st["layerThickness@2"], tr["activeTracers@2"], st["ssh"], st["layerThickness"],
         tr["activeTracers"], m["minLevelCell"], m["maxLevelCell"], i32(nc), i32(nl), i32(nt)))
+    if zt:
+        for name in fft.TWO_LEVEL:
+            st[f"{name}@2"][:nc] = st[name][:nc]
     if si:  # the subcycle's SSH starts at the current
         st["sshSubcycle"][:nc] = st["ssh"][:nc]
         st["sshSubcycle@2"][:nc] = st["ssh"][:nc]
@@ -478,11 +542,19 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     bcl_thickness = cp.zeros(ne + 1, dtype=real)
     for step in range(1, n_ts + 1):
         level = min(step, 2)
-        # stage 1: the vertical transport, the momentum tendency, the baroclinic iterations
-        vert_transport_v842.vert_transport_velocity_top(
-            mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
-            layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=lv(st, "normalVelocity", level),
-            old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs)
+        # stage 1: the filtered thickness's tendencies and h^{hf}_{n+1}, the vertical transport, the momentum
+        # tendency, the baroclinic iterations
+        if zt:
+            fft.tend(mesh=fft_mesh, normal_velocity=lv(st, "normalVelocity", level),
+                     layer_thickness=lv(st, "layerThickness", level),
+                     low_freq_divergence=lv(st, "lowFreqDivergence", level),
+                     high_freq_thickness=lv(st, "highFreqThickness", level),
+                     layer_thickness_edge=d["layerThicknessEdgeFlux"],
+                     tend_low_freq_divergence=td["lowFreqDivergence"],
+                     tend_high_freq_thickness=td["highFreqThickness"], configs=configs)
+            fft.axpy(st["highFreqThickness@2"], st["highFreqThickness"], rdt, td["highFreqThickness"], mesh=m,
+                     to_max_level=True)
+        vert_transport(lv(st, "normalVelocity", level))
         tendency.tend_vel(mesh=m, state={"normalVelocity": lv(st, "normalVelocity", level),
                                          "activeTracers": lv(tr, "activeTracers", level),
                                          "ssh": lv(st, "ssh", level)},
@@ -536,10 +608,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
                               configs=configs, bcl_thickness=bcl_thickness, gravity=gravity, ab2=ab2)
         ck("stage2")
         # stage 3
-        vert_transport_v842.vert_transport_velocity_top(
-            mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
-            layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=d["normalTransportVelocity"],
-            old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs)
+        vert_transport(d["normalTransportVelocity"])
         tendency.tend_thick(mesh=m, diagnostics=d, forcing=f, tend=td["layerThickness"], configs=configs)
         ck("tendthick")
         tendency.tend_tracer(dt=dt, mesh=m, layer_thickness=st["layerThickness@2"], tracers=tracers_at(2),
@@ -553,6 +622,10 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
                 h_new, tr_new, h_cur, td["layerThickness"], tr_cur, tt["activeTracersTend"], m["minLevelCell"],
                 m["maxLevelCell"], i32(nc), i32(nl), i32(nt), i32(tr["activeGRP_start"]), i32(tr["activeGRP_end"]),
                 rdt))
+            if zt:
+                fft.split_mid(mesh=m, hhf_new=st["highFreqThickness@2"], lfd_new=st["lowFreqDivergence@2"],
+                              hhf_cur=st["highFreqThickness"], lfd_cur=st["lowFreqDivergence"],
+                              lfd_tend=td["lowFreqDivergence"], dt=rdt)
             _launch("ocn_ss_mid_edges_e3sm", ne * nl, (
                 st["normalVelocity@2"], st["normalBarotropicVelocity@2"], st["normalBaroclinicVelocity@2"],
                 m["edgeMask"], i32(ne), i32(nl)))
@@ -571,10 +644,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
                 _launch("ocn_ab2_z_e3sm", nc, (
                     d["zMid"], d["zTop"], h_new, h_cur, m["bottomDepth"], m["minLevelCell"], m["maxLevelCell"],
                     i32(nc), i32(nl)))
-                vert_transport_v842.vert_transport_velocity_top(
-                    mesh=m, resting_thickness=vm["restingThickness"], old_layer_thickness=st["layerThickness"],
-                    layer_thickness_edge=d["layerThicknessEdgeFlux"], normal_velocity=d["normalTransportVelocity"],
-                    old_ssh=st["ssh"], dt=dt, vert_ale_transport_top=d["vertAleTransportTop"], configs=configs)
+                vert_transport(d["normalTransportVelocity"], filtered=ab2_filter(configs))
                 tendency.tend_thick(mesh=m, diagnostics=d, forcing=f, tend=td["layerThickness"], configs=configs)
                 _launch("ocn_ss_final_thickness_e3sm", nc, (
                     h_new, h_cur, td["layerThickness"], m["minLevelCell"], m["maxLevelCell"], i32(nc), i32(nl), rdt))
@@ -582,6 +652,9 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
             _launch("ocn_ss_final_tracers_e3sm", nc, (
                 tr_new, tr_cur, tt["activeTracersTend"], h_cur, h_new, m["minLevelCell"], m["maxLevelCell"],
                 i32(nc), i32(nl), i32(nt), i32(tr["index_salinity"]), rdt))
+            if zt:
+                fft.axpy(st["lowFreqDivergence@2"], st["lowFreqDivergence"], rdt, td["lowFreqDivergence"], mesh=m,
+                         to_max_level=True)
             _launch("ocn_ss_final_velocity_e3sm", ne * nl, (
                 st["normalVelocity@2"], st["normalBarotropicVelocity@2"], st["normalBaroclinicVelocity@2"],
                 st["normalBaroclinicVelocity"], m["minLevelEdgeBot"], m["maxLevelEdgeTop"], i32(ne), i32(nl)))
@@ -592,6 +665,10 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     vmix.vmix_implicit(dt=dt, mesh=m, state=state_at(2), tracers=tracers_at(2), diagnostics=d, forcing=f,
                        configs=configs, launch=_launch)
     ck("vmix")
+    if remap:
+        vertical_remap.remap_state(mesh=m, state=st, tracers=tr["activeTracers@2"], vertical_mesh=vm, diagnostics=d,
+                                   configs=configs, launch=_launch)
+        ck("remap")
     if configs.get("config_prescribe_velocity", False):
         st["normalVelocity@2"][:ne] = st["normalVelocity"][:ne]
     if configs.get("config_prescribe_thickness", False):
@@ -672,7 +749,11 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
     on an edge is its bottom depth (``bcl_thickness``) plus the subcycle's
     SSH (split_explicit's: the baroclinic thickness plus the SSH change), and
     it accumulates and averages the barotropic velocity and flux on every
-    edge (split_explicit: the owned ones)."""
+    edge (split_explicit: the owned ones). With ``config_btr_solve_SSH2`` each
+    subcycle ends with the SSH corrector (the velocity weighted by
+    ``config_btr_gam3_velWt2``, the SSH by ``config_btr_gam2_SSHWt1``), and the
+    thickness flux is accumulated there, on the halo counter's edges (those
+    without a level included), in place of the predictor's."""
     import cupy as cp
     m, st, d = mesh, state, diagnostics
     i32, real = np.int32, np.float64
@@ -686,6 +767,7 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
     gam1, gam2 = real(configs["config_btr_gam1_velWt1"]), real(configs["config_btr_gam2_SSHWt1"])
     flux_type = e3diag.THICK_EDGE_FLUX[str(configs.get("config_thickness_flux_type", "centered")).strip()]
     rdt = real(dt)
+    ssh2, gam3 = bool(configs.get("config_btr_solve_SSH2", False)), real(configs["config_btr_gam3_velWt2"])
     n_sub = n_btr_subcycles * int(configs["config_btr_subcycle_loop_factor"])
     ssh_new = st["ssh@2"]
     btr_new = st["normalBarotropicVelocity@2"]
@@ -715,6 +797,26 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
             m["edgesOnEdge"], m["weightsOnEdge"], m["fEdge"], m["dcEdge"], i32(n_edges), i32(nl), i32(me2), rdt,
             i32(n_btr_subcycles), gravity, i32(weighted), gam2))
 
+    def water_column(ssh) -> None:
+        _launch("ocn_btr_wct_edge_e3sm", ne, (wct, vel_temp, ssh, bcl_thickness, m["cellsOnEdge"],
+                                              m["maxLevelEdgeTop"], i32(ne), i32(flux_type)))
+
+    def subcycle_ssh(n_cells: int) -> None:
+        _launch("ocn_btr_ssh_e3sm", n_cells, (
+            ssh_sub[new], tend["ssh"], ssh_sub[old], vel_temp, wct, m["nEdgesOnCell"], m["edgesOnCell"],
+            m["edgeSignOnCell"], m["maxLevelEdgeTop"], m["dvEdge"], m["areaCell"], i32(n_cells), i32(me), rdt,
+            i32(n_btr_subcycles)))
+
+    def flux_sum(n_edges: int, wet: int) -> None:
+        _launch("ocn_btr_flux_sum_e3sm", n_edges, (flux, vel_temp, wct, m["maxLevelEdgeTop"], i32(n_edges),
+                                                   i32(wet)))
+
+    def weighted_ssh() -> None:
+        # the corrector's sshTemp, (1-gam2)*old + gam2*new (split_explicit: less the baroclinic SSH)
+        _launch("ocn_btr_vel_temp_e3sm", nc, (delta, ssh_sub[old], ssh_sub[new], gam2, i32(nc)))
+        if not ab2:
+            _launch("ocn_btr_delta_ssh_e3sm", nc, (delta, delta, ssh_new, i32(nc)))
+
     old, new = 0, 1
     cell_counter = edge_counter = 0
     for _ in range(n_sub):
@@ -728,13 +830,10 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
         _launch("ocn_btr_vel_temp_e3sm", ne, (vel_temp, u_sub[old], u_sub[new], gam1, i32(ne)))
         if not ab2:
             _launch("ocn_btr_delta_ssh_e3sm", nc, (delta, ssh_sub[old], ssh_new, i32(nc)))
-        _launch("ocn_btr_wct_edge_e3sm", ne, (wct, vel_temp, ssh_sub[old] if ab2 else delta, bcl_thickness,
-                                              m["cellsOnEdge"], m["maxLevelEdgeTop"], i32(ne), i32(flux_type)))
-        _launch("ocn_btr_ssh_e3sm", n_cells, (
-            ssh_sub[new], tend["ssh"], ssh_sub[old], vel_temp, wct, m["nEdgesOnCell"], m["edgesOnCell"],
-            m["edgeSignOnCell"], m["maxLevelEdgeTop"], m["dvEdge"], m["areaCell"], i32(n_cells), i32(me), rdt,
-            i32(n_btr_subcycles)))
-        _launch("ocn_btr_flux_sum_e3sm", n_edges, (flux, vel_temp, wct, m["maxLevelEdgeTop"], i32(n_edges), i32(1)))
+        water_column(ssh_sub[old] if ab2 else delta)
+        subcycle_ssh(n_cells)
+        if not ssh2:
+            flux_sum(n_edges, 1)
         cell_counter -= 1
         for _ in range(n_cor):
             n_copy = _halo(edges, min(edge_counter, nh)) + 1
@@ -742,6 +841,17 @@ def _barotropic_stage(*, dt: float, n_btr_subcycles: int, mesh: dict, state: dic
             velocity(u_sub[new], u_sub[old], vel_temp, ssh_sub[old], ssh_sub[new], 1, edges_at(edge_counter))
             edge_counter -= 1
             cell_counter -= 1
+        if ssh2:
+            # the SSH corrector: the subcycle's SSH again from the corrected velocity, then the flux on
+            # the water column of that SSH
+            weighted_ssh()
+            _launch("ocn_btr_vel_temp_e3sm", ne, (vel_temp, u_sub[old], u_sub[new], gam3, i32(ne)))
+            water_column(delta)
+            subcycle_ssh(cells_at(cell_counter))
+            weighted_ssh()
+            water_column(delta)
+            flux_sum(edges_at(edge_counter), 0)
+            edge_counter = nh + 1
         n_acc = ne if ab2 else _halo(edges, 0)
         _launch("ocn_btr_accumulate_e3sm", n_acc, (btr_new, u_sub[new], i32(n_acc)))
         old, new = new, old
@@ -963,12 +1073,12 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
 
     configs = {**case["config"], "config_physics_mode": physics_mode}
     check_config(configs)
-    dev = stream.on_device(oracle.FIELDS, case)
+    dev = stream.on_device(oracle.fields(case), case)
     tendency.check_mesh(dev["mesh"])
     split_init(pools=dev, configs=configs, dt=case["dt"])  # the driver's ocn_time_integration_*_init
     st, tr = dev["state"], dev["tracers"]
     e3diag.diagnostic_solve(dt=case["dt"], mesh=dev["mesh"],
-                            state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh")},
+                            state={n: st[n] for n in ("layerThickness", "normalVelocity", "ssh", "layerThicknessLag")},
                             tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")},
                             diagnostics=dev["diagnostics"], forcing=dev["forcing"], vertical_mesh=dev["verticalMesh"],
                             configs=configs)
@@ -979,5 +1089,5 @@ def run_case(case: dict, physics_mode: str = "exact") -> dict:
                   tracers={n: tr[n] for n in ("activeTracers", "index_temperature", "index_salinity")})
     split_step(dt=case["dt"], n_btr_subcycles=int(configs["nBtrSubcycles"]), pools=dev, configs=configs,
                first_step=True)  # the driver runs the initial step
-    return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in oracle.FIELDS
+    return {f"{pool}/{name}": cp.asnumpy(dev[pool][name]) for pool, name, kind, _ in oracle.fields(case)
             if kind in (stream.REAL, stream.INT) and dev[pool][name] is not None}

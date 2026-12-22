@@ -312,6 +312,9 @@ def test_what_is_not_ported_is_refused_by_name(glibc239):
     with pytest.raises(ie.IntervalRefusal, match="wav_atm_coup"):
         ie.CouplerInterval(case["lists"], case["values"], n=interval.n, n_a=interval.n_a,
                            mapper_i2a=interval.mapper_i2a, flux=flux)
+    with pytest.raises(ie.IntervalRefusal, match="flux_diurnal"):
+        ie.CouplerInterval(case["lists"], case["values"], n=interval.n, n_a=interval.n_a,
+                           mapper_i2a=interval.mapper_i2a, flux=fxe.FluxOptions(flux_diurnal=True))
 
 
 @requires_gpu

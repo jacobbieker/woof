@@ -498,7 +498,8 @@ def test_hex_members_take_the_analysis_members_from_the_handed_folder(tmp_path):
     assert [ref.number for ref in refs] == [0, 1, 2] and refs[1].tag == "m0001"
     assert generation_reuse(row, datetime(2026, 11, 5, 7, 40, tzinfo=timezone.utc), 2, [root]) == root.absolute()
     assert generation_reuse(row, datetime(2026, 11, 5, 7, 40, tzinfo=timezone.utc), 3, [root]) is None
-    args = argparse.Namespace(earth2_input=[root], earth2_ic_source=None)
+    # --earth2-input is one folder (upstream 1.2.10's regional door; sync decision)
+    args = argparse.Namespace(earth2_input=root, earth2_ic_source=None)
     requests = [{"key": ref.key, "row": ref.row, "member": ref.number, "member_tag": ref.tag,
                  "source_cycle": regional_ensemble._stamp_cycle(T), "lead_hours": 0,
                  "work_dir": str(tmp_path / "run" / "members" / ref.key)} for ref in refs]
