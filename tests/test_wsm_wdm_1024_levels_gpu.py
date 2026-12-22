@@ -15,7 +15,6 @@ The composed sources, the bounds, the registry and the memory gate are
 """
 from __future__ import annotations
 
-import functools
 import os
 import sys
 
@@ -167,12 +166,6 @@ def test_a_1024_level_column_runs_conserves_water_and_moves(
         # WRF fixes the rain substeps before it refreshes the fall speeds, so
         # 20 m layers at 60 s gain water at any depth (64 levels: 3e-3).
         monkeypatch.setattr(base, "DT", 20.0)
-    if scheme == "wdm7":
-        # WRF 4.8.1's rain-fall limiter loses water at any depth (64 levels:
-        # 2e-3); 4.6.1's conserves it.
-        from woof.core import wdm6
-        monkeypatch.setattr(wdm6, "launch_wdm7", functools.partial(
-            wdm6.launch_wdm7, version="wrf_461"))
     base.test_a_256_level_column_runs_conserves_water_and_moves(scheme)
 
 
