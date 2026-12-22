@@ -7,14 +7,20 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
-- New Goddard radiation runs to 1,024 model levels. Its column arrays now sit in a device workspace above
-  256 levels; kept per thread, they ran out of memory on an 8 GB card at 128 levels.
-- WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics run to 1,024 model levels on the WRF route (was
-  256), with their reflectivity. Words at or below 256 levels do not change.
-- Fix (Metal): the generated (WRF 4.4) Thompson column and UDM did not compile above 256 levels. They now run
-  to 1,024 levels.
-- RCON microphysics (`mp_physics = 29`) is refused by name on Metal, where its kernel does not compile.
-  Without its lookup table file, `woof fetch-tables` now says what the file is and that no download exists.
+- MPAS-Ocean, E3SM lane: GOTM's turbulence closures (`config_use_gotm`), an opt-in add-on in `optional/gotm`
+  (`WOOF_ENABLE_GOTM=1`). It is under the GNU GPL: the combined program is subject to the GPL if you pass it on
+  to others. It is in no wheel, sdist or container image; without it the option is refused by name. Word-exact
+  against E3SM v3.2.0 in exact mode in 21 cases. Corrections `woof_e3sm_gotm_redi` (GOTM no longer wipes
+  Redi's vertical term) and `woof_e3sm_gotm_surface` are on in correct mode. No default change.
+- MPAS-Ocean, E3SM lane: Langmuir turbulence from a wave model's Stokes drift, opt-in (`config_use_active_wave`,
+  `config_cvmix_kpp_use_active_wave`, `config_n_stokes_drift_wavenumber_partitions` 3, 4 or 6). Word-exact against
+  E3SM v3.2.0 in exact mode, which needs `WOOF_GLIBC239_LIBM64=1`. `woof_e3sm_langmuir_calm` covers it: E3SM's
+  mixing is infinite where there is no friction velocity. The opt-in glibc 2.39 transcription gains atan2.
+- MPAS-Ocean, E3SM lane: Langmuir turbulence in KPP, opt-in, with waves estimated from the 10 m wind
+  (`config_cvmix_kpp_use_theory_wave`, `config_cvmix_kpp_langmuir_mixing_opt`,
+  `config_cvmix_kpp_langmuir_entrainment_opt`). Word-exact against E3SM v3.2.0 in exact mode. Correction
+  `woof_e3sm_langmuir_calm` (on in correct mode): a cell without friction velocity has no waves; E3SM's
+  boundary layer there fell to the bottom of the column. Waves from a wave model stay refused. No default change.
 - Tests: the binary32 routes of GFS NSST, SAMF and SA-TKE-EDMF (`hr4` and `gfs_v17`) now have reference words,
   kept in `components/hex/tests/binary32_words/` and checked on CUDA cards of the recorded architecture
   (sm_86). No result changes.
@@ -22,10 +28,35 @@ releases and is kept as upstream wrote it.
   cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
   non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
   changes.
+- New Goddard radiation runs to 1,024 model levels. Its column arrays now sit in a device workspace above
+  256 levels (above 128 on Metal, where its kernel did not compile at 256); kept per thread, they ran out of
+  memory on an 8 GB card at 128 levels.
+- WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics run to 1,024 model levels on the WRF route (was
+  256), with their reflectivity. Words at or below 256 levels do not change.
+- Fix (Metal): the generated (WRF 4.4) Thompson column and UDM did not compile above 256 levels. They now run
+  to 1,024 levels.
+- RCON microphysics (`mp_physics = 29`) is refused by name on Metal, where its kernel does not compile.
+  Without its lookup table file, `woof fetch-tables` now says what the file is and that no download exists.
 - Fix: Fu-Liou-Gu radiation (`ra_lw_physics = ra_sw_physics = 7`) wrote outside its workspace once that passed
   8 GiB: domains over about 140,000 columns at 50 levels, 88,000 at 80, 70,000 at 100 or 27,800 at 256.
   Do not trust earlier runs that large with this scheme. It now launches its columns in chunks of about
   2 GiB; words on smaller domains do not change, and wide domains need less device memory.
+- Fix: on very large meshes some schemes used memory outside their arrays, because the array position was
+  computed in 32-bit integers. At 55 levels the hex Kain-Fritsch scheme was affected above about 348,000
+  cells and the hex Tiedtke scheme above 667,000 (383,000 and 734,000 at 50 levels; fewer with more levels).
+  RRFS scalar transport, MICM chemistry, chemistry column mixing and Kain-Fritsch CuP had the same fault at
+  sizes that depend on the number of species or need nearly a whole 96 GB card. Do not trust earlier runs
+  that large with these schemes. Words on smaller meshes do not change.
+- Hex monotonic scalar transport refuses a species pass too large for its 32-bit array positions, for example
+  25 species in one pass above about 573,000 cells per GPU at 50 levels. That needs multi-GPU local time
+  stepping or an override of the pass width; the message gives the way round it. The normal route already
+  splits the species and is not affected.
+- Fix: three schemes used memory outside their arrays on very large domains, because the array position was
+  computed in 32-bit integers. Affected above (columns, at 50 / 80 / 256 levels): Deng shallow cumulus
+  (`shcu_physics = 5`) 342,000 / 214,000 / 67,000; NSSL one-moment microphysics (`mp_physics = 19`)
+  1.59 million / 994,000 / 311,000 and (`mp_physics = 21`) 1.95 million / 1.22 million / 381,000; GFDL Eta
+  radiation (`ra_lw_physics = ra_sw_physics = 99`) 1.82 million up to 81 levels, 592,000 above. Do not trust
+  earlier runs that large with these schemes. Words on smaller domains do not change.
 - WRF-Chem GOCART sulfur (`chem_sets = "gocart_simple"`, `"gocart_lite"`) runs on the regional route and the
   hex mesh. Both sets were refused before because no row held the three prescribed background oxidants. The
   catalog now carries them (`backg_oh`, `backg_h2o2`, `backg_no3`, mol mol-1, not transported). They are
@@ -108,6 +139,10 @@ releases and is kept as upstream wrote it.
   Thompson at the mesh bind ("has no vertical-bound row for the hex column"), the `held_suarez`,
   `rrfs_v2_tempo_candidate` and `tempo_edmf` suites included. A scheme on the generic column seam
   is bounded by the engine's own vertical preflight again; TEMPO is held to its 256 levels at the bind.
+- `cumulus_cell_dx` (hex meshes, off by default): Kain-Fritsch (1, 99), KF-CuP, multi-scale KF, KIAPS SAS,
+  New SAS, Grell-3D and CAM deep convection read each cell's own spacing instead of the mesh's one nominal
+  `dx`, as Grell-Freitas and New Tiedtke already do. New SAS needs `nsas_dx_factor = 1` with
+  it and Grell-3D `ishallow = 1`. Refused in exact mode and with schemes it does not serve. No default change.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.

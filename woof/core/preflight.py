@@ -5312,7 +5312,7 @@ def kernel_local_frame_bytes(
     for dc in exp.domains:
         selected = domain_kernel_modules(dc, prices_refl=prices_refl)
         if (GODDARD_LEVEL_FRAME.module in selected
-                and _deep.uses_workspace(int(dc.run.nz))):
+                and _deep.uses_workspace(int(dc.run.nz), "goddard")):
             frames[GODDARD_LEVEL_FRAME.module] = max(
                 frames[GODDARD_LEVEL_FRAME.module],
                 _deep.WORKSPACE_FRAME_BYTES["goddard"])
@@ -5803,8 +5803,6 @@ def generated_column_workspace_bytes(exp: ExperimentConfig) -> int:
     prices_refl = refl_diagnostic_reachable(exp)
     for dc in exp.domains:
         nz = int(dc.run.nz)
-        if not cw.uses_workspace(nz):
-            continue
         mp = int(dc.run.mp_physics)
         generation = (CLASSIC_GENERATIONS.get(getattr(dc.run, "thompson_version", "wrf_461"))
                       if mp == 8 else None)

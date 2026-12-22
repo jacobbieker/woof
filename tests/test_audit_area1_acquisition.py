@@ -327,6 +327,8 @@ def test_c015_staged_chain_consumes_local_manifest_without_network(tmp_path, mon
     # One domain with no chem sets: the chain's chem fetch (f6fdd81d3d)
     # reads the first domain's run before it composes the preparation.
     exp = SimpleNamespace(relocation=RelocationConfig(),
+                          # the initial-state fetch reads the start (an analysis's minute)
+                          start_time=datetime(2026, 7, 29),
                           domains=(SimpleNamespace(run=SimpleNamespace(chem_sets=None)),))
     with pytest.raises(Prepared):
         runplan._staged_chain(plan, exp=exp, config_path=config,

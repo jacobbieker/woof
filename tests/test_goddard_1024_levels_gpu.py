@@ -65,8 +65,7 @@ def test_the_workspace_gives_the_frame_words(nz, monkeypatch):
     frame = _radiate(nz, columns=40, cloud=True)
     # The cloud reaches the solver: thicker water, less sun at the ground.
     assert frame["swdown"].min() < 0.8 * frame["swdown"].max()
-    monkeypatch.setattr(cw, "FRAME_CAPACITIES", (8,))
-    assert cw.uses_workspace(nz)
+    monkeypatch.setattr(cw, "uses_workspace", lambda nz, unit="": True)
     deep = _radiate(nz, columns=40, cloud=True)
     assert [n for n in frame if frame[n].tobytes() != deep[n].tobytes()] == []
     # 80 columns in chunks of 32 through one small workspace.
@@ -76,7 +75,7 @@ def test_the_workspace_gives_the_frame_words(nz, monkeypatch):
 
 
 @pytest.mark.gpu
-@pytest.mark.parametrize("nz", [300, 1024])
+@pytest.mark.parametrize("nz", [200, 300, 1024])
 def test_a_deep_column_radiates_like_a_shallow_one(nz):
     deep, shallow = _radiate(nz), _radiate(40)
     assert all(np.isfinite(v).all() for v in deep.values())

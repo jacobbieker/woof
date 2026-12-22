@@ -80,6 +80,15 @@ def retained_ozone_adapter(adapter):
 class ComposedRadiation:
     """Keep each spectrum's own heating, flux and restart authority."""
     @property
+    def native_eclipse(self):
+        """A Dudhia shortwave leaf dims SOLTOP in its kernel, so the driver must not scale again.
+
+        Only Dudhia is looked through: other leaves keep their post-hoc handling.
+        """
+        from woof.core.dudhia import DudhiaShortwaveRadiation
+        return isinstance(self.shortwave_adapter, DudhiaShortwaveRadiation)
+
+    @property
     def spectrum_adapters(self):
         return (self.longwave_adapter, self.shortwave_adapter)
 
@@ -583,10 +592,10 @@ class ColumnTableRadiation:
         cosine=cp.asarray(calc_coszen(julian,xtime+minutes*np.float32(.5),gmt,
             cp.asnumpy(self.latitude_deg).reshape(-1),cp.asnumpy(self.longitude_deg).reshape(-1),declin))
         defs=(('GDD_MAX_LEVELS',nz),)
-        # Above 256 levels goddard_bands_columns keeps its column arrays in a
+        # Above 256 levels (128 on Metal) goddard_bands_columns keeps its column arrays in a
         # device workspace (woof.core.column_workspace); no other kernel of
         # the unit has a level-sized array, so they take the default build.
-        deep=column_workspace.uses_workspace(nz)
+        deep=column_workspace.uses_workspace(nz,'goddard')
         if deep:defs=(('GDD_MAX_LEVELS',32),)
         kernel=lambda name:get_kernel_int_defines('goddard',name,defs)
         tw=cp.empty((nz+1,ncol),cp.float32)

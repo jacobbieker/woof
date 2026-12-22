@@ -106,16 +106,17 @@ def spread_band(nx: int, ny: int) -> tuple[int, int, int, int]:
     return 4, nx - 5, 4, ny - 5
 
 
-def _module(module=None, dimensions=(1, 3, 3, 16, 144)):
+def _module(module=None, dimensions=(1, 3, 3, 16, 144), defines=()):
     if module is not None:
         return module
     from woof.core.kernels import load_module
 
-    if dimensions == (1, 3, 3, 16, 144):
+    if dimensions == (1, 3, 3, 16, 144) and not defines:
         return load_module("g3")
     from woof.core.kernels import load_module_int_defines
     return load_module_int_defines("g3", tuple(zip(
-        ("G3_MAXENS", "G3_MAXENS2", "G3_MAXENS3", "G3_ENSDIM"), dimensions[1:])))
+        ("G3_MAXENS", "G3_MAXENS2", "G3_MAXENS3", "G3_ENSDIM"), dimensions[1:]))
+        + tuple(defines))
 
 
 _SLOT_COUNT: dict[int, int] = {}
@@ -183,15 +184,18 @@ def run_g3(*, lev_in, w, sfc_in, kpbl, apr, dt, dx, ishallow, avedx,
     ``sfc_in`` (len(SFC_IN), ny, nx) with ``psfc`` = p8w(k=1) in Pa;
     ``kpbl`` (ny, nx) int32, WRF's one-based KPBL; ``apr`` (8, ny, nx) is
     accumulated in place.  ``xf_ens``/``pr_ens`` carry their previous
-    values outside the band (WRF never writes them there).
+    values outside the band (WRF never writes them there).  ``dx`` is one
+    number or a float32 device array, one per column.
     """
     import cupy as cp
 
     from woof.config import validate_g3_dimensions
     validate_g3_dimensions(maxiens, maxens, maxens2, maxens3, ensdim, avedx)
     dimensions = (maxiens, maxens, maxens2, maxens3, ensdim)
-    mod = _module(module, dimensions)
+    from woof.core.cumulus_cell_dx import dx_argument
     _, nz, ny, nx = lev_in.shape
+    dx_arg, defines = dx_argument(dx, ny * nx)
+    mod = _module(module, dimensions, defines)
     if lev_in.shape[0] != len(LEV_IN) or lev_in.dtype != DTYPE:
         raise ValueError("lev_in must be float32 (11, nz, ny, nx)")
     lev_in = cp.ascontiguousarray(lev_in)
@@ -226,7 +230,7 @@ def run_g3(*, lev_in, w, sfc_in, kpbl, apr, dt, dx, ishallow, avedx,
                 ws, np.int32(nt), np.int32(col0), np.int32(nx), np.int32(ny),
                 np.int32(nz), np.int32(ib), np.int32(ie), np.int32(jb),
                 np.int32(je), np.int32(ishallow), np.int32(avedx),
-                np.int32(ichoice), np.int32(fqi), DTYPE(dt), DTYPE(dx), XLV,
+                np.int32(ichoice), np.int32(fqi), DTYPE(dt), dx_arg, XLV,
                 CP, G, R_V))
     rqccuten = cp.array(lev[LEV_OUT.index("rqccuten_g3")])
     rqicuten = cp.array(lev[LEV_OUT.index("rqicuten_g3")])
@@ -356,10 +360,11 @@ class Grell3D:
         fqi = int(getattr(state, "qi", None) is not None)
         dimensions = dict(zip(("maxiens","maxens","maxens2","maxens3","ensdim"),
                           (cfg.maxiens,cfg.maxens,cfg.maxens2,cfg.maxens3,cfg.ensdim)))
+        from woof.core.cumulus_cell_dx import scheme_dx
         step = run_g3(
             lev_in=lev_in, w=state.w[:nz], sfc_in=sfc_in,
             kpbl=cp.asarray(kpbl, dtype=cp.int32), apr=diag["apr"],
-            dt=float(_model_clock_dt(cfg)), dx=float(cfg.dx),
+            dt=float(_model_clock_dt(cfg)), dx=scheme_dx(cfg, self._driver, (ny, nx)),
             ishallow=int(cfg.ishallow), avedx=int(cfg.cugd_avedx),
             ichoice=int(cfg.clos_choice), fqi=fqi,
             periodic_x=not (cfg.open_x or cfg.specified or cfg.nested),

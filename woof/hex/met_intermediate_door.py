@@ -268,7 +268,10 @@ def refuse_unknown_source(name: str) -> None:
     from .metoffice_intermediate import METOFFICE_SOURCES
 
     key = str(name).strip().lower()
-    admitted = ", ".join(dict.fromkeys(["hrrr", *GLOBAL_SOURCES, *ICON_SOURCES, *METOFFICE_SOURCES]))
+    from .aifs_dynamical_intermediate import AIFS_DYNAMICAL_SOURCES
+
+    admitted = ", ".join(dict.fromkeys(["hrrr", *GLOBAL_SOURCES, *ICON_SOURCES, *METOFFICE_SOURCES,
+                                        *AIFS_DYNAMICAL_SOURCES]))
     if key in REFUSED_SOURCES:
         raise GlobalIntermediateRefusal(
             f"--source {name!r} is refused by this door: {REFUSED_SOURCES[key]}.  "

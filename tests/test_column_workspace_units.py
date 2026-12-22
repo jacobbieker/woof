@@ -172,3 +172,16 @@ def test_the_memory_gate_prices_goddards_workspace():
     wide = replace(wide, column_chunk=8)
     assert pf.generated_column_workspace_bytes(wide) == cw.workspace_bytes(
         "goddard", DEEP, 8)
+
+
+def test_goddard_takes_the_workspace_sooner_on_metal(monkeypatch):
+    from woof import backend
+    from woof.core import preflight as pf  # noqa: F401  (imports before the switch)
+
+    assert not cw.uses_workspace(200, "goddard") and cw.uses_workspace(257, "goddard")
+    assert cw.workspace_bytes("goddard", 200, 64) == 0
+    monkeypatch.setattr(backend, "active", lambda: "mlx")
+    assert not cw.uses_workspace(128, "goddard") and cw.uses_workspace(129, "goddard")
+    assert cw.unit_defines("goddard", 200) == (("GDD_MAX_LEVELS", 256), (cw.WORKSPACE_DEFINE, 1))
+    assert cw.workspace_bytes("goddard", 200, 64) == 64 * cw.stride_bytes("goddard", 256)
+    assert not cw.uses_workspace(1024, "wsm7") and not cw.uses_workspace(200, "wsm5")

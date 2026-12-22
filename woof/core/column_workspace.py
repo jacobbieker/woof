@@ -124,24 +124,31 @@ def capacity(nz: int) -> int:
 #: they did not.
 METAL_THREAD_MEMORY = frozenset({"wsm7", "wdm7"})
 
+#: Units whose in-frame form Metal's compiler builds only to fewer levels.
+METAL_FRAME_LEVELS = {"goddard": 128}
+
 
 def uses_workspace(nz: int, unit: str = "") -> bool:
-    if unit in METAL_THREAD_MEMORY:
+    limit = FRAME_CAPACITIES[-1]
+    if unit in METAL_THREAD_MEMORY or unit in METAL_FRAME_LEVELS:
         from woof.backend import active
         if active() == "mlx":
-            return False
-    return capacity(nz) > FRAME_CAPACITIES[-1]
+            if unit in METAL_THREAD_MEMORY:
+                return False
+            limit = min(limit, METAL_FRAME_LEVELS[unit])
+    return capacity(nz) > limit
 
 
 def unit_defines(unit: str, nz: int) -> tuple[tuple[str, int], ...]:
     """The integer defines the unit compiles with for ``nz`` levels.
 
-    A :data:`FRAME_UNITS` unit asks here only above 256 levels."""
+    A :data:`FRAME_UNITS` unit asks here only where it takes the workspace."""
     cap = capacity(nz)
-    if unit in FRAME_UNITS and cap <= FRAME_CAPACITIES[-1]:
+    deep = uses_workspace(nz, unit)
+    if unit in FRAME_UNITS and not deep:
         raise ValueError(f"{unit} keeps its own level tiers at {nz} levels")
     defines = ((UNITS.get(unit) or FRAME_UNITS[unit], cap),)
-    return defines + ((WORKSPACE_DEFINE, 1),) if cap > FRAME_CAPACITIES[-1] else defines
+    return defines + ((WORKSPACE_DEFINE, 1),) if deep else defines
 
 
 def _elements(expression: str, macro: str, cap: int) -> int:
@@ -359,7 +366,7 @@ def chunk_columns(unit: str, nz: int, columns: int) -> int:
 
 def workspace_bytes(unit: str, nz: int, columns: int) -> int:
     """Device bytes the workspace route allocates for one launch, or zero."""
-    if not uses_workspace(nz):
+    if not (uses_workspace(nz, unit) or uses_workspace(nz)):
         return 0
     return chunk_columns(unit, nz, columns) * stride_bytes(unit, capacity(nz))
 
