@@ -7095,7 +7095,8 @@ def _run_forecast(arguments: argparse.Namespace) -> int:
                 write_lts_choice_receipt(arguments)
     except (ValueError, OSError, RuntimeError) as error:
         raise _refuse(str(error)) from error
-    if getattr(arguments, "dfi_opt", None):
+    if any(getattr(arguments, key, None) for key in (
+            "dfi_opt", "dfi_nfilter", "dfi_cutoff_seconds", "dfi_fwdstop_seconds", "dfi_savehydmeteors")):
         # THE BREAKAGE THIS PREVENTS: this route never reads the filter flags, so the run would start from the
         # unfiltered analysis under a request that asked for the filter.
         raise _refuse("--dfi-opt (digital filter initialisation) runs on the MPAS suite route (the hex default "

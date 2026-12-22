@@ -201,7 +201,7 @@ class DflFilter:
         arrays = {name: getattr(state, name) for name in STATE_FIELDS}
         for name, value in arrays.items():
             if value.dtype != self.cp.float32 or not value.flags.c_contiguous:
-                raise TypeError(f"the hex digital filter needs contiguous float32 {name}")
+                raise RuntimeError(f"the hex digital filter needs contiguous float32 {name}")
         return arrays
 
     def sample(self, step: int, atmosphere: Any) -> None:
@@ -236,7 +236,7 @@ class DflFilter:
                                "coefficients, 2: a zero or non-finite coefficient sum)")
         bad = [name for name, value in out.items() if not bool(cp.isfinite(value).all())]
         if bad:
-            raise FloatingPointError(f"the filtered state is not finite in {bad}; the filter window ran unstable")
+            raise RuntimeError(f"the filtered state is not finite in {bad}; the filter window ran unstable")
         self.receipt_block["coefficient_sum_float32"] = float(self.total.get()[0])
         return out
 
@@ -381,11 +381,15 @@ def run_dfl(arguments: Any, native_config: Any, native_text: str, run: Callable[
     out = Path(arguments.out)
     leg = copy(arguments)
     leg.out = out / FILTER_LEG
+    # a float, as argparse gives it; the route resolves it to whole steps (forecast_v842.integral_duration)
     leg.hours = options.dfi_fwdstop_seconds / 3600.0
     leg.checkpoint_hours = repr(forecast_start / 3600.0)
     leg.receipt = None
     leg.dfi_opt = None
     leg._hex_dfi_filter = DflFilter(options, leg.out)
+    # A leg left by an earlier run in this folder would be taken for this one's.
+    for stale in (*leg.out.glob("checkpoint.*.pkl"), leg.out / FILTERED_NAME):
+        stale.unlink(missing_ok=True)
     print(f"digital-filter initialization: dfi_opt = 1 (DFL), filter {options.dfi_nfilter}, cutoff "
           f"{options.dfi_cutoff_seconds} s: forward 0 s to {options.dfi_fwdstop_seconds} s in {leg.out}", flush=True)
     rc = run(leg, native_config, native_text)
@@ -413,6 +417,8 @@ def run_dfl(arguments: Any, native_config: Any, native_text: str, run: Callable[
                    differences_from_wrf=[
                        "snow, canopy water, skin and soil fields keep the model's own values at the window "
                        "midpoint (WRF resets them to the analysis)",
+                       "physics, chemistry, stochastic and coupled-component state continue from the unfiltered "
+                       "integration at the midpoint (the route's checkpoint carries them)",
                        "filtered variables are hex's prognostics (rho_zz, rho_zz*theta_m, rho_zz*u, rho_zz*w, "
                        "scalars), not WRF's (u, v, w, theta, ph, mu, moisture)"])
     out.mkdir(parents=True, exist_ok=True)
