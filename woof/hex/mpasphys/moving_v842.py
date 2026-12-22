@@ -1183,6 +1183,9 @@ class MovingRoute:
                                   dycore.chemistry.restart_state()),
                        waves=(None if getattr(session, 'wave_binding', None) is None else
                               session.wave_binding.service.snapshot()))
+        ice = getattr(session, 'ice_regime', None)
+        if ice is not None and ice.value is not None:
+            payload['nudging_ice_regime'] = ice.snapshot()      # correction RP10; absent from every other carrier
         nn_seat = getattr(dycore, 'nn_seat', None)
         if nn_seat is not None and nn_seat.identity() is not None:
             # --nn (woof.nn.hex_seat): an applying seat's settings and artefact hashes; a resume checks them
