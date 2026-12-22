@@ -1091,7 +1091,8 @@ the winds by at most 0.012 m/s. In the FGAT run they change rain by at most 0.17
 Three more faults are corrected by default and kept in exact mode. With `radar_non_precip_opt = 0`
 ("off") WRFDA still retrieves from echo-free levels, and so assimilates zero rain, snow and graupel there. At
 exactly 0 C it retrieves dry snow from a reflectivity whose snow part is all wet, which gives zero snow. In FGAT with
-a WSM3 first guess, a slot keeps the ice and snow of the slot set up before it wherever it is above freezing.
+a WSM3 first guess, a slot keeps the ice and snow of the slot set up before it wherever it is above freezing, and a slot whose
+file lacks a species (a `wrfinput` as the first slot has no snow or graupel) that slot's.
 
 With the retrieved humidity, in the same way:
 

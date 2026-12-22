@@ -64,7 +64,8 @@ mode (``GPUWM_WRF_EXACT=1``):
 * the 2 m fields, terrain and lowest level under the cloud base are interpolated with
   the same exchanged corner weights as the surface pressure;
 * in FGAT with a WSM3 first guess a slot keeps the ice and snow of the slot
-  set up before it where it is above freezing (:func:`radar_backgrounds`);
+  set up before it where it is above freezing, and any slot whose file lacks a species that slot's
+  (:func:`radar_backgrounds`);
 * the retrieved humidity's operator puts kelvin into the Magnus formula's
   Celsius derivative (``da_transform_xtoy_radar.inc``), 4 to 5 times too small
   (:func:`~woof.da.var.obs_wrfda.dlnqs_dt`).
@@ -411,8 +412,19 @@ def radar_backgrounds(fgs, xbs, first, xb0) -> list:
     slots from the last to the first in one ``xb``.  For a WSM3 file it never
     resets ice and snow where a slot is above freezing, so a slot keeps what
     the one before it had there: exact mode does the same, by default each
-    slot has its own.
+    slot has its own.  Nor does it reset a species a slot's file lacks (a
+    ``wrfinput`` as the first slot has no ice, snow or graupel): exact mode
+    keeps the later slot's and takes the scheme from ``first`` (WRFDA reads
+    the namelist's); by default the species is zero there and each file
+    names its own scheme.
     """
+    if _exact():
+        names, fgs = [n for _, n in _HYDRO], [copy.copy(f) for f in fgs]
+        held = {n: first.fields[n] for n in names if n in first.fields}
+        for f in reversed(fgs):
+            held.update({n: f.fields[n] for n in names if n in f.fields})
+            f.fields = {**f.fields, **held}
+            f.attrs = {**f.attrs, "MP_PHYSICS": first.attrs.get("MP_PHYSICS", 0)}
     out = [radar_background(f, x) for f, x in zip(fgs, xbs)]
     if _exact():
         last = radar_background(first, xb0)
