@@ -51,7 +51,6 @@ from woof.core.diff6_edge_workspace import (
     plane_shapes as diff6_edge_plane_shapes,
     planes_values as diff6_edge_planes_values)
 from woof.core import health_ledger
-from woof.core.smag_rows import smag_multi_rows, smag_uv_faces_stored
 from woof.core import interval_diagnostics
 from woof.core.state import (DTYPE, DomainState, mu_at_u_faces,
                               mu_at_v_faces)
@@ -2031,6 +2030,7 @@ def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
             *smag_boundary_flags(cfg)]
     pairs = [(state.scratch((nz, ny, nx + 1), "diff6_x"),
               state.scratch((nz, ny + 1, nx), "diff6_y"))]
+    from woof.core.smag_rows import smag_multi_rows
     per_launch = smag_multi_rows()
     for extra in range(1, per_launch):
         pairs.append((state.scratch((nz, ny, nx + 1), f"smag_fx_{extra}"),
@@ -2064,6 +2064,7 @@ def launch_wrf_smag2d_hd_multi(state: DomainState, cfg: RunConfig, rows,
 #: A forecast that does not fit its card even at one scalar row does not
 #: store the coefficients either (woof.core.smag_rows).
 def _smag_uv_faces_enabled() -> bool:
+    from woof.core.smag_rows import smag_uv_faces_stored
     value = os.environ.get("WOOF_SMAG_UV_FACES")
     stored = smag_uv_faces_stored() if value is None else value != "0"
     return stored and not _launch_stream_recorded()
