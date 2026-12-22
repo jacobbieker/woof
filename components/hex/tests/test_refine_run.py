@@ -442,3 +442,17 @@ def test_an_adaptive_step_replaces_the_time_step_classes(prepared, monkeypatch):
     (["--adaptive-timestep=on", "--adaptive-timestep", "off"], False), (["--adaptive-target-cfl", "1"], False)])
 def test_the_adaptive_step_is_read_from_the_forecast_options(args, adaptive):
     assert refine_run._adaptive(args) is adaptive
+
+
+def test_an_adaptive_run_needs_one_nominal_step(tmp_path):
+    case, namelist = dict(dt_seconds=90), tmp_path / "namelist.atmosphere"
+    refine_run._check_adaptive(case, [], 1800.0)
+    with pytest.raises(AmrRefusal, match="whole number"):
+        refine_run._check_adaptive(case, [], 600.0)
+    for step in (90.0, 120.0):
+        namelist.write_text(f"&nhyd_model\n config_dt = {step}\n/\n")
+        if step == 90.0:
+            refine_run._check_adaptive(case, ["--physics-namelist", str(namelist)], 1800.0)
+        else:
+            with pytest.raises(AmrRefusal, match="two steps"):
+                refine_run._check_adaptive(case, [f"--physics-namelist={namelist}"], 1800.0)

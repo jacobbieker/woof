@@ -127,6 +127,22 @@ def _adaptive(args) -> bool:
     return _option(args, "--adaptive-timestep", "--adaptive-ti", "off") != "off"
 
 
+def _check_adaptive(case: Mapping[str, Any], args, frame: float) -> None:
+    """What the adaptive clock needs of the case: its nominal step, and frames on whole numbers of it."""
+
+    from .mpasphys.forecast_v842 import namelist_option
+
+    step, namelist = float(case["dt_seconds"]), _option(args, "--physics-namelist", "--physics-n", "")
+    if namelist:
+        named = namelist_option(Path(namelist).read_text(), "nhyd_model", "config_dt")
+        if named is not None and float(named) != step:
+            raise AmrRefusal(f"--adaptive-timestep: the case's dt_seconds {step:g} and the namelist's config_dt {named} name "
+                             "two steps for one run")
+    if abs(frame / step - round(frame / step)) > 1e-9:
+        raise AmrRefusal(f"--adaptive-timestep: a {frame / 60:g} min history frame is not a whole number of the case's "
+                         f"dt_seconds {step:g}")
+
+
 def _check_schedule(schedule: Any, path: Path) -> None:
     live: set[str] = set()
     last = 0.0
@@ -623,6 +639,9 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     live = "schedule" not in case
     stops = [float(row["hours"]) * 3600.0 for row in case.get("schedule") or []]
     frame = 60.0 * float(history_minutes)
+    options = [*(case.get("physics_args") or []), *forecast_args]
+    if _adaptive(options):
+        _check_adaptive(case, options, frame)
     for i, t in enumerate(stops):
         if abs(t / frame - round(t / frame)) > 1e-9:
             raise AmrRefusal(f"schedule[{i}] is at {t / 3600:g} h, not on a {history_minutes:g} min history frame: an "
@@ -632,7 +651,7 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     seal_seconds = float(seal_hours) * 3600.0
     if seal_seconds < 0 or abs(seal_seconds / frame - round(seal_seconds / frame)) > 1e-9:
         raise AmrRefusal(f"--seal-every-hours {seal_hours:g} is not a whole number of {history_minutes:g} min history frames")
-    if (seal_seconds or resume) and _adaptive([*(case.get("physics_args") or []), *forecast_args]):
+    if (seal_seconds or resume) and _adaptive(options):
         raise AmrRefusal(f"{'--resume' if resume else '--seal-every-hours'} with --adaptive-timestep: a checkpoint inside "
                          "a mesh does not hold the adaptive clock yet")
     seal_seconds = round(seal_seconds / frame) * frame   # the frame, not the sum of a rounded fraction of an hour

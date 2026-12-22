@@ -65,7 +65,7 @@ every recurring physics alarm rung again.
 
 ADAPTIVE TIME STEP (``--adaptive-timestep on``) replaces the time-step classes, as on a fixed mesh: every cell takes the
 one step that the Courant numbers allow.  On each new mesh it starts over from ``dt_seconds``, the step of a ``dx_min``
-cell, because the numbers measured on the old mesh say nothing about finer cells.
+cell, because the numbers measured on the old mesh say nothing about finer cells.  Each mesh runs in a process of its own.
 
 REFUSED BY NAME (user decision D4, 2026-12-20), before any preparation:
 
