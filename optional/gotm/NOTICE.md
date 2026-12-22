@@ -17,7 +17,7 @@ E3SM-Project/GOTMcode, commit `cbdc189c27335be253bc0b9f2bde359a3586c9bf`.
   Public License - www.gnu.org". None states a version. GOTM's `COPYING` is the GPL version 2, June 1991; `LICENSE`
   here is that file, unchanged (sha256 `dcc100d4161cc0b7177545ab6e47216f84857cda3843847c792a25289852dcaa`). Its
   section 9 says which versions a recipient may take when a program names none.
-* Of the 42 files that GOTM's `src/CMakeLists.txt` lists for its `util` and `turbulence` libraries, 41 have that line.
+* Of the 44 files that GOTM's `src/CMakeLists.txt` lists for its `util` and `turbulence` libraries, 43 have that line.
   `src/util/field_manager.F90` has no licence line. It is not ported, and not compiled into the oracle.
 
 Each translated file keeps its original's copyright line and authors, and says that it was changed and when.
