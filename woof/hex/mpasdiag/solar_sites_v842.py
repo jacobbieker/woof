@@ -174,6 +174,8 @@ class SolarSitesModule:
                                    placement, xp=cp, device_id=None if cp is np else int(cp.cuda.Device().id))
         owner.session.solar_sites = self        # the checkpoint's reader (moving_v842)
         self.carried = None
+        if str(getattr(owner.session.config, "service_backends", {}).get("farms_sw", "off")) != "off":
+            self.sites.diagnostic.irradiance_source = "FARMS every step"    # it rewrites swdnb here
         self._snowless = None
         self._has_snow = any(row["pool"] == "diag_physics" and row["pool_name"] == "snownc" for row in layout.fields)
 
