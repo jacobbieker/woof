@@ -26,7 +26,6 @@ exports changing between phases of a step.
 from __future__ import annotations
 
 import hashlib
-import json
 import struct
 from pathlib import Path
 
@@ -39,6 +38,8 @@ from woof.verify.e3sm_ocean_merge_oracle import _fractions, _uniform, _vector
 from woof.verify.e3sm_ocean_merge_oracle import word_mismatches  # noqa: F401
 from woof.verify.e3sm_seq_frac_oracle import _BELOW, FA_FIELDS, FI_FIELDS, FO_FIELDS, KIND_CODES, _mapped, _matrix
 from woof.verify.e3sm_seq_frac_oracle import abort_line  # noqa: F401  (make_fixture reads seq_frac_check's line)
+
+from .e3sm_oracle_io import load_cases
 
 FIXTURE_DIR = Path(__file__).resolve().parents[2] / "tests" / "data" / "oracles" / "e3sm_coupler_interval"
 
@@ -276,14 +277,7 @@ def read_outputs(raw: bytes, case: dict) -> dict[str, np.ndarray]:
 
 
 def load_fixture() -> tuple[dict[str, dict[str, np.ndarray]], dict]:
-    with np.load(FIXTURE_DIR / "oracle-r8.npz") as z:
-        arrays = {k: z[k] for k in z.files}
-    outputs: dict[str, dict[str, np.ndarray]] = {}
-    for key, value in arrays.items():
-        case, _, name = key.partition("/")
-        outputs.setdefault(case, {})[name] = value
-    aborts = json.loads((FIXTURE_DIR / "aborts.json").read_text(encoding="utf-8"))
-    return outputs, aborts
+    return load_cases(FIXTURE_DIR)
 
 
 def interval_for(case: dict, physics_mode: str = "correct"):

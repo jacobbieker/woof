@@ -111,6 +111,7 @@ def test_var4d_kwargs_jcdfi(tmp_path):
     (("--4dvar", "--tl", "identity", "--var4d-lbc"), "--var4d-lbc needs --var4d-lbc-first-guess"),
     (("--var4d-lbc",), "--var4d-lbc need --4dvar"),
     (("--var4d-multi-interval",), "--var4d-multi-interval need --4dvar"),
+    (("--var4d-adaptive-step",), "--var4d-adaptive-step need --4dvar"),
     (("--4dvar", "--tl", "identity", "--var4d-lbc-end", "wrfda"), "--var4d-lbc-end need --var4d-lbc"),
     (("--jcdfi-use",), "--jcdfi-use need --4dvar"),
     (("--4dvar", "--jcdfi-penalty", "1000"), "--jcdfi-penalty need --jcdfi-use or --jcdfi-diag"),
@@ -136,6 +137,8 @@ def test_var4d_kwargs_jcdfi(tmp_path):
     (("--wrfvar-output", "x.nc"), "--wrfvar-output need --4dvar"),
     (("--4dvar", "--tl", "identity", "--scheme", "mu_relax_generation=wrf_471"), "this run has no forecast"),
     (("--4dvar", "--tier", "oracle"), "use --tier reference"),
+    (("--4dvar", "--tl", "identity", "--var4d-adaptive-step"), "loop 1 runs no forecast to choose the steps"),
+    (("--4dvar", "--var4d-adaptive-step", "--jcdfi-use"), "weights are for equal steps"),
 ])
 def test_door_refuses_by_name_before_reading_fields(tmp_path, capsys, extra, match):
     obs, fgs = _files(tmp_path)
