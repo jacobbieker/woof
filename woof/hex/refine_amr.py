@@ -67,11 +67,13 @@ ADAPTIVE TIME STEP (``--adaptive-timestep on``) replaces the time-step classes, 
 one step that the Courant numbers allow.  On each new mesh it starts over from ``dt_seconds``, the step of a ``dx_min``
 cell, because the numbers measured on the old mesh say nothing about finer cells.  Each mesh runs in a process of its own.
 
+NESTS (``[hex_nests]``, ``woof hex amr run --nest-triggers``) run beside it: a nest is fed by the frames of every epoch,
+each read with its own mesh (:mod:`woof.hex.refine_nests`).
+
 REFUSED BY NAME (user decision D4, 2026-12-20), before any preparation:
 
 * acoustic LTS (``config_local_timestep``): AMR runs on the active full-step route, as moving segments do;
 * multi-host MPI;
-* ``[hex_nests]`` together with ``[hex_amr]`` (until the nest-in-AMR stage);
 * coarsening past ``CONVECTION_PERMITTING_KM`` with the cumulus scheme off (a convection-permitting base thinned
   to a grid that needs parameterised convection);
 * a quiet ``area`` or ``min_size_km`` smaller than the two ramps a quiet patch needs to reach ``dx_km``.
@@ -225,7 +227,7 @@ def _ramp_bounds(sizing: Any | None = None) -> tuple[int, int]:
 
 def resolve(raw: Mapping[str, Any], *, start: datetime | None = None,
             local_timestep: bool = False, mpi_hosts: int = 1,
-            nests_armed: bool = False, fields: Mapping[str, Mapping[str, Any]] | None = None,
+            fields: Mapping[str, Mapping[str, Any]] | None = None,
             sizing: Any | None = None, background_km: float | None = None,
             cumulus: str | None = None) -> dict[str, Any]:
     """The ``[hex_amr]`` table with defaults filled in and every key checked, or an :class:`AmrRefusal` by name.
@@ -239,7 +241,7 @@ def resolve(raw: Mapping[str, Any], *, start: datetime | None = None,
 
     try:
         return _resolve(raw, start=start, local_timestep=local_timestep,
-                        mpi_hosts=mpi_hosts, nests_armed=nests_armed, fields=fields,
+                        mpi_hosts=mpi_hosts, fields=fields,
                         sizing=sizing, background_km=background_km, cumulus=cumulus)
     except AmrRefusal:
         raise
@@ -247,8 +249,7 @@ def resolve(raw: Mapping[str, Any], *, start: datetime | None = None,
         raise AmrRefusal(str(error)) from None
 
 
-def run_refusal(*, local_timestep: bool = False, mpi_hosts: int = 1,
-                nests_armed: bool = False) -> str | None:
+def run_refusal(*, local_timestep: bool = False, mpi_hosts: int = 1) -> str | None:
     """Why a run with these settings cannot carry ``[hex_amr]`` (user decision D4), or None."""
 
     if local_timestep:
@@ -261,18 +262,14 @@ def run_refusal(*, local_timestep: bool = False, mpi_hosts: int = 1,
     if hosts > 1:
         return (f"[{TABLE}] is refused across {hosts} MPI hosts: an epoch change re-cuts blocks on one "
                 "host only in v1.  Run on one host")
-    if nests_armed:
-        return (f"[{TABLE}] is refused together with [hex_nests]: a one-way nest reads its parent's frames on one "
-                "fixed mesh, and nests inside AMR runs are not built yet.  Drop one of the two tables")
     return None
 
 
 def _resolve(raw: Mapping[str, Any], *, start: datetime | None, local_timestep: bool,
-             mpi_hosts: int, nests_armed: bool, fields: Mapping[str, Mapping[str, Any]] | None,
+             mpi_hosts: int, fields: Mapping[str, Mapping[str, Any]] | None,
              sizing: Any | None, background_km: float | None, cumulus: str | None = None) -> dict[str, Any]:
 
-    why = run_refusal(local_timestep=local_timestep, mpi_hosts=mpi_hosts,
-                      nests_armed=nests_armed)
+    why = run_refusal(local_timestep=local_timestep, mpi_hosts=mpi_hosts)
     if why is not None:
         raise AmrRefusal(why)
     if not isinstance(raw, Mapping):
