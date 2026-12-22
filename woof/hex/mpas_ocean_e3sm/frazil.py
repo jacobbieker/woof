@@ -14,7 +14,8 @@ each step, ahead of the land-ice fluxes: v8.4.2's column loop
 * ``config_use_frazil_ice_porosity`` keeps part of the layer's salt in the
   ice; what is beyond the reference salinity goes back to the top level, and
   what is short of it is ``lowSalinityFrazilIce``;
-* melted frazil brings its water in at the freezing point (corrected below);
+* melted frazil brings its water in at the freezing point (corrected below:
+  with no heat, as water at 0 C);
 * ``frazilIceFreshwaterFlux``, which :mod:`.land_ice` adds to
   ``landIceFreshwaterFluxTotal`` under floating ice.
 
@@ -37,8 +38,9 @@ term for the heat of the water that changes places, as in E3SM's own
 conservation check. Frazil that melts again on its way up takes L M back, but
 E3SM adds its water at the freezing point Tf as well: rho cp Tf (below zero) a
 metre, which nothing gave. Correction ``woof_e3sm_frazil_melt_heat`` ('close',
-correct mode) leaves that term out; a term at formation instead would count
-the ice that is handed on twice. The budgets are in
+correct mode) leaves that term out, so melted frazil carries no heat of its
+own (as water at 0 C) and the layer it melts in ends slightly above Tf; a term
+at formation instead would count the ice that is handed on twice. The budgets are in
 ``config_specific_heat_sea_water`` (3985 by default, where the coupler's
 cp_sw is 3996: set it to that for a coupled budget that closes).
 """

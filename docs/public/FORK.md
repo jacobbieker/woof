@@ -541,10 +541,10 @@ Notes on the 1.2.0 to 1.2.10 syncs:
   frame-ring launch, the MYNN arena layout, the ICON-EU/D2 DWD v1 rows, the
   ACSPO lake-temperature sources, the island-column RUC soil fix and the
   Rainier snow ceiling.
-- The fork's default-on `smag2d_w_faces` w-stress route is gone; upstream's
-  opt-in `smag2d_wfaces` (`GPUWM_SMAG_W_STRESS_CACHE=1`) replaces it. The
-  default w stress is the per-point `wrf_smag_hd_w` (about 1.16x slower
-  step on the 10 m urban LES suite; the opt-in route recovers it).
+- The fork's own `smag2d_w_faces` w-stress route is gone; upstream's
+  `smag2d_wfaces` replaces it. Upstream leaves it opt-in; the fork runs it
+  by default (`GPUWM_SMAG_W_STRESS_CACHE=0` restores the per-point
+  `wrf_smag_hd_w`), with the same words.
 - Fork behaviour upstream lacks stays on top of upstream's code: 256-level
   RTE+RRTMGP and legacy-LW radiation, the KF capped-downdraft rain floor
   as correction FQ11, the source.coop archive rung of the `icon-global`
@@ -750,13 +750,13 @@ an M3 Max (`WOOF_SMAG_UV_FACES=0` restores the per-point kernels).
 (`smag2d_tke_faces`, the `wrf_tke_rhs` statements on the stored words,
 byte-identical in fast and strict numerics) where each mass point
 re-evaluated up to six of them (`WOOF_TKE_FACES=0` restores the
-per-point kernel). The w stress divergence runs the per-point
-`wrf_smag_hd_w` by default; upstream's opt-in face route
-(`GPUWM_SMAG_W_STRESS_CACHE=1`, `smag2d_wfaces`) stores each face's
-deformation once. The fork's own default-on face route
-(`smag2d_w_faces`) was dropped in the 1.2.0 sync in favour of
-upstream's: on the 10 m urban LES suite (152x160x124, A6000) the step
-goes 90.3 -> 104.6 ms by default, and 90.8 ms with the opt-in switch.
+per-point kernel). The w stress divergence runs upstream's face route
+(`smag2d_wfaces`: each face's deformation stored once, where the per-point
+`wrf_smag_hd_w` re-evaluated it up to twelve times) by default. The words
+are the per-point kernel's in fast and strict numerics and over two real
+3 km forecasts (`GPUWM_SMAG_W_STRESS_CACHE=0` restores that kernel). On the
+10 m urban LES suite (152x160x124, A6000) the step is 104.6 ms with the
+per-point kernel and 90.8 ms with the faces.
 `WOOF_ACOUSTIC_KPAR=1` takes a level-parallel w''-phi'' solve (32 columns
 x 8 lanes per block; 1.7-2.2x the column kernel's speed per launch on an
 A6000): opt-in, because on CUDA its words are the column kernel's generic
@@ -3354,7 +3354,8 @@ friends). So far:
   integrators, in the open ocean and under floating ice, with or without
   E3SM's porosity. Corrections `woof_e3sm_frazil_skipped_columns` and
   `woof_e3sm_frazil_melt_heat` are on in correct mode; with the second, ocean
-  and frazil together keep their heat. Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
+  and frazil together keep their heat at the ocean's own specific heat (3985; a coupled budget, at the
+  coupler's 3996, is off by 0.28 % of the latent heat unless `config_specific_heat_sea_water` is 3996). Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
   default) are word-exact too: the tidal potential of eight constituents
   (`config_use_tidal_potential_forcing`) in all four integrators, the tidal
   boundary (`config_use_tidal_forcing`) as a thickness source or, in
@@ -4791,6 +4792,20 @@ label collision the index becomes `"{idx}#{c}"`. `branch_lineage(..., key=)`
 records the key in the lineage row's branch, and `replay_branch_key` checks
 that a recorded key still replays from its own fields, so any clone can be
 rerun on its own. Nothing in the default numerics changes.
+
+### Member-weighted ensemble scores
+
+`woof.ensemble.weighted_scores` scores an ensemble with unequal member
+masses: CRPS (plain, and fair with the pair term divided by 1 - sum w^2),
+the randomized PIT u = sum_{x<y} w + V sum_{x=y} w, the
+reliability-weighted spread sum w (x - m)^2 / (1 - sum w^2) and the
+spread-skill factor sqrt(1 + 1/N_eff). The hex
+`components/hex/tools/ensemble_spread_skill.py` and
+`tools/earth2_da_spread_skill.py` take `--weights NAME=MASS,...`: given
+masses are used by default (no second switch), and the hex tool then also
+reports a PIT histogram per field and region. No weights, or equal masses,
+run the unweighted arithmetic, so those words are unchanged. The Rust
+`woof verify-ensemble` scorer is unweighted.
 
 ### ML ensemble members (opt-in)
 

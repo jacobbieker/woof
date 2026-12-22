@@ -1131,7 +1131,10 @@ though no term took that heat out when the ice formed, so the ocean cools by
 heat nothing receives: 0.3 to 0.5 % of the latent heat of the ice formed in the
 test cases, and up to 0.002 C in one layer in a 120 s step. The heat a coupler
 hands the sea ice is the latent heat alone, in E3SM too, so nothing else closes
-it. MPAS v8.4.2 has no such term.
+it. The budget closes at the ocean's own specific heat
+(`config_specific_heat_sea_water`, 3985 by default); the coupler's is 3996, so a
+coupled budget is off by 0.28 % of the latent heat unless that option is 3996.
+MPAS v8.4.2 has no such term.
 `woof_e3sm_tidal_reference_day`, `'calendar'` in correct mode
 (`config_use_tidal_potential_forcing`): the tides' phases are those of
 `config_tidal_potential_reference_time`. E3SM (`'e3sm'`) adds one to a day of
