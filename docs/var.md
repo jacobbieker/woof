@@ -1022,7 +1022,24 @@ Checked against compiled WRFDA 4.8.1 (`tests/test_var_radar.py`, `WOOF_WRFDA481_
 tutorial's first guess, with missing, echo-free, out-of-column and rejected values; the last row is WRFDA's own
 radar tutorial (typhoon Fanapi, 2010-09-19, 42 radial velocities of one radar, `cv_options = 7`):
 
-RADAR_TABLE
+| run | `J0` | final `J` (iterations) |
+|---|---|---|
+| one radial velocity | 3.556 | 2.071 (1) |
+| radial velocity only | 1212.560 | 1004.032 (15) |
+| the same, `cloud_cv_options = 3` | 1212.560 | 1004.032 (15) |
+| conventional + radial velocity | 30923.017 | 22904.806 (29) |
+| the same, `cloud_cv_options = 3` | 30923.017 | 22904.806 (29) |
+| FGAT, 7 slots | 61720.520 | 42142.650 (32) |
+| WRFDA's radar tutorial | 2419.069 | 1202.250 (15) |
+
+In exact mode `J0`, the first gradient norm and the final `J` agree with WRFDA to 1e-12, with its iteration
+counts; every QC flag and error is equal, every `O-B` within 1e-11 m/s, and the analysis within one binary32
+spacing of each field's largest value.
+
+**Two WRFDA faults are corrected by default** (exact mode, `GPUWM_WRF_EXACT=1`, keeps them). Both concern the
+rain's fall speed: `da_get_innov_vector_radar` interpolates the surface pressure with two corner weights
+exchanged, and `da_radial_velocity_adj` multiplies the rain gradient by 0.001 where the transpose of its forward
+operator needs 1000, so the minimisation all but ignores rain in the radial velocity's fit. SIZES
 
 ## Multi-incremental (opt-in, experimental)
 
