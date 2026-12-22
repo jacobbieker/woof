@@ -40,6 +40,7 @@ by time; 4D-Var with radiances runs one outer loop).
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -120,6 +121,13 @@ def register_cli(subparsers):
                    help="turn off WRFDA's orthonorm_gradient (on by default, as in the tutorial)")
     p.add_argument("--check-rh", type=int, choices=(0, 1), default=0,
                    help="WRFDA check_rh in the analysis transfer (0 or 1; default 0)")
+    p.add_argument("--cloud-cv-options", type=int, choices=(0, 3), default=0,
+                   help="WRFDA cloud_cv_options: 3 adds cloud water, rain, ice, snow and graupel to the control "
+                        "variables, with WRFDA's fixed statistics (0.001 kg/kg, one grid length); default 0")
+    p.add_argument("--cloud-var-scaling", type=_five_scalings, default=None, metavar="S[,S,S,S,S]",
+                   help="with --cloud-cv-options 3: WRFDA var_scaling6-10, one value or five (qc,qr,qi,qs,qg)")
+    p.add_argument("--cloud-len-scaling", type=_five_scalings, default=None, metavar="S[,S,S,S,S]",
+                   help="with --cloud-cv-options 3: WRFDA len_scaling6-10, one value or five (qc,qr,qi,qs,qg)")
     p.add_argument("--window-minutes", type=positive_float, default=60.0,
                    help="observation window half-width around the first guess's time (default 60; WRFDA's "
                         "time_window_min/max)")
@@ -335,6 +343,7 @@ def main(args) -> int:
     if why is not None:
         print(f"var: --tier auto: {args.tier} ({why})", file=sys.stderr)
     try:
+        cloud_kw, cloud_recipe = _cloud_kwargs(args)
         var4d_kw, var4d_recipe = _var4d_kwargs(args)
     except ValueError as exc:
         print(f"var: {exc}", file=sys.stderr)
@@ -366,6 +375,7 @@ def main(args) -> int:
     rad_kw.update(var4d_kw)
     rad_kw.update(lt_kw)
     rad_kw.update(mi_kw)
+    rad_kw.update(cloud_kw)
     obs = args.fgat_obs if fgat_kw else args.obs
     plan = rad_kw.pop("_forecast", None)
     work = None
@@ -411,6 +421,8 @@ def main(args) -> int:
                   "j_final": r.j_final, "grad_start": r.g[0] if r.g else None, "grad_final": r.g_final}
                  for r in result.cg]
         notes["var"]["var4d"] = {**var4d_recipe, "outer_loops": loops}
+    if cloud_recipe:
+        recipe["cloud_cv"] = notes["var"]["cloud_cv"] = cloud_recipe
     if lt_recipe:
         recipe["lightning"] = lt_recipe
         notes["var"]["lightning"] = result.lightning
@@ -464,6 +476,34 @@ def _recipe(args, hybrid: dict | None) -> dict:
     if hybrid:
         recipe["hybrid"] = hybrid
     return recipe
+
+
+def _five_scalings(text: str) -> tuple:
+    """One positive number for every hydrometeor, or five (qc, qr, qi, qs, qg)."""
+    values = tuple(positive_float(v) for v in str(text).split(","))
+    if len(values) not in (1, 5):
+        raise argparse.ArgumentTypeError(f"{text!r}: give one value or five (qc,qr,qi,qs,qg)")
+    return values * 5 if len(values) == 1 else values
+
+
+def _cloud_kwargs(args) -> tuple[dict, dict | None]:
+    """``analyse``'s ``be_config`` from the --cloud flags, and the recipe entry (``({}, None)`` without)."""
+    if not args.cloud_cv_options:
+        for flag, v in (("--cloud-var-scaling", args.cloud_var_scaling), ("--cloud-len-scaling", args.cloud_len_scaling)):
+            if v is not None:
+                raise ValueError(f"{flag} needs --cloud-cv-options 3")
+        return {}, None
+    for flag, on in (("--4dvar", args.var4d), ("--4denvar", args.use_4denvar), ("--multi-inc", args.multi_inc)):
+        if on:
+            raise ValueError(f"--cloud-cv-options {args.cloud_cv_options} with {flag} is not ported")
+    from woof.da.var.be_dat import BeConfig
+
+    one = (1.0,) * 5
+    config = BeConfig(cloud_cv_options=args.cloud_cv_options, cloud_var_scaling=args.cloud_var_scaling or one,
+                      cloud_len_scaling=args.cloud_len_scaling or one)
+    return {"be_config": config}, {"cloud_cv_options": config.cloud_cv_options,
+                                   "var_scaling": list(config.cloud_var_scaling),
+                                   "len_scaling": list(config.cloud_len_scaling)}
 
 
 def _scene_entry(d) -> dict:
