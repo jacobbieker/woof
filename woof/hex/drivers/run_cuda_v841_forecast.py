@@ -6270,6 +6270,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         help="an analysis on this mesh (hex init format, e.g. from woof.hex.analysis_remap), one per "
              "gfdda_interval_m from the start; repeat in any order")
     parser.add_argument(
+        "--nudging-surface-analysis", type=Path, action="append", default=None, metavar="SFC",
+        help="surface analysis on this mesh for grid_sfdda = 1 (woof.hex.sfdda), MPAS suite route; repeat")
+    parser.add_argument(
         "--obs-nudging", type=Path, default=None, metavar="CONFIG",
         help="WRF observation nudging (obs_nudge_opt=1, woof.hex.obs_nudging): a TOML [fdda] (or [run]) table or a "
              "WRF namelist.input &fdda group; off by default")
@@ -6302,7 +6305,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         os.environ["WOOF_MCICA_SEED_MODE"] = args.mcica_seed_mode
     if args.obs_nudging_input is not None and args.obs_nudging is None:
         parser.error("--obs-nudging-input names the observation file of --obs-nudging; give the configuration too")
-    if (args.nudging is None) != (not args.nudging_analysis):
+    if (args.nudging is None) != (not (args.nudging_analysis or args.nudging_surface_analysis)):
         parser.error("--nudging and --nudging-analysis go together: a nudging configuration reads its "
                      "analyses, and an analysis without a configuration would never be read")
     has_increment = args.iau_analysis is not None or args.iau_increment is not None
@@ -7273,6 +7276,7 @@ def _main(args: argparse.Namespace, decision: Mapping[str, Any] | None) -> int:
         nudging=(None if args.nudging is None else {
             "config": Path(args.nudging).resolve(strict=True),
             "analyses": [Path(path).resolve(strict=True) for path in (args.nudging_analysis or ())],
+            "surface_analyses": [Path(path).resolve(strict=True) for path in (args.nudging_surface_analysis or ())],
             "start_time": host["start_time_text"]}),
         obs_nudging=obs_nudging,
         balance_series=bool(args.balance_series),

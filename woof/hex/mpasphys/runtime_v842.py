@@ -403,7 +403,7 @@ class ResidentNativeCoupling:
                     nn_seat.before_nudging(self.sources)
                     forced = self.nudging.forced_steps
                 self.nudging.add(0, self.sources, float(self.dycore.atmosphere.state.time_seconds),
-                                 self.nudging.dt, rho_edge=diagnostics.h_edge,
+                                 self.nudging.dt, driver=self.dycore, rho_edge=diagnostics.h_edge,
                                  normal_velocity=saved.normal_velocity, state=state, theta_m=saved.theta_m)
                 if nn_seat is not None:
                     nn_seat.after_nudging(self.sources, applied=self.nudging.forced_steps != forced)
@@ -2490,7 +2490,8 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 zgrid=grid.vertical_grid.zgrid, names=names, dt=dt, cache=dycore.cache,
                 run_seconds=float(steps) * float(dt), start_time=layout.configs['config_start_time'],
                 restarted=bool(resumed), partitioned=nudging_partitioned(execution, moving),
-                pbl_height=lambda: session.field('diag_physics', 'hpbl'))
+                pbl_height=lambda: session.field('diag_physics', 'hpbl'),
+                surface_state=lambda: (session.field('diag_physics', 'znt'), session.field('diag_physics', 'regime')))
             receipt['nudging'] = coupling.nudging.receipt()
             print(json.dumps({'nudging': receipt['nudging']}, default=str), flush=True)
         if getattr(arguments, 'obs_nudging', None) is not None:
