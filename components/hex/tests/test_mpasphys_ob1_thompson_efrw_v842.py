@@ -3,7 +3,7 @@
 module_mp_thompson.F:1994, 2183 read past the 100-wide table once mvd_c >= 101 um.  Correct mode clamps the index
 at 100 (as idx is clamped); exact mode keeps the read, counts it and refuses.  Host checks: settlement, the text
 substitution in every numerics/workspace build, the exact-mode guard, the refusal, and the committed index words
-(fixtures/ob1_efrw_words.json) a torch-hex port gates.  The column words need a device (see the PR).
+(fixtures/ob1_efrw_words.json).  The column words need a device (see the PR).
 """
 import json
 from pathlib import Path

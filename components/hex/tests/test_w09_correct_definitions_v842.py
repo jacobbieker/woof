@@ -3,7 +3,7 @@
 OB3: RRTMG-SW aod5503d with aer_angexp_opt 1/2 (module_ra_rrtmg_sw_aerosols.F:278-286): tau = aod5503d * the
 2-D path's band rate. OB4: RRTMG-SW one-level ozone table at that level's pressure (module_ra_rrtmg_vinterp.F:
 148-170): the level's ozone. OB5: MYNN ddmf_jpl qcn (bl_mynn_subroutines.F90:7585-7589): 0.
-Fixtures (w09_fixtures/*.npz, uint32 words) let torch-hex gate each word for word; WOOF_W09_WRITE_FIXTURES=1
+Fixtures (w09_fixtures/*.npz, uint32 words) gate each word for word; WOOF_W09_WRITE_FIXTURES=1
 rewrites them.
 """
 import os
