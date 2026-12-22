@@ -237,6 +237,7 @@ def tend_thick(*, mesh: dict, diagnostics: dict, forcing: dict, tend, configs: d
 #: tracer options the E3SM lane's ``ocn_tend_tracer`` does not carry yet,
 #: with the value it carries
 TRACER_NOT_CARRIED = {
+    "config_use_activeTracers": True,
     "config_use_idealAgeTracers": False,
     "config_use_freshwaterTracers": False,
     "config_use_debugTracers": False,

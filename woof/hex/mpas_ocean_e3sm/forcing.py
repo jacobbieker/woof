@@ -91,8 +91,12 @@ def _fields(pool: dict, names: tuple, knob: str) -> list:
     return [pool[name] for name in names]
 
 
-def check_pools(*, forcing: dict, sw_forcing: dict | None, configs: dict) -> None:
+def check_pools(*, mesh: dict, forcing: dict, sw_forcing: dict | None, configs: dict) -> None:
     """Refuse, before the step writes anything, an option whose fields the pools lack."""
+    if on(configs, "config_use_bulk_wind_stress") and len(mesh["nEdgesArray"]) < 4:
+        raise ConfigurationRefusal(knob="config_use_bulk_wind_stress", value=True,
+                                   reason="E3SM's wind stress runs to the edges of the third halo",
+                                   declaration="config_num_halos = 2 or more, and a mesh with its halo tables")
     for knob, names in (("config_use_bulk_wind_stress", WIND_FIELDS),
                         ("config_use_bulk_thickness_flux", THICKNESS_FIELDS),
                         ("config_use_activeTracers_surface_bulk_forcing", TRACER_OUTPUTS + TRACER_FIELDS)):

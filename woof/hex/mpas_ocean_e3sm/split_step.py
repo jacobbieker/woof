@@ -455,7 +455,7 @@ def split_step(*, dt: float, n_btr_subcycles: int, pools: dict, configs: dict, c
     d, f, td = pools["diagnostics"], pools["forcing"], pools["tend"]
     tt, tsf, vm = pools["tracersTend"], pools["tracersSurfaceFlux"], pools["verticalMesh"]
     check_config(configs)
-    surface.check_pools(forcing=f, sw_forcing=pools.get("swForcing"), configs=configs)
+    surface.check_pools(mesh=m, forcing=f, sw_forcing=pools.get("swForcing"), configs=configs)
     if integrator(configs) == "RK4":
         rk4.rk4_step(dt=dt, pools=pools, configs=configs, launch=_launch, surface_fields=_surface_fields)
         return

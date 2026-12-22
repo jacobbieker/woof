@@ -282,19 +282,20 @@ CASES = (
     # W03: the bulk surface forcing and the short-wave absorption: every flux
     # with Jerlov's; the wind over the vertices' kites with the eddy-killing
     # correction, Ohlmann and Siegel's absorption and the energy fixer under
-    # AB2; the heat and salt fluxes alone (no thickness flux) with another
-    # water type and buoyancy depth under split_implicit; RK4
+    # AB2; another water type and buoyancy depth under split_implicit; RK4;
+    # the heat and salt fluxes alone (no thickness flux) with 'ohlmann00'
     ("e3sm_bulk_jerlov", "split_defaults", {**BULK_BASE, "config_sw_absorption_type": "jerlov"}),
     ("e3sm_bulk_ab2_eke_ohlmann", "split_defaults", {
         **AB2_BASE, **BULK_BASE, "config_bulk_wind_stress_interp_isotropic": True,
         "config_eke_correction_enable": True, "config_sw_absorption_type": "ohlmann00",
         "config_enable_shortwave_energy_fixer": True}),
-    ("e3sm_bulk_si_heat_only", "split_defaults", {
-        **SI_BASE, "config_use_activeTracers_surface_bulk_forcing": True, "config_sw_absorption_type": "jerlov",
-        "config_jerlov_water_type": 1, "config_surface_buoyancy_depth": 60.0}),
+    ("e3sm_bulk_si_jerlov", "split_defaults", {
+        **SI_BASE, **BULK_BASE, "config_sw_absorption_type": "jerlov", "config_jerlov_water_type": 1, "config_surface_buoyancy_depth": 60.0}),
     ("e3sm_bulk_rk4_eke_jerlov", "split_defaults", {
         **RK4_BASE, **BULK_BASE, "config_eke_correction_enable": True, "config_sw_absorption_type": "jerlov",
         "config_jerlov_water_type": 5, "config_enable_shortwave_energy_fixer": True}),
+    ("e3sm_bulk_heat_only", "split_defaults", {
+        "config_use_activeTracers_surface_bulk_forcing": True, "config_sw_absorption_type": "ohlmann00"}),
 )
 
 

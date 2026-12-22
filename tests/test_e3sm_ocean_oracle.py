@@ -526,7 +526,7 @@ def test_each_bulk_forcing_case_is_word_exact_in_exact_mode(monkeypatch, referen
 
 def test_bulk_forcing_cases_exercise_their_options(reference):
     bases = dict(zip(BULK_CASES, ("e3sm_split_defaults", "e3sm_ab2_defaults", "e3sm_si_jacobi_sbicg",
-                                  "e3sm_rk4_defaults"), strict=True))
+                                  "e3sm_rk4_defaults", "e3sm_split_defaults"), strict=True))
     for name, base in bases.items():
         case, ref = _case(name), reference[name]
         nc, config = case["dims"]["nCells"], case["config"]
@@ -600,13 +600,26 @@ def test_bulk_forcing_refusals(monkeypatch):
             split_step.check_config({**config, "config_sw_absorption_type": "jerlov", knob: value})
     with pytest.raises(ConfigurationRefusal, match="bulk forcing"):
         split_step.check_config({**config, "config_use_activeTracers_surface_bulk_forcing": False})
-    forcing.check_pools(forcing=pools["forcing"], sw_forcing=pools["swForcing"], configs=config)
+    mesh = pools["mesh"]
+    forcing.check_pools(mesh=mesh, forcing=pools["forcing"], sw_forcing=pools["swForcing"], configs=config)
+    with pytest.raises(ConfigurationRefusal, match="third halo"):
+        forcing.check_pools(mesh={**mesh, "nEdgesArray": mesh["nEdgesArray"][:3]}, forcing=pools["forcing"],
+                            sw_forcing=pools["swForcing"], configs=config)
     for pool, name in (("forcing", "windStressZonal"), ("forcing", "windSpeed10m"),
                        ("forcing", "icebergFreshWaterFlux"), ("forcing", "icebergHeatFlux"),
                        ("swForcing", "zenithAngle")):
         short = {p: {k: v for k, v in pools[p].items() if (p, k) != (pool, name)} for p in ("forcing", "swForcing")}
         with pytest.raises(ConfigurationRefusal, match=name):
-            forcing.check_pools(forcing=short["forcing"], sw_forcing=short["swForcing"], configs=config)
+            forcing.check_pools(mesh=mesh, forcing=short["forcing"], sw_forcing=short["swForcing"], configs=config)
+    # the step refuses on entry, its state untouched
+    from woof.verify import mpas_ocean_stream as stream
+    import cupy as cp
+    dev = stream.on_device(oo.fields(case), case)
+    dev["forcing"]["windStressZonal"] = None
+    with pytest.raises(ConfigurationRefusal, match="windStressZonal"):
+        split_step.split_step(dt=case["dt"], n_btr_subcycles=int(config["nBtrSubcycles"]), pools=dev, configs=config)
+    for name in ("normalVelocity@2", "layerThickness@2"):
+        assert not oo.word_mismatches(cp.asnumpy(dev["state"][name]), np.asarray(pools["state"][name]))
 
 
 RK4_CASES = tuple(row[0] for row in oo.CASES if row[0].startswith("e3sm_rk4_"))

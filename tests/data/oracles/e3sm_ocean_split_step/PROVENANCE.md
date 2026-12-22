@@ -133,7 +133,7 @@ associates, and the oracle crashes there as E3SM would.
 Seven RK4 cases were added the same day with a build that also compiles
 `mpas_ocn_time_integration_rk4.F` verbatim (pinned in SOURCES.sha256); no
 earlier case changed.
-`oracle-r8-w03.npz` (2026-12-22, W03) holds four cases of the bulk surface
+`oracle-r8-w03.npz` (2026-12-22, W03) holds five cases of the bulk surface
 forcing and the short-wave absorption, compiled before from the same pinned
 sources but never switched on. The stubs' `MPAS_forcing_init_*` now return
 for the group `shortwave_monthly_observations` (the stream gives its three

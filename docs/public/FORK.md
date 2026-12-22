@@ -3216,7 +3216,7 @@ friends). So far:
   correction, the thickness flux with the icebergs' water, the heat and salt
   fluxes) and the short-wave absorption (`'jerlov'`, `'ohlmann00'`, the flux
   at the column's bottom and the energy fixer) are word-exact under every
-  integrator; exact mode's wind stress needs the opt-in glibc 2.39 `cos` and
+  integrator (`'ohlmann00'` held under the split and AB2 steps); exact mode's wind stress needs the opt-in glibc 2.39 `cos` and
   `sin`. The caller interpolates the chlorophyll, zenith angle and clear-sky
   radiation that `'ohlmann00'` reads. Wetting and drying and tidal and time-varying forcing stay
   refused, as do the local time stepping integrators.
