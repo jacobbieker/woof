@@ -49,9 +49,11 @@ def _radiate(nz, *, columns=2, cloud=False):
     if cloud:  # a liquid layer whose water differs from column to column
         layer = grid(np.where((p < 9e4) & (p > 7e4), 3e-4, 0.0))
         state.qc = layer * cp.linspace(0.0, 1.0, 2 * columns, dtype=cp.float32).reshape(shape)
-    cfg = SimpleNamespace(mp_physics=1, icloud=1, cu_physics=0, radt=10.0,
+        # Radii in microns, from a scheme that supplies them: without them they are 0 and the cloud is clear.
+        state.effc, state.effi, state.effs = (cp.full_like(state.qv, r) for r in (10.0, 50.0, 100.0))
+    cfg = SimpleNamespace(mp_physics=8 if cloud else 1, icloud=1, cu_physics=0, radt=10.0,
                           radt_minutes=10.0, bl_pbl_physics=0, icloud_bl=0,
-                          use_mp_re=0, shcu_physics=0, dt=15.0)
+                          use_mp_re=int(cloud), shcu_physics=0, dt=15.0)
     scheme = ColumnTableRadiation(datetime(2026, 6, 21, 18), flat(37.0), flat(-90.0))
     result = scheme(atmosphere=atmosphere, state=state, cfg=cfg, fields=dict(
         tsk=flat(302.0), emiss=flat(0.98), albedo=flat(0.2)))
