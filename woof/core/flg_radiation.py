@@ -145,6 +145,10 @@ def flg_radiation_vram_bytes(ncol, nz):
     fixed = sum(v.size * 4 for v in tables.values()) + len(tables)*4 + (75+375)*4 + 8
     # Workspace, packed inputs, gas/control vectors, column outputs, adapter
     # carriers, geography and simultaneous mass/column packing temporaries.
-    words = scale*(nz+1)+bias + (12*nz+25) + 40 + (11*nz+8) + 1
+    # The workspace holds one launch of columns (flg_levels.launch_columns).
+    from woof.core.flg_levels import launch_columns
+    held = scale*(nz+1)+bias
+    fixed += launch_columns(ncol, held)*held*4
+    words = (12*nz+25) + 40 + (11*nz+8) + 1
     words += 4*nz+15+2 + 36*(nz+1)
     return int(fixed + ((int(ncol)+31)//32)*32*words*4)

@@ -241,12 +241,13 @@ def label_argv(arguments) -> list[str]:
 
 
 def segment_command(case, member, seg: Path, hours: float, history_minutes: float, engine=None, *,
-                    init_source: str, extra=(), cards: int = 1, source_id: str | None = None) -> list[str]:
+                    init_source: str, extra=(), cards: int = 1, source_id: str | None = None,
+                    lts: bool = True) -> list[str]:
     """One forecast segment on one member: the forecast door with the moving run's fixed flags.
 
     The fixed-region control (``woof hex moving fixed``) uses the same command, so the
     two differ only in the moves.  ``cards`` above one splits the region across that many
-    visible cards of this host (:func:`card_arguments`).
+    visible cards of this host (:func:`card_arguments`).  ``lts=False``: every cell on the mesh row's step.
     """
     from .moving_case import resolve_physics
     extra = [*extra, *card_arguments(cards, case, extra), *member_ocean_arguments(case, member, extra)]
@@ -254,9 +255,9 @@ def segment_command(case, member, seg: Path, hours: float, history_minutes: floa
         'forecast', '--mesh', member['mesh'], '--grid', member['grid'], '--static', member['static'],
         '--init', member['init'], '--start-time', case['start_time'], '--init-source', init_source,
         '--hours', repr(float(hours)), '--history-every-minutes', repr(float(history_minutes)),
-        '--dt', member['dt_seconds'], '--out', seg / 'fc', '--scratch', seg / 'scratch',
+        '--dt', member['dt_seconds'] if lts else 'row', '--out', seg / 'fc', '--scratch', seg / 'scratch',
         *(['--gpuwm-checkout', engine] if engine else []),
-        '--fullstep-local-timestep', '--fullstep-lts-mode', 'active', '--fullstep-lts-max-rate', '8',
+        *(['--fullstep-local-timestep', '--fullstep-lts-mode', 'active', '--fullstep-lts-max-rate', '8'] if lts else []),
         *resolve_physics(case, extra, source=source_id))
 
 
@@ -2524,8 +2525,24 @@ def summarize_folder(run) -> dict:
     return summary
 
 
+def boundary_warning(case, cards) -> str | None:
+    """What a run on time-step classes is told at its start; None for an MPAS suite on several cards, which steps every
+    cell alike (mpasphys.features_v842.run_native_dynamics), and with the noise's cause taken out."""
+    from .fullstep_lts_admission import BOUNDARY_NOISE, interface_damping_mode
+    from .moving_members import case_physics_suite
+    suite = case_physics_suite(case) is not None
+    if (suite and int(cards or 1) > 1) or interface_damping_mode() == "off":
+        return None
+    way = ("--cards 2 or more gives every cell one step; on one card that step took 2.4 times as long on a "
+           "storm-following mesh" if suite else "The WOOF physics has no option for one step for all cells")
+    return f"woof hex moving: {BOUNDARY_NOISE}. {way}"
+
+
 def run_controller(a) -> int:
     controller = Controller(a)
+    warning = boundary_warning(controller.case, getattr(a, 'cards', 1))
+    if warning is not None:
+        print(warning, file=sys.stderr, flush=True)
     try:
         controller.run()
         return 0 if controller.state.get('summary', {}).get('status') == 'passed' else 1

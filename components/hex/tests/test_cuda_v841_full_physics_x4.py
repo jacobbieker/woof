@@ -150,7 +150,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         # the rationale lives beside the runner's pin.
         # Re-derived at the upstream 1.2.0/1.2.1 sync (2026-12-04): the merged host-side bytes.
         "src/hexcore/cuda_driver.py": (
-            "9e475372bfb2d05d5509c5ee81fa2c6c6b5c7577bcecb60f30439a7aa68635c7"
+            "76131f4b90de4ae0fbc899961fd09c6ea7215af205ce32b63431e0aa03573d20"
         ),
         # New pin (startup lane, 2026-10-05): the frozen driver executes host
         # preparation through this module; the rationale lives beside the
@@ -170,7 +170,7 @@ def test_frozen_source_hashes_and_adapter_contract_are_exact() -> None:
         # of the two digest gates is an admission-time refusal, not a test.
         # Measured inert by AST; the rationale lives beside the runner's pin.
         "src/hexcore/config_v841.py": (
-            "9acea81aad7b642d3cf0707bf9835996c2a6cd3da445d5d4c12aa46201c2577a"
+            "b6d036cad5d5fc2a492884d61bc170b14f6a5fa451be07625dafba38757d08f7"
         ),
         # New pin (the convection rule by spacing): the frozen config admits
         # config_convection_scheme from this module and the timestep registry

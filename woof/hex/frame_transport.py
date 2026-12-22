@@ -35,6 +35,7 @@ import ctypes
 import errno
 from fractions import Fraction
 import functools
+import itertools
 import json
 import math
 import mmap
@@ -2360,13 +2361,11 @@ class DataReceiver:
                     f"rank {self.rank} frame {ack.frame} field {name!r}: span [{lo}, {hi}) outside arena {ident} ({seg.nbytes} B)"
                 )
         lease, link = int(ack.lease), weakref.ref(self)
-        remaining = [len(tokens)]
-        lock = threading.Lock()
+        buffers = len(tokens)
+        released = itertools.count(1)     # no lock: a finaliser can be delivered inside another on one thread
 
         def gone():
-            with lock:
-                remaining[0] -= 1
-                last = remaining[0] == 0
+            last = next(released) == buffers     # one C call, so each finaliser draws its own number
             receiver = link()
             if last and receiver is not None:
                 with receiver._condition:
