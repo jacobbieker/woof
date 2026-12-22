@@ -40,6 +40,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
+from woof.obs import wis2_qc
 import warnings
 
 BUCKET = "us-west-2.opendata.source.coop"
@@ -176,7 +177,7 @@ def read_wis2_snow(start, end, bbox=None, *, snapshot=None) -> dict:
     ``lon``, ``elev``, ``time`` (datetime64[s]), ``snow_depth`` (m, NaN when unreported), ``weather``
     (the raw 020003 code, NaN when unreported) and ``ptype`` (class index, ``UNKNOWN`` if absent).  A
     corrected report (higher ``update_sequence_number``) replaces the original for the station and time.
-    The store's quality flags are not applied.  A window with no report at all is warned about, naming
+    The store's quality flags are applied to the depth only with :mod:`woof.obs.wis2_qc` on.  A window with no report at all is warned about, naming
     the store and its last date.
     """
     ds = _wis2_land(snapshot)
@@ -190,7 +191,8 @@ def read_wis2_snow(start, end, bbox=None, *, snapshot=None) -> dict:
         return _empty_wis2()
     names = ("station_id", "latitude", "longitude", "station_elevation", "time", "snow_depth",
              "present_weather", "update_sequence_number")
-    t = _columns_at(ds, names, hits)
+    t = _columns_at(ds, names + wis2_qc.quality_names(("snow_depth",)), hits)
+    wis2_qc.apply(t, ("snow_depth",), "land")
     keep = np.ones(hits.size, bool)
     lat = np.asarray(t["latitude"], np.float64)
     lon = np.asarray(t["longitude"], np.float64)
@@ -558,7 +560,8 @@ def score_depth(obs: str, fc, valid, *, quantity="depth", bbox=None, window_h=1.
     out = continuous_scores(truth, model)
     out.update({"schema": "woof.obs.snowice-depth/v1", "obs": obs, "quantity": quantity, "forecast": label,
                 "valid": valid.isoformat(), "units": "m" if quantity == "depth" else "m w.e.",
-                "bbox": list(bbox) if bbox else None})
+                "bbox": list(bbox) if bbox else None,
+                **({"wis2_qc": True} if obs == "wis2" and wis2_qc.enabled() else {})})
     if out["n"]:
         # a depth bias is dominated by deep snow; report the snow-present subset too
         snowy = np.isfinite(truth) & (np.nan_to_num(truth) > 0.0)

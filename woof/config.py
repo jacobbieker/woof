@@ -1899,7 +1899,9 @@ class RunConfig:
     #: (woof.core.chem_fire.diurnal_factor); "geo_frp": each fire's hourly
     #: shape from geostationary fire radiative power over the same 24 h
     #: (woof/chem_geo_frp.py), the daily total kept, the solar curve where
-    #: no geostationary profile qualifies.
+    #: no geostationary profile qualifies; "geo_frp_seen": the same, with the
+    #: hours cloud or another blockage hid filled from the solar curve
+    #: instead of read as zero fire.
     fire_diurnal_profile: str = _config_field(default="solar", kw_only=True)
     # The WRF v4.7.1 fire (SFIRE) namelist, appended keyword-only so the
     # positional API and the order of every field above are unchanged.
