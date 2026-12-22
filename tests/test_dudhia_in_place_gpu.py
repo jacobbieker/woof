@@ -168,3 +168,18 @@ def _adapter_case():
         latitude_deg=lat, longitude_deg=lon,
     )
     return adapter, atmosphere, fields, state, cfg, dudhia
+
+
+@pytest.mark.gpu
+@requires_gpu
+@pytest.mark.parametrize("lw,sw_native", ((1, True), (0, True), (4, True)))
+def test_made_radiation_with_dudhia_shortwave_is_native_eclipse(lw, sw_native):
+    """make_radiation's RRTM+Dudhia pair and composed LW+Dudhia both skip the post-hoc dimming."""
+    from datetime import datetime
+    from woof.core.radiation_composition import make_radiation
+
+    cfg = SimpleNamespace(ra_lw_physics=lw, ra_sw_physics=1, icloud=1, swrad_scat=1.0,
+                          ghg_input=0, radt=12.0, dt=18.0)
+    lat = np.full((2, 2), 39.0, dtype=np.float32)
+    adapter = make_radiation(cfg, datetime(2024, 5, 21, 18), lat, lat - 137.0, p_top=5000.0)
+    assert adapter.native_eclipse is sw_native
