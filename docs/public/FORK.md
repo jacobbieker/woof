@@ -2407,6 +2407,19 @@ your own WRF tree (`WOOF_WRF_SOURCE`). Not ported yet: WRF's own optics
 and the other `chem_opt` packages, which are refused by name. Plan and
 licence table:
 [docs/chem-coupled-aerosol-roadmap.md](../chem-coupled-aerosol-roadmap.md).
+GOCART sulfur (`chem_sets = "gocart_simple"` or `"gocart_lite"`: DMS and
+SO2 oxidation to SO4 and MSA, WRF-Chem's GOCART_SIMPLE step, unchanged from
+4.7.1 to 4.8.1) runs on the regional route and the hex mesh. Its three
+background oxidants (WRF's `backg_oh`, `backg_h2o2`, `backg_no3`) are
+prescribed rows filled once at the start, as WRF reads them once into
+wrfinput. They come from the CAMS global forecast's OH, H2O2 and NO3 (the
+`cams-oxidants` source, ADS key, CC-BY-4.0), averaged over the start day's
+eight 3-hourly frames and converted to dry molar mixing ratios. Fetch the
+start day from 00Z: `python -m woof.data_store_fetch fetch --source
+cams-oxidants --area S,W,N,E --start DAY_00Z --end DAY_21Z`. WRF reads
+GEOS-Chem monthly means from `wrfchemi_gocart_bg` instead. A run whose
+`chem_sources` lacks the oxidant source is refused by name. Both sets
+refused every run before; no other set changes.
 AFWA visibility (`afwa_vis_opt`) with chemistry adds the five GOCART dust
 bins' extinction word for word with WRF-Chem; smoke is not in it (as in
 WRF), so chem runs without dust bins are refused. Icechunk stores name
@@ -2448,7 +2461,8 @@ Hex runs select a WRF-Chem species set with
 `chem_opt` and the `&chem` options under their WRF names. The WRF column
 processes run unchanged on hex columns, bitwise per column against the
 regional model: dust, sea salt, dry deposition, vertical mixing, settling,
-ageing, wet deposition and optics. RADM2 and RADM2SORG (`chem_opt = 1, 2`)
+ageing, wet deposition, optics and GOCART sulfur on its prescribed
+background oxidants (also with `chem_in_opt = 0`). RADM2 and RADM2SORG (`chem_opt = 1, 2`)
 run there with their emissions, input chemistry, regional boundary
 values, fire smoke and plume rise, aerosol feedback on radiation and
 Thompson aerosol coupling, also on the MPAS v8.4.2 suite route. An MICM
