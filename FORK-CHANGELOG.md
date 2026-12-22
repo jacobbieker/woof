@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix: Shin-Hong (`bl_pbl_physics = 11`) on hex meshes reads each cell's own grid spacing. Before, every cell of a
+  variable-resolution mesh was mixed as if it had the finest spacing. The 4.8 generations' scheme takes its spacing per
+  column, so each column keeps the native WRF 4.8.1 words at its own spacing, in exact mode too. Uniform meshes and the
+  WRF route are unchanged. `shinhong_version = "wrf_461"` (one `dx, dy`) is refused on a variable-resolution mesh.
 - `GPUWM_RRTMG_FAST=1` (or `WOOF_FWD_SPEED_ALL=1`) with RTE+RRTMGP is refused by name on CUDA above 191
   radiation layers, cap layers included: its fused shortwave kernel needs more shared memory than CUDA allows, so the
   solvers never compiled there. The default solvers are not affected.

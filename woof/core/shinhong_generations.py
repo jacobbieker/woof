@@ -37,3 +37,36 @@ SHINHONG_SOURCES = {
     },
 }
 
+
+#: The generations whose scheme takes its spacing per column (4.8.x
+#: bl_shinhong.F90 ``dxmeter(its:ite)``).  4.6.1/4.7.1 module_bl_shinhong.F
+#: takes one ``dx, dy`` for the whole tile.
+PER_COLUMN_DX_GENERATIONS = ("wrf_481", "wrf_480")
+
+
+def column_spacing_refusal(cfg, dx_column, dx_m) -> str | None:
+    """Why a column seam with per-cell spacings cannot run ``cfg``'s Shin-Hong.
+
+    ``dx_column`` is the seam's per-column spacing (metres, or None) and
+    ``dx_m`` its nominal one.  The 4.8 generations read each column's own
+    spacing; ``wrf_461`` takes one ``dx, dy``, so on a mesh whose cells
+    differ in size it would mix every cell as if it had the nominal (on a
+    hex mesh the finest) spacing.  It is refused there, by name.
+    """
+    import numpy as np
+
+    if int(getattr(cfg, "bl_pbl_physics", 0) or 0) != 11 or dx_column is None:
+        return None
+    generation = getattr(cfg, "shinhong_version", SHINHONG_DEFAULT_GENERATION)
+    if generation in PER_COLUMN_DX_GENERATIONS:
+        return None
+    column = np.asarray(dx_column, dtype=np.float32)
+    if np.all(column == np.float32(dx_m)):
+        return None
+    return (f"Shin-Hong shinhong_version = {generation!r} takes one dx, dy "
+            "for every column (WRF 4.6.1 module_bl_shinhong.F), but this "
+            f"mesh's cells range from {float(column.min()):.0f} m to "
+            f"{float(column.max()):.0f} m, so every cell would be mixed at "
+            f"{float(dx_m):.0f} m. Use shinhong_version = \"wrf_481\" (the "
+            "default) or \"wrf_480\", whose scheme reads each column's own "
+            "spacing")

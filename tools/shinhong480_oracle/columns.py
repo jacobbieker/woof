@@ -167,19 +167,29 @@ def write_out(outs, recs, path):
                                 "<f4").tobytes())
 
 
-def _groups(recs):
+def _groups(recs, *, by_dx=True):
     g = {}
     for i, r in enumerate(recs):
         s = r["scalars"]
-        key = (r["nz"], float(s["dt"]), float(s["dx"]), r["flags"], r["topo"])
+        key = (r["nz"], float(s["dt"]), float(s["dx"]) if by_dx else None,
+               r["flags"], r["topo"])
         g.setdefault(key, []).append(i)
     return g
 
 
-def run_port(recs, *, generation="wrf_480"):
+def run_port(recs, *, generation="wrf_480", column_dx=False):
+    """Run the port over ``recs``, one launch per group of shared scalars.
+
+    ``column_dx=True`` (4.8 generations) does not group by ``dx``: each
+    launch hands the kernel one spacing per column (the scheme's
+    ``dxmeter(its:ite)``, the per-cell form a hex mesh uses), so columns
+    at all six grid spacings share a launch.
+    """
     if generation not in ("wrf_481", "wrf_480", "wrf_461"):
         raise ValueError("generation must be 'wrf_481', 'wrf_480' or "
                          f"'wrf_461', got {generation!r}")
+    if column_dx and generation == "wrf_461":
+        raise ValueError("the 4.6.1 scheme takes one dx, dy per launch")
     import cupy as cp
     if generation in ("wrf_480", "wrf_481"):
         from woof.core.shinhong import launch_shinhong_480
@@ -187,7 +197,10 @@ def run_port(recs, *, generation="wrf_480"):
         from woof.core.shinhong import launch_shinhong
 
     res = [None] * len(recs)
-    for (nz, dt, dx, flags, topo), idx in sorted(_groups(recs).items()):
+    groups = _groups(recs, by_dx=not column_dx)
+    for (nz, dt, dx, flags, topo), idx in sorted(
+            groups.items(), key=lambda item: tuple(
+                -1.0 if v is None else v for v in item[0])):
         n = len(idx)
 
         def lev(name):
@@ -200,6 +213,8 @@ def run_port(recs, *, generation="wrf_480"):
 
         pin = np.stack([recs[i]["p_interface"] for i in idx], axis=1)
         pin = cp.asarray(np.ascontiguousarray(pin.reshape(nz + 1, 1, n)))
+        if column_dx:
+            dx = sfc("dx")
         common = dict(psfc=sfc("psfc"), znt=sfc("znt"), ust=sfc("ust"),
                       hfx=sfc("hfx"), qfx=sfc("qfx"), wspd=sfc("wspd"),
                       br=sfc("br"), psim=sfc("psim"), psih=sfc("psih"),
