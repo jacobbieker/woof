@@ -446,6 +446,8 @@ def test_cli_radar_flags(tmp_path):
     for kw, fgat, match in ((dict(radar_max_error_rv=3.0, radar_use="rhv"), False, "radar-max-error-rv, --radar-use need"),
                             (dict(radar_obs=p, radar_use="rhv"), False, "needs --cloud-cv-options"),
                             (dict(radar_obs=p, radar_use="rf"), False, "use_radar_rf"),
+                            (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=3, radar_max_error_rv=2.0), False,
+                             "add rv to --radar-use"),
                             (dict(radar_obs=p, radar_use="vr"), False, "a comma list of rv, rhv"),
                             (dict(radar_obs=p, radar_use="rhv", cloud_cv_options=2, radar_rhv_errors="1,x"), False,
                              "three numbers"),
