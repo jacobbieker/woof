@@ -3128,6 +3128,9 @@ friends). So far:
   vorticity alone, as E3SM's does (before, it also dropped the momentum
   advection). Wetting and drying, tidal and time-varying forcing and vertical
   remapping stay refused, as do the local time stepping integrators.
+  The oracle also runs at RKIND 4 (`oracle-r4.npz`: 11 cases of this lane and
+  the five of the hybrid ocean), a reference for single-precision ports; the
+  lane itself is binary64 only.
   `'split_implicit'` (plan E4b, `ocn_time_integrator_si` and its init and
   preconditioner) is word-exact too: stage 1's baroclinic iterations with
   the bottom depth on edges, then per large iteration the outer and inner

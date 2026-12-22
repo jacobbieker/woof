@@ -2,7 +2,7 @@
 # Build the E3SM v3.2.0 MPAS-Ocean forward-step oracle: one split step
 # (ocn_time_integrator_split, ocn_time_integrator_split_ab2 or the
 # split-implicit ocn_time_integrator_si) and ocn_meshCreate alone
-# (run_split_step_r8 INPUT OUTPUT [mesh]).
+# (run_split_step_{r8,r4} INPUT OUTPUT [mesh]).
 #
 #   bash tools/e3sm_ocean_oracle/build.sh E3SM_SOURCE_ROOT BUILD_DIR
 #
@@ -22,7 +22,9 @@
 #   shr_kind_mod and shr_const_mod, and the ocean's forward-mode modules in
 #   the order below are compiled verbatim with E3SM's ocean cpp switches
 #   (MPAS_ESM_SHR_CONST, CORE_OCEAN, EXCLUDE_INIT_MODE; no _MPI, no
-#   MPAS_OPENACC) at RKIND 8 (E3SM's ocean is double precision).
+#   MPAS_OPENACC) at RKIND 8 (E3SM's ocean is double precision), and once
+#   more at RKIND 4 (-DSINGLE_PRECISION, the framework's own switch) without
+#   the split-implicit step, which does not compile there.
 # - The rest of the framework is the v8.4.2 oracle's stubs.F90 (pools,
 #   timekeeping, logging: no arithmetic); stubs_e3sm.F90 adds the stream
 #   manager, forcing and global-sum stand-ins E3SM's routines name (with
@@ -113,12 +115,14 @@ units=(
 # no such function; the source stays as pinned)
 si_flags=(-DUSE_LAPACK "-Dmpas_threading_get_thread_num()=0")
 
-obj="${build_dir}/r8"
-rm -rf "${obj}" && mkdir -p "${obj}" && cd "${obj}"
 # mpas_ocn_config.F includes ../inc/config_*.inc, as in E3SM's build tree
 rm -rf "${build_dir}/inc" && mkdir -p "${build_dir}/inc" && cp "${reg}"/inc/config_*.inc "${build_dir}/inc/"
+for precision in r8 r4; do
+obj="${build_dir}/${precision}"
+rm -rf "${obj}" && mkdir -p "${obj}" && cd "${obj}"
 flags=(-c -cpp -O0 -ffp-contract=off -ffree-form -ffree-line-length-none
        -DMPAS_ESM_SHR_CONST -DCORE_OCEAN -DEXCLUDE_INIT_MODE -I. -I"${script_dir}")
+[[ ${precision} == r4 ]] && flags+=(-DSINGLE_PRECISION)
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_kind_types.F"
 "${fc[@]}" "${flags[@]}" -DMPAS_OCEAN_OPERATORS_VERBATIM -DMPAS_HASH_SORT_VERBATIM "${v842_dir}/stubs.F90"
 "${fc[@]}" "${flags[@]}" "${framework}/framework/mpas_hash.F"
@@ -137,6 +141,8 @@ for unit in "${units[@]}"; do
     if [[ ${unit} == STANDINS ]]; then
         "${fc[@]}" "${flags[@]}" "${script_dir}/stubs_unported.F90"
     elif [[ ${unit} == mode_forward/mpas_ocn_time_integration_si ]]; then
+        # its dsqrt calls take RKIND arguments: no compiler accepts it at RKIND 4
+        [[ ${precision} == r4 ]] && continue
         "${fc[@]}" "${flags[@]}" "${si_flags[@]}" "${ocean}/${unit}.F"
     else
         "${fc[@]}" "${flags[@]}" "${ocean}/${unit}.F"
@@ -170,12 +176,13 @@ bash "${script_dir}/../oracle_libm/build_host_libm.sh" > libm_objects.txt 2> lib
 }
 libm_objects=()
 while read -r object; do libm_objects+=("${object}"); done < libm_objects.txt
-"${fc[@]}" -o "${build_dir}/run_split_step_r8" "${objects[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
+"${fc[@]}" -o "${build_dir}/run_split_step_${precision}" "${objects[@]}" ${libm_objects[@]+"${libm_objects[@]}"}
+done
 {
     echo "gfortran: $("${fc[@]}" --version | head -1)"
     echo "cc: $("${cc[@]}" --version | head -1)"
-    echo "flags: ${flags[*]:1}"
+    echo "flags: ${flags[*]:1} (r8: without -DSINGLE_PRECISION)"
     echo "host: $(uname -srm)"
     cat libm.txt
 } > "${build_dir}/TOOLCHAIN.txt"
-echo "built ${build_dir}/run_split_step_r8"
+echo "built ${build_dir}/run_split_step_{r8,r4}"

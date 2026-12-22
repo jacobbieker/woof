@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- E3SM ocean oracles at RKIND 4: E3SM v3.2.0's split, AB2 and RK4 steps (11 cases) and the MPAS
+  v8.4.2 ocean under E3SM's coupler (5 cases), compiled with `-DSINGLE_PRECISION`. Fixtures and
+  tools only; no model code changes. E3SM's split-implicit step does not compile at RKIND 4.
 - MPAS-Ocean, E3SM lane: `config_time_integrator = 'RK4'` (`ocn_time_integrator_rk4`) runs,
   word-exact against E3SM v3.2.0 in exact mode; it was refused. Correction
   `woof_e3sm_filter_btr_tend` (on in correct mode, reached only with `config_filter_btr_mode`
