@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Fix (Metal): writing into a sparse matrix's `data`, `indices` or `indptr` changes the matrix, as in CuPy.
+  The write was lost without an error.
 - **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)
   with `feedback = 1`: the parent keeps its own ice, snow, graupel and ice number under the nest, at
   the start and at every feedback, and the parent's microphysics is held on the columns the nest feeds
