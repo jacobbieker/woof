@@ -270,6 +270,9 @@ def member_requests(args: argparse.Namespace, run: Path) -> tuple[dict[str, Any]
             from .branch_ensemble import BranchRefusal, parse_count
             try:
                 parse_count(spec)
+                if getattr(args, "prepare_ahead", False):
+                    raise BranchRefusal("--prepare-ahead starts member forecasts before the control's checkpoint "
+                                        "exists; leave it out of a branched ensemble")
                 if start_row.get("members") or args.lagged is not None:
                     raise BranchRefusal("--branch-at-hours branches members off one control's state; a source with "
                                         "members and --lagged give each member its own start")
@@ -656,6 +659,12 @@ class Record:
             self.data["members"].append(row)
             if same:
                 kept.add(row["key"])
+        if getattr(args, "branch_at_hours", None) is not None:
+            # The branched members exist only once the forecast stage made them; a later invocation (products,
+            # ensemble-products) reopens the record with them.
+            keys = {m["key"] for m in self.data["members"]}
+            self.data["members"] += [m for m in prior.get("members") or [] if re.fullmatch(r"b\d{3}", str(m.get("key")))
+                                     and m["key"] not in keys]
         # A member lost at any stage stays lost across the door's invocations (a run made stage by stage is one
         # ensemble); the stage that lost it tries it again (:meth:`retry`).  THE BREAKAGE THIS PREVENTS (real case,
         # ArWen route, 2026-12-07): six members whose forecasts failed were dropped from ``missing`` when the

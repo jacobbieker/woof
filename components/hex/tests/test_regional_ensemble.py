@@ -909,3 +909,22 @@ def test_branch_members_share_the_controls_start_and_are_registered(tmp_path):
     args, _ = _args(*CASE, "--source", "rrfs", "--work-dir", str(tmp_path), "--members", "3", "--branch-at-hours", "6")
     with pytest.raises(re_.RegionalEnsembleRefusal, match="not before the end"):
         re_._branch_members(args, {}, record, [control])
+
+
+def test_branch_with_prepare_ahead_is_refused_and_the_branched_members_survive_a_reopened_record(tmp_path):
+    args, _ = _args(*CASE, "--source", "rrfs", "--work-dir", str(tmp_path), "--members", "3", "--branch-at-hours", "2",
+                    "--prepare-ahead")
+    with pytest.raises(re_.RegionalEnsembleRefusal, match="prepare-ahead"):
+        re_.member_requests(args, tmp_path)
+    record, planned = _record(tmp_path)
+    args, _ = _args(*CASE, "--source", "rrfs", "--work-dir", str(tmp_path), "--members", "3", "--branch-at-hours", "2")
+    control = {"run_id": "m001", "member": None, "init": "/x/i", "lbc_dir": "/x/l", "init_source": "s",
+               "start_time": "2026-12-07_00:00:00", "hours": 6.0, "history_from_minutes": 0,
+               "provenance": {"source": "rrfs", "source_cycle": "2026-12-07T00", "source_member": None,
+                              "lead_hours": 0, "lag_hours": 0, "valid_time": "2026-12-07_00:00:00"}}
+    re_._branch_members(args, {}, record, [control])
+    record.save()
+    again = re_.Record(tmp_path / "RUN", planned, args) if False else None
+    prior = json.loads((tmp_path / "RUN" / "ensemble.json").read_text())
+    reopened = re_.Record(tmp_path / "RUN", planned, args)
+    assert {"b001", "b002"} <= {m["key"] for m in reopened.data["members"]} and prior["members"]
