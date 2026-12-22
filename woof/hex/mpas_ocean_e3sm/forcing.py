@@ -117,6 +117,8 @@ def check_pools(*, pools: dict, configs: dict) -> None:
         knob = "config_use_activeTracers_" + ending
         if on(configs, knob):
             _fields(pools.get(subpool) or {}, tuple("activeTracers" + n for n in names), knob)
+    if on(configs, "config_use_activeTracers_exponential_decay"):
+        tend_tracer_v842.exponential_decay_rate(configs)  # refuses a value it does not know
     if on(configs, "config_use_bulk_wind_stress") and len(mesh["nEdgesArray"]) < 4:
         raise ConfigurationRefusal(knob="config_use_bulk_wind_stress", value=True,
                                    reason="E3SM's wind stress runs to the edges of the third halo",
@@ -196,7 +198,8 @@ def tracer_forcings(*, mesh: dict, layer_thickness, group, index_salinity: int, 
         "surface_restoring": lambda speed, value: ("ocn_tt_surface_restoring_v842", (
             surface_flux, group, speed, value, *sizes,
             i32(index_salinity if on(configs, "config_use_surface_salinity_monthly_restoring") else 0),
-            real(configs["config_salinity_restoring_constant_piston_velocity"]))),
+            real(configs.get("config_salinity_restoring_constant_piston_velocity",
+                             tend_tracer_v842.SALINITY_RESTORING_PISTON_VELOCITY)))),
         "interior_restoring": lambda rate, value: ("ocn_tt_interior_restoring_v842", (
             tend, group, rate, value, layer_thickness, deepest, *sizes)),
         "exponential_decay": lambda rate: ("ocn_tt_exponential_decay_v842", (

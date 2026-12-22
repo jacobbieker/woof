@@ -52,7 +52,8 @@ E3SM:
 Corrections (correct mode, the default): ``woof_e3sm_framework_constants``
 (:mod:`.constants`), ``woof_e3sm_ri_unset_levels`` (:mod:`.diagnostics`),
 ``woof_e3sm_vmix_bottom_interface`` (:mod:`.vmix`),
-``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`) and
+``woof_e3sm_eddy_mld_reference`` (:mod:`.eddy`), ``woof_exponential_decay``
+(:func:`.forcing.tracer_forcings`) and
 ``woof_e3sm_ab2_filtered_thickness`` (AB2's recomputed thickness takes the
 high-frequency thickness, which E3SM leaves out there though the tracer
 tendency's vertical transport had it, so a uniform tracer would not stay

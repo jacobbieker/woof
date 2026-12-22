@@ -682,6 +682,17 @@ def test_the_decay_takes_its_rate_in_correct_mode(reference):
     assert 0 < np.abs(out - base).max() < 1.0e-4 < 1.0 < np.abs(ref[key][:-1] - base).max()
 
 
+def test_the_decay_correction_is_the_correct_mode_default_and_checked_on_entry():
+    from woof.hex.mpas_ocean import tend_tracer_v842
+    from woof.hex.mpas_ocean_e3sm import forcing
+    case = _case("e3sm_decay_split")
+    exact, correct = ({**case["config"], "config_physics_mode": mode} for mode in ("exact", "correct"))
+    assert not tend_tracer_v842.exponential_decay_rate(exact)
+    assert tend_tracer_v842.exponential_decay_rate(correct)
+    with pytest.raises(ConfigurationRefusal, match="woof_exponential_decay"):
+        forcing.check_pools(pools=case["pools"], configs={**exact, "woof_exponential_decay": "exp"})
+
+
 def test_a_tracer_forcing_without_its_fields_is_refused():
     from woof.hex.mpas_ocean_e3sm import forcing
     case = _case("e3sm_tracer_forcings_rk4")
