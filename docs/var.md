@@ -1408,9 +1408,11 @@ variables. `--cloud-var-scaling` and `--cloud-len-scaling` are its `var_scaling6
   increment.
 - Of the observations `woof var` reads, only a hydrometeor pseudo observation sees these variables
   (WRFDA's others are radar and all-sky radiances, not ported). With any other observations the
-  hydrometeors get no increment and the rest of the analysis is option 0's. The option is the base for
+  hydrometeors get no increment and the rest of the analysis is option 0's (except with
+  `precondition_cg`, whose weights count the new variables, as WRFDA's do). The option is the base for
   hydrometeors from an ensemble (`alpha_hydrometeors`), which is not ported yet.
-- 3D-Var, FGAT and the hybrid 3DEnVar take it. Refused: 4D-Var, 4DEnVar, `multi_inc`, options 1 (total
+- 3D-Var, FGAT and the hybrid 3DEnVar take it. The hybrid has dot-product and tier tests but no WRFDA
+  comparison; FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: 4D-Var, 4DEnVar, `multi_inc`, options 1 (total
   water) and 2 (statistics from `be.dat`), `vert_evalue = 2`, and a scaling of 0 (WRFDA then skips the
   filter and the standard deviation together).
 
