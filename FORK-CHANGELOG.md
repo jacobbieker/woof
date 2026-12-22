@@ -16,6 +16,14 @@ releases and is kept as upstream wrote it.
   backgrounds too, not only the latitude-dependent one. PP shear mixing no longer cancels the
   background. Correct-mode results with `config_use_cvmix_shear` and 'PP' change: the diffusivity by up
   to 1e-5 m2/s and the viscosity by up to 1e-4 at the default settings. Exact mode keeps E3SM's words.
+- Fix: on the MPAS suite route, one-card runs with `--checkpoint-hours` or `--restart-from` were refused as
+  if split across cards when they used analysis nudging, WRF or MICM chemistry, `--nn`, `solar_sites` or
+  `[hex_nests]` trigger looks. They run now. A resume with trigger looks is still refused, by its own
+  reason: the checkpoint holds no firings. So is a resume with WRF or MICM chemistry and another timestep.
+  A resumed run dates its nudging analyses from the original start, and `solar_sites` carries its open
+  window and the snow on the panels.
+- Fix: WRF chemistry on the MPAS suite route (`chem_opt`) stopped at the start of every forecast: it read
+  the terrain from the wrong axis of the vertical grid.
 - MPAS-Ocean, E3SM lane: CVMix's latitude-dependent background
   (`config_cvmix_background_scheme = 'latitude-dependent'`), which was refused. Word-exact against
   E3SM v3.2.0 in exact mode. Correction `woof_e3sm_pp_background` (on in correct mode; the entry

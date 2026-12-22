@@ -2143,6 +2143,11 @@ and on Metal. A cadence that is not a whole number of macro steps is refused
 by name; several cards and moving runs stay refused. Unarmed runs are
 unchanged.
 
+On the MPAS suite route a run on one card with trigger looks may write
+checkpoints (`--checkpoint-hours`). A resume (`--restart-from`) with trigger
+looks is refused by name: the checkpoint does not hold the look's firings,
+sustain counters and cooldown.
+
 The `mucape` and `uh25` sources can also be formed without a card:
 `woof.hex.most_unstable_cape` is the convective kernel's CAPE and CIN over
 numpy columns, `nest_look_dycore.updraft_helicity` its 2-5 km helicity, and
@@ -4760,6 +4765,16 @@ surface-state ensembles only, on one domain or on a tree of nests that are
 fixed and present from the initial time
 ([docs/ensemble-prepared-execution.md](../ensemble-prepared-execution.md#branched-members-branch_at_hours-opt-in)).
 
+Branch keys. A branched child's seed is a pure function of where it
+branches from: `woof.ensemble.seeds.branch_key(parent_label, branch_time,
+child_index, kind)` hashes `"{parent_label}|{branch_time}|{child_index}|{kind}"`
+with SHA-256; the key label is the first 16 hex characters and the seed the
+first 8 bytes, big-endian. A numeric branch time is written `.17g`. On a
+label collision the index becomes `"{idx}#{c}"`. `branch_lineage(..., key=)`
+records the key in the lineage row's branch, and `replay_branch_key` checks
+that a recorded key still replays from its own fields, so any clone can be
+rerun on its own. Nothing in the default numerics changes.
+
 ### ML ensemble members (opt-in)
 
 Members of Earth-2 ML global ensembles (FCN3, AIFS-ENS and the other
@@ -5444,7 +5459,7 @@ on the generic column seam, bitwise the WRF route's on the same inputs.
 history. An MPAS v8.4.2 suite (`--physics-suite convection_permitting`, RRTMG
 shortwave, one card, a mesh that does not move) takes the same two keys and
 writes the same sidecar from its own surface words; its shortwave is held
-between radiation calls, and `solar_history=1` adds `swdnb`, `swddir`,
+between radiation calls, its checkpoints carry the open window, and `solar_history=1` adds `swdnb`, `swddir`,
 `swddni`, `swddif`, `coszr` and `swdnbc` to the `output` stream. The `woof hex regional` rows `solarfarm-1km` and `solarfarm-3km`
 run WRF-Solar's physics on a variable-resolution mesh.
 

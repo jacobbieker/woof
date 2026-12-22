@@ -17,6 +17,15 @@ def background_due(arguments, step, steps, dt):
     return step == steps or (interval is not None and (step * dt) % (float(interval) * 60) == 0)
 
 
+def splits_mesh(execution) -> bool:
+    """Whether ``execution`` divides the run: same-host or MPI ranks, or rate classes.
+
+    Every one-card run that checkpoints, resumes or cycles an analysis carries a CyclingExecution (``single_card``),
+    which divides nothing.  THE BREAKAGE THIS PREVENTS: options that refused any execution object refused
+    ``--checkpoint-hours`` and ``--restart-from`` on one card, calling them a rank split."""
+    return execution is not None and not getattr(execution, 'single_card', False)
+
+
 class CyclingExecution:
     """The serial runtime extension, with no halo or rank receipt changes."""
 
