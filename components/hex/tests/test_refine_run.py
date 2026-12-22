@@ -43,7 +43,7 @@ while True:
         (seg / "fc").mkdir(exist_ok=True)
         path = seg / "fc" / f"checkpoint.t{int(due[-1]):08d}.pkl"; path.write_bytes(b"x")
         (seg / "fc" / (path.name + ".lts")).mkdir()
-        Path(str(path) + ".json").write_text(json.dumps(dict(time_seconds=due[-1])))
+        Path(str(path) + ".json").write_text(json.dumps(dict(time_seconds=due[-1], checkpoint={})))
     if mode == "change-then-hang" and epoch == "epoch-001": time.sleep(120)
     if mode.endswith("die-later") and epoch == "epoch-001": sys.exit(1)
     spec, following = None, control / "resident-next.json"
@@ -87,6 +87,7 @@ def prepared(tmp_path, monkeypatch):
     monkeypatch.setattr(moving_case, "load_case", lambda path: {})
     monkeypatch.setattr(refine_run.rs, "adapt_row_from_patch", lambda record, **words: words)
     monkeypatch.setattr(refine_run.rs, "append", lambda path, row: path.open("a").write(json.dumps(row) + "\n"))
+    monkeypatch.setattr(refine_run.rs, "dumps", json.dumps)
     monkeypatch.setattr(refine_run, "reference_spacing", lambda epochs: 50500.0)
     script = tmp_path / "forecast.py"
     script.write_text(FORECAST)
@@ -190,6 +191,50 @@ def test_a_resume_that_is_not_this_run_is_refused(prepared, tmp_path):
         go("plain", resume=True, history_minutes=30)
     with pytest.raises(AmrRefusal, match="whole number of 60 min"):
         go("plain", seal_hours=0.5)
+
+
+@pytest.mark.parametrize("receipt", ['{"time_seconds": 9000', '{"time_seconds": 9000}'])
+def test_a_checkpoint_whose_receipt_is_not_finished_is_no_state(prepared, receipt):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match="exit 1"):
+        go("die-later", history_minutes=30, seal_hours=0.5)
+    torn = out / "segment-001" / "fc" / "checkpoint.t00009000.pkl"
+    torn.write_bytes(b"x")
+    torn.with_suffix(".pkl.json").write_text(receipt)
+    record = json.loads((out / "amr-run.json").read_text())
+    assert refine_run._carriers(record)[0]["seconds"] == 5400
+    refine_run._prune_seals(record)
+    assert torn.is_file()
+
+
+def test_resume_after_the_controller_alone_was_killed(prepared, monkeypatch):
+    go, out = prepared
+    with pytest.raises(AmrRefusal, match="exit 1"):
+        go("die-later", history_minutes=30, seal_hours=0.5)
+    # killed before the poll that would have written the row of an adapt the forecast had made
+    (out / "amr-schedule.jsonl").unlink()
+    listed = json.loads((out / "amr-run.json").read_text())
+    orphan = moving_run.start_child([sys.executable, "-c", "import time; time.sleep(60)", str(out)], stdout=subprocess.DEVNULL)
+    try:
+        listed["segments"][-1]["process_group"] = orphan.pid
+        (out / "amr-run.json").write_text(json.dumps(listed))
+        with pytest.raises(AmrRefusal, match=f"process group {orphan.pid} still runs"):
+            go("plain", history_minutes=30, seal_hours=0.5, resume=True)
+    finally:
+        orphan.kill()
+        orphan.wait()
+    assert go("plain", history_minutes=30, seal_hours=0.5, resume=True)["finished"]
+    rows = [json.loads(line) for line in (out / "amr-schedule.jsonl").read_text().splitlines()]
+    assert [(r["adapt_index"], r["state_hash_post"]) for r in rows] == [(0, "post epoch-001"), (1, "post epoch-002")]
+
+
+def test_seal_times_reach_the_forecast_as_whole_seconds(prepared):
+    from fractions import Fraction
+    from woof.hex.mpasphys.checkpoint_v842 import _seconds
+    go, out = prepared
+    record = go("plain", history_minutes=10, seal_hours=0.16666666666667)
+    command = record["segments"][0]["command"]
+    assert _seconds(command[command.index("--checkpoint-hours") + 1]) == tuple(Fraction(600 * k) for k in range(1, 18))
 
 
 def test_resume_refuses_new_times_for_adapts_already_made(prepared):

@@ -482,8 +482,16 @@ def _write_sealed(path: Path, payload: dict[str, Any], summary: dict[str, Any], 
                    **summary, wall_seconds=time.perf_counter() - began)
     # The receipt is written last: its presence means the carrier is complete (moving_control.wait_for_carrier).
     if publish_receipt:
-        path.with_suffix(path.suffix + ".json").write_text(json.dumps(receipt, indent=2, default=str) + "\n")
+        _write_receipt(path, receipt)
     return receipt
+
+
+def _write_receipt(path: Path, receipt: dict[str, Any]) -> None:
+    """The receipt beside a sealed carrier, whole or not there: an ``amr run`` reads receipts as they appear."""
+    final = Path(path).with_suffix(Path(path).suffix + ".json")
+    partial = final.with_suffix(".json.partial")
+    partial.write_text(json.dumps(receipt, indent=2, default=str) + "\n")
+    partial.replace(final)
 
 
 # --------------------------------------------------------------------------- physics field remap
