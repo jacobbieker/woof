@@ -560,8 +560,9 @@ the two 4DEnVar runs' minimiser logs are the same words.
   `da_add_xa` before the TL model). Its final analysis (`da_solve.inc`
   1030-1033) calls `vpatox` but not `da_add_xa`, so WRFDA writes the
   analysis without the ensemble increment. Ported in 4D.6.H4.
-- **`alpha_hydrometeors`**: not ported (needs hydrometeor `ep` fields and
-  the cloud control variables; stays under "Not yet").
+- **`alpha_hydrometeors`**: ported 2026-12-22 with `cloud_cv_options` 2 and 3
+  (docs/var.md); lanes `ah3-*`: `MP=6 MEMBERS=... WRFVAR7='cloud_cv_options=3,'
+  WRFVAR16='alpha_hydrometeors=.true.,'` with `run_hybrid.sh` and `run_4denvar.sh`.
 
 ## 4D.6.M1: 4DEnVar on the device tiers (2026-12-08)
 
@@ -1778,7 +1779,7 @@ WRFDA 4.8.1 and 4.7.1 run 4D-Var with the hybrid B; woof refused it by name
   increment has T max 4.83 K and U rms 1.20 m/s, `"wrfda"`'s 0.109 K and
   0.079 m/s.
 - **Not ported.** Hybrid with `var4d_lbc`, with `multi_inc`,
-  `alphacv_method = 1`, `alpha_hydrometeors`. Radiances and `jcdfi` with
+  `alphacv_method = 1`. Radiances and `jcdfi` with
   the hybrid run (their blocks follow alpha) but no oracle lane covers them.
 
 ## WOOF-RDA and the fork's DA (decisions D1-D8, 2026-12-10)

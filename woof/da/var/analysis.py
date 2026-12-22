@@ -640,7 +640,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
 
     ``be_config`` is the :class:`~woof.da.var.be_dat.BeConfig` of ``da_setup_be_regional``'s
     namelist settings (default: WRFDA's).  ``cloud_cv_options`` 2 or 3 (opt-in; 3D-Var, FGAT,
-    4D-Var and their hybrids) adds the hydrometeor control variables: ``xa`` gains ``qcw qrn qci qsn
+    4D-Var, their hybrids and 4DEnVar) adds the hydrometeor control variables: ``xa`` gains ``qcw qrn qci qsn
     qgr`` and the analysis those of :data:`HYDRO_FIELDS` the first guess has
     (:func:`add_hydrometeors`).  Of the observations here only a hydrometeor pseudo observation
     (:mod:`~woof.da.var.pseudo_wrfda`) sees them, so with others only negative values change (to 0);
@@ -723,7 +723,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
 
                 rterm, rreport = _radiance_term_slots(rad, radiances, fgat, states, proj, window, crtm,
                                                       radiance_qc, varbc)
-            return _analyse_4denvar(b, xb, grid, iv, ensemble, hybrid, vertloc, window, len(fgat), tier=tier,
+            return _analyse_4denvar(b, fg, xb, grid, iv, ensemble, hybrid, vertloc, window, len(fgat), tier=tier,
                                     ntmax=ntmax, eps=eps, max_ext_its=max_ext_its, check_rh=check_rh, write=write,
                                     timings=timings, t0=t0, orthonorm_gradient=orthonorm_gradient,
                                     precondition_cg=precondition_cg,
@@ -771,7 +771,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
             raise ValueError(f"the ensemble is on {ensemble.shape}, the first guess on {(nx, ny, nz)}")
         cost = hy.hybrid_cost(b, dict(xbu, ds=xb["ds"], znw=xb["znw"], ptop=xb["ptop"]), terms, ensemble, hybrid,
                               tier=tier, vertloc=vertloc)
-        hu = cost.u if tier == "reference" else hy.HybridReferenceU(b, cost.u.alpha, ensemble, xbu, cost.u.jb_factor)
+        hu = cost.u if tier == "reference" else hy.HybridReferenceU(
+            b, cost.u.alpha, hybrid.ensemble(ensemble), xbu, cost.u.jb_factor)
     elif hybrid is not None:
         raise ValueError("a HybridConfig needs an ensemble")
     else:
@@ -810,7 +811,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                      timings=timings, radiance=rreport, fit=fit, lightning=lreport)
 
 
-def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots, *, ntmax, eps, max_ext_its,
+def _analyse_4denvar(b, fg, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots, *, ntmax, eps, max_ext_its,
                      check_rh, write, timings, t0, report_fit=False, tier="reference", lightning=None,
                      radiance=None, radiance_report=None, varbc=None, **cg_kw) -> VarResult:
     """:func:`analyse`'s 4DEnVar (:mod:`woof.da.var.envar4d`), after FGAT's innovations.
@@ -852,6 +853,8 @@ def _analyse_4denvar(b, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots
     t2 = time.perf_counter()
     xa = cost.slot_xa(cvt, ifgat_ana - 1)
     wrf = xatowrf(grid, xb, xa, check_rh=check_rh)
+    if b.hydro_keys:
+        wrf.update(add_hydrometeors(fg, xa))
     timings["transfer_s"] = time.perf_counter() - t2
     return VarResult(log="".join(r.log for r in results), cg=results, cvt=cvt, xa=xa, wrf=wrf, xb=xb, grid=grid,
                      nobs=sum(int(np.sum(getattr(t, "parts", [t])[0].mask)) for t in cost.term.terms),
@@ -1154,13 +1157,13 @@ def _analyse_var4d(b, fg, xb, grid, obs, fgat, proj, window, var4d, *, max_ext_i
 def _cloud_cv(be_config, obs, *, var4d, hybrid, multi_inc) -> bool:
     """Whether ``be_config`` turns the hydrometeor control variables on, after what they refuse."""
     on = be_config is not None and be_config.cloud_cv_options != 0
+    if getattr(hybrid, "alpha_hydrometeors", False) and not on:
+        raise ValueError("alpha_hydrometeors needs cloud_cv_options 2 or 3 (with 0 WRFDA drops the increments)")
     pseudo = getattr(obs, "types", {}).get("pseudo")
     if not on:
         if pseudo is not None and pseudo.extra.get("q_from") is not None:   # da_setup_obs_structures.inc:258
             raise ValueError(f"cloud_cv_options must be 2 or 3 for pseudo_var = {pseudo.extra['q_from'][0]}")
         return False
-    if hybrid is not None and getattr(hybrid, "use_4denvar", False):
-        raise NotImplementedError("cloud_cv_options with 4DEnVar is not ported")
     if multi_inc:
         raise NotImplementedError("cloud_cv_options with multi_inc is not ported")
     return True
