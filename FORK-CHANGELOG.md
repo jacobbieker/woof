@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Container images (`deploy/Dockerfile`) no longer carry the opt-in glibc 2.39 libm (LGPL) or the transcriptions of
+  NVIDIA's `powf` and binary64 libm. In an image, `WOOF_GLIBC239_LIBM64=1`, `WOOF_STRICT_POWF=cuda` and
+  `pixi run build-native-glibc239` are refused by name; mount the sources from a checkout to use the first two.
+  Wheels never had them. No default changes.
 - MPAS-Ocean, E3SM lane, GOTM add-on: `len_scale_method = 6` no longer gives NaN in correct mode
   (`woof_e3sm_gotm_length`): a parcel's rise that GOTM makes negative ends in the layer where its energy is used up.
   Only interfaces with a zero or negative rise change; exact mode keeps E3SM's words. No default change (GOTM is opt-in).
