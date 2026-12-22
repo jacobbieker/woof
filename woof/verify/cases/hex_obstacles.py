@@ -646,9 +646,13 @@ def run_canyon(*, level=4, zoom=1.0, minutes=10.0, average_minutes=4.0, dt=0.1,
     pole, the closed analogue of phase 1's periodic 2-D canyon.
 
     ``stratification`` is ``"neutral"`` as on the WRF route, or
-    ``"isothermal"``: 0.2 K over the roof height, which at the street's
-    0.5 m/s is a bulk Richardson number of about 0.5 and all but stops the
-    unheated vortex, so that heating either wall then strengthens it.
+    ``"isothermal"`` (theta rises 0.2 K over the roof height).
+    ``two_dimensional`` holds the wind along the street at zero
+    (:meth:`Drive.enable_two_dimensional`), as phase 1's four periodic rows
+    do; without it air enters the street along its axis and rises at the
+    equator, and the unheated street has hardly a vortex.  ``circulation``
+    and ``upflow`` (:func:`woof.verify.cases.obstacle_canyon.street_circulation`)
+    tell the two apart; ``vortex_psi`` does not.
     ``seed`` other than 0 moves a tenth of the starting edge momenta by
     their last bit: the spread over seeds is the run-to-run spread.
     ``vortex_psi_minutes`` is the vortex strength in each minute of the run.
