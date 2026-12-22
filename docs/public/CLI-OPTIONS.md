@@ -5076,6 +5076,7 @@ Takes no options of its own.
 | `--fgat-first-guess` | one time slot's first guess (fg01, fg02, ...), in slot order, one per --fgat-obs: the window's start, then evenly spaced, the last at its end. --first-guess stays the analysis-time background |
 | `--fgat-lightning-obs` | one time slot's lightning file (ob01.lightning, ob02.lightning, ...), in slot order, one per --fgat-obs (FGAT and --4dvar) |
 | `--fgat-obs` | one time slot's OBSPROC file (ob01.ascii, ob02.ascii, ...), in slot order; repeat for each slot (instead of --obs) |
+| `--fgat-radar-obs` | one time slot's radar file (ob01.radar, ob02.radar, ...), in slot order, one per --fgat-obs |
 | `--fgat-radiance-scene` | FGAT/--4dvar: an imager scene in the window; repeat for each (several per slot are fine). Each goes to the time slot its time falls in, as WRFDA bins radiances, and is compared with that slot's --fgat-first-guess; one outside the window is dropped |
 | `--first-guess` | WRF first guess (wrfinput_d01 or a wrfout), WRFDA's fg |
 | `--grid-id` | the bundle's grid name (default: the first guess's file name) |
@@ -5103,6 +5104,8 @@ Takes no options of its own.
 | `--omb-dir` | the gts_omb files' directory: written by --multi-inc 1, read by --multi-inc 2 |
 | `--out` | analysis bundle directory to write (must not exist); required except with --multi-inc 1 |
 | `--ph {analysis,balance}` | bundle PH: WRFDA's hydrostatic PH (analysis, default) or rebuilt by the bundle (balance) |
+| `--radar-max-error-rv` | WRFDA max_error_rv: a radial velocity further than this many errors from the first guess is rejected (default 5) |
+| `--radar-obs` | WRFDA's ob.radar (radial velocity super-observations, use_radar_rv); 3D-Var |
 | `--radiance-bands` | imager bands in nm (default: the three WV bands and the 11.2 um window) |
 | `--radiance-scene` | a cached imager scene directory (woof.obs.imager_scene: SatWeave, GOES ABI, AHI, SEVIRI); repeat for several (3D-Var; with FGAT or --4dvar use --fgat-radiance-scene) |
 | `--rtm-emulator` | opt-in: a CRTM emulator artefact (woof.rtm.emulator; tools/crtm_emulator.py trains one) for CRTM's forward model and K-matrix; out-of-range columns fall back to CRTM. Not WRFDA: refused under GPUWM_WRF_EXACT=1 |

@@ -508,6 +508,8 @@ class VarResult:
     fit: dict = field(default_factory=dict)
     #: With lightning: reports, and per variable the pseudo-observations used and failing the max-iv check.
     lightning: dict | None = None
+    #: With radar: reports, and per variable the observations used and failing the max-iv check.
+    radar: dict | None = None
     #: 4D-Var with ``var4d_lbc``: the end of the window's analysis (WRFDA's ``ana02``):
     #: ``first_guess`` (``fg02``), ``cv`` (the ``Jl`` control it is made from), ``xa``
     #: (``x6a``), ``wrf`` (:func:`xatowrf`'s fields about ``fg02``) and ``increment``
@@ -532,7 +534,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
             write=None, radiances=None, crtm=None, radiance_qc=None, varbc=None, report_fit: bool | None = None,
             ensemble=None, hybrid=None, vertloc=None, fgat=None,
             time_window: tuple[str, str] | None = None, var4d=None, lightning=None,
-            lightning_options=None, multi_inc: int = 0, omb_dir=None, rtm_emulator=None,
+            lightning_options=None, radar=None, radar_options=None, multi_inc: int = 0, omb_dir=None, rtm_emulator=None,
             rtm_emulator_options=None, be_config=None) -> VarResult:
     """3D-Var from files: ``be.dat``, OBSPROC's ``ob.ascii`` and a WRF first guess.
 
@@ -638,6 +640,11 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     stage: the B and the end of the window to stage 2, the options (which the
     lightning files carry) to stage 1.
 
+    Radar (opt-in; WRFDA ``use_radarobs``, :mod:`woof.da.var.radar_wrfda`): ``radar`` is WRFDA's
+    ``ob.radar`` (a path or a list of ``RadarSite``) for 3D-Var, or one per slot (``obNN.radar``) with
+    ``fgat``; ``radar_options`` a :class:`~woof.da.var.radar_wrfda.RadarOptions`.  Radial velocity
+    only; its reports are filtered by the assimilation window.
+
     ``be_config`` is the :class:`~woof.da.var.be_dat.BeConfig` of ``da_setup_be_regional``'s
     namelist settings (default: WRFDA's).  ``cloud_cv_options`` 2 or 3 (opt-in; 3D-Var, FGAT,
     4D-Var, their hybrids and 4DEnVar) adds the hydrometeor control variables: ``xa`` gains ``qcw qrn qci qsn
@@ -667,12 +674,20 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                        ensemble=ensemble, hybrid=hybrid, var4d=var4d, tier=tier, crtm=crtm)
     if lightning is not None:
         _lightning_refusals(lightning, fgat)
+    if radar is not None:
+        _radar_refusals(radar, fgat, var4d=var4d, ensemble=ensemble, multi_inc=multi_inc)
     timings = {}
     t0 = time.perf_counter()
-    fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(first_guess, hydrometeors=cloud)
+    fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(
+        first_guess, hydrometeors=cloud or radar is not None)
     if cloud and not all(n in fg.fields for n in HYDRO_FIELDS[:2]):
         raise ValueError("cloud_cv_options needs QCLOUD and QRAIN in the first guess"
                          " (read_first_guess(path, hydrometeors=True))")
+    if radar is not None:
+        for f in (first_guess, *(fgat or ())):   # a file without rain has no fall speed; this one may have been cut
+            if isinstance(f, FirstGuess) and "QRAIN" not in f.fields:
+                raise ValueError("radar needs the first guess's rain: read_first_guess(path, hydrometeors=True), "
+                                 "or the path itself for a file without QRAIN")
     xb, grid = wrftoxb(fg, landuse_table=landuse_table)
     if xb_override is not None:
         xb = dict(xb, **xb_override)
@@ -683,7 +698,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                                  lightning=lightning, lightning_options=lightning_options)
     config = be_config or bd.BeConfig()
     b = bd.setup_be_regional(be if not isinstance(be, (str, Path))
-                             else bd.read_be_dat(be, cloud_cv_options=config.cloud_cv_options),
+                             else bd.read_be_dat(be, config.cv_options, config.cloud_cv_options),
                              ix=nx, jy=ny, kz=nz, ds=float(xb["ds"]), config=config)
     proj = ow.LambertWRFDA.from_attributes(fg.attrs)
     window = obs_window(fg, window_minutes)
@@ -702,6 +717,8 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
                               radiances=radiances, crtm=crtm, radiance_qc=radiance_qc, varbc=varbc,
                               omb_dir=omb_dir if multi_inc == 2 else None)
     states = None
+    if radar is not None and fgat is not None:   # each slot's background rain is in its fall speed
+        fgat = [f if isinstance(f, FirstGuess) else read_first_guess(f, hydrometeors=True) for f in fgat]
     if fgat is None:
         if ensemble is not None and hybrid is not None:
             _ensemble_slots(ensemble, hybrid, None)
@@ -750,6 +767,19 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
         lterm = lw.LightningTerm(liv, xb)   # FGAT: H' about the analysis-time background, as WRFDA
         terms.append(lterm)
         lreport = _lightning_report(liv)
+    dreport = None
+    if radar is not None:
+        from . import radar_wrfda as rw
+
+        if fgat is None:
+            div = rw.innovations(rw.radar_obs(radar, proj, **window), rw.radar_background(fg, xb),
+                                 options=radar_options)
+        else:
+            div = rw.innovations_fgat(rw.radar_obs_fgat(radar, proj, **window),
+                                      [rw.radar_background(f, x) for f, (x, _) in zip(fgat, states)],
+                                      options=radar_options)
+        terms.append(rw.RadarTerm(div, xb, with_hydro=cloud))
+        dreport = _radar_report(div)
     rterm = rreport = None
     if radiances:
         from . import radiance as rad
@@ -808,7 +838,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
     timings["transfer_s"] = time.perf_counter() - t2
     log = "".join(r.log for r in results)
     return VarResult(log=log, cg=results, cvt=cvt, xa=xa, wrf=wrf, xb=xb, grid=grid, nobs=int(term.mask.sum()),
-                     timings=timings, radiance=rreport, fit=fit, lightning=lreport)
+                     timings=timings, radiance=rreport, fit=fit, lightning=lreport, radar=dreport)
 
 
 def _analyse_4denvar(b, fg, xb, grid, iv, ensembles, hybrid, vertloc, window, nslots, *, ntmax, eps, max_ext_its,
@@ -1182,6 +1212,31 @@ def _lightning_refusals(lightning, fgat) -> None:
             raise ValueError(f"FGAT/4D-Var lightning needs {len(fgat)} slots (plocal)")
     elif single or len(lightning) != len(fgat):
         raise ValueError(f"FGAT/4D-Var needs one lightning file per slot (ob01.lightning ..), {len(fgat)} here")
+
+
+def _radar_refusals(radar, fgat, *, var4d, ensemble, multi_inc) -> None:
+    """One radar file for 3D-Var, one per slot with ``fgat`` (WRFDA's ``ob.radar`` / ``obNN.radar``)."""
+    for on, what in ((var4d is not None, "4D-Var"), (ensemble is not None, "an ensemble"),
+                     (multi_inc, "multi_inc")):
+        if on:
+            raise NotImplementedError(f"radar observations with {what} are not ported (3D-Var and FGAT are)")
+    many = isinstance(radar, (list, tuple)) and bool(radar) and not hasattr(radar[0], "reports")
+    if fgat is None and many:
+        raise ValueError("3D-Var takes one radar file (WRFDA's ob.radar); one per slot is FGAT's")
+    if fgat is not None and (not many or len(radar) != len(fgat)):
+        raise ValueError(f"FGAT needs one radar file per slot (ob01.radar ..), {len(fgat)} here")
+
+
+def _radar_report(div) -> dict:
+    from .radar_wrfda import BELOW_MODEL_SURFACE, FAILS_ERROR_MAX, QRRC
+
+    t = div.types["radar"]
+    qc = t.fields["rv"].qc
+    inside = t.extra["height_qc"] != BELOW_MODEL_SURFACE
+    return {"reports": int(t.nlocal), "ntotal": int(div.ntotal["radar"]), "levels": int(qc.size),
+            "outside_column": int((~inside).sum()),
+            "rv": {"used": int(((qc >= 0) & inside).sum()), "fails_error_max": int((qc == FAILS_ERROR_MAX).sum()),
+                   "with_fall_speed": int(((qc >= 0) & inside & (t.extra["model_qrn"] * 1000.0 > QRRC)).sum())}}
 
 
 def _stage1_lightning(liv, omb_dir, xb):
@@ -1594,13 +1649,13 @@ def _fit(cost, d0, cvt, terms) -> dict:
                     k[idx] = m[idx]
                     if k.any():
                         out[f"{kind}:{var}"] = {"n": int(k.sum()), "omb_rms": rms(d, k), "oma_rms": rms(a, k)}
-        elif getattr(t, "kind", None) == "lightning":
+        elif getattr(t, "kind", None) in ("lightning", "radar"):
             for kind, variables in t.jo_split():
                 for var, idx in variables:
                     k = np.zeros(m.size, bool)
                     k[np.asarray(idx, dtype=np.int64)] = m[np.asarray(idx, dtype=np.int64)]
                     if k.any():
-                        out[f"lightning:{var}"] = {"n": int(k.sum()), "omb_rms": rms(d, k), "oma_rms": rms(a, k)}
+                        out[f"{kind}:{var}"] = {"n": int(k.sum()), "omb_rms": rms(d, k), "oma_rms": rms(a, k)}
         elif hasattr(t, "batches"):
             per: dict = {}
             for k, b in enumerate(t.batches):
