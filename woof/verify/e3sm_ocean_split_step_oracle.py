@@ -104,6 +104,9 @@ ZTILDE_RESTORE = {"config_use_highFreqThick_restore": True, "config_highFreqThic
 BULK_BASE = {"config_use_bulk_wind_stress": True, "config_use_bulk_thickness_flux": True,
              "config_use_activeTracers_surface_bulk_forcing": True}
 
+ALL_TRACER_FORCINGS = {f"config_use_activeTracers_{ending}": True for ending in (
+    "surface_restoring", "interior_restoring", "exponential_decay", "idealAge_forcing", "ttd_forcing")}
+
 #: (name, v8.4.2 case it steps, E3SM config overrides)
 CASES = (
     ("e3sm_split_defaults", "split_defaults", {}),
@@ -296,7 +299,46 @@ CASES = (
         "config_jerlov_water_type": 5, "config_enable_shortwave_energy_fixer": True}),
     ("e3sm_bulk_heat_only", "split_defaults", {
         "config_use_activeTracers_surface_bulk_forcing": True, "config_sw_absorption_type": "ohlmann00"}),
+    # W03: the active tracers' own forcings: both restorings, with the
+    # monthly salinity restoring under AB2; the decay, the ages and the
+    # transit-time distribution, in the split step and RK4
+    ("e3sm_restoring_split", "split_defaults", {
+        "config_use_activeTracers_surface_restoring": True, "config_use_activeTracers_interior_restoring": True}),
+    ("e3sm_restoring_ab2_monthly", "split_defaults", {
+        **AB2_BASE, "config_use_activeTracers_surface_restoring": True,
+        "config_use_surface_salinity_monthly_restoring": True,
+        "config_salinity_restoring_constant_piston_velocity": 3.0e-5}),
+    ("e3sm_decay_split", "split_defaults", {"config_use_activeTracers_exponential_decay": True}),
+    ("e3sm_ideal_age_split", "split_defaults", {"config_use_activeTracers_idealAge_forcing": True}),
+    ("e3sm_ttd_split", "split_defaults", {"config_use_activeTracers_ttd_forcing": True}),
+    ("e3sm_tracer_forcings_si", "split_defaults", {**SI_BASE, **ALL_TRACER_FORCINGS}),
+    ("e3sm_tracer_forcings_rk4", "split_defaults", {**RK4_BASE, **ALL_TRACER_FORCINGS}),
 )
+
+
+def _tracer_forcing_inputs(case: dict, config: dict) -> None:
+    """The active tracers' own forcing fields, in the subpools of the options
+    that are on (a stream of their own)."""
+    rs = np.random.RandomState(case["seed"] + 79)
+    n, nl = case["dims"]["nCells"] + 1, case["dims"]["nVertLevels"]
+    monthly = config.get("config_use_surface_salinity_monthly_restoring")
+
+    def drawn(low, high):  # temperature, salinity: a range each
+        return np.stack([lo + (hi - lo) * rs.random_sample((n,)) for lo, hi in zip(low, high, strict=True)], axis=-1)
+
+    for ending, values in (
+            ("surface_restoring", lambda: (drawn((0.0, 0.0), (5.0e-5, 5.0e-5)), drawn(
+                (-1.0, -2.0 if monthly else 30.0), (28.0, 2.0 if monthly else 37.0)))),
+            ("interior_restoring", lambda: tuple(
+                np.stack([drawn(low, high) for _ in range(nl)], axis=1)
+                for low, high in (((0.0, 0.0), (2.0e-6, 2.0e-6)), ((0.0, 33.0), (28.0, 37.0))))),
+            # one rate in s^-1 a decay would have, one far from zero
+            ("exponential_decay", lambda: (np.array([1.0e-9, 0.75]),)),
+            ("idealAge_forcing", lambda: ((rs.random_sample((n, 2)) < 0.6).astype(np.float64),)),
+            ("ttd_forcing", lambda: ((rs.random_sample((n, 2)) < 0.5).astype(np.float64),))):
+        if config.get("config_use_activeTracers_" + ending):
+            for (pool, name, *_), value in zip(TRACER_FORCING_FIELDS[ending], values(), strict=True):
+                case["pools"].setdefault(pool, {})[name] = value
 
 
 def _physical_inputs(case: dict, config: dict) -> None:
@@ -344,6 +386,7 @@ def _physical_inputs(case: dict, config: dict) -> None:
         pools["swForcing"]["chlorophyllData"] = 0.03 + 3.0 * sw.random_sample(n)
         pools["swForcing"]["zenithAngle"] = sw.random_sample(n)
         pools["swForcing"]["clearSkyRadiation"] = 100.0 + 500.0 * sw.random_sample(n)
+    _tracer_forcing_inputs(case, config)
     if config.get("config_use_variable_drag"):
         lo, hi = (0.02, 0.035) if kind == "mannings" else (1.0e-3, 5.0e-3)
         f["bottomDrag"] = lo + (hi - lo) * rs.random_sample(n)
@@ -760,8 +803,26 @@ FIELDS = (tuple((p, n, k, _HALO_TABLES.get(n, s) if k == DIMS else s) for p, n, 
 REMAP_FIELDS = (("state", "layerThicknessLag@2", REAL, ("L", "C1")),)
 
 
+#: the active tracers' own forcing subpools, in the stream of the cases that
+#: switch each on only (so no other case's stream moves)
+TRACER_FORCING_FIELDS = {
+    "surface_restoring": (
+        ("tracersSurfaceRestoringFields", "activeTracersPistonVelocity", REAL, ("T", "C1")),
+        ("tracersSurfaceRestoringFields", "activeTracersSurfaceRestoringValue", REAL, ("T", "C1"))),
+    "interior_restoring": (
+        ("tracersInteriorRestoringFields", "activeTracersInteriorRestoringRate", REAL, ("T", "L", "C1")),
+        ("tracersInteriorRestoringFields", "activeTracersInteriorRestoringValue", REAL, ("T", "L", "C1"))),
+    "exponential_decay": (("tracersExponentialDecayFields", "activeTracersExponentialDecayRate", REAL, ("T",)),),
+    "idealAge_forcing": (("tracersIdealAgeFields", "activeTracersIdealAgeMask", REAL, ("T", "C1")),),
+    "ttd_forcing": (("tracersTTDFields", "activeTracersTTDMask", REAL, ("T", "C1")),),
+}
+
+
 def fields(case: dict) -> tuple:
-    return FIELDS + (REMAP_FIELDS if case["config"].get("config_vert_advection_method") == "remap" else ())
+    config = case["config"]
+    return (FIELDS + (REMAP_FIELDS if config.get("config_vert_advection_method") == "remap" else ())
+            + tuple(row for ending, rows in TRACER_FORCING_FIELDS.items()
+                    if config.get("config_use_activeTracers_" + ending) for row in rows))
 
 
 def _claim_kites(m: dict, rs: np.random.RandomState) -> None:

@@ -3216,9 +3216,16 @@ friends). So far:
   correction, the thickness flux with the icebergs' water, the heat and salt
   fluxes) and the short-wave absorption (`'jerlov'`, `'ohlmann00'`, the flux
   at the column's bottom and the energy fixer) are word-exact under every
-  integrator (`'ohlmann00'` held under the split and AB2 steps); exact mode's wind stress needs the opt-in glibc 2.39 `cos` and
-  `sin`. The caller interpolates the chlorophyll, zenith angle and clear-sky
-  radiation that `'ohlmann00'` reads. Wetting and drying and tidal and time-varying forcing stay
+  integrator (`'ohlmann00'` held under the split and AB2 steps); exact mode's
+  wind stress needs the opt-in glibc 2.39 `cos` and `sin`. The caller interpolates the chlorophyll, zenith angle and clear-sky
+  radiation that `'ohlmann00'` reads. The active tracers' own forcings are
+  word-exact too: surface restoring (with the monthly salinity restoring at a
+  constant piston velocity, whose clipped difference from the climatology is
+  the caller's), interior restoring, exponential decay, ideal age and
+  transit-time distribution. E3SM decays a tracer at `exp(-rate)` a second,
+  as v8.4.2 does; correction `woof_exponential_decay` (`'rate'`) takes the
+  rate itself in correct mode. The passive tracer groups stay
+  refused. Wetting and drying and tidal and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
