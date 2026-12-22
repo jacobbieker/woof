@@ -120,8 +120,10 @@ def checkpoint_configuration(km):
     checkpoint records, so the resume claim is checked on the recorded one.
     """
     from dataclasses import replace
+    # The checkpoints echo no diff_metrics_seam_slope key, which reads as off
+    # (woof.correct_mode.absent_value), so a default-on run refuses them.
     return replace(configuration(km=km, diff=2, mix=True),
-                   solar_generation="wrf_461")
+                   solar_generation="wrf_461", diff_metrics_seam_slope=False)
 
 
 def record_checkpoints(data, engine_commit):
