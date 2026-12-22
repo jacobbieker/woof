@@ -2008,7 +2008,8 @@ rather than copies, and to refuse by name what it cannot yet do. Landed:
   (needs `mp_physics = 96`), `madwrf_cldinit` (metgrid's cloud
   observations), WRF's default `tracer_pblmix = 1` (the post-PBL tracer
   mixing is not run on the appended rows), Kessler or no microphysics, and
-  limited-area, multi-card, checkpointed, chemistry, LES and non-CUDA runs;
+  limited-area, multi-card, checkpointed, local-time-stepping, chemistry,
+  LES, SPPT/SKEB, IAU, nudging and non-CUDA runs;
 - WRF diffusion and advection settings (`diff_opt`, `khdif`, `kvdif`,
   `c_s`, `mix_full_fields` and the `*_adv_order` options) pass on hex
   only where MPAS-A runs the same operator (`diff_opt=0` with

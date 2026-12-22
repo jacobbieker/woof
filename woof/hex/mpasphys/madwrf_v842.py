@@ -62,7 +62,10 @@ tracer rows; WRF's real.exe writes none either, and WRF's own treatment of
 an undriven tracer boundary is not ported); several cards, a moving region,
 checkpoints and restarts (they carry the Registry scalars only); chemistry
 (which appends its own rows); LES or ``config_mix_scalars`` (the dissipation
-module mixes the Registry scalars only); a device that is not CUDA (the
+module mixes the Registry scalars only); SPPT/SKEB, IAU, analysis or
+observation nudging and an applying --nn seat (they add into the scalar
+sources by the Registry rows); active local time stepping (its class
+executor carries the Registry scalars only); a device that is not CUDA (the
 nudge is the WRF route's CUDA kernel).
 """
 from __future__ import annotations

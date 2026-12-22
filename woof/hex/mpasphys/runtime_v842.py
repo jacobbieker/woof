@@ -2573,6 +2573,12 @@ def _run_native_dynamics(arguments, config, layout, payload, streams, library,
                 physics_geometry=getattr(coupling.nudging, 'physics_geometry', None))
             receipt['obs_nudging'] = coupling.obs_nudging.receipt()
             print(json.dumps({'obs_nudging': receipt['obs_nudging']}, default=str), flush=True)
+        if madwrf is not None and forcing_writes_scalar_sources(coupling):
+            # THE BREAKAGE THIS PREVENTS: these forcings size their scalar terms by the Registry rows, while the
+            # stage's scalar sources carry the appended tracer rows too.
+            raise ValueError('&madwrf config_madwrf_opt = 2 on the MPAS suite route does not compose with SPPT/SKEB, '
+                             'IAU, analysis or observation nudging, or an applying --nn seat yet: they add into the '
+                             'scalar sources by the Registry rows, which the tracer rows extend')
         # --w-damping and --inflow-perturbation (the door resolved them: forecast_door._resolve_w_damping /
         # _resolve_inflow_perturbation): the same terms the WOOF-physics route runs, on this route's resident dycore
         # and regional runtime.  Off (the default) builds nothing and leaves every word as it was.

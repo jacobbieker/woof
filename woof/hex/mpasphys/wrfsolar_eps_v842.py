@@ -90,7 +90,7 @@ OPTIONS: dict[str, tuple[str, Any]] = {
 #: MAD-WRF's keys, refused by name wherever an RRFS fork namelist carries them.
 MADWRF_KEYS = ("madwrf_opt", "madwrf_cldinit", "madwrf_dt_relax", "madwrf_dt_nudge",
                "config_madwrf_opt", "config_madwrf_cldinit", "config_madwrf_dt_relax",
-               "config_madwrf_dt_nudge")
+               "config_madwrf_dt_nudge", "tracer_pblmix", "config_tracer_pblmix")
 MADWRF_REFUSAL = (
     "MAD-WRF is not ported to the RRFS fork route: its hydrometeor tracers "
     "(madwrf_opt = 2) run on the MPAS v8.4.2 suite route (WOOF's &madwrf "
