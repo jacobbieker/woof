@@ -765,7 +765,8 @@ not worth its accuracy campaign; use the cheaper scheme instead.
      suite). `0` for a fully dry case should be cheaper still, but was not
      measured. Built (2026-12-11): set it on the leaf's `[[domain]]` table
      only; the parents keep Thompson. A full-depth leaf takes the MP8 -> MP1
-     edge two-way or one-way; a partial-depth band takes it one-way
+     edge two-way or one-way; a partial-depth band takes it one-way, or
+     two-way with the parent's ice kept (2026-12-21)
      (`tests/test_urban_les_kessler_leaf.py`).
 4. Give LES leaves a partial-depth nest (lever 2, about 1.4x more) only after
    the etac question is settled on the target terrain.

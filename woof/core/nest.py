@@ -367,6 +367,10 @@ class NestCoupler:
         #: Warn once per coupler, not once per parent step, when a parent
         #: species has nothing to restrict into it.
         self._feedback_drop_warned = False
+        #: Parent species the feedback leaves alone though the reverse edge
+        #: could diagnose them (a mixed partial band's start feedback:
+        #: woof.core.partial_nest_run.start_feedback_kept).
+        self.feedback_kept = ()
         self.force_count = 0
         #: H2D bytes the FORCE corridor has pulled through the store seam,
         #: cumulative.  A receipt, not a control: the accurate cost of
@@ -1439,6 +1443,8 @@ class NestCoupler:
         bounded_child = self._feedback_child_is_bounded()
         kinds, dropped, unreachable = [], [], []
         for kind in nest_field_kinds(parent.cfg.run):
+            if kind in self.feedback_kept:
+                continue
             if self._reverse_diagnoses(kind):
                 kinds.append(kind)
             elif (bounded_child and reverse is not None

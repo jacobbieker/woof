@@ -7,6 +7,13 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- A Kessler partial-depth band under a Thompson parent (`mp_physics` 1 under 8) runs with
+  `feedback = 1`, which was refused: qv, qc and qr are restricted, the parent's rain number is the
+  reverse microphysics edge's diagnosis from the band's rain, and the parent's qi, qs, qg and ni
+  stay its own, in the nest-start feedback too: that one runs before the band is truncated and wrote
+  the ice-free child's zero over the parent's whole column, for a one-way Kessler band under
+  `[experiment] feedback = 1` as well. Every other two-way mixed band is still refused by name. No
+  default change.
 - Fix: a `partial_nest` tree on `woof go` stopped at its first history frame ("native history DNW has
   shape (40,), expected (28,)"): the band's vertical-coordinate words came from the root's levels.
   They are the band's own.
