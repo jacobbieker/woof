@@ -676,7 +676,7 @@ def analyse(be, obs, first_guess, *, tier: str = "reference", ntmax=50, eps=0.01
         _lightning_refusals(lightning, fgat)
     if radar is not None:
         _radar_refusals(radar, fgat, var4d=var4d, ensemble=ensemble, multi_inc=multi_inc, options=radar_options,
-                        cloud=cloud)
+                        cloud=cloud, loops=max_ext_its)
     timings = {}
     t0 = time.perf_counter()
     fg = first_guess if isinstance(first_guess, FirstGuess) else read_first_guess(
@@ -1214,12 +1214,15 @@ def _lightning_refusals(lightning, fgat) -> None:
         raise ValueError(f"FGAT/4D-Var needs one lightning file per slot (ob01.lightning ..), {len(fgat)} here")
 
 
-def _radar_refusals(radar, fgat, *, var4d, ensemble, multi_inc, options=None, cloud=True) -> None:
+def _radar_refusals(radar, fgat, *, var4d, ensemble, multi_inc, options=None, cloud=True, loops=1) -> None:
     """One radar file for 3D-Var, one per slot with ``fgat`` (WRFDA's ``ob.radar`` / ``obNN.radar``)."""
     for on, what in ((var4d is not None, "4D-Var"), (ensemble is not None, "an ensemble"),
                      (multi_inc, "multi_inc")):
         if on:
             raise NotImplementedError(f"radar observations with {what} are not ported (3D-Var and FGAT are)")
+    if loops > 1 and options is not None and options.use_rqv:
+        raise NotImplementedError("humidity retrieved from radar with several outer loops is not ported: WRFDA "
+                                  "recomputes which levels it observes in each loop")
     if options is not None and options.use_rhv and not cloud:
         raise ValueError("hydrometeors retrieved from radar (use_rhv) need hydrometeor control variables: "
                          "cloud_cv_options 2 or 3 (WRFDA runs without them and changes nothing)")

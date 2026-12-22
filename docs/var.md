@@ -1092,7 +1092,8 @@ With the retrieved humidity, in the same way:
 
 The humidity operator's `dln(qs)/dT` is the Magnus derivative `17.67 * 243.5 / (t + 243.5)^2` with `t` in degrees Celsius.
 WRFDA puts kelvin into it, which makes the temperature's part 4 to 5 times too small. woof uses Celsius by default and WRFDA's
-words in exact mode. RQV_SIZES
+words in exact mode. The cloud base's surface fields (2 m temperature and humidity, terrain) have the surface pressure's
+exchanged corner weights in WRFDA; those are corrected and kept in the same way. RQV_SIZES
 
 ## Multi-incremental (opt-in, experimental)
 

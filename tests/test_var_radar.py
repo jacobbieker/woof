@@ -346,7 +346,7 @@ def test_retrieved_humidity():
 
 
 def test_humidity_operator(monkeypatch):
-    """``H'`` is the derivative of ``q - qs(T)``'s relative humidity form by default; its adjoint transposes."""
+    """``H'`` is ``q' + q dln(qs)/dT T'``, in Celsius by default and on kelvin in exact mode; its adjoint transposes."""
     sites, proj, _ = _case()
     xb = _wet_xb()
     xb.update(psfc=np.full_like(xb["psfc"], 1e5))
@@ -496,6 +496,8 @@ def test_refusals():
     for kw in (dict(var4d=object()), dict(ensemble=object()), dict(multi_inc=1)):
         with pytest.raises(NotImplementedError, match="not ported"):
             _radar_refusals("ob.radar", None, **dict(ok, **kw))
+    with pytest.raises(NotImplementedError, match="several outer loops"):
+        _radar_refusals("ob.radar", None, options=rw.RadarOptions(use_rqv=True), loops=2, **ok)
     with pytest.raises(ValueError, match="need hydrometeor control variables"):
         _radar_refusals("ob.radar", None, options=rw.RadarOptions(use_rhv=True), cloud=False, **ok)
     with pytest.raises(ValueError, match="takes one radar file"):
