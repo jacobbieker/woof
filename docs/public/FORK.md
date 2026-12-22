@@ -41,6 +41,7 @@ specifics here.
   - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
   - [Hex reads outside an allocation: refusals and zeroed scratch (W09)](#hex-reads-outside-an-allocation-refusals-and-zeroed-scratch-w09)
+  - [Binary32 words of the GFS v17 physics kernels (reference fixtures)](#binary32-words-of-the-gfs-v17-physics-kernels-reference-fixtures)
 - [Chemistry, smoke and fire](#chemistry-smoke-and-fire)
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
@@ -2351,6 +2352,25 @@ ahead-of-time pack (no preset sets `edmf_dd`). The RRFS MYNN-SFC `qstar` read is
 reader, `m_land_yang_2008`, computes `qstar2` and never uses it (`zq = zt`), so no output word depends on it.
 Fixtures: `components/hex/tests/w09_fixtures/` (uint32 words), gated by
 `components/hex/tests/test_w09_correct_definitions_v842.py`.
+
+### Binary32 words of the GFS v17 physics kernels (reference fixtures)
+
+The binary32 routes that GFS v17 runs in fast numerics (the default) on hex and on the WRF route had tolerance
+gates only. `components/hex/tests/binary32_words/` now keeps their CUDA words on small inputs, with
+`capture.py` to replay and regenerate them:
+`nsst.npz` holds NSST's two binary32 routes, `woof.ocean.nsst.run_pass(precision="f32")` and the binary32
+pool's `GfsNsstF32`, over 4 steps of the two-pass surface loop on 20 generated points (open ocean, a lake, a
+partly ocean point, land and a calm point) after a 27-hour binary64 spin-up.
+`samf.npz` holds the SAMF chain with `precision="single"` (the SAMFCNV_32BIT deep and shallow kernels) on
+the 128 real columns of `tests/data/samf_ccpp` that the binary64 chain is graded on against the Fortran, with
+progsigma off and on.
+`satmedmf.npz` holds SA-TKE-EDMF's fused entry for `satmedmf_options` `hr4` and `gfs_v17`, each with
+`satmedmf_precision` `double` and `single`, on 64 generated columns.
+GSL drag's binary32 words were already kept (`gsl_drag.npz`, #1523).
+The words are fast-numerics words of one card architecture (recorded in each file), so
+`tests/test_binary32_words.py` checks them on CUDA cards of that architecture and skips them elsewhere.
+Nothing in a forecast changes. The entries still take the one nominal cell spacing they read today (SA-TKE-EDMF's
+`dx_dy` with a per-column map factor; SAMF reads the cell area).
 
 ## Chemistry, smoke and fire
 
