@@ -7,6 +7,9 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Streamed (`[tiles]`) forecasts copy a tile's lateral boundary tables to the card in one piece per
+  step, from a host block packed once per forcing interval, instead of about 48 copies a tile. The words are
+  unchanged. `tests/test_step_host_transfers_gpu.py` lists the host transfers a step may make.
 - Fix: `woof hex forecast` with a generic-seam microphysics whose coefficient tables are absent
   and cannot be staged (`mp_physics = 38` without `qr_acr_qg_mp38V1.dat`, ISHMAEL) aborted inside
   its first step. The door now stages them or refuses by name before the card is taken.
