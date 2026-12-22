@@ -38,6 +38,8 @@ specifics here.
   - [Moving the hex fine region on conditions](#moving-the-hex-fine-region-on-conditions)
   - [SPPT/SKEB on the simplified (T1) physics step (opt-in)](#spptskeb-on-the-simplified-t1-physics-step-opt-in)
   - [Hex warm-pool cumulus bias and the New Tiedtke opt-in](#hex-warm-pool-cumulus-bias-and-the-new-tiedtke-opt-in)
+  - [Digital filter initialisation on hex (opt-in, DFL first)](#digital-filter-initialisation-on-hex-opt-in-dfl-first)
+  - [Moisture advection for the column suites' cumulus schemes (default change)](#moisture-advection-for-the-column-suites-cumulus-schemes-default-change)
   - [Thompson cloud-collection table overrun (OB1)](#thompson-cloud-collection-table-overrun-ob1)
   - [Kain-Fritsch lookup-table overrun (OB2)](#kain-fritsch-lookup-table-overrun-ob2)
   - [Hex reads outside an allocation: refusals and zeroed scratch (W09)](#hex-reads-outside-an-allocation-refusals-and-zeroed-scratch-w09)
@@ -46,6 +48,7 @@ specifics here.
   - [Inventory temporal profiles](#inventory-temporal-profiles)
   - [WRF-Chem gas and aerosol chemistry](#wrf-chem-gas-and-aerosol-chemistry)
   - [Chemistry on the hex mesh](#chemistry-on-the-hex-mesh)
+  - [SFIRE on the hex mesh: a fire patch (in progress, opt-in)](#sfire-on-the-hex-mesh-a-fire-patch-in-progress-opt-in)
 - [Coupled components (hydrology, ocean, sea ice, land ice)](#coupled-components-hydrology-ocean-sea-ice-land-ice)
   - [WRF-Hydro and NEMO coupling, as explicit opt-ins](#wrf-hydro-and-nemo-coupling-as-explicit-opt-ins)
   - [Noah-MP follows WRF 4.7.1's submodule (e5c0859), at the user's request](#noah-mp-follows-wrf-471s-submodule-e5c0859-at-the-users-request)
@@ -1128,8 +1131,8 @@ dicts).
   `kf_capped_downdraft_rain_floor`, `diff_metrics_seam_slope`,
   `pd_adv_west_courant`, `eps_deng_w_factor`,
   `rhs_ph_specified_x_fourth`, `afwa_ptype_cloud_top_intent`,
-  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second` and
-  `wdm7_rain_fall_conserves_water` (WRF route);
+  `rrtm_lw_cold_cloud_ice`, `diff_6th_rate_per_second`,
+  `wdm7_rain_fall_conserves_water` and `nest_keeps_parent_ice` (WRF route);
   `--undriven-species-boundary wrf-flow-dependent` (hex, regional, where its drivers carry it; the only
   flag `--quirk-corrections` sets); `woof_land_ice_isomip_freezing_salinity`,
   `woof_bottom_drag_dry_edges`, `woof_rayleigh_bottom_friction` and
@@ -1146,7 +1149,8 @@ dicts).
   `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
-  `woof_e3sm_pp_background` and
+  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
   `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
@@ -1292,6 +1296,11 @@ dicts).
   water at 64 levels and 0.5% at 256 in three 60 s calls, where 4.6.1
   loses none. The option hands on what the level above gave up; off
   (exact mode) it is WRF's arithmetic (finding FQ21).
+- `nest_keeps_parent_ice` (a two-way Kessler nest under a Thompson parent,
+  WRF route). WRF has no such pair. The option leaves the parent its ice
+  and holds the parent's microphysics on the columns the nest feeds back;
+  off (exact mode) the nest's zero ice is written over the parent's
+  (finding FQ22).
 - `diff_6th_rate_per_second` (`diff_6th_opt = 1` or `2`, WRF route).
   WRF's sixth-order filter removes the fraction `diff_6th_factor` of the
   2dx mode every step, so its damping per second goes as `1/dt` and the
@@ -1878,8 +1887,12 @@ output word equals WRF v4.6.1's on a new aerosol/eclipse column oracle
 `tests/test_dudhia_sw_wrf461_parity.py`), in the default and strict
 builds. Without the inputs the kernel gives the same words as before.
 SWRAD has no slope term: WRF applies slope radiation in the surface
-driver. The forecast adapter is unchanged. It still runs without
-chemistry, and during an eclipse it scales its outputs by `1-obscur`.
+driver. The forecast adapter passes the eclipse obscuration (`ecobsc`)
+to the kernel as `obscur`, as WRF 4.6.1 does, instead of scaling its
+outputs afterwards: outside an eclipse (`obscur = 0`) the words are the
+same, and during one the heating, SWDOWN and GSW come from the dimmed
+SOLTOP (so a fully obscured sun returns SWRAD's night path). It still
+runs without chemistry. Other schemes are unchanged.
 
 ## Hex (MPAS) model
 
@@ -2078,6 +2091,34 @@ routes refuse it with `--nudging`.
 Accuracy against source WRF and MPAS over day-long runs is not
 yet measured, and several options have unit and oracle evidence but no
 live forecast yet.
+
+### Hex initial and boundary conditions from AIFS archives (opt-in)
+
+`woof hex intermediate --source aifs-dynamical` (AIFS Single) and
+`--source aifs-ens-dynamical --member N` (AIFS ENS, 0 control, 1-50) write the WPS
+intermediates `woof hex init` and `woof hex lbc` read, for a global or a regional
+run, from dynamical.org's virtual Icechunk archives of ECMWF's open data
+(CC BY 4.0, 0.25 degree, runs every 6 h from 2024-04, 6-hourly steps to 360 h).
+No GRIB is fetched or staged; the store is read anonymously and decoded on read,
+which needs the `gribberish` codec (`pip install 'gribberish>=1.13'`, not a default
+dependency; absent, the door refuses and says so). With no box the whole globe is
+written; `--mesh-grid`, `--from-plan`, `--cull-region` or `--point` crop the
+source grid to the box plus a 3-cell halo. No regridding.
+
+Mapping to the hex state: 13 pressure levels 1000-50 hPa of temperature, height,
+specific humidity (use `--use-spechumd yes`) and wind (10 hPa has no humidity and is
+dropped); 2 m temperature and relative humidity (from the 2 m dew point), 10 m wind,
+surface and sea-level pressure, skin temperature, orography, the land mask (land
+fraction at 0.5), and two soil layers (`--nfgsoillevels 2`). The door prints the
+`init`/`lbc` switches. What the archive lacks: snow depth (written as a bare-ground
+`SNOW` = 0; snow-cover fraction is not converted), sea-ice cover (the init's own
+default), and hydrometeors (a dry-condensate start); soil moisture over water is
+NaN and is filled with the land mean of the window, which the init masks by land.
+The receipt (`intermediate-receipt.json`) and the command's output carry the CC BY
+attribution (ECMWF AIFS data processed by dynamical.org), the licence, the store
+snapshot id, the member, the dropped levels and each fill. AIFS run on demand
+through Earth2Studio stays the `earth2-aifs*` rows; AIFS open-data GRIB stays
+`--source aifs`. A new opt-in source only: no default changes.
 
 ### RRFS-producer init corrections (IN7, IN8)
 
@@ -2316,6 +2357,26 @@ config_convection_scheme=cu_ntiedtke` is an opt-in that removes most of it (Gulf
 cloud water and does not meet the coupled wake gate. No default changed. Numbers and caveats: PHYSICS.md, "Hex
 `convection_permitting` on warm-pool oceans".
 
+### Moisture advection for the column suites' cumulus schemes (default change)
+
+With `--physics-suite arwen_mpas_column` the moisture-advection rate handed to the cumulus schemes was zero under
+the default `config_monotonic`. `cu_physics` 3, 5, 6, 16 and 93 now read MPAS v8.4.2's `(qv_new - qv_old)/dt`, in
+correct and exact mode. The suite can pick Grell-Freitas (3) by itself, so a run that names no scheme can change.
+MPAS-suite runs, the default, already formed the rate.
+
+Convective rain after 1 h (CUDA, 3,531 cells at 5 km, 149 levels, limited area, one case), in mm:
+
+| `cu_physics` | interior mean | edge-ring mean | largest edge cell |
+|---|---|---|---|
+| 3 Grell-Freitas | 0.154 -> 0.176 | 0.325 -> 0.165 | 5.5 -> 2.2 |
+| 5 Grell-3D | 0.236 -> 0.245 | 4.03 -> 0.27 | 230.5 -> 3.7 |
+| 6 Tiedtke | 0.00001 -> 0.044 | 0.00004 -> 0.00003 | 0.02 -> 0.02 |
+| 16 New Tiedtke | 0.0051 -> 0.0053 | 0.0185 -> 0.0081 | 1.65 -> 0.34 |
+| 93 Grell-Devenyi | 0.278 -> 0.296 | 0.386 -> 0.290 | 3.5 -> 3.2 |
+
+With `cu_physics = 0` every word of the history files is the same as before (33,787,023 compared). These runs were not compared with
+observations.
+
 ### Eddy sponge on a limited-area mesh (opt-in)
 
 `config_rayleigh_damp_eddy_reference = "boundary"` (with
@@ -2342,6 +2403,44 @@ gated on its properties.
   the clock.
 - **Graphs:** the run's dynamics subcycles stay eager (no CUDA subcycle
   graph replay), since the host forms the driving wind at each stage.
+
+### Digital filter initialisation on hex (opt-in, DFL first)
+
+MPAS-A has no digital filter initialisation (DFI); hex now runs WRF's
+(`share/dfi.F`, byte-identical in WRF 4.6.1, 4.7.1 and 4.8.1), off by
+default. Phase 1 is DFL (`dfi_opt = 1`, digital filter launch) on the MPAS
+suite route, the hex default, on one CUDA card at a fixed step from a fresh
+start (`woof/hex/dfi.py`):
+
+- **Setting it:** `woof hex forecast --dfi-opt 1 [--dfi-nfilter N]
+  [--dfi-cutoff-seconds S] [--dfi-fwdstop-seconds S]`; WRF's defaults
+  (filter 7, Dolph; 3600 s cutoff; a 3600 s window). WRF's limits on the
+  controls apply (`woof.dfi_control`), and the window midpoint must be a
+  whole number of steps.
+- **What runs:** a filter leg integrates forward over the window, summing
+  hex's prognostic state (rho_zz, rho_zz theta_m, rho_zz u, rho_zz w and every
+  scalar, the scalars floored at zero as WRF floors moisture) after every
+  step, step 0 included, with WRF's coefficients. It seals the route's own
+  checkpoint at the window midpoint and writes the filtered state, with the
+  saved diagnostics rebuilt from it on the card, to
+  `dfi-filter/dfi-filtered.pkl`. The forecast then resumes from that
+  checkpoint with the filtered state in place of the carried one; as in WRF,
+  it starts at the window midpoint. `dfi-initialization.json` records the
+  options, the pass, the coefficients' sha256 and the checkpoint the state was
+  filtered for (the forecast refuses any other).
+- **Shared with the WRF route, not copied:** the coefficients and the pass
+  schedule come from the Rust DFI runtime (`tools/dfi-runtime`), which is
+  word-checked against compiled WRF `dfi.F` for every `dfi_nfilter`; the sums
+  and the normalisation run in the WRF route's `dfi.cu` row kernels.
+- **Differences from WRF:** WRF filters its own variables (u, v, w, theta,
+  geopotential, mu, moisture); hex filters its prognostics. WRF resets snow,
+  canopy water, skin and soil fields to the analysis after the filter; here
+  they, and the physics, chemistry, stochastic and coupled-component state,
+  continue from the unfiltered integration at the midpoint.
+- **Refused by name (later phases):** `dfi_opt` 2 and 3 (DDFI and TDFI need a
+  backward integration), `dfi_savehydmeteors = 1`, the WOOF column route,
+  Metal and host backends, the adaptive step, LTS, same-host ranks, moving
+  regions, IAU, and a run that is itself a restart or a DA insert.
 
 ### Thompson cloud-collection table overrun (OB1)
 
@@ -2413,6 +2512,13 @@ ahead-of-time pack (no preset sets `edmf_dd`). The RRFS MYNN-SFC `qstar` read is
 reader, `m_land_yang_2008`, computes `qstar2` and never uses it (`zq = zt`), so no output word depends on it.
 Fixtures: `components/hex/tests/w09_fixtures/` (uint32 words), gated by
 `components/hex/tests/test_w09_correct_definitions_v842.py`.
+
+GFS surface group coupling switches. `GfsSurfaceSettings` (`woof/core/gfs_surface.py`) carries `cplflx`, `cplice`
+and `use_oceanuv`, all off (GFS v17 runs uncoupled), and the binary64 surface group passes them to
+`GFS_surface_composites_pre`, `sfc_diff`, `sfc_ocean` and `sfc_diag` where those launches used to hard-code 0.
+Defaults are unchanged. Only the surface-group kernels read them: the `gfs_v17` suite host builds its settings
+with all three off (the binary32 group refuses them on), because NSST, the PBL and `GFS_surface_generic_post` do not read them yet, and the NSST
+state and its `xlon`/`sinlat` inputs stay in `woof.ocean.nsst`, not in the surface buffer.
 
 ### Binary32 words of the GFS v17 physics kernels (reference fixtures)
 
@@ -2589,6 +2695,34 @@ so the coupled plume responds. No level-set kernel changes. With no plan,
 results are byte-identical; exact mode refuses a plan. Details:
 [docs/fire-suppression.md](../fire-suppression.md).
 
+### SFIRE on the hex mesh: a fire patch (in progress, opt-in)
+
+`woof.hex.fire_patch` puts a regular SFIRE fire grid under a region of hex
+cells and couples it to the resident hex dycore, two-way. The fire is the
+WRF route's SFIRE, called unchanged (`woof.core.sfire.FireState`, and
+`woof.core.sfire_atm` for the fire-wind log law and the heat and water
+release); only the exchange is new. The fire grid lies on the tangent plane
+at the patch centre, in WRF's ideal fire coordinates (metres from the patch's
+south-west corner), so ignition lines are written as for a WRF ideal fire.
+Once per step, from the step-start state, each cell's wind is fitted to its
+edges' normal winds, taken to `fire_wind_height` by WRF's log law and
+interpolated linearly onto the fire grid in the triangles of cell centres;
+the fire advances; each fire cell's heat and water go whole to the Voronoi
+cell holding it (exactly conservative; a fixed-order sum, deterministic);
+and WRF's exponential (or truncated-Gaussian) release turns them into theta
+and qv tendencies, held through every RK stage of the step as WRF holds
+RTHFRTEN and RQVFRTEN. With no patch nothing is imported or launched, and a
+patch with `fire_atm_feedback = 0` leaves every atmosphere word as the run
+without one. Phase 1 is a Python API with an idealised case
+(`woof.verify.cases.hex_fire_patch`: flat ground, constant fuel, CUDA, one
+card, fixed step, no restart). Its oracle is the WRF route on the same fire
+grid (an ARW twin in the same fire-grid wind): the same fire cells burn,
+one-way and coupled (measured on CUDA: identical burnt cells and head after
+two minutes), and the columns receive the fire's power and water to 2e-4. Everything
+phase 1 does not carry (fuel-moisture model, terrain, real fuel, crown fire,
+spotting, suppression, smoke, limited-area meshes, Metal) is refused by name.
+A forecast-door flag with restart, then crown fire, follow.
+
 ## Coupled components (hydrology, ocean, sea ice, land ice)
 
 ### WRF-Hydro and NEMO coupling, as explicit opt-ins
@@ -2607,6 +2741,15 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.
+- `--wrf-hydro-version wrf_481` (`[wrf_hydro] version = "wrf_481"`,
+  opt-in) follows WRF 4.8.1's `hydro/` instead. Only one routed word
+  differs from 4.7.1: on Route_Link reaches (`channel_option` 1 or 2) a
+  lake's reservoir reach passes its outflow downstream. WRF 4.7.1 overwrites
+  that outflow with zero, so the lake's water never leaves it. The 4.8.1
+  route also reads an empty `diversions_file`. A named one is refused,
+  because diversions act only under `UDMP_OPT = 1`. The default stays
+  `wrf_471`, word for word. Graded bitwise against WRF 4.8.1's `hydro/`
+  compiled whole (reach routing and the coupled reach variants).
 - Hex's cell-to-grid exchange runs on the GPU by default. The overlap
   weights stay on the device and nothing goes through the host at the LSM
   step. Its words match the host route's on the same machine: it sums in
@@ -3431,14 +3574,15 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. GOTM and columns below the top are refused by name; corrections
+  constants. Columns that start below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
   `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
   `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
-  `woof_e3sm_pp_background` and
+  `woof_e3sm_pp_background`, `woof_e3sm_langmuir_calm`,
+  `woof_e3sm_gotm_redi`, `woof_e3sm_gotm_surface` and
   `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
@@ -3553,17 +3697,31 @@ friends). So far:
   fixed boundary layer, the smoothed boundary layer and the non-local flux in
   the tendency or the implicit solve. The background can also depend on latitude
   (`config_cvmix_background_scheme = 'latitude-dependent'`; correction
-  `woof_e3sm_pp_background` with PP shear and any background). The kernels are v8.4.2's, taken under
+  `woof_e3sm_pp_background` with PP shear and any background). Langmuir turbulence can
+  enhance KPP's mixing (`config_cvmix_kpp_langmuir_mixing_opt = 'LWF16'` or `'RWHGK16'`) and entrainment
+  (`config_cvmix_kpp_langmuir_entrainment_opt = 'LWF16'`, `'LF17'` or `'RWHGK16'`), with waves
+  estimated from the 10 m wind (`config_cvmix_kpp_use_theory_wave`) or from a wave model's Stokes drift
+  in 3, 4 or 6 wavenumber partitions (`config_use_active_wave` with `config_cvmix_kpp_use_active_wave`); all
+  off by default. The first takes CORE-MATH's erfc, which gives glibc 2.44's words. The second takes glibc's
+  sin, cos, atan and atan2: exact mode needs `WOOF_GLIBC239_LIBM64=1`, correct mode takes the correctly
+  rounded ones and an atan2 within 2 ulp. Correction `woof_e3sm_langmuir_calm` gives a cell without
+  friction velocity no waves. The kernels are v8.4.2's, taken under
   CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
   E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
   not in this repository. E3SM reads the tracers of KPP's surface fluxes at
   time level 1 as v8.4.2 does; `woof_kpp_surface_flux_time_level`
   (`'current'`) reads the step's own in correct mode.
+  GOTM's turbulence closures (`config_use_gotm`, namelist `config_gotm_namelist_file`) are an add-on in
+  `optional/gotm`, off by default and in no wheel, sdist or container image. They are translated from GOTM,
+  which is under the GNU GPL: with `WOOF_ENABLE_GOTM=1` the combined program is subject to the GPL if you pass
+  it on to others. Without it the option is refused by name. Every closure E3SM's GOTM runs is covered
+  (k-epsilon, Mellor-Yamada, the generic length scale, the algebraic ones), word-exact against E3SM's step in
+  exact mode in 21 cases. Correct mode adds `woof_e3sm_gotm_redi` and `woof_e3sm_gotm_surface`. CVMix
+  beside it and columns of fewer than three levels are refused.
   Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
   clears the velocity fill E3SM's start-up leaves below the sea bed and its
-  vorticity reads. The wave-driven
-  (Langmuir) options and
-  `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and time-varying forcing stay
+  vorticity reads.
+  `config_cvmix_kpp_use_enhanced_diff = .false.` is refused by name. Wetting and drying and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
@@ -3973,7 +4131,7 @@ on both hex routes, WOOF-physics and the default MPAS suite (`woof hex
 forecast --obstacle-opt 1`, product
 from `woof buildings --hex-mesh`, global or limited-area), with the heat
 too (`--obstacle-heat-opt 1`: a hex canyon wall heated 10 K gives about
-80 W/m2 and a closed budget; the suite route refuses a native-file
+60 W/m2 and a closed budget; the vortex response is in BUILDINGS.md; the suite route refuses a native-file
 restart, the fast dycore, a moving region, `--samehost-devices` and
 `--hosts`), on the Voronoi
 edges and w faces: a cube on a test sphere at 15 cells per H reattaches
@@ -4002,7 +4160,29 @@ the noise floor for a dry or nearly dry case; the parent's ice and
 numbers are dropped at the edge. Thompson in the leaf stays the default.
 A full-depth leaf takes the mixed-edge matrix, two-way or one-way; a
 partial-depth band takes the same mapping one-way, or two-way for Kessler
-under Thompson (below).
+under Thompson (below). Two-way under Thompson (`mp_physics` 1 under 8), at
+either depth, the parent keeps its own ice, snow, graupel and ice number.
+
+Under a full-depth nest the parent's microphysics is also held on the
+columns the nest feeds back (`nest_keeps_parent_ice`, on in correct mode).
+Otherwise the parent freezes the nest's supercooled water, keeps the ice and
+is handed the water again: a supercell went non-finite in 90 steps. Rain on
+the parent under the nest is the nest's, equal to its mean over each parent
+cell. The kept ice moves with the wind but does not fall, melt or grow until
+it leaves the nest, so the nest suits storms less well than Thompson does.
+
+| two-way nest under a Thompson supercell, 2 h | water error, share of the rain | total rain | ice at the end |
+|---|---|---|---|
+| Kessler, parent's ice kept and microphysics held | +4.6% | 1.09e11 kg | 2.00e10 kg |
+| Kessler, parent's ice zeroed (exact mode, and before) | -2.0% | 1.02e11 kg | 1.86e10 kg |
+| Thompson | -0.3% | 0.97e11 kg | 2.41e10 kg |
+| Kessler in nest and parent, for comparison | +2.8% | 0.99e11 kg | none |
+
+Kessler alone, without a nest, gave +3.1% in the same storm, so most of the
+first row's error is Kessler's own. A second storm (straight wind shear, 90 min) gave +10% against -0.8% with
+Thompson in the nest; an ice cloud without rain closed to 3e-6 of its water
+in 90 min. Use Thompson in a nest that must close the water budget of a deep
+storm.
 
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 
@@ -6016,8 +6196,9 @@ carry none of the following. Each is off until selected:
   with `WOOF_MAC_NATIVE_LIBM=1`. Receipts carry a `metal_cuda_libm` block.
 - **WRF-Hydro** (`WOOF_ENABLE_WRF_HYDRO=1`), **NEMO**
   (`WOOF_ENABLE_NEMO=1`), **WRF-Chem PNNL** (`WOOF_ENABLE_WRFCHEM_PNNL=1`)
-  and SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C), under
-  `optional/`.
+  SABER's **BUMP** readers (`WOOF_ENABLE_BUMP=1`, CeCILL-C) and **GOTM**
+  (`WOOF_ENABLE_GOTM=1`, GNU GPL: the combined program is subject to the GPL if
+  you pass it on to others), under `optional/`.
 - WRF routines that are not freely licensed come from your own WRF tree
   (`WOOF_WRF_SOURCE`).
 - GEM-15 terrain is CC-BY-4.0 and needs its attribution.

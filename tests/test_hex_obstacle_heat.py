@@ -145,6 +145,132 @@ def test_a_solid_column_heats_its_neighbours_facades_and_its_roof():
     assert empty.cell.size == 0
 
 
+@pytest.mark.parametrize("wall,first", [("leeward", True), ("windward", False)])
+def test_heat_walls_holds_the_named_wall_and_no_other(wall, first):
+    """The wind blows east: the leeward wall is the street's upstream (west) one, the windward wall its
+    downstream (east) one.  Every face held lies on that side, and together they present the whole wall to
+    the wind (the zigzag of the mesh's edges makes their own area larger, by up to a third)."""
+    from woof.hex.obstacles import build_heat_cells
+    from woof.verify.cases import hex_obstacles as case
+
+    mesh = case.sphere_mesh(4, 1.0)
+    a = mesh.arrays
+    host = _host(mesh)
+    cells = build_heat_cells(host, case.canyon_morphology(mesh, lat_extent=88.0), _heat_settings())
+    nlev, nc = host.z_w.shape[0] - 1, host.n_cells
+    c = cells.cell.astype(np.int64) % nc
+    max_edges = cells.ts.shape[1] - 1
+    air = np.full(nlev * nc, 300.0)
+    fake = SimpleNamespace(
+        cp=SimpleNamespace(asnumpy=np.asarray, asarray=np.asarray, zeros=np.zeros, float32=np.float32),
+        atmosphere=SimpleNamespace(saved=SimpleNamespace(theta_m=air, exner=np.ones_like(air))),
+        obstacles=SimpleNamespace(heat=SimpleNamespace(cell=cells.cell, ts=cells.ts),
+                                  shape=(nlev, host.n_edges, nc, max_edges), edges_on_cell=host.edges_on_cell))
+    case.heat_walls(fake, mesh, wall, 10.0)
+    ts = fake.obstacles.heat.ts
+    assert not ts[:, -1].any()                                   # no roof
+    rows, slots = np.nonzero(ts > 0)
+    assert set(np.unique(ts[rows, slots])) == {np.float32(310.0)}
+    radius = case.mesh_radius(mesh)
+    x = np.mod(np.asarray(a["lonCell"], np.float64) * radius, 2 * case.H)[c[rows]]
+    band = np.abs(np.asarray(a["latCell"], np.float64)[c[rows]]) < np.radians(20)
+    assert ((x < 0.5 * case.H) if first else ((x > 0.5 * case.H) & (x < case.H)))[band].all()
+    edge = np.asarray(a["edgesOnCell"], np.int64)[c[rows], slots]
+    normal, east, _ = case.edge_frames(mesh)
+    lat = np.asarray(a["latEdge"], np.float64)[edge]
+    layer = cells.cell[rows] < nc                                # one layer's faces
+    near = layer & (np.abs(lat) < np.radians(20))
+    length = np.asarray(a["dvEdge"], np.float64)[edge]
+    facing = length * np.abs(np.sum(normal * east, 1))[edge]
+    smooth = 6 * 2 * np.radians(20) * radius                     # six bars, 40 degrees of latitude
+    assert facing[near].sum() / smooth == pytest.approx(1.0, abs=0.03)
+    assert 1.2 < length[near].sum() / smooth < 1.4
+
+
+def test_the_canyons_neutral_start_is_neutral_and_the_isothermal_one_is_not():
+    from woof.verify.cases import hex_obstacles as case
+
+    mesh = case.sphere_mesh(2, 1.0)
+    for name, rise in (("neutral", 0.0), ("isothermal", 0.98)):
+        got = case._case_state(mesh, 40, 100.0, name)
+        theta = got.state.rho_theta / got.state.rho
+        assert np.ptp(theta, axis=1).max() < 1e-9
+        assert (theta[-1, 0] - theta[0, 0]) == pytest.approx(rise * 0.975, abs=0.02)
+        # the reference column is the state's own, and hydrostatic: dp/dz = -rho g
+        ref, z = got.reference, np.asarray(got.vertical_grid.zgrid, np.float64)
+        np.testing.assert_array_equal(ref.rho_theta_base, got.state.rho_theta)
+        mid = 0.5 * (z[:-1] + z[1:])[:, 0]
+        rho = (ref.rho_base * got.vertical_grid.zz)[:, 0]
+        slope = np.diff(ref.pressure_base[:, 0]) / np.diff(mid)
+        np.testing.assert_allclose(slope, -9.80616 * 0.5 * (rho[1:] + rho[:-1]), rtol=1e-6)
+    with pytest.raises(ValueError, match="stratification"):
+        case._case_state(mesh, 4, 100.0, "stable")
+
+
+def test_a_vortex_centred_at_the_roof_is_reported():
+    """Reverse flow at every level below the roof is one vortex centred in the roof layer, not none."""
+    from woof.verify.cases.hex_obstacles import H, vortex
+
+    z_w = np.linspace(0.0, 5 * H, 41)
+    z = 0.5 * (z_w[1:] + z_w[:-1])
+    section = np.where(z < H, -0.5, 5.0)[:, None] * np.array([0.2, 1.0, 0.2]) / 1.0
+    section[z > H] = 5.0
+    x, height, psi, ref = vortex(section, z_w, H)
+    assert ref == 5.0 and x == 0.5 and height == pytest.approx(z[z < H][-1] / H)
+    assert psi == pytest.approx(0.5 / 5.0)
+    assert vortex(np.abs(section), z_w, H)[:3] == (None, None, None)
+
+
+def test_street_circulation_counts_the_vortex_and_not_an_axial_inflow():
+    """A plane vortex, up the leeward wall and down the windward one, has positive circulation and no net
+    upflow; air entering along the street and rising everywhere has upflow and no circulation, though the
+    streamfunction of the cross wind alone cannot tell the two apart."""
+    from woof.verify.cases.obstacle_canyon import street_circulation
+
+    z_w = np.linspace(0.0, 100.0, 41)
+    z = 0.5 * (z_w[1:] + z_w[:-1])
+    x = (np.arange(8) + 0.5) * 2.5
+    u = np.repeat(0.1 * (z - 10.0)[:, None], 8, axis=1)
+    w = np.repeat(-0.1 * (x - 10.0)[None], 41, axis=0)
+    turning, up = street_circulation(u, w, z_w, 20.0, 20.0, 5.0)
+    # solid-body rotation at 0.1 1/s: twice that times the loop's area, 17.5 m square
+    assert turning == pytest.approx(0.2 * 17.5 ** 2 / 100.0) and up == pytest.approx(0.0, abs=1e-12)
+    assert street_circulation(-u, -w, z_w, 20.0, 20.0, 5.0)[0] == pytest.approx(-turning)
+    rising, up = street_circulation(np.zeros_like(u), np.full_like(w, 0.5), z_w, 20.0, 20.0, 5.0)
+    assert rising == 0.0 and up == pytest.approx(0.1)
+
+
+def test_the_wrf_canyon_is_four_rows_unless_asked():
+    from woof.verify.cases import obstacle_canyon as case
+
+    assert case.default_config().ny == 4
+    assert case.default_config(rows=20).ny == 20
+
+
+def test_the_held_street_loses_the_wind_along_it_and_keeps_the_wind_across_it():
+    from woof.verify.cases import hex_obstacles as case
+
+    mesh = case.sphere_mesh(4, 1.0)
+    normal, east, north = case.edge_frames(mesh)
+    a = mesh.arrays
+    coe = np.asarray(a["cellsOnEdge"], np.int64)
+    nc = int(np.asarray(a["areaCell"]).size)
+    band = np.abs(np.degrees(np.asarray(a["latEdge"], np.float64))) < 45
+    across, along = np.sum(normal * east, 1), np.sum(normal * north, 1)
+    drive = object.__new__(case.Drive)
+    drive.cp, drive.c0, drive.c1 = np, coe[:, 0], coe[:, 1]
+    drive.enable_axial_hold(mesh, dict(normal=normal, east=east), dt=0.1)
+    keep = np.exp(-0.1 / case.AXIAL_TAU_S)
+    rho = np.random.default_rng(1).uniform(0.5, 1.5, (1, nc)).astype(np.float32)
+    rho_edge = 0.5 * (rho[:, drive.c0] + rho[:, drive.c1])
+    for start, end in ((across, across), (along, keep * along)):
+        u = start[None].astype(np.float32)
+        state = SimpleNamespace(rho=rho, rho_u=rho_edge * u)
+        drive.stop_axial(SimpleNamespace(atmosphere=SimpleNamespace(
+            saved=SimpleNamespace(normal_velocity=u), state=state)))
+        np.testing.assert_allclose(u[0][band], end[band], atol=2e-3)
+        np.testing.assert_allclose(state.rho_u, rho_edge * u, atol=1e-6)
+
 
 def test_the_qv_row_follows_moist_physics_on_a_dycore_only_config():
     """A moist dycore-only run (the regional runtime's one-species block) divides theta_m by its qv, row 0."""
@@ -322,6 +448,22 @@ def _run(kind, steps=6):
     for _ in range(steps):
         driver.atmosphere = driver.step_device().atmosphere
     return case._state_sha256(driver), driver
+
+
+def test_both_canyons_report_a_heated_street():
+    """A few steps of each benchmark: the metrics exist, are finite and of a street's size, and the budget closes."""
+    _cp()
+    from woof.verify.cases import hex_obstacles, obstacle_canyon
+
+    short = dict(minutes=0.1, average_minutes=0.05, heat="windward")
+    hexed = hex_obstacles.run_canyon(level=3, **short)
+    wrf = obstacle_canyon.run(rows=6, noise=0.05, **short)
+    assert len(hexed["circulation_rows"]) == hex_obstacles.LATITUDE_ROWS and len(wrf["circulation_rows"]) == 6
+    assert len(set(wrf["circulation_rows"])) > 1
+    for case in (hexed, wrf):
+        assert not case["nan"] and case["canyon_theta_rise"] > 0
+        assert 0 < case["circulation"] < 1.5 and abs(case["upflow"]) < 0.1
+    assert abs(hexed["budget_closure"] - 1) < 1e-4
 
 
 def test_heat_off_or_cold_is_the_momentum_run_and_heat_on_warms_the_air():

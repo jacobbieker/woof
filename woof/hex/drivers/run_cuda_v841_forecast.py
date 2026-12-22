@@ -5797,8 +5797,8 @@ def execute_forecast(
         ),
         "gf_deviation": {
             "mpas_dynamics_tendencies_computed": True,
-            "fa35_public_api_accepts_them": False,
-            "fa35_rthften_rqvften": "zero",
+            "column_seam_receives_them": True,
+            "rates": "the previous step's rthdynten and rqvdynten (woof.hex.moisture_forcing_v841)",
             "native_gf_parity_claim": False,
         },
         "full_physics_cuda_executed": True,

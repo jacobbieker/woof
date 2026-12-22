@@ -158,10 +158,10 @@ def test_the_docs_list_every_correction():
     readme = (ROOT / "docs" / "public" / "FORK.md").read_text(encoding="utf-8")
     config = (ROOT / "docs" / "public" / "CONFIGURATION.md").read_text(encoding="utf-8")
     start = readme.index("woof_quirk_corrections")
-    # the window spans the umbrella's paragraphs: 6000 characters, as the MPAS-Seaice list grows
-    umbrella_readme = readme[start:start + 6000]
+    # the window spans the umbrella's paragraphs: 6400 characters, as the MPAS-Seaice list grows
+    umbrella_readme = readme[start:start + 6400]
     start = config.index("`woof_quirk_corrections` (default")
-    umbrella_config = config[start:start + 6000]
+    umbrella_config = config[start:start + 6400]
     for c in qc.CORRECTIONS:
         name = "--undriven-species-boundary" if c.key == "undriven_species_boundary" else c.key
         for text in (umbrella_readme, umbrella_config):
@@ -195,6 +195,7 @@ _WRF_SCHEMES = {
     "rrtm_lw_cold_cloud_ice": dict(ra_lw_physics=1, ra_sw_physics=1, moist=True, mp_physics=3),
     "diff_6th_rate_per_second": dict(diff_6th_opt=2),
     "wdm7_rain_fall_conserves_water": dict(mp_physics=26, moist=True),
+    "nest_keeps_parent_ice": dict(mp_physics=1, moist=True, nested=True),
     "eps_deng_w_factor": dict(nx=16, ny=16, shcu_physics=5, bl_pbl_physics=2, sf_sfclay_physics=2, moist=True, icloud=1, icloud_bl=0,
                               multi_perturb=1, pert_deng=True, pert_deng_w=1.0),
 }

@@ -1296,6 +1296,8 @@ class RRTMDudhiaRadiation:
     GLW-defaulting work lands.
     """
 
+    native_eclipse = True  # the Dudhia leaf dims SOLTOP in its kernel
+
     start_time: datetime
     latitude_deg: object
     longitude_deg: object
