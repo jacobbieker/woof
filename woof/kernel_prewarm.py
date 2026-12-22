@@ -648,6 +648,8 @@ _DEVICE_LOADERS = {
     "nest_vertical_composed": ("nest_vertical", "_module"),
     # hex's wind farm: the Fitch drag on columns of unequal area.
     "windfarm_fitch_cells_composed": ("windfarm_fitch", "_cells_module"),
+    # Its WRF v4.8.x induction branch (fitch_wrf, windfarm_induction = 1).
+    "windfarm_fitch_cells_480_composed": ("windfarm_fitch", "_induction_module"),
     # The two PBL ports whose production loaders compile their own
     # direct-NVRTC unit per device (woof/core/gbmpbl.py and
     # woof/core/acm2pbl.py ``_module(device)``).  preflight prices both as
