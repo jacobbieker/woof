@@ -4364,7 +4364,7 @@ surface-layer inputs from the suite's `diag_physics` (`hpbl`, `kpbl`,
 puts back the regime from before the surface layer's ice call, 0 from a cold
 start, where WRF stops. Correct mode uses the ice call's own regime there
 (correction RP10); exact mode keeps MPAS's value, and takes 4 or 1
-from the PBL height where that is 0. Its checkpoints do not carry the report
+from the PBL height where that is 0. The suite route's checkpoints do not carry the report
 book yet, so a suite run with `--obs-nudging` starts cold (no checkpoint
 resume, no native restart) and writes no checkpoint. A suite without a PBL
 scheme and a surface layer is refused, and WRF's STEPBL follows the suite's
