@@ -1141,7 +1141,8 @@ dicts).
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
-  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_tidal_reference_day`,
+  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
+  `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
   `woof_e3sm_pp_background` and
   `woof_e3sm_filter_btr_tend` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
@@ -1651,6 +1652,18 @@ Metal (0 of 543,816 words on the 1,161-column corpus of
 4.8.1 drops the 1/Exner factor on the condensate terms of the
 liquid-ice potential temperature. That term is read only under
 `shinhong_scu_mixing` (off by default) and is reproduced as written.
+On hex meshes (`woof hex forecast --physics bl_pbl_physics=11`), the
+4.8 generations read each cell's own grid spacing, the
+`len_disp / meshDensity**0.25` that Grell-Freitas and New Tiedtke read.
+The scheme takes its spacing per column (`dxmeter`); WRF's driver gives
+every column the one `dx`. Before this, every cell of a variable-resolution
+mesh was mixed as if it had the finest spacing. This applies in both
+physics modes. Through the per-column kernel, the corpus gives the native
+4.8.1 objects' words (0 of 543,816 differ). With the six grid spacings mixed
+in every launch, each column keeps the words of a launch at its own spacing.
+On a uniform mesh nothing changes. `shinhong_version =
+"wrf_461"` takes one `dx, dy`, so it is refused on a variable-resolution
+mesh. The WRF route is unchanged.
 The 4.8.1 NTU change (mp_physics 56) is in. 4.8.1 replaces the scheme's
 own gamma routines with Fortran's `LOG_GAMMA` and `GAMMA` intrinsics and
 computes the radar reflectivity and effective radii inside the scheme.
@@ -2208,6 +2221,13 @@ at each frame on the mesh that wrote it and keeps one count of firings, held loo
 frames come from every segment, each read with its own grid, on one lat-lon grid at the run's `dx_min_km`. With `[hex_amr]` a
 table can test reflectivity only (`refl`, `storm_object`), its `cadence_s` is a whole number of history frames, and
 the table cannot ride in `--forecast-arg` or the case's `physics_args` (refused by name).
+
+`woof hex amr frames RUN --out DIR` writes a run's history frames on one mesh (its first, or that of `--onto FRAME`), so
+ensemble members that refined in different places can be averaged or compared cell by cell. Shared cells keep their words;
+elsewhere the atmosphere takes the area mean, winds are mapped as vectors, and soil, snow and categories come from the cell covered
+most. Vorticity is left out on another mesh, and runs with rain buckets are refused. The frames are for comparison, not for
+restarting a forecast.
+
 
 ### SPPT/SKEB on the simplified (T1) physics step (opt-in)
 
@@ -3346,7 +3366,8 @@ friends). So far:
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges`,
-  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_tidal_reference_day`,
+  `woof_e3sm_redi_one_level_edges`, `woof_e3sm_frazil_skipped_columns`, `woof_e3sm_frazil_melt_heat`,
+  `woof_e3sm_tidal_reference_day`,
   `woof_e3sm_tidal_ssh`, `woof_e3sm_tidal_source_tracers`, `woof_e3sm_wave_drag_depth`,
   `woof_e3sm_pp_background` and
   `woof_e3sm_filter_btr_tend` are on in correct mode. E3SM's
@@ -3368,8 +3389,10 @@ friends). So far:
   thermal forcing. Frazil ice (`config_use_frazil_ice_formation`, off by
   default; `woof/hex/mpas_ocean_e3sm/frazil.py`) is word-exact under all four
   integrators, in the open ocean and under floating ice, with or without
-  E3SM's porosity. Correction `woof_e3sm_frazil_skipped_columns` is on in
-  correct mode. Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
+  E3SM's porosity. Corrections `woof_e3sm_frazil_skipped_columns` and
+  `woof_e3sm_frazil_melt_heat` are on in correct mode; with the second, ocean
+  and frazil together keep their heat at the ocean's own specific heat (3985; a coupled budget, at the
+  coupler's 3996, is off by 0.28 % of the latent heat unless `config_specific_heat_sea_water` is 3996). Tides (`woof/hex/mpas_ocean_e3sm/tides.py`, all off by
   default) are word-exact too: the tidal potential of eight constituents
   (`config_use_tidal_potential_forcing`) in all four integrators, the tidal
   boundary (`config_use_tidal_forcing`) as a thickness source or, in
@@ -3461,7 +3484,7 @@ friends). So far:
   fixed boundary layer, the smoothed boundary layer and the non-local flux in
   the tendency or the implicit solve. The background can also depend on latitude
   (`config_cvmix_background_scheme = 'latitude-dependent'`; correction
-  `woof_e3sm_pp_background` beside PP shear). The kernels are v8.4.2's, taken under
+  `woof_e3sm_pp_background` with PP shear and any background). The kernels are v8.4.2's, taken under
   CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
   E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
   not in this repository. E3SM reads the tracers of KPP's surface fluxes at
