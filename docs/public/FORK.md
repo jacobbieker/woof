@@ -1106,7 +1106,8 @@ dicts).
   `woof_time_series_stats_duration_truncation` and
   `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
-  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
+  `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference` and
+  `woof_e3sm_ab2_filtered_thickness` (E3SM v3.2.0 ocean); `woof_sgh_init_mask`, `woof_enthalpy_advection_units`,
   `woof_simple_velocity_bed`, `woof_statistics_extrema` and
   `woof_analysis_empty` (MALI); the MPAS-Seaice column's
   `set_sfcflux_order`, `ice_velocity_at_cell`,
@@ -3052,8 +3053,8 @@ friends). So far:
   short-wave absorption, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
-  `woof_e3sm_vmix_bottom_interface` and `woof_e3sm_eddy_mld_reference`
-  are on in correct mode. E3SM's
+  `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference` and
+  `woof_e3sm_ab2_filtered_thickness` are on in correct mode. E3SM's
   added equations of state, pressure gradients and drags (plan E1) are
   word-exact too, case by case: the 'linear' and 'wright' equations of
   state, the 'ssh_gradient' and 'constant_forced' pressure gradients
@@ -3104,7 +3105,15 @@ friends). So far:
   split). `config_btr_solve_SSH2`, the barotropic SSH corrector, is carried
   under both and word-exact. It is refused by name under `'split_implicit'`,
   which has no such corrector, and under AB2 on a mesh with halo cells,
-  where E3SM reads its work array past what it wrote.
+  where E3SM reads its work array past what it wrote. The
+  frequency-filtered thickness (z-tilde,
+  `config_use_freq_filtered_thickness`, with its restoring) is carried in
+  all three integrators on v8.4.2's kernels and word-exact. Its diffusion
+  (`config_use_highFreqThick_del2`) is refused by name: E3SM's routine reads
+  pointers it never associates and crashes.
+  AB2 recomputes its thickness without the high-frequency thickness that
+  the tracers' vertical transport had; correction
+  `woof_e3sm_ab2_filtered_thickness` (`'filtered'`) keeps it.
   `'split_implicit'` (plan E4b, `ocn_time_integrator_si` and its init and
   preconditioner) is word-exact too: stage 1's baroclinic iterations with
   the bottom depth on edges, then per large iteration the outer and inner

@@ -49,6 +49,9 @@
   barotropic split, plain and with the barotropic filter) and the barotropic
   SSH corrector (``config_btr_solve_SSH2``, under split_explicit and AB2)
   are word-exact in exact mode;
+* the frequency-filtered thickness (W04) is word-exact in exact mode under
+  split_explicit, AB2 and split-implicit, with its restoring; its diffusion
+  (E3SM crashes) is refused;
 * the oracle's build lists and pins (SOURCES.sha256, registry defaults).
 """
 from __future__ import annotations
@@ -476,6 +479,78 @@ def test_w04_cases_exercise_their_options(reference):
     assert not np.asarray(reference["e3sm_split_cold_filter_upwind"]["state/normalBarotropicVelocity"]).any()
 
 
+ZTILDE_CASES = ("e3sm_ztilde_split", "e3sm_ztilde_split_restore_iter3", "e3sm_ztilde_ab2",
+                "e3sm_ztilde_ab2_cold", "e3sm_ztilde_si")
+
+
+@pytest.mark.parametrize("name", ZTILDE_CASES)
+def test_each_filtered_thickness_case_is_word_exact_in_exact_mode(reference, name):
+    """The frequency-filtered thickness in every integrator, every field, word for word."""
+    out = split_step.run_case(_case(name))
+    assert not _mismatches(out, reference[name])
+
+
+def test_filtered_thickness_cases_exercise_the_filter(reference):
+    unfiltered = {"e3sm_ztilde_ab2": "e3sm_ab2_defaults", "e3sm_ztilde_ab2_cold": "e3sm_ab2_cold_start",
+                  "e3sm_ztilde_si": "e3sm_si_jacobi_sbicg"}  # the same integrator without the filter
+    for name in ZTILDE_CASES:
+        case, ref = _case(name), reference[name]
+        for field in ("highFreqThickness", "lowFreqDivergence"):
+            assert oo.word_mismatches(np.asarray(ref[f"state/{field}@2"]),
+                                      case["pools"]["state"][field]), (name, field)
+        if name == "e3sm_ztilde_split_restore_iter3":  # no case differs from it by the filter alone
+            continue
+        plain = reference[unfiltered.get(name, "e3sm_split_defaults")]
+        assert oo.word_mismatches(ref["state/layerThickness@2"], plain["state/layerThickness@2"]), name
+
+
+def test_ab2s_recomputed_thickness_keeps_the_filter_in_correct_mode(reference):
+    """woof_e3sm_ab2_filtered_thickness: exact mode's 'e3sm' leaves the
+    high-frequency thickness out of AB2's recomputed thickness, 'filtered'
+    puts it in. The other integrators have no such recomputation."""
+    key = "woof_e3sm_ab2_filtered_thickness"
+
+    def drift(name: str, value: str) -> float:
+        """How far one step moves a uniform salinity with no surface flux,
+        below the top layer (AB2 alone moves the top one, by 0.003)."""
+        case = _case(name)
+        pools = case["pools"]
+        salt = int(pools["tracers"]["index_salinity"]) - 1
+        tracers = np.array(pools["tracers"]["activeTracers"])
+        tracers[..., salt] = 35.0
+        pools["tracers"]["activeTracers"] = tracers
+        for field, x in pools["tracersSurfaceFlux"].items():
+            if isinstance(x, np.ndarray) and x.dtype.kind == "f":
+                pools["tracersSurfaceFlux"][field] = np.zeros_like(x)
+        out = split_step.run_case({**case, "config": {**case["config"], key: value}})
+        wet = [out["tracers/activeTracers@2"][i, top:bottom, salt]
+               for i, (top, bottom) in enumerate(zip(np.asarray(pools["mesh"]["minLevelCell"]),
+                                                     np.asarray(pools["mesh"]["maxLevelCell"])))
+               if i < int(pools["mesh"]["nCells"])]
+        return float(np.abs(np.concatenate(wet) - 35.0).max())
+
+    assert drift("e3sm_ab2_defaults", "e3sm") < 1.0e-11  # no filter
+    assert drift("e3sm_ztilde_ab2", "filtered") < 1.0e-11  # 1 % off in the field gives 0.008
+    assert drift("e3sm_ztilde_ab2", "e3sm") > 0.1
+    # a cold start's step does not recompute the thickness
+    cold = _case("e3sm_ztilde_ab2_cold")
+    out = split_step.run_case({**cold, "config": {**cold["config"], key: "filtered"}})
+    assert not _mismatches(out, reference["e3sm_ztilde_ab2_cold"])
+    split = _case("e3sm_ztilde_split")
+    out = split_step.run_case({**split, "config": {**split["config"], key: "filtered"}})
+    assert not _mismatches(out, reference["e3sm_ztilde_split"])
+    assert split_step.ab2_filter({"config_physics_mode": "correct"})
+    assert not split_step.ab2_filter({"config_physics_mode": "exact"})
+
+
+def test_a_filter_run_without_its_fields_is_refused():
+    case = _case("e3sm_ztilde_split")
+    del case["pools"]["tend"]["lowFreqDivergence"]
+    case["pools"]["tend"]["lowFreqDivergence"] = None
+    with pytest.raises(ConfigurationRefusal, match="config_use_freq_filtered_thickness"):
+        split_step.run_case(case)
+
+
 def test_ssh2_refusals():
     config = oo.cases("r8")[0]["config"]
     # the split-implicit step has no SSH corrector (E3SM ignores the option)
@@ -501,7 +576,7 @@ def test_ssh2_refusals():
 ])
 def test_ssh2_loop_extents_on_a_mesh_with_halos(monkeypatch, n_cor, want):
     """The oracle cases have no halo cells, so every extent is the same there.
-    The wanted ones follow mpas_ocn_time_integration_split.F:1088-1144,
+    The wanted ones follow mpas_ocn_time_integration_split.F:977-1144,
     1236-1403 and 1429-1534 by hand, with 4, 6, 8, 10 cells and 5, 8, 11, 14,
     17 edges out to each halo."""
     import cupy as cp
@@ -529,6 +604,14 @@ def test_ssh2_loop_extents_on_a_mesh_with_halos(monkeypatch, n_cor, want):
     assert halo == [n for subcycle in want for n in subcycle]
     # the work arrays the corrector's water column reads are whole, halos included
     assert {n for name, n in seen if name in ("ocn_btr_wct_edge_e3sm", "ocn_btr_vel_temp_e3sm")} == {ne, nc}
+
+
+def test_split_init_refuses_ab2_ssh2_on_a_mesh_with_halos_before_it_writes():
+    pools = {"mesh": {"nCells": 5, "nEdges": 9, "nVertLevels": 3, "nCellsArray": np.array([4, 5, 5, 5])}, "state": {}}
+    with pytest.raises(ConfigurationRefusal, match="config_btr_solve_SSH2"):
+        split_step.split_init(pools=pools, configs={
+            **oo.cases("r8")[0]["config"], "config_time_integrator": "split_explicit_ab2",
+            "config_do_restart": False, "config_btr_solve_SSH2": True})
 
 
 def test_ab2_later_steps_are_not_the_cold_start(reference):
@@ -956,10 +1039,10 @@ def test_unported_options_are_refused_by_name():
         flips += [(k, "other" if isinstance(v, str) else not v) for k, v in table.items()]
     flips += [("config_time_integrator", "RK4"), ("config_vert_advection_method", "remap"),
               ("config_flux_limiter", "none"), ("config_horiz_tracer_adv_order", 2),
-              ("config_use_freq_filtered_thickness", True)]
+              ("woof_e3sm_ab2_filtered_thickness", "other"), ("config_use_highFreqThick_del2", True)]
     for knob, value in flips:
         with pytest.raises(ConfigurationRefusal, match=knob):
-            split_step.check_config({**case["config"], knob: value})
+            split_step.check_config({**case["config"], "config_use_freq_filtered_thickness": True, knob: value})
     assert tracer_advection.orders({"config_horiz_tracer_adv_order": 4, "config_vert_tracer_adv_flux_order": 4}) \
         == (0.0, 4)
 

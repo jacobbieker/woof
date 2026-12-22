@@ -21,6 +21,11 @@ releases and is kept as upstream wrote it.
   composites, regresses lifetime-maximum depth on width plus near-cloud MUCAPE, 5 km RH and 0-6 km shear
   (after Feng et al. 2026), and scores a run against radar on the width-depth slope and the narrow-cell RH
   slope. Radar depth needs a supplied echo-top field. No default change.
+- MPAS-Ocean, E3SM lane: the frequency-filtered thickness (`config_use_freq_filtered_thickness`,
+  z-tilde) runs in the split-explicit, AB2 and split-implicit steps; it was refused. Word-exact
+  against E3SM v3.2.0 in exact mode. Correction `woof_e3sm_ab2_filtered_thickness` (on in correct
+  mode, reached only with the filter under AB2) keeps the high-frequency thickness in AB2's
+  recomputed thickness. No default change.
 - Earth-2 analysis ensembles: opt-in `--da-inflate ALPHA` scales every member past 0 about
   the control, `x0 + ALPHA (x - x0)` (multiplicative inflation of the analysis spread, which
   measured 0.07-0.10 of the t2m error against sondes and SYNOPs). Member 0 stays bit for bit;
