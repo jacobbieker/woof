@@ -3812,7 +3812,8 @@ the noise floor for a dry or nearly dry case; the parent's ice and
 numbers are dropped at the edge. Thompson in the leaf stays the default.
 A full-depth leaf takes the mixed-edge matrix, two-way or one-way; a
 partial-depth band takes the same mapping one-way, or two-way for Kessler
-under Thompson (below).
+under Thompson (below). Two-way under Thompson (`mp_physics` 1 under 8), at
+either depth, the parent keeps its own ice, snow, graupel and ice number.
 
 ### Chem kept out of resolved buildings (`obstacle_opt = 2`, opt-in)
 

@@ -93,6 +93,7 @@ from woof.core.model import FeedbackScratch
 from woof.core.nest_operands import SlabField
 from woof.core.microphysics_transition import (
     edge_parent_planes,
+    feedback_kept_species,
     launch_microphysics_edge_field,
     resolve_microphysics_transition,
     resolve_reverse_microphysics_transition,
@@ -368,9 +369,11 @@ class NestCoupler:
         #: species has nothing to restrict into it.
         self._feedback_drop_warned = False
         #: Parent species the feedback leaves alone though the reverse edge
-        #: could diagnose them (a mixed partial band's start feedback:
-        #: woof.core.partial_nest_run.start_feedback_kept).
-        self.feedback_kept = ()
+        #: could diagnose them.  A partial band's start feedback keeps more
+        #: (woof.core.partial_nest_run.start_feedback_kept).
+        self.feedback_kept = (
+            feedback_kept_species(parent.run, child.run)
+            if self.feedback == 1 else ())
         self.force_count = 0
         #: H2D bytes the FORCE corridor has pulled through the store seam,
         #: cumulative.  A receipt, not a control: the accurate cost of
@@ -692,6 +695,8 @@ class NestCoupler:
                     and self.force_count
                     == self.last_parent_step - self.first_parent_step + 1)),
         })
+        if self.feedback_kept:
+            receipt["feedback_parent_kept_species"] = list(self.feedback_kept)
         if self.microphysics_transition.mixed:
             init_count = int(getattr(
                 self.child_node.state,

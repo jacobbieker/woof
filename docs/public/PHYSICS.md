@@ -485,6 +485,9 @@ a scheme whose mixed nest edges have no ported closure
 unvalidated hail-water folding edge. Same-scheme MP7 nests run in both
 feedback modes. Native WRF itself sets all microphysics selectors to the
 innermost domain's value; mixed-scheme closure is a WOOF-ArWen extension.
+A two-way Kessler child under a Thompson parent (`mp_physics` 1 under 8)
+does not write the parent's ice, snow, graupel or ice number: Kessler carries
+none, and the parent keeps its own.
 
 ## Microphysics (`mp_physics`)
 

@@ -7,6 +7,11 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- **Results change** for a full-depth Kessler nest under a Thompson parent (`mp_physics` 1 under 8)
+  with `feedback = 1`: the parent keeps its own ice, snow, graupel and ice number under the nest, at
+  the start and at every feedback. It was set to zero there, though Kessler carries no ice. WRF has
+  no such pair (it gives every domain the innermost `mp_physics`). Other pairs, one-way nests and
+  partial-depth bands are unchanged.
 - Partial-depth bands (`partial_nest`) run WRF's external-mode filter (`emdiv > 0`), which was
   refused. The band's column-mass tendency holds its interface flux, so it is the whole column's.
   Bands with `emdiv = 0` are unchanged.

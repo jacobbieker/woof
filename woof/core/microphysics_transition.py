@@ -1337,6 +1337,22 @@ class _WithPolicy:
         return getattr(self._cfg, name)
 
 
+#: Parent species a two-way child leaves alone, ``(child, parent)``
+#: mp_physics.  A Kessler child holds no ice, which says nothing about the
+#: parent's, so the reverse edge's zero is not restricted onto it.  WRF has
+#: no such pair to follow: share/module_check_a_mundo.F:786-803 (v4.8.1) sets
+#: every domain's mp_physics to the innermost domain's, and its feedback
+#: loops over every ``moist`` member (tools/gen_interp.c:291).
+FEEDBACK_KEPT_SPECIES = {(1, 8): ("qi", "qs", "qg", "ni")}
+
+
+def feedback_kept_species(parent_cfg, child_cfg) -> tuple[str, ...]:
+    """The parent's species the feedback of ``child_cfg`` does not write."""
+    return FEEDBACK_KEPT_SPECIES.get(
+        (int(getattr(child_cfg, "mp_physics", 0)),
+         int(getattr(parent_cfg, "mp_physics", 0))), ())
+
+
 def transition_handles_field(
         contract: MicrophysicsTransitionContract, field_name: str) -> bool:
     return bool(
@@ -1810,7 +1826,7 @@ __all__ = [
     "PORTED_MP_PHYSICS", "SAME_SCHEME_POLICY", "TRANSITION_ORDER",
     "UNVALIDATED_MIXED_EDGE_MOMENTS", "UNVALIDATED_MIXED_EDGE_SELECTORS",
     "REVERSE_EDGE_POLICY", "REVERSE_TRANSITION_ORDER",
-    "edge_parent_planes",
+    "FEEDBACK_KEPT_SPECIES", "edge_parent_planes", "feedback_kept_species",
     "launch_microphysics_edge_field",
     "launch_microphysics_edge_parent_field",
     "launch_mp8_to_mp18_parent_field", "p3_edge_entry_reference",
