@@ -135,16 +135,16 @@ def test_the_aerosol_launch_composes_the_defines(monkeypatch, closure, lamc, hai
             return None
 
     monkeypatch.setattr(launch, "_hail_module",
-                        lambda name, rain_snow_closure=False, lamc_updated_rc=False:
-                        hail_calls.append((name, rain_snow_closure, lamc_updated_rc)) or _Module())
+                        lambda name, rain_snow_closure=False, lamc_updated_rc=False, deep=():
+                        hail_calls.append((name, rain_snow_closure, lamc_updated_rc, deep)) or _Module())
     with launch.hail_aware_scope(hail), launch.rain_snow_closure_scope(closure), \
             launch.lamc_updated_rc_scope(lamc):
         launch.aerosol_kernel("thompson_aerosol_warm", "f")
         launch.aerosol_kernel("thompson_aerosol_cold", "f")
     if hail:
-        # one canonical cache key per variant: three positional arguments
-        assert hail_calls == [("thompson_aerosol_warm", closure, lamc),
-                              ("thompson_aerosol_cold", closure, False)]
+        # one canonical cache key per variant: four positional arguments (upstream 1.2.10's deep capacity last)
+        assert hail_calls == [("thompson_aerosol_warm", closure, lamc, ()),
+                              ("thompson_aerosol_cold", closure, False, ())]
         return
     warm = (RAIN_SNOW_CLOSURE_DEFINES if closure else ()) \
         + (LAMC_UPDATED_RC_DEFINES if lamc else ())

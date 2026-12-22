@@ -7,12 +7,22 @@ four waves when the card has room (``RRTMGLegacyRadiation._wide_chunk``); the
 estimator priced one wave: 2.00 GiB of radiation workspace against 6.0 GiB
 live in the pool.  The estimator now asks the same rule with the card's free
 bytes, so the price is the width the run takes.
+
+The free figures below are the ones measured on 12 Nov, less the stack
+5d65af3602 (29 Nov) released: HAILCAST's arrays left the stack, its frame
+went from 7,392 B to 112 B, and the run's largest frame is now 3,528 B, so
+the process reserves 3,864 B less on each of the reference card's 261,120
+resident threads.  That much more is free at the radiation call for the
+same card, so each step the call and the price take sits that much lower.
+The peak is the OKC run's own (15 Dec 2026, an RTX 5090, GPUWM_RRTMG_FAST=0 so that the ordinary modules ran, as every run did by default on 12 Nov: 9,856,614,400 B, with all 120 calls at 8,192 columns).
 """
 from __future__ import annotations
 
 import ast
 from datetime import datetime
 from pathlib import Path
+
+import pytest
 
 from woof.config import RunConfig
 from woof.core import preflight as pf
@@ -21,17 +31,18 @@ from woof.core.streaming import planner_machine
 from woof.experiment import experiment_from_run_config
 
 GIB = 1 << 30
-# The OKC run reached 10.40 GiB on an RTX 5090 on 2026-11-12 with the HAILCAST
-# frame, 7,392 B and the widest of its kernel set, reserved per resident thread.
-# Upstream 1.2.0 (3d956b8dd) moved that frame into a workspace (112 B; the
-# widest frame is now refl, 3,528 B), which takes 0.91 GiB off the price at the
-# 5090's 170 SMs (10.92 to 10.01 GiB at four waves) and, the card no longer
-# reserving it, off the peak.  The 5090 was not available to read the peak
-# again, so PEAK_GIB is the measurement less that reserve; the free figures the
-# cases below ask with are the 2026-11-12 ones less the same 0.91.
-HAIL_FRAME_RESERVE_GIB = 0.91
-PEAK_GIB = 10.40 - HAIL_FRAME_RESERVE_GIB
 ROOT = Path(__file__).resolve().parents[1]
+
+#: The local-memory reservation 5d65af3602 released on the reference card:
+#: (7,392 - 3,528) B x 261,120 resident threads.
+RELEASED_STACK_BYTES = 1_008_967_680
+#: The OKC run's whole-process peak (NVML, this process) on an RTX 5090.
+PEAK = 9_856_614_400
+
+
+def _today(free_gib):
+    """A card free figure measured on 12 Nov, as the same room reads today."""
+    return int(free_gib * GIB) - RELEASED_STACK_BYTES
 
 
 def _okc_shape():
@@ -47,7 +58,7 @@ def _okc_shape():
 def _phases(exp, free_gib, alloc_budget_bytes=None):
     profile = pf.card_local_memory_profile(None)
     machine = (None if free_gib is None else planner_machine(
-        vram_bytes=int(free_gib * GIB), name="test card", device_profile=profile))
+        vram_bytes=_today(free_gib), name="test card", device_profile=profile))
     leg = {} if alloc_budget_bytes is None else {"alloc_budget_bytes": alloc_budget_bytes}
     return pf.estimate_phases(exp, source=None, forcing_interval_seconds=3600.0,
                               profile=profile, machine=machine, **leg)
@@ -63,9 +74,10 @@ def _legacy_call(exp, width):
 
 def test_the_okc_price_is_above_the_peak_the_run_measured():
     """The run reached 10.40 GiB (NVML, this process) on a 5090 with 30.9 GiB
-    free; the check priced 6.29.  The price must sit above it, a few % up."""
+    free on 12 Nov, and 9.18 GiB on the cut head; the check priced 6.29.
+    The price must sit above it, a few % up."""
     envelope = _phases(_okc_shape(), 30.9).forecast_envelope_bytes
-    assert PEAK_GIB * GIB < envelope < 1.10 * PEAK_GIB * GIB
+    assert PEAK < envelope < 1.10 * PEAK
 
 
 def test_a_card_with_room_is_priced_at_the_four_wave_width_the_call_takes():
@@ -80,13 +92,13 @@ def test_a_card_with_room_is_priced_at_the_four_wave_width_the_call_takes():
     # the run measured 6.0 GiB of radiation transient in the pool.
     assert round(_legacy_call(exp, None) / GIB, 1) == 2.0
     assert round(wide.workspace_bytes / GIB, 1) == 6.2
-    # The whole-process envelope now sits above the measured 10.40 GiB peak.
-    assert PEAK_GIB * GIB < wide.peak_envelope_bytes < 11.5 * GIB
+    # The whole-process envelope now sits above the measured peak.
+    assert PEAK < wide.peak_envelope_bytes < 1.10 * PEAK
 
 
 def test_the_price_steps_down_to_the_width_that_fits_and_never_past_the_budget():
     exp = _okc_shape()
-    two = _phases(exp, 8.0)
+    two = _phases(exp, 9.0)
     assert two.forecast.legacy_radiation_widths == (4096,)
     assert two.forecast.legacy_radiation_take_widths == ()   # the call takes that too
     one = _phases(exp, 7.0)
@@ -94,12 +106,12 @@ def test_the_price_steps_down_to_the_width_that_fits_and_never_past_the_budget()
     assert one.forecast.workspace_bytes == _legacy_call(exp, None)
     # Four waves priced in full are over an 11.4 GiB card's whole-process
     # budget, and two fit: the forecast needs the two-wave price.
-    assert _phases(exp, 10.5).forecast.legacy_radiation_widths == (4096,)
+    assert _phases(exp, 11.4).forecast.legacy_radiation_widths == (4096,)
     # The width never prices a run over the card it was chosen for when one
     # wave fits it.
-    for free_gib in (7.0, 9.0, 10.5, 12.0, 16.0, 30.9):
+    for free_gib in (7.0, 9.0, 11.4, 12.0, 16.0, 30.9):
         phases = _phases(exp, free_gib)
-        assert phases.forecast_envelope_bytes <= free_gib * GIB - pf.EXTERNAL_MARGIN_BYTES
+        assert phases.forecast_envelope_bytes <= _today(free_gib) - pf.EXTERNAL_MARGIN_BYTES
 
 
 def test_where_the_price_steps_down_the_width_the_call_still_takes_is_recorded():
@@ -109,22 +121,22 @@ def test_where_the_price_steps_down_the_width_the_call_still_takes_is_recorded()
     stepped-down price said 7.59 GiB with 3.31 to spare.  With 10.60 GiB
     free it reached the same 10.40 GiB and left 0.20."""
     exp = _okc_shape()
-    tight = _phases(exp, 10.5).forecast
+    tight = _phases(exp, 11.4).forecast
     assert tight.legacy_radiation_widths == (4096,)
     assert tight.legacy_radiation_take_widths == (8192,)
-    assert tight.peak_envelope_bytes < PEAK_GIB * GIB          # the need, which fits
-    assert PEAK_GIB * GIB < tight.legacy_radiation_take_envelope_bytes < 1.10 * PEAK_GIB * GIB
+    assert tight.peak_envelope_bytes < PEAK                 # the need, which fits
+    assert PEAK < tight.legacy_radiation_take_envelope_bytes < 1.10 * PEAK
     # The take's envelope is the price the same call has on a card with room.
     assert (tight.legacy_radiation_take_envelope_bytes
             == _phases(exp, 30.9).forecast_envelope_bytes)
     # One wave priced, two taken.
-    small = _phases(exp, 6.9).forecast
+    small = _phases(exp, 7.8).forecast
     assert small.legacy_radiation_widths == ()
     assert small.legacy_radiation_take_widths == (4096,)
     # No take is recorded where the price already is the take, or where
     # nothing wider than one wave can be taken.
     assert _phases(exp, 30.9).forecast.legacy_radiation_take_widths == ()
-    assert _phases(exp, 5.1).forecast.legacy_radiation_take_widths == ()
+    assert _phases(exp, 6.0).forecast.legacy_radiation_take_widths == ()
     note = pf.legacy_take_note(tight)
     assert "d01 8192 columns per engine chunk where 4096 are priced" in note
     assert f"{tight.legacy_radiation_take_envelope_bytes / GIB:.2f} GiB" in note
@@ -140,17 +152,17 @@ def test_the_free_figure_a_door_read_through_its_own_context_still_finds_the_tak
     exp = _okc_shape()
     dc = exp.domains[0]
     profile = pf.card_local_memory_profile(None)
-    seen = _phases(exp, 9.2).forecast
+    seen = _phases(exp, 10.11).forecast
     beside = seen.envelope_intercept_bytes + seen.resident_bytes
     terms = dict(ncol=dc.run.nx * dc.run.ny, nz=dc.run.nz, p_top=exp.vertical.p_top,
                  ncol_day=None, base=2048,
                  resident_threads=profile.resident_thread_capacity)
     assert legacy.legacy_wide_chunk_width(
-        free_bytes=int(9.2 * GIB) - beside, **terms) == 4096
+        free_bytes=_today(10.11) - beside, **terms) == 4096
     assert legacy.legacy_wide_chunk_width(
-        free_bytes=int(9.7 * GIB) - beside, **terms) == 8192
+        free_bytes=_today(10.60) - beside, **terms) == 8192
     assert seen.legacy_radiation_take_widths == (8192,)
-    assert seen.legacy_radiation_take_envelope_bytes > PEAK_GIB * GIB
+    assert seen.legacy_radiation_take_envelope_bytes > PEAK
 
 
 def test_the_width_never_fails_an_allocation_leg_that_one_wave_passes():
@@ -187,13 +199,13 @@ def test_the_width_never_fails_an_allocation_leg_that_one_wave_passes():
 def test_the_note_names_the_free_memory_where_the_take_is_over_it():
     """A process cannot hold more than the card has free: the note read "can
     come to hold 95.67 GiB" beside "94.42 GiB free" on the HRRR recipe."""
-    tight = _phases(_okc_shape(), 10.5).forecast
+    tight = _phases(_okc_shape(), 11.4).forecast
     take = tight.legacy_radiation_take_envelope_bytes
     under = pf.legacy_take_note(tight, take + 1)
     assert f"can come to hold {take / GIB:.2f} GiB" in under
     assert under == pf.legacy_take_note(tight)
-    over = pf.legacy_take_note(tight, int(9.2 * GIB))
-    assert "can come to fill the 9.20 GiB this card has free" in over
+    over = pf.legacy_take_note(tight, _today(10.11))
+    assert f"can come to fill the {_today(10.11) / GIB:.2f} GiB this card has free" in over
     assert "place no other job beside it" in over
     assert "can come to hold" not in over
     assert "d01 8192 columns per engine chunk where 4096 are priced" in over
@@ -226,3 +238,40 @@ def test_the_live_call_and_the_price_ask_one_rule():
         ncol=22500, free_bytes=need4 + (1 << 30) - 1, **kw) == 4096
     assert legacy.legacy_wide_chunk_width(ncol=2048, free_bytes=1 << 40, **kw) is None
     assert legacy.legacy_wide_chunk_width(ncol=22500, free_bytes=None, **kw) is None
+
+
+#: The same case on the route fast numerics take by default since 3.0.13, GPUWM_RRTMG_FAST's fused
+#: kernels: the whole-process peak (NVML, this process) on an RTX 5090, 15 Dec 2026, 6 h, rc 0.
+FAST_PEAK = 5_716_836_352
+
+
+@pytest.fixture
+def fast_numerics(monkeypatch):
+    """The process as WOOF-ArWen's doors run it by default: fast numerics with the fast defaults on."""
+    from woof import numerics
+    monkeypatch.setattr(numerics, "_mode", None)
+    monkeypatch.setenv("GPUWM_NUMERICS", "fast")
+    monkeypatch.setenv("WOOF_FAST_DEFAULTS", "1")
+    for name in ("GPUWM_RRTMG_FAST", "GPUWM_WRF_EXACT", "WOOF_FWD_SPEED_ALL"):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_the_default_route_is_priced_at_the_fused_kernels_it_runs(fast_numerics):
+    """Fast numerics run legacy RRTMG's fused kernels (GPUWM_RRTMG_FAST, the default since 3.0.13),
+    which take none of the ordinary solver's per-g-point slots.  Priced as the ordinary pair, the OKC
+    case was charged 10.01 GiB on a card with room, against the 5.32 GiB the run reached, so a gate
+    on that price refuses runs the card holds.  The price must sit above the fused run's peak, a few
+    % up."""
+    envelope = _phases(_okc_shape(), 30.9).forecast_envelope_bytes
+    assert FAST_PEAK < envelope < 1.10 * FAST_PEAK
+
+
+@pytest.mark.parametrize("ordinary", ["GPUWM_RRTMG_FAST=0", "GPUWM_NUMERICS=strict",
+                                      "GPUWM_WRF_EXACT=1"])
+def test_every_road_to_the_ordinary_modules_keeps_their_price(fast_numerics, monkeypatch, ordinary):
+    """The switch off by name, strict numerics and WRF-exact run the ordinary modules, so they keep
+    the ordinary price, above the peak the ordinary run measured."""
+    name, value = ordinary.split("=")
+    monkeypatch.setenv(name, value)
+    envelope = _phases(_okc_shape(), 30.9).forecast_envelope_bytes
+    assert PEAK < envelope < 1.10 * PEAK

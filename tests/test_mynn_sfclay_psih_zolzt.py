@@ -43,8 +43,11 @@ ORACLE = REPO / "tests" / "data" / "oracles" / "mynn" / "surface-layer.csv"
 #: kernels/mynn_surface.cu as pinned before the opt-in existed
 #: (tests/test_mp8_frozen.py, previously a02979c2), re-pinned by
 #: perf/mynn-psi-table, which reads the psi tables from a per-module
-#: buffer (same words) and touches no opt-in block.
-PRE_OPT_IN_SHA256 = "c16a77aa68c1812072852e45061aaf106c3c817fa281f1f90241998807970197"
+#: buffer (same words) and touches no opt-in block; re-pinned at the
+#: upstream 1.2.10 merge, which adds upstream's MYNN_ZOLRI_SOLVE fast-numerics
+#: block (previously c16a77aa), and again when the anisotropic helpers
+#: took psi_tab (previously 4f92cf25).
+PRE_OPT_IN_SHA256 = "461089db13148f1d42f6ec4fa446911fc99709424e77a4c151af2148f1046af6"
 
 _BLOCK = re.compile(r"#ifdef MYNN_SL_PSIH_ZOLZT\n.*?#endif\n", re.S)
 #: the later FQ10 block is not part of the unit pinned before this key

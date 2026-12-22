@@ -117,6 +117,14 @@ fn read_mesh(path: &str) -> Result<MpasMesh, String> {
     })
 }
 
+/// An epoch stores its static at the precision the grid it replaces asked for. Without the
+/// declaration a static of a generated grid's epoch falls back to binary32 coordinates, and no
+/// carried cell keeps its position words.
+fn epoch_provenance(old: &str) -> Result<Provenance, String> {
+    let rep = rw_mpas::staticfile::coordframe::for_static_from_grid(Path::new(old)).map_err(|e| e.to_string())?;
+    Ok(Provenance { static_coordinates: rep.is_binary64().then_some(rep), ..Provenance::default() })
+}
+
 fn generate(args: &[String]) -> Result<ExitCode, String> {
     use rw_mpas::mesh::refine_patch::{PatchRecord, PatchRequest, PopSource, refine_patch};
     let (mut request, mut old, mut out, mut pop_lineage, mut pop_epoch) = (None, None, None, None, None);
@@ -137,7 +145,9 @@ fn generate(args: &[String]) -> Result<ExitCode, String> {
     let request = request.ok_or("--generate is required")?;
     let text = std::fs::read_to_string(&request).map_err(|e| format!("{request}: {e}"))?;
     let req: PatchRequest = serde_json::from_str(&text).map_err(|e| format!("{request}: {e}"))?;
-    let old = read_mesh(&old.ok_or("--old is required")?)?;
+    let old_path = old.ok_or("--old is required")?;
+    let old = read_mesh(&old_path)?;
+    let provenance = epoch_provenance(&old_path)?;
     let out = out.ok_or("--out is required")?;
     let pop = match (pop_lineage, pop_epoch) {
         (Some(l), Some(e)) => {
@@ -163,7 +173,7 @@ fn generate(args: &[String]) -> Result<ExitCode, String> {
             return Ok(ExitCode::from(3));
         }
     };
-    write_grid(&r.mesh, &out.join("grid.nc"), &Provenance::default(), clobber).map_err(|e| e.to_string())?;
+    write_grid(&r.mesh, &out.join("grid.nc"), &provenance, clobber).map_err(|e| e.to_string())?;
     for (name, words) in r.maps.named() {
         put_i32(&out, &format!("{name}.i32"), words.into_iter())?;
     }
@@ -195,7 +205,9 @@ fn run() -> Result<(), String> {
         }
     }
     let need = |o: Option<String>, n: &str| o.ok_or(format!("{n} is required"));
-    let old = read_mesh(&need(old, "--old")?)?;
+    let old_path = need(old, "--old")?;
+    let old = read_mesh(&old_path)?;
+    let provenance = epoch_provenance(&old_path)?;
     let carried: Vec<u32> = raw::<4>(&need(carried, "--carried")?)?.iter().map(|b| i32::from_le_bytes(*b) as u32).collect();
     let flat: Vec<f64> = raw::<8>(&need(points, "--points")?)?.iter().map(|b| f64::from_le_bytes(*b)).collect();
     if flat.len() % 3 != 0 {
@@ -210,7 +222,7 @@ fn run() -> Result<(), String> {
     let epoch = MpasMesh::derive_patch(&old, &carried, points, density, &rings).map_err(|e| e.to_string())?;
 
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    write_grid(&epoch.mesh, &out.join("grid.nc"), &Provenance::default(), clobber).map_err(|e| e.to_string())?;
+    write_grid(&epoch.mesh, &out.join("grid.nc"), &provenance, clobber).map_err(|e| e.to_string())?;
     put_i32(&out, "cell_from.i32", epoch.cell_from.iter().copied())?;
     put_i32(&out, "edge_from.i32", epoch.edge_from.iter().copied())?;
     put_i32(&out, "vertex_from.i32", epoch.vertex_from.iter().copied())?;

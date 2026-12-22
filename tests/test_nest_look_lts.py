@@ -101,8 +101,8 @@ def look_over_mesh(xp, run_dir, refl, w):
 
 def backends():
     yield pytest.param("numpy", id="host")
-    yield pytest.param("cupy", id="cuda", marks=pytest.mark.skipif(
-        importlib.util.find_spec("cupy") is None or not _cuda(), reason="needs CUDA CuPy"))
+    yield pytest.param("cupy", id="cuda", marks=[pytest.mark.gpu, pytest.mark.skipif(
+        importlib.util.find_spec("cupy") is None or not _cuda(), reason="needs CUDA CuPy")])
 
 
 def _cuda():

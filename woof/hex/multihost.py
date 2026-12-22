@@ -429,6 +429,17 @@ def _join_from_env() -> dict[str, Any] | None:
     )
 
 
+def refuse_off_cuda() -> None:
+    """Refuse ``--hosts`` on a backend without NCCL (the Metal lane, the host facade), before any other host starts."""
+    from woof import backend
+    active = backend.active()
+    if active not in ("cuda", "hip", "hip-nvidia"):
+        raise MultiHostError(
+            f"--hosts (WOOF_HEX_HOSTS) needs a CUDA (or HIP) backend: the hosts exchange halos through NCCL, and this "
+            f"process runs WOOF_BACKEND={active}, which has none. Drop --hosts to run on this machine, or run on "
+            "CUDA hosts")
+
+
 def begin(arguments):
     """Start the multi-host run if ``--hosts`` (or WOOF_HEX_HOSTS) names one; returns the session or None.
 
@@ -442,6 +453,7 @@ def begin(arguments):
     text = _host_text(arguments)
     if text is None:
         return None
+    refuse_off_cuda()
     hosts = parse_hosts(text)
     joined = _join_from_env()
     arguments.samehost_devices = ",".join(str(card) for host in hosts for card in host.cards)
@@ -479,6 +491,7 @@ class LaunchSession:
         self.address = self._address()
         self.processes: dict[int, subprocess.Popen] = {}
         self.failures: dict[int, str] = {}
+        self._failure_callbacks: list = []
         self._links: dict[int, Any] = {}
         self._lifelines: dict[int, socket.socket] = {}
         self._finished = False
@@ -597,6 +610,23 @@ class LaunchSession:
                     link.shutdown()
                 except Exception:
                     pass
+            for callback in list(getattr(self, "_failure_callbacks", ())):
+                try:
+                    callback(self.failures[host])
+                except Exception:
+                    pass
+
+    def on_failure(self, callback) -> None:
+        """Call ``callback(reason)`` when another host's process exits non-zero (at once if one already has).
+
+        THE BREAKAGE THIS PREVENTS (woof hex 0.7.6, two boxes, 9 Dec 2026): a joined host refused and exited 1, the
+        lead only shut its host links, and the lead's own ranks waited in their NCCL exchange at 100 % CPU for ten
+        minutes until stopped by hand.  The lead's rank group registers its abort here, so a failed host stops it.
+        """
+        self._failure_callbacks.append(callback)
+        reason = self.failure()
+        if reason is not None:
+            callback(reason)
 
     def failure(self) -> str | None:
         return next(iter(self.failures.values()), None)

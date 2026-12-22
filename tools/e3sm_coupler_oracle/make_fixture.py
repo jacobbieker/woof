@@ -107,14 +107,19 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build_dir", type=Path)
     parser.add_argument("--oracle", choices=sorted(ORACLES), default="merge")
+    parser.add_argument("--precision", choices=("r8", "r4"), default="r8",
+                        help="r4: --oracle hybrid only, into oracle-r4.npz and inputs-r4.sha256")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     oo, name = ORACLES[args.oracle]
+    r4 = args.precision == "r4"
+    if r4 and args.oracle != "hybrid":
+        parser.error("--precision r4 is the hybrid ocean's")
     args.out = args.out or oo.FIXTURE_DIR
     binary = args.build_dir / name if name else None
     args.out.mkdir(parents=True, exist_ok=True)
     arrays, aborts, digests = {}, {}, []
-    for case in oo.cases():
+    for case in oo.cases("r4") if r4 else oo.cases():
         if hasattr(oo, "run_binary"):
             status, outputs, stderr = oo.run_binary(args.build_dir, case)
         else:
@@ -134,7 +139,11 @@ def main() -> int:
                     arrays[f"{case['name']}/call{i}"] = x2o
         digests.append(f"{oo.input_digest(case)}  {case['name']}")
     save = np.savez_compressed if getattr(oo, "COMPRESS", False) else np.savez
-    save(args.out / "oracle-r8.npz", **arrays)
+    save(args.out / f"oracle-{args.precision}.npz", **arrays)
+    if r4:
+        (args.out / "inputs-r4.sha256").write_text("\n".join(digests) + "\n", encoding="utf-8")
+        print(f"wrote {args.out}")
+        return 0
     (args.out / "aborts.json").write_text(json.dumps(aborts, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     (args.out / "inputs.sha256").write_text("\n".join(digests) + "\n", encoding="utf-8")
     print(f"wrote {args.out}")
