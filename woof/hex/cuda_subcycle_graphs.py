@@ -695,6 +695,11 @@ class SubcycleGraphs:
             return self._eager(eager, state, kwargs, "external_capture")
         if kwargs.get("physics_stage_callback") is not None:
             return self._eager(eager, state, kwargs, "physics_stage_callback")
+        if regional is not None and getattr(driver.config, "config_rayleigh_damp_eddy_levels", 0) and getattr(
+                driver.config, "config_rayleigh_damp_eddy_reference", "zonal_mean") == "boundary":
+            # The sponge's driving wind is formed by the host at each stage's time; a replay would keep the
+            # capture step's.
+            return self._eager(eager, state, kwargs, "boundary_eddy_reference")
         from .turbo_controls import fwd_speed_enabled as _fwd_speed_graphs
         _fwd_graphs = _fwd_speed_graphs()
         if _fwd_graphs and kwargs.get("acoustic_output_callback") is not None:

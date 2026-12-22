@@ -34,6 +34,7 @@ from typing import Any, Callable, Mapping, Sequence
 import cupy as cp
 import numpy as np
 
+from ... import numerics
 from . import simplified_physics as SP
 from .regional import PROG_KEYS, RegionalMoistCompiledModel
 from .simplified_door import LAND_KEYS, SURFACE_METRICS
@@ -177,7 +178,11 @@ class SimplifiedPhysicsRegionalModel(RegionalMoistCompiledModel):
         v0, v1 = (c0 >= 0) & (c0 < nC), (c1 >= 0) & (c1 < nC)
         self._c0 = cp.asarray(np.concatenate([np.where(v0, c0, np.where(v1, c1, 0)), [0]]).astype(np.int32))
         self._c1 = cp.asarray(np.concatenate([np.where(v1, c1, np.where(v0, c0, 0)), [0]]).astype(np.int32))
-        self._wind = cp.RawModule(code=_WIND_SOURCE, options=("--std=c++14",), backend="nvrtc")
+        if numerics.is_strict():
+            self._wind = numerics.strict_module(_WIND_SOURCE, module_key="woof.hex.ad.compiled.simplified_model:wind",
+                                                filename="simplified_wind.cu", options=("--std=c++14",))
+        else:
+            self._wind = cp.RawModule(code=_WIND_SOURCE, options=("--std=c++14",), backend="nvrtc")
         # the edge density that turns rho_u into the edge normal wind: the two cells' mean at the window start,
         # held (u = rho_u / rho_edge0 and back are one linear map, the same in the forward and the reverse)
         rho0 = cp.asarray(self.state0_host["rho"])
