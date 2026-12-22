@@ -7,6 +7,8 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- New Goddard radiation runs to 1,024 model levels. Its column arrays now sit in a device workspace above
+  256 levels; kept per thread, they ran out of memory on an 8 GB card at 128 levels.
 - WSM3, WSM5, WSM6, WSM7, WDM5, WDM6 and WDM7 microphysics run to 1,024 model levels on the WRF route (was
   256), with their reflectivity. Words at or below 256 levels do not change.
 - Fix (Metal): aerosol Thompson, UDM and RCON above 256 levels did not compile on Metal. They now run to
