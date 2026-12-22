@@ -151,10 +151,13 @@ def _pinned_engine_column_batch():
     woof = pytest.importorskip("woof")
     mcb = pytest.importorskip("woof.core.mpas_column_batch")
     version = getattr(woof, "__version__", "unknown")
-    # This tree's WOOF carries the engine under its own number, installed or not.
+    pinned = _pinned_engine_range()
+    # This tree's WOOF carries the engine under its own number, installed or not; it must never skip.
     if Path(woof.__file__).resolve().parents[1] == Path(__file__).resolve().parents[3]:
         version = engine_pin.CARRIED_GPUWM
-    pinned = _pinned_engine_range()
+        assert version in pinned, f"the carried engine {version} is outside {pinned}"
+    else:
+        version = engine_pin.carried_engine(version)
     admitted = {row.version for row in engine_pin.ADMITTED_ENGINES}
     if version not in pinned and version not in admitted:
         pytest.skip(
