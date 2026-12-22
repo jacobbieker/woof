@@ -8,8 +8,8 @@ tests hold three things:
 
 * the per-column unit (``SHINHONG_CELL_DX``) gives each column the words of
   a one-``dx`` launch at its own spacing, under fast and strict arithmetic
-  and under GPUWM_WRF_EXACT=1, over the WRF 4.8 oracle corpus's six grid
-  spacings in shared launches;
+  and under GPUWM_WRF_EXACT=1, on the WRF 4.8 oracle corpus's columns with
+  its six grid spacings mixed in every launch;
 * on the generic column seam a column whose cell has the nominal spacing
   keeps its words, and a coarser one is mixed at its own spacing;
 * the 4.6.1 generation, whose scheme takes one ``dx, dy``, is refused by
@@ -49,6 +49,13 @@ def _identity(corpus):
     from tools.shinhong480_oracle.columns import _groups, read_v2, run_port
 
     recs = read_v2(corpus)
+    # The corpus pairs each grid spacing with its own time step, so no
+    # launch would mix spacings: hand the columns the six spacings in turn,
+    # whatever their time step, so that every launch mixes them.
+    spacings = sorted({float(r["scalars"]["dx"]) for r in recs})
+    for i, r in enumerate(recs):
+        r["scalars"] = dict(r["scalars"])
+        r["scalars"]["dx"] = np.float32(spacings[i % len(spacings)])
     shared = [idx for idx in _groups(recs, by_dx=False).values()
               if len({float(recs[i]["scalars"]["dx"]) for i in idx}) > 1]
     out = {"columns": len(recs),

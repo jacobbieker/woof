@@ -183,7 +183,8 @@ def run_port(recs, *, generation="wrf_480", column_dx=False):
     ``column_dx=True`` (4.8 generations) does not group by ``dx``: each
     launch hands the kernel one spacing per column (the scheme's
     ``dxmeter(its:ite)``, the per-cell form a hex mesh uses), so columns
-    at all six grid spacings share a launch.
+    that share every other launch scalar share a launch whatever their
+    spacing.
     """
     if generation not in ("wrf_481", "wrf_480", "wrf_461"):
         raise ValueError("generation must be 'wrf_481', 'wrf_480' or "
