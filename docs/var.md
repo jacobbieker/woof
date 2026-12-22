@@ -1422,8 +1422,8 @@ standard deviations are small (at most 3e-5 kg/kg in the test's); option 3 is th
   hydrometeors from an ensemble (`alpha_hydrometeors`), which is not ported yet.
 - In 4D-Var (`--4dvar`) they start the window's tangent-linear hydrometeors, as WRFPLUS's `g_moist`, and
   the adjoint returns their gradient. Conventional observations in later slots then see them through the
-  linear microphysics (evaporation, latent heat, loading). So this needs a window with physics; in an
-  adiabatic one they do nothing, and in slot 1 no observation reads them. The boundary tables
+  linear microphysics (evaporation, latent heat, loading). So this needs a window with microphysics;
+  in others they do nothing, and in slot 1 no observation reads them. The boundary tables
   (`var4d_lbc`) have no hydrometeors, as in WRFDA, and the outer loops' reruns start from the analysed ones.
 - 3D-Var, FGAT, 4D-Var and the hybrids of 3D-Var and 4D-Var take it. The hybrid has dot-product and tier tests but no WRFDA
   comparison; FGAT was run once (8 iterations, conventional observations) and gave option 0's words. Refused: 4DEnVar, `multi_inc`, option 1 (total
