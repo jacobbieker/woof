@@ -452,14 +452,11 @@ def source_units(root: Path, *, captures: Path | None = None) -> tuple[list[Unit
     for record in source_inventory["compile_sites"]:
         if record["status"] != "resolved_literal":
             continue
-        options = tuple(record["options"])
-        # The literal RawModule and RawKernel route adds FTZ at runtime.
-        if record["constructor"] in ("RawModule", "RawKernel"):
-            options += ("-ftz=true", "--device-as-default-execution-space")
+        options = _literal_options(record)
         identity = (record["source"], options)
         if identity in seen:
             continue
-        key = literal_unit_key(record["file"], record["source"], options)
+        key = literal_unit_key(record["file"], record["sha256"], options)
         stock.append(Unit(key, record["source"], options,
                           [(1, record["file"], record["line"])]))
         seen.add(identity)
@@ -963,13 +960,21 @@ def compare_unit(unit: Unit, arches: Iterable[int] = DEFAULT_ARCHITECTURES,
                        else "same_signatures")}
 
 
-def literal_unit_key(file: str, source: str, options) -> str:
+def _literal_options(record: dict) -> tuple[str, ...]:
+    """A literal site's compile options; the RawModule and RawKernel route adds FTZ at runtime."""
+    options = tuple(record["options"])
+    if record["constructor"] in ("RawModule", "RawKernel"):
+        options += ("-ftz=true", "--device-as-default-execution-space")
+    return options
+
+
+def literal_unit_key(file: str, source_sha256: str, options) -> str:
     """A literal unit's name: its file and what is compiled, not the line it sits on.
 
     Moving the kernel keeps the key; any change to its text or options gives a
     new one, which the recorded baseline does not hold.
     """
-    digest = hashlib.sha256(json.dumps([source, list(options)]).encode()).hexdigest()
+    digest = hashlib.sha256(json.dumps([source_sha256, list(options)]).encode()).hexdigest()
     return f"literal:{file}:{digest[:16]}"
 
 
@@ -1051,6 +1056,10 @@ def updated_baseline(previous: dict, data: dict, *, native: bool, complete: bool
                          f"compiled with {build}; use the recorded build or rerun every unit")
     manifest = baseline_manifest(data)
     units = {} if complete else dict(previous["units"])
+    # A changed literal has a new name, so a partial update drops the old one's row.
+    literals = {literal_unit_key(row["file"], row["sha256"], _literal_options(row))
+                for row in data.get("inventory", {}).get("compile_sites", []) if row.get("status") == "resolved_literal"}
+    units = {key: row for key, row in units.items() if not key.startswith("literal:") or key in literals}
     if complete:
         units.update({key: row for key, row in previous["units"].items() if key.startswith("captured:")})
     for key, record in manifest["units"].items():
