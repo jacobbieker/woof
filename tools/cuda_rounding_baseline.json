@@ -5257,7 +5257,7 @@
    },
    {
     "file": "woof/core/kernels/smag2d_wfaces.cu",
-    "sha256": "0b2e88e8ccff6941a963ad07e3ddb5870877ede92cfff5a4ff871b29b0fef3f3"
+    "sha256": "e8bed7da643dd6f858a0da2e416c132ac1c955853cdfa737061169ee3a2a3e4b"
    },
    {
     "file": "woof/core/kernels/smag_deform_fast.cu",
@@ -6263,7 +6263,7 @@
    },
    {
     "file": "woof/core/dycore.py",
-    "sha256": "83986ed719f7ff025f40bf71e6515a5e568c1e20d279a321aee531d503dce3da"
+    "sha256": "8a61fcd07d6cd73667389067ef52272f3fb12041c18b15c087dc3b8c79297455"
    },
    {
     "file": "woof/core/etanew.py",
@@ -6363,7 +6363,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "862a840b929dee9584485d1c5ebf5320bfed0d391b2e77d46a7de15f62efa90b"
+    "sha256": "4eed320d59a1981edcda6e59838d3b5df6cf0d97d62cce1f50104d4849aec86b"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6523,7 +6523,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "5198bb577aaf3917fdd963188e18065ff7fd15ad67a89898ad584613ea3c5d4a"
+    "sha256": "2da8fe2ea984ee03e46c74c75b34647355eeb7a55435fe14ed4796e2935cedfa"
    },
    {
     "file": "woof/core/refl.py",
@@ -6531,7 +6531,7 @@
    },
    {
     "file": "woof/core/regional_speed.py",
-    "sha256": "a885680b169bcea1d0ebfac18f6a57ae91a5ec37b6da849036ec13cfd4cf05ce"
+    "sha256": "45b654abfbd01db82c17c27700f17f3f933b2b49a4ef9f0f8764529b9a1a2b6e"
    },
    {
     "file": "woof/core/ring_frame.py",
@@ -6807,11 +6807,11 @@
    },
    {
     "file": "woof/ensemble/batch_product_output.py",
-    "sha256": "847dcc62d379f716088d4c32cd56e233545cee3dc2849928f87f0c85f2021012"
+    "sha256": "f86c69e4d4e3edf80d23ea83a2c31911401f567b517e75111aa075d8f5024da9"
    },
    {
     "file": "woof/ensemble/batch_products.py",
-    "sha256": "b46be43b61d5b4b5b87b063b0adfdfd4271fcf6abb455b65fd42b1841d447bdd"
+    "sha256": "c5b0a9a19817cffa43f2d994a5cb76b475f3bb53a74aed685a89d83daf667995"
    },
    {
     "file": "woof/ensemble/batch_ruc.py",
@@ -25896,7 +25896,7 @@
      "-arch=compute_120"
     ]
    },
-   "source_sha256": "c495d09324eef1b00fde36ee71e6b2bbbe25f124d883fa1bb753b767461d6a4d"
+   "source_sha256": "437a31f729a1a47a9a34a5af94182186f39dec11268064471a10dd62cf8766fb"
   },
   "kernels:sms3dtke": {
    "assessment": "static_diagnostic_only",
