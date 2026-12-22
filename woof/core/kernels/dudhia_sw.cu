@@ -24,9 +24,14 @@
 //     (module_radiation_driver.F:2877), not SDOWN(kte+1).
 //   * RTHRATEN enters SWRAD zeroed; the stored tendency is 0. + TTEN/pi3D.
 //
-// Supported path: no WRF-Chem aerosol (pm2_5 absent, so XSCA's aerosol
-// terms and DABSA/XABSA are exact zeros and are not evaluated), no eclipse
-// (obscur = 0, SOLTOP = SOLCON), no slope radiation, every species flag set.
+// WRF-Chem aerosol (has_aer): SWRAD's pm2_5_dry / pm2_5_water enter XSCA
+// as beta*aer*bext*DZ with beta = 0.4*(1-XMU)+0.1, bext340 = bexth2o =
+// 5e-6.  Without it (pm2_5 absent) those products are exact +0 and are not
+// evaluated.  XABSA is 0 in SWPARA either way, so DABSA stays 0.
+// Eclipse (has_obscur): SOLTOP = SOLCON*(1-obscur) per column; obscur = 0
+// gives SOLCON exactly.  SWRAD passes no slope arguments to SWPARA (slope
+// radiation is the surface driver's), so there is no slope term here.
+// Every species flag set.
 //
 // Layout: element (column c, layer k counted from the TOP, k = 0..nlay-1)
 // is at base + c*col_stride + k*lay_stride.  gpuwm's bottom-up
@@ -106,7 +111,11 @@ void dudhia_sw_column(const float* __restrict__ t,      // temperature (K)
                       float* __restrict__ heating,      // layer layout
                       float* __restrict__ gsw,          // (ncol)
                       float* __restrict__ swdown,       // (ncol)
-                      float soltop, float cssca, int icloud, int use_exner,
+                      const float* __restrict__ aer_dry,   // pm2_5_dry, layer layout
+                      const float* __restrict__ aer_water, // pm2_5_water, layer layout
+                      const float* __restrict__ obscur,    // (ncol)
+                      float solcon, float cssca, int icloud, int use_exner,
+                      int has_aer, int has_obscur,
                       int ncol, int nlay, long long col_stride,
                       long long lay_stride, long long base)
 {
@@ -117,8 +126,11 @@ void dudhia_sw_column(const float* __restrict__ t,      // temperature (K)
     const float xmu = coszen[col];
     const float alb = albedo[col];
     const long long c0 = base + (long long)col * col_stride;
+    // SOLTOP = SOLCON*(1-obscur0)
+    const float soltop = has_obscur ? FMUL(solcon, FSUB(1.0f, obscur[col]))
+                                    : solcon;
 
-    // SWPARA: RETURN IF NIGHT (and the eclipse test, SOLTOP = SOLCON).
+    // SWPARA: RETURN IF NIGHT, and the eclipse return (SOLTOP <= 1e-9).
     // TTEN stays as SWRAD zeroed it and GSW = 0.
     if (xmu <= 1.0e-9f || soltop <= 1.0e-9f) {
         for (int k = 0; k < nlay; ++k) {
@@ -165,9 +177,19 @@ void dudhia_sw_column(const float* __restrict__ t,      // temperature (K)
         totabs = FDIV(FMUL(2.9f, ugcm),
                       FADD(gfk_pow(FADD(1.0f, FMUL(141.5f, ugcm)), 0.635f),
                            FMUL(5.925f, ugcm)));
-        // XSCA = (cssca*XATP + beta*0*bext*DZ + beta*0*bext*DZ)/XMU: the
-        // aerosol products are exact +0 (beta > 0), adding them is exact.
-        float xsca = FDIV(FMUL(cssca, xatp), xmu);
+        // XSCA = (cssca*XATP + beta*aer_dry*bext340*DZ
+        //         + beta*aer_water*bexth2o*DZ)/XMU.  Without aerosol the
+        // products are exact +0 (beta > 0), adding them is exact.
+        float xsca;
+        if (has_aer) {
+            const float beta = FADD(FMUL(0.4f, FSUB(1.0f, xmu)), 0.1f);
+            float s = FMUL(cssca, xatp);
+            s = FADD(s, FMUL(FMUL(FMUL(beta, aer_dry[o]), 5.0e-6f), dzk));
+            s = FADD(s, FMUL(FMUL(FMUL(beta, aer_water[o]), 5.0e-6f), dzk));
+            xsca = FDIV(s, xmu);
+        } else {
+            xsca = FDIV(FMUL(cssca, xatp), xmu);
+        }
         // XABS = (TOTABS-OLDABS)*(SDOWN(1)-DSCLD-DSCA-DABSA)/SDOWN(K),
         // DABSA = 0.
         float xabs = FDIV(FMUL(FSUB(totabs, oldabs),

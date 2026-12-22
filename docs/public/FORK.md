@@ -28,6 +28,7 @@ specifics here.
   - [256-level columns for Fu-Liou-Gu radiation](#256-level-columns-for-fu-liou-gu-radiation)
   - [KF-family capped-downdraft rain floor is a quirk correction](#kf-family-capped-downdraft-rain-floor-is-a-quirk-correction)
   - [Clear-sky surface shortwave in history](#clear-sky-surface-shortwave-in-history)
+  - [Dudhia shortwave: aerosol and eclipse inputs](#dudhia-shortwave-aerosol-and-eclipse-inputs)
 - [Hex (MPAS) model](#hex-mpas-model)
   - [Hex (MPAS) parity with WRF's options](#hex-mpas-parity-with-wrfs-options)
   - [RUC hydraulic SPP on the RRFS route (`&spp config_spp_lsm`, correct mode)](#ruc-hydraulic-spp-on-the-rrfs-route-spp-config_spp_lsm-correct-mode)
@@ -1813,6 +1814,21 @@ match WRF 4.6.1's Fortran bit for bit
 (`tests/test_rrtmg_legacy_column_oracle.py`). On RTE+RRTMGP the paired
 all-sky/clear-sky kernel folds one more surface row, the clear direct
 beam; every other output keeps its words.
+
+### Dudhia shortwave: aerosol and eclipse inputs
+
+The Dudhia shortwave column routines (`ra_sw_physics = 1`;
+`dudhia_shortwave_columns`, `dudhia_shortwave_levels`) take SWRAD's
+two optional inputs. `pm2_5_dry` and `pm2_5_water` (WRF-Chem aerosol)
+add to the clear-air scattering, and a per-column `obscur` dims the
+top-of-atmosphere flux to `SOLCON*(1-obscur)` (solar eclipse). Every
+output word equals WRF v4.6.1's on a new aerosol/eclipse column oracle
+(`tools/dudhia_sw_wrf461_oracle/build_terms.sh`,
+`tests/test_dudhia_sw_wrf461_parity.py`), in the default and strict
+builds. Without the inputs the kernel gives the same words as before.
+SWRAD has no slope term: WRF applies slope radiation in the surface
+driver. The forecast adapter is unchanged. It still runs without
+chemistry, and during an eclipse it scales its outputs by `1-obscur`.
 
 ## Hex (MPAS) model
 
