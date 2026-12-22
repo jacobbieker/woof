@@ -12,6 +12,7 @@ from __future__ import annotations
 import numpy as np
 
 from woof.verify.mpas_ocean_tend_oracle import PRECISIONS
+from woof.verify.measure_common import word_mismatches
 
 STRKIND = 512
 #: oracle_stream.F90 reads pool names this wide
@@ -102,15 +103,6 @@ def read_outputs(fields, raw: bytes, case: dict) -> dict[str, np.ndarray]:
     if off != len(raw):
         raise ValueError(f"oracle output: {len(raw) - off} trailing bytes")
     return out
-
-
-def word_mismatches(a: np.ndarray, b: np.ndarray) -> int:
-    """Words that differ as bit patterns (so -0.0 != 0.0), real or integer."""
-    a, b = np.ascontiguousarray(a), np.ascontiguousarray(b)
-    if a.shape != b.shape or a.dtype.itemsize != b.dtype.itemsize:
-        return int(max(a.size, b.size))
-    word = np.dtype(f"u{a.dtype.itemsize}")
-    return int(np.count_nonzero(a.view(word) != b.view(word)))
 
 
 def on_device(fields, case: dict) -> dict[str, dict]:
