@@ -34,7 +34,7 @@ from woof import quirk_corrections
 from woof.hex.errors import ConfigurationRefusal
 from woof.hex.mpas_ocean import forcing_v842, pgrad_hmix_v842, tend_v842
 
-from . import constants
+from . import constants, cvmix
 from . import diagnostics as e3diag
 from . import forcing as surface
 from . import redi
@@ -241,7 +241,6 @@ TRACER_NOT_CARRIED = {
     "config_use_idealAgeTracers": False,
     "config_use_freshwaterTracers": False,
     "config_use_debugTracers": False,
-    "config_use_cvmix_kpp": False,
     "config_land_ice_flux_mode": "off",
     "config_use_frazil_ice_formation": False,
     "config_compute_active_tracer_budgets": False,
@@ -321,3 +320,4 @@ def tend_tracer(*, dt: float, mesh: dict, layer_thickness, tracers: dict, tracer
                 tend, sfc, fraction, m["maxLevelCell"], i32(n_owned), i32(nl), i32(nt)))
     surface.short_wave(mesh=m, layer_thickness=layer_thickness, tend=tend, **index, diagnostics=d, forcing=f,
                        sw_forcing=forcing_pools.get("swForcing"), configs=configs, launch=launch)
+    cvmix.nonlocal_tend(mesh=m, tend=tend, tracers_surface_flux=tracers_surface_flux, diagnostics=d, configs=configs)

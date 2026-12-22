@@ -1107,8 +1107,8 @@ dicts).
   `woof_land_ice_hj99_advdiff`, `woof_global_stats_land_ice_area`, `woof_layer_volume_max`,
   `woof_surface_velocity_edges`, `woof_mld_density_gradient_fallback`,
   `woof_mld_quadratic_endpoints`, `woof_time_series_stats_first_window`,
-  `woof_time_series_stats_duration_truncation` and
-  `woof_time_series_stats_reset_xtime_end` (MPAS-Ocean);
+  `woof_time_series_stats_duration_truncation`,
+  `woof_time_series_stats_reset_xtime_end` and `woof_e3sm_outside_columns` (MPAS-Ocean);
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
   `woof_e3sm_ab2_filtered_thickness`, `woof_e3sm_redi_short_edges` and
@@ -2057,6 +2057,14 @@ and on Metal. A cadence that is not a whole number of macro steps is refused
 by name; several cards and moving runs stay refused. Unarmed runs are
 unchanged.
 
+The `mucape` and `uh25` sources can also be formed without a card:
+`woof.hex.most_unstable_cape` is the convective kernel's CAPE and CIN over
+numpy columns, `nest_look_dycore.updraft_helicity` its 2-5 km helicity, and
+`DycoreLookSources(numpy, ...)` forms both. About 95 % of columns get the
+kernel's words and the rest agree to rounding, except a parcel whose
+saturation step does not settle: it keeps the CAPE summed so far, and one ulp
+of input decides that, in the kernel too. Runs on a card are unchanged.
+
 ### Moving the hex fine region on conditions
 
 `[hex_refine]` (`woof/hex/refine_policy.py`) decides when a moving run's one fine region should move onto a storm
@@ -2081,7 +2089,7 @@ the device from the old ones (gather and renumber carried rows, upload touched r
 plus a test-only shallow-water TRiSK stepper. C0b: coarsening below the base mesh in the grammar
 (`dx_max_km`, `[hex_amr.quiet]` with its own hysteresis; quiet tests are "stays below"), refused by name when the
 quiet area cannot hold two ramps or when the cumulus scheme is off past 10 km; the LTS ladder spans `dx_min` to
-`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes needed for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. C4: `woof hex amr stage|prepare|run --case CASE.json` integrates a scripted list of refinements and removals. Each mesh is prepared before the run; at an adapt the forecast stops on a history frame, seals its state, and the next segment resumes on the next mesh. `woof/hex/refine_transfer.py` carries every cell and face the patch did not touch word for word and remaps only the rest; the mass left over from a terrain change is closed in the changed columns only. `woof hex moving check --family amr` measures the budgets and the pressure jolt of an epoch change on cell-mean terrain, which is what `rw_mpas_static` writes. Adapts happen only at the scripted times: the indicator-driven policy is not built yet (C6). A remapped resume no longer cuts the old mesh's running output accumulators with the new mesh's cell ids; that stopped any move onto a mesh with more cells. A run with no `[hex_amr]` table is unchanged.
+`dx_max`, and an epoch coarser than `dx_max` is refused. C2: `rw_mpas_patch --generate` builds a patched epoch from a density change (midpoint seeding to refine, independent-set deletion to coarsen below the base, Lloyd and a sliver polish on the band only, the quality gates refused by name), and releasing a patch returns the base epoch word for word. Each adapt has a `woof.hex.amr_schedule/1` row (`woof/hex/refine_schedule.py`) carrying the lineage, footprint, density and epoch hashes needed for gradients through when and where the mesh adapts. AMR ramps default to 32 cells per doubling and are refused below 24 (the mesh door's bounds are unchanged); `near_miss_margin` and a pure `indicator_value` are added. C3: `rw_mpas_static --patch-from OLD.static.nc --patch-maps DIR` builds the static of a patched epoch: geography is read, on the original source pixels, only for the cells whose polygon changed, and every other row is the old static's, so the file holds the words of a full build (the design note's stored atlas at `dx_min` is not needed). The sampling factors must be the ones the old static was built with; an old static from another stream, nominal length, grid or land-use archive is refused. A patched epoch's grid now keeps the base grid's binary64 coordinate declaration, which it lost before. C4: `woof hex amr stage|prepare|run --case CASE.json` integrates a scripted list of refinements and removals. Each mesh is prepared before the run; at an adapt the forecast stops on a history frame, seals its state, and the next segment resumes on the next mesh. `woof/hex/refine_transfer.py` carries every cell and face the patch did not touch word for word and remaps only the rest; the mass left over from a terrain change is closed in the changed columns only. `woof hex moving check --family amr` measures the budgets and the pressure jolt of an epoch change on cell-mean terrain, which is what `rw_mpas_static` writes. Adapts happen only at the scripted times: the indicator-driven policy is not built yet (C6). A remapped resume no longer cuts the old mesh's running output accumulators with the new mesh's cell ids; that stopped any move onto a mesh with more cells. C5, first part: one forecast process runs every mesh of the case on one card. It prepares the next mesh beside the running one and hands the state over in memory; `--no-resident` starts a process per mesh, with the same words. Every mesh's time-step classes are measured from the finest cell of the whole run, so the far field keeps its step when a patch arrives. Each adapt row holds the state's hashes before and after the change, and history files name their mesh in the `mesh_epoch` attribute. Restart from a checkpoint inside such a run is not built yet. A run with no `[hex_amr]` table is unchanged.
 
 ### SPPT/SKEB on the simplified (T1) physics step (opt-in)
 
@@ -3209,7 +3217,7 @@ friends). So far:
   (three edge thicknesses, the mid-step partial solve), tendencies,
   monotone tracer advection, implicit vertical mixing and coupler means,
   beside the `ocn_meshCreate` rederivation, the namelist defaults and the
-  constants. CVMix, GOTM, the land-ice forcing, tidal
+  constants. GOTM, the land-ice forcing, tidal
   forcing and columns below the top are refused by name; corrections
   `woof_e3sm_framework_constants`, `woof_e3sm_ri_unset_levels`,
   `woof_e3sm_vmix_bottom_interface`, `woof_e3sm_eddy_mld_reference`,
@@ -3298,7 +3306,23 @@ friends). So far:
   transit-time distribution. E3SM decays a tracer at `exp(-rate)` a second,
   as v8.4.2 does; correction `woof_exponential_decay` (`'rate'`) takes the
   rate itself in correct mode. The passive tracer groups stay
-  refused. Wetting and drying and tidal and time-varying forcing stay
+  refused. CVMix and KPP (`woof/hex/mpas_ocean_e3sm/cvmix.py`,
+  `config_use_cvmix`, `config_use_cvmix_kpp`) are word-exact under every
+  integrator: the 'none', 'constant' and 'BryanLewis' backgrounds, PP and KPP
+  shear mixing, convection, and KPP with its three matchings
+  ('ParabolicNonLocal' is E3SM's own), the Ekman and Monin-Obukhov limits, a
+  fixed boundary layer, the smoothed boundary layer and the non-local flux in
+  the tendency or the implicit solve. The kernels are v8.4.2's, taken under
+  CVMix's Apache-2.0 grant, with E3SM's differences behind a compile switch;
+  E3SM's own CVMix commit (52aac958) is compiled into the oracle only and is
+  not in this repository. E3SM reads the tracers of KPP's surface fluxes at
+  time level 1 as v8.4.2 does; `woof_kpp_surface_flux_time_level`
+  (`'current'`) reads the step's own in correct mode.
+  Correction `woof_e3sm_outside_columns` (`woof/hex/mpas_ocean_e3sm/outside_columns.py`)
+  clears the velocity fill E3SM's start-up leaves below the sea bed and its
+  vorticity reads. The wave-driven
+  (Langmuir) options, the latitude-dependent background and
+  `config_cvmix_kpp_use_enhanced_diff = .false.` are refused by name. Wetting and drying and tidal and time-varying forcing stay
   refused, as do the local time stepping integrators.
   Vertical remapping (`config_vert_advection_method = 'remap'`,
   `woof/hex/mpas_ocean_e3sm/vertical_remap.py`) needs an add-on. WOOF carries
