@@ -1607,6 +1607,9 @@ class MpasColumnPhysics(MpasColumnBatchPhysics):
                     f"got {dx_column.shape}")
             if not np.all(np.isfinite(dx_column)) or np.any(dx_column <= 0.0):
                 raise ValueError("dx_column_m must be finite and positive")
+        if cfg.cumulus_cell_dx and dx_column is None:
+            raise ValueError("cumulus_cell_dx = true needs dx_column_m, one "
+                             "spacing per column")
         from woof.core.shinhong_generations import column_spacing_refusal
         why = column_spacing_refusal(cfg, dx_column, dx)
         if why is not None:

@@ -29,22 +29,53 @@ import numpy as np
 
 EARTH_RADIUS_M = 6371229.0
 
-#: What active full-step LTS was seen to do at its class boundaries (22 Dec 2026).  The cause is not known yet.
+INTERFACE_DAMPING_MODES = ("on", "off")
+INTERFACE_DAMPING_ENV = "WOOF_HEX_LTS_INTERFACE_DAMPING"
+
+
+def interface_damping_mode(value: str | None = None) -> str:
+    """``on`` (default) or ``off``: the acoustic divergence damping on the edges between two rate classes.
+
+    ``off`` cures the noise of :data:`BOUNDARY_NOISE`.  The damping's strength is set per acoustic
+    sub-step and so is the balance the upper ``w`` damping (``config_xnutr``) holds a column in; two classes hold two
+    balances, and at every reset the finer class's copy of the coarser cells moves from one to the other.  The damping
+    on the shared edge reads that move as divergence and pushes the wind the same way each time.  ``None`` reads
+    ``WOOF_HEX_LTS_INTERFACE_DAMPING``."""
+
+    value = os.environ.get(INTERFACE_DAMPING_ENV, "on") if value is None else value
+    if value not in INTERFACE_DAMPING_MODES:
+        raise ValueError(f"{INTERFACE_DAMPING_ENV} (interface_damping) must be one of {INTERFACE_DAMPING_MODES}, "
+                         f"not {value!r}")
+    if value == "off":
+        from .turbo_controls import fused_damp_ru_multi_enabled
+        if fused_damp_ru_multi_enabled():
+            raise ValueError(f"{INTERFACE_DAMPING_ENV}=off does not reach the fused damping kernel of "
+                             "GPUWM_HEX_FUSED_DAMP_RU_MULTI=1: unset one of them")
+    return value
+
+
+#: What active full-step LTS does at its class boundaries with the damping of :func:`interface_damping_mode` on.
 BOUNDARY_NOISE = (
     "WARNING: active full-step local time stepping grows grid-scale noise where cells of two time steps meet, near the "
     "model top. Seen on a 120 km global mesh (55 levels, steps of 90 and 180 s, top five levels): after 3 h the two "
     "rings of cells at the boundary had 2.7 to 3.7 K rms of cell-to-cell noise in theta, against 0.4 K with one step for "
-    "all cells, with single values up to 39 K and 46 m/s. It was visible after 1 h. A shorter step does not cure it: steps of "
-    "240 and 480 s on that mesh were much quieter than 90 and 180 s. Other meshes are not measured yet")
+    "all cells, with single values up to 39 K and 46 m/s. A shorter step does not cure it: steps of 240 and 480 s on that "
+    "mesh were much quieter than 90 and 180 s. " + INTERFACE_DAMPING_ENV + "=off removes the cause, the divergence "
+    "damping on the edges between two steps")
 
 
-def boundary_warning(rates: np.ndarray) -> str:
-    """:data:`BOUNDARY_NOISE` for a run on these classes, with what one step for all cells costs it instead."""
+def boundary_warning(rates: np.ndarray) -> str | None:
+    """:data:`BOUNDARY_NOISE` for a run on these classes, with what one step for all cells costs it instead; None with
+    the damping off."""
 
+    if interface_damping_mode() == "off":
+        return None
     rates = np.asarray(rates)
     work = rates.size / float((1.0 / rates).sum())
     return (f"woof hex: {BOUNDARY_NOISE}. --no-fullstep-local-timestep gives every cell the same step; on this mesh "
             f"that is {work:.1f} times the cell steps")
+
+
 # The class of a limited-area mesh's lateral-boundary zone.  THE BREAKAGE A
 # COARSER ZONE CLASS CAUSES: the relaxation zone's coefficients are per-step
 # quantities -- the Rayleigh term (mask-1)/nRelaxZone/(50*dt*scaling) and the

@@ -29,6 +29,7 @@ from typing import Mapping
 import numpy as np
 import cupy as cp
 
+from woof.core.cumulus_cell_dx import dx_argument, is_column
 from woof.core.kernels import get_kernel, get_kernel_int_defines
 from woof.core.state import DTYPE
 from woof.core.ysu import _launch_output_validation
@@ -77,18 +78,6 @@ SHINHONG_PASSENGER_OUTPUTS = ("tke", "el")
 #: (the authority's EPSQ2L lives in the verification tree this module
 #: must not depend on; the pair is gated equal in the task #206 suite).
 SHINHONG_TKE_FLOOR = 0.005
-
-
-#: The integer define that compiles the 4.8 unit with one ``dx`` per
-#: column (``kernels/shinhong_480.cu``): the scalar kernel parameter becomes
-#: ``dx_column``, read at the column's own index.  Without it the unit is
-#: the program it always was.
-SHINHONG_CELL_DX_DEFINES = (("SHINHONG_CELL_DX", 1),)
-
-
-def shinhong_cell_dx(dx) -> bool:
-    """Whether a launcher ``dx`` is one spacing per column, not a number."""
-    return getattr(dx, "ndim", 0) > 0
 
 
 def shinhong_tile_columns(fn, ncol: int) -> int:
@@ -351,7 +340,7 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
     and WRF's driver fills with ``dx2d``, the domain ``dx`` everywhere
     (module_physics_init.F compute_2d_dx_area).  It is one number, or a
     C-contiguous float32 ``(ny, nx)`` device array holding each column's own
-    spacing (a hex mesh's cells; :data:`SHINHONG_CELL_DX_DEFINES`), finite
+    spacing (a hex mesh's cells; the unit's ``SHINHONG_CELL_DX`` define), finite
     and positive (the caller's check: it is not re-read here).  A column's
     words are those of a launch with ``dx`` set to its value.  The TKE
     chain always runs in 4.8.0.  Returned: ``du/dv/dtheta/dqv/dqc/dqi/
@@ -408,17 +397,14 @@ def launch_shinhong_480(u, v, theta, qv, qc, qi, p, p_interface, exner, dz,
         raise ValueError("uoce and voce are passed together or not at all")
     if not np.isfinite(dt) or dt <= 0.0:
         raise ValueError(f"Shin-Hong requires a positive finite dt, got {dt}")
-    if shinhong_cell_dx(dx):
+    if is_column(dx):
         if (not isinstance(dx, cp.ndarray) or dx.shape != (ny, nx)
                 or dx.dtype != DTYPE or not dx.flags.c_contiguous):
             raise ValueError("a per-column dx must be a C-contiguous float32 "
                              f"CuPy array with shape {(ny, nx)}")
-        dx_arg, defines = dx, SHINHONG_CELL_DX_DEFINES
-    else:
-        if not np.isfinite(dx) or dx <= 0.0:
-            raise ValueError(
-                f"Shin-Hong requires a positive finite dx, got {dx}")
-        dx_arg, defines = DTYPE(dx), ()
+    elif not np.isfinite(dx) or dx <= 0.0:
+        raise ValueError(f"Shin-Hong requires a positive finite dx, got {dx}")
+    dx_arg, defines = dx_argument(dx, ny * nx, "SHINHONG_CELL_DX")
 
     out = {name: cp.empty_like(theta) for name in _SH480_3D_FLOAT_OUTPUTS}
     for name in _SH480_2D_FLOAT_OUTPUTS:
