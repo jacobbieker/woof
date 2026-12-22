@@ -2525,8 +2525,24 @@ def summarize_folder(run) -> dict:
     return summary
 
 
+def boundary_warning(case, cards) -> str | None:
+    """What a run on time-step classes is told at its start; None for an MPAS suite on several cards, which steps every
+    cell alike (mpasphys.features_v842.run_native_dynamics)."""
+    from .fullstep_lts_admission import BOUNDARY_NOISE
+    from .moving_members import case_physics_suite
+    suite = case_physics_suite(case) is not None
+    if suite and int(cards or 1) > 1:
+        return None
+    way = ("--cards 2 or more gives every cell one step; on one card that step took 2.4 times as long on a "
+           "storm-following mesh" if suite else "The WOOF physics has no option for one step for all cells")
+    return f"woof hex moving: {BOUNDARY_NOISE}. {way}"
+
+
 def run_controller(a) -> int:
     controller = Controller(a)
+    warning = boundary_warning(controller.case, getattr(a, 'cards', 1))
+    if warning is not None:
+        print(warning, file=sys.stderr, flush=True)
     try:
         controller.run()
         return 0 if controller.state.get('summary', {}).get('status') == 'passed' else 1
