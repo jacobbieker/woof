@@ -1292,9 +1292,10 @@ def _short_edge_case():
     return case, m, fields
 
 
-def _redi_host(m, f, min_layers, dims):
+def _redi_host(m, f, min_layers, dims, one_level=1.0):
     """ocn_tracer_hmix_Redi_tend with only the triads inside both columns
-    (no quasi-monotone limiter, nothing below its floor), plain numpy."""
+    (no quasi-monotone limiter, nothing below its floor), plain numpy;
+    ``one_level`` times term 1 on the edges with one level (2: E3SM's)."""
     nc, ne, nl = dims["nCells"], dims["nEdges"], dims["nVertLevels"]
     q, z, h = f["group"], f["zMid"], f["layerThicknessEdgeMean"]
     ml, top = m["maxLevelCell"], m["maxLevelEdgeTop"]
@@ -1328,7 +1329,7 @@ def _redi_host(m, f, min_layers, dims):
                 grad = q[c2, k] - q[c1, k]
                 term1 = lim * m["edgeSignOnCell"][c, i] * h[e, k] * grad * m["dvEdge"][e] / m["dcEdge"][e] \
                     * f["RediKappa"][e] / area
-                out[c, k] -= term1 * (2.0 if top[e] == 1 else 1.0)  # E3SM's two blocks
+                out[c, k] -= term1 * (one_level if top[e] == 1 else 1.0)
                 if diag:
                     out[c, k] += m["edgeSignOnCell"][c, i] * edge2[e, k] / area
                     if k > 0:
@@ -1403,6 +1404,121 @@ def test_redis_short_edges_conserve_the_tracer():
               "config_Redi_use_quasi_monotone_limiter": False}
     amount = _redi_tend(case, m, f, config)[:nc] * m["areaCell"][:nc, None, None]
     assert (np.abs(amount.sum(axis=(0, 1))) < 1.0e-12 * np.abs(amount).sum(axis=(0, 1))).all()
+
+
+def _one_level_edges(case, m):
+    """The ocean edges with one level, and the cells beside them."""
+    nc, ne = case["dims"]["nCells"], case["dims"]["nEdges"]
+    cells = m["cellsOnEdge"][:ne] - 1
+    one = (m["maxLevelEdgeTop"][:ne] == 1) & (cells < nc).all(axis=1)
+    assert one.sum() > 10
+    return np.flatnonzero(one), np.unique(cells[one])
+
+
+def _both_counts(case, m, f, config):
+    return [_redi_tend(case, m, f, {**config, redi.ONE_LEVEL_KEY: v}) for v in ("twice", "once")]
+
+
+def _redi_config(case, **over):
+    return {**case["config"], "config_physics_mode": "correct", "config_Redi_min_layers_diag_terms": 3,
+            "config_Redi_use_quasi_monotone_limiter": False, "config_Redi_limit_term1": True, **over}
+
+
+def test_a_one_level_edge_gets_redis_along_layer_flux_once():
+    """woof_e3sm_redi_one_level_edges: 'twice' is E3SM's double term 1,
+    'once' (correct mode) the definition's; only the top level of the cells
+    beside a one-level edge moves."""
+    case, m, f = _short_edge_case()
+    config, nc = _redi_config(case), case["dims"]["nCells"]
+    wet = np.arange(case["dims"]["nVertLevels"])[None, :] < m["maxLevelCell"][:nc, None]
+    twice, once = _both_counts(case, m, f, config)
+    assert not oo.word_mismatches(_redi_tend(case, m, f, config), once)  # correct mode's value
+    for out, count in ((twice, 2.0), (once, 1.0)):
+        ref = _redi_host(m, f, 3, case["dims"], count)
+        np.testing.assert_allclose(out[:nc][wet], ref[wet], rtol=1e-11, atol=1e-13 * np.abs(ref[wet]).max())
+    _, beside = _one_level_edges(case, m)
+    moved = np.argwhere((twice != once).any(axis=2))
+    assert set(moved[:, 1]) == {0} and set(moved[:, 0]) <= set(beside) and len(moved) > 10
+
+
+def test_the_one_level_correction_leaves_every_other_edge():
+    """With no diffusivity on the one-level edges every other edge gives the
+    same words in both values, limiter on or off, and so does a mesh
+    without a one-level edge."""
+    case, m, f = _short_edge_case()
+    one, _ = _one_level_edges(case, m)
+    kappa = f["RediKappa"].copy()
+    kappa[one] = 0.0
+    filled = {k: np.nan_to_num(v, nan=0.0) for k, v in f.items()}
+    deep = {**m, "maxLevelEdgeTop": np.where(m["maxLevelEdgeTop"] == 1, 0, m["maxLevelEdgeTop"]).astype(np.int32)}
+    for limiter in (False, True):
+        config = _redi_config(case, config_Redi_use_quasi_monotone_limiter=limiter)
+        for mesh, kappas in ((m, kappa), (deep, f["RediKappa"])):
+            twice, once = _both_counts(case, mesh, {**filled, "RediKappa": kappas}, config)
+            assert np.abs(once).max() > 0.0
+            assert not oo.word_mismatches(twice, once)
+
+
+def test_a_one_level_edge_moves_tracer_from_one_cell_to_the_other():
+    """One edge alone with a diffusivity: what its first cell loses the
+    second gains, and down the gradient."""
+    case, m, f = _short_edge_case()
+    nc, seen = case["dims"]["nCells"], 0
+    for e in _one_level_edges(case, m)[0]:
+        c1, c2 = m["cellsOnEdge"][e] - 1
+        slots = [np.flatnonzero(m["edgesOnCell"][c, :m["nEdgesOnCell"][c]] == e + 1) for c in (c1, c2)]
+        if c1 == c2 or any(len(s) != 1 for s in slots):
+            continue
+        mesh = {**m, "edgeSignOnCell": m["edgeSignOnCell"].copy()}
+        mesh["edgeSignOnCell"][c1, slots[0]], mesh["edgeSignOnCell"][c2, slots[1]] = -1, 1
+        kappa = np.zeros_like(f["RediKappa"])
+        kappa[e] = 300.0
+        out = _redi_tend(case, mesh, {**f, "RediKappa": kappa}, _redi_config(
+            case, config_Redi_min_layers_diag_terms=100, config_Redi_limit_term1=False))[:nc, 0]
+        flux = 300.0 * f["layerThicknessEdgeMean"][e, 0] * m["dvEdge"][e] / m["dcEdge"][e] \
+            * (f["group"][c2, 0] - f["group"][c1, 0])
+        np.testing.assert_allclose(out[c1] * m["areaCell"][c1], flux, rtol=1e-12)
+        np.testing.assert_allclose(out[c2] * m["areaCell"][c2], -flux, rtol=1e-12)
+        assert not np.delete(out, (c1, c2), axis=0).any()
+        seen += 1
+        if seen == 4:
+            break
+    assert seen == 4
+
+
+def test_a_one_level_edge_agrees_with_the_same_level_of_a_deeper_one():
+    """The columns' top level alone, and with the same level again below it:
+    the top level's tendency has the same words (E3SM's is twice it)."""
+    case, m, f = _short_edge_case()
+    nl = case["dims"]["nVertLevels"]
+    config = _redi_config(case, config_Redi_min_layers_diag_terms=100)
+    out = {}
+    for levels in (1, 2, 3):
+        mesh = {**m, "maxLevelCell": np.minimum(m["maxLevelCell"], 1) * levels,
+                "maxLevelEdgeTop": np.minimum(m["maxLevelEdgeTop"], 1) * levels}
+        # every level the top one's words (the level axis is the last, before the group's tracers)
+        fields = {k: v if v.ndim == 1 else np.repeat(np.take(v, [0], axis=axis), nl, axis=axis)
+                  for k, v in f.items() for axis in (1 if k == "group" else v.ndim - 1,)}
+        fields["zMid"] = -np.cumsum(fields["layerThickness"], axis=1)
+        out[levels] = [x[:, 0] for x in _both_counts(case, mesh, fields, config)]
+    assert np.abs(out[1][1]).max() > 0.0
+    for deeper in (2, 3):
+        assert not oo.word_mismatches(out[1][1], out[deeper][1])
+        assert not oo.word_mismatches(out[deeper][0], out[deeper][1])
+    np.testing.assert_allclose(out[1][0], 2.0 * out[1][1], rtol=1e-12)
+
+
+def test_exact_mode_keeps_e3sms_double_term_on_one_level_edges(reference):
+    """The oracle's own case has one-level edges: exact mode gives E3SM's
+    words, which 'once' does not."""
+    case = _case("e3sm_redi_one_level_edges")
+    _one_level_edges(case, case["pools"]["mesh"])
+    want, name = reference[case["name"]], "tracers/activeTracers@2"
+    assert not oo.word_mismatches(split_step.run_case(case)[name], want[name])
+    once = split_step.run_case({**case, "config": {**case["config"], redi.ONE_LEVEL_KEY: "once"}})
+    assert oo.word_mismatches(once[name], want[name])
+    with pytest.raises(ConfigurationRefusal, match=redi.ONE_LEVEL_KEY):
+        split_step.check_config({**case["config"], redi.ONE_LEVEL_KEY: "half"})
 
 
 def test_exact_mode_refuses_a_one_level_edge_at_a_deep_column():
