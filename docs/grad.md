@@ -66,7 +66,10 @@ value, interpolated in height, as refractivity uses).
 ## Observations
 
 `woof grad obs` reads the observations for a forecast's window and domain
-from the public bkr/obs Icechunk stores on source.coop. It writes them to
+from the public bkr/obs Icechunk stores on source.coop. The three `wis2_*`
+sets are read from `bkr/obs/wis2.icechunk` (`land/reports`,
+`upper_air/soundings`, `aircraft`); its quality flags are applied only with `WOOF_WIS2_QC=1`, and a
+window with no report warns with the store's last one. It writes them to
 one `.npz` file of plain arrays. Keep that file outside the repository.
 
 | store | rows |
@@ -78,6 +81,14 @@ one `.npz` file of plain arrays. Keep that file outside the repository.
 
 `--goes-cwp FILE` adds cloud water path observations from a
 `gpuwm-obs.goes-grid.v1` product, with that product's own errors.
+
+`WOOF_WIS2_QC=1` (off by default) drops each value of the WIS2 sets whose
+own quality column in `wis2.icechunk` says outside the physical or plausible
+range, or vertically inconsistent. The row flag is not used, and calm winds
+are kept; a wind with a speed above zero and direction 0 gives neither speed
+nor components. The counts go to stderr. The same switch applies to the snow
+analysis's SYNOP depths and to the hex station wind and radiosonde referees
+(their records say `wis2_qc`).
 
 ```bash
 woof grad obs  --history RUN/ --out /scratch/obs.npz
