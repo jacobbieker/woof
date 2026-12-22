@@ -603,6 +603,18 @@ def run(case: Mapping[str, Any], casedir: Path, out: Path, *, hours: float, hist
     elif schedule.exists() or (out / "segment-000").exists():
         raise AmrRefusal(f"{out} already holds a run; give each run its own --out, or continue it with --resume")
     out.mkdir(parents=True, exist_ok=True)
+    segments = _Segments(case, casedir, out, end=end, history_minutes=history_minutes, device=device,
+                         forecast_args=forecast_args, resident=resident, seal_seconds=seal_seconds,
+                         # a live run does not know its finest cell yet: the shortest a dx_min mesh is admitted with
+                         reference=1000.0 * rp.SHORTEST_EDGE_SHARE * case["amr"]["dx_min_km"] if live
+                         else reference_spacing(epochs))
+    if live:
+        from .refine_live import Live
+
+        plan = Live(segments, epochs, casedir=casedir, frame=frame, schedule=schedule, tools=listed.get("tools") or {},
+                    log=log)
+    else:
+        plan = _Script(segments, epochs, stops, resumed)
     proc, launch, look = None, plan.first(), lambda: None
     try:
         while launch is not None:
