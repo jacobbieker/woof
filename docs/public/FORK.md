@@ -2207,7 +2207,8 @@ at each frame on the mesh that wrote it and keeps one count of firings, held loo
 `woof hex add-nest OUT --watch` starts the nests, and `add-nest OUT --lat --lon` adds one by hand. The nest's boundary
 frames come from every segment, each read with its own grid, on one lat-lon grid at the run's `dx_min_km`. With `[hex_amr]` a
 table can test reflectivity only (`refl`, `storm_object`), its `cadence_s` is a whole number of history frames, and
-the table cannot ride in `--forecast-arg` or the case's `physics_args` (refused by name).
+the table cannot ride in `--forecast-arg` or the case's `physics_args` (refused by name). The looks and the boundary frames were
+checked on a finished run with three meshes; no nest forecast has been run this way from start to finish yet.
 
 ### SPPT/SKEB on the simplified (T1) physics step (opt-in)
 
