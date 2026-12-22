@@ -2506,7 +2506,8 @@ WRF-Hydro, CeCILL NEMO) are not ones the default build carries.
   level-pool reservoirs and `hydro.namelist`. Each piece is bitwise against
   WRF 4.7.1's `hydro/`.
   Also ported: the 2-D groundwater model (`GWBASESWCRT = 3`),
-  `rt_option = 2`, reservoir `lake_option 3` and Route_Link reaches. It is
+  `rt_option = 2`, reservoir `lake_option 3`, Route_Link reaches and their
+  compound channels (`compound_channel`). It is
   wired into the forecast route (`--wrf-hydro`, `[wrf_hydro]`), and into
   hex through a conservative cell-to-routing-grid exchange. Unported
   `hydro.namelist` options are refused by name.

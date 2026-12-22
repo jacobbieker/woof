@@ -119,9 +119,6 @@ def refusals(cfg, groups):
         raise namelist.UnportedOption(
             "gwsoilcpl > 0 without SUBRTSWCRT or OVRTSWCRT: gwSoilFlux reads the routing "
             "grid's soil moisture, which only disaggregateDomain fills")
-    if cfg.compound_channel:
-        raise namelist.UnportedOption("compound_channel: Muskingum-Cunge's compound channel "
-                                      "is a Route_Link option")
 
 
 class WrfHydroCoupled:
