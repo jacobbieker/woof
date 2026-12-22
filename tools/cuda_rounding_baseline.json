@@ -3676,12 +3676,24 @@
     "sha256": "4fc8363c96f120457341f9a9f6259827e3773c34e950a984955f73ee746c9e6c"
    },
    {
+    "file": "woof/core/kernels/cr_asin_flt64.cuh",
+    "sha256": "1ddc048c303824be2c11fb6f641515bba191934603b4593700492b0dfde41f2a"
+   },
+   {
     "file": "woof/core/kernels/cr_cbrt_flt64.cuh",
     "sha256": "543414e82e9042820f6fb386a29bea072b9995ab8046e2c8d1d32e7aff7c2691"
    },
    {
+    "file": "woof/core/kernels/cr_cos_flt64.cuh",
+    "sha256": "d71269258d557b36a29866c2d19e167c5cbc99adf51d06053fee5939f5ef7ae5"
+   },
+   {
     "file": "woof/core/kernels/cr_tanh_flt64.cuh",
     "sha256": "769c8b6d0f0aef936bb6d2d933f4ba804990b6f47405310b53030bc0da68cbcb"
+   },
+   {
+    "file": "woof/core/kernels/cr_trig64_g239.cuh",
+    "sha256": "09a1c2921d2f3e0b33a6a67d1b36fbb75905f157ea4165561c5c38770e3682da"
    },
    {
     "file": "woof/core/kernels/cu_osas.cu",
@@ -6339,7 +6351,7 @@
    },
    {
     "file": "woof/core/kernels/__init__.py",
-    "sha256": "990b64d3923d73479623641a2f2b78b09a8e9ce14a5ca26bd1cd770cc9a3ea21"
+    "sha256": "862a840b929dee9584485d1c5ebf5320bfed0d391b2e77d46a7de15f62efa90b"
    },
    {
     "file": "woof/core/kernels/no_ftz.py",
@@ -6499,7 +6511,7 @@
    },
    {
     "file": "woof/core/preflight.py",
-    "sha256": "abcd646cd718d6027b2976e138b9c42aafbe2641a14b852362ce15acf3388e01"
+    "sha256": "a8b7412a3e4490391621a4360a5f584583305c40837592f120f781aea5b50b53"
    },
    {
     "file": "woof/core/refl.py",
