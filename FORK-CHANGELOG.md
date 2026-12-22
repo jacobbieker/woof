@@ -7,6 +7,10 @@ releases and is kept as upstream wrote it.
 
 ## Unreleased
 
+- Warning: a two-way partial-depth Kessler band under a Thompson parent now warns when the configuration loads. Where
+  cloud or rain in the band is colder than 0 °C the pair creates water and can blow up: in a supercell it went
+  non-finite after 8 minutes. Set the band's `feedback = 0` there, or run the parent's scheme in the band. No result
+  changes.
 - Fix: Shin-Hong (`bl_pbl_physics = 11`) on hex meshes reads each cell's own grid spacing. Before, every cell of a
   variable-resolution mesh was mixed as if it had the finest spacing. The 4.8 generations' scheme takes its spacing per
   column, so each column keeps the native WRF 4.8.1 words at its own spacing, in exact mode too. Uniform meshes and the
